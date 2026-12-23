@@ -155,6 +155,9 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'reports-daily': {
     exit: '日报条目附带的其他条目标题与正文过 exitInboxItem；日报本身只有计数与摘要',
   },
+  // 成效（add-decision-outcomes 第 6 节）：只给本人；返回只有人话、计数、日期与编号，没有采样原文。
+  'outcomes-list': userOnly,
+  'outcomes-show': userOnly,
 }
 
 // 声明走出口的接口还必须关联一个实际运行的验收用例，避免只填一句说明。

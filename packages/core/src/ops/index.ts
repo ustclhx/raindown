@@ -19,6 +19,7 @@ import {
   kbWriteOp,
 } from './knowledge.ts'
 import type { Operation } from './operation.ts'
+import { outcomeListOp, outcomeShowOp } from './outcomes.ts'
 import { sourceProbeOp, taskEvidenceRecheckOp } from './probe.ts'
 import { raindownReportOp } from './report.ts'
 import { reportShowOp } from './reports.ts'
@@ -80,6 +81,7 @@ export * from './inbox.ts'
 export * from './journal.ts'
 export * from './knowledge.ts'
 export * from './operation.ts'
+export * from './outcomes.ts'
 export * from './probe.ts'
 export * from './report.ts'
 export * from './reports.ts'
@@ -162,6 +164,8 @@ export const operations = [
   suggestionApproveOp,
   suggestionRejectOp,
   reportShowOp,
+  outcomeListOp,
+  outcomeShowOp,
 ] as Operation<never, unknown>[]
 
 /**
@@ -205,5 +209,11 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '  想换执行人、交付约定或改成只读，先用 show 加 --assignee、--deliverable、--readonly 再看一遍，',
     '  用那一遍给的指纹批准。建议被角色取代或内容变了，批准会被拒，重新看一遍即可。',
     '- 不做就用 suggestion reject 驳回。只有你本人能批准和驳回。',
+  ].join('\n'),
+  outcome: [
+    '成效是给决策写上度量之后，到判定日按实际数据判出的结果：做成了、没做成，还是证据不足。',
+    '- 用 outcome list 看每份度量现在怎样：在测的看进度，判过的看结论；--state pending 或 judged 只看一种，',
+    '  --workspace ws/<项目> 只看一个项目。',
+    '- 用 outcome show <编号> 看一份的结论和观察期每一天的计数。只有你本人能看。',
   ].join('\n'),
 }

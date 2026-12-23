@@ -72,6 +72,10 @@ export const OUTCOME_QUERIES = {
     WHERE type = 'outcome.tallied' AND json_extract(payload_json, '$.record') = ?
     ORDER BY json_extract(payload_json, '$.date')`,
   pending: `${OUTCOME_SELECT} WHERE state = 'pending' ORDER BY judge_on, workspace, decision`,
+  // 读一条决策时（`kb_get`，第 6 节）：项目与决策标识一起匹配，在测的走部分唯一索引，已判的走 `outcomes_decision`。
+  decisionPending: `${OUTCOME_SELECT} WHERE workspace = ? AND decision = ? AND state = 'pending'`,
+  decisionJudged: `${OUTCOME_SELECT} WHERE workspace = ? AND decision = ? AND state = 'judged'
+    ORDER BY judged_seq DESC LIMIT ?`,
 } as const
 
 export function createOutcomeChecks(q: { get: Get; all: All }): OutcomeChecks {

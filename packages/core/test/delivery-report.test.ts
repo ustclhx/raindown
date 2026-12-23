@@ -324,6 +324,8 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       .map(([name]) => name)
       .sort()
     expect(userOnly).toEqual([
+      'outcomes-list',
+      'outcomes-show',
       'reports-daily',
       'role-credentials-issue',
       'role-credentials-revoke',

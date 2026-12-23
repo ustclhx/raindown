@@ -1,0 +1,22 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/outcomes-list.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "workspace": {
+      "description": "只看这个项目；不写看全部项目",
+      "type": "string",
+      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$"
+    },
+    "state": {
+      "description": "pending 在测的；judged 已判的；不写两种都列",
+      "type": "string",
+      "enum": [
+        "pending",
+        "judged"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "title": "GET /v1/outcomes 查询参数"
+}

@@ -9,10 +9,12 @@ import {
   raindownPaths,
 } from '@raindown/core'
 import { handleRoleMcpHttp } from '@raindown/mcp'
+import { fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
 import type { EvidenceService } from '../src/delivery/evidence.ts'
-import { type RunningHub, runHub } from '../src/index.ts'
+import { openLedger, type RunningHub, runHub } from '../src/index.ts'
 import type { McpEntryTrace } from '../src/mcp-entry/index.ts'
 import type { CallerName } from './guard-table.ts'
+import { seedOutcome } from './outcome-seed.ts'
 import {
   credId,
   roleHome,
@@ -95,6 +97,8 @@ export interface GuardHub {
   suggested(): Promise<string>
   wakeTask: string
   dispatchTask: string
+  /** 启动前写进账本的一份已判成效（成效接口的本人那格要 200）。 */
+  outcome: string
 }
 
 export async function startGuardHub(roots: string[]): Promise<GuardHub> {
@@ -164,6 +168,14 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
       source: { ...GUARD_KEY_SOURCE },
     },
   ])
+  // 一份已判的成效（add-decision-outcomes 第 6 节）：启动前直接写进账本，成效接口本人那格读得到。
+  const seeded = await openLedger(raindownPaths(home).ledgerDb)
+  const outcome = seedOutcome(seeded, {
+    fixed: fixedOf({ judge_on: '2026-12-23' }),
+    tallies: [tallied({ date: '2026-12-22', counted: 100, bad: 1 })],
+    judged: { record: 'oc-0123456789ab', verdict: 'met', judged_on: '2026-12-23' },
+  })
+  seeded.close()
   // 网络入口交给角色服务的次数：被拒的格子断言它不变（add-bot-access D3）。
   let handled = 0
   let internal = 0
@@ -361,6 +373,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
           }),
         )
       ).suggestion.id as string,
+    outcome,
     wakeTask: sup.lease.task_id as string,
     dispatchTask,
   }

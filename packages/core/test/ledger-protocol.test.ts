@@ -502,6 +502,8 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/suggestions/:id/approve',
       'POST /v1/suggestions/:id/reject',
       'GET /v1/reports/daily',
+      'GET /v1/outcomes',
+      'GET /v1/outcomes/:id',
     ])
     expect(Object.values(ENDPOINTS).filter((d) => !d.auth)).toHaveLength(1)
   })

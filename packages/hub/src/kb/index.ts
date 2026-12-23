@@ -3,8 +3,10 @@ import {
   classifyEntryId,
   ENDPOINTS,
   fail,
+  type GetOutput,
   getEntry,
   getPinnedSkillEntry,
+  KB_OUTCOMES_JUDGED_MAX,
   type KbReader,
   kbGetOutput,
   kbGetRequest,
@@ -12,6 +14,7 @@ import {
   kbQueryRequest,
   kbSearchOutput,
   kbSearchRequest,
+  ok,
   type Principal,
   queryIndex,
   type Result,
@@ -23,6 +26,7 @@ import { errorResponse } from '../app.ts'
 import { respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
+import { kbOutcomeOf } from '../outcomes/present.ts'
 import { confirmRoleRead, currentCaller } from '../principals/caller.ts'
 import { readLimitedJson } from '../server/body.ts'
 
@@ -47,7 +51,10 @@ export interface KbRoutesDeps {
    * `kb_get` 带 `task` 时核任务可见、取建单事件里固定的技能（add-reviewed-knowledge D9）。
    * 不给时带 `task` 的读取一律 `not_found`。
    */
-  ledger?: Pick<LedgerStore, 'roleTaskLookup' | 'latestTaskEvent'>
+  ledger?: Pick<
+    LedgerStore,
+    'roleTaskLookup' | 'latestTaskEvent' | 'outcomesOfDecision' | 'talliesOf'
+  >
 }
 
 /** 请求体字节上限（先看 Content-Length，再边读边计数）：最长的合法请求也远小于它。 */
@@ -151,14 +158,35 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
     return created.payload.knowledge.skills.map((s) => ({ id: s.id, tree: s.tree }))
   }
 
+  /**
+   * 读到可信的决策（add-decision-outcomes D8）：条目已按读者的可见范围核过，再按条目自己的项目与标识一起取
+   * 在测的一份和最近 3 份已判的，附上只读的 `outcomes`。没有成效时不带这一项，与"这条决策没有度量"逐字节相同。
+   * 只加在可信条目上：外部调研、技能文件、日志都没有 `type: decision`，原样返回。
+   */
+  const withOutcomes = (data: GetOutput): GetOutput => {
+    if (!deps.ledger || data.tier !== 'internal' || !('type' in data) || data.type !== 'decision') {
+      return data
+    }
+    const workspace = data.fields.workspace
+    if (typeof workspace !== 'string') return data
+    const records = deps.ledger.outcomesOfDecision(workspace, data.id, KB_OUTCOMES_JUDGED_MAX)
+    if (records.length === 0) return data
+    return {
+      ...data,
+      outcomes: records.map((r) => kbOutcomeOf(r, deps.ledger!.talliesOf(r.record))),
+    }
+  }
+
   app.post(
     ENDPOINTS['kb-get'].path,
     route(
       kbGetRequest,
       kbGetOutput,
       async (input, reader) => {
-        if (input.task === undefined)
-          return getEntry(deps.home, input.id, reader, { now: new Date(now()) })
+        if (input.task === undefined) {
+          const entry = await getEntry(deps.home, input.id, reader, { now: new Date(now()) })
+          return entry.ok ? ok(withOutcomes(entry.data)) : entry
+        }
         const pins = pinnedSkills(input.task, reader)
         if (pins === null) return fail('failure', 'not_found', `未找到条目：${input.id}`)
         return getPinnedSkillEntry(deps.home, pins, input.id, reader)

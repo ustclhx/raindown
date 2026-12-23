@@ -124,7 +124,20 @@ export const kbGetOp = defineOperation({
       : input.task === undefined
         ? getEntry(ctx.home, input.id, localReader(ctx))
         : localPinnedSkill(ctx, input.id, input.task),
+  human: (output) => {
+    const text = JSON.stringify(output, null, 2)
+    // 本人命令行直接读文件、不连中枢，返回里没有成效（add-decision-outcomes D8）：带度量的决策下面说去哪看。
+    const measured =
+      'fields' in output &&
+      output.type === 'decision' &&
+      output.fields.measure !== undefined &&
+      output.outcomes === undefined
+    return measured ? `${text}\n\n${OUTCOME_HINT}` : text
+  },
 })
+
+/** 带度量的决策，本人命令行读出来后多一句：成效不在文件里，去哪看。 */
+export const OUTCOME_HINT = '成效请用 `raindown outcome list` 或网页查看'
 
 /**
  * 本机带 `task` 读（D9）：从中枢读这张任务（看不到与不存在都是 `not_found`），取建单事件里固定的技能树编号，
