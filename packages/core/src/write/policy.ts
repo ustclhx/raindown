@@ -1,4 +1,4 @@
-import { BRAIN_BRIEFS_DIR, BRAIN_JOURNAL_DIR } from '../entries.ts'
+import { BRAIN_JOURNAL_DIR } from '../entries.ts'
 import { classifyBrainPath as classifyKbPath, type TrustedTier, tierOf } from '../kb/paths.ts'
 import { fail, type Result } from '../result.ts'
 
@@ -7,7 +7,7 @@ import { fail, type Result } from '../result.ts'
  * `actor !== 'user'` 即不是本人。这里的规则在统一写入路径的最前面执行，按目标的级裁决：
  * - 规范、内部知识、技能（可信三级）只有本人能写，其他身份 `ai_forbidden_file`；
  * - 任何身份经普通写入口写 `research/` 或旧格式路径都是 `invalid_path`（外部调研只有它自己的写入函数）；
- * - `journal/` 任何操作者都能追加；`briefs/` 只能经中枢的 `brief_update`；`index.md`、`log.md` 由 Raindown 维护。
+ * - `journal/` 任何操作者都能追加；`index.md`、`log.md` 由 Raindown 维护。
  */
 
 export const USER_ACTOR = 'user'
@@ -33,18 +33,12 @@ const BRAIN_INDEX = 'index.md'
 const BRAIN_LOG = 'log.md'
 const BRAIN_AGENTS = 'AGENTS.md'
 const JOURNAL_FILE_RE = new RegExp(`^${BRAIN_JOURNAL_DIR}/\\d{4}-\\d{2}-\\d{2}\\.md$`)
-/** `briefs/<id>.md`，`<id>` 与 workspace 标识去掉 `ws/` 前缀后的写法一致。 */
-const BRIEF_FILE_RE = new RegExp(`^${BRAIN_BRIEFS_DIR}/[a-z0-9][a-z0-9-]*\\.md$`)
 
 /** brain 内一个可写路径的种类；条目带上它的级。 */
 export type BrainFileKind =
   | { kind: 'entry'; tier: TrustedTier }
   | { kind: 'journal' }
   | { kind: 'agents' }
-  | { kind: 'brief' }
-
-/** 可以经中枢写简报笔记的身份（design D7：supervisor、user）。 */
-export const BRIEF_WRITERS = ['user', 'supervisor'] as const
 
 /** 仓库内相对路径是否安全：posix、不越界、不含隐藏段（`.git`、`.gitleaks.toml` 等）。 */
 export function checkRepoPath(path: string): Result<never> | null {
@@ -73,7 +67,7 @@ export const LEGACY_PATH_MESSAGE =
   '这个路径不是知识条目：名字或目录不符合 brain/AGENTS.md 里的写法（四级目录：norms/、internal/、skills/、research/）'
 
 /**
- * brain 内路径的分类（D1、D3）：保留文件、`journal/`、`briefs/` 与可信三级的条目；外部调研与旧格式路径
+ * brain 内路径的分类（D1、D3）：保留文件、`journal/` 与可信三级的条目；外部调研与旧格式路径
  * （大小写变体、非规范名字、四个级目录以外的文件）一律 `invalid_path`；`index.md`、`log.md` 不能直接写。
  */
 export function classifyBrainPath(path: string): Result<never> | BrainFileKind {
@@ -90,12 +84,6 @@ export function classifyBrainPath(path: string): Result<never> | BrainFileKind {
     }
     return { kind: 'journal' }
   }
-  if (path.startsWith(`${BRAIN_BRIEFS_DIR}/`)) {
-    if (!BRIEF_FILE_RE.test(path)) {
-      return fail('usage', 'invalid_path', '简报笔记文件应为 briefs/<workspace id>.md')
-    }
-    return { kind: 'brief' }
-  }
   const p = classifyKbPath(path)
   if (p.kind === 'research') return fail('usage', 'invalid_path', RESEARCH_WRITE_MESSAGE)
   const tier = tierOf(p)
@@ -109,11 +97,6 @@ export const TRUSTED_WRITE_MESSAGE =
   '规范、内部知识、技能只有使用者本人能直接改；其他身份请改为提一份知识差异，等使用者批准'
 
 export interface PolicyOptions {
-  /**
-   * 本次写入来自中枢的简报写入函数（`writeBrief`）。简报笔记（design D8）只能这样写：
-   * 条目写入等其他路径一律拒绝，包括 user 身份。
-   */
-  briefWrite?: boolean
   /**
    * 本次写入来自外部调研的写入或删除函数（`write/research.ts`，D6）。带着它只能新建或删除 `research/` 下的文件：
    * 新建由写入函数生成路径，删除只有本人；其他路径一律 `invalid_path`。
@@ -147,22 +130,6 @@ export function checkPolicy(
   const classified = classifyBrainPath(change.path)
   if ('ok' in classified) return classified
   const kind = classified.kind
-  if (kind === 'brief') {
-    if (!options.briefWrite) {
-      return fail(
-        'failure',
-        'brief_hub_only',
-        `简报笔记只能经中枢的 brief_update 写入，不能直接写：${change.path}`,
-      )
-    }
-    if (!(BRIEF_WRITERS as readonly string[]).includes(actor)) {
-      return fail('failure', 'role_not_allowed', `身份 ${actor} 不能写简报笔记`)
-    }
-    if (change.op !== 'create' && change.op !== 'replace') {
-      return fail('usage', 'invalid_op', `简报笔记只能整体替换：${change.path}`)
-    }
-    return null
-  }
   if (kind === 'agents') {
     if (ai) return fail('failure', 'ai_forbidden_file', 'brain/AGENTS.md 只能由用户修改')
     return change.op === 'append' ? fail('usage', 'invalid_op', 'AGENTS.md 只能整体替换') : null

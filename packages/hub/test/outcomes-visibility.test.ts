@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { REPORT_OUTCOMES_HEADING } from '@raindown/core'
-import { briefContext } from '../src/briefs/index.ts'
 import {
   at,
   dec,
@@ -15,7 +14,7 @@ import { sseReader, testToken } from './server-fixtures.ts'
 
 /**
  * 决策成效只给本人（add-decision-outcomes D8，与 D9 一致）：两个项目各一份成效，逐个身份核对收件箱列表、
- * 操作、单条事件、事件流补发与实时推送、简报中枢数据；本人是正向对照。
+ * 操作、单条事件、事件流补发与实时推送；本人是正向对照。
  */
 
 const BOUND = 9
@@ -183,19 +182,6 @@ describe('成效只给本人', () => {
       const pushed = await readUntil(live[who] as Response, sentinel)
       expect([who, 'live', leaks(pushed)]).toEqual([who, 'live', []])
     }
-    // 简报中枢数据：别的读者没有成效条目。
-    for (const w of [WS, OTHER_WS]) {
-      const other = JSON.stringify(briefContext(e.store, w, { kind: 'other' }))
-      expect(leaks(other)).toEqual([])
-      const mine = briefContext(e.store, w, { kind: 'user' }).inbox.map((i) => i.title)
-      expect(mine.sort()).toEqual(
-        [
-          `成效未达标：决策 internal/decisions/${w === WS ? 'a' : 'b'}`,
-          `成效目标没能生效：决策 internal/decisions/${w === WS ? 'x' : 'y'}`,
-        ].sort(),
-      )
-    }
-
     // 正向对照：本人。
     const mine = await get(e, '/v1/inbox?state=open', OWNER)
     for (const i of ownerOnly) expect(mine.text).toContain(`"${i.id}"`)

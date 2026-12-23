@@ -146,7 +146,6 @@ import {
 import {
   activity,
   approvalFingerprint,
-  blockedReason,
   DEFAULT_DELIVERABLE_NAME,
   deliveredReply,
   deliveryContractShape,
@@ -271,7 +270,6 @@ export const PROTOCOL_ERRORS = {
   /** task_respond 的 block_seq 不是任务当前的卡住，或委托已结束、已有待送达的回复（D15）。 */
   stale_block: { status: 409, kind: 'failure' },
   hub_busy: { status: 503, kind: 'retryable' },
-  /** base_hash 与当前内容不一致（brief_update）。 */
   conflict: { status: 409, kind: 'failure' },
   brief_too_long: { status: 422, kind: 'failure' },
   /** 绑定了 workspace 的调用方写其他 workspace（design D6）。 */
@@ -1878,86 +1876,6 @@ export type AckReplyData = z.infer<typeof ackReplyData>
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// 简报笔记（design D7、D8）
-// ---------------------------------------------------------------------------
-
-const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/, '应为 64 位小写十六进制 sha256')
-
-export const briefUpdateRequest = z
-  .strictObject({
-    workspace: workspaceRef,
-    text: z.string().meta({ description: '新的笔记全文（整体替换，最多 3000 字符）' }),
-    base_hash: sha256Hex.meta({ description: '读到的笔记哈希（ws_brief 的 note_hash）' }),
-  })
-  .meta({ title: 'POST /v1/briefs 请求体' })
-export type BriefUpdateRequest = z.infer<typeof briefUpdateRequest>
-
-export const briefUpdateData = z
-  .object({
-    workspace: workspaceRef,
-    file: z.string(),
-    hash: sha256Hex.meta({ description: '写入后的笔记哈希' }),
-    sha: z.string().nullable().meta({ description: '提交 sha；内容未变时为 null' }),
-    changed: z.boolean(),
-  })
-  .meta({ title: 'POST /v1/briefs' })
-export type BriefUpdateData = z.infer<typeof briefUpdateData>
-
-export const briefContextQuery = z
-  .strictObject({ workspace: workspaceRef })
-  .meta({ title: 'GET /v1/briefs/context 查询参数' })
-
-/** 代回复记录中的决定：approve / deny / answer 来自 task.replied，escalate 来自 task.reply_escalated。 */
-export const BRIEF_REPLY_DECISIONS = ['approve', 'deny', 'answer', 'escalate'] as const
-
-export const briefContextData = z
-  .object({
-    workspace: workspaceRef,
-    tasks: z
-      .array(
-        z.object({
-          id: taskId,
-          role: z.string().nullable().meta({ description: '托管任务的执行配置；交付任务为 null' }),
-          status: taskStatus,
-          goal: z.string().meta({ description: '截断后的任务目标' }),
-          blocked_reason: blockedReason.nullable(),
-          updated_at: timestamp,
-        }),
-      )
-      .meta({ description: '未结束的任务，按更新时间倒序' }),
-    inbox: z
-      .array(
-        z.object({
-          short_id: z.string(),
-          level: z.string(),
-          source: z.string(),
-          title: z.string().meta({ description: '截断后的标题' }),
-          created_at: timestamp,
-        }),
-      )
-      .meta({ description: '本 workspace 未关闭的收件箱条目，按创建时间倒序' }),
-    replies: z
-      .array(
-        z.object({
-          task_id: taskId,
-          decision: z.enum(BRIEF_REPLY_DECISIONS),
-          reason: z.string().nullable().meta({ description: '转交原因（只有 escalate 有）' }),
-          at: timestamp,
-          answer_chars: z.number().int().min(0).nullable().meta({
-            description:
-              '回答或拒绝理由的字符数；没有文字时为 null。原文不进入简报（reply 唤醒不能写入会进入后续上下文的内容）',
-          }),
-        }),
-      )
-      .meta({
-        description:
-          '代回复记录：中枢根据 task.replied（actor supervisor）与 task.reply_escalated 生成，按时间倒序；只含任务 id、决定、时间与回答长度，不含回答原文',
-      }),
-  })
-  .meta({ title: 'GET /v1/briefs/context' })
-export type BriefContextData = z.infer<typeof briefContextData>
-
-// ---------------------------------------------------------------------------
 // supervisor 的提问、任务提案与决策回看（design D7、D11）
 // ---------------------------------------------------------------------------
 
@@ -3197,22 +3115,6 @@ export const ENDPOINTS = {
     role: 'deny',
     request: completeLeaseRequest,
     response: completeLeaseData,
-  },
-  'briefs-update': {
-    method: 'POST',
-    path: '/v1/briefs',
-    auth: true,
-    role: 'deny',
-    request: briefUpdateRequest,
-    response: briefUpdateData,
-  },
-  'briefs-context': {
-    method: 'GET',
-    path: '/v1/briefs/context',
-    auth: true,
-    role: 'deny',
-    request: briefContextQuery,
-    response: briefContextData,
   },
   'supervisor-ask': {
     method: 'POST',

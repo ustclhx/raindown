@@ -235,32 +235,6 @@ describe('task_create_managed', () => {
   })
 })
 
-describe('brief_update', () => {
-  test('写别的 workspace 的笔记：workspace_mismatch，不发请求', async () => {
-    const h = await home()
-    const requests = await recordingHub(h)
-    const client = await connect({
-      actor: 'supervisor',
-      home: h,
-      binding: { workspace: 'ws/product-res', task: 't-1' },
-    })
-    const { doc } = await callJson(client, 'brief_update', {
-      workspace: 'xuanxue-saas',
-      text: '笔记',
-      base_hash: '0'.repeat(64),
-    })
-    expect(doc).toMatchObject({ ok: false, error: { code: 'workspace_mismatch' } })
-    expect(requests).toHaveLength(0)
-    // 绑定的 workspace（简写）照常发往中枢。
-    await callJson(client, 'brief_update', {
-      workspace: 'product-res',
-      text: '笔记',
-      base_hash: '0'.repeat(64),
-    })
-    expect(requests).toHaveLength(1)
-  })
-})
-
 describe('ask_user / supervisor_task_propose（#59 遗留：本地 bind 预检）', () => {
   test.each([
     [
@@ -347,7 +321,6 @@ describe('reply 唤醒（--reply-only）', () => {
       ['kb_journal', { text: 'x' }],
       ['capture', { text: 'x' }],
       ['task_create_managed', contract()],
-      ['brief_update', { workspace: 'ws/product-res', text: 'x', base_hash: '0'.repeat(64) }],
     ] as const) {
       const { doc } = await callJson(client, name, args)
       expect(doc).toMatchObject({ ok: false, error: { code: 'reply_only_wake' } })

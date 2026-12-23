@@ -400,8 +400,6 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   /** 任务是否收到过这条 PR 事件（task.input_added）。 */
   taskHasPrInput(taskId: string, prEventSeq: number): boolean
   prTasksSummary(workspace: string, pr: string): { count: number; chars: number }
-  /** 某 workspace 未结束（非 done / failed / cancelled）的任务，按更新时间倒序，最多 limit 条。 */
-  openTasks(workspace: string, limit: number): TaskView[]
   /** 全部 queued 托管任务，按创建先后（created_seq 升序），供租约分配使用；交付任务不派工。 */
   queuedManagedTasks(): ManagedTaskView[]
   /**
@@ -3832,15 +3830,6 @@ function createStore(
               }
             : null,
       }
-    },
-    openTasks(workspace, limit) {
-      return all<TaskRow>(
-        `${TASK_SELECT} WHERE t.workspace = ? AND t.status NOT IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})
-           ORDER BY t.updated_at DESC, t.id ASC LIMIT ?`,
-        workspace,
-        ...TERMINAL_STATUSES,
-        limit,
-      ).map(rowToTask)
     },
     pickupOverdueCandidates() {
       return all<{ id: string }>(

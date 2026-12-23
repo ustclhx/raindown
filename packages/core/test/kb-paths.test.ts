@@ -59,7 +59,7 @@ describe('四级各一个文件（knowledge-tiers"级由所在目录决定"）',
   })
 
   test('保留名与保留目录', () => {
-    for (const p of ['AGENTS.md', 'index.md', 'log.md', 'journal/2026-12-01.md', 'briefs/x.md']) {
+    for (const p of ['AGENTS.md', 'index.md', 'log.md', 'journal/2026-12-01.md']) {
       expect(kind(p)).toBe('reserved')
     }
   })

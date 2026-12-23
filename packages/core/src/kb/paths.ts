@@ -27,7 +27,7 @@ export const TIER_DIRS = {
 
 /** `brain/` 根上的保留文件与保留目录（不是条目）；它们的大小写变体也不是条目。 */
 export const RESERVED_FILES = ['AGENTS.md', 'index.md', 'log.md'] as const
-export const RESERVED_DIRS = ['journal', 'briefs'] as const
+export const RESERVED_DIRS = ['journal'] as const
 
 /** 条目标识（与技能里文件的标识）最长多少字符，与建议的 `target` 上限一致（D1）。 */
 export const KB_ID_MAX = 200
@@ -93,7 +93,7 @@ const mdName = (file: string): string | null => {
  * - `norms/<名>.md` → `norm`；`internal/<名>.md`、`internal/<子目录>/<名>.md` → `internal`；
  * - `skills/<名>/SKILL.md` → `skill`；`skills/<名>/<段>/…` → `skill_file`（技能根要另外核对存在）；
  * - `research/<项目>/r-<12 位十六进制>.md` → `research`；
- * - 根上的 `AGENTS.md`、`index.md`、`log.md` 与 `journal/`、`briefs/` 下的文件 → `reserved`；
+ * - 根上的 `AGENTS.md`、`index.md`、`log.md` 与 `journal/` 下的文件 → `reserved`；
  * - 其余一切（大小写变体、非 `.md`、多一层目录、点开头的附件、超长、非 ASCII……）→ `legacy`。
  */
 export function classifyBrainPath(path: unknown): BrainPath {

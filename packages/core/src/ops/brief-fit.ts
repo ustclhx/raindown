@@ -1,10 +1,9 @@
 /**
  * 简报的预算分配（design D8、knowledge-access "Workspace 简报"）：
  *
- * 1. supervisor 笔记放在最前面，最多占预算的 40%，超出时截断；
- * 2. 其余各节按固定顺序排列，**分享剩余预算**：按"注水"方式分配，短的节完整保留，
+ * 1. 各节按固定顺序排列，**分享预算**：按"注水"方式分配，短的节完整保留，
  *    放不下的节各得相同份额、在行边界截断并标注"本节已截断"，避免一节挤掉其他节；
- * 3. 份额小到连标题加少量内容都放不下时，从最低优先级（最后一节）开始整节省略，
+ * 2. 份额小到连标题加少量内容都放不下时，从最低优先级（最后一节）开始整节省略，
  *    末尾注明"已省略"哪些节；省略说明包含在预算内。
  */
 
@@ -23,8 +22,6 @@ export interface FittedBrief {
 
 const SEP = '\n\n'
 export const TRUNCATED_MARK = '\n…（本节已截断）'
-/** 笔记最多占预算的比例。 */
-export const NOTE_SHARE = 0.4
 /** 一节被截断时，标题之外至少保留的字符数；放不下就整节省略。 */
 const MIN_BODY = 24
 
@@ -82,50 +79,33 @@ function allocate(lengths: number[], pool: number): number[] {
 const footerOf = (omitted: string[], hasBody: boolean) =>
   omitted.length === 0 ? '' : `${hasBody ? SEP : ''}> 已省略：${omitted.join('、')}`
 
-export function fitBrief(
-  note: BriefSection | null,
-  sections: BriefSection[],
-  budget: number,
-): FittedBrief {
-  const omittedNote: string[] = []
-  let noteText = ''
-  if (note) {
-    const fitted = truncateSection(note.text, Math.floor(budget * NOTE_SHARE))
-    if (fitted === null) omittedNote.push(note.label)
-    else noteText = fitted
-  }
+export function fitBrief(sections: BriefSection[], budget: number): FittedBrief {
   const included = [...sections]
-  const dropped: string[] = []
+  const omitted: string[] = []
   let caps: number[] = []
-  for (;;) {
-    const omitted = [...omittedNote, ...dropped]
-    const pieces = (noteText ? 1 : 0) + included.length
-    const footer = footerOf(omitted, pieces > 0)
-    const pool = budget - noteText.length - SEP.length * Math.max(0, pieces - 1) - footer.length
-    if (included.length === 0) break
+  while (included.length > 0) {
+    const footer = footerOf(omitted, true)
     caps = allocate(
       included.map((s) => s.text.length),
-      pool,
+      budget - SEP.length * (included.length - 1) - footer.length,
     )
     if (included.every((s, i) => (caps[i] ?? 0) >= minSize(s.text))) break
     const last = included.pop()
-    if (last) dropped.unshift(last.label)
+    if (last) omitted.unshift(last.label)
   }
   const truncated: string[] = []
-  if (note && noteText !== note.text && noteText !== '') truncated.push(note.label)
-  const parts = [
-    ...(noteText ? [noteText] : []),
-    ...included.map((s, i) => {
-      const cap = caps[i] ?? 0
-      if (s.text.length <= cap) return s.text
-      truncated.push(s.label)
-      return truncateSection(s.text, cap) ?? ''
-    }),
-  ]
-  const omitted = [...omittedNote, ...dropped]
+  const parts = included.map((s, i) => {
+    const cap = caps[i] ?? 0
+    if (s.text.length <= cap) return s.text
+    truncated.push(s.label)
+    return truncateSection(s.text, cap) ?? ''
+  })
   const text = `${parts.join(SEP)}${footerOf(omitted, parts.length > 0)}`
   if (text.length <= budget) return { text, omitted, truncated }
   // 预算小到连省略说明都放不下：只给出一句说明。
-  const all = [...(note ? [note.label] : []), ...sections.map((s) => s.label)]
-  return { text: clip('> 已省略：全部内容（预算过小）', budget), omitted: all, truncated: [] }
+  return {
+    text: clip('> 已省略：全部内容（预算过小）', budget),
+    omitted: sections.map((s) => s.label),
+    truncated: [],
+  }
 }

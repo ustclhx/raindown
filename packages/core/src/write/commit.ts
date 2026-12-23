@@ -28,7 +28,6 @@ import { fail, ok, type Result } from '../result.ts'
 import type { DataSource } from '../sources/schema.ts'
 import { localDate } from '../validate.ts'
 import { loadWorkspaces, missingWorkspaceText, type Workspace } from '../workspaces.ts'
-import { BRIEF_WRITE } from './brief-capability.ts'
 import { acquireWriteLock, type WriteLock } from './lock.ts'
 import { OWNER_CHANGE } from './owner-change-capability.ts'
 import {
@@ -81,8 +80,6 @@ export interface WriteContext {
   gitleaksBin?: string
   /** 传给 git 调用的选项（例如替换 git 可执行文件），测试用。 */
   git?: GitOptions
-  /** 简报笔记写入能力，只由 `writeBrief` 设置（见 brief-capability.ts）。 */
-  [BRIEF_WRITE]?: true
   /** 资源换项目能力，只由 `transferResource` 设置（见 owner-change-capability.ts）。 */
   [OWNER_CHANGE]?: true
   /** 外部调研写入能力，只由 `write/research.ts` 设置（见 research-capability.ts）。 */
@@ -539,7 +536,6 @@ async function commitLocked(
     const pathBad = checkRepoPath(f.path)
     if (pathBad) return pathBad
     const denied = checkPolicy(change.repo, f, ctx.actor, {
-      briefWrite: ctx[BRIEF_WRITE] === true,
       researchWrite: ctx[RESEARCH_WRITE] === true,
     })
     if (denied) return denied

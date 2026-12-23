@@ -142,7 +142,7 @@ describe('八类各有只触发这一类的最小反例和合法对照', () => {
     ).toEqual([])
   })
 
-  test('legacy：旧路径报且不读；journal、briefs 与保留名不报', () => {
+  test('legacy：旧路径报且不读；journal 与保留名不报', () => {
     const { snapshot, reads } = build({
       'resources/domains/example.com.md': '随便什么，不是 YAML',
       'norms/Commit_Checks.md': doc(norm()),
@@ -158,6 +158,7 @@ describe('八类各有只触发这一类的最小反例和合法对照', () => {
     const out = patrolBrain(snapshot, registry())
     expect(out.map((i) => [i.kind, i.id])).toEqual([
       ['legacy', 'README.md'],
+      ['legacy', 'briefs/demo.md'],
       ['legacy', 'internal/a/b/c.md'],
       ['legacy', 'norms/Commit_Checks.md'],
       ['legacy', 'resources/domains/example.com.md'],

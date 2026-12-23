@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   applyBinding,
-  briefUpdateOp,
   defaultSupervisorConfig,
   delegationRequestMatches,
   fail,
@@ -1862,9 +1861,6 @@ describe('HTTP 路由与操作（4.9）', () => {
       reason: 'r',
     }
     expect(applyBinding(taskRespondOp, input, { workspace: WS, replyOnly: true }).ok).toBe(true)
-    expect(code(applyBinding(briefUpdateOp, {} as never, { workspace: WS, replyOnly: true }))).toBe(
-      'reply_only_wake',
-    )
     expect(taskRespondOp.input.safeParse({ ...input, text: undefined }).success).toBe(false)
     expect(taskRespondOp.input.safeParse({ ...input, decision: 'approve' }).success).toBe(false)
     expect(

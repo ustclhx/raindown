@@ -109,7 +109,7 @@ interface McpCall {
   dirMode?: number
   /** reply 唤醒：绕过本地检查直接用 token 调中枢的结果。 */
   direct?: Doc
-  /** reply 唤醒：同一会话里另外按名调用的工具（建交付任务、写简报、通用回复）的结果。 */
+  /** reply 唤醒：同一会话里另外按名调用的工具（建交付任务、通用回复）的结果。 */
   others?: Record<string, Doc>
   /** reply 唤醒：用唤醒 token 直连通用回复接口批准的 HTTP 状态与结果。 */
   directReply?: { status: number; doc: Doc }
@@ -186,14 +186,9 @@ function stubQuery(
         try {
           call.result = await callTool('task_create_managed', input)
           if (reply) {
-            // reply 唤醒不能建交付任务、不能写简报（先于 user_only）；通用回复对 supervisor 会话根本不存在。
+            // reply 唤醒不能建交付任务（先于 user_only）；通用回复对 supervisor 会话根本不存在。
             call.others = {
               task_create: await callTool('task_create', { goal: '交付一份周报', workspace: WS }),
-              brief_update: await callTool('brief_update', {
-                workspace: WS,
-                text: '笔记',
-                base_hash: '0'.repeat(64),
-              }),
               task_reply: await callTool('task_reply', { id: 't-whatever', approve: true }),
             }
           }
@@ -500,12 +495,8 @@ describe('supervisor 唤醒经 wake token 建子任务（2.6、4.1、5.3）', ()
     const call = checkSecrecy(s, ['--reply-only'])
     expect(call.result).toMatchObject({ ok: false, error: { code: 'reply_only_wake' } })
     expect(call.direct).toMatchObject({ ok: false, error: { code: 'reply_only_wake' } })
-    // reply 唤醒不能建交付任务：经绑定的 MCP 工具，task_create 与 brief_update 同样 reply_only_wake。
+    // reply 唤醒不能建交付任务：经绑定的 MCP 工具，task_create 同样 reply_only_wake。
     expect(call.others?.task_create).toMatchObject({
-      ok: false,
-      error: { code: 'reply_only_wake' },
-    })
-    expect(call.others?.brief_update).toMatchObject({
       ok: false,
       error: { code: 'reply_only_wake' },
     })

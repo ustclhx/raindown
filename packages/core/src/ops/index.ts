@@ -1,5 +1,4 @@
 import { VERDICT_LABEL } from '../outcomes/words.ts'
-import { briefUpdateOp } from './brief.ts'
 import { dataPutOp, dataQueryOp } from './data.ts'
 import {
   taskAcceptOp,
@@ -74,7 +73,6 @@ import {
 import { resourceTransferOp, wsBriefOp, wsCreateOp, wsListOp, wsResourcesOp } from './workspace.ts'
 
 export * from './binding.ts'
-export * from './brief.ts'
 export * from './data.ts'
 export * from './delivery.ts'
 export * from './events.ts'
@@ -129,7 +127,6 @@ export const operations = [
   wsResourcesOp,
   resourceTransferOp,
   wsBriefOp,
-  briefUpdateOp,
   askUserOp,
   supervisorTaskProposeOp,
   decisionReviewOp,
