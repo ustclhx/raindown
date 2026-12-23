@@ -92,11 +92,12 @@ export const BotsSection: FC<{ model: BotsSectionModel; now: number }> = ({ mode
               <>
                 最近一次有改动：
                 <Time iso={b.head.at} now={now} />
+                {' · '}
               </>
-            ) : (
-              '还没有存下内容'
+            ) : b.bot.root === undefined ? null : (
+              '还没有存下内容 · '
             )}
-            {' · '}标识 {b.bot.id}
+            标识 {b.bot.id}
           </span>
         </li>
       ))}
@@ -226,6 +227,8 @@ const DONE_TEXT = {
 export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
   const { bot: o, now, history } = model
   const { id, name, root } = o.bot
+  // 只看平台进度的没有文件夹可核对；以前存过的照样能看。
+  const archived = root !== undefined || o.head !== null
   return (
     <Shell title={`${name} 的存档 · Raindown`}>
       <body>
@@ -249,9 +252,11 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
             <p>
               <StatusLine bot={o} now={now} />
             </p>
-            <p class="meta">
-              文件夹 <code>{root}</code>
-            </p>
+            {root === undefined ? null : (
+              <p class="meta">
+                文件夹 <code>{root}</code>
+              </p>
+            )}
             {model.roles.length > 0 ? (
               <p class="meta" data-bot-roles>
                 对应的角色：
@@ -267,11 +272,13 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
                 ))}
               </p>
             ) : null}
-            <form method="post" action={`${botHref(id)}/sync`} class="section-actions">
-              <button type="submit" class="btn primary">
-                现在核对
-              </button>
-            </form>
+            {root === undefined ? null : (
+              <form method="post" action={`${botHref(id)}/sync`} class="section-actions">
+                <button type="submit" class="btn primary">
+                  现在核对
+                </button>
+              </form>
+            )}
             {o.status.failure === 'emptied' ? (
               <form
                 method="post"
@@ -289,69 +296,81 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
               </form>
             ) : null}
           </section>
-          <Skips
-            skips={o.skipped}
-            state={botState(o)}
-            succeeded={o.status.last_success_at !== null}
-          />
-          <section data-section="files">
-            <h2>现在存着的文件</h2>
-            {model.files.length === 0 ? (
-              <p class="empty-note">
-                {o.head ? '最近一版里没有文件，以前的在下面的“历史版本”里。' : '还没有存下文件。'}
-              </p>
-            ) : (
-              <details>
-                <summary>{model.files.length} 个文件</summary>
-                <ul class="bot-files">
-                  {model.files.map((f) => (
-                    <li>
-                      <code>{f.path}</code> <span class="sid">{sizeText(f.bytes)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            )}
-          </section>
-          <section id="history" data-section="history">
-            <h2>历史版本</h2>
-            {history === null ? (
-              <p class="empty-note">历史版本暂时读不出来，请稍后刷新再看。</p>
-            ) : history.versions.length === 0 ? (
-              <p class="empty-note">还没有存下任何版本。</p>
-            ) : (
-              <ul class="samples">
-                {history.versions.map((v, i) => (
-                  <li data-version={v.commit}>
-                    <a href={versionHref(id, v.commit)}>
-                      {versionText(v.files, !history.more && i === history.versions.length - 1)}
-                    </a>
-                    <span class="meta">
-                      <Time iso={v.at} now={now} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {history && (history.older || history.more) ? (
-              <p class="lead-actions section-actions">
-                {history.older ? (
-                  <a class="btn secondary small" href={`${botHref(id)}#history`} data-page="newest">
-                    回到最新的
-                  </a>
+          {root === undefined ? null : (
+            <Skips
+              skips={o.skipped}
+              state={botState(o)}
+              succeeded={o.status.last_success_at !== null}
+            />
+          )}
+          {archived ? (
+            <>
+              <section data-section="files">
+                <h2>现在存着的文件</h2>
+                {model.files.length === 0 ? (
+                  <p class="empty-note">
+                    {o.head
+                      ? '最近一版里没有文件，以前的在下面的“历史版本”里。'
+                      : '还没有存下文件。'}
+                  </p>
+                ) : (
+                  <details>
+                    <summary>{model.files.length} 个文件</summary>
+                    <ul class="bot-files">
+                      {model.files.map((f) => (
+                        <li>
+                          <code>{f.path}</code> <span class="sid">{sizeText(f.bytes)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </section>
+              <section id="history" data-section="history">
+                <h2>历史版本</h2>
+                {history === null ? (
+                  <p class="empty-note">历史版本暂时读不出来，请稍后刷新再看。</p>
+                ) : history.versions.length === 0 ? (
+                  <p class="empty-note">还没有存下任何版本。</p>
+                ) : (
+                  <ul class="samples">
+                    {history.versions.map((v, i) => (
+                      <li data-version={v.commit}>
+                        <a href={versionHref(id, v.commit)}>
+                          {versionText(v.files, !history.more && i === history.versions.length - 1)}
+                        </a>
+                        <span class="meta">
+                          <Time iso={v.at} now={now} />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {history && (history.older || history.more) ? (
+                  <p class="lead-actions section-actions">
+                    {history.older ? (
+                      <a
+                        class="btn secondary small"
+                        href={`${botHref(id)}#history`}
+                        data-page="newest"
+                      >
+                        回到最新的
+                      </a>
+                    ) : null}
+                    {history.more ? (
+                      <a
+                        class="btn secondary small"
+                        href={`${botHref(id)}?before=${history.versions.at(-1)?.commit}#history`}
+                        data-page="older"
+                      >
+                        更早的版本
+                      </a>
+                    ) : null}
+                  </p>
                 ) : null}
-                {history.more ? (
-                  <a
-                    class="btn secondary small"
-                    href={`${botHref(id)}?before=${history.versions.at(-1)?.commit}#history`}
-                    data-page="older"
-                  >
-                    更早的版本
-                  </a>
-                ) : null}
-              </p>
-            ) : null}
-          </section>
+              </section>
+            </>
+          ) : null}
         </main>
       </body>
     </Shell>

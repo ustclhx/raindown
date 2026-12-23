@@ -95,6 +95,28 @@ describe('角色页"bot 的存档"一节', () => {
   })
 })
 
+test('只看平台进度的 bot：两页都写明不存档，没有文件夹、核对按钮和空着的几节；以前存过的照样能看', async () => {
+  const only = (id: string, head: null | undefined) => {
+    const d = botDetail(id, head === null ? { head, files: [] } : {})
+    const { root: _, ...bot } = d.bot
+    return { ...d, bot, skipped: [] }
+  }
+  const e = await setup(fakeBots([only('watcher', null), only('had-archive', undefined)]))
+  const list = await e.open('/ui/roles')
+  expect(stateOf(list.html, 'watcher')).toBe('none')
+  expect(list.text).toMatch(/只看平台进度，不存档 标识 watcher/)
+  const sections = (html: string) => [...html.matchAll(/data-section="([a-z]+)"/g)].map((m) => m[1])
+  const page = await e.open('/ui/bots/watcher')
+  expect(page.text).toContain('只看平台进度，不存档')
+  expect([page.text.includes('文件夹'), page.html.includes('/sync"')]).toEqual([false, false])
+  expect(sections(page.html)).toEqual(['status'])
+  expect(sections((await e.open('/ui/bots/had-archive')).html)).toEqual([
+    'status',
+    'files',
+    'history',
+  ])
+})
+
 describe('详情页', () => {
   test('写明现在存着什么、没收什么和为什么、历史版本；对应的角色能点过去', async () => {
     const f = fakeBots([
