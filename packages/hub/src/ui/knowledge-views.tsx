@@ -13,6 +13,8 @@ import {
 } from './knowledge-form.ts'
 import type { MeasureFormInfo } from './measure-form.ts'
 import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
+import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
+import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
 import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
 
@@ -208,12 +210,18 @@ export interface KbListModel {
   slug: KbTierSlug
   /** 筛选：null 为全部，`global` 为不属于任何项目的。 */
   filter: string | null
-  workspaces: string[]
+  projects: ProjectNames
   /** null：读不到知识库。 */
   rows: KbListRow[] | null
   /** 外部调研里过了保质期的（另列）。 */
   expired: KbListRow[]
 }
+
+/**
+ * 内部知识和技能不写项目就是全局，和写着 `ws/global` 是一回事：筛选里合成一个"全局"。
+ * 规范不写项目是"所有项目"，外部调研一定写项目，两种都不合并。
+ */
+export const mergesGlobal = (slug: KbTierSlug) => slug === 'internal' || slug === 'skills'
 
 const filterHref = (slug: KbTierSlug, ws: string | null) => kbTierHref(slug, ws)
 
@@ -221,6 +229,7 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
   const { slug } = model
   const name = TIER_TEXT[slug].name
   const research = slug === 'research'
+  const chips = model.projects.refs.filter((ref) => !(mergesGlobal(slug) && ref === GLOBAL_REF))
   const Row: FC<{ row: KbListRow }> = ({ row }) => (
     <li data-entry={row.id}>
       <a href={kbEntryHref(row.id)}>{row.title}</a>
@@ -231,7 +240,14 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
         </>
       ) : null}
       <span class="meta">
-        <code>{row.id}</code> · {row.workspace ?? (slug === 'norms' ? '所有项目' : '全局')}
+        <code>{row.id}</code> ·{' '}
+        {slug === 'skills'
+          ? workspaceText('skill', row.workspace ?? '', model.projects)
+          : row.workspace === null
+            ? slug === 'norms'
+              ? '所有项目'
+              : '全局'
+            : model.projects.of(row.workspace)}
         {row.facts.map((f) => ` · ${f}`).join('')}
       </span>
       {row.summary ? <span class="meta summary">{row.summary}</span> : null}
@@ -269,9 +285,9 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
             {slug === 'norms' ? '所有项目' : '全局'}
           </a>
         )}
-        {model.workspaces.map((ws) => (
+        {chips.map((ws) => (
           <a href={filterHref(slug, ws)} aria-current={ws === model.filter ? 'true' : undefined}>
-            {ws}
+            {model.projects.of(ws)}
           </a>
         ))}
       </nav>
@@ -552,7 +568,7 @@ export interface KbFormModel {
   choose_type: boolean
   /** 选种类的链接要带上的参数（项目、出处）。 */
   carry: string
-  workspaces: string[]
+  projects: ProjectNames
   deliverables: { value: string; label: string }[]
   checks: { value: string; label: string }[]
   /** 决策的成效目标要的数据源与日期（只有决策有）。 */
@@ -723,7 +739,9 @@ const Select: FC<{
       <select id={`kb-${name}`} name={name} required={required}>
         {known ? null : (
           <option value={value === '' ? '' : value} selected>
-            {value === '' ? '请选择' : `${value}（现在的设置）`}
+            {value === ''
+              ? '请选择'
+              : `${name === 'workspace' ? model.projects.of(value) : value}（现在的设置）`}
           </option>
         )}
         {options.map((o) => (
@@ -756,16 +774,24 @@ const ReadOnly: FC<{ model: KbFormModel; name: FieldKey; value: Child; help?: st
 const options = (map: Record<string, string>) =>
   Object.entries(map).map(([value, label]) => ({ value, label }))
 
-/** 项目（空串）的说法：规范是所有项目，其余是全局。 */
-const workspaceText = (tier: KbFormTier, ws: string) =>
-  ws !== '' ? ws : tier === 'norm' ? '所有项目' : '全局（不属于某个项目）'
+// 技能不填项目和指定全局项目在列表中一起筛选，但建任务时适用范围不同。
+export function workspaceText(tier: KbFormTier, ws: string, projects: ProjectNames): string {
+  if (tier === 'skill') {
+    if (!ws) return '全局（各项目的任务都能用）'
+    if (ws === GLOBAL_REF) return `${projects.of(ws)}（仅限全局项目的任务）`
+  }
+  return ws !== '' ? projects.of(ws) : tier === 'norm' ? '所有项目' : '全局（不属于某个项目）'
+}
 
-const workspaceOptions = (model: KbFormModel) => [
-  ...(model.tier === 'norm' || model.tier === 'skill' || model.values.type === 'note'
-    ? [{ value: '', label: workspaceText(model.tier, '') }]
-    : []),
-  ...model.workspaces.map((w) => ({ value: w, label: w })),
-]
+const workspaceOptions = (model: KbFormModel) => {
+  const note = model.tier === 'internal' && model.values.type === 'note'
+  const optional = model.tier === 'norm' || model.tier === 'skill' || note
+  // 笔记只列一个全局选项，整理调研或报错回填时保留原来的提交值。
+  const refs = optional ? ['', ...model.projects.refs] : model.projects.refs
+  return refs
+    .filter((ref) => !note || ref !== (model.values.workspace === GLOBAL_REF ? '' : GLOBAL_REF))
+    .map((ref) => ({ value: ref, label: workspaceText(model.tier, ref, model.projects) }))
+}
 
 const SOURCE_KINDS =
   '可填网址、文件位置、另一条知识的地址（如 norms/no-secrets）、task:<任务编号>，或“用户确认（2026-12-01）”。'
@@ -961,7 +987,7 @@ const Field: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
         mode === 'new' &&
         type === 'decision' &&
         values.workspace &&
-        model.workspaces.includes(values.workspace)
+        model.projects.refs.includes(values.workspace)
       )
         return (
           <>
@@ -969,7 +995,7 @@ const Field: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
             <ReadOnly
               model={model}
               name="workspace"
-              value={values.workspace}
+              value={model.projects.of(values.workspace)}
               help="要换项目，请返回项目选择页重新填写。"
             />
           </>
@@ -978,7 +1004,7 @@ const Field: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
         <ReadOnly
           model={model}
           name="workspace"
-          value={workspaceText(tier, values.workspace)}
+          value={workspaceText(tier, values.workspace, model.projects)}
           help="建好后不能换项目；要换请新建一条并删掉旧的。"
         />
       ) : (
@@ -1129,7 +1155,7 @@ function draftValue(model: KbFormModel, key: FieldKey): string {
     case 'check':
       return pick(model.checks, d.check)
     case 'workspace':
-      return model.mode === 'edit' ? '' : workspaceText(model.tier, d.workspace)
+      return model.mode === 'edit' ? '' : workspaceText(model.tier, d.workspace, model.projects)
     case 'type':
       return ''
     case 'resource_kind':
@@ -1240,18 +1266,18 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
         !model.error ? (
         <section>
           <h2>这条决策属于哪个项目？</h2>
-          {model.workspaces.length === 0 ? (
-            <p>
-              还没有项目。请先<a href="/ui/projects/new">新建项目</a>，再回来写决策。
+          {hasOwnProject(model.projects.refs) ? null : (
+            <p class="empty-note" data-empty="projects">
+              你还没有建过项目。请先<a href={NEW_PROJECT_HREF}>新建项目</a>，再回来写决策。
             </p>
-          ) : null}
+          )}
           <ul class="role-list">
-            {model.workspaces.map((ws) => (
+            {model.projects.refs.map((ws) => (
               <li>
                 <a
                   href={`/ui/knowledge/new?tier=internal&type=decision&workspace=${encodeURIComponent(ws)}${model.carry}`}
                 >
-                  {ws}
+                  {model.projects.of(ws)}
                 </a>
               </li>
             ))}

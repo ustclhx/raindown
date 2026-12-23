@@ -4,11 +4,13 @@ import {
   ENDPOINTS,
   exitInboxItem,
   fail,
+  hideSecrets,
   INBOX_ACTIONS,
   INBOX_LEVELS,
   type InboxItemView,
   inboxActData,
   listPrincipals,
+  NO_REGISTERED_SECRETS,
   ok,
   readPrincipal,
   redactSecrets,
@@ -31,6 +33,7 @@ import { APP_CSS, APP_JS, ICON_SVG } from './assets.ts'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
 import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
+import { loadProjectNames } from './project-names.ts'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
@@ -183,7 +186,12 @@ function withoutWorkspacePrefix(title: string, workspace: string | null): string
     : title
 }
 
-async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardModel> {
+async function boardModel(
+  deps: InboxActionDeps,
+  now: number,
+  hide: (text: string) => string,
+): Promise<BoardModel> {
+  const projects = await loadProjectNames(deps.home, hide)
   const levels = Object.fromEntries(INBOX_LEVELS.map((l) => [l, [] as UiItem[]])) as Record<
     (typeof INBOX_LEVELS)[number],
     UiItem[]
@@ -213,6 +221,7 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
           ? deps.ledger.getSuggestion(item.source_ref)?.by
           : undefined
       levels[item.level].push({
+        project: item.workspace === null ? null : projects.of(item.workspace),
         item: { ...item, options: [], actions: [] },
         title: item.source === 'suggestion' ? '含外部内容的建议' : '含外部内容',
         body: by ? byText(personLabel(`role:${by}`, await roleNames())) : '',
@@ -236,6 +245,7 @@ async function boardModel(deps: InboxActionDeps, now: number): Promise<BoardMode
       }
     }
     const entry: UiItem = {
+      project: item.workspace === null ? null : projects.of(item.workspace),
       item,
       // 建议条目的标签已写"建议"，标题不再重复。
       title: redactSecrets(
@@ -301,6 +311,10 @@ export function createUiApp(deps: UiAppDeps): Hono {
 
   const session = (c: Context) => getCookie(c, SESSION_COOKIE)
   const authed = (c: Context) => deps.sessions.valid(session(c))
+  const inbox = () =>
+    boardModel(deps.inbox, now(), (text) =>
+      hideSecrets(text, deps.delivery?.registeredSecrets ?? NO_REGISTERED_SECRETS),
+    )
 
   app.get('/static/app.css', (c) => {
     c.header('Cache-Control', 'no-cache')
@@ -341,13 +355,13 @@ export function createUiApp(deps: UiAppDeps): Hono {
 
   app.get('/inbox', async (c) => {
     if (!authed(c)) return login(c)
-    return c.html(page(<BoardPage model={await boardModel(deps.inbox, now())} />))
+    return c.html(page(<BoardPage model={await inbox()} />))
   })
 
   /** 局部刷新用的片段。 */
   app.get('/items', async (c) => {
     if (!authed(c)) return uiError(c, 401, 'unauthorized', '会话无效，请运行 raindown ui 重新登录')
-    return c.html(<Board model={await boardModel(deps.inbox, now())} />)
+    return c.html(<Board model={await inbox()} />)
   })
 
   app.post('/items/:id/act', async (c) => {
@@ -401,6 +415,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
       ? createOutcomePages({
           ...deps.outcomes,
           ledger: deps.inbox.ledger,
+          home: deps.inbox.home,
           registeredSecrets: deps.delivery.registeredSecrets,
           now,
         })

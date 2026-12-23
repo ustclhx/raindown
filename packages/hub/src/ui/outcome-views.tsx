@@ -216,6 +216,8 @@ export const ProjectOutcomes: FC<{ model: ProjectOutcomesModel }> = ({ model }) 
 
 export interface OutcomePageModel {
   detail: OutcomesShowData
+  /** 项目名称。 */
+  project: string
   /** 决策条目还在不在知识库里。 */
   decision: DecisionPresence
   /** 观察中的才有："下次判定：12 月 23 日 08:30" */
@@ -320,7 +322,7 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
           <Crumbs
             trail={[
               { label: '项目', href: '/ui/projects' },
-              { label: o.workspace, href: projectPagePath(o.workspace) },
+              { label: model.project, href: projectPagePath(o.workspace) },
               { label: '成效' },
             ]}
           />

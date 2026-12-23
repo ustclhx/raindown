@@ -12,7 +12,6 @@ import {
   KNOWLEDGE_KIND_TEXT,
   listDeliverables,
   listPrincipals,
-  loadWorkspaces,
   localDate,
   PATROL_KINDS,
   type PatrolKind,
@@ -72,7 +71,9 @@ import {
   KbPatrolPage,
   type KbTierSlug,
   kbEditHref,
+  mergesGlobal,
   SLUG_OF_TIER,
+  workspaceText,
 } from './knowledge-views.tsx'
 import {
   headerMeasureWords,
@@ -84,6 +85,7 @@ import {
   withMeasureDefaults,
 } from './measure-form.ts'
 import { absoluteTime, kbEntryHref } from './page.tsx'
+import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError, personLabel } from './task-views.tsx'
 import { webWording } from './wording.tsx'
@@ -239,10 +241,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       ),
     )
 
-  const workspaceRefs = async (): Promise<string[]> => {
-    const loaded = await loadWorkspaces(deps.home)
-    return loaded.ok ? loaded.data.workspaces.map((w) => w.ref) : []
-  }
+  const projectNames = () => loadProjectNames(deps.home, hide)
 
   const roleNames = async () => {
     const { entries } = await listPrincipals(deps.home)
@@ -304,6 +303,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   app.get('/knowledge/patrol', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
     const r = await patrolHeadCommit(deps.home, { today: today() })
+    const projects = await projectNames()
     // 还没有任何提交：没有生效的知识，也就没有要整理的。
     const groups: KbPatrolGroup[] | null = r.ok
       ? PATROL_KINDS.flatMap((kind) => {
@@ -318,7 +318,12 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
               items: items.map((i) => ({
                 // 外部调研只写标识（不读标题），旧格式文件没有条目页。
                 id: i.id,
-                target: i.target ?? null,
+                target:
+                  i.target === undefined
+                    ? null
+                    : kind === 'norm_too_long'
+                      ? projects.inText(i.target)
+                      : i.target,
                 href:
                   kind === 'legacy' || kind === 'invalid' || classifyEntryId(i.id) === null
                     ? null
@@ -374,9 +379,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       }).entries.flatMap((e) => (e.ok ? [e] : [])),
     )
 
-  const formModel = async (
-    base: Omit<KbFormModel, 'workspaces' | 'deliverables' | 'checks' | 'measure'>,
-  ): Promise<KbFormModel> => {
+  type FormBase = Omit<KbFormModel, 'projects' | 'deliverables' | 'checks' | 'measure'> & {
+    projects?: ProjectNames
+  }
+  const formModel = async (base: FormBase): Promise<KbFormModel> => {
     const listed = listDeliverables(deps.home, {
       registry: CHECKERS,
       registeredSecrets: deps.registeredSecrets,
@@ -391,7 +397,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const decision = base.tier === 'internal' && base.values.type === 'decision'
     return hideAll({
       ...base,
-      workspaces: await workspaceRefs(),
+      projects: base.projects ?? (await projectNames()),
       deliverables: valid,
       checks: checkOptions(base.values.check),
       measure: decision
@@ -404,11 +410,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     })
   }
 
-  const renderForm = async (
-    c: Context,
-    base: Omit<KbFormModel, 'workspaces' | 'deliverables' | 'checks' | 'measure'>,
-    status = 200,
-  ) => {
+  const renderForm = async (c: Context, base: FormBase, status = 200) => {
     const model = await formModel(base)
     if (base.mode === 'edit' && JSON.stringify(model.values) !== JSON.stringify(base.values))
       return messagePage(c, 409, '无法完整显示这条知识', {
@@ -448,8 +450,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     // 整理成内部知识：只带项目与出处，不带标题、摘要和正文。
     const workspace = q.workspace ?? ''
     const source = q.source ?? ''
-    const ws = await workspaceRefs()
-    if (ws.includes(workspace)) values.workspace = workspace
+    const projects = await projectNames()
+    if (projects.refs.includes(workspace)) values.workspace = workspace
     if (source !== '' && classifyEntryId(source)?.kind === 'research') values.sources = source
     const type = q.type ?? ''
     if (tier === 'internal' && Object.hasOwn(INTERNAL_TYPE_TEXT, type))
@@ -466,6 +468,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       id: null,
       base: null,
       values: prefilled,
+      projects,
       problems: new Map(),
       error: null,
       choose_type: tier === 'internal' && values.type === '',
@@ -711,6 +714,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   const fieldsOf = (
     e: TrustedEntry,
     sources: readonly MeasureSourceOption[],
+    projects: ProjectNames,
   ): KbEntryModel['fields'] => {
     const h = e.header as Record<string, unknown>
     const ws = entryWorkspace(e)
@@ -720,7 +724,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         { label: '摘要', value: e.header.summary },
         { label: '版本', value: String(e.header.version) },
         { label: '生效日期', value: e.header.effective_on },
-        { label: '适用的项目', value: ws ?? '所有项目' },
+        { label: '适用的项目', value: ws === null ? '所有项目' : projects.of(ws) },
         {
           label: '适用的交付约定',
           value: e.header.deliverables
@@ -752,7 +756,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       const out = [
         { label: '种类', value: INTERNAL_TYPE_TEXT[type] ?? type },
         { label: '摘要', value: e.header.summary },
-        { label: '项目', value: ws ?? '全局' },
+        { label: '项目', value: ws === null ? '全局' : projects.of(ws) },
         {
           label: '出处',
           value:
@@ -806,7 +810,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     }
     return [
       { label: '描述', value: e.header.description },
-      { label: '项目', value: ws ?? '全局' },
+      { label: '项目', value: workspaceText('skill', ws ?? '', projects) },
       { label: '显示版本', value: skillVersionOf(e.header) ?? '没写' },
       ...(e.header.license ? [{ label: '许可证', value: e.header.license }] : []),
       ...(e.header.compatibility ? [{ label: '适用环境', value: e.header.compatibility }] : []),
@@ -913,7 +917,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         title: t(r.title),
         fields: [
           { label: '摘要', value: t(r.summary) },
-          { label: '项目', value: r.workspace },
+          { label: '项目', value: (await projectNames()).of(r.workspace) },
           { label: '出处', value: r.sources.map(t).join('；') },
           {
             label: '谁写的',
@@ -956,7 +960,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         id,
         slug: SLUG_OF_TIER[e.tier],
         title: e.tier === 'skill' ? e.header.name : e.header.title,
-        fields: fieldsOf(e, await internalSources(deps.home)),
+        fields: fieldsOf(e, await internalSources(deps.home), await projectNames()),
         other: otherOf(e),
         body: e.body,
         skill: null,
@@ -1100,10 +1104,14 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (!gate.authed(c)) return gate.login(c)
     const slug = c.req.param('tier') ?? ''
     if (!isSlug(slug)) return notFound(c)
-    const filter = c.req.query('workspace') || null
+    const asked = c.req.query('workspace') || null
+    const filter = asked === GLOBAL_REF && mergesGlobal(slug) ? 'global' : asked
     const snap = await readKbSnapshot(deps.home, today())
     const keep = (ws: string | null) =>
-      filter === null || (filter === 'global' ? ws === null : ws === filter)
+      filter === null ||
+      (filter === 'global'
+        ? ws === null || (mergesGlobal(slug) && ws === GLOBAL_REF)
+        : ws === filter)
     let rows: KbListRow[] | null = null
     let expired: KbListRow[] = []
     if (snap.ok) {
@@ -1128,7 +1136,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const model = hideAll({
       slug,
       filter,
-      workspaces: await workspaceRefs(),
+      projects: await projectNames(),
       rows,
       expired,
     })

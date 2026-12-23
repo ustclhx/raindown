@@ -17,7 +17,6 @@ import {
   isTerminalStatus,
   listDeliverables,
   listPrincipals,
-  loadWorkspaces,
   localDate,
   MISCONFIGURED_TEXT,
   quotedCapability,
@@ -70,6 +69,7 @@ import {
 } from './forms.ts'
 import { readKbSnapshot, taskKnowledgeView } from './knowledge-read.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
+import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import {
   type BlockedInfo,
   type BoardCard,
@@ -251,7 +251,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   const namesOf = (roles: readonly { id: string; name: string }[]): RoleNames =>
     new Map(roles.map((r) => [r.id, hide(r.name)] as const))
 
-  const card = (task: TaskView, names: RoleNames): BoardCard => {
+  const card = (task: TaskView, names: RoleNames, projects: ProjectNames): BoardCard => {
     const stage = readTaskStage(ledger, task)
     const marks = ledger.taskObservation(task.id)
     const c = task.contract
@@ -265,6 +265,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       id: task.id,
       goal: c.goal,
       workspace: task.workspace,
+      project: projects.of(task.workspace),
       kind: c.kind,
       status: task.status,
       stage,
@@ -284,10 +285,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     }
   }
 
-  const workspaceRefs = async (): Promise<string[]> => {
-    const loaded = await loadWorkspaces(deps.home)
-    return loaded.ok ? loaded.data.workspaces.map((w) => w.ref) : []
-  }
+  const projectNames = () => loadProjectNames(deps.home, hide)
 
   app.get('/board', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
@@ -313,7 +311,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     // 完成列：项目筛选在截断之前（第 2 节的完成列查询）。
     const done = ledger.recentFinishedTasks({ ...filter, limit: BOARD_DONE_LIMIT })
     const names = namesOf(await loadRoles())
-    const cards = hideDeep([...open, ...done].map((t) => card(t, names)))
+    const projects = await projectNames()
+    const cards = hideDeep([...open, ...done].map((t) => card(t, names, projects)))
     // 待批的建议（D18）：同一个项目筛选；带外部内容的只写固定说明，全文在建议页看。
     const suggestions = hideDeep(
       ledger
@@ -321,6 +320,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         .map((s) => ({
           id: s.id,
           workspace: s.workspace,
+          project: projects.of(s.workspace),
           goal:
             s.payload.provenance === undefined
               ? s.payload.kind === 'kb_diff'
@@ -334,7 +334,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const model = {
       layout,
       workspace: workspace === null ? null : hide(workspace),
-      workspaces: hideDeep(await workspaceRefs()),
+      projects,
       cards,
       suggestions,
       reminders: ledger.listInboxItems({ state: 'open', limit: -1 }).length,
@@ -357,10 +357,10 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const deliverables = listed.entries.flatMap((e) =>
       e.ok ? [{ name: e.name, title: e.title, version: e.version }] : [],
     )
-    const workspaces = await workspaceRefs()
+    const projects = await projectNames()
     const roles = await loadRoles()
     // 指给谁（add-bot-access D8）：每个项目下能进它的角色；登记了叫醒方式的标“已设为收通知”。
-    const assignees = workspaces
+    const assignees = projects.refs
       .map((ws) => ({
         workspace: ws,
         roles: roles
@@ -389,7 +389,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         )
       : null
     return {
-      workspaces: hideDeep(workspaces),
+      projects,
       skills: hideDeep(skills),
       deliverables: hideDeep(deliverables),
       assignees: hideDeep(assignees),
@@ -405,7 +405,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     if (!gate.authed(c)) return gate.login(c)
     const model = await newTaskModel({
       // 没指定项目时预选第一个，和浏览器原本的默认一致；约定预选 general。
-      workspace: c.req.query('workspace') ?? (await workspaceRefs())[0] ?? '',
+      workspace: c.req.query('workspace') ?? GLOBAL_REF,
       goal: '',
       deliverable: 'general',
       context: '',
@@ -537,7 +537,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     task: TaskView,
     ctx: Awaited<ReturnType<typeof roleContext>>,
     extra: TaskExtra = {},
-  ): TaskPageModel => {
+  ): Omit<TaskPageModel, 'project'> => {
     const events = ledger.taskEvents(task.id)
     const terminal = ['done', 'failed', 'cancelled'].includes(task.status)
     const stage = terminal ? null : stageFromEvents(task, events)
@@ -693,7 +693,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       permitTask?.external ? redactDeep(value, sanitizeExternal) : value
     const model: Omit<
       TaskPageModel,
-      'submit' | 'decision' | 'names' | 'evidence_acks' | 'knowledge'
+      'submit' | 'decision' | 'names' | 'evidence_acks' | 'knowledge' | 'project'
     > = hideDeep({
       task,
       stage,
@@ -795,7 +795,15 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     // 现读角色之后按最新状态出页面：读角色期间任务可能已经变了。
     const fresh = ledger.getTask(task.id) ?? task
     return c.html(
-      page(<TaskPage model={{ ...taskModel(fresh, ctx, extra), knowledge }} />),
+      page(
+        <TaskPage
+          model={{
+            ...taskModel(fresh, ctx, extra),
+            project: (await projectNames()).of(fresh.workspace),
+            knowledge,
+          }}
+        />,
+      ),
       status as ContentfulStatusCode,
     )
   }

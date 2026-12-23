@@ -10,8 +10,11 @@
  * `ui-knowledge.test.ts` 走知识页各页、审知识修改的五种状态、带规范与技能的任务页、角色页的经验与日报页。
  */
 
+const PROJECT_REF = /\bws\/[a-z0-9]/
+
 /** 禁用的写法 → 网页上该怎么写。报错原样给出这句，照着改即可。 */
 export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
+  [PROJECT_REF, '项目写名称：用 ui/project-names.ts 的 ProjectNames（of、list、inText）'],
   [/鉴权/, '写成“密钥”（带密钥／不带密钥）；core 的说明文字经 webWording 换掉'],
   [/密钥引用/, '写成“密钥位置”或“密钥存放的位置”'],
   [/监听/, '写成“启动好”或“只能从这台电脑访问”'],
@@ -94,9 +97,16 @@ export function visibleText(html: string): string {
 /** 一页里违反规矩的地方：只写规则和该怎么改，不带页面原文。 */
 export function webWordingProblems(html: string): { word: string; problem: string }[] {
   const text = visibleText(html)
+  const labels = [...html.matchAll(/<[^>]+>/g)]
+    .flatMap(([tag]) =>
+      [...tag.matchAll(/\s(?:title|label|aria-label|alt|placeholder)="([^"]*)"/gi)].map(
+        (m) => m[1],
+      ),
+    )
+    .join(' ')
   const out: { word: string; problem: string }[] = []
   for (const [re, fix] of FORBIDDEN_WEB_WORDS) {
-    const m = re.exec(text)
+    const m = re.exec(re === PROJECT_REF ? `${text} ${labels}`.replaceAll('&#47;', '/') : text)
     if (!m) continue
     out.push({ word: re.source, problem: `命中规则 ${re.source}，${fix}` })
   }

@@ -17,6 +17,7 @@ import type { FC } from 'hono/jsx'
 import { KB_PATROL } from './knowledge-views.tsx'
 import { ReportOutcomes } from './outcome-views.tsx'
 import { Crumbs, Shell } from './page.tsx'
+import type { ProjectNames } from './project-names.ts'
 import { reportAnchor, sourceHref } from './source-views.tsx'
 import { TopBar } from './task-views.tsx'
 
@@ -37,6 +38,7 @@ export interface ReportPageModel {
   next: string | null
   /** 这一天没有日报时，最近的一份在哪天。 */
   latest: string | null
+  projects: ProjectNames
   /** 数据源现在的名字（按标识）；已删或设置读不出的不在里面，页面只写标识。 */
   names: ReadonlyMap<string, string>
   /** 这份日报成效一节里每一份的成效记录（按编号；找不到的只写日报里的标题与结论）。 */
@@ -89,7 +91,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
 
       {byProject(r.sources).map(([ref, rows]) => (
         <section id={reportAnchor(ref)} data-project={ref}>
-          <h2>{ref}</h2>
+          <h2>{model.projects.of(ref)}</h2>
           <p class="meta">{new Set(rows.map((s) => s.id)).size} 个数据源</p>
           <ul class="samples">
             {rows.map((s) => (

@@ -42,6 +42,7 @@ import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } fro
 import { kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
 import { headerMeasureWords, internalSources } from './measure-form.ts'
+import { loadProjectNames } from './project-names.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError, personLabel, taskHref } from './task-views.tsx'
@@ -128,6 +129,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     problems: [],
   })
 
+  const projectNames = () => loadProjectNames(deps.home, hide)
+
   const roles = async (): Promise<Principal[]> => {
     const { entries } = await listPrincipals(deps.home)
     return entries.flatMap((e) => (e.ok ? [e.principal] : []))
@@ -160,7 +163,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       if (!now.ok) out.push(`${who}现在不能用了（已删除，或角色文件有问题）`)
       else {
         const p = now.data
-        if (!p.workspaces.includes(workspace)) out.push(`${who}已不能进项目 ${workspace}`)
+        if (!p.workspaces.includes(workspace))
+          out.push(`${who}已不能进项目“${(await projectNames()).of(workspace)}”`)
         else if (!sameList(p.workspaces, seen.assignee.workspaces)) out.push(`${who}能进的项目变了`)
         if (!sameList(p.can, seen.assignee.can)) out.push(`${who}权限变了`)
         if (p.kind !== seen.assignee.kind) out.push(`${who}类别变了`)
@@ -292,7 +296,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const model: KbReviewModel = {
       id,
       state: d.suggestion.state,
-      workspace: d.suggestion.workspace,
+      project: (await projectNames()).of(d.suggestion.workspace),
       by: hide(personLabel(`role:${d.suggestion.by}`, (await lookups()).names)),
       by_in_scope: d.by_in_scope,
       created_at: d.suggestion.created_at,
@@ -488,6 +492,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       id: d.suggestion.id,
       state: d.suggestion.state,
       workspace: d.suggestion.workspace,
+      project: (await projectNames()).of(d.suggestion.workspace),
       by: personLabel(`role:${d.suggestion.by}`, names),
       by_in_scope: d.by_in_scope,
       created_at: d.suggestion.created_at,

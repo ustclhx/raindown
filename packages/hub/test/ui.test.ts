@@ -223,7 +223,7 @@ describe('在页面上批准', () => {
     // 标题开头的 [workspace] 与卡片上的 workspace 标签重复，页面上去掉。
     expect(item.title.startsWith('[ws/demo] ')).toBe(true)
     expect(html).toContain(`<h3 class="title">${item.title.slice('[ws/demo] '.length)}</h3>`)
-    expect(html).toContain('<span class="ws">ws/demo</span>')
+    expect(html).toContain('<span class="ws">demo</span>')
     expect(html).toContain(`data-id="${item.id}"`)
     expect(html).toContain('data-act="approve"')
     expect(html).toContain('data-act="deny"')

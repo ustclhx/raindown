@@ -48,6 +48,8 @@ export interface SuggestionPageModel {
   id: string
   state: SuggestionState
   workspace: string
+  /** 项目名称。 */
+  project: string
   /** 提议的角色（"角色 名字（标识）"）。 */
   by: string
   /** 提议的角色此刻是否还在这个项目。 */
@@ -294,7 +296,7 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
           <Crumbs
             trail={[
               { label: '项目', href: '/ui/projects' },
-              { label: model.workspace, href: projectHref(model.workspace) },
+              { label: model.project, href: projectHref(model.workspace) },
               { label: '建议' },
             ]}
           />
@@ -314,7 +316,7 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
           ) : null}
           <h1 class="goal">{model.external ? '含外部内容的建议' : headline(model.goal, 60)}</h1>
           <p class="sid">
-            <code>{model.id}</code> · {model.workspace} · {model.by} 提的 ·{' '}
+            <code>{model.id}</code> · {model.project} · {model.by} 提的 ·{' '}
             <Time iso={model.created_at} now={model.now} /> ·{' '}
             <span data-state={model.state}>{SUGGESTION_STATE_TEXT[model.state]}</span>
             {model.external ? (
@@ -373,6 +375,8 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
 export interface SuggestionCard {
   id: string
   workspace: string
+  /** 项目名称。 */
+  project: string
   /** 目标（一行）；带外部内容的为 null，卡片上只写固定说明。 */
   goal: string | null
   by: string
@@ -390,7 +394,7 @@ export const SuggestionCardView: FC<{ card: SuggestionCard; now: number }> = ({ 
       <a href={suggestionHref(card.id)}>{card.goal ?? '含外部内容的建议，点开看全文'}</a>
     </h3>
     <div class="meta">
-      <span class="ws">{card.workspace}</span>
+      <span class="ws">{card.project}</span>
       <span class="tag">待批的建议</span>
       {card.goal === null ? (
         <span class="tag external" data-external="true" data-badge="external">

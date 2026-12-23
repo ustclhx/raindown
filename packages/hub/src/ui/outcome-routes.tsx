@@ -26,6 +26,7 @@ import {
   type TaskOutcomeLine,
   type TaskSuggestionLine,
 } from './outcome-views.tsx'
+import { loadProjectNames } from './project-names.ts'
 import type { UiGate } from './task-routes.tsx'
 
 /**
@@ -54,6 +55,7 @@ export interface OutcomePagesDeps {
   /** 数据源显示名（度量那句用）；数据源已删时句子里用标识。 */
   names: () => Promise<SourceNames>
   registeredSecrets: RegisteredSecrets
+  home: string
   now: () => number
 }
 
@@ -163,6 +165,7 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
         const detail = detailOf(rec, tallies, await deps.names())
         const model = hideDeep({
           detail,
+          project: (await loadProjectNames(deps.home, hide)).of(rec.workspace),
           progress: rec.state === 'pending' ? progressParts(rec.fixed, tallies) : null,
           decision: await deps.preview.decision(rec.decision, rec.workspace),
           next: rec.state === 'pending' ? nextJudge(rec.judge_on) : null,

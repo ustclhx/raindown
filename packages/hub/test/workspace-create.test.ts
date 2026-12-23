@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { raindownPaths } from '@raindown/core'
 import { type DataHub, dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
@@ -188,5 +188,90 @@ describe('网页新建项目', () => {
     const anonymous = await b.post('/ui/projects', fields, { cookie: '' })
     expect(anonymous.status).not.toBe(303)
     expect(head()).toBe(before)
+  })
+})
+
+describe('网页上用项目名称（add-project-names）', () => {
+  test('建好后，项目列表、项目页、看板、任务与角色表单、任务页、数据源、日报入口都写名称；重名带标识，删掉后退回标识', async () => {
+    const { h, repo, file } = await setup()
+    const b = await browser(h)
+    const create = (id: string, name: string) =>
+      b.post('/ui/projects', { id, name, description: '说明', kind: 'product', repos: repo })
+    // 名称里的标签要转义，不能变成网页内容。
+    const NAME = '示例<b>商店</b>'
+    const SHOWN = '示例&lt;b&gt;商店&lt;/b&gt;'
+    expect((await create('shop', NAME)).status).toBe(303)
+    const made = await b.post('/ui/tasks', {
+      _key: 'web-names-1',
+      workspace: 'ws/shop',
+      goal: '写一份说明',
+      deliverable: 'general',
+    })
+    expect(made.status).toBe(303)
+
+    const list = (await b.get('/ui/projects')).html
+    expect(list).toContain(
+      `<a href="/ui/projects/shop">${SHOWN}</a> <span class="sid">标识 shop</span>`,
+    )
+    expect(list).toContain('<a href="/ui/projects/global">全局</a>')
+    const project = (await b.get('/ui/projects/shop')).html
+    expect(project).toContain(`<title>${SHOWN} · 项目 · Raindown</title>`)
+    expect(project).toContain(`<h1>${SHOWN}</h1>`)
+    expect(project).toContain(`<span aria-current="page">${SHOWN}</span>`)
+    const pages = [
+      '/ui/board?layout=list',
+      '/ui/board?layout=projects',
+      '/ui/tasks/new?workspace=ws%2Fshop',
+      '/ui/roles/new/start',
+      '/ui/projects/shop/sources/new',
+      '/ui/knowledge/internal',
+      '/ui/knowledge/new?tier=internal&type=decision',
+      made.location as string,
+    ]
+    for (const path of pages) {
+      const { status, html } = await b.get(path)
+      expect([path, status, html.includes(SHOWN), html.includes(NAME)]).toEqual([
+        path,
+        200,
+        true,
+        false,
+      ])
+    }
+    // 提交的值、网址仍是标识。
+    expect((await b.get(pages[2] as string)).html).toMatch(/<option value="ws\/shop" selected/)
+
+    writeFileSync(file('shop'), readFileSync(file('shop'), 'utf8').replace(NAME, '改名后'))
+    const board = (await b.get('/ui/board?workspace=ws%2Fshop')).html
+    expect(board).toContain('href="/ui/board?workspace=ws%2Fshop" aria-current="true">改名后</a>')
+    expect(board).toContain('data-workspace="ws/shop"')
+    expect((await b.get('/ui/knowledge/internal')).html).toContain(
+      'href="/ui/knowledge/internal?workspace=ws%2Fshop">改名后</a>',
+    )
+    expect((await b.get('/ui/tasks/new?workspace=ws%2Fshop')).html).toMatch(
+      /<option value="ws\/shop" selected[^>]*>改名后<\/option>/,
+    )
+    writeFileSync(file('shop'), readFileSync(file('shop'), 'utf8').replace('改名后', NAME))
+    expect((await create('shop-b', NAME)).status).toBe(303)
+    const twice = (await b.get('/ui/projects')).html
+    // 列表每行已有标识小字，名称不再重复写；别处带标识。
+    for (const id of ['shop', 'shop-b']) {
+      expect(twice).toContain(`>${SHOWN}</a> <span class="sid">标识 ${id}</span>`)
+      expect((await b.get(`/ui/projects/${id}`)).html).toContain(`<h1>${SHOWN}（${id}）</h1>`)
+    }
+    expect(twice).not.toContain(`${SHOWN}（`)
+
+    rmSync(file('shop-b'))
+    writeFileSync(file('shop'), 'id: shop\n')
+    const gone = await b.get(made.location as string)
+    expect(gone.html).toContain('<dt>项目</dt><dd>shop</dd>')
+  })
+
+  test('还没有自己的项目：新建决策先选项目那一步链到新建页', async () => {
+    const { h, home } = await setup()
+    rmSync(join(raindownPaths(home).config, 'workspaces'), { recursive: true })
+    const b = await browser(h)
+    const r = await b.get('/ui/knowledge/new?tier=internal&type=decision')
+    expect(visibleText(r.html)).toContain('你还没有建过项目')
+    expect(r.html).toContain('<a href="/ui/projects/new">新建项目</a>')
   })
 })
