@@ -575,7 +575,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
  */
 export function validateKbFile(path: string, content: string | Uint8Array): Result<KbFile> {
   const p = classifyBrainPath(path)
-  if (p.kind === 'legacy' || p.kind === 'reserved') {
+  if (p.kind === 'legacy' || p.kind === 'reserved' || p.kind === 'bot_archive') {
     return fail(
       'failure',
       'invalid_path',

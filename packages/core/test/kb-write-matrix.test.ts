@@ -105,6 +105,8 @@ const FIXED_WRITERS: Record<string, string> = {
   removeResearch: 'research/ 下已有的一条外部调研；只有本人，其余 ai_forbidden_file',
   approveKbDiff:
     '一份知识差异指定的那一个可信文件与 index.md、log.md；只由中枢在本人批准（userOnly 接口）时持写锁调用，见 hub/test/kb-diff-approve.test.ts',
+  commitBotArchive:
+    'bots/<标识>/ 下的存档，不是知识；只由核对存档时持写锁调用，见 bot-archive-commit.test.ts',
 }
 
 /** 不是写入口的导出：纯计算、读取、加锁或策略判定，写明原因。 */
@@ -131,6 +133,8 @@ const NOT_WRITERS: Record<string, string> = {
   formatLogLine: '拼出日志行',
   readSecretFile: '只读',
   scanForSecrets: '密钥扫描',
+  archiveProblem: '只读（核对存档目录有没有别的改动）',
+  scanEachForSecrets: '密钥扫描（逐份归因）',
   trustedChangeIssues: '可信条目改动的校验（只读）',
   describeEntryIssues: '拼出校验说明',
   canonicalOnDisk: '只读判定',

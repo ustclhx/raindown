@@ -4,6 +4,7 @@ import { lstat, open, readdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { raindownPaths } from './home.ts'
 import {
+  BOT_ARCHIVE_DIR,
   type BrainPath,
   classifyBrainPath,
   classifyEntryId,
@@ -201,6 +202,8 @@ export async function scanBrain(brainDir: string): Promise<Result<BrainScan>> {
         // 根上：隐藏文件（.git、.gitleaks.toml）是仓库设施；保留名与 research/ 不进枚举。
         if (name.startsWith('.')) continue
         if (name === TIER_DIRS.research) continue
+        // bot 的存档不是知识（add-bot-archive D1）：整棵子树都不进，也不算旧格式文件。
+        if (name === BOT_ARCHIVE_DIR) continue
         if ((RESERVED_DIRS as readonly string[]).includes(name) && type === 'directory') continue
         if ((RESERVED_FILES as readonly string[]).includes(name) && type === 'file') continue
       } else if (!inTier && name.startsWith('.')) {
@@ -241,7 +244,13 @@ export async function scanBrain(brainDir: string): Promise<Result<BrainScan>> {
   for (const { f, p } of classified) {
     if (f.executable) executable.add(f.path)
     const typeOk = fsNodeAllowed(f.type)
-    if (!typeOk || p.kind === 'legacy' || p.kind === 'reserved' || p.kind === 'research') {
+    if (
+      !typeOk ||
+      p.kind === 'legacy' ||
+      p.kind === 'reserved' ||
+      p.kind === 'research' ||
+      p.kind === 'bot_archive'
+    ) {
       legacy.push({ path: f.path, type: f.type })
       continue
     }
@@ -296,7 +305,8 @@ export const scanHomeBrain = (home: string): Promise<Result<BrainScan>> =>
  */
 export async function pathReadable(brainDir: string, path: string): Promise<boolean> {
   const segs = path.split('/')
-  if (classifyBrainPath(path).kind === 'legacy' || (await lstatType(brainDir)) !== 'directory')
+  const { kind } = classifyBrainPath(path)
+  if (kind === 'legacy' || kind === 'bot_archive' || (await lstatType(brainDir)) !== 'directory')
     return false
   let abs = brainDir
   for (let i = 0; i < segs.length; i++) {

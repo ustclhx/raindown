@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { botFile } from '../bot-archive/schema.ts'
 import { channelsConfigSchema } from '../channels/config.ts'
 import { deliverableSpec } from '../deliverables/schema.ts'
 import { inboxConfigSchema } from '../inbox/config.ts'
@@ -57,6 +58,8 @@ export function jsonSchemas(): Record<string, JsonSchema> {
     ),
     // 角色文件 config/principals/<标识>.yaml（add-role-claims D2）：input 形态，领取时长可省略。
     'config/principal.schema.json': toJson(principalFile, 'config/principal.schema.json', 'input'),
+    // bot 的登记文件 config/bots/<标识>.yaml（add-bot-archive D2）。
+    'config/bot.schema.json': toJson(botFile, 'config/bot.schema.json', 'input'),
     'inbox/item.schema.json': toJson(inboxItemView, 'inbox/item.schema.json'),
     // 角色读任务的四种响应（add-role-claims D6、D8）：列表、任务说明、历史分页、合同。
     'role/task-list.schema.json': toJson(roleTaskListData, 'role/task-list.schema.json'),

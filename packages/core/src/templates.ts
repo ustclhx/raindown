@@ -74,6 +74,8 @@ export function brainAgentsMd(): string {
   ${LOG_OPS.map((op) => `\`${op}\``).join('、')} 之一。
 - \`journal/YYYY-MM-DD.md\`：按天分文件的工作日志，不是条目。
 
+- \`bots/\`：bot 文件夹的存档，由 Raindown 写入，不是知识：检索和读取都不会给出，**不要手动编辑**。
+
 ## 谁能写
 
 - 工作日志、随手记：任何操作者都可以直接追加。

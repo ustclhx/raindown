@@ -28,6 +28,14 @@ export const TIER_DIRS = {
 /** `brain/` 根上的保留文件与保留目录（不是条目）；它们的大小写变体也不是条目。 */
 export const RESERVED_FILES = ['AGENTS.md', 'index.md', 'log.md'] as const
 export const RESERVED_DIRS = ['journal'] as const
+/**
+ * bot 的存档所在的第一层目录（add-bot-archive D1）。它不是知识：读知识的每一处都与不存在相同，写知识的入口拒绝。
+ * 只有 `bot-archive/` 与 `write/bot-archive.ts` 读写它；大小写变体照旧是旧格式。
+ */
+export const BOT_ARCHIVE_DIR = 'bots'
+/** 这个路径是不是存档目录本身或它下面的东西（枚举目录和提交树时在入口剪掉整棵子树用）。 */
+export const inBotArchive = (path: string): boolean =>
+  path === BOT_ARCHIVE_DIR || path.startsWith(`${BOT_ARCHIVE_DIR}/`)
 
 /** 条目标识（与技能里文件的标识）最长多少字符，与建议的 `target` 上限一致（D1）。 */
 export const KB_ID_MAX = 200
@@ -64,6 +72,8 @@ export type BrainPath =
   | { kind: 'skill_file'; id: string; skill: string; root: string }
   | { kind: 'research'; id: string; workspace: string; rid: string }
   | { kind: 'reserved'; name: string }
+  /** bot 的存档，不是知识：调用方一律当它不存在。 */
+  | { kind: 'bot_archive' }
   | { kind: 'legacy' }
 
 const LEGACY: BrainPath = { kind: 'legacy' }
@@ -94,9 +104,16 @@ const mdName = (file: string): string | null => {
  * - `skills/<名>/SKILL.md` → `skill`；`skills/<名>/<段>/…` → `skill_file`（技能根要另外核对存在）；
  * - `research/<项目>/r-<12 位十六进制>.md` → `research`；
  * - 根上的 `AGENTS.md`、`index.md`、`log.md` 与 `journal/` 下的文件 → `reserved`；
+ * - `bots/` 下的一切（含中文、空格、长名）→ `bot_archive`；
  * - 其余一切（大小写变体、非 `.md`、多一层目录、点开头的附件、超长、非 ASCII……）→ `legacy`。
  */
 export function classifyBrainPath(path: unknown): BrainPath {
+  // 先按精确的前缀判：存档里的名字不受下面"只有 ASCII、不超长"的限制。
+  if (typeof path === 'string' && path.startsWith(`${BOT_ARCHIVE_DIR}/`)) {
+    return path.split('/').some((s) => s === '' || s === '.' || s === '..')
+      ? LEGACY
+      : { kind: 'bot_archive' }
+  }
   const segs = segmentsOf(path)
   if (segs === null) return LEGACY
   const [top, ...rest] = segs as [string, ...string[]]
@@ -146,9 +163,12 @@ export function classifyBrainPath(path: unknown): BrainPath {
 }
 
 /** 条目（四级之一）的路径判定结果。 */
-export type EntryPath = Exclude<BrainPath, { kind: 'reserved' } | { kind: 'legacy' }>
+export type EntryPath = Exclude<
+  BrainPath,
+  { kind: 'reserved' } | { kind: 'legacy' } | { kind: 'bot_archive' }
+>
 
-/** 路径判定结果对应的级；保留名与旧格式为 null。 */
+/** 路径判定结果对应的级；保留名、存档与旧格式为 null。 */
 export function tierOf(p: BrainPath): KbTier | null {
   switch (p.kind) {
     case 'norm':
@@ -166,7 +186,7 @@ export function tierOf(p: BrainPath): KbTier | null {
 /** 文件路径 → 条目标识（去掉 `.md`；技能入口是 `skills/<名>`；技能里其他文件保留扩展名）。不是条目返回 null。 */
 export function pathToEntryId(path: unknown): string | null {
   const p = classifyBrainPath(path)
-  return p.kind === 'reserved' || p.kind === 'legacy' ? null : p.id
+  return p.kind === 'reserved' || p.kind === 'legacy' || p.kind === 'bot_archive' ? null : p.id
 }
 
 /**
