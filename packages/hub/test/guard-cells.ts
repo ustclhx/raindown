@@ -177,8 +177,6 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
     post('/v1/leases', { node_id: 'n-guard', capabilities: ['executor:none'], wait_s: 0 }),
   'leases-renew': async () => post('/v1/leases/l-none/renew'),
   'leases-complete': async () => post('/v1/leases/l-none/complete'),
-  'briefs-update': async () => post('/v1/briefs'),
-  'briefs-context': async () => ({ path: '/v1/briefs/context?workspace=ws/demo' }),
   'supervisor-ask': async () => post('/v1/supervisor/questions'),
   'supervisor-patrol-report': async () => post('/v1/supervisor/patrol-report'),
   'task-proposals-create': async () => post('/v1/task-proposals'),

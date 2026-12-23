@@ -33,12 +33,10 @@ import { fail, ok, type Result } from './result.ts'
  * - 旧格式文件（四个级目录以外的 `.md`、级目录里路径不合规的文件）只记路径、不读内容；
  * - 可信三级按 `kb/schema.ts` 校验，合法的才是条目，不合法的只记问题（不回显字段值）。
  *
- * `journal/`、`briefs/` 与根上的 `AGENTS.md`、`index.md`、`log.md` 是保留名，不是条目。
+ * `journal/` 与根上的 `AGENTS.md`、`index.md`、`log.md` 是保留名，不是条目。
  */
 
 export const BRAIN_JOURNAL_DIR = 'journal'
-/** supervisor 简报笔记目录：`briefs/<workspace id>.md`，只能经中枢的 `brief_update` 写入。 */
-export const BRAIN_BRIEFS_DIR = 'briefs'
 export const BRAIN_RESERVED_FILES = RESERVED_FILES
 export const BRAIN_RESERVED_DIRS = RESERVED_DIRS
 

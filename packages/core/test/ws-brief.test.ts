@@ -138,9 +138,13 @@ test('外部调研不进简报：好的不出现，坏的不影响生成', async
 test('简报只读本机文件，不请求中枢', async () => {
   const s = await setup()
   // 没有任何执行配置，也照样生成。
-  const { text } = await s.brief()
+  // 以前留下的 brain/briefs/ 也不读。
+  writeText(join(s.home, 'brain/briefs/product-res.md'), '以前的笔记\n')
+  const out = await s.brief()
   expect(s.requests()).toBe(0)
-  expect(text).not.toContain('中枢')
+  expect(out.text).not.toContain('中枢')
+  expect(out.text).not.toContain('以前的笔记')
+  expect(Object.keys(out).sort()).toEqual(['omitted', 'text', 'truncated', 'workspace'])
 })
 
 test('截断一节：保留标题并标注，放不下标题时整节不给', () => {

@@ -66,7 +66,7 @@ export function renderIndex(entries: readonly IndexItem[]): string {
 }
 
 /**
- * `log.md` 的操作类型（knowledge-base "变更日志"）。`brief` 是中枢写简报笔记（`briefs/`，不是条目）。
+ * `log.md` 的操作类型（knowledge-base "变更日志"）。
  */
 export const LOG_OPS = [
   'journal',
@@ -77,7 +77,6 @@ export const LOG_OPS = [
   'research',
   'owner-change',
   'sync',
-  'brief',
 ] as const
 export type LogOp = (typeof LOG_OPS)[number]
 

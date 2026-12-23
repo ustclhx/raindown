@@ -73,7 +73,6 @@ export function brainAgentsMd(): string {
   行格式：\`YYYY-MM-DD <操作> <操作者> <简述>\`，操作为
   ${LOG_OPS.map((op) => `\`${op}\``).join('、')} 之一。
 - \`journal/YYYY-MM-DD.md\`：按天分文件的工作日志，不是条目。
-- \`briefs/\`：Raindown 生成的项目简报，不是条目。
 
 ## 谁能写
 

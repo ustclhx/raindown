@@ -34,7 +34,6 @@ import {
 import { Hono } from 'hono'
 import { type Automation, createAutomation } from '../automation/index.ts'
 import { createReviewTrigger, type ReviewTrigger } from '../automation/review.ts'
-import { createBriefRoutes, wakeBinding } from '../briefs/index.ts'
 import { buildStatusSnapshot } from '../channels/telegram/commands.ts'
 import { createTelegramLinks, type TelegramLinks } from '../channels/telegram/link.ts'
 import {
@@ -685,16 +684,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         {
           path: '/',
           app: createSupervisorRoutes({ scheduler: () => wakes, ledger, now: () => clock.now() }),
-        },
-        {
-          path: '/',
-          app: createBriefRoutes({
-            ledger,
-            home: options.home,
-            // 调用方的唤醒只取自鉴权中间件按唤醒绑定 token 认定的结果（D6）；其他认证方式没有绑定，
-            // supervisor 的写请求因此失败即拒绝。
-            binding: wakeBinding,
-          }),
         },
         { path: '/', app: createSupervisorToolRoutes(tools) },
         // 任务绑定的知识读取（add-worker-credential-isolation D3）：只接受派工令牌。

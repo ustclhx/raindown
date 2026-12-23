@@ -135,8 +135,6 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'leases-acquire': row('200', SD, SD, '200', SD, F, F, F, U),
   'leases-renew': row(BAD, SD, SD, BAD, SD, F, F, F, U),
   'leases-complete': row(BAD, SD, SD, BAD, SD, F, F, F, U),
-  'briefs-update': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),
-  'briefs-context': row('200', '200', '200', SD, '200', F, F, F, U),
   'supervisor-ask': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),
   'supervisor-patrol-report': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),
   'task-proposals-create': row(BAD, BAD, BAD, SD, BAD, F, F, F, U),

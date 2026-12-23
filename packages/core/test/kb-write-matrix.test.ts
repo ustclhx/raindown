@@ -9,7 +9,6 @@ import {
   transferResource,
   writeEntry,
 } from '../src/write/api.ts'
-import { readBrief, writeBrief } from '../src/write/brief.ts'
 import { commitWrite } from '../src/write/commit.ts'
 import { writeKnowledge } from '../src/write/knowledge.ts'
 import { removeResearch, writeResearch } from '../src/write/research.ts'
@@ -99,7 +98,6 @@ const PATH_WRITERS: Record<string, Cell> = {
 const FIXED_WRITERS: Record<string, string> = {
   appendJournal: 'brain/journal/ 的当天日志，任何合法身份都能追加',
   appendCapture: 'raw/inbox/ 的随手记，任何合法身份都能追加',
-  writeBrief: 'brain/briefs/ 的简报笔记，只有本人与主管',
   transferResource: '已有资源条目的 workspace，经统一写入口按身份裁决（非本人 ai_forbidden_file）',
   commitSecretFiles: 'config/ 的密文与公开配置，不碰知识库',
   writeResearch:
@@ -116,9 +114,6 @@ const NOT_WRITERS: Record<string, string> = {
   entryPath: '标识 → 路径的判定',
   escapeJournalHeadings: '转义正文',
   renderJournalRecord: '拼出日志记录文本',
-  briefPath: '简报路径判定',
-  briefHash: '计算摘要',
-  readBrief: '只读',
   hashContent: '计算摘要',
   currentHash: '只读',
   checkRepoReady: '只读判定',
@@ -298,24 +293,15 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
       row.appendCapture = code(
         await appendCapture(home, { text: '矩阵', source: 'cli' }, { actor: who }),
       )
-      const note = await readBrief(home, 'ws/xuanxue-saas')
-      if (!note.ok) throw new Error(note.error.message)
-      row.writeBrief = code(
-        await writeBrief(
-          home,
-          { workspace: 'ws/xuanxue-saas', text: `简报 ${who}`, base_hash: note.data.hash },
-          { actor: who },
-        ),
-      )
       got[who] = row
     }
     // 上面的写入都没碰到四级里的知识文件。
     expect(JSON.stringify(tierFiles())).toBe(tiersBefore)
     expect(got).toEqual({
-      user: { appendJournal: 'ok', appendCapture: 'ok', writeBrief: 'ok' },
-      codex: { appendJournal: 'ok', appendCapture: 'ok', writeBrief: 'role_not_allowed' },
-      supervisor: { appendJournal: 'ok', appendCapture: 'ok', writeBrief: 'ok' },
-      'role:aa': { appendJournal: 'ok', appendCapture: 'ok', writeBrief: 'role_not_allowed' },
+      user: { appendJournal: 'ok', appendCapture: 'ok' },
+      codex: { appendJournal: 'ok', appendCapture: 'ok' },
+      supervisor: { appendJournal: 'ok', appendCapture: 'ok' },
+      'role:aa': { appendJournal: 'ok', appendCapture: 'ok' },
     })
     // 换归属：非本人一律被统一写入口拒绝，本人成功。
     const transfers: Record<string, string> = {}

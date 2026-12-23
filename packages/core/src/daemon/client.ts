@@ -8,7 +8,6 @@ import { fillPath, pathParamNames } from '../ledger/common.ts'
 import type { UnsubscribeTaskRequest } from '../ledger/pr-subscription.ts'
 import {
   type AskUserRequest,
-  type BriefUpdateRequest,
   type CancelTaskRequest,
   CREDENTIAL_MISSING,
   CREDENTIAL_MISSING_MESSAGE,
@@ -441,12 +440,6 @@ export class HubClient {
   }
   replyTask(id: string, input: ReplyTaskRequest) {
     return this.request('tasks-reply', input, id)
-  }
-  updateBrief(input: BriefUpdateRequest) {
-    return this.request('briefs-update', input)
-  }
-  briefContext(workspace: string) {
-    return this.request('briefs-context', { workspace })
   }
   askUser(input: AskUserRequest) {
     return this.request('supervisor-ask', input)

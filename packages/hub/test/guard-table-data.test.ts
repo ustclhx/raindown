@@ -28,7 +28,7 @@ test('九列的顺序与 D17 一致；接入密钥一列：健康检查与写数
     '无令牌',
   ])
   const keyCells = Object.entries(GUARD_TABLE).map(([name, r]) => `${name} ${r.key}`)
-  expect(keyCells).toHaveLength(82)
+  expect(keyCells).toHaveLength(80)
   expect(
     keyCells.filter(
       (c) => c !== 'health 200' && c !== 'data-put 200' && !c.endsWith(' 403 forbidden'),

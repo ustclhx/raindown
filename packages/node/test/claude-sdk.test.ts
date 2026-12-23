@@ -552,7 +552,6 @@ describe('注入 Raindown MCP', () => {
         'kb_journal',
         'capture',
         'ws_brief',
-        'brief_update',
         'task_list',
         'task_show',
       ].sort(),
@@ -1948,7 +1947,6 @@ describe('supervisor 会话绑定', () => {
       // supervisor 专属工具只在这里自动放行；task_create_managed 仍走审批。
       for (const n of SUPERVISOR_MCP_AUTO_ALLOWED)
         expect(o?.allowedTools).toContain(`mcp__raindown__${n}`)
-      expect(o?.allowedTools).toContain('mcp__raindown__brief_update')
       expect(o?.allowedTools).toContain('mcp__raindown__event_get')
       expect(o?.allowedTools).not.toContain('mcp__raindown__task_create_managed')
     } finally {

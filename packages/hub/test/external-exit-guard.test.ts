@@ -18,7 +18,6 @@ import {
   writeResearch,
 } from '@raindown/core'
 import { z } from 'zod'
-import { briefContext } from '../src/briefs/index.ts'
 import { toOutbound } from '../src/channels/render.ts'
 import { listOpenItems } from '../src/channels/telegram/commands.ts'
 import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
@@ -117,7 +116,6 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'leases-acquire': managed,
   'leases-renew': managed,
   'leases-complete': managed,
-  'briefs-update': { no_external_text: '项目简报：本人与主管写的文字' },
   'data-put': { no_external_text: '收数据回执：编号、条数与中枢写的固定说明，不回显采样' },
   'data-query': { exit: '采样原文清洗后包住进 data；外部数据源只给能读外部内容的角色（P5）' },
   'sources-list': config,
@@ -134,7 +132,6 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   },
   'source-keys-issue': config,
   'source-keys-revoke': config,
-  'briefs-context': { exit: '项目简报里的收件箱标题' },
   'supervisor-ask': managed,
   'supervisor-patrol-report': managed,
   'task-proposals-create': managed,
@@ -471,7 +468,7 @@ describe('事件（单条、补发、实时，含派生的收件箱事件）', (
 
 describe('收件箱条目、选项与推送', () => {
   exitTest(
-    ['inbox-list', 'briefs-context'],
+    ['inbox-list'],
     '条目列表与操作返回：无资格读者只见固定提示（选项互不相同）；推送同样；本人看得到原文',
     async () => {
       const e = await setup()
@@ -492,9 +489,6 @@ describe('收件箱条目、选项与推送', () => {
       // 推送：渠道按无资格读者处理。
       const item = e.store.listInboxItems({ task_id: task.id, state: 'open' })[0]
       if (!item) throw new Error('没有条目')
-      expect(
-        briefContext(e.store, WS).inbox.some((i) => i.title.includes(EXTERNAL_PLACEHOLDER)),
-      ).toBe(true)
       const push = toOutbound(item, { ledger: e.store, snippetMax: 500 })
       expect([
         push.options === undefined,
