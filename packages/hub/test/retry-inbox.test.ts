@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { type InboxConfig, parseInboxConfig } from '@raindown/core'
 import {
+  bindInboxLevels,
   createInboxReactor,
   type EventInput,
   type InboxReactor,
@@ -19,7 +20,8 @@ async function setup(config: Pick<InboxConfig, 'levels'> = { levels: [] }) {
   const cursorPath = join(env.dir, 'state', 'inbox-reactor.json')
   const reactors: InboxReactor[] = []
   const reactor = (ledger = env.store) => {
-    const r = createInboxReactor({ ledger, cursorPath, config: () => config })
+    bindInboxLevels(ledger, () => config)
+    const r = createInboxReactor({ ledger, cursorPath })
     reactors.push(r)
     return r
   }

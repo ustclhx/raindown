@@ -38,6 +38,7 @@ import {
 } from '@raindown/core'
 import type { ObservationsStore } from '../data/observations.ts'
 import { localAt, localDate, startOfLocalDay } from '../inbox/cadence.ts'
+import { inboxItemCreated } from '../inbox/item.ts'
 import type { EventInput, LedgerStore, OutcomeRecord } from '../ledger/store.ts'
 import type { HubLogger } from '../server/maintenance.ts'
 
@@ -499,12 +500,10 @@ export function composeOutcomes(
   for (const j of judged) {
     if (j.judged.cut !== undefined || j.judged.verdict === 'met') continue
     const missed = j.judged.verdict === 'missed'
-    const draft: EventInput = {
-      type: 'inbox.item_created',
+    const draft: EventInput = inboxItemCreated(ledger, {
       workspace: j.fixed.workspace,
       payload: {
         item_id: outcomeItemId(j.fixed.record),
-        level: 'decide',
         source: 'outcome',
         source_ref: j.fixed.record,
         reason: j.judged.verdict,
@@ -517,7 +516,7 @@ export function composeOutcomes(
           `详情：${outcomePagePath(j.fixed.record)}`,
         ]),
       },
-    }
+    })
     if (draftOk(draft)) items.push(draft)
     else skipped('条目', { record: j.fixed.record })
   }
@@ -527,12 +526,10 @@ export function composeOutcomes(
   for (const x of unfixable) {
     if (opened >= UNFIXABLE_ITEMS_PER_BATCH) break
     if (ledger.getInboxItem(x.id)) continue
-    const draft: EventInput = {
-      type: 'inbox.item_created',
+    const draft: EventInput = inboxItemCreated(ledger, {
       workspace: x.d.workspace,
       payload: {
         item_id: x.id,
-        level: 'decide',
         source: 'outcome',
         source_ref: x.d.id,
         reason: x.u.reason,
@@ -546,7 +543,7 @@ export function composeOutcomes(
           [`项目页：${projectPagePath(x.d.workspace)}`],
         ),
       },
-    }
+    })
     if (!draftOk(draft)) {
       skipped('条目', { decision: x.d.id })
       continue

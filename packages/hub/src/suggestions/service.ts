@@ -15,7 +15,6 @@ import {
   hideSecrets,
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
-  type InboxConfig,
   invalidArgumentsFailure,
   kbDiffApproveRequest,
   kbDiffSuggestionCreateRequest,
@@ -28,7 +27,6 @@ import {
   type RegisteredSecrets,
   type Result,
   researchRefVisible,
-  resolveInboxLevel,
   roleActor,
   SUGGESTION_PENDING_MAX,
   type SuggestionCreated,
@@ -54,6 +52,7 @@ import {
 } from '@raindown/core'
 import type { z } from 'zod'
 import type { DeliveryService } from '../delivery/service.ts'
+import { inboxItemCreated } from '../inbox/item.ts'
 import type { EventInput, LedgerStore, SuggestionRecord } from '../ledger/store.ts'
 import { USER_CALLER } from '../principals/caller.ts'
 import {
@@ -114,8 +113,6 @@ export interface SuggestionServiceDeps {
   /** 读角色文件（执行人、提议人）；中枢注入与交付服务同一个读取函数。 */
   principals: (id: string) => Promise<Result<Principal>>
   registeredSecrets: RegisteredSecrets
-  /** 收件箱级别配置（建议缺省 Decide）。 */
-  levels: () => Pick<InboxConfig, 'levels'>
   newId?: () => string
   /** 中枢开始停止后为真：等待之后、写入之前看它，返回可重试的 `hub_busy`。 */
   stopping?: () => boolean
@@ -573,15 +570,10 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
                 payload: { id: req.replaces, by: id },
               },
             ]),
-        {
-          type: 'inbox.item_created',
+        inboxItemCreated(ledger, {
           workspace: facts.workspace,
           payload: {
             item_id: suggestionItemId(id),
-            level: resolveInboxLevel(deps.levels(), {
-              source: 'suggestion',
-              workspace: facts.workspace,
-            }),
             source: 'suggestion',
             source_ref: id,
             title: clipText(title, INBOX_TITLE_MAX),
@@ -589,7 +581,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
             actions: [],
             ...(provenance ? { provenance } : {}),
           },
-        },
+        }),
         ...(req.replaces === undefined ? [] : closeItem(req.replaces, 'superseded')),
       ]
       const actors = events.map((e) =>
@@ -843,15 +835,10 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
                 payload: { id: req.replaces, by: id },
               },
             ]),
-        {
-          type: 'inbox.item_created',
+        inboxItemCreated(ledger, {
           workspace: req.workspace,
           payload: {
             item_id: suggestionItemId(id),
-            level: resolveInboxLevel(deps.levels(), {
-              source: 'suggestion',
-              workspace: req.workspace,
-            }),
             source: 'suggestion',
             source_ref: id,
             title: clipText(`建议：${oneLine(goal, 150)}`, INBOX_TITLE_MAX),
@@ -859,7 +846,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
             actions: [],
             ...(provenance ? { provenance } : {}),
           },
-        },
+        }),
         ...(req.replaces === undefined ? [] : closeItem(req.replaces, 'superseded')),
       ]
       const actors = events.map((e) =>

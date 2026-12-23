@@ -14,11 +14,13 @@ import type { DailyReports } from '../reports/daily.ts'
 import type { Scheduler } from '../scheduler/index.ts'
 import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
+import { bindInboxLevels } from './item.ts'
 import { createInboxPusher, type InboxPusher } from './pusher.ts'
 import { createInboxReactor, type InboxReactor } from './reactor.ts'
 
 export * from './actions.ts'
 export * from './cadence.ts'
+export * from './item.ts'
 export * from './pusher.ts'
 export * from './reactor.ts'
 export * from './routes.ts'
@@ -79,10 +81,10 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
   await reloadConfig()
 
   const config = () => current
+  bindInboxLevels(o.ledger, config)
   const reactor = createInboxReactor({
     ledger: o.ledger,
     home: o.home,
-    config,
     cursorPath: join(raindownPaths(o.home).state, 'inbox-reactor.json'),
     ...(o.logger ? { logger: o.logger } : {}),
   })

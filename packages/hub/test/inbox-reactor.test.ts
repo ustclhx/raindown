@@ -9,6 +9,7 @@ import {
   parseInboxConfig,
 } from '@raindown/core'
 import {
+  bindInboxLevels,
   createInboxReactor,
   type EventInput,
   type InboxReactor,
@@ -31,9 +32,10 @@ afterEach(() => {
 async function setup(config: Pick<InboxConfig, 'levels'> = { levels: [] }) {
   const l = await tempLedger()
   const cursorPath = join(l.dir, 'state', 'inbox-reactor.json')
+  bindInboxLevels(l.store, () => config)
   const reactors: InboxReactor[] = []
   const newReactor = () => {
-    const r = createInboxReactor({ ledger: l.store, config: () => config, cursorPath })
+    const r = createInboxReactor({ ledger: l.store, cursorPath })
     r.start()
     reactors.push(r)
     return r

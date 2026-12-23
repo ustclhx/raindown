@@ -26,6 +26,7 @@ import { Cron } from 'croner'
 import { probeFacts } from '../data/facts.ts'
 import type { ObservationsStore } from '../data/observations.ts'
 import { localDate, startOfLocalDay } from '../inbox/cadence.ts'
+import { inboxItemCreated } from '../inbox/item.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { probeCron } from '../probe/service.ts'
 import type { HubClock } from '../server/clock.ts'
@@ -400,20 +401,20 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     // 次序（D6）：补记 → 到期判定 → 截断 → 定下，再写日报，条目都在日报之后。
     const drafts: EventInput[] = [...outcomes.events, { type: 'report.daily', payload: report }]
     if (report.attention) {
-      drafts.push({
-        type: 'inbox.item_created',
-        payload: {
-          item_id: reportItemId(w.date),
-          level: 'digest',
-          source: 'digest',
-          source_ref: w.date,
-          title: clipText(
-            `日报 ${w.date}：有 ${report.attention_reasons.length} 件事要看一眼`,
-            INBOX_TITLE_MAX,
-          ),
-          body: reportItemOutcomes(itemBody(c), REPORT_OUTCOMES_HEADING, outcomes.judged, w.date),
-        },
-      })
+      drafts.push(
+        inboxItemCreated(ledger, {
+          payload: {
+            item_id: reportItemId(w.date),
+            source: 'digest',
+            source_ref: w.date,
+            title: clipText(
+              `日报 ${w.date}：有 ${report.attention_reasons.length} 件事要看一眼`,
+              INBOX_TITLE_MAX,
+            ),
+            body: reportItemOutcomes(itemBody(c), REPORT_OUTCOMES_HEADING, outcomes.judged, w.date),
+          },
+        }),
+      )
       // 之前的日报条目（含升级前的旧摘要）被这一份取代；策略记录、重试写进日报后关闭。
       for (const prev of c.open.filter(
         (i) => i.source === 'digest' && (!i.id.startsWith('rpt.') || i.id < reportItemId(w.date)),

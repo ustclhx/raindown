@@ -526,7 +526,6 @@ describe('批准与取代只有一个成功', () => {
         return loadPrincipal(e.home, id)
       },
       registeredSecrets: e.registeredSecrets,
-      levels: () => ({ levels: [] }),
     })
     return {
       e,

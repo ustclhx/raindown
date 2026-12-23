@@ -185,7 +185,6 @@ export async function deliveryEnv(
     delivery,
     principals: (id: string) => loadPrincipal(home, id),
     registeredSecrets,
-    levels: () => EMPTY_INBOX_CONFIG,
     ...opts.suggestionDeps,
   })
   const app = createHubApp({

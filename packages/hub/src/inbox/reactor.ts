@@ -8,7 +8,6 @@ import {
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
   type InboxCloseReason,
-  type InboxConfig,
   type InboxItemAction,
   type InboxItemView,
   type InboxVia,
@@ -20,7 +19,6 @@ import {
   principalFile,
   principalId,
   readRegularFile,
-  resolveInboxLevel,
   type TaskStatus,
   type TaskView,
   wakePlanOf,
@@ -30,6 +28,7 @@ import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { acceptedReplyKinds } from '../ledger/tasks.ts'
 import type { HubLogger } from '../server/maintenance.ts'
 import { blockedText } from './blocked.ts'
+import { inboxItemCreated } from './item.ts'
 
 /**
  * 收件箱反应器（add-m1-inbox design D1；inbox spec "条目来源""默认分级""自动关闭"）。
@@ -62,8 +61,6 @@ import { blockedText } from './blocked.ts'
 
 export interface InboxReactorOptions {
   ledger: LedgerStore
-  /** 当前的分级配置（热加载时返回新值）。 */
-  config?: () => Pick<InboxConfig, 'levels'>
   logger?: Pick<HubLogger, 'warn'>
   /** 续跑游标文件（`state/inbox-reactor.json`）；缺省不持久化，只靠账本推导。 */
   cursorPath?: string
@@ -308,7 +305,6 @@ export function expiredBody(p: {
 export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   const { ledger } = o
   const actor = o.actor ?? 'hub'
-  const config = o.config ?? (() => ({ levels: [] }))
   const queue: LedgerEvent[] = []
   let done = 0
   let savedCursor = 0
@@ -404,17 +400,11 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     const claim = ledger.taskClaims(task.id).find((c) => c.claim_id === e.payload.claim_id)
     const claimant = claim?.claimant ?? ''
     const roleId = parseRoleActor(claimant)
-    return {
-      type: 'inbox.item_created',
+    return inboxItemCreated(ledger, {
       task_id: task.id,
       workspace: task.workspace,
       payload: {
         item_id: expiredItemId(e.seq),
-        level: resolveInboxLevel(config(), {
-          source: 'task',
-          workspace: task.workspace,
-          reason: 'claim_expired',
-        }),
         source: 'task',
         source_ref: task.id,
         reason: 'claim_expired',
@@ -429,7 +419,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         actions: [],
         source_seq: e.seq,
       },
-    }
+    })
   }
 
   /** 卡住或到期：开对应的条目。 */
@@ -440,17 +430,11 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
 
   function blockedDraft(task: TaskView, e: EventOf<'task.blocked'>): EventInput {
     const p = e.payload
-    return {
-      type: 'inbox.item_created',
+    return inboxItemCreated(ledger, {
       task_id: task.id,
       workspace: task.workspace,
       payload: {
         item_id: blockedItemId(e.seq),
-        level: resolveInboxLevel(config(), {
-          source: 'task',
-          workspace: task.workspace,
-          reason: p.reason,
-        }),
         source: 'task',
         source_ref: task.id,
         reason: p.reason,
@@ -464,7 +448,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         // 派生的条目记下来源标记（add-observations-and-triage D12）：事件流、收件箱与推送据此过出口。
         ...(p.provenance === undefined ? {} : { provenance: p.provenance }),
       },
-    }
+    })
   }
 
   /** 带外条目独立于卡住条目，直到用户确认才关闭。 */
@@ -481,42 +465,38 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       const files = p.files.map(
         (f) => `- ${JSON.stringify(f)}${p.repeats?.[f] ? `（${p.repeats[f]} 次）` : ''}`,
       )
-      write({
-        type: 'inbox.item_created',
-        task_id: task.id,
-        workspace: task.workspace,
-        payload: {
-          item_id: outOfBandItemId(e.seq),
-          level: resolveInboxLevel(config(), {
+      write(
+        inboxItemCreated(ledger, {
+          task_id: task.id,
+          workspace: task.workspace,
+          payload: {
+            item_id: outOfBandItemId(e.seq),
             source: 'isolation',
-            workspace: task.workspace,
+            source_ref: task.id,
+            source_seq: e.seq,
             reason: repeated ? 'mds_reset_repeated' : p.kind,
-          }),
-          source: 'isolation',
-          source_ref: task.id,
-          source_seq: e.seq,
-          reason: repeated ? 'mds_reset_repeated' : p.kind,
-          title: clipText(
-            repeated
-              ? `[${task.workspace}] macOS Security 缓存（mds）被反复重置`
-              : `[${task.workspace}] 重置了 macOS Security 缓存（mds）`,
-            INBOX_TITLE_MAX,
-          ),
-          body: clipText(
-            [
+            title: clipText(
               repeated
-                ? `任务 ${task.id} 运行期间，DARWIN_USER_CACHE_DIR/mds 下以下条目反复出现与已知内容不同的版本，节点每次都已删除（仍在继续重置）：`
-                : `任务 ${task.id} 的 harness 在外层 seatbelt 内运行期间，DARWIN_USER_CACHE_DIR/mds 下以下条目有变化或新增，节点已在校验时删除（macOS 会自动重建）：`,
-              ...files,
-              repeated
-                ? '可能有进程（worker 或沙箱外的程序）在持续改写这些文件，请检查。'
-                : '沙箱外的进程同时合法更新这些文件也会触发重置，重建无害。同一文件之后的重复重置只计数，不再通知。',
-            ].join('\n'),
-            INBOX_BODY_MAX,
-          ),
-          actions: [],
-        },
-      })
+                ? `[${task.workspace}] macOS Security 缓存（mds）被反复重置`
+                : `[${task.workspace}] 重置了 macOS Security 缓存（mds）`,
+              INBOX_TITLE_MAX,
+            ),
+            body: clipText(
+              [
+                repeated
+                  ? `任务 ${task.id} 运行期间，DARWIN_USER_CACHE_DIR/mds 下以下条目反复出现与已知内容不同的版本，节点每次都已删除（仍在继续重置）：`
+                  : `任务 ${task.id} 的 harness 在外层 seatbelt 内运行期间，DARWIN_USER_CACHE_DIR/mds 下以下条目有变化或新增，节点已在校验时删除（macOS 会自动重建）：`,
+                ...files,
+                repeated
+                  ? '可能有进程（worker 或沙箱外的程序）在持续改写这些文件，请检查。'
+                  : '沙箱外的进程同时合法更新这些文件也会触发重置，重建无害。同一文件之后的重复重置只计数，不再通知。',
+              ].join('\n'),
+              INBOX_BODY_MAX,
+            ),
+            actions: [],
+          },
+        }),
+      )
       return
     }
     const drafts: EventInput[] = []
@@ -535,29 +515,29 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         p.kind === 'approval_outside_raindown'
           ? '授权在 Raindown 之外被批准'
           : '工作目录或会话被删除'
-      drafts.push({
-        type: 'inbox.item_created',
-        task_id: task.id,
-        workspace: task.workspace,
-        payload: {
-          item_id: outOfBandItemId(e.seq),
-          level: 'interrupt',
-          source: 'out_of_band',
-          source_ref: task.id,
-          source_seq: e.seq,
-          reason: p.kind,
-          title: clipText(`[${task.workspace}] ${label}`, INBOX_TITLE_MAX),
-          body: clipText(
-            [
-              label,
-              `任务 ${task.id}`,
-              ...(p.command ? [`命令 ${p.command}`] : []),
-              ...(p.message ? [p.message] : []),
-            ].join('\n'),
-            INBOX_BODY_MAX,
-          ),
-        },
-      })
+      drafts.push(
+        inboxItemCreated(ledger, {
+          task_id: task.id,
+          workspace: task.workspace,
+          payload: {
+            item_id: outOfBandItemId(e.seq),
+            source: 'out_of_band',
+            source_ref: task.id,
+            source_seq: e.seq,
+            reason: p.kind,
+            title: clipText(`[${task.workspace}] ${label}`, INBOX_TITLE_MAX),
+            body: clipText(
+              [
+                label,
+                `任务 ${task.id}`,
+                ...(p.command ? [`命令 ${p.command}`] : []),
+                ...(p.message ? [p.message] : []),
+              ].join('\n'),
+              INBOX_BODY_MAX,
+            ),
+          },
+        }),
+      )
     }
     write(...drafts)
   }
@@ -568,28 +548,28 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     const itemId = `reply.${e.payload.reply_id}`
     if (!task) return
     if (ledger.getInboxItem(itemId)) return
-    write({
-      type: 'inbox.item_created',
-      task_id: task.id,
-      workspace: task.workspace,
-      payload: {
-        item_id: itemId,
-        source: 'reply_delivery',
-        source_ref: e.payload.reply_id,
-        source_seq: e.seq,
-        level: 'interrupt',
-        reason: e.payload.reason,
-        title: clipText(
-          `[${task.workspace}] 回复${e.payload.message.startsWith('这条回复可能没有送达') ? '可能没有' : '没有'}送达`,
-          INBOX_TITLE_MAX,
-        ),
-        body: clipText(
-          `任务 ${task.id}\n回复 ${e.payload.reply_id}\n${e.payload.message}`,
-          INBOX_BODY_MAX,
-        ),
-        actions: [],
-      },
-    })
+    write(
+      inboxItemCreated(ledger, {
+        task_id: task.id,
+        workspace: task.workspace,
+        payload: {
+          item_id: itemId,
+          source: 'reply_delivery',
+          source_ref: e.payload.reply_id,
+          source_seq: e.seq,
+          reason: e.payload.reason,
+          title: clipText(
+            `[${task.workspace}] 回复${e.payload.message.startsWith('这条回复可能没有送达') ? '可能没有' : '没有'}送达`,
+            INBOX_TITLE_MAX,
+          ),
+          body: clipText(
+            `任务 ${task.id}\n回复 ${e.payload.reply_id}\n${e.payload.message}`,
+            INBOX_BODY_MAX,
+          ),
+          actions: [],
+        },
+      }),
+    )
   }
 
   /** 人或 supervisor 的主动重试是独立通知，正文只读取重试发生之前的派工事实。 */
@@ -633,26 +613,22 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       )
     }
     if (previous?.last_report) lines.push(`上次上报：${clipText(previous.last_report, 800)}`)
-    write({
-      type: 'inbox.item_created',
-      task_id: task.id,
-      workspace: task.workspace,
-      payload: {
-        item_id: retryItemId(e.seq),
-        source: 'task_retry',
-        source_ref: task.id,
-        source_seq: e.seq,
-        reason: requestedBy,
-        level: resolveInboxLevel(config(), {
+    write(
+      inboxItemCreated(ledger, {
+        task_id: task.id,
+        workspace: task.workspace,
+        payload: {
+          item_id: retryItemId(e.seq),
           source: 'task_retry',
+          source_ref: task.id,
+          source_seq: e.seq,
           reason: requestedBy,
-          workspace: task.workspace,
-        }),
-        title: clipText(`任务 ${task.id} 被重试`, INBOX_TITLE_MAX),
-        body: clipText(lines.join('\n'), INBOX_BODY_MAX),
-        actions: [],
-      },
-    })
+          title: clipText(`任务 ${task.id} 被重试`, INBOX_TITLE_MAX),
+          body: clipText(lines.join('\n'), INBOX_BODY_MAX),
+          actions: [],
+        },
+      }),
+    )
   }
 
   /** 终态结束此前重试通知的生命周期；后续重试不能被旧终态关闭。 */
@@ -729,50 +705,52 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     const ws = e.workspace as string
     const actions = p.request.actions.filter((a) => !a.startsWith('tool:'))
     const shown = actions.length > 0 ? actions : p.request.actions
-    write({
-      type: 'inbox.item_created',
-      task_id: e.task_id as string,
-      workspace: ws,
-      payload: {
-        item_id: policyItemId(e.seq),
-        level: resolveInboxLevel(config(), { source: 'policy', workspace: ws }),
-        source: 'policy',
-        source_ref: String(e.seq),
-        title: clipText(
-          `[${ws}] 策略自动放行：${shown.join('、') || p.request.tool}`,
-          INBOX_TITLE_MAX,
-        ),
-        body: clipText(
-          [`任务 ${e.task_id}`, `工具 ${p.request.tool}`, p.request.command]
-            .filter((x): x is string => typeof x === 'string' && x.length > 0)
-            .join('\n'),
-          INBOX_BODY_MAX,
-        ),
-        source_seq: e.seq,
-      },
-    })
+    write(
+      inboxItemCreated(ledger, {
+        task_id: e.task_id as string,
+        workspace: ws,
+        payload: {
+          item_id: policyItemId(e.seq),
+          source: 'policy',
+          source_ref: String(e.seq),
+          title: clipText(
+            `[${ws}] 策略自动放行：${shown.join('、') || p.request.tool}`,
+            INBOX_TITLE_MAX,
+          ),
+          body: clipText(
+            [`任务 ${e.task_id}`, `工具 ${p.request.tool}`, p.request.command]
+              .filter((x): x is string => typeof x === 'string' && x.length > 0)
+              .join('\n'),
+            INBOX_BODY_MAX,
+          ),
+          source_seq: e.seq,
+        },
+      }),
+    )
   }
 
   /** 策略变化作为独立通知保留；不改变任务状态或取消任务。 */
   function onTaskPolicyChanged(e: EventOf<'task.policy_changed'>) {
     const ws = e.workspace as string
-    write({
-      type: 'inbox.item_created',
-      task_id: e.task_id as string,
-      workspace: ws,
-      payload: {
-        item_id: `policychg.${e.seq}`,
-        level: 'decide',
-        source: 'policy',
-        source_ref: String(e.seq),
-        source_seq: e.seq,
-        title: clipText(`[${ws}] 任务授权策略已变化：${e.task_id}`, INBOX_TITLE_MAX),
-        body: clipText(
-          `${e.payload.note ? `${e.payload.note}\n\n` : ''}策略变化事件 #${e.payload.policy_seq}；任务 ${e.task_id} 依赖的规则已删除或修改：${e.payload.rules.join('、')}。任务继续保留。`,
-          INBOX_BODY_MAX,
-        ),
-      },
-    })
+    write(
+      inboxItemCreated(ledger, {
+        task_id: e.task_id as string,
+        workspace: ws,
+        payload: {
+          item_id: `policychg.${e.seq}`,
+          source: 'policy',
+          source_ref: String(e.seq),
+          source_seq: e.seq,
+          // 与自动放行记录同一来源，靠原因区分默认级别（这种待你决定，放行记录只进日报）。
+          reason: 'policy_changed',
+          title: clipText(`[${ws}] 任务授权策略已变化：${e.task_id}`, INBOX_TITLE_MAX),
+          body: clipText(
+            `${e.payload.note ? `${e.payload.note}\n\n` : ''}策略变化事件 #${e.payload.policy_seq}；任务 ${e.task_id} 依赖的规则已删除或修改：${e.payload.rules.join('、')}。任务继续保留。`,
+            INBOX_BODY_MAX,
+          ),
+        },
+      }),
+    )
   }
 
   /**
@@ -819,13 +797,11 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     const queued = ledger.taskEvents(task.id).find((x) => x.seq === e.payload.queued_seq)
     const plan = queued === undefined ? null : wakePlanOf(queued)
     if (queued === undefined || plan === null) return null
-    return {
-      type: 'inbox.item_created',
+    return inboxItemCreated(ledger, {
       task_id: task.id,
       workspace: task.workspace,
       payload: {
         item_id: pickItemId(e.seq),
-        level: resolveInboxLevel(config(), { source: 'pick', workspace: task.workspace }),
         source: 'pick',
         source_ref: task.id,
         title: pickTitle(task.contract.goal),
@@ -840,7 +816,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         actions: [],
         source_seq: e.seq,
       },
-    }
+    })
   }
 
   /**

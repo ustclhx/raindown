@@ -1,5 +1,6 @@
 import { clipText, type EventOf, INBOX_BODY_MAX, INBOX_TITLE_MAX } from '@raindown/core'
-import type { EventInput } from '../ledger/store.ts'
+import { inboxItemCreated } from '../inbox/item.ts'
+import type { EventInput, LedgerStore } from '../ledger/store.ts'
 
 /**
  * 没有任务接手的合并请求评论（来源 `pr_comment`）写成给本人的收件箱条目。只用于名单内人类的评论，
@@ -42,6 +43,7 @@ function wording(cause: PrCommentCause, number: string) {
 }
 
 export function prCommentItem(
+  ledger: LedgerStore,
   event: EventOf<'pr.event'>,
   workspace: string,
   cause: PrCommentCause,
@@ -66,13 +68,11 @@ export function prCommentItem(
   const clippedLabel = '评论内容（太长，只放了开头，可用上面的地址查看全文）：\n'
   const room = INBOX_BODY_MAX - facts.length - clippedLabel.length
   const clipped = p.text.length > room || (p.chars ?? 0) > p.text.length
-  return {
-    type: 'inbox.item_created',
+  return inboxItemCreated(ledger, {
     workspace,
     ...(taskId ? { task_id: taskId } : {}),
     payload: {
       item_id: prCommentItemId(event.seq, taskId),
-      level: 'decide',
       source: 'pr_comment',
       source_ref: taskId ?? String(event.seq),
       reason: 'pr_comment',
@@ -81,5 +81,5 @@ export function prCommentItem(
       actions: [],
       source_seq: event.seq,
     },
-  }
+  })
 }

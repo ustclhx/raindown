@@ -226,7 +226,6 @@ export async function restart(e: KbEnv, closers: (() => void)[]) {
     delivery: e.delivery,
     principals: (id: string) => loadPrincipal(e.home, id),
     registeredSecrets: e.registeredSecrets,
-    levels: () => EMPTY_INBOX_CONFIG,
   })
   return { store, service }
 }

@@ -6,7 +6,6 @@ import {
   CHECKERS,
   type DailyReport,
   deriveProvenance,
-  EMPTY_INBOX_CONFIG,
   getEntry,
   git,
   kbGetOp,
@@ -725,7 +724,6 @@ async function buildSuggestApp(home: string, fullFr: boolean): Promise<Lib['sugg
     delivery: {} as DeliveryService,
     principals: async (id) => ok(principals(id)),
     registeredSecrets: knownSecretRedactor((t) => t),
-    levels: () => EMPTY_INBOX_CONFIG,
     now: () => new Date('2026-12-21T00:00:00Z'),
   })
   ledgers.push(ledger)

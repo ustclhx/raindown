@@ -13,6 +13,7 @@ import {
   listSources,
   loadChannelsConfig,
   loadHubConfig,
+  loadInboxConfig,
   loadPrincipal,
   ok,
   type PrincipalKind,
@@ -49,6 +50,7 @@ import { createDeliveryRoutes } from '../delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../delivery/service.ts'
 import {
   actOnInbox,
+  bindInboxLevels,
   createInboxRoutes,
   type InboxActionDeps,
   type InboxService,
@@ -311,6 +313,9 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         redact: redactor.redact,
       })
+      // 接请求之前就按本人的设置分级：收件箱要等监听之后才启动，节点注册、上报可能先到（之后由 startInbox 接着热加载）。
+      const levels = await loadInboxConfig(options.home)
+      if (levels.ok) bindInboxLevels(ledger, () => levels.data)
       const lastEvent = ledger.latestEvent()
       if (lastEvent) lastRunAt = Date.parse(lastEvent.ts)
       return ledger
@@ -568,7 +573,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         delivery,
         principals: readPrincipalFrom(options),
         registeredSecrets: knownSecretRedactor(redactor.redact),
-        levels: () => inbox?.config() ?? EMPTY_INBOX_CONFIG,
         stopping: () => stopping,
       })
       const mount = [
