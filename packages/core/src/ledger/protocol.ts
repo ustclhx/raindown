@@ -1259,8 +1259,14 @@ export const roleListTasksQuery = z.strictObject({
 })
 export type RoleListTasksQuery = z.infer<typeof roleListTasksQuery>
 
-/** 阶段只在读取时附加；可缺省以兼容旧中枢，不进入任务投影。 */
-const stagedTaskView = taskView.extend({ stage: taskStageSchema.nullable().optional() })
+/** 阶段与"是不是自动完成的"只在读取时附加，不进入任务投影。 */
+const stagedTaskView = taskView.extend({
+  stage: taskStageSchema.nullable().optional(),
+  auto_accepted: z
+    .boolean()
+    .optional()
+    .meta({ description: '已完成的交付任务：检查都通过后自动完成的为 true，没有经过使用者确认' }),
+})
 export const listTasksData = z
   .object({ tasks: z.array(stagedTaskView) })
   .meta({ title: 'GET /v1/tasks' })

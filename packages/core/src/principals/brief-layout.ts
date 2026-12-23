@@ -207,9 +207,12 @@ function recordOf(task: BriefTask, views: readonly RoleEventView[], me: Principa
   )
   const signed_by =
     decided === undefined
-      ? autoAccepts && task.stage === 'working'
-        ? '还在等中枢查完，通过就自动完成'
-        : '使用者（还没签收）'
+      ? // 已经结束又没有签收、也不是自动完成的：自动开的审查交了就结束。
+        task.status === 'done'
+        ? '不用签收：交了就自动结束'
+        : autoAccepts && task.stage === 'working'
+          ? '还在等中枢查完，通过就自动完成'
+          : '使用者（还没签收）'
       : decided.type === 'task.returned' || decided.type === 'task.requeued'
         ? '使用者（退回了这份结果单）'
         : decided.type === 'task.auto_accepted'

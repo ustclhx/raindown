@@ -405,7 +405,7 @@ export function loadDeliverable(
 
 /** 体检用：目录里一个约定文件的加载结果。 */
 export type DeliverableListEntry =
-  | { file: string; name: string; ok: true; version: string; title: string }
+  | { file: string; name: string; ok: true; version: string; title: string; spec: DeliverableSpec }
   | { file: string; name: string | null; ok: false; code: string; problems: SpecProblem[] }
 
 /**
@@ -447,6 +447,7 @@ export function listDeliverables(
         ok: true,
         version: loaded.data.version,
         title: loaded.data.spec.title,
+        spec: loaded.data.spec,
       })
     } else if (loaded.error.code === 'unknown_deliverable') {
       entries.push({

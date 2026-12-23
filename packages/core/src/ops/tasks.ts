@@ -24,13 +24,13 @@ import type { RoleTaskListData, RoleTaskShowData } from '../principals/visibilit
 import { fail, ok, type Result } from '../result.ts'
 import { loadRoles, unusableRoleText } from '../roles.ts'
 import { checkBoundWorkspace, roleSessionOf } from './binding.ts'
-import { describeDelivery, TASK_STATUS_LABEL } from './delivery.ts'
+import { describeDelivery, taskStatusText } from './delivery.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 const client = (ctx: OpContext) => new HubClient(ctx)
 const TASK_KIND_LABEL: Record<TaskKind, string> = { managed: '托管', delivery: '交付' }
 const taskSummary = (task: TaskView) =>
-  `${task.id} — ${TASK_STATUS_LABEL[task.status]}\n目标：${task.contract.goal}\n项目：${task.workspace}`
+  `${task.id} — ${taskStatusText(task)}\n目标：${task.contract.goal}\n项目：${task.workspace}`
 
 export const taskCreateOp = defineOperation({
   name: 'task_create_managed',
@@ -126,7 +126,7 @@ export const taskListOp = defineOperation({
           { header: 'ID', value: (t) => t.id },
           { header: '项目', value: (t) => t.workspace },
           { header: '种类', value: (t) => TASK_KIND_LABEL[t.contract.kind] },
-          { header: '状态', value: (t) => TASK_STATUS_LABEL[t.status] },
+          { header: '状态', value: (t) => taskStatusText(t) },
           {
             header: '阶段',
             value: (t) => (t.stage ? `${TASK_STAGE_LABELS[t.stage]}${stageNoteSuffix(t)}` : '—'),

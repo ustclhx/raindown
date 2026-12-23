@@ -16,6 +16,8 @@ import {
   type RegisteredSecrets,
   type Result,
   readKbFacts,
+  signOffReason,
+  signOffText,
   type suggestionsShowData,
   suggestionsShowRequest,
 } from '@raindown/core'
@@ -76,7 +78,7 @@ const page = (node: unknown) => html`<!doctype html>${node}`
 const KB_TIER_TEXT = { norm: '规范', internal: '内部知识', skill: '技能' } as const
 
 /** 批准表单认得的项。 */
-const APPROVE_FIELDS = new Set(['assignee', 'deliverable', 'readonly', 'approval'])
+const APPROVE_FIELDS = new Set(['assignee', 'deliverable', 'readonly', 'sign_off', 'approval'])
 
 /** 所选角色或约定此刻不成立时的说明：发生了什么、怎么办。 */
 const CANDIDATE_TEXT: Record<string, string> = {
@@ -103,6 +105,7 @@ const preview = z.strictObject({
     .nullable(),
   deliverable: z.strictObject({ name: z.string(), version: z.string() }),
   readonly: z.boolean(),
+  owner_sign_off: z.boolean(),
 })
 type Seen = z.infer<typeof preview>
 
@@ -190,7 +193,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       registeredSecrets: deps.registeredSecrets,
     })
     const valid = listed.entries.flatMap((e) =>
-      e.ok ? [{ name: e.name, title: e.title, version: e.version }] : [],
+      e.ok ? [{ name: e.name, title: e.title, version: e.version, spec: e.spec }] : [],
     )
     return {
       all,
@@ -419,6 +422,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           seen = {
             fingerprint: cand.fingerprint,
             readonly: cand.readonly,
+            owner_sign_off: cand.owner_sign_off,
             deliverable: cand.deliverable,
             assignee: role
               ? {
@@ -452,6 +456,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           deliverable:
             query.deliverable ?? cand?.deliverable.name ?? content.task.deliverable ?? 'general',
           readonly: query.readonly !== undefined ? query.readonly === 'true' : false,
+          sign_off: query.owner_sign_off === 'true' || content.task.owner_sign_off === true,
+          sign_off_fixed: content.task.owner_sign_off === true,
         }
       : null
     const candidate = cand
@@ -466,6 +472,16 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
                 }`,
           deliverable: titles.get(cand.deliverable.name) ?? cand.deliverable.name,
           readonly: cand.readonly,
+          sign_off: !cand.owner_sign_off
+            ? signOffText(
+                signOffReason(
+                  { kind: 'delivery', owner_sign_off: false },
+                  valid.find((v) => v.name === cand?.deliverable.name),
+                ),
+              )
+            : content.task.owner_sign_off === true
+              ? '要你签收（提议里要求你亲自看）'
+              : '要你签收（你勾了“我要亲自看”）',
           approval: JSON.stringify(seen),
         }
       : null
@@ -531,6 +547,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     // 复选框不勾时不随表单提交：从"换一种建法"表单来的（带了执行人）就按不勾算。
     if (q.readonly === 'true') query.readonly = 'true'
     else if (q.assignee !== undefined) query.readonly = 'false'
+    if (q.sign_off === 'true') query.owner_sign_off = 'true'
     return render(c, c.req.param('id'), query, 200)
   })
 
@@ -580,11 +597,14 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const assignee = formValue(form, 'assignee') ?? 'none'
     const deliverable = formValue(form, 'deliverable') ?? ''
     const readonly = formValue(form, 'readonly') === 'true'
+    const signOff =
+      formValue(form, 'sign_off') === 'true' || record.payload.task.owner_sign_off === true
     const seen = parseSeen(formValue(form, 'approval'))
     const query = {
       assignee,
       ...(deliverable ? { deliverable } : {}),
       readonly: readonly ? 'true' : 'false',
+      ...(signOff ? { owner_sign_off: 'true' } : {}),
     }
     if ([...form.keys()].some((k) => !APPROVE_FIELDS.has(k))) {
       return render(c, id, query, 400, {
@@ -608,7 +628,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     if (
       (seen.assignee?.id ?? null) !== assigneeOfChoice(assignee) ||
       seen.deliverable.name !== deliverable ||
-      seen.readonly !== readonly
+      seen.readonly !== readonly ||
+      seen.owner_sign_off !== signOff
     ) {
       return render(c, id, query, 409, {
         error: {
@@ -623,6 +644,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       assignee,
       ...(deliverable ? { deliverable } : {}),
       readonly,
+      ...(signOff ? { owner_sign_off: true } : {}),
     })
     if (r.ok) {
       await deps.settle?.()

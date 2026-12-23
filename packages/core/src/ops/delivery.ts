@@ -4,6 +4,9 @@ import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
 import { observationWords } from '../deliverables/schema.ts'
 import {
   AUTO_ACCEPTED_TEXT,
+  AWAITING_EVIDENCE_TEXT,
+  expectsOwner,
+  NO_SIGN_OFF_TEXT,
   RETURN_UNASSIGNED_TEXT,
   signOffReason,
   signOffText,
@@ -37,6 +40,7 @@ import {
   type ShowTaskData,
   type TaskDeliveryDetail,
 } from '../ledger/protocol.ts'
+import type { TaskStage } from '../ledger/stage.ts'
 import { isTerminalStatus, type TaskView } from '../ledger/task.ts'
 import { principalId } from '../principals/types.ts'
 import type { Result } from '../result.ts'
@@ -62,6 +66,19 @@ export const TASK_STATUS_LABEL: Record<TaskView['status'], string> = {
   failed: '失败',
   cancelled: '已取消',
 }
+
+/** 状态的说法：自动完成与本人签收分开写；不用你看、只在等中枢查完的不写"等验收"。列表、详情与网页共用。 */
+export const taskStatusText = (task: {
+  status: TaskView['status']
+  stage?: TaskStage | null | undefined
+  auto_accepted?: boolean | undefined
+}): string =>
+  task.status === 'done' && task.auto_accepted === true
+    ? AUTO_ACCEPTED_TEXT
+    : task.status === 'verifying' && task.stage === 'working'
+      ? AWAITING_EVIDENCE_TEXT
+      : TASK_STATUS_LABEL[task.status]
+
 const head = (task: TaskView) =>
   `${task.id} — ${TASK_STATUS_LABEL[task.status]}\n目标：${task.contract.goal}\n项目：${task.workspace}`
 
@@ -542,7 +559,7 @@ export function describeDelivery(
   delivery: TaskDeliveryDetail,
   events: ShowTaskData['events'],
   replies: ShowTaskData['replies'],
-  task: TaskView,
+  task: ShowTaskData['task'],
 ): string[] {
   const { deliverable, claims, submissions } = delivery
   const labels = new Map(deliverable.spec.fields.map((f) => [f.name, f.label]))
@@ -568,7 +585,7 @@ export function describeDelivery(
     ),
     ...describeEvidence(delivery, events, task),
     ...(conversation.length ? ['问题与回答：', ...conversation] : []),
-    ...describeRecord(delivery.record, submissions),
+    ...describeRecord(delivery.record, submissions, task),
     ...describeHandoff(delivery, task),
   ]
 }
@@ -580,6 +597,7 @@ const isTrialTask = (task: TaskView) =>
 function describeRecord(
   record: TaskDeliveryDetail['record'],
   submissions: SubmissionView[],
+  task: ShowTaskData['task'],
 ): string[] {
   const { handled_by, handled_active, submitted, signed, auto_accepted } = record
   const noSign = submissions.some((s) => s.state === 'trial_closed')
@@ -614,7 +632,9 @@ function describeRecord(
           : (submitted === null && submissions.length > 0) ||
               submissions.some((s) => s.state === 'auto_closed')
             ? '无需签收'
-            : '还没有签收'
+            : isTrialTask(task) || expectsOwner(task, task.stage)
+              ? '还没有签收'
+              : NO_SIGN_OFF_TEXT
     }`,
   ]
 }

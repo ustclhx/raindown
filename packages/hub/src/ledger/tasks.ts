@@ -99,7 +99,7 @@ import {
   parentChainTooLong,
   type RoleForKind,
 } from './task-rules.ts'
-import { readTaskStage, stageEvidence, stageFromEvents } from './task-stage.ts'
+import { autoAcceptedMark, readTaskStage, stageEvidence, stageFromEvents } from './task-stage.ts'
 
 /**
  * 任务服务（tasks.md 2.3；task-ledger spec "任务合同""幂等创建""取消"）。
@@ -466,7 +466,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       })
       return ok({
         // 只读一次事件：阶段与详情共用同一份事件。
-        task: { ...task, stage: stageFromEvents(task, all, stageEvidence(ledger, task)) },
+        task: {
+          ...task,
+          stage: stageFromEvents(task, all, stageEvidence(ledger, task)),
+          ...autoAcceptedMark(ledger, task),
+        },
         events: events.map((event) => toEventOut(event, reader)),
         replies: ledger.taskReplies(id),
         attempts: foldTaskAttempts(task, events),
@@ -903,6 +907,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
                 stage: stages.has(task.id)
                   ? (stages.get(task.id) ?? null)
                   : readTaskStage(ledger, task),
+                ...autoAcceptedMark(ledger, task),
               }))
       const tasks = [...head, ...rest]
       return ok({ tasks })
