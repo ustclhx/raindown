@@ -69,6 +69,8 @@ interface InvalidRead {
    * `unknown`，无从知道它登记着哪里。
    */
   folder: { root: string } | 'none' | 'unknown'
+  /** 看得出写了 `progress` 一节；YAML 写坏了也认得出来。 */
+  progress: boolean
   /** 文件在，但没有权限等原因读不了。 */
   denied?: boolean
 }
@@ -112,6 +114,8 @@ export function readBot(home: string, id: string): BotRead {
     state: 'invalid',
     message: `登记文件 ${botFilePath(id)} 有问题：${problemsText(problems)}`,
     folder,
+    progress:
+      folder === 'none' || (file?.kind === 'text' && /^(['"]?)progress\1\s*:/m.test(file.text)),
   })
   if (file === null) return { ...bad([{ path: '', message: UNREADABLE }]), denied: true }
   if (file.kind !== 'text') return bad([{ path: '', message: '文件太大，或不是 UTF-8 文本' }])
@@ -180,7 +184,9 @@ export function readBots(home: string): Result<BotFiles> {
       const item: InvalidBot = {
         id: redactSecrets(id),
         message,
-        ...(read.state === 'invalid' && read.folder === 'none' ? { progress_only: true } : {}),
+        ...(read.state === 'invalid' && read.progress
+          ? { progress: read.folder === 'none' ? 'only' : 'also' }
+          : {}),
       }
       out.invalid.push(item)
       if (read.state !== 'invalid' || read.folder === 'none') continue

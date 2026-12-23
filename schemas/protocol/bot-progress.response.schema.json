@@ -1,0 +1,304 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bot-progress.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "bots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "platform": {
+                "description": "登记写坏、又从来没读成过时为 null",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "last_success_at": {
+                "description": "最后一次完整读成的时间；null 是还没有读到过",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "problem": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "command_not_started",
+                              "command_failed",
+                              "timeout",
+                              "output_too_large",
+                              "too_many_pages",
+                              "output_invalid",
+                              "items_missing",
+                              "cursor_invalid",
+                              "field_missing",
+                              "field_invalid",
+                              "status_unknown",
+                              "duplicate_conflict",
+                              "stopped"
+                            ]
+                          },
+                          "command": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "open_next",
+                              "recent"
+                            ]
+                          },
+                          "field": {
+                            "type": "string",
+                            "enum": [
+                              "id",
+                              "title",
+                              "status",
+                              "updated_at",
+                              "waiting_for",
+                              "question",
+                              "note",
+                              "place",
+                              "number",
+                              "links"
+                            ]
+                          },
+                          "item": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "status": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "reason",
+                          "command"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "reason": {
+                            "type": "string",
+                            "const": "registration_invalid"
+                          }
+                        },
+                        "required": [
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "最近一轮没读成的原因；这时显示的是上一份"
+              },
+              "failing_since": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "platform",
+              "last_success_at",
+              "problem",
+              "failing_since"
+            ],
+            "additionalProperties": false
+          },
+          "description": "登记了平台进度的 bot"
+        },
+        "registrations_unreadable": {
+          "type": "boolean",
+          "description": "放登记的文件夹读不了，不知道登记了哪些 bot"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "platform": {
+                "type": "string"
+              },
+              "bots": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "title": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "doing",
+                  "needs_owner",
+                  "done",
+                  "cancelled"
+                ]
+              },
+              "updated_at": {
+                "type": "string"
+              },
+              "closed_at": {
+                "description": "中枢看到它关了的时间",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "waiting_for": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "question": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "place": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "number": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "task_id": {
+                "description": "关联的 Raindown 任务",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "platform",
+              "bots",
+              "title",
+              "state",
+              "updated_at",
+              "closed_at",
+              "waiting_for",
+              "question",
+              "note",
+              "place",
+              "number",
+              "links",
+              "task_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "not_shown": {
+          "type": "object",
+          "properties": {
+            "needs_owner": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "open": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "closed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "needs_owner",
+            "open",
+            "closed"
+          ],
+          "additionalProperties": false,
+          "description": "超过上限、没有给出的条数"
+        }
+      },
+      "required": [
+        "bots",
+        "registrations_unreadable",
+        "items",
+        "not_shown"
+      ],
+      "additionalProperties": false,
+      "title": "GET /v1/bot-progress"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

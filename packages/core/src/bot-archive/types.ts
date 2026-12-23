@@ -122,8 +122,11 @@ export interface BotDetail extends BotOverview {
 export interface InvalidBot {
   id: string
   message: string
-  /** 看得出它没有登记文件夹，只看平台进度：和存档无关。 */
-  progress_only?: true
+  /**
+   * 看得出写了 `progress` 一节：`only` 是没有登记文件夹，只看平台进度，和存档无关；
+   * `also` 是还登记着文件夹，或看不出有没有。没有这一项就是看不出写了。
+   */
+  progress?: 'only' | 'also'
 }
 
 export interface BotVersionFile {

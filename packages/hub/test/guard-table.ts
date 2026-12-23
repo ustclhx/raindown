@@ -84,6 +84,8 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'roles-add': row(BAD, UO, UO, SD, F, F, F, U),
   'roles-edit': row(BAD, UO, UO, SD, F, F, F, U),
   'roles-remove': row('404 role_not_found', UO, UO, SD, F, F, F, U),
+  // 平台进度（add-platform-progress D7）：只给本人。
+  'bot-progress': row('200', UO, UO, SD, F, F, F, U),
   // bot 存档（add-bot-archive D8）：只给本人。
   'bots-list': row('200', UO, UO, SD, F, F, F, U),
   'bots-show': row('404 bot_not_found', UO, UO, SD, F, F, F, U),

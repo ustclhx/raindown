@@ -6,6 +6,7 @@ import {
   type Result,
 } from '@raindown/core'
 import type { InternalRule } from '../scheduler/index.ts'
+import { createRounds } from '../scheduler/rounds.ts'
 import type { HubLogger } from '../server/maintenance.ts'
 import { botNotFound, hubStopping, safely } from './errors.ts'
 
@@ -45,12 +46,12 @@ export function createBotArchiveService({
   let tail: Promise<unknown> = Promise.resolve()
   /** 已经开始的登记改动与取出。 */
   const writes = new Set<Promise<unknown>>()
-  let all: Promise<void> | undefined
-  let stopping = false
+  /** 定时的一轮；停机的标记也在它那里。 */
+  const all = createRounds(each)
 
   async function round(id: string, acceptEmpty: boolean): Promise<Result<BotSyncOutcome>> {
     // 停机时还没轮到的不再开始。
-    if (stopping) return hubStopping()
+    if (all.stopping()) return hubStopping()
     const result = await safely('sync', () => archive.sync(id, { acceptEmpty }))
     if (!result.ok) logger.warn('bot 存档没核对成功', { bot: id, reason: result.error.code })
     else if (result.data.commit !== null) {
@@ -76,7 +77,7 @@ export function createBotArchiveService({
       }
       return sync(id, o)
     }
-    if (stopping) return hubStopping()
+    if (all.stopping()) return hubStopping()
     const done = tail.then(() => round(id, acceptEmpty)).finally(() => rounds.delete(id))
     tail = done
     rounds.set(id, { acceptEmpty, done })
@@ -85,7 +86,7 @@ export function createBotArchiveService({
 
   /** 会写文件的：停机开始后不再接，已经开始的由 `stop` 等它做完。 */
   async function write<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
-    if (stopping) return hubStopping()
+    if (all.stopping()) return hubStopping()
     const done = safely('other', run)
     writes.add(done)
     try {
@@ -112,19 +113,10 @@ export function createBotArchiveService({
     const unnamed = listed.data.invalid.length - named.length
     if (unnamed > 0) logger.warn('有登记文件的名字不合规，没有核对', { count: unnamed })
     for (const { bot } of listed.data.bots) {
-      if (stopping) return
+      if (all.stopping()) return
       // 只看平台进度的没有文件夹可核对。
       if (bot.root !== undefined) await sync(bot.id)
     }
-  }
-
-  /** 上一轮还没做完时不另起一轮。 */
-  function syncAll(): Promise<void> {
-    if (stopping) return Promise.resolve()
-    all ??= each().finally(() => {
-      all = undefined
-    })
-    return all
   }
 
   return {
@@ -138,12 +130,12 @@ export function createBotArchiveService({
     export: (id, to, commit) => named(id, () => write(() => archive.export(id, to, commit))),
     alerts: (o) => read(() => archive.alerts(o)),
     sync,
-    syncAll,
-    rules: [{ id: 'bots:sync', cron: '*/15 * * * *', onFire: syncAll }],
+    syncAll: all.start,
+    rules: [{ id: 'bots:sync', cron: '*/15 * * * *', onFire: all.start }],
     async stop() {
-      stopping = true
+      const round = all.stop()
       abortTrials?.()
-      await Promise.all([all, tail, ...writes])
+      await Promise.all([round, tail, ...writes])
     },
   }
 }

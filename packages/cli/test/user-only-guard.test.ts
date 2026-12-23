@@ -202,6 +202,9 @@ const flagged = (endpoints: Readonly<Record<string, EndpointDef>>) =>
     .filter(([, def]) => def.userOnly)
     .map(([name]) => name)
 
+/** 只给本人、又没有命令的接口：平台进度只在网页上看（add-platform-progress D6）。 */
+const WITHOUT_COMMAND = ['bot-progress']
+
 /**
  * 守卫的判定：`hits` 是每个操作实际命中的接口。返回发现的问题（空数组表示通过）。
  * 单独成函数，以便验证"删掉任一标记时守卫失败"。
@@ -232,7 +235,8 @@ function guardProblems(
     }
   }
   for (const name of flagged(endpoints)) {
-    if (!hit.has(name)) problems.push(`接口 ${name} 只给本人，但没有本人专用操作调用它；${FIX}`)
+    if (!hit.has(name) && !WITHOUT_COMMAND.includes(name))
+      problems.push(`接口 ${name} 只给本人，但没有本人专用操作调用它；${FIX}`)
   }
   for (const [tool, action] of Object.entries(toolActions)) {
     if (!DECISION_ACTIONS.has(action)) continue
@@ -361,6 +365,7 @@ describe('本人专用守卫', () => {
         'role-trials-create',
         'role-trials-show',
         'role-wake-test',
+        'bot-progress',
         'bots-list',
         'bots-show',
         'bots-add',
@@ -385,7 +390,7 @@ describe('本人专用守卫', () => {
         'outcomes-show',
       ].sort(),
     )
-    expect(flagged(ENDPOINTS).filter((name) => hit.has(name))).toEqual(flagged(ENDPOINTS))
+    expect(flagged(ENDPOINTS).filter((name) => !hit.has(name))).toEqual(WITHOUT_COMMAND)
     // 决定类映射里的新工具（签收、退回、换手）也已注册为本人专用操作。
     for (const tool of ['task_accept', 'task_return']) {
       expect(RAINDOWN_TOOL_ACTIONS[tool]).toBe('delivery.decide')

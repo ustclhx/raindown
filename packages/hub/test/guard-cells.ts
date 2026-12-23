@@ -84,6 +84,7 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'roles-add': async () => post('/v1/roles'),
   'roles-edit': async () => post('/v1/roles/ghost'),
   'roles-remove': async () => post('/v1/roles/ghost/remove'),
+  'bot-progress': async () => ({ path: '/v1/bot-progress' }),
   'bots-list': async () => ({ path: '/v1/bots' }),
   'bots-show': async () => ({ path: '/v1/bots/ghost' }),
   'bots-add': async () => post('/v1/bots'),

@@ -78,6 +78,7 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'roles-add': config,
   'roles-edit': config,
   'roles-remove': config,
+  'bot-progress': userOnly,
   'bots-list': userOnly,
   'bots-show': userOnly,
   'bots-add': userOnly,

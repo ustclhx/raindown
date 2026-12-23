@@ -375,7 +375,7 @@ test('只看平台进度的 bot 不算进存档：日报没有这一节；有一
   const only = botDetail('watcher', { head: null, files: [] })
   delete only.bot.root
   const bots = fakeBots([only])
-  bots.invalid.push({ id: 'broken-watcher', message: 'x', progress_only: true })
+  bots.invalid.push({ id: 'broken-watcher', message: 'x', progress: 'only' })
   const e = await env()
   const quiet = await fire(e, 22, bots)
   expect(quiet.text).not.toContain('bot 的存档')

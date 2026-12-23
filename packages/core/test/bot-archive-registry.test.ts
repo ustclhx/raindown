@@ -486,18 +486,18 @@ describe('平台进度一节（add-platform-progress D1）', () => {
     const good = readFileSync(fileOf(w, 'watcher'), 'utf8')
     writeFileSync(fileOf(w, 'watcher'), good.replace('platform: 示例平台', 'platform: ""'))
     expect(data(await w.archive.list()).invalid).toEqual([
-      expect.objectContaining({ id: 'watcher', progress_only: true }),
+      expect.objectContaining({ id: 'watcher', progress: 'only' }),
     ])
     expect(codeOf(await w.archive.alerts({ from: 0, to: 1, now: 1 }))).toBe('ok')
     data(await w.archive.add(input(w)))
     data(await w.archive.remove('demo-bot'))
-    for (const text of [
-      good.replace('name:', 'rooot: /tmp/x\nname:'),
-      good.replace('name:', 'root: tmp\nname:'),
-      'id: watcher\nname: 看\n',
-    ]) {
+    for (const [text, progress] of [
+      [good.replace('name:', 'rooot: /tmp/x\nname:'), 'also'],
+      [good.replace('name:', 'root: tmp\nname:'), 'also'],
+      ['id: watcher\nname: 看\n', undefined],
+    ] as const) {
       writeFileSync(fileOf(w, 'watcher'), text)
-      expect(data(await w.archive.list()).invalid[0]?.progress_only).toBeUndefined()
+      expect(data(await w.archive.list()).invalid[0]?.progress).toBe(progress)
       expect(codeOf(await w.archive.add(input(w)))).toBe('invalid_bot')
       expect(codeOf(await w.archive.alerts({ from: 0, to: 1, now: 1 }))).not.toBe('ok')
     }
