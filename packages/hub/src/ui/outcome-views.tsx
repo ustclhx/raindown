@@ -220,6 +220,7 @@ export interface OutcomePageModel {
   decision: DecisionPresence
   /** 观察中的才有："下次判定：12 月 23 日 08:30" */
   next: string | null
+  progress: OutcomeProgress | null
   /** 关联的任务，按决策出处里的顺序；任务已不在的 goal 为 null。 */
   tasks: { id: string; goal: string | null }[]
 }
@@ -341,7 +342,7 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
           <section data-section="verdict">
             <h2>{pending ? '进度' : '结论'}</h2>
             <p>
-              <VerdictTag o={o} /> {afterTag(o)}
+              <VerdictTag o={o} /> {model.progress ? <Progress p={model.progress} /> : afterTag(o)}
             </p>
             <VerdictNext o={o} />
             {model.next ? (

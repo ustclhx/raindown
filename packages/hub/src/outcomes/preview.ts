@@ -48,18 +48,30 @@ export interface ProjectPreview {
 
 export interface OutcomePreview {
   project(workspace: string, now: number, reportTime: string): Promise<ProjectPreview>
-  decision(id: string): Promise<DecisionPresence>
+  decision(id: string, workspace: string): Promise<DecisionPresence>
 }
 
-/** 下一次算日报的时刻：今天的摘要时间还没到就是今天，否则明天。 */
-export function nextBatchAt(now: number, reportTime: string): number {
-  const sameDay = localAt(now, reportTime)
-  return sameDay > now ? sameDay : localAt(now, reportTime, 1)
+/** 与日报按统计日期去重的规则一致。当天调晚摘要时间，已经出过的日报不会再算。 */
+export function nextBatchAt(
+  now: number,
+  reportTime: string,
+  ledger: Pick<LedgerStore, 'dailyReport'>,
+): number {
+  let at = localAt(now, reportTime)
+  if (at <= now) at = localAt(now, reportTime, 1)
+  while (ledger.dailyReport(localDate(localAt(at, '00:00', -1)))) at = localAt(at, reportTime, 1)
+  return at
+}
+
+/** 夏令时切换日可能跳过设置的钟点，按实际触发时间显示。 */
+export function batchTime(at: number): string {
+  const d = new Date(at)
+  return [d.getHours(), d.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':')
 }
 
 export function createOutcomePreview(o: {
   home: string
-  ledger: Pick<LedgerStore, 'pendingOutcomes' | 'fixedDigests'>
+  ledger: Pick<LedgerStore, 'pendingOutcomes' | 'fixedDigests' | 'dailyReport'>
 }): OutcomePreview {
   let cached: HeadSnapshot | null = null
   async function snapshot(): Promise<HeadSnapshot | null> {
@@ -77,8 +89,13 @@ export function createOutcomePreview(o: {
   }
   /** 探测计划次数：同一间隔、同一观察期只算一次。 */
   const runs = new Map<string, number>()
-  async function plannedFor(every: number, judgeOn: string, days: number): Promise<number> {
-    const key = `${every} ${judgeOn} ${days}`
+  async function plannedFor(
+    timezone: string,
+    every: number,
+    judgeOn: string,
+    days: number,
+  ): Promise<number> {
+    const key = `${timezone} ${every} ${judgeOn} ${days}`
     const seen = runs.get(key)
     if (seen !== undefined) return seen
     const n = await maxPlannedRuns(every, judgeOn, days, plannedRuns)
@@ -89,9 +106,9 @@ export function createOutcomePreview(o: {
 
   return {
     async project(workspace, now, reportTime) {
-      const nextAt = nextBatchAt(now, reportTime)
+      const nextAt = nextBatchAt(now, reportTime, o.ledger)
       const today = localDate(nextAt)
-      const next = { date: today, time: reportTime }
+      const next = { date: today, time: batchTime(nextAt) }
       const snap = await snapshot()
       const listed = await listSources(o.home).catch(() => null)
       const sources = sourceMapOf(listed)
@@ -109,7 +126,6 @@ export function createOutcomePreview(o: {
         }
       }
       let pendingTotal = stillPending.size
-      const after = localDate(localAt(nextAt, reportTime, 1))
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
       const unfixable: DecisionLine[] = []
       const toFix: DecisionLine[] = []
@@ -120,7 +136,7 @@ export function createOutcomePreview(o: {
         const probe = read.kind === 'ok' ? read.source.probe : undefined
         const r = fixability(d, read, {
           today,
-          nextBatchDate: after,
+          nextBatchDate: today,
           timezone,
           pendingTotal,
           decisionHasPending: stillPending.has(key),
@@ -131,7 +147,7 @@ export function createOutcomePreview(o: {
           maxPlannedRuns:
             probe === undefined
               ? null
-              : await plannedFor(probe.every_minutes, d.judge_on, d.measure.observe_days),
+              : await plannedFor(timezone, probe.every_minutes, d.judge_on, d.measure.observe_days),
         })
         if (r.kind === 'fix') {
           stillPending.add(key)
@@ -151,12 +167,14 @@ export function createOutcomePreview(o: {
       }
       return { next, unfixable, toFix }
     },
-    async decision(id) {
+    async decision(id, workspace) {
       const snap = await snapshot()
       const current = currentDecisionOf(snap, id)
       return current.kind === 'unreadable'
         ? 'unknown'
-        : current.kind === 'absent'
+        : current.kind !== 'present' ||
+            current.workspace !== workspace ||
+            current.type !== 'decision'
           ? 'absent'
           : 'present'
     },

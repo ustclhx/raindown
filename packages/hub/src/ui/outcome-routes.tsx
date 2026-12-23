@@ -17,7 +17,7 @@ import { localDate } from '../inbox/cadence.ts'
 import type { LedgerStore, OutcomeRecord } from '../ledger/store.ts'
 import { detailOf, type SourceNames, summaryOf } from '../outcomes/present.ts'
 import type { OutcomePreview } from '../outcomes/preview.ts'
-import { nextBatchAt } from '../outcomes/preview.ts'
+import { batchTime, nextBatchAt } from '../outcomes/preview.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import {
   OutcomeNotFoundPage,
@@ -40,6 +40,7 @@ import type { UiGate } from './task-routes.tsx'
 export interface OutcomePagesDeps {
   ledger: Pick<
     LedgerStore,
+    | 'dailyReport'
     | 'outcomeById'
     | 'outcomesByWorkspace'
     | 'talliesOf'
@@ -81,8 +82,11 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
   /** 观察中的下一次判定：判定日在下一次算日报之后就是判定日，否则是下一次算日报（停过机、还没补判的）。 */
   const nextJudge = (judgeOn: string): string => {
     const time = deps.reportTime()
-    const next = localDate(nextBatchAt(deps.now(), time))
-    return nextJudgeWords(judgeOn > next ? judgeOn : next, time)
+    const at = nextBatchAt(deps.now(), time, ledger)
+    const next = localDate(at)
+    return judgeOn > next
+      ? nextJudgeWords(judgeOn, batchTime(new Date(`${judgeOn}T${time}`).getTime()))
+      : nextJudgeWords(next, batchTime(at))
   }
 
   return {
@@ -155,10 +159,12 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
         const id = c.req.param('id')
         const rec = OUTCOME_RECORD_RE.test(id) ? ledger.outcomeById(id) : null
         if (!rec) return c.html(html`<!doctype html>${<OutcomeNotFoundPage />}`, 404)
-        const detail = detailOf(rec, ledger.talliesOf(rec.record), await deps.names())
+        const tallies = ledger.talliesOf(rec.record)
+        const detail = detailOf(rec, tallies, await deps.names())
         const model = hideDeep({
           detail,
-          decision: await deps.preview.decision(rec.decision),
+          progress: rec.state === 'pending' ? progressParts(rec.fixed, tallies) : null,
+          decision: await deps.preview.decision(rec.decision, rec.workspace),
           next: rec.state === 'pending' ? nextJudge(rec.judge_on) : null,
           tasks: detail.tasks.map((t) => ({
             id: t,

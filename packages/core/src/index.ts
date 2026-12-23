@@ -70,6 +70,7 @@ export { checkJudgement, judgeOutcome, windowTallies } from './outcomes/judge.ts
 export {
   earliestJudgeOn,
   JUDGE_ON_AFTER_DECIDED_MESSAGE,
+  judgeOnProblem,
   MEASURE_METRICS,
   MEASURE_PAIR_MESSAGE,
   type Measure,

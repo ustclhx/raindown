@@ -34,6 +34,7 @@ import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
+import { nextBatchAt } from '../outcomes/preview.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
@@ -95,7 +96,7 @@ import { webWording } from './wording.tsx'
 
 export interface KnowledgePagesDeps {
   home: string
-  ledger: Pick<LedgerStore, 'listSuggestions'>
+  ledger: Pick<LedgerStore, 'listSuggestions' | 'dailyReport'>
   registeredSecrets: RegisteredSecrets
   now: () => number
   /** Raindown 开始停止后为真：等待写锁前后都要看，停了就不写。 */
@@ -212,7 +213,8 @@ const isSlug = (s: string): s is KbTierSlug => (KB_TIER_SLUGS as readonly string
 export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: UiGate): void {
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
   const hideAll = <T,>(value: T): T => redactDeep(value, hide)
-  const reportTime = () => deps.reportTime?.() ?? DEFAULT_REPORT_TIME
+  const nextReport = () =>
+    nextBatchAt(deps.now(), deps.reportTime?.() ?? DEFAULT_REPORT_TIME, deps.ledger)
   const today = () => localDate(new Date(deps.now()))
   const stopped = () => deps.stopping?.() === true
 
@@ -396,8 +398,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         ? await measureFormInfo(deps.home, {
             workspace: base.values.workspace,
             observeDays: base.values.m_observe_days,
-            now: deps.now(),
-            reportTime: reportTime(),
+            nextAt: nextReport(),
           })
         : null,
     })
@@ -454,7 +455,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (tier === 'internal' && Object.hasOwn(INTERNAL_TYPE_TEXT, type))
       values.type = type as InternalTypeName
     const prefilled =
-      values.type === 'decision' ? withMeasureDefaults(values, deps.now(), reportTime()) : values
+      values.type === 'decision' ? withMeasureDefaults(values, nextReport()) : values
     const carry = [
       values.workspace ? `&workspace=${encodeURIComponent(values.workspace)}` : '',
       values.sources ? `&source=${encodeURIComponent(values.sources)}` : '',
@@ -696,7 +697,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     // 还没写度量的决策：度量各项先按缺省填好（指标空着就不写，保存时不会带上）。
     const values =
       read.type === 'decision' && read.m_metric === ''
-        ? withMeasureDefaults(read, deps.now(), reportTime())
+        ? withMeasureDefaults(read, nextReport())
         : read
     return {
       ok: true,

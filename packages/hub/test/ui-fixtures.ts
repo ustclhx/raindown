@@ -224,3 +224,28 @@ export const unescapeHtml = (s: string) =>
     .replaceAll('&#39;', "'")
     .replaceAll('&#47;', '/')
     .replaceAll('&amp;', '&')
+
+/** 一张编辑表单里当前的各项（隐藏项、输入框、多行框、选中的下拉项、勾上的勾选框）。 */
+export function formFields(html: string): Record<string, string | string[]> {
+  const form = /<form[^>]*data-form="kb-[^"]*"[\s\S]*?<\/form>/.exec(html)?.[0] ?? html
+  const out: Record<string, string | string[]> = {}
+  const add = (k: string, v: string) => {
+    const prev = out[k]
+    out[k] = prev === undefined ? v : Array.isArray(prev) ? [...prev, v] : [prev, v]
+  }
+  for (const m of form.matchAll(/<input\b([^>]*)>/g)) {
+    const attrs = m[1] ?? ''
+    const name = /name="([^"]+)"/.exec(attrs)?.[1]
+    if (!name) continue
+    const type = /type="([^"]+)"/.exec(attrs)?.[1] ?? 'text'
+    if ((type === 'checkbox' || type === 'radio') && !/\bchecked\b/.test(attrs)) continue
+    add(name, unescapeHtml(/value="([^"]*)"/.exec(attrs)?.[1] ?? ''))
+  }
+  for (const m of form.matchAll(/<textarea\b[^>]*name="([^"]+)"[^>]*>([\s\S]*?)<\/textarea>/g))
+    add(m[1] ?? '', unescapeHtml(m[2] ?? '').replace(/^\r?\n/, ''))
+  for (const m of form.matchAll(/<select\b[^>]*name="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)) {
+    const v = /<option value="([^"]*)" selected/.exec(m[2] ?? '')?.[1]
+    if (v !== undefined) add(m[1] ?? '', unescapeHtml(v))
+  }
+  return out
+}

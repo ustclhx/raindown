@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from 'node:util'
+import { measureSchema } from '@raindown/core'
 import { parseDocument, stringify } from 'yaml'
 import type { FormValues } from './forms.ts'
 import { formValue } from './forms.ts'
 
 /**
  * 知识页新建与编辑表单（add-reviewed-knowledge D16）：表单按级给字段，保存时拼成整份文件交给本人写入
- * （`writeKnowledge`），校验全在写入里。编辑时表单没管到的头部字段（资源的自定义字段、决策的度量与判定日、
+ * （`writeKnowledge`），校验全在写入里。编辑时表单没管到的头部字段（资源的自定义字段、
  * 技能的其他附加信息等）从当前提交里原样带上，不会因为页面没显示就丢掉。
  */
 
@@ -38,7 +39,7 @@ export const RESOURCE_KIND_TEXT = {
 
 export const DECISION_STATUS_TEXT = {
   proposed: '提议中',
-  approved: '已通过',
+  approved: '已批准',
   rejected: '已否决',
   superseded: '已被新决定取代',
 } as const
@@ -195,6 +196,15 @@ export function kbFormOf(
     v.expected_outcome = str(header.expected_outcome)
     v.decided_on = str(header.decided_on)
     measureFormOf(v, header.measure, header.judge_on)
+    // 旧目标无法完整映射到表单时，必须明确重选或移除，不能把空选项当作本人决定。
+    if (
+      v.type === 'decision' &&
+      (header.measure !== undefined || header.judge_on !== undefined) &&
+      (!measureSchema.safeParse(header.measure).success || typeof header.judge_on !== 'string')
+    ) {
+      v.m_metric = 'invalid'
+      v.judge_on = str(header.judge_on)
+    }
   } else {
     v.name = str(header.name)
     v.description = str(header.description)
@@ -254,7 +264,10 @@ export function measureOfForm(
             threshold: {
               field: key === '' ? 'value' : `fields.${key}`,
               op: v.m_threshold_op.trim(),
-              value: numberOf(v.m_threshold_value),
+              // 合法的极小或极大越线值会以科学计数法预填。
+              value: /^-?\d+(\.\d+)?[eE][+-]?\d+$/.test(v.m_threshold_value.trim())
+                ? Number(v.m_threshold_value)
+                : numberOf(v.m_threshold_value),
             },
           }
         : {}),
@@ -372,6 +385,17 @@ export function kbFileOf(
       metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
     }
   }
+  if (current?.type === 'decision' && tier === 'internal') {
+    // 保留手写的首尾空格。探测配置改变时，隐藏项也不能因只改正文而被删掉。
+    const before = kbFormOf(tier, current, '', '')
+    for (const key of ['title', 'summary', 'sources', 'expected_outcome'] as const) {
+      if (lf(v[key]) === lf(before[key])) managed[key] = current[key]
+    }
+    if (v.m_metric !== 'invalid' && MEASURE_FORM_FIELDS.every((key) => v[key] === before[key])) {
+      managed.measure = current.measure
+      managed.judge_on = current.judge_on
+    }
+  }
   const next = merge(current, managed)
   // 只改正文时，头部连注释、空行和引号都保留。改字段时只碰变化的节点。
   const parts =
@@ -386,7 +410,28 @@ export function kbFileOf(
     for (const key of Object.keys(managed)) {
       if (isDeepStrictEqual(current[key], next[key])) continue
       if (next[key] === undefined) doc.delete(key)
-      else doc.set(key, next[key])
+      else if (key === 'measure' && measureSchema.safeParse(current.measure).success) {
+        // 改一项不重写同级其他项，保留手写顺序及各项注释。
+        const update = (
+          path: string[],
+          old: Record<string, unknown>,
+          value: Record<string, unknown>,
+        ) => {
+          for (const k of new Set([...Object.keys(old), ...Object.keys(value)])) {
+            if (isDeepStrictEqual(old[k], value[k])) continue
+            const at = [...path, k]
+            if (value[k] === undefined) doc.deleteIn(at)
+            else if (k === 'threshold' && old[k])
+              update(at, old[k] as Record<string, unknown>, value[k] as Record<string, unknown>)
+            else doc.setIn(at, value[k])
+          }
+        }
+        update(
+          [key],
+          current.measure as Record<string, unknown>,
+          next.measure as Record<string, unknown>,
+        )
+      } else doc.set(key, next[key])
     }
     return start + doc.toString({ lineWidth: 0 }).replace(/\n$/, '') + close + body
   }

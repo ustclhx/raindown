@@ -783,7 +783,6 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
   const info = model.measure
   const v = model.values
   const sources = info?.sources ?? []
-  const grouped = v.workspace === ''
   const known = sources.some((s) => s.id === v.m_source)
   const selected = sources.find((s) => s.id === v.m_source)
   const option = (s: (typeof sources)[number]) => (
@@ -796,13 +795,12 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
       {s.name}（{s.kind === 'probe' ? '探测' : s.daily ? '推送，每天一次' : '推送'}）
     </option>
   )
-  const workspaces = [...new Set(sources.map((s) => s.workspace))]
   return (
     <fieldset class="form-field measure-fields" data-field="measure">
       <legend>成效目标（可不写）</legend>
       <p class="help">
         写上成效目标，Raindown
-        会在判定日早上按它检查这条决策有没有达到预期。只有“已通过”的决策才会检查；保存后
+        会在判定日算日报时检查这条决策有没有达到预期。只有“已批准”的决策才会检查。符合条件的新目标会在
         {info ? ` ${dateWords(info.next.date)} ${info.next.time} ` : '下一次'}
         算日报时生效，第二天起开始观察。
       </p>
@@ -810,6 +808,9 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
         model={model}
         name="m_metric"
         options={[
+          ...(v.m_metric === 'invalid'
+            ? [{ value: 'invalid', label: '原目标写得不对，请重新选择或移除' }]
+            : []),
           { value: '', label: '不写成效目标' },
           ...MEASURE_METRICS.map((m) => ({ value: m, label: METRIC_TEXT[m] })),
         ]}
@@ -819,26 +820,19 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
           <label for="kb-m_source">{fieldLabel(model.tier, 'm_source')}</label>
           <select id="kb-m_source" name="m_source">
             {known ? null : (
-              <option value={v.m_source} selected>
-                {v.m_source === '' ? '请选择' : `${v.m_source}（现在的设置）`}
+              <option value="" selected>
+                请选择
               </option>
             )}
-            {grouped
-              ? workspaces.map((ws) => (
-                  <optgroup label={ws}>
-                    {sources.filter((s) => s.workspace === ws).map(option)}
-                  </optgroup>
-                ))
-              : sources.map(option)}
+            {sources.map(option)}
           </select>
+          {!known && v.m_source ? (
+            <p class="help warn">原来选的 {v.m_source} 不在这个项目的内部数据源里，请重新选择。</p>
+          ) : null}
           <p class="help">
             {sources.length === 0
-              ? grouped
-                ? '还没有内部数据源。先在项目页新建一个数据源，再回来写成效目标。'
-                : '这个项目还没有内部数据源。先在项目页新建一个数据源，再回来写成效目标。'
-              : grouped
-                ? '只列内部数据源，按项目分组；请选和这条决策同一个项目的。'
-                : '只列这个项目的内部数据源。'}
+              ? '这个项目还没有内部数据源。先在项目页新建一个数据源，再回来写成效目标。'
+              : '只列这个项目的内部数据源。'}
           </p>
           <p class={`help warn${selected?.daily ? ' shown' : ''}`} data-daily-hint>
             {DAILY_PUSH_HINT}
@@ -963,6 +957,23 @@ const Field: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
         />
       )
     case 'workspace':
+      if (
+        mode === 'new' &&
+        type === 'decision' &&
+        values.workspace &&
+        model.workspaces.includes(values.workspace)
+      )
+        return (
+          <>
+            <input type="hidden" name="workspace" value={values.workspace} />
+            <ReadOnly
+              model={model}
+              name="workspace"
+              value={values.workspace}
+              help="要换项目，请返回项目选择页重新填写。"
+            />
+          </>
+        )
       return mode === 'edit' ? (
         <ReadOnly
           model={model}
@@ -1223,6 +1234,25 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
       {model.draft !== undefined ? <Draft model={model} /> : null}
       {model.choose_type ? (
         <TypeChooser model={model} />
+      ) : model.mode === 'new' &&
+        model.values.type === 'decision' &&
+        !model.values.workspace &&
+        !model.error ? (
+        <section>
+          <h2>这条决策属于哪个项目？</h2>
+          {model.workspaces.length === 0 ? <p>请先新建一个项目。</p> : null}
+          <ul class="role-list">
+            {model.workspaces.map((ws) => (
+              <li>
+                <a
+                  href={`/ui/knowledge/new?tier=internal&type=decision&workspace=${encodeURIComponent(ws)}${model.carry}`}
+                >
+                  {ws}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : (
         <form
           method="post"
@@ -1233,7 +1263,11 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
         >
           {model.mode === 'new' ? <input type="hidden" name="tier" value={model.tier} /> : null}
           {model.base ? <input type="hidden" name="_base" value={model.base} /> : null}
-          <p class="help">{SAVE_NOTE[model.tier]}</p>
+          <p class="help">
+            {model.values.type === 'decision'
+              ? '决策保存后立刻更新，你本人保存不需要审批。成效目标要等算日报时才会检查。'
+              : SAVE_NOTE[model.tier]}
+          </p>
           {fieldOrder(model).map((key) => (
             <Field model={model} name={key} />
           ))}

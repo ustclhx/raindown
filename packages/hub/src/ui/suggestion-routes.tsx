@@ -23,8 +23,10 @@ import type { Context, Hono } from 'hono'
 import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
+import { localDate } from '../inbox/cadence.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
+import { nextBatchAt } from '../outcomes/preview.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import {
   assigneeOfChoice,
@@ -56,8 +58,9 @@ import { webWording } from './wording.tsx'
  */
 
 export interface SuggestionPagesDeps {
+  reportTime?: () => string
   suggestions: SuggestionService
-  ledger: Pick<LedgerStore, 'getSuggestion' | 'outcomesByWorkspace'>
+  ledger: Pick<LedgerStore, 'getSuggestion' | 'outcomesByWorkspace' | 'dailyReport'>
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
@@ -209,12 +212,13 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
 
   /**
    * 审决策的修改时的成效目标（add-decision-outcomes D8）：新旧各写一句；这条决策有正在观察的一份、
-   * 而改后不再是同一份（目标或判定日变了、不再是已通过、不再是决策）时提醒批准后它会停止。
+   * 而改后不再是同一份（目标或判定日变了、不再是已批准、不再是决策）时提醒批准后它会停止。
    * 角色提交的那份文字是外来的，句子经出口函数再显示。
    */
   const measureChangeOf = async (o: {
     path: string
     workspace: string
+    ready: boolean
     current: Record<string, unknown> | null
     after: string
     out: (text: string) => string
@@ -242,8 +246,13 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       m?.success === true &&
       typeof next.judge_on === 'string' &&
       measureDigest(m.data, next.judge_on) === watching.digest
-    const warn = watching !== undefined && !same
-    if (before === null && after === null && !warn) return null
+    const warn =
+      o.ready &&
+      watching !== undefined &&
+      !same &&
+      localDate(nextBatchAt(deps.now(), deps.reportTime?.() ?? '08:30', deps.ledger)) <
+        watching.judge_on
+    // 只改正文时目标没变，不列两句一样的话。
     if (before === after && !warn) return null
     return {
       before: before === null ? null : hide(before),
@@ -270,8 +279,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const shownDiff = review ? out(review.diff) : ''
     const tierKind = content.kb_diff.tier
     // 这条知识现在在不在、叫什么：已有的规范与内部知识用知识库里现在的标题（本人确认过的内容，不是外来文字）。
-    const facts = await readKbFacts(deps.home, content.kb_diff.path, null)
-    const currentText = facts.ok ? facts.data.current : null
+    const facts = review ? null : await readKbFacts(deps.home, content.kb_diff.path, null)
+    const currentText = review ? review.current : facts?.ok ? facts.data.current : null
     const currentHeader = currentText === null ? null : parseFrontmatter(currentText)
     const currentTitle =
       tierKind !== 'skill' && currentHeader?.ok && typeof currentHeader.data.data.title === 'string'
@@ -309,8 +318,9 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         : null,
       after: out(content.kb_diff.after).split('\n').map(visibleControls).join('\n'),
       measure:
-        tierKind === 'internal'
+        tierKind === 'internal' && review && review.state !== 'unavailable'
           ? await measureChangeOf({
+              ready: review.state === 'ready',
               path: content.kb_diff.path,
               workspace: d.suggestion.workspace,
               current: currentHeader?.ok ? currentHeader.data.data : null,

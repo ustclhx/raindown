@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import ts from 'typescript'
 
 /**
  * 成效的旧说法守卫（do-7 文字定稿）：网页由 `web-wording.ts` 逐页查；命令行、收件箱、日报、写入报错、
@@ -32,18 +33,30 @@ function filesUnder(dir: string, exts: readonly string[]): string[] {
   return out
 }
 
-/** 去掉块注释、行注释（`//` 前是行首或空白，避免误伤网址）与 SQL 注释。 */
-const withoutComments = (text: string): string =>
-  text
-    .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
-    .replace(/(^|\s)\/\/.*$/gm, '$1')
-    .replace(/(^|\s)--\s.*$/gm, '$1')
+// 只检查语法树中的字符串、模板片段和网页正文。字符串里的 //、-- 和 /* 不是注释。
+function literals(file: string, text: string): string[] {
+  const lines: string[] = []
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest)
+  const visit = (node: ts.Node) => {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isJsxText(node)) {
+      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line
+      const value = file.endsWith('ledger/schema.ts')
+        ? node.text.replace(/^[ \t]*-- .*$/gm, '')
+        : node.text
+      lines[line] = (lines[line] ?? '') + value
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return lines
+}
 
 function problems(files: readonly string[], strip: boolean): string[] {
   const found: string[] = []
   for (const file of files) {
     const text = readFileSync(file, 'utf8')
-    const lines = (strip ? withoutComments(text) : text).split('\n')
+    if (!OLD_WORDS.some(([re]) => re.test(text))) continue
+    const lines = strip ? literals(file, text) : text.split('\n')
     lines.forEach((line, i) => {
       for (const [re, fix] of OLD_WORDS) {
         if (re.test(line)) found.push(`${relative(ROOT, file)}:${i + 1} 有“${re.source}”：${fix}`)
@@ -66,8 +79,10 @@ describe('成效的旧说法不再出现', () => {
   })
 
   test('守卫本身查得出旧说法', () => {
+    expect(literals('text.ts', "const text = '说明 // 度量' // 算数")).toEqual(['说明 // 度量'])
+    expect(literals('text.tsx', '<p>在测</p>')).toEqual(['在测'])
     expect(
-      problems([join(import.meta.dir, 'outcome-old-words.test.ts')], false).length,
+      problems([join(import.meta.dir, 'outcome-old-words.test.ts')], true).length,
     ).toBeGreaterThan(0)
   })
 })

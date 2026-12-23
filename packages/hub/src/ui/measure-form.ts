@@ -1,6 +1,7 @@
 import {
   earliestJudgeOn,
   JUDGE_ON_AFTER_DECIDED_MESSAGE,
+  judgeOnProblem,
   listSources,
   localDate,
   MEASURE_PAIR_MESSAGE,
@@ -8,7 +9,7 @@ import {
   measureBody,
   measureSchema,
 } from '@raindown/core'
-import { nextBatchAt } from '../outcomes/preview.ts'
+import { batchTime } from '../outcomes/preview.ts'
 import { MEASURE_DEFAULTS } from './knowledge-form.ts'
 
 /**
@@ -58,15 +59,15 @@ export async function internalSources(home: string): Promise<MeasureSourceOption
 
 export async function measureFormInfo(
   home: string,
-  o: { workspace: string; observeDays: string; now: number; reportTime: string },
+  o: { workspace: string; observeDays: string; nextAt: number },
 ): Promise<MeasureFormInfo> {
   const all = await internalSources(home)
-  const date = localDate(new Date(nextBatchAt(o.now, o.reportTime)))
+  const date = localDate(new Date(o.nextAt))
   const days = Number(o.observeDays)
   const observe = Number.isInteger(days) && days >= 1 && days <= 90 ? days : 7
   return {
-    sources: o.workspace === '' ? all : all.filter((s) => s.workspace === o.workspace),
-    next: { date, time: o.reportTime },
+    sources: all.filter((s) => s.workspace === o.workspace),
+    next: { date, time: batchTime(o.nextAt) },
     earliest: earliestJudgeOn(date, observe),
   }
 }
@@ -74,12 +75,12 @@ export async function measureFormInfo(
 /** 新写度量的缺省：观察天数、最少次数，判定日按下一次算日报算。只填空着的项。 */
 export function withMeasureDefaults<
   T extends { m_observe_days: string; m_min_samples: string; judge_on: string },
->(v: T, now: number, reportTime: string): T {
+>(v: T, nextAt: number): T {
   const out = { ...v }
   if (out.m_observe_days === '') out.m_observe_days = MEASURE_DEFAULTS.m_observe_days
   if (out.m_min_samples === '') out.m_min_samples = MEASURE_DEFAULTS.m_min_samples
   if (out.judge_on === '') {
-    const date = localDate(new Date(nextBatchAt(now, reportTime)))
+    const date = localDate(new Date(nextAt))
     out.judge_on = earliestJudgeOn(date, Number(out.m_observe_days) || 7)
   }
   return out
@@ -156,7 +157,15 @@ export function headerMeasureWords(
 ): string | null | 'invalid' {
   if (header === null || header.measure === undefined) return null
   const m = measureSchema.safeParse(header.measure)
-  if (!m.success || typeof header.judge_on !== 'string') return 'invalid'
+  if (
+    !m.success ||
+    typeof header.judge_on !== 'string' ||
+    judgeOnProblem(
+      header.judge_on,
+      typeof header.decided_on === 'string' ? header.decided_on : undefined,
+    ) !== null
+  )
+    return 'invalid'
   const measure: Measure = m.data
   const source = sources.find((s) => s.id === measure.source)
   return measureBody({

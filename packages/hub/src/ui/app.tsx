@@ -432,6 +432,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
         app,
         {
           suggestions: deps.suggestions,
+          ...(deps.knowledge?.reportTime ? { reportTime: deps.knowledge.reportTime } : {}),
           ledger: deps.inbox.ledger,
           home: deps.inbox.home,
           registeredSecrets: deps.delivery.registeredSecrets,

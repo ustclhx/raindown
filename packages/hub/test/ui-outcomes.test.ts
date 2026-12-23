@@ -40,11 +40,21 @@ afterEach(() => {
   for (const c of ctxs.splice(0)) c.o.cleanup()
 })
 
-async function setup(): Promise<Ctx> {
+async function setup(time = '08:30'): Promise<Ctx> {
   const o = await outcomeEnv({
     reactor: true,
     roles: true,
     extraRoles: {
+      reader: {
+        file: {
+          name: '外部读者',
+          kind: 'automated',
+          workspaces: [WS],
+          reads_external: true,
+          can: ['task_propose'],
+        },
+        creds: [7],
+      },
       triage: {
         file: {
           name: '分诊',
@@ -80,9 +90,10 @@ async function setup(): Promise<Ctx> {
         keyFile: () => join(e.home, 'no-key'),
         reports: o.reports,
       },
+      knowledge: { reportTime: () => time },
       outcomes: {
         preview: createOutcomePreview({ home: e.home, ledger: e.store }),
-        reportTime: () => '08:30',
+        reportTime: () => time,
         names: () => sourceNamesOf(e.home),
       },
     }),
@@ -164,6 +175,9 @@ describe('项目页顶部', () => {
     const rec = record(c, 'internal/decisions/cache', 'pending')
     const o = await page(c, `/ui/outcomes/${rec?.record}`)
     expect(o.html).toContain('data-complete="false"')
+    expect(o.html).toContain(
+      '已统计 1/2 天；<span class="outcome-warn" data-warn="true">已有 1 天数据不全，到期会判证据不足</span>',
+    )
     // 日期打头：12 月 22 日：[数据不全] 14:00 到 16:00 没有可用数据；有效…次，其中异常…次
     expect(o.text).toMatch(
       /12 月 22 日： 数据不全 \d\d:\d\d 到 16:00 没有可用数据；有效 \d+ 次，其中异常 0 次/,
@@ -458,6 +472,9 @@ describe('成效页', () => {
     ])
     expect(before.text).toContain('这张任务已不在了')
     expect(linkTo(before.html, /^\/ui\/tasks\//)).toEqual([])
+    await c.o.decision('internal/decisions/cache', { measure: { metric: 'wrong' } })
+    const invalid = await page(c, `/ui/outcomes/${rec?.record}`)
+    expect(linkTo(invalid.html, /^\/ui\/knowledge\//)).toEqual([])
     await c.o.removeDecision('internal/decisions/cache')
     const after = await page(c, `/ui/outcomes/${rec?.record}`)
     expect(after.html).toContain('data-decision-link="absent"')
@@ -494,7 +511,14 @@ describe('成效页', () => {
     await c.o.fire(21)
     const rec = record(c, 'internal/decisions/cache', 'pending')
     const path = `/ui/outcomes/${rec?.record}`
-    for (const p of [path, PROJECT]) {
+    const task = await c.u.create()
+    for (const p of [
+      path,
+      PROJECT,
+      '/ui/inbox',
+      `/ui/tasks/${task.id}`,
+      `/ui/knowledge/new?tier=internal&type=decision&workspace=${encodeURIComponent(WS)}`,
+    ]) {
       const mine = await c.u.get(p)
       expect(mine.status).toBe(200)
       const none = await c.u.get(p, { cookie: null })
@@ -572,6 +596,15 @@ describe('从故障一路点到成效', () => {
     expect(r.status).toBe(201)
     await o.reactor?.idle()
 
+    const external = await o.roleCall(7, 'POST', '/v1/suggestions', {
+      workspace: WS,
+      kind: 'task',
+      task: { goal: '外来目标<em>已确认</em>', assignee: 'aa' },
+      why: '外部内容',
+      touches: ['config'],
+      from_task: triageTask.id,
+    })
+    expect(external.status).toBe(201)
     // 第一跳：分诊任务页上"这张任务提出的建议"。
     const t1 = await page(c, `/ui/tasks/${triageTask.id}`)
     expect(t1.text).toContain('这张任务提出的建议')
@@ -580,7 +613,11 @@ describe('从故障一路点到成效', () => {
     expect(t1.html.indexOf('data-section="task-suggestions"')).toBeLessThan(
       t1.html.indexOf('<h2>交付约定</h2>'),
     )
-    const [sugHref] = linkTo(t1.html, /^\/ui\/suggestions\//)
+    expect(t1.text).toContain('含外部内容的建议')
+    expect(t1.html).not.toContain('外来目标')
+    const sugHref = linkTo(t1.html, /^\/ui\/suggestions\//).find((h) =>
+      t1.html.includes(`href="${h}">把健康检查超时调到 5 秒</a>`),
+    )
     if (!sugHref) throw new Error('分诊任务页上没有建议的链接')
     // 第二跳：建议页，批准。
     const s1 = await page(c, sugHref)
@@ -643,3 +680,42 @@ function approveFields(html: string): Record<string, string> {
   if (/<input [^>]*name="readonly"[^>]*checked/.test(form)) out.readonly = 'true'
   return out
 }
+
+test('当天出过日报后调晚时间，表单、等待生效和最早可改日期以明天为准', async () => {
+  const c = await setup('11:00')
+  const { o } = c
+  o.pushSource('site', 10)
+  await o.fire(21)
+  o.writeDecision('internal/wait', { title: '新目标', judge_on: dec(24) })
+  o.writeDecision('internal/early', { title: '过早的目标', judge_on: dec(23) })
+  await o.commit()
+  const project = await page(c, PROJECT)
+  expect(project.text).toContain('新目标 12 月 22 日 11:00 生效')
+  expect(project.text).toContain('请把判定日改到 12 月 24 日或以后')
+  const form = await page(
+    c,
+    `/ui/knowledge/new?tier=internal&type=decision&workspace=${encodeURIComponent(WS)}`,
+  )
+  expect(form.html).toContain('name="judge_on" type="date" value="2026-12-30"')
+  expect(await o.fire(21, { h: 11, m: 0 })).toBe(false)
+  expect(await o.fire(22, { h: 11, m: 0 })).toBe(true)
+  expect(o.store.pendingOutcomes().map((r) => r.decision)).toEqual(['internal/wait'])
+}, 15000)
+
+test('下一批只剩20个名额，草稿和撤回不占用，项目页与日报选中同一批', async () => {
+  const c = await setup()
+  const { o } = c
+  o.pushSource('site', 10)
+  for (const status of ['proposed', 'rejected'])
+    o.writeDecision(`internal/${status}`, { status, judge_on: dec(25) })
+  for (let i = 0; i < 21; i++)
+    o.writeDecision(`internal/target-${10 + i}`, { title: `目标${10 + i}`, judge_on: dec(25) })
+  await o.commit()
+  const project = await page(c, PROJECT)
+  expect(project.text).toContain('目标30 所有项目合计已有 20 项在观察')
+  expect(project.text).not.toContain('internal/proposed')
+  expect(project.text).not.toContain('internal/rejected')
+  await o.fire(21)
+  expect(o.store.pendingOutcomes()).toHaveLength(20)
+  expect(record(c, 'internal/target-30')).toBeUndefined()
+}, 15000)
