@@ -312,7 +312,7 @@ export const briefExperience = z
     omitted: z.number().int().min(0),
   })
   .meta({
-    description: `经验：你在这个项目里通过验收的任务，整节不超过 ${EXPERIENCE_SECTION_MAX_BYTES} 字节`,
+    description: `经验：你在这个项目里交过、使用者签收了的任务，整节不超过 ${EXPERIENCE_SECTION_MAX_BYTES} 字节`,
   })
 export type BriefExperience = z.infer<typeof briefExperience>
 
