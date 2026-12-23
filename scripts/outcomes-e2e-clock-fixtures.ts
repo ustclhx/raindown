@@ -1,10 +1,18 @@
 /**
  * 决策成效端到端 9.8（时间边界）自己的共用部分。不是测试文件。其余沿用 `outcomes-e2e-fixtures.ts`。
  */
+import { expect } from 'bun:test'
 import { join } from 'node:path'
 import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
+import { dateWords, dayWords } from '../packages/core/src/outcomes/words.ts'
 import type { World } from './observations-e2e-fixtures.ts'
-import { HOUR, lastSpringForward, type OutcomeRecord, push } from './outcomes-e2e-fixtures.ts'
+import {
+  HOUR,
+  lastSpringForward,
+  type OutcomeRecord,
+  push,
+  sentenceOf,
+} from './outcomes-e2e-fixtures.ts'
 
 /** 与 `lastSpringForward` 同一年 11 月第一个星期日：纽约那天凌晨 2 点拨慢一小时（有 25 小时）。 */
 export function sameYearFallBack(): string {
@@ -72,7 +80,34 @@ export async function lateShown(w: World, o: OutcomeRecord) {
   const api = await w.api('GET', `/v1/outcomes/${o.record}`)
   const cli = await w.rd(['outcome', 'show', o.record], { json: false })
   if (api.status !== 200 || cli.code !== 0) throw new Error('读成效没有成功')
-  return { api: api.body?.data?.late, cli: cli.out.includes('补判') }
+  const d = api.body?.data
+  if (!o.judged) throw new Error('应当已经判定')
+  expect(d).toMatchObject({
+    id: o.record,
+    decision: o.decision,
+    state: 'judged',
+    judge_on: o.fixed.judge_on,
+    judged_on: o.judged.judged_on,
+    verdict: o.judged.verdict,
+    summary: sentenceOf(o),
+  })
+  expect(d.days).toEqual(
+    o.tallies.map((t) => ({
+      date: t.date,
+      recorded: true,
+      complete: t.complete,
+      counted: t.counted,
+      bad: t.bad,
+      unknown: t.unknown,
+      note: t.complete ? null : dayWords(t.date, t.reasons, t.gaps ?? [], o.fixed.timezone),
+    })),
+  )
+  expect(
+    cli.out.includes(o.record) &&
+      cli.out.includes(sentenceOf(o)) &&
+      cli.out.includes(dateWords(o.judged.judged_on)),
+  ).toBe(true)
+  return { api: d.late, cli: cli.out.includes('补判') }
 }
 
 /**

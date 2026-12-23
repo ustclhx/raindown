@@ -132,6 +132,7 @@ describe('9.8 时间边界', () => {
               // 整点推一次订阅。秋天 01:55 之后重复的那个钟点里没有计划探测，其余每 5 分钟恰好一次。
               const repeated = s.repeat ? dayStart + 2 * HOUR : null
               await w.runTo(at(F, 22, 0, NY), STEP, 1)
+              const initialRequests = site.requests.length
               for (;;) {
                 if (w.now <= cut[0] || w.now >= cut[1]) await send(w, 'feed')
                 if (w.now >= at(J, 3, 0, NY)) break
@@ -142,6 +143,8 @@ describe('9.8 时间边界', () => {
                   await w.steps(STEP, 1, 1)
                 } else await w.steps(STEP, 12, 1)
               }
+              // 除观察日外，还走了前晚 22:05 至 23:55 和次日 00:00 至 03:00，共 60 次。
+              expect(site.requests.length - initialRequests).toBe(s.runs + 60)
               await restartAt(w, at(J, 9, 0, NY))
               await reportOf(w, s.day)
 
@@ -261,7 +264,7 @@ describe('9.8 时间边界', () => {
             (await outcomesOf(w, D('whole'))).map((o) => [o.tallies.length, o.judged]),
           ).toEqual([[0, null]])
           await restartAt(w, at(BACK, 10))
-          await reportOf(w, addDays(BACK, -1))
+          const report = await reportOf(w, addDays(BACK, -1))
 
           const whole = await only(w, D('whole'))
           expect([countsOf(whole), reasonsOf(whole)]).toEqual([[[24, 0]], [[O, []]]])
@@ -292,6 +295,16 @@ describe('9.8 时间边界', () => {
           expect(await lateShown(w, broken)).toEqual({ api: true, cli: true })
           // 停机的几天只补最近一份日报；只有证据不足的那份进收件箱，说的就是共享人话函数那一句。
           expect(await reportDates(w)).toEqual([addDays(F, -1), F, addDays(BACK, -1)])
+          expect(
+            report.payload.outcomes
+              ?.map((r: { record: string; verdict: string }) => [r.record, r.verdict])
+              .sort(),
+          ).toEqual(
+            [
+              [whole.record, 'met'],
+              [broken.record, 'insufficient'],
+            ].sort(),
+          )
           const items = await outcomeItems(w)
           expect(items.map((i) => i.id)).toEqual([`oc.${broken.record}`])
           expect(items[0]?.body.includes(sentenceOf(broken))).toBe(true)
@@ -349,6 +362,12 @@ describe('9.8 时间边界', () => {
           await morningBatch(w, addDays(J, 1), J)
           expect(await reportDates(w)).toEqual([addDays(F, -1), F, O, J])
           expect(await only(w, D('feed'))).toEqual(before)
+          // outcomesOf 只取第一次判定，另数所有判定事件。
+          expect(
+            (await w.events()).filter(
+              (e) => e.type === 'outcome.judged' && e.payload.record === before.record,
+            ),
+          ).toHaveLength(1)
           await w.stop()
         },
       )
@@ -522,11 +541,22 @@ describe('9.8 时间边界', () => {
           await hourly(w, at(O, 0, 45), both, 30 * MIN)
           const edit = await w.rd(['source', 'edit', 'short', '--retention-days', '90'])
           expect(edit.code).toBe(0)
+          expect(edit.json?.data?.source?.retention_days).toBe(90)
           await hourly(w, at(J, 0, 45), both, 30 * MIN)
           // 停机前两份在观察日都是 120 条坏 5 条。
           for (const id of ['short', 'kept']) {
             expect(await stored(w, id, at(O), at(J))).toEqual({ all: 120, bad: 5 })
           }
+          // 第三天 01:00 时，01:30 那批即使只保留两天也还在。直接核对修改前后两批的到期时间。
+          const expiry = await w.sampleRows(
+            "SELECT DISTINCT received_at, expires_at FROM samples WHERE source = 'short' AND received_at IN (?, ?) ORDER BY received_at",
+            at(O, 0, 30),
+            at(O, 1, 30),
+          )
+          expect(expiry.map((r) => [Number(r.received_at), Number(r.expires_at)])).toEqual([
+            [at(O, 0, 30), at(O, 0, 30) + 2 * 24 * HOUR],
+            [at(O, 1, 30), at(O, 1, 30) + 90 * 24 * HOUR],
+          ])
           await restartAt(w, at(THIRD, 1))
           await reportOf(w, O)
 

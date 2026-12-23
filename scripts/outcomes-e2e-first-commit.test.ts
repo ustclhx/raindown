@@ -88,18 +88,42 @@ describe('9.7 从空仓库交出首个提交能被验收', () => {
           { claim_id: got.claimId, status: 'ready', summary: '做了第一个提交', fields },
           aa,
         )
-      const incomplete = await deliver({ repo_path: repo })
-      expect([incomplete.status >= 400, (await taskOf(w, t.id))?.task?.status]).toEqual([
-        true,
-        'running',
-      ])
+      for (const missing of ['commit', 'repo_path']) {
+        const incomplete = await deliver(
+          missing === 'commit' ? { repo_path: repo } : { commit: first },
+        )
+        expect([incomplete.status, incomplete.code]).toEqual([422, 'submission_rejected'])
+        expect(
+          incomplete.body?.error?.details?.problems?.map((p: { field: string; code: string }) => [
+            p.field,
+            p.code,
+          ]),
+        ).toEqual([[missing, 'missing']])
+        expect((await taskOf(w, t.id))?.task?.status).toBe('running')
+      }
       const delivered = await deliver({ repo_path: repo, commit: first })
       expect(delivered.status).toBe(200)
-      const submission = String(delivered.body?.data?.submission?.submission_id)
+      const receipt = delivered.body?.data?.submission
+      expect(receipt).toMatchObject({
+        task_id: t.id,
+        claim_id: got.claimId,
+        duplicate: false,
+        state: 'pending',
+        status: 'verifying',
+        checks: [
+          { checker: 'required_fields', outcome: 'pass' },
+          { checker: 'human_confirm', outcome: 'needs_human' },
+        ],
+      })
+      const submission = receipt.submission_id
+      expect(submission).toMatch(/.+/)
       expect((await taskOf(w, t.id))?.task?.status).toBe('verifying')
       const submitted = (await w.events()).filter(
-        (e) => e.task_id === t.id && e.payload?.submission_id === submission && e.payload?.fields,
+        (e) => e.task_id === t.id && e.type === 'task.submitted',
       )
+      expect(submitted.map((e) => [e.seq, e.payload.claim_id, e.payload.submission_id])).toEqual([
+        [delivered.body.data.seq, got.claimId, submission],
+      ])
       // 结果单按约定的字段顺序记成一项一项。
       const values = submitted.map((e) =>
         (e.payload.fields as { name: string; text: string }[]).map((f) => [f.name, f.text]),
@@ -123,9 +147,14 @@ describe('9.7 从空仓库交出首个提交能被验收', () => {
         { submission_id: submission },
         aa,
       )
+      expect(self.body?.error?.code).toBe('forbidden')
       expect([self.status, (await taskOf(w, t.id))?.task?.status]).toEqual([403, 'verifying'])
       const accepted = await w.rd(['task', 'accept', t.id, '--submission-id', submission])
       expect(accepted.code).toBe(0)
+      expect(accepted.json?.data?.task?.id).toBe(t.id)
+      expect(accepted.json?.data?.task?.status).toBe('done')
+      expect(accepted.json?.data?.submission?.submission_id).toBe(submission)
+      expect(accepted.json?.data?.submission?.state).toBe('accepted')
       expect((await taskOf(w, t.id))?.task?.status).toBe('done')
       const signs = (await w.events()).filter((e) => e.type === 'task.accepted')
       expect(signs.map((e) => [e.task_id, e.actor, e.payload.submission_id])).toEqual([
