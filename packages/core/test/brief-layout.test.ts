@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   BRIEF_MAX_BYTES,
-  BRIEF_MORE,
+  BRIEF_MORE_COMPLETE,
   BRIEF_MORE_CONTRACT_FIRST,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefObservationInput,
@@ -697,7 +697,7 @@ describe('观察（automation-rules"观察放不下"）', () => {
 
   test('观察都放得下时 more 不变', () => {
     const b = layout(makeTask(), [], ALPHA, { observation: observationInput(10) })
-    expect(b.more).toBe(BRIEF_MORE)
+    expect(b.more).toBe(BRIEF_MORE_COMPLETE)
     expect(b.observation?.omitted).toBe(0)
   })
 

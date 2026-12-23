@@ -444,9 +444,10 @@ describe('工具（role-session "角色会话的工具"；knowledge-access、del
     const makerTools = await maker.tools()
     expect(makerTools.map((t) => t.name)).toEqual([...SIX, 'task_create'])
     expect(JSON.stringify(makerTools.filter((t) => t.name !== 'task_create'))).toBe(a)
-    // 说明是代码常量：task_show 写明 8 KB 与 section，raindown_report 写明领取编号与提问三件套。
+    // 说明是代码常量：task_claim 写明不用再读，task_show 写明 section，raindown_report 写明提问三件套与停手。
     const byName = Object.fromEntries(JSON.parse(a).map((t: { name: string }) => [t.name, t]))
-    expect(byName.task_show.description).toContain('不超过 8 KB')
+    expect(byName.task_claim.description).toContain('不用再读')
+    expect(byName.task_claim.description).toContain('claim_id')
     expect(byName.task_show.description).toContain('section=contract')
     expect(byName.raindown_report.description).toContain('claim_id')
     expect(byName.raindown_report.description).toContain('recommended')
@@ -472,10 +473,10 @@ describe('工具（role-session "角色会话的工具"；knowledge-access、del
     for (const word of ['阶段', 'stage', 'trial', 'kind', '托管']) {
       expect(tools.task_list).not.toContain(word)
     }
-    expect(tools.task_list).toContain('默认每页 20 条，最多 50 条')
+    expect(tools.task_list).toContain('next_offset')
     // 知识：角色读不到日志，说明只能说读不到，不能说能检索日志。
     expect(tools.kb_search).not.toContain('检索 brain 条目和工作日志')
-    expect(tools.kb_search).toContain('读不到工作日志')
+    expect(tools.kb_search).toContain('不含工作日志')
     // 建任务：查过就完成，要亲自看的只有使用者能签收，托管建任务不在角色工具里。
     for (const word of ['task_create_managed', '由你签收', '执行配置', 'task create']) {
       expect(tools.task_create).not.toContain(word)
@@ -651,7 +652,7 @@ describe('知识经中枢（knowledge-access "角色会话经中枢读知识"）
     expect(search.doc.data.results.map((r: { id: string }) => r.id)).toEqual([
       'internal/release-demo',
     ])
-    // 明确要日志也一样（说明里写的"即使传 includeJournal=true 也不会返回日志"）。
+    // 明确要日志也一样（清单里没有这个参数，写了也不会返回日志）。
     const withJournal = await s.call('kb_search', { query: '发布清单', includeJournal: true })
     expect(withJournal.doc.data).toEqual(search.doc.data)
     // 对照：中枢数据目录里不按角色过滤时能搜到这篇日志，说明上面没搜到不是因为日志不存在。

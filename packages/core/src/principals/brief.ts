@@ -52,6 +52,8 @@ export const BRIEF_CONTEXT_TOTAL_MAX_BYTES = 800
 export const BRIEF_HELP_MAX_BYTES = 120
 /** 每条历史正文（编码后的字符串）的上限。 */
 export const BRIEF_HISTORY_TEXT_MAX_BYTES = 400
+/** 任务说明里最多带几条最近的记录；更早的用 section=history 读（slim-agent-text D3）。 */
+export const BRIEF_HISTORY_ITEMS_MAX = 3
 /** 历史分页每页的上限（含 until_seq、next 等元数据）。 */
 export const HISTORY_PAGE_MAX_BYTES = 8192
 /** 角色看到的列表项每项的上限。 */
@@ -59,10 +61,13 @@ export const BRIEF_LIST_ITEM_MAX_BYTES = 1024
 /** 列表项里的目标最多多少个字（码点）。 */
 export const BRIEF_LIST_GOAL_MAX_CHARS = 200
 
-/** 怎么读全文：任务说明里固定的一句话。 */
+/** 目标、上下文和约定都放全了：说明白不用再读（slim-agent-text D3）。翻页的写法在 `task_show` 的工具说明里。 */
+export const BRIEF_MORE_COMPLETE =
+  '目标、上下文和交付约定都在这里，不用再读。全部记录用 section=history 读。'
+/** 有一处没放全时怎么读全文。 */
 export const BRIEF_MORE =
-  '这是精简后的任务说明，标了 truncated 或 omitted 的地方没放全。完整的目标、上下文和交付约定用 task_show 加 section=contract 读；全部记录用 section=history 从头分页读，每次把上一页返回的 until_seq 和 next 原样带回，直到 next 为空。'
-/** 约定被精简或省略时用这一句（更长，骨架按它留位置）。 */
+  '标了 truncated 或 omitted 的地方没放全：完整的目标、上下文和交付约定用 task_show 加 section=contract 读；全部记录用 section=history 读。'
+/** 约定被精简或省略时用这一句（最长，骨架按它留位置）。 */
 export const BRIEF_MORE_CONTRACT_FIRST = `交付约定在这里被精简或省略了：交结果前先用 task_show 加 section=contract 读全部字段、可选值、限制、检查规则和人工确认要求。${BRIEF_MORE}`
 
 // ---------- 字节与截短 ----------
@@ -340,8 +345,17 @@ export const taskBriefSchema = z
     deliverable: briefDeliverable.nullable(),
     deliverable_omitted: z.boolean(),
     data: briefDataSchema.optional(),
-    history: z.array(briefHistoryItem).meta({ description: '新的在前' }),
-    history_omitted: z.number().int().min(0),
+    history: z
+      .array(briefHistoryItem)
+      .max(BRIEF_HISTORY_ITEMS_MAX)
+      .meta({
+        description: `最近至多 ${BRIEF_HISTORY_ITEMS_MAX} 条，新的在前；建任务与领取不列`,
+      }),
+    history_omitted: z
+      .number()
+      .int()
+      .min(0)
+      .meta({ description: '没列出的记录条数（含建任务与领取）；全部记录用 section=history 读' }),
   })
   .meta({
     title: 'Role task brief',
@@ -726,8 +740,6 @@ export const briefListItemSchema = z
     assignee: z.string().nullable().meta({ description: '指给的角色标识；没指定时为空' }),
     claimant: actor.nullable().meta({ description: '当前有效领取的领取人；没人领时为空' }),
     due_at: timestamp.nullable(),
-    created_at: timestamp,
-    updated_at: timestamp,
   })
   .meta({
     title: 'Role task list item',
@@ -750,8 +762,6 @@ export function briefListItem(task: BriefTask): Result<BriefListItem> {
     assignee: taskAssignee(task),
     claimant: task.claim?.claimant ?? null,
     due_at: task.claim?.due_at ?? null,
-    created_at: task.created_at,
-    updated_at: task.updated_at,
   }
   let capped = ''
   let points = 0

@@ -140,13 +140,65 @@ export function resolveMcpBinding(
   }
 }
 
-/** 由操作的 zod schema 生成 MCP 工具的 inputSchema；字段的 `.describe()` 成为参数说明。 */
-export function toolInputSchema(op: Pick<Operation<never, unknown>, 'input'>): Tool['inputSchema'] {
-  const { $schema: _s, ...schema } = z.toJSONSchema(op.input, { io: 'input' }) as Record<
-    string,
-    unknown
-  >
-  return { ...schema, type: 'object' } as Tool['inputSchema']
+type JsonSchema = Record<string, unknown>
+
+/** 超过这么长的字数上限不写：模型不会照着数，超了由校验说明。 */
+const LENGTH_WORTH_TELLING = 8192
+
+/** 模型填参数时用不上的限制：校验照旧由操作的 zod 模式和中枢做，这里只是不念给模型听（slim-agent-text D1）。 */
+const isNoise = (key: string, value: unknown): boolean =>
+  key === '$schema' ||
+  key === 'title' ||
+  key === 'pattern' ||
+  key === 'propertyNames' ||
+  (key === 'additionalProperties' &&
+    (value === false || Object.keys(value as object).length === 0)) ||
+  (key === 'minLength' && value === 1) ||
+  (key === 'maxLength' && (value as number) >= LENGTH_WORTH_TELLING) ||
+  (key === 'minimum' && (value as number) <= 1 && (value as number) >= 0) ||
+  (key === 'exclusiveMinimum' && value === 0) ||
+  (key === 'maximum' && value === Number.MAX_SAFE_INTEGER)
+
+/** 去掉模型用不上的限制；`properties` 下是参数名，不当关键字看。 */
+function slimSchema(schema: JsonSchema): JsonSchema {
+  const slim = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(slim)
+      : value !== null && typeof value === 'object'
+        ? slimSchema(value as JsonSchema)
+        : value
+  return Object.fromEntries(
+    Object.entries(schema)
+      .filter(([key, value]) => !isNoise(key, value))
+      .map(([key, value]) => [
+        key,
+        key === 'properties'
+          ? Object.fromEntries(
+              Object.entries(value as JsonSchema).map(([name, s]) => [name, slim(s)]),
+            )
+          : key === 'default' || key === 'const' || key === 'enum'
+            ? value
+            : slim(value),
+      ]),
+  )
+}
+
+/**
+ * 由操作的 zod schema 生成 MCP 工具的 inputSchema；字段的 `.describe()` 成为参数说明，
+ * `params` 里写了的按它改（空串表示不写）。
+ */
+export function toolInputSchema(
+  op: Pick<Operation<never, unknown>, 'input'>,
+  params: Readonly<Record<string, string>> = {},
+): Tool['inputSchema'] {
+  const schema = slimSchema(z.toJSONSchema(op.input, { io: 'input' }) as JsonSchema)
+  const properties = { ...(schema.properties as Record<string, JsonSchema> | undefined) }
+  for (const [name, text] of Object.entries(params)) {
+    if (!Object.hasOwn(properties, name)) throw new Error(`参数说明写了没有的参数 ${name}`)
+    const { description: _d, ...rest } = properties[name] as JsonSchema
+    properties[name] = text === '' ? rest : { ...rest, description: text }
+  }
+  return { ...schema, type: 'object', properties } as Tool['inputSchema']
 }
 
 /** 由操作生成工具清单项：名称 = `op.name`，描述 = `op.summary`。 */
@@ -249,10 +301,11 @@ export function createRoleMcpServer(opts: RoleMcpServerOptions): Server {
     opts.can ?? [],
   )
   const ops = listed.map((t) => t.op)
-  // 工具的输入模式去掉只有本人能填的字段（add-observations-and-triage D11）。
-  const tools = listed.map(({ op, description }) => ({
-    ...toolFromOperation({ ...op, input: roleToolInput(op) }),
+  // 工具的输入模式去掉只有本人能填的字段（add-observations-and-triage D11），参数说明用给模型看的短的一份。
+  const tools = listed.map(({ op, name, description }) => ({
+    name,
     description,
+    inputSchema: toolInputSchema({ input: roleToolInput(op) }, op.roleParams),
   }))
   return buildServer(ops, tools, opts.home, roleActor(opts.role), {
     kind: 'role',

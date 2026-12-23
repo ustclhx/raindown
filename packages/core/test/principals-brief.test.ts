@@ -2,10 +2,12 @@ import { describe, expect, test } from 'bun:test'
 import {
   BRIEF_CONTEXT_TOTAL_MAX_BYTES,
   BRIEF_GOAL_MAX_BYTES,
+  BRIEF_HISTORY_ITEMS_MAX,
   BRIEF_LIST_GOAL_MAX_CHARS,
   BRIEF_LIST_ITEM_MAX_BYTES,
   BRIEF_MAX_BYTES,
   BRIEF_MORE,
+  BRIEF_MORE_COMPLETE,
   BRIEF_MORE_CONTRACT_FIRST,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefHistoryPage,
@@ -309,10 +311,12 @@ function checkBrief(b: TaskBrief, task: BriefTask, events: readonly TaskEventOut
   expect(bytes(b.context)).toBeLessThanOrEqual(BRIEF_CONTEXT_TOTAL_MAX_BYTES)
   const visible = events.map(roleEventView).filter((v) => v !== null)
   expect(b.history_omitted).toBe(visible.length - b.history.length)
-  // 新的在前、连续：放进来的是最新的那几条。
+  // 新的在前、连续、最多三条：放进来的是最新的那几条；建任务与领取不列。
+  const listable = visible.filter((v) => v.type !== 'task.created' && v.type !== 'task.claimed')
+  expect(b.history.length).toBeLessThanOrEqual(BRIEF_HISTORY_ITEMS_MAX)
   expect(b.history.map((h) => h.seq)).toEqual(
-    visible
-      .slice(visible.length - b.history.length)
+    listable
+      .slice(listable.length - b.history.length)
       .map((v) => v.seq)
       .reverse(),
   )
@@ -320,7 +324,16 @@ function checkBrief(b: TaskBrief, task: BriefTask, events: readonly TaskEventOut
     expect(bytes(item)).toBeLessThanOrEqual(BRIEF_PINNED_ITEM_MAX_BYTES)
   }
   const reducedOrOmitted = b.deliverable_omitted || b.deliverable?.fields_reduced === true
-  expect(b.more).toBe(reducedOrOmitted ? BRIEF_MORE_CONTRACT_FIRST : BRIEF_MORE)
+  // 只有目标、上下文和约定一处不少时才说"不用再读"；试单照样要读。
+  const cut =
+    b.goal_truncated ||
+    b.context_omitted > 0 ||
+    b.context.some((c) => c.truncated) ||
+    b.deliverable?.fields.some((f) => f.help_truncated) === true ||
+    (task.contract.kind === 'delivery' && task.contract.trial !== undefined)
+  expect(b.more).toBe(
+    reducedOrOmitted ? BRIEF_MORE_CONTRACT_FIRST : cut ? BRIEF_MORE : BRIEF_MORE_COMPLETE,
+  )
   expect(b.deliverable_omitted).toBe(b.deliverable === null && task.deliverable !== null)
   expect(JSON.stringify(b)).not.toContain(SHA)
 }
@@ -625,7 +638,8 @@ describe('角色看到的事件经过净化（D6）', () => {
       expect(text).not.toContain('submit_key')
       expect(text).not.toContain('inbox')
     }
-    expect(b.history.map((h) => h.kind)).toEqual(['task.submitted', 'task.claimed', 'task.created'])
+    expect(b.history.map((h) => h.kind)).toEqual(['task.submitted'])
+    expect(b.history_omitted).toBe(2)
   })
 })
 

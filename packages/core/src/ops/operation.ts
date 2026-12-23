@@ -113,6 +113,11 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
    */
   roleInput?: z.ZodObject
   /**
+   * 角色会话工具清单里的参数说明（slim-agent-text D2）：参数名 → 给模型看的短说明，空串表示不写（从名字和结构就看得出）。
+   * 没列出的参数沿用模式里的说明；命令行 `--help` 不看这里。
+   */
+  roleParams?: Readonly<Record<string, string>>
+  /**
    * 会话绑定 workspace 时对输入的本地检查与改写（输入已通过 schema 校验）：
    * 例如写别的 workspace 返回 `workspace_mismatch`、`task_create_managed` 自动填 parent。
    * 没有它的写类操作在本地不做 workspace 检查，由中枢按 token 裁决。
@@ -125,7 +130,7 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
 
 export const defineOperation = <I, O>(op: Operation<I, O>): Operation<I, O> => op
 
-/** 角色会话里这个工具的输入模式。 */
+/** 角色会话里这个工具的输入模式（参数说明另见 `roleParams`）。 */
 export const roleToolInput = (
   op: Pick<Operation<never, unknown>, 'input' | 'roleInput'>,
 ): z.ZodObject => op.roleInput ?? op.input

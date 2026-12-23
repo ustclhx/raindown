@@ -129,8 +129,6 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
       ...['queued', 'running', 'blocked', 'verifying', 'done', 'failed', 'cancelled'].map(
         (status) => ({ status }),
       ),
-      { kind: 'managed' },
-      { kind: 'delivery' },
     ],
   },
   task_claim: { role: 'aa', calls: async () => [{ id: await newTask() }] },
@@ -180,7 +178,7 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
   kb_search: {
     role: 'aa',
     calls: async () => [
-      { query: '招呼', limit: 5, includeJournal: true, research: true },
+      { query: '招呼', limit: 5, research: true },
       ...['norm', 'internal', 'skill'].map((tier) => ({ query: '招呼', tier })),
       ...INTERNAL_TYPES.map((type) => ({ query: '招呼', type })),
     ],
@@ -195,7 +193,6 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
       {
         goal: '再整理一份',
         workspace: WS,
-        owner: 'user',
         deliverable: 'general',
         context: ['说明'],
         parent: (await held()).id,
@@ -304,7 +301,6 @@ for (const [name, { role, calls }] of Object.entries(CALLS)) {
     const props = tool.inputSchema.properties
     if (name === 'task_list') expect(props.limit).toMatchObject({ maximum: ROLE_LIST_LIMIT_MAX })
     if (name === 'data_put') expect(props.status).toMatchObject({ enum: ['ok', 'fail'] })
-    if (name === 'task_create') expect(props.owner).toMatchObject({ const: 'user' })
     const used = new Set<string>()
     for (const args of await calls()) {
       await call(role, name, args)

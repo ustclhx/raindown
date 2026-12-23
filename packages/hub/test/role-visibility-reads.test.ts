@@ -570,9 +570,7 @@ describe('角色读详情', () => {
     createDelivery(real.store, ID)
     const listTasks = real.store.listTasks.bind(real.store)
     real.store.listTasks = (f) =>
-      listTasks(f).map((t) =>
-        t.id === ID ? { ...t, created_at: `2026-01-01T00:00:00.${'0'.repeat(1100)}Z` } : t,
-      )
+      listTasks(f).map((t) => (t.id === ID ? { ...t, workspace: `ws/${'w'.repeat(1100)}` } : t))
     const r = await real.call('/v1/tasks')
     expect([r.status, JSON.parse(r.text).error.code]).toEqual([500, 'validation_failed'])
     expect(r.text).not.toContain('t_fine0000001')

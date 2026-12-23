@@ -25,9 +25,11 @@ import {
   BRIEF_CONTEXT_TOTAL_MAX_BYTES,
   BRIEF_GOAL_MAX_BYTES,
   BRIEF_HELP_MAX_BYTES,
+  BRIEF_HISTORY_ITEMS_MAX,
   BRIEF_HISTORY_TEXT_MAX_BYTES,
   BRIEF_MAX_BYTES,
   BRIEF_MORE,
+  BRIEF_MORE_COMPLETE,
   BRIEF_MORE_CONTRACT_FIRST,
   BRIEF_OBSERVATIONS_MAX,
   BRIEF_PINNED_ITEM_MAX_BYTES,
@@ -440,9 +442,16 @@ function experienceEntries(pack: ExperiencePack, readsExternal: boolean) {
 
 // ---------- 骨架 ----------
 
-/** `more` 的四种写法：约定是否被精简或省略 × 观察是否被挤掉。 */
-function briefMore(contractFirst: boolean, observationsOmitted: boolean): string {
-  const base = contractFirst ? BRIEF_MORE_CONTRACT_FIRST : BRIEF_MORE
+/** `more` 的写法：合同放全了、有截短、约定被精简或省略三种 × 观察是否被挤掉。 */
+function briefMore(
+  contract: 'complete' | 'partial' | 'read_first',
+  observationsOmitted: boolean,
+): string {
+  const base = {
+    complete: BRIEF_MORE_COMPLETE,
+    partial: BRIEF_MORE,
+    read_first: BRIEF_MORE_CONTRACT_FIRST,
+  }[contract]
   return observationsOmitted ? base.replace(MORE_RECORDS, MORE_RECORDS_AND_OBSERVATIONS) : base
 }
 
@@ -471,7 +480,7 @@ export function briefShell(input: BriefShellInput): TaskBrief {
   return {
     ...input.head,
     pinned: input.pinned,
-    more: briefMore(true, input.observation !== null),
+    more: briefMore('read_first', input.observation !== null),
     ...(input.readonly ? { readonly: READONLY_TASK_NOTE } : {}),
     ...(input.norms === null ? {} : { norms: input.norms }),
     ...(input.skills === null ? {} : { skills: input.skills }),
@@ -726,8 +735,11 @@ export function layoutTaskBrief(
     brief = { ...brief, data: { ...brief.data, items } }
   }
 
-  // 历史：新的在前，每条正文不超过 400 字节，放不下就停。
-  for (const v of [...views].reverse()) {
+  // 历史：最近几条，新的在前，每条正文不超过 400 字节，放不下就停。建任务与领取在上面已经写明，不占位置。
+  const recent = views
+    .filter((v) => v.type !== 'task.created' && v.type !== 'task.claimed')
+    .slice(-BRIEF_HISTORY_ITEMS_MAX)
+  for (const v of recent.reverse()) {
     const text = fitString(roleEventText(v, selfClosing), BRIEF_HISTORY_TEXT_MAX_BYTES)
     const item: BriefHistoryItem = { seq: v.seq, at: v.ts, kind: v.type, by: v.actor, ...text }
     const next = [...brief.history, item]
@@ -738,10 +750,20 @@ export function layoutTaskBrief(
   // 换成实际的计数、标记与写法：只会更短。
   const observationsOmitted =
     observation === undefined ? 0 : observationCount - (brief.observation?.items.length ?? 0)
+  // 试单的第 2 步就是再读一次，不写"不用再读"。
+  const contractPartial =
+    (task.contract.kind === 'delivery' && task.contract.trial !== undefined) ||
+    brief.goal_truncated ||
+    brief.context.length < contextAll.length ||
+    brief.context.some((c) => c.truncated) ||
+    brief.deliverable?.fields.some((f) => f.help_truncated === true) === true
   const { data, experience, observation: obs, ...rest } = brief
   const result: TaskBrief = {
     ...rest,
-    more: briefMore(contractFirst, observationsOmitted > 0),
+    more: briefMore(
+      contractFirst ? 'read_first' : contractPartial ? 'partial' : 'complete',
+      observationsOmitted > 0,
+    ),
     context_omitted: contextAll.length - brief.context.length,
     deliverable_omitted: deliverable !== null && brief.deliverable === null,
     history_omitted: views.length - brief.history.length,

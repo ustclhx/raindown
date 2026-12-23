@@ -1090,7 +1090,6 @@ describe('做一遍：任务范围与分页的边界', () => {
     const p = d.proxy as HubProxy
     const mine = await d.create('aa')
     const total = 10_001
-    const at = '2026-12-20T00:00:00.000Z'
     p.listPage = (offset, limit) => {
       const tasks = Array.from({ length: Math.min(limit, total - offset) }, (_, i) => {
         const n = offset + i
@@ -1105,8 +1104,6 @@ describe('做一遍：任务范围与分页的边界', () => {
           assignee: last ? 'aa' : null,
           claimant: null,
           due_at: null,
-          created_at: at,
-          updated_at: at,
         }
       })
       const more = offset + limit < total

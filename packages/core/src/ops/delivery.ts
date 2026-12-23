@@ -46,7 +46,6 @@ import type { TaskStage } from '../ledger/stage.ts'
 import { isTerminalStatus, type TaskView } from '../ledger/task.ts'
 import { principalId } from '../principals/types.ts'
 import type { Result } from '../result.ts'
-import { USER_ACTOR } from '../write/policy.ts'
 import { roleSessionOf } from './binding.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
@@ -112,12 +111,20 @@ export const taskCreateDeliveryOp = defineOperation({
   // 要亲自看：`--sign-off`（add-auto-accept D2）。
   cliFlags: { skills: 'skill', owner_sign_off: 'sign-off' },
   // 只读只有本人能选（D11）：角色会话的工具里没有这个字段。要本人亲自看，角色只能要求、不能写成不要。
-  roleInput: taskCreateInput.omit({ readonly: true }).extend({
-    owner: z.literal(USER_ACTOR).default(USER_ACTOR),
-    owner_sign_off: z.literal(true).optional().meta({
-      description: '要使用者亲自看过才算完成时写 true；不需要就不写，检查都通过会自动完成',
-    }),
-  }),
+  // 归属只能是本人，缺省就是，不列。
+  roleInput: taskCreateInput
+    .omit({ readonly: true, owner: true })
+    .extend({ owner_sign_off: z.literal(true).optional() }),
+  roleParams: {
+    goal: '',
+    workspace: '形如 ws/<id>',
+    deliverable: '交付约定名',
+    context: '知识条目 id、文件路径或网址',
+    parent: '父任务编号',
+    idempotency_key: '',
+    skills: '',
+    assignee: '指给哪个角色；其他角色就不能领',
+  },
   inputHint: (raw) =>
     raw !== null &&
     typeof raw === 'object' &&
@@ -153,6 +160,7 @@ export const taskClaimOp = defineOperation({
   cli: 'task claim',
   summary: '领取一张待领的交付任务；领取后交结果单时要写上领取编号',
   input: z.strictObject({ id: taskId }),
+  roleParams: { id: '' },
   positional: ['id'],
   // 角色会话返回领取、是否新领取与任务说明（D16）。说明没生成出来时 brief 为 null、带 brief_error：
   // 领取已经生效，这句话原样交给调用方，不改写。

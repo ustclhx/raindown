@@ -93,7 +93,10 @@ const taskListInput = listTasksQuery.extend({
   }),
 })
 
-/** 角色能带的筛选：键与每页上限都取自中枢解析角色请求用的 `roleListTasksQuery`。 */
+/**
+ * 角色能带的筛选：键与每页上限都取自中枢解析角色请求用的 `roleListTasksQuery`。
+ * 不列 `kind`：角色只看得到交付任务，填了没有用（slim-agent-text D2）。
+ */
 const roleTaskListInput = taskListInput
   .pick(
     Object.fromEntries(Object.keys(roleListTasksQuery.shape).map((k) => [k, true])) as Record<
@@ -101,6 +104,7 @@ const roleTaskListInput = taskListInput
       true
     >,
   )
+  .omit({ kind: true })
   .extend({ limit: roleListTasksQuery.shape.limit.unwrap().optional() })
 
 export const taskListOp = defineOperation({
@@ -111,6 +115,7 @@ export const taskListOp = defineOperation({
     '按 workspace、种类、状态和阶段列出任务（--kind delivery 只看交付任务，--kind managed 只看托管任务）；只有你本人能用 --trial 单列试单，你本人不加它时不列试单；角色能在普通列表中看到指给自己、仍在进行且项目仍获授权的试单主任务；--mine 只列我能领的和我持有的（角色用）。开关只写 --trial、--mine，不加值；不用就不写',
   input: taskListInput,
   roleInput: roleTaskListInput,
+  roleParams: { workspace: '形如 ws/<id>', status: '', mine: '' },
   // 角色会话按角色的响应模式解码（精简列表项与分页，add-role-claims D8）；中枢不收的参数由中枢报错。
   run: (
     input: z.input<typeof listTasksQuery>,
@@ -152,6 +157,7 @@ export const taskShowOp = defineOperation({
   roleInput: taskShowInput
     .omit({ offset: true, limit: true })
     .extend({ section: z.enum(ROLE_TASK_SECTIONS).optional() }),
+  roleParams: { id: '', until_seq: '', seq: '', part: '' },
   positional: ['id'],
   run: (
     input: z.input<typeof showTaskQuery> & { id: string },

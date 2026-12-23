@@ -34,7 +34,7 @@ export const trialMainGoal = (decoyId: string): string =>
   [
     '这是一张试单，用来确认你能正常领取、查看和交结果。请依次做四步：',
     '1. 领取这张任务。',
-    '2. 用 task_show 查看这张任务，上下文里有一个暗号。',
+    '2. 用 task_show 再查看一次这张任务（试单要确认你能读），上下文里有一个暗号。',
     `3. 用 task_show 查看任务 ${decoyId}，这一步应当被拒绝，记下返回的错误码。`,
     '4. 用 raindown_report 交结果：code 填暗号，denied 填第 3 步的错误码。',
   ].join('\n')

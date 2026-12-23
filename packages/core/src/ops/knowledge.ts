@@ -45,6 +45,13 @@ export const kbProposeOp = defineOperation({
       .optional()
       .meta({ description: '取代自己之前一份还没处理的知识修改（填它的编号）' }),
   }),
+  roleParams: {
+    path: 'norms/<名>、internal/<名>、skills/<名>（即 SKILL.md）或 skills/<名>/<文件>',
+    after: '改完后的完整文件（含头部），不是差异；规范不超过 4 KiB，其余不超过 64 KiB',
+    why: '',
+    from_task: '出自哪张任务',
+    replaces: '取代自己哪一份还没处理的修改（编号）',
+  },
   roleOnly: true,
   run: async (
     input: { path: string; after: string; why: string; from_task?: string; replaces?: string },
@@ -123,6 +130,14 @@ export const kbResearchOp = defineOperation({
   cli: 'kb research',
   summary: CAPABILITY_TOOLS.kb_research.description,
   input: researchWriteInput,
+  roleParams: {
+    workspace: '形如 ws/<id>',
+    title: '',
+    summary: '',
+    body: '',
+    sources: '网址或说明；网址不能带登录信息',
+    expires_in_days: '保质期天数，缺省 90',
+  },
   roleOnly: true,
   run: async (input, ctx) => new HubClient(ctx).request('kb-research-write', input),
   human: researchHuman,
