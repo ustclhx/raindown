@@ -152,6 +152,23 @@ describe('经真实中枢写外部调研', () => {
     expect(commits(h.home)).toBe(before)
   })
 
+  test('字段格式错误、文件过大和请求体过大分别提示，不按中枢故障处理', async () => {
+    const before = commits(h.home)
+    for (const [over, status, code] of [
+      [{ title: '字'.repeat(201) }, 400, 'validation_failed'],
+      [{ body: '字'.repeat(12000) }, 400, 'validation_failed'],
+      [{ body: '字'.repeat(45000) }, 413, 'body_too_large'],
+    ] as const) {
+      const r = await post(h, ROLE_TOKENS.fr, input(over))
+      expect([r.status, r.body.error?.code, MARKS.some((m) => r.text.includes(m))]).toEqual([
+        status,
+        code,
+        false,
+      ])
+    }
+    expect(commits(h.home)).toBe(before)
+  })
+
   test('疑似密钥拒绝（422 secret_detected），错误里没有原文，不写', async () => {
     const before = commits(h.home)
     // 像密钥的样例运行时拼出。

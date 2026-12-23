@@ -15,7 +15,8 @@ import {
 import { type Context, Hono } from 'hono'
 import { endpointGuard, respond } from '../ledger/routes.ts'
 import { callerFrom, currentCaller } from '../principals/caller.ts'
-import { readLimitedJson } from '../server/body.ts'
+import { readLimitedBody } from '../server/body.ts'
+import { asInputProblem } from '../suggestions/kb-diff.ts'
 
 /**
  * 写外部调研的接口 `POST /v1/kb/research`（add-reviewed-knowledge design D6、D7、D15；research-isolation"写外部调研"）。
@@ -90,12 +91,16 @@ export function createKbResearchRoutes(deps: KbResearchRoutesDeps): Hono {
     const start = writerAtStart(c)
     if (!start) return respond(c, forbidden(), kbResearchWriteData)
     if (!canWrite(start)) return respond(c, noCapability(), kbResearchWriteData)
-    const body = await readLimitedJson(
-      c,
-      BODY_MAX,
-      `请求体不是合法的 JSON 或超过 ${BODY_MAX / 1024} KiB`,
-    )
-    if (!body.ok) return respond(c, body, kbResearchWriteData)
+    const body = await readLimitedBody(c, BODY_MAX)
+    if (!body.ok) {
+      return respond(
+        c,
+        body.reason === 'too_large'
+          ? fail('usage', 'body_too_large', `请求超过 ${BODY_MAX / 1024} KiB，请缩短调研内容再提交`)
+          : fail('usage', 'invalid_arguments', '请用 UTF-8 编码的 JSON 提交外部调研'),
+        kbResearchWriteData,
+      )
+    }
     if (stopped()) return respond(c, busy(), kbResearchWriteData)
     const result = await withWriteLock(
       deps.home,
@@ -110,12 +115,12 @@ export function createKbResearchRoutes(deps: KbResearchRoutesDeps): Hono {
           if (!canWrite(writer)) return noCapability()
         }
         if (stopped()) return busy()
-        const written = await writeResearch(deps.home, body.data, {
+        const written = await writeResearch(deps.home, body.value, {
           writer: readerOf(writer),
           lock,
           now: new Date(deps.now()),
         })
-        if (!written.ok) return written
+        if (!written.ok) return asInputProblem(written)
         // 按字段挑出给调用方的回执：内部回执里的提交号不出去。
         const { id, workspace, expires_on } = written.data
         return ok({ id, workspace, expires_on })

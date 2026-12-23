@@ -384,6 +384,28 @@ describe('本人专用守卫', () => {
     }
   }, 30_000)
 
+  test('本人用 --file 写调研：拒绝坏编码，不把损坏的字节当成正文保存', async () => {
+    const { home } = await setup()
+    const file = join(home, '..', 'research.json')
+    const input = {
+      workspace: 'ws/product-res',
+      title: '样例',
+      summary: '摘要',
+      body: '正文',
+      sources: ['出处'],
+    }
+    const bytes = Buffer.from(JSON.stringify(input))
+    bytes[bytes.indexOf('正文')] = 0xff
+    const add = () => runCli(['kb', 'research', 'add', '--file', file, '--json'], commands)
+    const before = snapshot(home)
+    writeFileSync(file, bytes)
+    const bad = await add()
+    expect([bad.exitCode, JSON.parse(bad.stdout).error?.code]).toEqual([2, 'invalid_arguments'])
+    expect(snapshot(home)).toEqual(before)
+    writeFileSync(file, JSON.stringify(input))
+    expect((await add()).exitCode).toBe(0)
+  })
+
   test('非本人经命令行：user_only，退出码 1，不发请求、不写文件', async () => {
     const { home, requests } = await setup()
     for (const op of userOnlyOps()) {

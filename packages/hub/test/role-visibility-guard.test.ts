@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import * as core from '@raindown/core'
 import {
   briefHistoryPageSchema,
   ENDPOINTS,
@@ -274,11 +275,19 @@ describe('接口 × 身份（真实中枢，九种调用方）', () => {
         const before = h.mcpHandled()
         const internalBefore = h.mcpInternal()
         const tracesBefore = h.mcpTraces().length
-        const r = await h.call(req.path, caller, {
-          method: req.method ?? 'GET',
-          ...(req.method === 'POST' ? { body: req.body } : {}),
-          ...(req.headers ? { headers: req.headers } : {}),
-        })
+        const write = name === 'kb-research-write' ? spyOn(core, 'writeResearch') : undefined
+        const r = await h
+          .call(req.path, caller, {
+            method: req.method ?? 'GET',
+            ...(req.method === 'POST' ? { body: req.body } : {}),
+            ...(req.headers ? { headers: req.headers } : {}),
+          })
+          .finally(() => {
+            if (!write) return
+            const calls = write.mock.calls.length
+            write.mockRestore()
+            expect(calls).toBe(caller === 'user' ? 1 : 0)
+          })
         if (h.mcpHandled() !== before)
           handledBy.push(`${name} ${caller} ${h.mcpHandled() - before}`)
         if (h.wakeTested() !== wakeBefore)

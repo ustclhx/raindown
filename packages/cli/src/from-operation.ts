@@ -63,16 +63,20 @@ export function commandFromOperation(op: Operation<never, unknown>): Command<unk
         if (args.length || Object.keys(values).some((key) => key !== 'file')) {
           return fail('usage', 'invalid_arguments', '--file 不能与字段选项或位置参数同时使用')
         }
-        let text: string
+        let bytes: Uint8Array
         try {
-          text = await readFile(values.file, 'utf8')
+          bytes = await readFile(values.file)
         } catch {
           return fail('failure', 'read_failed', '无法读取输入文件')
         }
         try {
-          raw = JSON.parse(text)
+          raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
         } catch {
-          return fail('usage', 'invalid_arguments', '输入文件不是合法的 JSON')
+          return fail(
+            'usage',
+            'invalid_arguments',
+            '输入文件不是合法的 JSON，请检查格式并保存为 UTF-8',
+          )
         }
       }
       positional.forEach((key, i) => {
