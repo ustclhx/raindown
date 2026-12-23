@@ -46,6 +46,7 @@ import {
   startListener,
   type WakeVerdict,
 } from './demo-bot.ts'
+import { freePort } from './free-port.ts'
 
 /**
  * 演示 bot（add-bot-access 7.1，D20；demo-environment "脚本扮演的常驻 bot"）。
@@ -68,16 +69,6 @@ function tempDir(prefix = 'demo-bot-test-'): string {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)))
   roots.push(dir)
   return dir
-}
-
-function freePort(): Promise<number> {
-  return new Promise((r) => {
-    const srv = createServer()
-    srv.listen(0, '127.0.0.1', () => {
-      const port = (srv.address() as { port: number }).port
-      srv.close(() => r(port))
-    })
-  })
 }
 
 interface Captured {

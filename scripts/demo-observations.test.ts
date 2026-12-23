@@ -22,7 +22,7 @@ import { listPrincipals, listSources, raindownPaths } from '../packages/core/src
 import type { EvidenceService } from '../packages/hub/src/delivery/evidence.ts'
 import { runHub } from '../packages/hub/src/index.ts'
 import { FakeClock } from '../packages/hub/test/server-fixtures.ts'
-import { type DemoDeps, defaultDeps, EXIT, main, probePort } from './demo.ts'
+import { type DemoDeps, defaultDeps, EXIT, main } from './demo.ts'
 import { BOT_EXIT, botMain, fillSheet } from './demo-bot.ts'
 import {
   DEMO_ROLES,
@@ -34,6 +34,7 @@ import {
   targetHealthUrl,
 } from './demo-observations.ts'
 import { readTargetMode, startDemoTarget, targetStatePath } from './demo-target.ts'
+import { freePort } from './free-port.ts'
 
 /**
  * 演示环境里"监测与分诊"的那一套（add-observations-and-triage 第 10 节，demo-environment）：
@@ -52,15 +53,6 @@ function tempDir(prefix = 'demo-obs-'): string {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)))
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
   return dir
-}
-
-/** 两个相邻的空闲端口：中枢用前一个，靶子用后一个。 */
-async function freePortPair(): Promise<number> {
-  for (let i = 0; i < 50; i++) {
-    const base = 20000 + Math.floor(Math.random() * 30000)
-    if ((await probePort(base)) === 'free' && (await probePort(base + 1)) === 'free') return base
-  }
-  throw new Error('找不到相邻的空闲端口')
 }
 
 interface Run {
@@ -104,7 +96,7 @@ describe('init 建演示用的数据源、角色和凭据', () => {
   test('建出两个数据源、四个角色、demo-fix 约定；文件都合法；再执行一次什么都不改', async () => {
     const fakeHome = tempDir()
     const demo = join(fakeHome, 'demo')
-    const port = await freePortPair()
+    const port = await freePort(2)
     const r = runner({ RAINDOWN_DEMO_HOME: demo, RAINDOWN_DEMO_PORT: String(port) }, fakeHome)
     expect(await main(['init'], r.deps)).toBe(EXIT.ok)
 
@@ -156,7 +148,7 @@ describe('init 建演示用的数据源、角色和凭据', () => {
   test('demo-roles.env 与 init、env 的全部输出里没有任何凭据明文（按凭据文件内容逐个搜）', async () => {
     const fakeHome = tempDir()
     const demo = join(fakeHome, 'demo')
-    const port = await freePortPair()
+    const port = await freePort(2)
     const r = runner({ RAINDOWN_DEMO_HOME: demo, RAINDOWN_DEMO_PORT: String(port) }, fakeHome)
     expect(await main(['init'], r.deps)).toBe(EXIT.ok)
     expect(await main(['env'], r.deps)).toBe(EXIT.ok)
@@ -202,7 +194,7 @@ describe('init 建演示用的数据源、角色和凭据', () => {
   test('起不来中枢时说清楚、不留半截（端口被占用）', async () => {
     const fakeHome = tempDir()
     const demo = join(fakeHome, 'demo')
-    const port = await freePortPair()
+    const port = await freePort(2)
     const srv = createServer()
     await new Promise<void>((r) => srv.listen(port, '127.0.0.1', r))
     cleanups.push(() => void srv.close())
@@ -287,7 +279,7 @@ describe('靶子拒绝默认数据目录', () => {
   test('正向对照：真正的演示目录能切换靶子；写法不对的参数退出码 2', async () => {
     const fakeHome = homeWithDefaults()
     const demo = join(fakeHome, 'demo')
-    const port = await freePortPair()
+    const port = await freePort(2)
     const env = { RAINDOWN_DEMO_HOME: demo, RAINDOWN_DEMO_PORT: String(port) }
     // 这里只验靶子，不建演示数据源和角色（不起中枢）。
     const { provision: _skip, ...initDeps } = runner(env, fakeHome).deps
@@ -479,7 +471,7 @@ interface Demo {
 async function startDemo(): Promise<Demo> {
   const fakeHome = tempDir()
   const home = join(fakeHome, 'demo')
-  const port = await freePortPair()
+  const port = await freePort(2)
   const r = runner({ RAINDOWN_DEMO_HOME: home, RAINDOWN_DEMO_PORT: String(port) }, fakeHome)
   expect(await main(['init'], r.deps)).toBe(EXIT.ok)
   const target = await startDemoTarget({ home, port: port + 1 })
