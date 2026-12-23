@@ -35,9 +35,8 @@ import { readLimitedJson } from '../server/body.ts'
  *
  * - `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query` 与 CLI 的 `raindown kb search|get|query`
  *   使用同一个 core 实现，输出结构相同；
- * - 接受任务绑定令牌（`fls_`）与角色凭据（检索、读取；add-role-claims D6）。user 令牌、绑定令牌（含 `node:*`）、
- *   唤醒令牌一律 403 `scope_denied`：
- *   它们的会话在本地读取，不需要这个路由；
+ * - 接受任务绑定令牌（`fls_`）与角色凭据（检索、读取；add-role-claims D6）。user 令牌、绑定令牌（含 `node:*`）
+ *   一律 403 `scope_denied`：它们的会话在本地读取，不需要这个路由；
  * - 可见范围按令牌绑定的任务所属 workspace 计算（本 workspace 加 global），请求中不能声明 workspace；
  *   别的 workspace 的条目不返回，`kb/get` 对它返回与不存在相同的 not_found；
  * - 令牌每次请求按账本重核（任务结束、租约失效后 401），由鉴权中间件负责。

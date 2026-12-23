@@ -670,7 +670,6 @@ describe('提问、报卡住与报失败', () => {
       message: '需要选定标题',
       question: { text: '标题用哪个？', options, recommended: 'A' },
       basis: 'reported',
-      no_delegate: true,
       lease_held: false,
     })
     expect(e.store.getTask(task.id)?.status).toBe('blocked')
@@ -692,7 +691,6 @@ describe('提问、报卡住与报失败', () => {
       missing: '测试账号',
       tried: '重置密码',
       basis: 'reported',
-      no_delegate: true,
     })
     // 卡住时不能再交结果单或报失败（只在 running 时接受）。
     const notRunning = await unchanged(e, task.id, () =>

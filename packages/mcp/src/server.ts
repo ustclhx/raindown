@@ -46,7 +46,7 @@ export interface RaindownMcpServerOptions {
   /** raindown-home 路径；省略时每次调用按 `RAINDOWN_HOME` / `~/raindown-home` 解析。 */
   home?: string
   /**
-   * 会话绑定（add-m1-supervisor D6；tasks 4.1）：`--workspace`、`--task`、`--reply-only`。
+   * 会话绑定（add-m1-supervisor D6；tasks 4.1）：`--workspace`、`--task`。
    * 写类操作只能作用于该 workspace；`task_create_managed` 自动以绑定的任务为 parent。
    */
   binding?: McpBindingOptions
@@ -105,14 +105,13 @@ export function checkMcpActor(actor: string | undefined): RaindownError | null {
 
 /** `raindown mcp` 的绑定参数（未规范化）。 */
 export interface McpBindingOptions {
-  kind?: 'task' | 'wake' | undefined
+  kind?: 'task' | undefined
   workspace?: string | undefined
   task?: string | undefined
-  replyOnly?: boolean | undefined
 }
 
 /**
- * 校验并规范化绑定参数：workspace 写成 `ws/<id>` 或 `<id>`；`--task`、`--reply-only` 必须与
+ * 校验并规范化绑定参数：workspace 写成 `ws/<id>` 或 `<id>`；`--task` 必须与
  * `--workspace` 同时给出。都没给时返回 undefined（不绑定）。
  */
 export function resolveMcpBinding(
@@ -121,10 +120,10 @@ export function resolveMcpBinding(
   const usage = (message: string) =>
     ({ ok: false, error: { kind: 'usage', code: 'invalid_binding', message } }) as const
   const given = (v: string | undefined) => v !== undefined && v !== ''
-  if (!o || (!given(o.workspace) && !given(o.task) && !o.replyOnly)) {
+  if (!o || (!given(o.workspace) && !given(o.task))) {
     return { ok: true, binding: undefined }
   }
-  if (!given(o.workspace)) return usage('--task 与 --reply-only 需要同时给出 --workspace <ws>')
+  if (!given(o.workspace)) return usage('--task 需要同时给出 --workspace <ws>')
   const workspace = normalizeBindingWorkspace(o.workspace as string)
   if (!workspace)
     return usage(`不合法的 --workspace：${JSON.stringify(o.workspace)}（应为 ws/<id>）`)
@@ -137,7 +136,6 @@ export function resolveMcpBinding(
       workspace,
       ...(o.kind ? { kind: o.kind } : {}),
       ...(given(o.task) ? { task: o.task as string } : {}),
-      ...(o.replyOnly ? { replyOnly: true } : {}),
     },
   }
 }
@@ -241,7 +239,7 @@ export function checkRoleId(role: string): RaindownError | null {
 
 /**
  * 创建角色会话的 MCP 服务（本机会话与网络入口共用这一个构造函数，add-bot-access D2、D6）：只列 `ROLE_SESSION_TOOLS`（角色有能力时多列对应的工具），工具说明取代码常量，
- * 不掺角色数据；不做普通身份校验和派工核定，继承来的身份、派工、唤醒变量都不起作用。
+ * 不掺角色数据；不做普通身份校验和派工核定，继承来的身份、派工变量都不起作用。
  */
 export function createRoleMcpServer(opts: RoleMcpServerOptions): Server {
   const bad = checkRoleId(opts.role)

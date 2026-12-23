@@ -66,19 +66,14 @@ const contract = (over: Record<string, unknown> = {}) => ({
 })
 
 describe('绑定参数', () => {
-  test('规范化 workspace；--task / --reply-only 需要 --workspace；不合法的值是用法错误', () => {
+  test('规范化 workspace；--task 需要 --workspace；不合法的值是用法错误', () => {
     expect(resolveMcpBinding(undefined)).toEqual({ ok: true, binding: undefined })
     expect(resolveMcpBinding({ workspace: 'product-res', task: 't-1' })).toEqual({
       ok: true,
       binding: { workspace: 'ws/product-res', task: 't-1' },
     })
-    expect(resolveMcpBinding({ workspace: 'ws/a', replyOnly: true })).toEqual({
-      ok: true,
-      binding: { workspace: 'ws/a', replyOnly: true },
-    })
     for (const bad of [
       { task: 't-1' },
-      { replyOnly: true },
       { workspace: 'ws/A B' },
       { workspace: '../x' },
       { workspace: 'ws/a', task: '../t' },
@@ -87,16 +82,16 @@ describe('绑定参数', () => {
       expect(r.ok).toBe(false)
       if (!r.ok) expect(r.error).toMatchObject({ kind: 'usage', code: 'invalid_binding' })
     }
-    expect(() =>
-      createRaindownMcpServer({ actor: 'supervisor', binding: { task: 't-1' } }),
-    ).toThrow(RaindownMcpConfigError)
+    expect(() => createRaindownMcpServer({ actor: 'codex', binding: { task: 't-1' } })).toThrow(
+      RaindownMcpConfigError,
+    )
   })
 })
 
 describe('按会话种类列工具（add-observations-and-triage 6.1，task-proposal）', () => {
-  const names = async (binding?: { kind?: 'task' | 'wake'; workspace: string; task?: string }) => {
+  const names = async (binding?: { kind?: 'task'; workspace: string; task?: string }) => {
     const client = await connect({
-      actor: binding ? 'supervisor' : 'claude',
+      actor: binding ? 'codex' : 'claude',
       home: await home(),
       ...(binding ? { binding } : {}),
     })
@@ -104,7 +99,7 @@ describe('按会话种类列工具（add-observations-and-triage 6.1，task-prop
   }
 
   test('绑定了项目的会话没有 task_propose，也没有数据源、采样与建议工具；按旧名调用是 unknown_tool', async () => {
-    const supervisor = await names({ kind: 'wake', workspace: 'ws/product-res', task: 't-1' })
+    const bound = await names({ workspace: 'ws/product-res', task: 't-1' })
     for (const hidden of [
       'task_propose',
       'source_list',
@@ -114,16 +109,13 @@ describe('按会话种类列工具（add-observations-and-triage 6.1，task-prop
       'suggestion_show',
       'suggestion_approve',
     ])
-      expect(`${hidden} ${supervisor.includes(hidden)}`).toBe(`${hidden} false`)
-    // 命令行起的主管会话不带 kind，同样按主管会话筛。
-    const plain = await names({ workspace: 'ws/product-res', task: 't-1' })
-    expect(plain).toEqual(supervisor)
+      expect(`${hidden} ${bound.includes(hidden)}`).toBe(`${hidden} false`)
     const h = await home()
     const requests = await recordingHub(h)
     const client = await connect({
-      actor: 'supervisor',
+      actor: 'codex',
       home: h,
-      binding: { kind: 'wake', workspace: 'ws/product-res', task: 't-1' },
+      binding: { workspace: 'ws/product-res', task: 't-1' },
     })
     const { isError, doc } = await callJson(client, 'task_propose', {
       draft: contract(),
@@ -154,7 +146,7 @@ describe('task_create_managed', () => {
     const h = await home()
     const requests = await recordingHub(h)
     const client = await connect({
-      actor: 'supervisor',
+      actor: 'codex',
       home: h,
       binding: { workspace: 'ws/product-res', task: 't-1' },
     })
@@ -168,7 +160,7 @@ describe('task_create_managed', () => {
     const h = await home()
     const requests = await recordingHub(h)
     const client = await connect({
-      actor: 'supervisor',
+      actor: 'codex',
       home: h,
       binding: { workspace: 'ws/product-res', task: 't-1' },
     })
@@ -180,7 +172,7 @@ describe('task_create_managed', () => {
     const h = await home()
     const requests = await recordingHub(h)
     const client = await connect({
-      actor: 'supervisor',
+      actor: 'codex',
       home: h,
       binding: { workspace: 'ws/product-res', task: 't-1' },
     })
@@ -206,7 +198,7 @@ describe('task_create_managed', () => {
     const h = await home()
     const requests = await recordingHub(h)
     const client = await connect({
-      actor: 'supervisor',
+      actor: 'codex',
       home: h,
       binding: { workspace: 'ws/product-res', task: 't-1' },
     })
@@ -235,7 +227,7 @@ test('绑定项目也不能在旧目录写入随手记和日志', async () => {
   const h = await home()
   writeFileSync(join(h, 'state', 'ledger.db'), '')
   for (const binding of [{}, { binding: { workspace: 'ws/product-res' } }]) {
-    const client = await connect({ actor: 'supervisor', home: h, ...binding })
+    const client = await connect({ actor: 'codex', home: h, ...binding })
     try {
       for (const tool of ['capture', 'kb_journal'])
         expect((await callJson(client, tool, { text: '测试' })).doc).toMatchObject({
@@ -252,7 +244,7 @@ describe('kb_journal（本地执行，只有绑定这一层检查）', () => {
   test('只能写绑定 workspace 的 journal；未写 workspace 时记到绑定的 workspace', async () => {
     const h = await home()
     const client = await connect({
-      actor: 'supervisor',
+      actor: 'codex',
       home: h,
       binding: { workspace: 'ws/product-res', task: 't-1' },
     })
@@ -272,28 +264,7 @@ describe('kb_journal（本地执行，只有绑定这一层检查）', () => {
   })
 })
 
-describe('reply 唤醒（--reply-only）', () => {
-  test('写类操作一律 reply_only_wake，只读操作照常', async () => {
-    const h = await home()
-    const requests = await recordingHub(h)
-    const client = await connect({
-      actor: 'supervisor',
-      home: h,
-      binding: { workspace: 'ws/product-res', task: 't-1', replyOnly: true },
-    })
-    for (const [name, args] of [
-      ['kb_journal', { text: 'x' }],
-      ['capture', { text: 'x' }],
-      ['task_create_managed', contract()],
-    ] as const) {
-      const { doc } = await callJson(client, name, args)
-      expect(doc).toMatchObject({ ok: false, error: { code: 'reply_only_wake' } })
-    }
-    expect(requests).toHaveLength(0)
-    const read = await callJson(client, 'ws_list', {})
-    expect(read.doc.ok).toBe(true)
-  })
-
+describe('操作的读写归类', () => {
   test('只读操作清单（其余视为写类）', () => {
     const reads = operations.filter((op) => op.access === 'read').map((op) => op.name)
     expect(reads.sort()).toEqual(
@@ -339,7 +310,7 @@ describe('RAINDOWN_HUB_TOKEN_FILE（add-m1-supervisor D6）', () => {
     try {
       process.env.RAINDOWN_HUB_TOKEN_FILE = file
       process.env.RAINDOWN_HUB_TOKEN = 'e'.repeat(43)
-      const client = await connect({ actor: 'supervisor', home: h })
+      const client = await connect({ actor: 'codex', home: h })
       await callJson(client, 'task_create_managed', contract())
       expect(requests.at(-1)?.auth).toBe(`Bearer ${'f'.repeat(43)}`)
       rmSync(file)

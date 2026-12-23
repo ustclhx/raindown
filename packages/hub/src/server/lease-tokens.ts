@@ -26,7 +26,7 @@ export interface TaskTokenAuthority {
 
 export interface TaskTokenOptions {
   ledger: () =>
-    | Pick<LedgerStore, 'getLease' | 'activeLease' | 'getTask' | 'attemptEnded' | 'wakeOf'>
+    | Pick<LedgerStore, 'getLease' | 'activeLease' | 'getTask' | 'attemptEnded'>
     | undefined
   now?: () => number
   newSecret?: () => string
@@ -70,7 +70,7 @@ export function createTaskTokenAuthority(o: TaskTokenOptions): TaskTokenAuthorit
 
   function issue(grant: { lease_id: string; task_id: string }): string | undefined {
     const ledger = o.ledger()
-    if (!ledger || ledger.wakeOf(grant.task_id)) return undefined
+    if (!ledger) return undefined
     const lease = ledger.getLease(grant.lease_id)
     const found = ledger.getTask(grant.task_id)
     const task = found && isManagedTask(found) ? found : null

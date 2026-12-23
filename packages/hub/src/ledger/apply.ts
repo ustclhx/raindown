@@ -210,9 +210,9 @@ export function createApplier(db: Database): Applier {
         stmt(
           `INSERT INTO tasks (id, workspace, status, kind, contract_json, deliverable_json,
              idempotency_key, parent, attempt, created_seq, last_seq, created_at, updated_at,
-             created_by, origin, mandate_json, assignee, trial_run, trial_part, readonly,
+             created_by, mandate_json, assignee, trial_run, trial_part, readonly,
              automation_group, external)
-           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           e.task_id ?? null,
           e.workspace ?? null,
@@ -227,7 +227,6 @@ export function createApplier(db: Database): Applier {
           e.ts,
           e.ts,
           e.actor,
-          e.payload.origin ?? null,
           e.payload.mandate ? JSON.stringify(e.payload.mandate) : null,
           c.kind === 'delivery' ? (c.assignee ?? null) : null,
           c.kind === 'delivery' ? (c.trial?.run_id ?? null) : null,
@@ -380,7 +379,6 @@ export function createApplier(db: Database): Applier {
           JSON.stringify({
             reason: 'claim_expired',
             message: '领取已过截止时间，任务交还给你安排',
-            no_delegate: true,
           }),
         )
         return
@@ -484,10 +482,8 @@ export function createApplier(db: Database): Applier {
           ...(p.tail ? { tail: p.tail } : {}),
           ...(p.session ? { session: p.session } : {}),
           ...(p.prior_reason ? { prior_reason: p.prior_reason } : {}),
-          ...(p.decision_id !== undefined ? { decision_id: p.decision_id } : {}),
           ...(p.request ? { request: p.request } : {}),
           ...(p.diff_stat ? { diff_stat: p.diff_stat } : {}),
-          ...(p.no_delegate !== undefined ? { no_delegate: p.no_delegate } : {}),
         }
         // 交付任务的提问、报卡住：领取暂停计时（托管任务没有领取，语句不影响任何行）。
         pauseClaim(e)
@@ -590,19 +586,9 @@ export function createApplier(db: Database): Applier {
           e.payload.repo_snapshot ? JSON.stringify(e.payload.repo_snapshot) : null,
         )
         return
-      case 'task.reply_escalated':
-        if (e.payload.dropped_reply_id !== undefined) {
-          stmt(
-            `UPDATE replies SET state = 'dropped' WHERE id = ? AND task_id = ? AND state = 'pending'`,
-          ).run(e.payload.dropped_reply_id, e.task_id ?? null)
-        }
-        touchTask(e, '')
-        return
       case 'task.attempt_ended':
       case 'task.policy_changed':
-      case 'task.reply_delegated':
-      case 'supervisor.wake_started':
-        // 代回复委托与唤醒的队列投影由调度器（tasks 3.x）维护；这里只推进任务的 last_seq。
+        // 这里只推进任务的 last_seq。
         touchTask(e, '')
         return
       case 'node.registered': {
@@ -792,7 +778,6 @@ export function createApplier(db: Database): Applier {
         }
         touchTask(e, '')
         return
-      case 'pr.wake_requested':
       case 'pr.dispatched':
         return
       case 'pr.subscribed':
@@ -944,23 +929,10 @@ export function createApplier(db: Database): Applier {
       case 'hub.backup_done':
       case 'hub.rebuilt':
       case 'user.instruction':
-      case 'supervisor.answered':
-      case 'supervisor.release':
-      case 'supervisor.queue_dropped':
-      case 'supervisor.scheduler_initialized':
-      case 'supervisor.observed_action':
-      // observe 判断（D10）只供审计与 supervisor report，不改变任务、回复或租约投影。
-      case 'task.reply_observed':
-      case 'task_proposal.created':
-      case 'task_proposal.accepted':
-      case 'task_proposal.rejected':
       case 'decision.review_due':
-      case 'merge_request.created':
-      case 'merge_request.approved':
-      case 'merge_request.rejected':
       case 'channel.rebound':
       case 'channel.unlinked':
-        // 中枢运维事件、用户指令与 supervisor 事件（由 ④ 的调度器与收件箱消费）不影响这些投影（租约顺延属于软状态，由调用方直接更新 expires_at）。
+        // 中枢运维事件与用户指令不影响这些投影（租约顺延属于软状态，由调用方直接更新 expires_at）。
         return
       default:
         // 账本可能来自更新的版本；未知事件不影响当前版本的投影。

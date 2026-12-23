@@ -29,7 +29,6 @@ interface Doc {
 const USER = 'user-fixture'
 const TASK = 'fls_fixture-task'
 const TASK_XUANXUE = 'fls_fixture-other-ws'
-const WAKE = 'fwk_fixture'
 const BOUND = 'fht_fixture'
 const NODE = 'fht_fixture-node'
 
@@ -136,19 +135,6 @@ beforeAll(async () => {
             ? { id: 'tok_b', actor: 'node:n1' }
             : null,
     } as unknown as HubTokenStore,
-    wakeTokens: {
-      authenticate: (t) =>
-        t === WAKE
-          ? {
-              actor: 'supervisor',
-              task_id: 'w1',
-              workspace: 'ws/product-res',
-              lease_id: 'lw',
-              origin: 'instruction',
-              generation: 1,
-            }
-          : null,
-    },
     taskTokens: {
       authenticate: (t) =>
         t === TASK
@@ -184,7 +170,6 @@ describe('令牌种类', () => {
     ['user 令牌降级为 AI', USER, 'dev'],
     ['绑定令牌', BOUND, undefined],
     ['节点令牌', NODE, undefined],
-    ['唤醒令牌', WAKE, undefined],
   ])('%s 被拒绝', async (_name, token, actor) => {
     for (const path of ['/v1/kb/search', '/v1/kb/get', '/v1/kb/query']) {
       const body =

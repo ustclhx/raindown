@@ -138,10 +138,10 @@ export async function legacyHomeNotice(
 }
 
 /** 与 `--role` 冲突的命令行选项：只看命令行上显式写的，环境里继承来的不算。 */
-const ROLE_CONFLICTS = ['workspace', 'task', 'reply-only'] as const
+const ROLE_CONFLICTS = ['workspace', 'task'] as const
 
 /**
- * 角色会话（add-role-claims D7）：带 `--role` 时在解析身份之前分出，继承来的身份、派工、唤醒变量
+ * 角色会话（add-role-claims D7）：带 `--role` 时在解析身份之前分出，继承来的身份、派工变量
  * 一律不看。没带 `--role` 返回 undefined，照常解析身份。
  */
 function roleSessionOf(

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { Result } from '@raindown/core'
 import { createDeliveryService, type DeliveryLedger } from '../src/delivery/service.ts'
-import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
+import { deliveryEnv, type Env, REGISTERED, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 
 /**
@@ -312,43 +312,5 @@ describe('上报先核领取再报字段问题', () => {
       duplicate: true,
     })
     expect(s.lookups()).toBe(1)
-  })
-})
-
-describe('跨项目唤醒的上报', () => {
-  test('同一唤醒令牌对别的项目的托管、别的项目的交付、不存在的编号：完整响应相等，无写入', async () => {
-    const e = await setup()
-    const managed = must(
-      await e.tasks.createTask(
-        { goal: '托管任务', workspace: WS, role: 'developer', executor: 'fake' },
-        { actor: 'user' },
-      ),
-    ).task
-    const delivery = await e.create()
-    const { token } = await e.wakeToken('instruction', OTHER_WS)
-    const body = { status: 'progress', summary: '进展' }
-    const responses = []
-    for (const id of [managed.id, delivery.id, 't-20261024-000000-abcdef']) {
-      const seq = e.store.seq()
-      responses.push(
-        await e.call('POST', `/v1/tasks/${id}/report`, body, { Authorization: `Bearer ${token}` }),
-      )
-      expect(e.store.seq()).toBe(seq)
-    }
-    for (const r of responses) {
-      expect(r.status).toBe(responses[0]?.status as number)
-      expect(r.body).toEqual(responses[0]?.body as Record<string, unknown>)
-    }
-    expect(responses[0]?.status).toBe(403)
-    // 同项目可见的托管任务仍只接受本任务的派工令牌。
-    const same = await e.wakeToken('instruction', WS)
-    const visible = await e.call('POST', `/v1/tasks/${managed.id}/report`, body, {
-      Authorization: `Bearer ${same.token}`,
-    })
-    expect(visible.body.error.code).toBe('forbidden')
-    // 本人对不存在的编号仍是 404。
-    const mine = await e.report('t-20261024-000000-abcdef', body)
-    expect(mine.status).toBe(404)
-    expect(mine.body.error.code).toBe('not_found')
   })
 })

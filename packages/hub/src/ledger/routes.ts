@@ -55,7 +55,6 @@ export interface TaskRoutesDeps {
     | 'rebuild'
     | 'eventsAfter'
     | 'getTask'
-    | 'wakeOf'
     | 'taskHasPrInput'
     | 'roleTaskLookup'
     | 'append'
@@ -141,12 +140,12 @@ export async function jsonBody(c: Context, allowEmpty: boolean): Promise<Result<
 }
 
 /**
- * 按 worker 处理的调用方（D10 observe 的可见范围）：任务绑定，以及除 user 与 supervisor 唤醒之外的
+ * 按 worker 处理的调用方（D10 observe 的可见范围）：任务绑定，以及除 user 之外的
  * 任何身份（例如 user token 声明的 AI 身份、节点）。它们读到的事件列表去掉 `hiddenFromWorker` 的类型。
  */
 function workerLike(c: Context): boolean {
   const auth = c.get('auth')
-  return auth?.kind === 'task' || (c.get('actor') !== USER_ACTOR && auth?.kind !== 'wake')
+  return auth?.kind === 'task' || c.get('actor') !== USER_ACTOR
 }
 
 /**
@@ -182,12 +181,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     if (!actor.ok) return respond(c, actor, createTaskData)
     const body = await jsonBody(c, false)
     if (!body.ok) return respond(c, body, createTaskData)
-    // 调用方唤醒只取自鉴权中间件按唤醒绑定 token 认定的结果（D6），不读请求体或请求头。
-    const auth = c.get('auth')
-    const r = await tasks.createTask(body.data, {
-      actor: actor.data,
-      ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
-    })
+    const r = await tasks.createTask(body.data, { actor: actor.data })
     return respond(
       c,
       exitTaskResult(c, ledger, r),
@@ -203,7 +197,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     if (auth?.kind === 'role') {
       return respond(c, tasks.roleListTasks(auth.principal, query), roleTaskListData)
     }
-    // 试单筛选只给使用者本人（D13）：降级身份、普通绑定、唤醒令牌带 trial 都是用法错误。
+    // 试单筛选只给使用者本人（D13）：降级身份、普通绑定带 trial 都是用法错误。
     if (query.trial !== undefined && !isUserCaller(c)) {
       return respond(
         c,
@@ -211,11 +205,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
         listTasksData,
       )
     }
-    // 唤醒令牌一律限在所属项目（D6）：不论带不带 pr、kind，带了别的项目返回空列表。
-    const listed = tasks.listTasks(
-      query,
-      auth?.kind === 'wake' ? { workspace: auth.wake.workspace } : undefined,
-    )
+    const listed = tasks.listTasks(query)
     // 带外部内容的任务：无资格读者看到的卡住说明与结果摘要换成固定提示（add-observations-and-triage D12）。
     const reader = exitReaderFrom(c)
     return respond(
@@ -260,10 +250,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     const parsed = showTaskQuery.safeParse(c.req.query())
     if (!parsed.success)
       return respond(c, usage('任务详情查询参数不合法', parsed.error.issues), taskShowResponse)
-    const task = ledger.getTask(id)
-    if (task && auth?.kind === 'wake' && task.workspace !== auth.wake.workspace) {
-      return respond(c, taskNotFound(id), taskShowResponse)
-    }
     return respond(
       c,
       tasks.getTask(id, parsed.data, {
@@ -276,11 +262,11 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
 
   app.get(ENDPOINTS['events-get'].path, (c) => {
     const auth = c.get('auth')
-    // 事件可见范围只取自中枢校验的任务或唤醒凭证。
-    if (auth?.kind !== 'wake' && auth?.kind !== 'task' && c.get('actor') !== USER_ACTOR)
+    // 事件可见范围只取自中枢校验的任务凭证。
+    if (auth?.kind !== 'task' && c.get('actor') !== USER_ACTOR)
       return respond(
         c,
-        fail('failure', 'forbidden', '只有用户、任务绑定与 supervisor 唤醒可以读取事件'),
+        fail('failure', 'forbidden', '只有用户与任务绑定可以读取事件'),
         eventGetData,
       )
     const parsed = eventGetQuery.safeParse({ seq: c.req.param('id') })
@@ -305,16 +291,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
           hiddenFromWorker(event.type)))
     )
       return respond(c, fail('failure', 'not_found', '账本事件不存在'), eventGetData)
-    if (auth?.kind === 'wake') {
-      const visible =
-        event.workspace === auth.wake.workspace ||
-        (event.workspace === undefined && ledger.wakeOf(auth.wake.task_id)?.events.includes(seq))
-      if (!visible)
-        return respond(c, fail('failure', 'forbidden', '本次唤醒不能读取该事件'), eventGetData)
-      // reply 唤醒的产出不进入 instruction / autonomous 唤醒的上下文（D15）：observe 判断只给 reply 唤醒读。
-      if (event.type === 'task.reply_observed' && auth.wake.origin !== 'reply')
-        return respond(c, fail('failure', 'forbidden', '本次唤醒不能读取该事件'), eventGetData)
-    }
     return respond(
       c,
       ok({
@@ -345,9 +321,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     const cancelled = tasks.cancelTask(c.req.param('id'), {
       actor: actor.data,
       ...(auth ? { caller: callerFrom(auth, actor.data) } : {}),
-      ...(auth?.kind === 'wake'
-        ? { wake: { task_id: auth.wake.task_id, workspace: auth.wake.workspace } }
-        : {}),
       ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
     })
     return respond(c, exitTaskResult(c, ledger, cancelled), cancelTaskData)
@@ -371,7 +344,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     const retried = await tasks.retryTask(c.req.param('id'), {
       actor: actor.data,
       ...(auth ? { caller: callerFrom(auth, actor.data) } : {}),
-      ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
       ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
     })
     return respond(c, exitTaskResult(c, ledger, retried), retryTaskData)

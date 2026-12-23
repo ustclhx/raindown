@@ -17,7 +17,7 @@ import type { HubLogger } from '../server/maintenance.ts'
  * - 开发任务上报任务分支（`task.branch_reported`）后，账本记录到它的 PR（`task.reported` 的交付物、
  *   结果里的 PR 产物或已有 PR 判定）时订阅（author）。PR 确实由任务分支开出、不是 fork，由 pr-watcher
  *   在首次轮询时用 GitHub 的 head 信息核对，不符即取消订阅（not_task_branch）；
- * - 同一任务对同一 PR 只自动订阅一次：用户取消后不会被重新订阅；唤醒任务不订阅。
+ * - 同一任务对同一 PR 只自动订阅一次：用户取消后不会被重新订阅。
  */
 
 export interface PrSubscriptionReactorOptions {
@@ -80,7 +80,7 @@ export function createPrSubscriptionReactor(o: PrSubscriptionReactorOptions) {
   async function handle(event: LedgerEvent) {
     if (!event.task_id || !event.workspace) return
     const task = ledger.getTask(event.task_id)
-    if (!task || ledger.wakeOf(task.id)) return
+    if (!task) return
     // 分支在 PR 之后才上报时，补上此前账本已记录的 PR。
     const candidates =
       event.type === 'task.branch_reported'
@@ -137,7 +137,7 @@ export function createPrSubscriptionReactor(o: PrSubscriptionReactorOptions) {
       })
       const since = new Date(now - 14 * 86_400_000).toISOString()
       for (const task of ledger.listTasks({ limit: 100_000 })) {
-        if (task.updated_at < since || ledger.wakeOf(task.id)) continue
+        if (task.updated_at < since) continue
         chain = chain
           .then(() =>
             stopped ? undefined : subscribe(task, candidatesUpTo(task, Number.MAX_SAFE_INTEGER)),

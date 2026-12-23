@@ -8,10 +8,9 @@ import type { OpBinding, Operation, RoleBinding, WorkspaceBinding } from './oper
  *
  * `raindown mcp --workspace <ws> --task <id>` 启动的会话：
  * - 写类操作只能作用于绑定的 workspace，否则 `workspace_mismatch`（各操作的 `bind` 负责）；
- * - `task_create_managed` 未写 `parent` 时自动以绑定的任务为 parent（MCP 填写，中枢不代填）；
- * - reply 唤醒（`replyOnly`）只放行只读操作与 `replyAllowed` 的操作，其余 `reply_only_wake`。
+ * - `task_create_managed` 未写 `parent` 时自动以绑定的任务为 parent（MCP 填写，中枢不代填）。
  *
- * 这里只是本地预检：经中枢的写由中枢按唤醒绑定 token 独立校验；本地执行的 `kb_journal`
+ * 这里只是本地预检：经中枢的写由中枢独立校验；本地执行的 `kb_journal`
  * 只有这一层检查（D6 已接受的风险：写错 workspace 的 journal）。
  */
 
@@ -35,15 +34,6 @@ export function checkBoundWorkspace(target: string, binding: WorkspaceBinding): 
   })
 }
 
-/** reply 唤醒在本地拒绝的错误（与中枢同一错误码）。 */
-export const replyOnlyWake = (name: string) =>
-  fail(
-    'failure',
-    'reply_only_wake',
-    `reply 唤醒只能调用 task_respond 与只读操作，不能调用 ${name}`,
-    { tool: name },
-  )
-
 /** worker 只能访问只读知识、本任务详情与结构化上报。 */
 export function taskBindingAllows(op: Pick<Operation<never, unknown>, 'name' | 'access'>): boolean {
   return ['raindown_report', 'task_show', 'event_get', 'kb_search', 'kb_get', 'kb_query'].includes(
@@ -53,15 +43,15 @@ export function taskBindingAllows(op: Pick<Operation<never, unknown>, 'name' | '
 
 /**
  * 只属于角色会话的工具（add-observations-and-triage D1、D13）：开了对应能力的角色才列出，
- * 使用者自己的会话、主管会话、worker 会话都不列出。
+ * 使用者自己的会话、只绑定项目的会话、worker 会话都不列出。
  */
 export const ROLE_ONLY_TOOLS = ['task_propose', 'kb_propose', 'kb_research'] as const
 
 /**
- * 主管会话（绑定了项目、不是 worker 的会话）另外不列出的工具：数据源、采样与建议是使用者和开了能力的
- * 角色用的，主管提任务走 `supervisor_task_propose`（add-observations-and-triage D1）。
+ * 只绑定项目的会话（`--workspace`，不是 worker）另外不列出的工具：数据源、采样与建议是使用者和开了能力的
+ * 角色用的（add-observations-and-triage D1）。
  */
-export const SUPERVISOR_HIDDEN_TOOLS = [
+export const WORKSPACE_HIDDEN_TOOLS = [
   'source_list',
   'data_put',
   'data_query',
@@ -71,7 +61,7 @@ export const SUPERVISOR_HIDDEN_TOOLS = [
 
 /**
  * 按会话种类筛工具（`raindown mcp` 的普通会话）：不绑定是使用者自己的会话；绑定了且是 worker
- * （`kind: task`）只给 `taskBindingAllows`；其余绑定（唤醒）是主管会话。角色会话另走 `roleSessionAllows`。
+ * （`kind: task`）只给 `taskBindingAllows`；其余绑定只绑定项目。角色会话另走 `roleSessionAllows`。
  */
 export function sessionAllows(
   op: Pick<Operation<never, unknown>, 'name' | 'access'>,
@@ -82,7 +72,7 @@ export function sessionAllows(
   if (op.name === 'raindown_report') return false
   if (op.name === 'event_get') return binding?.task !== undefined
   if (binding === undefined) return true
-  return !(SUPERVISOR_HIDDEN_TOOLS as readonly string[]).includes(op.name)
+  return !(WORKSPACE_HIDDEN_TOOLS as readonly string[]).includes(op.name)
 }
 
 /**
@@ -183,7 +173,7 @@ export function roleSessionToolDescriptions<
 
 /** 按会话绑定检查并改写操作输入；没有绑定时原样返回。 */
 export function applyBinding<I>(
-  op: Pick<Operation<I, unknown>, 'name' | 'access' | 'replyAllowed' | 'bind'>,
+  op: Pick<Operation<I, unknown>, 'name' | 'access' | 'bind'>,
   input: I,
   binding: OpBinding | undefined,
 ): Result<I> {
@@ -201,6 +191,5 @@ export function applyBinding<I>(
     return ok(input)
   }
   if (op.access === 'read') return ok(input)
-  if (binding.replyOnly && !op.replyAllowed) return replyOnlyWake(op.name)
   return op.bind ? op.bind(input, binding) : ok(input)
 }

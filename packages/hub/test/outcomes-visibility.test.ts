@@ -49,14 +49,10 @@ async function world() {
   return e
 }
 
-const wakeHeaders = async (e: OutcomeEnv) => ({
-  Authorization: `Bearer ${(await e.wakeToken('instruction')).token}`,
-})
-async function readers(e: OutcomeEnv): Promise<Record<string, Record<string, string>>> {
+function readers(): Record<string, Record<string, string>> {
   return {
     degraded: { Authorization: `Bearer ${testToken}`, 'X-Raindown-Actor': 'claude' },
     bound: { Authorization: `Bearer ${boundSecret(BOUND)}` },
-    wake: await wakeHeaders(e),
   }
 }
 const OWNER = { Authorization: `Bearer ${testToken}` }
@@ -103,9 +99,9 @@ async function readUntil(res: Response, until: string) {
 }
 
 describe('成效只给本人', () => {
-  test('两个项目的成效条目与日报成效一段：降级身份、普通绑定、主管唤醒都看不到，本人都看得到', async () => {
+  test('两个项目的成效条目与日报成效一段：降级身份、普通绑定都看不到，本人都看得到', async () => {
     const e = await world()
-    const ws = await readers(e)
+    const ws = readers()
     // 实时：判定之前先订阅。
     const after = e.store.latestEvent()?.seq ?? 0
     const live = Object.fromEntries(
@@ -155,7 +151,7 @@ describe('成效只给本人', () => {
       // 列表：没有成效条目；日报条目去掉成效一段。
       const listed = await get(e, '/v1/inbox?state=open', h)
       expect([who, listed.status, leaks(listed.text)]).toEqual([who, 200, []])
-      if (who !== 'wake') expect(listed.text).toContain(`rpt.${dec(22)}`)
+      expect(listed.text).toContain(`rpt.${dec(22)}`)
       // 操作：和不存在的条目一样。
       const none = await act(e, 'oc.oc-000000000000', h)
       for (const i of ownerOnly) {

@@ -27,10 +27,9 @@ import { COMPOSED_HANDLER } from 'hono/utils/constants'
 import { errorResponse } from '../app.ts'
 import type { TaskCaller, TaskTokenAuthority } from './lease-tokens.ts'
 import type { BoundTokenLookup } from './tokens.ts'
-import type { WakeCaller, WakeTokenAuthority } from './wake-tokens.ts'
 
 /**
- * 请求的认证方式：user token（`state/hub.token`）、绑定 token、唤醒绑定 token（D6）、派工凭证，
+ * 请求的认证方式：user token（`state/hub.token`）、绑定 token、派工凭证，
  * 角色凭据（add-role-claims D4：认出带 `role` 的登记记录后，现读角色文件得到的角色与凭据），
  * 以及接入密钥（add-observations-and-triage D4：认出带 `source` 的登记记录，只能往自己的数据源写数据）。
  */
@@ -42,7 +41,6 @@ export type AuthInfo =
   | { kind: 'bound'; token_id: string }
   | RoleAuth
   | { kind: 'key'; token_id: string; source: TokenSourceRef }
-  | { kind: 'wake'; wake: WakeCaller }
   | { kind: 'task'; task: TaskCaller }
   | { kind: 'none' }
 
@@ -72,7 +70,7 @@ export function asMiddleware<T extends MiddlewareHandler>(handler: T): T {
 
 /**
  * 子应用设了 `onError` 时，Hono 挂载它的路由会把处理器包一层，原处理器放在 `COMPOSED_HANDLER` 上
- * （任务、节点、主管路由都是这样），所以先取出原处理器再判定。
+ * （任务、节点路由都是这样），所以先取出原处理器再判定。
  */
 export function isMiddleware(handler: unknown): boolean {
   if (typeof handler !== 'function') return false
@@ -184,8 +182,6 @@ export interface HubAuthOptions {
   /** user token（`state/hub.token`）。 */
   token?: string
   tokens?: BoundTokenLookup
-  /** 唤醒绑定 token（D6）：只有它能认定 `supervisor` 身份。 */
-  wakeTokens?: Pick<WakeTokenAuthority, 'authenticate'>
   /** 当前派工绑定的 worker 凭证。 */
   taskTokens?: Pick<TaskTokenAuthority, 'authenticate'>
   /** 某任务未过期的活动租约所属节点 id；用于任务详情与策略检查的 scope 校验。 */
@@ -297,8 +293,6 @@ async function checkNodeScope(
  * | user token             | 其他合法身份                     | 该身份（只能降级）        |
  * | 绑定 token             | 与绑定身份不一致（含 user）       | 403 actor_mismatch      |
  * | 绑定 token（node:<id>） | 缺省或一致                       | node:<id>，限节点协议    |
- * | 唤醒绑定 token          | 缺省或 supervisor                | supervisor（绑定该唤醒）  |
- * | 唤醒绑定 token          | 其他                             | 403 actor_mismatch      |
  * | 角色凭据               | 与 role:<标识> 不一致（含 user）  | 403 actor_mismatch      |
  * | 角色凭据               | 缺省或一致，但角色文件不在、不合法、类别或 reads_external 与依据不符 | 403 role_unavailable |
  * | 角色凭据               | 预期角色头不是这个角色            | 403 role_mismatch       |
@@ -310,12 +304,12 @@ async function checkNodeScope(
  * | 接入密钥               | 其余                             | key:<编号>（AuthInfo key） |
  * | 非角色凭据             | 带了预期角色头                    | 403 role_mismatch       |
  *
- * `supervisor` 只能由唤醒绑定 token 认定（D6）：user token 声明它（不分大小写）返回 403 `reserved_actor`，
+ * `supervisor` 是保留名，没有凭据能认定它：user token 声明它（不分大小写）返回 403 `reserved_actor`，
  * 绑定 token 的身份是它时同样拒绝。
  * 摘要用常数时间比较；错误响应不包含凭证或账本信息。健康检查不鉴权，身份记为 `unknown`。
  */
 export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
-  const { token, tokens, wakeTokens, taskTokens, leaseHolders, principals, roleEvidence } = options
+  const { token, tokens, taskTokens, leaseHolders, principals, roleEvidence } = options
   const expected = digest(token ?? '')
   return async (c, next) => {
     if (c.req.method === ENDPOINTS.health.method && c.req.path === ENDPOINTS.health.path) {
@@ -331,9 +325,8 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       timingSafeEqual(digest(presented), expected) && token !== undefined && token !== ''
     // 各种 token 都检查，避免按 token 种类出现时间差。
     const bound = tokens?.authenticate(presented) ?? null
-    const wake = wakeTokens?.authenticate(presented) ?? null
     const task = taskTokens?.authenticate(presented) ?? null
-    if (!isUser && !bound && !wake && !task) return errorResponse(c, 'unauthorized', '未授权')
+    if (!isUser && !bound && !task) return errorResponse(c, 'unauthorized', '未授权')
 
     const currentActor = c.req.header(HEADERS.actor)?.trim()
     const legacyActor = c.req.header('X-Flow-Actor')?.trim()
@@ -448,7 +441,7 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       actor = declared === '' ? USER_ACTOR : declared
       c.set('auth', { kind: 'user' })
     } else if (bound) {
-      // supervisor 只能由唤醒绑定 token 认定；即使旧文件中有这样的记录也不接受。
+      // 保留身份不能由绑定 token 代表；即使旧文件中有这样的记录也不接受。
       // 身份为 role:* 的普通记录在加载登记表时就按文件损坏拒绝启动（D3），走不到这里。
       if (isHubIssuedActor(bound.actor)) {
         return errorResponse(c, 'reserved_actor', `绑定 token 不能代表 ${bound.actor}`)
@@ -462,16 +455,6 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       }
       actor = bound.actor
       c.set('auth', { kind: 'bound', token_id: bound.id })
-    } else if (wake) {
-      if (declared !== '' && declared !== wake.actor) {
-        return errorResponse(
-          c,
-          'actor_mismatch',
-          `该 token 绑定的身份为 ${wake.actor}，不能声明为 ${declared}`,
-        )
-      }
-      actor = wake.actor
-      c.set('auth', { kind: 'wake', wake })
     } else if (task) {
       if (declared !== '' && declared !== task.actor) {
         return errorResponse(c, 'actor_mismatch', `该 token 绑定的身份为 ${task.actor}`)
@@ -509,8 +492,7 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       if (denied) return denied
     }
     // 节点协议的写接口（注册、领取、续约、完成、ack-reply）只允许 user（本机节点用 user token）与 node:*。
-    // 其他身份（user token 降级的 AI、绑定 AI token、唤醒绑定 token）一律拒绝：领取租约会拿到任务合同、
-    // 唤醒绑定 token 与租约令牌（add-m1-supervisor D6）。
+    // 其他身份（user token 降级的 AI、绑定 AI token）一律拒绝：领取租约会拿到任务合同与租约令牌。
     if (actor !== USER_ACTOR && !isNodeActor(actor) && nodeMatchers.some((m) => m.match(c))) {
       return errorResponse(c, 'scope_denied', `身份 ${actor} 不能访问节点协议接口`)
     }

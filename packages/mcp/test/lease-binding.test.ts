@@ -98,11 +98,11 @@ test('worker 写 journal：非派工会话写入记下实际角色；派工会�
   }
 })
 
-test.each([undefined, { workspace: 'ws/demo', task: 'wake-a', replyOnly: true }])(
-  'event_get仅在任务或唤醒绑定列出，worker上报仅任务绑定可用（binding=%j）',
+test.each([undefined, { workspace: 'ws/demo', task: 't-a' }])(
+  'event_get仅在绑定了项目的会话列出，worker上报仅任务绑定可用（binding=%j）',
   async (binding) => {
     const client = await connect({
-      actor: binding ? 'supervisor' : 'developer',
+      actor: 'developer',
       ...(binding ? { binding } : {}),
     })
     try {
@@ -115,7 +115,7 @@ test.each([undefined, { workspace: 'ws/demo', task: 'wake-a', replyOnly: true }]
               !op.userOnly &&
               op.name !== 'raindown_report' &&
               (op.name !== 'event_get' || binding !== undefined) &&
-              // 只属于角色的 task_propose、kb_propose 都不列；主管会话另去掉数据源、采样与建议（add-observations-and-triage 6.1）。
+              // 只属于角色的 task_propose、kb_propose 都不列；绑定了项目的会话另去掉数据源、采样与建议（add-observations-and-triage 6.1）。
               op.name !== 'task_propose' &&
               !op.roleOnly &&
               (binding === undefined ||

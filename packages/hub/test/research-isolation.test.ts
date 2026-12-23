@@ -99,25 +99,14 @@ export function findMarks(files: readonly { path: string; text: string }[]): str
 
 // ---------- 身份 ----------
 
-/** 九种身份：本人、能读外部内容的角色、范围外的能读外部内容的角色、普通角色、派工、唤醒、主管、降级身份、本机未绑定会话。 */
-const IDENTITIES = [
-  'user',
-  'fr',
-  'fx',
-  'aa',
-  'task',
-  'wake',
-  'supervisor',
-  'degraded',
-  'local',
-] as const
+/** 九种身份：本人、能读外部内容的角色、范围外的能读外部内容的角色、普通角色、派工、登记表里身份写成保留名的绑定、降级身份、本机未绑定会话。 */
+const IDENTITIES = ['user', 'fr', 'fx', 'aa', 'task', 'supervisor', 'degraded', 'local'] as const
 type Who = (typeof IDENTITIES)[number]
 /** 有资格看到目标外部调研（`ws/demo`）的身份。 */
 const QUALIFIED: readonly Who[] = ['user', 'fr']
 
 const USER_TOKEN = 'user-iso-fixture'
 const TASK_TOKEN = 'fls_iso-task'
-const WAKE_TOKEN = 'fwk_iso-wake'
 const SUPERVISOR_TOKEN = 'fht_iso-supervisor'
 const ROLES: Record<'fr' | 'fx' | 'aa', { n: number; principal: Principal }> = {
   fr: { n: 2, principal: principalOf('fr', [WS, 'ws/global'], true) },
@@ -174,19 +163,6 @@ function hubApp(
       },
     } as unknown as HubTokenStore,
     principals: async (id) => ok(principals(id)),
-    wakeTokens: {
-      authenticate: (t) =>
-        t === WAKE_TOKEN
-          ? {
-              actor: 'supervisor',
-              task_id: 'w1',
-              workspace: WS,
-              lease_id: 'lw',
-              origin: 'instruction',
-              generation: 1,
-            }
-          : null,
-    },
     taskTokens: {
       authenticate: (t) =>
         t === TASK_TOKEN
@@ -207,8 +183,6 @@ function hubCredentials(who: Who): { token: string; headers: Record<string, stri
       return { token: roleSecret(ROLES[who].n), headers: {} }
     case 'task':
       return { token: TASK_TOKEN, headers: {} }
-    case 'wake':
-      return { token: WAKE_TOKEN, headers: {} }
     case 'supervisor':
       return { token: SUPERVISOR_TOKEN, headers: {} }
     case 'degraded':
@@ -593,7 +567,7 @@ const isoDiffAfter = (workspace?: string) =>
   })}---\n正文\n`
 isolationPath({
   name: '差异引用检查',
-  readers: ['fr', 'fx', 'aa', 'task', 'wake', 'supervisor', 'degraded'],
+  readers: ['fr', 'fx', 'aa', 'task', 'supervisor', 'degraded'],
   run: async (lib, who) => {
     const outs: (string | null)[] = []
     for (const [path, workspace] of [
@@ -617,7 +591,7 @@ isolationPath({
 const SEEDED_SUGGESTION = 'sg-0a0a0a0a0a0a'
 isolationPath({
   name: '建议详情',
-  readers: ['fr', 'fx', 'aa', 'task', 'wake', 'supervisor', 'degraded'],
+  readers: ['fr', 'fx', 'aa', 'task', 'supervisor', 'degraded'],
   run: async (lib, who) => {
     const list = await suggestCall(lib.suggest, who, 'GET', '/v1/suggestions')
     const show = await suggestCall(lib.suggest, who, 'GET', `/v1/suggestions/${SEEDED_SUGGESTION}`)

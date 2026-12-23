@@ -203,13 +203,12 @@ async function newTask(env: Env, body: Record<string, unknown> = {}) {
 const dispatchToken = (env: Env) => dispatchTokenVia(env.call)
 
 describe('启动（role-session "角色会话的启动"）', () => {
-  test('参数冲突：--role 与命令行上显式写的 --actor、--workspace、--task、--reply-only 一起用是用法错误，退出码 2', async () => {
+  test('参数冲突：--role 与命令行上显式写的 --actor、--workspace、--task 一起用是用法错误，退出码 2', async () => {
     const home = join(tempDir('raindown-mcp-role-args-'), 'home')
     for (const extra of [
       ['--actor', 'claude'],
       ['--workspace', 'ws/demo'],
       ['--task', 't-1'],
-      ['--reply-only'],
     ]) {
       const r = spawnSync(process.execPath, [main, 'mcp', '--role', 'helper', ...extra], {
         env: { ...baseEnv(), RAINDOWN_HOME: home },

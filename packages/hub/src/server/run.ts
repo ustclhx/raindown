@@ -106,7 +106,6 @@ import { createTaskTokenAuthority } from './lease-tokens.ts'
 import { consoleLogger } from './maintenance.ts'
 import { type RunningHub, type StartHubOptions, startHub } from './start.ts'
 import { ensureHubToken } from './token.ts'
-import { createWakeTokenAuthority } from './wake-tokens.ts'
 
 export interface RunHubOptions
   extends Omit<
@@ -279,8 +278,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     const lease = ledger?.activeLease(taskId)
     return lease && Date.parse(lease.expires_at) > clock.now() ? [lease.node_id] : []
   }
-  // 唤醒绑定 token（add-m1-supervisor D6）：领租约时签发，鉴权时按账本核对租约与唤醒。
-  const wakeTokens = createWakeTokenAuthority({ ledger: () => ledger, now: () => clock.now() })
   const taskTokens = createTaskTokenAuthority({ ledger: () => ledger, now: () => clock.now() })
   // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
   // 接口与网页角色页用同一个入口。
@@ -291,7 +288,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     ...options,
     wakeTest,
     leaseHolders,
-    wakeTokens,
     taskTokens,
     openLedger: async (stop) => {
       // startHub 在打开账本之前已校验过 hub.yaml，这里再读一次取租约参数。
@@ -441,7 +437,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         policy,
         rejections,
         workspaceExists: workspaceCheckFromHome(options.home),
-        workspaces: workspaceLookupFromHome(options.home),
         verifyPolicy: verifyPolicyFromHome(options.home, policy),
         roles: roleLookupFromHome(options.home),
         principals: readPrincipalFrom(options),

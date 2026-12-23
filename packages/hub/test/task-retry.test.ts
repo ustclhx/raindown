@@ -2,27 +2,22 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import {
   HubClient,
   ok,
-  okBody,
   operations,
   type PolicyConfig,
   policyVersion,
-  retryTaskData,
   taskRetryOp,
-  type WakeOrigin,
 } from '@raindown/core'
 import {
   createHubApp,
   createNodeService,
   createTaskRoutes,
   createTaskService,
-  createWakeTokenAuthority,
   type RoleLookup,
   type TaskServiceOptions,
 } from '../src/index.ts'
 import {
   anyRole,
   contractInput,
-  drafts,
   must,
   result,
   startTask,
@@ -49,32 +44,8 @@ async function setup(roles: RoleLookup = anyRole, policy?: TaskServiceOptions['p
     ...(policy ? { policy } : {}),
     newTaskId: () => `t-retry-${++n}`,
   })
-  const wake = async (origin: WakeOrigin = 'instruction', workspace = WS) => {
-    const t = must(
-      await tasks.createTask(contractInput({ workspace }), {
-        actor: 'hub',
-        ...(origin === 'reply' ? {} : { origin }),
-        withCreated: (id) => [
-          {
-            type: 'supervisor.wake_started',
-            task_id: id,
-            workspace,
-            payload: { task_id: id, workspace, origin, events: [], generation: ++n },
-          },
-        ],
-      }),
-    ).task
-    const d = drafts(t.id, { ws: workspace })
-    must(l.store.appendMany([d['task.started'], d['lease.granted']], sys))
-    return t.id
-  }
-  const task = async (parent?: string, workspace = WS, actor = parent ? 'hub' : 'user') =>
-    must(
-      await tasks.createTask(
-        contractInput({ workspace, cwd: l.dir, ...(parent ? { parent } : {}) }),
-        { actor },
-      ),
-    ).task
+  const task = async () =>
+    must(await tasks.createTask(contractInput({ cwd: l.dir }), { actor: 'user' })).task
   const block = (
     id: string,
     reason:
@@ -99,16 +70,11 @@ async function setup(roles: RoleLookup = anyRole, policy?: TaskServiceOptions['p
     )
     return d
   }
-  const wakeTokens = createWakeTokenAuthority({
-    ledger: () => l.store,
-    now: () => Date.parse('2026-10-24T00:30:00Z'),
-  })
   const app = createHubApp({
     token: testToken,
-    wakeTokens,
     mount: [{ path: '/', app: createTaskRoutes({ ledger: l.store, tasks }) }],
   })
-  return { ...l, tasks, task, wake, block, app, wakeTokens }
+  return { ...l, tasks, task, block, app }
 }
 
 describe('task_retry', () => {
@@ -186,55 +152,33 @@ describe('task_retry', () => {
     expect(e.store.taskEvents(target.id).at(-1)?.payload).not.toHaveProperty('retry_reason')
   })
 
-  test('supervisor 必须提供非空 reason，拒绝时无写入；成功使用鉴权身份与脱敏理由', async () => {
+  test('理由为空白时拒绝且不写入；理由入账前脱敏；其他身份不能重试', async () => {
     const e = await setup()
-    const caller = await e.wake()
-    const target = await e.task(caller)
+    const target = await e.task()
     e.block(target.id)
     const seq = e.store.seq()
-    for (const reason of [undefined, '', '   ']) {
-      expect(
-        await e.tasks.retryTask(target.id, {
-          actor: 'supervisor',
-          wake: { task_id: caller },
-          ...(reason === undefined ? {} : { reason }),
-        }),
-      ).toMatchObject({
+    for (const reason of ['', '   ']) {
+      expect(await e.tasks.retryTask(target.id, { actor: 'user', reason })).toMatchObject({
         ok: false,
         error: { kind: 'usage', code: 'invalid_arguments', details: { field: 'reason' } },
       })
-      expect(e.store.seq()).toBe(seq)
     }
-    const token = e.wakeTokens.issue({
-      task_id: caller,
-      lease_id: e.store.activeLease(caller)?.lease_id ?? '',
-    })
-    const response = await e.app.request(`/v1/tasks/${target.id}/retry`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    expect(response.status).toBe(400)
-    expect(await response.json()).toMatchObject({
-      error: { kind: 'usage', code: 'invalid_arguments', details: { field: 'reason' } },
-    })
+    for (const actor of ['codex', 'supervisor', 'node:n1']) {
+      expect(code(await e.tasks.retryTask(target.id, { actor, reason: '再来' }))).toBe(
+        'role_not_allowed',
+      )
+    }
     expect(e.store.seq()).toBe(seq)
     const secret = `ghp_${'R1'.repeat(18)}`
     must(
       await e.tasks.retryTask(target.id, {
-        actor: 'supervisor',
-        wake: { task_id: caller },
+        actor: 'user',
         reason: `  恢复目录后重试 ${secret}  `,
       }),
     )
-    const event = e.store.taskEvents(target.id).at(-1)
-    expect(event).toMatchObject({
-      type: 'task.requeued',
-      actor: 'supervisor',
-      payload: { reason: 'manual', requested_by: 'supervisor' },
-    })
-    expect(event?.payload).toHaveProperty('retry_reason')
-    expect(JSON.stringify(event?.payload)).not.toContain(secret)
-    expect(JSON.stringify(event?.payload)).toContain('恢复目录后重试')
+    const payload = JSON.stringify(e.store.taskEvents(target.id).at(-1)?.payload)
+    expect(payload).not.toContain(secret)
+    expect(payload).toContain('恢复目录后重试')
   })
 
   test('原子结束派工并重排，保留合同、工作目录、分支与 PR', async () => {
@@ -338,64 +282,6 @@ describe('task_retry', () => {
     expect(code(await e.tasks.retryTask('t-missing', { actor: 'user' }))).toBe('not_found')
   })
 
-  test('supervisor 后续唤醒可重试前代唤醒的后代；拒绝无关任务、跨 workspace、reply 与其他 actor', async () => {
-    const e = await setup()
-    const oldWake = await e.wake()
-    const parent = await e.task(oldWake)
-    const target = await e.task(parent.id)
-    e.block(target.id)
-    const newWake = await e.wake()
-    const unrelated = await e.task()
-    e.block(unrelated.id)
-    expect(
-      code(
-        await e.tasks.retryTask(unrelated.id, {
-          actor: 'supervisor',
-          reason: '核对后重试',
-          wake: { task_id: newWake },
-        }),
-      ),
-    ).toBe('scope_denied')
-    expect(
-      code(await e.tasks.retryTask(target.id, { actor: 'supervisor', reason: '核对后重试' })),
-    ).toBe('scope_denied')
-    expect(code(await e.tasks.retryTask(target.id, { actor: 'codex' }))).toBe('role_not_allowed')
-    expect(
-      code(await e.tasks.retryTask(target.id, { actor: 'user', wake: { task_id: newWake } })),
-    ).toBe('actor_mismatch')
-    const reply = await e.wake('reply')
-    expect(
-      code(
-        await e.tasks.retryTask(target.id, {
-          actor: 'supervisor',
-          reason: '核对后重试',
-          wake: { task_id: reply },
-        }),
-      ),
-    ).toBe('reply_only_wake')
-    const other = await e.wake('instruction', 'ws/other')
-    expect(
-      code(
-        await e.tasks.retryTask(target.id, {
-          actor: 'supervisor',
-          reason: '核对后重试',
-          wake: { task_id: other },
-        }),
-      ),
-    ).toBe('workspace_mismatch')
-    const token = e.wakeTokens.issue({
-      task_id: newWake,
-      lease_id: e.store.activeLease(newWake)?.lease_id ?? '',
-    })
-    const response = await e.app.request(`/v1/tasks/${target.id}/retry`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason: '核对后重试' }),
-    })
-    expect(response.status).toBe(200)
-    expect(okBody(retryTaskData).parse(await response.json()).data.task.status).toBe('queued')
-  })
-
   test('活动租约拒绝重试，取消请求优先返回且不改账本', async () => {
     const e = await setup()
     const target = await e.task()
@@ -422,41 +308,6 @@ describe('task_retry', () => {
     })
     expect(cancelledResponse.status).toBe(409)
     expect(await cancelledResponse.json()).toMatchObject({ error: { code: 'cancel_requested' } })
-  })
-
-  test('角色加载期间的取消请求在重试写入前重新检查', async () => {
-    let loading = false
-    let loaded!: () => void
-    let resume!: () => void
-    const started = new Promise<void>((resolve) => {
-      loaded = resolve
-    })
-    const gate = new Promise<void>((resolve) => {
-      resume = resolve
-    })
-    const e = await setup(async (name) => {
-      if (loading) {
-        loaded()
-        await gate
-      }
-      return anyRole(name)
-    })
-    const caller = await e.wake()
-    const target = await e.task(caller)
-    e.block(target.id, 'other', true)
-    loading = true
-    const retry = e.tasks.retryTask(target.id, {
-      actor: 'supervisor',
-      reason: '核对后重试',
-      wake: { task_id: caller },
-    })
-    await started
-    must(e.tasks.cancelTask(target.id, { actor: 'user' }))
-    const seq = e.store.seq()
-    resume()
-    expect(code(await retry)).toBe('cancel_requested')
-    expect(e.store.seq()).toBe(seq)
-    expect(e.store.getTask(target.id)?.cancel_requested).toBe(true)
   })
 
   test('策略加载期间的取消请求在重试写入前重新检查', async () => {
@@ -523,134 +374,6 @@ describe('task_retry', () => {
         type: 'task.requeued',
         payload: { reason: 'manual', note: '恢复' },
       })
-    }
-  })
-
-  test('用户和 supervisor 均不能直接重试唤醒；supervisor 不能重试 merge 或 supervisor 类', async () => {
-    const e = await setup(async (name) =>
-      ok({
-        name,
-        creatable_by: ['*'],
-        ...(name === 'coordinator' ? { kind: 'supervisor' as const } : {}),
-      }),
-    )
-    const caller = await e.wake()
-    const targetWake = await e.wake()
-    const wakeDrafts = drafts(targetWake)
-    must(e.store.append(wakeDrafts['task.failed'], sys))
-    for (const actor of ['user', 'supervisor']) {
-      expect(
-        code(
-          await e.tasks.retryTask(targetWake, {
-            actor,
-            reason: '核对后重试',
-            ...(actor === 'supervisor' ? { wake: { task_id: caller } } : {}),
-          }),
-        ),
-      ).toBe('wake_retry_forbidden')
-    }
-    for (const contract of [
-      { role: 'merger', executor: 'pr-merge' },
-      { role: 'coordinator', executor: 'fake' },
-    ]) {
-      const target = must(
-        await e.tasks.createTask(contractInput({ ...contract, parent: caller }), { actor: 'hub' }),
-      ).task
-      const d = startTask(e.store, target.id)
-      must(e.store.append(d['task.failed'], sys))
-      expect(
-        code(
-          await e.tasks.retryTask(target.id, {
-            actor: 'supervisor',
-            reason: '核对后重试',
-            wake: { task_id: caller },
-          }),
-        ),
-      ).toBe('role_not_allowed')
-    }
-  })
-
-  test('autonomous 只能重试只读任务，instruction 可以重试写类任务', async () => {
-    const e = await setup(async (name) =>
-      ok({
-        name,
-        creatable_by: ['*'],
-        ...(name === 'reader'
-          ? {
-              permissions: {
-                setting_sources: [],
-                allowedTools: ['Read', 'Grep', 'Glob'],
-                disallowedTools: ['Bash', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'],
-              },
-            }
-          : {}),
-      }),
-    )
-    const autonomous = await e.wake('autonomous')
-    const instruction = await e.wake('instruction')
-    for (const wake of [autonomous, instruction]) {
-      const read = must(
-        await e.tasks.createTask(
-          contractInput({ role: 'reader', executor: 'claude-sdk', parent: instruction }),
-          { actor: 'hub' },
-        ),
-      ).task
-      e.block(read.id)
-      expect(
-        must(
-          await e.tasks.retryTask(read.id, {
-            actor: 'supervisor',
-            reason: '核对后重试',
-            wake: { task_id: wake },
-          }),
-        ).task.status,
-      ).toBe('queued')
-    }
-    const write = await e.task(instruction)
-    e.block(write.id)
-    const seq = e.store.seq()
-    expect(
-      code(
-        await e.tasks.retryTask(write.id, {
-          actor: 'supervisor',
-          reason: '核对后重试',
-          wake: { task_id: autonomous },
-        }),
-      ),
-    ).toBe('proposal_required')
-    expect(e.store.seq()).toBe(seq)
-    expect(
-      must(
-        await e.tasks.retryTask(write.id, {
-          actor: 'supervisor',
-          reason: '核对后重试',
-          wake: { task_id: instruction },
-        }),
-      ).task.status,
-    ).toBe('queued')
-  })
-
-  test('派生链每级必须由 hub 或 supervisor 创建，user 与 codex 子任务不能借 origin 重试', async () => {
-    const e = await setup()
-    const caller = await e.wake()
-    const trusted = await e.task(caller)
-    for (const actor of ['user', 'codex']) {
-      for (const intermediate of [false, true]) {
-        const child = await e.task(trusted.id, WS, actor)
-        const target = intermediate ? await e.task(child.id) : child
-        e.block(target.id)
-        const seq = e.store.seq()
-        expect(
-          code(
-            await e.tasks.retryTask(target.id, {
-              actor: 'supervisor',
-              reason: '核对后重试',
-              wake: { task_id: caller },
-            }),
-          ),
-        ).toBe('scope_denied')
-        expect(e.store.seq()).toBe(seq)
-      }
     }
   })
 

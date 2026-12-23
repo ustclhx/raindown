@@ -1,12 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import {
-  defaultSupervisorConfig,
-  type EventOf,
-  leaseGrant,
-  ok,
-  type PrEventPayload,
-  renewLeaseData,
-} from '@raindown/core'
+import { type EventOf, leaseGrant, ok, type PrEventPayload, renewLeaseData } from '@raindown/core'
 import type { WorkspaceInfo } from '../src/ledger/tasks.ts'
 import { createPrPassthrough } from '../src/pr/passthrough.ts'
 import { contract, must, startTask, tempLedger, WS } from './ledger-helpers.ts'
@@ -42,7 +35,6 @@ async function setup(github: WorkspaceInfo['github'] = { watch: true }) {
   const workspace: WorkspaceInfo = {
     ref: WS,
     repos: [],
-    supervisor: defaultSupervisorConfig(),
     ...(github ? { github } : {}),
   }
   const make = () =>

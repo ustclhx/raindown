@@ -11,7 +11,6 @@ import {
   managedContract,
   ok,
   type TaskView,
-  taskProposalDraft,
   UNAVAILABLE_KNOWLEDGE,
   withDeliverableDefaults,
 } from '@raindown/core'
@@ -34,10 +33,6 @@ export const SHA = 'ab'.repeat(32)
 export function contractInput(over: Partial<CreateTaskRequest> = {}): CreateTaskRequest {
   return { goal: '写一个测试', workspace: WS, role: 'developer', executor: 'fake', ...over }
 }
-
-/** 任务提案草稿（`task_proposal.created` 载荷用，不带种类）。 */
-export const proposalDraft = (over: Partial<CreateTaskRequest> = {}) =>
-  taskProposalDraft.parse(contractInput(over))
 
 /** 入账的托管合同（`task.created` 载荷用，带 `kind: 'managed'`）。 */
 export const contract = (over: Partial<CreateTaskRequest> = {}) =>
@@ -282,7 +277,6 @@ export function deliveryDrafts(
         reason: 'question',
         message: '要对比哪几家',
         basis: 'reported',
-        no_delegate: true,
         question: {
           text: '要对比哪几家',
           options: [
@@ -300,7 +294,6 @@ export function deliveryDrafts(
         reason: 'other',
         message: '缺少数据',
         basis: 'reported',
-        no_delegate: true,
         missing: '去年的销量表',
         tried: '找过共享盘',
       },

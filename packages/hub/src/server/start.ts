@@ -28,14 +28,7 @@ export interface HubRoutes {
 export interface StartHubOptions
   extends Pick<
       HubDeps,
-      | 'version'
-      | 'mount'
-      | 'clock'
-      | 'leaseHolders'
-      | 'wakeTokens'
-      | 'taskTokens'
-      | 'mcpEntry'
-      | 'wakeTest'
+      'version' | 'mount' | 'clock' | 'leaseHolders' | 'taskTokens' | 'mcpEntry' | 'wakeTest'
     >,
     Pick<MaintenanceOptions, 'fetch' | 'logger' | 'onBackupDone'> {
   home: string
@@ -195,7 +188,6 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       principals: (id) => loadPrincipal(options.home, id),
       clock,
       ...(options.leaseHolders ? { leaseHolders: options.leaseHolders } : {}),
-      ...(options.wakeTokens ? { wakeTokens: options.wakeTokens } : {}),
       ...(options.taskTokens ? { taskTokens: options.taskTokens } : {}),
       signal: shutdown.signal,
       ...(ledger ? { ledger } : {}),

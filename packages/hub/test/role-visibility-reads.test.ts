@@ -47,7 +47,7 @@ import { sseReader, testToken } from './server-fixtures.ts'
 
 /**
  * 角色的读路由（add-role-claims 4.1–4.4；role-visibility "角色只看得到被授权项目的交付任务"
- * "角色看到的历史经过净化""非本人读到的原始事件不带提交键""唤醒令牌只看自己的项目"）。
+ * "角色看到的历史经过净化""非本人读到的原始事件不带提交键""降级身份按项目读详情与事件流"）。
  *
  * 路由用真实实现，账本用临时库；账本外面套一层计数，"看不到 = 不存在"同时比较响应字节与账本读取次数。
  */
@@ -133,19 +133,6 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
       active: (id: string) => (id === CRED ? roleIdentity : null),
     } as unknown as HubTokenStore,
     principals: async () => ok(o.principal ?? principal()),
-    wakeTokens: {
-      authenticate: (t) =>
-        t === 'wake-token-fixture'
-          ? {
-              actor: 'supervisor',
-              task_id: 'wake-1',
-              workspace: 'ws/demo',
-              lease_id: 'lease-wake',
-              origin: 'instruction',
-              generation: 1,
-            }
-          : null,
-    },
     mount: [
       { path: '/', app: createTaskRoutes({ ledger: proxy, tasks }) },
       { path: '/', app: createDeliveryRoutes(delivery, proxy) },
@@ -742,7 +729,7 @@ describe('角色的列表', () => {
   })
 })
 
-describe('本人与唤醒令牌的列表', () => {
+describe('本人的列表', () => {
   test('试单筛选只给本人：同项目一对主任务与诱饵，各身份的缺省与显式筛选', async () => {
     const w = await world()
     createDelivery(w.store, ID)
@@ -762,7 +749,6 @@ describe('本人与唤醒令牌的列表', () => {
     const callers: [string, { token?: string; actor?: string }][] = [
       ['降级身份', { token: testToken, actor: 'claude' }],
       ['普通绑定', { token: BOUND_TOKEN }],
-      ['同项目唤醒', { token: 'wake-token-fixture' }],
     ]
     // 本人：缺省看不到两张试单，显式筛选只得这两张；mine 是用法错误。
     expect(await list('', { token: testToken })).toEqual([ID])
@@ -779,23 +765,6 @@ describe('本人与唤醒令牌的列表', () => {
     // 角色：缺省只看得到指给自己、未结束的主任务（诱饵看不到）；带 trial 是 400。
     expect(await list('', {})).toEqual([ID, 't_main'].sort())
     expect(await list('?trial=true', {})).toEqual([400, 'invalid_arguments'])
-  })
-
-  test('唤醒令牌：不论带不带 pr、kind 一律限在所属项目；带别的项目返回空列表', async () => {
-    const w = await world()
-    createDelivery(w.store, 't_a0000000001')
-    createDelivery(w.store, 't_b0000000001', 'ws/demo-other')
-    const ids = async (q: string) => {
-      const r = await w.call(`/v1/tasks${q}`, { token: 'wake-token-fixture' })
-      expect([q, r.status]).toEqual([q, 200])
-      return JSON.parse(r.text).data.tasks.map((t: { id: string }) => t.id)
-    }
-    expect(await ids('')).toEqual(['t_a0000000001'])
-    expect(await ids('?kind=delivery')).toEqual(['t_a0000000001'])
-    expect(await ids('?workspace=ws/demo-other')).toEqual([])
-    expect(await ids('?workspace=ws/demo-other&pr=https://github.com/a/b/pull/1')).toEqual([])
-    const kindText = (await w.call('/v1/tasks?kind=delivery', { token: 'wake-token-fixture' })).text
-    expect(kindText).not.toContain('t_b0000000001')
   })
 })
 
@@ -827,11 +796,6 @@ describe('非本人读到的原始事件不带提交键', () => {
     }
     // 降级身份读单条事件仍被拒。
     expect((await w.call('/v1/events/3', { token: testToken, actor: 'claude' })).status).toBe(403)
-    // 唤醒令牌读单条事件：去掉提交键与摘要。
-    const wake = JSON.parse((await w.call('/v1/events/3', { token: 'wake-token-fixture' })).text)
-      .data.event
-    expect(wake.type).toBe('task.submitted')
-    expect('submit_key' in wake.payload || 'digest' in wake.payload).toBe(false)
     const own = JSON.parse((await w.call('/v1/events/3', { token: testToken })).text).data.event
     expect('submit_key' in own.payload && 'digest' in own.payload).toBe(true)
   })
@@ -857,38 +821,33 @@ describe('建任务的父任务：本节只验共用判定（真实写入归第 
   })
 })
 
-describe('唤醒令牌只看自己的项目', () => {
-  const WAKE = 'wake-token-fixture'
-  async function wakeWorld() {
+describe('降级身份按项目读详情与事件流', () => {
+  const headers = { Authorization: `Bearer ${testToken}`, 'X-Raindown-Actor': 'claude' }
+  async function streamWorld() {
     const w = await world()
     createDelivery(w.store, 't_a0000000001')
     must(w.store.append(deliveryDrafts('t_a0000000001')['task.claimed'], user))
     must(w.store.append(deliveryDrafts('t_a0000000001')['task.submitted'], user))
     createDelivery(w.store, 't_b0000000001', 'ws/demo-other')
-    const home = mkdtempSync(join(tmpdir(), 'raindown-wake-'))
+    const home = mkdtempSync(join(tmpdir(), 'raindown-stream-'))
     cleanups.push(() => rmSync(home, { recursive: true, force: true }))
     const client = new HubClient({
       home,
-      actor: 'supervisor',
-      token: WAKE,
+      actor: 'claude',
+      token: testToken,
       fetch: async (req) => w.app.request(req),
     })
     return { ...w, client }
   }
 
-  test('HubClient 解析详情与单条事件：按 TaskEventOut 解码，不带提交键与摘要', async () => {
-    const w = await wakeWorld()
+  test('HubClient 解析详情：按 TaskEventOut 解码，不带提交键与摘要', async () => {
+    const w = await streamWorld()
     const shown = must(await w.client.request('tasks-show', {}, 't_a0000000001'))
     const submitted =
       'events' in shown ? shown.events.find((e) => e.type === 'task.submitted') : undefined
     expect(submitted).toBeDefined()
     expect(taskEventOut.parse(submitted).payload).not.toHaveProperty('submit_key')
     expect(JSON.stringify(shown)).not.toContain('digest')
-    const one = must(await w.client.request('events-get', undefined, String(submitted?.seq)))
-    expect(taskEventOut.parse(one.event).type).toBe('task.submitted')
-    expect(JSON.stringify(one)).not.toContain('submit_key')
-    const listed = must(await w.client.request('tasks-list', { kind: 'delivery' }))
-    expect(listed.tasks.map((t) => t.id)).toEqual(['t_a0000000001'])
   })
 
   const frameReader = (res: Response) => {
@@ -903,11 +862,11 @@ describe('唤醒令牌只看自己的项目', () => {
       },
     }
   }
-  const subscribe = (w: Awaited<ReturnType<typeof wakeWorld>>, after: number) =>
-    w.app.request(`/v1/events?after=${after}`, { headers: { Authorization: `Bearer ${WAKE}` } })
+  const subscribe = (w: Awaited<ReturnType<typeof streamWorld>>, after: number) =>
+    w.app.request(`/v1/events?after=${after}&workspace=ws/demo`, { headers })
 
   test('事件流实时：订阅后两个项目各产生一条，只收到本项目那条', async () => {
-    const w = await wakeWorld()
+    const w = await streamWorld()
     const res = await subscribe(w, w.store.latestEvent()?.seq ?? 0)
     expect(res.status).toBe(200)
     const reader = frameReader(res)
@@ -922,7 +881,7 @@ describe('唤醒令牌只看自己的项目', () => {
   })
 
   test('事件流断线补发：断开期间两个项目各有事件，带 after 重连只补本项目的，之后实时也只收本项目；结果单不带提交键', async () => {
-    const w = await wakeWorld()
+    const w = await streamWorld()
     const first = frameReader(await subscribe(w, 0))
     const seen = []
     for (let i = 0; i < 3; i++) seen.push(await first.next())

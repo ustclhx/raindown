@@ -137,7 +137,6 @@ export type DeliveryLedger = Pick<
   | 'taskSubmissions'
   | 'submissionByKey'
   | 'pendingSubmission'
-  | 'wakeOf'
   | 'taskEvents'
   | 'trialRun'
   | 'evidenceAttempts'
@@ -215,8 +214,6 @@ export interface DeliveryServiceOptions {
 export interface CreateDeliveryOptions {
   recheck?: () => Promise<Result<null>>
   caller: Caller
-  /** 调用方所在的唤醒：只由路由按唤醒绑定 token 填入。 */
-  wake?: { task_id: string }
   /**
    * 本人批准建议时建任务（add-observations-and-triage D13，第 6 节）：任务带 `suggestion` 标记，
    * 与 `after` 给出的事件（批准、关收件箱条目）同批写入。`verify` 在写入前的同步段里调用，拿这次建任务
@@ -248,7 +245,7 @@ export const generateSubmissionId = () => `s-${randomBytes(8).toString('hex')}`
 /**
  * 谁能对交付任务做事（add-role-claims D5）：建任务 = 本人，或开了 `task_create` 的角色；
  * 领、交、提问、卡住、失败 = 本人或角色；签收、退回、回复、取消、重试、换手 = 本人。
- * 其他身份（降级、唤醒、派工、节点）一律 `user_only`。托管服务的取消与重试也调用它。
+ * 其他身份（降级、绑定、派工、节点）一律 `user_only`。托管服务的取消与重试也调用它。
  * 角色走到只给本人的动作时（接口按默认拒绝已挡在前面）同样拒绝，不写事件。
  */
 export function actorPolicy(
@@ -913,26 +910,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         )
       }
       const request = parsed.data
-      // 上游检查与托管入口相同（D13）：reply 唤醒只能回复，唤醒绑定的项目必须一致。
-      if (opts.wake !== undefined) {
-        const callerWake = ledger.wakeOf(opts.wake.task_id)
-        if (!callerWake) return fail('failure', 'scope_denied', '调用方不是有效的唤醒任务')
-        if (callerWake.origin === 'reply') {
-          return fail(
-            'failure',
-            'reply_only_wake',
-            '代回复（reply）唤醒只能用 task_respond 与只读操作，不能建任务',
-          )
-        }
-        if (request.workspace !== callerWake.workspace) {
-          return fail(
-            'failure',
-            'workspace_mismatch',
-            `本次唤醒绑定 ${callerWake.workspace}，不能为 ${request.workspace} 建任务`,
-            { field: 'workspace', workspace: callerWake.workspace },
-          )
-        }
-      }
       const who = actorPolicy(caller, '建交付任务', { role: 'task_create' })
       if (!who.ok) return who
       // 只读只有本人能选（D11）：角色带它 403 user_only，不建任务。
@@ -979,7 +956,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         return fail(
           'failure',
           'reserved_idempotency_key',
-          '幂等键前缀 supervisor:、task-proposal:、merge:、role: 保留给中枢内部，交付任务不能使用',
+          '幂等键前缀 role: 保留给中枢内部，交付任务不能使用',
           { field: 'idempotency_key' },
         )
       }
@@ -1345,7 +1322,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               message: report.summary,
               question: question.data,
               basis: 'reported',
-              no_delegate: true,
               ...mark('question'),
             },
           }
@@ -1359,7 +1335,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               ...(report.missing === undefined ? {} : { missing: report.missing }),
               ...(report.tried === undefined ? {} : { tried: report.tried }),
               basis: 'reported',
-              no_delegate: true,
               ...mark('blocked'),
             },
           }

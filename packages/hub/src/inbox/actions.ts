@@ -23,8 +23,6 @@ export async function actOnInbox(
   id: string,
   input: InboxActRequest,
   actor: string,
-  /** 唤醒绑定 token 认定的调用方（D6）：只能作用于绑定的 workspace。 */
-  binding?: { workspace: string },
 ): Promise<Result<{ item: InboxItemData }>> {
   const { ledger, tasks } = deps
   if (actor !== 'user' && input.action !== 'dismiss') {
@@ -35,12 +33,8 @@ export async function actOnInbox(
   }
   const item = ledger.getInboxItem(id)
   // 成效条目只给本人（add-decision-outcomes D8）：别的身份按不存在处理。
-  const owner = actor === 'user' && binding === undefined
-  if (!item || (!owner && ownerOnlyInboxItem(item))) {
+  if (!item || (actor !== 'user' && ownerOnlyInboxItem(item))) {
     return fail('failure', 'not_found', '收件箱条目不存在')
-  }
-  if (binding && item.workspace !== binding.workspace) {
-    return fail('failure', 'workspace_mismatch', '本次唤醒不能处理其他 workspace 的条目')
   }
   if (actor !== 'user' && item.created_by !== actor) {
     return fail('failure', 'user_only', '只能忽略自己发起的条目')

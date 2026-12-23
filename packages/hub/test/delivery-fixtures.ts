@@ -18,14 +18,12 @@ import {
   createInboxRoutes,
   createTaskRoutes,
   createTaskService,
-  createWakeTokenAuthority,
   type HubTokenStore,
   type LedgerStore,
   openLedger,
   openTokenStore,
   type TaskServiceOptions,
   workspaceCheckFromHome,
-  workspaceLookupFromHome,
 } from '../src/index.ts'
 import type { SampleAccess } from '../src/ledger/observation-brief.ts'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
@@ -39,7 +37,7 @@ import { createTaskTokenAuthority } from '../src/server/lease-tokens.ts'
 import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
 import { createSuggestionService, type SuggestionServiceDeps } from '../src/suggestions/service.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
-import { anyRole, drafts, must, stepClock, sys } from './ledger-helpers.ts'
+import { anyRole, must, stepClock } from './ledger-helpers.ts'
 import {
   boundRecord,
   roleRecord,
@@ -126,7 +124,6 @@ export async function deliveryEnv(
   const tasks = createTaskService({
     ledger: store,
     workspaceExists: workspaceCheckFromHome(home),
-    workspaces: workspaceLookupFromHome(home),
     roles: anyRole,
     principals: (id: string) => loadPrincipal(home, id),
     ...(opts.samples ? { samples: opts.samples } : {}),
@@ -143,10 +140,6 @@ export async function deliveryEnv(
     rejections,
     ...(tokenStore ? { credentials: tokenStore } : {}),
     ...opts.service,
-  })
-  const wakeTokens = createWakeTokenAuthority({
-    ledger: () => store,
-    now: () => Date.parse('2026-10-24T00:30:00Z'),
   })
   const taskTokens = createTaskTokenAuthority({ ledger: () => store })
   const observations = opts.probe ? await openObservations(observationsPath(home)) : undefined
@@ -190,7 +183,6 @@ export async function deliveryEnv(
   const app = createHubApp({
     token: testToken,
     ledger: store,
-    wakeTokens,
     taskTokens,
     ...(tokenStore
       ? {
@@ -352,36 +344,6 @@ export async function deliveryEnv(
   const events = (id: string) => store.taskEvents(id)
   const types = (id: string) => store.taskEvents(id).map((e) => e.type)
 
-  /** 建一个绑定唤醒（hub 建的唤醒任务 + 节点租约），返回唤醒令牌。 */
-  async function wakeToken(origin: 'instruction' | 'reply' = 'instruction', workspace = WS) {
-    const wake = must(
-      await tasks.createTask(
-        { goal: '唤醒', workspace, role: 'supervisor-dev', executor: 'fake' },
-        {
-          actor: 'hub',
-          ...(origin === 'reply' ? {} : { origin }),
-          withCreated: (id) => [
-            {
-              type: 'supervisor.wake_started',
-              task_id: id,
-              workspace,
-              payload: { task_id: id, workspace, origin, events: [], generation: ++wakes },
-            },
-          ],
-        },
-      ),
-    ).task
-    const d = drafts(wake.id, { ws: workspace })
-    must(store.appendMany([d['task.started'], d['lease.granted']], sys))
-    const token = wakeTokens.issue({
-      task_id: wake.id,
-      lease_id: store.activeLease(wake.id)?.lease_id ?? '',
-    })
-    if (!token) throw new Error('未签发唤醒令牌')
-    return { wake: wake.id, token }
-  }
-  let wakes = 0
-
   /** 一张由 fake 节点领到的托管任务，以及它的真实派工令牌。 */
   async function managedLease(executor = 'fake') {
     const task = must(
@@ -435,7 +397,6 @@ export async function deliveryEnv(
     registeredSecrets,
     tasks,
     delivery,
-    wakeTokens,
     taskTokens,
     reactor,
     inboxDeps,
@@ -464,7 +425,6 @@ export async function deliveryEnv(
     show,
     events,
     types,
-    wakeToken,
     managedLease,
     cleanup,
     must,
@@ -558,7 +518,6 @@ export async function expectAnsweredVia(
   // 卡住事件里问题、选项与推荐项原样保留。
   expect(events.find((ev) => ev.type === 'task.blocked')?.payload).toMatchObject({
     question: { text: '标题用哪个？', options: QUESTION_OPTIONS, recommended: 'A' },
-    no_delegate: true,
   })
   const task = e.store.getTask(q.task.id)
   expect(task?.status).toBe('running')

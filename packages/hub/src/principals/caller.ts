@@ -19,7 +19,7 @@ import type { AuthInfo } from '../server/auth.ts'
  *
  * 同时看认证种类和实际身份：使用者令牌声明 `claude` 之后 `auth` 仍是 `{ kind: 'user' }`，只看 `auth`
  * 分不出降级。只有使用者令牌且实际身份为 `user` 才是本人；角色凭据给出认证出的角色与凭据；
- * 其他（降级的身份、绑定令牌、唤醒、派工、节点）一律是 `other`。
+ * 其他（降级的身份、绑定令牌、派工、节点）一律是 `other`。
  */
 export function callerFrom(auth: AuthInfo, actor: string): Caller {
   if (auth.kind === 'user' && actor === USER_ACTOR) return { kind: 'user' }

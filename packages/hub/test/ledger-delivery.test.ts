@@ -272,7 +272,6 @@ describe('提问、回复与解除卡住', () => {
     expect(store.getTask('t_d')?.blocked).toMatchObject({
       reason: 'question',
       basis: 'reported',
-      no_delegate: true,
       lease_held: false,
       question: { recommended: '三家' },
     })
@@ -524,17 +523,17 @@ describe('冒名与不合法的写入整批回滚', () => {
     )
   })
 
-  test('卡住缺 no_delegate、解除卡住缺 reply_id、非失败时重试、非领取人报失败', async () => {
+  test('卡住缺上报依据、解除卡住缺 reply_id、非失败时重试、非领取人报失败', async () => {
     const { store } = await ledger()
     const d = claimed(store)
     const q = d['task.blocked:question']
-    const { no_delegate: _nd, ...noDelegate } = q.payload
+    const { basis: _basis, ...noBasis } = q.payload
     const inbox = (n: number) => noteInbox(n)
     rejectBatch(
       store,
       inbox(1),
       'hub',
-      { ...q, payload: noDelegate } as EventInput,
+      { ...q, payload: noBasis } as EventInput,
       'user',
       'invalid_event',
     )

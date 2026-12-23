@@ -155,11 +155,19 @@ describe('建交付任务', () => {
     expect(r.body.error.code).toBe('invalid_arguments')
   })
 
-  test('保留给中枢的幂等键前缀不能用于交付任务', async () => {
+  test('role: 前缀不能用于交付任务，旧主管用过的前缀按普通键处理', async () => {
     const e = await setup()
-    for (const key of ['supervisor:x', 'merge:y', 'task-proposal:z']) {
+    for (const key of ['role:bot:x', 'ROLE:bot:x']) {
       const r = await rejectedCreate(e, { idempotency_key: key })
       expect(r.body.error.code).toBe('reserved_idempotency_key')
+    }
+    for (const key of ['supervisor:x', 'merge:y', 'task-proposal:z']) {
+      const r = await e.post('/v1/delivery-tasks', {
+        goal: '整理反馈',
+        workspace: WS,
+        idempotency_key: key,
+      })
+      expect(r.body).toMatchObject({ ok: true, data: { created: true } })
     }
   })
 
@@ -187,30 +195,6 @@ describe('建交付任务', () => {
     const parent = await e.create()
     const child = await e.create({ parent: parent.id })
     expect(child.contract.parent).toBe(parent.id)
-  })
-})
-
-describe('reply 唤醒不能建交付任务（直连 HTTP）', () => {
-  test('reply_only_wake 先于 user_only；普通唤醒得 user_only；唤醒绑定的项目不符得 workspace_mismatch', async () => {
-    const e = await setup()
-    const create = async (token: string, workspace = WS) => {
-      const seq = e.store.seq()
-      const res = await e.app.request('/v1/delivery-tasks', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ goal: '建一张交付任务', workspace }),
-      })
-      expect(e.store.seq()).toBe(seq)
-      return { status: res.status, body: (await res.json()) as { error: { code: string } } }
-    }
-    const reply = await e.wakeToken('reply')
-    const r1 = await create(reply.token)
-    expect(r1.body.error.code).toBe('reply_only_wake')
-    const normal = await e.wakeToken('instruction')
-    expect((await create(normal.token, OTHER_WS)).body.error.code).toBe('workspace_mismatch')
-    const r2 = await create(normal.token)
-    expect(r2.status).toBe(403)
-    expect(r2.body.error.code).toBe('user_only')
   })
 })
 

@@ -84,7 +84,6 @@ export function createDeliveryRoutes(
       const r = await delivery.createTask(body.data, {
         caller,
         ...(caller.kind === 'role' ? { recheck: () => confirmRoleRead(c, caller.principal) } : {}),
-        ...(auth?.kind === 'wake' ? { wake: { task_id: auth.wake.task_id } } : {}),
       })
       const status = r.ok && r.data.created ? 201 : 200
       // 角色看到的任务不含授权依据，幂等键是它给的原键（D6、D9）。

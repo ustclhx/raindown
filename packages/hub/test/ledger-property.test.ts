@@ -1012,7 +1012,6 @@ async function runSeed(seed: number) {
                       reason: 'other',
                       message: '缺东西',
                       basis: 'reported',
-                      no_delegate: true,
                       missing: '数据',
                       tried: '找过',
                     },
