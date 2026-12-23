@@ -29,6 +29,7 @@ import { initRaindownHome } from '../src/init.ts'
 import { loadPoliciesConfig } from '../src/policy/config.ts'
 import { policyVersion } from '../src/policy/version.ts'
 import { doctorOptions } from './doctor-helpers.ts'
+import { writeSupervisorRoles } from './fixtures/supervisor-role-files.ts'
 import { snapshot, tempHome, writeText } from './helpers.ts'
 
 /** 只包含 git 的 PATH，用来模拟未安装 gitleaks。 */
@@ -106,8 +107,11 @@ describe('raindown doctor', () => {
     const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
     const hints = report.checks.filter((c) => c.id.endsWith('.creatable_by'))
     // 缺省与显式空数组的行为一致。
-    // 默认模板都写了 creatable_by，或按类别限定创建者（supervisor、merger），不提示。
-    expect(hints).toEqual([
+    // dev、pr-reviewer 模板就是空数组，只有 user 能建。
+    expect(hints.map((c) => c.id).sort()).toEqual(
+      ['dev', 'empty', 'pr-reviewer'].map((n) => `role.${n}.creatable_by`),
+    )
+    expect(hints.filter((c) => c.id.startsWith('role.empty.'))).toEqual([
       expect.objectContaining({
         id: 'role.empty.creatable_by',
         severity: 'info',
@@ -154,24 +158,17 @@ describe('raindown doctor', () => {
       report.checks.filter((c) => c.id.endsWith('.kind')).map((c) => [c.id, c]),
     )
     expect(Object.keys(kinds).sort()).toEqual(
-      ['dev', 'loose', 'merger', 'pr-reviewer', 'reviewer', 'supervisor', 'triage'].map(
-        (n) => `role.${n}.kind`,
-      ),
+      ['dev', 'loose', 'pr-reviewer', 'reviewer', 'triage'].map((n) => `role.${n}.kind`),
     )
     expect(kinds['role.reviewer.kind']).toMatchObject({
       ok: true,
       message: 'config/roles/reviewer.yaml：有效类别 write（推断 write）',
     })
-    expect(kinds['role.supervisor.kind']).toMatchObject({
-      ok: true,
-      message: 'config/roles/supervisor.yaml：有效类别 supervisor（推断 read，声明 supervisor）',
-    })
     expect(kinds['role.triage.kind']?.message).toContain('有效类别 read')
-    expect(kinds['role.merger.kind']?.message).toContain('有效类别 merge')
     expect(kinds['role.loose.kind']).toMatchObject({ ok: false, severity: 'warning' })
     expect(kinds['role.loose.kind']?.message).toContain('声明 kind: read 比按配置推断的 write 宽松')
     expect(failed(report)).toContain('role.loose.kind')
-    // 默认模板之间没有 supervisor 冲突，也不需要 dev 升级提示。
+    // 默认模板没有 supervisor，也不需要 dev 升级提示。
     expect(report.checks.some((c) => c.id === 'roles.supervisor')).toBe(false)
     expect(report.checks.some((c) => c.id === 'role.dev.supervisor')).toBe(false)
     expect(formatDoctorReport(report)).toContain('[warn] config/roles/loose.yaml：声明 kind: read')
@@ -261,6 +258,7 @@ describe('raindown doctor', () => {
   test('已有用户升级：dev.yaml 没有 creatable_by 且存在 supervisor 角色时给出可复制片段', async () => {
     const home = tempHome('raindown-doctor-kind-')
     await initRaindownHome(home)
+    writeSupervisorRoles(home)
     const devYaml = 'name: dev\nexecutor: codex-orca\nprompt: dev.md\n'
     writeText(join(home, 'config/roles/dev.yaml'), devYaml)
     const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
@@ -338,7 +336,7 @@ describe('raindown doctor', () => {
       chmodSync(join(bin, name), 0o755)
     }
     // 改过的执行配置才算在用；没改过的默认模板不要求装这些命令。
-    appendFileSync(join(home, 'config/roles/merger.yaml'), '# 在用\n')
+    appendFileSync(join(home, 'config/roles/dev.yaml'), '# 在用\n')
     touchExecutable('git')
     writeFileSync(join(home, 'main.ts'), '')
     writeFileSync(
@@ -362,7 +360,7 @@ describe('raindown doctor', () => {
     expect(before.find((c) => c.id.endsWith('.git'))?.ok).toBe(true)
     const gh = before.find((c) => c.id === 'daemon.dev.raindown.node.path.gh')
     expect(gh).toMatchObject({ ok: false, severity: 'error' })
-    expect(gh?.message).toContain('merger')
+    expect(gh?.message).toContain('执行配置：dev')
     expect(gh?.hint).toContain('raindown daemon install')
 
     touchExecutable('gh')

@@ -138,7 +138,6 @@ const REPO_FILES: Record<RepoName, RepoFile[]> = {
   config: [
     { path: '.gitleaks.toml', content: () => CONFIG_GITLEAKS_TOML },
     { path: 'policies.yaml', content: () => POLICIES_YAML },
-    // 只有注释掉的巡检示例（D13）；已有 schedules.yaml 不覆盖。
     { path: 'schedules.yaml', content: () => SCHEDULES_YAML },
     { path: 'deliverables/general.yaml', content: () => GENERAL_DELIVERABLE_YAML },
     { path: 'deliverables/triage.yaml', content: () => TRIAGE_DELIVERABLE_YAML },

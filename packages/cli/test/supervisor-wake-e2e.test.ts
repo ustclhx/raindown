@@ -42,6 +42,7 @@ import {
   startNode,
   wakeTokenDir,
 } from '@raindown/node'
+import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 // 策略路由未从 @raindown/hub 的入口导出；与节点测试台一样直接引用源文件。
 import { createPolicyRoutes } from '../../hub/src/policy/routes.ts'
 
@@ -56,7 +57,7 @@ import { createPolicyRoutes } from '../../hub/src/policy/routes.ts'
 const MAIN = join(import.meta.dir, '..', 'src', 'main.ts')
 const USER_TOKEN = 'u'.repeat(43)
 const WS = 'ws/demo'
-const RULE = '# - scope: supervisor\n#   action: task.create\n#   level: auto\n'
+const RULE = '- scope: supervisor\n  action: task.create\n  level: auto\n'
 
 const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => {
@@ -267,6 +268,7 @@ async function setup(
   mkdirSync(repo, { recursive: true })
   const init = await initRaindownHome(home)
   if (!init.ok) throw new Error(init.error.message)
+  writeSupervisorRoles(home)
   const paths = raindownPaths(home)
   const policiesFile = join(paths.config, 'policies.yaml')
   writeFileSync(policiesFile, policiesYaml(readFileSync(policiesFile, 'utf8')))
@@ -455,10 +457,7 @@ function checkChild(s: Awaited<ReturnType<typeof setup>>) {
 }
 
 /** 取消模板中 supervisor task.create auto 规则的注释。 */
-const RULE_ENABLED = (t: string) => {
-  expect(t).toContain(RULE)
-  return t.replace(RULE, RULE.replaceAll('# ', '').replaceAll('#   ', '  '))
-}
+const RULE_ENABLED = (t: string) => `${t}${RULE}`
 
 describe('supervisor 唤醒经 wake token 建子任务（2.6、4.1、5.3）', () => {
   test('启用 supervisor task.create auto 规则：唤醒直接建出子任务', async () => {
@@ -468,7 +467,7 @@ describe('supervisor 唤醒经 wake token 建子任务（2.6、4.1、5.3）', ()
     checkChild(s)
   }, 30_000)
 
-  test('未启用（模板原样）：task_create_managed 进入审批，用户批准后建出子任务', async () => {
+  test('没有放行规则（模板原样）：task_create_managed 进入审批，用户批准后建出子任务', async () => {
     const s = await setup((t) => t)
     await s.until(() => s.ledger.getTask(s.wakeId)?.status === 'blocked', 'blocked')
     expect(s.ledger.getTask(s.wakeId)?.blocked?.reason).toBe('awaiting_approval')
@@ -483,7 +482,7 @@ describe('supervisor 唤醒经 wake token 建子任务（2.6、4.1、5.3）', ()
   }, 30_000)
 
   test('supervisor 直接建合并任务：经 MCP 调 task_create_managed 得 role_not_allowed，不建子任务', async () => {
-    const s = await setup((t) => RULE_ENABLED(t), 'instruction', {
+    const s = await setup(RULE_ENABLED, 'instruction', {
       role: 'merger',
       executor: 'pr-merge',
     })

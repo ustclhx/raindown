@@ -11,6 +11,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { git, raindownPaths } from '../packages/core/src/index.ts'
+import { writeSupervisorRoles } from '../packages/core/test/fixtures/supervisor-role-files.ts'
 import { BUN } from './bot-access-e2e-fixtures.ts'
 import { createWorld, type Json, tempFile, type World, WS } from './observations-e2e-fixtures.ts'
 
@@ -257,6 +258,7 @@ export async function supervisorTokens(w: World): Promise<{ wake: string; dispat
       '',
     ].join('\n'),
   )
+  writeSupervisorRoles(w.home)
   const wake = await w.api('POST', '/v1/supervisor/wake', { workspace: 'ws/sup', text: '对照' })
   if (wake.status !== 200) throw new Error('唤醒主管没有成功')
   const reg = await w.api('POST', '/v1/nodes', {

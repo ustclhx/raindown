@@ -1,14 +1,14 @@
 # 执行器与执行配置
 
 节点按任务合同的 `executor` 选择执行器，按 `role` 读取 `$RAINDOWN_HOME/config/roles/<name>.yaml`。
-`raindown init` 补齐下面的三个默认执行配置，以及 ④ 新增的 `supervisor`（AI 主管，见 [supervisor.md](supervisor.md)）、`pr-reviewer`（只读 PR 审查，claude-sdk）、`merger`（合并，pr-merge 执行器）和同名提示词文件，已有文件不覆盖。
+`raindown init` 补齐四个默认执行配置和同名提示词文件：下表中的 `dev`、`reviewer`、`triage`，以及 `pr-reviewer`（只读 PR 审查，claude-sdk）。已有文件不覆盖。
 
 | 执行器 | 默认执行配置 | 适用场景 | 依赖与交互 |
 | --- | --- | --- | --- |
 | `codex-orca` | `dev` | 交互式的长开发任务，在独立 worktree 中修改、提交、推送并开 PR | Codex CLI、Orca CLI 和正在运行的 Orca 应用；用 gh 检查 PR；提问或审批时保持终端和租约 |
 | `claude-sdk` | `reviewer` | 审查等无头任务，不需要盯着终端 | Claude Agent SDK、SDK 随包安装的原生 claude CLI 和 Claude 凭证；需要审批时挂起等待 |
 | `codex-exec` | `triage` | 在只读沙箱中收集证据、做分诊 | Codex CLI 的 `exec --json` 和 `exec resume`；提问后结束一轮，回复后恢复同一会话 |
-| `pr-merge` | `merger` | 合并已审查通过的 PR 并等待主分支流水线；不调用模型，只由中枢（或 user）创建 | gh；只能在本机节点运行，见下文「merger：pr-merge」 |
+| `pr-merge` | 无（`raindown init` 不生成） | 合并已审查通过的 PR 并等待主分支流水线；不调用模型，只由中枢（或 user）创建 | gh；只能在本机节点运行，见下文「merger：pr-merge」 |
 
 中枢和节点需要运行；前台命令分别是 `raindown hub start`、`raindown node start`，各占一个终端。
 常驻方式见 [守护进程](daemon.md)。Orca 模式的仓库必须登记在合同所属 workspace 的 `repos` 中，
@@ -432,7 +432,7 @@ macOS 登录可能仅在 Keychain 中：没有上述来源、但存在系统 sec
 - 执行配置的 `creatable_by` 缺省或为空数组：`info`，不影响退出码；
 - 原有的目录、git、gitleaks、执行配置错误仍为 `error`。只有 info / warning 时退出码为 0。
 
-`raindown init` 默认生成三个真实执行配置，所以刚初始化的环境会要求全部依赖。
+`raindown init` 默认生成四个真实执行配置，所以刚初始化的环境会要求全部依赖。
 仅用 fake 的测试环境可以移除临时目录中的默认执行配置 YAML，改为 fake 执行配置。
 每条外部探测命令有 10 秒超时；测试通过注入命令执行、二进制查找与 SDK 探测来运行，不依赖 CI 安装这些工具。
 
@@ -449,8 +449,7 @@ creatable_by:
 ```
 
 - `user` 永远可以创建；字段缺省时只有 `user` 可以创建，AI 和节点会得到 403 `role_not_allowed`。
-- 默认模板：dev 只列 `supervisor`（除 user 外只有 supervisor 能派发开发任务，其他 AI 与节点不能借 dev 跳过审批和沙箱；
-  升级前生成的 dev.yaml 需手动补上，见 [supervisor.md](supervisor.md) 第 12 节）；reviewer、triage 为 `["*"]`，
+- 默认模板：dev、pr-reviewer 为 `[]`（只有 user 能建，AI 与节点不能借 dev 跳过审批和沙箱）；reviewer、triage 为 `["*"]`，
   任何非 user 身份都可以拆出审查、分诊子任务。
 - 本机 AI 的身份由执行器设置的 `RAINDOWN_ACTOR=<执行配置名>` 声明（受管 MCP 同样以 `--actor <执行配置名>` 启动）：reviewer 执行器的身份是 `reviewer`，不是 `node:*`。
   要只放开某个执行器，写它的执行配置名，例如 `creatable_by: [reviewer]`。
@@ -468,14 +467,13 @@ creatable_by:
 `config/roles/dev.yaml`（提示词来自同目录 `dev.md`）：
 
 ```yaml
-# creatable_by 只列 supervisor：除 user 外只有 supervisor 能创建 dev 任务（其他 AI 与节点不能借 dev 提权）。
+# creatable_by 为空：只有 user 能创建 dev 任务（AI 与节点不能借 dev 提权）。
 name: dev
 executor: codex-orca
 model: gpt-6.1-sol
 effort: high
 prompt: dev.md
-creatable_by:
-  - supervisor
+creatable_by: []
 permissions:
   approval: never
   sandbox: danger-full-access
@@ -745,6 +743,8 @@ permissions:
 最后一条代理消息若是提问，任务进入 `blocked(question)`；用户文字回复后重新排队，带会话 id 用 exec resume 继续。
 
 ### merger：pr-merge（add-m1-supervisor D10 第 5 步）
+
+`raindown init` 不生成这份配置，以下是它的写法：
 
 ```yaml
 name: merger

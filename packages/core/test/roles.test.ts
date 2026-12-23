@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { parse, stringify } from 'yaml'
+import { stringify } from 'yaml'
 import { exitCodeOf, type Result } from '../src/result.ts'
 import { DEFAULT_ROLE_FILES } from '../src/role-templates.ts'
 import {
@@ -274,7 +274,7 @@ describe('creatable_by（角色创建权限）', () => {
     expect(roleSchema.safeParse({ ...role, creatable_by: 'node:*' }).success).toBe(false)
   })
 
-  test('默认模板：dev 与 pr-reviewer 为 [supervisor]，reviewer 与 triage 为 ["*"]，supervisor 与 merger 不写', async () => {
+  test('默认模板：dev 与 pr-reviewer 只有 user 能建，reviewer 与 triage 为 ["*"]', async () => {
     const home = tempHome('raindown-roles-')
     for (const [name, text] of Object.entries(DEFAULT_ROLE_FILES)) {
       writeText(join(home, 'config/roles', name), text)
@@ -283,11 +283,9 @@ describe('creatable_by（角色创建权限）', () => {
     expect(loaded.errors).toEqual([])
     const by = Object.fromEntries(loaded.roles.map((r) => [r.name, r.creatable_by]))
     expect(by).toEqual({
-      dev: ['supervisor'],
-      merger: undefined,
-      'pr-reviewer': ['supervisor'],
+      dev: [],
+      'pr-reviewer': [],
       reviewer: ['*'],
-      supervisor: undefined,
       triage: ['*'],
     })
   })
@@ -307,13 +305,7 @@ describe('creatable_by（角色创建权限）', () => {
     expect(dev).toContain('# isolation: required')
     expect(dev).toContain('isolation.enforce: true')
     expect(dev).toContain('isolation_unavailable')
-    for (const name of [
-      'reviewer.yaml',
-      'triage.yaml',
-      'pr-reviewer.yaml',
-      'supervisor.yaml',
-      'merger.yaml',
-    ])
+    for (const name of ['reviewer.yaml', 'triage.yaml', 'pr-reviewer.yaml'])
       expect(DEFAULT_ROLE_FILES[name] ?? '').toContain('isolation')
     // 注释之外不出现 isolation 键。
     for (const text of Object.values(DEFAULT_ROLE_FILES))
@@ -453,15 +445,13 @@ describe('角色有效类别（D9）', () => {
     const kinds = Object.fromEntries(loaded.roles.map((r) => [r.name, effectiveRoleKind(r)]))
     expect(kinds).toEqual({
       dev: 'write',
-      merger: 'merge',
       'pr-reviewer': 'read',
       reviewer: 'write',
-      supervisor: 'supervisor',
       triage: 'read',
     })
-    // 模板中的 supervisor 与 pr-reviewer 本身就推断为 read，声明没有放宽任何东西。
+    // 模板中的 pr-reviewer 本身就推断为 read，声明没有放宽任何东西。
     for (const r of loaded.roles) {
-      if (r.kind && r.kind !== 'supervisor') expect<string>(inferRoleKind(r)).toBe(r.kind)
+      if (r.kind) expect<string>(inferRoleKind(r)).toBe(r.kind)
     }
   })
 
@@ -571,8 +561,5 @@ describe('角色有效类别（D9）', () => {
     expect(
       supervisorRoleProblem(of('claude-sdk', { ...supRead, allowedTools: ['Bash'] }, 'supervisor')),
     ).toContain('read')
-    // raindown init 的 supervisor 模板满足要求。
-    const tpl = parse(DEFAULT_ROLE_FILES['supervisor.yaml'] ?? '') as Role
-    expect(supervisorRoleProblem(tpl)).toBeUndefined()
   })
 })

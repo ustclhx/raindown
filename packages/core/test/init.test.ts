@@ -81,7 +81,19 @@ describe('raindown init', () => {
     for (const [file, v] of before) expect(after.get(file)).toEqual(v)
   })
 
-  test('旧 home 补齐六个默认角色及提示词，在 config 提交；已有角色和提示词不覆盖', async () => {
+  test('新目录的 config/ 里没有主管与合并的任何配置（remove-supervisor 1）', async () => {
+    const home = tempHome('raindown-init-no-supervisor-')
+    await init(home)
+    const config = join(home, 'config')
+    const files = (await git(config, ['ls-files'])).stdout.trim().split('\n')
+    expect(files).toContain('policies.yaml')
+    const hits = files.filter((f) =>
+      /supervisor|merger|pr-merge|主管/i.test(`${f}\n${readFileSync(join(config, f), 'utf8')}`),
+    )
+    expect(hits).toEqual([])
+  })
+
+  test('旧 home 补齐四个默认角色及提示词，在 config 提交；已有角色和提示词不覆盖', async () => {
     const home = tempHome('raindown-init-roles-')
     await init(home)
     const config = join(home, 'config')
@@ -96,14 +108,10 @@ describe('raindown init', () => {
     const expected = [
       'dev.md',
       'dev.yaml',
-      'merger.md',
-      'merger.yaml',
       'pr-reviewer.md',
       'pr-reviewer.yaml',
       'reviewer.md',
       'reviewer.yaml',
-      'supervisor.md',
-      'supervisor.yaml',
       'triage.md',
       'triage.yaml',
     ]
@@ -124,14 +132,13 @@ describe('raindown init', () => {
         model: 'gpt-6.1-sol',
         effort: 'high',
         permissions: { approval: 'never', sandbox: 'danger-full-access' },
-        creatable_by: ['supervisor'],
+        creatable_by: [],
       }),
-      expect.objectContaining({ name: 'merger', kind: 'merge', executor: 'pr-merge' }),
       expect.objectContaining({
         name: 'pr-reviewer',
         kind: 'read',
         executor: 'claude-sdk',
-        creatable_by: ['supervisor'],
+        creatable_by: [],
         permissions: {
           permissionMode: 'default',
           setting_sources: [],
@@ -158,27 +165,6 @@ describe('raindown init', () => {
           allowedTools: ['Read', 'Glob', 'Grep', 'Bash(gh pr comment:*)', 'Bash(gh pr review:*)'],
           disallowedTools: ['NotebookEdit'],
           writable_paths: [...DEFAULT_REVIEWER_WRITABLE_PATHS],
-        },
-      }),
-      expect.objectContaining({
-        name: 'supervisor',
-        kind: 'supervisor',
-        executor: 'claude-sdk',
-        model: 'claude-opus-5-5',
-        permissions: {
-          permissionMode: 'default',
-          setting_sources: [],
-          read_scope: 'cwd',
-          allowedTools: ['Read', 'Grep', 'Glob'],
-          disallowedTools: [
-            'Bash',
-            'Edit',
-            'Write',
-            'MultiEdit',
-            'NotebookEdit',
-            'WebFetch',
-            'WebSearch',
-          ],
         },
       }),
       expect.objectContaining({

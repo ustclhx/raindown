@@ -120,17 +120,10 @@ export const POLICIES_YAML = `## 由 raindown init 生成。策略规则数组�
 ## 未被规则覆盖的动作一律交给用户。以下模板默认全部注释掉：按 workspace 取消注释，
 ## 并把 ws/<id> 换成实际的 workspace id。
 ##
-## —— supervisor 建任务（add-m1-supervisor D5）——
-## 允许 supervisor 执行配置直接创建任务（中枢仍按 D5 校验唤醒 parent、origin、仓库与数量上限）。
-## scope 用执行配置名而不是 ws/<id>：workspace scope 会同时放行该 workspace 内所有执行配置的建任务请求。
-# - scope: supervisor
-#   action: task.create
-#   level: auto
-##
-## —— 非 user 身份建任务时的验收命令（verify）白名单（add-m1-supervisor D5）——
-## 验收命令由节点在执行器沙箱之外直接运行。supervisor 等 AI 身份建任务时，中枢在创建时逐条判定：
+## —— 非 user 身份建任务时的验收命令（verify）白名单 ——
+## 验收命令由节点在执行器沙箱之外直接运行。AI 身份建任务时，中枢在创建时逐条判定：
 ## 动作为 tool:Verify 加上命令识别出的动作，只有 auto / auto-report 才允许，否则拒绝（verify_not_allowed）。
-## 不启用下面的规则时，supervisor 建的任务不能带 verify。命令前缀同样严格按原始词匹配。
+## 不启用下面的规则时，AI 身份建的任务不能带 verify。命令前缀严格按原始词匹配。
 ## 命令的每个词都必须在白名单内：
 ##   普通词（含 --name=<值> 的值）先按 , 与 = 切段，每段都是相对路径：可带开头的 ./，每个 / 分隔段以字母数字或 _
 ##   开头和结尾，中间只含字母数字与 _ . + -，不含 ..；
@@ -141,7 +134,7 @@ export const POLICIES_YAML = `## 由 raindown init 生成。策略规则数组�
 ## "写配置"之类的选项（例如 go test -exec、cargo --config），否则形态合法的选项也能在沙箱外执行任意程序。
 ## 词法检查拦不住仓库内指向仓库外的符号链接（例如 src/link-to-outside），也拦不住用仓库内相对路径加载代码
 ## （--reporter x.js），这是已接受的风险。
-## 风险：与代回复白名单相同，批准 pnpm test 等于在沙箱外执行仓库中的脚本。
+## 风险：放行 pnpm test 等于在沙箱外执行仓库中的脚本。
 # - scope: ws/<id>
 #   action: tool:Verify
 #   level: auto
@@ -155,85 +148,71 @@ export const POLICIES_YAML = `## 由 raindown init 生成。策略规则数组�
 #   level: auto
 #   when: {command_prefix: pnpm lint}
 ##
-## —— 卡住时代用户回复的白名单（D15）——
-## level: supervisor 表示委托给本 workspace 的 supervisor 判断，不是直接放行；
-## supervisor 拿不准时转交用户，超时或无法唤醒时同样转交用户。
-## 只写具体 scope 加精确 action 的 supervisor 规则，不要写 scope: * 或通配 action 的 supervisor 规则。
+## —— 执行中请求授权的命令白名单 ——
+## level: auto 表示直接放行、不再问你；想在每天的日报里看到放行记录，改用 auto-report。
+## 只写具体 scope 加精确 action 的规则，不要写 scope: * 或通配 action 的规则。
 ## 命令前缀严格按原始词匹配（pnpm test --x 命中；pnpm test:e2e、sudo pnpm test、./pnpm test、
 ## FOO=1 pnpm test、pnpm test > file、pnpm test $X 都不命中；只允许 2>&1），串联命令的每段都须满足同一前缀。
-## 风险：批准 pnpm test 等命令，等于批准在沙箱外执行仓库中的脚本，包括 worker 改过的 package.json
-## scripts、测试配置与 --reporter、--preload 等参数引入的代码；supervisor 需结合 diff_stat 判断。
+## 风险：放行 pnpm test 等命令，等于允许在沙箱外执行仓库中的脚本，包括 worker 改过的 package.json
+## scripts、测试配置与 --reporter、--preload 等参数引入的代码；放行后没有人再逐条看。
 # - scope: ws/<id>
 #   action: tool:CodexCommand
-#   level: supervisor
+#   level: auto
 #   when: {command_prefix: pnpm check}
 # - scope: ws/<id>
 #   action: tool:CodexCommand
-#   level: supervisor
+#   level: auto
 #   when: {command_prefix: pnpm test}
 # - scope: ws/<id>
 #   action: tool:CodexCommand
-#   level: supervisor
+#   level: auto
 #   when: {command_prefix: pnpm lint}
 # - scope: ws/<id>
 #   action: tool:Bash
-#   level: supervisor
+#   level: auto
 #   when: {command_prefix: pnpm check}
 # - scope: ws/<id>
 #   action: tool:Bash
-#   level: supervisor
+#   level: auto
 #   when: {command_prefix: pnpm test}
 # - scope: ws/<id>
 #   action: tool:Bash
-#   level: supervisor
+#   level: auto
 #   when: {command_prefix: pnpm lint}
 ##
 ## gh 只作用于本 workspace 的登记仓库：不带 -R/--repo、无环境变量前缀、节点核对 gh 解析出的仓库，
 ## 命令须在任务 worktree 中执行；不接受 --body-file / -F（正文用 --body 或 --fill），--head 只能是任务分支；
 ## gh pr view / diff 不接受 --jq / -q / --template / -t。
-## 注意：gh 在有 TTY 时可能提示推送分支，supervisor 批准 pr create 不等于批准推送。
+## 注意：gh 在有 TTY 时可能提示推送分支，放行 pr create 不等于放行推送。
 # - scope: ws/<id>
 #   action: pr.create
-#   level: supervisor
+#   level: auto
 #   when: {gh_scope: workspace_repo}
 # - scope: ws/<id>
 #   action: tool:CodexCommand
-#   level: supervisor
+#   level: auto
 #   when: {command_prefix: gh pr view, gh_scope: workspace_repo}
 # - scope: ws/<id>
 #   action: tool:CodexCommand
-#   level: supervisor
+#   level: auto
 #   when: {command_prefix: gh pr diff, gh_scope: workspace_repo}
 # - scope: ws/<id>
 #   action: tool:Bash
-#   level: supervisor
+#   level: auto
 #   when: {command_prefix: gh pr view, gh_scope: workspace_repo}
 # - scope: ws/<id>
 #   action: tool:Bash
-#   level: supervisor
+#   level: auto
 #   when: {command_prefix: gh pr diff, gh_scope: workspace_repo}
 ##
 ## 只推到执行器上报的任务分支（非默认分支），单段 git push、无全局选项与强推，节点核对推送环境。
 # - scope: ws/<id>
 #   action: git.push
-#   level: supervisor
+#   level: auto
 #   when: {push_to: task_branch}
 `
 
-/**
- * `config/schedules.yaml` 的初始内容（add-m1-supervisor D13）：只有注释掉的巡检示例，默认不启用任何巡检。
- * 以 `# ` 开头的行是可直接取消注释的规则，`## ` 开头的行是说明（测试据此验证取消注释后是合法规则）。
- */
+/** `config/schedules.yaml` 的初始内容：只有说明，默认没有任何规则。 */
 export const SCHEDULES_YAML = `## 由 raindown init 生成。定时规则数组：触发时中枢写 schedule.fired（字段见 packages/core/src/daemon/schedules.ts）。
-## 默认不启用任何规则。规则 id 不能以 inbox: 开头；写错的规则只会被跳过，raindown hub status 会报告。
-##
-## —— supervisor 巡检（add-m1-supervisor D13）——
-## payload.kind: supervisor_patrol 的规则触发时唤醒该 workspace 的 supervisor（origin autonomous，
-## 计入 supervisor.limits.autonomous_wakes_per_day）。每个要巡检的 workspace 写一条：取消注释，
-## 把 ws/<id> 换成实际的 workspace id，规则 id 改成不重复的名字。timezone 缺省为本机时区。
-# - id: patrol-<id>
-#   cron: "0 9 * * *"
-#   workspace: ws/<id>
-#   payload:
-#     kind: supervisor_patrol
+## 默认没有任何规则。规则 id 不能以 inbox: 开头；写错的规则只会被跳过，raindown hub status 会报告。
 `

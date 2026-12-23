@@ -1407,7 +1407,7 @@ function checkRoleKinds(roles: Role[]): DoctorCheck[] {
       severity: 'error',
       message: `${supervisor.error.message}；中枢不会唤醒 supervisor`,
       hint: writable
-        ? `supervisor 只应有 Read、Grep、Glob 与 Raindown MCP，并设 read_scope: cwd（参考 raindown init 生成的 supervisor.yaml）；${claudeReadHint}`
+        ? `supervisor 只应有 Read、Grep、Glob 与 Raindown MCP，并设 read_scope: cwd；${claudeReadHint}`
         : '只保留一个 kind: supervisor 执行配置',
     })
     if (!writable) return checks

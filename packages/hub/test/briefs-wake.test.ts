@@ -9,6 +9,7 @@ import {
   type WakeOrigin,
   wsBriefOp,
 } from '@raindown/core'
+import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 import { initTempHome, isolateHub } from '../../core/test/helpers.ts'
 import {
   createBriefRoutes,
@@ -55,6 +56,7 @@ const roles: RoleLookup = async (name) =>
 
 async function setup() {
   const home = await initTempHome('raindown-brief-wake-')
+  writeSupervisorRoles(home)
   const restore = isolateHub(home)
   const clock = new FakeClock(Date.parse('2026-10-26T08:00:00.000Z'))
   const l = await tempLedger({ now: clock.now })

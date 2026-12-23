@@ -8,6 +8,7 @@ import {
   type WakeOrigin,
   wsBriefOp,
 } from '@raindown/core'
+import { writeSupervisorRoles } from '../../core/test/fixtures/supervisor-role-files.ts'
 import { initTempHome, isolateHub } from '../../core/test/helpers.ts'
 import {
   briefContext,
@@ -28,6 +29,7 @@ const WAKE_TOKEN = `fwk_${'w'.repeat(43)}`
 
 async function setup(binding: SupervisorBinding | null = null) {
   const home = await initTempHome('raindown-hub-brief-')
+  writeSupervisorRoles(home)
   // 所有请求都经注入的 fetch 交给进程内的中枢应用；另外隔离掉真实中枢以防万一。
   const restore = isolateHub(home)
   const { store, cleanup } = await tempLedger()

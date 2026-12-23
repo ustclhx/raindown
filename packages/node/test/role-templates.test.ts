@@ -6,7 +6,6 @@ import { DEFAULT_ROLE_FILES } from '../../core/src/role-templates.ts'
 import {
   CLAUDE_SDK_KNOWN_PERMISSION_KEYS,
   CODEX_EXEC_KNOWN_PERMISSION_KEYS,
-  effectiveRoleKind,
   inferRoleKind,
   loadRoles,
 } from '../../core/src/roles.ts'
@@ -19,7 +18,7 @@ test('core 推断认识的 claude-sdk 权限键与节点 claudeSdkPermissions �
   )
 })
 
-test('模板 supervisor、pr-reviewer（及全部 claude-sdk 模板）能通过节点 claudeSdkPermissions 校验', async () => {
+test('模板 pr-reviewer（及全部 claude-sdk 模板）能通过节点 claudeSdkPermissions 校验', async () => {
   const home = mkdtempSync(join(tmpdir(), 'raindown-role-templates-'))
   const dir = join(home, 'config', 'roles')
   mkdirSync(dir, { recursive: true })
@@ -30,19 +29,15 @@ test('模板 supervisor、pr-reviewer（及全部 claude-sdk 模板）能通过�
   if (!loaded.ok) throw new Error(loaded.error.message)
   expect(loaded.data.errors).toEqual([])
   const claude = loaded.data.roles.filter((role) => role.executor === 'claude-sdk')
-  expect(claude.map((r) => r.name).sort()).toEqual(['pr-reviewer', 'reviewer', 'supervisor'])
+  expect(claude.map((r) => r.name).sort()).toEqual(['pr-reviewer', 'reviewer'])
   for (const role of claude) {
     const parsed = claudeSdkPermissions.safeParse(role.permissions ?? {})
     expect(parsed.error?.issues ?? []).toEqual([])
   }
-  const byName = Object.fromEntries(claude.map((r) => [r.name, r]))
-  for (const name of ['supervisor', 'pr-reviewer']) {
-    const role = byName[name]
-    if (!role) throw new Error(`缺少模板 ${name}`)
-    expect(claudeSdkPermissions.parse(role.permissions).read_scope).toBe('cwd')
-    expect(inferRoleKind(role)).toBe('read')
-  }
-  expect(byName.supervisor && effectiveRoleKind(byName.supervisor)).toBe('supervisor')
+  const reviewer = claude.find((r) => r.name === 'pr-reviewer')
+  if (!reviewer) throw new Error('缺少模板 pr-reviewer')
+  expect(claudeSdkPermissions.parse(reviewer.permissions).read_scope).toBe('cwd')
+  expect(inferRoleKind(reviewer)).toBe('read')
 })
 
 test('core 推断认识的 codex-exec 权限键与节点 codexExecPermissions 可用的字段一致（防漂移）', () => {

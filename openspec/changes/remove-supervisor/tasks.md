@@ -44,8 +44,8 @@
 
 文件：`core/src/{role-templates,templates}.ts`，`core/test/{init,roles,doctor,task-retry-contract}.test.ts`，`node/test/{role-templates,claude-sdk,pr-merge,supervisor-policy}.test.ts`，`cli/test/supervisor.test.ts`，`docs/executors.md` 讲默认配置的那段。
 
-- [ ] 1.1 删 `supervisor`、`merger` 的执行配置与提示词；`dev`、`pr-reviewer` 的 `creatable_by` 去掉 `supervisor`；`policies.yaml` 与 `schedules.yaml` 去掉主管示例，保留的示例改用现有档位
-- [ ] 1.2 还在用这两份模板的主管测试，改用测试目录里的一份夹具，随后面各节删除
+- [x] 1.1 删 `supervisor`、`merger` 的执行配置与提示词；`dev`、`pr-reviewer` 的 `creatable_by` 去掉 `supervisor`；`policies.yaml` 与 `schedules.yaml` 去掉主管示例，保留的示例改用现有档位
+- [x] 1.2 还在用这两份模板的主管测试，改用测试目录里的一份夹具，随后面各节删除
 
 **完成标准**：空目录 `raindown init` 后，`config/` 里搜不到 `supervisor`、`merger`、`pr-merge`；示例逐条取消注释后合法；用这个目录起中枢和节点，建一张托管任务让它卡住，条目直接给本人，没有唤醒任务。
 
