@@ -31,7 +31,7 @@
 创建任务时 SHALL 提供一份合同。合同分两种，以种类区分，二者在同一账本中：
 
 - **托管任务**：目标、所属 workspace、角色、执行器类型、工作目录（可选）、所需节点能力、上下文引用（brain 条目或文件路径）、验收命令（可选）、超时，以及是否允许重试；由节点启动执行器完成。
-- **交付任务**：目标、所属 workspace、负责人、交付约定名，可选上下文引用、父任务、指给的角色（`assignee`）与幂等键；不指定执行配置和执行器，由人或角色领取（见 delivery-tasks）。中枢在创建时把交付约定的副本与版本固定进任务（见 deliverable-spec）。试单标记只存在于账本的落账格式里，任何建任务请求都不接受它。
+- **交付任务**：目标、所属 workspace、负责人、交付约定名，可选上下文引用、父任务、指给的角色（`assignee`）、幂等键与"使用者要亲自看"（`owner_sign_off`，新任务一律写明是或否；试单不带）；不指定执行配置和执行器，由人或角色领取（见 delivery-tasks）。中枢在创建时把交付约定的副本与版本固定进任务（见 deliverable-spec）。试单标记只存在于账本的落账格式里，任何建任务请求都不接受它。
 
 合同的种类由创建入口决定，调用方提交的请求不带种类。不符合 schema 的合同 MUST 被拒绝，并返回逐字段的错误。
 
@@ -55,6 +55,10 @@
 - **WHEN** 经托管入口建任务时写了 `assignee`
 - **THEN** 被拒绝，错误指出 `assignee` 不是托管任务的字段
 
+#### Scenario: 没有这个字段的旧合同
+- **WHEN** 账本里有一张升级前建的任务，合同没有 `owner_sign_off`，约定只剩必填字段检查和中枢取证，升级后角色交齐结果单且取证通过
+- **THEN** 任务仍等使用者签收；删掉投影重建，结果一样，账本没有补写自动完成
+
 ### Requirement: 状态机
 任务状态 SHALL 只按以下转换变化：
 - `queued → running | blocked | cancelled`
@@ -63,7 +67,7 @@
 - `blocked → queued | running | cancelled | failed | done`
 - `done | failed → queued`
 
-其中 `done`、`failed`、`cancelled` 是终态。`running → running` 只由交付任务的换手产生；试单任务不能 `failed → queued`。带条件的转换只能由"托管任务的条件转换"与"交付任务的状态转换"所规定的事件触发。不合法的转换 MUST 被拒绝，并且不写入事件。
+其中 `done`、`failed`、`cancelled` 是终态。`running → running` 只由交付任务的换手产生；交付任务的 `done → queued` 只由使用者退回自动完成产生；试单任务不能 `failed → queued`。带条件的转换只能由"托管任务的条件转换"与"交付任务的状态转换"所规定的事件触发。不合法的转换 MUST 被拒绝，并且不写入事件。
 
 #### Scenario: 已完成的任务不能再运行
 - **WHEN** 对一个 `done` 状态的托管任务提交 `task.started`
@@ -78,7 +82,7 @@
 - **THEN** 一条 `task.handed_off` 让任务从 `running` 到 `running`；对托管任务追加 `task.handed_off` 被拒绝
 
 ### Requirement: 任务结果
-托管任务结束（`done` 或 `failed`）时 SHALL 附带结果，包括：摘要、产物列表（文件路径、PR 链接等）、验收命令的执行结果，以及执行者。结果格式由 JSON Schema 描述。交付任务的结果是结果单与签收记录（见 delivery-tasks），不附执行者结果。
+托管任务结束（`done` 或 `failed`）时 SHALL 附带结果，包括：摘要、产物列表（文件路径、PR 链接等）、验收命令的执行结果，以及执行者。结果格式由 JSON Schema 描述。交付任务的结果是结果单与签收或自动完成记录（见 delivery-tasks），不附执行者结果。
 
 #### Scenario: 查看已完成任务的结果
 - **WHEN** 用户运行 `raindown task show <id>`，而该托管任务已完成
@@ -88,8 +92,12 @@
 - **WHEN** 用户运行 `raindown task show <id>`，而该交付任务已签收
 - **THEN** 输出包含每份结果单、检查结果与签收人
 
+#### Scenario: 查看自动完成的交付任务
+- **WHEN** 用户运行 `raindown task show <id>`，而该交付任务是自动完成的
+- **THEN** 输出写"自动完成，没有经过你确认"、列出通过了哪几项检查，没有签收人
+
 ### Requirement: 幂等创建
-创建任务时 SHALL 支持可选的幂等键。同一个建任务身份内，两种任务共用同一命名空间；使用者本人与托管入口沿用原来的命名空间和规则，角色建任务的键以 `role:<标识>:` 加原键存放，互不命中（见 delivery-tasks"建任务防重区分种类"）。请求原键仍为 1–200 字符。省略键不加前缀。角色带键落账时必须恰有与事件作者相符的 `role:<标识>:` 外层前缀，去掉这一层后按原键规则校验（存储最多 230）。非角色不得用该保留前缀，原长度限制不变。写入和重建都核对。同一个幂等键再次提交、且已有任务与请求的种类和 workspace 相同时，系统 MUST 返回已有的任务，不创建新任务；种类或 workspace 不同时 MUST 返回 `idempotency_conflict`，不返回已有任务。
+创建任务时 SHALL 支持可选的幂等键。同一个建任务身份内，两种任务共用同一命名空间；使用者本人与托管入口沿用原来的命名空间和规则，角色建任务的键以 `role:<标识>:` 加原键存放，互不命中（见 delivery-tasks"建任务防重区分种类"）。请求原键仍为 1–200 字符。省略键不加前缀。角色带键落账时必须恰有与事件作者相符的 `role:<标识>:` 外层前缀，去掉这一层后按原键规则校验（存储最多 230）。非角色不得用该保留前缀，原长度限制不变。写入和重建都核对。同一个幂等键再次提交、且已有任务与请求的种类和 workspace 相同（交付任务还要 `owner_sign_off` 相同，见 delivery-tasks"建任务防重区分种类"）时，系统 MUST 返回已有的任务，不创建新任务；种类、workspace 或这项要求不同时 MUST 返回 `idempotency_conflict`，不返回已有任务。
 
 #### Scenario: 重复提交
 - **WHEN** 用同一个幂等键连续两次创建托管任务
@@ -129,7 +137,7 @@
 - **THEN** 任务以 `task.requeued(input)` 回到 `queued`；用 `manual` 原因写入则被拒绝；同一评论在执行配置已被删除时不恢复
 
 ### Requirement: 交付任务的状态转换
-交付任务 SHALL 只按以下事件转换：领取 `queued → running`；提交结果单 `running → verifying`；签收 `verifying → done`；退回 `verifying → running`；提问或报卡住 `running → blocked`；回答 `blocked → running`；报失败 `running → failed`；取消 任何非终态 `→ cancelled`；手动重试 `failed → queued`；领取到期 `running → blocked`（卡住原因 `claim_expired`）；试单结束（只对试单任务，写入者为中枢）；审查自动结束 `task.auto_closed`（只对带 `automation.open = review` 且带 `review_of` 的任务，写入者为中枢）：`review_submitted` 从 `verifying` 到 `done`（领取与结果单记为 `auto_closed`），`superseded` 从任何非终态到 `cancelled`（原任务有了更新的结果单）；换手（写入者为使用者）。换手与试单结束的去向 MUST 由当前状态和载荷算出：换手 `takeover`、`reassign` 从 `running / blocked / verifying`（`reassign` 另含 `queued`）到 `running`，`release` 从 `running / blocked / verifying` 到 `queued`；试单结束对主任务：`submitted` 从 `verifying` 到 `done`（通过）或 `cancelled`（不通过），`superseded` 从 `queued / running / blocked / verifying` 到 `cancelled`；对诱饵 `queued → cancelled`。已在终态（含 `failed`）的试单任务不再写结束，不新增 `failed → cancelled`。`verifying → running` MUST 只能由退回或换手触发。交付任务不经签收进入 `done` MUST 只能是试单主任务的试单结束，或自动化审查任务的自动结束。因领取到期而卡住的任务 MUST NOT 由回答、独立的 `task.replied` 或重试解除，只能换手或取消；`task.claim_expired` 以外的事件 MUST NOT 产生卡住原因 `claim_expired`。
+交付任务 SHALL 只按以下事件转换：领取 `queued → running`；提交结果单 `running → verifying`；签收 `verifying → done`；自动完成 `task.auto_accepted`（写入者为中枢）`verifying → done`；退回 `verifying → running`；退回自动完成 `task.requeued`（原因 `owner_return`，写入者为使用者）`done → queued`；提问或报卡住 `running → blocked`；回答 `blocked → running`；报失败 `running → failed`；取消 任何非终态 `→ cancelled`；手动重试 `failed → queued`；领取到期 `running → blocked`（卡住原因 `claim_expired`）；试单结束（只对试单任务，写入者为中枢）；审查自动结束 `task.auto_closed`（只对带 `automation.open = review` 且带 `review_of` 的任务，写入者为中枢）：`review_submitted` 从 `verifying` 到 `done`（领取与结果单记为 `auto_closed`），`superseded` 从任何非终态到 `cancelled`（原任务有了更新的结果单）；换手（写入者为使用者）。换手与试单结束的去向 MUST 由当前状态和载荷算出：换手 `takeover`、`reassign` 从 `running / blocked / verifying`（`reassign` 另含 `queued`）到 `running`，`release` 从 `running / blocked / verifying` 到 `queued`；试单结束对主任务：`submitted` 从 `verifying` 到 `done`（通过）或 `cancelled`（不通过），`superseded` 从 `queued / running / blocked / verifying` 到 `cancelled`；对诱饵 `queued → cancelled`。已在终态（含 `failed`）的试单任务不再写结束，不新增 `failed → cancelled`。`verifying → running` MUST 只能由退回或换手触发。交付任务不经签收进入 `done` MUST 只能是自动完成、试单主任务的试单结束，或自动化审查任务的自动结束。自动完成 MUST 按这张任务固定的合同与约定、以及已入账的检查与取证结果核验：合同写明不用亲自看、约定没有人工确认、检查全部通过（中枢取证以当前最新一次为准）、不是试单也不是审查任务、指向当前待验收的结果单；事件只带提交编号与取证第几次。退回自动完成 MUST 指向当前那份自动完成的结果单，带原因和重新指给的角色（可以为空），角色只能是交这一版的角色。因领取到期而卡住的任务 MUST NOT 由回答、独立的 `task.replied` 或重试解除，只能换手或取消；`task.claim_expired` 以外的事件 MUST NOT 产生卡住原因 `claim_expired`。
 
 #### Scenario: 等验收时报失败
 - **WHEN** 交付任务处于 `verifying`，写入 `task.failed`
@@ -151,8 +159,16 @@
 - **WHEN** 对一张不带 `automation`、带 `automation.open` 为 `triage`、或只是约定名叫 `review` 的普通 `verifying` 交付任务写入 `task.auto_closed`；或写入者不是中枢；或 `review_submitted` 不在同一批里紧跟 `task.submitted` 与 `task.checked`
 - **THEN** 写入都被拒绝，任务保持 `verifying`
 
+#### Scenario: 伪造的自动完成
+- **WHEN** 分别写入 `task.auto_accepted`：写入者是使用者或角色；合同要求亲自看或没有这个字段；约定带人工确认；取证没通过、没测成或还在查；编号不是当前待验收的那份；任务是试单或自动审查；没有和检查或取证结论同批
+- **THEN** 都被拒绝，任务保持原状，账本序号不变
+
+#### Scenario: 只有自动完成的能这样退回
+- **WHEN** 分别对本人签收过的、试单、自动审查结束的 `done` 任务写原因为 `owner_return` 的 `task.requeued`；再对自动完成的任务由中枢或角色写、指给没交过这一版的角色、用旧的提交编号写
+- **THEN** 都被拒绝，任务保持 `done`
+
 ### Requirement: 事件只作用于对应种类的任务
-对已存在的任务，系统 SHALL 先核对作用域为任务的事件是否适用于该任务的种类，再判断状态转换；作用域不是任务的事件（例如收件箱条目的开启与关闭）即使带任务编号也不受此限。托管任务专用的事件（派工、租约、节点上报与续约、带回复重排、请求取消、分支上报、策略变化通知、PR 订阅与输入等）作用于交付任务，或交付任务专用的事件（领取、提交、检查、签收、退回、领取到期、换手、试单观察、试单结束）作用于托管任务时，MUST 被拒绝，错误码为 `wrong_task_kind`，不写入事件。
+对已存在的任务，系统 SHALL 先核对作用域为任务的事件是否适用于该任务的种类，再判断状态转换；作用域不是任务的事件（例如收件箱条目的开启与关闭）即使带任务编号也不受此限。托管任务专用的事件（派工、租约、节点上报与续约、带回复重排、请求取消、分支上报、策略变化通知、PR 订阅与输入等）作用于交付任务，或交付任务专用的事件（领取、提交、检查、签收、自动完成、退回、领取到期、换手、试单观察、试单结束）作用于托管任务时，MUST 被拒绝，错误码为 `wrong_task_kind`，不写入事件。
 
 #### Scenario: 交付任务不能被派工
 - **WHEN** 分别对一张 `queued` 的交付任务写入 `task.started` 与 `lease.granted`
@@ -170,8 +186,12 @@
 - **WHEN** 对一张 `running` 的托管任务写入 `task.handed_off` 或 `task.claim_expired`
 - **THEN** 写入被拒绝，错误码为 `wrong_task_kind`
 
+#### Scenario: 托管任务不能自动完成
+- **WHEN** 对一张 `verifying` 的托管任务写入 `task.auto_accepted`，再对一张 `done` 的托管任务写原因为 `owner_return` 的 `task.requeued`
+- **THEN** 都被拒绝，任务不变
+
 ### Requirement: 交付任务必须有领取
-处于 `running`、`verifying` 的交付任务，以及因领取到期以外的原因处于 `blocked` 的交付任务，MUST 有且只有一条有效领取；`queued`、因领取到期处于 `blocked`、终态的交付任务 MUST 没有有效领取；这条规则 MUST 在同一事务里应用完事件之后核对，会违反的事件 MUST 被拒绝、整批回滚、投影不变。有效领取由使用者转给角色时凭据为空、记为使用者指派，仍算持有。交付任务的负责人只能是使用者本人；领取人是使用者本人或某个角色（`role:<标识>`）。领取、交结果、提问、报卡住、报失败事件的写入者 MUST 是当前有效领取的领取人（领取事件为新领取的领取人）；签收、退回、回复、取消、手动重试与换手的写入者 MUST 是使用者本人；领取到期的写入者 MUST 是中枢，且领取编号、截止时间与投影一致、事件时间不早于截止时间，按这些固定值核对，不只比对事件里自报的字段。领取与结果单的凭据 MUST 与写入者双向一致：写入者是使用者当且仅当凭据是本人凭据；写入者是某个角色当且仅当凭据快照的 `role_id` 是这个角色；角色凭据快照为 `{id, role_id, kind, delegate}`。`id` 为凭据编号，`role_id` 取认证出的 `Caller.principal.id`，其余取 `Caller.credential`。领取人、结果单写入者分别须为对应快照的 `role:<role_id>`。同一角色普通提交允许换同类别凭据，试单还须编号相同。重放只核事件内的一致性。类别 human、代交标记为真、（结果单的）代交对象为使用者三者同真同假；领取凭据不为空时，结果单凭据的类别 MUST 等于领取凭据的类别。这些只按事件里的事实核对，重放不读角色文件。`task.claimed` 必带本人或角色凭据，不接受空值或 `assigned_by`；只有 `task.handed_off` 转给角色产生的领取投影才是空凭据并记 `assigned_by: 'user'`，只记标识，不带类别。换手事件 MUST 带 `previous_claim_id`，且等于事件写入前最近一次领取的编号（没有领取过时为空）；`previous_claimant` MUST 等于这条领取的领取人；`from_claim_id` MUST 等于写入前实际的有效领取编号，没有有效领取时为空；最近一次领取的领取人是角色、它有效或因到期结束、且之前没有换手事件的 `stop_confirmed_claim_id` 等于它时，换手事件 MUST 带等于它的 `stop_confirmed_claim_id`，其余情况 MUST 为空。检查结果 MUST 与固定约定的检查逐条对应。一批事件中任何一条不合法时，整批 MUST 回滚。托管任务的持有规则不变：只有解除卡住回到运行时要求活动租约。
+处于 `running`、`verifying` 的交付任务，以及因领取到期以外的原因处于 `blocked` 的交付任务，MUST 有且只有一条有效领取；`queued`、因领取到期处于 `blocked`、终态的交付任务 MUST 没有有效领取；这条规则 MUST 在同一事务里应用完事件之后核对，会违反的事件 MUST 被拒绝、整批回滚、投影不变。有效领取由使用者转给角色时凭据为空、记为使用者指派，仍算持有。交付任务的负责人只能是使用者本人；领取人是使用者本人或某个角色（`role:<标识>`）。领取、交结果、提问、报卡住、报失败事件的写入者 MUST 是当前有效领取的领取人（领取事件为新领取的领取人）；签收、退回（含退回自动完成）、回复、取消、手动重试与换手的写入者 MUST 是使用者本人；自动完成的写入者 MUST 是中枢；领取到期的写入者 MUST 是中枢，且领取编号、截止时间与投影一致、事件时间不早于截止时间，按这些固定值核对，不只比对事件里自报的字段。领取与结果单的凭据 MUST 与写入者双向一致：写入者是使用者当且仅当凭据是本人凭据；写入者是某个角色当且仅当凭据快照的 `role_id` 是这个角色；角色凭据快照为 `{id, role_id, kind, delegate}`。`id` 为凭据编号，`role_id` 取认证出的 `Caller.principal.id`，其余取 `Caller.credential`。领取人、结果单写入者分别须为对应快照的 `role:<role_id>`。同一角色普通提交允许换同类别凭据，试单还须编号相同。重放只核事件内的一致性。类别 human、代交标记为真、（结果单的）代交对象为使用者三者同真同假；领取凭据不为空时，结果单凭据的类别 MUST 等于领取凭据的类别。这些只按事件里的事实核对，重放不读角色文件。`task.claimed` 必带本人或角色凭据，不接受空值或 `assigned_by`；只有 `task.handed_off` 转给角色产生的领取投影才是空凭据并记 `assigned_by: 'user'`，只记标识，不带类别。换手事件 MUST 带 `previous_claim_id`，且等于事件写入前最近一次领取的编号（没有领取过时为空）；`previous_claimant` MUST 等于这条领取的领取人；`from_claim_id` MUST 等于写入前实际的有效领取编号，没有有效领取时为空；最近一次领取的领取人是角色、它有效或因到期结束、且之前没有换手事件的 `stop_confirmed_claim_id` 等于它时，换手事件 MUST 带等于它的 `stop_confirmed_claim_id`，其余情况 MUST 为空。检查结果 MUST 与固定约定的检查逐条对应。一批事件中任何一条不合法时，整批 MUST 回滚。托管任务的持有规则不变：只有解除卡住回到运行时要求活动租约。
 
 #### Scenario: 没有领取的交付任务不能解除卡住
 - **WHEN** 测试夹具让一张 `blocked` 交付任务的领取失效，此时写入 `task.unblocked`
@@ -316,7 +336,7 @@
 - **THEN** 两边的历史里都没有 `task.pickup_overdue` 和 `wake_plan`，内容逐字相同
 
 ### Requirement: 观察、自动化、建议与日报事件
-账本 SHALL 认识十一种新事件：`observation.crossed`、`observation.recovered`、`task.observed`、`automation.fired`、`suggestion.created`、`suggestion.approved`、`suggestion.rejected`、`suggestion.superseded`、`report.daily`、`task.auto_closed`、`task.evidence_checked`。每种事件的载荷模式严格，写入者限定（观察、自动化、日报、审查自动结束与中枢取证只能是 `hub`；提建议与撤换只能是提建议的角色；批准与驳回只能是 `user`），校验分两处：同批的配对关系（`opened` 的越线前有同批的 `task.created`、`task.observed` 前有同批的观察事件、批准前有同批建出的任务、撤换与新建议同批、审查交付自动结束紧跟该审查的提交与检查、原任务新提交同批取代它的所有非终态旧审查、仅需提醒的日报与其条目同批）只在写入收口检查，缺配对整批回滚；重放时逐条只验此前的固定事实（同一状态键先越线才能恢复、`opened` 的任务带对应分组与条件摘要的 `automation`、建议只能被处理一次、同一日期只有一份日报、取证属于本任务的结果单且约定副本里有中枢取证），不读文件、不看权限、不按重放机器的时区重算日期；参与当日计数的事件 MUST 在写入时记下本地日期 `day`。孤立的自动建单（带 `automation` 的 `task.created` 同批没有 `opened` 的越线或 `automation.fired`）、`attached` 没有观察、观察指向不同分组、与 `by_task` 对不上的 `superseded`、普通任务冒用 `review_of` MUST 整批回滚。三个新增 `task.*` 事件用任务作用域，日报全局，其余新事件用项目作用域。`task.observed` 带 `ref_seq` 指向同批更早、种类与任务相符的观察事件。新提交同批的每个 `superseded` 必须同时匹配 by_task、by_submission，且被取代的提交早于该新提交。每张自动任务必须与相应触发的 opened 一对一，开单数按 opened 的 day 计算。`task.evidence_checked` 分开始与完成两种载荷：第 1 次的开始由结果单入账同批 `task.checked` 中这一项的 `pending` 代表；之后每次先写编号递增的开始，同一份结果单前一次已完成或已作废才能开始下一次（仅当前待验收提交，编号加一，来源与建单快照一致），每次只能完成本任务该提交名下仍在途的相同编号一次；开始了没完成的尝试在下一条 `hub.started` 时按没测成（`interrupted`）作废，编号保留，之后不接受它的完成。采样的 `text`、`value`、`fields` 及对象名原文 MUST NOT 复制进事件（只记对象摘要）。带来源标记的角色上报和建议按 provenance 处理；越线事件只记采样编号（最多 10 个）与总数。
+账本 SHALL 认识十一种新事件：`observation.crossed`、`observation.recovered`、`task.observed`、`automation.fired`、`suggestion.created`、`suggestion.approved`、`suggestion.rejected`、`suggestion.superseded`、`report.daily`、`task.auto_closed`、`task.evidence_checked`。每种事件的载荷模式严格，写入者限定（观察、自动化、日报、审查自动结束与中枢取证只能是 `hub`；提建议与撤换只能是提建议的角色；批准与驳回只能是 `user`），校验分两处：同批的配对关系（`opened` 的越线前有同批的 `task.created`、`task.observed` 前有同批的观察事件、批准前有同批建出的任务、撤换与新建议同批、审查交付自动结束紧跟该审查的提交与检查、原任务新提交同批取代它的所有非终态旧审查、自动完成紧跟同批的检查或取证完成、仅需提醒的日报与其条目同批）只在写入收口检查，缺配对整批回滚；重放时逐条只验此前的固定事实（同一状态键先越线才能恢复、`opened` 的任务带对应分组与条件摘要的 `automation`、建议只能被处理一次、同一日期只有一份日报、取证属于本任务的结果单且约定副本里有中枢取证），不读文件、不看权限、不按重放机器的时区重算日期；参与当日计数的事件 MUST 在写入时记下本地日期 `day`。孤立的自动建单（带 `automation` 的 `task.created` 同批没有 `opened` 的越线或 `automation.fired`）、`attached` 没有观察、观察指向不同分组、与 `by_task` 对不上的 `superseded`、普通任务冒用 `review_of` MUST 整批回滚。三个新增 `task.*` 事件用任务作用域，日报全局，其余新事件用项目作用域。`task.observed` 带 `ref_seq` 指向同批更早、种类与任务相符的观察事件。新提交同批的每个 `superseded` 必须同时匹配 by_task、by_submission，且被取代的提交早于该新提交。每张自动任务必须与相应触发的 opened 一对一，开单数按 opened 的 day 计算。`task.evidence_checked` 分开始与完成两种载荷：第 1 次的开始由结果单入账同批 `task.checked` 中这一项的 `pending` 代表；之后每次先写编号递增的开始，同一份结果单前一次已完成或已作废才能开始下一次（仅当前待验收提交，编号加一，来源与建单快照一致），每次只能完成本任务该提交名下仍在途的相同编号一次；开始了没完成的尝试在下一条 `hub.started` 时按没测成（`interrupted`）作废，编号保留，之后不接受它的完成。采样的 `text`、`value`、`fields` 及对象名原文 MUST NOT 复制进事件（只记对象摘要）。带来源标记的角色上报和建议按 provenance 处理；越线事件只记采样编号（最多 10 个）与总数。
 
 #### Scenario: 不合规的观察事件
 - **WHEN** 测试分别构造：角色写 `observation.crossed`、状态键当前已越线时再写越线、没有越线就写恢复、`opened` 指向不带 `automation` 的任务、同一日期第二份日报、单独写一条 `opened` 而同批没有 `task.created`
@@ -334,6 +354,10 @@
 - **WHEN** 一个含越线、批准建议和审查自动结束的账本，在时区不同、角色文件已删的机器上重建投影
 - **THEN** 重放成功，重建前后逐行相同
 
+#### Scenario: 检查已过却漏写自动完成
+- **WHEN** 一批事件写了 `task.submitted` 与 `task.checked`，按合同与约定应当自动完成，同批却没有 `task.auto_accepted`；取证通过的完成也同样漏写
+- **THEN** 写入被拒绝，整批回滚；重放已有账本时不做这项核对
+
 ### Requirement: 任务合同上的自动化字段
 `inbox.item_created` SHALL 可带中枢计算的来源标记，条目投影保留它。`task.created` 在且仅在约定含中枢取证时 MUST 携带由中枢固定的 `probe_snapshot{ id, workspace, origin, criteria }`，与约定中的来源、任务项目一致，来源为内部，criteria 只含判据摘要，外部请求不得提供。`task.created` SHALL 可带中枢计算的可选字段 `readonly`、`automation{ role, rule, open, group, cond }`、`review_of{ task, submission_id }`、`provenance`、`suggestion{ id, fingerprint }`；`readonly` 的写入者是 `hub`（自动化），或 `user`（本人手建时选的）；`automation`、`review_of`、`provenance` 只有写入者 `hub` 能带（使用者批准建议建的任务不带来源标记，这就是"人审摘标记"）；`suggestion` 只有写入者 `user` 能带，且同一批里必须有对应的 `suggestion.approved`。建任务的外部请求只能带 `readonly`（且只有本人），其余字段与重试、换手请求夹带任何这些字段 MUST 被拒。`task.accepted` 多一个可选的 `evidence_ack{ attempt, outcome }`，账本核对它的编号与状态都等于签收之前那份结果单当前的取证（在途为"正在查"，作废为"没测成"），与签收接口用同一个判断函数，且只能出现在约定带中枢取证的任务上；状态是"通过"时不能带。签收之后才到的完成不改已签收的记录。旧事件没有这些字段时照常重放。
 
@@ -346,7 +370,7 @@
 - **THEN** 都被账本拒绝
 
 ### Requirement: 新增的投影可重建
-投影 `monitor_states`、`suggestions`、`daily_reports` 以及 `tasks` 的 `readonly`、`automation_group`、`external`、`evidence` 四列 SHALL 只由账本事件算出，删掉重建后与重建前逐行相同。领取结束原因的 `CHECK` 加 `auto_closed` 和 `superseded`，结果单状态加 `auto_closed`，现有重建只清行、不改表定义，所以旧数据目录升级时 MUST 在一个事务里删掉这两张表、按新定义重建表和索引并从账本重放，失败整体回滚、中枢不启动。
+投影 `monitor_states`、`suggestions`、`daily_reports` 以及 `tasks` 的 `readonly`、`automation_group`、`external`、`evidence` 四列 SHALL 只由账本事件算出，删掉重建后与重建前逐行相同。领取结束原因的 `CHECK` 加 `auto_closed` 和 `superseded`，结果单状态加 `auto_closed` 与 `auto_accepted`，现有重建只清行、不改表定义，所以旧数据目录升级时 MUST 在一个事务里删掉这两张表、按新定义重建表和索引并从账本重放，失败整体回滚、中枢不启动。
 
 #### Scenario: 重建
 - **WHEN** 跑完一组含越线、恢复、建议、日报的账本后删掉投影重建
@@ -355,6 +379,10 @@
 #### Scenario: 旧数据目录升级
 - **WHEN** 一个上一版本的数据目录（领取与结果单是旧约束）升级后，审查任务 R 交了结果单
 - **THEN** R 真的自动结束（领取与结果单记为 `auto_closed`）；以这次自动结束后的投影为基线，重启一次、再重建一次投影，同一账本序号下全部投影逐行相同；正向对照：在重建事务里注入失败，两张表保持旧定义、中枢不启动
+
+#### Scenario: 旧约束升级后自动完成
+- **WHEN** 一个结果单状态约束里没有 `auto_accepted` 的数据目录升级，之后有任务自动完成、被退回、再交一版又自动完成
+- **THEN** 都写入成功，已有记录不变；重启一次、再重建一次投影，全部投影逐行相同
 
 ### Requirement: 非使用者建任务的验收命令
 非使用者身份建托管任务且合同带 `verify` 时，每条验收命令 SHALL 经策略判定为 `auto` 或 `auto-report`，否则返回 403 `verify_not_allowed`；这样的任务有效类别至少为 write。
