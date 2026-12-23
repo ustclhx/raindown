@@ -34,7 +34,7 @@ import { sseReader, testToken } from './server-fixtures.ts'
  *    `DECLARED` 里声明"走出口"或"不含外部自由文字"；新接口没声明、或清单里有不存在的接口都失败。
  *    带来源标记的事件类型同样要在 `EXTERNAL_TEXT_EVENT_TYPES` 或 `TRUSTED_TEXT_EVENT_TYPES` 里。
  * 2. 逐出口验收：能读外部内容的角色 fr 在只读任务上提问，问题、选项、摘要里都有标记串 `MARK`；
- *    再以降级身份、普通绑定、主管（唤醒令牌）、普通角色读每个真实出口，标记串都不出现、换成固定提示；
+ *    再以降级身份、普通绑定、普通角色读每个真实出口，标记串都不出现、换成固定提示；
  *    本人读同样的接口看得到原文（正向对照）。去掉任何一处出口调用，下面对应的用例都会失败。
  * 3. 没有原文字段可注入的路径（写接口返回的任务视图、交结果回执）另验：返回字段在白名单里，
  *    且源码里出口调用的次数与清单一致（删掉一处就失败）。
@@ -51,7 +51,7 @@ type Declaration = { exit: string } | { no_external_text: string }
 
 const userOnly = { no_external_text: '只给本人（本人看原文）' }
 const config = { no_external_text: '本人管理的配置、凭据与状态：文字由本人或中枢写' }
-const managed = { no_external_text: '托管执行（节点、派工、主管）：带标记的上报只出现在交付任务上' }
+const managed = { no_external_text: '托管执行（节点、派工）：带标记的上报只出现在交付任务上' }
 
 /** 每个返回自由文字的接口：走哪个出口，或为什么不含外部自由文字。 */
 export const DECLARED: Readonly<Record<string, Declaration>> = {
@@ -338,21 +338,18 @@ const exited = (r: { status: number; text: string }) => ({
 })
 
 /** 各种无资格的非角色读者。 */
-async function readers(e: Env) {
-  const wake = await e.wakeToken('instruction')
-
+function readers(): Record<string, Record<string, string>> {
   return {
     degraded: { 'X-Raindown-Actor': 'claude' },
-    supervisor: { Authorization: `Bearer ${wake.token}` },
     binding: { Authorization: `Bearer ${boundSecret(boundToken)}` },
-  } as Record<string, Record<string, string>>
+  }
 }
 
 /** 去掉所有外部内容包裹之后的文字（包裹里的原文是给有资格者的数据）。 */
 const outsideFences = (text: string) =>
   text.replace(/⟦外部内容 (RD-[0-9a-f]{16})⟧[\s\S]*?⟦\/外部内容 \1⟧/g, '')
 
-describe('任务详情、分段与列表（降级身份、普通绑定、主管）', () => {
+describe('任务详情、分段与列表（降级身份、普通绑定）', () => {
   exitTest(
     ['tasks-list', 'tasks-show'],
     '详情、events 与 summary 分段、列表：无资格读者只见固定提示，本人看得到原文',
@@ -367,7 +364,7 @@ describe('任务详情、分段与列表（降级身份、普通绑定、主管�
         own.text.includes(`docs/${MARK}.md`),
         outsideFences(own.text).includes(MARK),
       ]).toEqual([true, false])
-      const who = await readers(e)
+      const who = readers()
       const paths = [
         `/v1/tasks/${task.id}`,
         `/v1/tasks/${sheet.id}`,
@@ -395,7 +392,7 @@ describe('任务详情、分段与列表（降级身份、普通绑定、主管�
 describe('事件（单条、补发、实时，含派生的收件箱事件）', () => {
   exitTest(
     ['events', 'events-get'],
-    '主管与降级身份读单条事件、事件流补发和实时推送都只见固定提示；本人看得到原文',
+    '降级身份与普通绑定的事件流补发和实时推送都只见固定提示，单条事件不给读；本人看得到原文',
     async () => {
       const e = await setup()
       const { task } = await externalQuestion(e)
@@ -404,13 +401,9 @@ describe('事件（单条、补发、实时，含派生的收件箱事件）', (
       const item = events.find((x) => x.type === 'inbox.item_created' && x.task_id === task.id)
       const marked = [blocked?.seq, item?.seq].map(Number)
       expect(marked.every((s) => s > 0)).toBe(true)
-      const who = await readers(e)
+      const who = readers()
       for (const seq of marked) {
         expect(exited(await raw(e, `/v1/events/${seq}`, {}))).toMatchObject({ leaked: true })
-        const r = exited(
-          await raw(e, `/v1/events/${seq}`, who.supervisor as Record<string, string>),
-        )
-        expect(r).toEqual({ status: 200, leaked: false, placeholder: true })
       }
 
       for (const headers of [
@@ -426,10 +419,7 @@ describe('事件（单条、补发、实时，含派生的收件箱事件）', (
         expect([denied.status, denied.text.includes(MARK)]).toEqual([403, false])
       }
       // 事件流：补发到当前末尾，再写一条新的带标记提问看实时推送。
-      for (const headers of [who.supervisor, who.degraded, who.binding] as Record<
-        string,
-        string
-      >[]) {
+      for (const headers of [who.degraded, who.binding] as Record<string, string>[]) {
         const res = await e.app.request('/v1/events?after=0', {
           headers: { Authorization: `Bearer ${testToken}`, ...headers },
         })
@@ -464,12 +454,9 @@ describe('收件箱条目、选项与推送', () => {
     async () => {
       const e = await setup()
       const { task } = await externalQuestion(e)
-      const who = await readers(e)
+      const who = readers()
       expect(exited(await raw(e, '/v1/inbox', {}))).toMatchObject({ leaked: true })
-      for (const headers of [who.degraded, who.supervisor, who.binding] as Record<
-        string,
-        string
-      >[]) {
+      for (const headers of [who.degraded, who.binding] as Record<string, string>[]) {
         const r = await raw(e, '/v1/inbox', headers)
         expect(exited(r)).toEqual({ status: 200, leaked: false, placeholder: true })
         const listed = JSON.parse(r.text).data.items.find(
@@ -587,7 +574,7 @@ describe('建议（第 6 节，suggestions "外部内容只经出口"）', () =>
     '外读角色提的建议：提议人（有资格）见原文，别的角色看不到，无资格读者被拒且不带原文；不能读外部内容的提议人只见固定提示；条目与推送只见固定提示；本人看原文',
     async () => {
       const e = await setup()
-      const who = await readers(e)
+      const who = readers()
       const made = await e.roleCall(FR, 'POST', '/v1/suggestions', {
         workspace: WS,
         kind: 'task',
@@ -617,10 +604,7 @@ describe('建议（第 6 节，suggestions "外部内容只经出口"）', () =>
         expect([mine.status, mine.text.includes(MARK)]).toEqual([200, true])
       }
       // 收件箱条目 sug.<编号>：无资格读者只见固定提示；推送（Telegram 等渠道）同样。
-      for (const headers of [who.degraded, who.supervisor, who.binding] as Record<
-        string,
-        string
-      >[]) {
+      for (const headers of [who.degraded, who.binding] as Record<string, string>[]) {
         expect(exited(await raw(e, '/v1/inbox', headers))).toEqual({
           status: 200,
           leaked: false,
@@ -664,7 +648,7 @@ describe('知识修改（add-reviewed-knowledge 第 6 节，kb_diff 分支）', 
     '不能读外部内容的角色从带外部内容的任务提知识修改：它自己提、列、看只见固定提示；无资格读者被拒；条目与推送只见固定提示；事件只给本人；本人看原文',
     async () => {
       const e = await setup()
-      const who = await readers(e)
+      const who = readers()
       const { task } = await externalQuestion(e)
       const after = `---\ntype: resource\nresource_kind: domain\ntitle: 域名 ${MARK}\nsummary: 域名\nworkspace: ${WS}\nsources:\n  - 用户确认（2026-12-01）\nverified_on: 2026-12-01\n---\n正文 ${MARK}\n`
       const made = await e.roleCall(TRI, 'POST', '/v1/suggestions', {
@@ -701,18 +685,15 @@ describe('知识修改（add-reviewed-knowledge 第 6 节，kb_diff 分支）', 
       const out = JSON.stringify(toOutbound(item, { ledger: e.store, snippetMax: 500 }))
       expect([out.includes(MARK), item.title.includes(MARK)]).toEqual([false, false])
       expect(listOpenItems(e.store).includes(MARK)).toBe(false)
-      // 事件只给本人：主管唤醒读 suggestion.created 与不存在的序号同一回复。
+      // 事件只给本人：降级身份读 suggestion.created 与不存在的序号同一回复。
       const created = e.store
         .eventsAfter(0, {}, 100_000)
         .find((ev) => ev.type === 'suggestion.created' && (ev.payload as { id: string }).id === id)
-      const hidden = await raw(
-        e,
-        `/v1/events/${created?.seq}`,
-        who.supervisor as Record<string, string>,
-      )
-      const missing = await raw(e, '/v1/events/999999', who.supervisor as Record<string, string>)
+      const reader = who.degraded as Record<string, string>
+      const hidden = await raw(e, `/v1/events/${created?.seq}`, reader)
+      const missing = await raw(e, '/v1/events/999999', reader)
       expect([hidden.status, hidden.text === missing.text, hidden.text.includes(MARK)]).toEqual([
-        404,
+        403,
         true,
         false,
       ])
@@ -720,9 +701,9 @@ describe('知识修改（add-reviewed-knowledge 第 6 节，kb_diff 分支）', 
   )
 })
 
-test('外部建议和取代后的新建议在单条事件、补发与实时推送中只显示固定提示', async () => {
+test('外部建议和取代后的新建议在补发与实时推送中只显示固定提示', async () => {
   const e = await setup()
-  const who = await readers(e)
+  const who = readers()
   const request = {
     workspace: WS,
     kind: 'task',
@@ -733,13 +714,7 @@ test('外部建议和取代后的新建议在单条事件、补发与实时推�
   }
   const made = await e.roleCall(FR, 'POST', '/v1/suggestions', request)
   const id = made.body.data.suggestion.id as string
-  const headers = who.supervisor as Record<string, string>
   const end = e.store.seq()
-  for (const seq of [end - 1, end]) {
-    const r = await raw(e, `/v1/events/${seq}`, headers)
-    expect(r.text.includes(id)).toBe(true)
-    expect(exited(r)).toEqual({ status: 200, leaked: false, placeholder: true })
-  }
   const stream = sseReader(
     await e.app.request('/v1/events?after=0', {
       headers: { Authorization: `Bearer ${testToken}`, ...who.degraded },

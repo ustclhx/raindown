@@ -1,8 +1,6 @@
 import {
   ACTIVITY_TEXT_MAX,
-  type ActiveDelegation,
   type Activity,
-  activeDelegation,
   CHECKERS,
   type CheckResult,
   type ClaimView,
@@ -11,7 +9,6 @@ import {
   checkTaskEvent,
   type DailyReport,
   type Database,
-  DELEGATION_ENDING_EVENTS,
   DELIVERY_ONLY_EVENT_TYPES,
   type DeliverableSpec,
   type DeliveryContract,
@@ -88,7 +85,6 @@ import {
   USER_ACTOR,
   type VisibilityTask,
   visibilityTask,
-  type WakeOrigin,
   type WakePlan,
   wakePlanOf,
   withDeliverableDefaults,
@@ -174,7 +170,7 @@ export interface AppendOptions {
   actors?: readonly (string | undefined)[]
   /**
    * 写入前在**同一事务**里执行的额外核对（只读投影，不写任何东西）：失败时整体不写。
-   * 用于必须与写入原子完成的核对，例如 `task_respond` 对调用方唤醒、委托与卡住序号的核对（D15）。
+   * 用于必须与写入原子完成的核对，例如核对任务此刻的状态。
    */
   check?: () => Result<null>
   /**
@@ -244,20 +240,6 @@ export interface InboxItemFilter {
   source?: InboxSource
   /** 默认 200。 */
   limit?: number
-}
-
-/** 唤醒任务的账本记录（`supervisor.wake_started`）。 */
-export interface WakeRecord {
-  task_id: string
-  workspace: string
-  origin: WakeOrigin
-  generation: number
-  /** `supervisor.wake_started` 事件的 seq。 */
-  seq: number
-  /** 这次唤醒合并的账本事件 seq（`supervisor.wake_started.events`，中枢写入）。 */
-  events: number[]
-  /** 合并了 PR 评论（`pr.wake_requested`）的唤醒：来源记为 instruction:pr。 */
-  source?: 'pr'
 }
 
 /**
@@ -385,8 +367,6 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   prEvent(seq: number): EventOf<'pr.event'> | null
   /** ts 不早于 since 的 pr.event，按 seq 升序（中枢启动时补处理直通）。 */
   recentPrEvents(sinceIso: string): EventOf<'pr.event'>[]
-  /** 是否已为这条 PR 事件写过同一原因（与任务）的 supervisor 唤醒请求。 */
-  prWakeRequested(prEventSeq: number, reason: string, taskId?: string): boolean
   /** 直通已处理到的最后一条 pr.event 的 seq（持久化检查点；没有时为 0）。 */
   prDispatchedUpTo(): number
   /** 这条 pr.event 是否已有直通检查点。 */
@@ -551,27 +531,6 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 只回答是否命中，不暴露名单里的值；供交付约定加载与结果单检查注入（D2、D10）。
    */
   containsKnownSecret(text: string): boolean
-  /**
-   * 该任务是否是 supervisor 唤醒任务（D1：以账本中的 `supervisor.wake_started` 为准，不看角色名或 inputs），
-   * 是则返回该事件记录的 origin、代数与 seq。
-   */
-  wakeOf(taskId: string): WakeRecord | null
-  /** 这些 seq 的事件所属的任务 id（去重）。 */
-  eventTaskIds(seqs: readonly number[]): string[]
-  /** 以某任务为 parent、由某身份创建的任务数（D4 每次唤醒建任务数）。 */
-  countChildren(parentId: string, createdBy: string): number
-  /**
-   * 本 workspace 中对某 PR（链接不区分大小写）给出 `changes_requested` 的审查任务数（D4 审查轮数）：
-   * 只统计角色在 `roles` 中、执行器为 claude-sdk 的任务的 `result.review.verdict`。
-   */
-  countChangesRequested(workspace: string, pr: string, roles: readonly string[]): number
-  /**
-   * 合并请求的资格核对（D10 第 4 步）用：workspace 中合同带 `inputs.review`，或结果中有 `kind: pr`
-   * 产物、且链接以 `/pull/<prNumber>` 结尾的任务（按创建先后，最多 limit 条）。只是预筛：PR 号是各种写法
-   * （大小写、`www.`、`:443`）共有的部分，PR 是否相同由调用方用 `samePrUrl` 判断；返回条数达到 limit 时
-   * 调用方应判为无法确认（fail-closed）。
-   */
-  prRelatedTasks(workspace: string, prNumber: number, limit: number): TaskView[]
   /** 某任务的全部事件（按 seq）。 */
   taskEvents(taskId: string): LedgerEvent[]
   /** 本任务某类事件在 beforeSeq（不含）之前的最近一条。 */
@@ -607,13 +566,6 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
     attempt: number,
     sinceIso: string,
   ): { total: number; recent: number }
-  /**
-   * 该任务当前有效的代回复委托（D15，core `activeDelegation`）：任务离开该次卡住
-   * （包括进入新的卡住）时隐式失效。调度与 task_respond 统一用它判断。
-   */
-  activeDelegation(taskId: string): ActiveDelegation | null
-  /** 该任务 `supervisor.wake_started` 的 origin；不是唤醒任务时为 null（D1、D12）。 */
-  wakeOrigin(taskId: string): WakeOrigin | null
   getNode(nodeId: string): NodeView | null
   listNodes(): NodeView[]
   getLease(leaseId: string): LeaseRecord | null
@@ -623,8 +575,6 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   /** 某任务最早一条待送达的回复。 */
   pendingReply(taskId: string): ReplyView | null
   getReply(replyId: string): ReplyView | null
-  /** 回复是否早于账本首次记录交付；只供旧账本的策略撤回回执兜底。 */
-  replyPredatesDeliveryTracking(replyId: string): boolean
   /** 某任务的全部回复（按收到先后）。 */
   taskReplies(taskId: string): ReplyView[]
   /** 任务带着回复重新排队后，下一次执行要带上的恢复信息。 */
@@ -747,7 +697,6 @@ interface TaskRow {
   blocked_json: string | null
   result_json: string | null
   created_by: string
-  origin: TaskView['origin']
   mandate_json: string | null
   branch: string | null
   worktree: string | null
@@ -1153,7 +1102,7 @@ function rowToTask(r: TaskRow): TaskView {
         : { lease_id: r.lease_id, node_id: r.lease_node_id, expires_at: r.lease_expires_at },
     result: r.result_json === null ? null : JSON.parse(r.result_json),
     created_by: r.created_by,
-    origin: r.origin ?? null,
+    origin: null,
     ...(r.mandate_json ? { mandate: JSON.parse(r.mandate_json) } : {}),
     branch: r.branch ?? null,
     worktree: r.worktree ?? null,
@@ -1189,44 +1138,24 @@ const safeJson = (text: string): unknown => {
 
 /**
  * 新事件的写入身份白名单（store 层兜底；路由层另有 user-only 等检查）：
- * - 用户的决定：指令、放行、接受 / 驳回提案、批准 / 驳回合并只接受 user；
- * - 中枢内部：唤醒、丢弃队列积压、定时触发、提案登记、合并请求登记、决策回看、代回复委托只接受 hub；
- * - `task.reply_escalated` 按 reason 区分（见 `ESCALATION_BY_USER`）：user_replied、user_dismissed
- *   在用户回复或忽略的同一次 append 中写入，只接受 user；其他原因只接受 hub；
- * - `supervisor.answered`（D11）由收件箱回复路由写入：路由以 user 身份直接写，
- *   或由中枢（hub）代为写入，取实际调用方，两者都接受。
+ * - 用户的决定（指令、回复）只接受 user；
+ * - 中枢内部的事件（定时触发、决策回看等）只接受 hub。
  */
 const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>> = {
   'user.instruction': ['user'],
-  'supervisor.release': ['user'],
-  'supervisor.queue_dropped': ['hub'],
-  'supervisor.scheduler_initialized': ['hub'],
   'schedule.fired': ['hub'],
-  'task_proposal.accepted': ['user'],
-  'task_proposal.rejected': ['user'],
-  'merge_request.approved': ['user'],
-  'merge_request.rejected': ['user'],
-  'merge_request.created': ['hub'],
-  'supervisor.wake_started': ['hub'],
-  'supervisor.answered': ['hub', 'user'],
-  'task_proposal.created': ['hub'],
   'decision.review_due': ['hub'],
   'policy.changed': ['hub'],
   'task.policy_changed': ['hub'],
-  'task.reply_delegated': ['hub'],
   'task.reply_fetched': ['hub'],
-  // observe 判断与未执行的自主动作（D10）只由中枢写入。
-  'task.reply_observed': ['hub'],
-  'supervisor.observed_action': ['hub'],
-  // 回复只有用户本人与 supervisor（经 task_respond、落在有效委托上）能写（D15）。
-  'task.replied': ['user', 'supervisor'],
+  // 回复只有用户本人能写。
+  'task.replied': ['user'],
   // PR 订阅与事件（harness-neutral D11）：只由中枢写入；用户只能取消订阅。
   'pr.subscribed': ['hub'],
   'pr.unsubscribed': ['hub', 'user'],
   'pr.event': ['hub'],
   'task.input_added': ['hub'],
   'task.input_delivered': ['hub'],
-  'pr.wake_requested': ['hub'],
   'pr.dispatched': ['hub'],
   // 角色领取（add-role-claims D10、D11、D13）：换手只给本人；到期、试单观察与结束只由中枢写入。
   'task.handed_off': ['user'],
@@ -1240,12 +1169,6 @@ const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>>
   'outcome.tallied': ['hub'],
   'outcome.judged': ['hub'],
 }
-
-/** 由用户操作结束委托的转交原因：与用户的 task_reply / 忽略同一次 append 写入，actor 为 user。 */
-const ESCALATION_BY_USER: ReadonlySet<string> = new Set(['user_replied', 'user_dismissed'])
-
-/** supervisor 保留身份（与 core 的 SUPERVISOR_ACTOR 相同）。 */
-const SUPERVISOR = 'supervisor'
 
 /**
  * 自己创建专用分支与 worktree、因而拥有任务分支的执行器（D15；docs/executors.md 适配器契约）。
@@ -1300,7 +1223,11 @@ function idempotencyKeyProblem(actor: string, key: string | undefined): Result<n
   const reserved = (k: string) => k.toLowerCase().startsWith(ROLE_KEY_PREFIX)
   if (roleId === null) {
     if (reserved(key)) {
-      return fail('failure', 'reserved_idempotency_key', '幂等键前缀 role: 保留给角色建的任务')
+      return fail(
+        'failure',
+        'reserved_idempotency_key',
+        '幂等键前缀 role: 保留给角色建的任务，请换一个前缀',
+      )
     }
     return key.length <= RAW_IDEMPOTENCY_KEY_MAX
       ? null
@@ -1438,18 +1365,7 @@ function createStore(
     !!get("SELECT 1 FROM leases WHERE task_id = ? AND state = 'active'", taskId ?? null)
   const noLease = (from: TaskStatus | null, type: string, why: string) =>
     fail('failure', 'invalid_transition', why, { from, type })
-  const replyPredatesDeliveryTracking = (replyId: string): boolean => {
-    const reply = get<{ created_seq: number }>(
-      'SELECT created_seq FROM replies WHERE id = ?',
-      replyId,
-    )
-    const firstFetched = get<{ seq: number }>(
-      "SELECT seq FROM events WHERE type = 'task.reply_fetched' AND seq < ? ORDER BY seq LIMIT 1",
-      before,
-    )
-    return !!reply && (!firstFetched || reply.created_seq < firstFetched.seq)
-  }
-  /** 待送达回复可以消费；只有交付机制之前的旧批准允许用迟到回执纠正策略撤回。 */
+  /** 只有待送达的回复可以消费。 */
   const pendingReplyOf = (
     draft: Extract<
       LedgerEventDraft,
@@ -1458,36 +1374,11 @@ function createStore(
       }
     >,
   ) => {
-    const r = get<{ task_id: string; state: string; by: string; kind: string }>(
-      'SELECT task_id, state, by, kind FROM replies WHERE id = ?',
+    const r = get<{ task_id: string; state: string }>(
+      'SELECT task_id, state FROM replies WHERE id = ?',
       draft.payload.reply_id ?? null,
     )
-    if (r && r.task_id === draft.task_id) {
-      if (r.state === 'pending') return ok(null)
-      if (
-        draft.type === 'task.unblocked' &&
-        r.state === 'dropped' &&
-        r.by === SUPERVISOR &&
-        r.kind === 'approve' &&
-        replyPredatesDeliveryTracking(draft.payload.reply_id ?? '')
-      ) {
-        const block = lastBlocked(draft.task_id)
-        if (
-          block &&
-          get(
-            `SELECT 1 FROM events WHERE task_id = ? AND type = 'task.reply_escalated'
-             AND json_extract(payload_json, '$.reason') = 'policy_changed'
-             AND json_extract(payload_json, '$.dropped_reply_id') = ?
-             AND json_extract(payload_json, '$.block_seq') = ? AND seq < ?`,
-            draft.task_id ?? null,
-            draft.payload.reply_id ?? null,
-            block.seq,
-            before,
-          )
-        )
-          return ok(null)
-      }
-    }
+    if (r && r.task_id === draft.task_id && r.state === 'pending') return ok(null)
     return invalidEvent(`回复 ${draft.payload.reply_id} 不是该任务待送达的回复`)
   }
 
@@ -1535,11 +1426,6 @@ function createStore(
       taskId,
       upto,
     ).map(rowToEvent)
-  const currentDelegation = (taskId: string | undefined) => {
-    const t = taskId === undefined ? undefined : taskState(taskId)
-    return t && taskId !== undefined ? activeDelegation(t, taskEventsOf(taskId, before)) : null
-  }
-
   /** 该任务最近一次 task.blocked（即当前或最后一次卡住）。 */
   const lastBlocked = (taskId: string | undefined) => {
     const row = get<{ seq: number; payload_json: string }>(
@@ -1552,231 +1438,12 @@ function createStore(
       ? { seq: row.seq, payload: JSON.parse(row.payload_json) as EventPayload<'task.blocked'> }
       : null
   }
-  /** 该任务针对某次卡住的委托 / 转交事件。 */
-  const delegationOf = (
-    taskId: string | undefined,
-    blockSeq: number,
-    type: 'task.reply_delegated' | 'task.reply_escalated',
-  ) =>
-    !!get(
-      `SELECT 1 FROM events WHERE task_id = ? AND type = ?
-         AND json_extract(payload_json, '$.block_seq') = ? AND seq < ? LIMIT 1`,
-      taskId ?? null,
-      type,
-      blockSeq,
-      before,
-    )
-
-  const notDelegable = (why: string) => fail('failure', 'not_delegable', why)
-
   /** 一条 pr.event（只看校验位置之前的账本）。 */
   const prEventRow = (seq: number) => {
     if (seq >= before) return null
     const row = get<EventRow>("SELECT * FROM events WHERE seq = ? AND type = 'pr.event'", seq)
     return row ? (rowToEvent(row) as EventOf<'pr.event'>) : null
   }
-  const taskHasInput = (taskId: string | undefined, prEventSeq: number) =>
-    !!get(
-      `SELECT 1 FROM events WHERE task_id = ? AND type = 'task.input_added'
-         AND json_extract(payload_json, '$.pr_event_seq') = ? AND seq < ? LIMIT 1`,
-      taskId ?? null,
-      prEventSeq,
-      before,
-    )
-  const wakeRequested = (prEventSeq: number, reason: string, taskId?: string) =>
-    !!get(
-      `SELECT 1 FROM events WHERE type = 'pr.wake_requested'
-         AND json_extract(payload_json, '$.pr_event_seq') = ?
-         AND json_extract(payload_json, '$.reason') = ?
-         AND (task_id IS ? OR (task_id IS NULL AND ? IS NULL)) AND seq < ? LIMIT 1`,
-      prEventSeq,
-      reason,
-      taskId ?? null,
-      taskId ?? null,
-      before,
-    )
-
-  /**
-   * `task.reply_delegated` 的不变量（D15 "判定与卡住绑定"）：
-   * - block_seq 是当前这次卡住，kind 与卡住原因一致；同一次卡住只委托一次；
-   * - 卡住带 no_delegate 或 prior_reason（node_lost 遗留）时不委托；
-   * - awaiting_approval：卡住时节点持有租约；必须带 decision_id，且等于卡住上报的 decision_id、
-   *   指向本任务的 policy.decided，写于上一次离开 blocked 之后、本次卡住之前，档位为 supervisor。
-   */
-  function validateDelegation(draft: Extract<LedgerEventDraft, { type: 'task.reply_delegated' }>) {
-    const p = draft.payload
-    if (p.task_id !== draft.task_id) {
-      return invalidEvent('task.reply_delegated 的 task_id 必须与信封一致')
-    }
-    const last = lastBlocked(draft.task_id)
-    if (!last || last.seq !== p.block_seq) {
-      return invalidEvent(`block_seq ${p.block_seq} 不是该任务当前的卡住`)
-    }
-    const blocked = last.payload
-    if (blocked.reason !== p.kind) {
-      return invalidEvent(`委托的 kind ${p.kind} 与卡住原因 ${blocked.reason} 不一致`)
-    }
-    // 旧账本没有 basis 时可能已合法委托；重放保留事实，启动恢复负责转交用户。
-    // 新追加始终执行 reported 门槛，历史中显式 inferred 的记录也不豁免。
-    const legacyReplay = before !== Number.MAX_SAFE_INTEGER && blocked.basis === undefined
-    if (blocked.reason === 'question' && blocked.basis !== 'reported' && !legacyReplay) {
-      return notDelegable('推断的提问不能委托 supervisor 代答')
-    }
-    if (blocked.no_delegate === true) return notDelegable('这次卡住带 no_delegate，不能委托')
-    if (blocked.prior_reason !== undefined) {
-      return notDelegable('节点掉线后保留 prior_reason 的卡住不能委托')
-    }
-    if (
-      get(
-        `SELECT 1 FROM events WHERE task_id = ? AND seq > ? AND type IN (${[
-          ...DELEGATION_ENDING_EVENTS,
-        ]
-          .map((t) => `'${t}'`)
-          .join(', ')}) AND seq < ? LIMIT 1`,
-        draft.task_id ?? null,
-        p.block_seq,
-        before,
-      )
-    ) {
-      return notDelegable('任务已离开这次卡住（例如租约过期），不能委托')
-    }
-    if (delegationOf(draft.task_id, p.block_seq, 'task.reply_delegated')) {
-      return fail('failure', 'duplicate_delegation', `卡住 ${p.block_seq} 已经委托过`, {
-        block_seq: p.block_seq,
-      })
-    }
-    if (p.kind !== 'awaiting_approval') return ok(null)
-    if (blocked.lease_held !== undefined && blocked.lease_held !== true) {
-      return notDelegable('授权请求卡住时节点必须持有租约（lease_held）')
-    }
-    if (p.decision_id === undefined) {
-      return invalidEvent('awaiting_approval 的委托必须带 decision_id')
-    }
-    if (blocked.decision_id !== p.decision_id) {
-      return invalidEvent(`decision_id ${p.decision_id} 与卡住上报的判定不一致`)
-    }
-    const decision = get<{ type: string; task_id: string | null; payload_json: string }>(
-      'SELECT type, task_id, payload_json FROM events WHERE seq = ?',
-      p.decision_id,
-    )
-    if (decision?.type !== 'policy.decided' || decision.task_id !== draft.task_id) {
-      return invalidEvent(`decision_id ${p.decision_id} 不是本任务的策略判定`)
-    }
-    // 下界取"上一次离开 blocked"、"上一次 task.blocked"与这一轮执行开始（task.started、
-    // task.lease_expired）中最晚者：blocked → blocked 时前一次卡住期间的判定属于前一次卡住；
-    // 上一轮执行（另一个租约、可能是另一个 worker）里的判定也不能拿来委托这一轮的卡住。
-    const left =
-      get<{ seq: number | null }>(
-        `SELECT MAX(seq) AS seq FROM events WHERE task_id = ? AND seq < ?
-           AND type IN ('task.unblocked', 'task.requeued_with_reply', 'task.requeued', 'task.blocked',
-                        'task.started', 'task.lease_expired')`,
-        draft.task_id ?? null,
-        p.block_seq,
-      )?.seq ?? 0
-    if (p.decision_id <= left || p.decision_id >= p.block_seq) {
-      return invalidEvent(
-        `策略判定 ${p.decision_id} 不属于这次卡住（早于上一次离开 blocked 或上一次卡住）`,
-      )
-    }
-    // 判定之后、卡住之前本任务不能再有别的策略判定：否则卡住的可能是后一个请求（判定不能错套）。
-    if (
-      get(
-        `SELECT 1 FROM events WHERE task_id = ? AND type = 'policy.decided' AND seq > ? AND seq < ?
-           LIMIT 1`,
-        draft.task_id ?? null,
-        p.decision_id,
-        p.block_seq,
-      )
-    ) {
-      // 正常的时序（worker 连续发出多个请求），不是数据错误：按不可委托处理，调用方不必告警。
-      return notDelegable(`策略判定 ${p.decision_id} 之后、卡住之前还有别的策略判定`)
-    }
-    const level = (JSON.parse(decision.payload_json) as { level?: string }).level
-    if (level !== 'supervisor') {
-      return invalidEvent(`策略判定 ${p.decision_id} 的档位是 ${level}，不是 supervisor`)
-    }
-    return ok(null)
-  }
-
-  /**
-   * `task.replied` 与代回复委托（D15）：
-   * - supervisor 的回复必须 `via: supervisor`，且只能落在当前这次卡住上仍有效的委托上；
-   * - 其他身份不能声称 `via: supervisor`；
-   * - 委托仍有效时，用户的回复必须在同一次追加里先写 `task.reply_escalated{reason: user_replied}`
-   *   结束委托（"用户优先"），否则拒绝，避免委托在用户回复后仍被当作有效。
-   */
-  function validateReplyDelegation(draft: Extract<LedgerEventDraft, { type: 'task.replied' }>) {
-    const viaSupervisor = draft.payload.via === 'supervisor'
-    if (draft.actor === SUPERVISOR) {
-      if (!viaSupervisor) return invalidEvent('supervisor 的回复必须记为 via: supervisor')
-      const active = currentDelegation(draft.task_id)
-      if (!active || active.block_seq !== lastBlocked(draft.task_id)?.seq) {
-        return fail('failure', 'not_delegated', '这次卡住没有仍有效的 supervisor 委托')
-      }
-      // observe（D10）：判断只记录为 task.reply_observed，supervisor 的回复绝不入账、不送达。
-      if (active.observe === true) {
-        return fail(
-          'failure',
-          'not_delegated',
-          '这次委托处于 observe 模式，supervisor 的判断不能送达',
-        )
-      }
-      // 回复类型必须与委托的卡住类型一致：提问只能文字回答，授权请求只能批准或拒绝。
-      const allowed = active.kind === 'question' ? ['text'] : ['approve', 'deny']
-      if (!allowed.includes(draft.payload.kind)) {
-        return invalidEvent(
-          `委托的卡住为 ${active.kind}，supervisor 不能以 ${draft.payload.kind} 回复`,
-        )
-      }
-      return ok(null)
-    }
-    if (viaSupervisor) return invalidEvent('只有 supervisor 的回复可以记为 via: supervisor')
-    if (currentDelegation(draft.task_id)) {
-      return invalidEvent(
-        '这次卡住仍委托给 supervisor：用户回复必须在同一次追加中先写 task.reply_escalated（user_replied）',
-      )
-    }
-    return ok(null)
-  }
-
-  /**
-   * `task.reply_observed`（D10）：observe 判断只能落在当前这次卡住上仍有效的委托上，引用必须与委托一致；
-   * 信封不带 task_id（任务绑定的读取看不到它），workspace 与任务一致；判断类型与卡住类型一致。
-   */
-  function validateObserved(draft: Extract<LedgerEventDraft, { type: 'task.reply_observed' }>) {
-    const p = draft.payload
-    if (draft.task_id !== undefined) {
-      return invalidEvent('task.reply_observed 不带信封 task_id（任务 id 只写在载荷中）')
-    }
-    const t = taskState(p.task_id)
-    if (!t) return fail('failure', 'not_found', `没有任务 ${p.task_id}`)
-    if (t.workspace !== draft.workspace) {
-      return invalidEvent(`事件的 workspace ${draft.workspace} 与任务的 ${t.workspace} 不一致`)
-    }
-    if (t.status !== 'blocked') {
-      return fail('failure', 'invalid_transition', `任务状态为 ${t.status}，不能记录 observe 判断`)
-    }
-    const last = lastBlocked(p.task_id)
-    if (!last || last.seq !== p.block_seq) {
-      return invalidEvent(`block_seq ${p.block_seq} 不是该任务当前的卡住`)
-    }
-    const active = currentDelegation(p.task_id)
-    if (!active || active.block_seq !== p.block_seq || active.seq !== p.delegation_seq) {
-      return fail('failure', 'not_delegated', '这次卡住没有仍有效的 supervisor 委托')
-    }
-    if (active.kind !== p.kind || active.decision_id !== p.decision_id) {
-      return invalidEvent('observe 判断的卡住类型或策略判定与委托不一致')
-    }
-    const allowed = p.kind === 'question' ? ['answer', 'escalate'] : ['approve', 'deny', 'escalate']
-    if (!allowed.includes(p.decision)) {
-      return invalidEvent(`委托的卡住为 ${p.kind}，不能记录 ${p.decision}`)
-    }
-    if (p.decision === 'answer' && p.text === undefined) {
-      return invalidEvent('answer 的 observe 判断必须带 text')
-    }
-    return ok(null)
-  }
-
   /**
    * 建任务时的种类约束（D2、D4、D9）：交付任务的负责人本期只能是 user，必须带固定的约定副本，
    * 副本按同一算法重算的版本等于记录的版本、名字等于合同里的约定名；托管任务不能带副本。
@@ -2117,10 +1784,8 @@ function createStore(
         if (p.reason === 'question' && p.question === undefined) {
           return invalidEvent('交付任务的提问必须带问题')
         }
-        if (p.basis !== 'reported' || p.no_delegate !== true) {
-          return invalidEvent(
-            '交付任务的卡住必须是领取人上报（basis: reported）且不能代答（no_delegate: true）',
-          )
+        if (p.basis !== 'reported') {
+          return invalidEvent('交付任务的卡住必须是领取人上报（basis: reported）')
         }
         if (p.lease_held) return invalidEvent('交付任务没有租约，不能带 lease_held: true')
         const extra = NODE_BLOCKED_FIELDS.filter((k) => p[k] !== undefined)
@@ -2134,14 +1799,14 @@ function createStore(
         if (expiredBlock) return answered()
         if (draft.payload.kind !== 'text') return invalidEvent('交付任务只接受文字回复')
         const p = draft.payload
-        // 本人渠道（cli、web、telegram）照常记录；只拒绝主管代答及策略、代答专用字段。
+        // 本人渠道（cli、web、telegram）照常记录；只拒绝代答专用的字段。
         if (
           p.via === 'supervisor' ||
           p.matched_rules !== undefined ||
           p.policy_version !== undefined ||
           p.reason !== undefined
         ) {
-          return invalidEvent('交付任务的回复不能由主管代答，也不能带代答字段')
+          return invalidEvent('交付任务的回复只能由使用者本人写，不能带代答字段')
         }
         if (get('SELECT 1 FROM replies WHERE id = ?', p.reply_id)) {
           return invalidEvent(`回复 ${p.reply_id} 已存在`)
@@ -2702,7 +2367,7 @@ function createStore(
         return ok(null)
       }
       case 'task.blocked': {
-        // queued → blocked 只用于中枢判定隔离不可用（worker-credential-isolation 6.1）：不持有租约、不委托 supervisor。
+        // queued → blocked 只用于中枢判定隔离不可用（worker-credential-isolation 6.1）：不持有租约。
         if (
           task?.status === 'queued' &&
           (draft.actor !== 'hub' ||
@@ -2764,7 +2429,7 @@ function createStore(
             reply_id: pending.id,
           })
         }
-        return validateReplyDelegation(draft)
+        return ok(null)
       }
       case 'task.reply_dropped': {
         const reply = get<{ task_id: string; state: string }>(
@@ -2878,65 +2543,6 @@ function createStore(
         }
         return ok(null)
       }
-      case 'task.reply_delegated':
-        return validateDelegation(draft)
-      case 'task.reply_observed':
-        return validateObserved(draft)
-      case 'task.reply_escalated': {
-        // 身份按 reason 区分：user_replied / user_dismissed 只接受 user，其他原因只接受 hub。
-        const expected = ESCALATION_BY_USER.has(draft.payload.reason) ? 'user' : 'hub'
-        if (draft.actor !== expected) {
-          return fail(
-            'failure',
-            'actor_mismatch',
-            `reason 为 ${draft.payload.reason} 的 task.reply_escalated 只接受 ${expected} 身份写入（实际为 ${draft.actor}）`,
-            { type: draft.type, actor: draft.actor, reason: draft.payload.reason },
-          )
-        }
-        // 只能结束当前这次卡住上仍有效的委托：任务离开该次卡住（含进入新的卡住）后委托已隐式失效，
-        // 不再写转交事件（activeDelegation）。
-        const last = lastBlocked(draft.task_id)
-        if (!last || last.seq !== draft.payload.block_seq) {
-          return invalidEvent(`block_seq ${draft.payload.block_seq} 不是该任务当前的卡住`)
-        }
-        const active = currentDelegation(draft.task_id)
-        if (!active || active.block_seq !== draft.payload.block_seq) {
-          return fail('failure', 'not_delegated', '这次卡住没有仍有效的 supervisor 委托', {
-            block_seq: draft.payload.block_seq,
-          })
-        }
-        const p = draft.payload
-        if (
-          (p.dropped_reply_id !== undefined || p.to_version !== undefined) &&
-          p.reason !== 'policy_changed'
-        ) {
-          return invalidEvent('只有策略变化转交可以撤回批准或记录新策略版本')
-        }
-        if (p.dropped_reply_id !== undefined) {
-          const reply = get<{
-            task_id: string
-            state: string
-            by: string
-            kind: string
-            fetched_at: string | null
-          }>(
-            'SELECT task_id, state, by, kind, fetched_at FROM replies WHERE id = ?',
-            p.dropped_reply_id,
-          )
-          if (
-            active.kind !== 'awaiting_approval' ||
-            !reply ||
-            reply.task_id !== draft.task_id ||
-            reply.state !== 'pending' ||
-            reply.fetched_at !== null ||
-            reply.by !== SUPERVISOR ||
-            reply.kind !== 'approve'
-          ) {
-            return invalidEvent(`回复 ${p.dropped_reply_id} 不是该委托尚未送达的 supervisor 批准`)
-          }
-        }
-        return ok(null)
-      }
       case 'task.branch_reported': {
         // D15：只有自己创建并拥有任务分支的适配器上报（push_to: task_branch、gh_scope --head 据此放行，
         // 不能把工作目录里用户检出的分支当成任务分支）；只接受当前租约持有节点写入，且不可改写。
@@ -2979,47 +2585,6 @@ function createStore(
             from: task?.status ?? null,
             type: draft.type,
           })
-        }
-        return ok(null)
-      }
-      case 'supervisor.wake_started': {
-        // 必须与唤醒任务的 task.created 在同一次 appendMany 中写入（D1：唤醒身份以本事件为准，
-        // 不能留下"已建但没有 wake_started"的窗口）；这里要求任务创建后还没有其他任务事件。
-        // store 不读角色配置：唤醒调度器（supervisor/scheduler.ts）在 createTask 前用 findSupervisorRole
-        // （按 effectiveRoleKind）确认唯一的、只读的 supervisor 角色；createTask 再按有效类别只许 hub 建。
-        const p = draft.payload
-        if (p.task_id !== draft.task_id || p.workspace !== draft.workspace) {
-          return invalidEvent('supervisor.wake_started 的 task_id、workspace 必须与信封一致')
-        }
-        const dup = get<{ seq: number }>(
-          `SELECT seq FROM events WHERE type = 'supervisor.wake_started' AND task_id = ?
-             AND seq < ? LIMIT 1`,
-          draft.task_id ?? null,
-          before,
-        )
-        if (dup) {
-          return fail('failure', 'duplicate_wake', '该任务已记录为唤醒任务', { seq: dup.seq })
-        }
-        const row = get<{ created_seq: number; last_seq: number }>(
-          'SELECT created_seq, last_seq FROM tasks WHERE id = ?',
-          draft.task_id ?? null,
-        )
-        if (!row || row.created_seq !== row.last_seq) {
-          return invalidEvent('supervisor.wake_started 必须紧随唤醒任务的 task.created 写入')
-        }
-        const max = get<{ g: number | null }>(
-          `SELECT MAX(json_extract(payload_json, '$.generation')) AS g FROM events
-           WHERE type = 'supervisor.wake_started' AND workspace = ? AND seq < ?`,
-          draft.workspace ?? null,
-          before,
-        )?.g
-        if (max != null && p.generation <= max) {
-          return fail(
-            'failure',
-            'duplicate_wake',
-            `唤醒代数必须严格递增：${draft.workspace} 已有第 ${max} 代`,
-            { generation: max },
-          )
         }
         return ok(null)
       }
@@ -3088,28 +2653,6 @@ function createStore(
         }
         return ok(null)
       }
-      case 'pr.wake_requested': {
-        // 只有名单内的人类评论能唤醒 supervisor（store 兜底，调用方另有检查）。
-        const ev = prEventRow(draft.payload.pr_event_seq)
-        if (!ev || ev.workspace !== draft.workspace) {
-          return invalidEvent(
-            `pr_event_seq ${draft.payload.pr_event_seq} 不是本 workspace 的 PR 事件`,
-          )
-        }
-        if (!ev.payload.allowed || ev.payload.actor_kind !== 'human') {
-          return fail('failure', 'not_allowed_input', '只有名单内用户的人类评论能唤醒 supervisor')
-        }
-        if (draft.payload.reason !== 'no_subscriber' && draft.task_id === undefined) {
-          return invalidEvent(`reason 为 ${draft.payload.reason} 时必须带 task_id`)
-        }
-        if (draft.payload.reason === 'handback' && !taskHasInput(draft.task_id, ev.seq)) {
-          return fail('failure', 'handback_invalid', '只能交回本任务收到过的 PR 事件')
-        }
-        if (wakeRequested(ev.seq, draft.payload.reason, draft.task_id)) {
-          return fail('failure', 'duplicate_event', '这条 PR 事件已经请求过唤醒')
-        }
-        return ok(null)
-      }
       case 'pr.subscribed':
       case 'pr.unsubscribed': {
         if (normalizePrUrl(draft.payload.pr) !== draft.payload.pr) {
@@ -3144,15 +2687,6 @@ function createStore(
         return normalizePrUrl(draft.payload.pr) === draft.payload.pr
           ? ok(null)
           : invalidEvent('PR 链接必须是规范化形式')
-      case 'supervisor.scheduler_initialized':
-        // 只写一次：重复写入会让"初始化之前的事件"边界后移，丢掉真实指令。
-        // 重建时重放的事件自身已在表中：只看更早的。
-        return get(
-          `SELECT 1 FROM events WHERE type = 'supervisor.scheduler_initialized' AND seq < ? LIMIT 1`,
-          (draft as { seq?: number }).seq ?? Number.MAX_SAFE_INTEGER,
-        )
-          ? fail('failure', 'duplicate_event', '唤醒调度器已初始化')
-          : ok(null)
       case 'schedule.fired': {
         const dup = get(
           'SELECT 1 FROM schedule_fires WHERE rule_id = ? AND planned_at = ?',
@@ -3165,31 +2699,6 @@ function createStore(
       }
       default:
         return ok(null)
-    }
-  }
-
-  /** 唤醒任务的账本记录（`supervisor.wake_started`）；`wakeOf` 与 `wakeOrigin` 共用。 */
-  function wakeRecordOf(taskId: string): WakeRecord | null {
-    const r = get<{ seq: number; workspace: string; payload_json: string }>(
-      `SELECT seq, workspace, payload_json FROM events
-         WHERE type = 'supervisor.wake_started' AND task_id = ? ORDER BY seq LIMIT 1`,
-      taskId,
-    )
-    if (!r) return null
-    const p = JSON.parse(r.payload_json) as {
-      origin: WakeOrigin
-      generation: number
-      events?: number[]
-      source?: 'pr'
-    }
-    return {
-      task_id: taskId,
-      workspace: r.workspace,
-      origin: p.origin,
-      generation: p.generation,
-      seq: r.seq,
-      events: p.events ?? [],
-      ...(p.source === 'pr' ? { source: 'pr' as const } : {}),
     }
   }
 
@@ -4263,41 +3772,6 @@ function createStore(
     containsKnownSecret(text) {
       return knownOnly(text) !== text
     },
-    wakeOf: wakeRecordOf,
-    eventTaskIds(seqs) {
-      if (seqs.length === 0) return []
-      const rows = all<{ task_id: string }>(
-        `SELECT DISTINCT task_id FROM events
-         WHERE task_id IS NOT NULL AND seq IN (${seqs.map(() => '?').join(', ')})`,
-        ...seqs,
-      )
-      return rows.map((r) => r.task_id)
-    },
-    countChildren(parentId, createdBy) {
-      return (
-        get<{ n: number }>(
-          'SELECT COUNT(*) AS n FROM tasks WHERE parent = ? AND created_by = ?',
-          parentId,
-          createdBy,
-        )?.n ?? 0
-      )
-    },
-    countChangesRequested(workspace, pr, roles) {
-      if (roles.length === 0) return 0
-      return (
-        get<{ n: number }>(
-          `SELECT COUNT(*) AS n FROM tasks
-           WHERE workspace = ?
-             AND lower(json_extract(contract_json, '$.inputs.review.pr')) = lower(?)
-             AND json_extract(contract_json, '$.executor') = 'claude-sdk'
-             AND json_extract(contract_json, '$.role') IN (${roles.map(() => '?').join(', ')})
-             AND json_extract(result_json, '$.review.verdict') = 'changes_requested'`,
-          workspace,
-          pr,
-          ...roles,
-        )?.n ?? 0
-      )
-    },
     tasksForPr(workspace, pr, limit = 50, offset = 0) {
       const normalized = normalizePrUrl(pr)
       if (!normalized) return []
@@ -4386,9 +3860,6 @@ function createStore(
         limit,
       ).map((r) => rowToEvent(r) as EventOf<'pr.event'>)
     },
-    prWakeRequested(prEventSeq, reason, taskId) {
-      return wakeRequested(prEventSeq, reason, taskId)
-    },
     pendingTaskInputs(taskId, limit = 50) {
       return all<{ seq: number; pr_event_seq: number }>(
         "SELECT seq, pr_event_seq FROM task_inputs WHERE task_id = ? AND state = 'pending' ORDER BY seq LIMIT ?",
@@ -4411,14 +3882,6 @@ function createStore(
           pr,
         ).map((r) => [r.kind, r.cursor]),
       )
-    },
-    prRelatedTasks(workspace, prNumber, limit) {
-      return all<TaskRow>(
-        `${TASK_SELECT} WHERE t.id IN (SELECT task_id FROM task_prs WHERE workspace = ? AND pr_number = ?) ORDER BY t.created_seq ASC LIMIT ?`,
-        workspace,
-        Math.trunc(prNumber),
-        limit,
-      ).map(rowToTask)
     },
     taskEvents(taskId) {
       return taskEventsOf(taskId)
@@ -4494,10 +3957,6 @@ function createStore(
         ) ?? { total: 0, recent: 0 }
       )
     },
-    activeDelegation(taskId) {
-      return currentDelegation(taskId)
-    },
-    wakeOrigin: (taskId) => wakeRecordOf(taskId)?.origin ?? null,
     getNode(nodeId) {
       const r = get<NodeRow>(`${NODE_SELECT} WHERE n.node_id = ?`, nodeId)
       return r ? rowToNode(r) : null
@@ -4523,7 +3982,6 @@ function createStore(
       )
       return r ? rowToReply(r) : null
     },
-    replyPredatesDeliveryTracking,
     getReply(replyId) {
       const r = get<ReplyRow>('SELECT * FROM replies WHERE id = ?', replyId)
       return r ? rowToReply(r) : null

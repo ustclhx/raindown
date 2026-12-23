@@ -209,7 +209,6 @@ CREATE TABLE IF NOT EXISTS tasks (
   trial_run        TEXT,
   trial_part       TEXT,
   resume_json      TEXT,
-  origin           TEXT,
   mandate_json     TEXT,
   branch           TEXT,
   worktree         TEXT,
@@ -490,11 +489,10 @@ export const LEDGER_COLUMN_MIGRATIONS: ReadonlyArray<{
 }> = [
   { table: 'replies', column: 'fetched_at', ddl: 'ALTER TABLE replies ADD COLUMN fetched_at TEXT' },
   { table: 'tasks', column: 'resume_json', ddl: 'ALTER TABLE tasks ADD COLUMN resume_json TEXT' },
-  // add-m1-supervisor：task.created 的 origin（D2）与 task.branch_reported 的分支（D15）。
-  { table: 'tasks', column: 'origin', ddl: 'ALTER TABLE tasks ADD COLUMN origin TEXT' },
   { table: 'tasks', column: 'mandate_json', ddl: 'ALTER TABLE tasks ADD COLUMN mandate_json TEXT' },
+  // task.branch_reported 的分支。
   { table: 'tasks', column: 'branch', ddl: 'ALTER TABLE tasks ADD COLUMN branch TEXT' },
-  // add-m1-supervisor 5.6：task.branch_reported 一并上报的任务 worktree。
+  // task.branch_reported 一并上报的任务 worktree。
   { table: 'tasks', column: 'worktree', ddl: 'ALTER TABLE tasks ADD COLUMN worktree TEXT' },
   {
     table: 'tasks',
@@ -513,7 +511,7 @@ export const LEDGER_COLUMN_MIGRATIONS: ReadonlyArray<{
     column: 'isolation_probe_json',
     ddl: 'ALTER TABLE nodes ADD COLUMN isolation_probe_json TEXT',
   },
-  // add-m1-supervisor：supervisor 提问的选项（D11）。
+  // 收件箱提问的选项。
   {
     table: 'inbox_items',
     column: 'options_json',

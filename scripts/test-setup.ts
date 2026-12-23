@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /**
@@ -7,3 +9,10 @@ import { join } from 'node:path'
  */
 process.env.GIT_CONFIG_GLOBAL = join(import.meta.dir, 'test-gitconfig')
 process.env.GIT_CONFIG_NOSYSTEM = '1'
+
+// 即使从已配置数据目录的终端启动，漏设目录的测试也只能用临时目录。
+const testRoot = mkdtempSync(join(tmpdir(), 'raindown-test-'))
+process.env.HOME = testRoot
+process.env.RAINDOWN_HOME = join(testRoot, 'raindown-home')
+delete process.env.FLOW_HOME
+process.once('exit', () => rmSync(testRoot, { recursive: true, force: true }))

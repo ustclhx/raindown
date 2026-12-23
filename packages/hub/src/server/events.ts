@@ -33,24 +33,16 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
       return errorResponse(c, 'invalid_arguments', '事件流查询参数不合法', query.error.issues)
     }
     const { after, task_id, workspace } = query.data
-    const auth = c.get('auth')
-    // 唤醒令牌只收到所属项目里任务的事件（add-role-claims D6），补发与实时都一样；不属于任何任务的事件不推。
-    // 带了别的项目就什么都收不到（游标照常前进）。
-    const wake = auth?.kind === 'wake' ? auth.wake.workspace : undefined
-    const nothing = wake !== undefined && workspace !== undefined && workspace !== wake
-    const scope = wake ?? workspace
     const filter: EventFilter = {
       ...(task_id ? { task_id } : {}),
-      ...(scope ? { workspace: scope } : {}),
+      ...(workspace ? { workspace } : {}),
     }
     // 只给本人读的事件（知识差异）：别的读者在事件流里跳过。
     const ownerOnlyHidden = c.get('actor') !== 'user'
     const visible = (event: LedgerEvent) =>
       !(ownerOnlyHidden && ownerOnlyEvent(event)) &&
-      !nothing &&
       (!filter.task_id || event.task_id === filter.task_id) &&
-      (!filter.workspace || event.workspace === filter.workspace) &&
-      (wake === undefined || event.task_id !== undefined)
+      (!filter.workspace || event.workspace === filter.workspace)
     // 只有使用者本人收到结果单的提交键与摘要（add-role-claims D6）；带外部标记的文字按读者过出口
     // （add-observations-and-triage D12），实时与补发都走 send。
     const reader = exitReaderFrom(c)

@@ -14,7 +14,7 @@ import { defineOperation, type OpContext, requireUser } from './operation.ts'
  * 建议（add-observations-and-triage D13）：开了 `task_propose` 的角色提，使用者本人看、批、驳。
  *
  * `task_propose` 只在开了这项能力的角色会话里出现（`ROLE_CAPABILITY_TOOLS`）；列、看按调用者的范围给
- * （接口是 scoped，主管会话不列出）；批、驳只给本人（`userOnly`，MCP 不列出）。批准要带本人看详情时拿到的指纹：详情里的组合（执行人、交付约定版本、
+ * （接口是 scoped，只绑定项目的会话不列出）；批、驳只给本人（`userOnly`，MCP 不列出）。批准要带本人看详情时拿到的指纹：详情里的组合（执行人、交付约定版本、
  * 只读）变了，中枢就拒绝（`suggestion_changed`），先重新看一遍。
  */
 

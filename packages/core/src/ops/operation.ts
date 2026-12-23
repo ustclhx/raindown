@@ -14,13 +14,13 @@ export interface OpContext {
   via: 'cli' | 'mcp'
   /**
    * MCP 会话绑定（add-m1-supervisor D6；tasks 4.1）：`raindown mcp --workspace <ws> --task <id>`。
-   * 只是本地预检，经中枢的写操作最终以中枢的唤醒绑定 token 为准；见 `applyBinding`。
+   * 只是本地预检，经中枢的写操作最终以中枢的判定为准；见 `applyBinding`。
    */
   binding?: OpBinding
 }
 
 /**
- * 会话绑定：派工、唤醒会话绑定 workspace（`WorkspaceBinding`）；`raindown mcp --role <标识>`
+ * 会话绑定：派工会话与 `--workspace` 会话绑定 workspace（`WorkspaceBinding`）；`raindown mcp --role <标识>`
  * 是角色会话（`RoleBinding`，add-role-claims D7）。没有绑定的是未绑定会话。
  */
 export type OpBinding = WorkspaceBinding | RoleBinding
@@ -50,14 +50,12 @@ export interface NetworkChannel {
 
 /** MCP 会话绑定的 workspace 与任务。 */
 export interface WorkspaceBinding {
-  /** task 为 worker 的受限派工绑定；缺省沿用 supervisor 的 workspace 绑定。 */
-  kind?: 'task' | 'wake'
+  /** task 为 worker 的受限派工绑定；缺省只绑定 workspace。 */
+  kind?: 'task'
   /** 绑定的 workspace，完整引用 `ws/<id>`。 */
   workspace: string
-  /** 绑定的任务（supervisor 唤醒任务）；`task_create_managed` 未写 parent 时以它为 parent。 */
+  /** 绑定的任务；`task_create_managed` 未写 parent 时以它为 parent。 */
   task?: string
-  /** reply 唤醒（origin reply）：本地只放行只读操作与 `replyAllowed` 的操作（D15）。 */
-  replyOnly?: boolean
 }
 
 export interface Operation<I = Record<string, unknown>, O = unknown> {
@@ -95,11 +93,8 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
   fileInput?: boolean
   /**
    * 读写类别（tasks 4.1）：`read` 不受 MCP 绑定的写限制；缺省视为写类。
-   * 绑定为 reply 唤醒时，写类操作一律 `reply_only_wake`（`replyAllowed` 的除外）。
    */
   access?: 'read' | 'write'
-  /** reply 唤醒也可调用的写类操作（例如以后的 `task_respond`）。 */
-  replyAllowed?: boolean
   /**
    * 只给使用者本人（add-delivery-tasks D12）：MCP 不列出、不能按名调用；命令行在 `run` 开头
    * 调用 `requireUser(ctx)`；有中枢路由的由接口定义上的 `userOnly: true` 再拦一次。

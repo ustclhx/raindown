@@ -34,7 +34,7 @@ oh-my-pi 的用户级 MCP 配置（`~/.omp/agent/mcp.json`）：
 
 以下为本机方式：
 
-- 启动方式 `raindown mcp --role <标识>`，凭据只从环境变量 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件读取；缺了不会改用你本人的令牌，每次调用都会说明没有配置凭据。不能和 `--actor`、`--workspace`、`--task`、`--reply-only` 一起用。
+- 启动方式 `raindown mcp --role <标识>`，凭据只从环境变量 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件读取；缺了不会改用你本人的令牌，每次调用都会说明没有配置凭据。不能和 `--actor`、`--workspace`、`--task` 一起用。
 - 中枢地址只取数据目录的 `config/hub.yaml`，继承来的身份、令牌、派工和唤醒变量都不起作用。
 - 它只有六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了建任务的能力时多一个 `task_create`。能力收回立即生效，但已经打开的会话里的工具清单要重开 harness 会话才更新。
 - 配置不要手写：先建角色、签发凭据，再运行 `raindown role config <标识> --tool claude|codex|agy --credential-file <凭据文件>`，把输出的片段放进**项目目录**里的配置文件。**不要写进 harness 的全局配置**（`~/.claude.json`、`~/.codex/config.toml`、`~/.gemini/`），否则这个 harness 在所有项目里都带着这个角色的凭据。

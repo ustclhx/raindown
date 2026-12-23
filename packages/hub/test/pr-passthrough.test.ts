@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   type CreateTaskRequest,
-  defaultSupervisorConfig,
   type EventOf,
   type LeaseGrant,
   NO_ADAPTER_CAPABILITIES,
@@ -61,7 +60,6 @@ async function setup(o: Options = {}) {
   const workspace: WorkspaceInfo = {
     ref: WS,
     repos: [],
-    supervisor: defaultSupervisorConfig(),
     github: { watch: true },
   }
   const passthrough = createPrPassthrough({
@@ -622,7 +620,7 @@ describe('交回', () => {
 })
 
 describe('账本兜底', () => {
-  test('只有名单内的人类评论能唤醒 supervisor 或恢复已结束任务', async () => {
+  test('只有名单内的人类评论能恢复已结束任务', async () => {
     const s = await setup()
     const id = s.create()
     s.finish(await s.acquire())
@@ -637,16 +635,6 @@ describe('账本兜底', () => {
         { actor: 'hub' },
       ),
     )
-    expect(
-      s.ledger.append(
-        {
-          type: 'pr.wake_requested',
-          workspace: WS,
-          payload: { pr_event_seq: stranger.seq, reason: 'no_subscriber' },
-        },
-        { actor: 'hub' },
-      ),
-    ).toMatchObject({ ok: false, error: { code: 'not_allowed_input' } })
     // 已结束任务上的输入必须与恢复同一事务；即使这样写，陌生人的评论也被拒绝。
     expect(
       s.ledger.append(

@@ -1,5 +1,4 @@
 import {
-  activeDelegation,
   hasActivePrSubscription,
   isTerminalStatus,
   type LedgerEvent,
@@ -13,7 +12,7 @@ export type TaskStageReader = Pick<LedgerStore, 'getTask' | 'taskEvents'>
 
 /**
  * 终态任务没有阶段，直接返回 null，不读任何事件；未结束的任务只读一次该任务的事件，
- * 在同一份事件上计算当前有效委托与阶段。任务列表、收件箱列表与 Telegram `/inbox` 共用。
+ * 在同一份事件上计算阶段。任务列表、收件箱列表与 Telegram `/inbox` 共用。
  */
 export function readTaskStage(ledger: Pick<LedgerStore, 'taskEvents'>, task: TaskView) {
   if (isTerminalStatus(task.status)) return null
@@ -25,7 +24,7 @@ export function readTaskStage(ledger: Pick<LedgerStore, 'taskEvents'>, task: Tas
  * "有活跃订阅"由同一份事件中的 pr.subscribed / pr.unsubscribed 折叠得到（harness-neutral 8.1）。
  */
 export function stageFromEvents(task: TaskView, events: readonly LedgerEvent[]) {
-  return taskStage(task, activeDelegation(task, events), {
+  return taskStage(task, null, {
     events,
     hasActiveSubscription: hasActivePrSubscription(events),
   })

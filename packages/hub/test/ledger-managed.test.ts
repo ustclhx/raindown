@@ -132,6 +132,7 @@ describe('任务分支上报', () => {
       startTask(store, t.id)
       const r = report(store, t.id, 'main')
       expect([executor, code(r)]).toEqual([executor, 'invalid_event'])
+      if (!r.ok) expect(r.error.message).toContain('codex-orca')
       expect(taskView.parse(store.getTask(t.id)).branch).toBeNull()
     }
   })
@@ -266,12 +267,14 @@ describe('只能由中枢写的事件', () => {
 })
 
 describe('旧库补列', () => {
-  test('缺少后加的列的库打开后补齐，分支、授权依据与取件时间都能写', async () => {
+  test.each([true, false])('旧库补列并写入（原有 resume_json：%s）', async (resume) => {
     const dir = mkdtempSync(join(tmpdir(), 'raindown-ledger-columns-'))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
     const path = join(dir, 'ledger.db')
     // 从建表语句里去掉 tasks 与 replies 后加的列，造出一份更早的库。
-    const added = LEDGER_COLUMN_MIGRATIONS.filter((m) => ['tasks', 'replies'].includes(m.table))
+    const added = LEDGER_COLUMN_MIGRATIONS.filter(
+      (m) => ['tasks', 'replies'].includes(m.table) && (!resume || m.column !== 'resume_json'),
+    )
     const ddl = ['tasks', 'replies'].reduce((sql, table) => {
       const names = added.filter((m) => m.table === table).map((m) => m.column)
       return sql.replace(
@@ -292,6 +295,7 @@ describe('旧库补列', () => {
     expect(added.map((m) => m.column)).toEqual(
       expect.arrayContaining(['branch', 'worktree', 'mandate_json', 'fetched_at']),
     )
+    expect(columns(old, 'tasks').includes('resume_json')).toBe(resume)
     for (const m of added) expect(columns(old, m.table)).not.toContain(m.column)
     old.close()
 
@@ -329,6 +333,7 @@ describe('旧库补列', () => {
     })
     block(store, id)
     reply(store, id, 'r-old')
+    expect(store.getReply('r-old')).not.toHaveProperty('fetched_at')
     must(store.append(fetched(id, 'r-old'), sys))
     expect(store.getReply('r-old')?.fetched_at).toBeString()
     const reopened = await openDatabase(path)

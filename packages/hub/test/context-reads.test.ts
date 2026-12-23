@@ -5,14 +5,11 @@ import {
   type LedgerEvent,
   okBody,
   readOperation,
-  redactSecrets,
-  renderWorkerTaskPrompt,
   showTaskData,
   taskReadPointer,
   taskSectionData,
 } from '@raindown/core'
 import { createHubApp, createTaskRoutes, createTaskService } from '../src/index.ts'
-import type { WakeCaller } from '../src/server/wake-tokens.ts'
 import { anyRole, drafts, must, startTask, sys, tempLedger, WS } from './ledger-helpers.ts'
 import { authHeaders, testToken } from './server-fixtures.ts'
 
@@ -25,37 +22,12 @@ async function setup() {
   const l = await tempLedger()
   cleanups.push(l.cleanup)
   const tasks = createTaskService({ ledger: l.store, workspaceExists: () => true, roles: anyRole })
-  const wake: WakeCaller = {
-    actor: 'supervisor',
-    task_id: 'wake-1',
-    workspace: WS,
-    lease_id: 'lease-wake',
-    origin: 'instruction',
-    generation: 1,
-  }
   const global = must(
     l.store.append({ type: 'hub.rebuilt', payload: { events_replayed: 0, duration_ms: 0 } }, sys),
   )
-  const unreferenced = must(
-    l.store.append({ type: 'hub.rebuilt', payload: { events_replayed: 0, duration_ms: 0 } }, sys),
-  )
-  const ledger = {
-    ...l.store,
-    wakeOf: (id: string) =>
-      id === wake.task_id
-        ? {
-            task_id: wake.task_id,
-            workspace: WS,
-            origin: 'instruction' as const,
-            generation: 1,
-            seq: 0,
-            events: [global.seq],
-          }
-        : l.store.wakeOf(id),
-  }
+  const ledger = { ...l.store }
   const app = createHubApp({
     token: testToken,
-    wakeTokens: { authenticate: (token) => (token === 'wake-token' ? wake : null) },
     taskTokens: {
       authenticate: (token) =>
         token === 'worker-token'
@@ -70,35 +42,26 @@ async function setup() {
     },
     mount: [{ path: '/', app: createTaskRoutes({ ledger, tasks }) }],
   })
-  const read = (path: string, supervisor = false) =>
-    app.request(path, {
-      headers: supervisor ? { Authorization: 'Bearer wake-token' } : authHeaders,
-    })
-  return { ...l, ledger, tasks, app, read, global, unreferenced }
+  const read = (path: string) => app.request(path, { headers: authHeaders })
+  return { ...l, ledger, tasks, app, read, global }
 }
 
-test('event_get 按精确seq读取，user可跨workspace，wake受workspace及唤醒全局事件范围限制', async () => {
+test('event_get 按精确seq读取：user可跨workspace，降级身份一律不能按编号读', async () => {
   const s = await setup()
   const own = must(s.store.append(drafts('own')['task.created'], sys))
   const other = must(s.store.append(drafts('other', { ws: 'ws/other' })['task.created'], sys))
-  expect((await s.read(`/v1/events/${own.seq}`, true)).status).toBe(200)
-  const ai = await s.app.request(`/v1/events/${own.seq}`, {
-    headers: { ...authHeaders, 'X-Raindown-Actor': 'reviewer' },
-  })
-  expect(ai.status).toBe(403)
-  expect(await ai.json()).toMatchObject({ error: { code: 'forbidden' } })
-  expect((await s.read(`/v1/events/${other.seq}`)).status).toBe(200)
-  for (const seq of [other.seq, s.unreferenced.seq]) {
-    const response = await s.read(`/v1/events/${seq}`, true)
-    expect(response.status).toBe(403)
-    expect(await response.json()).toMatchObject({ error: { code: 'forbidden' } })
+  for (const seq of [own.seq, other.seq, s.global.seq]) {
+    expect((await s.read(`/v1/events/${seq}`)).status).toBe(200)
+    const ai = await s.app.request(`/v1/events/${seq}`, {
+      headers: { ...authHeaders, 'X-Raindown-Actor': 'reviewer' },
+    })
+    expect(ai.status).toBe(403)
+    expect(await ai.json()).toMatchObject({ error: { code: 'forbidden' } })
   }
-  expect((await s.read(`/v1/events/${s.global.seq}`, true)).status).toBe(200)
   expect(await (await s.read('/v1/events/9999')).json()).toMatchObject({
     error: { code: 'not_found' },
   })
   expect((await s.read('/v1/events/0')).status).toBe(400)
-  expect((await s.read('/v1/tasks/other', true)).status).toBe(404)
 })
 
 test('event_get 保留未知事件，遮蔽历史内容中的疑似密钥；读取指针可经HubClient直接执行', async () => {
@@ -199,126 +162,4 @@ test('任务绑定event_get只读取同任务同workspace事件；越界与不�
   const wrongWorkspace = await read(own.seq)
   expect(wrongWorkspace.status).toBe(404)
   expect(await wrongWorkspace.json()).toEqual(absent)
-})
-
-test('wake task_show 对越界与不存在任务返回同样的not_found内容', async () => {
-  const s = await setup()
-  must(s.store.append(drafts('outside', { ws: 'ws/other' })['task.created'], sys))
-  const denied = await s.read('/v1/tasks/outside', true)
-  const absent = await s.read('/v1/tasks/missing', true)
-  expect(denied.status).toBe(404)
-  expect(absent.status).toBe(denied.status)
-  const hidden = await denied.text()
-  expect(JSON.parse(hidden)).toMatchObject({
-    error: { code: 'not_found', message: '没有任务 outside' },
-  })
-  expect(await absent.text()).toBe(hidden.replace('没有任务 outside', '没有任务 missing'))
-})
-
-test('PR关联读取指针按可信wake限制workspace，不能通过改写参数越界', async () => {
-  const s = await setup()
-  const pr = 'https://github.com/acme/repo/pull/31'
-  for (const [id, workspace] of [
-    ['own', WS],
-    ['foreign', 'ws/other'],
-  ] as const) {
-    const created = drafts(id, { ws: workspace })['task.created']
-    must(
-      s.store.append(
-        {
-          ...created,
-          payload: {
-            ...created.payload,
-            contract: { ...created.payload.contract, inputs: { review: { pr } } },
-          },
-        },
-        sys,
-      ),
-    )
-  }
-  const query = `pr=${encodeURIComponent(pr)}`
-  const own = await s.read(`/v1/tasks?${query}`, true)
-  expect(own.status).toBe(200)
-  const page = (await own.json()) as { data: { tasks: { id: string }[] } }
-  expect(page.data.tasks.map((task) => task.id)).toEqual(['own'])
-  // add-role-claims D6：唤醒令牌的列表一律限在所属项目，带别的项目返回空列表（原先是 404）。
-  for (const q of [
-    `${query}&workspace=ws/other`,
-    'workspace=ws/other',
-    `${query}&kind=managed&workspace=ws/other`,
-  ]) {
-    const outside = await s.read(`/v1/tasks?${q}`, true)
-    expect([q, outside.status]).toEqual([q, 200])
-    expect(await outside.json()).toEqual({ ok: true, data: { tasks: [] } })
-  }
-  const all = (await (await s.read('/v1/tasks', true)).json()) as {
-    data: { tasks: { id: string }[] }
-  }
-  expect(all.data.tasks.map((task) => task.id)).toEqual(['own'])
-})
-
-test('worker沿实际长指令指针分页读满原文，同时不能读取原始无任务事件', async () => {
-  const s = await setup()
-  const text = `${'开头'.repeat(170)} Bearer ${'a'.repeat(30)} ${'正文'.repeat(2100)}`
-  const instruction = must(
-    s.store.append(
-      {
-        type: 'user.instruction',
-        workspace: WS,
-        payload: { text, via: 'cli' },
-      },
-      { actor: 'user' },
-    ),
-  )
-  const created = drafts('own')['task.created']
-  const contract = {
-    ...created.payload.contract,
-    origin_instruction: {
-      seq: instruction.seq,
-      text: redactSecrets(text).slice(0, 4000),
-      chars: text.length,
-      read: eventReadPointer(instruction.seq).read,
-    },
-  }
-  must(s.store.append({ ...created, payload: { ...created.payload, contract } }, sys))
-  const prompt = renderWorkerTaskPrompt(contract, 'own')
-  const facts = JSON.parse(
-    prompt
-      .split('<untrusted-origin-instruction>\n')[1]
-      ?.split('\n</untrusted-origin-instruction>')[0] ?? '',
-  ) as { read: unknown }
-  const read = readOperation.parse(facts.read)
-  if (read.op !== 'task_show') throw new Error('预期本任务读取指针')
-  expect(read.args).toEqual({ id: 'own', section: 'instruction', offset: 0 })
-  const client = new HubClient({
-    home: s.dir,
-    actor: 'dev',
-    token: 'worker-token',
-    fetch: async (request) => {
-      const url = new URL(request.url)
-      return s.app.request(`${url.pathname}${url.search}`, request)
-    },
-  })
-  expect(await client.getEvent(instruction.seq)).toMatchObject({
-    ok: false,
-    error: { code: 'not_found' },
-  })
-  let offset = 0
-  let complete = ''
-  for (;;) {
-    const page = must(
-      await client.showTask(read.args.id, { section: read.args.section, offset, limit: 333 }),
-    )
-    if (!('section' in page) || page.section !== 'instruction') throw new Error('预期原文分页')
-    expect(page.instruction_seq).toBe(instruction.seq)
-    complete += page.text
-    if (!page.has_more) break
-    offset = page.next_offset as number
-  }
-  expect(complete).toBe(redactSecrets(text))
-  expect(complete).not.toContain('a'.repeat(30))
-  expect(await client.showTask('another', { section: 'instruction' })).toMatchObject({
-    ok: false,
-    error: { code: 'forbidden' },
-  })
 })

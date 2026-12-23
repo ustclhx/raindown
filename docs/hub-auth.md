@@ -8,7 +8,6 @@
 |---|---|---|
 | user token | `state/hub.token`（0600，首次启动生成） | `user`；可用 `X-Raindown-Actor` 降级为 AI 身份 |
 | 绑定 token | `raindown hub token issue <actor>` 签发，`fht_` 前缀 | 固定为签发时绑定的 actor |
-| 唤醒绑定 token | 中枢在节点领到 supervisor 唤醒任务时签发，`fwk_` 前缀（见下文"唤醒绑定 token"） | 固定为 `supervisor`，绑定该次唤醒 |
 | 角色凭据 | 为角色（能领任务的身份，`config/principals/<标识>.yaml`）签发，`fhr_` 前缀 | 固定为 `role:<标识>` |
 | 接入密钥 | 为一个数据源签发给外部系统推数据用，`fhk_` 前缀（用 `raindown source key issue` 签发，见 [data-sources.md](data-sources.md)） | 固定为 `key:<编号>`，只能往签发时的那个数据源写数据 |
 
@@ -56,7 +55,7 @@
 登记表不变。
 
 保留身份不能签发，比较时不区分大小写：`user`、`hub`、`scheduler`、`policy`、`unknown`（`User`、`HUB`
-等变体同样拒绝）；`node:` 前缀必须小写并后接合法的节点 id。`supervisor` 只由中枢按唤醒租约签发，
+等变体同样拒绝）；`node:` 前缀必须小写并后接合法的节点 id。`supervisor` 也是保留名，
 `raindown hub token issue supervisor`（含大小写变体）一律拒绝；`state/hub-tokens.json`
 中即使有这样的记录，鉴权时也返回 403 `reserved_actor`。
 
@@ -68,13 +67,12 @@
 | `hub`、`scheduler`、`policy` | 只由中枢内部写事件时使用 |
 | `unknown` | 历史占位，任何人都不能声明 |
 | `node:*` | 中枢在节点注册与租约流程中按 `node_id` 设置，或签发给 `node:<id>` 的绑定 token |
-| `supervisor` | 只由唤醒绑定 token 认定（add-m1-supervisor D6）；它也是 `kind: supervisor` 执行配置的保留名 |
+| `supervisor` | 任何人都不能用：不能声明、不能签发，登记表里手写的同名记录也不生效 |
 | `role:*` | 只由中枢按角色凭据认定；不能声明，也不能签发或绑定到普通 token |
 | `key:*` | 只由中枢按接入密钥认定；不能声明，也不能签发或绑定到普通 token，不能写任何账本事件 |
 
 user token 降级时不能声明上述任何一个（不区分大小写，包括 `node:*`、`role:*`、`key:*` 与 `supervisor`），否则 403 `reserved_actor`。
-`raindown mcp --actor` 拒绝 `supervisor` 之外的这些名字；`raindown mcp --actor supervisor` 仍可启动（claude-sdk 为唤醒任务注入），
-节点通过 `RAINDOWN_HUB_TOKEN_FILE` 把唤醒凭据文件的路径交给会话。用你本人的令牌声明 supervisor 会被拒绝。
+`raindown mcp --actor supervisor` 能启动，但经中枢的调用都会被拒绝；其他保留名在启动时就拒绝。
 
 ## 鉴权判定
 
@@ -97,10 +95,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | 接入密钥 | 带了 `X-Raindown-Expect-Role` | 403 `role_mismatch` |
 | 接入密钥 | 本次请求命中的接口不是唯一一个写数据接口，或路径里的数据源不是签发时那个 | 403 `forbidden`（在读请求体之前） |
 | 接入密钥 | 其余 | `key:<编号>` |
-| 其他 token（user、绑定、唤醒、派工） | 带了 `X-Raindown-Expect-Role` | 403 `role_mismatch` |
-| 唤醒绑定 token（有效） | 不带或 `supervisor` | `supervisor`，绑定该次唤醒 |
-| 唤醒绑定 token（有效） | 其他（包括 `user`） | 403 `actor_mismatch` |
-| 唤醒绑定 token（租约或任务已结束、中枢已重启） | 任意 | 401 `unauthorized` |
+| 其他 token（user、绑定、派工） | 带了 `X-Raindown-Expect-Role` | 403 `role_mismatch` |
 
 摘要比较为常数时间：user token 与每一条绑定记录都比较，不提前退出。
 
@@ -239,22 +234,18 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `GET /v1/tasks`、`POST /v1/tasks/:id/cancel`、`GET /v1/events`、`GET /v1/nodes`、`GET /v1/hub/status` | ✓ | ✓ | 403 `scope_denied` |
 | `GET /v1/inbox` | ✓ | ✓ | 403 `scope_denied` |
 | `POST /v1/inbox/:id/act` | 全部操作 | 仅 dismiss 且条目 `created_by` 为自己；其余 403 `user_only` | 403 `scope_denied` |
-| `POST /v1/supervisor/questions`（`ask_user`）、`POST /v1/task-proposals`（`supervisor_task_propose`）、`POST /v1/decisions/review`（`decision_review`） | 403 `role_not_allowed`（这三个操作只属于 supervisor；接受 / 驳回提案与答复提问走 `POST /v1/inbox/:id/act`，只有 user） | 仅经**唤醒绑定 token** 认证、非 reply 的 `supervisor`：只能作用于绑定的 workspace（否则 403 `workspace_mismatch`），reply 唤醒 403 `reply_only_wake`，没有唤醒绑定 403 `scope_denied`；`decision_review` 只限本次唤醒关联的决策（否则 403 `not_review_target`）；其他身份 403 `role_not_allowed` | 403 `role_not_allowed` |
-| `POST /v1/merge-requests`（`pr_merge_request`） | 403 `role_not_allowed`（只属于 supervisor；批准 / 驳回合并条目走 `POST /v1/inbox/:id/act`，只有 user） | 仅经**唤醒绑定 token** 认证、非 reply 的 `supervisor`：资格由中枢按账本核对（`merge_not_eligible`），reply 唤醒 403 `reply_only_wake`，没有唤醒绑定 403 `scope_denied`；其他身份 403 `role_not_allowed` | 403 `scope_denied` |
-| `POST /v1/supervisor/respond`（`task_respond`） | 同上，非 supervisor 一律拒绝 | 仅经**唤醒绑定 token** 认证、**且是被分配该委托的 reply 唤醒**的 `supervisor`：核对在 store 同一事务内完成，不满足返回 `not_delegated` / `stale_block` / `invalid_arguments`；非 reply 唤醒与其他身份被拒绝 | 403 `scope_denied` |
-| `POST /v1/supervisor/wake`、`GET /v1/supervisor/status`（`raindown ask`、`raindown supervisor wake\|status`、Telegram `/ask`） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/tasks/:id/reply` | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/hub/rebuild` | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `/v1/hub/tokens`（签发、列出、撤销） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `/v1/roles`、`/v1/roles/:id`、`/v1/roles/:id/remove`、`/v1/role-credentials/:id/revoke`（角色管理） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/ui/login-code`（`raindown ui` 申请 Web 登录码） | ✓ | 403 `user_only` | 403 `scope_denied` |
-| `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query`（任务绑定的 `kb_search`、`kb_get`、`kb_query`） | 403 `scope_denied` | 403 `scope_denied`（唤醒绑定 token 同样 403 `scope_denied`） | 403 `scope_denied` |
+| `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query`（任务绑定的 `kb_search`、`kb_get`、`kb_query`） | 403 `scope_denied` | 403 `scope_denied` | 403 `scope_denied` |
 
 知识读取接口 `POST /v1/kb/search|get|query`：派工凭据（`fls_`）可检索、读取和查询，可见范围按令牌绑定任务的 workspace 计算，见下文"worker 派工绑定凭证"；角色凭据可检索、读取，不能查询，也读不到工作日志；其余身份一律 403。
 
 **节点接口的身份要求**：节点协议的写接口（注册、领取、续约、完成、ack-reply）只接受 `user`（本机节点用
-`state/hub.token`、不声明身份）与 `node:*`。user token 降级的 AI 身份、绑定给 AI 的 token、唤醒绑定 token 一律
-403 `scope_denied`：领取租约会拿到任务合同、租约令牌，领到唤醒任务时还会拿到唤醒绑定 token。唤醒绑定 token
+`state/hub.token`、不声明身份）与 `node:*`。user token 降级的 AI 身份、绑定给 AI 的 token 一律
+403 `scope_denied`：领取租约会拿到任务合同、租约令牌和派工绑定 token。派工绑定 token
 也只在调用方是 `user` 或 `node:<请求体中的 node_id>` 时随租约下发。`inbox_act` 先校验 action，再检查身份与条目的
 `created_by`；拒绝时不调用底层操作、不产生事件。via 只接受 cli、web、telegram，省略时为 cli；
 CLI 固定传 cli。读取密钥等只有用户能做的接口使用 `userOnly`，在读取请求体、调用服务之前拒绝；
@@ -277,7 +268,7 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 `raindown role config <标识> --tool claude|codex|agy|generic --network --credential-file <凭据文件路径>` 生成。
 
 - **只接受角色凭据**：`Authorization: Bearer <角色凭据>`，和其他 `/v1` 接口同一个认证。使用者令牌（含降级）、
-  普通绑定、唤醒、派工令牌 403 `forbidden`，节点令牌 403 `scope_denied`，没带或已撤销 401；身份检查未通过时不读请求体、
+  普通绑定、派工令牌 403 `forbidden`，节点令牌 403 `scope_denied`，没带或已撤销 401；身份检查未通过时不读请求体、
   不执行任何工具。认证层的错误从这里出去时说明换成固定文字（码不变），不回显请求里的身份。查询参数、Cookie、请求体里的凭据都不认。
 - **工具和本机角色会话完全相同**：清单由同一个函数按这次请求读到的最新能力生成；每次工具调用都带着同一份凭据
   在中枢内部重新请求上面对应的 `/v1` 接口，认证、可见范围、能力和撤销都由那些接口判，入口自己不做第二套判断。
@@ -298,7 +289,7 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 
 | | `--actor <名字>`（未绑定或派工会话） | `--role <标识>`（角色会话） |
 |---|---|---|
-| 凭据 | `state/hub.token`（降级声明身份），或派工、唤醒令牌文件 | 只读 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件 |
+| 凭据 | `state/hub.token`（降级声明身份），或派工令牌文件 | 只读 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件 |
 | 中枢地址 | 仅派工配置了令牌文件时采用环境里的中枢地址，其余默认取数据目录配置 | 只取数据目录 `config/hub.yaml`，环境里的地址、身份、令牌、派工变量一律不起作用 |
 | 每个请求带的身份头 | `X-Raindown-Actor` | 只带 `X-Raindown-Expect-Role: <标识>`（中枢核对凭据确实属于这个角色，不符 403 `role_mismatch`），不带声明身份 |
 | 能用的工具 | 按会话绑定列出 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了哪项能力就多一个同名工具（`task_create`、`task_propose`、`data_put`、`data_query`、`kb_propose`、`kb_research`）。没有换手、签收、退回等工具 |
@@ -317,45 +308,10 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
   网络入口则是 401、不执行任何工具，前者的那句说明不会出现在网络入口上。
 - 不要把角色会话的配置写进任何工具的全局配置：全局配置会让这个工具在所有项目里都带着这个角色的凭据。
 
-## 唤醒绑定 token（add-m1-supervisor D6）
-
-supervisor 的身份与"它是哪一次唤醒"只由中枢认定，**不信任** `raindown mcp --task`、`RAINDOWN_TASK_ID` 或 `X-Raindown-Actor`。
-
-- **签发**：节点领取租约时，如果任务是唤醒任务（以账本中的 `supervisor.wake_started` 为准，不看执行配置名或 `inputs`），
-  中枢签发一个 `fwk_` 开头的 token，随租约响应的可选字段 `lease.wake_token` 下发一次；其他任务不下发，旧节点忽略该字段。
-  唤醒凭据经文件传入，不放进环境变量（tasks 5.3）。
-  具体做法：节点把 token 写进 `state/wake/<task>.<lease_id>.token`（目录 0700、文件 0600），只把路径作为
-  `RAINDOWN_HUB_TOKEN_FILE` 交给 Raindown MCP 进程（`raindown mcp --actor supervisor --workspace <ws> --task <id>`，reply 唤醒另加
-  `--reply-only`）；`HubClient` 优先从这个文件读 token（高于 `RAINDOWN_HUB_TOKEN`），文件读不到时失败、不回退到 user token。
-  token 本身不进任何进程的 argv 与 env（Agent SDK 把 MCP 配置以 `--mcp-config` 参数传给 Claude Code，argv 对本机所有用户
-  经 `ps` 可见），也不进日志、结果与活动；Claude 会话进程的 env 不含 `RAINDOWN_HUB_TOKEN` 与 `RAINDOWN_HUB_TOKEN_FILE`。
-  任务结束（含失败、取消、放弃租约）即删除文件，节点启动时清理残留。没有下发 token 时任务 `failed(wake_token_missing)`；
-  supervisor 执行配置必须是只读配置并设 `read_scope: cwd`（`supervisorRoleProblem`），否则 doctor 报错、中枢不唤醒、执行器
-  `failed(supervisor_role_not_read)`；token 文件落在会话可读目录（cwd、任务私有目录）内时 `failed(wake_token_unsafe)`。
-  **残余风险**：同一 uid 的进程（包括沙箱外运行的 worker）仍能读这个文件，与 `state/hub.token` 对同 uid 可读属于同一已接受风险；
-  supervisor 会话本身因 `read_scope: cwd` 读不到它。改用文件后，在按用户隔离的加固部署（worker 以另一 uid 运行）中，
-  其他用户既不能经 `ps` 看到 token，也不能读 0600 的文件。
-- **绑定**：身份固定为 `supervisor`，绑定唤醒任务 id、workspace 与这次租约；中枢据此得知调用方是哪个唤醒、origin 是什么
-  （instruction、autonomous 或只能回复的 reply）。
-- **失效**：每次请求都对照账本重新核对——租约仍是 active 且未过期、属于该唤醒任务，任务未结束（done、failed、cancelled）。
-  租约结束（完成、过期、重新排队）或任务结束即失效，得到 401 `unauthorized`。明文不入账本、不落盘，中枢内存中只按 sha256
-  保存，**中枢重启后已签发的全部失效**（方向安全：该唤醒之后的 MCP 调用失败，唤醒按普通任务结束或失败）。
-- **范围**：只能作用于绑定的 workspace。
-  - 建任务：见下文 D5 检查；
-  - 取消任务：只能取消本次唤醒自己建的任务（`parent` 为该唤醒且 `created_by = supervisor`），其他 workspace 的任务
-    403 `workspace_mismatch`，其余 403 `scope_denied`；
-  - 收件箱：只能忽略本 workspace 中自己发起的条目，其他 workspace 403 `workspace_mismatch`；
-  - 节点协议接口（注册节点、领取、续约、提交、ack-reply）与策略检查一律 403 `scope_denied`（见上文"节点接口的身份要求"）；
-  - 回复任务、处理收件箱条目（接受或驳回提案、批准）、重建、签发 token 等 user-only 接口一律 403 `user_only`；
-  - 读取：任务列表与详情只限本次唤醒所属的项目。按编号能读该项目的事件和本次唤醒包含的无项目事件，代回复的判断只给代回复唤醒读。普通绑定或降级身份不能按编号读事件。收件箱列表按查询条件列出，隐藏代回复判断。
-- **节点身份被信任**：领到唤醒租约的节点拿到这次唤醒的 token，也就获得了 supervisor 身份。这与节点本来就能以
-  `node:*` 身份执行任意任务的信任边界一致（节点属于可信计算基）。
-- 日志与账本的脱敏规则识别 `fwk_` 前缀的 token。
-
 ## worker 派工绑定凭证（add-harness-neutral-coordination D2）
 
 普通任务领取租约时，中枢另外签发 `fls_` 前缀的 `dispatch_token`。它与节点续约、完成租约使用的
-`lease_token` 独立，也与 supervisor 的 `fwk_` 唤醒凭证分开。中枢只保存摘要，绑定合同中的执行配置、任务、
+`lease_token` 独立。中枢只保存摘要，绑定合同中的执行配置、任务、
 workspace、lease 与 attempt；`--actor`、`--task` 和环境变量都不能声明或改写这个绑定。
 
 每次 HTTP 请求重新检查当前活动租约、有效期、任务终态与当前 attempt；`task.attempt_ended`、重新派工、
@@ -368,8 +324,8 @@ workspace、lease 与 attempt；`--actor`、`--task` 和环境变量都不能声
 
 任务凭证只允许读取本任务详情、向本任务的 `POST /v1/tasks/:id/report` 上报、
 `GET /v1/binding` 查询可信绑定（`{kind: "task", task: {actor, task_id, workspace, lease_id, attempt}}`），
-本任务允许读取的事件和直接送达本任务的合并请求事件，以及经 `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query` 读取知识；读其他任务的事件为 404 `not_found`。任务凭据和唤醒凭据都经文件传入，不放进环境变量。
-绑定查询沿用标准的 `{ok: true, data: ...}` 响应封装；wake 凭证得到 `kind: "wake"` 与其绑定。
+本任务允许读取的事件和直接送达本任务的合并请求事件，以及经 `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query` 读取知识；读其他任务的事件为 404 `not_found`。任务凭据经文件传入，不放进环境变量。
+绑定查询沿用标准的 `{ok: true, data: ...}` 响应封装。
 任务凭证读取其他任务的详情、向其他任务上报，或调用建任务、收件箱操作等接口，返回 403 `forbidden`。
 
 ### 知识读取经中枢（add-worker-credential-isolation D3）
@@ -387,8 +343,8 @@ workspace、lease 与 attempt；`--actor`、`--task` 和环境变量都不能声
 这些上限同样出现在 CLI 与 MCP 工具的输入 schema 中（`schemas/operations/kb-*.input.schema.json`）。
 **CLI 行为变化**：`raindown kb search --limit` 超过 100，以及 `raindown kb get` 的标识以 `/` 开头、含 `.`/`..` 段、以 `.md` 结尾或含反斜杠时，改为用法错误（退出码 2），此前分别是照常执行与 `not_found`。
 
-- **只接受任务绑定令牌和角色凭据**（角色只能检索和读取，不能查询或读工作日志。以角色当前获准的项目为准，公共项目也需明确授权）：user 令牌（含降级为 AI 身份）、绑定令牌（含 `node:*`）、唤醒绑定令牌一律 403 `scope_denied`。
-  无绑定与唤醒绑定的 MCP 会话仍在本地读取。下文的租约、项目范围和日志分段规则只适用于派工凭据。令牌每次请求按账本重核，任务结束、租约失效或中枢重启后 401 `unauthorized`。
+- **只接受任务绑定令牌和角色凭据**（角色只能检索和读取，不能查询或读工作日志。以角色当前获准的项目为准，公共项目也需明确授权）：user 令牌（含降级为 AI 身份）、绑定令牌（含 `node:*`）一律 403 `scope_denied`。
+  未绑定任务的 MCP 会话仍在本地读取。下文的租约、项目范围和日志分段规则只适用于派工凭据。令牌每次请求按账本重核，任务结束、租约失效或中枢重启后 401 `unauthorized`。
 - **可见范围**由中枢按令牌绑定任务的 workspace 计算，请求中不能声明：本 workspace 加 `ws/global`。
   - 只认规范、内部知识和技能三级里格式合法的条目；旧格式文件一律不可见。外部调研默认不出现：只有能读外部内容、
     项目范围包含它的角色在检索时带 `research: true`（或按标识 `kb/get`）才看得到，原文放在包住的 `data` 里、标着未核实；
@@ -416,7 +372,7 @@ workspace、lease 与 attempt；`--actor`、`--task` 和环境变量都不能声
 仅通过 `ExecutorContext.leaseTokenFile` 向适配器交付路径，供后续受管 MCP 配置使用；明文不放进 argv、env 或活动日志。
 MCP 通过 `RAINDOWN_LEASE_TOKEN_FILE` 读取凭证；节点通用子进程环境移除此变量，适配器仅为受管 MCP 显式设置它。
 任务结束、取消或放弃租约后删除文件；持有节点单实例锁的启动清理只删除受管目录内的 token 文件，保留任务产物且不跟随目录符号链接。
-codex-orca、codex-exec（含只读执行配置）与 claude-sdk 均注入任务绑定 MCP；supervisor 唤醒绑定保持独立。
+codex-orca、codex-exec（含只读执行配置）与 claude-sdk 均注入任务绑定 MCP。
 codex-orca 与 codex-exec 的 Codex 进程环境带有 `RAINDOWN_LEASE_TOKEN_FILE`（MCP `env_vars` 透传需要）；模型执行的 shell 命令依赖
 Codex 默认 `shell_environment_policy` 排除 `*TOKEN*` 而看不到它，适配器在执行配置之后的 `-c` 层固定该排除项，
 执行配置不能重新暴露（见 [executors.md](executors.md#适配器契约)）。claude-sdk 只在 MCP 子进程环境中设置该路径。
@@ -424,7 +380,7 @@ Codex 默认 `shell_environment_policy` 排除 `*TOKEN*` 而看不到它，适�
 
 MCP 启动时以该文件访问绑定查询；显式的 task/workspace 只用于核对，不一致时拒绝启动。任务绑定只列出
 `raindown_report`、`task_show`、`event_get`、`kb_search`、`kb_get`、`kb_query`；`task_show` 与 `event_get` 限本任务（`event_get` 另可读取直通给本任务的 PR 事件，即送达输入里的读取指针）。
-未绑定会话与 supervisor 唤醒会话沿用原工具清单，不列出 worker 的 raindown_report。
+未绑定会话沿用原工具清单，不列出 worker 的 raindown_report。
 
 ### 上报与节点消费
 
@@ -441,69 +397,41 @@ blocked 必须说明 missing/tried，failed/dropped 必须说明 reason。handba
 报告本身不改变任务状态。续约响应的可选 `report` 返回本派工最近一次未消费的报告（包括 progress），
 含 `seq`、`attempt` 与报告字段；续约请求带 `report_seq` 确认消费，写入 `task.report_consumed`，重复确认幂等。
 节点停下时合并上报与适配器推断，再以 renew.blocked 或 complete 提交状态；complete 可引用同派工的 `report_seq`，
-中枢从账本取回实际内容，拒绝不匹配的 outcome。dropped 引用以 done 结束并标记 `result.dropped`，不进入收件箱或唤醒 supervisor；
+中枢从账本取回实际内容，拒绝不匹配的 outcome。dropped 引用以 done 结束并标记 `result.dropped`，不进入收件箱；
 failed 引用走 task.failed。报告的自由文本原因保留在 `result.reported_reason`，不改变机器码 `result.reason` 的契约。
 报告中的交付物合入节点结果，保留节点已记录的产物。
 
-旧节点没有 basis 的卡住视为 inferred；推断提问直接交用户，授权委托仍按原规则判定。
+旧节点没有 basis 的卡住视为 inferred；推断提问直接交用户。
 收件箱保存完整选项标签；Telegram 每选项独占一行，按钮保留短 id 与推荐标记后将标签尾部截成 `…`，总长不超过 60 个 UTF-16 字符。
-回调只携带选项索引，从 options_json 取完整标签回复；显示截断不会改变答复。supervisor 输入使用同一结构化问题字段，仍受现有唤醒输入预算限制。
+回调只携带选项索引，从 options_json 取完整标签回复；显示截断不会改变答复。
 
-## 建任务的中枢校验（add-m1-supervisor D1、D2、D4、D5、D10）
+## 建任务的中枢校验
 
 除下文的 `creatable_by` 外，中枢对所有建任务请求还做以下检查（全部在幂等键查找之前，拒绝时不产生事件）：
 
 - **parent**：合同带 `parent` 时，任务必须存在（否则 422 `parent_not_found`）且与新任务同一 workspace（否则 403 `workspace_mismatch`），
   所有身份（包括 user 与 hub）都检查。
-- **保留幂等键**：`supervisor:` 与 `merge:` 前缀（不分大小写）只允许 hub（唤醒任务、merger 任务 `merge:<审查任务>`），`task-proposal:` 只供中枢接受任务提案时内部使用，`role:` 只用于角色建的任务（中枢存键时自动加上 `role:<标识>:`），其他身份 403 `reserved_idempotency_key`。
-- **保留能力**：非 hub 身份不能在 `requires` 中声明 `wake`（不分大小写），否则 400 `invalid_arguments`。
-- **唤醒任务作为 parent**：只有 hub、user，以及绑定该唤醒的 supervisor 可以；其他身份 403 `parent_required`。
+- **保留幂等键**：`role:` 前缀（不分大小写）只用于角色建的任务（中枢存键时自动加上 `role:<标识>:`），其他身份 403 `reserved_idempotency_key`。
 - **hub**：显式跳过 `creatable_by`（执行配置仍须已定义）。
-- **执行配置有效类别**（D9，按执行配置与合同 `executor` 取更严格者，例如只读执行配置配 `pr-merge` 执行器按 merge 算；
-  非 user 身份建的任务只要带 `verify` 至少按 write 算）：
-  `kind: supervisor`（以及名为 supervisor 的执行配置，不论能否加载）只能由 hub 创建，user 得到 403 `role_not_allowed` 并提示改用
-  `raindown supervisor wake`；`kind: merge` 只能由 hub 与 user 创建。
-- **origin**（D2）：由中枢计算并写入 `task.created`，之后不变——中枢内部调用方显式给出（接受提案）时用它；`parent` 是唤醒任务时取该唤醒的
-  origin（reply 唤醒不传）；`parent` 有 origin 时继承，但 hub、user、supervisor 之外的 AI 身份只在 parent 未结束时继承；
-  其他没有 origin。不取自合同或请求中的任何字段。
+- **执行配置有效类别**（D9，按执行配置与合同 `executor` 取更严格者；非 user 身份建的任务只要带 `verify` 至少按 write 算）：
+  名为 `supervisor` 或 `kind: supervisor` 的执行配置谁都不能用来建任务，403 `role_not_allowed`；
+  `kind: merge` 只能由 hub 与 user 创建。
 - **审查目标**（D10）：带 `inputs.review` 且执行配置是只读审查配置的任务（条件见 [executors.md](executors.md) 的审查准备），调用方写的 `goal` 被丢弃，
   改为中枢固定模板加 `focus`（模板写明 focus 不改变判定标准）。
-- **supervisor 身份**（由唤醒绑定 token 认定）依次检查：
-  0. 调用方是 reply 唤醒 → 403 `reply_only_wake`；
-  1. 合同 workspace 必须是绑定的 workspace（否则 `workspace_mismatch`）；`parent` 必须就是本次未结束的普通唤醒（否则 403 `parent_required`）；
-  2. 目标类别为 write 且唤醒 origin 为 autonomous → 403 `proposal_required`；
-  3. 目标类别为 merge 或 supervisor → 403 `role_not_allowed`；
-  4. `cwd` 与 `inputs.repo` 必须是绝对路径（或 `~/`）；先像节点一样词法 `resolve`，再 realpath，落在本 workspace 登记仓库内
-     （允许子目录）；通过后把规范化路径（登记仓库写法加 realpath 中仓库以下部分）写回合同。两者都没写时 workspace 必须恰好登记一个仓库；
-     executor 为 codex-orca 时必须恰好是登记仓库（不允许子目录，与节点一致），其他执行器允许子目录；
-     验收步骤的 `cwd` 只能是不含 `..` 的相对路径；否则 403 `repo_not_in_workspace`。节点执行前还须再核对一次（tasks 5.6）；
-  5. 上限（`supervisor.limits`）：本次唤醒已建任务数达到 `tasks_per_wake` → 429 `limit_exceeded`；新的写类任务关联的 PR 已有
-     `review_rounds` 次 `changes_requested`（只统计 `reviewer_roles` 中 claude-sdk 审查任务的 `result.review.verdict`，链接不分大小写）
-     → 429 `review_rounds_exceeded`。关联的 PR 由中枢推出：本次唤醒事件引用的任务涉及的 PR（审查的 `inputs.review.pr`、
-     `inputs.pr`、`kind: pr` 产物），加上新合同的 `inputs.pr`。数量、轮数与链深度在写入前的同步段再检查一次，并发请求不能绕过。
-- **验收命令**（D5）：非 user 身份（包括 supervisor、user token 降级的 AI 身份）建任务时，合同 `verify` 的每条命令在创建时经策略判定：
+- **验收命令**（D5）：非 user 身份（包括 user token 降级的 AI 身份）建任务时，合同 `verify` 的每条命令在创建时经策略判定：
   动作为 `tool:Verify` 加命令识别出的动作，scope 为新任务的 workspace 与执行配置，前缀严格匹配。只有 `auto` / `auto-report` 放行，
   否则 403 `verify_not_allowed`，错误中列出未通过的命令。命令的每个词都必须在白名单内：普通词（含 `--name=` 的值）先按 `,`、`=` 切段，
   每段是可带 `./` 开头的相对路径（各段以字母数字或 `_` 开头和结尾，不含 `..`）；选项只能是 `-x`、`--name`、`--name.sub` 或
   `--name=<普通词>`，单独的 `--` 作分隔符。因此 `-r/tmp/x.js`、`--require=a,/tmp/x.js`、`file:`、`@`、`~`、`%`、glob、空格与绝对路径
   都不放行；选项与值分开写时两个词分别校验。白名单只校验形态、不校验选项含义（见 policies.yaml 模板注释）。
   仓库内指向仓库外的符号链接、以及用仓库内相对路径加载代码，无法在词法上拦截（已接受的风险，见 design D15）。`tool:Verify` 是受保护的工具，`* * auto` 这类通配规则不能放行。
-  `policies.yaml` 模板中有注释掉的 `tool:Verify` 白名单；不启用时，supervisor 建的任务不能带 verify。
+  `policies.yaml` 模板中有注释掉的 `tool:Verify` 白名单；不启用时，非 user 身份建的任务不能带 verify。
 - **链深度**：user、hub 之外的身份建任务时，新任务的 `parent` 链深度超过 8（固定，不可配置）→ 429 `limit_exceeded`。
 
 **已接受的风险**：
 
-- 能读到 `state/hub.token` 的进程就是 user，它把任务挂到唤醒任务或 instruction 链上时，新任务会继承 instruction origin
-  （与下文"信任边界"一致）。唤醒绑定 token 不由 `hub.token` 派生，读到 `hub.token` 也不能伪造 supervisor 身份。
-- 同理，能读到 `state/hub.token` 的 worker（例如沙箱外运行的 Codex）以 user 身份访问中枢，**也能批准 `merge_request`
-  合并条目**（或以 user 身份直接建 merge 类任务）。合并仍要经过中枢的资格核对与 pr-merge 执行器的全部条件核对
-  （审查 approve、head 未变、检查全部通过、不是 fork PR），但"用户本人批准"这一道关口对这类进程不成立。
-  把 `hub.token` 从执行器可读范围移走留到后续变更。
-- supervisor 停用（`supervisor.enabled: false`）后，已生成的合并审批条目仍可由用户批准：批准是用户的决定，
-  资格的其余各项照常重新核对；不想合并时请驳回或忽略这些条目。
-- 持有 user token 降级或绑定 token 的 AI 身份，可以把任务挂到**任意未结束**的 instruction 任务下（不限于它自己所在的任务）
-  并继承 instruction origin；挂到唤醒任务下、或挂到已结束的任务下都不行。根治方案（要求调用方就是 parent 当前租约的执行者）
-  记在 design 的 Open Questions。
+- 能读到 `state/hub.token` 的 worker（例如沙箱外运行的 Codex）以 user 身份访问中枢，也就能做只有本人能做的事
+  （回复、批准、签收、建任意类别的任务）。把 `hub.token` 从执行器可读范围移走要靠凭证隔离，见下文。
 
 ## 执行配置创建权限（`creatable_by`）
 
@@ -620,7 +548,7 @@ raindown hub token revoke tok_0123456789ab                        # 立即生效
 ### 隔离前（`isolation.enforce` 关闭，缺省）
 
 worker 与节点以同一 Unix 用户运行。dev 等不开 harness 沙箱的执行配置（`danger-full-access`）能直接读写 Raindown 的全部状态：
-`state/hub.token`（user 令牌）、其他任务的派工令牌与唤醒令牌、账本数据库、`config/`（含 `policies.yaml`），
+`state/hub.token`（user 令牌）、其他任务的派工令牌、账本数据库、`config/`（含 `policies.yaml`），
 以及密钥私钥 `~/.config/sops/age/keys.txt`（能解密 `config/secrets.sops.yaml`），还能操作 Orca 的其他终端。
 开了 Codex 沙箱（workspace-write / read-only）的执行配置同样能**读**这些文件：Codex 沙箱缺省只限制写。
 任务绑定令牌（只能访问本任务、只列六个 MCP 工具）此时只是纵深防御，不是硬边界：被提示注入的 worker 可以绕过 Raindown 的全部授权。
@@ -635,8 +563,8 @@ worker 只持有本次派工的令牌（`run/tasks/<任务>/dispatch-tokens/<租
 | 施加层 | 用于 | 保护什么 | 不保护什么 |
 | --- | --- | --- | --- |
 | 外层 seatbelt | Codex `danger-full-access`（codex-orca、codex-exec）；claude-sdk（bash 沙箱关闭） | harness 进程及其全部子进程（含 Read 等进程内工具）：拒绝读写 raindown-home 的 `state/`、`config/`、其他任务目录与令牌，密钥私钥目录、`~/Library/LaunchAgents`、Orca 运行时目录、Orca 的 unix 套接字与 Orca 本机端口（其他本机端口不拒绝）；拒绝调试同用户进程；写入为白名单（写类任务在独立 clone 中工作，登记仓库 `.git`、shell 启动文件、`~/.gitconfig`、PATH 目录等不可写） | 网络与白名单之外的读取；harness 的登录凭证（可读，可被替换）与本任务的会话记录（可读可写）；见下文“仍然存在的边界” |
-| native（Codex permissions profile） | Codex `workspace-write`、`read-only`（codex-orca、codex-exec） | 沙箱内执行的命令：raindown-home 整体、私钥目录、用户 `~/.codex`、执行器的 CODEX_HOME 等拒绝读取，只放行本任务派工令牌；写入沿用 Codex 沙箱（`.git` hooks、config 收回只读） | Codex 进程本身及其内置工具、MCP 服务器；经审批越出沙箱的命令（批准即解除该命令的隔离，这类授权一律交给用户，supervisor 不代批） |
-| none | claude-sdk bash 沙箱开启、supervisor 唤醒会话、pr-merge（节点内执行） | — | 同“隔离前” |
+| native（Codex permissions profile） | Codex `workspace-write`、`read-only`（codex-orca、codex-exec） | 沙箱内执行的命令：raindown-home 整体、私钥目录、用户 `~/.codex`、执行器的 CODEX_HOME 等拒绝读取，只放行本任务派工令牌；写入沿用 Codex 沙箱（`.git` hooks、config 收回只读） | Codex 进程本身及其内置工具、MCP 服务器；经审批越出沙箱的命令（批准即解除该命令的隔离，这类授权一律交给用户） |
+| none | claude-sdk bash 沙箱开启、节点内执行 | — | 同“隔离前” |
 
 细节见 [executors.md「外层 seatbelt 施加」](executors.md#外层-seatbelt-施加worker-credential-isolation-4144) 与其中的「`native`」。
 执行配置可用 `isolation: required` 要求隔离，不满足时不启动 harness；升级与回滚见 [executors.md「升级到隔离」](executors.md#升级到隔离worker-credential-isolation-62)
@@ -650,7 +578,7 @@ worker 只持有本次派工的令牌（`run/tasks/<任务>/dispatch-tokens/<租
 - **harness 凭证**：`~/.codex/auth.json`（经链接）与登录钥匙串（claude-sdk）可以被 worker 读取、替换或损坏。
 - **mds**：`<DARWIN_USER_CACHE_DIR>/mds/` 中的普通文件在 harness 运行期间可被改写；节点在 harness 前后校验并重置。
 - **偏好设置**：经 cfprefsd 的偏好设置写入拦不住。
-- **不隔离的会话**：supervisor 唤醒会话（MCP 仍本地读取 raindown-home）与 pr-merge（节点内执行）不施加隔离，也不能设为 `required`。
+- **不隔离的会话**：节点内执行不施加隔离，也不能设为 `required`。
 - **native**：Codex 进程本身、MCP 服务器与经审批越出沙箱的命令不受 profile 约束；授权弹窗一律交给用户审批。
 
 它**不防**已经拿到内核或用户凭证（登录密码、sudo）的攻击者，也不限制 worker 的外网访问与 GitHub 身份（与用户共用）。

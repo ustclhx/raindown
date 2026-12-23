@@ -309,11 +309,10 @@ describe('列、看按当前范围再核', () => {
 })
 
 describe('只有本人能批或驳回', () => {
-  test('人带的助手代批、角色、降级身份、主管、agent 命令行都被拒，建议仍待批、账本不变；本人批准成功', async () => {
+  test('人带的助手代批、角色、降级身份、agent 命令行都被拒，建议仍待批、账本不变；本人批准成功', async () => {
     const e = await setup()
     const id = await proposed(e)
     const fp = await fingerprint(e, id)
-    const wake = await e.wakeToken()
     const before = seq(e)
     const req = { fingerprint: fp, assignee: 'none', readonly: false }
     const helper = await e.roleCall(HELPER, 'POST', `/v1/suggestions/${id}/approve`, req)
@@ -322,13 +321,6 @@ describe('只有本人能批或驳回', () => {
     expect([role.status, role.body.error?.code]).toEqual([403, 'forbidden'])
     const degraded = await approve(e, id, { fingerprint: fp }, e.as('claude'))
     expect([degraded.status, degraded.body.error?.code]).toEqual([403, 'user_only'])
-    const supervisor = await approve(
-      e,
-      id,
-      { fingerprint: fp },
-      { Authorization: `Bearer ${wake.token}` },
-    )
-    expect(supervisor.status).toBe(403)
     // agent 在命令行里冒用本人命令：操作自己先拒（user_only），不发请求。
     const cli = await suggestionApproveOp.run(
       { id, fingerprint: fp },

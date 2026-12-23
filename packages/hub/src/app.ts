@@ -28,7 +28,6 @@ import { createEventsApp } from './server/events.ts'
 import type { TaskTokenAuthority } from './server/lease-tokens.ts'
 import { createTokenRoutes } from './server/token-routes.ts'
 import type { HubTokenStore } from './server/tokens.ts'
-import type { WakeTokenAuthority } from './server/wake-tokens.ts'
 
 /**
  * 中枢的 HTTP 应用（design D3）。这里只定义路由，不感知运行时；
@@ -60,8 +59,6 @@ export interface HubDeps {
   token?: string
   /** 绑定 token 的存储；提供时启用绑定 token 鉴权并挂载 token 管理路由。 */
   tokens?: HubTokenStore
-  /** 唤醒绑定 token（add-m1-supervisor D6）；提供时启用 supervisor 身份的鉴权。 */
-  wakeTokens?: Pick<WakeTokenAuthority, 'authenticate'>
   taskTokens?: Pick<TaskTokenAuthority, 'authenticate'>
   /** 某任务活动租约所属的节点 id；node:* 身份据此只读自己持有租约的任务。 */
   leaseHolders?: (taskId: string) => readonly string[]
@@ -145,7 +142,6 @@ export function createHubApp(deps: HubDeps = {}): Hono {
       hubAuth({
         ...(deps.token === undefined ? {} : { token: deps.token }),
         ...(deps.tokens ? { tokens: deps.tokens } : {}),
-        ...(deps.wakeTokens ? { wakeTokens: deps.wakeTokens } : {}),
         ...(deps.taskTokens ? { taskTokens: deps.taskTokens } : {}),
         ...(deps.leaseHolders ? { leaseHolders: deps.leaseHolders } : {}),
         ...(deps.principals ? { principals: deps.principals } : {}),

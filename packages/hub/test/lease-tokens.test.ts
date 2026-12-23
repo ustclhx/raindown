@@ -142,13 +142,13 @@ test('HTTP 强制派工 scope，不能改 actor、task id 或调用写操作；�
     expect(response.status).toBe(403)
     expect(await response.json()).toMatchObject({ error: { code: 'forbidden' } })
   }
-  expect(
-    (
-      await app.request('/v1/binding', {
-        headers: { ...headers, 'X-Raindown-Actor': 'user' },
-      })
-    ).status,
-  ).toBe(403)
+  for (const actor of ['user', 'another-worker', 'supervisor']) {
+    const response = await app.request('/v1/binding', {
+      headers: { ...headers, 'X-Raindown-Actor': actor },
+    })
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ error: { code: 'actor_mismatch' } })
+  }
   must(e.store.append(e.d['task.lease_expired'], sys))
   expect((await app.request('/v1/binding', { headers })).status).toBe(401)
 })

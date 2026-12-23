@@ -13,7 +13,6 @@ import {
   createTaskRequest,
   decide,
   decideVerifySteps,
-  defaultSupervisorConfig,
   EXPERIENCE_MAX_ITEMS,
   type ExitReader,
   type ExperiencePack,
@@ -28,7 +27,6 @@ import {
   historyCursorFromQuery,
   type InboxVia,
   isKnownEventType,
-  isManagedTask,
   isTerminalStatus,
   isWaitingHumanStage,
   type LedgerEvent,
@@ -63,12 +61,10 @@ import {
   type ShowTaskData,
   type ShowTaskQuery,
   SUPERVISOR_ACTOR,
-  samePrUrl,
   selectExperience,
   showTaskQuery,
   type TaskBrief,
   type TaskEventOut,
-  type TaskOrigin,
   type TaskShowResponse,
   type TaskView,
   toEventOut,
@@ -77,9 +73,7 @@ import {
   unsubscribeTaskRequest,
   type VerifyStep,
   type VerifyVerdict,
-  type WakeInputs,
   type Workspace,
-  wakeInputs,
 } from '@raindown/core'
 import {
   actorPolicy,
@@ -93,16 +87,7 @@ import {
 import { auditRules } from '../policy/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { observationBriefInput, type SampleAccess } from './observation-brief.ts'
-import type { EventInput, LedgerStore, TaskListFilter, WakeRecord } from './store.ts'
-import {
-  checkRepoInWorkspace,
-  computeOrigin,
-  isTaskProposalKey,
-  prsForNewTask,
-  type RepoCheckOptions,
-  reservedCapabilitiesIn,
-  wakePrs,
-} from './supervisor-checks.ts'
+import type { LedgerStore, TaskListFilter } from './store.ts'
 import {
   HUB_ACTOR,
   isReservedIdempotencyKey,
@@ -131,9 +116,8 @@ export function workspaceCheckFromHome(home: string): WorkspaceCheck {
   }
 }
 
-/** 建任务校验需要的 workspace 信息：登记仓库与 supervisor 设置；github 缺省视为不关注 PR。 */
-export type WorkspaceInfo = Pick<Workspace, 'ref' | 'repos' | 'supervisor'> &
-  Partial<Pick<Workspace, 'github'>>
+/** 项目信息：登记仓库；github 缺省视为不关注 PR。 */
+export type WorkspaceInfo = Pick<Workspace, 'ref' | 'repos'> & Partial<Pick<Workspace, 'github'>>
 
 /** 按 ref 查 workspace：未定义时为 null。 */
 export type WorkspaceLookup = (ref: string) => Promise<WorkspaceInfo | null>
@@ -220,13 +204,6 @@ export interface TaskServiceOptions {
   workspaceExists: WorkspaceCheck
   /** 非 user 身份创建任务时用来校验角色存在与 `creatable_by`；中枢里用 `roleLookupFromHome`。 */
   roles: RoleLookup
-  /**
-   * workspace 的登记仓库与 supervisor 设置（D5 仓库检查、D4 上限、D10 审查角色）；中枢里用
-   * `workspaceLookupFromHome`。缺省时按 `workspaceExists` 判断存在，仓库为空、supervisor 取默认值。
-   */
-  workspaces?: WorkspaceLookup
-  /** 仓库检查的选项（测试注入家目录）。 */
-  repoCheck?: RepoCheckOptions
   /** 创建与手动重试时固化策略版本；生产环境注入共享策略加载器。 */
   policy?: { load(): Promise<Result<PolicyConfig>>; current?(): PolicyConfig | undefined }
   /** 验收命令的策略判定；缺省为没有规则（全部拒绝）。 */
@@ -247,50 +224,8 @@ export interface TaskServiceOptions {
 
 export interface CreateTaskOptions {
   actor: string
-  /** 仅中枢内部创建路径可指定授权来源；HTTP 与 MCP 不得取自请求。 */
-  mandateOrigin?: string
-  /** 仅中枢内部管线：从此账本任务追溯唤醒与原始指令（如 merger 的源 dev）。 */
-  mandateSourceTask?: string
-  /** 仅中枢接受提案：指令序号与所属唤醒，原文始终重读账本。 */
-  instructionSource?: { seq: number; wake: string }
   /** 幂等键；也可以写在合同的 `idempotency_key` 中（两处都给时必须一致）。 */
   idempotency_key?: string
-  /**
-   * 中枢计算出的任务来源（add-m1-supervisor D2），写入 `task.created`、之后不变。
-   * **只供中枢内部调用方传入**（调度器、提案接受等）；HTTP 路由与 MCP 不得从请求中取值。
-   * 计算规则见 D2，由后续任务（2.3）实现；缺省表示不在 supervisor 链上。
-   */
-  origin?: TaskOrigin
-  /**
-   * 只限 hub：与 `task.created` 在同一次 appendMany（同一事务、同一次通知）中写入的事件，
-   * 参数是新任务的 id。用于唤醒任务的 `supervisor.wake_started`（D1），保证租约分配等订阅者
-   * 不会看到"任务已建、但还没有 wake_started"的窗口。事件以同一身份（hub）写入。
-   */
-  withCreated?: (taskId: string) => EventInput[]
-  /** 仅 hub：在 id 分配后生成含读取指针的唤醒输入。 */
-  wakeInputs?: (taskId: string) => WakeInputs
-  /**
-   * 只限 hub：以**另一个身份**在同一事务里写入的事件——`before` 在 `task.created` 之前、`after(taskId)`
-   * 在 `withCreated` 之后。用于用户批准合并（D10）：`merge_request.approved`（actor user）、hub 建 merger、
-   * 条目关闭（actor user）三者要么一起写入，要么都不写。只在真正新建任务时写入，幂等命中时不写。
-   * 身份只能是 `user`（目前唯一的用途；需要别的身份时再放开并补核对）。
-   */
-  coWrite?: { actor: 'user'; before?: EventInput[]; after?: (taskId: string) => EventInput[] }
-  /**
-   * 调用方所在的唤醒（D6）：**只由路由按唤醒绑定 token 填入**，不取自请求体、`--task` 或请求头。
-   * actor 为 supervisor 时必须提供，其他身份不得提供。
-   */
-  wake?: { task_id: string }
-  /**
-   * 只供中枢内部调用方：即使 actor 为 user，也按非 user 身份的规则对 `verify` 逐条做策略判定（D5 第 5 步）。
-   * 接受任务提案（D11）以 user 身份建任务，但验收命令出自 supervisor 的草稿，不能借 user 身份跳过判定。
-   */
-  enforceVerify?: boolean
-  /**
-   * 只供中枢内部调用方（接受任务提案，D11）：允许使用这个保留的 `task-proposal:<id>` 幂等键。
-   * HTTP 路由与 MCP 不得传入。
-   */
-  proposalKey?: string
 }
 
 export interface CancelTaskOptions {
@@ -300,8 +235,6 @@ export interface CancelTaskOptions {
    * 不传时按非本人处理（失败即拒绝）；托管任务不看它。
    */
   caller?: Caller
-  /** 调用方所在的唤醒（D6，只由路由按唤醒绑定 token 填入）：只能取消本次唤醒建的任务。 */
-  wake?: { task_id: string; workspace: string }
   reason?: string
 }
 
@@ -309,8 +242,6 @@ export interface RetryTaskOptions {
   actor: string
   /** 同 `CancelTaskOptions.caller`：交付任务的重试只认真正的本人。 */
   caller?: Caller
-  /** 只由鉴权中间件按有效唤醒 token 填入，不接受请求体传入。 */
-  wake?: { task_id: string }
   reason?: string
 }
 
@@ -334,11 +265,8 @@ export interface GetTaskOptions {
 
 export interface TaskService {
   createTask(contractInput: unknown, opts: CreateTaskOptions): Promise<Result<CreateTaskData>>
-  /**
-   * 任务列表（本人与非角色身份）。缺省不含试单，带 `trial` 只列试单；`mine` 只给角色。
-   * `scope.workspace`：唤醒令牌所属项目（add-role-claims D6）：一律限在这个项目，带了别的项目返回空列表。
-   */
-  listTasks(filter?: unknown, scope?: { workspace: string }): Result<ListTasksData>
+  /** 任务列表（本人与非角色身份）。缺省不含试单，带 `trial` 只列试单；`mine` 只给角色。 */
+  listTasks(filter?: unknown): Result<ListTasksData>
   /** 角色的任务列表（D6、D8）：只列看得到的交付任务，筛选全在排序、计数、截页之前，返回精简列表项。 */
   roleListTasks(principal: Principal, filter?: unknown): Result<RoleTaskListData>
   /**
@@ -463,11 +391,6 @@ const invalidArguments = (
   )
 }
 
-/** 任务关联的用户原始指令序号：托管合同里固化的指令，其次是授权依据里的序号。 */
-const instructionSeqOf = (task: TaskView): number | undefined =>
-  (task.contract.kind === 'managed' ? task.contract.origin_instruction?.seq : undefined) ??
-  task.mandate?.instruction_seq
-
 export function createTaskService(o: TaskServiceOptions): TaskService {
   const { ledger } = o
   const now = o.now ?? Date.now
@@ -475,12 +398,6 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
   const newReplyId = o.newReplyId ?? generateReplyId
 
   const notFound = (id: string) => fail('failure', 'not_found', `没有任务 ${id}`)
-  const lookupWorkspace: WorkspaceLookup =
-    o.workspaces ??
-    (async (ref) =>
-      (await o.workspaceExists(ref))
-        ? { ref, repos: [], supervisor: defaultSupervisorConfig() }
-        : null)
   const verifyPolicy: VerifyPolicyCheck =
     o.verifyPolicy ?? (async (scope, steps) => ok(decideVerifySteps([], scope, steps)))
 
@@ -563,26 +480,6 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
     }
     switch (section) {
-      case 'instruction': {
-        const seq =
-          task.contract.kind === 'managed' ? task.contract.origin_instruction?.seq : undefined
-        const source = seq === undefined ? undefined : ledger.eventsAfter(seq - 1, undefined, 1)[0]
-        // 授权对象始终是本任务；原文来源必须由合同关联并再次核对，不接受调用方指定 seq。
-        const instruction =
-          source?.seq === seq &&
-          source?.type === 'user.instruction' &&
-          source.actor === USER_ACTOR &&
-          source.workspace === task.workspace
-            ? source
-            : undefined
-        const text = instruction ? redactSecrets(instruction.payload.text) : ''
-        return ok({
-          ...pagination(text.length),
-          section,
-          text: text.slice(offset, offset + limit),
-          ...(instruction ? { instruction_seq: instruction.seq } : {}),
-        })
-      }
       case 'events':
         return ok({
           ...pagination(events.length),
@@ -627,43 +524,18 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return ok({ ...pagination(tail.length), section, tail: tail.slice(offset, offset + limit) })
       }
       default:
-        // history、contract 已在开头拒绝。
+        // history、contract 已在开头拒绝；其余不认识的分段也是用法错误。
         return fail('usage', 'invalid_arguments', `不认识的 section：${section}`)
     }
   }
 
-  /** supervisor 重试的作用域（两种任务共用）：唤醒有效、不是代答唤醒、项目一致。 */
-  function retryWakeScope(task: TaskView, binding: RetryTaskOptions['wake']): Result<WakeRecord> {
-    const wake = binding ? ledger.wakeOf(binding.task_id) : null
-    const caller = wake ? ledger.getTask(wake.task_id) : null
-    if (!wake || !caller || isTerminal(caller)) {
-      return fail('failure', 'scope_denied', 'supervisor 只能经有效唤醒绑定 token 重试任务')
-    }
-    if (wake.origin === 'reply') {
-      return fail('failure', 'reply_only_wake', 'reply 唤醒只能调用 task_respond 与只读操作')
-    }
-    if (task.workspace !== wake.workspace) {
-      return fail(
-        'failure',
-        'workspace_mismatch',
-        `本次唤醒绑定 ${wake.workspace}，不能重试 ${task.workspace} 的任务`,
-      )
-    }
-    return ok(wake)
-  }
-
   /**
-   * 交付任务的重试（D7）：supervisor 先过与托管相同的作用域校验，再限本人；
-   * 本人只能重试失败的任务，写 task.requeued{manual} 回到待领；按原指派读取角色以计算计划，不读策略，也不结束派工。
+   * 交付任务的重试（D7）：只限本人，且只能重试失败的任务，写 task.requeued{manual} 回到待领；按原指派读取角色以计算计划，不读策略，也不结束派工。
    */
   async function retryDelivery(
     task: TaskView,
     opts: RetryTaskOptions,
   ): Promise<Result<RetryTaskData>> {
-    if (opts.actor === SUPERVISOR_ACTOR) {
-      const scoped = retryWakeScope(task, opts.wake)
-      if (!scoped.ok) return scoped
-    }
     const who = actorPolicy(deliveryCaller(opts), '重试交付任务')
     if (!who.ok) return who
     const input = retryTaskRequest.safeParse({ reason: opts.reason })
@@ -795,67 +667,25 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           { field: 'idempotency_key', code: 'invalid_field', message: '幂等键不一致' },
         ])
       }
-      if (
-        (opts.withCreated !== undefined ||
-          opts.coWrite !== undefined ||
-          opts.wakeInputs !== undefined) &&
-        opts.actor !== HUB_ACTOR
-      ) {
-        return fail(
-          'failure',
-          'actor_mismatch',
-          'withCreated、coWrite、wakeInputs 只限中枢（hub）使用',
-        )
-      }
-      // 类型已限定为 user；运行时再核对一次，不让别的身份借 hub 的事务写入。
-      if (opts.coWrite !== undefined && opts.coWrite.actor !== 'user') {
-        return fail('failure', 'actor_mismatch', 'coWrite 的身份只能是 user')
-      }
-      // inputs.wake 只由中枢的唤醒调度写入（D1）；其他身份携带即拒绝，避免伪造唤醒上下文。
-      if (contract.inputs?.wake !== undefined && opts.actor !== HUB_ACTOR) {
-        return fail('usage', 'invalid_arguments', 'inputs.wake 只能由中枢创建唤醒任务时写入', [
-          { field: 'inputs.wake', code: 'invalid_field', message: 'inputs.wake 只能由中枢写入' },
-        ])
-      }
       const key = opts.idempotency_key ?? contract.idempotency_key
       if (key !== undefined) contract.idempotency_key = key
       const isHub = opts.actor === HUB_ACTOR
       const isUser = opts.actor === USER_ACTOR
-      const isSupervisor = opts.actor.toLowerCase() === SUPERVISOR_ACTOR
 
-      // D3、D10：`supervisor:`、`merge:` 幂等键前缀只保留给 hub（唤醒任务、merger 任务的幂等键），防止抢注或借幂等键拿到它们。
-      // 例外：中枢接受任务提案时（`proposalKey`）以 user 身份使用 `task-proposal:<id>`，且必须恰好是该键。
-      const proposalKeyOk =
-        key !== undefined &&
-        opts.proposalKey !== undefined &&
-        isTaskProposalKey(key) &&
-        key === opts.proposalKey
-      if (key !== undefined && isReservedIdempotencyKey(key) && !proposalKeyOk) {
-        if (!isHub || isTaskProposalKey(key)) {
-          return fail(
-            'failure',
-            'reserved_idempotency_key',
-            '幂等键前缀 supervisor:、task-proposal:、merge:、role: 保留给中枢内部，请换一个前缀',
-            { field: 'idempotency_key' },
-          )
-        }
-      }
-      // 唤醒调度用的保留能力只有 hub 能声明。
-      const reservedCaps = isHub ? [] : reservedCapabilitiesIn(contract.requires)
-      if (reservedCaps.length > 0) {
+      // `role:` 幂等键前缀只给角色建的任务（add-role-claims D9），托管入口一律拒绝。
+      if (key !== undefined && isReservedIdempotencyKey(key)) {
         return fail(
-          'usage',
-          'invalid_arguments',
-          `requires 不能声明保留能力 ${reservedCaps.join('、')}（只供中枢创建唤醒任务）`,
-          [{ field: 'requires', code: 'invalid_field', message: '保留能力只供中枢使用' }],
+          'failure',
+          'reserved_idempotency_key',
+          '幂等键前缀 role: 保留给中枢内部，请换一个前缀',
+          { field: 'idempotency_key' },
         )
       }
-      // D6：supervisor 身份只由唤醒绑定 token 认定；调用方唤醒只能随该身份出现。
-      if (isSupervisor && opts.wake === undefined) {
-        return fail('failure', 'scope_denied', 'supervisor 身份只能经唤醒绑定 token 创建任务')
-      }
-      if (opts.wake !== undefined && opts.actor !== SUPERVISOR_ACTOR) {
-        return fail('failure', 'actor_mismatch', '唤醒绑定只能用于 supervisor 身份')
+      if (requestedInstruction !== undefined) {
+        const message = 'instruction_seq 已停用，请去掉这个字段，把要求写进 goal'
+        return fail('usage', 'invalid_arguments', message, [
+          { field: 'instruction_seq', code: 'invalid_field', message },
+        ])
       }
 
       // 角色创建权限（role-config `creatable_by`）：user 不受限制；hub 显式跳过（D1）；
@@ -886,11 +716,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           )
         }
       }
-      // 有效类别（D9）：supervisor 类只能由 hub 建（名为 supervisor 的角色同样按保留名处理，
-      // 角色文件有错时也不放过）；merge 类只能由 hub 与 user 建（D10）。非 user 身份带 verify 至少是 write。
+      // 有效类别（D9）：派工凭证的身份取自合同的执行配置名，保留名 supervisor 不能用来建任务
+      // （角色文件有错时也不放过）；merge 类只能由 hub 与 user 建（D10）。非 user 身份带 verify 至少是 write。
       const kind = taskKind(role, contract, { actor: opts.actor })
-      if (!isHub && (kind === 'supervisor' || contract.role.toLowerCase() === SUPERVISOR_ACTOR)) {
-        return fail('failure', 'role_not_allowed', `执行配置 ${contract.role} 只能由中枢使用`, {
+      if (kind === 'supervisor' || contract.role.toLowerCase() === SUPERVISOR_ACTOR) {
+        return fail('failure', 'role_not_allowed', `执行配置 ${contract.role} 不能用来建任务`, {
           field: 'role',
           role: contract.role,
           actor: opts.actor,
@@ -903,21 +733,6 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           `合并类任务（执行配置 ${contract.role}）只能由用户或中枢创建`,
           { field: 'role', role: contract.role, actor: opts.actor },
         )
-      }
-
-      // D5 第 0 步：调用方是 reply 唤醒 → 只能回复，不能建任务。
-      const callerWake = opts.wake ? ledger.wakeOf(opts.wake.task_id) : null
-      if (opts.wake !== undefined) {
-        if (!callerWake) {
-          return fail('failure', 'scope_denied', '调用方不是有效的唤醒任务')
-        }
-        if (callerWake.origin === 'reply') {
-          return fail(
-            'failure',
-            'reply_only_wake',
-            '代回复（reply）唤醒只能用 task_respond 与只读操作，不能建任务',
-          )
-        }
       }
 
       // D2：所有身份的 parent 都必须存在且同一 workspace。
@@ -939,90 +754,15 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           )
         }
       }
-      const parentWake = parent ? ledger.wakeOf(parent.id) : null
-      // D2：直接挂到唤醒任务下（从而取得唤醒的 origin）只允许 hub、user 与绑定该唤醒的 supervisor。
-      if (
-        parent &&
-        parentWake &&
-        !isHub &&
-        !isUser &&
-        !(callerWake && parent.id === callerWake.task_id)
-      ) {
-        return fail(
-          'failure',
-          'parent_required',
-          `只有中枢、用户与绑定该唤醒的 supervisor 能以唤醒任务 ${parent.id} 为 parent`,
-          { field: 'parent', parent: parent.id },
-        )
-      }
-
-      let workspace: WorkspaceInfo | null = null
-      const loadWorkspace = async () => {
-        workspace ??= await lookupWorkspace(contract.workspace)
-        return workspace
-      }
       const unknownWorkspace = () =>
         fail('failure', 'unknown_workspace', `workspace ${contract.workspace} 未定义`, {
           field: 'workspace',
           workspace: contract.workspace,
         })
 
-      if (callerWake) {
-        // D6：写类操作只能作用于绑定的 workspace。
-        if (contract.workspace !== callerWake.workspace) {
-          return fail(
-            'failure',
-            'workspace_mismatch',
-            `本次唤醒绑定 ${callerWake.workspace}，不能为 ${contract.workspace} 建任务`,
-            { field: 'workspace', workspace: callerWake.workspace },
-          )
-        }
-        // D5 第 1 步：parent 必须是本 workspace 未结束的普通唤醒，且就是调用方这次唤醒。
-        if (
-          !parent ||
-          !parentWake ||
-          parent.id !== callerWake.task_id ||
-          parentWake.origin === 'reply' ||
-          isTerminal(parent)
-        ) {
-          return fail(
-            'failure',
-            'parent_required',
-            'supervisor 建的任务必须以本次（未结束的）唤醒任务为 parent',
-            { field: 'parent', wake: callerWake.task_id },
-          )
-        }
-        // D5 第 2 步：autonomous 唤醒不能直接建写类任务（含带 verify 的任务）。
-        if (kind === 'write' && callerWake.origin === 'autonomous') {
-          return fail(
-            'failure',
-            'proposal_required',
-            `巡检、回看等自发工作不能直接建写类任务（执行配置 ${contract.role}${contract.verify?.length ? '，带验收命令' : ''}），请交给用户来建`,
-            { field: 'role', role: contract.role, kind },
-          )
-        }
-        // D5 第 3 步（上面的类别检查已覆盖，这里保留为显式的一步）。
-        if (kind === 'merge' || kind === 'supervisor') {
-          return fail('failure', 'role_not_allowed', `supervisor 不能创建 ${kind} 类任务`, {
-            field: 'role',
-            role: contract.role,
-            kind,
-          })
-        }
-        const ws = await loadWorkspace()
-        if (!ws) return unknownWorkspace()
-        // D5 第 4 步：cwd / inputs.repo 必须在本 workspace 登记仓库内；通过后写回规范化路径。
-        const repo = await checkRepoInWorkspace(contract, ws, o.repoCheck)
-        if (!repo.ok) return repo
-        if (repo.data.cwd !== undefined) contract.cwd = repo.data.cwd
-        if (repo.data.repo !== undefined) {
-          contract.inputs = { ...contract.inputs, repo: repo.data.repo }
-        }
-      }
-
       // D5 第 5 步：非 user 身份建任务时，每条验收命令在创建时经策略判定，只有 auto / auto-report 放行。
       const verify = contract.verify ?? []
-      if ((!isUser || opts.enforceVerify === true) && verify.length > 0) {
+      if (!isUser && verify.length > 0) {
         const verdicts = await verifyPolicy(
           { workspace: contract.workspace, role: contract.role },
           verify,
@@ -1049,43 +789,9 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         }
       }
 
-      // D4 上限与 parent 状态：全部是同步的账本查询。先查一次尽早拒绝，写入前（最后一个 await 之后）
-      // 再查一次，避免并发请求各自通过检查后一起写入。
-      const limitWs = callerWake ? await loadWorkspace() : null
-      const limits = (limitWs?.supervisor ?? defaultSupervisorConfig()).limits
-      const reviewerRoles = (limitWs?.supervisor ?? defaultSupervisorConfig()).reviewer_roles
+      // 父任务链上限是同步的账本查询：先查一次尽早拒绝，写入前（最后一个 await 之后）再查一次，
+      // 避免并发请求各自通过检查后一起写入。
       const checkLimits = (): Result<null> => {
-        if (callerWake) {
-          const wakeTask = ledger.getTask(callerWake.task_id)
-          if (!wakeTask || isTerminal(wakeTask)) {
-            return fail('failure', 'parent_required', '本次唤醒已结束，不能再建任务', {
-              field: 'parent',
-              wake: callerWake.task_id,
-            })
-          }
-          const made = ledger.countChildren(callerWake.task_id, SUPERVISOR_ACTOR)
-          if (made >= limits.tasks_per_wake) {
-            return fail(
-              'failure',
-              'limit_exceeded',
-              `本次唤醒已创建 ${made} 个任务，达到上限 ${limits.tasks_per_wake}（supervisor.limits.tasks_per_wake）`,
-              { limit: 'tasks_per_wake', max: limits.tasks_per_wake },
-            )
-          }
-          if (kind === 'write') {
-            for (const pr of prsForNewTask(contract, wakePrs(ledger, callerWake))) {
-              const rounds = ledger.countChangesRequested(contract.workspace, pr, reviewerRoles)
-              if (rounds >= limits.review_rounds) {
-                return fail(
-                  'failure',
-                  'review_rounds_exceeded',
-                  `PR ${pr} 已有 ${rounds} 次 changes_requested，达到上限 ${limits.review_rounds}（supervisor.limits.review_rounds）`,
-                  { pr, rounds, max: limits.review_rounds },
-                )
-              }
-            }
-          }
-        }
         // 父任务链的层数：user 与 hub 不受限。
         if (parent && !isUser && !isHub && parentChainTooLong(ledger, parent)) {
           return fail(
@@ -1099,155 +805,6 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
       const early = checkLimits()
       if (!early.ok) return early
-
-      // D9：选择原始指令与 mandate 共用同一个结果，原文只从账本读取。
-      const source = opts.mandateSourceTask ? ledger.getTask(opts.mandateSourceTask) : parent
-      let provenanceWake = opts.mandateSourceTask ? null : (callerWake ?? parentWake)
-      let ancestor = source
-      const seen = new Set<string>()
-      while (!provenanceWake && ancestor && !seen.has(ancestor.id)) {
-        seen.add(ancestor.id)
-        provenanceWake = ledger.wakeOf(ancestor.mandate?.wake_task ?? ancestor.id)
-        ancestor = ancestor.contract.parent ? ledger.getTask(ancestor.contract.parent) : null
-      }
-      const instructions =
-        provenanceWake?.origin === 'instruction'
-          ? provenanceWake.events.flatMap((seq) => {
-              const event = ledger.eventsAfter(seq - 1, undefined, 1)[0]
-              return event?.seq === seq &&
-                event.type === 'user.instruction' &&
-                event.actor === USER_ACTOR &&
-                event.workspace === contract.workspace
-                ? [event]
-                : []
-            })
-          : []
-      const instructionError = (message: string) =>
-        fail('usage', 'invalid_arguments', message, [
-          { field: 'instruction_seq', code: 'invalid_field', message },
-        ])
-      if (
-        requestedInstruction !== undefined &&
-        (!callerWake || !instructions.some((event) => event.seq === requestedInstruction))
-      ) {
-        return instructionError('instruction_seq 必须是本次唤醒的 user.instruction 事件')
-      }
-      if (callerWake && instructions.length > 1 && requestedInstruction === undefined) {
-        return instructionError('本次唤醒包含多条用户指令，必须指定 instruction_seq')
-      }
-      let instructionNote: string | undefined
-      const readInstruction = (seq: number) => {
-        const event = ledger.eventsAfter(seq - 1, undefined, 1)[0]
-        return event?.seq === seq &&
-          event.type === 'user.instruction' &&
-          event.actor === USER_ACTOR &&
-          event.workspace === contract.workspace
-          ? event
-          : undefined
-      }
-      let instruction =
-        requestedInstruction !== undefined
-          ? instructions.find((event) => event.seq === requestedInstruction)
-          : instructions.length === 1
-            ? instructions[0]
-            : undefined
-      const sourceInstruction = source ? instructionSeqOf(source) : undefined
-      if (
-        !callerWake &&
-        source?.contract.workspace === contract.workspace &&
-        sourceInstruction !== undefined
-      ) {
-        instruction = readInstruction(sourceInstruction)
-      }
-      if (opts.instructionSource) {
-        const sourceWake = ledger.wakeOf(opts.instructionSource.wake)
-        const event = readInstruction(opts.instructionSource.seq)
-        if (
-          !sourceWake ||
-          sourceWake.workspace !== contract.workspace ||
-          sourceWake.origin !== 'instruction' ||
-          !sourceWake.events.includes(opts.instructionSource.seq) ||
-          !event
-        ) {
-          return instructionError('提案指令必须属于提交提案的唤醒')
-        }
-        instruction = event
-        provenanceWake = sourceWake
-      } else if (
-        !instruction &&
-        instructions.length === 0 &&
-        provenanceWake?.origin === 'instruction' &&
-        callerWake?.source === 'pr'
-      ) {
-        // PR 评论引起的唤醒（instruction:pr）：新任务不继承来源任务的原始指令。
-        instructionNote = '本次唤醒来自 PR 评论，新任务不继承来源任务的原始指令'
-      } else if (
-        !instruction &&
-        instructions.length === 0 &&
-        provenanceWake?.origin === 'instruction'
-      ) {
-        const candidates = new Map<string, TaskView>()
-        const addSource = (task: TaskView | null) => {
-          if (task?.contract.workspace === contract.workspace) candidates.set(task.id, task)
-        }
-        if (opts.mandateSourceTask || !callerWake) addSource(source)
-        if (callerWake) {
-          const reviewPr = contract.inputs?.review?.pr
-          if (reviewPr) {
-            // 通过 PR 索引定位开发产物，审查重试与其他 workspace 不能成为来源。
-            for (let offset = 0; ; offset += 100) {
-              const page = ledger.tasksForPr(contract.workspace, reviewPr, 100, offset)
-              for (const task of page) {
-                if (
-                  isManagedTask(task) &&
-                  !reviewerRoles.includes(task.contract.role) &&
-                  !task.contract.inputs?.review &&
-                  ledger
-                    .taskEvents(task.id)
-                    .some(
-                      (event) =>
-                        (event.type === 'task.done' ||
-                          event.type === 'task.failed' ||
-                          event.type === 'task.cancelled') &&
-                        event.payload.result?.artifacts.some(
-                          (artifact) => artifact.kind === 'pr' && samePrUrl(artifact.ref, reviewPr),
-                        ),
-                    )
-                )
-                  addSource(task)
-              }
-              if (page.length < 100) break
-            }
-          } else {
-            for (const id of ledger.eventTaskIds(callerWake.events)) addSource(ledger.getTask(id))
-          }
-        }
-        const inherited = new Map<number, NonNullable<ReturnType<typeof readInstruction>>>()
-        for (const task of candidates.values()) {
-          const seq = instructionSeqOf(task)
-          const event = seq === undefined ? undefined : readInstruction(seq)
-          if (event) inherited.set(event.seq, event)
-        }
-        if (inherited.size === 1) instruction = inherited.values().next().value
-        else if (inherited.size > 1)
-          instructionNote = '候选任务关联多条不同用户指令，无法确定原始指令，未继承'
-      }
-      const instructionSeq = instruction?.seq
-      if (instruction) {
-        const originalText = instruction.payload.text
-        // 与 event_get 使用相同的输出遮蔽，历史指令中的疑似密钥不能经合同重新暴露。
-        const text = redactSecrets(originalText)
-        contract.origin_instruction = {
-          seq: instruction.seq,
-          text: text.slice(0, 4000),
-          ...(originalText.length > 4000
-            ? {
-                chars: originalText.length,
-                read: { op: 'event_get' as const, args: { seq: instruction.seq } },
-              }
-            : {}),
-        }
-      }
 
       // 两个建任务入口共用幂等键（D13）：跨种类或跨项目命中返回 idempotency_conflict，不返回原任务。
       const existing = () =>
@@ -1281,65 +838,31 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       })
       const mandate = {
         created_by: opts.actor,
-        origin:
-          opts.mandateOrigin ??
-          (callerWake ? `supervisor:${callerWake.origin}` : undefined) ??
-          (isHub && review !== undefined ? 'pipeline:review' : opts.actor),
-        ...(provenanceWake ? { wake_task: provenanceWake.task_id } : {}),
-        ...(instructionSeq === undefined ? {} : { instruction_seq: instructionSeq }),
-        ...(instructionNote ? { instruction_note: instructionNote } : {}),
+        origin: isHub && review !== undefined ? 'pipeline:review' : opts.actor,
         policy_version: policy.version,
         matched_rules: auditRules(creationDecision.matched_rules),
       }
 
-      // 从这里到 append 都是同步代码，不会与其他请求交错：重新检查幂等键、上限与 parent 状态。
+      // 从这里到 append 都是同步代码，不会与其他请求交错：重新检查幂等键与父任务链上限。
       const raced = existing()
       if (!raced.ok) return raced
       if (raced.data) return ok({ task: raced.data, created: false })
       const late = checkLimits()
       if (!late.ok) return late
-      const parentNow = parent ? ledger.getTask(parent.id) : null
-      const origin = computeOrigin(
-        opts.origin,
-        parentNow ? { task: parentNow, wake: parentWake } : null,
-        opts.actor,
-      )
-
       let id = newTaskId(now())
       for (let i = 0; ledger.getTask(id) !== null; i++) {
         if (i >= 5) return fail('failure', 'internal_error', '无法生成不重复的任务 id')
         id = newTaskId(now())
       }
-      if (opts.wakeInputs) {
-        const parsedWake = wakeInputs.safeParse(opts.wakeInputs(id))
-        if (!parsedWake.success)
-          return invalidArguments('唤醒输入', parsedWake.error.issues, contract)
-        contract.inputs = { ...contract.inputs, wake: parsedWake.data }
-        const wakeSecrets = checkContractSecrets(contract)
-        if (!wakeSecrets.ok) return wakeSecrets
-      }
-      const created: EventInput = {
-        type: 'task.created',
-        task_id: id,
-        workspace: contract.workspace,
-        payload: { contract, mandate, ...(origin === undefined ? {} : { origin }) },
-      }
-      const before = opts.coWrite?.before ?? []
-      const own = [created, ...(opts.withCreated?.(id) ?? [])]
-      const after = opts.coWrite?.after?.(id) ?? []
-      const co = opts.coWrite?.actor
-      const written = ledger.appendMany([...before, ...own, ...after], {
-        actor: opts.actor,
-        ...(co === undefined
-          ? {}
-          : {
-              actors: [
-                ...before.map(() => co),
-                ...own.map(() => undefined),
-                ...after.map(() => co),
-              ],
-            }),
-      })
+      const written = ledger.append(
+        {
+          type: 'task.created',
+          task_id: id,
+          workspace: contract.workspace,
+          payload: { contract, mandate },
+        },
+        { actor: opts.actor },
+      )
       if (!written.ok) return written
       const task = ledger.getTask(id)
       return task
@@ -1347,19 +870,12 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         : fail('failure', 'internal_error', '任务写入后不可见')
     },
 
-    listTasks(filter = {}, scope) {
+    listTasks(filter = {}) {
       const parsed = listTasksQuery.safeParse(filter)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, filter)
       const { stage, limit, offset = 0, trial, mine, ...query } = parsed.data
       if (mine !== undefined) {
         return fail('usage', 'invalid_arguments', 'mine 只给角色用；本人请按 status 或 stage 筛选')
-      }
-      // 唤醒令牌一律限在所属项目（D6），不论带不带 pr、kind；带了别的项目就没有可见的任务。
-      if (scope !== undefined) {
-        if (query.workspace !== undefined && query.workspace !== scope.workspace) {
-          return ok({ tasks: [] })
-        }
-        query.workspace = scope.workspace
       }
       // 缺省不含试单，带 trial 只列试单（D6），与其余筛选一样在排序、分页之前。
       const filters: TaskListFilter = { ...query, trial: trial === true ? 'only' : 'exclude' }
@@ -1485,24 +1001,9 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     cancelTask(id, opts) {
       const task = ledger.getTask(id)
       if (!task) return notFound(id)
-      // D6：唤醒身份只能作用于绑定的 workspace，且只能取消本次唤醒自己建的任务。
-      if (opts.wake) {
-        if (task.workspace !== opts.wake.workspace) {
-          return fail(
-            'failure',
-            'workspace_mismatch',
-            `本次唤醒绑定 ${opts.wake.workspace}，不能取消 ${task.workspace} 的任务`,
-          )
-        }
-        if (task.contract.parent !== opts.wake.task_id || task.created_by !== SUPERVISOR_ACTOR) {
-          return fail('failure', 'scope_denied', '唤醒只能取消本次唤醒自己创建的任务')
-        }
-      } else if (opts.actor.toLowerCase() === SUPERVISOR_ACTOR) {
-        return fail('failure', 'scope_denied', 'supervisor 身份只能经唤醒绑定 token 取消任务')
-      }
       const reason = opts.reason === undefined ? {} : { reason: opts.reason }
       const base = { task_id: id, workspace: task.workspace }
-      // 交付任务（D7）：上面的作用域检查之后只认本人；任何未结束的状态都直接取消，不经节点确认。
+      // 交付任务（D7）：只认本人；任何未结束的状态都直接取消，不经节点确认。
       // 待验收的结果单随之作废、有效领取结束（投影），卡住条目由收件箱按 task.cancelled 关闭。
       if (task.contract.kind === 'delivery') {
         const who = actorPolicy(deliveryCaller(opts), '取消交付任务')
@@ -1560,22 +1061,18 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     },
 
     async retryTask(id, opts) {
-      if (opts.actor !== USER_ACTOR && opts.actor !== SUPERVISOR_ACTOR) {
+      if (opts.actor !== USER_ACTOR) {
         // 交付任务只认本人（D7）：其他身份统一返回 user_only。
         if (ledger.getTask(id)?.contract.kind === 'delivery') {
           return actorPolicy(deliveryCaller(opts), '重试交付任务') as Result<never>
         }
         return fail('failure', 'role_not_allowed', '只有本人可以重试任务')
       }
-      if (opts.wake && opts.actor !== SUPERVISOR_ACTOR) {
-        return fail('failure', 'actor_mismatch', '唤醒绑定只能用于 supervisor 身份')
-      }
-      // 交付任务（D7）先按种类分开：唤醒的有效性、代答限制与项目照常先核，再限本人；
-      // 主管必填理由、读角色与加载策略都只属于托管分支，交付任务的拒绝路径不碰它们。
+      // 交付任务（D7）先按种类分开：加载策略只属于托管分支，交付任务的拒绝路径不碰它。
       const target = ledger.getTask(id)
       if (target?.contract.kind === 'delivery') return retryDelivery(target, opts)
       const input = retryTaskRequest.safeParse({ reason: opts.reason })
-      if (!input.success || (opts.actor === SUPERVISOR_ACTOR && !input.data.reason)) {
+      if (!input.success) {
         return fail(
           'usage',
           'invalid_arguments',
@@ -1586,21 +1083,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         )
       }
       const reason = input.data.reason
-      const before = ledger.getTask(id)
-      if (!before) return notFound(id)
-      let role: RoleForKind | null = null
-      if (opts.actor === SUPERVISOR_ACTOR && isManagedTask(before)) {
-        const found = await o.roles(before.contract.role)
-        if (!found.ok) return found
-        if (!found.data) {
-          return fail(
-            'failure',
-            'unknown_role',
-            `执行配置 ${before.contract.role} 未定义或加载失败`,
-          )
-        }
-        role = found.data
-      }
+      if (!target) return notFound(id)
       // 与建任务共用策略快照，加载失败时保留最近成功版本；这里只追溯重试依据，不增加放行门槛。
       const loadedPolicy = o.policy
         ? await o.policy.load()
@@ -1608,57 +1091,14 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const policy = loadedPolicy.ok
         ? loadedPolicy.data
         : (o.policy?.current?.() ?? { rules: [], version: policyVersion([]) })
-      // 角色与策略加载后重新读状态；此后的校验与写入之间不能 await，避免撤销并发取消或释放新租约。
+      // 策略加载后重新读状态；此后的校验与写入之间不能 await，避免撤销并发取消或释放新租约。
       const task = ledger.getTask(id)
       if (!task) return notFound(id)
       if (task.cancel_requested) {
         return fail('failure', 'cancel_requested', '任务已请求取消，不能重试')
       }
-      if (ledger.wakeOf(id)) {
-        return fail('failure', 'wake_retry_forbidden', '唤醒任务由调度器重新唤醒，不能直接重试')
-      }
       if (ledger.activeLease(id) !== null) {
         return fail('failure', 'lease_active', '任务仍持有活动租约，不能重试')
-      }
-      if (opts.actor === SUPERVISOR_ACTOR) {
-        const scoped = retryWakeScope(task, opts.wake)
-        if (!scoped.ok) return scoped
-        const wake = scoped.data
-        // 交付任务在入口已分流；这里只剩托管任务的角色与类别限制。
-        if (!isManagedTask(task)) {
-          return actorPolicy(deliveryCaller(opts), '重试交付任务') as Result<never>
-        }
-        const kind = taskKind(role, task.contract, { actor: opts.actor })
-        if (kind === 'merge' || kind === 'supervisor') {
-          return fail('failure', 'role_not_allowed', `supervisor 不能重试 ${kind} 类任务`)
-        }
-        if (kind === 'write' && wake.origin === 'autonomous') {
-          return fail('failure', 'proposal_required', '自发唤醒不能直接重试写类任务')
-        }
-        // 任务必须确实源自本 workspace 的普通唤醒；后续唤醒可以恢复前代唤醒的子孙任务。
-        // origin 由中枢固化，不能只凭用户可填写的 parent 借任意任务进入唤醒链。
-        const seen = new Set<string>()
-        let ancestor: TaskView | null = task.origin ? task : null
-        let derived = false
-        while (ancestor?.contract.parent && !seen.has(ancestor.id)) {
-          seen.add(ancestor.id)
-          if (ancestor.created_by !== SUPERVISOR_ACTOR && ancestor.created_by !== HUB_ACTOR) break
-          const parent = ledger.getTask(ancestor.contract.parent)
-          if (!parent || parent.workspace !== wake.workspace) break
-          const parentWake = ledger.wakeOf(parent.id)
-          if (parentWake) {
-            derived =
-              parent.created_by === HUB_ACTOR &&
-              parentWake.workspace === wake.workspace &&
-              parentWake.origin !== 'reply'
-            break
-          }
-          if (!parent.origin) break
-          ancestor = parent
-        }
-        if (!derived) {
-          return fail('failure', 'scope_denied', 'supervisor 只能重试本 workspace 唤醒链派生的任务')
-        }
       }
       const retryable =
         task.status === 'failed' ||
@@ -1714,7 +1154,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     },
 
     unsubscribeTask(id, body, opts) {
-      // 取消订阅只限用户本人：supervisor 与 worker 不能借此让任务错过 PR 上的请求。
+      // 取消订阅只限用户本人：worker 不能借此让任务错过 PR 上的请求。
       if (opts.actor !== USER_ACTOR) {
         return fail('failure', 'user_only', `只有用户本人可以取消 PR 订阅，当前为 ${opts.actor}`)
       }
@@ -1746,7 +1186,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     replyTask(id, body, opts) {
       // 防止 AI 自批：只接受 actor=user 的回复（与 task_reply 操作一致）。
       // 身份由鉴权中间件按 token 决定（add-m1-inbox D9），路由层的 userOnly 先拒绝；
-      // 这里保留同样的检查作为服务层的第二道防线。supervisor 代为答复只能走 task_respond（D15）。
+      // 这里保留同样的检查作为服务层的第二道防线。
       if (opts.actor !== 'user') {
         return fail(
           'failure',
@@ -1818,20 +1258,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       // 没有节点持有该任务（无头执行器已结束这一轮、或节点掉线）：带着回复重新排队（D7、D7a）。
       const requeue = ledger.activeLease(id) === null
       const session = task.blocked?.session
-      // D15 "用户优先"：这次卡住仍委托给 supervisor 时，在同一次追加里先结束委托（user_replied）。
-      // 在同一同步流程里读取委托（与 append 之间没有 await），没有委托时用户回复照常写入。
-      const delegation = ledger.activeDelegation(id)
       const written = ledger.appendMany(
         [
-          ...(delegation
-            ? [
-                {
-                  ...base,
-                  type: 'task.reply_escalated' as const,
-                  payload: { reason: 'user_replied' as const, block_seq: delegation.block_seq },
-                },
-              ]
-            : []),
           {
             ...base,
             type: 'task.replied',

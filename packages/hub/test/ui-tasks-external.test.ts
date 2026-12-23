@@ -183,7 +183,6 @@ test('外部问题在收件箱和局部刷新里标明来源，选项答复不�
       page.html.includes('含外部内容'),
     ]).toEqual([200, false, false, true])
   }
-  const wake = await e.wakeToken('instruction')
   for (const url of [
     '/ui/inbox',
     '/ui/items',
@@ -197,7 +196,7 @@ test('外部问题在收件箱和局部刷新里标明来源，选项答复不�
   ]) {
     for (const headers of [
       { Authorization: `Bearer ${testToken}`, 'X-Raindown-Actor': 'claude' },
-      ...[roleSecret(TB), wake.token, boundSecret(9)].map((token) => ({
+      ...[roleSecret(TB), boundSecret(9)].map((token) => ({
         Authorization: `Bearer ${token}`,
       })),
     ]) {

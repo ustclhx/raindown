@@ -533,7 +533,6 @@ describe('试单里的提问', () => {
           reason: 'question',
           message: '暗号写在哪',
           basis: 'reported',
-          no_delegate: true,
           question: {
             text: '暗号写在哪',
             options: [

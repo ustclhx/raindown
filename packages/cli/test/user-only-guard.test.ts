@@ -431,16 +431,9 @@ describe('本人专用守卫', () => {
     }
   }, 30_000)
 
-  const SESSIONS: Array<
-    [string, WorkspaceBinding | undefined, 'listed' | 'reply_only_wake' | 'hidden']
-  > = [
+  const SESSIONS: Array<[string, WorkspaceBinding | undefined, 'listed' | 'hidden']> = [
     ['未绑定', undefined, 'listed'],
-    ['唤醒绑定', { kind: 'wake', workspace: 'ws/product-res', task: 't-wake' }, 'listed'],
-    [
-      'reply 唤醒',
-      { kind: 'wake', workspace: 'ws/product-res', task: 't-wake', replyOnly: true },
-      'reply_only_wake',
-    ],
+    ['只绑定项目', { workspace: 'ws/product-res', task: 't-1' }, 'listed'],
     ['派工绑定', { kind: 'task', workspace: 'ws/product-res', task: 't-work' }, 'hidden'],
   ]
 
@@ -459,16 +452,13 @@ describe('本人专用守卫', () => {
             doc: { ok: false, error: { code: 'unknown_tool' } },
           })
         }
-        // inbox_act 不是本人专用：未绑定与唤醒绑定照常列出；reply 唤醒仍受写操作限制；派工绑定不列出。
+        // inbox_act 不是本人专用：未绑定与只绑定项目的会话照常列出；派工绑定不列出。
         const act = await callJson(client, 'inbox_act', { id: 'blk.42', action: 'dismiss' })
         if (inbox === 'hidden') {
           expect(names).not.toContain('inbox_act')
           expect(act.doc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
         } else {
           expect(names).toContain('inbox_act')
-          if (inbox === 'reply_only_wake') {
-            expect(act.doc).toMatchObject({ ok: false, error: { code: 'reply_only_wake' } })
-          }
         }
         if (inbox !== 'listed') expect(requests).toEqual([])
         else expect(requests.map(endpointOf)).toEqual(['inbox-act'])

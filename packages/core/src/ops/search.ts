@@ -18,7 +18,7 @@ import { defineOperation, type OpContext } from './operation.ts'
 /**
  * 任务绑定会话（worker 的派工 MCP）的知识读取经中枢执行（add-worker-credential-isolation D3）：
  * worker 侧进程不读取 raindown-home，凭证只用派工令牌文件。角色会话同样经中枢，由中枢按角色的
- * 项目范围过滤（add-role-claims D7）。无绑定与唤醒绑定仍在本地读取。
+ * 项目范围过滤（add-role-claims D7）。其余会话仍在本地读取。
  */
 const viaHub = (ctx: OpContext) => ctx.binding?.kind === 'task' || !!roleSessionOf(ctx.binding)
 

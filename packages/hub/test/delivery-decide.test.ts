@@ -31,7 +31,6 @@ import {
   deliveryQuestion,
   type Env,
   expectAnsweredVia,
-  OTHER_WS,
   REGISTERED,
   WS,
 } from './delivery-fixtures.ts'
@@ -346,7 +345,7 @@ describe('取消与重试', () => {
     )
   })
 
-  test('agent 取消交付任务：接口层 403 user_only，无事件；supervisor 唤醒先过作用域 scope_denied', async () => {
+  test('agent 取消交付任务：接口层 403 user_only，无事件', async () => {
     const e = await setup()
     const task = await e.create()
     await e.claim(task.id)
@@ -355,11 +354,6 @@ describe('取消与重试', () => {
       expect(r.status).toBe(403)
       expect(r.body.error.code).toBe('user_only')
     }
-    const wake = await e.wakeToken('instruction')
-    const viaWake = await unchanged(e, task.id, () =>
-      e.call('POST', `/v1/tasks/${task.id}/cancel`, {}, { Authorization: `Bearer ${wake.token}` }),
-    )
-    expect(viaWake.body.error.code).toBe('scope_denied')
   })
 
   test('卡住的交付任务不能重试：invalid_transition，无事件', async () => {
@@ -369,7 +363,7 @@ describe('取消与重试', () => {
     expect(r.body.error.code).toBe('invalid_transition')
   })
 
-  test('重试交付任务只认本人：先核唤醒作用域再限本人，不带理由也一样；拒绝路径不加载策略、不写账', async () => {
+  test('重试交付任务只认本人，不带理由也一样；拒绝路径不加载策略、不写账', async () => {
     let loads = 0
     const e = await setup({
       policy: {
@@ -389,26 +383,13 @@ describe('取消与重试', () => {
         reason: '缺权限',
       }),
     )
-    const same = await e.wakeToken('instruction')
-    const other = await e.wakeToken('instruction', OTHER_WS)
-    const reply = await e.wakeToken('reply')
-    // 建唤醒任务本身会加载策略；从这里开始计数。
     const before = loads
-    const viaToken = (token: string, body: Record<string, unknown>) =>
-      e.call('POST', `/v1/tasks/${task.id}/retry`, body, { Authorization: `Bearer ${token}` })
     for (const body of [{}, { reason: '再试一次' }]) {
       const ai = await unchanged(e, task.id, () =>
         e.post(`/v1/tasks/${task.id}/retry`, body, 'claude'),
       )
       expect(ai.status).toBe(403)
       expect(ai.body.error.code).toBe('user_only')
-      const bySame = await unchanged(e, task.id, () => viaToken(same.token, body))
-      expect(bySame.status).toBe(403)
-      expect(bySame.body.error.code).toBe('user_only')
-      const byOther = await unchanged(e, task.id, () => viaToken(other.token, body))
-      expect(byOther.body.error.code).toBe('workspace_mismatch')
-      const byReply = await unchanged(e, task.id, () => viaToken(reply.token, body))
-      expect(byReply.body.error.code).toBe('reply_only_wake')
     }
     expect(loads).toBe(before)
     // 本人重试照常，也不加载策略。
@@ -869,7 +850,6 @@ describe('托管上报', () => {
     const app = createHubApp({
       token: testToken,
       ledger: e.store,
-      wakeTokens: e.wakeTokens,
       taskTokens: e.taskTokens,
       mount: [{ path: '/', app: routes }],
     })

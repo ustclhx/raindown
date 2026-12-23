@@ -1,12 +1,5 @@
 import { join } from 'node:path'
-import {
-  type CreateTaskRequest,
-  defaultSupervisorConfig,
-  fail,
-  type GithubConfig,
-  ok,
-  type Result,
-} from '@raindown/core'
+import { type CreateTaskRequest, fail, type GithubConfig, ok, type Result } from '@raindown/core'
 import type { WorkspaceInfo } from '../src/ledger/tasks.ts'
 import type { GhApi } from '../src/pr/github.ts'
 import { createPrSubscriptionReactor } from '../src/pr/subscriptions.ts'
@@ -149,7 +142,6 @@ export async function prSetup(o: PrSetupOptions = {}) {
   const workspace: WorkspaceInfo = {
     ref: WS,
     repos: [repo],
-    supervisor: defaultSupervisorConfig(),
     ...(github ? { github } : {}),
   }
   const origin = 'origin' in o ? o.origin : `git@github.com:${OWNER}/demo.git`

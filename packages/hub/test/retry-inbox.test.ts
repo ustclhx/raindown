@@ -220,10 +220,10 @@ describe('task_retry 收件箱通知', () => {
     expect(store.getInboxItem(`retry.${second.seq}`)?.state).toBe('open')
   })
 
-  test('旧账 user/supervisor manual 使用 note；hub manual 与租约过期不通知', async () => {
+  test('旧账本人的 manual 使用 note；hub manual 与租约过期不通知', async () => {
     const { store, reactor } = await setup()
     const events = []
-    for (const by of ['user', 'supervisor', 'hub'] as const) {
+    for (const by of ['user', 'hub'] as const) {
       blocked(store, by)
       events.push(
         must(
@@ -246,12 +246,10 @@ describe('task_retry 收件箱通知', () => {
     const r = reactor()
     r.start()
     await r.idle()
-    for (const event of events.slice(0, 2)) {
-      expect(store.getInboxItem(`retry.${event.seq}`)?.body).toContain('重试理由：历史重试说明')
-    }
-    expect(store.getInboxItem(`retry.${events[2]?.seq}`)).toBeNull()
+    expect(store.getInboxItem(`retry.${events[0]?.seq}`)?.body).toContain('重试理由：历史重试说明')
+    expect(store.getInboxItem(`retry.${events[1]?.seq}`)).toBeNull()
     expect(store.getInboxItem(`retry.${expiry.seq}`)).toBeNull()
-    expect(store.listInboxItems({ source: 'task_retry' })).toHaveLength(2)
+    expect(store.listInboxItems({ source: 'task_retry' })).toHaveLength(1)
   })
 
   test('重复处理、重启和投影重建幂等；已关闭的重试条目不重新打开', async () => {

@@ -70,11 +70,10 @@ describe('raindown mcp（真实进程）', () => {
     }
   })
 
-  test('绑定参数不合法：--task / --reply-only 缺 --workspace、workspace 非法时用法错误，退出码 2', async () => {
+  test('绑定参数不合法：--task 缺 --workspace、workspace 非法时用法错误，退出码 2', async () => {
     const home = await initTempHome('raindown-mcp-stdio-')
     for (const extra of [
       ['--task', 't-1'],
-      ['--reply-only'],
       ['--workspace', 'ws/Bad Name'],
       ['--workspace', 'ws/demo', '--task', '../x'],
     ]) {

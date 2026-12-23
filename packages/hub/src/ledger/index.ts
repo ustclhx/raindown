@@ -23,16 +23,7 @@ export {
   type RebuildOptions,
   type SnapshotWriter,
   type TaskSnapshot,
-  type WakeRecord,
 } from './store.ts'
-export {
-  checkRepoInWorkspace,
-  computeOrigin,
-  prsForNewTask,
-  RESERVED_CAPABILITIES,
-  type RepoCheckOptions,
-  wakePrs,
-} from './supervisor-checks.ts'
 export { isReservedIdempotencyKey, taskKind } from './task-rules.ts'
 export {
   acceptedReplyKinds,

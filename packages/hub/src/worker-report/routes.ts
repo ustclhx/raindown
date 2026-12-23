@@ -136,11 +136,7 @@ export function createWorkerReportRoutes({
     if (auth?.kind !== 'task' && delivery) {
       const id = c.req.param('id')
       const found = roleSees ? null : ledger.getTask(id)
-      // 唤醒只看得见所绑定项目的任务：范围外的任务与不存在的任务走同一分支、得到同一响应，
-      // 不能按隐藏任务的种类选错误码（否则可以借上报区分别的项目里有没有某个编号）。
-      const target =
-        found && (auth?.kind !== 'wake' || found.workspace === auth.wake.workspace) ? found : null
-      if (roleSees || !target || target.contract.kind === 'delivery') {
+      if (roleSees || !found || found.contract.kind === 'delivery') {
         const actor = c.get('actor') ?? 'unknown'
         // 身份先于请求体（D17 第 1 步）：本人、角色可以上报，其他一律 user_only。
         const early = auth ? callerFrom(auth, actor) : { kind: 'other' as const, actor }

@@ -89,17 +89,6 @@ test('相同请求在两份库的完整响应相同，标识变体、限量排�
     role(false),
     role(true, ['ws/oak']),
     { kind: 'task', task: { actor: 'worker', workspace, task_id: 't', lease_id: 'l', attempt: 1 } },
-    {
-      kind: 'wake',
-      wake: {
-        actor: 'supervisor',
-        workspace,
-        task_id: 'w',
-        lease_id: 'l',
-        origin: 'instruction',
-        generation: 1,
-      },
-    },
     { kind: 'bound', token_id: 's' },
     { kind: 'user' },
   ]
@@ -134,14 +123,14 @@ test('相同请求在两份库的完整响应相同，标识变体、限量排�
       ])
     }
   }
-  for (const actor of ['user', 'codex', 'supervisor', 'wake', 'degraded']) {
+  for (const actor of ['user', 'codex', 'supervisor', 'workspace', 'degraded']) {
     const user = actor === 'user'
     const view = async (home: string) => {
       const ctx = {
         home,
-        actor: actor === 'wake' ? 'supervisor' : actor === 'degraded' ? 'codex' : actor,
+        actor: actor === 'degraded' || actor === 'workspace' ? 'codex' : actor,
         via: user || actor === 'degraded' ? ('cli' as const) : ('mcp' as const),
-        ...(actor === 'wake' ? { binding: { kind: 'wake' as const, workspace, task: 'w' } } : {}),
+        ...(actor === 'workspace' ? { binding: { workspace, task: 'w' } } : {}),
       }
       const plain = await kbSearchOp.run({ query, limit: 1 }, ctx)
       if (!plain.ok || plain.data.results.length !== 1) throw new Error('可信对照未命中')

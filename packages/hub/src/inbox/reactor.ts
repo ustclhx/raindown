@@ -572,14 +572,12 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     )
   }
 
-  /** 人或 supervisor 的主动重试是独立通知，正文只读取重试发生之前的派工事实。 */
+  /** 本人的主动重试是独立通知，正文只读取重试发生之前的派工事实。 */
   function onRetry(e: EventOf<'task.requeued'>) {
     if (e.payload.reason !== 'manual' || ledger.getInboxItem(retryItemId(e.seq))) return
     // 交付任务没有派工（D7）：手动重试只是回到待领，不产生"第 N 次派工"提醒。
     if (ledger.getTask(e.task_id ?? '')?.contract.kind === 'delivery') return
-    const requestedBy =
-      e.payload.requested_by ??
-      (e.actor === 'user' || e.actor === 'supervisor' ? e.actor : undefined)
+    const requestedBy = e.payload.requested_by ?? (e.actor === 'user' ? e.actor : undefined)
     if (!requestedBy) return
     const task = ledger.getTask(e.task_id ?? '')
     if (!task) return

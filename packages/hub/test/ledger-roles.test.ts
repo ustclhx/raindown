@@ -961,7 +961,6 @@ describe('到期、暂停与顺延（D10）', () => {
           reason: 'claim_expired',
           message: '假装到期',
           basis: 'reported',
-          no_delegate: true,
         }),
       ],
       [RA],

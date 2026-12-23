@@ -31,7 +31,7 @@ export interface Command<T = unknown> {
   options?: Record<string, OptionSpec>
   /**
    * 接受 `--role <标识>` 启动角色会话（只有 `raindown mcp`）：带 `--role` 时在解析身份之前分出，
-   * 与命令行上显式写的 `--actor`、`--workspace`、`--task`、`--reply-only` 冲突（用法错误）。
+   * 与命令行上显式写的 `--actor`、`--workspace`、`--task` 冲突（用法错误）。
    */
   roleSession?: true
   run(ctx: CommandContext): Promise<Result<T>>

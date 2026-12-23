@@ -443,15 +443,15 @@ describe('审阅只读：本人看完整差异，提议的角色看按当前范�
     ]).toEqual([false, false, 'kb_diff'])
   })
 
-  test('知识修改的事件只给本人：唤醒凭证读 suggestion.created 与不存在的序号同一回复', async () => {
+  test('知识修改的事件只给本人：派工凭证读 suggestion.created 与不存在的序号同一回复', async () => {
     const e = await setup()
     const id = await proposedKb(e, CURATOR, RESOURCE, resourceDoc())
     const created = e.store
       .eventsAfter(0, {}, 100_000)
       .find((ev) => ev.type === 'suggestion.created' && (ev.payload as { id: string }).id === id)
-    const wake = await e.wakeToken()
+    const lease = await e.managedLease()
     const read = (s: number) =>
-      e.call('GET', `/v1/events/${s}`, undefined, { Authorization: `Bearer ${wake.token}` })
+      e.call('GET', `/v1/events/${s}`, undefined, { Authorization: `Bearer ${lease.token}` })
     const hidden = await read(created?.seq ?? 0)
     const missing = await read(999_999)
     expect([hidden.status, JSON.stringify(hidden.body) === JSON.stringify(missing.body)]).toEqual([

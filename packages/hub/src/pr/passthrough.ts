@@ -125,7 +125,7 @@ export function createPrPassthrough(o: PrPassthroughOptions) {
       seen.add(sub.task_id)
       // PR 订阅只属于托管任务。
       const task = ledger.getManagedTask(sub.task_id)
-      if (!task || task.cancel_requested || ledger.wakeOf(task.id)) continue
+      if (!task || task.cancel_requested) continue
       if (hasInput(task.id, event.seq)) {
         taken = true
         continue

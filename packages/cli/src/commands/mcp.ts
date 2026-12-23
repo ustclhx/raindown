@@ -19,13 +19,13 @@ export const mcpCommand = defineCommand({
   name: 'mcp',
   summary:
     '以 stdio 传输启动 MCP 服务：--role <标识> 以角色身份接入；否则按派工绑定暴露工具（需要 --actor）',
-  usage: 'mcp --role <标识> | mcp --actor <name> [--task <id>] [--workspace <ws>] [--reply-only]',
+  usage: 'mcp --role <标识> | mcp --actor <name> [--task <id>] [--workspace <ws>]',
   roleSession: true,
   options: {
     role: {
       type: 'string',
       description:
-        '以这个角色的身份接入（凭据从 RAINDOWN_HUB_TOKEN_FILE 指向的文件读取）；不能和 --actor、--workspace、--task、--reply-only 一起用',
+        '以这个角色的身份接入（凭据从 RAINDOWN_HUB_TOKEN_FILE 指向的文件读取）；不能和 --actor、--workspace、--task 一起用',
     },
     workspace: {
       type: 'string',
@@ -34,10 +34,6 @@ export const mcpCommand = defineCommand({
     task: {
       type: 'string',
       description: '核对派工绑定的任务；只绑定项目时作为 task_create_managed 的默认 parent',
-    },
-    'reply-only': {
-      type: 'boolean',
-      description: '只放行只读操作（中枢仍是最终裁决）',
     },
   },
   run: async ({ actor, actorGiven, options, role }) => {
@@ -48,7 +44,6 @@ export const mcpCommand = defineCommand({
     const bindingOptions = {
       workspace: str(options.workspace),
       task: str(options.task),
-      replyOnly: options['reply-only'] === true,
     }
     // worker 的 --task 可以单独给出，workspace 由中枢按派工凭证核定。
     if (!readRaindownEnv(LEASE_TOKEN_FILE_ENV)) {
