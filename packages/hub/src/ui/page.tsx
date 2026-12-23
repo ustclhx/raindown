@@ -3,7 +3,7 @@ import { INBOX_LEVELS, type InboxAction, type InboxItemView, type InboxLevel } f
 import type { Child, FC } from 'hono/jsx'
 
 /**
- * "需要我的"页面的服务端渲染（add-m1-inbox 6.1，design D5）。
+ * "全部提醒"页面（`/ui/inbox`）的服务端渲染（add-m1-inbox 6.1，design D5；导航见 add-reviewed-knowledge D16）。
  *
  * 只用 Hono JSX 的默认转义输出动态文本，不使用 raw 或 dangerouslySetInnerHTML；
  * 不写内联脚本和内联样式（CSP 只允许 'self'），脚本与样式由 `/ui/static/` 提供。
@@ -90,7 +90,7 @@ const ACTION_TONE: Record<InboxAction, string> = {
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
-function absoluteTime(iso: string): string {
+export function absoluteTime(iso: string): string {
   const d = new Date(iso)
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
@@ -409,15 +409,17 @@ export const Shell: FC<{ title: string; children?: Child }> = ({ title, children
   </html>
 )
 
-export type SiteSection = 'projects' | 'board' | 'inbox' | 'new' | 'roles'
+export type SiteSection = 'projects' | 'board' | 'inbox' | 'new' | 'roles' | 'knowledge'
 
 /**
- * 页头的页面导航（add-observations-and-triage D18）：四项"项目、看板、需要我的、角色"，当前所在的页用
- * aria-current 标出。"新建任务"不在导航里，在看板页头和项目页上各有一个按钮；新建任务页标"看板"。
+ * 页头的页面导航（add-reviewed-knowledge D16）：四项"项目、看板、角色、知识"，当前所在的页用 aria-current 标出。
+ * "全部提醒"（`/ui/inbox`）不在导航里，从看板"等你"一组的页头进；它和新建任务页都标"看板"。
  */
 export const SiteNav: FC<{ current?: SiteSection | undefined }> = ({ current }) => {
   const at = (s: SiteSection) =>
-    current === s || (s === 'board' && current === 'new') ? 'page' : undefined
+    current === s || (s === 'board' && (current === 'new' || current === 'inbox'))
+      ? 'page'
+      : undefined
   return (
     <nav class="site-nav" aria-label="页面">
       <a href="/ui/projects" aria-current={at('projects')}>
@@ -426,11 +428,11 @@ export const SiteNav: FC<{ current?: SiteSection | undefined }> = ({ current }) 
       <a href="/ui/board" aria-current={at('board')}>
         看板
       </a>
-      <a href="/ui" aria-current={at('inbox')}>
-        需要我的
-      </a>
       <a href="/ui/roles" aria-current={at('roles')}>
         角色
+      </a>
+      <a href="/ui/knowledge" aria-current={at('knowledge')}>
+        知识
       </a>
     </nav>
   )
@@ -455,7 +457,7 @@ export const Crumbs: FC<{ trail: { label: string; href?: string }[] }> = ({ trai
 export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   const urgent = model.levels.interrupt.length
   return (
-    <Shell title={urgent > 0 ? `(${urgent}) 需要我的 · Raindown` : '需要我的 · Raindown'}>
+    <Shell title={urgent > 0 ? `(${urgent}) 全部提醒 · Raindown` : '全部提醒 · Raindown'}>
       <body>
         <header class="top">
           <a class="brand" href="/ui/board">
@@ -475,6 +477,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
             </form>
           </div>
         </header>
+        <h1 class="inbox-title">全部提醒</h1>
         <main id="board" class="board">
           <Board model={model} />
         </main>
@@ -503,3 +506,7 @@ export const LoginPage: FC<{ reason: 'missing' | 'invalid' }> = ({ reason }) => 
     </body>
   </Shell>
 )
+
+/** 条目页地址。标识末段恰好是 `edit` 时，最后一个斜杠写成 `%2F`，免得和编辑页混淆。 */
+export const kbEntryHref = (id: string): string =>
+  `/ui/knowledge/entry/${id.endsWith('/edit') ? `${id.slice(0, -'/edit'.length)}%2Fedit` : id}`

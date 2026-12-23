@@ -49,6 +49,9 @@ export const MULTI_VALUE_FIELDS: ReadonlySet<string> = new Set([
   'can',
   'wake_arg',
   'writers',
+  // 知识页的规范表单（适用的交付约定）与新建任务页的技能（add-reviewed-knowledge 8B）。
+  'deliverables',
+  'skills',
 ])
 const mayRepeat = (name: string) => MULTI_VALUE_FIELDS.has(name) || name.startsWith(FIELD_PREFIX)
 
@@ -58,7 +61,7 @@ const tooLarge = (max: number) =>
   fail(
     'usage',
     'invalid_arguments',
-    `提交的内容太大（超过 ${Math.floor(max / 1024)} KiB），没有处理`,
+    `提交的内容太长，超过了一次能提交的上限（约 ${Math.floor(max / 1024)} KB），这次没有处理。请精简后再试`,
     {
       reason: TOO_LARGE,
     },

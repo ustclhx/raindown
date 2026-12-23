@@ -180,7 +180,7 @@ describe('看板与新建页的文字', () => {
 
   test('页头左上角是 Raindown，点它回看板', async () => {
     const e = await setup()
-    for (const path of ['/ui/board', '/ui/tasks/new', '/ui']) {
+    for (const path of ['/ui/board', '/ui/tasks/new', '/ui/inbox']) {
       const { html } = await e.get(path)
       expect(html).toContain('<a class="brand" href="/ui/board">')
       expect(html).toContain('Raindown</span>')
@@ -191,7 +191,7 @@ describe('看板与新建页的文字', () => {
 describe('"需要我的"页', () => {
   test('没有任何条目时不显示带 0 的小标签；分组标题没有英文', async () => {
     const e = await setup()
-    const { html } = await e.get('/ui')
+    const { html } = await e.get('/ui/inbox')
     expect(html).not.toContain('class="levels"')
     expect(html).toContain('没有需要你处理的事项')
     for (const w of ['Interrupt', 'Decide', 'Digest', '带外操作']) expect(html).not.toContain(w)

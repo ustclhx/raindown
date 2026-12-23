@@ -148,13 +148,16 @@ async function pushSource(h: DataHub, id = 'feed', origin: 'internal' | 'externa
 }
 
 describe('顶层导航', () => {
-  test('导航是四项：看板、需要我的、角色列表、项目列表、新建任务页都恰好是项目、看板、需要我的、角色', async () => {
+  // add-reviewed-knowledge D16（8B.1）："需要我的"不再是导航项，改为看板"等你"页头的"全部提醒"（/ui/inbox，标"看板"），
+  // 导航加"知识"。原断言按新导航改写。
+  test('导航是四项：看板、全部提醒、角色列表、项目列表、新建任务页、知识页都恰好是项目、看板、角色、知识', async () => {
     const h = await hubAt(await dataHome(roots))
     const b = await browser(h)
     const expected = [
       ['/ui/board', '看板'],
-      ['/ui', '需要我的'],
+      ['/ui/inbox', '看板'],
       ['/ui/roles', '角色'],
+      ['/ui/knowledge', '知识'],
       ['/ui/projects', '项目'],
       ['/ui/tasks/new', '看板'],
       [PROJECT, '项目'],
@@ -166,8 +169,8 @@ describe('顶层导航', () => {
       expect(nav.map((n) => `${n.label} ${n.href}`)).toEqual([
         '项目 /ui/projects',
         '看板 /ui/board',
-        '需要我的 /ui',
         '角色 /ui/roles',
+        '知识 /ui/knowledge',
       ])
       expect(nav.filter((n) => n.current).map((n) => n.label)).toEqual([current])
       // 导航里不再有"新建任务"。

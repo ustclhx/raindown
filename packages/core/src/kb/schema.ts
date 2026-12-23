@@ -244,7 +244,7 @@ const decisionHeader = z
       ctx.addIssue({
         code: 'custom',
         path: ['decided_on'],
-        message: 'proposed 以外要写 decided_on',
+        message: '状态不是“提议中”时要写 decided_on',
       })
     }
     if ((d.measure === undefined) !== (d.judge_on === undefined)) {
@@ -337,8 +337,7 @@ export const skillHeader = z
           ctx.addIssue({
             code: 'custom',
             path: ['version'],
-            message:
-              'metadata.version 要是不带前导零的正整数（写成文字，例如 "3"），不大于 9007199254740991',
+            message: 'metadata.version 只能是不以 0 开头的正整数，例如 3',
           })
         }
         if (m.workspace !== undefined && !workspaceRef.safeParse(m.workspace).success) {
@@ -618,7 +617,12 @@ export function validateKbFile(path: string, content: string | Uint8Array): Resu
   if (p.kind === 'norm') {
     const n = utf8Bytes(body.trim())
     if (n > NORM_BODY_MAX_BYTES) {
-      issues.push(fileIssue(`规范正文不超过 ${NORM_BODY_MAX_BYTES} 字节，现在 ${n}`, 'body'))
+      issues.push(
+        fileIssue(
+          `规范正文太长：最多 ${NORM_BODY_MAX_BYTES} 字节（大约 ${Math.floor(NORM_BODY_MAX_BYTES / 3)} 个汉字），现在 ${n} 字节`,
+          'body',
+        ),
+      )
     }
   }
   if (p.kind === 'skill' && checked.ok && (checked.header as SkillHeader).name !== p.skill) {
@@ -636,7 +640,7 @@ export function validateKbFile(path: string, content: string | Uint8Array): Resu
     })
   }
   if (p.kind !== 'research' && bodyLinksResearch(body, path)) {
-    issues.push(fileIssue('可信条目的正文不能链接外部调研，出处请写进 sources', 'body'))
+    issues.push(fileIssue('正文里不能链接外部调研；要引用它，请写进 sources', 'body'))
   }
   if (issues.length > 0) return invalid(issues)
   return ok({

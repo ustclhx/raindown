@@ -174,7 +174,7 @@ test('外部问题在收件箱和局部刷新里标明来源，选项答复不�
   })
   expect(asked.status).toBe(200)
   await e.reactor?.idle()
-  for (const url of ['/ui', '/ui/items', `/ui/tasks/${id}`]) {
+  for (const url of ['/ui/inbox', '/ui/items', `/ui/tasks/${id}`]) {
     const page = await e.get(url)
     expect([
       page.status,
@@ -185,7 +185,7 @@ test('外部问题在收件箱和局部刷新里标明来源，选项答复不�
   }
   const wake = await e.wakeToken('instruction')
   for (const url of [
-    '/ui',
+    '/ui/inbox',
     '/ui/items',
     '/ui/board',
     '/ui/tasks/new',
@@ -262,7 +262,7 @@ describe('看板上的建议（add-observations-and-triage 6.6）', () => {
     expect([external.status, plain.status]).toEqual([201, 201])
     const extId = external.body.data.suggestion.id as string
     // 收件箱看板（"等你"）与局部刷新的片段。
-    const board = await e.get('/ui')
+    const board = await e.get('/ui/inbox')
     const items = await e.get('/ui/items')
     expect([board.status, items.status, items.html.includes(MARK)]).toEqual([200, 200, false])
     const card = itemHtml(board.html, `sug.${extId}`)
@@ -275,6 +275,6 @@ describe('看板上的建议（add-observations-and-triage 6.6）', () => {
     const plainCard = itemHtml(board.html, `sug.${plain.body.data.suggestion.id}`)
     expect(plainCard.includes('把健康检查超时调到 5 秒')).toBe(true)
     // 没有会话也拿不到原文。
-    expect((await e.get('/ui', { cookie: null })).html.includes(MARK)).toBe(false)
+    expect((await e.get('/ui/inbox', { cookie: null })).html.includes(MARK)).toBe(false)
   })
 })

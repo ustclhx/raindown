@@ -173,7 +173,7 @@ describe('直接访问页面', () => {
   test('没有会话：提示运行 raindown ui 登录，不显示任何条目，片段与操作被拒绝', async () => {
     const ctx = await setup()
     const { item } = await ctx.createBlocked()
-    const page = await ctx.get('/ui')
+    const page = await ctx.get('/ui/inbox')
     expect(page.status).toBe(401)
     const text = await page.text()
     expect(text).toContain('请运行 raindown ui 登录')
@@ -184,7 +184,7 @@ describe('直接访问页面', () => {
     const denied = await ctx.act(item.id, { action: 'approve' })
     expect(denied.status).toBe(401)
     // 伪造的 cookie 同样无效。
-    const forged = await ctx.get('/ui', { Cookie: `${SESSION_COOKIE}=${'A'.repeat(43)}` })
+    const forged = await ctx.get('/ui/inbox', { Cookie: `${SESSION_COOKIE}=${'A'.repeat(43)}` })
     expect(forged.status).toBe(401)
     expect(await forged.text()).not.toContain(item.title)
     expect(ctx.store.seq()).toBe(seq)
@@ -204,7 +204,7 @@ describe('在页面上批准', () => {
     }
     const { task, item } = await ctx.createBlocked('question', { basis: 'reported', question })
     const cookie = await ctx.login()
-    const html = await (await ctx.get('/ui', { Cookie: cookie })).text()
+    const html = await (await ctx.get('/ui/inbox', { Cookie: cookie })).text()
     expect(html).toContain('来源：worker 上报')
     expect(html).toContain('标题用哪个？')
     expect(html).toContain('data-option="A">A（推荐）</button>')
@@ -217,7 +217,7 @@ describe('在页面上批准', () => {
     const ctx = await setup()
     const { task, lease, item } = await ctx.createBlocked('awaiting_approval')
     const cookie = await ctx.login()
-    const page = await ctx.get('/ui', { Cookie: cookie })
+    const page = await ctx.get('/ui/inbox', { Cookie: cookie })
     expect(page.status).toBe(200)
     const html = await page.text()
     // 标题开头的 [workspace] 与卡片上的 workspace 标签重复，页面上去掉。
@@ -283,7 +283,7 @@ describe('在页面上批准', () => {
       ).ok,
     ).toBe(true)
     const Cookie = await ctx.login()
-    const html = await (await ctx.get('/ui', { Cookie })).text()
+    const html = await (await ctx.get('/ui/inbox', { Cookie })).text()
     expect(html).toContain('旧知识提案已停用')
     expect(html).not.toMatch(/data-act="(accept|reject)"/)
     expect(html).toContain('data-act="dismiss"')
@@ -296,7 +296,7 @@ describe('在页面上批准', () => {
     const ctx = await setup()
     const { task, item } = await ctx.createBlocked('question')
     const cookie = await ctx.login()
-    const html = await (await ctx.get('/ui', { Cookie: cookie })).text()
+    const html = await (await ctx.get('/ui/inbox', { Cookie: cookie })).text()
     expect(html).toContain('data-act="reply"')
     expect(html).not.toContain('data-act="approve"')
     expect(html).toContain('<textarea')
@@ -346,7 +346,7 @@ describe('在页面上批准', () => {
       },
     ])
     const cookie = await ctx.login()
-    const html = await (await ctx.get('/ui', { Cookie: cookie })).text()
+    const html = await (await ctx.get('/ui/inbox', { Cookie: cookie })).text()
     const at = (s: string) => html.indexOf(s)
     expect(at('id="lvl-interrupt"')).toBeGreaterThan(0)
     expect(at('id="lvl-interrupt"')).toBeLessThan(at('id="lvl-decide"'))
@@ -396,7 +396,7 @@ describe('登录码与会话', () => {
     const ctx = await setup()
     ctx.createItem('ask.x', '一个条目')
     const cookie = await ctx.login()
-    expect((await ctx.get('/ui', { Cookie: cookie })).status).toBe(200)
+    expect((await ctx.get('/ui/inbox', { Cookie: cookie })).status).toBe(200)
     // 退出同样要校验 Origin。
     const noOrigin = await ctx.app.request('/ui/logout', {
       method: 'POST',
@@ -409,14 +409,14 @@ describe('登录码与会话', () => {
     })
     expect(out.status).toBe(303)
     expect(out.headers.get('set-cookie')).toContain('Max-Age=0')
-    expect((await ctx.get('/ui', { Cookie: cookie })).status).toBe(401)
+    expect((await ctx.get('/ui/inbox', { Cookie: cookie })).status).toBe(401)
     expect((await ctx.get('/ui/items', { Cookie: cookie })).status).toBe(401)
     expect((await ctx.act('ask.x', { action: 'dismiss' }, { Cookie: cookie })).status).toBe(401)
 
     const fresh = await ctx.login()
-    expect((await ctx.get('/ui', { Cookie: fresh })).status).toBe(200)
+    expect((await ctx.get('/ui/inbox', { Cookie: fresh })).status).toBe(200)
     await ctx.clock.advance(SESSION_TTL_MS + 1)
-    expect((await ctx.get('/ui', { Cookie: fresh })).status).toBe(401)
+    expect((await ctx.get('/ui/inbox', { Cookie: fresh })).status).toBe(401)
     expect((await ctx.act('ask.x', { action: 'dismiss' }, { Cookie: fresh })).status).toBe(401)
     expect(ctx.store.getInboxItem('ask.x')?.state).toBe('open')
   })
@@ -427,12 +427,12 @@ describe('访问限制与安全头', () => {
     const ctx = await setup()
     const cookie = await ctx.login()
     for (const host of [`evil.example:${PORT}`, '127.0.0.1:1', 'localhost', `127.0.0.2:${PORT}`]) {
-      const res = await ctx.app.request('/ui', { headers: { Host: host, Cookie: cookie } })
+      const res = await ctx.app.request('/ui/inbox', { headers: { Host: host, Cookie: cookie } })
       expect(res.status).toBe(421)
       expect(res.headers.get('content-security-policy')).toContain("default-src 'none'")
     }
     // 缺少 Host 头同样拒绝。
-    expect((await ctx.app.request('/ui', { headers: { Cookie: cookie } })).status).toBe(421)
+    expect((await ctx.app.request('/ui/inbox', { headers: { Cookie: cookie } })).status).toBe(421)
     // Host 被拒时登录码不被消耗。
     const { doc } = await ctx.issueCode()
     const rejected = await ctx.app.request(doc.data.login_path, {
@@ -493,8 +493,8 @@ describe('访问限制与安全头', () => {
     const ctx = await setup()
     const cookie = await ctx.login()
     for (const [path, headers] of [
-      ['/ui', { Cookie: cookie }],
-      ['/ui', {}],
+      ['/ui/inbox', { Cookie: cookie }],
+      ['/ui/inbox', {}],
     ] as const) {
       const res = await ctx.get(path, { ...headers })
       const meta = /<meta name="referrer" content="([^"]+)"/.exec(await res.text())?.[1]
@@ -507,7 +507,7 @@ describe('访问限制与安全头', () => {
     const ctx = await setup()
     const cookie = await ctx.login()
     for (const path of [
-      '/ui',
+      '/ui/inbox',
       '/ui/items',
       '/ui/static/app.js',
       '/ui/static/app.css',
@@ -534,7 +534,7 @@ describe('访问限制与安全头', () => {
     expect(js.headers.get('content-type')).toContain('text/javascript')
     const css = await ctx.get('/ui/static/app.css')
     expect(css.headers.get('content-type')).toContain('text/css')
-    const page = await ctx.get('/ui', { Cookie: cookie })
+    const page = await ctx.get('/ui/inbox', { Cookie: cookie })
     expect(page.headers.get('cache-control')).toBe('no-store')
     const html = await page.text()
     expect(html.startsWith('<!doctype html>')).toBe(true)
@@ -552,7 +552,7 @@ describe('访问限制与安全头', () => {
       'interrupt',
     )
     const cookie = await ctx.login()
-    for (const path of ['/ui', '/ui/items']) {
+    for (const path of ['/ui/inbox', '/ui/items']) {
       const html = await (await ctx.get(path, { Cookie: cookie })).text()
       expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
       expect(html).not.toContain('<script>alert')

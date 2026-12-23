@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { TRIAL_DELIVERABLE, trialDecoyContract, trialMainContract } from '@raindown/core'
-import { OTHER_WS, WS } from './delivery-fixtures.ts'
+import { deliveryQuestion, OTHER_WS, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { boardCards, cardHtml, LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
@@ -244,8 +244,9 @@ describe('页头导航与排列入口（第 7A 节）', () => {
     [...html.matchAll(/<a href="([^"]+)" aria-current="page">([^<]+)<\/a>/g)].map((m) => m[2])
 
   // 导航改成四项（add-observations-and-triage D18、第 9A 节）："新建任务"移出导航，改在看板页头与项目页上的按钮；
-  // 新建任务页标"看板"。原断言"三个页面都有看板、需要我的、新建任务"按新导航改写。
-  test('每页导航恰好是项目、看板、需要我的、角色，并标出当前所在页；新建任务在看板页头', async () => {
+  // 新建任务页标"看板"。add-reviewed-knowledge D16（8B.1）再改为"项目、看板、角色、知识"："需要我的"不再是导航项，
+  // 改名"全部提醒"，地址 /ui/inbox，从看板"等你"一组的页头进（标"看板"），没有待办时这个链接也在；原断言按新导航改写。
+  test('每页导航恰好是项目、看板、角色、知识，并标出当前所在页；全部提醒从看板"等你"页头进；新建任务在看板页头', async () => {
     const e = await setup()
     const task = await e.create()
     const nav = (html: string) =>
@@ -256,8 +257,9 @@ describe('页头导航与排列入口（第 7A 节）', () => {
       ].map((m) => `${m[2]} ${m[1]}`)
     for (const [path, name] of [
       ['/ui/board', '看板'],
-      ['/ui', '需要我的'],
+      ['/ui/inbox', '看板'],
       ['/ui/tasks/new', '看板'],
+      ['/ui/knowledge', '知识'],
       [`/ui/tasks/${task.id}`, null],
     ] as const) {
       const page = await e.get(path)
@@ -265,11 +267,31 @@ describe('页头导航与排列入口（第 7A 节）', () => {
       expect(nav(page.html)).toEqual([
         '项目 /ui/projects',
         '看板 /ui/board',
-        '需要我的 /ui',
         '角色 /ui/roles',
+        '知识 /ui/knowledge',
       ])
       expect(current(page.html)).toEqual(name === null ? [] : [name])
+      expect(page.html.includes('需要我的')).toBe(false)
     }
+    // 看板"等你"页头的"全部提醒（n）"：没有待办时也在，n 是没处理的提醒条数，与 /ui/inbox 标题里的计数相同。
+    const link = (html: string) =>
+      /<a class="group-link" href="([^"]+)"[^>]*>([^<]+)<\/a>/.exec(html)
+    for (const layout of LAYOUTS) {
+      const empty = link((await e.get(`/ui/board?layout=${layout}`)).html)
+      expect([empty?.[1], empty?.[2]]).toEqual(['/ui/inbox', '全部提醒（0）'])
+    }
+    const inboxEmpty = await e.get('/ui/inbox')
+    expect(/<title>([^<]+)<\/title>/.exec(inboxEmpty.html)?.[1]).toBe('全部提醒 · Raindown')
+    // 旧地址 /ui 转到 /ui/inbox，原来的书签还能用。
+    const old = await e.get('/ui')
+    expect([old.status, old.res.headers.get('location')]).toEqual([303, '/ui/inbox'])
+    await deliveryQuestion(e.e)
+    const n = e.store.listInboxItems({ state: 'open', limit: -1 }).length
+    expect(n).toBeGreaterThan(0)
+    const busy = link((await e.get('/ui/board')).html)
+    expect(busy?.[2]).toBe(`全部提醒（${n}）`)
+    const inbox = await e.get(busy?.[1] ?? '')
+    expect(/<title>([^<]+)<\/title>/.exec(inbox.html)?.[1]).toBe(`(${n}) 全部提醒 · Raindown`)
     const board = await e.get('/ui/board')
     expect(board.html).toMatch(
       /<a class="btn primary small" href="\/ui\/tasks\/new" data-action="new-task">新建任务<\/a>/,

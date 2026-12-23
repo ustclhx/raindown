@@ -1,4 +1,4 @@
-// "需要我的"页面的少量原生脚本（add-m1-inbox 6.1，design D5）：
+// "全部提醒"页面（/ui/inbox）的少量原生脚本（add-m1-inbox 6.1，design D5）：
 // 按钮调用 /ui/items/:id/act，成功后重新获取 /ui/items 片段做局部刷新。
 // 只用 textContent 写入文字；片段由服务端渲染并已转义。
 ;(() => {
@@ -94,7 +94,7 @@
   function updateTitle() {
     const chip = board.querySelector('.chip.lvl-interrupt b')
     const n = chip ? Number(chip.textContent) : 0
-    document.title = n > 0 ? `(${n}) 需要我的 · Raindown` : '需要我的 · Raindown'
+    document.title = n > 0 ? `(${n}) 全部提醒 · Raindown` : '全部提醒 · Raindown'
   }
 
   async function refresh() {

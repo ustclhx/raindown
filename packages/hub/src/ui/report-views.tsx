@@ -3,14 +3,17 @@ import {
   type DailyReport,
   type DailyReportSource,
   REPORT_DIRECTORY_UNAVAILABLE_TEXT,
+  REPORT_KNOWLEDGE_PATROL_TEXT,
   reportAllClear,
   reportHeadline,
   reportInvalidSourceText,
+  reportKnowledgeLine,
   reportSourceNotes,
   reportSourceSummary,
   reportTailLines,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
+import { KB_PATROL } from './knowledge-views.tsx'
 import { Crumbs, Shell } from './page.tsx'
 import { reportAnchor, sourceHref } from './source-views.tsx'
 import { TopBar } from './task-views.tsx'
@@ -122,10 +125,46 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
         {reportTailLines(r).map((line) => (
           <p>{line}</p>
         ))}
+        <KnowledgeLine report={r} />
       </section>
     </>
   )
 }
+
+/**
+ * 日报的"知识"一行（add-reviewed-knowledge D12）：各类问题的条数，链到知识页"需要整理"。说法取自核心同一个函数，
+ * 只把末尾"到网页知识页看"那半句换成链接。这份日报没有知识统计时写"不知道"，不写成没有问题。
+ */
+export const KnowledgeLine: FC<{ report: DailyReport }> = ({ report }) => {
+  const line = reportKnowledgeLine(report)
+  if (line === null) {
+    return (
+      <p data-report-knowledge="unknown">
+        知识库：这份日报没有统计知识库（当时读不到，或还没启用），不知道当时有没有问题。
+        <a href={KB_PATROL}>查看现在需要整理的内容</a>。
+      </p>
+    )
+  }
+  const listed = line.endsWith(REPORT_KNOWLEDGE_PATROL_TEXT)
+  const truncated = report.knowledge?.truncated === true
+  // 末句换成链接（日报正文里那半句是给命令行看的）。
+  const tail = truncated ? TRUNCATED_TAIL : listed ? REPORT_KNOWLEDGE_PATROL_TEXT : ''
+  return (
+    <p data-report-knowledge={truncated ? 'truncated' : listed ? 'listed' : 'clear'}>
+      {tail && line.endsWith(tail) ? line.slice(0, -tail.length) : line}
+      {truncated ? (
+        <>
+          <a href={KB_PATROL}>请到知识页“需要整理”查看</a>。
+        </>
+      ) : listed ? (
+        <a href={KB_PATROL}>具体是哪些，到知识页“需要整理”看</a>
+      ) : null}
+    </p>
+  )
+}
+
+/** 没列全时日报正文末尾的半句（网页换成链接）。 */
+const TRUNCATED_TAIL = '请到知识页看。'
 
 export const ReportPage: FC<{ model: ReportPageModel }> = ({ model }) => (
   <Shell title={`${model.date} 日报 · Raindown`}>

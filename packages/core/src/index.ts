@@ -28,15 +28,32 @@ export * from './isolation/index.ts'
 export * from './kb/access.ts'
 export * from './kb/diff.ts'
 export * from './kb/experience.ts'
+export { readFileAt, readHeadCommit, readPatrolTree, type TreeEntry } from './kb/git-read.ts'
 export * from './kb/knowledge.ts'
+export { checkText, DEFAULT_NORM_LABELS, HUMAN_CHECK_TEXT } from './kb/norms.ts'
 export {
+  classifyBrainPath,
   classifyEntryId,
   type EntryPath,
   entryIdToPath,
   type KbTier,
+  pathToEntryId,
+  TIER_DIRS,
   type TrustedTier,
 } from './kb/paths.ts'
-export { SKILL_FILE_NOTE } from './kb/skills.ts'
+export { PATROL_KINDS, type PatrolIssue, type PatrolKind } from './kb/patrol.ts'
+export {
+  DECISION_STATUSES,
+  INTERNAL_TYPES,
+  type InternalHeader,
+  type InternalType,
+  type NormHeader,
+  RESOURCE_KINDS,
+  type ResearchHeader,
+  researchHeader,
+  type SkillHeader,
+} from './kb/schema.ts'
+export { readSkillPin, SKILL_FILE_NOTE, SKILLS_PER_TASK_MAX, skillVersionOf } from './kb/skills.ts'
 export * from './ledger/index.ts'
 export * from './ops/index.ts'
 // 决策成效（add-decision-outcomes）：账本写入收口（第 4 节）、日报那一批（第 5 节）、查看成效（第 6 节）用到的。

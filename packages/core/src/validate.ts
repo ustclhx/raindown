@@ -203,7 +203,7 @@ export function mergeInvalid(
 }
 
 /** `brain/` 工作区与当前提交是否不同（含未跟踪文件）。不是仓库或 git 不能用时按"没有"。 */
-async function hasUncommitted(brainDir: string): Promise<boolean> {
+export async function hasUncommitted(brainDir: string): Promise<boolean> {
   if (!isRepoRoot(brainDir)) return false
   const r = await git(brainDir, ['status', '--porcelain', '--untracked-files=all'])
   return r.code === 0 && r.stdout.trim() !== ''
@@ -286,7 +286,7 @@ function treeNodeType(e: TreeEntry): FsNodeType {
  * 取舍——根上的隐藏项、保留名不进；四个级目录以外只有 `.md` 算旧格式文件；级目录里的符号链接、子模块
  * 按旧格式文件；外部调研只带头部的到期日。可信级文件的内容按需读出。
  */
-function commitPatrolFiles(
+export function commitPatrolFiles(
   tree: readonly TreeEntry[],
   blobs: ReadonlyMap<string, Buffer>,
 ): { files: PatrolFile[]; entries: TrustedEntry[] } {

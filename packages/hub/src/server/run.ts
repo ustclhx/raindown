@@ -740,6 +740,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             },
             // 建议页（add-observations-and-triage 第 9B 节）：与 /v1/suggestions 同一个建议服务。
             suggestions,
+            // 知识页（add-reviewed-knowledge 8B）：停机时不写；规范"怎么检查"的选项与建任务用同一份策略。
+            knowledge: {
+              stopping: () => stopping,
+              policyActions: () => policyActionsOf(policy.current()?.rules ?? []),
+            },
           }),
         },
         {

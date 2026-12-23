@@ -272,7 +272,7 @@ export async function closableProblem(
     return fail(
       'failure',
       'conflict',
-      '这份修改已经写进知识库，只差记账，不能驳回或取代；请补记批准（用详情里的指纹再批准一次）',
+      '这份修改已经写进知识库，只差补记一条批准记录，不能驳回或取代；请补记批准（用详情里的指纹再批准一次）',
       { reason: 'approval_pending' },
     )
   }

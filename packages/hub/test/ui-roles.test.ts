@@ -270,7 +270,7 @@ describe('签发凭据', () => {
       (await e.get('/ui/roles/new/start')).html,
       (await e.get(trial.location ?? '')).html,
       (await e.get('/ui/board')).html,
-      (await e.get('/ui')).html,
+      (await e.get('/ui/inbox')).html,
       (await e.get(`/ui/tasks/${task.id}`)).html,
       (await e.post('/ui/roles/helper/credentials', { _once: once })).html,
       (await e.post('/ui/roles', { id: 'x1', name: 'x', kind: 'human', claim_minutes: '0' })).html,

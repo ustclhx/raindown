@@ -18,6 +18,7 @@ import {
   listDeliverables,
   listPrincipals,
   loadWorkspaces,
+  localDate,
   MISCONFIGURED_TEXT,
   quotedCapability,
   type RegisteredSecrets,
@@ -25,6 +26,7 @@ import {
   type SheetProblem,
   type SubmissionView,
   sanitizeExternal,
+  skillVersionOf,
   subjectLabel,
   type TaskView,
   taskStageNote,
@@ -66,6 +68,7 @@ import {
   sheetRequestFromForm,
   TOO_LARGE,
 } from './forms.ts'
+import { readKbSnapshot, taskKnowledgeView } from './knowledge-read.ts'
 import {
   type BlockedInfo,
   type BoardCard,
@@ -83,6 +86,7 @@ import {
   type ReviewTaskInfo,
   type RoleNames,
   type SubmitFormModel,
+  type TaskKnowledgeView,
   TaskPage,
   type TaskPageModel,
 } from './task-views.tsx'
@@ -144,6 +148,7 @@ const CREATE_FORM_FIELDS = new Set([
   'parent',
   'assignee',
   'readonly',
+  'skills',
 ])
 /** 换手表单认得的项。 */
 const HANDOFF_FORM_FIELDS = new Set([
@@ -329,6 +334,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       workspaces: hideDeep(await workspaceRefs()),
       cards,
       suggestions,
+      reminders: ledger.listInboxItems({ state: 'open', limit: -1 }).length,
       now: deps.now(),
     }
     return c.html(page(<BoardPage model={model} />))
@@ -364,8 +370,24 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           })),
       }))
       .filter((g) => g.roles.length > 0)
+    // 可选的技能：知识库当前提交里的合法技能（与建任务时固定的来源相同）；读不到时这一项写明。
+    const snap = await readKbSnapshot(deps.home, localDate(new Date(deps.now())))
+    const skills = snap.ok
+      ? snap.entries.flatMap((e) =>
+          e.tier === 'skill'
+            ? [
+                {
+                  name: e.id.slice('skills/'.length),
+                  version: skillVersionOf(e.header),
+                  description: e.header.description,
+                },
+              ]
+            : [],
+        )
+      : null
     return {
       workspaces: hideDeep(workspaces),
+      skills: hideDeep(skills),
       deliverables: hideDeep(deliverables),
       assignees: hideDeep(assignees),
       values: hideDeep(values),
@@ -387,6 +409,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       parent: c.req.query('parent') ?? '',
       assignee: '',
       readonly: false,
+      skills: [],
     })
     return c.html(page(<NewTaskPage model={model} />))
   })
@@ -665,7 +688,10 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const created = events.find((e) => e.type === 'task.created')
     const clean = <T,>(value: T): T =>
       permitTask?.external ? redactDeep(value, sanitizeExternal) : value
-    const model: Omit<TaskPageModel, 'submit' | 'decision' | 'names' | 'evidence_acks'> = hideDeep({
+    const model: Omit<
+      TaskPageModel,
+      'submit' | 'decision' | 'names' | 'evidence_acks' | 'knowledge'
+    > = hideDeep({
       task,
       stage,
       stage_note: note,
@@ -738,15 +764,34 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     // 签收、退回失败时回填的文字只对同一份待验收单有效。
     const draft = extra.decision ?? null
     const decision = draft && draft.submission_id === model.pending ? hideDeep(draft) : null
-    return { ...model, names: namesOf(ctx.roles), submit, decision, evidence_acks: evidenceAcks }
+    return {
+      ...model,
+      names: namesOf(ctx.roles),
+      submit,
+      decision,
+      evidence_acks: evidenceAcks,
+      knowledge: null,
+    }
+  }
+
+  /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）：交付任务才有，试单没有。 */
+  const knowledgeOf = async (task: TaskView): Promise<TaskKnowledgeView | null> => {
+    if (task.contract.kind !== 'delivery' || task.contract.trial !== undefined) return null
+    const created = ledger.taskEvents(task.id).find((e) => e.type === 'task.created')
+    const fixed =
+      created?.type === 'task.created' && created.payload.contract.kind === 'delivery'
+        ? created.payload.knowledge
+        : undefined
+    return hideDeep(await taskKnowledgeView(deps.home, localDate(new Date(deps.now())), fixed))
   }
 
   const renderTask = async (c: Context, task: TaskView, status = 200, extra: TaskExtra = {}) => {
     const ctx = await roleContext()
+    const knowledge = await knowledgeOf(task)
     // 现读角色之后按最新状态出页面：读角色期间任务可能已经变了。
     const fresh = ledger.getTask(task.id) ?? task
     return c.html(
-      page(<TaskPage model={taskModel(fresh, ctx, extra)} />),
+      page(<TaskPage model={{ ...taskModel(fresh, ctx, extra), knowledge }} />),
       status as ContentfulStatusCode,
     )
   }
@@ -867,6 +912,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           parent: (formValue(form, 'parent') ?? '').trim(),
           assignee: (formValue(form, 'assignee') ?? '').trim(),
           readonly: formValue(form, 'readonly') === 'yes',
+          skills: form.get('skills') ?? [],
         },
         {
           code: 'invalid_arguments',
@@ -885,6 +931,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       parent: (formValue(form, 'parent') ?? '').trim(),
       assignee: (formValue(form, 'assignee') ?? '').trim(),
       readonly: formValue(form, 'readonly') === 'yes',
+      skills: form.get('skills') ?? [],
     }
     const context = formLines(values.context)
     const key = formValue(form, '_key')
@@ -913,6 +960,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         ...(values.assignee ? { assignee: values.assignee } : {}),
         // 只读（D14）：本人手建的只读任务，与命令行 --readonly 同一个字段。
         ...(values.readonly ? { readonly: true } : {}),
+        // 技能（add-reviewed-knowledge D10）：建任务时由服务固定当时审过的版本；个数上限与是否存在由服务核对。
+        ...(values.skills.length > 0 ? { skills: values.skills } : {}),
         ...(key ? { idempotency_key: key } : {}),
       },
       { caller: USER_CALLER },

@@ -81,8 +81,9 @@ export type KbApprovePoint = (typeof KB_APPROVE_POINTS)[number]
 export const UNCOMMITTED_TEXT = '有未提交的改动，先提交或还原'
 export const HISTORY_MISMATCH_TEXT = '知识库历史与这条批准记录对不上，请人工核对'
 export const KB_BASE_CHANGED_TEXT =
-  '这个条目在差异提出后又改过了，这份差异不能再合入；请驳回，或让它按新内容重提'
+  '这条知识在角色提出修改之后又被改过，不能再直接批准；请驳回，或让角色按现在的内容重新提一份'
 export const REFS_MISSING_TEXT = 'sources 里引用的条目不存在，或者你看不到它'
+export const REFS_MISSING_USER_TEXT = 'sources 里引用的条目不存在，请检查有没有写错'
 const SAVE_SUBJECT = { scan: '知识修改', save: '知识修改' }
 
 const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
@@ -332,9 +333,11 @@ export async function kbRefsProblem(
   if (!parsed.ok || parsed.data.tier === 'skill_file') return ok(null)
   const sources = (parsed.data.header as { sources?: unknown }).sources
   if (!Array.isArray(sources)) return ok(null)
+  // 本人看得到全部，只会是写错了；对角色看不见与不存在同一句。
+  const text = reader.kind === 'user' ? REFS_MISSING_USER_TEXT : REFS_MISSING_TEXT
   const missing = (): Result<never> =>
-    fail('failure', 'validation_failed', REFS_MISSING_TEXT, {
-      issues: [{ field: 'sources', code: 'missing_ref', message: REFS_MISSING_TEXT }],
+    fail('failure', 'validation_failed', text, {
+      issues: [{ field: 'sources', code: 'missing_ref', message: text }],
     })
   const brain = raindownPaths(home).brain
   const o = gitRead(opts.git)

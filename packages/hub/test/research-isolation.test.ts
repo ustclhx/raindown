@@ -33,7 +33,7 @@ import {
   wsBriefOp,
   wsResourcesOp,
 } from '@raindown/core'
-import type { Hono } from 'hono'
+import { type Hono, Hono as HonoApp } from 'hono'
 import { stringify } from 'yaml'
 import { commands } from '../../cli/src/commands/index.ts'
 import { runCli } from '../../cli/src/run.ts'
@@ -49,6 +49,7 @@ import { createDailyReports } from '../src/reports/daily.ts'
 import type { HubTokenStore } from '../src/server/tokens.ts'
 import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
 import { createSuggestionService } from '../src/suggestions/service.ts'
+import { mountKnowledgePages } from '../src/ui/knowledge-routes.tsx'
 import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { deliveryEnv } from './delivery-fixtures.ts'
 import {
@@ -732,6 +733,59 @@ async function buildSuggestApp(home: string, fullFr: boolean): Promise<Lib['sugg
 }
 const ledgers: { close(): void }[] = []
 
+// 网页知识页（第 8B 节）：知识页只认本人的网页会话。本人以外的身份带着各自的凭据去打开首页、外部调研列表、
+// 目标的条目页、"需要整理"与整理入口，两份库逐字节相同（只有登录提示）；fr 能读外部内容，但角色凭据建立不了网页会话。
+// 本人的正向对照在文件末尾。
+const WEB_SESSION = ['raindown', 'ui', 'session=iso-web'].join('_')
+const webApps = new Map<string, Hono>()
+function webApp(home: string): Hono {
+  const cached = webApps.get(home)
+  if (cached) return cached
+  const app = new HonoApp().basePath('/ui')
+  mountKnowledgePages(
+    app,
+    {
+      home,
+      ledger: { listSuggestions: () => [] },
+      registeredSecrets: (t) => t,
+      now: () => Date.parse('2026-12-21T00:00:00Z'),
+    },
+    {
+      authed: (c) => (c.req.header('cookie') ?? '') === WEB_SESSION,
+      sameOrigin: () => true,
+      login: (c) => c.html('请运行 raindown ui 登录', 401),
+    },
+  )
+  webApps.set(home, app)
+  return app
+}
+const WEB_PATHS = [
+  '/ui/knowledge',
+  '/ui/knowledge/research',
+  `/ui/knowledge/entry/${TARGET_ID}`,
+  '/ui/knowledge/patrol',
+  `/ui/knowledge/new?tier=internal&workspace=${encodeURIComponent(WS)}&source=${encodeURIComponent(TARGET_ID)}`,
+]
+async function webCall(lib: Lib, who: Who, path: string, cookie?: string): Promise<string> {
+  const cred = hubCredentials(who)
+  const res = await webApp(lib.home).request(path, {
+    headers: {
+      ...(cred ? { Authorization: `Bearer ${cred.token}`, ...cred.headers } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+  })
+  return JSON.stringify({ status: res.status, text: await res.text() })
+}
+isolationPath({
+  name: '网页知识页',
+  readers: IDENTITIES.filter((who) => who !== 'user'),
+  run: async (lib, who) => {
+    const outs: string[] = []
+    for (const path of WEB_PATHS) outs.push(await webCall(lib, who, path))
+    return outs.join('\n')
+  },
+})
+
 // ---------- 驱动：同一请求、两份库 ----------
 
 const roots: string[] = []
@@ -1234,5 +1288,24 @@ describe('日报里外部调研只出现计数', () => {
     expect(JSON.stringify(normalized)).toBe(JSON.stringify(without.report))
     expect(expired.leaked).toEqual(NO_LEAK)
     expect(expired.text).toContain('外部调研过了保质期 1 处')
+  })
+})
+
+describe('网页知识页的正向对照（第 8B 节）', () => {
+  test('本人的网页会话：有目标的库里外部调研列表列出它、条目页把正文放进外框并写明未核实；没目标的库里没有', async () => {
+    const [withTarget, without] = libs.get('正常') as [Lib, Lib]
+    const listA = await webCall(withTarget, 'user', '/ui/knowledge/research', WEB_SESSION)
+    const listB = await webCall(without, 'user', '/ui/knowledge/research', WEB_SESSION)
+    const entry = JSON.parse(
+      await webCall(withTarget, 'user', `/ui/knowledge/entry/${TARGET_ID}`, WEB_SESSION),
+    ) as { status: number; text: string }
+    const box = /<section class="external-box"[\s\S]*?<\/section>/.exec(entry.text)?.[0] ?? ''
+    expect([
+      listA.includes(TARGET_ID),
+      listB.includes(TARGET_ID),
+      entry.status,
+      box.includes(MARKS[2] as string),
+      box.includes('未核实'),
+    ]).toEqual([true, false, 200, true, true])
   })
 })

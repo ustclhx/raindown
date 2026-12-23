@@ -2,15 +2,19 @@
 import {
   CHECKERS,
   checkAssignee,
+  externalExit,
   hideSecrets,
   listDeliverables,
   listPrincipals,
   loadDeliverable,
   loadPrincipal,
   type Principal,
+  parseFrontmatter,
   quotedCapability,
   type RegisteredSecrets,
   type Result,
+  readKbFacts,
+  type suggestionsShowData,
   suggestionsShowRequest,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
@@ -31,6 +35,8 @@ import {
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
+import { kbErrorText } from './kb-error-text.ts'
+import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError, personLabel, taskHref } from './task-views.tsx'
@@ -58,6 +64,9 @@ export interface SuggestionPagesDeps {
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
 
 const page = (node: unknown) => html`<!doctype html>${node}`
+
+/** 知识的三级在审阅页上的叫法。 */
+const KB_TIER_TEXT = { norm: '规范', internal: '内部知识', skill: '技能' } as const
 
 /** 批准表单认得的项。 */
 const APPROVE_FIELDS = new Set(['assignee', 'deliverable', 'readonly', 'approval'])
@@ -103,7 +112,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
   const notFound = (c: Context) =>
     messagePage(c, 404, '找不到这条建议', {
       code: 'not_found',
-      message: '建议编号可能有误。请回到看板或“需要我的”看看现在有哪些建议。',
+      message: '建议编号可能有误。请回到看板的“等你”或“全部提醒”看看现在有哪些建议。',
       problems: [],
     })
 
@@ -181,13 +190,95 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     }
   }
 
+  /**
+   * 批或驳一份知识修改没成：发生了什么、知识库变没变、接下来做什么。页面随后按此刻的状态重画（不是空白页），
+   * 内容变了的就显示最新的差异。
+   */
+  const kbNotice = (op: 'approve' | 'reject', error: Failure): PageError => ({
+    code: error.code,
+    message: kbErrorText(
+      op,
+      error.code,
+      (error.details as { reason?: string } | undefined)?.reason,
+    ),
+    problems: [],
+  })
+
+  /** 知识修改的审阅页（D5、D16）：按此刻的状态构造；外部内容经出口函数（本人有资格）与遮蔽。 */
+  const renderKb = async (
+    c: Context,
+    id: string,
+    d: z.infer<typeof suggestionsShowData>,
+    status: number,
+    extra: { error: PageError | null; notice: PageError | null },
+  ) => {
+    if (d.content.kind !== 'kb_diff') return notFound(c)
+    const record = deps.ledger.getSuggestion(id)
+    const content = d.content
+    const provenance = 'provenance' in content ? content.provenance : undefined
+    const out = (text: string) =>
+      hide(externalExit({ kind: 'user' }, { text, object: id, provenance }))
+    const review = d.kb_review
+    const shownDiff = review ? out(review.diff) : ''
+    const tierKind = content.kb_diff.tier
+    // 这条知识现在在不在、叫什么：已有的规范与内部知识用知识库里现在的标题（本人确认过的内容，不是外来文字）。
+    const facts = await readKbFacts(deps.home, content.kb_diff.path, null)
+    const currentText = facts.ok ? facts.data.current : null
+    const currentHeader = currentText === null ? null : parseFrontmatter(currentText)
+    const currentTitle =
+      tierKind !== 'skill' && currentHeader?.ok && typeof currentHeader.data.data.title === 'string'
+        ? currentHeader.data.data.title
+        : null
+    const research = review
+      ? review.research
+      : (provenance?.via ?? []).flatMap((v) => (v.startsWith('kb:') ? [v.slice(3)] : []))
+    const model: KbReviewModel = {
+      id,
+      state: d.suggestion.state,
+      workspace: d.suggestion.workspace,
+      by: hide(personLabel(`role:${d.suggestion.by}`, (await lookups()).names)),
+      by_in_scope: d.by_in_scope,
+      created_at: d.suggestion.created_at,
+      external: d.suggestion.external,
+      tier: KB_TIER_TEXT[tierKind],
+      tier_kind: tierKind,
+      path: content.kb_diff.path,
+      title: currentTitle === null ? null : hide(currentTitle),
+      exists: currentText !== null,
+      why: out(content.why),
+      from_task: content.from_task ?? null,
+      replaces: content.replaces ?? null,
+      superseded_by: record?.superseded_by ?? null,
+      research,
+      review: review
+        ? {
+            state: review.state,
+            rows: diffRows(shownDiff),
+            masked: review.state === 'ready' && shownDiff !== review.diff,
+            fingerprint: review.fingerprint ?? null,
+            created: review.current === null,
+          }
+        : null,
+      after: out(content.kb_diff.after).split('\n').map(visibleControls).join('\n'),
+      notice: extra.notice,
+      error: extra.error,
+      now: deps.now(),
+    }
+    return c.html(page(<KbReviewPage model={model} />), status as ContentfulStatusCode)
+  }
+
   /** 读取并渲染建议页。`choice` 是要看的组合（地址里的查询参数，或批准表单带回的）。 */
   const render = async (
     c: Context,
     id: string,
     query: Record<string, string>,
     status: number,
-    extra: { error?: PageError | null; changed?: SuggestionPageModel['changed'] } = {},
+    extra: {
+      error?: PageError | null
+      changed?: SuggestionPageModel['changed']
+      /** 知识修改：这次操作没成的说明（页面顶部）。 */
+      notice?: PageError | null
+    } = {},
   ) => {
     if (!suggestionsShowRequest.safeParse(query).success)
       return messagePage(c, 400, '没有打开这条建议', {
@@ -213,14 +304,11 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       })
     }
     const d = shown.data
-    // 知识修改（add-reviewed-knowledge D5）：网页审阅页留给后续；这里不显示可编辑的正文，只指向命令行。
+    // 知识修改（add-reviewed-knowledge D5、D16）：另一张页，只批或驳。
     if (d.content.kind === 'kb_diff' || !isTaskSuggestion(record)) {
-      return messagePage(c, status === 200 ? 200 : status, '知识修改', {
-        code: extra.error?.code ?? 'kb_diff',
-        message:
-          extra.error?.message ??
-          `这是一份知识修改，网页上还不能审阅。请在命令行运行 raindown suggestion show ${id} 查看完整差异，再批准或驳回。`,
-        problems: [],
+      return renderKb(c, id, d, status, {
+        error: extra.error ?? null,
+        notice: extra.notice ?? null,
       })
     }
     const content = d.content
@@ -392,7 +480,29 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const id = c.req.param('id') ?? ''
     const record = deps.ledger.getSuggestion(id)
     if (!record) return notFound(c)
-    if (record.payload.kind === 'kb_diff') return render(c, id, {}, 200)
+    if (record.payload.kind === 'kb_diff') {
+      // 只带页面所见那一份的指纹：批下去的就是看到的那一份（D5）。
+      if ([...form.keys()].some((k) => k !== 'fingerprint')) {
+        return render(c, id, {}, 400, {
+          notice: {
+            code: 'invalid_arguments',
+            message: kbErrorText('approve', 'invalid_arguments'),
+            problems: [],
+          },
+        })
+      }
+      const r = await deps.suggestions.approve(id, {
+        fingerprint: formValue(form, 'fingerprint') ?? '',
+      })
+      if (r.ok) {
+        await deps.settle?.()
+        return c.redirect(suggestionHref(id), 303)
+      }
+      if (r.error.code === 'not_found') return notFound(c)
+      return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
+        notice: kbNotice('approve', r.error),
+      })
+    }
     const assignee = formValue(form, 'assignee') ?? 'none'
     const deliverable = formValue(form, 'deliverable') ?? ''
     const readonly = formValue(form, 'readonly') === 'true'
@@ -488,6 +598,14 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const id = c.req.param('id') ?? ''
     if (!deps.ledger.getSuggestion(id)) return notFound(c)
     if ([...form.keys()].some((k) => k !== 'reason')) {
+      if (deps.ledger.getSuggestion(id)?.payload.kind === 'kb_diff')
+        return render(c, id, {}, 400, {
+          notice: {
+            code: 'invalid_arguments',
+            message: kbErrorText('reject', 'invalid_arguments'),
+            problems: [],
+          },
+        })
       return render(c, id, {}, 400, {
         error: {
           code: 'invalid_arguments',
@@ -503,6 +621,11 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       return c.redirect(suggestionHref(id), 303)
     }
     if (r.error.code === 'not_found') return notFound(c)
+    if (deps.ledger.getSuggestion(id)?.payload.kind === 'kb_diff') {
+      return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
+        notice: kbNotice('reject', r.error),
+      })
+    }
     return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
       error: pageError(r.error),
     })

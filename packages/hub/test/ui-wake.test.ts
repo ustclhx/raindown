@@ -538,7 +538,13 @@ describe('叫醒设置只给本人看', () => {
     const id = await userCreate(h, 'aa')
     await finished(h, id)
     const addr = rx.url('aa')
-    for (const path of ['/ui/board', `/ui/tasks/${id}`, '/ui', '/ui/roles', '/ui/tasks/new']) {
+    for (const path of [
+      '/ui/board',
+      `/ui/tasks/${id}`,
+      '/ui/inbox',
+      '/ui/roles',
+      '/ui/tasks/new',
+    ]) {
       const p = await web.get(path)
       checks({
         [`${path} 打得开`]: p.status === 200,
@@ -646,7 +652,7 @@ describe('任务页、看板与需要我的：没人来领', () => {
     const board = await web.get('/ui/board')
     checks({ 看板卡片写着通知后没人来领: board.html.includes('（通知后没人来领）') })
 
-    const inbox = await web.get('/ui')
+    const inbox = await web.get('/ui/inbox')
     checks({
       有任务链接: inbox.html.includes(`href="/ui/tasks/${released}" data-pick-link="task"`),
       有角色链接: inbox.html.includes('href="/ui/roles/aa#wake" data-pick-link="role"'),
@@ -658,7 +664,7 @@ describe('任务页、看板与需要我的：没人来领', () => {
     // 角色删除后：条目里写角色页打不开，不给链接。
     const removed = await web.post('/ui/roles/aa/remove')
     expect(removed.status).toBe(303)
-    const gone = await web.get('/ui')
+    const gone = await web.get('/ui/inbox')
     checks({
       角色删了不给链接: !gone.html.includes('data-pick-link="role"'),
       写明角色已删除: gone.html.includes('data-pick-role-gone'),
@@ -840,7 +846,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     checks({ 看板写指给谁: cardOf(before.html, id).includes('指给 角色 角色 aa（aa）') })
     await h.clock.advance(60_000 + 30_000)
     const task = await web.get(`/ui/tasks/${id}`)
-    const inbox = await web.get('/ui')
+    const inbox = await web.get('/ui/inbox')
     const card = cardOf(inbox.html, `pick.`)
     checks({
       红框带定位: /<section[^>]*id="actions"[^>]*data-section="pickup-overdue"/.test(task.html),
@@ -853,7 +859,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     })
     expect((await web.post('/ui/roles/aa/remove')).status).toBe(303)
     const goneTask = await web.get(`/ui/tasks/${id}`)
-    const goneCard = cardOf((await web.get('/ui')).html, 'pick.')
+    const goneCard = cardOf((await web.get('/ui/inbox')).html, 'pick.')
     checks({
       任务页写角色已删除: visibleText(goneTask.html).includes(
         '这个角色已经删除，不会再来领了，别的角色也领不到。',

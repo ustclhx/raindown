@@ -100,7 +100,7 @@ describe('到期的任务', () => {
     const board = await e.get('/ui/board')
     expect(boardCards(board.html).find((c) => c.id === task.id)?.column).toBe('waiting_you')
     expect(cardHtml(board.html, task.id)).toContain(`href="/ui/tasks/${task.id}#actions"`)
-    const inbox = await e.get('/ui')
+    const inbox = await e.get('/ui/inbox')
     expect(inbox.html).toContain(`href="/ui/tasks/${task.id}#handoff"`)
     expect(inbox.html).toContain('去任务页换手')
 
@@ -359,7 +359,7 @@ describe('三行记录与每份结果单各写谁交的', () => {
     }
     // 结束了：没有换手区和动作按钮。
     expect(handoffForm(html)).toBeNull()
-    for (const p of ['/ui/board', '/ui']) {
+    for (const p of ['/ui/board', '/ui/inbox']) {
       const other = (await e.get(p)).html
       for (const n of [1, 2]) {
         expect(other).not.toContain(roleSecret(n))

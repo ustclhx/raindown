@@ -9,7 +9,7 @@
 
 #### Scenario: owner 为职能 workspace
 - **WHEN** 某个账号资源的 `workspace` 是一个 `kind: function` 的 workspace
-- **THEN** `raindown kb validate` 报告"职能 workspace 不能拥有资源"
+- **THEN** `raindown kb validate` 报告"职能项目不能拥有资源，请换一个项目"
 
 ### Requirement: 按归属查询资源
 系统 SHALL 支持按 workspace 列出其拥有的资源，并且可以按 `resource_kind` 过滤。结果 MUST NOT 含外部调研。
