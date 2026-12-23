@@ -83,6 +83,9 @@ async function setup(time = '08:30'): Promise<Ctx> {
           readsExternal: () => false,
           now: () => o.now(),
         }),
+        createProject: async () => {
+          throw new Error('这组测试不建项目')
+        },
         store: () => o.obs,
         prepareWrite: async () => () => {
           throw new Error('这组测试不上传')

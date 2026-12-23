@@ -27,7 +27,7 @@ import {
 import { fail, ok, type Result } from '../result.ts'
 import type { DataSource } from '../sources/schema.ts'
 import { localDate } from '../validate.ts'
-import { loadWorkspaces, type Workspace } from '../workspaces.ts'
+import { loadWorkspaces, missingWorkspaceText, type Workspace } from '../workspaces.ts'
 import { BRIEF_WRITE } from './brief-capability.ts'
 import { acquireWriteLock, type WriteLock } from './lock.ts'
 import { OWNER_CHANGE } from './owner-change-capability.ts'
@@ -279,7 +279,7 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
     const ws = workspaceOf(path, header)
     if (typeof ws === 'string') {
       const defined = ctx.workspaces.get(ws)
-      if (!defined) at(path, 'workspace', 'unknown_workspace', 'workspace 指向未定义的项目')
+      if (!defined) at(path, 'workspace', 'unknown_workspace', missingWorkspaceText(ws))
       else if (header.type === 'resource' && defined.kind === 'function') {
         at(path, 'workspace', 'function_owner', '职能项目不能拥有资源，请换一个项目')
       }

@@ -58,7 +58,15 @@ export function checkSourceFile(
   const parsed = sourceFile.safeParse(raw)
   if (!parsed.success) return { ok: false, problems: issuesToProblems(parsed.error.issues, raw) }
   if (!workspaces.includes(parsed.data.workspace)) {
-    return { ok: false, problems: [problem('workspace', `项目 ${parsed.data.workspace} 不存在`)] }
+    return {
+      ok: false,
+      problems: [
+        problem(
+          'workspace',
+          `项目 ${parsed.data.workspace} 不存在，请改成已有的项目，或先用 raindown ws create 新建`,
+        ),
+      ],
+    }
   }
   return { ok: true, file: parsed.data }
 }

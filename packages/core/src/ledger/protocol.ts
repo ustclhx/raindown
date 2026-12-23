@@ -324,6 +324,12 @@ export const PROTOCOL_ERRORS = {
   role_exists: { status: 409, kind: 'failure' },
   /** 角色文件或请求不合法；details.problems 逐条列出（D2）。 */
   invalid_role: { status: 422, kind: 'failure' },
+  // 新建项目（add-workspace-create）。
+  /** 项目的内容不合法；details.problems 逐条列出。 */
+  invalid_workspace: { status: 422, kind: 'failure' },
+  workspace_exists: { status: 409, kind: 'failure' },
+  /** config 仓库里这个项目文件有已暂存的改动。 */
+  workspace_file_staged: { status: 409, kind: 'failure' },
   /** 类别已有依据（签发记录或账本里的角色凭据写入），不能再改（D2）。 */
   role_kind_immutable: { status: 409, kind: 'failure' },
   /** config 仓库里这个角色文件有已暂存的改动，先提交或取消暂存再改（D2）。 */
@@ -2333,6 +2339,40 @@ export const addRoleData = z
   .meta({ title: 'POST /v1/roles' })
 export type AddRoleData = z.infer<typeof addRoleData>
 
+/** 新建项目（add-workspace-create）：取值由写入函数逐项核对（`invalid_workspace`），这里只核对类型与传输大小。 */
+export const createWorkspaceRequest = z
+  .strictObject({
+    id: z.string().max(200).meta({ description: '项目标识：小写字母、数字或连字符，建好后不能改' }),
+    name: z.string().max(1000).meta({ description: '名称' }),
+    description: z.string().max(4000).meta({ description: '一句话说明' }),
+    kind: z
+      .string()
+      .max(40)
+      .optional()
+      .meta({ description: 'product（产品，缺省）或 function（职能）' }),
+    repos: z
+      .array(z.string().max(4096))
+      .max(200)
+      .optional()
+      .meta({ description: '仓库在这台电脑上的完整路径；产品至少一个' }),
+  })
+  .meta({ title: 'POST /v1/workspaces 请求体' })
+export type CreateWorkspaceRequest = z.infer<typeof createWorkspaceRequest>
+export const createWorkspaceData = z
+  .object({
+    workspace: z.object({
+      id: z.string(),
+      ref: z.string().meta({ description: '完整标识 ws/<id>' }),
+      kind: z.enum(['product', 'function']),
+      name: z.string(),
+      description: z.string(),
+      repos: z.array(z.string()),
+      file: z.string().meta({ description: '项目文件，相对数据目录' }),
+    }),
+  })
+  .meta({ title: 'POST /v1/workspaces' })
+export type CreateWorkspaceData = z.infer<typeof createWorkspaceData>
+
 export const editRoleRequest = z
   .strictObject({
     name: roleFields.name.optional(),
@@ -2781,6 +2821,15 @@ export const ENDPOINTS = {
     auth: true,
     role: 'deny',
     response: revokeTokenData,
+  },
+  'workspaces-create': {
+    method: 'POST',
+    path: '/v1/workspaces',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: createWorkspaceRequest,
+    response: createWorkspaceData,
   },
   'roles-list': {
     method: 'GET',

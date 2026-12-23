@@ -63,7 +63,14 @@ export function checkPrincipalFile(
   if (conflicts.length > 0) return { ok: false, problems: conflicts }
   const known = new Set(workspaces)
   const missing = parsed.data.workspaces.flatMap((ref, i) =>
-    known.has(ref) ? [] : [problem(`workspaces.${i}`, `项目 ${ref} 不存在`)],
+    known.has(ref)
+      ? []
+      : [
+          problem(
+            `workspaces.${i}`,
+            `项目 ${ref} 不存在，请改成已有的项目，或先用 raindown ws create 新建`,
+          ),
+        ],
   )
   if (missing.length > 0) return { ok: false, problems: missing }
   return { ok: true, file: parsed.data }

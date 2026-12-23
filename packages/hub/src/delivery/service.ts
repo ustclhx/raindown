@@ -47,6 +47,7 @@ import {
   loadDeliverable,
   loadPrincipal,
   localDate,
+  missingWorkspaceText,
   normalizeSheet,
   ok,
   type PermitCode,
@@ -772,7 +773,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   }
 
   const unknownWorkspace = (workspace: string) =>
-    fail('failure', 'unknown_workspace', `workspace ${workspace} 未定义`, {
+    fail('failure', 'unknown_workspace', missingWorkspaceText(workspace), {
       field: 'workspace',
       workspace,
     })

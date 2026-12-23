@@ -434,6 +434,7 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/hub/tokens',
       'GET /v1/hub/tokens',
       'POST /v1/hub/tokens/:id/revoke',
+      'POST /v1/workspaces',
       'GET /v1/roles',
       'GET /v1/roles/:id',
       'POST /v1/roles',

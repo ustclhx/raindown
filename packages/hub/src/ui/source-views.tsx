@@ -13,6 +13,7 @@ import {
   RETENTION_DAYS_MAX,
   RETENTION_DAYS_MIN,
   subjectKey,
+  WORKSPACE_NAME_MAX,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
 import { ProjectOutcomes, type ProjectOutcomesModel } from './outcome-views.tsx'
@@ -39,6 +40,9 @@ export const intervalText = (minutes: number) =>
 
 export const projectHref = (ref: string) =>
   `/ui/projects/${encodeURIComponent(ref.replace(/^ws\//, ''))}`
+export const NEW_PROJECT_HREF = '/ui/projects/new'
+/** 除了自带的 ws/global，有没有自己建的项目。 */
+export const hasOwnProject = (refs: readonly string[]) => refs.some((ref) => ref !== 'ws/global')
 export const sourceHref = (id: string) => `/ui/sources/${encodeURIComponent(id)}`
 
 // ---------- 状态 ----------
@@ -124,23 +128,26 @@ export const ProjectsPage: FC<{ model: ProjectsModel }> = ({ model }) => (
       <main class="task-page projects-page">
         <h1>项目</h1>
         <NoticeBox notice={model.notice} />
-        {model.reports ? (
-          <p class="lead-actions" data-report-link>
-            {model.latestReport ? (
-              <a class="btn secondary" href={`/ui/reports/${model.latestReport}`}>
-                日报
-              </a>
-            ) : (
-              <span class="empty-note">日报：还没有日报。每天早上会算出前一天的一份。</span>
-            )}
-          </p>
+        <p class="lead-actions">
+          <a class="btn primary" href={NEW_PROJECT_HREF} data-action="new-project">
+            新建项目
+          </a>
+          {model.reports && model.latestReport ? (
+            <a class="btn secondary" href={`/ui/reports/${model.latestReport}`}>
+              日报
+            </a>
+          ) : null}
+        </p>
+        {model.reports && !model.latestReport ? (
+          <p class="empty-note">日报：还没有日报。每天早上会算出前一天的一份。</p>
         ) : null}
-        {model.projects.length === 0 ? (
+        {hasOwnProject(model.projects.map((p) => p.ref)) ? null : (
           <p class="empty-note" data-empty="projects">
-            还没有项目。网页上不能新建项目，要先在数据目录的 config/workspaces
-            文件夹里创建，再回来刷新。
+            你还没有建过项目。<a href={NEW_PROJECT_HREF}>新建第一个项目</a>
+            ，写上名称和代码仓库的位置，就能在里面建任务、角色和数据源。
           </p>
-        ) : (
+        )}
+        {model.projects.length === 0 ? null : (
           <ul class="role-list project-list">
             {model.projects.map((p) => (
               <li data-project={p.ref}>
@@ -185,6 +192,111 @@ export const ProjectsPage: FC<{ model: ProjectsModel }> = ({ model }) => (
             </ul>
           </div>
         ) : null}
+      </main>
+    </body>
+  </Shell>
+)
+
+// ---------- 新建项目 ----------
+
+export interface ProjectFormValues {
+  id: string
+  name: string
+  description: string
+  /** 每行一个。 */
+  repos: string
+  kind: string
+}
+
+export const emptyProjectForm = (): ProjectFormValues => ({
+  id: '',
+  name: '',
+  description: '',
+  repos: '',
+  kind: 'product',
+})
+
+export interface NewProjectModel {
+  values: ProjectFormValues
+  problems: SourceProblems
+  error: PageError | null
+}
+
+export const NewProjectPage: FC<{ model: NewProjectModel }> = ({
+  model: { values: v, problems, error },
+}) => (
+  <Shell title="新建项目 · Raindown">
+    <body>
+      <TopBar current="projects" />
+      <main class="task-page">
+        <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: '新建项目' }]} />
+        <ErrorBanner error={error} />
+        <h1>新建项目</h1>
+        <form
+          method="post"
+          action="/ui/projects"
+          enctype="multipart/form-data"
+          class="task-form"
+          data-form="project-create"
+        >
+          <Problems list={problems.get('')} />
+          <div class="form-field" data-field="name">
+            <label for="p-name">名称（最多 {WORKSPACE_NAME_MAX} 个字）</label>
+            <input id="p-name" name="name" value={v.name} />
+            <Problems list={problems.get('name')} />
+          </div>
+          <div class="form-field" data-field="id">
+            <label for="p-id">标识（建好后不能改）</label>
+            <p class="help">
+              给系统识别用，会出现在网址和命令里。用小写字母、数字或连字符，以字母或数字开头，最多
+              40 个，例如 my-shop。
+            </p>
+            <input id="p-id" name="id" value={v.id} />
+            <Problems list={problems.get('id')} />
+          </div>
+          <div class="form-field" data-field="description">
+            <label for="p-description">一句话说明</label>
+            <input id="p-description" name="description" value={v.description} />
+            <Problems list={problems.get('description')} />
+          </div>
+          <fieldset class="form-field" data-field="kind">
+            <legend>种类</legend>
+            <label for="p-kind-product">
+              <input
+                type="radio"
+                id="p-kind-product"
+                name="kind"
+                value="product"
+                checked={v.kind !== 'function'}
+              />
+              产品：有自己的代码仓库，域名、账号等资源可以记在它名下
+            </label>
+            <label for="p-kind-function">
+              <input
+                type="radio"
+                id="p-kind-function"
+                name="kind"
+                value="function"
+                checked={v.kind === 'function'}
+              />
+              职能：跨产品的工作，例如运营、财务，可以没有仓库
+            </label>
+            <Problems list={problems.get('kind')} />
+          </fieldset>
+          <div class="form-field" data-field="repos">
+            <label for="p-repos">仓库路径（每行一个）</label>
+            <p class="help">
+              代码仓库在这台电脑上的文件夹，从 / 开始写全，例如 /Users/me/work/shop。
+            </p>
+            <textarea id="p-repos" name="repos" rows={3}>
+              {/^[\r\n]/.test(v.repos) ? `\n${v.repos}` : v.repos}
+            </textarea>
+            <Problems list={problems.get('repos')} />
+          </div>
+          <button type="submit" class="btn primary">
+            新建项目
+          </button>
+        </form>
       </main>
     </body>
   </Shell>

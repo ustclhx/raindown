@@ -6,7 +6,7 @@ import { raindownPaths } from '../home.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { WS_REF_RE } from '../schema/common.ts'
-import { loadWorkspaces } from '../workspaces.ts'
+import { loadWorkspaces, missingWorkspaceText } from '../workspaces.ts'
 import { BRIEF_WRITE } from './brief-capability.ts'
 import { checkRepoReady, commitWrite, hashContent, type WriteContext } from './commit.ts'
 import { type WriteLock, withWriteLock } from './lock.ts'
@@ -140,7 +140,7 @@ export async function writeBrief(
   const loaded = await loadWorkspaces(home)
   if (!loaded.ok) return loaded
   if (!loaded.data.workspaces.some((w) => w.ref === input.workspace)) {
-    return fail('failure', 'unknown_workspace', `未定义的 workspace：${input.workspace}`)
+    return fail('failure', 'unknown_workspace', missingWorkspaceText(input.workspace))
   }
   const redacted = redactSecrets(input.text).trim()
   const content = redacted === '' ? '' : `${redacted}\n`

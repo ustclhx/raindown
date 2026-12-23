@@ -58,6 +58,7 @@ const SAMPLES: Record<string, Record<string, string>> = {
     source: 'https://example.com/guard',
   },
   kb_research_remove: { id: 'research/product-res/r-0123456789ab' },
+  ws_create: { id: 'guard-ws', name: '守卫项目', description: '一句话', kind: 'function' },
   role_list: {},
   role_show: { id: 'bot-guard' },
   role_add: { id: 'bot-guard', name: '守卫角色', kind: 'agent', workspace: 'product-res' },
@@ -286,6 +287,8 @@ describe('本人专用守卫', () => {
       // 本人写、删外部调研（第 7 节）：同样在本机经写入函数，不经中枢。
       kb_research_add: [],
       kb_research_remove: [],
+      // 新建项目（add-workspace-create）。
+      ws_create: ['workspaces-create'],
       // 角色管理（add-role-claims 第 2 节）：六个操作各命中自己的接口。
       role_list: ['roles-list'],
       role_show: ['roles-show'],
@@ -328,6 +331,7 @@ describe('本人专用守卫', () => {
         'tasks-reply',
         'tasks-return',
         'tasks-unsubscribe',
+        'workspaces-create',
         'roles-list',
         'roles-show',
         'roles-add',

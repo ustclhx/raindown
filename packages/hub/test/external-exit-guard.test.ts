@@ -73,6 +73,7 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'hub-tokens-issue': config,
   'hub-tokens-list': config,
   'hub-tokens-revoke': config,
+  'workspaces-create': config,
   'roles-list': config,
   'roles-show': config,
   'roles-add': config,

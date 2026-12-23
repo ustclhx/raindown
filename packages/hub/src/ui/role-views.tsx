@@ -27,6 +27,7 @@ import {
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
 import { AbsoluteTime, Shell, Time } from './page.tsx'
+import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
 import { ErrorBanner, type PageError, STATUS_LABEL, TopBar, taskHref } from './task-views.tsx'
 import { WebText } from './wording.tsx'
 
@@ -166,11 +167,11 @@ const RoleFields: FC<{
       </fieldset>
       <fieldset class="form-field" data-field="workspaces">
         <legend>能进哪些项目</legend>
-        {all.length === 0 ? (
-          <p class="empty-note">
-            还没有项目。网页上不能新建项目，要先在数据目录的 config/workspaces 文件夹里创建。
+        {hasOwnProject(all) ? null : (
+          <p class="empty-note" data-empty="projects">
+            你还没有建过项目。请先<a href={NEW_PROJECT_HREF}>新建项目</a>，再回来建角色。
           </p>
-        ) : null}
+        )}
         {all.map((ws, i) => (
           <label for={`r-ws-${i}`}>
             <input

@@ -38,6 +38,7 @@ import type { LedgerStore } from '../ledger/store.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import type { ProbeSourceResult } from '../probe/service.ts'
 import type { DailyReports } from '../reports/daily.ts'
+import type { CreateWorkspace } from '../workspaces/index.ts'
 import { friendlyMessage } from './error-text.ts'
 import {
   DATA_PUT_FORM_MAX_BYTES,
@@ -50,11 +51,14 @@ import {
 import type { OutcomePages } from './outcome-routes.tsx'
 import { ReportNotFoundPage, ReportPage } from './report-views.tsx'
 import {
+  emptyProjectForm,
   emptySourceForm,
   KeyIssuedPage,
+  NewProjectPage,
   NewSourcePage,
   type Notice,
   PendingPage,
+  type ProjectFormValues,
   ProjectNotFoundPage,
   ProjectPage,
   type ProjectRow,
@@ -89,6 +93,8 @@ import { webWording } from './wording.tsx'
 export interface SourcePagesDeps {
   home: string
   sources: SourceService
+  /** 新建项目（与 `POST /v1/workspaces` 同一个写入口）。 */
+  createProject: CreateWorkspace
   store: () => ObservationsStore
   stopping?: () => boolean
   /**
@@ -138,6 +144,7 @@ const SOURCE_FORM_FIELDS = new Set([
   'expect_status',
   'expect_text',
 ])
+const PROJECT_FORM_FIELDS = new Set(['id', 'name', 'description', 'repos', 'kind'])
 const SOURCE_FORM_PARTS_MAX = 64
 const DUPLICATE_ID = '这个标识已经用过了，请换一个'
 
@@ -604,6 +611,76 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       ),
     )
   }
+
+  // ---------- 新建项目（add-workspace-create） ----------
+
+  const newProjectPage = (
+    c: Context,
+    status: number,
+    values: ProjectFormValues,
+    problems: SourceProblems = new Map(),
+    error: PageError | null = null,
+  ) =>
+    c.html(
+      page(
+        <NewProjectPage
+          model={{
+            // 即使因别的格子被拒，误贴的密钥也不送回浏览器。
+            values: {
+              ...values,
+              id: hide(values.id),
+              name: hide(values.name),
+              description: hide(values.description),
+              repos: hide(values.repos),
+            },
+            problems,
+            error,
+          }}
+        />,
+      ),
+      status as ContentfulStatusCode,
+    )
+
+  // 在 `/projects/:id` 之前登记：`new` 不能当项目标识（写入函数拒绝）。
+  app.get('/projects/new', (c) =>
+    gate.authed(c) ? newProjectPage(c, 200, emptyProjectForm()) : gate.login(c),
+  )
+
+  write('/projects', async (c, form) => {
+    const values: ProjectFormValues = {
+      id: (formValue(form, 'id') ?? '').trim(),
+      name: formValue(form, 'name') ?? '',
+      description: formValue(form, 'description') ?? '',
+      repos: formValue(form, 'repos') ?? '',
+      kind: formValue(form, 'kind') ?? 'product',
+    }
+    if ([...form.keys()].some((k) => !PROJECT_FORM_FIELDS.has(k))) {
+      return newProjectPage(c, 400, values, new Map(), badForm('新建'))
+    }
+    const r = await deps.createProject({ ...values, repos: values.repos.split(/\r?\n/) })
+    if (r.ok) {
+      const ticket = keep(r.data.ref, { title: '项目已建好', lines: [] })
+      return c.redirect(projectHref(r.data.ref, ticket), 303)
+    }
+    const problems: SourceProblems = new Map()
+    const add = (key: string, text: string) =>
+      problems.set(key, [...(problems.get(key) ?? []), hide(text)])
+    if (r.error.code === 'workspace_exists') add('id', DUPLICATE_ID)
+    if (r.error.code === 'invalid_workspace') {
+      const found = (r.error.details as { problems: { path: string; message: string }[] }).problems
+      for (const p of found) add(p.path.split('.')[0] ?? '', p.message)
+    }
+    const error =
+      r.error.code === 'config_commit_failed'
+        ? {
+            code: r.error.code,
+            message:
+              '项目没能保存到变更记录，这次没有建成。请在终端运行 raindown doctor 检查后再试。',
+            problems: [],
+          }
+        : pageError(r.error)
+    return newProjectPage(c, statusOf(r.error.code, r.error.kind), values, problems, error)
+  })
 
   app.get('/projects/:id', async (c) => {
     if (!gate.authed(c)) return gate.login(c)

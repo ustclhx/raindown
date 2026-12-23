@@ -10,7 +10,7 @@ import { classifyEntryId, entryIdToPath } from '../kb/paths.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { WS_REF_RE } from '../schema/common.ts'
 import { localDate } from '../validate.ts'
-import { loadWorkspaces } from '../workspaces.ts'
+import { loadWorkspaces, missingWorkspaceText } from '../workspaces.ts'
 import {
   checkRepoReady,
   commitWrite,
@@ -268,7 +268,7 @@ export async function appendJournal(
     const loaded = await loadWorkspaces(home)
     if (!loaded.ok) return loaded
     if (!loaded.data.workspaces.some((w) => w.ref === ws)) {
-      return fail('failure', 'unknown_workspace', `未定义的 workspace：${ws}`)
+      return fail('failure', 'unknown_workspace', missingWorkspaceText(ws))
     }
   }
   const now = ctx.now ?? new Date()

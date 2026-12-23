@@ -18,7 +18,7 @@ import { validateKbFile } from '../kb/schema.ts'
 import { roleActor } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { localDate } from '../validate.ts'
-import { loadWorkspaces } from '../workspaces.ts'
+import { loadWorkspaces, missingWorkspaceText } from '../workspaces.ts'
 import { localIsoTime, renderEntry } from './api.ts'
 import { checkRepoReady, commitWrite, type WriteContext } from './commit.ts'
 import { hideWriteDiagnostics } from './diagnostics.ts'
@@ -127,7 +127,11 @@ export async function writeResearch(
   const parsed = researchWriteInput.safeParse(input)
   if (!parsed.success) return inputProblem(parsed.error)
   const data = parsed.data
-  const unknownWorkspace = fail('failure', 'unknown_workspace', `找不到项目 ${data.workspace}`)
+  const unknownWorkspace = fail(
+    'failure',
+    'unknown_workspace',
+    missingWorkspaceText(data.workspace),
+  )
   const writer = readerOrLocal(opts.writer)
   const actor = writerActor(writer)
   // P11（写）：范围外与不存在同样回复，不区分原因。

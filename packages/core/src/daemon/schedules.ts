@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { formatZodIssues } from '../validation-issue.ts'
-import { loadWorkspaces } from '../workspaces.ts'
+import { loadWorkspaces, missingWorkspaceText } from '../workspaces.ts'
 import {
   RESERVED_RULE_PREFIXES,
   type ScheduleConfig,
@@ -76,7 +76,7 @@ export async function loadSchedulesConfig(home: string): Promise<Result<Schedule
         ...context,
         field: 'workspace',
         code: 'unknown_workspace',
-        message: `workspace ${rule.workspace} 未定义`,
+        message: missingWorkspaceText(rule.workspace),
       })
       return
     }

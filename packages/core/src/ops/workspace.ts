@@ -10,7 +10,8 @@ import type { BriefContextData } from '../ledger/protocol.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { effectiveRoleKind, loadRoles } from '../roles.ts'
 import { staleEntryIds } from '../validate.ts'
-import { loadWorkspaces, type Workspace } from '../workspaces.ts'
+import { loadWorkspaces, missingWorkspaceText, type Workspace } from '../workspaces.ts'
+import { WORKSPACE_DESCRIPTION_MAX, WORKSPACE_NAME_MAX } from '../workspaces-write.ts'
 import { transferResource } from '../write/api.ts'
 import { readBrief } from '../write/brief.ts'
 import { withWriteLock } from '../write/lock.ts'
@@ -23,7 +24,7 @@ async function workspaceOf(home: string, value: string): Promise<Result<Workspac
   if (!loaded.ok) return loaded
   const ref = value.startsWith('ws/') ? value : `ws/${value}`
   const ws = loaded.data.workspaces.find((w) => w.ref === ref)
-  return ws ? ok(ws) : fail('failure', 'unknown_workspace', `未定义的 workspace：${ref}`)
+  return ws ? ok(ws) : fail('failure', 'unknown_workspace', missingWorkspaceText(ref))
 }
 
 /** 内部知识里某一种、属于这个项目的条目（独立的可信枚举，不碰外部调研，D7）。 */
@@ -55,16 +56,71 @@ export const wsListOp = defineOperation({
   run: async (_input: Record<string, never>, ctx) => {
     const loaded = await loadWorkspaces(ctx.home)
     if (!loaded.ok) return loaded
+    // 写坏的项目文件只告诉本人：其他身份只看列表。
+    const problems = requireUser(ctx).ok
+      ? loaded.data.issues.map(({ file, message }) => ({ file, message }))
+      : []
     return ok({
       workspaces: loaded.data.workspaces.map(({ ref, kind, name }) => ({ ref, kind, name })),
+      ...(problems.length > 0 ? { problems } : {}),
     })
   },
   human: (o) =>
-    renderTable(o.workspaces, [
-      { header: 'WORKSPACE', value: (w) => w.ref },
-      { header: 'KIND', value: (w) => w.kind },
-      { header: 'NAME', value: (w) => w.name },
-    ]),
+    [
+      renderTable(o.workspaces, [
+        { header: 'WORKSPACE', value: (w) => w.ref },
+        { header: 'KIND', value: (w) => w.kind },
+        { header: 'NAME', value: (w) => w.name },
+      ]),
+      ...(o.problems
+        ? [
+            '',
+            '这些项目文件有问题，改好之前不会出现在上面：',
+            ...o.problems.map((p) => `  ${p.file}：${p.message}`),
+          ]
+        : []),
+    ].join('\n'),
+})
+
+export const wsCreateOp = defineOperation({
+  name: 'ws_create',
+  cli: 'ws create',
+  summary: '新建一个项目，写进 config/workspaces/<标识>.yaml 并提交（只限使用者本人）',
+  input: z.strictObject({
+    id: z.string().meta({ description: '项目标识：小写字母、数字或连字符，建好后不能改' }),
+    name: z.string().meta({ description: `名称，最多 ${WORKSPACE_NAME_MAX} 个字` }),
+    description: z
+      .string()
+      .meta({ description: `一句话说明，最多 ${WORKSPACE_DESCRIPTION_MAX} 个字` }),
+    kind: z
+      .string()
+      .optional()
+      .meta({ description: 'product（产品，缺省）或 function（职能，可以没有仓库）' }),
+    repo: z.array(z.string()).optional().meta({
+      description: '代码仓库的完整路径，以 / 开头，可以写多次；产品至少写一个',
+    }),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (
+    input: { id: string; name: string; description: string; kind?: string; repo?: string[] },
+    ctx,
+  ) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    const { repo, ...rest } = input
+    return new HubClient(ctx).request('workspaces-create', {
+      ...rest,
+      ...(repo === undefined ? {} : { repos: repo }),
+    })
+  },
+  human: ({ workspace: ws }) =>
+    [
+      `已建好项目：${ws.name}（${ws.ref}）`,
+      `种类：${ws.kind === 'product' ? '产品' : '职能'}`,
+      `仓库：${ws.repos.length > 0 ? ws.repos.join('、') : '无'}`,
+      `文件：${ws.file}`,
+    ].join('\n'),
 })
 
 export const wsResourcesOp = defineOperation({

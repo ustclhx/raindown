@@ -94,7 +94,14 @@ describe('读取（2.1）', () => {
       ok: false,
       error: {
         code: 'invalid_role',
-        details: { problems: [{ path: 'workspaces.0', message: '项目 ws/nowhere 不存在' }] },
+        details: {
+          problems: [
+            {
+              path: 'workspaces.0',
+              message: '项目 ws/nowhere 不存在，请改成已有的项目，或先用 raindown ws create 新建',
+            },
+          ],
+        },
       },
     })
   })
