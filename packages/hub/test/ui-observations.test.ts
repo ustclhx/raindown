@@ -46,7 +46,7 @@ async function setup() {
           name: '分诊',
           kind: 'automated',
           workspaces: [WS, OTHER_WS],
-          can: ['task_propose'],
+          can: ['task_propose', 'kb_propose'],
           claim_minutes: 60,
         },
         creds: [TRIAGE],
@@ -140,6 +140,28 @@ async function editRole(e: UiEnv, id: string, workspaces: string[]) {
 }
 
 describe('建议页', () => {
+  test('知识修改（第 6 节只到这里）：建议页能打开，不显示可编辑正文与批准表单，指向命令行审阅；网页提交批准不生效', async () => {
+    const e = await setup()
+    const after =
+      '---\ntype: resource\nresource_kind: domain\ntitle: 示例域名\nsummary: 示例域名\nworkspace: ws/product-res\nsources:\n  - 用户确认（2026-12-01）\nverified_on: 2026-12-01\n---\n正文\n'
+    const r = await e.roleCall(TRIAGE, 'POST', '/v1/suggestions', {
+      kind: 'kb_diff',
+      kb_diff: { path: 'internal/domains/example-com', after },
+      why: '补一条域名',
+    })
+    expect(r.status).toBe(201)
+    const id = r.body.data.suggestion.id as string
+    const p = await page(e, `/ui/suggestions/${id}`)
+    checks({
+      打开: p.status === 200,
+      没有可编辑正文: !p.html.includes('<textarea'),
+      没有批准表单: !p.html.includes('data-form="suggestion-approve"'),
+      指向命令行: p.text.includes(`raindown suggestion show ${id}`),
+    })
+    await e.post(`/ui/suggestions/${id}/approve`, { approval: '{}' })
+    expect(e.store.getSuggestion(id)?.state).toBe('pending')
+  })
+
   test('先显示全文、再给批准入口；批准后建的任务链接回建议，建议页写已批准并链接到任务', async () => {
     const e = await setup()
     const id = await propose(e)

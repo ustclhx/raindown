@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { deliverableName } from '../deliverables/schema.ts'
-import { PRINCIPAL_KINDS, principalId } from '../principals/types.ts'
+import { PRINCIPAL_KINDS, principalId, quotedCapability } from '../principals/types.ts'
 import { DATA_FIELD_HINT } from '../provenance/exit.ts'
 import { QUERY_SLICE_MAX_BYTES } from '../provenance/sanitize.ts'
 import { provenanceSchema } from '../provenance/types.ts'
@@ -22,6 +22,9 @@ import {
 } from '../sources/samples.ts'
 import { sourceFile, sourceId, sourceOrigin } from '../sources/schema.ts'
 import {
+  KB_DIFF_TIERS,
+  kbDiffPath,
+  SUGGESTION_TARGET_MAX,
   suggestionCommonShape,
   suggestionCreatedPayload,
   suggestionEffect,
@@ -275,20 +278,46 @@ export const sourceProbeData = z
 // ---------- 建议（D13） ----------
 
 /** 提建议的请求：创建载荷去掉中枢填的编号、提议人和摘要，内容先脱敏再入账。 */
+export const taskSuggestionCreateRequest = z.strictObject({
+  workspace: suggestionCommonShape.workspace,
+  kind: z.literal('task'),
+  task: taskSuggestionContent,
+  why: suggestionCommonShape.why,
+  touches: suggestionCommonShape.touches,
+  target: suggestionCommonShape.target,
+  from_task: suggestionCommonShape.from_task,
+  replaces: suggestionCommonShape.replaces,
+})
+
+/** 差异全文在请求里的上限（字符数）：按字节的上限另由中枢按目标级核（规范 4 KiB，其余 64 KiB）。 */
+export const KB_DIFF_AFTER_MAX_CHARS = 65_536
+
+/**
+ * 提一份知识差异（add-reviewed-knowledge D5）：只写目标、新全文与理由。项目、基线、涉及什么与
+ * `target` 由中枢推导，请求里带这些键按格式错误拒绝。路径是否属于可信三级由中枢核（`invalid_path`）。
+ */
+export const kbDiffSuggestionCreateRequest = z.strictObject({
+  kind: z.literal('kb_diff'),
+  kb_diff: z.strictObject({
+    path: z.string().min(1).max(SUGGESTION_TARGET_MAX).meta({
+      description: '条目标识：norms/<名>、internal/<名>、skills/<名> 或 skills/<名>/<文件>',
+    }),
+    after: z
+      .string()
+      .min(1)
+      .max(KB_DIFF_AFTER_MAX_CHARS)
+      .meta({ description: '改完后的完整文件内容（含头部）' }),
+  }),
+  why: suggestionCommonShape.why,
+  from_task: suggestionCommonShape.from_task,
+  replaces: suggestionCommonShape.replaces,
+})
+
 export const suggestionsCreateRequest = z
-  .strictObject({
-    workspace: suggestionCommonShape.workspace,
-    kind: z.literal('task'),
-    task: taskSuggestionContent,
-    why: suggestionCommonShape.why,
-    touches: suggestionCommonShape.touches,
-    target: suggestionCommonShape.target,
-    from_task: suggestionCommonShape.from_task,
-    replaces: suggestionCommonShape.replaces,
-  })
+  .discriminatedUnion('kind', [taskSuggestionCreateRequest, kbDiffSuggestionCreateRequest])
   .meta({
     title: 'POST /v1/suggestions 请求体',
-    description: '字段限制与 suggestion.created 相同，由中枢按事件模式核',
+    description: `按 kind 区分：task 要开了${quotedCapability('task_propose')}的角色，kb_diff 要开了${quotedCapability('kb_propose')}的角色；字段限制与 suggestion.created 相同，由中枢按事件模式核`,
   })
 
 export const SUGGESTION_STATES = ['pending', 'approved', 'rejected', 'superseded'] as const
@@ -297,8 +326,8 @@ export const suggestionSummaryView = z.strictObject({
   id: suggestionId,
   workspace: workspaceRef,
   by: principalId,
-  kind: z.literal('task'),
-  title: z.string().meta({ description: '经出口函数处理的目标摘要' }),
+  kind: z.enum(['task', 'kb_diff']),
+  title: z.string().meta({ description: '经出口函数处理的目标摘要；知识差异是"知识修改：<路径>"' }),
   state: z.enum(SUGGESTION_STATES),
   created_at: timestamp,
   external: z.boolean(),
@@ -335,10 +364,63 @@ export const suggestionsShowRequest = z
   })
   .meta({ title: 'GET /v1/suggestions/:id 查询参数' })
 
+/**
+ * 提议的角色看自己提的知识差异（add-reviewed-knowledge D5"看"）：按它此刻的可见范围构造，不带基线、摘要、
+ * 内容摘要，`sources` 里它此刻看不见的外部调研去掉；来源标记的 `via` 也只留它此刻读得到的。
+ */
+export const kbDiffRoleContent = z
+  .strictObject({
+    id: suggestionId,
+    workspace: workspaceRef,
+    by: principalId,
+    kind: z.literal('kb_diff'),
+    why: z.string(),
+    touches: suggestionCommonShape.touches,
+    target: z.string(),
+    from_task: taskId.optional(),
+    replaces: suggestionId.optional(),
+    provenance: provenanceSchema.optional(),
+    kb_diff: z.strictObject({
+      tier: z.enum(KB_DIFF_TIERS),
+      path: kbDiffPath,
+      after: z.string().meta({ description: '按你此刻的可见范围构造的全文' }),
+    }),
+  })
+  .meta({ description: '提议的角色看到的知识差异：不含基线、摘要与提交号' })
+
+/** 审阅一份待批的知识差异时的状态（只给本人）。 */
+export const KB_REVIEW_STATES = [
+  'ready',
+  'base_changed',
+  'approval_pending',
+  'history_mismatch',
+  'unavailable',
+] as const
+
+/** 本人审阅知识差异（D5"看"）：当前提交里的全文、到 after 的完整差异、能不能批与指纹。 */
+export const kbDiffReview = z
+  .strictObject({
+    state: z.enum(KB_REVIEW_STATES).meta({
+      description:
+        'ready 可以批；base_changed 差异提出后条目又改过，不能再合入；approval_pending 已写进知识库、只差记账（补记批准）；history_mismatch 知识库历史与批准记录对不上；unavailable 现在读不到知识库',
+    }),
+    current: z.string().nullable().meta({ description: '当前提交里这份文件的全文；新建为 null' }),
+    diff: z.string().meta({ description: '当前提交到 after 的完整差异（含末尾换行的变化）' }),
+    fingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional()
+      .meta({ description: '批准时带的指纹（ready、approval_pending 时给出）' }),
+    research: z
+      .array(z.string())
+      .meta({ description: '来源提示：差异 sources 里列出的外部调研（未核实）' }),
+  })
+  .meta({ description: '只给本人：知识差异的审阅内容' })
+
 export const suggestionsShowData = z
   .strictObject({
     suggestion: suggestionSummaryView,
-    content: suggestionCreatedPayload,
+    content: z.union([suggestionCreatedPayload, kbDiffRoleContent]),
     by_in_scope: z.boolean().meta({ description: '提议的角色是否还在这个项目' }),
     candidate: z
       .strictObject({
@@ -351,18 +433,32 @@ export const suggestionsShowData = z
       })
       .optional()
       .meta({ description: '只给本人：这一组合的展示内容与指纹；角色看不到' }),
-    effect: suggestionEffect.optional().meta({ description: '已批准时的效果' }),
+    kb_review: kbDiffReview.optional(),
+    effect: suggestionEffect
+      .optional()
+      .meta({ description: '已批准时的效果（知识差异的效果只给本人）' }),
   })
   .meta({ title: 'GET /v1/suggestions/:id' })
 
+/** 批准任务建议：带本人选的组合。 */
+export const taskSuggestionApproveRequest = z.strictObject({
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  assignee: suggestionAssigneeChoice.optional(),
+  deliverable: deliverableName.optional(),
+  readonly: z.boolean().optional(),
+})
+
+/** 批准知识差异：只带指纹（建议编号在路径里），不接受正文（D5"批的就是显示的那份"）。 */
+export const kbDiffApproveRequest = z.strictObject({
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+})
+
 export const suggestionsApproveRequest = z
-  .strictObject({
-    fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
-    assignee: suggestionAssigneeChoice,
-    deliverable: deliverableName.optional(),
-    readonly: z.boolean(),
+  .union([taskSuggestionApproveRequest, kbDiffApproveRequest])
+  .meta({
+    title: 'POST /v1/suggestions/:id/approve 请求体',
+    description: '任务建议带指纹与组合；知识差异只带指纹',
   })
-  .meta({ title: 'POST /v1/suggestions/:id/approve 请求体' })
 export const suggestionsApproveData = z
   .strictObject({ id: suggestionId, effect: suggestionEffect })
   .meta({ title: 'POST /v1/suggestions/:id/approve' })

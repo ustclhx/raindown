@@ -148,7 +148,7 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion、kb"
               },
               "description": "从哪来，去重，1–8 项",
               "uniqueItems": true

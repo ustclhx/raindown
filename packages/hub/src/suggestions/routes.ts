@@ -1,6 +1,7 @@
 import {
   ENDPOINTS,
   fail,
+  isSuggestCapability,
   quotedCapability,
   type Result,
   suggestionsApproveData,
@@ -16,7 +17,8 @@ import type { SuggestionReader, SuggestionService } from './service.ts'
 
 /**
  * 建议的五个接口（add-observations-and-triage D13、D17，第 6 节）：
- * - `POST /v1/suggestions`：只给开了 `task_propose` 的角色（本人与其他身份 403 `forbidden`）；
+ * - `POST /v1/suggestions`：只给开了建议类能力（`task_propose`、`kb_propose`）的角色，按 kind 判对应能力
+ *   （本人与其他身份 403 `forbidden`）；
  * - `GET /v1/suggestions`、`GET /v1/suggestions/:id`：本人看全部（详情带指纹），角色只看自己提的；
  * - `POST /v1/suggestions/:id/approve|reject`：只给本人（`userOnly`）。
  */
@@ -38,21 +40,24 @@ export function createSuggestionRoutes(service: SuggestionService): Hono {
   app.post(ENDPOINTS['suggestions-create'].path, endpointGuard('suggestions-create'), async (c) => {
     const auth = c.get('auth')
     const caller = auth ? callerFrom(auth, c.get('actor') ?? 'unknown') : null
-    // 读请求体之前先判身份与能力：不是角色、或没开"提建议"的角色一律 403。
+    // 读请求体之前先判身份与能力：不是角色、或一项建议类能力都没开的角色一律 403；
+    // 解析出 kind 之后再由服务按 kind 判对应的能力（task 要"提建议"，kb_diff 要"提知识修改"）。
     if (caller?.kind !== 'role') {
       return respond(
         c,
-        forbidden(`提建议：只有开了${quotedCapability('task_propose')}能力的角色能提`),
+        forbidden(
+          `提建议：只有开了${quotedCapability('task_propose')}或${quotedCapability('kb_propose')}能力的角色能提`,
+        ),
         suggestionsCreateData,
       )
     }
-    if (!caller.principal.can.includes('task_propose')) {
+    if (!caller.principal.can.some(isSuggestCapability)) {
       return respond(
         c,
         fail(
           'failure',
           'forbidden',
-          `只有开了${quotedCapability('task_propose')}能力的角色能提建议`,
+          `只有开了${quotedCapability('task_propose')}或${quotedCapability('kb_propose')}能力的角色能提建议`,
         ),
         suggestionsCreateData,
       )
@@ -96,7 +101,7 @@ export function createSuggestionRoutes(service: SuggestionService): Hono {
   app.post(ENDPOINTS['suggestions-reject'].path, endpointGuard('suggestions-reject'), async (c) => {
     const body = await jsonBody(c, true)
     if (!body.ok) return respond(c, body, suggestionsRejectData)
-    return respond(c, service.reject(c.req.param('id'), body.data), suggestionsRejectData)
+    return respond(c, await service.reject(c.req.param('id'), body.data), suggestionsRejectData)
   })
 
   return app

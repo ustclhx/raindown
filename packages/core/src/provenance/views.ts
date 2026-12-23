@@ -109,6 +109,15 @@ export function mapEventText<P>(type: string, payload: P, f: TextMapper): P {
       return out as P
     }
     case 'suggestion.created': {
+      if (p.kind === 'kb_diff') {
+        // 知识差异（add-reviewed-knowledge D5）：理由与新全文是外部文字；路径是校验过的标识。
+        const diff = p.kb_diff as Obj
+        return {
+          ...p,
+          kb_diff: { ...diff, after: f(diff.after as string, 'kb_diff.after') },
+          why: f(p.why as string, 'why'),
+        } as P
+      }
       const task = p.task as Obj
       return {
         ...p,

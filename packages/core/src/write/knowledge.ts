@@ -1,0 +1,983 @@
+import { createHash } from 'node:crypto'
+import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { type TrustedEntry, trustedEntryOf } from '../entries.ts'
+import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
+import { raindownPaths } from '../home.ts'
+import { type KbReader, researchVisible } from '../kb/access.ts'
+import { kbDiffWorkspace, kbFilePath, skillEntryPathOf } from '../kb/diff.ts'
+import {
+  blobObjectId,
+  findCommitsMentioning,
+  type GitReadOptions,
+  readFileAt,
+  readHeadCommit,
+  readIndexEntries,
+  readIndexLog,
+  readPatrolTree,
+  readTreeId,
+  type TreeEntry,
+} from '../kb/git-read.ts'
+import { normBudgetCheck } from '../kb/knowledge.ts'
+import { sourceLinks } from '../kb/links.ts'
+import type { NormRecord } from '../kb/norms.ts'
+import { classifyBrainPath, classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
+import { checkSkillFolderSize, validateKbFile } from '../kb/schema.ts'
+import { fail, ok, type Result } from '../result.ts'
+import { getResearch } from '../search/research.ts'
+import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
+import { type KbDiffContent, suggestionFingerprint } from '../suggestions/schema.ts'
+import { localDate } from '../validate.ts'
+import { loadWorkspaces } from '../workspaces.ts'
+import {
+  canonicalOnDisk,
+  checkRepoReady,
+  describeEntryIssues,
+  type EntryCheckContext,
+  trustedChangeIssues,
+} from './commit.ts'
+import { hideWriteDiagnostics } from './diagnostics.ts'
+import { type WriteLock, withWriteLock } from './lock.ts'
+import { formatLogLine, renderIndex } from './render.ts'
+import { scanForSecrets } from './secrets.ts'
+
+/**
+ * 可信三级的两条写入路（add-reviewed-knowledge design D3、D5）：批准一份知识差异（`approveKbDiff`）与本人直接写
+ * （`writeKnowledge`）。两条路都只由本人触发、都在统一写锁里（调用方持锁或这里加锁），写的都是"当前提交 + 这一处变更"：
+ *
+ *   三处一致（目标文件、`index.md`、`log.md` 在当前提交、暂存区、工作区）→ 基线 → 校验（模式、项目没变、
+ *   规范版本、引用、预算、密钥）→ 写目标、按当前提交重生成 `index.md`、追加 `log.md` 一行 → 只暂存、提交这三个路径
+ *
+ * 批准多两件事：提交说明最后一行是批准标记 `Raindown-Approval: sg-<编号> <指纹>`；锁内第一步先按标记找已经完成的
+ * 提交（`findKbApproval`），找到并核对一致就直接用那次提交，不再写第二遍。中途停机留下的半写状态由"三处一致"的
+ * 续做例外接住：暂存区与工作区各自只能等于当前提交或这次的完整预期值。
+ *
+ * 提交、钩子、扫描器的原始诊断不出现在返回的错误里（`hideWriteDiagnostics`）。
+ */
+
+/** 批准标记行的前缀（提交说明最后一行，D5）。 */
+export const APPROVAL_MARKER_PREFIX = 'Raindown-Approval: '
+
+/** 批准标记行：`Raindown-Approval: sg-<编号> <指纹>`。 */
+export const approvalMarker = (id: string, fingerprint: string): string =>
+  `${APPROVAL_MARKER_PREFIX}${id} ${fingerprint}`
+
+const MARKER_RE = /^Raindown-Approval: (sg-[0-9a-f]{12}) ([0-9a-f]{64})$/
+
+/** 批准过程中可以注入停机的点（测试替身用，按顺序）。 */
+export const KB_APPROVE_POINTS = [
+  'checked',
+  'target',
+  'index',
+  'log',
+  'staged',
+  'committed',
+  'readback',
+] as const
+export type KbApprovePoint = (typeof KB_APPROVE_POINTS)[number]
+
+/** 两条写入路共用的说法。 */
+export const UNCOMMITTED_TEXT = '有未提交的改动，先提交或还原'
+export const HISTORY_MISMATCH_TEXT = '知识库历史与这条批准记录对不上，请人工核对'
+export const KB_BASE_CHANGED_TEXT =
+  '这个条目在差异提出后又改过了，这份差异不能再合入；请驳回，或让它按新内容重提'
+export const REFS_MISSING_TEXT = 'sources 里引用的条目不存在，或者你看不到它'
+const SAVE_SUBJECT = { scan: '知识修改', save: '知识修改' }
+
+const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
+const utf8 = (text: string) => Buffer.from(text, 'utf8')
+const gitRead = (o?: GitOptions): GitReadOptions => ({
+  ...(o?.bin ? { bin: o.bin } : {}),
+  ...(o?.env ? { env: o.env } : {}),
+})
+
+// ---------- 事实：某个提交里这份文件、项目、技能根 ----------
+
+/** 一份差异的目标在某个提交里的样子（D5 指纹与基线用）。 */
+export interface KbFacts {
+  /** 读的哪个提交；仓库还没有提交时为 null。 */
+  commit: string | null
+  /** 这份文件的全文；不在这个提交里为 null。 */
+  current: string | null
+  /** 文件模式（`100644`、`100755`）；不在为 null。 */
+  mode: string | null
+  /** 全文的 sha256（基线）；不在为 null。 */
+  base: string | null
+  /** 推导出的项目（D5）：全局是 `ws/global`。 */
+  workspace: string
+  /** 技能根的树编号（技能入口与技能里的文件）；不是技能或技能根不在为 null。 */
+  skillRoot: string | null
+}
+
+async function textAt(
+  brain: string,
+  commit: string,
+  path: string,
+  opts: GitReadOptions,
+): Promise<Result<{ text: string; mode: string } | null>> {
+  const r = await readFileAt(brain, { commit }, path, opts)
+  if (r.ok) return ok({ text: r.data.text, mode: r.data.mode })
+  return r.error.code === 'not_found' ? ok(null) : r
+}
+
+/**
+ * 读一份差异的目标在某个提交（缺省当前提交）里的事实。`after` 只用于新建时推导项目。
+ * git 读不出返回 `git_failed`；文件不是 UTF-8 文本返回 `not_text`。
+ */
+export async function readKbFacts(
+  home: string,
+  id: string,
+  after: string | null,
+  opts: { git?: GitOptions; commit?: string | null } = {},
+): Promise<Result<KbFacts>> {
+  const brain = raindownPaths(home).brain
+  const o = gitRead(opts.git)
+  let commit: string | null
+  if (opts.commit !== undefined) commit = opts.commit
+  else {
+    const head = await readHeadCommit(brain, o)
+    if (!head.ok) return head
+    commit = head.data
+  }
+  const path = kbFilePath(id)
+  if (commit === null) {
+    return ok({
+      commit,
+      current: null,
+      mode: null,
+      base: null,
+      workspace: kbDiffWorkspace(id, after, null, null),
+      skillRoot: null,
+    })
+  }
+  const cur = await textAt(brain, commit, path, o)
+  if (!cur.ok) return cur
+  const root = skillRootOf(id)
+  let rootText: string | null = null
+  let skillRoot: string | null = null
+  if (root !== null) {
+    const entry = skillEntryPathOf(id) as string
+    if (entry !== path) {
+      const r = await textAt(brain, commit, entry, o)
+      if (!r.ok) return r
+      rootText = r.data?.text ?? null
+    }
+    const tree = await readTreeId(brain, commit, root, o)
+    if (tree.ok) skillRoot = tree.data
+    else if (tree.error.code !== 'not_found') return tree
+  }
+  const current = cur.data?.text ?? null
+  return ok({
+    commit,
+    current,
+    mode: cur.data?.mode ?? null,
+    base: current === null ? null : sha256(utf8(current)),
+    workspace: kbDiffWorkspace(id, after, current, rootText),
+    skillRoot,
+  })
+}
+
+/** 一条知识差异建议里算指纹要用的部分。 */
+export interface KbDiffRecord {
+  id: string
+  /** 建议的摘要（`suggestionDigest`）。 */
+  digest: string
+  kb_diff: KbDiffContent
+}
+
+/** 知识差异的指纹（D5）：编号、级、路径、按这个提交推导的项目、这个提交里的基线、全文摘要、技能根版本。 */
+export const kbDiffFingerprint = (
+  s: KbDiffRecord,
+  facts: Pick<KbFacts, 'workspace' | 'base' | 'skillRoot'>,
+): string =>
+  suggestionFingerprint({
+    kind: 'kb_diff',
+    id: s.id,
+    digest: s.digest,
+    tier: s.kb_diff.tier,
+    path: s.kb_diff.path,
+    workspace: facts.workspace,
+    base: facts.base,
+    after_digest: s.kb_diff.after_digest,
+    skill_root: facts.skillRoot,
+  })
+
+// ---------- 第 1 步：按批准标记找已经完成的提交 ----------
+
+export type KbApprovalLookup =
+  | { state: 'none' }
+  | { state: 'found'; commit: string; fingerprint: string }
+  | { state: 'mismatch' }
+
+/**
+ * 从当前提交往回找这条建议的批准标记（只认提交说明最后一行、固定格式）。重复标记拒绝补账。唯一一次要核对：只有一个父提交；
+ * 那次提交里目标文件的摘要等于 `after_digest`；父提交里的摘要等于 `base`；按父提交重算的指纹（含技能根版本）等于
+ * 标记里的指纹。都对上是 `found`；对不上是 `mismatch`（"请人工核对"，不猜测成功）；没有标记是 `none`。
+ * 只读，不写任何东西；读历史失败返回 `git_failed`（暂停，提示重试）。
+ */
+export async function findKbApproval(
+  home: string,
+  s: KbDiffRecord,
+  opts: { git?: GitOptions } = {},
+): Promise<Result<KbApprovalLookup>> {
+  const brain = raindownPaths(home).brain
+  const o = gitRead(opts.git)
+  const found = await findCommitsMentioning(brain, `${APPROVAL_MARKER_PREFIX}${s.id} `, o)
+  if (!found.ok) return historyFailed()
+  const marked = found.data.filter((c) => {
+    const last = c.message.replace(/\n+$/, '').split('\n').at(-1)
+    return MARKER_RE.exec(last ?? '')?.[1] === s.id
+  })
+  if (marked.length > 1) return mismatch()
+  for (const c of marked) {
+    const lines = c.message.replace(/\s+$/, '').split('\n')
+    const m = MARKER_RE.exec(lines[lines.length - 1] ?? '')
+    if (!m || m[1] !== s.id) continue
+    const fingerprint = m[2] as string
+    if (c.parents.length !== 1) return ok({ state: 'mismatch' })
+    const parent = c.parents[0] as string
+    const path = kbFilePath(s.kb_diff.path)
+    const written = await textAt(brain, c.commit, path, o)
+    if (!written.ok) return written.error.code === 'git_failed' ? historyFailed() : mismatch()
+    if (written.data === null || sha256(utf8(written.data.text)) !== s.kb_diff.after_digest)
+      return mismatch()
+    const before = await readKbFacts(home, s.kb_diff.path, s.kb_diff.after, {
+      ...(opts.git ? { git: opts.git } : {}),
+      commit: parent,
+    })
+    if (!before.ok) return before.error.code === 'git_failed' ? historyFailed() : mismatch()
+    if (before.data.base !== s.kb_diff.base) return mismatch()
+    if (kbDiffFingerprint(s, before.data) !== fingerprint) return mismatch()
+    return ok({ state: 'found', commit: c.commit, fingerprint })
+  }
+  return ok({ state: 'none' })
+}
+
+const mismatch = (): Result<KbApprovalLookup> => ok({ state: 'mismatch' })
+const historyFailed = (): Result<never> =>
+  fail('retryable', 'git_failed', '现在读不到知识库的历史，请稍后重试')
+
+// ---------- 当前提交的全貌：索引与预算用 ----------
+
+interface HeadView {
+  commit: string | null
+  tree: TreeEntry[]
+  blobs: Map<string, Buffer>
+}
+
+async function headView(brain: string, o: GitReadOptions): Promise<Result<HeadView>> {
+  const head = await readHeadCommit(brain, o)
+  if (!head.ok) return head
+  if (head.data === null) return ok({ commit: null, tree: [], blobs: new Map() })
+  const read = await readPatrolTree(brain, head.data, o)
+  if (!read.ok) return read
+  return ok({ commit: head.data, tree: read.data.tree, blobs: read.data.blobs })
+}
+
+/** 技能文件夹里的文件数（提交里，含名字不合规的文件，与工作区枚举一致）。 */
+const skillCount = (tree: readonly TreeEntry[], root: string) =>
+  tree.filter((e) => e.type !== 'tree' && e.path.startsWith(`${root}/`)).length
+
+/** "当前提交 + 这一处变更"里的全部可信条目（索引与预算用）。 */
+function entriesAfter(view: HeadView, path: string, after: string | null): TrustedEntry[] {
+  const out: TrustedEntry[] = []
+  const created = after !== null && !view.tree.some((e) => e.path === path)
+  const removed = after === null
+  const changedRoot = skillRootOf(path)
+  const count = (root: string) =>
+    skillCount(view.tree, root) + (root === changedRoot ? (created ? 1 : 0) - (removed ? 1 : 0) : 0)
+  const consider = (p: string, bytes: Uint8Array) => {
+    const r = trustedEntryOf(p, bytes)
+    if (!r.ok) return
+    if (r.entry.tier === 'skill' && !checkSkillFolderSize(count(r.entry.id)).ok) return
+    out.push(r.entry)
+  }
+  for (const e of view.tree) {
+    if (e.type !== 'blob' || !e.allowed || e.path === path) continue
+    const kind = classifyBrainPath(e.path).kind
+    if (kind !== 'norm' && kind !== 'internal' && kind !== 'skill') continue
+    const bytes = view.blobs.get(e.oid)
+    if (bytes) consider(e.path, new Uint8Array(bytes))
+  }
+  if (after !== null) {
+    const kind = classifyBrainPath(path).kind
+    if (kind === 'norm' || kind === 'internal' || kind === 'skill') consider(path, utf8(after))
+  }
+  return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
+const normsOf = (entries: readonly TrustedEntry[]): NormRecord[] =>
+  entries.flatMap((e) =>
+    e.tier === 'norm'
+      ? [{ id: e.id, header: e.header, text: e.body.trim(), digest: e.digest }]
+      : [],
+  )
+
+// ---------- 引用 ----------
+
+/**
+ * `sources` 里引用的条目对这位读者存在（D5"先判范围再判存在"）：外部调研先按项目与身份判可见（`researchVisible`，
+ * 经 `getResearch`），再看文件在不在；可信条目要在当前提交里，且对角色而言属于它范围里的项目或是全局。
+ * 看不见与不存在同一个回复，不带标识。
+ */
+export async function kbRefsProblem(
+  home: string,
+  id: string,
+  after: string,
+  reader: KbReader,
+  opts: { git?: GitOptions; now?: Date } = {},
+): Promise<Result<null>> {
+  const parsed = validateKbFile(kbFilePath(id), after)
+  if (!parsed.ok || parsed.data.tier === 'skill_file') return ok(null)
+  const sources = (parsed.data.header as { sources?: unknown }).sources
+  if (!Array.isArray(sources)) return ok(null)
+  const missing = (): Result<never> =>
+    fail('failure', 'validation_failed', REFS_MISSING_TEXT, {
+      issues: [{ field: 'sources', code: 'missing_ref', message: REFS_MISSING_TEXT }],
+    })
+  const brain = raindownPaths(home).brain
+  const o = gitRead(opts.git)
+  let head: string | null | undefined
+  for (const link of sourceLinks(sources)) {
+    const entry = link.entry
+    if (entry === null) continue
+    if (entry.kind === 'research') {
+      const r = await getResearch(home, entry.id, reader, opts.now ?? new Date())
+      if (!r.ok) return missing()
+      continue
+    }
+    if (head === undefined) {
+      const h = await readHeadCommit(brain, o)
+      if (!h.ok) return h
+      head = h.data
+    }
+    if (head === null) return missing()
+    const facts = await readKbFacts(home, entry.id, null, {
+      ...(opts.git ? { git: opts.git } : {}),
+      commit: head,
+    })
+    if (!facts.ok) {
+      if (facts.error.code === 'git_failed') return facts
+      return missing()
+    }
+    if (facts.data.current === null && entry.kind !== 'skill_file') return missing()
+    if (entry.kind === 'skill_file') {
+      const at = await textAt(brain, head, entryIdToPath(entry.id) as string, o)
+      if (!at.ok) return at.error.code === 'git_failed' ? at : missing()
+      if (at.data === null) return missing()
+    }
+    if (reader.kind !== 'user') {
+      const ws = facts.data.workspace
+      const scope = reader.kind === 'role' ? reader.principal.workspaces : []
+      if (ws !== GLOBAL_WORKSPACE_REF ? !scope.includes(ws) : !scope.includes(GLOBAL_WORKSPACE_REF))
+        return missing()
+    }
+  }
+  return ok(null)
+}
+
+/** 引用的外部调研（结构化地列在 `sources` 里的，去重、按出现顺序）。来源标记与审阅页的来源提示用。 */
+export function researchRefsOf(id: string, after: string): string[] {
+  const parsed = validateKbFile(kbFilePath(id), after)
+  if (!parsed.ok || parsed.data.tier === 'skill_file') return []
+  const sources = (parsed.data.header as { sources?: unknown }).sources
+  if (!Array.isArray(sources)) return []
+  const out: string[] = []
+  for (const l of sourceLinks(sources)) {
+    if (l.entry?.kind === 'research' && !out.includes(l.entry.id)) out.push(l.entry.id)
+  }
+  return out
+}
+
+/** 外部调研对这位读者可见（D7），与 `kbRefsProblem` 同一个判定。 */
+export const researchRefVisible = (reader: KbReader, rid: string): boolean => {
+  const p = classifyEntryId(rid)
+  return p?.kind === 'research' && researchVisible(reader, p.workspace)
+}
+
+// ---------- 三处一致 ----------
+
+type Side = { kind: 'missing' } | { kind: 'file'; bytes: Buffer; mode: string } | { kind: 'other' }
+/** 期望的样子：`bytes` 为 null 表示不存在。 */
+interface Want {
+  bytes: Buffer | null
+  mode: string
+}
+
+const sameSide = (side: Side, want: Want) =>
+  want.bytes === null
+    ? side.kind === 'missing'
+    : side.kind === 'file' && side.mode === want.mode && side.bytes.equals(want.bytes)
+
+async function worktreeSide(brain: string, path: string): Promise<Side> {
+  if (!(await canonicalOnDisk(brain, path))) return { kind: 'other' }
+  const abs = join(brain, path)
+  try {
+    const st = await lstat(abs)
+    if (!st.isFile()) return { kind: 'other' }
+    return {
+      kind: 'file',
+      bytes: await readFile(abs),
+      mode: (st.mode & 0o111) !== 0 ? '100755' : '100644',
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'missing' }
+    throw err
+  }
+}
+
+interface IndexSide {
+  entry: { mode: string; oid: string; stage: number } | null
+}
+
+const sameIndex = (side: IndexSide, want: Want) => {
+  if (want.bytes === null) return side.entry === null
+  const e = side.entry
+  return (
+    e !== null && e.stage === 0 && e.mode === want.mode && e.oid === blobObjectId(want.bytes, e.oid)
+  )
+}
+
+/** 一个路径的三处：当前提交（期望之一）、这次的完整预期值、暂存区、工作区。 */
+interface Slot {
+  path: string
+  head: Want
+  want: Want
+  index: IndexSide
+  work: Side
+}
+
+/** 暂存区与工作区各自只能等于当前提交或这次的预期值（D5 续做例外）；`strict` 时只能等于当前提交。 */
+const slotOk = (s: Slot, strict: boolean) =>
+  (sameIndex(s.index, s.head) || (!strict && sameIndex(s.index, s.want))) &&
+  (sameSide(s.work, s.head) || (!strict && sameSide(s.work, s.want)))
+
+const uncommitted = (): Result<never> =>
+  fail('failure', 'conflict', UNCOMMITTED_TEXT, { reason: 'uncommitted_changes' })
+
+// ---------- 条目校验（按当前提交） ----------
+
+/** 按"当前提交"校验这一处变更：与统一写入同一套规则（`trustedChangeIssues`），失败为 `validation_failed`。 */
+async function changeIssues(
+  home: string,
+  view: HeadView,
+  filePath: string,
+  current: string | null,
+  after: string | null,
+  o: GitReadOptions,
+): Promise<Result<null>> {
+  const brain = raindownPaths(home).brain
+  const ws = await loadWorkspaces(home)
+  if (!ws.ok) return ws
+  const treePaths = new Set(view.tree.map((e) => e.path))
+  const head = view.commit
+  const ctx: EntryCheckContext = {
+    workspaces: new Map(ws.data.workspaces.map((w) => [w.ref, w])),
+    ownerChange: false,
+    head: async (path) => {
+      if (head === null) return null
+      const r = await textAt(brain, head, path, o)
+      if (!r.ok) throw new Error(r.error.code)
+      return r.data?.text ?? null
+    },
+    exists: async (path) => treePaths.has(path),
+    skillFileCount: async (root) => skillCount(view.tree, root),
+  }
+  let issues: Awaited<ReturnType<typeof trustedChangeIssues>>
+  try {
+    issues = await trustedChangeIssues(filePath, current, after, ctx)
+  } catch {
+    return fail('retryable', 'git_failed', '现在读不到知识库，请稍后重试')
+  }
+  if (issues.length > 0) {
+    return fail('failure', 'validation_failed', `条目校验未通过：${describeEntryIssues(issues)}`, {
+      issues,
+    })
+  }
+  return ok(null)
+}
+
+/**
+ * 提一份知识差异时按当前提交核这份全文（D5"提"）：读目标的事实（项目、基线），全文与当前相同时拒绝，
+ * 再按统一写入的规则校验（按级的模式、已有条目不能改项目、改规范要加版本、技能附件要有技能根）。
+ * 成功返回事实，供中枢判范围与记基线。
+ */
+export async function checkKbProposal(
+  home: string,
+  id: string,
+  after: string,
+  opts: { git?: GitOptions } = {},
+): Promise<Result<KbFacts>> {
+  const brain = raindownPaths(home).brain
+  const o = gitRead(opts.git)
+  const view = await headView(brain, o)
+  if (!view.ok) return view
+  const facts = await readKbFacts(home, id, after, {
+    ...(opts.git ? { git: opts.git } : {}),
+    commit: view.data.commit,
+  })
+  if (!facts.ok) return facts
+  if (facts.data.current === after) {
+    const message = '改完的全文和当前知识库里的一样，没有要改的'
+    return fail('failure', 'validation_failed', message, {
+      issues: [{ file: `brain/${kbFilePath(id)}`, field: '', code: 'unchanged', message }],
+    })
+  }
+  const checked = await changeIssues(home, view.data, kbFilePath(id), facts.data.current, after, o)
+  return checked.ok ? ok(facts.data) : checked
+}
+
+// ---------- 写一处变更（两条路共用） ----------
+
+interface ChangePlan {
+  /** 条目标识。 */
+  id: string
+  /** 写后的全文；删除为 null。 */
+  after: string | null
+  /** 日志操作与简述。 */
+  op: 'approve' | 'write' | 'remove'
+  summary: string
+  /** 提交说明（批准时最后一行是标记）。 */
+  message: string
+  /** 批准：允许续做（暂存区、工作区可以是预期值）；日志按建议编号识别已写的本次行。 */
+  resume: { suggestion: string } | null
+  /** 第 3 步：当前提交里这个文件应有的摘要（批准用；本人写为 undefined 不判）。 */
+  base?: string | null
+  /** 第 4 步：重算指纹并比较（批准用）。 */
+  fingerprint?: (facts: KbFacts) => Result<null>
+  /** 引用按谁判存在。 */
+  reader: KbReader
+}
+
+export interface KnowledgeWriteOptions {
+  /** 调用方已持有的统一写锁；不给时这里加锁。 */
+  lock?: WriteLock
+  lockTimeoutMs?: number
+  now?: Date
+  git?: GitOptions
+  gitleaksBin?: string
+  /** 测试替身：在这些点抛错，模拟停机（不是请求开关，中枢不暴露）。 */
+  interrupt?: (point: KbApprovePoint) => void | Promise<void>
+}
+
+const logLineRe = (op: string, summary: string) =>
+  new RegExp(`^\\d{4}-\\d{2}-\\d{2} ${op} user ${summary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
+
+const withNewline = (s: string) => (s === '' || s.endsWith('\n') ? s : `${s}\n`)
+
+async function writeAtomic(abs: string, want: Want): Promise<void> {
+  if (want.bytes === null) {
+    await unlink(abs).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== 'ENOENT') throw err
+    })
+    return
+  }
+  await mkdir(dirname(abs), { recursive: true })
+  const mode = want.mode === '100755' ? 0o755 : 0o644
+  const tmp = `${abs}.raindown-${process.pid}-${Date.now()}.tmp`
+  try {
+    await writeFile(tmp, want.bytes, { mode, flag: 'wx' })
+    await chmod(tmp, mode)
+    await rename(tmp, abs)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') await unlink(tmp).catch(() => {})
+    throw err
+  }
+}
+
+async function applyChange(
+  home: string,
+  plan: ChangePlan,
+  opts: KnowledgeWriteOptions,
+): Promise<Result<{ commit: string }>> {
+  const paths = raindownPaths(home)
+  const brain = paths.brain
+  const o = gitRead(opts.git)
+  const now = opts.now ?? new Date()
+  const interrupt = async (p: KbApprovePoint) => {
+    await opts.interrupt?.(p)
+  }
+  const filePath = kbFilePath(plan.id)
+
+  const view = await headView(brain, o)
+  if (!view.ok) return view
+  const head = view.data.commit
+  if (!head && plan.resume)
+    return fail('failure', 'not_initialized', '知识库还没有初始提交，请先完成初始化再批准')
+  const facts = await readKbFacts(home, plan.id, plan.after, {
+    ...(opts.git ? { git: opts.git } : {}),
+    commit: head,
+  })
+  if (!facts.ok) return facts
+
+  // ② 三处一致。
+  const headOf = async (path: string): Promise<Result<Want>> => {
+    if (head === null) return ok({ bytes: null, mode: '100644' })
+    const r = await textAt(brain, head, path, o)
+    if (!r.ok) return r
+    return ok(
+      r.data === null
+        ? { bytes: null, mode: '100644' }
+        : { bytes: utf8(r.data.text), mode: r.data.mode },
+    )
+  }
+  const targetHead = await headOf(filePath)
+  if (!targetHead.ok) return targetHead
+  const indexHead = await headOf('index.md')
+  if (!indexHead.ok) return indexHead
+  const logHead = await headOf('log.md')
+  if (!logHead.ok) return logHead
+  if (
+    view.data.tree.some(
+      (e) => [filePath, 'index.md', 'log.md'].includes(e.path) && (e.type !== 'blob' || !e.allowed),
+    )
+  )
+    return uncommitted()
+  const indexed = await readIndexEntries(brain, [filePath, 'index.md', 'log.md'], o)
+  if (!indexed.ok) return indexed
+  const indexOf = (path: string, rows = indexed.data): IndexSide => {
+    const e = rows.filter((x) => x.path === path)
+    if (e.length === 0) return { entry: null }
+    if (e.length > 1) return { entry: { mode: '', oid: '', stage: 1 } }
+    const one = e[0] as (typeof indexed.data)[number]
+    return { entry: { mode: one.mode, oid: one.oid, stage: one.stage } }
+  }
+  const work = {
+    target: await worktreeSide(brain, filePath),
+    index: await worktreeSide(brain, 'index.md'),
+    log: await worktreeSide(brain, 'log.md'),
+  }
+  const strict = plan.resume === null
+  const entries = entriesAfter(view.data, filePath, plan.after)
+  const indexWant: Want = {
+    bytes: utf8(renderIndex(entries)),
+    mode: indexHead.data.bytes === null ? '100644' : indexHead.data.mode,
+  }
+  const logBefore = logHead.data.bytes ? logHead.data.bytes.toString('utf8') : ''
+  // 日志：工作区已是"同一基线日志加一条本次的行"就沿用它（续做可能跨天），否则用今天的一行。
+  const freshLine = formatLogLine(localDate(now), plan.op, 'user', plan.summary)
+  let logText = `${withNewline(logBefore)}${freshLine}\n`
+  if (!strict) {
+    const stagedLog = indexOf('log.md')
+    let text = work.log.kind === 'file' ? work.log.bytes.toString('utf8') : ''
+    // 跨日重试时本人可能只还原了工作区。保留已经暂存的那一条原始日志。
+    if (
+      sameSide(work.log, logHead.data) &&
+      !sameIndex(stagedLog, logHead.data) &&
+      stagedLog.entry?.stage === 0
+    ) {
+      const previous = await readIndexLog(brain, o)
+      if (!previous.ok) return previous
+      text = previous.data
+    }
+    const prefix = withNewline(logBefore)
+    if (text.startsWith(prefix) && text.endsWith('\n')) {
+      const added = text.slice(prefix.length, -1)
+      if (!added.includes('\n') && logLineRe(plan.op, plan.summary).test(added)) logText = text
+    }
+  }
+  const slots: Slot[] = [
+    {
+      path: filePath,
+      head: targetHead.data,
+      want: {
+        bytes: plan.after === null ? null : utf8(plan.after),
+        mode:
+          targetHead.data.bytes === null || skillRootOf(plan.id) !== null
+            ? '100644'
+            : targetHead.data.mode,
+      },
+      index: indexOf(filePath),
+      work: work.target,
+    },
+    {
+      path: 'index.md',
+      head: indexHead.data,
+      want: indexWant,
+      index: indexOf('index.md'),
+      work: work.index,
+    },
+    {
+      path: 'log.md',
+      head: logHead.data,
+      want: {
+        bytes: utf8(logText),
+        mode: logHead.data.bytes === null ? '100644' : logHead.data.mode,
+      },
+      index: indexOf('log.md'),
+      work: work.log,
+    },
+  ]
+  if (!slots.every((s) => slotOk(s, strict))) return uncommitted()
+
+  // ③ 基线。
+  if (plan.base !== undefined && facts.data.base !== plan.base) {
+    return fail('failure', 'kb_base_changed', KB_BASE_CHANGED_TEXT)
+  }
+  // ④ 指纹，再按当前文件校验一次。
+  if (plan.fingerprint) {
+    const same = plan.fingerprint(facts.data)
+    if (!same.ok) return same
+  }
+  const checked = await changeIssues(home, view.data, filePath, facts.data.current, plan.after, o)
+  if (!checked.ok) return checked
+  if (plan.after !== null) {
+    const refs = await kbRefsProblem(home, plan.id, plan.after, plan.reader, {
+      ...(opts.git ? { git: opts.git } : {}),
+      now,
+    })
+    if (!refs.ok) return refs
+  }
+  if (classifyBrainPath(filePath).kind === 'norm') {
+    const budget = normBudgetCheck(normsOf(entries))
+    if (!budget.ok) return budget
+  }
+  if (plan.after !== null) {
+    const scanned = await scanForSecrets(withNewline(plan.after), {
+      configPath: join(brain, '.gitleaks.toml'),
+      ...(opts.gitleaksBin === undefined ? {} : { gitleaksBin: opts.gitleaksBin }),
+    })
+    if (!scanned.ok) return hideWriteDiagnostics(scanned, SAVE_SUBJECT)
+    if (scanned.data.findings.length > 0) {
+      return fail(
+        'failure',
+        'secret_detected',
+        '检测到疑似密钥，没有写入。请改用 secret://<路径> 引用；确属误报可把规则加入知识库 .gitleaks.toml 的允许列表',
+      )
+    }
+  }
+  const pathsToCommit = slots.map((s) => s.path)
+  const headUnchanged = async () => {
+    const current = await readHeadCommit(brain, o)
+    return current.ok && current.data === head
+  }
+  const approvedEntries: { path: string; mode: string; oid: string | null }[] = []
+  const unchanged = async (staged: boolean) => {
+    const current = await readIndexEntries(brain, pathsToCommit, o)
+    if (!current.ok || !(await headUnchanged())) return false
+    for (const slot of slots) {
+      const index = indexOf(slot.path, current.data)
+      if (!sameIndex(index, staged || sameIndex(slot.index, slot.want) ? slot.want : slot.head))
+        return false
+      if (staged)
+        approvedEntries.push({
+          path: slot.path,
+          mode: slot.want.mode,
+          oid: index.entry?.oid ?? null,
+        })
+      const work = await worktreeSide(brain, slot.path)
+      if (
+        !sameSide(
+          work,
+          staged || touched.includes(slot) || sameSide(slot.work, slot.want)
+            ? slot.want
+            : slot.head,
+        )
+      )
+        return false
+    }
+    return true
+  }
+  const touched: Slot[] = []
+  // 只还原这次确实写成、目前仍等于预期的项。提交已改变时不再猜测。
+  const restore = async (staged: boolean) => {
+    if (!(await headUnchanged())) return
+    for (const slot of touched.reverse()) {
+      if (sameSide(await worktreeSide(brain, slot.path), slot.want))
+        await writeAtomic(join(brain, slot.path), slot.head)
+    }
+    if (!staged) return
+    const current = await readIndexEntries(brain, pathsToCommit, o)
+    if (!current.ok) return
+    const reset = slots
+      .filter(
+        (s) => !sameIndex(s.index, s.want) && sameIndex(indexOf(s.path, current.data), s.want),
+      )
+      .map((s) => s.path)
+    if (reset.length) await git(brain, ['reset', '-q', '--', ...reset], opts.git ?? {})
+  }
+  const failed = () =>
+    fail('failure', 'write_failed', '未能保存知识修改，请检查磁盘、文件和暂存区后重试')
+  await interrupt('checked')
+  if (!(await unchanged(false))) return uncommitted()
+  const points = ['target', 'index', 'log'] as const
+  for (const [i, slot] of slots.entries()) {
+    if (!sameSide(slot.work, slot.want)) {
+      try {
+        if (!sameSide(await worktreeSide(brain, slot.path), slot.head)) {
+          await restore(false)
+          return uncommitted()
+        }
+        await writeAtomic(join(brain, slot.path), slot.want)
+        touched.push(slot)
+      } catch {
+        await restore(false).catch(() => {})
+        return failed()
+      }
+    }
+    await interrupt(points[i] as KbApprovePoint)
+  }
+  if (!(await unchanged(false))) {
+    await restore(false)
+    return uncommitted()
+  }
+  const add = await git(brain, ['add', '-A', '--', ...pathsToCommit], opts.git ?? {})
+  if (add.code !== 0) {
+    await restore(false)
+    return hideWriteDiagnostics(
+      { ok: false, error: { kind: 'failure', code: 'git_failed', message: 'add' } },
+      SAVE_SUBJECT,
+    )
+  }
+  await interrupt('staged')
+  if (!(await unchanged(true))) {
+    await restore(true)
+    return uncommitted()
+  }
+  const c = await gitCommit(brain, {
+    ...(opts.git ?? {}),
+    message: plan.message,
+    author: raindownAuthor('user'),
+    snapshot: { head, entries: approvedEntries },
+  })
+  if (!c.ok) {
+    await restore(true)
+    return hideWriteDiagnostics(c, SAVE_SUBJECT)
+  }
+  await interrupt('committed')
+  return ok({ commit: c.data.sha })
+}
+
+// ---------- 批准一份知识差异 ----------
+
+/**
+ * 批准一份知识差异（D5 第 1–5 步；第 6 步记账由中枢在同一把锁里做）。调用方必须持统一写锁（`opts.lock`）。
+ * 返回写进去（或早已写进去）的提交；`recovered` 为真表示这次没有写文件，是按批准标记找到的那次提交。
+ *
+ * - `fingerprint` 是本人看到的指纹；`reader` 一定是本人（引用按本人判存在）。
+ * - 提交成功后读回失败（或停在读回）：不回滚，返回可重试的 `git_failed`；下次批准走第 1 步补完。
+ */
+export async function approveKbDiff(
+  home: string,
+  s: KbDiffRecord,
+  fingerprint: string,
+  opts: KnowledgeWriteOptions & { lock: WriteLock },
+): Promise<Result<{ commit: string; recovered: boolean }>> {
+  const notReady = checkRepoReady(home, 'brain')
+  if (notReady) return notReady
+  // ① 先找已经完成的提交。
+  const found = await findKbApproval(home, s, opts.git ? { git: opts.git } : {})
+  if (!found.ok) return found
+  if (found.data.state === 'mismatch') {
+    return fail('failure', 'conflict', HISTORY_MISMATCH_TEXT, { reason: 'history_mismatch' })
+  }
+  if (found.data.state === 'found') {
+    if (found.data.fingerprint !== fingerprint) return changedFailure()
+    return ok({ commit: found.data.commit, recovered: true })
+  }
+  const path = s.kb_diff.path
+  const committed = await applyChange(
+    home,
+    {
+      id: path,
+      after: s.kb_diff.after,
+      op: 'approve',
+      summary: `${s.id} ${path}`,
+      message: `approve(user): ${s.id} ${path}\n\n${approvalMarker(s.id, fingerprint)}`,
+      resume: { suggestion: s.id },
+      base: s.kb_diff.base,
+      fingerprint: (facts) =>
+        kbDiffFingerprint(s, facts) === fingerprint ? ok(null) : changedFailure(),
+      reader: { kind: 'user' },
+    },
+    opts,
+  )
+  if (!committed.ok) return committed
+  // 读回：核验实际提交对象、唯一父提交与末行标记，不把碰巧处于 HEAD 的另一提交当作效果。
+  try {
+    await opts.interrupt?.('readback')
+    const back = await findKbApproval(home, s, opts.git ? { git: opts.git } : {})
+    if (back.ok && back.data.state === 'found' && back.data.fingerprint === fingerprint) {
+      return ok({ commit: back.data.commit, recovered: false })
+    }
+  } catch {}
+  return fail(
+    'retryable',
+    'git_failed',
+    '已写进知识库，但没能读回这次提交；请再批准一次，会接着记账，不会再写一遍',
+  )
+}
+
+const changedFailure = (): Result<never> =>
+  fail(
+    'failure',
+    'suggestion_changed',
+    '这条建议涉及的内容变了，请重新看一遍再批（重新取一次详情，用新的指纹批准）',
+  )
+
+// ---------- 本人直接写 ----------
+
+export interface KnowledgeWriteReceipt {
+  id: string
+  op: 'write' | 'remove'
+  sha: string
+}
+
+/**
+ * 本人直接写或删一个可信条目（`raindown kb write|remove`，D3）：只有本人（`actor: 'user'`，其余 `ai_forbidden_file`）；
+ * 与批准同一把锁、同一套三处一致（不接受续做状态）、版本与项目检查和规范预算。`content` 为 null 表示删除。
+ */
+export async function writeKnowledge(
+  home: string,
+  input: { id: string; content: string | null },
+  opts: KnowledgeWriteOptions & { actor: string },
+): Promise<Result<KnowledgeWriteReceipt>> {
+  const p = classifyEntryId(input.id)
+  if (p === null || p.kind === 'research') {
+    return fail(
+      'usage',
+      'invalid_path',
+      '这不是规范、内部知识或技能里一个文件的标识（外部调研请用 kb research）',
+    )
+  }
+  if (opts.actor !== 'user') {
+    return fail('failure', 'ai_forbidden_file', '规范、内部知识和技能只有本人能直接写')
+  }
+  const notReady = checkRepoReady(home, 'brain')
+  if (notReady) return notReady
+  const op = input.content === null ? 'remove' : 'write'
+  const run = async (lock: WriteLock): Promise<Result<KnowledgeWriteReceipt>> => {
+    const facts = await readKbFacts(
+      home,
+      input.id,
+      input.content,
+      opts.git ? { git: opts.git } : {},
+    )
+    if (!facts.ok) return facts
+    if (input.content === null && facts.data.current === null)
+      return fail('failure', 'not_found', `未找到条目：${input.id}`)
+    if (input.content !== null && facts.data.current === input.content)
+      return fail('failure', 'invalid_arguments', '内容和当前提交里的一样，没有要写的')
+    const r = await applyChange(
+      home,
+      {
+        id: input.id,
+        after: input.content,
+        op,
+        summary: input.id,
+        message: `${op}(user): ${input.id}`,
+        resume: null,
+        reader: { kind: 'user' },
+      },
+      { ...opts, lock },
+    )
+    return r.ok ? ok({ id: input.id, op, sha: r.data.commit }) : r
+  }
+  if (opts.lock) return run(opts.lock)
+  return withWriteLock(
+    home,
+    run,
+    opts.lockTimeoutMs === undefined ? {} : { timeoutMs: opts.lockTimeoutMs },
+  )
+}

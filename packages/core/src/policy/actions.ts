@@ -31,6 +31,9 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   { prefix: ['raindown', 'source', 'probe'], action: 'source.manage' },
   { prefix: ['raindown', 'inbox', 'act'], action: 'inbox.act' },
   { prefix: ['raindown', 'resource', 'transfer'], action: 'resource.transfer' },
+  // 本人直接写、删可信知识（add-reviewed-knowledge D3、D15）：只由显式规则放行。
+  { prefix: ['raindown', 'kb', 'write'], action: 'kb.write' },
+  { prefix: ['raindown', 'kb', 'remove'], action: 'kb.write' },
   // 角色管理（add-role-claims D18）：建、改、删角色，签发、撤销凭据，跑试单，试一次叫醒。list、show、config 不算。
   { prefix: ['raindown', 'role', 'add'], action: 'role.manage' },
   { prefix: ['raindown', 'role', 'edit'], action: 'role.manage' },
@@ -106,6 +109,9 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   task_respond: 'task.respond',
   inbox_act: 'inbox.act',
   resource_transfer: 'resource.transfer',
+  // 本人直接写、删可信知识（add-reviewed-knowledge D3）：本人专用、不生成工具，识别给托管执行器的预检用。
+  kb_write: 'kb.write',
+  kb_remove: 'kb.write',
   // 角色管理（add-role-claims D18）：都是本人专用、不生成工具，识别给托管执行器的预检用。
   role_add: 'role.manage',
   role_edit: 'role.manage',

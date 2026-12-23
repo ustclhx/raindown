@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isResearchId } from '../kb/paths.ts'
 import { taskId } from '../ledger/common.ts'
 import { principalId } from '../principals/types.ts'
 import { sourceId } from '../sources/schema.ts'
@@ -9,12 +10,12 @@ import { suggestionId } from '../suggestions/id.ts'
  * `provenance?: { external: true, via: [...] }`，"这里面有外部内容"。只由中枢在写事件时计算，
  * 所有外部请求的模式都不接受它。
  *
- * **只能加成员**：下一个变更在 `PROVENANCE_VIA_KINDS` 里加 `kb`（并在 `VIA_ID` 里给出它的编号格式），
+ * **只能加成员**：add-reviewed-knowledge 第 6 节加了 `kb`（外部调研的标识，`VIA_ID.kb`），
  * 不改已有成员的写法。`core/test/shared-contracts.test.ts` 守着这一点。
  */
 
 /** `via` 里一项的种类：从哪来。 */
-export const PROVENANCE_VIA_KINDS = ['source', 'task', 'role', 'suggestion'] as const
+export const PROVENANCE_VIA_KINDS = ['source', 'task', 'role', 'suggestion', 'kb'] as const
 export type ProvenanceViaKind = (typeof PROVENANCE_VIA_KINDS)[number]
 
 /** 每种来源的编号格式；加种类时漏写这里，类型检查不过。 */
@@ -23,11 +24,13 @@ export const VIA_ID = {
   task: taskId,
   role: principalId,
   suggestion: suggestionId,
+  /** 知识差异 `sources` 里结构化列出的外部调研（add-reviewed-knowledge D5）：`research/<项目>/r-<12 位十六进制>`。 */
+  kb: z.string().refine(isResearchId, { message: '应为外部调研的标识 research/<项目>/r-<编号>' }),
 } as const satisfies Record<ProvenanceViaKind, z.ZodType<string>>
 
 export const PROVENANCE_VIA_MAX = 8
 
-/** `<种类>:<编号>`，例如 `source:feed`、`task:t-…`、`role:fr`、`suggestion:sg-…`。 */
+/** `<种类>:<编号>`，例如 `source:feed`、`task:t-…`、`role:fr`、`suggestion:sg-…`、`kb:research/demo/r-…`。 */
 export type ProvenanceVia = `${ProvenanceViaKind}:${string}`
 
 export const viaOf = (kind: ProvenanceViaKind, id: string): ProvenanceVia => `${kind}:${id}`

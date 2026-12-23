@@ -37,7 +37,7 @@ import { createReportRoutes } from '../src/reports/routes.ts'
 import { SecretRedactor } from '../src/secrets/redactor.ts'
 import { createTaskTokenAuthority } from '../src/server/lease-tokens.ts'
 import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
-import { createSuggestionService } from '../src/suggestions/service.ts'
+import { createSuggestionService, type SuggestionServiceDeps } from '../src/suggestions/service.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import { anyRole, drafts, must, stepClock, sys } from './ledger-helpers.ts'
 import {
@@ -93,6 +93,8 @@ export async function deliveryEnv(
     extraRoles?: Record<string, RoleFixture>
     /** 任务说明"观察"一节读采样的入口（任务服务与领取共用）。 */
     samples?: SampleAccess
+    /** 建议服务的额外依赖（知识差异的中断替身、时钟等）。 */
+    suggestionDeps?: Partial<SuggestionServiceDeps>
   } = {},
 ) {
   const roles: Record<string, RoleFixture> = { ...ROLES, ...opts.extraRoles }
@@ -184,6 +186,7 @@ export async function deliveryEnv(
     principals: (id: string) => loadPrincipal(home, id),
     registeredSecrets,
     levels: () => EMPTY_INBOX_CONFIG,
+    ...opts.suggestionDeps,
   })
   const app = createHubApp({
     token: testToken,

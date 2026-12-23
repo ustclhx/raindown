@@ -13,6 +13,7 @@ import {
   type LedgerEvent,
   listTasksData,
   ok,
+  ownerOnlyEvent,
   PROTOCOL_ERRORS,
   type Result,
   rebuildData,
@@ -294,6 +295,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       ledger.taskHasPrInput(auth.task.task_id, seq)
     if (
       event?.seq !== seq ||
+      (c.get('actor') !== USER_ACTOR && ownerOnlyEvent(event)) ||
       (auth?.kind === 'task' &&
         !deliveredPrEvent &&
         (event.task_id !== auth.task.task_id ||

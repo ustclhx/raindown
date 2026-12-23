@@ -57,7 +57,8 @@
                           "task_create",
                           "task_propose",
                           "data_put",
-                          "data_query"
+                          "data_query",
+                          "kb_propose"
                         ]
                       }
                     },

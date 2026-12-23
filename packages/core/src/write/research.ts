@@ -21,6 +21,7 @@ import { localDate } from '../validate.ts'
 import { loadWorkspaces } from '../workspaces.ts'
 import { localIsoTime, renderEntry } from './api.ts'
 import { checkRepoReady, commitWrite, type WriteContext } from './commit.ts'
+import { hideWriteDiagnostics } from './diagnostics.ts'
 import { type WriteLock, withWriteLock } from './lock.ts'
 import { RESEARCH_REMOVE_MESSAGE } from './policy.ts'
 import { RESEARCH_WRITE } from './research-capability.ts'
@@ -127,15 +128,9 @@ function hasLogin(source: string): boolean {
   return false
 }
 
-/** 扫描器和提交钩子的诊断可能含待写原文，不能传给调用者。 */
-function researchFailure(error: Extract<Result<never>, { ok: false }>): Result<never> {
-  const { kind, code } = error.error
-  if (code === 'secret_scan_failed' || code === 'gitleaks_missing')
-    return fail(kind, code, '无法检查调研中是否含有密钥，请检查 gitleaks 是否可用后重试')
-  if (code.startsWith('git_') || code === 'write_failed')
-    return fail(kind, code, '未能保存外部调研，请检查知识库的写入权限和提交设置后重试')
-  return error
-}
+/** 扫描器和提交钩子的诊断可能含待写原文，不能传给调用者（与知识修改共用 `hideWriteDiagnostics`）。 */
+const researchFailure = (error: Extract<Result<never>, { ok: false }>): Result<never> =>
+  hideWriteDiagnostics(error, { scan: '调研', save: '外部调研' })
 
 /** 写一条外部调研（D6）。成功返回新标识、项目、到期日与提交号。 */
 export async function writeResearch(

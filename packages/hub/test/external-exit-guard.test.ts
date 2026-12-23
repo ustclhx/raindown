@@ -138,9 +138,13 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'supervisor-respond': managed,
   'leases-ack-reply': managed,
   // 建议（第 6 节）：提、列、看的自由文字过 externalExit；批准、驳回只给本人，返回编号与效果。
+  // 知识差异（add-reviewed-knowledge 第 6 节）：标题是固定的"知识修改：<路径>"；理由与全文过 externalExit，
+  // 全文再按提议角色此刻的可见范围构造；基线、摘要、指纹、审阅与提交号只给本人。
   'suggestions-create': { exit: '返回的摘要标题过 externalExit（读者是提议的角色）' },
   'suggestions-list': { exit: '摘要标题过 externalExit' },
-  'suggestions-show': { exit: '摘要标题、目标、理由、涉及哪里过 externalExit；候选与指纹只给本人' },
+  'suggestions-show': {
+    exit: '摘要标题、目标、理由、涉及哪里、知识修改的全文过 externalExit；候选、指纹与审阅只给本人',
+  },
   'suggestions-approve': userOnly,
   'suggestions-reject': userOnly,
   // 日报（第 8 节）：只有计数、编号、时间段和对象摘要；条目正文附带的其他条目过 exitInboxItem。
@@ -249,7 +253,7 @@ async function setup() {
           workspaces: [WS],
           reads_external: true,
           claim_minutes: 60,
-          can: ['task_propose'],
+          can: ['task_propose', 'kb_propose'],
         },
         creds: [FR],
       },
@@ -259,7 +263,7 @@ async function setup() {
           name: '分诊',
           kind: 'automated',
           workspaces: [WS],
-          can: ['task_propose'],
+          can: ['task_propose', 'kb_propose'],
           claim_minutes: 60,
         },
         creds: [TRI],
@@ -657,6 +661,68 @@ describe('建议（第 6 节，suggestions "外部内容只经出口"）', () =>
       const out = JSON.stringify(toOutbound(item, { ledger: e.store, snippetMax: 500 }))
       expect([out.includes(MARK), out.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
       expect(listOpenItems(e.store).includes(MARK)).toBe(false)
+    },
+  )
+})
+
+describe('知识修改（add-reviewed-knowledge 第 6 节，kb_diff 分支）', () => {
+  exitTest(
+    ['suggestions-create', 'suggestions-list', 'suggestions-show'],
+    '不能读外部内容的角色从带外部内容的任务提知识修改：它自己提、列、看只见固定提示；无资格读者被拒；条目与推送只见固定提示；事件只给本人；本人看原文',
+    async () => {
+      const e = await setup()
+      const who = await readers(e)
+      const { task } = await externalQuestion(e)
+      const after = `---\ntype: resource\nresource_kind: domain\ntitle: 域名 ${MARK}\nsummary: 域名\nworkspace: ${WS}\nsources:\n  - 用户确认（2026-12-01）\nverified_on: 2026-12-01\n---\n正文 ${MARK}\n`
+      const made = await e.roleCall(TRI, 'POST', '/v1/suggestions', {
+        kind: 'kb_diff',
+        kb_diff: { path: 'internal/domains/mark-com', after },
+        why: `理由 ${MARK}`,
+        from_task: task.id,
+      })
+      expect(exited(made)).toEqual({ status: 201, leaked: false, placeholder: false })
+      const id = made.body.data.suggestion.id as string
+      expect(e.store.getSuggestion(id)?.payload.provenance?.external).toBe(true)
+      for (const path of ['/v1/suggestions', `/v1/suggestions/${id}`]) {
+        const own = exited(await e.roleCall(TRI, 'GET', path))
+        expect([own.status, own.leaked]).toEqual([200, false])
+        for (const headers of Object.values(who)) {
+          expect(exited(await raw(e, path, headers))).toEqual({
+            status: 403,
+            leaked: false,
+            placeholder: false,
+          })
+        }
+      }
+      // 详情里的全文与理由是固定提示。
+      expect(exited(await e.roleCall(TRI, 'GET', `/v1/suggestions/${id}`)).placeholder).toBe(true)
+      // 本人看原文（审阅里也有）。
+      const mine = await raw(e, `/v1/suggestions/${id}`, {})
+      expect([mine.status, mine.text.includes(MARK), mine.text.includes('kb_review')]).toEqual([
+        200,
+        true,
+        true,
+      ])
+      const item = e.store.getInboxItem(`sug.${id}`)
+      if (!item) throw new Error('没有知识修改条目')
+      const out = JSON.stringify(toOutbound(item, { ledger: e.store, snippetMax: 500 }))
+      expect([out.includes(MARK), item.title.includes(MARK)]).toEqual([false, false])
+      expect(listOpenItems(e.store).includes(MARK)).toBe(false)
+      // 事件只给本人：主管唤醒读 suggestion.created 与不存在的序号同一回复。
+      const created = e.store
+        .eventsAfter(0, {}, 100_000)
+        .find((ev) => ev.type === 'suggestion.created' && (ev.payload as { id: string }).id === id)
+      const hidden = await raw(
+        e,
+        `/v1/events/${created?.seq}`,
+        who.supervisor as Record<string, string>,
+      )
+      const missing = await raw(e, '/v1/events/999999', who.supervisor as Record<string, string>)
+      expect([hidden.status, hidden.text === missing.text, hidden.text.includes(MARK)]).toEqual([
+        404,
+        true,
+        false,
+      ])
     },
   )
 })

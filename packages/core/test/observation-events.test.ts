@@ -333,7 +333,12 @@ describe('预期表（D17 里还没挂载的接口）', () => {
     expect(
       P['suggestions-approve'].request.safeParse({ fingerprint: 'a'.repeat(64), readonly: true })
         .success,
-    ).toBe(false)
+    ).toBe(true) // 没写的执行人由中枢按"不指派"核指纹，与看到的不同就 suggestion_changed
+    expect(
+      [{ readonly: true }, { fingerprint: 'a'.repeat(64), after: '正文' }].map(
+        (body) => P['suggestions-approve'].request.safeParse(body).success,
+      ),
+    ).toEqual([false, false])
     expect(
       P['reports-daily'].request.safeParse({ date: '2026-12-20', today: 'true' }).success,
     ).toBe(false)

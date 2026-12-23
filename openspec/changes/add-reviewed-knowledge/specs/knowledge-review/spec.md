@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: 提一份知识差异
-开了 `kb_propose` 能力的角色 SHALL 能用 `kb_propose` 提一份知识差异（建议 `kind: kb_diff`，经 `POST /v1/suggestions`，不新增接口）：输入 `path`（规范、内部知识或技能里的一个文件）、`after`（新的全文）、`why`，可选 `from_task`、`replaces`。一份差异只改一个文件。建议接口入口要求调用方有任一建议类能力，解析请求体后按 `kind` 判对应能力（`kb_diff` 要 `kb_propose`，`task` 要 `task_propose`），异步读取之后再核一次；跨种取代返回 `invalid_arguments`。`workspace` 由中枢从目标推导，提议者不能填。中枢依次检查：路径合规且属于可信三级（`invalid_path`）；推导出的项目在角色范围内；已有条目的 `workspace` 没被改；`after` 按目标级的模式校验（`validation_failed`，不回显值）；疑似密钥（`secret_detected`）；`sources` 里引用的条目先判范围再判存在；基线取当前 `brain` 提交里这个文件内容的摘要。`after` 的上限等于这一级的文件上限（规范 4 KiB，其余 64 KiB）；提议、显示、写入用清洗后的同一份 UTF-8 字节。
+开了 `kb_propose` 能力的角色 SHALL 能用 `kb_propose` 提一份知识差异（建议 `kind: kb_diff`，经 `POST /v1/suggestions`，不新增接口）：输入 `path`（规范、内部知识或技能里的一个文件）、`after`（新的全文）、`why`，可选 `from_task`、`replaces`。一份差异只改一个文件。`from_task` 只要求提议者能看到该任务，不要求同项目。知识差异的提出和批准在建议接口把 `validation_failed` 返回为 400，其他接口沿用原来的处理。建议接口入口要求调用方有任一建议类能力，解析请求体后按 `kind` 判对应能力（`kb_diff` 要 `kb_propose`，`task` 要 `task_propose`），异步读取之后再核一次；跨种取代返回 `invalid_arguments`。`workspace` 由中枢从目标推导，提议者不能填。中枢依次检查：路径合规且属于可信三级（`invalid_path`）；推导出的项目在角色范围内；已有条目的 `workspace` 没被改；`after` 按目标级的模式校验（`validation_failed`，不回显值）；疑似密钥（`secret_detected`）；`sources` 里引用的条目先判范围再判存在；基线取当前 `brain` 提交里这个文件内容的摘要。`after` 的上限等于这一级的文件上限（规范 4 KiB，其余 64 KiB）；提议、显示、写入用清洗后的同一份 UTF-8 字节。
 
 #### Scenario: 提一条新规范
 - **WHEN** 能进 `ws/demo` 与 `ws/global`、有 `kb_propose` 的角色提 `norms/report-how-verified` 的修改，`after` 是 `version: 2` 的全文
@@ -35,7 +35,7 @@
 - **THEN** 返回 409 `suggestion_changed`，`brain/` 没有新提交
 
 ### Requirement: 批准的顺序与一致性
-批准、本人直接写、资源转移、驳回、取代 SHALL 持同一把写锁。批准时锁内依次：①按提交说明末尾的批准标记行查找这条建议已完成的提交，找到并核对一致就直接补记批准；②目标文件、`index.md`、`log.md` 在当前提交、暂存区、工作区三处必须一致（新建时三处都不存在，含未跟踪文件），不一致就拒绝并说明"有未提交的改动，先提交或还原"，续做例外按下述逐处检查；③当前提交里这个文件的摘要不等于基线 → 409 `kb_base_changed`；④重算指纹不同 → 409 `suggestion_changed`，再按当前文件校验一次（含规范预算）；⑤写文件、重生成 `index.md`、追加 `log.md` 一行 `approve`、提交，提交说明最后一行是 `Raindown-Approval: sg-<编号> <指纹>`；⑥提交成功后才写 `suggestion.approved`（效果含路径、提交号、写入内容的摘要）并关闭收件箱条目。②③④任一失败时 `brain/` 与账本都不变，MUST NOT 覆盖本人未提交的改动。三处比较包括缺失、内容和文件模式。待提交的目标、索引、日志分别检查，暂存区和工作区各自只允许等于 HEAD 或本次完整预期值，任何第三种状态都拒绝并保留；已写成预期值的不重复写。中断续做也必须先过③④，不能跳过指纹、权限或预算。日志用建议编号识别已写的本次行，只接受同一基线日志加一条匹配记录。只暂存、提交这三个路径，不包含无关暂存项。
+批准、本人直接写、资源转移、驳回、取代 SHALL 持同一把写锁。批准时锁内依次：①按提交说明末尾的批准标记行查找这条建议已完成的提交，找到并核对一致就直接补记批准；②目标文件、`index.md`、`log.md` 在当前提交、暂存区、工作区三处必须一致（新建时三处都不存在，含未跟踪文件），不一致就拒绝并说明"有未提交的改动，先提交或还原"，续做例外按下述逐处检查；③当前提交里这个文件的摘要不等于基线 → 409 `kb_base_changed`；④重算指纹不同 → 409 `suggestion_changed`，再按当前文件校验一次（含规范预算）；⑤写文件、重生成 `index.md`、追加 `log.md` 一行 `approve`、提交，提交说明最后一行是 `Raindown-Approval: sg-<编号> <指纹>`；⑥提交成功后才写 `suggestion.approved`（效果含路径、提交号、写入内容的摘要）并关闭收件箱条目。②③④任一失败时 `brain/` 与账本都不变，MUST NOT 覆盖本人未提交的改动。409 `conflict` 以 `details.reason` 区分未提交改动（`uncommitted_changes`）、等待补记批准（`approval_pending`）、历史不符（`history_mismatch`）。三处比较包括缺失、内容和文件模式。待提交的目标、索引、日志分别检查，暂存区和工作区各自只允许等于 HEAD 或本次完整预期值，任何第三种状态都拒绝并保留；已写成预期值的不重复写。中断续做也必须先过③④，不能跳过指纹、权限或预算。日志用建议编号识别已写的本次行，只接受同一基线日志加一条匹配记录。只暂存、提交这三个路径，不包含无关暂存项。
 
 #### Scenario: 看过之后基线变了
 - **WHEN** 本人打开一份差异的页面，之后本人又直接改了同一个文件并提交，再点批准
@@ -73,7 +73,7 @@
 - **THEN** 返回与第一次相同的结果，账本与 `brain` 都没有新增
 
 ### Requirement: 只有本人能批知识差异与技能
-批准、驳回知识差异 SHALL 只有本人能做：使用者令牌降级的身份返回 403 `user_only`；角色（含代交身份、能读外部内容的角色、开了任何能力的角色）、派工令牌、唤醒令牌返回 403 `forbidden`；主管会话与角色会话没有这两个工具（`unknown_tool`）；本机 agent 在命令行执行 `raindown suggestion approve` 受策略动作 `suggestion.decide` 约束，只由显式规则放行。被拒时账本与 `brain/` 都不变。
+批准、驳回知识差异 SHALL 只有本人能做：使用者令牌降级的身份、主管唤醒凭证返回 403 `user_only`；角色（含代交身份、能读外部内容的角色、开了任何能力的角色）、派工令牌返回 403 `forbidden`；主管会话与角色会话没有这两个工具（`unknown_tool`）；本机 agent 在命令行执行 `raindown suggestion approve` 受策略动作 `suggestion.decide` 约束，只由显式规则放行。被拒时账本与 `brain/` 都不变。
 
 #### Scenario: 各种身份批规范
 - **WHEN** 一份规范差异待批；角色凭据、代交身份、能读外部内容的角色、主管会话、降级身份、派工令牌分别以与本人相同的请求体调批准

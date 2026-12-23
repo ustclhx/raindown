@@ -217,3 +217,91 @@ export async function readTreeId(
   }
   return ok(entry.oid)
 }
+
+/** 暂存区里的一项（`git ls-files -s` 的一行）。`stage` 不为 0 表示有未解决的合并冲突。 */
+export interface IndexEntry {
+  path: string
+  mode: string
+  oid: string
+  stage: number
+}
+
+/**
+ * 读暂存区里这些路径的项（add-reviewed-knowledge D5"三处一致"）。路径只能是知识库里的文件（条目文件、技能文件或
+ * `index.md`、`log.md`），按字面匹配，不展开通配。不在暂存区里的路径不出现在结果里。
+ */
+export async function readIndexEntries(
+  brainDir: string,
+  paths: readonly string[],
+  opts: GitReadOptions = {},
+): Promise<Result<IndexEntry[]>> {
+  for (const path of paths) {
+    if (classifyBrainPath(path).kind === 'legacy')
+      return fail('failure', 'invalid_path', '这个路径不是知识库里的文件')
+  }
+  if (!isRepoRoot(brainDir)) return gitFailed('仓库')
+  const r = await git(
+    brainDir,
+    ['--literal-pathspecs', 'ls-files', '-s', '-z', '--', ...paths],
+    opts,
+  )
+  if (r.code !== 0) return gitFailed('暂存区')
+  const out: IndexEntry[] = []
+  for (const line of r.stdout.split('\0')) {
+    if (line === '') continue
+    const m = /^(\d{6}) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(line)
+    if (!m) return gitFailed('暂存区')
+    const [, mode, oid, stage, path] = m as unknown as [string, string, string, string, string]
+    if (paths.includes(path)) out.push({ path, mode, oid, stage: Number(stage) })
+  }
+  return ok(out)
+}
+
+/** 历史里一次提交：编号、父提交、完整说明。 */
+export interface CommitInfo {
+  commit: string
+  parents: string[]
+  message: string
+}
+
+/**
+ * 从当前提交往回找说明里含 `needle`（按字面）的提交，新的在前（add-reviewed-knowledge D5"先找已完成的提交"）。
+ * 只给出候选：标记是否在说明最后一行、格式对不对由调用方判断。仓库还没有提交时为空。
+ */
+export async function findCommitsMentioning(
+  brainDir: string,
+  needle: string,
+  opts: GitReadOptions = {},
+): Promise<Result<CommitInfo[]>> {
+  if (needle === '' || /[\r\n]/.test(needle))
+    return fail('usage', 'invalid_arguments', '要找的文字不能为空或跨行')
+  const head = await readHeadCommit(brainDir, opts)
+  if (!head.ok) return head
+  if (head.data === null) return ok([])
+  const r = await git(
+    brainDir,
+    ['log', '-F', `--grep=${needle}`, '--format=%H%x00%P%x00%B%x1e', head.data, '--'],
+    opts,
+  )
+  if (r.code !== 0) return gitFailed('历史')
+  const out: CommitInfo[] = []
+  for (const record of r.stdout.split('\x1e')) {
+    const trimmed = record.replace(/^\n+/, '')
+    if (trimmed === '') continue
+    const [commit, parents, ...rest] = trimmed.split('\0')
+    if (commit === undefined || parents === undefined || !OBJECT_ID_RE.test(commit))
+      return gitFailed('历史')
+    out.push({
+      commit,
+      parents: parents === '' ? [] : parents.split(' '),
+      message: rest.join('\0'),
+    })
+  }
+  return ok(out)
+}
+
+/** 只用于跨日恢复已暂存的批准日志。调用方仍要核对字节、模式、基线和唯一新行。 */
+export async function readIndexLog(brain: string, opts: GitReadOptions): Promise<Result<string>> {
+  const r = await git(brain, ['show', ':log.md'], opts)
+  return r.code === 0 ? ok(r.stdout) : gitFailed('暂存的知识日志')
+}

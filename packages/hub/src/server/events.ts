@@ -1,4 +1,11 @@
-import { ENDPOINTS, eventsQuery, HEADERS, type LedgerEvent, toEventOut } from '@raindown/core'
+import {
+  ENDPOINTS,
+  eventsQuery,
+  HEADERS,
+  type LedgerEvent,
+  ownerOnlyEvent,
+  toEventOut,
+} from '@raindown/core'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { errorResponse } from '../app.ts'
@@ -36,7 +43,10 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
       ...(task_id ? { task_id } : {}),
       ...(scope ? { workspace: scope } : {}),
     }
+    // 只给本人读的事件（知识差异）：别的读者在事件流里跳过。
+    const ownerOnlyHidden = c.get('actor') !== 'user'
     const visible = (event: LedgerEvent) =>
+      !(ownerOnlyHidden && ownerOnlyEvent(event)) &&
       !nothing &&
       (!filter.task_id || event.task_id === filter.task_id) &&
       (!filter.workspace || event.workspace === filter.workspace) &&

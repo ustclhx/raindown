@@ -612,6 +612,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         principals: readPrincipalFrom(options),
         registeredSecrets: knownSecretRedactor(redactor.redact),
         levels: () => inbox?.config() ?? EMPTY_INBOX_CONFIG,
+        stopping: () => stopping,
       })
       const mount = [
         { path: '/', app: status },

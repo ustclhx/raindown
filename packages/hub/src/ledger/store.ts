@@ -142,6 +142,8 @@ export interface SuggestionRecord {
   decided_at: string | null
   decided_by: string | null
   effect: SuggestionEffect | null
+  /** 批准时本人带的指纹（`suggestion.approved.fingerprint`）；没批准为 null。 */
+  fingerprint: string | null
   superseded_by: string | null
 }
 
@@ -4545,7 +4547,7 @@ function createStore(
 }
 
 const SUGGESTION_COLUMNS =
-  'id, workspace, by_role, state, payload_json, created_seq, created_at, decided_at, decided_by, effect_json, superseded_by'
+  'id, workspace, by_role, state, payload_json, created_seq, created_at, decided_at, decided_by, effect_json, fingerprint, superseded_by'
 
 interface SuggestionRow {
   id: string
@@ -4558,6 +4560,7 @@ interface SuggestionRow {
   decided_at: string | null
   decided_by: string | null
   effect_json: string | null
+  fingerprint: string | null
   superseded_by: string | null
 }
 
@@ -4572,5 +4575,6 @@ const suggestionRecord = (r: SuggestionRow): SuggestionRecord => ({
   decided_at: r.decided_at,
   decided_by: r.decided_by,
   effect: r.effect_json ? (JSON.parse(r.effect_json) as SuggestionEffect) : null,
+  fingerprint: r.fingerprint,
   superseded_by: r.superseded_by,
 })

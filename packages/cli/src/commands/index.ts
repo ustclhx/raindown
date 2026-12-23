@@ -47,7 +47,10 @@ export const commands = [
   telegramLinkCommand,
   telegramUnlinkCommand,
   ...supervisorCommands,
+  // 只给角色的操作（`roleOnly`，例如 `kb_propose`）不生成命令。
   ...operations.flatMap((op) =>
-    [op.cli, ...(op.cliAliases ?? [])].map((cli) => commandFromOperation({ ...op, cli })),
+    op.roleOnly
+      ? []
+      : [op.cli, ...(op.cliAliases ?? [])].map((cli) => commandFromOperation({ ...op, cli })),
   ),
 ] as Command<unknown>[]

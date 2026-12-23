@@ -128,6 +128,7 @@ export const suggestionListOp = defineOperation({
 /** 详情的人读格式：原文（外部来的仍带包裹标记）、候选组合与批准命令。 */
 function describeSuggestion(d: ShowData): string {
   const c = d.content
+  if (c.kind === 'kb_diff') return describeKbDiff(d, c)
   const candidate = d.candidate
   // 每行都标明引用范围，避免多行建议和下方的批准命令混在一起。
   const quote = (text: string) => (d.suggestion.external ? text.replace(/^/gmu, '│ ') : text)
@@ -142,7 +143,9 @@ function describeSuggestion(d: ShowData): string {
     ),
     c.from_task ? `出自任务：${c.from_task}` : '',
     c.replaces ? `取代：${c.replaces}` : '',
-    d.effect ? `已建任务：${d.effect.task}${d.effect.readonly ? '（只读）' : ''}` : '',
+    d.effect?.kind === 'task'
+      ? `已建任务：${d.effect.task}${d.effect.readonly ? '（只读）' : ''}`
+      : '',
     candidate
       ? [
           `批准后建的任务：执行人 ${candidate.assignee === 'none' ? '不指派' : candidate.assignee}；交付约定 ${candidate.deliverable.name}（版本 ${candidate.deliverable.version.slice(0, 12)}）；${candidate.readonly ? '只读' : '可改动'}`,
@@ -156,6 +159,55 @@ function describeSuggestion(d: ShowData): string {
       : d.suggestion.state === 'pending'
         ? '只有本人能批准。若本人看不到批准命令，请用 --assignee 或 --deliverable 换执行人或交付约定再看。'
         : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+const TIER_TEXT = { norm: '规范', internal: '内部知识', skill: '技能' } as const
+
+/** 审阅状态的说明（只给本人，D5）。 */
+const REVIEW_TEXT = {
+  ready: '',
+  base_changed: '这个条目在差异提出后又改过了，这份差异不能再合入；请驳回，或让它按新内容重提。',
+  approval_pending:
+    '这份修改已经写进知识库，只差记账：用下面的批准命令补记批准（不会再写一遍）。这时不能驳回。',
+  history_mismatch: '知识库历史与这条批准记录对不上，请人工核对。',
+  unavailable: '现在读不到知识库，稍后再看。',
+} as const
+
+/** 知识差异的人读格式：目标、完整差异、理由、来源提示；本人另看到批准命令（只带编号与指纹）。 */
+function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb_diff' }>): string {
+  const quote = (text: string) => (d.suggestion.external ? text.replace(/^/gmu, '│ ') : text)
+  const review = d.kb_review
+  // 基线是本人可能手改过的原文。控制符按码点显示，不改变批准所用的字节。
+  const diff = (review ? review.diff : c.kb_diff.after).replace(
+    /(?![\n\t])[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu,
+    (ch) => `\\u{${ch.codePointAt(0)?.toString(16)}}`,
+  )
+  return [
+    summaryLine(d.suggestion),
+    d.by_in_scope ? '' : '提议的角色已不在这个项目。',
+    `知识修改：${TIER_TEXT[c.kb_diff.tier]} ${c.kb_diff.path}`,
+    d.suggestion.external ? '以下引用来自外部，请逐行核对。' : '',
+    quote(`理由：${c.why}`),
+    review && review.research.length > 0
+      ? `引用了 ${review.research.length} 条外部调研（未核实）：${review.research.join('、')}`
+      : '',
+    c.from_task ? `出自任务：${c.from_task}` : '',
+    c.replaces ? `取代：${c.replaces}` : '',
+    review ? '从当前知识库到这份修改的完整差异：' : '改完后的全文：',
+    quote(diff.replace(/\n$/, '')),
+    d.effect?.kind === 'kb_diff' ? `已写进知识库：提交 ${d.effect.commit.slice(0, 12)}` : '',
+    review ? REVIEW_TEXT[review.state] : '',
+    review?.fingerprint && d.suggestion.state === 'pending'
+      ? [
+          d.suggestion.external ? '只有确认全文可信时才批准。写进知识库的文件不带外部标记。' : '',
+          `批准：raindown suggestion approve ${d.suggestion.id} --fingerprint ${review.fingerprint}`,
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : '',
   ]
     .filter(Boolean)
     .join('\n')
@@ -196,7 +248,7 @@ export const suggestionApproveOp = defineOperation({
   name: 'suggestion_approve',
   cli: 'suggestion approve',
   summary:
-    '批准一条建议并按详情里的组合建任务（只限使用者本人）；要带 suggestion show 给的指纹，组合变了就要重新看',
+    '批准一条建议（只限使用者本人）：任务建议按详情里的组合建任务，知识修改把显示的那份写进知识库；要带 suggestion show 给的指纹，内容变了就要重新看',
   input: z.strictObject({
     id: z.string().max(200),
     fingerprint: z.string().max(64).meta({ description: 'suggestion show 给的指纹' }),
@@ -222,15 +274,14 @@ export const suggestionApproveOp = defineOperation({
   ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    const { id, assignee, readonly, ...rest } = input
-    return client(ctx).request(
-      'suggestions-approve',
-      { ...rest, assignee: assignee ?? 'none', readonly: readonly ?? false },
-      { id },
-    )
+    // 只带写了的项：知识修改只收指纹（批的就是显示的那份）；任务建议没写的执行人、只读由中枢按不指派、可改动处理。
+    const { id, ...rest } = input
+    return client(ctx).request('suggestions-approve', rest, { id })
   },
   human: (d: ApproveData) =>
-    `已批准 ${d.id}，建了任务 ${d.effect.task}${d.effect.readonly ? '（只读）' : ''}。`,
+    d.effect.kind === 'kb_diff'
+      ? `已批准 ${d.id}，${d.effect.path} 已写进知识库（提交 ${d.effect.commit.slice(0, 12)}）。`
+      : `已批准 ${d.id}，建了任务 ${d.effect.task}${d.effect.readonly ? '（只读）' : ''}。`,
 })
 
 export const suggestionRejectOp = defineOperation({

@@ -11,6 +11,7 @@ import {
 } from '../src/write/api.ts'
 import { readBrief, writeBrief } from '../src/write/brief.ts'
 import { commitWrite } from '../src/write/commit.ts'
+import { writeKnowledge } from '../src/write/knowledge.ts'
 import { removeResearch, writeResearch } from '../src/write/research.ts'
 import { commitSecretFiles } from '../src/write/secret-store.ts'
 import {
@@ -82,6 +83,16 @@ const PATH_WRITERS: Record<string, Cell> = {
       { id: TIERS[tier].id, frontmatter: TIERS[tier].header as Record<string, unknown> },
       { actor: who },
     ),
+  // 本人直接写（add-reviewed-knowledge 6.4，`raindown kb write`）。
+  writeKnowledge: (home, tier, who) =>
+    writeKnowledge(
+      home,
+      {
+        id: TIERS[tier].id,
+        content: renderEntry(TIERS[tier].header as Record<string, unknown>, '正文\n'),
+      },
+      { actor: who },
+    ),
 }
 
 /** 只写固定位置的写入口：说明写到哪里；矩阵另有一格核对它碰不到四级里的知识文件。 */
@@ -94,6 +105,8 @@ const FIXED_WRITERS: Record<string, string> = {
   writeResearch:
     'research/<项目>/ 下由它自己生成的新文件；本人与有资格的角色（P11），其余身份 unknown_workspace',
   removeResearch: 'research/ 下已有的一条外部调研；只有本人，其余 ai_forbidden_file',
+  approveKbDiff:
+    '一份知识差异指定的那一个可信文件与 index.md、log.md；只由中枢在本人批准（userOnly 接口）时持写锁调用，见 hub/test/kb-diff-approve.test.ts',
 }
 
 /** 不是写入口的导出：纯计算、读取、加锁或策略判定，写明原因。 */
@@ -125,6 +138,18 @@ const NOT_WRITERS: Record<string, string> = {
   formatLogLine: '拼出日志行',
   readSecretFile: '只读',
   scanForSecrets: '密钥扫描',
+  trustedChangeIssues: '可信条目改动的校验（只读）',
+  describeEntryIssues: '拼出校验说明',
+  canonicalOnDisk: '只读判定',
+  hideWriteDiagnostics: '把扫描器与提交的原始诊断换成固定说明',
+  approvalMarker: '拼出批准标记行',
+  readKbFacts: '只读（按提交读目标、项目与技能根）',
+  kbDiffFingerprint: '计算指纹',
+  findKbApproval: '只读（按批准标记查历史）',
+  kbRefsProblem: '只读（引用存在性）',
+  researchRefsOf: '取出引用的外部调研',
+  researchRefVisible: '可见性判定',
+  checkKbProposal: '只读（提差异时按当前提交校验）',
 }
 
 async function writeModuleExports(): Promise<{ file: string; name: string }[]> {

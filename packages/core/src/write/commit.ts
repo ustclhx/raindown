@@ -186,7 +186,7 @@ function checkPreconditions(p: Planned): Result<never> | null {
 }
 
 /** 可信条目的出错说明：逐项，只写哪一项、要什么，不回显值（D2）。 */
-interface EntryIssue {
+export interface EntryIssue {
   file: string
   field: string
   code: string
@@ -211,7 +211,7 @@ const workspaceOf = (path: string, header: Record<string, unknown> | null): unkn
   return header.workspace
 }
 
-interface EntryCheckContext {
+export interface EntryCheckContext {
   workspaces: ReadonlyMap<string, Workspace>
   /** 当前提交里同一文件的内容；没有提交或文件不在提交里为 null。 */
   head: (path: string) => Promise<string | null>
@@ -293,6 +293,26 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
     }
   }
   return issues
+}
+
+/**
+ * 一处可信条目改动的校验（add-reviewed-knowledge D3、D5）：与统一写入同一套规则（按级的模式、项目已定义、
+ * 技能附件要有技能根且文件夹不超过 50 个、已有条目不能改 `workspace`、改已有规范要加 version）。
+ * `before` 是这次写之前的内容（新建为 null），`after` 是写后的内容（删除为 null）。知识差异的批准与本人直接写用它。
+ */
+export function trustedChangeIssues(
+  path: string,
+  before: string | null,
+  after: string | null,
+  ctx: EntryCheckContext,
+): Promise<EntryIssue[]> {
+  const change: FileChange =
+    after === null
+      ? { op: 'delete', path }
+      : before === null
+        ? { op: 'create', path, content: after }
+        : { op: 'replace', path, content: after }
+  return validateEntries([plan(change, path, before)], ctx)
 }
 
 /** 把多段新文本合在一次 gitleaks 调用里扫描，再把行号映射回各自的文件。 */
@@ -382,7 +402,7 @@ function describeFindings(findings: { file: string; line: number; ruleId: string
   return findings.map((f) => `${f.file} 第 ${f.line} 行（${f.ruleId}）`).join('；')
 }
 
-function describeIssues(issues: EntryIssue[]): string {
+export function describeEntryIssues(issues: readonly EntryIssue[]): string {
   const shown = issues.slice(0, 5).map((i) => `${i.file}：${i.message}`)
   const more = issues.length > 5 ? `；另有 ${issues.length - 5} 项` : ''
   return `${shown.join('；')}${more}`
@@ -445,7 +465,7 @@ export async function commitWrite(
  * 父目录（大小写不敏感的文件系统上不借道大小写变体），中间段是普通目录且不是嵌套仓库，最后一段是普通文件；
  * 不存在的段之后由写入新建。不跟随符号链接。
  */
-async function canonicalOnDisk(dir: string, path: string): Promise<boolean> {
+export async function canonicalOnDisk(dir: string, path: string): Promise<boolean> {
   if (!(await lstat(dir)).isDirectory()) return false
   const segs = path.split('/')
   let abs = dir
@@ -544,9 +564,14 @@ async function commitLocked(
         skillFileCount: (root) => countSkillFiles(join(dir, root)),
       })
       if (issues.length > 0) {
-        return fail('failure', 'validation_failed', `条目校验未通过：${describeIssues(issues)}`, {
-          issues,
-        })
+        return fail(
+          'failure',
+          'validation_failed',
+          `条目校验未通过：${describeEntryIssues(issues)}`,
+          {
+            issues,
+          },
+        )
       }
     }
   }

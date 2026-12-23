@@ -1,6 +1,7 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   ASSIGNEE_FIX,
+  approveKbDiff,
   type Caller,
   canSeeTask,
   clipText,
@@ -10,11 +11,15 @@ import {
   type ExitReader,
   externalExit,
   fail,
+  type GitOptions,
   hideSecrets,
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
   type InboxConfig,
   invalidArgumentsFailure,
+  kbDiffApproveRequest,
+  kbDiffSuggestionCreateRequest,
+  kbReaderOf,
   loadDeliverable,
   ok,
   type PinnedDeliverable,
@@ -22,6 +27,7 @@ import {
   quotedCapability,
   type RegisteredSecrets,
   type Result,
+  researchRefVisible,
   resolveInboxLevel,
   roleActor,
   SUGGESTION_PENDING_MAX,
@@ -32,7 +38,6 @@ import {
   suggestionDigest,
   suggestionFingerprint,
   type suggestionsApproveData,
-  suggestionsApproveRequest,
   type suggestionsCreateData,
   suggestionsCreateRequest,
   type suggestionsListData,
@@ -41,12 +46,29 @@ import {
   suggestionsRejectRequest,
   type suggestionsShowData,
   suggestionsShowRequest,
+  taskSuggestionApproveRequest,
+  taskSuggestionCreateRequest,
   USER_ACTOR,
+  type WriteLock,
+  withWriteLock,
 } from '@raindown/core'
 import type { z } from 'zod'
 import type { DeliveryService } from '../delivery/service.ts'
 import type { EventInput, LedgerStore, SuggestionRecord } from '../ledger/store.ts'
 import { USER_CALLER } from '../principals/caller.ts'
+import {
+  asInputProblem,
+  checkKbProposalFor,
+  closableProblem,
+  type KbApproveHubPoint,
+  type KbDiffSuggestion,
+  recordOf,
+  reviewOf,
+  roleContentOf,
+  roleCoversWorkspace,
+  touchesOf,
+  viaLeft,
+} from './kb-diff.ts'
 
 /**
  * 建议（add-observations-and-triage D13，第 6 节）：角色提，本人批或驳回。
@@ -95,6 +117,16 @@ export interface SuggestionServiceDeps {
   /** 收件箱级别配置（建议缺省 Decide）。 */
   levels: () => Pick<InboxConfig, 'levels'>
   newId?: () => string
+  /** 中枢开始停止后为真：等待之后、写入之前看它，返回可重试的 `hub_busy`。 */
+  stopping?: () => boolean
+  /** 知识差异：传给 git 与密钥扫描的选项（测试用）。 */
+  git?: GitOptions
+  gitleaksBin?: string
+  /** 写锁等待上限（毫秒），缺省 10 秒。 */
+  lockTimeoutMs?: number
+  now?: () => Date
+  /** 测试替身：批准知识差异时在这些点抛错，模拟停机（不是请求开关）。 */
+  interrupt?: (point: KbApproveHubPoint) => void | Promise<void>
 }
 
 export interface SuggestionService {
@@ -107,8 +139,22 @@ export interface SuggestionService {
   list(reader: SuggestionReader, query: unknown): Result<SuggestionsListData>
   show(reader: SuggestionReader, id: string, query: unknown): Promise<Result<SuggestionsShowData>>
   approve(id: string, body: unknown): Promise<Result<SuggestionsApproveData>>
-  reject(id: string, body: unknown): Result<SuggestionsRejectData>
+  reject(id: string, body: unknown): Promise<Result<SuggestionsRejectData>>
 }
+
+/** 请求体可填的键（两种建议的并集），格式错误时只回显这些键名。 */
+const CREATE_KEYS = [
+  ...new Set([
+    ...Object.keys(taskSuggestionCreateRequest.shape),
+    ...Object.keys(kbDiffSuggestionCreateRequest.shape),
+  ]),
+]
+const APPROVE_KEYS = [
+  ...new Set([
+    ...Object.keys(taskSuggestionApproveRequest.shape),
+    ...Object.keys(kbDiffApproveRequest.shape),
+  ]),
+]
 
 const hidden = (): Result<never> => fail('failure', 'not_found', SUGGESTION_HIDDEN_TEXT)
 const closed = (): Result<never> =>
@@ -125,6 +171,9 @@ const changed = (): Result<never> =>
   )
 const noCapability = (): Result<never> =>
   fail('failure', 'forbidden', `只有开了${quotedCapability('task_propose')}能力的角色能提建议`)
+const noKbCapability = (): Result<never> =>
+  fail('failure', 'forbidden', `只有开了${quotedCapability('kb_propose')}能力的角色能提知识修改`)
+const busy = (): Result<never> => fail('retryable', 'hub_busy', '中枢正在停止，请稍后重试')
 
 /** 角色此刻能不能提建议、能不能进这个项目。 */
 function proposerProblem(p: Principal, workspace: string): Result<never> | null {
@@ -171,9 +220,21 @@ export function choiceOfAssignee(assignee: string | undefined): string {
   return assignee === 'none' ? 'role:none' : assignee
 }
 
+/** 任务建议的记录（`kind: task`）。 */
+export type TaskSuggestionRecord = SuggestionRecord & {
+  payload: Extract<SuggestionCreated, { kind: 'task' }>
+}
+/** 知识差异的记录（`kind: kb_diff`）。 */
+export type KbDiffSuggestionRecord = SuggestionRecord & { payload: KbDiffSuggestion }
+
+export const isTaskSuggestion = (s: SuggestionRecord): s is TaskSuggestionRecord =>
+  s.payload.kind === 'task'
+export const isKbDiffSuggestion = (s: SuggestionRecord): s is KbDiffSuggestionRecord =>
+  s.payload.kind === 'kb_diff'
+
 /** 指纹（D13）：这一组合最终要建的任务的全部内容；执行人取此刻的角色文件。 */
 export function fingerprintOf(
-  s: Pick<SuggestionRecord, 'id' | 'workspace' | 'payload'>,
+  s: Pick<TaskSuggestionRecord, 'id' | 'workspace' | 'payload'>,
   assignee: Principal | null,
   pinned: Pick<PinnedDeliverable, 'name' | 'version'>,
   readonly: boolean,
@@ -222,29 +283,42 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     })
 
   /** 自由文字经出口：目标、理由、涉及哪里。编号、执行人、约定名等标识原样。 */
-  function contentView(reader: SuggestionReader, s: SuggestionRecord): SuggestionCreated {
+  function contentView(reader: SuggestionReader, s: SuggestionRecord) {
     const r = exitReader(reader)
     const mark = s.payload.provenance
     const exit = (text: string) => externalExit(r, { text, provenance: mark, object: s.id })
+    const p = s.payload
+    if (p.kind === 'kb_diff') {
+      // 知识差异：提议的角色按它此刻的可见范围看，不带基线与摘要（D5"看"）。
+      if (reader.kind === 'role') return roleContentOf(reader.principal, p, r)
+      return { ...p, why: exit(p.why), kb_diff: { ...p.kb_diff, after: exit(p.kb_diff.after) } }
+    }
     return {
-      ...s.payload,
-      task: { ...s.payload.task, goal: exit(s.payload.task.goal) },
-      why: exit(s.payload.why),
-      ...(s.payload.target === undefined ? {} : { target: exit(s.payload.target) }),
+      ...p,
+      task: { ...p.task, goal: exit(p.task.goal) },
+      why: exit(p.why),
+      ...(p.target === undefined ? {} : { target: exit(p.target) }),
     }
   }
+
+  /** 标题：任务建议是目标的摘要，知识差异是"知识修改：<路径>"。 */
+  const titleOf = (p: SuggestionCreated) =>
+    p.kind === 'kb_diff' ? `知识修改：${p.kb_diff.path}` : oneLine(p.task.goal, 120)
 
   function summary(reader: SuggestionReader, s: SuggestionRecord) {
     return {
       id: s.id,
       workspace: s.workspace,
       by: s.by,
-      kind: 'task' as const,
-      title: externalExit(exitReader(reader), {
-        text: oneLine(s.payload.task.goal, 120),
-        provenance: s.payload.provenance,
-        object: s.id,
-      }),
+      kind: s.payload.kind,
+      title:
+        s.payload.kind === 'kb_diff'
+          ? titleOf(s.payload)
+          : externalExit(exitReader(reader), {
+              text: titleOf(s.payload),
+              provenance: s.payload.provenance,
+              object: s.id,
+            }),
       state: s.state,
       created_at: s.created_at,
       external: s.payload.provenance !== undefined,
@@ -253,7 +327,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
 
   /** 候选组合（只给本人）：执行人此刻的角色文件、约定副本、只读，算出展示内容与指纹。 */
   async function candidateOf(
-    s: SuggestionRecord,
+    s: TaskSuggestionRecord,
     choice: {
       assignee?: string | undefined
       deliverable?: string | undefined
@@ -307,12 +381,330 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     ]
   }
 
+  /** 中枢开始停止后不再写。 */
+  const stopped = () => deps.stopping?.() === true
+
+  /** 统一写锁（与 core 的统一写入、本人直接写、资源转移同一把，D5）。 */
+  const locked = <T>(fn: (lock: WriteLock) => Promise<Result<T>>): Promise<Result<T>> =>
+    withWriteLock(
+      home,
+      fn,
+      deps.lockTimeoutMs === undefined ? {} : { timeoutMs: deps.lockTimeoutMs },
+    )
+
+  const kbDeps = {
+    home,
+    now: () => (deps.now ?? (() => new Date()))(),
+    ...(deps.git ? { git: deps.git } : {}),
+    ...(deps.gitleaksBin === undefined ? {} : { gitleaksBin: deps.gitleaksBin }),
+  }
+
+  /**
+   * 提一份知识差异（add-reviewed-knowledge D5"提"）：要 `kb_propose`；目标、项目、全文、密钥、引用、来源名额都在
+   * 异步段核完；按原凭据重新认定角色后，同步段再核能力、项目与引用的可见性，然后写建议、取代与收件箱条目。
+   * 取代一份知识差异要持统一写锁，先按批准标记确认旧的那份没有已完成的提交。
+   */
+  async function createKbDiff(
+    caller: Extract<Caller, { kind: 'role' }>,
+    req: z.infer<typeof kbDiffSuggestionCreateRequest>,
+    body: unknown,
+    recheck: () => Promise<Result<Caller>>,
+  ): Promise<Result<SuggestionsCreateData>> {
+    if (!caller.principal.can.includes('kb_propose')) return noKbCapability()
+    // 提议、显示、写入用同一份清洗后的文字（去掉不可见字符、规范化）。
+    const after = sanitizeExternal(req.kb_diff.after)
+    const why = sanitizeExternal(req.why)
+    const secretFields = (
+      [
+        ['kb_diff.after', after],
+        ['why', why],
+      ] as const
+    ).filter(([, v]) => containsSpecSecret(v, registeredSecrets))
+    if (secretFields.length > 0) {
+      return fail(
+        'failure',
+        'secret_detected',
+        `知识修改里疑似含有密钥：${secretFields.map(([f]) => f).join('、')}。请删掉密钥再提，不要把密钥写进知识库`,
+      )
+    }
+    let fromTask: { id: string; external: boolean } | undefined
+    const findFromTask = (me: Principal) => {
+      if (req.from_task === undefined) return null
+      const found = ledger.roleTaskLookup(req.from_task)
+      if (
+        !found ||
+        !canSeeTask(me, found.task) ||
+        found.task.trial_run !== null ||
+        found.task.trial_part !== null
+      ) {
+        return fail('failure', 'not_found', FROM_TASK_HIDDEN_TEXT)
+      }
+      fromTask = {
+        id: req.from_task,
+        external: ledger.taskObservation(req.from_task)?.external != null,
+      }
+      return null
+    }
+    const early = findFromTask(caller.principal)
+    if (early) return early
+    const checked = await checkKbProposalFor(
+      kbDeps,
+      caller.principal,
+      req.kb_diff.path,
+      after,
+      fromTask?.external === true,
+    )
+    if (!checked.ok) return checked
+    const facts = checked.data
+    const write = async (): Promise<Result<SuggestionsCreateData>> => {
+      if (stopped()) return busy()
+      // 取代：旧的那份已经写进知识库（找到批准标记）时不能取代（D5）。
+      if (req.replaces !== undefined) {
+        const old = ledger.getSuggestion(req.replaces)
+        if (old && isKbDiffSuggestion(old) && old.state === 'pending') {
+          const problem = await closableProblem(kbDeps, old.payload)
+          if (problem) return !problem.ok && problem.error.code === 'conflict' ? closed() : problem
+        }
+      }
+      // 最后一次等待：按原凭据重新认定角色；之后到写入都是同步代码。
+      const fresh = await recheck()
+      if (!fresh.ok) return fresh
+      if (fresh.data.kind !== 'role' || fresh.data.principal.id !== caller.principal.id) {
+        return fail('failure', 'unauthorized', '未授权')
+      }
+      if (stopped()) return busy()
+      const me = fresh.data.principal
+      if (!me.can.includes('kb_propose')) return noKbCapability()
+      if (!roleCoversWorkspace(me, facts.workspace)) {
+        return fail('failure', 'unknown_workspace', '没有这个项目，或者它不在你的范围里')
+      }
+      const kb = kbReaderOf(fresh.data)
+      if (facts.research.some((rid) => !researchRefVisible(kb, rid))) {
+        return fail('failure', 'validation_failed', 'sources 里引用的条目不存在，或者你看不到它')
+      }
+      const again = findFromTask(me)
+      if (again) return again
+      const left = viaLeft(me, fromTask?.external === true)
+      if (facts.research.length > left) {
+        return fail(
+          'failure',
+          'validation_failed',
+          `这份修改最多还能引用 ${left} 条外部调研（来源标记最多 8 项）`,
+        )
+      }
+      let replacing = false
+      if (req.replaces !== undefined) {
+        const old = ledger.getSuggestion(req.replaces)
+        if (!old || !roleSees(me, old) || old.workspace !== facts.workspace) return hidden()
+        if (old.payload.kind !== 'kb_diff') {
+          return fail(
+            'usage',
+            'invalid_arguments',
+            '只能用知识修改取代知识修改，不能取代另一种建议',
+            [{ field: 'replaces', code: 'invalid_field', message: '只能取代同一种建议' }],
+          )
+        }
+        if (old.state !== 'pending') return closed()
+        replacing = true
+      }
+      if (
+        !replacing &&
+        ledger.countPendingSuggestions(facts.workspace, me.id) >= SUGGESTION_PENDING_MAX
+      ) {
+        return fail(
+          'failure',
+          'too_many_suggestions',
+          `你在这个项目里已有 ${SUGGESTION_PENDING_MAX} 条建议等使用者处理，先等它们处理完，或用 replaces 取代其中一条`,
+        )
+      }
+      const provenance = deriveProvenance({
+        target: 'kb_diff',
+        by: { id: me.id, reads_external: me.reads_external },
+        ...(fromTask ? { from_task: fromTask } : {}),
+        research: facts.research,
+      })
+      let id = newId()
+      for (let i = 0; ledger.getSuggestion(id) !== null; i++) {
+        if (i >= 5) return fail('failure', 'internal_error', '无法生成不重复的建议编号')
+        id = newId()
+      }
+      const content = {
+        workspace: facts.workspace,
+        by: me.id,
+        kind: 'kb_diff' as const,
+        kb_diff: {
+          tier: facts.tier,
+          path: facts.path,
+          base: facts.base,
+          after,
+          after_digest: createHash('sha256').update(after, 'utf8').digest('hex'),
+        },
+        why,
+        touches: touchesOf(facts.tier),
+        target: facts.path,
+        ...(req.from_task === undefined ? {} : { from_task: req.from_task }),
+        ...(req.replaces === undefined ? {} : { replaces: req.replaces }),
+      }
+      const payload = suggestionCreatedPayload.safeParse({
+        id,
+        ...content,
+        ...(provenance ? { provenance } : {}),
+        digest: suggestionDigest(content),
+      })
+      if (!payload.success) return invalid('建议', payload.error, body, CREATE_KEYS)
+      const actor = roleActor(me.id)
+      const title = `知识修改：${facts.path}`
+      const itemBody = [
+        `${me.id} 提的知识修改`,
+        `理由：${why}`,
+        ...(facts.research.length > 0
+          ? [`引用了 ${facts.research.length} 条外部调研（未核实）`]
+          : []),
+        ...(req.from_task === undefined ? [] : [`出自任务 ${req.from_task}`]),
+      ].join('\n')
+      const events: EventInput[] = [
+        { type: 'suggestion.created', workspace: facts.workspace, payload: payload.data },
+        ...(req.replaces === undefined
+          ? []
+          : [
+              {
+                type: 'suggestion.superseded' as const,
+                workspace: facts.workspace,
+                payload: { id: req.replaces, by: id },
+              },
+            ]),
+        {
+          type: 'inbox.item_created',
+          workspace: facts.workspace,
+          payload: {
+            item_id: suggestionItemId(id),
+            level: resolveInboxLevel(deps.levels(), {
+              source: 'suggestion',
+              workspace: facts.workspace,
+            }),
+            source: 'suggestion',
+            source_ref: id,
+            title: clipText(title, INBOX_TITLE_MAX),
+            body: clipText(itemBody, INBOX_BODY_MAX),
+            actions: [],
+            ...(provenance ? { provenance } : {}),
+          },
+        },
+        ...(req.replaces === undefined ? [] : closeItem(req.replaces, 'superseded')),
+      ]
+      const actors = events.map((e) =>
+        e.type === 'suggestion.created' || e.type === 'suggestion.superseded' ? actor : 'hub',
+      )
+      const written = ledger.appendMany(events, { actor, actors })
+      if (!written.ok) return written
+      const record = ledger.getSuggestion(id)
+      if (!record) return fail('failure', 'internal_error', '建议写入后不可见')
+      return ok({
+        suggestion: summary({ kind: 'role', principal: me }, record),
+        ...(req.replaces === undefined ? {} : { superseded: req.replaces }),
+      })
+    }
+    return req.replaces === undefined ? write() : locked(write)
+  }
+
+  /** 驳回：同步段里再核一次还待批，只写账本并关条目。 */
+  function rejectNow(id: string, reason: string | undefined): Result<SuggestionsRejectData> {
+    const s = ledger.getSuggestion(id)
+    if (!s) return hidden()
+    if (s.state !== 'pending') return closed()
+    const close = closeItem(id, 'rejected')
+    const written = ledger.appendMany(
+      [
+        {
+          type: 'suggestion.rejected',
+          workspace: s.workspace,
+          payload: { id, ...(reason === undefined ? {} : { reason }) },
+        },
+        ...close,
+      ],
+      { actor: USER_ACTOR, actors: [USER_ACTOR, ...close.map(() => 'hub')] },
+    )
+    if (!written.ok) return written
+    return ok({ id, state: 'rejected' as const })
+  }
+
+  /** 已入账的批准：同一个指纹返回原来的效果（记账后、返回前断开，再点一次，D5）。 */
+  function recorded(s: SuggestionRecord, fingerprint: string): Result<SuggestionsApproveData> {
+    if (s.state === 'approved' && s.fingerprint === fingerprint && s.effect?.kind === 'kb_diff')
+      return ok({ id: s.id, effect: s.effect })
+    return closed()
+  }
+
+  /**
+   * 批准一份知识差异（D5"批"）：请求只带指纹，不收正文。持统一写锁：core 依次做第 1–5 步（先找批准标记、三处一致、
+   * 基线、重算指纹与预算、写并提交），提交成功后在同一把锁里写 `suggestion.approved` 并关条目（第 6 步）。
+   */
+  async function approveKbDiffSuggestion(
+    s0: KbDiffSuggestionRecord,
+    body: unknown,
+  ): Promise<Result<SuggestionsApproveData>> {
+    const parsed = kbDiffApproveRequest.safeParse(body)
+    if (!parsed.success) return invalid('批准请求', parsed.error, body, ['fingerprint'])
+    const fingerprint = parsed.data.fingerprint
+    if (s0.state !== 'pending') return recorded(s0, fingerprint)
+    if (stopped()) return busy()
+    return locked(async (lock): Promise<Result<SuggestionsApproveData>> => {
+      if (stopped()) return busy()
+      const s = ledger.getSuggestion(s0.id)
+      if (!s || !isKbDiffSuggestion(s)) return hidden()
+      if (s.state !== 'pending') return recorded(s, fingerprint)
+      const done = await approveKbDiff(home, recordOf(s.payload), fingerprint, {
+        lock,
+        now: kbDeps.now(),
+        ...(deps.git ? { git: deps.git } : {}),
+        ...(deps.gitleaksBin === undefined ? {} : { gitleaksBin: deps.gitleaksBin }),
+        ...(deps.interrupt ? { interrupt: deps.interrupt } : {}),
+      })
+      if (!done.ok) return done
+      await deps.interrupt?.('recording')
+      // 等待之后：中枢在停就不记账（下次批准按批准标记补记）；建议的状态再核一次。
+      if (stopped()) return busy()
+      const now = ledger.getSuggestion(s.id)
+      if (!now || !isKbDiffSuggestion(now)) return hidden()
+      if (now.state !== 'pending') return recorded(now, fingerprint)
+      const effect = {
+        kind: 'kb_diff' as const,
+        path: now.payload.kb_diff.path,
+        commit: done.data.commit,
+        after_digest: now.payload.kb_diff.after_digest,
+      }
+      const close = closeItem(now.id, 'approved')
+      const written = ledger.appendMany(
+        [
+          {
+            type: 'suggestion.approved',
+            workspace: now.workspace,
+            payload: {
+              id: now.id,
+              fingerprint,
+              effect,
+              // 本人看过全文后批准：写进知识库的文件不带标记，批准事件记下"已摘"。
+              ...(now.payload.provenance ? { provenance_cleared: true } : {}),
+            },
+          },
+          ...close,
+        ],
+        { actor: USER_ACTOR, actors: [USER_ACTOR, ...close.map(() => 'hub')] },
+      )
+      if (!written.ok) return written
+      await deps.interrupt?.('recorded')
+      return ok({ id: now.id, effect })
+    })
+  }
+
   return {
     async create(caller, body, recheck) {
       const parsed = suggestionsCreateRequest.safeParse(body)
       if (!parsed.success) {
-        return invalid('建议', parsed.error, body, Object.keys(suggestionsCreateRequest.shape))
+        return invalid('建议', parsed.error, body, CREATE_KEYS)
       }
+      if (parsed.data.kind === 'kb_diff')
+        return asInputProblem(await createKbDiff(caller, parsed.data, body, recheck))
       const req = parsed.data
       // 展示与入账用同一份净化后的文字（去掉不可见字符、规范化）。
       // 交付合同会去掉目标首尾空白，先处理再展示、计算摘要与指纹。
@@ -430,7 +822,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       })
       // 净化后变空或超长：按请求不合法处理。
       if (!payload.success) {
-        return invalid('建议', payload.error, body, Object.keys(suggestionsCreateRequest.shape))
+        return invalid('建议', payload.error, body, CREATE_KEYS)
       }
       const s = payload.data
       const actor = roleActor(me.id)
@@ -507,16 +899,31 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       if (!parsed.success) {
         return invalid('查询参数', parsed.error, query, Object.keys(suggestionsShowRequest.shape))
       }
+      // 知识差异的效果（提交号）只给本人（D5"看"）。
+      const effectShown = s.effect && (reader.kind === 'user' || s.effect.kind === 'task')
       const base = {
         suggestion: summary(reader, s),
         content: contentView(reader, s),
-        ...(s.effect ? { effect: s.effect } : {}),
+        ...(effectShown && s.effect ? { effect: s.effect } : {}),
       }
       if (reader.kind === 'role') return ok({ ...base, by_in_scope: true })
       // 本人：提议人此刻还在不在这个项目；待批的给出这一组合的指纹。
       const by = await deps.principals(s.by)
       const byInScope = by.ok && by.data.workspaces.includes(s.workspace)
       if (s.state !== 'pending') return ok({ ...base, by_in_scope: byInScope })
+      if (isKbDiffSuggestion(s)) {
+        // 知识差异只有一种"组合"：显示的那份；不收换执行人、约定、只读的查询参数。
+        if (Object.keys(parsed.data).length > 0) {
+          return fail('usage', 'invalid_arguments', '知识修改没有可换的执行人、交付约定或只读', [])
+        }
+        const review = await reviewOf(kbDeps, s.payload)
+        // 等待期间可能已被批准、驳回或取代：按此刻的状态重来一遍。
+        if (stopped()) return busy()
+        const now = ledger.getSuggestion(id)
+        if (now?.state !== 'pending') return this.show(reader, id, query)
+        return ok({ ...base, by_in_scope: byInScope, kb_review: review })
+      }
+      if (!isTaskSuggestion(s)) return hidden()
       const explicit =
         parsed.data.assignee !== undefined ||
         parsed.data.deliverable !== undefined ||
@@ -542,13 +949,21 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     },
 
     async approve(id, body) {
-      const parsed = suggestionsApproveRequest.safeParse(body)
-      if (!parsed.success) {
-        return invalid('批准请求', parsed.error, body, Object.keys(suggestionsApproveRequest.shape))
+      const s0 = ledger.getSuggestion(id)
+      if (!s0) return hidden()
+      if (isKbDiffSuggestion(s0)) return asInputProblem(await approveKbDiffSuggestion(s0, body))
+      // 任务建议：没写执行人、只读的按不指派、可改动（与命令行的缺省一致）。
+      const parsedTask = taskSuggestionApproveRequest.safeParse(
+        body !== null && typeof body === 'object' && !Array.isArray(body)
+          ? { assignee: 'none', readonly: false, ...body }
+          : body,
+      )
+      if (!parsedTask.success) {
+        return invalid('批准请求', parsedTask.error, body, APPROVE_KEYS)
       }
-      const req = parsed.data
-      const s = ledger.getSuggestion(id)
-      if (!s) return hidden()
+      const req = parsedTask.data
+      if (!isTaskSuggestion(s0)) return hidden()
+      const s = s0
       if (s.state !== 'pending') return closed()
       // 先按本人选的组合重算：组合或文件变了先报 suggestion_changed，再走指派检查。
       const cand = await candidateOf(s, req)
@@ -575,7 +990,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
             // 写入前的同步段：用建任务实际读到的执行人与约定副本再算一次，建议还待批。
             verify: (assigned, pinned) => {
               const now = ledger.getSuggestion(s.id)
-              if (now?.state !== 'pending') return closed()
+              if (now?.state !== 'pending' || !isTaskSuggestion(now)) return closed()
               return fingerprintOf(now, assigned, pinned, readonly) === req.fingerprint
                 ? ok(null)
                 : changed()
@@ -607,7 +1022,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       return ok({ id: s.id, effect: { kind: 'task', task: created.data.task.id, readonly } })
     },
 
-    reject(id, body) {
+    async reject(id, body) {
       const parsed = suggestionsRejectRequest.safeParse(body)
       if (!parsed.success) {
         return invalid('驳回请求', parsed.error, body, Object.keys(suggestionsRejectRequest.shape))
@@ -615,23 +1030,19 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       const s = ledger.getSuggestion(id)
       if (!s) return hidden()
       if (s.state !== 'pending') return closed()
-      const close = closeItem(id, 'rejected')
-      const written = ledger.appendMany(
-        [
-          {
-            type: 'suggestion.rejected',
-            workspace: s.workspace,
-            payload: {
-              id,
-              ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
-            },
-          },
-          ...close,
-        ],
-        { actor: USER_ACTOR, actors: [USER_ACTOR, ...close.map(() => 'hub')] },
-      )
-      if (!written.ok) return written
-      return ok({ id, state: 'rejected' as const })
+      if (isKbDiffSuggestion(s)) {
+        // 知识差异：持统一写锁，先按批准标记确认它没有已完成的提交（D5），驳回只写账本。
+        return locked(async () => {
+          if (stopped()) return busy()
+          // 等锁期间可能已被批准、取代：先按此刻的状态判。
+          if (ledger.getSuggestion(id)?.state !== 'pending') return closed()
+          const problem = await closableProblem(kbDeps, s.payload)
+          if (problem) return problem
+          if (stopped()) return busy()
+          return rejectNow(id, parsed.data.reason)
+        })
+      }
+      return rejectNow(id, parsed.data.reason)
     },
   }
 }

@@ -170,6 +170,7 @@ describe('来源标记（D12）', () => {
       [
         'approved_task',
         'created_task',
+        'kb_diff',
         'report',
         'review_task',
         'schedule_task',
@@ -178,6 +179,21 @@ describe('来源标记（D12）', () => {
       ].sort(),
     )
     expect(PROVENANCE_RULES.report.accumulates_to_task).toBe(true)
+    // 知识差异（add-reviewed-knowledge 6.1）：引用的外部调研进 via（kb:<标识>），普通角色不引用时不带标记。
+    expect(
+      core.deriveProvenance({
+        target: 'kb_diff',
+        by: { id: 'cur', reads_external: false },
+        research: ['research/demo/r-0123456789ab'],
+      })?.via,
+    ).toEqual(['kb:research/demo/r-0123456789ab'])
+    expect(
+      core.deriveProvenance({
+        target: 'kb_diff',
+        by: { id: 'cur', reads_external: false },
+        research: [],
+      }),
+    ).toBeUndefined()
     for (const rule of Object.values(PROVENANCE_RULES))
       for (const v of rule.via) expect(PROVENANCE_VIA_KINDS).toContain(v)
     // 第 5 节接上了推导与出口（add-observations-and-triage 5.1、5.2）：两者都是可调用的实现。

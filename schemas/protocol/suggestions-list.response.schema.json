@@ -32,11 +32,14 @@
               },
               "kind": {
                 "type": "string",
-                "const": "task"
+                "enum": [
+                  "task",
+                  "kb_diff"
+                ]
               },
               "title": {
                 "type": "string",
-                "description": "经出口函数处理的目标摘要"
+                "description": "经出口函数处理的目标摘要；知识差异是\"知识修改：<路径>\""
               },
               "state": {
                 "type": "string",

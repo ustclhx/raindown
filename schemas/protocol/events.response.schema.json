@@ -2446,7 +2446,7 @@
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion、kb"
                   },
                   "description": "从哪来，去重，1–8 项",
                   "uniqueItems": true
@@ -3671,7 +3671,7 @@
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion、kb"
                   },
                   "description": "从哪来，去重，1–8 项",
                   "uniqueItems": true
@@ -5329,7 +5329,7 @@
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion、kb"
                   },
                   "description": "从哪来，去重，1–8 项",
                   "uniqueItems": true
@@ -5912,7 +5912,7 @@
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion、kb"
                   },
                   "description": "从哪来，去重，1–8 项",
                   "uniqueItems": true
@@ -8714,7 +8714,7 @@
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                    "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion、kb"
                   },
                   "description": "从哪来，去重，1–8 项",
                   "uniqueItems": true
@@ -13361,7 +13361,7 @@
                       "type": "array",
                       "items": {
                         "type": "string",
-                        "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion"
+                        "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion、kb"
                       },
                       "description": "从哪来，去重，1–8 项",
                       "uniqueItems": true
@@ -13420,6 +13420,162 @@
                 "digest",
                 "kind",
                 "task"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^sg-[0-9a-f]{12}$",
+                  "description": "建议编号，由中枢在提建议时生成"
+                },
+                "workspace": {
+                  "type": "string",
+                  "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                  "description": "workspace 标识，形如 ws/<id>"
+                },
+                "by": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                  "description": "提建议的角色；等于写入者 role:<标识> 的标识"
+                },
+                "why": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000,
+                  "description": "理由"
+                },
+                "touches": {
+                  "minItems": 1,
+                  "maxItems": 5,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "code",
+                      "config",
+                      "spec",
+                      "skill",
+                      "other"
+                    ]
+                  },
+                  "description": "涉及什么：code、config、spec、skill、other 中 1–5 项",
+                  "uniqueItems": true
+                },
+                "target": {
+                  "description": "涉及哪里（文字）",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "from_task": {
+                  "description": "出自哪张任务；同项目、不是试单、提议者当时看得见",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                "replaces": {
+                  "description": "取代自己之前一条还没处理的建议",
+                  "type": "string",
+                  "pattern": "^sg-[0-9a-f]{12}$"
+                },
+                "provenance": {
+                  "type": "object",
+                  "properties": {
+                    "external": {
+                      "type": "boolean",
+                      "const": true,
+                      "description": "这里面有外部内容"
+                    },
+                    "via": {
+                      "minItems": 1,
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "description": "从哪来：<种类>:<编号>，种类为 source、task、role、suggestion、kb"
+                      },
+                      "description": "从哪来，去重，1–8 项",
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "external",
+                    "via"
+                  ],
+                  "additionalProperties": false,
+                  "title": "Provenance",
+                  "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "description": "按入账的最终内容算的摘要（suggestionDigest）"
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "kb_diff"
+                },
+                "kb_diff": {
+                  "type": "object",
+                  "properties": {
+                    "tier": {
+                      "type": "string",
+                      "enum": [
+                        "norm",
+                        "internal",
+                        "skill"
+                      ],
+                      "description": "目标级：norm、internal、skill"
+                    },
+                    "path": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "description": "条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>"
+                    },
+                    "base": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "提出时当前提交里这份文件内容的 sha256；新建为 null"
+                    },
+                    "after": {
+                      "type": "string",
+                      "description": "新全文（已清洗）；上限等于这一级的文件上限"
+                    },
+                    "after_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$",
+                      "description": "after 的 UTF-8 字节 sha256"
+                    }
+                  },
+                  "required": [
+                    "tier",
+                    "path",
+                    "base",
+                    "after",
+                    "after_digest"
+                  ],
+                  "additionalProperties": false,
+                  "description": "一份知识差异：把一个文件从基线改成这份全文"
+                }
+              },
+              "required": [
+                "id",
+                "workspace",
+                "by",
+                "why",
+                "touches",
+                "digest",
+                "kind",
+                "kb_diff"
               ],
               "additionalProperties": false
             }
@@ -13503,6 +13659,37 @@
                     "kind",
                     "task",
                     "readonly"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "kb_diff"
+                    },
+                    "path": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "description": "条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>"
+                    },
+                    "commit": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+                      "description": "写进 brain 的那次提交（带批准标记行）"
+                    },
+                    "after_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$",
+                      "description": "写进去的文件内容的 sha256"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "path",
+                    "commit",
+                    "after_digest"
                   ],
                   "additionalProperties": false
                 }
