@@ -19,5 +19,5 @@
 
 ## 3. 文档与上线
 
-- [ ] 3.1 `docs/bot-archive.md`；改 `docs/prd.md`、`docs/roles.md`、`docs/knowledge.md` 里被推翻的说法
+- [x] 3.1 `docs/bot-archive.md`；改 `docs/prd.md`、`docs/roles.md`、`docs/knowledge.md` 里被推翻的说法
 - [ ] 3.2 部署到本机，登记真实 bot，核对存下的内容与原件逐字节一致、原件没有变化
