@@ -217,7 +217,8 @@ async function boardModel(
     // 带外部内容的任务条目与建议条目（add-observations-and-triage 6.6）：看板只给固定说明，不显示目标、
     // 执行对象与自由文字；建议的全文在建议详情里看（建议页由 9B 排版）。
     const folded =
-      (item.task_id && item.source === 'task') || item.source === 'suggestion'
+      (item.task_id && (item.source === 'task' || item.source === 'task_retry')) ||
+      item.source === 'suggestion'
         ? deps.ledger.inboxItemProvenance(item.id)
         : undefined
     if (folded) {
@@ -238,7 +239,7 @@ async function boardModel(
       continue
     }
     const pending =
-      item.source !== 'pr_comment' && item.task_id ? deps.ledger.pendingReply(item.task_id) : null
+      item.source === 'task' && item.task_id ? deps.ledger.pendingReply(item.task_id) : null
     // 账本写入前已脱敏；渲染前再过一遍，作为纵深防御。
     const shownTitle = withoutWorkspacePrefix(item.title, item.workspace)
     let body =
@@ -268,6 +269,14 @@ async function boardModel(
       body: redactSecrets(body),
       snippet: snippetOf(deps, item),
       pending: pending ? { kind: pending.kind } : null,
+    }
+    if (item.source === 'task' && item.task_id) {
+      const task = deps.ledger.getTask(item.task_id)
+      entry.canRetry =
+        task?.contract.kind === 'managed' &&
+        task.status === 'blocked' &&
+        !task.cancel_requested &&
+        !deps.ledger.activeLease(task.id)
     }
     if (item.source === 'task' && item.reason === 'question' && item.task_id) {
       const seq = Number(item.id.slice('blk.'.length))

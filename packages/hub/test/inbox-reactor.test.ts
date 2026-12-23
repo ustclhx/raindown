@@ -117,10 +117,34 @@ describe('条目来源', () => {
     await reactor.idle()
     const item = store.getInboxItem(`blk.${blocked.seq}`)
     expect(item?.options).toEqual(options.map((option) => option.label))
-    expect(item?.body).toContain('来源：worker 上报\n标题用哪个？')
+    expect(item?.body).toMatch(/^标题用哪个？\n/)
     expect(item?.body).toContain('方案 7（推荐）：说明 7')
     must(store.rebuild())
     expect(store.getInboxItem(`blk.${blocked.seq}`)?.options).toEqual(item?.options)
+  })
+
+  test('最后的输出就是说明里那几句时，正文不再写一遍；多出来的输出照旧附上', async () => {
+    const { store, reactor } = await setup()
+    const bodyOf = async (id: string, tail: string[]) => {
+      running(store, id)
+      const e = must(
+        store.append(
+          {
+            type: 'task.blocked',
+            task_id: id,
+            workspace: WS,
+            payload: { reason: 'question', message: '用横图还是竖图？', tail, lease_held: true },
+          },
+          { actor: 'node:n1' },
+        ),
+      )
+      await reactor.idle()
+      return store.getInboxItem(`blk.${e.seq}`)?.body ?? ''
+    }
+    expect(
+      (await bodyOf('same', ['用横图还是竖图？ ', ''])).split('用横图还是竖图？'),
+    ).toHaveLength(2)
+    expect(await bodyOf('more', ['做到第 3 步', '用横图还是竖图？'])).toContain('做到第 3 步')
   })
 
   test('无需处理的任务以 dropped 结束，不创建收件箱条目', async () => {
@@ -159,7 +183,7 @@ describe('条目来源', () => {
     })
     expect(items[0]?.title).toContain(WS)
     expect(items[0]?.body).toContain('用哪个分支？')
-    expect(items[0]?.body).toContain('来源：从终端推断')
+    expect(items[0]?.body).toContain('这是根据它最后的输出判断的，不一定准。')
     expect(items[0]?.body).toContain('$ git status')
     // 短 id 是创建事件 seq 的 base36
     const created = inboxEvents(store)[0] as LedgerEvent

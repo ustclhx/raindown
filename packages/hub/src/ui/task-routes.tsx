@@ -13,17 +13,20 @@ import {
   HANDOFF_NOTE_MAX,
   type HandoffMode,
   hideSecrets,
+  isIsolationUnavailable,
   isQueueEvent,
   isTerminalStatus,
   isWaitingHumanStage,
   listDeliverables,
   listPrincipals,
   localDate,
+  type ManagedTaskView,
   MISCONFIGURED_TEXT,
   quotedCapability,
   RETRYABLE_BLOCKED_REASONS,
   type RegisteredSecrets,
   type Result,
+  readSource,
   type SheetProblem,
   type SubmissionView,
   sanitizeExternal,
@@ -47,6 +50,7 @@ import {
   permitTaskFrom,
   type RejectionLog,
 } from '../delivery/service.ts'
+import { blockedMessage } from '../inbox/blocked.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage, stageFromEvents } from '../ledger/task-stage.ts'
@@ -70,12 +74,14 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import { readKbSnapshot, taskKnowledgeView } from './knowledge-read.ts'
-import type { OutcomePages } from './outcome-routes.tsx'
+import { type OutcomePages, suggestionGoal } from './outcome-routes.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
+import { managedResult, taskStory } from './task-story.ts'
 import {
   type BlockedInfo,
   type BoardCard,
   BoardPage,
+  type ContextRef,
   type DecisionDraft,
   type EvidenceModel,
   type HandoffModel,
@@ -92,6 +98,7 @@ import {
   type TaskKnowledgeView,
   TaskPage,
   type TaskPageModel,
+  taskHref,
 } from './task-views.tsx'
 import { webWording } from './wording.tsx'
 
@@ -105,6 +112,12 @@ import { webWording } from './wording.tsx'
  * - 页面上的动态文字先用登记值名单与 `redactSecrets` 遮蔽，再交给 JSX 转义输出；
  *   交结果失败重渲染时，被判为疑似密钥的字段清空，不写回页面、隐藏字段或错误详情。
  */
+
+/** 名称只取第一行，太长截短。 */
+const firstLine = (text: string): string => {
+  const chars = [...(text.split('\n')[0] ?? '')]
+  return chars.length > 80 ? `${chars.slice(0, 80).join('')}…` : chars.join('')
+}
 
 /** 网页上的操作者：固定为本人。 */
 const WEB_ACTOR = 'user'
@@ -539,7 +552,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     task: TaskView,
     ctx: Awaited<ReturnType<typeof roleContext>>,
     extra: TaskExtra = {},
-  ): Omit<TaskPageModel, 'project'> => {
+  ): Omit<TaskPageModel, 'project' | 'context' | 'source_names'> => {
     const events = ledger.taskEvents(task.id)
     const terminal = ['done', 'failed', 'cancelled'].includes(task.status)
     const stage = terminal ? null : stageFromEvents(task, events)
@@ -551,7 +564,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       const p = latest?.type === 'task.blocked' ? latest.payload : null
       blocked = {
         reason: task.blocked?.reason ?? p?.reason ?? 'other',
-        message: task.blocked?.message ?? p?.message ?? '',
+        message: blockedMessage(task.blocked?.message ?? p?.message ?? ''),
         question: p?.question ?? null,
         missing: p?.missing ?? null,
         tried: p?.tried ?? null,
@@ -694,11 +707,20 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     )
     // 建单事件（D14）：自动开出的规则、由哪条建议批出。
     const created = events.find((e) => e.type === 'task.created')
+    const names = namesOf(ctx.roles)
+    const nameOf = (id: string) => names.get(id) ?? null
     const clean = <T,>(value: T): T =>
       permitTask?.external ? redactDeep(value, sanitizeExternal) : value
     const model: Omit<
       TaskPageModel,
-      'submit' | 'decision' | 'names' | 'evidence_acks' | 'knowledge' | 'project'
+      | 'submit'
+      | 'decision'
+      | 'names'
+      | 'evidence_acks'
+      | 'knowledge'
+      | 'project'
+      | 'context'
+      | 'source_names'
     > = hideDeep({
       task,
       stage,
@@ -730,6 +752,17 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
             }
           : null,
       attempts: foldTaskAttempts(task, events),
+      result:
+        task.contract.kind === 'managed'
+          ? clean(managedResult(task as ManagedTaskView, events, nameOf))
+          : null,
+      story:
+        task.contract.kind === 'managed'
+          ? clean(taskStory(task as ManagedTaskView, events, (id) => ledger.getReply(id), nameOf))
+          : [],
+      run_note: isIsolationUnavailable(task.blocked?.message)
+        ? (task.blocked?.message ?? null)
+        : null,
       pending:
         delivery && task.status === 'verifying'
           ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
@@ -808,16 +841,61 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     return hideDeep(await taskKnowledgeView(deps.home, localDate(new Date(deps.now())), fixed))
   }
 
+  /** 数据源的名称；文件不在、写坏了的查不到。 */
+  const sourceName = async (id: string): Promise<string | null> => {
+    const read = await readSource(deps.home, id)
+    return read.state === 'ok' ? hide(read.source.name) : null
+  }
+
+  /** 参考资料里系统写的标识（数据源、建议、任务）换成名称和链接；查不到的、本人写的文字原样显示。 */
+  const contextRef = async (text: string): Promise<ContextRef> => {
+    const plain = { text: hide(text) }
+    const m = /^(source|suggestion|task):(\S+)$/.exec(text)
+    if (!m) return plain
+    const id = m[2] as string
+    if (m[1] === 'source') {
+      const name = await sourceName(id)
+      return name === null
+        ? plain
+        : { kind: '数据源', name, href: `/ui/sources/${encodeURIComponent(id)}` }
+    }
+    if (m[1] === 'suggestion') {
+      const s = ledger.getSuggestion(id)
+      if (!s) return plain
+      // 含外部内容的建议只写固定说明，与看板、项目页一致。
+      const name = suggestionGoal(ledger, s) ?? '含外部内容的建议'
+      return {
+        kind: '建议',
+        name: firstLine(hide(name)),
+        href: `/ui/suggestions/${encodeURIComponent(id)}`,
+      }
+    }
+    const other = ledger.getTask(id)
+    return other
+      ? { kind: '任务', name: firstLine(hide(other.contract.goal)), href: taskHref(id) }
+      : plain
+  }
+
   const renderTask = async (c: Context, task: TaskView, status = 200, extra: TaskExtra = {}) => {
     const ctx = await roleContext()
     const knowledge = await knowledgeOf(task)
     // 现读角色之后按最新状态出页面：读角色期间任务可能已经变了。
     const fresh = ledger.getTask(task.id) ?? task
+    const context = await Promise.all((fresh.contract.context ?? []).map(contextRef))
+    const model = taskModel(fresh, ctx, extra)
+    const sources = [...new Set(model.observations.map((o) => o.source))]
+    const sourceNames = new Map<string, string>()
+    for (const id of sources) {
+      const name = await sourceName(id)
+      if (name !== null) sourceNames.set(id, name)
+    }
     return c.html(
       page(
         <TaskPage
           model={{
-            ...taskModel(fresh, ctx, extra),
+            ...model,
+            context,
+            source_names: sourceNames,
             project: (await projectNames()).of(fresh.workspace),
             knowledge,
           }}

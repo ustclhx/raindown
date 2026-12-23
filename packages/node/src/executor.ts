@@ -171,6 +171,8 @@ export type ExecutorOutcome =
   | {
       outcome: 'blocked'
       reason: ManagedBlockedReason
+      /** 程序直接查到的（文件夹不在、检查没过）写 `reported`；缺省为从输出推断，提醒里会写不一定准。 */
+      basis?: 'reported'
       message: string
       tail?: string[]
       /** 会话 id：回复后下一次执行据此恢复（无头执行器，D6）。 */

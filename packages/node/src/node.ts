@@ -496,7 +496,7 @@ class LeaseRunner {
     this.cancelReportWait()
     this.abort.abort()
     // 不再等执行器：让 execute 尽快退出。
-    this.forceDone?.(ok({ outcome: 'cancelled', message: '租约已释放' }))
+    this.forceDone?.(ok({ outcome: 'cancelled', message: '已按要求停下' }))
   }
 
   private scheduleRenew(ms = this.intervalMs) {
@@ -1237,7 +1237,12 @@ class LeaseRunner {
       outcome = fail('failure', 'unknown_executor', `节点没有执行器 ${grant.contract.executor}`)
     } else if (env.isolationBlock !== undefined) {
       // 节点侧兜底（6.1）：中枢与节点的判断依据可能短暂不一致，以节点为准；不满足时不启动 harness。
-      outcome = ok({ outcome: 'blocked', reason: 'other', message: env.isolationBlock })
+      outcome = ok({
+        outcome: 'blocked',
+        reason: 'other',
+        basis: 'reported',
+        message: env.isolationBlock,
+      })
     } else if (!cwd.ok) {
       outcome = ok({
         outcome: 'failed',
@@ -1257,6 +1262,7 @@ class LeaseRunner {
           ? ok({
               outcome: 'blocked',
               reason: registeredRepoMissing ? 'other' : 'workdir_missing',
+              basis: 'reported',
               message: registeredRepoMissing
                 ? `登记的仓库路径不存在：${cwd.data}`
                 : directory.error.message,
@@ -1533,7 +1539,7 @@ class LeaseRunner {
         outcome: 'blocked',
         blocked_reason: 'crashed',
         basis: 'inferred',
-        message: `执行器出错（${outcome.error.code}）：${outcome.error.message}`,
+        message: `工具出错，停下了（${outcome.error.code}）：${outcome.error.message}`,
         ...withTail,
       }
     }
@@ -1547,7 +1553,7 @@ class LeaseRunner {
           ...token,
           outcome: 'blocked',
           blocked_reason: o.reason,
-          basis: 'inferred',
+          basis: o.basis ?? 'inferred',
           message: o.message,
           ...(o.tail ? { tail: o.tail.slice(-200) } : withTail),
           ...(o.session ? { session: o.session } : {}),
@@ -1559,7 +1565,7 @@ class LeaseRunner {
           outcome: 'blocked',
           blocked_reason: 'crashed',
           basis: 'inferred',
-          message: `执行器进程意外退出（${how}）${o.message ? `：${o.message}` : ''}`,
+          message: `工具意外退出（${how}）${o.message ? `：${o.message}` : ''}`,
           ...withTail,
         }
       }

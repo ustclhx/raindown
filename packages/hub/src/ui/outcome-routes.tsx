@@ -15,7 +15,7 @@ import {
 import type { Hono } from 'hono'
 import { html } from 'hono/html'
 import { localDate } from '../inbox/cadence.ts'
-import type { LedgerStore, OutcomeRecord } from '../ledger/store.ts'
+import type { LedgerStore, OutcomeRecord, SuggestionRecord } from '../ledger/store.ts'
 import { detailOf, type SourceNames, summaryOf } from '../outcomes/present.ts'
 import type { OutcomePreview } from '../outcomes/preview.ts'
 import { batchTime, nextBatchAt } from '../outcomes/preview.ts'
@@ -30,6 +30,17 @@ import {
 import { loadProjectNames } from './project-names.ts'
 import type { UiGate } from './task-routes.tsx'
 import { webWording } from './wording.tsx'
+
+/** 建议要做的事；含外部内容的为 null，只给编号，全文在建议页看（与项目页、看板一致）。 */
+export const suggestionGoal = (
+  ledger: Pick<LedgerStore, 'inboxItemProvenance'>,
+  s: SuggestionRecord,
+): string | null =>
+  s.payload.provenance || ledger.inboxItemProvenance(`sug.${s.id}`)
+    ? null
+    : sanitizeExternal(
+        s.payload.kind === 'kb_diff' ? `知识修改：${s.payload.kb_diff.path}` : s.payload.task.goal,
+      )
 
 /**
  * 决策成效的网页数据（add-decision-outcomes D8，第 7 节）：成效页 `/ui/outcomes/<编号>`，以及项目页顶部、
@@ -124,15 +135,7 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
         .filter((s) => s.payload.from_task === task.id)
         .map((s) => ({
           id: s.id,
-          // 含外部内容的建议只给编号，全文在建议页看（与项目页、看板一致）。
-          goal:
-            s.payload.provenance || ledger.inboxItemProvenance(`sug.${s.id}`)
-              ? null
-              : sanitizeExternal(
-                  s.payload.kind === 'kb_diff'
-                    ? `知识修改：${s.payload.kb_diff.path}`
-                    : s.payload.task.goal,
-                ),
+          goal: suggestionGoal(ledger, s),
           state: s.state,
           at: s.created_at,
         }))

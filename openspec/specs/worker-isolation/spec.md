@@ -56,7 +56,7 @@ worker 进程及其所有子进程 MUST NOT 能读取或修改受保护资源。
 - **THEN** 新进程同样处于隔离中
 
 ### Requirement: 角色的隔离要求
-角色配置 SHALL 支持 `isolation: required | preferred | off`。`required` 的角色只派给声明 `credential_isolation` 且隔离自检通过的执行器与节点；无法满足时任务以明确原因卡住或拒绝派工，MUST NOT 在无隔离的情况下运行。`preferred` 在无法隔离时运行并在任务与收件箱中标明"未隔离"。
+角色配置 SHALL 支持 `isolation: required | preferred | off`。`required` 的角色只派给声明 `credential_isolation` 且隔离自检通过的执行器与节点；无法满足时任务以明确原因卡住或拒绝派工，MUST NOT 在无隔离的情况下运行。`preferred` 在无法隔离时运行并在任务与收件箱中标明没有限制（收件箱的说法见 inbox「提醒写给不懂技术的人」）。
 
 #### Scenario: 隔离不可用
 - **WHEN** 一个 `isolation: required` 的开发任务被派到隔离自检失败的节点

@@ -693,7 +693,7 @@ export function createCodexOrcaExecutor(options: CodexOrcaOptions): ExecutorPlug
               logger?.warn(`隔离检查失败后关闭终端 ${handle} 失败`, closed.error.message)
             else await setMdsBaselineHold(options.home, ctx.taskId, false).catch(() => {})
           }
-          finish(ok({ outcome: 'blocked', reason: 'other', message }))
+          finish(ok({ outcome: 'blocked', reason: 'other', basis: 'reported', message }))
         })()
         await isolationBlock
         return true

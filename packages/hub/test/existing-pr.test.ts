@@ -135,7 +135,7 @@ test.each(['workdir_missing', 'crashed'] as const)(
       state: 'closed',
       closed: {
         reason: 'task_done',
-        note: expect.stringContaining('已有 PR'),
+        note: expect.stringContaining('合并前请再看一遍'),
       },
     })
     expect(s.store.taskEvents('dev').filter((e) => e.type === 'task.done')).toHaveLength(1)

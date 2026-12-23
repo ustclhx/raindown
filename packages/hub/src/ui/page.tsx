@@ -6,8 +6,10 @@ import {
   type InboxLevel,
   type InboxSource,
   REPORT_KNOWLEDGE_PATROL_TEXT,
+  RETRYABLE_BLOCKED_REASONS,
 } from '@raindown/core'
 import type { Child, FC } from 'hono/jsx'
+import { BLOCKED_LABEL } from '../inbox/words.ts'
 
 /**
  * "全部提醒"页面（`/ui/inbox`）的服务端渲染（add-m1-inbox 6.1，design D5；导航见 add-reviewed-knowledge D16）。
@@ -21,6 +23,7 @@ export interface UiItem {
   /** 来自哪个项目（名称）；不属于某个项目的为 null。 */
   project: string | null
   external?: boolean
+  canRetry?: boolean
   item: InboxItemView
   title: string
   body: string
@@ -47,14 +50,7 @@ const LEVEL_META: Record<InboxLevel, { name: string }> = {
 }
 
 export const REASON_LABEL: Record<string, string> = {
-  awaiting_approval: '等待批准',
-  question: '提问',
-  no_progress: '无进展',
-  crashed: '执行器崩溃',
-  workdir_missing: '工作目录或会话丢失',
-  node_lost: '节点掉线',
-  claim_expired: '领取到期',
-  other: '已卡住',
+  ...BLOCKED_LABEL,
 }
 /** 卡片左上角的来源标签：按收件箱来源逐个写全，新加来源漏写这里就编译不过。 */
 const SOURCE_LABEL: Record<InboxSource, string> = {
@@ -66,7 +62,7 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   policy: '自动放行记录',
   digest: '日报',
   pr_comment: 'PR 评论',
-  isolation: '隔离自检',
+  isolation: '安全限制',
   pick: '没人来领',
   suggestion: '建议',
   automation: '自动化规则',
@@ -170,6 +166,33 @@ const webBody = (body: string, tag: string): string =>
 
 /** 成效提醒正文末尾的地址一行（"详情：/ui/outcomes/…""项目页：/ui/projects/…"）：网页上换成按钮，推送和接口照旧。 */
 const OUTCOME_LINK_RE = /\n(详情|项目页)：(\/ui\/(?:outcomes|projects)\/\S+)$/
+/** 自动化提醒正文末尾的角色页地址一行，同样换成按钮。 */
+const ROLE_LINK_RE = /\n+角色页：(\/ui\/roles\/[a-z0-9-]+#automation)$/
+
+function roleLinkOf(body: string): { body: string; href: string; label: string } | null {
+  const m = ROLE_LINK_RE.exec(body)
+  return m
+    ? { body: body.slice(0, m.index), href: m[1] as string, label: '去角色页看这条规则' }
+    : null
+}
+
+/** 能重试的卡住（崩溃、掉线等）、重试提醒和回复没送到：给任务页的入口，处理和后续都在那里。 */
+function taskLinkOf({ item, canRetry }: UiItem): { href: string; label: string } | null {
+  if (!item.task_id) return null
+  const href = `/ui/tasks/${encodeURIComponent(item.task_id)}`
+  if (
+    item.source === 'task_retry' ||
+    item.source === 'reply_delivery' ||
+    (item.source === 'isolation' && item.reason === 'mds_reset_repeated')
+  )
+    return { href, label: '去任务页看' }
+  return canRetry &&
+    item.source === 'task' &&
+    (RETRYABLE_BLOCKED_REASONS as readonly string[]).includes(item.reason ?? '')
+    ? { href: `${href}#actions`, label: '去任务页处理' }
+    : null
+}
+
 const OUTCOME_LINK_TEXT = { 详情: '查看成效', 项目页: '去项目页看' } as const
 
 function outcomeLinkOf(body: string): { body: string; href: string; label: string } | null {
@@ -282,7 +305,10 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
       ? outcomeLinkOf(full)
       : item.source === 'digest'
         ? reportLinkOf(full)
-        : null
+        : item.source === 'automation'
+          ? roleLinkOf(full)
+          : null
+  const taskLink = entry.external ? null : taskLinkOf(entry)
   const body = link ? link.body : full
   return (
     <article
@@ -300,7 +326,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
           </a>
         ) : entry.external && item.task_id ? (
           <a href={`/ui/tasks/${encodeURIComponent(item.task_id)}`}>
-            含外部内容，去任务页查看并回复（{item.task_id}）
+            含外部内容，去任务页查看{item.source === 'task' ? '并回复' : ''}（{item.task_id}）
           </a>
         ) : (
           entry.title
@@ -340,7 +366,11 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
       ) : null}
       <div
         class={
-          item.actions.length === 0 && !entry.pick && item.source !== 'suggestion' && !link
+          item.actions.length === 0 &&
+          !entry.pick &&
+          item.source !== 'suggestion' &&
+          !link &&
+          !taskLink
             ? 'actions only-dismiss'
             : 'actions'
         }
@@ -369,9 +399,20 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
             href={link.href}
             {...(item.source === 'outcome'
               ? { 'data-outcome-link': true }
-              : { 'data-report-link': true })}
+              : item.source === 'automation'
+                ? { 'data-role-link': true }
+                : { 'data-report-link': true })}
           >
             {link.label}
+          </a>
+        ) : null}
+        {taskLink ? (
+          <a
+            class={`btn ${item.source === 'task_retry' ? 'secondary' : 'primary'}`}
+            href={taskLink.href}
+            data-task-link
+          >
+            {taskLink.label}
           </a>
         ) : null}
         {actions.map((a) => (
@@ -424,9 +465,7 @@ const WaitingRow: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => (
   >
     <Meta entry={entry} now={now} />
     <h3 class="title">{entry.title}</h3>
-    <p class="note">
-      {PENDING_LABEL[entry.pending?.kind ?? ''] ?? '已提交'}，等待执行器收到回复后恢复任务
-    </p>
+    <p class="note">{PENDING_LABEL[entry.pending?.kind ?? ''] ?? '已提交'}，等工具收到</p>
   </article>
 )
 

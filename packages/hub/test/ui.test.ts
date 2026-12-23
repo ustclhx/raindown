@@ -194,7 +194,7 @@ describe('直接访问页面', () => {
 })
 
 describe('在页面上批准', () => {
-  test('结构化问题显示上报来源与推荐按钮，点选仍按原标签回复', async () => {
+  test('结构化问题显示问题与推荐按钮，不写成推断，点选仍按原标签回复', async () => {
     const ctx = await setup()
     const question = {
       text: '标题用哪个？',
@@ -207,7 +207,7 @@ describe('在页面上批准', () => {
     const { task, item } = await ctx.createBlocked('question', { basis: 'reported', question })
     const cookie = await ctx.login()
     const html = await (await ctx.get('/ui/inbox', { Cookie: cookie })).text()
-    expect(html).toContain('来源：worker 上报')
+    expect(html).not.toContain('不一定准')
     expect(html).toContain('标题用哪个？')
     expect(html).toContain('data-option="A">A（推荐）</button>')
     const res = await ctx.act(item.id, { action: 'reply', text: 'A' }, { Cookie: cookie })

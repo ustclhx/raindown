@@ -30,7 +30,6 @@ import {
   ok,
   PROTOCOL_MESSAGE_MAX,
   probeRegressions,
-  probeRunSummary,
   type RegisterNodeRequest,
   type RenewLeaseData,
   type RenewLeaseRequest,
@@ -49,10 +48,12 @@ import {
 } from '@raindown/core'
 import type { z } from 'zod'
 import { inboxItemCreated } from '../inbox/item.ts'
+import { BLOCKED_LABEL, localMinute } from '../inbox/words.ts'
 import type { EventInput, LeaseRecord, LedgerStore } from '../ledger/store.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
 import { type HubClock, systemClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
+import { probeFailedText, unisolatedText } from './isolation-words.ts'
 import { recoveryForTask } from './recovery.ts'
 
 /**
@@ -281,7 +282,7 @@ export function completionDrafts(
             ...base,
             type: 'task.cancelled',
             payload: {
-              reason: sanitizeMessage(`已请求取消；worker 结束：${req.message}`),
+              reason: sanitizeMessage(`工具停下时的说明：${req.message}`),
               node_id: lease.node_id,
             },
           },
@@ -354,7 +355,7 @@ export function expiryDrafts(
         ...base,
         type: 'task.cancelled',
         payload: {
-          reason: `已请求取消；节点 ${lease.node_id} 的租约过期，未确认 worker 已停止`,
+          reason: '运行它的电脑一直没有回应，不能确认工具已经停下。',
           node_id: lease.node_id,
         },
       },
@@ -387,8 +388,8 @@ export function expiryDrafts(
         payload: {
           reason: 'node_lost',
           message: sanitizeMessage(
-            `节点 ${lease.node_id} 在等待回复期间掉线（租约 ${lease.expires_at} 过期）` +
-              (was ? `；原卡住原因：${was.reason} — ${was.message}` : ''),
+            `运行这张任务的电脑在等你处理时掉线了，${localMinute(lease.expires_at)} 之后一直没有联系上` +
+              (was ? `。掉线前：${BLOCKED_LABEL[was.reason]}。${was.message}` : '。'),
           ),
           ...(was?.tail ? { tail: was.tail } : {}),
           ...(session ? { session } : {}),
@@ -409,7 +410,7 @@ export function expiryDrafts(
         type: 'task.requeued',
         payload: {
           reason: 'lease_expired',
-          note: `节点 ${lease.node_id} 的租约过期，第 ${task.attempt}/${maxAttempts} 次尝试后重新排队`,
+          note: `运行这张任务的电脑掉线了，第 ${task.attempt} 次没有跑完，重新排队（最多自动跑 ${maxAttempts} 次）`,
         },
       },
     ]
@@ -422,11 +423,20 @@ export function expiryDrafts(
       type: 'task.blocked',
       payload: {
         reason: 'node_lost',
-        message: `节点 ${lease.node_id} 的租约在 ${lease.expires_at} 过期，未续约`,
+        message: `运行这张任务的电脑掉线了，${localMinute(lease.expires_at)} 之后一直没有联系上。`,
         node_id: lease.node_id,
       },
     },
   ]
+}
+
+/** 执行配置希望隔离、但这台节点没有隔离：任务照常派送，另提醒一次。 */
+interface Unisolated {
+  note: string
+  key: string
+  missing: string[]
+  node_id: string
+  target: RoleIsolationTarget
 }
 
 interface Waiter {
@@ -548,9 +558,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
   function isolationDecision(
     task: ManagedTaskView,
     nodeId: string,
-  ):
-    | { grant: false }
-    | { grant: true; unisolated?: { note: string; key: string; missing: string[] } } {
+  ): { grant: false } | { grant: true; unisolated?: Unisolated } {
     if (!o.roleIsolation) return { grant: true }
     const target = o.roleIsolation.lookup(task.contract)
     if (!target) {
@@ -579,6 +587,8 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
         unisolated: {
           key,
           missing: here.missing,
+          node_id: nodeId,
+          target,
           note: clipText(
             `执行配置 ${target.role}（isolation: preferred）在节点 ${nodeId} 上未隔离运行（${task.contract.executor} × ${target.setting ?? '未知沙箱设置'}）：${here.missing.join('；')}`,
             4000,
@@ -635,9 +645,9 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
   /**
    * preferred 角色派到未隔离节点（审查第一轮 M1）：收件箱按 节点 × 执行器 × 沙箱设置 聚合，不是每个任务一条。
    * 同一组合只在评估结果变化时新建一条 Digest：首次未隔离、其间观察到已隔离后又变为未隔离、或原因（指纹）变化。
-   * 正文列出原因与触发提示的任务 id。
+   * 正文写原因、想管怎么做与触发提示的任务 id（`isolation-words.ts`）；指纹仍按判定的 `missing` 算。
    */
-  function notifyUnisolated(task: ManagedTaskView, u: { key: string; missing: string[] }) {
+  function notifyUnisolated(task: ManagedTaskView, u: Unisolated) {
     const fingerprint = fingerprintOf(u.missing)
     const previous = unisolatedPrompts.has(u.key)
       ? unisolatedPrompts.get(u.key)
@@ -646,6 +656,17 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
       unisolatedPrompts.set(u.key, fingerprint)
       return
     }
+    const node = ledger.getNode(u.node_id)
+    const executor = task.contract.executor
+    const text = unisolatedText({
+      computer: node?.hostname ?? u.node_id,
+      executor,
+      target: u.target,
+      capabilities: node?.executors.find((e) => e.type === executor)?.adapter_capabilities ?? {},
+      probe: node?.isolation_probe ?? null,
+      task_id: task.id,
+      now: clock.now(),
+    })
     const keyHash = createHash('sha256').update(u.key).digest('hex').slice(0, 16)
     const r = ledger.append(
       inboxItemCreated(ledger, {
@@ -654,16 +675,8 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
           source: 'isolation',
           source_ref: u.key,
           reason: 'unisolated',
-          title: clipText(`${u.key.replaceAll('/', ' × ')} 未隔离运行`, INBOX_TITLE_MAX),
-          body: clipText(
-            [
-              `节点 × 执行器 × 沙箱设置 ${u.key.replaceAll('/', ' × ')} 上 isolation: preferred 的任务未隔离运行：`,
-              ...u.missing.map((m) => `- ${m}`),
-              `最近一个任务：${task.id}`,
-              '同一组合在原因变化或恢复隔离后再次未隔离时才会再次提示',
-            ].join('\n'),
-            INBOX_BODY_MAX,
-          ),
+          title: clipText(text.title, INBOX_TITLE_MAX),
+          body: clipText(text.body, INBOX_BODY_MAX),
           actions: [],
         },
       }),
@@ -677,7 +690,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
   function grantTask(
     task: ManagedTaskView,
     nodeId: string,
-    unisolated?: { note: string; key: string; missing: string[] },
+    unisolated?: Unisolated,
   ): LeaseGrant | null {
     // resume 只交给紧接着的这一次执行：task.started 会在投影里清空它（PR #16 审查第 1 条）。
     // 与 userPendingReply 相同：不是本人写的回复不随派工交给节点，任务按没有回复重新开始。
@@ -840,7 +853,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
   /**
    * 隔离自检从通过变为不通过时写一条 Digest 收件箱条目（worker-credential-isolation 3.2；design Open Question 先取 Digest）。
    * 只比较同一执行器 × 沙箱设置的上一次与这一次结果；未探测或一直不通过不写，同一结果重复上报不重复写。
-   * 条目只列项名与路径，不含任何文件内容。写入失败只记日志，不影响注册。
+   * 条目只写哪几样没拦住，不含路径与文件内容；明细看 doctor。写入失败只记日志，不影响注册。
    */
   function notifyProbeRegression(
     nodeId: string,
@@ -850,13 +863,10 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
   ) {
     const regressed = probeRegressions(previous, next ?? null)
     if (regressed.length === 0) return
-    const lines = [`节点 ${nodeId} 的隔离自检从通过变为不通过（${next?.ran_at ?? '—'}）`]
-    for (const run of regressed) {
-      lines.push(`${run.executor} × ${run.setting}（声明 ${run.declared_layer}）：`)
-      if (run.error) lines.push(`  无法运行：${run.error.code} ${run.error.message}`)
-      for (const f of probeRunSummary(run).failed) lines.push(`  失败 ${f}`)
-    }
-    lines.push('运行 raindown doctor 查看详情')
+    const text = probeFailedText({
+      computer: ledger.getNode(nodeId)?.hostname ?? nodeId,
+      runs: regressed,
+    })
     const r = ledger.append(
       inboxItemCreated(ledger, {
         payload: {
@@ -864,8 +874,8 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
           source: 'isolation',
           source_ref: nodeId,
           reason: 'probe_failed',
-          title: clipText(`节点 ${nodeId} 隔离自检不通过`, INBOX_TITLE_MAX),
-          body: clipText(lines.join('\n'), INBOX_BODY_MAX),
+          title: clipText(text.title, INBOX_TITLE_MAX),
+          body: clipText(text.body, INBOX_BODY_MAX),
           actions: [],
         },
       }),
@@ -1139,7 +1149,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
             payload: {
               reply_id: reply.id,
               reason: 'round_closed',
-              message: `这条回复${req.data.attempted ? '可能没有' : '没有'}送达，原因：授权回合已关闭或请求已变化。请查看当前任务后重新回复。`,
+              message: `这条回复${req.data.attempted ? '可能没有' : '没有'}送达，原因：工具当时等的那次请求已经结束或变了。请看任务现在的情况，需要的话重新回复。`,
             },
           },
           { actor: `node:${lease.node_id}` },
@@ -1171,7 +1181,7 @@ export function createNodeService(o: NodeServiceOptions): NodeService {
               // 已请求取消：worker 不在了就直接取消，不带着回复重新排队（复核第 2 条）。
               ...base,
               type: 'task.cancelled',
-              payload: { reason: '已请求取消；送达回复时 worker 已不在', node_id: lease.node_id },
+              payload: { reason: '送回复时工具已经停下。', node_id: lease.node_id },
             }
           : req.data.outcome === 'delivered'
             ? {

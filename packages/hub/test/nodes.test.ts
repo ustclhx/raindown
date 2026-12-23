@@ -561,7 +561,7 @@ describe('已请求取消的任务丢失租约', () => {
   test.each([
     ['默认合同（否则 node_lost）', {}],
     ['允许重试（否则 requeued）', { retry: { max_attempts: 3 } }],
-  ] as const)('%s：一律转为 cancelled，带节点 id，说明未确认 worker 已停止', async (_, over) => {
+  ] as const)('%s：一律转为 cancelled，带节点 id，说明不能确认工具已经停下', async (_, over) => {
     const ctx = await setup()
     ctx.register('n1')
     const id = await ctx.create(over)
@@ -584,7 +584,7 @@ describe('已请求取消的任务丢失租约', () => {
     expect(events.at(-2)?.payload).toEqual({ attempt: 1, reason: 'cancelled' })
     expect(events.at(-1)?.payload).toMatchObject({
       node_id: 'n1',
-      reason: expect.stringContaining('未确认 worker 已停止'),
+      reason: expect.stringContaining('不能确认工具已经停下'),
     })
   })
 })

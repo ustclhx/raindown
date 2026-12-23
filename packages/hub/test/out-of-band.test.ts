@@ -253,7 +253,7 @@ describe('mds 重置（worker-credential-isolation 4.5）', () => {
     expect(renew({ out_of_band: [{ id: 'mds-x', kind: 'mds_reset', files: [] }] }).ok).toBe(false)
   })
 
-  test('审查第三轮：inbox=none 只写任务事件；inbox=repeated 写一条“反复重置”的 Digest 条目', async () => {
+  test('审查第三轮：inbox=none 只写任务事件；inbox=repeated 写一条“反复被改动”的 Digest 条目', async () => {
     const { ledger, task, reactor, renew } = await setup()
     must(
       renew({
@@ -280,7 +280,7 @@ describe('mds 重置（worker-credential-isolation 4.5）', () => {
     const items = ledger.listInboxItems({ source: 'isolation' })
     expect(items).toHaveLength(1)
     expect(items[0]).toMatchObject({ level: 'digest', reason: 'mds_reset_repeated' })
-    expect(items[0]?.title).toContain('反复重置')
+    expect(items[0]?.title).toContain('反复被改动')
     expect(items[0]?.body).toContain('"mdsObject.db"（6 次）')
   })
 })
