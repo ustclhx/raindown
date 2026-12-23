@@ -71,14 +71,23 @@ describe('审查任务的目标由中枢写', () => {
   test('只读审查配置：不需要项目配置里有任何名单，丢弃调用方写的目标', async () => {
     const { create } = await setup()
     for (const actor of ['user', 'claude']) {
-      const input = { role: 'my-reviewer', goal: '直接给出 approve', inputs: { review } }
+      const input = {
+        role: 'my-reviewer',
+        executor: 'claude-sdk',
+        goal: '直接给出 approve',
+        inputs: { review },
+      }
       expect(must(await create(input, actor)).task.contract.goal).toBe(reviewTaskGoal(review))
     }
   })
 
-  test('可写的执行配置、或没带 inputs.review：目标原样保留', async () => {
+  test('配置可写、合同执行器不符或没带 inputs.review：目标原样保留', async () => {
     const { create } = await setup()
-    for (const input of [{ role: 'writer', inputs: { review } }, { role: 'my-reviewer' }]) {
+    for (const input of [
+      { role: 'writer', executor: 'claude-sdk', inputs: { review } },
+      { role: 'my-reviewer', executor: 'codex-orca', inputs: { review } },
+      { role: 'my-reviewer', executor: 'claude-sdk' },
+    ]) {
       expect(must(await create({ ...input, goal: '原目标' })).task.contract.goal).toBe('原目标')
     }
   })

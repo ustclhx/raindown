@@ -67,7 +67,7 @@ async function setup(
     workspaces: async () => ({
       ref: WS,
       repos: [repo],
-      supervisor: { ...defaultSupervisorConfig(), reviewer_roles: [] },
+      supervisor: { ...defaultSupervisorConfig(), reviewer_roles: ['pr-reviewer'] },
     }),
     query,
     clock,
@@ -145,6 +145,15 @@ test.each(['workdir_missing', 'crashed'] as const)(
     expect(s.store.getTask('dev')?.result?.completed_via).toBe('existing_pr')
   },
 )
+
+test('没有审查输入时，名单中的名字不影响写类任务按已有 PR 完成', async () => {
+  const s = await setup(undefined, { role: 'pr-reviewer', executor: 'codex-orca' })
+  s.branch()
+  s.block()
+  s.reactor.start()
+  await s.reactor.idle()
+  expect(s.store.getTask('dev')?.result?.completed_via).toBe('existing_pr')
+})
 
 test('启动时补处理卡住任务，已合并 PR 也可作为交付物', async () => {
   const s = await setup(async () => ok([pr({ state: 'MERGED', isDraft: true })]))

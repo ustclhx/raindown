@@ -1,5 +1,6 @@
 import {
   type ManagedContract,
+  REVIEW_EXECUTOR,
   type RoleForKind,
   reviewerRoleProblem,
   type TaskView,
@@ -66,7 +67,11 @@ export function parentChainTooLong(
  * 是不是审查任务（目标由中枢模板重写）：合同带 `inputs.review`，且执行配置是只读审查配置。
  * 执行配置不满足时节点在启动前以 `review_role_not_read` 结束，见 claude-sdk 执行器。
  */
-export const isReviewTask = (contract: Pick<ManagedContract, 'inputs'>, role: RoleForKind | null) =>
+export const isReviewTask = (
+  contract: Pick<ManagedContract, 'inputs' | 'executor'>,
+  role: RoleForKind | null,
+) =>
+  contract.executor === REVIEW_EXECUTOR &&
   contract.inputs?.review !== undefined &&
   role?.executor !== undefined &&
   reviewerRoleProblem({ ...role, executor: role.executor }) === undefined

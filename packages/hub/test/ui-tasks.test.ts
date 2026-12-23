@@ -10,6 +10,7 @@ import {
   REGISTERED,
   WS,
 } from './delivery-fixtures.ts'
+import { drafts, sys } from './ledger-helpers.ts'
 import { testToken } from './server-fixtures.ts'
 import { fieldHtml, HOST, ORIGIN, type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { visibleText } from './web-wording.ts'
@@ -223,6 +224,55 @@ describe('任务页', () => {
     }
     expect(e.eventCount()).toBe(before)
     expect((await e.get('/ui/tasks/t-nope')).status).toBe(404)
+  })
+
+  test('托管审查任务页显示审查结论与对应提交，不提供合并操作', async () => {
+    const e = await setup()
+    const { task } = e.must(
+      await e.tasks.createTask(
+        {
+          goal: '审查',
+          workspace: WS,
+          role: 'pr-reviewer',
+          executor: 'claude-sdk',
+          inputs: { review: { pr: 'https://github.com/acme/demo/pull/7' } },
+        },
+        { actor: 'user' },
+      ),
+    )
+    const d = drafts(task.id, { ws: WS })
+    const sha = 'b'.repeat(40)
+    e.must(
+      e.store.appendMany(
+        [
+          d['task.started'],
+          d['lease.granted'],
+          {
+            ...d['task.done'],
+            payload: {
+              result: {
+                summary: '已完成',
+                executor: 'claude-sdk',
+                node_id: 'n1',
+                review: {
+                  verdict: 'approve',
+                  reviewed_sha: sha,
+                  blocking: [],
+                  notes: '留意 <说明>',
+                },
+              },
+            },
+          },
+        ],
+        sys,
+      ),
+    )
+    const page = await e.get(`/ui/tasks/${task.id}`)
+    expect(page.status).toBe(200)
+    expect(page.html).toContain('审查通过')
+    expect(page.html).toContain(sha)
+    expect(page.html).toContain('留意 &lt;说明&gt;')
+    expect(page.html).not.toContain('data-form=')
   })
 
   test('动态文字转义并先遮蔽登记值（含写入之后才登记的值）', async () => {

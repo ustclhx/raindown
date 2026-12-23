@@ -43,6 +43,7 @@ import {
   renderWorkerTaskPrompt,
   reviewerRoleProblem,
   reviewOutput,
+  reviewTaskGoal,
   roleSandboxSetting,
   SUPERVISOR_ACTOR,
   supervisorRoleProblem,
@@ -1033,6 +1034,13 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
             'failure',
             'review_role_not_read',
             `审查执行配置 ${reviewRole.name} 不是只读配置：${problem}；不检出 PR`,
+          )
+        // 两端配置不同或排队期间改成只读时，中枢可能保留了普通任务的原目标。
+        if (contract.goal !== reviewTaskGoal(target))
+          return fail(
+            'failure',
+            'review_prep_failed',
+            '审查目标与中枢模板不符，未启动审查。请核对中枢和节点的执行配置及版本，再重新建任务。',
           )
         const repo = await resolveContractCwd(options.home, contract, true)
         if (!repo.ok) return repo
