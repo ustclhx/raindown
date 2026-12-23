@@ -7,7 +7,7 @@
 
 ### Requirement: 受保护资源
 系统 SHALL 为每次派工确定受保护资源，至少包括：
-- raindown-home 的 `state/`（含 user 令牌、账本数据库、唤醒令牌、其他任务的私有目录与派工令牌）与 `config/`（含策略、角色、workspace、渠道配置与加密密钥文件）；
+- raindown-home 的 `state/`（含 user 令牌、账本数据库、其他任务的私有目录与派工令牌）与 `config/`（含策略、角色、workspace、渠道配置与加密密钥文件）；
 - 密钥私钥文件；
 - 守护进程的安装配置（launchd plist 所在目录）；
 - Raindown 的控制通道：除本次派工令牌之外的中枢访问凭证，以及节点用来操作 harness 会话的通道（例如 Orca 的控制接口）。

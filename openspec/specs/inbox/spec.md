@@ -8,7 +8,7 @@
 ### Requirement: 条目来源
 系统 SHALL 为以下情况自动生成收件箱条目：
 - 任务进入 `blocked`，并且策略没有自动处理；
-- 收到来自 supervisor 的提问事件（由变更 ④ 产生）；
+- 名单内用户的 PR 评论没有送到任何任务（来源 `pr_comment`，见 pr-subscription）；
 - 有事的日子的日报（见 daily-report；全部正常的一天不生成）；
 - 角色提的建议，含任务建议与知识差异（来源 `suggestion`，Decide 级，编号 `sug.<建议编号>`）；
 - 自动化规则达到每日上限、配置有问题或因来回变化太频繁暂停记录（来源 `automation`，Decide 级，每个角色每条规则每天最多一条，编号 `auto.<角色>.<规则>.<日期>`）。
@@ -34,7 +34,7 @@
 ### Requirement: 默认分级
 条目级别 SHALL 按来源与原因确定默认值，用户可以在 `config/inbox.yaml` 中覆盖：
 - `awaiting_approval`、`question`、`crashed`、`node_lost`：Interrupt；
-- `no_progress`、`other`、建议（含知识差异）、supervisor 提问：Decide；
+- `no_progress`、`other`、建议（含知识差异）：Decide；
 - `auto-report` 策略的执行记录、每日完成情况：Digest。
 
 #### Scenario: 用户调低一类原因
@@ -42,7 +42,7 @@
 - **THEN** 之后 `no_progress` 的任务只出现在每日摘要中，不单独推送
 
 ### Requirement: 自动关闭
-底层状态已经不再需要用户时，条目 SHALL 自动关闭并注明原因：任务回到 `running` 或进入终态、建议已被批准、驳回或取代、提问已被答复。已推送的消息 MUST 同步更新为"已处理"。
+底层状态已经不再需要用户时，条目 SHALL 自动关闭并注明原因：任务回到 `running` 或进入终态、建议已被批准、驳回或取代。已推送的消息 MUST 同步更新为"已处理"。
 
 #### Scenario: 在电脑上处理后手机消息同步
 - **WHEN** 用户在终端用 `raindown task reply` 答复了一个已经推送到 Telegram 的任务
@@ -54,25 +54,6 @@
 #### Scenario: 在手机上接受提案
 - **WHEN** 一份知识差异的条目推送到 Telegram
 - **THEN** 消息只带"打开"链接，没有"批准"按钮；在手机浏览器打开建议页看过差异后批准，`brain` 的 `log.md` 出现 `approve` 记录，条目关闭
-
-### Requirement: 推送节奏
-- **Interrupt**：条目生成后 SHALL 立即推送；处于静默时段（默认 23:00–08:00，可配置）时，顺延到时段结束。
-- **Decide**：按配置的时间点合并成一条消息推送（默认 09:00 和 18:00）；待处理的条目超过 N 个（默认 5）时提前推送。
-- **Digest**：Digest 级条目不单独推送；每天 `digest_time`（默认 08:30）算出日报（日期为计划时刻的前一天），只在日报"有事"时在同一个写批次里生成一条日报条目 `rpt.<日报日期>` 并推送，同时只关闭 Digest 级的自动放行记录与重试条目（原因 `digested`），其他条目（包括仍卡住的任务和"任务依赖的策略变了"）都不关闭；全部正常的一天不生成条目、不推送。
-
-委托给 supervisor 处理中的条目不计入以上推送，也不计入 Decide 的提前推送阈值；委托因超时、唤醒不可用、supervisor 转交等原因结束时，条目从那一刻起按自身级别适用以上规则。用户自己回复或忽略而结束的委托不推送。
-
-#### Scenario: 夜间卡住
-- **WHEN** 凌晨 2 点一个任务进入 `blocked(question)`
-- **THEN** 条目立即生成，但推送顺延到 08:00
-
-#### Scenario: 委托期间不推送
-- **WHEN** 一个 Interrupt 级的 `awaiting_approval` 条目被委托给 supervisor
-- **THEN** 不立即推送；600 秒后超时转交时才推送
-
-#### Scenario: 全部正常的一天
-- **WHEN** 昨天数据源全部正常、没有失败的任务、没有开着的 Digest 级条目，时钟走到 08:30
-- **THEN** 账本多一条 `report.daily`，收件箱条目数不变，推送次数为 0
 
 ### Requirement: 查询
 系统 SHALL 提供 `inbox_list` 操作，按状态、级别、workspace 过滤；提供 `inbox_act` 操作执行条目上的操作。CLI 和 MCP 自动获得对应入口。
@@ -98,43 +79,6 @@
 #### Scenario: 误触批准
 - **WHEN** 用户在 harness 界面里误触批准了一个 Raindown 正在等待处理的授权
 - **THEN** 收件箱出现带外操作条目，原来的授权条目以"已在外部处理"关闭
-
-### Requirement: supervisor 提问条目
-supervisor SHALL 能用 `ask_user` 创建 `source: supervisor` 的条目（默认 Decide），可附 2–4 个选项。用户回复或点选项后条目 MUST 关闭为 `answered` 并写入 `supervisor.answered`；7 天未回答关闭为 `expired` 并唤醒 supervisor 一次。同一 workspace 未回答的提问超过上限时 MUST 拒绝（`too_many_questions`）。只有 user 能回复。
-
-#### Scenario: 选项回复
-- **WHEN** 用户在 Telegram 点提问条目上的选项 "B"
-- **THEN** 条目关闭为 `answered`，supervisor 被唤醒并在 `inputs.wake` 中看到答复 "B"
-
-#### Scenario: 提问不占执行槽
-- **WHEN** supervisor 提问后结束本次唤醒
-- **THEN** 唤醒任务 `done`，不进入 `blocked`
-
-#### Scenario: 提问过期
-- **WHEN** 提问 7 天未回答
-- **THEN** 条目关闭为 `expired`，supervisor 被唤醒一次
-
-### Requirement: 任务提案与合并审批来源
-收件箱 SHALL 有来源 `task_proposal`（动作"接受""驳回"）与 `merge_request`（动作"批准合并""驳回"），动作路由到对应的处理，不复用建议（`suggestion`）与任务（`task`）来源的路由和自动关闭规则。
-
-#### Scenario: 不被知识提案规则误关
-- **WHEN** 一份知识差异（取代了旧的知识修改提案）被驳回
-- **THEN** `task_proposal` 条目不受影响
-
-#### Scenario: 批准合并
-- **WHEN** 用户对 `merge_request` 条目点"批准合并"
-- **THEN** 中枢创建 merger 任务，条目关闭
-
-### Requirement: 委托给 supervisor 的条目
-任务卡住被委托给 supervisor 时，收件箱条目 SHALL 照常生成并标明"supervisor 处理中"，MUST NOT 推送到通知渠道；用户仍可在 Web、CLI 或 Telegram 上直接处理。supervisor 回复后条目仍按现有自动关闭规则在任务离开 `blocked` 时关闭，并记录回复者为 supervisor（`task.replied.via: supervisor`）；回复未送达、任务仍卡着时条目 MUST 保持打开。转交用户时条目 MUST 按"推送节奏"推送；用户忽略委托中的条目即结束委托，不再推送。
-
-#### Scenario: 委托期间不打扰
-- **WHEN** 一个 `awaiting_approval` 条目被委托给 supervisor
-- **THEN** Telegram 不发消息，Web 收件箱显示该条目与"supervisor 处理中"
-
-#### Scenario: 转交后推送
-- **WHEN** supervisor 对该条目 `escalate`
-- **THEN** Telegram 按条目级别推送，条目注明 supervisor 给出的理由
 
 ### Requirement: 交付任务的条目
 交付任务卡住生成的条目 SHALL 标明来源为"领取人上报"；原因为 `other` 时正文列出缺什么、试过什么，上报再长这两项也 MUST 出现在条目正文、单条推送和不超过默认提前发送条数（5 条）的合并推送里（过长时截短并标明已省略，完整内容在任务详情）；更大的合并推送每条只显示开头并以省略号结尾；标题与正文 MUST NOT 引用执行配置、执行器或节点。领取到期生成的条目 SHALL 标明来源为"领取到期"，正文写明哪个角色领的、何时领、何时到期，以及可以接管、转给别的角色或放回待领；任务换手、取消或结束时该条目关闭；中枢重启后的补偿核对 MUST 认领取到期为卡住来源，同一次到期只开一条条目，到期条目没有回复动作；已关闭的提问条目不因到期、换手或重启重新打开。（有未回答提问时任务在等人回答、计时暂停，不会到期。）试单里的提问 SHALL 照常进收件箱并标"试单"，重跑、试单结束或删除角色时关闭；试单不产生到期和失败提醒。交付任务的手动重试 MUST NOT 产生"第 N 次派工"之类的派工提醒。签收（`task.accepted`）SHALL 与其他终态一样关闭该任务的条目与提醒，即时处理与中枢重启后的补偿核对都 MUST 认它为终态。
@@ -241,8 +185,23 @@ supervisor SHALL 能用 `ask_user` 创建 `source: supervisor` 的条目（默�
 - **THEN** 下一次扫描定下这份度量，条目关闭，原因 `resolved`
 
 ### Requirement: 成效条目只给本人
-成效条目与日报条目正文里的成效一段 MUST 只给本人：降级身份、普通绑定、主管唤醒列收件箱时没有 `oc.`、`ocx.` 条目，对它们操作按条目不存在处理；日报条目正文去掉成效一段；这些条目的建立、更新事件与带成效的日报事件在单条事件、事件流补发和实时推送里都不给这些读者。
+成效条目与日报条目正文里的成效一段 MUST 只给本人：降级身份、普通绑定列收件箱时没有 `oc.`、`ocx.` 条目，对它们操作按条目不存在处理；日报条目正文去掉成效一段；这些条目的建立、更新事件与带成效的日报事件在单条事件、事件流补发和实时推送里都不给这些读者。
 
 #### Scenario: 别的身份看不到成效
-- **WHEN** 两个项目各有一份未达标与一条没能生效，日报条目正文带成效一段；降级身份、普通绑定和主管唤醒分别列收件箱、忽略这些条目、按序号读事件、订阅事件流
+- **WHEN** 两个项目各有一份未达标与一条没能生效，日报条目正文带成效一段；降级身份、普通绑定分别列收件箱、忽略这些条目、按序号读事件、订阅事件流
 - **THEN** 列表里没有 `oc.`、`ocx.` 条目，日报条目没有成效一段；忽略返回与不存在的条目相同；读事件与不存在的相同；事件流补发与实时推送都没有这些事件；本人照常全部看得到
+
+### Requirement: 推送的时机
+- **Interrupt**：条目生成后 SHALL 立即推送；处于静默时段（默认 23:00–08:00，可配置）时，顺延到时段结束。
+- **Decide**：按配置的时间点合并成一条消息推送（默认 09:00 和 18:00）；待处理的条目超过 N 个（默认 5）时提前推送。
+- **Digest**：Digest 级条目不单独推送；每天 `digest_time`（默认 08:30）算出日报（日期为计划时刻的前一天），只在日报"有事"时在同一个写批次里生成一条日报条目 `rpt.<日报日期>` 并推送，同时只关闭 Digest 级的自动放行记录与重试条目（原因 `digested`），其他条目（包括仍卡住的任务和"任务依赖的策略变了"）都不关闭；全部正常的一天不生成条目、不推送。
+
+没有"暂缓推送"的条目：任务卡住就按条目自身级别适用以上规则。
+
+#### Scenario: 夜间卡住
+- **WHEN** 凌晨 2 点一个任务进入 `blocked(question)`
+- **THEN** 条目立即生成，但推送顺延到 08:00
+
+#### Scenario: 全部正常的一天
+- **WHEN** 昨天数据源全部正常、没有失败的任务、没有开着的 Digest 级条目，时钟走到 08:30
+- **THEN** 账本多一条 `report.daily`，收件箱条目数不变，推送次数为 0

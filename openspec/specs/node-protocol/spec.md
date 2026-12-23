@@ -69,35 +69,12 @@
 - **WHEN** 任务处于 `blocked(question)` 且用户已回复，节点发起续约
 - **THEN** 续约响应中包含这条回复；节点确认后，后续续约不再返回它
 
-### Requirement: supervisor 预留执行槽
-领取租约请求 SHALL 支持可选字段 `slots: {general, supervisor, reply}`；中枢只把普通唤醒分给 supervisor 空位、只把 reply 唤醒分给 reply 空位，普通空位两者都可以接。没有该字段的节点 MUST 被视为只有普通空位。`node.yaml` SHALL 支持 `reserved.supervisor`（默认 1）与 `reserved.reply`（默认 1），节点在普通槽位已满时仍为 supervisor 空位发起领取。
-
-#### Scenario: dev 任务卡住时仍能唤醒
-- **WHEN** `concurrency: 1` 的节点上一个 dev 任务处于 `blocked` 并持有租约
-- **THEN** 新的唤醒任务仍被该节点领取并运行
-
-#### Scenario: 旧节点
-- **WHEN** 不带 `slots` 字段的节点领取任务
-- **THEN** 中枢按原有并发语义分配，不报错
-
 ### Requirement: 卡住时附带改动摘要
 执行器上报 `blocked` 时 SHALL 在工作目录是 git 仓库的情况下附带 `diff_stat`（相对任务基点的 `git diff --stat` 与未提交改动，最多 2000 字符，超出截断并注明）；取不到时省略，不影响上报。
 
 #### Scenario: Codex 卡住
 - **WHEN** codex-orca 任务在改了 README 后请求授权
 - **THEN** `blocked.diff_stat` 列出 `README.md | 2 ++`
-
-### Requirement: 代回复相关的节点职责
-节点 SHALL：
-- 对策略结果为 `supervisor` 的请求不放行，上报 `blocked` 时带上 `decision_id` 与请求文本；
-- 在 precheck 时为 `git push` 上报 `push_env_ok`（push 地址与登记仓库一致、没有会执行命令或改写目标的 git 配置、没有启用的 hook），为 gh 命令上报 `gh_env_ok`（gh 实际解析出的仓库与登记仓库一致）；
-- 执行 supervisor 的批准前重新读取待批请求并复查上述环境，不一致时在 ack 中标记该回复 `dropped{reason: request_changed}`，并以 `no_delegate: true` 重新上报卡住；
-- codex-orca 开始时写 `task.branch_reported{branch}`；中枢 MUST 只接受持有该任务活动租约的节点写入，每个任务一次、不可更改；
-- 领到唤醒任务租约时接收中枢签发的唤醒绑定 token 并注入 MCP 环境，租约结束后不再使用。
-
-#### Scenario: 请求在等待期间变了
-- **WHEN** supervisor 批准了 `pnpm check`，但节点送达时待批请求已变为另一条命令
-- **THEN** 节点不放行，ack 标记 `dropped`，新的卡住直接交给用户
 
 ### Requirement: 节点只领托管任务
 中枢分配给节点的任务 MUST 只来自排队中的托管任务；交付任务 MUST NOT 被分配给任何节点，不论节点具备什么能力。只有交付任务在排队时，节点的领取请求在等待结束后返回空结果，交付任务保持 `queued`。托管任务的领取、续约、提交与租约过期行为保持不变。
@@ -109,3 +86,14 @@
 #### Scenario: 两种任务混在队列里
 - **WHEN** 队列中先有一张交付任务、后有一张 `executor:fake` 的托管任务，`executor:fake` 节点请求领取
 - **THEN** 节点领到托管任务并能把它跑到 `done`，交付任务仍为 `queued`
+
+### Requirement: 推送环境与任务分支上报
+节点 SHALL 在预检时为 `git push` 上报 `push_env_ok`（推送地址与登记仓库一致、没有会执行命令或改写目标的 git 配置、没有启用的 hook），为 gh 命令上报 `gh_env_ok`（gh 实际解析出的仓库与登记仓库一致）；codex-orca 开始时 SHALL 写 `task.branch_reported{branch}`。中枢 MUST 只接受持有该任务活动租约的节点写入任务分支，每个任务一次、不可更改。
+
+#### Scenario: 推送环境被改过
+- **WHEN** worker 在任务仓库里设了 `url.<x>.insteadOf` 后请求推送到任务分支，策略是 `git.push level: auto when: {push_to: task_branch}`
+- **THEN** `push_env_ok` 不为真，条件不满足，请求交给使用者
+
+#### Scenario: 不持租约的节点上报分支
+- **WHEN** 没有该任务活动租约的节点写 `task.branch_reported`
+- **THEN** 被拒绝，账本不新增事件

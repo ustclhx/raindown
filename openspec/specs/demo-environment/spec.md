@@ -21,17 +21,6 @@
 - **WHEN** 对一个本变更之前建的、只有 `ws/demo` 的演示目录执行 `bun run demo init`
 - **THEN** 补上 `ws/demo-other`，其余文件不变
 
-### Requirement: 演示环境不带真实接入
-演示环境 MUST NOT 启用主管、MUST NOT 配置通知渠道、MUST NOT 创建或引用任何密钥文件。
-
-#### Scenario: 主管关闭
-- **WHEN** 初始化完成后读取项目 `ws/demo` 的配置
-- **THEN** `supervisor.enabled` 为 false
-
-#### Scenario: 没有通知渠道
-- **WHEN** 初始化完成后查看 `config/`
-- **THEN** 不存在渠道配置文件，中枢启动后不发起任何对外的长轮询
-
 ### Requirement: 拒绝默认数据目录
 演示脚本的所有子命令 MUST 在演示目录解析后等于、包含或位于 `~/raindown-home` 或 `~/flow-home` 时拒绝执行，以退出码 2 结束，且不创建、修改或删除任何文件。判断 MUST 基于解析符号链接后的完整路径，不得基于字符串前缀。
 
@@ -154,3 +143,10 @@
 #### Scenario: 载入端到端留下的数据目录
 - **WHEN** 按 `docs/demo.md` 用一个临时目录跑完成效端到端并保留数据目录，再按文档启动中枢
 - **THEN** demo 项目页顶部看得到已判的三种结论，点进去看得到逐天计数与缺什么；没有新的判定产生
+
+### Requirement: 演示环境不接真实渠道
+演示环境 MUST NOT 配置通知渠道、MUST NOT 创建或引用任何密钥文件。
+
+#### Scenario: 没有通知渠道
+- **WHEN** 初始化完成后查看 `config/`
+- **THEN** 不存在渠道配置文件，中枢启动后不发起任何对外的长轮询
