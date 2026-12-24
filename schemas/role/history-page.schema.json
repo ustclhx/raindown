@@ -1651,7 +1651,7 @@
                               "input",
                               "owner_return"
                             ],
-                            "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的交付任务（add-auto-accept D4）"
+                            "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务"
                           },
                           "requested_by": {
                             "type": "string",
@@ -1666,7 +1666,7 @@
                             "type": "string"
                           },
                           "submission_id": {
-                            "description": "reason 为 owner_return 时：退回的是哪份自动完成的结果单",
+                            "description": "reason 为 owner_return 时：退回的是哪份结果单（自动完成的，或在平台上签收的）",
                             "type": "string",
                             "pattern": "^s-[0-9a-f]{16}$"
                           },

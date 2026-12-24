@@ -47,6 +47,64 @@
           "minLength": 1,
           "maxLength": 2000,
           "description": "退回原因"
+        },
+        "platform_answer": {
+          "type": "object",
+          "properties": {
+            "bot": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "bot 标识"
+            },
+            "platform": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "平台的名字"
+            },
+            "item": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "平台上的事项编号"
+            },
+            "ask": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "提问那条记录的编号"
+            },
+            "answer": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "答复那条记录的编号"
+            },
+            "asked_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "answered_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            }
+          },
+          "required": [
+            "bot",
+            "platform",
+            "item",
+            "ask",
+            "answer",
+            "asked_at",
+            "answered_at"
+          ],
+          "additionalProperties": false,
+          "description": "本人在 bot 的平台上作的决定，这是依据；没有这一项的是在 Raindown 里作的。只由中枢写入"
         }
       },
       "required": [

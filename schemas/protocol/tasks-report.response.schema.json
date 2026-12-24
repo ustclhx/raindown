@@ -383,6 +383,33 @@
                         }
                       ],
                       "description": "这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成）；已有结论为 null"
+                    },
+                    "ask_owner": {
+                      "description": "使用者在 bot 自己的平台上签收时：照原文单独问的那道题；没启用时没有这一项",
+                      "type": "object",
+                      "properties": {
+                        "how": {
+                          "type": "string",
+                          "description": "怎么问"
+                        },
+                        "prompt": {
+                          "type": "string",
+                          "description": "题面，一个字都不能改"
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "选项，按这个先后"
+                        }
+                      },
+                      "required": [
+                        "how",
+                        "prompt",
+                        "options"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -754,6 +781,33 @@
                         }
                       ],
                       "description": "这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成）；已有结论为 null"
+                    },
+                    "ask_owner": {
+                      "description": "使用者在 bot 自己的平台上签收时：照原文单独问的那道题；没启用时没有这一项",
+                      "type": "object",
+                      "properties": {
+                        "how": {
+                          "type": "string",
+                          "description": "怎么问"
+                        },
+                        "prompt": {
+                          "type": "string",
+                          "description": "题面，一个字都不能改"
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "选项，按这个先后"
+                        }
+                      },
+                      "required": [
+                        "how",
+                        "prompt",
+                        "options"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [

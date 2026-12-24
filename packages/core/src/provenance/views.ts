@@ -190,12 +190,20 @@ export function exitTaskView<T extends TaskView>(
   }
 }
 
-/** 结果单的出口：任务带外部内容、读者无资格时换掉结论与字段。 */
+/**
+ * 结果单的出口：任务带外部内容、读者无资格时换掉结论与字段；
+ * 平台签收的依据只给本人（add-platform-signoff D6）。
+ */
 export function exitSubmission(
   reader: ExitReader,
-  submission: SubmissionView,
+  shown: SubmissionView,
   external: Provenance | null | undefined,
 ): SubmissionView {
+  const { platform_answer: _answer, ...decision } = shown.decision ?? {}
+  const submission =
+    reader.kind === 'user' || shown.decision === null
+      ? shown
+      : { ...shown, decision: decision as NonNullable<SubmissionView['decision']> }
   if (external == null || exitQualified(reader)) return submission
   const f = placeholderMapper(submission.task_id)
   return {
@@ -221,7 +229,7 @@ export function exitInboxItem<
 
 /**
  * 交结果回执的字段白名单（D12"重复提交返回的原回执"）：编号、状态、检查结果（约定写的说明）与签收记录，
- * 不含结论与字段原文。重复提交返回原回执时也只给这些字段，不为任何读者加回原结果单。
+ * 还有要在平台上问的题面，不含结论与字段原文。重复提交返回原回执时也只给这些字段，不为任何读者加回原结果单。
  */
 export const RECEIPT_FIELDS = [
   'task_id',
@@ -233,6 +241,7 @@ export const RECEIPT_FIELDS = [
   'checks',
   'decision',
   'waiting',
+  'ask_owner',
 ] as const
 
 /**

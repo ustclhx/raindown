@@ -327,6 +327,7 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
     expect(userOnly).toEqual([
       'bot-progress',
       'bots-add',
+      'bots-check-answers',
       'bots-edit',
       'bots-export',
       'bots-list',

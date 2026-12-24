@@ -298,6 +298,25 @@ export const onBehalfOf = z
   .nullable()
   .meta({ description: '代谁交：人参与的角色用代交凭据交时为 user，其余为空' })
 
+const recordRef = (description: string) => z.string().min(1).max(200).meta({ description })
+
+/** 决定的依据（D6）：本人在哪个平台、哪个事项里答了哪一问。只由中枢写，接口请求里带不进来。 */
+export const platformAnswer = z
+  .strictObject({
+    bot: recordRef('bot 标识'),
+    platform: recordRef('平台的名字'),
+    item: recordRef('平台上的事项编号'),
+    ask: recordRef('提问那条记录的编号'),
+    answer: recordRef('答复那条记录的编号'),
+    asked_at: timestamp,
+    answered_at: timestamp,
+  })
+  .meta({
+    description:
+      '本人在 bot 的平台上作的决定，这是依据；没有这一项的是在 Raindown 里作的。只由中枢写入',
+  })
+export type PlatformAnswer = z.infer<typeof platformAnswer>
+
 /** 签收或退回的决定。 */
 export const submissionDecision = z
   .strictObject({
@@ -333,7 +352,10 @@ export const submissionView = z
       .nullable()
       .meta({ description: '检查结果；task.checked 入账前为 null' }),
     state: submissionState,
-    decision: submissionDecision.nullable(),
+    decision: submissionDecision
+      .extend({ platform_answer: platformAnswer.optional() })
+      .nullable()
+      .meta({ description: '对结果单的签收或退回；platform_answer 只给使用者本人' }),
   })
   .meta({ description: '交付任务的一份结果单' })
 export type SubmissionView = z.infer<typeof submissionView>
@@ -356,6 +378,16 @@ export const submissionReceipt = z
       description:
         '这一版还在等什么：owner 等使用者签收或退回，evidence 等中枢查完（通过就自动完成）；已有结论为 null',
     }),
+    ask_owner: z
+      .strictObject({
+        how: z.string().meta({ description: '怎么问' }),
+        prompt: z.string().meta({ description: '题面，一个字都不能改' }),
+        options: z.array(z.string()).meta({ description: '选项，按这个先后' }),
+      })
+      .optional()
+      .meta({
+        description: '使用者在 bot 自己的平台上签收时：照原文单独问的那道题；没启用时没有这一项',
+      }),
   })
   .meta({ description: '交结果的回执' })
 export type SubmissionReceipt = z.infer<typeof submissionReceipt>

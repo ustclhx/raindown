@@ -23,6 +23,7 @@ import {
   deliveryDrafts,
   must,
   pinnedGeneral,
+  platformAnswerOf,
   stepClock,
   submissionIdOf,
   tempLedger,
@@ -313,7 +314,12 @@ const probeSpec = withDeliverableDefaults({
 })
 const pinnedProbe = { name: 'site-fix', version: deliverableVersion(probeSpec), spec: probeSpec }
 const SNAPSHOT = { id: 'site', workspace: WS, origin: 'internal', criteria: HEX64 }
-function probeTask(store: LedgerStore, id: string, n: number) {
+function probeTask(
+  store: LedgerStore,
+  id: string,
+  n: number,
+  contract: Record<string, unknown> = {},
+) {
   must(
     store.append(
       {
@@ -321,7 +327,7 @@ function probeTask(store: LedgerStore, id: string, n: number) {
         task_id: id,
         workspace: WS,
         payload: {
-          contract: deliveryContractOf({ deliverable: 'site-fix' }),
+          contract: deliveryContractOf({ deliverable: 'site-fix', ...contract }),
           deliverable: pinnedProbe,
           knowledge: UNAVAILABLE_KNOWLEDGE,
           probe_snapshot: SNAPSHOT,
@@ -720,6 +726,46 @@ describe('中枢取证', () => {
     ).toBe('invalid_event')
     // 已通过：不带确认就能签收。
     must(store.append(accepted('t_e', sub), user))
+  })
+
+  test('平台签收：取证没通过、没查完都不收，也不能拿确认顶替；通过后才收；退回不等取证', async () => {
+    const { store } = await ledger()
+    const platform = { ...user, platformSignOff: true as const }
+    const signed = (id: string, sub: string, ack?: { attempt: number; outcome: string }) => {
+      const e = accepted(id, sub, ack)
+      return {
+        ...e,
+        payload: { ...e.payload, platform_answer: platformAnswerOf(store, id) },
+      } as EventInput
+    }
+    const sub = probeTask(store, 't_e', 1)
+    const refused = (ack?: { attempt: number; outcome: string }) =>
+      rejected(store, () => store.append(signed('t_e', sub, ack), platform))
+    expect(refused()).toBe('invalid_event')
+    expect(refused({ attempt: 1, outcome: 'pending' })).toBe('invalid_event')
+    must(store.append(finished('t_e', sub, 1), hub))
+    expect(refused()).toBe('invalid_event')
+    expect(refused({ attempt: 1, outcome: 'fail' })).toBe('invalid_event')
+    must(store.append(started('t_e', sub, 2), hub))
+    must(store.append(finished('t_e', sub, 2, 'pass', 'ok'), hub))
+    must(store.append(signed('t_e', sub), platform))
+    expect(store.getTask('t_e')?.status).toBe('done')
+
+    const back = (id: string, submission_id: string) =>
+      ({
+        type: 'task.returned',
+        task_id: id,
+        workspace: WS,
+        payload: { submission_id, reason: '再改', platform_answer: platformAnswerOf(store, id) },
+      }) as EventInput
+    const second = probeTask(store, 't_f', 2)
+    must(store.append(back('t_f', second), platform))
+    expect(store.getTask('t_f')?.status).toBe('running')
+    // 不用本人看、只在等中枢查完的：平台上不能替它签收，也不能退回。
+    const waiting = probeTask(store, 't_w', 3, { owner_sign_off: false })
+    expect(rejected(store, () => store.append(back('t_w', waiting), platform))).toBe(
+      'invalid_event',
+    )
   })
 
   test('取证快照与约定要对得上：约定含取证必须带快照，快照的数据源与约定一致', async () => {

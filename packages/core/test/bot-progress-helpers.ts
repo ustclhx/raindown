@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { BotProgressConfig } from '../src/index.ts'
+import type { BotAnswersConfig, BotProgressConfig } from '../src/index.ts'
 
 /** 平台进度测试共用：仓库里的假小程序，和一份最普通的登记。 */
 
@@ -30,6 +30,28 @@ export interface FakePlatform {
   calls(): string[]
   config(over?: Partial<BotProgressConfig>): BotProgressConfig
 }
+
+/** 本人的答复从哪读：和说明文档里的例子同一个外形。 */
+export const answersConfig = (
+  p: Pick<FakePlatform, 'command'>,
+  over: Partial<BotAnswersConfig> = {},
+): BotAnswersConfig => ({
+  read: p.command('show', '{item}'),
+  read_after: p.command('show', '{item}', '{after}'),
+  records: 'result.events',
+  fields: {
+    id: 'id',
+    at: 'at',
+    questions: 'data.ask.questions[]',
+    prompt: 'prompt',
+    options: 'options[]',
+    label: 'label',
+    answers: 'data.answers',
+    text: 'data.text',
+  },
+  owner: { at: 'actor', only: { kind: ['owner'], device: [null, 'demo-phone'] } },
+  ...over,
+})
 
 export function fakePlatform(root: string): FakePlatform {
   const dir = join(root, 'platform')

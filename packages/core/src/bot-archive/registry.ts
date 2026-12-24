@@ -2,9 +2,14 @@ import { lstatSync, readdirSync } from 'node:fs'
 import { chmod, link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { stringify } from 'yaml'
+import { answersDigest, answersRoleClash } from '../bot-progress/answers.ts'
 import { readProgress } from '../bot-progress/read.ts'
 import { progressFailurePath, progressFailureText } from '../bot-progress/text.ts'
-import type { BotProgressConfig, ReadProgressOptions } from '../bot-progress/types.ts'
+import type {
+  BotAnswersConfig,
+  BotProgressConfig,
+  ReadProgressOptions,
+} from '../bot-progress/types.ts'
 import {
   type DeliverablesDirState,
   type FileRead,
@@ -241,14 +246,34 @@ export const pathForScan = (path: string): string => {
 }
 
 /** 命令既按每个参数看，也按连成一行看（选项和值分成两个参数写时才认得出来）。 */
+const commandForScan = (args: readonly string[]): string =>
+  [args.join(' '), ...args.map(pathForScan)].join('\n')
+
 function progressForScan(p: BotProgressConfig): [string, string][] {
   const commands = (['open', 'open_next', 'recent'] as const).flatMap((key) =>
-    (p[key] ?? []).length === 0
-      ? []
-      : [[`progress.${key}`, [p[key]?.join(' '), ...(p[key] ?? []).map(pathForScan)].join('\n')]],
+    (p[key] ?? []).length === 0 ? [] : [[`progress.${key}`, commandForScan(p[key] ?? [])]],
   ) as [string, string][]
+  const a = p.answers
   return [
     ...commands,
+    ...(a === undefined
+      ? []
+      : ([
+          ...(['read', 'read_after'] as const).map((key) => [
+            `progress.answers.${key}`,
+            commandForScan(a[key]),
+          ]),
+          ['progress.answers.fields', [a.records, ...Object.values(a.fields)].join('\n')],
+          ...Object.entries(a.owner.only).map(([key, values], i) => [
+            'progress.answers.owner',
+            [
+              ...(i === 0 ? [a.owner.at] : []),
+              key,
+              ...values.map((v) => `${key}: ${v}`),
+              ...values,
+            ].join('\n'),
+          ]),
+        ] as [string, string][])),
     ['progress.platform', p.platform],
     ['progress.fields', [p.items, p.next ?? '', ...Object.values(p.fields)].join('\n')],
     ['progress.status', Object.keys(p.status).join('\n')],
@@ -571,7 +596,28 @@ async function save(
   }
 }
 
-/** 标识没被占用，文件夹能登记。没有文件夹的不用管别的登记写着哪里。 */
+/** 一个角色只能对应一个读本人答复的 bot（add-platform-signoff D2）：不然说不清该问谁、听谁的。 */
+function rolesProblem(bot: BotRegistration, all: readonly BotRegistration[]): Result<void> {
+  const clash = answersRoleClash(bot, all)
+  return clash === null
+    ? ok(undefined)
+    : invalid('没有保存', [
+        {
+          path: 'roles',
+          message: `角色 ${clash.role} 已经对应 bot ${clash.bot}，两个都写了 progress.answers；同一个角色只能属于其中一个`,
+        },
+      ])
+}
+
+/** 确认标记只由确认命令写（add-platform-signoff D7），新增和编辑都不接受。 */
+const confirmedProblem = (progress: BotProgressConfig | null | undefined): Result<void> =>
+  progress?.answers?.confirmed === undefined
+    ? ok(undefined)
+    : invalid('没有保存', [
+        { path: 'progress.answers.confirmed', message: '不能自己写，确认启用时由 Raindown 写' },
+      ])
+
+/** 标识没被占用，角色不撞，文件夹能登记。没有文件夹的不用管别的登记写着哪里。 */
 function canAdd(home: string, bot: BotRegistration): Result<void> {
   const all = readBots(home)
   if (!all.ok) return all
@@ -582,6 +628,8 @@ function canAdd(home: string, bot: BotRegistration): Result<void> {
       `标识 ${bot.id} 已经登记过了（${botFilePath(bot.id)}），没有改动它；请换一个标识`,
     )
   }
+  const roles = rolesProblem(bot, all.data.bots)
+  if (!roles.ok) return roles
   if (bot.root === undefined) return ok(undefined)
   const blocked = unknownRoots(all.data)
   if (!blocked.ok) return blocked
@@ -600,6 +648,8 @@ export async function addBot(
   input: BotRegistration,
   versionsOf: (id: string) => Promise<Result<{ at: string }[]>>,
 ): Promise<Result<BotAdded>> {
+  const unconfirmed = confirmedProblem(input.progress)
+  if (!unconfirmed.ok) return unconfirmed
   const parsed = parse(input)
   if (!parsed.ok) return parsed
   const bot = parsed.data
@@ -626,12 +676,28 @@ export async function addBot(
   })
 }
 
+/** 改完之后摘要还和确认时一样，就留着确认标记；变了就去掉，要重新确认。 */
+function keepConfirmed(
+  bot: BotRegistration,
+  confirmed: BotAnswersConfig['confirmed'],
+): BotRegistration {
+  if (bot.progress?.answers === undefined) return bot
+  const { confirmed: _, ...answers } = bot.progress.answers
+  const keep = confirmed !== undefined && confirmed.digest === answersDigest(bot)
+  return {
+    ...bot,
+    progress: { ...bot.progress, answers: { ...answers, ...(keep ? { confirmed } : {}) } },
+  }
+}
+
 /** 改名称、不收名单、只能补行的文件、平台上的清单、对应角色或进度；标识和文件夹不能改。写了新的进度就先试读一次。 */
 export async function editBot(
   o: RegistryOptions,
   id: string,
   edit: BotEdit,
 ): Promise<Result<BotRegistration>> {
+  const unconfirmed = confirmedProblem(edit.progress)
+  if (!unconfirmed.ok) return unconfirmed
   const next = (): Result<{ bot: BotRegistration; text: string }> => {
     const read = readBot(o.home, id)
     if (read.state === 'absent') return botNotFound(id)
@@ -647,7 +713,12 @@ export async function editBot(
       ...(edit.roles === undefined ? {} : { roles: edit.roles }),
       ...(progress === undefined || progress === null ? {} : { progress }),
     })
-    return parsed.ok ? ok({ bot: parsed.data, text: read.text }) : parsed
+    if (!parsed.ok) return parsed
+    const all = readBots(o.home)
+    if (!all.ok) return all
+    const roles = rolesProblem(parsed.data, all.data.bots)
+    if (!roles.ok) return roles
+    return ok({ bot: keepConfirmed(parsed.data, old?.answers?.confirmed), text: read.text })
   }
   const planned = next()
   if (!planned.ok) return planned

@@ -78,6 +78,7 @@ import {
   roleActor,
   runChecks,
   type SheetProblem,
+  type SubmissionDecision,
   type SubmissionReceipt,
   type SubmissionView,
   sheetDigest,
@@ -549,6 +550,8 @@ function receiptOf(
   duplicate: boolean,
   settlement: Settlement | null,
 ): SubmissionReceipt {
+  // 平台签收的依据不进回执（add-platform-signoff D6）：回执是给交单的人看的。
+  const { platform_answer: _answer, ...decision } = sub.decision ?? {}
   return {
     task_id: sub.task_id,
     claim_id: sub.claim_id,
@@ -557,7 +560,7 @@ function receiptOf(
     duplicate,
     status,
     checks: sub.checks ?? [],
-    ...(sub.decision ? { decision: sub.decision } : {}),
+    ...(sub.decision ? { decision: decision as SubmissionDecision } : {}),
     waiting:
       sub.state !== 'pending' ? null : settlement?.outcome === 'evidence' ? 'evidence' : 'owner',
   }

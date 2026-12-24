@@ -5,6 +5,8 @@ import {
   type BotArchiveService,
   botRestorePlanData,
   botRestorePlanRequest,
+  checkBotAnswersData,
+  checkBotAnswersRequest,
   ENDPOINTS,
   editBotData,
   editBotRequest,
@@ -131,6 +133,15 @@ export function createBotRoutes(bots: BotArchiveService): Hono {
     const commit = c.req.param('commit')
     const r = await bots.diff(c.req.param('id'), commit === 'latest' ? undefined : commit)
     return respond(c, r, showBotVersionData)
+  })
+  // 读平台记录、核对和确认启用在后面接上（add-platform-signoff 第 3 节）。
+  app.post(ENDPOINTS['bots-check-answers'].path, guard, async (c) => {
+    const req = await parse(c, checkBotAnswersRequest, true)
+    return respond(
+      c,
+      req.ok ? fail('failure', 'answers_not_enabled', '平台签收还没有启用') : req,
+      checkBotAnswersData,
+    )
   })
   app.post(ENDPOINTS['bots-export'].path, guard, async (c) => {
     const req = await parse(c, exportBotRequest)

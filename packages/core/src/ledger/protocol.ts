@@ -16,8 +16,9 @@ import {
   type BotVersion,
   type InvalidBot,
 } from '../bot-archive/types.ts'
-import { botProgress } from '../bot-progress/schema.ts'
+import { botProgress, botProgressInput } from '../bot-progress/schema.ts'
 import {
+  type AnswersState,
   PROGRESS_FAILURES,
   PROGRESS_OPTIONAL_FIELDS,
   PROGRESS_REQUIRED_FIELDS,
@@ -129,6 +130,7 @@ import {
   outcomesShowData,
   outcomesShowRequest,
 } from './outcome-protocol.ts'
+import { platformSignOffStatus, SIGN_OFF_CHECKS } from './platform-signoff.ts'
 import { deliveredInput, lenientInputs } from './pr-input.ts'
 import {
   prSubscriptionView,
@@ -388,6 +390,7 @@ export const PROTOCOL_ERRORS = {
   bot_restore_partial: { status: 500, kind: 'failure' },
   /** 取出的目标不能用：里面有东西、在 bot 的文件夹或数据目录里、不是完整路径。 */
   export_target_invalid: { status: 400, kind: 'usage' },
+  answers_not_enabled: { status: 409, kind: 'failure' },
   root_unavailable: { status: 409, kind: 'failure' },
   unreadable: { status: 409, kind: 'failure' },
   emptied: { status: 409, kind: 'failure' },
@@ -1071,6 +1074,7 @@ export const taskDeliveryDetail = z
       description:
         '中枢取证：最新结果单的第几次与状态（running 正在查、pass 通过、fail 没通过、unknown 没测成）；约定没有中枢取证或还没交结果单为 null。签收确认照这里填',
     }),
+    platform_sign_off: platformSignOffStatus.optional(),
   })
   .meta({ description: '交付任务的约定副本、领取记录、结果单与中枢取证状态' })
 export type TaskDeliveryDetail = z.infer<typeof taskDeliveryDetail>
@@ -1186,6 +1190,11 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
       ...exited,
       payload: { ...exited.payload, knowledge: publicTaskKnowledge(knowledge) },
     } as TaskEventOut
+  }
+  // 平台签收的依据写着 bot、平台和记录编号，只给本人（add-platform-signoff D6）。
+  if (exited.type === 'task.accepted' || exited.type === 'task.returned') {
+    const { platform_answer: _answer, ...payload } = exited.payload
+    return { ...exited, payload } as TaskEventOut
   }
   if (exited.type !== 'task.submitted') return exited
   const { submit_key: _key, digest: _digest, ...payload } = exited.payload
@@ -2185,7 +2194,7 @@ export const addBotRequest = z
     append_only: botFields.append_only.optional(),
     lists: botLists.optional(),
     roles: botFields.roles.optional(),
-    progress: botProgress.optional(),
+    progress: botProgressInput.optional(),
   })
   .meta({
     title: 'POST /v1/bots 请求体',
@@ -2214,7 +2223,7 @@ export const editBotRequest = z
     append_only: botFields.append_only.optional(),
     lists: botLists.optional(),
     roles: botFields.roles.optional(),
-    progress: botProgress
+    progress: botProgressInput
       .nullable()
       .optional()
       .meta({ description: '整节替换，先试读一次，读不通就不保存；null 是去掉' }),
@@ -2437,6 +2446,70 @@ export const restoreBotData = z
   .meta({ title: 'POST /v1/bots/:id/restore' }) satisfies z.ZodType<BotRestored>
 /** `bot_restore_partial` 的细节：没恢复的文件（只有本次选过的）和原件所在的文件夹。 */
 export const botRestorePartial = z.object({ left: z.array(z.string()), originals: z.string() })
+
+const answersDigestText = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/, '不是有效的摘要，请照试读结果里的那一串填')
+/** 试读本人在平台上的答复（add-platform-signoff D7）：只看，从不签收；带 confirm 才启用。 */
+export const checkBotAnswersRequest = z
+  .strictObject({
+    task: taskId.optional().meta({ description: '哪张等你签收的任务：给出这一版该问的题面' }),
+    item: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .meta({ description: '平台上的事项编号：逐条核对里面的答复，要和 task 一起写' }),
+    confirm: answersDigestText
+      .optional()
+      .meta({ description: '看过结果、确认启用：写试读时给出的摘要，和现在的登记不一致就拒绝' }),
+  })
+  .refine((r) => r.item === undefined || r.task !== undefined, {
+    path: ['item'],
+    message: '要和 task 一起写',
+  })
+  .meta({ title: 'POST /v1/bots/:id/check-answers 请求体' })
+export type CheckBotAnswersRequest = z.infer<typeof checkBotAnswersRequest>
+export const checkBotAnswersData = z
+  .object({
+    state: z.enum(['off', 'unconfirmed', 'on'] satisfies AnswersState[]).meta({
+      description: 'off 没登记答复从哪读，或和另一个 bot 撞了角色；unconfirmed 还没确认；on 已启用',
+    }),
+    digest: answersDigestText
+      .nullable()
+      .meta({ description: '这份登记的摘要，确认启用时照它填；没登记答复从哪读为 null' }),
+    question: z
+      .object({
+        task_id: taskId,
+        submission_id: submissionId,
+        prompt: z.string(),
+        options: z.array(z.string()),
+      })
+      .nullable()
+      .meta({ description: '这一版该在平台上问的题；没写 task 或给不出题面为 null' }),
+    answers: z
+      .array(
+        z.object({
+          ask: z.string().meta({ description: '提问那条记录的编号' }),
+          answer: z.string().meta({ description: '答复那条记录的编号' }),
+          at: timestamp,
+          checks: z
+            .record(z.enum(SIGN_OFF_CHECKS), z.boolean())
+            .meta({ description: '本人、那道题、先后、当前、答案不为空：各项过没过' }),
+          decision: z
+            .enum(['accept', 'return'])
+            .nullable()
+            .meta({ description: '全过时会当成通过还是退回；没全过为 null' }),
+        }),
+      )
+      .meta({ description: '这个事项里的每一条答复，按先后' }),
+    problem: z
+      .string()
+      .nullable()
+      .meta({ description: '给不出题面或读不到答复的原因；都好为 null' }),
+  })
+  .meta({ title: 'POST /v1/bots/:id/check-answers' })
+export type CheckBotAnswersData = z.infer<typeof checkBotAnswersData>
 
 // ---------------------------------------------------------------------------
 // 平台进度（add-platform-progress D3、D5、D7）：只给本人。
@@ -3106,6 +3179,15 @@ export const ENDPOINTS = {
     userOnly: true,
     request: restoreBotRequest,
     response: restoreBotData,
+  },
+  'bots-check-answers': {
+    method: 'POST',
+    path: '/v1/bots/:id/check-answers',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: checkBotAnswersRequest,
+    response: checkBotAnswersData,
   },
   // 角色凭据唯一的签发入口（D3）：角色记录只能由这里产生。
   'role-credentials-issue': {

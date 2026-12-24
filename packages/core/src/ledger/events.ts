@@ -39,6 +39,7 @@ import {
   HANDOFF_NOTE_MAX,
   normalizedField,
   onBehalfOf,
+  platformAnswer,
   SUBMISSION_SUMMARY_MAX,
   submissionId,
   TRIAL_FINISH_REASONS,
@@ -267,10 +268,12 @@ export const eventPayloads = {
       .meta({ description: '是否本人确认：提交人或代交对象是签收人时为真（中枢推导）' }),
     note: z.string().min(1).max(DECISION_TEXT_MAX).optional().meta({ description: '签收备注' }),
     ...TASK_ACCEPTED_EXTENSION,
+    platform_answer: platformAnswer.optional(),
   }),
   'task.returned': z.strictObject({
     submission_id: submissionId,
     reason: z.string().min(1).max(DECISION_TEXT_MAX).meta({ description: '退回原因' }),
+    platform_answer: platformAnswer.optional(),
   }),
   // 查过就完成（add-auto-accept D1、D5）：只引用结果单与取证的第几次，不重复存检查结果。
   'task.auto_accepted': z.strictObject({
@@ -439,7 +442,7 @@ export const eventPayloads = {
   'task.requeued': z.strictObject({
     reason: z.enum(['lease_expired', 'manual', 'input', 'owner_return']).meta({
       description:
-        'lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的交付任务（add-auto-accept D4）',
+        'lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务',
     }),
     pr_event_seq: z
       .number()
@@ -452,9 +455,9 @@ export const eventPayloads = {
     policy_version: policyVersionSchema.optional(),
     note: z.string().optional(),
     wake_plan: wakePlanField,
-    submission_id: submissionId
-      .optional()
-      .meta({ description: 'reason 为 owner_return 时：退回的是哪份自动完成的结果单' }),
+    submission_id: submissionId.optional().meta({
+      description: 'reason 为 owner_return 时：退回的是哪份结果单（自动完成的，或在平台上签收的）',
+    }),
     return_reason: z
       .string()
       .min(1)
@@ -1055,7 +1058,7 @@ export function checkTaskEvent(
   }
   if (event.type === 'task.requeued' && current !== null) {
     const reason = (event.payload as EventPayload<'task.requeued'>).reason
-    // done 只能因名单内用户的 PR 评论恢复（input，托管），或使用者退回自动完成（owner_return，交付）；failed 可手动重试或因评论恢复。
+    // done 只能因名单内用户的 PR 评论恢复（input，托管），或使用者退回自动完成、撤回平台签收（owner_return，交付）；failed 可手动重试或因评论恢复。
     const expected =
       current === 'done'
         ? ['input', 'owner_return']

@@ -397,7 +397,11 @@ export function wakeTargets(
     event.type === 'task.unblocked' &&
     event.actor === USER_ACTOR &&
     replyPayload.safeParse(event.payload).success
-  const returned = event.type === 'task.returned' && event.actor === USER_ACTOR
+  // 从平台读来的退回不叫醒（add-platform-signoff D9）：本人就在平台上答的，bot 看得到。
+  const returned =
+    event.type === 'task.returned' &&
+    event.actor === USER_ACTOR &&
+    (event.payload as { platform_answer?: unknown }).platform_answer === undefined
   if ((answered || returned) && task.claim) {
     const role = registered(task.claim.claimant)
     if (!role || !canSeeTask(role, task.task)) return []

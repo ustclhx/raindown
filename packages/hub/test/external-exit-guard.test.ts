@@ -91,6 +91,7 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'bots-export': userOnly,
   'bots-restore-plan': userOnly,
   'bots-restore': userOnly,
+  'bots-check-answers': userOnly,
   'role-credentials-issue': config,
   'role-credentials-revoke': config,
   'role-trials-create': config,
