@@ -1,6 +1,4 @@
-import { homedir } from 'node:os'
-import { LOCAL_COMMAND_KILL_GRACE_MS } from '../local-command/limits.ts'
-import { runLocalCommand } from '../local-command/run.ts'
+import { JSON_COMMAND_LIMITS, jsonCommandRound } from '../local-command/json.ts'
 import { type MappedItem, Mismatch, mapItem } from './map.ts'
 import { listAt, valuesAt } from './paths.ts'
 import { CURSOR_ARG } from './schema.ts'
@@ -15,14 +13,12 @@ import type {
 
 /**
  * 读一轮平台上的进度（add-platform-progress D1–D3）：先把没关的一页页读完，再读最近变化的一页。
- * 任何一步不成，整份不给。命令的输出只在这里解析，错误输出直接丢弃，都不进说明。
+ * 任何一步不成，整份不给。命令怎么运行、输出怎么解析见 `local-command/json.ts`；输出不进说明。
  */
 
 export const PROGRESS_LIMITS: ProgressLimits = {
-  commandMs: 30_000,
-  totalMs: 60_000,
+  ...JSON_COMMAND_LIMITS,
   pages: 10,
-  bytes: 4 * 1024 * 1024,
 }
 
 type Command = ProgressFailure['command']
@@ -84,41 +80,11 @@ type Run = (command: Command, argv: readonly string[]) => Promise<unknown>
 
 /** 依次运行这一轮的命令，共用整轮的时限与输出上限；返回解析好的输出。 */
 function runner(o: ReadProgressOptions): Run {
-  const limits = { ...PROGRESS_LIMITS, ...o.limits }
-  const deadline = performance.now() + limits.totalMs
-  let bytes = 0
+  const round = jsonCommandRound(o)
   return async (command, argv) => {
-    const stop = (reason: ProgressFailure['reason']) => new Unread({ reason, command })
-    if (o.signal?.aborted) throw stop('stopped')
-    const left = Math.min(limits.commandMs, deadline - performance.now())
-    if (left <= 0) throw stop('timeout')
-    const chunks: Buffer[] = []
-    const child = runLocalCommand({
-      command: argv,
-      home: o.home ?? homedir(),
-      env: o.env ?? process.env,
-      timeoutMs: left,
-      killGraceMs: LOCAL_COMMAND_KILL_GRACE_MS,
-      onStdout(chunk) {
-        bytes += chunk.length
-        if (bytes <= limits.bytes) chunks.push(chunk)
-        else void child.stop()
-      },
-    })
-    const abort = () => void child.stop()
-    o.signal?.addEventListener('abort', abort, { once: true })
-    const result = await child.done
-    o.signal?.removeEventListener('abort', abort)
-    if (o.signal?.aborted) throw stop('stopped')
-    if (bytes > limits.bytes) throw stop('output_too_large')
-    if (result === 'timeout') throw stop('timeout')
-    if (result === 'spawn_failed') throw stop('command_not_started')
-    if (result !== 'ok') throw stop('command_failed')
-    try {
-      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))
-    } catch {
-      throw stop('output_invalid')
-    }
+    const read = await round(argv)
+    if (!read.ok) throw new Unread({ reason: read.reason, command })
+    return read.output
   }
 }
 
