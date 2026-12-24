@@ -491,6 +491,12 @@ export const reportsDailyRequest = z
     message: 'date 与 today 只能给一个',
   })
   .meta({ title: 'GET /v1/reports/daily 查询参数' })
+/** 没等到回答就自动完成的任务的那一问（显示用）。 */
+export const reportTaskQuestion = z.strictObject({
+  text: z.string().meta({ description: '最后一问，写成一行，太长的截短' }),
+  count: z.number().int().min(1).meta({ description: '一共几问没等到回答' }),
+  external: z.boolean().meta({ description: '这一问带外部内容' }),
+})
 export const reportsDailyData = z
   .strictObject({
     report: reportDailyPayload.nullable().meta({ description: '这一天还没有日报时为 null' }),
@@ -498,6 +504,9 @@ export const reportsDailyData = z
     digest_time: z.string().meta({ description: '现在设的每天算日报的时间（HH:MM）' }),
     task_titles: z.record(taskId, z.string()).meta({
       description: '日报里自动完成的任务的标题（显示时按编号现取，不在日报里存）',
+    }),
+    task_questions: z.record(taskId, reportTaskQuestion).meta({
+      description: '日报里没等到回答就自动完成的任务：最后一问与一共几问（显示时现取）',
     }),
   })
   .meta({ title: 'GET /v1/reports/daily' })

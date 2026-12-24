@@ -1,7 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { fail, ok, type Result, raindownPaths, runTasksDir, taskRunDir } from '@raindown/core'
+import {
+  fail,
+  ok,
+  type Result,
+  raindownPaths,
+  redactThenClip,
+  runTasksDir,
+  taskRunDir,
+} from '@raindown/core'
 import { z } from 'zod'
 import { type CommandRunner, execRunner } from './codex-orca/orca.ts'
 import { UNTRUSTED_CHECKOUT_ENV, untrustedCheckoutConfig } from './github.ts'
@@ -264,7 +272,7 @@ export async function ensureSealedClone(
     extra?: Parameters<typeof git>[4],
   ) => {
     const r = await git(i, cwd, args, pin, extra)
-    if (!r.ok) throw new Error(`${what}失败：${r.stderr.trim().slice(0, 500)}`)
+    if (!r.ok) throw new Error(`${what}失败：${redactThenClip(r.stderr.trim(), 500)}`)
     return r.stdout
   }
   try {

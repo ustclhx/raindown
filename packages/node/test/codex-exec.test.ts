@@ -24,6 +24,7 @@ import {
   type TaskRecovery,
   taskResult,
 } from '@raindown/core'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import { codexTaskMcpConfig } from '../src/codex-home.ts'
 import {
   type CodexExecOptions,
@@ -548,7 +549,7 @@ describe('codex-exec 无头执行器', () => {
       const reply = await b.api<{ ok: boolean; data: { requeued: boolean } }>(
         'POST',
         `/v1/tasks/${id}/reply`,
-        { kind: 'text', text: '3' },
+        { block_seq: askedSeq(b.ledger.taskEvents(id)), kind: 'text', text: '3' },
       )
       expect(reply).toMatchObject({ ok: true, data: { requeued: true } })
       const running = await until(id, 'running')

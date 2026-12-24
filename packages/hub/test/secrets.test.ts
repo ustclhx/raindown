@@ -28,6 +28,7 @@ import {
   runHub,
   SecretRedactor,
 } from '../src/index.ts'
+import { askedSeq } from './asked-seq.ts'
 
 // 测试里不写像真密钥的字面量：运行时拼接出形似 Telegram bot token 的值。
 const fakeBotToken = () => `${'7'.repeat(10)}:${['AAH', 'not', 'real', 'x'.repeat(24)].join('')}`
@@ -324,7 +325,11 @@ describe('中枢集成', () => {
     const taskId = (created.data as unknown as { task: { id: string } }).task.id
     const replied = await call(
       `/v1/tasks/${taskId}/reply`,
-      { kind: 'text', text: `用这个 ${ghToken} 推送` },
+      {
+        block_seq: askedSeq((await call(`/v1/tasks/${taskId}`)).data.events as never),
+        kind: 'text',
+        text: `用这个 ${ghToken} 推送`,
+      },
       'user',
     )
     expect(replied.ok).toBe(true)

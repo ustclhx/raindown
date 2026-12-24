@@ -17,6 +17,7 @@ import {
   taskResult,
 } from '@raindown/core'
 import { createTaskService } from '../../hub/src/index.ts'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import type { NodeClock } from '../src/clock.ts'
 import {
   type ClaudeQueryFn,
@@ -888,6 +889,7 @@ async function heldCleanupBench() {
     // 等执行器走到清理（读审查元数据等真实文件操作在虚拟时钟之外进行）。
     await cleanupReached
     const sent = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${id}/reply`, {
+      block_seq: askedSeq(b.ledger.taskEvents(id)),
       kind: 'text',
       text: '用 main',
     })

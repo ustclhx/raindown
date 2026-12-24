@@ -11,6 +11,7 @@ import {
   type ClaimView,
   type CreateTaskData,
   canClaimTask,
+  canonicalJson,
   canSeeTask,
   checkAssignee,
   checkContractSecrets,
@@ -27,6 +28,7 @@ import {
   deliveryReportKeys,
   deliveryReportRequest,
   deriveProvenance,
+  type EventPayload,
   type EvidenceAck,
   evidenceAckProblem,
   evidenceStatusOf,
@@ -96,7 +98,7 @@ import {
 } from '@raindown/core'
 import type { z } from 'zod'
 import type { Settlement } from '../ledger/observation-checks.ts'
-import { knownSecretRedactor } from '../ledger/scrub.ts'
+import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
 import { isReservedIdempotencyKey } from '../ledger/task-rules.ts'
 import { generateTaskId, type WorkspaceCheck } from '../ledger/tasks.ts'
@@ -610,6 +612,24 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     if (task.contract.kind !== 'delivery') return wrongKind(id)
     if (!task.deliverable) return fail('failure', 'internal_error', '交付任务缺少固定的约定副本')
     return ok(task as DeliveryTaskView)
+  }
+
+  /** 重发的提问或报卡住和当前这次卡住内容相同时，返回当前这次的序号；按入账的样子（脱敏之后）比。 */
+  const sameBlockSeq = (id: string, draft: EventInput): number | null => {
+    const current = ledger.taskEvents(id).findLast((e) => e.type === 'task.blocked')
+    if (current?.type !== 'task.blocked' || draft.type !== 'task.blocked') return null
+    const content = (payload: unknown) => {
+      const p = payload as EventPayload<'task.blocked'>
+      return canonicalJson({
+        reason: p.reason,
+        message: p.message,
+        question: p.question ?? null,
+        missing: p.missing ?? null,
+        tried: p.tried ?? null,
+      })
+    }
+    const sent = scrubPayload('task.blocked', draft.payload, registeredSecrets)
+    return content(sent) === content(current.payload) ? current.seq : null
   }
 
   const writeExpiry = (task: TaskView, claim: ClaimView, at: number) =>
@@ -1483,10 +1503,17 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           status: task.status,
         })
       const base = { task_id: id, workspace: task.workspace }
+      // 提问或报卡住之后持有人又来上报，就是它没等回答接着做了（add-platform-signoff D1）：同批先写恢复，
+      // 再照进行中处理；试单不适用，领取到期的在上面已经拒绝。
+      const resuming = task.status === 'blocked' && !isTrial(task)
+      const canReport = task.status === 'running' || resuming
+      const resume: EventInput[] = resuming
+        ? [{ ...base, type: 'task.unblocked', payload: { resumed: true } }]
+        : []
 
       if (report.status !== 'ready') {
         if (!active()) return inactive()
-        if (task.status !== 'running') return notRunning()
+        if (!canReport) return notRunning()
         let draft: EventInput
         // 带自由文字的上报按写入者打来源标记（D12），由中枢算，请求里不能带。
         const mark = (kind: 'question' | 'blocked' | 'failed') => {
@@ -1527,8 +1554,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             payload: { message: report.reason ?? report.summary, ...mark('failed') },
           }
         }
-        const written = ledger.append(draft, { actor, at })
-        return written.ok ? ok({ seq: written.data.seq }) : written
+        const repeated = task.status === 'blocked' ? sameBlockSeq(id, draft) : null
+        if (repeated !== null) return ok({ seq: repeated })
+        const written = ledger.appendMany([...resume, draft], { actor, at })
+        return written.ok ? ok({ seq: (written.data.at(-1) as { seq: number }).seq }) : written
       }
 
       // D17 第 4 步：规范化；有结构问题时禁止查键。
@@ -1570,7 +1599,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
 
       // D17 第 5 步：新提交。
       if (!active()) return inactive()
-      if (task.status !== 'running') return notRunning()
+      if (!canReport) return notRunning()
       const intake = runChecks('intake', spec, normalized.sheet, registry)
       const problems = collectProblems(normalized, intake, spec, { registeredSecrets })
       if (problems.length > 0 || digest === undefined || key === undefined) {
@@ -1611,6 +1640,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         evidence: { outcome: 'pending' },
       })
       const drafts: EventInput[] = [
+        ...resume,
         submitted,
         { ...base, type: 'task.checked', payload: { submission_id: submissionId, results } },
         // 普通的活查过就完成（add-auto-accept D1）：不用亲自看、检查全过的同批写自动完成；
@@ -1629,7 +1659,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       ]
       const written = ledger.appendMany(drafts, {
         actor,
-        actors: [actor, ...drafts.slice(1).map(() => 'hub')],
+        actors: drafts.map((_, i) => (i <= resume.length ? actor : 'hub')),
         at,
       })
       if (!written.ok) return written
@@ -1637,7 +1667,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const sub = ledger.taskSubmissions(id).find((s) => s.submission_id === submissionId)
       if (!after || !sub) return fail('failure', 'internal_error', '结果单写入后不可见')
       return ok({
-        seq: (written.data[0] as { seq: number }).seq,
+        seq: (written.data[resume.length] as { seq: number }).seq,
         submission: exitReceipt(exitReaderOf(caller), {
           ...receiptOf(sub, after.status, false, settlementOf(sub)),
           duplicate: false,

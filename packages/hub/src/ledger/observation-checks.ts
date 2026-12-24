@@ -915,6 +915,18 @@ export function createObservationChecks(q: {
         )
           return invalid('日报提醒必须对应同批在先且需要提醒的日报')
       }
+      if (e.type === 'task.unblocked' && e.payload.resumed) {
+        const next = written[i + 1]
+        if (
+          next?.task_id !== e.task_id ||
+          next?.actor !== e.actor ||
+          (next.type !== 'task.submitted' &&
+            next.type !== 'task.blocked' &&
+            next.type !== 'task.failed')
+        ) {
+          return invalid('持有人接着做要与它这次上报同批写入，并紧接在上报之前')
+        }
+      }
       if (e.type === 'task.auto_accepted') {
         // 自动完成只跟在刚写下的检查或取证通过之后，同一批里写（add-auto-accept D1、D2）。
         const prev = written[i - 1]

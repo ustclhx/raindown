@@ -8,6 +8,7 @@ import {
 } from '../src/delivery/expiry.ts'
 import { openLedger, runHub, systemClock } from '../src/index.ts'
 import { createEvery } from '../src/scheduling/every.ts'
+import { askedSeq } from './asked-seq.ts'
 import { deliveryEnv, type Env } from './delivery-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import {
@@ -97,7 +98,11 @@ describe('截止时间', () => {
     t.set('12:00')
     expect(sweepExpiredClaims(t.e.store, t.clock)).toBe(0)
     t.set('13:20')
-    const answered = await t.e.post(`/v1/tasks/${id}/reply`, { kind: 'text', text: 'A' })
+    const answered = await t.e.post(`/v1/tasks/${id}/reply`, {
+      block_seq: askedSeq(t.e.store.taskEvents(id)),
+      kind: 'text',
+      text: 'A',
+    })
     expect(answered.status).toBe(200)
     expect(t.due(id)).toBe(iso('14:00'))
     expect(t.e.store.rebuild().ok).toBe(true)
@@ -133,7 +138,13 @@ describe('截止时间', () => {
     expect(asked.status).toBe(200)
     t.set('15:00')
     expect(
-      (await t.e.post(`/v1/tasks/${id}/reply`, { kind: 'text', text: '在共享盘' })).status,
+      (
+        await t.e.post(`/v1/tasks/${id}/reply`, {
+          block_seq: askedSeq(t.e.store.taskEvents(id)),
+          kind: 'text',
+          text: '在共享盘',
+        })
+      ).status,
     ).toBe(200)
     expect(t.due(id)).toBe(iso('15:10'))
     t.setMs(at('15:10') - 1)

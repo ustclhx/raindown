@@ -45,7 +45,7 @@ const SAMPLE_INPUTS: Record<string, Json> = {
   task_handoff: { id: 't-parity', mode: 'takeover', seen_claim: 'c-0123456789abcdef' },
   task_return: { id: 't-parity', reason: '证据不全', submission_id: 's-0123456789abcdef' },
   // text / approve / deny 三选一，schema 采样器无法推断。
-  task_reply: { id: 't-parity', text: '好的' },
+  task_reply: { id: 't-parity', text: '好的', block_seq: 1 },
   // PR 链接带正则；只给本人：命令行非本人 user_only，MCP 不提供。
   task_unsubscribe: { id: 't-parity', pr: 'https://github.com/acme/demo/pull/7' },
   kb_journal: { text: '一致性测试日志', workspace: 'ws/product-res' },

@@ -204,9 +204,13 @@ test('外部问题在收件箱和局部刷新里标明来源，选项答复不�
       expect((await page.text()).includes(MARK)).toBe(false)
     }
   }
-  const option = /name="_option" value="([^"]+)"/.exec((await e.get(`/ui/tasks/${id}`)).html)?.[1]
+  const asking = (await e.get(`/ui/tasks/${id}`)).html
+  const option = /name="_option" value="([^"]+)"/.exec(asking)?.[1]
   if (!option) throw new Error('没有选项按钮')
-  const replied = await e.post(`/ui/tasks/${id}/reply`, { _option: option })
+  const replied = await e.post(`/ui/tasks/${id}/reply`, {
+    _block: e.hidden(asking, '_block'),
+    _option: option,
+  })
   expect(replied.status).toBe(303)
   for (const suffix of ['', '?section=history']) {
     const r = await e.roleCall(TB, 'GET', path + suffix)

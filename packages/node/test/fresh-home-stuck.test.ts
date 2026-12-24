@@ -14,6 +14,7 @@ import {
 } from '@raindown/core'
 import { type RunningHub, runHub } from '@raindown/hub'
 import type { ChannelMessage } from '../../hub/src/channels/types.ts'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import { MemoryChannel, specOf } from '../../hub/test/channel-fixtures.ts'
 import {
   ActivityQueue,
@@ -176,7 +177,11 @@ test('worker 提问卡住：条目直接给本人，没有别的任务；本人�
   expect(item?.title).not.toMatch(/supervisor|主管/)
 
   expect(item?.pushed_at).toBeString()
-  await api('POST', `/v1/tasks/${task.id}/reply`, { kind: 'text', text: '用 A' })
+  await api('POST', `/v1/tasks/${task.id}/reply`, {
+    block_seq: askedSeq(stuck.events),
+    kind: 'text',
+    text: '用 A',
+  })
   const { events } = await until(
     () => show(task.id),
     (r) => r.task.status === 'done',

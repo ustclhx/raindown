@@ -822,7 +822,17 @@ async function runSeed(seed: number) {
           )
         }
         const anyHandoff = () => handoff(pick(['takeover', 'reassign', 'release'] as const))
-        switch (s) {
+        // 提问或卡住之后持有人没等回答就接着上报（add-platform-signoff D1）：同批先写恢复。
+        const resuming = s === 'blocked' && task?.blocked?.reason !== 'claim_expired' && chance(0.3)
+        const writeHeld = (kind: string, events: EventInput[], actors: string[]) =>
+          resuming
+            ? write(
+                `resumed+${kind}`,
+                [{ ...base, type: 'task.unblocked', payload: { resumed: true } }, ...events],
+                [holder, ...actors],
+              )
+            : write(kind, events, actors)
+        switch (resuming ? 'running' : s) {
           case 'queued': {
             if (chance(0.1)) {
               cancel()
@@ -912,15 +922,19 @@ async function runSeed(seed: number) {
             break
           }
           case 'running': {
-            const op = pick([
-              'submit',
-              'submit',
-              'question',
-              'failed',
-              'cancelled',
-              'handoff',
-              'expire',
-            ] as const)
+            const op = pick(
+              resuming
+                ? (['submit', 'question', 'failed'] as const)
+                : ([
+                    'submit',
+                    'submit',
+                    'question',
+                    'failed',
+                    'cancelled',
+                    'handoff',
+                    'expire',
+                  ] as const),
+            )
             if (op === 'expire' && claim?.due_at && claim.paused_at === null) {
               // 时钟走过截止时间后由中枢写到期。
               const wait = Date.parse(claim.due_at) - now.peek()
@@ -954,7 +968,7 @@ async function runSeed(seed: number) {
                     : automatedCred(roleId, ++credCounter)
                 : { kind: 'user' as const }
               const onBehalfOf = roleId && kind === 'human' ? 'user' : null
-              write(
+              writeHeld(
                 `task.submitted+checked${t.plain ? '+auto_accepted' : ''}${roleId ? '(role)' : ''}`,
                 [
                   {
@@ -1002,7 +1016,7 @@ async function runSeed(seed: number) {
                 t.plain ? [holder, 'hub', 'hub'] : [holder, 'hub'],
               )
             } else if (op === 'question')
-              write(
+              writeHeld(
                 'task.blocked(delivery)',
                 [
                   {
@@ -1017,13 +1031,13 @@ async function runSeed(seed: number) {
                     },
                   },
                 ],
-                holder,
+                [holder],
               )
             else if (op === 'failed')
-              write(
+              writeHeld(
                 'task.failed(delivery)',
                 [{ ...base, type: 'task.failed', payload: { message: '做不了' } }],
-                holder,
+                [holder],
               )
             else cancel()
             break
@@ -1491,6 +1505,11 @@ describe('性质：增量投影 == 重建投影', () => {
       'task.returned',
       'task.blocked(delivery)',
       'task.replied+unblocked(delivery)',
+      'resumed+task.submitted+checked',
+      'resumed+task.submitted+checked(role)',
+      'resumed+task.submitted+checked+auto_accepted',
+      'resumed+task.blocked(delivery)',
+      'resumed+task.failed(delivery)',
       'task.failed(delivery)',
       'task.requeued(delivery)',
       'task.cancelled(delivery)',

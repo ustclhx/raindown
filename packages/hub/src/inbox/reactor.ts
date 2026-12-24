@@ -239,7 +239,7 @@ function blockedBody(message: string, tail: readonly string[] | undefined): stri
 }
 
 /** 任务卡住类条目（提问等卡住、领取到期）的源事件 seq；其他条目返回 NaN。 */
-function holdSourceSeq(itemId: string): number {
+export function holdSourceSeq(itemId: string): number {
   if (itemId.startsWith('blk.') || itemId.startsWith('exp.')) return Number(itemId.slice(4))
   return Number.NaN
 }

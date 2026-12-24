@@ -26,6 +26,7 @@ import {
   type ProgressEntry,
   passedCheckLabels,
   type ReportQuestion,
+  resumedText,
   SELF_CLOSING_TEXT,
   SKILLS_PER_TASK_MAX,
   type SubmissionView,
@@ -777,6 +778,8 @@ export interface DecisionDraft {
 }
 
 export interface BlockedInfo {
+  /** 现在这一问（或这次卡住）在账本里的序号：回答和重试都带上它，问题变了就不算数。 */
+  seq: number
   reason: string
   message: string
   question: ReportQuestion | null
@@ -860,8 +863,12 @@ export interface TaskPageModel {
   /** 现在的持有人（领取人，或待领时指给的角色）按领取规则已不能继续时的角色标识（D11）；其余为 null。 */
   holder_ineligible: string | null
   blocked: BlockedInfo | null
+  /** 没等到你回答就接着做了的最后一问（或卡住说明）和一共几次；没有为 null。 */
+  resumed: { text: string; actor: string; count: number } | null
   /** 托管任务卡住、在等你时能做什么：批准或驳回，或者重试；回复总能写。其余情况为 null。 */
-  managed: { blockSeq: number; approval: boolean; retry: boolean } | null
+  managed: { approval: boolean; retry: boolean } | null
+  /** 回答没发出去时写着的文字；没有为空。 */
+  reply_draft: string
   /** 托管任务每次执行的明细（排查用）；交付任务为空。 */
   attempts: TaskAttempt[]
   /** 托管任务的结果：没结束，或没有可写的为 null；交付任务看结果单。 */
@@ -870,7 +877,7 @@ export interface TaskPageModel {
   run_note: string | null
   /** 托管任务的经过，最近的在最前；交付任务为空。 */
   story: StoryEntry[]
-  /** 进行中且有本人的有效领取时的交结果表单。 */
+  /** 本人领着、正在做或提问后没等到回答时的交结果表单。 */
   submit: SubmitFormModel | null
   /** 当前待验收的结果单（签收、退回针对它）。 */
   pending: string | null
@@ -1040,7 +1047,7 @@ const CheckLine: FC<{ result: CheckResult }> = ({ result }) => (
 )
 
 /** 角色写来、可能来自外部的文字（D12）：折叠起来并标明，点开才看。不带外部内容时原样显示。 */
-const external = (on: boolean, body: Child): Child =>
+export const external = (on: boolean, body: Child): Child =>
   on ? (
     <details class="external" data-external="true">
       <summary>来自外部的内容，点开查看</summary>
@@ -1306,6 +1313,7 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
     >
       <input type="hidden" name="_claim" value={form.claim_id} />
       <input type="hidden" name="_key" value={form.key} />
+      {task.status === 'blocked' ? <h3>或者不等回答，直接交结果</h3> : null}
       <Problems list={form.problems.other} />
       <div
         class={`form-field${form.problems.summary.length > 0 ? ' has-problem' : ''}`}
@@ -1335,7 +1343,7 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
           problems={form.problems.fields.get(f.name)}
         />
       ))}
-      <button type="submit" class="btn primary">
+      <button type="submit" class={`btn ${task.status === 'blocked' ? 'secondary' : 'primary'}`}>
         交结果
       </button>
     </form>
@@ -1545,7 +1553,7 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
       class="task-form"
       data-form="reply"
     >
-      {model.managed ? <input type="hidden" name="_block" value={model.managed.blockSeq} /> : null}
+      <input type="hidden" name="_block" value={model.blocked?.seq} />
       {model.blocked?.question
         ? external(
             model.external,
@@ -1571,7 +1579,9 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
               ? '或者写几句，让它带着你的话接着做'
               : '回复内容'}
       </label>
-      <textarea id="f-reply" name="_text" rows={3} maxlength={16384} />
+      <textarea id="f-reply" name="_text" rows={3} maxlength={16384}>
+        {model.reply_draft}
+      </textarea>
       <button type="submit" class={`btn ${approval || second ? 'secondary' : 'primary'}`}>
         {approval ? '不批准并发送' : '发送回复'}
       </button>
@@ -1584,12 +1594,13 @@ const RETRY_FIRST: ReadonlySet<string> = new Set(['crashed', 'node_lost', 'workd
 /** 托管任务卡住时的操作：看板"去处理"的落点。回复、批准或驳回、重试；其他状态没有操作。 */
 const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
   const m = model.managed
-  if (!m) return null
+  const blockSeq = model.blocked?.seq
+  if (!m || blockSeq === undefined) return null
   // 工具已经不在了：先给重试，回复放后面，免得以为非得写点什么才能继续。
   const retryFirst = m.retry && RETRY_FIRST.has(model.blocked?.reason ?? '')
   const retry = m.retry ? (
     <ActionButton
-      blockSeq={m.blockSeq}
+      blockSeq={blockSeq}
       task={model.task}
       action="retry"
       label="重试（重新做一次）"
@@ -1612,14 +1623,14 @@ const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
       {m.approval ? (
         <>
           <ReplyKindButton
-            blockSeq={m.blockSeq}
+            blockSeq={blockSeq}
             task={model.task}
             kind="approve"
             label="批准"
             tone="primary"
           />
           <ReplyKindButton
-            blockSeq={m.blockSeq}
+            blockSeq={blockSeq}
             task={model.task}
             kind="deny"
             label="驳回"
@@ -1781,8 +1792,8 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
           tone={taskAssignee(task) !== null ? 'secondary' : 'primary'}
         />
       ) : null}
-      {model.submit ? <SubmitForm task={task} form={model.submit} /> : null}
       {task.status === 'blocked' && !expired ? <ReplyForm model={model} /> : null}
+      {model.submit ? <SubmitForm task={task} form={model.submit} /> : null}
       {model.pending ? (
         <>
           <WhyYou model={model} evidence={evidence} />
@@ -2161,6 +2172,19 @@ const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null; external: bo
       </section>
     )
   ) : null
+
+/** 提问或报卡住之后，没等到你回答就接着做了：写明这件事，附上那一问。 */
+const ResumedNotice: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const r = model.resumed
+  if (!r) return null
+  return (
+    <section class="resumed" data-section="resumed">
+      <h2>{resumedText(r.actor)}</h2>
+      {external(model.external, <p>{r.text}</p>)}
+      {r.count > 1 ? <p class="summary">一共 {r.count} 次，这是最后一次。</p> : null}
+    </section>
+  )
+}
 
 /**
  * 通知后没人来领（D13）：任务仍在待领，指给的角色之后来领照样能领；使用者可以转给别人、自己领或取消。
@@ -2630,6 +2654,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
             dueAt={model.claims.at(-1)?.due_at ?? null}
             external={model.external}
           />
+          <ResumedNotice model={model} />
           <ReturnedNotice model={model} />
           {model.progress ? <TaskProgressSection progress={model.progress} now={now} /> : null}
           <PickupOverdue model={model} />

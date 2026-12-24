@@ -35,7 +35,7 @@ import {
   type RoleKind,
   readScope,
   redactLines,
-  redactSecrets,
+  redactThenClip,
   renderRecoveryPrompt,
   renderTaskInputs,
   renderWorkerTaskPrompt,
@@ -403,9 +403,7 @@ const SUMMARY_MAX = 16_000
 const INPUT_SUMMARY_MAX = 500
 const STDERR_KEEP = 20
 
-/** 截断后脱敏，再截断到 max（与 sanitizeMessage 同序）。 */
-const safe = (text: string, max: number) =>
-  clipText(redactSecrets(clipText(text, Math.max(max * 4, 4000))), max)
+const safe = redactThenClip
 
 /** 工具输入的一句话摘要：常见工具取关键字段，其余取 JSON。已脱敏、限长。 */
 export function summarizeToolInput(toolName: string, input: Record<string, unknown>): string {

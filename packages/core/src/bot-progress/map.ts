@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { clipText, redactKnownSecrets, redactSecrets } from '../ledger/redact.ts'
+import { redactSecrets, redactThenClip } from '../ledger/redact.ts'
 import { valuesAt } from './paths.ts'
 import { progressTime } from './schema.ts'
 import type { BotProgressConfig, ProgressFailure, ProgressField, ProgressItem } from './types.ts'
@@ -18,11 +18,8 @@ const invalid = (field: ProgressField) => new Mismatch({ reason: 'field_invalid'
 /** 每一项文字的上限。 */
 export const PROGRESS_TEXT_MAX = 500
 const ID_MAX = 200
-/** 遮蔽只看这么长：比上限长得多，截短的地方不会正好切断一个密钥而认不出来。 */
-const REDACT_WINDOW = 16 * 1024
 
-const clean = (text: string, max = PROGRESS_TEXT_MAX): string =>
-  clipText(redactSecrets(clipText(redactKnownSecrets(text), REDACT_WINDOW)), max)
+const clean = (text: string, max = PROGRESS_TEXT_MAX): string => redactThenClip(text, max)
 
 /** 中枢生成的任务编号（`generateTaskId`），前后不能还连着编号用的字符。 */
 const TASK_ID_RE = /(?<![A-Za-z0-9_-])t-\d{8}-\d{6}-[0-9a-f]{6}(?![A-Za-z0-9_-])/g

@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { taskShowResponse } from '@raindown/core'
 import { createTaskService } from '../src/index.ts'
+import { askedSeq } from './asked-seq.ts'
 import {
   anyRole,
   contractInput,
@@ -39,7 +40,13 @@ async function setup() {
       sys,
     ),
   )
-  must(tasks.replyTask(task.id, { kind: 'text', text: '继续' }, { actor: 'user' }))
+  must(
+    tasks.replyTask(
+      task.id,
+      { block_seq: askedSeq(temporary.store.taskEvents(task.id)), kind: 'text', text: '继续' },
+      { actor: 'user' },
+    ),
+  )
   return { tasks, task, ledger: temporary.store }
 }
 

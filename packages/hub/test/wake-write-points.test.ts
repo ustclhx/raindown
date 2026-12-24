@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { loadPrincipal, type Principal, type Result } from '@raindown/core'
+import { askedSeq } from './asked-seq.ts'
 import { startGuardHub } from './guard-harness.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import {
@@ -138,6 +139,21 @@ const claimAndFail = async (h: WakeHub, n: number, id: string) => {
 
 const statusOf = async (h: WakeHub, id: string) =>
   (await h.call('GET', `/v1/tasks/${id}`, h.userToken)).body.data.task.status as string
+
+test('提问后没等回答就接着交单：不叫醒持有人', async () => {
+  const rx = startReceiver()
+  cleanups.push(() => rx.stop())
+  const h = await startWakeHub(roots, [{ id: 'aa', n: 2, wake: wakeOf(rx, 'aa') }])
+  cleanups.push(() => h.stop())
+  const id = await userCreate(h, 'aa')
+  await rx.nth('aa', 1)
+  const c = await claimAs(h, 2, id)
+  await askAs(h, 2, id, c)
+  await submitAs(h, 2, id, c)
+  // 正向对照：再建一张会叫醒一次；中间没有多出来的。
+  await control(h, 'aa')
+  expect(rx.count('aa')).toBe(2)
+})
 
 describe('建单', () => {
   test('本人建单通知返回 500，仍按入队时的计划提醒一次', async () => {
@@ -723,6 +739,7 @@ describe('什么算有活', () => {
     })
     expect(asked.status).toBe(200)
     const replied = await h.call('POST', `/v1/tasks/${id}/reply`, h.userToken, {
+      block_seq: askedSeq((await h.call('GET', `/v1/tasks/${id}`, h.userToken)).body.data.events),
       kind: 'text',
       text: 'A',
     })

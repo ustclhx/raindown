@@ -20,6 +20,7 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
     return n ? `结果单有 ${n} 个问题，还没有提交。请按下面的红字改好后再提交。` : e.message
   },
   stale_submission: () => '这份结果单已经不是当前的那份了，请先看下面最新的结果单再操作。',
+  stale_question: () => '它又问了新的问题，刚才的回答没有发出去。请看过下面现在这一问再答。',
   not_verifying: () => STATE_CHANGED,
   not_claimable: () => STATE_CHANGED,
   not_running: () => STATE_CHANGED,

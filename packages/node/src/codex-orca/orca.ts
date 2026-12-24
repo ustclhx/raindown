@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { fail, ok, type Result } from '@raindown/core'
+import { fail, ok, type Result, redactThenClip } from '@raindown/core'
 import { z } from 'zod'
 import { executorEnv } from '../env.ts'
 import { checkWorkingDirectory } from '../workdir.ts'
@@ -209,7 +209,7 @@ export function parseOrcaOutput<T>(
   try {
     json = JSON.parse(out.stdout)
   } catch {
-    const detail = (out.stderr || out.stdout).trim().slice(0, 500)
+    const detail = redactThenClip((out.stderr || out.stdout).trim(), 500)
     if (out.code !== 0) {
       return fail('failure', 'orca_failed', `orca ${what} 失败（退出码 ${out.code}）：${detail}`)
     }
@@ -386,7 +386,7 @@ export function createGhCli(options: GhCliOptions = {}): GhCli {
         return fail('failure', 'gh_failed', `gh pr list 无法执行：${(err as Error).message}`)
       }
       if (out.code !== 0) {
-        const detail = (out.stderr || out.stdout).trim().slice(0, 500)
+        const detail = redactThenClip((out.stderr || out.stdout).trim(), 500)
         return fail('failure', 'gh_failed', `gh pr list 失败（退出码 ${out.code}）：${detail}`)
       }
       let json: unknown

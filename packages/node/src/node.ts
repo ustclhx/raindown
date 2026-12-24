@@ -9,7 +9,6 @@ import {
   assessIsolation,
   type CompleteLeaseRequest,
   clipTail,
-  clipText,
   DEFAULT_NO_PROGRESS_MINUTES,
   type DeliveredInput,
   type DeliveredReply,
@@ -38,6 +37,7 @@ import {
   raindownPaths,
   readRaindownEnv,
   redactLines,
+  redactThenClip,
   resolveHubUrl,
   roleIsolationTarget,
   taskBranch,
@@ -339,7 +339,7 @@ export const DELIVER_GIVE_UP_MS = 10 * 60_000
 function clipBlocked<T extends { message: string; tail?: string[] | undefined }>(b: T): T {
   return {
     ...b,
-    message: clipText(b.message, PROTOCOL_MESSAGE_MAX),
+    message: redactThenClip(b.message, PROTOCOL_MESSAGE_MAX),
     ...(b.tail ? { tail: clipTail(b.tail) } : {}),
   }
 }
@@ -347,7 +347,7 @@ function clipBlocked<T extends { message: string; tail?: string[] | undefined }>
 function clipCompletion(req: CompleteLeaseRequest): CompleteLeaseRequest {
   if (req.outcome === 'blocked') return clipBlocked(req)
   if (req.outcome === 'cancelled' && req.message !== undefined) {
-    return { ...req, message: clipText(req.message, PROTOCOL_MESSAGE_MAX) }
+    return { ...req, message: redactThenClip(req.message, PROTOCOL_MESSAGE_MAX) }
   }
   return req
 }
@@ -1934,7 +1934,7 @@ async function startNodeLocked(options: StartNodeOptions): Promise<Result<Runnin
         )
       } catch (err) {
         // 不能继续上报之前（可能通过）的结果：改为每个目标都带错误的不通过结果。
-        const message = `探针运行失败：${String(err).slice(0, 500)}`
+        const message = `探针运行失败：${redactThenClip(String(err), 500)}`
         latestProbe = {
           ran_at: new Date(clock.now()).toISOString(),
           macos_version: latestProbe?.macos_version ?? null,

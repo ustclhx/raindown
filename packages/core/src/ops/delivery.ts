@@ -9,6 +9,7 @@ import {
   isSelfClosing,
   NO_SIGN_OFF_TEXT,
   RETURN_UNASSIGNED_TEXT,
+  resumedText,
   SELF_CLOSING_TEXT,
   signOffReason,
   signOffText,
@@ -527,6 +528,11 @@ function describeConversation(
       const p = (e as EventOf<'task.replied'>).payload
       const r = byId.get(p.reply_id)
       lines.push(`- 回答（${who(r?.by ?? e.actor)}，${e.ts}）：${r?.text ?? p.text ?? p.kind}`)
+    } else if (
+      e.type === 'task.unblocked' &&
+      (e as EventOf<'task.unblocked'>).payload.resumed === true
+    ) {
+      lines.push(`- ${resumedText(e.actor)}（${e.ts}）`)
     }
   }
   return lines

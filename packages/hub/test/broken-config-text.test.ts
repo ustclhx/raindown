@@ -106,6 +106,7 @@ test('没有日报：写 inbox.yaml 里实际设的时间', async () => {
     stored: false,
     digest_time: '17:15',
     task_titles: {},
+    task_questions: {},
   })
   const text = String(reportShowOp.human?.(r.body.data))
   expect(text).toContain('日报每天 17:15 算前一天的')

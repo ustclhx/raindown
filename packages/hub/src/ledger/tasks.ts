@@ -47,6 +47,7 @@ import {
   RETRYABLE_BLOCKED_REASONS,
   type ReplyKind,
   type ReplyTaskData,
+  type ReplyTaskRequest,
   type Result,
   type RetryTaskData,
   ROLE_TASK_SECTIONS,
@@ -62,6 +63,7 @@ import {
   type ShowTaskData,
   type ShowTaskQuery,
   selectExperience,
+  shownLine,
   showTaskQuery,
   type TaskBrief,
   type TaskEventOut,
@@ -284,7 +286,8 @@ export interface TaskService {
   getTask(id: string, query: ShowTaskQuery, opts?: GetTaskOptions): Result<TaskShowResponse>
   cancelTask(id: string, opts: CancelTaskOptions): Result<CancelTaskData>
   retryTask(id: string, opts: RetryTaskOptions): Promise<Result<RetryTaskData>>
-  replyTask(id: string, body: unknown, opts: ReplyTaskOptions): Result<ReplyTaskData>
+  /** `body` 仍按协议校验；类型写明是为了让漏带 `block_seq` 的调用编译不过。 */
+  replyTask(id: string, body: ReplyTaskRequest, opts: ReplyTaskOptions): Result<ReplyTaskData>
   /** 用户取消任务对某个 PR 的订阅（harness-neutral 8.1）。 */
   unsubscribeTask(id: string, body: unknown, opts: { actor: string }): Result<UnsubscribeTaskData>
 }
@@ -1201,7 +1204,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
       const parsed = replyTaskRequest.safeParse(body)
       if (!parsed.success) return invalidArguments('回复', parsed.error.issues, body)
-      const { kind, text } = parsed.data
+      const { kind, text, block_seq } = parsed.data
       const task = ledger.getTask(id)
       if (!task) return notFound(id)
       if (task.status !== 'blocked') {
@@ -1216,6 +1219,20 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
       const reason = task.blocked?.reason
       const accepted = acceptedReplyKinds(reason, task.blocked?.prior_reason)
+      // 先核对答的是不是现在这一问：题面、选项都可能一样，只认序号。领取到期不是提问，由账本照原样拒绝。
+      const asked = ledger.latestTaskEvent(id, 'task.blocked')
+      if (reason !== 'claim_expired' && asked?.type === 'task.blocked' && asked.seq !== block_seq) {
+        const external = ledger.taskObservation(id)?.external != null
+        const now = asked.payload.question?.text ?? asked.payload.message
+        return fail(
+          'failure',
+          'stale_question',
+          `它又问了新的问题，这次的回答没有发出去，请看过再答。${
+            external ? '现在这一问请到任务页看' : `现在问的是：${shownLine(now, 200)}`
+          }`,
+          { block_seq: asked.seq },
+        )
+      }
       if (!accepted.includes(kind)) {
         return fail(
           'failure',

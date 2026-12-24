@@ -98,7 +98,11 @@ const roleEventPayloads = {
     kind: replyKind,
     text: z.string().optional(),
   }),
-  'task.unblocked': eventPayloads['task.unblocked'].pick({ note: true, reply_id: true }),
+  'task.unblocked': eventPayloads['task.unblocked'].pick({
+    note: true,
+    reply_id: true,
+    resumed: true,
+  }),
   'task.failed': z.strictObject({ message: z.string().optional() }),
   'task.cancelled': z.strictObject({ reason: z.string().optional() }),
   'task.requeued': eventPayloads['task.requeued'].pick({
@@ -336,8 +340,8 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
       return defined({ reply_id, kind, text })
     }
     case 'task.unblocked': {
-      const { note, reply_id } = event.payload
-      return defined({ note, reply_id })
+      const { note, reply_id, resumed } = event.payload
+      return defined({ note, reply_id, resumed })
     }
     case 'task.failed':
       // 节点结果只有托管任务才有；交付任务写的是说明。两者都没有时载荷为空。

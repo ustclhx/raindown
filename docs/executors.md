@@ -761,7 +761,7 @@ reviewer 直接在合同 cwd 中写文档，通常就是用户的主检出；不
 | dispatch-codex.sh 手工派发 | `raindown task create --file <合同>`；节点按 dev 执行配置建 worktree、渲染说明并启动 Codex |
 | watch-codex.sh 循环读终端 | 节点默认每 30 秒轮询；连续两次无忙碌标记后判断 PR、审批、提问等状态 |
 | 人工看终端是否完成 | `raindown task show <id>` 查看合同、结果、PR 产物、验收与事件；任务说明保存在 `state/tasks/<id>/spec.md` |
-| 人工向终端回答 | `raindown task reply <id> "用方案 A"`，或 `--approve` / `--deny` |
+| 人工向终端回答 | `raindown task reply <id> "用方案 A" --block-seq <序号>`，或 `--approve` / `--deny` |
 | 分散查看卡住的 worker | `raindown inbox` 集中查看待处理条目 |
 
 迁移步骤：
@@ -790,14 +790,14 @@ reviewer 直接在合同 cwd 中写文档，通常就是用户的主检出；不
    验收目录依次取单条 verify 的 `cwd`、执行器返回的工作目录（codex-orca 的 worktree）、上述合同工作目录。
    策略预检的相对路径也按上述合同工作目录解析。
    合同 `executor` 是必填字段且优先于执行配置值，换执行配置时应一起检查。
-4. 用返回的 id 替换下面的 `<id>`。仅 blocked 任务能回复；提问必须用文字，批准不能附带文字，拒绝可以附理由：
+4. 用返回的 id 替换下面的 `<id>`。仅 blocked 任务能回复；提问必须用文字，批准不能附带文字，拒绝可以附理由；`<序号>` 照抄 `task show` 的“回答”一行：
 
 ```sh
 raindown task show <id>
 raindown inbox
-raindown task reply <id> "用方案 A"
-raindown task reply <id> --approve
-raindown task reply <id> --deny "不要推送，先补测试"
+raindown task reply <id> "用方案 A" --block-seq <序号>
+raindown task reply <id> --approve --block-seq <序号>
+raindown task reply <id> --deny "不要推送，先补测试" --block-seq <序号>
 ```
 
 交互式执行器在下一次续约送达回复并恢复运行；codex-exec 会重新排队恢复会话。
@@ -859,7 +859,8 @@ RAINDOWN_DEMO_TASK_ID="$(bun -e 'console.log((await Bun.file(process.argv[1]).js
 until raindown task show "$RAINDOWN_DEMO_TASK_ID" --json | bun -e 'process.exit((await Bun.stdin.json()).data.task.status === "blocked" ? 0 : 1)'; do sleep 0.1; done
 raindown task show "$RAINDOWN_DEMO_TASK_ID"
 raindown inbox
-raindown task reply "$RAINDOWN_DEMO_TASK_ID" "用方案 A"
+RAINDOWN_DEMO_BLOCK_SEQ="$(raindown task show "$RAINDOWN_DEMO_TASK_ID" --json | bun -e 'console.log((await Bun.stdin.json()).data.events.findLast((e) => e.type === "task.blocked").seq)')"
+raindown task reply "$RAINDOWN_DEMO_TASK_ID" "用方案 A" --block-seq "$RAINDOWN_DEMO_BLOCK_SEQ"
 until raindown task show "$RAINDOWN_DEMO_TASK_ID" --json | bun -e 'process.exit((await Bun.stdin.json()).data.task.status === "done" ? 0 : 1)'; do sleep 0.1; done
 raindown task show "$RAINDOWN_DEMO_TASK_ID"
 kill "$RAINDOWN_DEMO_NODE_PID" "$RAINDOWN_DEMO_HUB_PID"
@@ -871,7 +872,7 @@ wait "$RAINDOWN_DEMO_NODE_PID" "$RAINDOWN_DEMO_HUB_PID"
 临时目录保留供检查日志。
 
 想看崩溃后的处理，把合同里的 `fake` 换成 `{ "script": [{ "do": "exit", "code": 1 }] }`，任务会停在“崩溃”。
-fake 每次都照合同重做一遍，所以**直接重试（`raindown task retry <id>`）仍会崩溃**；带文字回复（`raindown task reply <id> "继续"`）才会恢复：
+fake 每次都照合同重做一遍，所以**直接重试（`raindown task retry <id>`）仍会崩溃**；带文字回复（`raindown task reply <id> "继续" --block-seq <序号>`）才会恢复：
 这一次改按 `inputs.fake.resume` 执行，没写就直接完成。
 执行完后应在新的终端继续日常工作，避免沿用本次导出的临时 RAINDOWN_HOME。
 

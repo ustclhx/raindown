@@ -267,6 +267,14 @@ export const reportTasks = z.strictObject({
         .array(taskId)
         .max(REPORT_AUTO_ACCEPTED_MAX)
         .meta({ description: '其中最近的几张任务编号；标题在显示时按编号取，不写进日报' }),
+      unanswered: z
+        .array(z.strictObject({ task: taskId, seq: z.number().int().min(1) }))
+        .max(REPORT_AUTO_ACCEPTED_MAX)
+        .optional()
+        .meta({
+          description:
+            '上面几张里 bot 提过问、没在 Raindown 等到回答就交了的：任务编号与最后一问的序号；问题在显示时现取',
+        }),
     })
     .optional()
     .meta({ description: '自动完成的任务；旧日报没有这一项' }),

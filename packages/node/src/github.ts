@@ -5,6 +5,7 @@ import {
   parseRemoteUrl,
   type RepoRef,
   type Result,
+  redactThenClip,
   sameRepo,
 } from '@raindown/core'
 
@@ -82,7 +83,7 @@ export async function git(
     return fail('failure', 'git_failed', `git ${args[0] ?? ''} 无法执行：${(err as Error).message}`)
   }
   if (out.code !== 0) {
-    const detail = (out.stderr || out.stdout).trim().slice(0, 500)
+    const detail = redactThenClip((out.stderr || out.stdout).trim(), 500)
     return fail(
       'failure',
       'git_failed',
@@ -238,7 +239,7 @@ export function createGitHubCli(options: GitHubCliOptions = {}): GitHubCli {
     fail(
       'failure',
       'gh_failed',
-      `gh ${what} 失败（退出码 ${out.code}）：${(out.stderr || out.stdout).trim().slice(0, 500)}`,
+      `gh ${what} 失败（退出码 ${out.code}）：${redactThenClip((out.stderr || out.stdout).trim(), 500)}`,
     )
   function parseJson<T>(text: string, schema: z.ZodType<T>, what: string): Result<T> {
     let json: unknown

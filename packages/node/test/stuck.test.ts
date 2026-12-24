@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { managedContract } from '@raindown/core'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import { classifyFake, noProgressMs, STUCK_TAIL_LINES } from '../src/index.ts'
 import { type Bench, bench, fake } from './harness.ts'
 
@@ -241,7 +242,11 @@ describe('崩溃与超时', () => {
     await b.until(id, (t) => t.status === 'blocked')
     await b.clock.advance(30 * MIN)
     expect(b.task(id).status).toBe('blocked')
-    const r = b.tasks.replyTask(id, { kind: 'text', text: '继续' }, { actor: 'user' })
+    const r = b.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(b.ledger.taskEvents(id)), kind: 'text', text: '继续' },
+      { actor: 'user' },
+    )
     expect(r.ok).toBe(true)
     const t = await b.until(id, (t) => t.status === 'done', 2 * MIN)
     expect(t.result?.reason).toBeUndefined()

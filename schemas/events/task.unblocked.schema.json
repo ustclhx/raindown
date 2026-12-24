@@ -54,6 +54,11 @@
             "pattern": "^r-[A-Za-z0-9_.-]{1,64}$",
             "description": "回复 id，由中枢在收到回复时分配"
           }
+        },
+        "resumed": {
+          "description": "交付任务的持有人没等到回答就接着做了：与它这次上报同批写入，不算使用者回答过",
+          "type": "boolean",
+          "const": true
         }
       },
       "additionalProperties": false

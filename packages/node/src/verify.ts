@@ -51,11 +51,11 @@ function verifyCommand(
       lines.push(text)
       if (lines.length > 200) lines.shift()
     }
-    // 分块到达的长行也有界；保留规则与 sanitizeTail 的单行截断一致。
+    // 分块到达的长行也有界；比 sanitizeTail 的单行上限多留一倍，遮蔽时看得到完整的密钥。
     const output = (stream: keyof typeof partials, chunk: string) => {
       const parts = chunk.split('\n')
       for (let i = 0; i < parts.length; i++) {
-        partials[stream] = clipText(partials[stream] + (parts[i] ?? ''), TAIL_LINE_MAX)
+        partials[stream] = clipText(partials[stream] + (parts[i] ?? ''), 2 * TAIL_LINE_MAX)
         if (i < parts.length - 1) {
           line(partials[stream])
           partials[stream] = ''

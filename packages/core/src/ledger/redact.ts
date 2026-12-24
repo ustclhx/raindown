@@ -1,3 +1,4 @@
+import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { fail, type Result } from '../result.ts'
 
 /**
@@ -12,7 +13,7 @@ import { fail, type Result } from '../result.ts'
  * **性能约束**：这些正则在中枢的同步写事务里执行，必须对任意输入都是近似线性的：
  * - 每个可变长度的量词都有上界（`{m,n}`），不出现无界的 `*` / `+`；
  * - 相邻的可变部分字符集不重叠，避免回溯爆炸；
- * - 调用方先截断再脱敏（`sanitizeTail` / `sanitizeMessage`），脱敏的输入最多十几 KB。
+ * - 脱敏的输入限长，但要比最后留下的长一截（`redactThenClip`），免得截断处正好切断一个密钥而认不出来。
  */
 
 interface Rule {
@@ -220,7 +221,7 @@ export function redactKnownSecrets(text: string): string {
 
 /**
  * 把文本中的已知密钥值替换为 `[secret:<路径>]`，再把疑似密钥的部分替换为 `[REDACTED:<规则>]`。
- * 调用方应先截断输入。
+ * 要限长的文字用 `redactThenClip`，不要自己先截断。
  */
 export function redactSecrets(text: string): string {
   // 名单替换出的 `[secret:<路径>]` 本身形如 `secret:xxx`，会被 assignment 规则再次命中；
@@ -264,6 +265,25 @@ export const PROTOCOL_MESSAGE_MAX = 8192
 export const clipText = (s: string, max: number) =>
   s.length > max ? `${s.slice(0, Math.max(0, max - 1))}…` : s
 
+/** 脱敏时比最后留下的长度多看这么多个字符：截断处切不断密钥，输入仍有上界。 */
+const REDACT_MARGIN = 16 * 1024
+
+/** 限长与脱敏一起做时都用它：先遮蔽，再截断（`clip` 缺省按字符截、以 `…` 结尾）。 */
+export const redactThenClip = (text: string, max: number, clip = clipText): string =>
+  clip(redactSecrets(clipText(redactKnownSecrets(text), max + REDACT_MARGIN)), max)
+
+/**
+ * 压成一行、限长的文字（标题、日报里的一问）：清掉外部文字里的不可见字符并合行之后再遮蔽，
+ * 最后才截断。先截断或只遮蔽原文，藏在零宽字符里、跨行或被切开的密钥都认不出来。
+ */
+export const shownLine = (
+  text: string,
+  max: number,
+  hide: (text: string) => string = redactSecrets,
+): string =>
+  // 合行前后各遮一次：私钥块要靠换行认，跨行的值要合行后才认得出。
+  clipText(hide(hide(sanitizeExternal(text)).replace(/\s+/g, ' ').trim()), max)
+
 /** 只截断不脱敏：节点上报前用，保证不超过协议上限。 */
 export function clipTail(lines: readonly string[]): string[] {
   const kept: string[] = []
@@ -279,12 +299,12 @@ export function clipTail(lines: readonly string[]): string[] {
 }
 
 /**
- * 末尾输出入账前的处理：先截断（单行 2000 字符、从末尾往前保留不超过 16KB、最多 200 行），
- * 再把保留下来的部分整体脱敏（跨行的私钥块也能识别）。
+ * 末尾输出入账前的处理：逐行脱敏后截断（单行 2000 字符、从末尾往前保留不超过 16KB、最多 200 行），
+ * 再把保留下来的部分整体脱敏一次（跨行的私钥块也能识别）。
  */
 export function sanitizeTail(lines: readonly string[]): string[] {
-  // 名单在截断之前逐行套用：截断可能把一个已知密钥切成两半，剩下的前缀就认不出来了。
-  const kept = clipTail(knownSecretRedactors.size > 0 ? lines.map(redactKnownSecrets) : lines)
+  // 先逐行遮蔽再截断：截断可能把一个密钥切成两半，剩下的前缀就认不出来了。
+  const kept = clipTail(lines.slice(-200).map((l) => redactThenClip(l, TAIL_LINE_MAX)))
   if (kept.length === 0) return []
   return redactSecrets(kept.join('\n'))
     .split('\n')
@@ -292,29 +312,25 @@ export function sanitizeTail(lines: readonly string[]): string[] {
 }
 
 /**
- * 逐行截断（每行 2000 字符）后整体脱敏，返回脱敏后的行。节点先对完整的输出缓冲调用它，
+ * 逐行脱敏并截断（每行 2000 字符）后再整体脱敏一次，返回脱敏后的行。节点先对完整的输出缓冲调用它，
  * 再截取末尾若干行，避免截取窗口切断私钥块（第三轮复核第 1 条）。
  */
 export function redactLines(lines: readonly string[]): string[] {
   if (lines.length === 0) return []
-  return redactSecrets(lines.map((l) => clipText(l, TAIL_LINE_MAX)).join('\n')).split('\n')
+  return redactSecrets(lines.map((l) => redactThenClip(l, TAIL_LINE_MAX)).join('\n')).split('\n')
 }
 
-/** 卡住说明入账前的处理：先替换已知密钥，再截断，再正则脱敏。 */
+/** 卡住说明入账前的处理。 */
 export function sanitizeMessage(message: string): string {
-  // 同 sanitizeTail：已知密钥在截断前替换。
-  return clipText(
-    redactSecrets(clipText(redactKnownSecrets(message), BLOCKED_MESSAGE_MAX)),
-    BLOCKED_MESSAGE_MAX,
-  )
+  return redactThenClip(message, BLOCKED_MESSAGE_MAX)
 }
 
 /** 账本中每条活动文本的长度上限（字符）。 */
 export const ACTIVITY_TEXT_MAX = 4096
 
-/** 任意文本入账前的处理：先替换已知密钥，再截断到 max，再正则脱敏，最后再保证不超过 max。 */
+/** 任意文本入账前的处理：脱敏后不超过 max。 */
 export function sanitizeText(text: string, max: number): string {
-  return clipText(redactSecrets(clipText(redactKnownSecrets(text), max)), max)
+  return redactThenClip(text, max)
 }
 
 /**

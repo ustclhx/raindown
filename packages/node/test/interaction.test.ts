@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import type { ExecutorContext } from '../src/executor.ts'
 import { createFakeExecutor } from '../src/fake.ts'
 import { type Bench, bench, fake, type Intercept } from './harness.ts'
@@ -27,7 +28,12 @@ interface ReplyResponse {
   error?: { code: string }
 }
 const reply = (b: Bench, id: string, body: unknown, actor = 'user') =>
-  b.api<ReplyResponse>('POST', `/v1/tasks/${id}/reply`, body, actor)
+  b.api<ReplyResponse>(
+    'POST',
+    `/v1/tasks/${id}/reply`,
+    { block_seq: askedSeq(b.ledger.taskEvents(id)), ...(body as object) },
+    actor,
+  )
 
 /** 运行时拼出的 PEM 形状文本（随机 base64 正文，每行 64 字符），不是真的私钥。 */
 function fakePem(bodyLines: number): string[] {

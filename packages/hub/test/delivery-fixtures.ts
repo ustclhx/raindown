@@ -167,6 +167,7 @@ export async function deliveryEnv(
   const inboxDeps = { ledger: store, home, tasks }
   /** 日报（add-observations-and-triage 第 8 节）：测试直接 `reports.fire(计划时刻)`。 */
   const reports = createDailyReports({
+    registeredSecrets,
     ledger: store,
     clock: { now: clock },
     home,

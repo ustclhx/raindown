@@ -1,4 +1,5 @@
 import type { EndpointName } from '@raindown/core'
+import { askedSeq } from './asked-seq.ts'
 import {
   type CallerName,
   GUARD_PROBE_DELIVERABLE,
@@ -147,7 +148,12 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
       ],
       recommended: 'A',
     })
-    return post(`/v1/tasks/${id}/reply`, { kind: 'text', text: '用 A' })
+    const { events } = (await h.user(`/v1/tasks/${id}`)).body.data
+    return post(`/v1/tasks/${id}/reply`, {
+      block_seq: askedSeq(events),
+      kind: 'text',
+      text: '用 A',
+    })
   },
   'tasks-claim': async (h) => post(`/v1/tasks/${await h.newDelivery()}/claim`),
   // 本人那格：自己领取后接管（上一位是本人，不需要停手确认）。

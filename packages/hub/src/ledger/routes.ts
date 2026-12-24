@@ -15,6 +15,7 @@ import {
   ok,
   ownerOnlyEvent,
   PROTOCOL_ERRORS,
+  type ReplyTaskRequest,
   type Result,
   rebuildData,
   redactSecrets,
@@ -357,7 +358,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     if (!body.ok) return respond(c, body, replyTaskData)
     return respond(
       c,
-      tasks.replyTask(c.req.param('id'), body.data, { actor: actor.data }),
+      tasks.replyTask(c.req.param('id'), body.data as ReplyTaskRequest, { actor: actor.data }),
       replyTaskData,
     )
   })

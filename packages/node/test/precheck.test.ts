@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { Options, PermissionResult, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { ok, type PolicyCheckData, type Result, type Role, type TaskView } from '@raindown/core'
 import { openTokenStore } from '@raindown/hub'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import {
   type ClaudeQueryFn,
   claudePrecheckRequest,
@@ -262,7 +263,10 @@ describe('端到端（fake 执行器 + 真实 policy/check）', () => {
     const t = await settle(b, id, (t) => t.status === 'blocked', 'blocked')
     expect(t.blocked?.reason).toBe('awaiting_approval')
     expect(decided(b, id)[0]?.payload).toMatchObject({ level: 'draft-approve' })
-    const r = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${id}/reply`, { kind: 'approve' })
+    const r = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${id}/reply`, {
+      block_seq: askedSeq(b.ledger.taskEvents(id)),
+      kind: 'approve',
+    })
     expect(r.ok).toBe(true)
     await settle(b, id, (t) => t.status === 'done', 'done')
   })
@@ -273,7 +277,10 @@ describe('端到端（fake 执行器 + 真实 policy/check）', () => {
     const t = await settle(b, id, (t) => t.status === 'blocked', 'blocked')
     expect(t.blocked?.reason).toBe('awaiting_approval')
     expect(firstDecided(b, id).payload.level).not.toMatch(/^auto/)
-    const r = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${id}/reply`, { kind: 'approve' })
+    const r = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${id}/reply`, {
+      block_seq: askedSeq(b.ledger.taskEvents(id)),
+      kind: 'approve',
+    })
     expect(r.ok).toBe(true)
     await settle(b, id, (t) => t.status === 'done', 'done')
   })
@@ -526,7 +533,10 @@ describe('端到端（claude-sdk 模拟 SDK + 真实 policy/check）', () => {
     const t = await settle(b, id, (t) => t.status === 'blocked', 'blocked')
     expect(t.blocked?.reason).toBe('awaiting_approval')
     expect(permissions).toEqual([])
-    await b.api('POST', `/v1/tasks/${id}/reply`, { kind: 'approve' })
+    await b.api('POST', `/v1/tasks/${id}/reply`, {
+      block_seq: askedSeq(b.ledger.taskEvents(id)),
+      kind: 'approve',
+    })
     await settle(b, id, (t) => t.status === 'done', 'done')
     expect(permissions[0]).toMatchObject({ behavior: 'allow' })
   })
