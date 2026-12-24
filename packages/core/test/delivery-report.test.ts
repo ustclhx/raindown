@@ -331,6 +331,8 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       'bots-export',
       'bots-list',
       'bots-remove',
+      'bots-restore',
+      'bots-restore-plan',
       'bots-show',
       'bots-sync',
       'bots-version-show',
