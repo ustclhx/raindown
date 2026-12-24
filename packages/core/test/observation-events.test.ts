@@ -408,6 +408,7 @@ describe('预期表（D17 里还没挂载的接口）', () => {
         stored: true,
         digest_time: '08:30',
         task_titles: {},
+        task_questions: {},
       }).success,
     ).toBe(true)
     expect(
@@ -416,6 +417,7 @@ describe('预期表（D17 里还没挂载的接口）', () => {
         stored: false,
         digest_time: '08:30',
         task_titles: {},
+        task_questions: {},
       }).success,
     ).toBe(true)
     expect(
