@@ -56,9 +56,12 @@ export type RunJsonCommand = (argv: readonly string[]) => Promise<JsonCommandRes
 
 /**
  * 开始一轮：返回的函数一次运行一条命令，这一轮的命令共用整轮的时限与输出上限。
- * 用完了之后的命令也读不成；要重新计数就再开一轮。
+ * 用完了之后的命令也读不成；要重新计数就再开一轮。`onBytes` 收到每一块输出的字节数，给另有总账的调用方扣。
  */
-export function jsonCommandRound(o: JsonCommandOptions = {}): RunJsonCommand {
+export function jsonCommandRound(
+  o: JsonCommandOptions = {},
+  onBytes?: (bytes: number) => void,
+): RunJsonCommand {
   const limits = { ...JSON_COMMAND_LIMITS, ...o.limits }
   const deadline = performance.now() + limits.totalMs
   let bytes = 0
@@ -76,6 +79,7 @@ export function jsonCommandRound(o: JsonCommandOptions = {}): RunJsonCommand {
       killGraceMs: LOCAL_COMMAND_KILL_GRACE_MS,
       onStdout(chunk) {
         bytes += chunk.length
+        onBytes?.(chunk.length)
         if (bytes <= limits.bytes) chunks.push(chunk)
         else void child.stop()
       },

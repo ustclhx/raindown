@@ -908,7 +908,7 @@ export const botCheckAnswersOp = defineOperation({
   name: 'bot_check_answers',
   cli: 'bot check-answers',
   summary:
-    '试读你在 bot 平台上的答复，逐项核对算不算你的签收；只看，不会签收任何任务。看过没问题，再用 --confirm 启用（只限使用者本人）',
+    '试读你在 bot 平台上的答复，逐项核对算不算你的签收；只看，不会签收任何任务。看过没问题，再加上 --confirm 启用（只限使用者本人）',
   input: z.strictObject({
     id: botId,
     task: z
@@ -923,12 +923,10 @@ export const botCheckAnswersOp = defineOperation({
       .max(200)
       .optional()
       .meta({ description: '平台上的事项编号：逐条核对里面的答复，要和 --task 一起写' }),
-    confirm: z
-      .string()
-      .min(1)
-      .max(200)
-      .optional()
-      .meta({ description: '确认启用：写试读结果最后给出的摘要' }),
+    confirm: z.string().min(1).max(200).optional().meta({
+      description:
+        '确认启用：写试读结果最后给出的摘要，要和 --task、--item 一起写；会再核对一遍，逐项都过才启用',
+    }),
   }),
   positional: ['id'],
   userOnly: true,

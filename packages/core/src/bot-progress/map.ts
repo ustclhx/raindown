@@ -42,7 +42,8 @@ const isoWithZone = z.iso.datetime({ offset: true })
 /** 小于它的数字当作秒（到公元 5138 年），否则当作毫秒（从 1973 年起）。 */
 const SECONDS_BELOW = 1e11
 
-function timeOf(value: unknown): string {
+/** 换成账本与快照的时间格式（UTC，写到毫秒）；写法认不出来为 null。 */
+export function utcTime(value: unknown): string | null {
   const ms =
     typeof value === 'number'
       ? value * (value < SECONDS_BELOW ? 1000 : 1)
@@ -50,10 +51,15 @@ function timeOf(value: unknown): string {
         ? Date.parse(value)
         : Number.NaN
   const date = new Date(ms)
-  if (!(ms > 0) || Number.isNaN(date.getTime())) throw invalid('updated_at')
+  if (!(ms > 0) || Number.isNaN(date.getTime())) return null
   const time = date.toISOString()
   // 公元 9999 年以后的写法快照不认（多半是把微秒当成了毫秒）。
-  if (!progressTime.safeParse(time).success) throw invalid('updated_at')
+  return progressTime.safeParse(time).success ? time : null
+}
+
+function timeOf(value: unknown): string {
+  const time = utcTime(value)
+  if (time === null) throw invalid('updated_at')
   return time
 }
 

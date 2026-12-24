@@ -173,20 +173,23 @@ describe('接口', () => {
     expect(logs.join('\n').includes(BODY_MARK)).toBe(false)
   }, 30_000)
 
-  test('平台签收：试读先说没启用；写错的请求照样指出来；登记里自带确认标记的不收', async () => {
+  test('平台签收：没登记的 bot、写错的请求都指出来；登记里自带确认标记的不收', async () => {
     const archive = fakeBots(demoBot())
     const { user } = await start(archive)
+    // 试读看的是数据目录里的登记文件，这里没有；真的登记见 bot-check-answers.test.ts。
     const path = '/v1/bots/demo-bot/check-answers'
     const digest = 'a'.repeat(64)
-    for (const body of [{}, { task: 't-1', item: 'i-1' }, { confirm: digest }]) {
+    for (const body of [{}, { task: 't-1', item: 'i-1' }]) {
       const r = await user(path, body)
-      expect([body, r.status, r.body.error]).toEqual([
-        body,
-        409,
-        expect.objectContaining({ code: 'answers_not_enabled', message: '平台签收还没有启用' }),
-      ])
+      expect([body, r.status, r.body.error.code]).toEqual([body, 404, 'bot_not_found'])
     }
-    for (const body of [{ item: 'i-1' }, { confirm: '改过' }, { sign: true }]) {
+    for (const body of [
+      { item: 'i-1' },
+      { confirm: '改过' },
+      { sign: true },
+      { confirm: digest },
+      { confirm: digest, task: 't-1' },
+    ]) {
       const r = await user(path, body)
       expect([body, r.status, r.body.error.code]).toEqual([body, 400, 'invalid_arguments'])
     }

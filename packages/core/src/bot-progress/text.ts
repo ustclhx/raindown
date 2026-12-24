@@ -77,3 +77,25 @@ export function progressFailurePath(f: ProgressFailure): string {
       return `progress.${f.command}`
   }
 }
+
+const RECORDS_TEXT: Record<ProgressFailureReason, string> = {
+  command_not_started: '程序没能运行起来。请看看登记里写的程序还在不在、有没有执行权限',
+  command_failed:
+    '平台的程序报错退出了。请看看这个事项还在不在、平台开着没有、登录过期没有，或者在终端里运行一次登记的命令',
+  timeout: '等太久没有结果。请看看平台是不是卡住了',
+  output_too_large: '输出太多（一轮最多 4 MiB）。请让登记的命令少输出一些',
+  too_many_pages: '记录太多，这一轮运行了 20 条命令还没读完',
+  output_invalid: '输出不是 JSON。请看看登记的命令是不是少写了输出 JSON 的选项',
+  items_missing: '在登记的位置（answers.records）没有找到记录列表。请对照命令的输出改它',
+  cursor_invalid:
+    '接着读的时候又给出了读过的记录。请检查 answers.read_after 是不是从某条记录之后开始、旧的在前',
+  field_missing: '有一条记录缺了必须有的值。请对照命令的输出改 answers.fields',
+  field_invalid: '有一条记录的写法对不上，或者事项编号不能用。请对照命令的输出改 answers.fields',
+  status_unknown: '有一条记录的写法对不上。请对照命令的输出改 answers.fields',
+  duplicate_conflict: '同一页里有两条记录编号相同。请检查 answers.fields.id 是不是写对了',
+  stopped: '停下了，没有读完',
+}
+
+/** 一个事项的记录（`answers`）为什么没读成、要做什么。 */
+export const recordsFailureText = (reason: ProgressFailureReason): string =>
+  `读这个事项的记录时，${RECORDS_TEXT[reason]}。`

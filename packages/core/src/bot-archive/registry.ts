@@ -2,10 +2,11 @@ import { lstatSync, readdirSync } from 'node:fs'
 import { chmod, link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { stringify } from 'yaml'
-import { answersDigest, answersRoleClash } from '../bot-progress/answers.ts'
+import { answersDigest, answersRoleClash, answersState } from '../bot-progress/answers.ts'
 import { readProgress } from '../bot-progress/read.ts'
 import { progressFailurePath, progressFailureText } from '../bot-progress/text.ts'
 import type {
+  AnswersState,
   BotAnswersConfig,
   BotProgressConfig,
   ReadProgressOptions,
@@ -741,6 +742,72 @@ export async function editBot(
       `bot: 修改 ${id}`,
     )
     return saved.ok ? ok(now.data.bot) : saved
+  })
+}
+
+/** 一个 bot 此刻的登记，和它的平台签收开没开（add-platform-signoff D7）。 */
+export interface AnswersRegistration {
+  bot: BotRegistration
+  state: AnswersState
+  /** 没登记 `answers` 为 null。 */
+  digest: string | null
+  /** 和它对应了同一个角色、也登记了 `answers` 的另一个 bot。 */
+  clash: { bot: string; role: string } | null
+}
+export function readAnswersRegistration(home: string, id: string): Result<AnswersRegistration> {
+  const read = readBot(home, id)
+  if (read.state === 'absent') return botNotFound(id)
+  if (read.state === 'invalid') return invalidBotFile(id, read.message)
+  const all = readBots(home)
+  if (!all.ok) return all
+  const { bot } = read
+  return ok({
+    bot,
+    state: answersState(bot, all.data.bots),
+    digest: bot.progress?.answers === undefined ? null : answersDigest(bot),
+    clash: answersRoleClash(bot, all.data.bots),
+  })
+}
+
+/**
+ * 写确认标记，只有这一处能写（D7）。`digest` 是本人试读时看到的那份登记的摘要，和此刻的不一致就不写。
+ * 逐项核对过没过由调用方先看；已经启用的不重写，启用的时间不变。
+ */
+export async function confirmAnswers(
+  o: RegistryOptions,
+  id: string,
+  digest: string,
+  at: Date,
+): Promise<Result<AnswersRegistration>> {
+  return withWriteLock(o.home, async () => {
+    const read = readBot(o.home, id)
+    const now = readAnswersRegistration(o.home, id)
+    if (!now.ok) return now
+    if (read.state !== 'ok') return changedMeanwhile(id)
+    const { bot, state } = now.data
+    const { progress } = bot
+    if (progress?.answers === undefined || now.data.digest !== digest) {
+      return fail(
+        'failure',
+        'answers_not_enabled',
+        '这份登记和你试读时的不一样了，没有启用。请重新试读一遍，再用新的摘要确认',
+      )
+    }
+    if (state === 'on') return now
+    const roles = now.data.clash
+    if (roles !== null) {
+      return invalid('没有启用', [
+        {
+          path: 'roles',
+          message: `角色 ${roles.role} 同时对应 bot ${roles.bot}，两个都写了 progress.answers；请先让它只属于其中一个`,
+        },
+      ])
+    }
+    const confirmed = { digest, at: at.toISOString() }
+    const next = { ...bot, progress: { ...progress, answers: { ...progress.answers, confirmed } } }
+    const text = render(next)
+    const saved = await save(o, id, { text: read.text }, text, `bot: 启用 ${id} 的平台签收`)
+    return saved.ok ? ok({ ...now.data, bot: next, state: 'on' as const }) : saved
   })
 }
 

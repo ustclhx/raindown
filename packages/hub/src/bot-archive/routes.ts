@@ -32,12 +32,13 @@ import type { z } from 'zod'
 import { jsonBody, respond } from '../ledger/routes.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
 import { userOnly } from '../server/auth.ts'
+import type { CheckAnswers } from './answers.ts'
 
 /**
  * bot 存档的接口（add-bot-archive D8、D9）：`/v1/bots` 下的，都只给使用者本人。
  * 响应按协议模式挑字段；除了看某一版的差异和能退回什么，都没有 bot 文件的内容。
  */
-export function createBotRoutes(bots: BotArchiveService): Hono {
+export function createBotRoutes(bots: BotArchiveService, checkAnswers: CheckAnswers): Hono {
   const app = new Hono()
   const guard = userOnly('管理 bot 的存档')
 
@@ -134,14 +135,11 @@ export function createBotRoutes(bots: BotArchiveService): Hono {
     const r = await bots.diff(c.req.param('id'), commit === 'latest' ? undefined : commit)
     return respond(c, r, showBotVersionData)
   })
-  // 读平台记录、核对和确认启用在后面接上（add-platform-signoff 第 3 节）。
+  // 试读本人在平台上的答复、确认启用（add-platform-signoff D7）：从不签收任何任务。
   app.post(ENDPOINTS['bots-check-answers'].path, guard, async (c) => {
     const req = await parse(c, checkBotAnswersRequest, true)
-    return respond(
-      c,
-      req.ok ? fail('failure', 'answers_not_enabled', '平台签收还没有启用') : req,
-      checkBotAnswersData,
-    )
+    if (!req.ok) return respond(c, req, checkBotAnswersData)
+    return respond(c, await checkAnswers(c.req.param('id'), req.data), checkBotAnswersData)
   })
   app.post(ENDPOINTS['bots-export'].path, guard, async (c) => {
     const req = await parse(c, exportBotRequest)

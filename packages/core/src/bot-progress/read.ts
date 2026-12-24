@@ -30,8 +30,8 @@ class Unread extends Error {
   }
 }
 
-/** 可见 ASCII、200 字以内、不以 `-` 开头：放进命令里不会变成另一个选项。 */
-const CURSOR_RE = /^(?!-)[\x21-\x7e]{1,200}$/
+/** 平台给的编号、游标能不能放进命令：可见 ASCII、200 字以内、不以 `-` 开头，不会变成另一个选项。 */
+export const ARG_RE = /^(?!-)[\x21-\x7e]{1,200}$/
 
 const isClosed = (state: ProgressState) => state === 'done' || state === 'cancelled'
 
@@ -119,7 +119,7 @@ function nextCursor(output: unknown, config: BotProgressConfig, command: Command
   }
   if (value === undefined || value === null || value === '') return null
   const cursor = Number.isSafeInteger(value) ? String(value) : value
-  if (typeof cursor !== 'string' || !CURSOR_RE.test(cursor)) throw bad()
+  if (typeof cursor !== 'string' || !ARG_RE.test(cursor)) throw bad()
   return cursor
 }
 

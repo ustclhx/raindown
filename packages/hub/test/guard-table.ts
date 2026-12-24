@@ -99,7 +99,7 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'bots-export': row(BAD, UO, UO, SD, F, F, F, U),
   'bots-restore-plan': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
   'bots-restore': row(BAD, UO, UO, SD, F, F, F, U),
-  'bots-check-answers': row('409 answers_not_enabled', UO, UO, SD, F, F, F, U),
+  'bots-check-answers': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
   // 签发（第 9B 节）：只给本人；表里只验到"没有这个角色"，成功路径与真实签发的角色凭据见下面的用例。
   'role-credentials-issue': row('404 role_not_found', UO, UO, SD, F, F, F, U),
   'role-credentials-revoke': row('404 not_found', UO, UO, SD, F, F, F, U),

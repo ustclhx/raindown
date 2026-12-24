@@ -19,6 +19,8 @@ import { botNotFound, hubStopping, safely, safelyRestore } from './errors.ts'
 export interface HubBotArchive extends BotArchiveService {
   /** 登记到调度器 `bots:` 下的规则。 */
   rules: readonly InternalRule[]
+  /** 做一件不排队的事；停机开始后不再接，已经开始的由 `stop` 等它做完。 */
+  track<T>(run: () => Promise<Result<T>>): Promise<Result<T>>
   /** 不再开始新的核对、登记改动和取出，等已经开始的做完。可重复调用。 */
   stop(): Promise<void>
 }
@@ -26,7 +28,7 @@ export interface HubBotArchive extends BotArchiveService {
 export interface BotArchiveServiceDeps {
   archive: BotArchive
   logger: Pick<HubLogger, 'info' | 'warn'>
-  /** 停机时中止正在进行的平台进度试读和清单读取，不等它读完。 */
+  /** 停机时中止正在进行的各种试读，不等它读完。 */
   abortTrials?: () => void
 }
 
@@ -44,7 +46,7 @@ export function createBotArchiveService({
   const rounds = new Map<string, Round>()
   /** 队尾：定时的和本人要求的核对、退回、登记的改动都排这一队，一次只做一个（D5；add-bot-restore D4）。 */
   let tail: Promise<unknown> = Promise.resolve()
-  /** 已经开始的取出和清单试读。 */
+  /** 已经开始的取出、清单试读和平台签收试读。 */
   const writes = new Set<Promise<unknown>>()
   /** 定时的一轮；停机的标记也在它那里。 */
   const all = createRounds(each)
@@ -87,10 +89,9 @@ export function createBotArchiveService({
     return done
   }
 
-  /** 不排队的：停机开始后不再接，已经开始的由 `stop` 等它做完。 */
-  async function write<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
+  async function track<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
     if (all.stopping()) return hubStopping()
-    const done = safely('other', run)
+    const done = run()
     writes.add(done)
     try {
       return await done
@@ -98,6 +99,7 @@ export function createBotArchiveService({
       writes.delete(done)
     }
   }
+  const write = <T>(run: () => Promise<Result<T>>) => track(() => safely('other', run))
   /** 排进核对那一队做；接下了就会做完，`stop` 等它。之后要求的核对另起一轮，不用在它之前开始的结果。 */
   async function queued<T>(id: string, run: () => Promise<Result<T>>) {
     if (all.stopping()) return hubStopping()
@@ -167,6 +169,7 @@ export function createBotArchiveService({
     export: (id, to, commit) => named(id, () => write(() => archive.export(id, to, commit))),
     alerts: (o) => read(() => archive.alerts(o)),
     sync,
+    track,
     syncAll: all.start,
     rules: [{ id: 'bots:sync', cron: '*/15 * * * *', onFire: all.start }],
     async stop() {
