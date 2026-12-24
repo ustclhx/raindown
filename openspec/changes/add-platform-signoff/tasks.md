@@ -1,93 +1,92 @@
 # Tasks
 
-第 1 节先合并。之后 2、3、4 可以并行，5 等 2–4 都合并。
+顺序：1 单独上线 → 2 → 3、4、5 并行 → 6 → 7。每次合并都要能编译、测试全过。公共导出、操作注册、JSON Schema 只在第 2 节改。
 
-## 1. 公共类型与账本（`packages/core`、`packages/hub/src/ledger`）
+## 1. 提问后接着交单（可先上线；`core/src/ledger`、`core/src/reports`、`hub/src/delivery`、`hub/src/ledger`、`hub/src/reports`、`hub/src/ui`）
 
-接口（其余各节只依赖这些）：
+- [ ] 1.1 `task.unblocked` 加 `resumed`；账本核对写入者是持有人、与它的上报同批（D1）
+- [ ] 1.2 交付服务：查重、恢复、拒收整批回滚；改 `delivery-submit.test.ts` 里"卡住时不能报失败"的用例
+- [ ] 1.3 不叫醒；收件箱关闭那条提问，重启补偿后也不重开；新提问不被误关
+- [ ] 1.4 任务详情（网页、命令行）与日报的说明
+- [ ] 1.5 随机事件序列测试加上恢复；部署
+
+## 2. 类型、协议和校验（一个合并请求，行为不变）
 
 ```ts
 // core/src/bot-progress/types.ts
 interface BotAnswersConfig {
-  read: string[]; read_after: string[]; events: string; more?: string
-  fields: { id: string; at: string; ask: string; options: string; answers: string; text: string }
+  read: string[]; read_after: string[]; records: string
+  fields: Record<'id'|'at'|'questions'|'prompt'|'options'|'label'|'answers'|'text', string>
   owner: { at: string; only: Record<string, (string | null)[]> }
-  verified?: string
+  confirmed?: { digest: string; at: string }           // 只由确认命令写
 }
-interface PlatformRecord {                 // 一条活动记录，按对照转好
+interface PlatformRecord {
   id: string; at: string; by_owner: boolean
-  ask: { prompts: string[]; options: string[] } | null
+  questions: { prompt: string; options: { label: string; extra: boolean }[] }[]  // 不是提问为空
   answers: string | null; text: string | null
 }
-type AnswersFailure = { reason: ProgressFailureReason; item: string }
-type ReadAnswers = (c: BotAnswersConfig, item: string, after: string | null, o?: ReadProgressOptions)
-  => Promise<{ ok: true; records: PlatformRecord[] } | { ok: false; failure: AnswersFailure }>
-function answersDigest(p: BotProgressConfig): string
-function answersVerified(p: BotProgressConfig): boolean
+// 读一页；budget 由一个 bot 的一轮共用，读的时候扣
+type ReadRecords = (c: BotAnswersConfig, item: string, after: string | null, budget: ReadBudget)
+  => Promise<{ ok: true; records: PlatformRecord[] } | { ok: false; reason: ProgressFailureReason }>
+interface ReadBudget { commands: number; bytes: number; deadline: number; signal?: AbortSignal }
+type AnswersState = 'off' | 'unconfirmed' | 'on'
+function answersState(bot: BotRegistration, all: BotRegistration[]): AnswersState
+function answersDigest(bot: BotRegistration): string
 
-// core/src/ledger/platform-answer.ts
-interface OwnerQuestion {                  // 一道待认的题
-  task_id: string; asked_after: string; role: string; prompt: string; options: string[]
-  target: { kind: 'submission'; submission_id: string } | { kind: 'question'; seq: number }
-}
+// core/src/ledger/platform-signoff.ts
+interface SignOffQuestion { task_id: string; submission_id: string; role: string
+  submitted_at: string; prompt: string; options: ['通过', '要改'] }
+const SIGN_OFF_CHECKS = ['owner', 'question', 'order', 'current', 'answer'] as const
+interface SignOffJudgement { checks: Record<(typeof SIGN_OFF_CHECKS)[number], boolean>
+  decision: { kind: 'accept' } | { kind: 'return'; reason: string } | null }   // 全过才有
+function signOffPrompt(t: { task_id: string; goal: string; version: number }): string | null
+function judgeSignOff(q: SignOffQuestion, ask: PlatformRecord, answer: PlatformRecord,
+  o: { current: boolean; now: number }): SignOffJudgement
 interface PlatformAnswer { bot: string; platform: string; item: string; ask: string; answer: string
   asked_at: string; answered_at: string }
-type Judged = { ok: true; decision: 'accept' | 'return' | 'answer'; text: string }
-  | { ok: false; failed: 'not_owner' | 'not_that_question' | 'prompt_differs' | 'asked_before' }
-function ownerPrompt(q: { task_id: string; goal: string; n: number; question?: string }): string
-function judgeAnswer(q: OwnerQuestion, ask: PlatformRecord, answer: PlatformRecord): Judged
 
-// hub/src/ledger/store.ts
-openOwnerQuestions(): OwnerQuestion[]      // 等本人签收的结果单 + 没有本人答复的提问；不含试单
+// 给网页和命令行：一张任务此刻的情况
+interface PlatformSignOffStatus { platform: string; last_read_at: string | null
+  problem: ProgressFailureReason | null
+  state: 'looking' | 'asked' | 'waiting_evidence' | 'evidence_failed' }
 ```
 
-- [ ] 1.1 上面的类型、`answers` 的 zod 模式与 JSON Schema、`ownerPrompt`、`judgeAnswer`（D1、D3、D4）
-- [ ] 1.2 事件：三个事件的 `platform_answer`、`via: platform`、`task.unblocked.resumed`、`task.question_answered`；写入核验、投影、重放、`openOwnerQuestions`（D5、D6）
-- [ ] 1.3 `submissionOutcome` 与 `settlement` 认"有一问没答"；`owner_return` 接受带 `platform_answer` 的签收（D6、D9）
-- [ ] 1.4 `wakeTargets`（D10）；随机事件序列测试加上新事件
+- [ ] 2.1 上面的类型和纯函数，登记模式、角色重复的检查（D2–D4、D7）
+- [ ] 2.2 `platform_answer` 的事件模式、账本核对、投影与重放；`owner_return` 接受平台签收；`wakeTargets` 跳过平台退回；外部请求带不进来（D6、D8、D9）
+- [ ] 2.3 回执的 `ask_owner`、接口 `POST /v1/bots/:id/check-answers`、`PlatformSignOffStatus` 的响应模式；接口先返回"没启用"
 
-## 2. 读答复与验证命令（`packages/core/src/bot-progress`、`core/src/ops/bots.ts`、`hub/src/bot-archive`）
+## 3. 读记录与确认命令（`core/src/bot-progress`、`core/src/ops/bots.ts`、`hub/src/bot-archive`）
 
-依赖 1。不碰交付服务。
+- [ ] 3.1 `ReadRecords`（D5）
+- [ ] 3.2 `bot check-answers`：题面、逐项结果、`--confirm`；启用状态的读写（D7）
 
-- [ ] 2.1 `readAnswers`：运行、翻页、对照、时限与上限（D1、D2）
-- [ ] 2.2 操作 `bot_check_answers`（只限本人，`--item`、`--confirm`）和接口 `POST /v1/bots/:id/check-answers`；`bot add`、`bot edit` 不接受手写的 `verified`（D7）
-- [ ] 2.3 测试覆盖：多出没登记的字段不算本人；改登记后自动关掉；两种结构不同的输出
-
-## 3. 交付服务（`packages/hub/src/delivery`）
-
-依赖 1。提供：
+## 4. 交付服务（`hub/src/delivery`）
 
 ```ts
-applyPlatformAnswer(q: OwnerQuestion, judged: Extract<Judged, { ok: true }>, proof: PlatformAnswer)
-  : 'applied' | 'wait_evidence' | 'evidence_failed' | 'settled'   // settled：已经有了结论，忽略
-// createDeliveryService 的新选项
-asksOnPlatform?: (role: string) => boolean  // 这个角色的 bot 有没有验证过
+signOffQuestions(): SignOffQuestion[]          // 待签收、不含外部内容、有交单角色的
+applyPlatformSignOff(q: SignOffQuestion, d: NonNullable<SignOffJudgement['decision']>, proof: PlatformAnswer)
+  : Result<'applied' | 'waiting_evidence' | 'evidence_failed' | 'not_current'>
+// createDeliveryService 的新选项，缺省一律 false
+platformSignOff?: (role: string) => boolean
 ```
 
-- [ ] 3.1 卡住时持有人再上报即恢复；有一问没答的不自动完成（D6）
-- [ ] 3.2 `applyPlatformAnswer`，在一个写事务里核对和写入（D4、D5、D8）
-- [ ] 3.3 回执的 `ask_owner`；`agent-text-size.test.ts` 没启用时的数不变，另加启用时的一项（D3）
-- [ ] 3.4 撤回（D9）
+- [ ] 4.1 上面两个函数，在一个写事务里复核（D4、D6）
+- [ ] 4.2 给题面；`agent-text-size.test.ts` 没启用时的数不变，启用时另列一项（D3）
+- [ ] 4.3 撤回（D8）
 
-## 4. 网页与命令行文字（`packages/hub/src/ui`、`packages/core/src/ops/delivery.ts`）
+## 5. 网页与命令行文字（`hub/src/ui`、`core/src/ops/delivery.ts`）
 
-依赖 1，用假数据开发，不依赖 2、3。
+- [ ] 5.1 用第 2 节的类型和假数据：在平台上由本人签收或退回、撤回、取证没过、最后读到几点
+- [ ] 5.2 桌面与手机、深色与浅色走查
 
-- [ ] 4.1 任务页：在平台上由本人答复、撤回按钮与撤不回的说明、没等到回答就接着做、平台上通过但取证没过
-- [ ] 4.2 看板：平台上的答复最后读到几点；`task show` 同样的内容
-- [ ] 4.3 桌面与手机、深色与浅色走查
+## 6. 接起来（`hub/src/platform-signoff/` 新目录、`hub/src/bot-progress/service.ts`、`hub/src/server/run.ts`）
 
-## 5. 接起来（`packages/hub/src/bot-progress`、`hub/src/server/run.ts`）
+- [ ] 6.1 找题、盯题、进度文件、轮转与预算（D5）
+- [ ] 6.2 端到端：D9 每行一条；答完就关闭、超过 500 条、取证晚通过、重启、丢进度文件、写账本后没来得及存进度、一个事项一直失败
+- [ ] 6.3 文档与 PRD
 
-依赖 2、3、4。
+## 7. 启用
 
-- [ ] 5.1 每轮进度之后读答复：挑事项、记编号、逐题核对、交给 `applyPlatformAnswer`；`ProgressSourceStatus` 加 `answers: { last_success_at, problem } | null`（D2）
-- [ ] 5.2 端到端：D8 每一行一条；中枢重启、状态文件丢失后不漏签、不重签
-- [ ] 5.3 文档与 PRD（proposal 的 Impact 所列）
-
-## 6. 上线
-
-- [ ] 6.1 部署后不启用，核对现有任务和字数都没变
-- [ ] 6.2 主管按 D7 的表实测并记录结果；全部符合才 `--confirm`
-- [ ] 6.3 启用后用一张真实任务从交单走到签收，使用者只点一次
+- [ ] 7.1 部署后不启用，核对现有任务和回执字数没变
+- [ ] 7.2 按 D7 实测，结果给使用者看，符合才确认
+- [ ] 7.3 用一张真实任务走完，使用者只点一次
