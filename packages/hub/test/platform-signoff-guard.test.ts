@@ -68,6 +68,20 @@ function scan(file: string, code: string): { writes: number; bad: string[] } {
   return { writes, bad }
 }
 
+describe('题面只在一处算', () => {
+  test('中枢的源码里只有交付服务调用 signOffPrompt，而且只有一次', () => {
+    const src = join(ROOT, 'hub', 'src')
+    const calls = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      .filter((f) => /\.tsx?$/.test(f))
+      .flatMap((f) =>
+        [...readFileSync(join(src, f), 'utf8').matchAll(/\bsignOffPrompt\(/g)].map(() => f),
+      )
+    const how =
+      '要题面用交付服务的 signOffQuestion（一张任务）或 signOffQuestions（全部）：在等谁、含不含外部内容、有没有登记过的密钥都在那里核对，另算一份会对不上'
+    expect({ how, calls }).toEqual({ how, calls: ['delivery/service.ts'] })
+  })
+})
+
 describe('平台签收只有一个写入口', () => {
   test('源码里没有第二处', () => {
     const found = ['core', 'hub', 'node', 'cli', 'mcp']

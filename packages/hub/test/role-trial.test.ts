@@ -996,6 +996,7 @@ async function countingWorld(
     acceptTask: unreachable,
     returnTask: async () => unreachable(),
     handoff: async () => unreachable(),
+    signOffQuestion: () => 'not_waiting',
     signOffQuestions: () => [],
     applyPlatformSignOff: unreachable,
   }

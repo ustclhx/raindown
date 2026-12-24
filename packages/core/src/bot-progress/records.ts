@@ -34,11 +34,12 @@ class Unread extends Error {
 
 /** 进度里把像密钥的事项编号换成了摘要（`map.ts`），平台不认得它。 */
 const MASKED_ID_RE = /^sha256:[0-9a-f]{64}$/
-const itemUsable = (item: string): boolean =>
+/** 这个事项编号能不能拿去读：像密钥、在进度里被换成摘要的不能。 */
+export const recordsReadable = (item: string): boolean =>
   ARG_RE.test(item) && !MASKED_ID_RE.test(item) && redactSecrets(item) === item
 
 export const readRecords: ReadRecords = async (config, item, after, budget) => {
-  if (!itemUsable(item) || (after !== null && !ARG_RE.test(after)))
+  if (!recordsReadable(item) || (after !== null && !ARG_RE.test(after)))
     return { ok: false, reason: 'field_invalid' }
   if (budget.signal?.aborted) return { ok: false, reason: 'stopped' }
   if (budget.commands <= 0) return { ok: false, reason: 'too_many_pages' }

@@ -142,6 +142,26 @@ describe('回执里的题面', () => {
     expect((await waiting(plain)).receipt).not.toHaveProperty('ask_owner')
   })
 
+  test('没启用时，交一次结果不为题面多读账本', async () => {
+    const reads = async (platformSignOff?: () => boolean) => {
+      const e = await deliveryEnv({
+        roles: true,
+        ...(platformSignOff ? { service: { platformSignOff } } : {}),
+      })
+      cleanups.push(e.cleanup)
+      const real = e.store.submissionSettlement
+      let n = 0
+      e.store.submissionSettlement = (...args) => {
+        n++
+        return real(...args)
+      }
+      await waiting(e)
+      return n
+    }
+    expect(await reads(() => false)).toBe(await reads())
+    expect(await reads(() => true)).toBeGreaterThan(await reads())
+  })
+
   test('自动完成的、带外部内容的、题面里有密钥的、本人自己交的：不给题，也列不出来', async () => {
     const e = await setup()
     const auto = await waiting(e, { owner_sign_off: false })
