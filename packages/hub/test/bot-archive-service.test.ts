@@ -425,10 +425,46 @@ test('存档模块会给的每个错误码都有自己的说明，不落到内�
     'invalid_arguments',
     'export_failed',
     'git_failed',
+    'bot_changed',
+    'bot_restore_blocked',
+    'bot_restore_failed',
   ]) {
     archive.history = async () => fail('failure', code, '原文')
     const r = await bots.history('one')
     expect([code, r]).toMatchObject([code, { ok: false, error: { code } }])
+  }
+})
+
+test('退回的错误码原样保留；只有没能全部恢复的带详情：本次选过的文件和原件位置', async () => {
+  const { archive, bots } = service('one')
+  const originals = '/tmp/raindown-demo/.raindown-restore-1'
+  const restore = () =>
+    bots.restore('one', { commit: 'a'.repeat(40), base: 'b', files: [{ path: 'a.md' }] })
+  const details = { left: ['a.md', 'other.md'], originals }
+  for (const code of ['bot_changed', 'bot_restore_blocked', 'bot_restore_failed']) {
+    archive.restore = async () => fail('failure', code, '原文', details)
+    const r = await restore()
+    expect([code, r]).toMatchObject([code, { ok: false, error: { code } }])
+    expect(JSON.stringify(r)).not.toContain(originals)
+  }
+  archive.restore = async () => fail('failure', 'bot_restore_partial', '原文', details)
+  const partial = await restore()
+  expect(partial).toMatchObject({
+    ok: false,
+    error: { code: 'bot_restore_partial', details: { left: ['a.md'], originals } },
+  })
+  expect(JSON.stringify(partial)).not.toContain('other.md')
+  // bot 的文件夹被挪动过：只有名字，照样放行并说明。
+  const name = '.raindown-restore-1'
+  archive.restore = async () =>
+    fail('failure', 'bot_restore_partial', '原文', { ...details, originals: name })
+  const moved = await restore()
+  expect(moved).toMatchObject({ ok: false, error: { details: { originals: name } } })
+  expect(moved.ok ? '' : moved.error.message).toContain('按这个文件夹名去找')
+  for (const bad of ['/etc/passwd', 'passwd', `x/${name}`, `../${name}`]) {
+    archive.restore = async () =>
+      fail('failure', 'bot_restore_partial', '原文', { ...details, originals: bad })
+    expect([bad, await restore()]).toMatchObject([bad, { error: { code: 'internal_error' } }])
   }
 })
 

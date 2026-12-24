@@ -3,6 +3,8 @@ import {
   addBotData,
   addBotRequest,
   type BotArchiveService,
+  botRestorePlanData,
+  botRestorePlanRequest,
   ENDPOINTS,
   editBotData,
   editBotRequest,
@@ -14,6 +16,8 @@ import {
   listBotVersionsRequest,
   ok,
   removeBotData,
+  restoreBotData,
+  restoreBotRequest,
   showBotData,
   showBotVersionData,
   syncBotData,
@@ -26,8 +30,8 @@ import { fieldIssues } from '../ledger/tasks.ts'
 import { userOnly } from '../server/auth.ts'
 
 /**
- * bot 存档的接口（add-bot-archive D8、D9）：`/v1/bots` 下的九个，都只给使用者本人。
- * 响应按协议模式挑字段；除了看某一版的差异，都没有 bot 文件的内容。
+ * bot 存档的接口（add-bot-archive D8、D9）：`/v1/bots` 下的十一个，都只给使用者本人。
+ * 响应按协议模式挑字段；除了看某一版的差异和能退回什么，都没有 bot 文件的内容。
  */
 export function createBotRoutes(bots: BotArchiveService): Hono {
   const app = new Hono()
@@ -134,6 +138,28 @@ export function createBotRoutes(bots: BotArchiveService): Hono {
       await bots.export(c.req.param('id'), req.data.to, req.data.commit),
       exportBotData,
     )
+  })
+  app.get(ENDPOINTS['bots-restore-plan'].path, guard, async (c) => {
+    const q = botRestorePlanRequest.safeParse(c.req.query())
+    if (!q.success) {
+      return respond(
+        c,
+        fail('usage', 'invalid_arguments', '只能写 path：要看全的那个文件'),
+        botRestorePlanData,
+      )
+    }
+    const { path } = q.data
+    const r = await bots.restorePlan(
+      c.req.param('id'),
+      c.req.param('commit'),
+      path === undefined ? {} : { path },
+    )
+    return respond(c, r, botRestorePlanData)
+  })
+  app.post(ENDPOINTS['bots-restore'].path, guard, async (c) => {
+    const req = await parse(c, restoreBotRequest)
+    if (!req.ok) return respond(c, req, restoreBotData)
+    return respond(c, await bots.restore(c.req.param('id'), req.data), restoreBotData)
   })
   return app
 }

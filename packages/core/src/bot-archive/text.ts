@@ -1,4 +1,11 @@
-import type { BotOverview, BotSkip, BotSkipReason, BotSyncFailure } from './types.ts'
+import { isAbsolute } from 'node:path'
+import type {
+  BotOverview,
+  BotRestoreBlock,
+  BotSkip,
+  BotSkipReason,
+  BotSyncFailure,
+} from './types.ts'
 
 /**
  * bot 存档给人看的说明（add-bot-archive D3、D4）：命令行与网页共用，只在这里写一份。
@@ -44,6 +51,40 @@ export const botSkipText = (reason: BotSkipReason): string => SKIP_TEXT[reason]
 /** 为什么有的文件只能补行；命令行和网页共用。 */
 export const BOT_APPEND_ONLY_WHY =
   '平台会把直接删掉的行补回去，所以这些文件不能整份换成旧版，只能补上缺的行'
+
+const RESTORE_BLOCK_TEXT: Record<BotRestoreBlock, string> = {
+  excluded: '登记里写了不收它，现在的内容没有留底，换掉就找不回来了',
+  hidden: '它在隐藏的文件夹里，现在的内容没有留底',
+  link: '这个位置现在是快捷方式（链接），或里面另有一个独立的代码仓库，不能直接换',
+  not_text: '现在的文件不是文字，没有留底，换掉就找不回来了',
+  too_large: '现在的文件或那一版超过 256 KiB，太大了',
+  secret:
+    '里面像是有密钥。如果是现在的文件里有，先把密钥拿掉就能选了；如果是那一版里有，就不能退回到那一版',
+  bad_name: '文件名里有不能用的字符，或和别的文件重名（包括只有大小写不同），请先改名',
+  path_conflict:
+    '这个位置被别的东西占着：同名的文件夹、快捷方式（链接），或只有大小写不同的文件。请先到 bot 的文件夹里把它挪开',
+}
+/** 这个文件为什么不能退回、要做什么（add-bot-restore D2）；命令行和网页共用。 */
+export const botRestoreBlockText = (reason: BotRestoreBlock): string => RESTORE_BLOCK_TEXT[reason]
+
+/** 找回来的脚本为什么可能运行不了；命令行和网页共用。 */
+export const BOT_NOT_EXECUTABLE_WHY = '存档不记执行权限，这些文件要运行的话，可能得自己加上执行权限'
+
+/** 退回成了、也存好了，原件却还留着：换的时候 bot 又写了内容；命令行和网页共用。 */
+export const BOT_ORIGINALS_KEPT_WHY =
+  '换的时候 bot 又写了内容，所以换之前的原件没有删。请看看里面有没有要留的，看完再删掉这个文件夹'
+
+/** 原件文件夹只剩名字时怎么找（bot 的文件夹途中被挪动过）；是完整路径时为空。命令行和网页共用。 */
+export const botOriginalsHint = (originals: string): string =>
+  isAbsolute(originals) ? '' : '（bot 的文件夹刚才被挪动过，请在电脑上按这个文件夹名去找）'
+
+/** 没能全部恢复时，留下的文件夹里有什么；新放的文件本来没有原件。命令行和网页共用。 */
+export const BOT_LEFT_FOLDER_WHY =
+  '里面 originals 是换下来的原件，undo 是撤下来的新内容；原来没有的文件没有原件'
+
+/** 名字像是有密钥的合成一条，路径是空的；命令行和网页共用。 */
+export const BOT_SECRET_NAME_TITLE = '有文件的名字像是有密钥'
+export const BOT_SECRET_NAME_WHY = '名字不在这里写出来，也不能退回'
 
 /** 要本人处理才存得上的原因；其余是按规则本来就不收的，不算"有文件没收"。 */
 const NEEDS_ATTENTION: readonly BotSkipReason[] = ['secret', 'too_large', 'bad_name']

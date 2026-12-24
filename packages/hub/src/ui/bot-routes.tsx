@@ -13,6 +13,7 @@ import type { Context, Hono } from 'hono'
 import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { statusOf } from '../ledger/routes.ts'
+import { createBotRestorePages } from './bot-restore-routes.tsx'
 import {
   type BotDetailModel,
   BotPage,
@@ -39,14 +40,14 @@ export interface BotPagesDeps {
   now: () => number
 }
 
-const page = (node: unknown) => html`<!doctype html>${node}`
-type Failure = Extract<Result<unknown>, { ok: false }>['error']
+export const page = (node: unknown) => html`<!doctype html>${node}`
+export type Failure = Extract<Result<unknown>, { ok: false }>['error']
 
 export const HISTORY_PAGE = 30
-const COMMIT_RE = /^[0-9a-f]{40,64}$/
+export const COMMIT_RE = /^[0-9a-f]{40,64}$/
 /** 一页差异最多显示多少行、多少字：一版最多有 32 MiB，全放进网页会打不开。 */
-const DIFF_LINES_MAX = 4000
-const DIFF_CHARS_MAX = 400_000
+export const DIFF_LINES_MAX = 4000
+export const DIFF_CHARS_MAX = 400_000
 
 /** 文件名和内容里看不见的控制字符、改变文字方向的字符写成码点；制表符照旧。 */
 const plain = (text: string) =>
@@ -175,6 +176,8 @@ export function createBotPages(deps: BotPagesDeps) {
     })
   }
 
+  const restore = createBotRestorePages({ bots, out, failed, versionNotFound })
+
   function mount(app: Hono, gate: UiGate): void {
     app.get('/bots/:id', async (c) => {
       if (!gate.authed(c)) return gate.login(c)
@@ -198,6 +201,7 @@ export function createBotPages(deps: BotPagesDeps) {
         id,
         name: out(shown.data.bot.name),
         version: shownVersion(diff.data.version),
+        restorable: shown.data.bot.root !== undefined,
         files: versionFiles(diff.data.files),
       }
       return c.html(page(<BotVersionPage model={model} />))
@@ -226,6 +230,14 @@ export function createBotPages(deps: BotPagesDeps) {
         ? c.redirect(`${botHref(id)}?done=failed`, 303)
         : failed(c, '没有核对', r.error)
     }
+
+    app.get('/bots/:id/versions/:commit/restore', async (c) => {
+      if (!gate.authed(c)) return gate.login(c)
+      return restore.open(c, c.req.param('id'), c.req.param('commit'))
+    })
+    act('/bots/:id/versions/:commit/restore', (c, id) =>
+      restore.submit(c, id, c.req.param('commit') ?? ''),
+    )
 
     act('/bots/:id/sync', (c, id) => sync(c, id))
     act('/bots/:id/accept-empty', async (c, id) => {

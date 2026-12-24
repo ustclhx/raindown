@@ -7,7 +7,9 @@ import {
   type FakeBots,
   fakeBots,
   gate,
+  PLAN,
   unchanged,
+  V1,
   V2,
 } from './bot-archive-fixtures.ts'
 import {
@@ -28,7 +30,7 @@ import {
   writeRegistry,
 } from './roles-fixtures.ts'
 
-/** 中枢接上 bot 存档之后（add-bot-archive 1.6）：定时、启动补跑、停机、九个接口和谁能用。存档用内存假件。 */
+/** 中枢接上 bot 存档之后（add-bot-archive 1.6）：定时、启动补跑、停机、十一个接口和谁能用。存档用内存假件。 */
 
 const roots: string[] = []
 let hub: RunningHub | undefined
@@ -185,6 +187,73 @@ describe('接口', () => {
     expect([bad.status, bad.text.includes(BODY_MARK)]).toEqual([400, false])
   }, 30_000)
 
+  test('退回：看能带回什么、看全一个文件、写；四种没做成的说清楚，只带出选过的文件名和原件文件夹', async () => {
+    const archive = fakeBots(demoBot())
+    const { user, logs } = await start(archive)
+    const plan = await user(`/v1/bots/demo-bot/versions/${V1}/restore`)
+    expect([plan.status, plan.body.data]).toEqual([200, PLAN])
+    const one = await user(`/v1/bots/demo-bot/versions/${V1}/restore?path=long.md`)
+    expect(one.body.data.files.map((f: { path: string }) => f.path)).toEqual(['long.md'])
+    expect((await user(`/v1/bots/demo-bot/versions/${'0'.repeat(40)}/restore`)).status).toBe(404)
+    expect((await user(`/v1/bots/demo-bot/versions/${V1}/restore?x=1`)).status).toBe(400)
+
+    const body = {
+      commit: V1,
+      base: 'base-1',
+      files: [{ path: 'MEMORY.md', lines: [3] }, { path: 'skills/run.sh' }],
+    }
+    const done = await user('/v1/bots/demo-bot/restore', body)
+    expect([done.status, done.body.data.files]).toEqual([200, ['MEMORY.md', 'skills/run.sh']])
+    expect(archive.restores).toEqual([body])
+    for (const wrong of [
+      { ...body, files: [] },
+      { ...body, base: undefined },
+      { ...body, files: [{ path: 'MEMORY.md', lines: [0] }] },
+      { ...body, extra: BODY_MARK },
+    ]) {
+      const r = await user('/v1/bots/demo-bot/restore', wrong)
+      expect([r.status, r.text.includes(BODY_MARK)]).toEqual([400, false])
+    }
+    expect(archive.restores).toHaveLength(1)
+
+    const failing = async (code: string, details?: unknown, message = BODY_MARK) => {
+      archive.restored = fail('failure', code, message, details)
+      const r = await user('/v1/bots/demo-bot/restore', body)
+      expect([code, r.text.includes(BODY_MARK)]).toEqual([code, false])
+      return { status: r.status, ...r.body.error }
+    }
+    expect(await failing('bot_changed', { x: BODY_MARK })).toMatchObject({
+      status: 409,
+      message: expect.stringContaining('一个文件都没有换'),
+    })
+    expect(await failing('bot_restore_blocked', { x: BODY_MARK }, '没有选文件')).toMatchObject({
+      status: 422,
+      message: '没有选文件',
+    })
+    const undone = await failing('bot_restore_failed', { left: [BODY_MARK] })
+    expect([undone.status, undone.details]).toEqual([500, undefined])
+    expect(undone.message).toContain('已经恢复原样')
+    const originals = '/tmp/raindown-demo/demo-bot/.raindown-restore-1'
+    const partial = await failing('bot_restore_partial', {
+      left: ['MEMORY.md', BODY_MARK],
+      originals,
+      stderr: BODY_MARK,
+    })
+    expect(partial.details).toEqual({ left: ['MEMORY.md'], originals })
+    expect(partial.message).toContain(originals)
+    // 文件夹不是退回自己建的那种名字、细节对不上：不带出来。
+    for (const details of [{ left: [], originals: `/tmp/${BODY_MARK}` }, undefined]) {
+      expect((await failing('bot_restore_partial', details)).code).toBe('internal_error')
+    }
+    // 退回前先存一版没成：说清一个都没换。
+    expect((await failing('unstable')).message).toMatch(/一个文件都没有换。核对时文件一直在变/)
+    archive.restorePlan = async () => fail('failure', 'unreadable', BODY_MARK)
+    const unread = await user(`/v1/bots/demo-bot/versions/${V1}/restore`)
+    expect([unread.status, unread.text.includes(BODY_MARK)]).toEqual([409, false])
+    expect(unread.body.error.message).toContain('现在比不出能退回什么')
+    expect(logs.join('\n').includes(BODY_MARK)).toBe(false)
+  }, 30_000)
+
   test('角色、外部 bot、助手（降级与绑定凭据）、无凭据访问每个接口都被拒绝，存档一次都没被调用', async () => {
     const archive = fakeBots(demoBot())
     const { url, token } = await start(archive)
@@ -200,7 +269,7 @@ describe('接口', () => {
     const endpoints = Object.entries(ENDPOINTS as Record<string, EndpointDef>).filter(([, d]) =>
       d.path.startsWith('/v1/bots'),
     )
-    expect(endpoints).toHaveLength(9)
+    expect(endpoints).toHaveLength(11)
     for (const [name, def] of endpoints) {
       expect([name, def.role, def.userOnly]).toEqual([name, 'deny', true])
       const path = fillPath(def.path, { id: 'demo-bot', commit: 'latest' })

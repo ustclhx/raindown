@@ -47,7 +47,7 @@ export interface RegistryOptions {
 
 const SUBDIR = 'bots'
 const HEADER =
-  '# bot 的登记：root 是它的文件夹，progress 是平台上的进度从哪读；Raindown 都只读。改这个文件立即生效。\n'
+  '# bot 的登记：root 是它的文件夹，progress 是平台上的进度从哪读；平时都只读，你在 Raindown 里点了退回才会写它的文件夹。改这个文件立即生效。\n'
 
 const repoPath = (id: string) => `${SUBDIR}/${id}.yaml`
 export const botFilePath = (id: string) => `config/${repoPath(id)}`

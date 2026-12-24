@@ -225,6 +225,79 @@ describe('raindown bot', () => {
     expect((await cli('export', 'ghost', '--to', join(home, '..', 'x'))).code).toBe(1)
   }, 30_000)
 
+  test('退回：先看不写，写明每个文件怎么选；带上 base 才写，行号范围展开；写错的用法不发请求', async () => {
+    const archive = fakeBots(demoBot())
+    await setup(archive)
+    const at = ['restore', 'demo-bot', '--version', V1]
+    const seen = await cli(...at)
+    expect([seen.code, seen.error]).toEqual([0, ''])
+    for (const text of [
+      '    3：香蕉�[31m（放在现在的第 2 行后面）',
+      '    4：樱桃（放在文件末尾）',
+      '平台会把直接删掉的行补回去',
+      '看全：加上 --show long.md',
+      'skills/run.sh（现在没有）',
+      '不能退回：里面像是有密钥',
+      '有文件的名字像是有密钥\n  名字不在这里写出来，也不能退回',
+      `raindown bot restore demo-bot --version ${V1} --base base-1 --file`,
+    ]) {
+      expect(seen.text).toContain(text)
+    }
+    expect((await cli(...at, '--show', 'long.md')).text).not.toContain('MEMORY.md')
+    expect(archive.restores).toEqual([])
+
+    const base = [...at, '--base', 'base-1']
+    const done = await cli(...base, '--file', 'skills/run.sh', '--lines', 'MEMORY.md=3,7-9')
+    expect(done.text).toContain('已经放回 2 个文件，每个都读出来核对过')
+    expect(done.text).toContain(`已经存成新的一版：${V2}`)
+    expect(archive.restores).toEqual([
+      {
+        commit: V1,
+        base: 'base-1',
+        files: [{ path: 'skills/run.sh' }, { path: 'MEMORY.md', lines: [3, 7, 8, 9] }],
+      },
+    ])
+    for (const wrong of [
+      [...at, '--file', 'a.md'],
+      base,
+      [...base, '--show', 'a.md', '--file', 'a.md'],
+      [...base, '--file', 'a.md', '--lines', 'a.md=1'],
+      ...['a.md', 'a.md=', 'a.md=0', 'a.md=9-3', 'a.md=x', '=3'].map((l) => [
+        ...base,
+        '--lines',
+        l,
+      ]),
+    ]) {
+      expect([wrong.join(' '), (await cli(...wrong)).code]).toEqual([wrong.join(' '), 2])
+    }
+    expect(archive.restores).toHaveLength(1)
+
+    const originals = '/tmp/raindown-demo/demo-bot/.raindown-restore-1'
+    const common = { files: ['a.md'], not_executable: ['skills/run.sh'], commit: null }
+    archive.restored = ok({ ...common, saved: 'failed', originals })
+    const unsaved = (await cli(...base, '--file', 'a.md')).text
+    expect([unsaved.includes('稍后会自动再存'), unsaved.includes(originals)]).toEqual([true, true])
+    expect(unsaved).toContain('自己加上执行权限：skills/run.sh')
+    archive.restored = ok({ ...common, saved: 'same', originals: null })
+    expect((await cli(...base, '--file', 'a.md')).text).toContain('和最近存的一版一样')
+    archive.restored = ok({ ...common, saved: 'same', originals })
+    const kept = (await cli(...base, '--file', 'a.md')).text
+    expect([kept.includes('bot 又写了内容'), kept.includes(originals)]).toEqual([true, true])
+    const name = '.raindown-restore-1'
+    for (const saved of ['same', 'failed'] as const) {
+      archive.restored = ok({ ...common, saved, originals: name })
+      expect((await cli(...base, '--file', 'a.md')).text).toContain(
+        `${name}（bot 的文件夹刚才被挪动`,
+      )
+    }
+    archive.restored = fail('failure', 'bot_restore_partial', 'x', { left: ['a.md'], originals })
+    const partial = await cli(...base, '--file', 'a.md')
+    expect([
+      partial.code,
+      partial.error.includes(`a.md。请核对这些文件，现场都留在 ${originals}`),
+    ]).toEqual([1, true])
+  }, 60_000)
+
   test('环境里只有角色或任务凭据：每个命令都被拒绝，不退回本机的本人令牌，存档一次都没被调用', async () => {
     const archive = fakeBots(demoBot())
     const home = await setup(archive)
@@ -244,6 +317,7 @@ describe('raindown bot', () => {
       bot_sync: ['sync', 'demo-bot'],
       bot_history: ['history', 'demo-bot'],
       bot_diff: ['diff', 'demo-bot'],
+      bot_restore: ['restore', 'demo-bot', '--version', V1, '--base', 'b', '--file', 'MEMORY.md'],
       bot_export: ['export', 'demo-bot', '--to', join(dir, 'out')],
     }
     // 新加的 bot 命令也要在这里。

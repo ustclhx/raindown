@@ -3,6 +3,9 @@ import {
   type BotArchiveService,
   type BotDetail,
   type BotFileDiff,
+  type BotRestoreChoice,
+  type BotRestored,
+  type BotRestorePlan,
   type BotSyncFailure,
   type BotVersion,
   fail,
@@ -74,6 +77,11 @@ export interface FakeBots {
   /** 下一次核对的结果：失败原因，或存成的提交（null 为没有变化）。 */
   next: { failure: BotSyncFailure } | { commit: string | null }
   syncs: { id: string; acceptEmpty: boolean }[]
+  /** 能退回什么：`path` 是只要这一个文件；没有就是什么都不用退回。 */
+  plan: (path?: string) => BotRestorePlan
+  /** 退回的结果；缺省是都放回了、存成新的一版。 */
+  restored: (files: BotRestoreChoice[]) => Result<BotRestored>
+  restores: { id: string; commit: string; base: string; files: BotRestoreChoice[] }[]
 }
 
 export function fakeBots(list: BotDetail[] = []): FakeBots {
@@ -87,6 +95,22 @@ export function fakeBots(list: BotDetail[] = []): FakeBots {
     alerts: () => ok([]),
     next: { commit: null },
     syncs: [],
+    plan: () => ({
+      id: 'demo-bot',
+      commit: commitOf(5),
+      base: 'base-1',
+      files: [],
+      leftover: null,
+    }),
+    restored: (files) =>
+      ok({
+        files: files.map((x) => x.path),
+        not_executable: [],
+        saved: 'new',
+        commit: commitOf(6),
+        originals: null,
+      }),
+    restores: [],
     service: {
       list: async () =>
         ok({
@@ -101,10 +125,13 @@ export function fakeBots(list: BotDetail[] = []): FakeBots {
       edit: unused,
       remove: unused,
       export: unused,
-      restorePlan: unused,
-      restore: unused,
       syncAll: async () => {},
       alerts: async (o) => f.alerts(o),
+      restorePlan: async (id, _commit, o) => (f.bots.has(id) ? ok(f.plan(o?.path)) : missing()),
+      restore: async (id, o) => {
+        f.restores.push({ id, ...o })
+        return f.restored(o.files)
+      },
       sync: async (id, o) => {
         const b = f.bots.get(id)
         if (!b) return missing()

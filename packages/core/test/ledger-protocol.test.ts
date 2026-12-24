@@ -402,6 +402,8 @@ describe('端点清单与 JSON Schema 导出', () => {
       'GET /v1/bots/:id/versions',
       'GET /v1/bots/:id/versions/:commit',
       'POST /v1/bots/:id/export',
+      'GET /v1/bots/:id/versions/:commit/restore',
+      'POST /v1/bots/:id/restore',
       'POST /v1/roles/:id/credentials',
       'POST /v1/role-credentials/:id/revoke',
       'POST /v1/roles/:id/trials',

@@ -8,7 +8,7 @@ import {
 import type { InternalRule } from '../scheduler/index.ts'
 import { createRounds } from '../scheduler/rounds.ts'
 import type { HubLogger } from '../server/maintenance.ts'
-import { botNotFound, hubStopping, safely } from './errors.ts'
+import { botNotFound, hubStopping, safely, safelyRestore } from './errors.ts'
 
 /**
  * bot 存档在中枢里的一层（add-bot-archive D5）：每 15 分钟一轮、所有核对排成一队、停机时收尾。
@@ -99,19 +99,27 @@ export function createBotArchiveService({
     }
   }
   /** 排进核对那一队做；接下了就会做完，`stop` 等它。之后要求的核对另起一轮，不用在它之前开始的结果。 */
-  async function queued<T>(id: string, what: 'sync' | 'other', run: () => Promise<Result<T>>) {
+  async function queued<T>(id: string, run: () => Promise<Result<T>>) {
     if (all.stopping()) return hubStopping()
     rounds.delete(id)
-    const done = tail.then(() => safely(what, run))
+    // `run` 自己把失败和异常换成对外的说明，不会抛出。
+    const done = tail.then(run)
     tail = done
     return done
   }
 
+  /** 登记的改动。 */
+  const change = <T>(id: string, run: () => Promise<Result<T>>) =>
+    queued(id, () => safely('other', run))
+
   async function restore(id: string, o: Parameters<BotArchive['restore']>[1]) {
-    return queued(id, 'sync', async () => {
+    return queued(id, async () => {
       // 要好几步才做完，停机时还没轮到的不再开始。
       if (all.stopping()) return hubStopping()
-      const result = await safely('sync', () => archive.restore(id, o))
+      const result = await safelyRestore(
+        o.files.map((f) => f.path),
+        () => archive.restore(id, o),
+      )
       if (!result.ok) logger.warn('bot 的文件没退回成', { bot: id, reason: result.error.code })
       else {
         const { files, saved } = result.data
@@ -147,11 +155,11 @@ export function createBotArchiveService({
   return {
     list: () => read(() => archive.list()),
     show: (id) => named(id, () => read(() => archive.show(id))),
-    add: (input) => queued(input.id, 'other', () => archive.add(input)),
-    edit: (id, edit) => named(id, () => queued(id, 'other', () => archive.edit(id, edit))),
-    remove: (id) => named(id, () => queued(id, 'other', () => archive.remove(id))),
+    add: (input) => change(input.id, () => archive.add(input)),
+    edit: (id, edit) => named(id, () => change(id, () => archive.edit(id, edit))),
+    remove: (id) => named(id, () => change(id, () => archive.remove(id))),
     restorePlan: (id, commit, o) =>
-      named(id, () => safely('sync', () => archive.restorePlan(id, commit, o))),
+      named(id, () => safely('restore-plan', () => archive.restorePlan(id, commit, o))),
     restore: (id, o) => named(id, () => restore(id, o)),
     history: (id, o) => named(id, () => read(() => archive.history(id, o))),
     diff: (id, commit) => named(id, () => read(() => archive.diff(id, commit))),

@@ -217,3 +217,54 @@ test('平台进度：从文件登记、试读到几件、读不通不登记、�
   expect((await waiting).code).not.toBe(0)
   expect(() => process.kill(pid, 0)).toThrow()
 }, 60_000)
+
+test('退回：先看不写；整份换和补行各一个，丢了的脚本找回来；看过之后又变了就停下；历史写明退回到哪一版', async () => {
+  const home = await initTempHome('raindown-bot-restore-')
+  homes.push(home)
+  process.env.RAINDOWN_HOME = home
+  const root = join(home, '..', 'demo')
+  mkdirSync(join(root, 'skills', 'draw'), { recursive: true })
+  const at = (path: string) => join(root, path)
+  writeFileSync(at('MEMORY.md'), '苹果\n香蕉\n樱桃\n')
+  writeFileSync(at('SOUL.md'), '你叫小明\n')
+  writeFileSync(at('skills/draw/run.sh'), 'echo hi\n', { mode: 0o755 })
+  await startHub(home)
+  const add = ['add', 'demo-bot', '--name', '示例', '--root', root, '--append-only', 'MEMORY.md']
+  expect((await bot(...add)).error).toBe('')
+  expect((await bot('sync', 'demo-bot')).code).toBe(0)
+  const first = /[0-9a-f]{40}/.exec((await bot('history', 'demo-bot')).text)?.[0] as string
+
+  writeFileSync(at('MEMORY.md'), '苹果\n新记的\n')
+  writeFileSync(at('SOUL.md'), '改坏了\n')
+  rmSync(at('skills/draw/run.sh'))
+  const before = snapshot(root)
+  const look = ['restore', 'demo-bot', '--version', first]
+  const seen = await bot(...look)
+  expect(seen.error).toBe('')
+  expect(seen.text).toContain('2：香蕉（放在现在的第 1 行后面）')
+  expect(seen.text).toContain('skills/draw/run.sh（现在没有）')
+  expect(snapshot(root)).toEqual(before)
+  const baseOf = async () => JSON.parse((await bot(...look, '--json')).text).data.base as string
+
+  const old = await baseOf()
+  writeFileSync(at('SOUL.md'), '又改了\n')
+  const late = await bot(...look, '--base', old, '--file', 'SOUL.md')
+  expect(late.error).toStartWith('error[bot_changed]')
+  expect(readFileSync(at('SOUL.md'), 'utf8')).toBe('又改了\n')
+  const base = await baseOf()
+  const whole = await bot(...look, '--base', base, '--file', 'MEMORY.md')
+  expect(whole.error).toContain('只能补行的文件不能整份换')
+
+  const pick = ['--file', 'SOUL.md', '--file', 'skills/draw/run.sh', '--lines', 'MEMORY.md=2']
+  const done = await bot(...look, '--base', base, ...pick)
+  expect([done.code, done.error]).toEqual([0, ''])
+  expect(done.text).toContain('已经放回 3 个文件')
+  expect(done.text).toContain('自己加上执行权限：skills/draw/run.sh')
+  expect(readFileSync(at('MEMORY.md'), 'utf8')).toBe('苹果\n香蕉\n新记的\n')
+  expect(readFileSync(at('SOUL.md'), 'utf8')).toBe('你叫小明\n')
+  expect(readFileSync(at('skills/draw/run.sh'), 'utf8')).toBe('echo hi\n')
+  expect(readdirSync(root).filter((n) => n.startsWith('.'))).toEqual([])
+  const [latest] = (await bot('history', 'demo-bot')).text.split('\n')
+  expect(latest).toMatch(/退回到 .+ 那一版；/)
+  expect((await bot('diff', 'demo-bot')).text).toMatch(/^退回到 /)
+}, 120_000)

@@ -7,6 +7,8 @@ import {
   type BotFileDiff,
   type BotOverview,
   type BotRegistration,
+  type BotRestored,
+  type BotRestorePlan,
   type BotSyncOutcome,
   type BotVersion,
   type InvalidBot,
@@ -373,6 +375,14 @@ export const PROTOCOL_ERRORS = {
   bot_file_modified: { status: 409, kind: 'failure' },
   /** 没有这一版：编号不对，或不是这个 bot 的存档。 */
   bot_version_not_found: { status: 404, kind: 'failure' },
+  /** 看过之后 bot 的文件夹、登记或要放回的内容变了：一个文件都没换，请重看（add-bot-restore D4）。 */
+  bot_changed: { status: 409, kind: 'failure' },
+  /** 选的文件或行不能退回，或空选、重复：一个文件都没换。 */
+  bot_restore_blocked: { status: 422, kind: 'failure' },
+  /** 没换成，已经恢复原样。 */
+  bot_restore_failed: { status: 500, kind: 'failure' },
+  /** 没换成，有的文件没能恢复；details 是 `botRestorePartial`。 */
+  bot_restore_partial: { status: 500, kind: 'failure' },
   /** 取出的目标不能用：里面有东西、在 bot 的文件夹或数据目录里、不是完整路径。 */
   export_target_invalid: { status: 400, kind: 'usage' },
   root_unavailable: { status: 409, kind: 'failure' },
@@ -2243,14 +2253,15 @@ export const listBotVersionsData = z
   .object({ versions: z.array(botVersionView), more: z.boolean() })
   .meta({ title: 'GET /v1/bots/:id/versions', description: '新的在前' })
 export type ListBotVersionsData = z.infer<typeof listBotVersionsData>
+const botDiffHunks = z.array(
+  z.array(z.object({ kind: z.enum(['same', 'added', 'deleted']), text: z.string() })),
+)
 export const showBotVersionData = z
   .object({
     version: botVersionView,
     files: z.array(
       botVersionFileView.extend({
-        hunks: z.array(
-          z.array(z.object({ kind: z.enum(['same', 'added', 'deleted']), text: z.string() })),
-        ),
+        hunks: botDiffHunks,
         truncated: z.boolean(),
       }),
     ) satisfies z.ZodType<BotFileDiff[]>,
@@ -2271,6 +2282,91 @@ export const exportBotData = z
   .object({ commit: z.string(), files: z.number().int(), bytes: z.number().int() })
   .meta({ title: 'POST /v1/bots/:id/export' })
 export type ExportBotData = z.infer<typeof exportBotData>
+
+// 退回（add-bot-restore D8）：先看会带回什么，再把选中的放回 bot 的文件夹。
+const botPath = z.string().min(1).max(4096)
+export const botRestorePlanRequest = z
+  .strictObject({
+    path: botPath.optional().meta({ description: '只看这一个文件，内容给全' }),
+  })
+  .meta({ title: 'GET /v1/bots/:id/versions/:commit/restore 查询参数' })
+export const botRestorePlanData = z
+  .object({
+    id: z.string(),
+    commit: z.string(),
+    base: z.string().meta({ description: '看到的这些内容的摘要，退回时原样带上' }),
+    files: z
+      .array(
+        z.object({
+          path: z.string(),
+          state: z.enum(['missing', 'differs']).meta({ description: '现在没有，或和那一版不同' }),
+          blocked: z
+            .enum([...BOT_SKIP_REASONS, 'path_conflict'])
+            .nullable()
+            .meta({ description: '不能选的原因；能选为 null' }),
+          whole: z.boolean().meta({ description: '能不能整份换成那一版' }),
+          lines: z
+            .array(
+              z.object({
+                line: z.number().int().meta({ description: '那一版里的行号' }),
+                text: z.string(),
+                after: z
+                  .number()
+                  .int()
+                  .nullable()
+                  .meta({ description: '插在现在的第几行后面；null 是文件末尾' }),
+              }),
+            )
+            .meta({ description: '能补回的行' }),
+          hunks: botDiffHunks.meta({ description: 'added 是那一版有的，deleted 是现在多出来的' }),
+          truncated: z.boolean().meta({ description: '太长，只给了一部分；单独要这个文件就给全' }),
+        }),
+      )
+      .meta({ description: '那一版里有、现在没有或不同的文件' }),
+    leftover: z
+      .string()
+      .nullable()
+      .meta({ description: '上次退回没做完留下的文件夹，原件在里面；没有为 null' }),
+  })
+  .meta({
+    title: 'GET /v1/bots/:id/versions/:commit/restore',
+    description: '看退回到这一版会带回什么，不写任何东西',
+  }) satisfies z.ZodType<BotRestorePlan>
+
+export const restoreBotRequest = z
+  .strictObject({
+    commit: z.string().min(1).max(100).meta({ description: '退回到哪一版' }),
+    base: z.string().min(1).max(200).meta({ description: '看的时候返回的 base' }),
+    files: z
+      .array(
+        z.strictObject({
+          path: botPath,
+          lines: z
+            .array(z.number().int().min(1))
+            .exactOptional()
+            .meta({ description: '只补那一版里的这几行；不写是整份换' }),
+        }),
+      )
+      .min(1)
+      .meta({ description: '选中的文件' }),
+  })
+  .meta({ title: 'POST /v1/bots/:id/restore 请求体' })
+export const restoreBotData = z
+  .object({
+    files: z.array(z.string()).meta({ description: '已经放回并核对过的文件' }),
+    not_executable: z.array(z.string()).meta({ description: '找回来的脚本，可能要自己加执行权限' }),
+    saved: z
+      .enum(['new', 'same', 'failed'])
+      .meta({ description: '存了新的一版、和最近一版相同，或还没存成（稍后自动存）' }),
+    commit: z.string().nullable(),
+    originals: z.string().nullable().meta({
+      description:
+        '换之前的原件所在的文件夹：没存成一版，或换的时候 bot 又写了内容；没有留着为 null。bot 的文件夹途中被挪动过时只有文件夹名',
+    }),
+  })
+  .meta({ title: 'POST /v1/bots/:id/restore' }) satisfies z.ZodType<BotRestored>
+/** `bot_restore_partial` 的细节：没恢复的文件（只有本次选过的）和原件所在的文件夹。 */
+export const botRestorePartial = z.object({ left: z.array(z.string()), originals: z.string() })
 
 // ---------------------------------------------------------------------------
 // 平台进度（add-platform-progress D3、D5、D7）：只给本人。
@@ -2913,6 +3009,24 @@ export const ENDPOINTS = {
     userOnly: true,
     request: exportBotRequest,
     response: exportBotData,
+  },
+  'bots-restore-plan': {
+    method: 'GET',
+    path: '/v1/bots/:id/versions/:commit/restore',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: botRestorePlanRequest,
+    response: botRestorePlanData,
+  },
+  'bots-restore': {
+    method: 'POST',
+    path: '/v1/bots/:id/restore',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: restoreBotRequest,
+    response: restoreBotData,
   },
   // 角色凭据唯一的签发入口（D3）：角色记录只能由这里产生。
   'role-credentials-issue': {

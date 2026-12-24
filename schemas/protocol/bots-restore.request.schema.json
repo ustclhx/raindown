@@ -1,0 +1,54 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-restore.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "commit": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "退回到哪一版"
+    },
+    "base": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "看的时候返回的 base"
+    },
+    "files": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "lines": {
+            "description": "只补那一版里的这几行；不写是整份换",
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "description": "选中的文件"
+    }
+  },
+  "required": [
+    "commit",
+    "base",
+    "files"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/bots/:id/restore 请求体"
+}

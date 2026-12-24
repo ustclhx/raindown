@@ -2892,3 +2892,74 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 .bot-page details + details {
   margin-top: 8px;
 }
+
+/* 退回 bot 的文件（add-bot-restore）：一个文件一张卡片，先看差异再选。选了“只补缺的行”才列出能补的行；
+   不认识 :has 的浏览器一直列着（服务端只取所选的做法）。 */
+.bot-page [data-file] > .choose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.bot-page .choose label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.bot-page .choose [data-lines] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bot-page .choose [data-lines] code {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.bot-page [data-file]:has(input[type="radio"]) [data-lines] {
+  padding-left: 22px;
+}
+
+@supports selector(:has(*)) {
+  .bot-page
+    [data-file]:has(input[type="radio"]):not(:has(input[value="lines"]:checked))
+    [data-lines] {
+    display: none;
+  }
+}
+
+.bot-page > form > section {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+/* 退回页的差异自己上下滚动，免得一个长文件把后面的文件和按钮挤到很远。 */
+.bot-page > form .kb-diff {
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.bot-page [data-file] > .help + .choose {
+  margin-top: 14px;
+}
+
+.bot-page > form > .help {
+  margin-bottom: 14px;
+}
+
+.bot-page .choose > legend {
+  margin-bottom: 6px;
+  padding: 0;
+}

@@ -81,6 +81,8 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   // bot 的存档（add-bot-archive D10）
   'GET /ui/bots/:id',
   'GET /ui/bots/:id/versions/:commit',
+  'GET /ui/bots/:id/versions/:commit/restore',
+  'POST /ui/bots/:id/versions/:commit/restore',
   'POST /ui/bots/:id/sync',
   'POST /ui/bots/:id/accept-empty',
   'GET /ui/projects',
