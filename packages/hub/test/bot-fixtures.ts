@@ -53,6 +53,7 @@ export const version = (n: number, files: BotVersion['files'], minutes = n): Bot
   commit: commitOf(n),
   at: ago(minutes),
   files,
+  restored_from: null,
 })
 export const changed = (path: string, added_lines = 1, deleted_lines = 1) => ({
   path,
@@ -100,6 +101,8 @@ export function fakeBots(list: BotDetail[] = []): FakeBots {
       edit: unused,
       remove: unused,
       export: unused,
+      restorePlan: unused,
+      restore: unused,
       syncAll: async () => {},
       alerts: async (o) => f.alerts(o),
       sync: async (id, o) => {

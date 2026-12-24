@@ -3,6 +3,9 @@ import { constants, type Stats } from 'node:fs'
 import fs from 'node:fs/promises'
 import { join, win32 } from 'node:path'
 
+/** 放原件和新内容的临时文件夹：在 bot 的文件夹最外层，名字以它开头。 */
+export const RESTORE_PREFIX = '.raindown-restore-'
+
 interface Change {
   path: string
   bytes: Buffer
@@ -89,7 +92,7 @@ export async function replaceFiles(
   root: string,
   changes: readonly Change[],
 ): Promise<Saved | Failure> {
-  const folder = `.raindown-restore-${randomUUID()}`
+  const folder = `${RESTORE_PREFIX}${randomUUID()}`
   const originals = join(root, folder)
   const temporary: Entries = new Map()
   const created: Entries = new Map()

@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import { type FileHandle, lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { RESTORE_PREFIX } from './replace.ts'
 import { UNSAFE_NAME_RE } from './schema.ts'
 import type { BotSkip, BotSkipReason, BotSyncFailure } from './types.ts'
 
@@ -17,6 +18,14 @@ export const MANIFEST_NAME = 'archive.json'
 const SKILLS_PREFIX = 'skills/'
 
 export const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+/** 名字能不能收。`git~1` 是 `.git` 在另一种磁盘上的别名，Git 不收。 */
+export const isBadName = (name: string, path: string): boolean =>
+  UNSAFE_NAME_RE.test(name) || /^git~\d+$/i.test(name) || path.toLowerCase() === MANIFEST_NAME
+
+/** 按位置和扩展名看收不收：任何地方的 `.md`，和 `skills/` 里的。 */
+export const isWanted = (path: string): boolean =>
+  /\.md$/i.test(path) || path.startsWith(SKILLS_PREFIX)
 
 /** 一个文件此刻的样子；读之前、读之后、再列一次都要一模一样。 */
 export interface Stamp {
@@ -142,6 +151,8 @@ async function listFolder(root: string, exclude: readonly string[]): Promise<Lis
         skips.add(isDir ? `${path}/` : path, 'excluded')
         continue
       }
+      // 退回时放原件的文件夹：来了又走，不算 bot 的东西。
+      if (rel === '' && name.startsWith(RESTORE_PREFIX)) continue
       if (name.startsWith('.')) {
         skips.add(rel, 'hidden')
         continue
@@ -150,12 +161,7 @@ async function listFolder(root: string, exclude: readonly string[]): Promise<Lis
         skips.add(path, 'link')
         continue
       }
-      // `git~1` 是 `.git` 在另一种磁盘上的别名，Git 不收。
-      if (
-        UNSAFE_NAME_RE.test(name) ||
-        /^git~\d+$/i.test(name) ||
-        path.toLowerCase() === MANIFEST_NAME
-      ) {
+      if (isBadName(name, path)) {
         skips.add(isDir ? `${path}/` : path, 'bad_name')
         continue
       }
@@ -166,7 +172,7 @@ async function listFolder(root: string, exclude: readonly string[]): Promise<Lis
         else await walk(path, inside)
         continue
       }
-      if (!st.isFile() || !(/\.md$/i.test(name) || path.startsWith(SKILLS_PREFIX))) {
+      if (!st.isFile() || !isWanted(path)) {
         skips.add(rel, 'not_text')
         continue
       }
@@ -219,7 +225,7 @@ export async function readListed(abs: string, want: Stamp): Promise<Buffer | nul
 }
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-function isText(bytes: Uint8Array): boolean {
+export function isText(bytes: Uint8Array): boolean {
   if (bytes.includes(0)) return false
   try {
     utf8.decode(bytes)

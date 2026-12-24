@@ -1,6 +1,7 @@
 import { fail, ok, type Result } from '../result.ts'
 import { MANIFEST_NAME } from './collect.ts'
-import type { BotAlert, BotManifest, BotRegistration, BotSyncStatus } from './types.ts'
+import type { StoredStatus } from './status.ts'
+import type { BotAlert, BotManifest, BotRegistration } from './types.ts'
 import { type BotVersions, type LoggedVersion, sha256 } from './versions.ts'
 
 /** 日报用的异常（add-bot-archive D7）。只算出事实和去重用的 `key`，文案由显示的一方写。 */
@@ -16,7 +17,7 @@ export const alertsFailed = (): Result<never> =>
 export async function botAlerts(
   versions: BotVersions,
   bot: BotRegistration,
-  status: BotSyncStatus,
+  status: StoredStatus,
   o: { from: number; to: number; now: number },
 ): Promise<Result<BotAlert[]>> {
   const alerts = new Map<string, BotAlert>()
@@ -40,9 +41,12 @@ export async function botAlerts(
     if (version === undefined) return alertsFailed()
     // 第一版没有"原来"，也不算新增脚本。
     if (commit === all.at(-1)?.commit) continue
-    const r = await deletions(versions, bot.id, version, add)
+    // 本人刚放回的文件，内容又和放回的一样：不是异常。只认存版时记下的，不看提交说明。
+    const restored = new Set(status.restored.find((r) => r.commit === commit)?.paths)
+    const r = await deletions(versions, bot.id, version, restored, add)
     if (!r.ok) return r
     for (const f of version.files) {
+      if (restored.has(f.path)) continue
       if (f.change === 'added' && f.path.startsWith('skills/') && !/\.md$/i.test(f.path))
         add('new_script', `${commit}\0${f.path}`, { path: f.path })
     }
@@ -81,6 +85,7 @@ async function deletions(
   versions: BotVersions,
   id: string,
   version: LoggedVersion,
+  restored: ReadonlySet<string>,
   add: (kind: 'large_deletion', subject: string, facts: Partial<BotAlert>) => void,
 ): Promise<Result<void>> {
   const files = version.files.filter((f) => f.path !== MANIFEST_NAME)
@@ -96,7 +101,10 @@ async function deletions(
   }
   // 已经按"删了许多文件"提过的，不再逐个文件重复。
   const suspects = files.filter(
-    (f) => f.deleted_lines >= DELETED_LINES_MIN && !(many && f.change === 'deleted'),
+    (f) =>
+      !restored.has(f.path) &&
+      f.deleted_lines >= DELETED_LINES_MIN &&
+      !(many && f.change === 'deleted'),
   )
   const old = await versions.contents(
     new Map(suspects.map((f) => [f.path, { oid: f.before, mode: '', bytes: 0 }])),

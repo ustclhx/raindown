@@ -42,9 +42,9 @@ export function createBotArchiveService({
 }: BotArchiveServiceDeps): HubBotArchive {
   /** 排着队的和正在做的核对，按 bot；后来的请求共用同一个结果。 */
   const rounds = new Map<string, Round>()
-  /** 核对的队尾：定时的和本人要求的都排这一队，一次只做一个（D5）。 */
+  /** 队尾：定时的和本人要求的核对、退回、登记的改动都排这一队，一次只做一个（D5；add-bot-restore D4）。 */
   let tail: Promise<unknown> = Promise.resolve()
-  /** 已经开始的登记改动与取出。 */
+  /** 已经开始的取出。 */
   const writes = new Set<Promise<unknown>>()
   /** 定时的一轮；停机的标记也在它那里。 */
   const all = createRounds(each)
@@ -95,6 +95,27 @@ export function createBotArchiveService({
       writes.delete(done)
     }
   }
+  /** 排进核对那一队做；接下了就会做完，`stop` 等它。 */
+  async function queued<T>(what: 'sync' | 'other', run: () => Promise<Result<T>>) {
+    if (all.stopping()) return hubStopping()
+    const done = tail.then(() => safely(what, run))
+    tail = done
+    return done
+  }
+
+  async function restore(id: string, o: Parameters<BotArchive['restore']>[1]) {
+    return queued('sync', async () => {
+      // 要好几步才做完，停机时还没轮到的不再开始。
+      if (all.stopping()) return hubStopping()
+      const result = await safely('sync', () => archive.restore(id, o))
+      if (!result.ok) logger.warn('bot 的文件没退回成', { bot: id, reason: result.error.code })
+      else {
+        const { files, saved } = result.data
+        logger.info('bot 的文件退回好了', { bot: id, files: files.length, saved })
+      }
+      return result
+    })
+  }
   const read = <T>(run: () => Promise<Result<T>>) => safely('other', run)
   /** 标识不合规的当作没有这个 bot，不往下传。 */
   const named = async <T>(id: string, then: () => Promise<Result<T>>): Promise<Result<T>> =>
@@ -122,9 +143,12 @@ export function createBotArchiveService({
   return {
     list: () => read(() => archive.list()),
     show: (id) => named(id, () => read(() => archive.show(id))),
-    add: (input) => write(() => archive.add(input)),
-    edit: (id, edit) => named(id, () => write(() => archive.edit(id, edit))),
-    remove: (id) => named(id, () => write(() => archive.remove(id))),
+    add: (input) => queued('other', () => archive.add(input)),
+    edit: (id, edit) => named(id, () => queued('other', () => archive.edit(id, edit))),
+    remove: (id) => named(id, () => queued('other', () => archive.remove(id))),
+    restorePlan: (id, commit, o) =>
+      named(id, () => safely('sync', () => archive.restorePlan(id, commit, o))),
+    restore: (id, o) => named(id, () => restore(id, o)),
     history: (id, o) => named(id, () => read(() => archive.history(id, o))),
     diff: (id, commit) => named(id, () => read(() => archive.diff(id, commit))),
     export: (id, to, commit) => named(id, () => write(() => archive.export(id, to, commit))),

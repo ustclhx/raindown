@@ -57,12 +57,37 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "restored_from": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "commit": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "commit",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "这一版是退回来的：退回到哪一版、那一版的时间；不是为 null"
               }
             },
             "required": [
               "commit",
               "at",
-              "files"
+              "files",
+              "restored_from"
             ],
             "additionalProperties": false
           }
