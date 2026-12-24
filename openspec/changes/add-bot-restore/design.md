@@ -89,6 +89,8 @@ lists:
 - 结果按内容排序，写进 `archive.json` 的 `lists`，带登记里这一份的摘要（`source`）。只有清单变了也存一版。会自己变的字段（下次运行时间）不要登记。
 - 每份单独成败：读不到、超过 128 KiB 或命中密钥时保留 `source` 相同的上一份；登记改过就不沿用，删掉的从新版本里去掉。密钥扫描用不了、文件夹被清空时，照旧整轮不存。退回里的两次存版不读清单，沿用上一份。
 - 每份的上次读到时间、失败原因进 `state/bot-archive.json`；整轮没存时不变；超过 24 小时没读到，日报提一次。原因只写位置和类别，不带命令的输出。
+- 清单没有编号：比较两版时先去掉完全相同的项，再按第一个字段的值配；同名的按排好的先后一一对应，配不上的算新增或去掉。两版的 `source` 不同时写明读法改过。
+- 退回页写明清单不会跟着退回，列出那一版有、最近存下的没有的，写明最近那份是几点读到的；不为此再运行命令。
 - 登记前先试读给本人看全部内容，写明会一直留在历史里；看过再保存。命令行是 `bot try-lists <文件>`，保存时要带 `--lists-seen`；保存不再运行命令。登记里的新字段照旧过密钥扫描。
 
 ## D8 接口
@@ -103,14 +105,16 @@ interface BotList {
 }
 type BotListItem = Record<string, string | number | boolean>
 interface BotManifest { lists?: { title: string; source: string; items: BotListItem[] }[] }
-interface BotVersion { restored_from: { commit: string; at: string } | null }
+interface BotVersion { restored_from: { commit: string; at: string } | null; lists: BotListChange[] } // lists 只有变了的清单
 interface BotSyncStatus { // 新增两项，旧文件里没有就是 []
   restored: { commit: string; paths: string[] }[]
   lists: { source: string; title: string; last_success_at: string | null; failed_since: string | null; reason: string | null }[]
 }
 
 type BotRestoreBlock = BotSkipReason | 'path_conflict'
-interface BotRestorePlan { id: string; commit: string; base: string; files: BotRestoreFile[]; leftover: string | null }
+interface BotRestorePlan { id: string; commit: string; base: string; files: BotRestoreFile[]; lists: BotRestoreList[]; leftover: string | null }
+// 那一版有、最近存下的一版没有的清单内容；不算进 base。latest 是最近那份什么时候读到的，最近一版没有这份时为 null
+interface BotRestoreList { title: string; items: BotListItem[]; latest: { read_at: string | null } | null }
 interface BotRestoreFile {
   path: string; state: 'missing' | 'differs'; blocked: BotRestoreBlock | null
   whole: boolean                                              // 能不能整份换
@@ -124,6 +128,14 @@ interface BotRestored {
   originals: string | null                                   // 还留着的原件在哪：没存成，或存成了但 bot 又写了旧文件；找不到原处时只有文件夹名
 }
 interface BotListTrial { title: string; items: BotListItem[] }
+interface BotDetail { lists: { title: string; source: string; items: BotListItem[] }[] } // 现在存着的；列出全部 bot 时不带
+interface BotListChange {
+  title: string; change: 'added' | 'changed' | 'deleted'
+  source_changed: boolean                                    // 登记里的读法改过，内容不同不等于平台上变了
+  added: number; changed: number; deleted: number; names: string[] // 最多 3 项的名字
+}
+interface BotListDiff extends BotListChange { items: { before: BotListItem | null; after: BotListItem | null }[] } // diff 的结果多一项 lists
+interface BotAlert { kind: … | 'list_stale'; list?: string }  // 一份清单超过 24 小时没读到
 
 interface BotArchive {
   restorePlan(id: string, commit: string, o?: { path?: string }): Promise<Result<BotRestorePlan>>

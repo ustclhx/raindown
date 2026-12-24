@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import {
   type BotArchiveService,
+  type BotListItem,
   type BotRestoreChoice,
   type BotRestorePlan,
   botRestorePartial,
@@ -31,6 +32,7 @@ export interface BotRestorePagesDeps {
   bots: BotArchiveService
   /** 遮蔽密钥与控制字符。 */
   out: (text: string) => string
+  shownItem: (item: BotListItem) => BotListItem
   failed: (c: Context, title: string, error: Failure) => Response | Promise<Response>
   versionNotFound: (c: Context) => Response | Promise<Response>
 }
@@ -66,7 +68,13 @@ function pickedOf(form: FormValues): Picked {
   }
 }
 
-export function createBotRestorePages({ bots, out, failed, versionNotFound }: BotRestorePagesDeps) {
+export function createBotRestorePages({
+  bots,
+  out,
+  shownItem,
+  failed,
+  versionNotFound,
+}: BotRestorePagesDeps) {
   /** 名字和那一版的时间；没有这个 bot 或这一版时直接给出那一页。 */
   async function versionOf(c: Context, id: string, commit: string) {
     if (!COMMIT_RE.test(commit)) return { stop: await versionNotFound(c) }
@@ -79,7 +87,10 @@ export function createBotRestorePages({ bots, out, failed, versionNotFound }: Bo
         stop: await (gone ? versionNotFound(c) : failed(c, '看不了这一版', diff.error)),
       }
     }
-    return { of: { id, commit, name: out(shown.data.bot.name), at: diff.data.version.at } }
+    return {
+      of: { id, commit, name: out(shown.data.bot.name), at: diff.data.version.at },
+      hasLists: shown.data.bot.lists.length > 0,
+    }
   }
 
   /** 比对一次；展开过的文件逐个要全文。中途又变了时 `moved` 为真。 */
@@ -101,6 +112,12 @@ export function createBotRestorePages({ bots, out, failed, versionNotFound }: Bo
     }
     return ok({ plan: { ...plan.data, files }, moved: false })
   }
+
+  /** 和清单无关的 bot 为 null，页面上不提。 */
+  const listsOf = (plan: BotRestorePlan, hasLists: boolean): RestoreModel['lists'] =>
+    hasLists || plan.lists.length > 0
+      ? plan.lists.map((l) => ({ ...l, title: out(l.title), items: l.items.map(shownItem) }))
+      : null
 
   /** 每个文件怎么显示、选了什么；一页放不下的和没给全的一样，要先展开。 */
   function filesOf(plan: BotRestorePlan, picked: Picked): RestoreFileModel[] {
@@ -158,6 +175,7 @@ export function createBotRestorePages({ bots, out, failed, versionNotFound }: Bo
       base: plan.base,
       leftover: plan.leftover === null ? null : out(plan.leftover),
       files: filesOf(plan, NOTHING),
+      lists: listsOf(plan, v.hasLists),
       notice,
     }
     return c.html(page(<RestorePage model={model} />), notice === null ? 200 : 409)
@@ -186,6 +204,7 @@ export function createBotRestorePages({ bots, out, failed, versionNotFound }: Bo
       base: plan.base,
       leftover: plan.leftover === null ? null : out(plan.leftover),
       files,
+      lists: listsOf(plan, v.hasLists),
       notice: null,
     }
     if (step !== 'review' && step !== 'write') {

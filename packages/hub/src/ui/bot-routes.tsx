@@ -3,7 +3,11 @@ import {
   type BotArchiveService,
   type BotDiffLine,
   type BotFileDiff,
+  type BotListDiff,
+  type BotListItem,
   type BotVersion,
+  botListItemLines,
+  botListViews,
   hideSecrets,
   listPrincipals,
   type RegisteredSecrets,
@@ -13,6 +17,7 @@ import type { Context, Hono } from 'hono'
 import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { statusOf } from '../ledger/routes.ts'
+import type { ListChangeModel } from './bot-list-views.tsx'
 import { createBotRestorePages } from './bot-restore-routes.tsx'
 import {
   type BotDetailModel,
@@ -94,7 +99,14 @@ export function createBotPages(deps: BotPagesDeps) {
   const shownVersion = (v: BotVersion): BotVersion => ({
     ...v,
     files: v.files.map((f) => ({ ...f, path: out(f.path) })),
+    lists: v.lists.map((l) => ({ ...l, title: out(l.title), names: l.names.map(out) })),
   })
+
+  /** 清单里的字段名和文字；数字、真假照旧。 */
+  const shownItem = (item: BotListItem): BotListItem =>
+    Object.fromEntries(
+      Object.entries(item).map(([k, v]) => [out(k), typeof v === 'string' ? out(v) : v]),
+    )
 
   /** 角色页下方那一节要的数据。 */
   async function section(): Promise<BotsSectionModel> {
@@ -128,7 +140,7 @@ export function createBotPages(deps: BotPagesDeps) {
         e.ok ? [[e.principal.id, e.principal.name] as const] : [],
       ),
     )
-    const { files, ...o } = shown.data
+    const { files, lists: _, ...o } = shown.data
     const done = c.req.query('done')
     const model: BotDetailModel = {
       bot: {
@@ -142,6 +154,12 @@ export function createBotPages(deps: BotPagesDeps) {
         skipped: o.skipped.map((s) => ({ ...s, path: out(s.path) })),
       },
       files: files.map((f) => ({ ...f, path: out(f.path) })),
+      lists: botListViews(shown.data, now()).map((l) => ({
+        ...l,
+        title: out(l.title),
+        text: out(l.text),
+        items: l.items?.map(shownItem) ?? null,
+      })),
       roles: o.bot.roles.map((r) => {
         const name = roleNames.get(r)
         return { id: out(r), name: name === undefined ? null : out(name) }
@@ -159,24 +177,33 @@ export function createBotPages(deps: BotPagesDeps) {
     return c.html(page(<BotPage model={model} />))
   }
 
-  /** 按行数和字数的总额度放内容；放不下的文件只写名字和行数。 */
-  function versionFiles(files: readonly BotFileDiff[]): BotVersionModel['files'] {
+  /** 按行数和字数的总额度放内容；放不下的给 null。 */
+  function rowsWithin() {
     let lines = DIFF_LINES_MAX
     let chars = DIFF_CHARS_MAX
     const row = (l: BotDiffLine): DiffRow => ({ op: OP[l.kind], text: out(l.text), noEol: false })
-    return files.map(({ hunks, ...f }) => {
+    return (hunks: readonly BotDiffLine[][]): DiffRow[][] | null => {
       const all = hunks.flat()
       const size = all.reduce((n, l) => n + l.text.length, 0)
-      const fits = all.length <= lines && size <= chars
-      if (fits) {
-        lines -= all.length
-        chars -= size
-      }
-      return { ...f, path: out(f.path), hunks: fits ? hunks.map((h) => h.map(row)) : null }
-    })
+      if (all.length > lines || size > chars) return null
+      lines -= all.length
+      chars -= size
+      return hunks.map((h) => h.map(row))
+    }
+  }
+  function versionFiles(files: readonly BotFileDiff[]): BotVersionModel['files'] {
+    const rows = rowsWithin()
+    return files.map(({ hunks, ...f }) => ({ ...f, path: out(f.path), hunks: rows(hunks) }))
+  }
+  function versionLists(lists: readonly BotListDiff[]): ListChangeModel[] {
+    const rows = rowsWithin()
+    return lists.map(({ items, ...change }) => ({
+      change: { ...change, title: out(change.title) },
+      rows: rows(items.map(botListItemLines)),
+    }))
   }
 
-  const restore = createBotRestorePages({ bots, out, failed, versionNotFound })
+  const restore = createBotRestorePages({ bots, out, shownItem, failed, versionNotFound })
 
   function mount(app: Hono, gate: UiGate): void {
     app.get('/bots/:id', async (c) => {
@@ -203,6 +230,7 @@ export function createBotPages(deps: BotPagesDeps) {
         version: shownVersion(diff.data.version),
         restorable: shown.data.bot.root !== undefined,
         files: versionFiles(diff.data.files),
+        lists: versionLists(diff.data.lists),
       }
       return c.html(page(<BotVersionPage model={model} />))
     })

@@ -2963,3 +2963,37 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   margin-bottom: 6px;
   padding: 0;
 }
+
+/* 平台上的清单（add-bot-restore）：一份一小节，一项几行；内容按原文显示，不用等宽字。 */
+.bot-page .bot-list {
+  margin-top: 14px;
+}
+
+.bot-page .bot-list h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.bot-page .bot-list > .help {
+  margin: 0 0 6px;
+}
+
+.bot-page .bot-items {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot-page .bot-items > li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.bot-page .bot-items code {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  white-space: pre-wrap;
+}

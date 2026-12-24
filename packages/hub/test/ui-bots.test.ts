@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { BOT_SYNC_FAILURES, fail } from '@raindown/core'
+import {
+  BOT_SYNC_FAILURES,
+  type BotList,
+  type BotListDiff,
+  type BotListItem,
+  fail,
+  listSource,
+} from '@raindown/core'
 import { webWording } from '../src/ui/wording.tsx'
 import {
   ago,
@@ -355,6 +362,120 @@ describe('某一版的逐行差异', () => {
     await e.open('/ui/bots/nope', 404)
     await e.open(`/ui/bots/demo-bot/versions/${commitOf(9)}`, 404)
     await e.open('/ui/bots/demo-bot/versions/HEAD', 404)
+  })
+})
+
+describe('平台上的清单', () => {
+  const list = (title: string): BotList => ({
+    title,
+    command: ['/usr/bin/true'],
+    items: '',
+    fields: { 名字: 'name' },
+  })
+  const [plans, tools, fresh] = ['日程', '工具', '新加的'].map(list) as [BotList, BotList, BotList]
+  const stored = (l: BotList, items: BotListItem[]) => ({
+    title: l.title,
+    source: listSource(l),
+    items,
+  })
+  const read = (l: BotList, o: { failed_since?: string; reason?: string } = {}) => ({
+    source: listSource(l),
+    title: l.title,
+    last_success_at: ago(60),
+    failed_since: null,
+    reason: null,
+    ...o,
+  })
+
+  test('没登记清单的 bot，详情页一个字都不多', async () => {
+    const e = await setup(fakeBots([botDetail('demo-bot')]))
+    const { html, text } = await e.open('/ui/bots/demo-bot')
+    expect([html.includes('data-section="lists"'), text.includes('清单')]).toEqual([false, false])
+  })
+
+  test('每份的内容和读到的时间；没读到的写明原因和内容是哪时候的；长的折起来；只按文字显示', async () => {
+    const long = `${'长'.repeat(300)}<img src=x>`
+    const f = fakeBots([
+      botDetail('demo-bot', {
+        bot: { lists: [plans, tools, fresh] },
+        status: {
+          lists: [
+            read(plans, { failed_since: ago(30), reason: '平台的程序报错退出了。' }),
+            read(tools),
+          ],
+        },
+        lists: [
+          stored(plans, [{ 名字: '早上好', 开着: false, 说明: long }]),
+          stored(
+            tools,
+            Array.from({ length: 30 }, (_, i) => ({ 名字: `t${i}` })),
+          ),
+        ],
+      }),
+    ])
+    const e = await setup(f)
+    const { html, text } = await e.open('/ui/bots/demo-bot')
+    const part = (state: string) =>
+      new RegExp(`data-list="${state}"[\\s\\S]*?(?=data-list=|</section>)`).exec(html)?.[0] ?? ''
+    expect(text).toMatch(
+      /从 \S+ \S+ 起一直没读到。 ?平台的程序报错退出了。下面 1 项是 \S+ \S+ 读到的/,
+    )
+    expect(part('failed')).toContain('<details open="">')
+    expect(part('failed')).toContain('<code>否</code>')
+    expect(part('failed')).toMatch(/<details><summary>说明：<code>长{40}…<\/code>/)
+    expect(part('failed')).toContain('&lt;img src=x&gt;')
+    expect(part('read')).toContain('30 项，1 小时前读到')
+    expect(part('read')).toContain('<details><summary>看内容</summary>')
+    expect(part('waiting')).toContain('还没读过，下次核对时会读')
+  })
+
+  test('历史和某一版写明清单怎么变的，不说成文件没变；前后逐项列出，太多的给出看全的命令', async () => {
+    const f = fakeBots([botDetail('demo-bot')])
+    const diff = (o: Partial<BotListDiff>): BotListDiff => ({
+      title: '日程',
+      change: 'changed',
+      source_changed: false,
+      added: 0,
+      changed: 1,
+      deleted: 0,
+      names: ['早上好'],
+      items: [
+        {
+          before: { 名字: '早上好', 时间: '08:00', 开着: true },
+          after: { 名字: '早上好', 时间: '09:30', 开着: true },
+        },
+      ],
+      ...o,
+    })
+    const put = (n: number, d: BotListDiff) => {
+      f.listDiffs.set(commitOf(n), [d])
+      const { items: _, ...change } = d
+      return { ...version(n, []), lists: [change] }
+    }
+    const big = Array.from({ length: 5000 }, (_, i) => ({ before: null, after: { 名字: `${i}` } }))
+    f.versions.set('demo-bot', [
+      put(5, diff({})),
+      put(4, diff({ source_changed: true })),
+      put(3, diff({ change: 'added', changed: 0, added: 5000, items: big })),
+    ])
+    const e = await setup(f)
+    const { text } = await e.open('/ui/bots/demo-bot')
+    expect(text).toContain('“日程”改了 1 项（早上好）')
+    expect(text).toContain(
+      '改过“日程”的读取设置，读到的内容也不同：改了 1 项（早上好）。不一定是平台上变了',
+    )
+    expect(text).not.toContain('存着的文件没变')
+    const one = await e.open(`/ui/bots/demo-bot/versions/${commitOf(5)}`)
+    const ops = [...one.html.matchAll(/data-op="(\w+)"[\s\S]*?<code class="diff-text">([^<]*)/g)]
+    expect(ops.map((m) => [m[1], m[2]])).toEqual([
+      ['same', '名字：早上好'],
+      ['del', '时间：08:00'],
+      ['add', '时间：09:30'],
+    ])
+    expect(one.text).toContain('行首“+”是加上的')
+    const many = await e.open(`/ui/bots/demo-bot/versions/${commitOf(3)}`)
+    expect(many.html).not.toContain('data-op=')
+    expect(many.html).toContain(`raindown bot diff demo-bot --version ${commitOf(3)}`)
   })
 })
 

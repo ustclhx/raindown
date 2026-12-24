@@ -6,10 +6,17 @@ import {
   BOT_APPEND_ONLY_WHY,
   BOT_NOT_EXECUTABLE_WHY,
   BOT_ORIGINALS_KEPT_WHY,
+  BOT_RESTORE_LISTS_WHY,
   BOT_SECRET_NAME_TITLE,
   BOT_SECRET_NAME_WHY,
   botAgoText,
   botFailureText,
+  botListChangeText,
+  botListGoneText,
+  botListItemLines,
+  botListValueText,
+  botListViews,
+  botMinuteText,
   botOriginalsHint,
   botRestoreBlockText,
   botSkipNeedsAttention,
@@ -22,10 +29,12 @@ import {
   type BotDetail,
   type BotFileDiff,
   type BotList,
+  type BotListItem,
   type BotRegistration,
   type BotRestoreChoice,
   type BotRestored,
   type BotRestoreFile,
+  type BotRestoreList,
   type BotRestorePlan,
   type BotSkip,
   type BotSyncFailure,
@@ -43,6 +52,7 @@ import type {
   ShowBotVersionData,
   TryBotListsData,
 } from '../ledger/protocol.ts'
+import { redactThenClip } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { problemsText } from '../validation-issue.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
@@ -80,12 +90,6 @@ const plain = (text: string): string =>
   // biome-ignore lint/suspicious/noControlCharactersInRegex: 正是要替换控制字符
   text.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, '�')
 
-const pad = (n: number) => String(n).padStart(2, '0')
-/** 本机时间 `2026-12-23 20:15`。 */
-const localMinute = (at: string): string => {
-  const d = new Date(at)
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
 const sizeText = (bytes: number): string =>
   bytes < 1024
     ? `${bytes} 字节`
@@ -118,6 +122,20 @@ const skipLine = (s: BotSkip): string => {
   return `  ${where}：${botSkipText(s.reason)}${rules}`
 }
 
+const SHOWN_ITEMS = 20
+const SHOWN_VALUE = 200
+const itemLines = (items: readonly BotListItem[]): string[] => [
+  ...items.slice(0, SHOWN_ITEMS).map(
+    (item) =>
+      `  - ${Object.entries(item)
+        .map(([k, v]) => `${plain(k)}：${plain(redactThenClip(botListValueText(v), SHOWN_VALUE))}`)
+        .join('\n    ')}`,
+  ),
+  ...(items.length > SHOWN_ITEMS
+    ? [`  还有 ${items.length - SHOWN_ITEMS} 项没有列出，看全请到网页上这个 bot 的存档页`]
+    : []),
+]
+
 function describeOverview(o: BotDetail, now: number): string {
   // 要处理的排在前面。
   const skipped = [
@@ -125,17 +143,22 @@ function describeOverview(o: BotDetail, now: number): string {
     ...o.skipped.filter((s) => !botSkipNeedsAttention(s)),
   ]
   return [
-    ...describeBot(o.bot),
+    // 清单在后面连内容一起写。
+    ...describeBot({ ...o.bot, lists: [] }),
     `状态：${botStatusText(o, now)}`,
     ...(o.head === null
       ? o.bot.root === undefined
         ? []
         : ['还没有存下任何一版']
       : [
-          `存了 ${o.head.files} 个文件，共 ${sizeText(o.head.bytes)}；最近一次有改动：${botAgoText(o.head.at, now)}（${localMinute(o.head.at)}）`,
+          `存了 ${o.head.files} 个文件，共 ${sizeText(o.head.bytes)}；最近一次有改动：${botAgoText(o.head.at, now)}（${botMinuteText(o.head.at)}）`,
         ]),
     ...o.files.map((f) => `  ${plain(f.path)}（${sizeText(f.bytes)}）`),
     ...(skipped.length > 0 ? ['没收的：', ...skipped.map(skipLine)] : []),
+    ...botListViews(o, now).flatMap((l) => [
+      `平台上的“${plain(l.title)}”：${plain(l.text)}`,
+      ...itemLines(l.items ?? []),
+    ]),
   ].join('\n')
 }
 
@@ -314,7 +337,7 @@ export const botAddOp = defineOperation({
       ...(earlier === null
         ? []
         : [
-            `这个标识以前存过 ${earlier.versions} 版，最近一版是 ${localMinute(earlier.last_at)} 存的，之后会接着往下存。如果这其实是另一个 bot，请运行 raindown bot remove ${bot.id}，再换一个标识登记`,
+            `这个标识以前存过 ${earlier.versions} 版，最近一版是 ${botMinuteText(earlier.last_at)} 存的，之后会接着往下存。如果这其实是另一个 bot，请运行 raindown bot remove ${bot.id}，再换一个标识登记`,
           ]),
       ...(progress === null
         ? []
@@ -573,14 +596,19 @@ const CHANGE_LABEL: Record<BotVersionFile['change'], string> = {
 }
 
 const restoredFrom = (v: BotVersion): string =>
-  v.restored_from === null ? '' : `退回到 ${localMinute(v.restored_from.at)} 那一版；`
+  v.restored_from === null ? '' : `退回到 ${botMinuteText(v.restored_from.at)} 那一版；`
+
+/** 只有"没收哪些"变了时，一版里没有文件和清单的改动。 */
+const ONLY_SKIPS = '文件没变，只更新了没收的名单'
 
 const versionSummary = (v: BotVersion): string => {
   const shown = v.files.slice(0, 5).map((f) => `${CHANGE_LABEL[f.change]} ${plain(f.path)}`)
   const more = v.files.length > 5 ? ` 等 ${v.files.length} 个文件` : ''
-  // 只有"没收哪些"变了时，一版里没有文件改动。
-  const what = v.files.length === 0 ? '文件没变，只更新了没收的名单' : `${shown.join('、')}${more}`
-  return `${restoredFrom(v)}${what}`
+  const parts = [
+    ...(shown.length > 0 ? [`${shown.join('、')}${more}`] : []),
+    ...v.lists.map((l) => plain(botListChangeText(l))),
+  ]
+  return `${restoredFrom(v)}${parts.length > 0 ? parts.join('；') : ONLY_SKIPS}`
 }
 
 export const botHistoryOp = defineOperation({
@@ -611,7 +639,7 @@ export const botHistoryOp = defineOperation({
   human: ({ versions }: { versions: BotVersion[] }) =>
     versions.length === 0
       ? '还没有存下任何一版。'
-      : versions.map((v) => `${localMinute(v.at)}  ${v.commit}  ${versionSummary(v)}`).join('\n'),
+      : versions.map((v) => `${botMinuteText(v.at)}  ${v.commit}  ${versionSummary(v)}`).join('\n'),
 })
 
 const hunkLines = (hunks: BotFileDiff['hunks']): string[] => {
@@ -645,10 +673,16 @@ export const botDiffOp = defineOperation({
       commit: input.version ?? 'latest',
     })
   },
-  human: ({ version: v, files }: ShowBotVersionData) =>
+  human: ({ version: v, files, lists }: ShowBotVersionData) =>
     [
-      `${restoredFrom(v)}${localMinute(v.at)} 存的一版（${v.commit}）`,
-      ...(files.length === 0 ? ['文件没变，只更新了没收的名单'] : files.map(diffText)),
+      `${restoredFrom(v)}${botMinuteText(v.at)} 存的一版（${v.commit}）`,
+      ...(files.length + lists.length === 0 ? [ONLY_SKIPS] : files.map(diffText)),
+      ...lists.map((l) =>
+        [
+          `平台上的清单：${plain(botListChangeText({ ...l, names: [] }))}`,
+          ...hunkLines(l.items.map(botListItemLines)),
+        ].join('\n'),
+      ),
     ].join('\n\n'),
 })
 
@@ -755,7 +789,16 @@ const restorePlanText = (p: BotRestorePlan): string =>
           ...p.files.map(restoreFileText),
           `选好以后，等 bot 停下手上的活，再运行（--file 和 --lines 可以写多次）：\nraindown bot restore ${p.id} --version ${p.commit} --base ${p.base} --file <路径> --lines <路径>=3,7-9`,
         ]),
+    ...(p.lists.length > 0
+      ? [
+          `${BOT_RESTORE_LISTS_WHY}。下面是那一版里有、最近存下的没有的，需要的话照着到平台上改：`,
+          ...p.lists.map(goneText),
+        ]
+      : []),
   ].join('\n\n')
+
+const goneText = (l: BotRestoreList): string =>
+  [`“${plain(l.title)}”（${botListGoneText(l)}）：`, ...itemLines(l.items)].join('\n')
 
 const originalsText = (at: string) => `${plain(at)}${botOriginalsHint(at)}`
 

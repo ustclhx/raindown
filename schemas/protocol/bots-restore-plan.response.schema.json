@@ -144,6 +144,63 @@
           },
           "description": "那一版里有、现在没有或不同的文件"
         },
+        "lists": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  }
+                }
+              },
+              "latest": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "read_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "read_at"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "最近存下的那份什么时候读到的；最近一版里没有这份为 null"
+              }
+            },
+            "required": [
+              "title",
+              "items",
+              "latest"
+            ],
+            "additionalProperties": false
+          },
+          "description": "那一版有、最近存下的一版没有的平台清单内容；退回不会动它们"
+        },
         "leftover": {
           "description": "上次退回没做完留下的文件夹，原件在里面；没有为 null",
           "type": [
@@ -157,6 +214,7 @@
         "commit",
         "base",
         "files",
+        "lists",
         "leftover"
       ],
       "additionalProperties": false,

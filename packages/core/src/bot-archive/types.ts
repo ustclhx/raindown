@@ -40,6 +40,13 @@ export interface BotList {
 }
 export type BotListItem = Record<string, string | number | boolean>
 
+/** 存着的一份清单；`source` 是登记里这一份的摘要。 */
+export interface BotStoredList {
+  title: string
+  source: string
+  items: BotListItem[]
+}
+
 /** 试读一份清单读到的，就是会存下的全部内容。 */
 export interface BotListTrial {
   title: string
@@ -103,8 +110,8 @@ export interface BotManifest {
   version: 1
   files: BotArchivedFile[]
   skipped: BotSkip[]
-  /** 平台上的清单；`source` 是登记里这一份的摘要。一份都没有时没有这一项。 */
-  lists?: { title: string; source: string; items: BotListItem[] }[]
+  /** 平台上的清单；一份都没有时没有这一项。 */
+  lists?: BotStoredList[]
 }
 
 /** 这一轮没成的原因（D4）；上一版都不动。 */
@@ -157,9 +164,10 @@ export interface BotOverview {
   skipped: BotSkip[]
 }
 
-/** 一个 bot 的详情：多一份现在存着的文件清单。 */
+/** 一个 bot 的详情：多一份现在存着的文件清单，和存着的平台清单。 */
 export interface BotDetail extends BotOverview {
   files: BotArchivedFile[]
+  lists: BotStoredList[]
 }
 
 /** 登记文件坏了的 bot：照样列出，不影响别的。 */
@@ -180,11 +188,33 @@ export interface BotVersionFile {
   deleted_lines: number
 }
 
-/** 一版；`files` 不含 `archive.json`。 */
+/** 一版里平台上的一份清单变了什么：各有几项，和最多 3 项的名字（登记的第一个字段）。 */
+export interface BotListChange {
+  title: string
+  /** `added` 是上一版没有这份，`deleted` 是这一版不再有。 */
+  change: 'added' | 'changed' | 'deleted'
+  /** 登记里的读法改过：内容不同不等于平台上变了。 */
+  source_changed: boolean
+  added: number
+  changed: number
+  deleted: number
+  names: string[]
+}
+/** 一项的前后；新增的没有前，去掉的没有后。 */
+export interface BotListItemChange {
+  before: BotListItem | null
+  after: BotListItem | null
+}
+export interface BotListDiff extends BotListChange {
+  items: BotListItemChange[]
+}
+
+/** 一版；`files` 不含 `archive.json`，`lists` 只有变了的清单。 */
 export interface BotVersion {
   commit: string
   at: string
   files: BotVersionFile[]
+  lists: BotListChange[]
   /** 这一版是退回来的；不是、或说不清时为 null。 */
   restored_from: BotRestoredFrom | null
 }
@@ -212,17 +242,19 @@ export interface BotSyncOutcome {
 
 /**
  * 日报用的异常（D7）；`key` 用来和上一份日报比出新出现的：删除与脚本带版本号（连着两天各删一次是两件事），
- * 疑似密钥与没核对成功只要还是同一件事就不变。`key` 里不放路径原文，用摘要。
+ * 疑似密钥、没核对成功与没读到清单只要还是同一件事就不变。`key` 里不放路径原文，用摘要。
  */
 export interface BotAlert {
   key: string
   bot: string
   name: string
-  kind: 'large_deletion' | 'new_script' | 'secret' | 'stale'
+  kind: 'large_deletion' | 'new_script' | 'secret' | 'stale' | 'list_stale'
   /** 文件或"多个文件"的说明所需的事实；文案由显示的一方写。 */
   path?: string
   deleted_lines?: number
   deleted_files?: number
+  /** 没读到的是哪份清单。 */
+  list?: string
   last_success_at?: string | null
 }
 
@@ -242,7 +274,10 @@ export interface BotArchive {
     o?: { limit?: number; before?: string },
   ): Promise<Result<{ versions: BotVersion[]; more: boolean }>>
   /** 某一版相对它的上一版改了什么；缺省是最近一版。 */
-  diff(id: string, commit?: string): Promise<Result<{ version: BotVersion; files: BotFileDiff[] }>>
+  diff(
+    id: string,
+    commit?: string,
+  ): Promise<Result<{ version: BotVersion; files: BotFileDiff[]; lists: BotListDiff[] }>>
   /** 把某一版取到不存在或空的文件夹（D9）。 */
   export(
     id: string,
@@ -259,7 +294,7 @@ export interface BotArchive {
   /** 照这个写法读一次清单，给本人看会存下什么；不保存任何东西。有一份读不到就返回 `invalid_bot`。 */
   tryLists(lists: BotList[]): Promise<Result<BotListTrial[]>>
   /**
-   * [from, to) 里存下的版本引出的异常（含这期间出现又消失的疑似密钥），加上此刻仍在的疑似密钥与超过一天没核对成功；
+   * [from, to) 里存下的版本引出的异常（含这期间出现又消失的疑似密钥），加上此刻仍在的疑似密钥、超过一天没核对成功与超过一天没读到的清单；
    * 读不出来返回错误，不当成没有异常。
    */
   alerts(o: { from: number; to: number; now: number }): Promise<Result<BotAlert[]>>
@@ -292,8 +327,17 @@ export interface BotRestorePlan {
   /** 看到的这些内容的摘要；写的时候对不上就要重看。 */
   base: string
   files: BotRestoreFile[]
+  /** 那一版有、最近存下的一版没有的清单内容：退回不动平台，只列出来给本人照着改；不算进 `base`。 */
+  lists: BotRestoreList[]
   /** 上次退回没做完留下的文件夹（完整路径），原件在里面；没有为 null。 */
   leftover: string | null
+}
+
+export interface BotRestoreList {
+  title: string
+  items: BotListItem[]
+  /** 最近存下的那份是什么时候读到的（没有记录为 null）；最近一版里没有这份清单时整个为 null。 */
+  latest: { read_at: string | null } | null
 }
 
 /** 选中的一个文件；没写 `lines` 是整份换，写了是只补旧版里的这几行。 */

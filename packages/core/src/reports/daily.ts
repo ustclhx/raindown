@@ -438,6 +438,7 @@ export function buildReportBots(
       ...(a.path === undefined ? {} : { path: oneLine(a.path) }),
       ...(a.deleted_lines === undefined ? {} : { deleted_lines: a.deleted_lines }),
       ...(a.deleted_files === undefined ? {} : { deleted_files: a.deleted_files }),
+      ...(a.list === undefined ? {} : { list: oneLine(a.list) }),
       ...(a.last_success_at === undefined ? {} : { last_success_at: a.last_success_at }),
     })),
     new_total: fresh.length,
@@ -838,6 +839,10 @@ export function reportBotAlertText(a: ReportBotAlert): string {
       return a.last_success_at == null
         ? `${who}一直没有核对成功，还没存下内容。请打开它的存档页看原因。`
         : `${who}超过一天没有核对成功了，上次成功是 ${localMinute(a.last_success_at)}。请打开它的存档页看原因。`
+    case 'list_stale':
+      return a.last_success_at == null
+        ? `${who}平台上的“${a.list ?? ''}”一直没有读到，还没存下内容。请打开它的存档页看原因。`
+        : `${who}平台上的“${a.list ?? ''}”超过一天没有读到了，存着的还是 ${localMinute(a.last_success_at)} 的内容。请打开它的存档页看原因。`
   }
 }
 

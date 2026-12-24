@@ -19,6 +19,7 @@ import {
   SkipTally,
 } from './collect.ts'
 import { exportTree } from './export.ts'
+import { itemsMissingFrom } from './list-changes.ts'
 import { botLists } from './list-schema.ts'
 import {
   type ListReading,
@@ -62,14 +63,17 @@ import type {
   BotArchivedFile,
   BotDetail,
   BotList,
+  BotListDiff,
   BotListTrial,
   BotManifest,
   BotOverview,
   BotRegistration,
   BotRestoreChoice,
   BotRestored,
+  BotRestoreList,
   BotRestorePlan,
   BotSkip,
+  BotStoredList,
   BotSyncFailure,
   BotSyncOutcome,
   InvalidBot,
@@ -182,7 +186,7 @@ class Archive implements BotArchive {
     for (const bot of all.data.bots) {
       const detail = await this.detail(bot, statuses[bot.id] ?? NEVER_SYNCED)
       if (!detail.ok) return detail
-      const { files: _, ...overview } = detail.data
+      const { files: _, lists: _lists, ...overview } = detail.data
       bots.push(overview)
     }
     return ok({ bots, invalid: all.data.invalid })
@@ -212,7 +216,7 @@ class Archive implements BotArchive {
     const last = await this.versions.commits(bot.id, 1)
     if (!last.ok) return last
     const version = last.data[0]
-    const none = { bot, status, head: null, skipped: [], files: [] }
+    const none = { bot, status, head: null, skipped: [], files: [], lists: [] }
     if (version === undefined) return ok(none)
     const tree = await this.versions.tree(version.commit, bot.id)
     if (!tree.ok) return tree
@@ -231,6 +235,7 @@ class Archive implements BotArchive {
       },
       skipped: manifest.data?.skipped ?? [],
       files: files.data,
+      lists: manifest.data?.lists ?? [],
     })
   }
 
@@ -269,8 +274,12 @@ class Archive implements BotArchive {
     if (first === undefined) return ok({ versions: [], more: false })
     const logged = await this.versions.log(id, first.commit, limit)
     if (!logged.ok) return logged
+    const lists = await this.versions.listDiffs(logged.data)
+    if (!lists.ok) return lists
     return ok({
-      versions: logged.data.map((v) => publicVersion(v, commits.data)),
+      versions: logged.data.map((v, i) =>
+        publicVersion(v, commits.data, lists.data[i] as BotListDiff[]),
+      ),
       more: commits.data.length > from + limit,
     })
   }
@@ -283,9 +292,12 @@ class Archive implements BotArchive {
     const version = logged.data[0] as LoggedVersion
     const files = await this.versions.diff(id, version)
     if (!files.ok) return files
+    const changes = await this.versions.listDiffs([version])
+    if (!changes.ok) return changes
+    const lists = changes.data[0] as BotListDiff[]
     const commits = await this.versions.commits(id)
     if (!commits.ok) return commits
-    return ok({ version: publicVersion(version, commits.data), files: files.data })
+    return ok({ version: publicVersion(version, commits.data, lists), files: files.data, lists })
   }
 
   async export(id: string, to: string, commit?: string) {
@@ -610,8 +622,38 @@ class Archive implements BotArchive {
       ...(this.o.git ? { git: this.o.git } : {}),
     })
     if (!files.ok) return files
+    const lists = await this.listsGone(id, commit)
+    if (!lists.ok) return lists
     const leftover = await leftoverIn(bot.root)
-    return ok({ id, commit, base: look.base, files: files.data, leftover })
+    return ok({ id, commit, base: look.base, files: files.data, lists: lists.data, leftover })
+  }
+
+  /** 那一版有、最近存下的一版没有的清单内容；不再运行命令。 */
+  private async listsGone(id: string, commit: string): Promise<Result<BotRestoreList[]>> {
+    const old = await this.listsAt(id, commit)
+    if (!old.ok || old.data.length === 0) return old.ok ? ok([]) : old
+    const newest = await this.versionOf(id, undefined)
+    if (!newest.ok) return newest
+    const now = await this.listsAt(id, newest.data)
+    if (!now.ok) return now
+    const read = ((await this.statuses())[id] ?? NEVER_SYNCED).lists
+    return ok(
+      old.data.flatMap(({ title, items }) => {
+        const latest = now.data.find((l) => l.title === title)
+        const gone = itemsMissingFrom(items, latest?.items ?? [])
+        if (gone.length === 0) return []
+        const at = read.find((s) => s.source === latest?.source)?.last_success_at ?? null
+        return [{ title, items: gone, latest: latest ? { read_at: at } : null }]
+      }),
+    )
+  }
+
+  private async listsAt(id: string, commit: string): Promise<Result<BotStoredList[]>> {
+    const tree = await this.versions.tree(commit, id)
+    if (!tree.ok) return tree
+    if (tree.data === null) return ok([])
+    const manifest = await this.versions.manifest(tree.data)
+    return manifest.ok ? ok(manifest.data?.lists ?? []) : manifest
   }
 
   async restore(

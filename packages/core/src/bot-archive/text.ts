@@ -1,7 +1,14 @@
 import { isAbsolute } from 'node:path'
+import { listSource } from './lists.ts'
 import type {
+  BotDetail,
+  BotDiffLine,
+  BotListChange,
+  BotListItem,
+  BotListItemChange,
   BotOverview,
   BotRestoreBlock,
+  BotRestoreList,
   BotSkip,
   BotSkipReason,
   BotSyncFailure,
@@ -125,3 +132,105 @@ export function botStatusText(
   const what = left > 0 ? `有 ${left} 个文件没收，其余已存好` : '已存好'
   return `${what}（${botAgoText(success, now)}核对）`
 }
+
+const pad = (n: number) => String(n).padStart(2, '0')
+/** 本机时间 `2026-12-23 20:15`。 */
+export function botMinuteText(at: string): string {
+  const d = new Date(at)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+// ---------- 平台上的清单（add-bot-restore D7） ----------
+
+/** 登记的一份清单现在怎样：存着什么，和读得怎样的一句话。 */
+export interface BotListView {
+  title: string
+  state: 'waiting' | 'read' | 'failed'
+  /** 没读到时，第一句写从什么时候起。 */
+  text: string
+  /** 还没存下过为 null。 */
+  items: BotListItem[] | null
+}
+export function botListViews(o: BotDetail, now: number): BotListView[] {
+  return o.bot.lists.map((list) => {
+    const source = listSource(list)
+    // 登记改过的，旧读法读到的不算这一份的。
+    const items = o.lists.find((l) => l.source === source)?.items ?? null
+    const status = o.status.lists.find((l) => l.source === source)
+    const read = status?.last_success_at ?? null
+    const view = { title: list.title, items }
+    if (status?.failed_since) {
+      const at = read === null ? '以前' : ` ${botMinuteText(read)} `
+      const kept =
+        items === null
+          ? '还没有存下过内容。'
+          : items.length === 0
+            ? `${at.trimStart()}读到时是空的，平台上现在可能已经变了。`
+            : `下面 ${items.length} 项是${at}读到的，平台上现在可能已经变了。`
+      const text = `从 ${botMinuteText(status.failed_since)} 起一直没读到。${status.reason ?? ''}${kept}`
+      return { ...view, state: 'failed', text }
+    }
+    if (items === null) return { ...view, state: 'waiting', text: '还没读过，下次核对时会读。' }
+    const when = read === null ? '读到的时间没有记录' : `${botAgoText(read, now)}读到`
+    return {
+      ...view,
+      state: 'read',
+      text: `${items.length > 0 ? `${items.length} 项` : '现在是空的'}，${when}`,
+    }
+  })
+}
+
+/** 一版里一份清单变了什么，一句话；`names` 按改了、多了、少了的先后排。 */
+export function botListChangeText(c: BotListChange): string {
+  let from = 0
+  const part = (verb: string, count: number) => {
+    const names = c.names.slice(from, from + count)
+    from += count
+    if (count === 0) return []
+    const more = names.length < count ? ' 等' : ''
+    return [`${verb} ${count} 项${names.length > 0 ? `（${names.join('、')}${more}）` : ''}`]
+  }
+  const parts = [part('改了', c.changed), part('多了', c.added), part('少了', c.deleted)].flat()
+  const title = `“${c.title}”`
+  const all = (count: number) => part('共', count)[0] ?? '是空的'
+  if (c.change === 'added') {
+    from = 0
+    return `从这一版起存了${title}，${all(c.added)}`
+  }
+  if (c.change === 'deleted') {
+    from = 0
+    return `从这一版起没有${title}了，原来${all(c.deleted)}`
+  }
+  if (!c.source_changed) return `${title}${parts.join('、')}`
+  return parts.length === 0
+    ? `改过${title}的读取设置，内容没变`
+    : `改过${title}的读取设置，读到的内容也不同：${parts.join('、')}。不一定是平台上变了`
+}
+
+/** 清单里的一个值；真假写成是、否。 */
+export const botListValueText = (value: BotListItem[string]): string =>
+  typeof value === 'boolean' ? (value ? '是' : '否') : String(value)
+
+/** 一项的前后写成差异的行：第一个字段是名字，没变也写上；其余只写变了的。 */
+export function botListItemLines({ before, after }: BotListItemChange): BotDiffLine[] {
+  const fields = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
+  return fields.flatMap((name, i): BotDiffLine[] => {
+    const line = (kind: BotDiffLine['kind'], item: BotListItem | null): BotDiffLine[] =>
+      item !== null && Object.hasOwn(item, name)
+        ? [{ kind, text: `${name}：${botListValueText(item[name] as string)}` }]
+        : []
+    if (before !== null && after !== null && before[name] === after[name])
+      return i === 0 ? line('same', after) : []
+    return [...line('deleted', before), ...line('added', after)]
+  })
+}
+
+/** 退回时那一版的清单是和哪一份比的。 */
+export const botListGoneText = (l: BotRestoreList): string =>
+  l.latest === null
+    ? '最近存下的一版里没有这份清单'
+    : l.latest.read_at === null
+      ? '拿来比的是最近存下的内容，什么时候读到的没有记录，平台上现在可能又变了'
+      : `拿来比的是 ${botMinuteText(l.latest.read_at)} 读到的内容，平台上现在可能又变了`
+
+export const BOT_RESTORE_LISTS_WHY = '退回只换文件，平台上的日程、工具这些不会跟着变'

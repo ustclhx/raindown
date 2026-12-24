@@ -2,10 +2,14 @@ import {
   type BotAdded,
   type BotArchive,
   type BotFileDiff,
+  type BotListDiff,
+  type BotListStatus,
   type BotRegistration,
   type BotRestoreChoice,
   type BotRestored,
+  type BotRestoreList,
   type BotRestorePlan,
+  type BotStoredList,
   type BotSyncOutcome,
   type BotVersion,
   fail,
@@ -60,12 +64,14 @@ const versions: BotVersion[] = [
       added_lines,
       deleted_lines,
     })),
+    lists: [],
     restored_from: null,
   },
   {
     commit: V1,
     at: '2026-12-22T04:15:00.000Z',
     files: [{ path: 'MEMORY.md', change: 'added', added_lines: 3, deleted_lines: 0 }],
+    lists: [],
     restored_from: null,
   },
 ]
@@ -131,6 +137,7 @@ export const PLAN: BotRestorePlan = {
       truncated: false,
     },
   ],
+  lists: [],
   leftover: null,
 }
 
@@ -144,6 +151,13 @@ export interface FakeBots extends BotArchive {
   /** 登记时报告以前存过的。 */
   earlier: BotAdded['earlier']
   behave: Map<string, SyncBehavior>
+  /** 平台上的清单：查看、最近一版的差异和退回时各给什么；缺省都没有。 */
+  lists: {
+    stored: BotStoredList[]
+    status: BotListStatus[]
+    diffs: BotListDiff[]
+    gone: BotRestoreList[]
+  }
   /** 调用过的方法，按先后；核对写成 `sync:<标识>`。 */
   calls: string[]
   restores: { commit: string; base: string; files: BotRestoreChoice[] }[]
@@ -157,6 +171,8 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
   const missing = (id: string) => fail('failure', 'bot_not_found', `没有登记过 bot ${id}`)
   const now = () => new Date().toISOString()
   let active = 0
+  const withLists = (v: BotVersion): BotVersion =>
+    v.commit === V2 ? { ...v, lists: fake.lists.diffs.map(({ items: _, ...c }) => c) } : v
   const overview = (bot: BotRegistration) => ({
     bot,
     status: {
@@ -165,7 +181,7 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
       last_success_at: now(),
       failure: null,
       consecutive_failures: 0,
-      lists: [],
+      lists: fake.lists.status,
     },
     head: { commit: V2, at: now(), files: 1, bytes: 2048 },
     skipped: [
@@ -187,6 +203,7 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
     restores: [],
     restored: null,
     peak: 0,
+    lists: { stored: [], status: [], diffs: [], gone: [] },
     async list() {
       fake.calls.push('list')
       return ok({ bots: [...fake.bots.values()].map(overview), invalid: fake.invalid })
@@ -197,6 +214,7 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
         ok({
           ...overview(bot),
           files: [{ path: '记忆/每日 笔记.md', sha256: 'c'.repeat(64), bytes: 2048 }],
+          lists: fake.lists.stored,
         }),
       )
     },
@@ -244,7 +262,10 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
       // 一次只给一版，命令行要自己往后翻。
       const from = o.before ? versions.findIndex((v) => v.commit === o.before) + 1 : 0
       return known(id, () =>
-        ok({ versions: versions.slice(from, from + 1), more: from + 1 < versions.length }),
+        ok({
+          versions: versions.slice(from, from + 1).map(withLists),
+          more: from + 1 < versions.length,
+        }),
       )
     },
     async diff(id, commit) {
@@ -252,7 +273,11 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
       return known(id, () => {
         const version = versions.find((v) => v.commit === (commit ?? V2))
         return version
-          ? ok({ version, files })
+          ? ok({
+              version: withLists(version),
+              files,
+              lists: version.commit === V2 ? fake.lists.diffs : [],
+            })
           : fail('failure', 'bot_version_not_found', '没有这一版')
       })
     },
@@ -270,6 +295,7 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
         versions.some((v) => v.commit === commit)
           ? ok({
               ...PLAN,
+              lists: fake.lists.gone,
               files:
                 o?.path === undefined ? PLAN.files : PLAN.files.filter((f) => f.path === o.path),
             })

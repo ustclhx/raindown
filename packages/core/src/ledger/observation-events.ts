@@ -368,10 +368,11 @@ export const reportBotAlert = z.strictObject({
   key: botAlertKey,
   bot: z.string().min(1),
   name: z.string().min(1),
-  kind: z.enum(['large_deletion', 'new_script', 'secret', 'stale']),
+  kind: z.enum(['large_deletion', 'new_script', 'secret', 'stale', 'list_stale']),
   path: z.string().optional(),
   deleted_lines: count.optional(),
   deleted_files: count.optional(),
+  list: z.string().optional(),
   last_success_at: timestamp.nullable().optional(),
 })
 

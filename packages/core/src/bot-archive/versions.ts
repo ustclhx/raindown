@@ -4,11 +4,13 @@ import { OBJECT_ID_RE, readBlobs } from '../kb/git-read.ts'
 import { BOT_ARCHIVE_DIR } from '../kb/paths.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { MANIFEST_NAME } from './collect.ts'
+import { listDiffs } from './list-changes.ts'
 import { botManifest } from './schema.ts'
 import type {
   BotArchivedFile,
   BotDiffLine,
   BotFileDiff,
+  BotListDiff,
   BotManifest,
   BotRestoredFrom,
   BotVersion,
@@ -40,6 +42,20 @@ export interface ArchiveTree {
   oid: string
   files: Map<string, TreeFile>
 }
+
+function parseManifest(bytes: Buffer): BotManifest | null {
+  try {
+    const parsed = botManifest.safeParse(JSON.parse(bytes.toString('utf8')))
+    return parsed.success ? (parsed.data as BotManifest) : null
+  } catch {
+    return null
+  }
+}
+/** 清单里的平台清单；没有 `lists` 的不用逐个文件解析。读不懂为 null。 */
+const listsIn = (bytes: Buffer) =>
+  bytes.includes('"lists"') ? (parseManifest(bytes)?.lists ?? null) : []
+/** 没有内容的一侧（新增之前、删掉之后）。 */
+const NO_OBJECT_RE = /^0+$/
 
 export class BotVersions {
   constructor(
@@ -107,12 +123,7 @@ export class BotVersions {
     if (!read.ok) return read
     const bytes = read.data.get(MANIFEST_NAME)
     if (bytes === undefined) return ok(null)
-    try {
-      const parsed = botManifest.safeParse(JSON.parse(bytes.toString('utf8')))
-      return ok(parsed.success ? (parsed.data as BotManifest) : null)
-    } catch {
-      return ok(null)
-    }
+    return ok(parseManifest(bytes))
   }
 
   /** 这一版里有哪些文件。清单和树对得上就用清单里的摘要，对不上就按树里的内容重算。 */
@@ -177,19 +188,20 @@ export class BotVersions {
     for (const record of r.stdout.split('\x01').slice(1)) {
       const tokens = record.split('\0')
       const [commit, at, ...origin] = (tokens[0] as string).split(' ') as [string, string]
-      const files = new Map<string, BotVersionFile & { before: string }>()
+      const files = new Map<string, LoggedVersion['files'][number]>()
       for (let i = 1; i < tokens.length; i++) {
         const token = (tokens[i] as string).replace(/^\n+/, '')
-        const raw = /^:\d+ \d+ ([0-9a-f]+) [0-9a-f]+ (\w)/.exec(token)
+        const raw = /^:\d+ \d+ ([0-9a-f]+) ([0-9a-f]+) (\w)/.exec(token)
         if (raw) {
           const path = (tokens[++i] as string).slice(dir.length + 1)
-          const change = raw[2] === 'A' ? 'added' : raw[2] === 'D' ? 'deleted' : 'changed'
+          const change = raw[3] === 'A' ? 'added' : raw[3] === 'D' ? 'deleted' : 'changed'
           files.set(path, {
             path,
             change,
             added_lines: 0,
             deleted_lines: 0,
             before: raw[1] as string,
+            after: raw[2] as string,
           })
           continue
         }
@@ -202,6 +214,29 @@ export class BotVersions {
       out.push({ commit, at: isoOf(at), files: [...files.values()], origin: origin.join(' ') })
     }
     return ok(out)
+  }
+
+  /** 每一版里平台清单变了什么（相对它的上一版）；清单读不懂的说不清，当作没变。 */
+  async listDiffs(logged: readonly LoggedVersion[]): Promise<Result<BotListDiff[][]>> {
+    const pairs = logged.map((v) => v.files.find((f) => f.path === MANIFEST_NAME))
+    const oids = new Set(pairs.flatMap((p) => (p ? [p.before, p.after] : [])))
+    const read = await this.contents(
+      new Map(
+        [...oids]
+          .filter((o) => !NO_OBJECT_RE.test(o))
+          .map((o) => [o, { oid: o, mode: '', bytes: 0 }]),
+      ),
+      oids,
+    )
+    if (!read.ok) return read
+    const lists = new Map([...read.data].map(([oid, bytes]) => [oid, listsIn(bytes)]))
+    const of = (oid: string) => (NO_OBJECT_RE.test(oid) ? [] : (lists.get(oid) ?? null))
+    return ok(
+      pairs.map((p) => {
+        const [before, after] = p ? [of(p.before), of(p.after)] : [null, null]
+        return before && after ? listDiffs(before, after) : []
+      }),
+    )
   }
 
   /** 一版的逐行差异（相对它的上一版）。 */
@@ -275,8 +310,8 @@ const DIFF_ARGS = [
 export interface LoggedVersion {
   commit: string
   at: string
-  /** 含 `archive.json`；`before` 是改之前内容的对象号（新增的是全零）。 */
-  files: (BotVersionFile & { before: string })[]
+  /** 含 `archive.json`；`before`、`after` 是改之前、之后内容的对象号（没有的一侧是全零）。 */
+  files: (BotVersionFile & { before: string; after: string })[]
   /** 提交说明里 `Raindown-Origin` 那一行的内容；没有为空串。 */
   origin: string
 }
@@ -291,16 +326,22 @@ function restoredFrom(
   return commits.slice(at + 1).find((c) => c.commit === from) ?? null
 }
 
-const publicFile = ({ before: _, ...file }: LoggedVersion['files'][number]): BotVersionFile => file
+const publicFile = ({
+  before: _,
+  after: _after,
+  ...file
+}: LoggedVersion['files'][number]): BotVersionFile => file
 
 /** `commits` 是这个 bot 的全部版本，新的在前。 */
 export const publicVersion = (
   v: LoggedVersion,
   commits: readonly { commit: string; at: string }[],
+  lists: readonly BotListDiff[],
 ): BotVersion => ({
   commit: v.commit,
   at: v.at,
   files: v.files.filter((f) => f.path !== MANIFEST_NAME).map(publicFile),
+  lists: lists.map(({ items: _, ...change }) => change),
   restored_from: restoredFrom(v, commits),
 })
 

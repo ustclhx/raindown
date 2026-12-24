@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type BotList, type BotRegistration, createBotArchive } from '../src/index.ts'
+import { listDiffs } from '../src/bot-archive/list-changes.ts'
+import {
+  type BotList,
+  type BotRegistration,
+  botListChangeText,
+  botListViews,
+  createBotArchive,
+} from '../src/index.ts'
 import { cleanup, codeOf, data, registered, type World, world } from './bot-archive-helpers.ts'
 import { type FakePlatform, fakePlatform } from './bot-progress-helpers.ts'
 import { fakeStripeKey } from './helpers.ts'
@@ -221,6 +228,132 @@ describe('核对时读', () => {
     })
     expect(data(await stopping.sync('demo-bot')).commit).not.toBeNull()
     expect([kept(w), await status(w)]).toEqual(before)
+  })
+})
+
+describe('给人看', () => {
+  test('历史写明哪份开始存、改了哪几项、读法改过、不再有；差异带每一项的前后；只改了没收的名单时没有清单', async () => {
+    const { w, p } = await listed()
+    const newest = async () => data(await w.archive.history('demo-bot', { limit: 1 })).versions[0]
+    const said = async () => (await newest())?.lists.map(botListChangeText)
+    expect(await said()).toEqual([
+      '从这一版起存了“日程”，共 2 项（周报、早上好）',
+      '从这一版起存了“工具”，共 1 项（search）',
+    ])
+    p.gives('schedules', jobs(job('早上好', { at: '09:30' }), job('月报')))
+    await sync(w)
+    expect(await said()).toEqual([
+      '“日程”改了 1 项（早上好）、多了 1 项（月报）、少了 1 项（周报）',
+    ])
+    expect(await newest()).toMatchObject({ files: [], lists: [{ title: '日程', changed: 1 }] })
+    const morning = { 名字: '早上好', 时间: '08:00', 开着: true }
+    const diff = data(await w.archive.diff('demo-bot'))
+    expect(diff.lists[0]?.items[0]).toEqual({
+      before: morning,
+      after: { ...morning, 时间: '09:30' },
+    })
+    expect(diff.version.lists[0]).not.toHaveProperty('items')
+    // 只换了读法，读到的一样；再去掉一份。
+    data(
+      await w.archive.edit('demo-bot', {
+        lists: [schedules(p, { optional: { 备注: 'note' } }), tools(p)],
+      }),
+    )
+    await sync(w)
+    expect(await said()).toEqual(['改过“日程”的读取设置，内容没变'])
+    data(await w.archive.edit('demo-bot', { lists: [tools(p)] }))
+    await sync(w)
+    expect(await said()).toEqual(['从这一版起没有“日程”了，原来共 2 项（早上好、月报）'])
+    w.put('big.md', 'x'.repeat(300 * 1024))
+    await sync(w)
+    expect(await newest()).toMatchObject({ files: [], lists: [] })
+  })
+
+  test('查看时带现在存着的清单；没读到的写明原因、从什么时候起、内容是哪时候的', async () => {
+    const { w, p } = await listed()
+    const views = async () =>
+      botListViews(data(await w.archive.show('demo-bot')), w.clock.now.getTime())
+    expect((await views()).map((v) => [v.title, v.state, v.text, v.items?.length])).toEqual([
+      ['日程', 'read', '2 项，刚刚读到', 2],
+      ['工具', 'read', '1 项，刚刚读到', 1],
+    ])
+    p.missing('schedules')
+    await sync(w)
+    const [bad] = await views()
+    expect([bad?.state, bad?.items?.length]).toEqual(['failed', 2])
+    expect(bad?.text).toMatch(
+      /^从 2026-12-20 \d\d:30 起一直没读到。平台的程序报错退出了。.*下面 2 项是 2026-12-20 \d\d:15 读到的/,
+    )
+    // 登记刚改过：旧读法读到的不算这一份的。
+    data(await w.archive.edit('demo-bot', { lists: [schedules(p, { title: '新日程' })] }))
+    expect(await views()).toMatchObject([{ title: '新日程', state: 'waiting', items: null }])
+    expect(data(await w.archive.list()).bots[0]).not.toHaveProperty('lists')
+  })
+
+  test('退回时列出那一版有、最近存下的没有的，写明那份什么时候读到的；不影响能退回什么', async () => {
+    const { w, p } = await listed()
+    const first = w.head()
+    const plan = async (commit = first) => data(await w.archive.restorePlan('demo-bot', commit))
+    expect((await plan()).lists).toEqual([])
+    const { base } = await plan()
+    p.gives('schedules', jobs(job('早上好', { at: '09:30' }), job('周报', { rule: 'weekly' })))
+    data(await w.archive.edit('demo-bot', { lists: [schedules(p)] }))
+    await sync(w)
+    const later = await plan()
+    expect(later.lists).toEqual([
+      {
+        title: '日程',
+        items: [{ 名字: '早上好', 时间: '08:00', 开着: true }],
+        latest: { read_at: '2026-12-20T08:30:00.000Z' },
+      },
+      { title: '工具', items: [{ 名字: 'search' }], latest: null },
+    ])
+    expect([later.base, later.files]).toEqual([base, []])
+    expect((await plan(w.head())).lists).toEqual([])
+  })
+
+  test('超过一天没读到：提一次，标识不变；读到了、或登记里改掉了就不再提', async () => {
+    const { w, p } = await listed()
+    const HOUR = 60 * MINUTE
+    const stale = async (hours: number) =>
+      data(
+        await w.archive.alerts({ from: 0, to: 0, now: w.clock.now.getTime() + hours * HOUR }),
+      ).filter((a) => a.kind === 'list_stale')
+    expect(await stale(48)).toEqual([])
+    p.missing('schedules')
+    await sync(w)
+    expect(await stale(23)).toEqual([])
+    const [one, ...rest] = await stale(24)
+    expect([one, rest]).toEqual([
+      expect.objectContaining({ list: '日程', last_success_at: '2026-12-20T08:15:00.000Z' }),
+      [],
+    ])
+    await sync(w)
+    expect((await stale(48))[0]?.key).toBe(one?.key as string)
+    p.gives('schedules', jobs(job('早上好')))
+    await sync(w)
+    expect(await stale(48)).toEqual([])
+    p.missing('schedules')
+    await sync(w)
+    expect(await stale(48)).toHaveLength(1)
+    data(await w.archive.edit('demo-bot', { lists: [tools(p)] }))
+    expect(await stale(48)).toEqual([])
+  })
+
+  test('配对：先去掉完全相同的，再按名字配；同名的按先后一一对应，多出来的算新增或去掉', () => {
+    const list = (...items: Record<string, string>[]) => [{ title: '日程', source: 's', items }]
+    const [a1, a2, a3, a4] = ['1', '2', '3', '4'].map((t) => ({ 名字: 'a', 时间: t }))
+    const pairs = (b: unknown[], a: unknown[]) =>
+      listDiffs(list(...(b as [])), list(...(a as []))).flatMap((d) =>
+        d.items.map((i) => [i.before?.时间 ?? null, i.after?.时间 ?? null]),
+      )
+    expect(pairs([a1, a2], [a2, a3, a4])).toEqual([
+      ['1', '3'],
+      [null, '4'],
+    ])
+    expect(pairs([a1, a1], [a1])).toEqual([['1', null]])
+    // 字段先后不同不算变。
+    expect(pairs([a1], [{ 时间: '1', 名字: 'a' }])).toEqual([])
   })
 })
 

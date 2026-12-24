@@ -519,6 +519,43 @@
             "additionalProperties": false
           },
           "description": "现在存着的文件"
+        },
+        "lists": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  }
+                }
+              }
+            },
+            "required": [
+              "title",
+              "source",
+              "items"
+            ],
+            "additionalProperties": false
+          },
+          "description": "现在存着的平台清单；source 和 status.lists 里的对应"
         }
       },
       "required": [
@@ -526,7 +563,8 @@
         "status",
         "head",
         "skipped",
-        "files"
+        "files",
+        "lists"
       ],
       "additionalProperties": false,
       "title": "GET /v1/bots/:id"
