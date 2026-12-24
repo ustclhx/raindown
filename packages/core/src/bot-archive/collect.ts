@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import { type FileHandle, lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { excluder, foldPath } from './names.ts'
 import { RESTORE_PREFIX } from './replace.ts'
 import { UNSAFE_NAME_RE } from './schema.ts'
 import type { BotSkip, BotSkipReason, BotSyncFailure } from './types.ts'
@@ -82,15 +83,14 @@ export function clashingPaths(paths: Iterable<string>): Set<string> {
     const segs = path.split('/')
     return segs.map((_, i) => segs.slice(0, i + 1).join('/'))
   }
-  const fold = (s: string) => s.normalize('NFC').toLowerCase()
   for (const path of all) {
     for (const p of prefixes(path)) {
-      const seen = spellings.get(fold(p)) ?? new Set<string>()
-      spellings.set(fold(p), seen.add(p))
+      const seen = spellings.get(foldPath(p)) ?? new Set<string>()
+      spellings.set(foldPath(p), seen.add(p))
     }
   }
   return new Set(
-    all.filter((path) => prefixes(path).some((p) => spellings.get(fold(p))?.size !== 1)),
+    all.filter((path) => prefixes(path).some((p) => spellings.get(foldPath(p))?.size !== 1)),
   )
 }
 
@@ -108,8 +108,7 @@ async function stampOf(path: string) {
 
 /** 列一遍文件夹。 */
 async function listFolder(root: string, exclude: readonly string[]): Promise<Listing> {
-  const excluded = new Set(exclude.map((p) => p.replace(/\/$/, '')))
-  const onlyDirs = new Set(exclude.filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1)))
+  const excluded = excluder(exclude)
   const skips = new SkipTally()
   const files = new Map<string, Stamp>()
   let raced = false
@@ -147,7 +146,7 @@ async function listFolder(root: string, exclude: readonly string[]): Promise<Lis
         continue
       }
       const isDir = st.isDirectory()
-      if (excluded.has(path) && (isDir || !onlyDirs.has(path))) {
+      if (excluded(path, isDir)) {
         skips.add(isDir ? `${path}/` : path, 'excluded')
         continue
       }

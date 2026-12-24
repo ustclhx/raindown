@@ -471,8 +471,8 @@ class Archive implements BotArchive {
     )
   }
 
-  private readonly scanContents: ScanContents = async (items) => {
-    const scanned = await this.scan(items)
+  private readonly scanContents: ScanContents = async (items, names) => {
+    const scanned = await this.scan(items, names)
     return scanned.ok ? scanned : syncFailed('secret_scan_unavailable')
   }
 
@@ -554,11 +554,17 @@ class Archive implements BotArchive {
     }
     const after = await this.syncAs(id, false, o.commit)
     if (!after.ok)
-      return ok({ ...result, saved: 'failed', commit: null, originals: put.data.originals })
+      return ok({
+        ...result,
+        saved: 'failed',
+        commit: null,
+        originals: await put.data.locate(),
+      })
     const { commit } = after.data
     if (commit !== null) await this.rememberRestored(id, commit, writes)
-    await put.data.clean()
-    return ok({ ...result, saved: commit === null ? 'same' : 'new', commit, originals: null })
+    // 换的时候 bot 又往旧文件里写了内容，原件就还留着，由本人看。
+    const originals = await put.data.clean()
+    return ok({ ...result, saved: commit === null ? 'same' : 'new', commit, originals })
   }
 
   /** 记下这一版里内容和放回的完全相同的文件，日报不为它们提醒。记不下最多多提醒一次，不改变退回的结果。 */

@@ -1,5 +1,5 @@
 import { lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { type GitOptions, git } from '../git.ts'
 import { fail, ok, type Result } from '../result.ts'
 import {
@@ -13,7 +13,8 @@ import {
   isWanted,
 } from './collect.ts'
 import { addLines, planLines } from './lines.ts'
-import { RESTORE_PREFIX, replaceFiles } from './replace.ts'
+import { excluder, samePath } from './names.ts'
+import { RESTORE_PREFIX, type Replaced, replaceFiles } from './replace.ts'
 import type {
   BotDiffLine,
   BotRegistration,
@@ -38,9 +39,10 @@ import {
 
 type Bot = BotRegistration & { root: string }
 
-/** 逐份扫描密钥：返回"第几份 → 命中的规则名"。 */
+/** 逐份扫描密钥，`names` 是另要扫的文件名：返回"第几份 → 命中的规则名"，文件名接在内容后面数。 */
 export type ScanContents = (
   items: readonly (readonly [path: string, content: Buffer])[],
+  names?: readonly string[],
 ) => Promise<Result<ReadonlyMap<number, string[]>>>
 
 /** 那一版里的一个文件和它现在的样子。 */
@@ -52,6 +54,8 @@ export interface Compared {
   /** 这个位置现在有东西（不一定是能收的文件）。 */
   exists: boolean
   blocked: BotRestoreBlock | null
+  /** 名字像是有密钥：不给人看，也不能选。 */
+  secretName: boolean
 }
 
 export interface Look {
@@ -69,11 +73,6 @@ const canHold = (path: string): boolean => {
   )
 }
 
-const isExcluded = (exclude: readonly string[], path: string): boolean =>
-  exclude.some((p) => p === path || path.startsWith(p.endsWith('/') ? p : `${p}/`))
-
-const fold = (name: string) => name.normalize('NFC').toLowerCase()
-
 /** 看这些位置现在是什么。目录只列一次。 */
 function placeReader(root: string) {
   const listed = new Map<string, Promise<string[]>>()
@@ -88,7 +87,7 @@ function placeReader(root: string) {
     for (const [i, name] of parts.entries()) {
       const inside = await names(dir)
       if (i > 0 && inside.includes('.git')) return 'conflict'
-      if (inside.some((n) => n !== name && fold(n) === fold(name))) return 'conflict'
+      if (inside.some((n) => n !== name && samePath(n, name))) return 'conflict'
       if (!inside.includes(name)) return 'absent'
       dir = join(dir, name)
       const st = await lstat(dir)
@@ -110,6 +109,7 @@ export async function look(
   scan: ScanContents,
 ): Promise<Result<Look>> {
   const placeOf = placeReader(bot.root)
+  const excluded = excluder(bot.exclude)
   const reasons = new Map(skips.list().map((s): [string, BotSkip['reason']] => [s.path, s.reason]))
   const seen: [string, string][] = []
   const files: Compared[] = []
@@ -119,7 +119,7 @@ export async function look(
     const now = current.get(path) ?? null
     const exists = place !== 'absent'
     let blocked: BotRestoreBlock | null = null
-    if (isExcluded(bot.exclude, path)) blocked = 'excluded'
+    if (excluded(path, false)) blocked = 'excluded'
     else if (place === 'conflict') blocked = 'path_conflict'
     else if (place === 'link') blocked = 'link'
     // 在，却没有收进来：太大和名字不能用的逐个记着，其余是读出来不是文字。
@@ -128,7 +128,7 @@ export async function look(
     else if (!isText(bytes)) blocked = 'not_text'
     seen.push([path, now === null ? `${place}:${blocked}` : sha256(now)])
     if (now?.equals(bytes) && place === 'file') continue
-    files.push({ path, old: bytes, current: now, exists, blocked })
+    files.push({ path, old: bytes, current: now, exists, blocked, secretName: false })
   }
   const toScan = files
     .filter((f) => f.blocked === null)
@@ -136,9 +136,17 @@ export async function look(
       { f, content: f.old },
       ...(f.current === null ? [] : [{ f, content: f.current }]),
     ])
-  const scanned = await scan(toScan.map(({ f, content }) => [f.path, content] as const))
+  const scanned = await scan(
+    toScan.map(({ f, content }) => [f.path, content] as const),
+    files.map((f) => f.path),
+  )
   if (!scanned.ok) return scanned
-  for (const i of scanned.data.keys()) (toScan[i] as (typeof toScan)[number]).f.blocked = 'secret'
+  for (const i of scanned.data.keys()) {
+    const named = files[i - toScan.length]
+    const f = named ?? (toScan[i] as (typeof toScan)[number]).f
+    f.blocked = 'secret'
+    if (named) f.secretName = true
+  }
 
   const { dev, ino } = await lstat(bot.root, { bigint: true })
   const base = sha256(
@@ -156,7 +164,7 @@ export async function look(
 }
 
 const wholeAllowed = (bot: Bot, f: Compared) =>
-  f.blocked === null && !(f.exists && bot.append_only.includes(f.path))
+  f.blocked === null && !(f.exists && bot.append_only.some((p) => samePath(p, f.path)))
 const linesOf = (f: Compared): BotRestoreFile['lines'] =>
   f.blocked === null && f.current !== null && /\.md$/i.test(f.path)
     ? planLines(f.current, f.old)
@@ -172,31 +180,35 @@ export async function describe(
   const shown = files.filter((f) => f.blocked === null)
   const patches = await diffs(shown, o)
   if (!patches.ok) return patches
+  // 名字像是有密钥的合成一条，路径留空，和存档清单里的写法一样。
+  const unnamed = files.find((f) => f.secretName)
   let budget = { lines: DIFF_TOTAL_LINES, chars: DIFF_TOTAL_CHARS }
   return ok(
-    files.map((f) => {
-      let cut: { hunks: BotDiffLine[][]; truncated: boolean } = { hunks: [], truncated: false }
-      const patch = patches.data.get(f)
-      if (patch !== undefined) {
-        const max = full
-          ? { lines: Number.POSITIVE_INFINITY, chars: Number.POSITIVE_INFINITY }
-          : {
-              lines: Math.min(budget.lines, DIFF_FILE_LINES),
-              chars: Math.min(budget.chars, DIFF_FILE_CHARS),
-            }
-        const { lines, chars, ...rest } = cutPatch(patch, max)
-        budget = { lines: budget.lines - lines, chars: budget.chars - chars }
-        cut = rest
-      }
-      return {
-        path: f.path,
-        state: f.exists ? 'differs' : 'missing',
-        blocked: f.blocked,
-        whole: wholeAllowed(bot, f),
-        lines: linesOf(f),
-        ...cut,
-      }
-    }),
+    [...(unnamed ? [{ ...unnamed, path: '' }] : []), ...files.filter((f) => !f.secretName)].map(
+      (f) => {
+        let cut: { hunks: BotDiffLine[][]; truncated: boolean } = { hunks: [], truncated: false }
+        const patch = patches.data.get(f)
+        if (patch !== undefined) {
+          const max = full
+            ? { lines: Number.POSITIVE_INFINITY, chars: Number.POSITIVE_INFINITY }
+            : {
+                lines: Math.min(budget.lines, DIFF_FILE_LINES),
+                chars: Math.min(budget.chars, DIFF_FILE_CHARS),
+              }
+          const { lines, chars, ...rest } = cutPatch(patch, max)
+          budget = { lines: budget.lines - lines, chars: budget.chars - chars }
+          cut = rest
+        }
+        return {
+          path: f.path,
+          state: f.exists ? 'differs' : 'missing',
+          blocked: f.blocked,
+          whole: wholeAllowed(bot, f),
+          lines: linesOf(f),
+          ...cut,
+        }
+      },
+    ),
   )
 }
 
@@ -322,7 +334,7 @@ export async function chosen(
 export async function putBack(
   root: string,
   writes: readonly Write[],
-): Promise<Result<{ originals: string; clean(): Promise<void> }>> {
+): Promise<Result<Pick<Extract<Replaced, { ok: true }>, 'locate' | 'clean'>>> {
   const failed = fail(
     'failure',
     'bot_restore_failed',
@@ -346,7 +358,11 @@ export async function putBack(
   return fail(
     'failure',
     'bot_restore_partial',
-    '没能把文件都放回去，有的也没能恢复原样；原件都还留着',
+    `没能把文件都放回去，有的也没能恢复原样；原件都还留着${
+      done.originals !== null && isAbsolute(done.originals)
+        ? ''
+        : '。bot 的文件夹刚才被挪动过，请按原件文件夹的名字找'
+    }`,
     { left: done.left, originals: done.originals },
   )
 }

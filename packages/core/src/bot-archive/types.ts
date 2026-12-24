@@ -232,6 +232,7 @@ export interface BotArchiveService extends BotArchive {
 export type BotRestoreBlock = BotSkipReason | 'path_conflict'
 
 export interface BotRestoreFile {
+  /** 名字像是有密钥的合成一条，这里是空的，不能选。 */
   path: string
   state: 'missing' | 'differs'
   blocked: BotRestoreBlock | null
@@ -267,7 +268,10 @@ export interface BotRestored {
   /** 之后存版的结果：存了新的一版、和最近一版相同，或没存成（稍后自动存）。 */
   saved: 'new' | 'same' | 'failed'
   commit: string | null
-  /** 没存成时原件所在的文件夹（完整路径）；其余为 null。 */
+  /**
+   * 还留着的原件在哪：没存成一版，或存成了、但换的时候 bot 又往旧文件里写了内容；都清掉了为 null。
+   * 平时是完整路径；bot 的文件夹途中被挪动过、原处找不到时，只有原件文件夹的名字。
+   */
   originals: string | null
 }
 

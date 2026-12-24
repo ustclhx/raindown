@@ -24,6 +24,7 @@ import { withWriteLock } from '../write/lock.ts'
 import { scanEachForSecrets } from '../write/secrets.ts'
 import { type FileVersion, fileAt, StrandedFile, sameFile, takeFile } from './files.ts'
 import { isPlainDirectory, isWithin, overlaps } from './locate.ts'
+import { foldPath } from './names.ts'
 import { BOT_FILE_MAX_BYTES, botFile, botId } from './schema.ts'
 import type { BotAdded, BotEdit, BotProgressTrial, BotRegistration, InvalidBot } from './types.ts'
 
@@ -296,6 +297,17 @@ function parse(raw: unknown): Result<BotRegistration> {
   const parsed = botFile.safeParse(raw)
   if (!parsed.success)
     return invalid('没有保存', issuesToProblems(parsed.error.issues, raw, botFile))
+  // 只在保存时查：早先存下的登记仍读得出来。
+  for (const [path, what] of [
+    ['exclude', '不收的路径'],
+    ['append_only', '只能补行的文件'],
+  ] as const) {
+    const items = parsed.data[path]
+    if (new Set(items.map(foldPath)).size !== items.length)
+      return invalid('没有保存', [
+        { path, message: `${what}不能重复；只有大小写或字符写法不同的也算同一个` },
+      ])
+  }
   const { root } = parsed.data
   const bot = root === undefined ? parsed.data : { ...parsed.data, root: resolve(root) }
   // 写得进去就要读得回来：按最后写进文件的字节数，用读取时的同一个上限。

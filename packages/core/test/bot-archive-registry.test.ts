@@ -99,6 +99,22 @@ describe('登记 bot', () => {
     expect(data(await w.archive.history('demo-bot')).versions).toHaveLength(2)
   })
 
+  test('名单里只有大小写或字符写法不同的算重复，不保存；早先存下的仍读得出来', async () => {
+    const w = await world()
+    for (const [exclude, append_only, at] of [
+      [['cache/', 'Cache/'], [], 'exclude'],
+      [[], ['é.md', 'e\u0301.md'], 'append_only'],
+      [[], ['MEMORY.md', 'memory.md'], 'append_only'],
+    ] as const)
+      expect(
+        await rejected(w, input(w, { exclude: [...exclude], append_only: [...append_only] })),
+      ).toEqual([at])
+    data(await w.archive.add(input(w, { exclude: ['a.md'] })))
+    const file = join(w.config, 'bots/demo-bot.yaml')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('- a.md', '- a.md\n  - A.md'))
+    expect(data(await w.archive.show('demo-bot')).bot.exclude).toEqual(['a.md', 'A.md'])
+  })
+
   test('格式不对的逐项说明', async () => {
     const w = await world()
     expect(

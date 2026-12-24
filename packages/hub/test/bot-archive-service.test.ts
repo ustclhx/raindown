@@ -201,6 +201,53 @@ describe('退回和登记改动也排这一队', () => {
     expect(logs).toEqual(['info bot 的文件退回好了 {"bot":"one","files":1,"saved":"new"}'])
   })
 
+  test('核对不跨过中间的登记改动、移除重登和退回去用旧结果；停机时照样收尾', async () => {
+    const { archive, bots } = service('one')
+    const g = gate()
+    const seen: string[] = []
+    archive.behave.set('one', async () => {
+      await g.passed
+      seen.push(archive.bots.get('one')?.name ?? '')
+      return unchanged('one')
+    })
+    const first = bots.sync('one')
+    await Bun.sleep(5)
+    const all = [
+      bots.edit('one', { name: '改过' }),
+      bots.sync('one'),
+      bots.sync('one'),
+      bots.remove('one'),
+      bots.add({ ...demoBot('one'), name: '重登' }),
+      bots.sync('one'),
+      bots.restore('one', what),
+      bots.sync('one'),
+    ]
+    g.open()
+    for (const r of await Promise.all([first, ...all])) expect(r.ok).toBe(true)
+    const sync = 'sync:one'
+    expect(archive.calls).toEqual([sync, 'edit', sync, 'remove', 'add', sync, 'restore:one', sync])
+    expect(seen).toEqual(['示例 bot', '改过', '重登', '重登'])
+    expect(archive.peak).toBe(1)
+
+    // 停机夹在中间：接下的改动做完，还没轮到的核对不开始。
+    archive.calls.length = 0
+    const hold = gate()
+    archive.behave.set('one', async () => {
+      await hold.passed
+      return unchanged('one')
+    })
+    const running = bots.sync('one')
+    const edit = bots.edit('one', { name: '停机前' })
+    const late = bots.sync('one')
+    await Bun.sleep(5)
+    const stop = bots.stop()
+    hold.open()
+    await stop
+    expect([(await running).ok, (await edit).ok]).toEqual([true, true])
+    expect(await late).toMatchObject({ ok: false, error: { code: 'hub_busy' } })
+    expect(archive.calls).toEqual([sync, 'edit'])
+  })
+
   test('退回没做完，核对不开始；出错的原文不进日志和返回，后面的照做', async () => {
     const { archive, logs, bots } = service('one')
     const g = gate()

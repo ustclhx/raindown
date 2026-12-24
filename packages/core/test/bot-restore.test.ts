@@ -2,8 +2,10 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -12,8 +14,9 @@ import {
   symlinkSync,
   unlinkSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   type BotRestoreChoice,
   type BotRestorePlan,
@@ -176,6 +179,68 @@ describe('先看', () => {
       files: [{ path: 'up/a.md' }],
     })
     expect(codeOf(r)).toBe('bot_restore_blocked')
+  })
+})
+
+describe('名字', () => {
+  test('文件名里有密钥：不给原名、合成一条，被排除和被挡住的也一样；不能选', async () => {
+    const w = await registered()
+    const key = fakeStripeKey()
+    w.put('ok.md', '旧')
+    await save(w)
+    // 存版不会收这种名字，只会是别人手工提交进历史的。
+    const names = [`${key}.md`, `out/${key}.md`, `${key}x/big.md`]
+    for (const name of names) {
+      const abs = join(w.brain, 'bots/demo-bot', name)
+      mkdirSync(dirname(abs), { recursive: true })
+      writeFileSync(abs, '正文没有密钥')
+    }
+    w.git('add', '-A', 'bots')
+    w.git(
+      ...['-c', 'user.name=测试', '-c', 'user.email=test@example.invalid'],
+      ...['commit', '-q', '-m', '手工'],
+    )
+    const commit = w.head()
+    data(await w.archive.edit('demo-bot', { exclude: ['out/'] }))
+    w.put(`${key}x/big.md`, 'x'.repeat(256 * 1024 + 1))
+    w.put('ok.md', '新')
+    const p = await plan(w, commit)
+    expect(p.files.map((f) => [f.path, f.blocked, f.whole])).toEqual([
+      ['', 'secret', false],
+      ['ok.md', null, true],
+    ])
+    expect(JSON.stringify([p, await plan(w, commit, names[0])])).not.toContain(key)
+    for (const path of [...names, '']) {
+      const r = await w.archive.restore('demo-bot', { commit, base: p.base, files: [{ path }] })
+      expect(r.ok).toBe(false)
+      expect(JSON.stringify(r)).not.toContain(key)
+    }
+    expect(existsSync(join(w.bot, names[0] as string))).toBe(false)
+  })
+
+  test('登记里换了大小写或字符写法，规则照样管用，找回缺失的文件也是', async () => {
+    const w = await registered()
+    for (const p of ['d/a.md', 'é.md', 'no.md', 'cache/x.md', 'cache/gone.md']) w.put(p, '旧\n')
+    const first = await save(w)
+    for (const p of ['d/a.md', 'é.md', 'no.md', 'cache/x.md']) w.put(p, '新\n')
+    unlinkSync(join(w.bot, 'cache/gone.md'))
+    data(
+      await w.archive.edit('demo-bot', {
+        append_only: ['D/A.md', 'e\u0301.md'],
+        exclude: ['NO.md', 'Cache/'],
+      }),
+    )
+    const p = await plan(w, first)
+    expect(Object.fromEntries(p.files.map((f) => [f.path, [f.blocked, f.whole]]))).toEqual({
+      'cache/gone.md': ['excluded', false],
+      'cache/x.md': ['excluded', false],
+      'd/a.md': [null, false],
+      'no.md': ['excluded', false],
+      'é.md': [null, false],
+    })
+    expect(codeOf(await restore(w, first, [{ path: 'd/a.md' }]))).toBe('bot_restore_blocked')
+    data(await w.archive.sync('demo-bot'))
+    expect(w.manifest().files.map((f) => f.path)).toEqual(['d/a.md', 'é.md'])
   })
 })
 
@@ -352,6 +417,32 @@ describe('放回去', () => {
     expect([codeOf(r), text(w, 'a.md')]).toEqual(['unreadable', '新\n'])
   })
 
+  test('放回后 bot 用早先打开的旧文件接着写：存成了，原件留着并写明在哪', async () => {
+    const w = await registered()
+    w.put('a.md', '旧\n')
+    const first = await save(w)
+    w.put('a.md', '新\n')
+    const fd = openSync(join(w.bot, 'a.md'), 'a')
+    afterRestored(w, 'a.md', '旧\n', () => writeSync(fd, '后来写的\n'))
+    const r = data(await restore(w, first, [{ path: 'a.md' }]))
+    closeSync(fd)
+    const originals = join(w.bot, leftovers(w)[0] as string)
+    expect(r).toMatchObject({ saved: 'new', commit: w.head(), originals })
+    expect(readFileSync(join(originals, 'originals/a.md'), 'utf8')).toBe('新\n后来写的\n')
+  })
+
+  test('放回后文件夹被整个挪走：没存成，只给原件文件夹的名字，不给已经不在的位置', async () => {
+    const w = await registered()
+    w.put('a.md', '旧\n')
+    const first = await save(w)
+    w.put('a.md', '新\n')
+    const moved = join(w.root, 'moved')
+    afterRestored(w, 'a.md', '旧\n', () => renameSync(w.bot, moved))
+    const { saved, originals } = data(await restore(w, first, [{ path: 'a.md' }]))
+    expect([saved, originals?.startsWith('.raindown-restore-')]).toEqual(['failed', true])
+    expect(readFileSync(join(moved, originals as string, 'originals/a.md'), 'utf8')).toBe('新\n')
+  })
+
   test('有的恢复不了：列出文件和原件在哪', async () => {
     const w = await registered()
     w.put('a.md', '旧\n')
@@ -361,9 +452,9 @@ describe('放回去', () => {
     w.put('locked/b.md', '新\n')
     chmodSync(join(w.bot, 'locked'), 0o555)
     const fs = await import('node:fs/promises')
-    const real = fs.default.rename
+    const real = fs.default.link
     // 第一个换好以后，bot 又写了它；第二个换不进去。
-    fs.default.rename = (async (from: string, to: string) => {
+    fs.default.link = (async (from: string, to: string) => {
       await real(from, to)
       if (to === join(w.bot, 'a.md')) writeFileSync(to, 'bot 刚写的\n')
     }) as typeof real
@@ -371,7 +462,7 @@ describe('放回去', () => {
     try {
       r = await restore(w, first, [{ path: 'a.md' }, { path: 'locked/b.md' }])
     } finally {
-      fs.default.rename = real
+      fs.default.link = real
     }
     if (r.ok) throw new Error('应当失败')
     const originals = join(w.bot, leftovers(w)[0] as string)

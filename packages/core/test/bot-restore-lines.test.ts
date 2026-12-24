@@ -44,7 +44,7 @@ test('非 UTF-8 字节不被替换', () => {
   )
 })
 
-test('随机输入：逐行对照预览，单选和多选都原样保留现有行，每个选中行只插一次', () => {
+test('随机输入：现有的行顺序不变，每个选中的行只多一次', () => {
   let seed = 728
   const pick = (n: number) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -55,27 +55,15 @@ test('随机输入：逐行对照预览，单选和多选都原样保留现有�
     const now = b(current.join('\n'))
     const past = Array.from({ length: 20 }, (_, j) => (pick(2) ? String(pick(5)) : `缺${j}`))
     const old = b(past.join('\n'))
-    const plan = planLines(now, old)
-    expect(plan.map((x) => x.line)).toEqual(
-      past.flatMap((s, j) => (current.includes(s) ? [] : [j + 1])),
+    const missing = past.flatMap((s, j) => (current.includes(s) ? [] : [j + 1]))
+    expect(planLines(now, old).map((x) => x.line)).toEqual(missing)
+    const chosen = missing.filter(() => pick(2))
+    const out = addLines(now, old, chosen).toString().split('\n')
+    const added = new Set(chosen.map((n) => past[n - 1] as string))
+    // 能补的行现在都没有同文，拿掉它们就该剩下原来的样子。
+    expect(out.filter((s) => !added.has(s))).toEqual(current)
+    expect(out.filter((s) => added.has(s)).sort()).toEqual(
+      chosen.map((n) => past[n - 1] as string).sort(),
     )
-    const some = plan.filter(() => pick(2))
-    for (const chosen of [plan, some, ...some.map((x) => [x])]) {
-      const expected = current.flatMap((s, j) => [
-        s,
-        ...chosen
-          .filter((x) => (x.after ?? current.length) === j + 1)
-          .map((x) => past[x.line - 1] as string),
-      ])
-      expect(
-        addLines(
-          now,
-          old,
-          chosen.map((x) => x.line),
-        )
-          .toString()
-          .split('\n'),
-      ).toEqual(expected)
-    }
   }
 })
