@@ -397,6 +397,7 @@ describe('端点清单与 JSON Schema 导出', () => {
       'GET /v1/bots/:id',
       'POST /v1/bots',
       'POST /v1/bots/:id',
+      'POST /v1/bots/lists/try',
       'POST /v1/bots/:id/remove',
       'POST /v1/bots/:id/sync',
       'GET /v1/bots/:id/versions',

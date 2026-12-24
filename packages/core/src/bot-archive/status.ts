@@ -20,6 +20,7 @@ export const NEVER_SYNCED: StoredStatus = {
   last_success_at: null,
   failure: null,
   consecutive_failures: 0,
+  lists: [],
   restored: [],
 }
 

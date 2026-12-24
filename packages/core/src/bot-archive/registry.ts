@@ -26,14 +26,21 @@ import { type FileVersion, fileAt, StrandedFile, sameFile, takeFile } from './fi
 import { isPlainDirectory, isWithin, overlaps } from './locate.ts'
 import { foldPath } from './names.ts'
 import { BOT_FILE_MAX_BYTES, botFile, botId } from './schema.ts'
-import type { BotAdded, BotEdit, BotProgressTrial, BotRegistration, InvalidBot } from './types.ts'
+import type {
+  BotAdded,
+  BotEdit,
+  BotList,
+  BotProgressTrial,
+  BotRegistration,
+  InvalidBot,
+} from './types.ts'
 
 /**
  * bot 的登记文件 `config/bots/<标识>.yaml`（add-bot-archive D2）：读取、新建、修改、移除。
  *
  * 排他新建，在 `config/` 仓库只提交这一个路径，用和存档提交相同的办法固定父提交与字节；提交失败时撤回；
  * 有没提交的改动、操作期间被别人改过就停下，不碰原有内容。
- * 名称、路径、不收名单、只能补行的文件与进度的命令和对照先过密钥扫描，命中就不写；新写的 `progress` 再试读一次，读不通也不写。
+ * 名称、路径、不收名单、只能补行的文件、平台上的清单与进度的命令和对照先过密钥扫描，命中就不写；新写的 `progress` 再试读一次，读不通也不写。
  *报错不回显填的内容，也不带 git 与扫描器的输出。
  */
 
@@ -55,7 +62,7 @@ export const botFilePath = (id: string) => `config/${repoPath(id)}`
 export const botNotFound = (id: string): Result<never> =>
   fail('failure', 'bot_not_found', `没有登记过 bot ${redactSecrets(id)}`)
 
-const invalid = (message: string, problems: SpecProblem[]): Result<never> =>
+export const invalid = (message: string, problems: SpecProblem[]): Result<never> =>
   fail('failure', 'invalid_bot', `${message}：${problemsText(problems)}`, { problems })
 
 /** 登记文件坏了时的说明。 */
@@ -248,6 +255,26 @@ function progressForScan(p: BotProgressConfig): [string, string][] {
   ]
 }
 
+/** 清单按一份的每一处分开看；命令的看法和进度一样。 */
+const listForScan = (l: BotList): [string, string][] => [
+  ['title', l.title],
+  ['command', [l.command.join(' '), ...l.command.map(pathForScan)].join('\n')],
+  ['items', l.items],
+  [
+    'where',
+    Object.entries(l.where ?? {})
+      .flatMap(([k, v]) => [`${k}: ${v}`, `${v}`])
+      .join('\n'),
+  ],
+  ['fields', Object.entries(l.fields).flat().join('\n')],
+  [
+    'optional',
+    Object.entries(l.optional ?? {})
+      .flat()
+      .join('\n'),
+  ],
+]
+
 /** 照登记的写法真读一次：读不通就不保存，并写明是哪一项对不上。 */
 async function tryProgress(
   o: RegistryOptions,
@@ -263,13 +290,16 @@ async function tryProgress(
   ])
 }
 
-/** 名称、路径、不收名单、只能补行的文件与进度这一节里有没有像密钥的文字；有就指出是哪一项，不回显内容。 */
+/** 名称、路径、不收名单、只能补行的文件、平台上的清单与进度这一节里有没有像密钥的文字；有就指出是哪一项，不回显内容。 */
 async function checkSecrets(o: RegistryOptions, bot: BotRegistration): Promise<Result<void>> {
   const fields: [string, string][] = [
     ['name', bot.name],
     ...(bot.root === undefined ? [] : [['root', pathForScan(bot.root)] as [string, string]]),
     ...bot.exclude.map((p, i): [string, string] => [`exclude.${i}`, pathForScan(p)]),
     ...bot.append_only.map((p, i): [string, string] => [`append_only.${i}`, pathForScan(p)]),
+    ...bot.lists.flatMap((l, i) =>
+      listForScan(l).map(([key, text]): [string, string] => [`lists.${i}.${key}`, text]),
+    ),
     ...(bot.progress === undefined ? [] : progressForScan(bot.progress)),
   ]
   const scanned = await scanEachForSecrets(
@@ -293,6 +323,9 @@ async function checkSecrets(o: RegistryOptions, bot: BotRegistration): Promise<R
   return problems.length > 0 ? invalid('没有保存', problems) : ok(undefined)
 }
 
+const sizeOf = (bot: BotRegistration, key: string): number =>
+  JSON.stringify(bot[key as 'exclude' | 'append_only' | 'lists']).length
+
 function parse(raw: unknown): Result<BotRegistration> {
   const parsed = botFile.safeParse(raw)
   if (!parsed.success)
@@ -311,12 +344,14 @@ function parse(raw: unknown): Result<BotRegistration> {
   const { root } = parsed.data
   const bot = root === undefined ? parsed.data : { ...parsed.data, root: resolve(root) }
   // 写得进去就要读得回来：按最后写进文件的字节数，用读取时的同一个上限。
-  if (Buffer.byteLength(render(bot)) > BOT_FILE_MAX_BYTES)
-    return invalid('没有保存', [
-      bot.append_only.join('').length > bot.exclude.join('').length
-        ? { path: 'append_only', message: '只能补行的文件加起来太长，请删掉几个' }
-        : { path: 'exclude', message: '不收的名单加起来太长，请删掉几条，或改成写它们所在的目录' },
-    ])
+  if (Buffer.byteLength(render(bot)) > BOT_FILE_MAX_BYTES) {
+    const [longest] = [
+      { path: 'exclude', message: '不收的名单加起来太长，请删掉几条，或改成写它们所在的目录' },
+      { path: 'append_only', message: '只能补行的文件加起来太长，请删掉几个' },
+      { path: 'lists', message: '平台上的清单写得太长，请删掉几份，或缩短命令的参数' },
+    ].sort((a, b) => sizeOf(bot, b.path) - sizeOf(bot, a.path))
+    return invalid('没有保存', longest ? [longest] : [])
+  }
   return ok(bot)
 }
 
@@ -328,6 +363,7 @@ const render = (b: BotRegistration): string =>
     ...(b.root === undefined ? {} : { root: b.root }),
     ...(b.exclude.length > 0 ? { exclude: b.exclude } : {}),
     ...(b.append_only.length > 0 ? { append_only: b.append_only } : {}),
+    ...(b.lists.length > 0 ? { lists: b.lists } : {}),
     ...(b.roles.length > 0 ? { roles: b.roles } : {}),
     ...(b.progress === undefined ? {} : { progress: b.progress }),
   })
@@ -590,7 +626,7 @@ export async function addBot(
   })
 }
 
-/** 改名称、不收名单、只能补行的文件、对应角色或进度；标识和文件夹不能改。写了新的进度就先试读一次。 */
+/** 改名称、不收名单、只能补行的文件、平台上的清单、对应角色或进度；标识和文件夹不能改。写了新的进度就先试读一次。 */
 export async function editBot(
   o: RegistryOptions,
   id: string,
@@ -607,6 +643,7 @@ export async function editBot(
       ...(edit.name === undefined ? {} : { name: edit.name }),
       ...(edit.exclude === undefined ? {} : { exclude: edit.exclude }),
       ...(edit.append_only === undefined ? {} : { append_only: edit.append_only }),
+      ...(edit.lists === undefined ? {} : { lists: edit.lists }),
       ...(edit.roles === undefined ? {} : { roles: edit.roles }),
       ...(progress === undefined || progress === null ? {} : { progress }),
     })

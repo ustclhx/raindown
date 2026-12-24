@@ -26,7 +26,7 @@ export interface HubBotArchive extends BotArchiveService {
 export interface BotArchiveServiceDeps {
   archive: BotArchive
   logger: Pick<HubLogger, 'info' | 'warn'>
-  /** 停机时中止正在进行的平台进度试读，不等它读完。 */
+  /** 停机时中止正在进行的平台进度试读和清单读取，不等它读完。 */
   abortTrials?: () => void
 }
 
@@ -44,7 +44,7 @@ export function createBotArchiveService({
   const rounds = new Map<string, Round>()
   /** 队尾：定时的和本人要求的核对、退回、登记的改动都排这一队，一次只做一个（D5；add-bot-restore D4）。 */
   let tail: Promise<unknown> = Promise.resolve()
-  /** 已经开始的取出。 */
+  /** 已经开始的取出和清单试读。 */
   const writes = new Set<Promise<unknown>>()
   /** 定时的一轮；停机的标记也在它那里。 */
   const all = createRounds(each)
@@ -87,7 +87,7 @@ export function createBotArchiveService({
     return done
   }
 
-  /** 会写文件的：停机开始后不再接，已经开始的由 `stop` 等它做完。 */
+  /** 不排队的：停机开始后不再接，已经开始的由 `stop` 等它做完。 */
   async function write<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
     if (all.stopping()) return hubStopping()
     const done = safely('other', run)
@@ -161,6 +161,7 @@ export function createBotArchiveService({
     restorePlan: (id, commit, o) =>
       named(id, () => safely('restore-plan', () => archive.restorePlan(id, commit, o))),
     restore: (id, o) => named(id, () => restore(id, o)),
+    tryLists: (lists) => write(() => archive.tryLists(lists)),
     history: (id, o) => named(id, () => read(() => archive.history(id, o))),
     diff: (id, commit) => named(id, () => read(() => archive.diff(id, commit))),
     export: (id, to, commit) => named(id, () => write(() => archive.export(id, to, commit))),

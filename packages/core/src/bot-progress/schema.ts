@@ -17,9 +17,10 @@ const STATUS_MAX = 100
 const PLATFORM_MAX = 40
 
 const PATH_HELP = '只能写点路径，列表用 [] 摊开，例如 wait.text 或 links[].ref'
-const listPath = z.string().max(PATH_MAX, `最多 ${PATH_MAX} 个字`).regex(PATH_RE, PATH_HELP)
+/** 点路径；登记平台上的清单也用。 */
+export const listPath = z.string().max(PATH_MAX, `最多 ${PATH_MAX} 个字`).regex(PATH_RE, PATH_HELP)
 /** 只能有一个值的位置。 */
-const onePath = listPath.refine((p) => !p.includes('[]'), '这里只能有一个值，不能用 []')
+export const onePath = listPath.refine((p) => !p.includes('[]'), '这里只能有一个值，不能用 []')
 
 /** 登记文件里的 `progress` 一节（D1）。平台差异只写在这里，代码不认识任何一家平台。 */
 export const botProgress = z

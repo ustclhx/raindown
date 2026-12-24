@@ -1,0 +1,111 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-lists-try.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "lists": {
+      "minItems": 1,
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f-\\u009f]*(?<!\\s)$",
+            "description": "清单的名字，例如 日程；几份清单不能重名"
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "列出这份清单的全部内容，要一次给全。第一项是程序的绝对路径，之后最多 15 个参数，每项最长 512 字节；不经过外壳。必须是只读的命令"
+          },
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": ""
+              },
+              {
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$"
+              }
+            ],
+            "description": "列表在输出的哪里；空串表示输出本身就是列表"
+          },
+          "where": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$"
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "description": "只要这个位置等于这个值的，例如 bot.id: demo-1"
+          },
+          "fields": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f-\\u009f]*(?<!\\s)$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$"
+            },
+            "description": "要存的字段：显示名 → 在一项的哪里。每一项都必须有"
+          },
+          "optional": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^(?!\\s)[^\\u0000-\\u001f\\u007f-\\u009f]*(?<!\\s)$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$"
+            },
+            "description": "有的项没有的字段：缺了或为 null 就不记"
+          }
+        },
+        "required": [
+          "title",
+          "command",
+          "items",
+          "fields"
+        ],
+        "additionalProperties": false
+      },
+      "description": "平台上的清单（日程、工具这类不在文件里的内容）从哪读，每次核对时读、随存档按版本保存。命令以中枢的身份运行，是不是真的只读由登记的人负责"
+    }
+  },
+  "required": [
+    "lists"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/bots/lists/try 请求体"
+}

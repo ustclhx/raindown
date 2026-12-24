@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { z } from 'zod'
+import { botLists } from '../bot-archive/list-schema.ts'
 import {
   BOT_APPEND_ONLY_WHY,
   BOT_NOT_EXECUTABLE_WHY,
@@ -20,6 +21,7 @@ import {
   type BotAdded,
   type BotDetail,
   type BotFileDiff,
+  type BotList,
   type BotRegistration,
   type BotRestoreChoice,
   type BotRestored,
@@ -35,7 +37,12 @@ import { botProgress } from '../bot-progress/schema.ts'
 import type { BotProgressConfig } from '../bot-progress/types.ts'
 import { HubClient } from '../daemon/client.ts'
 import { issuesToProblems, parseYaml } from '../deliverables/load.ts'
-import type { ExportBotData, ListBotsData, ShowBotVersionData } from '../ledger/protocol.ts'
+import type {
+  ExportBotData,
+  ListBotsData,
+  ShowBotVersionData,
+  TryBotListsData,
+} from '../ledger/protocol.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { problemsText } from '../validation-issue.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
@@ -93,6 +100,9 @@ const describeBot = (bot: BotRegistration): string[] => [
   ...(bot.append_only.length > 0
     ? [`只能补行的文件：${bot.append_only.map(plain).join('、')}（${BOT_APPEND_ONLY_WHY}）`]
     : []),
+  ...(bot.lists.length > 0
+    ? [`平台上的清单：${bot.lists.map((l) => plain(l.title)).join('、')}`]
+    : []),
   ...(bot.roles.length > 0 ? [`对应的角色：${bot.roles.join('、')}`] : []),
   ...(bot.progress === undefined ? [] : [`平台进度：从 ${plain(bot.progress.platform)} 读取`]),
 ]
@@ -134,28 +144,56 @@ const HOW_TO_ADD =
 const NO_BOTS = `还没有登记 bot。${HOW_TO_ADD}`
 
 const progressFile = z.string().min(1).max(4096)
+const listsFile = z.string().min(1).max(4096)
+const listsSeen = z
+  .boolean()
+  .optional()
+  .meta({ description: '写 --lists-file 时要带上：已经用 bot try-lists 看过会存下什么' })
+
+/** 清单存下后一直留在历史里：没看过会存什么的，先不保存。 */
+const listsToSave = async (file: string | undefined, seen: boolean | undefined) => {
+  if (file === undefined) return ok(undefined)
+  const lists = await readListsFile(file)
+  if (!lists.ok || seen) return lists
+  return fail(
+    'usage',
+    'invalid_arguments',
+    `没有保存。请先运行 raindown bot try-lists ${file} 看会存下什么，存下的内容会一直留在历史里；看过没问题，再加上 --lists-seen`,
+  )
+}
 
 /** 读进度文件：写 `progress` 这一节的内容，也可以照抄登记文件写成 `progress:` 下面一节。 */
-async function readProgressFile(path: string): Promise<Result<BotProgressConfig>> {
+const readProgressFile = (path: string): Promise<Result<BotProgressConfig>> =>
+  readSection(path, 'progress', '进度文件', botProgress)
+/** 读清单文件：`lists` 这一节，写法同上。 */
+const readListsFile = (path: string): Promise<Result<BotList[]>> =>
+  readSection(path, 'lists', '清单文件', botLists.min(1, '至少写一份清单'))
+
+async function readSection<T>(
+  path: string,
+  section: string,
+  what: string,
+  schema: z.ZodType<T>,
+): Promise<Result<T>> {
   const bad = (message: string) => fail('usage', 'invalid_arguments', message)
   let text: string
   try {
     text = await readFile(resolve(path), 'utf8')
   } catch {
-    return bad(`读不了进度文件 ${path}：请确认文件存在`)
+    return bad(`读不了${what} ${path}：请确认文件存在`)
   }
-  const yaml = parseYaml(text, '进度文件')
-  if (!yaml.ok) return bad(`进度文件有问题：${problemsText(yaml.problems)}`)
+  const yaml = parseYaml(text, what)
+  if (!yaml.ok) return bad(`${what}有问题：${problemsText(yaml.problems)}`)
   let value = yaml.value
   if (value !== null && typeof value === 'object') {
     const keys = Object.keys(value)
-    if (keys.length === 1 && keys[0] === 'progress')
-      value = (value as { progress: unknown }).progress
+    if (keys.length === 1 && keys[0] === section)
+      value = (value as Record<string, unknown>)[section]
   }
-  const parsed = botProgress.safeParse(value)
+  const parsed = schema.safeParse(value)
   if (!parsed.success) {
-    const problems = issuesToProblems(parsed.error.issues, value, botProgress)
-    return bad(`进度文件有问题：${problemsText(problems)}`)
+    const problems = issuesToProblems(parsed.error.issues, value, schema)
+    return bad(`${what}有问题：${problemsText(problems)}`)
   }
   return ok(parsed.data)
 }
@@ -222,6 +260,10 @@ export const botAddOp = defineOperation({
       description:
         '只能补行的 .md 文件，相对 bot 的文件夹，不支持通配符，可以写多次。平台会把直接删掉的行补回去的文件写在这里',
     }),
+    lists_file: listsFile.optional().meta({
+      description: '平台上的清单（日程、工具）从哪读（YAML 文件），随存档按版本保存',
+    }),
+    lists_seen: listsSeen,
     role: role.optional(),
     progress_file: progressFile.optional().meta({
       description:
@@ -237,6 +279,8 @@ export const botAddOp = defineOperation({
       root?: string
       exclude?: string[]
       append_only?: string[]
+      lists_file?: string
+      lists_seen?: boolean
       role?: string[]
       progress_file?: string
     },
@@ -244,7 +288,7 @@ export const botAddOp = defineOperation({
   ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    const { role: roles, progress_file: file, ...rest } = input
+    const { role: roles, progress_file: file, lists_file, lists_seen, ...rest } = input
     if (rest.root === undefined && file === undefined) {
       return fail(
         'usage',
@@ -254,8 +298,11 @@ export const botAddOp = defineOperation({
     }
     const progress = file === undefined ? undefined : await readProgressFile(file)
     if (progress && !progress.ok) return progress
+    const lists = await listsToSave(lists_file, lists_seen)
+    if (!lists.ok) return lists
     return slowClient(ctx).request('bots-add', {
       ...rest,
+      ...(lists.data === undefined ? {} : { lists: lists.data }),
       ...(roles === undefined ? {} : { roles }),
       ...(progress === undefined ? {} : { progress: progress.data }),
     })
@@ -284,7 +331,7 @@ export const botEditOp = defineOperation({
   name: 'bot_edit',
   cli: 'bot edit',
   summary:
-    '改一个 bot 的名字、不收的名单、只能补行的文件、对应的角色或平台进度从哪读；没写的不变，写了的整组替换。文件夹的位置不能改（只限使用者本人）',
+    '改一个 bot 的名字、不收的名单、只能补行的文件、平台上的清单、对应的角色或平台进度从哪读；没写的不变，写了的整组替换。文件夹的位置不能改（只限使用者本人）',
   input: z.strictObject({
     id: botId,
     name: name.optional(),
@@ -296,6 +343,13 @@ export const botEditOp = defineOperation({
       description: '只能补行的 .md 文件，整组替换原来的，不支持通配符，可以写多次',
     }),
     clear_append_only: z.boolean().optional().meta({ description: '清空只能补行的文件' }),
+    lists_file: listsFile.optional().meta({
+      description: '平台上的清单从哪读（YAML 文件），整节替换',
+    }),
+    lists_seen: listsSeen,
+    clear_lists: z.boolean().optional().meta({
+      description: '不再读平台上的清单；以前的版本里还有',
+    }),
     role: role.optional(),
     clear_role: z.boolean().optional().meta({ description: '清空对应的角色' }),
     progress_file: progressFile.optional().meta({
@@ -313,6 +367,9 @@ export const botEditOp = defineOperation({
       clear_exclude?: boolean
       append_only?: string[]
       clear_append_only?: boolean
+      lists_file?: string
+      lists_seen?: boolean
+      clear_lists?: boolean
       role?: string[]
       clear_role?: boolean
       progress_file?: string
@@ -331,6 +388,9 @@ export const botEditOp = defineOperation({
     if (input.clear_progress && input.progress_file !== undefined) {
       return fail('usage', 'invalid_arguments', '--clear-progress 与 --progress-file 不能同时使用')
     }
+    if (input.clear_lists && input.lists_file !== undefined) {
+      return fail('usage', 'invalid_arguments', '--clear-lists 与 --lists-file 不能同时使用')
+    }
     const excludes = input.clear_exclude ? [] : input.exclude
     const append_only = input.clear_append_only ? [] : input.append_only
     const roles = input.clear_role ? [] : input.role
@@ -338,17 +398,21 @@ export const botEditOp = defineOperation({
       input.progress_file === undefined ? undefined : await readProgressFile(input.progress_file)
     if (file && !file.ok) return file
     const progress = input.clear_progress ? null : file?.data
+    const read = await listsToSave(input.lists_file, input.lists_seen)
+    if (!read.ok) return read
+    const lists = input.clear_lists ? [] : read.data
     if (
       input.name === undefined &&
       excludes === undefined &&
       append_only === undefined &&
+      lists === undefined &&
       roles === undefined &&
       progress === undefined
     ) {
       return fail(
         'usage',
         'invalid_arguments',
-        '请写上要改什么：--name、--exclude、--clear-exclude、--append-only、--clear-append-only、--role、--clear-role、--progress-file 或 --clear-progress',
+        '请写上要改什么：--name、--exclude、--clear-exclude、--append-only、--clear-append-only、--lists-file、--clear-lists、--role、--clear-role、--progress-file 或 --clear-progress',
       )
     }
     return slowClient(ctx).request(
@@ -357,6 +421,7 @@ export const botEditOp = defineOperation({
         ...(input.name === undefined ? {} : { name: input.name }),
         ...(excludes === undefined ? {} : { exclude: excludes }),
         ...(append_only === undefined ? {} : { append_only }),
+        ...(lists === undefined ? {} : { lists }),
         ...(roles === undefined ? {} : { roles }),
         ...(progress === undefined ? {} : { progress }),
       },
@@ -364,6 +429,39 @@ export const botEditOp = defineOperation({
     )
   },
   human: ({ bot }: { bot: BotRegistration }) => ['已修改：', ...describeBot(bot)].join('\n'),
+})
+
+export const botTryListsOp = defineOperation({
+  name: 'bot_try_lists',
+  cli: 'bot try-lists',
+  summary: '照清单文件读一次平台上的清单，看会存下什么；不保存任何东西（只限使用者本人）',
+  input: z.strictObject({
+    file: listsFile.meta({ description: '写着 lists 这一节的 YAML 文件' }),
+  }),
+  positional: ['file'],
+  userOnly: true,
+  run: async (input: { file: string }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    const lists = await readListsFile(input.file)
+    if (!lists.ok) return lists
+    return slowClient(ctx).request('bots-lists-try', { lists: lists.data })
+  },
+  human: ({ lists }: TryBotListsData) =>
+    [
+      ...lists.map(({ title, items }) =>
+        [
+          `${plain(title)}，${items.length} 项：`,
+          ...items.map(
+            (item) =>
+              `- ${Object.entries(item)
+                .map(([k, v]) => `${plain(k)}：${plain(String(v))}`)
+                .join('\n  ')}`,
+          ),
+        ].join('\n'),
+      ),
+      '还没有保存。登记后，上面的内容会一直留在历史里，以后改了登记也还在；有不想留的，先把那个字段从清单文件里去掉。没问题就用 bot edit <标识> --lists-file <文件> --lists-seen 保存',
+    ].join('\n\n'),
 })
 
 export const botRemoveOp = defineOperation({

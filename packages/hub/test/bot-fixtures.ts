@@ -38,6 +38,7 @@ export function botDetail(
       root: `/tmp/bots/${id}`,
       exclude: [],
       append_only: [],
+      lists: [],
       roles: [],
       ...o.bot,
     },
@@ -47,6 +48,7 @@ export function botDetail(
       last_success_at: ago(3),
       failure: null,
       consecutive_failures: 0,
+      lists: [],
       ...o.status,
     },
   }
@@ -125,6 +127,7 @@ export function fakeBots(list: BotDetail[] = []): FakeBots {
       edit: unused,
       remove: unused,
       export: unused,
+      tryLists: async () => ok([]),
       syncAll: async () => {},
       alerts: async (o) => f.alerts(o),
       restorePlan: async (id, _commit, o) => (f.bots.has(id) ? ok(f.plan(o?.path)) : missing()),

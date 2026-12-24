@@ -16,15 +16,39 @@ export interface BotRegistration {
   exclude: string[]
   /** 只能补行的 `.md` 文件，相对 `root`：平台会把直接删掉的行补回去，整份换成旧版没有用。没有 `root` 时为空。 */
   append_only: string[]
+  /** 平台上的清单从哪读（add-bot-restore D7）。没有 `root` 时为空。 */
+  lists: BotList[]
   /** 对应的角色标识（不带 `role:`）；只用来连到角色页。 */
   roles: string[]
   /** 平台上的进度从哪读（add-platform-progress D1）。 */
   progress?: BotProgressConfig
 }
 
+/** 平台上的一份清单怎么读：一条只读命令，和要留哪些字段；路径只有点路径。 */
+export interface BotList {
+  /** 几份清单不重名。 */
+  title: string
+  command: string[]
+  /** 列表在输出的哪里；空串表示输出本身就是列表。 */
+  items: string
+  /** 只要这个位置等于这个值的。 */
+  where?: Record<string, string | number | boolean>
+  /** 显示名 → 在一项的哪里；每一项都必须有。 */
+  fields: Record<string, string>
+  /** 有的项没有的字段，缺了就不记。 */
+  optional?: Record<string, string>
+}
+export type BotListItem = Record<string, string | number | boolean>
+
+/** 试读一份清单读到的，就是会存下的全部内容。 */
+export interface BotListTrial {
+  title: string
+  items: BotListItem[]
+}
+
 /** 没写的不变；`progress` 为 null 是去掉这一节。 */
 export type BotEdit = Partial<
-  Pick<BotRegistration, 'name' | 'exclude' | 'append_only' | 'roles'>
+  Pick<BotRegistration, 'name' | 'exclude' | 'append_only' | 'lists' | 'roles'>
 > & {
   progress?: BotProgressConfig | null
 }
@@ -79,6 +103,8 @@ export interface BotManifest {
   version: 1
   files: BotArchivedFile[]
   skipped: BotSkip[]
+  /** 平台上的清单；`source` 是登记里这一份的摘要。一份都没有时没有这一项。 */
+  lists?: { title: string; source: string; items: BotListItem[] }[]
 }
 
 /** 这一轮没成的原因（D4）；上一版都不动。 */
@@ -107,6 +133,20 @@ export interface BotSyncStatus {
   /** 最近一次没成的原因；最近一次成功后为 null。 */
   failure: BotSyncFailure | null
   consecutive_failures: number
+  /** 登记的每份清单读得怎样；还没读过的没有。 */
+  lists: BotListStatus[]
+}
+
+/** 一份清单的读取状态；时间是 ISO 8601。 */
+export interface BotListStatus {
+  /** 登记里这一份的摘要，和存档里的 `source` 相同。 */
+  source: string
+  title: string
+  last_success_at: string | null
+  /** 从什么时候起一直没读到；最近一次读到了为 null。 */
+  failed_since: string | null
+  /** 没读到的原因：给人看的一句话，不带命令的输出。 */
+  reason: string | null
 }
 
 export interface BotOverview {
@@ -216,6 +256,8 @@ export interface BotArchive {
     id: string,
     o: { commit: string; base: string; files: BotRestoreChoice[] },
   ): Promise<Result<BotRestored>>
+  /** 照这个写法读一次清单，给本人看会存下什么；不保存任何东西。有一份读不到就返回 `invalid_bot`。 */
+  tryLists(lists: BotList[]): Promise<Result<BotListTrial[]>>
   /**
    * [from, to) 里存下的版本引出的异常（含这期间出现又消失的疑似密钥），加上此刻仍在的疑似密钥与超过一天没核对成功；
    * 读不出来返回错误，不当成没有异常。

@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
+import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import {
   ENDPOINTS,
@@ -39,6 +40,15 @@ const DECISION_ACTIONS = new Set([
   'kb.write',
 ])
 
+/** `bot try-lists` 先读这个文件再发请求，要真的有。 */
+const listsDir = mkdtempSync(join(tmpdir(), 'raindown-guard-lists-'))
+const listsFile = join(listsDir, 'lists.yaml')
+writeFileSync(
+  listsFile,
+  "lists: [{ title: 日程, command: [/usr/bin/true], items: '', fields: { 名字: name } }]\n",
+)
+afterAll(() => rmSync(listsDir, { recursive: true, force: true }))
+
 /** 每个本人专用操作的一份合法输入（位置参数按操作定义的顺序，其余字段作为选项）。 */
 const SAMPLES: Record<string, Record<string, string>> = {
   task_accept: { id: 't-guard', submission_id: 's-0123456789abcdef' },
@@ -74,6 +84,7 @@ const SAMPLES: Record<string, Record<string, string>> = {
   bot_show: { id: 'demo-bot' },
   bot_add: { id: 'demo-bot', name: '示例 bot', root: '/tmp/raindown-guard-bot' },
   bot_edit: { id: 'demo-bot', name: '改名' },
+  bot_try_lists: { file: listsFile },
   bot_remove: { id: 'demo-bot' },
   bot_sync: { id: 'demo-bot' },
   bot_history: { id: 'demo-bot' },
@@ -325,11 +336,12 @@ describe('本人专用守卫', () => {
       role_trial_show: ['role-trials-show'],
       // 试一次叫醒（add-bot-access 3B-1）。
       role_wake_test: ['role-wake-test'],
-      // bot 存档（add-bot-archive D9）：九个操作各命中自己的接口。
+      // bot 存档（add-bot-archive D9）：每个操作各命中自己的接口。
       bot_list: ['bots-list'],
       bot_show: ['bots-show'],
       bot_add: ['bots-add'],
       bot_edit: ['bots-edit'],
+      bot_try_lists: ['bots-lists-try'],
       bot_remove: ['bots-remove'],
       bot_sync: ['bots-sync'],
       bot_history: ['bots-versions'],
@@ -380,6 +392,7 @@ describe('本人专用守卫', () => {
         'bots-show',
         'bots-add',
         'bots-edit',
+        'bots-lists-try',
         'bots-remove',
         'bots-sync',
         'bots-versions',
