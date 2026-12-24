@@ -22,7 +22,7 @@ async function setup() {
   const now: { status: PlatformSignOffStatus | null; asked: string[] } = { status: null, asked: [] }
   const e = await uiEnv({
     roles: true,
-    platformSignOff: (id) => {
+    signOffStatus: (id) => {
       now.asked.push(id)
       return now.status
     },

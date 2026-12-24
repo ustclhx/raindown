@@ -85,7 +85,7 @@ export interface UiAppDeps {
    */
   delivery?: Pick<
     TaskPagesDeps,
-    'delivery' | 'registeredSecrets' | 'rejections' | 'evidence' | 'platformSignOff'
+    'delivery' | 'registeredSecrets' | 'rejections' | 'evidence' | 'signOffStatus'
   >
   /**
    * 角色页、向导、签发与试单（add-role-claims 第 10A 节）：与接口共用同一份角色服务与试单服务。
