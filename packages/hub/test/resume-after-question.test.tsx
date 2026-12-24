@@ -66,10 +66,11 @@ async function held(e: UiEnv, over: Body = PLAIN, n = BOT) {
 const answer = async ({ e }: UiEnv, id: string) =>
   expect((await e.post(`/v1/tasks/${id}/reply`, { kind: 'text', text: 'A' })).status).toBe(200)
 /** 任务自己的事件；收件箱条目的开关是反应器随后写的。 */
-const taskEvents = (e: Env, id: string) => e.events(id).filter((x) => x.type.startsWith('task.'))
-const status = (e: Env, id: string) => e.store.getTask(id)?.status
+const taskEvents = (e: Pick<Env, 'store'>, id: string) =>
+  e.store.taskEvents(id).filter((x) => x.type.startsWith('task.'))
+const status = (e: Pick<Env, 'store'>, id: string) => e.store.getTask(id)?.status
 /** 执行期间账本一条都没多。 */
-async function unwritten<T>(e: Env, fn: () => Promise<T>): Promise<T> {
+async function unwritten<T>(e: Pick<Env, 'store'>, fn: () => Promise<T>): Promise<T> {
   const seq = e.store.seq()
   const r = await fn()
   expect(e.store.seq()).toBe(seq)
