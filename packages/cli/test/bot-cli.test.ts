@@ -238,6 +238,7 @@ describe('raindown bot', () => {
       '看全：加上 --show long.md',
       'skills/run.sh（现在没有）',
       '不能退回：里面像是有密钥',
+      '有文件的名字像是有密钥\n  名字不在这里写出来，也不能退回',
       `raindown bot restore demo-bot --version ${V1} --base base-1 --file`,
     ]) {
       expect(seen.text).toContain(text)
@@ -282,6 +283,13 @@ describe('raindown bot', () => {
     archive.restored = ok({ ...common, saved: 'same', originals })
     const kept = (await cli(...base, '--file', 'a.md')).text
     expect([kept.includes('bot 又写了内容'), kept.includes(originals)]).toEqual([true, true])
+    const name = '.raindown-restore-1'
+    for (const saved of ['same', 'failed'] as const) {
+      archive.restored = ok({ ...common, saved, originals: name })
+      expect((await cli(...base, '--file', 'a.md')).text).toContain(
+        `${name}（bot 的文件夹刚才被挪动`,
+      )
+    }
     archive.restored = fail('failure', 'bot_restore_partial', 'x', { left: ['a.md'], originals })
     const partial = await cli(...base, '--file', 'a.md')
     expect([partial.code, partial.error.includes(`a.md。原件在 ${originals}`)]).toEqual([1, true])

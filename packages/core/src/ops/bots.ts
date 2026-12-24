@@ -5,8 +5,11 @@ import {
   BOT_APPEND_ONLY_WHY,
   BOT_NOT_EXECUTABLE_WHY,
   BOT_ORIGINALS_KEPT_WHY,
+  BOT_SECRET_NAME_TITLE,
+  BOT_SECRET_NAME_WHY,
   botAgoText,
   botFailureText,
+  botOriginalsHint,
   botRestoreBlockText,
   botSkipNeedsAttention,
   botSkipText,
@@ -618,6 +621,7 @@ function parseLines(text: string): { path: string; lines: number[] } | null {
 }
 
 const restoreFileText = (f: BotRestoreFile): string => {
+  if (f.path === '') return `${BOT_SECRET_NAME_TITLE}\n  ${BOT_SECRET_NAME_WHY}`
   const head = `${plain(f.path)}（${f.state === 'missing' ? '现在没有' : '和那一版不同'}）`
   if (f.blocked !== null) return `${head}\n  不能退回：${botRestoreBlockText(f.blocked)}`
   return [
@@ -655,6 +659,8 @@ const restorePlanText = (p: BotRestorePlan): string =>
         ]),
   ].join('\n\n')
 
+const originalsText = (at: string) => `${plain(at)}${botOriginalsHint(at)}`
+
 const restoredText = (r: BotRestored): string =>
   [
     `已经放回 ${r.files.length} 个文件，每个都读出来核对过：`,
@@ -666,9 +672,9 @@ const restoredText = (r: BotRestored): string =>
       ? `放回后的样子已经存成新的一版：${r.commit}`
       : r.saved === 'same'
         ? '放回后和最近存的一版一样，没有另存'
-        : `放回后的样子还没存成一版，稍后会自动再存。换之前的原件在 ${plain(r.originals ?? '')}，等存好了再删`,
+        : `放回后的样子还没存成一版，稍后会自动再存。换之前的原件在 ${originalsText(r.originals ?? '')}，等存好了再删`,
     ...(r.saved !== 'failed' && r.originals !== null
-      ? [`${BOT_ORIGINALS_KEPT_WHY}：${plain(r.originals)}`]
+      ? [`${BOT_ORIGINALS_KEPT_WHY}：${originalsText(r.originals)}`]
       : []),
   ].join('\n')
 

@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path'
 import type {
   BotOverview,
   BotRestoreBlock,
@@ -72,6 +73,14 @@ export const BOT_NOT_EXECUTABLE_WHY = '存档不记执行权限，这些文件�
 /** 退回成了、也存好了，原件却还留着：换的时候 bot 又写了内容；命令行和网页共用。 */
 export const BOT_ORIGINALS_KEPT_WHY =
   '换的时候 bot 又写了内容，所以换之前的原件没有删。请看看里面有没有要留的，看完再删掉这个文件夹'
+
+/** 原件文件夹只剩名字时怎么找（bot 的文件夹途中被挪动过）；是完整路径时为空。命令行和网页共用。 */
+export const botOriginalsHint = (originals: string): string =>
+  isAbsolute(originals) ? '' : '（bot 的文件夹刚才被挪动过，请在电脑上按这个文件夹名去找）'
+
+/** 名字像是有密钥的合成一条，路径是空的；命令行和网页共用。 */
+export const BOT_SECRET_NAME_TITLE = '有文件的名字像是有密钥'
+export const BOT_SECRET_NAME_WHY = '名字不在这里写出来，也不能退回'
 
 /** 要本人处理才存得上的原因；其余是按规则本来就不收的，不算"有文件没收"。 */
 const NEEDS_ATTENTION: readonly BotSkipReason[] = ['secret', 'too_large', 'bad_name']

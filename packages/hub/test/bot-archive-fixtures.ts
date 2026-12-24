@@ -119,6 +119,16 @@ export const PLAN: BotRestorePlan = {
       hunks: [],
       truncated: false,
     },
+    // 名字像是有密钥的合成一条，不写名字。
+    {
+      path: '',
+      state: 'differs',
+      blocked: 'secret',
+      whole: false,
+      lines: [],
+      hunks: [],
+      truncated: false,
+    },
   ],
   leftover: null,
 }

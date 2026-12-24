@@ -454,9 +454,18 @@ test('退回的错误码原样保留；只有没能全部恢复的带详情：�
     error: { code: 'bot_restore_partial', details: { left: ['a.md'], originals } },
   })
   expect(JSON.stringify(partial)).not.toContain('other.md')
+  // bot 的文件夹被挪动过：只有名字，照样放行并说明。
+  const name = '.raindown-restore-1'
   archive.restore = async () =>
-    fail('failure', 'bot_restore_partial', '原文', { ...details, originals: '/etc/passwd' })
-  expect(await restore()).toMatchObject({ ok: false, error: { code: 'internal_error' } })
+    fail('failure', 'bot_restore_partial', '原文', { ...details, originals: name })
+  const moved = await restore()
+  expect(moved).toMatchObject({ ok: false, error: { details: { originals: name } } })
+  expect(moved.ok ? '' : moved.error.message).toContain('按这个文件夹名去找')
+  for (const bad of ['/etc/passwd', 'passwd', `x/${name}`, `../${name}`]) {
+    archive.restore = async () =>
+      fail('failure', 'bot_restore_partial', '原文', { ...details, originals: bad })
+    expect([bad, await restore()]).toMatchObject([bad, { error: { code: 'internal_error' } }])
+  }
 })
 
 test('不合规的标识：不往下传，不进日志和返回', async () => {

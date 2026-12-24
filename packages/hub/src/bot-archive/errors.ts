@@ -3,6 +3,7 @@ import {
   BOT_SYNC_FAILURES,
   type BotSyncFailure,
   botFailureText,
+  botOriginalsHint,
   botRestorePartial,
   fail,
   RESTORE_PREFIX,
@@ -92,7 +93,7 @@ export async function safely<T>(
 
 /**
  * 退回：没能全部恢复时，另外放行没恢复的文件名和原件所在的文件夹（add-bot-restore D8）。文件名只留本次选过的，
- * 文件夹只认退回自己建的那种名字；对不上就当内部错误，不把来路不明的文字带出去。
+ * 文件夹只认退回自己建的那种名字（bot 的文件夹被挪动过时只有名字，没有路径）；对不上就当内部错误，不把来路不明的文字带出去。
  */
 export async function safelyRestore<T>(
   chosen: readonly string[],
@@ -114,13 +115,14 @@ function partialFailure(chosen: readonly string[], details: unknown): Result<nev
   if (!parsed.success) return internal()
   const { originals } = parsed.data
   const left = parsed.data.left.filter((path) => chosen.includes(path))
-  if (!isAbsolute(originals) || !basename(originals).startsWith(RESTORE_PREFIX)) {
+  const name = basename(originals)
+  if (!(isAbsolute(originals) || originals === name) || !name.startsWith(RESTORE_PREFIX)) {
     return internal()
   }
   return fail(
     'failure',
     'bot_restore_partial',
-    `没有换成，还有 ${left.length} 个文件没能恢复原样：${left.join('、')}。原件在 ${originals}，请对照着决定留哪一份`,
+    `没有换成，还有 ${left.length} 个文件没能恢复原样：${left.join('、')}。原件在 ${originals}${botOriginalsHint(originals)}，请对照着决定留哪一份`,
     { left, originals },
   )
 }

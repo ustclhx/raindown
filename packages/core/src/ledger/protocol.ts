@@ -2359,13 +2359,10 @@ export const restoreBotData = z
       .enum(['new', 'same', 'failed'])
       .meta({ description: '存了新的一版、和最近一版相同，或还没存成（稍后自动存）' }),
     commit: z.string().nullable(),
-    originals: z
-      .string()
-      .nullable()
-      .meta({
-        description:
-          '换之前的原件所在的文件夹：没存成一版，或换的时候 bot 又写了内容；没有留着为 null',
-      }),
+    originals: z.string().nullable().meta({
+      description:
+        '换之前的原件所在的文件夹：没存成一版，或换的时候 bot 又写了内容；没有留着为 null。bot 的文件夹途中被挪动过时只有文件夹名',
+    }),
   })
   .meta({ title: 'POST /v1/bots/:id/restore' }) satisfies z.ZodType<BotRestored>
 /** `bot_restore_partial` 的细节：没恢复的文件（只有本次选过的）和原件所在的文件夹。 */

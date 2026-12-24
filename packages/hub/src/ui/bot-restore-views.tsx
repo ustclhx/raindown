@@ -3,9 +3,12 @@ import {
   BOT_APPEND_ONLY_WHY,
   BOT_NOT_EXECUTABLE_WHY,
   BOT_ORIGINALS_KEPT_WHY,
+  BOT_SECRET_NAME_TITLE,
+  BOT_SECRET_NAME_WHY,
   type BotRestoreBlock,
   type BotRestored,
   type BotRestoreFile,
+  botOriginalsHint,
   botRestoreBlockText,
 } from '@raindown/core'
 import type { Child, FC } from 'hono/jsx'
@@ -171,6 +174,14 @@ const Choices: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
   )
 }
 
+/** 名字像是有密钥的那一条：不写名字，也没有可选的。 */
+const SecretNameCard: FC = () => (
+  <section data-file data-blocked="secret">
+    <h2>{BOT_SECRET_NAME_TITLE}</h2>
+    <p>{BOT_SECRET_NAME_WHY}。</p>
+  </section>
+)
+
 const FileCard: FC<{ file: RestoreFileModel; action: string }> = ({ file: f, action }) => (
   <section id={`f-${f.index}`} data-file data-state={f.state} data-blocked={f.blocked}>
     <h2 class="bot-path">{f.path}</h2>
@@ -259,9 +270,9 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
           </p>
           <p class="help">行首“+”是那一版有、现在没有的，“−”是现在有、那一版没有的。</p>
           <Carried model={model} />
-          {model.files.map((f) => (
-            <FileCard file={f} action={action} />
-          ))}
+          {model.files.map((f) =>
+            f.path === '' ? <SecretNameCard /> : <FileCard file={f} action={action} />,
+          )}
           {choosable ? (
             <button type="submit" class="btn primary" name="do" value="review">
               下一步
@@ -307,7 +318,7 @@ export const RestoreConfirmPage: FC<{ model: RestoreModel }> = ({ model }) => {
           )
         })}
         <p class="page-notice">
-          请等 bot 停下手上的活再点。它要是正在写这些文件，刚写的内容可能会被盖掉。
+          请等 bot 停下手上的活再点。它要是正在写这些文件，刚写的内容可能会丢。
         </p>
         <p>
           换之前，Raindown
@@ -338,6 +349,13 @@ const Paths: FC<{ paths: readonly string[] }> = ({ paths }) => (
   </ul>
 )
 
+const Originals: FC<{ at: string }> = ({ at }) => (
+  <>
+    <code>{at}</code>
+    {botOriginalsHint(at)}
+  </>
+)
+
 export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({ model }) => {
   const { done } = model
   return (
@@ -355,7 +373,8 @@ export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({
       {done.saved === 'failed' ? (
         <p class="page-notice">
           放回后的样子还没存成一版，稍后会自动再存，不用重做。换之前的原件在{' '}
-          <code>{done.originals}</code>，等历史版本里出现新的一版，再删掉这个文件夹。
+          <Originals at={done.originals ?? ''} />
+          ，等历史版本里出现新的一版，再删掉这个文件夹。
         </p>
       ) : (
         <p>
@@ -366,7 +385,7 @@ export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({
       )}
       {done.saved !== 'failed' && done.originals !== null ? (
         <p class="page-notice">
-          {BOT_ORIGINALS_KEPT_WHY}：<code>{done.originals}</code>
+          {BOT_ORIGINALS_KEPT_WHY}：<Originals at={done.originals} />
         </p>
       ) : null}
       <p class="lead-actions">
@@ -393,7 +412,7 @@ export const RestoreFailedPage: FC<{ model: RestoreFailedModel }> = ({ model }) 
           <Paths paths={model.partial.left} />
           <p>
             多半是 bot 同时写了它们，Raindown 没有去盖。换之前的原件在{' '}
-            <code>{model.partial.originals}</code>
+            <Originals at={model.partial.originals} />
             。请先让 bot 停下，对照着决定每个文件留哪一份，处理完再删掉这个文件夹。
           </p>
         </>

@@ -92,7 +92,7 @@ export function createBotRestorePages({ bots, out, failed, versionNotFound }: Bo
     if (!plan.ok) return plan
     const files = [...plan.data.files]
     for (const [i, f] of files.entries()) {
-      if (!seen.has(i)) continue
+      if (!seen.has(i) || f.blocked !== null) continue
       const one = await bots.restorePlan(id, commit, { path: f.path })
       if (!one.ok) return one
       const whole = one.data.files.find((x) => x.path === f.path)

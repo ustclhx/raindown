@@ -223,6 +223,32 @@ describe('确认和写', () => {
     expect(kept.html).toContain(`<code>${ORIGINALS}</code>`)
   })
 
+  test('bot 的文件夹被挪动过：三种情况都只写原件文件夹的名字，并说明按名字去找', async () => {
+    const e = await setup()
+    const originals = ORIGINALS.slice(ORIGINALS.lastIndexOf('/') + 1)
+    const common = { files: ['SOUL.md'], not_executable: [], commit: null, originals }
+    for (const result of [
+      ok({ ...common, saved: 'failed' as const }),
+      ok({ ...common, saved: 'same' as const }),
+      fail('failure', 'bot_restore_partial', 'x', { left: ['SOUL.md'], originals }),
+    ]) {
+      e.f.restored = () => result
+      const { html, text } = await e.send(writing, result.ok ? 200 : 500)
+      expect(html).toContain(`<code>${originals}</code>`)
+      expect(text).toContain('被挪动过，请在电脑上按这个文件夹名去找')
+    }
+  })
+
+  test('名字像是有密钥的：说有这样的文件，不能选；编出来的选择也不算', async () => {
+    const e = await setup([file('', { blocked: 'secret', whole: false, hunks: [] })])
+    const { html, text } = await e.open()
+    expect(text).toContain('有文件的名字像是有密钥')
+    expect(text).toContain('也不能退回')
+    expect(html).not.toMatch(/type="(checkbox|radio)"|value="(review|expand)/)
+    await e.send({ do: 'write', base: 'base-1', seen: '0', 'mode.0': 'whole' }, 400)
+    expect(e.f.restores).toEqual([])
+  })
+
   test('看过之后变了：哪一步都停下重看，选过的不留；写的时候才变也不说成换了', async () => {
     const e = await setup()
     for (const step of ['expand:3', 'review', 'write', 'edit']) {
