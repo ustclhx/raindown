@@ -1,3 +1,5 @@
+import type { JsonCommandLimits, JsonCommandOptions } from '../local-command/json.ts'
+
 /**
  * bot 平台上的进度（add-platform-progress D1–D5）的公共类型。
  *
@@ -126,27 +128,15 @@ export type ProgressReading =
   | { ok: true; snapshot: ProgressSnapshot }
   | { ok: false; failure: ProgressFailure }
 
-export interface ReadProgressOptions {
-  /** 中止时结束在途命令的整个进程组，回收后返回 `stopped`。 */
-  signal?: AbortSignal
+export interface ReadProgressOptions extends JsonCommandOptions {
   now?: () => Date
-  /** 命令的工作目录，缺省是使用者主目录。 */
-  home?: string
-  /** 只从中取允许传给命令的那几个变量，缺省是本进程的环境。 */
-  env?: Readonly<Record<string, string | undefined>>
   /** 缺省是 D3 的上限；测试用小的。 */
   limits?: Partial<ProgressLimits>
 }
 
-export interface ProgressLimits {
-  /** 单条命令多久没结束就清掉整个进程组。 */
-  commandMs: number
-  /** 整轮。 */
-  totalMs: number
+export interface ProgressLimits extends JsonCommandLimits {
   /** 没关的最多翻几页。 */
   pages: number
-  /** 整轮输出合计的字节数。 */
-  bytes: number
 }
 
 /** 读一轮：不抛异常，不写文件、不记日志。 */

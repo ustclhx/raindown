@@ -1,9 +1,5 @@
 import { z } from 'zod'
-import {
-  LOCAL_COMMAND_ARGS_MAX,
-  LOCAL_COMMAND_ITEM_MAX_BYTES,
-  localCommandProblems,
-} from '../local-command/limits.ts'
+import { readOnlyCommand } from '../local-command/schema.ts'
 import { PATH_RE } from './paths.ts'
 import {
   type BotProgressConfig,
@@ -20,17 +16,6 @@ const PATH_MAX = 200
 const STATUS_MAX = 100
 const PLATFORM_MAX = 40
 
-const command = (description: string) =>
-  z
-    .array(z.string())
-    .superRefine((argv, ctx) => {
-      for (const p of localCommandProblems(argv))
-        ctx.addIssue({ code: 'custom', path: p.path, message: p.message })
-    })
-    .meta({
-      description: `${description}。第一项是程序的绝对路径，之后最多 ${LOCAL_COMMAND_ARGS_MAX} 个参数，每项最长 ${LOCAL_COMMAND_ITEM_MAX_BYTES} 字节；不经过外壳。必须是只读的命令`,
-    })
-
 const PATH_HELP = '只能写点路径，列表用 [] 摊开，例如 wait.text 或 links[].ref'
 const listPath = z.string().max(PATH_MAX, `最多 ${PATH_MAX} 个字`).regex(PATH_RE, PATH_HELP)
 /** 只能有一个值的位置。 */
@@ -45,9 +30,11 @@ export const botProgress = z
       .min(1, '请写平台的名字')
       .max(PLATFORM_MAX, `平台的名字最多 ${PLATFORM_MAX} 个字`)
       .meta({ description: '平台的名字，显示成"去某平台处理"' }),
-    open: command('列出没关的全部事项'),
-    open_next: command(`取下一页没关的事项，其中一个参数写成 ${CURSOR_ARG}`).exactOptional(),
-    recent: command('列出最近变化的一页事项，含关闭的'),
+    open: readOnlyCommand('列出没关的全部事项'),
+    open_next: readOnlyCommand(
+      `取下一页没关的事项，其中一个参数写成 ${CURSOR_ARG}`,
+    ).exactOptional(),
+    recent: readOnlyCommand('列出最近变化的一页事项，含关闭的'),
     items: z
       .union([z.literal(''), listPath], { error: PATH_HELP })
       .meta({ description: '事项列表在输出的哪里；空串表示输出本身就是列表' }),
