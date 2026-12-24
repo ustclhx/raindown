@@ -343,11 +343,34 @@ test('撤下来的新文件还被人开着写：留着，不当成都恢复了',
   closeSync(fd)
   if (result.ok) throw Error('应当失败')
   expect([result.left, read('a')]).toEqual([['a'], '原'])
-  expect(readFileSync(join(result.originals ?? dir, 'undo-0'), 'utf8')).toBe('新后来写的')
+  expect(readFileSync(join(result.originals ?? dir, 'undo/a'), 'utf8')).toBe('新后来写的')
 })
 
-test('换完后 bot 用早先打开的旧文件接着写：不清理，写明原件在哪', async () => {
-  const changes = [existing('a'), existing('b')]
+test('一个文件没恢复成时，另一个撤下来又被接着写的也列出来，按原来的位置放着', async () => {
+  mkdirSync(at('sub'))
+  let fd = -1
+  let placed = false
+  const result = await during([existing('sub/a'), existing('b'), existing('c')], {
+    rename: (src) => {
+      if (src !== at('c')) return
+      overwrite('b', '别人')
+      throw full()
+    },
+    linked: (_, dst) => {
+      if (dst !== at('sub/a')) return
+      if (placed) writeSync(fd, '后来写的')
+      else fd = openSync(at('sub/a'), 'a')
+      placed = true
+    },
+  })
+  closeSync(fd)
+  if (result.ok) throw Error('应当失败')
+  expect([result.left.sort(), read('sub/a'), read('b')]).toEqual([['b', 'sub/a'], '原', '别人'])
+  expect(readFileSync(join(result.originals ?? dir, 'undo/sub/a'), 'utf8')).toBe('新后来写的')
+})
+
+test('换完后 bot 用早先打开的旧文件接着写：整批原件都不清理，写明在哪', async () => {
+  const changes = [existing('b'), existing('a'), existing('c')]
   const fd = openSync(at('a'), 'a')
   const result = await replaceFiles(root, changes)
   if (!result.ok) throw Error(result.reason)
@@ -355,6 +378,8 @@ test('换完后 bot 用早先打开的旧文件接着写：不清理，写明原
   closeSync(fd)
   expect(await result.clean()).toBe(result.originals)
   expect(readFileSync(join(result.originals, 'originals/a'), 'utf8')).toBe('原后来写的')
+  for (const p of ['b', 'c'])
+    expect(readFileSync(join(result.originals, 'originals', p), 'utf8')).toBe('原')
   expect([read('a'), read('b')]).toEqual(['新', '新'])
 })
 

@@ -468,6 +468,7 @@ describe('放回去', () => {
     const originals = join(w.bot, leftovers(w)[0] as string)
     expect(r.error).toMatchObject({
       code: 'bot_restore_partial',
+      message: expect.stringContaining('请核对列出的文件'),
       details: { left: ['a.md'], originals },
     })
     expect(text(w, 'a.md')).toBe('bot 刚写的\n')

@@ -133,21 +133,32 @@ export async function replaceFiles(root: string, changes: readonly Change[]): Pr
       () => folder,
     )
 
-  /** 删掉自己放的那些，逐份再比一次；返回内容变了或删不掉的。 */
-  async function clear(): Promise<Kept[]> {
-    const stay: Kept[] = []
+  async function checkKept(at: string, { st, bytes, path }: Kept) {
+    if (path !== null) return verify(root, at, st, bytes, dirs)
+    // 没放上去的新内容可能只写了一半，是自己建的就行。
+    const now = await inspect(root, at, undefined, dirs)
+    if (!now?.isFile() || !same(now, st)) throw changed
+  }
+  /** 挪进来的里面，内容和挪进来时不同的是哪几个文件。 */
+  async function altered(): Promise<string[]> {
+    const paths: string[] = []
+    for (const [at, item] of kept) {
+      if (item.path === null) continue
+      await checkKept(at, item).catch(() => paths.push(item.path as string))
+    }
+    return paths
+  }
+  /** 整批都没变才删，删每份之前再比一次；返回变了或删不掉的文件。 */
+  async function clear(): Promise<string[]> {
+    const stay = await altered()
+    if (stay.length > 0) return stay
     for (const [at, item] of kept) {
       try {
-        // 没放上去的新内容可能只写了一半，是自己建的就行。
-        if (item.path !== null) await verify(root, at, item.st, item.bytes, dirs)
-        else {
-          const st = await inspect(root, at, undefined, dirs)
-          if (!st?.isFile() || !same(st, item.st)) throw changed
-        }
+        await checkKept(at, item)
         await fs.unlink(join(root, at))
         kept.delete(at)
       } catch {
-        stay.push(item)
+        if (item.path !== null) stay.push(item.path)
       }
     }
     await removeDirs(root, dirs)
@@ -208,6 +219,7 @@ export async function replaceFiles(root: string, changes: readonly Change[]): Pr
       const { path, original, bytes } = change
       const fresh = `${folder}/new-${i}`
       const backup = `${folder}/originals/${path}`
+      const undo = `${folder}/undo/${path}`
       await checkFolder()
       const file = await fs.open(join(root, fresh), 'wx')
       let written: Stats
@@ -220,6 +232,7 @@ export async function replaceFiles(root: string, changes: readonly Change[]): Pr
       } finally {
         await file.close()
       }
+      await inspect(root, undo, dirs, dirs)
       let before: Stats | null = null
       if (original) {
         before = await inspect(root, path)
@@ -232,7 +245,7 @@ export async function replaceFiles(root: string, changes: readonly Change[]): Pr
         await fs.link(join(root, path), probe)
         await fs.unlink(probe)
       }
-      staged.push({ change, fresh, backup, undo: `${folder}/undo-${i}`, before, written })
+      staged.push({ change, fresh, backup, undo, before, written })
     }
     for (const item of staged) {
       const { change, before, fresh, backup, written } = item
@@ -284,8 +297,9 @@ export async function replaceFiles(root: string, changes: readonly Change[]): Pr
       }
     }
     await removeDirs(root, created)
-    // 撤下来的新文件被人接着写过，也要留着。
-    if (left.size === 0) for (const { path } of await clear()) if (path !== null) left.add(path)
+    // 撤下来的新文件被人接着写过，也要留着；别的文件没恢复成时同样要列出来。
+    for (const path of await altered()) left.add(path)
+    if (left.size === 0) for (const path of await clear()) left.add(path)
     const reason =
       err === unsafe
         ? 'unsafe_path'

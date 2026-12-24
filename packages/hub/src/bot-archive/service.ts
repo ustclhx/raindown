@@ -69,17 +69,15 @@ export function createBotArchiveService({
     if (!KB_NAME_RE.test(id)) return botNotFound()
     const acceptEmpty = o.acceptEmpty === true
     const current = rounds.get(id)
-    if (current) {
-      const result = await current.done
-      // 那一轮不知道本人已确认清空：只有它因此没存时，才带着确认再来一次。
-      if (!acceptEmpty || current.acceptEmpty || result.ok || result.error.code !== 'emptied') {
-        return result
-      }
-      return sync(id, o)
-    }
+    if (current && (!acceptEmpty || current.acceptEmpty)) return current.done
     if (all.stopping()) return hubStopping()
     const done = tail
-      .then(() => round(id, acceptEmpty))
+      .then(async () => {
+        // 前一轮不知道本人已确认清空：现在就排上，只有它因此没存时才真的再做，不会落到之后重新登记的那个上。
+        const before = await current?.done
+        if (before && (before.ok || before.error.code !== 'emptied')) return before
+        return round(id, acceptEmpty)
+      })
       .finally(() => {
         // 可能已经是后来的一轮了，只清自己那条。
         if (rounds.get(id)?.done === done) rounds.delete(id)

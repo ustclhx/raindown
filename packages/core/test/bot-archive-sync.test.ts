@@ -228,6 +228,17 @@ describe('收什么、没收什么', () => {
     expect(clashingPaths(['a/x.md', 'a/y.md', 'b/x.md']).size).toBe(0)
   })
 
+  test('i.md 和 ı.md 是两个文件：两份都收，只排除一份时另一份照收', async () => {
+    const w = await registered()
+    w.put('i.md', '有点')
+    w.put('ı.md', '无点')
+    data(await w.archive.sync('demo-bot'))
+    expect(w.manifest().files.map((f) => f.path)).toEqual(['i.md', 'ı.md'])
+    data(await w.archive.edit('demo-bot', { exclude: ['i.md'] }))
+    data(await w.archive.sync('demo-bot'))
+    expect(w.manifest().files.map((f) => f.path)).toEqual(['ı.md'])
+  })
+
   test('区分大小写的磁盘上：重名的记成名字不能用，其余照存', async () => {
     const w = await registered()
     w.put('MEMORY.md', 'ok')

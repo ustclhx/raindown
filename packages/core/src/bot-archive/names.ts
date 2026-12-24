@@ -3,9 +3,7 @@
  * 收集、退回和登记的查重都用这里的判断。
  */
 
-/** 先小写再大写再小写：`ẞ`、`ß` 和 `ss`，词尾的 `ς` 和 `σ` 才会折成一样。 */
-export const foldPath = (path: string): string =>
-  path.normalize('NFC').toLowerCase().toUpperCase().toLowerCase().normalize('NFC')
+export const foldPath = (path: string): string => path.normalize('NFC').toLowerCase()
 
 export const samePath = (a: string, b: string): boolean => foldPath(a) === foldPath(b)
 

@@ -248,6 +248,29 @@ describe('退回和登记改动也排这一队', () => {
     expect(archive.calls).toEqual([sync, 'edit'])
   })
 
+  test('确认清空后马上移除、换个文件夹重新登记：确认只用在原来的登记上', async () => {
+    const { archive, bots } = service('one')
+    const seen: [string | undefined, boolean][] = []
+    archive.behave.set('one', async ({ acceptEmpty }) => {
+      seen.push([archive.bots.get('one')?.root, acceptEmpty])
+      await Bun.sleep(5)
+      return acceptEmpty ? unchanged('one') : emptied()
+    })
+    const [plain, ...rest] = await Promise.all([
+      bots.sync('one'),
+      bots.sync('one', { acceptEmpty: true }),
+      bots.remove('one'),
+      bots.add(demoBot('one', { root: '/tmp/raindown-demo/other' })),
+    ])
+    expect(plain).toMatchObject({ ok: false, error: { code: 'emptied' } })
+    for (const r of rest) expect(r.ok).toBe(true)
+    expect(seen).toEqual([
+      ['/tmp/raindown-demo/one', false],
+      ['/tmp/raindown-demo/one', true],
+    ])
+    expect(archive.calls).toEqual(['sync:one', 'sync:one', 'remove', 'add'])
+  })
+
   test('退回没做完，核对不开始；出错的原文不进日志和返回，后面的照做', async () => {
     const { archive, logs, bots } = service('one')
     const g = gate()

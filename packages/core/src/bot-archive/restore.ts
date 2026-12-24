@@ -358,10 +358,10 @@ export async function putBack(
   return fail(
     'failure',
     'bot_restore_partial',
-    `没能把文件都放回去，有的也没能恢复原样；原件都还留着${
+    `没能把文件都放回去，有的也没能恢复原样。请核对列出的文件，现场都留在这个文件夹里${
       done.originals !== null && isAbsolute(done.originals)
         ? ''
-        : '。bot 的文件夹刚才被挪动过，请按原件文件夹的名字找'
+        : '。bot 的文件夹刚才被挪动过，请按这个文件夹的名字找'
     }`,
     { left: done.left, originals: done.originals },
   )
