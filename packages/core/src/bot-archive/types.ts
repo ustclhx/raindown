@@ -228,3 +228,38 @@ export interface BotRestoreFile {
   hunks: BotDiffLine[][]
   truncated: boolean
 }
+
+/** 某一版和现在的文件夹比出来的：现在没有的和不同的文件。只看，不写（add-bot-restore D2）。 */
+export interface BotRestorePlan {
+  id: string
+  commit: string
+  /** 看到的这些内容的摘要；写的时候对不上就要重看。 */
+  base: string
+  files: BotRestoreFile[]
+  /** 上次退回没做完留下的文件夹（完整路径），原件在里面；没有为 null。 */
+  leftover: string | null
+}
+
+/** 选中的一个文件；没写 `lines` 是整份换，写了是只补旧版里的这几行。 */
+export interface BotRestoreChoice {
+  path: string
+  lines?: number[]
+}
+
+/** 退回做完了：文件都已放回并读回核对过。 */
+export interface BotRestored {
+  files: string[]
+  /** 找回来的脚本，可能要自己加执行权限。 */
+  not_executable: string[]
+  /** 之后存版的结果：存了新的一版、和最近一版相同，或没存成（稍后自动存）。 */
+  saved: 'new' | 'same' | 'failed'
+  commit: string | null
+  /** 没存成时原件所在的文件夹（完整路径）；其余为 null。 */
+  originals: string | null
+}
+
+/** 这一版是退回来的：退回到哪一版、那一版是什么时候存的。 */
+export interface BotRestoredFrom {
+  commit: string
+  at: string
+}
