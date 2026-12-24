@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { z } from 'zod'
 import {
+  BOT_APPEND_ONLY_WHY,
   botAgoText,
   botFailureText,
   botSkipNeedsAttention,
@@ -45,6 +46,7 @@ const HISTORY_PAGE = 200
 const botId = z.string().min(1).max(200).meta({ description: 'bot 标识' })
 const name = z.string().max(1000).meta({ description: '显示名' })
 const exclude = z.array(z.string().max(4096)).max(1000)
+const appendOnly = z.array(z.string().max(4096)).max(1000)
 const role = z
   .array(z.string().max(200))
   .max(200)
@@ -78,6 +80,9 @@ const describeBot = (bot: BotRegistration): string[] => [
   `${plain(bot.name)}（${bot.id}）`,
   bot.root === undefined ? '没有登记文件夹，不存档' : `文件夹：${plain(bot.root)}`,
   ...(bot.exclude.length > 0 ? [`登记里写了不收：${bot.exclude.map(plain).join('、')}`] : []),
+  ...(bot.append_only.length > 0
+    ? [`只能补行的文件：${bot.append_only.map(plain).join('、')}（${BOT_APPEND_ONLY_WHY}）`]
+    : []),
   ...(bot.roles.length > 0 ? [`对应的角色：${bot.roles.join('、')}`] : []),
   ...(bot.progress === undefined ? [] : [`平台进度：从 ${plain(bot.progress.platform)} 读取`]),
 ]
@@ -203,6 +208,10 @@ export const botAddOp = defineOperation({
     exclude: exclude.optional().meta({
       description: '不收的文件或目录，相对 bot 的文件夹，目录以 / 结尾，可以写多次',
     }),
+    append_only: appendOnly.optional().meta({
+      description:
+        '只能补行的 .md 文件，相对 bot 的文件夹，不支持通配符，可以写多次。平台会把直接删掉的行补回去的文件写在这里',
+    }),
     role: role.optional(),
     progress_file: progressFile.optional().meta({
       description:
@@ -217,6 +226,7 @@ export const botAddOp = defineOperation({
       name: string
       root?: string
       exclude?: string[]
+      append_only?: string[]
       role?: string[]
       progress_file?: string
     },
@@ -264,7 +274,7 @@ export const botEditOp = defineOperation({
   name: 'bot_edit',
   cli: 'bot edit',
   summary:
-    '改一个 bot 的名字、不收的名单、对应的角色或平台进度从哪读；没写的不变，写了的整组替换。文件夹的位置不能改（只限使用者本人）',
+    '改一个 bot 的名字、不收的名单、只能补行的文件、对应的角色或平台进度从哪读；没写的不变，写了的整组替换。文件夹的位置不能改（只限使用者本人）',
   input: z.strictObject({
     id: botId,
     name: name.optional(),
@@ -272,6 +282,10 @@ export const botEditOp = defineOperation({
       description: '不收的文件或目录，整组替换原来的名单，目录以 / 结尾，可以写多次',
     }),
     clear_exclude: z.boolean().optional().meta({ description: '清空不收的名单' }),
+    append_only: appendOnly.optional().meta({
+      description: '只能补行的 .md 文件，整组替换原来的，不支持通配符，可以写多次',
+    }),
+    clear_append_only: z.boolean().optional().meta({ description: '清空只能补行的文件' }),
     role: role.optional(),
     clear_role: z.boolean().optional().meta({ description: '清空对应的角色' }),
     progress_file: progressFile.optional().meta({
@@ -287,6 +301,8 @@ export const botEditOp = defineOperation({
       name?: string
       exclude?: string[]
       clear_exclude?: boolean
+      append_only?: string[]
+      clear_append_only?: boolean
       role?: string[]
       clear_role?: boolean
       progress_file?: string
@@ -296,15 +312,17 @@ export const botEditOp = defineOperation({
   ) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
-    for (const key of ['exclude', 'role'] as const) {
+    for (const key of ['exclude', 'append_only', 'role'] as const) {
       if (input[`clear_${key}`] && input[key] !== undefined) {
-        return fail('usage', 'invalid_arguments', `--clear-${key} 与 --${key} 不能同时使用`)
+        const flag = key.replace('_', '-')
+        return fail('usage', 'invalid_arguments', `--clear-${flag} 与 --${flag} 不能同时使用`)
       }
     }
     if (input.clear_progress && input.progress_file !== undefined) {
       return fail('usage', 'invalid_arguments', '--clear-progress 与 --progress-file 不能同时使用')
     }
     const excludes = input.clear_exclude ? [] : input.exclude
+    const append_only = input.clear_append_only ? [] : input.append_only
     const roles = input.clear_role ? [] : input.role
     const file =
       input.progress_file === undefined ? undefined : await readProgressFile(input.progress_file)
@@ -313,13 +331,14 @@ export const botEditOp = defineOperation({
     if (
       input.name === undefined &&
       excludes === undefined &&
+      append_only === undefined &&
       roles === undefined &&
       progress === undefined
     ) {
       return fail(
         'usage',
         'invalid_arguments',
-        '请写上要改什么：--name、--exclude、--clear-exclude、--role、--clear-role、--progress-file 或 --clear-progress',
+        '请写上要改什么：--name、--exclude、--clear-exclude、--append-only、--clear-append-only、--role、--clear-role、--progress-file 或 --clear-progress',
       )
     }
     return slowClient(ctx).request(
@@ -327,6 +346,7 @@ export const botEditOp = defineOperation({
       {
         ...(input.name === undefined ? {} : { name: input.name }),
         ...(excludes === undefined ? {} : { exclude: excludes }),
+        ...(append_only === undefined ? {} : { append_only }),
         ...(roles === undefined ? {} : { roles }),
         ...(progress === undefined ? {} : { progress }),
       },

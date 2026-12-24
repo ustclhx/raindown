@@ -136,6 +136,7 @@ export function createBotPages(deps: BotPagesDeps) {
           ...o.bot,
           name: out(o.bot.name),
           ...(o.bot.root === undefined ? {} : { root: out(o.bot.root) }),
+          append_only: o.bot.append_only.map(out),
         },
         skipped: o.skipped.map((s) => ({ ...s, path: out(s.path) })),
       },

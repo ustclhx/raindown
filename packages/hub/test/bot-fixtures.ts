@@ -29,7 +29,15 @@ export function botDetail(
     files: [{ path: 'MEMORY.md', sha256: 'a'.repeat(64), bytes: 2048 }],
     skipped: [],
     ...o,
-    bot: { id, name: `示例 ${id}`, root: `/tmp/bots/${id}`, exclude: [], roles: [], ...o.bot },
+    bot: {
+      id,
+      name: `示例 ${id}`,
+      root: `/tmp/bots/${id}`,
+      exclude: [],
+      append_only: [],
+      roles: [],
+      ...o.bot,
+    },
     status: {
       first_attempt_at: ago(600),
       last_attempt_at: ago(3),

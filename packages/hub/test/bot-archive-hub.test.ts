@@ -129,8 +129,9 @@ describe('接口', () => {
       { bot: demoBot(), earlier: null, progress: null },
     ])
     expect((await user('/v1/bots', { id: 'demo-bot', name: 'x', root })).status).toBe(409)
-    const edited = await user('/v1/bots/demo-bot', { exclude: ['AGENTS.md'] })
-    expect(edited.body.data.bot).toEqual(demoBot('demo-bot', { exclude: ['AGENTS.md'] }))
+    const change = { exclude: ['AGENTS.md'], append_only: ['MEMORY.md'] }
+    const edited = await user('/v1/bots/demo-bot', change)
+    expect(edited.body.data.bot).toEqual(demoBot('demo-bot', change))
     const seen = [
       await user('/v1/bots'),
       await user('/v1/bots/demo-bot'),

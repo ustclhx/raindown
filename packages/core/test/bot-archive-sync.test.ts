@@ -58,6 +58,7 @@ describe('按版本存下文字', () => {
         name: '另一个',
         root: other,
         exclude: ['notes/'],
+        append_only: [],
         roles: [],
       }),
     )

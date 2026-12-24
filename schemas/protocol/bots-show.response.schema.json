@@ -29,6 +29,12 @@
                 "type": "string"
               }
             },
+            "append_only": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "roles": {
               "type": "array",
               "items": {
@@ -202,6 +208,7 @@
             "id",
             "name",
             "exclude",
+            "append_only",
             "roles"
           ],
           "additionalProperties": false,

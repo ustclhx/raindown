@@ -61,6 +61,7 @@ export function createBotRoutes(bots: BotArchiveService): Hono {
       id: req.data.id,
       name: req.data.name,
       exclude: req.data.exclude ?? [],
+      append_only: req.data.append_only ?? [],
       roles: req.data.roles ?? [],
       ...(req.data.root === undefined ? {} : { root: req.data.root }),
       ...(req.data.progress === undefined ? {} : { progress: req.data.progress }),
@@ -70,10 +71,11 @@ export function createBotRoutes(bots: BotArchiveService): Hono {
   app.post(ENDPOINTS['bots-edit'].path, guard, async (c) => {
     const req = await parse(c, editBotRequest)
     if (!req.ok) return respond(c, req, editBotData)
-    const { name, exclude, roles, progress } = req.data
+    const { name, exclude, append_only, roles, progress } = req.data
     const r = await bots.edit(c.req.param('id'), {
       ...(name === undefined ? {} : { name }),
       ...(exclude === undefined ? {} : { exclude }),
+      ...(append_only === undefined ? {} : { append_only }),
       ...(roles === undefined ? {} : { roles }),
       ...(progress === undefined ? {} : { progress }),
     })

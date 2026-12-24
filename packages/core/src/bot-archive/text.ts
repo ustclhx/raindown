@@ -41,6 +41,10 @@ const SKIP_TEXT: Record<BotSkipReason, string> = {
 /** 这一项为什么没收；需要处理的写明怎么做。 */
 export const botSkipText = (reason: BotSkipReason): string => SKIP_TEXT[reason]
 
+/** 为什么有的文件只能补行；命令行和网页共用。 */
+export const BOT_APPEND_ONLY_WHY =
+  '平台会把直接删掉的行补回去，所以这些文件不能整份换成旧版，只能补上缺的行'
+
 /** 要本人处理才存得上的原因；其余是按规则本来就不收的，不算"有文件没收"。 */
 const NEEDS_ATTENTION: readonly BotSkipReason[] = ['secret', 'too_large', 'bad_name']
 export const botSkipNeedsAttention = (skip: Pick<BotSkip, 'reason'>): boolean =>

@@ -2058,6 +2058,9 @@ const botFields = {
     .array(z.string().max(4096))
     .max(1000)
     .meta({ description: '不收的路径，相对 bot 的文件夹；目录以 / 结尾' }),
+  append_only: z.array(z.string().max(4096)).max(1000).meta({
+    description: '只能补行的 .md 文件，相对 bot 的文件夹，不支持通配符：平台会把直接删掉的行补回去',
+  }),
   roles: z.array(z.string().max(200)).max(200).meta({ description: '对应的角色标识' }),
 }
 export const botRegistrationView = z
@@ -2069,6 +2072,7 @@ export const botRegistrationView = z
       .meta({ description: 'bot 文件夹的绝对路径；没有就是只看平台进度，不存档' })
       .exactOptional(),
     exclude: z.array(z.string()),
+    append_only: z.array(z.string()),
     roles: z.array(z.string()),
     progress: botProgress.exactOptional(),
   })
@@ -2141,6 +2145,7 @@ export const addBotRequest = z
       .optional()
       .meta({ description: 'bot 文件夹的绝对路径，建好后不能改；和 progress 至少写一个' }),
     exclude: botFields.exclude.optional(),
+    append_only: botFields.append_only.optional(),
     roles: botFields.roles.optional(),
     progress: botProgress.optional(),
   })
@@ -2168,6 +2173,7 @@ export const editBotRequest = z
   .strictObject({
     name: botFields.name.optional(),
     exclude: botFields.exclude.optional(),
+    append_only: botFields.append_only.optional(),
     roles: botFields.roles.optional(),
     progress: botProgress
       .nullable()

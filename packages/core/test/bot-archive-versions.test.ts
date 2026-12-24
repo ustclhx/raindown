@@ -182,7 +182,7 @@ describe('取出', () => {
       script,
       `import { createBotArchive } from ${JSON.stringify(join(import.meta.dir, '../src/index.ts'))}
 const r = await createBotArchive({ home: ${JSON.stringify(w.home)} }).add(
-  { id: 'other', name: '另一个', root: ${JSON.stringify(other)}, exclude: [], roles: [] })
+  { id: 'other', name: '另一个', root: ${JSON.stringify(other)}, exclude: [], append_only: [], roles: [] })
 if (!r.ok) process.exit(1)
 `,
     )
