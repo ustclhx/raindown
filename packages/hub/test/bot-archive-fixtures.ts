@@ -18,6 +18,7 @@ export const demoBot = (id = 'demo-bot', over: Partial<BotRegistration> = {}): B
   name: '示例 bot',
   root: `/tmp/raindown-demo/${id}`,
   exclude: [],
+  append_only: [],
   roles: [],
   ...over,
 })

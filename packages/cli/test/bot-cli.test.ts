@@ -77,13 +77,19 @@ describe('raindown bot', () => {
       'AGENTS.md',
       '--exclude',
       'cache/',
+      '--append-only',
+      'MEMORY.md',
       '--role',
       'demo-role',
     )
     expect([added.code, added.error]).toEqual([0, ''])
     expect(added.text).toContain('raindown bot sync demo-bot')
     expect(archive.bots.get('demo-bot')).toEqual(
-      demoBot('demo-bot', { exclude: ['AGENTS.md', 'cache/'], roles: ['demo-role'] }),
+      demoBot('demo-bot', {
+        exclude: ['AGENTS.md', 'cache/'],
+        append_only: ['MEMORY.md'],
+        roles: ['demo-role'],
+      }),
     )
     const again = await cli(...add)
     expect([again.code, again.error]).toEqual([
@@ -103,6 +109,7 @@ describe('raindown bot', () => {
     for (const text of [
       '文件夹：/tmp/raindown-demo/demo-bot',
       '登记里写了不收：AGENTS.md、cache/',
+      '只能补行的文件：MEMORY.md（平台会把直接删掉的行补回去',
       '对应的角色：demo-role',
       '记忆/每日 笔记.md（2.0 KB）',
       '命中的规则：demo-rule',
@@ -120,10 +127,20 @@ describe('raindown bot', () => {
       '--name',
       '新名字',
       '--clear-exclude',
+      '--append-only',
+      'SOUL.md',
+      '--append-only',
+      'notes/a.md',
       '--clear-role',
     )
     expect(edited.text).toContain('新名字（demo-bot）')
+    expect(archive.bots.get('demo-bot')).toEqual(
+      demoBot('demo-bot', { name: '新名字', append_only: ['SOUL.md', 'notes/a.md'] }),
+    )
+    expect((await cli('edit', 'demo-bot', '--clear-append-only')).code).toBe(0)
     expect(archive.bots.get('demo-bot')).toEqual(demoBot('demo-bot', { name: '新名字' }))
+    const both = await cli('edit', 'demo-bot', '--append-only', 'a.md', '--clear-append-only')
+    expect([both.code, both.error]).toEqual([2, expect.stringContaining('--clear-append-only 与')])
     expect((await cli('edit', 'demo-bot')).code).toBe(2)
     expect((await cli('edit', 'demo-bot', '--exclude', 'a', '--clear-exclude')).code).toBe(2)
     expect((await cli('edit', 'ghost', '--name', 'x')).code).toBe(1)

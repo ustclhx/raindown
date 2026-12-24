@@ -9,7 +9,7 @@ import { BOT_SKIP_REASONS, BOT_SYNC_FAILURES, type BotRegistration } from './typ
 
 export const BOT_FILE_MAX_BYTES = 64 * 1024
 export const BOT_NAME_MAX = 40
-const EXCLUDE_MAX = 200
+const PATHS_MAX = 200
 const ROLES_MAX = 16
 
 /** 控制字符、反斜杠，以及文件系统给不出原字节时的替换字符。 */
@@ -21,19 +21,21 @@ export const botId = z
   .regex(KB_NAME_RE, 'bot 的标识只能用 1–64 个小写字母、数字或连字符，并以字母或数字开头')
   .meta({ description: 'bot 的标识，与文件名一致；建好不能改' })
 
-const excludePath = z
-  .string()
-  .min(1, '不收的路径不能为空')
-  .max(1000, '不收的路径太长')
-  .refine(
-    (p) =>
-      !UNSAFE_NAME_RE.test(p) &&
-      !p
-        .replace(/\/$/, '')
-        .split('/')
-        .some((s) => s === '' || s === '.' || s === '..'),
-    '要写成相对 bot 文件夹的路径，例如 AGENTS.md 或 cache/；不能以 / 开头，也不能含 . 或 .. 段',
-  )
+/** 登记里相对 bot 文件夹的一条路径；`what` 用在说明里。不认通配符，写什么就是什么。 */
+const botPath = (what: string, example: string) =>
+  z
+    .string()
+    .min(1, `${what}不能为空`)
+    .max(1000, `${what}太长`)
+    .refine(
+      (p) =>
+        !UNSAFE_NAME_RE.test(p) &&
+        !p
+          .replace(/\/$/, '')
+          .split('/')
+          .some((s) => s === '' || s === '.' || s === '..'),
+      `要写成相对 bot 文件夹的路径，例如 ${example}；不能以 / 开头，也不能含 . 或 .. 段`,
+    )
 
 /** `config/bots/<标识>.yaml`（D2）。平台差异只写在这里，代码不认识任何一家平台。 */
 export const botFile = z
@@ -57,11 +59,25 @@ export const botFile = z
       })
       .exactOptional(),
     exclude: z
-      .array(excludePath)
-      .max(EXCLUDE_MAX, `不收的路径最多 ${EXCLUDE_MAX} 条`)
+      .array(botPath('不收的路径', 'AGENTS.md 或 cache/'))
+      .max(PATHS_MAX, `不收的路径最多 ${PATHS_MAX} 条`)
       .refine(uniqueItems, '不收的路径不能重复')
       .default([])
       .meta({ description: '不收的路径，相对 root；目录以 / 结尾' }),
+    append_only: z
+      .array(
+        botPath('只能补行的文件', 'MEMORY.md 或 notes/plan.md').refine(
+          (p) => /\.md$/i.test(p),
+          '只能写 .md 文件，逐个写，不能写目录',
+        ),
+      )
+      .max(PATHS_MAX, `只能补行的文件最多 ${PATHS_MAX} 个`)
+      .refine(uniqueItems, '只能补行的文件不能重复')
+      .default([])
+      .meta({
+        description:
+          '只能补行的文件，相对 root，只能是 .md，不支持通配符。平台会把直接删掉的行补回去的文件写在这里',
+      }),
     roles: z
       .array(principalId)
       .max(ROLES_MAX, `对应的角色最多 ${ROLES_MAX} 个`)
@@ -80,6 +96,12 @@ export const botFile = z
       })
     if (b.exclude.length > 0)
       ctx.addIssue({ code: 'custom', path: ['exclude'], message: '没有写 root，用不上不收的名单' })
+    if (b.append_only.length > 0)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['append_only'],
+        message: '没有写 root，不存档，用不上只能补行的文件',
+      })
   })
   .meta({
     title: 'Raindown bot',

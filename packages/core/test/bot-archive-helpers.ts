@@ -95,7 +95,16 @@ export async function world(o: Options = {}): Promise<World> {
 /** 登记好 `demo-bot` 的一套。 */
 export async function registered(o: Options = {}, exclude: string[] = []): Promise<World> {
   const w = await world(o)
-  data(await w.archive.add({ id: 'demo-bot', name: '示例 bot', root: w.bot, exclude, roles: [] }))
+  data(
+    await w.archive.add({
+      id: 'demo-bot',
+      name: '示例 bot',
+      root: w.bot,
+      exclude,
+      append_only: [],
+      roles: [],
+    }),
+  )
   return w
 }
 

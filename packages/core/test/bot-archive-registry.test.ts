@@ -34,6 +34,7 @@ const input = (w: World, over: Partial<BotRegistration> = {}): BotRegistration =
   name: '示例 bot',
   root: w.bot,
   exclude: [],
+  append_only: [],
   roles: [],
   ...over,
 })
@@ -106,9 +107,37 @@ describe('登记 bot', () => {
         name: ' ',
         root: '~/demo',
         exclude: ['/abs', '../up', 'a//b'],
+        append_only: ['/abs.md', 'notes/', 'skills/run.sh', 'MEMORY.md'],
         roles: ['X'],
       }),
-    ).toEqual(['id', 'name', 'root', 'exclude.0', 'exclude.1', 'exclude.2', 'roles.0'])
+    ).toEqual([
+      'id',
+      'name',
+      'root',
+      'exclude.0',
+      'exclude.1',
+      'exclude.2',
+      ...['append_only.0', 'append_only.1', 'append_only.2'],
+      'roles.0',
+    ])
+  })
+
+  test('只能补行的文件：写进登记文件、读得回来、没写的不变、清空后不留这一项', async () => {
+    const w = await world()
+    const text = () => readFileSync(join(w.config, 'bots/demo-bot.yaml'), 'utf8')
+    const given = input(w, { append_only: ['MEMORY.md', 'notes/计划.MD'] })
+    expect(data(await w.archive.add(given)).bot).toEqual(given)
+    expect(text()).toContain('append_only:\n  - MEMORY.md\n  - notes/计划.MD\n')
+    data(await w.archive.edit('demo-bot', { name: '新名字' }))
+    expect(data(await w.archive.show('demo-bot')).bot.append_only).toEqual(given.append_only)
+    data(await w.archive.edit('demo-bot', { append_only: ['SOUL.md'] }))
+    expect(data(await w.archive.show('demo-bot')).bot.append_only).toEqual(['SOUL.md'])
+    data(await w.archive.edit('demo-bot', { append_only: [] }))
+    expect(text()).not.toContain('append_only')
+    // 没有这一项的登记文件照样能读。
+    expect(data(await w.archive.show('demo-bot')).bot.append_only).toEqual([])
+    const twice = await w.archive.edit('demo-bot', { append_only: ['a.md', 'a.md'] })
+    expect(codeOf(twice)).toBe('invalid_bot')
   })
 
   test('文件夹不存在、是文件、是链接、在数据目录里、包含数据目录、经链接指进数据目录', async () => {
@@ -157,6 +186,7 @@ describe('登记 bot', () => {
       [{ name: key }, 'name'],
       [{ root }, 'root'],
       [{ exclude: ['a.md', `${key}/`] }, 'exclude.1'],
+      [{ append_only: ['a.md', `${key}.md`] }, 'append_only.1'],
     ] as const) {
       const given = input(w, over as Partial<BotRegistration>)
       expect(await rejected(w, given)).toEqual([path])
@@ -301,6 +331,8 @@ exit 1
     // 按字节算：中文一个字三个字节，字数没超也不行。
     const chinese = Array.from({ length: 40 }, (_, i) => `${i}-${'长'.repeat(600)}`)
     expect(await rejected(w, input(w, { exclude: chinese }))).toEqual(['exclude'])
+    const append_only = exclude.map((p) => `${p}.md`)
+    expect(await rejected(w, input(w, { append_only }))).toEqual(['append_only'])
     data(await w.archive.add(input(w)))
     expect(codeOf(await w.archive.edit('demo-bot', { exclude }))).toBe('invalid_bot')
     expect(data(await w.archive.show('demo-bot')).bot).toEqual(input(w))
@@ -434,7 +466,7 @@ describe('平台进度一节（add-platform-progress D1）', () => {
     expect(data(await w.archive.remove('demo-bot'))).toEqual({ id: 'demo-bot' })
   })
 
-  test('两节都写、改进度、去掉进度；没有文件夹的不能把进度也去掉，也不能写不收的名单', async () => {
+  test('两节都写、改进度、去掉进度；没有文件夹的不能把进度也去掉，也不能写不收的名单和只能补行的文件', async () => {
     const w = await world()
     const p = fakePlatform(w.root)
     const both = input(w, { progress: p.config() })
@@ -459,6 +491,8 @@ describe('平台进度一节（add-platform-progress D1）', () => {
     data(await w.archive.add(only(w, p.config(), 'watcher')))
     expect(codeOf(await w.archive.edit('watcher', { progress: null }))).toBe('invalid_bot')
     expect(codeOf(await w.archive.edit('watcher', { exclude: ['a'] }))).toBe('invalid_bot')
+    const noFolder = { ...only(w, p.config(), 'second'), append_only: ['MEMORY.md'] }
+    expect(await rejected(w, noFolder)).toEqual(['append_only'])
     const { root: _, ...neither } = input(w, { id: 'nothing' })
     expect(await rejected(w, neither)).toEqual(['root'])
   })

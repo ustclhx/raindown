@@ -30,6 +30,17 @@
         "maxLength": 1000
       }
     },
+    "append_only": {
+      "default": [],
+      "description": "只能补行的文件，相对 root，只能是 .md，不支持通配符。平台会把直接删掉的行补回去的文件写在这里",
+      "maxItems": 200,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000
+      }
+    },
     "roles": {
       "default": [],
       "description": "对应的角色标识；只用来连到角色页",

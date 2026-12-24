@@ -24,6 +24,8 @@ root: /Users/me/demo-bot
 exclude:
   - AGENTS.md
   - cache/
+append_only:
+  - MEMORY.md
 roles:
   - demo-role
 ```
@@ -34,11 +36,12 @@ roles:
 | `name` | 给你看的名字，最多 40 个字 |
 | `root` | bot 文件夹的完整路径，从 `/` 开始。**登记后不能改**，搬家见下文。不写就不存档，这时要写 `progress` |
 | `exclude` | 不收的文件或目录，相对 `root`，目录以 `/` 结尾，最多 200 条。平台自己生成的说明和配置可以写在这里 |
+| `append_only` | 可选，只能补行的文件，相对 `root`，只能是 `.md`，逐个写，不支持通配符，最多 200 个。有的平台会把直接删掉的行补回去，这样的文件不能整份换成旧版，只能补上缺的行。现在只是记下来，不影响存档 |
 | `roles` | 可选，这个 bot 对应的角色标识，只用来在网页的存档页上点过去看这个角色 |
 | `progress` | 可选，bot 平台上的进度从哪读，见[平台上的进度](#平台上的进度) |
 
 - 文件夹必须已经存在、是普通文件夹（不能是链接），不能在 Raindown 的数据目录里，也不能包含数据目录；两个 bot 的文件夹不能相同，也不能一个套着另一个。
-- 名字、路径、不收的名单和 `progress` 里如果像是有密钥，不会保存。
+- 名字、路径、不收的名单、只能补行的文件和 `progress` 里如果像是有密钥，不会保存。
 - 每次登记、修改、移除都在 `config/` 里留一次提交，只含这一个文件；没成功就恢复原样。
 
 ## 收什么，不收什么
@@ -123,10 +126,11 @@ raindown bot export demo-bot --to /Users/me/demo-bot-old --version <版本编号
 ```sh
 raindown bot edit demo-bot --name 新名字
 raindown bot edit demo-bot --exclude AGENTS.md --exclude cache/ --exclude logs/
+raindown bot edit demo-bot --append-only MEMORY.md
 raindown bot remove demo-bot
 ```
 
-- `edit` 只改写出来的选项；`--exclude` 会替换整份名单，原来写过的要一起写上。把已经存过的文件加进名单后，下一版里就没有它了，以前的版本还在。
+- `edit` 只改写出来的选项；`--exclude` 会替换整份名单，原来写过的要一起写上。把已经存过的文件加进名单后，下一版里就没有它了，以前的版本还在。`--append-only` 也是整组替换；要清空，用 `--clear-exclude` 或 `--clear-append-only`。
 - bot 搬了家：先 `remove`，再用同一个标识登记新的文件夹，会接着原来的历史往下存。登记成功时会告诉你这个标识以前存过几版；如果这其实是另一个 bot，请移除后换一个标识。
 - `remove` 只是不再核对，存下的存档和 bot 的文件都不动。
 - 只登记了 `progress` 的 bot 没有存档，不会核对。想开始存档，先 `remove`，再写上文件夹重新登记。

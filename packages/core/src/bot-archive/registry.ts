@@ -32,7 +32,7 @@ import type { BotAdded, BotEdit, BotProgressTrial, BotRegistration, InvalidBot }
  *
  * 排他新建，在 `config/` 仓库只提交这一个路径，用和存档提交相同的办法固定父提交与字节；提交失败时撤回；
  * 有没提交的改动、操作期间被别人改过就停下，不碰原有内容。
- * 名称、路径、不收名单与进度的命令和对照先过密钥扫描，命中就不写；新写的 `progress` 再试读一次，读不通也不写。
+ * 名称、路径、不收名单、只能补行的文件与进度的命令和对照先过密钥扫描，命中就不写；新写的 `progress` 再试读一次，读不通也不写。
  *报错不回显填的内容，也不带 git 与扫描器的输出。
  */
 
@@ -262,12 +262,13 @@ async function tryProgress(
   ])
 }
 
-/** 名称、路径、不收名单与进度这一节里有没有像密钥的文字；有就指出是哪一项，不回显内容。 */
+/** 名称、路径、不收名单、只能补行的文件与进度这一节里有没有像密钥的文字；有就指出是哪一项，不回显内容。 */
 async function checkSecrets(o: RegistryOptions, bot: BotRegistration): Promise<Result<void>> {
   const fields: [string, string][] = [
     ['name', bot.name],
     ...(bot.root === undefined ? [] : [['root', pathForScan(bot.root)] as [string, string]]),
     ...bot.exclude.map((p, i): [string, string] => [`exclude.${i}`, pathForScan(p)]),
+    ...bot.append_only.map((p, i): [string, string] => [`append_only.${i}`, pathForScan(p)]),
     ...(bot.progress === undefined ? [] : progressForScan(bot.progress)),
   ]
   const scanned = await scanEachForSecrets(
@@ -300,7 +301,9 @@ function parse(raw: unknown): Result<BotRegistration> {
   // 写得进去就要读得回来：按最后写进文件的字节数，用读取时的同一个上限。
   if (Buffer.byteLength(render(bot)) > BOT_FILE_MAX_BYTES)
     return invalid('没有保存', [
-      { path: 'exclude', message: '不收的名单加起来太长，请删掉几条，或改成写它们所在的目录' },
+      bot.append_only.join('').length > bot.exclude.join('').length
+        ? { path: 'append_only', message: '只能补行的文件加起来太长，请删掉几个' }
+        : { path: 'exclude', message: '不收的名单加起来太长，请删掉几条，或改成写它们所在的目录' },
     ])
   return ok(bot)
 }
@@ -312,6 +315,7 @@ const render = (b: BotRegistration): string =>
     name: b.name,
     ...(b.root === undefined ? {} : { root: b.root }),
     ...(b.exclude.length > 0 ? { exclude: b.exclude } : {}),
+    ...(b.append_only.length > 0 ? { append_only: b.append_only } : {}),
     ...(b.roles.length > 0 ? { roles: b.roles } : {}),
     ...(b.progress === undefined ? {} : { progress: b.progress }),
   })
@@ -574,7 +578,7 @@ export async function addBot(
   })
 }
 
-/** 改名称、不收名单、对应角色或进度；标识和文件夹不能改。写了新的进度就先试读一次。 */
+/** 改名称、不收名单、只能补行的文件、对应角色或进度；标识和文件夹不能改。写了新的进度就先试读一次。 */
 export async function editBot(
   o: RegistryOptions,
   id: string,
@@ -590,6 +594,7 @@ export async function editBot(
       ...bot,
       ...(edit.name === undefined ? {} : { name: edit.name }),
       ...(edit.exclude === undefined ? {} : { exclude: edit.exclude }),
+      ...(edit.append_only === undefined ? {} : { append_only: edit.append_only }),
       ...(edit.roles === undefined ? {} : { roles: edit.roles }),
       ...(progress === undefined || progress === null ? {} : { progress }),
     })

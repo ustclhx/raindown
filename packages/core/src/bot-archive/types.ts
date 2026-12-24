@@ -14,6 +14,8 @@ export interface BotRegistration {
   root?: string
   /** 不收的路径，相对 `root`；目录以 `/` 结尾。没有 `root` 时为空。 */
   exclude: string[]
+  /** 只能补行的 `.md` 文件，相对 `root`：平台会把直接删掉的行补回去，整份换成旧版没有用。没有 `root` 时为空。 */
+  append_only: string[]
   /** 对应的角色标识（不带 `role:`）；只用来连到角色页。 */
   roles: string[]
   /** 平台上的进度从哪读（add-platform-progress D1）。 */
@@ -21,7 +23,9 @@ export interface BotRegistration {
 }
 
 /** 没写的不变；`progress` 为 null 是去掉这一节。 */
-export type BotEdit = Partial<Pick<BotRegistration, 'name' | 'exclude' | 'roles'>> & {
+export type BotEdit = Partial<
+  Pick<BotRegistration, 'name' | 'exclude' | 'append_only' | 'roles'>
+> & {
   progress?: BotProgressConfig | null
 }
 

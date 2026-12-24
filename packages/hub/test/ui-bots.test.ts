@@ -126,7 +126,7 @@ describe('详情页', () => {
   test('写明现在存着什么、没收什么和为什么、历史版本；对应的角色能点过去', async () => {
     const f = fakeBots([
       botDetail('demo-bot', {
-        bot: { roles: ['helper', 'gone-role'] },
+        bot: { append_only: ['MEMORY.md', 'notes/a.md'], roles: ['helper', 'gone-role'] },
         files: [
           { path: 'MEMORY.md', sha256: 'a'.repeat(64), bytes: 2048 },
           { path: '技能/说明 一.md', sha256: 'b'.repeat(64), bytes: 10 },
@@ -157,6 +157,9 @@ describe('详情页', () => {
     expect(html).toContain('<title>示例 demo-bot 的存档 · Raindown</title>')
     expect(html).toMatch(/<a href="\/ui\/roles" aria-current="page">角色<\/a>/)
     expect(html).toContain('<code>技能/说明 一.md</code>')
+    expect(html).toMatch(
+      /只能补行的文件：<code>MEMORY.md<\/code>、<code>notes\/a.md<\/code>。平台会/,
+    )
     expect(html).toContain('<code>notes/key.md</code>（命中的规则：demo-rule）')
     expect(text).toContain('文件名本身像密钥，不在这里写出来：2 个')
     expect(html).toContain('<code>img</code>：7 个')

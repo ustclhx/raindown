@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import {
+  BOT_APPEND_ONLY_WHY,
   BOT_SKIP_REASONS,
   type BotArchivedFile,
   type BotOverview,
@@ -257,6 +258,18 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
                 文件夹 <code>{root}</code>
               </p>
             )}
+            {o.bot.append_only.length > 0 ? (
+              <p class="meta" data-bot-append-only>
+                只能补行的文件：
+                {o.bot.append_only.map((path, i) => (
+                  <>
+                    {i > 0 ? '、' : ''}
+                    <code>{path}</code>
+                  </>
+                ))}
+                。{BOT_APPEND_ONLY_WHY}。
+              </p>
+            ) : null}
             {model.roles.length > 0 ? (
               <p class="meta" data-bot-roles>
                 对应的角色：
