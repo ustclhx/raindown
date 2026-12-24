@@ -2944,3 +2944,22 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   background: var(--surface);
   box-shadow: var(--shadow);
 }
+
+/* 退回页的差异自己上下滚动，免得一个长文件把后面的文件和按钮挤到很远。 */
+.bot-page > form .kb-diff {
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.bot-page [data-file] > .help + .choose {
+  margin-top: 14px;
+}
+
+.bot-page > form > .help {
+  margin-bottom: 14px;
+}
+
+.bot-page .choose > legend {
+  margin-bottom: 6px;
+  padding: 0;
+}

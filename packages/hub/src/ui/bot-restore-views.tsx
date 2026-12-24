@@ -308,7 +308,7 @@ export const RestoreConfirmPage: FC<{ model: RestoreModel }> = ({ model }) => {
         <p class="page-notice">
           请等 bot 停下手上的活再点。它要是正在写这些文件，刚写的内容可能会被盖掉。
         </p>
-        <p>换之前，Raindown 会先把现在的样子存成一版，换错了还能再退回来。</p>
+        <p>换之前，Raindown 会先把现在的样子存成一版，换错了还能再退回来。点一次就好，可能要等十几秒。</p>
         <p class="lead-actions">
           <button type="submit" class="btn primary" name="do" value="write">
             退回这 {chosen.length} 个文件

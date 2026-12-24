@@ -237,7 +237,7 @@ describe('raindown bot', () => {
       '平台会把直接删掉的行补回去',
       '看全：加上 --show long.md',
       'skills/run.sh（现在没有）',
-      '不能退回：现在的文件或那一版里像是有密钥',
+      '不能退回：里面像是有密钥',
       `raindown bot restore demo-bot --version ${V1} --base base-1 --file`,
     ]) {
       expect(seen.text).toContain(text)
