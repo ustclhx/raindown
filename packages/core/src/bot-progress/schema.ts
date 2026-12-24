@@ -118,7 +118,7 @@ export const botAnswers = answersSchema({
       digest: z.string().regex(/^[0-9a-f]{64}$/, '不是有效的摘要'),
       at: z.iso.datetime(),
     })
-    .meta({ description: '确认启用时这份登记的摘要；登记改了就不算数。只由确认命令写' })
+    .meta({ description: '确认启用时这份登记的摘要；登记改了就失效。只由确认命令写' })
     .exactOptional(),
 }) satisfies z.ZodType<BotAnswersConfig>
 

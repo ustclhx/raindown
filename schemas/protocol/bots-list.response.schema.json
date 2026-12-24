@@ -443,7 +443,7 @@
                               "at"
                             ],
                             "additionalProperties": false,
-                            "description": "确认启用时这份登记的摘要；登记改了就不算数。只由确认命令写"
+                            "description": "确认启用时这份登记的摘要；登记改了就失效。只由确认命令写"
                           }
                         },
                         "required": [
