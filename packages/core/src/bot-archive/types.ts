@@ -215,3 +215,16 @@ export interface BotArchiveService extends BotArchive {
   /** 逐个核对全部登记的 bot；一个失败不影响别的。 */
   syncAll(): Promise<void>
 }
+
+export type BotRestoreBlock = BotSkipReason | 'path_conflict'
+
+export interface BotRestoreFile {
+  path: string
+  state: 'missing' | 'differs'
+  blocked: BotRestoreBlock | null
+  whole: boolean
+  /** 旧版行号与插入位置（现有行号，null 表示末尾）。 */
+  lines: { line: number; text: string; after: number | null }[]
+  hunks: BotDiffLine[][]
+  truncated: boolean
+}
