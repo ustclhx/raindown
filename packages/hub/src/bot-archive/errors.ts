@@ -29,6 +29,7 @@ const TEXT: Readonly<Record<string, string>> = {
     '登记没能提交到 config 仓库。请运行 raindown doctor 检查，确认没有留下改到一半的登记，再试一次',
   git_failed: '读不到存档的历史，请运行 raindown doctor 检查知识库',
   bot_version_not_found: '这个 bot 没有这一版存档。用 raindown bot history 看有哪些',
+  answers_not_enabled: '这份登记和你试读时的不一样了，没有启用。请重新试读一遍，再用新的摘要确认',
   bot_changed: '你看过之后，bot 的文件或登记又变了。这次一个文件都没有换，请重新看一遍再选',
   bot_restore_failed:
     '没有换成，文件都已经恢复原样。可能是 bot 正好在写这些文件，也可能是磁盘满了或文件夹写不了。请等 bot 停下、看过磁盘，再试一次',

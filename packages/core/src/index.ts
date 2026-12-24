@@ -6,15 +6,21 @@ export * from './agents-sync/types.ts'
 export * from './automation/index.ts'
 export * from './bot-archive/archive.ts'
 export { listSource } from './bot-archive/lists.ts'
-export { readBots } from './bot-archive/registry.ts'
+export {
+  type AnswersRegistration,
+  confirmAnswers,
+  readAnswersRegistration,
+  readBots,
+} from './bot-archive/registry.ts'
 export { RESTORE_PREFIX } from './bot-archive/replace.ts'
 export * from './bot-archive/text.ts'
 export * from './bot-archive/types.ts'
 export { answersDigest, answersState } from './bot-progress/answers.ts'
 export { PROGRESS_LIMITS, readProgress } from './bot-progress/read.ts'
+export { readRecords, recordsBudget } from './bot-progress/records.ts'
 export * from './bot-progress/report.ts'
 export { progressItem, progressSnapshot } from './bot-progress/schema.ts'
-export { progressFailureText } from './bot-progress/text.ts'
+export { progressFailureText, recordsFailureText } from './bot-progress/text.ts'
 export * from './bot-progress/types.ts'
 export * from './bot-progress/view.ts'
 export * from './channels/index.ts'

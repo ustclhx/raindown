@@ -462,13 +462,13 @@ describe('raindown bot', () => {
 })
 
 describe('raindown bot check-answers', () => {
-  test('还没启用：原样说明，退出码 1；登记文件里自带确认标记的，发请求之前就拒绝', async () => {
+  test('没登记过：原样说明，退出码 1；登记文件里自带确认标记的，发请求之前就拒绝', async () => {
     const archive = fakeBots(demoBot())
     const home = await setup(archive)
     const r = await cli('check-answers', 'demo-bot', '--task', 't-1', '--item', 'i-1')
     expect([r.code, r.error]).toEqual([
       1,
-      expect.stringContaining('error[answers_not_enabled]: 平台签收还没有启用'),
+      expect.stringContaining('error[bot_not_found]: 没有登记过这个 bot'),
     ])
     const command = (...args: string[]) => ['/bin/demo', ...args]
     const progress = {

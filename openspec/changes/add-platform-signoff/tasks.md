@@ -57,8 +57,8 @@ interface PlatformSignOffStatus { platform: string; last_read_at: string | null
 
 ## 3. 读记录与确认命令（`core/src/bot-progress`、`core/src/ops/bots.ts`、`hub/src/bot-archive`）
 
-- [ ] 3.1 `ReadRecords`（D5）
-- [ ] 3.2 `bot check-answers`：题面、逐项结果、`--confirm`；启用状态的读写（D7）
+- [x] 3.1 `ReadRecords`（D5）
+- [x] 3.2 `bot check-answers`：题面、逐项结果、`--confirm`；启用状态的读写（D7）
 
 ## 4. 交付服务（`hub/src/delivery`）
 

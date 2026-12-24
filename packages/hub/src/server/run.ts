@@ -36,6 +36,7 @@ import {
 import { Hono } from 'hono'
 import { type Automation, createAutomation } from '../automation/index.ts'
 import { createReviewTrigger, type ReviewTrigger } from '../automation/review.ts'
+import { createAnswersCheck } from '../bot-archive/answers.ts'
 import { createBotRoutes } from '../bot-archive/routes.ts'
 import { createBotArchiveService } from '../bot-archive/service.ts'
 import { createProgressRoutes } from '../bot-progress/routes.ts'
@@ -448,6 +449,14 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         logger,
       })
+      const checkAnswers = createAnswersCheck({
+        home: options.home,
+        ledger: store,
+        track: bots.track,
+        signal: botTrials.signal,
+        now: () => clock.now(),
+        logger,
+      })
       // 知识库快照（add-reviewed-knowledge D15）：交付服务与自动化共用一份，按提交缓存。
       const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
       const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
@@ -640,7 +649,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         { path: '/', app: createPrincipalRoutes(principals, trials) },
         { path: '/', app: createWorkspaceRoutes(createProject) },
-        { path: '/', app: createBotRoutes(bots) },
+        { path: '/', app: createBotRoutes(bots, checkAnswers) },
         { path: '/', app: createProgressRoutes(progress) },
         // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务建任务。
         {

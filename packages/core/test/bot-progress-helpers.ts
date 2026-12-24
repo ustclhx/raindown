@@ -53,6 +53,38 @@ export const answersConfig = (
   ...over,
 })
 
+/** 平台上的一条记录，和 `answersConfig` 对应；`who` 缺省是 bot。 */
+export const record = (
+  id: unknown,
+  at: unknown,
+  data: unknown = {},
+  who: unknown = { kind: 'bot' },
+) => ({
+  id,
+  at,
+  actor: who,
+  data,
+})
+export const OWNER = { kind: 'owner' }
+export const askData = (
+  prompt: string,
+  options: unknown[] = [{ label: '通过' }, { label: '要改' }],
+) => ({
+  ask: { questions: [{ prompt, options }] },
+})
+/** 准备一个事项的几页记录，接在最后一页后面的是空的一页。 */
+export function givesRecords(
+  p: Pick<FakePlatform, 'gives'>,
+  item: string,
+  ...pages: { id: unknown }[][]
+) {
+  let name = `show-${item}`
+  for (const events of [...pages, []]) {
+    p.gives(name, { result: { events } })
+    name = `show-${item}-${events.at(-1)?.id}`
+  }
+}
+
 export function fakePlatform(root: string): FakePlatform {
   const dir = join(root, 'platform')
   mkdirSync(dir)
