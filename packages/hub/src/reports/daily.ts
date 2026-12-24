@@ -9,16 +9,19 @@ import {
   type HeadSnapshot,
   hasProgressSources,
   headCommitOf,
+  hideSecrets,
   INBOX_TITLE_MAX,
   type InboxItemView,
   isWaitingHumanStage,
   listSources,
+  NO_REGISTERED_SECRETS,
   type PatrolIssue,
   type ProgressAlert,
   type ProgressView,
   patrolSnapshot,
   questionsWithoutAnswer,
   REPORT_OUTCOMES_HEADING,
+  type RegisteredSecrets,
   type ReportAutomationEvent,
   type ReportOutcomeRow,
   type ReportSample,
@@ -29,7 +32,7 @@ import {
   reportBotsNotice,
   reportItemId,
   reportProgressNotice,
-  sanitizeExternal,
+  shownLine,
   snapshotOf,
 } from '@raindown/core'
 import { Cron } from 'croner'
@@ -82,6 +85,8 @@ export interface DailyReportsOptions {
     /** 只用来看有没有登记：平台上的事不进日报。 */
     view(): Promise<Pick<ProgressView, 'bots' | 'registrations_unreadable'>>
   }
+  /** 已登记密钥值的替换函数：标题和提问从账本现取，按现在的名单再遮一遍。缺省只用进程里注册的名单。 */
+  registeredSecrets?: RegisteredSecrets
   logger?: Pick<HubLogger, 'warn'>
   actor?: string
 }
@@ -133,6 +138,7 @@ interface Window {
 export function createDailyReports(o: DailyReportsOptions): DailyReports {
   const { ledger, clock } = o
   const actor = o.actor ?? 'hub'
+  const hide = (text: string) => hideSecrets(text, o.registeredSecrets ?? NO_REGISTERED_SECRETS)
   let chain: Promise<unknown> = Promise.resolve()
 
   /** 读得出的数据源与它们的采样；读不出来的只留标识（文件名不是合法标识的本来就不是数据源，不列）。 */
@@ -625,7 +631,8 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       Object.fromEntries(
         (report?.tasks.auto_accepted?.tasks ?? []).flatMap((id) => {
           const task = ledger.getTask(id)
-          return task ? [[id, task.contract.goal.trim().split('\n', 1)[0] ?? '']] : []
+          const title = task?.contract.goal.trim().split('\n', 1)[0] ?? ''
+          return task ? [[id, shownLine(title, Number.POSITIVE_INFINITY, hide)]] : []
         }),
       ),
     taskQuestions: (report) =>
@@ -642,10 +649,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
             [
               task,
               {
-                text: clipText(
-                  (external ? sanitizeExternal(text) : text).replace(/\s+/g, ' ').trim(),
-                  QUESTION_TEXT_MAX,
-                ),
+                text: shownLine(text, QUESTION_TEXT_MAX, hide),
                 count: asked.length,
                 external,
               },

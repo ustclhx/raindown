@@ -1,3 +1,5 @@
+import { redactKnownSecrets } from '../ledger/redact.ts'
+
 /**
  * 外部原文的清洗与切片（add-observations-and-triage D12）：第 1A 节完整实现，查数据、任务说明、
  * 事件流等出口都用这一份。
@@ -53,6 +55,9 @@ export function sliceText(text: string, maxBytes: number): string[] {
   return out
 }
 
-/** 清洗后切片：出口拿到原文时都走这一步。 */
+/**
+ * 清洗后切片：出口拿到原文时都走这一步。清洗去掉零宽字符后，原来被拆开的密钥会重新连上，
+ * 所以切片之前再按已登记的名单遮一遍（精确匹配，不会改动别的数据）。
+ */
 export const sanitizeAndSlice = (text: string, maxBytes: number): string[] =>
-  sliceText(sanitizeExternal(text), maxBytes)
+  sliceText(redactKnownSecrets(sanitizeExternal(text)), maxBytes)

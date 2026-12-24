@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { loadPrincipal, type Principal, type Result } from '@raindown/core'
+import { askedSeq } from './asked-seq.ts'
 import { startGuardHub } from './guard-harness.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import {
@@ -738,6 +739,7 @@ describe('什么算有活', () => {
     })
     expect(asked.status).toBe(200)
     const replied = await h.call('POST', `/v1/tasks/${id}/reply`, h.userToken, {
+      block_seq: askedSeq((await h.call('GET', `/v1/tasks/${id}`, h.userToken)).body.data.events),
       kind: 'text',
       text: 'A',
     })

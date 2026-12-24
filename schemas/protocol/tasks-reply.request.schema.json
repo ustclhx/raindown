@@ -12,6 +12,12 @@
       ],
       "description": "text 文字回复；approve 批准；deny 拒绝（可以附带理由）"
     },
+    "block_seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "答的是哪一问：那条 task.blocked 事件的序号，和现在这一问不同就拒绝"
+    },
     "text": {
       "description": "回复文字；kind=deny 时可作为理由，kind=text 时必填",
       "type": "string",
@@ -20,7 +26,8 @@
     }
   },
   "required": [
-    "kind"
+    "kind",
+    "block_seq"
   ],
   "additionalProperties": false,
   "title": "POST /v1/tasks/:id/reply"

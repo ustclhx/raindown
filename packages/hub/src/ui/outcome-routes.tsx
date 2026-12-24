@@ -31,15 +31,20 @@ import { loadProjectNames } from './project-names.ts'
 import type { UiGate } from './task-routes.tsx'
 import { webWording } from './wording.tsx'
 
-/** 建议要做的事；含外部内容的为 null，只给编号，全文在建议页看（与项目页、看板一致）。 */
+/** 建议要做的事（已遮蔽）；含外部内容的为 null，只给编号，全文在建议页看（与项目页、看板一致）。 */
 export const suggestionGoal = (
   ledger: Pick<LedgerStore, 'inboxItemProvenance'>,
   s: SuggestionRecord,
+  hide: (text: string) => string,
 ): string | null =>
   s.payload.provenance || ledger.inboxItemProvenance(`sug.${s.id}`)
     ? null
-    : sanitizeExternal(
-        s.payload.kind === 'kb_diff' ? `知识修改：${s.payload.kb_diff.path}` : s.payload.task.goal,
+    : hide(
+        sanitizeExternal(
+          s.payload.kind === 'kb_diff'
+            ? `知识修改：${s.payload.kb_diff.path}`
+            : s.payload.task.goal,
+        ),
       )
 
 /**
@@ -135,7 +140,7 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
         .filter((s) => s.payload.from_task === task.id)
         .map((s) => ({
           id: s.id,
-          goal: suggestionGoal(ledger, s),
+          goal: suggestionGoal(ledger, s, hide),
           state: s.state,
           at: s.created_at,
         }))

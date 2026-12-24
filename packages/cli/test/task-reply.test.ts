@@ -11,6 +11,7 @@ import {
 } from '@raindown/core'
 import { type RunningHub, runHub } from '@raindown/hub'
 import { type RunningNode, startNode } from '@raindown/node'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
@@ -74,8 +75,16 @@ async function until(id: string, pred: (t: TaskView) => boolean, what: string) {
   }
 }
 
-const cli = async (...args: string[]) => {
-  const out = await runCli(['task', 'reply', ...args, '--json'], commands)
+/** 现在这一问的序号，照使用者的做法从任务详情里取。 */
+const asked = async (id: string) => {
+  const shown = await client().showTask(id)
+  return askedSeq(shown.ok ? shown.data.events : [])
+}
+const cli = async (id: string, ...args: string[]) => {
+  const out = await runCli(
+    ['task', 'reply', id, ...args, '--block-seq', String(await asked(id)), '--json'],
+    commands,
+  )
   return { code: out.exitCode, doc: JSON.parse(out.stdout) }
 }
 
@@ -143,8 +152,8 @@ describe('task_reply', () => {
   })
 
   test('用法错误：approve 与 deny 同时给出、批准附带文字、什么都没给', async () => {
-    for (const args of [['t-x', '--approve', '--deny'], ['t-x', '--approve', '好的'], ['t-x']]) {
-      const r = await cli(...args)
+    for (const args of [['--approve', '--deny'], ['--approve', '好的'], []]) {
+      const r = await cli('t-x', ...args)
       expect(r.code).toBe(2)
       expect(r.doc.error.code).toBe('invalid_arguments')
     }
@@ -168,13 +177,24 @@ describe('task_reply', () => {
       await mcp.close()
     }
     const viaCli = await runCli(
-      ['task', 'reply', id, '--approve', '--actor', 'agent:worker', '--json'],
+      [
+        'task',
+        'reply',
+        id,
+        '--approve',
+        '--block-seq',
+        String(await asked(id)),
+        '--actor',
+        'agent:worker',
+        '--json',
+      ],
       commands,
     )
     expect(viaCli.exitCode).toBe(1)
     expect(JSON.parse(viaCli.stdout).error.code).toBe('user_only')
     // 绕过操作直接调用中枢：中枢也拒绝非 user 的回复。
     const direct = await new HubClient({ home, actor: 'agent:worker' }).replyTask(id, {
+      block_seq: await asked(id),
       kind: 'approve',
     })
     expect(direct.ok ? 'ok' : direct.error.code).toBe('user_only')
@@ -182,7 +202,7 @@ describe('task_reply', () => {
     // 人可以批准。
     const viaOp = await invokeOperation(
       taskReplyOp,
-      { id, approve: true },
+      { id, approve: true, block_seq: await asked(id) },
       { home, actor: 'user', via: 'cli' },
     )
     expect(viaOp.ok).toBe(true)

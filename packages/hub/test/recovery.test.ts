@@ -8,6 +8,7 @@ import { createTaskService } from '../src/ledger/tasks.ts'
 import { recoveryForTask } from '../src/nodes/recovery.ts'
 import { createNodeService } from '../src/nodes/service.ts'
 import { createTaskTokenAuthority } from '../src/server/lease-tokens.ts'
+import { askedSeq } from './asked-seq.ts'
 import { anyRole, asManaged, contractInput, must } from './ledger-helpers.ts'
 import { FakeClock } from './server-fixtures.ts'
 
@@ -311,7 +312,15 @@ test('普通提问回复重排不附恢复提示，也不继承更早派工的�
       session: 'session-2',
     }),
   )
-  must(ctx.tasks().replyTask(ctx.task.id, { kind: 'text', text: '标题A' }, { actor: 'user' }))
+  must(
+    ctx
+      .tasks()
+      .replyTask(
+        ctx.task.id,
+        { block_seq: askedSeq(ctx.ledger().taskEvents(ctx.task.id)), kind: 'text', text: '标题A' },
+        { actor: 'user' },
+      ),
+  )
   const answered = await ctx.grant()
   expect(answered.resume).toMatchObject({ session: 'session-2', reply: { text: '标题A' } })
   expect(answered).not.toHaveProperty('recovery')
@@ -326,7 +335,15 @@ test('提问等待期间节点失联，带回复重排仍须附恢复提示', as
       blocked: { reason: 'question', message: '用哪个标题？' },
     }),
   )
-  must(ctx.tasks().replyTask(ctx.task.id, { kind: 'text', text: '标题A' }, { actor: 'user' }))
+  must(
+    ctx
+      .tasks()
+      .replyTask(
+        ctx.task.id,
+        { block_seq: askedSeq(ctx.ledger().taskEvents(ctx.task.id)), kind: 'text', text: '标题A' },
+        { actor: 'user' },
+      ),
+  )
   await ctx.clock.advance(60_001)
   expect(ctx.nodes().expireDue()).toBe(1)
   const answered = await ctx.grant()

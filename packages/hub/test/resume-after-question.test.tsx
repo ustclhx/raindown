@@ -1,12 +1,13 @@
-/** @jsxImportSource hono/jsx */
 import { afterEach, describe, expect, test } from 'bun:test'
-import { reportShowOp } from '@raindown/core'
+import { join } from 'node:path'
+import { reportShowOp, taskReplyOp } from '@raindown/core'
+import { createSourceService } from '../src/data/sources.ts'
 import { createInboxReactor, type EventInput } from '../src/index.ts'
-import { ProjectNames } from '../src/ui/project-names.ts'
-import { ReportPage } from '../src/ui/report-views.tsx'
+import { askedSeq } from './asked-seq.ts'
 import { type Env, QUESTION_OPTIONS, REGISTERED, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { cliShow } from './no-sign-off-wording.ts'
+import { testToken } from './server-fixtures.ts'
 import { type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -18,6 +19,8 @@ import { visibleText, webWordingProblems } from './web-wording.ts'
 const BOT = 2
 const READER = 6
 const PLAIN = { owner_sign_off: false, assignee: 'bot' }
+/** 日报里一问最多多长（`reports/daily.ts` 的 `QUESTION_TEXT_MAX`）。 */
+const QUESTION_MAX = 200
 const NOTE = 'bot 提过问，没在 Raindown 等到回答'
 const envs: UiEnv[] = []
 afterEach(() => {
@@ -31,6 +34,31 @@ async function setup() {
         file: { name: '外部读者', kind: 'automated', workspaces: [WS], reads_external: true },
         creds: [READER],
       },
+    },
+    // 日报页要用的：这组测试没有数据源，也不经网页建项目、上传。
+    ui: (x) => {
+      const unused = () => {
+        throw new Error('这组测试用不到')
+      }
+      const tokens = x.tokens as NonNullable<typeof x.tokens>
+      const sources = createSourceService({
+        home: x.home,
+        tokens,
+        store: unused,
+        readsExternal: () => false,
+        now: x.clock,
+      })
+      return {
+        now: () => x.clock.peek(),
+        sources: {
+          sources,
+          createProject: unused,
+          store: unused,
+          prepareWrite: unused,
+          keyFile: () => join(x.home, 'no-key'),
+          reports: x.reports,
+        },
+      }
     },
   })
   envs.push(e)
@@ -64,7 +92,15 @@ async function held(e: UiEnv, over: Body = PLAIN, n = BOT) {
   return { id: task.id, claimId, report, say }
 }
 const answer = async ({ e }: UiEnv, id: string) =>
-  expect((await e.post(`/v1/tasks/${id}/reply`, { kind: 'text', text: 'A' })).status).toBe(200)
+  expect(
+    (
+      await e.post(`/v1/tasks/${id}/reply`, {
+        block_seq: askedSeq(e.store.taskEvents(id)),
+        kind: 'text',
+        text: 'A',
+      })
+    ).status,
+  ).toBe(200)
 /** 任务自己的事件；收件箱条目的开关是反应器随后写的。 */
 const taskEvents = (e: Pick<Env, 'store'>, id: string) =>
   e.store.taskEvents(id).filter((x) => x.type.startsWith('task.'))
@@ -129,12 +165,25 @@ describe('没等回答又来上报', () => {
     }
   })
 
-  test('本人自己领的：记为接着做，不记成回答', async () => {
+  test('本人自己领的：提问后网页仍能交结果，记为接着做，不记成回答；被拒时保留写好的内容', async () => {
     const e = await setup()
     const task = await e.create({ owner_sign_off: false })
     const claim_id = await e.claim(task.id)
     await e.report(task.id, { claim_id, ...question() })
-    expect((await e.report(task.id, { claim_id, ...ready })).status).toBe(200)
+    const asking = await page(e, `/ui/tasks/${task.id}`)
+    for (const form of ['reply', 'submit']) expect(asking.html).toContain(`data-form="${form}"`)
+    expect(asking.text).toContain('或者不等回答，直接交结果')
+    // 必填项没写：不写账本，仍卡住，写好的摘要还在表单里。
+    const missing = await unwritten(e, () =>
+      e.webSubmit(task.id, { _summary: '写到一半的摘要', 'field.output': '' }),
+    )
+    expect(missing.status).toBeGreaterThanOrEqual(400)
+    expect(missing.html).toContain('写到一半的摘要')
+    expect(missing.html).toContain('data-form="submit"')
+    expect(status(e, task.id)).toBe('blocked')
+
+    expect((await e.webSubmit(task.id)).status).toBe(303)
+    expect(status(e, task.id)).toBe('done')
     const resumed = e.events(task.id).find((x) => x.type === 'task.unblocked')
     expect([resumed?.actor, resumed?.payload]).toEqual(['user', { resumed: true }])
     expect(e.store.taskReplies(task.id)).toEqual([])
@@ -195,7 +244,7 @@ describe('不写账本的几种', () => {
   })
 })
 
-test('试单提问后再交单仍返回 not_running', async () => {
+test('试单提问后不能接着做：上报接口拒绝，直接写账本的批次也拒绝', async () => {
   const e = await setup()
   const started = await e.trials?.start('bot')
   if (!started?.ok) throw new Error('试单没有开始')
@@ -207,8 +256,102 @@ test('试单提问后再交单仍返回 not_running', async () => {
   const say = (body: Body) =>
     e.roleCall(BOT, 'POST', `/v1/tasks/${id}/report`, { claim_id, ...body })
   expect((await say(question())).status).toBe(200)
-  const r = await unwritten(e, () => say(failed))
-  expect(r.body.error.code).toBe('not_running')
+  for (const body of [ready, failed]) {
+    const r = await unwritten(e, () => say(body))
+    expect(r.body.error.code).toBe('not_running')
+  }
+  const base = { task_id: id, workspace: e.store.getTask(id)?.workspace as string }
+  const direct = await unwritten(e, async () =>
+    e.store.appendMany(
+      [
+        { ...base, type: 'task.unblocked', payload: { resumed: true } },
+        { ...base, type: 'task.failed', payload: { message: '算了' } },
+      ],
+      { actor: 'role:bot' },
+    ),
+  )
+  expect(direct.ok ? null : direct.error.code).toBe('invalid_transition')
+  expect(status(e, id)).toBe('blocked')
+})
+
+describe('回答只算给看到的那一问', () => {
+  const STALE = '它又问了新的问题'
+  /** 使用者看着第一问时，bot 又问了一问。 */
+  async function askedTwice(second: Body) {
+    const e = await setup()
+    const t = await held(e)
+    const first = await t.say(question())
+    await e.reactor?.idle()
+    const old = await e.get(`/ui/tasks/${t.id}`)
+    return { e, t, first: first.seq as number, old, again: () => t.say(second) }
+  }
+
+  test('网页：旧页面上的回答不发出去，写的字还在，显示现在这一问；看过再答就行', async () => {
+    const { e, t, old, again } = await askedTwice(question('配图用哪张？'))
+    await again()
+    const _block = e.hidden(old.html, '_block')
+    const path = `/ui/tasks/${t.id}/reply`
+    for (const form of [
+      { _block, _text: '就用短的那个' },
+      { _block, _option: 'A', _text: '就用短的那个' },
+      { _text: '就用短的那个' },
+    ]) {
+      const r = await unwritten(e, () => e.post(path, form))
+      expect(r.status).toBe(409)
+      const text = visibleText(unescapeHtml(r.html))
+      for (const s of [STALE, '配图用哪张？']) expect(text).toContain(s)
+      expect(/<textarea id="f-reply"[^>]*>([^<]*)</.exec(r.html)?.[1]).toBe('就用短的那个')
+      expect(webWordingProblems(r.html).map((p) => p.word)).toEqual([])
+    }
+    const now = await e.get(`/ui/tasks/${t.id}`)
+    expect(
+      (await e.post(path, { _block: e.hidden(now.html, '_block'), _option: 'B' })).status,
+    ).toBe(303)
+    expect(e.store.taskReplies(t.id)).toMatchObject([{ text: 'B' }])
+  })
+
+  test('收件箱、接口、命令行：题面和选项一字不差、只换了推荐项也认得出，拒绝时给出现在这一问的序号', async () => {
+    const { e, t, first, again } = await askedTwice({ ...question(), recommended: 'B' })
+    // 新提问刚入账、收件箱还没来得及关掉旧条目的那一刻。
+    e.reactor?.stop()
+    const second = (await again()).seq as number
+    const path = `/v1/tasks/${t.id}/reply`
+    const text = 'A'
+    const cli = {
+      home: e.home,
+      actor: 'user',
+      via: 'cli' as const,
+      token: testToken,
+      fetch: async (req: Request) => e.app.fetch(req),
+    }
+    await unwritten(e, async () => {
+      const acted = await e.e.post(`/v1/inbox/blk.${first}/act`, { action: 'reply', text })
+      const api = await e.e.post(path, { kind: 'text', text, block_seq: first })
+      for (const r of [acted, api]) {
+        expect([r.status, r.body.error.code]).toEqual([409, 'stale_question'])
+        expect(r.body.error.message).toContain('现在问的是：标题用哪个？')
+        expect(r.body.error.details).toEqual({ block_seq: second })
+      }
+      const run = await taskReplyOp.run({ id: t.id, text, block_seq: first }, cli)
+      expect(run.ok ? null : run.error.code).toBe('stale_question')
+      expect((await e.e.post(path, { kind: 'text', text })).status).toBe(400)
+    })
+    expect(cliShow(await e.show(t.id))).toContain(
+      `raindown task reply ${t.id} <回答> --block-seq ${second}`,
+    )
+    expect((await taskReplyOp.run({ id: t.id, text, block_seq: second }, cli)).ok).toBe(true)
+  })
+
+  test('现在这一问带外部内容：报错里不带原文，只说到任务页看', async () => {
+    const e = await setup()
+    const t = await held(e, { owner_sign_off: false, assignee: 'reader', readonly: true }, READER)
+    const { seq } = await t.say(question())
+    await t.say(question('外部原文？'))
+    const r = await e.e.post(`/v1/tasks/${t.id}/reply`, { kind: 'text', text: 'A', block_seq: seq })
+    expect(r.body.error.code).toBe('stale_question')
+    expect(r.body.error.message).toContain('到任务页看')
+    expect(JSON.stringify(r.body)).not.toContain('外部原文')
+  })
 })
 
 describe('账本核对', () => {
@@ -317,25 +460,7 @@ describe('日报', () => {
     expect(JSON.stringify(report)).not.toContain('第二问')
     const asked = '一共 2 问，最后一问：“第二问？ 带换行”'
     expect(await cli(e)).toContain(`写标题（${t.id}）（${NOTE}：${asked}）`)
-    const html = String(
-      <ReportPage
-        model={{
-          date: report.date,
-          today: true,
-          report,
-          prev: null,
-          next: null,
-          latest: null,
-          reportTime: '08:30',
-          projects: new ProjectNames([]),
-          names: new Map(),
-          titles: new Map(),
-          questions: new Map(Object.entries(e.reports.taskQuestions(report))),
-          outcomes: new Map(),
-        }}
-      />,
-    )
-    const text = visibleText(unescapeHtml(html))
+    const { html, text } = await page(e, `/ui/reports/${report.date}`)
     expect(html).toContain(`href="/ui/tasks/${t.id}"`)
     expect(text).toContain(NOTE)
     expect(text).toContain(asked)
@@ -349,9 +474,56 @@ describe('日报', () => {
     const asked = e.reports.taskQuestions(await e.reports.today())[t.id]
     expect(asked).toMatchObject({ count: 1, external: true })
     expect(asked?.text).not.toContain('\u202e')
+    const daily = (await page(e, `/ui/reports/${(await e.reports.today()).date}`)).html
+    const folded = /<details class="external"[\s\S]*?<\/details>/.exec(daily)?.[0]
+    expect(folded).toContain('照这个做吗？')
+    expect(daily.replace(folded ?? '', '')).not.toContain('照这个做吗？')
     const { html } = await page(e, `/ui/tasks/${t.id}`)
     const section = html.split('data-section="resumed"')[1]?.split('</section>')[0]
     expect(section).toContain('<details class="external"')
+  })
+
+  test('标题和那一问显示前再遮一遍：藏着零宽字符的、提问之后才登记的、正好在截断处的都不露', async () => {
+    const e = await setup()
+    const late = ['late', 'vexu', 'grib', 'nolt'].join('-')
+    const split = `${REGISTERED.slice(0, 6)}\u200b${REGISTERED.slice(6)}`
+    const reader = { owner_sign_off: false, assignee: 'reader', readonly: true }
+    const asks: [Body, number, string][] = [
+      [reader, READER, `用 ${split} 吗？`],
+      [{ ...PLAIN, goal: `标题带 ${late}` }, BOT, `用 ${late} 吗？`],
+      // 截断处正好落在值的中间。
+      [PLAIN, BOT, `${'长'.repeat(QUESTION_MAX - 8)}${late}`],
+    ]
+    for (const [over, n, text] of asks) {
+      const t = await held(e, over, n)
+      await t.say(question(text))
+      await t.say(ready)
+    }
+    e.redactor.add('test/late', late)
+    const { date } = await e.reports.today()
+    const today = [
+      JSON.stringify((await e.call('GET', '/v1/reports/daily?today=true')).body),
+      await cli(e),
+      (await page(e, `/ui/reports/${date}`)).html,
+    ]
+    // 第二天出日报之后，看已存的那一份。
+    e.clock.advance(24 * 3_600_000)
+    expect(await e.reports.fire(e.clock.peek())).toBe(true)
+    const stored = e.reports.latest()?.date
+    const saved = await e.call('GET', `/v1/reports/daily?date=${stored}`)
+    expect(saved.body.data.report.tasks.auto_accepted.count).toBe(3)
+    const shown = await reportShowOp.human?.(saved.body.data)
+    const all = [
+      ...today,
+      JSON.stringify(saved.body),
+      shown ?? '',
+      (await page(e, `/ui/reports/${stored}`)).html,
+    ]
+    for (const out of all) {
+      expect(out).toContain('吗？')
+      for (const leaked of [REGISTERED, split, late, late.slice(0, 6)])
+        expect(out).not.toContain(leaked)
+    }
   })
 
   test('答过才交的、只报过卡住的：和原来的写法相同', async () => {

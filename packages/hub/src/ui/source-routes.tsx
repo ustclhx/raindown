@@ -735,15 +735,8 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
               reportTime: reportTime(),
               projects: await projectNames(),
               names,
-              titles: new Map(
-                Object.entries(reports.taskTitles(report)).map(([id, t]) => [id, hide(t)]),
-              ),
-              questions: new Map(
-                Object.entries(reports.taskQuestions(report)).map(([id, q]) => [
-                  id,
-                  { ...q, text: hide(q.text) },
-                ]),
-              ),
+              titles: new Map(Object.entries(reports.taskTitles(report))),
+              questions: new Map(Object.entries(reports.taskQuestions(report))),
               outcomes: report?.outcomes
                 ? (deps.outcomes?.report(report.outcomes.map((o) => o.record)) ?? new Map())
                 : new Map(),

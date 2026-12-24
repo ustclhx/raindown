@@ -19,6 +19,7 @@ import {
   type LedgerStore,
   TRIAL_TITLE_PREFIX,
 } from '../src/index.ts'
+import { askedSeq } from './asked-seq.ts'
 import { inboxRig, local } from './channel-fixtures.ts'
 import { deliveryEnv, type Env, ROLES } from './delivery-fixtures.ts'
 import { claimIdOf, WS as LEDGER_WS, must, stepClock, tempLedger } from './ledger-helpers.ts'
@@ -111,7 +112,11 @@ async function setup() {
     await idle()
   }
   const answer = async (id: string, text: string) => {
-    const r = await e.post(`/v1/tasks/${id}/reply`, { kind: 'text', text })
+    const r = await e.post(`/v1/tasks/${id}/reply`, {
+      block_seq: askedSeq(e.store.taskEvents(id)),
+      kind: 'text',
+      text,
+    })
     if (r.status !== 200) throw new Error(JSON.stringify(r.body))
     await idle()
   }

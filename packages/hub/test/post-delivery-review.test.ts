@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { openDatabase, raindownPaths } from '@raindown/core'
 import type { ReviewTrigger } from '../src/automation/review.ts'
+import { askedSeq } from './asked-seq.ts'
 import { cliShow, signOffWordingProblems } from './no-sign-off-wording.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import { unescapeHtml } from './ui-fixtures.ts'
@@ -363,7 +364,11 @@ describe('审查任务交了就结束', () => {
     )
     expect(opened.length).toBe(1)
     const item = opened[0]?.payload.item_id as string
-    const reply = await env.user('POST', `/v1/tasks/${r}/reply`, { kind: 'text', text: '第三节' })
+    const reply = await env.user('POST', `/v1/tasks/${r}/reply`, {
+      block_seq: askedSeq((await env.events()).filter((e) => e.task_id === r)),
+      kind: 'text',
+      text: '第三节',
+    })
     expect(reply.status).toBe(200)
     expect((await taskOf(env, r)).status).toBe('running')
     const sent = await env.report(r, REVIEWER, reviewSheet(claim))

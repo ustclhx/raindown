@@ -78,10 +78,13 @@ raindown task show <任务编号>               # 一张任务的详情
 下面几个地方回复，效果一样：
 
 ```sh
-raindown task reply <任务编号> "用方案 A，不要动数据库"   # 回答提问，或告诉它接着怎么做
-raindown task reply <任务编号> --approve                 # 批准
-raindown task reply <任务编号> --deny "先别装新的依赖"     # 拒绝，理由可以不写
+raindown task show <任务编号>                                              # 看问的是什么，"回答"一行带着序号
+raindown task reply <任务编号> "用方案 A，不要动数据库" --block-seq <序号>   # 回答提问，或告诉它接着怎么做
+raindown task reply <任务编号> --approve --block-seq <序号>                 # 批准
+raindown task reply <任务编号> --deny "先别装新的依赖" --block-seq <序号>     # 拒绝，理由可以不写
 ```
+
+序号说明你答的是哪一问；看题之后它又问了新的问题，这次的回答不会发出去，看过再答即可。
 
 - `raindown inbox act <短编号> reply "……"`，批准和拒绝把 `reply` 换成 `approve`、`deny`；短编号就是 `raindown inbox` 第一列。
 - 网页的任务页：能回复、批准或驳回、重试，只显示这时候能做的。从看板"等你"一组点"去处理"就到。

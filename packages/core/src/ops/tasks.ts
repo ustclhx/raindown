@@ -180,7 +180,7 @@ export const taskShowOp = defineOperation({
       `阶段：${task.stage ? TASK_STAGE_LABELS[task.stage] : '—'}${stageNoteSuffix(task)}`,
       `合同：${JSON.stringify(task.contract, null, 2)}`,
       `授权依据：${task.mandate ? JSON.stringify(task.mandate, null, 2) : task.contract.kind === 'delivery' && task.contract.trial ? '不适用（试单任务由 Raindown 自动建立）' : '未记录（旧任务）'}`,
-      ...(task.blocked ? [`卡住原因：${task.blocked.message}`] : []),
+      ...(task.blocked ? [`卡住原因：${task.blocked.message}`, ...replyHint(task, events)] : []),
       ...(task.result
         ? [
             `结果：${task.result.summary}`,
@@ -197,6 +197,14 @@ export const taskShowOp = defineOperation({
     ].join('\n')
   },
 })
+
+/** 怎么回答现在这一问：序号要照抄；领取到期不接受回答，不写。 */
+function replyHint(task: ShowTaskData['task'], events: ShowTaskData['events']): string[] {
+  const seq = events.findLast((e) => e.type === 'task.blocked')?.seq
+  return seq === undefined || task.blocked?.reason === 'claim_expired'
+    ? []
+    : [`回答：raindown task reply ${task.id} <回答> --block-seq ${seq}`]
+}
 
 const renderAttempts = (attempts: ShowTaskData['attempts']) =>
   renderTable(attempts, [
@@ -268,6 +276,9 @@ export const taskReplyInput = z
       .meta({ description: '回复文字；与 deny 同时给出时作为拒绝理由' }),
     approve: z.boolean().optional().meta({ description: '批准等待中的授权请求' }),
     deny: z.boolean().optional().meta({ description: '拒绝等待中的授权请求' }),
+    block_seq: z.number().int().min(1).meta({
+      description: '答的是哪一问的序号，task show 里写着；它又问了新的问题时不会答错',
+    }),
   })
   .superRefine((v, ctx) => {
     if (v.approve && v.deny) {
@@ -286,9 +297,10 @@ export type TaskReplyInput = z.infer<typeof taskReplyInput>
 
 /** 操作输入 → 协议请求体。 */
 export function replyRequestOf(input: TaskReplyInput): ReplyTaskRequest {
-  if (input.approve) return { kind: 'approve' }
-  if (input.deny) return { kind: 'deny', ...(input.text === undefined ? {} : { text: input.text }) }
-  return { kind: 'text', text: input.text as string }
+  const { block_seq, text } = input
+  if (input.approve) return { kind: 'approve', block_seq }
+  if (input.deny) return { kind: 'deny', block_seq, ...(text === undefined ? {} : { text }) }
+  return { kind: 'text', block_seq, text: text as string }
 }
 
 export const taskUnsubscribeOp = defineOperation({
@@ -312,7 +324,8 @@ export const taskUnsubscribeOp = defineOperation({
 export const taskReplyOp = defineOperation({
   name: 'task_reply',
   cli: 'task reply',
-  summary: '回复卡住的任务：文字、--approve 或 --deny（可附理由）',
+  summary:
+    '回复卡住的任务：文字、--approve 或 --deny（可附理由）；--block-seq 写答的是哪一问，从 task show 里取',
   input: taskReplyInput,
   positional: ['id', 'text'],
   userOnly: true,

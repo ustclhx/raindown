@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import { rejectsField } from '../src/node.ts'
 import { type Bench, bench, fake } from './harness.ts'
 
@@ -26,6 +27,7 @@ test('卡住但持有租约的任务仍占名额：后面的排队，回复后�
   expect(b.task(second).status).toBe('queued')
   expect(b.node.active()).toBe(1)
   const replied = await b.api<{ ok: boolean }>('POST', `/v1/tasks/${first}/reply`, {
+    block_seq: askedSeq(b.ledger.taskEvents(first)),
     kind: 'text',
     text: 'main',
   })

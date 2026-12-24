@@ -27,6 +27,7 @@ import {
   quotedCapability,
   RETRYABLE_BLOCKED_REASONS,
   type RegisteredSecrets,
+  type ReplyTaskRequest,
   type Result,
   readSource,
   type SheetProblem,
@@ -486,6 +487,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     error?: PageError | null
     submit?: Omit<SubmitFormModel, 'claim_id' | 'key'> | null
     decision?: DecisionDraft | null
+    /** 回答没发出去时写着的文字。 */
+    reply?: string
     /** 换手失败后回填的留言与所选角色（勾选框不回填）。 */
     handoff?: { note: string; to: string } | null
     /** 换手成功后跳回来时，地址里带的刚作废的结果单编号（核对确实已因换手作废才显示）。 */
@@ -597,12 +600,11 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const terminal = ['done', 'failed', 'cancelled'].includes(task.status)
     const stage = terminal ? null : stageFromEvents(task, events, stageEvidence(ledger, task))
     let blocked: BlockedInfo | null = null
-    let blockSeq: number | undefined
     if (task.status === 'blocked') {
       const latest = events.findLast((e) => e.type === 'task.blocked')
-      blockSeq = latest?.seq
       const p = latest?.type === 'task.blocked' ? latest.payload : null
       blocked = {
+        seq: latest?.seq ?? 0,
         reason: task.blocked?.reason ?? p?.reason ?? 'other',
         message: blockedMessage(task.blocked?.message ?? p?.message ?? ''),
         question: p?.question ?? null,
@@ -623,7 +625,11 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const delivery = task.contract.kind === 'delivery'
     const claim = task.claim
     const canSubmit =
-      delivery && task.status === 'running' && claim !== null && claim.claimant === WEB_ACTOR
+      delivery &&
+      (task.status === 'running' ||
+        (task.status === 'blocked' && task.blocked?.reason !== 'claim_expired')) &&
+      claim !== null &&
+      claim.claimant === WEB_ACTOR
     const submitBase = extra.submit ?? {
       summary: '',
       values: new Map<string, string>(),
@@ -803,9 +809,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       resumed: clean(resumed),
       // 已回复、已请求取消的不再等你，不给操作；重试与中枢的核对一致：仍被节点占着的不能重试。
       managed:
-        !delivery && blockSeq !== undefined && isWaitingHumanStage(stage)
+        !delivery && blocked !== null && isWaitingHumanStage(stage)
           ? {
-              blockSeq,
               approval: acceptedReplyKinds(
                 task.blocked?.reason,
                 task.blocked?.prior_reason,
@@ -815,6 +820,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
                 RETRYABLE_BLOCKED_REASONS.some((r) => r === task.blocked?.reason),
             }
           : null,
+      reply_draft: extra.reply ?? '',
       attempts: foldTaskAttempts(task, events),
       result:
         task.contract.kind === 'managed'
@@ -934,10 +940,10 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       const s = ledger.getSuggestion(id)
       if (!s) return plain
       // 含外部内容的建议只写固定说明，与看板、项目页一致。
-      const name = suggestionGoal(ledger, s) ?? '含外部内容的建议'
+      const name = suggestionGoal(ledger, s, hide) ?? '含外部内容的建议'
       return {
         kind: '建议',
-        name: firstLine(hide(name)),
+        name: firstLine(name),
         href: `/ui/suggestions/${encodeURIComponent(id)}`,
       }
     }
@@ -1033,10 +1039,10 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   }
 
   /** 写入失败：重渲染任务页并显示原因；任务已不存在时 404。 */
-  const failed = (c: Context, id: string, error: Failure) => {
+  const failed = (c: Context, id: string, error: Failure, extra: TaskExtra = {}) => {
     const task = ledger.getTask(id)
     if (!task) return notFound(c)
-    return renderTask(c, task, failureStatus(error), { error: pageError(error) })
+    return renderTask(c, task, failureStatus(error), { ...extra, error: pageError(error) })
   }
 
   /**
@@ -1268,21 +1274,20 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   write('/tasks/:id/reply', SMALL_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
-    // 同一任务可以连续请求授权，旧页面上的决定只能用于打开页面时的那一次。
-    if (
-      task.contract.kind === 'managed' &&
-      task.status === 'blocked' &&
-      (task.cancel_requested ||
-        Number(formValue(form, '_block')) !== ledger.latestTaskEvent(task.id, 'task.blocked')?.seq)
-    ) {
+    if (task.contract.kind === 'managed' && task.status === 'blocked' && task.cancel_requested) {
       return renderTask(c, task, 409, {
         error: {
           code: 'invalid_transition',
           message: '这次请求已经变了，请查看当前内容后重新决定。',
           problems: [],
         },
+        reply: formValue(form, '_text') ?? '',
       })
     }
+    // 同一任务可以连着问，旧页面上的回答只能用于打开页面时的那一问，由任务服务核对。
+    // 没带或带错的当作旧页面：提问之前总有建任务那条，序号不会是 1。
+    const block = Number(formValue(form, '_block'))
+    const block_seq = Number.isInteger(block) && block > 0 ? block : 1
     const option = formValue(form, '_option')
     // 带标记的问题只提交选项位置，正文里不放未经清洗的标签。
     const label =
@@ -1294,10 +1299,14 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const kind = formValue(form, '_kind')
     const r = deps.tasks.replyTask(
       task.id,
-      kind === undefined ? { kind: 'text', ...(text.trim() ? { text } : {}) } : { kind },
+      (kind === undefined
+        ? { kind: 'text', block_seq, ...(text.trim() ? { text } : {}) }
+        : { kind, block_seq }) as ReplyTaskRequest,
       { actor: WEB_ACTOR, via: 'web' },
     )
-    return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
+    return r.ok
+      ? done(c, task.id)
+      : failed(c, task.id, r.error, { reply: formValue(form, '_text') ?? '' })
   })
 
   write('/tasks/:id/accept', SMALL_FORM_MAX_BYTES, async (c, form) => {

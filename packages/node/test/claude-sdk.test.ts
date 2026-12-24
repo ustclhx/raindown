@@ -31,6 +31,7 @@ import {
   taskResult,
 } from '@raindown/core'
 import { DEFAULT_ROLE_FILES } from '../../core/src/role-templates.ts'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import { deliveryEnv, WS } from '../../hub/test/delivery-fixtures.ts'
 import { buildOptions, claudeSdkPermissions, seatbeltSpawner } from '../src/claude-sdk.ts'
 import {
@@ -271,7 +272,10 @@ async function sdkBench(
 }
 
 const reply = (b: Bench, id: string, body: unknown) =>
-  b.api<{ ok: boolean; error?: { code: string } }>('POST', `/v1/tasks/${id}/reply`, body)
+  b.api<{ ok: boolean; error?: { code: string } }>('POST', `/v1/tasks/${id}/reply`, {
+    block_seq: askedSeq(b.ledger.taskEvents(id)),
+    ...(body as object),
+  })
 
 const MIN = 60_000
 

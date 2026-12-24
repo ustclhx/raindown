@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { NO_ADAPTER_CAPABILITIES, ok, type Result } from '@raindown/core'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import {
   ActivityQueue,
   type DeliverResult,
@@ -335,6 +336,7 @@ describe('必须问本人', () => {
     })
     t.git.git(['config', 'core.sshCommand', 'evil'])
     const r = await t.bench.api<{ ok: boolean }>('POST', `/v1/tasks/${t.id}/reply`, {
+      block_seq: askedSeq(t.bench.ledger.taskEvents(t.id)),
       kind: 'approve',
     })
     expect(r.ok).toBe(true)

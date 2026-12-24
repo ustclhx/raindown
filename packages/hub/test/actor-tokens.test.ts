@@ -24,6 +24,7 @@ import {
   runHub,
   sha256Hex,
 } from '../src/index.ts'
+import { askedSeq } from './asked-seq.ts'
 import { boundRecord, boundSecret, writeRegistry } from './roles-fixtures.ts'
 
 const roots: string[] = []
@@ -686,7 +687,7 @@ describe('节点身份的权限范围', () => {
       ['/v1/tasks', contract],
       ['/v1/tasks', { ...contract, role: 'reviewer' }],
       [`/v1/tasks/${theirs.taskId}/cancel`, {}],
-      [`/v1/tasks/${mine.taskId}/reply`, { kind: 'approve' }],
+      [`/v1/tasks/${mine.taskId}/reply`, { block_seq: 1, kind: 'approve' }],
       ['/v1/hub/rebuild', {}],
       ['/v1/nodes', undefined],
       ['/v1/events', undefined],
@@ -947,7 +948,11 @@ describe('只有用户能做的操作', () => {
     })
     expect(renewed.status).toBe(200)
     const before = await seq()
-    const r = await call(`/v1/tasks/${taskId}/reply`, { actor: 'codex', body: { kind: 'approve' } })
+    const asked = askedSeq((await call(`/v1/tasks/${taskId}`)).body.data?.events as never)
+    const r = await call(`/v1/tasks/${taskId}/reply`, {
+      actor: 'codex',
+      body: { block_seq: asked, kind: 'approve' },
+    })
     expect(r).toMatchObject({ status: 403, body: { error: { code: 'user_only' } } })
     expect(await seq()).toBe(before)
     const shown = (await call(`/v1/tasks/${taskId}`)).body.data as {
@@ -957,7 +962,9 @@ describe('只有用户能做的操作', () => {
       status: 'blocked',
       blocked: { reason: 'awaiting_approval' },
     })
-    const byUser = await call(`/v1/tasks/${taskId}/reply`, { body: { kind: 'approve' } })
+    const byUser = await call(`/v1/tasks/${taskId}/reply`, {
+      body: { block_seq: asked, kind: 'approve' },
+    })
     expect(byUser.status).toBe(200)
   })
 

@@ -8,7 +8,7 @@ import {
 } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 import type { TaskService } from '../ledger/tasks.ts'
-import { ownerOnlyInboxItem } from './reactor.ts'
+import { holdSourceSeq, ownerOnlyInboxItem } from './reactor.ts'
 import { readInboxItem } from './read.ts'
 
 export interface InboxActionDeps {
@@ -69,7 +69,11 @@ export async function actOnInbox(
         }
         const result = tasks.replyTask(
           item.task_id,
-          { kind: action === 'reply' ? 'text' : action, ...(text ? { text } : {}) },
+          {
+            kind: action === 'reply' ? 'text' : action,
+            block_seq: holdSourceSeq(item.id),
+            ...(text ? { text } : {}),
+          },
           { actor, via },
         )
         if (!result.ok) return result

@@ -12,6 +12,7 @@ import {
   taskShowOp,
 } from '@raindown/core'
 import { type LedgerStore, openLedger, type RunningHub, runHub } from '@raindown/hub'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import { callJson, connect, initTempHome } from '../../mcp/test/helpers.ts'
 import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
@@ -291,7 +292,14 @@ describe('提问与回答', () => {
     })
     expect(asked.exit).toBe(0)
     expect(store().getTask(id)?.blocked?.reason).toBe('question')
-    const out = await human('task', 'reply', id, 'A')
+    const out = await human(
+      'task',
+      'reply',
+      id,
+      'A',
+      '--block-seq',
+      String(askedSeq(store().taskEvents(id))),
+    )
     expect(out.exitCode).toBe(0)
     expect(out.stdout).toContain('回复已送达，任务继续进行')
     expect(out.stdout).not.toContain('重新排队')

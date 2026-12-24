@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { type DeliveredReply, NO_ADAPTER_CAPABILITIES, ok, type Result } from '@raindown/core'
 import { createInboxReactor } from '@raindown/hub'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import {
   ActivityQueue,
   type ExecutorOutcome,
@@ -103,7 +104,13 @@ test('送达确认的响应丢失、重试时中枢已进入新回合：幂等�
   expect(b.node.active()).toBe(1)
   expect(blockReports).toHaveLength(1)
   expect(b.events(id).filter((event) => event.type === 'task.blocked')).toEqual(blocks)
-  expect(b.tasks.replyTask(id, { kind: 'approve' }, { actor: 'user' }).ok).toBe(true)
+  expect(
+    b.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(b.ledger.taskEvents(id)), kind: 'approve' },
+      { actor: 'user' },
+    ).ok,
+  ).toBe(true)
   await b.until(id, (task) => task.status === 'running', 60_000)
   expect(deliveries).toHaveLength(2)
   expect(b.events(id).filter((event) => event.type === 'task.blocked')).toEqual(blocks)
@@ -231,7 +238,13 @@ test('round_closed确认临时失败后自行恢复丢弃回复，重试不再�
       idleSignal(new Date(b.clock.now()).toISOString(), '等待授权', { request_id: 'round-old' }),
     )
     await b.until(id, (task) => task.status === 'blocked')
-    expect(b.tasks.replyTask(id, { kind: 'approve' }, { actor: 'user' }).ok).toBe(true)
+    expect(
+      b.tasks.replyTask(
+        id,
+        { block_seq: askedSeq(b.ledger.taskEvents(id)), kind: 'approve' },
+        { actor: 'user' },
+      ).ok,
+    ).toBe(true)
     await b.until(id, () => acknowledgements === 1)
     activity.push(resumedSignal(new Date(b.clock.now()).toISOString(), '终端自行恢复'))
     await b.until(id, (task) => task.status === 'running', 60_000)
@@ -400,7 +413,13 @@ test('恢复回复同步拒收且确认临时失败时，结束前重试ack一�
   try {
     const id = await b.create({ executor: 'probe' })
     await b.until(id, (task) => task.status === 'blocked')
-    expect(b.tasks.replyTask(id, { kind: 'approve' }, { actor: 'user' }).ok).toBe(true)
+    expect(
+      b.tasks.replyTask(
+        id,
+        { block_seq: askedSeq(b.ledger.taskEvents(id)), kind: 'approve' },
+        { actor: 'user' },
+      ).ok,
+    ).toBe(true)
     await b.until(id, (task) => task.status === 'done', 60_000)
     await reactor.idle()
     expect(acknowledgements).toBe(2)
@@ -453,7 +472,13 @@ test('已尝试但无法确认的普通回复经ack通知可能没有送达', as
     const id = await b.create({ executor: 'probe' })
     activity.push(idleSignal(new Date(b.clock.now()).toISOString(), '等待授权'))
     await b.until(id, (task) => task.status === 'blocked')
-    expect(b.tasks.replyTask(id, { kind: 'approve' }, { actor: 'user' }).ok).toBe(true)
+    expect(
+      b.tasks.replyTask(
+        id,
+        { block_seq: askedSeq(b.ledger.taskEvents(id)), kind: 'approve' },
+        { actor: 'user' },
+      ).ok,
+    ).toBe(true)
     await b.until(id, () => b.types(id).includes('task.reply_dropped'))
     await reactor.idle()
     expect(ackBodies).toMatchObject([
@@ -540,7 +565,13 @@ for (const fingerprint of ['a1'.repeat(32), 'A1'.repeat(32), 'a'.repeat(63)]) {
     expect(blocked.payload.approval_fingerprint).toBe(valid ? fingerprint : undefined)
     expect(blocked.payload.message).not.toContain(fingerprint)
     expect(blocked.payload.tail?.join('\n')).not.toContain(fingerprint)
-    expect(b.tasks.replyTask(id, { kind: 'approve' }, { actor: 'user' }).ok).toBe(true)
+    expect(
+      b.tasks.replyTask(
+        id,
+        { block_seq: askedSeq(b.ledger.taskEvents(id)), kind: 'approve' },
+        { actor: 'user' },
+      ).ok,
+    ).toBe(true)
     await b.until(id, (task) => task.status === 'done', 60_000)
     expect(delivered).toHaveLength(1)
     expect(resumed).toHaveLength(1)

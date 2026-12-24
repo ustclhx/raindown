@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { observationWords } from '@raindown/core'
 import { createDailyReports } from '../src/reports/daily.ts'
 import { SUBMIT_FORM_MAX_BYTES } from '../src/ui/forms.ts'
+import { askedSeq } from './asked-seq.ts'
 import {
   deliveryQuestion,
   expectAnsweredVia,
@@ -378,7 +379,14 @@ describe('任务页', () => {
       const old = e.hidden((await e.get(path)).html, '_block')
       expect((await reports.today()).waiting.questions).toBe(1)
       if (cancel) must(e.tasks.cancelTask(task.id, { actor: 'user' }))
-      else must(e.tasks.replyTask(task.id, { kind: 'deny' }, { actor: 'user' }))
+      else
+        must(
+          e.tasks.replyTask(
+            task.id,
+            { block_seq: askedSeq(e.store.taskEvents(task.id)), kind: 'deny' },
+            { actor: 'user' },
+          ),
+        )
       expect((await reports.today()).waiting.questions).toBe(0)
       expect(await card()).toMatchObject({ column: 'doing', landing: false })
       expect((await e.post(`${path}/reply`, { _block: old, _kind: 'approve' })).status).toBe(409)
@@ -402,7 +410,13 @@ describe('任务页', () => {
     const { e, task, lease, nodes } = await managedBlocked('awaiting_approval')
     const path = `/ui/tasks/${task.id}`
     const old = e.hidden((await e.get(path)).html, '_block')
-    must(e.tasks.replyTask(task.id, { kind: 'deny' }, { actor: 'user' }))
+    must(
+      e.tasks.replyTask(
+        task.id,
+        { block_seq: askedSeq(e.store.taskEvents(task.id)), kind: 'deny' },
+        { actor: 'user' },
+      ),
+    )
     const token = { lease_token: lease.lease_token }
     const { reply } = must(nodes.renew(lease.lease_id, token))
     if (!reply) throw new Error('没有收到驳回')
@@ -698,7 +712,11 @@ describe('网页上的其他写入口', () => {
     expect(page.html).toContain('data-form="reply"')
     expect(page.html).toContain('标题用哪个？')
     expect(page.html).toContain('（推荐）')
-    const replied = await e.post(`/ui/tasks/${q.task.id}/reply`, { _option: 'B', _text: '' })
+    const replied = await e.post(`/ui/tasks/${q.task.id}/reply`, {
+      _block: e.hidden(page.html, '_block'),
+      _option: 'B',
+      _text: '',
+    })
     expect(replied.status).toBe(303)
     await expectAnsweredVia(e.e, q, 'web', 'B')
 
@@ -776,7 +794,10 @@ describe('跨站提交', () => {
           'field.output': '见文档',
         },
       },
-      { path: `/ui/tasks/${q.task.id}/reply`, form: { _text: '用 A' } },
+      {
+        path: `/ui/tasks/${q.task.id}/reply`,
+        form: { _block: String(askedSeq(e.e.store.taskEvents(q.task.id))), _text: '用 A' },
+      },
       {
         path: `/ui/tasks/${verifying.task.id}/accept`,
         form: { _submission: verifying.submissionId },

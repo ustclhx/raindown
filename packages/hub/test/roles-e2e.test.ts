@@ -13,6 +13,7 @@ import {
   type RunningHub,
   redactingLogger,
 } from '../src/index.ts'
+import { askedSeq } from './asked-seq.ts'
 import {
   collectingLogger,
   E2eClock,
@@ -880,7 +881,13 @@ describe('12.1 第 6 步：到期', () => {
     expect(waitingTypes).toContain('task.claimed')
     expect(waitingTypes).not.toContain('task.claim_expired')
     expect(await status(id)).toBe('blocked')
-    ok(await asUser(`/v1/tasks/${id}/reply`, { kind: 'text', text: '用 A' }))
+    ok(
+      await asUser(`/v1/tasks/${id}/reply`, {
+        block_seq: askedSeq((await show(id)).events),
+        kind: 'text',
+        text: '用 A',
+      }),
+    )
     const after = await show(id)
     const claim = after.delivery.claims[0]
     expect(claim.paused_at).toBeNull()
@@ -929,7 +936,7 @@ describe('12.1 第 6 步：到期', () => {
     const e = expiring as NonNullable<typeof expiring>
     await rejected(() => asRole('helper-a', `/v1/tasks/${e.id}/claim`, {}), 409, 'not_claimable')
     await rejected(
-      () => asUser(`/v1/tasks/${e.id}/reply`, { kind: 'text', text: '继续' }),
+      () => asUser(`/v1/tasks/${e.id}/reply`, { block_seq: 1, kind: 'text', text: '继续' }),
       409,
       'invalid_transition',
       ['只能换手或取消'],

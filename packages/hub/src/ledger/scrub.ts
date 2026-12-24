@@ -11,8 +11,8 @@ import {
   PROTOCOL_MESSAGE_MAX,
   redactKnownSecrets,
   redactSecrets,
+  redactThenClip,
   SUBMISSION_SUMMARY_MAX,
-  sanitizeText,
   TEXT_FIELD_MAX_LENGTH,
 } from '@raindown/core'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -208,12 +208,12 @@ export function scrubPayload(
       path,
       // 策略命令先在协议上限内脱敏，再裁剪审计文本，避免 2000 字符边界切断 token。
       type === 'policy.decided'
-        ? (s) => clipText(sanitizeText(s, PROTOCOL_MESSAGE_MAX), 2000)
+        ? (s) => redactThenClip(s, 2000)
         : max === undefined
           ? redactSecrets
           : CODE_POINT_LIMITED.has(type)
-            ? (s) => clipCodePoints(redactSecrets(clipCodePoints(s, max)), max)
-            : (s) => clipText(redactSecrets(clipText(s, max)), max),
+            ? (s) => redactThenClip(s, max, clipCodePoints)
+            : (s) => redactThenClip(s, max),
     )
   }
   return out

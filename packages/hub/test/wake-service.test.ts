@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import type { LocalCommandRun, WakeRecentRecord } from '@raindown/core'
 import type { WakeTransport } from '../src/wake/sender.ts'
 import { createWakeService, type WakeService } from '../src/wake/service.ts'
+import { askedSeq } from './asked-seq.ts'
 import { deliveryEnv, type Env, QUESTION_OPTIONS, ROLES, WS } from './delivery-fixtures.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 
@@ -105,7 +106,15 @@ describe('补发前重核（D12）', () => {
       recommended: 'A',
     })
     expect(asked.status).toBe(200)
-    expect((await e.post(`/v1/tasks/${id}/reply`, { kind: 'text', text: 'A' })).status).toBe(200)
+    expect(
+      (
+        await e.post(`/v1/tasks/${id}/reply`, {
+          block_seq: askedSeq(e.store.taskEvents(id)),
+          kind: 'text',
+          text: 'A',
+        })
+      ).status,
+    ).toBe(200)
     const back = await e.post(`/v1/tasks/${id}/handoff`, {
       mode: 'release',
       seen_claim_id: c1,

@@ -1887,6 +1887,7 @@ function createStore(
       case 'task.unblocked': {
         // 持有人没等到回答就接着做（add-platform-signoff D1）；与它这次上报同批由写入收口核对。
         if (draft.payload.resumed) {
+          if (trial) return noLease(status, draft.type, '试单不能接着做')
           if (expiredBlock) return answered()
           if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
           if (Object.keys(draft.payload).length > 1) {

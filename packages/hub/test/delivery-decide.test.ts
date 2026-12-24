@@ -26,6 +26,7 @@ import {
   toOutbound,
 } from '../src/index.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
+import { askedSeq } from './asked-seq.ts'
 import {
   deliveryEnv,
   deliveryQuestion,
@@ -247,7 +248,11 @@ describe('冒用身份调用接口', () => {
     const calls = [
       [task.id, 'accept', { submission_id: submissionId }],
       [task.id, 'return', { submission_id: submissionId, reason: '不对' }],
-      [asked.id, 'reply', { kind: 'text', text: '用 A' }],
+      [
+        asked.id,
+        'reply',
+        { block_seq: askedSeq(e.store.taskEvents(asked.id)), kind: 'text', text: '用 A' },
+      ],
     ] as const
     for (const [id, path, body] of calls) {
       for (const actor of ['claude', 'agent:claude']) {
@@ -272,7 +277,11 @@ describe('冒用身份调用接口', () => {
       const r = await unchanged(e, managed.task.id, () =>
         e.post(
           `/v1/tasks/${managed.task.id}/reply`,
-          { kind, ...(kind === 'text' ? { text: '批准' } : {}) },
+          {
+            block_seq: askedSeq(e.store.taskEvents(managed.task.id)),
+            kind,
+            ...(kind === 'text' ? { text: '批准' } : {}),
+          },
           'claude',
         ),
       )
@@ -451,7 +460,13 @@ describe('收件箱', () => {
   test('经命令行入口（task reply 用的回复接口）答复交付提问：来源与条目关闭都记为 cli', async () => {
     const e = await setup({ reactor: true })
     const q = await deliveryQuestion(e)
-    await okData(e.post(`/v1/tasks/${q.task.id}/reply`, { kind: 'text', text: 'B' }))
+    await okData(
+      e.post(`/v1/tasks/${q.task.id}/reply`, {
+        block_seq: askedSeq(e.store.taskEvents(q.task.id)),
+        kind: 'text',
+        text: 'B',
+      }),
+    )
     await expectAnsweredVia(e, q, 'cli', 'B')
   })
 

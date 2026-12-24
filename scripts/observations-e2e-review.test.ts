@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
+import { askedSeq } from '../packages/hub/test/asked-seq.ts'
 import {
   addRole,
   claim,
@@ -244,6 +245,7 @@ describe('补充 A：审查任务的其他结局', () => {
       const items = (await w.api('GET', '/v1/inbox')).body?.data?.items ?? []
       expect(items.some((i: { task_id?: string }) => i.task_id === R)).toBe(true)
       const replied = await w.api('POST', `/v1/tasks/${R}/reply`, {
+        block_seq: askedSeq((await w.api('GET', `/v1/tasks/${R}`)).body?.data?.events ?? []),
         kind: 'text',
         text: '看最新一版',
       })

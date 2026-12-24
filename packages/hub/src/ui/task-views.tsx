@@ -778,6 +778,8 @@ export interface DecisionDraft {
 }
 
 export interface BlockedInfo {
+  /** 现在这一问（或这次卡住）在账本里的序号：回答和重试都带上它，问题变了就不算数。 */
+  seq: number
   reason: string
   message: string
   question: ReportQuestion | null
@@ -864,7 +866,9 @@ export interface TaskPageModel {
   /** 没等到你回答就接着做了的最后一问（或卡住说明）和一共几次；没有为 null。 */
   resumed: { text: string; actor: string; count: number } | null
   /** 托管任务卡住、在等你时能做什么：批准或驳回，或者重试；回复总能写。其余情况为 null。 */
-  managed: { blockSeq: number; approval: boolean; retry: boolean } | null
+  managed: { approval: boolean; retry: boolean } | null
+  /** 回答没发出去时写着的文字；没有为空。 */
+  reply_draft: string
   /** 托管任务每次执行的明细（排查用）；交付任务为空。 */
   attempts: TaskAttempt[]
   /** 托管任务的结果：没结束，或没有可写的为 null；交付任务看结果单。 */
@@ -873,7 +877,7 @@ export interface TaskPageModel {
   run_note: string | null
   /** 托管任务的经过，最近的在最前；交付任务为空。 */
   story: StoryEntry[]
-  /** 进行中且有本人的有效领取时的交结果表单。 */
+  /** 本人领着、正在做或提问后没等到回答时的交结果表单。 */
   submit: SubmitFormModel | null
   /** 当前待验收的结果单（签收、退回针对它）。 */
   pending: string | null
@@ -1338,7 +1342,7 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
           problems={form.problems.fields.get(f.name)}
         />
       ))}
-      <button type="submit" class="btn primary">
+      <button type="submit" class={`btn ${task.status === 'blocked' ? 'secondary' : 'primary'}`}>
         交结果
       </button>
     </form>
@@ -1548,7 +1552,7 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
       class="task-form"
       data-form="reply"
     >
-      {model.managed ? <input type="hidden" name="_block" value={model.managed.blockSeq} /> : null}
+      <input type="hidden" name="_block" value={model.blocked?.seq} />
       {model.blocked?.question
         ? external(
             model.external,
@@ -1574,7 +1578,9 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
               ? '或者写几句，让它带着你的话接着做'
               : '回复内容'}
       </label>
-      <textarea id="f-reply" name="_text" rows={3} maxlength={16384} />
+      <textarea id="f-reply" name="_text" rows={3} maxlength={16384}>
+        {model.reply_draft}
+      </textarea>
       <button type="submit" class={`btn ${approval || second ? 'secondary' : 'primary'}`}>
         {approval ? '不批准并发送' : '发送回复'}
       </button>
@@ -1587,12 +1593,13 @@ const RETRY_FIRST: ReadonlySet<string> = new Set(['crashed', 'node_lost', 'workd
 /** 托管任务卡住时的操作：看板"去处理"的落点。回复、批准或驳回、重试；其他状态没有操作。 */
 const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
   const m = model.managed
-  if (!m) return null
+  const blockSeq = model.blocked?.seq
+  if (!m || blockSeq === undefined) return null
   // 工具已经不在了：先给重试，回复放后面，免得以为非得写点什么才能继续。
   const retryFirst = m.retry && RETRY_FIRST.has(model.blocked?.reason ?? '')
   const retry = m.retry ? (
     <ActionButton
-      blockSeq={m.blockSeq}
+      blockSeq={blockSeq}
       task={model.task}
       action="retry"
       label="重试（重新做一次）"
@@ -1615,14 +1622,14 @@ const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
       {m.approval ? (
         <>
           <ReplyKindButton
-            blockSeq={m.blockSeq}
+            blockSeq={blockSeq}
             task={model.task}
             kind="approve"
             label="批准"
             tone="primary"
           />
           <ReplyKindButton
-            blockSeq={m.blockSeq}
+            blockSeq={blockSeq}
             task={model.task}
             kind="deny"
             label="驳回"
@@ -1784,8 +1791,13 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
           tone={taskAssignee(task) !== null ? 'secondary' : 'primary'}
         />
       ) : null}
-      {model.submit ? <SubmitForm task={task} form={model.submit} /> : null}
       {task.status === 'blocked' && !expired ? <ReplyForm model={model} /> : null}
+      {model.submit ? (
+        <>
+          {task.status === 'blocked' ? <h3>或者不等回答，直接交结果</h3> : null}
+          <SubmitForm task={task} form={model.submit} />
+        </>
+      ) : null}
       {model.pending ? (
         <>
           <WhyYou model={model} evidence={evidence} />

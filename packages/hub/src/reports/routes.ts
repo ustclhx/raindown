@@ -6,7 +6,8 @@ import type { DailyReports } from './daily.ts'
 /**
  * 看日报（add-observations-and-triage D16；daily-report"在哪看"）：`GET /v1/reports/daily`，只给使用者本人
  * （其他身份在 `endpointGuard` 就被拒）。不带参数给最近一天；`date` 给那一天已入账的；`today=true` 现算
- * 今天到此刻，不入账。日报只有计数、编号、时间段和对象摘要，没有外部原文。
+ * 今天到此刻，不入账。日报本身只有计数、编号、时间段和对象摘要；任务标题和没等到回答的那一问另外从账本现取，
+ * 可能是外部原文（带 `external` 标记），已清洗、遮蔽，只有本人读得到。
  */
 export function createReportRoutes(reports: DailyReports, digestTime: () => string): Hono {
   const app = new Hono()

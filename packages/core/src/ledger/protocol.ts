@@ -271,6 +271,8 @@ export const PROTOCOL_ERRORS = {
   report_status_unsupported: { status: 422, kind: 'failure' },
   not_verifying: { status: 409, kind: 'failure' },
   stale_submission: { status: 409, kind: 'failure' },
+  /** 回答针对的不是现在这一问；details 给出现在这一问的序号。 */
+  stale_question: { status: 409, kind: 'failure' },
   idempotency_conflict: { status: 409, kind: 'failure' },
   // 角色领取（add-role-claims D17）。claim_inactive 沿用，details.reason 为结束原因；
   // 错误说明不回显请求里的键和值。
@@ -1433,11 +1435,15 @@ export type RetryTaskData = z.infer<typeof retryTaskData>
 /**
  * `POST /v1/tasks/:id/reply`（task-interaction spec）：只有 blocked 任务可以回复。
  * - question：只接受文字；awaiting_approval：approve / deny / 文字；其他原因：只接受文字。
+ * - 要写明答的是哪一问（`block_seq`），不是现在这一问返回 `stale_question`，不写任何东西；
  * - 节点仍持有租约时，回复在下一次续约时送达；否则任务带着回复重新排队（D7）。
  */
 export const replyTaskRequest = z
   .strictObject({
     kind: replyKind,
+    block_seq: z.number().int().min(1).meta({
+      description: '答的是哪一问：那条 task.blocked 事件的序号，和现在这一问不同就拒绝',
+    }),
     text: z.string().trim().min(1).max(16_384).optional().meta({
       description: '回复文字；kind=deny 时可作为理由，kind=text 时必填',
     }),

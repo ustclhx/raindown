@@ -43,7 +43,7 @@ const DECISION_ACTIONS = new Set([
 const SAMPLES: Record<string, Record<string, string>> = {
   task_accept: { id: 't-guard', submission_id: 's-0123456789abcdef' },
   task_return: { id: 't-guard', reason: '证据不全', submission_id: 's-0123456789abcdef' },
-  task_reply: { id: 't-guard', text: '好的' },
+  task_reply: { id: 't-guard', text: '好的', block_seq: '1' },
   task_handoff: { id: 't-guard', mode: 'takeover', seen_claim: 'c-0123456789abcdef' },
   task_unsubscribe: { id: 't-guard', pr: 'https://github.com/acme/demo/pull/7' },
   resource_transfer: { resource: 'domains/a', workspace: 'product-res' },

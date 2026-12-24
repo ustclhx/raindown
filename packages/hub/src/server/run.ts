@@ -365,6 +365,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           view: async () =>
             (await progress?.view()) ?? { bots: [], registrations_unreadable: false },
         },
+        registeredSecrets: knownSecretRedactor(redactor.redact),
         logger,
       })
       // 策略文件错误由 status 报告；后续判定继续失败关闭，定期检查会重试。

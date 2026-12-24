@@ -12,6 +12,7 @@ import {
   openLedger,
   type TaskService,
 } from '../src/index.ts'
+import { askedSeq } from './asked-seq.ts'
 import { anyRole, contractInput, tempLedger } from './ledger-helpers.ts'
 import { FakeClock } from './server-fixtures.ts'
 
@@ -133,7 +134,11 @@ describe('作者不是本人的回复不交给节点（remove-supervisor 9）', 
   test('还没送出的批准：续约拿不到，也不记交付', async () => {
     const ctx = await setup(authoredByOthers)
     const { id, lease } = await blockedHeld(ctx, 'awaiting_approval')
-    ctx.tasks.replyTask(id, { kind: 'approve' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'approve' },
+      { actor: 'user' },
+    )
     const renewed = ctx.protocol.service.renew(lease.lease_id, { lease_token: lease.lease_token })
     expect(renewed.ok).toBe(true)
     expect(renewed.ok && renewed.data.reply).toBeNull()
@@ -144,7 +149,11 @@ describe('作者不是本人的回复不交给节点（remove-supervisor 9）', 
   test('worker 退出或租约过期：不带着它重新排队，任务仍等本人', async () => {
     const crashed = await setup(authoredByOthers)
     const a = await blockedHeld(crashed, 'awaiting_approval')
-    crashed.tasks.replyTask(a.id, { kind: 'approve' }, { actor: 'user' })
+    crashed.tasks.replyTask(
+      a.id,
+      { block_seq: askedSeq(crashed.ledger.taskEvents(a.id)), kind: 'approve' },
+      { actor: 'user' },
+    )
     const ended = crashed.protocol.service.complete(a.lease.lease_id, {
       lease_token: a.lease.lease_token,
       outcome: 'blocked',
@@ -155,7 +164,11 @@ describe('作者不是本人的回复不交给节点（remove-supervisor 9）', 
 
     const expired = await setup(authoredByOthers)
     const b = await blockedHeld(expired, 'awaiting_approval')
-    expired.tasks.replyTask(b.id, { kind: 'approve' }, { actor: 'user' })
+    expired.tasks.replyTask(
+      b.id,
+      { block_seq: askedSeq(expired.ledger.taskEvents(b.id)), kind: 'approve' },
+      { actor: 'user' },
+    )
     await expired.clock.advance((TTL + 5) * 1000)
     expect(expired.protocol.sweep()).toBe(1)
     expect(expired.ledger.getTask(b.id)?.status).toBe('blocked')
@@ -164,7 +177,11 @@ describe('作者不是本人的回复不交给节点（remove-supervisor 9）', 
   test('已带着它重新排队的任务：派工时不下发', async () => {
     const ctx = await setup(authoredByOthers)
     const { id } = await blockedEnded(ctx)
-    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     const next = await grant(ctx)
     expect(next.task_id).toBe(id)
     expect(next).not.toHaveProperty('resume')
@@ -177,7 +194,11 @@ describe('回复卡住的任务（task-interaction）', () => {
     const id = await ctx.create()
     await grant(ctx)
     const before = ctx.ledger.seq()
-    const r = ctx.tasks.replyTask(id, { kind: 'text', text: '好的' }, { actor: 'user' })
+    const r = ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '好的' },
+      { actor: 'user' },
+    )
     expect(code(r)).toBe('not_blocked')
     expect(ctx.ledger.seq()).toBe(before)
   })
@@ -187,7 +208,15 @@ describe('回复卡住的任务（task-interaction）', () => {
     const { id } = await blockedHeld(ctx, 'question')
     const before = ctx.ledger.seq()
     for (const kind of ['approve', 'deny'] as const) {
-      expect(code(ctx.tasks.replyTask(id, { kind }, { actor: 'user' }))).toBe('reply_kind_mismatch')
+      expect(
+        code(
+          ctx.tasks.replyTask(
+            id,
+            { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind },
+            { actor: 'user' },
+          ),
+        ),
+      ).toBe('reply_kind_mismatch')
     }
     expect(ctx.ledger.seq()).toBe(before)
   })
@@ -197,10 +226,14 @@ describe('回复卡住的任务（task-interaction）', () => {
       { kind: 'approve' },
       { kind: 'deny', text: '不要删' },
       { kind: 'text', text: '先备份再删' },
-    ]) {
+    ] as const) {
       const ctx = await setup()
       const { id } = await blockedHeld(ctx, 'awaiting_approval')
-      const r = ctx.tasks.replyTask(id, body, { actor: 'user' })
+      const r = ctx.tasks.replyTask(
+        id,
+        { block_seq: askedSeq(ctx.ledger.taskEvents(id)), ...body },
+        { actor: 'user' },
+      )
       expect(code(r)).toBe('ok')
       if (r.ok)
         expect(r.data.reply).toMatchObject({ kind: body.kind, by: 'user', state: 'pending' })
@@ -215,21 +248,51 @@ describe('回复卡住的任务（task-interaction）', () => {
       lease_token: lease.lease_token,
       blocked: { reason: 'no_progress', message: '15 分钟没有活动' },
     })
-    expect(code(ctx.tasks.replyTask(id, { kind: 'approve' }, { actor: 'user' }))).toBe(
-      'reply_kind_mismatch',
-    )
-    expect(code(ctx.tasks.replyTask(id, { kind: 'text' }, { actor: 'user' }))).toBe(
-      'invalid_arguments',
-    )
-    expect(code(ctx.tasks.replyTask(id, { kind: 'text', text: '  ' }, { actor: 'user' }))).toBe(
-      'invalid_arguments',
-    )
     expect(
-      code(ctx.tasks.replyTask('t-missing', { kind: 'text', text: 'x' }, { actor: 'user' })),
+      code(
+        ctx.tasks.replyTask(
+          id,
+          { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'approve' },
+          { actor: 'user' },
+        ),
+      ),
+    ).toBe('reply_kind_mismatch')
+    expect(
+      code(
+        ctx.tasks.replyTask(
+          id,
+          { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text' },
+          { actor: 'user' },
+        ),
+      ),
+    ).toBe('invalid_arguments')
+    expect(
+      code(
+        ctx.tasks.replyTask(
+          id,
+          { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '  ' },
+          { actor: 'user' },
+        ),
+      ),
+    ).toBe('invalid_arguments')
+    expect(
+      code(
+        ctx.tasks.replyTask(
+          't-missing',
+          { block_seq: askedSeq(ctx.ledger.taskEvents('t-missing')), kind: 'text', text: 'x' },
+          { actor: 'user' },
+        ),
+      ),
     ).toBe('not_found')
-    expect(code(ctx.tasks.replyTask(id, { kind: 'text', text: '继续' }, { actor: 'user' }))).toBe(
-      'ok',
-    )
+    expect(
+      code(
+        ctx.tasks.replyTask(
+          id,
+          { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '继续' },
+          { actor: 'user' },
+        ),
+      ),
+    ).toBe('ok')
   })
 
   test('交互式任务的回复：续约记录交付后再确认送达', async () => {
@@ -238,7 +301,11 @@ describe('回复卡住的任务（task-interaction）', () => {
     expect(ctx.ledger.getTask(id)?.blocked).toMatchObject({ reason: 'question', lease_held: true })
     expect(ctx.ledger.activeLease(id)).not.toBeNull()
 
-    const replied = ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    const replied = ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     expect(replied.ok && replied.data.requeued).toBe(false)
     const renew = () =>
       ctx.protocol.service.renew(lease.lease_id, { lease_token: lease.lease_token })
@@ -288,17 +355,31 @@ describe('回复卡住的任务（task-interaction）', () => {
   test('尚未送达时再次回复：reply_pending', async () => {
     const ctx = await setup()
     const { id } = await blockedHeld(ctx)
-    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
-    expect(code(ctx.tasks.replyTask(id, { kind: 'text', text: '改主意' }, { actor: 'user' }))).toBe(
-      'reply_pending',
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
     )
+    expect(
+      code(
+        ctx.tasks.replyTask(
+          id,
+          { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '改主意' },
+          { actor: 'user' },
+        ),
+      ),
+    ).toBe('reply_pending')
   })
 
   test('无头任务的回复：带着回复与会话 id 重新排队，下一次执行据此恢复', async () => {
     const ctx = await setup()
     const { id } = await blockedEnded(ctx)
     expect(ctx.ledger.getTask(id)?.blocked).toMatchObject({ session: 'sess-42', lease_held: false })
-    const r = ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    const r = ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     expect(r.ok && r.data).toMatchObject({ requeued: true, task: { status: 'queued' } })
     expect(types(ctx, id).slice(-4)).toEqual([
       'task.blocked',
@@ -321,7 +402,11 @@ describe('回复卡住的任务（task-interaction）', () => {
   test('确认时 worker 已不在（not_running）：带着回复重新排队，租约释放', async () => {
     const ctx = await setup()
     const { id, lease } = await blockedHeld(ctx)
-    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     const ack = ctx.protocol.service.ackReply(lease.lease_id, {
       lease_token: lease.lease_token,
       reply_id: 'r-1',
@@ -340,7 +425,11 @@ describe('回复卡住的任务（task-interaction）', () => {
   test('not_running 重新排队立即派发时，只结束旧租约的 attempt，迟到 outcome 不影响新租约', async () => {
     const ctx = await setup()
     const { id, lease } = await blockedHeld(ctx)
-    ctx.tasks.replyTask(id, { kind: 'text', text: '继续' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '继续' },
+      { actor: 'user' },
+    )
     let next: ReturnType<typeof grant> | undefined
     const off = ctx.ledger.subscribe((event) => {
       if (event.type === 'task.requeued_with_reply') next = grant(ctx)
@@ -410,7 +499,11 @@ describe('回复卡住的任务（task-interaction）', () => {
   test('卡住期间租约过期：有待送达回复时带着回复重新排队；没有时保持 blocked，之后的回复让它重新排队', async () => {
     const ctx = await setup()
     const a = await blockedHeld(ctx)
-    ctx.tasks.replyTask(a.id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      a.id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(a.id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     await ctx.clock.advance((TTL + 5) * 1000)
     expect(ctx.protocol.sweep()).toBe(1)
     expect(types(ctx, a.id).slice(-3)).toEqual([
@@ -442,7 +535,11 @@ describe('回复卡住的任务（task-interaction）', () => {
     expect(
       ctx2.ledger.taskEvents(b.id).filter((e) => e.type === 'task.attempt_ended'),
     ).toMatchObject([{ payload: { attempt: 1, reason: 'node_lost' } }])
-    const r = ctx2.tasks.replyTask(b.id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    const r = ctx2.tasks.replyTask(
+      b.id,
+      { block_seq: askedSeq(ctx2.ledger.taskEvents(b.id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     expect(r.ok && r.data.requeued).toBe(true)
   })
 
@@ -463,7 +560,11 @@ describe('回复卡住的任务（task-interaction）', () => {
   test('显示任务时带上回复列表', async () => {
     const ctx = await setup()
     const { id } = await blockedEnded(ctx)
-    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     const shown = ctx.tasks.getTask(id)
     expect(shown.ok && shown.data.replies).toMatchObject([
       { id: 'r-1', by: 'user', state: 'requeued', text: '用 main' },
@@ -475,7 +576,15 @@ describe('回复卡住的任务（task-interaction）', () => {
     const { id } = await blockedHeld(ctx, 'awaiting_approval')
     const before = ctx.ledger.seq()
     for (const actor of ['agent:claude', 'node:n1', 'unknown']) {
-      expect(code(ctx.tasks.replyTask(id, { kind: 'approve' }, { actor }))).toBe('user_only')
+      expect(
+        code(
+          ctx.tasks.replyTask(
+            id,
+            { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'approve' },
+            { actor },
+          ),
+        ),
+      ).toBe('user_only')
     }
     expect(ctx.ledger.seq()).toBe(before)
   })
@@ -491,7 +600,11 @@ describe('回复卡住的任务（task-interaction）', () => {
       message: '用哪个分支？',
       session: 'sess-1',
     })
-    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     const second = await grant(ctx)
     expect(second.resume?.session).toBe('sess-1')
     expect(ctx.ledger.taskResume(id)).toBeNull()
@@ -523,7 +636,11 @@ describe('回复卡住的任务（task-interaction）', () => {
       reason: 'node_lost',
       session: 'orca-term-9',
     })
-    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     const next = await grant(ctx)
     expect(next.resume).toMatchObject({ session: 'orca-term-9', reply: { text: '用 main' } })
   })
@@ -531,7 +648,11 @@ describe('回复卡住的任务（task-interaction）', () => {
   test('卡住期间 worker 崩溃：不丢回复，带着回复重新排队（审查第 5 条）', async () => {
     const ctx = await setup()
     const { id, lease } = await blockedHeld(ctx)
-    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     const r = ctx.protocol.service.complete(lease.lease_id, {
       lease_token: lease.lease_token,
       outcome: 'blocked',
@@ -566,7 +687,11 @@ describe('回复卡住的任务（task-interaction）', () => {
   test('自行恢复时丢弃的回复记在 task.unblocked 的 dropped_reply_ids（审查第 5 条）', async () => {
     const ctx = await setup()
     const { id, lease } = await blockedHeld(ctx)
-    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     ctx.protocol.service.renew(lease.lease_id, {
       lease_token: lease.lease_token,
       resumed: { note: '用户在终端里答复了' },
@@ -629,7 +754,11 @@ describe('回复卡住的任务（task-interaction）', () => {
   test('取消不会被"带着回复重新排队"覆盖：ack not_running（复核第 2 条）', async () => {
     const ctx = await setup()
     const { id, lease } = await blockedHeld(ctx)
-    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     ctx.tasks.cancelTask(id, { actor: 'user' })
     // 已请求取消：续约不再返回回复。
     const r = ctx.protocol.service.renew(lease.lease_id, { lease_token: lease.lease_token })
@@ -646,7 +775,11 @@ describe('回复卡住的任务（task-interaction）', () => {
   test('取消不会被"带着回复重新排队"覆盖：卡住期间崩溃（复核第 2 条）', async () => {
     const ctx = await setup()
     const { id, lease } = await blockedHeld(ctx)
-    ctx.tasks.replyTask(id, { kind: 'text', text: '用 main' }, { actor: 'user' })
+    ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'text', text: '用 main' },
+      { actor: 'user' },
+    )
     ctx.tasks.cancelTask(id, { actor: 'user' })
     const r = ctx.protocol.service.complete(lease.lease_id, {
       lease_token: lease.lease_token,
@@ -668,7 +801,11 @@ describe('回复卡住的任务（task-interaction）', () => {
       reason: 'node_lost',
       prior_reason: 'awaiting_approval',
     })
-    const r = ctx.tasks.replyTask(id, { kind: 'approve' }, { actor: 'user' })
+    const r = ctx.tasks.replyTask(
+      id,
+      { block_seq: askedSeq(ctx.ledger.taskEvents(id)), kind: 'approve' },
+      { actor: 'user' },
+    )
     expect(r.ok && r.data.requeued).toBe(true)
     const next = await grant(ctx)
     expect(next.resume?.reply.kind).toBe('approve')
@@ -677,9 +814,15 @@ describe('回复卡住的任务（task-interaction）', () => {
     const q = await blockedHeld(ctx2, 'question')
     await ctx2.clock.advance((TTL + 5) * 1000)
     ctx2.protocol.sweep()
-    expect(code(ctx2.tasks.replyTask(q.id, { kind: 'approve' }, { actor: 'user' }))).toBe(
-      'reply_kind_mismatch',
-    )
+    expect(
+      code(
+        ctx2.tasks.replyTask(
+          q.id,
+          { block_seq: askedSeq(ctx2.ledger.taskEvents(q.id)), kind: 'approve' },
+          { actor: 'user' },
+        ),
+      ),
+    ).toBe('reply_kind_mismatch')
   })
 })
 

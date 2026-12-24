@@ -25,6 +25,7 @@ import {
   type TaskRecovery,
   type TaskResume,
 } from '@raindown/core'
+import { askedSeq } from '../../hub/test/asked-seq.ts'
 import { analyzeTail, approvalForPrecheck } from '../src/codex-orca/classify.ts'
 import { createCodexOrcaExecutor } from '../src/codex-orca/executor.ts'
 import {
@@ -1317,7 +1318,11 @@ describe('经节点与中枢的完整流程', () => {
         }
         return sent
       }
-      await b.api('POST', `/v1/tasks/${id}/reply`, { kind: 'text', text: '用方案 A' })
+      await b.api('POST', `/v1/tasks/${id}/reply`, {
+        block_seq: askedSeq(b.ledger.taskEvents(id)),
+        kind: 'text',
+        text: '用方案 A',
+      })
       const done = await b.until(id, (t) => t.status === 'done', 600_000)
       expect(done.result?.artifacts[0]).toEqual({
         kind: 'pr',

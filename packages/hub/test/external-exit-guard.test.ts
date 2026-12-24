@@ -150,9 +150,10 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   },
   'suggestions-approve': userOnly,
   'suggestions-reject': userOnly,
-  // 日报（第 8 节）：只有计数、编号、时间段和对象摘要；条目正文附带的其他条目过 exitInboxItem。
+  // 日报（第 8 节）：入账的只有计数、编号、时间段和对象摘要；条目正文附带的其他条目过 exitInboxItem。
+  // 没等到回答的那一问从账本现取（add-platform-signoff 1），可能是外部原文：只有本人读得到，带外部标记。
   'reports-daily': {
-    exit: '日报条目附带的其他条目标题与正文过 exitInboxItem；日报本身只有计数与摘要',
+    exit: '日报条目附带的其他条目标题与正文过 exitInboxItem；没等到回答的那一问只给本人，带外部标记',
   },
   // 成效（add-decision-outcomes 第 6 节）：只给本人；返回只有人话、计数、日期与编号，没有采样原文。
   'outcomes-list': userOnly,
@@ -508,7 +509,7 @@ describe('收件箱条目、选项与推送', () => {
 describe('日报（第 8 节，daily-report "外部内容不进日报"）', () => {
   exitTest(
     ['reports-daily'],
-    '带外部标记的只进日报条目：日报事件、日报条目、推送、接口与命令行输出都不带原文，条目里换成固定提示',
+    '带外部标记的只进日报条目：日报事件、日报条目、推送、接口与命令行输出都不带原文，条目里换成固定提示；没等到回答的那一问只有本人看得到原文',
     async () => {
       const e = await setup()
       const { task } = await externalQuestion(e)
@@ -574,6 +575,35 @@ describe('日报（第 8 节，daily-report "外部内容不进日报"）', () =
         today: [200, false],
         cli: [true, true, false],
       })
+
+      // 提问后没等到回答就完成的：本人读日报看得到那一问，带外部标记；事件、条目、推送仍不带，别人读不到。
+      const e2 = await setup()
+      const plain = await e2.create({ readonly: true, owner_sign_off: false })
+      const claimed = await e2.roleCall(FR, 'POST', `/v1/tasks/${plain.id}/claim`, {})
+      const claimId = claimed.body.data.claim.claim_id as string
+      const say = (body: Record<string, unknown>) =>
+        e2.roleCall(FR, 'POST', `/v1/tasks/${plain.id}/report`, body)
+      expect((await say(question(claimId))).status).toBe(200)
+      const sheet = { status: 'ready', summary: '好了', fields: { output: '见文档' } }
+      expect((await say({ claim_id: claimId, ...sheet })).status).toBe(200)
+      const own = await raw(e2, '/v1/reports/daily?today=true', {})
+      const asking = JSON.parse(own.text).data.task_questions[plain.id]
+      expect([own.status, asking.external, asking.text.includes(MARK)]).toEqual([200, true, true])
+      expect(await e2.reports.fire(e2.clock.peek() + 24 * 60 * 60 * 1000)).toBe(true)
+      const next = e2.store
+        .eventsAfter(0, undefined, 100_000)
+        .findLast((x) => x.type === 'report.daily')
+      expect(JSON.stringify(next)).toContain(plain.id)
+      expect(JSON.stringify(next)).not.toContain(MARK)
+      for (const i of e2.store.listInboxItems({}).filter((x) => x.id.startsWith('rpt.'))) {
+        expect(
+          JSON.stringify([i, toOutbound(i, { ledger: e2.store, snippetMax: 4000 })]),
+        ).not.toContain(MARK)
+      }
+      for (const headers of Object.values(readers())) {
+        const other = await raw(e2, '/v1/reports/daily?today=true', headers)
+        expect([other.status, other.text.includes(MARK)]).toEqual([403, false])
+      }
     },
   )
 })

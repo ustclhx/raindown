@@ -1,14 +1,20 @@
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import {
+  BLOCKED_MESSAGE_MAX,
   checkContractSecrets,
   findHighConfidenceSecrets,
   HIGH_CONFIDENCE_RULES,
   LOW_CONFIDENCE_RULES,
   redactLines,
   redactSecrets,
+  redactThenClip,
+  registerKnownSecrets,
+  sanitizeAndSlice,
   sanitizeMessage,
   sanitizeTail,
+  sanitizeText,
+  shownLine,
   TAIL_LINE_MAX,
   TAIL_TOTAL_MAX_BYTES,
 } from '../src/index.ts'
@@ -308,5 +314,42 @@ describe('性能：病态输入不造成回溯爆炸（复核第 1 条）', () =
     const t16 = best(() => redactSecrets(text))
     // 计时器分辨率以下的耗时不比较比值（分母取 0.05ms 下限）。
     expect(t16 / Math.max(t4, 0.05)).toBeLessThan(8)
+  })
+})
+
+describe('先遮蔽再截断、清洗后再遮蔽', () => {
+  const token = `ghp_${'A1b2'.repeat(9)}`
+  const known = ['qzv', 'mopl', 'wurt', 'xane'].join('-')
+  /** 值正好跨在第 200 个字符上：只剩前 20 个字符时规则认不出。 */
+  const cut = (value: string) => `${'x '.repeat(90)}${value} 后面还有`
+  const off = registerKnownSecrets((t) => t.replaceAll(known, '[secret:test/known]'))
+  afterAll(off)
+
+  test('截断处切不出半截密钥', () => {
+    for (const value of [token, known]) {
+      const text = cut(value)
+      for (const out of [
+        redactThenClip(text, 200),
+        sanitizeText(text, 200),
+        shownLine(text, 200),
+        sanitizeMessage(`${'x '.repeat(BLOCKED_MESSAGE_MAX / 2 - 5)}${value}`),
+        sanitizeTail([`${'x '.repeat(TAIL_LINE_MAX / 2 - 5)}${value}`]).join(''),
+        redactLines([`${'x '.repeat(TAIL_LINE_MAX / 2 - 5)}${value}`]).join(''),
+      ]) {
+        expect(out).not.toContain(value.slice(0, 6))
+      }
+      expect(redactThenClip(text, 200).length).toBeLessThanOrEqual(200)
+    }
+  })
+
+  test('零宽字符、换行拆开的值，清洗合行之后遮掉', () => {
+    const split = (value: string) => `${value.slice(0, 6)}\u200b${value.slice(6)}`
+    for (const value of [token, known]) {
+      const out = shownLine(`用 ${split(value)}\n吗？`, 200)
+      expect(out).toMatch(/^用 \[.+\] 吗？$/)
+    }
+    expect(sanitizeAndSlice(`用 ${split(known)} 吗？`, 1024).join('')).toBe(
+      '用 [secret:test/known] 吗？',
+    )
   })
 })

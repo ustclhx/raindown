@@ -96,7 +96,11 @@ describe('交付任务提问直接推送给本人', () => {
     const after = env.store.eventsAfter(blockSeqOf(env.store, task.id), {}, 100).map((e) => e.type)
     expect(after.every((t) => t.startsWith('inbox.'))).toBe(true)
 
-    const answered = await env.post(`/v1/tasks/${task.id}/reply`, { kind: 'text', text: 'A' })
+    const answered = await env.post(`/v1/tasks/${task.id}/reply`, {
+      block_seq: blockSeqOf(env.store, task.id),
+      kind: 'text',
+      text: 'A',
+    })
     expect(answered.status).toBe(200)
     await settle()
     expect(env.store.getTask(task.id)?.status).toBe('running')
@@ -191,7 +195,13 @@ describe('回复只认本人', () => {
       expect([actor, code(reply(actor))]).toEqual([actor, 'actor_mismatch'])
       expect([
         actor,
-        code(s.tasks.replyTask(t.id, { kind: 'text', text: 'A' }, { actor })),
+        code(
+          s.tasks.replyTask(
+            t.id,
+            { block_seq: blockSeqOf(s.store, t.id), kind: 'text', text: 'A' },
+            { actor },
+          ),
+        ),
       ]).toEqual([actor, 'user_only'])
     }
     expect(s.store.seq()).toBe(before)
@@ -227,7 +237,13 @@ describe('回复的收发', () => {
         }),
       )
     }
-    must(s.tasks.replyTask(t.id, { kind: 'text', text: 'A' }, { actor: 'user' }))
+    must(
+      s.tasks.replyTask(
+        t.id,
+        { block_seq: blockSeqOf(s.store, t.id), kind: 'text', text: 'A' },
+        { actor: 'user' },
+      ),
+    )
     expect(s.store.getTask(t.id)?.status).toBe('queued')
     expect(s.store.taskResume(t.id)?.reply).toMatchObject({ by: 'user', text: 'A' })
     expect(s.store.taskEvents(t.id).filter((e) => e.type === 'task.attempt_ended')).toMatchObject([
@@ -241,7 +257,13 @@ describe('回复的收发', () => {
     must(s.service.renew(t.lease.lease_id, { ...t.auth, blocked: question }))
     const item = `blk.${blockSeqOf(s.store, t.id)}`
     const answer = (text: string) =>
-      must(s.tasks.replyTask(t.id, { kind: 'text', text }, { actor: 'user' })).reply.id
+      must(
+        s.tasks.replyTask(
+          t.id,
+          { block_seq: blockSeqOf(s.store, t.id), kind: 'text', text },
+          { actor: 'user' },
+        ),
+      ).reply.id
     const first = answer('A')
     must(
       s.service.ackReply(t.lease.lease_id, {
