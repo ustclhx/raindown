@@ -1,6 +1,8 @@
 import { constants } from 'node:fs'
 import { type FileHandle, lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { excluder, foldPath } from './names.ts'
+import { RESTORE_PREFIX } from './replace.ts'
 import { UNSAFE_NAME_RE } from './schema.ts'
 import type { BotSkip, BotSkipReason, BotSyncFailure } from './types.ts'
 
@@ -17,6 +19,14 @@ export const MANIFEST_NAME = 'archive.json'
 const SKILLS_PREFIX = 'skills/'
 
 export const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
+/** 名字能不能收。`git~1` 是 `.git` 在另一种磁盘上的别名，Git 不收。 */
+export const isBadName = (name: string, path: string): boolean =>
+  UNSAFE_NAME_RE.test(name) || /^git~\d+$/i.test(name) || path.toLowerCase() === MANIFEST_NAME
+
+/** 按位置和扩展名看收不收：任何地方的 `.md`，和 `skills/` 里的。 */
+export const isWanted = (path: string): boolean =>
+  /\.md$/i.test(path) || path.startsWith(SKILLS_PREFIX)
 
 /** 一个文件此刻的样子；读之前、读之后、再列一次都要一模一样。 */
 export interface Stamp {
@@ -73,15 +83,14 @@ export function clashingPaths(paths: Iterable<string>): Set<string> {
     const segs = path.split('/')
     return segs.map((_, i) => segs.slice(0, i + 1).join('/'))
   }
-  const fold = (s: string) => s.normalize('NFC').toLowerCase()
   for (const path of all) {
     for (const p of prefixes(path)) {
-      const seen = spellings.get(fold(p)) ?? new Set<string>()
-      spellings.set(fold(p), seen.add(p))
+      const seen = spellings.get(foldPath(p)) ?? new Set<string>()
+      spellings.set(foldPath(p), seen.add(p))
     }
   }
   return new Set(
-    all.filter((path) => prefixes(path).some((p) => spellings.get(fold(p))?.size !== 1)),
+    all.filter((path) => prefixes(path).some((p) => spellings.get(foldPath(p))?.size !== 1)),
   )
 }
 
@@ -99,8 +108,7 @@ async function stampOf(path: string) {
 
 /** 列一遍文件夹。 */
 async function listFolder(root: string, exclude: readonly string[]): Promise<Listing> {
-  const excluded = new Set(exclude.map((p) => p.replace(/\/$/, '')))
-  const onlyDirs = new Set(exclude.filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1)))
+  const excluded = excluder(exclude)
   const skips = new SkipTally()
   const files = new Map<string, Stamp>()
   let raced = false
@@ -138,10 +146,12 @@ async function listFolder(root: string, exclude: readonly string[]): Promise<Lis
         continue
       }
       const isDir = st.isDirectory()
-      if (excluded.has(path) && (isDir || !onlyDirs.has(path))) {
+      if (excluded(path, isDir)) {
         skips.add(isDir ? `${path}/` : path, 'excluded')
         continue
       }
+      // 退回时放原件的文件夹：来了又走，不算 bot 的东西。
+      if (rel === '' && name.startsWith(RESTORE_PREFIX)) continue
       if (name.startsWith('.')) {
         skips.add(rel, 'hidden')
         continue
@@ -150,12 +160,7 @@ async function listFolder(root: string, exclude: readonly string[]): Promise<Lis
         skips.add(path, 'link')
         continue
       }
-      // `git~1` 是 `.git` 在另一种磁盘上的别名，Git 不收。
-      if (
-        UNSAFE_NAME_RE.test(name) ||
-        /^git~\d+$/i.test(name) ||
-        path.toLowerCase() === MANIFEST_NAME
-      ) {
+      if (isBadName(name, path)) {
         skips.add(isDir ? `${path}/` : path, 'bad_name')
         continue
       }
@@ -166,7 +171,7 @@ async function listFolder(root: string, exclude: readonly string[]): Promise<Lis
         else await walk(path, inside)
         continue
       }
-      if (!st.isFile() || !(/\.md$/i.test(name) || path.startsWith(SKILLS_PREFIX))) {
+      if (!st.isFile() || !isWanted(path)) {
         skips.add(rel, 'not_text')
         continue
       }
@@ -219,7 +224,7 @@ export async function readListed(abs: string, want: Stamp): Promise<Buffer | nul
 }
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-function isText(bytes: Uint8Array): boolean {
+export function isText(bytes: Uint8Array): boolean {
   if (bytes.includes(0)) return false
   try {
     utf8.decode(bytes)

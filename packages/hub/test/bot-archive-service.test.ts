@@ -175,6 +175,148 @@ describe('所有核对排一队', () => {
   })
 })
 
+describe('退回和登记改动也排这一队', () => {
+  const what = { commit: V2, base: 'base', files: [{ path: 'MEMORY.md' }] }
+
+  test('等前面的核对做完再动，按先后；先看不用等；日志只有标识、个数和结果', async () => {
+    const { archive, logs, bots } = service('one', 'two')
+    const g = gate()
+    archive.behave.set('one', async () => {
+      await g.passed
+      return unchanged('one')
+    })
+    const doing = [
+      bots.sync('one'),
+      bots.edit('one', { name: 'x' }),
+      bots.restore('one', what),
+      bots.add(demoBot('three')),
+      bots.remove('two'),
+    ]
+    await Bun.sleep(5)
+    expect((await bots.restorePlan('one', V2)).ok).toBe(true)
+    expect(archive.calls).toEqual(['sync:one', 'restore-plan'])
+    g.open()
+    for (const r of await Promise.all(doing)) expect(r.ok).toBe(true)
+    expect(archive.calls.slice(2)).toEqual(['edit', 'restore:one', 'add', 'remove'])
+    expect(logs).toEqual(['info bot 的文件退回好了 {"bot":"one","files":1,"saved":"new"}'])
+  })
+
+  test('核对不跨过中间的登记改动、移除重登和退回去用旧结果；停机时照样收尾', async () => {
+    const { archive, bots } = service('one')
+    const g = gate()
+    const seen: string[] = []
+    archive.behave.set('one', async () => {
+      await g.passed
+      seen.push(archive.bots.get('one')?.name ?? '')
+      return unchanged('one')
+    })
+    const first = bots.sync('one')
+    await Bun.sleep(5)
+    const all = [
+      bots.edit('one', { name: '改过' }),
+      bots.sync('one'),
+      bots.sync('one'),
+      bots.remove('one'),
+      bots.add({ ...demoBot('one'), name: '重登' }),
+      bots.sync('one'),
+      bots.restore('one', what),
+      bots.sync('one'),
+    ]
+    g.open()
+    for (const r of await Promise.all([first, ...all])) expect(r.ok).toBe(true)
+    const sync = 'sync:one'
+    expect(archive.calls).toEqual([sync, 'edit', sync, 'remove', 'add', sync, 'restore:one', sync])
+    expect(seen).toEqual(['示例 bot', '改过', '重登', '重登'])
+    expect(archive.peak).toBe(1)
+
+    // 停机夹在中间：接下的改动做完，还没轮到的核对不开始。
+    archive.calls.length = 0
+    const hold = gate()
+    archive.behave.set('one', async () => {
+      await hold.passed
+      return unchanged('one')
+    })
+    const running = bots.sync('one')
+    const edit = bots.edit('one', { name: '停机前' })
+    const late = bots.sync('one')
+    await Bun.sleep(5)
+    const stop = bots.stop()
+    hold.open()
+    await stop
+    expect([(await running).ok, (await edit).ok]).toEqual([true, true])
+    expect(await late).toMatchObject({ ok: false, error: { code: 'hub_busy' } })
+    expect(archive.calls).toEqual([sync, 'edit'])
+  })
+
+  test('确认清空后马上移除、换个文件夹重新登记：确认只用在原来的登记上', async () => {
+    const { archive, bots } = service('one')
+    const seen: [string | undefined, boolean][] = []
+    archive.behave.set('one', async ({ acceptEmpty }) => {
+      seen.push([archive.bots.get('one')?.root, acceptEmpty])
+      await Bun.sleep(5)
+      return acceptEmpty ? unchanged('one') : emptied()
+    })
+    const [plain, ...rest] = await Promise.all([
+      bots.sync('one'),
+      bots.sync('one', { acceptEmpty: true }),
+      bots.remove('one'),
+      bots.add(demoBot('one', { root: '/tmp/raindown-demo/other' })),
+    ])
+    expect(plain).toMatchObject({ ok: false, error: { code: 'emptied' } })
+    for (const r of rest) expect(r.ok).toBe(true)
+    expect(seen).toEqual([
+      ['/tmp/raindown-demo/one', false],
+      ['/tmp/raindown-demo/one', true],
+    ])
+    expect(archive.calls).toEqual(['sync:one', 'sync:one', 'remove', 'add'])
+  })
+
+  test('退回没做完，核对不开始；出错的原文不进日志和返回，后面的照做', async () => {
+    const { archive, logs, bots } = service('one')
+    const g = gate()
+    archive.restore = async () => {
+      await g.passed
+      throw new Error(BODY_MARK)
+    }
+    const doing = bots.restore('one', what)
+    const next = bots.sync('one')
+    await Bun.sleep(5)
+    expect(archive.calls).toEqual([])
+    g.open()
+    expect(await doing).toMatchObject({ ok: false, error: { code: 'internal_error' } })
+    expect(JSON.stringify(await doing)).not.toContain(BODY_MARK)
+    expect(logs).toEqual(['warn bot 的文件没退回成 {"bot":"one","reason":"internal_error"}'])
+    expect((await next).ok).toBe(true)
+  })
+
+  test('停机：已经开始的退回做完才停，排着队的和之后来的不再开始；标识不合规不往下传', async () => {
+    const { archive, bots } = service('one')
+    const bad = [await bots.restore(BODY_MARK, what), await bots.restorePlan(BODY_MARK, V2)]
+    for (const r of bad) expect(r).toMatchObject({ ok: false, error: { code: 'bot_not_found' } })
+    const g = gate()
+    const real = archive.restore
+    archive.restore = async (id, o) => {
+      await g.passed
+      return real(id, o)
+    }
+    const running = bots.restore('one', what)
+    const waiting = bots.restore('one', what)
+    await Bun.sleep(5)
+    let stopped = false
+    const stop = bots.stop().then(() => {
+      stopped = true
+    })
+    await Bun.sleep(20)
+    expect(stopped).toBe(false)
+    g.open()
+    await stop
+    expect((await running).ok).toBe(true)
+    for (const r of [await waiting, await bots.restore('one', what)])
+      expect(r).toMatchObject({ ok: false, error: { code: 'hub_busy' } })
+    expect(archive.calls).toEqual(['restore:one'])
+  })
+})
+
 test('停机：等已经开始的取出和登记改动做完；之后的写入都不再开始', async () => {
   const { archive, bots } = service('one')
   const g = gate()

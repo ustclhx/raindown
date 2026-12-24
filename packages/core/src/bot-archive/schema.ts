@@ -136,5 +136,9 @@ export const botStatusFile = z.record(
     last_success_at: time.nullable(),
     failure: z.enum(BOT_SYNC_FAILURES).nullable(),
     consecutive_failures: count,
+    // 旧的状态文件里没有。
+    restored: z
+      .array(z.strictObject({ commit: z.string(), paths: z.array(z.string()) }))
+      .default([]),
   }),
 )

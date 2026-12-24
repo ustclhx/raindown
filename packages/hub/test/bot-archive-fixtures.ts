@@ -56,11 +56,13 @@ const versions: BotVersion[] = [
       added_lines,
       deleted_lines,
     })),
+    restored_from: null,
   },
   {
     commit: V1,
     at: '2026-12-22T04:15:00.000Z',
     files: [{ path: 'MEMORY.md', change: 'added', added_lines: 3, deleted_lines: 0 }],
+    restored_from: null,
   },
 ]
 
@@ -183,6 +185,22 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
     async export(id, to, commit) {
       fake.calls.push(`export:${to}`)
       return known(id, () => ok({ commit: commit ?? V2, files: 1, bytes: 2048 }))
+    },
+    async restorePlan(id, commit) {
+      fake.calls.push('restore-plan')
+      return known(id, () => ok({ id, commit, base: 'base', files: [], leftover: null }))
+    },
+    async restore(id, { files }) {
+      fake.calls.push(`restore:${id}`)
+      return known(id, () =>
+        ok({
+          files: files.map((f) => f.path),
+          not_executable: [],
+          saved: 'new',
+          commit: V2,
+          originals: null,
+        }),
+      )
     },
     async alerts() {
       return ok([])

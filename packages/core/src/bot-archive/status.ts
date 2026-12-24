@@ -6,15 +6,24 @@ import type { BotSyncStatus } from './types.ts'
 
 /** 核对状态 `state/bot-archive.json`（add-bot-archive D6）。整份可丢：丢了或读不懂就当还没核对过，下一轮重建。 */
 
-export const NEVER_SYNCED: BotSyncStatus = {
+/** 存着的一项。`restored` 是最近几次退回存下的版本，和其中内容与放回的完全相同的文件：日报不为它们提醒（add-bot-restore D5）。 */
+export interface StoredStatus extends BotSyncStatus {
+  restored: { commit: string; paths: string[] }[]
+}
+
+/** 丢了最多多提醒一次，不用留全。 */
+export const RESTORED_KEPT = 20
+
+export const NEVER_SYNCED: StoredStatus = {
   first_attempt_at: null,
   last_attempt_at: null,
   last_success_at: null,
   failure: null,
   consecutive_failures: 0,
+  restored: [],
 }
 
-type Statuses = Record<string, BotSyncStatus>
+type Statuses = Record<string, StoredStatus>
 
 export class BotStatusStore {
   private readonly path: string
@@ -30,7 +39,7 @@ export class BotStatusStore {
   }
 
   /** 改一项；`change` 返回 null 是删掉这一项。 */
-  update(id: string, change: (old: BotSyncStatus) => BotSyncStatus | null): Promise<void> {
+  update(id: string, change: (old: StoredStatus) => StoredStatus | null): Promise<void> {
     const run = async () => {
       const { [id]: old, ...rest } = await this.all()
       const next = change(old ?? NEVER_SYNCED)

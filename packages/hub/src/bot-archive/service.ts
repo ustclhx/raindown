@@ -40,11 +40,11 @@ export function createBotArchiveService({
   logger,
   abortTrials,
 }: BotArchiveServiceDeps): HubBotArchive {
-  /** 排着队的和正在做的核对，按 bot；后来的请求共用同一个结果。 */
+  /** 排着队的和正在做的核对，按 bot；后来的请求共用同一个结果。中间排了登记改动或退回就不再共用。 */
   const rounds = new Map<string, Round>()
-  /** 核对的队尾：定时的和本人要求的都排这一队，一次只做一个（D5）。 */
+  /** 队尾：定时的和本人要求的核对、退回、登记的改动都排这一队，一次只做一个（D5；add-bot-restore D4）。 */
   let tail: Promise<unknown> = Promise.resolve()
-  /** 已经开始的登记改动与取出。 */
+  /** 已经开始的取出。 */
   const writes = new Set<Promise<unknown>>()
   /** 定时的一轮；停机的标记也在它那里。 */
   const all = createRounds(each)
@@ -69,16 +69,19 @@ export function createBotArchiveService({
     if (!KB_NAME_RE.test(id)) return botNotFound()
     const acceptEmpty = o.acceptEmpty === true
     const current = rounds.get(id)
-    if (current) {
-      const result = await current.done
-      // 那一轮不知道本人已确认清空：只有它因此没存时，才带着确认再来一次。
-      if (!acceptEmpty || current.acceptEmpty || result.ok || result.error.code !== 'emptied') {
-        return result
-      }
-      return sync(id, o)
-    }
+    if (current && (!acceptEmpty || current.acceptEmpty)) return current.done
     if (all.stopping()) return hubStopping()
-    const done = tail.then(() => round(id, acceptEmpty)).finally(() => rounds.delete(id))
+    const done = tail
+      .then(async () => {
+        // 前一轮不知道本人已确认清空：现在就排上，只有它因此没存时才真的再做，不会落到之后重新登记的那个上。
+        const before = await current?.done
+        if (before && (before.ok || before.error.code !== 'emptied')) return before
+        return round(id, acceptEmpty)
+      })
+      .finally(() => {
+        // 可能已经是后来的一轮了，只清自己那条。
+        if (rounds.get(id)?.done === done) rounds.delete(id)
+      })
     tail = done
     rounds.set(id, { acceptEmpty, done })
     return done
@@ -94,6 +97,28 @@ export function createBotArchiveService({
     } finally {
       writes.delete(done)
     }
+  }
+  /** 排进核对那一队做；接下了就会做完，`stop` 等它。之后要求的核对另起一轮，不用在它之前开始的结果。 */
+  async function queued<T>(id: string, what: 'sync' | 'other', run: () => Promise<Result<T>>) {
+    if (all.stopping()) return hubStopping()
+    rounds.delete(id)
+    const done = tail.then(() => safely(what, run))
+    tail = done
+    return done
+  }
+
+  async function restore(id: string, o: Parameters<BotArchive['restore']>[1]) {
+    return queued(id, 'sync', async () => {
+      // 要好几步才做完，停机时还没轮到的不再开始。
+      if (all.stopping()) return hubStopping()
+      const result = await safely('sync', () => archive.restore(id, o))
+      if (!result.ok) logger.warn('bot 的文件没退回成', { bot: id, reason: result.error.code })
+      else {
+        const { files, saved } = result.data
+        logger.info('bot 的文件退回好了', { bot: id, files: files.length, saved })
+      }
+      return result
+    })
   }
   const read = <T>(run: () => Promise<Result<T>>) => safely('other', run)
   /** 标识不合规的当作没有这个 bot，不往下传。 */
@@ -122,9 +147,12 @@ export function createBotArchiveService({
   return {
     list: () => read(() => archive.list()),
     show: (id) => named(id, () => read(() => archive.show(id))),
-    add: (input) => write(() => archive.add(input)),
-    edit: (id, edit) => named(id, () => write(() => archive.edit(id, edit))),
-    remove: (id) => named(id, () => write(() => archive.remove(id))),
+    add: (input) => queued(input.id, 'other', () => archive.add(input)),
+    edit: (id, edit) => named(id, () => queued(id, 'other', () => archive.edit(id, edit))),
+    remove: (id) => named(id, () => queued(id, 'other', () => archive.remove(id))),
+    restorePlan: (id, commit, o) =>
+      named(id, () => safely('sync', () => archive.restorePlan(id, commit, o))),
+    restore: (id, o) => named(id, () => restore(id, o)),
     history: (id, o) => named(id, () => read(() => archive.history(id, o))),
     diff: (id, commit) => named(id, () => read(() => archive.diff(id, commit))),
     export: (id, to, commit) => named(id, () => write(() => archive.export(id, to, commit))),

@@ -145,6 +145,8 @@ export interface BotVersion {
   commit: string
   at: string
   files: BotVersionFile[]
+  /** 这一版是退回来的；不是、或说不清时为 null。 */
+  restored_from: BotRestoredFrom | null
 }
 
 export interface BotDiffLine {
@@ -207,6 +209,13 @@ export interface BotArchive {
     to: string,
     commit?: string,
   ): Promise<Result<{ commit: string; files: number; bytes: number }>>
+  /** 某一版和现在的文件夹比，列出能退回什么；不写、不提交。写了 `path` 只给这一个文件，差异给全。 */
+  restorePlan(id: string, commit: string, o?: { path?: string }): Promise<Result<BotRestorePlan>>
+  /** 把选中的文件放回去；`base` 是看的时候的那一个，对不上返回 `bot_changed`。 */
+  restore(
+    id: string,
+    o: { commit: string; base: string; files: BotRestoreChoice[] },
+  ): Promise<Result<BotRestored>>
   /**
    * [from, to) 里存下的版本引出的异常（含这期间出现又消失的疑似密钥），加上此刻仍在的疑似密钥与超过一天没核对成功；
    * 读不出来返回错误，不当成没有异常。
@@ -223,6 +232,7 @@ export interface BotArchiveService extends BotArchive {
 export type BotRestoreBlock = BotSkipReason | 'path_conflict'
 
 export interface BotRestoreFile {
+  /** 名字像是有密钥的合成一条，这里是空的，不能选。 */
   path: string
   state: 'missing' | 'differs'
   blocked: BotRestoreBlock | null
@@ -258,7 +268,10 @@ export interface BotRestored {
   /** 之后存版的结果：存了新的一版、和最近一版相同，或没存成（稍后自动存）。 */
   saved: 'new' | 'same' | 'failed'
   commit: string | null
-  /** 没存成时原件所在的文件夹（完整路径）；其余为 null。 */
+  /**
+   * 还留着的原件在哪：没存成一版，或存成了、但换的时候 bot 又往旧文件里写了内容；都清掉了为 null。
+   * 平时是完整路径；bot 的文件夹途中被挪动过、原处找不到时，只有原件文件夹的名字。
+   */
   originals: string | null
 }
 

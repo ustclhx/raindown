@@ -2228,6 +2228,10 @@ const botVersionView = z.object({
   commit: z.string().meta({ description: '版本编号' }),
   at: z.string(),
   files: z.array(botVersionFileView),
+  restored_from: z
+    .object({ commit: z.string(), at: z.string() })
+    .nullable()
+    .meta({ description: '这一版是退回来的：退回到哪一版、那一版的时间；不是为 null' }),
 }) satisfies z.ZodType<BotVersion>
 export const listBotVersionsRequest = z
   .strictObject({

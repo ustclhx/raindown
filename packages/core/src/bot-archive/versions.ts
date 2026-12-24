@@ -10,6 +10,7 @@ import type {
   BotDiffLine,
   BotFileDiff,
   BotManifest,
+  BotRestoredFrom,
   BotVersion,
   BotVersionFile,
 } from './types.ts'
@@ -166,7 +167,7 @@ export class BotVersions {
       '--no-abbrev',
       '--numstat',
       '-z',
-      '--format=%x01%H %ct',
+      `--format=%x01%H %ct %(trailers:key=${ORIGIN},valueonly,separator=%x2C)`,
       from,
       '--',
       dir,
@@ -175,7 +176,7 @@ export class BotVersions {
     const out: LoggedVersion[] = []
     for (const record of r.stdout.split('\x01').slice(1)) {
       const tokens = record.split('\0')
-      const [commit, at] = (tokens[0] as string).split(' ') as [string, string]
+      const [commit, at, ...origin] = (tokens[0] as string).split(' ') as [string, string]
       const files = new Map<string, BotVersionFile & { before: string }>()
       for (let i = 1; i < tokens.length; i++) {
         const token = (tokens[i] as string).replace(/^\n+/, '')
@@ -198,7 +199,7 @@ export class BotVersions {
         file.added_lines = Number(stat[1])
         file.deleted_lines = Number(stat[2])
       }
-      out.push({ commit, at: isoOf(at), files: [...files.values()] })
+      out.push({ commit, at: isoOf(at), files: [...files.values()], origin: origin.join(' ') })
     }
     return ok(out)
   }
@@ -241,11 +242,15 @@ export class BotVersions {
   }
 }
 
+/** 提交说明里写明退回到哪一版的那一行（add-bot-restore D5）；只用来显示。 */
+const ORIGIN = 'Raindown-Origin'
+export const originLine = (commit: string): string => `${ORIGIN}: restore ${commit}`
+
 /** 一份差异最多给多少：单个文件与整版各有上限，超过的写明只给了前面一部分。 */
-const DIFF_FILE_LINES = 2000
-const DIFF_FILE_CHARS = 200_000
-const DIFF_TOTAL_LINES = 20_000
-const DIFF_TOTAL_CHARS = 2_000_000
+export const DIFF_FILE_LINES = 2000
+export const DIFF_FILE_CHARS = 200_000
+export const DIFF_TOTAL_LINES = 20_000
+export const DIFF_TOTAL_CHARS = 2_000_000
 
 const DIFF_CONFIG = [
   '-c',
@@ -272,14 +277,31 @@ export interface LoggedVersion {
   at: string
   /** 含 `archive.json`；`before` 是改之前内容的对象号（新增的是全零）。 */
   files: (BotVersionFile & { before: string })[]
+  /** 提交说明里 `Raindown-Origin` 那一行的内容；没有为空串。 */
+  origin: string
+}
+
+/** 退回到哪一版：指的必须是这个 bot 更早的一版，否则当作没写。 */
+function restoredFrom(
+  v: LoggedVersion,
+  commits: readonly { commit: string; at: string }[],
+): BotRestoredFrom | null {
+  const from = /^restore (\S+)$/.exec(v.origin.trim())?.[1]
+  const at = commits.findIndex((c) => c.commit === v.commit)
+  return commits.slice(at + 1).find((c) => c.commit === from) ?? null
 }
 
 const publicFile = ({ before: _, ...file }: LoggedVersion['files'][number]): BotVersionFile => file
 
-export const publicVersion = (v: LoggedVersion): BotVersion => ({
+/** `commits` 是这个 bot 的全部版本，新的在前。 */
+export const publicVersion = (
+  v: LoggedVersion,
+  commits: readonly { commit: string; at: string }[],
+): BotVersion => ({
   commit: v.commit,
   at: v.at,
   files: v.files.filter((f) => f.path !== MANIFEST_NAME).map(publicFile),
+  restored_from: restoredFrom(v, commits),
 })
 
 export const sha256 = (bytes: Uint8Array | string): string =>
@@ -296,7 +318,7 @@ export const isCommitId = (v: string): boolean => OBJECT_ID_RE.test(v)
 const isoOf = (seconds: string): string => new Date(Number(seconds) * 1000).toISOString()
 
 /** 把一个文件的补丁切成几段，到上限为止。 */
-function cutPatch(patch: string, max: { lines: number; chars: number }) {
+export function cutPatch(patch: string, max: { lines: number; chars: number }) {
   const hunks: BotDiffLine[][] = []
   let lines = 0
   let chars = 0

@@ -30,8 +30,18 @@ import {
   readBots,
   removeBot,
 } from './registry.ts'
+import {
+  botChanged,
+  chosen,
+  describe,
+  type Look,
+  leftoverIn,
+  look,
+  putBack,
+  type ScanContents,
+} from './restore.ts'
 import { botId } from './schema.ts'
-import { BotStatusStore, NEVER_SYNCED } from './status.ts'
+import { BotStatusStore, NEVER_SYNCED, RESTORED_KEPT, type StoredStatus } from './status.ts'
 import { botFailureText } from './text.ts'
 import type {
   BotAlert,
@@ -41,10 +51,12 @@ import type {
   BotManifest,
   BotOverview,
   BotRegistration,
+  BotRestoreChoice,
+  BotRestored,
+  BotRestorePlan,
   BotSkip,
   BotSyncFailure,
   BotSyncOutcome,
-  BotSyncStatus,
   InvalidBot,
 } from './types.ts'
 import {
@@ -53,11 +65,12 @@ import {
   BotVersions,
   isCommitId,
   type LoggedVersion,
+  originLine,
   publicVersion,
   versionNotFound,
 } from './versions.ts'
 
-/** bot 存档（add-bot-archive）：把 bot 文件夹里的文字按版本存进知识库的 Git 仓库。对 bot 的文件夹只读。 */
+/** bot 存档（add-bot-archive）：把 bot 文件夹里的文字按版本存进知识库的 Git 仓库。只有本人发起的退回会写 bot 的文件夹。 */
 
 export interface BotArchiveOptions {
   home: string
@@ -160,7 +173,7 @@ class Archive implements BotArchive {
   }
 
   /** 状态整份可丢：读不到就当还没核对过，不挡着看存档。 */
-  private statuses(): Promise<Record<string, BotSyncStatus>> {
+  private statuses(): Promise<Record<string, StoredStatus>> {
     return this.status.all().catch(() => ({}))
   }
 
@@ -170,7 +183,10 @@ class Archive implements BotArchive {
     return read.state === 'invalid' ? invalidBotFile(id, read.message) : ok(read.bot)
   }
 
-  private async detail(bot: BotRegistration, status: BotSyncStatus): Promise<Result<BotDetail>> {
+  private async detail(
+    bot: BotRegistration,
+    { restored: _, ...status }: StoredStatus,
+  ): Promise<Result<BotDetail>> {
     const last = await this.versions.commits(bot.id, 1)
     if (!last.ok) return last
     const version = last.data[0]
@@ -232,7 +248,7 @@ class Archive implements BotArchive {
     const logged = await this.versions.log(id, first.commit, limit)
     if (!logged.ok) return logged
     return ok({
-      versions: logged.data.map(publicVersion),
+      versions: logged.data.map((v) => publicVersion(v, commits.data)),
       more: commits.data.length > from + limit,
     })
   }
@@ -244,7 +260,10 @@ class Archive implements BotArchive {
     if (!logged.ok) return logged
     const version = logged.data[0] as LoggedVersion
     const files = await this.versions.diff(id, version)
-    return files.ok ? ok({ version: publicVersion(version), files: files.data }) : files
+    if (!files.ok) return files
+    const commits = await this.versions.commits(id)
+    if (!commits.ok) return commits
+    return ok({ version: publicVersion(version, commits.data), files: files.data })
   }
 
   async export(id: string, to: string, commit?: string) {
@@ -281,7 +300,16 @@ class Archive implements BotArchive {
 
   // ---------- 核对 ----------
 
-  async sync(id: string, o: { acceptEmpty?: boolean } = {}): Promise<Result<BotSyncOutcome>> {
+  sync(id: string, o: { acceptEmpty?: boolean } = {}): Promise<Result<BotSyncOutcome>> {
+    return this.syncAs(id, o.acceptEmpty === true)
+  }
+
+  /** `restoredFrom` 是刚退回到的那一版，写进提交说明。 */
+  private async syncAs(
+    id: string,
+    acceptEmpty: boolean,
+    restoredFrom?: string,
+  ): Promise<Result<BotSyncOutcome>> {
     const bot = this.registered(id)
     if (!bot.ok) return bot
     const { root } = bot.data
@@ -289,7 +317,7 @@ class Archive implements BotArchive {
     if (root === undefined) return notArchived(id)
     let result: Result<BotSyncOutcome>
     try {
-      result = await this.syncOnce({ ...bot.data, root }, o.acceptEmpty === true)
+      result = await this.syncOnce({ ...bot.data, root }, acceptEmpty, restoredFrom)
     } catch {
       result = syncFailed('write_failed')
     }
@@ -299,6 +327,7 @@ class Archive implements BotArchive {
     // 状态记不下不改变这一轮的结果：存没存下以 Git 为准。
     await this.status
       .update(id, (old) => ({
+        restored: old.restored,
         first_attempt_at: old.first_attempt_at ?? at,
         last_attempt_at: at,
         ...(result.ok
@@ -332,6 +361,7 @@ class Archive implements BotArchive {
   private async syncOnce(
     bot: BotRegistration & { root: string },
     acceptEmpty: boolean,
+    restoredFrom: string | undefined,
   ): Promise<Result<BotSyncOutcome>> {
     // 登记之后上级目录可能被换成链接，每轮都按真实位置再核对一次。
     if (!isPlainDirectory(bot.root) || overlaps(bot.root, this.home))
@@ -408,7 +438,9 @@ class Archive implements BotArchive {
         before,
         puts: all,
         deletes,
-        message: `archive(system): ${bot.id} 改 ${outcome.changed} 增 ${added} 删 ${deletes.length}`,
+        message: `archive(system): ${bot.id} 改 ${outcome.changed} 增 ${added} 删 ${deletes.length}${
+          restoredFrom === undefined ? '' : `\n\n${originLine(restoredFrom)}`
+        }`,
         now: this.now(),
         ...(this.o.git ? { git: this.o.git } : {}),
       })
@@ -417,6 +449,141 @@ class Archive implements BotArchive {
     if (committed.ok) return ok({ ...outcome, commit: committed.data })
     // 等不到写锁：这一轮没存成，下一轮再来。
     return committed.error.code.startsWith('lock_') ? syncFailed('write_failed') : committed
+  }
+
+  // ---------- 退回（add-bot-restore D2–D5） ----------
+
+  /** 扫描的写法和存版时一样：说明文档只看内容，技能里的文件另按文件名看一遍。 */
+  private scan(items: Parameters<ScanContents>[0], names: readonly string[] = []) {
+    return scanEachForSecrets(
+      raindownPaths(this.home).state,
+      [
+        ...items.map(([path, content]) => {
+          const name = path.slice(path.lastIndexOf('/') + 1)
+          return /\.md$/i.test(name) ? { content } : { content, name }
+        }),
+        ...names.map((path) => ({ content: pathForScan(path) })),
+      ],
+      {
+        configPath: join(this.brain, '.gitleaks.toml'),
+        ...(this.o.gitleaksBin === undefined ? {} : { gitleaksBin: this.o.gitleaksBin }),
+      },
+    )
+  }
+
+  private readonly scanContents: ScanContents = async (items, names) => {
+    const scanned = await this.scan(items, names)
+    return scanned.ok ? scanned : syncFailed('secret_scan_unavailable')
+  }
+
+  /** 读一遍现在的文件夹，和那一版比。 */
+  private async compare(id: string, commit: string) {
+    const registered = this.registered(id)
+    if (!registered.ok) return registered
+    const { root } = registered.data
+    if (root === undefined) return notArchived(id)
+    const bot = { ...registered.data, root }
+    const found = await this.versionOf(id, commit)
+    if (!found.ok) return found
+    const tree = await this.versions.tree(commit, id)
+    if (!tree.ok) return tree
+    if (tree.data === null) return versionNotFound()
+    const paths = [...tree.data.files.keys()].filter((p) => p !== MANIFEST_NAME)
+    const old = await this.versions.contents(tree.data.files, paths)
+    if (!old.ok) return old
+    if (!isPlainDirectory(root) || overlaps(root, this.home)) return syncFailed('root_unavailable')
+    const now = await collectFolder(root, bot.exclude, this.o.settleMs ?? SETTLE_MS)
+    if (!now.ok) return syncFailed(now.reason)
+    let looked: Result<Look>
+    try {
+      looked = await look(bot, commit, old.data, now.data, this.scanContents)
+    } catch {
+      return syncFailed('unreadable')
+    }
+    return looked.ok ? ok({ bot, now: now.data.files, look: looked.data }) : looked
+  }
+
+  async restorePlan(
+    id: string,
+    commit: string,
+    o: { path?: string } = {},
+  ): Promise<Result<BotRestorePlan>> {
+    const compared = await this.compare(id, commit)
+    if (!compared.ok) return compared
+    const { bot, look } = compared.data
+    const wanted = o.path === undefined ? look.files : look.files.filter((f) => f.path === o.path)
+    const files = await describe(bot, wanted, o.path !== undefined, {
+      state: raindownPaths(this.home).state,
+      ...(this.o.git ? { git: this.o.git } : {}),
+    })
+    if (!files.ok) return files
+    const leftover = await leftoverIn(bot.root)
+    return ok({ id, commit, base: look.base, files: files.data, leftover })
+  }
+
+  async restore(
+    id: string,
+    o: { commit: string; base: string; files: BotRestoreChoice[] },
+  ): Promise<Result<BotRestored>> {
+    // 先把现在的样子存成一版；文件夹被清空时没有东西可留底，不挡着找回。
+    const saved = await this.syncAs(id, false)
+    if (!saved.ok && saved.error.code !== 'emptied') return saved
+    const compared = await this.compare(id, o.commit)
+    if (!compared.ok) return compared
+    const { bot, now, look } = compared.data
+    if (look.base !== o.base) return botChanged()
+    const picked = await chosen(bot, look, o.files, now, this.scanContents)
+    if (!picked.ok) return picked
+    const writes = picked.data
+    // 要换掉的，必须就是刚存下的那一份。
+    const last = await this.previous(id)
+    if (!last.ok) return last
+    const like = last.data.head ?? ''
+    for (const { path, current } of writes) {
+      if (current !== null && last.data.tree?.files.get(path)?.oid !== blobObjectId(current, like))
+        return botChanged()
+    }
+
+    const put = await putBack(bot.root, writes)
+    if (!put.ok) return put
+    const result = {
+      files: writes.map((w) => w.path),
+      not_executable: writes
+        .filter((w) => w.current === null && !/\.md$/i.test(w.path))
+        .map((w) => w.path),
+    }
+    const after = await this.syncAs(id, false, o.commit)
+    if (!after.ok)
+      return ok({
+        ...result,
+        saved: 'failed',
+        commit: null,
+        originals: await put.data.locate(),
+      })
+    const { commit } = after.data
+    if (commit !== null) await this.rememberRestored(id, commit, writes)
+    // 换的时候 bot 又往旧文件里写了内容，原件就还留着，由本人看。
+    const originals = await put.data.clean()
+    return ok({ ...result, saved: commit === null ? 'same' : 'new', commit, originals })
+  }
+
+  /** 记下这一版里内容和放回的完全相同的文件，日报不为它们提醒。记不下最多多提醒一次，不改变退回的结果。 */
+  private async rememberRestored(
+    id: string,
+    commit: string,
+    writes: readonly { path: string; bytes: Buffer }[],
+  ): Promise<void> {
+    const tree = await this.versions.tree(commit, id)
+    if (!tree.ok) return
+    const paths = writes
+      .filter((w) => tree.data?.files.get(w.path)?.oid === blobObjectId(w.bytes, commit))
+      .map((w) => w.path)
+    await this.status
+      .update(id, (old) => ({
+        ...old,
+        restored: [...old.restored, { commit, paths }].slice(-RESTORED_KEPT),
+      }))
+      .catch(() => {})
   }
 
   /** 过一遍密钥扫描，定下这一版有哪些文件、要写哪些、没收哪些。 */
@@ -441,20 +608,7 @@ class Archive implements BotArchive {
     const names = [...new Set([...files.keys(), ...skips.list().map((s) => s.path)])].filter(
       (p) => !known.has(p),
     )
-    const scanned = await scanEachForSecrets(
-      raindownPaths(this.home).state,
-      [
-        ...changed.map(([path, content]) => {
-          const name = path.slice(path.lastIndexOf('/') + 1)
-          return /\.md$/i.test(name) ? { content } : { content, name }
-        }),
-        ...names.map((path) => ({ content: pathForScan(path) })),
-      ],
-      {
-        configPath: join(this.brain, '.gitleaks.toml'),
-        ...(this.o.gitleaksBin === undefined ? {} : { gitleaksBin: this.o.gitleaksBin }),
-      },
-    )
+    const scanned = await this.scan(changed, names)
     if (!scanned.ok) return syncFailed('secret_scan_unavailable')
     const secretNames = new Map(
       names.flatMap((path, i) => {
