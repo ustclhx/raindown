@@ -4,6 +4,7 @@ import { z } from 'zod'
 import {
   BOT_APPEND_ONLY_WHY,
   BOT_NOT_EXECUTABLE_WHY,
+  BOT_ORIGINALS_KEPT_WHY,
   botAgoText,
   botFailureText,
   botRestoreBlockText,
@@ -666,6 +667,9 @@ const restoredText = (r: BotRestored): string =>
       : r.saved === 'same'
         ? '放回后和最近存的一版一样，没有另存'
         : `放回后的样子还没存成一版，稍后会自动再存。换之前的原件在 ${plain(r.originals ?? '')}，等存好了再删`,
+    ...(r.saved !== 'failed' && r.originals !== null
+      ? [`${BOT_ORIGINALS_KEPT_WHY}：${plain(r.originals)}`]
+      : []),
   ].join('\n')
 
 export const botRestoreOp = defineOperation({

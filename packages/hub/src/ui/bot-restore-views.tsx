@@ -2,6 +2,7 @@
 import {
   BOT_APPEND_ONLY_WHY,
   BOT_NOT_EXECUTABLE_WHY,
+  BOT_ORIGINALS_KEPT_WHY,
   type BotRestoreBlock,
   type BotRestored,
   type BotRestoreFile,
@@ -308,7 +309,10 @@ export const RestoreConfirmPage: FC<{ model: RestoreModel }> = ({ model }) => {
         <p class="page-notice">
           请等 bot 停下手上的活再点。它要是正在写这些文件，刚写的内容可能会被盖掉。
         </p>
-        <p>换之前，Raindown 会先把现在的样子存成一版，换错了还能再退回来。点一次就好，可能要等十几秒。</p>
+        <p>
+          换之前，Raindown
+          会先把现在的样子存成一版，换错了还能再退回来。点一次就好，可能要等十几秒。
+        </p>
         <p class="lead-actions">
           <button type="submit" class="btn primary" name="do" value="write">
             退回这 {chosen.length} 个文件
@@ -351,7 +355,7 @@ export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({
       {done.saved === 'failed' ? (
         <p class="page-notice">
           放回后的样子还没存成一版，稍后会自动再存，不用重做。换之前的原件在{' '}
-          <code>{done.originals}</code>，等历史版本里出现新的一版，再删掉它。
+          <code>{done.originals}</code>，等历史版本里出现新的一版，再删掉这个文件夹。
         </p>
       ) : (
         <p>
@@ -360,6 +364,11 @@ export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({
             : '放回后和最近存的一版一样，没有另存。'}
         </p>
       )}
+      {done.saved !== 'failed' && done.originals !== null ? (
+        <p class="page-notice">
+          {BOT_ORIGINALS_KEPT_WHY}：<code>{done.originals}</code>
+        </p>
+      ) : null}
       <p class="lead-actions">
         <BackToBot id={model.id} />
       </p>
@@ -380,7 +389,7 @@ export const RestoreFailedPage: FC<{ model: RestoreFailedModel }> = ({ model }) 
     <section data-section="failed" data-code={model.code}>
       {model.partial ? (
         <>
-          <p>换到一半出错了，下面这些文件没能恢复成原来的样子，别的都恢复了：</p>
+          <p>换到一半出错了，下面这些文件没能恢复成换之前的样子，别的都恢复了：</p>
           <Paths paths={model.partial.left} />
           <p>
             多半是 bot 同时写了它们，Raindown 没有去盖。换之前的原件在{' '}

@@ -279,6 +279,9 @@ describe('raindown bot', () => {
     expect(unsaved).toContain('自己加上执行权限：skills/run.sh')
     archive.restored = ok({ ...common, saved: 'same', originals: null })
     expect((await cli(...base, '--file', 'a.md')).text).toContain('和最近存的一版一样')
+    archive.restored = ok({ ...common, saved: 'same', originals })
+    const kept = (await cli(...base, '--file', 'a.md')).text
+    expect([kept.includes('bot 又写了内容'), kept.includes(originals)]).toEqual([true, true])
     archive.restored = fail('failure', 'bot_restore_partial', 'x', { left: ['a.md'], originals })
     const partial = await cli(...base, '--file', 'a.md')
     expect([partial.code, partial.error.includes(`a.md。原件在 ${originals}`)]).toEqual([1, true])

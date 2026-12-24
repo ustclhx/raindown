@@ -54,19 +54,24 @@ export const BOT_APPEND_ONLY_WHY =
 const RESTORE_BLOCK_TEXT: Record<BotRestoreBlock, string> = {
   excluded: '登记里写了不收它，现在的内容没有留底，换掉就找不回来了',
   hidden: '它在隐藏的文件夹里，现在的内容没有留底',
-  link: '这个位置现在是链接，或里面另有一个独立的代码文件夹',
+  link: '这个位置现在是快捷方式（链接），或里面另有一个独立的代码仓库，不能直接换',
   not_text: '现在的文件不是文字，没有留底，换掉就找不回来了',
-  too_large: '现在的文件或那一版超过 256 KiB，太大',
-  secret: '里面像是有密钥。如果是现在的文件里有，先把密钥拿掉就能选了；如果是那一版里有，就不能退回到那一版',
+  too_large: '现在的文件或那一版超过 256 KiB，太大了',
+  secret:
+    '里面像是有密钥。如果是现在的文件里有，先把密钥拿掉就能选了；如果是那一版里有，就不能退回到那一版',
   bad_name: '文件名里有不能用的字符，或和别的文件重名（包括只有大小写不同），请先改名',
   path_conflict:
-    '这个位置被别的东西占着：同名的文件夹、链接，或只有大小写不同的文件。请先到 bot 的文件夹里把它挪开',
+    '这个位置被别的东西占着：同名的文件夹、快捷方式（链接），或只有大小写不同的文件。请先到 bot 的文件夹里把它挪开',
 }
 /** 这个文件为什么不能退回、要做什么（add-bot-restore D2）；命令行和网页共用。 */
 export const botRestoreBlockText = (reason: BotRestoreBlock): string => RESTORE_BLOCK_TEXT[reason]
 
 /** 找回来的脚本为什么可能运行不了；命令行和网页共用。 */
 export const BOT_NOT_EXECUTABLE_WHY = '存档不记执行权限，这些文件要运行的话，可能得自己加上执行权限'
+
+/** 退回成了、也存好了，原件却还留着：换的时候 bot 又写了内容；命令行和网页共用。 */
+export const BOT_ORIGINALS_KEPT_WHY =
+  '换的时候 bot 又写了内容，所以换之前的原件没有删。请看看里面有没有要留的，看完再删掉这个文件夹'
 
 /** 要本人处理才存得上的原因；其余是按规则本来就不收的，不算"有文件没收"。 */
 const NEEDS_ATTENTION: readonly BotSkipReason[] = ['secret', 'too_large', 'bad_name']

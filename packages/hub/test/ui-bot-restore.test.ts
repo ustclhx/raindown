@@ -213,7 +213,14 @@ describe('确认和写', () => {
     expect(unsaved.html).toContain(`<code>${ORIGINALS}</code>`)
     expect(unsaved.text).toContain('自己加上执行权限')
     e.f.restored = () => ok({ ...common, saved: 'same', originals: null })
-    expect((await e.send(writing)).text).toContain('和最近存的一版一样')
+    const same = await e.send(writing)
+    expect(same.text).toContain('和最近存的一版一样')
+    expect(same.text).not.toContain('原件')
+    e.f.restored = () =>
+      ok({ ...common, saved: 'new', commit: 'c'.repeat(40), originals: ORIGINALS })
+    const kept = await e.send(writing)
+    expect(kept.text).toContain('换的时候 bot 又写了内容')
+    expect(kept.html).toContain(`<code>${ORIGINALS}</code>`)
   })
 
   test('看过之后变了：哪一步都停下重看，选过的不留；写的时候才变也不说成换了', async () => {
@@ -238,7 +245,7 @@ describe('确认和写', () => {
     e.f.restored = () =>
       fail('failure', 'bot_restore_partial', 'x', { left: ['SOUL.md'], originals: ORIGINALS })
     const partial = await e.send(writing, 500)
-    expect(partial.text).toContain('有的文件没恢复')
+    expect(partial.text).toContain('有的文件没能恢复成换之前的样子')
     expect(partial.html).toContain('<code>SOUL.md</code>')
     expect(partial.html).toContain(`<code>${ORIGINALS}</code>`)
     e.f.restored = () => fail('retryable', 'unstable', '核对时文件一直在变')

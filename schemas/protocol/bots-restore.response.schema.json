@@ -40,7 +40,7 @@
           ]
         },
         "originals": {
-          "description": "没存成时原件所在的文件夹，其余为 null",
+          "description": "换之前的原件所在的文件夹：没存成一版，或换的时候 bot 又写了内容；没有留着为 null",
           "type": [
             "string",
             "null"

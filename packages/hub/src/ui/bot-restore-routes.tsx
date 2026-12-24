@@ -226,7 +226,7 @@ export function createBotRestorePages({ bots, out, failed, versionNotFound }: Bo
       bot_changed: '内容变了，请重新看一遍',
       bot_restore_blocked: '有的文件现在不能退回',
       bot_restore_failed: '没有换成，已经恢复原样',
-      bot_restore_partial: '没有换成，有的文件没恢复',
+      bot_restore_partial: '没有换成，有的文件没能恢复成换之前的样子',
     }
     const partial =
       error.code === 'bot_restore_partial' ? botRestorePartial.safeParse(error.details) : null
