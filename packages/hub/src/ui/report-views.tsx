@@ -6,6 +6,7 @@ import {
   REPORT_BOTS_PAGE_TEXT,
   REPORT_DIRECTORY_UNAVAILABLE_TEXT,
   REPORT_KNOWLEDGE_PATROL_TEXT,
+  type ReportTaskQuestion,
   reportAllClear,
   reportAutoAccepted,
   reportBotLines,
@@ -14,9 +15,11 @@ import {
   reportHeadline,
   reportInvalidSourceText,
   reportKnowledgeLine,
+  reportQuestionText,
   reportSourceNotes,
   reportSourceSummary,
   reportTailLines,
+  reportUnansweredNote,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
 import { BOTS_ANCHOR, botHref } from './bot-views.tsx'
@@ -25,7 +28,7 @@ import { Crumbs, KB_PATROL, Shell } from './page.tsx'
 import { ReportProgressLines } from './progress-views.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { reportAnchor, sourceHref } from './source-views.tsx'
-import { TopBar, taskHref } from './task-views.tsx'
+import { external, TopBar, taskHref } from './task-views.tsx'
 
 /**
  * 日报页 `/ui/reports/<日期>`（add-observations-and-triage D16、D18）：按项目分节显示程序算出的日报。
@@ -51,6 +54,8 @@ export interface ReportPageModel {
   names: ReadonlyMap<string, string>
   /** 自动完成的任务标题（按编号）；取不到的只写编号。 */
   titles: ReadonlyMap<string, string>
+  /** 没等到回答就自动完成的任务的那一问。 */
+  questions: ReadonlyMap<string, ReportTaskQuestion>
   /** 这份日报成效一节里每一份的成效记录（按编号；找不到的只写日报里的标题与结论）。 */
   outcomes: ReadonlyMap<string, OutcomeSummaryView>
 }
@@ -141,7 +146,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
         {reportTailLines(r, null).map((line) => (
           <p>{line}</p>
         ))}
-        <AutoAccepted report={r} titles={model.titles} />
+        <AutoAccepted report={r} titles={model.titles} questions={model.questions} />
         <KnowledgeLine report={r} />
         <BotsLines report={r} />
         <ReportProgressLines report={r} />
@@ -153,10 +158,11 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
 }
 
 /** 自动完成的任务（add-auto-accept D6）：几张，逐张列标题和入口；一张都没有时不写。 */
-const AutoAccepted: FC<{ report: DailyReport; titles: ReadonlyMap<string, string> }> = ({
-  report,
-  titles,
-}) => {
+const AutoAccepted: FC<{
+  report: DailyReport
+  titles: ReadonlyMap<string, string>
+  questions: ReadonlyMap<string, ReportTaskQuestion>
+}> = ({ report, titles, questions }) => {
   const auto = reportAutoAccepted(report)
   if (auto === null) return null
   return (
@@ -166,11 +172,25 @@ const AutoAccepted: FC<{ report: DailyReport; titles: ReadonlyMap<string, string
         张，没有经过你确认。发现不对，打开任务查看当前状态，可退回时请写明原因。
       </p>
       <ul>
-        {auto.tasks.map((id) => (
-          <li>
-            <a href={taskHref(id)}>{titles.get(id) || id}</a>
-          </li>
-        ))}
+        {auto.tasks.map((id) => {
+          const note = reportUnansweredNote(report, id)
+          const q = questions.get(id)
+          return (
+            <li>
+              <a href={taskHref(id)}>{titles.get(id) || id}</a>
+              {note === null ? null : (
+                <div data-report-unanswered={id}>
+                  {note}
+                  {q === undefined ? null : q.external ? (
+                    external(true, <p>{reportQuestionText(q)}</p>)
+                  ) : (
+                    <>：{reportQuestionText(q)}</>
+                  )}
+                </div>
+              )}
+            </li>
+          )
+        })}
       </ul>
       {auto.more > 0 ? <p>还有 {auto.more} 张没列出。</p> : null}
     </div>

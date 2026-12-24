@@ -17,16 +17,19 @@ import {
   type ProgressAlert,
   type ProgressView,
   patrolSnapshot,
+  questionsWithoutAnswer,
   REPORT_OUTCOMES_HEADING,
   type ReportAutomationEvent,
   type ReportOutcomeRow,
   type ReportSample,
   type ReportSourceInput,
+  type ReportTaskQuestion,
   readHeadSnapshot,
   renderDailyReport,
   reportBotsNotice,
   reportItemId,
   reportProgressNotice,
+  sanitizeExternal,
   snapshotOf,
 } from '@raindown/core'
 import { Cron } from 'croner'
@@ -61,6 +64,9 @@ import {
  * - `today()` 现算今天到此刻（`raindown report show --today`），不记账本。
  */
 
+/** 日报里附的那一问最多写几个字；全文在任务页。 */
+const QUESTION_TEXT_MAX = 200
+
 export interface DailyReportsOptions {
   ledger: LedgerStore
   clock: Pick<HubClock, 'now'>
@@ -94,6 +100,8 @@ export interface DailyReports {
   latest(): DailyReport | null
   /** 日报里自动完成的任务的标题，按编号现取，不写进日报（add-auto-accept D6）；网页与接口共用。 */
   taskTitles(report: DailyReport | null): Record<string, string>
+  /** 日报里没等到回答就自动完成的任务：最后一问与一共几问，同样现取。 */
+  taskQuestions(report: DailyReport | null): Record<string, ReportTaskQuestion>
   /** 关账本前等已触发的日报完成。 */
   drain(): Promise<void>
 }
@@ -618,6 +626,31 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         (report?.tasks.auto_accepted?.tasks ?? []).flatMap((id) => {
           const task = ledger.getTask(id)
           return task ? [[id, task.contract.goal.trim().split('\n', 1)[0] ?? '']] : []
+        }),
+      ),
+    taskQuestions: (report) =>
+      Object.fromEntries(
+        (report?.tasks.auto_accepted?.unanswered ?? []).flatMap(({ task, seq }) => {
+          const events = ledger.taskEvents(task)
+          const end = events.find((e) => e.seq > seq && e.type === 'task.auto_accepted')?.seq
+          const asked = questionsWithoutAnswer(events, end)
+          const last = asked.at(-1)
+          if (last === undefined) return []
+          const external = last.payload.provenance !== undefined
+          const text = last.payload.question?.text ?? last.payload.message
+          return [
+            [
+              task,
+              {
+                text: clipText(
+                  (external ? sanitizeExternal(text) : text).replace(/\s+/g, ' ').trim(),
+                  QUESTION_TEXT_MAX,
+                ),
+                count: asked.length,
+                external,
+              },
+            ],
+          ]
         }),
       ),
     drain: async () => {

@@ -32,6 +32,7 @@ import {
   REPORT_KNOWLEDGE_KEYS_MAX,
   REPORT_KNOWLEDGE_NEW_MAX,
 } from '../ledger/observation-events.ts'
+import type { reportTaskQuestion } from '../ledger/observation-protocol.ts'
 import type { ReportOutcomeRow } from '../ledger/outcome-events.ts'
 import { CUT_REASON_WORDS, spanWords, VERDICT_LABEL } from '../outcomes/words.ts'
 import { LOCAL_REASON_CODES, LOCAL_REASON_TEXT, type LocalReasonCode } from '../sources/samples.ts'
@@ -689,6 +690,18 @@ export function reportAutoAccepted(
     : { count: a.count, tasks: a.tasks, more: a.count - a.tasks.length }
 }
 
+export type ReportTaskQuestion = z.infer<typeof reportTaskQuestion>
+
+/** 自动完成的任务里，bot 提过问、没等到回答就交了的那句注明；没有时为 null。网页与命令行共用。 */
+export function reportUnansweredNote(r: DailyReport, task: string): string | null {
+  return r.tasks.auto_accepted?.unanswered?.some((u) => u.task === task)
+    ? 'bot 提过问，没在 Raindown 等到回答'
+    : null
+}
+/** 那一问：只有一问时直接写，有几问时写明是最后一问。 */
+export const reportQuestionText = (q: ReportTaskQuestion): string =>
+  q.count > 1 ? `一共 ${q.count} 问，最后一问：“${q.text}”` : `“${q.text}”`
+
 /** 数据源之后的几行：自动化、任务、在等你的事、其他。 */
 export function reportTailLines(
   r: DailyReport,
@@ -697,6 +710,8 @@ export function reportTailLines(
    * 网页另外列成链接，传 `null` 不写这一行。
    */
   titles?: ReadonlyMap<string, string> | null,
+  /** 没等到回答的那一问，同样只在看日报时按编号取。 */
+  questions?: ReadonlyMap<string, ReportTaskQuestion>,
 ): string[] {
   const lines: string[] = []
   const a = r.automation
@@ -722,7 +737,11 @@ export function reportTailLines(
   if (auto_accepted !== null) {
     const names = auto_accepted.tasks.map((id) => {
       const title = titles?.get(id)
-      return title === undefined ? id : `${title}（${id}）`
+      const name = title === undefined ? id : `${title}（${id}）`
+      const note = reportUnansweredNote(r, id)
+      if (note === null) return name
+      const q = questions?.get(id)
+      return `${name}（${note}${q === undefined ? '' : `：${reportQuestionText(q)}`}）`
     })
     lines.push(
       `自动完成 ${auto_accepted.count} 张：${names.join('、')}${auto_accepted.more > 0 ? `，还有 ${auto_accepted.more} 张` : ''}。没有经过你确认。发现不对，打开任务查看当前状态，可退回时请写明原因。`,
@@ -886,7 +905,11 @@ export function withoutReportOutcomes(body: string): string {
 /** 日报给人看的正文：发生了什么、要不要管、去哪看。 */
 export function renderDailyReport(
   r: DailyReport,
-  o: { today?: boolean; titles?: ReadonlyMap<string, string> } = {},
+  o: {
+    today?: boolean
+    titles?: ReadonlyMap<string, string>
+    questions?: ReadonlyMap<string, ReportTaskQuestion>
+  } = {},
 ): string {
   const head = reportHeadline(r, o)
   const lines: string[] = [head.text, ...head.reasons.map((x) => `- ${x}`)]
@@ -897,7 +920,7 @@ export function renderDailyReport(
   }
   if (r.insufficient && !r.sources.some((s) => s.insufficient))
     lines.push(REPORT_DIRECTORY_UNAVAILABLE_TEXT)
-  lines.push('', ...reportTailLines(r, o.titles))
+  lines.push('', ...reportTailLines(r, o.titles, o.questions))
   const knowledge = reportKnowledgeLine(r)
   if (knowledge !== null) lines.push(knowledge)
   const bots = reportBotsHeadline(r)

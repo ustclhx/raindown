@@ -856,6 +856,10 @@ describe('wakeTargets：D8 的表逐行', () => {
     expect(wakeTargets(unblocked('claude'), task('role:bb'), lookup)).toEqual([])
     expect(wakeTargets(unblocked('user', {}), task('role:bb'), lookup)).toEqual([])
     expect(wakeTargets(unblocked('user'), task('user'), lookup)).toEqual([])
+    // 持有人没等回答就接着做（本人自己持有的也一样）。
+    for (const who of ['role:bb', 'user']) {
+      expect(wakeTargets(unblocked(who, { resumed: true }), task(who), lookup)).toEqual([])
+    }
     expect(wakeTargets(unblocked('user'), task('role:cc'), lookup)).toEqual([])
     expect(wakeTargets(unblocked('user'), task('role:far'), lookup)).toEqual([])
     expect(

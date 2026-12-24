@@ -684,11 +684,15 @@ describe('提问、报卡住与报失败', () => {
       tried: '重置密码',
       basis: 'reported',
     })
-    // 卡住时不能再交结果单或报失败（只在 running 时接受）。
-    const notRunning = await unchanged(e, task.id, () =>
-      e.report(task.id, { claim_id: claimId, status: 'failed', summary: '算了', reason: '放弃' }),
-    )
-    expect(notRunning.body.error.code).toBe('not_running')
+    // 卡住时持有人也能直接报失败：先恢复再结束（add-platform-signoff D1）。
+    const gaveUp = await e.report(task.id, {
+      claim_id: claimId,
+      status: 'failed',
+      summary: '算了',
+      reason: '放弃',
+    })
+    expect(gaveUp.body.data.seq).toBe(e.events(task.id).at(-1)?.seq)
+    expect(e.types(task.id).slice(-2)).toEqual(['task.unblocked', 'task.failed'])
 
     const t2 = await e.create()
     const c2 = await e.claim(t2.id)

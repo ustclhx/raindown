@@ -245,8 +245,8 @@ const samples: Record<
     invalid: { ...task, payload: { id: 'oob-1', kind: 'approval_outside_raindown' } },
   },
   'task.unblocked': {
-    valid: { ...task, payload: { note: '用 main', reply_id: 'r-1' } },
-    invalid: { ...task, payload: { note: 1 } },
+    valid: { ...task, payload: { resumed: true } },
+    invalid: { ...task, payload: { resumed: false } },
   },
   'task.reply_fetched': {
     valid: { ...task, payload: { reply_id: 'r-1', lease_id: 'l1' } },

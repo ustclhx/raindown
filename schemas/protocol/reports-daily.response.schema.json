@@ -476,6 +476,31 @@
                             "description": "任务 id，由中枢在创建时分配"
                           },
                           "description": "其中最近的几张任务编号；标题在显示时按编号取，不写进日报"
+                        },
+                        "unanswered": {
+                          "description": "上面几张里 bot 提过问、没在 Raindown 等到回答就交了的：任务编号与最后一问的序号；问题在显示时现取",
+                          "maxItems": 10,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "task": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                "description": "任务 id，由中枢在创建时分配"
+                              },
+                              "seq": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "task",
+                              "seq"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -1014,13 +1039,48 @@
             "type": "string"
           },
           "description": "日报里自动完成的任务的标题（显示时按编号现取，不在日报里存）"
+        },
+        "task_questions": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "description": "任务 id，由中枢在创建时分配"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "最后一问，写成一行，太长的截短"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991,
+                "description": "一共几问没等到回答"
+              },
+              "external": {
+                "type": "boolean",
+                "description": "这一问带外部内容"
+              }
+            },
+            "required": [
+              "text",
+              "count",
+              "external"
+            ],
+            "additionalProperties": false
+          },
+          "description": "日报里没等到回答就自动完成的任务：最后一问与一共几问（显示时现取）"
         }
       },
       "required": [
         "report",
         "stored",
         "digest_time",
-        "task_titles"
+        "task_titles",
+        "task_questions"
       ],
       "additionalProperties": false,
       "title": "GET /v1/reports/daily"

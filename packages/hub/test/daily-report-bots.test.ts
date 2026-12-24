@@ -342,6 +342,7 @@ test('日报页：逐处列出，链到角色页的存档一节；没有这一�
           projects: { of: (ref: string) => ref } as ProjectNames,
           names: new Map(),
           titles: new Map(),
+          questions: new Map(),
           outcomes: new Map(),
         },
       }),

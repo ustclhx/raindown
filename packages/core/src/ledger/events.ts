@@ -411,6 +411,9 @@ export const eventPayloads = {
     dropped_reply_ids: z.array(replyId).optional().meta({
       description: 'worker 自行恢复时尚未送达、因此被丢弃的回复（供收件箱通知回复者）',
     }),
+    resumed: z.literal(true).optional().meta({
+      description: '交付任务的持有人没等到回答就接着做了：与它这次上报同批写入，不算使用者回答过',
+    }),
   }),
   'task.reply_fetched': z.strictObject({ reply_id: replyId, lease_id: leaseId }),
   'task.replied': z

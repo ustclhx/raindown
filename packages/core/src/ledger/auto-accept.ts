@@ -1,4 +1,6 @@
+import { USER_ACTOR } from '../write/policy.ts'
 import type { CheckResult } from './delivery.ts'
+import type { EventOf } from './events.ts'
 import { type EvidenceStatus, HUB_PROBE_CHECKER } from './observation-events.ts'
 import type { TaskStage } from './stage.ts'
 import { isTerminalStatus, type TaskContract, type TaskView } from './task.ts'
@@ -138,3 +140,48 @@ export const RETURN_UNASSIGNED_TEXT: Readonly<Record<ReturnUnassignedReason, str
   role_gone: '上次交的角色已经不在，或者进不了这个项目，没有指给任何角色：请转给别的角色或自己接手',
   role_unfit: '上次交的角色现在不能做这张任务，没有指给任何角色：请转给别的角色或自己接手',
 }
+
+type StoredEvent = { seq: number; type: string; payload: unknown }
+
+/**
+ * 持有人没等到使用者回答就接着做的那几次提问、卡住（`task.unblocked` 带 `resumed`），从旧到新。
+ * 只算使用者最近一次插手（退回、换手、重新排队）之后的，到 `end` 这条事件为止（不含）。
+ */
+export function blocksWithoutAnswer(
+  events: readonly StoredEvent[],
+  end = Number.POSITIVE_INFINITY,
+): EventOf<'task.blocked'>[] {
+  let out: EventOf<'task.blocked'>[] = []
+  let last: EventOf<'task.blocked'> | null = null
+  for (const e of events) {
+    if (e.seq >= end) break
+    if (e.type === 'task.blocked') last = e as EventOf<'task.blocked'>
+    else if (
+      e.type === 'task.returned' ||
+      e.type === 'task.requeued' ||
+      e.type === 'task.handed_off'
+    ) {
+      out = []
+    } else if (
+      e.type === 'task.unblocked' &&
+      (e.payload as { resumed?: boolean }).resumed === true &&
+      last !== null
+    ) {
+      out.push(last)
+    }
+  }
+  return out
+}
+
+/** 其中 bot（角色）提的问：报卡住的、使用者自己领了自己问的不算。日报用。 */
+export const questionsWithoutAnswer = (
+  events: readonly StoredEvent[],
+  end?: number,
+): EventOf<'task.blocked'>[] =>
+  blocksWithoutAnswer(events, end).filter(
+    (e) => e.payload.reason === 'question' && e.actor !== USER_ACTOR,
+  )
+
+/** 没等到回答就接着做了的说法；命令行与网页的任务详情同一句。 */
+export const resumedText = (actor: string): string =>
+  actor === USER_ACTOR ? '你没有回答，自己接着做了' : '没等到你在 Raindown 回答就接着做了'

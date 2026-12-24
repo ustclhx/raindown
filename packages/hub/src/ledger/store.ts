@@ -57,6 +57,7 @@ import {
   parseLedgerEventDraft,
   parseRoleActor,
   type QueueEvent,
+  questionsWithoutAnswer,
   REPORT_AUTO_ACCEPTED_MAX,
   type RebuildData,
   type ReplyView,
@@ -1884,6 +1885,15 @@ function createStore(
         return ok(null)
       }
       case 'task.unblocked': {
+        // 持有人没等到回答就接着做（add-platform-signoff D1）；与它这次上报同批由写入收口核对。
+        if (draft.payload.resumed) {
+          if (expiredBlock) return answered()
+          if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
+          if (Object.keys(draft.payload).length > 1) {
+            return invalidEvent('持有人接着做不能带回复或说明')
+          }
+          return ok(null)
+        }
         // 交付任务的解除卡住与回复一样由本人署名（托管任务的节点恢复不走这里）。
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         if (expiredBlock) return answered()
@@ -2476,6 +2486,7 @@ function createStore(
         return ok(null)
       }
       case 'task.unblocked': {
+        if (draft.payload.resumed) return invalidEvent('resumed 只用于交付任务')
         // D7a：没有活动租约就不能回到 running（否则成了"running 但无人持有"），应改为重新排队。
         if (!hasActiveLease(draft.task_id)) {
           return noLease(task?.status ?? null, draft.type, '任务没有活动租约，应改为重新排队')
@@ -3651,7 +3662,7 @@ function createStore(
     },
     dailyTaskCounts(from, to) {
       // 只取事件类型和任务号，避免遍历全部历史合同。每种结果按任务去重。
-      const rows = all<{ type: string; task_id: string }>(
+      const rows = all<{ type: string; task_id: string; seq: number }>(
         `
         SELECT e.type,e.task_id,MAX(e.seq) AS seq FROM events e JOIN tasks t ON t.id=e.task_id
         WHERE e.ts>=? AND e.ts<? AND t.trial_run IS NULL
@@ -3665,17 +3676,26 @@ function createStore(
       const done = new Set<string>()
       const failed: string[] = []
       // 自动完成的也算完成；另外单列出来，最近的在前（add-auto-accept D6）。
-      const auto: string[] = []
+      const auto: { task: string; seq: number }[] = []
       for (const r of rows) {
         if (r.type === 'task.created') created++
         else if (r.type === 'task.failed') failed.push(r.task_id)
         else done.add(r.task_id)
-        if (r.type === 'task.auto_accepted') auto.push(r.task_id)
+        if (r.type === 'task.auto_accepted') auto.push({ task: r.task_id, seq: r.seq })
       }
+      const listed = auto.slice(0, REPORT_AUTO_ACCEPTED_MAX)
+      const unanswered = listed.flatMap(({ task, seq }) => {
+        const last = questionsWithoutAnswer(taskEventsOf(task), seq).at(-1)
+        return last === undefined ? [] : [{ task, seq: last.seq }]
+      })
       return {
         created,
         done: done.size,
-        auto_accepted: { count: auto.length, tasks: auto.slice(0, REPORT_AUTO_ACCEPTED_MAX) },
+        auto_accepted: {
+          count: auto.length,
+          tasks: listed.map((a) => a.task),
+          ...(unanswered.length === 0 ? {} : { unanswered }),
+        },
         failed: failed.sort(),
       }
     },

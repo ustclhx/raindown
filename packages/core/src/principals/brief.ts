@@ -431,6 +431,7 @@ export function roleEventText(v: RoleEventView, selfClosing = false): string {
     case 'task.replied':
       return `回答：${answerText(v)}`
     case 'task.unblocked':
+      if (v.payload.resumed) return '没等到回答，接着做了'
       return `继续${v.payload.note === undefined ? '' : `：${v.payload.note}`}`
     case 'task.failed':
       return `失败${v.payload.message === undefined ? '' : `：${v.payload.message}`}`

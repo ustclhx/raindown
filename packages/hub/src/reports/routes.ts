@@ -32,6 +32,7 @@ export function createReportRoutes(reports: DailyReports, digestTime: () => stri
           stored: false,
           digest_time: digestTime(),
           task_titles: reports.taskTitles(report),
+          task_questions: reports.taskQuestions(report),
         }),
         reportsDailyData,
       )
@@ -44,6 +45,7 @@ export function createReportRoutes(reports: DailyReports, digestTime: () => stri
         stored: report !== null,
         digest_time: digestTime(),
         task_titles: reports.taskTitles(report),
+        task_questions: reports.taskQuestions(report),
       }),
       reportsDailyData,
     )

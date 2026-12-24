@@ -26,6 +26,7 @@ import {
   type ProgressEntry,
   passedCheckLabels,
   type ReportQuestion,
+  resumedText,
   SELF_CLOSING_TEXT,
   SKILLS_PER_TASK_MAX,
   type SubmissionView,
@@ -860,6 +861,8 @@ export interface TaskPageModel {
   /** 现在的持有人（领取人，或待领时指给的角色）按领取规则已不能继续时的角色标识（D11）；其余为 null。 */
   holder_ineligible: string | null
   blocked: BlockedInfo | null
+  /** 没等到你回答就接着做了的最后一问（或卡住说明）和一共几次；没有为 null。 */
+  resumed: { text: string; actor: string; count: number } | null
   /** 托管任务卡住、在等你时能做什么：批准或驳回，或者重试；回复总能写。其余情况为 null。 */
   managed: { blockSeq: number; approval: boolean; retry: boolean } | null
   /** 托管任务每次执行的明细（排查用）；交付任务为空。 */
@@ -1040,7 +1043,7 @@ const CheckLine: FC<{ result: CheckResult }> = ({ result }) => (
 )
 
 /** 角色写来、可能来自外部的文字（D12）：折叠起来并标明，点开才看。不带外部内容时原样显示。 */
-const external = (on: boolean, body: Child): Child =>
+export const external = (on: boolean, body: Child): Child =>
   on ? (
     <details class="external" data-external="true">
       <summary>来自外部的内容，点开查看</summary>
@@ -2162,6 +2165,19 @@ const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null; external: bo
     )
   ) : null
 
+/** 提问或报卡住之后，没等到你回答就接着做了：写明这件事，附上那一问。 */
+const ResumedNotice: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const r = model.resumed
+  if (!r) return null
+  return (
+    <section class="resumed" data-section="resumed">
+      <h2>{resumedText(r.actor)}</h2>
+      {external(model.external, <p>{r.text}</p>)}
+      {r.count > 1 ? <p class="summary">一共 {r.count} 次，这是最后一次。</p> : null}
+    </section>
+  )
+}
+
 /**
  * 通知后没人来领（D13）：任务仍在待领，指给的角色之后来领照样能领；使用者可以转给别人、自己领或取消。
  * 角色已删除时角色页打不开，不给它的链接。
@@ -2630,6 +2646,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
             dueAt={model.claims.at(-1)?.due_at ?? null}
             external={model.external}
           />
+          <ResumedNotice model={model} />
           <ReturnedNotice model={model} />
           {model.progress ? <TaskProgressSection progress={model.progress} now={now} /> : null}
           <PickupOverdue model={model} />

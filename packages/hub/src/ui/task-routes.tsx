@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import {
   BRIEF_OBSERVATIONS_MAX,
+  blocksWithoutAnswer,
   boardColumn,
   CHECKERS,
   checkAssignee,
@@ -610,6 +611,15 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         tail: task.contract.kind === 'managed' ? (task.blocked?.tail ?? []).slice(-40) : [],
       }
     }
+    const skipped = blocksWithoutAnswer(events)
+    const lastSkipped = skipped.at(-1)
+    const resumed = lastSkipped
+      ? {
+          text: lastSkipped.payload.question?.text ?? lastSkipped.payload.message,
+          actor: lastSkipped.actor,
+          count: skipped.length,
+        }
+      : null
     const delivery = task.contract.kind === 'delivery'
     const claim = task.claim
     const canSubmit =
@@ -790,6 +800,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       external: permitTask?.external ?? ledger.taskObservation(task.id)?.external != null,
       holder_ineligible: holderIneligible,
       blocked: clean(blocked),
+      resumed: clean(resumed),
       // 已回复、已请求取消的不再等你，不给操作；重试与中枢的核对一致：仍被节点占着的不能重试。
       managed:
         !delivery && blockSeq !== undefined && isWaitingHumanStage(stage)

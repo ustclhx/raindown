@@ -5480,6 +5480,11 @@
                 "pattern": "^r-[A-Za-z0-9_.-]{1,64}$",
                 "description": "回复 id，由中枢在收到回复时分配"
               }
+            },
+            "resumed": {
+              "description": "交付任务的持有人没等到回答就接着做了：与它这次上报同批写入，不算使用者回答过",
+              "type": "boolean",
+              "const": true
             }
           },
           "additionalProperties": false
@@ -10358,6 +10363,31 @@
                         "description": "任务 id，由中枢在创建时分配"
                       },
                       "description": "其中最近的几张任务编号；标题在显示时按编号取，不写进日报"
+                    },
+                    "unanswered": {
+                      "description": "上面几张里 bot 提过问、没在 Raindown 等到回答就交了的：任务编号与最后一问的序号；问题在显示时现取",
+                      "maxItems": 10,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "task": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                            "description": "任务 id，由中枢在创建时分配"
+                          },
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": [
+                          "task",
+                          "seq"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
