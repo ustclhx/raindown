@@ -137,7 +137,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 - 健康检查不需要凭据，所以所有格都是 200。
 
 <!-- 下面这张表由 bun run schemas:gen 从 packages/hub/test/guard-table.ts 生成，不要手改 -->
-共 83 个接口，其中 17 个按范围放行，守卫逐一核对 664 格。
+共 84 个接口，其中 17 个按范围放行，守卫逐一核对 672 格。
 
 | 接口 | 本人 | 降级 | 绑定 | 节点 | 派工 | 角色 | 接入密钥 | 无令牌 |
 |---|---|---|---|---|---|---|---|---|
@@ -163,6 +163,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `bots-show`<br>`GET /v1/bots/:id` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `bots-add`<br>`POST /v1/bots` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `bots-edit`<br>`POST /v1/bots/:id` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-lists-try`<br>`POST /v1/bots/lists/try` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `bots-remove`<br>`POST /v1/bots/:id/remove` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `bots-sync`<br>`POST /v1/bots/:id/sync` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `bots-versions`<br>`GET /v1/bots/:id/versions` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |

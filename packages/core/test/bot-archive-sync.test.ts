@@ -59,6 +59,7 @@ describe('按版本存下文字', () => {
         root: other,
         exclude: ['notes/'],
         append_only: [],
+        lists: [],
         roles: [],
       }),
     )
@@ -127,6 +128,7 @@ describe('按版本存下文字', () => {
       first_attempt_at: '2026-12-20T08:00:00.000Z',
       failure: null,
       consecutive_failures: 0,
+      lists: [],
     })
     expect(tree.size).toBe(treeContents(w.brain).size)
   }, 120_000)
@@ -416,6 +418,7 @@ describe('读不到不等于删光了', () => {
       last_attempt_at: '2026-12-20T09:00:00.000Z',
       failure: 'root_unavailable',
       consecutive_failures: 2,
+      lists: [],
     })
     unlinkSync(w.bot)
     renameSync(moved, w.bot)
@@ -423,6 +426,7 @@ describe('读不到不等于删光了', () => {
     expect(data(await w.archive.show('demo-bot')).status).toMatchObject({
       failure: null,
       consecutive_failures: 0,
+      lists: [],
     })
   })
 

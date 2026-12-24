@@ -65,7 +65,47 @@ const cli = async (...argv: string[]) => {
   return { code: r.exitCode, text: r.stdout, error: r.stderr }
 }
 
+const LISTS_YAML = `lists:
+  - title: 日程
+    command: [/usr/bin/true]
+    items: ''
+    fields:
+      名字: name
+`
+const LISTS = [{ title: '日程', command: ['/usr/bin/true'], items: '', fields: { 名字: 'name' } }]
+
 describe('raindown bot', () => {
+  test('清单：先试读看会存下什么，看过才能保存；去掉也行', async () => {
+    const archive = fakeBots(demoBot())
+    const home = await setup(archive)
+    const file = join(home, '..', 'lists.yaml')
+    writeFileSync(file, LISTS_YAML)
+    const tried = await cli('try-lists', file)
+    expect([tried.code, tried.error]).toEqual([0, ''])
+    for (const text of ['日程，1 项：', '- 名字：早上好', '还没有保存', '一直留在历史里'])
+      expect(tried.text).toContain(text)
+    for (const args of [
+      ['edit', 'demo-bot'],
+      ['add', 'other', '--name', 'x', '--root', '/tmp/raindown-demo/other'],
+    ]) {
+      const unseen = await cli(...args, '--lists-file', file)
+      expect(unseen.code).not.toBe(0)
+      expect(unseen.error).toContain(`raindown bot try-lists ${file}`)
+    }
+    expect([archive.bots.get('demo-bot')?.lists, archive.bots.has('other')]).toEqual([[], false])
+    const saved = await cli('edit', 'demo-bot', '--lists-file', file, '--lists-seen')
+    expect([saved.code, saved.error]).toEqual([0, ''])
+    expect(saved.text).toContain('平台上的清单：日程')
+    expect(archive.bots.get('demo-bot')?.lists).toEqual(LISTS)
+    const both = await cli('edit', 'demo-bot', '--clear-lists', '--lists-file', file)
+    expect(both.code).toBe(2)
+    expect((await cli('edit', 'demo-bot', '--clear-lists')).code).toBe(0)
+    expect(archive.bots.get('demo-bot')?.lists).toEqual([])
+    writeFileSync(file, LISTS_YAML.replace('fields', 'field'))
+    expect((await cli('try-lists', file)).code).not.toBe(0)
+    expect(archive.calls.filter((c) => c === 'try-lists')).toHaveLength(1)
+  }, 30_000)
+
   test('登记、列出、查看、修改、移除', async () => {
     const archive = fakeBots()
     await setup(archive)
@@ -308,11 +348,14 @@ describe('raindown bot', () => {
     const lease = join(dir, 'lease.token')
     writeFileSync(role, roleSecret(1))
     writeFileSync(lease, `${'fl'}s_${'l'.repeat(43)}`)
+    const lists = join(dir, 'lists.yaml')
+    writeFileSync(lists, LISTS_YAML)
     const argv: Record<string, string[]> = {
       bot_list: ['list'],
       bot_show: ['show', 'demo-bot'],
       bot_add: ['add', 'other', '--name', 'x', '--root', '/tmp/x'],
       bot_edit: ['edit', 'demo-bot', '--name', 'x'],
+      bot_try_lists: ['try-lists', lists],
       bot_remove: ['remove', 'demo-bot'],
       bot_sync: ['sync', 'demo-bot'],
       bot_history: ['history', 'demo-bot'],

@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { ReadProgressOptions } from '../bot-progress/types.ts'
+import { issuesToProblems } from '../deliverables/load.ts'
 import type { GitOptions } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { blobObjectId, readHeadCommit } from '../kb/git-read.ts'
@@ -18,11 +19,23 @@ import {
   SkipTally,
 } from './collect.ts'
 import { exportTree } from './export.ts'
+import { botLists } from './list-schema.ts'
+import {
+  type ListReading,
+  listEntries,
+  listFailurePath,
+  listFailureText,
+  listForScan,
+  listSource,
+  listStatuses,
+  readLists,
+} from './lists.ts'
 import { isPlainDirectory, overlaps } from './locate.ts'
 import {
   addBot,
   botNotFound,
   editBot,
+  invalid,
   invalidBotFile,
   pathForScan,
   type RegistryOptions,
@@ -48,6 +61,8 @@ import type {
   BotArchive,
   BotArchivedFile,
   BotDetail,
+  BotList,
+  BotListTrial,
   BotManifest,
   BotOverview,
   BotRegistration,
@@ -79,7 +94,7 @@ export interface BotArchiveOptions {
   git?: GitOptions
   /** 两次列清单之间隔多久，缺省 2 秒。 */
   settleMs?: number
-  /** 登记和修改时试读进度用的选项。 */
+  /** 登记和修改时试读进度、读平台上的清单用的选项。 */
   progress?: ReadProgressOptions
 }
 
@@ -87,6 +102,12 @@ const SETTLE_MS = 2000
 const HISTORY_LIMIT = 30
 
 export const createBotArchive = (o: BotArchiveOptions): BotArchive => new Archive(o)
+
+/** 存版的做法：读不读平台上的清单；是退回之后的，写明退回到哪一版。 */
+interface SyncHow {
+  readLists: boolean
+  restoredFrom?: string
+}
 
 const syncFailed = (reason: BotSyncFailure): Result<never> =>
   fail(reason === 'unstable' ? 'retryable' : 'failure', reason, botFailureText(reason))
@@ -109,6 +130,7 @@ const withoutCounts = (m: BotManifest) =>
     skipped: m.skipped.map((s) =>
       s.reason === 'hidden' || s.reason === 'not_text' ? { ...s, count: 0 } : s,
     ),
+    lists: m.lists,
   })
 
 class Archive implements BotArchive {
@@ -301,14 +323,14 @@ class Archive implements BotArchive {
   // ---------- 核对 ----------
 
   sync(id: string, o: { acceptEmpty?: boolean } = {}): Promise<Result<BotSyncOutcome>> {
-    return this.syncAs(id, o.acceptEmpty === true)
+    return this.syncAs(id, o.acceptEmpty === true, { readLists: true })
   }
 
-  /** `restoredFrom` 是刚退回到的那一版，写进提交说明。 */
+  /** `restoredFrom` 是刚退回到的那一版，写进提交说明；不读清单时沿用上一份。 */
   private async syncAs(
     id: string,
     acceptEmpty: boolean,
-    restoredFrom?: string,
+    how: SyncHow,
   ): Promise<Result<BotSyncOutcome>> {
     const bot = this.registered(id)
     if (!bot.ok) return bot
@@ -316,8 +338,11 @@ class Archive implements BotArchive {
     // 只看进度的：没有东西要核对，也不记状态。
     if (root === undefined) return notArchived(id)
     let result: Result<BotSyncOutcome>
+    let readings: ListReading[] | null = null
     try {
-      result = await this.syncOnce({ ...bot.data, root }, acceptEmpty, restoredFrom)
+      const done = await this.syncOnce({ ...bot.data, root }, acceptEmpty, how)
+      if (done.ok) readings = done.data.readings
+      result = done.ok ? ok(done.data.outcome) : done
     } catch {
       result = syncFailed('write_failed')
     }
@@ -328,6 +353,8 @@ class Archive implements BotArchive {
     await this.status
       .update(id, (old) => ({
         restored: old.restored,
+        // 整轮没存成时，读到的清单也没存下，状态不变。
+        lists: readings ? listStatuses(bot.data.lists, readings, old.lists, at) : old.lists,
         first_attempt_at: old.first_attempt_at ?? at,
         last_attempt_at: at,
         ...(result.ok
@@ -361,8 +388,8 @@ class Archive implements BotArchive {
   private async syncOnce(
     bot: BotRegistration & { root: string },
     acceptEmpty: boolean,
-    restoredFrom: string | undefined,
-  ): Promise<Result<BotSyncOutcome>> {
+    how: SyncHow,
+  ): Promise<Result<{ outcome: BotSyncOutcome; readings: ListReading[] | null }>> {
     // 登记之后上级目录可能被换成链接，每轮都按真实位置再核对一次。
     if (!isPlainDirectory(bot.root) || overlaps(bot.root, this.home))
       return syncFailed('root_unavailable')
@@ -383,9 +410,18 @@ class Archive implements BotArchive {
     })
     if (problem !== null) return syncFailed(problem)
 
+    let readings: ListReading[] | null = null
+    // 清单全去掉了：也算读过，旧的状态跟着去掉。
+    if (how.readLists && bot.lists.length === 0) readings = []
+    else if (how.readLists) {
+      const read = await this.readClean(bot.lists, prev.data.manifest?.lists)
+      if (!read.ok) return syncFailed('secret_scan_unavailable')
+      readings = read.data
+    }
     const next = await this.nextVersion(collected.data, prev.data)
     if (!next.ok) return next
     const { files, puts, skipped } = next.data
+    const lists = listEntries(bot.lists, readings, prev.data.manifest?.lists)
     const deletes = [...before.keys()].filter((p) => p !== MANIFEST_NAME && !files.has(p))
     const hadFiles = [...before.keys()].some((p) => p !== MANIFEST_NAME)
     if (files.size === 0 && hadFiles && !acceptEmpty) return syncFailed('emptied')
@@ -399,6 +435,7 @@ class Archive implements BotArchive {
       version: 1,
       files: [...files.values()].sort((a, b) => cmp(a.path, b.path)),
       skipped,
+      ...(lists.length > 0 ? { lists } : {}),
     }
     const added = [...puts.keys()].filter((p) => !before.has(p)).length
     const outcome = {
@@ -414,7 +451,7 @@ class Archive implements BotArchive {
       prev.data.manifest !== null &&
       withoutCounts(prev.data.manifest) === withoutCounts(manifest)
     )
-      return ok({ ...outcome, commit: null })
+      return ok({ outcome: { ...outcome, commit: null }, readings })
 
     const stored = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)
     const all = new Map(puts)
@@ -425,7 +462,8 @@ class Archive implements BotArchive {
       if (
         now.state !== 'ok' ||
         now.bot.root !== bot.root ||
-        now.bot.exclude.join('\0') !== bot.exclude.join('\0')
+        now.bot.exclude.join('\0') !== bot.exclude.join('\0') ||
+        JSON.stringify(now.bot.lists) !== JSON.stringify(bot.lists)
       )
         return syncFailed('unstable')
       // 知识库里别的写入会往前推进提交；只要这个 bot 的目录没变，就接在最新的提交后面。
@@ -439,36 +477,91 @@ class Archive implements BotArchive {
         puts: all,
         deletes,
         message: `archive(system): ${bot.id} 改 ${outcome.changed} 增 ${added} 删 ${deletes.length}${
-          restoredFrom === undefined ? '' : `\n\n${originLine(restoredFrom)}`
+          how.restoredFrom === undefined ? '' : `\n\n${originLine(how.restoredFrom)}`
         }`,
         now: this.now(),
         ...(this.o.git ? { git: this.o.git } : {}),
       })
       return r.ok ? ok(r.sha) : syncFailed(r.reason)
     })
-    if (committed.ok) return ok({ ...outcome, commit: committed.data })
+    if (committed.ok) return ok({ outcome: { ...outcome, commit: committed.data }, readings })
     // 等不到写锁：这一轮没存成，下一轮再来。
     return committed.error.code.startsWith('lock_') ? syncFailed('write_failed') : committed
+  }
+
+  // ---------- 平台上的清单（add-bot-restore D7） ----------
+
+  /** 读一遍清单并扫密钥，命中的算没读到；和 `known` 里一样的早扫过了。 */
+  private async readClean(
+    lists: readonly BotList[],
+    known: BotManifest['lists'] = [],
+  ): Promise<Result<ListReading[]>> {
+    const readings = await readLists(lists, this.o.progress)
+    const stored = new Set(known.map((k) => JSON.stringify([k.source, k.items])))
+    const fresh = readings.flatMap((r, i) =>
+      r.ok && !stored.has(JSON.stringify([listSource(lists[i] as BotList), r.items]))
+        ? [{ i, content: listForScan(r.items) }]
+        : [],
+    )
+    const scanned = await this.scanItems(fresh)
+    if (!scanned.ok) return scanned
+    for (const n of scanned.data.keys())
+      readings[(fresh[n] as { i: number }).i] = { ok: false, failure: { reason: 'secret' } }
+    return ok(readings)
+  }
+
+  async tryLists(input: BotList[]): Promise<Result<BotListTrial[]>> {
+    const parsed = botLists.safeParse(input)
+    if (!parsed.success) {
+      const problems = issuesToProblems(parsed.error.issues, input, botLists)
+      return invalid(
+        '清单的写法不对',
+        problems.map((p) => ({ ...p, path: p.path === '' ? 'lists' : `lists.${p.path}` })),
+      )
+    }
+    const lists = parsed.data
+    const read = await this.readClean(lists)
+    if (!read.ok)
+      return fail(
+        'failure',
+        'secret_scan_unavailable',
+        '检查密钥的工具（gitleaks）用不了，没法看清单里有没有密钥。请先装好 gitleaks 再试',
+      )
+    // 中枢正在停止：不是登记写得不对。
+    if (read.data.some((r) => !r.ok && r.failure.reason === 'stopped'))
+      return fail('retryable', 'hub_busy', '中枢正在停止，没有读完，请稍后再试')
+    const problems = read.data.flatMap((r, i) => {
+      if (r.ok) return []
+      const list = lists[i] as BotList
+      const path = listFailurePath(i, list, r.failure)
+      return [{ path, message: `${list.title}：${listFailureText(r.failure)}` }]
+    })
+    if (problems.length > 0) return invalid('有清单没读到', problems)
+    return ok(
+      read.data.flatMap((r, i) =>
+        r.ok ? [{ title: (lists[i] as BotList).title, items: r.items }] : [],
+      ),
+    )
+  }
+
+  private scanItems(items: Parameters<typeof scanEachForSecrets>[1]) {
+    return scanEachForSecrets(raindownPaths(this.home).state, items, {
+      configPath: join(this.brain, '.gitleaks.toml'),
+      ...(this.o.gitleaksBin === undefined ? {} : { gitleaksBin: this.o.gitleaksBin }),
+    })
   }
 
   // ---------- 退回（add-bot-restore D2–D5） ----------
 
   /** 扫描的写法和存版时一样：说明文档只看内容，技能里的文件另按文件名看一遍。 */
   private scan(items: Parameters<ScanContents>[0], names: readonly string[] = []) {
-    return scanEachForSecrets(
-      raindownPaths(this.home).state,
-      [
-        ...items.map(([path, content]) => {
-          const name = path.slice(path.lastIndexOf('/') + 1)
-          return /\.md$/i.test(name) ? { content } : { content, name }
-        }),
-        ...names.map((path) => ({ content: pathForScan(path) })),
-      ],
-      {
-        configPath: join(this.brain, '.gitleaks.toml'),
-        ...(this.o.gitleaksBin === undefined ? {} : { gitleaksBin: this.o.gitleaksBin }),
-      },
-    )
+    return this.scanItems([
+      ...items.map(([path, content]) => {
+        const name = path.slice(path.lastIndexOf('/') + 1)
+        return /\.md$/i.test(name) ? { content } : { content, name }
+      }),
+      ...names.map((path) => ({ content: pathForScan(path) })),
+    ])
   }
 
   private readonly scanContents: ScanContents = async (items, names) => {
@@ -526,7 +619,7 @@ class Archive implements BotArchive {
     o: { commit: string; base: string; files: BotRestoreChoice[] },
   ): Promise<Result<BotRestored>> {
     // 先把现在的样子存成一版；文件夹被清空时没有东西可留底，不挡着找回。
-    const saved = await this.syncAs(id, false)
+    const saved = await this.syncAs(id, false, { readLists: false })
     if (!saved.ok && saved.error.code !== 'emptied') return saved
     const compared = await this.compare(id, o.commit)
     if (!compared.ok) return compared
@@ -552,7 +645,7 @@ class Archive implements BotArchive {
         .filter((w) => w.current === null && !/\.md$/i.test(w.path))
         .map((w) => w.path),
     }
-    const after = await this.syncAs(id, false, o.commit)
+    const after = await this.syncAs(id, false, { readLists: false, restoredFrom: o.commit })
     if (!after.ok)
       return ok({
         ...result,

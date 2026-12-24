@@ -10,6 +10,7 @@ import {
   botRestoreOp,
   botShowOp,
   botSyncOp,
+  botTryListsOp,
 } from './bots.ts'
 import { dataPutOp, dataQueryOp } from './data.ts'
 import {
@@ -146,6 +147,7 @@ export const operations = [
   botShowOp,
   botAddOp,
   botEditOp,
+  botTryListsOp,
   botRemoveOp,
   botSyncOp,
   botHistoryOp,

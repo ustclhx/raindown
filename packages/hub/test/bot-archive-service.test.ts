@@ -139,6 +139,35 @@ test('停机：等正在做的那一轮结束，后面的 bot 不再开始，之
   expect(archive.calls).toEqual(['list', 'sync:one'])
 })
 
+test('试读清单不用排队；停机等它读完，停了就不再接', async () => {
+  const { archive, bots } = service('one')
+  const [syncing, reading] = [gate(), gate()]
+  archive.behave.set('one', async () => {
+    await syncing.passed
+    return unchanged('one')
+  })
+  const running = bots.sync('one')
+  await Bun.sleep(5)
+  expect((await bots.tryLists([])).ok).toBe(true)
+  archive.tryLists = async () => {
+    await reading.passed
+    return ok([])
+  }
+  const trying = bots.tryLists([])
+  let stopped = false
+  const stop = bots.stop().then(() => {
+    stopped = true
+  })
+  syncing.open()
+  await running
+  await Bun.sleep(20)
+  expect(stopped).toBe(false)
+  reading.open()
+  expect((await trying).ok).toBe(true)
+  await stop
+  expect(await bots.tryLists([])).toMatchObject({ ok: false, error: { code: 'hub_busy' } })
+})
+
 describe('所有核对排一队', () => {
   test('手动核对别的 bot、定时的一轮同时来：一次只做一个，都做完；排着队的同一个 bot 共用结果', async () => {
     const { archive, bots } = service('one', 'two', 'three')

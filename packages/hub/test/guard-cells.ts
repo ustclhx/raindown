@@ -90,6 +90,7 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'bots-show': async () => ({ path: '/v1/bots/ghost' }),
   'bots-add': async () => post('/v1/bots'),
   'bots-edit': async () => post('/v1/bots/ghost'),
+  'bots-lists-try': async () => post('/v1/bots/lists/try'),
   'bots-remove': async () => post('/v1/bots/ghost/remove'),
   'bots-sync': async () => post('/v1/bots/ghost/sync'),
   'bots-versions': async () => ({ path: '/v1/bots/ghost/versions' }),

@@ -22,6 +22,7 @@ export const demoBot = (id = 'demo-bot', over: Partial<BotRegistration> = {}): B
   root: `/tmp/raindown-demo/${id}`,
   exclude: [],
   append_only: [],
+  lists: [],
   roles: [],
   ...over,
 })
@@ -164,6 +165,7 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
       last_success_at: now(),
       failure: null,
       consecutive_failures: 0,
+      lists: [],
     },
     head: { commit: V2, at: now(), files: 1, bytes: 2048 },
     skipped: [
@@ -257,6 +259,10 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
     async export(id, to, commit) {
       fake.calls.push(`export:${to}`)
       return known(id, () => ok({ commit: commit ?? V2, files: 1, bytes: 2048 }))
+    },
+    async tryLists(lists) {
+      fake.calls.push('try-lists')
+      return ok(lists.map(({ title }) => ({ title, items: [{ 名字: '早上好' }] })))
     },
     async restorePlan(id, commit, o) {
       fake.calls.push('restore-plan')

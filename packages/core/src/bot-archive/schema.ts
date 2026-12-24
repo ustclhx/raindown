@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { botProgress } from '../bot-progress/schema.ts'
 import { KB_NAME_RE } from '../kb/paths.ts'
 import { principalId, uniqueItems } from '../principals/types.ts'
+import { botListItem, botLists } from './list-schema.ts'
 import { BOT_SKIP_REASONS, BOT_SYNC_FAILURES, type BotRegistration } from './types.ts'
 
 /** bot 存档在磁盘上的三种格式（add-bot-archive D2、D4、D6）：登记文件、清单、核对状态。 */
@@ -78,6 +79,7 @@ export const botFile = z
         description:
           '只能补行的文件，相对 root，只能是 .md，不支持通配符。平台会把直接删掉的行补回去的文件写在这里',
       }),
+    lists: botLists.default([]),
     roles: z
       .array(principalId)
       .max(ROLES_MAX, `对应的角色最多 ${ROLES_MAX} 个`)
@@ -102,6 +104,12 @@ export const botFile = z
         path: ['append_only'],
         message: '没有写 root，不存档，用不上只能补行的文件',
       })
+    if (b.lists.length > 0)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['lists'],
+        message: '没有写 root，不存档，平台上的清单没有地方存',
+      })
   })
   .meta({
     title: 'Raindown bot',
@@ -123,6 +131,9 @@ export const botManifest = z.strictObject({
       rules: z.array(z.string()).optional(),
     }),
   ),
+  lists: z
+    .array(z.strictObject({ title: z.string(), source: z.string(), items: z.array(botListItem) }))
+    .optional(),
 })
 
 const time = z.iso.datetime()
@@ -136,7 +147,18 @@ export const botStatusFile = z.record(
     last_success_at: time.nullable(),
     failure: z.enum(BOT_SYNC_FAILURES).nullable(),
     consecutive_failures: count,
-    // 旧的状态文件里没有。
+    // 旧的状态文件里没有下面两项。
+    lists: z
+      .array(
+        z.strictObject({
+          source: z.string(),
+          title: z.string(),
+          last_success_at: time.nullable(),
+          failed_since: time.nullable(),
+          reason: z.string().nullable(),
+        }),
+      )
+      .default([]),
     restored: z
       .array(z.strictObject({ commit: z.string(), paths: z.array(z.string()) }))
       .default([]),

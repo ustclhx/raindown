@@ -102,6 +102,7 @@ export async function registered(o: Options = {}, exclude: string[] = []): Promi
       root: w.bot,
       exclude,
       append_only: [],
+      lists: [],
       roles: [],
     }),
   )

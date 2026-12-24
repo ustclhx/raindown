@@ -35,6 +35,7 @@ const input = (w: World, over: Partial<BotRegistration> = {}): BotRegistration =
   root: w.bot,
   exclude: [],
   append_only: [],
+  lists: [],
   roles: [],
   ...over,
 })
@@ -124,6 +125,7 @@ describe('登记 bot', () => {
         root: '~/demo',
         exclude: ['/abs', '../up', 'a//b'],
         append_only: ['/abs.md', 'notes/', 'skills/run.sh', 'MEMORY.md'],
+        lists: [],
         roles: ['X'],
       }),
     ).toEqual([

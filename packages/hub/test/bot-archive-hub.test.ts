@@ -30,7 +30,7 @@ import {
   writeRegistry,
 } from './roles-fixtures.ts'
 
-/** 中枢接上 bot 存档之后（add-bot-archive 1.6）：定时、启动补跑、停机、十一个接口和谁能用。存档用内存假件。 */
+/** 中枢接上 bot 存档之后（add-bot-archive 1.6）：定时、启动补跑、停机、各个接口和谁能用。存档用内存假件。 */
 
 const roots: string[] = []
 let hub: RunningHub | undefined
@@ -134,6 +134,19 @@ describe('接口', () => {
     const change = { exclude: ['AGENTS.md'], append_only: ['MEMORY.md'] }
     const edited = await user('/v1/bots/demo-bot', change)
     expect(edited.body.data.bot).toEqual(demoBot('demo-bot', change))
+    // 清单：试读不登记；改登记时带上就写进去。
+    const lists = [
+      { title: '日程', command: ['/usr/bin/true'], items: '', fields: { 名字: 'name' } },
+    ]
+    const tried = await user('/v1/bots/lists/try', { lists })
+    expect([tried.status, tried.body.data]).toEqual([
+      200,
+      { lists: [{ title: '日程', items: [{ 名字: '早上好' }] }] },
+    ])
+    expect(archive.bots.get('demo-bot')?.lists).toEqual([])
+    const none = await user('/v1/bots/lists/try', { lists: [] })
+    expect([none.status, archive.calls.filter((c) => c === 'try-lists').length]).toEqual([400, 1])
+    expect((await user('/v1/bots/demo-bot', { lists })).body.data.bot.lists).toEqual(lists)
     const seen = [
       await user('/v1/bots'),
       await user('/v1/bots/demo-bot'),
@@ -269,7 +282,7 @@ describe('接口', () => {
     const endpoints = Object.entries(ENDPOINTS as Record<string, EndpointDef>).filter(([, d]) =>
       d.path.startsWith('/v1/bots'),
     )
-    expect(endpoints).toHaveLength(11)
+    expect(endpoints).toHaveLength(12)
     for (const [name, def] of endpoints) {
       expect([name, def.role, def.userOnly]).toEqual([name, 'deny', true])
       const path = fillPath(def.path, { id: 'demo-bot', commit: 'latest' })

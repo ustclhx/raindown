@@ -1,10 +1,12 @@
 import { z } from 'zod'
 import { automationRule } from '../automation/schema.ts'
+import { botListItem, botLists } from '../bot-archive/list-schema.ts'
 import {
   BOT_SKIP_REASONS,
   BOT_SYNC_FAILURES,
   type BotDetail,
   type BotFileDiff,
+  type BotListTrial,
   type BotOverview,
   type BotRegistration,
   type BotRestored,
@@ -2089,6 +2091,7 @@ export const botRegistrationView = z
       .exactOptional(),
     exclude: z.array(z.string()),
     append_only: z.array(z.string()),
+    lists: botLists,
     roles: z.array(z.string()),
     progress: botProgress.exactOptional(),
   })
@@ -2104,6 +2107,20 @@ const botOverviewView = z.object({
       .nullable()
       .meta({ description: '最近一次没核对成功的原因；最近一次成功后为 null' }),
     consecutive_failures: z.number().int().min(0),
+    lists: z
+      .array(
+        z.object({
+          source: z.string(),
+          title: z.string(),
+          last_success_at: z.string().nullable(),
+          failed_since: z
+            .string()
+            .nullable()
+            .meta({ description: '从什么时候起一直没读到；最近一次读到了为 null' }),
+          reason: z.string().nullable().meta({ description: '没读到的原因，不带命令的输出' }),
+        }),
+      )
+      .meta({ description: '平台上的每份清单读得怎样；还没读过的没有' }),
   }),
   head: z
     .object({
@@ -2162,6 +2179,7 @@ export const addBotRequest = z
       .meta({ description: 'bot 文件夹的绝对路径，建好后不能改；和 progress 至少写一个' }),
     exclude: botFields.exclude.optional(),
     append_only: botFields.append_only.optional(),
+    lists: botLists.optional(),
     roles: botFields.roles.optional(),
     progress: botProgress.optional(),
   })
@@ -2190,6 +2208,7 @@ export const editBotRequest = z
     name: botFields.name.optional(),
     exclude: botFields.exclude.optional(),
     append_only: botFields.append_only.optional(),
+    lists: botLists.optional(),
     roles: botFields.roles.optional(),
     progress: botProgress
       .nullable()
@@ -2204,6 +2223,19 @@ export type EditBotRequest = z.infer<typeof editBotRequest>
 export const editBotData = z
   .object({ bot: botRegistrationView })
   .meta({ title: 'POST /v1/bots/:id' })
+
+export const tryBotListsRequest = z
+  .strictObject({ lists: botLists.min(1, '至少写一份清单') })
+  .meta({ title: 'POST /v1/bots/lists/try 请求体' })
+export const tryBotListsData = z
+  .object({
+    lists: z.array(z.object({ title: z.string(), items: z.array(botListItem) })),
+  })
+  .meta({
+    title: 'POST /v1/bots/lists/try',
+    description: '试读一次平台上的清单，返回会存下的全部内容；不保存任何东西',
+  }) satisfies z.ZodType<{ lists: BotListTrial[] }>
+export type TryBotListsData = z.infer<typeof tryBotListsData>
 
 export const removeBotData = z
   .object({ id: z.string() })
@@ -2966,6 +2998,15 @@ export const ENDPOINTS = {
     userOnly: true,
     request: editBotRequest,
     response: editBotData,
+  },
+  'bots-lists-try': {
+    method: 'POST',
+    path: '/v1/bots/lists/try',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: tryBotListsRequest,
+    response: tryBotListsData,
   },
   'bots-remove': {
     method: 'POST',

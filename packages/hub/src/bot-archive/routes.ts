@@ -22,6 +22,8 @@ import {
   showBotVersionData,
   syncBotData,
   syncBotRequest,
+  tryBotListsData,
+  tryBotListsRequest,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
 import type { z } from 'zod'
@@ -30,7 +32,7 @@ import { fieldIssues } from '../ledger/tasks.ts'
 import { userOnly } from '../server/auth.ts'
 
 /**
- * bot 存档的接口（add-bot-archive D8、D9）：`/v1/bots` 下的十一个，都只给使用者本人。
+ * bot 存档的接口（add-bot-archive D8、D9）：`/v1/bots` 下的，都只给使用者本人。
  * 响应按协议模式挑字段；除了看某一版的差异和能退回什么，都没有 bot 文件的内容。
  */
 export function createBotRoutes(bots: BotArchiveService): Hono {
@@ -66,6 +68,7 @@ export function createBotRoutes(bots: BotArchiveService): Hono {
       name: req.data.name,
       exclude: req.data.exclude ?? [],
       append_only: req.data.append_only ?? [],
+      lists: req.data.lists ?? [],
       roles: req.data.roles ?? [],
       ...(req.data.root === undefined ? {} : { root: req.data.root }),
       ...(req.data.progress === undefined ? {} : { progress: req.data.progress }),
@@ -75,15 +78,22 @@ export function createBotRoutes(bots: BotArchiveService): Hono {
   app.post(ENDPOINTS['bots-edit'].path, guard, async (c) => {
     const req = await parse(c, editBotRequest)
     if (!req.ok) return respond(c, req, editBotData)
-    const { name, exclude, append_only, roles, progress } = req.data
+    const { name, exclude, append_only, lists, roles, progress } = req.data
     const r = await bots.edit(c.req.param('id'), {
       ...(name === undefined ? {} : { name }),
       ...(exclude === undefined ? {} : { exclude }),
       ...(append_only === undefined ? {} : { append_only }),
+      ...(lists === undefined ? {} : { lists }),
       ...(roles === undefined ? {} : { roles }),
       ...(progress === undefined ? {} : { progress }),
     })
     return respond(c, r.ok ? ok({ bot: r.data }) : r, editBotData)
+  })
+  app.post(ENDPOINTS['bots-lists-try'].path, guard, async (c) => {
+    const req = await parse(c, tryBotListsRequest)
+    if (!req.ok) return respond(c, req, tryBotListsData)
+    const r = await bots.tryLists(req.data.lists)
+    return respond(c, r.ok ? ok({ lists: r.data }) : r, tryBotListsData)
   })
   app.post(ENDPOINTS['bots-remove'].path, guard, async (c) =>
     respond(c, await bots.remove(c.req.param('id')), removeBotData),

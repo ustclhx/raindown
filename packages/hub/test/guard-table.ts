@@ -91,6 +91,7 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'bots-show': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
   'bots-add': row(BAD, UO, UO, SD, F, F, F, U),
   'bots-edit': row(BAD, UO, UO, SD, F, F, F, U),
+  'bots-lists-try': row(BAD, UO, UO, SD, F, F, F, U),
   'bots-remove': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
   'bots-sync': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
   'bots-versions': row('404 bot_not_found', UO, UO, SD, F, F, F, U),
