@@ -1313,6 +1313,7 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
     >
       <input type="hidden" name="_claim" value={form.claim_id} />
       <input type="hidden" name="_key" value={form.key} />
+      {task.status === 'blocked' ? <h3>或者不等回答，直接交结果</h3> : null}
       <Problems list={form.problems.other} />
       <div
         class={`form-field${form.problems.summary.length > 0 ? ' has-problem' : ''}`}
@@ -1792,12 +1793,7 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
         />
       ) : null}
       {task.status === 'blocked' && !expired ? <ReplyForm model={model} /> : null}
-      {model.submit ? (
-        <>
-          {task.status === 'blocked' ? <h3>或者不等回答，直接交结果</h3> : null}
-          <SubmitForm task={task} form={model.submit} />
-        </>
-      ) : null}
+      {model.submit ? <SubmitForm task={task} form={model.submit} /> : null}
       {model.pending ? (
         <>
           <WhyYou model={model} evidence={evidence} />
