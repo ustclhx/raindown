@@ -292,7 +292,10 @@ describe('raindown bot', () => {
     }
     archive.restored = fail('failure', 'bot_restore_partial', 'x', { left: ['a.md'], originals })
     const partial = await cli(...base, '--file', 'a.md')
-    expect([partial.code, partial.error.includes(`a.md。原件在 ${originals}`)]).toEqual([1, true])
+    expect([
+      partial.code,
+      partial.error.includes(`a.md。请核对这些文件，现场都留在 ${originals}`),
+    ]).toEqual([1, true])
   }, 60_000)
 
   test('环境里只有角色或任务凭据：每个命令都被拒绝，不退回本机的本人令牌，存档一次都没被调用', async () => {

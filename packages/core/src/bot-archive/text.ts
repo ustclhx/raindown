@@ -78,6 +78,10 @@ export const BOT_ORIGINALS_KEPT_WHY =
 export const botOriginalsHint = (originals: string): string =>
   isAbsolute(originals) ? '' : '（bot 的文件夹刚才被挪动过，请在电脑上按这个文件夹名去找）'
 
+/** 没能全部恢复时，留下的文件夹里有什么；新放的文件本来没有原件。命令行和网页共用。 */
+export const BOT_LEFT_FOLDER_WHY =
+  '里面 originals 是换下来的原件，undo 是撤下来的新内容；原来没有的文件没有原件'
+
 /** 名字像是有密钥的合成一条，路径是空的；命令行和网页共用。 */
 export const BOT_SECRET_NAME_TITLE = '有文件的名字像是有密钥'
 export const BOT_SECRET_NAME_WHY = '名字不在这里写出来，也不能退回'

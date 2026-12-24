@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import {
   BOT_APPEND_ONLY_WHY,
+  BOT_LEFT_FOLDER_WHY,
   BOT_NOT_EXECUTABLE_WHY,
   BOT_ORIGINALS_KEPT_WHY,
   BOT_SECRET_NAME_TITLE,
@@ -399,7 +400,7 @@ export interface RestoreFailedModel extends Common {
   code: string
   title: string
   message: string
-  /** 没能全部恢复时：哪些文件、原件在哪。 */
+  /** 没能全部恢复时：哪些文件、现场留在哪个文件夹。 */
   partial: { left: string[]; originals: string } | null
 }
 
@@ -411,9 +412,9 @@ export const RestoreFailedPage: FC<{ model: RestoreFailedModel }> = ({ model }) 
           <p>换到一半出错了，下面这些文件没能恢复成换之前的样子，别的都恢复了：</p>
           <Paths paths={model.partial.left} />
           <p>
-            多半是 bot 同时写了它们，Raindown 没有去盖。换之前的原件在{' '}
-            <Originals at={model.partial.originals} />
-            。请先让 bot 停下，对照着决定每个文件留哪一份，处理完再删掉这个文件夹。
+            多半是 bot 同时写了它们，Raindown 没有去盖。现场都留在{' '}
+            <Originals at={model.partial.originals} />。{BOT_LEFT_FOLDER_WHY}。请先让 bot
+            停下，核对上面列出的文件，处理完再删掉这个文件夹。
           </p>
         </>
       ) : (

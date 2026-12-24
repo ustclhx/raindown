@@ -274,6 +274,7 @@ describe('确认和写', () => {
     expect(partial.text).toContain('有的文件没能恢复成换之前的样子')
     expect(partial.html).toContain('<code>SOUL.md</code>')
     expect(partial.html).toContain(`<code>${ORIGINALS}</code>`)
+    expect(partial.text).toContain('原来没有的文件没有原件')
     e.f.restored = () => fail('retryable', 'unstable', '核对时文件一直在变')
     expect((await e.send(writing, 409)).text).toContain('没有退回')
   })

@@ -1,5 +1,6 @@
 import { basename, isAbsolute } from 'node:path'
 import {
+  BOT_LEFT_FOLDER_WHY,
   BOT_SYNC_FAILURES,
   type BotSyncFailure,
   botFailureText,
@@ -122,7 +123,7 @@ function partialFailure(chosen: readonly string[], details: unknown): Result<nev
   return fail(
     'failure',
     'bot_restore_partial',
-    `没有换成，还有 ${left.length} 个文件没能恢复原样：${left.join('、')}。原件在 ${originals}${botOriginalsHint(originals)}，请对照着决定留哪一份`,
+    `没有换成，还有 ${left.length} 个文件没能恢复原样：${left.join('、')}。请核对这些文件，现场都留在 ${originals}${botOriginalsHint(originals)}。${BOT_LEFT_FOLDER_WHY}`,
     { left, originals },
   )
 }
