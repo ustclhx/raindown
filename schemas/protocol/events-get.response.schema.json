@@ -3484,6 +3484,64 @@
                             "outcome"
                           ],
                           "additionalProperties": false
+                        },
+                        "platform_answer": {
+                          "type": "object",
+                          "properties": {
+                            "bot": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "description": "bot 标识"
+                            },
+                            "platform": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "description": "平台的名字"
+                            },
+                            "item": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "description": "平台上的事项编号"
+                            },
+                            "ask": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "description": "提问那条记录的编号"
+                            },
+                            "answer": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "description": "答复那条记录的编号"
+                            },
+                            "asked_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                            },
+                            "answered_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                            }
+                          },
+                          "required": [
+                            "bot",
+                            "platform",
+                            "item",
+                            "ask",
+                            "answer",
+                            "asked_at",
+                            "answered_at"
+                          ],
+                          "additionalProperties": false,
+                          "description": "本人在 bot 的平台上作的决定，这是依据；没有这一项的是在 Raindown 里作的。只由中枢写入"
                         }
                       },
                       "required": [
@@ -3552,6 +3610,64 @@
                           "minLength": 1,
                           "maxLength": 2000,
                           "description": "退回原因"
+                        },
+                        "platform_answer": {
+                          "type": "object",
+                          "properties": {
+                            "bot": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "description": "bot 标识"
+                            },
+                            "platform": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "description": "平台的名字"
+                            },
+                            "item": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "description": "平台上的事项编号"
+                            },
+                            "ask": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "description": "提问那条记录的编号"
+                            },
+                            "answer": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200,
+                              "description": "答复那条记录的编号"
+                            },
+                            "asked_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                            },
+                            "answered_at": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                            }
+                          },
+                          "required": [
+                            "bot",
+                            "platform",
+                            "item",
+                            "ask",
+                            "answer",
+                            "asked_at",
+                            "answered_at"
+                          ],
+                          "additionalProperties": false,
+                          "description": "本人在 bot 的平台上作的决定，这是依据；没有这一项的是在 Raindown 里作的。只由中枢写入"
                         }
                       },
                       "required": [
@@ -5929,7 +6045,7 @@
                             "input",
                             "owner_return"
                           ],
-                          "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的交付任务（add-auto-accept D4）"
+                          "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务"
                         },
                         "pr_event_seq": {
                           "description": "reason 为 input 时：恢复所依据的 pr.event",
@@ -5977,7 +6093,7 @@
                           "description": "中枢在入队时计算的叫醒计划；调用方不能提供，旧事件没有这个字段"
                         },
                         "submission_id": {
-                          "description": "reason 为 owner_return 时：退回的是哪份自动完成的结果单",
+                          "description": "reason 为 owner_return 时：退回的是哪份结果单（自动完成的，或在平台上签收的）",
                           "type": "string",
                           "pattern": "^s-[0-9a-f]{16}$"
                         },

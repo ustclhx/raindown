@@ -137,7 +137,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 - 健康检查不需要凭据，所以所有格都是 200。
 
 <!-- 下面这张表由 bun run schemas:gen 从 packages/hub/test/guard-table.ts 生成，不要手改 -->
-共 84 个接口，其中 17 个按范围放行，守卫逐一核对 672 格。
+共 85 个接口，其中 17 个按范围放行，守卫逐一核对 680 格。
 
 | 接口 | 本人 | 降级 | 绑定 | 节点 | 派工 | 角色 | 接入密钥 | 无令牌 |
 |---|---|---|---|---|---|---|---|---|
@@ -171,6 +171,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `bots-export`<br>`POST /v1/bots/:id/export` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `bots-restore-plan`<br>`GET /v1/bots/:id/versions/:commit/restore` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `bots-restore`<br>`POST /v1/bots/:id/restore` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-check-answers`<br>`POST /v1/bots/:id/check-answers` | `409 answers_not_enabled` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `role-credentials-issue`<br>`POST /v1/roles/:id/credentials` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `role-credentials-revoke`<br>`POST /v1/role-credentials/:id/revoke` | `404 not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `role-trials-create`<br>`POST /v1/roles/:id/trials` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |

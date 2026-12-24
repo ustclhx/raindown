@@ -1,6 +1,7 @@
 import { VERDICT_LABEL } from '../outcomes/words.ts'
 import {
   botAddOp,
+  botCheckAnswersOp,
   botDiffOp,
   botEditOp,
   botExportOp,
@@ -154,6 +155,7 @@ export const operations = [
   botDiffOp,
   botExportOp,
   botRestoreOp,
+  botCheckAnswersOp,
   sourceListOp,
   sourceShowOp,
   sourceAddOp,

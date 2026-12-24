@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { ENDPOINTS, type EndpointDef, fail, fillPath } from '@raindown/core'
+import { answersConfig } from '../../core/test/bot-progress-helpers.ts'
 import { type RunningHub, runHub } from '../src/index.ts'
 import {
   BODY_MARK,
@@ -172,6 +173,48 @@ describe('接口', () => {
     expect(logs.join('\n').includes(BODY_MARK)).toBe(false)
   }, 30_000)
 
+  test('平台签收：试读先说没启用；写错的请求照样指出来；登记里自带确认标记的不收', async () => {
+    const archive = fakeBots(demoBot())
+    const { user } = await start(archive)
+    const path = '/v1/bots/demo-bot/check-answers'
+    const digest = 'a'.repeat(64)
+    for (const body of [{}, { task: 't-1', item: 'i-1' }, { confirm: digest }]) {
+      const r = await user(path, body)
+      expect([body, r.status, r.body.error]).toEqual([
+        body,
+        409,
+        expect.objectContaining({ code: 'answers_not_enabled', message: '平台签收还没有启用' }),
+      ])
+    }
+    for (const body of [{ item: 'i-1' }, { confirm: '改过' }, { sign: true }]) {
+      const r = await user(path, body)
+      expect([body, r.status, r.body.error.code]).toEqual([body, 400, 'invalid_arguments'])
+    }
+    // 正向对照：同一份登记不带确认标记就能写。
+    const answers = answersConfig({ command: (...args) => ['/bin/demo', ...args] })
+    const progress = (more: object) => ({
+      platform: '示例平台',
+      open: ['/bin/demo', 'open'],
+      recent: ['/bin/demo', 'recent'],
+      items: '',
+      fields: { id: 'id', title: 'title', status: 'status', updated_at: 'at' },
+      status: { open: 'doing' },
+      answers: { ...answers, ...more },
+    })
+    const confirmed = { digest, at: '2026-12-20T08:00:00.000Z' }
+    const before = archive.calls.length
+    for (const [to, body] of [
+      ['/v1/bots', { id: 'demo-two', name: '示例' }],
+      ['/v1/bots/demo-bot', {}],
+    ] as const) {
+      const r = await user(to, { ...body, progress: progress({ confirmed }) })
+      expect([to, r.status, r.body.error.code]).toEqual([to, 400, 'invalid_arguments'])
+    }
+    expect(archive.calls.length).toBe(before)
+    const written = await user('/v1/bots/demo-bot', { progress: progress({}) })
+    expect(written.body.data.bot.progress.answers).toEqual(answers)
+  }, 30_000)
+
   test('核对出错时内部原文不进响应；请求体不合法时不回显填的值', async () => {
     const archive = fakeBots(demoBot())
     const { user, logs } = await start(archive)
@@ -282,7 +325,7 @@ describe('接口', () => {
     const endpoints = Object.entries(ENDPOINTS as Record<string, EndpointDef>).filter(([, d]) =>
       d.path.startsWith('/v1/bots'),
     )
-    expect(endpoints).toHaveLength(12)
+    expect(endpoints).toHaveLength(13)
     for (const [name, def] of endpoints) {
       expect([name, def.role, def.userOnly]).toEqual([name, 'deny', true])
       const path = fillPath(def.path, { id: 'demo-bot', commit: 'latest' })

@@ -1,0 +1,167 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-check-answers.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "off",
+            "unconfirmed",
+            "on"
+          ],
+          "description": "off 没登记答复从哪读，或和另一个 bot 撞了角色；unconfirmed 还没确认；on 已启用"
+        },
+        "digest": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "这份登记的摘要，确认启用时照它填；没登记答复从哪读为 null"
+        },
+        "question": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "description": "任务 id，由中枢在创建时分配"
+                },
+                "submission_id": {
+                  "type": "string",
+                  "pattern": "^s-[0-9a-f]{16}$",
+                  "description": "结果单的提交编号，由中枢在交结果时生成"
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "task_id",
+                "submission_id",
+                "prompt",
+                "options"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "这一版该在平台上问的题；没写 task 或给不出题面为 null"
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ask": {
+                "type": "string",
+                "description": "提问那条记录的编号"
+              },
+              "answer": {
+                "type": "string",
+                "description": "答复那条记录的编号"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+              },
+              "checks": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string",
+                  "enum": [
+                    "owner",
+                    "question",
+                    "order",
+                    "current",
+                    "answer"
+                  ]
+                },
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "required": [
+                  "owner",
+                  "question",
+                  "order",
+                  "current",
+                  "answer"
+                ],
+                "description": "本人、那道题、先后、当前、答案不为空：各项过没过"
+              },
+              "decision": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "accept",
+                      "return"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "全过时会当成通过还是退回；没全过为 null"
+              }
+            },
+            "required": [
+              "ask",
+              "answer",
+              "at",
+              "checks",
+              "decision"
+            ],
+            "additionalProperties": false
+          },
+          "description": "这个事项里的每一条答复，按先后"
+        },
+        "problem": {
+          "description": "给不出题面或读不到答复的原因；都好为 null",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "digest",
+        "question",
+        "answers",
+        "problem"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/bots/:id/check-answers"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

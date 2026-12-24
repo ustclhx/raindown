@@ -285,6 +285,176 @@
                           ]
                         },
                         "description": "平台的状态对应哪一种；平台给出没写在这里的状态时，整份不收"
+                      },
+                      "answers": {
+                        "type": "object",
+                        "properties": {
+                          "read": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "从头读一个事项的记录，其中一个参数写成 {item}。第一项是程序的绝对路径，之后最多 15 个参数，每项最长 512 字节；不经过外壳。必须是只读的命令"
+                          },
+                          "read_after": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "从某条记录之后接着读，其中一个参数写成 {item}，一个写成 {after}。第一项是程序的绝对路径，之后最多 15 个参数，每项最长 512 字节；不经过外壳。必须是只读的命令"
+                          },
+                          "records": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "const": ""
+                              },
+                              {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$"
+                              }
+                            ],
+                            "description": "记录列表在输出的哪里；空串表示输出本身就是列表"
+                          },
+                          "fields": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+                                "description": "这条记录的编号"
+                              },
+                              "at": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+                                "description": "这条记录的时间"
+                              },
+                              "questions": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+                                "description": "这条记录问的题；一次问了几题就有几个"
+                              },
+                              "prompt": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+                                "description": "题面，在一题里的位置"
+                              },
+                              "options": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+                                "description": "选项，在一题里的位置"
+                              },
+                              "label": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+                                "description": "选项的名称，在一个选项里的位置"
+                              },
+                              "answers": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+                                "description": "答的是哪条提问记录；有值才算答题"
+                              },
+                              "text": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+                                "description": "答复的文字"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "at",
+                              "questions",
+                              "prompt",
+                              "options",
+                              "label",
+                              "answers",
+                              "text"
+                            ],
+                            "additionalProperties": false,
+                            "description": "每个字段在哪里：点路径，列表用 [] 摊开"
+                          },
+                          "owner": {
+                            "type": "object",
+                            "properties": {
+                              "at": {
+                                "type": "string",
+                                "maxLength": 200,
+                                "pattern": "^[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?(?:\\.[^.\\[\\]\\u0000-\\u001f\\u007f-\\u009f]+(?:\\[\\])?)*$",
+                                "description": "写入者在一条记录的哪里"
+                              },
+                              "only": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 100
+                                },
+                                "additionalProperties": {
+                                  "minItems": 1,
+                                  "maxItems": 50,
+                                  "type": "array",
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 200
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "description": "每个字段只认这些值；null 表示可以没有。多出没写的字段不算本人"
+                              }
+                            },
+                            "required": [
+                              "at",
+                              "only"
+                            ],
+                            "additionalProperties": false,
+                            "description": "哪些记录是本人写的"
+                          },
+                          "confirmed": {
+                            "type": "object",
+                            "properties": {
+                              "digest": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}$"
+                              },
+                              "at": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              }
+                            },
+                            "required": [
+                              "digest",
+                              "at"
+                            ],
+                            "additionalProperties": false,
+                            "description": "确认启用时这份登记的摘要；登记改了就失效。只由确认命令写"
+                          }
+                        },
+                        "required": [
+                          "read",
+                          "read_after",
+                          "records",
+                          "fields",
+                          "owner"
+                        ],
+                        "additionalProperties": false,
+                        "description": "平台上本人的答复从哪读；登记后先试读，确认过才用来签收。不写就不读"
                       }
                     },
                     "required": [

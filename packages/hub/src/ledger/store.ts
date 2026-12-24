@@ -72,6 +72,7 @@ import {
   type SuggestionCreated,
   type SuggestionEffect,
   sanitizeText,
+  signOffInOrder,
   type TaskKind,
   type TaskResume,
   type TaskStatus,
@@ -186,6 +187,11 @@ export interface AppendOptions {
    * 定下与判定日期要等于它，计数日期要早于它。
    */
   outcomes?: OutcomeBatch
+  /**
+   * 这批是中枢自己核对过平台上的答复之后写的（add-platform-signoff D6）：只有带它，签收、退回才能写
+   * `platform_answer`。接口、命令行、上报和导入都不经过这里，带不进来。
+   */
+  platformSignOff?: true
 }
 
 /** 一份度量的成效（add-decision-outcomes D7，取自投影 `outcomes`）。 */
@@ -767,6 +773,8 @@ interface SubmissionRow {
   decided_seq: number | null
   self_confirmed: number | null
   decision_text: string | null
+  /** 作出决定的那条事件里的 `platform_answer`；从事件现取，不占投影的列。 */
+  platform_answer: string | null
 }
 
 const rowToClaim = (r: ClaimRow): ClaimView => ({
@@ -804,10 +812,16 @@ const rowToSubmission = (r: SubmissionRow): SubmissionRecord => ({
           at: r.decided_at,
           ...(r.self_confirmed === null ? {} : { self_confirmed: r.self_confirmed === 1 }),
           ...(r.decision_text === null ? {} : { text: r.decision_text }),
+          ...(r.platform_answer === null ? {} : { platform_answer: JSON.parse(r.platform_answer) }),
         },
   submit_key: r.submit_key,
   digest: r.digest,
 })
+
+/** 读结果单：连同作出决定的那条事件里的平台签收依据。 */
+const SUBMISSION_SELECT = `SELECT s.*, (SELECT json_extract(e.payload_json, '$.platform_answer')
+    FROM events e WHERE e.seq = s.decided_seq) AS platform_answer
+  FROM task_submissions s`
 
 /** 去掉提交键与内容摘要，得到对外的结果单视图。 */
 const submissionView = ({
@@ -1504,12 +1518,13 @@ function createStore(
     get<ClaimRow>("SELECT * FROM task_claims WHERE task_id = ? AND state = 'active'", taskId)
   const pendingSubmissionRow = (taskId: string, submissionId: string) =>
     get<SubmissionRow>(
-      "SELECT * FROM task_submissions WHERE submission_id = ? AND task_id = ? AND state = 'pending'",
+      `${SUBMISSION_SELECT} WHERE s.submission_id = ? AND s.task_id = ? AND s.state = 'pending'`,
       submissionId,
       taskId,
     )
   /**
-   * 使用者退回自动完成的任务（add-auto-accept D4）：只能退当前最新、已自动完成的那份结果单；
+   * 使用者退回自动完成的任务（add-auto-accept D4），或撤回平台签收（add-platform-signoff D8）：只能退当前最新、
+   * 已自动完成或带 `platform_answer` 签收的那份结果单；在 Raindown 里签的不能退。
    * 重新指给的只能是交这一版的角色，或不指给任何人（要写明为空）。
    */
   function ownerReturnProblem(
@@ -1518,15 +1533,17 @@ function createStore(
     p: EventPayload<'task.requeued'>,
   ): Result<null> {
     if (status !== 'done') {
-      return noLease(status, 'task.requeued', '只有自动完成的任务能这样退回')
+      return noLease(status, 'task.requeued', '只有自动完成、或在平台上签收的任务能这样退回')
     }
-    const latest = get<{ submission_id: string; state: string; submitted_by: string }>(
-      `SELECT submission_id, state, submitted_by FROM task_submissions
-        WHERE task_id = ? ORDER BY submitted_seq DESC LIMIT 1`,
+    const latest = get<SubmissionRow>(
+      `${SUBMISSION_SELECT} WHERE s.task_id = ? ORDER BY s.submitted_seq DESC LIMIT 1`,
       taskId,
     )
-    if (latest?.state !== 'auto_accepted' || latest.submission_id !== p.submission_id) {
-      return invalidEvent('只能退回当前这份自动完成的结果单')
+    const returnable =
+      latest?.state === 'auto_accepted' ||
+      (latest?.state === 'accepted' && latest.platform_answer !== null)
+    if (!latest || !returnable || latest.submission_id !== p.submission_id) {
+      return invalidEvent('只能退回当前这份自动完成、或在平台上签收的结果单')
     }
     if (p.return_reason === undefined) return invalidEvent('退回必须写原因')
     if (p.assignee === undefined) return invalidEvent('退回必须写明重新指给谁，不指给任何人写空')
@@ -1541,6 +1558,45 @@ function createStore(
       return invalidEvent('退回不能带重试或托管任务的字段')
     }
     return ok(null)
+  }
+  /**
+   * 平台签收的核对（add-platform-signoff D6）：先后为交单、提问、答复；任务不含外部内容；这一版真的在等本人；
+   * 签收时中枢取证已通过（没通过又没有确认的由 observation-checks 拒绝，这里不许拿确认顶替）。
+   */
+  function platformAnswerProblem(
+    p: EventPayload<'task.accepted'> | EventPayload<'task.returned'>,
+    taskId: string,
+    sub: SubmissionRow,
+    ts: string,
+    bound: number,
+  ): Result<never> | null {
+    const answer = p.platform_answer
+    if (answer === undefined) return null
+    if (!replaying && !platformBatch) {
+      return invalidEvent('platform_answer 只能由中枢核对过平台上的答复之后写入')
+    }
+    const { asked_at, answered_at } = answer
+    if (
+      !signOffInOrder({
+        submitted_at: sub.submitted_at,
+        asked_at,
+        answered_at,
+        now: Date.parse(ts),
+      })
+    ) {
+      return invalidEvent('平台签收的先后必须是交单、提问、答复，且不晚于现在')
+    }
+    const task = get<{ external: string | null }>('SELECT external FROM tasks WHERE id = ?', taskId)
+    if (task?.external !== null) {
+      return invalidEvent('任务带有外部内容，不能在平台上签收')
+    }
+    if (observation.settlement(taskId, sub.submission_id, bound)?.outcome !== 'owner') {
+      return invalidEvent('这一版不在等使用者本人，不能在平台上签收或退回')
+    }
+    if ('evidence_ack' in p && p.evidence_ack !== undefined) {
+      return invalidEvent('平台签收只在中枢取证通过后写入，不能带取证确认')
+    }
+    return null
   }
   /** 交付任务的合同与试单标记（核对试单、换手时用）。 */
   const deliveryMeta = (taskId: string) =>
@@ -1840,7 +1896,7 @@ function createStore(
         ) {
           return invalidEvent('self_confirmed 必须等于"提交人或代交对象就是签收人"')
         }
-        return ok(null)
+        return platformAnswerProblem(draft.payload, taskId, sub, ts, bound) ?? ok(null)
       }
       case 'task.blocked': {
         // 交付任务只能由领取人在进行中提问或报卡住；中枢不能替它卡住（含隔离不可用）。
@@ -2196,6 +2252,8 @@ function createStore(
   const outcomeChecks = createOutcomeChecks({ get, all })
   /** 这一批的成效上下文（写入时取自 `AppendOptions.outcomes`）。 */
   let outcomeBatch: OutcomeBatch | undefined
+  /** 这一批是中枢核对过平台答复后写的（写入时取自 `AppendOptions.platformSignOff`）。 */
+  let platformBatch = false
   /** 正在从账本重放投影：成效只验结构，不过写入收口。 */
   let replaying = false
 
@@ -2910,6 +2968,7 @@ function createStore(
     trialBatch = { mains: new Map(), decoys: new Set() }
     obsBatch = []
     outcomeBatch = o.outcomes
+    platformBatch = o.platformSignOff === true
     try {
       const written = writeBatch(drafts, o, ts)
       for (const run of trialBatch.mains.keys()) {
@@ -2926,6 +2985,7 @@ function createStore(
       trialBatch = null
       obsBatch = null
       outcomeBatch = undefined
+      platformBatch = false
     }
   }
 
@@ -3857,13 +3917,13 @@ function createStore(
     },
     taskSubmissions(taskId) {
       return all<SubmissionRow>(
-        'SELECT * FROM task_submissions WHERE task_id = ? ORDER BY submitted_seq',
+        `${SUBMISSION_SELECT} WHERE s.task_id = ? ORDER BY s.submitted_seq`,
         taskId,
       ).map((r) => submissionView(rowToSubmission(r)))
     },
     submissionByKey(taskId, claimId, submitKey) {
       const r = get<SubmissionRow>(
-        'SELECT * FROM task_submissions WHERE task_id = ? AND claim_id = ? AND submit_key = ?',
+        `${SUBMISSION_SELECT} WHERE s.task_id = ? AND s.claim_id = ? AND s.submit_key = ?`,
         taskId,
         claimId,
         submitKey,
@@ -3872,7 +3932,7 @@ function createStore(
     },
     pendingSubmission(taskId) {
       const r = get<SubmissionRow>(
-        "SELECT * FROM task_submissions WHERE task_id = ? AND state = 'pending'",
+        `${SUBMISSION_SELECT} WHERE s.task_id = ? AND s.state = 'pending'`,
         taskId,
       )
       return r ? submissionView(rowToSubmission(r)) : null

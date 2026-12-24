@@ -10,6 +10,7 @@ import {
   type ManagedTaskView,
   managedContract,
   ok,
+  type PlatformAnswer,
   type TaskView,
   UNAVAILABLE_KNOWLEDGE,
   withDeliverableDefaults,
@@ -321,4 +322,23 @@ export function deliveryDrafts(
 /** 直接写一个排队中的交付任务（交付建任务入口在第 4 节）。 */
 export function createDelivery(store: LedgerStore, id: string, ws = WS) {
   return must(store.append(deliveryDrafts(id, { ws })['task.created'], { actor: 'user' }))
+}
+
+/** 平台签收的依据（add-platform-signoff D6）：缺省在这一版交上来之后 100 毫秒问、200 毫秒答。 */
+export function platformAnswerOf(
+  store: LedgerStore,
+  taskId: string,
+  over: Partial<PlatformAnswer> = {},
+): PlatformAnswer {
+  const at = Date.parse(store.taskSubmissions(taskId).at(-1)?.submitted_at ?? '')
+  return {
+    bot: 'demo-bot',
+    platform: '示例平台',
+    item: 'demo-item-1',
+    ask: 'demo-ask-1',
+    answer: 'demo-answer-1',
+    asked_at: new Date(at + 100).toISOString(),
+    answered_at: new Date(at + 200).toISOString(),
+    ...over,
+  }
 }

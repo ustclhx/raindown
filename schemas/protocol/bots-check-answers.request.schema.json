@@ -1,0 +1,25 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-check-answers.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "task": {
+      "description": "哪张等你签收的任务：给出这一版该问的题面",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+    },
+    "item": {
+      "description": "平台上的事项编号：逐条核对里面的答复，要和 task 一起写",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "confirm": {
+      "description": "看过结果、确认启用：写试读时给出的摘要，和现在的登记不一致就拒绝",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "additionalProperties": false,
+  "title": "POST /v1/bots/:id/check-answers 请求体"
+}

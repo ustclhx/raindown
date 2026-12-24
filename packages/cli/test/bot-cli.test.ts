@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import {
   BOT_SYNC_FAILURES,
   type BotList,
+  botCheckAnswersOp,
   fail,
   listSource,
   ok,
@@ -12,6 +13,7 @@ import {
   raindownPaths,
 } from '@raindown/core'
 import { type RunningHub, runHub } from '@raindown/hub'
+import { answersConfig } from '../../core/test/bot-progress-helpers.ts'
 import {
   BODY_MARK,
   demoBot,
@@ -416,6 +418,7 @@ describe('raindown bot', () => {
       bot_diff: ['diff', 'demo-bot'],
       bot_restore: ['restore', 'demo-bot', '--version', V1, '--base', 'b', '--file', 'MEMORY.md'],
       bot_export: ['export', 'demo-bot', '--to', join(dir, 'out')],
+      bot_check_answers: ['check-answers', 'demo-bot'],
     }
     // 新加的 bot 命令也要在这里。
     const ops = operations.filter((o) => o.name.startsWith('bot_'))
@@ -455,5 +458,68 @@ describe('raindown bot', () => {
     const role = await roleSessionToolList({ role: 'helper', can: PRINCIPAL_CAPABILITIES, home })
     expect(role.length).toBeGreaterThan(0)
     expect(role.filter((t) => t.name.startsWith('bot_'))).toEqual([])
+  })
+})
+
+describe('raindown bot check-answers', () => {
+  test('还没启用：原样说明，退出码 1；登记文件里自带确认标记的，发请求之前就拒绝', async () => {
+    const archive = fakeBots(demoBot())
+    const home = await setup(archive)
+    const r = await cli('check-answers', 'demo-bot', '--task', 't-1', '--item', 'i-1')
+    expect([r.code, r.error]).toEqual([
+      1,
+      expect.stringContaining('error[answers_not_enabled]: 平台签收还没有启用'),
+    ])
+    const command = (...args: string[]) => ['/bin/demo', ...args]
+    const progress = {
+      platform: '示例平台',
+      open: command('open'),
+      recent: command('recent'),
+      items: '',
+      fields: { id: 'id', title: 'title', status: 'status', updated_at: 'at' },
+      status: { open: 'doing' },
+      answers: {
+        ...answersConfig({ command }),
+        confirmed: { digest: 'a'.repeat(64), at: '2026-12-20T08:00:00.000Z' },
+      },
+    }
+    const file = join(home, '..', 'progress.yaml')
+    writeFileSync(file, JSON.stringify(progress))
+    const before = archive.calls.length
+    const edited = await cli('edit', 'demo-bot', '--progress-file', file)
+    expect(edited.code).not.toBe(0)
+    expect(edited.error).toContain('confirmed')
+    expect(archive.calls.length).toBe(before)
+  }, 30_000)
+
+  test('试读结果的写法：题面、逐项过没过、当成什么、摘要；平台来的控制字符不原样输出', () => {
+    const checks = { owner: true, question: true, order: true, current: true, answer: true }
+    const text = botCheckAnswersOp.human?.({
+      state: 'unconfirmed',
+      digest: 'a'.repeat(64),
+      question: {
+        task_id: 't-1',
+        submission_id: 's-0000000000000001',
+        prompt: '签收任务，可以通过吗？',
+        options: ['通过', '要改'],
+      },
+      answers: [
+        { ask: 'e-1', answer: 'e-2', at: '2026-12-20T08:00:00.000Z', checks, decision: 'accept' },
+        {
+          ask: 'e-1',
+          answer: 'e-3\u001b[31m',
+          at: '2026-12-20T08:01:00.000Z',
+          checks: { ...checks, owner: false },
+          decision: null,
+        },
+      ],
+      problem: null,
+    }) as string
+    expect(text).toContain('平台签收：还没启用')
+    expect(text).toContain('该问的题：签收任务，可以通过吗？\n选项：通过、要改')
+    expect(text).toMatch(/的答复 e-2：会当成通过\n {2}过：是本人答的/)
+    expect(text).toMatch(/的答复 e-3�\[31m：不采用\n {2}没过：是本人答的\n {2}过：/)
+    expect(text).toEndWith(`这份登记的摘要：${'a'.repeat(64)}`)
+    expect(text).not.toContain('\u001b')
   })
 })

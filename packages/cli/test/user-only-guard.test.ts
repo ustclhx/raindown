@@ -91,6 +91,7 @@ const SAMPLES: Record<string, Record<string, string>> = {
   bot_diff: { id: 'demo-bot' },
   bot_restore: { id: 'demo-bot', version: 'a'.repeat(40) },
   bot_export: { id: 'demo-bot', to: '/tmp/raindown-guard-out' },
+  bot_check_answers: { id: 'demo-bot' },
   source_show: { id: 'site-guard' },
   source_add: {
     id: 'site-guard',
@@ -349,6 +350,7 @@ describe('本人专用守卫', () => {
       bot_export: ['bots-export'],
       // 退回（add-bot-restore D6）：看走这个接口；带上 base 才写，见 bot-cli.test.ts。
       bot_restore: ['bots-restore-plan', 'bots-restore'],
+      bot_check_answers: ['bots-check-answers'],
       // 数据源管理（add-observations-and-triage 第 2 节）：修改先经 sources-show 取现在的内容，再整份提交。
       source_show: ['sources-show'],
       source_add: ['sources-add'],
@@ -400,6 +402,7 @@ describe('本人专用守卫', () => {
         'bots-export',
         'bots-restore-plan',
         'bots-restore',
+        'bots-check-answers',
         'sources-show',
         'sources-add',
         'sources-edit',

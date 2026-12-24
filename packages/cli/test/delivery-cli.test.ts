@@ -355,6 +355,20 @@ describe('普通任务查过就完成', () => {
 })
 
 describe('签收与退回', () => {
+  test('签收、退回时自称"在平台上签的"：命令行没有这个选项，用法错误，账本不动', async () => {
+    const id = await newTask()
+    const sid = await submitted(id, await claim(id))
+    const seq = lastSeq()
+    const answer = ['--submission-id', sid, '--platform-answer', '{"bot":"demo-bot"}']
+    for (const args of [
+      ['task', 'accept', id, ...answer],
+      ['task', 'return', id, '再改', ...answer],
+    ]) {
+      expect((await cli(...args)).exit).toBe(2)
+    }
+    expect([status(id), lastSeq()]).toEqual(['verifying', seq])
+  }, 30_000)
+
   test('退回再补交再签收，自己交自己签：show 列出两份结果单、检查、退回人与签收人，注明本人确认', async () => {
     const id = await newTask()
     const claimId = await claim(id)

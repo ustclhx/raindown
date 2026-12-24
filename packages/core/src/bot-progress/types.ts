@@ -43,7 +43,70 @@ export interface BotProgressConfig {
     Partial<Record<(typeof PROGRESS_OPTIONAL_FIELDS)[number], string>>
   /** 平台的状态 → 统一状态。 */
   status: Record<string, ProgressState>
+  /** 平台上本人的答复从哪读（add-platform-signoff D2）；不写就不读。 */
+  answers?: BotAnswersConfig
 }
+
+/** 一条记录里要写对照的字段；`prompt`、`options` 在一题里，`label` 在一个选项里。 */
+export const ANSWER_FIELDS = [
+  'id',
+  'at',
+  'questions',
+  'prompt',
+  'options',
+  'label',
+  'answers',
+  'text',
+] as const
+export type AnswerField = (typeof ANSWER_FIELDS)[number]
+
+/** `progress.answers`（add-platform-signoff D2）：一个事项的记录怎么读，哪些是本人写的。 */
+export interface BotAnswersConfig {
+  /** 从头读一页；恰好一个参数是 `{item}`。 */
+  read: string[]
+  /** 从某条记录之后接着读；恰好各有一个参数是 `{item}`、`{after}`。 */
+  read_after: string[]
+  /** 记录列表在输出的哪里；空串表示输出本身就是列表。 */
+  records: string
+  fields: Record<AnswerField, string>
+  /** `at` 处的内容必须与 `only` 逐项相符才算本人；名单里的 `null` 表示可以没有。 */
+  owner: { at: string; only: Record<string, (string | null)[]> }
+  /** 只由确认命令写：确认时这份登记的摘要（D7）。 */
+  confirmed?: { digest: string; at: string }
+}
+
+/** 平台上的一条记录。 */
+export interface PlatformRecord {
+  id: string
+  /** 账本的时间格式（带时区的 ISO 8601，写到秒）；平台给的别的写法由读的一方换好再交出来。 */
+  at: string
+  by_owner: boolean
+  /** 不是提问为空；一次问了几题就有几个。`extra`：选项除了名称还有别的内容。 */
+  questions: { prompt: string; options: { label: string; extra: boolean }[] }[]
+  /** 答的是哪条提问记录；不是答题为 null。 */
+  answers: string | null
+  text: string | null
+}
+
+/** 一个 bot 一轮合计能用多少（D5），读的时候扣。 */
+export interface ReadBudget {
+  commands: number
+  bytes: number
+  /** 到这个时刻为止，毫秒时间戳。 */
+  deadline: number
+  signal?: AbortSignal
+}
+
+/** 读一个事项的一页记录。 */
+export type ReadRecords = (
+  config: BotAnswersConfig,
+  item: string,
+  after: string | null,
+  budget: ReadBudget,
+) => Promise<{ ok: true; records: PlatformRecord[] } | { ok: false; reason: ProgressFailureReason }>
+
+/** 平台签收开没开：没登记（或角色撞了）、登记了没确认、确认过。 */
+export type AnswersState = 'off' | 'unconfirmed' | 'on'
 
 /** 一个平台事项。文字都已遮蔽疑似密钥，每项 500 字以内；显示时照常转义，`links` 不保证是网址。 */
 export interface ProgressItem {

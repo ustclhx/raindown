@@ -98,6 +98,7 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'bots-export': async () => post('/v1/bots/ghost/export'),
   'bots-restore-plan': async () => ({ path: '/v1/bots/ghost/versions/latest/restore' }),
   'bots-restore': async () => post('/v1/bots/ghost/restore'),
+  'bots-check-answers': async () => post('/v1/bots/ghost/check-answers'),
   'role-credentials-issue': async () => post('/v1/roles/ghost/credentials'),
   'role-credentials-revoke': async () => post('/v1/role-credentials/tok_ffffffffffff/revoke'),
   'role-trials-create': async () => post('/v1/roles/ghost/trials'),

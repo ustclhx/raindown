@@ -51,9 +51,9 @@ interface PlatformSignOffStatus { platform: string; last_read_at: string | null
   state: 'looking' | 'asked' | 'waiting_evidence' | 'evidence_failed' }
 ```
 
-- [ ] 2.1 上面的类型和纯函数，登记模式、角色重复的检查（D2–D4、D7）
-- [ ] 2.2 `platform_answer` 的事件模式、账本核对、投影与重放；`owner_return` 接受平台签收；`wakeTargets` 跳过平台退回；外部请求带不进来（D6、D8、D9）
-- [ ] 2.3 回执的 `ask_owner`、接口 `POST /v1/bots/:id/check-answers`、`PlatformSignOffStatus` 的响应模式；接口先返回"没启用"
+- [x] 2.1 上面的类型和纯函数，登记模式、角色重复的检查（D2–D4、D7）
+- [x] 2.2 `platform_answer` 的事件模式、账本核对、投影与重放；`owner_return` 接受平台签收；`wakeTargets` 跳过平台退回；外部请求带不进来（D6、D8、D9）
+- [x] 2.3 回执的 `ask_owner`、接口 `POST /v1/bots/:id/check-answers`、`PlatformSignOffStatus` 的响应模式；接口先返回"没启用"
 
 ## 3. 读记录与确认命令（`core/src/bot-progress`、`core/src/ops/bots.ts`、`hub/src/bot-archive`）
 

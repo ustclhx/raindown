@@ -42,11 +42,13 @@ import {
   type BotVersion,
   type BotVersionFile,
 } from '../bot-archive/types.ts'
-import { botProgress } from '../bot-progress/schema.ts'
-import type { BotProgressConfig } from '../bot-progress/types.ts'
+import { botProgressInput } from '../bot-progress/schema.ts'
+import type { AnswersState, BotProgressConfig } from '../bot-progress/types.ts'
 import { HubClient } from '../daemon/client.ts'
 import { issuesToProblems, parseYaml } from '../deliverables/load.ts'
+import { SIGN_OFF_CHECKS, type SignOffCheck } from '../ledger/platform-signoff.ts'
 import type {
+  CheckBotAnswersData,
   ExportBotData,
   ListBotsData,
   ShowBotVersionData,
@@ -187,7 +189,7 @@ const listsToSave = async (file: string | undefined, seen: boolean | undefined) 
 
 /** 读进度文件：写 `progress` 这一节的内容，也可以照抄登记文件写成 `progress:` 下面一节。 */
 const readProgressFile = (path: string): Promise<Result<BotProgressConfig>> =>
-  readSection(path, 'progress', '进度文件', botProgress)
+  readSection(path, 'progress', '进度文件', botProgressInput)
 /** 读清单文件：`lists` 这一节，写法同上。 */
 const readListsFile = (path: string): Promise<Result<BotList[]>> =>
   readSection(path, 'lists', '清单文件', botLists.min(1, '至少写一份清单'))
@@ -886,4 +888,72 @@ export const botRestoreOp = defineOperation({
     )
   },
   human: (r: BotRestorePlan | BotRestored) => ('base' in r ? restorePlanText(r) : restoredText(r)),
+})
+
+const ANSWERS_STATE = {
+  off: '没有登记答复从哪读，或和另一个 bot 对应了同一个角色',
+  unconfirmed: '还没启用',
+  on: '已启用，只认启用之后交的结果单',
+} satisfies Record<AnswersState, string>
+const CHECK_LABEL = {
+  owner: '是本人答的',
+  question: '答的是这道题，题面和选项一字不差',
+  order: '先交单、再提问、再答复',
+  current: '还是在等签收的那一版',
+  answer: '写了答复',
+} satisfies Record<SignOffCheck, string>
+const DECISION_LABEL = { accept: '通过', return: '退回' }
+
+export const botCheckAnswersOp = defineOperation({
+  name: 'bot_check_answers',
+  cli: 'bot check-answers',
+  summary:
+    '试读你在 bot 平台上的答复，逐项核对算不算你的签收；只看，不会签收任何任务。看过没问题，再用 --confirm 启用（只限使用者本人）',
+  input: z.strictObject({
+    id: botId,
+    task: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .meta({ description: '哪张等你签收的任务：给出这一版该问的题面' }),
+    item: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .meta({ description: '平台上的事项编号：逐条核对里面的答复，要和 --task 一起写' }),
+    confirm: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .meta({ description: '确认启用：写试读结果最后给出的摘要' }),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (
+    { id, ...input }: { id: string; task?: string; item?: string; confirm?: string },
+    ctx,
+  ) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    return slowClient(ctx).request('bots-check-answers', input, { id })
+  },
+  human: (r: CheckBotAnswersData) =>
+    [
+      `平台签收：${ANSWERS_STATE[r.state]}`,
+      ...(r.question === null
+        ? []
+        : [
+            `该问的题：${plain(r.question.prompt)}`,
+            `选项：${r.question.options.map(plain).join('、')}`,
+          ]),
+      ...r.answers.flatMap((a) => [
+        `${botMinuteText(a.at)} 的答复 ${plain(a.answer)}：${a.decision === null ? '不采用' : `会当成${DECISION_LABEL[a.decision]}`}`,
+        ...SIGN_OFF_CHECKS.map((c) => `  ${a.checks[c] ? '过' : '没过'}：${CHECK_LABEL[c]}`),
+      ]),
+      ...(r.problem === null ? [] : [plain(r.problem)]),
+      ...(r.digest === null ? [] : [`这份登记的摘要：${r.digest}`]),
+    ].join('\n'),
 })

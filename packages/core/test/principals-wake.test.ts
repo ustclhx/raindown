@@ -843,6 +843,15 @@ describe('wakeTargets：D8 的表逐行', () => {
     expect(
       wakeTargets(ev('task.returned', { submission_id: 's-1', reason: '再改' }), task, lookup),
     ).toEqual(expectBb('task.returned'))
+    // 从平台读来的退回不叫醒：本人就在平台上答的（add-platform-signoff D9）。
+    const platform_answer = { bot: 'demo-bot', platform: '示例平台' }
+    expect(
+      wakeTargets(
+        ev('task.returned', { submission_id: 's-1', reason: '再改', platform_answer }),
+        task,
+        lookup,
+      ),
+    ).toEqual([])
   })
 
   test('回答或退回不是本人、没有回复编号、持有人是本人、自己来、看不见：无', () => {
