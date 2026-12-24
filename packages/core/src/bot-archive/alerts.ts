@@ -1,5 +1,6 @@
 import { fail, ok, type Result } from '../result.ts'
 import { MANIFEST_NAME } from './collect.ts'
+import { listSource } from './lists.ts'
 import type { StoredStatus } from './status.ts'
 import type { BotAlert, BotManifest, BotRegistration } from './types.ts'
 import { type BotVersions, type LoggedVersion, sha256 } from './versions.ts'
@@ -63,6 +64,17 @@ export async function botAlerts(
   const since = status.last_success_at ?? status.first_attempt_at
   if (since !== null && o.now - Date.parse(since) > STALE_MS)
     add('stale', since, { last_success_at: status.last_success_at })
+  // 登记里改掉、去掉的那份不再提。
+  const registered = new Set(bot.lists.map(listSource))
+  for (const l of status.lists) {
+    if (l.failed_since === null || !registered.has(l.source)) continue
+    const unread = l.last_success_at ?? l.failed_since
+    if (o.now - Date.parse(unread) > STALE_MS)
+      add('list_stale', `${l.source}\0${unread}`, {
+        list: l.title,
+        last_success_at: l.last_success_at,
+      })
+  }
   return ok([...alerts.values()])
 }
 

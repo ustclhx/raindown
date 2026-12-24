@@ -3,6 +3,7 @@ import {
   type BotArchiveService,
   type BotDetail,
   type BotFileDiff,
+  type BotListDiff,
   type BotRestoreChoice,
   type BotRestored,
   type BotRestorePlan,
@@ -31,6 +32,7 @@ export function botDetail(
     head: { commit: commitOf(1), at: ago(180), files: 1, bytes: 2048 },
     files: [{ path: 'MEMORY.md', sha256: 'a'.repeat(64), bytes: 2048 }],
     skipped: [],
+    lists: [],
     ...o,
     bot: {
       id,
@@ -58,6 +60,7 @@ export const version = (n: number, files: BotVersion['files'], minutes = n): Bot
   commit: commitOf(n),
   at: ago(minutes),
   files,
+  lists: [],
   restored_from: null,
 })
 export const changed = (path: string, added_lines = 1, deleted_lines = 1) => ({
@@ -74,6 +77,7 @@ export interface FakeBots {
   /** 新的在前。 */
   versions: Map<string, BotVersion[]>
   diffs: Map<string, BotFileDiff[]>
+  listDiffs: Map<string, BotListDiff[]>
   /** 日报取到的异常；函数返回错误就是读不出来。 */
   alerts: (o: { from: number; to: number; now: number }) => Result<BotAlert[]>
   /** 下一次核对的结果：失败原因，或存成的提交（null 为没有变化）。 */
@@ -94,6 +98,7 @@ export function fakeBots(list: BotDetail[] = []): FakeBots {
     invalid: [],
     versions: new Map(),
     diffs: new Map(),
+    listDiffs: new Map(),
     alerts: () => ok([]),
     next: { commit: null },
     syncs: [],
@@ -102,6 +107,7 @@ export function fakeBots(list: BotDetail[] = []): FakeBots {
       commit: commitOf(5),
       base: 'base-1',
       files: [],
+      lists: [],
       leftover: null,
     }),
     restored: (files) =>
@@ -116,7 +122,7 @@ export function fakeBots(list: BotDetail[] = []): FakeBots {
     service: {
       list: async () =>
         ok({
-          bots: [...f.bots.values()].map(({ files: _files, ...o }) => o),
+          bots: [...f.bots.values()].map(({ files: _files, lists: _lists, ...o }) => o),
           invalid: f.invalid,
         }),
       show: async (id) => {
@@ -155,7 +161,13 @@ export function fakeBots(list: BotDetail[] = []): FakeBots {
       },
       diff: async (id, commit) => {
         const v = (f.versions.get(id) ?? []).find((x) => x.commit === commit)
-        return v ? ok({ version: v, files: f.diffs.get(v.commit) ?? [] }) : missing()
+        return v
+          ? ok({
+              version: v,
+              files: f.diffs.get(v.commit) ?? [],
+              lists: f.listDiffs.get(v.commit) ?? [],
+            })
+          : missing()
       },
     },
   }

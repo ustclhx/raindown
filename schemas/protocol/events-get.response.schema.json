@@ -10832,7 +10832,8 @@
                                           "large_deletion",
                                           "new_script",
                                           "secret",
-                                          "stale"
+                                          "stale",
+                                          "list_stale"
                                         ]
                                       },
                                       "path": {
@@ -10847,6 +10848,9 @@
                                         "type": "integer",
                                         "minimum": 0,
                                         "maximum": 9007199254740991
+                                      },
+                                      "list": {
+                                        "type": "string"
                                       },
                                       "last_success_at": {
                                         "anyOf": [

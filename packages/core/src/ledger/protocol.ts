@@ -6,6 +6,7 @@ import {
   BOT_SYNC_FAILURES,
   type BotDetail,
   type BotFileDiff,
+  type BotListDiff,
   type BotListTrial,
   type BotOverview,
   type BotRegistration,
@@ -2151,6 +2152,9 @@ export const showBotData = botOverviewView
     files: z
       .array(z.object({ path: z.string(), sha256: z.string(), bytes: z.number().int() }))
       .meta({ description: '现在存着的文件' }),
+    lists: z
+      .array(z.object({ title: z.string(), source: z.string(), items: z.array(botListItem) }))
+      .meta({ description: '现在存着的平台清单；source 和 status.lists 里的对应' }),
   })
   .meta({ title: 'GET /v1/bots/:id' }) satisfies z.ZodType<BotDetail>
 export type ShowBotData = z.infer<typeof showBotData>
@@ -2266,10 +2270,22 @@ const botVersionFileView = z.object({
   added_lines: z.number().int(),
   deleted_lines: z.number().int(),
 })
+const botListChange = {
+  title: z.string(),
+  change: z
+    .enum(['added', 'changed', 'deleted'])
+    .meta({ description: 'added 是上一版没有这份，deleted 是这一版不再有' }),
+  source_changed: z.boolean().meta({ description: '登记里的读法改过：内容不同不等于平台上变了' }),
+  added: z.number().int(),
+  changed: z.number().int(),
+  deleted: z.number().int(),
+  names: z.array(z.string()).meta({ description: '最多 3 项的名字：登记的第一个字段' }),
+}
 const botVersionView = z.object({
   commit: z.string().meta({ description: '版本编号' }),
   at: z.string(),
   files: z.array(botVersionFileView),
+  lists: z.array(z.object(botListChange)).meta({ description: '变了的平台清单' }),
   restored_from: z
     .object({ commit: z.string(), at: z.string() })
     .nullable()
@@ -2297,6 +2313,16 @@ export const showBotVersionData = z
         truncated: z.boolean(),
       }),
     ) satisfies z.ZodType<BotFileDiff[]>,
+    lists: z
+      .array(
+        z.object({
+          ...botListChange,
+          items: z.array(
+            z.object({ before: botListItem.nullable(), after: botListItem.nullable() }),
+          ),
+        }),
+      )
+      .meta({ description: '变了的平台清单，每一项的前后' }) satisfies z.ZodType<BotListDiff[]>,
   })
   .meta({
     title: 'GET /v1/bots/:id/versions/:commit',
@@ -2355,6 +2381,18 @@ export const botRestorePlanData = z
         }),
       )
       .meta({ description: '那一版里有、现在没有或不同的文件' }),
+    lists: z
+      .array(
+        z.object({
+          title: z.string(),
+          items: z.array(botListItem),
+          latest: z
+            .object({ read_at: z.string().nullable() })
+            .nullable()
+            .meta({ description: '最近存下的那份什么时候读到的；最近一版里没有这份为 null' }),
+        }),
+      )
+      .meta({ description: '那一版有、最近存下的一版没有的平台清单内容；退回不会动它们' }),
     leftover: z
       .string()
       .nullable()

@@ -60,6 +60,7 @@ describe('历史与差异', () => {
         { path: 'x.md', change: 'deleted', added_lines: 0, deleted_lines: 1 },
         { path: '记忆/a b.md', change: 'changed', added_lines: 2, deleted_lines: 1 },
       ],
+      lists: [],
       restored_from: null,
     })
     const rest = data(await w.archive.history('demo-bot', { limit: 2, before: second }))

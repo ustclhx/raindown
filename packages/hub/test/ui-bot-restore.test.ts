@@ -62,6 +62,7 @@ async function setup(files = FILES, over: Partial<BotRestorePlan> = {}) {
     id: 'demo-bot',
     commit: commitOf(5),
     base: 'base-1',
+    lists: [],
     leftover: null,
     files:
       path === undefined
@@ -91,6 +92,37 @@ async function setup(files = FILES, over: Partial<BotRestorePlan> = {}) {
 const card = (html: string, i: number) =>
   new RegExp(`<section id="f-${i}"[\\s\\S]*?</section>`).exec(html)?.[0] ?? ''
 const writing = { do: 'write', 'mode.2': 'whole' }
+
+test('写明平台上的清单不会跟着退回，列出要自己照着改的和是跟几点读到的比；没有清单的 bot 不提', async () => {
+  const none = await setup()
+  expect((await none.open()).html).not.toContain('data-section="lists"')
+  const lists = [
+    {
+      title: '日程',
+      items: [{ 名字: '早上好', 时间: '08:00' }],
+      latest: { read_at: '2026-12-23T03:00:00.000Z' },
+    },
+    { title: '工具', items: [{ 名字: 'search' }], latest: null },
+  ]
+  for (const files of [FILES, []]) {
+    const { html, text } = await (await setup(files, { lists })).open()
+    expect(text).toContain('平台上的日程、工具这些不会跟着变')
+    expect(text).toMatch(/拿来比的是 2026-12-23 \d\d:00 读到的内容，平台上现在可能又变了/)
+    expect(text).toContain('最近存下的一版里没有这份清单')
+    expect(html).toContain('<code>08:00</code>')
+  }
+  // 登记了清单、内容一样：只说一句。
+  const same = await setup()
+  same.f.bots.set(
+    'demo-bot',
+    botDetail('demo-bot', {
+      bot: { lists: [{ title: '日程', command: ['/x'], items: '', fields: { 名字: 'name' } }] },
+    }),
+  )
+  const { html } = await same.open()
+  expect(html).toContain('data-section="lists"')
+  expect(html).not.toContain('data-list-gone')
+})
 
 describe('看和选', () => {
   test('从某一版的页面进来；什么都没有预先选中；不能选的写明原因，没看全的没有选项', async () => {

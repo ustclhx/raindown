@@ -3,11 +3,14 @@ import {
   BOT_APPEND_ONLY_WHY,
   BOT_SKIP_REASONS,
   type BotArchivedFile,
+  type BotListChange,
+  type BotListView,
   type BotOverview,
   type BotSkip,
   type BotState,
   type BotVersion,
   type BotVersionFile,
+  botListChangeText,
   botSkipNeedsAttention,
   botSkipText,
   botState,
@@ -15,6 +18,7 @@ import {
   type InvalidBot,
 } from '@raindown/core'
 import type { FC } from 'hono/jsx'
+import { type ListChangeModel, ListChanges, ListsSection } from './bot-list-views.tsx'
 import { DiffLines, type DiffRow } from './kb-review-views.tsx'
 import { AbsoluteTime, Crumbs, Shell, Time } from './page.tsx'
 import { TopBar } from './task-views.tsx'
@@ -122,6 +126,8 @@ export const BotsSection: FC<{ model: BotsSectionModel; now: number }> = ({ mode
 export interface BotDetailModel {
   bot: BotOverview
   files: BotArchivedFile[]
+  /** 登记的平台清单，各存着什么。 */
+  lists: BotListView[]
   /** 对应的角色；角色已不在时 name 为 null。 */
   roles: { id: string; name: string | null }[]
   history: { versions: BotVersion[]; more: boolean; older: boolean } | null
@@ -138,8 +144,17 @@ const names = (files: readonly BotVersionFile[]) =>
     .join('、') + (files.length > NAMES_SHOWN ? ' 等' : '')
 
 /** 一版改了什么："改了 2 个文件：MEMORY.md、SOUL.md；删了 1 个：old.md"。 */
-export function versionText(files: readonly BotVersionFile[], first = false): string {
-  if (files.length === 0) return '存着的文件没变，只是没存进去的有变化'
+export function versionText(
+  { files, lists }: { files: readonly BotVersionFile[]; lists: readonly BotListChange[] },
+  first = false,
+): string {
+  const parts = [
+    ...(files.length > 0 ? [filesText(files, first)] : []),
+    ...lists.map(botListChangeText),
+  ]
+  return parts.length > 0 ? parts.join('；') : '存着的文件没变，只是没存进去的有变化'
+}
+function filesText(files: readonly BotVersionFile[], first: boolean): string {
   if (first) return `第一次存下，共 ${files.length} 个文件：${names(files)}`
   const parts = (
     [
@@ -349,6 +364,7 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
                   </details>
                 )}
               </section>
+              <ListsSection lists={model.lists} />
               <section id="history" data-section="history">
                 <h2>历史版本</h2>
                 {root !== undefined && history && history.versions.length > 0 ? (
@@ -364,7 +380,7 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
                       <li data-version={v.commit}>
                         <a href={versionHref(id, v.commit)}>
                           <RestoredFrom version={v} />
-                          {versionText(v.files, !history.more && i === history.versions.length - 1)}
+                          {versionText(v, !history.more && i === history.versions.length - 1)}
                         </a>
                         <span class="meta">
                           <Time iso={v.at} now={now} />
@@ -414,6 +430,7 @@ export interface BotVersionModel {
   restorable: boolean
   /** `hunks` 为 null：这一版太大，这个文件的内容没有显示。 */
   files: (BotVersionFile & { hunks: DiffRow[][] | null; truncated: boolean })[]
+  lists: ListChangeModel[]
 }
 
 const CHANGE_TEXT: Record<BotVersionFile['change'], (f: BotVersionFile) => string> = {
@@ -447,7 +464,7 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
           <h1>这一版改了什么</h1>
           <p class="source-facts">
             <AbsoluteTime iso={version.at} /> 存下 · <RestoredFrom version={version} />
-            {versionText(files)}
+            {versionText(version)}
           </p>
           {model.restorable ? (
             <p class="lead-actions">
@@ -456,7 +473,7 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
               </a>
             </p>
           ) : null}
-          {files.length > 0 ? (
+          {files.length + model.lists.length > 0 ? (
             <p class="help">行首“+”是加上的，“−”是删掉的，没有记号的是没变的。</p>
           ) : null}
           {cut ? (
@@ -491,6 +508,10 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
               ))}
             </section>
           ))}
+          <ListChanges
+            lists={model.lists}
+            command={`raindown bot diff ${id} --version ${version.commit}`}
+          />
         </main>
       </body>
     </Shell>

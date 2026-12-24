@@ -3,7 +3,9 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
   BOT_SYNC_FAILURES,
+  type BotList,
   fail,
+  listSource,
   ok,
   operations,
   PRINCIPAL_CAPABILITIES,
@@ -75,6 +77,58 @@ const LISTS_YAML = `lists:
 const LISTS = [{ title: '日程', command: ['/usr/bin/true'], items: '', fields: { 名字: 'name' } }]
 
 describe('raindown bot', () => {
+  test('清单给人看：查看带内容和没读到的原因，历史、差异写明变了哪几项，退回时列出要自己改的', async () => {
+    const archive = fakeBots(demoBot('demo-bot', { lists: LISTS }))
+    await setup(archive)
+    const source = listSource(LISTS[0] as BotList)
+    const old = { 名字: '早上好', 时间: '08:00' }
+    archive.lists = {
+      stored: [
+        {
+          title: '日程',
+          source,
+          items: Array.from({ length: 21 }, (_, i) => ({ 名字: `第${i}项` })),
+        },
+      ],
+      status: [
+        {
+          source,
+          title: '日程',
+          last_success_at: '2026-12-20T08:15:00.000Z',
+          failed_since: '2026-12-20T08:30:00.000Z',
+          reason: '等太久没有结果。',
+        },
+      ],
+      diffs: [
+        {
+          title: '日程',
+          change: 'changed',
+          source_changed: false,
+          added: 0,
+          changed: 1,
+          deleted: 0,
+          names: ['早上好'],
+          items: [{ before: old, after: { ...old, 时间: '09:30' } }],
+        },
+      ],
+      gone: [{ title: '日程', items: [old], latest: { read_at: '2026-12-20T08:15:00.000Z' } }],
+    }
+    const show = (await cli('show', 'demo-bot')).text
+    expect(show).toMatch(
+      /平台上的“日程”：从 .* 起一直没读到。等太久没有结果。下面 21 项是 .* 读到的/,
+    )
+    expect(show).toContain('  - 名字：第19项\n  还有 1 项没有列出')
+    expect((await cli('history', 'demo-bot')).text).toContain('“日程”改了 1 项（早上好）')
+    expect((await cli('diff', 'demo-bot')).text).toContain(
+      '平台上的清单：“日程”改了 1 项\n  名字：早上好\n- 时间：08:00\n+ 时间：09:30',
+    )
+    const plan = (await cli('restore', 'demo-bot', '--version', V1)).text
+    expect(plan).toContain('平台上的日程、工具这些不会跟着变')
+    expect(plan).toMatch(
+      /“日程”（拿来比的是 .* 读到的内容.*）：\n {2}- 名字：早上好\n {4}时间：08:00/,
+    )
+  }, 30_000)
+
   test('清单：先试读看会存下什么，看过才能保存；去掉也行', async () => {
     const archive = fakeBots(demoBot())
     const home = await setup(archive)

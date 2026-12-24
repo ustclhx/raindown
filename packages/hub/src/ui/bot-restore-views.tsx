@@ -9,10 +9,12 @@ import {
   type BotRestoreBlock,
   type BotRestored,
   type BotRestoreFile,
+  type BotRestoreList,
   botOriginalsHint,
   botRestoreBlockText,
 } from '@raindown/core'
 import type { Child, FC } from 'hono/jsx'
+import { RestoreLists } from './bot-list-views.tsx'
 import { BOTS_ANCHOR, botHref, restoreHref, versionHref } from './bot-views.tsx'
 import { DiffLines, type DiffRow } from './kb-review-views.tsx'
 import { AbsoluteTime, Crumbs, Shell } from './page.tsx'
@@ -58,6 +60,8 @@ interface Common {
 export interface RestoreModel extends Common {
   base: string
   files: RestoreFileModel[]
+  /** 那一版有、最近存下的没有的平台清单内容；和清单无关的 bot 为 null。 */
+  lists: BotRestoreList[] | null
   leftover: string | null
   notice: string | null
 }
@@ -257,6 +261,7 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
           。请先打开看看有没有要放回去的，处理完再删掉这个文件夹。Raindown 不会自动放回去。
         </p>
       ) : null}
+      {model.lists ? <RestoreLists lists={model.lists} /> : null}
       {model.files.length === 0 ? (
         <>
           <p>那一版里的文件现在都在，内容也一样，没有要退回的。</p>

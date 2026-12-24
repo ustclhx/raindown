@@ -70,7 +70,7 @@ const withAlerts = (list: () => BotAlert[]) => {
   return f
 }
 
-test('四类各提醒一次：写明哪个 bot、哪个文件；第二天还在也不再提醒，只写还有几处', async () => {
+test('五类各提醒一次：写明哪个 bot、哪个文件；第二天还在也不再提醒，只写还有几处', async () => {
   const cases: [BotAlert, RegExp][] = [
     [deletion('del:v1'), /示例机器人（demo-bot）的 MEMORY\.md .*60 行/],
     [
@@ -92,6 +92,18 @@ test('四类各提醒一次：写明哪个 bot、哪个文件；第二天还在�
     [
       alert('stale', { kind: 'stale', last_success_at: null }),
       /示例机器人（demo-bot）.*没有核对成功/,
+    ],
+    [
+      alert('list', {
+        kind: 'list_stale',
+        list: '日程',
+        last_success_at: '2026-12-20T01:00:00.000Z',
+      }),
+      /示例机器人（demo-bot）.*“日程”超过一天没有读到.*2026-12-20/,
+    ],
+    [
+      alert('list', { kind: 'list_stale', list: '日程', last_success_at: null }),
+      /示例机器人（demo-bot）.*“日程”一直没有读到/,
     ],
   ]
   const check = async ([a, words]: (typeof cases)[number]) => {

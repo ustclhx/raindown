@@ -56,6 +56,63 @@
                 "additionalProperties": false
               }
             },
+            "lists": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "change": {
+                    "type": "string",
+                    "enum": [
+                      "added",
+                      "changed",
+                      "deleted"
+                    ],
+                    "description": "added 是上一版没有这份，deleted 是这一版不再有"
+                  },
+                  "source_changed": {
+                    "type": "boolean",
+                    "description": "登记里的读法改过：内容不同不等于平台上变了"
+                  },
+                  "added": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "changed": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "deleted": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "最多 3 项的名字：登记的第一个字段"
+                  }
+                },
+                "required": [
+                  "title",
+                  "change",
+                  "source_changed",
+                  "added",
+                  "changed",
+                  "deleted",
+                  "names"
+                ],
+                "additionalProperties": false
+              },
+              "description": "变了的平台清单"
+            },
             "restored_from": {
               "anyOf": [
                 {
@@ -85,6 +142,7 @@
             "commit",
             "at",
             "files",
+            "lists",
             "restored_from"
           ],
           "additionalProperties": false
@@ -156,11 +214,123 @@
             ],
             "additionalProperties": false
           }
+        },
+        "lists": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "change": {
+                "type": "string",
+                "enum": [
+                  "added",
+                  "changed",
+                  "deleted"
+                ],
+                "description": "added 是上一版没有这份，deleted 是这一版不再有"
+              },
+              "source_changed": {
+                "type": "boolean",
+                "description": "登记里的读法改过：内容不同不等于平台上变了"
+              },
+              "added": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "changed": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "deleted": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "最多 3 项的名字：登记的第一个字段"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "before": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ]
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "after": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "type": [
+                              "string",
+                              "number",
+                              "boolean"
+                            ]
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "before",
+                    "after"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "title",
+              "change",
+              "source_changed",
+              "added",
+              "changed",
+              "deleted",
+              "names",
+              "items"
+            ],
+            "additionalProperties": false
+          },
+          "description": "变了的平台清单，每一项的前后"
         }
       },
       "required": [
         "version",
-        "files"
+        "files",
+        "lists"
       ],
       "additionalProperties": false,
       "title": "GET /v1/bots/:id/versions/:commit",
