@@ -56,6 +56,7 @@ import {
   type PermitRole,
   type PermitTask,
   type PinnedDeliverable,
+  type PlatformAnswer,
   type PolicyConfig,
   type Principal,
   type ProbeSnapshot,
@@ -78,10 +79,14 @@ import {
   roleActor,
   runChecks,
   type SheetProblem,
+  SIGN_OFF_OPTIONS,
+  type SignOffDecision,
+  type SignOffQuestion,
   type SubmissionDecision,
   type SubmissionReceipt,
   type SubmissionView,
   sheetDigest,
+  signOffPrompt,
   signOffReason,
   submissionOutcome,
   submitKey,
@@ -139,6 +144,7 @@ export type DeliveryLedger = Pick<
   | 'appendMany'
   | 'withTaskSnapshot'
   | 'getTask'
+  | 'listTasks'
   | 'findTaskByIdempotencyKey'
   | 'roleTaskLookup'
   | 'activeClaim'
@@ -217,6 +223,11 @@ export interface DeliveryServiceOptions {
    * 缺省按数据目录下的 `brain/` 现取。
    */
   knowledge?: KnowledgeSnapshots
+  /**
+   * 这个角色交的结果单，能不能由本人在 bot 的平台上签收（add-platform-signoff D3、D7）：能的，回执里带题面。
+   * 缺省一律不能。
+   */
+  platformSignOff?: (role: string) => boolean
   now?: () => number
   newTaskId?: (nowMs: number) => string
   newClaimId?: () => string
@@ -245,10 +256,31 @@ export interface DeliveryService {
   claimTask(id: string, body: unknown, opts: { caller: Caller }): Result<ClaimTaskData>
   report(id: string, body: unknown, opts: { caller: Caller }): Result<DeliveryReportData>
   acceptTask(id: string, body: unknown, opts: { caller: Caller }): Result<DecideTaskData>
-  /** 退回待验收的结果单，或退回已自动完成的任务（重新排队，指回交这一版的角色）。 */
+  /** 退回待验收的结果单；或退回已自动完成的、撤回在平台上签收的任务（重新排队，指回交这一版的角色）。 */
   returnTask(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<DecideTaskData>>
   handoff(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<HandoffTaskData>>
+  /** 此刻在等本人签收、可以在平台上问的结果单（add-platform-signoff D4）；角色启用没有由调用方看。 */
+  signOffQuestions(): SignOffQuestion[]
+  /**
+   * 把核对过的平台答复写进账本（add-platform-signoff D4、D6）。在写事务里重新核对一遍，不信调用方；
+   * 只有 `applied` 写了账本。
+   */
+  applyPlatformSignOff(
+    question: SignOffQuestion,
+    decision: SignOffDecision,
+    proof: PlatformAnswer,
+  ): Result<PlatformSignOffOutcome>
 }
+
+/** `not_current`：这一版不在等本人签收了，或题对不上；另两种是本人说通过、中枢取证还没通过。 */
+export type PlatformSignOffOutcome =
+  | 'applied'
+  | 'waiting_evidence'
+  | 'evidence_failed'
+  | 'not_current'
+
+/** 回执里告诉 bot 怎么问（D3）。 */
+const ASK_OWNER_HOW = '在你的平台上照原文单独问主人'
 
 /** 领取编号：`c-` + 16 位十六进制。 */
 export const generateClaimId = () => `c-${randomBytes(8).toString('hex')}`
@@ -549,6 +581,7 @@ function receiptOf(
   status: TaskView['status'],
   duplicate: boolean,
   settlement: Settlement | null,
+  question: SignOffQuestion | null,
 ): SubmissionReceipt {
   // 平台签收的依据不进回执（add-platform-signoff D6）：回执是给交单的人看的。
   const { platform_answer: _answer, ...decision } = sub.decision ?? {}
@@ -563,6 +596,15 @@ function receiptOf(
     ...(sub.decision ? { decision: decision as SubmissionDecision } : {}),
     waiting:
       sub.state !== 'pending' ? null : settlement?.outcome === 'evidence' ? 'evidence' : 'owner',
+    ...(question === null
+      ? {}
+      : {
+          ask_owner: {
+            how: ASK_OWNER_HOW,
+            prompt: question.prompt,
+            options: question.options,
+          },
+        }),
   }
 }
 
@@ -682,6 +724,44 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     })
   const settlementOf = (sub: { task_id: string; submission_id: string }) =>
     ledger.submissionSettlement(sub.task_id, sub.submission_id)
+
+  /**
+   * 这张任务此刻该在平台上问的题（add-platform-signoff D3、D4）：当前这一版在等本人、任务不含外部内容、
+   * 由角色交、题面里没有要遮的；否则为 null。发题面、列题和写账本前的复核都用它。
+   */
+  function signOffQuestion(task: TaskView): SignOffQuestion | null {
+    if (task.contract.kind !== 'delivery' || task.contract.owner !== USER_ACTOR) return null
+    if (task.status !== 'verifying') return null
+    const pending = ledger.pendingSubmission(task.id)
+    const role = pending === null ? null : parseRoleActor(pending.submitted_by)
+    if (pending === null || role === null) return null
+    if (settlementOf(pending)?.outcome !== 'owner') return null
+    if (ledger.taskObservation(task.id)?.external !== null) return null
+    const version =
+      ledger.taskSubmissions(task.id).findIndex((s) => s.submission_id === pending.submission_id) +
+      1
+    const prompt = signOffPrompt({ task_id: task.id, goal: task.contract.goal, version })
+    if (prompt === null || hideSecrets(prompt, registeredSecrets) !== prompt) return null
+    return {
+      task_id: task.id,
+      submission_id: pending.submission_id,
+      role,
+      submitted_at: pending.submitted_at,
+      prompt,
+      options: SIGN_OFF_OPTIONS,
+    }
+  }
+  /** 回执里要不要带题面：是当前这一版，交单的角色又启用了平台签收。 */
+  function askOwner(task: TaskView, sub: { submission_id: string }): SignOffQuestion | null {
+    if (o.platformSignOff === undefined) return null
+    const question = signOffQuestion(task)
+    return question?.submission_id === sub.submission_id && o.platformSignOff(question.role)
+      ? question
+      : null
+  }
+  /** 本人确认由中枢按身份推导，调用方不能指定（D12）：提交人或代交对象是签收人。 */
+  const selfConfirmed = (sub: SubmissionView, signer: string) =>
+    sub.submitted_by === signer || sub.on_behalf_of === signer
 
   /** 签收与退回共用：认身份、解析请求、核任务归属。 */
   function decisionRequest<T extends { submission_id: string }>(
@@ -815,24 +895,29 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   }
 
   /**
-   * 这次退回针对的是不是自动完成的结果单（add-auto-accept D4）：是当前这份就给出它；换了版、或那份已经
-   * 被退回过为 `stale_submission`；与自动完成无关（本人签收过、试单、自动审查、等验收中）为 null，走原来的退回。
+   * 这次退回是不是要把完成了的任务重新打开：自动完成的（add-auto-accept D4），或在平台上签收的
+   * （add-platform-signoff D8）。是当前这份就给出它；换了版、或那份已经被退回过为 `stale_submission`；
+   * 都不是（在 Raindown 里签收过、试单、自动审查、等验收中）为 null，走原来的退回。
    */
-  function autoAcceptedTarget(task: TaskView, submissionId: string): Result<SubmissionView | null> {
+  function reopenTarget(task: TaskView, submissionId: string): Result<SubmissionView | null> {
     const subs = ledger.taskSubmissions(task.id)
     const latest = subs.at(-1)
     const stale = (current?: string) =>
       fail(
         'failure',
         'stale_submission',
-        `结果单 ${submissionId} 不是当前自动完成的那份${current ? `（当前是 ${current}）` : '，已经被退回过了'}，请刷新后再看`,
+        `结果单 ${submissionId} 不是当前完成的那份${current ? `（当前是 ${current}）` : '，已经被退回过了'}，请刷新后再看`,
         current ? { current } : undefined,
       )
-    if (task.status === 'done' && latest?.state === 'auto_accepted') {
+    if (
+      task.status === 'done' &&
+      (latest?.state === 'auto_accepted' ||
+        (latest?.state === 'accepted' && latest.decision?.platform_answer !== undefined))
+    ) {
       return latest.submission_id === submissionId ? ok(latest) : stale(latest.submission_id)
     }
     if (task.status === 'verifying') return ok(null)
-    // 自动完成时那次领取以"完成"结束，之后又被退回的，就是已经有人退回过。
+    // 完成时那次领取以"完成"结束，之后又被退回的，就是已经有人退回过。
     const asked = subs.find((s) => s.submission_id === submissionId)
     const before =
       asked?.state === 'returned' &&
@@ -841,10 +926,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   }
 
   /**
-   * 退回自动完成的任务（D4）：任务重新排队，指回交这一版的角色，由它按现有流程重新领取。先异步读角色文件，
+   * 退回自动完成的、撤回在平台上签收的任务：任务重新排队，指回交这一版的角色，由它按现有流程重新领取。先异步读角色文件，
    * 再在同一个写事务里按最新的任务与结果单核对后写入：并发退回只有一次成功。
    */
-  async function returnAutoAccepted(
+  async function reopenDone(
     id: string,
     input: { submission_id: string; reason: string },
     seen: SubmissionView,
@@ -855,7 +940,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     return ledger.withTaskSnapshot<DecideTaskData>(id, (snap, tx) => {
       const task = snap.task
       if (!task) return notFound(id)
-      const target = autoAcceptedTarget(task, input.submission_id)
+      const target = reopenTarget(task, input.submission_id)
       if (!target.ok) return target
       if (target.data === null) return notVerifying(task)
       // 同一故障组已有另一张没结束的任务：不再开第二张，指向那一张（与重试同一条规则）。
@@ -1593,7 +1678,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             seq: null,
             // 原回执过出口（D12）：只给白名单字段，不加回原结果单。
             submission: exitReceipt(exitReaderOf(caller), {
-              ...receiptOf(hit, task.status, true, settlementOf(hit)),
+              ...receiptOf(hit, task.status, true, settlementOf(hit), askOwner(task, hit)),
               duplicate: true,
             }),
           })
@@ -1672,7 +1757,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       return ok({
         seq: (written.data[resume.length] as { seq: number }).seq,
         submission: exitReceipt(exitReaderOf(caller), {
-          ...receiptOf(sub, after.status, false, settlementOf(sub)),
+          ...receiptOf(sub, after.status, false, settlementOf(sub), askOwner(after, sub)),
           duplicate: false,
         }),
       })
@@ -1694,8 +1779,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           workspace: task.workspace,
           payload: {
             submission_id: pending.submission_id,
-            // 本人确认由中枢按身份推导，调用方不能指定（D12）：提交人或代交对象是签收人。
-            self_confirmed: pending.submitted_by === signer || pending.on_behalf_of === signer,
+            self_confirmed: selfConfirmed(pending, signer),
             ...(note === undefined ? {} : { note }),
             ...(input.evidence_ack === undefined ? {} : { evidence_ack: input.evidence_ack }),
           },
@@ -1709,10 +1793,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     async returnTask(id, body, opts) {
       const asked = decisionRequest(id, body, opts, returnTaskRequest, '退回结果单')
       if (!asked.ok) return asked
-      const target = autoAcceptedTarget(asked.data.task, asked.data.input.submission_id)
+      const target = reopenTarget(asked.data.task, asked.data.input.submission_id)
       if (!target.ok) return target
       if (target.data !== null) {
-        return returnAutoAccepted(id, asked.data.input, target.data, opts.caller)
+        return reopenDone(id, asked.data.input, target.data, opts.caller)
       }
       const checked = decision(id, body, opts, returnTaskRequest, '退回结果单')
       if (!checked.ok) return checked
@@ -1731,6 +1815,58 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       )
       if (!written.ok) return written
       return decided(id, pending.submission_id)
+    },
+
+    signOffQuestions() {
+      return ledger
+        .listTasks({ status: 'verifying', limit: -1 })
+        .flatMap((task) => signOffQuestion(task) ?? [])
+    },
+
+    applyPlatformSignOff(question, decision, proof) {
+      const id = question.task_id
+      return ledger.withTaskSnapshot<PlatformSignOffOutcome>(id, (snap, tx) => {
+        const task = snap.task
+        const current = task && signOffQuestion(task)
+        const pending = ledger.pendingSubmission(id)
+        if (
+          !task?.deliverable ||
+          !pending ||
+          current?.submission_id !== question.submission_id ||
+          current.role !== question.role ||
+          current.prompt !== question.prompt
+        ) {
+          return ok('not_current')
+        }
+        const base = { task_id: id, workspace: task.workspace }
+        const { submission_id } = current
+        if (decision.kind === 'accept' && hubProbeSourceOf(task.deliverable) !== null) {
+          const evidence = evidenceStatusOf(ledger.evidenceAttempts(id), submission_id)
+          if (evidence?.outcome === 'pending') return ok('waiting_evidence')
+          if (evidence?.outcome !== 'pass') return ok('evidence_failed')
+        }
+        tx.append(
+          [
+            decision.kind === 'accept'
+              ? {
+                  ...base,
+                  type: 'task.accepted',
+                  payload: {
+                    submission_id,
+                    self_confirmed: selfConfirmed(pending, USER_ACTOR),
+                    platform_answer: proof,
+                  },
+                }
+              : {
+                  ...base,
+                  type: 'task.returned',
+                  payload: { submission_id, reason: decision.reason, platform_answer: proof },
+                },
+          ],
+          { actor: USER_ACTOR, platformSignOff: true },
+        )
+        return ok('applied')
+      })
     },
 
     async handoff(id, body, opts) {
@@ -1900,5 +2036,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
     returnTask: async (id, body, opts) => hide(await service.returnTask(id, body, opts)),
     handoff: async (id, body, opts) => hide(await service.handoff(id, body, opts)),
+    signOffQuestions: () => service.signOffQuestions(),
+    applyPlatformSignOff: (question, decision, proof) =>
+      hide(service.applyPlatformSignOff(question, decision, proof)),
   }
 }

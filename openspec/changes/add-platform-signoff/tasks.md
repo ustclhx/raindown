@@ -70,9 +70,9 @@ applyPlatformSignOff(q: SignOffQuestion, d: NonNullable<SignOffJudgement['decisi
 platformSignOff?: (role: string) => boolean
 ```
 
-- [ ] 4.1 上面两个函数，在一个写事务里复核（D4、D6）
-- [ ] 4.2 给题面；`agent-text-size.test.ts` 没启用时的数不变，启用时另列一项（D3）
-- [ ] 4.3 撤回（D8）
+- [x] 4.1 上面两个函数，在一个写事务里复核（D4、D6）
+- [x] 4.2 给题面；`agent-text-size.test.ts` 没启用时的数不变，启用时另列一项（D3）
+- [x] 4.3 撤回（D8）
 
 ## 5. 网页与命令行文字（`hub/src/ui`、`core/src/ops/delivery.ts`）
 
