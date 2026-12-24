@@ -52,6 +52,9 @@ export const MULTI_VALUE_FIELDS: ReadonlySet<string> = new Set([
   // 知识页的规范表单（适用的交付约定）与新建任务页的技能（add-reviewed-knowledge 8B）。
   'deliverables',
   'skills',
+  // 退回 bot 的文件：选中的行、已经展开看全的文件（add-bot-restore D6）。
+  'line',
+  'seen',
 ])
 const mayRepeat = (name: string) => MULTI_VALUE_FIELDS.has(name) || name.startsWith(FIELD_PREFIX)
 

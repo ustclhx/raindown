@@ -1,4 +1,10 @@
-import type { BotOverview, BotSkip, BotSkipReason, BotSyncFailure } from './types.ts'
+import type {
+  BotOverview,
+  BotRestoreBlock,
+  BotSkip,
+  BotSkipReason,
+  BotSyncFailure,
+} from './types.ts'
 
 /**
  * bot 存档给人看的说明（add-bot-archive D3、D4）：命令行与网页共用，只在这里写一份。
@@ -44,6 +50,23 @@ export const botSkipText = (reason: BotSkipReason): string => SKIP_TEXT[reason]
 /** 为什么有的文件只能补行；命令行和网页共用。 */
 export const BOT_APPEND_ONLY_WHY =
   '平台会把直接删掉的行补回去，所以这些文件不能整份换成旧版，只能补上缺的行'
+
+const RESTORE_BLOCK_TEXT: Record<BotRestoreBlock, string> = {
+  excluded: '登记里写了不收它，现在的内容没有留底，换掉就找不回来了',
+  hidden: '它在隐藏的文件夹里，现在的内容没有留底',
+  link: '这个位置现在是链接，或里面另有一个独立的代码文件夹',
+  not_text: '现在的文件不是文字，没有留底，换掉就找不回来了',
+  too_large: '现在的文件或那一版超过 256 KiB，太大',
+  secret: '现在的文件或那一版里像是有密钥。是现在的文件的话，请先把密钥拿掉再来',
+  bad_name: '文件名里有不能用的字符，或和别的文件重名（包括只有大小写不同），请先改名',
+  path_conflict:
+    '这个位置被别的东西占着：同名的文件夹、链接，或只有大小写不同的文件。请先到 bot 的文件夹里把它挪开',
+}
+/** 这个文件为什么不能退回、要做什么（add-bot-restore D2）；命令行和网页共用。 */
+export const botRestoreBlockText = (reason: BotRestoreBlock): string => RESTORE_BLOCK_TEXT[reason]
+
+/** 找回来的脚本为什么可能运行不了；命令行和网页共用。 */
+export const BOT_NOT_EXECUTABLE_WHY = '存档不记执行权限，这些文件要运行的话，可能得自己加上执行权限'
 
 /** 要本人处理才存得上的原因；其余是按规则本来就不收的，不算"有文件没收"。 */
 const NEEDS_ATTENTION: readonly BotSkipReason[] = ['secret', 'too_large', 'bad_name']

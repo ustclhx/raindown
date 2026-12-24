@@ -3,6 +3,9 @@ import {
   type BotArchive,
   type BotFileDiff,
   type BotRegistration,
+  type BotRestoreChoice,
+  type BotRestored,
+  type BotRestorePlan,
   type BotSyncOutcome,
   type BotVersion,
   fail,
@@ -66,6 +69,60 @@ const versions: BotVersion[] = [
   },
 ]
 
+/** 能退回什么：一个能补行的、一个太长没给全的、一个没有了的脚本、一个不能选的。 */
+export const PLAN: BotRestorePlan = {
+  id: 'demo-bot',
+  commit: V1,
+  base: 'base-1',
+  files: [
+    {
+      path: 'MEMORY.md',
+      state: 'differs',
+      blocked: null,
+      whole: false,
+      lines: [
+        { line: 3, text: '香蕉\u001b[31m', after: 2 },
+        { line: 4, text: '樱桃', after: null },
+      ],
+      hunks: [
+        [
+          { kind: 'same', text: '苹果' },
+          { kind: 'added', text: '香蕉' },
+        ],
+      ],
+      truncated: false,
+    },
+    {
+      path: 'long.md',
+      state: 'differs',
+      blocked: null,
+      whole: true,
+      lines: [],
+      hunks: [[{ kind: 'deleted', text: '现在的一行' }]],
+      truncated: true,
+    },
+    {
+      path: 'skills/run.sh',
+      state: 'missing',
+      blocked: null,
+      whole: true,
+      lines: [],
+      hunks: [[{ kind: 'added', text: 'echo hi' }]],
+      truncated: false,
+    },
+    {
+      path: 'key.md',
+      state: 'differs',
+      blocked: 'secret',
+      whole: false,
+      lines: [],
+      hunks: [],
+      truncated: false,
+    },
+  ],
+  leftover: null,
+}
+
 export type SyncBehavior = (o: {
   acceptEmpty: boolean
 }) => Result<BotSyncOutcome> | Promise<Result<BotSyncOutcome>>
@@ -78,6 +135,9 @@ export interface FakeBots extends BotArchive {
   behave: Map<string, SyncBehavior>
   /** 调用过的方法，按先后；核对写成 `sync:<标识>`。 */
   calls: string[]
+  restores: { commit: string; base: string; files: BotRestoreChoice[] }[]
+  /** 退回的结果；缺省是都放回了、存成新的一版。 */
+  restored: Result<BotRestored> | null
   /** 同时在核对的最多几个。 */
   peak: number
 }
@@ -112,6 +172,8 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
     earlier: null,
     behave: new Map(),
     calls: [],
+    restores: [],
+    restored: null,
     peak: 0,
     async list() {
       fake.calls.push('list')
@@ -186,21 +248,33 @@ export function fakeBots(...bots: BotRegistration[]): FakeBots {
       fake.calls.push(`export:${to}`)
       return known(id, () => ok({ commit: commit ?? V2, files: 1, bytes: 2048 }))
     },
-    async restorePlan(id, commit) {
+    async restorePlan(id, commit, o) {
       fake.calls.push('restore-plan')
-      return known(id, () => ok({ id, commit, base: 'base', files: [], leftover: null }))
-    },
-    async restore(id, { files }) {
-      fake.calls.push(`restore:${id}`)
       return known(id, () =>
-        ok({
-          files: files.map((f) => f.path),
-          not_executable: [],
-          saved: 'new',
-          commit: V2,
-          originals: null,
-        }),
+        versions.some((v) => v.commit === commit)
+          ? ok({
+              ...PLAN,
+              files:
+                o?.path === undefined ? PLAN.files : PLAN.files.filter((f) => f.path === o.path),
+            })
+          : fail('failure', 'bot_version_not_found', '没有这一版'),
       )
+    },
+    async restore(id, o) {
+      fake.calls.push(`restore:${id}`)
+      return known(id, () => {
+        fake.restores.push(o)
+        return (
+          fake.restored ??
+          ok({
+            files: o.files.map((f) => f.path),
+            not_executable: [],
+            saved: 'new',
+            commit: V2,
+            originals: null,
+          })
+        )
+      })
     },
     async alerts() {
       return ok([])

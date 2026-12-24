@@ -78,6 +78,7 @@ const SAMPLES: Record<string, Record<string, string>> = {
   bot_sync: { id: 'demo-bot' },
   bot_history: { id: 'demo-bot' },
   bot_diff: { id: 'demo-bot' },
+  bot_restore: { id: 'demo-bot', version: 'a'.repeat(40) },
   bot_export: { id: 'demo-bot', to: '/tmp/raindown-guard-out' },
   source_show: { id: 'site-guard' },
   source_add: {
@@ -109,6 +110,11 @@ function sampleOf(op: Operation<never, unknown>): Record<string, string> {
 }
 
 const kebab = (key: string) => key.replaceAll('_', '-')
+
+/** 一个命令按选项走两个接口的：再带上这些选项运行一次。 */
+const SECOND_CALL: Record<string, string[]> = {
+  bot_restore: ['--base', 'base-1', '--file', 'MEMORY.md'],
+}
 
 /** 按位置参数与选项还原命令行。 */
 function argvOf(op: Operation<never, unknown>): string[] {
@@ -275,6 +281,8 @@ async function collectHits(): Promise<Record<string, string[]>> {
     const out = await runCli([...argvOf(op), '--json'], commands)
     // 本人通过了操作自己的检查：要么发到了中枢（假中枢回 stub），要么是本地操作的业务错误。
     expect(JSON.parse(out.stdout).error?.code).not.toBe('user_only')
+    const also = SECOND_CALL[op.name]
+    if (also) await runCli([...argvOf(op), ...also, '--json'], commands)
     hits[op.name] = requests.slice(from).map(endpointOf)
   }
   return hits
@@ -327,6 +335,8 @@ describe('本人专用守卫', () => {
       bot_history: ['bots-versions'],
       bot_diff: ['bots-version-show'],
       bot_export: ['bots-export'],
+      // 退回（add-bot-restore D6）：看走这个接口；带上 base 才写，见 bot-cli.test.ts。
+      bot_restore: ['bots-restore-plan', 'bots-restore'],
       // 数据源管理（add-observations-and-triage 第 2 节）：修改先经 sources-show 取现在的内容，再整份提交。
       source_show: ['sources-show'],
       source_add: ['sources-add'],
@@ -375,6 +385,8 @@ describe('本人专用守卫', () => {
         'bots-versions',
         'bots-version-show',
         'bots-export',
+        'bots-restore-plan',
+        'bots-restore',
         'sources-show',
         'sources-add',
         'sources-edit',

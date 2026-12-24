@@ -29,7 +29,8 @@ import { WebText } from './wording.tsx'
 
 export const BOTS_ANCHOR = '/ui/roles#bots'
 export const botHref = (id: string) => `/ui/bots/${encodeURIComponent(id)}`
-const versionHref = (id: string, commit: string) => `${botHref(id)}/versions/${commit}`
+export const restoreHref = (id: string, commit: string) => `${versionHref(id, commit)}/restore`
+export const versionHref = (id: string, commit: string) => `${botHref(id)}/versions/${commit}`
 
 /** 状态一句话：说法取自核心（和命令行同一句），没成、有文件没收时把开头那半句标出颜色。 */
 const StatusLine: FC<{ bot: BotOverview; now: number }> = ({ bot, now }) => {
@@ -65,7 +66,8 @@ export const BotsSection: FC<{ model: BotsSectionModel; now: number }> = ({ mode
     <h2>bot 的存档</h2>
     <p class="help">
       Raindown 每 15 分钟看一次 bot
-      的文件夹，把人设、记忆和技能里的文字存成一版一版的。它只看不改，存下的内容只有你能看。
+      的文件夹，把人设、记忆和技能里的文字存成一版一版的。存下的内容只有你能看。只有你点了退回，它才会改
+      bot 的文件夹。
     </p>
     {model.error ? (
       <p class="field-problems" role="alert">
@@ -151,6 +153,14 @@ export function versionText(files: readonly BotVersionFile[], first = false): st
   })
   return parts.join('；')
 }
+
+/** 这一版是退回来的：写明退回到哪一版。 */
+const RestoredFrom: FC<{ version: BotVersion }> = ({ version: { restored_from: from } }) =>
+  from === null ? null : (
+    <>
+      退回到 <AbsoluteTime iso={from.at} /> 那一版；
+    </>
+  )
 
 const sizeText = (bytes: number) =>
   bytes < 1024 ? `${bytes} 字节` : `${Math.round(bytes / 1024)} KB`
@@ -341,6 +351,9 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
               </section>
               <section id="history" data-section="history">
                 <h2>历史版本</h2>
+                {root !== undefined && history && history.versions.length > 0 ? (
+                  <p class="help">有文件被改坏了，就点进改坏之前的那一版，把它退回到那时的样子。</p>
+                ) : null}
                 {history === null ? (
                   <p class="empty-note">历史版本暂时读不出来，请稍后刷新再看。</p>
                 ) : history.versions.length === 0 ? (
@@ -350,6 +363,7 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
                     {history.versions.map((v, i) => (
                       <li data-version={v.commit}>
                         <a href={versionHref(id, v.commit)}>
+                          <RestoredFrom version={v} />
                           {versionText(v.files, !history.more && i === history.versions.length - 1)}
                         </a>
                         <span class="meta">
@@ -396,6 +410,8 @@ export interface BotVersionModel {
   id: string
   name: string
   version: BotVersion
+  /** 登记了文件夹，能退回。 */
+  restorable: boolean
   /** `hunks` 为 null：这一版太大，这个文件的内容没有显示。 */
   files: (BotVersionFile & { hunks: DiffRow[][] | null; truncated: boolean })[]
 }
@@ -430,8 +446,16 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
           />
           <h1>这一版改了什么</h1>
           <p class="source-facts">
-            <AbsoluteTime iso={version.at} /> 存下 · {versionText(files)}
+            <AbsoluteTime iso={version.at} /> 存下 · <RestoredFrom version={version} />
+            {versionText(files)}
           </p>
+          {model.restorable ? (
+            <p class="lead-actions">
+              <a class="btn secondary" href={restoreHref(id, version.commit)}>
+                把文件退回到这一版
+              </a>
+            </p>
+          ) : null}
           {files.length > 0 ? (
             <p class="help">行首“+”是加上的，“−”是删掉的，没有记号的是没变的。</p>
           ) : null}
@@ -443,7 +467,7 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
           <details data-export open={cut}>
             <summary>把这一版取到一个文件夹</summary>
             <p>
-              想找回这一版的文件，在终端里运行下面这行。它会放进
+              在终端里运行下面这行。这一版的全部文件会放进
               ~/bot-copy（可以换成别的空文件夹），不会改动 bot 现在的文件。
             </p>
             <pre class="cmd">{`raindown bot export ${id} --version ${version.commit} --to ~/bot-copy`}</pre>

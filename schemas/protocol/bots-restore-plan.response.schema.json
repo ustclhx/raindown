@@ -1,0 +1,172 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-restore-plan.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string",
+          "description": "看到的这些内容的摘要，退回时原样带上"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "differs"
+                ],
+                "description": "现在没有，或和那一版不同"
+              },
+              "blocked": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "excluded",
+                      "hidden",
+                      "link",
+                      "not_text",
+                      "too_large",
+                      "secret",
+                      "bad_name",
+                      "path_conflict"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "不能选的原因；能选为 null"
+              },
+              "whole": {
+                "type": "boolean",
+                "description": "能不能整份换成那一版"
+              },
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "line": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "那一版里的行号"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "after": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "插在现在的第几行后面；null 是文件末尾"
+                    }
+                  },
+                  "required": [
+                    "line",
+                    "text",
+                    "after"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "能补回的行"
+              },
+              "hunks": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "same",
+                          "added",
+                          "deleted"
+                        ]
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "description": "added 是那一版有的，deleted 是现在多出来的"
+              },
+              "truncated": {
+                "type": "boolean",
+                "description": "太长，只给了一部分；单独要这个文件就给全"
+              }
+            },
+            "required": [
+              "path",
+              "state",
+              "blocked",
+              "whole",
+              "lines",
+              "hunks",
+              "truncated"
+            ],
+            "additionalProperties": false
+          },
+          "description": "那一版里有、现在没有或不同的文件"
+        },
+        "leftover": {
+          "description": "上次退回没做完留下的文件夹，原件在里面；没有为 null",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "commit",
+        "base",
+        "files",
+        "leftover"
+      ],
+      "additionalProperties": false,
+      "title": "GET /v1/bots/:id/versions/:commit/restore",
+      "description": "看退回到这一版会带回什么，不写任何东西"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

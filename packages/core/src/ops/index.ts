@@ -7,6 +7,7 @@ import {
   botHistoryOp,
   botListOp,
   botRemoveOp,
+  botRestoreOp,
   botShowOp,
   botSyncOp,
 } from './bots.ts'
@@ -150,6 +151,7 @@ export const operations = [
   botHistoryOp,
   botDiffOp,
   botExportOp,
+  botRestoreOp,
   sourceListOp,
   sourceShowOp,
   sourceAddOp,

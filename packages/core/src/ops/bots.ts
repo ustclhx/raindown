@@ -3,8 +3,10 @@ import { resolve } from 'node:path'
 import { z } from 'zod'
 import {
   BOT_APPEND_ONLY_WHY,
+  BOT_NOT_EXECUTABLE_WHY,
   botAgoText,
   botFailureText,
+  botRestoreBlockText,
   botSkipNeedsAttention,
   botSkipText,
   botStatusText,
@@ -15,6 +17,10 @@ import {
   type BotDetail,
   type BotFileDiff,
   type BotRegistration,
+  type BotRestoreChoice,
+  type BotRestored,
+  type BotRestoreFile,
+  type BotRestorePlan,
   type BotSkip,
   type BotSyncFailure,
   type BotSyncOutcome,
@@ -464,11 +470,15 @@ const CHANGE_LABEL: Record<BotVersionFile['change'], string> = {
   deleted: '删掉',
 }
 
+const restoredFrom = (v: BotVersion): string =>
+  v.restored_from === null ? '' : `退回到 ${localMinute(v.restored_from.at)} 那一版；`
+
 const versionSummary = (v: BotVersion): string => {
   const shown = v.files.slice(0, 5).map((f) => `${CHANGE_LABEL[f.change]} ${plain(f.path)}`)
   const more = v.files.length > 5 ? ` 等 ${v.files.length} 个文件` : ''
   // 只有"没收哪些"变了时，一版里没有文件改动。
-  return v.files.length === 0 ? '文件没变，只更新了没收的名单' : `${shown.join('、')}${more}`
+  const what = v.files.length === 0 ? '文件没变，只更新了没收的名单' : `${shown.join('、')}${more}`
+  return `${restoredFrom(v)}${what}`
 }
 
 export const botHistoryOp = defineOperation({
@@ -502,17 +512,20 @@ export const botHistoryOp = defineOperation({
       : versions.map((v) => `${localMinute(v.at)}  ${v.commit}  ${versionSummary(v)}`).join('\n'),
 })
 
-const diffText = (f: BotFileDiff): string => {
+const hunkLines = (hunks: BotFileDiff['hunks']): string[] => {
   const mark = { same: ' ', added: '+', deleted: '-' } as const
-  return [
+  return hunks.flatMap((lines, i) => [
+    ...(i > 0 ? ['  ……'] : []),
+    ...lines.map((l) => `${mark[l.kind]} ${plain(l.text)}`),
+  ])
+}
+
+const diffText = (f: BotFileDiff): string =>
+  [
     `${CHANGE_LABEL[f.change]} ${plain(f.path)}（加 ${f.added_lines} 行，删 ${f.deleted_lines} 行）`,
-    ...f.hunks.flatMap((lines, i) => [
-      ...(i > 0 ? ['  ……'] : []),
-      ...lines.map((l) => `${mark[l.kind]} ${plain(l.text)}`),
-    ]),
+    ...hunkLines(f.hunks),
     ...(f.truncated ? ['  （太长，后面的没有显示）'] : []),
   ].join('\n')
-}
 
 export const botDiffOp = defineOperation({
   name: 'bot_diff',
@@ -532,8 +545,8 @@ export const botDiffOp = defineOperation({
   },
   human: ({ version: v, files }: ShowBotVersionData) =>
     [
-      `${localMinute(v.at)} 存的一版（${v.commit}）`,
-      ...(files.length === 0 ? [versionSummary(v)] : files.map(diffText)),
+      `${restoredFrom(v)}${localMinute(v.at)} 存的一版（${v.commit}）`,
+      ...(files.length === 0 ? ['文件没变，只更新了没收的名单'] : files.map(diffText)),
     ].join('\n\n'),
 })
 
@@ -582,4 +595,144 @@ export const botExportOp = defineOperation({
   },
   human: (r: ExportBotData & { to: string }) =>
     `已把 ${r.files} 个文件（共 ${sizeText(r.bytes)}）取到 ${r.to}，每个都核对过，和存下的一致。版本编号：${r.commit}`,
+})
+
+/** 一次最多补多少行：一个文件最大 256 KiB，不会更多。 */
+const RESTORE_LINES_MAX = 256 * 1024
+
+/** `MEMORY.md=3,7-9` → 路径和行号；写错了返回 null。路径里可以有等号，按最后一个分。 */
+function parseLines(text: string): { path: string; lines: number[] } | null {
+  const at = text.lastIndexOf('=')
+  if (at < 1) return null
+  const lines = new Set<number>()
+  for (const part of text.slice(at + 1).split(',')) {
+    const m = /^(\d{1,6})(?:-(\d{1,6}))?$/.exec(part.trim())
+    if (!m) return null
+    const from = Number(m[1])
+    const to = Number(m[2] ?? m[1])
+    if (from < 1 || to < from || to > RESTORE_LINES_MAX) return null
+    for (let n = from; n <= to; n++) lines.add(n)
+  }
+  return { path: text.slice(0, at), lines: [...lines] }
+}
+
+const restoreFileText = (f: BotRestoreFile): string => {
+  const head = `${plain(f.path)}（${f.state === 'missing' ? '现在没有' : '和那一版不同'}）`
+  if (f.blocked !== null) return `${head}\n  不能退回：${botRestoreBlockText(f.blocked)}`
+  return [
+    head,
+    ...hunkLines(f.hunks),
+    ...(f.truncated ? [`  （太长，没有显示全。看全：加上 --show ${plain(f.path)}）`] : []),
+    ...(f.whole ? [`  整份换成那一版：--file ${plain(f.path)}`] : []),
+    ...(f.lines.length > 0
+      ? [
+          `  只补缺的行：--lines ${plain(f.path)}=<行号>，可以补的有：`,
+          ...f.lines.map(
+            (l) =>
+              `    ${l.line}：${plain(l.text)}（${l.after === null ? '放在文件末尾' : `放在现在的第 ${l.after} 行后面`}）`,
+          ),
+        ]
+      : []),
+    ...(f.whole ? [] : [`  ${BOT_APPEND_ONLY_WHY}；多出来的内容要在平台上去掉`]),
+    ...(!f.whole && f.lines.length === 0 ? ['  没有能补的行'] : []),
+  ].join('\n')
+}
+
+const restorePlanText = (p: BotRestorePlan): string =>
+  [
+    ...(p.leftover === null
+      ? []
+      : [
+          `上次退回没做完，原件在 ${plain(p.leftover)}。请先看看里面的文件要不要放回去，处理完再删掉这个文件夹；Raindown 不会自动写回`,
+        ]),
+    ...(p.files.length === 0
+      ? ['那一版里的文件现在都在，内容也一样，没有要退回的']
+      : [
+          '行首“+”是那一版有、现在没有的，“-”是现在有、那一版没有的。还什么都没有换',
+          ...p.files.map(restoreFileText),
+          `选好以后，等 bot 停下手上的活，再运行（--file 和 --lines 可以写多次）：\nraindown bot restore ${p.id} --version ${p.commit} --base ${p.base} --file <路径> --lines <路径>=3,7-9`,
+        ]),
+  ].join('\n\n')
+
+const restoredText = (r: BotRestored): string =>
+  [
+    `已经放回 ${r.files.length} 个文件，每个都读出来核对过：`,
+    ...r.files.map((f) => `  ${plain(f)}`),
+    ...(r.not_executable.length > 0
+      ? [`${BOT_NOT_EXECUTABLE_WHY}：${r.not_executable.map(plain).join('、')}`]
+      : []),
+    r.saved === 'new'
+      ? `放回后的样子已经存成新的一版：${r.commit}`
+      : r.saved === 'same'
+        ? '放回后和最近存的一版一样，没有另存'
+        : `放回后的样子还没存成一版，稍后会自动再存。换之前的原件在 ${plain(r.originals ?? '')}，等存好了再删`,
+  ].join('\n')
+
+export const botRestoreOp = defineOperation({
+  name: 'bot_restore',
+  cli: 'bot restore',
+  summary:
+    '把 bot 的文件退回到某一版：先不带 --base 看会带回什么，再带上 --base 和选中的文件或行才会换（只限使用者本人）',
+  input: z.strictObject({
+    id: botId,
+    version: z.string().min(1).max(100).meta({
+      description: '退回到哪一版，用 bot history 查版本编号',
+    }),
+    show: z.string().min(1).max(4096).optional().meta({
+      description: '看全这一个文件',
+    }),
+    base: z.string().min(1).max(200).optional().meta({
+      description: '看的时候给出的编号；之后内容变了会停下，请你重看',
+    }),
+    file: z.array(z.string().min(1).max(4096)).optional().meta({
+      description: '整份换成那一版的文件，可以写多次',
+    }),
+    lines: z.array(z.string().min(1).max(100_000)).optional().meta({
+      description: '只补缺的行，写成 <路径>=3,7-9，行号是那一版里的，可以写多次',
+    }),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (
+    input: {
+      id: string
+      version: string
+      show?: string
+      base?: string
+      file?: string[]
+      lines?: string[]
+    },
+    ctx,
+  ): Promise<Result<BotRestorePlan | BotRestored>> => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    const bad = (message: string) => fail('usage', 'invalid_arguments', message)
+    const files: BotRestoreChoice[] = (input.file ?? []).map((path) => ({ path }))
+    for (const text of input.lines ?? []) {
+      const parsed = parseLines(text)
+      if (parsed === null) return bad('--lines 要写成 <路径>=3,7-9：等号后面是行号，用逗号隔开')
+      files.push(parsed)
+    }
+    if (input.base === undefined) {
+      if (files.length > 0) {
+        return bad('请先不带 --file 和 --lines 运行一次，看过会带回什么，再带上它给出的 --base')
+      }
+      return slowClient(ctx).request(
+        'bots-restore-plan',
+        input.show === undefined ? {} : { path: input.show },
+        { id: input.id, commit: input.version },
+      )
+    }
+    if (input.show !== undefined) return bad('--show 只用来看，不能和 --base 一起写')
+    if (files.length === 0) return bad('请用 --file 或 --lines 写明要退回哪些文件')
+    if (new Set(files.map((f) => f.path)).size < files.length) {
+      return bad('同一个文件只能写一次：要么整份换，要么把要补的行写在一起')
+    }
+    return slowClient(ctx).request(
+      'bots-restore',
+      { commit: input.version, base: input.base, files },
+      { id: input.id },
+    )
+  },
+  human: (r: BotRestorePlan | BotRestored) => ('base' in r ? restorePlanText(r) : restoredText(r)),
 })

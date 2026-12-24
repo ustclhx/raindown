@@ -1,0 +1,15 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-restore-plan.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "path": {
+      "description": "只看这一个文件，内容给全",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  },
+  "additionalProperties": false,
+  "title": "GET /v1/bots/:id/versions/:commit/restore 查询参数"
+}

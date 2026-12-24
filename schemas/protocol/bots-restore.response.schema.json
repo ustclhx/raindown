@@ -1,0 +1,66 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/bots-restore.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "已经放回并核对过的文件"
+        },
+        "not_executable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "找回来的脚本，可能要自己加执行权限"
+        },
+        "saved": {
+          "type": "string",
+          "enum": [
+            "new",
+            "same",
+            "failed"
+          ],
+          "description": "存了新的一版、和最近一版相同，或还没存成（稍后自动存）"
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "originals": {
+          "description": "没存成时原件所在的文件夹，其余为 null",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "files",
+        "not_executable",
+        "saved",
+        "commit",
+        "originals"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/bots/:id/restore"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}
