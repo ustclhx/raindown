@@ -1,9 +1,5 @@
 import { z } from 'zod'
-import {
-  type PlatformRecord,
-  PROGRESS_FAILURES,
-  type ProgressFailureReason,
-} from '../bot-progress/types.ts'
+import { type PlatformRecord, PROGRESS_FAILURES } from '../bot-progress/types.ts'
 import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { timestamp } from './common.ts'
 import { DECISION_TEXT_MAX } from './delivery.ts'
@@ -135,24 +131,30 @@ export const PLATFORM_SIGN_OFF_STATES = [
   'evidence_failed',
 ] as const
 
+/** 为什么还没读到末尾：读平台的各种原因，加上记录的时间比这台电脑快。 */
+export const PLATFORM_SIGN_OFF_PROBLEMS = [...PROGRESS_FAILURES, 'clock_ahead'] as const
+export type PlatformSignOffProblem = (typeof PLATFORM_SIGN_OFF_PROBLEMS)[number]
+
 /** 一张等签收的任务，平台那边此刻怎么样（给网页和命令行）。 */
 export interface PlatformSignOffStatus {
   platform: string
   last_read_at: string | null
-  problem: ProgressFailureReason | null
+  problem: PlatformSignOffProblem | null
   state: (typeof PLATFORM_SIGN_OFF_STATES)[number]
 }
 export const platformSignOffStatus = z
   .strictObject({
     platform: z.string().meta({ description: '平台的名字' }),
-    last_read_at: timestamp.nullable().meta({ description: '最后读到几点；还没读过为 null' }),
-    problem: z
-      .enum(PROGRESS_FAILURES)
+    last_read_at: timestamp
       .nullable()
-      .meta({ description: '最近一次没读成的原因；读成了为 null' }),
+      .meta({ description: '最后一次把记录读到末尾是几点；还没有过为 null' }),
+    problem: z
+      .enum(PLATFORM_SIGN_OFF_PROBLEMS)
+      .nullable()
+      .meta({ description: '最近一次没读成、没读完的原因；没有为 null' }),
     state: z.enum(PLATFORM_SIGN_OFF_STATES).meta({
       description:
-        'looking 还没找到那道题；asked 问了、等本人答；waiting_evidence 本人说通过，等中枢查完；evidence_failed 本人说通过，但中枢查的没通过',
+        'looking 还没找到那道题；asked 问了、等本人答；waiting_evidence 本人说通过，等中枢查完、再读一遍平台；evidence_failed 本人说通过，但中枢查的没通过',
     }),
   })
   .meta({

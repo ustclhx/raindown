@@ -2,6 +2,7 @@ import {
   answersDigest,
   answersState,
   type BotAnswersConfig,
+  type PlatformSignOffProblem,
   type PlatformSignOffStatus,
   type ReadBudget,
   type ReadRecords,
@@ -19,10 +20,12 @@ import type { HubLogger } from '../server/maintenance.ts'
 import { readForward } from './records.ts'
 import {
   type BotReadings,
+  loadedBot,
   newReading,
   newTrack,
   type Reading,
   signOffFile,
+  storedBot,
   type Track,
   takeRecord,
 } from './state.ts'
@@ -36,6 +39,10 @@ import {
 const READ_AT_ONCE = 3
 /** 平台的更新时间可能只写到分：差在这以内的，当作还可能有没看到的变化。 */
 const TIME_GRAIN_MS = 60_000
+/** 平台的更新时间不一定跟着记录变：读到过末尾、时间没变的，也只跳过这么久。 */
+const RECHECK_MS = 10 * 60_000
+/** 上次没读成的，当作晚这么久才开始等：不挡别的，等久了也轮得到。 */
+const FAILED_WAIT_MS = 10 * 60_000
 
 /** 一个启用了的 bot。 */
 interface EnabledBot {
@@ -68,16 +75,20 @@ function enabledBots(home: string): EnabledBot[] {
     ]
   })
 }
+type Submitted = Pick<SignOffQuestion, 'role' | 'submitted_at'>
 /** 归不归这个 bot 读；只认启用之后交的（D7）。 */
-const accepts = (bot: EnabledBot, q: SignOffQuestion): boolean =>
+const accepts = (bot: EnabledBot, q: Submitted): boolean =>
   bot.roles.includes(q.role) && Date.parse(q.submitted_at) > bot.since
-/** 这个角色交的结果单，此刻能不能在平台上签收。 */
-export const enabledForRole = (home: string, role: string): boolean =>
-  enabledBots(home).some((bot) => bot.roles.includes(role))
+/** 这份结果单能不能在平台上签收；回执给不给题面和每轮读不读，是同一个判断。 */
+export const enabledFor = (home: string, q: Submitted): boolean =>
+  enabledBots(home).some((bot) => accepts(bot, q))
 
 export interface PlatformSignOffDeps {
   home: string
-  delivery: Pick<DeliveryService, 'signOffQuestion' | 'signOffQuestions' | 'applyPlatformSignOff'>
+  delivery: Pick<
+    DeliveryService,
+    'signOffQuestion' | 'signOffQuestions' | 'signOffEvidence' | 'applyPlatformSignOff'
+  >
   /** 中枢手里某个 bot 的平台进度。 */
   held: (id: string) => Promise<HeldBot | undefined>
   read: ReadRecords
@@ -115,12 +126,15 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
   let loading: Promise<void> | undefined
   /** 状态文件里现在是什么；没有变化就不写。 */
   let saved = ''
-  const content = () => ({ version: 1 as const, bots: Object.fromEntries(bots) })
+  const content = () => ({
+    version: 1 as const,
+    bots: Object.fromEntries([...bots].map(([id, bot]) => [id, storedBot(bot)])),
+  })
   const load = () => {
     loading ??= readStateFile(deps.statePath, signOffFile)
       .catch(() => null)
       .then((file) => {
-        bots = new Map(Object.entries(file?.bots ?? {}))
+        bots = new Map(Object.entries(file?.bots ?? {}).map(([id, bot]) => [id, loadedBot(bot)]))
         saved = JSON.stringify(content())
       })
     return loading
@@ -146,7 +160,13 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
     !stopped.signal.aborted &&
     enabledBots(home).some((b) => b.id === bot.id && b.enabled === bot.enabled)
 
-  /** 此刻要读的，按次序：失败过的在最后，写着这张任务编号的先找，其余谁等得久谁先。 */
+  /** 刚读到过末尾，更新时间也没再变。 */
+  const justRead = (track: Track | undefined, updated_at: string) =>
+    track?.seen === updated_at &&
+    track.tried_at !== null &&
+    now() - Date.parse(track.tried_at) < RECHECK_MS
+
+  /** 此刻要读的，按次序：写着这张任务编号的先找，其余谁等得久谁先，上次没读成的晚 10 分钟算。 */
   function turnsOf(pending: readonly Pending[], items: readonly HeldItem[]): Turn[] {
     const turns = pending.flatMap(({ question, reading }): Turn[] => {
       const turn = (item: string, updated_at: string | null, since: number): Turn => {
@@ -156,7 +176,8 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
           reading.tracks.push(track)
         }
         const tried = track.tried_at === null ? since : Date.parse(track.tried_at)
-        return { question, reading, track, updated_at, since: tried }
+        const late = track.problem === null ? 0 : FAILED_WAIT_MS
+        return { question, reading, track, updated_at, since: tried + late }
       }
       // 找到了题就只读那一处，和它还在不在列表、关没关无关。
       if (reading.asked !== null) return [turn(reading.asked.item, null, 0)]
@@ -166,7 +187,10 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
           (item) =>
             recordsReadable(item.id) &&
             Date.parse(item.updated_at) >= submitted - TIME_GRAIN_MS &&
-            reading.tracks.find((t) => t.item === item.id)?.seen !== item.updated_at,
+            !justRead(
+              reading.tracks.find((t) => t.item === item.id),
+              item.updated_at,
+            ),
         )
         .map((item) =>
           turn(
@@ -176,22 +200,22 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
           ),
         )
     })
-    const failed = (t: Turn) => Number(t.track.problem !== null)
-    return turns.sort((a, b) => failed(a) - failed(b) || a.since - b.since)
+    return turns.sort((a, b) => a.since - b.since)
   }
 
   /**
-   * 从上次读到的地方读到末尾。`end`：读完了；`more`：这一轮的额度用完了，或后面的记录还没到时间，下一轮接着；
-   * `gone`：登记变了或中枢在停，读到的不要。
+   * 从上次读到的地方读到末尾。`end`：读完了；`more`：这一轮的额度用完了，下一轮接着；
+   * `ahead`：后面的记录还没到时间；`gone`：登记变了或中枢在停，读到的不要。
    */
   async function readOn(
     bot: EnabledBot,
     t: Turn,
     budget: ReadBudget,
     full: boolean,
-  ): Promise<'end' | 'more' | 'failed' | 'gone'> {
+  ): Promise<'end' | 'more' | 'ahead' | 'failed' | 'gone'> {
     const { track } = t
     track.tried_at = iso()
+    track.seen = null
     const before = track.problem
     let pages = 0
     let gone = false
@@ -216,7 +240,8 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
       },
     })
     if (gone || !unchanged(bot)) return 'gone'
-    if (got.ok) return got.end ? 'end' : 'more'
+    // 没读到末尾就停下的，只有时间没到这一种。
+    if (got.ok) return got.end ? 'end' : 'ahead'
     // 额度是前面的用掉的，不算它失败；一开始就轮到它、一页还没读到就不够，才是它自己的事。
     if (spent(budget) && !(full && pages === 0)) return 'more'
     if (before !== got.reason) {
@@ -245,7 +270,7 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
       return 'waiting'
     }
     if (r.data === 'waiting_evidence' || r.data === 'evidence_failed') {
-      reading.state = r.data
+      reading.agreed = true
       return 'waiting'
     }
     if (r.data === 'applied') {
@@ -268,8 +293,10 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
     const progress = await deps.held(bot.id)
     const budget = recordsBudget(stopped.signal)
     const turns = turnsOf(pending, progress?.items ?? [])
-    /** 这一轮没读完的结果单。 */
-    const unfinished = new Set<string>()
+    /** 这一轮没读完的结果单和原因；没读成的记在各处的 `track` 上。 */
+    const unfinished = new Map<string, PlatformSignOffProblem | null>()
+    /** 这一轮真的把记录读到了末尾的。 */
+    const finished = new Set<string>()
     let full = true
     for (const t of turns) {
       const { reading, track } = t
@@ -277,35 +304,44 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
       if (reading.asked !== null && reading.asked.item !== track.item) continue
       const key = t.question.submission_id
       if (spent(budget)) {
-        unfinished.add(key)
+        unfinished.set(key, unfinished.get(key) ?? 'too_many_pages')
         continue
       }
       const got = await readOn(bot, t, budget, full)
       full = false
       if (got === 'gone') return
+      // 在这里找到了题：之前别处没读完的，不用再管。
+      if (reading.asked !== null) unfinished.delete(key)
       if (got !== 'end') {
-        unfinished.add(key)
+        const why = got === 'ahead' ? 'clock_ahead' : got === 'more' ? 'too_many_pages' : null
+        unfinished.set(key, unfinished.get(key) ?? why)
         continue
       }
+      finished.add(key)
       if (t.updated_at !== null && now() - Date.parse(t.updated_at) > TIME_GRAIN_MS) {
         track.seen = t.updated_at
       }
       if (reading.asked === null) continue
-      // 找到题之前别处没读完的，不用再管。
-      unfinished.delete(key)
       if (settle(bot, t) === 'done') delete submissions[key]
     }
     for (const { question, reading } of pending) {
       const { asked } = reading
+      const key = question.submission_id
       const listing =
         progress?.problem && progress.problem.reason !== 'registration_invalid'
           ? progress.problem.reason
           : null
-      const failing = turns.find((t) => t.reading === reading && t.track.problem !== null)
-      reading.problem = (asked === null ? listing : null) ?? failing?.track.problem ?? null
-      const read = !unfinished.has(question.submission_id) && reading.problem === null
-      // 还在找的时候，事项列表也要真的读到过。
-      if (read && (asked !== null || progress?.last_success_at)) reading.last_read_at = iso()
+      const failing = turns.find(
+        (t) =>
+          t.reading === reading &&
+          t.track.problem !== null &&
+          (asked === null || t.track.item === asked.item),
+      )
+      reading.problem =
+        (asked === null ? listing : null) ?? failing?.track.problem ?? unfinished.get(key) ?? null
+      if (finished.has(key) && !unfinished.has(key) && reading.problem === null) {
+        reading.last_read_at = iso()
+      }
     }
   }
 
@@ -337,6 +373,16 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
     await save()
   })
 
+  /** 到哪一步了；同意了之后按中枢此刻查的结论写。 */
+  function stateOf(q: SignOffQuestion, asked: Reading['asked'], agreed: boolean) {
+    if (asked === null) return 'looking'
+    if (!agreed) return 'asked'
+    // 已经查通过、还没轮到再读一遍的，也是等着自动完成。
+    return delivery.signOffEvidence(q) === 'evidence_failed'
+      ? 'evidence_failed'
+      : 'waiting_evidence'
+  }
+
   return {
     readAll: rounds.start,
     status(taskId) {
@@ -347,10 +393,10 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
       const bot = enabled.find((b) => accepts(b, q))
       if (bot === undefined) return null
       const held = bots.get(bot.id)
-      const { state, last_read_at, problem } =
+      const { asked, agreed, last_read_at, problem } =
         (held?.enabled === bot.enabled ? held.submissions[q.submission_id] : undefined) ??
         newReading()
-      return { platform: bot.platform, last_read_at, problem, state }
+      return { platform: bot.platform, last_read_at, problem, state: stateOf(q, asked, agreed) }
     },
     async stop() {
       stopped.abort()

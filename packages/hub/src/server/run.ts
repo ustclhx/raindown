@@ -91,7 +91,7 @@ import { createOutcomePreview } from '../outcomes/preview.ts'
 import { createOutcomeRoutes } from '../outcomes/routes.ts'
 import {
   createPlatformSignOffService,
-  enabledForRole,
+  enabledFor,
   type HubPlatformSignOff,
 } from '../platform-signoff/service.ts'
 import { createPolicyRoutes } from '../policy/routes.ts'
@@ -526,7 +526,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         registeredSecrets: knownSecretRedactor(redactor.redact),
         principals: readPrincipalFrom(options),
         knowledge,
-        platformSignOff: (role) => enabledForRole(options.home, role),
+        platformSignOff: (q) => enabledFor(options.home, q),
         now: () => clock.now(),
       })
       const checkAnswers = createAnswersCheck({

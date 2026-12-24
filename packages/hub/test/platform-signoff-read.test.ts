@@ -187,16 +187,7 @@ describe('读取不漏也不重', () => {
 })
 
 describe('什么时候不读', () => {
-  test('一个都没启用：不多运行命令、不多写文件、不多读账本', async () => {
-    const w = await world({ off: true })
-    await w.submitted()
-    w.lists(entry('i-1', { updatedAt: new Date(w.clock.now()).toISOString() }))
-    await w.round()
-    expect(w.reads()).toEqual([])
-    expect(existsSync(w.statePath)).toBe(false)
-  })
-
-  test('登记一变立刻停：找到的题不再读，回执也不再带题面；角色对应两个 bot 时都停', async () => {
+  test('登记一变立刻停：找到的题不再读，回执也不再带题面；另一个 bot 不受影响', async () => {
     const w = await world()
     await w.register('demo-two', ['bb'])
     await w.enable('demo-two')

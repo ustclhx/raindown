@@ -106,7 +106,7 @@ describe('平台签收只有一个写入口', () => {
     expect(bad('opts.platformSignOff = true')).toBe(1)
     expect(bad('const platformSignOff = true; ledger.append(d, { platformSignOff })')).toBe(2)
     expect(bad('const o = { platformSignOff: true }')).toBe(1)
-    expect(bad('createDeliveryService({ ledger, platformSignOff: (role) => on(role) })')).toBe(0)
+    expect(bad('createDeliveryService({ ledger, platformSignOff: (q) => on(q) })')).toBe(0)
     expect(bad('createDeliveryService({ ...(on ? { platformSignOff: on } : {}) })')).toBe(0)
     const entry = '({ applyPlatformSignOff() { tx.append(d, { platformSignOff: true }) } })'
     expect(scan(SERVICE, entry)).toEqual({ writes: 1, bad: [] })

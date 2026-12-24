@@ -90,7 +90,8 @@ const RECORDS_TEXT: Record<ProgressFailureReason, string> = {
   cursor_invalid:
     '接着读的时候又给出了读过的记录。请检查 answers.read_after 是不是从某条记录之后开始、旧的在前',
   field_missing: '有一条记录缺了必须有的值。请对照命令的输出改 answers.fields',
-  field_invalid: '有一条记录的写法对不上，或者事项编号不能用。请对照命令的输出改 answers.fields',
+  field_invalid:
+    '有一条记录的写法对不上，或者事项、记录的编号不能用（例如像密钥）。请对照命令的输出改 answers.fields',
   status_unknown: '有一条记录的写法对不上。请对照命令的输出改 answers.fields',
   duplicate_conflict: '同一页里有两条记录编号相同。请检查 answers.fields.id 是不是写对了',
   stopped: '停下了，没有读完',

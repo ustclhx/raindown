@@ -146,6 +146,8 @@ describe('等你签收时', () => {
       expect(t).toContain(`还没从 ${PLATFORM} 读到过`)
       expect(t).toContain('最近一次没读成：平台没有正常回应')
     }
+    now.status = status({ problem: 'clock_ahead' })
+    expect(await text(e, `/ui/tasks/${task.id}`)).toContain('平台的时间比这台电脑快')
     const r = await e.post(`/ui/tasks/${task.id}/accept`, { _submission: sub })
     expect(r.status).toBe(303)
     // 在 Raindown 里签的：不写平台，也没有撤回。

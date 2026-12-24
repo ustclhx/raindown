@@ -20,8 +20,8 @@ import {
 import { stringify } from 'yaml'
 import { answersConfig } from '../../core/test/bot-progress-helpers.ts'
 import type { HeldBot } from '../src/bot-progress/held.ts'
-import type { PlatformSignOffOutcome } from '../src/delivery/service.ts'
-import { createPlatformSignOffService } from '../src/platform-signoff/service.ts'
+import type { PlatformSignOffOutcome, SignOffEvidence } from '../src/delivery/service.ts'
+import { createPlatformSignOffService, enabledFor } from '../src/platform-signoff/service.ts'
 import { item, MINUTE, progressConfig, T0 } from './bot-progress-fixtures.ts'
 
 /**
@@ -91,6 +91,7 @@ function world() {
     calls: [] as string[],
     asked: 0,
     outcome: ok('applied') as Result<PlatformSignOffOutcome>,
+    evidence: 'pass' as SignOffEvidence,
     applied: [] as [string, SignOffDecision, PlatformAnswer][],
     statePath: join(home, 'state', 'platform-signoff.json'),
   }
@@ -114,6 +115,7 @@ function world() {
           w.asked++
           return w.questions
         },
+        signOffEvidence: () => w.evidence,
         applyPlatformSignOff: (q, decision, proof) => {
           w.applied.push([q.submission_id, decision, proof])
           if (w.outcome.ok && w.outcome.data === 'applied') {
@@ -180,8 +182,28 @@ describe('采用哪一条', () => {
     w.records['i-1'] = [ask('e-1', q), says('e-2', 'e-1', '通过', later)]
     await w.round()
     expect(w.applied).toEqual([])
+    // 写明在等什么；没读到末尾，不算读到过。
+    expect(w.service().status('t-1')).toMatchObject({ problem: 'clock_ahead', last_read_at: null })
     await w.round()
     expect(w.applied).toHaveLength(1)
+  })
+
+  test('重启：文件里没有本人答了什么，从那条提问之后重新读一遍再定', async () => {
+    const { w, q } = one()
+    const opinion = '标题换成蓝色'
+    w.pageSize = 1
+    w.records['i-1'] = [ask('e-1', q), says('e-2', 'e-1', opinion), plain('e-3')]
+    let broken = true
+    w.before = () => (broken && w.calls.at(-1) === 'i-1>e-3' ? 'output_too_large' : undefined)
+    await w.round()
+    expect(w.applied).toEqual([])
+    const file = readFileSync(w.statePath, 'utf8')
+    for (const hidden of [opinion, 'e-2', 'decision', 'accept']) expect(file).not.toContain(hidden)
+    broken = false
+    w.restart()
+    await w.round()
+    expect(w.calls).toEqual(['i-1>e-1', 'i-1>e-2', 'i-1>e-3'])
+    expect(w.applied.map(([, d]) => d)).toEqual([{ kind: 'return', reason: opinion }])
   })
 
   test('写账本出错：下一轮再试，不用重新找', async () => {
@@ -201,7 +223,15 @@ describe('采用哪一条', () => {
     w.records['i-1'] = [ask('e-1', q), says('e-2', 'e-1', '通过')]
     w.outcome = ok('waiting_evidence')
     await w.round()
-    expect(w.service().status('t-1')?.state).toBe('waiting_evidence')
+    // 写的是此刻查的结论，不是上次读的时候的。
+    for (const [evidence, state] of [
+      ['waiting_evidence', 'waiting_evidence'],
+      ['evidence_failed', 'evidence_failed'],
+      ['pass', 'waiting_evidence'],
+    ] as const) {
+      w.evidence = evidence
+      expect(w.service().status('t-1')?.state).toBe(state)
+    }
     w.records['i-1'].push(says('e-3', 'e-1', '要改', at(4)))
     w.outcome = ok('applied')
     await w.round()
@@ -248,9 +278,19 @@ describe('登记变了', () => {
 
   test('启用之前交的结果单：不读，也没有可显示的', async () => {
     const { w, q } = one()
-    w.questions = [{ ...q, submitted_at: at(-61) }]
-    await w.round()
-    expect([w.calls, w.service().status('t-1')]).toEqual([[], null])
+    // 确认是在 at(-60)；同一毫秒交的也不算。
+    for (const [submitted_at, counts] of [
+      [at(-61), false],
+      [at(-60), false],
+      [at(-59), true],
+    ] as const) {
+      expect(enabledFor(w.home, { role: 'aa', submitted_at })).toBe(counts)
+      if (counts) continue
+      w.questions = [{ ...q, submitted_at }]
+      await w.round()
+      expect([w.calls, w.service().status('t-1')]).toEqual([[], null])
+    }
+    expect(enabledFor(w.home, { role: 'bb', submitted_at: at(0) })).toBe(false)
   })
 
   test('停机：在途的读不算数，不写账本', async () => {
@@ -284,7 +324,7 @@ describe('登记变了', () => {
 })
 
 describe('读哪些、先读谁', () => {
-  test('只在交单之后有变化的事项里找，先找写着任务编号的；没再变就不再读，变了接着读', async () => {
+  test('只在交单之后有变化的事项里找，先找写着任务编号的；没再变就先不读，变了接着读', async () => {
     const { w } = one()
     const masked = `sha256:${'a'.repeat(64)}`
     w.items = [
@@ -296,17 +336,36 @@ describe('读哪些、先读谁', () => {
     w.records = { other: [], 'i-1': [plain('e-1')] }
     await w.round()
     expect(w.calls).toEqual(['i-1', 'i-1>e-1', 'other'])
+    const read = new Date(w.now).toISOString()
     await w.round()
     expect(w.calls).toEqual([])
+    // 这一轮没读记录，最后读到的时间不跟着走。
     expect(w.service().status('t-1')).toEqual({
       platform: '示例平台',
-      last_read_at: new Date(w.now).toISOString(),
+      last_read_at: read,
       problem: null,
       state: 'looking',
     })
     w.items[3] = item('i-1', { updated_at: new Date(w.now).toISOString() })
     await w.round()
     expect(w.calls).toEqual(['i-1>e-1'])
+  })
+
+  test('更新时间一直没变：过 10 分钟再从原位置读，后来问的不会漏', async () => {
+    const { w, q } = one()
+    w.records['i-1'] = [plain('e-0')]
+    await w.round()
+    w.records['i-1'].push(ask('e-1', q), says('e-2', 'e-1', '通过'))
+    await w.round(9)
+    expect(w.calls).toEqual([])
+    // 到时间了却没读成：不再跳过，下一轮接着试。
+    w.before = () => 'output_too_large'
+    await w.round()
+    expect(w.calls).toEqual(['i-1>e-0'])
+    w.before = () => undefined
+    await w.round()
+    expect(w.calls).toEqual(['i-1>e-0', 'i-1>e-2'])
+    expect(w.applied).toHaveLength(1)
   })
 
   test('更新时间只写到分：刚变过的下一轮再看一次，同一分钟里后来问的不会漏', async () => {
@@ -336,7 +395,8 @@ describe('读哪些、先读谁', () => {
     await w.round()
     expect(w.calls).toHaveLength(20)
     for (const id of ['t-1', 't-2']) {
-      expect(w.service().status(id)).toMatchObject({ last_read_at: null, problem: null })
+      const status = { last_read_at: null, problem: 'too_many_pages' }
+      expect(w.service().status(id)).toMatchObject(status)
     }
     await w.round()
     expect(w.calls.slice(0, 3)).toEqual(['i-2', 'i-2>e-1', 'i-2>e-2'])
@@ -344,9 +404,25 @@ describe('读哪些、先读谁', () => {
     expect(w.calls).toContain('i-1>e-19')
     expect(w.calls).not.toContain('i-1>e-0')
     expect(w.applied.map(([id]) => id)).toEqual(['s-2'])
+    // 读到末尾，原因就去掉。
+    expect(w.service().status('t-1')).toMatchObject({
+      last_read_at: new Date(w.now).toISOString(),
+      problem: null,
+    })
   })
 
-  test('一个事项自己就把额度用光：算它失败、排到最后，别的照样读', async () => {
+  test('找到了题、后面的一轮读不完：写明原因，下一轮接着，不当成失败', async () => {
+    const { w, q } = one()
+    w.pageSize = 1
+    w.records['i-1'] = [ask('e-0', q), ...Array.from({ length: 30 }, (_, i) => plain(`m-${i}`))]
+    await w.round()
+    expect(w.service().status('t-1')).toMatchObject({ state: 'asked', problem: 'too_many_pages' })
+    await w.round()
+    expect(w.calls[0]).toBe('i-1>m-18')
+    expect(w.service().status('t-1')).toMatchObject({ state: 'asked', problem: null })
+  })
+
+  test('一个事项自己就把额度用光：算它失败、往后排，别的照样读', async () => {
     const w = world()
     w.register()
     w.questions = [question(1), question(2)]
@@ -369,7 +445,7 @@ describe('读哪些、先读谁', () => {
     expect(w.applied.map(([id]) => id)).toEqual(['s-2'])
   })
 
-  test('一直失败的每轮都排在最后，等得一样久也不先读它', async () => {
+  test('一直失败的往后排，等得一样久也不先读它', async () => {
     const { w } = one()
     w.records['i-2'] = []
     for (const calls of [
@@ -382,6 +458,27 @@ describe('读哪些、先读谁', () => {
       await w.round()
       expect(w.calls).toEqual(calls)
     }
+  })
+
+  test('失败过一次就恢复了，每轮又有 20 个新事项：等够 10 分钟就轮到它', async () => {
+    const { w, q } = one()
+    const old = w.items[0] as ProgressItem
+    let tries = 0
+    w.before = (id) => {
+      if (id === 'i-1') tries++
+      return id === 'i-1' && tries === 1 ? 'output_too_large' : undefined
+    }
+    await w.round()
+    w.records['i-1'] = [ask('e-1', q), says('e-2', 'e-1', '通过')]
+    for (let n = 0; n < 12 && w.applied.length === 0; n++) {
+      const updated_at = new Date(w.now).toISOString()
+      const fresh = Array.from({ length: 20 }, (_, i) => item(`n-${n}-${i}`, { updated_at }))
+      for (const i of fresh) w.records[i.id] = []
+      w.items = [old, ...fresh]
+      await w.round()
+      if (n === 0) expect(w.calls).not.toContain('i-1')
+    }
+    expect(w.applied).toHaveLength(1)
   })
 
   test('又给出读过的记录：算没读成，不会一直读下去', async () => {

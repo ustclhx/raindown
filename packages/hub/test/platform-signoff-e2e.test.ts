@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { existsSync } from 'node:fs'
 import { PLATFORM_SIGN_OFF_TEXT } from '@raindown/core'
 import {
   askData,
@@ -222,7 +223,7 @@ describe('各种情况（D9）', () => {
     asked(w, { ...t, prompt }, says('e-2', t.at(2), 'e-1', '通过'))
     await w.round()
     expect(await w.status(t.id)).toBe('verifying')
-    expect(w.reads()).toEqual([])
+    expect([w.reads(), existsSync(w.statePath)]).toEqual([[], false])
     const plain = await w.submitted({ owner_sign_off: false })
     expect(plain.receipt.state).toBe('auto_accepted')
     // 之后才启用：启用之前交的这一版仍不认（D7）。
@@ -230,6 +231,12 @@ describe('各种情况（D9）', () => {
     await w.round()
     expect([await w.status(t.id), w.reads()]).toEqual(['verifying', []])
     expect(await w.signOff(t.id)).toBeUndefined()
+    // 原样重发，回执也不让 bot 去问一道不会读的题；之后交的才有。
+    const again = await t.submit()
+    expect(again.submission_id).toBe(t.submission_id)
+    expect(again.receipt).toMatchObject({ duplicate: true, waiting: 'owner' })
+    expect(again.receipt).not.toHaveProperty('ask_owner')
+    expect((await w.submitted()).receipt).toHaveProperty('ask_owner')
   })
 
   test('选"要改"引起的退回不叫醒 bot；撤回叫醒一次', async () => {
@@ -288,6 +295,9 @@ describe('网页上', () => {
     await reads('evidence_failed')
     code = 200
     expect((await w.user(`/v1/tasks/${t.id}/evidence`, {})).status).toBe(200)
+    await w.evidence().idle()
+    // 查通过了、平台还没再读：不再说没通过。
+    await reads('waiting_evidence')
     await w.round()
     expect(await w.status(t.id)).toBe('done')
     expect(plain(await web.get(`/ui/tasks/${t.id}`))).toContain('已在 示例平台 上签收')
