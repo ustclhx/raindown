@@ -224,10 +224,10 @@ export interface DeliveryServiceOptions {
    */
   knowledge?: KnowledgeSnapshots
   /**
-   * 这个角色交的结果单，能不能由本人在 bot 的平台上签收（add-platform-signoff D3、D7）：能的，回执里带题面。
+   * 这份结果单（谁交的、什么时候交的），能不能由本人在 bot 的平台上签收（add-platform-signoff D3、D7）：能的，回执里带题面。
    * 缺省一律不能。
    */
-  platformSignOff?: (role: string) => boolean
+  platformSignOff?: (q: Pick<SignOffQuestion, 'role' | 'submitted_at'>) => boolean
   now?: () => number
   newTaskId?: (nowMs: number) => string
   newClaimId?: () => string
@@ -259,8 +259,12 @@ export interface DeliveryService {
   /** 退回待验收的结果单；或退回已自动完成的、撤回在平台上签收的任务（重新排队，指回交这一版的角色）。 */
   returnTask(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<DecideTaskData>>
   handoff(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<HandoffTaskData>>
+  /** 这张任务此刻该在平台上问的题，或为什么没有（add-platform-signoff D3）；题只在这里算。 */
+  signOffQuestion(taskId: string): SignOffQuestion | NoSignOffQuestion
   /** 此刻在等本人签收、可以在平台上问的结果单（add-platform-signoff D4）；角色启用没有由调用方看。 */
   signOffQuestions(): SignOffQuestion[]
+  /** 本人同意了之后，这一版此刻差不差中枢自己查的那一项（add-platform-signoff D4）。 */
+  signOffEvidence(q: SignOffQuestion): SignOffEvidence
   /**
    * 把核对过的平台答复写进账本（add-platform-signoff D4、D6）。在写事务里重新核对一遍，不信调用方；
    * 只有 `applied` 写了账本。
@@ -271,6 +275,11 @@ export interface DeliveryService {
     proof: PlatformAnswer,
   ): Result<PlatformSignOffOutcome>
 }
+
+/** 中枢自己查的那一项此刻怎么样：通过了（或约定里没有）、还没查完、没通过。 */
+export type SignOffEvidence = 'pass' | 'waiting_evidence' | 'evidence_failed'
+/** 没有题：没在等本人签收、任务含外部内容、不是角色交的、题面里有不能给出去的。 */
+export type NoSignOffQuestion = 'not_waiting' | 'external' | 'not_by_role' | 'no_prompt'
 
 /** `not_current`：这一版不在等本人签收了，或题对不上；另两种是本人说通过、中枢取证还没通过。 */
 export type PlatformSignOffOutcome =
@@ -727,21 +736,22 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
 
   /**
    * 这张任务此刻该在平台上问的题（add-platform-signoff D3、D4）：当前这一版在等本人、任务不含外部内容、
-   * 由角色交、题面里没有要遮的；否则为 null。发题面、列题和写账本前的复核都用它。
+   * 由角色交、题面里没有要遮的；否则是原因。试读、发题面、列题和写账本前的复核都用它。
    */
-  function signOffQuestion(task: TaskView): SignOffQuestion | null {
-    if (task.contract.kind !== 'delivery' || task.contract.owner !== USER_ACTOR) return null
-    if (task.status !== 'verifying') return null
-    const pending = ledger.pendingSubmission(task.id)
-    const role = pending === null ? null : parseRoleActor(pending.submitted_by)
-    if (pending === null || role === null) return null
-    if (settlementOf(pending)?.outcome !== 'owner') return null
-    if (ledger.taskObservation(task.id)?.external !== null) return null
+  function signOffQuestion(task: TaskView | null): SignOffQuestion | NoSignOffQuestion {
+    if (task?.contract.kind !== 'delivery' || task.contract.owner !== USER_ACTOR) {
+      return 'not_waiting'
+    }
+    const pending = task.status === 'verifying' ? ledger.pendingSubmission(task.id) : null
+    if (pending === null || settlementOf(pending)?.outcome !== 'owner') return 'not_waiting'
+    if (ledger.taskObservation(task.id)?.external !== null) return 'external'
+    const role = parseRoleActor(pending.submitted_by)
+    if (role === null) return 'not_by_role'
     const version =
       ledger.taskSubmissions(task.id).findIndex((s) => s.submission_id === pending.submission_id) +
       1
     const prompt = signOffPrompt({ task_id: task.id, goal: task.contract.goal, version })
-    if (prompt === null || hideSecrets(prompt, registeredSecrets) !== prompt) return null
+    if (prompt === null || hideSecrets(prompt, registeredSecrets) !== prompt) return 'no_prompt'
     return {
       task_id: task.id,
       submission_id: pending.submission_id,
@@ -752,12 +762,21 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     }
   }
   /** 回执里要不要带题面：是当前这一版，交单的角色又启用了平台签收。 */
-  function askOwner(task: TaskView, sub: { submission_id: string }): SignOffQuestion | null {
-    if (o.platformSignOff === undefined) return null
+  function askOwner(task: TaskView, sub: SubmissionView): SignOffQuestion | null {
+    // 先看启用没有：没启用时不为它多读账本。
+    const role = sub.state === 'pending' ? parseRoleActor(sub.submitted_by) : null
+    if (role === null || !o.platformSignOff?.({ role, submitted_at: sub.submitted_at })) return null
     const question = signOffQuestion(task)
-    return question?.submission_id === sub.submission_id && o.platformSignOff(question.role)
+    return typeof question !== 'string' && question.submission_id === sub.submission_id
       ? question
       : null
+  }
+  /** 本人在平台上同意了之后，此刻差不差中枢自己查的那一项；约定里没有这一项的算通过。 */
+  function signOffEvidence(task: TaskView, submissionId: string): SignOffEvidence {
+    if (!task.deliverable || hubProbeSourceOf(task.deliverable) === null) return 'pass'
+    const outcome = evidenceStatusOf(ledger.evidenceAttempts(task.id), submissionId)?.outcome
+    if (outcome === 'pending') return 'waiting_evidence'
+    return outcome === 'pass' ? 'pass' : 'evidence_failed'
   }
   /** 本人确认由中枢按身份推导，调用方不能指定（D12）：提交人或代交对象是签收人。 */
   const selfConfirmed = (sub: SubmissionView, signer: string) =>
@@ -1817,22 +1836,30 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       return decided(id, pending.submission_id)
     },
 
+    signOffQuestion: (taskId) => signOffQuestion(ledger.getTask(taskId)),
+    signOffEvidence(q) {
+      const task = ledger.getTask(q.task_id)
+      return task === null ? 'evidence_failed' : signOffEvidence(task, q.submission_id)
+    },
+
     signOffQuestions() {
       return ledger
         .listTasks({ status: 'verifying', limit: -1 })
-        .flatMap((task) => signOffQuestion(task) ?? [])
+        .map(signOffQuestion)
+        .filter((q) => typeof q !== 'string')
     },
 
     applyPlatformSignOff(question, decision, proof) {
       const id = question.task_id
       return ledger.withTaskSnapshot<PlatformSignOffOutcome>(id, (snap, tx) => {
         const task = snap.task
-        const current = task && signOffQuestion(task)
+        const current = signOffQuestion(task)
         const pending = ledger.pendingSubmission(id)
         if (
           !task?.deliverable ||
           !pending ||
-          current?.submission_id !== question.submission_id ||
+          typeof current === 'string' ||
+          current.submission_id !== question.submission_id ||
           current.role !== question.role ||
           current.prompt !== question.prompt
         ) {
@@ -1840,10 +1867,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         }
         const base = { task_id: id, workspace: task.workspace }
         const { submission_id } = current
-        if (decision.kind === 'accept' && hubProbeSourceOf(task.deliverable) !== null) {
-          const evidence = evidenceStatusOf(ledger.evidenceAttempts(id), submission_id)
-          if (evidence?.outcome === 'pending') return ok('waiting_evidence')
-          if (evidence?.outcome !== 'pass') return ok('evidence_failed')
+        if (decision.kind === 'accept') {
+          const evidence = signOffEvidence(task, submission_id)
+          if (evidence !== 'pass') return ok(evidence)
         }
         tx.append(
           [
@@ -2036,7 +2062,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
     returnTask: async (id, body, opts) => hide(await service.returnTask(id, body, opts)),
     handoff: async (id, body, opts) => hide(await service.handoff(id, body, opts)),
+    signOffQuestion: (taskId) => service.signOffQuestion(taskId),
     signOffQuestions: () => service.signOffQuestions(),
+    signOffEvidence: (q) => service.signOffEvidence(q),
     applyPlatformSignOff: (question, decision, proof) =>
       hide(service.applyPlatformSignOff(question, decision, proof)),
   }

@@ -34,11 +34,13 @@ class Unread extends Error {
 
 /** 进度里把像密钥的事项编号换成了摘要（`map.ts`），平台不认得它。 */
 const MASKED_ID_RE = /^sha256:[0-9a-f]{64}$/
-const itemUsable = (item: string): boolean =>
-  ARG_RE.test(item) && !MASKED_ID_RE.test(item) && redactSecrets(item) === item
+/** 编号能不能放进命令、写进账本和状态文件：像选项、像密钥的不能。 */
+const usableId = (id: string): boolean => ARG_RE.test(id) && redactSecrets(id) === id
+/** 这个事项编号能不能拿去读：像密钥、在进度里被换成摘要的不能。 */
+export const recordsReadable = (item: string): boolean => usableId(item) && !MASKED_ID_RE.test(item)
 
 export const readRecords: ReadRecords = async (config, item, after, budget) => {
-  if (!itemUsable(item) || (after !== null && !ARG_RE.test(after)))
+  if (!recordsReadable(item) || (after !== null && !usableId(after)))
     return { ok: false, reason: 'field_invalid' }
   if (budget.signal?.aborted) return { ok: false, reason: 'stopped' }
   if (budget.commands <= 0) return { ok: false, reason: 'too_many_pages' }
@@ -125,12 +127,12 @@ function listed(root: unknown, path: string): unknown[] {
   return []
 }
 
-/** 编号：文字或整数；没有、为空为 null。要能放进命令接着读。 */
+/** 编号：文字或整数；没有、为空为 null。不能用的，这一页不收。 */
 function idAt(root: unknown, path: string): string | null {
   const value = at(root, path)[0]
   if (value === undefined || value === null || value === '') return null
   const id = Number.isSafeInteger(value) ? String(value) : value
-  if (typeof id !== 'string' || !ARG_RE.test(id)) throw new Unread('field_invalid')
+  if (typeof id !== 'string' || !usableId(id)) throw new Unread('field_invalid')
   return id
 }
 

@@ -63,6 +63,8 @@ export interface BotProgressDeps {
   linkable: (taskId: string) => boolean
   now: () => number
   logger: Pick<HubLogger, 'info' | 'warn'>
+  /** 一轮读完、存好之后调用，不等它（平台签收接着读，add-platform-signoff D5）。 */
+  afterRound?: () => void
 }
 
 export interface HubBotProgress {
@@ -72,6 +74,8 @@ export interface HubBotProgress {
   readAll(): Promise<void>
   /** 收一份读完整的快照，不管它从哪来。 */
   applyProgress(bot: { id: string; name: string }, snapshot: ProgressSnapshot): Promise<void>
+  /** 手里某个 bot 的一份；还没读过为 undefined。 */
+  held(id: string): Promise<HeldBot | undefined>
   /** 给本人看的一份；`task` 只要关联这张任务的。 */
   view(o?: { task?: string }): Promise<ProgressView>
   /** 日报用的：[from, to) 里有过的、或此刻还没好的，连续半小时以上没读成。 */
@@ -164,6 +168,7 @@ export function createBotProgressService(deps: BotProgressDeps): HubBotProgress 
       }
     }
     await Promise.all(Array.from({ length: READ_AT_ONCE }, reader))
+    if (!stopped.signal.aborted) deps.afterRound?.()
   })
 
   /** 现在登记着的，加上登记文件坏了的：手里有一份，或看得出写了 `progress`。 */
@@ -211,6 +216,7 @@ export function createBotProgressService(deps: BotProgressDeps): HubBotProgress 
     rules: [{ id: 'progress:read', cron: '* * * * *', onFire: rounds.start }],
     readAll: rounds.start,
     applyProgress,
+    held: async (id) => (await load()).get(id),
     view: async (o = {}) => {
       const { bots, unreadable } = await shown()
       return progressView(bots, { ...o, linkable: deps.linkable, now: now(), unreadable })

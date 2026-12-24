@@ -204,6 +204,15 @@ describe('一轮的上限', () => {
     expect(small.bytes).toBeLessThan(0)
   })
 
+  test('记录编号、答的是哪条的编号像密钥：这一页不收；也不拿它接着读', async () => {
+    const key = fakeStripeKey()
+    for (const entry of [record(key, AT), record('e-1', AT, { answers: key, text: '通过' })])
+      expect(await one(entry)).toBe('field_invalid')
+    const p = platform()
+    expect(await read(p, { after: key })).toEqual({ ok: false, reason: 'field_invalid' })
+    expect(recordsFailureText('field_invalid')).toContain('像密钥')
+  })
+
   test('事项编号不能用的不运行：像选项、像密钥、被换成了摘要', async () => {
     const p = platform()
     givesRecords(p, 'i-1', [record('e-1', AT)])

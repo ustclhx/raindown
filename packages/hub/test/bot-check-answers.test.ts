@@ -61,6 +61,7 @@ async function setup() {
   const check = createAnswersCheck({
     home: e.home,
     ledger: e.store,
+    delivery: e.delivery,
     track: bots.track,
     signal: signal.signal,
     now: () => e.clock(),
@@ -173,6 +174,18 @@ describe('试读', () => {
     // 本人自己交的，没有 bot 可问。
     const mine = await w.e.verifying()
     expect((await ask('demo-bot', mine.task.id)).question).toBeNull()
+  })
+
+  test('目标第一行有登记过的密钥：不给题面，也不把它显示出来', async () => {
+    const w = await setup()
+    await w.add()
+    const secret = ['zulu', 'kepo', 'vint'].join('-')
+    // 建任务之后才登记的：账本里的目标还是原样。
+    const t = await waiting(w.e, { goal: `用 ${secret} 登录后导出` })
+    w.e.redactor.add('test/late', secret)
+    const data = must(await w.check('demo-bot', { task: t.id }))
+    expect([data.question, data.problem]).toEqual([null, expect.stringContaining('密钥')])
+    expect(JSON.stringify(data)).not.toContain(secret)
   })
 
   test('逐条列出过没过，读到最后一页；任务、账本和登记都不动', async () => {

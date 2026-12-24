@@ -48,7 +48,7 @@ interface PlatformAnswer { bot: string; platform: string; item: string; ask: str
 // 给网页和命令行：一张任务此刻的情况
 interface PlatformSignOffStatus { platform: string; last_read_at: string | null
   problem: ProgressFailureReason | null
-  state: 'looking' | 'asked' | 'waiting_evidence' | 'evidence_failed' }
+  state: 'looking' | 'asked' | 'waiting_evidence' | 'confirming' | 'evidence_failed' }
 ```
 
 - [x] 2.1 上面的类型和纯函数，登记模式、角色重复的检查（D2–D4、D7）
@@ -81,9 +81,9 @@ platformSignOff?: (role: string) => boolean
 
 ## 6. 接起来（`hub/src/platform-signoff/` 新目录、`hub/src/bot-progress/service.ts`、`hub/src/server/run.ts`）
 
-- [ ] 6.1 找题、盯题、进度文件、轮转与预算（D5）
-- [ ] 6.2 端到端：D9 每行一条；答完就关闭、超过 500 条、取证晚通过、重启、丢进度文件、写账本后没来得及存进度、一个事项一直失败
-- [ ] 6.3 文档与 PRD
+- [x] 6.1 找题、盯题、进度文件、轮转与预算（D5）
+- [x] 6.2 端到端：D9 每行一条；答完就关闭、超过 500 条、取证晚通过、重启、丢进度文件、写账本后没来得及存进度、一个事项一直失败
+- [x] 6.3 文档与 PRD
 
 ## 7. 启用
 

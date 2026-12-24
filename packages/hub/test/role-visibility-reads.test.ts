@@ -100,7 +100,9 @@ function deliveryStub(hits: string[]): DeliveryService {
     acceptTask: () => reached('acceptTask'),
     returnTask: async () => reached('returnTask'),
     handoff: async () => reached('handoff'),
+    signOffQuestion: () => 'not_waiting',
     signOffQuestions: () => [],
+    signOffEvidence: () => 'pass',
     applyPlatformSignOff: () => reached('applyPlatformSignOff'),
   }
 }

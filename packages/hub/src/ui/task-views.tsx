@@ -3,6 +3,7 @@
 import {
   AUTO_ACCEPTED_TEXT,
   AWAITING_EVIDENCE_TEXT,
+  agreedOnPlatform,
   autoProgressText,
   BOARD_COLUMN_LABELS,
   BOARD_COLUMNS,
@@ -1783,7 +1784,7 @@ const WhyYou: FC<{ model: TaskPageModel; evidence: EvidenceModel | null }> = ({
 }) => {
   const reason = signOffReason(model.task.contract, model.task.deliverable)
   // 已经在平台上同意了的，不再叫人核对后签收：下面一句写明到哪一步了。
-  const answered = model.sign_off !== null && !showsLastRead(model.sign_off)
+  const answered = model.sign_off !== null && agreedOnPlatform(model.sign_off)
   if (reason !== null && answered) {
     return (
       <p class="help" data-why={reason}>
@@ -1934,7 +1935,7 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
         <>
           <WhyYou model={model} evidence={evidence} />
           {/* 已经同意了的先说，免得又点一次；还没答的写在签收按钮下面，不把按钮往下推。 */}
-          {model.sign_off && !showsLastRead(model.sign_off) ? (
+          {model.sign_off && agreedOnPlatform(model.sign_off) ? (
             <SignOffStatus status={model.sign_off} />
           ) : null}
           <form
@@ -1979,7 +1980,7 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
               签收
             </button>
           </form>
-          {model.sign_off && showsLastRead(model.sign_off) ? (
+          {model.sign_off && !agreedOnPlatform(model.sign_off) ? (
             <SignOffStatus status={model.sign_off} />
           ) : null}
           {evidence ? (

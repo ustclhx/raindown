@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import type { ProgressFailureReason } from '../bot-progress/types.ts'
 import { HubClient } from '../daemon/client.ts'
 import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
 import { observationWords } from '../deliverables/schema.ts'
@@ -31,7 +30,7 @@ import {
 } from '../ledger/delivery.ts'
 import type { EventOf } from '../ledger/events.ts'
 import { EVIDENCE_ACK_TEXT, evidenceOutcomeText } from '../ledger/evidence.ts'
-import type { PlatformSignOffStatus } from '../ledger/platform-signoff.ts'
+import type { PlatformSignOffProblem, PlatformSignOffStatus } from '../ledger/platform-signoff.ts'
 import {
   type AcceptTaskRequest,
   acceptTaskRequest,
@@ -424,6 +423,11 @@ export const PLATFORM_SIGN_OFF_TEXT: Record<
     full: (p) => `你已经在 ${p} 上同意了，不用再签收。自动检查还没查完，通过后任务就会完成。`,
     short: (p) => `你已经在 ${p} 上同意了，等自动检查通过就完成`,
   },
+  confirming: {
+    full: (p) =>
+      `你已经在 ${p} 上同意了，自动检查也通过了，不用再签收。Raindown 再读一遍、确认你没有改口，任务就会完成。`,
+    short: (p) => `你已经在 ${p} 上同意了，自动检查也通过了，正在核对你有没有改口`,
+  },
   evidence_failed: {
     full: (p) =>
       `你已经在 ${p} 上同意了，但自动检查没有通过，所以任务还没完成。再查一次，通过了就会完成，不用再去那边回答；也可以在 Raindown 里确认签收。`,
@@ -432,7 +436,7 @@ export const PLATFORM_SIGN_OFF_TEXT: Record<
 }
 
 const SETTINGS_MISMATCH = '读到的内容和这个 bot 的设置对不上，设置要改一下'
-const PLATFORM_PROBLEM_TEXT: Record<ProgressFailureReason, string> = {
+const PLATFORM_PROBLEM_TEXT: Record<PlatformSignOffProblem, string> = {
   command_not_started: '读平台的程序没能运行起来，请看看它还在不在',
   command_failed: '平台没有正常回应，请看看它开着没有、登录过期没有',
   timeout: '等太久没有结果，请看看平台是不是卡住了',
@@ -442,17 +446,21 @@ const PLATFORM_PROBLEM_TEXT: Record<ProgressFailureReason, string> = {
   items_missing: SETTINGS_MISMATCH,
   cursor_invalid: SETTINGS_MISMATCH,
   field_missing: SETTINGS_MISMATCH,
-  field_invalid: SETTINGS_MISMATCH,
+  field_invalid: '读到的内容和这个 bot 的设置对不上，或者里面的编号像密钥，设置要改一下',
   status_unknown: SETTINGS_MISMATCH,
   duplicate_conflict: SETTINGS_MISMATCH,
   stopped: '读到一半停下了',
+  clock_ahead: '平台的时间比这台电脑快，要等到那个时间才算',
 }
-/** 最近一次没读成的原因；读成了为 null。 */
+/** 最近一次没读成、没读完的原因；没有为 null。 */
 export const platformSignOffProblem = (s: PlatformSignOffStatus): string | null =>
   s.problem === null ? null : `最近一次没读成：${PLATFORM_PROBLEM_TEXT[s.problem]}`
-/** 还在等本人回答时才写最后读到几点：他已经同意了之后，读没读到新的都不影响。 */
+/** 本人在平台上已经同意了：网页写在签收按钮上面，不再叫人核对后签收。 */
+export const agreedOnPlatform = (s: PlatformSignOffStatus): boolean =>
+  s.state !== 'looking' && s.state !== 'asked'
+/** 接下来等的是读平台，才写最后读到几点；等自动检查的不写。 */
 export const showsLastRead = (s: PlatformSignOffStatus): boolean =>
-  s.state === 'looking' || s.state === 'asked'
+  s.state !== 'waiting_evidence' && s.state !== 'evidence_failed'
 
 /** 撤回平台签收之后恢复不了的（add-platform-signoff D8）；命令行与网页共用。 */
 export const WITHDRAW_LIMITS_TEXT =

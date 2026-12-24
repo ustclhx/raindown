@@ -41,7 +41,7 @@ async function setup(o: Parameters<typeof deliveryEnv>[0] = {}): Promise<Env> {
       },
     },
     ...o,
-    service: { platformSignOff: (role) => role !== 'bot2', ...o.service },
+    service: { platformSignOff: (q) => q.role !== 'bot2', ...o.service },
   })
   cleanups.push(e.cleanup)
   return e
@@ -124,22 +124,40 @@ describe('回执里的题面', () => {
 
   test('没启用：和从前逐字一样；这一版仍列得出来', async () => {
     const e = await setup()
-    const { id, receipt } = await waiting(e, {}, BOT2)
-    expect(Object.keys(receipt).sort()).toEqual([
-      'checks',
-      'claim_id',
-      'duplicate',
-      'state',
-      'status',
-      'submission_id',
-      'task_id',
-      'waiting',
-    ])
-    expect(questionOf(e, id).role).toBe('bot2')
+    const off = await waiting(e, {}, BOT2)
+    expect(questionOf(e, off.id).role).toBe('bot2')
     // 缺省谁也没启用。
     const plain = await deliveryEnv({ roles: true })
     cleanups.push(plain.cleanup)
-    expect((await waiting(plain)).receipt).not.toHaveProperty('ask_owner')
+    const before = await waiting(plain, {}, BOT2)
+    // 除了这几个编号，一个字也不差。
+    const text = ({ id, claimId, receipt }: typeof off) =>
+      [id, claimId, receipt.submission_id].reduce(
+        (s, own, i) => s.replaceAll(own, `编号${i}`),
+        JSON.stringify(receipt),
+      )
+    expect(text(off)).toBe(text(before))
+    expect(text(off)).not.toContain('ask_owner')
+  })
+
+  test('没启用时，交一次结果不为题面多读账本', async () => {
+    const reads = async (platformSignOff?: () => boolean) => {
+      const e = await deliveryEnv({
+        roles: true,
+        ...(platformSignOff ? { service: { platformSignOff } } : {}),
+      })
+      cleanups.push(e.cleanup)
+      const real = e.store.submissionSettlement
+      let n = 0
+      e.store.submissionSettlement = (...args) => {
+        n++
+        return real(...args)
+      }
+      await waiting(e)
+      return n
+    }
+    expect(await reads(() => false)).toBe(await reads())
+    expect(await reads(() => true)).toBeGreaterThan(await reads())
   })
 
   test('自动完成的、带外部内容的、题面里有密钥的、本人自己交的：不给题，也列不出来', async () => {

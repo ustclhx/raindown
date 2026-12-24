@@ -25,6 +25,7 @@ import {
   type Result,
   raindownPaths,
   readProgress,
+  readRecords,
   redactSecrets,
   registerKnownSecrets,
   saveTelegramBinding,
@@ -77,6 +78,7 @@ import { knownSecretRedactor } from '../ledger/scrub.ts'
 import { type LedgerStore, openLedger } from '../ledger/store.ts'
 import {
   createTaskService,
+  type PlatformSignOffReader,
   roleLookupFromHome,
   workspaceCheckFromHome,
   workspaceLookupFromHome,
@@ -87,6 +89,11 @@ import { roleIsolationFromHome } from '../nodes/role-isolation.ts'
 import { sourceNamesOf } from '../outcomes/present.ts'
 import { createOutcomePreview } from '../outcomes/preview.ts'
 import { createOutcomeRoutes } from '../outcomes/routes.ts'
+import {
+  createPlatformSignOffService,
+  enabledFor,
+  type HubPlatformSignOff,
+} from '../platform-signoff/service.ts'
 import { createPolicyRoutes } from '../policy/routes.ts'
 import { createPolicyService, type PolicyService } from '../policy/service.ts'
 import { verifyPolicyFromHome } from '../policy/verify.ts'
@@ -167,7 +174,10 @@ export interface RunHubOptions
   /** bot 存档的注入点（测试用，add-bot-archive）：替换 core 的存档实现。生产不传。 */
   botArchive?: BotArchive
   /** 平台进度的注入点（测试用，add-platform-progress）：替换登记与读取。生产不传。 */
-  botProgress?: Partial<Pick<BotProgressDeps, 'sources' | 'read'>>
+  botProgress?: Partial<Pick<BotProgressDeps, 'sources' | 'read'>> & {
+    /** 建好之后交给测试，用来等一轮读完。 */
+    onReady?: (s: { progress: HubBotProgress; signOff: HubPlatformSignOff }) => void
+  }
   /** 收件箱的注入点（测试用）。 */
   inbox?: {
     /** 是否监听 config/inbox.yaml，默认 true。 */
@@ -228,6 +238,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   })
   /** 平台进度（add-platform-progress D2、D3）：定时、接口、网页与日报共用这一个；账本打开后建好。 */
   let progress: HubBotProgress | undefined
+  /** 平台签收（add-platform-signoff D5）：每轮平台进度读完之后接着读本人的答复。 */
+  let signOff: HubPlatformSignOff | undefined
   let stopWatch: (() => void) | undefined
   /** 角色领取的到期清扫（add-role-claims D10）：hub.started 之后立即扫一次，之后每 30 秒。 */
   let stopClaimExpiry: (() => void) | undefined
@@ -442,18 +454,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         sources: options.botProgress?.sources ?? (() => progressSources(options.home)),
         read: options.botProgress?.read ?? readProgress,
         statePath: join(raindownPaths(options.home).state, 'bot-progress.json'),
+        afterRound: () => void signOff?.readAll(),
         linkable: (id) => {
           const contract = store.getTask(id)?.contract
           return contract !== undefined && !('trial' in contract && contract.trial !== undefined)
         },
-        now: () => clock.now(),
-        logger,
-      })
-      const checkAnswers = createAnswersCheck({
-        home: options.home,
-        ledger: store,
-        track: bots.track,
-        signal: botTrials.signal,
         now: () => clock.now(),
         logger,
       })
@@ -495,6 +500,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         store: activeObservations,
         readsExternal,
       })
+      // 平台签收到哪一步了（add-platform-signoff D5）：任务详情接口与网页读同一个。
+      const signOffStatus: PlatformSignOffReader = (id) => signOff?.status(id) ?? null
       const tasks = createTaskService({
         ledger,
         policy,
@@ -504,6 +511,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         roles: roleLookupFromHome(options.home),
         principals: readPrincipalFrom(options),
         samples,
+        signOffStatus,
         now: () => clock.now(),
       })
       // 交付服务（add-delivery-tasks D4–D8）：约定加载与结果单的登记值名单与账本写入用的相同。
@@ -518,8 +526,28 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         registeredSecrets: knownSecretRedactor(redactor.redact),
         principals: readPrincipalFrom(options),
         knowledge,
+        platformSignOff: (q) => enabledFor(options.home, q),
         now: () => clock.now(),
       })
+      const checkAnswers = createAnswersCheck({
+        home: options.home,
+        ledger: store,
+        delivery,
+        track: bots.track,
+        signal: botTrials.signal,
+        now: () => clock.now(),
+        logger,
+      })
+      signOff = createPlatformSignOffService({
+        home: options.home,
+        delivery,
+        held: progress.held,
+        read: readRecords,
+        statePath: join(raindownPaths(options.home).state, 'platform-signoff.json'),
+        now: () => clock.now(),
+        logger,
+      })
+      options.botProgress?.onReady?.({ progress, signOff })
       protocol = createNodeProtocol({
         ledger,
         clock,
@@ -717,6 +745,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               rejections,
               // 再查一次（add-observations-and-triage D22）：与接口同一个取证服务。
               ...(evidence ? { evidence } : {}),
+              signOffStatus,
             },
             // 项目与数据源页（add-observations-and-triage 9A）：与接口同一个数据源服务、采样文件、探测服务，
             // 上传走收数据口同一段写入与判定。
@@ -940,8 +969,9 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const stoppingWake = wake?.stop()
       // bot 存档：不再开始新的核对、登记改动和取出；已经开始的等它做完，不留下写了一半的文件。
       const stoppingBots = bots.stop()
-      // 平台进度：中止在途的命令，等它们结束。
+      // 平台进度、平台签收：中止在途的命令，等它们结束。
       const stoppingProgress = progress?.stop()
+      const stoppingSignOff = signOff?.stop()
       // 探测与取证：停订阅、取消在途请求（被取消的那次不写结果，D6、D22）。
       evidence?.stop()
       probes?.stop()
@@ -950,6 +980,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       await stoppingWake
       await stoppingBots
       await stoppingProgress
+      await stoppingSignOff
       await policiesService?.stop()
       await existingPr?.stop()
       await prWatcher?.stop()

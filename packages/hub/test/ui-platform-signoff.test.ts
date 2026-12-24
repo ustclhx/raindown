@@ -104,16 +104,30 @@ describe('等你签收时', () => {
     expect(detail).not.toHaveProperty('platform_sign_off')
   })
 
-  test('四步各有各的说法，三处一致；签收按钮照旧在原处，说明是小字', async () => {
+  test('五步各有各的说法，三处一致；签收按钮照旧在原处，说明是小字', async () => {
     const { e, now } = await setup()
     const { task } = await waiting(e)
+    // 说法、看板短句、写不写最后读到几点、是不是已经同意了。
     const cases = [
-      ['looking', '直接在 Raindown 里签收', true],
-      ['asked', '答一处就够', true],
-      ['waiting_evidence', '不用再签收', false],
-      ['evidence_failed', '自动检查没有通过', false],
+      ['looking', '直接在 Raindown 里签收', '可以直接在这里签收', true, false],
+      ['asked', '答一处就够', '答一处就够', true, false],
+      [
+        'waiting_evidence',
+        `你已经在 ${PLATFORM} 上同意了，不用再签收。自动检查还没查完，通过后任务就会完成。`,
+        '等自动检查通过就完成',
+        false,
+        true,
+      ],
+      [
+        'confirming',
+        `你已经在 ${PLATFORM} 上同意了，自动检查也通过了，不用再签收。Raindown 再读一遍、确认你没有改口，任务就会完成。`,
+        `你已经在 ${PLATFORM} 上同意了，自动检查也通过了，正在核对你有没有改口`,
+        true,
+        true,
+      ],
+      ['evidence_failed', '自动检查没有通过', '自动检查没有通过', false, true],
     ] as const
-    for (const [state, words, lastRead] of cases) {
+    for (const [state, words, short, lastRead, agreed] of cases) {
       now.status = status({ state })
       const { html } = await e.get(`/ui/tasks/${task.id}`)
       const page = await text(e, `/ui/tasks/${task.id}`)
@@ -122,16 +136,16 @@ describe('等你签收时', () => {
       expect(page).toContain(words)
       expect(shown).toContain(words)
       expect(card).toContain(`data-platform-sign-off="${state}"`)
-      expect(card).toContain(PLATFORM)
+      expect(visibleText(card)).toContain(short)
       for (const t of [page, visibleText(card), shown])
         expect(t.includes('最后一次读到是')).toBe(lastRead)
       // 已经同意了的，不再叫人核对后签收。
-      expect(page.includes('请核对结果后签收')).toBe(lastRead)
+      expect(page.includes('请核对结果后签收')).toBe(!agreed)
       expect(html).toContain(`<p class="help" data-platform-sign-off="${state}">`)
       expect(html).toContain('data-form="accept"')
       // 还没答的写在签收按钮下面，已经同意了的写在上面；看板上按钮在说明前面。
       const before = html.indexOf('data-platform-sign-off=') < html.indexOf('data-form="accept"')
-      expect(before).toBe(!lastRead)
+      expect(before).toBe(agreed)
       expect(card.indexOf('去处理')).toBeGreaterThan(0)
       expect(card.indexOf('去处理')).toBeLessThan(card.indexOf('data-platform-sign-off='))
     }
@@ -146,6 +160,18 @@ describe('等你签收时', () => {
       expect(t).toContain(`还没从 ${PLATFORM} 读到过`)
       expect(t).toContain('最近一次没读成：平台没有正常回应')
     }
+    // 同意了、检查也通过了，卡在再读一遍平台：一样写原因和最后读到几点。
+    now.status = status({ state: 'confirming', problem: 'command_failed' })
+    for (const t of [
+      await text(e, `/ui/tasks/${task.id}`),
+      visibleText(cardHtml((await e.get('/ui/board')).html, task.id)),
+      await show(e, task.id),
+    ]) {
+      expect(t).toContain('最后一次读到是')
+      expect(t).toContain('最近一次没读成：平台没有正常回应')
+    }
+    now.status = status({ problem: 'clock_ahead' })
+    expect(await text(e, `/ui/tasks/${task.id}`)).toContain('平台的时间比这台电脑快')
     const r = await e.post(`/ui/tasks/${task.id}/accept`, { _submission: sub })
     expect(r.status).toBe(303)
     // 在 Raindown 里签的：不写平台，也没有撤回。
