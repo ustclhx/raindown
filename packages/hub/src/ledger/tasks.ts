@@ -39,6 +39,7 @@ import {
   missingWorkspaceText,
   normalizePrUrl,
   ok,
+  type PlatformSignOffStatus,
   type PolicyConfig,
   type Principal,
   packExperience,
@@ -200,6 +201,9 @@ export type VerifyPolicyCheck = (
   steps: readonly VerifyStep[],
 ) => Promise<Result<VerifyVerdict[]>>
 
+/** 一张等本人签收的任务，平台那边此刻怎么样；没启用、不归平台签收管的为 null。 */
+export type PlatformSignOffReader = (taskId: string) => PlatformSignOffStatus | null
+
 export interface TaskServiceOptions {
   ledger: LedgerStore
   /** 任务说明"观察"一节读采样与判查询权（数据区接好后由中枢传入；没有时观察一节不列采样）。 */
@@ -220,6 +224,8 @@ export interface TaskServiceOptions {
   newReplyId?: () => string
   /** 换手或到期后旧领取被拒的计数（与交付服务共用一份），只在本人读的详情里出现。 */
   rejections?: RejectionLog
+  /** 等本人签收的任务，平台那边到哪一步了（add-platform-signoff D5）；只在本人读的详情里出现。 */
+  platformSignOff?: PlatformSignOffReader
   /**
    * 读角色文件（`config/principals/<标识>.yaml`）：本人重试交付任务时按原合同指派算叫醒计划
    * （add-bot-access D8）。中枢注入现读文件的实现；不提供时重试不写计划。
@@ -467,6 +473,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         forUser: keys,
         ...(o.rejections ? { rejections: o.rejections } : {}),
       })
+      const platformSignOff =
+        keys && delivery?.handoff?.pending_submission_id ? o.platformSignOff?.(id) : null
       return ok({
         // 只读一次事件：阶段与详情共用同一份事件。
         task: {
@@ -484,6 +492,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
             ? null
             : {
                 ...delivery,
+                ...(platformSignOff ? { platform_sign_off: platformSignOff } : {}),
                 submissions: delivery.submissions.map((s) => exitSubmission(reader, s, external)),
               },
       })

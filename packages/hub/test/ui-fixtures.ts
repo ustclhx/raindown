@@ -73,6 +73,7 @@ export async function uiEnv(
             registeredSecrets: e.registeredSecrets,
             rejections: e.rejections,
             ...(e.evidence ? { evidence: e.evidence } : {}),
+            ...(opts.platformSignOff ? { platformSignOff: opts.platformSignOff } : {}),
           },
           ...(roles ? { roles: { ...roles, ledger: e.store } } : {}),
           suggestions: e.suggestions,

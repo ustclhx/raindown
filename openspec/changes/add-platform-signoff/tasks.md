@@ -76,8 +76,8 @@ platformSignOff?: (role: string) => boolean
 
 ## 5. 网页与命令行文字（`hub/src/ui`、`core/src/ops/delivery.ts`）
 
-- [ ] 5.1 用第 2 节的类型和假数据：在平台上由本人签收或退回、撤回、取证没过、最后读到几点
-- [ ] 5.2 桌面与手机、深色与浅色走查
+- [x] 5.1 用第 2 节的类型和假数据：在平台上由本人签收或退回、撤回、取证没过、最后读到几点
+- [x] 5.2 桌面与手机、深色与浅色走查
 
 ## 6. 接起来（`hub/src/platform-signoff/` 新目录、`hub/src/bot-progress/service.ts`、`hub/src/server/run.ts`）
 

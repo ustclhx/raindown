@@ -23,6 +23,7 @@ import {
   localDate,
   type ManagedTaskView,
   MISCONFIGURED_TEXT,
+  type PlatformSignOffStatus,
   type ProgressView,
   quotedCapability,
   RETRYABLE_BLOCKED_REASONS,
@@ -64,7 +65,11 @@ import {
   stageEvidence,
   stageFromEvents,
 } from '../ledger/task-stage.ts'
-import { acceptedReplyKinds, type TaskService } from '../ledger/tasks.ts'
+import {
+  acceptedReplyKinds,
+  type PlatformSignOffReader,
+  type TaskService,
+} from '../ledger/tasks.ts'
 import { USER_CALLER } from '../principals/caller.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -158,6 +163,8 @@ export interface TaskPagesDeps {
   outcomes?: Pick<OutcomePages, 'task'>
   /** bot 平台上的进度（add-platform-progress D6）；没接上或没有登记时看板与任务页不变。 */
   progress?: ProgressReader
+  /** 等本人签收的任务，平台那边到哪一步了（add-platform-signoff D5）；没接上或没启用时不显示。 */
+  platformSignOff?: PlatformSignOffReader
 }
 
 /** 签收表单里页面所见的取证编号与状态（隐藏字段）；不合法时按页面所见不明处理，交给汇合点拒绝。 */
@@ -227,8 +234,8 @@ function leadOf(message: string, problems: readonly string[]): string {
 }
 
 /** 签收备注与退回原因在框旁的中文提示（与服务的校验一致：去掉首尾空白后 1–2000 字）。 */
-function decisionHint(kind: 'accept' | 'return', text: string): string | null {
-  const what = kind === 'return' ? '退回原因' : '签收备注'
+function decisionHint(kind: 'accept' | 'return', text: string, withdraw: boolean): string | null {
+  const what = kind === 'accept' ? '签收备注' : withdraw ? '撤回原因' : '退回原因'
   const n = text.trim().length
   // 签收备注可以不写（空的不会发给服务），所以空备注不是出错的原因。
   if (n === 0) return kind === 'return' ? `请写明${what}` : null
@@ -288,6 +295,22 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   const namesOf = (roles: readonly { id: string; name: string }[]): RoleNames =>
     new Map(roles.map((r) => [r.id, hide(r.name)] as const))
 
+  /** 平台那边到哪一步了：只问在等本人签收的交付任务。 */
+  const signOffOf = (task: TaskView): PlatformSignOffStatus | null =>
+    task.contract.kind === 'delivery' && task.status === 'verifying'
+      ? (deps.platformSignOff?.(task.id) ?? null)
+      : null
+
+  /** 当前这一版是不是本人在平台上签收、退回的：退回后交了新版的不再提。 */
+  const platformDecision = (task: TaskView): BoardCard['platform_decision'] => {
+    if (task.contract.kind !== 'delivery') return null
+    if (task.status !== 'done' && task.status !== 'running') return null
+    const sub = ledger.taskSubmissions(task.id).at(-1)
+    const answer = sub?.decision?.platform_answer
+    if (!answer || (sub?.state !== 'accepted' && sub?.state !== 'returned')) return null
+    return { kind: sub.state, platform: answer.platform, at: answer.answered_at }
+  }
+
   const card = (task: TaskView, names: RoleNames, projects: ProjectNames): BoardCard => {
     const stage = readTaskStage(ledger, task)
     const marks = ledger.taskObservation(task.id)
@@ -316,6 +339,8 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           ? personLabel(`role:${taskAssignee(task)}`, names)
           : null,
       auto_accepted: autoAcceptedMark(ledger, task).auto_accepted === true,
+      sign_off: stage === 'waiting-human-review' ? signOffOf(task) : null,
+      platform_decision: platformDecision(task),
       external: marks?.external != null,
       readonly: marks?.readonly === true,
       evidence_failed: marks?.evidence?.outcome === 'fail',
@@ -642,6 +667,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           ...(deps.rejections ? { rejections: deps.rejections } : {}),
         })
       : null
+    const latestSubmission = detail?.submissions.at(-1)
     const isTrial = task.contract.kind === 'delivery' && task.contract.trial !== undefined
     const modes: HandoffMode[] =
       task.status === 'queued'
@@ -710,7 +736,27 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       creator?.startsWith('role:')
         ? creator.slice('role:'.length)
         : null
-    // 退回自动完成的任务之后还没人领（add-auto-accept D4）：写明原因和现在指给谁。
+    // 在平台上签收过、后来退回的（只能是撤回）：退回后结果单上只剩退回的记录，当时的签收从事件取。
+    const withdrawn = new Map(
+      events.flatMap((e) =>
+        e.type === 'task.accepted' &&
+        e.payload.platform_answer &&
+        detail?.submissions.some(
+          (s) => s.submission_id === e.payload.submission_id && s.state === 'returned',
+        )
+          ? [
+              [
+                e.payload.submission_id,
+                {
+                  platform: hide(e.payload.platform_answer.platform),
+                  at: e.payload.platform_answer.answered_at,
+                },
+              ] as const,
+            ]
+          : [],
+      ),
+    )
+    // 退回自动完成的任务、撤回平台签收之后还没人领（add-auto-accept D4）：写明原因和现在指给谁。
     const returned: TaskPageModel['returned'] =
       task.status === 'queued' &&
       lastQueue?.type === 'task.requeued' &&
@@ -721,6 +767,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
             by_self:
               detail?.submissions.find((s) => s.submission_id === lastQueue.payload.submission_id)
                 ?.submitted_by === WEB_ACTOR,
+            platform: withdrawn.get(lastQueue.payload.submission_id ?? '')?.platform ?? null,
           }
         : null
     // 领取规则（add-observations-and-triage D11、D12）：带不带外部内容、现在的持有人还能不能继续。
@@ -785,6 +832,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       | 'decision'
       | 'names'
       | 'evidence_acks'
+      | 'withdrawn'
       | 'knowledge'
       | 'project'
       | 'context'
@@ -841,6 +889,13 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         task.status === 'done' && detail?.record.auto_accepted === true
           ? (detail.record.submitted?.submission_id ?? null)
           : null,
+      withdrawable:
+        task.status === 'done' &&
+        latestSubmission?.state === 'accepted' &&
+        latestSubmission.decision?.platform_answer
+          ? latestSubmission.submission_id
+          : null,
+      sign_off: stage === 'waiting-human-review' ? signOffOf(task) : null,
       evidence,
       reviews:
         delivery &&
@@ -891,10 +946,10 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
             },
           }
         : null
-    // 签收、退回失败时回填的文字只对同一份结果单有效（等你验收的，或自动完成、还能退回的）。
+    // 签收、退回失败时回填的文字只对同一份结果单有效（等你验收的，或已完成、还能退回或撤回的）。
     const draft = extra.decision ?? null
     const decision =
-      draft && draft.submission_id === (model.pending ?? model.auto_accepted)
+      draft && draft.submission_id === (model.pending ?? model.auto_accepted ?? model.withdrawable)
         ? hideDeep(draft)
         : null
     return {
@@ -903,6 +958,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       submit,
       decision,
       evidence_acks: evidenceAcks,
+      withdrawn,
       knowledge: null,
     }
   }
@@ -1069,7 +1125,13 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       })
     }
     const textProblem = error.code === 'invalid_arguments'
-    const hint = textProblem ? decisionHint(kind, text) : null
+    const hint = textProblem
+      ? decisionHint(
+          kind,
+          text,
+          task.status === 'done' && !autoAcceptedMark(ledger, task).auto_accepted,
+        )
+      : null
     return renderTask(c, task, failureStatus(error), {
       error: hint ? { code: error.code, message: hint, problems: [] } : pageError(error),
       decision: { kind, submission_id: submissionId, text, problem: hint },

@@ -113,7 +113,10 @@ import { webWording } from './wording.tsx'
 export interface RolePagesDeps {
   principals: PrincipalService
   trials: TrialService
-  ledger: Pick<LedgerStore, 'roleLatestTrialRun' | 'automationDay' | 'roleExperienceRows'>
+  ledger: Pick<
+    LedgerStore,
+    'roleLatestTrialRun' | 'automationDay' | 'roleExperienceRows' | 'taskSubmissions'
+  >
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
@@ -922,10 +925,24 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         automation: role ? await automationModel(role, projects) : null,
         // 经验（add-reviewed-knowledge D11）：与任务说明同一个函数，按项目列出它此刻会带进任务说明的条目。
         experience: role
-          ? role.workspaces.map((ws) => ({
-              workspace: ws,
-              ...roleExperienceOf(deps.ledger, { id, workspaces: role.workspaces }, ws).section,
-            }))
+          ? role.workspaces.map((ws) => {
+              const { items, omitted } = roleExperienceOf(
+                deps.ledger,
+                { id, workspaces: role.workspaces },
+                ws,
+              ).section
+              return {
+                workspace: ws,
+                omitted,
+                items: items.map((it) => {
+                  const answer = deps.ledger.taskSubmissions(it.task).at(-1)
+                    ?.decision?.platform_answer
+                  return answer
+                    ? { ...it, platform: { name: answer.platform, at: answer.answered_at } }
+                    : it
+                }),
+              }
+            })
           : [],
       }),
       // 配置与试单提示词是要原样复制的文字：不整段遮蔽，生成前已逐项检查过输入。
