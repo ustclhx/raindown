@@ -92,7 +92,7 @@ export async function deliveryEnv(
     /** 任务说明"观察"一节读采样的入口（任务服务与领取共用）。 */
     samples?: SampleAccess
     /** 平台签收到哪一步了（add-platform-signoff D5）：任务详情接口与网页共用。 */
-    platformSignOff?: TaskServiceOptions['platformSignOff']
+    signOffStatus?: TaskServiceOptions['signOffStatus']
     /** 建议服务的额外依赖（知识差异的中断替身、时钟等）。 */
     suggestionDeps?: Partial<SuggestionServiceDeps>
   } = {},
@@ -131,7 +131,7 @@ export async function deliveryEnv(
     ...(opts.samples ? { samples: opts.samples } : {}),
     now: clock,
     rejections,
-    ...(opts.platformSignOff ? { platformSignOff: opts.platformSignOff } : {}),
+    ...(opts.signOffStatus ? { signOffStatus: opts.signOffStatus } : {}),
     ...(opts.policy ? { policy: opts.policy } : {}),
   })
   const delivery = createDeliveryService({

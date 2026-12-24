@@ -164,7 +164,7 @@ export interface TaskPagesDeps {
   /** bot 平台上的进度（add-platform-progress D6）；没接上或没有登记时看板与任务页不变。 */
   progress?: ProgressReader
   /** 等本人签收的任务，平台那边到哪一步了（add-platform-signoff D5）；没接上或没启用时不显示。 */
-  platformSignOff?: PlatformSignOffReader
+  signOffStatus?: PlatformSignOffReader
 }
 
 /** 签收表单里页面所见的取证编号与状态（隐藏字段）；不合法时按页面所见不明处理，交给汇合点拒绝。 */
@@ -298,7 +298,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   /** 平台那边到哪一步了：只问在等本人签收的交付任务。 */
   const signOffOf = (task: TaskView): PlatformSignOffStatus | null =>
     task.contract.kind === 'delivery' && task.status === 'verifying'
-      ? (deps.platformSignOff?.(task.id) ?? null)
+      ? (deps.signOffStatus?.(task.id) ?? null)
       : null
 
   /** 当前这一版是不是本人在平台上签收、退回的：退回后交了新版的不再提。 */
