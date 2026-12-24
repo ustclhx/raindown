@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { ProgressFailureReason } from '../bot-progress/types.ts'
 import { HubClient } from '../daemon/client.ts'
 import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
 import { observationWords } from '../deliverables/schema.ts'
@@ -30,6 +31,7 @@ import {
 } from '../ledger/delivery.ts'
 import type { EventOf } from '../ledger/events.ts'
 import { EVIDENCE_ACK_TEXT, evidenceOutcomeText } from '../ledger/evidence.ts'
+import type { PlatformSignOffStatus } from '../ledger/platform-signoff.ts'
 import {
   type AcceptTaskRequest,
   acceptTaskRequest,
@@ -401,6 +403,61 @@ const CLAIM_END_LABEL: Record<NonNullable<ClaimView['end_reason']>, string> = {
   auto_closed: '审查交了就结束',
   superseded: '原任务有了新的结果单，这份审查被取代',
 }
+/**
+ * 平台上的签收走到哪一步（add-platform-signoff D5）：任务详情写整句，看板写短句。命令行与网页共用。
+ * 每句都不能让人以为两边都得点。
+ */
+export const PLATFORM_SIGN_OFF_TEXT: Record<
+  PlatformSignOffStatus['state'],
+  { full: (platform: string) => string; short: (platform: string) => string }
+> = {
+  looking: {
+    full: (p) =>
+      `还没在 ${p} 上看到 bot 问你要不要通过，你可以直接在 Raindown 里签收。等它问了，在那边回答也行，答一处就够。`,
+    short: (p) => `还没在 ${p} 上看到 bot 问你，可以直接在这里签收`,
+  },
+  asked: {
+    full: (p) => `bot 也在 ${p} 上问了你。在那边回答或在 Raindown 里签收都行，答一处就够。`,
+    short: (p) => `bot 也在 ${p} 上问了你，答一处就够`,
+  },
+  waiting_evidence: {
+    full: (p) => `你已经在 ${p} 上同意了，不用再签收。自动检查还没查完，通过后任务就会完成。`,
+    short: (p) => `你已经在 ${p} 上同意了，等自动检查通过就完成`,
+  },
+  evidence_failed: {
+    full: (p) =>
+      `你已经在 ${p} 上同意了，但自动检查没有通过，所以任务还没完成。再查一次，通过了就会完成，不用再去那边回答；也可以在 Raindown 里确认签收。`,
+    short: (p) => `你已经在 ${p} 上同意了，但自动检查没有通过，要你看一下`,
+  },
+}
+
+const SETTINGS_MISMATCH = '读到的内容和这个 bot 的设置对不上，设置要改一下'
+const PLATFORM_PROBLEM_TEXT: Record<ProgressFailureReason, string> = {
+  command_not_started: '读平台的程序没能运行起来，请看看它还在不在',
+  command_failed: '平台没有正常回应，请看看它开着没有、登录过期没有',
+  timeout: '等太久没有结果，请看看平台是不是卡住了',
+  output_too_large: '内容太多，没能读完',
+  too_many_pages: '内容太多，没能读完',
+  output_invalid: SETTINGS_MISMATCH,
+  items_missing: SETTINGS_MISMATCH,
+  cursor_invalid: SETTINGS_MISMATCH,
+  field_missing: SETTINGS_MISMATCH,
+  field_invalid: SETTINGS_MISMATCH,
+  status_unknown: SETTINGS_MISMATCH,
+  duplicate_conflict: SETTINGS_MISMATCH,
+  stopped: '读到一半停下了',
+}
+/** 最近一次没读成的原因；读成了为 null。 */
+export const platformSignOffProblem = (s: PlatformSignOffStatus): string | null =>
+  s.problem === null ? null : `最近一次没读成：${PLATFORM_PROBLEM_TEXT[s.problem]}`
+/** 还在等本人回答时才写最后读到几点：他已经同意了之后，读没读到新的都不影响。 */
+export const showsLastRead = (s: PlatformSignOffStatus): boolean =>
+  s.state === 'looking' || s.state === 'asked'
+
+/** 撤回平台签收之后恢复不了的（add-platform-signoff D8）；命令行与网页共用。 */
+export const WITHDRAW_LIMITS_TEXT =
+  '已经发布、花掉、发出或删掉的恢复不了，写进知识库的内容不会撤回，接着做的其他任务也不会停。'
+
 const CHECK_OUTCOME_LABEL: Record<CheckResult['outcome'], string> = {
   pass: '通过',
   fail: '不通过',
@@ -475,6 +532,8 @@ function describeSubmission(
   task: ShowTaskData['task'],
   /** 交了就自动结束的任务没有人要确认：不列人工确认那几条。 */
   selfClosing: boolean,
+  /** 签收过、后来又退回的：只有平台上的签收能这样撤回。 */
+  withdrawn: boolean,
 ): string[] {
   const checks =
     sub.checks?.filter(
@@ -492,9 +551,10 @@ function describeSubmission(
   ]
   const d = sub.decision
   if (d) {
-    const what = sub.state === 'returned' ? '退回' : '签收'
+    const what = withdrawn ? '撤回签收' : sub.state === 'returned' ? '退回' : '签收'
+    const p = d.platform_answer
     lines.push(
-      `    ${what}：${who(d.by)} 于 ${d.at}${confirmation(d.self_confirmed, sub.on_behalf_of === 'user')}`,
+      `    ${what}：${who(d.by)} 于 ${p ? `${p.answered_at} 在 ${p.platform} 上` : d.at}${confirmation(d.self_confirmed, sub.on_behalf_of === 'user')}`,
     )
     if (d.text)
       lines.push(indent(`${sub.state === 'returned' ? '原因' : '备注'}：${d.text}`, '    '))
@@ -582,6 +642,23 @@ function describeEvidence(
   return lines
 }
 
+/** 等本人签收时平台那边到哪一步了；没启用、不是本人在读时没有。 */
+function describePlatformSignOff(s: PlatformSignOffStatus | undefined): string[] {
+  if (s === undefined) return []
+  const problem = platformSignOffProblem(s)
+  return [
+    `平台上的签收：${PLATFORM_SIGN_OFF_TEXT[s.state].full(s.platform)}`,
+    ...(showsLastRead(s)
+      ? [
+          s.last_read_at === null
+            ? `    还没从 ${s.platform} 读到过。`
+            : `    最后一次读到是 ${s.last_read_at}。`,
+        ]
+      : []),
+    ...(problem === null ? [] : [`    ${problem}。之后会自动再读。`]),
+  ]
+}
+
 /** `task show` 给人看的交付段：约定、观察期、领取、结果单与检查、决定、问题与回答。 */
 export function describeDelivery(
   delivery: TaskDeliveryDetail,
@@ -615,9 +692,16 @@ export function describeDelivery(
         delivery.evidence?.submission_id === s.submission_id,
         task,
         selfClosing,
+        s.state === 'returned' &&
+          events.some(
+            (e) =>
+              e.type === 'task.accepted' &&
+              (e as EventOf<'task.accepted'>).payload.submission_id === s.submission_id,
+          ),
       ),
     ),
     ...describeEvidence(delivery, events, task),
+    ...describePlatformSignOff(delivery.platform_sign_off),
     ...(conversation.length ? ['问题与回答：', ...conversation] : []),
     ...describeRecord(delivery.record, submissions, task, selfClosing),
     ...describeHandoff(delivery, task),
@@ -639,10 +723,17 @@ function describeRecord(
     ? '已交试单，自动结束，无需签收'
     : '交过的结果单均已作废，无需签收'
   const auto = submissions.findLast((s) => s.state === 'auto_accepted')
+  const accepted = submissions.findLast((s) => s.state === 'accepted')
+  const platform = accepted?.decision?.platform_answer?.platform
   return [
     ...(auto_accepted && auto
       ? [
           `自动完成：通过了${passedCheckLabels(auto.checks).join('、')}，没有经过你确认。不对就退回：raindown task return ${auto.task_id} <原因> --submission-id ${auto.submission_id}`,
+        ]
+      : []),
+    ...(accepted && platform !== undefined
+      ? [
+          `在 ${platform} 上签收的，不是你的意思可以撤回：raindown task return ${accepted.task_id} <原因> --submission-id ${accepted.submission_id}。撤回后任务回到待领；${WITHDRAW_LIMITS_TEXT}`,
         ]
       : []),
     `谁处理：${
@@ -661,7 +752,7 @@ function describeRecord(
     }`,
     `谁签收：${
       signed !== null
-        ? `${who(signed.by)}${confirmation(signed.self_confirmed, submitted?.on_behalf_of === 'user')}`
+        ? `${who(signed.by)}${confirmation(signed.self_confirmed, submitted?.on_behalf_of === 'user')}${platform === undefined ? '' : `，在 ${platform} 上`}`
         : auto_accepted
           ? AUTO_ACCEPTED_TEXT
           : selfClosing

@@ -592,7 +592,12 @@ export interface RoleDetailModel {
   /** 自动化区（D9、D18）：只读显示；不是自动化类别的角色为 null。 */
   automation: AutomationModel | null
   /** 经验（add-reviewed-knowledge D11）：按项目列出此刻会带进任务说明的条目。 */
-  experience: { workspace: string; items: ExperienceItem[]; omitted: number }[]
+  experience: {
+    workspace: string
+    /** `platform`：在哪个平台上签收的，只给本人看，不进任务说明；在 Raindown 里签的没有。 */
+    items: (ExperienceItem & { platform?: { name: string; at: string } })[]
+    omitted: number
+  }[]
   now: number
 }
 
@@ -1552,7 +1557,8 @@ const ExperienceSection: FC<{ model: RoleDetailModel }> = ({ model }) =>
                   <a href={`/ui/tasks/${encodeURIComponent(it.task)}`}>
                     <code>{it.task}</code>
                   </a>{' '}
-                  · 签收于 <Time iso={it.decided_at} now={model.now} />
+                  · 签收于 <Time iso={it.platform?.at ?? it.decided_at} now={model.now} />
+                  {it.platform ? `，在 ${it.platform.name} 上` : ''}
                   {it.goal === undefined ? (
                     <p class="help" data-experience-external>
                       这一条含外部内容，目标和结论不在这里显示，点上面的任务编号打开查看。

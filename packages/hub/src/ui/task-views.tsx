@@ -23,13 +23,17 @@ import {
   type NormalizedField,
   OBSERVATION_MEASURE_HINT,
   observationWords,
+  PLATFORM_SIGN_OFF_TEXT,
+  type PlatformSignOffStatus,
   type ProgressEntry,
   passedCheckLabels,
+  platformSignOffProblem,
   type ReportQuestion,
   resumedText,
   SELF_CLOSING_TEXT,
   SKILLS_PER_TASK_MAX,
   type SubmissionView,
+  showsLastRead,
   signOffReason,
   signOffText,
   submissionStateText,
@@ -41,6 +45,7 @@ import {
   type TaskView,
   taskAssignee,
   USER_ACTOR,
+  WITHDRAW_LIMITS_TEXT,
 } from '@raindown/core'
 import type { Child, FC } from 'hono/jsx'
 import { deliverableLabels } from './deliverable-label.ts'
@@ -211,6 +216,10 @@ export interface BoardCard extends LinkedProgress {
   evidence_failed: boolean
   /** 检查都通过后自动完成的，没有经过你确认。 */
   auto_accepted: boolean
+  /** 等你签收时 bot 的平台那边到哪一步了（add-platform-signoff D5）；没启用为 null。 */
+  sign_off: PlatformSignOffStatus | null
+  /** 当前这一版是你在 bot 的平台上签收或退回的；在 Raindown 里做的为 null。 */
+  platform_decision: { kind: 'accepted' | 'returned'; platform: string; at: string } | null
   updated_at: string
 }
 
@@ -246,6 +255,32 @@ const boardHref = (params: { layout?: BoardLayout; workspace?: string | null }) 
   if (params.workspace) q.set('workspace', params.workspace)
   const s = q.toString()
   return s ? `/ui/board?${s}` : '/ui/board'
+}
+
+/** 最后读到几点；从没读到过时照实写。 */
+const LastRead: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) =>
+  s.last_read_at === null ? (
+    <>还没从 {s.platform} 读到过</>
+  ) : (
+    <>
+      最后一次读到是 <AbsoluteTime iso={s.last_read_at} />
+    </>
+  )
+
+/** 看板卡片上的一句：平台那边到哪一步了。 */
+const SignOffLine: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) => {
+  const problem = platformSignOffProblem(s)
+  return (
+    <div class="progress-line" data-platform-sign-off={s.state}>
+      <p>{PLATFORM_SIGN_OFF_TEXT[s.state].short(s.platform)}</p>
+      {showsLastRead(s) ? (
+        <p>
+          <LastRead status={s} />
+        </p>
+      ) : null}
+      {problem === null ? null : <p data-platform-problem>{problem}</p>}
+    </div>
+  )
 }
 
 const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
@@ -289,12 +324,21 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
       ) : null}
       <Time iso={card.updated_at} now={now} />
     </div>
+    {card.platform_decision ? (
+      <div class="progress-line" data-platform-decision={card.platform_decision.kind}>
+        <p>
+          你 <Time iso={card.platform_decision.at} now={now} /> 在 {card.platform_decision.platform}{' '}
+          上{card.platform_decision.kind === 'accepted' ? '签收了' : '退回了'}
+        </p>
+      </div>
+    ) : null}
     {card.progress ? <LinkedProgressLines entries={card.progress} /> : null}
     {card.column === 'waiting_you' && !card.asked_on_platform ? (
       <a class="btn primary small" href={`${taskHref(card.id)}#actions`}>
         去处理
       </a>
     ) : null}
+    {card.sign_off ? <SignOffLine status={card.sign_off} /> : null}
   </article>
 )
 
@@ -844,7 +888,13 @@ export interface TaskPageModel {
   /** 这一轮由角色建单、仍在首轮待领时，建单的角色标识（D8）；其余为 null。 */
   role_created: string | null
   /** 你退回了自动完成的结果、还没人重新领：原因，现在指给谁（没指给谁为 null），上一版是不是你自己交的。 */
-  returned: { reason: string; assignee: string | null; by_self: boolean } | null
+  returned: {
+    reason: string
+    assignee: string | null
+    by_self: boolean
+    /** 撤回的是在哪个平台上的签收；退回自动完成的为 null。 */
+    platform: string | null
+  } | null
   claims: ClaimView[]
   submissions: SubmissionView[]
   /** 谁处理、谁交的、谁签收（中枢给的三行事实）；托管任务为 null。 */
@@ -883,6 +933,12 @@ export interface TaskPageModel {
   pending: string | null
   /** 自动完成、还能退回的结果单；其余为 null。 */
   auto_accepted: string | null
+  /** 在平台上签收、还能撤回的结果单（add-platform-signoff D8）；其余为 null。 */
+  withdrawable: string | null
+  /** 等你签收时平台那边到哪一步了；没启用、不在等你签收时为 null。 */
+  sign_off: PlatformSignOffStatus | null
+  /** 在平台上签收过、后来由你撤回的：结果单编号 → 当时的签收。 */
+  withdrawn: ReadonlyMap<string, { platform: string; at: string }>
   /** 签收或退回失败后回填的文字（同一份待验收单才有）。 */
   decision: DecisionDraft | null
   /** 中枢取证（add-observations-and-triage D22）：当前结果单的状态；约定里没有中枢取证时为 null。 */
@@ -1057,6 +1113,13 @@ export const external = (on: boolean, body: Child): Child =>
     body
   )
 
+/** 签收人、退回人后面补一句：哪个时候、在哪个平台上作的决定。 */
+const OnPlatform: FC<{ platform: string; at: string }> = ({ platform, at }) => (
+  <span data-on-platform>
+    （<AbsoluteTime iso={at} /> 在 {platform} 上）
+  </span>
+)
+
 const Submission: FC<{
   sub: SubmissionView
   spec: DeliverableSpec
@@ -1071,6 +1134,8 @@ const Submission: FC<{
   evidence?: EvidenceModel | undefined
   /** 签收时确认过的取证说法。 */
   ack?: string | undefined
+  /** 在平台上签收过、后来撤回的，当时在哪签的。 */
+  withdrawn?: { platform: string; at: string } | undefined
   external: boolean
   /** 任务此刻的状态与阶段：只在等自动检查时，当前这份不写"待验收"。 */
   task: { status: TaskView['status']; stage: TaskStage | null }
@@ -1086,6 +1151,7 @@ const Submission: FC<{
   anchor,
   evidence,
   ack,
+  withdrawn,
   external: isExternal,
   task,
   selfClosing,
@@ -1097,6 +1163,7 @@ const Submission: FC<{
         ? '已作废（换手）'
         : '已作废（任务取消）'
       : submissionStateText(sub.state, task)
+  const platform = sub.decision?.platform_answer
   return (
     <article
       class="submission"
@@ -1156,6 +1223,7 @@ const Submission: FC<{
         <p class="decision" data-decision="accepted">
           签收人 <span class="who">{personLabel(sub.decision.by, names)}</span>
           {confirmationLabel(sub.decision.self_confirmed, sub.on_behalf_of === 'user')}
+          {platform ? <OnPlatform platform={platform.platform} at={platform.answered_at} /> : null}
           {sub.decision.text ? `：${sub.decision.text}` : ''}
         </p>
       ) : null}
@@ -1166,7 +1234,20 @@ const Submission: FC<{
       ) : null}
       {sub.decision && sub.state === 'returned' ? (
         <p class="decision" data-decision="returned">
-          由 <span class="who">{personLabel(sub.decision.by, names)}</span> 退回，原因：
+          {withdrawn ? (
+            <>
+              你 <AbsoluteTime iso={withdrawn.at} /> 在 {withdrawn.platform} 上签收过，后来撤回了
+            </>
+          ) : (
+            <>
+              由 <span class="who">{personLabel(sub.decision.by, names)}</span>
+              {platform ? (
+                <OnPlatform platform={platform.platform} at={platform.answered_at} />
+              ) : null}{' '}
+              退回
+            </>
+          )}
+          ，原因：
           {sub.decision.text ?? ''}
         </p>
       ) : null}
@@ -1665,10 +1746,12 @@ const ReplyKindButton: FC<{
   </form>
 )
 
-const ReturnForm: FC<{ model: TaskPageModel; submissionId: string }> = ({
-  model,
-  submissionId,
-}) => {
+const ReturnForm: FC<{
+  model: TaskPageModel
+  submissionId: string
+  /** 撤回平台上的签收：走同一个入口，只是说法不同。 */
+  withdraw?: boolean
+}> = ({ model, submissionId, withdraw = false }) => {
   const ret = model.decision?.kind === 'return' ? model.decision : null
   return (
     <form
@@ -1679,13 +1762,15 @@ const ReturnForm: FC<{ model: TaskPageModel; submissionId: string }> = ({
       data-form="return"
     >
       <input type="hidden" name="_submission" value={submissionId} />
-      <label for="f-reason">退回原因（必填，最多 {DECISION_TEXT_MAX} 字）</label>
+      <label for="f-reason">
+        {withdraw ? '撤回' : '退回'}原因（必填，最多 {DECISION_TEXT_MAX} 字）
+      </label>
       <textarea id="f-reason" name="_reason" rows={3} maxlength={DECISION_TEXT_MAX}>
         {ret?.text ?? ''}
       </textarea>
       <Problems list={ret?.problem ? [ret.problem] : undefined} />
       <button type="submit" class="btn danger">
-        退回
+        {withdraw ? '撤回签收' : '退回'}
       </button>
     </form>
   )
@@ -1697,6 +1782,15 @@ const WhyYou: FC<{ model: TaskPageModel; evidence: EvidenceModel | null }> = ({
   evidence,
 }) => {
   const reason = signOffReason(model.task.contract, model.task.deliverable)
+  // 已经在平台上同意了的，不再叫人核对后签收：下面一句写明到哪一步了。
+  const answered = model.sign_off !== null && !showsLastRead(model.sign_off)
+  if (reason !== null && answered) {
+    return (
+      <p class="help" data-why={reason}>
+        {signOffText(reason)}。
+      </p>
+    )
+  }
   return (
     <p class="help" data-why={reason ?? (model.stage === 'working' ? 'waiting' : 'check')}>
       {reason !== null
@@ -1705,6 +1799,46 @@ const WhyYou: FC<{ model: TaskPageModel; evidence: EvidenceModel | null }> = ({
           ? '现在不用操作：检查通过就自动完成，没通过或没测成再找你。'
           : `自动检查${evidence?.text ?? '没有全部通过'}，所以没有自动完成。请核对结果后签收，不对就退回。`}
     </p>
+  )
+}
+
+/** 平台那边到哪一步了：只是说明，和"为什么要你看"同一种小字。 */
+const SignOffStatus: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) => {
+  const problem = platformSignOffProblem(s)
+  return (
+    <p class="help" data-platform-sign-off={s.state}>
+      {PLATFORM_SIGN_OFF_TEXT[s.state].full(s.platform)}
+      {showsLastRead(s) ? (
+        <>
+          <LastRead status={s} />。
+        </>
+      ) : null}
+      {problem === null ? null : <span data-platform-problem>{problem}。之后会自动再读。</span>}
+    </p>
+  )
+}
+
+/** 在平台上签收的任务（add-platform-signoff D8）：在哪、什么时候签的；不是本人的意思可以撤回。 */
+const PlatformAccepted: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor }) => {
+  const sub = model.submissions.find((s) => s.submission_id === model.withdrawable)
+  const answer = sub?.decision?.platform_answer
+  if (!sub || !answer) return null
+  return (
+    <section class="actions" id={anchor ? 'actions' : undefined} data-section="actions">
+      <h2>已在 {answer.platform} 上签收</h2>
+      <p data-platform-accepted>
+        <AbsoluteTime iso={answer.answered_at} />
+        ，你在 {answer.platform} 上同意了，任务已经完成，不用再做什么。
+      </p>
+      <p data-withdraw-note>
+        如果不是你的意思，可以撤回。撤回后任务回到待领，
+        {sub.submitted_by === USER_ACTOR
+          ? '由你接着做或转给某个角色'
+          : '原角色还能接就指给它，否则由你重新安排'}
+        。{WITHDRAW_LIMITS_TEXT}
+      </p>
+      <ReturnForm model={model} submissionId={sub.submission_id} withdraw />
+    </section>
   )
 }
 
@@ -1747,7 +1881,8 @@ const ReturnedNotice: FC<{ model: TaskPageModel }> = ({ model }) => {
   if (!r) return null
   return (
     <p class="page-notice" role="status" data-returned>
-      你退回了自动完成的结果，原因：“{r.reason}”。
+      {r.platform === null ? '你退回了自动完成的结果' : `你撤回了在 ${r.platform} 上的签收`}
+      ，原因：“{r.reason}”。
       {r.assignee !== null
         ? `已经指给${personLabel(`role:${r.assignee}`, model.names)}，等它重新领取。`
         : r.by_self
@@ -1773,6 +1908,7 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
     )
   }
   if (model.auto_accepted !== null) return <AutoAccepted model={model} anchor={anchor} />
+  if (model.withdrawable !== null) return <PlatformAccepted model={model} anchor={anchor} />
   if (isTerminalStatus(task.status) || trial) return null
   const accept = model.decision?.kind === 'accept' ? model.decision : null
   // 中枢取证只针对当前待验收的那份；不是"通过"时签收要另外勾选确认（D22）。
@@ -1797,6 +1933,10 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
       {model.pending ? (
         <>
           <WhyYou model={model} evidence={evidence} />
+          {/* 已经同意了的先说，免得又点一次；还没答的写在签收按钮下面，不把按钮往下推。 */}
+          {model.sign_off && !showsLastRead(model.sign_off) ? (
+            <SignOffStatus status={model.sign_off} />
+          ) : null}
           <form
             method="post"
             action={`${taskHref(task.id)}/accept`}
@@ -1839,6 +1979,9 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
               签收
             </button>
           </form>
+          {model.sign_off && showsLastRead(model.sign_off) ? (
+            <SignOffStatus status={model.sign_off} />
+          ) : null}
           {evidence ? (
             <form
               method="post"
@@ -2093,6 +2236,7 @@ const RecordRows: FC<{ model: TaskPageModel }> = ({ model }) => {
   if (!r) return null
   const names = model.names
   const subs = model.submissions
+  const platform = subs.findLast((s) => s.state === 'accepted')?.decision?.platform_answer?.platform
   const noSign = subs.some((s) => s.state === 'trial_closed')
     ? '已交试单，自动结束，无需签收'
     : '交过的结果单均已作废，无需签收'
@@ -2113,7 +2257,7 @@ const RecordRows: FC<{ model: TaskPageModel }> = ({ model }) => {
       ? `${personLabel(r.signed.by, names)}${confirmationLabel(
           r.signed.self_confirmed,
           r.submitted?.on_behalf_of === 'user',
-        )}`
+        )}${platform === undefined ? '' : `，在 ${platform} 上`}`
       : r.auto_accepted
         ? AUTO_ACCEPTED_TEXT
         : selfClosing(model)
@@ -2433,6 +2577,7 @@ const Submissions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anc
                 model.evidence?.submission_id === sub.submission_id ? model.evidence : undefined
               }
               ack={model.evidence_acks.get(sub.submission_id)}
+              withdrawn={model.withdrawn.get(sub.submission_id)}
               external={model.external}
               task={{ status: model.task.status, stage: model.stage }}
               selfClosing={selfClosing(model)}
@@ -2601,13 +2746,14 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
   const short = [...goal].length > 40 ? `${[...goal].slice(0, 40).join('')}…` : goal
   const delivery = task.contract.kind === 'delivery'
   const review = !delivery && task.status === 'done' ? task.result?.review : undefined
-  // 等验收、自动完成（还能退回），或退回后正在补交：先让人看到交了什么（含退回原因），再看到签收、退回或交结果的表单；
+  // 等验收、自动完成或在平台上签收（还能退回、撤回），或退回后正在补交：先让人看到交了什么（含退回原因），再看到签收、退回或交结果的表单；
   // 约定和领取记录只是参考，放在操作区下面。看板"去处理"的定位落在最新一份结果单的开头。
   const reviewFirst =
     delivery &&
     model.submissions.length > 0 &&
     (model.pending !== null ||
       model.auto_accepted !== null ||
+      model.withdrawable !== null ||
       (task.status === 'running' && model.submit !== null))
   // 这张任务提出的建议、相关决策的成效：放在交付约定和领取记录这些参考信息之前。
   const links = model.links ? (
