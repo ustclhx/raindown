@@ -996,6 +996,8 @@ async function countingWorld(
     acceptTask: unreachable,
     returnTask: async () => unreachable(),
     handoff: async () => unreachable(),
+    signOffQuestions: () => [],
+    applyPlatformSignOff: unreachable,
   }
   const shutdown = new AbortController()
   cleanups.push(() => shutdown.abort())

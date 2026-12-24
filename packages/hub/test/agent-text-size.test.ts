@@ -7,6 +7,7 @@ import {
   type SizeRole,
   startSizeHub,
 } from './agent-text-fixtures.ts'
+import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
 import type { EntryHub } from './mcp-entry-fixtures.ts'
 import { cleanRoots } from './roles-fixtures.ts'
 
@@ -33,6 +34,8 @@ const TOOL_SIZES: Record<string, number> = {
 }
 /** 清单响应在工具之外占的字符数（外壳；工具之间的逗号另按个数加）。外层多了字段或同名工具重复都算在这里。 */
 const LIST_SHELL = 46
+/** 启用了平台签收、又要本人签收时，回执里多出来的题面（add-platform-signoff D3）；没启用时一个字不多。 */
+const ASK_OWNER_SIZE = 165
 /** 走一张普通任务，每一步请求加返回的字符数。 */
 const STEP_SIZES: Record<string, number> = {
   看清单: 468,
@@ -118,6 +121,44 @@ test('走完一张普通任务不超过上限，领取的返回就够交结果',
   expect(task.brief).not.toHaveProperty('claim')
   // 默认约定自己的说明也在里面，所以不用为它再读合同。
   expect(task.brief.deliverable.description).toBe('适合大多数一次性的工作，交的时候说清产出在哪。')
+}, 30_000)
+
+test('平台签收的题面不超过上限；没启用的回执、任务说明一个字不多', async () => {
+  const goal =
+    '把上周的用户反馈整理成一页摘要：按问题归类，每类写出现次数和一条原话，最后列出最该先改的三件事。'
+  const walk = async (platformSignOff?: () => boolean) => {
+    const e: Env = await deliveryEnv({
+      roles: true,
+      service: {
+        newTaskId: () => 't-20261220-0001',
+        newSubmissionId: () => 's-0000000000000001',
+        newClaimId: () => 'c-0000000000000001',
+        ...(platformSignOff ? { platformSignOff } : {}),
+      },
+    })
+    try {
+      const task = await e.create({ goal, workspace: WS, assignee: 'bot' })
+      const claimed = await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/claim`, {})
+      const sent = await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/report`, {
+        claim_id: claimed.body.data.claim.claim_id,
+        status: 'ready',
+        summary: '写好了',
+        fields: { output: '见共享文档第三节' },
+      })
+      return { brief: claimed.text.length, receipt: sent.text.length }
+    } finally {
+      e.cleanup()
+    }
+  }
+  const [plain, off, on] = [await walk(), await walk(() => false), await walk(() => true)]
+  expect(off).toEqual(plain)
+  expect(on.brief).toBe(plain.brief)
+  const problem = overBudget(
+    '平台签收的题面',
+    { 题面: on.receipt - plain.receipt },
+    { 题面: ASK_OWNER_SIZE },
+  )
+  if (problem !== null) throw new Error(problem)
 }, 30_000)
 
 test('超了的报错写明哪个工具涨了多少、该怎么办', () => {

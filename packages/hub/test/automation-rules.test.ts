@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { localDate, snapshotOf, subjectKey } from '@raindown/core'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { loadPrincipal, localDate, snapshotOf, subjectKey } from '@raindown/core'
 import { JUDGE_FAILED_NOTE } from '../src/automation/index.ts'
 import { createDeliveryService } from '../src/delivery/service.ts'
 import { createTaskService } from '../src/ledger/tasks.ts'
@@ -14,7 +16,7 @@ import {
   triageRule,
   WS,
 } from './automation-fixtures.ts'
-import { anyRole, must } from './ledger-helpers.ts'
+import { anyRole, must, platformAnswerOf } from './ledger-helpers.ts'
 import { cleanRoots, writePrincipal } from './roles-fixtures.ts'
 
 /**
@@ -389,6 +391,76 @@ describe('退回自动完成的分诊任务撞上同一故障', () => {
     expect(r.ok ? null : [r.error.code, r.error.details]).toEqual(['group_busy', { task: t2 }])
     expect(e.ledger.seq()).toBe(seq)
     expect(e.ledger.taskSubmissions(t1)[0]?.state).toBe('auto_accepted')
+    e.close(t2)
+    expect(must(await back()).task.status).toBe('queued')
+  })
+
+  test('T1 在平台上签收后复发开了 T2：撤回 T1 同样返回 group_busy，T2 结束后能撤回', async () => {
+    const e = await setup({
+      rules: [
+        triageRule({
+          if: { check: 'consecutive_failures', n: 1 },
+          per_day: 5,
+          // biome-ignore lint/suspicious/noThenProperty: then 是规则里定死的字段名
+          then: { open: 'triage', goal: '看一下 {source}', deliverable: 'signed' },
+        }),
+      ],
+    })
+    writeFileSync(
+      join(e.home, 'config', 'deliverables', 'signed.yaml'),
+      'title: 要签收\nfields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: human_confirm }\n',
+    )
+    const delivery = createDeliveryService({
+      ledger: e.ledger,
+      home: e.home,
+      workspaceExists: () => true,
+      now: () => e.clock.t,
+    })
+    const role = {
+      caller: {
+        kind: 'role' as const,
+        principal: must(await loadPrincipal(e.home, ROLE)),
+        credential: { id: `tok_${'0'.repeat(12)}`, kind: 'automated' as const, delegate: false },
+      },
+    }
+    step(e)
+    await e.put([fail()])
+    const [t1] = e.tasks() as [string]
+    const { claim } = must(delivery.claimTask(t1, {}, role))
+    must(
+      delivery.report(
+        t1,
+        {
+          claim_id: claim.claim_id,
+          status: 'ready',
+          summary: '查清了',
+          fields: { output: '见记录' },
+        },
+        role,
+      ),
+    )
+    const [question] = delivery.signOffQuestions()
+    if (!question) throw new Error('没有待签收的题')
+    const at = (ms: number) => new Date(Date.parse(question.submitted_at) + ms).toISOString()
+    const proof = platformAnswerOf(e.ledger, t1, { asked_at: at(1), answered_at: at(2) })
+    // 账本按真实时间核对先后：答复不能在以后。
+    await Bun.sleep(5)
+    expect(must(delivery.applyPlatformSignOff(question, { kind: 'accept' }, proof))).toBe('applied')
+    step(e)
+    await e.put([good()])
+    step(e)
+    await e.put([fail()])
+    const t2 = e.tasks()[1] as string
+    const seq = e.ledger.seq()
+    const back = () =>
+      delivery.returnTask(
+        t1,
+        { submission_id: question.submission_id, reason: '点错了' },
+        { caller: { kind: 'user' } },
+      )
+    const r = await back()
+    expect(r.ok ? null : [r.error.code, r.error.details]).toEqual(['group_busy', { task: t2 }])
+    expect(e.ledger.seq()).toBe(seq)
     e.close(t2)
     expect(must(await back()).task.status).toBe('queued')
   })
