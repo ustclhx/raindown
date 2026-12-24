@@ -48,7 +48,7 @@ interface PlatformAnswer { bot: string; platform: string; item: string; ask: str
 // 给网页和命令行：一张任务此刻的情况
 interface PlatformSignOffStatus { platform: string; last_read_at: string | null
   problem: ProgressFailureReason | null
-  state: 'looking' | 'asked' | 'waiting_evidence' | 'evidence_failed' }
+  state: 'looking' | 'asked' | 'waiting_evidence' | 'confirming' | 'evidence_failed' }
 ```
 
 - [x] 2.1 上面的类型和纯函数，登记模式、角色重复的检查（D2–D4、D7）

@@ -38378,9 +38378,10 @@
                             "looking",
                             "asked",
                             "waiting_evidence",
+                            "confirming",
                             "evidence_failed"
                           ],
-                          "description": "looking 还没找到那道题；asked 问了、等本人答；waiting_evidence 本人说通过，等中枢查完、再读一遍平台；evidence_failed 本人说通过，但中枢查的没通过"
+                          "description": "looking 还没找到那道题；asked 问了、等本人答；waiting_evidence 本人说通过，等中枢查完；confirming 本人说通过，中枢也查通过了，等再读一遍平台；evidence_failed 本人说通过，但中枢查的没通过"
                         }
                       },
                       "required": [

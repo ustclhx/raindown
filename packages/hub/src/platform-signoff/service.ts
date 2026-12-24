@@ -43,6 +43,8 @@ const TIME_GRAIN_MS = 60_000
 const RECHECK_MS = 10 * 60_000
 /** 上次没读成的，当作晚这么久才开始等：不挡别的，等久了也轮得到。 */
 const FAILED_WAIT_MS = 10 * 60_000
+/** 写着这张任务编号的，当作早这么久就在等：先找，但不会一直排在别的前面。 */
+const NAMED_LEAD_MS = 10 * 60_000
 
 /** 一个启用了的 bot。 */
 interface EnabledBot {
@@ -166,21 +168,22 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
     track.tried_at !== null &&
     now() - Date.parse(track.tried_at) < RECHECK_MS
 
-  /** 此刻要读的，按次序：写着这张任务编号的先找，其余谁等得久谁先，上次没读成的晚 10 分钟算。 */
+  /** 此刻要读的，按次序：从上次尝试（没试过就从第一次看到）算起，谁等得久谁先；提前和推后都有限，都轮得到。 */
   function turnsOf(pending: readonly Pending[], items: readonly HeldItem[]): Turn[] {
     const turns = pending.flatMap(({ question, reading }): Turn[] => {
-      const turn = (item: string, updated_at: string | null, since: number): Turn => {
+      const turn = (item: string, updated_at: string | null, named: boolean): Turn => {
         let track = reading.tracks.find((t) => t.item === item)
         if (track === undefined) {
-          track = newTrack(item)
+          track = newTrack(item, iso())
           reading.tracks.push(track)
         }
-        const tried = track.tried_at === null ? since : Date.parse(track.tried_at)
         const late = track.problem === null ? 0 : FAILED_WAIT_MS
-        return { question, reading, track, updated_at, since: tried + late }
+        const lead = named ? NAMED_LEAD_MS : 0
+        const since = Date.parse(track.tried_at ?? track.found_at) + late - lead
+        return { question, reading, track, updated_at, since }
       }
       // 找到了题就只读那一处，和它还在不在列表、关没关无关。
-      if (reading.asked !== null) return [turn(reading.asked.item, null, 0)]
+      if (reading.asked !== null) return [turn(reading.asked.item, null, false)]
       const submitted = Date.parse(question.submitted_at)
       return items
         .filter(
@@ -192,15 +195,11 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
               item.updated_at,
             ),
         )
-        .map((item) =>
-          turn(
-            item.id,
-            item.updated_at,
-            item.task_ids.includes(question.task_id) ? 0 : Date.parse(item.updated_at),
-          ),
-        )
+        .map((item) => turn(item.id, item.updated_at, item.task_ids.includes(question.task_id)))
     })
-    return turns.sort((a, b) => a.since - b.since)
+    // 同一毫秒的，还没试过的先读。
+    const tried = (t: Turn) => Number(t.track.tried_at !== null)
+    return turns.sort((a, b) => a.since - b.since || tried(a) - tried(b))
   }
 
   /**
@@ -377,10 +376,8 @@ export function createPlatformSignOffService(deps: PlatformSignOffDeps): HubPlat
   function stateOf(q: SignOffQuestion, asked: Reading['asked'], agreed: boolean) {
     if (asked === null) return 'looking'
     if (!agreed) return 'asked'
-    // 已经查通过、还没轮到再读一遍的，也是等着自动完成。
-    return delivery.signOffEvidence(q) === 'evidence_failed'
-      ? 'evidence_failed'
-      : 'waiting_evidence'
+    const evidence = delivery.signOffEvidence(q)
+    return evidence === 'pass' ? 'confirming' : evidence
   }
 
   return {

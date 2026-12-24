@@ -227,7 +227,7 @@ describe('采用哪一条', () => {
     for (const [evidence, state] of [
       ['waiting_evidence', 'waiting_evidence'],
       ['evidence_failed', 'evidence_failed'],
-      ['pass', 'waiting_evidence'],
+      ['pass', 'confirming'],
     ] as const) {
       w.evidence = evidence
       expect(w.service().status('t-1')?.state).toBe(state)
@@ -447,6 +447,7 @@ describe('读哪些、先读谁', () => {
 
   test('一直失败的往后排，等得一样久也不先读它', async () => {
     const { w } = one()
+    w.items = [item('i-1', { updated_at: at(3) })]
     w.records['i-2'] = []
     for (const calls of [
       ['i-1', 'i-2'],
@@ -460,26 +461,34 @@ describe('读哪些、先读谁', () => {
     }
   })
 
-  test('失败过一次就恢复了，每轮又有 20 个新事项：等够 10 分钟就轮到它', async () => {
-    const { w, q } = one()
-    const old = w.items[0] as ProgressItem
-    let tries = 0
-    w.before = (id) => {
-      if (id === 'i-1') tries++
-      return id === 'i-1' && tries === 1 ? 'output_too_large' : undefined
-    }
-    await w.round()
-    w.records['i-1'] = [ask('e-1', q), says('e-2', 'e-1', '通过')]
-    for (let n = 0; n < 12 && w.applied.length === 0; n++) {
-      const updated_at = new Date(w.now).toISOString()
-      const fresh = Array.from({ length: 20 }, (_, i) => item(`n-${n}-${i}`, { updated_at }))
-      for (const i of fresh) w.records[i.id] = []
-      w.items = [old, ...fresh]
+  // 每轮的额度正好被 20 个新事项用完；`rounds` 是恢复后最多再等几轮。
+  for (const [name, mine, theirs, oldTime, rounds] of [
+    ['平台时间很旧', ['t-1'], [], true, 1],
+    ['都写着任务编号', ['t-1'], ['t-1'], false, 11],
+    ['都写着任务编号，原事项没写', [], ['t-1'], false, 21],
+  ] as const) {
+    test(`失败过一次就恢复了，每轮又有 20 个新事项（${name}）：${rounds} 轮内读到并签收`, async () => {
+      const { w, q } = one()
+      const old = item('i-1', { updated_at: at(3), task_ids: [...mine] })
+      w.items = [old]
+      w.before = () => 'output_too_large'
       await w.round()
-      if (n === 0) expect(w.calls).not.toContain('i-1')
-    }
-    expect(w.applied).toHaveLength(1)
-  })
+      w.before = () => undefined
+      w.records['i-1'] = [ask('e-1', q), says('e-2', 'e-1', '通过')]
+      let n = 0
+      for (; n < 30 && w.applied.length === 0; n++) {
+        const updated_at = oldTime ? at(0) : new Date(w.now).toISOString()
+        const added = Array.from({ length: 20 }, (_, i) =>
+          item(`n-${n}-${i}`, { updated_at, task_ids: [...theirs] }),
+        )
+        for (const i of added) w.records[i.id] = []
+        w.items = [old, ...added]
+        await w.round()
+      }
+      expect(w.applied).toHaveLength(1)
+      expect(n).toBeLessThanOrEqual(rounds)
+    })
+  }
 
   test('又给出读过的记录：算没读成，不会一直读下去', async () => {
     const { w } = one()

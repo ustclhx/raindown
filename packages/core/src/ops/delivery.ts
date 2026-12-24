@@ -420,9 +420,13 @@ export const PLATFORM_SIGN_OFF_TEXT: Record<
     short: (p) => `bot 也在 ${p} 上问了你，答一处就够`,
   },
   waiting_evidence: {
-    full: (p) =>
-      `你已经在 ${p} 上同意了，不用再签收。等自动检查通过，Raindown 再读一遍、确认你没有改口，任务就会完成。`,
+    full: (p) => `你已经在 ${p} 上同意了，不用再签收。自动检查还没查完，通过后任务就会完成。`,
     short: (p) => `你已经在 ${p} 上同意了，等自动检查通过就完成`,
+  },
+  confirming: {
+    full: (p) =>
+      `你已经在 ${p} 上同意了，自动检查也通过了，不用再签收。Raindown 再读一遍、确认你没有改口，任务就会完成。`,
+    short: (p) => `你已经在 ${p} 上同意了，自动检查也通过了，正在核对你有没有改口`,
   },
   evidence_failed: {
     full: (p) =>
@@ -451,9 +455,12 @@ const PLATFORM_PROBLEM_TEXT: Record<PlatformSignOffProblem, string> = {
 /** 最近一次没读成、没读完的原因；没有为 null。 */
 export const platformSignOffProblem = (s: PlatformSignOffStatus): string | null =>
   s.problem === null ? null : `最近一次没读成：${PLATFORM_PROBLEM_TEXT[s.problem]}`
-/** 还在等本人回答时才写最后读到几点：他已经同意了之后，读没读到新的都不影响。 */
+/** 本人在平台上已经同意了：网页写在签收按钮上面，不再叫人核对后签收。 */
+export const agreedOnPlatform = (s: PlatformSignOffStatus): boolean =>
+  s.state !== 'looking' && s.state !== 'asked'
+/** 接下来等的是读平台，才写最后读到几点；等自动检查的不写。 */
 export const showsLastRead = (s: PlatformSignOffStatus): boolean =>
-  s.state === 'looking' || s.state === 'asked'
+  s.state !== 'waiting_evidence' && s.state !== 'evidence_failed'
 
 /** 撤回平台签收之后恢复不了的（add-platform-signoff D8）；命令行与网页共用。 */
 export const WITHDRAW_LIMITS_TEXT =

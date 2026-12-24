@@ -128,6 +128,7 @@ export const PLATFORM_SIGN_OFF_STATES = [
   'looking',
   'asked',
   'waiting_evidence',
+  'confirming',
   'evidence_failed',
 ] as const
 
@@ -154,7 +155,7 @@ export const platformSignOffStatus = z
       .meta({ description: '最近一次没读成、没读完的原因；没有为 null' }),
     state: z.enum(PLATFORM_SIGN_OFF_STATES).meta({
       description:
-        'looking 还没找到那道题；asked 问了、等本人答；waiting_evidence 本人说通过，等中枢查完、再读一遍平台；evidence_failed 本人说通过，但中枢查的没通过',
+        'looking 还没找到那道题；asked 问了、等本人答；waiting_evidence 本人说通过，等中枢查完；confirming 本人说通过，中枢也查通过了，等再读一遍平台；evidence_failed 本人说通过，但中枢查的没通过',
     }),
   })
   .meta({

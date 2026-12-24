@@ -24,6 +24,8 @@ const track = z.strictObject({
   after: z.string().nullable(),
   /** 上次读到了末尾时，这个事项的更新时间：没再变就先不读。 */
   seen: time.nullable(),
+  /** 这台电脑第一次看到它要读：排队不看平台的时间。 */
+  found_at: time,
   tried_at: time.nullable(),
   problem: z.enum(PROGRESS_FAILURES).nullable(),
 })
@@ -84,8 +86,9 @@ export const loadedBot = (bot: StoredBot): BotReadings => ({
   })),
 })
 
-export const newTrack = (item: string): Track => ({
+export const newTrack = (item: string, found_at: string): Track => ({
   item,
+  found_at,
   after: null,
   seen: null,
   tried_at: null,

@@ -20,7 +20,7 @@ import { visibleText } from './web-wording.ts'
 
 /**
  * 平台签收从 bot 交单走到任务完成（add-platform-signoff D7–D9）：真实的中枢、账本和登记，假的平台程序。
- * D9 的表一行一条；四种状态和撤回在网页上各走一次。读取不漏不重见 `platform-signoff-read.test.ts`。
+ * D9 的表一行一条；五种状态和撤回在网页上各走一次。读取不漏不重见 `platform-signoff-read.test.ts`。
  */
 
 setDefaultTimeout(60_000)
@@ -265,7 +265,7 @@ describe('各种情况（D9）', () => {
 describe('网页上', () => {
   const plain = (html: string) => visibleText(unescapeHtml(html)).replace(/\s+/g, ' ')
 
-  test('四种状态各走一次：任务页和看板写的就是那一句', async () => {
+  test('五种状态各走一次：任务页和看板写的就是那一句', async () => {
     let code = 500
     const target = await startTarget((_q, res) => {
       res.statusCode = code
@@ -296,8 +296,8 @@ describe('网页上', () => {
     code = 200
     expect((await w.user(`/v1/tasks/${t.id}/evidence`, {})).status).toBe(200)
     await w.evidence().idle()
-    // 查通过了、平台还没再读：不再说没通过。
-    await reads('waiting_evidence')
+    // 查通过了、平台还没再读。
+    await reads('confirming')
     await w.round()
     expect(await w.status(t.id)).toBe('done')
     expect(plain(await web.get(`/ui/tasks/${t.id}`))).toContain('已在 示例平台 上签收')
