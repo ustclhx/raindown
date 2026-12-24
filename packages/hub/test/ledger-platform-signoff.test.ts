@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { EventPayload, PlatformAnswer } from '@raindown/core'
+import { type EventPayload, judgeSignOff, type PlatformAnswer } from '@raindown/core'
 import type { AppendOptions, EventInput, LedgerStore } from '../src/index.ts'
 import { deliveryEnv, type Env, type ResponseJson } from './delivery-fixtures.ts'
 import {
@@ -8,6 +8,7 @@ import {
   deliveryDrafts,
   must,
   platformAnswerOf,
+  stepClock,
   submissionIdOf,
   tempLedger,
 } from './ledger-helpers.ts'
@@ -157,6 +158,52 @@ describe('账本核对', () => {
           'invalid_event',
         ])
       }
+    }
+  })
+
+  test('时间的各种写法：核对全过的，账本一定收；核对没过的，账本也不收', async () => {
+    const prompt = '可以通过吗？'
+    const forms: [string, (ms: number) => string, boolean][] = [
+      ['写 Z', (ms) => new Date(ms).toISOString(), true],
+      ['写时区', (ms) => new Date(ms + 8 * 3600_000).toISOString().replace('Z', '+08:00'), true],
+      ['多几位小数', (ms) => new Date(ms).toISOString().replace('Z', '4Z'), true],
+      ['没写到秒', (ms) => `${new Date(ms).toISOString().slice(0, 16)}Z`, false],
+      ['没写时区', (ms) => new Date(ms).toISOString().replace('Z', ''), false],
+      ['不是 ISO', (ms) => new Date(ms).toUTCString(), false],
+    ]
+    for (const [name, write, good] of forms) {
+      // 每次读钟走十分钟，提问和答复各隔几分钟，只写到分的也分得出先后。
+      const l = await tempLedger({ now: stepClock(undefined, 600_000) })
+      cleanups.push(l.cleanup)
+      const store = l.store
+      waiting(store)
+      const submitted_at = store.taskSubmissions('t1')[0]?.submitted_at as string
+      const [asked_at, answered_at] = [120_000, 240_000].map((n) =>
+        write(Date.parse(submitted_at) + n),
+      ) as [string, string]
+      const base = { by_owner: true, questions: [], answers: null, text: null }
+      const options = [
+        { label: '通过', extra: false },
+        { label: '要改', extra: false },
+      ]
+      const judged = judgeSignOff(
+        {
+          task_id: 't1',
+          submission_id: submissionIdOf(1),
+          role: 'demo-role',
+          submitted_at,
+          prompt,
+          options: ['通过', '要改'],
+        },
+        { ...base, id: 'a', at: asked_at, questions: [{ prompt, options }] },
+        { ...base, id: 'b', at: answered_at, answers: 'a', text: '通过' },
+        { current: true, now: Date.parse(submitted_at) + 600_000 },
+      )
+      const written = store.append(
+        decided(store, 'task.accepted', { answer: { asked_at, answered_at } }),
+        PLATFORM,
+      )
+      expect([name, judged.decision !== null, written.ok]).toEqual([name, good, good])
     }
   })
 

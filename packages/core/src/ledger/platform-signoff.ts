@@ -40,6 +40,7 @@ export interface SignOffJudgement {
 
 /** 目标取第一行前多少个字。 */
 const GOAL_SHOWN = 40
+const LINE_BREAK = /\r\n|[\r\n\u2028\u2029]/
 
 /**
  * 题面；发题面和核对共用。任务目标的第一行里像有密钥时不给（null）：遮过的题面认不出是哪张任务，
@@ -51,15 +52,36 @@ export function signOffPrompt(t: {
   /** 这是任务的第几份结果单，作废的也占号。 */
   version: number
 }): string | null {
-  const [line = '', ...rest] = t.goal.trim().split(/\r?\n/)
+  const [first = '', ...rest] = t.goal.trim().split(LINE_BREAK)
+  // 先统一写法：同一个字的两种编码不算不可见字符。
+  const line = first.normalize('NFC')
   // 截断之前先看：截断处切开的密钥认不出来。带不可见字符的也不给，平台上抄不出一样的题面。
   if (redactSecrets(sanitizeExternal(line)) !== line) return null
   const chars = [...line.trimEnd()]
   const cut = chars.length > GOAL_SHOWN || rest.length > 0
   const goal = chars.slice(0, GOAL_SHOWN).join('')
-  const prompt = `签收 Raindown 任务 ${t.task_id} 第 ${t.version} 版结果（${cut ? '目标开头' : '目标'}："${goal}"），可以通过吗？`
+  const prompt = `签收 Raindown 任务 ${t.task_id} 第 ${t.version} 版结果（${cut ? '目标开头' : '目标'}：「${goal}」），可以通过吗？`
   return redactSecrets(prompt) === prompt ? prompt : null
 }
+
+/**
+ * 先交单、再提问、再答复，答复不晚于 `now`；核对和账本共用。时间按账本的格式收，格式不对、
+ * 或落在同一毫秒，都算证明不了先后。
+ */
+export function signOffInOrder(t: {
+  submitted_at: string
+  asked_at: string
+  answered_at: string
+  now: number
+}): boolean {
+  const times = [t.submitted_at, t.asked_at, t.answered_at]
+  if (!times.every((at) => timestamp.safeParse(at).success)) return false
+  const [submitted, asked, answered] = times.map((at) => Date.parse(at)) as [number, number, number]
+  return submitted < asked && asked < answered && answered <= t.now
+}
+
+const samePrompt = (a: string, b: string): boolean =>
+  a.normalize('NFC').trim() === b.normalize('NFC').trim()
 
 /** 整句只有这几种说法算通过，至多带一个句号或叹号。 */
 const YES = /^(?:通过|同意|可以|没问题|好的|OK)[。.！!]?$/i
@@ -76,9 +98,6 @@ export function judgeSignOff(
   answer: PlatformRecord,
   o: { current: boolean; now: number },
 ): SignOffJudgement {
-  const [submitted, asked, answered] = [q.submitted_at, ask.at, answer.at].map((t) =>
-    Date.parse(t),
-  ) as [number, number, number]
   const question = ask.questions.length === 1 ? ask.questions[0] : undefined
   const text = answer.text?.trim() ?? ''
   const checks: SignOffJudgement['checks'] = {
@@ -86,10 +105,14 @@ export function judgeSignOff(
     question:
       answer.answers === ask.id &&
       question !== undefined &&
-      question.prompt.trim() === q.prompt.trim() &&
+      samePrompt(question.prompt, q.prompt) &&
       sameOptions(question.options),
-    // 时间相同也算证明不了先后。
-    order: submitted < asked && asked < answered && answered <= o.now,
+    order: signOffInOrder({
+      submitted_at: q.submitted_at,
+      asked_at: ask.at,
+      answered_at: answer.at,
+      now: o.now,
+    }),
     current: o.current,
     answer: text !== '',
   }

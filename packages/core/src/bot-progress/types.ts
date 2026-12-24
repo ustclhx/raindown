@@ -78,6 +78,7 @@ export interface BotAnswersConfig {
 /** 平台上的一条记录。 */
 export interface PlatformRecord {
   id: string
+  /** 账本的时间格式（带时区的 ISO 8601，写到秒）；平台给的别的写法由读的一方换好再交出来。 */
   at: string
   by_owner: boolean
   /** 不是提问为空；一次问了几题就有几个。`extra`：选项除了名称还有别的内容。 */

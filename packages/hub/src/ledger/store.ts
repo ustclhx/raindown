@@ -72,6 +72,7 @@ import {
   type SuggestionCreated,
   type SuggestionEffect,
   sanitizeText,
+  signOffInOrder,
   type TaskKind,
   type TaskResume,
   type TaskStatus,
@@ -1574,10 +1575,15 @@ function createStore(
     if (!replaying && !platformBatch) {
       return invalidEvent('platform_answer 只能由中枢核对过平台上的答复之后写入')
     }
-    const at = [sub.submitted_at, answer.asked_at, answer.answered_at].map((t) =>
-      Date.parse(t),
-    ) as [number, number, number]
-    if (!(at[0] < at[1] && at[1] < at[2] && at[2] <= Date.parse(ts))) {
+    const { asked_at, answered_at } = answer
+    if (
+      !signOffInOrder({
+        submitted_at: sub.submitted_at,
+        asked_at,
+        answered_at,
+        now: Date.parse(ts),
+      })
+    ) {
       return invalidEvent('平台签收的先后必须是交单、提问、答复，且不晚于现在')
     }
     const task = get<{ external: string | null }>('SELECT external FROM tasks WHERE id = ?', taskId)
