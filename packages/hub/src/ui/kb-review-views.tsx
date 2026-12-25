@@ -305,7 +305,7 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
   const pending = model.state === 'pending'
   const content = (
     <>
-      <dl className="fields" data-section="content">
+      <dl data-section="content">
         <dt>{model.exists ? '改哪一条' : '新建哪一条'}</dt>
         <dd>
           {model.tier}{' '}

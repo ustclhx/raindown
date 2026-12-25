@@ -524,7 +524,10 @@ describe('签发凭据', () => {
       expect(html).not.toContain(digest)
     }
     const taskPage = pages[6] ?? ''
-    expect(taskPage).toContain(`角色 写作助手（helper），凭据 ${credential}，代你交`)
+    expect(taskPage).toMatch(/data-submitted-by="[^"]+">谁交的：写作助手（代你交）/)
+    expect(taskPage).toMatch(
+      new RegExp(`data-credential="[^"]+">[^<]*<code[^>]*>${credential}</code>`),
+    )
   })
 })
 

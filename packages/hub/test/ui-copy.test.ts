@@ -87,21 +87,23 @@ describe('出错提示', () => {
 })
 
 describe('任务页的区块与文字', () => {
-  test('等验收：结果单在签收、退回上方，约定和领取记录在下方；"去处理"落在最新一份结果单', async () => {
+  test('等验收：结果单和检查在最前，约定和领取记录在后面，签收条吸底；"去处理"落在最新一份结果单', async () => {
     const e = await setup()
     const { task } = await e.verifying()
     const { html } = await e.get(`/ui/tasks/${task.id}`)
     const sub = at(html, 'data-section="submissions"')
-    const act = at(html, 'data-section="actions"')
+    const checks = at(html, 'data-section="checks"')
+    const act = at(html, 'data-form="sign-off"')
+    expect(sub).toBeLessThan(checks)
+    expect(checks).toBeLessThan(at(html, 'data-section="deliverable"'))
+    expect(checks).toBeLessThan(at(html, 'data-section="claims"'))
+    // 签收条写在正文后面，一直吸在底部。
     expect(sub).toBeLessThan(act)
-    expect(act).toBeLessThan(at(html, 'data-section="deliverable"'))
-    expect(act).toBeLessThan(at(html, 'data-section="claims"'))
+    expect(html.slice(html.lastIndexOf('<form', act), act + 200)).toContain('sticky')
     expect(html.match(/id="actions"/g)).toHaveLength(1)
-    expect(at(html, 'id="actions"')).toBeLessThan(act)
-    expect(html).toContain('<h2>验收</h2>')
+    expect(html).toMatch(/id="actions"[^>]*data-section="submissions"/)
     expect(html).not.toContain('可以做的事')
-    expect(html).toContain('第 1 份结果单 · 待验收')
-    expect(html).toContain('<dt>结论</dt>')
+    expect(html).toContain('data-status="waiting">等你 · 看结果')
   })
 
   test('退回后补交：结果单（含退回原因）在交结果表单上方', async () => {
@@ -109,33 +111,42 @@ describe('任务页的区块与文字', () => {
     const { task, submissionId } = await e.verifying()
     await e.post(`/ui/tasks/${task.id}/return`, { _submission: submissionId, _note: '少了截图' })
     const { html } = await e.get(`/ui/tasks/${task.id}`)
-    expect(at(html, 'data-section="submissions"')).toBeLessThan(at(html, 'data-section="actions"'))
-    expect(html).toContain('少了截图')
-    expect(html).toContain('<h2>交结果</h2>')
+    expect(at(html, 'data-section="last-submission"')).toBeLessThan(
+      at(html, 'data-section="actions"'),
+    )
+    expect(at(html, '少了截图')).toBeLessThan(at(html, 'data-section="actions"'))
+    expect(html).toMatch(/<h2[^>]*>交结果<\/h2>/)
     expect(html.match(/id="actions"/g)).toHaveLength(1)
   })
 
-  test('其他状态顺序不变：操作区在最前，结果单在最后；待领时标题是"领取"', async () => {
+  test('还没有人做：先问谁来做，再是约定和经过', async () => {
     const e = await setup()
     const task = await e.create()
     const { html } = await e.get(`/ui/tasks/${task.id}`)
-    expect(at(html, 'data-section="actions"')).toBeLessThan(at(html, 'data-section="submissions"'))
-    expect(html).toContain('<h2>领取</h2>')
+    expect(at(html, 'data-section="actions"')).toBeLessThan(at(html, 'data-section="deliverable"'))
+    expect(html).toMatch(/<h2[^>]*>谁来做<\/h2>/)
     expect(html).toContain('id="actions"')
+    // 还没有经过可写就不出这一节；有了以后排在约定后面。
+    expect(html).not.toContain('data-section="history"')
+    const { task: done } = await e.verifying()
+    const later = (await e.get(`/ui/tasks/${done.id}`)).html
+    expect(at(later, 'data-section="deliverable"')).toBeLessThan(
+      at(later, 'data-section="history"'),
+    )
   })
 
-  test('取消任务要多一步确认：折叠里才有"确认取消"，页面不用脚本', async () => {
+  test('取消任务要多一步确认：点开才有确认的按钮，页面不用脚本', async () => {
     const e = await setup()
     const task = await e.create()
     const { html } = await e.get(`/ui/tasks/${task.id}`)
-    const d = html.slice(at(html, '<details class="cancel-task">'))
-    expect(d).toContain('<summary>取消任务</summary>')
+    const d = html.slice(html.indexOf('<details', at(html, 'data-cancel-scope')))
+    expect(d).toMatch(/^<details(?![^>]* open)[^>]*><summary[^>]*>取消任务<\/summary>/)
     expect(d).toContain('取消后任务就结束了，不能恢复。')
-    expect(d).toContain('确认取消')
+    expect(d).toMatch(/action="[^"]*\/cancel"[\s\S]*?取消这张任务<\/button>/)
     expect(extraScripts(html)).toEqual([])
   })
 
-  test('基本信息里的叫法，状态只显示一个说法，签收备注一行', async () => {
+  test('目标与约定里的叫法，状态只显示一个说法，签收备注一行', async () => {
     const e = await setup()
     // 约定里加一条人工确认，任务页才有"要本人确认"这一行。
     const general = join(raindownPaths(e.home).config, 'deliverables/general.yaml')
@@ -143,13 +154,14 @@ describe('任务页的区块与文字', () => {
     writeFileSync(general, text.replace(/^checks:$/m, 'checks:\n  - checker: human_confirm'))
     const { task } = await e.verifying()
     const { html } = await e.get(`/ui/tasks/${task.id}`)
-    for (const w of ['<h2>基本信息</h2>', '<dt>类型</dt>', '<dt>创建</dt>', '要本人确认：'])
-      expect(html).toContain(w)
-    for (const w of ['<h2>合同</h2>', '<dt>种类</dt>', '<dt>建立</dt>', '需要人看'])
+    for (const w of ['目标与约定</h2>', '谁建的</dt>', '签收时：要本人']) expect(html).toContain(w)
+    for (const w of ['合同</h2>', '种类</dt>', '建立</dt>', '需要人看'])
       expect(html).not.toContain(w)
     expect(html).not.toMatch(/等验收 · /)
-    expect(html).toContain('placeholder="可以不写，直接签收"')
-    expect(html).toMatch(/<textarea id="f-note"[^>]*rows="1"/)
+    expect(html).toMatch(/placeholder="备注（退回时写原因），最多 \d+ 字"/)
+    expect(html).toMatch(
+      /<textarea[^>]*name="_note"[^>]*rows="1"|<textarea[^>]*rows="1"[^>]*name="_note"/,
+    )
   })
 })
 
@@ -178,14 +190,15 @@ describe('看板与新建页的文字', () => {
       '项目（必填）',
       '目标（必填）',
       '交付约定（必填）',
-      '参考资料（一行一条，可不填）',
-      '上级任务（可不填）',
+      '参考资料',
+      '一行一条',
+      '上级任务',
       'placeholder="写清楚要做成什么"',
       'placeholder="填任务编号"',
       '创建任务',
     ])
       expect(html).toContain(w)
-    expect(html).toMatch(/<textarea id="nt-goal"[^>]*required/)
+    expect(html).toMatch(/<textarea(?=[^>]*id="nt-goal")[^>]*required/)
     expect(html).not.toContain('>建任务<')
   })
 

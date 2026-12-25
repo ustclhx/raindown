@@ -21,7 +21,7 @@
 | `provider.tsx` | 自己写的 | 让 Base UI 不输出行内样式表 |
 | `radio-group.tsx` | 自己写的 | 原生元素，不用脚本 |
 | `segmented.tsx` | 自己写的 | 一组链接，不用脚本 |
-| `select.tsx` | `select.tsx` | 服务端先出原生下拉，始终由它提交和校验；Base UI 的只管显示和选择，选项从原生的读；浮层在按钮下方，不对齐到选中项 |
+| `select.tsx` | `select.tsx` | 服务端先出原生下拉，始终由它提交和校验；Base UI 的只管显示和选择，选项从原生的读；加了 `dependsOn`，选项跟着同表单里另一个下拉变；浮层在按钮下方，不对齐到选中项 |
 | `table.tsx` | `table.tsx` | 外框能用键盘滚动，必须写这张表是什么；数字列靠右 |
 | `textarea.tsx` | `textarea.tsx` | 从 `Field` 取 id、说明、出错和字数上限 |
 

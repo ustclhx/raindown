@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { writeFileSync } from 'node:fs'
+import { readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { observationWords } from '@raindown/core'
 import { createDailyReports } from '../src/reports/daily.ts'
@@ -93,7 +93,82 @@ describe('新建任务页', () => {
   })
 })
 
+describe('新建任务页：列不出来的和收起来的', () => {
+  const more = (html: string) => /<details[^>]*id="nt-more"[^>]*>/.exec(html)?.[0] ?? ''
+
+  test('约定文件写错：写明哪几份没列出来；一份能用的也没有时写明建不了和怎么恢复', async () => {
+    const e = await setup()
+    const fine = (await e.get('/ui/tasks/new')).html
+    expect(fine).not.toContain('data-deliverables-unread')
+    writeFileSync(deliverableFile(e, 'broken'), 'title: [\n')
+    const some = (await e.get('/ui/tasks/new')).html
+    expect(some).toContain('data-deliverables-unread="some"')
+    expect(some).toContain('broken.yaml 写错了，没有列在这里')
+    const dir = join(e.home, 'config', 'deliverables')
+    for (const f of readdirSync(dir)) writeFileSync(join(dir, f), 'title: [\n')
+    const none = (await e.get('/ui/tasks/new')).html
+    expect(none).toContain('data-deliverables-unread="all"')
+    expect(none).toContain('现在没有能用的交付约定，建不了任务')
+    expect(none).toContain('general.yaml')
+    rmSync(dir, { recursive: true })
+    expect((await e.get('/ui/tasks/new')).html).toContain('raindown init')
+  })
+
+  test('更多设置：缺省收起；填过的、被拒后回填的展开', async () => {
+    const e = await setup()
+    const page = (await e.get('/ui/tasks/new')).html
+    expect(more(page)).not.toContain(' open')
+    // 收起的几项都在里面。
+    const inside = page.slice(page.indexOf('id="nt-more"'), page.indexOf('</details>'))
+    for (const name of ['readonly', 'context', 'parent']) expect(inside).toContain(`name="${name}"`)
+    expect(more((await e.get('/ui/tasks/new?parent=t-1')).html)).toContain(' open')
+    const send = async (fields: Record<string, string>) =>
+      more(
+        (
+          await e.post('/ui/tasks', {
+            _key: e.hidden(page, '_key'),
+            workspace: WS,
+            goal: '',
+            deliverable: 'general',
+            ...fields,
+          })
+        ).html,
+      )
+    expect(await send({})).not.toContain(' open')
+    for (const fields of [{ readonly: 'yes' }, { context: 'a.md' }, { parent: 't-没有' }])
+      expect(await send(fields)).toContain(' open')
+  })
+
+  test('原来选的角色已不可用：写在这一项下面，选项里没有它，换不换项目都不会再提交它', async () => {
+    const e = await setup()
+    const page = (await e.get('/ui/tasks/new')).html
+    const r = await e.post('/ui/tasks', {
+      _key: e.hidden(page, '_key'),
+      workspace: WS,
+      goal: '给已经删掉的角色',
+      deliverable: 'general',
+      assignee: 'gone',
+    })
+    expect(r.status).toBeGreaterThanOrEqual(400)
+    expect(r.html).toMatch(/data-unavailable="assignee">原来选的角色「gone」现在不可用/)
+    const select = /<select[^>]*name="assignee"[\s\S]*?<\/select>/.exec(r.html)?.[0] ?? ''
+    expect(select).toContain('<option value="" selected="">')
+    expect(select).not.toContain('gone')
+  })
+})
+
 describe('任务页', () => {
+  test('交付约定的版本写在页尾折叠的编号里', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const version = e.store.getTask(task.id)?.deliverable?.version ?? '没有版本'
+    const { html } = await e.get(`/ui/tasks/${task.id}`)
+    expect(html.split(version)).toHaveLength(2)
+    expect(html.indexOf(version)).toBeGreaterThan(html.indexOf('data-section="run-details"'))
+    // 没有内容的不写。
+    expect(visibleText(html)).not.toMatch(/没有指定技能|还没有结果单|还没有签收|还没有人领取/)
+  })
+
   test('首次初始化后直接建任务：交结果表单有两项，"产出在哪"标必填', async () => {
     const e = await setup()
     const task = await e.create()
@@ -125,7 +200,7 @@ describe('任务页', () => {
     const task = await e.create({ deliverable: 'watched' })
     const page = await e.get(`/ui/tasks/${task.id}`)
     expect(page.html).toContain('data-observation="7"')
-    const line = /<p class="observation"[^>]*>([\s\S]*?)<\/p>/.exec(page.html)?.[1] ?? ''
+    const line = /<p data-observation=[^>]*>([\s\S]*?)<\/p>/.exec(page.html)?.[1] ?? ''
     expect(visibleText(line).replace(/\s+/g, '')).toBe(observationWords(7).replace(/\s+/g, ''))
     expect(line).toContain('href="https://github.com/ustclhx/raindown/blob/main/docs/outcomes.md"')
     expect(page.html).not.toContain('不生效')
@@ -150,11 +225,11 @@ describe('任务页', () => {
     const page = await e.get(`/ui/tasks/${task.id}`)
     const subs = [...page.html.matchAll(/data-submission-id="([^"]+)" data-state="([^"]+)"/g)]
     expect(subs.map((m) => [m[1], m[2]])).toEqual([
-      [first, 'returned'],
       [second, 'accepted'],
+      [first, 'returned'],
     ])
     expect(page.html).toContain('退回，原因：缺少截图')
-    expect(page.html).toContain('签收人 <span class="who">你本人</span>（本人确认）')
+    expect(page.html).toContain('签收人 <span class="font-medium">你本人</span>（本人确认）')
     expect(page.html).not.toContain('data-form=')
     expect(page.html).not.toContain('data-section="actions"')
   })
@@ -180,7 +255,7 @@ describe('任务页', () => {
     const page = await e.get(`/ui/tasks/${task.id}`)
     expect(page.html).toContain('结论太笼统')
     expect(page.html).toContain('data-form="submit"')
-    expect(page.html).not.toContain('data-form="accept"')
+    expect(page.html).not.toContain('data-form="sign-off"')
   })
 
   test('对着旧页面签收：stale_submission，第二份仍待验收，没有新事件', async () => {

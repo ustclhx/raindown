@@ -2,7 +2,6 @@ import {
   autoProgressText,
   type EvidenceKind,
   type PlatformSignOffStatus,
-  type SubmissionView,
   TASK_STAGE_LABELS,
   TASK_STATUS_LABEL,
   type TaskStage,
@@ -83,15 +82,6 @@ export const personLabel = (actor: string, names?: RoleNames): string => {
   }
   return actor
 }
-
-/** 这份结果单是谁、用哪份凭据交的（D12）：本人，或"角色 X，凭据 <编号>，代你交 / 角色自己交"。 */
-export const submitterLabel = (
-  s: Pick<SubmissionView, 'submitted_by' | 'credential' | 'on_behalf_of'>,
-  names?: RoleNames,
-): string =>
-  s.credential.kind === 'user'
-    ? '你本人'
-    : `${personLabel(s.submitted_by, names)}，凭据 ${s.credential.id}，${s.on_behalf_of === 'user' ? '代你交' : '角色自己交'}`
 
 /** 本人确认只认中枢给的 `self_confirmed`；助手代交的写明，免得被读成"自己交自己签"。 */
 export const confirmationLabel = (self: boolean | undefined, delegated: boolean) =>

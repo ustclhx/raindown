@@ -483,18 +483,18 @@ describe('任务页的规范与技能、新建任务选技能', () => {
     const page = await open(e, `/ui/tasks/${id}`)
     checks({
       说法: page.text.includes('建任务时读不到知识库，这张任务没带规范'),
-      不写成没有: !page.text.includes('建任务时没有适用于它的规范'),
     })
   })
 
-  test('签收区列出"需要人核对"的规范', async () => {
+  test('检查里列出"需要人核对"的规范', async () => {
     const e = await setup()
     await withNorm(e)
     const { task } = await e.verifying()
     const page = await open(e, `/ui/tasks/${task.id}`)
-    const accept = /data-form="accept"[\s\S]*?<\/form>/.exec(page.html)?.[0] ?? ''
+    const shown = /data-section="checks"[\s\S]*?<\/section>/.exec(page.html)?.[0] ?? ''
     checks({
-      签收区有: accept.includes('data-human-checks') && accept.includes('结果单写明怎么核实。'),
+      检查里有:
+        shown.includes('data-norm=') && shown.includes('要你自己核对：结果单写明怎么核实。'),
     })
   })
 

@@ -26,28 +26,7 @@ const theme = await Bun.file(join(ROOT, THEME_PATH)).text()
 const page = (text: string, path = 'packages/hub/src/ui/sample.tsx') => [{ path, text }]
 
 /** 欠账：旧页面上只作记号、旧样式表里也没有样式的类。换掉一页就删掉它的，不许加。 */
-const OLD_MARKERS = [
-  'claims',
-  'contract',
-  'deliverable',
-  'diff-legend',
-  'evidence-note',
-  'expired',
-  'external-title',
-  'observations',
-  'pin-head',
-  'record',
-  'result',
-  'resumed',
-  'review-note',
-  'reviews',
-  'submissions',
-  'submitted-by',
-  'suggestion-page',
-  'summary',
-  'task-knowledge',
-  'when',
-]
+const OLD_MARKERS = ['diff-legend', 'external-title', 'suggestion-page', 'summary']
 
 describe('检查 1：谁能引用谁', () => {
   test('仓库里没有违规的引用和依赖', async () => {

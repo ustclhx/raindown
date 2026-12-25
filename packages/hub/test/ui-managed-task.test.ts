@@ -33,8 +33,8 @@ function section(html: string, name: string): string {
   const at = html.indexOf(`data-section="${name}"`)
   if (at < 0) return ''
   const start = html.lastIndexOf('<', at)
-  const tag = html.startsWith('<details', start) ? 'details' : 'section'
-  // details 会嵌套，按层数找到自己的结尾。
+  const tag = /^<(\w+)/.exec(html.slice(start))?.[1] ?? 'section'
+  // 同名的标签会嵌套，按层数找到自己的结尾。
   let depth = 0
   for (const m of html.slice(start).matchAll(new RegExp(`<(/?)${tag}\\b`, 'g'))) {
     depth += m[1] ? -1 : 1
@@ -113,17 +113,17 @@ describe('托管任务页', () => {
     inOrder(result, [
       '结果',
       '登录页修好了',
-      '交出的东西',
       '合并请求： https://github.com/o/r/pull/7',
       '文件： docs/login.md （说明）',
-      '检查结果',
+    ])
+    inOrder(text(section(html, 'checks')), [
+      '检查',
       '通过： bun test',
       '没通过： bun lint （退出码 2）',
       '有一处没格式化',
     ])
     expect(section(html, 'result').split('href="https://github.com/o/r/pull/7"')).toHaveLength(2)
     inOrder(text(section(html, 'story')), [
-      '最新的在最前',
       '做完了',
       '第 3 次开始',
       '你重试了，重新排队',
@@ -144,10 +144,33 @@ describe('托管任务页', () => {
     expect(details).toContain('节点 n1')
     expect(details).toContain('执行配置与工具')
     expect(html.replace(details, '')).not.toContain('节点 n1')
-    expect(details.startsWith('<details')).toBe(true)
-    expect(details.slice(0, details.indexOf('>'))).not.toContain(' open')
+    // 收起来的，点开才看。
+    expect(details).toMatch(/<details(?![^>]* open)[^>]*><summary/)
     // 内部状态不进看得见的文字。
     expect(visibleText(html)).not.toMatch(/crashed|awaiting_approval|派工/)
+  })
+
+  test('批准之后、要求取消之后：写现在到哪一步，不再把原来的请求当成等你做的', async () => {
+    const e = await setup()
+    const { task } = await e.managedLease()
+    const w = writer(e, task.id)
+    w(
+      'task.blocked',
+      { reason: 'awaiting_approval', message: '想运行推送', basis: 'reported', lease_held: true },
+      NODE,
+    )
+    const blocked = async () => text(section((await e.get(`/ui/tasks/${task.id}`)).html, 'blocked'))
+    expect(await blocked()).toContain('等待批准')
+    w('task.replied', { reply_id: 'r-1', kind: 'approve' }, 'user')
+    const replied = await blocked()
+    expect(replied).toContain('已经回复')
+    expect(replied).not.toMatch(/等待批准|想运行推送/)
+    const { html } = await e.get(`/ui/tasks/${task.id}`)
+    inOrder(text(section(html, 'story')), ['你批准了', '停下来等你批准', '想运行推送'])
+    w('task.cancel_requested', {}, 'user')
+    const cancelling = await blocked()
+    expect(cancelling).toContain('正在取消')
+    expect(cancelling).not.toMatch(/等待批准|想运行推送|已经回复/)
   })
 
   test('回复：在等批准时写文字算没有批准；没送到和正在送达写明；回答原文照写', async () => {

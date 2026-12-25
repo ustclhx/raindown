@@ -143,10 +143,10 @@ test('演示列全三种结论、从分诊到成效和补判的生成命令与�
     expect(read(`scripts/outcomes-e2e-${script}.test.ts`)).toContain(`'${dir}'`)
   }
   // 从分诊点到决策、看补判靠这几处页面文字：页面改了名，演示也要跟着改。
-  const names = ['这张任务提出的建议', '去任务页看进展', '相关决策的成效', '看这条决策', '实际判定']
+  const names = ['它提出的建议', '去任务页看进展', '相关决策的成效', '看这条决策', '实际判定']
   // 修复任务的约定带观察期：演示里照抄的那句和程序说的一样。
   expect(missing(demo, [observationWords(7)])).toEqual([])
-  const pages = ['task-views', 'suggestion-views', 'outcome-views'].map((f) =>
+  const pages = ['task-links-view', 'suggestion-views', 'outcome-views'].map((f) =>
     read(`packages/hub/src/ui/${f}.tsx`),
   )
   expect(missing(demo, names)).toEqual([])

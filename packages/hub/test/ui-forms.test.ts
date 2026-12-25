@@ -72,7 +72,7 @@ describe('字段名是对象自带的属性名', () => {
     ])
     const history = await e.get(`/ui/tasks/${task.id}`)
     expect(history.status).toBe(200)
-    expect(history.html).toContain('<dt>构造函数的使用说明</dt>')
+    expect(history.html).toMatch(/<dt[^>]*>构造函数的使用说明<\/dt>/)
     expect(history.html).toContain('先读说明再调用')
   })
 })
@@ -82,8 +82,11 @@ describe('签收备注与退回原因', () => {
     const e = await setup()
     const { task, submissionId } = await e.verifying()
     const page = await e.get(`/ui/tasks/${task.id}`)
-    expect(page.html).toContain(`name="_note" rows="3" maxlength="${DECISION_TEXT_MAX}"`)
-    expect(page.html).toContain(`最多 ${DECISION_TEXT_MAX} 字`)
+    expect(page.html).toMatch(
+      new RegExp(`<textarea(?=[^>]*name="_note")(?=[^>]*maxlength="${DECISION_TEXT_MAX}")[^>]*>`),
+    )
+
+    expect(page.html).toContain(`placeholder="备注（退回时写原因），最多 ${DECISION_TEXT_MAX} 字"`)
 
     const tooLong = `${'改'.repeat(DECISION_TEXT_MAX)}多`
     const before = e.eventCount()
@@ -176,7 +179,7 @@ describe('建任务时约定与项目必须由使用者选定', () => {
     '  - checker: human_confirm',
   ]
 
-  test('原选的约定失效：占位项选中且禁用、没有约定被选中、原样重发不建任务；重新选好后固定的名字和版本正确', async () => {
+  test('原选的约定失效：占位项选中、没有约定被选中、原样重发不建任务；重新选好后固定的名字和版本正确', async () => {
     const e = await setup()
     writeDeliverable(e, 'monthly', monthly)
     const page = await e.get('/ui/tasks/new')
@@ -192,13 +195,13 @@ describe('建任务时约定与项目必须由使用者选定', () => {
       bad.html.indexOf('name="deliverable"'),
       bad.html.indexOf('</select>', bad.html.indexOf('name="deliverable"')),
     )
-    expect(select).toContain('<option value="" selected="" disabled="">请重新选择交付约定</option>')
+    expect(select).toMatch(/<option value=""[^>]* selected=""[^>]*>请重新选择交付约定<\/option>/)
     expect(select).toContain('<option value="general">')
     expect(select.match(/selected=""/g)).toHaveLength(1)
     expect(bad.html).toContain('原来选的交付约定「monthly」现在不可用')
     expect(e.store.listTasks({ limit: -1 })).toHaveLength(0)
 
-    // 浏览器不会提交禁用的占位项：这个字段缺失或为空都按缺字段拒绝，不落到 general。
+    // 必填，浏览器不让空着提交；绕过去时这个字段缺失或为空都按缺字段拒绝，不落到 general。
     for (const deliverable of [undefined, '', '  ']) {
       const { deliverable: _, ...rest } = form
       const resent = await e.post('/ui/tasks', {
@@ -351,17 +354,16 @@ test('显示给人看的文字：本人、证据种类用中文，错误码只�
     ).status,
   ).toBe(303)
   const page = await e.get(`/ui/tasks/${task.id}`)
-  expect(page.html).toContain('<dd>你本人</dd>')
-  expect(page.html).toContain('领取人 <span class="who">你本人</span>')
+  expect(page.html).toContain('<span data-record="handled">你本人</span>')
+  expect(page.html).toMatch(/data-claim-id="[^"]+" data-state="active">你本人 · /)
   // 谁交的收在同一个元素里：交付人与时间都在这一个段落内。
-  const by =
-    /<p class="submitted-by" data-submitted-by="[^"]+">[\s\S]*?<\/p>/.exec(page.html)?.[0] ?? ''
+  const by = /<p class="[^"]*" data-submitted-by="[^"]+">[\s\S]*?<\/p>/.exec(page.html)?.[0] ?? ''
   expect(by).toContain('谁交的：你本人')
   expect(by).toContain('<time')
-  expect(page.html).toContain('网页地址：https://example.test/a')
+  expect(page.html).toMatch(/<a [^>]*>https:\/\/example\.test\/a<\/a>/)
   expect(page.html).toContain('提交记录：abc1234')
   expect(page.html).toContain('文件路径：docs/a.md')
-  expect(page.html).not.toContain('<span class="who">user</span>')
+  expect(page.html).not.toContain('>user<')
 
   writeDeliverable(e, 'general', ['title: 坏了', 'fields: []', 'checks: []'])
   const newPage = await e.get('/ui/tasks/new')

@@ -276,7 +276,7 @@ describe('网页上用项目名称（add-project-names）', () => {
     rmSync(file('shop-b'))
     writeFileSync(file('shop'), 'id: shop\n')
     const gone = await b.get(made.location as string)
-    expect(gone.html).toContain('<dt>项目</dt><dd>shop</dd>')
+    expect(mainOf(gone.html)).toContain('<span class="min-w-0">shop</span>')
   })
 
   test('还没有自己的项目：新建决策先选项目那一步链到新建页', async () => {

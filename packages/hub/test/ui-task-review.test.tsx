@@ -81,6 +81,21 @@ describe('交了什么、检查', () => {
     expect(webWordingProblems(html)).toEqual([])
   })
 
+  test('没带规范、规范漏带：签收前在检查里写明；不等你签收时不写', () => {
+    const none = { state: 'unavailable' } as TaskReviewModel['knowledge']
+    const some = { state: 'ok', norms: [], omitted: 2, skills: [] } as TaskReviewModel['knowledge']
+    expect(visibleText(review(model({ knowledge: none })))).toContain('这张任务没带规范')
+    expect(visibleText(review(model({ knowledge: some })))).toContain(
+      '还有 2 条适用的规范没带进这张任务',
+    )
+    for (const m of [
+      model(),
+      model({ knowledge: { state: 'ok', norms: [], omitted: 0, skills: [] } }),
+      model({ knowledge: none, pending: null }),
+    ])
+      expect(review(m)).not.toContain('data-knowledge-warning')
+  })
+
   test('来自外部的折起来，里面不做链接', () => {
     const html = review(model({ external: true }))
     expect(html.indexOf('<details')).toBeLessThan(html.indexOf('见文档'))

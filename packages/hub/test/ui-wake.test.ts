@@ -809,7 +809,9 @@ describe('任务页、看板与需要我的：没人来领', () => {
     expect(overdue.map((e) => e.task_id).sort()).toEqual([released, retried].sort())
     const p = await web.get(`/ui/tasks/${released}`)
     checks({
-      状态写等你安排: p.html.includes('等你安排（通知后没人来领）'),
+      状态写等你安排:
+        p.html.includes('data-status="waiting">等你 · 没人来领') &&
+        visibleText(p.html).includes('通知后没人来领，等你安排'),
       有没人来领一节: p.html.includes('data-section="pickup-overdue"'),
       链到角色页叫醒一节: p.html.includes('href="/ui/roles/aa#wake"'),
     })
@@ -845,7 +847,9 @@ describe('新建任务：指给谁', () => {
       有指给谁: form.html.includes('name="assignee"'),
       aa已设为收通知: /value="aa"[^>]*>[^<]*已设为收通知/.test(form.html),
       bb不标通知: /value="bb"[^>]*>[^<·]*<\/option>/.test(form.html),
-      不指定是第一项: form.html.includes('不指定：由符合条件的角色领取，不通知谁'),
+      不指定是第一项: form.html.includes(
+        '<option value="" selected="">不指定：符合条件的角色和你本人都能领，不通知任何角色</option>',
+      ),
     })
     const made = await web.post('/ui/tasks', {
       _key: key,
@@ -1016,7 +1020,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     const card = cardOf(inbox.html, `pick.`)
     checks({
       红框带定位: /<section[^>]*id="actions"[^>]*data-section="pickup-overdue"/.test(task.html),
-      任务页写指给了谁: visibleText(task.html).includes('这张任务指给了角色'),
+      任务页写指给了谁: visibleText(task.html).includes('这张任务指给了 角色 aa'),
       条目不显示来源行: !visibleText(card).includes('来源：'),
       条目有去任务页处理: /data-pick-link="task"[^>]*>\s*去任务页处理/.test(card),
       条目不再列任务页一行: !card.includes('打开这张任务'),

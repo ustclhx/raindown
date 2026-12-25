@@ -14,22 +14,6 @@ import { NOT_PAGES, PAGES, type PageWorld, pageWorld, type Section } from './ui-
  * 第 2 组七项都换完后，这份名单、`data-legacy` 和旧 `app.css` 一起删。
  */
 const OLD_PAGES = [
-  // 2.2
-  'task-new',
-  'task-todo',
-  'task-review',
-  'task-done',
-  'task-returned',
-  'task-managed',
-  'task-new-rejected',
-  'task-claim-rejected',
-  'task-submit-rejected',
-  'task-reply-rejected',
-  'task-accept-rejected',
-  'task-return-rejected',
-  'task-cancel-rejected',
-  'task-retry-rejected',
-  'task-handoff-rejected',
   // 2.6
   'knowledge',
   'knowledge-tier',

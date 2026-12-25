@@ -344,7 +344,7 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
   const name = TIER_TEXT[model.slug].name
   const research = model.research
   const fieldList = (
-    <dl className="fields" data-section="fields">
+    <dl data-section="fields">
       {model.fields.map((f) => (
         <Fragment key={f.label}>
           <dt>{f.label}</dt>

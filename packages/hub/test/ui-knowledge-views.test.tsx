@@ -10,7 +10,8 @@ import {
 } from '../src/ui/kb-review-views.tsx'
 import { fragment } from '../src/ui/render.ts'
 import { KnowledgeLine } from '../src/ui/report-views.tsx'
-import { TaskKnowledge, type TaskKnowledgeView } from '../src/ui/task-views.tsx'
+import { TaskKnowledge } from '../src/ui/task-about-view.tsx'
+import type { TaskKnowledgeView } from '../src/ui/task-views.tsx'
 import { inShell } from './bare-page.ts'
 import { unescapeHtml } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
@@ -96,15 +97,13 @@ describe('任务页"规范与技能"的三种来路', () => {
     const missing = view({ state: 'missing' })
     const unavailable = view({ state: 'unavailable' })
     const omitted = view({ state: 'ok', norms: [], omitted: 2, skills: [] })
-    const none = view({ state: 'ok', norms: [], omitted: 0, skills: [] })
+    // 规范和技能都没有时，这一节不出。
+    expect(view({ state: 'ok', norms: [], omitted: 0, skills: [] }).trim()).toBe('')
     expect([
       missing.includes('知识库启用之前'),
       unavailable.includes('建任务时读不到知识库，这张任务没带规范'),
       omitted.includes('还有 2 条适用的规范因字数超限没带进这张任务'),
-      none.includes('建任务时没有适用于它的规范'),
-    ]).toEqual([true, true, true, true])
-    for (const t of [missing, unavailable, omitted])
-      expect(t.includes('建任务时没有适用于它的规范')).toBe(false)
+    ]).toEqual([true, true, true])
   })
 
   test('技能已不在：列着但不链到当前版', () => {

@@ -784,7 +784,11 @@ describe('谁来审', () => {
     const page = await (await browser(env.h))(`/ui/tasks/${t}`)
     checks({
       意见带标记: opinion?.payload.provenance?.external === true,
-      意见折叠: page.html.includes('看了第三节') && !page.text.includes('看了第三节'),
+      意见折叠:
+        /<div data-external="true"><details(?![^>]* open)[^>]*>(?:(?!<\/details>)[\s\S])*看了第三节/.test(
+          page.html,
+        ),
+      只在折叠里: page.html.split('看了第三节').length === 2,
       写明原因: page.text.includes('任务含外部内容'),
     })
   })
@@ -817,9 +821,10 @@ describe('原任务页与审查任务页', () => {
     checks({
       打开: before.status === 200,
       有审查一节: before.text.includes('审查'),
-      已开待交: before.text.includes('（reviewer） 来审'),
+      已开待交: before.text.includes('由 角色 reviewer 来审'),
       签收区: before.text.includes('审查还没交，你可以现在签收'),
-      原任务照常要签收: before.text.includes('还没有签收'),
+      原任务照常要签收:
+        before.text.includes('要你签收') && before.html.includes('data-form="sign-off"'),
       不是签收: before.text.includes('不是签收'),
     })
     // 自动开的审查：交前交后，网页、命令行和给角色的说明都写交了就自动结束，不要人确认。
@@ -846,15 +851,18 @@ describe('原任务页与审查任务页', () => {
     expect((await get(`/ui/tasks/${manual}`)).text).toContain('要你签收（交付约定里有人工确认）')
     const after = await get(`/ui/tasks/${t}`)
     checks({
-      已完成: after.text.includes('审查已完成'),
-      谁给的意见: after.text.includes('审查意见：由 角色 角色 reviewer（reviewer） 给出，不是签收'),
+      已完成: after.html.includes('data-review="done"'),
+      谁给的意见: after.text.includes('角色 reviewer 的审查意见'),
+      写明不是签收: after.text.includes('审查意见只供参考，不是签收'),
       意见原样显示: after.html.includes('没发现问题') && after.html.includes('看了第三节'),
       签收区不再写还没交: !after.text.includes('审查还没交，你可以现在签收'),
     })
     const page = await get(`/ui/tasks/${r}`)
     checks({
-      审查任务页: page.text.includes('审查已交，由 Raindown 自动结束，无需签收'),
-      写明审查对象: page.text.includes('审查对象：任务') && page.html.includes(`/ui/tasks/${t}`),
+      审查任务页: page.text.includes('审查已交，任务自动结束，无需签收'),
+      写明审查对象: new RegExp(`审的是<a [^>]*href="/ui/tasks/${t}"[^>]*>这张任务</a>`).test(
+        page.html,
+      ),
       签收一行也写无需签收: page.text.includes('无需签收') && !page.text.includes('还没有签收'),
       不列要本人确认: !page.text.includes('要本人'),
     })
@@ -958,9 +966,9 @@ test('审查改派后按实际交单人署名，原任务签收后不再提示�
   expect((await env.report(r, BB, reviewSheet(c.body.data.claim.claim_id))).status).toBe(200)
   const after = await get(`/ui/tasks/${t}`)
   checks({
-    实际持有人: waiting.text.includes('（bb） 来审'),
+    实际持有人: waiting.text.includes('由 角色 bb 来审'),
     已签收: waiting.text.includes('审查还没交') && !waiting.text.includes('你可以现在签收'),
-    署名: after.text.includes('（bb） 给出，不是签收'),
+    署名: after.text.includes('角色 bb 的审查意见') && after.text.includes('不是签收'),
   })
 })
 
@@ -984,7 +992,7 @@ test('自动开出的审查任务（9B）：任务页标只读、写明由谁的
     只读小标:
       page.html.includes('data-badge="readonly"') &&
       page.text.includes('只能通过 Raindown 查看、记录和交结果单'),
-    规则开出: page.text.includes('由角色 角色 reviewer（reviewer）的自动化规则 audit 自动开出'),
+    规则开出: page.text.includes('由角色 reviewer的自动化规则 audit 自动开出'),
     原任务不标只读: !original.html.includes('data-badge="readonly"'),
     原任务不写自动开出: !original.html.includes('data-automation-origin'),
     看板卡片标只读: cardOf(r).includes('data-badge="readonly"'),

@@ -443,7 +443,7 @@ describe('新建任务页的只读', () => {
     checks({
       有只读勾选: form.html.includes('name="readonly"'),
       说明: form.text.includes('指给能读外部内容的角色时必须勾'),
-      标出外读角色: form.text.includes('外部读者（fr） · 能读外部内容，只接只读任务'),
+      标出外读角色: form.text.includes('外部读者 · 能读外部内容，只接只读任务'),
     })
     const before = tasksNow(e)
     const fields = {
@@ -464,6 +464,7 @@ describe('新建任务页的只读', () => {
       ),
       保留目标: bad.html.includes('看看昨天的告警'),
       保留执行人: /<option value="fr" selected/.test(bad.html),
+      更多设置已展开: /<details(?=[^>]* open)[^>]*id="nt-more"/.test(bad.html),
       没建任务: tasksNow(e) === before,
     })
     const good = await e.post('/ui/tasks', {

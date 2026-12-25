@@ -666,18 +666,18 @@ describe('从故障一路点到成效', () => {
       from_task: triageTask.id,
     })
     expect(external.status).toBe(201)
-    // 第一跳：分诊任务页上"这张任务提出的建议"。
+    // 第一跳：分诊任务页上"它提出的建议"。
     const t1 = await page(c, `/ui/tasks/${triageTask.id}`)
-    expect(t1.text).toContain('这张任务提出的建议')
-    // 待批的建议写"等你批准"；这一节放在交付约定和领取记录这些参考信息之前。
-    expect(t1.html).toMatch(/data-suggestion="[^"]+"[\s\S]*?等你批准/)
+    expect(t1.text).toContain('它提出的建议')
+    // 待批的建议写"等你 · 批准"；这一节放在交付约定和领取记录这些参考信息之前。
+    expect(t1.html).toMatch(/data-suggestion="[^"]+"[\s\S]*?data-status="waiting">等你 · 批准/)
     expect(t1.html.indexOf('data-section="task-suggestions"')).toBeLessThan(
-      t1.html.indexOf('<h2>交付约定</h2>'),
+      t1.html.indexOf('data-section="deliverable"'),
     )
     expect(t1.text).toContain('含外部内容的建议')
     expect(t1.html).not.toContain('外来目标')
     const sugHref = linkTo(t1.html, /^\/ui\/suggestions\//).find((h) =>
-      t1.html.includes(`href="${h}">把健康检查超时调到 5 秒</a>`),
+      new RegExp(`<a href="${h}"[^>]*>把健康检查超时调到 5 秒</a>`).test(t1.html),
     )
     if (!sugHref) throw new Error('分诊任务页上没有建议的链接')
     // 第二跳：建议页，批准。
@@ -704,7 +704,7 @@ describe('从故障一路点到成效', () => {
       '相关决策的成效 观察中 健康检查超时调到 5 秒 已统计 0/1 天 · 12 月 23 日判定',
     )
     expect(t2.html.indexOf('data-section="task-outcomes"')).toBeLessThan(
-      t2.html.indexOf('<h2>交付约定</h2>'),
+      t2.html.indexOf('data-section="deliverable"'),
     )
     const [ocHref] = linkTo(t2.html, /^\/ui\/outcomes\//)
     if (!ocHref) throw new Error('修复任务页上没有成效的链接')
