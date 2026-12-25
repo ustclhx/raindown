@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { cn } from '../cn.ts'
+import { type Marked, markAttribute } from '../marks.ts'
 
 /** 勾选框、单选共用：整行都能点，触屏上不小于 44 像素。 */
 export const choiceRow = cn(
@@ -9,7 +10,7 @@ export const choiceMark = cn(
   'mt-0.5 size-4 shrink-0 cursor-pointer accent-active focus-ring invalid-ring touch:mt-0',
 )
 
-export interface CheckboxProps {
+export interface CheckboxProps extends Marked {
   name: string
   /** 勾上时提交的值，默认 `on`。 */
   value?: string
@@ -25,13 +26,14 @@ export interface CheckboxProps {
 }
 
 /** 勾选框（原生元素），标签在右边。 */
-export function Checkbox({ label, help, invalid, className, ...props }: CheckboxProps) {
+export function Checkbox({ label, help, invalid, mark, className, ...props }: CheckboxProps) {
   return (
     <label data-slot="checkbox" className={cn(choiceRow, className)}>
       <input
         type="checkbox"
         aria-invalid={invalid || undefined}
         {...props}
+        {...markAttribute(mark)}
         className={choiceMark}
       />
       <span className="flex flex-col">

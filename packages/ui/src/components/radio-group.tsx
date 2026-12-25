@@ -1,5 +1,6 @@
 import { type ReactNode, useId } from 'react'
 import { cn } from '../cn.ts'
+import { type Marked, markAttribute } from '../marks.ts'
 import { choiceMark, choiceRow } from './checkbox.tsx'
 import { FieldError } from './field.tsx'
 
@@ -7,14 +8,14 @@ export interface RadioGroupProps {
   name: string
   /** 这一组在选什么。 */
   legend: ReactNode
-  options: {
+  options: ({
     value: string
     label: ReactNode
     /** 选它会怎样；看名字就懂的不写。 */
     help?: ReactNode
     id?: string
     disabled?: boolean
-  }[]
+  } & Marked)[]
   defaultValue?: string
   /** 没选或选错了，怎么改。 */
   error?: ReactNode
@@ -54,6 +55,7 @@ export function RadioGroup({
             required={required}
             disabled={o.disabled}
             aria-invalid={error ? true : undefined}
+            {...markAttribute(o.mark)}
             className={cn(choiceMark, 'rounded-full')}
           />
           <span className="flex flex-col">
