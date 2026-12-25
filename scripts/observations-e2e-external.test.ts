@@ -95,12 +95,18 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
     // 网页：角色页上"建任务"是禁用的，照页面表单原样提交不会带上它；绕过页面硬加 task_create 同样 422、文件与提交不变。
     const web = await webSession(w)
     const rolePage = await web.get('/ui/roles/feed-reader')
-    const edit = pageForm(rolePage.html, '/ui/roles/feed-reader')
+    /** 角色页上改设置的那张表单（同一个地址还有选配置、改叫醒方式的表单）。 */
+    const editForm = (html: string) =>
+      pageForm(
+        html.slice(html.lastIndexOf('<form', html.indexOf('data-form="role-edit"'))),
+        '/ui/roles/feed-reader',
+      )
+    const edit = editForm(rolePage.html)
     const createBox = edit?.controls.find((c) => c.name === 'can' && c.value === 'task_create')
     expect([
       rolePage.status,
       createBox?.disabled,
-      rolePage.html.includes('value="task_create" disabled=""/>建任务</label>'),
+      /value="task_create"[^>]* disabled=""/.test(rolePage.html),
       edit?.fields.some(([k, v]) => k === 'can' && v === 'task_create'),
     ]).toEqual([200, true, true, false])
     const forced = await web.post(
@@ -133,12 +139,9 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
     const renamed = treeDigest(config)
     const webRename = await web.post(
       '/ui/roles/feed-reader',
-      withField(
-        pageForm((await web.get('/ui/roles/feed-reader')).html, '/ui/roles/feed-reader')?.fields ??
-          [],
-        'name',
-        ['外部阅读'],
-      ),
+      withField(editForm((await web.get('/ui/roles/feed-reader')).html)?.fields ?? [], 'name', [
+        '外部阅读',
+      ]),
     )
     expect([webRename.status, treeDigest(config) === renamed]).toEqual([303, false])
 

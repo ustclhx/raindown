@@ -15,7 +15,7 @@ import { PRIVATE_NETWORK_DOC } from '../src/ui/role-views.tsx'
 import { webWording } from '../src/ui/wording.tsx'
 import { cleanRoots, credId, principalPath, roleSecret } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
-import { cardHtml, unescapeHtml } from './ui-fixtures.ts'
+import { cardHtml, keyValue, startTrial, unescapeHtml } from './ui-fixtures.ts'
 import {
   finished,
   type Json,
@@ -237,12 +237,14 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
     const page = await web.get('/ui/roles/aa')
     const wakeHtml = section(page.html, 'wake')
     checks({
-      有第四步: wakeHtml.includes('④ 叫醒方式'),
+      有第四步: /<h3[^>]*>叫醒方式<\/h3>/.test(wakeHtml),
       现在是自己来: wakeHtml.includes('data-wake-current="self"'),
       自己来时没有试一次叫醒: !wakeHtml.includes('data-form="wake-test"'),
       输入框没有预填: !/name="wake_url"[^>]*value="[^"]+"/.test(page.html),
       选项默认保持不变: /value="keep"[^>]*checked/.test(page.html),
-      命令一栏有危险提示: page.html.includes('只登记你信任的程序：它会以你的身份在这台电脑上运行'),
+      命令一栏有危险提示: /只登记你信任的程序<\/p><div[^>]*>它会以你的身份在这台电脑上运行/.test(
+        page.html,
+      ),
     })
 
     const saved = await web.post('/ui/roles/aa', {
@@ -258,9 +260,10 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
     ).toBe(true)
     const after = await web.get(saved.location ?? '')
     checks({
-      写明叫醒方式改了: section(after.html, 'wake').includes(
-        '叫醒方式已保存。之后发通知时使用新设置，已在等待的任务不重新计时。',
-      ),
+      写明叫醒方式改了:
+        /叫醒方式已保存。<\/p><div[^>]*>之后发通知时使用新设置，已在等待的任务不重新计时。/.test(
+          section(after.html, 'wake'),
+        ),
       显示现在的地址: section(after.html, 'wake').includes('data-wake-current="url"'),
       有试一次叫醒: section(after.html, 'wake').includes('data-form="wake-test"'),
     })
@@ -269,10 +272,9 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
     checks({ 试完回到叫醒一节: tried.status === 303 && !!tried.location?.endsWith('#wake') })
     expect(rx.count('aa')).toBe(1)
     const result = await web.get(tried.location ?? '')
-    const notice =
-      /<div class="page-notice" role="status" data-wake-test="ok"[^>]*>[\s\S]*?<\/div>/.exec(
-        result.html,
-      )?.[0]
+    const notice = /<div role="status" data-wake-test="ok"[\s\S]*?(?=<div data-wake-current)/.exec(
+      result.html,
+    )?.[0]
     checks({
       写明成功: !!notice?.includes('成功'),
       写明方式: !!notice?.includes('调用地址'),
@@ -334,6 +336,44 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     checks({ 不说叫醒改了: !shown.html.includes('叫醒方式已保存') })
   })
 
+  test('叫醒方式单独一张表单：只改叫醒，别处刚改的名字、能力都不动；没填对时也不动', async () => {
+    const { rx, h, web } = await hubWithReceiver({}, () => undefined)
+    // 表单里只有叫醒方式的几项。
+    const page = await web.get('/ui/roles/aa')
+    const form = /<form[^>]*data-form="wake"[\s\S]*?<\/form>/.exec(page.html)?.[0] ?? ''
+    const names = new Set([...form.matchAll(/ name="([^"]+)"/g)].map((m) => m[1]))
+    expect([...names].sort()).toEqual([
+      'pickup_minutes',
+      'wake_arg',
+      'wake_auth',
+      'wake_auth_kind',
+      'wake_command',
+      'wake_mode',
+      'wake_url',
+    ])
+    // 页面开着的时候，名字和能力在别处改了。
+    const renamed = await web.post(
+      '/ui/roles/aa',
+      base('aa', { name: '新名字', can: 'kb_propose' }),
+    )
+    expect(renamed.status).toBe(303)
+    const bad = await web.post('/ui/roles/aa', { wake_mode: 'url', wake_url: rx.url('aa') })
+    expect(bad.status).toBe(422)
+    const saved = await web.post('/ui/roles/aa', {
+      wake_mode: 'url',
+      wake_url: rx.url('aa'),
+      wake_auth_kind: 'none',
+      pickup_minutes: '5',
+    })
+    expect(saved.status).toBe(303)
+    expect(
+      isDeepStrictEqual(await wakeOfFile(h, 'aa'), { url: rx.url('aa'), pickup_minutes: 5 }),
+    ).toBe(true)
+    const after = (await web.get('/ui/roles/aa')).html
+    expect(after).toMatch(/<h1[^>]*>新名字<\/h1>/)
+    expect(after).toMatch(/value="kb_propose"[^>]* checked/)
+  })
+
   test('改成自己来再改回调用地址；只改等待时长；自己来时只改时长被拒并说明', async () => {
     const { rx, h, web } = await hubWithReceiver()
     expect((await web.post('/ui/roles/aa', { ...base('aa'), wake_mode: 'self' })).status).toBe(303)
@@ -384,6 +424,61 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     })
     checks({ '422': bad.status === 422, 页面里没有样本: !bad.html.includes(sample) })
     expect((await wakeOfFile(h, 'aa')) === undefined).toBe(true)
+  })
+})
+
+describe('普通地址不进页面', () => {
+  test('只写已设置和域名，路径、参数、端口都没有；留空是不变，换地址要重新选密钥，没填对时提醒重填', async () => {
+    const token = 'path-part-4c1d'
+    const url = `https://hooks.example.com:8443/in/${token}?key=${token}`
+    const { h, web } = await hubWithReceiver({}, () => ({
+      url,
+      authorization: 'secret://bots/hook',
+      pickup_minutes: 9,
+    }))
+    const before = await wakeOfFile(h, 'aa')
+    const page = await web.get('/ui/roles/aa')
+    const wakeHtml = section(page.html, 'wake')
+    checks({
+      写已设置和域名: keyValue(wakeHtml, '地址') === '已设置（hooks.example.com）',
+      输入框空着: /name="wake_url"[^>]*value="[^"]+"/.test(page.html) === false,
+      写明留空不变: wakeHtml.includes('placeholder="留空表示不变"'),
+    })
+    const pages = [page.html, (await web.get('/ui/roles/aa?step=4')).html]
+
+    // 地址留空、密钥不选：都不变。
+    const same = await web.post('/ui/roles/aa', { wake_mode: 'url', wake_url: ' ' })
+    expect(same.status).toBe(303)
+    expect(isDeepStrictEqual(await wakeOfFile(h, 'aa'), before)).toBe(true)
+    // 地址留空、只改密钥和时长：地址还是原来的。
+    const auth = await web.post('/ui/roles/aa', {
+      wake_mode: 'url',
+      wake_url: '',
+      wake_auth_kind: 'none',
+      pickup_minutes: '12',
+    })
+    expect(auth.status).toBe(303)
+    const plain = { url, pickup_minutes: 12 }
+    expect(isDeepStrictEqual(await wakeOfFile(h, 'aa'), plain)).toBe(true)
+    // 填了新的普通地址却没选密钥：不保存，不回填，提醒重填；这时留空交不会悄悄当成改好了。
+    const typed = `https://hooks.example.com/new/${token}`
+    const bad = await web.post('/ui/roles/aa', { wake_mode: 'url', wake_url: typed })
+    pages.push(bad.html, (await web.get(auth.location ?? '')).html)
+    checks({
+      没保存: bad.status === 422,
+      提醒重填: bad.html.includes(
+        '刚才填的地址不会显示在页面上，请重新填一遍。留空的话，还是原来的地址。',
+      ),
+      文件没变: isDeepStrictEqual(await wakeOfFile(h, 'aa'), plain),
+      哪一页都没有路径和参数: pages.every((html) => !html.includes(token)),
+      哪一页都没有端口: pages.every((html) => !html.includes('8443')),
+    })
+    // 现在不是调用地址的：没有可以不变的，必须填。
+    const none = await web.post('/ui/roles/bb', { wake_mode: 'url', wake_url: '' })
+    checks({
+      自己来时必须填: none.status === 422 && none.html.includes('请填要调用的地址。'),
+      自己来没有被改: (await wakeOfFile(h, 'bb')) === undefined,
+    })
   })
 })
 
@@ -577,7 +672,8 @@ describe('试一次叫醒：忙、没登记、正在停止、对方失败', () =
 
   test('对方回 500：照样回到角色页（200），写明结果码和排查提示，不显示对方回的内容', async () => {
     const { rx, web } = await hubWithReceiver()
-    rx.respond('aa', 500)
+    const reply = 'receiver-said-7f3a'
+    rx.respond('aa', 500, reply)
     const failed = await web.post('/ui/roles/aa/wake-test')
     expect(failed.status).toBe(303)
     const shown = await web.get(failed.location ?? '')
@@ -589,7 +685,7 @@ describe('试一次叫醒：忙、没登记、正在停止、对方失败', () =
         box.includes('data-result="http_500"') && !visibleText(box).includes('http_500'),
       有排查提示: box.includes('地址回了 500：请在接收的一方查看它为什么没有接受这次请求'),
       中枢写成Raindown: !box.includes('中枢'),
-      没有对方回的内容: !box.includes('ok'),
+      没有对方回的内容: ![failed.html, shown.html].some((html) => html.includes(reply)),
     })
     expect(rx.count('aa')).toBe(1)
   })
@@ -622,7 +718,8 @@ describe('叫醒设置只给本人看', () => {
     const role = await web.get('/ui/roles/aa')
     const wakeHtml = section(role.html, 'wake')
     checks({
-      角色页有地址: unescapeHtml(wakeHtml).includes(addr),
+      角色页只写设置了和域名: keyValue(wakeHtml, '地址') === '已设置（127.0.0.1）',
+      角色页没有整条地址: !unescapeHtml(role.html).includes(addr),
       提示取不到密钥: wakeHtml.includes('data-wake-secret='),
       写明密钥的位置: wakeHtml.includes('wake/aa'),
       最近记录里有这张任务: wakeHtml.includes(`href="/ui/tasks/${id}"`),
@@ -634,7 +731,7 @@ describe('叫醒设置只给本人看', () => {
 describe('试单页的叫醒情况', () => {
   test('收通知的角色：领取晚于开始发送写"是"，并给出先后；自己来的角色写不适用', async () => {
     const { rx, h, web } = await hubWithReceiver()
-    const started = await web.post('/ui/roles/aa/trials')
+    const started = await startTrial(web, 'aa')
     expect(started.status).toBe(303)
     const run = /\/trials\/([^/?#]+)/.exec(started.location ?? '')?.[1] ?? ''
     await rx.nth('aa', 1)
@@ -653,7 +750,7 @@ describe('试单页的叫醒情况', () => {
       没有地址: !page.html.includes(rx.url('aa')),
     })
 
-    const bb = await web.post('/ui/roles/bb/trials')
+    const bb = await startTrial(web, 'bb')
     const bbPage = await web.get(bb.location ?? '')
     checks({ 自己来写不适用: bbPage.html.includes('data-trial-wake="not_applicable"') })
   })
@@ -817,10 +914,11 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     checks({
       自己来时没有只改等待时长: !selfWake.includes('value="minutes"'),
       自己来的选项写全: selfWake.includes('自己来：不通知它，由它自己来查、来领'),
-      第三步两张卡: self.html.includes('③ 凭据') && self.html.includes('③ 连法：复制工具的配置'),
+      第三步两张卡:
+        /<h3[^>]*>凭据<\/h3>/.test(self.html) && /<h3[^>]*>复制工具的配置<\/h3>/.test(self.html),
     })
     // 试单开始时 bb 还是自己来，之后改成收通知：试单页写这次没有叫醒。
-    const trial = await web.post('/ui/roles/bb/trials')
+    const trial = await startTrial(web, 'bb')
     expect(trial.status).toBe(303)
     expect(
       (
@@ -896,7 +994,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     checks({
       '422': bad.status === 422,
       页顶说明: bad.html.includes('叫醒方式有一项没填对，还没有保存。'),
-      链到叫醒一节: /<a href="#wake">[^<]*④ 叫醒方式/.test(bad.html),
+      链到叫醒一节: /<a href="#wake"[^>]*>[^<]*叫醒方式/.test(bad.html),
       红字先说网址本身就是钥匙的:
         /网址本身就能叫醒 bot 时，先[^。]*。普通地址请选要不要带密钥/.test(bad.html),
     })

@@ -45,8 +45,8 @@ export interface WakeReceiver {
   expectAuth(role: string, value: string | null): void
   /** 下一个到达的请求先挂起，直到调用返回的函数（受控的完成信号）。 */
   hold(role: string): () => void
-  /** 之后这个角色的请求都回这个状态码（缺省 200）。 */
-  respond(role: string, status: number): void
+  /** 之后这个角色的请求都回这个状态码（缺省 200）；给了 `body` 就回这段内容（缺省 `ok`）。 */
+  respond(role: string, status: number, body?: string): void
   stop(): void
 }
 
@@ -55,7 +55,7 @@ export function startReceiver(): WakeReceiver {
   const waiters: { role: string; n: number; resolve: (a: Arrival) => void }[] = []
   const expected = new Map<string, string | null>()
   const holds = new Map<string, Promise<void>>()
-  const statuses = new Map<string, number>()
+  const replies = new Map<string, { status: number; body: string }>()
   const server = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
@@ -87,7 +87,8 @@ export function startReceiver(): WakeReceiver {
         holds.delete(role)
         await held
       }
-      return new Response('ok', { status: statuses.get(role) ?? 200 })
+      const reply = replies.get(role)
+      return new Response(reply?.body ?? 'ok', { status: reply?.status ?? 200 })
     },
   })
   return {
@@ -113,8 +114,8 @@ export function startReceiver(): WakeReceiver {
       )
       return () => release()
     },
-    respond(role, status) {
-      statuses.set(role, status)
+    respond(role, status, body = 'ok') {
+      replies.set(role, { status, body })
     },
     stop: () => server.stop(true),
   }

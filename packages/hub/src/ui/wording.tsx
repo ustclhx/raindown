@@ -7,9 +7,9 @@ import type { FC } from 'react'
 const REPLACEMENTS: readonly [string | RegExp, string][] = [
   [
     /先在网页的角色页点“跑试单”，或运行 `raindown role trial start [^`]+`，/g,
-    '先点本页下面的“跑试单”，',
+    '先在角色页的“试单”一节（接入向导里是第 5 步）点“跑试单”，',
   ],
-  ['看 `--tool generic` 的通用说明', '请切换到上面的“其他 bot（通用说明）”'],
+  ['看 `--tool generic` 的通用说明', '请把上面“接哪个工具”切换到“其他”'],
   [/`raindown role credential issue [^`]+` 写出的凭据文件/g, '上面签发后保存的凭据文件'],
   ['网络入口只监听本机', '网络入口只能从这台电脑访问'],
   ['这个入口只在本机监听', '这个入口只能从这台电脑访问'],

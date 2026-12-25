@@ -588,20 +588,20 @@ describe('角色页：经验与两项能力', () => {
     const edit = await open(e, '/ui/roles/curator')
     const create = await open(e, '/ui/roles/new/start')
     const label = (html: string, cap: string) =>
-      new RegExp(`<label[^>]*data-can="${cap}"[^>]*>[\\s\\S]*?</label>`).exec(html)?.[0] ?? ''
+      new RegExp(`<label[^>]*><input[^>]*data-can="${cap}"[^>]*>[\\s\\S]*?</label>`).exec(
+        html,
+      )?.[0] ?? ''
     const note = '不能读外部内容的角色不能开“写外部调研”'
     checks({
       修改页提知识修改: visibleText(label(edit.html, 'kb_propose')).includes('提知识修改'),
-      修改页写外部调研变灰:
-        label(edit.html, 'kb_research').includes('class="muted"') &&
-        label(edit.html, 'kb_research').includes('disabled'),
+      修改页写外部调研变灰: label(edit.html, 'kb_research').includes('disabled=""'),
       修改页写明原因: edit.text.includes(note),
       新建页写明原因: create.text.includes(note),
       新建页有写外部调研: visibleText(label(create.html, 'kb_research')).includes('写外部调研'),
     })
     // 正向对照：能读外部内容的角色（fr）修改页里"写外部调研"能选。
     const fr = await open(e, '/ui/roles/fr')
-    expect(label(fr.html, 'kb_research').includes('disabled')).toBe(false)
+    expect(label(fr.html, 'kb_research').includes('disabled=""')).toBe(false)
   })
 })
 

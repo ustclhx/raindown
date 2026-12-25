@@ -496,7 +496,7 @@ describe('角色', () => {
       有选项: wizard.html.includes('id="r-reads-external"'),
       原因写好: wizard.html.includes('能读外部内容的角色不能开“建任务”'),
       // 变灰随勾选状态走、由样式表处理：新建表单里"建任务"不预先禁用，免得取消"能读外部内容"后还点不了
-      建任务没预先禁用: /id="r-can-task_create"(?![^>]*disabled)/.test(wizard.html),
+      建任务没预先禁用: /id="r-can-task_create"(?![^>]* disabled=)/.test(wizard.html),
     })
     const base = {
       id: 'feed',
@@ -524,10 +524,7 @@ describe('角色', () => {
       文件里有查数据: file.includes('data_query'),
       角色页只显示: role.text.includes('能读外部内容（建好后不能改，要换请新建角色）'),
       没有开关: !role.html.includes('name="reads_external"'),
-      建任务变灰且不能勾:
-        /<label[^>]*class="muted"[^>]*data-can="task_create"[^>]*>\s*<input[^>]*disabled/.test(
-          role.html,
-        ),
+      建任务变灰且不能勾: /<input[^>]*data-can="task_create"[^>]* disabled=""/.test(role.html),
     })
     // 修改时保存（不带这一项）：能力照旧、能读外部内容不变。
     const saved = await e.post('/ui/roles/feed', {
@@ -560,7 +557,7 @@ describe('角色', () => {
     const role = await page(e, '/ui/roles/bot')
     checks({
       写明: role.text.includes('不读外部内容（建好后不能改，要换请新建角色）'),
-      建任务可勾: /data-can="task_create"[^>]*>\s*<input(?![^>]*disabled)[^>]*checked/.test(
+      建任务可勾: /<input(?=[^>]*data-can="task_create")(?![^>]* disabled=)[^>]* checked=/.test(
         role.html,
       ),
       不是自动化区之外的角色没有自动化区: role.html.includes('data-section="automation"'),

@@ -96,7 +96,9 @@ export function refsShown(file: string, text: string): string[] {
     if (ts.isJsxAttribute(n) && n.initializer && ts.isJsxExpression(n.initializer)) {
       const key = n.name.getText()
       const tag = n.parent.parent.tagName.getText()
-      const shown = SHOWN_KEYS.has(key) || (key === 'value' && /^[A-Z]/.test(tag))
+      // `Checkbox` 是勾选框：它的 value 只随表单提交，页面上看到的是 label。
+      const shown =
+        SHOWN_KEYS.has(key) || (key === 'value' && /^[A-Z]/.test(tag) && tag !== 'Checkbox')
       if (shown && n.initializer.expression && showsRef(n.initializer.expression)) hit(n)
     }
     if (ts.isPropertyAssignment(n)) {
@@ -146,6 +148,7 @@ describe('网页上的项目写名称，不写标识', () => {
       '<p>{r.workspaces.join("、")}</p>',
       '<p>{row.workspace ?? "全局"}</p>',
       '<ReadOnly value={values.workspace} />',
+      '<Checkbox value={ws} label={ws} />',
       '<X rows={[{ label: "项目", value: ws }]} />',
       '<p>{ref.replace("ws/", "")}</p>',
       '<p>{say(`已不能进项目 ${workspace}`)}</p>',
@@ -159,6 +162,7 @@ describe('网页上的项目写名称，不写标识', () => {
       '<pre>raindown ws show {ws}</pre>',
       '<h1 data-project={model.ref}>{names.of(model.ref)}</h1>',
       '<option value={ws}>{names.of(ws)}</option>',
+      '<Checkbox value={ws} label={names.of(ws)} />',
       '<Choice options={[{ value: ws, label: names.of(ws) }]} />',
       '<a href={`/ui/x?workspace=${encodeURIComponent(ws)}`}>{names.list(r.workspaces)}</a>',
     ]

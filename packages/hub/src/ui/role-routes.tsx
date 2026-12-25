@@ -5,6 +5,7 @@ import {
   AGENT_SERVICE_RE,
   AGENT_TOOLS,
   type AgentConnect,
+  boardColumn,
   CHECKERS,
   DEFAULT_AGENT_SERVICE,
   type EditRoleRequest,
@@ -44,6 +45,7 @@ import {
   type ShowRoleTrialData,
   trialPrompt,
   UNAVAILABLE_KNOWLEDGE,
+  type WakeConfig,
   type WakeSecretsStatusData,
   wakeSecretPath,
   wakeSecretRefs,
@@ -53,6 +55,7 @@ import type { Context, Hono } from 'hono'
 import type { WakeTestResult } from '../app.ts'
 import { statusOf } from '../ledger/routes.ts'
 import { type LedgerStore, openLedger } from '../ledger/store.ts'
+import { readTaskStage } from '../ledger/task-stage.ts'
 import { roleBriefOf, roleExperienceOf } from '../ledger/tasks.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import type { TrialContinuation, TrialService } from '../principals/trial.ts'
@@ -72,6 +75,8 @@ import {
   type AutomationModel,
   type ConfigModel,
   type FieldProblems,
+  HELD_STATUSES,
+  type HeldTask,
   IssuedPage,
   IssuingPage,
   type PreviewModel,
@@ -84,12 +89,17 @@ import {
   type RoleListItem,
   type RoleResult,
   RolesPage,
+  roleHref,
+  type ShownWake,
   TrialPage,
   type TrialSummary,
+  trialEnded,
+  trialHref,
   type WakeFormValues,
   type WakeModel,
   type WakeSecretState,
   WizardPage,
+  type WizardStep,
 } from './role-views.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError } from './task-shared.tsx'
@@ -112,7 +122,13 @@ export interface RolePagesDeps {
   trials: TrialService
   ledger: Pick<
     LedgerStore,
-    'roleLatestTrialRun' | 'automationDay' | 'roleExperienceRows' | 'taskSubmissions'
+    | 'roleLatestTrialRun'
+    | 'automationDay'
+    | 'roleExperienceRows'
+    | 'taskSubmissions'
+    | 'roleHeldTasks'
+    | 'taskEvents'
+    | 'taskObservation'
   >
   home: string
   registeredSecrets: RegisteredSecrets
@@ -246,6 +262,22 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     return path === null ? hide(ref) : `secret://${hide(path)}`
   }
 
+  /**
+   * 叫醒方式给页面看的样子：普通网址本身可能就能叫醒 bot，路径和参数不进页面，只给域名；
+   * 存在密钥库里的写存放位置。"secret://<路径>" 整串会被疑似密钥的规则当成赋值换掉，所以按路径单独过一遍。
+   */
+  const shownWake = (wake: ShowRoleWake): ShownWake | null => {
+    if (wake === null) return null
+    if (!('url' in wake)) return hideAll(wake)
+    return {
+      ...(wakeSecretPath(wake.url) === null
+        ? { host: URL.canParse(wake.url) ? hide(new URL(wake.url).hostname) : '' }
+        : { place: shownSecretRef(wake.url) }),
+      authorization: wake.authorization === undefined ? null : shownSecretRef(wake.authorization),
+      pickup_minutes: wake.pickup_minutes,
+    }
+  }
+
   // ---------- 一次性结果与签发随机值（只在内存里，重启清空） ----------
 
   const results = new Map<string, { at: number; value: Stored }>()
@@ -273,16 +305,28 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     | { role: string; state: 'fresh' | 'pending' | 'failed' }
     | { role: string; state: 'done'; credential: string; file: string | null }
   const onces = new Map<string, Once>()
-  const newOnce = (role: string): string => {
-    while (onces.size >= ONCE_MAX) {
-      const oldest = onces.keys().next().value
+  /** 发一个新的随机值；最多留 `ONCE_MAX` 个，先发的先忘。 */
+  const issueOnce = <T,>(map: Map<string, T>, fresh: T): string => {
+    while (map.size >= ONCE_MAX) {
+      const oldest = map.keys().next().value
       if (oldest === undefined) break
-      onces.delete(oldest)
+      map.delete(oldest)
     }
     const value = randomBytes(16).toString('hex')
-    onces.set(value, { role, state: 'fresh' })
+    map.set(value, fresh)
     return value
   }
+
+  /**
+   * 试单表单的一次性随机值：同一张表单不管交几次（双击、刷新、后退重发）都只开一轮，后来的等第一次的结果。
+   * `seen` 是打开页面时最近的那一轮：之后又开了别的一轮时不能悄悄结束它。
+   */
+  type TrialOnce = {
+    role: string
+    seen: string | null
+    started: ReturnType<TrialService['start']> | null
+  }
+  const trialOnces = new Map<string, TrialOnce>()
 
   // ---------- 公共部分 ----------
 
@@ -295,6 +339,10 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       message: '这个角色不存在，可能已经被删除了。请回到角色列表看看现在有哪些角色。',
       problems: [],
     })
+
+  /** 有没有能用的凭据：没有就领不了任务，也跑不了试单。 */
+  const hasCredential = (credentials: readonly { revoked_at: string | null }[]) =>
+    credentials.some((cr) => cr.revoked_at === null)
 
   /** 列表与详情共用：类别按已锁定的显示；文件里的类别与锁定的不一致时标出冲突。 */
   const kindDisplay = (summary: RoleSummaryView) => {
@@ -336,8 +384,40 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return handler(c, form.data)
     })
 
-  const roleHref = (id: string, ticket?: string) =>
-    `/ui/roles/${encodeURIComponent(id)}${ticket ? `?result=${ticket}` : ''}`
+  /** 地址里带的向导第几步：第 1–5 步在角色页的地址上，第 6 步是试单结果页。没带或写错的按整张角色页出。 */
+  const stepOf = (c: Context): WizardStep | null => {
+    const step = c.req.query('step') ?? ''
+    return /^[1-5]$/.test(step) ? (Number(step) as WizardStep) : null
+  }
+  /** 成功之后回到哪：在向导里回到那一步，不在就回角色页的那一节；带上一次性结果的编号。 */
+  const backTo = (id: string, ticket: string, step: WizardStep | null, anchor = '') => {
+    const base = roleHref(id, step)
+    return `${base}${step === null ? '?' : '&'}result=${ticket}${step === null ? anchor : ''}`
+  }
+
+  /** 手里没结束的任务：状态用看板的分法，受阻的单独标成卡住；要你管的在前。 */
+  const heldTasks = (id: string): HeldTask[] =>
+    deps.ledger
+      .roleHeldTasks(id)
+      .map(({ task, due_at }): HeldTask => {
+        const stage = readTaskStage(deps.ledger, task)
+        const column = boardColumn(task, stage)
+        return {
+          id: task.id,
+          goal: task.contract.goal,
+          status:
+            stage === 'stalled'
+              ? 'stuck'
+              : column === 'waiting_you'
+                ? 'waiting'
+                : column === 'todo'
+                  ? 'todo'
+                  : 'doing',
+          workspace: task.workspace,
+          due_at,
+        }
+      })
+      .sort((a, b) => HELD_STATUSES.indexOf(a.status) - HELD_STATUSES.indexOf(b.status))
 
   // ---------- 表单 ↔ 服务 ----------
 
@@ -401,11 +481,11 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
 
   // ---------- 角色列表 ----------
 
-  const trialSummary = async (id: string): Promise<TrialSummary | null> => {
+  const trialSummary = async (id: string): Promise<TrialSummary | 'unreadable' | null> => {
     const run = deps.ledger.roleLatestTrialRun(id)
     if (run === null) return null
     const shown = await deps.trials.show(id, run)
-    if (!shown.ok) return null
+    if (!shown.ok) return 'unreadable'
     const t = shown.data
     return {
       run_id: t.run_id,
@@ -418,7 +498,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     if (!gate.authed(c)) return gate.login(c)
     const listed = await deps.principals.list()
     const projects = await projectNames()
-    const roles: RoleListItem[] = listed.ok
+    const roles: RoleListItem[] | null = listed.ok
       ? await Promise.all(
           listed.data.roles.map(async (r) => {
             const shown = kindDisplay(r)
@@ -427,16 +507,19 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
             return {
               id: r.id,
               name: r.role?.name ?? null,
-              kind: shown.kind,
               workspaces: r.role?.workspaces ?? [],
               problems,
               active_credentials: r.active_credentials,
+              last_used_at: r.last_used_at,
+              held: heldTasks(r.id),
               // 试单进度只看账本，角色文件有问题时也照实显示。
               trial: await trialSummary(r.id),
             }
           }),
         )
-      : []
+      : null
+    // 最近来过的在前，从没来过的在最后。
+    roles?.sort((a, b) => (b.last_used_at ?? '').localeCompare(a.last_used_at ?? ''))
     const bots = (await deps.botsSection?.()) ?? null
     return gate.page(
       c,
@@ -509,7 +592,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         // 只在新建时定下（D11）；不勾就是不读外部内容。能力组合由服务核对，被拒不写文件。
         ...(values.reads_external ? { reads_external: true } : {}),
       })
-      if (r.ok) return c.redirect(roleHref(r.data.role.id), 303)
+      if (r.ok) return c.redirect(roleHref(r.data.role.id, 2), 303)
       const problems = fieldProblems(r.error)
       // 新建表单上两项都勾着被拒：按勾选框的说法写怎么改（命令行与修改页用核心那一句）。
       const can = problems.get('can')
@@ -623,6 +706,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       url,
       tool,
       service: safeService,
+      opened: ['connect', 'tool', 'credential', 'service'].some(
+        (k) => c.req.query(k) !== undefined,
+      ),
       link_service:
         serviceOk && safeService === service && service !== DEFAULT_AGENT_SERVICE ? service : null,
       credential: chosen ? hide(chosen.id) : null,
@@ -724,6 +810,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     roleId: string,
     trial: ShowRoleTrialData,
     place: 'role' | 'trial',
+    ready: boolean,
   ): Promise<{ prompt: string | null; stopped: string | null; mustRerun: boolean }> => {
     const none = { prompt: null, stopped: null, mustRerun: false }
     const cont = await deps.trials.continuation(roleId, trial.run_id)
@@ -736,7 +823,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         mustRerun: cont.data.reason === 'credential_revoked',
       }
     }
-    if (hide(trial.main_task_id) !== trial.main_task_id) return none
+    // 没有能用的凭据时发给工具也做不了，页面上请人先去签发。
+    if (!ready || hide(trial.main_task_id) !== trial.main_task_id) return none
     return { prompt: trialPrompt(trial.main_task_id), stopped: null, mustRerun: false }
   }
 
@@ -877,27 +965,18 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       )
     }
     const active = credentials.filter((cr) => cr.revoked_at === null)
+    // 角色文件有问题时向导走不下去：出整张角色页，那里写着怎么改。
+    const step = problems.length > 0 ? null : stepOf(c)
     const guide = trial
-      ? await trialGuide(id, trial, 'role')
+      ? await trialGuide(id, trial, 'role', hasCredential(credentials))
       : { prompt: null, stopped: null, mustRerun: false }
     // 叫醒方式（D7、D12）：只在这个本人看的页面上显示设置和最近记录；角色文件有问题时不显示这一步。
     const secrets = wakeSecretStates(id, currentWake)
     const wake: WakeModel | null =
       role && summary.problems.length === 0
         ? {
-            ...hideAll({ current: currentWake, recent: recent_wakes }),
-            // "secret://<路径>" 整串会被疑似密钥的规则当成赋值换掉；它只是存放位置，这里按路径单独过一遍再显示。
-            ...(currentWake && 'url' in currentWake
-              ? {
-                  current: {
-                    ...currentWake,
-                    url: shownSecretRef(currentWake.url),
-                    ...(currentWake.authorization === undefined
-                      ? {}
-                      : { authorization: shownSecretRef(currentWake.authorization) }),
-                  },
-                }
-              : {}),
+            current: shownWake(currentWake),
+            recent: hideAll(recent_wakes),
             secrets,
             secretsOk:
               secrets.length === 0 && !!deps.wakeSecrets && wakeSecretRefs(currentWake).length > 0,
@@ -913,6 +992,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         problems,
         values,
         kindLocked: lockedKind !== null,
+        step,
+        last_used_at: summary.last_used_at,
+        held: heldTasks(id),
         projects,
         credentials,
         preview: role ? await preview(role) : null,
@@ -943,12 +1025,13 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       // 配置与试单提示词是要原样复制的文字：不整段遮蔽，生成前已逐项检查过输入。
       config: configModel(c, role, active),
       wake,
-      trial: { latest: hideAll(trial), ...guide },
+      trial: { latest: hideAll(trial), unreadable: latest !== null && !latest.ok, ...guide },
       issueNote: hide(extra.note ?? ''),
       revokeRetry: extra.revokeRetry ?? null,
       error: extra.error ?? null,
       editProblems: extra.problems ?? new Map(),
-      once: newOnce(id),
+      once: issueOnce(onces, { role: id, state: 'fresh' }),
+      trialOnce: issueOnce(trialOnces, { role: id, seen: latestRun, started: null }),
       now: deps.now(),
     }
     return gate.page(c, <RoleDetailPage model={model} />, status)
@@ -997,6 +1080,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
    */
   const wakeInputOf = (
     w: WakeFormValues,
+    now: WakeConfig | undefined,
   ): { ok: true; input: WakeInput } | { ok: false; problem: string } => {
     const mode = w.mode as WakeMode
     const minutesText = w.pickup_minutes
@@ -1011,16 +1095,23 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         return { ok: true, input: {} }
       case 'self':
         return { ok: true, input: { wake_self: true } }
-      case 'url':
-        return {
-          ok: true,
-          input: {
-            wake_url: w.url.trim(),
-            ...(w.auth_kind === 'none' ? { wake_no_auth: true } : {}),
-            ...(w.auth_kind === 'secret' ? { wake_auth: w.auth.trim() } : {}),
-            ...pickup,
-          },
-        }
+      case 'url': {
+        const typed = w.url.trim()
+        // 页面不带出原来的地址：留空就是不变，密钥也没选时一起不变。
+        const kept = typed === '' && now && 'url' in now ? now : null
+        if (typed === '' && kept === null) return { ok: false, problem: '请填要调用的地址。' }
+        const auth =
+          w.auth_kind === 'none'
+            ? { wake_no_auth: true }
+            : w.auth_kind === 'secret'
+              ? { wake_auth: w.auth.trim() }
+              : kept === null
+                ? {}
+                : kept.authorization === undefined
+                  ? { wake_no_auth: true }
+                  : { wake_auth: kept.authorization }
+        return { ok: true, input: { wake_url: kept?.url ?? typed, ...auth, ...pickup } }
+      }
       case 'command': {
         if (w.command.trim() === '') {
           return { ok: false, problem: '请填要运行的程序（以 / 开头的完整路径）。' }
@@ -1110,8 +1201,13 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       if (unknownFields(form, allowed).length > 0 || wakeForm === null) {
         return detail(c, id, 400, { error: badForm(), values })
       }
+      const step = stepOf(c)
+      // "叫醒方式"是单独一张表单，只交它自己的几项：角色的其他设置一样都不改。
+      const wakeOnly =
+        form.has('wake_mode') &&
+        [...form.keys()].every((k) => (WAKE_FORM_FIELDS as readonly string[]).includes(k))
       const minutes = minutesOf(values.claim_minutes)
-      if (!minutes.ok || minutes.value === undefined) {
+      if (!wakeOnly && (!minutes.ok || minutes.value === undefined)) {
         return detail(c, id, 422, {
           error: { code: 'invalid_role', message: '有一项没填对，还没有保存。', problems: [] },
           values,
@@ -1119,7 +1215,15 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
           wakeForm: safeWakeForm(wakeForm),
         })
       }
-      const wake = wakeInputOf(wakeForm)
+      // 填过的普通地址不写回页面。留空又表示不变，不说清就会以为改成了，其实还是原来的。
+      const oldWake = current.state === 'ok' ? current.principal.wake : undefined
+      const lostUrl =
+        wakeForm.mode === 'url' && wakeForm.url.trim() !== '' && safeWakeForm(wakeForm).url === ''
+          ? [
+              `刚才填的地址不会显示在页面上，请重新填一遍。${oldWake && 'url' in oldWake ? '留空的话，还是原来的地址。' : ''}`,
+            ]
+          : []
+      const wake = wakeInputOf(wakeForm, oldWake)
       if (!wake.ok) {
         return detail(c, id, 422, {
           error: {
@@ -1127,18 +1231,22 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
             message: '叫醒方式有一项没填对，还没有保存。',
             problems: [],
           },
-          values,
+          ...(wakeOnly ? {} : { values }),
           wakeForm: safeWakeForm(wakeForm),
-          wakeProblems: [wake.problem],
+          wakeProblems: [wake.problem, ...lostUrl],
         })
       }
       // 与命令行、接口同一个修改入口：叫醒选项由服务里的 applyWakeEdit 组装（D7）。
       const r = await deps.principals.edit(id, {
-        name: values.name,
-        kind: values.kind,
-        workspaces: values.workspaces,
-        can: values.can,
-        claim_minutes: minutes.value,
+        ...(wakeOnly || !minutes.ok || minutes.value === undefined
+          ? {}
+          : {
+              name: values.name,
+              kind: values.kind,
+              workspaces: values.workspaces,
+              can: values.can,
+              claim_minutes: minutes.value,
+            }),
         ...wake.input,
       })
       if (!r.ok) {
@@ -1149,20 +1257,23 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
             wakeProblems.length > 0 && r.error.code !== 'invalid_role'
               ? { code: r.error.code, message: '叫醒方式有一项没填对，还没有保存。', problems: [] }
               : pageError(r.error),
-          values,
-          problems: fieldProblems(r.error),
+          ...(wakeOnly ? {} : { values, problems: fieldProblems(r.error) }),
           wakeForm: safeWakeForm(wakeForm),
-          wakeProblems,
+          wakeProblems: wakeProblems.length > 0 ? [...wakeProblems, ...lostUrl] : [],
         })
       }
       await deps.settle?.()
       const wakeChanged = wakeForm.mode !== 'keep'
+      // 向导第 4 步选"保持不变"：什么都没改，直接到下一步。
+      if (step === 4 && wakeOnly && !wakeChanged) return c.redirect(roleHref(id, 5), 303)
       const ticket = keep({
         kind: 'result',
         role: id,
         result: { kind: 'edited', affected: r.data.affected, wakeChanged },
       })
-      return c.redirect(`${roleHref(id, ticket)}${wakeChanged ? '#wake' : ''}`, 303)
+      // 向导第 1 步改完接着看预览，第 4 步保存完接着跑试单；其余留在原来那一步。
+      const next = step === 1 ? 2 : step === 4 && wakeOnly ? 5 : step
+      return c.redirect(backTo(id, ticket, next, wakeChanged ? '#wake' : ''), 303)
     },
     ROLE_EDIT_FORM_PARTS_MAX,
   )
@@ -1185,7 +1296,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       fail(
         409,
         'wake_not_configured',
-        '这个角色现在是“自己来”，还没有收通知的设置，所以没有试。请先在“④ 叫醒方式”里选“收通知：调用一个地址”或“收通知：在这台电脑上运行一条命令”并保存，再试一次。',
+        '这个角色现在是“自己来”，还没有收通知的设置，所以没有试。请先在“叫醒方式”里选“收通知：调用一个地址”或“收通知：在这台电脑上运行一条命令”并保存，再试一次。',
       )
     if (read.state === 'invalid') {
       return fail(
@@ -1230,7 +1341,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         hint: webWording(wakeTestHint(outcome.method, outcome.result, outcome)),
       },
     })
-    return c.redirect(`${roleHref(id, ticket)}#wake`, 303)
+    return c.redirect(backTo(id, ticket, stepOf(c), '#wake'), 303)
   })
 
   // ---------- 删除 ----------
@@ -1286,10 +1397,16 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       files: r.data.files_not_removed,
       affected: r.data.affected,
     })
-    return c.redirect(roleHref(id, ticket), 303)
+    return c.redirect(backTo(id, ticket, null), 303)
   })
 
   // ---------- 签发 ----------
+
+  /** 签发结果页的返回处写角色的名字；读不到时写标识。 */
+  const nameOf = async (id: string): Promise<string> => {
+    const shown = await deps.principals.show(id)
+    return hide((shown.ok ? shown.data.role.role?.name : null) ?? id)
+  }
 
   /**
    * 签发（D3、D15）：先认表单里的一次性随机值，同步标成"正在签发"后才调服务，同一个值再来（刷新、后退重发、
@@ -1312,16 +1429,22 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     }
     // 同一张表单的第一次还没结束：结果还不确定，不能说已签发，也不给配置入口。
     if (once.state === 'pending') {
-      return gate.page(c, <IssuingPage id={hide(id)} />, 202)
+      return gate.page(
+        c,
+        <IssuingPage id={hide(id)} name={await nameOf(id)} step={stepOf(c)} />,
+        202,
+      )
     }
     if (once.state === 'done') {
       return gate.page(
         c,
         <IssuedPage
           id={hide(id)}
+          name={await nameOf(id)}
           credential={hide(once.credential)}
           file={once.file ? hide(once.file) : null}
           secret={null}
+          step={stepOf(c)}
         />,
       )
     }
@@ -1350,9 +1473,11 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       c,
       <IssuedPage
         id={hide(id)}
+        name={await nameOf(id)}
         credential={hide(credential.id)}
         file={credential.file ? hide(credential.file) : null}
         secret={secret}
+        step={stepOf(c)}
       />,
     )
   })
@@ -1409,24 +1534,46 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         affected: retried ? deps.principals.affectedWithoutCredentials(id) : r.data.affected,
       },
     })
-    return c.redirect(roleHref(id, ticket), 303)
+    return c.redirect(backTo(id, ticket, stepOf(c)), 303)
   })
 
   // ---------- 试单 ----------
 
-  write('/roles/:id/trials', async (c) => {
+  write('/roles/:id/trials', async (c, form) => {
     const id = c.req.param('id') ?? ''
-    const r = await deps.trials.start(id)
+    const once = trialOnces.get(formValue(form, '_once') ?? '')
+    const refuse = (code: string, message: string) =>
+      detail(c, id, 409, { error: { code, message, problems: [] } })
+    if (!once || once.role !== id) {
+      return refuse(
+        'form_expired',
+        '这张试单表单已经过期，这次没有开新的一轮。请先看最近一次试单，再决定要不要重跑。',
+      )
+    }
+    if (once.started === null) {
+      const latest = deps.ledger.roleLatestTrialRun(id)
+      if (latest !== null && latest !== once.seen) {
+        const shown = await deps.trials.show(id, latest)
+        if (!shown.ok || !trialEnded(shown.data)) {
+          return refuse(
+            'form_expired',
+            '打开页面之后，又开了一轮试单，还没做完，所以这次没有重跑。请先看最近一次试单，再决定要不要重跑。',
+          )
+        }
+      }
+    }
+    // 上面等过，另一次提交可能已经开始了：这里再看一眼，中间不再等。
+    once.started ??= deps.trials.start(id)
+    const r = await once.started
     if (!r.ok) {
+      // 没开成：这张表单还能再交。
+      once.started = null
       if (r.error.code === 'role_not_found') return roleNotFound(c)
       return detail(c, id, statusOf(r.error.code, r.error.kind), { error: pageError(r.error) })
     }
     await deps.settle?.()
     // 提示词按主任务编号现生成（与服务返回的同一个模板），不用另存。
-    return c.redirect(
-      `/ui/roles/${encodeURIComponent(id)}/trials/${encodeURIComponent(r.data.run_id)}`,
-      303,
-    )
+    return c.redirect(trialHref(id, r.data.run_id, stepOf(c)), 303)
   })
 
   app.get('/roles/:id/trials/:run', async (c) => {
@@ -1442,8 +1589,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       })
     }
     const trial = shown.data
-    const guide = await trialGuide(id, trial, 'trial')
     const shownRole = await deps.principals.show(id)
+    const ready = shownRole.ok && hasCredential(shownRole.data.credentials)
+    const guide = await trialGuide(id, trial, 'trial', ready)
     const roleName = shownRole.ok ? (shownRole.data.role.role?.name ?? null) : null
     return gate.page(
       c,
@@ -1451,10 +1599,12 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         id={hide(id)}
         name={roleName === null ? null : hide(roleName)}
         roleFound={shownRole.ok}
+        ready={ready}
         trial={hideAll(trial)}
         prompt={guide.prompt}
         stopped={guide.stopped}
         mustRerun={guide.mustRerun}
+        step={stepOf(c)}
         now={deps.now()}
       />,
     )

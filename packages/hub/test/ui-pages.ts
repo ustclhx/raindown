@@ -9,7 +9,7 @@ import { BOT, BOT_PAGES, demoBots } from './bot-pages.ts'
 import { CURATOR, KB_ROLES, NORM, normDoc, proposedKb, put, research } from './kb-diff-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
-import { type UiEnv, uiEnv } from './ui-fixtures.ts'
+import { startTrial, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
 /**
  * 网页的全部页面，每页配一份能打开它的演示内容（redesign-web-ui D8 的检查 5、6 共用）。
@@ -213,7 +213,11 @@ export async function pageWorld(port?: number) {
     touches: ['config'],
   })
   if (proposed.status !== 201) throw new Error(`提建议：${proposed.text}`)
-  const trial = await u.post('/ui/roles/bot/trials')
+  // 角色手里有任务：一张在做，一张指给它还没领。
+  const held = await o.create({ goal: LONG_GOAL, assignee: 'bot' })
+  await o.roleCall(2, 'POST', `/v1/tasks/${held.id}/claim`, {})
+  await o.create({ goal: '整理一周的反馈', assignee: 'bot' })
+  const trial = await startTrial(u, 'bot')
   if (trial.status !== 303 || !trial.location) throw new Error('演示环境没有开出试单')
   await o.reactor?.idle()
 
@@ -392,7 +396,26 @@ export const PAGES: UiPage[] = [
     ['roles', 'GET /ui/roles', page('/ui/roles')],
     ['role-new', 'GET /ui/roles/new/start', page('/ui/roles/new/start')],
     ['role', 'GET /ui/roles/:id', page('/ui/roles/bot')],
+    ...[1, 2, 3, 4, 5].map((n): [string, string, UiPage['open']] => [
+      `role-step-${n}`,
+      'GET /ui/roles/:id',
+      page(`/ui/roles/helper?step=${n}`),
+    ]),
+    [
+      'role-network',
+      'GET /ui/roles/:id',
+      page('/ui/roles/helper?step=3&connect=network&tool=generic'),
+    ],
+    [
+      'role-wake-rejected',
+      'POST /ui/roles/:id',
+      posted('/ui/roles/helper', '/ui/roles/helper?step=4', () => ({
+        wake_mode: 'url',
+        wake_url: 'http://example.test/hook',
+      })),
+    ],
     ['role-trial', 'GET /ui/roles/:id/trials/:run', page((i) => i.trial)],
+    ['role-trial-step', 'GET /ui/roles/:id/trials/:run', page((i) => `${i.trial}?step=5`)],
     ['role-new-rejected', 'POST /ui/roles', rejected('/ui/roles')],
     ['role-edit-rejected', 'POST /ui/roles/:id', rejected('/ui/roles/bot')],
     [

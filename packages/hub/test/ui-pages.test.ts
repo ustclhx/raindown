@@ -30,15 +30,6 @@ const OLD_PAGES = [
   'task-cancel-rejected',
   'task-retry-rejected',
   'task-handoff-rejected',
-  // 2.4
-  'roles',
-  'role-new',
-  'role',
-  'role-trial',
-  'role-credential',
-  'role-new-rejected',
-  'role-edit-rejected',
-  'role-wake-test-rejected',
   // 2.6
   'knowledge',
   'knowledge-tier',
