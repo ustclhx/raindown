@@ -5,6 +5,7 @@ import {
   AppShell,
   type AppShellProps,
   Checkbox,
+  CopyBlock,
   DiffView,
   EmptyState,
   KeyValue,
@@ -157,4 +158,17 @@ test('任务卡片和任务行：标题是链接，选中的一条标出来，�
   const mine = html(<TaskRow {...one} look={{ kind: 'waiting', reason: '看结果', go: '去看' }} />)
   expect(mine).toContain('看结果')
   expect(mine).toMatch(/<a [^>]*>去看<\/a>/)
+})
+
+test('要复制的文字：没有脚本时不出按钮，文字只出一份，点一下能全部选中', () => {
+  const out = html(
+    <CopyBlock copy="复制命令" data-line="add">
+      {'bun "a"'}
+    </CopyBlock>,
+  )
+  expect(out).toMatch(
+    /<pre class="[^"]*\bselect-all\b[^"]*" data-line="add">bun &quot;a&quot;<\/pre>/,
+  )
+  expect(out.split('bun &quot;a').length).toBe(2)
+  expect(out).not.toContain('<button')
 })
