@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { TRIAL_DELIVERABLE, trialDecoyContract, trialMainContract } from '@raindown/core'
+import type { EventInput } from '../src/index.ts'
 import { deliveryQuestion, OTHER_WS, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { currentOf, extraScripts, navOf, tabsOf } from './shell-html.ts'
@@ -417,6 +418,57 @@ describe('清单里看和签收（task-board-web"在清单里签收"）', () => 
       expect(side.html).not.toContain('别的项目里的事')
       expect(side.html).not.toContain('data-form=')
     }
+  })
+})
+
+describe('清单里看结束了的托管任务', () => {
+  const end = async (type: string, payload: object) => {
+    const e = await setup()
+    const { task } = await e.managedLease()
+    must(
+      e.store.append({ type, task_id: task.id, workspace: WS, payload } as unknown as EventInput, {
+        actor: 'node:n1',
+      }),
+    )
+    const { html } = await e.get(`/ui/board?layout=list&item=${task.id}`)
+    return { task, card: cardHtml(html, task.id), side: pane(html).html }
+  }
+  const base = { executor: 'fake', node_id: 'n1' }
+
+  test('做完的：写结果、交出的东西、没通过的检查和任务页入口，卡片上仍有节点', async () => {
+    const { task, card, side } = await end('task.done', {
+      result: {
+        ...base,
+        summary: '登录页修好了',
+        artifacts: [{ kind: 'pr', ref: 'https://github.com/o/r/pull/7' }],
+        verify: [
+          { cmd: ['bun', 'test'], exit_code: 0, duration_ms: 1 },
+          { cmd: ['bun', 'lint'], exit_code: 2, duration_ms: 1 },
+        ],
+      },
+    })
+    expect(side).toContain('data-managed-result="done"')
+    expect(side).toContain('登录页修好了')
+    expect(side).toContain('有 1 项检查没通过')
+    expect(linksIn(side)).toContainEqual([
+      'https://github.com/o/r/pull/7',
+      'https://github.com/o/r/pull/7',
+    ])
+    expect(linksIn(side)).toContainEqual([`/ui/tasks/${task.id}`, '打开任务'])
+    expect(side).not.toContain('还没有交结果')
+    expect(card).toContain('>n1 · ')
+  })
+
+  test('没做成、取消的：写原因，不说没有交过结果', async () => {
+    const failed = await end('task.failed', {
+      result: { ...base, summary: '做到一半', reason: 'timeout', reported_reason: '接口没响应' },
+    })
+    expect(failed.side).toContain('为什么没做成')
+    expect(failed.side).toContain('接口没响应')
+    const cancelled = await end('task.cancelled', { node_id: 'n1', reason: '不需要了' })
+    expect(cancelled.side).toContain('data-managed-result="cancelled"')
+    expect(cancelled.side).toContain('不需要了')
+    for (const { side } of [failed, cancelled]) expect(side).not.toContain('没有交过结果')
   })
 })
 

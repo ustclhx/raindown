@@ -31,7 +31,7 @@ import {
   type SuggestionCard,
   WaitingRow,
 } from './board-cards.tsx'
-import { ProgressNotices } from './board-notices.tsx'
+import { ProgressNotices, UnreadNotice } from './board-notices.tsx'
 import { BoardPane, type PaneItem } from './board-pane.tsx'
 import { BOARD_LAYOUTS, type BoardLayout } from './forms.ts'
 import { type BoardProgress, progressIncomplete } from './progress-board.ts'
@@ -139,11 +139,19 @@ const Cards: FC<{
   column: BoardColumn
   items: BoardItem[]
   incomplete: boolean
-  showProject?: boolean
+  /** 按项目排：不再写项目，空着的格子只写"没有"。 */
+  byProject?: boolean
+  workspace: string | null
   now: number
-}> = ({ column, items, incomplete, showProject = true, now }) =>
+}> = ({ column, items, incomplete, byProject = false, workspace, now }) =>
   items.length === 0 ? (
-    <NoneHere column={column} incomplete={incomplete} />
+    byProject ? (
+      <p className="text-note text-muted-foreground" data-empty-note="">
+        没有
+      </p>
+    ) : (
+      <NoneHere column={column} incomplete={incomplete} />
+    )
   ) : (
     <Folded
       items={items}
@@ -151,7 +159,13 @@ const Cards: FC<{
       wrap={(list) => (
         <div className="flex flex-col gap-2">
           {list.map((item) => (
-            <BoardCardView key={itemId(item)} item={item} now={now} showProject={showProject} />
+            <BoardCardView
+              key={itemId(item)}
+              item={item}
+              now={now}
+              workspace={workspace}
+              showProject={!byProject}
+            />
           ))}
         </div>
       )}
@@ -190,7 +204,7 @@ const ColumnsLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean
           ) : (
             <TaskRows kind="waiting">
               {waiting.map((item) => (
-                <WaitingRow key={itemId(item)} item={item} now={now} />
+                <WaitingRow key={itemId(item)} item={item} now={now} workspace={workspace} />
               ))}
             </TaskRows>
           )}
@@ -229,7 +243,13 @@ const ColumnsLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean
               data-group={c}
               data-count={groups[c].length}
             >
-              <Cards column={c} items={groups[c]} incomplete={incomplete} now={now} />
+              <Cards
+                column={c}
+                items={groups[c]}
+                incomplete={incomplete}
+                workspace={workspace}
+                now={now}
+              />
             </Section>
           </div>
         ))}
@@ -338,6 +358,12 @@ const ListLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean }>
               <span className="sr-only">，回到清单</span>
             </a>
           ) : null}
+          {/* 窄屏上左边整个收起，没读到的提示在这里也要有。 */}
+          {pane.asked && model.progress ? (
+            <div className="px-4 pt-4 empty:hidden md:px-6 lg:hidden">
+              <UnreadNotice progress={model.progress} />
+            </div>
+          ) : null}
           <BoardPane
             item={pane.item}
             gone={pane.asked && pane.item === null}
@@ -388,7 +414,8 @@ const ProjectsLayout: FC<{ model: BoardModel; entries: ProgressEntry[]; incomple
               column={c}
               items={groups[c]}
               incomplete={incomplete}
-              showProject={false}
+              byProject
+              workspace={model.workspace}
               now={now}
             />
           </Section>

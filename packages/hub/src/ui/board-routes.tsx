@@ -77,9 +77,9 @@ export function createBoard(deps: BoardDeps) {
         : null
     const who =
       c.kind === 'managed'
-        ? task.lease
-          ? `${task.lease.node_id} · ${toolName(c.executor)}`
-          : toolName(c.executor)
+        ? [task.lease?.node_id ?? task.result?.node_id, toolName(c.executor)]
+            .filter((x) => x)
+            .join(' · ')
         : holder === null
           ? '没指定'
           : nameOf(holder, names)

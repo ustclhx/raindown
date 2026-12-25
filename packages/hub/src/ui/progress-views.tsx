@@ -1,9 +1,10 @@
 import {
   type DailyReport,
   type ProgressEntry,
+  type ProgressFailure,
+  type ProgressFailureReason,
   type ProgressSourceStatus,
   type ProgressState,
-  progressFailureText,
   REPORT_PROGRESS_HEADING,
   reportProgressLines,
 } from '@raindown/core'
@@ -73,6 +74,31 @@ const Details: FC<{ entry: ProgressEntry }> = ({ entry: e }) => (
   </>
 )
 
+const MISMATCH =
+  '平台给出的内容和登记里写的对不上。请重新登记一次它的平台进度，登记时会指出哪一项写错了。'
+/** 网页上说的没读成的原因：不写命令和字段的名字，那些在终端登记时会指出来。 */
+const FAILURE_TEXT: Record<ProgressFailureReason, string> = {
+  command_not_started: '读进度的程序没能运行起来。请看看它还在不在、能不能运行。',
+  command_failed:
+    '平台的程序报错退出了。请看看平台开着没有、登录过期没有，或者在终端里运行一次登记的命令。',
+  timeout: '等太久没有结果。请看看平台是不是卡住了。',
+  output_too_large: '平台一次给出的内容太多，没有读完。请让登记的命令少给一些。',
+  too_many_pages: '平台上的事分了太多页，没有读完。请让登记的命令一页多给一些。',
+  output_invalid: MISMATCH,
+  items_missing: MISMATCH,
+  cursor_invalid: MISMATCH,
+  field_missing: MISMATCH,
+  field_invalid: MISMATCH,
+  status_unknown: '有一件事的状态，登记里没有写它算哪一种。请在登记里补上。',
+  duplicate_conflict:
+    '有两件事的编号相同、内容却不同。偶尔一次可能是正好在变；一直这样，请看看登记里的编号写对了没有。',
+  stopped: '停下了，没有读完。',
+}
+const failureText = (f: ProgressFailure): string =>
+  f.reason === 'status_unknown' && f.status !== undefined
+    ? `有一件事的状态是“${f.status}”，登记里没有写它算哪一种。请在登记里补上。`
+    : FAILURE_TEXT[f.reason]
+
 /** 为什么没读成、要做什么。整个登记文件夹读不了时另有一句，不再逐个说。 */
 export const problemText = (s: ProgressSourceStatus, unreadable: boolean): string | null =>
   s.problem === null
@@ -81,7 +107,7 @@ export const problemText = (s: ProgressSourceStatus, unreadable: boolean): strin
       ? unreadable
         ? null
         : '它的设置文件读不出来，请到角色页“bot 的存档”看哪里写错了，改好后会自动继续读。'
-      : `${progressFailureText(s.problem)}好了以后会自动${s.last_success_at === null ? '显示' : '更新'}。`
+      : `${failureText(s.problem)}好了以后会自动${s.last_success_at === null ? '显示' : '更新'}。`
 
 export interface TaskProgress {
   entries: ProgressEntry[]

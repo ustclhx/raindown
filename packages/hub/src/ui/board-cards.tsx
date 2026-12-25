@@ -272,8 +272,11 @@ interface Summary {
 const showsNote = (e: ProgressEntry): boolean =>
   e.state === 'needs_owner' || (e.closed_at === null && !e.waiting_for)
 
-/** 一条在看板上写什么。平台上的事没有自己的页面，点了在清单里看全文。 */
-export function summaryOf(item: BoardItem, now: number): Summary {
+/**
+ * 一条在看板上写什么。平台上的事没有自己的页面，点了在清单里看全文；要带着现在的项目筛选 `workspace`，
+ * 不然它关联的任务会重新出现、把它收走，就打不开了。
+ */
+export function summaryOf(item: BoardItem, now: number, workspace: string | null): Summary {
   if ('suggestion' in item) {
     const s = item.suggestion
     return {
@@ -297,7 +300,7 @@ export function summaryOf(item: BoardItem, now: number): Summary {
     const e = item.entry
     const waiting = e.state === 'needs_owner'
     return {
-      href: boardHref({ layout: 'list', item: e.id }),
+      href: boardHref({ layout: 'list', workspace, item: e.id }),
       title: e.title,
       status:
         e.state === 'cancelled'
@@ -368,8 +371,12 @@ export function summaryOf(item: BoardItem, now: number): Summary {
 const childrenOf = (extra: ReactNode[]) => (extra.length > 0 ? extra : undefined)
 
 /** 等你的一条，放在 `<TaskRows kind="waiting">` 里：右边写要你做什么，和去处理的按钮。 */
-export const WaitingRow: FC<{ item: BoardItem; now: number }> = ({ item, now }) => {
-  const s = summaryOf(item, now)
+export const WaitingRow: FC<{ item: BoardItem; now: number; workspace: string | null }> = ({
+  item,
+  now,
+  workspace,
+}) => {
+  const s = summaryOf(item, now, workspace)
   const ask = s.ask
   if (!ask) return null
   return (
@@ -387,12 +394,13 @@ export const WaitingRow: FC<{ item: BoardItem; now: number }> = ({ item, now }) 
 }
 
 /** 一张卡片。按项目排时不写项目；等你的带去处理的按钮。 */
-export const BoardCardView: FC<{ item: BoardItem; now: number; showProject?: boolean }> = ({
-  item,
-  now,
-  showProject = true,
-}) => {
-  const s = summaryOf(item, now)
+export const BoardCardView: FC<{
+  item: BoardItem
+  now: number
+  workspace: string | null
+  showProject?: boolean
+}> = ({ item, now, workspace, showProject = true }) => {
+  const s = summaryOf(item, now, workspace)
   const extra = s.ask
     ? [
         ...s.extra,
@@ -432,7 +440,7 @@ export const ListRow: FC<{
   selected: boolean
   anchor: boolean
 }> = ({ item, now, workspace, selected, anchor }) => {
-  const s = summaryOf(item, now)
+  const s = summaryOf(item, now, workspace)
   const id = itemId(item)
   const at = `item-${id}`
   return (

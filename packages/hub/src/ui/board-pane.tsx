@@ -28,6 +28,7 @@ import { Time } from './page.tsx'
 import { goText, isWebLink } from './progress-views.tsx'
 import { currentSubmission, TaskReview, taskSignOff } from './task-review-view.tsx'
 import { ErrorBanner, external, taskHref } from './task-shared.tsx'
+import type { ManagedResult } from './task-story.ts'
 import type { TaskPageModel } from './task-views.tsx'
 
 /** 清单右边那一栏（redesign-web-ui D5）：选中的一条的全文，和这里就能做的操作。 */
@@ -42,6 +43,30 @@ export type PaneItem =
 /** 正文里的一段说明；`null` 的不出。 */
 const Text: FC<{ children: ReactNode }> = ({ children }) => (
   <p className="text-body wrap-anywhere whitespace-pre-wrap">{children}</p>
+)
+
+/** 一行一个地址；能打开的做成链接。 */
+const Links: FC<{
+  links: { label?: string; where: string; href: string | null; note?: string | null }[]
+}> = ({ links }) => (
+  <ul className="flex flex-col gap-2 text-body wrap-anywhere">
+    {links.map((l) => (
+      <li key={l.where} className="flex items-start gap-1.5 touch:min-h-touch touch:items-center">
+        <LinkIcon className="mt-0.5 text-icon touch:mt-0" />
+        <span className="min-w-0">
+          {l.label}
+          {l.href === null ? (
+            l.where
+          ) : (
+            <TextLink href={l.href} external>
+              {l.where}
+            </TextLink>
+          )}
+          {l.note ? `（${l.note}）` : null}
+        </span>
+      </li>
+    ))}
+  </ul>
 )
 
 /** 等你处理、但不是在这里签收的：说清是什么事，按钮带到能处理的地方。 */
@@ -80,11 +105,57 @@ const BlockedText: FC<{ detail: TaskDetail }> = ({ detail }) => {
 
 /** 还没交过结果时写的一句。 */
 const nothingYet = (card: BoardCard): string =>
-  card.status === 'failed' || card.status === 'cancelled'
-    ? '没有交过结果。'
-    : card.column === 'todo'
-      ? '还没有人开始做。'
-      : '还没有交结果。'
+  card.kind === 'managed' && card.column === 'done'
+    ? '没有留下说明。'
+    : card.status === 'failed' || card.status === 'cancelled'
+      ? '没有交过结果。'
+      : card.column === 'todo'
+        ? '还没有人开始做。'
+        : '还没有交结果。'
+
+const RESULT_TITLE: Readonly<Record<ManagedResult['status'], string>> = {
+  done: '结果',
+  failed: '为什么没做成',
+  cancelled: '为什么取消',
+}
+
+/** 托管任务的结果：说明和交出的东西；检查的明细在任务页。 */
+const ManagedOutcome: FC<{ result: ManagedResult; external: boolean }> = ({
+  result: r,
+  external: out,
+}) => {
+  const failed = r.checks.filter((c) => c.state !== 'pass').length
+  return (
+    <Section
+      title={r.status === 'cancelled' && r.notes.length === 0 ? '已取消' : RESULT_TITLE[r.status]}
+      level={3}
+      data-managed-result={r.status}
+    >
+      {r.cancelled_by ? <Text>{r.cancelled_by}取消了这张任务。</Text> : null}
+      {r.notes.length + r.delivered.length > 0
+        ? external(
+            out,
+            <div className="flex flex-col gap-3">
+              {r.notes.map((n) => (
+                <Text key={n}>{n}</Text>
+              ))}
+              {r.delivered.length > 0 ? (
+                <Links
+                  links={r.delivered.map((d) => ({
+                    label: `${d.label}：`,
+                    where: d.where,
+                    href: out ? null : d.href,
+                    note: d.note,
+                  }))}
+                />
+              ) : null}
+            </div>,
+          )
+        : null}
+      {failed > 0 ? <Text>有 {failed} 项检查没通过，打开任务看是哪几项。</Text> : null}
+    </Section>
+  )
+}
 
 const TaskPane: FC<{
   card: BoardCard
@@ -93,7 +164,7 @@ const TaskPane: FC<{
   now: number
 }> = ({ card, detail, workspace, now }) => {
   const item = { card }
-  const s = summaryOf(item, now)
+  const s = summaryOf(item, now, workspace)
   const sub = currentSubmission(detail)
   const back = { _back: 'list', ...(workspace === null ? {} : { _workspace: workspace }) }
   const bar = taskSignOff(detail, back)
@@ -155,6 +226,8 @@ const TaskPane: FC<{
       ) : null}
       {sub ? (
         <TaskReview model={detail} sub={sub} level={3} fields={back} />
+      ) : detail.result ? (
+        <ManagedOutcome result={detail.result} external={detail.external} />
       ) : s.ask ? null : (
         <p className="text-body text-muted-foreground">{nothingYet(card)}</p>
       )}
@@ -163,7 +236,7 @@ const TaskPane: FC<{
 }
 
 const SuggestionPane: FC<{ suggestion: SuggestionCard; now: number }> = ({ suggestion, now }) => {
-  const s = summaryOf({ suggestion }, now)
+  const s = summaryOf({ suggestion }, now, null)
   return (
     <PageBody>
       <PageHeader
@@ -190,7 +263,7 @@ const SuggestionPane: FC<{ suggestion: SuggestionCard; now: number }> = ({ sugge
 }
 
 const ProgressPane: FC<{ entry: ProgressEntry; now: number }> = ({ entry: e, now }) => {
-  const s = summaryOf({ entry: e }, now)
+  const s = summaryOf({ entry: e }, now, null)
   const open = e.closed_at === null
   return (
     <PageBody>
@@ -211,25 +284,7 @@ const ProgressPane: FC<{ entry: ProgressEntry; now: number }> = ({ entry: e, now
       {e.waiting_for && open ? <Text>在等：{e.waiting_for}</Text> : null}
       {e.note ? <Text>{e.note}</Text> : null}
       {e.links.length > 0 ? (
-        <ul className="flex flex-col gap-2 text-body wrap-anywhere">
-          {e.links.map((link) => (
-            <li
-              key={link}
-              className="flex items-start gap-1.5 touch:min-h-touch touch:items-center"
-            >
-              <LinkIcon className="mt-0.5 text-icon touch:mt-0" />
-              <span className="min-w-0">
-                {isWebLink(link) ? (
-                  <TextLink href={link} external>
-                    {link}
-                  </TextLink>
-                ) : (
-                  link
-                )}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <Links links={e.links.map((l) => ({ where: l, href: isWebLink(l) ? l : null }))} />
       ) : null}
     </PageBody>
   )

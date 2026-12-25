@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { ProgressEntry, ProgressView } from '@raindown/core'
 import { createSourceService } from '../src/data/sources.ts'
+import type { EventInput } from '../src/index.ts'
 import { sourceNamesOf } from '../src/outcomes/present.ts'
 import { createOutcomePreview } from '../src/outcomes/preview.ts'
 import { workspaceCreator } from '../src/workspaces/index.ts'
@@ -214,6 +215,29 @@ export async function pageWorld(port?: number) {
     _submission: returned.submissionId,
     _note: '手机上换行太早，再调一下。',
   })
+  // 先做完一张托管的，再派一张在做的。
+  const finished = await o.managedLease()
+  const ended = o.store.append(
+    {
+      type: 'task.done',
+      task_id: finished.task.id,
+      workspace: WS,
+      payload: {
+        result: {
+          summary: '登录页在手机上不再换行太早，截图也更新了。',
+          executor: 'fake',
+          node_id: 'n1',
+          artifacts: [
+            { kind: 'url', ref: 'https://example.test/login', note: '改好的页面' },
+            { kind: 'file', ref: 'docs/login.md' },
+          ],
+          verify: [{ cmd: ['bun', 'lint'], exit_code: 2, duration_ms: 1, output_tail: [] }],
+        },
+      },
+    } as unknown as EventInput,
+    { actor: 'node:n1' },
+  )
+  if (!ended.ok) throw new Error(`做完托管任务：${ended.error.message}`)
   const managed = await o.managedLease()
   const proposed = await o.roleCall(7, 'POST', '/v1/suggestions', {
     workspace: WS,
@@ -237,6 +261,7 @@ export async function pageWorld(port?: number) {
       done: done.task.id,
       returned: returned.task.id,
       managed: managed.task.id,
+      finished: finished.task.id,
       suggestion: proposed.body.data.suggestion.id as string,
       kbSuggestion,
       researchId,
@@ -284,6 +309,7 @@ export const PAGES: UiPage[] = [
     ['board-columns', 'GET /ui/board', page('/ui/board?layout=columns')],
     ['board-projects', 'GET /ui/board', page('/ui/board?layout=projects')],
     ['board-item', 'GET /ui/board', page((i) => `/ui/board?layout=list&item=${i.review}`)],
+    ['board-finished', 'GET /ui/board', page((i) => `/ui/board?layout=list&item=${i.finished}`)],
     ['board-doing', 'GET /ui/board', page((i) => `/ui/board?layout=list&item=${i.managed}`)],
     [
       'board-suggestion',
