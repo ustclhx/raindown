@@ -2066,7 +2066,7 @@ const TrialForm: FC<{ model: RoleDetailModel }> = ({ model }) => {
         <AlertDialog
           trigger="重跑试单"
           title="重跑试单？"
-          description={`${unreadable ? '最近一轮没有读出来，可能还没做完。重跑会马上结束它' : '这一轮还没做完，重跑会马上结束它'}：做到一半的不算数，它在这一轮里问你的问题也会关闭。之后要把新的一段话发给工具。`}
+          description={`${unreadable ? '最近一轮没有读出来，可能还没做完。重跑会马上结束它' : '这一轮还没做完，重跑会马上结束它'}：做到一半的会作废，它在这一轮里问你的问题也会关闭。之后要把新的一段话发给工具。`}
           action={action}
           fields={{ _once: model.trialOnce }}
           confirm="结束这一轮，重新跑"
