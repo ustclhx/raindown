@@ -32,7 +32,7 @@ describe('出错提示', () => {
   test('结果单已换新：中文说明，不出现命令行用法和错误码文字', async () => {
     const e = await setup()
     const { task, submissionId } = await e.verifying()
-    await e.post(`/ui/tasks/${task.id}/return`, { _submission: submissionId, _reason: '再看看' })
+    await e.post(`/ui/tasks/${task.id}/return`, { _submission: submissionId, _note: '再看看' })
     await e.webSubmit(task.id, { 'field.output': '第二版' })
     const r = await e.post(`/ui/tasks/${task.id}/accept`, { _submission: submissionId })
     expect(r.status).toBe(409)
@@ -107,7 +107,7 @@ describe('任务页的区块与文字', () => {
   test('退回后补交：结果单（含退回原因）在交结果表单上方', async () => {
     const e = await setup()
     const { task, submissionId } = await e.verifying()
-    await e.post(`/ui/tasks/${task.id}/return`, { _submission: submissionId, _reason: '少了截图' })
+    await e.post(`/ui/tasks/${task.id}/return`, { _submission: submissionId, _note: '少了截图' })
     const { html } = await e.get(`/ui/tasks/${task.id}`)
     expect(at(html, 'data-section="submissions"')).toBeLessThan(at(html, 'data-section="actions"'))
     expect(html).toContain('少了截图')

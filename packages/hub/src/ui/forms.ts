@@ -14,7 +14,7 @@ import type { Context } from 'hono'
  *
  * - 读取前先看 Content-Length，再边读边按实际字节计数，超过硬上限立即停止，不解析；
  * - 交结果表单里结果单字段一律叫 `field.<字段名>`，控制字段是 `_summary`、`_key`、`_claim`、
- *   `_submission`、`_reason`，两者不会冲突，约定字段可以叫任何合法名字（包括 `summary`、`idempotency_key`）；
+ *   `_submission`、`_note`，两者不会冲突，约定字段可以叫任何合法名字（包括 `summary`、`idempotency_key`）；
  * - 结果单整体的 128 KiB 限额由交付服务按规范 JSON 字节数判定，这里只限传输大小。
  */
 

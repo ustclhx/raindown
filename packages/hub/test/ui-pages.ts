@@ -157,7 +157,7 @@ export async function pageWorld(port?: number) {
   const returned = await o.verifying({ goal: '改登录页的错误提示' })
   await u.post(`/ui/tasks/${returned.task.id}/return`, {
     _submission: returned.submissionId,
-    _reason: '手机上换行太早，再调一下。',
+    _note: '手机上换行太早，再调一下。',
   })
   const managed = await o.managedLease()
   const proposed = await o.roleCall(7, 'POST', '/v1/suggestions', {

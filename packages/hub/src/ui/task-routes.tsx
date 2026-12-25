@@ -1260,7 +1260,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     const { task, res } = deliveryTaskOr404(c)
     if (!task) return res
     const submissionId = formValue(form, '_submission') ?? ''
-    const reason = formValue(form, '_reason') ?? ''
+    const reason = formValue(form, '_note') ?? ''
     const r = await deps.delivery.returnTask(
       task.id,
       { submission_id: submissionId, reason },
