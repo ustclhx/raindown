@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { git, gitCommit, raindownAuthor } from '../git.ts'
+import { gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { scanForSecrets } from './secrets.ts'
+import { unrecorded, unstage } from './unrecorded.ts'
 
 export async function readSecretFile(path: string): Promise<string | null> {
   try {
@@ -50,11 +51,26 @@ export async function commitSecretFiles(
   } catch {
     /* 错误不引用子进程输出，防止明文经诊断泄漏。 */
   }
+  let restored = true
   for (const [path, before] of originals) {
     const abs = join(dir, path)
-    if (before === null) await rm(abs, { force: true })
-    else await writeFile(abs, before)
+    try {
+      if (before === null) await rm(abs, { force: true })
+      else await writeFile(abs, before)
+    } catch {
+      restored = false
+    }
   }
-  await git(dir, ['reset', '-q', '--', ...files.keys()])
-  return fail('failure', 'secrets_commit_failed', '提交密钥配置失败，已恢复文件')
+  const clean = await unstage(dir, [...files.keys()])
+  return restored && clean
+    ? unrecorded(
+        'undone',
+        '密钥没能记进 config 的历史，改动已撤回，和原来一样',
+        'secrets_commit_failed',
+      )
+    : unrecorded(
+        'partial',
+        `密钥没能记进 config 的历史，也没能完整撤回；请先看一眼 ${[...files.keys()].map((f) => `config/${f}`).join('、')} 对不对`,
+        'secrets_commit_failed',
+      )
 }

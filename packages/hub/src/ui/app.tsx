@@ -45,6 +45,7 @@ import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { readShell, withShell } from './shell.tsx'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
+import { EXTERNAL_SUGGESTION, suggestionName } from './suggestion-names.ts'
 import { mountSuggestionPages } from './suggestion-routes.tsx'
 import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
 import { MessagePage } from './task-shared.tsx'
@@ -252,6 +253,16 @@ async function boardModel(
       item.source === 'suggestion'
         ? deps.ledger.inboxItemProvenance(item.id)
         : undefined
+    const suggested =
+      item.source === 'suggestion' && item.source_ref
+        ? deps.ledger.getSuggestion(item.source_ref)
+        : null
+    // 知识修改写标题和适用哪些项目，和知识页一致；条目里存的是标识。
+    const suggestion = suggested
+      ? await suggestionName({ home: deps.home, ledger: deps.ledger, hide }, suggested, projects)
+      : null
+    const project =
+      suggestion?.project ?? (item.workspace === null ? null : projects.of(item.workspace))
     if (folded) {
       // 建议条目只写提议的角色（账本里的标识，不是外部文字）。
       const by =
@@ -259,9 +270,9 @@ async function boardModel(
           ? deps.ledger.getSuggestion(item.source_ref)?.by
           : undefined
       levels[item.level].push({
-        project: item.workspace === null ? null : projects.of(item.workspace),
+        project,
         item: { ...item, options: [], actions: [] },
-        title: item.source === 'suggestion' ? '含外部内容的建议' : '含外部内容',
+        title: item.source === 'suggestion' ? EXTERNAL_SUGGESTION : '含外部内容',
         body: by ? byText(by, await roleNames()) : '',
         pending: null,
         snippet: null,
@@ -290,13 +301,15 @@ async function boardModel(
       }
     }
     const entry: UiItem = {
-      project: item.workspace === null ? null : projects.of(item.workspace),
+      project,
       item,
       // 建议条目的标签已写"建议"，标题不再重复。
       title: redactSecrets(
-        item.source === 'suggestion' && shownTitle.startsWith('建议：')
-          ? shownTitle.slice('建议：'.length)
-          : shownTitle,
+        suggested?.payload.kind === 'kb_diff' && suggestion?.goal
+          ? suggestion.goal
+          : item.source === 'suggestion' && shownTitle.startsWith('建议：')
+            ? shownTitle.slice('建议：'.length)
+            : shownTitle,
       ),
       body: redactSecrets(body),
       snippet: snippetOf(deps, item),

@@ -479,6 +479,25 @@ export function renderReply(reply: DeliveredReply): string {
   }
 }
 
+/**
+ * 用户答复的那次请求已经失效：写明答复的是哪一次，免得 Claude 当成在说眼前这一次。
+ * `asked` 是那次请求的说明；`waiting` 是现在还挂着、没有答复的那一次。
+ */
+export function renderStaleReply(reply: DeliveredReply, asked: string, waiting?: string): string {
+  const text = reply.text?.trim() ?? ''
+  const [did, what] = {
+    approve: ['批准', '附言'],
+    deny: ['拒绝', '理由'],
+    text: ['答复', '内容'],
+  }[reply.kind]
+  return [
+    `用户（${reply.by}）${did}的是你之前的一次请求（${asked}），那次请求已经失效。${what}：${text}`,
+    waiting === undefined
+      ? '请按这个意思继续，需要批准的操作请重新发起。'
+      : `你现在等批准的是另一次请求（${waiting}），用户还没有答复，请等待。`,
+  ].join('\n')
+}
+
 const userMessage = (text: string): SDKUserMessage => ({
   type: 'user',
   message: { role: 'user', content: text },
@@ -533,6 +552,8 @@ interface PendingApproval {
   toolUseID: string
   toolName: string
   input: Record<string, unknown>
+  /** 要做什么，例如 `Bash：bun install`。 */
+  asked: string
   message: string
   resolve(r: PermissionResult): void
   cancelTimer(): void
@@ -639,6 +660,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
        * 运行开始、回复送达（节点随即回到 running）、发出 resumed 信号之后。
        */
       let presented: string | undefined
+      let presentedAsked = ''
       let nodeMayBeRunning = true
       /** SDK 消息循环是否已经退出（子进程已结束输出）。 */
       let loopClosed = false
@@ -725,6 +747,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
         if (!head || finished) return
         if (nodeMayBeRunning) {
           presented = head.toolUseID
+          presentedAsked = head.asked
           nodeMayBeRunning = false
         }
         queue.push(
@@ -810,6 +833,7 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
               toolUseID: opts.toolUseID,
               toolName,
               input: toolInput,
+              asked: safe(`${title}：${summary}`, 300),
               message,
               resolve,
               cancelTimer: () => {},
@@ -1354,7 +1378,8 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           if (head) {
             // 用户答复的那条审批已经不在了（例如被 Claude 中止）：不能套到用户没见过的请求上，
             // 文字和驳回的理由照常推给 Claude，然后重新上报当前队首。
-            if (reply.kind !== 'approve' && text) input.push(userMessage(renderReply(reply)))
+            if (reply.kind !== 'approve' && text)
+              input.push(userMessage(renderStaleReply(reply, presentedAsked, head.asked)))
             status(
               `回复 ${reply.reply_id}（${reply.kind}）对应的审批已失效，重新上报待审批的 ${head.toolName}`,
             )
@@ -1362,8 +1387,14 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
             return 'delivered'
           }
           if (reply.kind === 'text' || text) {
-            // 运行中的回复：作为用户消息推入流式输入。
-            input.push(userMessage(renderReply(reply)))
+            // 运行中的回复：作为用户消息推入流式输入；批准或驳回的那次请求已经不在了，写明是哪一次。
+            input.push(
+              userMessage(
+                reply.kind === 'text' || !presentedAsked
+                  ? renderReply(reply)
+                  : renderStaleReply(reply, presentedAsked),
+              ),
+            )
             status(`已把 ${reply.by} 的回复推给 Claude`)
           } else {
             status(`没有待审批的请求，忽略 ${reply.kind}（${reply.by}）`)

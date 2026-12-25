@@ -5,6 +5,8 @@ import {
   redactSecrets,
   type TelegramBinding,
   type TelegramChannelConfig,
+  UNRECORDED_CHECK,
+  unrecordedOutcome,
 } from '@raindown/core'
 import type { LedgerStore } from '../../ledger/store.ts'
 import { type OutboundFetch, proxiedFetch } from '../../serve.ts'
@@ -562,7 +564,12 @@ export class TelegramChannel implements ChannelPlugin {
     const saved = await this.deps.saveBinding(binding)
     if (!saved.ok) {
       this.deps.logger?.warn('Telegram 绑定写入失败', { error: saved.error.code })
-      await this.reply(chat.id, '绑定没有完成：写入配置失败，请在电脑上查看中枢日志后重试。')
+      await this.reply(
+        chat.id,
+        unrecordedOutcome(saved.error.details) === 'partial'
+          ? `绑定没有完成，设置也没能完整撤回。请在电脑上看一眼 config/channels.yaml 对不对。${UNRECORDED_CHECK}。`
+          : `绑定没有完成，设置和原来一样。${UNRECORDED_CHECK}，然后重试。`,
+      )
       return 'ok'
     }
     this.binding = binding

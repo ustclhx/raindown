@@ -311,9 +311,14 @@ describe('绑定（/link 与 /start）', () => {
     const first = r.links.issue().code
     await r.processed(r.fake.say(`/start ${first}`))
     expect(r.fake.to(USER_ID).at(-1)?.text).toContain('绑定没有完成')
+    expect(r.fake.to(USER_ID).at(-1)?.text).toContain('设置和原来一样')
     // 绑定没有生效：之后的命令仍被忽略
     await r.processed(r.fake.say('/inbox'))
     expect(r.fake.to(USER_ID)).toHaveLength(1)
+    r.deps.saveBinding = async () =>
+      fail('failure', 'config_commit_failed', '写入失败', { outcome: 'partial' })
+    await r.processed(r.fake.say(`/start ${r.links.issue().code}`))
+    expect(r.fake.to(USER_ID).at(-1)?.text).toContain('没能完整撤回')
   })
 })
 
@@ -841,7 +846,7 @@ describe('交付任务的提问（add-delivery-tasks 第 4 节）', () => {
       ),
     )
     const sent = r.fake.sent.at(-1)
-    expect(sent?.text).toContain('领取人上报')
+    expect(sent?.text).not.toContain('领取人上报')
     const buttons = sent?.reply_markup?.inline_keyboard.flat() ?? []
     const b = buttons.find((x) => x.callback_data === `i:${q.item.short_id}:o1`)
     expect(b?.text).toContain('B')

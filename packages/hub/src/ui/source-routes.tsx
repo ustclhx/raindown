@@ -75,6 +75,7 @@ import {
   SourceUnreadPage,
   type WriterChoice,
 } from './source-views.tsx'
+import { suggestionName } from './suggestion-names.ts'
 import { readRoles, roleNames } from './task-reads.ts'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError } from './task-shared.tsx'
@@ -238,10 +239,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
 
   const pageError = (error: Failure): PageError => ({
     code: error.code,
-    message:
-      error.code === 'config_commit_failed'
-        ? '数据源设置没能存进 Raindown 数据文件夹的历史里。请在电脑的终端里运行 raindown doctor 查看原因，处理好后看一眼设置对不对，再重新保存。'
-        : hide(sourceWords(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')),
+    message: hide(sourceWords(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')),
     problems: [],
   })
 
@@ -627,24 +625,16 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   const projectPage = async (c: Context, ref: string, name: string) => {
     const sources = await allSources()
     const roles = roleNames(await readRoles(deps.home), hide)
-    const suggestions = deps.ledger
-      .listSuggestions({ workspace: ref, state: 'pending' })
-      .map((s) => ({
+    const names = await projectNames()
+    const suggestions = await Promise.all(
+      deps.ledger.listSuggestions({ workspace: ref, state: 'pending' }).map(async (s) => ({
         id: s.id,
         // 含外部内容的建议在项目页只给编号，全文在建议页看（与看板一致）。
-        goal:
-          s.payload.provenance || deps.ledger.inboxItemProvenance(`sug.${s.id}`)
-            ? null
-            : hide(
-                sanitizeExternal(
-                  s.payload.kind === 'kb_diff'
-                    ? `知识修改：${s.payload.kb_diff.path}`
-                    : s.payload.task.goal,
-                ),
-              ),
+        goal: (await suggestionName({ ...deps, hide }, s, names)).goal,
         by: roles.get(s.by) ?? s.by,
         at: s.created_at,
-      }))
+      })),
+    )
     return gate.page(
       c,
       <ProjectPage
@@ -739,16 +729,13 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       const found = (r.error.details as { problems: { path: string; message: string }[] }).problems
       for (const p of found) add(p.path.split('.')[0] ?? '', p.message)
     }
-    const error =
-      r.error.code === 'config_commit_failed'
-        ? {
-            code: r.error.code,
-            message:
-              '项目没能存进 Raindown 数据文件夹的历史里，这次没有建成。请在电脑的终端里运行 raindown doctor 查看原因，处理好再试。',
-            problems: [],
-          }
-        : pageError(r.error)
-    return newProjectPage(c, statusOf(r.error.code, r.error.kind), values, problems, error)
+    return newProjectPage(
+      c,
+      statusOf(r.error.code, r.error.kind),
+      values,
+      problems,
+      pageError(r.error),
+    )
   })
 
   app.get('/projects/:id', async (c) => {

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { STATUSES, statusLabel } from '@raindown/ui'
+import { FILLED } from '../src/ui/error-text.ts'
 import { currentOf, extraScripts, navOf, tabsOf } from './shell-html.ts'
 import { NOT_PAGES, PAGES, type PageWorld, pageWorld, type Section } from './ui-pages.ts'
 import { webWordingProblems } from './web-wording.ts'
@@ -115,6 +116,90 @@ function problems(page: { name: string; section: Section | null }, html: string)
   return out
 }
 
+/**
+ * 出错说明按 `FILLED` 称呼每一项，和页面上的标签要对得上。只看按字段核对的表单：建任务、任务页、提醒、
+ * 建议、签发凭据和密钥。退回原因和换手的留言有自己的说明，不走这张表。
+ */
+const BY_FIELD =
+  /^\/ui\/(tasks|tasks\/[^/]+\/(reply|accept|submit)|items\/[^/]+\/act|suggestions\/[^/]+\/(approve|reject)|roles\/[^/]+\/credentials|sources\/[^/]+\/keys)(\?|$)/
+function wrongLabels(html: string): string[] {
+  const labels = new Map<string, string>()
+  const rows: { form: number; action: string; name: string; id: string; near: string }[] = []
+  /** 选"驳回"的表单：里面的文字是驳回理由。 */
+  const denies = new Set<number>()
+  let form = -1
+  let action = ''
+  let target: string | null = null
+  let legend = ''
+  new HTMLRewriter()
+    .on('form', {
+      element(el) {
+        form++
+        action = el.getAttribute('action') ?? ''
+        legend = ''
+        el.onEndTag(() => {
+          action = ''
+        })
+      },
+    })
+    .on('fieldset', {
+      element() {
+        legend = ''
+      },
+    })
+    .on('legend', {
+      text(t) {
+        legend += t.text
+      },
+    })
+    .on('label', {
+      element(el) {
+        target = el.getAttribute('for')
+        el.onEndTag(() => {
+          target = null
+        })
+      },
+      text(t) {
+        if (target !== null) labels.set(target, (labels.get(target) ?? '') + t.text)
+      },
+    })
+    .on('input, button', {
+      element(el) {
+        if (el.getAttribute('value') === 'deny') denies.add(form)
+      },
+    })
+    .on('input, textarea, select', {
+      element(el) {
+        const type = el.getAttribute('type')
+        if (type === 'hidden' || !BY_FIELD.test(action)) return
+        const near =
+          type === 'checkbox' || type === 'radio'
+            ? legend
+            : `${el.getAttribute('aria-label') ?? ''} ${el.getAttribute('placeholder') ?? ''}`
+        rows.push({
+          form,
+          action,
+          name: (el.getAttribute('name') ?? '').replace(/^_/, ''),
+          id: el.getAttribute('id') ?? '',
+          near,
+        })
+      },
+    })
+    .transform(html)
+  return rows.flatMap((r) => {
+    const reason =
+      (r.name === 'text' && denies.has(r.form)) ||
+      (r.name === 'note' && r.action.startsWith('/ui/suggestions/'))
+    const want = FILLED[reason ? 'reason' : r.name]
+    const shown = `${labels.get(r.id) ?? ''} ${r.near}`.trim()
+    return want === undefined || shown.includes(want)
+      ? []
+      : [
+          `提交到 ${r.action} 的 ${r.name} 标签是“${shown}”，出错说明里叫“${want}”：改标签或 error-text.ts 的 FILLED，两边用同一个词`,
+        ]
+  })
+}
+
 let world: PageWorld
 beforeAll(async () => {
   world = await pageWorld()
@@ -140,7 +225,20 @@ describe('检查 5：每一页', () => {
     expect(status).toBeLessThan(500)
     if (!/missing|message|login|rejected/.test(name)) expect(status).toBe(200)
     expect(problems(page, html)).toEqual([])
+    expect(wrongLabels(html)).toEqual([])
     expect(webWordingProblems(html)).toEqual([])
+  })
+
+  test('标签和出错说明的叫法不一样会失败，并说明该怎么改', () => {
+    const form = (action: string, label: string, extra = '') =>
+      `<form action="${action}">${extra}<label for="a">${label}</label><textarea id="a" name="_text"></textarea></form>`
+    expect(wrongLabels(form('/ui/tasks/t-1/reply', '你的回复'))).toEqual([])
+    expect(wrongLabels(form('/ui/tasks/t-1/reply', '你的回答')).join()).toContain('叫“回复”')
+    const deny = '<input type="hidden" name="_kind" value="deny">'
+    expect(wrongLabels(form('/ui/tasks/t-1/reply', '驳回理由（可不填）', deny))).toEqual([])
+    expect(wrongLabels(form('/ui/tasks/t-1/reply', '你的回复', deny)).join()).toContain(
+      '叫“驳回理由”',
+    )
   })
 
   test('侧栏和底部栏上等你的数量，和看板"等你"一组的一样；侧栏列出项目', async () => {

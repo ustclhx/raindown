@@ -18,6 +18,7 @@ import { BoardPage, isWorkColumn } from './board-views.tsx'
 import { BOARD_LAYOUT_COOKIE, type BoardLayout, resolveBoardLayout } from './forms.ts'
 import { mergeProgress } from './progress-board.ts'
 import { loadProjectNames, type ProjectNames } from './project-names.ts'
+import { suggestionName } from './suggestion-names.ts'
 import { NO_PROGRESS, readRoles, roleNames, signOffOfTask } from './task-reads.ts'
 import type { TaskPagesDeps, UiGate } from './task-routes.tsx'
 import type { RoleNames } from './task-shared.tsx'
@@ -129,22 +130,18 @@ export function createBoard(deps: BoardDeps) {
     )
     // 待批的建议（D18）：同一个项目筛选；带外部内容的只写固定说明，全文在建议页看。
     const suggestions = hideDeep(
-      ledger
-        .listSuggestions({ state: 'pending', ...(workspace === null ? {} : { workspace }) })
-        .map((s) => ({
-          id: s.id,
-          workspace: s.workspace,
-          project: projects.of(s.workspace),
-          goal:
-            s.payload.provenance === undefined
-              ? s.payload.kind === 'kb_diff'
-                ? `知识修改：${s.payload.kb_diff.path}`
-                : s.payload.task.goal.replace(/\s+/g, ' ').trim()
-              : null,
-          why: s.payload.provenance === undefined ? s.payload.why : null,
-          by: nameOf(`role:${s.by}`, names),
-          created_at: s.created_at,
-        })),
+      await Promise.all(
+        ledger
+          .listSuggestions({ state: 'pending', ...(workspace === null ? {} : { workspace }) })
+          .map(async (s) => ({
+            id: s.id,
+            workspace: s.workspace,
+            ...(await suggestionName({ home: deps.home, ledger, hide }, s, projects)),
+            why: s.payload.provenance === undefined ? s.payload.why : null,
+            by: nameOf(`role:${s.by}`, names),
+            created_at: s.created_at,
+          })),
+      ),
     )
     return { projects, names, cards, suggestions, progress }
   }

@@ -286,6 +286,43 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
   })
 })
 
+describe('向导第 4 步选"保持不变"：角色文件和历史碰都不碰', () => {
+  const file = (h: WakeHub) => join(raindownPaths(h.home).config, 'principals/aa.yaml')
+  const gitOut = (h: WakeHub, ...args: string[]) =>
+    execFileSync('git', ['-C', raindownPaths(h.home).config, ...args], { encoding: 'utf8' })
+  const state = (h: WakeHub) => ({
+    file: readFileSync(file(h), 'utf8'),
+    head: gitOut(h, 'rev-parse', 'HEAD'),
+    status: gitOut(h, 'status', '--porcelain'),
+  })
+  test.each([
+    ['带注释、已存进历史', true],
+    ['有没存进历史的改动', false],
+  ])('%s', async (_, committed) => {
+    const { h, web } = await hubWithReceiver()
+    writeFileSync(file(h), `# 手写的说明，不能丢\n${readFileSync(file(h), 'utf8')}`)
+    if (committed) {
+      gitOut(h, 'add', 'principals/aa.yaml')
+      gitOut(
+        h,
+        ...['-c', 'user.name=测试', '-c', 'user.email=test@example.invalid'],
+        ...['commit', '-qm', '手写说明'],
+      )
+    }
+    const before = state(h)
+    expect(before.status.includes('principals/aa.yaml')).toBe(!committed)
+    const r = await web.post('/ui/roles/aa?step=4', { wake_mode: 'keep' })
+    expect([r.status, r.location]).toEqual([303, '/ui/roles/aa?step=5'])
+    expect(state(h)).toEqual(before)
+    // 详情页的基本设置原样保存一次，同样不写。
+    const same = await web.post('/ui/roles/aa', {
+      ...base('aa', { can: 'task_create', claim_minutes: '120' }),
+    })
+    expect(same.status).toBe(303)
+    expect(state(h)).toEqual(before)
+  })
+})
+
 describe('旧网页提交（role-wake "旧网页提交"）', () => {
   test('没有叫醒项的表单、选"保持不变"却带着旧内容的表单，都不清掉也不加上叫醒方式', async () => {
     const { rx, h, web } = await hubWithReceiver()

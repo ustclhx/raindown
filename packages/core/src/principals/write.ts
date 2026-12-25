@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { linkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { stringify } from 'yaml'
 import { rulesConfigProblems } from '../automation/config.ts'
 import { parseYaml, readRegularFile } from '../deliverables/load.ts'
@@ -12,6 +13,7 @@ import { fail, ok, type Result } from '../result.ts'
 import { problemsText } from '../validation-issue.ts'
 import { unusableWorkspaceText } from '../workspaces.ts'
 import { withWriteLock } from '../write/lock.ts'
+import { UNRECORDED_CHECK, unrecorded, unstage } from '../write/unrecorded.ts'
 import { principalFile } from './file.ts'
 import {
   checkPrincipalFile,
@@ -269,7 +271,7 @@ const checkFailed = (id: string): Result<never> =>
   fail(
     'failure',
     'config_check_failed',
-    `没能检查 config 仓库里角色 ${id} 的状态，没有改动任何文件；请运行 raindown doctor 检查后重试`,
+    `没能检查 config 仓库里角色 ${id} 的状态，没有改动任何文件。${UNRECORDED_CHECK}`,
   )
 
 /**
@@ -334,17 +336,16 @@ async function restore(
   before: string | null,
   written: string,
 ): Promise<Result<never>> {
-  const reset = await git(config(home), ['reset', '-q', '--', repoPath(id)])
+  const clean = await unstage(config(home), [repoPath(id)])
   const failed = () =>
-    fail(
-      'failure',
-      'config_commit_failed',
-      `角色 ${id} 没能提交到 config 仓库，也没能完整恢复；请检查 ${principalFilePath(id)} 和 config 暂存区`,
+    unrecorded(
+      'partial',
+      `角色 ${id} 没能记进 config 的历史，也没能完整撤回；请先看一眼 ${principalFilePath(id)} 对不对`,
     )
   if (!dirReady(home).ok) return failed()
   try {
     const current = readRegularFile(abs, PRINCIPAL_FILE_MAX_BYTES)
-    if (current.kind !== 'text' || current.text !== written) return changed(id)
+    if (current.kind !== 'text' || current.text !== written) return failed()
     if (before === null) unlinkSync(abs)
     else {
       const tmp = `${abs}.${randomUUID()}.tmp`
@@ -358,15 +359,11 @@ async function restore(
   } catch {
     return failed()
   }
-  return reset.code === 0 ? commitFailed(id) : failed()
+  return clean ? commitFailed(id) : failed()
 }
 
 const commitFailed = (id: string): Result<never> =>
-  fail(
-    'failure',
-    'config_commit_failed',
-    `角色 ${id} 没能提交到 config 仓库，已恢复原文件；请运行 raindown doctor 检查后重试`,
-  )
+  unrecorded('undone', `角色 ${id} 没能记进 config 的历史，改动已撤回，和原来一样`)
 
 function dirReady(home: string): Result<string> {
   const dir = inspectPrincipalsDir(home)
@@ -468,12 +465,14 @@ export async function editPrincipal(
     const before = principalFile.safeParse(current.value)
     const prepared = await prepare(home, id, current.value, input, evidence, 'edit')
     if (!prepared.ok) return prepared
-    const staged = await stagedGuard(home, id)
-    if (!staged.ok) return staged
     const result = {
       before: before.success ? principalOf(id, before.data) : null,
       after: prepared.data,
     }
+    const staged = await stagedGuard(home, id)
+    if (!staged.ok) return staged
+    // 值都没变就不写：重写一遍会丢掉手写的注释，还会把别人没存进历史的改动一起带走。
+    if (isDeepStrictEqual(result.before, result.after)) return ok(result)
     const rendered = renderChecked(id, prepared.data)
     if (!rendered.ok) return rendered
     const text = rendered.data
@@ -531,10 +530,9 @@ export async function removePrincipalFile(home: string, id: string): Promise<Res
     if (head.data === null) return ok(undefined)
     const committed = await commit(home, id, `role: 删除角色 ${id}`)
     if (!committed.ok) {
-      return fail(
-        'failure',
-        'config_commit_failed',
-        `凭据已全部撤销，角色文件已删除，但没能提交到 config 仓库；请运行 raindown doctor 检查`,
+      return unrecorded(
+        'applied',
+        '凭据已全部撤销，角色文件也已删除，只是这次删除没能记进 config 的历史',
       )
     }
     return ok(undefined)

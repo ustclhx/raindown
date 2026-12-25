@@ -227,7 +227,7 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
       <Field
         id="f-reply"
         label={
-          choices ? '或者写别的回答' : second ? '或者写几句，让它带着你的话接着做' : '你的回复'
+          choices ? '或者写别的回复' : second ? '或者写几句回复，让它带着你的话接着做' : '你的回复'
         }
       >
         <Textarea name="_text" maxLength={16384} defaultValue={textareaValue(model.reply_draft)} />
@@ -470,8 +470,8 @@ const HandoffForm: FC<{ model: TaskPageModel; h: HandoffModel }> = ({ model, h }
           h.roles_unread ? null : (
             <p className="text-muted-foreground">
               还没有能进这个项目的角色，可以先在
-              <TextLink href="/ui/roles">角色页</TextLink>
-              给某个角色加上这个项目。
+              <TextLink href="/ui/roles">bot 和角色</TextLink>
+              页给某个角色加上这个项目。
             </p>
           )
         ) : null}

@@ -72,7 +72,7 @@ export const problemText = (s: ProgressSourceStatus, unreadable: boolean): strin
     : s.problem.reason === 'registration_invalid'
       ? unreadable
         ? null
-        : '它的设置文件读不出来，请到角色页“bot 的存档”看哪里写错了，改好后会自动继续读。'
+        : '它的设置文件读不出来，请到“bot 和角色”页的“bot 的存档”看哪里写错了，改好后会自动继续读。'
       : `${failureText(s.problem)}好了以后会自动${s.last_success_at === null ? '显示' : '更新'}。`
 
 export interface TaskProgress {

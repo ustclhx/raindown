@@ -1,3 +1,5 @@
+import { UNRECORDED_CHECK, unrecordedOutcome } from '@raindown/core'
+
 /**
  * 网页上出错提示的中文说明：按错误码换成"发生了什么、接下来做什么"的句子，集中在这一张表里。
  * 查不到的错误码沿用服务返回的说明。说明里不出现文件路径、英文状态名和命令行用法，只有 `raindown doctor`
@@ -17,7 +19,14 @@ const STATE_CHANGED = '任务的状态已经变了，现在不能做这个操作
 const unsavedEdit = (result: string, what: string) =>
   `这次${result}：这个${what}的设置文件被人直接改过，改动还没存进历史，Raindown 不会覆盖它。文件在 Raindown 数据文件夹的 config 文件夹里，请让改它的人或工具先存好或撤掉这处改动，再回来试。`
 
-const BY_CODE: Record<string, (e: ErrorLike) => string> = {
+/** 设置没能记进历史（core 的 `unrecorded`）：生效了、撤回了、没撤干净，照实分开写。 */
+const UNRECORDED = {
+  applied: `这次操作已经生效，只是没能记进 Raindown 的历史。${UNRECORDED_CHECK}。`,
+  undone: `这次没有生效：没能记进 Raindown 的历史，改动已经撤回，和原来一样。${UNRECORDED_CHECK}，处理好再试。`,
+  partial: `这次没有做完：没能记进 Raindown 的历史，改动也没能完整撤回，现在的设置可能和原来不一样。请先看一眼设置对不对。${UNRECORDED_CHECK}。`,
+} as const
+
+const BY_CODE: Record<string, (e: ErrorLike) => string | null> = {
   unknown_deliverable: () => '所选的交付约定已经不能用了，请重新选择后再创建。',
   invalid_deliverable: () => '所选的交付约定写得有问题，暂时不能用。请换一个，或先改好约定文件。',
   submission_rejected: (e) => {
@@ -67,8 +76,10 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
     '这次没有保存：角色设置没能写进 Raindown 数据文件夹，原来的设置没有变。请检查磁盘空间和这个文件夹能不能写入，然后再试。',
   role_remove_failed: () =>
     '这个角色的凭据已经全部撤销，但角色本身没能删掉。请检查 Raindown 数据文件夹能不能写入，然后再点一次删除。',
-  config_commit_failed: () =>
-    '这次没有保存：角色设置没能存进 Raindown 数据文件夹的历史里。请在电脑的终端里运行 raindown doctor 查看原因，处理好后看一眼设置对不对，再重新保存。',
+  // 不知道撤回了没有时，按没撤干净写，请人看一眼。
+  config_commit_failed: (e) => UNRECORDED[unrecordedOutcome(e.details) ?? 'partial'],
+  config_check_failed: () =>
+    `没能读出这项设置的历史，这次没有生效，什么都没有改。${UNRECORDED_CHECK}，处理好再试。`,
   unknown_workspace: () =>
     '所选的项目不存在或已被移除，这次没有生效。请刷新页面，重新选择项目后再试。',
   workspace_exists: () =>
@@ -85,6 +96,14 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
     return n
       ? `数据源设置有 ${n} 个问题，这次没有保存。请按下面的红字改好后再试。`
       : '这个数据源的设置有问题，这次没有生效。请先把数据源设置改好。'
+  },
+  // 凭据已撤销、文件没删掉的其余原因（例如还有规则在用），服务的说明里写着。
+  source_remove_failed: (e) => {
+    const outcome = unrecordedOutcome(e.details)
+    if (outcome === null) return null
+    return outcome === 'undone'
+      ? `接入密钥已全部撤销，但数据源没有删掉：没能记进 Raindown 的历史，数据源已经放回原处。${UNRECORDED_CHECK}，处理好再删一次。`
+      : `接入密钥已全部撤销，但删除没有做完：没能记进 Raindown 的历史，也没能完整撤回。请先看一眼数据源还在不在。${UNRECORDED_CHECK}。`
   },
   source_in_use: () =>
     '这个数据源还有自动化规则在用，这次没有删除。请先到相关角色里去掉引用它的规则，再删除。',
@@ -113,17 +132,24 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
  */
 export const ROLE_ONLY_CODES = ['too_many_suggestions'] as const
 
-/** 使用者在网页上自己填的内容：接口字段名 → 页面上的叫法。 */
-const FILLED: Record<string, string> = {
+/**
+ * 使用者在网页上自己填的内容：接口字段名 → 页面上的叫法。
+ * 和表单标签对不上时 `test/ui-pages.test.ts` 会报。
+ */
+export const FILLED: Readonly<Record<string, string>> = {
   text: '回复',
-  reason: '理由',
+  reason: '驳回理由',
   note: '备注',
   goal: '目标',
-  context: '背景',
+  context: '参考资料',
   parent: '上级任务',
-  summary: '总结',
+  summary: '结论',
   skills: '技能',
 }
+
+/** 只留原因：去掉接口说明里的字段名（"summary：不能为空" → "不能为空"），写在输入框旁边用。 */
+export const issueReason = (message: string): string =>
+  message.startsWith('缺少必填字段') ? '不能为空' : message.replace(/^(?:字段 )?[\w.]+：/, '')
 
 /**
  * 接口按字段核对没通过（"X 不合法：字段 y：……"）：自己填的写明哪里要改；页面带上的编号这类改不了，
@@ -135,8 +161,7 @@ function argumentsText(details: unknown): string {
     const key = field.split('.')[0] ?? ''
     const label = Object.hasOwn(FILLED, key) ? FILLED[key] : undefined
     if (!label) return []
-    if (message.startsWith('缺少必填字段')) return [`请填写${label}`]
-    const detail = message.replace(/^(?:字段 )?[\w.]+：/, '')
+    const detail = issueReason(message)
     return [detail.includes(label) ? detail : `${label}：${detail}`]
   })
   return lines.length > 0 && lines.length === issues.length

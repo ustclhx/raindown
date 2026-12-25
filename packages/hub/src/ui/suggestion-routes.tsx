@@ -1,7 +1,6 @@
 import {
   CHECKERS,
   checkAssignee,
-  entryIdToPath,
   externalExit,
   hideSecrets,
   listDeliverables,
@@ -20,7 +19,6 @@ import {
   signOffText,
   type suggestionsShowData,
   suggestionsShowRequest,
-  trustedEntryOf,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
@@ -42,9 +40,9 @@ import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
 import { kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
-import { scopeText } from './knowledge-views.tsx'
 import { headerMeasureWords, internalSources } from './measure-form.ts'
 import { loadProjectNames } from './project-names.ts'
+import { knowledgeChange } from './suggestion-names.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
 import { roleOptionLabel } from './task-parts.tsx'
 import type { UiGate } from './task-routes.tsx'
@@ -302,26 +300,23 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const facts = review ? null : await readKbFacts(deps.home, content.kb_diff.path, null)
     const currentText = review ? review.current : facts?.ok ? facts.data.current : null
     const currentHeader = currentText === null ? null : parseFrontmatter(currentText)
-    const currentTitle =
-      tierKind !== 'skill' && currentHeader?.ok && typeof currentHeader.data.data.title === 'string'
-        ? currentHeader.data.data.title
-        : null
     const research = review
       ? review.research
       : (provenance?.via ?? []).flatMap((v) => (v.startsWith('kb:') ? [v.slice(3)] : []))
     // 适用哪些项目按交上来的那份写，和条目页同一种写法；那份读不出时写建议归在哪个项目。
     const projects = await projectNames()
-    const proposed = trustedEntryOf(
-      entryIdToPath(content.kb_diff.path) ?? content.kb_diff.path,
-      Buffer.from(content.kb_diff.after),
-    )
-    const scope = proposed.ok
-      ? scopeText(proposed.entry, projects)
-      : projects.of(d.suggestion.workspace)
+    const change =
+      record?.payload.kind === 'kb_diff'
+        ? await knowledgeChange(
+            deps.home,
+            { workspace: record.workspace, payload: record.payload },
+            projects,
+          )
+        : null
     const model: KbReviewModel = {
       id,
       state: d.suggestion.state,
-      project: scope,
+      project: change?.project ?? projects.of(d.suggestion.workspace),
       by: hide((await lookups()).names.get(d.suggestion.by) ?? d.suggestion.by),
       by_in_scope: d.by_in_scope,
       created_at: d.suggestion.created_at,
@@ -329,7 +324,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       tier: KB_TIER_TEXT[tierKind],
       tier_kind: tierKind,
       path: content.kb_diff.path,
-      title: currentTitle === null ? null : hide(currentTitle),
+      title: change === null || change.title === content.kb_diff.path ? null : hide(change.title),
       exists: currentText !== null,
       why: out(content.why),
       from_task: content.from_task ?? null,

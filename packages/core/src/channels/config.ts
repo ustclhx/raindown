@@ -3,11 +3,12 @@ import { readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isMap, parseDocument } from 'yaml'
 import { z } from 'zod'
-import { git, gitCommit, raindownAuthor } from '../git.ts'
+import { gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { formatZodIssues, issueText } from '../validation-issue.ts'
 import { withWriteLock } from '../write/lock.ts'
+import { unrecorded, unstage } from '../write/unrecorded.ts'
 
 /**
  * `config/channels.yaml`：推送渠道配置（add-m1-inbox 5.1，design D4）。
@@ -190,9 +191,16 @@ export async function saveTelegramBinding(
     } finally {
       await unlink(tmp).catch(() => {})
     }
-    if (before === null) await rm(abs, { force: true })
-    else await writeFile(abs, before)
-    await git(dir, ['reset', '-q', '--', 'channels.yaml'])
-    return fail('failure', 'config_commit_failed', `写入 ${FILE} 失败，已恢复原文件`)
+    let restored = true
+    try {
+      if (before === null) await rm(abs, { force: true })
+      else await writeFile(abs, before)
+    } catch {
+      restored = false
+    }
+    const clean = await unstage(dir, ['channels.yaml'])
+    return restored && clean
+      ? unrecorded('undone', `${FILE} 没能记进 config 的历史，改动已撤回，和原来一样`)
+      : unrecorded('partial', `${FILE} 没能记进 config 的历史，也没能完整撤回；请先看一眼它对不对`)
   })
 }

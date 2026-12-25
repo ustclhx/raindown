@@ -87,6 +87,7 @@ import {
 import type { OutcomePages } from './outcome-routes.tsx'
 import { absoluteTime, kbEntryHref } from './page.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
+import { knowledgeChange } from './suggestion-names.ts'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
@@ -272,7 +273,11 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   const pendingDiffs = () =>
     deps.ledger
       .listSuggestions({ state: 'pending' })
-      .flatMap((s) => (s.payload.kind === 'kb_diff' ? [{ s, path: s.payload.kb_diff.path }] : []))
+      .flatMap((s) =>
+        s.payload.kind === 'kb_diff'
+          ? [{ s, payload: s.payload, path: s.payload.kb_diff.path }]
+          : [],
+      )
 
   const uncommitted = () => hasUncommitted(raindownPaths(deps.home).brain)
 
@@ -363,7 +368,6 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const names = await roleNames()
     const query = queryOf(c)
     const projects = await projectNames()
-    const titles = new Map(snap.ok ? snap.entries.map((e) => [e.id, titleOf(e)] as const) : [])
     const model = hideAll({
       query,
       found:
@@ -388,13 +392,16 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         research: snap.ok ? snap.broken.research.length : 0,
       },
       research_expired: snap.ok ? snap.research.filter((r) => r.expired).length : 0,
-      pending: pendingDiffs().map(({ s, path }) => ({
-        id: s.id,
-        title: titles.get(path) ?? path,
-        by: roleName(names, s.by),
-        created_at: s.created_at,
-        external: s.payload.provenance !== undefined,
-      })),
+      pending: await Promise.all(
+        pendingDiffs().map(async ({ s, payload }) => ({
+          id: s.id,
+          title: (await knowledgeChange(deps.home, { workspace: s.workspace, payload }, projects))
+            .title,
+          by: roleName(names, s.by),
+          created_at: s.created_at,
+          external: payload.provenance !== undefined,
+        })),
+      ),
       // 还没有任何提交：没有生效的知识，也就没有要整理的。
       patrol: !snap.ok
         ? null

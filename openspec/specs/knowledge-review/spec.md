@@ -11,7 +11,7 @@
 
 #### Scenario: 提一条新规范
 - **WHEN** 能进 `ws/demo` 与 `ws/global`、有 `kb_propose` 的角色提 `norms/report-how-verified` 的修改，`after` 是 `version: 2` 的全文
-- **THEN** 账本多一条 `kind: kb_diff` 的待批建议，`base` 是当前提交里这份文件的 sha256，`touches` 是 `[spec]`；`brain/` 没有变化；看板"等你"出现"知识修改：norms/report-how-verified"
+- **THEN** 账本多一条 `kind: kb_diff` 的待批建议，`base` 是当前提交里这份文件的 sha256，`touches` 是 `[spec]`；`brain/` 没有变化；看板"等你"出现"知识修改：报告怎么核实"（写标题，不写标识）
 
 #### Scenario: 没有全局范围的角色提全局规范
 - **WHEN** 只能进 `ws/demo` 的角色提一条全局规范（不写 `workspace`）的差异

@@ -1114,9 +1114,9 @@ const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; roleLink: string | n
                 </>
               ) : (
                 <>
-                  它在发出通知之前（
+                  开始发通知时它已经领取（
                   <AbsoluteTime iso={wake.claimed_at} seconds />
-                  ）就已经来领任务了，这次没测出通知是否起作用。
+                  ），这次没测出通知是否起作用。
                 </>
               )}
             </p>

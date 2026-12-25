@@ -283,6 +283,20 @@ exec git "$@"
     expect(configGit(w, 'status', '--porcelain')).toBe(' M bots/demo-bot.yaml')
   })
 
+  test('值都没变的保存不写文件：注释、没存进历史的改动都原样留着', async () => {
+    const w = await registered()
+    const file = join(w.config, 'bots/demo-bot.yaml')
+    const text = `# 手写的说明\n${readFileSync(file, 'utf8')}`
+    writeFileSync(file, text)
+    const before = [configGit(w, 'rev-parse', 'HEAD'), configGit(w, 'status', '--porcelain')]
+    expect(before[1]).toBe(' M bots/demo-bot.yaml')
+    data(await w.archive.edit('demo-bot', { name: input(w).name }))
+    expect(readFileSync(file, 'utf8')).toBe(text)
+    expect([configGit(w, 'rev-parse', 'HEAD'), configGit(w, 'status', '--porcelain')]).toEqual(
+      before,
+    )
+  })
+
   test('提交被拒、期间又手改并暂存、再追加一行：两份都留着', async () => {
     const w = await registered()
     const file = join(w.config, 'bots/demo-bot.yaml')
@@ -299,6 +313,7 @@ exit 1
     const r = await w.archive.edit('demo-bot', { name: '新名字' })
     expect(codeOf(r)).toBe('config_commit_failed')
     expect(JSON.stringify(r)).toContain('没能完整撤回')
+    expect(r).toMatchObject({ error: { details: { outcome: 'partial' } } })
     const staged = configGit(w, 'show', ':bots/demo-bot.yaml')
     expect(staged).toContain('# 暂存的')
     expect(staged).not.toContain('# 再加的')
@@ -397,6 +412,7 @@ exit 1
     const clean = async (r: Promise<unknown>) => {
       const out = await r
       expect(codeOf(out as never)).toBe('config_commit_failed')
+      expect(out).toMatchObject({ error: { details: { outcome: 'undone' } } })
       expect(JSON.stringify(out)).not.toContain('钩子内部输出')
       expect(configGit(w, 'status', '--porcelain')).toBe('')
     }

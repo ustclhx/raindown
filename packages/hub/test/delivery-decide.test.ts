@@ -514,7 +514,7 @@ describe('收件箱', () => {
     await expectAnsweredVia(e, q, 'web', 'B')
   })
 
-  test('卡住条目写明缺什么：条目正文与推送文字都含来源"领取人上报"、缺什么、试过什么，不提角色、执行器、节点', async () => {
+  test('卡住条目写明缺什么：条目正文与推送文字都含缺什么、试过什么，不提角色、执行器、节点', async () => {
     const e = await setup({ reactor: true })
     const task = await e.create()
     const claimId = await e.claim(task.id)
@@ -532,8 +532,7 @@ describe('收件箱', () => {
     if (!item) throw new Error('没有卡住条目')
     const pushed = toOutbound(item, { ledger: e.store, snippetMax: 0 }).text
     for (const text of [item.body, pushed]) {
-      expect(text).toContain('领取人上报')
-      expect(text).toContain('缺什么：测试账号')
+      expect(text.startsWith('缺什么：测试账号\n')).toBe(true)
       expect(text).toContain('试过什么：重置密码')
       for (const word of ['worker', '角色', '执行器', '节点', 'executor', 'role']) {
         expect(text).not.toContain(word)
@@ -541,9 +540,8 @@ describe('收件箱', () => {
     }
   })
 
-  test('卡住说明的长度守卫：按最坏情况，来源、两个标签、两项上限与换行的 UTF-16 总长不超过默认合并条数每条分到的长度、单条与收件箱上限', () => {
+  test('卡住说明的长度守卫：按最坏情况，两个标签、两项上限与换行的 UTF-16 总长不超过默认合并条数每条分到的长度、单条与收件箱上限', () => {
     const worst = [
-      '来源：领取人上报',
       `缺什么：${'x'.repeat(BLOCKED_ITEM_MAX)}`,
       `试过什么：${'x'.repeat(BLOCKED_ITEM_MAX)}`,
     ].join('\n').length
@@ -577,7 +575,6 @@ describe('收件箱', () => {
         renderTelegramMessage({ kind: 'batch', items: [out] }, (t) => t).text,
       ]
       for (const text of messages) {
-        expect(text).toContain('领取人上报')
         expect(text).toContain('缺什么：账号')
         expect(text).toContain('试过什么：重置密码')
       }
@@ -636,7 +633,7 @@ describe('收件箱', () => {
     const ids = outs.map((o) => o.short_id)
     const segments = ids.map((_, i) => segmentText(message, ids, i))
     for (const [i, seg] of segments.entries()) {
-      expect(seg.startsWith('来源：领取人上报\n缺什么：')).toBe(true)
+      expect(seg.startsWith('缺什么：')).toBe(true)
       expect(seg).toContain('\n试过什么：')
       if (i !== 2) expect(seg).toContain(`重置密码${i + 1}`)
     }
@@ -659,7 +656,7 @@ describe('收件箱', () => {
     const ids = outs.map((o) => o.short_id)
     for (const i of ids.keys()) {
       const seg = segmentText(message, ids, i)
-      expect(seg.startsWith('来源：领取人上报\n缺什么：账号😀')).toBe(true)
+      expect(seg.startsWith('缺什么：账号😀')).toBe(true)
       expect(seg).toContain(OMITTED_HINT)
       expect(seg).toContain(`\n试过什么：重置密码${i + 1}`)
     }
@@ -669,14 +666,14 @@ describe('收件箱', () => {
     const e = await setup({ reactor: true })
     const out = await blockedOut(e, '短概述', EMOJI, EMOJI)
     const message = renderTelegramMessage({ kind: 'item', item: out }, (t) => t).text
-    expect(message).toContain('来源：领取人上报')
+    expect(message).not.toContain('领取人上报')
     expect(message).toContain('缺什么：😀')
     expect(message).toContain('试过什么：😀')
     expect(message.split(OMITTED_HINT)).toHaveLength(3)
     expect(message).not.toMatch(LONE_SURROGATE)
   })
 
-  test('超过 5 条的合并推送（6 条）：每条以来源开头，被截的条目以省略号结尾，没有半个字符', async () => {
+  test('超过 5 条的合并推送（6 条）：每条以缺什么开头，被截的条目以省略号结尾，没有半个字符', async () => {
     const e = await setup({ reactor: true })
     const outs = [
       await blockedOut(e, '登录不了', `账号${'甲'.repeat(4100)}`, '重置密码'),
@@ -693,7 +690,7 @@ describe('收件箱', () => {
     let clipped = 0
     for (const [i, out] of outs.entries()) {
       const seg = segmentText(message, ids, i)
-      expect(seg.startsWith('来源：领取人上报')).toBe(true)
+      expect(seg.startsWith('缺什么：')).toBe(true)
       if (seg.length < out.text.length) {
         clipped++
         expect(seg.endsWith('…')).toBe(true)
@@ -702,7 +699,7 @@ describe('收件箱', () => {
     expect(clipped).toBeGreaterThanOrEqual(2)
   })
 
-  test('交付任务的提问推到手机：来源"领取人上报"、阶段、A/B 两个按钮', async () => {
+  test('交付任务的提问推到手机：阶段、A/B 两个按钮，不写内部的来源', async () => {
     const e = await setup({ reactor: true })
     const { task } = await question(e)
     await e.reactor?.idle()
@@ -712,7 +709,7 @@ describe('收件箱', () => {
     const item = openItems(e, task.id)[0]
     if (!item) throw new Error('没有提问条目')
     const out = toOutbound(item, { ledger: e.store, snippetMax: 0 })
-    expect(out.text).toContain('领取人上报')
+    expect(out.text).not.toContain('领取人上报')
     expect(out.options).toEqual(['A', 'B'])
     const rendered = renderTelegramMessage({ kind: 'item', item: out }, (s) => s)
     const buttons = rendered.reply_markup.inline_keyboard.flat().map((b) => b.text)
@@ -721,7 +718,7 @@ describe('收件箱', () => {
     expect(buttons.find((b) => /\bA\b/.test(b))).toContain('推荐')
   })
 
-  test('托管任务的结构化提问照常：worker 上报的不写成推断，也不写成领取人上报', async () => {
+  test('托管任务的结构化提问照常：worker 上报的不写成推断', async () => {
     const e = await setup({ reactor: true })
     const managed = await e.managedLease()
     must(
@@ -735,7 +732,6 @@ describe('收件箱', () => {
     if (!item) throw new Error('没有提问条目')
     expect(item.body).toContain('用 A 还是 B？')
     expect(item.body).not.toContain('不一定准')
-    expect(item.body).not.toContain('领取人上报')
   })
 
   async function failRetryAccept(e: Env) {

@@ -136,15 +136,20 @@ export function MetaLine({ who, project, time, more = [], className }: MetaLineP
     (x) => x !== null && x !== undefined && x !== '',
   )
   return (
-    <p
-      className={cn('flex min-w-0 flex-wrap gap-x-1.5 text-note text-muted-foreground', className)}
-    >
-      {items.map((x, i) => (
-        <span key={i} className="flex min-w-0 gap-x-1.5 wrap-anywhere">
-          {i > 0 ? <span aria-hidden="true">·</span> : null}
-          <span className="min-w-0">{x}</span>
-        </span>
-      ))}
+    // 每一项左边留出分隔点的位置，整行再往左挪这么多并裁掉：换行后排在行首的点落在裁掉的地方，不会露出来。
+    <p className={cn('min-w-0 overflow-x-clip text-note text-muted-foreground', className)}>
+      <span className="-ml-4 flex flex-wrap">
+        {items.map((x, i) => (
+          <span key={i} className="relative min-w-0 pl-4 wrap-anywhere">
+            {i > 0 ? (
+              <span aria-hidden="true" className="absolute left-0 w-4 text-center">
+                ·
+              </span>
+            ) : null}
+            {x}
+          </span>
+        ))}
+      </span>
     </p>
   )
 }

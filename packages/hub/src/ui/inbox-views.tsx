@@ -109,14 +109,14 @@ const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => (
   <MetaLine project={entry.project} time={<Time iso={entry.item.created_at} now={now} />} />
 )
 
-/**
- * 正文里的"来源：…"一行给推送和接口用；和卡片标签说的是同一件事时（没人来领、领取到期），网页上不再重复。
- * 卡住的条目写的是谁上报的（worker 上报、从终端推断），标签里没有，照常显示。
- */
+/** 以前存下的交付任务条目，正文第一行是这一句；现在不写了，旧的也不显示。 */
+const OLD_SOURCE = '来源：领取人上报'
+
+/** 正文里的"来源：…"一行给推送和接口用；和卡片标签说的是同一件事时（没人来领、领取到期），网页上不再重复。 */
 const webBody = (body: string, tag: string): string =>
   body
     .split('\n')
-    .filter((line) => line !== `来源：${tag}`)
+    .filter((line, i) => line !== `来源：${tag}` && !(i === 0 && line === OLD_SOURCE))
     .join('\n')
 
 /** 成效提醒正文末尾的地址一行（"详情：/ui/outcomes/…""项目页：/ui/projects/…"）：网页上换成按钮，推送和接口照旧。 */

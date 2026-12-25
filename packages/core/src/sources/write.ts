@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { linkSync, lstatSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { stringify } from 'yaml'
 import { issuesToProblems, parseYaml, readRegularFile } from '../deliverables/load.ts'
 import { git, gitCommit, raindownAuthor } from '../git.ts'
@@ -19,6 +20,7 @@ import { fail, ok, type Result } from '../result.ts'
 import { problemsText } from '../validation-issue.ts'
 import { brokenFileText, unusableWorkspaceText } from '../workspaces.ts'
 import { withWriteLock } from '../write/lock.ts'
+import { UNRECORDED_CHECK, unrecorded, unrecordedOutcome, unstage } from '../write/unrecorded.ts'
 import {
   inspectSourcesDir,
   SOURCES_SUBDIR,
@@ -182,15 +184,11 @@ const checkFailed = (id: string): Result<never> =>
   fail(
     'failure',
     'config_check_failed',
-    `没能检查 config 仓库里数据源 ${id} 的状态，没有改动任何文件；请运行 raindown doctor 检查后重试`,
+    `没能检查 config 仓库里数据源 ${id} 的状态，没有改动任何文件。${UNRECORDED_CHECK}`,
   )
 
 const commitFailed = (id: string): Result<never> =>
-  fail(
-    'failure',
-    'config_commit_failed',
-    `数据源 ${id} 没能提交到 config 仓库，已恢复原文件；请运行 raindown doctor 检查后重试`,
-  )
+  unrecorded('undone', `数据源 ${id} 没能记进 config 的历史，改动已撤回，和原来一样`)
 
 /** 写入前的仓库核对：这个文件有已暂存的改动时停下，免得写入或失败后的恢复把暂存内容覆盖掉。 */
 async function stagedGuard(home: string, id: string): Promise<Result<void>> {
@@ -237,21 +235,20 @@ async function restore(
   before: string | null,
   written: string | null,
 ): Promise<Result<never>> {
-  const reset = await git(config(home), ['reset', '-q', '--', repoPath(id)])
+  const clean = await unstage(config(home), [repoPath(id)])
   const failed = () =>
-    fail(
-      'failure',
-      'config_commit_failed',
-      `没有提交成功，未能完整恢复，请检查 ${sourceFilePath(id)} 和 config 暂存区`,
+    unrecorded(
+      'partial',
+      `数据源 ${id} 没能记进 config 的历史，也没能完整撤回；请先看一眼 ${sourceFilePath(id)} 对不对`,
     )
   if (!dirReady(home).ok) return failed()
   try {
     if (written === null) {
-      if (lstatSync(abs, { throwIfNoEntry: false })) return changed(id)
+      if (lstatSync(abs, { throwIfNoEntry: false })) return failed()
       if (before !== null) writeFileSync(abs, before, { flag: 'wx' })
     } else {
       const current = readRegularFile(abs, SOURCE_FILE_MAX_BYTES)
-      if (current.kind !== 'text' || current.text !== written) return changed(id)
+      if (current.kind !== 'text' || current.text !== written) return failed()
       if (before === null) unlinkSync(abs)
       else {
         const tmp = `${abs}.${randomUUID()}.tmp`
@@ -266,7 +263,7 @@ async function restore(
   } catch {
     return failed()
   }
-  return reset.code === 0 ? commitFailed(id) : failed()
+  return clean ? commitFailed(id) : failed()
 }
 
 function dirReady(home: string): Result<string> {
@@ -385,12 +382,15 @@ async function rewrite(
   }
   const prepared = await prepare(home, id, raw, checks)
   if (!prepared.ok) return prepared
-  const staged = await stagedGuard(home, id)
-  if (!staged.ok) return staged
-  const head = await headContent(home, id)
-  if (!head.ok) return head
   const { file, text } = prepared.data
   const source = dataSourceOf(id, file)
+  const staged = await stagedGuard(home, id)
+  if (!staged.ok) return staged
+  // 值都没变就不写：重写一遍会丢掉手写的注释，还会把别人没存进历史的改动一起带走。
+  const now = sourceFile.safeParse(current.value)
+  if (now.success && isDeepStrictEqual(now.data, file)) return ok(source)
+  const head = await headContent(home, id)
+  if (!head.ok) return head
   if (text === current.text && head.data === text) return ok(source)
   const tmp = join(dirPath, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
   try {
@@ -516,11 +516,13 @@ export async function removeSourceFile(home: string, id: string): Promise<Result
     if (committed.ok) return ok(undefined)
     // 没提交成功：放回原文件，config 的提交保持不变（密钥已撤销，不恢复）。
     const restored = await restore(home, id, abs, before.text, null)
-    return fail(
-      'failure',
+    const undone = !restored.ok && unrecordedOutcome(restored.error.details) === 'undone'
+    return unrecorded(
+      undone ? 'undone' : 'partial',
+      undone
+        ? '接入密钥已全部撤销，但这次删除没能记进 config 的历史，数据源已放回原处，还在'
+        : `接入密钥已全部撤销，但这次删除没能记进 config 的历史，也没能完整撤回；请先看一眼 ${sourceFilePath(id)} 还在不在`,
       'source_remove_failed',
-      '接入密钥已全部撤销，但删除失败。' +
-        (restored.ok ? '请检查数据源文件' : restored.error.message),
     )
   })
 }

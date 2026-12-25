@@ -168,7 +168,7 @@ describe('密钥提供器（注入 sops）', () => {
     await writeFile(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
     expect(await initSecrets(home, fake.opts)).toMatchObject({
       ok: false,
-      error: { code: 'secrets_commit_failed' },
+      error: { code: 'secrets_commit_failed', details: { outcome: 'undone' } },
     })
     expect(existsSync(ageKeyFile)).toBe(true)
     expect(existsSync(join(config, '.sops.yaml'))).toBe(false)
@@ -182,7 +182,10 @@ describe('密钥提供器（注入 sops）', () => {
     await writeFile(hook, '#!/bin/sh\nexit 1\n')
     expect(
       await setSecret(home, 'telegram/bot-token', 'test-value-not-a-secret-0001', fake.opts),
-    ).toMatchObject({ ok: false, error: { code: 'secrets_commit_failed' } })
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'secrets_commit_failed', details: { outcome: 'undone' } },
+    })
     expect(await readFile(join(config, 'secrets.sops.yaml'), 'utf8')).toBe(before)
     expect((await git(config, ['status', '--porcelain'])).stdout).toBe('')
     expect(await commitCount(config)).toBe(2)

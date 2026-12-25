@@ -84,7 +84,7 @@ describe('交付任务提问直接推送给本人', () => {
       kind: 'item',
       item: {
         level: 'interrupt',
-        text: '来源：领取人上报\n标题用哪个？\nA（推荐）：简短\nB：详细',
+        text: '标题用哪个？\nA（推荐）：简短\nB：详细',
         options: ['A', 'B'],
         recommended: 'A',
         actions: ['reply'],

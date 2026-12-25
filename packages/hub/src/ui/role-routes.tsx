@@ -45,6 +45,7 @@ import {
   type ShowRoleTrialData,
   trialPrompt,
   UNAVAILABLE_KNOWLEDGE,
+  UNRECORDED_CHECK,
   type WakeConfig,
   type WakeSecretsStatusData,
   wakeSecretPath,
@@ -1211,6 +1212,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       const wakeOnly =
         form.has('wake_mode') &&
         [...form.keys()].every((k) => (WAKE_FORM_FIELDS as readonly string[]).includes(k))
+      // 向导第 4 步选"保持不变"：什么都不用存，角色文件碰都不碰，直接到下一步。
+      if (step === 4 && wakeOnly && wakeForm.mode === 'keep')
+        return c.redirect(roleHref(id, 5), 303)
       const minutes = minutesOf(values.claim_minutes)
       if (!wakeOnly && (!minutes.ok || minutes.value === undefined)) {
         return detail(c, id, 422, {
@@ -1269,8 +1273,6 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       }
       await deps.settle?.()
       const wakeChanged = wakeForm.mode !== 'keep'
-      // 向导第 4 步选"保持不变"：什么都没改，直接到下一步。
-      if (step === 4 && wakeOnly && !wakeChanged) return c.redirect(roleHref(id, 5), 303)
       const ticket = keep({
         kind: 'result',
         role: id,
@@ -1373,8 +1375,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
             affected={hideAll(deps.principals.affectedWithoutCredentials(id))}
             error={{
               code: r.error.code,
-              message:
-                '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除记录没能保存进 Raindown 数据文件夹的历史里。请在电脑的终端里运行 raindown doctor 查看原因。',
+              message: `凭据已全部撤销，角色也已经删除，这个角色不能再用了，只是这次删除没能记进 Raindown 的历史。${UNRECORDED_CHECK}。`,
               problems: files.map((f) => `这份凭据文件没能删掉，请手动删除：${f}`),
             }}
           />,

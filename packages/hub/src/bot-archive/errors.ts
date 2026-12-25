@@ -9,6 +9,8 @@ import {
   fail,
   RESTORE_PREFIX,
   type Result,
+  UNRECORDED_CHECK,
+  unrecordedOutcome,
 } from '@raindown/core'
 
 /**
@@ -23,10 +25,8 @@ const TEXT: Readonly<Record<string, string>> = {
   bot_file_staged: '这份登记文件有已暂存、还没提交的改动，请先提交或取消暂存再试',
   bot_file_modified: '这份登记文件有手工改过、还没提交的内容，没有动它。请先提交或撤销再试',
   bot_write_failed: '没能写入登记文件，请确认它没有正在被别的程序改，再试一次',
-  config_check_failed:
-    '没能检查 config 仓库的状态，没有改动登记。请运行 raindown doctor 检查后再试',
-  config_commit_failed:
-    '登记没能提交到 config 仓库。请运行 raindown doctor 检查，确认没有留下改到一半的登记，再试一次',
+  config_check_failed: `没能读出 config 的历史，没有改动登记。${UNRECORDED_CHECK}`,
+  config_commit_failed: `登记没能记进 config 的历史，改动已撤回，和原来一样。${UNRECORDED_CHECK}`,
   git_failed: '读不到存档的历史，请运行 raindown doctor 检查知识库',
   bot_version_not_found: '这个 bot 没有这一版存档。用 raindown bot history 看有哪些',
   answers_not_enabled: '这份登记和你试读时的不一样了，没有启用。请重新试读一遍，再用新的摘要确认',
@@ -39,6 +39,8 @@ const TEXT: Readonly<Record<string, string>> = {
 }
 /** 说的是本人这次填的、选的内容哪里不对：说明由存档模块写，原样给。 */
 const ABOUT_INPUT = new Set(['invalid_bot', 'export_target_invalid', 'bot_restore_blocked'])
+/** 登记改到一半、没能完整撤回，不管停在哪一步。 */
+const HALF_WRITTEN = `登记没有保存，也没能完整撤回，请先用 raindown bot list 看一眼对不对。${UNRECORDED_CHECK}`
 const SCAN_FOR_REGISTRATION =
   '检查密钥的工具（gitleaks）用不了，为防把密钥写进登记，没有保存。请先装好 gitleaks 再试'
 
@@ -88,9 +90,12 @@ export async function safely<T>(
   if (what !== 'other' && isSyncFailure(code)) {
     return fail(kind, code, `${SYNC_FAILURE_PREFIX[what]}${botFailureText(code)}`)
   }
+  const outcome = unrecordedOutcome(details)
+  if (outcome === 'partial') return fail(kind, code, HALF_WRITTEN, { outcome })
   if (code === 'secret_scan_unavailable') return fail(kind, code, SCAN_FOR_REGISTRATION)
   const text = Object.hasOwn(TEXT, code) ? TEXT[code] : undefined
-  return text === undefined ? internal() : fail(kind, code, text)
+  if (text === undefined) return internal()
+  return outcome === null ? fail(kind, code, text) : fail(kind, code, text, { outcome })
 }
 
 /**

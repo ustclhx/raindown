@@ -7,13 +7,12 @@ import {
   type OutcomeSummaryView,
   progressParts,
   type RegisteredSecrets,
-  sanitizeExternal,
   savedMeasureWords,
   type TaskView,
 } from '@raindown/core'
 import type { Hono } from 'hono'
 import { localDate } from '../inbox/cadence.ts'
-import type { LedgerStore, OutcomeRecord, SuggestionRecord } from '../ledger/store.ts'
+import type { LedgerStore, OutcomeRecord } from '../ledger/store.ts'
 import { detailOf, type SourceNames, summaryOf } from '../outcomes/present.ts'
 import type { OutcomePreview } from '../outcomes/preview.ts'
 import { batchTime, nextBatchAt } from '../outcomes/preview.ts'
@@ -26,24 +25,9 @@ import {
   type TaskSuggestionLine,
 } from './outcome-views.tsx'
 import { loadProjectNames } from './project-names.ts'
+import { suggestionName } from './suggestion-names.ts'
 import type { UiGate } from './task-routes.tsx'
 import { webWording } from './wording.tsx'
-
-/** 建议要做的事（已遮蔽）；含外部内容的为 null，只给编号，全文在建议页看（与项目页、看板一致）。 */
-export const suggestionGoal = (
-  ledger: Pick<LedgerStore, 'inboxItemProvenance'>,
-  s: SuggestionRecord,
-  hide: (text: string) => string,
-): string | null =>
-  s.payload.provenance || ledger.inboxItemProvenance(`sug.${s.id}`)
-    ? null
-    : hide(
-        sanitizeExternal(
-          s.payload.kind === 'kb_diff'
-            ? `知识修改：${s.payload.kb_diff.path}`
-            : s.payload.task.goal,
-        ),
-      )
 
 /**
  * 决策成效的网页数据（add-decision-outcomes D8，第 7 节）：成效页 `/ui/outcomes/<编号>`，以及项目页顶部、
@@ -132,16 +116,21 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
     },
 
     /** 任务页两节：这张任务提出的建议、出处里写了这张任务的决策的成效（都在任务所在的项目里找）。 */
-    task(task: TaskView): { suggestions: TaskSuggestionLine[]; outcomes: TaskOutcomeLine[] } {
-      const suggestions = ledger
-        .listSuggestions({ workspace: task.workspace })
-        .filter((s) => s.payload.from_task === task.id)
-        .map((s) => ({
-          id: s.id,
-          goal: suggestionGoal(ledger, s, hide),
-          state: s.state,
-          at: s.created_at,
-        }))
+    async task(
+      task: TaskView,
+    ): Promise<{ suggestions: TaskSuggestionLine[]; outcomes: TaskOutcomeLine[] }> {
+      const projects = await loadProjectNames(deps.home, hide)
+      const suggestions = await Promise.all(
+        ledger
+          .listSuggestions({ workspace: task.workspace })
+          .filter((s) => s.payload.from_task === task.id)
+          .map(async (s) => ({
+            id: s.id,
+            goal: (await suggestionName({ home: deps.home, ledger, hide }, s, projects)).goal,
+            state: s.state,
+            at: s.created_at,
+          })),
+      )
       const outcomes = ledger
         .outcomesByWorkspace(task.workspace)
         .filter((r) => r.fixed.tasks.includes(task.id))
