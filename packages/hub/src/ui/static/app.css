@@ -86,6 +86,7 @@ body {
 
 /* 新外壳里的旧内容 */
 [data-legacy] {
+  width: 100%;
   padding-top: 16px;
   color: var(--text);
   font: 14px / 1.55 var(--font);
