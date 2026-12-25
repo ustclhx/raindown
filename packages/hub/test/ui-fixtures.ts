@@ -230,12 +230,28 @@ export async function issueOnPage(e: UiEnv, id: string, note = '') {
   const once = e.hidden(page.html, '_once')
   const r = await e.post(`/ui/roles/${id}/credentials`, { _once: once, note })
   const credential = /data-issued="([^"]+)"/.exec(r.html)?.[1] ?? ''
-  const secret =
-    /<details class="secret" data-secret[^>]*>[\s\S]*?<pre class="cmd">([^<]+)<\/pre>/.exec(
-      r.html,
-    )?.[1]
+  const secret = /<details[^>]* data-secret=[^>]*>[\s\S]*?<pre[^>]*>([^<]+)<\/pre>/.exec(
+    r.html,
+  )?.[1]
   return { r, once, credential, secret: secret ?? '' }
 }
+
+/** 名称和值一行一对（`KeyValue`）里，某个名称的值；没有这一行为 null。 */
+export const keyValue = (html: string, label: string): string | null =>
+  new RegExp(`<dt[^>]*>${label}</dt><dd[^>]*>([\\s\\S]*?)</dd>`).exec(html)?.[1] ?? null
+
+/** 签发结果页上写的凭据文件。 */
+export const credentialFileOf = (html: string): string =>
+  unescapeHtml(/^<code>([^<]+)<\/code>$/.exec(keyValue(html, '凭据文件') ?? '')?.[1] ?? '')
+
+/** 页面上样子是主要按钮的链接：地址和文字。 */
+export const primaryLinks = (html: string): { href: string; text: string }[] =>
+  [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
+    .filter((m) => /\bbg-primary\b/.test(m[1] as string))
+    .map((m) => ({
+      href: unescapeHtml(/href="([^"]*)"/.exec(m[1] as string)?.[1] ?? ''),
+      text: (m[2] as string).replace(/<[^>]*>/g, '').trim(),
+    }))
 
 /** 解开页面里的 HTML 实体（比对要原样复制的文字）。 */
 export const unescapeHtml = (s: string) =>

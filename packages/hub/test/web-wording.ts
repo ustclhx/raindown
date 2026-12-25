@@ -82,10 +82,8 @@ export function visibleText(html: string): string {
   return (
     html
       .replace(/<(script|style|pre|code|textarea)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-      // 角色页"② 预览"逐字列出 bot 会看到的工具说明（规格要求与会话逐字相同），那是写给 bot 的，不按网页说法改。
-      .replace(/<ul class="preview-tools">[\s\S]*?<\/ul>/g, (list) =>
-        list.replace(/<p class="tool-description">[\s\S]*?<\/p>/g, ' '),
-      )
+      // 角色页"能做什么"逐字列出 bot 会看到的工具说明（规格要求与会话逐字相同），那是写给 bot 的，不按网页说法改。
+      .replace(/<p\b[^>]* data-tool-description=[^>]*>[\s\S]*?<\/p>/g, ' ')
       .replace(/<[^>]*>/g, ' ')
       .replace(/&quot;/g, '"')
       .replace(/&#x27;|&#39;/g, "'")

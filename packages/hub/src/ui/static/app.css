@@ -768,7 +768,6 @@ a.btn {
 }
 
 /* 键盘焦点 */
-.layout-switch a:focus-visible,
 .board-filter a:focus-visible,
 .task-card a:focus-visible,
 .task-page a:focus-visible,
@@ -885,17 +884,6 @@ a.btn {
   overflow-wrap: normal;
 }
 
-.task-page pre.cmd[data-trial-prompt],
-.task-page pre.cmd[data-sample-brief] {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.task-page pre.cmd[data-sample-brief] {
-  max-height: 320px;
-  overflow-y: auto;
-}
-
 /* 角色列表 */
 .task-page .role-list {
   display: flex;
@@ -951,60 +939,6 @@ a.btn {
 .task-page fieldset.form-field > .help,
 .task-page fieldset.form-field > .field-problems {
   flex: 1 1 100%;
-}
-
-/* 不能选的能力（能读外部内容的角色不能开"建任务"）：变灰，原因写在下面。
-   新建角色时随勾选状态变化，不用脚本："建任务"没勾时变灰、点不动；两项都勾着时不变灰，
-   用警示色标出并说清怎么改（禁用的勾选框不随表单提交，所以勾着的不禁用）。 */
-.task-page fieldset.form-field > label.muted,
-form[data-form="role-create"]:has(#r-reads-external:checked)
-  label[data-can="task_create"]:has(input:not(:checked)) {
-  color: var(--faint);
-  pointer-events: none;
-}
-
-form[data-form="role-create"]:has(#r-reads-external:checked)
-  label[data-can="task_create"]:has(input:checked) {
-  color: var(--danger);
-}
-
-/* "写外部调研"反过来：新建角色时没勾"能读外部内容"就变灰、点不动（原因一直写在下面）；勾着的不禁用，标警示色。 */
-form[data-form="role-create"]:has(#r-reads-external:not(:checked))
-  label[data-can="kb_research"]:has(input:not(:checked)) {
-  color: var(--faint);
-  pointer-events: none;
-}
-
-/* 点不动的两项同时退出键盘焦点顺序（只有 pointer-events 时 Tab 加空格仍能勾上），保留文字和已经勾选的取消入口。 */
-form[data-form="role-create"]:has(#r-reads-external:not(:checked))
-  label[data-can="kb_research"]
-  input:not(:checked),
-form[data-form="role-create"]:has(#r-reads-external:checked)
-  label[data-can="task_create"]
-  input:not(:checked) {
-  visibility: hidden;
-}
-
-/* 新建时勾了"能读外部内容"，"不能开写外部调研"的原因就不用再写。 */
-form[data-form="role-create"]:has(#r-reads-external:checked) [data-research-note] {
-  display: none;
-}
-
-form[data-form="role-create"]:has(#r-reads-external:not(:checked))
-  label[data-can="kb_research"]:has(input:checked) {
-  color: var(--danger);
-}
-
-form[data-form="role-create"] [data-reads-external-note],
-form[data-form="role-create"] [data-reads-external-both] {
-  display: none;
-}
-
-form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_create:not(:checked))
-  [data-reads-external-note],
-form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_create:checked)
-  [data-reads-external-both] {
-  display: block;
 }
 
 .task-page .help.warn {
@@ -1267,25 +1201,21 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 
 .task-page .kb-list li,
 .task-page .pinned-norms li,
-.task-page .pinned-skills li,
-.task-page .experience li {
+.task-page .pinned-skills li {
   overflow-wrap: anywhere;
 }
 
 .task-page .pinned-norms,
-.task-page .pinned-skills,
-.task-page .experience ul {
+.task-page .pinned-skills {
   margin: 0 0 10px;
   padding-left: 18px;
 }
 
-.task-page .pinned-norms li + li,
-.task-page .experience li + li {
+.task-page .pinned-norms li + li {
   margin-top: 8px;
 }
 
-.task-page .pinned-norms p,
-.task-page .experience li p {
+.task-page .pinned-norms p {
   margin: 2px 0;
 }
 
@@ -1584,274 +1514,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 .task-page .pinned-norms .pin-id {
   color: var(--muted);
   font-size: 11.5px;
-}
-
-/* ========== 2.4 角色、接入向导、试单、签发 ========== */
-
-.layout-switch {
-  display: inline-flex;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-2);
-}
-
-.layout-switch a {
-  padding: 4px 14px;
-  border-radius: 7px;
-  color: var(--muted);
-  font-size: 13px;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.layout-switch a[aria-current="true"] {
-  background: var(--surface);
-  color: var(--text);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--border-strong);
-}
-
-.task-page .affected-group li .btn.small {
-  margin-left: 6px;
-}
-
-.task-page .path {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-}
-
-/* 向导五步 */
-.task-page .wizard-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0 14px;
-  padding: 0;
-  counter-reset: step;
-  list-style: none;
-}
-
-.task-page .wizard-steps li {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 12.5px;
-  counter-increment: step;
-}
-
-.task-page .wizard-steps li::before {
-  content: counter(step);
-  font-weight: 650;
-}
-
-.task-page .wizard-steps li[aria-current="step"] {
-  border-color: var(--accent);
-  background: var(--surface);
-  color: var(--text);
-  font-weight: 600;
-}
-
-/* 同一系统用户的提醒 */
-.task-page .notice {
-  background: var(--surface-2);
-}
-
-.task-page .preview-tools {
-  padding: 0;
-  list-style: none;
-}
-
-.task-page .preview-tools > li {
-  margin: 0 0 8px;
-}
-
-.task-page .tool-description {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.task-page .config-block h3 {
-  margin: 12px 0 0;
-}
-
-.task-page .config-notes {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.task-page .layout-switch {
-  flex-wrap: wrap;
-  max-width: 100%;
-  margin: 4px 0 10px;
-}
-
-.task-page .trial-steps,
-.task-page .capabilities {
-  margin: 6px 0;
-  padding-left: 20px;
-}
-
-.task-page .trial-steps li[data-passed="true"] {
-  color: var(--ok);
-}
-
-.task-page .trial-steps li[data-passed="false"] {
-  color: var(--danger);
-}
-
-.task-page .trial-steps li[data-passed="false"][data-waiting="true"] {
-  color: var(--muted);
-}
-
-.task-page .capabilities li[data-state="not_covered"] {
-  color: var(--muted);
-}
-
-/* 受影响的任务 */
-.task-page section.affected {
-  border-color: color-mix(in srgb, var(--dec) 55%, var(--border));
-}
-
-.task-page .affected-group h3 .count {
-  margin-left: 8px;
-  color: var(--muted);
-  font-weight: 400;
-}
-
-.task-page .affected-group > ul {
-  padding-left: 0;
-  list-style: none;
-}
-
-.task-page .affected-group li {
-  margin: 0 0 8px;
-}
-
-@media (max-width: 600px) {
-  .task-page .wizard-steps li {
-    flex: 1 1 100%;
-    border-radius: 8px;
-  }
-}
-
-.task-page .trial-steps li[data-waiting="true"] {
-  color: var(--muted);
-}
-
-/* 连法、叫醒方式与试单里的叫醒情况（add-bot-access 第 6 节），沿用现有的颜色与区块写法 */
-.task-page div.notice {
-  margin: 8px 0;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.task-page .config-steps ol,
-.task-page .wake-args {
-  margin: 6px 0;
-  padding-left: 20px;
-}
-
-.task-page .wake-recent {
-  padding-left: 18px;
-  font-size: 13px;
-}
-
-.task-page .wake-recent li[data-result^="http_"],
-.task-page .wake-recent li[data-result^="exit_"],
-.task-page .wake-recent li[data-result^="signal_"],
-.task-page .wake-recent li[data-result="timeout"],
-.task-page .wake-recent li[data-result="unreachable"],
-.task-page .wake-recent li[data-result="redirect_refused"],
-.task-page .wake-recent li[data-result="secret_missing"],
-.task-page .wake-recent li[data-result="spawn_failed"] {
-  color: var(--danger);
-}
-
-.task-page .wake-form {
-  margin-top: 8px;
-}
-
-.task-page .wake-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-}
-
-@supports selector(:has(*)) {
-  /* 只显示所选方式要填的输入框；不认识 :has 的浏览器全部显示，提交时只用所选方式的内容 */
-
-  .task-page .wake-fields {
-    display: none;
-  }
-
-  .task-page .wake-form:has(#w-mode-url:checked) [data-wake-fields="url"],
-  .task-page .wake-form:has(#w-mode-command:checked) [data-wake-fields="command"],
-  .task-page
-    .wake-form:has(:is(#w-mode-url, #w-mode-command, #w-mode-minutes):checked)
-    [data-wake-fields="minutes"] {
-    display: flex;
-  }
-
-  /* 选了"带密钥"才显示密钥存放位置；不认识 :has 的浏览器一直显示 */
-  .task-page .wake-form:not(:has(#w-auth-secret:checked)) [data-wake-secret-field] {
-    display: none;
-  }
-}
-
-.task-page .wake-secret-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-/* 登记本机命令：与普通操作区分开 */
-.task-page .danger-zone {
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
-  border-left-width: 4px;
-  border-radius: 8px;
-}
-
-.task-page .danger-note {
-  margin: 0 0 4px;
-  color: var(--danger);
-  font-weight: 600;
-}
-
-.task-page .wake-arg-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
-  gap: 6px;
-}
-
-.task-page details .wake-arg-list {
-  margin-top: 6px;
-}
-
-.task-page .trial-wake {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.task-page .trial-wake p[data-wake-lit="true"] {
-  color: var(--ok);
-}
-
-.task-page .wake h3 {
-  margin-top: 18px;
-}
-
-.task-page .wake dl {
-  margin-bottom: 10px;
 }
 
 /* bot 的存档（add-bot-archive）：路径和文件名可能很长，手机上也要折行。 */

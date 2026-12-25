@@ -9,7 +9,15 @@ import {
 import { sha256Hex } from '../src/index.ts'
 import { webWording } from '../src/ui/wording.tsx'
 import { REGISTERED } from './delivery-fixtures.ts'
-import { issueOnPage, ORIGIN, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import {
+  credentialFileOf,
+  issueOnPage,
+  ORIGIN,
+  primaryLinks,
+  type UiEnv,
+  uiEnv,
+  unescapeHtml,
+} from './ui-fixtures.ts'
 
 /**
  * 角色页"复制工具的配置"（add-role-claims 第 10A 节，role-onboarding "生成三种本机工具的配置"的网页部分）：
@@ -31,16 +39,16 @@ const TOOLS: AgentTool[] = ['claude', 'codex', 'agy']
 
 /** 配置区里的代码块（解开 HTML 实体）。 */
 const configBlocks = (html: string): string[] => {
-  const start = html.indexOf('class="config-blocks"')
+  const start = html.indexOf('data-config-blocks')
   if (start < 0) return []
-  const end = html.indexOf('class="config-notes"', start)
-  return [...html.slice(start, end).matchAll(/<pre class="cmd">([\s\S]*?)<\/pre>/g)].map((m) =>
+  const end = html.indexOf('data-config-notes', start)
+  return [...html.slice(start, end).matchAll(/<pre[^>]*>([\s\S]*?)<\/pre>/g)].map((m) =>
     unescapeHtml(m[1] as string),
   )
 }
 /** 代码块后面的说明条目（解开 HTML 实体；网页把成对反引号画成 <code>，这里还原成反引号再比）。 */
 const configNotes = (html: string): string[] => {
-  const start = html.indexOf('class="config-notes"')
+  const start = html.indexOf('data-config-notes')
   if (start < 0) return []
   return [...html.slice(start, html.indexOf('</ul>', start)).matchAll(/<li>([\s\S]*?)<\/li>/g)].map(
     (m) => unescapeHtml((m[1] as string).replace(/<\/?code>/g, '`')),
@@ -48,7 +56,8 @@ const configNotes = (html: string): string[] => {
 }
 /** 切换工具的链接（解开 HTML 实体）。 */
 const toolLink = (html: string, tool: AgentTool) => {
-  const href = new RegExp(`<a href="([^"]+)" data-tool="${tool}"`).exec(html)?.[1]
+  const nav = /<nav aria-label="选工具"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? ''
+  const href = new RegExp(`<a href="([^"]*[?;]tool=${tool}\\b[^"]*)"`).exec(nav)?.[1]
   if (!href) throw new Error(`页面上没有 ${tool} 的链接`)
   return unescapeHtml(href)
 }
@@ -74,10 +83,10 @@ const expectedNotes = (e: UiEnv, tool: AgentTool, file: string, service = 'raind
 async function issued(e: UiEnv, note: string) {
   const { r, credential, secret } = await issueOnPage(e, 'helper', note)
   expect(r.status).toBe(200)
-  const next = /<a class="btn primary" href="([^"]+)">\s*下一步：复制工具的配置/.exec(r.html)?.[1]
-  const file = /凭据文件：<code>([^<]+)<\/code>/.exec(r.html)?.[1]
+  const next = primaryLinks(r.html).find((a) => a.text === '下一步：复制工具的配置')?.href
+  const file = credentialFileOf(r.html)
   if (!next || !file) throw new Error('签发结果页没有下一步链接或凭据文件')
-  return { credential, secret, next: unescapeHtml(next), file: unescapeHtml(file) }
+  return { credential, secret, next, file }
 }
 
 describe('复制工具的配置', () => {
@@ -116,7 +125,7 @@ describe('复制工具的配置', () => {
     expect(stale.html).toContain('data-config-error')
     expect(stale.html).toContain('所选的这份凭据已经撤销或不存在，没有生成配置')
     expect(configBlocks(stale.html)).toEqual([])
-    expect(stale.html).toContain('<option value="" selected')
+    expect(stale.html).toMatch(/<option value=""[^>]* selected/)
     expect(stale.html).not.toContain(`<option value="${b.credential}" selected`)
     // 切换工具也还是甲：同样请人重选，不生成乙的配置。
     for (const tool of TOOLS) {
@@ -173,8 +182,8 @@ describe('复制工具的配置', () => {
     const b = await issued(e, '给乙')
     expect((await e.post(`/ui/roles/helper/credentials/${a.credential}/revoke`)).status).toBe(303)
     const stale = await e.get(a.next.replace('#config', ''))
-    expect(stale.html).toContain('<select id="cfg-credential" name="credential" required')
-    expect(stale.html).toContain('<option value="" selected')
+    expect(stale.html).toMatch(/<select [^>]*name="credential" id="cfg-credential" required/)
+    expect(stale.html).toMatch(/<option value=""[^>]* selected/)
     // 不选，直接点"重新生成"：表单提交的是空的 credential=。
     const blank = await e.get('/ui/roles/helper?tool=claude&credential=&service=raindown')
     expect(configBlocks(blank.html)).toEqual([])
