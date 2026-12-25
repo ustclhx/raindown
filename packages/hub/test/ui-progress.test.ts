@@ -9,7 +9,15 @@ import {
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { mainOf } from './shell-html.ts'
-import { boardCards, cardHtml, LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import {
+  boardCards,
+  boardItem,
+  cardHtml,
+  LAYOUTS,
+  linksIn,
+  type UiEnv,
+  uiEnv,
+} from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /** bot 平台上的事在看板与任务页上（add-platform-progress 第 3 节，design D5–D7）。 */
@@ -73,9 +81,9 @@ async function setup() {
     },
   })
 }
-const board = async (e: UiEnv, layout: string, workspace?: string) => {
+const board = async (e: UiEnv, layout: string, workspace?: string, item?: string) => {
   const page = await e.get(
-    `/ui/board?layout=${layout}${workspace ? `&workspace=${encodeURIComponent(workspace)}` : ''}`,
+    `/ui/board?layout=${layout}${workspace ? `&workspace=${encodeURIComponent(workspace)}` : ''}${item ? `&item=${item}` : ''}`,
   )
   expect(page.status).toBe(200)
   expect(webWordingProblems(page.html)).toEqual([])
@@ -85,21 +93,23 @@ const board = async (e: UiEnv, layout: string, workspace?: string) => {
 const rows = (html: string) =>
   [
     ...html.matchAll(
-      /<article class="task-card[^"]*" data-progress-id="([^"]+)" data-column="([^"]+)"/g,
+      /<(?:article|li) class="[^"]*" data-progress-id="([^"]+)" data-column="([^"]+)"/g,
     ),
   ].map((m) => `${m[1]}:${m[2]}`)
 const rowHtml = (html: string, id: string) => {
-  const start = html.indexOf(`data-progress-id="${id}"`)
-  expect(start).toBeGreaterThan(-1)
-  return html.slice(start, html.indexOf('</article>', start))
+  const row = boardItem(html, `data-progress-id="${id}"`)
+  expect(row).not.toBe('')
+  return row
 }
-/** 每一组页头写的数，同名的组（按项目排列）相加。 */
+/** 每一组页头显示的数，同名的组（按项目排列）相加；没写数的当 0，和 `data-count` 必须一致。 */
 const counts = (html: string) => {
   const out: Record<string, number> = {}
-  for (const m of html.matchAll(
-    /data-group="([^"]+)"><h2>[^<]*<span class="count">(\d+)<\/span>/g,
-  )) {
-    out[m[1] as string] = (out[m[1] as string] ?? 0) + Number(m[2])
+  for (const part of html.split(/(?=data-group=")/).slice(1)) {
+    const [, group, count] = /^data-group="([^"]+)" data-count="(\d+)"/.exec(part) ?? []
+    const shown = /<\/h[23]><span class="[^"]*\btabular-nums\b[^"]*">(\d+)<\/span>/.exec(part)?.[1]
+    expect([group, shown ?? '0']).toEqual([group, count as string])
+    expect(shown).not.toBe('0')
+    out[group as string] = (out[group as string] ?? 0) + Number(shown ?? 0)
   }
   return out
 }
@@ -138,12 +148,15 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
     }
     expect(visibleText(rowHtml(html, 'run'))).toContain('在等：数据组')
     expect(visibleText(rowHtml(html, 'run'))).toContain('示例平台')
-    // 按项目排列时样式会藏掉 `.ws`（项目名），平台名不能用它。
-    expect(rowHtml(html, 'run')).not.toContain('class="ws"')
     expect(visibleText(rowHtml(html, 'off'))).toContain('已取消')
     expect(visibleText(rowHtml(html, 'ok'))).not.toContain('已取消')
     for (const id of ['ask', 'run', 'next', 'ok', 'off']) {
-      expect(rowHtml(html, id)).not.toMatch(/<button|<form|href=/)
+      // 没有签收和退回；点了只在看板的清单里看全文。
+      expect(rowHtml(html, id)).not.toMatch(/<button|<form/)
+      const to = `/ui/board?layout=list&item=${id}`
+      const links = linksIn(rowHtml(html, id))
+      expect(links[0]).toEqual([to, `平台上的事 ${id}`])
+      expect(links.slice(1)).toEqual(id === 'ask' && layout !== 'list' ? [[to, '去看']] : [])
     }
   })
 
@@ -182,14 +195,18 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
     expect(visibleText(card)).toContain('要不要发？')
     expect(card).not.toContain('#actions')
     // Raindown 这边本来就在等验收的，按钮照旧。
-    expect(cardHtml(html, review.id)).toContain('#actions')
+    if (layout !== 'list')
+      expect(linksIn(cardHtml(html, review.id)).map(([href]) => href)).toEqual(
+        Array(2).fill(`/ui/tasks/${review.id}#actions`),
+      )
+    else expect(await board(e, layout, undefined, review.id)).toContain('data-form="sign-off"')
     expect(e.store.getTask(task.id)?.status).toBe('queued')
   })
 
   test('没有任务、只有平台上的事：不写"还没有任务"，都没有时照旧写', async () => {
     const e = await setup()
     e.set(viewOf([entry('run')]))
-    expect(await board(e, layout)).not.toContain('board-empty')
+    expect(await board(e, layout)).not.toContain('data-board-empty')
     e.set(viewOf([]))
     expect(await board(e, layout)).toContain('还没有任务')
   })
@@ -204,32 +221,42 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
       { bots: [source({ last_success_at: null })] },
     ]
     const notes = (html: string) =>
-      [...html.matchAll(/<p class="empty-note[^"]*">([\s\S]*?)<\/p>/g)].map((m) =>
-        visibleText(m[1] as string).trim(),
-      )
-    const groups = layout === 'projects' ? 0 : 4
+      [
+        ...html.matchAll(/<p [^>]*data-empty-note="">([\s\S]*?)<\/p>/g),
+        ...html.matchAll(/data-board-empty=""[^>]*><p [^>]*>([\s\S]*?)<\/p>/g),
+      ].map((m) => visibleText(m[1] as string).trim())
     for (const o of unknown) {
       e.set(viewOf([], o))
       const empty = notes(await board(e, layout))
-      expect(empty).toHaveLength(1 + groups)
-      expect(empty[0]).toBe('已读到的内容里，还没有任务')
-      expect(notes(await board(e, layout, WS))[0]).toBe('已读到的内容里，这个项目下还没有任务')
-      expect(empty.every((x) => x.startsWith('已读到的内容里'))).toBe(true)
-      if (groups > 0) expect(empty).toContain('已读到的内容里没有待处理事项')
+      expect(empty).toEqual(['已读到的内容里，还没有任务'])
+      expect(notes(await board(e, layout, WS))).toEqual(['已读到的内容里，这个项目下还没有任务'])
     }
     await e.create()
     for (const o of unknown) {
       e.set(viewOf([], o))
       const local = notes(await board(e, layout))
-      expect(local.sort()).toEqual([
-        '已读到的内容里没有任务',
-        '已读到的内容里没有任务',
-        '已读到的内容里没有待处理事项',
-      ])
+      // 按项目排列的空格子只写"没有"，读没读全看最上面的提示。
+      expect(local.sort()).toEqual(
+        layout === 'projects'
+          ? ['没有', '没有', '没有']
+          : ['已读到的内容里没有任务', '已读到的内容里没有任务', '已读到的内容里没有待处理事项'],
+      )
+    }
+    if (layout === 'list') {
+      // 右边一栏同样不说成没有了。
+      const side = async (item?: string) => {
+        const html = await board(e, layout, undefined, item)
+        return visibleText(html.slice(html.indexOf('data-pane-side')))
+      }
+      expect(await side()).toContain('已读到的内容里没有等你的')
+      expect(await side('not-read')).toContain('已读到的内容里没有这一条')
+      expect(await side('not-read')).not.toContain('已经不在看板上了')
     }
     // 都读到了：照原来的说法。
     e.set(viewOf([]))
-    expect(notes(await board(e, layout)).sort()).toEqual(['没有任务', '没有任务', '没有待处理事项'])
+    expect(notes(await board(e, layout)).sort()).toEqual(
+      layout === 'projects' ? ['没有', '没有', '没有'] : ['没有任务', '没有任务', '没有待处理事项'],
+    )
   })
 
   test('同一张卡关联几件事：没有问题的写标题，有等待对象的列出来', async () => {
@@ -294,18 +321,68 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
     expect(rows(html)).toEqual(['old:doing'])
     const notice = (id: string) => {
       const at = html.indexOf(`data-progress-unread="${id}"`)
-      return at < 0 ? null : visibleText(html.slice(at - 1, html.indexOf('</p>', at)))
+      return at < 0
+        ? null
+        : visibleText(html.slice(html.indexOf('>', at) + 1, html.indexOf('</p>', at)))
     }
-    expect(notice('demo-bot')).toMatch(/没读到\s+示例机器人\s+在 示例平台 上的最新进度.*2026-12-20/)
+    // 几个 bot 合成一条，外面只有一行；各自的原因点开看。
+    expect(html.split('data-progress-notice=""')).toHaveLength(2)
+    expect(
+      visibleText(
+        /<summary[\s\S]*?<\/summary>/.exec(
+          html.slice(html.indexOf('data-progress-notice=""')),
+        )?.[0] ?? '',
+      ),
+    ).toMatch(
+      /^\s*没读到 示例机器人、另一个 等 5 个 bot 的最新进度，显示的是\s+上次读到\s+的情况\s*$/,
+    )
+    expect(notice('demo-bot')).toMatch(/示例机器人 在 示例平台 上：\s*显示的是\s+2026-12-20/)
+    expect(notice('demo-bot')).not.toMatch(/open|recent|items|fields/)
     expect(notice('demo-bot')).toContain('请看看平台开着没有')
-    expect(notice('new-bot')).toMatch(/还没有读到过\s+另一个/)
+    expect(notice('new-bot')).toMatch(/另一个 在 示例平台 上：\s*还没有读到过/)
     expect(notice('new-bot')).toContain('有没有事在等你')
     expect(notice('fresh-bot')).toMatch(/还没有读到过.*一两分钟内/)
     expect(notice('bad-file')).toContain('设置文件读不出来')
-    expect(notice('never-ok')).toMatch(/还没有读到过\s+never-ok\s+在平台上的事.*设置文件读不出来/)
+    expect(notice('never-ok')).toMatch(/never-ok 在平台上：\s*还没有读到过.*设置文件读不出来/)
     expect(notice('fine-bot')).toBeNull()
-    // 提示放在四列外面：手机上四列横向滚动时，它不能跟着滚出屏幕。
-    expect(html.indexOf('progress-notices')).toBeLessThan(html.indexOf('board-tasks'))
+    // 提示在最前面。
+    expect(html.indexOf('data-progress-notices')).toBeLessThan(html.indexOf('data-group='))
+  })
+
+  test('只有一个没读到：外面写明哪个 bot、哪个平台、什么时候的情况；刚登记的只说等一两分钟', async () => {
+    const e = await setup()
+    const failing = source({ problem: { reason: 'items_missing', command: 'open_next' } })
+    e.set(viewOf([entry('old')], { bots: [failing] }))
+    const html = await board(e, layout)
+    const at = html.indexOf('data-progress-notice=""')
+    const [outside, inside] = html.slice(at, html.indexOf('</details>', at)).split('</summary>')
+    expect(visibleText(outside as string)).toMatch(
+      /没读到 示例机器人 在 示例平台 上的最新进度，显示的是\s+2026-12-20 \d\d:00\s+的情况/,
+    )
+    expect(visibleText(inside as string)).toContain('请重新登记一次它的平台进度')
+    expect(visibleText(inside as string)).not.toMatch(/open|items/)
+    e.set(viewOf([], { bots: [source({ last_success_at: null })] }))
+    const fresh = await board(e, layout)
+    expect(visibleText(fresh)).toContain(
+      '还没有读到过 示例机器人 在 示例平台 上的事，通常一两分钟内会读到',
+    )
+    expect(fresh).not.toContain('data-progress-notice=""')
+  })
+
+  test('关联着别的项目的任务：筛选后单独显示，跟着链接打开能看全文、筛选还在', async () => {
+    const e = await setup()
+    const task = await e.create()
+    e.set(
+      viewOf([entry('far', { state: 'needs_owner', question: '发哪一版？', task_id: task.id })]),
+    )
+    const html = await board(e, layout, OTHER_WS)
+    const links = linksIn(rowHtml(html, 'far')).map(([href]) => href)
+    const to = `/ui/board?layout=list&workspace=${encodeURIComponent(OTHER_WS)}&item=far`
+    expect(links).toEqual(layout === 'list' ? [to] : [to, to])
+    const opened = (await e.get(links[0] as string)).html
+    const side = visibleText(opened.slice(opened.indexOf('data-pane-side')))
+    expect(side).toContain('发哪一版？')
+    expect(side).not.toContain('已经不在看板上了')
   })
 
   test('放登记的文件夹读不了：不当成没有配置，写明不知道有没有事在等', async () => {
@@ -338,11 +415,27 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
   })
 })
 
+test('手机上打开清单里的一条：左边收起，右边最上面仍有没读到的提示', async () => {
+  const e = await setup()
+  const bots = [source({ problem: { reason: 'timeout', command: 'open' } })]
+  e.set(viewOf([entry('old')], { bots }))
+  const html = await board(e, 'list', undefined, 'old')
+  const side = html.slice(html.indexOf('data-pane-side'))
+  expect(side.indexOf('data-progress-notice=""')).toBeGreaterThan(-1)
+  expect(side.indexOf('data-progress-notice=""')).toBeLessThan(side.indexOf('平台上的事 old'))
+  expect(visibleText(side)).toMatch(/显示的是\s+2026-12-20/)
+  // 宽屏左边已经有，右边这条不显示。
+  expect(side.slice(0, side.indexOf('data-progress-notice=""'))).toContain('lg:hidden')
+  // 没有点名打开某一条时，窄屏看的是左边，右边不放。
+  const list = await board(e, 'list')
+  expect(list.slice(list.indexOf('data-pane-side'))).not.toContain('data-progress-notice=""')
+})
+
 test('按项目排列：平台上没有事在等本人就排在项目后面，有就排最前', async () => {
   const e = await setup()
   await e.verifying()
   const order = (html: string) =>
-    [...html.matchAll(/<section class="project-row" data-(project|progress-row)/g)].map((m) => m[1])
+    [...html.matchAll(/<section class="[^"]*" data-(project|progress-row)=/g)].map((m) => m[1])
   e.set(viewOf([entry('a', { state: 'doing' })]))
   expect(order(await board(e, 'projects'))).toEqual(['project', 'progress-row'])
   e.set(viewOf([entry('a', { state: 'needs_owner' })]))
@@ -354,11 +447,11 @@ test('"完成"先列 10 件，其余收起来；页头仍写全部件数，已�
   const done = (n: number) =>
     Array.from({ length: n }, (_, i) => entry(`d${i}`, { state: 'done', note: '做到哪了' }))
   e.set(viewOf(done(10)))
-  expect(await board(e, 'columns')).not.toContain('more-done')
+  expect(await board(e, 'columns')).not.toContain('data-more-done')
   e.set(viewOf(done(12)))
   const html = await board(e, 'columns')
   expect(counts(html).done).toBe(12)
-  expect(rows(html.slice(0, html.indexOf('class="more-done"')))).toHaveLength(10)
+  expect(rows(html.slice(0, html.indexOf('data-more-done')))).toHaveLength(10)
   expect(visibleText(html)).toContain('再看 2 件')
   expect(html).not.toContain('做到哪了')
 })
@@ -434,7 +527,10 @@ test('平台来的文字当普通文字；只有 http、https 做成链接', asy
     }),
   ]
   e.set(viewOf([entry('alone', item), entry('linked', { ...item, task_id: task.id })], { bots }))
-  const pages = [await board(e, 'list'), (await e.get(`/ui/tasks/${task.id}`)).html]
+  const pages = [
+    await board(e, 'list', undefined, 'alone'),
+    (await e.get(`/ui/tasks/${task.id}`)).html,
+  ]
   for (const html of pages) {
     expect(mainOf(html)).not.toContain('<img')
     expect(html).toContain('&lt;img')

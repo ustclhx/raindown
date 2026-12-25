@@ -143,11 +143,10 @@ describe('等你签收时', () => {
       expect(page.includes('请核对结果后签收')).toBe(!agreed)
       expect(html).toContain(`<p class="help" data-platform-sign-off="${state}">`)
       expect(html).toContain('data-form="accept"')
-      // 还没答的写在签收按钮下面，已经同意了的写在上面；看板上按钮在说明前面。
+      // 还没答的写在签收按钮下面，已经同意了的写在上面；看板上按钮照旧在。
       const before = html.indexOf('data-platform-sign-off=') < html.indexOf('data-form="accept"')
       expect(before).toBe(agreed)
-      expect(card.indexOf('去处理')).toBeGreaterThan(0)
-      expect(card.indexOf('去处理')).toBeLessThan(card.indexOf('data-platform-sign-off='))
+      expect(card).toMatch(new RegExp(`href="/ui/tasks/${task.id}#actions"[^>]*>去看</a>`))
     }
   })
 

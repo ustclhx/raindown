@@ -599,7 +599,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const base = (t: (typeof cards)[number]) => ({
       id: t.id,
       goal: t.goal,
-      who: t.who ?? t.assignee,
+      who: t.who,
       at: t.updated_at,
       evidence_failed: t.evidence_failed,
     })
@@ -609,10 +609,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         .map((t) => ({
           ...base(t),
           asked_on_platform: t.asked_on_platform === true,
-          ask: waitingAsk({
-            ...t,
-            blocked_reason: deps.ledger.getTask(t.id)?.blocked?.reason ?? null,
-          }),
+          ask: waitingAsk(t),
         })),
       doing: cards.filter((t) => t.column === 'doing').map(base),
     }

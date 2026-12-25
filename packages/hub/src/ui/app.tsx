@@ -466,7 +466,6 @@ export function createUiApp(deps: UiAppDeps): Hono {
       login,
       page: show,
     }
-    board?.mount(app, gate)
     const outcomes = deps.outcomes
       ? createOutcomePages({
           ...deps.outcomes,
@@ -477,10 +476,11 @@ export function createUiApp(deps: UiAppDeps): Hono {
         })
       : undefined
     outcomes?.mount(app, gate)
-    mountTaskPages(
+    const taskDetail = mountTaskPages(
       app,
       {
         ...deps.delivery,
+        ...(board ? { board } : {}),
         ...(outcomes ? { outcomes } : {}),
         ...(deps.progress ? { progress: deps.progress } : {}),
         ledger: deps.inbox.ledger,
@@ -492,6 +492,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
       },
       gate,
     )
+    board?.mount(app, gate, taskDetail)
     if (deps.sources) {
       mountSourcePages(
         app,

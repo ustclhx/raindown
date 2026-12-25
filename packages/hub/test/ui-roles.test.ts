@@ -438,7 +438,7 @@ describe('撤销与删除', () => {
     expect(e.store.listInboxItems({ task_id: mainId, state: 'open' })).toHaveLength(1)
 
     // 删除前看板卡片显示角色名。
-    expect(cardHtml((await e.get('/ui/board')).html, running.id)).toContain('角色 整理机器人')
+    expect(cardHtml((await e.get('/ui/board')).html, running.id)).toContain('>整理机器人<')
     const detail = await e.get('/ui/roles/bot2')
     expect(detail.html).toContain('<details class="cancel-task" data-section="remove">')
     expect(detail.html).toContain('删除会撤销它的全部凭据；它手里的任务不会自动放回')
@@ -469,7 +469,7 @@ describe('撤销与删除', () => {
     const board = await e.get('/ui/board')
     const card = boardCards(board.html).find((c) => c.id === running.id)
     expect(card?.column).toBe('doing')
-    expect(cardHtml(board.html, running.id)).toContain('角色 bot2')
+    expect(cardHtml(board.html, running.id)).toContain('>bot2<')
     expect(['cancelled', 'done', 'failed']).toContain(e.store.getTask(mainId)?.status ?? '')
     // 试单里的提问随删除关闭。
     await e.reactor?.idle()

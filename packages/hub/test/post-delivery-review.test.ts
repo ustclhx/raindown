@@ -5,7 +5,7 @@ import { askedSeq } from './asked-seq.ts'
 import { cliShow, signOffWordingProblems } from './no-sign-off-wording.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
-import { unescapeHtml } from './ui-fixtures.ts'
+import { boardItem, unescapeHtml } from './ui-fixtures.ts'
 import {
   type Json,
   startReceiver,
@@ -971,10 +971,7 @@ test('自动开出的审查任务（9B）：任务页标只读、写明由谁的
   const page = await get(`/ui/tasks/${r}`)
   const original = await get(`/ui/tasks/${t}`)
   const board = await get('/ui/board')
-  const cardOf = (id: string) => {
-    const at = board.html.indexOf(`data-task-id="${id}"`)
-    return at < 0 ? '' : board.html.slice(at, board.html.indexOf('</article>', at))
-  }
+  const cardOf = (id: string) => boardItem(board.html, `data-task-id="${id}"`)
   const role = await get('/ui/roles/reviewer')
   const rule = (() => {
     const at = role.html.indexOf('data-rule="audit"')

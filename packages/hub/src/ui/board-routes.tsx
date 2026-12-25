@@ -4,23 +4,44 @@ import {
   type TaskView,
   taskAssignee,
   taskStageNote,
+  USER_ACTOR,
 } from '@raindown/core'
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
+import { blockedMessage } from '../inbox/blocked.ts'
+import { toolName } from '../inbox/words.ts'
 import { autoAcceptedMark, readTaskStage } from '../ledger/task-stage.ts'
 import { redactDeep } from '../secrets/redactor.ts'
-import { type BoardCard, BoardPage } from './board-views.tsx'
-import { BOARD_LAYOUT_COOKIE, resolveBoardLayout } from './forms.ts'
-import { mergeProgress, PROGRESS_COLUMN } from './progress-board.ts'
+import { type BoardCard, type BoardItem, boardHref, itemId, itemsIn } from './board-cards.tsx'
+import type { PaneItem, TaskDetail } from './board-pane.tsx'
+import { BoardPage, isWorkColumn } from './board-views.tsx'
+import { BOARD_LAYOUT_COOKIE, type BoardLayout, resolveBoardLayout } from './forms.ts'
+import { mergeProgress } from './progress-board.ts'
 import { loadProjectNames, type ProjectNames } from './project-names.ts'
 import { NO_PROGRESS, readRoles, roleNames, signOffOfTask } from './task-reads.ts'
 import type { TaskPagesDeps, UiGate } from './task-routes.tsx'
-import { personLabel, type RoleNames } from './task-shared.tsx'
+import type { RoleNames } from './task-shared.tsx'
 
 /** 完成列最多显示几张（D11）。 */
 export const BOARD_DONE_LIMIT = 50
 /** 排列偏好 cookie 的有效期：一年。 */
 const LAYOUT_COOKIE_MAX_AGE = 365 * 24 * 60 * 60
+
+/** 看板上的人和 bot 只写名称；角色文件不在了的写标识。 */
+const nameOf = (actor: string, names: RoleNames): string => {
+  if (actor === USER_ACTOR) return '你本人'
+  if (actor === 'hub') return 'Raindown'
+  if (!actor.startsWith('role:')) return actor
+  const id = actor.slice('role:'.length)
+  return names.get(id) || id
+}
+
+/** 一段话的第一行，太长截短。 */
+const firstLine = (text: string): string | null => {
+  const chars = [...(text.split('\n').find((l) => l.trim() !== '') ?? '').trim()]
+  if (chars.length === 0) return null
+  return chars.length > 80 ? `${chars.slice(0, 80).join('')}…` : chars.join('')
+}
 
 export type BoardDeps = Pick<
   TaskPagesDeps,
@@ -47,12 +68,23 @@ export function createBoard(deps: BoardDeps) {
     const stage = readTaskStage(ledger, task)
     const marks = ledger.taskObservation(task.id)
     const c = task.contract
-    const who =
+    // 已经结束的没有有效领取了，写最后一次是谁领的；没人领过的写指给谁。
+    const holder =
       c.kind === 'delivery'
-        ? (task.claim?.claimant ?? null)
-        : task.lease
-          ? `${task.lease.node_id} · ${c.executor}`
-          : null
+        ? (task.claim?.claimant ??
+          (task.status === 'queued' ? undefined : ledger.taskClaims(task.id).at(-1)?.claimant) ??
+          (taskAssignee(task) === null ? null : `role:${taskAssignee(task)}`))
+        : null
+    const who =
+      c.kind === 'managed'
+        ? [task.lease?.node_id ?? task.result?.node_id, toolName(c.executor)]
+            .filter((x) => x)
+            .join(' · ')
+        : holder === null
+          ? '没指定'
+          : nameOf(holder, names)
+    const external = marks?.external != null
+    const blocked = task.status === 'blocked' ? task.blocked : null
     return {
       id: task.id,
       goal: c.goal,
@@ -64,16 +96,13 @@ export function createBoard(deps: BoardDeps) {
       // 待领且通知后没人来领时，"等你安排"后面补一句说明（add-bot-access D13）。
       note: taskStageNote(task, stage),
       column: boardColumn(task, stage),
-      who: who === null ? null : personLabel(who, names),
-      // 还没人领、但指给了角色的交付任务：卡片上写指给谁。
-      assignee:
-        who === null && taskAssignee(task) !== null
-          ? personLabel(`role:${taskAssignee(task)}`, names)
-          : null,
+      who,
+      blocked_reason: blocked?.reason ?? null,
+      blocked_text: blocked && !external ? firstLine(blockedMessage(blocked.message)) : null,
       auto_accepted: autoAcceptedMark(ledger, task).auto_accepted === true,
       sign_off: stage === 'waiting-human-review' ? signOffOfTask(deps.signOffStatus, task) : null,
       platform_decision: platformDecision(task),
-      external: marks?.external != null,
+      external,
       readonly: marks?.readonly === true,
       evidence_failed: marks?.evidence?.outcome === 'fail',
       updated_at: task.updated_at,
@@ -112,31 +141,104 @@ export function createBoard(deps: BoardDeps) {
                 ? `知识修改：${s.payload.kb_diff.path}`
                 : s.payload.task.goal.replace(/\s+/g, ' ').trim()
               : null,
-          by: personLabel(`role:${s.by}`, names),
+          why: s.payload.provenance === undefined ? s.payload.why : null,
+          by: nameOf(`role:${s.by}`, names),
           created_at: s.created_at,
         })),
     )
-    return { projects, cards, suggestions, progress }
+    return { projects, names, cards, suggestions, progress }
   }
 
+  /** 等你的全部，按清单里的次序。 */
+  const waitingItems = async (workspace: string | null) =>
+    itemsIn('waiting_you', await read(workspace))
+
   /** 全部项目里等你的有几件。 */
-  const waiting = async (): Promise<number> => {
-    const { cards, suggestions, progress } = await read(null)
-    return (
-      cards.filter((c) => c.column === 'waiting_you').length +
-      suggestions.length +
-      (progress?.entries ?? []).filter((e) => PROGRESS_COLUMN[e.state] === 'waiting_you').length
+  const waiting = async (): Promise<number> => (await waitingItems(null)).length
+
+  /** 出一页看板。`asked` 是清单里点名要看的那一条，`detail` 取任务的全文。 */
+  const show = async (
+    c: Context,
+    gate: UiGate,
+    o: {
+      layout: BoardLayout
+      workspace: string | null
+      group?: string | undefined
+      asked: string | null
+      detail: (task: TaskView) => Promise<TaskDetail>
+      status?: number
+    },
+  ) => {
+    const { names, ...board } = await read(o.workspace)
+    const find = (): BoardItem | undefined => {
+      if (o.asked === null) return itemsIn('waiting_you', board)[0]
+      const all: BoardItem[] = [
+        ...board.suggestions.map((suggestion) => ({ suggestion })),
+        ...board.cards.map((card) => ({ card })),
+        ...(board.progress?.entries ?? []).map((entry) => ({ entry })),
+      ]
+      const hit = all.find((i) => itemId(i) === o.asked)
+      if (hit) return hit
+      // 完成很久、看板上不再列的任务照样能看；试单和筛掉的项目不行。
+      const task = ledger.getTask(o.asked)
+      return task &&
+        (o.workspace === null || task.workspace === o.workspace) &&
+        !(task.contract.kind === 'delivery' && task.contract.trial !== undefined)
+        ? { card: hideDeep(card(task, names, board.projects)) }
+        : undefined
+    }
+    const paneItem = async (): Promise<PaneItem | null> => {
+      const item = find()
+      if (!item) return null
+      if (!('card' in item)) return item
+      const task = ledger.getTask(item.card.id)
+      return task ? { card: item.card, detail: await o.detail(task) } : null
+    }
+    return gate.page(
+      c,
+      <BoardPage
+        model={{
+          ...board,
+          layout: o.layout,
+          workspace: o.workspace === null ? null : hide(o.workspace),
+          reminders: ledger.listInboxItems({ state: 'open', limit: -1 }).length,
+          group: isWorkColumn(o.group) ? o.group : null,
+          pane: {
+            item: o.layout === 'list' ? await paneItem() : null,
+            asked: o.layout === 'list' && o.asked !== null,
+          },
+          now: deps.now(),
+        }}
+      />,
+      o.status,
     )
   }
 
-  const mount = (app: Hono, gate: UiGate) => {
+  /**
+   * 在清单里签收、退回之后去哪：留在清单、保留项目筛选，选中排在它后面的那条等你的，后面没有就从头取。
+   * 要在操作之前调用，操作完再取地址：那时它可能已经不在列表里了。
+   */
+  const afterDecision = async (workspace: string | null, id: string) => {
+    const before = (await waitingItems(workspace)).map(itemId)
+    const at = before.indexOf(id)
+    const order = [...before.slice(at + 1), ...before.slice(0, Math.max(at, 0))]
+    return async (): Promise<string> => {
+      const left = new Set((await waitingItems(workspace)).map(itemId))
+      const item = order.find((x) => x !== id && left.has(x))
+      return boardHref({ layout: 'list', workspace, ...(item === undefined ? {} : { item }) })
+    }
+  }
+
+  const mount = (app: Hono, gate: UiGate, detail: (task: TaskView) => Promise<TaskDetail>) => {
     app.get('/board', async (c) => {
       if (!gate.authed(c)) return gate.login(c)
+      const asked = c.req.query('item') || null
       const { layout, remember } = resolveBoardLayout(
         c.req.query('layout'),
         getCookie(c, BOARD_LAYOUT_COOKIE),
       )
-      if (remember) {
+      // 从别的排列点开一条来看，不算换了排列。
+      if (remember && asked === null) {
         // 只记排列这一项显示偏好，不进账本、不进配置文件。
         setCookie(c, BOARD_LAYOUT_COOKIE, layout, {
           path: '/ui',
@@ -145,22 +247,17 @@ export function createBoard(deps: BoardDeps) {
           maxAge: LAYOUT_COOKIE_MAX_AGE,
         })
       }
-      const workspace = c.req.query('workspace') || null
-      const { projects, cards, suggestions, progress } = await read(workspace)
-      const model = {
+      return show(c, gate, {
         layout,
-        workspace: workspace === null ? null : hide(workspace),
-        projects,
-        cards,
-        suggestions,
-        progress,
-        reminders: ledger.listInboxItems({ state: 'open', limit: -1 }).length,
-        now: deps.now(),
-      }
-      return gate.page(c, <BoardPage model={model} />)
+        workspace: c.req.query('workspace') || null,
+        group: c.req.query('group'),
+        asked,
+        detail,
+      })
     })
   }
-  return { read, waiting, mount }
+  return { waiting, read, mount, show, afterDecision }
 }
 
-export type BoardRead = ReturnType<typeof createBoard>['read']
+export type Board = ReturnType<typeof createBoard>
+export type BoardRead = Board['read']

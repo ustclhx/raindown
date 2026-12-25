@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { EventInput } from '../src/index.ts'
 import { WS } from './delivery-fixtures.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
-import { type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import { boardItem, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
 import { webWordingProblems } from './web-wording.ts'
 
 /**
@@ -432,8 +432,7 @@ describe('任务页（task-board-web"自动检查没通过的签收"，网页入
     expect(e.hidden(page.html, '_evidence_outcome')).toBe('fail')
     // 看板上这张卡片带"自动检查没通过"小标（9B）；任务页和看板都过网页用语守卫（不写"中枢""取证"）。
     const board = (await e.get('/ui/board')).html
-    const at = board.indexOf(`data-task-id="${task.id}"`)
-    const card = at < 0 ? '' : board.slice(at, board.indexOf('</article>', at))
+    const card = boardItem(board, `data-task-id="${task.id}"`)
     expect(card.includes('data-badge="evidence-failed"') && card.includes('自动检查没通过')).toBe(
       true,
     )

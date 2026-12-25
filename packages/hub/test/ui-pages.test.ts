@@ -14,11 +14,6 @@ import { NOT_PAGES, PAGES, type PageWorld, pageWorld, type Section } from './ui-
  * 第 2 组七项都换完后，这份名单、`data-legacy` 和旧 `app.css` 一起删。
  */
 const OLD_PAGES = [
-  // 2.1
-  'board',
-  'board-list',
-  'board-columns',
-  'board-projects',
   // 2.2
   'task-new',
   'task-todo',
@@ -203,7 +198,7 @@ describe('检查 5：每一页', () => {
 
   test('侧栏和底部栏上等你的数量，和看板"等你"一组的一样；侧栏列出项目', async () => {
     const { html } = await world.u.get('/ui/board')
-    const group = /data-group="waiting_you"[\s\S]*?class="count">(\d+)</.exec(html)?.[1]
+    const group = /data-group="waiting_you" data-count="(\d+)"/.exec(html)?.[1]
     expect(Number(group)).toBeGreaterThan(0)
     expect([...html.matchAll(/等你 <\/span>(\d+)/g)].map((m) => m[1])).toEqual([
       group as string,

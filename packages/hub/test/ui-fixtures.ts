@@ -183,7 +183,7 @@ export async function uiEnv(
 /** 看板上的卡片：任务编号、所在分组、项目，按页面顺序。 */
 export function boardCards(html: string): { id: string; column: string; workspace: string }[] {
   const re =
-    /<article class="task-card[^"]*" data-task-id="([^"]+)" data-column="([^"]+)" data-workspace="([^"]+)"/g
+    /<(?:article|li) class="[^"]*" data-task-id="([^"]+)" data-column="([^"]+)" data-workspace="([^"]+)"/g
   return [...html.matchAll(re)].map((m) => ({
     id: m[1] as string,
     column: m[2] as string,
@@ -191,11 +191,26 @@ export function boardCards(html: string): { id: string; column: string; workspac
   }))
 }
 
-/** 一张卡片的 HTML 片段（到 `</article>` 为止）。 */
+/** 看板上带某个标记（如 `data-task-id="…"`）的那一条，卡片和行都行；没有时为空。 */
+export function boardItem(html: string, marker: string): string {
+  const at = html.indexOf(marker)
+  if (at < 0) return ''
+  const start = html.lastIndexOf('<', at)
+  return html.slice(start, html.indexOf(html.startsWith('<li', start) ? '</li>' : '</article>', at))
+}
+
+/** 一张卡片或一行里的全部链接：地址和名称。 */
+export const linksIn = (html: string): [string, string][] =>
+  [...html.matchAll(/<a\b[^>]*?\bhref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => [
+    unescapeHtml(m[1] as string),
+    unescapeHtml((m[2] as string).replace(/<[^>]+>/g, '')).trim(),
+  ])
+
+/** 一张任务的卡片或行的 HTML 片段。 */
 export function cardHtml(html: string, id: string): string {
-  const start = html.indexOf(`data-task-id="${id}"`)
-  if (start < 0) throw new Error(`看板上没有 ${id}`)
-  return html.slice(start, html.indexOf('</article>', start))
+  const card = boardItem(html, `data-task-id="${id}"`)
+  if (!card) throw new Error(`看板上没有 ${id}`)
+  return card
 }
 
 /** 交结果表单里某个字段的片段（`data-field` 所在的块）。 */
@@ -206,7 +221,7 @@ export function fieldHtml(html: string, name: string): string {
   return html.slice(start, next < 0 ? html.indexOf('</form>', start) : next)
 }
 
-export const LAYOUTS = ['list', 'columns', 'projects'] as const
+export const LAYOUTS = ['columns', 'list', 'projects'] as const
 
 /** 在角色详情页上签发一份凭据，返回结果页、凭据编号与明文。 */
 export async function issueOnPage(e: UiEnv, id: string, note = '') {

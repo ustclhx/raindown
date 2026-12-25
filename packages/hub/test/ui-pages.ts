@@ -1,5 +1,7 @@
 import { join } from 'node:path'
+import type { ProgressEntry, ProgressView } from '@raindown/core'
 import { createSourceService } from '../src/data/sources.ts'
+import type { EventInput } from '../src/index.ts'
 import { sourceNamesOf } from '../src/outcomes/present.ts'
 import { createOutcomePreview } from '../src/outcomes/preview.ts'
 import { workspaceCreator } from '../src/workspaces/index.ts'
@@ -54,6 +56,49 @@ const BOT = 'demo-bot'
 const LONG_GOAL =
   '把上周收到的反馈整理成一页：哪些已经回复、哪些要改产品、哪些还不清楚，附上原文出处 https://example.test/feedback/2026/12/weekly-summary?view=all&sort=newest'
 
+/** bot 自己平台上的事：等你的、在做的、没开始的各一件；另有一个 bot 没读到。 */
+const onPlatform = (id: string, o: Partial<ProgressEntry>): ProgressEntry => ({
+  id,
+  title: '',
+  state: 'doing',
+  updated_at: new Date(at(22, 9)).toISOString(),
+  waiting_for: null,
+  question: null,
+  note: null,
+  place: '日常频道',
+  number: '#12',
+  links: [],
+  platform: '示例平台',
+  bots: [{ id: BOT, name: '示例机器人' }],
+  closed_at: null,
+  task_id: null,
+  ...o,
+})
+const PROGRESS: ProgressView = {
+  bots: [
+    {
+      id: 'other-bot',
+      name: '另一个机器人',
+      platform: '示例平台',
+      last_success_at: new Date(at(22, 6)).toISOString(),
+      problem: { reason: 'command_failed', command: 'open' },
+      failing_since: new Date(at(22, 7)).toISOString(),
+    },
+  ],
+  registrations_unreadable: false,
+  items: [
+    onPlatform('pg-ask', {
+      state: 'needs_owner',
+      title: '月报封面用哪一版',
+      question: '第一版简洁，第二版带数据，用哪一版？',
+      links: ['https://example.test/covers'],
+    }),
+    onPlatform('pg-run', { title: '给新用户写欢迎邮件', note: '写到第二封' }),
+    onPlatform('pg-next', { state: 'todo', title: '整理常见问题' }),
+  ],
+  not_shown: { needs_owner: 0, open: 0, closed: 0 },
+}
+
 /** 起一套有内容的演示环境。`port` 是打算监听的端口：网页只认这个端口来的请求。 */
 export async function pageWorld(port?: number) {
   const o = await outcomeEnv({
@@ -102,6 +147,9 @@ export async function pageWorld(port?: number) {
     ui: (e) => ({
       now: () => o.now(),
       bots: bots.service,
+      progress: {
+        view: async ({ task } = {}) => (task === undefined ? PROGRESS : { ...PROGRESS, items: [] }),
+      },
       sources: {
         sources: createSourceService({
           home: e.home,
@@ -167,6 +215,29 @@ export async function pageWorld(port?: number) {
     _submission: returned.submissionId,
     _note: '手机上换行太早，再调一下。',
   })
+  // 先做完一张托管的，再派一张在做的。
+  const finished = await o.managedLease()
+  const ended = o.store.append(
+    {
+      type: 'task.done',
+      task_id: finished.task.id,
+      workspace: WS,
+      payload: {
+        result: {
+          summary: '登录页在手机上不再换行太早，截图也更新了。',
+          executor: 'fake',
+          node_id: 'n1',
+          artifacts: [
+            { kind: 'url', ref: 'https://example.test/login', note: '改好的页面' },
+            { kind: 'file', ref: 'docs/login.md' },
+          ],
+          verify: [{ cmd: ['bun', 'lint'], exit_code: 2, duration_ms: 1, output_tail: [] }],
+        },
+      },
+    } as unknown as EventInput,
+    { actor: 'node:n1' },
+  )
+  if (!ended.ok) throw new Error(`做完托管任务：${ended.error.message}`)
   const managed = await o.managedLease()
   const proposed = await o.roleCall(7, 'POST', '/v1/suggestions', {
     workspace: WS,
@@ -190,6 +261,7 @@ export async function pageWorld(port?: number) {
       done: done.task.id,
       returned: returned.task.id,
       managed: managed.task.id,
+      finished: finished.task.id,
       suggestion: proposed.body.data.suggestion.id as string,
       kbSuggestion,
       researchId,
@@ -236,6 +308,16 @@ export const PAGES: UiPage[] = [
     ['board-list', 'GET /ui/board', page('/ui/board?layout=list')],
     ['board-columns', 'GET /ui/board', page('/ui/board?layout=columns')],
     ['board-projects', 'GET /ui/board', page('/ui/board?layout=projects')],
+    ['board-item', 'GET /ui/board', page((i) => `/ui/board?layout=list&item=${i.review}`)],
+    ['board-finished', 'GET /ui/board', page((i) => `/ui/board?layout=list&item=${i.finished}`)],
+    ['board-doing', 'GET /ui/board', page((i) => `/ui/board?layout=list&item=${i.managed}`)],
+    [
+      'board-suggestion',
+      'GET /ui/board',
+      page((i) => `/ui/board?layout=list&item=${i.suggestion}`),
+    ],
+    ['board-platform', 'GET /ui/board', page('/ui/board?layout=list&item=pg-ask')],
+    ['board-gone', 'GET /ui/board', page('/ui/board?layout=list&item=nope')],
   ]),
   ...pages('2.2', '看板', [
     ['task-new', 'GET /ui/tasks/new', page('/ui/tasks/new')],

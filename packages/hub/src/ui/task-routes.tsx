@@ -62,6 +62,9 @@ import {
 import { USER_CALLER } from '../principals/caller.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
+import { boardHref } from './board-cards.tsx'
+import type { TaskDetail } from './board-pane.tsx'
+import type { Board } from './board-routes.tsx'
 import { friendlyMessage } from './error-text.ts'
 import {
   FIELD_PREFIX,
@@ -141,6 +144,8 @@ export interface TaskPagesDeps {
   progress?: ProgressReader
   /** 等本人签收的任务，平台那边到哪一步了（add-platform-signoff D5）；没接上或没启用时不显示。 */
   signOffStatus?: PlatformSignOffReader
+  /** 看板：从清单里签收、退回后回到清单（redesign-web-ui D5）。 */
+  board?: Pick<Board, 'show' | 'afterDecision'>
 }
 
 /** 签收表单里页面所见的取证编号与状态（隐藏字段）；不合法时按页面所见不明处理，交给汇合点拒绝。 */
@@ -213,7 +218,12 @@ function decisionHint(kind: 'accept' | 'return', text: string, withdraw: boolean
   return `${what}没有通过检查，请修改后再提交`
 }
 
-export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): void {
+/** 返回任务全文的取数，给看板清单的右边那一栏用。 */
+export function mountTaskPages(
+  app: Hono,
+  deps: TaskPagesDeps,
+  gate: UiGate,
+): (task: TaskView) => Promise<TaskDetail> {
   const { ledger } = deps
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
   const hideDeep = <T,>(value: T): T => redactDeep(value, hide)
@@ -867,6 +877,13 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     }
   }
 
+  /** 清单右边那一栏要的内容；文字和任务页的一样，都遮蔽过。 */
+  const taskDetail = async (task: TaskView, extra: TaskExtra = {}): Promise<TaskDetail> => {
+    const ctx = await roleContext()
+    const knowledge = await knowledgeOf(task)
+    return { ...taskModel(ledger.getTask(task.id) ?? task, ctx, extra), knowledge }
+  }
+
   const renderTask = async (c: Context, task: TaskView, status = 200, extra: TaskExtra = {}) => {
     const ctx = await roleContext()
     const knowledge = await knowledgeOf(task)
@@ -940,10 +957,51 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   }
 
   /** 写入失败：重渲染任务页并显示原因；任务已不存在时 404。 */
-  const failed = (c: Context, id: string, error: Failure, extra: TaskExtra = {}) => {
+  const failed = (
+    c: Context,
+    id: string,
+    error: Failure,
+    extra: TaskExtra = {},
+    render: typeof renderTask = renderTask,
+  ) => {
     const task = ledger.getTask(id)
     if (!task) return notFound(c)
-    return renderTask(c, task, failureStatus(error), { ...extra, error: pageError(error) })
+    return render(c, task, failureStatus(error), { ...extra, error: pageError(error) })
+  }
+
+  /**
+   * 签收、退回、再查一次是从哪一页交上来的：任务页，或带着 `_back=list` 的看板清单（只认这个固定值，不收网址）。
+   * `render` 出错时用，留在原来的地方；`leave` 做成后用。要在操作之前调用。
+   */
+  const backTo = async (form: FormValues, task: TaskView) => {
+    const { board } = deps
+    if (!board || formValue(form, '_back') !== 'list')
+      return {
+        render: renderTask,
+        leave: (c: Context) => done(c, task.id),
+        stay: (c: Context) => done(c, task.id),
+      }
+    const workspace = formValue(form, '_workspace') || null
+    const next = await board.afterDecision(workspace, task.id)
+    const render: typeof renderTask = (c, fresh, status = 200, extra = {}) =>
+      board.show(c, gate, {
+        layout: 'list',
+        workspace,
+        asked: fresh.id,
+        detail: (t) => taskDetail(t, extra),
+        status,
+      })
+    return {
+      render,
+      leave: async (c: Context) => {
+        await deps.settle?.()
+        return c.redirect(await next(), 303)
+      },
+      stay: async (c: Context) => {
+        await deps.settle?.()
+        return c.redirect(boardHref({ layout: 'list', workspace, item: task.id }), 303)
+      },
+    }
   }
 
   /**
@@ -957,6 +1015,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
     kind: 'accept' | 'return',
     submissionId: string,
     text: string,
+    render: typeof renderTask,
   ) => {
     const task = ledger.getTask(id)
     if (!task) return notFound(c)
@@ -964,7 +1023,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       error.code === 'invalid_arguments' &&
       (error.details as { field?: string } | undefined)?.field === 'evidence_ack'
     ) {
-      return renderTask(c, task, failureStatus(error), {
+      return render(c, task, failureStatus(error), {
         error: pageError(error),
         decision: { kind, submission_id: submissionId, text, problem: null },
       })
@@ -977,7 +1036,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           task.status === 'done' && !autoAcceptedMark(ledger, task).auto_accepted,
         )
       : null
-    return renderTask(c, task, failureStatus(error), {
+    return render(c, task, failureStatus(error), {
       error: hint ? { code: error.code, message: hint, problems: [] } : pageError(error),
       decision: { kind, submission_id: submissionId, text, problem: hint },
     })
@@ -1216,6 +1275,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
   write('/tasks/:id/accept', SMALL_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = deliveryTaskOr404(c)
     if (!task) return res
+    const back = await backTo(form, task)
     const submissionId = formValue(form, '_submission') ?? ''
     const note = formValue(form, '_note') ?? ''
     // 取证确认（D22）：只有勾了才带上页面所见的第几次与状态；是否符合由签收汇合点按最新状态裁决。
@@ -1229,7 +1289,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       },
       { caller: USER_CALLER },
     )
-    if (r.ok) return done(c, task.id)
+    if (r.ok) return back.leave(c)
     if (r.error.code === 'evidence_not_passed') {
       const fresh = ledger.getTask(task.id)
       if (!fresh) return notFound(c)
@@ -1239,26 +1299,28 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
         formValue(form, '_evidence_ack') === 'yes'
           ? `自动检查结果变了，现在是${now}。这次没有签收，请看清后重新勾选确认。`
           : `自动检查结果${now}，要签收请先勾选确认`
-      return renderTask(c, fresh, failureStatus(r.error), {
+      return back.render(c, fresh, failureStatus(r.error), {
         error: { code: r.error.code, message, problems: [] },
         decision: { kind: 'accept', submission_id: submissionId, text: note, problem: null },
       })
     }
-    return decisionFailed(c, task.id, r.error, 'accept', submissionId, note)
+    return decisionFailed(c, task.id, r.error, 'accept', submissionId, note, back.render)
   })
 
   // 再查一次（D22）：与接口同一个取证服务；查完（最多十来秒）回到任务页看结果。
-  write('/tasks/:id/evidence', SMALL_FORM_MAX_BYTES, async (c) => {
+  write('/tasks/:id/evidence', SMALL_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = deliveryTaskOr404(c)
     if (!task) return res
     if (!deps.evidence) return notFound(c)
+    const back = await backTo(form, task)
     const r = await deps.evidence.recheck(task.id, USER_CALLER)
-    return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
+    return r.ok ? back.stay(c) : failed(c, task.id, r.error, {}, back.render)
   })
 
   write('/tasks/:id/return', SMALL_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = deliveryTaskOr404(c)
     if (!task) return res
+    const back = await backTo(form, task)
     const submissionId = formValue(form, '_submission') ?? ''
     const reason = formValue(form, '_note') ?? ''
     const r = await deps.delivery.returnTask(
@@ -1266,7 +1328,7 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       { submission_id: submissionId, reason },
       { caller: USER_CALLER },
     )
-    if (r.ok) return done(c, task.id)
+    if (r.ok) return back.leave(c)
     // 退回与新开任务共用的两个错误码，在这里说清这次退回没有生效。
     const busy = (r.error.details as { task?: string } | undefined)?.task
     const message =
@@ -1277,11 +1339,11 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
           : null
     const fresh = ledger.getTask(task.id)
     return message !== null && fresh
-      ? renderTask(c, fresh, failureStatus(r.error), {
+      ? back.render(c, fresh, failureStatus(r.error), {
           error: { code: r.error.code, message, problems: [] },
           decision: { kind: 'return', submission_id: submissionId, text: reason, problem: null },
         })
-      : decisionFailed(c, task.id, r.error, 'return', submissionId, reason)
+      : decisionFailed(c, task.id, r.error, 'return', submissionId, reason, back.render)
   })
 
   write('/tasks/:id/cancel', SMALL_FORM_MAX_BYTES, async (c) => {
@@ -1367,4 +1429,6 @@ export function mountTaskPages(app: Hono, deps: TaskPagesDeps, gate: UiGate): vo
       handoff: { note, to },
     })
   })
+
+  return (task) => taskDetail(task)
 }

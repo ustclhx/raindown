@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { TRIAL_DELIVERABLE, trialDecoyContract, trialMainContract } from '@raindown/core'
+import type { EventInput } from '../src/index.ts'
 import { deliveryQuestion, OTHER_WS, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { currentOf, extraScripts, navOf, tabsOf } from './shell-html.ts'
-import { boardCards, cardHtml, LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import { boardCards, cardHtml, LAYOUTS, linksIn, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
 /**
- * 看板（add-delivery-tasks 第 7B 节；task-board-web "看板""看板的三种排列""未登录访问看板"）。
+ * 看板（add-delivery-tasks 第 7B 节；task-board-web "看板""看板的排列""未登录访问看板"）。
  * 看板的各场景在三种排列下各跑一遍，用同一组断言。
  */
 
@@ -33,18 +34,26 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
     expect(page.status).toBe(200)
     expect(page.html).toContain(`data-layout="${layout}"`)
     expect(boardCards(page.html)).toEqual([{ id: task.id, column: 'todo', workspace: WS }])
-    expect(cardHtml(page.html, task.id)).toContain(`href="/ui/tasks/${task.id}"`)
-    expect(cardHtml(page.html, task.id)).toContain('待领')
+    // 清单里点一条在右边打开，任务页的链接在右边。
+    const inList = `/ui/board?layout=list&item=${task.id}`
+    expect(linksIn(cardHtml(page.html, task.id))).toEqual([
+      [layout === 'list' ? inList : `/ui/tasks/${task.id}`, task.contract.goal],
+    ])
+    if (layout === 'list') {
+      const side = pane((await e.get(inList)).html).html
+      expect(linksIn(side)).toContainEqual([`/ui/tasks/${task.id}`, '打开任务'])
+    }
+    expect(cardHtml(page.html, task.id)).toContain('没指定')
     expect(boardCards((await board(e, layout, WS)).html).map((c) => c.id)).toEqual([task.id])
     expect(boardCards((await board(e, layout, OTHER_WS)).html)).toEqual([])
   })
 
-  test('等待验收：卡片在等你列，阶段为等人审阅', async () => {
+  test('等待验收：卡片在等你列，写明要你看结果', async () => {
     const e = await setup()
     const { task } = await e.verifying()
     const page = await board(e, layout)
     expect(boardCards(page.html)).toEqual([{ id: task.id, column: 'waiting_you', workspace: WS }])
-    expect(cardHtml(page.html, task.id)).toContain('等人审阅')
+    expect(cardHtml(page.html, task.id)).toContain('看结果')
   })
 
   test('进行中显示领取人，不显示节点或执行器', async () => {
@@ -54,7 +63,7 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
     const page = await board(e, layout)
     expect(boardCards(page.html)).toEqual([{ id: task.id, column: 'doing', workspace: WS }])
     const html = cardHtml(page.html, task.id)
-    expect(html).toContain('<span class="who">领取人 你本人</span>')
+    expect(html).toContain('>你本人<')
     expect(html).not.toContain('节点')
     expect(html).not.toContain('fake')
   })
@@ -183,57 +192,57 @@ describe('看板的三种排列', () => {
     await mixed(e)
     const page = await e.get('/ui/board', { extra: 'rd_board_layout=projects' })
     expect(page.html).toContain('data-layout="projects"')
-    expect(page.html).toContain('class="project-row"')
+    expect(page.html).toContain(`data-project="${WS}"`)
     expect(page.res.headers.get('set-cookie') ?? '').not.toContain('rd_board_layout')
   })
 
-  test('没选过时用清单："等你"在最上面', async () => {
+  test('没选过时用四列："等你"在最上面', async () => {
     const e = await setup()
     await mixed(e)
     const page = await e.get('/ui/board')
-    expect(page.html).toContain('data-layout="list"')
+    expect(page.html).toContain('data-layout="columns"')
     const groups = [...page.html.matchAll(/data-group="([^"]+)"/g)].map((m) => m[1])
     expect(groups).toEqual(['waiting_you', 'doing', 'todo', 'done'])
     expect(boardCards(page.html)[0]?.column).toBe('waiting_you')
   })
 
-  test('不认识的排列：不报错、不记住，按已记住的排列或清单显示', async () => {
+  test('不认识的排列：不报错、不记住，按已记住的排列或四列显示', async () => {
     const e = await setup()
     await mixed(e)
     const plain = await e.get('/ui/board?layout=grid')
     expect(plain.status).toBe(200)
-    expect(plain.html).toContain('data-layout="list"')
+    expect(plain.html).toContain('data-layout="columns"')
     expect(plain.res.headers.get('set-cookie') ?? '').not.toContain('rd_board_layout')
     const remembered = await e.get('/ui/board?layout=%3Cb%3E', {
-      extra: 'rd_board_layout=columns',
+      extra: 'rd_board_layout=list',
     })
     expect(remembered.status).toBe(200)
-    expect(remembered.html).toContain('data-layout="columns"')
+    expect(remembered.html).toContain('data-layout="list"')
     expect(remembered.html).not.toContain('<b>')
     expect(remembered.res.headers.get('set-cookie') ?? '').not.toContain('rd_board_layout')
     // cookie 里的值不合法时同样当作没选过。
     const bad = await e.get('/ui/board', { extra: 'rd_board_layout=grid' })
-    expect(bad.html).toContain('data-layout="list"')
+    expect(bad.html).toContain('data-layout="columns"')
   })
 
   test('按项目排列：有任务的两个项目各一行、每行四组，没有任务的项目不出现', async () => {
     const e = await setup()
     await mixed(e)
     const page = await board(e, 'projects')
-    const rows = [...page.html.matchAll(/class="project-row" data-project="([^"]+)"/g)].map((m) =>
-      (m[1] as string).replaceAll('&#47;', '/'),
+    const rows = [...page.html.matchAll(/<section class="[^"]*" data-project="([^"]+)"/g)].map(
+      (m) => (m[1] as string).replaceAll('&#47;', '/'),
     )
     expect(rows).toEqual([WS, OTHER_WS].sort())
     expect(page.html).not.toContain('data-project="ws/global"')
     const groups = [...page.html.matchAll(/data-group="([^"]+)"/g)].map((m) => m[1])
     expect(groups).toEqual([
       'waiting_you',
-      'todo',
       'doing',
+      'todo',
       'done',
       'waiting_you',
-      'todo',
       'doing',
+      'todo',
       'done',
     ])
   })
@@ -267,7 +276,7 @@ describe('页头导航与排列入口（第 7A 节）', () => {
     }
     // 看板"等你"页头的"全部提醒（n）"：没有待办时也在，n 是没处理的提醒条数，与 /ui/inbox 标题里的计数相同。
     const link = (html: string) =>
-      /<a class="group-link" href="([^"]+)"[^>]*>([^<]+)<\/a>/.exec(html)
+      /<a href="([^"]+)" data-inbox-link=""[^>]*>([^<]+)<\/a>/.exec(html)
     for (const layout of LAYOUTS) {
       const empty = link((await e.get(`/ui/board?layout=${layout}`)).html)
       expect([empty?.[1], empty?.[2]]).toEqual(['/ui/inbox', '全部提醒（0）'])
@@ -302,11 +311,190 @@ describe('页头导航与排列入口（第 7A 节）', () => {
     }
   })
 
-  test('清单里"等你"的卡片带到任务页操作区的链接', async () => {
+  test('"等你"的卡片带到任务页操作区的链接', async () => {
     const e = await setup()
     const { task } = await e.verifying()
-    const page = await board(e, 'list')
-    expect(cardHtml(page.html, task.id)).toContain(`href="/ui/tasks/${task.id}#actions"`)
+    const page = await board(e, 'columns')
+    expect(linksIn(cardHtml(page.html, task.id))).toEqual([
+      [`/ui/tasks/${task.id}#actions`, task.contract.goal],
+      [`/ui/tasks/${task.id}#actions`, '去看'],
+    ])
+  })
+})
+
+/** 清单右边那一栏：选中的是哪一条，和里面的 HTML。 */
+const pane = (html: string) => {
+  const side = html.slice(html.indexOf('data-pane-side'), html.indexOf('</main>'))
+  return { selected: /data-selected="([^"]+)"/.exec(side.slice(0, 200))?.[1] ?? null, html: side }
+}
+
+describe('清单里看和签收（task-board-web"在清单里签收"）', () => {
+  const list = (id?: string, ws?: string) =>
+    `/ui/board?layout=list${ws ? `&workspace=${encodeURIComponent(ws)}` : ''}${id ? `&item=${id}` : ''}`
+
+  test('没点名时选第一条等你的；点名的在右边显示交了什么、检查和签收条', async () => {
+    const e = await setup()
+    const { task: older } = await e.verifying()
+    const { task: newer } = await e.verifying()
+    const first = pane((await e.get(list())).html)
+    expect(first.selected).toBe(newer.id)
+    const page = await e.get(list(older.id))
+    const side = pane(page.html)
+    expect(side.selected).toBe(older.id)
+    for (const words of ['交了什么', '检查', 'data-form="sign-off"', '等你 2 / 2'])
+      expect(side.html).toContain(words)
+    expect(cardHtml(page.html, older.id)).toContain('aria-current="true"')
+    expect(cardHtml(page.html, newer.id)).not.toContain('aria-current="true"')
+    // 点开一条来看不算换了排列。
+    expect(page.res.headers.get('set-cookie') ?? '').not.toContain('rd_board_layout')
+  })
+
+  test('签收：留在清单、保留筛选、选中下一条等你的；都签完写明没有等你的了', async () => {
+    const e = await setup()
+    const { task: a } = await e.verifying()
+    const { task: b } = await e.verifying()
+    const { task: other } = await e.verifying({ workspace: OTHER_WS })
+    const sign = async (id: string) => {
+      const { html } = await e.get(list(id, WS))
+      const r = await e.post(`/ui/tasks/${id}/accept`, {
+        _submission: e.hidden(html, '_submission'),
+        _back: e.hidden(html, '_back'),
+        _workspace: e.hidden(html, '_workspace'),
+        _note: '',
+      })
+      expect(r.status).toBe(303)
+      expect(e.store.getTask(id)?.status).toBe('done')
+      return r.location ?? ''
+    }
+    expect(await sign(b.id)).toBe(list(a.id, WS))
+    const end = await sign(a.id)
+    expect(end).toBe(list(undefined, WS))
+    const last = pane((await e.get(end)).html)
+    expect(last.selected).toBeNull()
+    expect(last.html).toContain('没有等你的了')
+    expect(e.store.getTask(other.id)?.status).toBe('verifying')
+  })
+
+  test('退回没写原因：仍是清单、仍选中这一条，写明要写原因；写了就去下一条', async () => {
+    const e = await setup()
+    const { task, submissionId } = await e.verifying()
+    const form = { _submission: submissionId, _back: 'list' }
+    const bad = await e.post(`/ui/tasks/${task.id}/return`, { ...form, _note: '' })
+    expect(bad.status).toBe(400)
+    expect(bad.html).toContain('data-layout="list"')
+    expect(pane(bad.html).selected).toBe(task.id)
+    expect(pane(bad.html).html).toContain('请写明退回原因')
+    const long = await e.post(`/ui/tasks/${task.id}/return`, { ...form, _note: '改'.repeat(2001) })
+    expect(pane(long.html).html).toContain('改'.repeat(2001))
+    const ok = await e.post(`/ui/tasks/${task.id}/return`, { ...form, _note: '标题不对' })
+    expect([ok.status, ok.location]).toEqual([303, list()])
+    expect(e.store.getTask(task.id)?.status).toBe('running')
+  })
+
+  test('_back 只认 list：别的值和网址都回任务页', async () => {
+    const e = await setup()
+    for (const _back of ['https://evil.example/', '/ui/roles', 'LIST', '']) {
+      const { task, submissionId } = await e.verifying()
+      const r = await e.post(`/ui/tasks/${task.id}/accept`, { _submission: submissionId, _back })
+      expect([r.status, r.location]).toEqual([303, `/ui/tasks/${task.id}`])
+    }
+    // 项目筛选只当参数写进地址。
+    const { task, submissionId } = await e.verifying()
+    const r = await e.post(`/ui/tasks/${task.id}/accept`, {
+      _submission: submissionId,
+      _back: 'list',
+      _workspace: '//evil.example/&item=x',
+    })
+    expect(r.location).toBe('/ui/board?layout=list&workspace=%2F%2Fevil.example%2F%26item%3Dx')
+  })
+
+  test('不在看板上的、别的项目的、试单：写明已经不在了，不显示内容', async () => {
+    const e = await setup()
+    const { task } = await e.verifying({ goal: '别的项目里的事' })
+    for (const url of [list('t_nope'), list('%3Cb%3E'), list(task.id, OTHER_WS)]) {
+      const side = pane((await e.get(url)).html)
+      expect(side.selected).toBeNull()
+      expect(side.html).toContain('这一条已经不在看板上了')
+      expect(side.html).not.toContain('别的项目里的事')
+      expect(side.html).not.toContain('data-form=')
+    }
+  })
+})
+
+describe('清单里看结束了的托管任务', () => {
+  const end = async (type: string, payload: object) => {
+    const e = await setup()
+    const { task } = await e.managedLease()
+    must(
+      e.store.append({ type, task_id: task.id, workspace: WS, payload } as unknown as EventInput, {
+        actor: 'node:n1',
+      }),
+    )
+    const { html } = await e.get(`/ui/board?layout=list&item=${task.id}`)
+    return { task, card: cardHtml(html, task.id), side: pane(html).html }
+  }
+  const base = { executor: 'fake', node_id: 'n1' }
+
+  test('做完的：写结果、交出的东西、没通过的检查和任务页入口，卡片上仍有节点', async () => {
+    const { task, card, side } = await end('task.done', {
+      result: {
+        ...base,
+        summary: '登录页修好了',
+        artifacts: [{ kind: 'pr', ref: 'https://github.com/o/r/pull/7' }],
+        verify: [
+          { cmd: ['bun', 'test'], exit_code: 0, duration_ms: 1 },
+          { cmd: ['bun', 'lint'], exit_code: 2, duration_ms: 1 },
+        ],
+      },
+    })
+    expect(side).toContain('data-managed-result="done"')
+    expect(side).toContain('登录页修好了')
+    expect(side).toContain('有 1 项检查没通过')
+    expect(linksIn(side)).toContainEqual([
+      'https://github.com/o/r/pull/7',
+      'https://github.com/o/r/pull/7',
+    ])
+    expect(linksIn(side)).toContainEqual([`/ui/tasks/${task.id}`, '打开任务'])
+    expect(side).not.toContain('还没有交结果')
+    expect(card).toContain('>n1 · ')
+  })
+
+  test('没做成、取消的：写原因，不说没有交过结果', async () => {
+    const failed = await end('task.failed', {
+      result: { ...base, summary: '做到一半', reason: 'timeout', reported_reason: '接口没响应' },
+    })
+    expect(failed.side).toContain('为什么没做成')
+    expect(failed.side).toContain('接口没响应')
+    const cancelled = await end('task.cancelled', { node_id: 'n1', reason: '不需要了' })
+    expect(cancelled.side).toContain('data-managed-result="cancelled"')
+    expect(cancelled.side).toContain('不需要了')
+    for (const { side } of [failed, cancelled]) expect(side).not.toContain('没有交过结果')
+  })
+})
+
+describe('四列放不下时按组切换（task-board-web"手机上看四列"）', () => {
+  test('?group= 选一组，等你一直在；没写或不认识时选有任务的那组', async () => {
+    const e = await setup()
+    const { todo } = await mixed(e)
+    const shown = (html: string) =>
+      ['doing', 'todo', 'done'].filter((c) => {
+        const wrap = html.slice(0, html.indexOf(`data-group="${c}"`)).lastIndexOf('<div class="')
+        return !/class="[^"]*\bhidden\b/.test(html.slice(wrap, wrap + 120))
+      })
+    const at = async (q: string) => (await e.get(`/ui/board?layout=columns${q}`)).html
+    expect(shown(await at(''))).toEqual(['doing'])
+    expect(shown(await at('&group=nope'))).toEqual(['doing'])
+    const html = await at('&group=todo')
+    expect(shown(html)).toEqual(['todo'])
+    expect(html).toContain('data-group="waiting_you" data-count="1"')
+    // 没显示的组也在页面里，宽屏三组并排。
+    expect(boardCards(html)).toHaveLength(4)
+    const ws = encodeURIComponent(WS)
+    expect(await at(`&workspace=${ws}`)).toContain(
+      `href="/ui/board?layout=columns&amp;workspace=${ws}&amp;group=done#groups"`,
+    )
+    must(e.tasks.cancelTask(todo.id, { actor: 'user', caller: { kind: 'user' } }))
+    expect(shown(await at(`&workspace=${ws}`))).toEqual(['done'])
   })
 })
 

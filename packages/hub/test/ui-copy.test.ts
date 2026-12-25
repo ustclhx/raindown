@@ -154,11 +154,14 @@ describe('任务页的区块与文字', () => {
 })
 
 describe('看板与新建页的文字', () => {
-  test.each(LAYOUTS)('%s 排列："等你"的卡片都有带到操作区的"去处理"', async (layout) => {
+  test.each(LAYOUTS)('%s 排列：等你的能带到操作区', async (layout) => {
     const e = await setup()
     const { task } = await e.verifying()
     const { html } = await e.get(`/ui/board?layout=${layout}`)
-    expect(html).toContain(`href="/ui/tasks/${task.id}#actions"`)
+    // 清单在右边直接签收，不用再去任务页。
+    expect(html).toContain(
+      layout === 'list' ? 'data-form="sign-off"' : `href="/ui/tasks/${task.id}#actions"`,
+    )
   })
 
   test('没有任务的提示：整个看板与按项目筛选后各一句', async () => {

@@ -27,7 +27,7 @@ export function waitingAsk(card: WaitingFacts): WaitingAsk {
       return card.sign_off !== null &&
         agreedOnPlatform(card.sign_off) &&
         card.sign_off.state !== 'evidence_failed'
-        ? { reason: '你已同意，等核对', go: '去看' }
+        ? { reason: '你已同意，正在核对', go: '去看' }
         : { reason: '看结果', go: '去看' }
     case 'waiting-human-approval':
       return { reason: '等你批准', go: '去批准' }
