@@ -31,7 +31,6 @@ const OLD_PAGES = [
   'task-submit-rejected',
   'task-reply-rejected',
   'task-accept-rejected',
-  'task-evidence-rejected',
   'task-return-rejected',
   'task-cancel-rejected',
   'task-retry-rejected',
@@ -65,16 +64,11 @@ const OLD_PAGES = [
   'role-new-rejected',
   'role-edit-rejected',
   'role-wake-test-rejected',
-  'role-remove-rejected',
-  'role-revoke-rejected',
-  'role-trial-rejected',
   // 2.5
   'bot',
   'bot-version',
   'bot-restore',
   'bot-restore-confirm',
-  'bot-sync-rejected',
-  'bot-empty-rejected',
   // 2.6
   'knowledge',
   'knowledge-tier',
@@ -85,7 +79,6 @@ const OLD_PAGES = [
   'knowledge-patrol',
   'knowledge-review',
   'knowledge-new-rejected',
-  'knowledge-edit-rejected',
   'knowledge-approve-rejected',
   // 2.7
   'inbox',
