@@ -15,7 +15,7 @@ export type UnrecordedOutcome = (typeof UNRECORDED_OUTCOMES)[number]
 
 /** 历史记不进去时该检查什么；命令行与网页同一句。 */
 export const UNRECORDED_CHECK =
-  '请检查 Raindown 数据文件夹能不能写入、有没有别的程序正占着它、config 文件夹里有没有没存进历史的改动'
+  '请检查 Raindown 数据文件夹能不能写入、有没有别的程序正占着它、有没有还没存进历史的设置改动'
 
 export const unrecorded = (
   outcome: UnrecordedOutcome,

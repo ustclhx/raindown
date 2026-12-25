@@ -307,7 +307,9 @@ describe('网页上用项目名称（add-project-names）', () => {
     rmSync(file('shop-b'))
     writeFileSync(file('shop'), 'id: shop\n')
     const gone = await b.get(made.location as string)
-    expect(mainOf(gone.html)).toContain('<span class="min-w-0">shop</span>')
+    expect(mainOf(gone.html)).toMatch(
+      /<span class="relative min-w-0[^>]*>(?:<span aria-hidden[^>]*>·<\/span>)?shop<\/span>/,
+    )
   })
 
   test('还没有自己的项目：新建决策先选项目那一步链到新建页', async () => {

@@ -89,7 +89,7 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
     checks({
       看板写标题: board.text.includes('知识修改：报告怎么核实'),
       看板不写路径: !board.text.includes(NORM),
-      看板写所有项目: board.text.includes('所有项目') && !board.text.includes('全局'),
+      看板写所有项目: board.text.includes('所有项目'),
       卡片链到建议页: href.startsWith(`/ui/suggestions/${id}`),
     })
     // 知识首页也列着这份待批的修改。

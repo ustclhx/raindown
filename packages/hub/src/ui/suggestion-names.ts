@@ -56,7 +56,7 @@ export async function suggestionName(
 ): Promise<{ goal: string | null; project: string }> {
   const external =
     Boolean(s.payload.provenance) || Boolean(o.ledger.inboxItemProvenance(`sug.${s.id}`))
-  const show = (text: string) => o.hide(sanitizeExternal(text).replace(/\s+/g, ' ').trim())
+  const show = (text: string) => o.hide(sanitizeExternal(text)).replace(/\s+/g, ' ').trim()
   if (s.payload.kind !== 'kb_diff') {
     return { goal: external ? null : show(s.payload.task.goal), project: projects.of(s.workspace) }
   }

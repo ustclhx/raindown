@@ -34,7 +34,7 @@ import { suggestionHref } from './suggestion-views.tsx'
  * 知识页（add-reviewed-knowledge D16；task-board-web"知识页""知识页的新建、编辑与整理入口"）；新建和修改在
  * `knowledge-form-views.tsx`。
  *
- * 给不懂技术的人看：谁提了修改在等你批、现在有哪些规矩和资料、哪几处要整理。模型里的文字已在路由中遮蔽过；
+ * 给不懂技术的人看：谁提了修改在等你批准、现在有哪些规矩和资料、哪几处要整理。模型里的文字已在路由中遮蔽过；
  * 外部调研的文字另经出口函数与清洗，原文放在标"外部内容"的框里。这里只用 JSX 默认转义输出。
  */
 
@@ -239,7 +239,7 @@ export interface KbHomeModel {
 const PendingDiffs: FC<{ model: KbHomeModel }> = ({ model }) =>
   model.pending.length === 0 ? (
     <p className="text-muted-foreground" data-section="pending-diffs" data-count="0">
-      没有等你批的知识修改。
+      没有等你批准的知识修改。
     </p>
   ) : (
     <Section
@@ -258,7 +258,7 @@ const PendingDiffs: FC<{ model: KbHomeModel }> = ({ model }) =>
             meta={
               <MetaLine who={proposedBy(d.by)} time={<Time iso={d.created_at} now={model.now} />} />
             }
-            look={{ kind: 'waiting', reason: '等你批', go: '去看' }}
+            look={{ kind: 'waiting', reason: '等你批准', go: '去看' }}
           >
             {d.external ? (
               <span data-external="true">
@@ -534,7 +534,7 @@ const Pending: FC<{ list: KbEntryModel['pending'] }> = ({ list }) =>
     <div key={p.id} data-pending-diff="">
       <Alert
         variant="waiting"
-        title={list.length === 1 ? '有一份修改等你批' : `第 ${i + 1} 份修改等你批`}
+        title={list.length === 1 ? '有一份修改等你批准' : `第 ${i + 1} 份修改等你批准`}
         action={
           <ButtonLink size="sm" href={suggestionHref(p.id)}>
             去看
