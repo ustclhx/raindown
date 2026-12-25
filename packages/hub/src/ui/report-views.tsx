@@ -326,6 +326,7 @@ export const ReportNotFoundPage: FC = () => (
     crumbs={[sectionCrumb('reports')]}
   >
     <div data-legacy="" className="task-page">
+      <h1>找不到这份日报</h1>
       <div className="page-error" role="alert" data-error-code="invalid_arguments">
         <p>
           地址里的日期不对，要写成 2026-12-22 这样。请从日报页打开最近的一份，再翻到要看的那天。

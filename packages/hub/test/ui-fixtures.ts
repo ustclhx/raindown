@@ -31,9 +31,13 @@ export async function uiEnv(
     base?: Env
     /** 网页应用的其他依赖（项目页、成效页等）。 */
     ui?: (e: Env) => Partial<UiAppDeps>
+    /** 真的在某个端口上监听时用（走查脚本）；缺省只在内存里收请求。 */
+    port?: number
   } = {},
 ) {
-  const { base, ui: extraUi, ...envOpts } = opts
+  const { base, ui: extraUi, port = PORT, ...envOpts } = opts
+  const HOST = `127.0.0.1:${port}`
+  const ORIGIN = `http://${HOST}`
   const e: Env = base ?? (await deliveryEnv({ reactor: true, ...envOpts }))
   // 角色页（add-role-claims 10A）：带角色夹具时，与接口同一份登记表、账本上建角色服务与试单服务；
   // 夹具写进的角色文件先提交到 config 仓库（像经命令建的一样），网页才能修改它们。
@@ -66,7 +70,7 @@ export async function uiEnv(
           sessions,
           inbox: e.inboxDeps,
           ...(opts.clock ? { now: opts.clock } : {}),
-          port: () => PORT,
+          port: () => port,
           settle: async () => {
             await e.reactor?.idle()
           },

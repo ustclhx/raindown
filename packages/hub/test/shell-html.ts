@@ -6,24 +6,28 @@ const part = (html: string, open: RegExp, close: string) => {
   const at = open.exec(html)?.index
   return at === undefined ? '' : html.slice(at, html.indexOf(close, at))
 }
-/** 第一段文字，跳过图标。 */
-const firstText = (html: string) =>
+const texts = (html: string) =>
   html
     .split(/<[^>]*>/)
-    .find((t) => t.trim() !== '')
-    ?.trim() ?? ''
-const links = (html: string) =>
+    .map((t) => t.trim())
+    .filter(Boolean)
+/** 第一段文字，跳过图标。 */
+const firstText = (html: string) => texts(html)[0] ?? ''
+const links = (html: string, label = firstText) =>
   [...html.matchAll(/<a ([^>]*)>([\s\S]*?)<\/a>/g)].map((m) => ({
     href: /href="([^"]*)"/.exec(m[1] as string)?.[1] ?? '',
-    label: firstText(m[2] as string),
+    label: label(m[2] as string),
     current: /aria-current="page"/.test(m[1] as string),
   }))
 
 /** 桌面侧栏里的链接，次序和页面上一样；项目名也在内。 */
 export const navOf = (html: string) => links(part(html, /<nav aria-label="页面"/, '</nav>'))
-/** 手机底部栏。 */
+/** 手机底部栏；名称在数量后面。 */
 export const tabsOf = (html: string) =>
-  links(part(html.slice(html.indexOf('</main>')), /<nav aria-label="页面"/, '</nav>'))
+  links(
+    part(html.slice(html.indexOf('</main>')), /<nav aria-label="页面"/, '</nav>'),
+    (inner) => texts(inner).at(-1) ?? '',
+  )
 /** 导航标出的那一项。 */
 export const currentOf = (html: string) =>
   navOf(html)

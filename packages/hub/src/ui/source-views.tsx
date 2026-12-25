@@ -473,6 +473,7 @@ export const ProjectNotFoundPage: FC = () => (
     crumbs={[sectionCrumb('projects')]}
   >
     <div data-legacy="" className="task-page">
+      <h1>找不到这个项目</h1>
       <div className="page-error" role="alert" data-error-code="unknown_workspace">
         <p>没有这个项目，可能已经移除了。请回到项目列表看看现在有哪些项目。</p>
       </div>
@@ -1288,6 +1289,7 @@ export const SourceNotFoundPage: FC = () => (
     crumbs={[sectionCrumb('projects')]}
   >
     <div data-legacy="" className="task-page">
+      <h1>找不到这个数据源</h1>
       <div className="page-error" role="alert" data-error-code="not_found">
         <p>没有这个数据源，可能已经删除了。请回到项目列表，从对应项目里查看现有数据源。</p>
       </div>

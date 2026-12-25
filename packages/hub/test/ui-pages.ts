@@ -1,0 +1,317 @@
+import { join } from 'node:path'
+import { createSourceService } from '../src/data/sources.ts'
+import { sourceNamesOf } from '../src/outcomes/present.ts'
+import { createOutcomePreview } from '../src/outcomes/preview.ts'
+import { botDetail, changed, commitOf, fakeBots, version } from './bot-fixtures.ts'
+import { CURATOR, KB_ROLES, NORM, normDoc, proposedKb, put, research } from './kb-diff-fixtures.ts'
+import { stepClock } from './ledger-helpers.ts'
+import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
+import { type UiEnv, uiEnv } from './ui-fixtures.ts'
+
+/**
+ * 网页的全部页面，每页配一份能打开它的演示内容（redesign-web-ui D8 的检查 5、6 共用）。
+ * 内容都是编的，数据在临时目录里。新加一条 `GET /ui/…` 路由时在 `PAGES` 补一行，
+ * 不出整页的写进 `NOT_PAGES`；漏了由 `ui-pages.test.ts` 报出来。
+ */
+
+/** 导航里的五项，名称和页面上一样。 */
+export type Section = '看板' | '项目' | '知识' | '日报' | 'bot 和角色'
+
+export interface UiPage {
+  /** 走查时用它指定只走哪几页，也是截图的文件名。 */
+  name: string
+  /** 归哪条路由，写法同代码里挂载的地址。表单交上去才有的页面写 `POST …`。 */
+  route: string
+  /** 导航标出哪一项；登录页没有导航，为 null。 */
+  section: Section | null
+  /** 归第 2 组哪一项换。 */
+  group: '2.1' | '2.2' | '2.3' | '2.4' | '2.5' | '2.6' | '2.7'
+  /** 打开它，返回页面的 HTML；`url` 是能在浏览器里直接打开的地址，交表单才有的为 null。 */
+  open: (w: PageWorld) => Promise<{ status: number; html: string; url: string | null }>
+}
+
+/** 登记在案、但不出整页的地址。 */
+export const NOT_PAGES = [
+  'GET /ui/static/app.css',
+  'GET /ui/static/app.js',
+  'GET /ui/static/icon.svg',
+  // 跳到看板。
+  'GET /ui',
+  'GET /ui/',
+  // 全部提醒局部刷新用的片段。
+  'GET /ui/items',
+]
+
+export type PageWorld = Awaited<ReturnType<typeof pageWorld>>
+
+const BOT = 'demo-bot'
+const LONG_GOAL =
+  '把上周收到的反馈整理成一页：哪些已经回复、哪些要改产品、哪些还不清楚，附上原文出处 https://example.test/feedback/2026/12/weekly-summary?view=all&sort=newest'
+
+/** 起一套有内容的演示环境。`port` 是打算监听的端口：网页只认这个端口来的请求。 */
+export async function pageWorld(port?: number) {
+  const o = await outcomeEnv({
+    reactor: true,
+    roles: true,
+    clock: stepClock(at(20, 9)),
+    extraRoles: KB_ROLES,
+  })
+  const bots = fakeBots([
+    botDetail(BOT, {
+      bot: { name: '示例机器人', roles: ['curator'] },
+      skipped: [{ path: 'cache/tmp.bin', reason: 'too_large', count: 1 }],
+    }),
+  ])
+  bots.versions.set(BOT, [
+    version(5, [changed('MEMORY.md', 3, 1)]),
+    version(2, [changed('SOUL.md')]),
+  ])
+  bots.diffs.set(commitOf(5), [])
+  bots.plan = () => ({
+    id: BOT,
+    commit: commitOf(5),
+    base: 'base-1',
+    files: [
+      {
+        path: 'MEMORY.md',
+        state: 'differs',
+        blocked: null,
+        whole: true,
+        lines: [{ line: 1, text: '苹果', after: null }],
+        hunks: [
+          [
+            { kind: 'deleted', text: '新加的一行' },
+            { kind: 'added', text: '苹果' },
+          ],
+        ],
+        truncated: false,
+      },
+    ],
+    lists: [],
+    leftover: null,
+  })
+  const u: UiEnv = await uiEnv({
+    base: o,
+    ...(port === undefined ? {} : { port }),
+    ui: (e) => ({
+      now: () => o.now(),
+      bots: bots.service,
+      sources: {
+        sources: createSourceService({
+          home: e.home,
+          tokens: e.tokens as NonNullable<typeof e.tokens>,
+          store: () => o.obs,
+          readsExternal: () => false,
+          now: () => o.now(),
+        }),
+        createProject: async () => {
+          throw new Error('演示环境不建项目')
+        },
+        store: () => o.obs,
+        prepareWrite: async () => () => {
+          throw new Error('演示环境不上传')
+        },
+        keyFile: () => join(e.home, 'demo-key'),
+        reports: o.reports,
+      },
+      knowledge: { reportTime: () => '08:30' },
+      outcomes: {
+        preview: createOutcomePreview({ home: e.home, ledger: e.store }),
+        reportTime: () => '08:30',
+        names: () => sourceNamesOf(e.home),
+      },
+    }),
+  })
+  /** 一份日报都没有时的日报页，要在算出第一份之前取。 */
+  const noReport = await u.get('/ui/reports')
+
+  // 知识：一条规范、一条待批的修改、一条外部调研。
+  put(o, `${NORM}.md`, normDoc(1, '结果单写明怎么核实。\n'))
+  await o.commit()
+  const kbSuggestion = await proposedKb(
+    o,
+    CURATOR,
+    NORM,
+    normDoc(2, '结果单写明怎么核实，附上截图。\n'),
+  )
+  const researchId = await research(o, 'a1b2c3d4e5f6')
+
+  // 数据源、决策成效和两天的日报。
+  o.pushSource('site', 10)
+  await o.decision('internal/decisions/cache', {
+    title: '首页加缓存',
+    judge_on: dec(22),
+    measure: failRate({ min_samples: 10 }),
+  })
+  await o.fire(20)
+  o.push('site', at(21, 0), at(22, 0), 10 * MIN, (i) => i % 25 === 0)
+  await o.fire(22)
+  o.setNow(at(22, 10))
+  const outcome = o.store.outcomesByWorkspace(WS, {})[0]?.record
+
+  // 任务：待领、等签收、退回过的、问了问题的、托管的、完成的。
+  const todo = await o.create({ goal: '写一页新功能的说明' })
+  const review = await o.verifying({ goal: LONG_GOAL })
+  const done = await o.verifying({ goal: '核对十二月的账单' })
+  await u.post(`/ui/tasks/${done.task.id}/accept`, { _submission: done.submissionId, _note: '' })
+  const returned = await o.verifying({ goal: '改登录页的错误提示' })
+  await u.post(`/ui/tasks/${returned.task.id}/return`, {
+    _submission: returned.submissionId,
+    _reason: '手机上换行太早，再调一下。',
+  })
+  const managed = await o.managedLease()
+  const proposed = await o.roleCall(7, 'POST', '/v1/suggestions', {
+    workspace: WS,
+    kind: 'task',
+    task: { goal: '把健康检查的超时从 2 秒调到 5 秒', assignee: 'bot' },
+    why: '最近一周连续失败都是超时',
+    touches: ['config'],
+  })
+  if (proposed.status !== 201) throw new Error(`提建议：${proposed.text}`)
+  const trial = await u.post('/ui/roles/bot/trials')
+  if (trial.status !== 303 || !trial.location) throw new Error('演示环境没有开出试单')
+  await o.reactor?.idle()
+
+  return {
+    o,
+    u,
+    noReport,
+    ids: {
+      todo: todo.id,
+      review: review.task.id,
+      done: done.task.id,
+      returned: returned.task.id,
+      managed: managed.task.id,
+      suggestion: proposed.body.data.suggestion.id as string,
+      kbSuggestion,
+      researchId,
+      outcome: outcome ?? '',
+      trial: trial.location,
+    },
+    cleanup: () => o.cleanup(),
+  }
+}
+
+type Ids = PageWorld['ids']
+const page =
+  (path: string | ((ids: Ids) => string)): UiPage['open'] =>
+  async (w) => {
+    const url = typeof path === 'string' ? path : path(w.ids)
+    const { status, html } = await w.u.get(url)
+    return { status, html, url }
+  }
+const posted =
+  (from: string, path: string, fields: (html: string, w: PageWorld) => Record<string, string>) =>
+  async (w: PageWorld) => {
+    const { status, html } = await w.u.post(path, fields((await w.u.get(from)).html, w))
+    return { status, html, url: null }
+  }
+const RESTORE = `/ui/bots/${BOT}/versions/${commitOf(5)}/restore`
+
+const pages = (
+  group: UiPage['group'],
+  section: Section | null,
+  list: [name: string, route: string, open: UiPage['open']][],
+): UiPage[] => list.map(([name, route, open]) => ({ name, route, section, group, open }))
+
+export const PAGES: UiPage[] = [
+  ...pages('2.1', '看板', [
+    ['board', 'GET /ui/board', page('/ui/board')],
+    ['board-list', 'GET /ui/board', page('/ui/board?layout=list')],
+    ['board-columns', 'GET /ui/board', page('/ui/board?layout=columns')],
+    ['board-projects', 'GET /ui/board', page('/ui/board?layout=projects')],
+  ]),
+  ...pages('2.2', '看板', [
+    ['task-new', 'GET /ui/tasks/new', page('/ui/tasks/new')],
+    ['task-todo', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.todo}`)],
+    ['task-review', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.review}`)],
+    ['task-done', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.done}`)],
+    ['task-returned', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.returned}`)],
+    ['task-managed', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.managed}`)],
+  ]),
+  ...pages('2.3', '项目', [
+    ['projects', 'GET /ui/projects', page('/ui/projects')],
+    ['project-new', 'GET /ui/projects/new', page('/ui/projects/new')],
+    ['project', 'GET /ui/projects/:id', page('/ui/projects/product-res')],
+    ['project-missing', 'GET /ui/projects/:id', page('/ui/projects/nope')],
+    [
+      'source-new',
+      'GET /ui/projects/:id/sources/new',
+      page('/ui/projects/product-res/sources/new'),
+    ],
+    ['source', 'GET /ui/sources/:id', page('/ui/sources/site')],
+    ['source-missing', 'GET /ui/sources/:id', page('/ui/sources/nope')],
+    [
+      'source-key',
+      'POST /ui/sources/:id/keys',
+      posted('/ui/sources/site', '/ui/sources/site/keys', (html, w) => ({
+        _once: w.u.hidden(html.slice(html.indexOf('data-form="issue-key"')), '_once'),
+      })),
+    ],
+  ]),
+  ...pages('2.3', '日报', [
+    ['report', 'GET /ui/reports/:date', page(`/ui/reports/${dec(21)}`)],
+    ['report-missing', 'GET /ui/reports/:date', page('/ui/reports/nope')],
+    [
+      'report-none',
+      'GET /ui/reports',
+      async (w) => ({ status: w.noReport.status, html: w.noReport.html, url: null }),
+    ],
+  ]),
+  ...pages('2.3', '项目', [
+    ['outcome', 'GET /ui/outcomes/:id', page((i) => `/ui/outcomes/${i.outcome}`)],
+    ['outcome-missing', 'GET /ui/outcomes/:id', page('/ui/outcomes/nope')],
+  ]),
+  ...pages('2.4', 'bot 和角色', [
+    ['roles', 'GET /ui/roles', page('/ui/roles')],
+    ['role-new', 'GET /ui/roles/new/start', page('/ui/roles/new/start')],
+    ['role', 'GET /ui/roles/:id', page('/ui/roles/bot')],
+    ['role-trial', 'GET /ui/roles/:id/trials/:run', page((i) => i.trial)],
+    [
+      'role-credential',
+      'POST /ui/roles/:id/credentials',
+      posted('/ui/roles/helper', '/ui/roles/helper/credentials', (html, w) => ({
+        _once: w.u.hidden(html, '_once'),
+        note: '',
+      })),
+    ],
+  ]),
+  ...pages('2.5', 'bot 和角色', [
+    ['bot', 'GET /ui/bots/:id', page(`/ui/bots/${BOT}`)],
+    [
+      'bot-version',
+      'GET /ui/bots/:id/versions/:commit',
+      page(`/ui/bots/${BOT}/versions/${commitOf(5)}`),
+    ],
+    ['bot-restore', 'GET /ui/bots/:id/versions/:commit/restore', page(RESTORE)],
+    [
+      'bot-restore-confirm',
+      'POST /ui/bots/:id/versions/:commit/restore',
+      posted(RESTORE, RESTORE, () => ({ do: 'review', base: 'base-1', 'mode.0': 'whole' })),
+    ],
+  ]),
+  ...pages('2.6', '知识', [
+    ['knowledge', 'GET /ui/knowledge', page('/ui/knowledge')],
+    ['knowledge-tier', 'GET /ui/knowledge/:tier', page('/ui/knowledge/norms')],
+    ['knowledge-entry', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${NORM}`)],
+    [
+      'knowledge-research',
+      'GET /ui/knowledge/entry/*',
+      page((i) => `/ui/knowledge/entry/${i.researchId}`),
+    ],
+    ['knowledge-edit', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${NORM}/edit`)],
+    ['knowledge-new', 'GET /ui/knowledge/new', page('/ui/knowledge/new?tier=norm')],
+    ['knowledge-patrol', 'GET /ui/knowledge/patrol', page('/ui/knowledge/patrol')],
+    [
+      'knowledge-review',
+      'GET /ui/suggestions/:id',
+      page((i) => `/ui/suggestions/${i.kbSuggestion}`),
+    ],
+  ]),
+  ...pages('2.7', '看板', [
+    ['inbox', 'GET /ui/inbox', page('/ui/inbox')],
+    ['suggestion', 'GET /ui/suggestions/:id', page((i) => `/ui/suggestions/${i.suggestion}`)],
+    ['message', 'GET /ui/tasks/:id', page('/ui/tasks/nope')],
+  ]),
+  ...pages('2.7', null, [['login', 'GET /ui/login', page('/ui/login?code=nope')]]),
+]

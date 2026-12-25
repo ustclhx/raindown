@@ -437,6 +437,7 @@ export const OutcomeNotFoundPage: FC = () => (
     crumbs={[sectionCrumb('projects')]}
   >
     <div data-legacy="" className="task-page">
+      <h1>找不到这份成效</h1>
       <div className="page-error" role="alert" data-error-code="not_found">
         <p>没有这份成效记录。请从项目页的“成效”一节点进来。</p>
       </div>

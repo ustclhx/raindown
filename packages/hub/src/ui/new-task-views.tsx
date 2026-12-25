@@ -167,6 +167,7 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
   return (
     <SitePage current="board" title="新建任务" crumbs={[sectionCrumb('board')]}>
       <div data-legacy="" className="task-page">
+        <h1>新建任务</h1>
         <ErrorBanner error={model.error} />
         <form
           method="post"
