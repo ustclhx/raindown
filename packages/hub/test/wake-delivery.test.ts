@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -50,10 +50,10 @@ async function userCreate(h: WakeHub, assignee: string, goal = '一张任务') {
   return r.data.task.id
 }
 
-/** 等某个文件出现（命令在另一个进程里写；按条件轮询，不固定等待）。 */
+/** 等某个文件写好（命令在另一个进程里写，先建空文件再写内容；按条件轮询，不固定等待）。 */
 async function fileAppears(path: string): Promise<void> {
   for (let i = 0; i < 1000; i++) {
-    if (existsSync(path)) return
+    if ((statSync(path, { throwIfNoEntry: false })?.size ?? 0) > 0) return
     await Bun.sleep(10)
   }
   throw new Error(`等不到 ${path}`)
