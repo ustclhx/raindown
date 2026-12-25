@@ -46,7 +46,7 @@ describe('字段名是对象自带的属性名', () => {
     expect(page.status).toBe(200)
     const field = fieldHtml(page.html, 'constructor')
     expect(field).toContain('name="field.constructor"')
-    expect(field).not.toContain('field-problems')
+    expect(field).not.toContain('data-problems')
     expect(field).not.toContain('function')
 
     const form = await e.submitForm(task.id)
@@ -275,7 +275,7 @@ describe('表单转换', () => {
         'field.score': score,
       })
       expect(r.status).toBe(422)
-      expect(fieldHtml(r.html, 'score')).toContain('field-problems')
+      expect(fieldHtml(r.html, 'score')).toContain('data-problems')
       expect(r.html).not.toContain('字段值应为文本、数字或文本列表')
     }
     expect(e.store.taskSubmissions(task.id)).toHaveLength(0)
@@ -372,10 +372,10 @@ test('显示给人看的文字：本人、证据种类用中文，错误码只�
     deliverable: 'general',
   })
   expect(r.status).toBe(422)
-  const start = r.html.indexOf('class="page-error"')
-  const banner = r.html.slice(start, r.html.indexOf('</div>', start))
+  const start = r.html.indexOf('data-error-code="invalid_deliverable"')
+  const banner = r.html.slice(start, r.html.indexOf('</ul>', start))
   expect(banner).toContain(
-    '<p>所选的交付约定写得有问题，暂时不能用。请换一个，或先改好约定文件。</p>',
+    '>所选的交付约定写得有问题，暂时不能用。请换一个，或先改好约定文件。</p>',
   )
   expect(banner).not.toContain('general')
   expect(banner.match(/至少要有 1 项/g)).toHaveLength(1)

@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { createSourceService } from '../src/data/sources.ts'
 import { sourceNamesOf } from '../src/outcomes/present.ts'
 import { createOutcomePreview } from '../src/outcomes/preview.ts'
+import { workspaceCreator } from '../src/workspaces/index.ts'
 import { botDetail, changed, commitOf, fakeBots, version } from './bot-fixtures.ts'
 import { CURATOR, KB_ROLES, NORM, normDoc, proposedKb, put, research } from './kb-diff-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
@@ -10,7 +11,8 @@ import { type UiEnv, uiEnv } from './ui-fixtures.ts'
 
 /**
  * 网页的全部页面，每页配一份能打开它的演示内容（redesign-web-ui D8 的检查 5、6 共用）。
- * 内容都是编的，数据在临时目录里。新加一条 `GET /ui/…` 路由时在 `PAGES` 补一行，
+ * 提交表单后直接出的整页也算：没填对时重新显示的表单，和只显示一次的密钥。
+ * 内容都是编的，数据在临时目录里。新加一条 `/ui/…` 路由时在 `PAGES` 补一行，
  * 不出整页的写进 `NOT_PAGES`；漏了由 `ui-pages.test.ts` 报出来。
  */
 
@@ -30,7 +32,7 @@ export interface UiPage {
   open: (w: PageWorld) => Promise<{ status: number; html: string; url: string | null }>
 }
 
-/** 登记在案、但不出整页的地址。 */
+/** 登记在案、但不出整页的地址：只回文件、只回数据、只跳转。 */
 export const NOT_PAGES = [
   'GET /ui/static/app.css',
   'GET /ui/static/app.js',
@@ -40,6 +42,10 @@ export const NOT_PAGES = [
   'GET /ui/',
   // 全部提醒局部刷新用的片段。
   'GET /ui/items',
+  // 全部提醒里的操作：由脚本提交，只回数据。
+  'POST /ui/items/:id/act',
+  // 退出：只跳转。
+  'POST /ui/logout',
 ]
 
 export type PageWorld = Awaited<ReturnType<typeof pageWorld>>
@@ -104,9 +110,11 @@ export async function pageWorld(port?: number) {
           readsExternal: () => false,
           now: () => o.now(),
         }),
-        createProject: async () => {
-          throw new Error('演示环境不建项目')
-        },
+        createProject: workspaceCreator({
+          home: e.home,
+          tokens: e.tokens as NonNullable<typeof e.tokens>,
+          onWritten: () => {},
+        }),
         store: () => o.obs,
         prepareWrite: async () => () => {
           throw new Error('演示环境不上传')
@@ -206,6 +214,14 @@ const posted =
     const { status, html } = await w.u.post(path, fields((await w.u.get(from)).html, w))
     return { status, html, url: null }
   }
+/** 没填对、已经做不了的提交：回来的是带说明的整页，不改动数据。先交 `fields`，缺省什么都不填。 */
+const rejected =
+  (path: string | ((ids: Ids) => string), fields: Record<string, string> = {}): UiPage['open'] =>
+  async (w) => {
+    const { status, html } = await w.u.post(typeof path === 'string' ? path : path(w.ids), fields)
+    if (status < 400) throw new Error(`${path} 应当被拒，实际是 ${status}`)
+    return { status, html, url: null }
+  }
 const RESTORE = `/ui/bots/${BOT}/versions/${commitOf(5)}/restore`
 
 const pages = (
@@ -228,6 +244,52 @@ export const PAGES: UiPage[] = [
     ['task-done', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.done}`)],
     ['task-returned', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.returned}`)],
     ['task-managed', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.managed}`)],
+    ['task-new-rejected', 'POST /ui/tasks', rejected('/ui/tasks')],
+    [
+      'task-claim-rejected',
+      'POST /ui/tasks/:id/claim',
+      rejected((i) => `/ui/tasks/${i.done}/claim`),
+    ],
+    [
+      'task-submit-rejected',
+      'POST /ui/tasks/:id/submit',
+      rejected((i) => `/ui/tasks/${i.returned}/submit`),
+    ],
+    [
+      'task-reply-rejected',
+      'POST /ui/tasks/:id/reply',
+      rejected((i) => `/ui/tasks/${i.todo}/reply`),
+    ],
+    [
+      'task-accept-rejected',
+      'POST /ui/tasks/:id/accept',
+      rejected((i) => `/ui/tasks/${i.review}/accept`),
+    ],
+    [
+      'task-evidence-rejected',
+      'POST /ui/tasks/:id/evidence',
+      rejected((i) => `/ui/tasks/${i.todo}/evidence`),
+    ],
+    [
+      'task-return-rejected',
+      'POST /ui/tasks/:id/return',
+      rejected((i) => `/ui/tasks/${i.review}/return`),
+    ],
+    [
+      'task-cancel-rejected',
+      'POST /ui/tasks/:id/cancel',
+      rejected((i) => `/ui/tasks/${i.done}/cancel`),
+    ],
+    [
+      'task-retry-rejected',
+      'POST /ui/tasks/:id/retry',
+      rejected((i) => `/ui/tasks/${i.todo}/retry`),
+    ],
+    [
+      'task-handoff-rejected',
+      'POST /ui/tasks/:id/handoff',
+      rejected((i) => `/ui/tasks/${i.review}/handoff`),
+    ],
   ]),
   ...pages('2.3', '项目', [
     ['projects', 'GET /ui/projects', page('/ui/projects')],
@@ -241,6 +303,21 @@ export const PAGES: UiPage[] = [
     ],
     ['source', 'GET /ui/sources/:id', page('/ui/sources/site')],
     ['source-missing', 'GET /ui/sources/:id', page('/ui/sources/nope')],
+    ['project-new-rejected', 'POST /ui/projects', rejected('/ui/projects')],
+    [
+      'source-new-rejected',
+      'POST /ui/projects/:id/sources',
+      rejected('/ui/projects/product-res/sources'),
+    ],
+    ['source-edit-rejected', 'POST /ui/sources/:id', rejected('/ui/sources/site')],
+    ['source-probe-rejected', 'POST /ui/sources/:id/probe', rejected('/ui/sources/site/probe')],
+    ['source-upload-rejected', 'POST /ui/sources/:id/upload', rejected('/ui/sources/site/upload')],
+    [
+      'source-revoke-rejected',
+      'POST /ui/sources/:id/keys/:key/revoke',
+      rejected('/ui/sources/nope/keys/k1/revoke'),
+    ],
+    ['source-remove-rejected', 'POST /ui/sources/:id/remove', rejected('/ui/sources/nope/remove')],
     [
       'source-key',
       'POST /ui/sources/:id/keys',
@@ -267,6 +344,20 @@ export const PAGES: UiPage[] = [
     ['role-new', 'GET /ui/roles/new/start', page('/ui/roles/new/start')],
     ['role', 'GET /ui/roles/:id', page('/ui/roles/bot')],
     ['role-trial', 'GET /ui/roles/:id/trials/:run', page((i) => i.trial)],
+    ['role-new-rejected', 'POST /ui/roles', rejected('/ui/roles')],
+    ['role-edit-rejected', 'POST /ui/roles/:id', rejected('/ui/roles/bot')],
+    [
+      'role-wake-test-rejected',
+      'POST /ui/roles/:id/wake-test',
+      rejected('/ui/roles/bot/wake-test'),
+    ],
+    ['role-remove-rejected', 'POST /ui/roles/:id/remove', rejected('/ui/roles/nope/remove')],
+    [
+      'role-revoke-rejected',
+      'POST /ui/roles/:id/credentials/:cid/revoke',
+      rejected('/ui/roles/nope/credentials/c1/revoke'),
+    ],
+    ['role-trial-rejected', 'POST /ui/roles/:id/trials', rejected('/ui/roles/nope/trials')],
     [
       'role-credential',
       'POST /ui/roles/:id/credentials',
@@ -284,6 +375,12 @@ export const PAGES: UiPage[] = [
       page(`/ui/bots/${BOT}/versions/${commitOf(5)}`),
     ],
     ['bot-restore', 'GET /ui/bots/:id/versions/:commit/restore', page(RESTORE)],
+    ['bot-sync-rejected', 'POST /ui/bots/:id/sync', rejected('/ui/bots/nope/sync')],
+    [
+      'bot-empty-rejected',
+      'POST /ui/bots/:id/accept-empty',
+      rejected('/ui/bots/nope/accept-empty'),
+    ],
     [
       'bot-restore-confirm',
       'POST /ui/bots/:id/versions/:commit/restore',
@@ -303,14 +400,39 @@ export const PAGES: UiPage[] = [
     ['knowledge-new', 'GET /ui/knowledge/new', page('/ui/knowledge/new?tier=norm')],
     ['knowledge-patrol', 'GET /ui/knowledge/patrol', page('/ui/knowledge/patrol')],
     [
+      'knowledge-new-rejected',
+      'POST /ui/knowledge/new',
+      rejected('/ui/knowledge/new', { tier: 'norm' }),
+    ],
+    [
+      'knowledge-edit-rejected',
+      'POST /ui/knowledge/entry/*',
+      rejected(() => `/ui/knowledge/entry/${NORM}`),
+    ],
+    [
       'knowledge-review',
       'GET /ui/suggestions/:id',
       page((i) => `/ui/suggestions/${i.kbSuggestion}`),
+    ],
+    [
+      'knowledge-approve-rejected',
+      'POST /ui/suggestions/:id/approve',
+      rejected((i) => `/ui/suggestions/${i.kbSuggestion}/approve`),
     ],
   ]),
   ...pages('2.7', '看板', [
     ['inbox', 'GET /ui/inbox', page('/ui/inbox')],
     ['suggestion', 'GET /ui/suggestions/:id', page((i) => `/ui/suggestions/${i.suggestion}`)],
+    [
+      'suggestion-approve-rejected',
+      'POST /ui/suggestions/:id/approve',
+      rejected((i) => `/ui/suggestions/${i.suggestion}/approve`),
+    ],
+    [
+      'suggestion-reject-rejected',
+      'POST /ui/suggestions/:id/reject',
+      rejected((i) => `/ui/suggestions/${i.suggestion}/reject`, { reason: 'x'.repeat(5000) }),
+    ],
     ['message', 'GET /ui/tasks/:id', page('/ui/tasks/nope')],
   ]),
   ...pages('2.7', null, [['login', 'GET /ui/login', page('/ui/login?code=nope')]]),

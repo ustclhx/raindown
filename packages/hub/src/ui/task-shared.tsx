@@ -9,7 +9,15 @@ import {
   type TaskView,
   USER_ACTOR,
 } from '@raindown/core'
-import { type SiteSection, sectionCrumb } from '@raindown/ui'
+import {
+  Alert,
+  ButtonLink,
+  Disclosure,
+  EmptyState,
+  PageBody,
+  type SiteSection,
+  sectionCrumb,
+} from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { AbsoluteTime } from './page.tsx'
 import { SitePage } from './shell.tsx'
@@ -41,16 +49,20 @@ export interface PageError {
 
 export const ErrorBanner: FC<{ error: PageError | null | undefined }> = ({ error }) =>
   error ? (
-    <div className="page-error" role="alert" data-error-code={error.code}>
-      <p>{error.message}</p>
-      {error.problems.length > 0 ? (
-        <ul>
-          {error.problems.map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
-      ) : null}
+    <div data-error-code={error.code}>
+      <Alert variant="danger" title={error.message}>
+        <PageProblems list={error.problems} />
+      </Alert>
     </div>
+  ) : null
+
+const PageProblems: FC<{ list: string[] }> = ({ list }) =>
+  list.length > 0 ? (
+    <ul>
+      {list.map((p) => (
+        <li key={p}>{p}</li>
+      ))}
+    </ul>
   ) : null
 
 /** 角色标识 → 显示名；角色文件不在了的没有这一项，显示标识。 */
@@ -102,22 +114,24 @@ export const LastRead: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) =
     </>
   )
 
+/** 表单里填错的地方，写在那一项旁边；`Field`、`RadioGroup` 自己能写时用它们的 `error`。 */
 export const Problems: FC<{ list: string[] | undefined }> = ({ list }) =>
   list && list.length > 0 ? (
-    <ul className="field-problems" role="alert">
+    <div role="alert" data-problems="" className="text-note wrap-anywhere text-destructive">
       {list.map((p) => (
-        <li key={p}>{p}</li>
+        <p key={p}>{p}</p>
       ))}
-    </ul>
+    </div>
   ) : null
 
 /** 角色写来、可能来自外部的文字（D12）：折叠起来并标明，点开才看。不带外部内容时原样显示。 */
 export const external = (on: boolean, body: ReactNode): ReactNode =>
   on ? (
-    <details className="external" data-external="true">
-      <summary>来自外部的内容，点开查看</summary>
-      {body}
-    </details>
+    <div data-external="true">
+      <Disclosure summary="来自外部的内容，点开查看">
+        <div className="flex flex-col gap-3 wrap-anywhere">{body}</div>
+      </Disclosure>
+    </div>
   ) : (
     body
   )
@@ -127,14 +141,25 @@ export const MessagePage: FC<{ current: SiteSection; title: string; error: PageE
   current,
   title,
   error,
-}) => (
-  <SitePage current={current} title={title} crumbs={[sectionCrumb(current)]}>
-    <div data-legacy="" className="login">
-      <h1>{title}</h1>
-      <ErrorBanner error={error} />
-      <p>
-        <a href="/ui/board">回到看板</a>
-      </p>
-    </div>
-  </SitePage>
-)
+}) => {
+  const back = sectionCrumb(current)
+  return (
+    <SitePage current={current} title={title}>
+      <PageBody width="full">
+        <EmptyState
+          kind="error"
+          title={error.message}
+          data-error-code={error.code}
+          action={
+            <ButtonLink href={back.href}>
+              回到{/^[a-z]/i.test(back.label) ? ' ' : ''}
+              {back.label}
+            </ButtonLink>
+          }
+        >
+          {error.problems.length > 0 ? <PageProblems list={error.problems} /> : null}
+        </EmptyState>
+      </PageBody>
+    </SitePage>
+  )
+}

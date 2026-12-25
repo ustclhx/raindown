@@ -1,6 +1,6 @@
 /**
  * 网页走查（redesign-web-ui D8 的检查 6）：起一套演示环境，用 Ego Lite 把每一页在手机、平板、桌面三种宽度、
- * 深浅两套颜色里各开一遍，查问题并截图。
+ * 深浅两套颜色里各查一遍并截图。
  *
  *   bun scripts/ui-walk.ts                       全部页面
  *   bun scripts/ui-walk.ts board task-review     只走这几页（名字见 packages/hub/test/ui-pages.ts）
@@ -81,6 +81,23 @@ function serve(world: PageWorld, port: number, kept: Map<string, string>) {
   })
 }
 
+/** 在 Ego Lite 里跑一遍浏览器那段，返回查到的问题。 */
+async function walk(part: string, input: object): Promise<Finding[]> {
+  const run = Bun.spawn(['ego-browser', 'nodejs'], {
+    stdin: new Blob([`const input = ${JSON.stringify(input)}\n${part}`]),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  const [text, err] = await Promise.all([
+    new Response(run.stdout).text(),
+    new Response(run.stderr).text(),
+    run.exited,
+  ])
+  const line = /^WALK:(.*)$/m.exec(`${text}\n${err}`)?.[1]
+  if (line === undefined) throw new Error(`走查没有跑完：\n${text}${err}`)
+  return JSON.parse(line) as Finding[]
+}
+
 async function main() {
   const args = process.argv.slice(2)
   const outAt = args.indexOf('--out')
@@ -120,21 +137,12 @@ async function main() {
   }
   try {
     mkdirSync(out, { recursive: true })
-    const input = JSON.stringify({ base, out, stops, widths: WIDTHS, schemes: SCHEMES })
-    const code = `const input = ${input}\n${await Bun.file(BROWSER_PART).text()}`
-    const run = Bun.spawn(['ego-browser', 'nodejs'], {
-      stdin: new Blob([code]),
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
-    const [text, err] = await Promise.all([
-      new Response(run.stdout).text(),
-      new Response(run.stderr).text(),
-      run.exited,
-    ])
-    const line = /^WALK:(.*)$/m.exec(`${text}\n${err}`)?.[1]
-    if (line === undefined) throw new Error(`走查没有跑完：\n${text}${err}`)
-    const findings = JSON.parse(line) as Finding[]
+    // 三种宽度各开一个空间同时走。
+    const part = await Bun.file(BROWSER_PART).text()
+    const found = await Promise.all(
+      WIDTHS.map((width) => walk(part, { base, out, stops, widths: [width], schemes: SCHEMES })),
+    )
+    const findings = found.flat()
     for (const f of findings) console.log(`${f.page}（宽 ${f.where}）：${f.problem}`)
     console.log(`走了 ${pages.length} 页，${findings.length} 个问题；截图在 ${join(out, '/')}`)
     process.exitCode = findings.length > 0 ? 1 : 0
