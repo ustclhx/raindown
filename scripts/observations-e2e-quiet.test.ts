@@ -150,16 +150,16 @@ describe('验收 1：纯探测的正常一天', () => {
     ).toEqual([[false, true]])
     const shown = await w.rd(['report', 'show', '--date', DATE], { json: false })
     expect([shown.code, shown.out.includes('这一天一切正常')]).toEqual([0, true])
-    // 日报页同样写"这一天一切正常"；对照：装好之前的日子没有日报，页面不写这句。
+    // 日报页的标题已写日期，总的一句写"一切正常"；对照：装好之前的日子没有日报，页面不写这句。
     const web = await webSession(w)
     const pageD = await web.get(`/ui/reports/${DATE}`)
     const pageBefore = await web.get(`/ui/reports/${localDate(D - 10 * DAY)}`)
     expect([
       pageD.status,
-      pageD.html.includes('这一天一切正常'),
+      pageD.html.includes('一切正常：监测了'),
       pageBefore.status,
       pageBefore.html.includes('这一天没有日报'),
-      pageBefore.html.includes('这一天一切正常'),
+      pageBefore.html.includes('一切正常：监测了'),
     ]).toEqual([200, true, 200, true, false])
 
     // 正向对照：次日让靶子回 503 三次，出现 1 张任务、1 次越线，叫醒接收端收到 1 次。

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { localDate } from '@raindown/core'
 import { triageRule } from './automation-fixtures.ts'
@@ -251,6 +251,53 @@ describe('项目页与数据源页', () => {
     ).toBe('1')
     // 正向对照：确实还没到下一次探测，靶子没有被再访问。
     expect(t.requests.length).toBe(requestsBefore)
+  })
+
+  test('没读到数据源不写成没有：目录坏了时，列表、项目页、详情、上传和签发都写没读到，不引导新建；还没建目录照常写没有', async () => {
+    const h = await hubAt(await dataHome(roots))
+    const b = await browser(h)
+    const dir = join(h.home, 'config', 'sources')
+    rmSync(dir, { recursive: true, force: true })
+    expect((await b.get(PROJECT)).html).toContain('data-empty="sources"')
+    expect((await b.get('/ui/projects')).html).not.toContain('data-unread')
+    await pushSource(h)
+    const old = (await b.get('/ui/sources/feed')).html
+    renameSync(dir, `${dir}-kept`)
+    writeFileSync(dir, '不是文件夹')
+    const list = await b.get('/ui/projects')
+    expect(list.status).toBe(200)
+    expect(list.html).toContain('data-unread="sources"')
+    expect(list.html).toContain('data-project="ws/demo"')
+    expect(list.html).not.toContain('data-count="sources"')
+    const project = await b.get(PROJECT)
+    expect(project.status).toBe(200)
+    expect(visibleText(project.html)).toContain('这次没读到数据源')
+    expect(project.html).toContain('data-section="waiting"')
+    expect(project.html).not.toContain('data-empty="sources"')
+    expect(project.html).not.toContain('data-action="new-source"')
+    const answers = [
+      await b.get('/ui/sources/feed'),
+      await b.post('/ui/sources/feed/upload', {
+        _once: onceOf(old, 'upload'),
+        lines: '{"status":"ok"}',
+      }),
+      await b.post('/ui/sources/feed/keys', { _once: onceOf(old, 'issue-key') }),
+      await b.post('/ui/sources/feed/remove', {}),
+    ]
+    for (const r of answers) {
+      expect(r.status).toBe(503)
+      expect(r.html).toContain('data-error-code="sources_unreadable"')
+      expect(visibleText(r.html)).not.toContain('没有这个数据源')
+    }
+    // 修好后照常。
+    rmSync(dir)
+    renameSync(`${dir}-kept`, dir)
+    expect((await b.get('/ui/sources/feed')).status).toBe(200)
+    // 只有一份设置写错：项目页列出它，不说还没有数据源。
+    writeFileSync(join(dir, 'feed.yaml'), 'name: 1\n')
+    const broken = await b.get(PROJECT)
+    expect(broken.html).toContain('data-broken-sources')
+    expect(broken.html).not.toContain('data-empty="sources"')
   })
 
   test('三种状态分清：对方出错写失败中、我们这边没测成写本机原因、很久没数据只写事实', async () => {
@@ -725,13 +772,20 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     const live = await b.get(`/ui/reports/${day}`)
     expect(live.status).toBe(200)
     expect(visibleText(live.html)).toContain(`${day} 日报（今天到现在）`)
-    expect(visibleText(live.html)).toContain('今天到现在')
     expect(live.html).not.toContain('data-day="next"')
 
     await nextMorning(h)
     const list = await b.get('/ui/projects')
-    expect(list.html).toMatch(/<a href="\/ui\/reports"[^>]*aria-label="日报"/)
-    const report = await b.get(`/ui/reports/${day}`)
+    // 从列表上的入口真的点进去：新的一份入账后，打开的就是新的那天。
+    const entry = /<a href="([^"]+)"[^>]*aria-label="日报"/.exec(list.html)?.[1]
+    expect(entry).toBe('/ui/reports')
+    const opened = await fetch(`${h.hub.url}${entry}`, {
+      headers: { Cookie: b.cookie },
+      redirect: 'manual',
+    })
+    const newest = opened.headers.get('location')
+    expect(newest).toBe(`/ui/reports/${day}`)
+    const report = await b.get(newest as string)
     expect(report.status).toBe(200)
     expect(titleOf(report.html)).toBe(`${day} 日报 · Raindown`)
     expect(crumbsOf(report.html)).toBe(`日报 › ${day}`)
@@ -739,8 +793,8 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     expect(report.html).toContain(`href="/ui/reports/${shift(day, -1)}" data-day="prev"`)
     expect(report.html).toContain(`href="/ui/reports/${shift(day, 1)}" data-day="next"`)
     expect(report.html).toContain('data-all-clear="true"')
-    expect(visibleText(report.html)).toContain(
-      `${day} 这一天一切正常：监测了 1 个数据源共 2 次，都正常；自动化没有开任务；没有在等你的事。`,
+    expect(visibleText(report.html).replace(/\s+/g, ' ')).toContain(
+      `${day} 日报 一切正常：监测了 1 个数据源共 2 次，都正常；自动化没有开任务；没有在等你的事。`,
     )
     // 按项目分节：ws/demo 一节，锚点给项目页用；数据源行链接到数据源页。
     expect(report.html).toMatch(/<section id="project-demo"[^>]* data-project="ws\/demo">/)
@@ -792,7 +846,7 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
       new RegExp(`<li data-source="${id}"[\\s\\S]*?</li>`).exec(report.html)?.[0] ?? ''
     const feed = row('feed')
     expect(feed).toMatch(/<a href="\/ui\/sources\/feed"[^>]*>下单日志<\/a>/)
-    expect(visibleText(feed)).toContain('标识 feed')
+    expect(visibleText(feed)).not.toContain('标识')
     expect(feed).toContain('data-state="failing"')
     expect(feed).toMatch(/text-destructive[^>]*>收到 2 条，其中 1 条是失败/)
     const gone = row('gone')

@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs'
 import {
   checkSourceRemovable,
   createSource,
@@ -5,6 +6,7 @@ import {
   editSource,
   fail,
   type HubTokenView,
+  inspectSourcesDir,
   listSources,
   ok,
   type PermitRole,
@@ -67,6 +69,11 @@ export interface SourceServiceDeps {
 export type SourceReader = { kind: 'user' } | { kind: 'role'; principal: Principal }
 
 export interface SourceService {
+  /**
+   * 数据源目录现在读不读得到。读不到时（不是目录、是链接、没有权限）`list` 给出空的、`show` 说没有，
+   * 网页先问这一句，不把没读到写成没有。目录还没建算读得到。
+   */
+  readable(): boolean
   list(reader: SourceReader, workspace?: string): Promise<Result<SourcesListData>>
   show(id: string): Promise<Result<SourceDetailData>>
   add(id: string, raw: unknown): Promise<Result<SourceDetailData>>
@@ -196,6 +203,16 @@ export function createSourceService(deps: SourceServiceDeps): SourceService {
   })
 
   return {
+    readable() {
+      try {
+        const dir = inspectSourcesDir(home)
+        if (dir.state === 'ok') readdirSync(dir.path)
+        return dir.state !== 'unsafe'
+      } catch {
+        return false
+      }
+    },
+
     async list(reader, workspace) {
       if (reader.kind === 'user' && workspace !== undefined) {
         if (!(await workspaceRefs(home)).includes(workspace)) {

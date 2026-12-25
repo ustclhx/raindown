@@ -88,7 +88,7 @@ function byProject(sources: readonly DailyReportSource[]): [string, DailyReportS
   return [...groups].sort(([a], [b]) => a.localeCompare(b))
 }
 
-/** 一个数据源这一天的情况：写现在的名字，后面小字带标识；已删或读不出（没有名字）时只写标识。 */
+/** 一个数据源这一天的情况：写现在的名字；已删或读不出（没有名字）时只写标识。 */
 const SourceDay: FC<{ s: DailyReportSource; date: string; name: string | undefined }> = ({
   s,
   date,
@@ -105,7 +105,7 @@ const SourceDay: FC<{ s: DailyReportSource; date: string; name: string | undefin
       href={sourceHref(s.id)}
       title={name ?? s.id}
       problem={failed ? summary : undefined}
-      meta={<MetaLine more={[KIND_TEXT[s.kind], name === undefined ? null : `标识 ${s.id}`]} />}
+      meta={<MetaLine more={[KIND_TEXT[s.kind]]} />}
     >
       {failed && notes.length === 0 ? null : (
         <>
@@ -120,7 +120,7 @@ const SourceDay: FC<{ s: DailyReportSource; date: string; name: string | undefin
 }
 
 const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model, report: r }) => {
-  const head = reportHeadline(r, { today: model.today })
+  const head = reportHeadline(r, { undated: true })
   const directoryUnavailable = r.insufficient && !r.sources.some((s) => s.insufficient)
   const clear = reportAllClear(r)
   return (
@@ -168,7 +168,6 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
                 href={sourceHref(id)}
                 title={model.names.get(id) ?? id}
                 problem={reportInvalidSourceText({ today: model.today })}
-                meta={model.names.has(id) ? <MetaLine more={[`标识 ${id}`]} /> : null}
               />
             ))}
           </ItemRows>

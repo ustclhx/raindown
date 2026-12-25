@@ -118,7 +118,8 @@ const SourceStatus: FC<{ status: SourceStateView }> = ({ status }) => {
 export interface ProjectRow {
   ref: string
   name: string
-  sources: number
+  /** 没读到数据源时为 null。 */
+  sources: number | null
   failing: number
   interrupted: number
   suggestions: number
@@ -132,6 +133,8 @@ export interface ProjectsModel {
   projects: ProjectRow[]
   /** 文件有问题、读不出项目的数据源。 */
   broken: string[]
+  /** 数据源目录没读到。 */
+  unread: boolean
   /** 是否接上了日报（没接上时不显示日报入口）。 */
   reports: boolean
 }
@@ -181,15 +184,41 @@ const ProjectItem: FC<{ p: ProjectRow }> = ({ p }) => (
               待批建议 <Count of="suggestions" n={p.suggestions} unit="条" />
             </>
           ) : null,
-          <>
-            数据源 <Count of="sources" n={p.sources} unit="个" />
-          </>,
-          <>标识 {projectId(p.ref)}</>,
+          p.sources ? (
+            <>
+              数据源 <Count of="sources" n={p.sources} unit="个" />
+            </>
+          ) : null,
         ]}
       />
     }
   />
 )
+
+/** 数据源目录没读到：说清不是没有，和去哪看原因。 */
+const SourcesUnread: FC = () => (
+  <div data-unread="sources">
+    <Alert variant="danger" title="这次没读到数据源">
+      不代表没有数据源。请在终端运行 raindown doctor 看原因，修好后刷新这一页。
+    </Alert>
+  </div>
+)
+
+/** 设置写错的数据源：读不出属于哪个项目，项目列表和每个项目页都列出来。 */
+const BrokenSources: FC<{ ids: string[] }> = ({ ids }) =>
+  ids.length === 0 ? null : (
+    <div data-broken-sources="">
+      <Alert variant="danger" title="有数据源的设置写错了，改好之前不收数据，也不探测">
+        <ul className="flex flex-col gap-1 pt-1">
+          {ids.map((id) => (
+            <li key={id}>
+              <TextLink href={sourceHref(id)}>{id}</TextLink>
+            </li>
+          ))}
+        </ul>
+      </Alert>
+    </div>
+  )
 
 /** 一个数，`data-count` 标明数的是什么。 */
 const Count: FC<{ of: string; n: number; unit: string }> = ({ of, n, unit }) => (
@@ -227,19 +256,8 @@ export const ProjectsPage: FC<{ model: ProjectsModel }> = ({ model }) => {
     >
       <PageBody>
         <NoticeBox notice={model.notice} />
-        {model.broken.length > 0 ? (
-          <div data-broken-sources="">
-            <Alert variant="danger" title="有数据源的设置写错了，改好之前不收数据，也不探测">
-              <ul className="flex flex-col gap-1 pt-1">
-                {model.broken.map((id) => (
-                  <li key={id}>
-                    <TextLink href={sourceHref(id)}>{id}</TextLink>
-                  </li>
-                ))}
-              </ul>
-            </Alert>
-          </div>
-        ) : null}
+        {model.unread ? <SourcesUnread /> : null}
+        <BrokenSources ids={model.broken} />
         {own ? null : (
           <Quiet data-empty="projects">
             你还没有建过项目。建好一个，就能在里面建任务、角色和数据源。
@@ -366,6 +384,7 @@ export interface SuggestionRow {
   id: string
   /** 要做的事；含外部内容时为 null（在建议页看全文）。 */
   goal: string | null
+  /** 提建议的角色叫什么；角色已删时是标识。 */
   by: string
   at: string
 }
@@ -385,6 +404,8 @@ export interface WaitingTask {
   who: string | null
   at: string
   ask: WaitingAsk
+  /** 只是平台上在问你：去任务页开头看，不去操作区。 */
+  asked_on_platform: boolean
   /** 自动检查没通过。 */
   evidence_failed: boolean
 }
@@ -403,7 +424,10 @@ export interface ProjectModel {
   name: string
   /** 等你的和进行中的任务；没接上任务时为 null。 */
   tasks: { waiting: WaitingTask[]; doing: DoingTask[] } | null
-  sources: SourceRow[]
+  /** 没读到数据源时为 null。 */
+  sources: SourceRow[] | null
+  /** 设置写错、读不出属于哪个项目的数据源。 */
+  broken: string[]
   suggestions: SuggestionRow[]
   /** 决策成效（add-decision-outcomes 第 7 节）；没接上时为 null。 */
   outcomes: ProjectOutcomesModel | null
@@ -457,7 +481,7 @@ const WaitingSection: FC<{ model: ProjectModel }> = ({ model }) => {
         <TaskRow
           key={t.id}
           data-task={t.id}
-          href={`${taskHref(t.id)}#actions`}
+          href={t.asked_on_platform ? taskHref(t.id) : `${taskHref(t.id)}#actions`}
           title={t.goal}
           {...(t.evidence_failed ? { problem: EVIDENCE_FAILED } : {})}
           meta={<MetaLine who={t.who ?? '没指定'} time={<Time iso={t.at} now={model.now} />} />}
@@ -597,19 +621,26 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => {
           title="数据源"
           data-section="sources"
           action={
-            <ButtonLink
-              href={`${projectHref(model.ref)}/sources/new`}
-              size="sm"
-              data-action="new-source"
-            >
-              新建数据源
-            </ButtonLink>
+            model.sources === null ? null : (
+              <ButtonLink
+                href={`${projectHref(model.ref)}/sources/new`}
+                size="sm"
+                data-action="new-source"
+              >
+                新建数据源
+              </ButtonLink>
+            )
           }
         >
-          {model.sources.length === 0 ? (
-            <Quiet data-empty="sources">
-              还没有数据源。建好后，Raindown 会定时探测一个网址，或接收别的系统送来的数据。
-            </Quiet>
+          <BrokenSources ids={model.broken} />
+          {model.sources === null ? (
+            <SourcesUnread />
+          ) : model.sources.length === 0 ? (
+            model.broken.length > 0 ? null : (
+              <Quiet data-empty="sources">
+                还没有数据源。建好后，Raindown 会定时探测一个网址，或接收别的系统送来的数据。
+              </Quiet>
+            )
           ) : (
             <ItemRows>
               {model.sources.map((s) => (
@@ -638,6 +669,17 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => {
             )}
           </Section>
         )}
+
+        <Disclosure summary="详情" data-section="details">
+          <KeyValue
+            items={[
+              {
+                label: '标识',
+                value: <code className="font-mono">{projectId(model.ref)}</code>,
+              },
+            ]}
+          />
+        </Disclosure>
       </PageBody>
     </SitePage>
   )
@@ -1250,40 +1292,43 @@ const KeyItem: FC<{ k: KeyRow; model: SourcePageModel }> = ({ k, model }) => (
       )
     }
     meta={
-      <MetaLine
-        more={[
-          <code key="id" className="font-mono">
-            {k.id}
-          </code>,
-          <>
-            签发于 <AbsoluteTime iso={k.issued_at} />
-          </>,
-          k.last_used_at ? (
+      <>
+        <MetaLine
+          more={[
+            <code key="id" className="font-mono">
+              {k.id}
+            </code>,
             <>
-              最近使用 <Time iso={k.last_used_at} now={model.now} />
-            </>
-          ) : (
-            '还没用过'
-          ),
-          k.revoked_at ? (
-            <>
-              撤销于 <AbsoluteTime iso={k.revoked_at} />
-            </>
-          ) : null,
-        ]}
-      />
-    }
-    action={
-      k.revoked_at ? null : (
-        <AlertDialog
-          trigger="撤销"
-          triggerSize="sm"
-          title="撤销这把密钥？"
-          description="撤销后，拿着它的系统马上不能再送数据，不能恢复；已经收下的数据还在。"
-          action={`${sourceHref(model.id)}/keys/${encodeURIComponent(k.id)}/revoke`}
-          confirm="撤销这把密钥"
+              签发于 <AbsoluteTime iso={k.issued_at} />
+            </>,
+            k.last_used_at ? (
+              <>
+                最近使用 <Time iso={k.last_used_at} now={model.now} />
+              </>
+            ) : (
+              '还没用过'
+            ),
+            k.revoked_at ? (
+              <>
+                撤销于 <AbsoluteTime iso={k.revoked_at} />
+              </>
+            ) : null,
+          ]}
         />
-      )
+        {/* 确认说明放在这把密钥的下面，不放右边的操作区：没有脚本时在原地展开，要占满整行。 */}
+        {k.revoked_at ? null : (
+          <div className="pt-1.5">
+            <AlertDialog
+              trigger="撤销"
+              triggerSize="sm"
+              title="撤销这把密钥？"
+              description="撤销后，拿着它的系统马上不能再送数据，不能恢复；已经收下的数据还在。"
+              action={`${sourceHref(model.id)}/keys/${encodeURIComponent(k.id)}/revoke`}
+              confirm="撤销这把密钥"
+            />
+          </div>
+        )}
+      </>
     }
   />
 )
@@ -1489,6 +1534,20 @@ export const SourceNotFoundPage: FC = () => (
     href="/ui/projects"
     go="从项目里找"
   />
+)
+
+/** 数据源目录没读到：不能说这个数据源没有了。 */
+export const SourceUnreadPage: FC = () => (
+  <MissingPage
+    current="projects"
+    title="没读到这个数据源"
+    code="sources_unreadable"
+    what="这次没读到数据源的设置"
+    href="/ui/projects"
+    go="回到项目"
+  >
+    不代表它已经删除。请在终端运行 raindown doctor 看原因，修好后刷新这一页。
+  </MissingPage>
 )
 
 // ---------- 一次性结果页 ----------

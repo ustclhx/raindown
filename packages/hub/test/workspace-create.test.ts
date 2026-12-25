@@ -72,6 +72,12 @@ const fieldProblem = (html: string, field: string) =>
 /** 项目列表里的一行。 */
 const projectRow = (html: string, id: string) =>
   new RegExp(`<li data-project="ws/${id}"[\\s\\S]*?</li>`).exec(html)?.[0] ?? ''
+/** 这一行的链接：去哪、写什么。 */
+const projectLink = (html: string, id: string) =>
+  [...projectRow(html, id).matchAll(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => [
+    m[1],
+    m[2],
+  ])
 
 describe('POST /v1/workspaces', () => {
   test('本人建好就能用；重名 409、写错 422 逐项列出', async () => {
@@ -212,8 +218,13 @@ describe('网页上用项目名称（add-project-names）', () => {
     expect(made.status).toBe(303)
 
     const list = (await b.get('/ui/projects')).html
-    expect(projectRow(list, 'shop')).toMatch(new RegExp(`>${SHOWN}</a>[\\s\\S]*标识 shop<`))
-    expect(projectRow(list, 'global')).toContain('>全局</a>')
+    expect(projectLink(list, 'shop')).toEqual([['/ui/projects/shop', SHOWN]])
+    expect(projectLink(list, 'global')).toEqual([['/ui/projects/global', '全局']])
+    // 标识不写在列表里，数量为 0 的也不写；标识在项目页的"详情"里。
+    expect(visibleText(projectRow(list, 'global'))).not.toMatch(/标识|数据源/)
+    expect((await b.get('/ui/projects/shop')).html).toMatch(
+      /<details[^>]*data-section="details"[\s\S]*?<dt[^>]*>标识<\/dt>[\s\S]*?>shop</,
+    )
     const project = (await b.get('/ui/projects/shop')).html
     expect(project).toContain(`<title>${SHOWN} · 项目 · Raindown</title>`)
     expect(project).toContain(`>${SHOWN}</h1>`)
@@ -254,12 +265,11 @@ describe('网页上用项目名称（add-project-names）', () => {
     writeFileSync(file('shop'), readFileSync(file('shop'), 'utf8').replace('改名后', NAME))
     expect((await create('shop-b', NAME)).status).toBe(303)
     const twice = (await b.get('/ui/projects')).html
-    // 列表每行已有标识小字，名称不再重复写；别处带标识。
+    // 重名时列表和别处一样，名称后面带标识。
     for (const id of ['shop', 'shop-b']) {
-      expect(projectRow(twice, id)).toMatch(new RegExp(`>${SHOWN}</a>[\\s\\S]*标识 ${id}<`))
+      expect(projectLink(twice, id)).toEqual([[`/ui/projects/${id}`, `${SHOWN}（${id}）`]])
       expect((await b.get(`/ui/projects/${id}`)).html).toContain(`>${SHOWN}（${id}）</h1>`)
     }
-    expect(mainOf(twice)).not.toContain(`${SHOWN}（`)
 
     rmSync(file('shop-b'))
     writeFileSync(file('shop'), 'id: shop\n')

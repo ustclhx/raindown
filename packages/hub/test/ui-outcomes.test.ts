@@ -384,7 +384,7 @@ describe('三种结论、补判、截断', () => {
     expect(r.text).not.toContain('中途截断')
     // 别的都正常、只有成效未达标或证据不足：开头不说"一切正常"，指到下面。
     expect(r.text).toContain(
-      `${dec(22)} 这一天监测和任务没有要特别处理的事；有 2 条成效未达标或证据不足，见下面。`,
+      `${dec(22)} 日报 监测和任务没有要特别处理的事；有 2 条成效未达标或证据不足，见下面。`,
     )
     expect(r.text).toContain('达标 首页加缓存')
     expect(r.text).toContain('未达标 换图片服务')
@@ -491,7 +491,7 @@ describe('三种结论、补判、截断', () => {
     expect(o.text).not.toContain('没统计到')
     // 改后的目标另算一份：链到项目页的"成效"。
     expect(o.text).toContain('改后的目标另算一份，到 项目页的“成效” 里看。')
-    expect(o.html).toMatch(/<a href="\/ui\/projects\/product-res[^"]*"[^>]*>项目页的“成效”<\/a>/)
+    expect(o.html).toMatch(/<a href="\/ui\/projects\/product-res"[^>]*>项目页的“成效”<\/a>/)
     // 大标题已是决策标题，目标一节那句不再重复标题。
     expect(o.text).toContain('目标 数据源 site 的失败比例不超过 2%')
   })

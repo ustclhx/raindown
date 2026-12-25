@@ -24,7 +24,6 @@ const REF_IN_TEXT = /\bws\/[a-z0-9][a-z0-9-]*/g
 
 export class ProjectNames {
   readonly #labels: ReadonlyMap<string, string>
-  readonly #plain: ReadonlyMap<string, string>
   readonly #shown: ReadonlySet<string>
   readonly #hide: (text: string) => string
   /** 现在能用的项目，第一个是 `ws/global`。 */
@@ -45,7 +44,6 @@ export class ProjectNames {
     for (const { name } of named) times.set(name, (times.get(name) ?? 0) + 1)
     this.#hide = hide
     this.refs = projects.map((p) => p.ref)
-    this.#plain = new Map(named.flatMap(({ ref, name }) => (name === '' ? [] : [[ref, name]])))
     const ids = new Set(this.refs.map(projectId))
     const labels = new Map<string, string>()
     for (const { ref, name } of named) {
@@ -73,11 +71,6 @@ export class ProjectNames {
     if (ref === GLOBAL_REF) return GLOBAL_NAME
     const id = this.#hide(projectId(ref))
     return this.#shown.has(id) ? `${id}（项目已不可用）` : id
-  }
-
-  /** 只要名称，重名也不带标识：只用在旁边已经写着标识的地方（项目列表）。 */
-  plain(ref: string): string {
-    return this.#plain.get(ref) ?? this.of(ref)
   }
 
   /** 几个项目连着写。 */
