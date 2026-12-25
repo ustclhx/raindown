@@ -792,6 +792,7 @@ export interface FormControl {
 /**
  * 从页面里取出提交到 `action` 的那张表单，按浏览器的规则算出提交的字段：
  * 禁用的不带，复选框和单选框只带勾上的，下拉框带选中的（没有选中的带第一项），文本框带原值。
+ * 表单外面用 `form` 指到它的控件也算。
  * 提交地址也可以是表单里某个按钮的 `formaction`：这时取它所在的表单，并带上这个按钮自己的名字和值。
  * 找不到时返回 null。
  */
@@ -810,7 +811,14 @@ export function pageForm(
     if (start < 0) return null
   }
   const end = html.indexOf('</form>', start)
-  const body = html.slice(start, end < 0 ? undefined : end)
+  let body = html.slice(start, end < 0 ? undefined : end)
+  // 写在表单外面、用 `form` 指到它的控件，浏览器也一起提交。
+  const id = attrsOf(body.slice(0, body.indexOf('>'))).get('id')
+  if (id) {
+    const outside = html.slice(0, start) + (end < 0 ? '' : html.slice(end))
+    for (const [el] of outside.matchAll(/<input\b[^>]*>|<(select|textarea)\b[\s\S]*?<\/\1>/g))
+      if (attrsOf(el.slice(0, el.indexOf('>'))).get('form') === id) body += el
+  }
   const controls: FormControl[] = []
   for (const m of body.matchAll(
     /<input\b[^>]*>|<select\b([^>]*)>([\s\S]*?)<\/select>|<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/g,

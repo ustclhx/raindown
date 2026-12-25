@@ -79,7 +79,12 @@ export function ConfirmDisclosure({
       <summary className={cn(buttonLook(triggerVariant, triggerSize), 'no-marker')}>
         {trigger}
       </summary>
-      <form method="post" action={action} className="flex flex-col items-start gap-3 pt-3">
+      <form
+        method="post"
+        action={action}
+        encType="multipart/form-data"
+        className="flex flex-col items-start gap-3 pt-3"
+      >
         {description ? <p className="text-body text-muted-foreground">{description}</p> : null}
         <ConfirmFields fields={fields} note={note} />
         <Button variant={confirmVariant}>{confirm}</Button>
@@ -115,7 +120,12 @@ export function AlertDialogControl({
         <AlertDialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-overlay" />
         <AlertDialogPrimitive.Viewport className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4">
           <AlertDialogPrimitive.Popup className="m-auto w-full max-w-dialog rounded-card bg-card p-6 text-foreground shadow-popup outline-none">
-            <form method="post" action={action} className="flex flex-col gap-4">
+            <form
+              method="post"
+              action={action}
+              encType="multipart/form-data"
+              className="flex flex-col gap-4"
+            >
               <div className="flex flex-col gap-2">
                 <AlertDialogPrimitive.Title className="text-section font-semibold">
                   {title}

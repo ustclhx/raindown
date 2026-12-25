@@ -435,7 +435,8 @@ describe('9.1 网页：从故障一路点到成效', () => {
     // 第一跳：任务页"这张任务提出的建议"里的那条。
     expect(attr(start.html, 'data-suggestion')).toEqual([s.suggestion])
     const sug = await click(start.html, `/ui/suggestions/${encodeURIComponent(s.suggestion)}`)
-    expect(attr(sug, 'data-suggestion-id')).toEqual([s.suggestion])
+    // 建议页"详情"里的建议编号，就是这一条。
+    expect(/建议编号[\s\S]*?<code[^>]*>([^<]+)<\/code>/.exec(sug)?.[1]).toBe(s.suggestion)
     // 建议页指回出处的分诊任务。
     expect(hrefs(sug).includes(`/ui/tasks/${encodeURIComponent(s.triage)}`)).toBe(true)
     // 第二跳：建议批准后出的修复任务。

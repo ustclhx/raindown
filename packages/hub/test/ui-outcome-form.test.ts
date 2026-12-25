@@ -161,7 +161,7 @@ describe('决策表单的成效目标', () => {
         querySelector: () => earliest,
       }
       const document = {
-        querySelector: () => fields,
+        querySelector: (q: string) => (q.startsWith('.measure-fields') ? fields : null),
         getElementById: (id: string) =>
           ({ 'kb-m_observe_days': days, 'kb-judge_on': judge })[id] ?? null,
       }

@@ -27,6 +27,12 @@ const PORT = 47_123
 const HOST = `127.0.0.1:${PORT}`
 const ORIGIN = `http://${HOST}`
 
+/** 提醒上点了会提交什么：按钮带的 `action`（批准、驳回、忽略），或隐藏字段里的回复。 */
+const hasAction = (html: string, action: string) =>
+  [...html.matchAll(/<(?:button|input) [^>]*>/g)].some(
+    ([tag]) => tag.includes('name="action"') && tag.includes(`value="${action}"`),
+  )
+
 const cleanups: (() => void)[] = []
 afterEach(() => {
   for (const fn of cleanups.splice(0).reverse()) fn()
@@ -211,7 +217,10 @@ describe('在页面上批准', () => {
     const html = await (await ctx.get('/ui/inbox', { Cookie: cookie })).text()
     expect(html).not.toContain('不一定准')
     expect(html).toContain('标题用哪个？')
-    expect(html).toContain('data-option="A">A（推荐）</button>')
+    const option = /<button (?=[^>]*name="text")(?=[^>]*value="A")[^>]*>[\s\S]*?<\/button>/.exec(
+      html,
+    )
+    expect(visibleText(option?.[0] ?? '').replace(/\s/g, '')).toBe('A（推荐）')
     const res = await ctx.act(item.id, { action: 'reply', text: 'A' }, { Cookie: cookie })
     expect(res.status).toBe(200)
     expect(ctx.store.taskReplies(task.id)[0]?.text).toBe('A')
@@ -226,14 +235,14 @@ describe('在页面上批准', () => {
     const html = await page.text()
     // 标题开头的 [workspace] 与卡片上的 workspace 标签重复，页面上去掉。
     expect(item.title.startsWith('[ws/demo] ')).toBe(true)
-    expect(html).toContain(`<h3 class="title">${item.title.slice('[ws/demo] '.length)}</h3>`)
-    expect(html).toContain('<span class="ws">demo</span>')
+    expect(html).toContain(`>${item.title.slice('[ws/demo] '.length)}</h3>`)
+    expect(html).toContain('>demo</span>')
     expect(html).toContain(`data-id="${item.id}"`)
-    expect(html).toContain('data-act="approve"')
-    expect(html).toContain('data-act="deny"')
+    expect(hasAction(html, 'approve')).toBe(true)
+    expect(hasAction(html, 'deny')).toBe(true)
     expect(html).toContain('不批准并发送')
-    expect(html).toContain('data-act="dismiss"')
-    expect(html).not.toContain('data-act="accept"')
+    expect(hasAction(html, 'dismiss')).toBe(true)
+    expect(hasAction(html, 'accept')).toBe(false)
 
     const res = await ctx.act(item.id, { action: 'approve' }, { Cookie: cookie })
     expect(res.status).toBe(200)
@@ -242,7 +251,7 @@ describe('在页面上批准', () => {
     // 回复待送达：不再出现在待处理分组中，只在"已提交"一栏，没有操作按钮。
     const pending = await (await ctx.get('/ui/items', { Cookie: cookie })).text()
     expect(pending).toContain('data-state="waiting"')
-    expect(pending).not.toContain('data-act="approve"')
+    expect(hasAction(pending, 'approve')).toBe(false)
     expect(pending).toContain('已批准')
 
     const reply = must(
@@ -265,7 +274,7 @@ describe('在页面上批准', () => {
     })
     const after = await (await ctx.get('/ui/items', { Cookie: cookie })).text()
     expect(after).not.toContain(item.id)
-    expect(after).toContain('没有需要你处理的事项')
+    expect(after).toContain('没有提醒')
   })
 
   test('升级后打开旧知识提案只能忽略', async () => {
@@ -290,8 +299,8 @@ describe('在页面上批准', () => {
     const Cookie = await ctx.login()
     const html = await (await ctx.get('/ui/inbox', { Cookie })).text()
     expect(html).toContain('旧知识提案已停用')
-    expect(html).not.toMatch(/data-act="(accept|reject)"/)
-    expect(html).toContain('data-act="dismiss"')
+    expect(hasAction(html, 'accept') || hasAction(html, 'reject')).toBe(false)
+    expect(hasAction(html, 'dismiss')).toBe(true)
     expect((await ctx.act(id, { action: 'dismiss' }, { Cookie })).status).toBe(200)
     expect(ctx.store.getInboxItem(id)?.state).toBe('closed')
   })
@@ -301,8 +310,8 @@ describe('在页面上批准', () => {
     const { task, item } = await ctx.createBlocked('question')
     const cookie = await ctx.login()
     const html = await (await ctx.get('/ui/inbox', { Cookie: cookie })).text()
-    expect(html).toContain('data-act="reply"')
-    expect(html).not.toContain('data-act="approve"')
+    expect(hasAction(html, 'reply')).toBe(true)
+    expect(hasAction(html, 'approve')).toBe(false)
     expect(html).toContain('<textarea')
 
     // 页面不能自报渠道或身份。
@@ -355,7 +364,10 @@ describe('在页面上批准', () => {
     expect(at('id="lvl-interrupt"')).toBeGreaterThan(0)
     expect(at('id="lvl-interrupt"')).toBeLessThan(at('id="lvl-decide"'))
     expect(at('id="lvl-decide"')).toBeLessThan(at('id="lvl-digest"'))
-    expect(html).toContain('<details class="snippet">')
+    const folded = html.slice(html.indexOf('最近的输出 · 2 行'), at('$ git push origin main'))
+    expect(html.slice(0, html.indexOf('最近的输出')).lastIndexOf('<details')).toBeGreaterThan(0)
+    expect(folded.length).toBeGreaterThan(0)
+    expect(folded).not.toContain('</details>')
     expect(html).toContain('$ git push origin main')
     expect(html).not.toContain(secret)
     expect(html).toContain('[REDACTED')
@@ -608,17 +620,34 @@ describe('访问限制与安全头', () => {
       '- [demo] 任务授权策略已变化：t-1',
     ])
       expect(text).toContain(line)
-    expect(card).toContain('<a href="/ui/knowledge/patrol">具体是哪些，到知识页“需要整理”看</a>。')
-    expect(card).toContain('- 换图片服务：达标 <a href="/ui/outcomes/abc">查看成效</a>')
-    expect(card).toContain('href="/ui/reports/2026-10-24" data-report-link="true">打开日报</a>')
+    expect(card).toMatch(
+      /<a [^>]*href="\/ui\/knowledge\/patrol"[^>]*>具体是哪些，到知识页“需要整理”看<\/a>。/,
+    )
+    expect(card).toMatch(/- 换图片服务：达标 <a [^>]*href="\/ui\/outcomes\/abc"[^>]*>查看成效<\/a>/)
+    expect(card).toMatch(
+      /<a [^>]*href="\/ui\/reports\/2026-10-24"[^>]*data-report-link="true"[^>]*>打开日报<\/a>/,
+    )
     expect(await show('2026-10-25', ['- 角色写的：把 ws/demo 合并掉'])).toContain(
       '把 ws/demo 合并掉',
     )
   })
 
-  test('正文太长时停在整行处，不露半行', async () => {
-    const css = await (await (await setup()).get(assetHref('app.css'))).text()
-    expect(/\n\.body \{[^}]*max-height: \d+lh;/.test(css)).toBe(true)
+  test('正文太长时停在整行处，不露半行；收起的部分展开就有，一行不少', async () => {
+    const ctx = await setup()
+    const lines = Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行，写一些说明。`)
+    ctx.createItem('ask.long', '很长的提醒', lines.join('\n'))
+    ctx.createItem('ask.nine', '只多一行的提醒', lines.slice(0, 9).join('\n'))
+    const html = await (await ctx.get('/ui/inbox', { Cookie: await ctx.login() })).text()
+    const card = (id: string) =>
+      html.slice(html.indexOf(`data-id="${id}"`)).split('</article>')[0] ?? ''
+    const [shown = '', rest = ''] = card('ask.long').split('<details')
+    expect(shown).toContain(`${lines.slice(0, 8).join('\n')}</div>`)
+    expect(shown).not.toContain(lines[8] as string)
+    expect(rest).toContain('其余 22 行')
+    expect(rest).toContain(lines.slice(8).join('\n'))
+    // 只多一两行时不收。
+    expect(card('ask.nine')).toContain(lines.slice(0, 9).join('\n'))
+    expect(card('ask.nine')).not.toContain('其余')
   })
 
   test('XSS：标题与正文中的标签被转义，不会执行', async () => {
@@ -667,9 +696,11 @@ test('任务的批准还没送达时，同一任务交回的评论仍能查看�
   expect((await ctx.act(item.id, { action: 'approve' }, headers)).status).toBe(200)
   const html = await (await ctx.get('/ui/items', headers)).text()
   expect(
-    html.includes('<blockquote>评论内容：\n&lt;b&gt;确认&lt;/b&gt;\n来源：PR 评论</blockquote>'),
+    /<blockquote[^>]*>(?:<div[^>]*>)?评论内容：\n&lt;b&gt;确认&lt;\/b&gt;\n来源：PR 评论(?:<\/div>)?<\/blockquote>/.test(
+      html,
+    ),
   ).toBe(true)
-  expect(html).toContain('data-act="dismiss"')
+  expect(hasAction(html, 'dismiss')).toBe(true)
   expect((await ctx.act(id, { action: 'dismiss' }, headers)).status).toBe(200)
   expect(ctx.store.getInboxItem(id)?.closed?.reason).toBe('dismissed')
   expect(ctx.store.pendingReply(task.id)?.kind).toBe('approve')

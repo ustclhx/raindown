@@ -202,8 +202,9 @@ describe('"需要我的"页', () => {
   test('没有任何条目时不显示带 0 的小标签；分组标题没有英文', async () => {
     const e = await setup()
     const { html } = await e.get('/ui/inbox')
-    expect(html).not.toContain('class="levels"')
-    expect(html).toContain('没有需要你处理的事项')
+    for (const id of ['lvl-interrupt', 'lvl-decide', 'lvl-digest', 'waiting'])
+      expect(html).not.toContain(`id="${id}"`)
+    expect(html).toContain('没有提醒')
     for (const w of ['Interrupt', 'Decide', 'Digest', '带外操作']) expect(html).not.toContain(w)
   })
 })

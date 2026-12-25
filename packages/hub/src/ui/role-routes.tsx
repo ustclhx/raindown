@@ -330,8 +330,13 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
 
   // ---------- 公共部分 ----------
 
+  /** 只在确定没写进去时用：打开页面，或写之前就被拒了。 */
   const messagePage = (c: Context, status: number, title: string, error: PageError) =>
-    gate.page(c, <MessagePage current="roles" title={title} error={error} />, status)
+    gate.page(
+      c,
+      <MessagePage current="roles" title={title} error={error} data="unchanged" />,
+      status,
+    )
 
   const roleNotFound = (c: Context) =>
     messagePage(c, 404, '找不到这个角色', {

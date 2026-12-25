@@ -880,11 +880,11 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     expect(report.html).not.toContain('data-all-clear')
     // 全部提醒里这份日报的条目：开头的命令和地址换成按钮，其余正文不动。
     const inbox = await b.get('/ui/inbox')
-    expect(inbox.html).toContain(
-      `<a class="btn primary" href="/ui/reports/${day}" data-report-link="true">打开日报</a>`,
+    expect(inbox.html).toMatch(
+      new RegExp(`<a [^>]*href="/ui/reports/${day}"[^>]*data-report-link="true"[^>]*>打开日报</a>`),
     )
     expect(inbox.html.includes('raindown report show')).toBe(false)
-    expect(inbox.html).toContain(`<div class="body">${day} 这一天有`)
+    expect(inbox.html).toContain(`>${day} 这一天有`)
     // 数据源后面写项目名称；推送和接口用的正文照旧写标识。
     expect(inbox.html).toContain('- feed（演示项目）：')
     const api = await h.user('/v1/inbox')

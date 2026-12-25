@@ -513,8 +513,9 @@ Path=/ui/login、1 小时，登录成功后清除）：打开页面时是它自�
 | `GET /ui/board`、`/ui/inbox`、`/ui/reports` 等页面 | 401，只提示"请运行 raindown ui 登录"，不含任何内容 | 页面 | Host |
 | `GET /ui/login?code=` | 登录码无效或过期：401 | — | Host |
 | `GET /ui/items`（局部刷新片段） | 401 | 片段 | Host |
-| `POST /ui/items/:id/act` | 401 | 以 `user`、`via: web` 调用收件箱操作 | Host、Origin |
+| `POST /ui/items/:id/act`（页面脚本交 JSON，没有脚本时交表单） | 401 | 以 `user`、`via: web` 调用收件箱操作；交表单的成功后 303 回 `/ui/inbox` | Host、Origin |
 | 其他页面的提交（任务、角色、知识等） | 401，写明操作没有生效 | 以 `user`、`via: web` 执行 | Host、Origin |
+| `/ui/` 下没有的地址 | 401 | 404，浏览器看到"没有这一页" | Host |
 | `POST /ui/logout` | 303 | 撤销会话并清除 cookie | Host、Origin |
 | `GET /ui/static/*`（脚本、样式、图标） | ✓ | ✓ | Host |
 

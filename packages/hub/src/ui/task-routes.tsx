@@ -252,8 +252,13 @@ export function mountTaskPages(
     }
   }
 
+  /** 只在确定没写进去时用：打开页面，或写之前就被拒了。 */
   const messagePage = (c: Context, status: number, title: string, error: PageError) =>
-    gate.page(c, <MessagePage current="board" title={title} error={error} />, status)
+    gate.page(
+      c,
+      <MessagePage current="board" title={title} error={error} data="unchanged" />,
+      status,
+    )
 
   const notFound = (c: Context) =>
     messagePage(c, 404, '找不到这张任务', {

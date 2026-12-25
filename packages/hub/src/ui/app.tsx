@@ -24,15 +24,19 @@ import type { ReactNode } from 'react'
 import { z } from 'zod'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { availableInboxActions } from '../inbox/read.ts'
-import { respond } from '../ledger/routes.ts'
+import { respond, statusOf } from '../ledger/routes.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
 import type { SuggestionService } from '../suggestions/service.ts'
 import { ICON_SVG, type UiAssetName, uiAssets } from './assets.ts'
 import { createBoard } from './board-routes.tsx'
 import { createBotPages } from './bot-routes.tsx'
+import { friendlyMessage } from './error-text.ts'
+import { errorPages } from './error-views.tsx'
+import { formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
+import { Board, type BoardModel, InboxPage, type UiItem } from './inbox-views.tsx'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
+import { LoginPage } from './login-view.tsx'
 import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
-import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
 import type { ProgressReader } from './progress-board.ts'
 import { loadProjectNames } from './project-names.ts'
 import { fragment, page } from './render.ts'
@@ -43,7 +47,7 @@ import { readShell, withShell } from './shell.tsx'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
 import { mountSuggestionPages } from './suggestion-routes.tsx'
 import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
-import { personLabel } from './task-shared.tsx'
+import { MessagePage } from './task-shared.tsx'
 
 /**
  * 网页（`/ui`）。"全部提醒"页（add-m1-inbox 6.1，design D5；inbox-web spec）的地址是 `/ui/inbox`，
@@ -144,7 +148,15 @@ function uiError(c: Context, status: ContentfulStatusCode, code: string, message
 }
 
 /** 收件箱里"谁提的"：名字以全角括号收尾时不空格，和建议入收件箱时写的一样。 */
-const byText = (label: string) => `${label}${label.endsWith('）') ? '' : ' '}提的`
+const byText = (id: string, names: ReadonlyMap<string, string>) => `${names.get(id) ?? id} 提的`
+
+/** 处理一条提醒没成时，写给本人看的原因。 */
+function actError(error: { code: string; message: string; details?: unknown }): string {
+  if (error.code === 'item_closed' || error.code === 'not_found')
+    return '这条提醒已经处理过了，不用再做。'
+  if (error.code === 'action_not_available') return '这条提醒现在不能这样处理，请看最新的内容。'
+  return friendlyMessage(error) ?? error.message
+}
 
 const allowedHosts = (port: number) => [`127.0.0.1:${port}`, `localhost:${port}`]
 
@@ -154,7 +166,10 @@ function guard(port: () => number | undefined): MiddlewareHandler {
     const p = port()
     const host = (c.req.header('host') ?? '').toLowerCase()
     if (p === undefined || !allowedHosts(p).includes(host)) {
-      c.res = c.text('Host 不被允许：只能通过 http://127.0.0.1 或 http://localhost 访问', 421)
+      c.res = c.text(
+        `没有打开。为了安全，Raindown 的网页只能在运行它的这台电脑上打开，地址是 http://127.0.0.1${p === undefined ? '' : `:${p}`}/ui`,
+        421,
+      )
     } else {
       await next()
     }
@@ -247,7 +262,7 @@ async function boardModel(
         project: item.workspace === null ? null : projects.of(item.workspace),
         item: { ...item, options: [], actions: [] },
         title: item.source === 'suggestion' ? '含外部内容的建议' : '含外部内容',
-        body: by ? byText(personLabel(`role:${by}`, await roleNames())) : '',
+        body: by ? byText(by, await roleNames()) : '',
         pending: null,
         snippet: null,
         external: true,
@@ -267,8 +282,9 @@ async function boardModel(
         : item.body
     if (item.source === 'suggestion' && item.source_ref) {
       const by = deps.ledger.getSuggestion(item.source_ref)?.by
-      if (by && body.startsWith(`${by} 提的建议\n`)) {
-        const author = byText(personLabel(`role:${by}`, await roleNames()))
+      // 标题或标签里已写明是建议还是知识修改，这一行只留谁提的。
+      if (by && [`${by} 提的建议\n`, `${by} 提的知识修改\n`].some((x) => body.startsWith(x))) {
+        const author = byText(by, await roleNames())
         body =
           author + body.slice(body.indexOf('\n')).replace(/\n出自任务 ([^\n]+)$/u, '\n来自任务 $1')
       }
@@ -396,12 +412,14 @@ export function createUiApp(deps: UiAppDeps): Hono {
     return c.html(page(<LoginPage reason={reason} />), 401)
   }
 
+  app.use('*', asMiddleware(errorPages({ authed, login, show, hide })))
+
   // 登录后落脚的地方和旧书签：看板。
   app.get('/', (c) => c.redirect('/ui/board', 303))
 
   app.get('/inbox', async (c) => {
     if (!authed(c)) return login(c)
-    return show(c, <BoardPage model={await inbox()} />)
+    return show(c, <InboxPage model={await inbox()} />)
   })
 
   /** 局部刷新用的片段。 */
@@ -410,7 +428,67 @@ export function createUiApp(deps: UiAppDeps): Hono {
     return c.html(fragment(<Board model={await inbox()} />))
   })
 
+  /** 表单不是从本站页面交上来的。没登录的不给看外壳里的内容。 */
+  const denied = (c: Context, title: string) =>
+    authed(c)
+      ? show(
+          c,
+          <MessagePage
+            current="board"
+            title={title}
+            data="unchanged"
+            error={{
+              code: 'origin_denied',
+              message: title,
+              problems: [friendlyMessage({ code: 'origin_denied', message: '' }) ?? ''],
+            }}
+          />,
+          403,
+        )
+      : uiError(c, 403, 'origin_denied', '请求来源不被允许')
+
+  const actByForm = async (c: Context) => {
+    const port = deps.port()
+    if (port === undefined || !sameOrigin(c, port)) return denied(c, '这次操作没有生效')
+    if (!authed(c)) return login(c)
+    const id = c.req.param('id') ?? ''
+    const failed = async (status: number, message: string, text?: string) =>
+      show(
+        c,
+        <InboxPage
+          model={{
+            ...(await inbox()),
+            failed: { id, message, ...(text === undefined ? {} : { text }) },
+          }}
+        />,
+        status,
+      )
+    const form = await readLimitedForm(c, SMALL_FORM_MAX_BYTES)
+    if (!form.ok) return failed(400, form.error.message)
+    const raw = formValue(form.data, 'text')
+    const parsed = uiActRequest.safeParse({
+      action: formValue(form.data, 'action'),
+      ...(raw === undefined ? {} : { text: raw }),
+    })
+    if (!parsed.success)
+      return failed(
+        400,
+        raw?.trim() === '' ? '回复是空的，写好再发送。' : '请刷新页面后再做一次。',
+        raw,
+      )
+    const result = await actOnInbox(deps.inbox, id, { ...parsed.data, via: 'web' }, 'user')
+    if (!result.ok)
+      return failed(statusOf(result.error.code, result.error.kind), actError(result.error), raw)
+    await deps.settle?.()
+    return c.redirect('/ui/inbox', 303)
+  }
+
+  /**
+   * 处理一条提醒。脚本交 JSON、拿 JSON，页面不离开；没有脚本时是普通表单，做完回到全部提醒，
+   * 没做成就在页面上写明原因，没发出去的回复填回去。
+   */
   app.post('/items/:id/act', async (c) => {
+    if (!/^application\/json\b/i.test(c.req.header('content-type') ?? '')) return actByForm(c)
     const port = deps.port()
     if (port === undefined || !sameOrigin(c, port)) {
       return uiError(c, 403, 'origin_denied', '请求来源不被允许')
@@ -441,7 +519,12 @@ export function createUiApp(deps: UiAppDeps): Hono {
     )
     if (result.ok) await deps.settle?.()
     const fresh = result.ok ? (deps.inbox.ledger.getInboxItem(result.data.item.id) ?? null) : null
-    if (!result.ok) return respond(c, result, inboxActData)
+    if (!result.ok)
+      return respond(
+        c,
+        { ...result, error: { ...result.error, message: actError(result.error) } },
+        inboxActData,
+      )
     const item = fresh ?? result.data.item
     return respond(
       c,
@@ -567,9 +650,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
 
   app.post('/logout', async (c) => {
     const port = deps.port()
-    if (port === undefined || !sameOrigin(c, port)) {
-      return uiError(c, 403, 'origin_denied', '请求来源不被允许')
-    }
+    if (port === undefined || !sameOrigin(c, port)) return denied(c, '没有退出登录')
     await deps.sessions.revoke(session(c))
     deleteCookie(c, SESSION_COOKIE, { path: '/ui' })
     return c.redirect('/ui', 303)

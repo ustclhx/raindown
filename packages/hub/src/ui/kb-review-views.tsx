@@ -58,6 +58,8 @@ export const visibleControls = (text: string) =>
     .replace(/(?<! ) +$/u, (spaces) => '\\u{20}'.repeat(spaces.length))
 
 export interface KbReviewModel {
+  /** 没处理成时填回去的驳回理由。 */
+  note?: string
   id: string
   state: SuggestionState
   /** 项目名称。 */
@@ -182,7 +184,7 @@ const RejectForm: FC<{ id: string }> = ({ id }) => (
     data-form="suggestion-reject"
   >
     <label htmlFor="sg-reason">驳回理由（可不填，提的角色看得到）</label>
-    <textarea id="sg-reason" name="reason" rows={2} maxLength={2000} />
+    <textarea id="sg-reason" name="_note" rows={2} maxLength={2000} />
     <button type="submit" className="btn danger">
       驳回
     </button>
@@ -193,12 +195,7 @@ const Decide: FC<{ model: KbReviewModel }> = ({ model }) => {
   const r = model.review
   if (!r) return null
   return (
-    <section
-      className="actions suggestion-decide"
-      id="decide"
-      data-section="decide"
-      data-review={r.state}
-    >
+    <section className="actions" id="decide" data-section="decide" data-review={r.state}>
       <h2>你的决定</h2>
       <p
         className={r.state === 'ready' || r.state === 'approval_pending' ? 'help' : 'page-error'}

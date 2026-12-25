@@ -223,8 +223,13 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   const today = () => localDate(new Date(deps.now()))
   const stopped = () => deps.stopping?.() === true
 
+  /** 只在确定没写进去时用：打开页面，或写之前就被拒了。 */
   const messagePage = (c: Context, status: number, title: string, error: PageError) =>
-    gate.page(c, <MessagePage current="knowledge" title={title} error={error} />, status)
+    gate.page(
+      c,
+      <MessagePage current="knowledge" title={title} error={error} data="unchanged" />,
+      status,
+    )
 
   const notFound = (c: Context) =>
     messagePage(c, 404, '找不到这条知识', {

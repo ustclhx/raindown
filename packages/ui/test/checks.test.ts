@@ -34,7 +34,6 @@ const OLD_MARKERS = [
   'evidence-note',
   'expired',
   'external-title',
-  'handoff-link',
   'observations',
   'pin-head',
   'record',

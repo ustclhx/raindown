@@ -19,7 +19,7 @@ import { triageRule } from './automation-fixtures.ts'
 import { seedOutcome } from './outcome-seed.ts'
 import { at, dec, failRate, MIN, type OutcomeEnv, outcomeEnv, WS } from './outcomes-fixtures.ts'
 import { roleSecret } from './roles-fixtures.ts'
-import { HOST, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import { approveFields, HOST, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
@@ -227,8 +227,8 @@ describe('项目页顶部', () => {
     // 全部提醒里同一条：标题写"成效目标没能生效"，地址换成"去项目页看"按钮。
     const inbox = await page(c, '/ui/inbox')
     expect(inbox.text).toContain('成效目标没能生效：没有数据源的决策')
-    expect(inbox.html).toContain(
-      '<a class="btn primary" href="/ui/projects/product-res" data-outcome-link="true">去项目页看</a>',
+    expect(inbox.html).toMatch(
+      /<a [^>]*href="\/ui\/projects\/product-res"[^>]*data-outcome-link="true"[^>]*>去项目页看<\/a>/,
     )
     expect(inbox.text).not.toContain('项目页：/ui/projects/')
     // 建好数据源（还没到下一次算日报，提醒仍开着）：页面按现在的决策算，改列"等待生效"。
@@ -415,13 +415,15 @@ describe('三种结论、补判、截断', () => {
     const thin = record(c, 'internal/decisions/thin', 'judged')
     const p = await page(c, '/ui/inbox')
     expect(p.status).toBe(200)
-    expect(p.html).toContain('<span class="tag">成效</span>')
-    expect(p.html).not.toContain('<span class="tag">outcome</span>')
+    expect(p.html).toContain('>成效</span>')
+    expect(p.html).not.toContain('>outcome</span>')
     expect(p.text).toContain('成效未达标：换图片服务')
     expect(p.text).toContain(INSUFFICIENT_NEXT_TEXT)
     expect(p.text).not.toContain('详情：/ui/outcomes/')
-    expect(p.html).toContain(
-      `<a class="btn primary" href="/ui/outcomes/${bad?.record}" data-outcome-link="true">查看成效</a>`,
+    expect(p.html).toMatch(
+      new RegExp(
+        `<a [^>]*href="/ui/outcomes/${bad?.record}"[^>]*data-outcome-link="true"[^>]*>查看成效</a>`,
+      ),
     )
     expect(linkTo(p.html, /^\/ui\/outcomes\//).sort()).toEqual(
       [`/ui/outcomes/${bad?.record}`, `/ui/outcomes/${thin?.record}`].sort(),
@@ -680,7 +682,8 @@ describe('从故障一路点到成效', () => {
     if (!sugHref) throw new Error('分诊任务页上没有建议的链接')
     // 第二跳：建议页，批准。
     const s1 = await page(c, sugHref)
-    const approve = approveFields(s1.html)
+    const approve = approveFields(s1.html, sugHref.split('/').at(-1) as string)
+    if (!approve) throw new Error('建议页没有批准表单')
     expect((await u.post(`${sugHref}/approve`, approve)).status).toBe(303)
     const s2 = await page(c, sugHref)
     const [fixHref] = linkTo(s2.html, /^\/ui\/tasks\//)
@@ -721,24 +724,6 @@ describe('从故障一路点到成效', () => {
     expect(entry.text).toContain('健康检查超时调到 5 秒')
   })
 })
-
-/** 建议页批准表单里画面上的那份快照与所选项（与 ui-observations.test.ts 同一个读法）。 */
-function approveFields(html: string): Record<string, string> {
-  const at = html.indexOf('data-form="suggestion-approve"')
-  if (at < 0) throw new Error('建议页没有批准表单')
-  const form = html.slice(at, html.indexOf('</form>', at))
-  const value = /name="approval" value="([^"]*)"/.exec(form)?.[1]
-  if (!value) throw new Error('批准按钮缺少快照')
-  const out: Record<string, string> = { approval: unescapeHtml(value) }
-  for (const key of ['assignee', 'deliverable']) {
-    const options = form.split(`<select id="sg-${key}"`)[1]?.split('</select>')[0]
-    const selected = options?.match(/<option value="([^"]*)" selected/)?.[1]
-    if (selected === undefined) throw new Error('未找到预览的选择')
-    out[key] = unescapeHtml(selected)
-  }
-  if (/<input [^>]*name="readonly"[^>]*checked/.test(form)) out.readonly = 'true'
-  return out
-}
 
 test('当天出过日报后调晚时间，表单、等待生效和最早可改日期以明天为准', async () => {
   const c = await setup('11:00')

@@ -10,6 +10,7 @@ import { CURATOR, KB_ROLES, NORM, normDoc, proposedKb, put, research } from './k
 import { stepClock } from './ledger-helpers.ts'
 import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
 import { startTrial, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import { INBOX_PAGES, INBOX_ROLES, LOGIN_PAGES } from './ui-pages-inbox.ts'
 
 /**
  * 网页的全部页面，每页配一份能打开它的演示内容（redesign-web-ui D8 的检查 5、6 共用）。
@@ -24,8 +25,8 @@ export type Section = '看板' | '项目' | '知识' | '日报' | 'bot 和角色
 export interface UiPage {
   /** 走查时用它指定只走哪几页，也是截图的文件名。 */
   name: string
-  /** 归哪条路由，写法同代码里挂载的地址。表单交上去才有的页面写 `POST …`。 */
-  route: string
+  /** 归哪条路由，写法同代码里挂载的地址。表单交上去才有的页面写 `POST …`；没有路由的地址为 null。 */
+  route: string | null
   /** 导航标出哪一项；登录页没有导航，为 null。 */
   section: Section | null
   /** 归第 2 组哪一项换。 */
@@ -44,8 +45,6 @@ export const NOT_PAGES = [
   'GET /ui/',
   // 全部提醒局部刷新用的片段。
   'GET /ui/items',
-  // 全部提醒里的操作：由脚本提交，只回数据。
-  'POST /ui/items/:id/act',
   // 退出：只跳转。
   'POST /ui/logout',
 ]
@@ -104,7 +103,7 @@ export async function pageWorld(port?: number) {
     reactor: true,
     roles: true,
     clock: stepClock(at(20, 9)),
-    extraRoles: KB_ROLES,
+    extraRoles: { ...KB_ROLES, ...INBOX_ROLES },
   })
   const bots = demoBots()
   const u: UiEnv = await uiEnv({
@@ -268,7 +267,7 @@ const rejected =
 const pages = (
   group: UiPage['group'],
   section: Section | null,
-  list: [name: string, route: string, open: UiPage['open']][],
+  list: [name: string, route: string | null, open: UiPage['open']][],
 ): UiPage[] => list.map(([name, route, open]) => ({ name, route, section, group, open }))
 
 export const PAGES: UiPage[] = [
@@ -481,20 +480,6 @@ export const PAGES: UiPage[] = [
       rejected((i) => `/ui/suggestions/${i.kbSuggestion}/approve`),
     ],
   ]),
-  ...pages('2.7', '看板', [
-    ['inbox', 'GET /ui/inbox', page('/ui/inbox')],
-    ['suggestion', 'GET /ui/suggestions/:id', page((i) => `/ui/suggestions/${i.suggestion}`)],
-    [
-      'suggestion-approve-rejected',
-      'POST /ui/suggestions/:id/approve',
-      rejected((i) => `/ui/suggestions/${i.suggestion}/approve`),
-    ],
-    [
-      'suggestion-reject-rejected',
-      'POST /ui/suggestions/:id/reject',
-      rejected((i) => `/ui/suggestions/${i.suggestion}/reject`, { reason: 'x'.repeat(5000) }),
-    ],
-    ['message', 'GET /ui/tasks/:id', page('/ui/tasks/nope')],
-  ]),
-  ...pages('2.7', null, [['login', 'GET /ui/login', page('/ui/login?code=nope')]]),
+  ...pages('2.7', '看板', INBOX_PAGES),
+  ...pages('2.7', null, LOGIN_PAGES),
 ]
