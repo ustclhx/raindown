@@ -343,10 +343,13 @@ export async function deliveryEnv(
     return r.body.data.submission.submission_id as string
   }
   /** 建、领、交一份齐全的结果单：任务停在 verifying。 */
-  async function verifying(over: Record<string, unknown> = {}) {
+  async function verifying(
+    over: Record<string, unknown> = {},
+    extra: Record<string, unknown> = {},
+  ) {
     const task = await create(over)
     const claimId = await claim(task.id)
-    const submissionId = await submitted(task.id, claimId)
+    const submissionId = await submitted(task.id, claimId, extra)
     return { task, claimId, submissionId }
   }
   const show = async (id: string) => {

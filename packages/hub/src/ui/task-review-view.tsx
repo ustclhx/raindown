@@ -73,15 +73,15 @@ const FieldValue: FC<{ field: NormalizedField; plain: boolean }> = ({ field, pla
       return (
         <ul className="flex flex-col gap-1">
           {field.refs.map((r) => (
-            <li key={`${r.kind}:${r.ref}`} className="flex items-start gap-1.5">
+            <li key={`${r.kind}:${r.ref}`} className="flex items-start gap-1.5 touch:items-center">
               {r.kind === 'url' && isWebLink(r.ref) && !plain ? (
                 <>
-                  <LinkIcon className="mt-0.5 text-icon" />
+                  <LinkIcon className="mt-0.5 text-icon touch:mt-0" />
                   <a
                     href={r.ref}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-w-0 rounded-tag underline focus-ring"
+                    className="min-w-0 rounded-tag underline focus-ring touch:flex touch:min-h-touch touch:items-center"
                   >
                     {r.ref}
                   </a>
