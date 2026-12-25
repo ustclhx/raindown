@@ -10,9 +10,9 @@ import { redactSecrets } from './ledger/redact.ts'
 import { fail, ok, type Result } from './result.ts'
 import { WORKSPACE_ID_RE } from './schema/common.ts'
 import { WORKSPACE_KIND_PROBLEM } from './schema/workspace.ts'
+import { UNRECORDED_CHECK, unrecorded, unstage } from './unrecorded.ts'
 import { brokenWorkspaceFile, loadWorkspaces, unusableWorkspaceText } from './workspaces.ts'
 import { withWriteLock } from './write/lock.ts'
-import { UNRECORDED_CHECK, unrecorded, unstage } from './write/unrecorded.ts'
 
 /**
  * 项目文件的官方写入（add-workspace-create）：网页"新建项目"与 `raindown ws create` 都经中枢走这里，

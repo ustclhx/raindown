@@ -10,10 +10,10 @@ import { git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { UNRECORDED_CHECK, unrecorded, unstage } from '../unrecorded.ts'
 import { problemsText } from '../validation-issue.ts'
 import { unusableWorkspaceText } from '../workspaces.ts'
 import { withWriteLock } from '../write/lock.ts'
-import { UNRECORDED_CHECK, unrecorded, unstage } from '../write/unrecorded.ts'
 import { principalFile } from './file.ts'
 import {
   checkPrincipalFile,

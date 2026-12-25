@@ -1,5 +1,5 @@
-import { git } from '../git.ts'
-import { fail, type Result } from '../result.ts'
+import { git } from './git.ts'
+import { fail, type Result } from './result.ts'
 
 /**
  * 设置写了却没能记进 `config/` 历史时，按实际结果分三种说：

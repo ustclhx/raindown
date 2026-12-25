@@ -17,10 +17,10 @@ import {
 } from '../principals/load.ts'
 import { readsExternalMatches, sourceWriterProblem } from '../principals/permits.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { UNRECORDED_CHECK, unrecorded, unrecordedOutcome, unstage } from '../unrecorded.ts'
 import { problemsText } from '../validation-issue.ts'
 import { brokenFileText, unusableWorkspaceText } from '../workspaces.ts'
 import { withWriteLock } from '../write/lock.ts'
-import { UNRECORDED_CHECK, unrecorded, unrecordedOutcome, unstage } from '../write/unrecorded.ts'
 import {
   inspectSourcesDir,
   SOURCES_SUBDIR,

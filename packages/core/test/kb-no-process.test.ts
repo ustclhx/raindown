@@ -40,7 +40,7 @@ const CHILD_PROCESS_MODULES = new Set(['child_process', 'node:child_process'])
  * 逐处登记的现有用途（文件 → 符号 → 出现次数，含导入那一处）。只许减少：数字变小时请把这里改小，
  * 新增一处就要在评审里说明为什么不能用 git-read.ts。
  * - `kb/git-read.ts`：窄函数本身（含巡检按提交批量读文件）；
- * - `write/commit.ts`、`write/secret-store.ts`：现有统一写入口的提交与失败时的 `reset`；
+ * - `write/commit.ts`、`write/secret-store.ts`：现有统一写入口的提交；前者失败时另有 `reset`；
  * - `write/bot-archive.ts`：bot 存档的提交（读写暂存区、按原字节存对象、提交），固定参数，路径只经标准输入；
  * - `write/knowledge.ts`：批准知识差异与本人直接写的暂存（`add`）、提交与失败时的 `reset`（只这三个路径）；
  * - `kb/git-read.ts` 另有跨日恢复时只读已暂存日志（show :log.md）、读暂存区（`ls-files`）与按批准标记查历史（`log --grep`）两处只读调用；
@@ -51,7 +51,7 @@ const ALLOWED: Record<string, Record<string, number>> = {
   'packages/core/src/write/bot-archive.ts': { git: 4, gitCommit: 2 },
   'packages/core/src/write/commit.ts': { git: 2, gitCommit: 2 },
   'packages/core/src/write/knowledge.ts': { git: 3, gitCommit: 2 },
-  'packages/core/src/write/secret-store.ts': { git: 2, gitCommit: 2 },
+  'packages/core/src/write/secret-store.ts': { gitCommit: 2 },
   'packages/core/src/write/secrets.ts': { execCommand: 2 },
 }
 

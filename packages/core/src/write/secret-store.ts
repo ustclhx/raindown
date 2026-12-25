@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { unrecorded, unstage } from '../unrecorded.ts'
 import { scanForSecrets } from './secrets.ts'
-import { unrecorded, unstage } from './unrecorded.ts'
 
 export async function readSecretFile(path: string): Promise<string | null> {
   try {

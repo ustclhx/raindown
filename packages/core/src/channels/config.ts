@@ -6,9 +6,9 @@ import { z } from 'zod'
 import { gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { unrecorded, unstage } from '../unrecorded.ts'
 import { formatZodIssues, issueText } from '../validation-issue.ts'
 import { withWriteLock } from '../write/lock.ts'
-import { unrecorded, unstage } from '../write/unrecorded.ts'
 
 /**
  * `config/channels.yaml`：推送渠道配置（add-m1-inbox 5.1，design D4）。
