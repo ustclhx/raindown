@@ -10,7 +10,7 @@ import type { UiPage } from './ui-pages.ts'
 
 /** bot 各页的演示内容（检查 5、6 用）：正常的、没核对成功的、什么都没有的；退回页把各种文件都放上。全是编的。 */
 
-const BOT = 'demo-bot'
+export const BOT = 'demo-bot'
 const FAILED = 'failed-bot'
 const EMPTY = 'empty-bot'
 /** 演示环境的"现在"比假件的早一天多。 */
