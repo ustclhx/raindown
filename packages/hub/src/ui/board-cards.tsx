@@ -1,0 +1,463 @@
+import {
+  autoProgressText,
+  type BoardColumn,
+  PLATFORM_SIGN_OFF_TEXT,
+  type PlatformSignOffStatus,
+  type ProgressEntry,
+  platformSignOffProblem,
+  showsLastRead,
+  TASK_STAGE_LABELS,
+  type TaskStage,
+  type TaskView,
+} from '@raindown/core'
+import {
+  Badge,
+  ButtonLink,
+  cn,
+  MetaLine,
+  type Status,
+  StatusBadge,
+  TaskCard,
+  TaskRow,
+} from '@raindown/ui'
+import type { FC, ReactNode } from 'react'
+import { BLOCKED_LABEL } from '../inbox/words.ts'
+import type { BoardLayout } from './forms.ts'
+import { Time } from './page.tsx'
+import {
+  type BoardProgress,
+  interleave,
+  type LinkedProgress,
+  PROGRESS_COLUMN,
+  progressTime,
+} from './progress-board.ts'
+import { goText, STATE_TEXT, whereText, who as whoOnPlatform } from './progress-views.tsx'
+import { suggestionHref } from './suggestion-views.tsx'
+import { KIND_LABEL, LastRead, taskHref } from './task-shared.tsx'
+import { SUGGESTION_ASK, type WaitingAsk, waitingAsk } from './waiting-ask.ts'
+
+/**
+ * 看板上的一条：任务、待批的建议、平台上的事，三种都先换成同一组内容（`summaryOf`），
+ * 再摆成一行（`WaitingRow`、`ListRow`）或一张卡片（`BoardCardView`）。项目页也用。
+ */
+
+export interface BoardCard extends LinkedProgress {
+  id: string
+  goal: string
+  workspace: string
+  /** 项目名称。 */
+  project: string
+  kind: 'delivery' | 'managed'
+  status: TaskView['status']
+  stage: TaskStage | null
+  /** 阶段的补充说明（待领且通知后没人来领时有）；没有为 null。 */
+  note: string | null
+  column: BoardColumn
+  /** 谁在做：人和 bot 写名称。没人时交付任务写"没指定"，托管任务写工具名。 */
+  who: string
+  /** 卡住的原因；没卡住为 null。 */
+  blocked_reason: NonNullable<TaskView['blocked']>['reason'] | null
+  /** 卡住时说的第一行；没有的、含外部内容的为 null。 */
+  blocked_text: string | null
+  /** 带外部内容（add-observations-and-triage D12）。 */
+  external: boolean
+  readonly: boolean
+  /** 最近一次自动检查没通过（D22）。 */
+  evidence_failed: boolean
+  /** 检查都通过后自动完成的，没有经过你确认。 */
+  auto_accepted: boolean
+  /** 等你签收时 bot 的平台那边到哪一步了（add-platform-signoff D5）；没启用为 null。 */
+  sign_off: PlatformSignOffStatus | null
+  /** 当前这一版是你在 bot 的平台上签收或退回的；在 Raindown 里做的为 null。 */
+  platform_decision: { kind: 'accepted' | 'returned'; platform: string; at: string } | null
+  updated_at: string
+}
+
+/** 待批的建议（D18）。 */
+export interface SuggestionCard {
+  id: string
+  workspace: string
+  /** 项目名称。 */
+  project: string
+  /** 目标（一行）；带外部内容的为 null，只写固定说明。 */
+  goal: string | null
+  /** 为什么这么建议；带外部内容的为 null。 */
+  why: string | null
+  /** 提议的角色的名称。 */
+  by: string
+  created_at: string
+}
+
+export type BoardItem =
+  | { card: BoardCard }
+  | { suggestion: SuggestionCard }
+  | { entry: ProgressEntry }
+
+export const itemId = (item: BoardItem): string =>
+  'card' in item ? item.card.id : 'entry' in item ? item.entry.id : item.suggestion.id
+
+/** 这一组里的全部，按显示的次序：建议在前，任务与平台上的事按时间排在一起。 */
+export const itemsIn = (
+  column: BoardColumn,
+  from: {
+    cards: readonly BoardCard[]
+    suggestions?: readonly SuggestionCard[]
+    progress?: Pick<BoardProgress, 'entries'> | null
+  },
+): BoardItem[] => [
+  ...(column === 'waiting_you'
+    ? (from.suggestions ?? []).map((suggestion) => ({ suggestion }))
+    : []),
+  ...interleave(
+    from.cards.filter((c) => c.column === column),
+    (from.progress?.entries ?? []).filter((e) => PROGRESS_COLUMN[e.state] === column),
+  ),
+]
+
+/** 看板的地址；排列、项目、选中哪一条、手机上看哪一组都写在里面。 */
+export const boardHref = (params: {
+  layout?: BoardLayout
+  workspace?: string | null
+  item?: string
+  group?: BoardColumn
+}) => {
+  const q = new URLSearchParams()
+  if (params.layout) q.set('layout', params.layout)
+  if (params.workspace) q.set('workspace', params.workspace)
+  if (params.group) q.set('group', params.group)
+  if (params.item) q.set('item', params.item)
+  const s = q.toString()
+  return s ? `/ui/board?${s}` : '/ui/board'
+}
+
+export const COLUMN_STATUS: Record<BoardColumn, Status> = {
+  waiting_you: 'waiting',
+  doing: 'doing',
+  todo: 'todo',
+  done: 'done',
+}
+
+const line = cn('w-full min-w-0 wrap-anywhere line-clamp-3')
+
+/** 平台那边到哪一步了。 */
+export const SignOffLine: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) => {
+  const problem = platformSignOffProblem(s)
+  return (
+    <div className="w-full text-muted-foreground" data-platform-sign-off={s.state}>
+      <p>{PLATFORM_SIGN_OFF_TEXT[s.state].short(s.platform)}</p>
+      {showsLastRead(s) ? (
+        <p>
+          <LastRead status={s} />
+        </p>
+      ) : null}
+      {problem === null ? null : <p data-platform-problem>{problem}</p>}
+    </div>
+  )
+}
+
+/** 哪个 bot、在哪个平台、到哪一步；下面没有问题可看时带上标题，免得几件事分不清。 */
+const linkedText = (e: ProgressEntry): string => {
+  const asked = e.question !== null && e.question !== '' && e.closed_at === null
+  if (e.state === 'needs_owner') {
+    return `${whoOnPlatform(e)} 在 ${e.platform} 等你${asked ? '回答：' : `处理：${e.title}`}`
+  }
+  return `${whoOnPlatform(e)} 在 ${whereText(e)}：${STATE_TEXT[e.state]}${asked ? '' : `，${e.title}`}`
+}
+
+/** 收进任务里的平台事项。 */
+export const LinkedProgressLines: FC<{ entries: readonly ProgressEntry[] }> = ({ entries }) => (
+  <>
+    {entries.map((e) => (
+      <div
+        key={e.id}
+        className="flex w-full min-w-0 flex-col gap-0.5 text-muted-foreground"
+        data-linked-progress={e.id}
+        data-state={e.state}
+      >
+        <p className={line}>{linkedText(e)}</p>
+        {e.waiting_for && e.closed_at === null ? (
+          <p className={line}>在等：{e.waiting_for}</p>
+        ) : null}
+        {e.question && e.closed_at === null ? <p className={line}>{e.question}</p> : null}
+        {e.note ? <p className={line}>{e.note}</p> : null}
+        {e.state === 'needs_owner' ? (
+          <p className="wrap-anywhere text-foreground" data-progress-go>
+            {goText(e)}
+          </p>
+        ) : null}
+      </div>
+    ))}
+  </>
+)
+
+/** 类别角标：只写和平常不一样的。 */
+export const CardBadges: FC<{ card: BoardCard }> = ({ card }) => (
+  <>
+    {card.status === 'failed' || card.status === 'cancelled' ? (
+      <StatusBadge status={card.status} />
+    ) : null}
+    {card.kind === 'managed' ? <Badge>{KIND_LABEL.managed}</Badge> : null}
+    {card.readonly ? (
+      <span data-badge="readonly">
+        <Badge>只读</Badge>
+      </span>
+    ) : null}
+    {card.external ? <ExternalBadge /> : null}
+  </>
+)
+export const ExternalBadge = () => (
+  <span data-external="true" data-badge="external">
+    <Badge>含外部内容</Badge>
+  </span>
+)
+
+/** 你在平台上做的决定。 */
+export const PlatformDecision: FC<{
+  decision: NonNullable<BoardCard['platform_decision']>
+  now: number
+}> = ({ decision, now }) => (
+  <p className="w-full text-muted-foreground" data-platform-decision={decision.kind}>
+    你 <Time iso={decision.at} now={now} /> 在 {decision.platform} 上
+    {decision.kind === 'accepted' ? '签收了' : '退回了'}
+  </p>
+)
+
+/** 出了什么问题：卡住的原因、自动检查没通过。右边"在问你""没人来领"已经说了的不重复。 */
+const problemOf = (card: BoardCard): ReactNode => {
+  const reason = card.blocked_reason
+  const said =
+    reason === null || ['question', 'awaiting_approval', 'claim_expired'].includes(reason)
+  const label = reason === 'other' || reason === null ? '卡住了' : BLOCKED_LABEL[reason]
+  const stuck = said ? null : card.blocked_text ? `${label}：${card.blocked_text}` : label
+  if (stuck === null && !card.evidence_failed) return undefined
+  return (
+    <>
+      {stuck === null ? null : <span className="line-clamp-3">{stuck}</span>}
+      {card.evidence_failed ? <span data-badge="evidence-failed">自动检查没通过</span> : null}
+    </>
+  )
+}
+
+/** 阶段和分组说的不是一回事时才写。 */
+const stageNote = (card: BoardCard): string | null =>
+  autoProgressText(card) ??
+  (card.stage === 'queued' || card.stage === 'idle' ? TASK_STAGE_LABELS[card.stage] : null)
+
+interface Summary {
+  /** 点了去哪。 */
+  href: string
+  title: string
+  status: Status
+  who: string
+  project: string | null
+  time: ReactNode
+  more: ReactNode[]
+  problem?: ReactNode
+  /** 下面的补充；没有为空。 */
+  extra: ReactNode[]
+  /** 要你做什么；不等你的为 null。 */
+  ask: WaitingAsk | null
+  data: Record<`data-${string}`, string>
+}
+
+/** 看板上带不带进展说明：在等本人的带；已经结束的、写明了在等什么的不带。 */
+const showsNote = (e: ProgressEntry): boolean =>
+  e.state === 'needs_owner' || (e.closed_at === null && !e.waiting_for)
+
+/** 一条在看板上写什么。平台上的事没有自己的页面，点了在清单里看全文。 */
+export function summaryOf(item: BoardItem, now: number): Summary {
+  if ('suggestion' in item) {
+    const s = item.suggestion
+    return {
+      href: suggestionHref(s.id),
+      title: s.goal ?? '含外部内容的建议，点开看全文',
+      status: 'waiting',
+      who: s.by,
+      project: s.project,
+      time: <Time iso={s.created_at} now={now} />,
+      more: [],
+      extra: s.goal === null ? [<ExternalBadge key="external" />] : [],
+      ask: SUGGESTION_ASK,
+      data: {
+        'data-suggestion-id': s.id,
+        'data-column': 'waiting_you',
+        'data-workspace': s.workspace,
+      },
+    }
+  }
+  if ('entry' in item) {
+    const e = item.entry
+    const waiting = e.state === 'needs_owner'
+    return {
+      href: boardHref({ layout: 'list', item: e.id }),
+      title: e.title,
+      status: e.state === 'cancelled' ? 'cancelled' : COLUMN_STATUS[PROGRESS_COLUMN[e.state]],
+      who: whoOnPlatform(e),
+      // 平台上的事不归哪个项目，这里写它在哪个平台、哪里；等你的在下面写明去哪处理。
+      project: waiting ? null : whereText(e),
+      time: <Time iso={progressTime(e)} now={now} />,
+      more: e.state === 'todo' ? [STATE_TEXT.todo] : [],
+      extra: [
+        e.state === 'cancelled' ? <StatusBadge key="state" status="cancelled" /> : null,
+        e.waiting_for && e.closed_at === null ? (
+          <p key="for" className={cn(line, 'text-muted-foreground')}>
+            在等：{e.waiting_for}
+          </p>
+        ) : null,
+        e.question && e.closed_at === null ? (
+          <p key="question" className={line}>
+            {e.question}
+          </p>
+        ) : null,
+        e.note && showsNote(e) ? (
+          <p key="note" className={cn(line, 'text-muted-foreground')}>
+            {e.note}
+          </p>
+        ) : null,
+        waiting ? (
+          <p key="go" className="w-full wrap-anywhere text-muted-foreground" data-progress-go>
+            {goText(e)}
+          </p>
+        ) : null,
+      ].filter((x) => x !== null),
+      ask: waiting ? { reason: '平台上在问你', go: '去看' } : null,
+      data: { 'data-progress-id': e.id, 'data-column': PROGRESS_COLUMN[e.state] },
+    }
+  }
+  const c = item.card
+  const waiting = c.column === 'waiting_you'
+  const marked =
+    c.status === 'failed' ||
+    c.status === 'cancelled' ||
+    c.kind === 'managed' ||
+    c.readonly ||
+    c.external
+  const note = stageNote(c)
+  return {
+    href: `${taskHref(c.id)}${waiting && !c.asked_on_platform ? '#actions' : ''}`,
+    title: c.goal,
+    status: c.status === 'failed' || c.status === 'cancelled' ? c.status : COLUMN_STATUS[c.column],
+    who: c.who,
+    project: c.project,
+    time: <Time iso={c.updated_at} now={now} />,
+    more: note === null ? [] : [note],
+    problem: problemOf(c),
+    extra: [
+      marked ? <CardBadges key="badges" card={c} /> : null,
+      c.platform_decision ? (
+        <PlatformDecision key="decision" decision={c.platform_decision} now={now} />
+      ) : null,
+      c.progress ? <LinkedProgressLines key="progress" entries={c.progress} /> : null,
+      c.sign_off ? <SignOffLine key="sign-off" status={c.sign_off} /> : null,
+    ].filter((x) => x !== null),
+    ask: waiting ? waitingAsk(c) : null,
+    data: { 'data-task-id': c.id, 'data-column': c.column, 'data-workspace': c.workspace },
+  }
+}
+
+const childrenOf = (extra: ReactNode[]) => (extra.length > 0 ? extra : undefined)
+
+/** 等你的一条，放在 `<TaskRows kind="waiting">` 里：右边写要你做什么，和去处理的按钮。 */
+export const WaitingRow: FC<{ item: BoardItem; now: number }> = ({ item, now }) => {
+  const s = summaryOf(item, now)
+  const ask = s.ask
+  if (!ask) return null
+  return (
+    <TaskRow
+      href={s.href}
+      title={s.title}
+      problem={s.problem}
+      meta={<MetaLine who={s.who} project={s.project} time={s.time} more={s.more} />}
+      look={{ kind: 'waiting', reason: ask.reason, go: ask.go }}
+      {...s.data}
+    >
+      {childrenOf(s.extra)}
+    </TaskRow>
+  )
+}
+
+/** 一张卡片。按项目排时不写项目；等你的带去处理的按钮。 */
+export const BoardCardView: FC<{ item: BoardItem; now: number; showProject?: boolean }> = ({
+  item,
+  now,
+  showProject = true,
+}) => {
+  const s = summaryOf(item, now)
+  const extra = s.ask
+    ? [
+        ...s.extra,
+        <div key="ask" className="flex w-full flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-waiting-text">{s.ask.reason}</span>
+          <ButtonLink href={s.href} size="sm">
+            {s.ask.go}
+          </ButtonLink>
+        </div>,
+      ]
+    : s.extra
+  return (
+    <TaskCard
+      href={s.href}
+      title={s.title}
+      problem={s.problem}
+      meta={
+        <MetaLine
+          who={s.who}
+          project={showProject || 'entry' in item ? s.project : null}
+          time={s.time}
+          more={s.more}
+        />
+      }
+      {...s.data}
+    >
+      {childrenOf(extra)}
+    </TaskCard>
+  )
+}
+
+/** 清单里的一条：点了在右边打开。`anchor` 是靠后的那些，选中后列表要滚回它的位置。 */
+export const ListRow: FC<{
+  item: BoardItem
+  now: number
+  workspace: string | null
+  selected: boolean
+  anchor: boolean
+}> = ({ item, now, workspace, selected, anchor }) => {
+  const s = summaryOf(item, now)
+  const id = itemId(item)
+  const at = `item-${id}`
+  return (
+    <TaskRow
+      href={`${boardHref({ layout: 'list', workspace, item: id })}${anchor ? `#${at}` : ''}`}
+      title={
+        anchor ? (
+          <span id={at} className="scroll-mt-12">
+            {s.title}
+          </span>
+        ) : (
+          s.title
+        )
+      }
+      problem={s.problem}
+      meta={
+        <MetaLine
+          who={s.who}
+          project={s.project}
+          time={s.time}
+          more={
+            s.ask
+              ? [
+                  <span key="ask" className="text-waiting-text">
+                    {s.ask.reason}
+                  </span>,
+                ]
+              : s.more
+          }
+        />
+      }
+      look={{ kind: 'list', status: s.status, selected }}
+      {...s.data}
+    >
+      {childrenOf(s.extra)}
+    </TaskRow>
+  )
+}

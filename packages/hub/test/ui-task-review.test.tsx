@@ -183,7 +183,7 @@ test('等你的一条要你做什么', () => {
   const review = 'waiting-human-review'
   expect(ask({ stage: review })).toBe('看结果 去看')
   expect(ask({ stage: review, sign_off: on('asked') })).toBe('看结果 去看')
-  expect(ask({ stage: review, sign_off: on('confirming') })).toBe('你已同意，等核对 去看')
+  expect(ask({ stage: review, sign_off: on('confirming') })).toBe('你已同意，正在核对 去看')
   expect(ask({ stage: review, sign_off: on('evidence_failed') })).toBe('看结果 去看')
   expect(ask({ stage: 'waiting-human-answer', blocked_reason: 'question' })).toBe('在问你 去回答')
   expect(ask({ stage: 'waiting-human-answer', blocked_reason: 'other' })).toBe('卡住了 去处理')

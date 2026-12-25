@@ -197,7 +197,11 @@ const OnPlatform: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) => {
 }
 
 /** 检查的结果；待签收的那份另有要你自己核对的规范，和为什么要你看。 */
-export const Checks: FC<{ model: TaskReviewModel; sub: SubmissionView }> = ({ model, sub }) => {
+export const Checks: FC<{
+  model: TaskReviewModel
+  sub: SubmissionView
+  fields?: Record<string, string>
+}> = ({ model, sub, fields = {} }) => {
   const evidence = model.evidence?.submission_id === sub.submission_id ? model.evidence : null
   const pending = model.pending === sub.submission_id && !selfClosing(model)
   const norms =
@@ -242,6 +246,9 @@ export const Checks: FC<{ model: TaskReviewModel; sub: SubmissionView }> = ({ mo
                   encType="multipart/form-data"
                   data-form="evidence"
                 >
+                  {Object.entries(fields).map(([name, value]) => (
+                    <input key={name} type="hidden" name={name} value={value} />
+                  ))}
                   <Button size="sm">再查一次</Button>
                 </form>
               ) : null}
@@ -269,12 +276,16 @@ export const Checks: FC<{ model: TaskReviewModel; sub: SubmissionView }> = ({ mo
   )
 }
 
-/** 一份结果单的"交了什么"和"检查"两块；没有检查结果时没有后一块。`level` 按它在页面里的层次写。 */
-export const TaskReview: FC<{ model: TaskReviewModel; sub: SubmissionView; level?: 2 | 3 }> = ({
-  model,
-  sub,
-  level = 2,
-}) => (
+/**
+ * 一份结果单的"交了什么"和"检查"两块；没有检查结果时没有后一块。`level` 按它在页面里的层次写，
+ * `fields` 是"再查一次"另外带上的隐藏字段。
+ */
+export const TaskReview: FC<{
+  model: TaskReviewModel
+  sub: SubmissionView
+  level?: 2 | 3
+  fields?: Record<string, string>
+}> = ({ model, sub, level = 2, fields }) => (
   <>
     <Section
       title="交了什么"
@@ -286,7 +297,7 @@ export const TaskReview: FC<{ model: TaskReviewModel; sub: SubmissionView; level
     </Section>
     {sub.checks?.length || model.pending === sub.submission_id ? (
       <Section title="检查" level={level} data-section="checks">
-        <Checks model={model} sub={sub} />
+        <Checks model={model} sub={sub} {...(fields ? { fields } : {})} />
       </Section>
     ) : null}
   </>

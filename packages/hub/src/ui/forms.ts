@@ -189,15 +189,15 @@ export function sheetRequestFromForm(
   }
 }
 
-/** 看板的三种排列（D14）。 */
-export const BOARD_LAYOUTS = ['list', 'columns', 'projects'] as const
+/** 看板的三种排列，按切换入口上的次序；第一个是没选过时用的。 */
+export const BOARD_LAYOUTS = ['columns', 'list', 'projects'] as const
 export type BoardLayout = (typeof BOARD_LAYOUTS)[number]
 export const BOARD_LAYOUT_COOKIE = 'rd_board_layout'
 export const isBoardLayout = (value: string | undefined): value is BoardLayout =>
   value !== undefined && (BOARD_LAYOUTS as readonly string[]).includes(value)
 
 /**
- * 决定这次用哪种排列：合法的参数优先（并要求记住），其次是已记住的 cookie，都没有或不合法时用清单。
+ * 决定这次用哪种排列：合法的参数优先（并要求记住），其次是已记住的 cookie，都没有或不合法时用四列。
  * 不合法的参数不报错、不记住。
  */
 export function resolveBoardLayout(
@@ -205,5 +205,5 @@ export function resolveBoardLayout(
   cookie: string | undefined,
 ): { layout: BoardLayout; remember: boolean } {
   if (isBoardLayout(param)) return { layout: param, remember: true }
-  return { layout: isBoardLayout(cookie) ? cookie : 'list', remember: false }
+  return { layout: isBoardLayout(cookie) ? cookie : 'columns', remember: false }
 }

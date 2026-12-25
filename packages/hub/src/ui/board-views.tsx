@@ -2,64 +2,43 @@ import {
   BOARD_COLUMN_LABELS,
   BOARD_COLUMNS,
   type BoardColumn,
-  PLATFORM_SIGN_OFF_TEXT,
-  type PlatformSignOffStatus,
   type ProgressEntry,
-  platformSignOffProblem,
-  showsLastRead,
-  type TaskStage,
-  type TaskView,
 } from '@raindown/core'
-import { ButtonLink, ReportIcon, Segmented, sectionCrumb } from '@raindown/ui'
-import type { FC } from 'react'
-import { BOARD_LAYOUTS, type BoardLayout } from './forms.ts'
-import { Time } from './page.tsx'
 import {
-  type BoardProgress,
-  interleave,
-  type LinkedProgress,
-  PROGRESS_COLUMN,
-  progressIncomplete,
-} from './progress-board.ts'
-import { LinkedProgressLines, ProgressCard, ProgressNotices } from './progress-views.tsx'
+  BackIcon,
+  ButtonLink,
+  cn,
+  Disclosure,
+  EmptyState,
+  ReportIcon,
+  Section,
+  Segmented,
+  SelectIcon,
+  StatusIcon,
+  sectionCrumb,
+  TaskRows,
+} from '@raindown/ui'
+import type { FC, ReactNode } from 'react'
+import {
+  type BoardCard,
+  BoardCardView,
+  type BoardItem,
+  boardHref,
+  COLUMN_STATUS,
+  itemId,
+  itemsIn,
+  ListRow,
+  type SuggestionCard,
+  WaitingRow,
+} from './board-cards.tsx'
+import { ProgressNotices } from './board-notices.tsx'
+import { BoardPane, type PaneItem } from './board-pane.tsx'
+import { BOARD_LAYOUTS, type BoardLayout } from './forms.ts'
+import { type BoardProgress, progressIncomplete } from './progress-board.ts'
 import type { ProjectNames } from './project-names.ts'
 import { SitePage } from './shell.tsx'
-import { suggestionHref } from './suggestion-views.tsx'
-import { KIND_LABEL, LastRead, stateText, taskHref } from './task-shared.tsx'
 
-/** 看板（`/ui/board`）的三种排列；用 `data-*` 标出测试要定位的元素。 */
-
-/** 看板上的一张卡片：目标、项目、种类、阶段、谁在做、更新时间。 */
-export interface BoardCard extends LinkedProgress {
-  id: string
-  goal: string
-  workspace: string
-  /** 项目名称。 */
-  project: string
-  kind: 'delivery' | 'managed'
-  status: TaskView['status']
-  stage: TaskStage | null
-  /** 阶段的补充说明（待领且通知后没人来领时有）；没有为 null。 */
-  note: string | null
-  column: BoardColumn
-  /** 交付任务为领取人；托管任务为节点与执行器；没有时为 null。 */
-  who: string | null
-  /** 还没人领、但指给了角色的交付任务指给谁；其余为 null。 */
-  assignee: string | null
-  /** 这张任务带外部内容（add-observations-and-triage D12）：卡片上标一下。 */
-  external: boolean
-  /** 只读任务（D14）：卡片上标一下。 */
-  readonly: boolean
-  /** 最近一次中枢取证没通过（D22）：卡片上标一下。 */
-  evidence_failed: boolean
-  /** 检查都通过后自动完成的，没有经过你确认。 */
-  auto_accepted: boolean
-  /** 等你签收时 bot 的平台那边到哪一步了（add-platform-signoff D5）；没启用为 null。 */
-  sign_off: PlatformSignOffStatus | null
-  /** 当前这一版是你在 bot 的平台上签收或退回的；在 Raindown 里做的为 null。 */
-  platform_decision: { kind: 'accepted' | 'returned'; platform: string; at: string } | null
-  updated_at: string
-}
+/** 看板（`/ui/board`）的三种排列（redesign-web-ui D5）；用 `data-*` 标出测试要定位的元素。 */
 
 export interface BoardModel {
   layout: BoardLayout
@@ -73,8 +52,12 @@ export interface BoardModel {
   suggestions: SuggestionCard[]
   /** bot 平台上的事（add-platform-progress D6）；没有配置时没有。 */
   progress?: BoardProgress | null
-  /** 未关闭的提醒条数（"等你"一组页头的"全部提醒（n）"，没有时也显示）。 */
+  /** 未关闭的提醒条数（"全部提醒（n）"，没有时也显示）。 */
   reminders: number
+  /** 四列放不下时显示哪一组（`?group=`）；没指定为 null。 */
+  group: WorkColumn | null
+  /** 清单右边显示的一条；`asked` 是地址里点名要看的，窄屏上只显示它。 */
+  pane: { item: PaneItem | null; asked: boolean }
   now: number
 }
 
@@ -84,209 +67,415 @@ const LAYOUT_LABEL: Record<BoardLayout, string> = {
   projects: '按项目',
 }
 
-/** 清单排列的分组顺序：要使用者处理的置顶，其余按 进行中、待领、完成。 */
-const LIST_ORDER: readonly BoardColumn[] = ['waiting_you', 'doing', 'todo', 'done']
-
-const boardHref = (params: { layout?: BoardLayout; workspace?: string | null }) => {
-  const q = new URLSearchParams()
-  if (params.layout) q.set('layout', params.layout)
-  if (params.workspace) q.set('workspace', params.workspace)
-  const s = q.toString()
-  return s ? `/ui/board?${s}` : '/ui/board'
-}
-
-/** 看板卡片上的一句：平台那边到哪一步了。 */
-const SignOffLine: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) => {
-  const problem = platformSignOffProblem(s)
-  return (
-    <div className="progress-line" data-platform-sign-off={s.state}>
-      <p>{PLATFORM_SIGN_OFF_TEXT[s.state].short(s.platform)}</p>
-      {showsLastRead(s) ? (
-        <p>
-          <LastRead status={s} />
-        </p>
-      ) : null}
-      {problem === null ? null : <p data-platform-problem>{problem}</p>}
-    </div>
-  )
-}
-
-const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
-  <article
-    className={`task-card col-${card.column} kind-${card.kind}`}
-    data-task-id={card.id}
-    data-column={card.column}
-    data-workspace={card.workspace}
-  >
-    <h3 className="title">
-      <a href={taskHref(card.id)}>{card.goal}</a>
-    </h3>
-    <div className="meta">
-      <span className="ws">{card.project}</span>
-      <span className="tag">{KIND_LABEL[card.kind]}</span>
-      {card.readonly ? (
-        <span className="tag" data-badge="readonly">
-          只读
-        </span>
-      ) : null}
-      {card.external ? (
-        <span className="tag external" data-external="true" data-badge="external">
-          含外部内容
-        </span>
-      ) : null}
-      {card.evidence_failed ? (
-        <span className="tag warn" data-badge="evidence-failed">
-          自动检查没通过
-        </span>
-      ) : null}
-      <span className="stage">
-        {stateText(card)}
-        {card.note ? `（${card.note}）` : ''}
-      </span>
-      {card.assignee ? <span className="who">指给 {card.assignee}</span> : null}
-      {card.who ? (
-        <span className="who">
-          {card.kind === 'delivery' ? '领取人 ' : ''}
-          {card.who}
-        </span>
-      ) : null}
-      <Time iso={card.updated_at} now={now} />
-    </div>
-    {card.platform_decision ? (
-      <div className="progress-line" data-platform-decision={card.platform_decision.kind}>
-        <p>
-          你 <Time iso={card.platform_decision.at} now={now} /> 在 {card.platform_decision.platform}{' '}
-          上{card.platform_decision.kind === 'accepted' ? '签收了' : '退回了'}
-        </p>
-      </div>
-    ) : null}
-    {card.progress ? <LinkedProgressLines entries={card.progress} /> : null}
-    {card.column === 'waiting_you' && !card.asked_on_platform ? (
-      <a className="btn primary small" href={`${taskHref(card.id)}#actions`}>
-        去处理
-      </a>
-    ) : null}
-    {card.sign_off ? <SignOffLine status={card.sign_off} /> : null}
-  </article>
-)
+/** 各排列里分组的次序都一样：要本人处理的在最前。 */
+const WORK_COLUMNS = ['doing', 'todo', 'done'] as const satisfies readonly BoardColumn[]
+export type WorkColumn = (typeof WORK_COLUMNS)[number]
+export const isWorkColumn = (v: string | undefined): v is WorkColumn =>
+  v !== undefined && (WORK_COLUMNS as readonly string[]).includes(v)
+const GROUPS = ['waiting_you', ...WORK_COLUMNS] as const
 
 /** "完成"一组先列这么多，其余收起来：平台上做完的事一多，会把整页拉得很长。 */
 const DONE_OPEN = 10
 
-/** 任务与平台上的事按时间排在一起。 */
-const Rows: FC<{ rows: ReturnType<typeof interleave<BoardCard>>; now: number }> = ({
-  rows,
-  now,
+const NoneHere: FC<{ column: BoardColumn; incomplete: boolean; className?: string }> = ({
+  column,
+  incomplete,
+  className,
 }) => (
-  <>
-    {rows.map((row) =>
-      'card' in row ? (
-        <TaskCard key={row.card.id} card={row.card} now={now} />
-      ) : (
-        <ProgressCard key={row.entry.id} entry={row.entry} now={now} />
-      ),
-    )}
-  </>
+  <p className={cn('text-note text-muted-foreground', className)} data-empty-note="">
+    {incomplete ? '已读到的内容里' : ''}
+    {column === 'waiting_you' ? '没有待处理事项' : '没有任务'}
+  </p>
 )
 
-const Group: FC<{
-  column: BoardColumn
-  cards: BoardCard[]
-  suggestions?: SuggestionCard[]
-  progress?: ProgressEntry[]
-  /** "等你"一组页头的"全部提醒（n）"。 */
-  reminders?: number
-  /** 有平台没读到：空着时只说已读到的里面没有。 */
-  incomplete: boolean
-  now: number
-}> = ({ column, cards, suggestions = [], progress = [], reminders, incomplete, now }) => {
-  const rows = interleave(cards, progress)
-  const open = column === 'done' ? DONE_OPEN : rows.length
+/** 分组的名字，前面带状态图标。 */
+const GroupName: FC<{ column: BoardColumn }> = ({ column }) => (
+  <span className="flex items-center gap-2">
+    <StatusIcon status={COLUMN_STATUS[column]} />
+    {BOARD_COLUMN_LABELS[column]}
+  </span>
+)
+
+const Reminders: FC<{ count: number }> = ({ count }) => (
+  <a
+    href="/ui/inbox"
+    data-inbox-link=""
+    className="touch-target rounded-tag text-note text-muted-foreground no-underline focus-ring hover:text-foreground hover:underline"
+  >
+    全部提醒（{count}）
+  </a>
+)
+
+/** 先列几条，其余收起来；选中的一条在收起的里面时展开。 */
+const Folded: FC<{
+  items: BoardItem[]
+  open: number
+  selected?: string | undefined
+  className?: string
+  wrap: (items: BoardItem[]) => ReactNode
+}> = ({ items, open, selected, className, wrap }) => {
+  const rest = items.slice(open)
   return (
-    <section className={`board-group col-${column}`} data-group={column}>
-      <h2>
-        {BOARD_COLUMN_LABELS[column]}
-        <span className="count">{cards.length + suggestions.length + progress.length}</span>
-        {column === 'waiting_you' && reminders !== undefined ? (
-          <a className="group-link" href="/ui/inbox" data-inbox-link>
-            全部提醒（{reminders}）
-          </a>
-        ) : null}
-      </h2>
-      {cards.length + suggestions.length + progress.length === 0 ? (
-        <p className="empty-note">
-          {incomplete ? '已读到的内容里' : ''}
-          {column === 'waiting_you' ? '没有待处理事项' : '没有任务'}
-        </p>
+    <>
+      {wrap(items.slice(0, open))}
+      {rest.length > 0 ? (
+        <div className={cn(className)} data-more-done="">
+          <Disclosure
+            summary={`再看 ${rest.length} 件`}
+            open={rest.some((i) => itemId(i) === selected)}
+          >
+            {wrap(rest)}
+          </Disclosure>
+        </div>
       ) : null}
-      {suggestions.map((card) => (
-        <SuggestionCardView key={card.id} card={card} now={now} />
-      ))}
-      <Rows rows={rows.slice(0, open)} now={now} />
-      {rows.length > open ? (
-        <details className="more-done">
-          <summary>再看 {rows.length - open} 件</summary>
-          <Rows rows={rows.slice(open)} now={now} />
-        </details>
-      ) : null}
-    </section>
+    </>
   )
 }
 
-/** 只有"等你"一组带建议卡片。 */
-const suggestionsFor = (column: BoardColumn, list: SuggestionCard[]) =>
-  column === 'waiting_you' ? list : []
-
-const byColumn = (cards: BoardCard[], column: BoardColumn) =>
-  cards.filter((c) => c.column === column)
-
-const progressFor = (column: BoardColumn, list: ProgressEntry[]) =>
-  list.filter((e) => PROGRESS_COLUMN[e.state] === column)
-
-export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
-  const { cards, now, layout, suggestions } = model
-  const entries = model.progress?.entries ?? []
-  const incomplete = progressIncomplete(model.progress)
-  const waiting =
-    byColumn(cards, 'waiting_you').length +
-    suggestions.length +
-    progressFor('waiting_you', entries).length
-  const projects = [
-    ...new Set([...cards.map((c) => c.workspace), ...suggestions.map((s) => s.workspace)]),
-  ].sort()
-  const asked = progressFor('waiting_you', entries).length > 0
-  const platformRow =
-    layout === 'projects' && entries.length > 0 ? (
-      <section className="project-row" data-progress-row>
-        <h2 className="project-name">平台上的事</h2>
-        <div className="project-groups">
-          {BOARD_COLUMNS.map((col) => (
-            <Group
-              key={col}
-              column={col}
-              cards={[]}
-              progress={progressFor(col, entries)}
-              incomplete={incomplete}
-              now={now}
-            />
+const Cards: FC<{
+  column: BoardColumn
+  items: BoardItem[]
+  incomplete: boolean
+  showProject?: boolean
+  now: number
+}> = ({ column, items, incomplete, showProject = true, now }) =>
+  items.length === 0 ? (
+    <NoneHere column={column} incomplete={incomplete} />
+  ) : (
+    <Folded
+      items={items}
+      open={column === 'done' ? DONE_OPEN : items.length}
+      wrap={(list) => (
+        <div className="flex flex-col gap-2">
+          {list.map((item) => (
+            <BoardCardView key={itemId(item)} item={item} now={now} showProject={showProject} />
           ))}
         </div>
-      </section>
-    ) : null
+      )}
+    />
+  )
+
+type Groups = Record<BoardColumn, BoardItem[]>
+const groupsOf = (from: Parameters<typeof itemsIn>[1]): Groups => ({
+  waiting_you: itemsIn('waiting_you', from),
+  doing: itemsIn('doing', from),
+  todo: itemsIn('todo', from),
+  done: itemsIn('done', from),
+})
+
+/** 四列：等你在最上面一行一条，下面三列；放不下三列时一次看一组，用链接切换。 */
+const ColumnsLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean }> = ({
+  model,
+  groups,
+  incomplete,
+}) => {
+  const { now, workspace } = model
+  const shown = model.group ?? WORK_COLUMNS.find((c) => groups[c].length > 0) ?? 'doing'
+  const waiting = groups.waiting_you
+  return (
+    <>
+      <div className="px-4 py-4 md:px-6">
+        <Section
+          title={<GroupName column="waiting_you" />}
+          count={waiting.length}
+          action={<Reminders count={model.reminders} />}
+          data-group="waiting_you"
+          data-count={waiting.length}
+        >
+          {waiting.length === 0 ? (
+            <NoneHere column="waiting_you" incomplete={incomplete} />
+          ) : (
+            <TaskRows kind="waiting">
+              {waiting.map((item) => (
+                <WaitingRow key={itemId(item)} item={item} now={now} />
+              ))}
+            </TaskRows>
+          )}
+        </Section>
+      </div>
+      <div
+        id="groups"
+        className="flex flex-1 flex-col border-t border-border lg:grid lg:grid-cols-3 lg:divide-x lg:divide-border"
+      >
+        <div className="px-4 pt-4 md:px-6 lg:hidden">
+          <Segmented
+            label="分组"
+            items={WORK_COLUMNS.map((c) => ({
+              href: `${boardHref({ layout: 'columns', workspace, group: c })}#groups`,
+              label: `${BOARD_COLUMN_LABELS[c]} ${groups[c].length}`,
+              current: c === shown,
+            }))}
+          />
+        </div>
+        {WORK_COLUMNS.map((c) => (
+          <div
+            key={c}
+            className={cn(
+              'min-w-0 px-4 py-4 md:px-6 lg:block',
+              c !== 'doing' && 'lg:pl-4',
+              c !== 'done' && 'lg:pr-4',
+              c !== shown && 'hidden',
+            )}
+          >
+            <Section
+              title={<GroupName column={c} />}
+              count={groups[c].length}
+              data-group={c}
+              data-count={groups[c].length}
+            >
+              <Cards column={c} items={groups[c]} incomplete={incomplete} now={now} />
+            </Section>
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}
+
+/** 选中的一条排在第几条以后，列表要自己滚回去。 */
+const ANCHOR_FROM = 8
+
+/** 清单：左边一行一条，右边是选中的一条。宽屏两边各自滚动；窄屏选中后只显示右边和返回。 */
+const ListLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean }> = ({
+  model,
+  groups,
+  incomplete,
+}) => {
+  const { now, workspace, pane } = model
+  const waiting = groups.waiting_you
+  const selected = pane.item === null ? undefined : itemId(pane.item)
+  const nth = waiting.findIndex((i) => itemId(i) === selected) + 1
+  let before = 0
+  return (
+    <div className="relative flex flex-1 flex-col">
+      <div className="flex flex-1 flex-col lg:absolute lg:inset-0 lg:flex-row">
+        <div
+          className={cn(
+            'flex-col pb-4 lg:flex lg:w-1/3 lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-border',
+            pane.asked ? 'hidden' : 'flex',
+          )}
+          data-list=""
+        >
+          {model.progress ? (
+            <div className="pb-4 empty:hidden">
+              <ProgressNotices progress={model.progress} />
+            </div>
+          ) : null}
+          {GROUPS.map((c) => {
+            const items = groups[c]
+            const from = before
+            before += items.length
+            return (
+              <section key={c} data-group={c} data-count={items.length}>
+                <div className="flex min-h-control items-center gap-2 border-b border-border bg-sidebar px-4 py-2">
+                  <h2 className="text-body font-semibold">
+                    <GroupName column={c} />
+                  </h2>
+                  <span className="text-note text-muted-foreground tabular-nums">
+                    {items.length}
+                  </span>
+                  {c === 'waiting_you' ? (
+                    <span className="ml-auto">
+                      <Reminders count={model.reminders} />
+                    </span>
+                  ) : null}
+                </div>
+                {items.length === 0 ? (
+                  <NoneHere
+                    column={c}
+                    incomplete={incomplete}
+                    className="border-b border-border px-4 py-3"
+                  />
+                ) : (
+                  <Folded
+                    items={items}
+                    open={c === 'done' ? DONE_OPEN : items.length}
+                    selected={selected}
+                    className="px-4 py-3"
+                    wrap={(list) => (
+                      <TaskRows kind="list">
+                        {list.map((item) => (
+                          <ListRow
+                            key={itemId(item)}
+                            item={item}
+                            now={now}
+                            workspace={workspace}
+                            selected={itemId(item) === selected}
+                            anchor={from + items.indexOf(item) >= ANCHOR_FROM}
+                          />
+                        ))}
+                      </TaskRows>
+                    )}
+                  />
+                )}
+              </section>
+            )
+          })}
+        </div>
+        <div
+          className={cn(
+            'min-w-0 flex-1 flex-col lg:flex lg:overflow-y-auto',
+            pane.asked ? 'flex' : 'hidden',
+          )}
+          data-pane-side=""
+          data-selected={selected}
+        >
+          {pane.asked ? (
+            <a
+              href={boardHref({ layout: 'list', workspace })}
+              className="flex min-h-touch items-center gap-1 border-b border-border px-4 text-body text-foreground no-underline focus-ring -outline-offset-2 lg:hidden"
+            >
+              <BackIcon className="text-icon" />
+              {nth > 0 ? `等你 ${nth} / ${waiting.length}` : '清单'}
+              <span className="sr-only">，回到清单</span>
+            </a>
+          ) : null}
+          <BoardPane
+            item={pane.item}
+            gone={pane.asked && pane.item === null}
+            waiting={waiting.length}
+            workspace={workspace}
+            now={now}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** 按项目：一个项目一行，行内四组并排；没有任务的项目不出现。 */
+const ProjectsLayout: FC<{ model: BoardModel; entries: ProgressEntry[]; incomplete: boolean }> = ({
+  model,
+  entries,
+  incomplete,
+}) => {
+  const { cards, suggestions, now } = model
+  const refs = [
+    ...new Set([...cards.map((c) => c.workspace), ...suggestions.map((s) => s.workspace)]),
+  ].sort()
+  const row = (
+    key: string,
+    name: string,
+    groups: Groups,
+    data: Record<`data-${string}`, string>,
+  ) => (
+    <section
+      key={key}
+      className="flex flex-col gap-4 border-b border-border px-4 py-6 last:border-b-0 md:px-6"
+      {...data}
+    >
+      <h2 className="text-group font-semibold wrap-anywhere">{name}</h2>
+      <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4 xl:gap-4">
+        {GROUPS.map((c) => (
+          <Section
+            key={c}
+            level={3}
+            title={<GroupName column={c} />}
+            count={groups[c].length}
+            data-group={c}
+            data-count={groups[c].length}
+          >
+            <Cards
+              column={c}
+              items={groups[c]}
+              incomplete={incomplete}
+              showProject={false}
+              now={now}
+            />
+          </Section>
+        ))}
+      </div>
+    </section>
+  )
+  const onPlatform = groupsOf({ cards: [], progress: { entries } })
+  const platform =
+    entries.length > 0
+      ? row('platform', '平台上的事', onPlatform, { 'data-progress-row': '' })
+      : null
+  // 平台上有事在等你时排最前，否则排在项目后面，不把项目里等你的压下去。
+  const first = onPlatform.waiting_you.length > 0
+  return (
+    <>
+      <div className="flex justify-end px-4 pt-4 md:px-6">
+        <Reminders count={model.reminders} />
+      </div>
+      {first ? platform : null}
+      {refs.map((ws) =>
+        row(
+          ws,
+          model.projects.of(ws),
+          groupsOf({
+            cards: cards.filter((c) => c.workspace === ws),
+            suggestions: suggestions.filter((s) => s.workspace === ws),
+          }),
+          { 'data-project': ws },
+        ),
+      )}
+      {first ? null : platform}
+    </>
+  )
+}
+
+/** 按项目筛选：点开是一列链接，不用脚本。 */
+const ProjectFilter: FC<{ model: BoardModel }> = ({ model }) => {
+  const { workspace, projects } = model
+  const choice = (ref: string | null, label: string) => (
+    <a
+      key={ref ?? ''}
+      href={boardHref({ workspace: ref })}
+      aria-current={ref === workspace ? 'true' : undefined}
+      className={cn(
+        'flex min-h-control-sm items-center rounded-tag px-2 text-body wrap-anywhere text-foreground no-underline focus-ring -outline-offset-2 hover:bg-muted touch:min-h-touch',
+        ref === workspace && 'bg-accent font-medium',
+      )}
+    >
+      {label}
+    </a>
+  )
+  return (
+    <details className="relative min-w-0" data-filter="project">
+      <summary className="no-marker flex h-control cursor-pointer items-center gap-1.5 rounded-control border border-border-strong bg-card px-3 text-body focus-ring hover:bg-muted touch:h-touch">
+        <span className="sr-only">按项目筛选：</span>
+        <span className="truncate">{workspace === null ? '全部项目' : projects.of(workspace)}</span>
+        <SelectIcon className="text-icon" />
+      </summary>
+      <nav
+        aria-label="按项目筛选"
+        className="absolute right-0 z-10 mt-1 flex max-h-dvh w-max max-w-dialog min-w-full flex-col overflow-y-auto rounded-control bg-card p-1 shadow-popup sm:right-auto sm:left-0"
+      >
+        {choice(null, '全部项目')}
+        {projects.refs.map((ref) => choice(ref, projects.of(ref)))}
+      </nav>
+    </details>
+  )
+}
+
+export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
+  const { layout, workspace } = model
+  const entries = model.progress?.entries ?? []
+  const incomplete = progressIncomplete(model.progress)
+  const groups = groupsOf(model)
+  const waiting = groups.waiting_you.length
+  const empty = BOARD_COLUMNS.every((c) => groups[c].length === 0) && !model.pane.asked
+  const notices = model.progress ? <ProgressNotices progress={model.progress} /> : null
   return (
     <SitePage
       current="board"
       title="看板"
       tabTitle={waiting > 0 ? `(${waiting}) 看板` : '看板'}
       views={
-        <Segmented
-          label="排列"
-          items={BOARD_LAYOUTS.map((l) => ({
-            href: boardHref({ layout: l, workspace: model.workspace }),
-            label: LAYOUT_LABEL[l],
-            current: l === layout,
-          }))}
-        />
+        <div className="flex items-center justify-between gap-2">
+          <Segmented
+            label="排列"
+            items={BOARD_LAYOUTS.map((l) => ({
+              href: boardHref({ layout: l, workspace }),
+              label: LAYOUT_LABEL[l],
+              current: l === layout,
+            }))}
+            className="shrink-0"
+          />
+          <ProjectFilter model={model} />
+        </div>
       }
       actions={
         <>
@@ -301,8 +490,8 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
           </ButtonLink>
           <ButtonLink
             href={
-              model.workspace
-                ? `/ui/tasks/new?workspace=${encodeURIComponent(model.workspace)}`
+              workspace
+                ? `/ui/tasks/new?workspace=${encodeURIComponent(workspace)}`
                 : '/ui/tasks/new'
             }
             variant="primary"
@@ -312,112 +501,34 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
         </>
       }
     >
-      <div data-legacy="">
-        <div className="board-tools">
-          <nav className="board-filter" aria-label="按项目筛选">
-            <a href={boardHref({})} aria-current={model.workspace === null ? 'true' : undefined}>
-              全部项目
-            </a>
-            {model.projects.refs.map((ws) => (
-              <a
-                key={ws}
-                href={boardHref({ workspace: ws })}
-                aria-current={ws === model.workspace ? 'true' : undefined}
-              >
-                {model.projects.of(ws)}
-              </a>
-            ))}
-          </nav>
-        </div>
-        {model.progress ? <ProgressNotices progress={model.progress} /> : null}
-        <div className={`board-tasks layout-${layout}`} data-layout={layout}>
-          {cards.length + suggestions.length + entries.length === 0 ? (
-            <p className="empty-note board-empty">
-              {incomplete ? '已读到的内容里，' : ''}
-              {model.workspace === null ? '还没有任务' : '这个项目下还没有任务'}
-            </p>
-          ) : null}
-          {/* 平台上有事在等你时排最前，否则排在项目后面，不把项目里等你的压下去。 */}
-          {asked ? platformRow : null}
-          {layout === 'projects'
-            ? projects.map((ws) => {
-                const row = cards.filter((c) => c.workspace === ws)
-                return (
-                  <section key={ws} className="project-row" data-project={ws}>
-                    <h2 className="project-name">{model.projects.of(ws)}</h2>
-                    <div className="project-groups">
-                      {BOARD_COLUMNS.map((col) => (
-                        <Group
-                          key={col}
-                          column={col}
-                          cards={byColumn(row, col)}
-                          suggestions={suggestionsFor(
-                            col,
-                            suggestions.filter((s) => s.workspace === ws),
-                          )}
-                          reminders={model.reminders}
-                          incomplete={incomplete}
-                          now={now}
-                        />
-                      ))}
-                    </div>
-                  </section>
+      <div className="flex flex-1 flex-col" data-layout={layout}>
+        {empty || layout !== 'list' ? notices : null}
+        {empty ? (
+          <>
+            <div className="flex justify-end px-4 pt-4 md:px-6">
+              <Reminders count={model.reminders} />
+            </div>
+            <EmptyState
+              kind={workspace === null ? 'empty' : 'no-results'}
+              title={`${incomplete ? '已读到的内容里，' : ''}${workspace === null ? '还没有任务' : '这个项目下还没有任务'}`}
+              action={
+                workspace === null ? undefined : (
+                  <ButtonLink href={boardHref({})}>看全部项目</ButtonLink>
                 )
-              })
-            : (layout === 'list' ? LIST_ORDER : BOARD_COLUMNS).map((col) => (
-                <Group
-                  key={col}
-                  column={col}
-                  cards={byColumn(cards, col)}
-                  suggestions={suggestionsFor(col, suggestions)}
-                  progress={progressFor(col, entries)}
-                  reminders={model.reminders}
-                  incomplete={incomplete}
-                  now={now}
-                />
-              ))}
-          {asked ? null : platformRow}
-        </div>
+              }
+              data-board-empty=""
+            >
+              {workspace === null ? '新建的任务、bot 提的建议都会出现在这里。' : null}
+            </EmptyState>
+          </>
+        ) : layout === 'columns' ? (
+          <ColumnsLayout model={model} groups={groups} incomplete={incomplete} />
+        ) : layout === 'list' ? (
+          <ListLayout model={model} groups={groups} incomplete={incomplete} />
+        ) : (
+          <ProjectsLayout model={model} entries={entries} incomplete={incomplete} />
+        )}
       </div>
     </SitePage>
   )
 }
-
-/** 看板"等你"里的建议卡片（D18）：目标、项目、谁提的，链接到建议页。 */
-export interface SuggestionCard {
-  id: string
-  workspace: string
-  /** 项目名称。 */
-  project: string
-  /** 目标（一行）；带外部内容的为 null，卡片上只写固定说明。 */
-  goal: string | null
-  by: string
-  created_at: string
-}
-
-export const SuggestionCardView: FC<{ card: SuggestionCard; now: number }> = ({ card, now }) => (
-  <article
-    className="task-card col-waiting_you kind-suggestion"
-    data-suggestion-id={card.id}
-    data-column="waiting_you"
-    data-workspace={card.workspace}
-  >
-    <h3 className="title">
-      <a href={suggestionHref(card.id)}>{card.goal ?? '含外部内容的建议，点开看全文'}</a>
-    </h3>
-    <div className="meta">
-      <span className="ws">{card.project}</span>
-      <span className="tag">待批的建议</span>
-      {card.goal === null ? (
-        <span className="tag external" data-external="true" data-badge="external">
-          含外部内容
-        </span>
-      ) : null}
-      <span className="who">{card.by} 提的</span>
-      <Time iso={card.created_at} now={now} />
-    </div>
-    <a className="btn primary small" href={suggestionHref(card.id)}>
-      去处理
-    </a>
-  </article>
-)

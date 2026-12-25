@@ -130,7 +130,6 @@ describe('自动完成的任务', () => {
     const board = await e.get('/ui/board')
     expect(boardCards(board.html).map((c) => c.column)).toEqual(['done', 'done'])
     expect(cardHtml(board.html, auto.id)).toContain('自动完成，没有经过你确认')
-    expect(cardHtml(board.html, signed.id)).toContain('已完成')
     expect(cardHtml(board.html, signed.id)).not.toContain('自动完成')
 
     const page = await e.get(`/ui/tasks/${auto.id}`)
@@ -180,7 +179,7 @@ describe('自动完成的任务', () => {
     const subA = await submit(e, a.id)
     await e.post(`/ui/tasks/${a.id}/return`, { _submission: subA, _note: '不对' })
     expect(e.store.getTask(a.id)?.contract).not.toHaveProperty('assignee')
-    expect(cardHtml((await e.get('/ui/board')).html, a.id)).toContain('指给 角色')
+    expect(cardHtml((await e.get('/ui/board')).html, a.id)).not.toContain('没指定')
     expect((await e.get(`/ui/tasks/${a.id}`)).html).toContain('<dt>指给</dt>')
 
     const b = await plain(e)
@@ -191,7 +190,7 @@ describe('自动完成的任务', () => {
     expect(await text(e, `/ui/tasks/${b.id}`)).toContain('原角色还能接就指给它，否则由你重新安排')
     await e.post(`/ui/tasks/${b.id}/return`, { _submission: subB, _note: '不对' })
     // 建任务时指给了 bot，退回后不再指给它：不能还显示原来的指派。
-    expect(cardHtml((await e.get('/ui/board')).html, b.id)).not.toContain('指给')
+    expect(cardHtml((await e.get('/ui/board')).html, b.id)).toContain('没指定')
     expect(await text(e, `/ui/tasks/${b.id}`)).toContain('没有指给任何角色')
   })
 })

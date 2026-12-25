@@ -39,7 +39,6 @@ const OLD_MARKERS = [
   'expired',
   'external-title',
   'handoff-link',
-  'kind-suggestion',
   'observations',
   'pin-head',
   'preview',

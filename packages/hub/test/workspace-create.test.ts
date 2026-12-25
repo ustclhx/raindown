@@ -254,7 +254,9 @@ describe('网页上用项目名称（add-project-names）', () => {
 
     writeFileSync(file('shop'), readFileSync(file('shop'), 'utf8').replace(NAME, '改名后'))
     const board = (await b.get('/ui/board?workspace=ws%2Fshop')).html
-    expect(board).toContain('href="/ui/board?workspace=ws%2Fshop" aria-current="true">改名后</a>')
+    expect(board).toMatch(
+      /href="\/ui\/board\?workspace=ws%2Fshop" aria-current="true"[^>]*>改名后<\/a>/,
+    )
     expect(board).toContain('data-workspace="ws/shop"')
     expect((await b.get('/ui/knowledge/internal')).html).toContain(
       'href="/ui/knowledge/internal?workspace=ws%2Fshop">改名后</a>',

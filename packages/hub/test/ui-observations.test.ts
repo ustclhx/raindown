@@ -7,7 +7,7 @@ import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 import { crumbsOf, currentOf } from './shell-html.ts'
-import { HOST, LAYOUTS, ORIGIN, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import { boardItem, HOST, LAYOUTS, ORIGIN, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
@@ -379,7 +379,7 @@ describe('看板', () => {
       checks({
         [`${layout} 在等你里`]: inWaiting(b.html),
         [`${layout} 链接到建议页`]: b.html.includes(`href="/ui/suggestions/${id}`),
-        [`${layout} 写谁提的`]: b.text.includes('角色 分诊（triage） 提的'),
+        [`${layout} 写谁提的`]: boardItem(b.html, `data-suggestion-id="${id}"`).includes('>分诊<'),
       })
       const other = await page(
         e,
@@ -411,10 +411,7 @@ describe('看板', () => {
       })
     ).body.data.task.id as string
     const b = await page(e, '/ui/board')
-    const card = (id: string) => {
-      const at = b.html.indexOf(`data-task-id="${id}"`)
-      return at < 0 ? '' : b.html.slice(at, b.html.indexOf('</article>', at))
-    }
+    const card = (id: string) => boardItem(b.html, `data-task-id="${id}"`)
     const badges = [...b.html.matchAll(/data-badge="([^"]+)"/g)].map((m) => m[1])
     checks({
       只读卡片标只读: card(ro).includes('data-badge="readonly"'),

@@ -15,7 +15,7 @@ import { PRIVATE_NETWORK_DOC } from '../src/ui/role-views.tsx'
 import { webWording } from '../src/ui/wording.tsx'
 import { cleanRoots, credId, principalPath, roleSecret } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
-import { unescapeHtml } from './ui-fixtures.ts'
+import { cardHtml, unescapeHtml } from './ui-fixtures.ts'
 import {
   finished,
   type Json,
@@ -717,7 +717,7 @@ describe('任务页、看板与需要我的：没人来领', () => {
       链到角色页叫醒一节: p.html.includes('href="/ui/roles/aa#wake"'),
     })
     const board = await web.get('/ui/board')
-    checks({ 看板卡片写着通知后没人来领: board.html.includes('（通知后没人来领）') })
+    checks({ 看板卡片写着没人来领: cardHtml(board.html, released).includes('没人来领') })
 
     const inbox = await web.get('/ui/inbox')
     checks({
@@ -911,7 +911,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     const id = await userCreate(h, 'aa', '指给 aa 的任务')
     await finished(h, id)
     const before = await web.get('/ui/board')
-    checks({ 看板写指给谁: cardOf(before.html, id).includes('指给 角色 角色 aa（aa）') })
+    checks({ 看板写指给谁: cardHtml(before.html, id).includes('>角色 aa<') })
     await h.clock.advance(60_000 + 30_000)
     const task = await web.get(`/ui/tasks/${id}`)
     const inbox = await web.get('/ui/inbox')
@@ -939,7 +939,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
   })
 })
 
-/** 页面里包含某个标记的那张卡片（看板卡片或需要我的条目，到下一个 `</article>` 为止）。 */
+/** 页面里包含某个标记的那张卡片（需要我的条目，到下一个 `</article>` 为止）。 */
 function cardOf(html: string, marker: string): string {
   const at = html.indexOf(marker)
   if (at < 0) return ''
