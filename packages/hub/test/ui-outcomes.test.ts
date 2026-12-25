@@ -754,7 +754,7 @@ test('当天出过日报后调晚时间，表单、等待生效和最早可改�
     c,
     `/ui/knowledge/new?tier=internal&type=decision&workspace=${encodeURIComponent(WS)}`,
   )
-  expect(form.html).toContain('name="judge_on" value="2026-12-30"')
+  expect(form.html).toContain('type="date" id="kb-judge_on" name="judge_on" value="2026-12-30"')
   expect(await o.fire(21, { h: 11, m: 0 })).toBe(false)
   expect(await o.fire(22, { h: 11, m: 0 })).toBe(true)
   expect(o.store.pendingOutcomes().map((r) => r.decision)).toEqual(['internal/wait'])
