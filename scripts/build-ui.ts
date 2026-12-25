@@ -6,11 +6,11 @@
  *
  * 写到 `packages/hub/dist/ui/`（不进仓库）：`app.css`、`app.js` 和记着内容摘要的 `manifest.json`。
  */
-import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { __unstable__loadDesignSystem, compile, optimize } from '@tailwindcss/node'
 import { Scanner } from '@tailwindcss/oxide'
+import { assetDigest } from '../packages/hub/src/ui/asset-digest.ts'
 
 const ROOT = resolve(import.meta.dir, '..')
 const UI = join(ROOT, 'packages/ui/src')
@@ -86,15 +86,12 @@ export async function buildJs(): Promise<string> {
   return `${code}\n${readFileSync(join(HUB_UI, 'static/app.js'), 'utf8')}`
 }
 
-/** 构建并写出；内容没变的文件不重写。清单最后写，读到清单时文件已经齐了。 */
+/** 构建并写出；内容没变的文件不重写。清单最后写；写到一半断了，中枢核对摘要时会发现。 */
 export async function buildUi(dist = UI_DIST): Promise<Record<string, string>> {
   const [css, js] = await Promise.all([buildCss(), buildJs()])
   const files = { 'app.css': css, 'app.js': js }
   const manifest = Object.fromEntries(
-    Object.entries(files).map(([name, text]) => [
-      name,
-      createHash('sha256').update(text).digest('hex').slice(0, 12),
-    ]),
+    Object.entries(files).map(([name, text]) => [name, assetDigest(text)]),
   )
   mkdirSync(dist, { recursive: true })
   const write = (name: string, text: string) => {

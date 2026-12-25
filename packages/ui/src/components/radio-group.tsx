@@ -1,5 +1,5 @@
 /** @jsxImportSource react */
-import type { ReactNode } from 'react'
+import { type ReactNode, useId } from 'react'
 import { cn } from '../cn.ts'
 import { choiceMark, choiceRow } from './checkbox.tsx'
 import { FieldError } from './field.tsx'
@@ -35,7 +35,7 @@ export function RadioGroup({
   disabled,
   className,
 }: RadioGroupProps) {
-  const errorId = `${name}-error`
+  const errorId = useId()
   return (
     <fieldset
       data-slot="radio-group"

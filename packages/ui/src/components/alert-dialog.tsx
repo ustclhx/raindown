@@ -1,6 +1,8 @@
 /** @jsxImportSource react */
 import { AlertDialog as AlertDialogPrimitive } from '@base-ui/react/alert-dialog'
-import { Button, type ButtonSize, type ButtonVariant } from './button.tsx'
+import { useId } from 'react'
+import { cn } from '../cn.ts'
+import { Button, type ButtonSize, type ButtonVariant, buttonLook } from './button.tsx'
 import { Field } from './field.tsx'
 import { Textarea } from './textarea.tsx'
 
@@ -38,12 +40,9 @@ export interface AlertDialogProps extends ConfirmFormProps {
   cancel?: string | undefined
 }
 
-/** 弹窗里的表单内容；没有脚本时原地展开的那一份也用它。 */
-export function ConfirmFields({
-  fields,
-  note,
-  id,
-}: Pick<ConfirmFormProps, 'fields' | 'note'> & { id: string }) {
+/** 表单里要提交的字段：弹窗和原地展开的那一份都用它。 */
+function ConfirmFields({ fields, note }: Pick<ConfirmFormProps, 'fields' | 'note'>) {
+  const id = useId()
   return (
     <>
       {Object.entries(fields ?? {}).map(([name, value]) => (
@@ -64,7 +63,33 @@ export function ConfirmFields({
   )
 }
 
-/** 浏览器里接管的那一份；页面用 `@raindown/ui` 导出的 `AlertDialog`。 */
+/** 服务端出的原生版本：按钮一样，点开后在原地展开说明和表单。 */
+export function ConfirmDisclosure({
+  trigger,
+  triggerVariant = 'outline',
+  triggerSize = 'default',
+  description,
+  action,
+  fields,
+  note,
+  confirm,
+  confirmVariant = 'danger',
+}: AlertDialogProps) {
+  return (
+    <details>
+      <summary className={cn(buttonLook(triggerVariant, triggerSize), 'no-marker')}>
+        {trigger}
+      </summary>
+      <form method="post" action={action} className="flex flex-col items-start gap-3 pt-3">
+        {description ? <p className="text-body text-muted-foreground">{description}</p> : null}
+        <ConfirmFields fields={fields} note={note} />
+        <Button variant={confirmVariant}>{confirm}</Button>
+      </form>
+    </details>
+  )
+}
+
+/** 浏览器里接管后显示的那一份；页面用 `@raindown/ui` 导出的 `AlertDialog`。 */
 export function AlertDialogControl({
   trigger,
   triggerVariant = 'outline',
@@ -82,12 +107,7 @@ export function AlertDialogControl({
     <AlertDialogPrimitive.Root>
       <AlertDialogPrimitive.Trigger
         render={
-          <Button
-            type="button"
-            variant={triggerVariant}
-            size={triggerSize}
-            className="noscript:hidden"
-          >
+          <Button type="button" variant={triggerVariant} size={triggerSize}>
             {trigger}
           </Button>
         }
@@ -107,7 +127,7 @@ export function AlertDialogControl({
                   </AlertDialogPrimitive.Description>
                 ) : null}
               </div>
-              <ConfirmFields fields={fields} note={note} id={`confirm-${note?.name ?? ''}`} />
+              <ConfirmFields fields={fields} note={note} />
               <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <AlertDialogPrimitive.Close render={<Button type="button">{cancel}</Button>} />
                 <Button variant={confirmVariant}>{confirm}</Button>

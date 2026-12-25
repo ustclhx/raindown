@@ -1,22 +1,38 @@
-import { type ComponentType, createElement } from 'react'
-import { hydrateRoot } from 'react-dom/client'
+import { createElement } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
 import { UiProvider } from './components/provider.tsx'
-import { ISLANDS, type IslandProps } from './registry.ts'
+import type { NativeElement } from './dom.ts'
+import { type EnhancedPart, ISLANDS, type IslandProps } from './registry.ts'
 
-/** 只声明用到的这一点：引入整套浏览器类型会改变全仓库里 `fetch` 等的类型。 */
-declare const document: {
-  querySelectorAll(
-    selector: string,
-  ): Iterable<Element & { dataset: Record<string, string | undefined> }>
+declare const document: { querySelectorAll(selector: string): Iterable<NativeElement> }
+
+/** 接管一个部件。挂上之后才藏原生的；一开始就失败或后来出错，都退回原生的。 */
+function enhance(host: NativeElement, index: number) {
+  const part = ISLANDS[host.dataset.island as keyof IslandProps] as EnhancedPart<object> | undefined
+  const native = host.querySelector('[data-island-native]')
+  const target = host.querySelector('[data-island-root]')
+  // 已经展开、可能正在填的，不打断。
+  if (!part || !native || !target || native.querySelector('details[open]')) return
+  const root = createRoot(target, {
+    identifierPrefix: `island-${index}`,
+    onUncaughtError: (error) => {
+      host.removeAttribute('data-enhanced')
+      console.error(error)
+    },
+  })
+  const props = { ...JSON.parse(host.dataset.props ?? '{}'), native }
+  flushSync(() => root.render(createElement(UiProvider, null, createElement(part, props))))
+  if (target.childElementCount > 0) host.setAttribute('data-enhanced', '')
 }
 
-/** 浏览器里的入口：接管页面上每个标了 `data-island` 的部件。 */
-for (const el of document.querySelectorAll('[data-island]')) {
-  const part = ISLANDS[el.dataset.island as keyof IslandProps] as ComponentType<object> | undefined
-  if (!part) continue
-  hydrateRoot(
-    el,
-    createElement(UiProvider, null, createElement(part, JSON.parse(el.dataset.props ?? '{}'))),
-    { identifierPrefix: el.dataset.islandId ?? '' },
-  )
+/** 浏览器里的入口：接管页面上每个标了 `data-island` 的部件；一个失败不影响别的。 */
+let index = 0
+for (const host of document.querySelectorAll('[data-island]')) {
+  try {
+    enhance(host, index++)
+  } catch (error) {
+    host.removeAttribute('data-enhanced')
+    console.error(error)
+  }
 }

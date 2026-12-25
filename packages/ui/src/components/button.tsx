@@ -66,6 +66,10 @@ export interface ButtonProps extends ButtonLook {
   disabled?: boolean
 }
 
+/** 按钮的样子，给原生 `summary` 这类不能用 `Button` 的元素。 */
+export const buttonLook = (variant: ButtonVariant, size: ButtonSize) =>
+  cn(buttonVariants({ variant, size, icon: false }))
+
 /** 提交表单的按钮。去别的页面用 `ButtonLink`。 */
 export function Button({
   variant,

@@ -29,34 +29,43 @@ const options = [
 ]
 
 describe('服务端出的内容', () => {
-  test('下拉：字段名和值与原生下拉一样，没写默认值就是第一项；没有行内样式', () => {
-    const value = (h: string) => /<input[^>]*name="contract"[^>]*>/.exec(h)?.[0]
-    const first = html(<Select name="contract" options={options} aria-label="交付约定" />)
-    expect(value(first)).toContain('value="general"')
-    expect(value(html(<Select name="contract" options={options} defaultValue="pr" />))).toContain(
-      'value="pr"',
+  test('下拉是原生的：选项、停用、默认值、换行和空字符串都原样在，没有脚本也能选能提交', () => {
+    const h = html(
+      <Select
+        name="contract"
+        defaultValue={'x\ny'}
+        options={[
+          { value: 'off', label: '停用的', disabled: true },
+          { value: 'x\ny', label: '两行' },
+          { value: '', label: '不指定' },
+          { label: '代码', options: [{ value: 'pr', label: '合并"请求"' }] },
+        ]}
+      />,
     )
-    const empty = html(<Select name="contract" options={options} placeholder="请选择" required />)
-    expect(value(empty)).toContain('value=""')
-    expect(value(empty)).toContain('required')
-    expect(empty).toContain('请选择')
-    expect(first + empty).not.toMatch(/<style|style="/)
+    expect(h).toMatch(/<select [^>]*name="contract"/)
+    expect(h).toMatch(/<option [^>]*disabled=""[^>]*value="off"|value="off"[^>]*disabled=""/)
+    expect(h).toMatch(/<option (?=[^>]*value="x\ny")(?=[^>]*selected="")/)
+    expect(h).toContain('<optgroup label="代码">')
+    expect(h.match(/selected=""/g)).toHaveLength(1)
+    // 没写默认值、默认值不存在时都不替浏览器选，由它按自己的规则来。
+    for (const node of [
+      <Select key="a" name="a" options={options} />,
+      <Select key="b" name="b" options={options} defaultValue="none" />,
+    ])
+      expect(html(node)).not.toContain('selected=""')
+    // 只有一个会提交的字段。
+    expect(h.match(/ name="/g)).toHaveLength(1)
+    expect(h).not.toMatch(/<style|style="/)
   })
 
-  test('接管用的数据能原样读回来；同一页的几个部件编号不同', () => {
-    const page = html(
-      <form>
-        <Select name="a" options={options} />
-        <Select name="b" options={options} />
-      </form>,
+  test('占位的字是值为空的第一项：必填时不算选了，也不出现在列表里', () => {
+    const node = (required: boolean) =>
+      html(<Select name="a" options={options} placeholder="请选择" required={required} />)
+    expect(node(true)).toMatch(
+      /<select [^>]*required=""[^>]*><option (?=[^>]*hidden="")[^>]*value=""/,
     )
-    const attr = (name: string) =>
-      [...page.matchAll(new RegExp(`${name}="([^"]*)"`, 'g'))].map((m) => m[1] as string)
-    expect(new Set(attr('data-island-id')).size).toBe(2)
-    const props = JSON.parse((attr('data-props')[0] as string).replaceAll('&quot;', '"'))
-    expect(props).toMatchObject({ name: 'a', options })
-    const ids = attr(' id')
-    expect(new Set(ids).size).toBe(ids.length)
+    expect(node(false)).toMatch(/<option [^>]*value=""[^>]*>请选择/)
+    expect(node(false)).not.toContain('hidden=""')
   })
 
   test('一项表单：标签、说明、错误、字数上限都连到控件上，下拉也一样', () => {
@@ -94,8 +103,8 @@ describe('服务端出的内容', () => {
     )
   })
 
-  test('确认危险操作：没有脚本时有一份能直接提交的表单', () => {
-    const h = html(
+  test('确认危险操作：不用脚本就有一份能展开、能提交的表单；同页两个互不串', () => {
+    const one = (
       <AlertDialog
         trigger="取消任务"
         title="取消这张任务？"
@@ -104,13 +113,23 @@ describe('服务端出的内容', () => {
         action="/ui/tasks/t1/cancel"
         fields={{ seq: '3' }}
         note={{ name: '_reason', label: '原因', limit: 200 }}
-      />,
+      />
     )
-    const fallback = /<noscript>(.*)<\/noscript>/s.exec(h)?.[1] ?? ''
-    expect(fallback).toContain('action="/ui/tasks/t1/cancel"')
-    expect(fallback).toContain('<input type="hidden" name="seq" value="3"/>')
-    expect(fallback).toContain('name="_reason"')
-    expect(fallback).toMatch(/type="submit"[^>]*>取消这张任务</)
+    const h = html(
+      <main>
+        {one}
+        {one}
+      </main>,
+    )
+    expect(h).toMatch(
+      /<details><summary [^>]*>取消任务<\/summary><form [^>]*action="\/ui\/tasks\/t1\/cancel"/,
+    )
+    expect(h).toContain('<input type="hidden" name="seq" value="3"/>')
+    expect(h).toMatch(/type="submit"[^>]*>取消这张任务</)
+    expect(h).not.toContain('<noscript')
+    const ids = [...h.matchAll(/<textarea [^>]*? id="([^"]+)"/g)].map((m) => m[1])
+    expect(new Set(ids).size).toBe(2)
+    for (const id of ids) expect(h).toContain(`for="${id}"`)
     expect(h).not.toMatch(/<style|style="/)
   })
 
@@ -131,7 +150,7 @@ describe('服务端出的内容', () => {
       />,
     )
     expect(radio).toMatch(/checked=""[^>]*value="push"|value="push"[^>]*checked=""/)
-    expect(radio).toContain('aria-describedby="kind-error"')
+    expect(radio).toContain('aria-describedby="')
     expect(
       html(<Segmented label="排列" items={[{ href: '?a', label: '四列', current: true }]} />),
     ).toContain('aria-current="page"')
@@ -147,6 +166,27 @@ describe('服务端出的内容', () => {
       ),
     ).toMatch(/<section aria-label="用量" tabindex="0"/i)
     expect(html(<Alert variant="danger" title="没有保存成" />)).toContain('role="alert"')
+  })
+})
+
+test('浏览器接管：选中写回原生的，出错退回原生的', () => {
+  // 另起一个进程：模拟浏览器要改全局变量，不能影响别的测试。
+  const run = Bun.spawnSync([process.execPath, `${import.meta.dir}/takeover.tsx`])
+  expect(run.stderr.toString()).toBe('')
+  expect(JSON.parse(run.stdout.toString())).toEqual({
+    接管: [true, true, true],
+    坏数据的没接管: false,
+    展开着的没接管: false,
+    原生的不进次序: [-1, 'true'],
+    初始: '停用的之后第一项',
+    名字取自标签: '交付约定',
+    选中后: { value: 'x\ny', shown: '两行', events: ['input', 'change'] },
+    外面改了选中: '停用的之后第一项',
+    外面改了选项: false,
+    必填没选: 'true',
+    提示后焦点: true,
+    弹窗: ['取消这张任务？', '/cancel'],
+    后来出错: { enhanced: false, tabIndex: 0, hidden: null },
   })
 })
 

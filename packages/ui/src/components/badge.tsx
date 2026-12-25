@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { cn } from '../cn.ts'
 
 const badgeVariants = cva(
-  'inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-border-strong px-2 py-0.5 text-note whitespace-nowrap',
+  'small-icons inline-flex w-fit shrink-0 items-center gap-1 rounded-full border border-border-strong px-2 py-0.5 text-note whitespace-nowrap',
   {
     variants: {
       variant: {

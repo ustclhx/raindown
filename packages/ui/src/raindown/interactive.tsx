@@ -1,19 +1,19 @@
 /** @jsxImportSource react */
-import { type AlertDialogProps, ConfirmFields } from '../components/alert-dialog.tsx'
-import { Button } from '../components/button.tsx'
-import { Disclosure } from '../components/disclosure.tsx'
+import { type AlertDialogProps, ConfirmDisclosure } from '../components/alert-dialog.tsx'
 import { type ControlProps, useControl } from '../components/field.tsx'
-import type { SelectControlProps } from '../components/select.tsx'
+import { NativeSelect, type NativeSelectProps } from '../components/select.tsx'
 import { Island } from '../island.tsx'
 
 export interface SelectProps
   extends ControlProps,
-    Pick<SelectControlProps, 'options' | 'defaultValue' | 'placeholder' | 'size'> {
+    Pick<NativeSelectProps, 'options' | 'defaultValue' | 'size'> {
+  /** 还没选时显示的字；给了它又没有默认值时，提交的是空字符串。必填时它不算选了。 */
+  placeholder?: string | undefined
   /** 只放布局类；默认占满一行。 */
   className?: string
 }
 
-/** 下拉。字段名和值与原生下拉一样；没有脚本时提交默认值。选项少、都要看得见时用 `RadioGroup`。 */
+/** 下拉。提交、校验、默认选中哪项都和原生下拉一样，没有脚本时就是原生下拉。选项少、都要看得见时用 `RadioGroup`。 */
 export function Select({
   options,
   defaultValue,
@@ -23,31 +23,23 @@ export function Select({
   ...own
 }: SelectProps) {
   return (
-    <Island
-      name="select"
-      className={className}
-      props={{ ...useControl(own), options, defaultValue, placeholder, size }}
-    />
+    <Island name="select" props={{ size }} native="covered" className={className}>
+      <NativeSelect
+        {...useControl(own)}
+        options={options}
+        defaultValue={defaultValue}
+        placeholder={placeholder}
+        size={size}
+      />
+    </Island>
   )
 }
 
-/** 确认危险操作：点按钮弹出说明，确认后提交表单。没有脚本时按钮换成原地展开的同一份表单。 */
+/** 确认危险操作：点按钮弹出说明，确认后提交表单。没有脚本时在原地展开同一份表单。自带表单，不能放进别的表单里。 */
 export function AlertDialog(props: AlertDialogProps) {
-  const { action, fields, note, confirm, confirmVariant = 'danger' } = props
   return (
-    <>
-      <Island name="alert-dialog" props={props} />
-      <noscript>
-        <Disclosure summary={props.trigger}>
-          <form method="post" action={action} className="flex flex-col items-start gap-3">
-            {props.description ? (
-              <p className="text-muted-foreground">{props.description}</p>
-            ) : null}
-            <ConfirmFields fields={fields} note={note} id={`inline-${note?.name ?? ''}`} />
-            <Button variant={confirmVariant}>{confirm}</Button>
-          </form>
-        </Disclosure>
-      </noscript>
-    </>
+    <Island name="alert-dialog" props={props} native="hidden" className="w-fit max-w-full">
+      <ConfirmDisclosure {...props} />
+    </Island>
   )
 }

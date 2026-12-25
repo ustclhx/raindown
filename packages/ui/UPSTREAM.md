@@ -8,7 +8,7 @@
 
 | 文件 | 来源 | 另外改了什么 |
 |---|---|---|
-| `alert-dialog.tsx` | `alert-dialog.tsx` | 合成一个组件，里面就是要提交的表单，可带一段要填的话；用 Base UI 的 Viewport 居中，内容长时能滚动 |
+| `alert-dialog.tsx` | `alert-dialog.tsx` | 合成一个组件，里面就是要提交的表单，可带一段要填的话；用 Base UI 的 Viewport 居中，内容长时能滚动；另有一份原地展开的，服务端先出它 |
 | `alert.tsx` | `alert.tsx` | 四种：说明、等你、做成了、出错；自带图标；只有出错时让读屏马上念 |
 | `badge.tsx` | `badge.tsx` | 颜色只表示状态；加了数量；不能点 |
 | `button.tsx` | `button.tsx` | 四种外观、两档高度、纯图标必须写名字；默认提交表单；加了样子是按钮的链接 |
@@ -21,7 +21,7 @@
 | `provider.tsx` | 自己写的 | 让 Base UI 不输出行内样式表 |
 | `radio-group.tsx` | 自己写的 | 原生元素，不用脚本 |
 | `segmented.tsx` | 自己写的 | 一组链接，不用脚本 |
-| `select.tsx` | `select.tsx` | 选项用数据传入，可分组；浮层在按钮下方，不对齐到选中项 |
+| `select.tsx` | `select.tsx` | 服务端先出原生下拉，始终由它提交和校验；Base UI 的只管显示和选择，选项从原生的读；浮层在按钮下方，不对齐到选中项 |
 | `table.tsx` | `table.tsx` | 外框能用键盘滚动，必须写这张表是什么；数字列靠右 |
 | `textarea.tsx` | `textarea.tsx` | 从 `Field` 取 id、说明、出错和字数上限 |
 

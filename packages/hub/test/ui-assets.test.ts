@@ -31,6 +31,18 @@ describe('没有构建', () => {
     expect(existsSync(home)).toBe(false)
   })
 
+  test('文件和清单对不上（构建中断过），拒绝启动', async () => {
+    const dir = temp()
+    const { files, versions } = uiAssets()
+    writeFileSync(join(dir, 'app.js'), files['app.js'])
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify(versions))
+    writeFileSync(join(dir, 'app.css'), files['app.css'])
+    expect(loadUiAssets(dir).ok).toBe(true)
+    writeFileSync(join(dir, 'app.css'), `${files['app.css']}a{}`)
+    const started = await runHub({ home: join(temp(), 'home'), port: 0, uiDist: dir })
+    expect(started).toMatchObject({ ok: false, error: { code: 'ui_not_built' } })
+  })
+
   test('清单在、文件缺了，也算没有构建', () => {
     const dir = temp()
     writeFileSync(join(dir, 'manifest.json'), '{"app.css":"a","app.js":"b"}')

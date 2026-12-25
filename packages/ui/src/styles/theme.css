@@ -159,8 +159,8 @@
 @custom-variant touch (@media (pointer: coarse));
 /* 一组链接里当前的那一个。 */
 @custom-variant current (&[aria-current="page"]);
-/* 浏览器没开脚本时的写法。 */
-@custom-variant noscript (@media (scripting: none));
+/* 浏览器接管成功后，原生的那一份怎么变（见 island.tsx）。 */
+@custom-variant enhanced ([data-enhanced] > &);
 
 /* 键盘焦点环：所有能点、能填的都用这一个。 */
 @utility focus-ring {
@@ -205,6 +205,14 @@
   }
 }
 
+/* 角标里的图标和 12 号字相称。 */
+@utility small-icons {
+  & > svg {
+    width: 12px;
+    height: 12px;
+  }
+}
+
 /* 下拉的浮层：和触发的按钮一样宽，放不下时自己滚动。 */
 @utility select-popup {
   min-width: var(--anchor-width);
@@ -225,23 +233,5 @@
     font-size: var(--text-body);
     line-height: var(--text-body--line-height);
     -webkit-font-smoothing: antialiased;
-  }
-
-  /*
-   * Base UI 随表单提交的隐藏输入框靠行内样式藏起来，内容安全策略不允许行内样式，所以在这里藏。
-   * 不能用 display: none，浏览器校验必填时要能定位到它。
-   */
-  [data-island] input[aria-hidden="true"] {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    border: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-    opacity: 0;
-    pointer-events: none;
   }
 }

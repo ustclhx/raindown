@@ -7,6 +7,7 @@ import {
   contrastProblems,
   dependencyProblems,
   importProblems,
+  pairProblems,
   ROOT,
   readSources,
   styleProblems,
@@ -76,7 +77,9 @@ describe('检查 1：谁能引用谁', () => {
   test('仓库里没有违规的引用和依赖', async () => {
     expect(sources.length).toBeGreaterThan(100)
     expect(importProblems(sources)).toEqual([])
-    expect(dependencyProblems(await readSources('packages/*/package.json'))).toEqual([])
+    expect(dependencyProblems(await readSources('{package.json,packages/*/package.json}'))).toEqual(
+      [],
+    )
   })
 
   test('写错会失败，并说明该怎么改', () => {
@@ -85,6 +88,10 @@ describe('检查 1：谁能引用谁', () => {
       '用 @raindown/ui 里的组件',
     )
     expect(one("import Check from 'lucide-react/icons/check'")).toContain('@raindown/ui 导出的图标')
+    expect(one(`const a = require("lucide-react")`)).toContain('@raindown/ui 导出的图标')
+    expect(one(`const a = await import('@base-ui/react/select')`)).toContain(
+      '用 @raindown/ui 里的组件',
+    )
     expect(one("import { cva } from 'class-variance-authority'")).toContain('只在 packages/ui 里用')
     expect(one("export { cn } from '@raindown/ui/client'")).toContain("只能写 from '@raindown/ui'")
     expect(one("import '../../../ui/src/cn.ts'")).toContain("只能写 from '@raindown/ui'")
@@ -100,6 +107,14 @@ describe('检查 1：谁能引用谁', () => {
         { path: 'packages/hub/package.json', text: '{"dependencies":{"@base-ui/react":"1.10.0"}}' },
       ]).join(),
     ).toContain('只有 packages/ui 能依赖它')
+    expect(
+      dependencyProblems([
+        {
+          path: 'packages/hub/package.json',
+          text: '{"dependencies":{"base":"npm:@base-ui/react@1.10.0"}}',
+        },
+      ]).join(),
+    ).toContain('依赖了 @base-ui/react')
   })
 })
 
@@ -141,12 +156,33 @@ describe('检查 2：样式只用现有的取值', () => {
       'bg-red-500',
       'text-lg',
     ])
+    const found = async (text: string) =>
+      (await classProblems(page(text), classesWithoutStyle)).join('\n')
+    expect(await found(`const a = cn({ 'p-5': on, 'p-4': off })`)).toContain('的类 p-5 没有样式')
+    expect(await found(`const bad = 'bg-red-500'; const a = <p className={bad} />`)).toContain(
+      'bg-red-500',
+    )
+    expect(
+      await found(`const L = { a: { icon: 'p-5' } }; const a = <p className={cn(L[x].icon)} />`),
+    ).toContain('p-5')
+    expect(await found(`import { cn as cx } from '@raindown/ui'; cx('p-5')`)).toContain('p-5')
+    expect(await found(`const cx = cn; const a = cx('p-5')`)).toContain('p-5')
+    expect(await found(`const a = <p className={\`p-4 w-[\${n}px]\`} />`)).toContain(
+      '拼了半个类名 w-[：这样生成不出样式，改成按情况写完整的类名',
+    )
+    expect(await found(`const a = <p className={'p-' + n} />`)).toContain('拼了半个类名 p-')
+    expect(one(`const a = <div {...{ style: { width: 1 } }} />`)).toContain('展开的属性里有 style')
+    expect(one(`const s = { style: x }; const a = <div {...s} />`)).toContain(
+      '展开的属性里有 style',
+    )
+    expect(one(`const a = <a href="#123">x</a>`)).toBe('')
   })
 })
 
 describe('检查 3：对比度', () => {
   test('深浅两套里的字、图标、焦点环、控件边框都看得清', () => {
     expect(contrastProblems(theme)).toEqual([])
+    expect(pairProblems(pages, theme)).toEqual([])
   })
 
   test('写错会失败，并说明该怎么改', () => {
@@ -160,14 +196,26 @@ describe('检查 3：对比度', () => {
     const dark = theme.replace('--color-icon: #7f848d', '--color-icon: #33363b')
     expect(contrastProblems(dark).join('\n')).toContain('深色的 icon')
     const extra = theme.replace('--color-ring:', '--color-pink: #ff00ff;\n    --color-ring:')
-    expect(contrastProblems(extra)).toEqual([expect.stringContaining('颜色 pink 没有登记')])
+    expect(contrastProblems(extra)).toEqual([
+      expect.stringContaining('颜色 pink 只有浅色'),
+      expect.stringContaining('颜色 pink 没有登记'),
+    ])
+    const only = theme.replace(
+      '--color-ring: #4d86f7',
+      '--color-pink: #ff00ff; --color-ring: #4d86f7',
+    )
+    expect(contrastProblems(only).join('\n')).toContain('颜色 pink 只有深色')
+    const pair = (c: string) => pairProblems(page(`const a = <p className="${c}" />`), theme)
+    expect(pair('p-4 text-card bg-card')).toHaveLength(2)
+    expect(pair('bg-card text-foreground hover:text-border')[0]).toContain('hover:text-border')
+    expect(pair('bg-primary text-primary-foreground')).toEqual([])
   })
 })
 
 describe('检查 4：搬入的组件登记了来源', () => {
   test('每个文件一行，不多不少', async () => {
-    const files = (await readSources('packages/ui/src/components/*')).map(
-      (f) => f.path.split('/').pop() as string,
+    const files = (await readSources('packages/ui/src/components/**/*')).map((f) =>
+      f.path.replace('packages/ui/src/components/', ''),
     )
     const markdown = await Bun.file(join(ROOT, 'packages/ui/UPSTREAM.md')).text()
     expect(files.length).toBeGreaterThan(10)
@@ -175,6 +223,15 @@ describe('检查 4：搬入的组件登记了来源', () => {
   })
 
   test('写错会失败，并说明该怎么改', () => {
+    expect(
+      upstreamProblems(
+        ['sub/a.tsx', 'b.tsx'],
+        '| `sub/a.tsx` |  | x |\n| `b.tsx` | x | y |\n| `b.tsx` | x | y |',
+      ),
+    ).toEqual([
+      expect.stringContaining('sub/a.tsx 没写全'),
+      expect.stringContaining('b.tsx 写了不止一行'),
+    ])
     expect(upstreamProblems(['tabs.tsx'], '| `old.tsx` | x | y |')).toEqual([
       expect.stringContaining('缺 tabs.tsx 一行'),
       expect.stringContaining('还列着 old.tsx'),
