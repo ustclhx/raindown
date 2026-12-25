@@ -51,7 +51,7 @@ export const Document = ({
   script?: boolean
   children: ReactNode
 }) => (
-  <html lang="zh-CN" data-ui="">
+  <html lang="zh-CN">
     <head>
       <meta charSet="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />

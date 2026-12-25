@@ -5,7 +5,7 @@ import { Island } from '../island.tsx'
 
 export interface SelectProps
   extends ControlProps,
-    Pick<NativeSelectProps, 'options' | 'defaultValue' | 'size'> {
+    Pick<NativeSelectProps, 'options' | 'defaultValue'> {
   /** 还没选时显示的字；给了它又没有默认值时，提交的是空字符串。必填时它不算选了。 */
   placeholder?: string | undefined
   /**
@@ -22,19 +22,17 @@ export function Select({
   options,
   defaultValue,
   placeholder,
-  size,
   dependsOn,
   className,
   ...own
 }: SelectProps) {
   return (
-    <Island name="select" props={{ size }} native="covered" className={className}>
+    <Island name="select" props={{}} native="covered" className={className}>
       <NativeSelect
         {...useControl(own)}
         options={options}
         defaultValue={defaultValue}
         placeholder={placeholder}
-        size={size}
         dependsOn={dependsOn}
       />
     </Island>

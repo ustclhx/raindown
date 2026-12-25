@@ -1,7 +1,7 @@
 import type { FC } from 'react'
 import { BLOCKED_LABEL } from '../inbox/words.ts'
 
-/** 几处页面共用的小块：时间、输出片段、任务停下来的原因、知识页的地址。 */
+/** 几处页面共用的小块：时间、任务停下来的原因、知识页的地址。 */
 
 export const REASON_LABEL: Record<string, string> = {
   ...BLOCKED_LABEL,
@@ -36,16 +36,6 @@ export const Time: FC<{ iso: string; now: number }> = ({ iso, now }) => (
     {relativeTime(iso, now)}
   </time>
 )
-
-export const Snippet: FC<{ text: string }> = ({ text }) => {
-  const lines = text.split('\n').length
-  return (
-    <details className="snippet">
-      <summary>输出片段 · {lines} 行</summary>
-      <pre>{text}</pre>
-    </details>
-  )
-}
 
 /** 知识页"需要整理"。 */
 export const KB_PATROL = '/ui/knowledge/patrol'

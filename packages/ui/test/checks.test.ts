@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { classesWithoutStyle } from '../../../scripts/build-ui.ts'
 import {
-  classesIn,
   classProblems,
   contrastProblems,
   dependencyProblems,
@@ -17,16 +16,12 @@ import {
 
 /** 每条检查先查仓库，再拿故意写错的样例证明它会失败（redesign-web-ui D8）。 */
 
-const HUB_CSS = 'packages/hub/src/ui/static/app.css'
 const sources = await readSources('packages/*/src/**/*.{ts,tsx}')
 const pages = sources.filter(
   (f) => f.path.startsWith('packages/ui/') || f.path.startsWith('packages/hub/src/ui/'),
 )
 const theme = await Bun.file(join(ROOT, THEME_PATH)).text()
 const page = (text: string, path = 'packages/hub/src/ui/sample.tsx') => [{ path, text }]
-
-/** 欠账：旧页面上只作记号、旧样式表里也没有样式的类。换掉一页就删掉它的，不许加。 */
-const OLD_MARKERS: string[] = []
 
 describe('检查 1：谁能引用谁', () => {
   test('仓库里没有违规的引用和依赖', async () => {
@@ -77,20 +72,11 @@ describe('检查 2：样式只用现有的取值', () => {
   test('仓库里没有颜色字面量、任意值、行内样式、confirm()，也没有多出来的样式表', async () => {
     expect(styleProblems(pages)).toEqual([])
     const sheets = await readSources('packages/{ui,hub}/src/**/*.css')
-    expect(sheets.map((s) => s.path).sort()).toEqual([HUB_CSS, THEME_PATH])
+    expect(sheets.map((s) => s.path).sort()).toEqual([THEME_PATH])
   })
 
   test('用到的类都能生成出样式', async () => {
-    const css = (await Bun.file(join(ROOT, HUB_CSS)).text()).replace(/\/\*[\s\S]*?\*\//g, '')
-    const old = [...css.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1] as string)
-    expect(
-      await classProblems(pages, classesWithoutStyle, new Set([...old, ...OLD_MARKERS])),
-    ).toEqual([])
-  })
-
-  test('欠账里的类都还有页面在用', () => {
-    const used = new Set(pages.flatMap(classesIn))
-    expect(OLD_MARKERS.filter((c) => !used.has(c))).toEqual([])
+    expect(await classProblems(pages, classesWithoutStyle)).toEqual([])
   })
 
   test('写错会失败，并说明该怎么改', async () => {

@@ -211,6 +211,7 @@ export function createBoard(deps: BoardDeps) {
         }}
       />,
       o.status,
+      o.workspace === null ? itemsIn('waiting_you', board).length : undefined,
     )
   }
 

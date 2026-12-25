@@ -3,7 +3,6 @@ import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   AppShell,
-  type AppShellProps,
   Checkbox,
   CopyBlock,
   DiffView,
@@ -24,6 +23,7 @@ import {
   TaskRows,
   TextLink,
 } from '../src/index.ts'
+import type { AppShellProps } from '../src/raindown/app-shell.tsx'
 
 const html = (node: ReactNode) => renderToStaticMarkup(node)
 

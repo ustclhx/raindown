@@ -22,13 +22,7 @@ export interface SelectGroup {
   options: SelectOption[]
 }
 
-type Size = 'default' | 'sm'
-const look = (size: Size = 'default') =>
-  cn(
-    controlLook,
-    'cursor-pointer text-left',
-    size === 'sm' ? 'h-control-sm text-note touch:text-note' : 'h-control touch:h-touch',
-  )
+const look = cn(controlLook, 'h-control cursor-pointer text-left touch:h-touch')
 
 const isGroup = (o: SelectOption | SelectGroup): o is SelectGroup => 'options' in o
 const option = (o: SelectOption) => (
@@ -41,7 +35,6 @@ export interface NativeSelectProps extends ReturnType<typeof useControl> {
   options: (SelectOption | SelectGroup)[]
   defaultValue?: string | undefined
   placeholder?: string | undefined
-  size?: Size | undefined
   dependsOn?: string | undefined
 }
 
@@ -50,7 +43,6 @@ export function NativeSelect({
   options,
   defaultValue,
   placeholder,
-  size,
   dependsOn,
   ...control
 }: NativeSelectProps) {
@@ -61,7 +53,7 @@ export function NativeSelect({
         {...control}
         defaultValue={defaultValue}
         data-depends-on={dependsOn}
-        className={cn(look(size), 'appearance-none truncate pr-8')}
+        className={cn(look, 'appearance-none truncate pr-8')}
       >
         {placeholder === undefined ? null : (
           <option value="" hidden={control.required} data-placeholder="">
@@ -151,12 +143,8 @@ declare const MutationObserver: new (
   callback: () => void,
 ) => { observe(target: unknown, options: object): void; disconnect(): void }
 
-export interface SelectControlProps {
-  size?: Size | undefined
-}
-
 /** 浏览器里接管后显示的那一份：只管显示和选择，选中什么写回原生下拉。 */
-export function SelectControl({ size, native }: SelectControlProps & { native: NativeElement }) {
+export function SelectControl({ native }: { native: NativeElement }) {
   const select = native.querySelector('select') as unknown as NativeSelectElement
   const trigger = useRef<HTMLButtonElement>(null)
   const [state, setState] = useState(() => read(select))
@@ -239,11 +227,7 @@ export function SelectControl({ size, native }: SelectControlProps & { native: N
         aria-describedby={select.getAttribute('aria-describedby') ?? undefined}
         aria-required={select.required || undefined}
         aria-invalid={missing || select.getAttribute('aria-invalid') === 'true' || undefined}
-        className={cn(
-          look(size),
-          'flex items-center justify-between gap-2',
-          size === 'sm' && 'touch-target',
-        )}
+        className={cn(look, 'flex items-center justify-between gap-2')}
       >
         <SelectPrimitive.Value
           className={cn('min-w-0 truncate', selected?.placeholder && 'text-muted-foreground')}

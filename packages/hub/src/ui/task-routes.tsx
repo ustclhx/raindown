@@ -188,8 +188,11 @@ export interface UiGate {
   sameOrigin(c: Context): boolean
   /** 没有有效会话时的页面（提示运行 `raindown ui`，不含任何任务内容）。 */
   login(c: Context): Response | Promise<Response>
-  /** 出一整页：外壳要的数据（等你的数量、项目名单）由它统一取，页面不用管。 */
-  page(c: Context, node: ReactNode, status?: number): Promise<Response>
+  /**
+   * 出一整页：外壳要的数据（等你的数量、项目名单）由它统一取，页面不用管。
+   * 这一页自己已经读了全部项目的看板时，用 `waiting` 带上等你的数量，不再读一遍。
+   */
+  page(c: Context, node: ReactNode, status?: number, waiting?: number): Promise<Response>
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']

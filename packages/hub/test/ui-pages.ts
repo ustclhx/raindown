@@ -41,8 +41,6 @@ export interface UiPage {
   route: string | null
   /** 导航标出哪一项；登录页没有导航，为 null。 */
   section: Section | null
-  /** 归第 2 组哪一项换。 */
-  group: '2.1' | '2.2' | '2.3' | '2.4' | '2.5' | '2.6' | '2.7'
   /** 打开它，返回页面的 HTML；`url` 是能在浏览器里直接打开的地址，交表单才有的为 null。 */
   open: (w: PageWorld) => Promise<{ status: number; html: string; url: string | null }>
 }
@@ -414,13 +412,12 @@ const rejected =
   }
 
 const pages = (
-  group: UiPage['group'],
   section: Section | null,
   list: [name: string, route: string | null, open: UiPage['open']][],
-): UiPage[] => list.map(([name, route, open]) => ({ name, route, section, group, open }))
+): UiPage[] => list.map(([name, route, open]) => ({ name, route, section, open }))
 
 export const PAGES: UiPage[] = [
-  ...pages('2.1', '看板', [
+  ...pages('看板', [
     ['board', 'GET /ui/board', page('/ui/board')],
     ['board-list', 'GET /ui/board', page('/ui/board?layout=list')],
     ['board-columns', 'GET /ui/board', page('/ui/board?layout=columns')],
@@ -436,7 +433,7 @@ export const PAGES: UiPage[] = [
     ['board-platform', 'GET /ui/board', page('/ui/board?layout=list&item=pg-ask')],
     ['board-gone', 'GET /ui/board', page('/ui/board?layout=list&item=nope')],
   ]),
-  ...pages('2.2', '看板', [
+  ...pages('看板', [
     ['task-new', 'GET /ui/tasks/new', page('/ui/tasks/new')],
     ['task-todo', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.todo}`)],
     ['task-review', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.review}`)],
@@ -504,7 +501,7 @@ export const PAGES: UiPage[] = [
       })),
     ],
   ]),
-  ...pages('2.3', '项目', [
+  ...pages('项目', [
     ['projects', 'GET /ui/projects', page('/ui/projects')],
     ['project-new', 'GET /ui/projects/new', page('/ui/projects/new')],
     ['project', 'GET /ui/projects/:id', page('/ui/projects/product-res')],
@@ -540,7 +537,7 @@ export const PAGES: UiPage[] = [
       })),
     ],
   ]),
-  ...pages('2.3', '日报', [
+  ...pages('日报', [
     ['report', 'GET /ui/reports/:date', page(`/ui/reports/${dec(21)}`)],
     ['report-empty', 'GET /ui/reports/:date', page(`/ui/reports/${dec(10)}`)],
     ['report-missing', 'GET /ui/reports/:date', page('/ui/reports/nope')],
@@ -550,11 +547,11 @@ export const PAGES: UiPage[] = [
       async (w) => ({ status: w.noReport.status, html: w.noReport.html, url: null }),
     ],
   ]),
-  ...pages('2.3', '项目', [
+  ...pages('项目', [
     ['outcome', 'GET /ui/outcomes/:id', page((i) => `/ui/outcomes/${i.outcome}`)],
     ['outcome-missing', 'GET /ui/outcomes/:id', page('/ui/outcomes/nope')],
   ]),
-  ...pages('2.4', 'bot 和角色', [
+  ...pages('bot 和角色', [
     ['roles', 'GET /ui/roles', page('/ui/roles')],
     ['role-new', 'GET /ui/roles/new/start', page('/ui/roles/new/start')],
     ['role', 'GET /ui/roles/:id', page('/ui/roles/bot')],
@@ -601,7 +598,7 @@ export const PAGES: UiPage[] = [
       })),
     ],
   ]),
-  ...pages('2.5', 'bot 和角色', [
+  ...pages('bot 和角色', [
     ...BOT_PAGES,
     ['bot-sync-rejected', 'POST /ui/bots/:id/sync', rejected('/ui/bots/nope/sync')],
     [
@@ -610,7 +607,7 @@ export const PAGES: UiPage[] = [
       rejected('/ui/bots/nope/accept-empty'),
     ],
   ]),
-  ...pages('2.6', '知识', [
+  ...pages('知识', [
     ['knowledge', 'GET /ui/knowledge', page('/ui/knowledge')],
     ['knowledge-search', 'GET /ui/knowledge', page('/ui/knowledge?q=上线')],
     ['knowledge-tier', 'GET /ui/knowledge/:tier', page('/ui/knowledge/norms')],
@@ -693,6 +690,6 @@ export const PAGES: UiPage[] = [
       page((i) => `/ui/suggestions/${i.kbExternal}`),
     ],
   ]),
-  ...pages('2.7', '看板', INBOX_PAGES),
-  ...pages('2.7', null, LOGIN_PAGES),
+  ...pages('看板', INBOX_PAGES),
+  ...pages(null, LOGIN_PAGES),
 ]

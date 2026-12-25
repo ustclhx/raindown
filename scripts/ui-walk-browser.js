@@ -23,7 +23,7 @@ const check = ({ phone, name }) => {
       'a, button, input, select, textarea, summary, [role=button], [role=combobox]',
     )) {
       if (
-        el.closest('[data-legacy], .sr-only, [inert]') ||
+        el.closest('.sr-only, [inert]') ||
         el.disabled ||
         !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
       )

@@ -4,7 +4,7 @@
  *
  *   bun scripts/ui-walk.ts                       全部页面
  *   bun scripts/ui-walk.ts board task-review     只走这几页（名字见 packages/hub/test/ui-pages.ts）
- *   bun scripts/ui-walk.ts 2.3                   只走第 2 组某一项的页面
+ *   bun scripts/ui-walk.ts 知识                  只走导航里某一项的页面
  *   bun scripts/ui-walk.ts --serve               只起演示环境，自己打开看；一直开着，按 Ctrl+C 或结束进程才停
  *   … --out <目录>                               截图放哪儿，缺省 /tmp/rd-ui-shots/walk
  *
@@ -39,9 +39,11 @@ function usage(message: string): never {
 function choose(words: string[]): UiPage[] {
   if (words.length === 0) return PAGES
   return words.flatMap((w) => {
-    const hit = PAGES.filter((p) => p.name === w || p.group === w)
+    const hit = PAGES.filter((p) => p.name === w || p.section === w)
     if (hit.length === 0)
-      usage(`没有叫 ${w} 的页面。可以写：${PAGES.map((p) => p.name).join('、')}，或 2.1 到 2.7`)
+      usage(
+        `没有叫 ${w} 的页面。可以写：${PAGES.map((p) => p.name).join('、')}，或导航里的一项：${[...new Set(PAGES.flatMap((p) => p.section ?? []))].join('、')}`,
+      )
     return hit
   })
 }
