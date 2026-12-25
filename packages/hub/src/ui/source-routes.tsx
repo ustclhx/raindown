@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import {
@@ -27,7 +26,6 @@ import {
   wakeSecretPath,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
-import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { probeFacts } from '../data/facts.ts'
 import type { ObservationsStore } from '../data/observations.ts'
@@ -49,6 +47,7 @@ import {
 } from './forms.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
 import { loadProjectNames } from './project-names.ts'
+import { page } from './render.ts'
 import { ReportNotFoundPage, ReportPage } from './report-views.tsx'
 import {
   emptyProjectForm,
@@ -119,8 +118,6 @@ export interface SourcePagesDeps {
   /** 决策成效（add-decision-outcomes 第 7 节）：项目页顶部与日报页的成效一节。没接上时不显示。 */
   outcomes?: Pick<OutcomePages, 'project' | 'report'>
 }
-
-const page = (node: unknown) => html`<!doctype html>${node}`
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
 

@@ -7,7 +7,9 @@ import {
   PRINCIPAL_CAPABILITY_TEXT,
 } from '@raindown/core'
 import { Glob } from 'bun'
+import { createElement } from 'react'
 import { ProjectNames } from '../src/ui/project-names.ts'
+import { fragment } from '../src/ui/render.ts'
 import { WizardPage } from '../src/ui/role-views.tsx'
 import { visibleText } from './web-wording.ts'
 
@@ -21,9 +23,9 @@ const ROOT = join(import.meta.dir, '..', '..', '..')
 const files = (pattern: string) => [...new Glob(pattern).scanSync({ cwd: ROOT })]
 
 describe('能力名只有一处', () => {
-  test('角色表单每一项必须显示核心给这项能力的名字', async () => {
-    const html = String(
-      await WizardPage({
+  test('角色表单每一项必须显示核心给这项能力的名字', () => {
+    const html = fragment(
+      createElement(WizardPage, {
         model: {
           values: {
             id: '',

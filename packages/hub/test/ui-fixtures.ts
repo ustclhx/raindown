@@ -11,6 +11,7 @@ import { createTrialService } from '../src/principals/trial.ts'
 import { deliveryEnv, type Env } from './delivery-fixtures.ts'
 import { commitPrincipals } from './roles-fixtures.ts'
 import { testToken } from './server-fixtures.ts'
+import { tidyHtml } from './tidy-html.ts'
 
 /**
  * 看板与任务页测试的环境（add-delivery-tasks 第 7B 节）：在第 4 节的交付环境上另挂一个只有 `/ui`
@@ -101,7 +102,7 @@ export async function uiEnv(
     const res = await ui.request(path, {
       headers: { Host: HOST, ...(cookies.length > 0 ? { Cookie: cookies.join('; ') } : {}) },
     })
-    return { res, status: res.status, html: await res.text() }
+    return { res, status: res.status, html: tidyHtml(await res.text()) }
   }
 
   /** 以 multipart 表单 POST；`origin: null` 不带 Origin，`cookie: null` 不带会话。 */
@@ -123,7 +124,7 @@ export async function uiEnv(
     return {
       res,
       status: res.status,
-      html: await res.text(),
+      html: tidyHtml(await res.text()),
       location: res.headers.get('location'),
     }
   }
@@ -222,7 +223,7 @@ export const unescapeHtml = (s: string) =>
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
     .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
+    .replace(/&#x27;|&#39;/g, "'")
     .replaceAll('&#47;', '/')
     .replaceAll('&amp;', '&')
 

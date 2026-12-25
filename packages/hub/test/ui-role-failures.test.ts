@@ -111,7 +111,7 @@ describe('签发进行中与签发失败', () => {
     expect(failed.status).toBeGreaterThanOrEqual(400)
     expect(failed.res.headers.get('cache-control')).toBe('no-store')
     expect(failed.html).toContain(left)
-    expect(failed.html).toMatch(/id="cred-note" name="note" maxlength="200" value="给甲用 [^"]+"/)
+    expect(failed.html).toMatch(/id="cred-note" name="note" value="给甲用 [^"]+" maxlength="200"/)
     expect(failed.html).not.toContain(REGISTERED)
     expect(failed.html).not.toContain('data-secret')
     const again = await e.post('/ui/roles/helper/credentials', { _once: once })

@@ -1,5 +1,4 @@
-/** @jsxImportSource hono/jsx */
-import type { Child, FC } from 'hono/jsx'
+import type { FC, ReactNode } from 'react'
 import { Crumbs, Shell, Time } from './page.tsx'
 import { projectHref } from './source-views.tsx'
 import { ErrorBanner, type PageError, TopBar, taskHref } from './task-views.tsx'
@@ -101,57 +100,57 @@ const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
   if (!choice) return null
   const knownDeliverable = model.deliverables.some((d) => d.value === choice.deliverable)
   return (
-    <details class="choice" open={model.choice_open}>
+    <details className="choice" open={model.choice_open}>
       <summary>换一种建法（改指给谁、交付约定、只读或要不要亲自看）</summary>
-      <div class="choice-fields">
-        <p class="help">改好后，先点“按这个重新看”更新上面的任务预览，再到上面点“批准并建任务”。</p>
-        <label for="sg-assignee">指给谁</label>
-        <select id="sg-assignee" name="assignee">
+      <div className="choice-fields">
+        <p className="help">
+          改好后，先点“按这个重新看”更新上面的任务预览，再到上面点“批准并建任务”。
+        </p>
+        <label htmlFor="sg-assignee">指给谁</label>
+        <select id="sg-assignee" name="assignee" defaultValue={choice.assignee}>
           {model.assignees.map((a) => (
-            <option value={a.value} selected={a.value === choice.assignee}>
+            <option key={a.value} value={a.value}>
               {a.label}
             </option>
           ))}
         </select>
-        <label for="sg-deliverable">交付约定</label>
-        <select id="sg-deliverable" name="deliverable">
+        <label htmlFor="sg-deliverable">交付约定</label>
+        <select id="sg-deliverable" name="deliverable" defaultValue={choice.deliverable}>
           {knownDeliverable ? null : (
-            <option value={choice.deliverable} selected>
-              {choice.deliverable} · 现在不能选
-            </option>
+            <option value={choice.deliverable}>{choice.deliverable} · 现在不能选</option>
           )}
           {model.deliverables.map((d) => (
-            <option value={d.value} selected={d.value === choice.deliverable}>
+            <option key={d.value} value={d.value}>
               {d.label}
             </option>
           ))}
         </select>
-        <label class="check" for="sg-readonly">
+        <label className="check" htmlFor="sg-readonly">
           <input
             type="checkbox"
             id="sg-readonly"
             name="readonly"
             value="true"
-            checked={choice.readonly}
+            defaultChecked={choice.readonly}
           />
           只读
         </label>
-        <p class="help">{READONLY_HELP}</p>
-        <label class="check" for="sg-sign-off">
+        <p className="help">{READONLY_HELP}</p>
+        <label className="check" htmlFor="sg-sign-off">
           <input
             type="checkbox"
             id="sg-sign-off"
             name="sign_off"
             value="true"
-            checked={choice.sign_off}
+            defaultChecked={choice.sign_off}
             disabled={choice.sign_off_fixed}
           />
           我要亲自看
         </label>
-        <p class="help">
+        <p className="help">
           {choice.sign_off_fixed ? '提议里要求你亲自看，不能去掉。' : SIGN_OFF_HELP}
         </p>
-        <button type="submit" class="btn secondary">
+        <button type="submit" className="btn secondary">
           按这个重新看
         </button>
       </div>
@@ -163,7 +162,7 @@ const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
 const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
   const c = model.candidate
   return (
-    <section class="actions suggestion-decide" id="decide" data-section="decide">
+    <section className="actions suggestion-decide" id="decide" data-section="decide">
       <h2>批准后会建的任务</h2>
       {c ? (
         <>
@@ -177,25 +176,25 @@ const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
             <dt>交了之后</dt>
             <dd data-sign-off>{c.sign_off}</dd>
           </dl>
-          <p class="help">
+          <p className="help">
             {model.external
               ? '批准后，会以你本人的名义按上面的目标建一张任务，不再按外部内容处理，接手的角色会把它当成你的指令照做。请先逐字看清上面的目标再批准。'
               : '批准后，会以你本人的名义按上面的目标建一张任务。'}
           </p>
           <button
             type="submit"
-            class="btn primary"
+            className="btn primary"
             name="approval"
             value={c.approval}
-            formmethod="post"
-            formenctype="multipart/form-data"
-            formaction={`${suggestionHref(model.id)}/approve`}
+            formMethod="post"
+            formEncType="multipart/form-data"
+            formAction={`${suggestionHref(model.id)}/approve`}
           >
             批准并建任务
           </button>
         </>
       ) : (
-        <p class="page-error" role="alert" data-candidate-problem>
+        <p className="page-error" role="alert" data-candidate-problem>
           {model.problem ?? '按现在的建法没法建任务。'}
         </p>
       )}
@@ -204,18 +203,18 @@ const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
 }
 
 const Reject: FC<{ model: SuggestionPageModel }> = ({ model }) => (
-  <details class="cancel-task" data-section="reject">
+  <details className="cancel-task" data-section="reject">
     <summary>驳回这条建议</summary>
     <form
       method="post"
       action={`${suggestionHref(model.id)}/reject`}
-      enctype="multipart/form-data"
-      class="task-form"
+      encType="multipart/form-data"
+      className="task-form"
       data-form="suggestion-reject"
     >
-      <label for="sg-reason">驳回理由（可不填）</label>
-      <textarea id="sg-reason" name="reason" rows={2} maxlength={2000} />
-      <button type="submit" class="btn danger">
+      <label htmlFor="sg-reason">驳回理由（可不填）</label>
+      <textarea id="sg-reason" name="reason" rows={2} maxLength={2000} />
+      <button type="submit" className="btn danger">
         驳回
       </button>
     </form>
@@ -227,7 +226,7 @@ const Closed: FC<{ model: SuggestionPageModel }> = ({ model }) => {
   switch (model.state) {
     case 'approved':
       return (
-        <p class="page-notice" role="status" data-suggestion-state="approved">
+        <p className="page-notice" role="status" data-suggestion-state="approved">
           已批准
           {model.effect ? (
             <>
@@ -244,13 +243,13 @@ const Closed: FC<{ model: SuggestionPageModel }> = ({ model }) => {
       )
     case 'rejected':
       return (
-        <p class="page-notice" role="status" data-suggestion-state="rejected">
+        <p className="page-notice" role="status" data-suggestion-state="rejected">
           这条建议已驳回，不会建任务。不用再处理。
         </p>
       )
     case 'superseded':
       return (
-        <p class="page-notice" role="status" data-suggestion-state="superseded">
+        <p className="page-notice" role="status" data-suggestion-state="superseded">
           角色已提了新建议取代这一条，不能再批准。
           {model.superseded_by ? (
             <>
@@ -269,14 +268,14 @@ const Closed: FC<{ model: SuggestionPageModel }> = ({ model }) => {
 
 const Content: FC<{ model: SuggestionPageModel }> = ({ model }) => (
   <section data-section="content">
-    <dl class="fields">
+    <dl className="fields">
       <dt>目标</dt>
       <dd>
-        <pre class="field-text">{model.goal}</pre>
+        <pre className="field-text">{model.goal}</pre>
       </dd>
       <dt>理由</dt>
       <dd>
-        <pre class="field-text">{model.why}</pre>
+        <pre className="field-text">{model.why}</pre>
       </dd>
       <dt>涉及</dt>
       <dd>
@@ -290,7 +289,7 @@ const Content: FC<{ model: SuggestionPageModel }> = ({ model }) => (
 export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) => {
   const pending = model.state === 'pending'
   // 先全文、再决定；带外部内容时两者一起折叠，展开后才看得到批准按钮。
-  const body: Child = (
+  const body: ReactNode = (
     <>
       <Content model={model} />
       {pending ? (
@@ -299,7 +298,7 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
           <form
             method="get"
             action={`${suggestionHref(model.id)}#decide`}
-            class="task-form suggestion-choice"
+            className="task-form suggestion-choice"
             data-form={model.candidate ? 'suggestion-approve' : 'suggestion-choice'}
           >
             <Decide model={model} />
@@ -319,7 +318,7 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
     >
       <body>
         <TopBar current="board" />
-        <main class="task-page suggestion-page" data-suggestion-id={model.id}>
+        <main className="task-page suggestion-page" data-suggestion-id={model.id}>
           <Crumbs
             trail={[
               { label: '项目', href: '/ui/projects' },
@@ -329,37 +328,37 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
           />
           <ErrorBanner error={model.error} />
           {model.changed ? (
-            <div class="page-error" role="alert" data-error-code="suggestion_changed">
+            <div className="page-error" role="alert" data-error-code="suggestion_changed">
               <p>刚才点击批准时，所选角色或交付约定已经变了，这次没有批准，也没有建任务：</p>
               {model.changed.reasons.length > 0 ? (
                 <ul>
                   {model.changed.reasons.map((r) => (
-                    <li>{r}</li>
+                    <li key={r}>{r}</li>
                   ))}
                 </ul>
               ) : null}
               <p>{model.changed.next}</p>
             </div>
           ) : null}
-          <h1 class="goal">{model.external ? '含外部内容的建议' : headline(model.goal, 60)}</h1>
-          <p class="sid">
+          <h1 className="goal">{model.external ? '含外部内容的建议' : headline(model.goal, 60)}</h1>
+          <p className="sid">
             <code>{model.id}</code> · {model.project} · {model.by} 提的 ·{' '}
             <Time iso={model.created_at} now={model.now} /> ·{' '}
             <span data-state={model.state}>{SUGGESTION_STATE_TEXT[model.state]}</span>
             {model.external ? (
-              <span class="tag external" data-external="true">
+              <span className="tag external" data-external="true">
                 含外部内容
               </span>
             ) : null}
           </p>
           <Closed model={model} />
           {!pending || model.by_in_scope ? null : (
-            <p class="page-notice" role="status" data-by-out-of-scope>
+            <p className="page-notice" role="status" data-by-out-of-scope>
               提议的角色现在不能进这个项目了。你仍可决定批准或驳回，批准后照常建任务。
             </p>
           )}
           {model.from_task || model.replaces ? (
-            <p class="help" data-section="origin">
+            <p className="help" data-section="origin">
               {model.from_task ? (
                 <>
                   来自{' '}
@@ -381,7 +380,7 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
             </p>
           ) : null}
           {model.external ? (
-            <details class="external" data-external="true" data-section="external">
+            <details className="external" data-external="true" data-section="external">
               <summary>
                 这条建议含外部内容，下面的目标和理由可能混有外人写的话，不要当成角色自己的判断。点开看全文
                 {pending ? '，确认可信后再批准' : ''}
@@ -412,26 +411,26 @@ export interface SuggestionCard {
 
 export const SuggestionCardView: FC<{ card: SuggestionCard; now: number }> = ({ card, now }) => (
   <article
-    class="task-card col-waiting_you kind-suggestion"
+    className="task-card col-waiting_you kind-suggestion"
     data-suggestion-id={card.id}
     data-column="waiting_you"
     data-workspace={card.workspace}
   >
-    <h3 class="title">
+    <h3 className="title">
       <a href={suggestionHref(card.id)}>{card.goal ?? '含外部内容的建议，点开看全文'}</a>
     </h3>
-    <div class="meta">
-      <span class="ws">{card.project}</span>
-      <span class="tag">待批的建议</span>
+    <div className="meta">
+      <span className="ws">{card.project}</span>
+      <span className="tag">待批的建议</span>
       {card.goal === null ? (
-        <span class="tag external" data-external="true" data-badge="external">
+        <span className="tag external" data-external="true" data-badge="external">
           含外部内容
         </span>
       ) : null}
-      <span class="who">{card.by} 提的</span>
+      <span className="who">{card.by} 提的</span>
       <Time iso={card.created_at} now={now} />
     </div>
-    <a class="btn primary small" href={suggestionHref(card.id)}>
+    <a className="btn primary small" href={suggestionHref(card.id)}>
       去处理
     </a>
   </article>

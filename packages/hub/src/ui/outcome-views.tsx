@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   CUT_ON_LABEL,
   CUT_REASON_WORDS,
@@ -15,7 +14,7 @@ import {
   VERDICT_LABEL,
   withoutDate,
 } from '@raindown/core'
-import type { FC } from 'hono/jsx'
+import type { FC } from 'react'
 import type { DecisionLine, DecisionPresence } from '../outcomes/preview.ts'
 import { outcomePagePath, projectPagePath } from '../reports/outcomes.ts'
 import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
@@ -40,11 +39,11 @@ const suggestionHref = (id: string) => `/ui/suggestions/${encodeURIComponent(id)
 /** 结论小标：达标、未达标、证据不足、观察中，各有文字，颜色只是辅助。 */
 const VerdictTag: FC<{ o: Pick<OutcomeSummaryView, 'verdict' | 'late'> }> = ({ o }) => (
   <>
-    <span class="verdict" data-verdict={o.verdict ?? 'pending'}>
+    <span className="verdict" data-verdict={o.verdict ?? 'pending'}>
       {o.verdict === undefined ? '观察中' : VERDICT_LABEL[o.verdict]}
     </span>
     {o.late ? (
-      <span class="verdict" data-verdict="late">
+      <span className="verdict" data-verdict="late">
         补判
       </span>
     ) : null}
@@ -84,7 +83,7 @@ const Progress: FC<{ p: OutcomeProgress; tail?: string }> = ({ p, tail }) => (
     {p.warn ? (
       <>
         ；
-        <span class="outcome-warn" data-warn>
+        <span className="outcome-warn" data-warn>
           {p.warn}
         </span>
       </>
@@ -127,36 +126,36 @@ export const ProjectOutcomes: FC<{ model: ProjectOutcomesModel }> = ({ model }) 
     (model.unfixable ?? []).length === 0 &&
     (model.toFix ?? []).length === 0
   return (
-    <section data-section="outcomes" class="outcomes">
+    <section data-section="outcomes" className="outcomes">
       <h2>成效</h2>
       {focus ? (
-        <div class="outcome-focus" data-focus={focus.view.id}>
+        <div className="outcome-focus" data-focus={focus.view.id}>
           <p>
             <PendingHead v={focus.view} />
           </p>
           <p>{webWording(withoutTitle(focus.view))}</p>
-          <p class="outcome-next" data-next-judge>
+          <p className="outcome-next" data-next-judge>
             <b>{focus.next}</b>
           </p>
-          <p class="meta" data-progress>
+          <p className="meta" data-progress>
             <Progress p={focus.progress} />
           </p>
         </div>
       ) : null}
       {empty ? (
-        <p class="empty-note" data-empty="outcomes">
+        <p className="empty-note" data-empty="outcomes">
           {model.emptyText} <a href={OUTCOMES_DOC}>怎么写成效目标</a>
         </p>
       ) : null}
       {rest.length > 0 ? (
         <>
           <h3>其余观察中</h3>
-          <ul class="samples" data-list="pending">
+          <ul className="samples" data-list="pending">
             {rest.map((l) => (
-              <li data-outcome={l.view.id}>
+              <li key={l.view.id} data-outcome={l.view.id}>
                 <PendingHead v={l.view} />
-                <span class="outcome-goal">{webWording(withoutTitle(l.view))}</span>
-                <span class="meta" data-progress>
+                <span className="outcome-goal">{webWording(withoutTitle(l.view))}</span>
+                <span className="meta" data-progress>
                   {l.next} · <Progress p={l.progress} />
                 </span>
               </li>
@@ -165,18 +164,18 @@ export const ProjectOutcomes: FC<{ model: ProjectOutcomesModel }> = ({ model }) 
         </>
       ) : null}
       {unreadable ? (
-        <p class="help" data-unfixable="unknown">
+        <p className="help" data-unfixable="unknown">
           暂时读不到知识库或数据源设置，无法检查有哪些成效目标未生效或待生效。稍后刷新再看。
         </p>
       ) : null}
       {(model.unfixable ?? []).length > 0 ? (
         <>
           <h3>没能生效</h3>
-          <ul class="samples" data-list="unfixable">
+          <ul className="samples" data-list="unfixable">
             {(model.unfixable ?? []).map((l) => (
-              <li data-decision={l.decision}>
+              <li key={l.decision} data-decision={l.decision}>
                 <DecisionTitle line={l} />
-                <span class="meta">{webWording(l.words ?? '')}</span>
+                <span className="meta">{webWording(l.words ?? '')}</span>
               </li>
             ))}
           </ul>
@@ -185,11 +184,11 @@ export const ProjectOutcomes: FC<{ model: ProjectOutcomesModel }> = ({ model }) 
       {(model.toFix ?? []).length > 0 ? (
         <>
           <h3>已批准，等待生效</h3>
-          <ul class="samples" data-list="to-fix">
+          <ul className="samples" data-list="to-fix">
             {(model.toFix ?? []).map((l) => (
-              <li data-decision={l.decision}>
+              <li key={l.decision} data-decision={l.decision}>
                 <DecisionTitle line={l} />
-                <span class="meta">{model.fixWhen}</span>
+                <span className="meta">{model.fixWhen}</span>
               </li>
             ))}
           </ul>
@@ -198,12 +197,12 @@ export const ProjectOutcomes: FC<{ model: ProjectOutcomesModel }> = ({ model }) 
       {model.judged.length > 0 ? (
         <>
           <h3>最近判定的</h3>
-          <ul class="samples" data-list="judged">
+          <ul className="samples" data-list="judged">
             {model.judged.map((o) => (
-              <li data-outcome={o.id} data-verdict={o.verdict}>
+              <li key={o.id} data-outcome={o.id} data-verdict={o.verdict}>
                 <VerdictTag o={o} /> <a href={outcomePagePath(o.id)}>{o.title}</a>
-                <span class="meta">{afterTag(o)}</span>
-                <span class="meta">{webWording(withoutTitle(o))}</span>
+                <span className="meta">{afterTag(o)}</span>
+                <span className="meta">{webWording(withoutTitle(o))}</span>
               </li>
             ))}
           </ul>
@@ -247,7 +246,7 @@ const DayLine: FC<{ d: OutcomesShowData['days'][number]; stopped: boolean }> = (
   ) : (
     <li data-day={d.date} data-complete="false">
       {head}
-      <span class="state" data-state="interrupted">
+      <span className="state" data-state="interrupted">
         数据不全
       </span>{' '}
       {webWording(withoutDate(d.note ?? '', d.date))}；{countWords(d)}
@@ -262,7 +261,7 @@ const VerdictNext: FC<{ o: OutcomesShowData }> = ({ o }) => {
     const link = '项目页的“成效”'
     const at = text.indexOf(link)
     return (
-      <p class="meta" data-verdict-next>
+      <p className="meta" data-verdict-next>
         {text.slice(0, at)}
         <a href={projectPagePath(o.workspace)}>{link}</a>
         {text.slice(at + link.length)}
@@ -271,14 +270,14 @@ const VerdictNext: FC<{ o: OutcomesShowData }> = ({ o }) => {
   }
   if (o.cut !== undefined) {
     return (
-      <p class="meta" data-verdict-next>
+      <p className="meta" data-verdict-next>
         {CUT_REASON_WORDS[o.cut].fix}
       </p>
     )
   }
   if (o.verdict === 'insufficient' || o.verdict === 'missed') {
     return (
-      <p class="meta" data-verdict-next>
+      <p className="meta" data-verdict-next>
         {o.verdict === 'missed' ? MISSED_NEXT_TEXT : INSUFFICIENT_NEXT_TEXT}
       </p>
     )
@@ -319,7 +318,7 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
     <Shell title={`${o.title} · 成效 · Raindown`}>
       <body>
         <TopBar current="projects" />
-        <main class="task-page outcome-page" data-outcome={o.id} data-state={o.state}>
+        <main className="task-page outcome-page" data-outcome={o.id} data-state={o.state}>
           <Crumbs
             trail={[
               { label: '项目', href: '/ui/projects' },
@@ -327,8 +326,8 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
               { label: '成效' },
             ]}
           />
-          <h1 class="goal">{o.title}</h1>
-          <p class="sid">
+          <h1 className="goal">{o.title}</h1>
+          <p className="sid">
             <code>{o.id}</code>
           </p>
           <p data-decision-link={model.decision}>
@@ -349,7 +348,7 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
             </p>
             <VerdictNext o={o} />
             {model.next ? (
-              <p class="outcome-next" data-next-judge>
+              <p className="outcome-next" data-next-judge>
                 <b>{model.next}</b>
               </p>
             ) : null}
@@ -363,9 +362,9 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
 
           <section data-section="days">
             <h2>每天统计</h2>
-            <ul class="samples">
+            <ul className="samples">
               {o.days.map((d) => (
-                <DayLine d={d} stopped={o.cut !== undefined} />
+                <DayLine key={d.date} d={d} stopped={o.cut !== undefined} />
               ))}
             </ul>
             {o.days.some((d) => d.recorded) ? (
@@ -396,14 +395,14 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
           <section data-section="tasks">
             <h2>相关的任务</h2>
             {model.tasks.length === 0 ? (
-              <p class="empty-note" data-empty="tasks">
+              <p className="empty-note" data-empty="tasks">
                 这份目标生效时，决策的出处里没有写任务。下次在生效之前把 <code>task:任务编号</code>{' '}
                 写进决策的出处，就能在这里和任务页之间互相点到。
               </p>
             ) : (
               <ul>
                 {model.tasks.map((t) => (
-                  <li data-task={t.id}>
+                  <li key={t.id} data-task={t.id}>
                     {t.goal !== null ? (
                       <>
                         <a href={taskHref(t.id)}>{t.goal}</a> <code>{t.id}</code>
@@ -417,7 +416,7 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
                 ))}
               </ul>
             )}
-            {o.tasks_truncated ? <p class="help">只列了前 20 张。</p> : null}
+            {o.tasks_truncated ? <p className="help">只列了前 20 张。</p> : null}
           </section>
         </main>
       </body>
@@ -429,9 +428,9 @@ export const OutcomeNotFoundPage: FC = () => (
   <Shell title="找不到这份成效 · Raindown">
     <body>
       <TopBar current="projects" />
-      <main class="task-page">
+      <main className="task-page">
         <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: '成效' }]} />
-        <div class="page-error" role="alert" data-error-code="not_found">
+        <div className="page-error" role="alert" data-error-code="not_found">
           <p>没有这份成效记录。请从项目页的“成效”一节点进来。</p>
         </div>
         <p>
@@ -457,11 +456,11 @@ export const TaskSuggestions: FC<{ list: TaskSuggestionLine[]; now: number }> = 
   list.length === 0 ? null : (
     <section data-section="task-suggestions">
       <h2>这张任务提出的建议</h2>
-      <ul class="samples">
+      <ul className="samples">
         {list.map((s) => (
-          <li data-suggestion={s.id}>
+          <li key={s.id} data-suggestion={s.id}>
             <a href={suggestionHref(s.id)}>{s.goal ?? `含外部内容的建议（${s.id}），点开看全文`}</a>
-            <span class="meta">
+            <span className="meta">
               {s.state === 'pending' ? '等你批准' : SUGGESTION_STATE_TEXT[s.state]} ·{' '}
               <Time iso={s.at} now={now} />
             </span>
@@ -482,11 +481,11 @@ export const TaskOutcomes: FC<{ list: TaskOutcomeLine[] }> = ({ list }) =>
   list.length === 0 ? null : (
     <section data-section="task-outcomes">
       <h2>相关决策的成效</h2>
-      <ul class="samples">
+      <ul className="samples">
         {list.map(({ view: o, progress }) => (
-          <li data-outcome={o.id}>
+          <li key={o.id} data-outcome={o.id}>
             <VerdictTag o={o} /> <a href={outcomePagePath(o.id)}>{o.title}</a>
-            <span class="meta">
+            <span className="meta">
               {progress ? (
                 <Progress p={progress} tail={` · ${dateWords(o.judge_on)}判定`} />
               ) : (
@@ -509,15 +508,15 @@ export const ReportOutcomes: FC<{
   rows.length === 0 ? null : (
     <section data-section="outcomes">
       <h2>{REPORT_OUTCOMES_HEADING.replace(/：$/, '')}</h2>
-      <ul class="samples">
+      <ul className="samples">
         {rows.map((r) => {
           const v = views.get(r.record)
           return (
-            <li data-outcome={r.record} data-verdict={r.verdict}>
+            <li key={r.record} data-outcome={r.record} data-verdict={r.verdict}>
               <VerdictTag o={{ verdict: r.verdict, late: v?.late ?? false }} />{' '}
               <a href={outcomePagePath(r.record)}>{r.title}</a>
               {r.cut === undefined || v ? '' : `（${CUT_REASON_WORDS[r.cut].what}）`}
-              {v ? <span class="meta">{afterTag(v)}</span> : null}
+              {v ? <span className="meta">{afterTag(v)}</span> : null}
             </li>
           )
         })}

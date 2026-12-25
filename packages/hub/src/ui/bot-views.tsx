@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   BOT_APPEND_ONLY_WHY,
   BOT_SKIP_REASONS,
@@ -17,7 +16,7 @@ import {
   botStatusText,
   type InvalidBot,
 } from '@raindown/core'
-import type { FC } from 'hono/jsx'
+import { type FC, Fragment } from 'react'
 import { type ListChangeModel, ListChanges, ListsSection } from './bot-list-views.tsx'
 import { DiffLines, type DiffRow } from './kb-review-views.tsx'
 import { AbsoluteTime, Crumbs, Shell, Time } from './page.tsx'
@@ -45,7 +44,7 @@ const StatusLine: FC<{ bot: BotOverview; now: number }> = ({ bot, now }) => {
   return (
     <span data-bot-state={state}>
       {mark > 0 ? (
-        <span class="state" data-state={state === 'failed' ? 'failing' : 'interrupted'}>
+        <span className="state" data-state={state === 'failed' ? 'failing' : 'interrupted'}>
           {text.slice(0, mark)}
         </span>
       ) : null}
@@ -68,33 +67,33 @@ export const ADD_COMMAND = 'raindown bot add demo-bot --name "示例 bot" --root
 export const BotsSection: FC<{ model: BotsSectionModel; now: number }> = ({ model, now }) => (
   <section id="bots" data-section="bots">
     <h2>bot 的存档</h2>
-    <p class="help">
+    <p className="help">
       Raindown 每 15 分钟看一次 bot
       的文件夹，把人设、记忆和技能里的文字存成一版一版的。存下的内容只有你能看。只有你点了退回，它才会改
       bot 的文件夹。
     </p>
     {model.error ? (
-      <p class="field-problems" role="alert">
+      <p className="field-problems" role="alert">
         {model.error}
       </p>
     ) : null}
     {model.error === null && model.bots.length + model.invalid.length === 0 ? (
       <div data-empty="bots">
-        <p class="empty-note">
+        <p className="empty-note">
           还没有登记要存档的 bot。把下面命令里的三处换成你的，再到终端里运行：demo-bot
           换成英文标识，“示例 bot”换成名字，~/bots/demo-bot 换成它的文件夹位置。
         </p>
-        <pre class="cmd">{ADD_COMMAND}</pre>
+        <pre className="cmd">{ADD_COMMAND}</pre>
       </div>
     ) : null}
-    <ul class="role-list">
+    <ul className="role-list">
       {model.bots.map((b) => (
-        <li data-bot-id={b.bot.id}>
+        <li key={b.bot.id} data-bot-id={b.bot.id}>
           <a href={botHref(b.bot.id)}>{b.bot.name}</a>
-          <span class="meta">
+          <span className="meta">
             <StatusLine bot={b} now={now} />
           </span>
-          <span class="meta">
+          <span className="meta">
             {b.head ? (
               <>
                 最近一次有改动：
@@ -109,9 +108,9 @@ export const BotsSection: FC<{ model: BotsSectionModel; now: number }> = ({ mode
         </li>
       ))}
       {model.invalid.map((b) => (
-        <li data-bot-id={b.id} data-bot-invalid>
+        <li key={b.id} data-bot-id={b.id} data-bot-invalid>
           <b>{b.id}</b>
-          <p class="field-problems">
+          <p className="field-problems">
             这个 bot 的设置读不出来，暂时不能核对：
             <WebText text={b.message} />
           </p>
@@ -215,7 +214,7 @@ const Skips: FC<{ skips: BotSkip[]; state: BotState; succeeded: boolean }> = ({
     <section data-section="skipped">
       <h2>没存进去的</h2>
       {groups.length === 0 ? (
-        <p class="empty-note">
+        <p className="empty-note">
           {state === 'never'
             ? '还没核对过，暂时不知道。'
             : state === 'failed'
@@ -226,15 +225,15 @@ const Skips: FC<{ skips: BotSkip[]; state: BotState; succeeded: boolean }> = ({
         </p>
       ) : null}
       {groups.map(({ reason, list }) => (
-        <details data-skip={reason} open={botSkipNeedsAttention({ reason })}>
+        <details key={reason} data-skip={reason} open={botSkipNeedsAttention({ reason })}>
           <summary>
             {list.reduce((n, s) => n + s.count, 0)} 个
             {COUNTED.includes(reason) ? '（上次存版时）' : ''}：
             <WebText text={botSkipText(reason)} />
           </summary>
-          <ul class="bot-files">
-            {list.slice(0, SKIPS_SHOWN).map((s) => (
-              <SkipItem skip={s} />
+          <ul className="bot-files">
+            {list.slice(0, SKIPS_SHOWN).map((s, i) => (
+              <SkipItem key={i} skip={s} />
             ))}
             {list.length > SKIPS_SHOWN ? <li>还有 {list.length - SKIPS_SHOWN} 项没列出</li> : null}
           </ul>
@@ -259,7 +258,7 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
     <Shell title={`${name} 的存档 · Raindown`}>
       <body>
         <TopBar current="roles" />
-        <main class="task-page bot-page" data-bot-id={id}>
+        <main className="task-page bot-page" data-bot-id={id}>
           <Crumbs
             trail={[
               { label: '角色', href: '/ui/roles' },
@@ -269,7 +268,7 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
           />
           <h1>{name} 的存档</h1>
           {model.done && (model.done === 'failed') === (o.status.failure !== null) ? (
-            <p class="page-notice" role="status" data-done={model.done}>
+            <p className="page-notice" role="status" data-done={model.done}>
               {DONE_TEXT[model.done]}
             </p>
           ) : null}
@@ -279,40 +278,40 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
               <StatusLine bot={o} now={now} />
             </p>
             {root === undefined ? null : (
-              <p class="meta">
+              <p className="meta">
                 文件夹 <code>{root}</code>
               </p>
             )}
             {o.bot.append_only.length > 0 ? (
-              <p class="meta" data-bot-append-only>
+              <p className="meta" data-bot-append-only>
                 只能补行的文件：
                 {o.bot.append_only.map((path, i) => (
-                  <>
+                  <Fragment key={path}>
                     {i > 0 ? '、' : ''}
                     <code>{path}</code>
-                  </>
+                  </Fragment>
                 ))}
                 。{BOT_APPEND_ONLY_WHY}。
               </p>
             ) : null}
             {model.roles.length > 0 ? (
-              <p class="meta" data-bot-roles>
+              <p className="meta" data-bot-roles>
                 对应的角色：
                 {model.roles.map((r, i) => (
-                  <>
+                  <Fragment key={r.id}>
                     {i > 0 ? '、' : ''}
                     {r.name === null ? (
                       `${r.id}（已经不在了）`
                     ) : (
                       <a href={`/ui/roles/${encodeURIComponent(r.id)}`}>{r.name}</a>
                     )}
-                  </>
+                  </Fragment>
                 ))}
               </p>
             ) : null}
             {root === undefined ? null : (
-              <form method="post" action={`${botHref(id)}/sync`} class="section-actions">
-                <button type="submit" class="btn primary">
+              <form method="post" action={`${botHref(id)}/sync`} className="section-actions">
+                <button type="submit" className="btn primary">
                   现在核对
                 </button>
               </form>
@@ -321,14 +320,14 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
               <form
                 method="post"
                 action={`${botHref(id)}/accept-empty`}
-                class="section-actions"
+                className="section-actions"
                 data-form="accept-empty"
               >
                 <p>
                   文件是你自己清空的，才点下面的按钮：Raindown
                   会再看一遍，仍然是空的就存成一个空版本。以前存下的版本都还在，不会删。
                 </p>
-                <button type="submit" class="btn danger">
+                <button type="submit" className="btn danger">
                   确实清空了
                 </button>
               </form>
@@ -346,7 +345,7 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
               <section data-section="files">
                 <h2>现在存着的文件</h2>
                 {model.files.length === 0 ? (
-                  <p class="empty-note">
+                  <p className="empty-note">
                     {o.head
                       ? '最近一版里没有文件，以前的在下面的“历史版本”里。'
                       : '还没有存下文件。'}
@@ -354,10 +353,10 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
                 ) : (
                   <details>
                     <summary>{model.files.length} 个文件</summary>
-                    <ul class="bot-files">
+                    <ul className="bot-files">
                       {model.files.map((f) => (
-                        <li>
-                          <code>{f.path}</code> <span class="sid">{sizeText(f.bytes)}</span>
+                        <li key={f.path}>
+                          <code>{f.path}</code> <span className="sid">{sizeText(f.bytes)}</span>
                         </li>
                       ))}
                     </ul>
@@ -368,21 +367,23 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
               <section id="history" data-section="history">
                 <h2>历史版本</h2>
                 {root !== undefined && history && history.versions.length > 0 ? (
-                  <p class="help">有文件被改坏了，就点进改坏之前的那一版，把它退回到那时的样子。</p>
+                  <p className="help">
+                    有文件被改坏了，就点进改坏之前的那一版，把它退回到那时的样子。
+                  </p>
                 ) : null}
                 {history === null ? (
-                  <p class="empty-note">历史版本暂时读不出来，请稍后刷新再看。</p>
+                  <p className="empty-note">历史版本暂时读不出来，请稍后刷新再看。</p>
                 ) : history.versions.length === 0 ? (
-                  <p class="empty-note">还没有存下任何版本。</p>
+                  <p className="empty-note">还没有存下任何版本。</p>
                 ) : (
-                  <ul class="samples">
+                  <ul className="samples">
                     {history.versions.map((v, i) => (
-                      <li data-version={v.commit}>
+                      <li key={v.commit} data-version={v.commit}>
                         <a href={versionHref(id, v.commit)}>
                           <RestoredFrom version={v} />
                           {versionText(v, !history.more && i === history.versions.length - 1)}
                         </a>
-                        <span class="meta">
+                        <span className="meta">
                           <Time iso={v.at} now={now} />
                         </span>
                       </li>
@@ -390,10 +391,10 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
                   </ul>
                 )}
                 {history && (history.older || history.more) ? (
-                  <p class="lead-actions section-actions">
+                  <p className="lead-actions section-actions">
                     {history.older ? (
                       <a
-                        class="btn secondary small"
+                        className="btn secondary small"
                         href={`${botHref(id)}#history`}
                         data-page="newest"
                       >
@@ -402,7 +403,7 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
                     ) : null}
                     {history.more ? (
                       <a
-                        class="btn secondary small"
+                        className="btn secondary small"
                         href={`${botHref(id)}?before=${history.versions.at(-1)?.commit}#history`}
                         data-page="older"
                       >
@@ -452,7 +453,7 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
     <Shell title={`${name} 改了什么 · Raindown`}>
       <body>
         <TopBar current="roles" />
-        <main class="task-page bot-page" data-bot-id={id} data-version={version.commit}>
+        <main className="task-page bot-page" data-bot-id={id} data-version={version.commit}>
           <Crumbs
             trail={[
               { label: '角色', href: '/ui/roles' },
@@ -462,22 +463,22 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
             ]}
           />
           <h1>这一版改了什么</h1>
-          <p class="source-facts">
+          <p className="source-facts">
             <AbsoluteTime iso={version.at} /> 存下 · <RestoredFrom version={version} />
             {versionText(version)}
           </p>
           {model.restorable ? (
-            <p class="lead-actions">
-              <a class="btn secondary" href={restoreHref(id, version.commit)}>
+            <p className="lead-actions">
+              <a className="btn secondary" href={restoreHref(id, version.commit)}>
                 把文件退回到这一版
               </a>
             </p>
           ) : null}
           {files.length + model.lists.length > 0 ? (
-            <p class="help">行首“+”是加上的，“−”是删掉的，没有记号的是没变的。</p>
+            <p className="help">行首“+”是加上的，“−”是删掉的，没有记号的是没变的。</p>
           ) : null}
           {cut ? (
-            <p class="page-notice" data-cut>
+            <p className="page-notice" data-cut>
               这一版内容太多，下面没有显示全。要看完整的，用下面的命令把它取出来。
             </p>
           ) : null}
@@ -487,12 +488,12 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
               在终端里运行下面这行。这一版的全部文件会放进
               ~/bot-copy（可以换成别的空文件夹），不会改动 bot 现在的文件。
             </p>
-            <pre class="cmd">{`raindown bot export ${id} --version ${version.commit} --to ~/bot-copy`}</pre>
+            <pre className="cmd">{`raindown bot export ${id} --version ${version.commit} --to ~/bot-copy`}</pre>
           </details>
           {files.map((f) => (
-            <section data-file data-change={f.change}>
-              <h2 class="bot-path">{f.path}</h2>
-              <p class="meta">
+            <section key={f.path} data-file data-change={f.change}>
+              <h2 className="bot-path">{f.path}</h2>
+              <p className="meta">
                 {CHANGE_TEXT[f.change](f)}
                 {f.hunks === null
                   ? '（内容没有显示）'
@@ -501,10 +502,10 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
                     : ''}
               </p>
               {(f.hunks ?? []).map((rows, i) => (
-                <>
-                  {i > 0 ? <p class="help">⋯ 中间没变的行省略了</p> : null}
+                <Fragment key={i}>
+                  {i > 0 ? <p className="help">⋯ 中间没变的行省略了</p> : null}
                   <DiffLines rows={rows} />
-                </>
+                </Fragment>
               ))}
             </section>
           ))}

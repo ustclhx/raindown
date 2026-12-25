@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   type DailyReport,
   type DailyReportSource,
@@ -21,7 +20,7 @@ import {
   reportTailLines,
   reportUnansweredNote,
 } from '@raindown/core'
-import type { FC } from 'hono/jsx'
+import type { FC } from 'react'
 import { BOTS_ANCHOR, botHref } from './bot-views.tsx'
 import { ReportOutcomes } from './outcome-views.tsx'
 import { Crumbs, KB_PATROL, Shell } from './page.tsx'
@@ -80,7 +79,7 @@ const SourceLabel: FC<{ id: string; names: ReadonlyMap<string, string> }> = ({ i
     <a href={sourceHref(id)}>{id}</a>
   ) : (
     <>
-      <a href={sourceHref(id)}>{name}</a> <span class="sid">标识 {id}</span>
+      <a href={sourceHref(id)}>{name}</a> <span className="sid">标识 {id}</span>
     </>
   )
 }
@@ -91,11 +90,11 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
   return (
     <>
       <section data-section="summary" data-all-clear={reportAllClear(r) ? 'true' : undefined}>
-        <p class="report-headline">{head.text}</p>
+        <p className="report-headline">{head.text}</p>
         {head.reasons.length > 0 ? (
           <ul data-reasons>
             {head.reasons.map((x) => (
-              <li>{x}</li>
+              <li key={x}>{x}</li>
             ))}
           </ul>
         ) : null}
@@ -105,21 +104,23 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
       </section>
 
       {byProject(r.sources).map(([ref, rows]) => (
-        <section id={reportAnchor(ref)} data-project={ref}>
+        <section key={ref} id={reportAnchor(ref)} data-project={ref}>
           <h2>{model.projects.of(ref)}</h2>
-          <p class="meta">{new Set(rows.map((s) => s.id)).size} 个数据源</p>
-          <ul class="samples">
+          <p className="meta">{new Set(rows.map((s) => s.id)).size} 个数据源</p>
+          <ul className="samples">
             {rows.map((s) => (
-              <li data-source={s.id} data-kind={s.kind}>
+              <li key={s.id} data-source={s.id} data-kind={s.kind}>
                 <SourceLabel id={s.id} names={model.names} />
                 <span
-                  class={hasFailures(s) ? 'meta state' : 'meta'}
+                  className={hasFailures(s) ? 'meta state' : 'meta'}
                   data-state={hasFailures(s) ? 'failing' : undefined}
                 >
                   {KIND_TEXT[s.kind]} · {reportSourceSummary(s)}
                 </span>
                 {reportSourceNotes(s, r.date).map((line) => (
-                  <span class="meta report-note">{line}</span>
+                  <span key={line} className="meta report-note">
+                    {line}
+                  </span>
                 ))}
               </li>
             ))}
@@ -132,7 +133,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
           <h2>设置读不出来的数据源</h2>
           <ul>
             {r.invalid_sources.map((id) => (
-              <li data-invalid-source={id}>
+              <li key={id} data-invalid-source={id}>
                 <SourceLabel id={id} names={model.names} />：
                 {reportInvalidSourceText({ today: model.today })}
               </li>
@@ -144,7 +145,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
       <section data-section="tail">
         <h2>自动化、任务和等你的事</h2>
         {reportTailLines(r, null).map((line) => (
-          <p>{line}</p>
+          <p key={line}>{line}</p>
         ))}
         <AutoAccepted report={r} titles={model.titles} questions={model.questions} />
         <KnowledgeLine report={r} />
@@ -176,7 +177,7 @@ const AutoAccepted: FC<{
           const note = reportUnansweredNote(report, id)
           const q = questions.get(id)
           return (
-            <li>
+            <li key={id}>
               <a href={taskHref(id)}>{titles.get(id) || id}</a>
               {note === null ? null : (
                 <div data-report-unanswered={id}>
@@ -247,7 +248,7 @@ const BotsLines: FC<{ report: DailyReport }> = ({ report }) => {
             const alert = report.bots?.read ? report.bots.new[i] : undefined
             const who = alert ? reportBotWho(alert) : ''
             return (
-              <li>
+              <li key={line}>
                 {alert ? <a href={botHref(alert.bot)}>{who}</a> : null}
                 {line.slice(who.length)}
               </li>
@@ -266,21 +267,21 @@ export const ReportPage: FC<{ model: ReportPageModel }> = ({ model }) => (
   <Shell title={`${model.date} 日报 · Raindown`}>
     <body>
       <TopBar current="projects" />
-      <main class="task-page report-page" data-report={model.date}>
+      <main className="task-page report-page" data-report={model.date}>
         <Crumbs
           trail={[{ label: '项目', href: '/ui/projects' }, { label: `日报 ${model.date}` }]}
         />
         <h1>
           {model.date} 日报{model.today ? '（今天到现在）' : ''}
         </h1>
-        <p class="lead-actions report-days" data-report-days>
+        <p className="lead-actions report-days" data-report-days>
           {model.prev ? (
-            <a class="btn secondary small" href={`/ui/reports/${model.prev}`} data-day="prev">
+            <a className="btn secondary small" href={`/ui/reports/${model.prev}`} data-day="prev">
               前一天 {model.prev}
             </a>
           ) : null}
           {model.next ? (
-            <a class="btn secondary small" href={`/ui/reports/${model.next}`} data-day="next">
+            <a className="btn secondary small" href={`/ui/reports/${model.next}`} data-day="next">
               后一天 {model.next}
             </a>
           ) : null}
@@ -289,7 +290,7 @@ export const ReportPage: FC<{ model: ReportPageModel }> = ({ model }) => (
           <ReportBody model={model} report={model.report} />
         ) : (
           <section data-section="summary">
-            <p class="empty-note" data-empty="report">
+            <p className="empty-note" data-empty="report">
               这一天没有日报。每天 {model.reportTime}{' '}
               会算出前一天的一份；装好之前的日子，或者这一天的日报还没算出来时，就没有。
             </p>
@@ -309,9 +310,9 @@ export const ReportNotFoundPage: FC = () => (
   <Shell title="找不到这份日报 · Raindown">
     <body>
       <TopBar current="projects" />
-      <main class="task-page">
+      <main className="task-page">
         <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: '日报' }]} />
-        <div class="page-error" role="alert" data-error-code="invalid_arguments">
+        <div className="page-error" role="alert" data-error-code="invalid_arguments">
           <p>地址里的日期不对，要写成 2026-12-22 这样。请回到项目列表，从“日报”进去。</p>
         </div>
         <p>

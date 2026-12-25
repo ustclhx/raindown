@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { diffRows } from '../src/ui/kb-review-views.tsx'
 import { mountKnowledgePages } from '../src/ui/knowledge-routes.tsx'
+import { tidyHtml } from './tidy-html.ts'
 
 test('差异能区分空白、不可见字符与字面转义，长行不截断', () => {
   const lines = [
@@ -71,13 +72,13 @@ test('技能编辑不提交名字，保留附加字段和正文首行，再交�
       },
       { authed: () => true, sameOrigin: () => true, login: (c) => c.text('login', 401) },
     )
-    const norm = await (await app.request('/ui/knowledge/entry/norms/rule/edit')).text()
+    const norm = tidyHtml(await (await app.request('/ui/knowledge/entry/norms/rule/edit')).text())
     expect(/name="deliverables" value="removed" checked/.test(norm)).toBe(true)
-    const patrol = await (await app.request('/ui/knowledge/patrol')).text()
+    const patrol = tidyHtml(await (await app.request('/ui/knowledge/patrol')).text())
     expect(patrol.includes('internal/bad')).toBe(true)
     expect(patrol.includes('href="/ui/knowledge/entry/internal/bad"')).toBe(false)
     const path = '/ui/knowledge/entry/skills/demo/edit'
-    const html = await (await app.request(path)).text()
+    const html = tidyHtml(await (await app.request(path)).text())
     const base = html.match(/name="_base" value="([^"]+)/)?.[1] ?? ''
     expect(base).not.toBe('')
     const post = (body: string) =>
@@ -90,7 +91,7 @@ test('技能编辑不提交名字，保留附加字段和正文首行，再交�
     expect(html.includes('>\n\n原文</textarea>')).toBe(true)
     const stale = await post('另一份草稿')
     expect(stale.status).toBe(409)
-    const staleHtml = await stale.text()
+    const staleHtml = tidyHtml(await stale.text())
     // 草稿按表单上的叫法列出，不露英文字段名。
     expect([
       staleHtml.includes('正文：另一份草稿'),

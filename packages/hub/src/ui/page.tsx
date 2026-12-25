@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   INBOX_LEVELS,
   type InboxAction,
@@ -8,13 +7,13 @@ import {
   REPORT_KNOWLEDGE_PATROL_TEXT,
   RETRYABLE_BLOCKED_REASONS,
 } from '@raindown/core'
-import type { Child, FC } from 'hono/jsx'
+import { type FC, Fragment, type ReactNode } from 'react'
 import { BLOCKED_LABEL } from '../inbox/words.ts'
 
 /**
  * "全部提醒"页面（`/ui/inbox`）的服务端渲染（add-m1-inbox 6.1，design D5；导航见 add-reviewed-knowledge D16）。
  *
- * 只用 Hono JSX 的默认转义输出动态文本，不使用 raw 或 dangerouslySetInnerHTML；
+ * 只用 React 的默认转义输出动态文本，不使用 raw 或 dangerouslySetInnerHTML；
  * 不写内联脚本和内联样式（CSP 只允许 'self'），脚本与样式由 `/ui/static/` 提供。
  */
 
@@ -106,14 +105,14 @@ function relativeTime(iso: string, now: number): string {
 
 /** 绝对时间（年月日时分）：给截止时间这类可能在将来的时刻用，"多久以前"只用于过去的时刻。 */
 export const AbsoluteTime: FC<{ iso: string; seconds?: boolean }> = ({ iso, seconds }) => (
-  <time datetime={iso}>
+  <time dateTime={iso}>
     {absoluteTime(iso)}
     {seconds ? `:${pad(new Date(iso).getSeconds())}` : ''}
   </time>
 )
 
 export const Time: FC<{ iso: string; now: number }> = ({ iso, now }) => (
-  <time datetime={iso} title={absoluteTime(iso)}>
+  <time dateTime={iso} title={absoluteTime(iso)}>
     {relativeTime(iso, now)}
   </time>
 )
@@ -128,15 +127,15 @@ const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   const { item } = entry
   const tag = tagOf(item)
   return (
-    <div class="meta">
-      {entry.project ? <span class="ws">{entry.project}</span> : null}
-      <span class="tag">{tag}</span>
+    <div className="meta">
+      {entry.project ? <span className="ws">{entry.project}</span> : null}
+      <span className="tag">{tag}</span>
       {entry.external && item.source === 'suggestion' ? (
-        <span class="tag external" data-external="true">
+        <span className="tag external" data-external="true">
           含外部内容
         </span>
       ) : null}
-      <span class="sid" title={item.id}>
+      <span className="sid" title={item.id}>
         #{item.short_id}
       </span>
       <Time iso={item.created_at} now={now} />
@@ -147,7 +146,7 @@ const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
 export const Snippet: FC<{ text: string }> = ({ text }) => {
   const lines = text.split('\n').length
   return (
-    <details class="snippet">
+    <details className="snippet">
       <summary>输出片段 · {lines} 行</summary>
       <pre>{text}</pre>
     </details>
@@ -217,7 +216,7 @@ function reportLinkOf(body: string): { body: string; href: string; label: string
 export const KB_PATROL = '/ui/knowledge/patrol'
 
 /** 日报正文里一行末尾的地址，网页上换成链接；"见日报页 /ui/reports/…"已有"打开日报"按钮，只留"见日报"。 */
-const reportLine = (line: string): Child => {
+const reportLine = (line: string): ReactNode => {
   if (line.endsWith(REPORT_KNOWLEDGE_PATROL_TEXT)) {
     return (
       <>
@@ -243,10 +242,10 @@ const reportLine = (line: string): Child => {
 const ReportBody: FC<{ body: string }> = ({ body }) => (
   <>
     {body.split('\n').map((line, i) => (
-      <>
+      <Fragment key={i}>
         {i > 0 ? '\n' : ''}
         {reportLine(line)}
-      </>
+      </Fragment>
     ))}
   </>
 )
@@ -260,7 +259,7 @@ const PickBody: FC<{ body: string; pick: NonNullable<UiItem['pick']> }> = ({ bod
   // 与任务页的叫法一致：有名字时写"角色 名字（标识）"。
   const roleLabel =
     pick.role_name !== pick.role ? `角色 ${pick.role_name}（${pick.role}）` : `角色 ${pick.role}`
-  const lines: Child[] = []
+  const lines: ReactNode[] = []
   for (const text of body.split('\n')) {
     if (text.startsWith('想调整它怎么收通知')) {
       if (!pick.role_exists) continue
@@ -282,10 +281,10 @@ const PickBody: FC<{ body: string; pick: NonNullable<UiItem['pick']> }> = ({ bod
   return (
     <>
       {lines.map((line, i) => (
-        <>
+        <Fragment key={i}>
           {i > 0 ? '\n' : ''}
           {line}
-        </>
+        </Fragment>
       ))}
     </>
   )
@@ -312,14 +311,14 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
   const body = link ? link.body : full
   return (
     <article
-      class={`card lvl-${item.level}`}
+      className={`card lvl-${item.level}`}
       id={`item-${item.id}`}
       data-id={item.id}
       data-updated={item.updated_at}
       data-state="open"
     >
       <Meta entry={entry} now={now} />
-      <h3 class="title">
+      <h3 className="title">
         {item.source === 'suggestion' && item.source_ref ? (
           <a href={`/ui/suggestions/${encodeURIComponent(item.source_ref)}`} data-suggestion-link>
             {entry.title}
@@ -333,7 +332,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
         )}
       </h3>
       {body ? (
-        <div class={entry.pick ? 'body pick-body' : 'body'}>
+        <div className={entry.pick ? 'body pick-body' : 'body'}>
           {quote >= 0 ? (
             <>
               {body.slice(0, quote)}
@@ -350,14 +349,14 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
       ) : null}
       {entry.snippet ? <Snippet text={entry.snippet} /> : null}
       {item.source === 'task' && item.reason === 'claim_expired' && item.task_id ? (
-        <p class="handoff-link">
+        <p className="handoff-link">
           <a href={`/ui/tasks/${encodeURIComponent(item.task_id)}#handoff`}>去任务页换手</a>
         </p>
       ) : null}
       {item.options && item.options.length > 0 ? (
-        <div class="options">
+        <div className="options">
           {item.options.map((o) => (
-            <button type="button" class="btn secondary" data-option={o}>
+            <button key={o} type="button" className="btn secondary" data-option={o}>
               {o}
               {o === entry.recommended ? '（推荐）' : ''}
             </button>
@@ -365,7 +364,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
         </div>
       ) : null}
       <div
-        class={
+        className={
           item.actions.length === 0 &&
           !entry.pick &&
           item.source !== 'suggestion' &&
@@ -377,7 +376,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
       >
         {entry.pick ? (
           <a
-            class="btn primary"
+            className="btn primary"
             href={`/ui/tasks/${encodeURIComponent(entry.pick.task_id)}`}
             data-pick-link="task"
           >
@@ -386,7 +385,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
         ) : null}
         {item.source === 'suggestion' && item.source_ref ? (
           <a
-            class="btn primary"
+            className="btn primary"
             href={`/ui/suggestions/${encodeURIComponent(item.source_ref)}`}
             data-suggestion-link="button"
           >
@@ -395,7 +394,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
         ) : null}
         {link ? (
           <a
-            class="btn primary"
+            className="btn primary"
             href={link.href}
             {...(item.source === 'outcome'
               ? { 'data-outcome-link': true }
@@ -408,7 +407,7 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
         ) : null}
         {taskLink ? (
           <a
-            class={`btn ${item.source === 'task_retry' ? 'secondary' : 'primary'}`}
+            className={`btn ${item.source === 'task_retry' ? 'secondary' : 'primary'}`}
             href={taskLink.href}
             data-task-link
           >
@@ -417,8 +416,9 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
         ) : null}
         {actions.map((a) => (
           <button
+            key={a}
             type="button"
-            class={`btn ${ACTION_TONE[a]}${a === 'dismiss' ? ' push' : ''}`}
+            className={`btn ${ACTION_TONE[a]}${a === 'dismiss' ? ' push' : ''}`}
             data-act={a}
           >
             {/* 建议条目：只收起这条提醒，不驳回建议，看板上的待批建议还在 */}
@@ -431,41 +431,41 @@ export const Card: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => {
         ))}
       </div>
       {replyable ? (
-        <div class="reply" hidden>
-          <label class="sr" for={`reply-${item.id}`}>
+        <div className="reply" hidden>
+          <label className="sr" htmlFor={`reply-${item.id}`}>
             {approval ? '不批准的说明' : '回复内容'}
           </label>
           <textarea
             id={`reply-${item.id}`}
             rows={3}
-            maxlength={16384}
+            maxLength={16384}
             placeholder={`${approval ? '不批准，告诉它该怎么做' : '写下回复'}，⌘/Ctrl + Enter 发送，Esc 取消`}
           />
-          <div class="reply-actions">
-            <button type="button" class="btn primary" data-send>
+          <div className="reply-actions">
+            <button type="button" className="btn primary" data-send>
               {approval ? '不批准并发送' : '发送回复'}
             </button>
-            <button type="button" class="btn ghost" data-cancel>
+            <button type="button" className="btn ghost" data-cancel>
               取消
             </button>
           </div>
         </div>
       ) : null}
-      <p class="status" role="status" aria-live="polite" />
+      <p className="status" role="status" aria-live="polite" />
     </article>
   )
 }
 
 const WaitingRow: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => (
   <article
-    class={`card waiting lvl-${entry.item.level}`}
+    className={`card waiting lvl-${entry.item.level}`}
     data-id={entry.item.id}
     data-updated={entry.item.updated_at}
     data-state="waiting"
   >
     <Meta entry={entry} now={now} />
-    <h3 class="title">{entry.title}</h3>
-    <p class="note">{PENDING_LABEL[entry.pending?.kind ?? ''] ?? '已提交'}，等工具收到</p>
+    <h3 className="title">{entry.title}</h3>
+    <p className="note">{PENDING_LABEL[entry.pending?.kind ?? ''] ?? '已提交'}，等工具收到</p>
   </article>
 )
 
@@ -475,13 +475,14 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
   return (
     <>
       {total === 0 ? null : (
-        <nav class="levels" aria-label="按级别跳转">
+        <nav className="levels" aria-label="按级别跳转">
           {INBOX_LEVELS.map((l) => (
             <a
-              class={`chip lvl-${l}${model.levels[l].length === 0 ? ' zero' : ''}`}
+              key={l}
+              className={`chip lvl-${l}${model.levels[l].length === 0 ? ' zero' : ''}`}
               href={`#lvl-${l}`}
             >
-              <span class="dot" />
+              <span className="dot" />
               {LEVEL_META[l].name}
               <b>{model.levels[l].length}</b>
             </a>
@@ -489,32 +490,32 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
         </nav>
       )}
       {total === 0 ? (
-        <div class="empty">
-          <p class="empty-title">没有需要你处理的事项</p>
+        <div className="empty">
+          <p className="empty-title">没有需要你处理的事项</p>
           <p>新条目出现时，页面会自动刷新。</p>
         </div>
       ) : null}
       {INBOX_LEVELS.map((l) =>
         model.levels[l].length === 0 ? null : (
-          <section class={`group lvl-${l}`} id={`lvl-${l}`}>
+          <section key={l} className={`group lvl-${l}`} id={`lvl-${l}`}>
             <h2>
               {LEVEL_META[l].name}
-              <span class="count">{model.levels[l].length}</span>
+              <span className="count">{model.levels[l].length}</span>
             </h2>
             {model.levels[l].map((entry) => (
-              <Card entry={entry} now={model.now} />
+              <Card key={entry.item.id} entry={entry} now={model.now} />
             ))}
           </section>
         ),
       )}
       {model.waiting.length === 0 ? null : (
-        <section class="group waiting-group" id="waiting">
+        <section className="group waiting-group" id="waiting">
           <h2>
-            已提交<span class="hint">等待任务恢复</span>
-            <span class="count">{model.waiting.length}</span>
+            已提交<span className="hint">等待任务恢复</span>
+            <span className="count">{model.waiting.length}</span>
           </h2>
           {model.waiting.map((entry) => (
-            <WaitingRow entry={entry} now={model.now} />
+            <WaitingRow key={entry.item.id} entry={entry} now={model.now} />
           ))}
         </section>
       )}
@@ -522,10 +523,10 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
   )
 }
 
-export const Shell: FC<{ title: string; children?: Child }> = ({ title, children }) => (
+export const Shell: FC<{ title: string; children?: ReactNode }> = ({ title, children }) => (
   <html lang="zh-CN">
     <head>
-      <meta charset="utf-8" />
+      <meta charSet="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
       <meta name="color-scheme" content="light dark" />
       <meta name="referrer" content="same-origin" />
@@ -549,7 +550,7 @@ export const SiteNav: FC<{ current?: SiteSection | undefined }> = ({ current }) 
       ? 'page'
       : undefined
   return (
-    <nav class="site-nav" aria-label="页面">
+    <nav className="site-nav" aria-label="页面">
       <a href="/ui/projects" aria-current={at('projects')}>
         项目
       </a>
@@ -568,16 +569,16 @@ export const SiteNav: FC<{ current?: SiteSection | undefined }> = ({ current }) 
 
 /** 面包屑（D18）：项目 › <项目> › <数据源 / 日报 / 建议>；最后一项是当前页，不做链接。 */
 export const Crumbs: FC<{ trail: { label: string; href?: string }[] }> = ({ trail }) => (
-  <nav class="crumbs" aria-label="位置">
+  <nav className="crumbs" aria-label="位置">
     {trail.map((t, i) => (
-      <>
+      <Fragment key={t.label}>
         {i > 0 ? <span aria-hidden="true"> › </span> : null}
         {t.href && i < trail.length - 1 ? (
           <a href={t.href}>{t.label}</a>
         ) : (
           <span aria-current="page">{t.label}</span>
         )}
-      </>
+      </Fragment>
     ))}
   </nav>
 )
@@ -587,26 +588,26 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   return (
     <Shell title={urgent > 0 ? `(${urgent}) 全部提醒 · Raindown` : '全部提醒 · Raindown'}>
       <body>
-        <header class="top">
-          <a class="brand" href="/ui/board">
-            <span class="logo" aria-hidden="true" />
-            <span class="brand-name">Raindown</span>
+        <header className="top">
+          <a className="brand" href="/ui/board">
+            <span className="logo" aria-hidden="true" />
+            <span className="brand-name">Raindown</span>
           </a>
           <SiteNav current="inbox" />
-          <div class="tools">
-            <span class="sync" id="sync" aria-live="polite" />
-            <button type="button" class="btn ghost small" id="refresh">
+          <div className="tools">
+            <span className="sync" id="sync" aria-live="polite" />
+            <button type="button" className="btn ghost small" id="refresh">
               刷新
             </button>
             <form method="post" action="/ui/logout">
-              <button type="submit" class="btn ghost small">
+              <button type="submit" className="btn ghost small">
                 退出
               </button>
             </form>
           </div>
         </header>
-        <h1 class="inbox-title">全部提醒</h1>
-        <main id="board" class="board">
+        <h1 className="inbox-title">全部提醒</h1>
+        <main id="board" className="board">
           <Board model={model} />
         </main>
         <script src="/ui/static/app.js" defer />
@@ -618,9 +619,9 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
 /** 没有有效会话时的页面：只提示登录，不包含任何条目。 */
 export const LoginPage: FC<{ reason: 'missing' | 'invalid' }> = ({ reason }) => (
   <Shell title="登录 · Raindown">
-    <body class="center">
-      <main class="login">
-        <span class="logo big" aria-hidden="true" />
+    <body className="center">
+      <main className="login">
+        <span className="logo big" aria-hidden="true" />
         <h1>{reason === 'invalid' ? '登录链接无效或已过期' : '请运行 raindown ui 登录'}</h1>
         <p>
           {reason === 'invalid'
@@ -628,8 +629,8 @@ export const LoginPage: FC<{ reason: 'missing' | 'invalid' }> = ({ reason }) => 
             : '这个页面只对本机已登录的浏览器开放。'}
         </p>
         <p>在终端中运行下面的命令，它会生成一次性登录链接并在浏览器中打开：</p>
-        <pre class="cmd">raindown ui</pre>
-        <p class="fine">Raindown 重启后需要重新登录。</p>
+        <pre className="cmd">raindown ui</pre>
+        <p className="fine">Raindown 重启后需要重新登录。</p>
       </main>
     </body>
   </Shell>

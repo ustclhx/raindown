@@ -13,6 +13,7 @@ import {
 import { PRIVATE_NETWORK_DOC } from '../src/ui/role-views.tsx'
 import { webWording } from '../src/ui/wording.tsx'
 import { cleanRoots, credId, principalPath, roleSecret } from './roles-fixtures.ts'
+import { tidyHtml } from './tidy-html.ts'
 import { unescapeHtml } from './ui-fixtures.ts'
 import {
   finished,
@@ -92,7 +93,7 @@ async function browser(h: WakeHub) {
         headers: { Cookie: session },
         redirect: 'manual',
       })
-      const html = await res.text()
+      const html = tidyHtml(await res.text())
       guardWording('GET', path, res, html)
       return { status: res.status, html, location: res.headers.get('location') }
     },
@@ -115,7 +116,7 @@ async function browser(h: WakeHub) {
         body: form,
         redirect: 'manual',
       })
-      const html = await res.text()
+      const html = tidyHtml(await res.text())
       guardWording('POST', path, res, html)
       return { status: res.status, html, location: res.headers.get('location') }
     },

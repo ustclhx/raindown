@@ -1,5 +1,3 @@
-/** @jsxImportSource hono/jsx */
-
 import {
   type DailyReport,
   type ProgressEntry,
@@ -9,7 +7,7 @@ import {
   REPORT_PROGRESS_HEADING,
   reportProgressLines,
 } from '@raindown/core'
-import type { FC } from 'hono/jsx'
+import type { FC } from 'react'
 import { AbsoluteTime, Time } from './page.tsx'
 import { type BoardProgress, PROGRESS_COLUMN, progressTime } from './progress-board.ts'
 
@@ -46,9 +44,9 @@ const isWebLink = (link: string): boolean => {
 /** 只有 http、https 才做成链接，其余当普通文字。 */
 const Links: FC<{ links: readonly string[] }> = ({ links }) =>
   links.length === 0 ? null : (
-    <ul class="progress-links">
+    <ul className="progress-links">
       {links.map((link) => (
-        <li>
+        <li key={link}>
           {isWebLink(link) ? (
             <a href={link} target="_blank" rel="noopener noreferrer">
               {link}
@@ -64,10 +62,10 @@ const Links: FC<{ links: readonly string[] }> = ({ links }) =>
 /** 在问什么、进展说明、链接；在等你的写明去哪处理。 */
 const Details: FC<{ entry: ProgressEntry }> = ({ entry: e }) => (
   <>
-    {e.question && e.closed_at === null ? <p class="progress-question">{e.question}</p> : null}
-    {e.note ? <p class="progress-note">{e.note}</p> : null}
+    {e.question && e.closed_at === null ? <p className="progress-question">{e.question}</p> : null}
+    {e.note ? <p className="progress-note">{e.note}</p> : null}
     {e.state === 'needs_owner' ? (
-      <p class="progress-go" data-progress-go>
+      <p className="progress-go" data-progress-go>
         {goText(e)}
       </p>
     ) : null}
@@ -82,19 +80,19 @@ const showsNote = (e: ProgressEntry): boolean =>
 /** 看板上单独的一行。 */
 export const ProgressCard: FC<{ entry: ProgressEntry; now: number }> = ({ entry: e, now }) => (
   <article
-    class={`task-card col-${PROGRESS_COLUMN[e.state]} kind-progress`}
+    className={`task-card col-${PROGRESS_COLUMN[e.state]} kind-progress`}
     data-progress-id={e.id}
     data-column={PROGRESS_COLUMN[e.state]}
   >
-    <h3 class="title">{e.title}</h3>
-    <div class="meta">
-      <span class="who">{who(e)}</span>
-      {e.state === 'needs_owner' ? null : <span class="progress-where">{whereText(e)}</span>}
+    <h3 className="title">{e.title}</h3>
+    <div className="meta">
+      <span className="who">{who(e)}</span>
+      {e.state === 'needs_owner' ? null : <span className="progress-where">{whereText(e)}</span>}
       {e.state === 'cancelled' ? <b>{STATE_TEXT.cancelled}</b> : null}
       <Time iso={progressTime(e)} now={now} />
     </div>
     {e.waiting_for && e.closed_at === null ? (
-      <p class="progress-waiting" title={e.waiting_for}>
+      <p className="progress-waiting" title={e.waiting_for}>
         在等：{e.waiting_for}
       </p>
     ) : null}
@@ -115,7 +113,7 @@ const linkedText = (e: ProgressEntry): string => {
 export const LinkedProgressLines: FC<{ entries: readonly ProgressEntry[] }> = ({ entries }) => (
   <>
     {entries.map((e) => (
-      <div class="progress-line" data-linked-progress={e.id} data-state={e.state}>
+      <div key={e.id} className="progress-line" data-linked-progress={e.id} data-state={e.state}>
         <p>{linkedText(e)}</p>
         {e.waiting_for && e.closed_at === null ? <p>在等：{e.waiting_for}</p> : null}
         <Details entry={e} />
@@ -149,15 +147,15 @@ export const ProgressNotices: FC<{ progress: BoardProgress }> = ({ progress }) =
   const unreadable = progress.registrations_unreadable
   if (progress.unread.length === 0 && more.length === 0 && !unreadable) return null
   return (
-    <div class="progress-notices">
+    <div className="progress-notices">
       {unreadable ? (
-        <p class="progress-notice" role="status" data-progress-registrations>
+        <p className="progress-notice" role="status" data-progress-registrations>
           放 bot 设置的文件夹读不出来，不知道登记了哪些 bot、它们有没有事在等你。请看看 Raindown
           数据文件夹里的 config/bots 能不能打开，好了以后会自动更新。
         </p>
       ) : null}
       {progress.unread.map((s) => (
-        <p class="progress-notice" role="status" data-progress-unread={s.id}>
+        <p key={s.id} className="progress-notice" role="status" data-progress-unread={s.id}>
           {s.last_success_at === null ? (
             <>
               还没有读到过 <b>{s.name}</b> 在{onPlatform(s)}的事，
@@ -175,7 +173,7 @@ export const ProgressNotices: FC<{ progress: BoardProgress }> = ({ progress }) =
         </p>
       ))}
       {more.length > 0 ? (
-        <p class="progress-notice" data-progress-more>
+        <p className="progress-notice" data-progress-more>
           这里没显示全：平台上还有 {more.join('、')}，请到平台上看。
         </p>
       ) : null}
@@ -195,10 +193,10 @@ export const TaskProgressSection: FC<{ progress: TaskProgress; now: number }> = 
   progress,
   now,
 }) => (
-  <section class="task-progress" data-section="platform-progress">
+  <section className="task-progress" data-section="platform-progress">
     <h2>平台上的进展</h2>
     {progress.unread.map((s) => (
-      <p class="help" data-progress-unread={s.id}>
+      <p key={s.id} className="help" data-progress-unread={s.id}>
         没读到 {s.name} 的最新进度
         {s.last_success_at === null ? null : (
           <>
@@ -208,11 +206,11 @@ export const TaskProgressSection: FC<{ progress: TaskProgress; now: number }> = 
         。{problemText(s, progress.registrations_unreadable)}
       </p>
     ))}
-    <ul class="progress-list">
+    <ul className="progress-list">
       {progress.entries.map((e) => (
-        <li data-progress-id={e.id} data-state={e.state}>
+        <li key={e.id} data-progress-id={e.id} data-state={e.state}>
           <b>{e.title}</b>
-          <p class="meta">
+          <p className="meta">
             {STATE_TEXT[e.state]} · {who(e)} · {whereText(e)}
             {e.waiting_for && e.closed_at === null ? ` · 在等：${e.waiting_for}` : ''} ·{' '}
             <Time iso={progressTime(e)} now={now} />
@@ -232,7 +230,7 @@ export const ReportProgressLines: FC<{ report: DailyReport }> = ({ report }) => 
       <p>{REPORT_PROGRESS_HEADING}</p>
       <ul>
         {lines.map((line) => (
-          <li>{line}</li>
+          <li key={line}>{line}</li>
         ))}
       </ul>
     </div>

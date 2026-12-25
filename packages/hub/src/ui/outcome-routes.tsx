@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   fixWhenWords,
   hideSecrets,
@@ -13,7 +12,6 @@ import {
   type TaskView,
 } from '@raindown/core'
 import type { Hono } from 'hono'
-import { html } from 'hono/html'
 import { localDate } from '../inbox/cadence.ts'
 import type { LedgerStore, OutcomeRecord, SuggestionRecord } from '../ledger/store.ts'
 import { detailOf, type SourceNames, summaryOf } from '../outcomes/present.ts'
@@ -28,6 +26,7 @@ import {
   type TaskSuggestionLine,
 } from './outcome-views.tsx'
 import { loadProjectNames } from './project-names.ts'
+import { page } from './render.ts'
 import type { UiGate } from './task-routes.tsx'
 import { webWording } from './wording.tsx'
 
@@ -192,7 +191,7 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
         if (!gate.authed(c)) return gate.login(c)
         const id = c.req.param('id')
         const rec = OUTCOME_RECORD_RE.test(id) ? ledger.outcomeById(id) : null
-        if (!rec) return c.html(html`<!doctype html>${<OutcomeNotFoundPage />}`, 404)
+        if (!rec) return c.html(page(<OutcomeNotFoundPage />), 404)
         const tallies = ledger.talliesOf(rec.record)
         const detail = detailOf(rec, tallies, await deps.names())
         const model = hideDeep({
@@ -206,7 +205,7 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
             goal: ledger.getTask(t)?.contract.goal ?? null,
           })),
         })
-        return c.html(html`<!doctype html>${<OutcomePage model={model} />}`)
+        return c.html(page(<OutcomePage model={model} />))
       })
     },
   }

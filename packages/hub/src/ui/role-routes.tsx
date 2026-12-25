@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import {
@@ -51,7 +50,6 @@ import {
   wakeTestHint,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
-import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { WakeTestResult } from '../app.ts'
 import { statusOf } from '../ledger/routes.ts'
@@ -71,6 +69,7 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import { loadProjectNames, type ProjectNames } from './project-names.ts'
+import { page } from './render.ts'
 import {
   type AutomationModel,
   type ConfigModel,
@@ -133,8 +132,6 @@ export interface RolePagesDeps {
   /** 角色页下方"bot 的存档"一节（add-bot-archive D10）；不提供时不显示。 */
   botsSection?: () => Promise<BotsSectionModel>
 }
-
-const page = (node: unknown) => html`<!doctype html>${node}`
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
 type ShowRoleWake = RoleWakeView | null

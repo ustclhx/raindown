@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   type BotArchiveService,
   type BotDiffLine,
@@ -14,7 +13,6 @@ import {
   type Result,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
-import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { statusOf } from '../ledger/routes.ts'
 import type { ListChangeModel } from './bot-list-views.tsx'
@@ -29,6 +27,7 @@ import {
 } from './bot-views.tsx'
 import { friendlyMessage } from './error-text.ts'
 import type { DiffRow } from './kb-review-views.tsx'
+import { page } from './render.ts'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError } from './task-views.tsx'
 import { webWording } from './wording.tsx'
@@ -45,7 +44,6 @@ export interface BotPagesDeps {
   now: () => number
 }
 
-export const page = (node: unknown) => html`<!doctype html>${node}`
 export type Failure = Extract<Result<unknown>, { ok: false }>['error']
 
 export const HISTORY_PAGE = 30

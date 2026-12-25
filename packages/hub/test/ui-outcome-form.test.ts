@@ -122,7 +122,7 @@ describe('决策表单的成效目标', () => {
     expect(page.text).toContain(
       '最早可以选 12 月 30 日 ：观察的是判定日之前的那几天，最早从生效后第二天开始。',
     )
-    expect(page.html).toContain(`name="judge_on" type="date" value="2026-12-30"`)
+    expect(page.html).toContain(`name="judge_on" value="2026-12-30"`)
     expect(page.html).toMatch(/name="m_observe_days"[^>]*value="7"/)
     expect(page.html).toMatch(/name="m_min_samples"[^>]*value="100"/)
   })

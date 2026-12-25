@@ -24,6 +24,7 @@ import {
   type RunningHub,
   runHub,
 } from '../src/index.ts'
+import { tidyHtml } from './tidy-html.ts'
 
 /**
  * 交付任务的端到端测试（add-delivery-tasks 第 8 节）：每个用例一个经 `raindown init` 建的临时数据目录，
@@ -47,14 +48,14 @@ const QUESTION = `标题用 <b>哪个</b> & "哪种"？`
 const OUTPUT = `<img src=x onerror="alert(1)"> & '产出'`
 const REASON = `缺 <i>截图</i> & "说明"`
 
-/** hono/jsx 的转义：& < > " '。 */
+/** React 的转义：& < > " '。 */
 const escaped = (s: string) =>
   s
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
+    .replaceAll("'", '&#x27;')
 
 /** 页面按文字显示 s：有转义后的形式，没有原样的标签（连同紧跟的文字，避开页面自己的同名标签）。 */
 function expectText(html: string, s: string) {
@@ -286,7 +287,7 @@ const unescapeHtml = (s: string) =>
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
     .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
+    .replace(/&#x27;|&#39;/g, "'")
     .replaceAll('&#47;', '/')
     .replaceAll('&amp;', '&')
 
@@ -317,7 +318,7 @@ async function browser() {
     take(res)
     const location = res.headers.get('location')
     if (res.status === 303 && location) return open(location)
-    const html = await res.text()
+    const html = tidyHtml(await res.text())
     return { url, status: res.status, html, policy: referrerPolicy(res, html) }
   }
   const login = await open(code.data.login_path)
@@ -375,7 +376,7 @@ async function browser() {
     })
     const location = res.headers.get('location')
     if (res.status === 303 && location) return { ...(await open(location)), posted: 303 }
-    const html = await res.text()
+    const html = tidyHtml(await res.text())
     return { url: target, status: res.status, html, policy: page.policy, posted: res.status }
   }
   return { open, submit, cookie: () => cookie }
@@ -916,7 +917,7 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
           body: form,
           redirect: 'manual',
         })
-        const html = await res.text()
+        const html = tidyHtml(await res.text())
         expect({ name, path, status: res.status }).toEqual({ name, path, status: 401 })
         // 登录提示页不带任务内容：原样的和转义后的目标都不出现。
         expect(html).not.toContain(GOAL.slice(0, 8))

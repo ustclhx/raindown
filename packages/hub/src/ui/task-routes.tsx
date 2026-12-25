@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   BRIEF_OBSERVATIONS_MAX,
   blocksWithoutAnswer,
@@ -45,7 +44,6 @@ import {
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
-import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { hasReviewRule } from '../automation/review.ts'
 import type { EvidenceService } from '../delivery/evidence.ts'
@@ -93,6 +91,7 @@ import { type OutcomePages, suggestionGoal } from './outcome-routes.tsx'
 import { mergeProgress, type ProgressReader } from './progress-board.ts'
 import type { TaskProgress } from './progress-views.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
+import { page } from './render.ts'
 import { managedResult, taskStory } from './task-story.ts'
 import {
   type BlockedInfo,
@@ -214,8 +213,6 @@ const NO_PROGRESS: ProgressView = {
   items: [],
   not_shown: { needs_owner: 0, open: 0, closed: 0 },
 }
-
-const page = (node: unknown) => html`<!doctype html>${node}`
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
 

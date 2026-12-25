@@ -1,5 +1,4 @@
-/** @jsxImportSource hono/jsx */
-import type { FC } from 'hono/jsx'
+import type { FC } from 'react'
 
 /**
  * 网页上的说法（add-bot-access 第 6 节）：core 里命令行与网页共用的说明文字，在网页上换成给不懂技术的人看的叫法。
@@ -57,7 +56,7 @@ export const WebText: FC<{ text: string }> = ({ text }) => {
   return (
     <>
       {parts.map((p, i) =>
-        i % 2 === 1 && (paired || i < parts.length - 1) ? <code>{p}</code> : p,
+        i % 2 === 1 && (paired || i < parts.length - 1) ? <code key={i}>{p}</code> : p,
       )}
     </>
   )

@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   BOT_RESTORE_LISTS_WHY,
   type BotListChange,
@@ -9,7 +8,7 @@ import {
   botListGoneText,
   botListValueText,
 } from '@raindown/core'
-import type { FC } from 'hono/jsx'
+import type { FC } from 'react'
 import { DiffLines, type DiffRow } from './kb-review-views.tsx'
 import { WebText } from './wording.tsx'
 
@@ -28,7 +27,7 @@ const VALUE_HEAD = 40
 const Value: FC<{ name: string; value: string }> = ({ name, value }) =>
   value.length <= VALUE_CHARS ? (
     <div>
-      <span class="help">{name}：</span>
+      <span className="help">{name}：</span>
       <code>{value}</code>
     </div>
   ) : (
@@ -52,11 +51,11 @@ const Items: FC<{ items: readonly BotListItem[]; label?: string }> = ({
   return (
     <details open={items.length <= OPEN_ITEMS && chars <= OPEN_CHARS}>
       <summary>{label}</summary>
-      <ul class="bot-items">
-        {items.map((item) => (
-          <li>
+      <ul className="bot-items">
+        {items.map((item, i) => (
+          <li key={i}>
             {Object.entries(item).map(([name, value]) => (
-              <Value name={name} value={botListValueText(value)} />
+              <Value key={name} name={name} value={botListValueText(value)} />
             ))}
           </li>
         ))}
@@ -73,11 +72,11 @@ export const ListsSection: FC<{ lists: readonly BotListView[] }> = ({ lists }) =
       {lists.map((l) => {
         const mark = l.state === 'failed' ? l.text.indexOf('。') + 1 : 0
         return (
-          <div class="bot-list" data-list={l.state}>
+          <div key={l.title} className="bot-list" data-list={l.state}>
             <h3>{l.title}</h3>
-            <p class="help">
+            <p className="help">
               {mark > 0 ? (
-                <span class="state" data-state="failing">
+                <span className="state" data-state="failing">
                   {l.text.slice(0, mark)}
                 </span>
               ) : null}
@@ -102,16 +101,16 @@ export const ListChanges: FC<{ lists: readonly ListChangeModel[]; command: strin
 }) => (
   <>
     {lists.map(({ change, rows }) => (
-      <section data-section="list-change" data-list-change={change.change}>
+      <section key={change.title} data-section="list-change" data-list-change={change.change}>
         <h2>平台上的“{change.title}”</h2>
-        <p class="meta">{botListChangeText({ ...change, names: [] })}</p>
+        <p className="meta">{botListChangeText({ ...change, names: [] })}</p>
         {rows === null ? (
           <>
             <p>内容太多，没有显示。要看全，在终端里运行：</p>
-            <pre class="cmd">{command}</pre>
+            <pre className="cmd">{command}</pre>
           </>
         ) : (
-          rows.map((r) => <DiffLines rows={r} />)
+          rows.map((r, i) => <DiffLines key={i} rows={r} />)
         )}
       </section>
     ))}
@@ -127,9 +126,9 @@ export const RestoreLists: FC<{ lists: readonly BotRestoreList[] }> = ({ lists }
       {lists.length > 0 ? '下面是那一版里有、最近存下的没有的，需要的话照着到平台上改。' : ''}
     </p>
     {lists.map((l) => (
-      <div class="bot-list" data-list-gone>
+      <div key={l.title} className="bot-list" data-list-gone>
         <h3>{l.title}</h3>
-        <p class="help">{botListGoneText(l)}。</p>
+        <p className="help">{botListGoneText(l)}。</p>
         <Items items={l.items} label={`看那一版里的这 ${l.items.length} 项`} />
       </div>
     ))}

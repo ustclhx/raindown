@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   type BotArchiveService,
   type BotListItem,
@@ -20,8 +19,9 @@ import {
   type RestoreModel,
   RestorePage,
 } from './bot-restore-views.tsx'
-import { COMMIT_RE, DIFF_CHARS_MAX, DIFF_LINES_MAX, type Failure, page } from './bot-routes.tsx'
+import { COMMIT_RE, DIFF_CHARS_MAX, DIFF_LINES_MAX, type Failure } from './bot-routes.tsx'
 import { type FormValues, formValue, readLimitedForm } from './forms.ts'
+import { page } from './render.ts'
 
 /**
  * 退回 bot 文件的网页（add-bot-restore D6）。看和选、展开、确认、回去改、写都提交到同一个地址，按钮的 `do` 说明要做哪一步；
