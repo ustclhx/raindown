@@ -6,6 +6,7 @@ import type { ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { fail, ok, raindownPaths, runDoctor } from '@raindown/core'
 import { cleanRoots, principalPath } from './roles-fixtures.ts'
+import { tidyHtml } from './tidy-html.ts'
 import { finished, secretsHarness, startWakeHub, type WakeHub, WS } from './wake-hub-fixtures.ts'
 import { headerValues, startReceiver, type TestServer } from './wake-test-servers.ts'
 
@@ -88,7 +89,7 @@ async function browser(h: WakeHub) {
         body,
         redirect: 'manual',
       })
-      return { status: res.status, html: await res.text() }
+      return { status: res.status, html: tidyHtml(await res.text()) }
     },
   }
 }

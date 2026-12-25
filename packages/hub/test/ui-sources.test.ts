@@ -14,6 +14,7 @@ import {
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
 import { E2eClock } from './roles-e2e-fixtures.ts'
 import { cleanRoots, writePrincipal } from './roles-fixtures.ts'
+import { tidyHtml } from './tidy-html.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
@@ -74,7 +75,7 @@ async function browser(h: DataHub) {
       const res = await fetch(`${url}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
       return {
         status: res.status,
-        html: checked(await res.text()),
+        html: checked(tidyHtml(await res.text())),
         cache: res.headers.get('cache-control'),
       }
     },
@@ -95,7 +96,7 @@ async function browser(h: DataHub) {
       })
       return {
         status: res.status,
-        html: checked(await res.text()),
+        html: checked(tidyHtml(await res.text())),
         location: res.headers.get('location'),
         cache: res.headers.get('cache-control'),
       }

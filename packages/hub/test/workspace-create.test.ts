@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { raindownPaths } from '@raindown/core'
 import { type DataHub, dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { cleanRoots } from './roles-fixtures.ts'
+import { tidyHtml } from './tidy-html.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /** 新建项目（add-workspace-create）：接口与网页都在真实启动的中枢上走，同一个写入口。 */
@@ -37,7 +38,7 @@ async function browser(h: DataHub) {
   const login = await fetch(`${url}${code.body.data.login_path}`, { redirect: 'manual' })
   const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] as string
   const read = async (res: Response) => {
-    const html = await res.text()
+    const html = tidyHtml(await res.text())
     expect(webWordingProblems(html).map((p) => p.problem)).toEqual([])
     return { status: res.status, html, location: res.headers.get('location') }
   }

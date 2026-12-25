@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   LOCAL_REASON_CODES,
   LOCAL_REASON_TEXT,
@@ -15,16 +14,17 @@ import {
   subjectKey,
   WORKSPACE_NAME_MAX,
 } from '@raindown/core'
-import type { FC } from 'hono/jsx'
+import type { FC } from 'react'
 import { ProjectOutcomes, type ProjectOutcomesModel } from './outcome-views.tsx'
 import { AbsoluteTime, Crumbs, Shell, Time } from './page.tsx'
 import { GLOBAL_REF, projectId } from './project-names.ts'
+import { textareaValue } from './render.ts'
 import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
 
 /**
  * 项目列表、项目页、数据源页（add-observations-and-triage D18；task-board-web "顶层导航""项目页与数据源页"）。
  *
- * 只用 Hono JSX 的默认转义输出动态文字；不写内联脚本和样式。数据原文（对象名、字段、原文）一律折叠，
+ * 只用 React 的默认转义输出动态文字；不写内联脚本和样式。数据原文（对象名、字段、原文）一律折叠，
  * 外部数据源的折叠区标"外部内容"；对象名只取自有效的采样（过期或身份不一致的读不到）。
  */
 
@@ -73,13 +73,13 @@ const WHOLE_SOURCE = subjectKey(undefined)
  * 不再写最近一次；失败中只在有具体对象时写个数。
  */
 const StateShort: FC<{ status: SourceStateView | null }> = ({ status }) => {
-  if (status === null) return <span class="state">—</span>
+  if (status === null) return <span className="state">—</span>
   const named =
     status.state === 'failing'
       ? status.failing_subjects.filter((k) => k !== WHOLE_SOURCE).length
       : 0
   return (
-    <span class="state" data-state={status.state}>
+    <span className="state" data-state={status.state}>
       {STATE_TEXT[status.state]}
       {status.state === 'interrupted' ? (
         <>
@@ -128,40 +128,42 @@ export const ProjectsPage: FC<{ model: ProjectsModel }> = ({ model }) => (
   <Shell title="项目 · Raindown">
     <body>
       <TopBar current="projects" />
-      <main class="task-page projects-page">
+      <main className="task-page projects-page">
         <h1>项目</h1>
         <NoticeBox notice={model.notice} />
-        <p class="lead-actions">
-          <a class="btn primary" href={NEW_PROJECT_HREF} data-action="new-project">
+        <p className="lead-actions">
+          <a className="btn primary" href={NEW_PROJECT_HREF} data-action="new-project">
             新建项目
           </a>
           {model.reports && model.latestReport ? (
-            <a class="btn secondary" href={`/ui/reports/${model.latestReport}`}>
+            <a className="btn secondary" href={`/ui/reports/${model.latestReport}`}>
               日报
             </a>
           ) : null}
         </p>
         {model.reports && !model.latestReport ? (
-          <p class="empty-note">日报：还没有日报。每天 {model.reportTime} 会算出前一天的一份。</p>
+          <p className="empty-note">
+            日报：还没有日报。每天 {model.reportTime} 会算出前一天的一份。
+          </p>
         ) : null}
         {hasOwnProject(model.projects.map((p) => p.ref)) ? null : (
-          <p class="empty-note" data-empty="projects">
+          <p className="empty-note" data-empty="projects">
             你还没有建过项目。<a href={NEW_PROJECT_HREF}>新建第一个项目</a>
             ，写上名称和代码仓库的位置，就能在里面建任务、角色和数据源。
           </p>
         )}
         {model.projects.length === 0 ? null : (
-          <ul class="role-list project-list">
+          <ul className="role-list project-list">
             {model.projects.map((p) => (
-              <li data-project={p.ref}>
+              <li key={p.ref} data-project={p.ref}>
                 <a href={projectHref(p.ref)}>{p.name}</a>{' '}
-                <span class="sid">标识 {projectId(p.ref)}</span>
-                <span class="meta">
+                <span className="sid">标识 {projectId(p.ref)}</span>
+                <span className="meta">
                   数据源 <b data-count="sources">{p.sources}</b> 个
                   {p.failing > 0 ? (
                     <>
                       {' · '}
-                      <span class="state" data-state="failing">
+                      <span className="state" data-state="failing">
                         失败中 <b data-count="failing">{p.failing}</b> 个
                       </span>
                     </>
@@ -169,7 +171,7 @@ export const ProjectsPage: FC<{ model: ProjectsModel }> = ({ model }) => (
                   {p.interrupted > 0 ? (
                     <>
                       {' · '}
-                      <span class="state" data-state="interrupted">
+                      <span className="state" data-state="interrupted">
                         监测中断 <b data-count="interrupted">{p.interrupted}</b> 个
                       </span>
                     </>
@@ -185,11 +187,11 @@ export const ProjectsPage: FC<{ model: ProjectsModel }> = ({ model }) => (
           </ul>
         )}
         {model.broken.length > 0 ? (
-          <div class="page-error" data-broken-sources>
+          <div className="page-error" data-broken-sources>
             <p>这些数据源的配置文件有问题，修好之前不收数据也不探测（点进去看哪里错了）：</p>
             <ul>
               {model.broken.map((id) => (
-                <li>
+                <li key={id}>
                   <a href={sourceHref(id)}>{id}</a>
                 </li>
               ))}
@@ -232,72 +234,70 @@ export const NewProjectPage: FC<{ model: NewProjectModel }> = ({
   <Shell title="新建项目 · Raindown">
     <body>
       <TopBar current="projects" />
-      <main class="task-page">
+      <main className="task-page">
         <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: '新建项目' }]} />
         <ErrorBanner error={error} />
         <h1>新建项目</h1>
         <form
           method="post"
           action="/ui/projects"
-          enctype="multipart/form-data"
-          class="task-form"
+          encType="multipart/form-data"
+          className="task-form"
           data-form="project-create"
         >
           <Problems list={problems.get('')} />
-          <div class="form-field" data-field="name">
-            <label for="p-name">名称（最多 {WORKSPACE_NAME_MAX} 个字）</label>
-            <input id="p-name" name="name" value={v.name} />
+          <div className="form-field" data-field="name">
+            <label htmlFor="p-name">名称（最多 {WORKSPACE_NAME_MAX} 个字）</label>
+            <input id="p-name" name="name" defaultValue={v.name} />
             <Problems list={problems.get('name')} />
           </div>
-          <div class="form-field" data-field="id">
-            <label for="p-id">标识（建好后不能改）</label>
-            <p class="help">
+          <div className="form-field" data-field="id">
+            <label htmlFor="p-id">标识（建好后不能改）</label>
+            <p className="help">
               给系统识别用，会出现在网址和命令里。用小写字母、数字或连字符，以字母或数字开头，最多
               40 个，例如 my-shop。
             </p>
-            <input id="p-id" name="id" value={v.id} />
+            <input id="p-id" name="id" defaultValue={v.id} />
             <Problems list={problems.get('id')} />
           </div>
-          <div class="form-field" data-field="description">
-            <label for="p-description">一句话说明</label>
-            <input id="p-description" name="description" value={v.description} />
+          <div className="form-field" data-field="description">
+            <label htmlFor="p-description">一句话说明</label>
+            <input id="p-description" name="description" defaultValue={v.description} />
             <Problems list={problems.get('description')} />
           </div>
-          <fieldset class="form-field" data-field="kind">
+          <fieldset className="form-field" data-field="kind">
             <legend>种类</legend>
-            <label for="p-kind-product">
+            <label htmlFor="p-kind-product">
               <input
                 type="radio"
                 id="p-kind-product"
                 name="kind"
                 value="product"
-                checked={v.kind !== 'function'}
+                defaultChecked={v.kind !== 'function'}
               />
               产品：有自己的代码仓库，域名、账号等资源可以记在它名下
             </label>
-            <label for="p-kind-function">
+            <label htmlFor="p-kind-function">
               <input
                 type="radio"
                 id="p-kind-function"
                 name="kind"
                 value="function"
-                checked={v.kind === 'function'}
+                defaultChecked={v.kind === 'function'}
               />
               职能：跨产品的工作，例如运营、财务，可以没有仓库
             </label>
             <Problems list={problems.get('kind')} />
           </fieldset>
-          <div class="form-field" data-field="repos">
-            <label for="p-repos">仓库路径（每行一个）</label>
-            <p class="help">
+          <div className="form-field" data-field="repos">
+            <label htmlFor="p-repos">仓库路径（每行一个）</label>
+            <p className="help">
               代码仓库在这台电脑上的文件夹，从 / 开始写全，例如 /Users/me/work/shop。
             </p>
-            <textarea id="p-repos" name="repos" rows={3}>
-              {/^[\r\n]/.test(v.repos) ? `\n${v.repos}` : v.repos}
-            </textarea>
+            <textarea id="p-repos" name="repos" rows={3} defaultValue={textareaValue(v.repos)} />
             <Problems list={problems.get('repos')} />
           </div>
-          <button type="submit" class="btn primary">
+          <button type="submit" className="btn primary">
             新建项目
           </button>
         </form>
@@ -352,18 +352,18 @@ const KIND_TEXT = { probe: '探测', push: '推送' } as const
 
 const NoticeBox: FC<{ notice: Notice | null }> = ({ notice }) =>
   notice ? (
-    <div class="page-notice" role="status" data-notice>
+    <div className="page-notice" role="status" data-notice>
       <p>
         <b>{notice.title}</b>
       </p>
       {notice.lines.map((l) => (
-        <p>{l}</p>
+        <p key={l}>{l}</p>
       ))}
       {notice.files && notice.files.length > 0 ? (
         <ul data-files-left>
           {notice.files.map((f) => (
-            <li>
-              <code class="wrap">{f}</code>
+            <li key={f}>
+              <code className="wrap">{f}</code>
             </li>
           ))}
         </ul>
@@ -375,13 +375,13 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => (
   <Shell title={`${model.name} · 项目 · Raindown`}>
     <body>
       <TopBar current="projects" />
-      <main class="task-page project-page" data-project={model.ref}>
+      <main className="task-page project-page" data-project={model.ref}>
         <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: model.name }]} />
         <NoticeBox notice={model.notice} />
         <h1>{model.name}</h1>
-        <p class="lead-actions">
+        <p className="lead-actions">
           <a
-            class="btn primary"
+            className="btn primary"
             href={`/ui/tasks/new?workspace=${encodeURIComponent(model.ref)}`}
             data-action="new-task"
           >
@@ -394,16 +394,16 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => (
         <section data-section="sources">
           <h2>数据源</h2>
           {model.sources.length === 0 ? (
-            <p class="empty-note" data-empty="sources">
+            <p className="empty-note" data-empty="sources">
               还没有数据源。点下面的“新建数据源”，让 Raindown
               定时探测一个网址，或接收别的系统送来的数据。
             </p>
           ) : (
-            <ul class="role-list source-list">
+            <ul className="role-list source-list">
               {model.sources.map((s) => (
-                <li data-source={s.id}>
+                <li key={s.id} data-source={s.id}>
                   <a href={sourceHref(s.id)}>{s.name}</a>
-                  <span class="meta">
+                  <span className="meta">
                     <StateShort status={s.status} /> · {ORIGIN_TEXT[s.origin]} · {KIND_TEXT[s.kind]}
                     <LastAt status={s.status} now={model.now} />
                   </span>
@@ -411,9 +411,9 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => (
               ))}
             </ul>
           )}
-          <p class="section-actions">
+          <p className="section-actions">
             <a
-              class="btn secondary"
+              className="btn secondary"
               href={`${projectHref(model.ref)}/sources/new`}
               data-action="new-source"
             >
@@ -425,17 +425,17 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => (
         <section data-section="suggestions">
           <h2>待批建议</h2>
           {model.suggestions.length === 0 ? (
-            <p class="empty-note" data-empty="suggestions">
+            <p className="empty-note" data-empty="suggestions">
               没有等你批的建议。角色提了建议会出现在这里，也会出现在看板“等你”的“全部提醒”里。
             </p>
           ) : (
-            <ul class="role-list">
+            <ul className="role-list">
               {model.suggestions.map((s) => (
-                <li data-suggestion={s.id}>
+                <li key={s.id} data-suggestion={s.id}>
                   <a href={`/ui/suggestions/${encodeURIComponent(s.id)}`}>
                     {s.goal ?? `含外部内容的建议（${s.id}），点开看全文再决定`}
                   </a>
-                  <span class="meta">
+                  <span className="meta">
                     角色 {s.by} 提的 · <Time iso={s.at} now={model.now} />
                   </span>
                 </li>
@@ -448,13 +448,13 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => (
           <section data-section="reports">
             <h2>最近 7 天日报</h2>
             {model.reports.length === 0 ? (
-              <p class="empty-note" data-empty="reports">
+              <p className="empty-note" data-empty="reports">
                 最近 7 天还没有日报。每天 {model.reportTime} 会算出前一天的一份。
               </p>
             ) : (
-              <ul class="report-days">
+              <ul className="report-days">
                 {model.reports.map((d) => (
-                  <li>
+                  <li key={d}>
                     <a href={`/ui/reports/${d}#${reportAnchor(model.ref)}`}>{d}</a>
                   </li>
                 ))}
@@ -471,9 +471,9 @@ export const ProjectNotFoundPage: FC = () => (
   <Shell title="找不到这个项目 · Raindown">
     <body>
       <TopBar current="projects" />
-      <main class="task-page">
+      <main className="task-page">
         <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: '找不到' }]} />
-        <div class="page-error" role="alert" data-error-code="unknown_workspace">
+        <div className="page-error" role="alert" data-error-code="unknown_workspace">
           <p>没有这个项目，可能已经移除了。请回到项目列表看看现在有哪些项目。</p>
         </div>
         <p>
@@ -524,9 +524,9 @@ export type SourceProblems = Map<string, string[]>
 
 const Problems: FC<{ list: string[] | undefined }> = ({ list }) =>
   list && list.length > 0 ? (
-    <ul class="field-problems">
+    <ul className="field-problems">
       {list.map((p) => (
-        <li>{p}</li>
+        <li key={p}>{p}</li>
       ))}
     </ul>
   ) : null
@@ -564,167 +564,185 @@ const SourceFields: FC<{
   return (
     <>
       <Problems list={problems.get('')} />
-      <div class="form-field" data-field="name">
-        <label for="s-name">名字（最多 40 个字）</label>
-        <input id="s-name" name="name" value={v.name} required />
+      <div className="form-field" data-field="name">
+        <label htmlFor="s-name">名字（最多 40 个字）</label>
+        <input id="s-name" name="name" defaultValue={v.name} required />
         <Problems list={problems.get('name')} />
       </div>
       {creating ? (
-        <div class="form-field" data-field="id">
-          <label for="s-id">标识（建好后不能改）</label>
-          <p class="help">
+        <div className="form-field" data-field="id">
+          <label htmlFor="s-id">标识（建好后不能改）</label>
+          <p className="help">
             给系统识别用，会出现在网址和配置里。填 2–32 个小写字母、数字或连字符，以字母开头，例如
             site-health。
           </p>
-          <input id="s-id" name="id" value={v.id} required maxlength={32} />
+          <input id="s-id" name="id" defaultValue={v.id} required maxLength={32} />
           <Problems list={problems.get('id')} />
         </div>
       ) : null}
       {creating ? (
-        <fieldset class="form-field" data-field="origin">
+        <fieldset className="form-field" data-field="origin">
           <legend>来源（建好后不能改）</legend>
-          <label for="s-origin-internal">
+          <label htmlFor="s-origin-internal">
             <input
               type="radio"
               id="s-origin-internal"
               name="origin"
               value="internal"
               required
-              checked={v.origin === 'internal'}
+              defaultChecked={v.origin === 'internal'}
             />
             内部：你自己的系统产生的数据，或 Raindown
             定时探测的结果（只记通不通和用时，不存网页内容）
           </label>
-          <label for="s-origin-external">
+          <label htmlFor="s-origin-external">
             <input
               type="radio"
               id="s-origin-external"
               name="origin"
               value="external"
               required
-              checked={v.origin === 'external'}
+              defaultChecked={v.origin === 'external'}
             />
             外部：别人写的内容（网页、新闻、邮件、评论、订阅等），只有能读外部内容的角色能看。拿不准就选“外部”，建好后不能改。
           </label>
           <Problems list={problems.get('origin')} />
         </fieldset>
       ) : null}
-      <fieldset class="form-field" data-field="kind">
+      <fieldset className="form-field" data-field="kind">
         <legend>数据怎么来</legend>
-        <label for="s-kind-probe">
+        <label htmlFor="s-kind-probe">
           <input
             type="radio"
             id="s-kind-probe"
             name="kind"
             value="probe"
-            checked={v.kind === 'probe'}
+            defaultChecked={v.kind === 'probe'}
           />
           探测：Raindown 定时去访问一个网址（仅限内部数据源）
         </label>
-        <label for="s-kind-push">
+        <label htmlFor="s-kind-push">
           <input
             type="radio"
             id="s-kind-push"
             name="kind"
             value="push"
-            checked={v.kind === 'push'}
+            defaultChecked={v.kind === 'push'}
           />
           推送：别的系统、角色或你本人把数据送进来
         </label>
         <Problems list={problems.get('kind')} />
       </fieldset>
 
-      <fieldset class="form-field" data-fields="probe">
+      <fieldset className="form-field" data-fields="probe">
         <legend>探测</legend>
-        <label for="s-url">要探测的网址</label>
-        <input id="s-url" name="url" value={v.url} placeholder="https://example.com/healthz" />
+        <label htmlFor="s-url">要探测的网址</label>
+        <input
+          id="s-url"
+          name="url"
+          defaultValue={v.url}
+          placeholder="https://example.com/healthz"
+        />
         <Problems list={problems.get('url')} />
-        <label for="s-every">探测间隔</label>
-        <select id="s-every" name="every_minutes">
+        <label htmlFor="s-every">探测间隔</label>
+        <select id="s-every" name="every_minutes" defaultValue={v.every_minutes}>
           {PROBE_INTERVALS.map((m) => (
-            <option value={String(m)} selected={v.every_minutes === String(m)}>
+            <option key={m} value={String(m)}>
               {intervalText(m)}
             </option>
           ))}
         </select>
         <Problems list={problems.get('every_minutes')} />
-        <details class="sample" open={moreProbe ? true : undefined}>
+        <details className="sample" open={moreProbe ? true : undefined}>
           <summary>更多探测条件（可不填）</summary>
-          <label for="s-auth">访问密钥存放位置（可不填）</label>
-          <p class="help">
+          <label htmlFor="s-auth">访问密钥存放位置（可不填）</label>
+          <p className="help">
             这个网址需要凭密钥才能访问时，先在终端用 raindown secrets set 存好，这里填 secret://
             开头的存放位置。
           </p>
-          <input id="s-auth" name="authorization" value={v.authorization} />
+          <input id="s-auth" name="authorization" defaultValue={v.authorization} />
           <Problems list={problems.get('authorization')} />
-          <label for="s-status">算正常的网页返回码（状态码，可不填）</label>
-          <p class="help">
+          <label htmlFor="s-status">算正常的网页返回码（状态码，可不填）</label>
+          <p className="help">
             默认 200–299 都算正常，一般不用填；需要指定时写三位数字，用空格分开，例如 200 204。
           </p>
-          <input id="s-status" name="expect_status" value={v.expect_status} placeholder="200 204" />
+          <input
+            id="s-status"
+            name="expect_status"
+            defaultValue={v.expect_status}
+            placeholder="200 204"
+          />
           <Problems list={problems.get('expect_status')} />
-          <label for="s-text">页面里必须包含的文字（可不填）</label>
-          <p class="help">不填时不检查内容；填了以后，返回内容里没出现这段字就算失败。</p>
-          <textarea id="s-text" name="expect_text" rows={2}>
-            {v.expect_text}
-          </textarea>
+          <label htmlFor="s-text">页面里必须包含的文字（可不填）</label>
+          <p className="help">不填时不检查内容；填了以后，返回内容里没出现这段字就算失败。</p>
+          <textarea
+            id="s-text"
+            name="expect_text"
+            rows={2}
+            defaultValue={textareaValue(v.expect_text)}
+          />
           <Problems list={problems.get('expect_text')} />
         </details>
       </fieldset>
 
-      <fieldset class="form-field" data-fields="push">
+      <fieldset className="form-field" data-fields="push">
         <legend>推送</legend>
-        <p class="help">你本人和接入密钥都能往这里送数据；如果还要让角色写，勾选下面：</p>
+        <p className="help">你本人和接入密钥都能往这里送数据；如果还要让角色写，勾选下面：</p>
         {all.length === 0 ? (
-          <p class="empty-note">
+          <p className="empty-note">
             这个项目里还没有能写数据的角色。要先在角色页给它勾选“
             {PRINCIPAL_CAPABILITY_TEXT.data_put}
             ”。
           </p>
         ) : null}
         {all.map((w, i) => (
-          <label for={`s-writer-${i}`}>
+          <label key={w.id} htmlFor={`s-writer-${i}`}>
             <input
               type="checkbox"
               id={`s-writer-${i}`}
               name="writers"
               value={w.id}
-              checked={v.writers.includes(w.id)}
+              defaultChecked={v.writers.includes(w.id)}
             />
             {w.name === w.id ? `角色 ${w.id}` : `角色 ${w.name}（${w.id}）`}
           </label>
         ))}
         <Problems list={problems.get('writers')} />
-        <label for="s-expect">预期多久收到一次（分钟，可不填）</label>
-        <p class="help">
+        <label htmlFor="s-expect">预期多久收到一次（分钟，可不填）</label>
+        <p className="help">
           填了以后，超过这个时间的 2.5
           倍还没收到新数据，会标成“监测中断”（提醒没收到数据，不代表对方坏了）。
         </p>
         <input
           id="s-expect"
           name="expect_every_minutes"
-          inputmode="numeric"
-          value={v.expect_every_minutes}
+          inputMode="numeric"
+          defaultValue={v.expect_every_minutes}
         />
         <Problems list={problems.get('expect_every_minutes')} />
       </fieldset>
 
-      <details class="sample form-limits" open={limits ? true : undefined}>
+      <details className="sample form-limits" open={limits ? true : undefined}>
         <summary>
           保存时间与条数上限（默认保留 {RETENTION_DAYS_DEFAULT} 天、最多 {MAX_SAMPLES_DEFAULT} 条）
         </summary>
-        <div class="form-field" data-field="retention_days">
-          <label for="s-days">
+        <div className="form-field" data-field="retention_days">
+          <label htmlFor="s-days">
             数据保留几天（{RETENTION_DAYS_MIN}–{RETENTION_DAYS_MAX} 天）
           </label>
-          <input id="s-days" name="retention_days" inputmode="numeric" value={v.retention_days} />
+          <input
+            id="s-days"
+            name="retention_days"
+            inputMode="numeric"
+            defaultValue={v.retention_days}
+          />
           <Problems list={problems.get('retention_days')} />
         </div>
-        <div class="form-field" data-field="max_samples">
-          <label for="s-max">
+        <div className="form-field" data-field="max_samples">
+          <label htmlFor="s-max">
             最多存多少条数据（{MAX_SAMPLES_MIN}–{MAX_SAMPLES_MAX} 条）
           </label>
-          <input id="s-max" name="max_samples" inputmode="numeric" value={v.max_samples} />
+          <input id="s-max" name="max_samples" inputMode="numeric" defaultValue={v.max_samples} />
           <Problems list={problems.get('max_samples')} />
         </div>
       </details>
@@ -746,7 +764,7 @@ export const NewSourcePage: FC<{ model: NewSourceModel }> = ({ model }) => (
   <Shell title={`新建数据源 · ${model.project} · Raindown`}>
     <body>
       <TopBar current="projects" />
-      <main class="task-page">
+      <main className="task-page">
         <Crumbs
           trail={[
             { label: '项目', href: '/ui/projects' },
@@ -759,8 +777,8 @@ export const NewSourcePage: FC<{ model: NewSourceModel }> = ({ model }) => (
         <form
           method="post"
           action={`${projectHref(model.ref)}/sources`}
-          enctype="multipart/form-data"
-          class="task-form"
+          encType="multipart/form-data"
+          className="task-form"
           data-form="source-add"
         >
           <SourceFields
@@ -769,7 +787,7 @@ export const NewSourcePage: FC<{ model: NewSourceModel }> = ({ model }) => (
             writers={model.writers}
             creating={true}
           />
-          <button type="submit" class="btn primary">
+          <button type="submit" className="btn primary">
             新建数据源
           </button>
         </form>
@@ -853,10 +871,10 @@ const StatusSection: FC<{ model: SourcePageModel }> = ({ model }) => {
     <section data-section="status">
       <h2>状态</h2>
       {s === null ? (
-        <p class="empty-note">数据源文件有问题，算不出状态。</p>
+        <p className="empty-note">数据源文件有问题，算不出状态。</p>
       ) : (
         <>
-          <p class="state-line" data-state={s.state}>
+          <p className="state-line" data-state={s.state}>
             <b>{STATE_TEXT[s.state]}</b>
             {s.state === 'interrupted' ? (
               <>
@@ -901,17 +919,17 @@ const StatusSection: FC<{ model: SourcePageModel }> = ({ model }) => {
               <ul data-failing>
                 {model.failing.map((name) =>
                   name === null ? (
-                    <li>未指定对象的数据</li>
+                    <li key="unnamed">未指定对象的数据</li>
                   ) : external ? (
-                    <li>
-                      <details class="external">
+                    <li key={name}>
+                      <details className="external">
                         <summary>外部内容：对象名</summary>
-                        <code class="wrap">{name}</code>
+                        <code className="wrap">{name}</code>
                       </details>
                     </li>
                   ) : (
-                    <li>
-                      <code class="wrap">{name}</code>
+                    <li key={name}>
+                      <code className="wrap">{name}</code>
                     </li>
                   ),
                 )}
@@ -934,19 +952,19 @@ const StatusSection: FC<{ model: SourcePageModel }> = ({ model }) => {
 
 /** 再探一次（在状态卡片里）。 */
 const ProbeForm: FC<{ model: SourcePageModel }> = ({ model }) => (
-  <div class="probe-action" data-section="probe">
+  <div className="probe-action" data-section="probe">
     <form
       method="post"
       action={`${sourceHref(model.id)}/probe`}
-      enctype="multipart/form-data"
+      encType="multipart/form-data"
       data-form="probe"
     >
       <input type="hidden" name="_once" value={model.once.probe} />
-      <button type="submit" class="btn primary">
+      <button type="submit" className="btn primary">
         再探一次
       </button>
     </form>
-    <p class="help">马上查一次（最多等 10 秒），结果会记在下面。</p>
+    <p className="help">马上查一次（最多等 10 秒），结果会记在下面。</p>
   </div>
 )
 
@@ -956,14 +974,14 @@ const SampleList: FC<{ model: SourcePageModel }> = ({ model }) => {
     <section data-section="samples">
       <h2>{model.samples.length >= 50 ? '最近的数据（最多显示 50 条）' : '最近的数据'}</h2>
       {model.samples.length === 0 ? (
-        <p class="empty-note">还没有数据。</p>
+        <p className="empty-note">还没有数据。</p>
       ) : (
-        <ul class="samples">
+        <ul className="samples">
           {model.samples.map((s) => {
             const raw = s.subject !== null || s.fields !== null || s.text !== null
             return (
-              <li data-sample={String(s.row)} data-status={s.status ?? 'none'}>
-                <span class="meta">
+              <li key={s.row} data-sample={String(s.row)} data-status={s.status ?? 'none'}>
+                <span className="meta">
                   <AbsoluteTime iso={s.at} seconds={true} /> · {BY_TEXT[s.by]}
                   {s.status && s.probe === null ? ` · ${SAMPLE_STATUS_TEXT[s.status]}` : ''}
                   {s.probe ? ` · ${s.probe}` : ''}
@@ -971,12 +989,12 @@ const SampleList: FC<{ model: SourcePageModel }> = ({ model }) => {
                 </span>
                 {raw ? (
                   external ? (
-                    <details class="external" data-external>
+                    <details className="external" data-external>
                       <summary>外部内容：原文</summary>
                       <SampleRaw sample={s} />
                     </details>
                   ) : (
-                    <details class="sample">
+                    <details className="sample">
                       <summary>查看详情</summary>
                       <SampleRaw sample={s} />
                     </details>
@@ -997,7 +1015,7 @@ const SampleRaw: FC<{ sample: SampleRow }> = ({ sample: s }) => (
       <>
         <dt>对象</dt>
         <dd>
-          <code class="wrap">{s.subject}</code>
+          <code className="wrap">{s.subject}</code>
         </dd>
       </>
     ) : null}
@@ -1005,7 +1023,7 @@ const SampleRaw: FC<{ sample: SampleRow }> = ({ sample: s }) => (
       <>
         <dt>附加项</dt>
         <dd>
-          <pre class="cmd">{s.fields}</pre>
+          <pre className="cmd">{s.fields}</pre>
         </dd>
       </>
     ) : null}
@@ -1013,7 +1031,7 @@ const SampleRaw: FC<{ sample: SampleRow }> = ({ sample: s }) => (
       <>
         <dt>文字</dt>
         <dd>
-          <pre class="cmd">{s.text}</pre>
+          <pre className="cmd">{s.text}</pre>
         </dd>
       </>
     ) : null}
@@ -1021,20 +1039,20 @@ const SampleRaw: FC<{ sample: SampleRow }> = ({ sample: s }) => (
 )
 
 const KeySection: FC<{ model: SourcePageModel }> = ({ model }) => (
-  <section class="credentials-section" data-section="keys">
+  <section className="credentials-section" data-section="keys">
     <h2>接入密钥</h2>
     <p>
       别的系统拿接入密钥只能往这一个数据源送数据，不能做别的事。签发后网页上只显示一次密钥明文，同时会存成一份本机密钥文件。
     </p>
-    {model.keys.length === 0 ? <p class="empty-note">还没有签发过接入密钥。</p> : null}
-    <ul class="credentials">
+    {model.keys.length === 0 ? <p className="empty-note">还没有签发过接入密钥。</p> : null}
+    <ul className="credentials">
       {model.keys.map((k) => (
-        <li data-key={k.id} data-state={k.revoked_at ? 'revoked' : 'active'}>
-          <span class="cred-head">
+        <li key={k.id} data-key={k.id} data-state={k.revoked_at ? 'revoked' : 'active'}>
+          <span className="cred-head">
             <code>{k.id}</code>
             {k.note ? ` ${k.note}` : ''}
           </span>
-          <span class="meta">
+          <span className="meta">
             签发于 <AbsoluteTime iso={k.issued_at} /> ·{' '}
             {k.last_used_at ? (
               <>
@@ -1050,22 +1068,22 @@ const KeySection: FC<{ model: SourcePageModel }> = ({ model }) => (
                 <AbsoluteTime iso={k.revoked_at} />）
               </>
             ) : (
-              <span class="cred-state">
+              <span className="cred-state">
                 {model.kind === 'push' ? '未撤销' : '未撤销，当前不能送数据'}
               </span>
             )}
           </span>
           {k.revoked_at ? null : (
-            <details class="cancel-task" data-section="revoke-key">
+            <details className="cancel-task" data-section="revoke-key">
               <summary>撤销这把密钥</summary>
               <p>撤销后，拿着它的系统马上不能再送数据；不会删掉已经收下的数据。</p>
               <form
                 method="post"
                 action={`${sourceHref(model.id)}/keys/${encodeURIComponent(k.id)}/revoke`}
-                enctype="multipart/form-data"
+                encType="multipart/form-data"
                 data-form="revoke-key"
               >
-                <button type="submit" class="btn danger">
+                <button type="submit" className="btn danger">
                   确认撤销这把密钥
                 </button>
               </form>
@@ -1078,14 +1096,14 @@ const KeySection: FC<{ model: SourcePageModel }> = ({ model }) => (
       <form
         method="post"
         action={`${sourceHref(model.id)}/keys`}
-        enctype="multipart/form-data"
-        class="task-form"
+        encType="multipart/form-data"
+        className="task-form"
         data-form="issue-key"
       >
         <input type="hidden" name="_once" value={model.once.issue} />
-        <label for="key-note">备注（可不填，例如给哪个系统用）</label>
-        <input id="key-note" name="note" maxlength={200} value={model.issueNote} />
-        <button type="submit" class="btn primary">
+        <label htmlFor="key-note">备注（可不填，例如给哪个系统用）</label>
+        <input id="key-note" name="note" maxLength={200} defaultValue={model.issueNote} />
+        <button type="submit" className="btn primary">
           签发一把接入密钥
         </button>
       </form>
@@ -1100,7 +1118,7 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
     <Shell title={`${title} · 数据源 · Raindown`}>
       <body>
         <TopBar current="projects" />
-        <main class="task-page source-page" data-source={model.id}>
+        <main className="task-page source-page" data-source={model.id}>
           <Crumbs
             trail={[
               { label: '项目', href: '/ui/projects' },
@@ -1114,24 +1132,24 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
           <ErrorBanner error={model.error} />
           <h1>{title}</h1>
           {broken ? (
-            <div class="page-error" data-file-problems>
+            <div className="page-error" data-file-problems>
               <p>
                 这个数据源的配置文件有问题，修好之前不收数据也不探测。文件位置：数据目录下的
                 config/sources/{model.id}.yaml：
               </p>
               <ul>
                 {model.fileProblems.map((p) => (
-                  <li>{p}</li>
+                  <li key={p}>{p}</li>
                 ))}
               </ul>
             </div>
           ) : (
-            <p class="meta source-facts">
+            <p className="meta source-facts">
               {ORIGIN_TEXT[model.origin ?? 'internal']} ·{' '}
               {model.kind === 'probe' && model.probe ? (
                 <>
                   每 {intervalText(model.probe.every_minutes)}探测{' '}
-                  <code class="wrap">{model.probe.url}</code>
+                  <code className="wrap">{model.probe.url}</code>
                 </>
               ) : (
                 '推送'
@@ -1145,7 +1163,7 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
           {model.kind === 'push' ? (
             <section data-section="upload">
               <details
-                class={model.origin === 'external' ? 'external' : 'sample'}
+                className={model.origin === 'external' ? 'external' : 'sample'}
                 open={model.origin !== 'external' && model.upload !== '' ? true : undefined}
               >
                 <summary>
@@ -1154,27 +1172,31 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
                 <form
                   method="post"
                   action={`${sourceHref(model.id)}/upload`}
-                  enctype="multipart/form-data"
-                  class="task-form"
+                  encType="multipart/form-data"
+                  className="task-form"
                   data-form="upload"
                 >
                   <input type="hidden" name="_once" value={model.once.upload} />
-                  <label for="up-lines">每行填一条数据（一次最多 100 条）</label>
-                  <p class="help">
+                  <label htmlFor="up-lines">每行填一条数据（一次最多 100 条）</label>
+                  <p className="help">
                     每行一条 JSON，例如{' '}
                     <code>{'{"subject":"home","status":"ok","value":120}'}</code>
                     。整批要么全收下，要么都不收。
                   </p>
-                  <p class="help">
+                  <p className="help">
                     可写项：<code>status</code>（状态，写 "ok" 正常或 "fail" 失败）、
                     <code>value</code>（数值）、<code>text</code>（文字）、<code>fields</code>
                     （附加项）、<code>subject</code>（具体对象，可不填）、<code>observed_at</code>
                     （时间，可不填）；前四项至少填一个。
                   </p>
-                  <textarea id="up-lines" name="lines" rows={6} required>
-                    {model.upload}
-                  </textarea>
-                  <button type="submit" class="btn primary">
+                  <textarea
+                    id="up-lines"
+                    name="lines"
+                    rows={6}
+                    required
+                    defaultValue={textareaValue(model.upload)}
+                  />
+                  <button type="submit" className="btn primary">
                     上传这批数据
                   </button>
                 </form>
@@ -1189,11 +1211,11 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
           <section data-section="used-by">
             <h2>用到它的自动化规则</h2>
             {model.usedBy.length === 0 ? (
-              <p class="empty-note">没有角色的自动化规则用到这个数据源。</p>
+              <p className="empty-note">没有角色的自动化规则用到这个数据源。</p>
             ) : (
               <ul>
                 {model.usedBy.map((u) => (
-                  <li>
+                  <li key={`${u.role}/${u.rule}`}>
                     角色 <a href={`/ui/roles/${encodeURIComponent(u.role)}`}>{u.role}</a> 的规则{' '}
                     {u.rule}
                   </li>
@@ -1215,26 +1237,26 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
                   : ''}
                 。
               </p>
-              <details class="sample" open={model.problems.size > 0 ? true : undefined}>
+              <details className="sample" open={model.problems.size > 0 ? true : undefined}>
                 <summary>修改设置</summary>
                 <form
                   method="post"
                   action={sourceHref(model.id)}
-                  enctype="multipart/form-data"
-                  class="task-form"
+                  encType="multipart/form-data"
+                  className="task-form"
                   data-form="source-edit"
                 >
-                  <p class="help">项目和来源建好后不能改，要换请新建一个数据源。</p>
+                  <p className="help">项目和来源建好后不能改，要换请新建一个数据源。</p>
                   <SourceFields
                     values={model.draft ?? model.values}
                     problems={model.problems}
                     writers={model.writers}
                     creating={false}
                   />
-                  <p class="help" data-overwrite-note>
+                  <p className="help" data-overwrite-note>
                     注意：点“保存设置”会用这里填的内容整份替换当前设置；打开本页后如果在命令行或别的页面改过，那些改动会被覆盖。
                   </p>
-                  <button type="submit" class="btn primary">
+                  <button type="submit" className="btn primary">
                     保存设置
                   </button>
                 </form>
@@ -1242,7 +1264,7 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
             </section>
           )}
 
-          <details class="cancel-task" data-section="remove">
+          <details className="cancel-task" data-section="remove">
             <summary>删除这个数据源</summary>
             <p>
               {model.kind === 'push' || model.keys.length > 0
@@ -1253,10 +1275,10 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
             <form
               method="post"
               action={`${sourceHref(model.id)}/remove`}
-              enctype="multipart/form-data"
+              encType="multipart/form-data"
               data-form="remove-source"
             >
-              <button type="submit" class="btn danger">
+              <button type="submit" className="btn danger">
                 确认删除这个数据源
               </button>
             </form>
@@ -1271,9 +1293,9 @@ export const SourceNotFoundPage: FC = () => (
   <Shell title="找不到这个数据源 · Raindown">
     <body>
       <TopBar current="projects" />
-      <main class="task-page">
+      <main className="task-page">
         <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: '找不到' }]} />
-        <div class="page-error" role="alert" data-error-code="not_found">
+        <div className="page-error" role="alert" data-error-code="not_found">
           <p>没有这个数据源，可能已经删除了。请回到项目列表，从对应项目里查看现有数据源。</p>
         </div>
         <p>
@@ -1296,22 +1318,22 @@ export const KeyIssuedPage: FC<{
   <Shell title={secret ? '接入密钥已签发 · Raindown' : '接入密钥已签发过 · Raindown'}>
     <body>
       <TopBar current="projects" />
-      <main class="task-page" data-issued-key={keyId}>
+      <main className="task-page" data-issued-key={keyId}>
         <h1>{secret ? '接入密钥已签发' : '这把接入密钥已签发，明文不再显示'}</h1>
         <p>
           密钥编号 <code>{keyId}</code>，只能往数据源 {source} 送数据。
         </p>
         <p>
-          密钥文件：<code class="wrap">{file}</code>
+          密钥文件：<code className="wrap">{file}</code>
         </p>
         {secret ? (
           <>
             <p>
               密钥已经存成上面那个文件，这台电脑上的程序可以直接读它。网页上只显示这一次，要配到别的机器上，现在就点开下面复制。没来得及也不要紧，回数据源页撤销它，再签发一把新的。
             </p>
-            <details class="secret" data-secret>
+            <details className="secret" data-secret>
               <summary>显示密钥明文（只显示这一次）</summary>
-              <pre class="cmd">{secret}</pre>
+              <pre className="cmd">{secret}</pre>
             </details>
             <p>
               往 Raindown 地址下的 /v1/data/{source} 送数据，请求头带上 Authorization: Bearer
@@ -1324,7 +1346,7 @@ export const KeyIssuedPage: FC<{
           </p>
         )}
         <p>
-          <a class="btn secondary" href={sourceHref(source)}>
+          <a className="btn secondary" href={sourceHref(source)}>
             回到数据源页
           </a>
         </p>
@@ -1338,7 +1360,7 @@ export const PendingPage: FC<{ source: string; what: string }> = ({ source, what
   <Shell title={`正在${what} · Raindown`}>
     <body>
       <TopBar current="projects" />
-      <main class="task-page" data-pending>
+      <main className="task-page" data-pending>
         <h1>正在{what}，结果还没确定</h1>
         <p>刚才那次{what}还在处理，请不要重复点。稍等一会儿，回到数据源页看结果。</p>
         <p>

@@ -10,8 +10,10 @@ import {
   renderDailyReport,
   reportAllClear,
 } from '@raindown/core'
+import { createElement } from 'react'
 import { createDailyReports } from '../src/reports/daily.ts'
 import type { ProjectNames } from '../src/ui/project-names.ts'
+import { fragment } from '../src/ui/render.ts'
 import { ReportPage } from '../src/ui/report-views.tsx'
 import { botDetail, type FakeBots, fakeBots } from './bot-fixtures.ts'
 import { inboxRig, local, MemoryChannel, specOf } from './channel-fixtures.ts'
@@ -341,8 +343,8 @@ test('日报页：逐处列出，链到角色页的存档一节；没有这一�
     withAlerts(() => [deletion('d'), alert('s', { path: '<img src=x>.md' })]),
   )
   const page = (r: DailyReport) =>
-    String(
-      ReportPage({
+    fragment(
+      createElement(ReportPage, {
         model: {
           date: r.date,
           today: false,

@@ -1,9 +1,9 @@
-/** @jsxImportSource hono/jsx */
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AffectedTasksView, type DailyReport, describeAffected } from '@raindown/core'
 import { ProjectNames } from '../src/ui/project-names.ts'
+import { fragment } from '../src/ui/render.ts'
 import { ReportPage } from '../src/ui/report-views.tsx'
 import { AffectedGroups } from '../src/ui/role-views.tsx'
 import { WS } from './delivery-fixtures.ts'
@@ -233,7 +233,7 @@ test('只在等自动检查：写"自动检查中"、不算等你；没通过后
   ]
   for (const list of [
     describeAffected(affected),
-    visibleText(String(<AffectedGroups affected={affected} />)),
+    visibleText(fragment(<AffectedGroups affected={affected} />)),
   ]) {
     expect(list).toContain('已交结果，正在检查或等你验收')
     expect(list).not.toContain('等验收')
@@ -311,7 +311,7 @@ test('日报页：自动完成的逐张列标题和入口，最多 10 条，写�
     ...base,
     tasks: { ...base.tasks, auto_accepted: { count: 12, tasks: ids } },
   }
-  const html = String(
+  const html = fragment(
     <ReportPage
       model={{
         date: report.date,

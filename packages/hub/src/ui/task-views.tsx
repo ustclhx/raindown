@@ -1,5 +1,3 @@
-/** @jsxImportSource hono/jsx */
-
 import {
   AUTO_ACCEPTED_TEXT,
   AWAITING_EVIDENCE_TEXT,
@@ -48,7 +46,7 @@ import {
   USER_ACTOR,
   WITHDRAW_LIMITS_TEXT,
 } from '@raindown/core'
-import type { Child, FC } from 'hono/jsx'
+import { type FC, Fragment, type ReactNode } from 'react'
 import { deliverableLabels } from './deliverable-label.ts'
 import { BOARD_LAYOUTS, type BoardLayout, FIELD_PREFIX } from './forms.ts'
 import {
@@ -83,6 +81,7 @@ import {
   TaskProgressSection,
 } from './progress-views.tsx'
 import type { ProjectNames } from './project-names.ts'
+import { textareaValue } from './render.ts'
 import {
   READONLY_HELP,
   SIGN_OFF_HELP,
@@ -94,7 +93,7 @@ import type { ManagedResult, StoryEntry } from './task-story.ts'
 /**
  * 看板、新建任务页与任务页的最小可用模板（add-delivery-tasks 第 7B 节，D14）。
  *
- * 只用 Hono JSX 的默认转义输出动态文字，不使用 raw；不写内联脚本和内联样式。传进来的模型里
+ * 只用 React 的默认转义输出动态文字，不使用 raw；不写内联脚本和内联样式。传进来的模型里
  * 所有文字已在路由中用登记值名单和 `redactSecrets` 遮蔽过。排版与样式留给第 7A 节：这里只保证
  * 结构正确、能用，并用 `data-*` 标出测试和样式要定位的元素。
  */
@@ -122,12 +121,12 @@ export interface PageError {
 
 export const ErrorBanner: FC<{ error: PageError | null | undefined }> = ({ error }) =>
   error ? (
-    <div class="page-error" role="alert" data-error-code={error.code}>
+    <div className="page-error" role="alert" data-error-code={error.code}>
       <p>{error.message}</p>
       {error.problems.length > 0 ? (
         <ul>
           {error.problems.map((p) => (
-            <li>{p}</li>
+            <li key={p}>{p}</li>
           ))}
         </ul>
       ) : null}
@@ -174,15 +173,15 @@ const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
 }
 
 export const TopBar: FC<{ current?: SiteSection | undefined }> = ({ current }) => (
-  <header class="top">
-    <a class="brand" href="/ui/board">
-      <span class="logo" aria-hidden="true" />
-      <span class="brand-name">Raindown</span>
+  <header className="top">
+    <a className="brand" href="/ui/board">
+      <span className="logo" aria-hidden="true" />
+      <span className="brand-name">Raindown</span>
     </a>
     <SiteNav current={current} />
-    <div class="tools">
+    <div className="tools">
       <form method="post" action="/ui/logout">
-        <button type="submit" class="btn ghost small">
+        <button type="submit" className="btn ghost small">
           退出
         </button>
       </form>
@@ -272,7 +271,7 @@ const LastRead: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) =>
 const SignOffLine: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) => {
   const problem = platformSignOffProblem(s)
   return (
-    <div class="progress-line" data-platform-sign-off={s.state}>
+    <div className="progress-line" data-platform-sign-off={s.state}>
       <p>{PLATFORM_SIGN_OFF_TEXT[s.state].short(s.platform)}</p>
       {showsLastRead(s) ? (
         <p>
@@ -286,39 +285,39 @@ const SignOffLine: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) => {
 
 const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
   <article
-    class={`task-card col-${card.column} kind-${card.kind}`}
+    className={`task-card col-${card.column} kind-${card.kind}`}
     data-task-id={card.id}
     data-column={card.column}
     data-workspace={card.workspace}
   >
-    <h3 class="title">
+    <h3 className="title">
       <a href={taskHref(card.id)}>{card.goal}</a>
     </h3>
-    <div class="meta">
-      <span class="ws">{card.project}</span>
-      <span class="tag">{KIND_LABEL[card.kind]}</span>
+    <div className="meta">
+      <span className="ws">{card.project}</span>
+      <span className="tag">{KIND_LABEL[card.kind]}</span>
       {card.readonly ? (
-        <span class="tag" data-badge="readonly">
+        <span className="tag" data-badge="readonly">
           只读
         </span>
       ) : null}
       {card.external ? (
-        <span class="tag external" data-external="true" data-badge="external">
+        <span className="tag external" data-external="true" data-badge="external">
           含外部内容
         </span>
       ) : null}
       {card.evidence_failed ? (
-        <span class="tag warn" data-badge="evidence-failed">
+        <span className="tag warn" data-badge="evidence-failed">
           自动检查没通过
         </span>
       ) : null}
-      <span class="stage">
+      <span className="stage">
         {stateText(card)}
         {card.note ? `（${card.note}）` : ''}
       </span>
-      {card.assignee ? <span class="who">指给 {card.assignee}</span> : null}
+      {card.assignee ? <span className="who">指给 {card.assignee}</span> : null}
       {card.who ? (
-        <span class="who">
+        <span className="who">
           {card.kind === 'delivery' ? '领取人 ' : ''}
           {card.who}
         </span>
@@ -326,7 +325,7 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
       <Time iso={card.updated_at} now={now} />
     </div>
     {card.platform_decision ? (
-      <div class="progress-line" data-platform-decision={card.platform_decision.kind}>
+      <div className="progress-line" data-platform-decision={card.platform_decision.kind}>
         <p>
           你 <Time iso={card.platform_decision.at} now={now} /> 在 {card.platform_decision.platform}{' '}
           上{card.platform_decision.kind === 'accepted' ? '签收了' : '退回了'}
@@ -335,7 +334,7 @@ const TaskCard: FC<{ card: BoardCard; now: number }> = ({ card, now }) => (
     ) : null}
     {card.progress ? <LinkedProgressLines entries={card.progress} /> : null}
     {card.column === 'waiting_you' && !card.asked_on_platform ? (
-      <a class="btn primary small" href={`${taskHref(card.id)}#actions`}>
+      <a className="btn primary small" href={`${taskHref(card.id)}#actions`}>
         去处理
       </a>
     ) : null}
@@ -354,9 +353,9 @@ const Rows: FC<{ rows: ReturnType<typeof interleave<BoardCard>>; now: number }> 
   <>
     {rows.map((row) =>
       'card' in row ? (
-        <TaskCard card={row.card} now={now} />
+        <TaskCard key={row.card.id} card={row.card} now={now} />
       ) : (
-        <ProgressCard entry={row.entry} now={now} />
+        <ProgressCard key={row.entry.id} entry={row.entry} now={now} />
       ),
     )}
   </>
@@ -376,28 +375,28 @@ const Group: FC<{
   const rows = interleave(cards, progress)
   const open = column === 'done' ? DONE_OPEN : rows.length
   return (
-    <section class={`board-group col-${column}`} data-group={column}>
+    <section className={`board-group col-${column}`} data-group={column}>
       <h2>
         {BOARD_COLUMN_LABELS[column]}
-        <span class="count">{cards.length + suggestions.length + progress.length}</span>
+        <span className="count">{cards.length + suggestions.length + progress.length}</span>
         {column === 'waiting_you' && reminders !== undefined ? (
-          <a class="group-link" href="/ui/inbox" data-inbox-link>
+          <a className="group-link" href="/ui/inbox" data-inbox-link>
             全部提醒（{reminders}）
           </a>
         ) : null}
       </h2>
       {cards.length + suggestions.length + progress.length === 0 ? (
-        <p class="empty-note">
+        <p className="empty-note">
           {incomplete ? '已读到的内容里' : ''}
           {column === 'waiting_you' ? '没有待处理事项' : '没有任务'}
         </p>
       ) : null}
       {suggestions.map((card) => (
-        <SuggestionCardView card={card} now={now} />
+        <SuggestionCardView key={card.id} card={card} now={now} />
       ))}
       <Rows rows={rows.slice(0, open)} now={now} />
       {rows.length > open ? (
-        <details class="more-done">
+        <details className="more-done">
           <summary>再看 {rows.length - open} 件</summary>
           <Rows rows={rows.slice(open)} now={now} />
         </details>
@@ -430,11 +429,12 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   const asked = progressFor('waiting_you', entries).length > 0
   const platformRow =
     layout === 'projects' && entries.length > 0 ? (
-      <section class="project-row" data-progress-row>
-        <h2 class="project-name">平台上的事</h2>
-        <div class="project-groups">
+      <section className="project-row" data-progress-row>
+        <h2 className="project-name">平台上的事</h2>
+        <div className="project-groups">
           {BOARD_COLUMNS.map((col) => (
             <Group
+              key={col}
               column={col}
               cards={[]}
               progress={progressFor(col, entries)}
@@ -447,11 +447,11 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
     ) : null
   return (
     <Shell title={waiting > 0 ? `(${waiting}) 看板 · Raindown` : '看板 · Raindown'}>
-      <body class="wide">
+      <body className="wide">
         <TopBar current="board" />
-        <div class="board-tools">
+        <div className="board-tools">
           <a
-            class="btn primary small"
+            className="btn primary small"
             href={
               model.workspace
                 ? `/ui/tasks/new?workspace=${encodeURIComponent(model.workspace)}`
@@ -461,9 +461,10 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
           >
             新建任务
           </a>
-          <nav class="layout-switch" aria-label="排列">
+          <nav className="layout-switch" aria-label="排列">
             {BOARD_LAYOUTS.map((l) => (
               <a
+                key={l}
                 href={boardHref({ layout: l, workspace: model.workspace })}
                 data-layout={l}
                 aria-current={l === layout ? 'true' : undefined}
@@ -472,12 +473,13 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
               </a>
             ))}
           </nav>
-          <nav class="board-filter" aria-label="按项目筛选">
+          <nav className="board-filter" aria-label="按项目筛选">
             <a href={boardHref({})} aria-current={model.workspace === null ? 'true' : undefined}>
               全部项目
             </a>
             {model.projects.refs.map((ws) => (
               <a
+                key={ws}
                 href={boardHref({ workspace: ws })}
                 aria-current={ws === model.workspace ? 'true' : undefined}
               >
@@ -487,9 +489,9 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
           </nav>
         </div>
         {model.progress ? <ProgressNotices progress={model.progress} /> : null}
-        <main class={`board-tasks layout-${layout}`} data-layout={layout}>
+        <main className={`board-tasks layout-${layout}`} data-layout={layout}>
           {cards.length + suggestions.length + entries.length === 0 ? (
-            <p class="empty-note board-empty">
+            <p className="empty-note board-empty">
               {incomplete ? '已读到的内容里，' : ''}
               {model.workspace === null ? '还没有任务' : '这个项目下还没有任务'}
             </p>
@@ -500,11 +502,12 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
             ? projects.map((ws) => {
                 const row = cards.filter((c) => c.workspace === ws)
                 return (
-                  <section class="project-row" data-project={ws}>
-                    <h2 class="project-name">{model.projects.of(ws)}</h2>
-                    <div class="project-groups">
+                  <section key={ws} className="project-row" data-project={ws}>
+                    <h2 className="project-name">{model.projects.of(ws)}</h2>
+                    <div className="project-groups">
                       {BOARD_COLUMNS.map((col) => (
                         <Group
+                          key={col}
                           column={col}
                           cards={byColumn(row, col)}
                           suggestions={suggestionsFor(
@@ -522,6 +525,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
               })
             : (layout === 'list' ? LIST_ORDER : BOARD_COLUMNS).map((col) => (
                 <Group
+                  key={col}
                   column={col}
                   cards={byColumn(cards, col)}
                   suggestions={suggestionsFor(col, suggestions)}
@@ -593,21 +597,21 @@ const Choice: FC<{
   const known = options.some((o) => o.value === selected)
   return (
     <>
-      <select id={id} name={name} required>
+      <select id={id} name={name} defaultValue={known ? selected : ''} required>
         {known ? null : (
-          <option value="" selected disabled>
+          <option value="" disabled>
             {submitted ? '请重新选择' : '请选择'}
             {what}
           </option>
         )}
         {options.map((o) => (
-          <option value={o.value} selected={known && o.value === selected}>
+          <option key={o.value} value={o.value}>
             {o.label}
           </option>
         ))}
       </select>
       {!known && submitted && selected ? (
-        <p class="field-problems" role="alert" data-unavailable={name}>
+        <p className="field-problems" role="alert" data-unavailable={name}>
           原来选的{what}「{selectedLabel ?? selected}」现在不可用，请重新选择
         </p>
       ) : null}
@@ -624,23 +628,20 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
   const listed = model.assignees.some((g) => g.roles.some((r) => r.id === chosen))
   return (
     <>
-      <label for="nt-assignee">指给谁（可不选）</label>
-      <select id="nt-assignee" name="assignee" data-assignee>
-        <option value="" selected={chosen === ''}>
-          不指定：由符合条件的角色领取，不通知谁
-        </option>
+      <label htmlFor="nt-assignee">指给谁（可不选）</label>
+      <select id="nt-assignee" name="assignee" defaultValue={chosen} data-assignee>
+        <option value="">不指定：由符合条件的角色领取，不通知谁</option>
         {chosen !== '' && !listed ? (
-          <option value={chosen} selected>
-            角色 {chosen}（现在不可用）
-          </option>
+          <option value={chosen}>角色 {chosen}（现在不可用）</option>
         ) : null}
         {model.assignees.map((g) => (
           <optgroup
+            key={g.workspace}
             label={`项目“${model.projects.of(g.workspace)}”里的角色`}
             data-workspace={g.workspace}
           >
             {g.roles.map((r) => (
-              <option value={r.id} selected={r.id === chosen}>
+              <option key={r.id} value={r.id}>
                 {r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}
                 {r.notified ? ' · 已设为收通知' : ''}
                 {r.external ? ' · 能读外部内容，只接只读任务' : ''}
@@ -649,7 +650,7 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
           </optgroup>
         ))}
       </select>
-      <p class="help">
+      <p className="help">
         指给一个角色后，只有它和你本人能领。标“已设为收通知”的，建好后 Raindown
         会尝试通知它；其余的（自己来）要它自己来查。
       </p>
@@ -659,30 +660,30 @@ const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
 
 /** 新建任务选技能（add-reviewed-knowledge D10）：最多 3 个，建任务时固定当时的版本。 */
 const SkillChoice: FC<{ model: NewTaskModel }> = ({ model }) => (
-  <fieldset class="skill-choice" data-field="skills">
+  <fieldset className="skill-choice" data-field="skills">
     <legend>要用的技能（可不选，最多 {SKILLS_PER_TASK_MAX} 个）</legend>
     {model.skills === null ? (
-      <p class="help" data-skills-unavailable>
+      <p className="help" data-skills-unavailable>
         现在读不到知识库，列不出技能。可以先不选技能建任务。
       </p>
     ) : model.skills.length === 0 ? (
-      <p class="help">知识库里还没有技能。</p>
+      <p className="help">知识库里还没有技能。</p>
     ) : (
       <>
         {model.skills.map((sk) => (
-          <label class="check">
+          <label key={sk.name} className="check">
             <input
               type="checkbox"
               name="skills"
               value={sk.name}
-              checked={model.values.skills.includes(sk.name)}
+              defaultChecked={model.values.skills.includes(sk.name)}
             />
             {sk.name}
             {sk.version ? `（版本 ${sk.version}）` : ''}
-            {sk.description ? <span class="help"> · {sk.description}</span> : null}
+            {sk.description ? <span className="help"> · {sk.description}</span> : null}
           </label>
         ))}
-        <p class="help">
+        <p className="help">
           选中的技能会随任务交给角色参考，Raindown
           不会自动执行；建任务时会按当时的版本固定，之后改技能不影响这张任务。
         </p>
@@ -701,17 +702,17 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
     <Shell title="新建任务 · Raindown">
       <body>
         <TopBar current="new" />
-        <main class="task-page">
+        <main className="task-page">
           <ErrorBanner error={model.error} />
           <form
             method="post"
             action="/ui/tasks"
-            enctype="multipart/form-data"
-            class="task-form"
+            encType="multipart/form-data"
+            className="task-form"
             data-form="create"
           >
             <input type="hidden" name="_key" value={model.key} />
-            <label for="nt-workspace">项目（必填）</label>
+            <label htmlFor="nt-workspace">项目（必填）</label>
             <Choice
               id="nt-workspace"
               name="workspace"
@@ -724,18 +725,17 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
               selectedLabel={model.projects.of(v.workspace)}
               submitted={model.submitted === true}
             />
-            <label for="nt-goal">目标（必填）</label>
+            <label htmlFor="nt-goal">目标（必填）</label>
             <textarea
               id="nt-goal"
               name="goal"
               rows={4}
-              maxlength={4000}
+              maxLength={4000}
               required
               placeholder="写清楚要做成什么"
-            >
-              {v.goal}
-            </textarea>
-            <label for="nt-deliverable">交付约定（必填）</label>
+              defaultValue={textareaValue(v.goal)}
+            />
+            <label htmlFor="nt-deliverable">交付约定（必填）</label>
             <Choice
               id="nt-deliverable"
               name="deliverable"
@@ -748,46 +748,45 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
               submitted={model.submitted === true}
             />
             <AssigneeChoice model={model} />
-            <label class="check" for="nt-readonly" data-field="readonly">
+            <label className="check" htmlFor="nt-readonly" data-field="readonly">
               <input
                 type="checkbox"
                 id="nt-readonly"
                 name="readonly"
                 value="yes"
-                checked={v.readonly}
+                defaultChecked={v.readonly}
               />
               只读
             </label>
-            <p class="help">{READONLY_HELP}</p>
-            <label class="check" for="nt-sign-off" data-field="sign_off">
+            <p className="help">{READONLY_HELP}</p>
+            <label className="check" htmlFor="nt-sign-off" data-field="sign_off">
               <input
                 type="checkbox"
                 id="nt-sign-off"
                 name="sign_off"
                 value="yes"
-                checked={v.sign_off}
+                defaultChecked={v.sign_off}
               />
               我要亲自看
             </label>
-            <p class="help" data-sign-off-help>
+            <p className="help" data-sign-off-help>
               {SIGN_OFF_HELP}
               {confirmed.length > 0
                 ? `${confirmed.map((c) => `“${c}”`).join('、')}里有人工确认，不勾也会等你签收。`
                 : null}
             </p>
             <SkillChoice model={model} />
-            <label for="nt-context">参考资料（一行一条，可不填）</label>
+            <label htmlFor="nt-context">参考资料（一行一条，可不填）</label>
             <textarea
               id="nt-context"
               name="context"
               rows={3}
               placeholder="例如网页地址、文件路径或笔记编号"
-            >
-              {v.context}
-            </textarea>
-            <label for="nt-parent">上级任务（可不填）</label>
-            <input id="nt-parent" name="parent" value={v.parent} placeholder="填任务编号" />
-            <button type="submit" class="btn primary">
+              defaultValue={textareaValue(v.context)}
+            />
+            <label htmlFor="nt-parent">上级任务（可不填）</label>
+            <input id="nt-parent" name="parent" defaultValue={v.parent} placeholder="填任务编号" />
+            <button type="submit" className="btn primary">
               创建任务
             </button>
           </form>
@@ -1068,16 +1067,16 @@ const checkerLabel = (id: string) =>
 const FieldValue: FC<{ field: NormalizedField }> = ({ field }) => {
   switch (field.type) {
     case 'text':
-      return <pre class="field-text">{field.text}</pre>
+      return <pre className="field-text">{field.text}</pre>
     case 'choice':
       return <span>{field.choice}</span>
     case 'number':
       return <span>{String(field.number)}</span>
     case 'evidence':
       return (
-        <ul class="evidence">
+        <ul className="evidence">
           {field.refs.map((r) => (
-            <li>
+            <li key={`${r.kind}:${r.ref}`}>
               {EVIDENCE_KIND_LABEL[r.kind]}：{r.ref}
             </li>
           ))}
@@ -1104,9 +1103,9 @@ const CheckLine: FC<{ result: CheckResult }> = ({ result }) => (
 )
 
 /** 角色写来、可能来自外部的文字（D12）：折叠起来并标明，点开才看。不带外部内容时原样显示。 */
-export const external = (on: boolean, body: Child): Child =>
+export const external = (on: boolean, body: ReactNode): ReactNode =>
   on ? (
-    <details class="external" data-external="true">
+    <details className="external" data-external="true">
       <summary>来自外部的内容，点开查看</summary>
       {body}
     </details>
@@ -1167,53 +1166,53 @@ const Submission: FC<{
   const platform = sub.decision?.platform_answer
   return (
     <article
-      class="submission"
+      className="submission"
       id={anchor ? 'actions' : undefined}
       data-submission-id={sub.submission_id}
       data-state={sub.state}
     >
       <h3>
         第 {nth} 份结果单 · {state}
-        <small class="sid">
+        <small className="sid">
           <code>{sub.submission_id}</code>
         </small>
       </h3>
-      <p class="submitted-by" data-submitted-by={sub.submission_id}>
+      <p className="submitted-by" data-submitted-by={sub.submission_id}>
         谁交的：{submitterLabel(sub, names)}
-        <span class="when">
+        <span className="when">
           {' '}
           · <Time iso={sub.submitted_at} now={now} />
         </span>
       </p>
       {external(
         isExternal,
-        <dl class="fields">
+        <dl className="fields">
           <dt>结论</dt>
           <dd>{sub.summary}</dd>
           {sub.fields.map((f) => (
-            <>
+            <Fragment key={f.name}>
               <dt>{labels.get(f.name) ?? f.name}</dt>
               <dd>
                 <FieldValue field={f} />
               </dd>
-            </>
+            </Fragment>
           ))}
         </dl>,
       )}
       {sub.checks ? (
-        <ul class="checks">
+        <ul className="checks">
           {sub.checks
             .filter((r) => !selfClosing || r.outcome !== 'needs_human')
             // 自动检查已有最新状态（下面单独一行）时，不再写"提交时已安排检查"。
             .filter((r) => !evidence || r.outcome !== 'pending')
-            .map((r) => (
-              <CheckLine result={r} />
+            .map((r, i) => (
+              <CheckLine key={i} result={r} />
             ))}
         </ul>
       ) : null}
       {evidence ? (
         <p
-          class="evidence"
+          className="evidence"
           data-evidence={evidence.outcome}
           data-evidence-attempt={evidence.attempt}
         >
@@ -1221,27 +1220,27 @@ const Submission: FC<{
         </p>
       ) : null}
       {sub.decision && sub.state === 'accepted' ? (
-        <p class="decision" data-decision="accepted">
-          签收人 <span class="who">{personLabel(sub.decision.by, names)}</span>
+        <p className="decision" data-decision="accepted">
+          签收人 <span className="who">{personLabel(sub.decision.by, names)}</span>
           {confirmationLabel(sub.decision.self_confirmed, sub.on_behalf_of === 'user')}
           {platform ? <OnPlatform platform={platform.platform} at={platform.answered_at} /> : null}
           {sub.decision.text ? `：${sub.decision.text}` : ''}
         </p>
       ) : null}
       {ack && sub.state === 'accepted' ? (
-        <p class="decision" data-evidence-ack>
+        <p className="decision" data-evidence-ack>
           签收时自动检查：{ack}
         </p>
       ) : null}
       {sub.decision && sub.state === 'returned' ? (
-        <p class="decision" data-decision="returned">
+        <p className="decision" data-decision="returned">
           {withdrawn ? (
             <>
               你 <AbsoluteTime iso={withdrawn.at} /> 在 {withdrawn.platform} 上签收过，后来撤回了
             </>
           ) : (
             <>
-              由 <span class="who">{personLabel(sub.decision.by, names)}</span>
+              由 <span className="who">{personLabel(sub.decision.by, names)}</span>
               {platform ? (
                 <OnPlatform platform={platform.platform} at={platform.answered_at} />
               ) : null}{' '}
@@ -1273,28 +1272,28 @@ const Deliverable: FC<{ task: TaskView; selfClosing: boolean }> = ({ task, selfC
   if (!d) return null
   const required = requiredFieldNames(d.spec)
   return (
-    <section class="deliverable" data-section="deliverable">
+    <section className="deliverable" data-section="deliverable">
       <h2>交付约定</h2>
       <p>{d.spec.title}</p>
       {d.spec.description ? <p>{d.spec.description}</p> : null}
-      <ul class="spec-fields">
+      <ul className="spec-fields">
         {d.spec.fields.map((f) => (
-          <li data-spec-field={f.name}>
+          <li key={f.name} data-spec-field={f.name}>
             {f.label}
             {required.has(f.name) ? ' · 必填' : ''}
             {f.help ? ` · ${f.help}` : ''}
           </li>
         ))}
       </ul>
-      <ul class="spec-checks">
+      <ul className="spec-checks">
         {d.spec.checks
           .filter((ch) => !selfClosing || ch.checker !== 'human_confirm')
-          .map((ch) => (
-            <li>{checkSentence(ch)}</li>
+          .map((ch, i) => (
+            <li key={i}>{checkSentence(ch)}</li>
           ))}
       </ul>
       {d.spec.observation ? (
-        <p class="observation" data-observation={String(d.spec.observation.days)}>
+        <p className="observation" data-observation={String(d.spec.observation.days)}>
           {observationWords(d.spec.observation.days).slice(0, -OBSERVATION_MEASURE_HINT.length)}
           <a href={OUTCOMES_DOC}>{OBSERVATION_MEASURE_HINT}</a>
         </p>
@@ -1305,9 +1304,9 @@ const Deliverable: FC<{ task: TaskView; selfClosing: boolean }> = ({ task, selfC
 
 const Problems: FC<{ list: string[] | undefined }> = ({ list }) =>
   list && list.length > 0 ? (
-    <ul class="field-problems" role="alert">
+    <ul className="field-problems" role="alert">
       {list.map((p) => (
-        <li>{p}</li>
+        <li key={p}>{p}</li>
       ))}
     </ul>
   ) : null
@@ -1324,31 +1323,36 @@ const FieldInput: FC<{
   const invalid = problems && problems.length > 0 ? 'true' : undefined
   return (
     <div
-      class={`form-field${invalid ? ' has-problem' : ''}`}
+      className={`form-field${invalid ? ' has-problem' : ''}`}
       data-field={field.name}
       data-required={required ? 'true' : undefined}
     >
-      <label for={id}>
+      <label htmlFor={id}>
         {field.label}
-        {required ? <span class="required">（必填）</span> : null}
+        {required ? <span className="required">（必填）</span> : null}
       </label>
-      {field.help ? <p class="help">{field.help}</p> : null}
+      {field.help ? <p className="help">{field.help}</p> : null}
       {field.type === 'text' ? (
         <textarea
           id={id}
           name={name}
           rows={3}
-          maxlength={field.max_length}
+          maxLength={field.max_length}
           aria-required={required ? 'true' : undefined}
           aria-invalid={invalid}
-        >
-          {value}
-        </textarea>
+          defaultValue={textareaValue(value)}
+        />
       ) : field.type === 'choice' ? (
         <fieldset id={id} aria-invalid={invalid}>
           {field.options.map((o, i) => (
-            <label for={`${id}-${i}`}>
-              <input type="radio" id={`${id}-${i}`} name={name} value={o} checked={o === value} />
+            <label key={o} htmlFor={`${id}-${i}`}>
+              <input
+                type="radio"
+                id={`${id}-${i}`}
+                name={name}
+                value={o}
+                defaultChecked={o === value}
+              />
               {o}
             </label>
           ))}
@@ -1361,7 +1365,7 @@ const FieldInput: FC<{
           step={field.integer ? '1' : 'any'}
           min={field.min === undefined ? undefined : String(field.min)}
           max={field.max === undefined ? undefined : String(field.max)}
-          value={value}
+          defaultValue={value}
           aria-required={required ? 'true' : undefined}
           aria-invalid={invalid}
         />
@@ -1372,9 +1376,8 @@ const FieldInput: FC<{
           rows={Math.min(field.max_items, 5)}
           aria-required={required ? 'true' : undefined}
           aria-invalid={invalid}
-        >
-          {value}
-        </textarea>
+          defaultValue={textareaValue(value)}
+        />
       )}
       <Problems list={problems} />
     </div>
@@ -1389,8 +1392,8 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
     <form
       method="post"
       action={`${taskHref(task.id)}/submit`}
-      enctype="multipart/form-data"
-      class="task-form"
+      encType="multipart/form-data"
+      className="task-form"
       data-form="submit"
     >
       <input type="hidden" name="_claim" value={form.claim_id} />
@@ -1398,34 +1401,37 @@ const SubmitForm: FC<{ task: TaskView; form: SubmitFormModel }> = ({ task, form 
       {task.status === 'blocked' ? <h3>或者不等回答，直接交结果</h3> : null}
       <Problems list={form.problems.other} />
       <div
-        class={`form-field${form.problems.summary.length > 0 ? ' has-problem' : ''}`}
+        className={`form-field${form.problems.summary.length > 0 ? ' has-problem' : ''}`}
         data-field="_summary"
         data-required="true"
       >
-        <label for="f-_summary">
-          结论<span class="required">（必填）</span>
+        <label htmlFor="f-_summary">
+          结论<span className="required">（必填）</span>
         </label>
         <textarea
           id="f-_summary"
           name="_summary"
           rows={3}
-          maxlength={2000}
+          maxLength={2000}
           aria-required="true"
           aria-invalid={form.problems.summary.length > 0 ? 'true' : undefined}
-        >
-          {form.summary}
-        </textarea>
+          defaultValue={textareaValue(form.summary)}
+        />
         <Problems list={form.problems.summary} />
       </div>
       {spec.fields.map((f) => (
         <FieldInput
+          key={f.name}
           field={f}
           value={form.values.get(f.name) ?? ''}
           required={required.has(f.name)}
           problems={form.problems.fields.get(f.name)}
         />
       ))}
-      <button type="submit" class={`btn ${task.status === 'blocked' ? 'secondary' : 'primary'}`}>
+      <button
+        type="submit"
+        className={`btn ${task.status === 'blocked' ? 'secondary' : 'primary'}`}
+      >
         交结果
       </button>
     </form>
@@ -1442,11 +1448,11 @@ const ActionButton: FC<{
   <form
     method="post"
     action={`${taskHref(task.id)}/${action}`}
-    enctype="multipart/form-data"
+    encType="multipart/form-data"
     data-form={action}
   >
     {blockSeq !== undefined ? <input type="hidden" name="_block" value={blockSeq} /> : null}
-    <button type="submit" class={`btn ${tone}`}>
+    <button type="submit" className={`btn ${tone}`}>
       {label}
     </button>
   </form>
@@ -1474,7 +1480,7 @@ function actionsTitle(model: TaskPageModel): string | null {
 
 /** 换手的保证与不保证（D11）：只在需要停手确认时显示。 */
 const HandoffPromise: FC = () => (
-  <div class="handoff-promise" data-handoff-promise>
+  <div className="handoff-promise" data-handoff-promise>
     <p>
       <strong>换手能保证的：</strong>
     </p>
@@ -1502,7 +1508,7 @@ const RejectedLine: FC<{ r: TaskDeliveryDetail['rejected'][number]; now: number 
   r,
   now,
 }) => (
-  <p class="rejected" data-rejected={r.claim_id}>
+  <p className="rejected" data-rejected={r.claim_id}>
     {r.reason === 'expired' ? '到期后' : '换手后'}，旧的一方又来写了 {r.count}{' '}
     次，都被拒收（最近一次 <Time iso={r.last_at} now={now} />
     ）。它可能还在运行，请检查并关掉它。
@@ -1514,10 +1520,10 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
   const assigned = taskAssignee(task) !== null
   const canReassign = h.modes.includes('reassign')
   return (
-    <div class="handoff" id="handoff" data-section="handoff">
+    <div className="handoff" id="handoff" data-section="handoff">
       <h3>{queued ? (assigned ? '转给某个角色' : '指给某个角色') : '换手'}</h3>
       {h.previous?.role ? (
-        <p class="previous" data-previous-call>
+        <p className="previous" data-previous-call>
           上一位是{h.previous.label}。
           {h.previous.last_used_at ? (
             <>
@@ -1530,11 +1536,11 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
         </p>
       ) : null}
       {h.rejected.map((r) => (
-        <RejectedLine r={r} now={now} />
+        <RejectedLine key={r.claim_id} r={r} now={now} />
       ))}
       {h.stop_required ? (
         <>
-          <p class="stop-hint">
+          <p className="stop-hint">
             <strong>换手不会自动停掉正在运行的工具。</strong>
             请先关掉它的会话。
             {h.previous?.role_id ? (
@@ -1548,12 +1554,12 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
           <HandoffPromise />
         </>
       ) : null}
-      {h.pending_submission_id ? <p class="void-hint">换手会作废当前结果单。</p> : null}
+      {h.pending_submission_id ? <p className="void-hint">换手会作废当前结果单。</p> : null}
       <form
         method="post"
         action={`${taskHref(task.id)}/handoff`}
-        enctype="multipart/form-data"
-        class="task-form"
+        encType="multipart/form-data"
+        className="task-form"
         data-form="handoff"
       >
         <input type="hidden" name="seen_claim_id" value={h.latest_claim_id ?? ''} />
@@ -1561,29 +1567,35 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
           <input type="hidden" name="seen_submission_id" value={h.pending_submission_id} />
         ) : null}
         {h.stop_required ? (
-          <label for="f-stop" class="check">
+          <label htmlFor="f-stop" className="check">
             <input type="checkbox" id="f-stop" name="stop_confirmed" value="yes" />
             我已确认它停下了
           </label>
         ) : null}
-        <label for="f-handoff-note">
+        <label htmlFor="f-handoff-note">
           留言（可不填，最多 {HANDOFF_NOTE_MAX} 字，接手的一方能看到）
         </label>
-        <textarea id="f-handoff-note" name="note" rows={2} maxlength={HANDOFF_NOTE_MAX}>
-          {h.note}
-        </textarea>
+        <textarea
+          id="f-handoff-note"
+          name="note"
+          rows={2}
+          maxLength={HANDOFF_NOTE_MAX}
+          defaultValue={textareaValue(h.note)}
+        />
         {canReassign ? (
           h.roles.length > 0 ? (
             <>
-              <label for="f-handoff-to">
+              <label htmlFor="f-handoff-to">
                 {queued ? (assigned ? '转给哪个角色' : '指给哪个角色') : '转给哪个角色'}
               </label>
-              <select id="f-handoff-to" name="to">
-                <option value="" selected={!h.roles.some((r) => r.id === h.to)}>
-                  请选择角色
-                </option>
+              <select
+                id="f-handoff-to"
+                name="to"
+                defaultValue={h.roles.some((r) => r.id === h.to) ? h.to : ''}
+              >
+                <option value="">请选择角色</option>
                 {h.roles.map((r) => (
-                  <option value={r.id} selected={r.id === h.to}>
+                  <option key={r.id} value={r.id}>
                     {r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}
                     {r.id === h.previous?.role_id ? '（上一位）' : ''}
                   </option>
@@ -1591,30 +1603,30 @@ const HandoffArea: FC<{ task: TaskView; h: HandoffModel; now: number }> = ({ tas
               </select>
             </>
           ) : (
-            <p class="empty-note">
+            <p className="empty-note">
               还没有能进这个项目的角色，可以先在角色页给某个角色加上这个项目。
             </p>
           )
         ) : null}
-        <div class="handoff-buttons">
+        <div className="handoff-buttons">
           {h.modes.includes('takeover') ? (
-            <button type="submit" name="mode" value="takeover" class="btn primary">
+            <button type="submit" name="mode" value="takeover" className="btn primary">
               我来接管
             </button>
           ) : null}
           {canReassign && h.roles.length > 0 ? (
-            <button type="submit" name="mode" value="reassign" class="btn secondary">
+            <button type="submit" name="mode" value="reassign" className="btn secondary">
               {queued ? (assigned ? '转给所选角色' : '指给所选角色') : '转给所选角色'}
             </button>
           ) : null}
           {h.modes.includes('release') ? (
-            <button type="submit" name="mode" value="release" class="btn secondary">
+            <button type="submit" name="mode" value="release" className="btn secondary">
               放回待领
             </button>
           ) : null}
         </div>
       </form>
-      <p class="fine">
+      <p className="fine">
         同一个角色的几份凭据共用这个角色的领取：要把两个工具隔开，请给它们各建一个角色。
       </p>
     </div>
@@ -1631,8 +1643,8 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
     <form
       method="post"
       action={`${taskHref(task.id)}/reply`}
-      enctype="multipart/form-data"
-      class="task-form"
+      encType="multipart/form-data"
+      className="task-form"
       data-form="reply"
     >
       <input type="hidden" name="_block" value={model.blocked?.seq} />
@@ -1641,10 +1653,11 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
             model.external,
             model.blocked.question.options.map((o, i) => (
               <button
+                key={o.label}
                 type="submit"
                 name="_option"
                 value={model.external ? String(i + 1) : o.label}
-                class="btn secondary"
+                className="btn secondary"
               >
                 {o.label}：{o.description}
                 {o.label === model.blocked?.question?.recommended ? '（推荐）' : ''}
@@ -1652,7 +1665,7 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
             )),
           )
         : null}
-      <label for="f-reply">
+      <label htmlFor="f-reply">
         {approval
           ? '或者不批准，告诉它该怎么做'
           : options.length > 0
@@ -1661,10 +1674,14 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
               ? '或者写几句，让它带着你的话接着做'
               : '回复内容'}
       </label>
-      <textarea id="f-reply" name="_text" rows={3} maxlength={16384}>
-        {model.reply_draft}
-      </textarea>
-      <button type="submit" class={`btn ${approval || second ? 'secondary' : 'primary'}`}>
+      <textarea
+        id="f-reply"
+        name="_text"
+        rows={3}
+        maxLength={16384}
+        defaultValue={textareaValue(model.reply_draft)}
+      />
+      <button type="submit" className={`btn ${approval || second ? 'secondary' : 'primary'}`}>
         {approval ? '不批准并发送' : '发送回复'}
       </button>
     </form>
@@ -1690,7 +1707,7 @@ const ManagedActions: FC<{ model: TaskPageModel }> = ({ model }) => {
     />
   ) : null
   return (
-    <section class="actions" id="actions" data-section="actions">
+    <section className="actions" id="actions" data-section="actions">
       <h2>
         {m.approval
           ? '批准或驳回'
@@ -1737,11 +1754,11 @@ const ReplyKindButton: FC<{
   <form
     method="post"
     action={`${taskHref(task.id)}/reply`}
-    enctype="multipart/form-data"
+    encType="multipart/form-data"
     data-form={kind}
   >
     <input type="hidden" name="_block" value={blockSeq} />
-    <button type="submit" name="_kind" value={kind} class={`btn ${tone}`}>
+    <button type="submit" name="_kind" value={kind} className={`btn ${tone}`}>
       {label}
     </button>
   </form>
@@ -1758,19 +1775,23 @@ const ReturnForm: FC<{
     <form
       method="post"
       action={`${taskHref(model.task.id)}/return`}
-      enctype="multipart/form-data"
-      class="task-form"
+      encType="multipart/form-data"
+      className="task-form"
       data-form="return"
     >
       <input type="hidden" name="_submission" value={submissionId} />
-      <label for="f-reason">
+      <label htmlFor="f-reason">
         {withdraw ? '撤回' : '退回'}原因（必填，最多 {DECISION_TEXT_MAX} 字）
       </label>
-      <textarea id="f-reason" name="_reason" rows={3} maxlength={DECISION_TEXT_MAX}>
-        {ret?.text ?? ''}
-      </textarea>
+      <textarea
+        id="f-reason"
+        name="_reason"
+        rows={3}
+        maxLength={DECISION_TEXT_MAX}
+        defaultValue={textareaValue(ret?.text ?? '')}
+      />
       <Problems list={ret?.problem ? [ret.problem] : undefined} />
-      <button type="submit" class="btn danger">
+      <button type="submit" className="btn danger">
         {withdraw ? '撤回签收' : '退回'}
       </button>
     </form>
@@ -1787,13 +1808,13 @@ const WhyYou: FC<{ model: TaskPageModel; evidence: EvidenceModel | null }> = ({
   const answered = model.sign_off !== null && agreedOnPlatform(model.sign_off)
   if (reason !== null && answered) {
     return (
-      <p class="help" data-why={reason}>
+      <p className="help" data-why={reason}>
         {signOffText(reason)}。
       </p>
     )
   }
   return (
-    <p class="help" data-why={reason ?? (model.stage === 'working' ? 'waiting' : 'check')}>
+    <p className="help" data-why={reason ?? (model.stage === 'working' ? 'waiting' : 'check')}>
       {reason !== null
         ? `${signOffText(reason)}。请核对结果后签收，不对就退回。`
         : model.stage === 'working'
@@ -1807,7 +1828,7 @@ const WhyYou: FC<{ model: TaskPageModel; evidence: EvidenceModel | null }> = ({
 const SignOffStatus: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) => {
   const problem = platformSignOffProblem(s)
   return (
-    <p class="help" data-platform-sign-off={s.state}>
+    <p className="help" data-platform-sign-off={s.state}>
       {PLATFORM_SIGN_OFF_TEXT[s.state].full(s.platform)}
       {showsLastRead(s) ? (
         <>
@@ -1825,7 +1846,7 @@ const PlatformAccepted: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model
   const answer = sub?.decision?.platform_answer
   if (!sub || !answer) return null
   return (
-    <section class="actions" id={anchor ? 'actions' : undefined} data-section="actions">
+    <section className="actions" id={anchor ? 'actions' : undefined} data-section="actions">
       <h2>已在 {answer.platform} 上签收</h2>
       <p data-platform-accepted>
         <AbsoluteTime iso={answer.answered_at} />
@@ -1855,7 +1876,7 @@ const AutoAccepted: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, an
       ? model.knowledge.norms.filter((n) => n.checked_by === null).length
       : 0
   return (
-    <section class="actions" id={anchor ? 'actions' : undefined} data-section="actions">
+    <section className="actions" id={anchor ? 'actions' : undefined} data-section="actions">
       <h2>自动完成</h2>
       <p data-auto-accepted>没有经过你确认。通过的检查：{passed.join('、')}。</p>
       {unchecked > 0 ? (
@@ -1881,7 +1902,7 @@ const ReturnedNotice: FC<{ model: TaskPageModel }> = ({ model }) => {
   const r = model.returned
   if (!r) return null
   return (
-    <p class="page-notice" role="status" data-returned>
+    <p className="page-notice" role="status" data-returned>
       {r.platform === null ? '你退回了自动完成的结果' : `你撤回了在 ${r.platform} 上的签收`}
       ，原因：“{r.reason}”。
       {r.assignee !== null
@@ -1899,9 +1920,9 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
   const trial = isTrialTask(task)
   if (task.status === 'failed' && !trial) {
     return (
-      <section class="actions" id={anchor ? 'actions' : undefined} data-section="actions">
+      <section className="actions" id={anchor ? 'actions' : undefined} data-section="actions">
         <h2>重试</h2>
-        <p class="retry-note" data-retry-note>
+        <p className="retry-note" data-retry-note>
           它自己报了失败，通常表示它已经停下；但它如果其实还在运行，重试后可能和新的处理方同时改同一份内容。
         </p>
         <ActionButton task={task} action="retry" label="重试（放回待领）" tone="primary" />
@@ -1919,7 +1940,7 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
   const title = actionsTitle(model)
   const expired = expiredBlock(model)
   return (
-    <section class="actions" id={anchor ? 'actions' : undefined} data-section="actions">
+    <section className="actions" id={anchor ? 'actions' : undefined} data-section="actions">
       {title ? <h2>{title}</h2> : null}
       {task.status === 'queued' ? (
         <ActionButton
@@ -1941,8 +1962,8 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
           <form
             method="post"
             action={`${taskHref(task.id)}/accept`}
-            enctype="multipart/form-data"
-            class="task-form"
+            encType="multipart/form-data"
+            className="task-form"
             data-form="accept"
           >
             <input type="hidden" name="_submission" value={model.pending} />
@@ -1950,33 +1971,32 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
             {model.reviews
               ?.find((r) => r.submission_id === model.pending)
               ?.lines.some((l) => l.kind === 'waiting') ? (
-              <p class="review-note" data-review-pending>
+              <p className="review-note" data-review-pending>
                 审查还没交，你可以现在签收
               </p>
             ) : null}
-            <label for="f-note">签收备注（可不填，最多 {DECISION_TEXT_MAX} 字）</label>
+            <label htmlFor="f-note">签收备注（可不填，最多 {DECISION_TEXT_MAX} 字）</label>
             <textarea
               id="f-note"
               name="_note"
               rows={1}
-              maxlength={DECISION_TEXT_MAX}
+              maxLength={DECISION_TEXT_MAX}
               placeholder="可以不写，直接签收"
-            >
-              {accept?.text ?? ''}
-            </textarea>
+              defaultValue={textareaValue(accept?.text ?? '')}
+            />
             <Problems list={accept?.problem ? [accept.problem] : undefined} />
             {unverified ? (
               <>
                 <input type="hidden" name="_evidence_attempt" value={String(unverified.attempt)} />
                 <input type="hidden" name="_evidence_outcome" value={unverified.outcome} />
-                <label class="check" data-evidence-ack-box>
+                <label className="check" data-evidence-ack-box>
                   <input type="checkbox" name="_evidence_ack" value="yes" />
                   自动检查结果是{unverified.text}
                   ，我仍然签收。签收后任务就会完成，之后即使没通过也不会自动重开。
                 </label>
               </>
             ) : null}
-            <button type="submit" class="btn primary">
+            <button type="submit" className="btn primary">
               签收
             </button>
           </form>
@@ -1987,14 +2007,14 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
             <form
               method="post"
               action={`${taskHref(task.id)}/evidence`}
-              enctype="multipart/form-data"
-              class="task-form"
+              encType="multipart/form-data"
+              className="task-form"
               data-form="evidence"
             >
-              <p class="evidence-note">
+              <p className="evidence-note">
                 自动检查：{evidence.text}（第 {evidence.attempt} 次）
               </p>
-              <button type="submit" class="btn secondary">
+              <button type="submit" className="btn secondary">
                 再查一次
               </button>
             </form>
@@ -2003,10 +2023,10 @@ const Actions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anchor 
         </>
       ) : null}
       {model.handoff ? <HandoffArea task={task} h={model.handoff} now={model.now} /> : null}
-      <details class="cancel-task">
+      <details className="cancel-task">
         <summary>取消任务</summary>
         <p>取消后任务就结束了，不能恢复。</p>
-        <p class="cancel-scope" data-cancel-scope>
+        <p className="cancel-scope" data-cancel-scope>
           取消后这张任务不能再被更新，但 Raindown
           不会停掉正在运行的工具。停手确认只管这一张任务。之后如果另建任务去改同一份内容，Raindown
           不会拦着两边同时改。
@@ -2027,38 +2047,39 @@ const NOW_TEXT: Record<'newer' | 'gone', string> = {
 
 const PinNow: FC<{ now: PinnedNormView['now'] }> = ({ now }) =>
   now === 'newer' || now === 'gone' ? (
-    <span class="tag" data-pin-now={now}>
+    <span className="tag" data-pin-now={now}>
       {NOW_TEXT[now]}
     </span>
   ) : null
 
 /** 任务页的"规范与技能"（add-reviewed-knowledge D9、D10、D16）。 */
 export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
-  <section class="task-knowledge" data-section="knowledge" data-knowledge-state={k.state}>
+  <section className="task-knowledge" data-section="knowledge" data-knowledge-state={k.state}>
     <h2>规范与技能</h2>
     {k.state === 'missing' ? (
-      <p class="empty-note" data-knowledge-note="missing">
+      <p className="empty-note" data-knowledge-note="missing">
         这张任务建于知识库启用之前，没有附带规范和技能。
       </p>
     ) : k.state === 'unavailable' ? (
-      <p class="empty-note" data-knowledge-note="unavailable">
+      <p className="empty-note" data-knowledge-note="unavailable">
         建任务时读不到知识库，这张任务没带规范。
       </p>
     ) : (
       <>
         {k.norms.length === 0 && k.omitted === 0 ? (
-          <p class="empty-note">建任务时没有适用于它的规范。</p>
+          <p className="empty-note">建任务时没有适用于它的规范。</p>
         ) : null}
         {k.norms.length > 0 ? (
-          <ul class="pinned-norms">
+          <ul className="pinned-norms">
             {k.norms.map((n) => (
-              <li data-norm={n.id}>
-                <p class="pin-head">
+              <li key={n.id} data-norm={n.id}>
+                <p className="pin-head">
                   {n.now === 'gone' ? (
                     <code>{n.id}</code>
                   ) : n.title ? (
                     <>
-                      <a href={kbEntryHref(n.id)}>{n.title}</a> <code class="pin-id">{n.id}</code>
+                      <a href={kbEntryHref(n.id)}>{n.title}</a>{' '}
+                      <code className="pin-id">{n.id}</code>
                     </>
                   ) : (
                     <a href={kbEntryHref(n.id)}>
@@ -2067,8 +2088,8 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
                   )}{' '}
                   · 第 {n.version} 版 · {n.effective_on} 起生效 <PinNow now={n.now} />
                 </p>
-                <p class="pin-text">{n.text}</p>
-                <p class="help" data-norm-check={n.checked_by === null ? 'human' : 'program'}>
+                <p className="pin-text">{n.text}</p>
+                <p className="help" data-norm-check={n.checked_by === null ? 'human' : 'program'}>
                   {n.checked_by === null ? '需要人核对' : `由程序检查：${n.checked_by}`}
                 </p>
               </li>
@@ -2076,7 +2097,7 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
           </ul>
         ) : null}
         {k.omitted > 0 ? (
-          <p class="page-notice" data-knowledge-note="omitted">
+          <p className="page-notice" data-knowledge-note="omitted">
             还有 {k.omitted}{' '}
             条适用的规范因字数超限没带进这张任务，做的人看不到它们（如需精简，可到知识页修改）。
           </p>
@@ -2084,9 +2105,9 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
         {k.skills.length > 0 ? (
           <>
             <h3>指定的技能</h3>
-            <ul class="pinned-skills">
+            <ul className="pinned-skills">
               {k.skills.map((s) => (
-                <li data-skill={s.id}>
+                <li key={s.id} data-skill={s.id}>
                   {s.now === 'gone' ? (
                     <code>{skillName(s.id)}</code>
                   ) : (
@@ -2095,13 +2116,13 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
                     </a>
                   )}
                   {s.version ? ` · 版本 ${s.version}` : ''} <PinNow now={s.now} />
-                  {s.description ? <p class="help">{s.description}</p> : null}
+                  {s.description ? <p className="help">{s.description}</p> : null}
                 </li>
               ))}
             </ul>
           </>
         ) : (
-          <p class="empty-note">没有指定技能。</p>
+          <p className="empty-note">没有指定技能。</p>
         )}
       </>
     )}
@@ -2112,11 +2133,13 @@ export const TaskKnowledge: FC<{ k: TaskKnowledgeView }> = ({ k }) => (
 const HumanChecks: FC<{ k: TaskKnowledgeView | null }> = ({ k }) => {
   const list = k?.state === 'ok' ? k.norms.filter((n) => n.checked_by === null) : []
   return list.length > 0 ? (
-    <div class="human-checks" data-human-checks>
+    <div className="human-checks" data-human-checks>
       <p>签收前请自己核对以下规范（程序无法自动检查）：</p>
       <ul>
         {list.map((n) => (
-          <li data-norm={n.id}>{n.text}</li>
+          <li key={n.id} data-norm={n.id}>
+            {n.text}
+          </li>
         ))}
       </ul>
     </div>
@@ -2129,7 +2152,7 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
   const due = task.claim?.due_at ?? null
   const assignee = taskAssignee(task)
   return (
-    <section class="contract" data-section="contract">
+    <section className="contract" data-section="contract">
       <h2>基本信息</h2>
       <dl>
         <dt>项目</dt>
@@ -2180,8 +2203,8 @@ const Contract: FC<{ model: TaskPageModel }> = ({ model }) => {
             <dt>参考资料</dt>
             <dd>
               <ul>
-                {model.context.map((item) => (
-                  <li>
+                {model.context.map((item, i) => (
+                  <li key={i}>
                     {'text' in item ? (
                       item.text
                     ) : (
@@ -2269,7 +2292,7 @@ const RecordRows: FC<{ model: TaskPageModel }> = ({ model }) => {
               ? '还没有签收'
               : NO_SIGN_OFF_TEXT
   return (
-    <section class="record" data-section="record">
+    <section className="record" data-section="record">
       <dl>
         <dt>谁处理</dt>
         <dd data-record="handled">{handled}</dd>
@@ -2289,7 +2312,7 @@ const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null; external: bo
 }) =>
   info ? (
     info.reason === 'claim_expired' ? (
-      <section class="blocked expired" data-section="blocked" data-expired="true">
+      <section className="blocked expired" data-section="blocked" data-expired="true">
         <h2>领取已到截止时间，等你安排</h2>
         <p>
           它在截止时间
@@ -2302,13 +2325,13 @@ const Blocked: FC<{ info: BlockedInfo | null; dueAt: string | null; external: bo
         </p>
       </section>
     ) : (
-      <section class="blocked" data-section="blocked">
+      <section className="blocked" data-section="blocked">
         <h2>{info.question ? '等你回答' : (REASON_LABEL[info.reason] ?? '卡住了')}</h2>
         {external(
           isExternal,
           <>
             <p>{info.question ? info.question.text : info.message}</p>
-            {info.question ? <p class="summary">{info.message}</p> : null}
+            {info.question ? <p className="summary">{info.message}</p> : null}
             {info.missing ? <p>缺什么：{info.missing}</p> : null}
             {info.tried ? <p>试过什么：{info.tried}</p> : null}
             {info.tail.length > 0 ? <Snippet text={info.tail.join('\n')} /> : null}
@@ -2323,10 +2346,10 @@ const ResumedNotice: FC<{ model: TaskPageModel }> = ({ model }) => {
   const r = model.resumed
   if (!r) return null
   return (
-    <section class="resumed" data-section="resumed">
+    <section className="resumed" data-section="resumed">
       <h2>{resumedText(r.actor)}</h2>
       {external(model.external, <p>{r.text}</p>)}
-      {r.count > 1 ? <p class="summary">一共 {r.count} 次，这是最后一次。</p> : null}
+      {r.count > 1 ? <p className="summary">一共 {r.count} 次，这是最后一次。</p> : null}
     </section>
   )
 }
@@ -2341,7 +2364,7 @@ const PickupOverdue: FC<{ model: TaskPageModel }> = ({ model }) => {
   const who = personLabel(`role:${o.role}`, model.names)
   return (
     // 看板"去处理"的定位落在这里：先看到为什么等你安排，再看下面的操作。
-    <section class="blocked expired" id="actions" data-section="pickup-overdue">
+    <section className="blocked expired" id="actions" data-section="pickup-overdue">
       <h2>通知后没人来领，等你安排</h2>
       {o.role_exists ? (
         <p>
@@ -2382,13 +2405,13 @@ const CLAIM_END_LABEL: Record<ClaimEndReason, string> = {
 }
 
 const Claims: FC<{ model: TaskPageModel }> = ({ model }) => (
-  <section class="claims" data-section="claims">
+  <section className="claims" data-section="claims">
     <h2>领取记录</h2>
-    {model.claims.length === 0 ? <p class="empty-note">还没有人领取</p> : null}
+    {model.claims.length === 0 ? <p className="empty-note">还没有人领取</p> : null}
     <ul>
       {model.claims.map((cl) => (
-        <li data-claim-id={cl.claim_id} data-state={cl.state}>
-          领取人 <span class="who">{personLabel(cl.claimant, model.names)}</span>
+        <li key={cl.claim_id} data-claim-id={cl.claim_id} data-state={cl.state}>
+          领取人 <span className="who">{personLabel(cl.claimant, model.names)}</span>
           {cl.assigned_by === 'user' ? '（由你指派）' : ''} ·{' '}
           <Time iso={cl.claimed_at} now={model.now} /> ·{' '}
           {cl.state === 'active'
@@ -2406,7 +2429,7 @@ const Claims: FC<{ model: TaskPageModel }> = ({ model }) => (
           {model.handoff === null
             ? model.rejected
                 .filter((r) => r.claim_id === cl.claim_id)
-                .map((r) => <RejectedLine r={r} now={model.now} />)
+                .map((r) => <RejectedLine key={r.claim_id} r={r} now={model.now} />)
             : null}
         </li>
       ))}
@@ -2423,16 +2446,16 @@ const ReviewOpinion: FC<{
     <>
       {external(
         isExternal,
-        <dl class="fields">
+        <dl className="fields">
           <dt>结论</dt>
           <dd>{opinion.sub.summary}</dd>
           {opinion.sub.fields.map((f) => (
-            <>
+            <Fragment key={f.name}>
               <dt>{labels.get(f.name) ?? f.name}</dt>
               <dd>
                 <FieldValue field={f} />
               </dd>
-            </>
+            </Fragment>
           ))}
         </dl>,
       )}
@@ -2498,20 +2521,20 @@ const ReviewLineView: FC<{ line: ReviewLine; nth: number; names: RoleNames }> = 
 /** 被审查的任务的"审查"一节（D15）：按结果单列出审查记录；审查意见只供参考，不是签收。 */
 const Reviews: FC<{ model: TaskPageModel }> = ({ model }) =>
   model.reviews ? (
-    <section class="reviews" data-section="reviews">
+    <section className="reviews" data-section="reviews">
       <h2>审查</h2>
-      <p class="review-note">审查意见只供参考，不是签收。</p>
+      <p className="review-note">审查意见只供参考，不是签收。</p>
       {model.reviews.map((r) => (
-        <article data-review-submission={r.submission_id}>
+        <article key={r.submission_id} data-review-submission={r.submission_id}>
           <h3>第 {r.nth} 份结果单</h3>
           {r.lines.length === 0 ? (
-            <p class="empty-note" data-review="none">
+            <p className="empty-note" data-review="none">
               这份结果单没有审查记录
             </p>
           ) : (
             <ul>
-              {r.lines.map((line) => (
-                <ReviewLineView line={line} nth={r.nth} names={model.names} />
+              {r.lines.map((line, i) => (
+                <ReviewLineView key={i} line={line} nth={r.nth} names={model.names} />
               ))}
             </ul>
           )}
@@ -2522,7 +2545,7 @@ const Reviews: FC<{ model: TaskPageModel }> = ({ model }) =>
 
 /** 审查任务自己的说明（D15）：审的是哪一份结果单；交了就由 Raindown 结束，不需要签收。 */
 const ReviewTaskNotice: FC<{ info: ReviewTaskInfo }> = ({ info }) => (
-  <p class="page-notice" role="status" data-review-task={info.closed ?? 'open'}>
+  <p className="page-notice" role="status" data-review-task={info.closed ?? 'open'}>
     {info.closed === 'review_submitted'
       ? '审查已交，由 Raindown 自动结束，无需签收。'
       : info.closed === 'superseded'
@@ -2539,12 +2562,12 @@ const ReviewTaskNotice: FC<{ info: ReviewTaskInfo }> = ({ info }) => (
 /** 观察（D14）：监测记到这张任务上的越线与恢复。对象只写摘要，采样原文到数据源页看。 */
 const Observations: FC<{ model: TaskPageModel }> = ({ model }) =>
   model.observations.length > 0 ? (
-    <section class="observations" data-section="observations">
+    <section className="observations" data-section="observations">
       <h2>监测记录</h2>
-      <p class="help">最近 {model.observations.length} 条监测记录，最新在前。</p>
+      <p className="help">最近 {model.observations.length} 条监测记录，最新在前。</p>
       <ul>
         {model.observations.map((o) => (
-          <li data-observation={o.kind} data-seq={String(o.seq)}>
+          <li key={o.seq} data-observation={o.kind} data-seq={String(o.seq)}>
             <Time iso={o.at} now={model.now} /> ·{' '}
             <a href={`/ui/sources/${encodeURIComponent(o.source)}`}>
               数据源 {model.source_names.get(o.source) ?? o.source}
@@ -2561,12 +2584,13 @@ const Submissions: FC<{ model: TaskPageModel; anchor: boolean }> = ({ model, anc
   const spec = model.task.deliverable?.spec
   const last = model.submissions.length - 1
   return (
-    <section class="submissions" data-section="submissions">
+    <section className="submissions" data-section="submissions">
       <h2>结果单</h2>
-      {model.submissions.length === 0 ? <p class="empty-note">还没有交结果</p> : null}
+      {model.submissions.length === 0 ? <p className="empty-note">还没有交结果</p> : null}
       {spec
         ? model.submissions.map((sub, i) => (
             <Submission
+              key={sub.submission_id}
               sub={sub}
               spec={spec}
               now={model.now}
@@ -2601,7 +2625,7 @@ const ManagedResultView: FC<{ model: TaskPageModel }> = ({ model }) => {
   const r = model.result
   if (!r) return null
   return (
-    <section class="result" data-section="result" data-result={r.status}>
+    <section className="result" data-section="result" data-result={r.status}>
       <h2>
         {r.status === 'cancelled' && r.notes.length === 0 ? '已取消' : RESULT_TITLE[r.status]}
       </h2>
@@ -2611,14 +2635,16 @@ const ManagedResultView: FC<{ model: TaskPageModel }> = ({ model }) => {
             model.external,
             <>
               {r.notes.map((n) => (
-                <p class="story-quote">{n}</p>
+                <p key={n} className="story-quote">
+                  {n}
+                </p>
               ))}
               {r.delivered.length > 0 ? (
                 <>
                   <h3>交出的东西</h3>
                   <ul data-delivered>
                     {r.delivered.map((d) => (
-                      <li>
+                      <li key={d.label}>
                         {d.label}：
                         {d.href ? (
                           <a href={d.href} rel="noreferrer noopener" target="_blank">
@@ -2641,9 +2667,9 @@ const ManagedResultView: FC<{ model: TaskPageModel }> = ({ model }) => {
           <h3>检查结果</h3>
           {external(
             model.external,
-            <ul class="checks">
+            <ul className="checks">
               {r.checks.map((c) => (
-                <li data-outcome={c.state === 'pass' ? 'pass' : 'fail'}>
+                <li key={c.cmd} data-outcome={c.state === 'pass' ? 'pass' : 'fail'}>
                   {CHECK_TEXT[c.state]}：<code>{c.cmd}</code>
                   {c.state === 'fail' && c.exit_code !== null ? `（退出码 ${c.exit_code}）` : ''}
                   {c.state !== 'pass' && c.output ? <Snippet text={c.output} /> : null}
@@ -2664,18 +2690,18 @@ const QUOTE_SHOWN = 300
 
 const StoryQuote: FC<{ text: string }> = ({ text }) =>
   text.length <= QUOTE_SHOWN && text.split('\n').length <= 8 ? (
-    <p class="story-quote">{text}</p>
+    <p className="story-quote">{text}</p>
   ) : (
-    <details class="story-more">
+    <details className="story-more">
       <summary>{`${[...(text.split('\n')[0] ?? '')].slice(0, 80).join('')}…（点开看全文）`}</summary>
-      <p class="story-quote">{text}</p>
+      <p className="story-quote">{text}</p>
     </details>
   )
 
 const StoryList: FC<{ entries: StoryEntry[]; model: TaskPageModel }> = ({ entries, model }) => (
-  <ul class="story">
+  <ul className="story">
     {entries.map((e) => (
-      <li data-story={e.kind} data-seq={String(e.seq)}>
+      <li key={e.seq} data-story={e.kind} data-seq={String(e.seq)}>
         <Time iso={e.at} now={model.now} /> · {e.text}
         {e.quote === null ? null : external(model.external, <StoryQuote text={e.quote} />)}
       </li>
@@ -2687,13 +2713,13 @@ const StoryList: FC<{ entries: StoryEntry[]; model: TaskPageModel }> = ({ entrie
 const ManagedStory: FC<{ model: TaskPageModel }> = ({ model }) => {
   const older = model.story.slice(STORY_SHOWN)
   return (
-    <section class="story" data-section="story">
+    <section className="story" data-section="story">
       <h2>经过</h2>
-      {model.story.length === 0 ? <p class="empty-note">还没有开始</p> : null}
-      {model.story.length > 1 ? <p class="help">最新的在最前。</p> : null}
+      {model.story.length === 0 ? <p className="empty-note">还没有开始</p> : null}
+      {model.story.length > 1 ? <p className="help">最新的在最前。</p> : null}
       <StoryList entries={model.story.slice(0, STORY_SHOWN)} model={model} />
       {older.length > 0 ? (
-        <details class="story-more" data-story-older>
+        <details className="story-more" data-story-older>
           <summary>更早的 {older.length} 条</summary>
           <StoryList entries={older} model={model} />
         </details>
@@ -2707,7 +2733,7 @@ const RunDetails: FC<{ model: TaskPageModel }> = ({ model }) => {
   const c = model.task.contract
   if (c.kind !== 'managed') return null
   return (
-    <details class="run-details" data-section="run-details">
+    <details className="run-details" data-section="run-details">
       <summary>排查用的信息</summary>
       <dl>
         <dt>执行配置与工具</dt>
@@ -2715,7 +2741,7 @@ const RunDetails: FC<{ model: TaskPageModel }> = ({ model }) => {
           {c.role} · {c.executor}
         </dd>
         {model.attempts.map((a) => (
-          <>
+          <Fragment key={a.attempt}>
             <dt>第 {a.attempt} 次</dt>
             <dd>
               节点 {a.node_id} · <AbsoluteTime iso={a.started_at} />
@@ -2728,12 +2754,12 @@ const RunDetails: FC<{ model: TaskPageModel }> = ({ model }) => {
                 ' 起，还没结束'
               )}
             </dd>
-          </>
+          </Fragment>
         ))}
         {model.run_note ? (
           <>
             <dt>没有开始的原因</dt>
-            <dd class="story-quote">{model.run_note}</dd>
+            <dd className="story-quote">{model.run_note}</dd>
           </>
         ) : null}
       </dl>
@@ -2767,29 +2793,29 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
     <Shell title={`${short} · Raindown`}>
       <body>
         <TopBar />
-        <main class="task-page" data-task-id={task.id} data-kind={task.contract.kind}>
+        <main className="task-page" data-task-id={task.id} data-kind={task.contract.kind}>
           <ErrorBanner error={model.error} />
           {model.voided_now ? (
-            <p class="page-notice" role="status" data-voided={model.voided_now}>
+            <p className="page-notice" role="status" data-voided={model.voided_now}>
               已换手。原结果单 {model.voided_now} 已作废，不能再签收或退回。
             </p>
           ) : null}
-          <h1 class="goal">{goal}</h1>
-          <p class="sid">
+          <h1 className="goal">{goal}</h1>
+          <p className="sid">
             <code>{task.id}</code>
             {model.readonly ? (
-              <span class="tag" data-badge="readonly">
+              <span className="tag" data-badge="readonly">
                 只读
               </span>
             ) : null}
             {model.external ? (
-              <span class="tag external" data-external="true">
+              <span className="tag external" data-external="true">
                 含外部内容
               </span>
             ) : null}
           </p>
           {model.readonly ? (
-            <p class="help readonly-note" data-readonly-note>
+            <p className="help readonly-note" data-readonly-note>
               只能通过 Raindown 查看、记录和交结果单；管不到工具直接改本机文件。
             </p>
           ) : null}
@@ -2806,7 +2832,11 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           {model.progress ? <TaskProgressSection progress={model.progress} now={now} /> : null}
           <PickupOverdue model={model} />
           {model.holder_ineligible ? (
-            <p class="page-notice" role="status" data-holder-ineligible={model.holder_ineligible}>
+            <p
+              className="page-notice"
+              role="status"
+              data-holder-ineligible={model.holder_ineligible}
+            >
               当前角色已不能继续处理这张任务，请在下方接管或转给别的角色。
             </p>
           ) : null}
@@ -2820,7 +2850,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               {review.blocking.length ? (
                 <ul>
                   {review.blocking.map((item) => (
-                    <li>{item}</li>
+                    <li key={item}>{item}</li>
                   ))}
                 </ul>
               ) : null}
@@ -2829,7 +2859,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           ) : null}
           {model.review_task ? <ReviewTaskNotice info={model.review_task} /> : null}
           {model.role_created ? (
-            <p class="page-notice" role="status" data-role-created={model.role_created}>
+            <p className="page-notice" role="status" data-role-created={model.role_created}>
               这张任务是{personLabel(`role:${model.role_created}`, model.names)}
               建的，不是你本人建的：Raindown 不会通知指给的角色，到时间没人领也不会转给你。
             </p>
@@ -2873,8 +2903,8 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
 /** 没有页面内容可显示时的提示页（例如任务不存在、请求来源不被允许）。 */
 export const MessagePage: FC<{ title: string; error: PageError }> = ({ title, error }) => (
   <Shell title={`${title} · Raindown`}>
-    <body class="center">
-      <main class="login">
+    <body className="center">
+      <main className="login">
         <h1>{title}</h1>
         <ErrorBanner error={error} />
         <p>

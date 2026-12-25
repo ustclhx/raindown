@@ -25,6 +25,7 @@ import {
 } from './roles-e2e-fixtures.ts'
 import { cleanRoots, roleHome } from './roles-fixtures.ts'
 import { sseReader } from './server-fixtures.ts'
+import { tidyHtml } from './tidy-html.ts'
 
 /**
  * 角色领取的端到端测试（add-role-claims 12.1；PRD §14 第 2 步的验收场景）：一个临时数据目录、一个真实中枢
@@ -170,7 +171,7 @@ async function browser() {
         headers: { Cookie: cookie },
         redirect: 'manual',
       })
-      return { status: res.status, html: await res.text() }
+      return { status: res.status, html: tidyHtml(await res.text()) }
     },
     async post(path: string, fields: Record<string, string>) {
       const form = new FormData()
@@ -183,7 +184,7 @@ async function browser() {
       })
       return {
         status: res.status,
-        html: await res.text(),
+        html: tidyHtml(await res.text()),
         location: res.headers.get('location'),
       }
     },

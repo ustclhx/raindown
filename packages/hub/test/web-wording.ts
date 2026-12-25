@@ -87,7 +87,7 @@ export function visibleText(html: string): string {
       )
       .replace(/<[^>]*>/g, ' ')
       .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
+      .replace(/&#x27;|&#39;/g, "'")
       .replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>')
       .replace(/&amp;/g, '&')

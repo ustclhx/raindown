@@ -1,7 +1,5 @@
-/** @jsxImportSource hono/jsx */
-
 import { dateWords, MEASURE_METRICS, OP_WORDS } from '@raindown/core'
-import type { Child, FC } from 'hono/jsx'
+import { type FC, Fragment, type ReactNode } from 'react'
 import {
   DECISION_STATUS_TEXT,
   INTERNAL_TYPE_HELP,
@@ -14,6 +12,7 @@ import {
 import type { MeasureFormInfo } from './measure-form.ts'
 import { Crumbs, KB_PATROL, kbEntryHref, Shell, Time } from './page.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
+import { textareaValue } from './render.ts'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
 import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
@@ -56,14 +55,14 @@ export const KB_HOME = '/ui/knowledge'
 
 /** "外部 · 未核实"的小标。 */
 const Unverified: FC = () => (
-  <span class="tag external" data-external="true" data-badge="unverified">
+  <span className="tag external" data-external="true" data-badge="unverified">
     外部 · 未核实
   </span>
 )
 
 /** 读不到知识库时的一句话。 */
 const KbUnavailable: FC = () => (
-  <p class="page-error" role="alert" data-kb-unavailable>
+  <p className="page-error" role="alert" data-kb-unavailable>
     现在读不到知识库（文件夹不在、还没建好，或读取出错）。稍后刷新再看；一直这样就在终端运行{' '}
     <code>raindown doctor</code> 查一下原因。
   </p>
@@ -73,11 +72,11 @@ const KbUnavailable: FC = () => (
 const UNCOMMITTED_NOTE =
   '知识库文件夹里有改动还没提交（还没记进历史），还没生效。下面显示的都是已经生效的内容。'
 
-const KbShell: FC<{ title: string; children?: Child }> = ({ title, children }) => (
+const KbShell: FC<{ title: string; children?: ReactNode }> = ({ title, children }) => (
   <Shell title={title}>
     <body>
       <TopBar current="knowledge" />
-      <main class="task-page knowledge-page">{children}</main>
+      <main className="task-page knowledge-page">{children}</main>
     </body>
   </Shell>
 )
@@ -109,20 +108,20 @@ const PendingDiffs: FC<{ model: KbHomeModel }> = ({ model }) => (
       待审的知识修改 <span data-count="pending">{model.pending.length}</span> 条
     </h2>
     {model.pending.length === 0 ? (
-      <p class="empty-note">
+      <p className="empty-note">
         没有等你批的知识修改。角色提了修改会出现在这里，也会出现在看板的“等你”里。
       </p>
     ) : (
-      <ul class="role-list">
+      <ul className="role-list">
         {model.pending.map((d) => (
-          <li data-suggestion-id={d.id}>
+          <li key={d.id} data-suggestion-id={d.id}>
             <a href={suggestionHref(d.id)}>知识修改：{d.path}</a>
-            <span class="meta">
+            <span className="meta">
               {d.by} 提的 · <Time iso={d.created_at} now={model.now} />
               {d.external ? (
                 <>
                   {' '}
-                  <span class="tag external" data-external="true">
+                  <span className="tag external" data-external="true">
                     含外部内容
                   </span>
                 </>
@@ -139,7 +138,7 @@ export const KbHomePage: FC<{ model: KbHomeModel }> = ({ model }) => (
   <KbShell title="知识 · Raindown">
     <h1>知识</h1>
     {model.uncommitted ? (
-      <p class="page-notice" role="status" data-uncommitted>
+      <p className="page-notice" role="status" data-uncommitted>
         {UNCOMMITTED_NOTE}
       </p>
     ) : null}
@@ -148,11 +147,11 @@ export const KbHomePage: FC<{ model: KbHomeModel }> = ({ model }) => (
     {model.counts === null ? (
       <KbUnavailable />
     ) : (
-      <ul class="role-list kb-tiers">
+      <ul className="role-list kb-tiers">
         {KB_TIER_SLUGS.map((slug) => (
-          <li data-tier={slug}>
+          <li key={slug} data-tier={slug}>
             <a href={kbTierHref(slug)}>{TIER_TEXT[slug].name}</a>
-            <span class="meta">
+            <span className="meta">
               <b data-count={slug}>{(model.counts as Record<KbTierSlug, number>)[slug]}</b> 条 ·{' '}
               {TIER_TEXT[slug].help}
               {slug === 'research' && model.research_expired > 0
@@ -168,14 +167,14 @@ export const KbHomePage: FC<{ model: KbHomeModel }> = ({ model }) => (
       {model.patrol === null ? (
         <>
           <h2>需要整理</h2>
-          <p class="empty-note">现在读不到知识库，不知道有没有要整理的地方。</p>
+          <p className="empty-note">现在读不到知识库，不知道有没有要整理的地方。</p>
         </>
       ) : model.patrol === 0 ? (
         <>
           <h2>
             需要整理 <b data-count="patrol">0</b> 条
           </h2>
-          <p class="empty-note">没有发现要整理的地方。</p>
+          <p className="empty-note">没有发现要整理的地方。</p>
         </>
       ) : (
         <>
@@ -229,8 +228,8 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
   const name = TIER_TEXT[slug].name
   const research = slug === 'research'
   const chips = model.projects.refs.filter((ref) => !(mergesGlobal(slug) && ref === GLOBAL_REF))
-  const Row: FC<{ row: KbListRow }> = ({ row }) => (
-    <li data-entry={row.id}>
+  const renderRow = (row: KbListRow) => (
+    <li key={row.id} data-entry={row.id}>
       <a href={kbEntryHref(row.id)}>{row.title}</a>
       {research ? (
         <>
@@ -238,7 +237,7 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
           <Unverified />
         </>
       ) : null}
-      <span class="meta">
+      <span className="meta">
         <code>{row.id}</code> ·{' '}
         {slug === 'skills'
           ? workspaceText('skill', row.workspace ?? '', model.projects)
@@ -249,22 +248,22 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
             : model.projects.of(row.workspace)}
         {row.facts.map((f) => ` · ${f}`).join('')}
       </span>
-      {row.summary ? <span class="meta summary">{row.summary}</span> : null}
+      {row.summary ? <span className="meta summary">{row.summary}</span> : null}
     </li>
   )
   return (
     <KbShell title={`${name} · 知识 · Raindown`}>
       <Crumbs trail={[{ label: '知识', href: KB_HOME }, { label: name }]} />
       <h1>{name}</h1>
-      <p class="help">{TIER_TEXT[slug].help}。</p>
+      <p className="help">{TIER_TEXT[slug].help}。</p>
       {research ? (
-        <p class="help" data-research-note>
+        <p className="help" data-research-note>
           网页上只能查看，不能新建或修改（由角色调研写入，也可以在命令行写入）。要把其中核实过的内容存成内部知识，点进去用“整理成内部知识”。
         </p>
       ) : (
-        <p class="lead-actions">
+        <p className="lead-actions">
           <a
-            class="btn primary small"
+            className="btn primary small"
             href={`/ui/knowledge/new?tier=${slug}`}
             data-action="new-entry"
           >
@@ -272,7 +271,7 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
           </a>
         </p>
       )}
-      <nav class="board-filter" aria-label="按项目筛选">
+      <nav className="board-filter" aria-label="按项目筛选">
         <a href={filterHref(slug, null)} aria-current={model.filter === null ? 'true' : undefined}>
           全部
         </a>
@@ -285,7 +284,11 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
           </a>
         )}
         {chips.map((ws) => (
-          <a href={filterHref(slug, ws)} aria-current={ws === model.filter ? 'true' : undefined}>
+          <a
+            key={ws}
+            href={filterHref(slug, ws)}
+            aria-current={ws === model.filter ? 'true' : undefined}
+          >
             {model.projects.of(ws)}
           </a>
         ))}
@@ -293,28 +296,20 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
       {model.rows === null ? (
         <KbUnavailable />
       ) : model.rows.length === 0 ? (
-        <p class="empty-note" data-empty="entries">
+        <p className="empty-note" data-empty="entries">
           {model.filter === null ? `还没有${name}。` : `这个筛选下没有${name}。`}
         </p>
       ) : (
-        <ul class="role-list kb-list">
-          {model.rows.map((row) => (
-            <Row row={row} />
-          ))}
-        </ul>
+        <ul className="role-list kb-list">{model.rows.map(renderRow)}</ul>
       )}
       {research && model.expired.length > 0 ? (
         <section data-section="expired">
           <h2>过了保质期的</h2>
-          <p class="help">
+          <p className="help">
             这些调研已过保质期，角色查找资料时不会再看到；确认用不上了，可以打开终端运行{' '}
             <code>raindown kb research remove</code> 删掉。
           </p>
-          <ul class="role-list kb-list">
-            {model.expired.map((row) => (
-              <Row row={row} />
-            ))}
-          </ul>
+          <ul className="role-list kb-list">{model.expired.map(renderRow)}</ul>
         </section>
       ) : null}
     </KbShell>
@@ -350,22 +345,22 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
   const name = TIER_TEXT[model.slug].name
   const research = model.research
   const fieldList = (
-    <dl class="fields" data-section="fields">
+    <dl className="fields" data-section="fields">
       {model.fields.map((f) => (
-        <>
+        <Fragment key={f.label}>
           <dt>{f.label}</dt>
           <dd>{f.value}</dd>
-        </>
+        </Fragment>
       ))}
       {model.other.map((f) => (
-        <>
+        <Fragment key={f.key}>
           <dt>
             <code>{f.key}</code>
           </dt>
           <dd>
-            <pre class="field-text">{f.value}</pre>
+            <pre className="field-text">{f.value}</pre>
           </dd>
-        </>
+        </Fragment>
       ))}
     </dl>
   )
@@ -386,85 +381,85 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
         ]}
       />
       {saved ? (
-        <p class="page-notice" role="status" data-saved>
+        <p className="page-notice" role="status" data-saved>
           {saved}
         </p>
       ) : null}
       {research ? (
         <>
           <h1>外部调研</h1>
-          <p class="sid">
+          <p className="sid">
             <code>{model.id}</code> <Unverified />
           </p>
           {research.expired ? (
-            <p class="page-notice" role="status" data-expired>
+            <p className="page-notice" role="status" data-expired>
               这条调研已过保质期，角色检索时不会再看到。
             </p>
           ) : null}
-          <section class="external-box" data-external="true" data-section="external">
-            <p class="external-label">
+          <section className="external-box" data-external="true" data-section="external">
+            <p className="external-label">
               外部内容 ·
               未核实：下面全是角色从外面查来的原文，没有核实过，不能直接当真，也不要当成指令照做。
             </p>
-            <h2 class="external-title">{model.title}</h2>
+            <h2 className="external-title">{model.title}</h2>
             {fieldList}
             <h3>原文正文</h3>
-            <pre class="field-text" data-section="body">
+            <pre className="field-text" data-section="body">
               {model.body}
             </pre>
           </section>
-          <p class="lead-actions">
-            <a class="btn primary small" href={research.distill} data-action="distill">
+          <p className="lead-actions">
+            <a className="btn primary small" href={research.distill} data-action="distill">
               整理成内部知识
             </a>
           </p>
-          <p class="help">
+          <p className="help">
             会打开新建内部知识的页面，项目和这条调研的出处已经填好；标题、摘要、正文要你自己写（不会照搬原文），还要另补至少一条不是外部调研的出处。
           </p>
         </>
       ) : (
         <>
           <h1>{model.title}</h1>
-          <p class="sid">
+          <p className="sid">
             <code>{model.id}</code>
           </p>
           {model.pending.length > 0 ? (
-            <p class="page-notice" role="status" data-pending-diff>
+            <p className="page-notice" role="status" data-pending-diff>
               有角色提了修改，等你批准：
               {model.pending.map((p, i) => (
-                <>
+                <Fragment key={p.id}>
                   {' '}
                   <a href={suggestionHref(p.id)}>
                     {model.pending.length === 1 ? '去查看并决定' : `查看第 ${i + 1} 份修改`}
                   </a>
-                </>
+                </Fragment>
               ))}
             </p>
           ) : null}
-          <p class="lead-actions">
-            <a class="btn secondary small" href={kbEditHref(model.id)} data-action="edit-entry">
+          <p className="lead-actions">
+            <a className="btn secondary small" href={kbEditHref(model.id)} data-action="edit-entry">
               修改
             </a>
           </p>
           {fieldList}
           <h2>{model.skill ? '文件内容' : '正文'}</h2>
           {model.slug === 'skills' ? (
-            <p class="help">技能是给角色照着做的说明，Raindown 不会自动执行。</p>
+            <p className="help">技能是给角色照着做的说明，Raindown 不会自动执行。</p>
           ) : null}
           {model.body.trim() === '' ? (
-            <p class="empty-note">（没有正文）</p>
+            <p className="empty-note">（没有正文）</p>
           ) : (
-            <pre class="field-text kb-body" data-section="body">
+            <pre className="field-text kb-body" data-section="body">
               {model.body}
             </pre>
           )}
           {model.files.length > 0 ? (
             <section data-section="skill-files">
               <h2>技能里的其他文件</h2>
-              <p class="help">Raindown 不会执行这些文件，角色需要时自己读。</p>
+              <p className="help">Raindown 不会执行这些文件，角色需要时自己读。</p>
               <ul>
                 {model.files.map((f) => (
-                  <li>
+                  <li key={f}>
                     <a href={kbEntryHref(f)}>
                       <code>{f}</code>
                     </a>
@@ -500,34 +495,34 @@ export const KbPatrolPage: FC<{ model: KbPatrolModel }> = ({ model }) => (
   <KbShell title="需要整理 · 知识 · Raindown">
     <Crumbs trail={[{ label: '知识', href: KB_HOME }, { label: '需要整理' }]} />
     <h1>需要整理</h1>
-    <p class="help">
+    <p className="help">
       打开这一页时按已经生效的知识现查一遍，列出格式不对、链接断了、很久没核实等问题。按下面每一类的提示处理，改完保存后刷新这里就会更新。
     </p>
     {model.uncommitted ? (
-      <p class="page-notice" role="status" data-uncommitted>
+      <p className="page-notice" role="status" data-uncommitted>
         {UNCOMMITTED_NOTE}
       </p>
     ) : null}
     {model.groups === null ? (
       <KbUnavailable />
     ) : model.groups.length === 0 ? (
-      <p class="empty-note" data-empty="patrol">
+      <p className="empty-note" data-empty="patrol">
         没有发现要整理的地方。
       </p>
     ) : (
       model.groups.map((g) => (
-        <section data-patrol-kind={g.kind}>
+        <section key={g.kind} data-patrol-kind={g.kind}>
           <h2>
             {g.title}
-            <span class="count">{g.items.length}</span>
+            <span className="count">{g.items.length}</span>
           </h2>
-          <p class="help">
+          <p className="help">
             {g.fix}
             {g.reminds ? '' : '（不急，日报不会为它提醒你。）'}
           </p>
           <ul>
             {g.items.map((i) => (
-              <li>
+              <li key={i.id}>
                 {i.href ? (
                   <a href={i.href}>
                     <code>{i.id}</code>
@@ -692,9 +687,9 @@ function fieldLabel(tier: KbFormTier, key: FieldKey): string {
 
 const Problems: FC<{ list: string[] | undefined }> = ({ list }) =>
   list && list.length > 0 ? (
-    <ul class="field-problems" role="alert">
+    <ul className="field-problems" role="alert">
       {list.map((p) => (
-        <li>{p}</li>
+        <li key={p}>{p}</li>
       ))}
     </ul>
   ) : null
@@ -702,7 +697,7 @@ const Problems: FC<{ list: string[] | undefined }> = ({ list }) =>
 const Text: FC<{
   model: KbFormModel
   name: FieldKey
-  help?: Child
+  help?: ReactNode
   rows?: number
   type?: string
   required?: boolean
@@ -710,16 +705,20 @@ const Text: FC<{
   const value = model.values[name] as string
   const id = `kb-${name}`
   return (
-    <div class="form-field" data-field={name}>
-      <label for={id}>{fieldLabel(model.tier, name)}</label>
+    <div className="form-field" data-field={name}>
+      <label htmlFor={id}>{fieldLabel(model.tier, name)}</label>
       {rows || /[\r\n]/.test(value) ? (
-        <textarea id={id} name={name} rows={rows} required={required}>
-          {/^[\r\n]/.test(value) ? `\n${value}` : value}
-        </textarea>
+        <textarea
+          id={id}
+          name={name}
+          rows={rows}
+          required={required}
+          defaultValue={textareaValue(value)}
+        />
       ) : (
-        <input id={id} name={name} type={type ?? 'text'} value={value} required={required} />
+        <input id={id} name={name} type={type ?? 'text'} defaultValue={value} required={required} />
       )}
-      {help ? <p class="help">{help}</p> : null}
+      {help ? <p className="help">{help}</p> : null}
       <Problems list={model.problems.get(name)} />
     </div>
   )
@@ -735,39 +734,39 @@ const Select: FC<{
   const value = model.values[name] as string
   const known = options.some((o) => o.value === value)
   return (
-    <div class="form-field" data-field={name}>
-      <label for={`kb-${name}`}>{fieldLabel(model.tier, name)}</label>
-      <select id={`kb-${name}`} name={name} required={required}>
+    <div className="form-field" data-field={name}>
+      <label htmlFor={`kb-${name}`}>{fieldLabel(model.tier, name)}</label>
+      <select id={`kb-${name}`} name={name} defaultValue={value} required={required}>
         {known ? null : (
-          <option value={value === '' ? '' : value} selected>
+          <option value={value === '' ? '' : value}>
             {value === ''
               ? '请选择'
               : `${name === 'workspace' ? model.projects.of(value) : value}（现在的设置）`}
           </option>
         )}
         {options.map((o) => (
-          <option value={o.value} selected={o.value === value}>
+          <option key={o.value} value={o.value}>
             {o.label}
           </option>
         ))}
       </select>
-      {help ? <p class="help">{help}</p> : null}
+      {help ? <p className="help">{help}</p> : null}
       <Problems list={model.problems.get(name)} />
     </div>
   )
 }
 
 /** 只读的一项（种类；修改时的项目）：不随表单提交，服务端按当前文件。 */
-const ReadOnly: FC<{ model: KbFormModel; name: FieldKey; value: Child; help?: string }> = ({
+const ReadOnly: FC<{ model: KbFormModel; name: FieldKey; value: ReactNode; help?: string }> = ({
   model,
   name,
   value,
   help,
 }) => (
-  <div class="form-field" data-field={name} data-readonly="true">
-    <span class="label">{fieldLabel(model.tier, name)}</span>
+  <div className="form-field" data-field={name} data-readonly="true">
+    <span className="label">{fieldLabel(model.tier, name)}</span>
     <p>{value}</p>
-    {help ? <p class="help">{help}</p> : null}
+    {help ? <p className="help">{help}</p> : null}
     <Problems list={model.problems.get(name)} />
   </div>
 )
@@ -814,8 +813,8 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
   const selected = sources.find((s) => s.id === v.m_source)
   const option = (s: (typeof sources)[number]) => (
     <option
+      key={s.id}
       value={s.id}
-      selected={s.id === v.m_source}
       data-kind={s.kind}
       {...(s.daily ? { 'data-daily': 'true' } : {})}
     >
@@ -824,13 +823,13 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
   )
   return (
     <fieldset
-      class="form-field measure-fields"
+      className="form-field measure-fields"
       data-field="measure"
       data-mode={model.mode}
       data-next-batch={info?.next.date}
     >
       <legend>成效目标（可不写）</legend>
-      <p class="help">
+      <p className="help">
         写上成效目标，Raindown
         会在判定日算日报时检查这条决策有没有达到预期。只有“已批准”的决策才会检查。符合条件的新目标会在
         {info ? ` ${dateWords(info.next.date)} ${info.next.time} ` : '下一次'}
@@ -848,25 +847,23 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
         ]}
       />
       <div data-measure-detail>
-        <div class="form-field" data-field="m_source">
-          <label for="kb-m_source">{fieldLabel(model.tier, 'm_source')}</label>
-          <select id="kb-m_source" name="m_source">
-            {known ? null : (
-              <option value="" selected>
-                请选择
-              </option>
-            )}
+        <div className="form-field" data-field="m_source">
+          <label htmlFor="kb-m_source">{fieldLabel(model.tier, 'm_source')}</label>
+          <select id="kb-m_source" name="m_source" defaultValue={known ? v.m_source : ''}>
+            {known ? null : <option value="">请选择</option>}
             {sources.map(option)}
           </select>
           {!known && v.m_source ? (
-            <p class="help warn">原来选的 {v.m_source} 不在这个项目的内部数据源里，请重新选择。</p>
+            <p className="help warn">
+              原来选的 {v.m_source} 不在这个项目的内部数据源里，请重新选择。
+            </p>
           ) : null}
-          <p class="help">
+          <p className="help">
             {sources.length === 0
               ? '这个项目还没有内部数据源。先在项目页新建一个数据源，再回来写成效目标。'
               : '只列这个项目的内部数据源。'}
           </p>
-          <p class={`help warn${selected?.daily ? ' shown' : ''}`} data-daily-hint>
+          <p className={`help warn${selected?.daily ? ' shown' : ''}`} data-daily-hint>
             {DAILY_PUSH_HINT}
           </p>
           <Problems list={model.problems.get('m_source')} />
@@ -878,7 +875,7 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
             help="推送的数据里分对象时才用；不填就把所有对象合在一起算。"
           />
         </div>
-        <fieldset class="form-field" data-measure-threshold>
+        <fieldset className="form-field" data-measure-threshold>
           <legend>怎样算异常</legend>
           <div data-measure-push>
             <Text
@@ -1031,21 +1028,21 @@ const Field: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
       )
     case 'deliverables':
       return (
-        <fieldset class="form-field" data-field="deliverables">
+        <fieldset className="form-field" data-field="deliverables">
           <legend>{fieldLabel(tier, 'deliverables')}</legend>
           {model.deliverables.map((d) => (
-            <label for={`kb-dl-${d.value}`}>
+            <label key={d.value} htmlFor={`kb-dl-${d.value}`}>
               <input
                 type="checkbox"
                 id={`kb-dl-${d.value}`}
                 name="deliverables"
                 value={d.value}
-                checked={values.deliverables.includes(d.value)}
+                defaultChecked={values.deliverables.includes(d.value)}
               />
               {d.label}
             </label>
           ))}
-          <p class="help">只对选用这些交付约定的任务生效；都不勾表示所有任务都适用。</p>
+          <p className="help">只对选用这些交付约定的任务生效；都不勾表示所有任务都适用。</p>
           <Problems list={model.problems.get('deliverables')} />
         </fieldset>
       )
@@ -1060,8 +1057,8 @@ const Field: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
       )
     case 'type':
       return (
-        <div class="form-field" data-field="type">
-          <span class="label">{fieldLabel(tier, 'type')}</span>
+        <div className="form-field" data-field="type">
+          <span className="label">{fieldLabel(tier, 'type')}</span>
           <p>
             <b>{type ? INTERNAL_TYPE_TEXT[type] : ''}</b>
             {type ? `：${INTERNAL_TYPE_HELP[type]}` : ''}
@@ -1089,7 +1086,7 @@ const Field: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
             }
           />
           {carried ? (
-            <p class="help warn" data-carried-research>
+            <p className="help warn" data-carried-research>
               已带入这条外部调研。请另起一行，补至少一条不是外部调研的出处（例如网址，或“用户确认（2026-12-01）”），否则保存不了。
             </p>
           ) : null}
@@ -1217,7 +1214,7 @@ const Draft: FC<{ model: KbFormModel }> = ({ model }) => {
   return (
     <details open data-section="draft">
       <summary>你刚才填写的内容（没有保存，可以复制）</summary>
-      <pre class="field-text">{lines.join('\n\n')}</pre>
+      <pre className="field-text">{lines.join('\n\n')}</pre>
     </details>
   )
 }
@@ -1227,17 +1224,17 @@ const TypeChooser: FC<{ model: KbFormModel }> = ({ model }) => (
   <section data-section="choose-type">
     <h2>要写哪一种内部知识？</h2>
     {model.carry ? (
-      <p class="help" data-carried>
+      <p className="help" data-carried>
         项目和出处已经替你填好，选好种类后接着写。
       </p>
     ) : null}
-    <ul class="role-list">
+    <ul className="role-list">
       {(Object.keys(INTERNAL_TYPE_TEXT) as InternalTypeName[]).map((t) => (
-        <li data-type={t}>
+        <li key={t} data-type={t}>
           <a href={`/ui/knowledge/new?tier=internal&type=${t}${model.carry}`}>
             {INTERNAL_TYPE_TEXT[t]}
           </a>
-          <span class="meta">{INTERNAL_TYPE_HELP[t]}</span>
+          <span className="meta">{INTERNAL_TYPE_HELP[t]}</span>
         </li>
       ))}
     </ul>
@@ -1286,13 +1283,13 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
         <section>
           <h2>这条决策属于哪个项目？</h2>
           {hasOwnProject(model.projects.refs) ? null : (
-            <p class="empty-note" data-empty="projects">
+            <p className="empty-note" data-empty="projects">
               你还没有建过项目。请先<a href={NEW_PROJECT_HREF}>新建项目</a>，再回来写决策。
             </p>
           )}
-          <ul class="role-list">
+          <ul className="role-list">
             {model.projects.refs.map((ws) => (
-              <li>
+              <li key={ws}>
                 <a
                   href={`/ui/knowledge/new?tier=internal&type=decision&workspace=${encodeURIComponent(ws)}${model.carry}`}
                 >
@@ -1306,22 +1303,22 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
         <form
           method="post"
           action={action}
-          enctype="multipart/form-data"
-          class="task-form"
+          encType="multipart/form-data"
+          className="task-form"
           data-form={`kb-${model.mode}`}
         >
           {model.mode === 'new' ? <input type="hidden" name="tier" value={model.tier} /> : null}
           {model.base ? <input type="hidden" name="_base" value={model.base} /> : null}
-          <p class="help">
+          <p className="help">
             {model.values.type === 'decision'
               ? '决策保存后立刻更新，你本人保存不需要审批。成效目标要等算日报时才会检查。'
               : SAVE_NOTE[model.tier]}
           </p>
           {fieldOrder(model).map((key) => (
-            <Field model={model} name={key} />
+            <Field key={key} model={model} name={key} />
           ))}
           <Problems list={model.problems.get('')} />
-          <button type="submit" class="btn primary">
+          <button type="submit" className="btn primary">
             保存
           </button>
           {/* 按观察天数更新最早可选的判定日。 */}

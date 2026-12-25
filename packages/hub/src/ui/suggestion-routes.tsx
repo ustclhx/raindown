@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   CHECKERS,
   checkAssignee,
@@ -22,7 +21,6 @@ import {
   suggestionsShowRequest,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
-import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
 import { localDate } from '../inbox/cadence.ts'
@@ -45,6 +43,7 @@ import { kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
 import { headerMeasureWords, internalSources } from './measure-form.ts'
 import { loadProjectNames } from './project-names.ts'
+import { page } from './render.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError, personLabel, taskHref } from './task-views.tsx'
@@ -71,8 +70,6 @@ export interface SuggestionPagesDeps {
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
-
-const page = (node: unknown) => html`<!doctype html>${node}`
 
 /** 知识的三级在审阅页上的叫法。 */
 const KB_TIER_TEXT = { norm: '规范', internal: '内部知识', skill: '技能' } as const

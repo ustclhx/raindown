@@ -283,7 +283,7 @@ bot 这条线后面还有几步，各自另立变更：平台上的日程和工�
 | 仓库结构 | monorepo：`packages/core`（全部业务逻辑）、`packages/hub`（中枢）、`packages/node`（节点与执行器，可选）、`packages/cli`、`packages/mcp` |
 | 存储 | SQLite（WAL）；账本是"只追加事件加投影表" |
 | 接口 | Hono + zod；操作在 `packages/core/src/ops/` 定义一次，生成命令行、MCP 工具和 HTTP 接口 |
-| 网页 | 中枢内的服务端渲染（Hono JSX），不另起前端工程 |
+| 网页 | 中枢内的服务端渲染（React），不另起前端工程 |
 | 知识库 | Markdown 加头部字段（zod 校验），SQLite 全文索引 |
 | 密钥 | sops + age（§16.1） |
 | 契约 | 磁盘格式、配置、协议都导出 JSON Schema；命令行统一支持 `--json` 和固定的退出码 |

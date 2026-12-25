@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
 import { type ProbeTarget, startTarget } from '../packages/hub/test/probe-target.ts'
+import { tidyHtml } from '../packages/hub/test/tidy-html.ts'
 import {
   BUN,
   CLI_MAIN,
@@ -740,7 +741,7 @@ export async function webSession(w: World) {
   return {
     async get(path: string) {
       const res = await fetch(`${base}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
-      return { status: res.status, html: await res.text() }
+      return { status: res.status, html: tidyHtml(await res.text()) }
     },
     /** 字段可以是对象，也可以是 `pageForm` 取出的有序列表（同名多项照原样提交）。 */
     async post(path: string, fields: Record<string, string> | [string, string][]) {
@@ -754,7 +755,11 @@ export async function webSession(w: World) {
         body: form,
         redirect: 'manual',
       })
-      return { status: res.status, html: await res.text(), location: res.headers.get('location') }
+      return {
+        status: res.status,
+        html: tidyHtml(await res.text()),
+        location: res.headers.get('location'),
+      }
     },
   }
 }

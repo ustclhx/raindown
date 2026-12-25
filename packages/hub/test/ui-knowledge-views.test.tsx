@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import { describe, expect, test } from 'bun:test'
 import { type DailyReport, PATROL_KINDS, type PatrolKind } from '@raindown/core'
 import {
@@ -8,6 +7,7 @@ import {
   KbReviewPage,
   visibleControls,
 } from '../src/ui/kb-review-views.tsx'
+import { fragment } from '../src/ui/render.ts'
 import { KnowledgeLine } from '../src/ui/report-views.tsx'
 import { TaskKnowledge, type TaskKnowledgeView } from '../src/ui/task-views.tsx'
 import { unescapeHtml } from './ui-fixtures.ts'
@@ -19,7 +19,7 @@ import { visibleText, webWordingProblems } from './web-wording.ts'
  * 真实环境走不到或要停机才能造出的状态（补记批准、历史对不上）在这里按模板逐一核对，其余状态的真实走法在 ui-knowledge.test.ts。
  */
 
-const html = (node: unknown) => String(node)
+const html = fragment
 const text = (h: string) => visibleText(unescapeHtml(h))
 
 const model = (state: KbReviewModel['review'] extends infer R ? R : never): KbReviewModel => ({

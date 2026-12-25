@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   BOT_APPEND_ONLY_WHY,
   BOT_LEFT_FOLDER_WHY,
@@ -13,7 +12,7 @@ import {
   botOriginalsHint,
   botRestoreBlockText,
 } from '@raindown/core'
-import type { Child, FC } from 'hono/jsx'
+import { type FC, Fragment, type ReactNode } from 'react'
 import { RestoreLists } from './bot-list-views.tsx'
 import { BOTS_ANCHOR, botHref, restoreHref, versionHref } from './bot-views.tsx'
 import { DiffLines, type DiffRow } from './kb-review-views.tsx'
@@ -66,7 +65,7 @@ export interface RestoreModel extends Common {
   notice: string | null
 }
 
-const RestoreShell: FC<{ model: Common; title: string; children?: Child }> = ({
+const RestoreShell: FC<{ model: Common; title: string; children?: ReactNode }> = ({
   model: { id, name, commit },
   title,
   children,
@@ -74,7 +73,7 @@ const RestoreShell: FC<{ model: Common; title: string; children?: Child }> = ({
   <Shell title={`${title} · ${name} · Raindown`}>
     <body>
       <TopBar current="roles" />
-      <main class="task-page bot-page" data-bot-id={id} data-version={commit}>
+      <main className="task-page bot-page" data-bot-id={id} data-version={commit}>
         <Crumbs
           trail={[
             { label: '角色', href: '/ui/roles' },
@@ -92,7 +91,7 @@ const RestoreShell: FC<{ model: Common; title: string; children?: Child }> = ({
 )
 
 const BackToBot: FC<{ id: string }> = ({ id }) => (
-  <a class="btn secondary" href={botHref(id)}>
+  <a className="btn secondary" href={botHref(id)}>
     回到这个 bot 的存档
   </a>
 )
@@ -113,20 +112,20 @@ const LineChoices: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
   return (
     <div data-lines>
       {groups.map((g) => (
-        <>
-          <span class="help">{whereText(g.after)}：</span>
+        <Fragment key={g.after ?? 'top'}>
+          <span className="help">{whereText(g.after)}：</span>
           {g.lines.map((l) => (
-            <label>
+            <label key={l.line}>
               <input
                 type="checkbox"
                 name="line"
                 value={`${f.index}:${l.line}`}
-                checked={f.picked.has(l.line)}
+                defaultChecked={f.picked.has(l.line)}
               />
               <code>{l.text}</code>
             </label>
           ))}
-        </>
+        </Fragment>
       ))}
     </div>
   )
@@ -137,11 +136,11 @@ const Choices: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
   if (!f.whole) {
     return (
       <>
-        <p class="help">{BOT_APPEND_ONLY_WHY}。现在多出来的内容，要到平台上去掉。</p>
+        <p className="help">{BOT_APPEND_ONLY_WHY}。现在多出来的内容，要到平台上去掉。</p>
         {f.lines.length === 0 ? (
           <p>没有能补的行。</p>
         ) : (
-          <fieldset class="choose">
+          <fieldset className="choose">
             <legend>选要补回来的行</legend>
             <LineChoices file={f} />
           </fieldset>
@@ -151,27 +150,27 @@ const Choices: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
   }
   if (f.lines.length === 0) {
     return (
-      <div class="choose">
+      <div className="choose">
         <label>
-          <input type="checkbox" name={name} value="whole" checked={f.mode === 'whole'} />
+          <input type="checkbox" name={name} value="whole" defaultChecked={f.mode === 'whole'} />
           {f.state === 'missing' ? '放回这个文件' : '整份换成那一版'}
         </label>
       </div>
     )
   }
   return (
-    <fieldset class="choose">
-      <legend class="sr-only">怎么处理这个文件</legend>
+    <fieldset className="choose">
+      <legend className="sr-only">怎么处理这个文件</legend>
       <label>
-        <input type="radio" name={name} value="" checked={f.mode === null} />
+        <input type="radio" name={name} value="" defaultChecked={f.mode === null} />
         不动
       </label>
       <label>
-        <input type="radio" name={name} value="whole" checked={f.mode === 'whole'} />
+        <input type="radio" name={name} value="whole" defaultChecked={f.mode === 'whole'} />
         整份换成那一版
       </label>
       <label>
-        <input type="radio" name={name} value="lines" checked={f.mode === 'lines'} />
+        <input type="radio" name={name} value="lines" defaultChecked={f.mode === 'lines'} />
         只补缺的行，现在的内容都留着
       </label>
       <LineChoices file={f} />
@@ -189,8 +188,8 @@ const SecretNameCard: FC = () => (
 
 const FileCard: FC<{ file: RestoreFileModel; action: string }> = ({ file: f, action }) => (
   <section id={`f-${f.index}`} data-file data-state={f.state} data-blocked={f.blocked}>
-    <h2 class="bot-path">{f.path}</h2>
-    <p class="meta">{f.state === 'missing' ? '现在没有这个文件' : '现在的内容和那一版不同'}</p>
+    <h2 className="bot-path">{f.path}</h2>
+    <p className="meta">{f.state === 'missing' ? '现在没有这个文件' : '现在的内容和那一版不同'}</p>
     {f.blocked ? (
       <p>
         不能退回：
@@ -199,25 +198,25 @@ const FileCard: FC<{ file: RestoreFileModel; action: string }> = ({ file: f, act
     ) : (
       <>
         {f.hunks.map((rows, i) => (
-          <>
-            {i > 0 ? <p class="help">⋯ 中间没变的行省略了</p> : null}
+          <Fragment key={i}>
+            {i > 0 ? <p className="help">⋯ 中间没变的行省略了</p> : null}
             <DiffLines rows={rows} />
-          </>
+          </Fragment>
         ))}
         {f.problem ? (
-          <p class="field-problems" role="alert">
+          <p className="field-problems" role="alert">
             {f.problem}
           </p>
         ) : null}
         {f.cut ? (
-          <p class="lead-actions">
+          <p className="lead-actions">
             内容太长，没有显示全，看全以后才能选。
             <button
               type="submit"
-              class="btn secondary small"
+              className="btn secondary small"
               name="do"
               value={`expand:${f.index}`}
-              formaction={`${action}#f-${f.index}`}
+              formAction={`${action}#f-${f.index}`}
             >
               看全这个文件
             </button>
@@ -237,7 +236,7 @@ const Carried: FC<{ model: RestoreModel }> = ({ model }) => (
     {model.files
       .filter((f) => f.seen)
       .map((f) => (
-        <input type="hidden" name="seen" value={String(f.index)} />
+        <input key={f.index} type="hidden" name="seen" value={String(f.index)} />
       ))}
   </>
 )
@@ -247,16 +246,16 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
   const choosable = model.files.some((f) => !f.blocked && (f.whole || f.lines.length > 0))
   return (
     <RestoreShell model={model} title="把文件退回到这一版">
-      <p class="source-facts">
+      <p className="source-facts">
         <AbsoluteTime iso={model.at} /> 存下的样子
       </p>
       {model.notice ? (
-        <p class="page-notice" role="alert">
+        <p className="page-notice" role="alert">
           {model.notice}
         </p>
       ) : null}
       {model.leftover ? (
-        <p class="page-notice" data-leftover>
+        <p className="page-notice" data-leftover>
           上次退回没做完，换之前的原件在 <code>{model.leftover}</code>
           。请先打开看看有没有要放回去的，处理完再删掉这个文件夹。Raindown 不会自动放回去。
         </p>
@@ -265,7 +264,7 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
       {model.files.length === 0 ? (
         <>
           <p>那一版里的文件现在都在，内容也一样，没有要退回的。</p>
-          <p class="lead-actions">
+          <p className="lead-actions">
             <BackToBot id={model.id} />
           </p>
         </>
@@ -274,13 +273,17 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
           <p>
             下面是那一版里有、现在没有或者不同的文件。选要退回的，下一步还会让你确认；没选的不会动。
           </p>
-          <p class="help">行首“+”是那一版有、现在没有的，“−”是现在有、那一版没有的。</p>
+          <p className="help">行首“+”是那一版有、现在没有的，“−”是现在有、那一版没有的。</p>
           <Carried model={model} />
           {model.files.map((f) =>
-            f.path === '' ? <SecretNameCard /> : <FileCard file={f} action={action} />,
+            f.path === '' ? (
+              <SecretNameCard key={f.index} />
+            ) : (
+              <FileCard key={f.index} file={f} action={action} />
+            ),
           )}
           {choosable ? (
-            <button type="submit" class="btn primary" name="do" value="review">
+            <button type="submit" className="btn primary" name="do" value="review">
               下一步
             </button>
           ) : null}
@@ -302,8 +305,8 @@ export const RestoreConfirmPage: FC<{ model: RestoreModel }> = ({ model }) => {
           const lines = f.lines.filter((l) => f.picked.has(l.line))
           const gone = f.hunks.flat().filter((r) => r.op === 'del').length
           return (
-            <section data-file>
-              <h2 class="bot-path">{f.path}</h2>
+            <section key={f.index} data-file>
+              <h2 className="bot-path">{f.path}</h2>
               <input type="hidden" name={`mode.${f.index}`} value={f.mode ?? ''} />
               {f.mode === 'whole' ? (
                 <p>
@@ -316,25 +319,25 @@ export const RestoreConfirmPage: FC<{ model: RestoreModel }> = ({ model }) => {
                   <p>补上 {lines.length} 行，现在的内容都留着：</p>
                   <DiffLines rows={lines.map((l) => ({ op: 'add', text: l.text, noEol: false }))} />
                   {lines.map((l) => (
-                    <input type="hidden" name="line" value={`${f.index}:${l.line}`} />
+                    <input key={l.line} type="hidden" name="line" value={`${f.index}:${l.line}`} />
                   ))}
                 </>
               )}
             </section>
           )
         })}
-        <p class="page-notice">
+        <p className="page-notice">
           请等 bot 停下手上的活再点。它要是正在写这些文件，刚写的内容可能会丢。
         </p>
         <p>
           换之前，Raindown
           会先把现在的样子存成一版，换错了还能再退回来。点一次就好，可能要等十几秒。
         </p>
-        <p class="lead-actions">
-          <button type="submit" class="btn primary" name="do" value="write">
+        <p className="lead-actions">
+          <button type="submit" className="btn primary" name="do" value="write">
             退回这 {chosen.length} 个文件
           </button>
-          <button type="submit" class="btn secondary" name="do" value="edit">
+          <button type="submit" className="btn secondary" name="do" value="edit">
             回去改
           </button>
         </p>
@@ -346,9 +349,9 @@ export const RestoreConfirmPage: FC<{ model: RestoreModel }> = ({ model }) => {
 // ---------- 结果 ----------
 
 const Paths: FC<{ paths: readonly string[] }> = ({ paths }) => (
-  <ul class="bot-files">
+  <ul className="bot-files">
     {paths.map((p) => (
-      <li>
+      <li key={p}>
         <code>{p}</code>
       </li>
     ))}
@@ -377,7 +380,7 @@ export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({
         </section>
       ) : null}
       {done.saved === 'failed' ? (
-        <p class="page-notice">
+        <p className="page-notice">
           放回后的样子还没存成一版，稍后会自动再存，不用重做。换之前的原件在{' '}
           <Originals at={done.originals ?? ''} />
           ，等历史版本里出现新的一版，再删掉这个文件夹。
@@ -390,11 +393,11 @@ export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({
         </p>
       )}
       {done.saved !== 'failed' && done.originals !== null ? (
-        <p class="page-notice">
+        <p className="page-notice">
           {BOT_ORIGINALS_KEPT_WHY}：<Originals at={done.originals} />
         </p>
       ) : null}
-      <p class="lead-actions">
+      <p className="lead-actions">
         <BackToBot id={model.id} />
       </p>
     </RestoreShell>
@@ -428,9 +431,9 @@ export const RestoreFailedPage: FC<{ model: RestoreFailedModel }> = ({ model }) 
         </p>
       )}
     </section>
-    <p class="lead-actions">
+    <p className="lead-actions">
       {model.partial ? null : (
-        <a class="btn primary" href={restoreHref(model.id, model.commit)}>
+        <a className="btn primary" href={restoreHref(model.id, model.commit)}>
           重新看一遍
         </a>
       )}

@@ -1,5 +1,3 @@
-/** @jsxImportSource hono/jsx */
-
 import {
   CHECKERS,
   checkText,
@@ -29,7 +27,6 @@ import {
   writeKnowledge,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
-import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
@@ -87,6 +84,7 @@ import {
 import type { OutcomePages } from './outcome-routes.tsx'
 import { absoluteTime, kbEntryHref } from './page.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
+import { page } from './render.ts'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError, personLabel } from './task-views.tsx'
 import { webWording } from './wording.tsx'
@@ -119,8 +117,6 @@ export interface KnowledgePagesDeps {
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
-
-const page = (node: unknown) => html`<!doctype html>${node}`
 
 /** 保存没成时的状态码：格式不对是 400（写入函数的 validation_failed 不在接口错误表里），其余按接口的同一张表。 */
 /** 表单里用下拉框选的项。 */

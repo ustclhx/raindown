@@ -4,6 +4,7 @@ import type { ReviewTrigger } from '../src/automation/review.ts'
 import { askedSeq } from './asked-seq.ts'
 import { cliShow, signOffWordingProblems } from './no-sign-off-wording.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
+import { tidyHtml } from './tidy-html.ts'
 import { unescapeHtml } from './ui-fixtures.ts'
 import {
   type Json,
@@ -800,7 +801,7 @@ async function browser(h: WakeHub) {
     const res = await fetch(`${h.hub.url}${path}`, {
       headers: { Cookie: `raindown_ui_session=${value}` },
     })
-    const html = await res.text()
+    const html = tidyHtml(await res.text())
     // 页面说法守卫：可见文字不出现内部词。
     expect(webWordingProblems(html).map((p) => p.word)).toEqual([])
     return { status: res.status, html, text: visibleText(unescapeHtml(html)) }

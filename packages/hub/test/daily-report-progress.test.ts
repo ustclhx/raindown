@@ -7,10 +7,12 @@ import {
   renderDailyReport,
   reportAllClear,
 } from '@raindown/core'
+import { createElement } from 'react'
 import { type HeldBot, takeProblem, takeSnapshot } from '../src/bot-progress/held.ts'
 import { progressAlerts } from '../src/bot-progress/view.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
 import type { ProjectNames } from '../src/ui/project-names.ts'
+import { fragment } from '../src/ui/render.ts'
 import { ReportPage } from '../src/ui/report-views.tsx'
 import { botDetail, type FakeBots, fakeBots } from './bot-fixtures.ts'
 import { deliveryEnv } from './delivery-fixtures.ts'
@@ -157,8 +159,8 @@ test('因为别的事进收件箱时只写有几个，不带名字；带这一�
 test('日报页：有这一节时逐条列出，名字当普通文字', async () => {
   const r = await rig()
   const { report } = await r.fire(21, [outage(at(20, 9), null, { name: '<img src=x>' })])
-  const html = String(
-    ReportPage({
+  const html = fragment(
+    createElement(ReportPage, {
       model: {
         date: report.date,
         today: false,

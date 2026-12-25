@@ -1,4 +1,3 @@
-/** @jsxImportSource hono/jsx */
 import {
   type BotArchiveService,
   ENDPOINTS,
@@ -20,7 +19,6 @@ import {
 import type { Context, MiddlewareHandler } from 'hono'
 import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
-import { html } from 'hono/html'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
@@ -35,6 +33,7 @@ import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
 import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './page.tsx'
 import type { ProgressReader } from './progress-board.ts'
 import { loadProjectNames } from './project-names.ts'
+import { fragment, page } from './render.ts'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
@@ -324,9 +323,6 @@ async function boardModel(
   return { levels, waiting, now }
 }
 
-/** 完整页面：显式加上 doctype，其余内容全部由 JSX 转义输出。 */
-const page = (node: unknown) => html`<!doctype html>${node}`
-
 export function createUiApp(deps: UiAppDeps): Hono {
   const now = deps.now ?? Date.now
   const app = new Hono().basePath('/ui')
@@ -385,7 +381,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
   /** 局部刷新用的片段。 */
   app.get('/items', async (c) => {
     if (!authed(c)) return uiError(c, 401, 'unauthorized', '会话无效，请运行 raindown ui 重新登录')
-    return c.html(<Board model={await inbox()} />)
+    return c.html(fragment(<Board model={await inbox()} />))
   })
 
   app.post('/items/:id/act', async (c) => {
