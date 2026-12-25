@@ -3,7 +3,7 @@ import { TRIAL_DELIVERABLE, trialDecoyContract, trialMainContract } from '@raind
 import { deliveryQuestion, OTHER_WS, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { currentOf, extraScripts, navOf, tabsOf } from './shell-html.ts'
-import { boardCards, cardHtml, LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import { boardCards, cardHtml, LAYOUTS, linksIn, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
 /**
  * 看板（add-delivery-tasks 第 7B 节；task-board-web "看板""看板的排列""未登录访问看板"）。
@@ -34,8 +34,14 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
     expect(page.html).toContain(`data-layout="${layout}"`)
     expect(boardCards(page.html)).toEqual([{ id: task.id, column: 'todo', workspace: WS }])
     // 清单里点一条在右边打开，任务页的链接在右边。
-    const from = layout === 'list' ? await e.get(`/ui/board?layout=list&item=${task.id}`) : page
-    expect(from.html).toContain(`href="/ui/tasks/${task.id}"`)
+    const inList = `/ui/board?layout=list&item=${task.id}`
+    expect(linksIn(cardHtml(page.html, task.id))).toEqual([
+      [layout === 'list' ? inList : `/ui/tasks/${task.id}`, task.contract.goal],
+    ])
+    if (layout === 'list') {
+      const side = pane((await e.get(inList)).html).html
+      expect(linksIn(side)).toContainEqual([`/ui/tasks/${task.id}`, '打开任务'])
+    }
     expect(cardHtml(page.html, task.id)).toContain('没指定')
     expect(boardCards((await board(e, layout, WS)).html).map((c) => c.id)).toEqual([task.id])
     expect(boardCards((await board(e, layout, OTHER_WS)).html)).toEqual([])
@@ -308,7 +314,10 @@ describe('页头导航与排列入口（第 7A 节）', () => {
     const e = await setup()
     const { task } = await e.verifying()
     const page = await board(e, 'columns')
-    expect(cardHtml(page.html, task.id)).toContain(`href="/ui/tasks/${task.id}#actions"`)
+    expect(linksIn(cardHtml(page.html, task.id))).toEqual([
+      [`/ui/tasks/${task.id}#actions`, task.contract.goal],
+      [`/ui/tasks/${task.id}#actions`, '去看'],
+    ])
   })
 })
 

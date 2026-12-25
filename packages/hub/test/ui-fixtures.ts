@@ -199,6 +199,13 @@ export function boardItem(html: string, marker: string): string {
   return html.slice(start, html.indexOf(html.startsWith('<li', start) ? '</li>' : '</article>', at))
 }
 
+/** 一张卡片或一行里的全部链接：地址和名称。 */
+export const linksIn = (html: string): [string, string][] =>
+  [...html.matchAll(/<a\b[^>]*?\bhref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => [
+    unescapeHtml(m[1] as string),
+    unescapeHtml((m[2] as string).replace(/<[^>]+>/g, '')).trim(),
+  ])
+
 /** 一张任务的卡片或行的 HTML 片段。 */
 export function cardHtml(html: string, id: string): string {
   const card = boardItem(html, `data-task-id="${id}"`)

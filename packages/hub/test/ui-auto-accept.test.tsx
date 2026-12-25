@@ -179,7 +179,7 @@ describe('自动完成的任务', () => {
     const subA = await submit(e, a.id)
     await e.post(`/ui/tasks/${a.id}/return`, { _submission: subA, _note: '不对' })
     expect(e.store.getTask(a.id)?.contract).not.toHaveProperty('assignee')
-    expect(cardHtml((await e.get('/ui/board')).html, a.id)).not.toContain('没指定')
+    expect(cardHtml((await e.get('/ui/board')).html, a.id)).toContain('>自动评审<')
     expect((await e.get(`/ui/tasks/${a.id}`)).html).toContain('<dt>指给</dt>')
 
     const b = await plain(e)

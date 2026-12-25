@@ -148,6 +148,11 @@ const TaskPane: FC<{
           <LinkedProgressLines entries={card.progress} />
         </div>
       ) : null}
+      {bar !== null && detail.knowledge?.state === 'unavailable' ? (
+        <p className="text-body text-muted-foreground" data-knowledge-note="unavailable">
+          建任务时读不到知识库，这张任务没带规范。
+        </p>
+      ) : null}
       {sub ? (
         <TaskReview model={detail} sub={sub} level={3} fields={back} />
       ) : s.ask ? null : (
@@ -235,18 +240,30 @@ export const BoardPane: FC<{
   /** 地址里点名要看的那一条已经不在了。 */
   gone: boolean
   waiting: number
+  /** 平台上的事没读全：不能说成没有了。 */
+  incomplete: boolean
   workspace: string | null
   now: number
-}> = ({ item, gone, waiting, workspace, now }) => {
+}> = ({ item, gone, waiting, incomplete, workspace, now }) => {
   if (item === null)
     return gone ? (
-      <EmptyState kind="empty" title="这一条已经不在看板上了" data-pane="gone">
-        可能已经处理完了，或者不在现在筛选的项目里。
+      <EmptyState
+        kind="empty"
+        title={incomplete ? '已读到的内容里没有这一条' : '这一条已经不在看板上了'}
+        data-pane="gone"
+      >
+        {incomplete ? '可能还没读到，也可能' : '可能'}已经处理完了，或者不在现在筛选的项目里。
       </EmptyState>
     ) : (
       <EmptyState
         kind="empty"
-        title={waiting === 0 ? '没有等你的了' : '还没有选中哪一条'}
+        title={
+          waiting > 0
+            ? '还没有选中哪一条'
+            : incomplete
+              ? '已读到的内容里没有等你的'
+              : '没有等你的了'
+        }
         data-pane="none"
       >
         {waiting === 0 ? '点左边别的任务' : '点左边的一条'}，在这里看它的内容。

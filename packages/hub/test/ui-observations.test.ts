@@ -7,7 +7,16 @@ import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 import { crumbsOf, currentOf } from './shell-html.ts'
-import { boardItem, HOST, LAYOUTS, ORIGIN, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import {
+  boardItem,
+  HOST,
+  LAYOUTS,
+  linksIn,
+  ORIGIN,
+  type UiEnv,
+  uiEnv,
+  unescapeHtml,
+} from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
@@ -378,7 +387,9 @@ describe('看板', () => {
       const b = await page(e, `/ui/board?layout=${layout}`)
       checks({
         [`${layout} 在等你里`]: inWaiting(b.html),
-        [`${layout} 链接到建议页`]: b.html.includes(`href="/ui/suggestions/${id}`),
+        [`${layout} 链接到建议页`]: linksIn(b.html).some(
+          ([href, name]) => href === `/ui/suggestions/${id}` && name === '去看',
+        ),
         [`${layout} 写谁提的`]: boardItem(b.html, `data-suggestion-id="${id}"`).includes('>分诊<'),
       })
       const other = await page(

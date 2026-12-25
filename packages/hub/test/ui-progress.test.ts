@@ -9,7 +9,15 @@ import {
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { mainOf } from './shell-html.ts'
-import { boardCards, boardItem, cardHtml, LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import {
+  boardCards,
+  boardItem,
+  cardHtml,
+  LAYOUTS,
+  linksIn,
+  type UiEnv,
+  uiEnv,
+} from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /** bot 平台上的事在看板与任务页上（add-platform-progress 第 3 节，design D5–D7）。 */
@@ -141,8 +149,10 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
     for (const id of ['ask', 'run', 'next', 'ok', 'off']) {
       // 没有签收和退回；点了只在看板的清单里看全文。
       expect(rowHtml(html, id)).not.toMatch(/<button|<form/)
-      for (const [, href] of rowHtml(html, id).matchAll(/href="([^"]*)"/g))
-        expect(href).toBe(`/ui/board?layout=list&amp;item=${id}`)
+      const to = `/ui/board?layout=list&item=${id}`
+      const links = linksIn(rowHtml(html, id))
+      expect(links[0]).toEqual([to, `平台上的事 ${id}`])
+      expect(links.slice(1)).toEqual(id === 'ask' && layout !== 'list' ? [[to, '去看']] : [])
     }
   })
 
@@ -181,7 +191,10 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
     expect(visibleText(card)).toContain('要不要发？')
     expect(card).not.toContain('#actions')
     // Raindown 这边本来就在等验收的，按钮照旧。
-    if (layout !== 'list') expect(cardHtml(html, review.id)).toContain('#actions')
+    if (layout !== 'list')
+      expect(linksIn(cardHtml(html, review.id)).map(([href]) => href)).toEqual(
+        Array(2).fill(`/ui/tasks/${review.id}#actions`),
+      )
     else expect(await board(e, layout, undefined, review.id)).toContain('data-form="sign-off"')
     expect(e.store.getTask(task.id)?.status).toBe('queued')
   })
@@ -223,6 +236,16 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
         '已读到的内容里没有任务',
         '已读到的内容里没有待处理事项',
       ])
+    }
+    if (layout === 'list') {
+      // 右边一栏同样不说成没有了。
+      const side = async (item?: string) => {
+        const html = await board(e, layout, undefined, item)
+        return visibleText(html.slice(html.indexOf('data-pane-side')))
+      }
+      expect(await side()).toContain('已读到的内容里没有等你的')
+      expect(await side('not-read')).toContain('已读到的内容里没有这一条')
+      expect(await side('not-read')).not.toContain('已经不在看板上了')
     }
     // 都读到了：照原来的说法。
     e.set(viewOf([]))

@@ -88,6 +88,9 @@ const NoneHere: FC<{ column: BoardColumn; incomplete: boolean; className?: strin
   </p>
 )
 
+/** 标题右边的件数；一件也没有的不写，下面已经写了没有。 */
+const countOf = (items: BoardItem[]) => (items.length > 0 ? { count: items.length } : {})
+
 /** 分组的名字，前面带状态图标。 */
 const GroupName: FC<{ column: BoardColumn }> = ({ column }) => (
   <span className="flex items-center gap-2">
@@ -177,7 +180,7 @@ const ColumnsLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean
       <div className="px-4 py-4 md:px-6">
         <Section
           title={<GroupName column="waiting_you" />}
-          count={waiting.length}
+          {...countOf(waiting)}
           action={<Reminders count={model.reminders} />}
           data-group="waiting_you"
           data-count={waiting.length}
@@ -202,7 +205,10 @@ const ColumnsLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean
             label="分组"
             items={WORK_COLUMNS.map((c) => ({
               href: `${boardHref({ layout: 'columns', workspace, group: c })}#groups`,
-              label: `${BOARD_COLUMN_LABELS[c]} ${groups[c].length}`,
+              label:
+                groups[c].length > 0
+                  ? `${BOARD_COLUMN_LABELS[c]} ${groups[c].length}`
+                  : BOARD_COLUMN_LABELS[c],
               current: c === shown,
             }))}
           />
@@ -219,7 +225,7 @@ const ColumnsLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean
           >
             <Section
               title={<GroupName column={c} />}
-              count={groups[c].length}
+              {...countOf(groups[c])}
               data-group={c}
               data-count={groups[c].length}
             >
@@ -271,9 +277,11 @@ const ListLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean }>
                   <h2 className="text-body font-semibold">
                     <GroupName column={c} />
                   </h2>
-                  <span className="text-note text-muted-foreground tabular-nums">
-                    {items.length}
-                  </span>
+                  {items.length > 0 ? (
+                    <span className="text-note text-muted-foreground tabular-nums">
+                      {items.length}
+                    </span>
+                  ) : null}
                   {c === 'waiting_you' ? (
                     <span className="ml-auto">
                       <Reminders count={model.reminders} />
@@ -334,6 +342,7 @@ const ListLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean }>
             item={pane.item}
             gone={pane.asked && pane.item === null}
             waiting={waiting.length}
+            incomplete={incomplete}
             workspace={workspace}
             now={now}
           />
@@ -371,7 +380,7 @@ const ProjectsLayout: FC<{ model: BoardModel; entries: ProgressEntry[]; incomple
             key={c}
             level={3}
             title={<GroupName column={c} />}
-            count={groups[c].length}
+            {...countOf(groups[c])}
             data-group={c}
             data-count={groups[c].length}
           >
