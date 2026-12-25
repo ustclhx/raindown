@@ -249,7 +249,21 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
       tokens.roleCredentials(id).some((c) => c.revoked_at === null) ? [] : affected(id),
 
     async list() {
-      const { entries } = await listPrincipals(home)
+      // 目录不存在是还没有角色；目录异常或读不了要如实报错，不能当成没有角色。
+      const unreadable = () =>
+        fail(
+          'failure',
+          'read_failed',
+          '角色目录 config/principals 没有读出来，请运行 raindown doctor 查看原因',
+        )
+      let listed: Awaited<ReturnType<typeof listPrincipals>>
+      try {
+        listed = await listPrincipals(home)
+      } catch {
+        return unreadable()
+      }
+      if (listed.dir.state === 'unsafe') return unreadable()
+      const { entries } = listed
       return ok({
         roles: entries.map((e) =>
           e.ok

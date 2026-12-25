@@ -24,7 +24,6 @@ import {
   WAKE_SECRETS_OK_TEXT,
   type WakeRecentRecord,
   wakeResultPhrase,
-  wakeSecretPath,
 } from '@raindown/core'
 import {
   Alert,
@@ -56,8 +55,6 @@ import {
   type Status,
   StatusBadge,
   sectionCrumb,
-  TaskRow,
-  TaskRows,
   TextLink,
 } from '@raindown/ui'
 import { type FC, Fragment, type ReactNode } from 'react'
@@ -457,7 +454,6 @@ export interface TrialSummary {
 export interface RoleListItem {
   id: string
   name: string | null
-  kind: PrincipalKind | null
   workspaces: string[]
   problems: string[]
   active_credentials: number
@@ -481,11 +477,15 @@ export interface HeldTask {
 export const HELD_STATUSES = ['stuck', 'waiting', 'doing', 'todo'] as const satisfies Status[]
 export type HeldStatus = (typeof HELD_STATUSES)[number]
 
-const TRIAL_STATE_TEXT: Record<TrialSummary['state'], string> = {
-  passed: '通过',
-  not_passed: '没通过',
-  running: '还没做完',
-}
+/** 要去处理的事；都正常时一条也没有，列表上就不写。 */
+const roleTodo = (r: RoleListItem): string[] => [
+  ...(r.active_credentials === 0 ? ['没有有效凭据'] : []),
+  ...(r.trial === 'unreadable'
+    ? ['最近一次试单没有读出来']
+    : r.trial?.state === 'not_passed'
+      ? ['最近一次试单没通过']
+      : []),
+]
 
 /** 手里有什么：每种状态几张，没有的不写。 */
 const Held: FC<{ held: HeldTask[] }> = ({ held }) =>
@@ -535,59 +535,40 @@ export const RolesPage: FC<{
         </EmptyState>
       ) : (
         <ItemRows>
-          {roles.map((r) => (
-            <ItemRow
-              key={r.id}
-              data-role-id={r.id}
-              href={roleHref(r.id)}
-              title={r.name ?? r.id}
-              status={r.held.length > 0 ? <Held held={r.held} /> : null}
-              problem={
-                r.problems.length > 0 ? (
-                  <span data-role-problems="">
-                    角色文件有问题，暂时不能用：{r.problems.join('；')}
-                  </span>
-                ) : null
-              }
-              meta={
-                <MetaLine
-                  who={r.kind ? KIND_TEXT[r.kind] : null}
-                  project={r.workspaces.length > 0 ? `项目 ${projects.list(r.workspaces)}` : null}
-                  more={[
-                    r.active_credentials === 0
-                      ? null
-                      : r.problems.length > 0
-                        ? `未撤销凭据 ${r.active_credentials} 份`
-                        : `有效凭据 ${r.active_credentials} 份`,
-                    <Fragment key="trial">
-                      最近一次试单：
-                      {r.trial === 'unreadable' ? (
-                        '没有读出来'
-                      ) : r.trial ? (
-                        <>
-                          {TRIAL_STATE_TEXT[r.trial.state]}（<Time iso={r.trial.at} now={now} />）
-                        </>
-                      ) : (
-                        '还没跑过'
-                      )}
-                    </Fragment>,
-                  ]}
-                />
-              }
-            >
-              <span data-last-seen={r.last_used_at === null ? 'never' : 'seen'}>
-                <LastSeen at={r.last_used_at} now={now} />
-              </span>
-            </ItemRow>
-          ))}
+          {roles.map((r) => {
+            const todo = roleTodo(r)
+            return (
+              <ItemRow
+                key={r.id}
+                data-role-id={r.id}
+                href={roleHref(r.id)}
+                title={r.name ?? r.id}
+                status={r.held.length > 0 ? <Held held={r.held} /> : null}
+                problem={
+                  r.problems.length > 0 ? (
+                    <span data-role-problems="">
+                      角色文件有问题，暂时不能用：{r.problems.join('；')}
+                    </span>
+                  ) : todo.length > 0 ? (
+                    <span data-role-todo="">{todo.join('；')}</span>
+                  ) : null
+                }
+                meta={
+                  <MetaLine
+                    project={r.workspaces.length > 0 ? projects.list(r.workspaces) : null}
+                    time={
+                      <span data-last-seen={r.last_used_at === null ? 'never' : 'seen'}>
+                        <LastSeen at={r.last_used_at} now={now} />
+                      </span>
+                    }
+                  />
+                }
+              />
+            )
+          })}
         </ItemRows>
       )}
-      {/* bot 的存档由 2.5 换样子，换完去掉这一层。 */}
-      {bots ? (
-        <div data-legacy="" className="task-page roles-page">
-          <BotsSection model={bots} now={now} />
-        </div>
-      ) : null}
+      {bots ? <BotsSection model={bots} now={now} /> : null}
     </PageBody>
     {/* 手机上没有侧栏，退出放在这一页最下面。 */}
     <LogoutButton className="px-2 pb-6 md:hidden" />
@@ -804,6 +785,8 @@ export interface RoleDetailModel {
   credentials: RoleCredentialView[]
   /** 签发表单的一次性随机值。 */
   once: string
+  /** 试单表单的一次性随机值。 */
+  trialOnce: string
   /** 签发失败后回填的备注。 */
   issueNote: string
   revokeRetry: RevokeRetry | null
@@ -862,9 +845,17 @@ export interface WakeFormValues {
   pickup_minutes: string
 }
 
+/** 现在的叫醒设置给页面看的样子：普通网址只有域名（读不出为空串），路径和参数不进页面。 */
+export type ShownWake =
+  | (({ host: string } | { place: string }) & {
+      authorization: string | null
+      pickup_minutes: number
+    })
+  | Extract<RoleWakeView, { command: string[] }>
+
 export interface WakeModel {
   /** 现在的叫醒设置（只读展示）；自己来为 null。 */
-  current: RoleWakeView | null
+  current: ShownWake | null
   secrets: WakeSecretState[]
   /** 引用了密钥库、每个位置都有值，且上次读取没出错。 */
   secretsOk: boolean
@@ -874,6 +865,10 @@ export interface WakeModel {
   /** 表单旁的问题（服务按字段报的，已换成表单上的叫法）。 */
   problems: string[]
 }
+
+/** 有没有能用的凭据：没有就领不了任务，也跑不了试单。 */
+const hasCredential = (model: RoleDetailModel): boolean =>
+  model.credentials.some((c) => c.revoked_at === null)
 
 const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
   <ItemRows>
@@ -1364,25 +1359,29 @@ export const durationText = (ms: number) =>
 const pickupText = (minutes: number) =>
   `从任务进入待领时起，${minutes} 分钟没人来领，就转给你安排。`
 
-/** 现在的叫醒设置（只读）。地址、命令、鉴权引用只在这个本人看的页面上出现，密钥值从不出现。 */
-const WakeCurrent: FC<{ wake: RoleWakeView | null }> = ({ wake }) =>
+/** 现在的叫醒设置（只读）。命令、存放位置只在这个本人看的页面上出现，密钥值和普通网址的全文从不出现。 */
+const WakeCurrent: FC<{ wake: ShownWake | null }> = ({ wake }) =>
   wake === null ? (
     <p data-wake-current="self">
       现在是<strong>自己来</strong>：有活时 Raindown 不通知它，由它自己来查、来领。
     </p>
-  ) : 'url' in wake ? (
+  ) : !('command' in wake) ? (
     <div data-wake-current="url">
       <KeyValue
         items={[
           { label: '方式', value: '收通知：有活时 Raindown 调用这个地址' },
           {
             label: '地址',
-            value: (
-              <>
-                <code>{wake.url}</code>
-                {wakeSecretPath(wake.url) === null ? null : ' 里存的网址'}
-              </>
-            ),
+            value:
+              'place' in wake ? (
+                <>
+                  <code>{wake.place}</code> 里存的网址
+                </>
+              ) : wake.host === '' ? (
+                '已设置'
+              ) : (
+                `已设置（${wake.host}）`
+              ),
           },
           {
             label: '密钥',
@@ -1563,8 +1562,11 @@ const WakeForm: FC<{
   action: string
   form: WakeFormValues
   problems: string[]
-  selfNow: boolean
-}> = ({ action, form, problems, selfNow }) => {
+  now: ShownWake | null
+  step: WizardStep | null
+}> = ({ action, form, problems, now, step }) => {
+  const selfNow = now === null
+  const urlNow = now !== null && !('command' in now)
   const args = Array.from({ length: LOCAL_COMMAND_ARGS_MAX }, (_, i) => form.args[i] ?? '')
   const argInput = (a: string, i: number) => (
     <Input
@@ -1623,12 +1625,21 @@ const WakeForm: FC<{
             </>
           }
         >
-          <Input name="wake_url" defaultValue={form.url} placeholder="https://" mono />
+          <Input
+            name="wake_url"
+            defaultValue={form.url}
+            placeholder={urlNow ? '留空表示不变' : 'https://'}
+            mono
+          />
         </Field>
         <div data-field="wake_auth">
           <RadioGroup
             name="wake_auth_kind"
-            legend="密钥（地址以 http 开头时必选一项）"
+            legend={
+              urlNow
+                ? '密钥（地址留空时，不选就不变；填了 http 开头的地址，必选一项）'
+                : '密钥（地址以 http 开头时必选一项）'
+            }
             defaultValue={form.auth_kind}
             options={[
               { value: 'none', label: '不带密钥', id: 'w-auth-none' },
@@ -1693,6 +1704,9 @@ const WakeForm: FC<{
           </div>
         </Choices>
         <p className={note}>不要把密钥写进程序路径或参数，让程序自己从安全的位置读取。</p>
+        {selfNow || urlNow ? null : (
+          <p className={note}>输入框不会带出原来的内容，改命令时请把程序和参数都填上。</p>
+        )}
       </div>
       <div className="w-full without-wake:hidden" data-wake-fields="minutes">
         <Field
@@ -1703,12 +1717,13 @@ const WakeForm: FC<{
           <Input name="pickup_minutes" inputMode="numeric" defaultValue={form.pickup_minutes} />
         </Field>
       </div>
-      {selfNow ? null : (
-        <p className={cn(note, 'without-wake:hidden')}>
-          输入框不会带出原来的内容，改地址或命令时请填全。
-        </p>
+      {step === 4 ? (
+        <Button variant="primary" className="w-full sm:w-fit">
+          保存，下一步跑试单
+        </Button>
+      ) : (
+        <Button>保存叫醒方式</Button>
       )}
-      <Button>保存叫醒方式</Button>
     </form>
   )
 }
@@ -1766,7 +1781,8 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
                 action={actionHref(model.id, '', model.step)}
                 form={wake.form}
                 problems={wake.problems}
-                selfNow={wake.current === null}
+                now={wake.current}
+                step={model.step}
               />
             </div>
           </Disclosure>
@@ -1778,16 +1794,16 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
 
 /**
  * 向导高亮的一步，按这个顺序取第一个成立的：
- * 已有结束的试单结果→6（即使地址里指定了配置，也以它为准）；地址里带了凭据参数、即指定了要看哪份配置→3
- * （手选旧编号、无效编号、空串都算，不表示刚签发过）；有还没结束的试单→5；至少有一份未撤销的凭据→4
- * （选叫醒方式；自己来的角色可以跳过）；否则→3。
+ * 没有能用的凭据→3（没有凭据，跑过试单也接不着做，先去签发）；已有结束的试单结果→6（即使地址里指定了配置，也以它为准）；地址里带了凭据参数、即指定了要看哪份配置→3
+ * （手选旧编号、无效编号、空串都算，不表示刚签发过）；有还没结束的试单→5；否则→4
+ * （选叫醒方式；自己来的角色可以跳过）。
  */
 const currentStep = (model: RoleDetailModel): WizardStep => {
+  if (!hasCredential(model)) return 3
   const latest = model.trial.latest
   if (latest && trialEnded(latest)) return 6
   if (model.config.asked) return 3
-  if (latest) return 5
-  return model.credentials.some((c) => !c.revoked_at) ? 4 : 3
+  return latest ? 5 : 4
 }
 
 /** 自动化区（D18）：只显示，不在网页上改；改规则用命令行。 */
@@ -1922,89 +1938,80 @@ const ExperienceSection: FC<{ model: RoleDetailModel }> = ({ model }) =>
     </Group>
   )
 
-/** 角色能做什么：范围，以及接好后工具里会看到的东西（与会话里逐字相同）。向导的预览一步也用它，那时直接展开。 */
+/** 角色能做什么：范围，以及接好后工具里会看到的东西（与会话里逐字相同，默认收起）。向导的预览一步也用它。 */
 const ScopeSection: FC<{ model: RoleDetailModel; preview: PreviewModel }> = ({
   model,
   preview,
-}) => {
-  const open = model.step !== null
-  return (
-    <Card>
-      <CardContent className="flex flex-col gap-4">
-        <div data-preview-scope="">
-          <KeyValue
-            items={[
-              { label: '项目', value: model.projects.list(preview.workspaces) },
-              {
-                label: '另外能做什么',
-                value:
-                  preview.can.length > 0
-                    ? preview.can
-                        .map((c) =>
-                          (PRINCIPAL_CAPABILITIES as readonly string[]).includes(c)
-                            ? CAPABILITY_TEXT(c as PrincipalCapability)
-                            : c,
-                        )
-                        .join('、')
-                    : '没有，只能领取、查看和交结果',
-              },
-              {
-                label: '外部内容',
-                value: (
-                  <span data-reads-external={model.values.reads_external ? 'yes' : 'no'}>
-                    {model.values.reads_external ? '能读外部内容' : '不读外部内容'}
-                    （建好后不能改，要换请新建角色）
-                  </span>
-                ),
-              },
-              { label: '领取时长', value: `${preview.claim_minutes} 分钟` },
-              { label: '看不到', value: '别的项目的任务和知识，以及工作日志' },
-            ]}
-          />
-        </div>
-        <Disclosure
-          summary={`接好后，AI 工具里会看到的 ${preview.tools.length} 个功能`}
-          open={open}
-        >
-          <ul className="flex flex-col gap-3">
-            {preview.tools.map((t) => (
-              <li key={t.name} data-tool-name={t.name}>
-                <code>{t.name}</code>
-                <p
-                  className="text-note wrap-anywhere text-muted-foreground"
-                  data-tool-description=""
-                >
-                  {t.description}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </Disclosure>
-        {preview.brief !== null ? (
-          <Disclosure summary="样例：它读一张任务时拿到的说明">
-            <div className="flex flex-col gap-2">
-              <p className={note} data-brief-bytes={String(preview.bytes)}>
-                样例 {preview.bytes} 字节，上限 8192 字节。样例只在这里显示，没有建任何任务。
+}) => (
+  <Card>
+    <CardContent className="flex flex-col gap-4">
+      <div data-preview-scope="">
+        <KeyValue
+          items={[
+            { label: '项目', value: model.projects.list(preview.workspaces) },
+            {
+              label: '另外能做什么',
+              value:
+                preview.can.length > 0
+                  ? preview.can
+                      .map((c) =>
+                        (PRINCIPAL_CAPABILITIES as readonly string[]).includes(c)
+                          ? CAPABILITY_TEXT(c as PrincipalCapability)
+                          : c,
+                      )
+                      .join('、')
+                  : '没有，只能领取、查看和交结果',
+            },
+            {
+              label: '外部内容',
+              value: (
+                <span data-reads-external={model.values.reads_external ? 'yes' : 'no'}>
+                  {model.values.reads_external ? '能读外部内容' : '不读外部内容'}
+                  （建好后不能改，要换请新建角色）
+                </span>
+              ),
+            },
+            { label: '领取时长', value: `${preview.claim_minutes} 分钟` },
+            { label: '看不到', value: '别的项目的任务和知识，以及工作日志' },
+          ]}
+        />
+      </div>
+      <Disclosure summary={`接好后，AI 工具里会看到的 ${preview.tools.length} 个功能`}>
+        <ul className="flex flex-col gap-3">
+          {preview.tools.map((t) => (
+            <li key={t.name} data-tool-name={t.name}>
+              <code>{t.name}</code>
+              <p className="text-note wrap-anywhere text-muted-foreground" data-tool-description="">
+                {t.description}
               </p>
-              <pre
-                className="overflow-x-auto rounded-control bg-muted px-3 py-2 text-note"
-                data-sample-brief=""
-              >
-                {preview.brief}
-              </pre>
-            </div>
-          </Disclosure>
-        ) : (
-          <p className={note}>样例这次没有生成出来，不影响它领任务。</p>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
+      {preview.brief !== null ? (
+        <Disclosure summary="样例：它读一张任务时拿到的说明">
+          <div className="flex flex-col gap-2">
+            <p className={note} data-brief-bytes={String(preview.bytes)}>
+              样例 {preview.bytes} 字节，上限 8192 字节。样例只在这里显示，没有建任何任务。
+            </p>
+            <pre
+              className="overflow-x-auto rounded-control bg-muted px-3 py-2 text-note"
+              data-sample-brief=""
+            >
+              {preview.brief}
+            </pre>
+          </div>
+        </Disclosure>
+      ) : (
+        <p className={note}>样例这次没有生成出来，不影响它领任务。</p>
+      )}
+    </CardContent>
+  </Card>
+)
 
 const CredentialsSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
   // 还没有能用的凭据时，签发就是这一步最要紧的事。
-  const first = !model.credentials.some((c) => c.revoked_at === null)
+  const first = !hasCredential(model)
   return (
     <Section level={3} title="凭据" data-section="credentials">
       <p className="text-body text-muted-foreground">
@@ -2036,19 +2043,44 @@ const CredentialsSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
   )
 }
 
-const TrialForm: FC<{ model: RoleDetailModel }> = ({ model }) =>
-  model.problems.length > 0 ? null : (
-    <form
-      method="post"
-      action={actionHref(model.id, '/trials', model.step)}
-      encType="multipart/form-data"
-      data-form="trial"
-    >
-      <Button variant={model.step === null ? 'outline' : 'primary'}>
-        {model.trial.latest ? '重跑试单' : '跑试单'}
-      </Button>
+/** 没有能用的凭据时，跑试单的位置换成这一条：先去签发。 */
+const NeedCredential: FC<{ id: string }> = ({ id }) => (
+  <div data-need-credential="">
+    <Alert variant="waiting" title="还没有能用的凭据，它现在接不了试单。">
+      请先回
+      <TextLink href={roleHref(id, 3)}>第 3 步</TextLink>
+      签发一份，并把配置复制到工具里。
+    </Alert>
+  </div>
+)
+
+/** 开一轮试单。上一轮还没做完时先确认：重跑会马上结束它。 */
+const TrialForm: FC<{ model: RoleDetailModel }> = ({ model }) => {
+  if (model.problems.length > 0 || !hasCredential(model)) return null
+  const { latest, unreadable } = model.trial
+  const action = actionHref(model.id, '/trials', model.step)
+  const variant = model.step === null ? 'outline' : 'primary'
+  if (unreadable || (latest && !trialEnded(latest))) {
+    return (
+      <div data-form="trial">
+        <AlertDialog
+          trigger="重跑试单"
+          title="重跑试单？"
+          description={`${unreadable ? '最近一轮没有读出来，可能还没做完。重跑会马上结束它' : '这一轮还没做完，重跑会马上结束它'}：做到一半的不算数，它在这一轮里问你的问题也会关闭。之后要把新的一段话发给工具。`}
+          action={action}
+          fields={{ _once: model.trialOnce }}
+          confirm="结束这一轮，重新跑"
+        />
+      </div>
+    )
+  }
+  return (
+    <form method="post" action={action} encType="multipart/form-data" data-form="trial">
+      <input type="hidden" name="_once" value={model.trialOnce} />
+      <Button variant={variant}>{latest ? '重跑试单' : '跑试单'}</Button>
     </form>
   )
+}
 
 /** 接不下去的原因，或发给工具的那段话。角色页和试单页共用。 */
 const TrialGuide: FC<{ prompt: string | null; stopped: string | null }> = ({ prompt, stopped }) => (
@@ -2077,6 +2109,7 @@ const TrialsSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
       <p className="text-body text-muted-foreground">
         试单会建两张任务：一张指给它，一张故意不让它看。看它能不能领取、查看、被拒绝、交结果；领取和交结果要用同一份凭据。只有实测通过的能力，才会写“实测通过”。
       </p>
+      {hasCredential(model) || model.problems.length > 0 ? null : <NeedCredential id={model.id} />}
       {latest ? (
         <>
           <TrialGuide prompt={model.trial.prompt} stopped={model.trial.stopped} />
@@ -2105,32 +2138,29 @@ const HELD_SHOWN = 8
 
 const HeldSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
   const rows = (tasks: HeldTask[]) => (
-    <Card className="overflow-hidden">
-      <TaskRows kind="list">
-        {tasks.map((t) => (
-          <TaskRow
-            key={t.id}
-            href={taskHref(t.id)}
-            title={t.goal}
-            data-held-task={t.id}
-            meta={
-              <MetaLine
-                who={<StatusBadge status={t.status} />}
-                project={model.projects.of(t.workspace)}
-                time={
-                  t.due_at ? (
-                    <>
-                      截止 <AbsoluteTime iso={t.due_at} />
-                    </>
-                  ) : null
-                }
-              />
-            }
-            look={{ kind: 'list', status: t.status }}
-          />
-        ))}
-      </TaskRows>
-    </Card>
+    <ItemRows>
+      {tasks.map((t) => (
+        <ItemRow
+          key={t.id}
+          href={taskHref(t.id)}
+          title={t.goal}
+          data-held-task={t.id}
+          status={<StatusBadge status={t.status} />}
+          meta={
+            <MetaLine
+              project={model.projects.of(t.workspace)}
+              time={
+                t.due_at ? (
+                  <>
+                    截止 <AbsoluteTime iso={t.due_at} />
+                  </>
+                ) : null
+              }
+            />
+          }
+        />
+      ))}
+    </ItemRows>
   )
   const rest = model.held.slice(HELD_SHOWN)
   return (
@@ -2219,14 +2249,22 @@ const Notices: FC<{ model: RoleDetailModel }> = ({ model }) => (
         </div>
       )
     ) : null}
-    {model.result?.kind === 'edited' ? (
+    {model.result?.kind === 'edited' && model.step === 5 ? (
+      <Told data-wake-saved="">
+        <Alert variant="done" title="叫醒方式已保存。">
+          想先确认它收得到通知，可以回
+          <TextLink href={roleHref(model.id, 4)}>上一步</TextLink>
+          点“试一次叫醒”。
+        </Alert>
+      </Told>
+    ) : model.result?.kind === 'edited' ? (
       <Told data-edited="">
         <Alert variant="done" title="已保存。">
           {PERMISSION_NOTE}
         </Alert>
       </Told>
     ) : null}
-    {model.result && model.result.kind !== 'wake_test' ? (
+    {model.result && model.result.kind !== 'wake_test' && model.step !== 5 ? (
       <AffectedGroups affected={model.result.affected} />
     ) : null}
     {model.result?.kind === 'wake_test' ? (
@@ -2270,7 +2308,7 @@ const EditForm: FC<{ model: RoleDetailModel }> = ({ model }) => (
 const WizardStepPage: FC<{ model: RoleDetailModel; step: WizardStep }> = ({ model, step }) => {
   const name = model.name ?? model.id
   const at = (n: number) => roleHref(model.id, n as WizardStep)
-  const ready = model.credentials.some((c) => c.revoked_at === null)
+  const ready = hasCredential(model)
   const latest = model.trial.latest
   const next = (text: string, primary = true) => (
     <ButtonLink variant={primary ? 'primary' : 'outline'} href={at(step + 1)}>
@@ -2302,23 +2340,18 @@ const WizardStepPage: FC<{ model: RoleDetailModel; step: WizardStep }> = ({ mode
         return (
           <>
             {model.wake ? <WakeSection model={model} wake={model.wake} /> : null}
-            <StepNav back={at(3)}>{next('下一步：跑试单')}</StepNav>
+            <StepNav back={at(3)}>{next('不改，直接下一步', false)}</StepNav>
           </>
         )
       default:
         return (
           <>
-            {ready ? null : (
-              <Alert variant="waiting" title="还没有能用的凭据，它现在接不了试单。">
-                请先回
-                <TextLink href={at(3)}>第 3 步</TextLink>
-                签发一份，并把配置复制到工具里。
-              </Alert>
-            )}
             {latest || model.trial.unreadable ? (
               <TrialsSection model={model} />
-            ) : (
+            ) : ready ? (
               <TrialForm model={model} />
+            ) : (
+              <NeedCredential id={model.id} />
             )}
             <StepNav back={at(4)}>
               <ButtonLink href={roleHref(model.id)}>以后再跑，去角色页</ButtonLink>
@@ -2347,10 +2380,10 @@ const WizardStepPage: FC<{ model: RoleDetailModel; step: WizardStep }> = ({ mode
 const Resume: FC<{ model: RoleDetailModel }> = ({ model }) => {
   const step = currentStep(model)
   const latest = model.trial.latest
-  // 用过了、也有能用的凭据，就算接好了。
-  const connected =
-    model.last_used_at !== null && model.credentials.some((c) => c.revoked_at === null)
-  if (connected || step === 6 || model.problems.length > 0 || model.trial.unreadable) return null
+  const ready = hasCredential(model)
+  if (model.problems.length > 0) return null
+  // 用过了、也有能用的凭据，就算接好了；没有凭据时不管试单怎样，都先去签发。
+  if (ready && (model.last_used_at !== null || step === 6 || model.trial.unreadable)) return null
   const to = step === 5 && latest ? trialHref(model.id, latest.run_id, 5) : roleHref(model.id, step)
   return (
     <div data-resume={String(step)}>
@@ -2575,6 +2608,8 @@ export const TrialPage: FC<{
   name: string | null
   /** 角色详情页还在吗；删除之后旧试单页仍能看，但"回去"要指向角色列表。 */
   roleFound: boolean
+  /** 有没有能用的凭据；没有时不给提示词，请人先去签发。 */
+  ready: boolean
   trial: ShowRoleTrialData
   prompt: string | null
   stopped: string | null
@@ -2583,7 +2618,7 @@ export const TrialPage: FC<{
   /** 从向导来的：写出这是第几步。 */
   step: WizardStep | null
   now: number
-}> = ({ id, name, roleFound, trial, prompt, stopped, mustRerun, step, now }) => {
+}> = ({ id, name, roleFound, ready, trial, prompt, stopped, mustRerun, step, now }) => {
   const ended = trialEnded(trial)
   const home = roleFound ? roleHref(id) : '/ui/roles'
   const homeText = roleFound ? '回到角色页' : '回到角色列表'
@@ -2611,6 +2646,7 @@ export const TrialPage: FC<{
           ) : (
             <StepHeader step={ended ? 6 : 5} title={title} />
           )}
+          {ended || !roleFound || ready ? null : <NeedCredential id={id} />}
           <TrialGuide prompt={prompt} stopped={stopped} />
           <TrialResult trial={trial} now={now} roleLink={roleFound ? roleHref(id) : null} />
           {step !== null && !ended ? (

@@ -5,7 +5,14 @@ import { fail, raindownPaths } from '@raindown/core'
 import { credentialsDir, hubTokensPath } from '../src/index.ts'
 import { REGISTERED, WS } from './delivery-fixtures.ts'
 import { principalPath, writePrincipal } from './roles-fixtures.ts'
-import { credentialFileOf, issueOnPage, primaryLinks, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import {
+  credentialFileOf,
+  issueOnPage,
+  primaryLinks,
+  startTrial,
+  type UiEnv,
+  uiEnv,
+} from './ui-fixtures.ts'
 
 /**
  * 角色页上只成功了一部分、或还没有结果的情形（add-role-claims 第 10A 节）：签发进行中与签发失败、
@@ -214,9 +221,9 @@ describe('撤销与删除只成功了一部分', () => {
     expect(box).toContain('重启后它可能又能用')
     expect(failed.html).not.toContain('登记表')
     expect(failed.html).toContain(file)
-    expect(/<form[^>]*data-form="revoke-retry"[^>]*>/.exec(failed.html)?.[0]).toContain(
-      `action="/ui/roles/helper/credentials/${credential}/revoke"`,
-    )
+    const retry = /<form[^>]*data-form="revoke-retry"[^>]*>/.exec(failed.html)?.[0]
+    expect(retry).toContain(`action="/ui/roles/helper/credentials/${credential}/revoke"`)
+    expect(retry).toContain('enctype="multipart/form-data"')
     expect(failed.html).toContain('重试保存撤销')
     // 列表里这一份已是撤销状态，记录下没有撤销按钮（重试只在这次的失败提示里）。
     const li = failed.html.slice(failed.html.indexOf(`data-credential-id="${credential}"`))
@@ -342,7 +349,7 @@ describe('接不下去的试单', () => {
 
   test('领取时那份凭据已撤销：结果页、旧试单地址和详情页都不再给提示词，说明原因并引导重跑；账本不变', async () => {
     const e = await setup()
-    const started = await e.post('/ui/roles/bot2/trials')
+    const started = await startTrial(e, 'bot2')
     const run = /\/trials\/(tr-[0-9a-f]{12})/.exec(started.location ?? '')?.[1] ?? ''
     const shown = await e.trials?.show('bot2', run)
     if (!shown?.ok) throw new Error('试单不在')
@@ -373,14 +380,22 @@ describe('接不下去的试单', () => {
     ])
     expect(afterPage).toContain('点下面的“重跑试单”')
     expect(detailPage).toContain('点下面的“重跑试单”')
-    expect(detailPage).toContain('重跑试单</button>')
+    // 一份能用的凭据都没有：先去签发，签发了才有重跑。
+    expect(detailPage).toContain('data-need-credential')
+    expect(detailPage).not.toContain('data-form="trial"')
     expect(e.store.seq()).toBe(seq)
     expect(e.store.getTask(main)?.status).toBe('running')
+    await issueOnPage(e, 'bot2')
+    const ready = (await e.get('/ui/roles/bot2')).html
+    expect(ready).not.toContain('data-need-credential')
+    const form = ready.slice(ready.indexOf('data-form="trial"'))
+    expect(form).toContain('重跑试单')
+    expect(form).toContain('这一轮还没做完，重跑会马上结束它')
   })
 
   test('主任务的项目被移出范围：三处同样不给提示词，说明原因；账本不变', async () => {
     const e = await setup()
-    const started = await e.post('/ui/roles/bot/trials')
+    const started = await startTrial(e, 'bot')
     const run = /\/trials\/(tr-[0-9a-f]{12})/.exec(started.location ?? '')?.[1] ?? ''
     const shown = await e.trials?.show('bot', run)
     if (!shown?.ok) throw new Error('试单不在')
@@ -407,9 +422,9 @@ describe('接不下去的试单', () => {
     expect(e.store.getTask(main)?.status).toBe('running')
   })
 
-  test('角色文件异常：列表、详情与原试单地址说法一致（保留进度、不给提示词）；类别与凭据不符同样停下；恢复原文件后同一轮可继续；账本不变', async () => {
+  test('角色文件异常：列表写有问题，详情与原试单地址说法一致（保留进度、不给提示词）；类别与凭据不符同样停下；恢复原文件后同一轮可继续；账本不变', async () => {
     const e = await setup()
-    const started = await e.post('/ui/roles/helper/trials')
+    const started = await startTrial(e, 'helper')
     const run = /\/trials\/(tr-[0-9a-f]{12})/.exec(started.location ?? '')?.[1] ?? ''
     const shown = await e.trials?.show('helper', run)
     if (!shown?.ok) throw new Error('试单不在')
@@ -430,7 +445,7 @@ describe('接不下去的试单', () => {
     for (const broken of ['name: [\n', original.replace('kind: human', 'kind: automated')]) {
       expect(broken).not.toBe(original)
       writeFileSync(principalPath(e.home, 'helper'), broken)
-      expect(await listItem()).toContain('最近一次试单：还没做完')
+      expect(await listItem()).toContain('角色文件有问题，暂时不能用')
       for (const html of await views()) {
         expect(html).toContain(`data-trial-run="${run}"`)
         expect(html).toContain('data-step="claimed" data-passed="true"')

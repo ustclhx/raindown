@@ -9,7 +9,7 @@ import { BOT, BOT_PAGES, demoBots } from './bot-pages.ts'
 import { CURATOR, KB_ROLES, NORM, normDoc, proposedKb, put, research } from './kb-diff-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
-import { type UiEnv, uiEnv } from './ui-fixtures.ts'
+import { startTrial, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
 /**
  * 网页的全部页面，每页配一份能打开它的演示内容（redesign-web-ui D8 的检查 5、6 共用）。
@@ -217,7 +217,7 @@ export async function pageWorld(port?: number) {
   const held = await o.create({ goal: LONG_GOAL, assignee: 'bot' })
   await o.roleCall(2, 'POST', `/v1/tasks/${held.id}/claim`, {})
   await o.create({ goal: '整理一周的反馈', assignee: 'bot' })
-  const trial = await u.post('/ui/roles/bot/trials')
+  const trial = await startTrial(u, 'bot')
   if (trial.status !== 303 || !trial.location) throw new Error('演示环境没有开出试单')
   await o.reactor?.idle()
 

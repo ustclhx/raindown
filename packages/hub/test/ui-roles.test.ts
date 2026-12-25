@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fail, HubClient, trialPrompt } from '@raindown/core'
 import { stringify } from 'yaml'
 import { roleSessionToolList } from '../../mcp/test/helpers.ts'
@@ -15,6 +15,8 @@ import {
   issueOnPage as issue,
   keyValue,
   primaryLinks,
+  startTrial,
+  trialOnce,
   type UiEnv,
   uiEnv,
   unescapeHtml,
@@ -157,7 +159,14 @@ describe('接入向导', () => {
     expect(parts(await at(2))).toEqual(['data-preview-scope'])
     expect(parts(await at(3))).toEqual(['data-form="issue"'])
     expect(parts(await at(4))).toEqual(['data-section="wake"'])
-    expect(parts(await at(5))).toEqual(['data-form="trial"'])
+    // 还没有能用的凭据：第 5 步不给跑试单，指回第 3 步。
+    const early = await at(5)
+    expect(parts(early)).toEqual([])
+    expect(early).toContain('data-need-credential')
+    // 预览只说能做什么，工具清单收着。
+    const preview = await at(2)
+    const tools = preview.slice(0, preview.indexOf('data-tool-name=')).lastIndexOf('<details')
+    expect(preview.slice(tools, preview.indexOf('>', tools))).not.toMatch(/ open\b/)
     for (const n of [1, 2, 3, 4, 5]) {
       const html = await at(n)
       expect(html).toContain(`data-wizard-step="${n}"`)
@@ -187,8 +196,23 @@ describe('接入向导', () => {
       { href: '/ui/roles/writer?step=4', text: '配置好了，下一步' },
     ])
 
+    // 第 4 步：保存就是下一步；另有不改直接下一步。没填对留在第 4 步。
+    const step4 = await at(4)
+    expect(primaryLinks(step4)).toEqual([])
+    expect(step4).toContain('保存，下一步跑试单</button>')
+    expect(step4).toMatch(/href="\/ui\/roles\/writer\?step=5"[^>]*>不改，直接下一步</)
+    const wake = (fields: Record<string, string>) => e.post('/ui/roles/writer?step=4', fields)
+    const blank = await wake({ wake_mode: 'command', wake_command: '' })
+    expect([blank.status, blank.html.includes('data-wizard-step="4"')]).toEqual([422, true])
+    expect((await wake({ wake_mode: 'keep' })).location).toBe('/ui/roles/writer?step=5')
+    const saved = await wake({ wake_mode: 'self' })
+    expect(saved.location).toMatch(/^\/ui\/roles\/writer\?step=5&result=[0-9a-f]+$/)
+    const after = (await e.get(saved.location ?? '')).html
+    expect(after).toContain('叫醒方式已保存。')
+    expect(parts(after)).toEqual(['data-form="trial"'])
+
     // 跑试单：没做完是第 5 步。
-    const trial = await e.post('/ui/roles/writer/trials?step=5')
+    const trial = await startTrial(e, 'writer', '?step=5')
     expect(trial.location).toMatch(/^\/ui\/roles\/writer\/trials\/tr-[0-9a-f]{12}\?step=5$/)
     const running = (await e.get(trial.location ?? '')).html
     expect(running).toContain('data-wizard-step="5"')
@@ -208,6 +232,9 @@ describe('接入向导', () => {
     }
     expect(await row('bot')).not.toContain('data-status=')
     expect(await row('bot')).toContain('还没来过')
+    // 没有要处理的事：类别、凭据、试单都不写。
+    for (const quiet of ['AI 工具', '凭据', '试单', 'data-role-todo'])
+      expect(await row('bot')).not.toContain(quiet)
     const doing = await e.create({ goal: '它在做的任务' })
     expect((await e.roleCall(2, 'POST', `/v1/tasks/${doing.id}/claim`, {})).status).toBe(200)
     await e.create({ goal: '指给它的任务', assignee: 'bot' })
@@ -237,18 +264,21 @@ describe('接入向导', () => {
     ].map((m) => [m[1], m[2], m[3]] as string[])
     expect(tasks[0]).toEqual([doing.id, `/ui/tasks/${doing.id}`, '它在做的任务'])
     expect(tasks.map((t) => t[2])).toEqual(['它在做的任务', '指给它的任务'])
+    // 每张任务的状态只画一遍。
+    const heldHtml = held.slice(0, held.indexOf('</section>'))
+    expect(heldHtml.match(/data-status="/g)?.length).toBe(2)
   })
 
   test('读不出来就说没读出来：角色列表、最近一次试单都不写成“还没有”', async () => {
     const e = await setup()
-    expect((await e.post('/ui/roles/bot/trials')).status).toBe(303)
+    expect((await startTrial(e, 'bot')).status).toBe(303)
     const { principals, trials } = e
     if (!principals || !trials) throw new Error('演示环境没有角色服务')
     const broken = async () => fail('failure', 'io_error', '读不了')
     trials.show = broken
     const list = (await e.get('/ui/roles')).html
     const li = list.slice(list.indexOf('data-role-id="bot"'))
-    expect(li.slice(0, li.indexOf('</li>'))).toContain('最近一次试单：没有读出来')
+    expect(li.slice(0, li.indexOf('</li>'))).toContain('最近一次试单没有读出来')
     const page = (await e.get('/ui/roles/bot')).html
     expect(page).toContain('最近一次试单没有读出来，请刷新再试。')
     expect(page).not.toContain('还没跑过试单')
@@ -257,6 +287,81 @@ describe('接入向导', () => {
     const none = (await e.get('/ui/roles')).html
     expect(none).toContain('角色列表没有读出来。')
     expect(none).not.toContain('还没有角色')
+  })
+
+  test('角色目录真的坏了：不是文件夹时写没读出来，不存在时才写还没有角色', async () => {
+    const e = await setup()
+    const dir = dirname(principalPath(e.home, 'bot'))
+    rmSync(dir, { recursive: true })
+    const missing = (await e.get('/ui/roles')).html
+    expect(missing).toContain('还没有角色')
+    expect(missing).not.toContain('data-roles-unreadable')
+    writeFileSync(dir, '不是文件夹')
+    const broken = (await e.get('/ui/roles')).html
+    expect(broken).toContain('角色列表没有读出来。')
+    expect(broken).not.toContain('还没有角色')
+    const api = await e.principals?.list()
+    expect(api?.ok).toBe(false)
+  })
+
+  test('没有能用的凭据：列表写出来，角色页接着做第 3 步，试单不给提示词；签发后同一轮接着做', async () => {
+    const e = await setup()
+    const started = await startTrial(e, 'bot')
+    const listed = await e.principals?.show('bot')
+    if (!listed?.ok) throw new Error('角色读不出来')
+    for (const c of listed.data.credentials.filter((x) => x.revoked_at === null))
+      expect((await e.post(`/ui/roles/bot/credentials/${c.id}/revoke`)).status).toBe(303)
+    const list = (await e.get('/ui/roles')).html
+    const li = list.slice(list.indexOf('data-role-id="bot"'))
+    expect(li.slice(0, li.indexOf('</li>'))).toContain('没有有效凭据')
+    const page = (await e.get('/ui/roles/bot')).html
+    expect(page).toContain('data-resume="3"')
+    expect(page).toContain('data-trial-run=')
+    const step5 = (await e.get('/ui/roles/bot?step=5')).html
+    const trial = (await e.get(started.location ?? '')).html
+    for (const html of [page, step5, trial]) {
+      expect(html).toContain('data-need-credential')
+      expect(html).toContain('href="/ui/roles/bot?step=3"')
+      expect(html).not.toContain('data-trial-prompt')
+      expect(html).not.toContain('data-form="trial"')
+    }
+    await issue(e, 'bot')
+    const again = (await e.get(started.location ?? '')).html
+    expect(again).toContain('data-trial-prompt')
+    expect(again).not.toContain('data-need-credential')
+    expect((await e.get('/ui/roles/bot')).html).toContain('data-resume="5"')
+  })
+
+  test('重跑试单：同一张表单只开一轮；上一轮没做完时先确认；页面打开后又开了一轮时不结束它', async () => {
+    const e = await setup()
+    const first = (await e.get('/ui/roles/bot')).html
+    expect(first).toMatch(/<form[^>]*data-form="trial"/)
+    const form = { _once: await trialOnce(e, 'bot') }
+    const click = () => e.post('/ui/roles/bot/trials', form)
+    const stale = { _once: await trialOnce(e, 'bot') }
+    const twice = [...(await Promise.all([click(), click()])), await click()]
+    expect(twice.map((r) => r.status)).toEqual([303, 303, 303])
+    expect(new Set(twice.map((r) => r.location)).size).toBe(1)
+    const run = e.store.roleLatestTrialRun('bot')
+
+    // 没做完：重跑前写明会怎样。
+    const page = (await e.get('/ui/roles/bot')).html
+    expect(page).toContain('这一轮还没做完，重跑会马上结束它')
+    expect(page).not.toMatch(/<form[^>]*data-form="trial"/)
+    // 早先打开的页面不知道已经有这一轮：不开新的，也不动这一轮。过期、别的角色的随机值也一样。
+    const before = e.store.seq()
+    const other = { _once: await trialOnce(e, 'bot2') }
+    for (const fields of [stale, other, { _once: 'f'.repeat(32) }, {}]) {
+      const r = await e.post('/ui/roles/bot/trials', fields as Record<string, string>)
+      expect([r.status, r.html.includes('data-error-code="form_expired"')]).toEqual([409, true])
+    }
+    expect([e.store.seq(), e.store.roleLatestTrialRun('bot')]).toEqual([before, run])
+
+    // 确认之后开新的一轮，原来那一轮结束。
+    expect((await startTrial(e, 'bot')).status).toBe(303)
+    expect(e.store.roleLatestTrialRun('bot')).not.toBe(run)
+    const old = await e.trials?.show('bot', run ?? '')
+    expect(old?.ok && old.data.finished?.reason).toBe('superseded')
   })
 
   test('出错保留已填内容：领取时长填 0，重渲染写明范围，名字与项目保留，没有建角色', async () => {
@@ -396,7 +501,7 @@ describe('签发凭据', () => {
       fields: { output: '见共享文档第三节' },
     })
     expect(sub.status).toBe(200)
-    const trial = await e.post('/ui/roles/helper/trials')
+    const trial = await startTrial(e, 'helper')
     expect(trial.status).toBe(303)
     const pages = [
       (await e.get('/ui/roles')).html,
@@ -525,7 +630,7 @@ describe('撤销与删除', () => {
 
   test('删除角色后打开旧试单页：主按钮去角色列表而不是已不存在的详情页；角色还在时仍回角色页', async () => {
     const e = await setup()
-    const started = await e.post('/ui/roles/bot2/trials')
+    const started = await startTrial(e, 'bot2')
     const where = started.location ?? ''
     const alive = (await e.get(where)).html
     expect(alive).toContain('href="/ui/roles/bot2"')
@@ -545,7 +650,7 @@ describe('撤销与删除', () => {
     const running = await e.create({ goal: '它在做的任务' })
     expect((await e.roleCall(3, 'POST', `/v1/tasks/${running.id}/claim`, {})).status).toBe(200)
     const assigned = await e.create({ goal: '指给它的任务', assignee: 'bot2' })
-    const trial = await e.post('/ui/roles/bot2/trials')
+    const trial = await startTrial(e, 'bot2')
     expect(trial.status).toBe(303)
     const runId = /\/trials\/([^?]+)/.exec(trial.location ?? '')?.[1] ?? ''
     const shown = await e.trials?.show('bot2', runId)
@@ -668,10 +773,9 @@ describe('项目多的角色', () => {
 })
 
 describe('试单', () => {
-  test('拿到试单提示词：页面给出主任务编号和提示词；角色列表显示最近一次试单', async () => {
+  test('拿到试单提示词：页面给出主任务编号和提示词；没做完的试单不写进角色列表', async () => {
     const e = await setup()
-    expect((await e.get('/ui/roles')).html).toContain('最近一次试单：还没跑过')
-    const r = await e.post('/ui/roles/bot/trials')
+    const r = await startTrial(e, 'bot')
     expect(r.status).toBe(303)
     expect(r.location).toMatch(/^\/ui\/roles\/bot\/trials\/tr-[0-9a-f]{12}$/)
     const page = await e.get(r.location ?? '')
@@ -691,7 +795,7 @@ describe('试单', () => {
     expect(page.html).toContain('data-capability="other_workspaces" data-state="not_covered"')
     const list = await e.get('/ui/roles')
     const li = list.html.slice(list.html.indexOf('data-role-id="bot"'))
-    expect(li.slice(0, li.indexOf('</li>'))).toContain('最近一次试单：还没做完')
+    expect(li.slice(0, li.indexOf('</li>'))).not.toContain('试单')
     const detail = await e.get('/ui/roles/bot')
     expect(detail.html).toContain('重跑试单')
   })
@@ -804,7 +908,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
 
   test('试单进行中：步骤写"还没做到"、能力写"等待验证"，页面上没有"没通过"和"点亮"；走完四步后全部通过、不再催刷新', async () => {
     const e = await setup()
-    const started = await e.post('/ui/roles/bot2/trials')
+    const started = await startTrial(e, 'bot2')
     const run = runOf(started.location)
     const trialPage = await e.get(started.location ?? '')
     const detail = await e.get('/ui/roles/bot2')
@@ -862,7 +966,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
   test('试单结束后没做的写"没通过"：交了错误暗号、主动报失败，都写明哪几步和哪些能力没通过，不再写"等待验证"也不催刷新', async () => {
     const e = await setup()
     const finish = async (body: (main: string, claimId: string) => Record<string, unknown>) => {
-      const started = await e.post('/ui/roles/bot2/trials')
+      const started = await startTrial(e, 'bot2')
       const run = runOf(started.location)
       const shown = await e.trials?.show('bot2', run)
       if (!shown?.ok) throw new Error('试单不在')
@@ -920,11 +1024,15 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     )
     expect(failed).toContain('data-capability="read" data-state="not_passed">查看任务：没通过')
     ended(failed)
+    // 没通过要处理，角色列表写出来。
+    const list = (await e.get('/ui/roles')).html
+    const li = list.slice(list.indexOf('data-role-id="bot2"'))
+    expect(li.slice(0, li.indexOf('</li>'))).toContain('最近一次试单没通过')
   })
 
   test('试单页标题带显示名与标识，主任务编号只出现在结果区的一处', async () => {
     const e = await setup()
-    const started = await e.post('/ui/roles/bot/trials')
+    const started = await startTrial(e, 'bot')
     const html = (await e.get(started.location ?? '')).html
     expect(html).toMatch(/<h1[^>]*>自动评审的试单<\/h1>/)
     const run = runOf(started.location)
@@ -959,7 +1067,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
       expect((await e.get(`/ui/roles/helper?${q}`)).html).toContain('data-wizard-step="3"')
     }
     // 已有结束的试单结果：即使地址里指定了配置，也以第 6 步为准。
-    const started = await e.post('/ui/roles/bot2/trials')
+    const started = await startTrial(e, 'bot2')
     const run = runOf(started.location)
     const shown = await e.trials?.show('bot2', run)
     if (!shown?.ok) throw new Error('试单不在')
@@ -1056,14 +1164,11 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     // 详情里凭据旁不再写"有效"。
     expect(html).toContain('data-status="unusable"')
     expect(html).not.toContain('data-status="valid"')
-    // 列表与详情说同一件事：同一个类别、同样的异常提示、不写"有效凭据"。
+    // 列表与详情说同一件事：同样的异常提示；凭据都不写成有效，也不另说没有凭据。
     const row = (await e.get('/ui/roles')).html
     const item = row.slice(row.indexOf('data-role-id="helper"'))
     const li = item.slice(0, item.indexOf('</li>'))
-    expect(li).toContain('人带着的 AI 工具')
-    expect(li).not.toContain('自动化')
     expect(li).toContain('文件里的类别与已锁定的类别不一致，请打开角色页查看。')
-    expect(li).toContain('未撤销凭据 ')
     expect(li).not.toContain('有效凭据')
     const field = html.slice(
       html.indexOf('data-field="kind"'),

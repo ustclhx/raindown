@@ -26,6 +26,7 @@ import {
 import { cleanRoots, roleHome } from './roles-fixtures.ts'
 import { sseReader } from './server-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
+import { startTrial as startTrialOnPage, trialOnce } from './ui-fixtures.ts'
 
 /**
  * 角色领取的端到端测试（add-role-claims 12.1；PRD §14 第 2 步的验收场景）：一个临时数据目录、一个真实中枢
@@ -497,16 +498,20 @@ describe('12.1 第 2 步：试单', () => {
     // 第一轮提问。
     const first = await startTrial('tmp-q')
     const q1 = await ask('tmp-q', first.main_task_id)
-    // 经网页重跑：读页后把同一表单依次提交两次（现状：两次都各开一轮，后一次把前一次取代；见回执）。
+    // 经网页重跑：同一张表单双击、再交一次，都是同一轮；重新打开页面再确认，才另开一轮。
     const web = await browser()
     const page = await web.get('/ui/roles/tmp-q')
     expect(page.status).toBe(200)
     const before = await seq()
-    const click1 = await web.post('/ui/roles/tmp-q/trials', {})
-    const click2 = await web.post('/ui/roles/tmp-q/trials', {})
-    expect([click1.status, click2.status]).toEqual([303, 303])
+    const form = { _once: await trialOnce(web, 'tmp-q') }
+    const click = () => web.post('/ui/roles/tmp-q/trials', form)
+    const clicks = [...(await Promise.all([click(), click()])), await click()]
+    expect(clicks.map((r) => r.status)).toEqual([303, 303, 303])
     const runOf = (loc: string | null) => /\/trials\/([^/?]+)/.exec(loc ?? '')?.[1] as string
-    const [run2, run3] = [runOf(click1.location), runOf(click2.location)]
+    const runs = new Set(clicks.map((r) => runOf(r.location)))
+    expect(runs.size).toBe(1)
+    const [run2] = [...runs] as [string]
+    const run3 = runOf((await startTrialOnPage(web, 'tmp-q')).location)
     expect(run2).not.toBe(run3)
     expect(await seq()).toBeGreaterThan(before)
     const r1 = await trialResult('tmp-q', first.run_id)
