@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
+  answersDigest,
   BOT_SYNC_FAILURES,
+  type BotAnswersConfig,
   type BotList,
   type BotListDiff,
   type BotListItem,
+  type BotProgressConfig,
   fail,
   listSource,
 } from '@raindown/core'
+import { fileGroups } from '../src/ui/bot-views.tsx'
 import { webWording } from '../src/ui/wording.tsx'
 import {
   ago,
@@ -49,11 +55,20 @@ async function setup(f: FakeBots) {
 const stateOf = (html: string, id: string) =>
   new RegExp(`data-bot-id="${id}"[\\s\\S]*?data-bot-state="([a-z]+)"`).exec(html)?.[1]
 
+/** 列表的每一行：标识、整行的链接、标题。 */
+const rowsOf = (html: string, key: 'bot-id' | 'version') =>
+  [...html.matchAll(new RegExp(`<li data-${key}="([^"]*)"[^>]*>([\\s\\S]*?)</li>`, 'g'))].map(
+    ([, id, row = '']) => {
+      const title = /<p class="font-medium[^>]*>([\s\S]*?)<\/p>/.exec(row)?.[1] ?? ''
+      return [id, /<a href="([^"]*)"/.exec(title)?.[1] ?? null, visibleText(title).trim()]
+    },
+  )
+
 describe('角色页"bot 的存档"一节', () => {
   test('四种状态各一句话；登记坏了的照样列出；不进顶层导航', async () => {
     const f = fakeBots([
       botDetail('saved-bot', {
-        // 自己写了不收的、隐藏的不算"没存进去"。
+        // 自己写了不存的、隐藏的不算"没存进去"。
         skipped: [
           { path: 'AGENTS.md', reason: 'excluded', count: 1 },
           { path: '', reason: 'hidden', count: 4 },
@@ -77,13 +92,22 @@ describe('角色页"bot 的存档"一节', () => {
     expect(['saved-bot', 'skip-bot', 'fail-bot', 'new-bot'].map((id) => stateOf(html, id))).toEqual(
       ['saved', 'partial', 'failed', 'never'],
     )
-    expect(text).toContain('已存好（3 分钟前核对）')
-    expect(text).toMatch(/有 1 个文件没收 ?，其余已存好/)
-    expect(text).toMatch(/没核对成功。 ?打不开这个 bot 的文件夹.*上次成功.*2 小时前/)
-    expect(text).toContain('还没核对过')
-    expect(text).toContain('最近一次有改动： 3 小时前')
+    expect(text).toMatch(/已存好 示例 saved-bot 3 分钟前 ?核对 · 最近一次有改动是 3 小时前/)
+    expect(text).toMatch(/有文件没存 · 1 个/)
+    expect(text).toMatch(
+      /没核对成功 示例 fail-bot 打不开这个 bot 的文件夹.*上次核对成功是 2 小时前/,
+    )
+    expect(text).toMatch(/还没核对过 示例 new-bot 还没有存下内容/)
     expect(text).toMatch(/broken-bot 这个 bot 的设置读不出来，暂时不能核对：缺少名字/)
-    expect(html).toContain('href="/ui/bots/saved-bot"')
+    // 每一行：标识、点过去的地址、名称；设置坏了的没有名称，也不能点。
+    expect(rowsOf(html, 'bot-id')).toEqual([
+      ...['saved-bot', 'skip-bot', 'fail-bot', 'new-bot'].map((id) => [
+        id,
+        `/ui/bots/${id}`,
+        `示例 ${id}`,
+      ]),
+      ['broken-bot', null, 'broken-bot'],
+    ])
     expect(navOf(html).some((n) => n.href.startsWith('/ui/bots'))).toBe(false)
   })
 
@@ -112,7 +136,7 @@ test('只看平台进度的 bot：两页都写明不存档，没有文件夹、�
   const e = await setup(fakeBots([only('watcher', null), only('had-archive', undefined)]))
   const list = await e.open('/ui/roles')
   expect(stateOf(list.html, 'watcher')).toBe('none')
-  expect(list.text).toMatch(/只看平台进度，不存档 标识 watcher/)
+  expect(list.text).toContain('只看平台进度，不存档')
   // 核对为空以后手动去掉了文件夹：旧的失败还在，也不让人确认清空。
   const emptied = only('was-emptied', null)
   emptied.status.failure = 'emptied'
@@ -122,16 +146,16 @@ test('只看平台进度的 bot：两页都写明不存档，没有文件夹、�
   const page = await e.open('/ui/bots/watcher')
   expect(page.text).toContain('只看平台进度，不存档')
   expect([page.text.includes('文件夹'), page.html.includes('/sync"')]).toEqual([false, false])
-  expect(sections(page.html)).toEqual(['status'])
+  expect(sections(page.html)).toEqual(['settings'])
   expect(sections((await e.open('/ui/bots/had-archive')).html)).toEqual([
-    'status',
     'files',
     'history',
+    'settings',
   ])
 })
 
 describe('详情页', () => {
-  test('写明现在存着什么、没收什么和为什么、历史版本；对应的角色能点过去', async () => {
+  test('写明现在存着什么、没存什么和为什么、历史版本；对应的角色能点过去', async () => {
     const f = fakeBots([
       botDetail('demo-bot', {
         bot: { append_only: ['MEMORY.md', 'notes/a.md'], roles: ['helper', 'gone-role'] },
@@ -163,14 +187,21 @@ describe('详情页', () => {
     const e = await setup(f)
     const { html, text } = await e.open('/ui/bots/demo-bot')
     expect(html).toContain('<title>示例 demo-bot 的存档 · Raindown</title>')
+    const to = (n: number) => `/ui/bots/demo-bot/versions/${commitOf(n)}`
+    expect(rowsOf(html, 'version')).toEqual([
+      [commitOf(5), to(5), '改了 2 个文件：MEMORY.md、SOUL.md'],
+      [commitOf(4), to(4), '存着的文件没变，只是没存进去的有变化'],
+      [commitOf(3), to(3), '新增 1 个文件：a.md；删了 4 个文件：old-1.md、old-2.md、old-3.md 等'],
+      [commitOf(2), to(2), '第一次存下，共 1 个文件：MEMORY.md'],
+    ])
     expect(currentOf(html)).toEqual(['bot 和角色'])
-    expect(html).toContain('<code>技能/说明 一.md</code>')
+    expect(html).toMatch(/<code[^>]*>技能\/说明 一.md<\/code>/)
     expect(html).toMatch(
-      /只能补行的文件：<code>MEMORY.md<\/code>、<code>notes\/a.md<\/code>。平台会/,
+      /只能补行的文件<[\s\S]*?<code[^>]*>MEMORY.md<\/code>、<code[^>]*>notes\/a.md<\/code>[\s\S]*?平台会/,
     )
-    expect(html).toContain('<code>notes/key.md</code>（命中的规则：demo-rule）')
+    expect(html).toMatch(/<code[^>]*>notes\/key.md<\/code>（命中的规则：demo-rule）/)
     expect(text).toContain('文件名本身像密钥，不在这里写出来：2 个')
-    expect(html).toContain('<code>img</code>：7 个')
+    expect(html).toMatch(/<code[^>]*>img<\/code>：7 个/)
     // 只有个数变了不另存一版：写明是哪时候的个数。
     expect(text).toContain('7 个（上次存版时）：')
     expect(text).not.toContain('3 个（上次存版时）')
@@ -181,6 +212,73 @@ describe('详情页', () => {
     expect(text).toContain('新增 1 个文件：a.md；删了 4 个文件：old-1.md、old-2.md、old-3.md 等')
     expect(text).toContain('第一次存下，共 1 个文件：MEMORY.md')
     expect(html).toContain(`href="/ui/bots/demo-bot/versions/${commitOf(5)}"`)
+  })
+
+  test('角色的设置读不出来，不说成角色不在了', async () => {
+    const e = await setup(
+      fakeBots([botDetail('demo-bot', { bot: { roles: ['helper', 'broken-role', 'gone-role'] } })]),
+    )
+    writeFileSync(join(e.home, 'config/principals/broken-role.yaml'), 'name: [')
+    const { html, text } = await e.open('/ui/bots/demo-bot')
+    expect(html).toMatch(/<a href="\/ui\/roles\/helper"[^>]*>写作助手<\/a>/)
+    expect(text).toMatch(/写作助手 broken-role（设置读不出来） ?gone-role（已经不在了）/)
+  })
+
+  test('存着的文件按用处分组；一组多了先收起来', () => {
+    const files = [
+      ...['SOUL.md', 'MEMORY.md', 'memory/a.md', 'memory-notes.md', 'skills/x/SKILL.md', 'a/b.md'],
+      ...['memoryless/c.md'],
+    ].map((path) => ({ path, sha256: '', bytes: 1 }))
+    expect(fileGroups(files).map((g) => [g.title, g.files.map((f) => f.path)])).toEqual([
+      ['人设和说明', ['SOUL.md']],
+      ['记忆', ['MEMORY.md', 'memory/a.md', 'memory-notes.md']],
+      ['技能', ['skills/x/SKILL.md']],
+      ['其他文件', ['a/b.md', 'memoryless/c.md']],
+    ])
+  })
+
+  test('能不能在平台上签收：没登记的不提；登记了没确认、启用了、和别的 bot 撞了角色，各自写明', async () => {
+    const answers: BotAnswersConfig = {
+      read: ['/bin/demo', '{item}'],
+      read_after: ['/bin/demo', '{item}', '{after}'],
+      records: '',
+      fields: {
+        ...{ id: 'id', at: 'at', questions: 'q[]', prompt: 'p' },
+        ...{ options: 'o[]', label: 'l', answers: 'a', text: 't' },
+      },
+      owner: { at: 'actor', only: { kind: ['owner'] } },
+    }
+    const progress: BotProgressConfig = {
+      platform: '示例平台',
+      open: ['/bin/demo'],
+      recent: ['/bin/demo'],
+      items: '',
+      fields: { id: 'id', title: 't', status: 's', updated_at: 'at' },
+      status: { open: 'doing' },
+      answers,
+    }
+    const f = fakeBots([
+      botDetail('plain-bot'),
+      botDetail('demo-bot', { bot: { roles: ['helper'], progress } }),
+    ])
+    const e = await setup(f)
+    const state = async (id = 'demo-bot') =>
+      /data-sign-off="(\w+)"/.exec((await e.open(`/ui/bots/${id}`)).html)?.[1]
+    expect(await state('plain-bot')).toBeUndefined()
+    expect(await state()).toBe('unconfirmed')
+    const { bot } = f.bots.get('demo-bot') ?? botDetail('demo-bot')
+    bot.progress = {
+      ...progress,
+      answers: { ...answers, confirmed: { digest: answersDigest(bot), at: ago(1) } },
+    }
+    expect(await state()).toBe('on')
+    expect((await e.open('/ui/bots/demo-bot')).text).toContain(
+      '含外部内容的任务仍在 Raindown 里签收',
+    )
+    f.bots.set('other-bot', botDetail('other-bot', { bot: { roles: ['helper'], progress } }))
+    expect(await state()).toBe('off')
+    f.service.list = async () => fail('failure', 'config_invalid', '读不出来')
+    expect(await state()).toBe('unknown')
   })
 
   test('历史一页 30 个，新的在前，能翻到更早的再回来', async () => {
@@ -252,7 +350,7 @@ describe('详情页', () => {
     const e = await setup(fakeBots([failing('demo-new', null), failing('demo-old', ago(120))]))
     const skipped = async (id: string) =>
       visibleText(
-        /<section data-section="skipped">[\s\S]*?<\/section>/.exec(
+        /<section [^>]*data-section="skipped"[\s\S]*?<\/section>/.exec(
           (await e.open(`/ui/bots/${id}`)).html,
         )?.[0] ?? '',
       )
@@ -421,12 +519,16 @@ describe('平台上的清单', () => {
     expect(text).toMatch(
       /从 \S+ \S+ 起一直没读到。 ?平台的程序报错退出了。下面 1 项是 \S+ \S+ 读到的/,
     )
-    expect(part('failed')).toContain('<details open="">')
-    expect(part('failed')).toContain('<code>否</code>')
-    expect(part('failed')).toMatch(/<details><summary>说明：<code>长{40}…<\/code>/)
+    const folded = (html: string, summary: string) =>
+      new RegExp(`<details([^>]*)><summary[^>]*>(?:<svg[\\s\\S]*?</svg>)?${summary}`).exec(
+        html,
+      )?.[1]
+    expect(folded(part('failed'), '日程（')).toContain(' open=""')
+    expect(part('failed')).toMatch(/<code[^>]*>否<\/code>/)
+    expect(folded(part('failed'), '说明：<code[^>]*>长{40}…</code>')).not.toContain(' open=""')
     expect(part('failed')).toContain('&lt;img src=x&gt;')
     expect(part('read')).toContain('30 项，1 小时前读到')
-    expect(part('read')).toContain('<details><summary>看内容</summary>')
+    expect(folded(part('read'), '工具（')).not.toContain(' open=""')
     expect(part('waiting')).toContain('还没读过，下次核对时会读')
   })
 
@@ -467,7 +569,7 @@ describe('平台上的清单', () => {
     )
     expect(text).not.toContain('存着的文件没变')
     const one = await e.open(`/ui/bots/demo-bot/versions/${commitOf(5)}`)
-    const ops = [...one.html.matchAll(/data-op="(\w+)"[\s\S]*?<code class="diff-text">([^<]*)/g)]
+    const ops = [...one.html.matchAll(/data-op="(\w+)"[\s\S]*?<code[^>]*>([^<]*)/g)]
     expect(ops.map((m) => [m[1], m[2]])).toEqual([
       ['same', '名字：早上好'],
       ['del', '时间：08:00'],

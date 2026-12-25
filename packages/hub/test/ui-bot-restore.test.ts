@@ -83,7 +83,7 @@ async function setup(files = FILES, over: Partial<BotRestorePlan> = {}) {
   }
 }
 const card = (html: string, i: number) =>
-  new RegExp(`<section id="f-${i}"[\\s\\S]*?</section>`).exec(html)?.[0] ?? ''
+  new RegExp(`<article id="f-${i}"[\\s\\S]*?</article>`).exec(html)?.[0] ?? ''
 const writing = { do: 'write', 'mode.2': 'whole' }
 
 test('写明平台上的清单不会跟着退回，列出要自己照着改的和是跟几点读到的比；没有清单的 bot 不提', async () => {
@@ -102,7 +102,7 @@ test('写明平台上的清单不会跟着退回，列出要自己照着改的�
     expect(text).toContain('平台上的日程、工具这些不会跟着变')
     expect(text).toMatch(/拿来比的是 2026-12-23 \d\d:00 读到的内容，平台上现在可能又变了/)
     expect(text).toContain('最近存下的一版里没有这份清单')
-    expect(html).toContain('<code>08:00</code>')
+    expect(html).toMatch(/<code[^>]*>08:00<\/code>/)
   }
   // 登记了清单、内容一样：只说一句。
   const same = await setup()
@@ -124,7 +124,7 @@ describe('看和选', () => {
       `href="${URL_}"`,
     )
     const { html, text } = await e.open()
-    // 唯一带 checked 的是"不动"。
+    // 唯一带 checked 的是"不退回"。
     expect([...html.matchAll(/<input[^>]*checked[^>]*>/g)].map((m) => m[0])).toEqual([
       expect.stringContaining('type="radio" name="mode.1" value=""'),
     ])
@@ -132,6 +132,10 @@ describe('看和选', () => {
     expect(card(html, 0)).toContain('要到平台上去掉')
     expect(visibleText(card(html, 0)).replace(/\s+/g, ' ')).toMatch(
       /放在现在的第 2 行后面： .*放在文件末尾：/,
+    )
+    // 能补的行跟在"只补缺的行"后面，选中它才露出来。
+    expect(card(html, 1)).toMatch(
+      /data-mark="lines"[\s\S]*<fieldset data-lines="" class="[^"]*without-lines:hidden/,
     )
     expect(card(html, 2)).toContain('放回这个文件')
     expect(card(html, 3)).toContain('value="expand:3"')
@@ -168,6 +172,29 @@ describe('看和选', () => {
     }
   })
 
+  test('长的差异收起来，写明多了几行；没有的那一边不写“0 行”', async () => {
+    const rows = (kind: 'added' | 'deleted', n: number) =>
+      Array.from({ length: n }, (_, i) => ({ kind, text: `第 ${i} 行` }))
+    const e = await setup([
+      file('a.md', { hunks: [rows('added', 30)] }),
+      file('b.md', { hunks: [rows('deleted', 30)] }),
+      file('c.md', { hunks: [[...rows('added', 20), ...rows('deleted', 10)]] }),
+    ])
+    const { text } = await e.open()
+    expect(text.match(/看不同的地方（[^）]*）/g)).toEqual([
+      '看不同的地方（那一版多 30 行）',
+      '看不同的地方（现在多 30 行）',
+      '看不同的地方（那一版多 20 行，现在多 10 行）',
+    ])
+    const whole = { 'mode.0': 'whole', 'mode.1': 'whole', 'mode.2': 'whole' }
+    const confirm = await e.send({ do: 'review', ...whole })
+    expect(confirm.text.match(/看会变的地方（[^）]*）/g)).toEqual([
+      '看会变的地方（加回 30 行）',
+      '看会变的地方（去掉 30 行）',
+      '看会变的地方（加回 20 行，去掉 10 行）',
+    ])
+  })
+
   test('没看全的硬塞进来也不算选了；没选、选了补行却没勾行，留在原页说明', async () => {
     const e = await setup()
     const none = await e.send(
@@ -184,8 +211,9 @@ describe('看和选', () => {
   test('没有要退回的；上次没做完的写明原件在哪；没登记文件夹的没有入口', async () => {
     const e = await setup([], { leftover: ORIGINALS })
     const { html, text } = await e.open()
+    expect(html).toContain('data-restore="none"')
     expect(text).toContain('没有要退回的')
-    expect(html).toContain(`<code>${ORIGINALS}</code>`)
+    expect(html).toContain(`>${ORIGINALS}</code>`)
     expect(html).not.toContain('data-form="restore"')
     const bot = e.f.bots.get('demo-bot')
     if (bot) delete bot.bot.root
@@ -202,6 +230,9 @@ describe('确认和写', () => {
     expect(text).toContain('补上 2 行，现在的内容都留着')
     expect(text).toContain('现在有、那一版没有的 1 行会去掉')
     expect(text).toContain('请等 bot 停下手上的活再点')
+    expect(text).toMatch(/会改 示例 demo-bot 的文件夹.*只动下面 4 个文件/)
+    expect(html).toContain('>/tmp/bots/demo-bot</code>')
+    expect(text).toContain('现在没有这个文件，会放回来')
     expect(e.f.restores).toEqual([])
     // 照确认页上的表单原样提交。
     const fields: Record<string, string[]> = {}
@@ -234,8 +265,8 @@ describe('确认和写', () => {
     const common = { files: ['skills/run.sh'], not_executable: ['skills/run.sh'], commit: null }
     e.f.restored = () => ok({ ...common, saved: 'failed', originals: ORIGINALS })
     const unsaved = await e.send(writing)
-    expect(unsaved.text).toContain('还没存成一版，稍后会自动再存')
-    expect(unsaved.html).toContain(`<code>${ORIGINALS}</code>`)
+    expect(unsaved.text).toMatch(/还没存成新的一版 ?稍后会自动再存/)
+    expect(unsaved.html).toContain(`>${ORIGINALS}</code>`)
     expect(unsaved.text).toContain('自己加上执行权限')
     e.f.restored = () => ok({ ...common, saved: 'same', originals: null })
     const same = await e.send(writing)
@@ -245,7 +276,7 @@ describe('确认和写', () => {
       ok({ ...common, saved: 'new', commit: 'c'.repeat(40), originals: ORIGINALS })
     const kept = await e.send(writing)
     expect(kept.text).toContain('换的时候 bot 又写了内容')
-    expect(kept.html).toContain(`<code>${ORIGINALS}</code>`)
+    expect(kept.html).toContain(`>${ORIGINALS}</code>`)
   })
 
   test('bot 的文件夹被挪动过：三种情况都只写原件文件夹的名字，并说明按名字去找', async () => {
@@ -259,7 +290,7 @@ describe('确认和写', () => {
     ]) {
       e.f.restored = () => result
       const { html, text } = await e.send(writing, result.ok ? 200 : 500)
-      expect(html).toContain(`<code>${originals}</code>`)
+      expect(html).toContain(`>${originals}</code>`)
       expect(text).toContain('被挪动过，请在电脑上按这个文件夹名去找')
     }
   })
@@ -297,8 +328,8 @@ describe('确认和写', () => {
       fail('failure', 'bot_restore_partial', 'x', { left: ['SOUL.md'], originals: ORIGINALS })
     const partial = await e.send(writing, 500)
     expect(partial.text).toContain('有的文件没能恢复成换之前的样子')
-    expect(partial.html).toContain('<code>SOUL.md</code>')
-    expect(partial.html).toContain(`<code>${ORIGINALS}</code>`)
+    expect(partial.html).toContain('>SOUL.md</code>')
+    expect(partial.html).toContain(`>${ORIGINALS}</code>`)
     expect(partial.text).toContain('原来没有的文件没有原件')
     e.f.restored = () => fail('retryable', 'unstable', '核对时文件一直在变')
     expect((await e.send(writing, 409)).text).toContain('没有退回')

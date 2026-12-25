@@ -39,11 +39,6 @@ const OLD_PAGES = [
   'role-new-rejected',
   'role-edit-rejected',
   'role-wake-test-rejected',
-  // 2.5
-  'bot',
-  'bot-version',
-  'bot-restore',
-  'bot-restore-confirm',
   // 2.6
   'knowledge',
   'knowledge-tier',

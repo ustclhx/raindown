@@ -1,4 +1,5 @@
 import {
+  answersState,
   type BotArchiveService,
   type BotDiffLine,
   type BotFileDiff,
@@ -12,6 +13,7 @@ import {
   type RegisteredSecrets,
   type Result,
 } from '@raindown/core'
+import type { DiffRow } from '@raindown/ui'
 import type { Context, Hono } from 'hono'
 import { statusOf } from '../ledger/routes.ts'
 import type { ListChangeModel } from './bot-list-views.tsx'
@@ -25,7 +27,6 @@ import {
   botHref,
 } from './bot-views.tsx'
 import { friendlyMessage } from './error-text.ts'
-import type { DiffRow } from './kb-review-views.tsx'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
@@ -123,9 +124,12 @@ export function createBotPages(deps: BotPagesDeps) {
     if (!shown.ok) return failed(c, '看不了这个 bot 的存档', shown.error)
     const before = c.req.query('before')
     if (before !== undefined && !COMMIT_RE.test(before)) return versionNotFound(c)
-    const [history, principals] = await Promise.all([
+    const { bot: registered } = shown.data
+    const [history, principals, all] = await Promise.all([
       bots.history(id, { limit: HISTORY_PAGE, ...(before === undefined ? {} : { before }) }),
       listPrincipals(deps.home),
+      // 能不能在平台上签收，要看别的 bot 有没有对应同一个角色。
+      registered.progress?.answers === undefined ? null : bots.list(),
     ])
     if (!history.ok && before !== undefined) {
       return statusOf(history.error.code, history.error.kind) === 404
@@ -137,6 +141,9 @@ export function createBotPages(deps: BotPagesDeps) {
         e.ok ? [[e.principal.id, e.principal.name] as const] : [],
       ),
     )
+    // 整个文件夹或这一份读不出来，不能说成角色不在了。
+    const unreadable = (id: string) =>
+      principals.dir.state === 'unsafe' || principals.entries.some((e) => !e.ok && e.id === id)
     const { files, lists: _, ...o } = shown.data
     const done = c.req.query('done')
     const model: BotDetailModel = {
@@ -159,8 +166,19 @@ export function createBotPages(deps: BotPagesDeps) {
       })),
       roles: o.bot.roles.map((r) => {
         const name = roleNames.get(r)
-        return { id: out(r), name: name === undefined ? null : out(name) }
+        return name === undefined
+          ? { id: out(r), name: null, missing: unreadable(r) ? 'unreadable' : 'gone' }
+          : { id: out(r), name: out(name), missing: null }
       }),
+      signOff:
+        all === null
+          ? null
+          : all.ok
+            ? answersState(
+                registered,
+                all.data.bots.map((b) => b.bot),
+              )
+            : 'unknown',
       history: history.ok
         ? {
             versions: history.data.versions.map(shownVersion),

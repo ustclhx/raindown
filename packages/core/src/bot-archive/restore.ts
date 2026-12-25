@@ -49,9 +49,9 @@ export type ScanContents = (
 export interface Compared {
   path: string
   old: Buffer
-  /** 现在的内容；没有，或没收进来时为 null。 */
+  /** 现在的内容；没有，或没存进来时为 null。 */
   current: Buffer | null
-  /** 这个位置现在有东西（不一定是能收的文件）。 */
+  /** 这个位置现在有东西（不一定是能存的文件）。 */
   exists: boolean
   blocked: BotRestoreBlock | null
   /** 名字像是有密钥：不给人看，也不能选。 */
@@ -64,7 +64,7 @@ export interface Look {
   files: Compared[]
 }
 
-/** 这个名字按现在的规则会不会收；历史里可能有别人手工提交的文件。 */
+/** 这个名字按现在的规则会不会存；历史里可能有别人手工提交的文件。 */
 const canHold = (path: string): boolean => {
   const names = path.split('/')
   return (
@@ -122,7 +122,7 @@ export async function look(
     if (excluded(path, false)) blocked = 'excluded'
     else if (place === 'conflict') blocked = 'path_conflict'
     else if (place === 'link') blocked = 'link'
-    // 在，却没有收进来：太大和名字不能用的逐个记着，其余是读出来不是文字。
+    // 在，却没有存进来：太大和名字不能用的逐个记着，其余是读出来不是文字。
     else if (exists && now === null) blocked = reasons.get(path) ?? 'not_text'
     else if (bytes.length > BOT_FILE_LIMIT) blocked = 'too_large'
     else if (!isText(bytes)) blocked = 'not_text'

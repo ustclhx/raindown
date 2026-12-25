@@ -15,7 +15,7 @@
         "type": "string",
         "maxLength": 4096
       },
-      "description": "不收的路径，相对 bot 的文件夹；目录以 / 结尾"
+      "description": "不存的路径，相对 bot 的文件夹；目录以 / 结尾"
     },
     "append_only": {
       "maxItems": 1000,

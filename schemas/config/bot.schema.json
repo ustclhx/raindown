@@ -21,7 +21,7 @@
     },
     "exclude": {
       "default": [],
-      "description": "不收的路径，相对 root；目录以 / 结尾",
+      "description": "不存的路径，相对 root；目录以 / 结尾",
       "maxItems": 200,
       "type": "array",
       "items": {

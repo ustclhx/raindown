@@ -12,7 +12,7 @@ export interface BotRegistration {
   name: string
   /** bot 文件夹的绝对路径；没有就是只看进度，不存档。 */
   root?: string
-  /** 不收的路径，相对 `root`；目录以 `/` 结尾。没有 `root` 时为空。 */
+  /** 不存的路径，相对 `root`；目录以 `/` 结尾。没有 `root` 时为空。 */
   exclude: string[]
   /** 只能补行的 `.md` 文件，相对 `root`：平台会把直接删掉的行补回去，整份换成旧版没有用。没有 `root` 时为空。 */
   append_only: string[]
@@ -75,7 +75,7 @@ export interface BotProgressTrial {
   closed: number
 }
 
-/** 没收的原因（D3）。 */
+/** 没存的原因（D3）。 */
 export const BOT_SKIP_REASONS = [
   'excluded',
   'hidden',
@@ -88,7 +88,7 @@ export const BOT_SKIP_REASONS = [
 export type BotSkipReason = (typeof BOT_SKIP_REASONS)[number]
 
 /**
- * 没收的一项。`hidden`、`not_text` 按目录合计（`path` 是目录，根为空串）；其余逐个文件，`count` 为 1。
+ * 没存的一项。`hidden`、`not_text` 按目录合计（`path` 是目录，根为空串）；其余逐个文件，`count` 为 1。
  * 这两种的 `count` 是上次存版时的个数：只有个数变了不另存一版，所以可能比现在少或多。
  * `secret` 另带规则名，不带内容和行文；路径本身像密钥时 `path` 为空串，只记个数。
  */
@@ -329,7 +329,7 @@ export interface BotRestorePlan {
   files: BotRestoreFile[]
   /** 那一版有、最近存下的一版没有的清单内容：退回不动平台，只列出来给本人照着改；不算进 `base`。 */
   lists: BotRestoreList[]
-  /** 上次退回没做完留下的文件夹（完整路径），原件在里面；没有为 null。 */
+  /** 以前的退回留下的文件夹（完整路径）：没做完，或做完了但原件要本人看；没有为 null。 */
   leftover: string | null
 }
 

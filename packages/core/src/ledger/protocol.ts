@@ -2085,7 +2085,7 @@ const botFields = {
   exclude: z
     .array(z.string().max(4096))
     .max(1000)
-    .meta({ description: '不收的路径，相对 bot 的文件夹；目录以 / 结尾' }),
+    .meta({ description: '不存的路径，相对 bot 的文件夹；目录以 / 结尾' }),
   append_only: z.array(z.string().max(4096)).max(1000).meta({
     description: '只能补行的 .md 文件，相对 bot 的文件夹，不支持通配符：平台会把直接删掉的行补回去',
   }),
@@ -2405,7 +2405,7 @@ export const botRestorePlanData = z
     leftover: z
       .string()
       .nullable()
-      .meta({ description: '上次退回没做完留下的文件夹，原件在里面；没有为 null' }),
+      .meta({ description: '以前的退回留下的文件夹：没做完，或做完了但原件要本人看；没有为 null' }),
   })
   .meta({
     title: 'GET /v1/bots/:id/versions/:commit/restore',

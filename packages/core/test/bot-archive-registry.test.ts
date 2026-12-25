@@ -195,7 +195,7 @@ describe('登记 bot', () => {
     expect(await rejected(w, input(w, { id: 'two', root: parent }))).toEqual(['root'])
   })
 
-  test('名称、路径、不收名单里有密钥：不写，不回显', async () => {
+  test('名称、路径、不存名单里有密钥：不写，不回显', async () => {
     const w = await world()
     const key = fakeStripeKey()
     const root = join(w.root, key)
@@ -484,7 +484,7 @@ describe('平台进度一节（add-platform-progress D1）', () => {
     expect(data(await w.archive.remove('demo-bot'))).toEqual({ id: 'demo-bot' })
   })
 
-  test('两节都写、改进度、去掉进度；没有文件夹的不能把进度也去掉，也不能写不收的名单和只能补行的文件', async () => {
+  test('两节都写、改进度、去掉进度；没有文件夹的不能把进度也去掉，也不能写不存的名单和只能补行的文件', async () => {
     const w = await world()
     const p = fakePlatform(w.root)
     const both = input(w, { progress: p.config() })

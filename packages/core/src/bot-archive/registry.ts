@@ -46,7 +46,7 @@ import type {
  *
  * 排他新建，在 `config/` 仓库只提交这一个路径，用和存档提交相同的办法固定父提交与字节；提交失败时撤回；
  * 有没提交的改动、操作期间被别人改过就停下，不碰原有内容。
- * 名称、路径、不收名单、只能补行的文件、平台上的清单与进度的命令和对照先过密钥扫描，命中就不写；新写的 `progress` 再试读一次，读不通也不写。
+ * 名称、路径、不存名单、只能补行的文件、平台上的清单与进度的命令和对照先过密钥扫描，命中就不写；新写的 `progress` 再试读一次，读不通也不写。
  *报错不回显填的内容，也不带 git 与扫描器的输出。
  */
 
@@ -316,7 +316,7 @@ async function tryProgress(
   ])
 }
 
-/** 名称、路径、不收名单、只能补行的文件、平台上的清单与进度这一节里有没有像密钥的文字；有就指出是哪一项，不回显内容。 */
+/** 名称、路径、不存名单、只能补行的文件、平台上的清单与进度这一节里有没有像密钥的文字；有就指出是哪一项，不回显内容。 */
 async function checkSecrets(o: RegistryOptions, bot: BotRegistration): Promise<Result<void>> {
   const fields: [string, string][] = [
     ['name', bot.name],
@@ -358,7 +358,7 @@ function parse(raw: unknown): Result<BotRegistration> {
     return invalid('没有保存', issuesToProblems(parsed.error.issues, raw, botFile))
   // 只在保存时查：早先存下的登记仍读得出来。
   for (const [path, what] of [
-    ['exclude', '不收的路径'],
+    ['exclude', '不存的路径'],
     ['append_only', '只能补行的文件'],
   ] as const) {
     const items = parsed.data[path]
@@ -372,7 +372,7 @@ function parse(raw: unknown): Result<BotRegistration> {
   // 写得进去就要读得回来：按最后写进文件的字节数，用读取时的同一个上限。
   if (Buffer.byteLength(render(bot)) > BOT_FILE_MAX_BYTES) {
     const [longest] = [
-      { path: 'exclude', message: '不收的名单加起来太长，请删掉几条，或改成写它们所在的目录' },
+      { path: 'exclude', message: '不存的名单加起来太长，请删掉几条，或改成写它们所在的目录' },
       { path: 'append_only', message: '只能补行的文件加起来太长，请删掉几个' },
       { path: 'lists', message: '平台上的清单写得太长，请删掉几份，或缩短命令的参数' },
     ].sort((a, b) => sizeOf(bot, b.path) - sizeOf(bot, a.path))
@@ -691,7 +691,7 @@ function keepConfirmed(
   }
 }
 
-/** 改名称、不收名单、只能补行的文件、平台上的清单、对应角色或进度；标识和文件夹不能改。写了新的进度就先试读一次。 */
+/** 改名称、不存名单、只能补行的文件、平台上的清单、对应角色或进度；标识和文件夹不能改。写了新的进度就先试读一次。 */
 export async function editBot(
   o: RegistryOptions,
   id: string,

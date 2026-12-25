@@ -127,7 +127,7 @@ interface Previous {
   manifest: BotManifest | null
 }
 
-/** 清单里除了"某个目录里有几个隐藏文件、几个不收的文件"之外的部分。 */
+/** 清单里除了"某个目录里有几个隐藏文件、几个不存的文件"之外的部分。 */
 const withoutCounts = (m: BotManifest) =>
   JSON.stringify({
     files: m.files,
@@ -693,7 +693,10 @@ class Archive implements BotArchive {
         ...result,
         saved: 'failed',
         commit: null,
-        originals: await put.data.locate(),
+        // 只放回了原来没有的文件：没有原件要留，空文件夹顺手清掉。
+        originals: writes.every((w) => w.current === null)
+          ? await put.data.clean()
+          : await put.data.locate(),
       })
     const { commit } = after.data
     if (commit !== null) await this.rememberRestored(id, commit, writes)
@@ -721,7 +724,7 @@ class Archive implements BotArchive {
       .catch(() => {})
   }
 
-  /** 过一遍密钥扫描，定下这一版有哪些文件、要写哪些、没收哪些。 */
+  /** 过一遍密钥扫描，定下这一版有哪些文件、要写哪些、没存哪些。 */
   private async nextVersion(
     { files, skips }: Collected,
     prev: Previous,
@@ -734,7 +737,7 @@ class Archive implements BotArchive {
       const old = before.get(path)
       return old === undefined || old.mode !== '100644' || old.oid !== blobObjectId(bytes, like)
     })
-    // 上一版已经写着的名字扫过了；新出现的名字（含没收的）单独扫，像密钥的不能写进清单。
+    // 上一版已经写着的名字扫过了；新出现的名字（含没存的）单独扫，像密钥的不能写进清单。
     const known = new Set([
       ...before.keys(),
       ...(prev.manifest?.skipped ?? []).map((s) => s.path),
@@ -767,7 +770,7 @@ class Archive implements BotArchive {
       }
       const rules = changedAt.get(path)
       if (rules !== undefined) {
-        // 新内容不收；上一版有的留着旧内容。
+        // 新内容不存；上一版有的留着旧内容。
         skipped.add(path, 'secret', 1, rules)
         if (before.has(path)) retained.push(path)
         continue

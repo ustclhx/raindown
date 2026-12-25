@@ -216,7 +216,7 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
   bot: [
     '把 bot 文件夹里的文字（人设、记忆、技能）按版本存下来，改坏了能看到改了什么、能取回旧的一版。',
     '- 用 bot add 登记一个文件夹；中枢每 15 分钟核对一次，文字有变才存一版。只读，不改 bot 的文件。',
-    '- 只收 Markdown 文件和技能里的文本文件；疑似含密钥的不收。用 bot show 看没收哪些、为什么。',
+    '- 只存 Markdown 文件和技能里的文本文件；疑似含密钥的不存。用 bot show 看没存哪些、为什么。',
     '- 用 bot history 看存过的版本，bot diff 看某一版改了什么，bot export 把某一版取到空文件夹。',
     '- 存档只有你本人能看，角色和 agent 都读不到。',
   ].join('\n'),
