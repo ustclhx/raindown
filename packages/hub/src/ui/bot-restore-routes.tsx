@@ -89,7 +89,13 @@ export function createBotRestorePages({
       }
     }
     return {
-      of: { id, commit, name: out(shown.data.bot.name), at: diff.data.version.at },
+      of: {
+        id,
+        commit,
+        name: out(shown.data.bot.name),
+        at: diff.data.version.at,
+        root: shown.data.bot.root === undefined ? null : out(shown.data.bot.root),
+      },
       hasLists: shown.data.bot.lists.length > 0,
     }
   }
@@ -239,7 +245,7 @@ export function createBotRestorePages({
 
   function notDone(
     c: Context,
-    of: { id: string; commit: string; name: string; at: string },
+    of: Pick<RestoreModel, 'id' | 'commit' | 'name' | 'at' | 'root'>,
     error: Failure,
   ) {
     const TITLES: Record<string, string> = {

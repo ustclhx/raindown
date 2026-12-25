@@ -5,7 +5,7 @@ import type { EventInput } from '../src/index.ts'
 import { sourceNamesOf } from '../src/outcomes/present.ts'
 import { createOutcomePreview } from '../src/outcomes/preview.ts'
 import { workspaceCreator } from '../src/workspaces/index.ts'
-import { botDetail, changed, commitOf, fakeBots, version } from './bot-fixtures.ts'
+import { BOT_PAGES, demoBots } from './bot-pages.ts'
 import { CURATOR, KB_ROLES, NORM, normDoc, proposedKb, put, research } from './kb-diff-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
@@ -52,7 +52,6 @@ export const NOT_PAGES = [
 
 export type PageWorld = Awaited<ReturnType<typeof pageWorld>>
 
-const BOT = 'demo-bot'
 const LONG_GOAL =
   '把上周收到的反馈整理成一页：哪些已经回复、哪些要改产品、哪些还不清楚，附上原文出处 https://example.test/feedback/2026/12/weekly-summary?view=all&sort=newest'
 
@@ -107,40 +106,7 @@ export async function pageWorld(port?: number) {
     clock: stepClock(at(20, 9)),
     extraRoles: KB_ROLES,
   })
-  const bots = fakeBots([
-    botDetail(BOT, {
-      bot: { name: '示例机器人', roles: ['curator'] },
-      skipped: [{ path: 'cache/tmp.bin', reason: 'too_large', count: 1 }],
-    }),
-  ])
-  bots.versions.set(BOT, [
-    version(5, [changed('MEMORY.md', 3, 1)]),
-    version(2, [changed('SOUL.md')]),
-  ])
-  bots.diffs.set(commitOf(5), [])
-  bots.plan = () => ({
-    id: BOT,
-    commit: commitOf(5),
-    base: 'base-1',
-    files: [
-      {
-        path: 'MEMORY.md',
-        state: 'differs',
-        blocked: null,
-        whole: true,
-        lines: [{ line: 1, text: '苹果', after: null }],
-        hunks: [
-          [
-            { kind: 'deleted', text: '新加的一行' },
-            { kind: 'added', text: '苹果' },
-          ],
-        ],
-        truncated: false,
-      },
-    ],
-    lists: [],
-    leftover: null,
-  })
+  const bots = demoBots()
   const u: UiEnv = await uiEnv({
     base: o,
     ...(port === undefined ? {} : { port }),
@@ -294,7 +260,6 @@ const rejected =
     if (status < 400) throw new Error(`${path} 应当被拒，实际是 ${status}`)
     return { status, html, url: null }
   }
-const RESTORE = `/ui/bots/${BOT}/versions/${commitOf(5)}/restore`
 
 const pages = (
   group: UiPage['group'],
@@ -452,23 +417,12 @@ export const PAGES: UiPage[] = [
     ],
   ]),
   ...pages('2.5', 'bot 和角色', [
-    ['bot', 'GET /ui/bots/:id', page(`/ui/bots/${BOT}`)],
-    [
-      'bot-version',
-      'GET /ui/bots/:id/versions/:commit',
-      page(`/ui/bots/${BOT}/versions/${commitOf(5)}`),
-    ],
-    ['bot-restore', 'GET /ui/bots/:id/versions/:commit/restore', page(RESTORE)],
+    ...BOT_PAGES,
     ['bot-sync-rejected', 'POST /ui/bots/:id/sync', rejected('/ui/bots/nope/sync')],
     [
       'bot-empty-rejected',
       'POST /ui/bots/:id/accept-empty',
       rejected('/ui/bots/nope/accept-empty'),
-    ],
-    [
-      'bot-restore-confirm',
-      'POST /ui/bots/:id/versions/:commit/restore',
-      posted(RESTORE, RESTORE, () => ({ do: 'review', base: 'base-1', 'mode.0': 'whole' })),
     ],
   ]),
   ...pages('2.6', '知识', [
