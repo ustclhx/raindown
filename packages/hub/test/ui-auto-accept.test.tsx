@@ -6,6 +6,7 @@ import { ProjectNames } from '../src/ui/project-names.ts'
 import { fragment } from '../src/ui/render.ts'
 import { ReportPage } from '../src/ui/report-views.tsx'
 import { AffectedGroups } from '../src/ui/role-views.tsx'
+import { inShell } from './bare-page.ts'
 import { WS } from './delivery-fixtures.ts'
 import { cliShow, signOffWordingProblems } from './no-sign-off-wording.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
@@ -312,22 +313,24 @@ test('日报页：自动完成的逐张列标题和入口，最多 10 条，写�
     tasks: { ...base.tasks, auto_accepted: { count: 12, tasks: ids } },
   }
   const html = fragment(
-    <ReportPage
-      model={{
-        date: report.date,
-        today: false,
-        report,
-        prev: null,
-        next: null,
-        latest: null,
-        reportTime: '08:30',
-        projects: new ProjectNames([]),
-        names: new Map(),
-        titles: new Map(ids.slice(1).map((id) => [id, `标题 ${id}`])),
-        questions: new Map(),
-        outcomes: new Map(),
-      }}
-    />,
+    inShell(
+      <ReportPage
+        model={{
+          date: report.date,
+          today: false,
+          report,
+          prev: null,
+          next: null,
+          latest: null,
+          reportTime: '08:30',
+          projects: new ProjectNames([]),
+          names: new Map(),
+          titles: new Map(ids.slice(1).map((id) => [id, `标题 ${id}`])),
+          questions: new Map(),
+          outcomes: new Map(),
+        }}
+      />,
+    ),
   )
   const section = html.slice(html.indexOf('data-report-auto="12"'))
   expect([...section.matchAll(/href="\/ui\/tasks\/([^"]+)">([^<]+)</g)].map((m) => m[2])).toEqual([

@@ -46,8 +46,8 @@ import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
 import { personLabel } from './task-shared.tsx'
 
 /**
- * 网页（`/ui`）。"全部提醒"页（add-m1-inbox 6.1，design D5；inbox-web spec）的地址是 `/ui/inbox`，`/ui` 跳到它
- * （add-reviewed-knowledge D16：它不再是导航项，从看板"等你"一组的页头进）。
+ * 网页（`/ui`）。"全部提醒"页（add-m1-inbox 6.1，design D5；inbox-web spec）的地址是 `/ui/inbox`，
+ * 从看板"等你"一组的页头进；`/ui` 跳到看板（redesign-web-ui D4）。
  *
  * 与 `/v1` 分开的鉴权路径：
  * - 只接受 Host 为 `127.0.0.1:<端口>` 或 `localhost:<端口>` 的请求（防 DNS rebinding），

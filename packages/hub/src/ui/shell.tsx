@@ -31,10 +31,12 @@ export async function readShell(from: {
   ])
   return {
     waiting,
-    projects: (names?.refs ?? [])
-      .filter((ref) => ref !== GLOBAL_REF)
-      .map((ref) => ({ ref, label: names?.of(ref) ?? ref }))
-      .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN')),
+    projects: names
+      ? names.refs
+          .filter((ref) => ref !== GLOBAL_REF)
+          .map((ref) => ({ ref, label: names.of(ref) }))
+          .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'))
+      : [],
   }
 }
 

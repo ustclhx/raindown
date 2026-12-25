@@ -509,8 +509,8 @@ Path=/ui/login、1 小时，登录成功后清除）：打开页面时是它自�
 
 | 接口 | 无会话 | 有效会话 | 额外校验 |
 |---|---|---|---|
-| `GET /ui` | 303 跳到 `/ui/inbox` | 303 跳到 `/ui/inbox` | Host |
-| `GET /ui/inbox`、`/ui/board` 等页面 | 401，只提示"请运行 raindown ui 登录"，不含任何内容 | 页面 | Host |
+| `GET /ui` | 303 跳到 `/ui/board` | 303 跳到 `/ui/board` | Host |
+| `GET /ui/board`、`/ui/inbox`、`/ui/reports` 等页面 | 401，只提示"请运行 raindown ui 登录"，不含任何内容 | 页面 | Host |
 | `GET /ui/login?code=` | 登录码无效或过期：401 | — | Host |
 | `GET /ui/items`（局部刷新片段） | 401 | 片段 | Host |
 | `POST /ui/items/:id/act` | 401 | 以 `user`、`via: web` 调用收件箱操作 | Host、Origin |

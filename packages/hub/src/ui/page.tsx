@@ -13,7 +13,7 @@ import { BLOCKED_LABEL } from '../inbox/words.ts'
 import { Document, SitePage } from './shell.tsx'
 
 /**
- * "全部提醒"页面（`/ui/inbox`）的服务端渲染（add-m1-inbox 6.1，design D5；导航见 add-reviewed-knowledge D16）。
+ * "全部提醒"页面（`/ui/inbox`）的服务端渲染（add-m1-inbox 6.1，design D5）。
  *
  * 只用 React 的默认转义输出动态文本，不使用 raw 或 dangerouslySetInnerHTML；
  * 不写内联脚本和内联样式（CSP 只允许 'self'），脚本与样式由 `/ui/static/` 提供。

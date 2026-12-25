@@ -75,7 +75,7 @@ export interface SectionProps extends DataAttributes {
 export function Section({ title, id, level = 2, count, action, children, ...data }: SectionProps) {
   const Heading = `h${level}` as const
   return (
-    <section id={id} className="flex min-w-0 scroll-mt-12 flex-col gap-3" {...data}>
+    <section id={id} className="flex min-w-0 flex-col gap-3" {...data}>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Heading className="text-section font-semibold text-foreground">{title}</Heading>
         {count === undefined ? null : (

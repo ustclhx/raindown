@@ -47,7 +47,7 @@ export function SignOffBar({ action, returnAction, fields, note, children }: Sig
             rows={1}
             maxLength={note.limit}
             defaultValue={note.defaultValue}
-            placeholder="备注；退回时写原因"
+            placeholder="备注（退回时写原因）"
           />
         </Field>
         <div className="flex gap-2">

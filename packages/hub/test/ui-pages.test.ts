@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { STATUSES, statusLabel } from '@raindown/ui'
 import { classesWithoutStyle } from '../../../scripts/build-ui.ts'
-import { currentOf, extraScripts, tabsOf } from './shell-html.ts'
+import { currentOf, extraScripts, navOf, tabsOf } from './shell-html.ts'
 import { NOT_PAGES, PAGES, type PageWorld, pageWorld, type Section } from './ui-pages.ts'
 
 /**
@@ -193,6 +193,18 @@ describe('检查 5：每一页', () => {
 
   test('欠账名单里都是真有的页面', () => {
     expect(OLD_PAGES.filter((n) => !PAGES.some((p) => p.name === n))).toEqual([])
+  })
+
+  test('侧栏和底部栏上等你的数量，和看板"等你"一组的一样；侧栏列出项目', async () => {
+    const { html } = await world.u.get('/ui/board')
+    const group = /data-group="waiting_you"[\s\S]*?class="count">(\d+)</.exec(html)?.[1]
+    expect(Number(group)).toBeGreaterThan(0)
+    expect([...html.matchAll(/等你 <\/span>(\d+)/g)].map((m) => m[1])).toEqual([
+      group as string,
+      group as string,
+    ])
+    const projects = navOf(html).filter((n) => n.href.startsWith('/ui/projects/'))
+    expect(projects.length).toBeGreaterThan(0)
   })
 
   test('写错会失败，并说明该怎么改', async () => {

@@ -241,6 +241,8 @@
 @layer base {
   html {
     color-scheme: light dark;
+    /* 点页内链接时，目标停在顶部条下面。 */
+    scroll-padding-top: calc(var(--height-bar) + var(--spacing-4));
   }
 
   html,

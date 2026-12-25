@@ -109,6 +109,8 @@ export function AppShell({
     )
   }
   const tab = current === 'reports' ? 'board' : current
+  // 项目自己的页面标出那个项目，不再同时标"项目"；别的页面说到某个项目时，只把它的名字加重。
+  const inProject = current === 'projects' && projects.some((p) => p.current)
   return (
     <div className="flex min-h-dvh">
       <a
@@ -134,7 +136,7 @@ export function AppShell({
               label={
                 <a
                   href={SECTIONS.projects.href}
-                  aria-current={current === 'projects' ? 'page' : undefined}
+                  aria-current={current === 'projects' && !inProject ? 'page' : undefined}
                   className={cn(navRow, 'h-control-sm text-note')}
                 >
                   {SECTIONS.projects.label}
@@ -145,7 +147,7 @@ export function AppShell({
                 <a
                   key={p.href}
                   href={p.href}
-                  aria-current={p.current ? 'true' : undefined}
+                  aria-current={p.current ? (inProject ? 'page' : 'true') : undefined}
                   className={cn(navRow, p.current && 'font-medium text-foreground')}
                 >
                   <ProjectIcon className="text-icon" />

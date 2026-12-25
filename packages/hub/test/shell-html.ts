@@ -28,11 +28,11 @@ export const tabsOf = (html: string) =>
     part(html.slice(html.indexOf('</main>')), /<nav aria-label="页面"/, '</nav>'),
     (inner) => texts(inner).at(-1) ?? '',
   )
-/** 导航标出的那一项。 */
+/** 导航标出的是哪一项；标在"项目"下面某个项目上的算"项目"。 */
 export const currentOf = (html: string) =>
   navOf(html)
     .filter((n) => n.current)
-    .map((n) => n.label)
+    .map((n) => (n.href.startsWith('/ui/projects/') ? '项目' : n.label))
 /** 位置，写成"项目 › 演示项目"；顶层页面没有上级，是空的。 */
 export const crumbsOf = (html: string) =>
   [...part(html, /<nav aria-label="位置"/, '</nav>').matchAll(/<li[\s\S]*?<\/li>/g)]

@@ -310,9 +310,9 @@ export const ReportPage: FC<{ model: ReportPageModel }> = ({ model }) => (
 /** 一份日报都还没有时的日报页。 */
 export const NoReportPage: FC<{ reportTime: string }> = ({ reportTime }) => (
   <SitePage current="reports" title="日报">
-    <PageBody>
+    <PageBody width="full">
       <EmptyState kind="empty" title="还没有日报">
-        每天 {reportTime} 会写出前一天的一份。
+        每天 {reportTime} 生成前一天的日报。
       </EmptyState>
     </PageBody>
   </SitePage>

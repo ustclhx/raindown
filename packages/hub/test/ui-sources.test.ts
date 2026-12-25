@@ -72,6 +72,7 @@ async function browser(h: DataHub) {
     return html
   }
   return {
+    cookie,
     async get(path: string) {
       const res = await fetch(`${url}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
       return {
@@ -148,7 +149,7 @@ describe('顶层导航', () => {
       ['/ui/knowledge', '知识'],
       ['/ui/projects', '项目'],
       ['/ui/tasks/new', '看板'],
-      [PROJECT, '项目'],
+      [PROJECT, 'demo'],
     ] as const
     for (const [path, current] of expected) {
       const page = await b.get(path)
@@ -704,6 +705,12 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     // 还没有日报：项目列表写明，项目页最近 7 天为空；今天的日报页现算到此刻。
     // 已有装好那天的一份（资料不足）；今天的日报页现算到此刻。
     expect((await b.get('/ui/projects')).html).toContain(`href="/ui/reports/${shift(day, -1)}"`)
+    // 导航里的"日报"打开最近的一份。
+    const latest = await fetch(`${h.hub.url}/ui/reports`, {
+      headers: { Cookie: b.cookie },
+      redirect: 'manual',
+    })
+    expect(latest.headers.get('location')).toBe(`/ui/reports/${shift(day, -1)}`)
     const live = await b.get(`/ui/reports/${day}`)
     expect(live.status).toBe(200)
     expect(visibleText(live.html)).toContain(`${day} 日报（今天到现在）`)
