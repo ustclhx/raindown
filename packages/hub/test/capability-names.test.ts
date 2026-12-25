@@ -47,7 +47,9 @@ describe('能力名只有一处', () => {
     )
     for (const cap of PRINCIPAL_CAPABILITIES) {
       const label =
-        new RegExp(`<label for="r-can-${cap}"[^>]*>([\\s\\S]*?)</label>`).exec(html)?.[1] ?? ''
+        new RegExp(`<label[^>]*><input[^>]* id="r-can-${cap}"[^>]*>([\\s\\S]*?)</label>`).exec(
+          html,
+        )?.[1] ?? ''
       expect(visibleText(label).trim().split('（')[0]).toBe(PRINCIPAL_CAPABILITY_TEXT[cap])
     }
   })
