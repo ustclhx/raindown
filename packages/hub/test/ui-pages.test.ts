@@ -26,6 +26,16 @@ const OLD_PAGES = [
   'task-done',
   'task-returned',
   'task-managed',
+  'task-new-rejected',
+  'task-claim-rejected',
+  'task-submit-rejected',
+  'task-reply-rejected',
+  'task-accept-rejected',
+  'task-evidence-rejected',
+  'task-return-rejected',
+  'task-cancel-rejected',
+  'task-retry-rejected',
+  'task-handoff-rejected',
   // 2.3
   'projects',
   'project-new',
@@ -39,17 +49,32 @@ const OLD_PAGES = [
   'report-missing',
   'outcome',
   'outcome-missing',
+  'project-new-rejected',
+  'source-new-rejected',
+  'source-edit-rejected',
+  'source-probe-rejected',
+  'source-upload-rejected',
+  'source-revoke-rejected',
+  'source-remove-rejected',
   // 2.4
   'roles',
   'role-new',
   'role',
   'role-trial',
   'role-credential',
+  'role-new-rejected',
+  'role-edit-rejected',
+  'role-wake-test-rejected',
+  'role-remove-rejected',
+  'role-revoke-rejected',
+  'role-trial-rejected',
   // 2.5
   'bot',
   'bot-version',
   'bot-restore',
   'bot-restore-confirm',
+  'bot-sync-rejected',
+  'bot-empty-rejected',
   // 2.6
   'knowledge',
   'knowledge-tier',
@@ -59,11 +84,16 @@ const OLD_PAGES = [
   'knowledge-new',
   'knowledge-patrol',
   'knowledge-review',
+  'knowledge-new-rejected',
+  'knowledge-edit-rejected',
+  'knowledge-approve-rejected',
   // 2.7
   'inbox',
   'suggestion',
   'message',
   'login',
+  'suggestion-approve-rejected',
+  'suggestion-reject-rejected',
 ]
 
 const TAB: Record<Section, string> = {
@@ -74,8 +104,11 @@ const TAB: Record<Section, string> = {
   'bot 和角色': 'bot',
 }
 const LABELS = new Set(STATUSES.map(statusLabel))
-/** 这些元素里出现状态的名称是标题、分组名或选项，不是在说哪件事的状态。 */
-const NOT_A_STATUS = /^(h[1-6]|a|button|label|option|legend|summary|title)$/
+/**
+ * 这些元素里出现状态的名称是导航、标题、分组名或选项，不是在说哪件事的状态。
+ * 链接只看它自己的字：整块都是链接的卡片里，另写一个元素放状态名称照样要查。
+ */
+const NOT_A_STATUS = /^(nav|h[1-6]|button|label|option|legend|summary|title)$/
 
 interface Found {
   h1: number
@@ -106,6 +139,7 @@ function read(html: string, old: ReadonlySet<string>): Found {
           open.length = at
           if (
             LABELS.has(node.text.trim()) &&
+            node.tag !== 'a' &&
             !inside.some((n) => n.status || NOT_A_STATUS.test(n.tag))
           )
             out.looseStatus.push(node.text.trim())
@@ -174,20 +208,20 @@ describe('检查 5：每一页', () => {
   test('页面清单和实际挂上的网页地址一一对应', () => {
     const mounted = new Set(
       world.u.ui.routes
-        .filter((r) => r.method === 'GET' && r.path.startsWith('/ui'))
-        .map((r) => `GET ${r.path}`),
+        .filter((r) => /^(GET|POST)$/.test(r.method) && r.path.startsWith('/ui'))
+        .map((r) => `${r.method} ${r.path}`),
     )
     const listed = new Set([...NOT_PAGES, ...PAGES.map((p) => p.route)])
     // 漏了：在 ui-pages.ts 的 PAGES 补一行，并配好能打开它的内容；不出整页的写进 NOT_PAGES。
     expect([...mounted].filter((r) => !listed.has(r))).toEqual([])
-    expect([...listed].filter((r) => r.startsWith('GET ') && !mounted.has(r))).toEqual([])
+    expect([...listed].filter((r) => !mounted.has(r))).toEqual([])
     expect(new Set(PAGES.map((p) => p.name)).size).toBe(PAGES.length)
   })
 
   test.each(PAGES.map((p) => [p.name, p] as const))('%s', async (name, page) => {
     const { status, html } = await page.open(world)
     expect(status).toBeLessThan(500)
-    if (!/missing|message|login/.test(name)) expect(status).toBe(200)
+    if (!/missing|message|login|rejected/.test(name)) expect(status).toBe(200)
     expect(problems(page, html, old, OLD_PAGES)).toEqual([])
   })
 
@@ -225,6 +259,10 @@ describe('检查 5：每一页', () => {
     expect(at('</main>', '<div data-legacy=""></div></main>')).toContain('还有 data-legacy')
     expect(at('</main>', '<p class="task-page">x</p></main>')).toContain('旧样式的类 task-page')
     expect(at('</main>', '<span>进行中</span></main>')).toContain('直接写了状态“进行中”')
+    expect(at('</main>', '<a href="/x"><b>标题</b><span>失败</span></a></main>')).toContain(
+      '直接写了状态“失败”',
+    )
+    expect(at('</main>', '<a href="/x">失败</a></main>')).toBe('')
     expect(at('</main>', '<h2>进行中</h2><b data-status="doing">进行中</b></main>')).toBe('')
     expect(problems({ ...none, section: '项目' }, html, old, []).join()).toContain('应当是“项目”')
     expect(problems(none, html, old, ['report-none'])).toEqual(['已经换完：从 OLD_PAGES 里删掉它'])
