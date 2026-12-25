@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test'
+import { compile } from '@tailwindcss/node'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { buildCss, buildJs, scopeLayers } from '../../../scripts/build-ui.ts'
+import {
+  buildCss,
+  buildJs,
+  classesWithoutStyle,
+  scopeLayers,
+  THEME_CSS,
+} from '../../../scripts/build-ui.ts'
 import {
   Alert,
   AlertDialog,
@@ -20,6 +27,7 @@ import {
   TableRow,
   Textarea,
 } from '../src/index.ts'
+import { MARKS } from '../src/marks.ts'
 
 const html = (node: ReactNode) => renderToStaticMarkup(node)
 const options = [
@@ -120,6 +128,47 @@ describe('服务端出的内容', () => {
       ),
     ).toMatch(/<section aria-label="用量" tabindex="0"/i)
     expect(html(<Alert variant="danger" title="没有保存成" />)).toContain('role="alert"')
+  })
+})
+
+describe('按所选项显示', () => {
+  test('下拉、单选、勾选的记号都落在选中的那个元素上', () => {
+    const h = html(
+      <>
+        <Select name="a" options={[{ value: 'x', label: '甲', mark: ['push', 'daily'] }]} />
+        <RadioGroup name="b" legend="乙" options={[{ value: 'y', label: '乙', mark: 'probe' }]} />
+        <Checkbox name="c" label="丙" mark="external" />
+      </>,
+    )
+    expect(h).toMatch(/<option [^>]*data-mark="push daily"/)
+    expect(h).toMatch(/<input [^>]*type="radio"[^>]*data-mark="probe"/)
+    expect(h).toMatch(/<input [^>]*type="checkbox"[^>]*data-mark="external"/)
+    expect(html(<Checkbox name="c" label="丙" />)).not.toContain('data-mark')
+  })
+
+  test('每个记号都有两个写法；不认识 :has() 的浏览器里整条不生效，字段照样看得见', async () => {
+    const classes = MARKS.flatMap((m) => [`with-${m}:hidden`, `without-${m}:hidden`])
+    // 报错时：在 theme.css 末尾给这个记号补上 with-、without- 两段。
+    expect(await classesWithoutStyle(classes)).toEqual([])
+    const compiler = await compile(await Bun.file(THEME_CSS).text(), {
+      base: `${import.meta.dir}/../src/styles`,
+      onDependency: () => {},
+    })
+    const both = 'with-external:without-task-create:hidden'
+    const css = compiler.build([...classes, both]).replace(/\s+/g, ' ')
+    const guarded = css.slice(css.indexOf('@supports selector(:has(*)) {'))
+    const chosen = (m: string) => `:has(:checked[data-mark~="${m}"])`
+    for (const m of MARKS) {
+      const scope = m === 'lines' ? '[data-file]' : 'form'
+      expect(guarded).toContain(`.with-${m}\\:hidden:is(${scope}${chosen(m)} *) { display: none; }`)
+      expect(guarded).toContain(
+        `.without-${m}\\:hidden:is(${scope}:not(${chosen(m)}) *) { display: none; }`,
+      )
+    }
+    // 叠着写时看的是同一张表单，不要求两张套在一起。
+    expect(guarded).toContain(
+      `:is(form${chosen('external')} *):is(form:not(${chosen('task-create')}) *) { display: none; }`,
+    )
   })
 })
 

@@ -3,10 +3,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '../cn.ts'
 import type { NativeElement, NativeSelectElement } from '../dom.ts'
 import { CheckIcon, SelectIcon } from '../icons.tsx'
+import { type Marked, markAttribute } from '../marks.ts'
 import type { useControl } from './field.tsx'
 import { controlLook } from './input.tsx'
 
-export interface SelectOption {
+export interface SelectOption extends Marked {
   /** 提交的值；"不指定"用空字符串。 */
   value: string
   label: string
@@ -29,7 +30,7 @@ const look = (size: Size = 'default') =>
 
 const isGroup = (o: SelectOption | SelectGroup): o is SelectGroup => 'options' in o
 const option = (o: SelectOption) => (
-  <option key={o.value} value={o.value} disabled={o.disabled}>
+  <option key={o.value} value={o.value} disabled={o.disabled} {...markAttribute(o.mark)}>
     {o.label}
   </option>
 )

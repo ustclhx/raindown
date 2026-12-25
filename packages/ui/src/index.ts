@@ -37,6 +37,7 @@ export {
 } from './components/table.tsx'
 export { Textarea, type TextareaProps } from './components/textarea.tsx'
 export * from './icons.tsx'
+export type { Mark, Marked } from './marks.ts'
 export {
   AppShell,
   type AppShellProps,

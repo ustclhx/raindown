@@ -263,3 +263,191 @@
     -webkit-font-smoothing: antialiased;
   }
 }
+
+/*
+ * 按所选项显示（用法见 `src/marks.ts`）：表单里选中了（或没选中）带某个记号的选项时才生效。
+ * 可以叠着写，如 `with-external:without-task-create:hidden`。
+ * 都包在 `@supports` 里：不认识 `:has()` 的浏览器里整条不生效，该填的都看得见。
+ */
+@custom-variant with-push {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="push"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-push {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="push"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-probe {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="probe"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-probe {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="probe"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-daily {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="daily"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-daily {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="daily"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-measure {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="measure"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-measure {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="measure"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-threshold {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="threshold"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-threshold {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="threshold"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-external {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="external"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-external {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="external"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-task-create {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="task-create"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-task-create {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="task-create"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-research {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="research"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-research {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="research"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-wake {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="wake"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-wake {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="wake"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-wake-url {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="wake-url"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-wake-url {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="wake-url"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-wake-command {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="wake-command"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-wake-command {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="wake-command"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-secret {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="secret"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-secret {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="secret"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-lines {
+  @supports selector(:has(*)) {
+    &:is([data-file]:has(:checked[data-mark~="lines"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-lines {
+  @supports selector(:has(*)) {
+    &:is([data-file]:not(:has(:checked[data-mark~="lines"])) *) {
+      @slot;
+    }
+  }
+}
