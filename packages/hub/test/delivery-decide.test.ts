@@ -24,6 +24,7 @@ import {
   createUiSessions,
   renderTelegramMessage,
   toOutbound,
+  uiSessionsPath,
 } from '../src/index.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import { askedSeq } from './asked-seq.ts'
@@ -475,7 +476,7 @@ describe('收件箱', () => {
     const q = await deliveryQuestion(e)
     const PORT = 47_125
     const HOST = `127.0.0.1:${PORT}`
-    const sessions = createUiSessions()
+    const sessions = createUiSessions({ path: uiSessionsPath(e.home) })
     const ui = createHubApp({
       token: testToken,
       mount: [

@@ -34,6 +34,7 @@ import { Board, type BoardModel, BoardPage, LoginPage, type UiItem } from './pag
 import type { ProgressReader } from './progress-board.ts'
 import { loadProjectNames } from './project-names.ts'
 import { fragment, page } from './render.ts'
+import { rememberPage, takePage } from './return-page.ts'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
@@ -350,25 +351,30 @@ export function createUiApp(deps: UiAppDeps): Hono {
     return c.body(ICON_SVG, 200, { 'Content-Type': 'image/svg+xml' })
   })
 
-  app.get('/login', (c) => {
-    const redeemed = deps.sessions.redeem(c.req.query('code') ?? '')
+  app.get('/login', async (c) => {
+    const redeemed = await deps.sessions.redeem(c.req.query('code') ?? '')
     if (!redeemed) return c.html(page(<LoginPage reason="invalid" />), 401)
     // 换发会话：旧会话（如果有）立即作废。
-    deps.sessions.revoke(session(c))
+    await deps.sessions.revoke(session(c))
     setCookie(c, SESSION_COOKIE, redeemed.session, {
       path: '/ui',
       httpOnly: true,
       sameSite: 'Strict',
       maxAge: Math.floor(SESSION_TTL_MS / 1000),
     })
-    // 303 跳到 /ui，登录码不留在地址栏与历史记录中。
-    return c.redirect('/ui', 303)
+    // 303 跳回原来那一页（没有就到 /ui），登录码不留在地址栏与历史记录中。
+    return c.redirect(takePage(app, c), 303)
   })
 
-  /** 没有有效会话：清掉失效的 cookie，只提示登录，不含任何条目或任务内容。 */
+  /**
+   * 没有有效会话：清掉失效的 cookie，记下登录后要回的页面，只提示登录，不含任何条目或任务内容。
+   * 提交表单时写明这次操作没有生效。
+   */
   const login = (c: Context) => {
     if (session(c) !== undefined) deleteCookie(c, SESSION_COOKIE, { path: '/ui' })
-    return c.html(page(<LoginPage reason="missing" />), 401)
+    rememberPage(app, c)
+    const reason = c.req.method === 'GET' ? 'missing' : 'not_done'
+    return c.html(page(<LoginPage reason={reason} />), 401)
   }
 
   // 原地址 `/ui`（登录后落脚的地方、旧书签）跳到全部提醒页。
@@ -390,7 +396,15 @@ export function createUiApp(deps: UiAppDeps): Hono {
     if (port === undefined || !sameOrigin(c, port)) {
       return uiError(c, 403, 'origin_denied', '请求来源不被允许')
     }
-    if (!authed(c)) return uiError(c, 401, 'unauthorized', '会话无效，请运行 raindown ui 重新登录')
+    if (!authed(c)) {
+      rememberPage(app, c)
+      return uiError(
+        c,
+        401,
+        'unauthorized',
+        '登录已失效，这次操作没有生效。请在终端运行 raindown ui 登录，再做一次',
+      )
+    }
     let body: unknown
     try {
       body = await c.req.json()
@@ -527,12 +541,12 @@ export function createUiApp(deps: UiAppDeps): Hono {
     }
   }
 
-  app.post('/logout', (c) => {
+  app.post('/logout', async (c) => {
     const port = deps.port()
     if (port === undefined || !sameOrigin(c, port)) {
       return uiError(c, 403, 'origin_denied', '请求来源不被允许')
     }
-    deps.sessions.revoke(session(c))
+    await deps.sessions.revoke(session(c))
     deleteCookie(c, SESSION_COOKIE, { path: '/ui' })
     return c.redirect('/ui', 303)
   })

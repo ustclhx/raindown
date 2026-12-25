@@ -6,6 +6,7 @@ import {
   createUiLoginCodeRoutes,
   createUiSessions,
   type UiAppDeps,
+  uiSessionsPath,
 } from '../src/index.ts'
 import { createTrialService } from '../src/principals/trial.ts'
 import { deliveryEnv, type Env } from './delivery-fixtures.ts'
@@ -54,7 +55,7 @@ export async function uiEnv(
   const setStopping = (on: boolean) => {
     stopping = on
   }
-  const sessions = createUiSessions()
+  const sessions = createUiSessions({ path: uiSessionsPath(e.home) })
   const ui = createHubApp({
     token: testToken,
     mount: [

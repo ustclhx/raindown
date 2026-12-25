@@ -158,7 +158,7 @@
       } else {
         const message =
           res.status === 401
-            ? '会话已失效，请在终端运行 raindown ui 重新登录'
+            ? '登录已失效，这次操作没有生效。请在终端运行 raindown ui 登录，再做一次'
             : doc?.error?.message || `操作失败（HTTP ${res.status}）`
         setBusy(card, button, false)
         setStatus(card, message, 'error')

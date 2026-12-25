@@ -119,7 +119,7 @@ import { createSuggestionRoutes } from '../suggestions/routes.ts'
 import { createSuggestionService } from '../suggestions/service.ts'
 import { createUiApp, createUiLoginCodeRoutes } from '../ui/app.tsx'
 import { loadUiAssets } from '../ui/assets.ts'
-import { createUiSessions } from '../ui/sessions.ts'
+import { createUiSessions, uiSessionsPath } from '../ui/sessions.ts'
 import { createWakeService, type WakeService } from '../wake/service.ts'
 import { createWorkerReportRoutes } from '../worker-report/routes.ts'
 import { createWorkspaceRoutes, workspaceCreator } from '../workspaces/index.ts'
@@ -318,8 +318,12 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let prSubscriptions: ReturnType<typeof createPrSubscriptionReactor> | undefined
   let prWatcher: PrWatcher | undefined
   let prPassthrough: ReturnType<typeof createPrPassthrough> | undefined
-  // Web 页面（6.1）：会话只在内存中；Host 校验需要实际监听的端口，启动成功后才填入。
-  const uiSessions = createUiSessions({ now: () => clock.now() })
+  // Web 页面（6.1）：会话在打开账本时从状态文件读回；Host 校验需要实际监听的端口，启动成功后才填入。
+  const uiSessions = createUiSessions({
+    path: uiSessionsPath(options.home),
+    now: () => clock.now(),
+    logger,
+  })
   const activeLedgerFor = () => {
     if (!ledger) throw new Error('账本尚未打开')
     return ledger
@@ -350,6 +354,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const token = await ensureHubToken(options.home)
       if (token.ok) redactor.add('state/hub.token', token.data)
       await secrets.reload()
+      await uiSessions.load()
       stop.throwIfAborted()
       // 采样数据文件：开始接请求之前打开，并先清除一次（补上停机期间到期的）。
       observations = await openObservations(observationsPath(options.home), {
