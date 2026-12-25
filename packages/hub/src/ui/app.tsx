@@ -40,7 +40,7 @@ import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
 import { mountSuggestionPages } from './suggestion-routes.tsx'
 import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
-import { personLabel } from './task-views.tsx'
+import { personLabel } from './task-shared.tsx'
 
 /**
  * 网页（`/ui`）。"全部提醒"页（add-m1-inbox 6.1，design D5；inbox-web spec）的地址是 `/ui/inbox`，`/ui` 跳到它

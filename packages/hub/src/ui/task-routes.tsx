@@ -71,6 +71,7 @@ import {
 import { USER_CALLER } from '../principals/caller.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
+import { type BoardCard, BoardPage } from './board-views.tsx'
 import { friendlyMessage } from './error-text.ts'
 import {
   BOARD_LAYOUT_COOKIE,
@@ -87,34 +88,33 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import { readKbSnapshot, taskKnowledgeView } from './knowledge-read.ts'
+import { type NewTaskModel, NewTaskPage } from './new-task-views.tsx'
 import { type OutcomePages, suggestionGoal } from './outcome-routes.tsx'
 import { mergeProgress, type ProgressReader } from './progress-board.ts'
 import type { TaskProgress } from './progress-views.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import { page } from './render.ts'
+import {
+  MessagePage,
+  type PageError,
+  personLabel,
+  type RoleNames,
+  taskHref,
+} from './task-shared.tsx'
 import { managedResult, taskStory } from './task-story.ts'
 import {
   type BlockedInfo,
-  type BoardCard,
-  BoardPage,
   type ContextRef,
   type DecisionDraft,
   type EvidenceModel,
   type HandoffModel,
-  MessagePage,
-  type NewTaskModel,
-  NewTaskPage,
-  type PageError,
-  personLabel,
   type ReviewLine,
   type ReviewSection,
   type ReviewTaskInfo,
-  type RoleNames,
   type SubmitFormModel,
   type TaskKnowledgeView,
   TaskPage,
   type TaskPageModel,
-  taskHref,
 } from './task-views.tsx'
 import { webWording } from './wording.tsx'
 

@@ -74,7 +74,7 @@ import {
   type WriterChoice,
 } from './source-views.tsx'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type PageError } from './task-views.tsx'
+import { MessagePage, type PageError } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**

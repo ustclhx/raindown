@@ -46,7 +46,7 @@ import { loadProjectNames } from './project-names.ts'
 import { page } from './render.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type PageError, personLabel, taskHref } from './task-views.tsx'
+import { MessagePage, type PageError, personLabel, taskHref } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**

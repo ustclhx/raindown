@@ -19,7 +19,7 @@ import { ProjectOutcomes, type ProjectOutcomesModel } from './outcome-views.tsx'
 import { AbsoluteTime, Crumbs, Shell, Time } from './page.tsx'
 import { GLOBAL_REF, projectId } from './project-names.ts'
 import { textareaValue } from './render.ts'
-import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
+import { ErrorBanner, type PageError, TopBar } from './task-shared.tsx'
 
 /**
  * 项目列表、项目页、数据源页（add-observations-and-triage D18；task-board-web "顶层导航""项目页与数据源页"）。

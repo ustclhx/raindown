@@ -19,7 +19,7 @@ import type { DecisionLine, DecisionPresence } from '../outcomes/preview.ts'
 import { outcomePagePath, projectPagePath } from '../reports/outcomes.ts'
 import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
 import { SUGGESTION_STATE_TEXT } from './suggestion-views.tsx'
-import { TopBar } from './task-views.tsx'
+import { TopBar } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**

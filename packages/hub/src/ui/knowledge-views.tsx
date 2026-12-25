@@ -15,7 +15,7 @@ import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
 import { textareaValue } from './render.ts'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
-import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
+import { ErrorBanner, type PageError, TopBar } from './task-shared.tsx'
 
 /**
  * 知识页（add-reviewed-knowledge D16；task-board-web"知识页""知识页的新建、编辑与整理入口"）。

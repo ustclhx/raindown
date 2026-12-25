@@ -86,7 +86,7 @@ import { absoluteTime, kbEntryHref } from './page.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import { page } from './render.ts'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type PageError, personLabel } from './task-views.tsx'
+import { MessagePage, type PageError, personLabel } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**

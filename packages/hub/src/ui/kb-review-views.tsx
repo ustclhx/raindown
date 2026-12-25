@@ -3,7 +3,7 @@ import { type FC, Fragment } from 'react'
 import { KB_HOME } from './knowledge-views.tsx'
 import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
 import { type SuggestionState, suggestionHref } from './suggestion-views.tsx'
-import { ErrorBanner, type PageError, TopBar, taskHref } from './task-views.tsx'
+import { ErrorBanner, type PageError, TopBar, taskHref } from './task-shared.tsx'
 
 /**
  * 审一份知识修改（add-reviewed-knowledge D5、D16；task-board-web"审知识差异只批或驳"）。

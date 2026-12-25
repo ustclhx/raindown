@@ -27,7 +27,7 @@ import { Crumbs, KB_PATROL, Shell } from './page.tsx'
 import { ReportProgressLines } from './progress-views.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { reportAnchor, sourceHref } from './source-views.tsx'
-import { external, TopBar, taskHref } from './task-views.tsx'
+import { external, TopBar, taskHref } from './task-shared.tsx'
 
 /**
  * 日报页 `/ui/reports/<日期>`（add-observations-and-triage D16、D18）：按项目分节显示程序算出的日报。

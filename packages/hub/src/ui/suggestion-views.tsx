@@ -1,7 +1,7 @@
 import type { FC, ReactNode } from 'react'
 import { Crumbs, Shell, Time } from './page.tsx'
 import { projectHref } from './source-views.tsx'
-import { ErrorBanner, type PageError, TopBar, taskHref } from './task-views.tsx'
+import { ErrorBanner, type PageError, TopBar, taskHref } from './task-shared.tsx'
 
 /**
  * 建议页（add-observations-and-triage D13、D18；task-board-web"日报页与建议页"）。
@@ -396,42 +396,3 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
     </Shell>
   )
 }
-
-/** 看板"等你"里的建议卡片（D18）：目标、项目、谁提的，链接到建议页。 */
-export interface SuggestionCard {
-  id: string
-  workspace: string
-  /** 项目名称。 */
-  project: string
-  /** 目标（一行）；带外部内容的为 null，卡片上只写固定说明。 */
-  goal: string | null
-  by: string
-  created_at: string
-}
-
-export const SuggestionCardView: FC<{ card: SuggestionCard; now: number }> = ({ card, now }) => (
-  <article
-    className="task-card col-waiting_you kind-suggestion"
-    data-suggestion-id={card.id}
-    data-column="waiting_you"
-    data-workspace={card.workspace}
-  >
-    <h3 className="title">
-      <a href={suggestionHref(card.id)}>{card.goal ?? '含外部内容的建议，点开看全文'}</a>
-    </h3>
-    <div className="meta">
-      <span className="ws">{card.project}</span>
-      <span className="tag">待批的建议</span>
-      {card.goal === null ? (
-        <span className="tag external" data-external="true" data-badge="external">
-          含外部内容
-        </span>
-      ) : null}
-      <span className="who">{card.by} 提的</span>
-      <Time iso={card.created_at} now={now} />
-    </div>
-    <a className="btn primary small" href={suggestionHref(card.id)}>
-      去处理
-    </a>
-  </article>
-)

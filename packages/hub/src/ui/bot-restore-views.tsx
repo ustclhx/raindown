@@ -17,7 +17,7 @@ import { RestoreLists } from './bot-list-views.tsx'
 import { BOTS_ANCHOR, botHref, restoreHref, versionHref } from './bot-views.tsx'
 import { DiffLines, type DiffRow } from './kb-review-views.tsx'
 import { AbsoluteTime, Crumbs, Shell } from './page.tsx'
-import { TopBar } from './task-views.tsx'
+import { TopBar } from './task-shared.tsx'
 import { WebText } from './wording.tsx'
 
 /**

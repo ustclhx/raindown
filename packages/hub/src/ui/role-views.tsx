@@ -31,7 +31,7 @@ import { BotsSection, type BotsSectionModel } from './bot-views.tsx'
 import { AbsoluteTime, Shell, Time } from './page.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
-import { ErrorBanner, type PageError, STATUS_LABEL, TopBar, taskHref } from './task-views.tsx'
+import { ErrorBanner, type PageError, STATUS_LABEL, TopBar, taskHref } from './task-shared.tsx'
 import { WebText } from './wording.tsx'
 
 /**

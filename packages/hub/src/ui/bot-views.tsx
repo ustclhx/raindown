@@ -20,7 +20,7 @@ import { type FC, Fragment } from 'react'
 import { type ListChangeModel, ListChanges, ListsSection } from './bot-list-views.tsx'
 import { DiffLines, type DiffRow } from './kb-review-views.tsx'
 import { AbsoluteTime, Crumbs, Shell, Time } from './page.tsx'
-import { TopBar } from './task-views.tsx'
+import { TopBar } from './task-shared.tsx'
 import { WebText } from './wording.tsx'
 
 /**

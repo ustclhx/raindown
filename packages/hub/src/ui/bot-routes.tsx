@@ -29,7 +29,7 @@ import { friendlyMessage } from './error-text.ts'
 import type { DiffRow } from './kb-review-views.tsx'
 import { page } from './render.ts'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type PageError } from './task-views.tsx'
+import { MessagePage, type PageError } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**
