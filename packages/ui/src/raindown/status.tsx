@@ -67,6 +67,9 @@ const STATUS = {
   stuck: { label: '卡住', glyph: 'alert', tone: 'danger' },
   failed: { label: '失败', glyph: 'cross', tone: 'danger' },
   cancelled: { label: '已取消', glyph: 'stopped', tone: 'neutral' },
+  // 等电脑空出来的托管任务；平台上还没动的事
+  queued: { label: '排队', glyph: 'dashed', tone: 'neutral' },
+  not_started: { label: '还没开始', glyph: 'dashed', tone: 'neutral' },
   // 建议和知识修改；待批的是 `waiting`
   approved: { label: '已批准', glyph: 'check', tone: 'done' },
   rejected: { label: '已驳回', glyph: 'stopped', tone: 'neutral' },

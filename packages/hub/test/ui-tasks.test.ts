@@ -531,7 +531,7 @@ describe('交结果表单', () => {
     // 只缺结论时同样 422，问题标在结论旁。
     const blank = await e.webSubmit(task.id, { _summary: '  ' })
     expect(blank.status).toBe(422)
-    expect(fieldHtml(blank.html, '_summary')).toContain('field-problems')
+    expect(fieldHtml(blank.html, '_summary')).toContain('data-problems')
     expect(fieldHtml(blank.html, 'output')).toContain('见共享文档第三节')
   })
 
