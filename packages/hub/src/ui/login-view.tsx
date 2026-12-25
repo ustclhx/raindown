@@ -8,12 +8,12 @@ const DAYS = SESSION_TTL_MS / (24 * 60 * 60 * 1000)
 const LOGIN_TEXT = {
   /** 打开页面时没有登录。 */
   missing: {
-    title: '请运行 raindown ui 登录',
+    title: '需要登录',
     how: '在运行 Raindown 的这台电脑上打开终端，输入下面这条命令并按回车。浏览器会自动打开并登录。',
   },
   /** 提交了操作，但没有登录。 */
   not_done: {
-    title: '请运行 raindown ui 登录',
+    title: '需要重新登录',
     how: '在运行 Raindown 的这台电脑上打开终端，输入下面这条命令并按回车。浏览器会自动打开并登录。',
   },
   /** 登录链接用过了、过期了，或不完整。 */

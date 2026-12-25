@@ -37,7 +37,7 @@ export async function actOnInbox(
     return fail('failure', 'not_found', '收件箱条目不存在')
   }
   if (actor !== 'user' && item.created_by !== actor) {
-    return fail('failure', 'user_only', '只能忽略自己发起的条目')
+    return fail('failure', 'user_only', '只能收起自己发起的提醒')
   }
   if (item.state === 'closed') return fail('failure', 'item_closed', '收件箱条目已关闭')
   const { action, text } = input

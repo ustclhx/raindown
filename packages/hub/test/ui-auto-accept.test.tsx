@@ -245,7 +245,7 @@ test('只在等自动检查：写"自动检查中"、不算等你；没通过后
     describeAffected(affected),
     visibleText(fragment(<AffectedGroups affected={affected} />)),
   ]) {
-    expect(list).toContain('已交结果，正在检查或等你验收')
+    expect(list).toContain('已交结果，正在检查或等你签收')
     expect(list).not.toContain('等验收')
   }
 

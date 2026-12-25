@@ -95,7 +95,7 @@ test('五类各提醒一次：写明哪个 bot、哪个文件；第二天还在�
     ],
     [
       alert('stale', { kind: 'stale', last_success_at: null }),
-      /示例机器人（demo-bot）.*没有核对成功/,
+      /示例机器人（demo-bot）.*存档一直没成功/,
     ],
     [
       alert('list', {

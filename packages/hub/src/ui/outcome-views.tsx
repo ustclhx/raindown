@@ -36,7 +36,7 @@ import { outcomePagePath, projectPagePath } from '../reports/outcomes.ts'
 import { kbEntryHref } from './page.tsx'
 import { SitePage } from './shell.tsx'
 import { MissingPage, Quiet } from './source-parts.tsx'
-import type { SUGGESTION_STATE_TEXT } from './suggestion-views.tsx'
+import type { SuggestionState } from './suggestion-views.tsx'
 import { webWording } from './wording.tsx'
 
 /**
@@ -411,8 +411,8 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
         <Section title="相关的任务" data-section="tasks">
           {model.tasks.length === 0 ? (
             <Quiet data-empty="tasks">
-              这份目标生效时，决策的出处里没有写任务。下次在生效之前把 <code>task:任务编号</code>{' '}
-              写进决策的出处，就能在这里和任务页之间互相点到。
+              还没有关联的任务。以后写决策时，在成效目标生效之前往“出处”里填上任务编号，格式是{' '}
+              <code>task:任务编号</code>，就能从这里直接点过去。
             </Quiet>
           ) : (
             <ItemRows>
@@ -463,7 +463,7 @@ export interface TaskSuggestionLine {
   id: string
   /** 要做的事；含外部内容时为 null（在建议页看全文）。 */
   goal: string | null
-  state: keyof typeof SUGGESTION_STATE_TEXT
+  state: SuggestionState
   at: string
 }
 

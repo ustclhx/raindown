@@ -54,7 +54,7 @@ export interface BoardModel {
   progress?: BoardProgress | null
   /** 未关闭的提醒条数（"全部提醒（n）"，没有时也显示）。 */
   reminders: number
-  /** 四列放不下时显示哪一组（`?group=`）；没指定为 null。 */
+  /** 并排放不下时显示哪一组（`?group=`）；没指定为 null。 */
   group: WorkColumn | null
   /** 清单右边显示的一条；`asked` 是地址里点名要看的，窄屏上只显示它。 */
   pane: { item: PaneItem | null; asked: boolean }
@@ -63,7 +63,7 @@ export interface BoardModel {
 
 const LAYOUT_LABEL: Record<BoardLayout, string> = {
   list: '清单',
-  columns: '四列',
+  columns: '按状态',
   projects: '按项目',
 }
 
@@ -180,7 +180,7 @@ const groupsOf = (from: Parameters<typeof itemsIn>[1]): Groups => ({
   done: itemsIn('done', from),
 })
 
-/** 四列：等你在最上面一行一条，下面三列；放不下三列时一次看一组，用链接切换。 */
+/** 按状态：等你在最上面一行一条，下面三列；放不下三列时一次看一组，用链接切换。 */
 const ColumnsLayout: FC<{ model: BoardModel; groups: Groups; incomplete: boolean }> = ({
   model,
   groups,

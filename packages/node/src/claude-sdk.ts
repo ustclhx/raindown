@@ -1353,8 +1353,8 @@ export function createClaudeSdkExecutor(options: ClaudeSdkExecutorOptions): Exec
           }
           if (head) {
             // 用户答复的那条审批已经不在了（例如被 Claude 中止）：不能套到用户没见过的请求上，
-            // 文字照常推给 Claude，然后重新上报当前队首。
-            if (reply.kind === 'text' && text) input.push(userMessage(renderReply(reply)))
+            // 文字和驳回的理由照常推给 Claude，然后重新上报当前队首。
+            if (reply.kind !== 'approve' && text) input.push(userMessage(renderReply(reply)))
             status(
               `回复 ${reply.reply_id}（${reply.kind}）对应的审批已失效，重新上报待审批的 ${head.toolName}`,
             )

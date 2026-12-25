@@ -133,7 +133,7 @@ export type BotSyncFailure = (typeof BOT_SYNC_FAILURES)[number]
 
 /** 核对状态（`state/bot-archive.json` 里的一项，D6）；时间是 ISO 8601。 */
 export interface BotSyncStatus {
-  /** 第一次核对的时间：从来没成功过时，从它起算超过一天没核对成功。 */
+  /** 第一次核对的时间：从来没成功过时，从它起算超过一天存档没成功。 */
   first_attempt_at: string | null
   last_attempt_at: string | null
   last_success_at: string | null
@@ -215,7 +215,7 @@ export interface BotVersion {
   at: string
   files: BotVersionFile[]
   lists: BotListChange[]
-  /** 这一版是退回来的；不是、或说不清时为 null。 */
+  /** 这一版是恢复出来的；不是、或说不清时为 null。 */
   restored_from: BotRestoredFrom | null
 }
 
@@ -242,7 +242,7 @@ export interface BotSyncOutcome {
 
 /**
  * 日报用的异常（D7）；`key` 用来和上一份日报比出新出现的：删除与脚本带版本号（连着两天各删一次是两件事），
- * 疑似密钥、没核对成功与没读到清单只要还是同一件事就不变。`key` 里不放路径原文，用摘要。
+ * 疑似密钥、存档没成功与没读到清单只要还是同一件事就不变。`key` 里不放路径原文，用摘要。
  */
 export interface BotAlert {
   key: string
@@ -266,7 +266,7 @@ export interface BotArchive {
   edit(id: string, edit: BotEdit): Promise<Result<BotRegistration>>
   /** 只移除登记，不动存档。 */
   remove(id: string): Promise<Result<{ id: string }>>
-  /** 核对一次并记下状态；没有登记文件夹的返回 `bot_not_archived`；`acceptEmpty` 是本人确认"确实清空了"。 */
+  /** 核对一次并记下状态；没有登记文件夹的返回 `bot_not_archived`；`acceptEmpty` 是本人确认"是我清空的"。 */
   sync(id: string, o?: { acceptEmpty?: boolean }): Promise<Result<BotSyncOutcome>>
   /** 新的在前；`before` 是上一页最后一版的提交。 */
   history(
@@ -284,7 +284,7 @@ export interface BotArchive {
     to: string,
     commit?: string,
   ): Promise<Result<{ commit: string; files: number; bytes: number }>>
-  /** 某一版和现在的文件夹比，列出能退回什么；不写、不提交。写了 `path` 只给这一个文件，差异给全。 */
+  /** 某一版和现在的文件夹比，列出能恢复什么；不写、不提交。写了 `path` 只给这一个文件，差异给全。 */
   restorePlan(id: string, commit: string, o?: { path?: string }): Promise<Result<BotRestorePlan>>
   /** 把选中的文件放回去；`base` 是看的时候的那一个，对不上返回 `bot_changed`。 */
   restore(
@@ -294,7 +294,7 @@ export interface BotArchive {
   /** 照这个写法读一次清单，给本人看会存下什么；不保存任何东西。有一份读不到就返回 `invalid_bot`。 */
   tryLists(lists: BotList[]): Promise<Result<BotListTrial[]>>
   /**
-   * [from, to) 里存下的版本引出的异常（含这期间出现又消失的疑似密钥），加上此刻仍在的疑似密钥、超过一天没核对成功与超过一天没读到的清单；
+   * [from, to) 里存下的版本引出的异常（含这期间出现又消失的疑似密钥），加上此刻仍在的疑似密钥、超过一天存档没成功与超过一天没读到的清单；
    * 读不出来返回错误，不当成没有异常。
    */
   alerts(o: { from: number; to: number; now: number }): Promise<Result<BotAlert[]>>
@@ -327,9 +327,9 @@ export interface BotRestorePlan {
   /** 看到的这些内容的摘要；写的时候对不上就要重看。 */
   base: string
   files: BotRestoreFile[]
-  /** 那一版有、最近存下的一版没有的清单内容：退回不动平台，只列出来给本人照着改；不算进 `base`。 */
+  /** 那一版有、最近存下的一版没有的清单内容：恢复不动平台，只列出来给本人照着改；不算进 `base`。 */
   lists: BotRestoreList[]
-  /** 以前的退回留下的文件夹（完整路径）：没做完，或做完了但原件要本人看；没有为 null。 */
+  /** 以前的恢复留下的文件夹（完整路径）：没做完，或做完了但原件要本人看；没有为 null。 */
   leftover: string | null
 }
 
@@ -346,7 +346,7 @@ export interface BotRestoreChoice {
   lines?: number[]
 }
 
-/** 退回做完了：文件都已放回并读回核对过。 */
+/** 恢复做完了：文件都已放回并读回核对过。 */
 export interface BotRestored {
   files: string[]
   /** 找回来的脚本，可能要自己加执行权限。 */
@@ -361,7 +361,7 @@ export interface BotRestored {
   originals: string | null
 }
 
-/** 这一版是退回来的：退回到哪一版、那一版是什么时候存的。 */
+/** 这一版是恢复出来的：恢复到哪一版、那一版是什么时候存的。 */
 export interface BotRestoredFrom {
   commit: string
   at: string

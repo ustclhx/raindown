@@ -76,7 +76,7 @@ const versions: BotVersion[] = [
   },
 ]
 
-/** 能退回什么：一个能补行的、一个太长没给全的、一个没有了的脚本、一个不能选的。 */
+/** 能恢复什么：一个能补行的、一个太长没给全的、一个没有了的脚本、一个不能选的。 */
 export const PLAN: BotRestorePlan = {
   id: 'demo-bot',
   commit: V1,

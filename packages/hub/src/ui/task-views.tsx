@@ -9,6 +9,7 @@ import {
   type ReportQuestion,
   resumedText,
   type SubmissionView,
+  TASK_STAGE_LABELS,
   type TaskAttempt,
   type TaskDeliveryDetail,
   type TaskStage,
@@ -37,7 +38,6 @@ import {
   Details,
   EarlierSubmission,
   History,
-  submitterName,
   TaskBadges,
   TaskKnowledge,
 } from './task-about-view.tsx'
@@ -344,7 +344,7 @@ const TaskStatusBadge: FC<{ model: TaskPageModel }> = ({ model }) => {
     )
   if (stage === 'unclaimed') return badge('todo')
   if (stage === 'queued') return badge('queued')
-  if (stage === 'idle') return badge('doing', '空闲')
+  if (stage === 'idle') return badge('doing', TASK_STAGE_LABELS.idle)
   return badge('doing', task.status === 'verifying' ? AWAITING_EVIDENCE_TEXT : undefined)
 }
 
@@ -468,8 +468,8 @@ const Now: FC<{ model: TaskPageModel; shown: SubmissionView | null }> = ({ model
                 {submissionState(model, shown)} ·{' '}
               </span>
             ) : null}
-            谁交的：{submitterName(shown, model)} ·{' '}
-            <Time iso={shown.submitted_at} now={model.now} />
+            {/* 谁交的写在"经过"里，这里不再写一遍。 */}
+            <Time iso={shown.submitted_at} now={model.now} /> 交的
           </p>
         </div>
         <AutoAccepted model={model} />

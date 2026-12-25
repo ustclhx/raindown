@@ -83,7 +83,7 @@ export interface FakeBots {
   /** 下一次核对的结果：失败原因，或存成的提交（null 为没有变化）。 */
   next: { failure: BotSyncFailure } | { commit: string | null }
   syncs: { id: string; acceptEmpty: boolean }[]
-  /** 能退回什么：`path` 是只要这一个文件；没有就是什么都不用退回。 */
+  /** 能恢复什么：`path` 是只要这一个文件；没有就是什么都不用退回。 */
   plan: (path?: string) => BotRestorePlan
   /** 退回的结果；缺省是都放回了、存成新的一版。 */
   restored: (files: BotRestoreChoice[]) => Result<BotRestored>
@@ -147,7 +147,7 @@ export function fakeBots(list: BotDetail[] = []): FakeBots {
         f.syncs.push({ id, acceptEmpty: o?.acceptEmpty === true })
         if ('failure' in f.next) {
           b.status.failure = f.next.failure
-          return fail('failure', f.next.failure, '没核对成功')
+          return fail('failure', f.next.failure, '存档没成功')
         }
         b.status = { ...b.status, failure: null, last_success_at: ago(0) }
         return ok({ id, commit: f.next.commit, changed: 0, added: 0, deleted: 0 })

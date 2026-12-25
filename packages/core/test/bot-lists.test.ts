@@ -200,7 +200,7 @@ describe('核对时读', () => {
     expect([w.head(), await status(w)]).toEqual([head, before])
   })
 
-  test('退回时不读清单，沿用现在的那份；存版的结果不受影响', async () => {
+  test('恢复时不读清单，沿用现在的那份；存版的结果不受影响', async () => {
     const { w, p } = await listed()
     const first = w.head()
     p.gives('schedules', jobs(job('新的')))
@@ -290,7 +290,7 @@ describe('给人看', () => {
     expect(data(await w.archive.list()).bots[0]).not.toHaveProperty('lists')
   })
 
-  test('退回时列出那一版有、最近存下的没有的，写明那份什么时候读到的；不影响能退回什么', async () => {
+  test('恢复时列出那一版有、最近存下的没有的，写明那份什么时候读到的；不影响能恢复什么', async () => {
     const { w, p } = await listed()
     const first = w.head()
     const plan = async (commit = first) => data(await w.archive.restorePlan('demo-bot', commit))

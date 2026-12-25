@@ -258,7 +258,9 @@ describe('角色相关错误码的说明（10B）', () => {
         'raindown ',
         '/',
       ]) {
-        expect(text, `${code} 含 ${bad}`).not.toContain(bad)
+        // 只有请人去查原因的 `raindown doctor` 可以写。
+        const rest = text?.replaceAll('raindown doctor', '')
+        expect(rest, `${code} 含 ${bad}`).not.toContain(bad)
       }
     }
   })

@@ -8,7 +8,7 @@
   const refreshButton = document.getElementById('refresh')
   const expiredNote = document.getElementById('expired')
 
-  const DONE = { approve: '已批准', deny: '已驳回', reply: '已回复', dismiss: '已忽略' }
+  const DONE = { approve: '已批准', deny: '已驳回', reply: '已回复', dismiss: '已收起' }
   const AUTO_REFRESH_MS = 30_000
 
   let inflight = 0

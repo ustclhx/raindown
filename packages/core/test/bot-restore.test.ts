@@ -26,7 +26,7 @@ import {
 import { cleanup, codeOf, data, registered, type World } from './bot-archive-helpers.ts'
 import { fakeStripeKey } from './helpers.ts'
 
-/** 把文件退回到某一版（add-bot-restore D2–D5）：接上存档、历史和提醒的部分。补行与换文件的细则另有测试。 */
+/** 把文件恢复到某一版（add-bot-restore D2–D5）：接上存档、历史和提醒的部分。补行与换文件的细则另有测试。 */
 
 setDefaultTimeout(60_000)
 afterEach(cleanup)
@@ -245,7 +245,7 @@ describe('名字', () => {
 })
 
 describe('放回去', () => {
-  test('整份换和补行：先存一版现在的，放回后再存一版，历史写明退回到哪一版', async () => {
+  test('整份换和补行：先存一版现在的，放回后再存一版，历史写明恢复到哪一版', async () => {
     const w = await registered()
     w.put('MEMORY.md', '甲\n乙\n')
     w.put('skills/s/run.sh', '旧\n')
@@ -255,7 +255,7 @@ describe('放回去', () => {
     w.put('skills/s/run.sh', '坏\n')
     chmodSync(join(w.bot, 'skills/s/run.sh'), 0o755)
     unlinkSync(join(w.bot, 'skills/s/lost.sh'))
-    // 这些改动还没存过：退回之前要先留底。
+    // 这些改动还没存过：恢复之前要先留底。
     const before = w.commits()
     const r = data(
       await restore(w, first, [
@@ -385,7 +385,7 @@ describe('放回去', () => {
     expect(text(w, 'a.md')).toBe(current)
   })
 
-  test('文件夹被清空也能退回；和最近一版一样时没有新的提交', async () => {
+  test('文件夹被清空也能恢复；和最近一版一样时没有新的提交', async () => {
     const w = await registered()
     w.put('MEMORY.md', '记忆')
     w.put('notes/a.md', '笔记')
@@ -477,7 +477,7 @@ describe('放回去', () => {
 })
 
 describe('历史和提醒', () => {
-  /** 旧版 5 行、没有脚本；现在 100 行，退回会删掉很多行。 */
+  /** 旧版 5 行、没有脚本；现在 100 行，恢复会删掉很多行。 */
   async function shrinking() {
     const w = await registered()
     w.put('SOUL.md', lines(5))
@@ -525,7 +525,7 @@ describe('历史和提醒', () => {
     ])
   })
 
-  test('只在提交说明里写着退回：照报；指的不是更早的一版就不显示', async () => {
+  test('只在提交说明里写着恢复：照报；指的不是更早的一版就不显示', async () => {
     const { w, first } = await shrinking()
     w.put('SOUL.md', lines(5))
     await save(w)

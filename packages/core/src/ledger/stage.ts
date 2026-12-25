@@ -29,7 +29,7 @@ export const TASK_STAGE_LABELS: Readonly<Record<TaskStage, string>> = {
   stalled: '受阻',
   unclaimed: '待领',
   queued: '排队',
-  idle: '空闲',
+  idle: '等合并请求的消息',
   working: '工作中',
 }
 

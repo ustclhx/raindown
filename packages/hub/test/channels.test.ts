@@ -409,7 +409,7 @@ describe('推送与已处理同步', () => {
     )
     expect(closedLabel({ ...base, reason: 'task_done' })).toBe('已处理（任务已完成）')
     expect(closedLabel({ ...base, reason: 'dismissed', by: 'user', via: 'web' })).toBe(
-      '已忽略（来自 网页）',
+      '已收起（来自 网页）',
     )
   })
 })
@@ -751,7 +751,7 @@ describe('runHub 端到端', () => {
     })
     expect(res.status).toBe(200)
     await until(() => ch.updates.length === 1)
-    expect(itemOf(ch.updates[0]?.message).closed?.label).toBe('已忽略（来自 网页）')
+    expect(itemOf(ch.updates[0]?.message).closed?.label).toBe('已收起（来自 网页）')
   })
 
   test('缺少密钥的渠道不启动，raindown hub status 报告缺少的路径', async () => {

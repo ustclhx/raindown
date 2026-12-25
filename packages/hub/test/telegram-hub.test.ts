@@ -299,7 +299,7 @@ describe('交互与命令（telegram-channel "条目消息与交互"、"命令"�
     expect(approval.text).toContain('<code>ws/demo</code>')
     expect(approval.text).toContain('&lt;tag&gt; &amp; more')
     const buttons = approval.reply_markup?.inline_keyboard.flat() ?? []
-    expect(buttons.map((b) => b.text)).toEqual(['批准', '驳回', '忽略'])
+    expect(buttons.map((b) => b.text)).toEqual(['批准', '驳回', '收起提醒'])
     for (const b of buttons) expect(Buffer.byteLength(b.callback_data)).toBeLessThanOrEqual(64)
 
     const injected = find('伪造的粗体')

@@ -82,7 +82,7 @@ export const LogoutButton = ({ className }: { className?: string }) => (
   <form method="post" action="/ui/logout" className={cn(className)}>
     <button type="submit" className={navRow}>
       <LogOutIcon className="text-icon" />
-      退出
+      退出登录
     </button>
   </form>
 )

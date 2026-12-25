@@ -6,7 +6,6 @@ import {
   TASK_STATUS_LABEL,
   type TaskStage,
   type TaskView,
-  USER_ACTOR,
 } from '@raindown/core'
 import {
   Alert,
@@ -66,22 +65,6 @@ const PageProblems: FC<{ list: string[] }> = ({ list }) =>
 
 /** 角色标识 → 显示名；角色文件不在了的没有这一项，显示标识。 */
 export type RoleNames = ReadonlyMap<string, string>
-
-/**
- * 页面上显示的人（add-role-claims 9A 的人读规矩，与命令行一致）：本人写"你本人"，角色写"角色 <名字>"
- * （角色文件不在了写标识），其他身份原样。
- */
-export const personLabel = (actor: string, names?: RoleNames): string => {
-  if (actor === USER_ACTOR) return '你本人'
-  // 中枢自己写的记录（自动开出的任务等）：网页上写产品名。
-  if (actor === 'hub') return 'Raindown'
-  if (actor.startsWith('role:')) {
-    const id = actor.slice('role:'.length)
-    const name = names?.get(id)
-    return name && name !== id ? `角色 ${name}（${id}）` : `角色 ${id}`
-  }
-  return actor
-}
 
 /** 本人确认只认中枢给的 `self_confirmed`；助手代交的写明，免得被读成"自己交自己签"。 */
 export const confirmationLabel = (self: boolean | undefined, delegated: boolean) =>
@@ -144,7 +127,9 @@ export const MessagePage: FC<{
   title: string
   error: PageError
   data: DataEffect
-}> = ({ current, title, error, data }) => {
+  /** 只有排查问题的人才看得懂的原话，收起来。 */
+  detail?: string
+}> = ({ current, title, error, data, detail }) => {
   const back = sectionCrumb(current)
   return (
     <SitePage current={current} title={title}>
@@ -161,6 +146,11 @@ export const MessagePage: FC<{
           }
         >
           <PageProblems list={[...error.problems, EFFECT_TEXT[data]]} />
+          {detail ? (
+            <Disclosure summary="查看技术详情（排查问题时用）">
+              <p className="wrap-anywhere">{detail}</p>
+            </Disclosure>
+          ) : null}
         </EmptyState>
       </PageBody>
     </SitePage>

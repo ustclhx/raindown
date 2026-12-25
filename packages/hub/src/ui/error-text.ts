@@ -1,6 +1,7 @@
 /**
  * 网页上出错提示的中文说明：按错误码换成"发生了什么、接下来做什么"的句子，集中在这一张表里。
- * 查不到的错误码沿用服务返回的说明。说明里不出现文件路径、英文状态名和命令行用法；
+ * 查不到的错误码沿用服务返回的说明。说明里不出现文件路径、英文状态名和命令行用法，只有 `raindown doctor`
+ * 真能说清原因时才请人去终端运行它；
  * 同一个错误码在不同操作里含义不同的（例如保存失败时是没生效还是已生效但没保存），说明要写清这次操作到底生效了没有，分不清场景的在调用处给专门的话。
  */
 
@@ -11,6 +12,10 @@ interface ErrorLike {
 }
 
 const STATE_CHANGED = '任务的状态已经变了，现在不能做这个操作。请看下面的最新状态。'
+
+/** 有人直接改过设置文件、还没存进历史（`raindown doctor` 不报这种情况，只能写明在哪、找谁）。 */
+const unsavedEdit = (result: string, what: string) =>
+  `这次${result}：这个${what}的设置文件被人直接改过，改动还没存进历史，Raindown 不会覆盖它。文件在 Raindown 数据文件夹的 config 文件夹里，请让改它的人或工具先存好或撤掉这处改动，再回来试。`
 
 const BY_CODE: Record<string, (e: ErrorLike) => string> = {
   unknown_deliverable: () => '所选的交付约定已经不能用了，请重新选择后再创建。',
@@ -32,7 +37,7 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
   parent_not_found: () => '填的上级任务不存在，请核对任务编号，或者留空。',
   origin_denied: () => '为了安全，这次操作没有生效。请回到页面刷新后再试。',
   // 角色与换手（add-role-claims D17）。只给角色凭据的错误（角色不可用、角色不符）不会出现在网页上。
-  role_not_found: () => '这个角色不存在，可能已经被删除了。请回到角色列表看看现在有哪些角色。',
+  role_not_found: () => '这个角色不存在，可能已经被删除了。请到“bot 和角色”看看现在有哪些。',
   role_exists: () => '已经有一个同样标识的角色了。请换一个标识，或者去修改已有的那个角色。',
   invalid_role: (e) => {
     const n = (e.details as { problems?: unknown[] } | undefined)?.problems?.length
@@ -59,20 +64,21 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
   hub_tokens_write_failed: () =>
     '凭据已经暂时停用，但停用还没有保存下来：Raindown 重启后它可能又能用。请再试一次。',
   role_write_failed: () =>
-    '这次没有保存：角色设置没能写进数据目录，原来的设置没有变。请检查数据目录能不能写入，然后再试。',
+    '这次没有保存：角色设置没能写进 Raindown 数据文件夹，原来的设置没有变。请检查磁盘空间和这个文件夹能不能写入，然后再试。',
   role_remove_failed: () =>
-    '这个角色的凭据已经全部撤销，但角色本身没能删掉。请检查数据目录的状态，然后再点一次删除。',
+    '这个角色的凭据已经全部撤销，但角色本身没能删掉。请检查 Raindown 数据文件夹能不能写入，然后再点一次删除。',
   config_commit_failed: () =>
-    '这次没有保存：角色设置没能记录进数据目录的变更记录，已经恢复成原来的样子。请检查数据目录的状态后再试。',
+    '这次没有保存：角色设置没能存进 Raindown 数据文件夹的历史里。请在电脑的终端里运行 raindown doctor 查看原因，处理好后看一眼设置对不对，再重新保存。',
   unknown_workspace: () =>
     '所选的项目不存在或已被移除，这次没有生效。请刷新页面，重新选择项目后再试。',
   workspace_exists: () =>
     '已经有一个同样标识的项目了，这次没有新建。请换一个标识，或到项目列表里打开已有的那个。',
   invalid_workspace: () => '有几项没填对，项目还没有建。请按下面的红字改好后再试。',
-  workspace_file_staged: () =>
-    '数据目录里这个项目的文件有改动还没提交，这次没有新建。请先提交或还原那处改动，再回来新建。',
+  workspace_file_staged: () => unsavedEdit('没有新建', '项目'),
+  source_file_staged: () => unsavedEdit('没有保存', '数据源'),
+  role_file_staged: () => unsavedEdit('没有保存', '角色'),
   workspace_write_failed: () =>
-    '项目没能写进数据目录，这次没有新建。请检查磁盘空间和数据目录能不能写入，然后再试。',
+    '项目没能写进 Raindown 数据文件夹，这次没有新建。请检查磁盘空间和这个文件夹能不能写入，然后再试。',
   // 监测与分诊（add-observations-and-triage D17）。只会回给角色的几个码见 ROLE_ONLY_CODES。
   invalid_data_source: (e) => {
     const n = (e.details as { problems?: unknown[] } | undefined)?.problems?.length
@@ -95,7 +101,7 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
   evidence_not_passed: () =>
     '自动检查还没通过，或检查结果已更新。这次没有签收，请刷新后查看最新结果，再确认签收。',
   external_task: () =>
-    '这件事带有外部来的内容，只能交给能读外部内容的角色，这次没有生效。请换一个这样的角色，或者不指派。',
+    '这件事带有外部来的内容，只能交给能读外部内容的角色，这次没有生效。请换一个这样的角色，或者不指定。',
   external_reader_limit: () =>
     '能读外部内容的角色只能做只读任务，这次没有生效。请勾选“只读”，或换一个角色。',
 }

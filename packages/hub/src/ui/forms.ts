@@ -69,7 +69,8 @@ const tooLarge = (max: number) =>
       reason: TOO_LARGE,
     },
   )
-const badForm = () => fail('usage', 'invalid_arguments', '表单内容不合法，请刷新页面后重新填写')
+const badForm = () =>
+  fail('usage', 'invalid_arguments', '提交的内容格式不对，这次没有生效。请刷新页面后再试')
 
 /**
  * 读取有硬上限的表单（multipart 或普通编码），在解析前限制内存；文件一律拒收。
@@ -197,7 +198,7 @@ export const isBoardLayout = (value: string | undefined): value is BoardLayout =
   value !== undefined && (BOARD_LAYOUTS as readonly string[]).includes(value)
 
 /**
- * 决定这次用哪种排列：合法的参数优先（并要求记住），其次是已记住的 cookie，都没有或不合法时用四列。
+ * 决定这次用哪种排列：合法的参数优先（并要求记住），其次是已记住的 cookie，都没有或不合法时按状态排。
  * 不合法的参数不报错、不记住。
  */
 export function resolveBoardLayout(

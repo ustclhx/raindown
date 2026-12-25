@@ -111,7 +111,7 @@ function check(input: WorkspaceInput): Result<Omit<CreatedWorkspace, 'file'>> {
   if (!WORKSPACE_ID_RE.test(id) || id.length > WORKSPACE_ID_MAX) {
     problems.push({
       path: 'id',
-      message: `请用 1–${WORKSPACE_ID_MAX} 个小写字母、数字或连字符，以字母或数字开头，例如 my-shop`,
+      message: `请用 1–${WORKSPACE_ID_MAX} 个小写字母、数字或短横线（-），以字母或数字开头，例如 my-shop`,
     })
   } else if (Object.hasOwn(RESERVED, id)) {
     problems.push({ path: 'id', message: RESERVED[id] as string })

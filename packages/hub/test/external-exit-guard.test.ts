@@ -490,7 +490,7 @@ describe('收件箱条目、选项与推送', () => {
       ]).toEqual([true, true, true])
       const out = JSON.stringify(push)
       expect([out.includes(MARK), out.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
-      // 操作返回的条目：非本人只能忽略自己建的条目，这一条拿不到（被拒也不带原文）；出口调用另由源码核对。
+      // 操作返回的条目：非本人只能收起自己建的条目，这一条拿不到（被拒也不带原文）；出口调用另由源码核对。
       const acted = await e.app.request(`/v1/inbox/${item.id}/act`, {
         method: 'POST',
         headers: {

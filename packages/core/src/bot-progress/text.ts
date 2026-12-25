@@ -29,7 +29,7 @@ const where = (f: ProgressFailure): string =>
   `第 ${f.item} 个事项${f.field === undefined ? '' : `的${FIELD_TEXT[f.field]}`}`
 
 const REASON_TEXT: Record<ProgressFailureReason, (f: ProgressFailure) => string> = {
-  command_not_started: () => '，程序没能运行起来。请看看登记里写的程序还在不在、有没有执行权限',
+  command_not_started: () => '，程序没能运行起来。请看看登记里写的程序还在不在、允不允许运行',
   command_failed: () =>
     '，平台的程序报错退出了。请看看平台开着没有、登录过期没有，或者在终端里运行一次登记的命令',
   timeout: () => '，等太久没有结果。请看看平台是不是卡住了',
@@ -79,7 +79,7 @@ export function progressFailurePath(f: ProgressFailure): string {
 }
 
 const RECORDS_TEXT: Record<ProgressFailureReason, string> = {
-  command_not_started: '程序没能运行起来。请看看登记里写的程序还在不在、有没有执行权限',
+  command_not_started: '程序没能运行起来。请看看登记里写的程序还在不在、允不允许运行',
   command_failed:
     '平台的程序报错退出了。请看看这个事项还在不在、平台开着没有、登录过期没有，或者在终端里运行一次登记的命令',
   timeout: '等太久没有结果。请看看平台是不是卡住了',

@@ -398,11 +398,7 @@ describe('同源检查与停止时不写', () => {
       headers: { Host: new URL(ORIGIN).host, Authorization: `Bearer ${roleSecret(CURATOR)}` },
     })
     const html = await r.text()
-    expect([r.status, html.includes(NORM), html.includes('请运行 raindown ui 登录')]).toEqual([
-      401,
-      false,
-      true,
-    ])
+    expect([r.status, html.includes(NORM), html.includes('需要登录')]).toEqual([401, false, true])
     // 正向对照：网页会话能打开，列着这条规范。
     expect((await e.get('/ui/knowledge/norms')).html.includes(NORM)).toBe(true)
   })

@@ -36,15 +36,15 @@ describe('逐个核对', () => {
     expect(archive.calls).toEqual(['list', 'sync:one', 'sync:two', 'sync:three', 'sync:four'])
     expect(archive.peak).toBe(1)
     expect(logs).toEqual([
-      'warn bot 存档的登记文件有问题，没有核对 {"bot":"broken"}',
-      'warn 有登记文件的名字不合规，没有核对 {"count":1}',
-      'warn bot 存档没核对成功 {"bot":"one","reason":"root_unavailable"}',
-      'warn bot 存档没核对成功 {"bot":"two","reason":"internal_error"}',
+      'warn bot 存档的登记文件有问题，没有存档 {"bot":"broken"}',
+      'warn 有登记文件的名字不合规，没有存档 {"count":1}',
+      'warn bot 存档没成功 {"bot":"one","reason":"root_unavailable"}',
+      'warn bot 存档没成功 {"bot":"two","reason":"internal_error"}',
       'info bot 存档存了一版 {"bot":"three","changed":2,"added":1,"deleted":0}',
     ])
   })
 
-  test('只看平台进度的不核对，也不记成没核对成功', async () => {
+  test('只看平台进度的不核对，也不记成存档没成功', async () => {
     const { archive, logs, bots } = service('one', 'two')
     const { root: _, ...only } = demoBot('one')
     archive.bots.set('one', only)
@@ -58,7 +58,7 @@ describe('逐个核对', () => {
       throw new Error(BODY_MARK)
     }
     await bots.syncAll()
-    expect(logs).toEqual(['warn bot 存档读不出登记，这一轮没有核对 {"reason":"internal_error"}'])
+    expect(logs).toEqual(['warn bot 存档读不出登记，这一轮没有存档 {"reason":"internal_error"}'])
   })
 })
 
@@ -204,7 +204,7 @@ describe('所有核对排一队', () => {
   })
 })
 
-describe('退回和登记改动也排这一队', () => {
+describe('恢复和登记改动也排这一队', () => {
   const what = { commit: V2, base: 'base', files: [{ path: 'MEMORY.md' }] }
 
   test('等前面的核对做完再动，按先后；先看不用等；日志只有标识、个数和结果', async () => {
@@ -227,10 +227,10 @@ describe('退回和登记改动也排这一队', () => {
     g.open()
     for (const r of await Promise.all(doing)) expect(r.ok).toBe(true)
     expect(archive.calls.slice(2)).toEqual(['edit', 'restore:one', 'add', 'remove'])
-    expect(logs).toEqual(['info bot 的文件退回好了 {"bot":"one","files":1,"saved":"new"}'])
+    expect(logs).toEqual(['info bot 的文件恢复好了 {"bot":"one","files":1,"saved":"new"}'])
   })
 
-  test('核对不跨过中间的登记改动、移除重登和退回去用旧结果；停机时照样收尾', async () => {
+  test('核对不跨过中间的登记改动、移除重登和恢复去用旧结果；停机时照样收尾', async () => {
     const { archive, bots } = service('one')
     const g = gate()
     const seen: string[] = []
@@ -300,7 +300,7 @@ describe('退回和登记改动也排这一队', () => {
     expect(archive.calls).toEqual(['sync:one', 'sync:one', 'remove', 'add'])
   })
 
-  test('退回没做完，核对不开始；出错的原文不进日志和返回，后面的照做', async () => {
+  test('恢复没做完，核对不开始；出错的原文不进日志和返回，后面的照做', async () => {
     const { archive, logs, bots } = service('one')
     const g = gate()
     archive.restore = async () => {
@@ -314,11 +314,11 @@ describe('退回和登记改动也排这一队', () => {
     g.open()
     expect(await doing).toMatchObject({ ok: false, error: { code: 'internal_error' } })
     expect(JSON.stringify(await doing)).not.toContain(BODY_MARK)
-    expect(logs).toEqual(['warn bot 的文件没退回成 {"bot":"one","reason":"internal_error"}'])
+    expect(logs).toEqual(['warn bot 的文件没恢复成 {"bot":"one","reason":"internal_error"}'])
     expect((await next).ok).toBe(true)
   })
 
-  test('停机：已经开始的退回做完才停，排着队的和之后来的不再开始；标识不合规不往下传', async () => {
+  test('停机：已经开始的恢复做完才停，排着队的和之后来的不再开始；标识不合规不往下传', async () => {
     const { archive, bots } = service('one')
     const bad = [await bots.restore(BODY_MARK, what), await bots.restorePlan(BODY_MARK, V2)]
     for (const r of bad) expect(r).toMatchObject({ ok: false, error: { code: 'bot_not_found' } })
@@ -464,7 +464,7 @@ test('存档模块会给的每个错误码都有自己的说明，不落到内�
   }
 })
 
-test('退回的错误码原样保留；只有没能全部恢复的带详情：本次选过的文件和原件位置', async () => {
+test('恢复的错误码原样保留；只有没能全部恢复的带详情：本次选过的文件和原件位置', async () => {
   const { archive, bots } = service('one')
   const originals = '/tmp/raindown-demo/.raindown-restore-1'
   const restore = () =>

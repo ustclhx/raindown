@@ -266,14 +266,14 @@ export function createBotPages(deps: BotPagesDeps) {
         return run(c, c.req.param('id') ?? '')
       })
 
-    /** 核对一次再回到详情页；没核对成功的原因由详情页的状态写明；根本没核对（正在停机等）照实说。 */
+    /** 存一次再回到详情页；没成功的原因由详情页的状态写明；根本没开始（正在停机等）照实说。 */
     const sync = async (c: Context, id: string, o?: { acceptEmpty: boolean }) => {
       const r = await bots.sync(id, o)
       if (r.ok) return c.redirect(`${botHref(id)}?done=${r.data.commit ? 'saved' : 'same'}`, 303)
       const shown = await bots.show(id)
       return shown.ok && shown.data.status.failure === r.error.code
         ? c.redirect(`${botHref(id)}?done=failed`, 303)
-        : failed(c, '没有核对', r.error, undefined, '', 'unknown')
+        : failed(c, '这次没有存档', r.error, undefined, '', 'unknown')
     }
 
     app.get('/bots/:id/versions/:commit/restore', async (c) => {
@@ -286,7 +286,7 @@ export function createBotPages(deps: BotPagesDeps) {
 
     act('/bots/:id/sync', (c, id) => sync(c, id))
     act('/bots/:id/accept-empty', async (c, id) => {
-      // 只有此刻读到仍是"清空了"才当成确认：读不到状态就不核对；旧页面上的按钮只回去看最新的状态。
+      // 只有此刻读到仍是"清空了"才当成确认：读不到状态就不存；旧页面上的按钮只回去看最新的状态。
       const shown = await bots.show(id)
       if (!shown.ok) {
         return failed(

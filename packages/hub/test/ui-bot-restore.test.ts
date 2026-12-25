@@ -5,7 +5,7 @@ import { extraScripts, mainOf } from './shell-html.ts'
 import { type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
-/** 网页上把 bot 的文件退回到某一版（add-bot-restore D6）：看、选、展开、确认、写和没做成的几种。 */
+/** 网页上把 bot 的文件恢复到某一版（add-bot-restore D6）：看、选、展开、确认、写和没做成的几种。 */
 
 const envs: UiEnv[] = []
 afterEach(() => {
@@ -86,7 +86,7 @@ const card = (html: string, i: number) =>
   new RegExp(`<article id="f-${i}"[\\s\\S]*?</article>`).exec(html)?.[0] ?? ''
 const writing = { do: 'write', 'mode.2': 'whole' }
 
-test('写明平台上的清单不会跟着退回，列出要自己照着改的和是跟几点读到的比；没有清单的 bot 不提', async () => {
+test('写明平台上的清单不会跟着恢复，列出要自己照着改的和是跟几点读到的比；没有清单的 bot 不提', async () => {
   const none = await setup()
   expect((await none.open()).html).not.toContain('data-section="lists"')
   const lists = [
@@ -124,7 +124,7 @@ describe('看和选', () => {
       `href="${URL_}"`,
     )
     const { html, text } = await e.open()
-    // 唯一带 checked 的是"不退回"。
+    // 唯一带 checked 的是"不恢复"。
     expect([...html.matchAll(/<input[^>]*checked[^>]*>/g)].map((m) => m[0])).toEqual([
       expect.stringContaining('type="radio" name="mode.1" value=""'),
     ])
@@ -137,7 +137,7 @@ describe('看和选', () => {
     expect(card(html, 1)).toMatch(
       /data-mark="lines"[\s\S]*<fieldset data-lines="" class="[^"]*without-lines:hidden/,
     )
-    expect(card(html, 2)).toContain('放回这个文件')
+    expect(card(html, 2)).toContain('恢复这个文件')
     expect(card(html, 3)).toContain('value="expand:3"')
     expect(card(html, 3)).not.toContain('name="mode.3"')
     expect(card(html, 4)).toContain('像是有密钥')
@@ -201,18 +201,18 @@ describe('看和选', () => {
       { do: 'write', 'mode.3': 'whole', 'mode.4': 'whole', line: '5:1' },
       400,
     )
-    expect(none.text).toContain('还没有选要退回的文件')
+    expect(none.text).toContain('还没有选要恢复的文件')
     const half = await e.send({ do: 'review', 'mode.1': 'lines', 'mode.2': 'whole' }, 400)
     expect(card(half.html, 1)).toContain('还没有勾要补哪几行')
     expect(card(half.html, 2)).toMatch(/value="whole" checked/)
     expect(e.f.restores).toEqual([])
   })
 
-  test('没有要退回的；上次没做完的写明原件在哪；没登记文件夹的没有入口', async () => {
+  test('没有要恢复的；上次没做完的写明原件在哪；没登记文件夹的没有入口', async () => {
     const e = await setup([], { leftover: ORIGINALS })
     const { html, text } = await e.open()
     expect(html).toContain('data-restore="none"')
-    expect(text).toContain('没有要退回的')
+    expect(text).toContain('没有要恢复的')
     expect(html).toContain(`>${ORIGINALS}</code>`)
     expect(html).not.toContain('data-form="restore"')
     const bot = e.f.bots.get('demo-bot')
@@ -226,13 +226,13 @@ describe('确认和写', () => {
     const e = await setup()
     const picked = { 'mode.1': 'whole', 'mode.2': 'whole', 'mode.3': 'whole', line: ['0:3', '0:9'] }
     const { html, text } = await e.send({ do: 'review', seen: '3', ...picked })
-    expect(text).toContain('确认退回 4 个文件')
+    expect(text).toContain('确认恢复 4 个文件')
     expect(text).toContain('补上 2 行，现在的内容都留着')
     expect(text).toContain('现在有、那一版没有的 1 行会去掉')
     expect(text).toContain('请等 bot 停下手上的活再点')
     expect(text).toMatch(/会改 示例 demo-bot 的文件夹.*只动下面 4 个文件/)
     expect(html).toContain('>/tmp/bots/demo-bot</code>')
-    expect(text).toContain('现在没有这个文件，会放回来')
+    expect(text).toContain('现在没有这个文件，会恢复回来')
     expect(e.f.restores).toEqual([])
     // 照确认页上的表单原样提交。
     const fields: Record<string, string[]> = {}
@@ -255,19 +255,19 @@ describe('确认和写', () => {
         ],
       },
     ])
-    expect(done.text).toContain('已经放回 4 个文件')
+    expect(done.text).toContain('已恢复 4 个文件')
     expect(done.text).toContain('已经存成新的一版')
     expect(done.text).not.toContain('生效')
   })
 
-  test('没存成一版、和最近一版一样、要加执行权限，各自说清', async () => {
+  test('没存成一版、和最近一版一样、要重新允许运行，各自说清', async () => {
     const e = await setup()
     const common = { files: ['skills/run.sh'], not_executable: ['skills/run.sh'], commit: null }
     e.f.restored = () => ok({ ...common, saved: 'failed', originals: ORIGINALS })
     const unsaved = await e.send(writing)
     expect(unsaved.text).toMatch(/还没存成新的一版 ?稍后会自动再存/)
     expect(unsaved.html).toContain(`>${ORIGINALS}</code>`)
-    expect(unsaved.text).toContain('自己加上执行权限')
+    expect(unsaved.text).toContain('重新允许它们运行')
     e.f.restored = () => ok({ ...common, saved: 'same', originals: null })
     const same = await e.send(writing)
     expect(same.text).toContain('和最近存的一版一样')
@@ -299,7 +299,7 @@ describe('确认和写', () => {
     const e = await setup([file('', { blocked: 'secret', whole: false, hunks: [] })])
     const { html, text } = await e.open()
     expect(text).toContain('有文件的名字像是有密钥')
-    expect(text).toContain('也不能退回')
+    expect(text).toContain('也不能恢复')
     expect(html).not.toMatch(/type="(checkbox|radio)"|value="(review|expand)/)
     await e.send({ do: 'write', base: 'base-1', seen: '0', 'mode.0': 'whole' }, 400)
     expect(e.f.restores).toEqual([])
@@ -322,17 +322,17 @@ describe('确认和写', () => {
 
   test('没换成已恢复、有的没恢复、先存一版没成，各自说清', async () => {
     const e = await setup()
-    e.f.restored = () => fail('failure', 'bot_restore_failed', '文件都已经恢复原样')
-    expect((await e.send(writing, 500)).text).toContain('没有换成，已经恢复原样')
+    e.f.restored = () => fail('failure', 'bot_restore_failed', '文件都已经换回原来的样子')
+    expect((await e.send(writing, 500)).text).toContain('恢复没做成，文件都换回了原来的样子')
     e.f.restored = () =>
       fail('failure', 'bot_restore_partial', 'x', { left: ['SOUL.md'], originals: ORIGINALS })
     const partial = await e.send(writing, 500)
-    expect(partial.text).toContain('有的文件没能恢复成换之前的样子')
+    expect(partial.text).toContain('恢复中途出错，有几个文件需要你核对')
     expect(partial.html).toContain('>SOUL.md</code>')
     expect(partial.html).toContain(`>${ORIGINALS}</code>`)
     expect(partial.text).toContain('原来没有的文件没有原件')
-    e.f.restored = () => fail('retryable', 'unstable', '核对时文件一直在变')
-    expect((await e.send(writing, 409)).text).toContain('没有退回')
+    e.f.restored = () => fail('retryable', 'unstable', '检查时文件一直在变')
+    expect((await e.send(writing, 409)).text).toContain('没有恢复')
   })
 })
 
@@ -355,7 +355,7 @@ test('文件名和内容里的 HTML 只当文字；没有这个 bot、这一版�
   expect(e.f.restores).toEqual([])
 })
 
-test('历史和那一版的页面写明是退回到哪一版', async () => {
+test('历史和那一版的页面写明是恢复到哪一版', async () => {
   const e = await setup()
   const restored = {
     ...version(6, [changed('MEMORY.md')]),
@@ -364,6 +364,6 @@ test('历史和那一版的页面写明是退回到哪一版', async () => {
   e.f.versions.set('demo-bot', [restored, version(5, [changed('MEMORY.md')])] as never)
   e.f.diffs.set(commitOf(6), [{ ...changed('MEMORY.md'), hunks: [], truncated: false }])
   for (const path of ['/ui/bots/demo-bot', `/ui/bots/demo-bot/versions/${commitOf(6)}`]) {
-    expect((await e.open(path)).text).toMatch(/退回到 2026.{2,20} 那一版； ?改了 1 个文件/)
+    expect((await e.open(path)).text).toMatch(/恢复到 2026.{2,20} 那一版； ?改了 1 个文件/)
   }
 })

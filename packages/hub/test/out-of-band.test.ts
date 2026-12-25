@@ -59,7 +59,7 @@ const approval = {
 }
 
 describe('带外上报与收件箱', () => {
-  test('带外批准恢复任务、关闭原授权；续约重试与重放不重复；用户可忽略', async () => {
+  test('带外批准恢复任务、关闭原授权；续约重试与重放不重复；用户可收起', async () => {
     const ctx = await setup()
     const { ledger, task, reactor, renew } = ctx
     must(renew({ blocked: { reason: 'awaiting_approval', message: '批准 git push？' } }))

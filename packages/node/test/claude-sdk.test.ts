@@ -1329,6 +1329,46 @@ describe('健壮性', () => {
     expect(state.executed).toEqual(['B'])
   })
 
+  test('驳回的那条审批已被中止、又有新审批：驳回的理由仍交给 Claude，不套到新审批上', async () => {
+    const clock = new ManualClock()
+    const abortA = new AbortController()
+    const heard: string[] = []
+    const { query, state } = mockSdk(async function* (io) {
+      await io.nextUser()
+      const a = io.ask('Bash', { command: 'A' }, abortA.signal)
+      const b = io.ask('Bash', { command: 'B' })
+      heard.push((await io.nextUser()) ?? '')
+      await Promise.all([a, b])
+      yield result()
+    })
+    const ex = createClaudeSdkExecutor({
+      home: '/nonexistent',
+      clock,
+      query,
+      resolveRole: roleResolver(reviewer()),
+      reannounceMs: 1000,
+    })
+    const run = ex.run(contract(), ctx())
+    const pumped = (async () => {
+      for await (const _ of run.activity);
+    })()
+    await clock.advance(0)
+    abortA.abort()
+    await clock.advance(0)
+    expect(
+      await run.deliver?.({ reply_id: 'r-1', kind: 'deny', text: '只看不改', by: 'user' }),
+    ).toBe('delivered')
+    await clock.advance(1000)
+    expect(heard).toHaveLength(1)
+    expect(heard[0]).toContain('拒绝了你上一次请求的操作，理由：只看不改')
+    expect(state.executed).toEqual([])
+    expect(await run.deliver?.({ reply_id: 'r-2', kind: 'approve', by: 'user' })).toBe('delivered')
+    await clock.advance(0)
+    await run.done
+    await pumped
+    expect(state.executed).toEqual(['B'])
+  })
+
   test('stderr 末尾上报前脱敏', async () => {
     const token = ['gh', 'p_', 'C'.repeat(36)].join('')
     const { query } = mockSdk(async function* (io) {

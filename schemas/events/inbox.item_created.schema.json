@@ -94,7 +94,7 @@
         },
         "actions": {
           "default": [],
-          "description": "可用的操作；忽略（dismiss）总是可用，不写在这里",
+          "description": "可用的操作；收起提醒（dismiss）总是可用，不写在这里",
           "type": "array",
           "items": {
             "type": "string",

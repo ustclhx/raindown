@@ -351,8 +351,9 @@ describe('三行记录与每份结果单各写谁交的', () => {
     const who = (sid: string) =>
       new RegExp(`data-submitted-by="${sid}">([^<]+) · <`).exec(html)?.[1]?.split('：').at(-1)
     expect(who(s1)).toBe('自动评审（角色自己交）')
-    expect(who(s2)).toBe('写作助手（代你交）')
-    expect(html).toContain(`<span data-record="submitted">${who(s2)}</span>`)
+    // 当前这份是谁交的只写在三行里，结果单下面不再写一遍。
+    expect(html).toContain('<span data-record="submitted">写作助手（代你交）</span>')
+    expect(html).not.toMatch(new RegExp(`data-submitted-by="${s2}">[^/]*写作助手`))
     expect(html).toMatch(/<span data-record="handled">写作助手/)
     expect(html).toContain('<span data-record="signed">你本人（本人确认，由助手代交）</span>')
     // 哪份凭据交的，写在页尾"编号"里对应的那份结果单旁边。

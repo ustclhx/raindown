@@ -43,4 +43,4 @@ export function waitingAsk(card: WaitingFacts): WaitingAsk {
 }
 
 /** 待批的建议。 */
-export const SUGGESTION_ASK: WaitingAsk = { reason: '有个建议', go: '去看' }
+export const SUGGESTION_ASK: WaitingAsk = { reason: '等你批准', go: '去看' }

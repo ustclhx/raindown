@@ -602,7 +602,7 @@ export function reportItemOutcomes(
   ]
   const total = verdicts.length + reminders.length
   const more = (n: number) =>
-    `- 还有 ${n} ${reminders.length > 0 ? '条没写下，见收件箱和' : '份没写下，见'}日报页 /ui/reports/${date}`
+    `- 还有 ${n} ${reminders.length > 0 ? '条没写下，见全部提醒和' : '份没写下，见'}日报页 /ui/reports/${date}`
   const room = INBOX_BODY_MAX - heading.length - 3 - more(total).length
   let text = `${base(room)}\n\n${heading}`
   for (let i = 0; i < lines.length; i++) {

@@ -16,7 +16,7 @@ import { deliverableLabels } from './deliverable-label.ts'
 import type { ProjectNames } from './project-names.ts'
 import { textareaValue } from './render.ts'
 import { SitePage } from './shell.tsx'
-import { READONLY_HELP, SIGN_OFF_HELP } from './suggestion-views.tsx'
+import { READONLY_HELP, signOffHelp } from './suggestion-views.tsx'
 import { mutedNote, RolesUnread, roleOptionLabel } from './task-parts.tsx'
 import { ErrorBanner, type PageError } from './task-shared.tsx'
 
@@ -162,9 +162,9 @@ const deliverablesUnread = (model: NewTaskModel): ReactNode => {
     <span className="text-waiting-text" data-deliverables-unread={none ? 'all' : 'some'}>
       {none ? '现在没有能用的交付约定，建不了任务。' : ''}
       {files.length > 0
-        ? `${files.join('、')} 写错了，没有列在这里。请改好 Raindown 数据文件夹里 config/deliverables 下的这${files.length > 1 ? '几个' : '个'}文件，再刷新。`
+        ? `${files.join('、')} 暂时读不出来，没有列在这里。请在电脑的终端里运行 raindown doctor，会写明怎么改，改好再刷新。`
         : all
-          ? '请看看 Raindown 数据文件夹里的 config/deliverables 能不能打开，好了再刷新。'
+          ? '放交付约定的文件夹读不出来。请在电脑的终端里运行 raindown doctor 查看原因，修好再刷新。'
           : '在终端运行 raindown init 会补上自带的几份，再刷新。'}
     </span>
   )
@@ -267,10 +267,11 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
               label="我要亲自看"
               help={
                 <span data-sign-off-help>
-                  {SIGN_OFF_HELP}
-                  {confirmed.length > 0
-                    ? `${confirmed.join('、')}里有人工确认，不勾也会等你签收。`
-                    : null}
+                  {signOffHelp(
+                    confirmed.length > 0
+                      ? `${confirmed.join('、')}里有人工确认，不勾也会等你签收。`
+                      : '',
+                  )}
                 </span>
               }
             />

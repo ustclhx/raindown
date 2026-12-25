@@ -242,9 +242,8 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
       自己来时没有试一次叫醒: !wakeHtml.includes('data-form="wake-test"'),
       输入框没有预填: !/name="wake_url"[^>]*value="[^"]+"/.test(page.html),
       选项默认保持不变: /value="keep"[^>]*checked/.test(page.html),
-      命令一栏有危险提示: /只登记你信任的程序<\/p><div[^>]*>它会以你的身份在这台电脑上运行/.test(
-        page.html,
-      ),
+      命令一栏有危险提示:
+        /这条命令会以你的账号在这台电脑上运行<\/p><div[^>]*>请只填你信任的程序/.test(page.html),
     })
 
     const saved = await web.post('/ui/roles/aa', {
@@ -746,7 +745,7 @@ describe('试单页的叫醒情况', () => {
       状态是成功: part.startsWith('data-trial-wake="succeeded"'),
       领取晚于开始发送: part.includes('data-wake-lit="true"'),
       有先后: part.includes('先后：试单开始 → 开始发送叫醒 → 叫醒的结果返回 → 它来领取'),
-      不说读到通知: part.includes('不说明对方已经读到通知，也不证明领取是通知引起的'),
+      写明通知后来领了: visibleText(part).includes('来领了任务'),
       没有地址: !page.html.includes(rx.url('aa')),
     })
 
@@ -956,7 +955,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     const okHtml = await command('/usr/bin/true')
     const falseHtml = await command('/usr/bin/false')
     checks({
-      命令正常结束: okHtml.includes('试了一次叫醒（运行本机命令）：命令正常结束，用时 '),
+      命令正常结束: okHtml.includes('试了一次叫醒（运行本机命令）：成功，命令正常结束，用时 '),
       只说明命令正常结束: okHtml.includes('这只说明命令正常结束，不说明 bot 已经读到通知'),
       命令出错写短语: falseHtml.includes(
         '试了一次叫醒（运行本机命令）：没成功，命令出错结束（退出码 1），用时 ',

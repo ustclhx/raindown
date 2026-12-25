@@ -137,7 +137,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "这一版是退回来的：退回到哪一版、那一版的时间；不是为 null"
+                "description": "这一版是恢复出来的：恢复到哪一版、那一版的时间；不是为 null"
               }
             },
             "required": [

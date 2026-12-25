@@ -319,7 +319,7 @@ async function boardModel(
     }
     if (item.source === 'proposal') {
       entry.item = availableInboxActions(item)
-      entry.body += '\n旧知识提案已停用，可以忽略这条提醒。'
+      entry.body += '\n旧知识提案已停用，可以收起这条提醒。'
     }
     // 没人来领（add-bot-access D15）：任务页、角色页的链接按账本里的事实生成（不取正文里的文字），
     // 角色已被删除时角色页打不开，只给任务页。
@@ -424,7 +424,13 @@ export function createUiApp(deps: UiAppDeps): Hono {
 
   /** 局部刷新用的片段。 */
   app.get('/items', async (c) => {
-    if (!authed(c)) return uiError(c, 401, 'unauthorized', '会话无效，请运行 raindown ui 重新登录')
+    if (!authed(c))
+      return uiError(
+        c,
+        401,
+        'unauthorized',
+        '登录已失效，请在装有 Raindown 的电脑上打开终端，运行 raindown ui 重新登录',
+      )
     return c.html(fragment(<Board model={await inbox()} />))
   })
 
@@ -466,10 +472,10 @@ export function createUiApp(deps: UiAppDeps): Hono {
     const form = await readLimitedForm(c, SMALL_FORM_MAX_BYTES)
     if (!form.ok) return failed(400, form.error.message)
     const raw = formValue(form.data, 'text')
-    const parsed = uiActRequest.safeParse({
-      action: formValue(form.data, 'action'),
-      ...(raw === undefined ? {} : { text: raw }),
-    })
+    const action = formValue(form.data, 'action')
+    // 驳回理由可以不填；回复不能是空的。
+    const blank = raw === undefined || (action !== 'reply' && raw.trim() === '')
+    const parsed = uiActRequest.safeParse({ action, ...(blank ? {} : { text: raw }) })
     if (!parsed.success)
       return failed(
         400,
@@ -499,17 +505,28 @@ export function createUiApp(deps: UiAppDeps): Hono {
         c,
         401,
         'unauthorized',
-        '登录已失效，这次操作没有生效。请在终端运行 raindown ui 登录，再做一次',
+        '登录已失效，这次操作没有生效。请在装有 Raindown 的电脑上打开终端，运行 raindown ui 重新登录，再做一次',
       )
     }
     let body: unknown
     try {
       body = await c.req.json()
     } catch {
-      return uiError(c, 400, 'invalid_arguments', '请求体不是合法的 JSON')
+      return uiError(
+        c,
+        400,
+        'invalid_arguments',
+        '提交的内容格式不对，这次操作没有生效。请刷新页面后再试。',
+      )
     }
     const parsed = uiActRequest.safeParse(body)
-    if (!parsed.success) return uiError(c, 400, 'invalid_arguments', '条目操作参数不合法')
+    if (!parsed.success)
+      return uiError(
+        c,
+        400,
+        'invalid_arguments',
+        '提交的内容格式不对，这次操作没有生效。请刷新页面后再试。',
+      )
     // 身份固定为 user，渠道固定为 web：页面不能声明其他身份或渠道。
     const result = await actOnInbox(
       deps.inbox,

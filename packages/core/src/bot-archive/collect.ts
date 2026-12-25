@@ -150,7 +150,7 @@ async function listFolder(root: string, exclude: readonly string[]): Promise<Lis
         skips.add(isDir ? `${path}/` : path, 'excluded')
         continue
       }
-      // 退回时放原件的文件夹：来了又走，不算 bot 的东西。
+      // 恢复时放原件的文件夹：来了又走，不算 bot 的东西。
       if (rel === '' && name.startsWith(RESTORE_PREFIX)) continue
       if (name.startsWith('.')) {
         skips.add(rel, 'hidden')

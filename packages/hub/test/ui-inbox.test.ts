@@ -154,7 +154,7 @@ describe('地址不存在、页面出错', () => {
     expect(text(html)).toContain('没有这一页')
     expect(webWordingProblems(html)).toEqual([])
     const guest = await open(HTML)
-    expect([guest.status, text(await guest.text()).includes('raindown ui')]).toEqual([401, true])
+    expect([guest.status, text(await guest.text()).includes('需要登录')]).toEqual([401, true])
     const script = await open({ Cookie: e.session })
     expect(await script.json()).toMatchObject({ ok: false })
   })

@@ -1287,7 +1287,11 @@ export function mountTaskPages(
       task.id,
       (kind === undefined
         ? { kind: 'text', block_seq, ...(text.trim() ? { text } : {}) }
-        : { kind, block_seq }) as ReplyTaskRequest,
+        : {
+            kind,
+            block_seq,
+            ...(kind === 'deny' && text.trim() ? { text } : {}),
+          }) as ReplyTaskRequest,
       { actor: WEB_ACTOR, via: 'web' },
     )
     return r.ok
@@ -1406,7 +1410,7 @@ export function mountTaskPages(
       return renderTask(c, task, 400, {
         error: {
           code: 'invalid_arguments',
-          message: '表单内容不合法，没有换手。请刷新页面后重新操作。',
+          message: '提交的内容格式不对，没有换手。请刷新页面后再试。',
           problems: [],
         },
         handoff: { note, to },

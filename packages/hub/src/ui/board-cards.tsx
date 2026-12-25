@@ -33,7 +33,7 @@ import {
 } from './progress-board.ts'
 import { goText, STATE_TEXT, whereText, who as whoOnPlatform } from './progress-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
-import { KIND_LABEL, LastRead, taskHref } from './task-shared.tsx'
+import { LastRead, taskHref } from './task-shared.tsx'
 import { SUGGESTION_ASK, type WaitingAsk, waitingAsk } from './waiting-ask.ts'
 
 /**
@@ -204,7 +204,6 @@ export const CardBadges: FC<{ card: BoardCard }> = ({ card }) => {
   return (
     <>
       {own ? <StatusBadge status={own} /> : null}
-      {card.kind === 'managed' ? <Badge>{KIND_LABEL.managed}</Badge> : null}
       {card.readonly ? (
         <span data-badge="readonly">
           <Badge>只读</Badge>
@@ -344,7 +343,7 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
   }
   const c = item.card
   const waiting = c.column === 'waiting_you'
-  const marked = ownStatus(c) !== null || c.kind === 'managed' || c.readonly || c.external
+  const marked = ownStatus(c) !== null || c.readonly || c.external
   const note = stageNote(c)
   return {
     href: `${taskHref(c.id)}${waiting && !c.asked_on_platform ? '#actions' : ''}`,

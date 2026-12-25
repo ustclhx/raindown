@@ -60,7 +60,7 @@ export interface RegistryOptions {
 
 const SUBDIR = 'bots'
 const HEADER =
-  '# bot 的登记：root 是它的文件夹，progress 是平台上的进度从哪读；平时都只读，你在 Raindown 里点了退回才会写它的文件夹。改这个文件立即生效。\n'
+  '# bot 的登记：root 是它的文件夹，progress 是平台上的进度从哪读；平时都只读，你在 Raindown 里点了恢复才会写它的文件夹。改这个文件立即生效。\n'
 
 const repoPath = (id: string) => `${SUBDIR}/${id}.yaml`
 export const botFilePath = (id: string) => `config/${repoPath(id)}`
@@ -194,7 +194,7 @@ export function readBots(home: string): Result<BotFiles> {
       const message =
         read.state === 'invalid'
           ? read.message
-          : `config/${SUBDIR}/ 里有一个文件用不了：文件名要是 bot 的标识（小写字母、数字、连字符），而且是普通文件`
+          : `config/${SUBDIR}/ 里有一个文件用不了：文件名要是 bot 的标识（小写字母、数字、短横线（-）），而且是普通文件`
       const item: InvalidBot = {
         id: redactSecrets(id),
         message,

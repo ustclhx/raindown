@@ -180,13 +180,14 @@ async function setup() {
 }
 
 describe('直接访问页面', () => {
-  test('没有会话：提示运行 raindown ui 登录，不显示任何条目，片段与操作被拒绝', async () => {
+  test('没有会话：提示要登录、写明怎么登录，不显示任何条目，片段与操作被拒绝', async () => {
     const ctx = await setup()
     const { item } = await ctx.createBlocked()
     const page = await ctx.get('/ui/inbox')
     expect(page.status).toBe(401)
     const text = await page.text()
-    expect(text).toContain('请运行 raindown ui 登录')
+    expect(text).toContain('需要登录')
+    expect(text).toContain('raindown ui')
     expect(text).not.toContain(item.title)
     expect(text).not.toContain(item.id)
     expect((await ctx.get('/ui/items')).status).toBe(401)
@@ -240,7 +241,8 @@ describe('在页面上批准', () => {
     expect(html).toContain(`data-id="${item.id}"`)
     expect(hasAction(html, 'approve')).toBe(true)
     expect(hasAction(html, 'deny')).toBe(true)
-    expect(html).toContain('不批准并发送')
+    expect(html).toContain('placeholder="驳回理由（可不填）"')
+    expect(hasAction(html, 'reply')).toBe(false)
     expect(hasAction(html, 'dismiss')).toBe(true)
     expect(hasAction(html, 'accept')).toBe(false)
 
@@ -277,7 +279,7 @@ describe('在页面上批准', () => {
     expect(after).toContain('没有提醒')
   })
 
-  test('升级后打开旧知识提案只能忽略', async () => {
+  test('升级后打开旧知识提案只能收起提醒', async () => {
     const ctx = await setup()
     const id = 'prop.previous'
     expect(
@@ -305,7 +307,7 @@ describe('在页面上批准', () => {
     expect(ctx.store.getInboxItem(id)?.state).toBe('closed')
   })
 
-  test('回复与忽略：只显示条目支持的操作；身份固定为 user、渠道固定为 web', async () => {
+  test('回复与收起提醒：只显示条目支持的操作；身份固定为 user、渠道固定为 web', async () => {
     const ctx = await setup()
     const { task, item } = await ctx.createBlocked('question')
     const cookie = await ctx.login()
@@ -614,7 +616,7 @@ describe('访问限制与安全头', () => {
       '- [demo] 任务重新排队',
       '- 【试单】[demo] 已卡住',
       '- 还有 2 份没写下，见日报',
-      '- 还有 3 条没写下，见收件箱和日报',
+      '- 还有 3 条没写下，见全部提醒和日报',
       '- [demo] 合并请求 #40 有新评论，没有任务接手',
       '- [demo] 工作目录或会话被删除',
       '- [demo] 任务授权策略已变化：t-1',
@@ -669,7 +671,7 @@ describe('访问限制与安全头', () => {
   })
 })
 
-test('任务的批准还没送达时，同一任务交回的评论仍能查看和忽略', async () => {
+test('任务的批准还没送达时，同一任务交回的评论仍能查看和收起', async () => {
   const ctx = await setup()
   const { task, item } = await ctx.createBlocked()
   const headers = { Cookie: await ctx.login() }

@@ -9,7 +9,7 @@ export const WORKSPACE_KIND_PROBLEM = '种类只能写 product（产品）或 fu
 const shared = {
   id: z
     .string()
-    .regex(WORKSPACE_ID_RE, '项目标识只能用小写字母、数字和连字符，并以字母或数字开头')
+    .regex(WORKSPACE_ID_RE, '项目标识只能用小写字母、数字和短横线（-），并以字母或数字开头')
     .meta({ description: 'workspace id，与文件名一致；标识写作 ws/<id>' }),
   name: z.string().min(1).meta({ description: '显示名称' }),
   description: z.string().min(1).meta({ description: '一句话说明' }),

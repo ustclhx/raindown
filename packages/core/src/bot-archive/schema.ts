@@ -19,7 +19,7 @@ export const UNSAFE_NAME_RE = /[\u0000-\u001f\u007f-\u009f\\\ufffd]/
 
 export const botId = z
   .string()
-  .regex(KB_NAME_RE, 'bot 的标识只能用 1–64 个小写字母、数字或连字符，并以字母或数字开头')
+  .regex(KB_NAME_RE, 'bot 的标识只能用 1–64 个小写字母、数字或短横线（-），并以字母或数字开头')
   .meta({ description: 'bot 的标识，与文件名一致；建好不能改' })
 
 /** 登记里相对 bot 文件夹的一条路径；`what` 用在说明里。不认通配符，写什么就是什么。 */

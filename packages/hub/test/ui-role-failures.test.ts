@@ -254,7 +254,7 @@ describe('撤销与删除只成功了一部分', () => {
     const removed = await e.post('/ui/roles/helper/remove')
     expect(removed.status).toBeGreaterThanOrEqual(500)
     expect(removed.html).toContain(
-      '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除这件事没有记录进数据目录的变更记录里。请在命令行运行 raindown doctor，检查数据目录的状态。',
+      '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除记录没能保存进 Raindown 数据文件夹的历史里。请在电脑的终端里运行 raindown doctor 查看原因。',
     )
     // 只成功一半：标题和大标题都不能写成"已删除"当作完事。
     expect(removed.html).toContain('<title>角色已删除，但删除记录没保存好 · Raindown</title>')
@@ -324,7 +324,7 @@ describe('只成功了一部分时它手里的任务', () => {
     expect(removed.status).toBeGreaterThanOrEqual(500)
     expect(removed.html).toContain('data-error-code="config_commit_failed"')
     expect(removed.html).toContain(
-      '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除这件事没有记录进数据目录的变更记录里。请在命令行运行 raindown doctor，检查数据目录的状态。',
+      '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除记录没能保存进 Raindown 数据文件夹的历史里。请在电脑的终端里运行 raindown doctor 查看原因。',
     )
     expect(removed.html).toContain(`这份凭据文件没能删掉，请手动删除：${file}`)
     expect(removed.html).not.toContain('找不到这个角色')

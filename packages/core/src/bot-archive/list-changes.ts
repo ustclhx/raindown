@@ -7,7 +7,7 @@ import type {
   BotStoredList,
 } from './types.ts'
 
-/** 平台清单两版之间变了什么（add-bot-restore D7）：给历史、差异和退回页用的纯函数。 */
+/** 平台清单两版之间变了什么（add-bot-restore D7）：给历史、差异和恢复页用的纯函数。 */
 
 const NAMES_MAX = 3
 const NAME_MAX = 60

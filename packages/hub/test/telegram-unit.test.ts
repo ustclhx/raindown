@@ -106,13 +106,13 @@ describe('消息渲染', () => {
       [
         { text: '批准', callback_data: 'i:16:approve' },
         { text: '驳回', callback_data: 'i:16:deny' },
-        { text: '忽略', callback_data: 'i:16:dismiss' },
+        { text: '收起提醒', callback_data: 'i:16:dismiss' },
       ],
     ])
     // 只能文字答复的条目：没有答复按钮，提示直接回复
     const question = renderTelegramMessage({ kind: 'item', item: item({ actions: ['reply'] }) }, id)
     expect(question.reply_markup.inline_keyboard).toEqual([
-      [{ text: '忽略', callback_data: 'i:16:dismiss' }],
+      [{ text: '收起提醒', callback_data: 'i:16:dismiss' }],
     ])
     expect(question.text).toContain('直接回复这条消息即可答复')
     // 等批准的条目：写明文字回复等于不批准
@@ -178,7 +178,7 @@ describe('消息渲染', () => {
           level: 'decide',
           state: 'closed',
           actions: [],
-          closed: { reason: 'dismissed', label: '已忽略（来自 CLI）' },
+          closed: { reason: 'dismissed', label: '已收起（来自 CLI）' },
         }),
       ],
     }
@@ -186,14 +186,14 @@ describe('消息渲染', () => {
     expect(r.text).toContain('<code>#a1</code>')
     expect(r.text).toContain('<code>#b2</code>')
     expect(r.text).toContain('回复本消息并以 #b2 开头即可答复这一条')
-    expect(r.text).toContain('✅ 已忽略（来自 CLI）')
+    expect(r.text).toContain('✅ 已收起（来自 CLI）')
     expect(r.reply_markup.inline_keyboard).toEqual([
       [
         { text: '#a1 批准', callback_data: 'i:a1:approve' },
         { text: '#a1 驳回', callback_data: 'i:a1:deny' },
-        { text: '#a1 忽略', callback_data: 'i:a1:dismiss' },
+        { text: '#a1 收起提醒', callback_data: 'i:a1:dismiss' },
       ],
-      [{ text: '#b2 忽略', callback_data: 'i:b2:dismiss' }],
+      [{ text: '#b2 收起提醒', callback_data: 'i:b2:dismiss' }],
     ])
   })
 

@@ -555,7 +555,7 @@ export const eventPayloads = {
     title: z.string().min(1).max(INBOX_TITLE_MAX),
     body: z.string().max(INBOX_BODY_MAX).default(''),
     actions: z.array(inboxAction).default([]).meta({
-      description: '可用的操作；忽略（dismiss）总是可用，不写在这里',
+      description: '可用的操作；收起提醒（dismiss）总是可用，不写在这里',
     }),
     options: inboxOptions.optional().meta({
       description: '提问的候选答复；渠道上显示为按钮，点选即以该选项答复',

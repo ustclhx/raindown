@@ -64,7 +64,7 @@ export const botLists = z
   })
   .meta({
     description:
-      '平台上的清单（日程、工具这类不在文件里的内容）从哪读，每次核对时读、随存档按版本保存。命令以中枢的身份运行，是不是真的只读由登记的人负责',
+      '平台上的清单（日程、工具这类不在文件里的内容）从哪读，每次存档时读、随存档按版本保存。命令以中枢的身份运行，是不是真的只读由登记的人负责',
   }) satisfies z.ZodType<BotList[]>
 
 export const botListItem = z.record(z.string(), scalar) satisfies z.ZodType<BotListItem>

@@ -132,9 +132,9 @@ const TOOL_TEXT: Record<NetworkAgentTool, string> = {
 const SameUserNotice: FC = () => (
   <div data-section="same-user">
     <Alert title="使用边界">
-      同一台电脑、同一个系统用户下，本机上的程序读得到 Raindown
-      的令牌文件和数据库。角色凭据能防误操作，也能防被外部内容带偏的 AI
-      工具；防不了存心作恶的本机程序。敏感的任务请放进托管隔离。
+      角色凭据能限制 AI
+      工具能做什么，防止误操作，也防它被外部内容带偏。它挡不住这台电脑上的其他程序：用你的账号运行的程序，读得到
+      Raindown 的凭据和数据。涉及敏感数据的任务，请谨慎安排。
     </Alert>
   </div>
 )
@@ -221,7 +221,7 @@ const RoleFields: FC<{
     <>
       {general ? <Alert variant="danger" title={general} /> : null}
       <div data-field="name">
-        <Field id="r-name" label="名字" help="最多 40 个字" error={problem('name')} required>
+        <Field id="r-name" label="名称" help="最多 40 个字" error={problem('name')} required>
           <Input name="name" defaultValue={values.name} />
         </Field>
       </div>
@@ -230,7 +230,7 @@ const RoleFields: FC<{
           <Field
             id="r-id"
             label="标识"
-            help="命令行和工具配置里用它，建好后不能改。2–24 个小写字母、数字或连字符，以字母开头，例如 writer 或 review-bot。"
+            help="在终端里和工具的配置里用它，建好后不能改。2–24 个小写字母、数字或短横线（-），以字母开头，例如 writer 或 review-bot。"
             error={problem('id')}
             required
           >
@@ -364,7 +364,7 @@ const RoleFields: FC<{
 const GROUP_TEXT: Record<AffectedGroup, string> = {
   running: '进行中',
   blocked: '卡住了（等回答或其他原因）',
-  verifying: '已交结果，正在检查或等你验收',
+  verifying: '已交结果，正在检查或等你签收',
   expired: '已到期，等你安排',
   assigned: '已指给它、还没人领的',
 }
@@ -588,7 +588,7 @@ export interface WizardModel {
 const STEPS = [
   {
     name: '基本设置',
-    now: '起个名字，选它能进哪些项目、能做哪些事。',
+    now: '写上名称，选它能进哪些项目、能做哪些事。',
     after: '保存后先预览，还不会连上任何工具。',
   },
   {
@@ -877,7 +877,7 @@ const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
         key={c.id}
         data-credential-id={c.id}
         data-state={c.revoked_at === null ? 'active' : 'revoked'}
-        title={c.note || (c.delegate ? '代交凭据' : '角色凭据')}
+        title={c.note || (c.delegate ? '代你交结果的凭据' : '角色凭据')}
         status={
           <StatusBadge
             status={
@@ -896,7 +896,7 @@ const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
           <KeyValue
             items={[
               { label: '编号', value: <code>{c.id}</code> },
-              { label: '种类', value: c.delegate ? '代交凭据' : '角色凭据' },
+              { label: '种类', value: c.delegate ? '代你交结果的凭据' : '角色凭据' },
               { label: '凭据文件', value: c.file ? <code>{c.file}</code> : null },
             ]}
           />
@@ -1106,28 +1106,27 @@ const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; roleLink: string | n
               ，用时 {durationText(wake.duration_ms)}）。
             </p>
             <p data-wake-lit={wake.lit ? 'true' : 'false'}>
-              叫醒成功，领取晚于开始发送：
-              {wake.lit ? (
+              {wake.claimed_at === null ? (
+                '已发出通知，它还没有来领任务。'
+              ) : wake.lit ? (
                 <>
-                  是（领取于 <AbsoluteTime iso={wake.claimed_at ?? ''} seconds />）
+                  发出通知后，它于 <AbsoluteTime iso={wake.claimed_at} seconds /> 来领了任务。
                 </>
-              ) : wake.claimed_at === null ? (
-                '还没有领取'
               ) : (
                 <>
-                  否（领取于 <AbsoluteTime iso={wake.claimed_at} seconds />
-                  ，不晚于开始发送的时间）
+                  它在发出通知之前（
+                  <AbsoluteTime iso={wake.claimed_at} seconds />
+                  ）就已经来领任务了，这次没测出通知是否起作用。
                 </>
               )}
             </p>
             {wake.claimed_at ? (
-              <p className={note} data-wake-order>
-                先后：{order.map((x) => x.text).join(' → ')}
-              </p>
+              <Disclosure summary="详情">
+                <p className={note} data-wake-order>
+                  先后：{order.map((x) => x.text).join(' → ')}
+                </p>
+              </Disclosure>
             ) : null}
-            <p className={note}>
-              这一项只比较开始发送叫醒的时间和领取的时间：不说明对方已经读到通知，也不证明领取是通知引起的。
-            </p>
           </>
         )
       }
@@ -1305,9 +1304,7 @@ const ConfigSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
               ) : null}
             </div>
           ))}
-          <p className={note}>
-            这里只是生成文字，Raindown 不会改任何工具的配置文件，请自己复制过去。
-          </p>
+          <p className={note}>请自己复制到工具里。</p>
         </div>
       ) : null}
     </div>
@@ -1511,12 +1508,12 @@ const WakeRecent: FC<{ recent: WakeRecentRecord[]; now: number }> = ({ recent, n
 const WakeTestResultNotice: FC<{ r: Extract<RoleResult, { kind: 'wake_test' }> }> = ({ r }) => {
   const method = WAKE_METHOD_TEXT[r.method]
   if (r.result === 'ok') {
-    const what = r.method === 'url' ? '对方的地址回了成功' : '命令正常结束'
+    const what = r.method === 'url' ? '对方的地址有正常回应' : '命令正常结束'
     return (
       <Told data-wake-test="ok" data-result="ok">
         <Alert
           variant="done"
-          title={`试了一次叫醒（${method}）：${what}，用时 ${durationText(r.duration_ms)}。`}
+          title={`试了一次叫醒（${method}）：成功，${what}，用时 ${durationText(r.duration_ms)}。`}
         >
           这只说明{what}，不说明 bot 已经读到通知、会来领任务。要确认它真的会来，请跑一次试单。
         </Alert>
@@ -1557,6 +1554,9 @@ const WAKE_MARK: Partial<Record<(typeof WAKE_MODES)[number][0], Mark[]>> = {
   minutes: ['wake'],
 }
 
+/** 向导里保存的按钮在这一屏最下面，靠这个编号交这张表单。 */
+const WAKE_FORM = 'wake-form'
+
 /** 改叫醒方式的表单：只交叫醒方式这几项，角色的其他设置不动。 */
 const WakeForm: FC<{
   action: string
@@ -1586,6 +1586,7 @@ const WakeForm: FC<{
       action={action}
       encType="multipart/form-data"
       className="flex flex-col items-start gap-6"
+      id={WAKE_FORM}
       data-form="wake"
     >
       {problems.length > 0 ? (
@@ -1621,7 +1622,8 @@ const WakeForm: FC<{
               有的平台给 bot 一条专用网址，谁拿到都能叫醒它。这种网址不要直接填：先在终端运行{' '}
               <code>raindown secrets set bots/demo</code>（名字换成你的）粘贴保存，这里填{' '}
               <code>secret://bots/demo</code>，下面的密钥不用选。第一次用密钥库，要先运行{' '}
-              <code>raindown secrets init</code>，并把生成的私钥离线备份。
+              <code>raindown secrets init</code>
+              ，并把生成的恢复钥匙单独保存好，丢了里面的密钥就打不开了。
             </>
           }
         >
@@ -1674,10 +1676,7 @@ const WakeForm: FC<{
         className="flex w-full flex-col gap-4 without-wake-command:hidden"
         data-wake-fields="command"
       >
-        <Alert variant="waiting" title="只登记你信任的程序">
-          它会以你的身份在这台电脑上运行，你能做的它都能做。能改角色文件的程序，也能让 Raindown
-          替你运行任意命令，所以不要让 AI 工具能写 Raindown 的数据目录。
-        </Alert>
+        <Alert title="这条命令会以你的账号在这台电脑上运行">请只填你信任的程序。</Alert>
         <Field id="w-command" label="程序（以 / 开头的完整路径）">
           <Input
             name="wake_command"
@@ -1717,13 +1716,7 @@ const WakeForm: FC<{
           <Input name="pickup_minutes" inputMode="numeric" defaultValue={form.pickup_minutes} />
         </Field>
       </div>
-      {step === 4 ? (
-        <Button variant="primary" className="w-full sm:w-fit">
-          保存，下一步跑试单
-        </Button>
-      ) : (
-        <Button>保存叫醒方式</Button>
-      )}
+      {step === null ? <Button>保存叫醒方式</Button> : null}
     </form>
   )
 }
@@ -1766,9 +1759,7 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
               data-form="wake-test"
             >
               <Button size="sm">试一次叫醒</Button>
-              <p className={note}>
-                按现在的设置马上通知它一次，完成后告诉你结果和用时。不会建任务；不显示命令的输出，也不显示对方返回的内容。
-              </p>
+              <p className={note}>马上发一次测试通知，不会建任务。</p>
             </form>
           ) : null}
           <WakeRecent recent={wake.recent} now={model.now} />
@@ -1889,7 +1880,7 @@ const ExperienceSection: FC<{ model: RoleDetailModel }> = ({ model }) =>
   model.experience.length === 0 ? null : (
     <Group title="经验" data-section="experience">
       <p className="text-body text-muted-foreground">
-        它在对应项目领任务时，会自动带上这里列出的过往记录（它自己交、你签收过的最近几张任务）。这些是自动更新的，这里只能查看，不能修改。
+        它在对应项目领任务时，会自动带上这里列出的过往记录（它自己交、你签收过的最近几张任务）。
       </p>
       {model.experience.map((g) => (
         <div key={g.workspace} data-workspace={g.workspace} className="text-body wrap-anywhere">
@@ -1992,7 +1983,7 @@ const ScopeSection: FC<{ model: RoleDetailModel; preview: PreviewModel }> = ({
         <Disclosure summary="样例：它读一张任务时拿到的说明">
           <div className="flex flex-col gap-2">
             <p className={note} data-brief-bytes={String(preview.bytes)}>
-              样例 {preview.bytes} 字节，上限 8192 字节。样例只在这里显示，没有建任何任务。
+              样例仅供查看，不会建任务。
             </p>
             <pre
               className="overflow-x-auto rounded-control bg-muted px-3 py-2 text-note"
@@ -2267,18 +2258,6 @@ const Notices: FC<{ model: RoleDetailModel }> = ({ model }) => (
     {model.result && model.result.kind !== 'wake_test' && model.step !== 5 ? (
       <AffectedGroups affected={model.result.affected} />
     ) : null}
-    {model.result?.kind === 'wake_test' ? (
-      <Told data-wake-tested="">
-        <Alert
-          title={
-            <>
-              试了一次叫醒，
-              <TextLink href="#wake">结果在“叫醒方式”里</TextLink>。
-            </>
-          }
-        />
-      </Told>
-    ) : null}
   </>
 )
 
@@ -2299,7 +2278,7 @@ const EditForm: FC<{ model: RoleDetailModel }> = ({ model }) => (
       kindLocked={model.kindLocked}
     />
     <Button variant={model.step === null ? 'outline' : 'primary'} className="w-full sm:w-fit">
-      {model.step === null ? '保存' : '保存，下一步预览'}
+      {model.step === null ? '保存角色设置' : '保存，下一步预览'}
     </Button>
   </form>
 )
@@ -2340,7 +2319,16 @@ const WizardStepPage: FC<{ model: RoleDetailModel; step: WizardStep }> = ({ mode
         return (
           <>
             {model.wake ? <WakeSection model={model} wake={model.wake} /> : null}
-            <StepNav back={at(3)}>{next('不改，直接下一步', false)}</StepNav>
+            {/* 改过就先保存再到下一步，没改直接到下一步。 */}
+            <StepNav back={at(3)}>
+              {model.wake ? (
+                <Button variant="primary" form={WAKE_FORM}>
+                  下一步：跑试单
+                </Button>
+              ) : (
+                next('下一步：跑试单')
+              )}
+            </StepNav>
           </>
         )
       default:
@@ -2458,7 +2446,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
           <Group title="设置" data-section="scope">
             <KeyValue items={[{ label: '角色标识', value: <code>{model.id}</code> }]} />
             <Disclosure
-              summary="改名字、项目和能做什么"
+              summary="改名称、项目和能做什么"
               open={model.problems.length > 0 || model.editProblems.size > 0}
             >
               <Card>
@@ -2472,7 +2460,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
               <AlertDialog
                 trigger="删除这个角色"
                 title="删除这个角色？"
-                description="删除会撤销它的全部凭据；它手里的任务不会自动放回待领，删除后会列出来请你安排。它没做完的试单会一并结束。"
+                description="删除后不能恢复，它的全部凭据会立刻失效，没做完的试单也会结束。它手里的任务不会丢，删除后会列出来请你安排。"
                 action={actionHref(model.id, '/remove', null)}
                 confirm="确认删除这个角色"
               />
@@ -2499,7 +2487,7 @@ export const RemovedPage: FC<{
     current="roles"
     title={error ? '角色已删除，但删除记录没保存好' : '角色已删除'}
     crumbs={[sectionCrumb('roles')]}
-    actions={<ButtonLink href="/ui/roles">回到角色列表</ButtonLink>}
+    actions={<ButtonLink href="/ui/roles">回到 bot 和角色</ButtonLink>}
   >
     <PageBody>
       <div className="flex flex-col gap-6" data-removed-role={id}>
@@ -2546,7 +2534,7 @@ export const IssuedPage: FC<{
         <PageHeader title={secret ? '凭据已签发' : '这份凭据已签发，明文不再显示'} />
         <p className="text-body text-muted-foreground">
           {secret
-            ? '凭据已经存成文件。配置里只写文件的路径，不用抄明文。'
+            ? '这台电脑上的工具直接读下面的凭据文件就行，不用抄。'
             : '刷新或重新提交不会再签发一份。签发时已把凭据存成文件。请先回角色页确认这份凭据仍然有效、文件还在，再复制配置。'}
         </p>
         <KeyValue
@@ -2556,9 +2544,11 @@ export const IssuedPage: FC<{
           ]}
         />
         {secret ? (
-          <Disclosure summary="显示凭据明文（只显示这一次）" className="w-full" data-secret="">
+          <Disclosure summary="显示凭据明文" className="w-full" data-secret="">
             <div className="flex flex-col gap-2">
-              <p className={note}>离开这一页就再也看不到了。</p>
+              <p className={note}>
+                只有配到别的机器上时才需要复制。没来得及也不要紧，撤销再签发一份就行。
+              </p>
               <CopyBlock copy="复制明文">{secret}</CopyBlock>
             </div>
           </Disclosure>
@@ -2621,7 +2611,7 @@ export const TrialPage: FC<{
 }> = ({ id, name, roleFound, ready, trial, prompt, stopped, mustRerun, step, now }) => {
   const ended = trialEnded(trial)
   const home = roleFound ? roleHref(id) : '/ui/roles'
-  const homeText = roleFound ? '回到角色页' : '回到角色列表'
+  const homeText = roleFound ? '回到角色页' : '回到 bot 和角色'
   const refresh = trialHref(id, trial.run_id, step)
   const title = `${name ?? id}的试单`
   const back = ended || mustRerun

@@ -28,6 +28,7 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
+import { ApprovalForm } from './approval-form.tsx'
 import { FIELD_PREFIX } from './forms.ts'
 import { AbsoluteTime, REASON_LABEL, Time } from './page.tsx'
 import { textareaValue } from './render.ts'
@@ -213,8 +214,6 @@ const Options: FC<{ model: TaskPageModel; question: ReportQuestion }> = ({ model
 )
 
 const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, second = false }) => {
-  // 等批准时，文字回复等于不批准。
-  const approval = model.managed?.approval ?? false
   const choices = (model.blocked?.question?.options.length ?? 0) > 0
   return (
     <form
@@ -228,22 +227,13 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
       <Field
         id="f-reply"
         label={
-          approval
-            ? '或者不批准，告诉它该怎么做'
-            : choices
-              ? '或者写别的回答'
-              : second
-                ? '或者写几句，让它带着你的话接着做'
-                : '你的回复'
+          choices ? '或者写别的回答' : second ? '或者写几句，让它带着你的话接着做' : '你的回复'
         }
       >
         <Textarea name="_text" maxLength={16384} defaultValue={textareaValue(model.reply_draft)} />
       </Field>
-      <Button
-        variant={approval || second || choices ? 'outline' : 'primary'}
-        className="self-start"
-      >
-        {approval ? '不批准并发送' : '发送回复'}
+      <Button variant={second || choices ? 'outline' : 'primary'} className="self-start">
+        发送回复
       </Button>
     </form>
   )
@@ -257,19 +247,6 @@ const ManagedActions: FC<{ model: TaskPageModel; seq: number }> = ({ model, seq 
   if (!m) return null
   // 工具已经不在了：先给重试，回复放后面，免得以为非得写点什么才能继续。
   const retryFirst = m.retry && RETRY_FIRST.has(model.blocked?.reason ?? '')
-  const reply = (kind: 'approve' | 'deny', variant: ButtonVariant, text: string) => (
-    <ActionButton
-      task={model.task}
-      action="reply"
-      form={kind}
-      variant={variant}
-      fields={{ _block: seq }}
-      name="_kind"
-      value={kind}
-    >
-      {text}
-    </ActionButton>
-  )
   const retry = m.retry ? (
     <ActionButton
       task={model.task}
@@ -282,14 +259,20 @@ const ManagedActions: FC<{ model: TaskPageModel; seq: number }> = ({ model, seq 
   ) : null
   return (
     <>
-      {m.approval ? (
-        <div className="flex flex-wrap gap-2">
-          {reply('approve', 'primary', '批准')}
-          {reply('deny', 'outline', '驳回')}
-        </div>
-      ) : null}
       {retryFirst ? retry : null}
-      <ReplyForm model={model} second={retryFirst} />
+      {/* 等批准时，文字回复等于不批准：只给批准和驳回，要说的话写在驳回理由里。 */}
+      {m.approval ? (
+        <ApprovalForm
+          id="f-reply"
+          action={`${taskHref(model.task.id)}/reply`}
+          kindName="_kind"
+          textName="_text"
+          fields={{ _block: seq }}
+          draft={model.reply_draft}
+        />
+      ) : (
+        <ReplyForm model={model} second={retryFirst} />
+      )}
       {retryFirst ? null : retry}
     </>
   )

@@ -14,7 +14,7 @@ import { Changes } from './bot-parts.tsx'
 import { WebText } from './wording.tsx'
 
 /**
- * bot 在平台上的清单（add-bot-restore D7）：现在存着什么、某一版里变了什么、退回时哪些要自己到平台上改。
+ * bot 在平台上的清单（add-bot-restore D7）：现在存着什么、某一版里变了什么、恢复时哪些要自己到平台上改。
  * 内容来自平台，已在路由中遮蔽过，只按纯文本输出；长的折起来，不用脚本。
  */
 
@@ -119,9 +119,9 @@ export const ListChanges: FC<{ lists: readonly ListChangeModel[]; command: strin
     </Section>
   ))
 
-/** 退回页：清单不会跟着退回；那一版有、现在没有的列出来照着改。 */
+/** 恢复页：清单不会跟着恢复；那一版有、现在没有的列出来照着改。 */
 export const RestoreLists: FC<{ lists: readonly BotRestoreList[] }> = ({ lists }) => (
-  <Section title="平台上的不会跟着退回" data-section="lists">
+  <Section title="平台上的不会跟着恢复" data-section="lists">
     <p className="text-body">
       {BOT_RESTORE_LISTS_WHY}。
       {lists.length > 0 ? '下面这些那一版里有、最近存下的没有，需要的话照着到平台上加回来。' : ''}

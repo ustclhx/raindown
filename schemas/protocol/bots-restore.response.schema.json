@@ -15,7 +15,7 @@
           "items": {
             "type": "string"
           },
-          "description": "已经放回并核对过的文件"
+          "description": "已经恢复并核对过的文件"
         },
         "not_executable": {
           "type": "array",

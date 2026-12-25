@@ -31,11 +31,9 @@ export function errorPages(deps: {
           error={{
             code: 'internal_error',
             message: title,
-            problems: [
-              ...(read ? ['Raindown 读取这一页时出了错。请过一会儿刷新再试。'] : []),
-              `出错信息：${deps.hide(redactSecrets(c.error.message))}`,
-            ],
+            problems: read ? ['Raindown 读取这一页时出了点问题，请过一会儿刷新再试。'] : [],
           }}
+          detail={deps.hide(redactSecrets(c.error.message))}
         />
       )
       c.res = deps.authed(c) ? await deps.show(c, page, 500) : await deps.login(c)

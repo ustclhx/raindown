@@ -16,7 +16,7 @@ import { workspaceRef } from '../schema/common.ts'
  * 读文件在 `load.ts`；写入（官方入口、跨文件检查）在第 2 节的 `write.ts`。
  */
 
-/** 数据源标识：2–32 个小写字母、数字或连字符，字母开头（D2）。 */
+/** 数据源标识：2–32 个小写字母、数字或短横线（-），字母开头（D2）。 */
 export const SOURCE_ID_RE = /^[a-z][a-z0-9-]{1,31}$/
 /** 标识的最大长度；规则目标里 `{source}` 按它算最长展开（D9）。 */
 export const SOURCE_ID_MAX = 32
@@ -63,7 +63,7 @@ const unique = (items: readonly unknown[]) => new Set(items).size === items.leng
 
 export const sourceId = z
   .string()
-  .regex(SOURCE_ID_RE, '数据源标识只能用 2–32 个小写字母、数字或连字符，并以字母开头')
+  .regex(SOURCE_ID_RE, '数据源标识只能用 2–32 个小写字母、数字或短横线（-），并以字母开头')
   .refine((id) => !(SOURCE_RESERVED_IDS as readonly string[]).includes(id), {
     message: `数据源标识不能是 ${SOURCE_RESERVED_IDS.join('、')}`,
   })

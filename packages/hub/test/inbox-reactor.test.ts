@@ -773,7 +773,7 @@ describe('崩溃与写入失败后的兜底（PR #28 审查第 1 条）', () => 
     expect(store.getInboxItem(`blk.${b2.seq}`)?.state).toBe('open')
   })
 
-  test('用户已忽略的卡住条目，核对不会重新打开', async () => {
+  test('用户已收起的卡住条目，核对不会重新打开', async () => {
     const { store, reactor, newReactor } = await setup()
     running(store, 't1')
     const b = block(store, 't1', 'question')

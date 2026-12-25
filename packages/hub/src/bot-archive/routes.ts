@@ -36,7 +36,7 @@ import type { CheckAnswers } from './answers.ts'
 
 /**
  * bot 存档的接口（add-bot-archive D8、D9）：`/v1/bots` 下的，都只给使用者本人。
- * 响应按协议模式挑字段；除了看某一版的差异和能退回什么，都没有 bot 文件的内容。
+ * 响应按协议模式挑字段；除了看某一版的差异和能恢复什么，都没有 bot 文件的内容。
  */
 export function createBotRoutes(bots: BotArchiveService, checkAnswers: CheckAnswers): Hono {
   const app = new Hono()

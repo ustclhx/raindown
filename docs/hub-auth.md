@@ -249,7 +249,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `POST /v1/hub/rebuild` | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `/v1/hub/tokens`（签发、列出、撤销） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `/v1/roles`、`/v1/roles/:id`、`/v1/roles/:id/remove`、`/v1/role-credentials/:id/revoke`（角色管理） | ✓ | 403 `user_only` | 403 `scope_denied` |
-| `/v1/bots` 及它下面的全部接口（bot 存档的登记、核对、历史、取出与退回） | ✓ | 403 `user_only` | 403 `scope_denied` |
+| `/v1/bots` 及它下面的全部接口（bot 存档的登记、核对、历史、取出与恢复） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `GET /v1/bot-progress`（bot 在各自平台上的事项） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/ui/login-code`（`raindown ui` 申请 Web 登录码） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query`（任务绑定的 `kb_search`、`kb_get`、`kb_query`） | 403 `scope_denied` | 403 `scope_denied` | 403 `scope_denied` |

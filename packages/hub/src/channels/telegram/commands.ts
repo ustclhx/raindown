@@ -24,7 +24,7 @@ export function parseCommand(text: string): ParsedCommand | null {
 export const HELP_TEXT = [
   'Raindown 可以这样用：',
   '· 直接回复一条条目消息：答复对应的任务',
-  '· 点消息下的按钮：批准、驳回或忽略',
+  '· 点消息下的按钮：批准、驳回或收起提醒',
   '/inbox — 列出未关闭的条目',
   '/status — 中枢、节点与渠道的状态',
   '/capture <内容> — 随手记，写入 raw/inbox/',

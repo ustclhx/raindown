@@ -42,13 +42,13 @@ import { SitePage } from './shell.tsx'
 import { WebText } from './wording.tsx'
 
 /**
- * 把 bot 的文件退回到某一版（add-bot-restore D6）：看会带回什么并选、确认、结果，另有没做成的几种。
+ * 把 bot 的文件恢复到某一版（add-bot-restore D6）：看会恢复什么并选、确认、结果，另有没做成的几种。
  *
  * 给不懂技术的人：什么都不预先选中，不能选的写明原因，没看全的先看全才能选。全部是普通表单，不用脚本；
  * 模型里的文字已在路由中遮蔽过，这里只用 JSX 默认转义输出。
  */
 
-/** 怎么退回一个文件：整份换，或只补选中的行（那一版里的行号）。 */
+/** 怎么恢复一个文件：整份换，或只补选中的行（那一版里的行号）。 */
 export type RestoreMode = 'whole' | 'lines'
 
 export interface RestoreFileModel {
@@ -96,7 +96,7 @@ const RestoreShell: FC<{
 }> = ({ model: { id, name, commit, at }, title, actions, children }) => (
   <SitePage
     current="roles"
-    title="退回"
+    title="恢复"
     tabTitle={`${title} · ${name}`}
     crumbs={[
       sectionCrumb('roles'),
@@ -184,7 +184,7 @@ const Choices: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
         name={name}
         value="whole"
         defaultChecked={f.mode === 'whole'}
-        label={f.state === 'missing' ? '放回这个文件' : '整份换成那一版'}
+        label={f.state === 'missing' ? '恢复这个文件' : '整份换成那一版'}
       />
     )
   }
@@ -195,7 +195,7 @@ const Choices: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
         legend={<span className="sr-only">怎么处理这个文件</span>}
         defaultValue={f.mode === null ? '' : f.mode}
         options={[
-          { value: '', label: '不退回' },
+          { value: '', label: '不恢复' },
           { value: 'whole', label: '整份换成那一版' },
           { value: 'lines', label: '只补缺的行，现在的内容都留着', mark: 'lines' },
         ]}
@@ -249,7 +249,7 @@ const FileCard: FC<{ file: RestoreFileModel; action: string }> = ({ file: f, act
       <CardContent className="flex flex-col gap-3">
         {f.blocked ? (
           <p>
-            不能退回：
+            不能恢复：
             <WebText text={botRestoreBlockText(f.blocked)} />。
           </p>
         ) : (
@@ -310,11 +310,11 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
   return (
     <RestoreShell
       model={model}
-      title="把文件退回到这一版"
+      title="把文件恢复到这一版"
       actions={
         choosable ? (
           <Button variant="primary" form={FORM} name="do" value="review">
-            下一步
+            下一步：确认要恢复的文件
           </Button>
         ) : null
       }
@@ -328,7 +328,7 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
       {model.files.length === 0 ? (
         <EmptyState
           kind="empty"
-          title="没有要退回的"
+          title="没有要恢复的"
           action={<BackToBot model={model} />}
           data-restore="none"
         >
@@ -345,11 +345,8 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
           <div className="flex flex-col gap-1">
             <p>
               {choosable
-                ? '下面是那一版里有、现在没有或者不同的文件。选要退回的，下一步还会让你确认；没选的不会动。'
-                : '下面这些都不能退回，原因写在各自下面。'}
-              {choosable && model.files.some((f) => f.blocked)
-                ? '不能退回的也列出来了，写明了原因。'
-                : ''}
+                ? '下面是那一版里有、现在没有或者不同的文件。选要恢复的，下一步还会让你确认；没选的不会动。'
+                : '下面这些都不能恢复，原因写在各自下面。'}
             </p>
             {model.files.some((f) => f.hunks.length > 0) ? (
               <p className="text-note text-muted-foreground">
@@ -374,21 +371,21 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
 
 // ---------- 确认 ----------
 
-/** 一个文件现在是什么样、退回后变成什么样。 */
+/** 一个文件现在是什么样、恢复后变成什么样。 */
 function outcomeText(f: RestoreFileModel): string {
   if (f.mode === 'lines') return `补上 ${f.picked.size} 行，现在的内容都留着`
-  if (f.state === 'missing') return '现在没有这个文件，会放回来'
+  if (f.state === 'missing') return '现在没有这个文件，会恢复回来'
   const gone = count(f.hunks, 'del')
   return `整份换成那一版${gone > 0 ? `，现在有、那一版没有的 ${gone} 行会去掉` : ''}`
 }
 
-/** 退错了怎么办，只写选了的那几种：退回从不删文件，也去不掉只能补行的文件里的行。 */
+/** 恢复错了怎么办，只写选了的那几种：恢复从不删文件，也去不掉只能补行的文件里的行。 */
 const Undo: FC<{ chosen: readonly RestoreFileModel[] }> = ({ chosen }) => {
   const now = chosen.filter((f) => f.state === 'differs')
   const stuck = now.filter((f) => !f.whole)
   return (
     <div data-undo="" className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-      {now.length > stuck.length ? <p>改掉的内容在历史版本里都有，能再退回来。</p> : null}
+      {now.length > stuck.length ? <p>改掉的内容在历史版本里都有，能再恢复回来。</p> : null}
       {stuck.length > 0 ? (
         <p>
           {stuck.map((f, i) => (
@@ -401,7 +398,7 @@ const Undo: FC<{ chosen: readonly RestoreFileModel[] }> = ({ chosen }) => {
         </p>
       ) : null}
       {chosen.length > now.length ? (
-        <p>放回来的文件 Raindown 不会删，不要了请自己从 bot 的文件夹里移走。</p>
+        <p>恢复回来的文件 Raindown 不会删，不要了请自己从 bot 的文件夹里移走。</p>
       ) : null}
     </div>
   )
@@ -422,7 +419,7 @@ const ConfirmCard: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
               label={f.path}
               summary={
                 f.state === 'missing'
-                  ? `看放回的内容（${count(f.hunks, 'add')} 行）`
+                  ? `看恢复的内容（${count(f.hunks, 'add')} 行）`
                   : summaryOf('看会变的地方', f.hunks, '加回', '去掉')
               }
             />
@@ -446,7 +443,7 @@ const ConfirmCard: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
 export const RestoreConfirmPage: FC<{ model: RestoreModel }> = ({ model }) => {
   const chosen = model.files.filter((f) => f.mode !== null)
   return (
-    <RestoreShell model={model} title={`确认退回 ${chosen.length} 个文件`}>
+    <RestoreShell model={model} title={`确认恢复 ${chosen.length} 个文件`}>
       <form
         method="post"
         action={restoreHref(model.id, model.commit)}
@@ -472,7 +469,7 @@ export const RestoreConfirmPage: FC<{ model: RestoreModel }> = ({ model }) => {
               ),
             },
             { label: '不会改', value: model.lists ? '平台上的日程、工具这些' : null },
-            { label: '退错了', value: <Undo chosen={chosen} /> },
+            { label: '恢复错了', value: <Undo chosen={chosen} /> },
           ]}
         />
         <Section title="这些文件会变">
@@ -485,7 +482,7 @@ export const RestoreConfirmPage: FC<{ model: RestoreModel }> = ({ model }) => {
         </Alert>
         <div className="flex flex-wrap gap-2">
           <Button variant="primary" name="do" value="write">
-            退回这 {chosen.length} 个文件
+            恢复这 {chosen.length} 个文件
           </Button>
           <Button name="do" value="edit">
             回去重选
@@ -508,9 +505,9 @@ const Originals: FC<{ at: string }> = ({ at }) => (
 export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({ model }) => {
   const { done } = model
   return (
-    <RestoreShell model={model} title={`已经放回 ${done.files.length} 个文件`}>
+    <RestoreShell model={model} title={`已恢复 ${done.files.length} 个文件`}>
       {done.saved === 'failed' ? (
-        <Alert variant="waiting" title="文件都放回了，只是还没存成新的一版">
+        <Alert variant="waiting" title="文件都恢复了，只是还没存成新的一版">
           稍后会自动再存，不用重做。
           {done.originals === null ? null : (
             <>
@@ -523,8 +520,8 @@ export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({
           variant="done"
           title={
             done.saved === 'new'
-              ? '放回后的样子已经存成新的一版'
-              : '放回后和最近存的一版一样，没有另存'
+              ? '恢复后的样子已经存成新的一版'
+              : '恢复后和最近存的一版一样，没有另存'
           }
         />
       )}
@@ -533,12 +530,11 @@ export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({
           {BOT_ORIGINALS_KEPT_WHY}：<Originals at={done.originals} />
         </Alert>
       ) : null}
-      <Section title="放回的文件" data-section="restored" data-saved={done.saved}>
-        <p className="text-body text-muted-foreground">每个都重新读出来核对过，和你选的一样。</p>
+      <Section title="恢复的文件" data-section="restored" data-saved={done.saved}>
         <Paths paths={done.files} />
       </Section>
       {done.not_executable.length > 0 ? (
-        <Section title="可能要你加执行权限" data-section="not-executable">
+        <Section title="这些程序文件可能需要重新允许运行" data-section="not-executable">
           <p className="text-body text-muted-foreground">{BOT_NOT_EXECUTABLE_WHY}：</p>
           <Paths paths={done.not_executable} />
         </Section>
@@ -554,7 +550,7 @@ export interface RestoreFailedModel extends Common {
   code: string
   title: string
   message: string
-  /** 没能全部恢复时：哪些文件、现场留在哪个文件夹。 */
+  /** 没能全部换回去时：哪些文件、现场留在哪个文件夹。 */
   partial: { left: string[]; originals: string } | null
 }
 
@@ -563,11 +559,11 @@ export const RestoreFailedPage: FC<{ model: RestoreFailedModel }> = ({ model }) 
     <div data-section="failed" data-code={model.code} className="flex min-w-0 flex-col gap-4">
       {model.partial ? (
         <>
-          <Alert variant="danger" title="换到一半出错了，下面这些文件没能恢复，别的都恢复了">
+          <Alert variant="danger" title="下面这些文件没能换回原来的样子，别的都换回去了">
             多半是 bot 同时写了它们，为了不弄丢新内容，Raindown 没有覆盖。请先让 bot
             停下，核对下面列出的文件，处理完再删掉放原件的文件夹。
           </Alert>
-          <Section title="没恢复的文件">
+          <Section title="请核对这些文件">
             <Paths paths={model.partial.left} />
           </Section>
           <Section title="原件在哪">

@@ -157,7 +157,7 @@ const DUPLICATE_ID = '这个标识已经用过了，请换一个'
 const sourceWords = (text: string) =>
   webWording(text)
     .replace(/\bauthorization\b/g, '访问密钥存放位置')
-    .replace(/\bexpect_every_minutes\b/g, '“预期多久收到一次”')
+    .replace(/\bexpect_every_minutes\b/g, '“正常多久收到一次”')
     .replace(/\bfields\b/g, '附加项')
     .replace(/\bsubject\b/g, '对象')
     .replace(/\borigin\b/g, '来源')
@@ -240,7 +240,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     code: error.code,
     message:
       error.code === 'config_commit_failed'
-        ? '数据源设置没能保存到变更记录。请检查数据源文件是否已恢复，再重新保存。'
+        ? '数据源设置没能存进 Raindown 数据文件夹的历史里。请在电脑的终端里运行 raindown doctor 查看原因，处理好后看一眼设置对不对，再重新保存。'
         : hide(sourceWords(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')),
     problems: [],
   })
@@ -744,7 +744,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         ? {
             code: r.error.code,
             message:
-              '项目没能保存到变更记录，这次没有建成。请在终端运行 raindown doctor 检查后再试。',
+              '项目没能存进 Raindown 数据文件夹的历史里，这次没有建成。请在电脑的终端里运行 raindown doctor 查看原因，处理好再试。',
             problems: [],
           }
         : pageError(r.error)
@@ -853,7 +853,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
 
   const badForm = (what: '新建' | '保存'): PageError => ({
     code: 'invalid_arguments',
-    message: `表单内容不对，这次没有${what}。请刷新页面后重新填写。`,
+    message: `提交的内容格式不对，这次没有${what}。请刷新页面后再试。`,
     problems: [],
   })
   /** 逐项问题的总数（页顶写"有 N 项没填对"）。 */
@@ -1182,7 +1182,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       if (Buffer.byteLength(JSON.stringify(parsed.data)) > DATA_PUT_BODY_MAX_BYTES)
         return tooLarge()
       // 读文件到写入之间没有等待：写入与判定在同一段同步代码里（与收数据口相同）。
-      if (deps.stopping?.()) return c.text('中枢正在停止，这批没有收下，请稍后重试', 503)
+      if (deps.stopping?.()) return c.text('Raindown 正在停止，这批数据没有收下，请稍后重试。', 503)
       const put = writeNow(read.source, parsed.data.samples)
       const ticket = keep(id, {
         title: `已收下 ${put.count} 条数据`,
@@ -1229,7 +1229,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
                 message:
                   Array.isArray(files) && files.length
                     ? '接入密钥没有签发成功。请先手动删除下面的残留文件，再重新签发。'
-                    : '接入密钥没有签发成功，也没有留下记录。请检查数据目录能否写入，再点“签发一把接入密钥”。',
+                    : '接入密钥没有签发成功，也没有留下记录。请检查 Raindown 数据文件夹能不能写入，再点“签发一把接入密钥”。',
               }
             : {}),
           problems: Array.isArray(files)

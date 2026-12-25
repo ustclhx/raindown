@@ -14,7 +14,15 @@ import {
 } from './delivery-fixtures.ts'
 import { drafts, must, sys } from './ledger-helpers.ts'
 import { testToken } from './server-fixtures.ts'
-import { boardCards, fieldHtml, HOST, ORIGIN, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import {
+  boardCards,
+  fieldHtml,
+  formFields,
+  HOST,
+  ORIGIN,
+  type UiEnv,
+  uiEnv,
+} from './ui-fixtures.ts'
 import { visibleText } from './web-wording.ts'
 
 /**
@@ -103,7 +111,7 @@ describe('新建任务页：列不出来的和收起来的', () => {
     writeFileSync(deliverableFile(e, 'broken'), 'title: [\n')
     const some = (await e.get('/ui/tasks/new')).html
     expect(some).toContain('data-deliverables-unread="some"')
-    expect(some).toContain('broken.yaml 写错了，没有列在这里')
+    expect(some).toContain('broken.yaml 暂时读不出来，没有列在这里')
     const dir = join(e.home, 'config', 'deliverables')
     for (const f of readdirSync(dir)) writeFileSync(join(dir, f), 'title: [\n')
     const none = (await e.get('/ui/tasks/new')).html
@@ -422,10 +430,9 @@ describe('任务页', () => {
       const { e, task, card } = await managedBlocked('awaiting_approval')
       expect(await card()).toEqual({ column: 'waiting_you', link: true, landing: true })
       const page = await e.get(`/ui/tasks/${task.id}`)
-      for (const form of ['approve', 'deny', 'reply'])
-        expect(page.html).toContain(`data-form="${form}"`)
-      expect(page.html).toContain('不批准并发送')
-      expect(page.html).not.toContain('发送回复')
+      for (const form of ['approve', 'deny']) expect(page.html).toContain(`data-form="${form}"`)
+      // 只有批准和驳回，没有第二个说"不"的地方。
+      expect(page.html).not.toContain('data-form="reply"')
       const before = e.eventCount()
       const wrong = await e.post(`/ui/tasks/${task.id}/reply`, {
         _block: e.hidden(page.html, '_block'),
@@ -444,6 +451,36 @@ describe('任务页', () => {
       expect(e.store.taskReplies(task.id)).toMatchObject([{ kind, by: 'user' }])
       expect(await card()).toMatchObject({ column: 'doing', landing: false })
     }
+  })
+
+  test('托管任务等授权：任务页和全部提醒都能带理由驳回，理由可以不填；没交成的填回去', async () => {
+    for (const from of ['task', 'inbox'] as const)
+      for (const reason of ['先别动线上，换测试环境', '']) {
+        const { e, task } = await managedBlocked('awaiting_approval')
+        await e.reactor?.idle()
+        const item = e.store.listInboxItems({ state: 'open' }).find((i) => i.task_id === task.id)
+        const [page, action] =
+          from === 'task'
+            ? [`/ui/tasks/${task.id}`, `/ui/tasks/${task.id}/reply`]
+            : ['/ui/inbox', `/ui/items/${item?.id}/act`]
+        const { html } = await e.get(page)
+        const deny = /<form(?=[^>]*data-form="deny")[\s\S]*?<\/form>/.exec(html)?.[0] ?? ''
+        expect(deny).toContain(`action="${action}"`)
+        expect(deny).toContain('placeholder="驳回理由（可不填）"')
+        const fields = formFields(deny)
+        const name = from === 'task' ? '_text' : 'text'
+        expect(fields[name]).toBe('')
+        expect((await e.post(action, { ...fields, [name]: reason })).status).toBe(303)
+        const [reply, ...more] = e.store.taskReplies(task.id)
+        expect(more).toEqual([])
+        expect(reply).toMatchObject({ kind: 'deny', by: 'user' })
+        expect(reply?.text ?? '').toBe(reason)
+        if (from === 'inbox') expect((await e.get(page)).html).toContain('已驳回')
+        // 旧页面再交一次：不生效，写的理由还在。
+        const again = await e.post(action, { ...fields, [name]: '再说一句' })
+        expect(again.status).toBe(409)
+        expect(e.store.taskReplies(task.id)).toHaveLength(1)
+      }
   })
 
   test('任务已经取消或回复后，等节点确认期间日报不再算作等你，旧页面不能再批准', async () => {
