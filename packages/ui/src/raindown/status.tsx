@@ -96,8 +96,8 @@ const STATUS = {
   // bot 的存档
   saved: { label: '已存好', glyph: 'check', tone: 'done' },
   partly_saved: { label: '有文件没存', glyph: 'alert', tone: 'waiting' },
-  save_failed: { label: '没核对成功', glyph: 'cross', tone: 'danger' },
-  not_saved: { label: '还没核对过', glyph: 'dashed', tone: 'neutral' },
+  save_failed: { label: '存档没成功', glyph: 'cross', tone: 'danger' },
+  not_saved: { label: '还没存过', glyph: 'dashed', tone: 'neutral' },
 } as const satisfies Record<string, StatusLook>
 
 export type Status = keyof typeof STATUS

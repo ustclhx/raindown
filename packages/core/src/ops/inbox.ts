@@ -33,7 +33,7 @@ const inboxActInput = inboxActRequest.extend({ id: inboxItemRef })
 export const inboxActOp = defineOperation({
   name: 'inbox_act',
   cli: 'inbox act',
-  summary: '处理收件箱条目；AI 只能忽略自己发起的条目',
+  summary: '处理收件箱条目；AI 只能收起自己发起的条目',
   input: inboxActInput,
   positional: ['id', 'action', 'text'],
   run: (input: z.infer<typeof inboxActInput>, ctx) => {

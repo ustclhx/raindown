@@ -1,6 +1,6 @@
 /**
  * 同一个文件的不同拼写（add-bot-restore D2）。常见的磁盘不分大小写，也不分字符组合方式：名字折叠后相同就当同一个。
- * 收集、退回和登记的查重都用这里的判断。
+ * 收集、恢复和登记的查重都用这里的判断。
  */
 
 export const foldPath = (path: string): string => path.normalize('NFC').toLowerCase()

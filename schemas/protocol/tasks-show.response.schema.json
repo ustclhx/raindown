@@ -11614,7 +11614,7 @@
                               },
                               "actions": {
                                 "default": [],
-                                "description": "可用的操作；忽略（dismiss）总是可用，不写在这里",
+                                "description": "可用的操作；收起提醒（dismiss）总是可用，不写在这里",
                                 "type": "array",
                                 "items": {
                                   "type": "string",
@@ -32121,7 +32121,7 @@
                           },
                           "actions": {
                             "default": [],
-                            "description": "可用的操作；忽略（dismiss）总是可用，不写在这里",
+                            "description": "可用的操作；收起提醒（dismiss）总是可用，不写在这里",
                             "type": "array",
                             "items": {
                               "type": "string",
@@ -38205,7 +38205,7 @@
                                   "type": "null"
                                 }
                               ],
-                              "description": "正在检查或等你验收的结果单编号，换手的 --seen-submission 用它；没有时为空"
+                              "description": "正在检查或等你签收的结果单编号，换手的 --seen-submission 用它；没有时为空"
                             },
                             "stop_required": {
                               "type": "boolean",

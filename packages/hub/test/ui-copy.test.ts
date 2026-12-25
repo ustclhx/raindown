@@ -228,7 +228,7 @@ describe('角色相关错误码的说明（10B）', () => {
     ['hub_tokens_write_failed', '重启后'],
     ['role_write_failed', '这次没有保存'],
     ['role_remove_failed', '已经全部撤销'],
-    ['config_commit_failed', '这次没有保存'],
+    ['config_commit_failed', '这次没有做完'],
     ['unknown_workspace', '这次没有生效'],
     ['invalid_role', '这次操作没有生效'],
     ['role_kind_immutable', '这次没有保存'],
@@ -238,6 +238,29 @@ describe('角色相关错误码的说明（10B）', () => {
     ['stop_unconfirmed', '这次没有换手'],
     ['handoff_stale', '这次没有换手'],
   ]
+  test('没能记进历史：生效了、撤回了、没撤干净三种分别写，都说该检查什么，不请人跑命令', () => {
+    const say = (code: string, outcome: string) =>
+      friendlyMessage({ code, message: 'raw', details: { outcome } }) ?? ''
+    const texts = {
+      applied: say('config_commit_failed', 'applied'),
+      undone: say('config_commit_failed', 'undone'),
+      partial: say('config_commit_failed', 'partial'),
+      source_undone: say('source_remove_failed', 'undone'),
+      source_partial: say('source_remove_failed', 'partial'),
+    }
+    expect(texts.applied).toContain('已经生效')
+    expect(texts.undone).toContain('这次没有生效')
+    expect(texts.undone).toContain('已经撤回')
+    expect(texts.partial).toContain('没能完整撤回')
+    expect(texts.partial).not.toContain('没有生效')
+    expect(texts.source_undone).toContain('放回原处')
+    expect(texts.source_partial).toContain('没能完整撤回')
+    for (const t of Object.values(texts)) {
+      expect(t).toContain('有没有别的程序正占着它')
+      expect(t).not.toContain('raindown doctor')
+    }
+  })
+
   test('每个码都有中文说明、写明这次生效了没有，不出现内部词、路径和命令', () => {
     for (const [code, must] of CASES) {
       const text = friendlyMessage({
@@ -258,7 +281,9 @@ describe('角色相关错误码的说明（10B）', () => {
         'raindown ',
         '/',
       ]) {
-        expect(text, `${code} 含 ${bad}`).not.toContain(bad)
+        // 只有请人去查原因的 `raindown doctor` 可以写。
+        const rest = text?.replaceAll('raindown doctor', '')
+        expect(rest, `${code} 含 ${bad}`).not.toContain(bad)
       }
     }
   })

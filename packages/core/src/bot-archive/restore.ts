@@ -33,7 +33,7 @@ import {
 } from './versions.ts'
 
 /**
- * 退回（add-bot-restore D2–D4）：比出某一版和现在的文件夹差在哪，核对本人选的，算出要写的内容并放回去。
+ * 恢复（add-bot-restore D2–D4）：比出某一版和现在的文件夹差在哪，核对本人选的，算出要写的内容并放回去。
  * 存版、排队和提醒由 `archive.ts` 与中枢负责。
  */
 
@@ -300,8 +300,8 @@ export async function chosen(
   const writes: Write[] = []
   for (const { path, lines } of choices) {
     const f = files.find((x) => x.path === path)
-    if (f === undefined) return blockedChoice('选的文件不在能退回的里面')
-    if (f.blocked !== null) return blockedChoice('选的文件里有不能退回的')
+    if (f === undefined) return blockedChoice('选的文件不在能恢复的里面')
+    if (f.blocked !== null) return blockedChoice('选的文件里有不能恢复的')
     if (lines === undefined) {
       if (!wholeAllowed(bot, f))
         return blockedChoice('只能补行的文件不能整份换；多出来的内容请在平台上去掉')
@@ -324,10 +324,10 @@ export async function chosen(
     after.size > BOT_FILES_MAX ||
     [...after.values()].reduce((n, b) => n + b.length, 0) > BOT_TOTAL_MAX
   )
-    return blockedChoice('放回后会超过存档的大小上限')
+    return blockedChoice('恢复后会超过存档的大小上限')
   const scanned = await scan(writes.map((w) => [w.path, w.bytes] as const))
   if (!scanned.ok) return scanned
-  return scanned.data.size > 0 ? blockedChoice('放回后的内容像是有密钥') : ok(writes)
+  return scanned.data.size > 0 ? blockedChoice('恢复后的内容像是有密钥') : ok(writes)
 }
 
 /** 放回去。成功时原件还留着，存好版以后由调用方清掉。 */
@@ -338,7 +338,7 @@ export async function putBack(
   const failed = fail(
     'failure',
     'bot_restore_failed',
-    '没能把文件放回去，已经恢复成退回之前的样子。请等 bot 停下、看看磁盘是不是满了，再重新打开试一次',
+    '恢复没做成，文件都已经换回原来的样子。请等 bot 停下、看看磁盘是不是满了，再重新打开试一次',
   )
   const changes: Parameters<typeof replaceFiles>[1][number][] = []
   try {
@@ -358,7 +358,7 @@ export async function putBack(
   return fail(
     'failure',
     'bot_restore_partial',
-    `没能把文件都放回去，有的也没能恢复原样。请核对列出的文件，现场都留在这个文件夹里${
+    `恢复中途出错，有的文件也没能换回原来的样子。请核对列出的文件，现场都留在这个文件夹里${
       done.originals !== null && isAbsolute(done.originals)
         ? ''
         : '。bot 的文件夹刚才被挪动过，请按这个文件夹的名字找'

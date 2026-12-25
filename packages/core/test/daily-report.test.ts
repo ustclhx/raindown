@@ -127,10 +127,10 @@ describe('全部正常', () => {
     expect(reportAllClear(r)).toBe(false)
     const text = renderDailyReport(r)
     expect(text.includes('一切正常')).toBe(false)
-    expect(text).toContain('现在在等你：等你验收 1 个，待批的建议 2 条。')
+    expect(text).toContain('现在在等你：等你签收 1 个，待批的建议 2 条。')
   })
 
-  test('在等你的事和收件箱里等你决定的提醒：只要有一处不为 0，就不写"没有在等你的事"', () => {
+  test('在等你的事和等你决定的提醒：只要有一处不为 0，就不写"没有在等你的事"', () => {
     const other = { ...input().other, decide_items: 2 }
     const none = { verifying: 0, questions: 0, suggestions: 0, unclaimed: 0 }
     const line = (o: Partial<DailyReportInput>) => {
@@ -138,10 +138,10 @@ describe('全部正常', () => {
       expect(text.includes('现在没有在等你的事')).toBe(false)
       return text.split('\n').find((l) => l.startsWith('现在在等你'))
     }
-    expect(line({ waiting: none, other })).toBe('现在在等你：收件箱里等你决定的提醒 2 条。')
+    expect(line({ waiting: none, other })).toBe('现在在等你：2 条提醒要你决定。')
     // 待批的建议在收件箱里也有一条提醒：两个数不相加，写明可能重复。
     expect(line({ waiting: { ...none, suggestions: 1 }, other })).toBe(
-      '现在在等你：待批的建议 1 条。收件箱里等你决定的提醒共 2 条，可能包括前面这些。',
+      '现在在等你：待批的建议 1 条。等你决定的提醒有 2 条，可能包括前面这些。',
     )
     expect(line({ waiting: { ...none, suggestions: 1 } })).toBe('现在在等你：待批的建议 1 条。')
     expect(renderDailyReport(build({ waiting: none }))).toContain('现在没有在等你的事。')

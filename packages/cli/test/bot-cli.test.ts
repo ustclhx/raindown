@@ -79,7 +79,7 @@ const LISTS_YAML = `lists:
 const LISTS = [{ title: '日程', command: ['/usr/bin/true'], items: '', fields: { 名字: 'name' } }]
 
 describe('raindown bot', () => {
-  test('清单给人看：查看带内容和没读到的原因，历史、差异写明变了哪几项，退回时列出要自己改的', async () => {
+  test('清单给人看：查看带内容和没读到的原因，历史、差异写明变了哪几项，恢复时列出要自己改的', async () => {
     const archive = fakeBots(demoBot('demo-bot', { lists: LISTS }))
     await setup(archive)
     const source = listSource(LISTS[0] as BotList)
@@ -197,8 +197,8 @@ describe('raindown bot', () => {
     archive.invalid = [{ id: 'broken', message: 'name 不能为空' }]
     const list = await cli('list')
     expect(list.text.split('\n')).toEqual([
-      'demo-bot  示例 bot  有 1 个文件没存，其余已存好（刚刚核对）',
-      'broken  登记文件有问题，没有核对：name 不能为空',
+      'demo-bot  示例 bot  有 1 个文件没存，其余已存好（刚刚检查过）',
+      'broken  登记文件有问题，没有存档：name 不能为空',
       '',
     ])
     const show = await cli('show', 'demo-bot')
@@ -284,9 +284,9 @@ describe('raindown bot', () => {
     archive.behave.set('one', () => fail('failure', 'root_unavailable', 'x'))
     const r = await cli('sync')
     expect(r.code).toBe(1)
-    expect(r.error).toContain('有 1 个 bot 没核对成功')
+    expect(r.error).toContain('有 1 个 bot 存档没成功')
     expect(r.error).toContain('one：打不开这个 bot 的文件夹')
-    expect(r.error).toContain('two：核对过了')
+    expect(r.error).toContain('two：检查过了')
   }, 30_000)
 
   test('历史翻到最早；差异按版本看，终端控制字符不原样输出；取出按当前目录算完整路径', async () => {
@@ -321,7 +321,7 @@ describe('raindown bot', () => {
     expect((await cli('export', 'ghost', '--to', join(home, '..', 'x'))).code).toBe(1)
   }, 30_000)
 
-  test('退回：先看不写，写明每个文件怎么选；带上 base 才写，行号范围展开；写错的用法不发请求', async () => {
+  test('恢复：先看不写，写明每个文件怎么选；带上 base 才写，行号范围展开；写错的用法不发请求', async () => {
     const archive = fakeBots(demoBot())
     await setup(archive)
     const at = ['restore', 'demo-bot', '--version', V1]
@@ -333,8 +333,8 @@ describe('raindown bot', () => {
       '平台会把直接删掉的行补回去',
       '看全：加上 --show long.md',
       'skills/run.sh（现在没有）',
-      '不能退回：里面像是有密钥',
-      '有文件的名字像是有密钥\n  名字不在这里写出来，也不能退回',
+      '不能恢复：里面像是有密钥',
+      '有文件的名字像是有密钥\n  名字不在这里写出来，也不能恢复',
       `raindown bot restore demo-bot --version ${V1} --base base-1 --file`,
     ]) {
       expect(seen.text).toContain(text)
@@ -344,7 +344,7 @@ describe('raindown bot', () => {
 
     const base = [...at, '--base', 'base-1']
     const done = await cli(...base, '--file', 'skills/run.sh', '--lines', 'MEMORY.md=3,7-9')
-    expect(done.text).toContain('已经放回 2 个文件，每个都读出来核对过')
+    expect(done.text).toContain('已恢复 2 个文件，每个都读出来核对过')
     expect(done.text).toContain(`已经存成新的一版：${V2}`)
     expect(archive.restores).toEqual([
       {
@@ -374,7 +374,7 @@ describe('raindown bot', () => {
     const unsaved = (await cli(...base, '--file', 'a.md')).text
     expect([unsaved.includes('稍后会自动再存'), unsaved.includes(originals)]).toEqual([true, true])
     expect(unsaved).toContain('有要留的另外存好')
-    expect(unsaved).toContain('自己加上执行权限：skills/run.sh')
+    expect(unsaved).toContain('重新允许它们运行：skills/run.sh')
     archive.restored = ok({ ...common, saved: 'failed', originals: null })
     expect((await cli(...base, '--file', 'a.md')).text).not.toContain('原件')
     archive.restored = ok({ ...common, saved: 'same', originals: null })

@@ -99,7 +99,7 @@ export const measureSchema = z
         .meta({ description: 'fail_rate 失败的比例；over_threshold 越过某个数的比例' }),
       source: z
         .string({ error: 'source 要是数据源标识' })
-        .regex(SOURCE_ID_RE, 'source 要是数据源标识：2–32 个小写字母、数字或连字符，字母开头')
+        .regex(SOURCE_ID_RE, 'source 要是数据源标识：2–32 个小写字母、数字或短横线（-），字母开头')
         .refine((id) => !SOURCE_RESERVED_IDS.some((reserved) => reserved === id), {
           message: '数据源标识不能使用保留名称',
         })

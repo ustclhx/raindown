@@ -185,7 +185,7 @@ function handEdit(w: World, id: string, change: (bot: BotRegistration) => BotReg
     '-C',
     w.config,
     ...['-c', 'user.name=测试', '-c', 'user.email=test@example.invalid'],
-    ...['commit', '-qam', '手工改'],
+    ...['commit', '--allow-empty', '-qam', '手工改'],
   ])
 }
 const invalidPaths = (r: Awaited<ReturnType<World['archive']['add' | 'edit']>>) => {

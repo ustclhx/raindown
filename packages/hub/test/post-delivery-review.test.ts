@@ -19,7 +19,7 @@ import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
  * 交付后自动审查（add-observations-and-triage 第 7 节；post-delivery-review 全部场景，delivery-tasks
- * "审查任务不停在等你验收""审查自动结束后网络重交"）。全部经真实中枢：真实接口建单、领取、交结果，
+ * "审查任务不停在等你签收""审查自动结束后网络重交"）。全部经真实中枢：真实接口建单、领取、交结果，
  * 审查由提交后的延后订阅触发；测试注入延后函数来摆出"判定还没执行就停机""两个回调倒序"。
  *
  * 断言只比较状态码、错误码、事件类型、计数和编号；页面先算成布尔值再比较。
@@ -331,7 +331,7 @@ describe('审查任务交了就结束', () => {
     expect((await env.events()).filter((e) => e.type === 'inbox.item_created').length).toBe(
       inboxBefore,
     )
-    // 原任务不受影响：仍在等你验收。
+    // 原任务不受影响：仍在等你签收。
     expect((await taskOf(env, t)).status).toBe('verifying')
     // 网络重交：同一个幂等键、同一份内容，返回原回执，账本不新增事件。
     const seq = (await env.events()).length
@@ -382,7 +382,7 @@ describe('审查任务交了就结束', () => {
     expect(closed.length).toBe(1)
   })
 
-  test('分诊任务、约定名叫 review 的普通任务都不自动结束：停在等你验收', async () => {
+  test('分诊任务、约定名叫 review 的普通任务都不自动结束：停在等你签收', async () => {
     const env = await start()
     // 只是约定名叫 review 的普通任务（不是自动化开的）。
     const plain = await env.create({ deliverable: 'review', assignee: 'aa' })

@@ -1329,6 +1329,89 @@ describe('健壮性', () => {
     expect(state.executed).toEqual(['B'])
   })
 
+  test('驳回的那条审批已被中止、又有新审批：驳回的理由仍交给 Claude，不套到新审批上', async () => {
+    const clock = new ManualClock()
+    const abortA = new AbortController()
+    const heard: string[] = []
+    const { query, state } = mockSdk(async function* (io) {
+      await io.nextUser()
+      const a = io.ask('Bash', { command: 'A' }, abortA.signal)
+      const b = io.ask('Bash', { command: 'B' })
+      heard.push((await io.nextUser()) ?? '')
+      await Promise.all([a, b])
+      yield result()
+    })
+    const ex = createClaudeSdkExecutor({
+      home: '/nonexistent',
+      clock,
+      query,
+      resolveRole: roleResolver(reviewer()),
+      reannounceMs: 1000,
+    })
+    const run = ex.run(contract(), ctx())
+    const pumped = (async () => {
+      for await (const _ of run.activity);
+    })()
+    await clock.advance(0)
+    abortA.abort()
+    await clock.advance(0)
+    expect(
+      await run.deliver?.({ reply_id: 'r-1', kind: 'deny', text: '只看不改', by: 'user' }),
+    ).toBe('delivered')
+    await clock.advance(1000)
+    expect(heard).toHaveLength(1)
+    // 写明驳回的是哪一次、眼前这一次还没有答复，免得把理由套到新请求上。
+    expect(heard[0]).toContain(
+      '拒绝的是你之前的一次请求（Bash：A），那次请求已经失效。理由：只看不改',
+    )
+    expect(heard[0]).toContain('你现在等批准的是另一次请求（Bash：B），用户还没有答复，请等待。')
+    expect(state.executed).toEqual([])
+    expect(await run.deliver?.({ reply_id: 'r-2', kind: 'approve', by: 'user' })).toBe('delivered')
+    await clock.advance(0)
+    await run.done
+    await pumped
+    expect(state.executed).toEqual(['B'])
+  })
+
+  test('驳回的那条审批已被中止、没有别的在等：写明说的是哪一次，不提还有请求在等', async () => {
+    const clock = new ManualClock()
+    const abortA = new AbortController()
+    const heard: string[] = []
+    const { query, state } = mockSdk(async function* (io) {
+      await io.nextUser()
+      const a = io.ask('Bash', { command: 'A' }, abortA.signal)
+      heard.push((await io.nextUser()) ?? '')
+      await a
+      yield result()
+    })
+    const ex = createClaudeSdkExecutor({
+      home: '/nonexistent',
+      clock,
+      query,
+      resolveRole: roleResolver(reviewer()),
+      reannounceMs: 1000,
+    })
+    const run = ex.run(contract(), ctx())
+    const pumped = (async () => {
+      for await (const _ of run.activity);
+    })()
+    await clock.advance(0)
+    abortA.abort()
+    await clock.advance(0)
+    expect(
+      await run.deliver?.({ reply_id: 'r-1', kind: 'deny', text: '只看不改', by: 'user' }),
+    ).toBe('delivered')
+    await clock.advance(1000)
+    expect(heard).toHaveLength(1)
+    expect(heard[0]).toContain(
+      '拒绝的是你之前的一次请求（Bash：A），那次请求已经失效。理由：只看不改',
+    )
+    expect(heard[0]).not.toContain('另一次请求')
+    await run.done
+    await pumped
+    expect(state.executed).toEqual([])
+  })
+
   test('stderr 末尾上报前脱敏', async () => {
     const token = ['gh', 'p_', 'C'.repeat(36)].join('')
     const { query } = mockSdk(async function* (io) {

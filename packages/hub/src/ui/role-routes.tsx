@@ -45,6 +45,7 @@ import {
   type ShowRoleTrialData,
   trialPrompt,
   UNAVAILABLE_KNOWLEDGE,
+  UNRECORDED_CHECK,
   type WakeConfig,
   type WakeSecretsStatusData,
   wakeSecretPath,
@@ -341,7 +342,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
   const roleNotFound = (c: Context) =>
     messagePage(c, 404, '找不到这个角色', {
       code: 'role_not_found',
-      message: '这个角色不存在，可能已经被删除了。请回到角色列表看看现在有哪些角色。',
+      message: '这个角色不存在，可能已经被删除了。请到“bot 和角色”看看现在有哪些。',
       problems: [],
     })
 
@@ -480,7 +481,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
 
   const badForm = (): PageError => ({
     code: 'invalid_arguments',
-    message: '表单内容不合法，没有保存。请刷新页面后重新填写。',
+    message: '提交的内容格式不对，这次没有保存。请刷新页面后再试。',
     problems: [],
   })
 
@@ -772,7 +773,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return {
         ...base,
         error:
-          '数据目录、凭据文件路径、启动命令、服务名或角色标识里有看起来像密钥的内容，为防止泄露，没有生成配置。请把这些内容改掉后再试。',
+          '数据文件夹、凭据文件路径、启动命令、服务名或角色标识里有看起来像密钥的内容，为防止泄露，没有生成配置。请把这些内容改掉后再试。',
       }
     }
     const rendered = renderAgentConfig({
@@ -1211,6 +1212,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       const wakeOnly =
         form.has('wake_mode') &&
         [...form.keys()].every((k) => (WAKE_FORM_FIELDS as readonly string[]).includes(k))
+      // 向导第 4 步选"保持不变"：什么都不用存，角色文件碰都不碰，直接到下一步。
+      if (step === 4 && wakeOnly && wakeForm.mode === 'keep')
+        return c.redirect(roleHref(id, 5), 303)
       const minutes = minutesOf(values.claim_minutes)
       if (!wakeOnly && (!minutes.ok || minutes.value === undefined)) {
         return detail(c, id, 422, {
@@ -1269,8 +1273,6 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       }
       await deps.settle?.()
       const wakeChanged = wakeForm.mode !== 'keep'
-      // 向导第 4 步选"保持不变"：什么都没改，直接到下一步。
-      if (step === 4 && wakeOnly && !wakeChanged) return c.redirect(roleHref(id, 5), 303)
       const ticket = keep({
         kind: 'result',
         role: id,
@@ -1373,8 +1375,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
             affected={hideAll(deps.principals.affectedWithoutCredentials(id))}
             error={{
               code: r.error.code,
-              message:
-                '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除这件事没有记录进数据目录的变更记录里。请在命令行运行 raindown doctor，检查数据目录的状态。',
+              message: `凭据已全部撤销，角色也已经删除，这个角色不能再用了，只是这次删除没能记进 Raindown 的历史。${UNRECORDED_CHECK}。`,
               problems: files.map((f) => `这份凭据文件没能删掉，请手动删除：${f}`),
             }}
           />,

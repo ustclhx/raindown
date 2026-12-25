@@ -18,7 +18,7 @@
         },
         "base": {
           "type": "string",
-          "description": "看到的这些内容的摘要，退回时原样带上"
+          "description": "看到的这些内容的摘要，恢复时原样带上"
         },
         "files": {
           "type": "array",
@@ -199,10 +199,10 @@
             ],
             "additionalProperties": false
           },
-          "description": "那一版有、最近存下的一版没有的平台清单内容；退回不会动它们"
+          "description": "那一版有、最近存下的一版没有的平台清单内容；恢复不会动它们"
         },
         "leftover": {
-          "description": "以前的退回留下的文件夹：没做完，或做完了但原件要本人看；没有为 null",
+          "description": "以前的恢复留下的文件夹：没做完，或做完了但原件要本人看；没有为 null",
           "type": [
             "string",
             "null"
@@ -219,7 +219,7 @@
       ],
       "additionalProperties": false,
       "title": "GET /v1/bots/:id/versions/:commit/restore",
-      "description": "看退回到这一版会带回什么，不写任何东西"
+      "description": "看恢复到这一版会恢复什么，不写任何东西"
     }
   },
   "required": [

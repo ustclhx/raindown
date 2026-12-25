@@ -209,6 +209,31 @@ describe('修改', () => {
     })
   })
 
+  test('值都没变的保存不写文件：注释、没存进历史的改动都原样留着', async () => {
+    expect((await createSource(home, 'feed', FEED, checks)).ok).toBe(true)
+    const text = `# 手写的说明\n${disk('feed')}`
+    writeFileSync(file('feed'), text)
+    const status = async () => (await git(cfg(), ['status', '--porcelain'])).stdout.trim()
+    const before = [await commits(), await status()]
+    expect(before[1]).toContain('sources/feed.yaml')
+    expect((await editSource(home, 'feed', FEED, checks)).ok).toBe(true)
+    expect(disk('feed')).toBe(text)
+    expect([await commits(), await status()]).toEqual(before)
+  })
+
+  test('没提交成功、期间文件又被改了：保留改动，按没能完整撤回说', async () => {
+    expect((await createSource(home, 'feed', FEED, checks)).ok).toBe(true)
+    const hook = join(cfg(), '.git', 'hooks', 'pre-commit')
+    writeFileSync(hook, '#!/bin/sh\necho "# 手改" >> sources/feed.yaml\nexit 1\n')
+    chmodSync(hook, 0o755)
+    const r = await editSource(home, 'feed', { ...FEED, retention_days: 30 }, checks)
+    expect(r).toMatchObject({
+      ok: false,
+      error: { code: 'config_commit_failed', details: { outcome: 'partial' } },
+    })
+    expect(disk('feed')).toContain('# 手改')
+  })
+
   test('写失败时原文件与 config 提交都不变（新建、修改、删除）', async () => {
     expect((await createSource(home, 'feed', FEED, checks)).ok).toBe(true)
     const text = disk('feed')
@@ -219,15 +244,15 @@ describe('修改', () => {
     chmodSync(hook, 0o755)
     try {
       expect(await editSource(home, 'feed', { ...FEED, retention_days: 30 }, checks)).toMatchObject(
-        { ok: false, error: { code: 'config_commit_failed' } },
+        { ok: false, error: { code: 'config_commit_failed', details: { outcome: 'undone' } } },
       )
       expect(await createSource(home, 'site-log', SITE_LOG, checks)).toMatchObject({
         ok: false,
-        error: { code: 'config_commit_failed' },
+        error: { code: 'config_commit_failed', details: { outcome: 'undone' } },
       })
       expect(await removeSourceFile(home, 'feed')).toMatchObject({
         ok: false,
-        error: { code: 'source_remove_failed' },
+        error: { code: 'source_remove_failed', details: { outcome: 'undone' } },
       })
     } finally {
       if (saved) writeFileSync(hook, saved)

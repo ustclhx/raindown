@@ -15,10 +15,10 @@ afterEach(() => {
 
 const script = await Bun.file(new URL('../src/ui/static/app.js', import.meta.url)).text()
 
-async function open() {
+async function open(actions: ('approve' | 'deny' | 'reply')[] = ['reply']) {
   const e = await uiEnv()
   envs.push(e)
-  remind(e, 'ask.a', { actions: ['reply'] })
+  remind(e, 'ask.a', { actions })
   const { html } = await e.get('/ui/inbox')
   const { window } = new JSDOM(html, {
     url: 'http://127.0.0.1/ui/inbox',
@@ -28,12 +28,14 @@ async function open() {
   windows.push(window)
   let status = 401
   const calls: string[] = []
+  const sent: unknown[] = []
   /** 页面自己排的事：定时刷新和提交后的那次刷新，由测试决定什么时候跑。 */
   let every = () => {}
   const later = new Map<number, () => void>()
   let next = 1
-  window.fetch = async (url: string) => {
+  window.fetch = async (url: string, init?: { body?: string }) => {
     calls.push(url)
+    if (init?.body) sent.push(JSON.parse(init.body))
     const data = url.endsWith('/act') ? { item: { state: 'closed' } } : null
     return {
       ok: status === 200,
@@ -70,6 +72,7 @@ async function open() {
   }
   return {
     calls,
+    sent,
     $,
     settle,
     login: () => {
@@ -119,4 +122,22 @@ test('自动刷新时登录失效：写着回复就留在这一页，什么都�
   const idle = await open()
   await idle.tick()
   expect(idle.reloads()).toBe(1)
+})
+
+test('驳回：理由随驳回一起交，不填也能驳回；登录失效时写的理由还在', async () => {
+  const p = await open(['approve', 'deny', 'reply'])
+  p.$('textarea').value = '先别动线上'
+  await p.send()
+  expect(p.$('#expired').hidden).toBe(false)
+  expect(p.$('textarea').value).toBe('先别动线上')
+
+  p.login()
+  await p.send()
+  expect(p.sent).toEqual(Array(2).fill({ action: 'deny', text: '先别动线上' }))
+  expect(p.$('[data-progress]').textContent).toBe('已驳回')
+
+  const plain = await open(['approve', 'deny', 'reply'])
+  plain.login()
+  await plain.send()
+  expect(plain.sent).toEqual([{ action: 'deny' }])
 })

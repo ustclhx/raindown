@@ -168,7 +168,7 @@ function describeOverview(o: BotDetail, now: number): string {
 }
 
 const HOW_TO_ADD =
-  '登记后，中枢每 15 分钟核对一次它的文件夹，文字有变就存一版。登记的写法：raindown bot add <标识> --name <名字> --root <文件夹的完整路径>'
+  '登记后，Raindown 每 15 分钟检查一次它的文件夹，文字有变就存一版。登记的写法：raindown bot add <标识> --name <名字> --root <文件夹的完整路径>'
 const NO_BOTS = `还没有登记 bot。${HOW_TO_ADD}`
 
 const progressFile = z.string().min(1).max(4096)
@@ -243,7 +243,7 @@ export const botListOp = defineOperation({
       ? NO_BOTS
       : [
           ...bots.map((o) => `${o.bot.id}  ${plain(o.bot.name)}  ${botStatusText(o, Date.now())}`),
-          ...invalid.map((b) => `${plain(b.id)}  登记文件有问题，没有核对：${plain(b.message)}`),
+          ...invalid.map((b) => `${plain(b.id)}  登记文件有问题，没有存档：${plain(b.message)}`),
         ].join('\n'),
 })
 
@@ -267,13 +267,13 @@ export const botAddOp = defineOperation({
   name: 'bot_add',
   cli: 'bot add',
   summary:
-    '登记一个 bot：写 --root 就每 15 分钟核对一次它的文件夹，文字有变存一版；写 --progress-file 就从它的平台读进度。都只读，至少写一个（只限使用者本人）',
+    '登记一个 bot：写 --root 就每 15 分钟检查一次它的文件夹，文字有变存一版；写 --progress-file 就从它的平台读进度。都只读，至少写一个（只限使用者本人）',
   input: z.strictObject({
     id: z
       .string()
       .min(1)
       .max(200)
-      .meta({ description: 'bot 标识：小写字母、数字或连字符，建好后不能改' }),
+      .meta({ description: 'bot 标识：小写字母、数字或短横线（-），建好后不能改' }),
     name,
     root: z
       .string()
@@ -351,7 +351,7 @@ export const botAddOp = defineOperation({
           ]),
       ...(bot.root === undefined
         ? []
-        : [`15 分钟内会第一次核对；想马上存，运行 raindown bot sync ${bot.id}`]),
+        : [`15 分钟内会存第一次；想马上存，运行 raindown bot sync ${bot.id}`]),
     ].join('\n'),
 })
 
@@ -495,7 +495,7 @@ export const botTryListsOp = defineOperation({
 export const botRemoveOp = defineOperation({
   name: 'bot_remove',
   cli: 'bot remove',
-  summary: '移除一个 bot 的登记，之后不再核对；已经存下的存档和 bot 的文件都不动（只限使用者本人）',
+  summary: '移除一个 bot 的登记，之后不再存档；已经存下的存档和 bot 的文件都不动（只限使用者本人）',
   input: z.strictObject({ id: botId }),
   positional: ['id'],
   userOnly: true,
@@ -505,13 +505,13 @@ export const botRemoveOp = defineOperation({
     return slowClient(ctx).request('bots-remove', {}, { id: input.id })
   },
   human: ({ id }: { id: string }) =>
-    `已移除 bot ${id} 的登记，之后不再核对。已经存下的存档还在，bot 自己的文件没有动。`,
+    `已移除 bot ${id} 的登记，之后不再存档。已经存下的存档还在，bot 自己的文件没有动。`,
 })
 
 const isSyncFailure = (code: string): code is BotSyncFailure =>
   (BOT_SYNC_FAILURES as readonly string[]).includes(code)
 
-/** 核对没成的说明；清空时写明怎么确认。 */
+/** 存档没成的说明；清空时写明怎么确认。 */
 const syncFailureText = (id: string, error: { code: string; message: string }): string => {
   if (!isSyncFailure(error.code)) return error.message
   const how = error.code === 'emptied' ? `确认的命令：raindown bot sync ${id} --accept-empty` : ''
@@ -520,13 +520,13 @@ const syncFailureText = (id: string, error: { code: string; message: string }): 
 
 const outcomeLine = (r: BotSyncOutcome): string =>
   r.commit === null
-    ? `${r.id}：核对过了，没有变化，不用存新的一版。`
+    ? `${r.id}：检查过了，没有变化，不用存新的一版。`
     : `${r.id}：存了新的一版，改了 ${r.changed} 个文件，新增 ${r.added} 个，删掉 ${r.deleted} 个。`
 
 export const botSyncOp = defineOperation({
   name: 'bot_sync',
   cli: 'bot sync',
-  summary: '现在就核对，有变化就存一版；不写标识就逐个核对全部 bot（只限使用者本人）',
+  summary: '现在就存档：检查一遍，有变化就存一版；不写标识就逐个检查全部 bot（只限使用者本人）',
   input: z.strictObject({
     id: botId.optional(),
     accept_empty: z.boolean().optional().meta({
@@ -563,10 +563,10 @@ export const botSyncOp = defineOperation({
     const failed = listed.data.invalid.map((b) => ({
       id: b.id,
       code: 'invalid_bot',
-      message: `登记文件有问题，没有核对：${b.message}`,
+      message: `登记文件有问题，没有存档：${b.message}`,
     }))
     for (const { bot } of listed.data.bots) {
-      // 只看平台进度的没有文件夹可核对。
+      // 只看平台进度的没有文件夹可存档。
       if (bot.root === undefined) continue
       const r = await syncOne(bot.id)
       if (r.ok) synced.push(r.data)
@@ -581,7 +581,7 @@ export const botSyncOp = defineOperation({
       'failure',
       'bot_sync_incomplete',
       [
-        `有 ${failed.length} 个 bot 没核对成功：`,
+        `有 ${failed.length} 个 bot 存档没成功：`,
         ...failed.map((f) => `${plain(f.id)}：${plain(f.message)}`),
         ...(synced.length > 0 ? ['其余的：', ...synced.map(outcomeLine)] : []),
       ].join('\n'),
@@ -590,7 +590,7 @@ export const botSyncOp = defineOperation({
   },
   human: ({ synced }: { synced: BotSyncOutcome[] }) =>
     synced.length === 0
-      ? `没有要核对的：还没有登记 bot 的文件夹。${HOW_TO_ADD}`
+      ? `没有要存档的：还没有登记 bot 的文件夹。${HOW_TO_ADD}`
       : synced.map(outcomeLine).join('\n'),
 })
 
@@ -601,7 +601,7 @@ const CHANGE_LABEL: Record<BotVersionFile['change'], string> = {
 }
 
 const restoredFrom = (v: BotVersion): string =>
-  v.restored_from === null ? '' : `退回到 ${botMinuteText(v.restored_from.at)} 那一版；`
+  v.restored_from === null ? '' : `恢复到 ${botMinuteText(v.restored_from.at)} 那一版；`
 
 /** 只有"没存哪些"变了时，一版里没有文件和清单的改动。 */
 const ONLY_SKIPS = '文件没变，只更新了没存的名单'
@@ -760,7 +760,7 @@ function parseLines(text: string): { path: string; lines: number[] } | null {
 const restoreFileText = (f: BotRestoreFile): string => {
   if (f.path === '') return `${BOT_SECRET_NAME_TITLE}\n  ${BOT_SECRET_NAME_WHY}`
   // 不能选的没有比过内容，不说它和那一版同不同。
-  if (f.blocked !== null) return `${plain(f.path)}\n  不能退回：${botRestoreBlockText(f.blocked)}`
+  if (f.blocked !== null) return `${plain(f.path)}\n  不能恢复：${botRestoreBlockText(f.blocked)}`
   return [
     `${plain(f.path)}（${f.state === 'missing' ? '现在没有' : '和那一版不同'}）`,
     ...hunkLines(f.hunks),
@@ -786,7 +786,7 @@ const restorePlanText = (p: BotRestorePlan): string =>
       ? []
       : [`${BOT_LEFTOVER_TITLE}：${plain(p.leftover)}。${BOT_LEFTOVER_HOW}`]),
     ...(p.files.length === 0
-      ? ['那一版里的文件现在都在，内容也一样，没有要退回的']
+      ? ['那一版里的文件现在都在，内容也一样，没有要恢复的']
       : [
           '行首“+”是那一版有、现在没有的，“-”是现在有、那一版没有的。还什么都没有换',
           ...p.files.map(restoreFileText),
@@ -807,16 +807,16 @@ const originalsText = (at: string) => `${plain(at)}${botOriginalsHint(at)}`
 
 const restoredText = (r: BotRestored): string =>
   [
-    `已经放回 ${r.files.length} 个文件，每个都读出来核对过：`,
+    `已恢复 ${r.files.length} 个文件，每个都读出来核对过：`,
     ...r.files.map((f) => `  ${plain(f)}`),
     ...(r.not_executable.length > 0
       ? [`${BOT_NOT_EXECUTABLE_WHY}：${r.not_executable.map(plain).join('、')}`]
       : []),
     r.saved === 'new'
-      ? `放回后的样子已经存成新的一版：${r.commit}`
+      ? `恢复后的样子已经存成新的一版：${r.commit}`
       : r.saved === 'same'
-        ? '放回后和最近存的一版一样，没有另存'
-        : `放回后的样子还没存成一版，稍后会自动再存。${
+        ? '恢复后和最近存的一版一样，没有另存'
+        : `恢复后的样子还没存成一版，稍后会自动再存。${
             r.originals === null
               ? ''
               : `换之前的原件在 ${originalsText(r.originals)}。${BOT_ORIGINALS_UNSAVED_HOW}`
@@ -830,11 +830,11 @@ export const botRestoreOp = defineOperation({
   name: 'bot_restore',
   cli: 'bot restore',
   summary:
-    '把 bot 的文件退回到某一版：先不带 --base 看会带回什么，再带上 --base 和选中的文件或行才会换（只限使用者本人）',
+    '把 bot 的文件恢复到某一版：先不带 --base 看会恢复什么，再带上 --base 和选中的文件或行才会换（只限使用者本人）',
   input: z.strictObject({
     id: botId,
     version: z.string().min(1).max(100).meta({
-      description: '退回到哪一版，用 bot history 查版本编号',
+      description: '恢复到哪一版，用 bot history 查版本编号',
     }),
     show: z.string().min(1).max(4096).optional().meta({
       description: '看全这一个文件',
@@ -873,7 +873,7 @@ export const botRestoreOp = defineOperation({
     }
     if (input.base === undefined) {
       if (files.length > 0) {
-        return bad('请先不带 --file 和 --lines 运行一次，看过会带回什么，再带上它给出的 --base')
+        return bad('请先不带 --file 和 --lines 运行一次，看过会恢复什么，再带上它给出的 --base')
       }
       return slowClient(ctx).request(
         'bots-restore-plan',
@@ -882,7 +882,7 @@ export const botRestoreOp = defineOperation({
       )
     }
     if (input.show !== undefined) return bad('--show 只用来看，不能和 --base 一起写')
-    if (files.length === 0) return bad('请用 --file 或 --lines 写明要退回哪些文件')
+    if (files.length === 0) return bad('请用 --file 或 --lines 写明要恢复哪些文件')
     if (new Set(files.map((f) => f.path)).size < files.length) {
       return bad('同一个文件只能写一次：要么整份换，要么把要补的行写在一起')
     }

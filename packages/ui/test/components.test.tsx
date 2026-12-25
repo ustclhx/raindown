@@ -119,7 +119,7 @@ describe('服务端出的内容', () => {
     expect(radio).toMatch(/checked=""[^>]*value="push"|value="push"[^>]*checked=""/)
     expect(radio).toContain('aria-describedby="')
     expect(
-      html(<Segmented label="排列" items={[{ href: '?a', label: '四列', current: true }]} />),
+      html(<Segmented label="排列" items={[{ href: '?a', label: '按状态', current: true }]} />),
     ).toContain('aria-current="page"')
     expect(
       html(

@@ -248,7 +248,7 @@ const SuggestionPane: FC<{ suggestion: SuggestionCard; now: number }> = ({ sugge
         }
         meta={<MetaLine who={s.who} project={s.project} time={s.time} />}
       />
-      <Ask reason="这条建议等你决定" go="去看" href={s.href}>
+      <Ask reason="这条建议等你批准" go="去看" href={s.href}>
         批准后才会照它做。
       </Ask>
       {suggestion.why ? (

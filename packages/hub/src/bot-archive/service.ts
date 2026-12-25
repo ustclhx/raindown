@@ -42,9 +42,9 @@ export function createBotArchiveService({
   logger,
   abortTrials,
 }: BotArchiveServiceDeps): HubBotArchive {
-  /** 排着队的和正在做的核对，按 bot；后来的请求共用同一个结果。中间排了登记改动或退回就不再共用。 */
+  /** 排着队的和正在做的核对，按 bot；后来的请求共用同一个结果。中间排了登记改动或恢复就不再共用。 */
   const rounds = new Map<string, Round>()
-  /** 队尾：定时的和本人要求的核对、退回、登记的改动都排这一队，一次只做一个（D5；add-bot-restore D4）。 */
+  /** 队尾：定时的和本人要求的核对、恢复、登记的改动都排这一队，一次只做一个（D5；add-bot-restore D4）。 */
   let tail: Promise<unknown> = Promise.resolve()
   /** 已经开始的取出、清单试读和平台签收试读。 */
   const writes = new Set<Promise<unknown>>()
@@ -55,7 +55,7 @@ export function createBotArchiveService({
     // 停机时还没轮到的不再开始。
     if (all.stopping()) return hubStopping()
     const result = await safely('sync', () => archive.sync(id, { acceptEmpty }))
-    if (!result.ok) logger.warn('bot 存档没核对成功', { bot: id, reason: result.error.code })
+    if (!result.ok) logger.warn('bot 存档没成功', { bot: id, reason: result.error.code })
     else if (result.data.commit !== null) {
       const { changed, added, deleted } = result.data
       logger.info('bot 存档存了一版', { bot: id, changed, added, deleted })
@@ -122,10 +122,10 @@ export function createBotArchiveService({
         o.files.map((f) => f.path),
         () => archive.restore(id, o),
       )
-      if (!result.ok) logger.warn('bot 的文件没退回成', { bot: id, reason: result.error.code })
+      if (!result.ok) logger.warn('bot 的文件没恢复成', { bot: id, reason: result.error.code })
       else {
         const { files, saved } = result.data
-        logger.info('bot 的文件退回好了', { bot: id, files: files.length, saved })
+        logger.info('bot 的文件恢复好了', { bot: id, files: files.length, saved })
       }
       return result
     })
@@ -138,15 +138,15 @@ export function createBotArchiveService({
   async function each(): Promise<void> {
     const listed = await read(() => archive.list())
     if (!listed.ok) {
-      logger.warn('bot 存档读不出登记，这一轮没有核对', { reason: listed.error.code })
+      logger.warn('bot 存档读不出登记，这一轮没有存档', { reason: listed.error.code })
       return
     }
     const named = listed.data.invalid.filter((b) => KB_NAME_RE.test(b.id))
     for (const { id } of named) {
-      logger.warn('bot 存档的登记文件有问题，没有核对', { bot: id })
+      logger.warn('bot 存档的登记文件有问题，没有存档', { bot: id })
     }
     const unnamed = listed.data.invalid.length - named.length
-    if (unnamed > 0) logger.warn('有登记文件的名字不合规，没有核对', { count: unnamed })
+    if (unnamed > 0) logger.warn('有登记文件的名字不合规，没有存档', { count: unnamed })
     for (const { bot } of listed.data.bots) {
       if (all.stopping()) return
       // 只看平台进度的没有文件夹可核对。

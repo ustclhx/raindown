@@ -9,6 +9,8 @@ import {
   fail,
   RESTORE_PREFIX,
   type Result,
+  UNRECORDED_CHECK,
+  unrecordedOutcome,
 } from '@raindown/core'
 
 /**
@@ -18,27 +20,27 @@ import {
 
 const TEXT: Readonly<Record<string, string>> = {
   bot_not_found: '没有登记过这个 bot。用 raindown bot list 看有哪些',
-  bot_not_archived: '这个 bot 只看平台进度，没有登记文件夹，没有存档可核对',
+  bot_not_archived: '这个 bot 只看平台进度，没有登记文件夹，没有要存档的',
   bot_exists: '这个标识已经有登记文件了，或者刚删掉还没提交。没有改动它，请换一个标识',
   bot_file_staged: '这份登记文件有已暂存、还没提交的改动，请先提交或取消暂存再试',
   bot_file_modified: '这份登记文件有手工改过、还没提交的内容，没有动它。请先提交或撤销再试',
   bot_write_failed: '没能写入登记文件，请确认它没有正在被别的程序改，再试一次',
-  config_check_failed:
-    '没能检查 config 仓库的状态，没有改动登记。请运行 raindown doctor 检查后再试',
-  config_commit_failed:
-    '登记没能提交到 config 仓库。请运行 raindown doctor 检查，确认没有留下改到一半的登记，再试一次',
+  config_check_failed: `没能读出 config 的历史，没有改动登记。${UNRECORDED_CHECK}`,
+  config_commit_failed: `登记没能记进 config 的历史，改动已撤回，和原来一样。${UNRECORDED_CHECK}`,
   git_failed: '读不到存档的历史，请运行 raindown doctor 检查知识库',
   bot_version_not_found: '这个 bot 没有这一版存档。用 raindown bot history 看有哪些',
   answers_not_enabled: '这份登记和你试读时的不一样了，没有启用。请重新试读一遍，再用新的摘要确认',
   bot_changed: '你看过之后，bot 的文件或登记又变了。这次一个文件都没有换，请重新看一遍再选',
   bot_restore_failed:
-    '没有换成，文件都已经恢复原样。可能是 bot 正好在写这些文件，也可能是磁盘满了或文件夹写不了。请等 bot 停下、看过磁盘，再试一次',
+    '恢复没做成，文件都已经换回原来的样子。可能是 bot 正好在写这些文件，也可能是磁盘满了或文件夹写不了。请等 bot 停下、看过磁盘，再试一次',
   invalid_arguments: '一次看几版要写大于 0 的整数',
   export_failed: '没能取出。请看看磁盘是不是满了、目标文件夹能不能写，然后再试',
   hub_busy: '中枢正在停止，这次没有做，请稍后再试',
 }
 /** 说的是本人这次填的、选的内容哪里不对：说明由存档模块写，原样给。 */
 const ABOUT_INPUT = new Set(['invalid_bot', 'export_target_invalid', 'bot_restore_blocked'])
+/** 登记改到一半、没能完整撤回，不管停在哪一步。 */
+const HALF_WRITTEN = `登记没有保存，也没能完整撤回，请先用 raindown bot list 看一眼对不对。${UNRECORDED_CHECK}`
 const SCAN_FOR_REGISTRATION =
   '检查密钥的工具（gitleaks）用不了，为防把密钥写进登记，没有保存。请先装好 gitleaks 再试'
 
@@ -62,15 +64,15 @@ function problemsOf(
   }
 }
 
-/** 核对的失败原因出现在退回里时，先说清退回做到哪了。 */
+/** 存档的失败原因出现在恢复里时，先说清恢复做到哪了。 */
 const SYNC_FAILURE_PREFIX = {
   sync: '',
-  'restore-plan': '现在比不出能退回什么。',
-  restore: '退回之前要先把现在的样子存一版，这一步没有做成，所以一个文件都没有换。',
+  'restore-plan': '现在比不出能恢复什么。',
+  restore: '恢复之前要先把现在的样子存一版，这一步没有做成，所以一个文件都没有换。',
 } as const
 
 /**
- * 做一件存档的事；失败和异常都换成固定说明。`sync` 是核对，它的失败原因另有一套说明，看能退回什么和退回也会遇到。
+ * 做一件存档的事；失败和异常都换成固定说明。`sync` 是存档，它的失败原因另有一套说明，看能恢复什么和恢复也会遇到。
  */
 export async function safely<T>(
   what: keyof typeof SYNC_FAILURE_PREFIX | 'other',
@@ -88,14 +90,17 @@ export async function safely<T>(
   if (what !== 'other' && isSyncFailure(code)) {
     return fail(kind, code, `${SYNC_FAILURE_PREFIX[what]}${botFailureText(code)}`)
   }
+  const outcome = unrecordedOutcome(details)
+  if (outcome === 'partial') return fail(kind, code, HALF_WRITTEN, { outcome })
   if (code === 'secret_scan_unavailable') return fail(kind, code, SCAN_FOR_REGISTRATION)
   const text = Object.hasOwn(TEXT, code) ? TEXT[code] : undefined
-  return text === undefined ? internal() : fail(kind, code, text)
+  if (text === undefined) return internal()
+  return outcome === null ? fail(kind, code, text) : fail(kind, code, text, { outcome })
 }
 
 /**
- * 退回：没能全部恢复时，另外放行没恢复的文件名和原件所在的文件夹（add-bot-restore D8）。文件名只留本次选过的，
- * 文件夹只认退回自己建的那种名字（bot 的文件夹被挪动过时只有名字，没有路径）；对不上就当内部错误，不把来路不明的文字带出去。
+ * 恢复：没能全部换回去时，另外放行没换回去的文件名和原件所在的文件夹（add-bot-restore D8）。文件名只留本次选过的，
+ * 文件夹只认恢复自己建的那种名字（bot 的文件夹被挪动过时只有名字，没有路径）；对不上就当内部错误，不把来路不明的文字带出去。
  */
 export async function safelyRestore<T>(
   chosen: readonly string[],
@@ -124,7 +129,7 @@ function partialFailure(chosen: readonly string[], details: unknown): Result<nev
   return fail(
     'failure',
     'bot_restore_partial',
-    `没有换成，还有 ${left.length} 个文件没能恢复原样：${left.join('、')}。请核对这些文件，现场都留在 ${originals}${botOriginalsHint(originals)}。${BOT_LEFT_FOLDER_WHY}`,
+    `恢复中途出错，还有 ${left.length} 个文件没能换回原来的样子：${left.join('、')}。请核对这些文件，现场都留在 ${originals}${botOriginalsHint(originals)}。${BOT_LEFT_FOLDER_WHY}`,
     { left, originals },
   )
 }

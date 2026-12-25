@@ -88,7 +88,7 @@ test('登记、核对、看改动、取回旧的一版、文件夹不见了、�
     'AGENTS.md',
   )
   expect([added.code, added.error, added.text.includes('以前存过')]).toEqual([0, '', false])
-  expect((await bot('list')).text).toContain('还没核对过')
+  expect((await bot('list')).text).toContain('还没存过')
 
   let before = snapshot(root)
   expect((await bot('sync')).text).toContain('新增 3 个')
@@ -128,7 +128,7 @@ test('登记、核对、看改动、取回旧的一版、文件夹不见了、�
   const saved = head()
   renameSync(root, `${root}-moved`)
   expect((await bot('sync', 'demo-bot')).error).toContain('打不开这个 bot 的文件夹')
-  expect((await bot('list')).text).toContain('没核对成功')
+  expect((await bot('list')).text).toContain('存档没成功')
   renameSync(`${root}-moved`, root)
   for (const name of readdirSync(root)) rmSync(join(root, name), { recursive: true })
   expect((await bot('sync', 'demo-bot')).error).toContain('--accept-empty')
@@ -195,7 +195,7 @@ test('平台进度：从文件登记、试读到几件、读不通不登记、�
     true,
     true,
   ])
-  expect((await bot('sync')).text).toContain('没有要核对的')
+  expect((await bot('sync')).text).toContain('没有要存档的')
   expect((await bot('sync', 'demo-bot')).error).toStartWith('error[bot_not_archived]')
 
   // 也可以照抄登记文件，写成 progress: 下面一节。
@@ -218,7 +218,7 @@ test('平台进度：从文件登记、试读到几件、读不通不登记、�
   expect(() => process.kill(pid, 0)).toThrow()
 }, 60_000)
 
-test('退回：先看不写；整份换和补行各一个，丢了的脚本找回来；看过之后又变了就停下；历史写明退回到哪一版', async () => {
+test('恢复：先看不写；整份换和补行各一个，丢了的脚本找回来；看过之后又变了就停下；历史写明恢复到哪一版', async () => {
   const home = await initTempHome('raindown-bot-restore-')
   homes.push(home)
   process.env.RAINDOWN_HOME = home
@@ -258,13 +258,13 @@ test('退回：先看不写；整份换和补行各一个，丢了的脚本找�
   const pick = ['--file', 'SOUL.md', '--file', 'skills/draw/run.sh', '--lines', 'MEMORY.md=2']
   const done = await bot(...look, '--base', base, ...pick)
   expect([done.code, done.error]).toEqual([0, ''])
-  expect(done.text).toContain('已经放回 3 个文件')
-  expect(done.text).toContain('自己加上执行权限：skills/draw/run.sh')
+  expect(done.text).toContain('已恢复 3 个文件')
+  expect(done.text).toContain('重新允许它们运行：skills/draw/run.sh')
   expect(readFileSync(at('MEMORY.md'), 'utf8')).toBe('苹果\n香蕉\n新记的\n')
   expect(readFileSync(at('SOUL.md'), 'utf8')).toBe('你叫小明\n')
   expect(readFileSync(at('skills/draw/run.sh'), 'utf8')).toBe('echo hi\n')
   expect(readdirSync(root).filter((n) => n.startsWith('.'))).toEqual([])
   const [latest] = (await bot('history', 'demo-bot')).text.split('\n')
-  expect(latest).toMatch(/退回到 .+ 那一版；/)
-  expect((await bot('diff', 'demo-bot')).text).toMatch(/^退回到 /)
+  expect(latest).toMatch(/恢复到 .+ 那一版；/)
+  expect((await bot('diff', 'demo-bot')).text).toMatch(/^恢复到 /)
 }, 120_000)

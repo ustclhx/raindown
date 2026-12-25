@@ -249,7 +249,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `POST /v1/hub/rebuild` | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `/v1/hub/tokens`（签发、列出、撤销） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `/v1/roles`、`/v1/roles/:id`、`/v1/roles/:id/remove`、`/v1/role-credentials/:id/revoke`（角色管理） | ✓ | 403 `user_only` | 403 `scope_denied` |
-| `/v1/bots` 及它下面的全部接口（bot 存档的登记、核对、历史、取出与退回） | ✓ | 403 `user_only` | 403 `scope_denied` |
+| `/v1/bots` 及它下面的全部接口（bot 存档的登记、核对、历史、取出与恢复） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `GET /v1/bot-progress`（bot 在各自平台上的事项） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/ui/login-code`（`raindown ui` 申请 Web 登录码） | ✓ | 403 `user_only` | 403 `scope_denied` |
 | `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query`（任务绑定的 `kb_search`、`kb_get`、`kb_query`） | 403 `scope_denied` | 403 `scope_denied` | 403 `scope_denied` |
@@ -510,7 +510,7 @@ Path=/ui/login、1 小时，登录成功后清除）：打开页面时是它自�
 | 接口 | 无会话 | 有效会话 | 额外校验 |
 |---|---|---|---|
 | `GET /ui` | 303 跳到 `/ui/board` | 303 跳到 `/ui/board` | Host |
-| `GET /ui/board`、`/ui/inbox`、`/ui/reports` 等页面 | 401，只提示"请运行 raindown ui 登录"，不含任何内容 | 页面 | Host |
+| `GET /ui/board`、`/ui/inbox`、`/ui/reports` 等页面 | 401，只出登录页（写明在终端运行 `raindown ui`），不含任何内容 | 页面 | Host |
 | `GET /ui/login?code=` | 登录码无效或过期：401 | — | Host |
 | `GET /ui/items`（局部刷新片段） | 401 | 片段 | Host |
 | `POST /ui/items/:id/act`（页面脚本交 JSON，没有脚本时交表单） | 401 | 以 `user`、`via: web` 调用收件箱操作；交表单的成功后 303 回 `/ui/inbox` | Host、Origin |

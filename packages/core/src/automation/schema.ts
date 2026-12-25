@@ -47,7 +47,7 @@ const hhmm = z.string().regex(HHMM_RE, '时间要写成 HH:MM（24 小时制）'
 
 export const ruleId = z
   .string()
-  .regex(RULE_ID_RE, '规则标识只能用 2–32 个小写字母、数字或连字符，并以字母开头')
+  .regex(RULE_ID_RE, '规则标识只能用 2–32 个小写字母、数字或短横线（-），并以字母开头')
   .meta({ description: '规则标识，角色内唯一' })
 
 // ---------- when ----------

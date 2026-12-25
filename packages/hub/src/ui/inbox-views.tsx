@@ -1,6 +1,5 @@
 import {
   INBOX_LEVELS,
-  type InboxAction,
   type InboxItemView,
   type InboxLevel,
   type InboxSource,
@@ -27,6 +26,7 @@ import {
   TextLink,
 } from '@raindown/ui'
 import { type FC, Fragment, type ReactNode } from 'react'
+import { ApprovalForm } from './approval-form.tsx'
 import { KB_PATROL, REASON_LABEL, Time } from './page.tsx'
 import { SitePage } from './shell.tsx'
 
@@ -80,7 +80,7 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   proposal: '修改提案',
   policy: '自动放行记录',
   digest: '日报',
-  pr_comment: 'PR 评论',
+  pr_comment: '合并请求评论',
   isolation: '安全限制',
   pick: '没人来领',
   suggestion: '建议',
@@ -88,12 +88,6 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   outcome: '成效',
 }
 
-const ACTION_LABEL: Record<InboxAction, string> = {
-  approve: '批准',
-  deny: '驳回',
-  reply: '回复',
-  dismiss: '忽略',
-}
 const PENDING_LABEL: Record<string, string> = {
   approve: '已批准',
   deny: '已驳回',
@@ -115,14 +109,14 @@ const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => (
   <MetaLine project={entry.project} time={<Time iso={entry.item.created_at} now={now} />} />
 )
 
-/**
- * 正文里的"来源：…"一行给推送和接口用；和卡片标签说的是同一件事时（没人来领、领取到期），网页上不再重复。
- * 卡住的条目写的是谁上报的（worker 上报、从终端推断），标签里没有，照常显示。
- */
+/** 以前存下的交付任务条目，正文第一行是这一句；现在不写了，旧的也不显示。 */
+const OLD_SOURCE = '来源：领取人上报'
+
+/** 正文里的"来源：…"一行给推送和接口用；和卡片标签说的是同一件事时（没人来领、领取到期），网页上不再重复。 */
 const webBody = (body: string, tag: string): string =>
   body
     .split('\n')
-    .filter((line) => line !== `来源：${tag}`)
+    .filter((line, i) => line !== `来源：${tag}` && !(i === 0 && line === OLD_SOURCE))
     .join('\n')
 
 /** 成效提醒正文末尾的地址一行（"详情：/ui/outcomes/…""项目页：/ui/projects/…"）：网页上换成按钮，推送和接口照旧。 */
@@ -235,8 +229,8 @@ const reportLine = (line: string): ReactNode => {
     )
   }
   return line.replace(
-    /^(- 还有 \d+ (?:份没写下，见|条没写下，见收件箱和)日报)页 \/ui\/reports\/\S+$/,
-    '$1',
+    /^(- 还有 \d+ (?:份没写下，见|条没写下，见(?:收件箱|全部提醒)和)日报)页 \/ui\/reports\/\S+$/,
+    (_, text: string) => text.replace('收件箱', '全部提醒'),
   )
 }
 
@@ -338,8 +332,17 @@ const actHref = (id: string) => `/ui/items/${encodeURIComponent(id)}/act`
 /** 有选项的先点选项，也可以自己写。 */
 const Reply: FC<{ entry: UiItem; draft: string | undefined }> = ({ entry, draft }) => {
   const { item } = entry
-  // 等批准时，文字回复等于不批准：按钮和输入框都写明，免得写了"可以"却没批。
-  const approval = item.actions.includes('approve')
+  // 等批准时，文字回复等于不批准：只给批准和驳回，要说的话写在驳回理由里。
+  if (item.actions.includes('approve'))
+    return (
+      <ApprovalForm
+        id={`reply-${item.id}`}
+        action={actHref(item.id)}
+        kindName="action"
+        textName="text"
+        draft={draft}
+      />
+    )
   return (
     <>
       {item.options?.length ? (
@@ -361,7 +364,7 @@ const Reply: FC<{ entry: UiItem; draft: string | undefined }> = ({ entry, draft 
       ) : null}
       {item.actions.includes('reply') ? (
         <Disclosure
-          summary={approval ? '不批准，并说明' : item.options?.length ? '自己写回复' : '写回复'}
+          summary={item.options?.length ? '自己写回复' : '写回复'}
           open={draft !== undefined}
         >
           <form
@@ -371,14 +374,10 @@ const Reply: FC<{ entry: UiItem; draft: string | undefined }> = ({ entry, draft 
             className="flex flex-col items-start gap-3"
           >
             <input type="hidden" name="action" value="reply" />
-            <Field
-              id={`reply-${item.id}`}
-              label={approval ? '不批准，告诉它该怎么做' : '写下回复'}
-              required
-            >
+            <Field id={`reply-${item.id}`} label="写下回复" required>
               <Textarea name="text" maxLength={16_384} defaultValue={draft} />
             </Field>
-            <Button>{approval ? '不批准并发送' : '发送回复'}</Button>
+            <Button>发送回复</Button>
           </form>
         </Disclosure>
       ) : null}
@@ -417,21 +416,9 @@ const Item: FC<{ entry: UiItem; model: BoardModel }> = ({ entry, model }) => {
                 {next.label}
               </ButtonLink>
             ) : null}
-            {item.actions.map((a) =>
-              a === 'reply' ? null : (
-                <Button
-                  key={a}
-                  name="action"
-                  value={a}
-                  variant={a === 'approve' ? 'primary' : 'outline'}
-                >
-                  {ACTION_LABEL[a]}
-                </Button>
-              ),
-            )}
+            {/* 只收起这条提醒，不动背后的任务和建议 */}
             <Button name="action" value="dismiss" variant="ghost" className="ml-auto">
-              {/* 建议条目：只收起这条提醒，不驳回建议，看板上的待批建议还在 */}
-              {item.source === 'suggestion' ? '收起提醒' : ACTION_LABEL.dismiss}
+              收起提醒
             </Button>
           </form>
         </div>
@@ -546,7 +533,8 @@ export const InboxPage: FC<{ model: BoardModel }> = ({ model }) => {
         {/* 登录失效时由 app.js 显示：写着回复就不跳走，留着草稿。 */}
         <div id="expired" hidden>
           <Alert variant="danger" title="登录已失效，这一页不再自动刷新">
-            写好的回复还留在这里。请在终端运行 raindown ui 登录，再回到这一页重做刚才的操作。
+            写好的内容还留在这里。请在装有 Raindown 的电脑上打开终端，运行 raindown ui
+            重新登录，再回到这一页重做刚才的操作。
           </Alert>
         </div>
         <div id="board">

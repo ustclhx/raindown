@@ -70,7 +70,7 @@ export const ACTION_LABEL: Readonly<Record<InboxAction, string>> = {
   approve: '批准',
   deny: '驳回',
   reply: '回复',
-  dismiss: '忽略',
+  dismiss: '收起提醒',
 }
 
 /** 按钮操作完成后给用户的提示（answerCallbackQuery）。 */
@@ -78,7 +78,7 @@ export const ACTION_DONE: Readonly<Record<InboxAction, string>> = {
   approve: '已批准',
   deny: '已驳回',
   reply: '已回复',
-  dismiss: '已忽略',
+  dismiss: '已收起',
 }
 
 export function callbackData(shortId: string, action: ButtonAction): string {

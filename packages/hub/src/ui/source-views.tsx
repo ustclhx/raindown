@@ -208,7 +208,7 @@ const SourcesUnread: FC = () => (
 const BrokenSources: FC<{ ids: string[] }> = ({ ids }) =>
   ids.length === 0 ? null : (
     <div data-broken-sources="">
-      <Alert variant="danger" title="有数据源的设置写错了，改好之前不收数据，也不探测">
+      <Alert variant="danger" title="有数据源的设置暂时读不出来，修好前不会收数据，也不会探测">
         <ul className="flex flex-col gap-1 pt-1">
           {ids.map((id) => (
             <li key={id}>
@@ -326,7 +326,7 @@ export const NewProjectPage: FC<{ model: NewProjectModel }> = ({
         <Field
           id="p-id"
           label="标识"
-          help="会出现在网址和命令里，建好后不能改。用小写字母、数字或连字符，以字母或数字开头，最多 40 个，例如 my-shop。"
+          help="会出现在网址和命令里，建好后不能改。用小写字母、数字或短横线（-），以字母或数字开头，最多 40 个，例如 my-shop。"
           error={errorOf(problems.get('id'))}
         >
           <Input name="id" defaultValue={v.id} mono />
@@ -778,7 +778,7 @@ const SourceFields: FC<{
   return (
     <>
       <FormProblems list={problems.get('')} />
-      <Field id="s-name" label="名字" limit={40} required error={error('name')}>
+      <Field id="s-name" label="名称" limit={40} required error={error('name')}>
         <Input name="name" defaultValue={v.name} />
       </Field>
       {creating ? (
@@ -786,7 +786,7 @@ const SourceFields: FC<{
           <Field
             id="s-id"
             label="标识"
-            help="会出现在网址和配置里，建好后不能改。填 2–32 个小写字母、数字或连字符，以字母开头，例如 site-health。"
+            help="会出现在网址和配置里，建好后不能改。填 2–32 个小写字母、数字或短横线（-），以字母开头，例如 site-health。"
             required
             error={error('id')}
           >
@@ -862,7 +862,7 @@ const SourceFields: FC<{
             <Field
               id="s-status"
               label="算正常的网页返回码"
-              help="不填时 200–299 都算正常。要指定就写三位数字，用空格分开，例如 200 204。"
+              help="不懂可留空，默认网页能正常打开就行（200–299 都算）。要指定就写三位数字，用空格分开，例如 200 204。"
               error={error('expect_status')}
             >
               <Input
@@ -910,7 +910,7 @@ const SourceFields: FC<{
         </fieldset>
         <Field
           id="s-expect"
-          label="预期多久收到一次（分钟，可不填）"
+          label="正常多久收到一次（分钟，可不填）"
           help={`超过这个时间的 2.5 倍还没收到新数据，会标成“${statusLabel('interrupted')}”。`}
           error={error('expect_every_minutes')}
         >
@@ -1319,7 +1319,7 @@ const KeyItem: FC<{ k: KeyRow; model: SourcePageModel }> = ({ k, model }) => (
         {k.revoked_at ? null : (
           <div className="pt-1.5">
             <AlertDialog
-              trigger="撤销"
+              trigger="撤销这把密钥"
               triggerSize="sm"
               title="撤销这把密钥？"
               description="撤销后，拿着它的系统马上不能再送数据，不能恢复；已经收下的数据还在。"
@@ -1384,7 +1384,7 @@ const SettingsSection: FC<{ model: SourcePageModel }> = ({ model }) => {
                 : null,
             },
             {
-              label: '应当多久收到一次',
+              label: '正常多久收到一次',
               value: push && v.expect_every_minutes ? `${v.expect_every_minutes} 分钟` : null,
             },
           ]}
@@ -1405,7 +1405,7 @@ const SettingsSection: FC<{ model: SourcePageModel }> = ({ model }) => {
             creating={false}
           />
           <Quiet data-overwrite-note="">
-            保存会用这里填的内容整份替换当前设置；打开本页后如果在命令行或别的页面改过，那些改动会被覆盖。项目和来源不能改，要换请新建一个数据源。
+            保存会用这里填的内容整份替换当前设置；打开本页后如果在终端或别的页面改过，那些改动会被覆盖。项目和来源不能改，要换请新建一个数据源。
           </Quiet>
           <Button className="w-fit">保存设置</Button>
         </form>
@@ -1470,15 +1470,14 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
         />
         {broken ? (
           <div data-file-problems="">
-            <Alert variant="danger" title="设置写错了，改好之前不收数据，也不探测">
+            <Alert variant="danger" title="设置暂时读不出来，修好前不会收数据，也不会探测">
               <ul className="flex flex-col gap-1">
                 {model.fileProblems.map((p) => (
                   <li key={p}>{p}</li>
                 ))}
               </ul>
               <p className="pt-1">
-                文件在数据目录下的{' '}
-                <code className="font-mono wrap-anywhere">config/sources/{model.id}.yaml</code>
+                请在电脑的终端里运行 raindown doctor，会写明是哪个文件、怎么改；改好后刷新这一页。
               </p>
             </Alert>
           </div>
@@ -1511,11 +1510,14 @@ export const SourcePage: FC<{ model: SourcePageModel }> = ({ model }) => {
           <AlertDialog
             trigger="删除这个数据源"
             title={`删除“${title}”？`}
-            description={`${
+            description={[
+              model.usedBy.length > 0 ? '目前还有自动化规则在用它，请先去掉那些规则再删除。' : '',
+              '删除后不能恢复，会立刻停止探测和接收新数据。',
               model.kind === 'push' || model.keys.length > 0
-                ? '删除会同时撤销它的全部接入密钥。'
-                : ''
-            }${retentionText(model.retention_days)}`}
+                ? '它的全部接入密钥也会一起撤销。'
+                : '',
+              retentionText(model.retention_days),
+            ].join('')}
             action={`${sourceHref(model.id)}/remove`}
             confirm="删除这个数据源"
           />

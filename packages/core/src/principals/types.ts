@@ -14,7 +14,7 @@ import { secretPathSchema } from '../secret-path.ts'
  * 文件 `config/principals/<标识>.yaml`；在账本、接口和命令行输出里写成身份 `role:<标识>`。
  */
 
-/** 角色标识：2–24 个小写字母、数字或连字符，以字母开头（D2）。 */
+/** 角色标识：2–24 个小写字母、数字或短横线（-），以字母开头（D2）。 */
 export const PRINCIPAL_ID_RE = /^[a-z][a-z0-9-]{1,23}$/
 
 /**
@@ -178,7 +178,7 @@ export const codePoints = (text: string) => [...text].length
 
 export const principalId = z
   .string()
-  .regex(PRINCIPAL_ID_RE, '角色标识只能用 2–24 个小写字母、数字或连字符，并以字母开头')
+  .regex(PRINCIPAL_ID_RE, '角色标识只能用 2–24 个小写字母、数字或短横线（-），并以字母开头')
   .refine((id) => !(PRINCIPAL_RESERVED_IDS as readonly string[]).includes(id.toLowerCase()), {
     message: `角色标识不能是 ${PRINCIPAL_RESERVED_IDS.join('、')}`,
   })

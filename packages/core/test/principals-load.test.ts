@@ -588,12 +588,15 @@ describe('提交失败时的恢复（不覆盖使用者的手工修改）', () =
     )
   const staged = async () => (await git(join(home, 'config'), ['diff', '--cached', '--quiet'])).code
 
-  test('修改时提交失败、期间文件被手改：保留手改内容，撤掉本次暂存，说明保留了现场', async () => {
+  test('修改时提交失败、期间文件被手改：保留手改内容，撤掉本次暂存，说明没能完整撤回', async () => {
     expect((await createPrincipal(home, 'helper', INPUT, noEvidence)).ok).toBe(true)
     const before = await commits()
     failingHook('# 手工修改')
     const r = await editPrincipal(home, 'helper', { claim_minutes: 30 }, noEvidence)
-    expect(r).toMatchObject({ ok: false, error: { code: 'role_write_failed' } })
+    expect(r).toMatchObject({
+      ok: false,
+      error: { code: 'config_commit_failed', details: { outcome: 'partial' } },
+    })
     expect(readFileSync(file('helper'), 'utf8')).toBe('# 手工修改\n')
     expect(await commits()).toBe(before)
     expect(await staged()).toBe(0)
@@ -603,7 +606,10 @@ describe('提交失败时的恢复（不覆盖使用者的手工修改）', () =
     const before = await commits()
     failingHook('# 手工修改')
     const r = await createPrincipal(home, 'helper', INPUT, noEvidence)
-    expect(r).toMatchObject({ ok: false, error: { code: 'role_write_failed' } })
+    expect(r).toMatchObject({
+      ok: false,
+      error: { code: 'config_commit_failed', details: { outcome: 'partial' } },
+    })
     expect(readFileSync(file('helper'), 'utf8')).toBe('# 手工修改\n')
     expect(await commits()).toBe(before)
     expect(await staged()).toBe(0)
@@ -613,7 +619,7 @@ describe('提交失败时的恢复（不覆盖使用者的手工修改）', () =
     failingHook(null)
     expect(await createPrincipal(home, 'helper', INPUT, noEvidence)).toMatchObject({
       ok: false,
-      error: { code: 'config_commit_failed' },
+      error: { code: 'config_commit_failed', details: { outcome: 'undone' } },
     })
     expect(existsSync(file('helper'))).toBe(false)
     rmSync(join(home, 'config', '.git', 'hooks', 'pre-commit'))
@@ -622,9 +628,58 @@ describe('提交失败时的恢复（不覆盖使用者的手工修改）', () =
     failingHook(null)
     expect(await editPrincipal(home, 'helper', { claim_minutes: 30 }, noEvidence)).toMatchObject({
       ok: false,
-      error: { code: 'config_commit_failed' },
+      error: { code: 'config_commit_failed', details: { outcome: 'undone' } },
     })
     expect(readFileSync(file('helper'), 'utf8')).toBe(original)
     expect(await staged()).toBe(0)
+  })
+
+  test('仓库被别的程序锁着：什么都没暂存进去，撤回算完整', async () => {
+    expect((await createPrincipal(home, 'helper', INPUT, noEvidence)).ok).toBe(true)
+    const original = readFileSync(file('helper'), 'utf8')
+    const lock = join(home, 'config', '.git', 'index.lock')
+    writeFileSync(lock, '')
+    const r = await editPrincipal(home, 'helper', { claim_minutes: 30 }, noEvidence)
+    rmSync(lock)
+    expect(r).toMatchObject({
+      ok: false,
+      error: { code: 'config_commit_failed', details: { outcome: 'undone' } },
+    })
+    if (!r.ok) expect(r.error.message).not.toContain('raindown doctor')
+    expect(readFileSync(file('helper'), 'utf8')).toBe(original)
+    expect(await staged()).toBe(0)
+  })
+
+  test('删除没记进历史：角色已经删掉，按"已生效"说', async () => {
+    expect((await createPrincipal(home, 'helper', INPUT, noEvidence)).ok).toBe(true)
+    failingHook(null)
+    expect(await removePrincipalFile(home, 'helper')).toMatchObject({
+      ok: false,
+      error: { code: 'config_commit_failed', details: { outcome: 'applied' } },
+    })
+    expect(existsSync(file('helper'))).toBe(false)
+  })
+})
+
+describe('值都没变的保存不写文件', () => {
+  const INPUT = { name: '写作助手', kind: 'human' as const, workspaces: ['ws/demo'] }
+  test('手写的注释、没存进历史的改动都原样留着，不多一条提交', async () => {
+    expect((await createPrincipal(home, 'helper', INPUT, noEvidence)).ok).toBe(true)
+    const text = `# 手写的说明\n${readFileSync(file('helper'), 'utf8').replace(
+      'claim_minutes: 120',
+      'claim_minutes: 45 # 改过',
+    )}`
+    writeFileSync(file('helper'), text)
+    const status = async () =>
+      (await git(join(home, 'config'), ['status', '--porcelain'])).stdout.trim()
+    const before = [await commits(), await status()]
+    expect(before[1]).toContain('principals/helper.yaml')
+    const same = await editPrincipal(home, 'helper', { ...INPUT, claim_minutes: 45 }, noEvidence)
+    expect(same).toMatchObject({ ok: true, data: { after: { claim_minutes: 45 } } })
+    expect(readFileSync(file('helper'), 'utf8')).toBe(text)
+    expect([await commits(), await status()]).toEqual(before)
+    // 正向对照：真改了一项才写。
+    expect((await editPrincipal(home, 'helper', { claim_minutes: 30 }, noEvidence)).ok).toBe(true)
+    expect(await commits()).toBe((before[0] as number) + 1)
   })
 })

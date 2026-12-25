@@ -761,7 +761,7 @@ export function reportTailLines(
   }
   const w = r.waiting
   const waiting = [
-    w.verifying > 0 ? `等你验收 ${w.verifying} 个` : '',
+    w.verifying > 0 ? `等你签收 ${w.verifying} 个` : '',
     w.questions > 0 ? `等你回答 ${w.questions} 个` : '',
     w.suggestions > 0 ? `待批的建议 ${w.suggestions} 条` : '',
     w.unclaimed > 0 ? `通知后没人来领 ${w.unclaimed} 个` : '',
@@ -773,9 +773,9 @@ export function reportTailLines(
   const inside = r.platform_progress ? ' Raindown 里' : ''
   const line =
     waiting.length > 0
-      ? `现在${inside}在等你：${waiting.join('，')}。${decide > 0 ? `收件箱里等你决定的提醒共 ${decide} 条，可能包括前面这些。` : ''}`
+      ? `现在${inside}在等你：${waiting.join('，')}。${decide > 0 ? `等你决定的提醒有 ${decide} 条，可能包括前面这些。` : ''}`
       : decide > 0
-        ? `现在${inside}在等你：收件箱里等你决定的提醒 ${decide} 条。`
+        ? `现在${inside}在等你：${decide} 条提醒要你决定。`
         : `现在${inside}没有在等你的事。`
   lines.push(r.platform_progress ? `${line}${REPORT_PLATFORM_WAITING}` : line)
   const other = [
@@ -827,7 +827,7 @@ export function reportKnowledgeLine(r: DailyReport): string | null {
 }
 
 /** bot 的存档一节首行的末句：去哪看（网页把它换成链接）。 */
-export const REPORT_BOTS_PAGE_TEXT = '到网页角色页下方“bot 的存档”（/ui/roles）看。'
+export const REPORT_BOTS_PAGE_TEXT = '到网页“bot 和角色”页下方“bot 的存档”（/ui/roles）看。'
 
 /** 哪个 bot：每处异常那句话都以它开头，网页据此加链接。 */
 export const reportBotWho = (a: ReportBotAlert) =>
@@ -848,8 +848,8 @@ export function reportBotAlertText(a: ReportBotAlert): string {
       return `${who}${a.path ? `的 ${a.path} ` : '有文件'}里像是有密钥，当时没有存。如果密钥还在文件里，请删掉，之后会自动存上。`
     case 'stale':
       return a.last_success_at == null
-        ? `${who}一直没有核对成功，还没存下内容。请打开它的存档页看原因。`
-        : `${who}超过一天没有核对成功了，上次成功是 ${localMinute(a.last_success_at)}。请打开它的存档页看原因。`
+        ? `${who}存档一直没成功，还没存下内容。请打开它的存档页看原因。`
+        : `${who}超过一天没有存档成功了，上次成功是 ${localMinute(a.last_success_at)}。请打开它的存档页看原因。`
     case 'list_stale':
       return a.last_success_at == null
         ? `${who}平台上的“${a.list ?? ''}”一直没有读到，还没存下内容。请打开它的存档页看原因。`
@@ -883,7 +883,7 @@ export function reportBotLines(r: DailyReport): string[] {
   const more = r.bots.new_total - r.bots.new.length
   return [
     ...r.bots.new.map(reportBotAlertText),
-    ...(more > 0 ? [`还有 ${more} 处没列出，到角色页“bot 的存档”看。`] : []),
+    ...(more > 0 ? [`还有 ${more} 处没列出，到“bot 和角色”页的“bot 的存档”看。`] : []),
   ]
 }
 

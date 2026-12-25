@@ -86,7 +86,7 @@ export const wsCreateOp = defineOperation({
   cli: 'ws create',
   summary: '新建一个项目，写进 config/workspaces/<标识>.yaml 并提交（只限使用者本人）',
   input: z.strictObject({
-    id: z.string().meta({ description: '项目标识：小写字母、数字或连字符，建好后不能改' }),
+    id: z.string().meta({ description: '项目标识：小写字母、数字或短横线（-），建好后不能改' }),
     name: z.string().meta({ description: `名称，最多 ${WORKSPACE_NAME_MAX} 个字` }),
     description: z
       .string()

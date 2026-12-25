@@ -103,6 +103,15 @@ test('一万多字的中文回复：按表单写明的编码交上去，收得�
   expect(formFields(formTo(html, act(id)) ?? '').text).toBe(words)
 })
 
+test('以前存下的提问正文第一行写着"来源：领取人上报"：页面上不显示，其余照旧', async () => {
+  const e = await setup()
+  remind(e, 'ask.old', { body: '来源：领取人上报\n标题用哪个？\nA（推荐）：简短' })
+  const shown = text((await e.get('/ui/inbox')).html)
+  expect(shown).not.toContain('领取人上报')
+  expect(shown).toContain('标题用哪个？')
+  expect(shown).toContain('A（推荐）：简短')
+})
+
 test('有几组时顶部能跳到每一组，只有一组时不出现；局部刷新的片段里也有', async () => {
   const e = await setup()
   const jumps = (html: string) =>
@@ -154,7 +163,7 @@ describe('地址不存在、页面出错', () => {
     expect(text(html)).toContain('没有这一页')
     expect(webWordingProblems(html)).toEqual([])
     const guest = await open(HTML)
-    expect([guest.status, text(await guest.text()).includes('raindown ui')]).toEqual([401, true])
+    expect([guest.status, text(await guest.text()).includes('需要登录')]).toEqual([401, true])
     const script = await open({ Cookie: e.session })
     expect(await script.json()).toMatchObject({ ok: false })
   })

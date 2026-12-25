@@ -78,7 +78,7 @@ async function withNorm(e: UiEnv) {
 }
 
 describe('不懂技术的人批一条规范（从导航逐页点进去）', () => {
-  test('看板看到"知识修改：<路径>" → 打开看差异 → 批准 → 知识页看到新内容；页面上没有能改正文的框', async () => {
+  test('看板看到"知识修改：<标题>" → 打开看差异 → 批准 → 知识页看到新内容；页面上没有能改正文的框', async () => {
     const e = await setup()
     await withNorm(e)
     const id = await proposedKb(e.e, CURATOR, NORM, norm(2, V2))
@@ -87,7 +87,9 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
     const board = await open(e, '/ui/board')
     const href = new RegExp(`href="(/ui/suggestions/${id}[^"]*)"`).exec(board.html)?.[1] ?? ''
     checks({
-      看板有卡片: board.text.includes(`知识修改：${NORM}`),
+      看板写标题: board.text.includes('知识修改：报告怎么核实'),
+      看板不写路径: !board.text.includes(NORM),
+      看板写所有项目: board.text.includes('所有项目'),
       卡片链到建议页: href.startsWith(`/ui/suggestions/${id}`),
     })
     // 知识首页也列着这份待批的修改。
@@ -398,11 +400,7 @@ describe('同源检查与停止时不写', () => {
       headers: { Host: new URL(ORIGIN).host, Authorization: `Bearer ${roleSecret(CURATOR)}` },
     })
     const html = await r.text()
-    expect([r.status, html.includes(NORM), html.includes('请运行 raindown ui 登录')]).toEqual([
-      401,
-      false,
-      true,
-    ])
+    expect([r.status, html.includes(NORM), html.includes('需要登录')]).toEqual([401, false, true])
     // 正向对照：网页会话能打开，列着这条规范。
     expect((await e.get('/ui/knowledge/norms')).html.includes(NORM)).toBe(true)
   })

@@ -4,9 +4,9 @@ import { readStateFile, writeStateFile } from '../state-file.ts'
 import { botStatusFile } from './schema.ts'
 import type { BotSyncStatus } from './types.ts'
 
-/** 核对状态 `state/bot-archive.json`（add-bot-archive D6）。整份可丢：丢了或读不懂就当还没核对过，下一轮重建。 */
+/** 核对状态 `state/bot-archive.json`（add-bot-archive D6）。整份可丢：丢了或读不懂就当还没存过，下一轮重建。 */
 
-/** 存着的一项。`restored` 是最近几次退回存下的版本，和其中内容与放回的完全相同的文件：日报不为它们提醒（add-bot-restore D5）。 */
+/** 存着的一项。`restored` 是最近几次恢复存下的版本，和其中内容与放回的完全相同的文件：日报不为它们提醒（add-bot-restore D5）。 */
 export interface StoredStatus extends BotSyncStatus {
   restored: { commit: string; paths: string[] }[]
 }

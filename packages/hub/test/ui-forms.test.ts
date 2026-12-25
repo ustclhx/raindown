@@ -356,9 +356,10 @@ test('显示给人看的文字：本人、证据种类用中文，错误码只�
   const page = await e.get(`/ui/tasks/${task.id}`)
   expect(page.html).toContain('<span data-record="handled">你本人</span>')
   expect(page.html).toMatch(/data-claim-id="[^"]+" data-state="active">你本人 · /)
-  // 谁交的收在同一个元素里：交付人与时间都在这一个段落内。
+  // 谁交的只写在“经过”里；结果单下面只写什么时候交的。
   const by = /<p class="[^"]*" data-submitted-by="[^"]+">[\s\S]*?<\/p>/.exec(page.html)?.[0] ?? ''
-  expect(by).toContain('谁交的：你本人')
+  expect(page.html).toContain('<span data-record="submitted">你本人</span>')
+  expect(by).not.toContain('你本人')
   expect(by).toContain('<time')
   expect(page.html).toMatch(/<a [^>]*>https:\/\/example\.test\/a<\/a>/)
   expect(page.html).toContain('提交记录：abc1234')

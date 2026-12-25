@@ -16,8 +16,8 @@ import type { TaskPageModel } from './task-views.tsx'
 export const RolesUnread: FC = () => (
   <span className="text-waiting-text" data-roles-unread>
     有角色现在读不出来，没有列在这里。到
-    <TextLink href="/ui/roles">角色页</TextLink>
-    看是哪一个、怎么修。
+    <TextLink href="/ui/roles">bot 和角色</TextLink>
+    页看是哪一个、怎么修。
   </span>
 )
 

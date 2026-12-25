@@ -42,7 +42,7 @@ export const KB_ERROR_TEXT = {
     `这条知识的文件不是文字，这次没有${VERB[a]}，${unchanged(a)}。请找懂的人在知识库文件夹里核对这个文件。`,
   conflict: (a, reason) =>
     reason === 'uncommitted_changes'
-      ? `知识库文件夹里有改动还没提交（还没记进历史），这次没有${VERB[a]}，${unchanged(a)}。请先在知识库文件夹里把这些改动提交或还原，再回来${VERB[a]}。`
+      ? `知识库文件夹里有改动还没提交（还没记进历史），这次没有${VERB[a]}，${unchanged(a)}。请让改它的人或工具先存好或撤掉这些改动，再回来${VERB[a]}。`
       : reason === 'approval_pending'
         ? `这次没有${VERB[a]}：这份修改其实已经写进知识库了，不能再驳回，请看下面的“补记批准”。`
         : reason === 'history_mismatch'

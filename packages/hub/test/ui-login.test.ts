@@ -172,7 +172,7 @@ describe('没有登录时', () => {
     const e = await env()
     const r = await e.get('/ui/board?layout=columns', { cookie: null })
     expect(r.status).toBe(401)
-    expect(r.html).toContain('请运行 raindown ui 登录')
+    expect(r.html).toContain('需要登录')
     expect(r.html).not.toContain('没有生效')
     expect(remembered(r.res)).toBe('/ui/board?layout=columns')
     expect((await loginWith(e, '/ui/board?layout=columns')).location).toBe(

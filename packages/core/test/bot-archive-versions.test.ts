@@ -351,7 +351,7 @@ describe('日报提醒', () => {
     ])
   })
 
-  test('超过一天没核对成功：从上次成功算；从没成功过的从第一次核对算；还没核对过的不提', async () => {
+  test('超过一天存档没成功：从上次成功算；从没成功过的从第一次核对算；还没存过的不提', async () => {
     const w = await registered()
     const at = w.clock.now.getTime()
     const stale = (now: number) => w.archive.alerts({ from: 0, to: 0, now }).then(data)
@@ -374,7 +374,7 @@ describe('日报提醒', () => {
     ])
   })
 
-  test('读不出来返回错误，不当成没有异常；状态文件丢了当还没核对过', async () => {
+  test('读不出来返回错误，不当成没有异常；状态文件丢了当还没存过', async () => {
     const w = await registered()
     w.put('MEMORY.md', '记忆')
     await save(w)

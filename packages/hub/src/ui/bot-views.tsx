@@ -84,7 +84,7 @@ const ArchiveState: FC<{ bot: BotOverview }> = ({ bot }) => {
   )
 }
 
-/** 什么时候核对的、最近一次有改动是什么时候。 */
+/** 什么时候检查的、最近一次有改动是什么时候。 */
 const ArchiveTimes: FC<{ bot: BotOverview; now: number }> = ({ bot: o, now }) => {
   const { last_success_at: checked, failure } = o.status
   return (
@@ -92,9 +92,9 @@ const ArchiveTimes: FC<{ bot: BotOverview; now: number }> = ({ bot: o, now }) =>
       more={[
         o.bot.root === undefined || checked === null ? null : (
           <>
-            {failure === null ? '' : '上次核对成功是 '}
+            {failure === null ? '' : '上次存档成功是 '}
             <Time iso={checked} now={now} />
-            {failure === null ? '核对' : ''}
+            {failure === null ? '检查过' : ''}
           </>
         ),
         o.head ? (
@@ -161,7 +161,7 @@ export const BotsSection: FC<{ model: BotsSectionModel; now: number }> = ({ mode
             title={b.id}
             problem={
               <>
-                这个 bot 的设置读不出来，暂时不能核对：
+                这个 bot 的设置读不出来，暂时不能存档：
                 <WebText text={b.message} />
               </>
             }
@@ -222,11 +222,11 @@ function filesText(files: readonly BotVersionFile[], first: boolean): string {
   return parts.join('；')
 }
 
-/** 这一版是退回来的：写明退回到哪一版。 */
+/** 这一版是恢复出来的：写明恢复到哪一版。 */
 const RestoredFrom: FC<{ version: BotVersion }> = ({ version: { restored_from: from } }) =>
   from === null ? null : (
     <>
-      退回到 <AbsoluteTime iso={from.at} /> 那一版；
+      恢复到 <AbsoluteTime iso={from.at} /> 那一版；
     </>
   )
 
@@ -248,7 +248,7 @@ const SkipItem: FC<{ skip: BotSkip }> = ({ skip: s }) => {
   return (
     <li>
       <Path>{s.path}</Path>
-      {s.rules && s.rules.length > 0 ? `（命中的规则：${s.rules.join('、')}）` : ''}
+      {s.rules && s.rules.length > 0 ? '（疑似包含密钥，已跳过）' : ''}
     </li>
   )
 }
@@ -276,8 +276,8 @@ const Skips: FC<{ bot: BotOverview }> = ({ bot: { skipped, status } }) => {
       {groups.length === 0 ? (
         <p className="text-body text-muted-foreground">
           {status.last_success_at === null
-            ? '还没有核对成功过，暂时不知道哪些文件没存进去。'
-            : '上次核对成功时没有。这次没核对成功，暂时不知道有没有新的。'}
+            ? '还没有成功存过，暂时不知道哪些文件没存进去。'
+            : '上次存档成功时没有。这次没成功，暂时不知道有没有新的。'}
         </p>
       ) : null}
       {groups.map(({ reason, list }) => {
@@ -390,7 +390,7 @@ const History: FC<{ model: BotDetailModel }> = ({ model: { bot, history, now } }
         <>
           {root === undefined ? null : (
             <p className="text-body text-muted-foreground">
-              有文件被改坏了，就点进改坏之前的那一版，把它退回到那时的样子。
+              有文件被改坏了，就点进改坏之前的那一版，把它恢复成那时的样子。
             </p>
           )}
           <ItemRows>
@@ -461,7 +461,7 @@ const Settings: FC<{ model: BotDetailModel }> = ({ model: { bot, roles, signOff 
                 <>
                   <Path>{root}</Path>
                   <p className="text-note text-muted-foreground">
-                    每 15 分钟看一次。只有你点了退回，才会改里面的文件。
+                    每 15 分钟看一次。只有你点了恢复，才会改里面的文件。
                   </p>
                 </>
               ),
@@ -517,7 +517,7 @@ const Settings: FC<{ model: BotDetailModel }> = ({ model: { bot, roles, signOff 
   )
 }
 
-/** 最上面的提示：没核对成功的原因和怎么办，或刚按了"现在核对"的结果。 */
+/** 最上面的提示：存档没成功的原因和怎么办，或刚按了"现在存档"的结果。 */
 const Notice: FC<{ model: BotDetailModel }> = ({ model: { bot, done } }) => {
   const { id, name, root } = bot.bot
   const { failure, last_success_at: success } = bot.status
@@ -527,15 +527,15 @@ const Notice: FC<{ model: BotDetailModel }> = ({ model: { bot, done } }) => {
         <Alert
           variant="danger"
           className="w-full"
-          title={done === 'failed' ? '刚刚核对过了，没有成功' : '最近一次没核对成功'}
+          title={done === 'failed' ? '刚刚存了一次，没有成功' : '最近一次存档没成功'}
         >
           <WebText text={botFailureText(failure)} />
-          {success === null ? '还没有成功核对过。' : ''}
+          {success === null ? '还没有成功存过。' : ''}
         </Alert>
         {failure === 'emptied' ? (
           <AlertDialog
-            trigger="确实清空了"
-            title={`${name} 的文件夹确实清空了？`}
+            trigger="确认是我清空的"
+            title={`${name} 的文件夹是你清空的吗？`}
             description="是你自己清空的才确认，之后会存成一个空版本，以前存下的版本都还在。不是的话请返回，先把文件找回来。"
             action={`${botHref(id)}/accept-empty`}
             confirm="是我清空的，存成空版本"
@@ -544,15 +544,15 @@ const Notice: FC<{ model: BotDetailModel }> = ({ model: { bot, done } }) => {
       </div>
     )
   }
-  if (done === 'saved') return <Alert variant="done" title="核对完了，有改动，已经存成新的一版" />
-  if (done === 'same') return <Alert variant="done" title="核对完了，和上一版一样，没有新的改动" />
+  if (done === 'saved') return <Alert variant="done" title="有改动，已经存成新的一版" />
+  if (done === 'same') return <Alert variant="done" title="和上一版一样，没有新的改动，不用再存" />
   return null
 }
 
 export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
   const { bot: o } = model
   const { id, name, root } = o.bot
-  // 只看平台进度的没有文件夹可核对；以前存过的照样能看。
+  // 只看平台进度的没有文件夹可存档；以前存过的照样能看。
   const archived = root !== undefined || o.head !== null
   const skips = root === undefined ? null : <Skips bot={o} />
   const urgent = o.status.failure === null && leftOut(o.skipped) > 0
@@ -565,7 +565,7 @@ export const BotPage: FC<{ model: BotDetailModel }> = ({ model }) => {
       actions={
         root === undefined ? null : (
           <form method="post" action={`${botHref(id)}/sync`}>
-            <Button variant="primary">现在核对</Button>
+            <Button variant="primary">现在存档</Button>
           </form>
         )
       }
@@ -593,7 +593,7 @@ export interface BotVersionModel {
   id: string
   name: string
   version: BotVersion
-  /** 登记了文件夹，能退回。 */
+  /** 登记了文件夹，能恢复。 */
   restorable: boolean
   /** `hunks` 为 null：这一版太大，这个文件的内容没有显示。 */
   files: (BotVersionFile & { hunks: DiffRow[][] | null; truncated: boolean })[]
@@ -635,7 +635,7 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
       actions={
         model.restorable ? (
           <ButtonLink variant="primary" href={restoreHref(id, version.commit)}>
-            退回到这一版
+            恢复到这一版
           </ButtonLink>
         ) : null
       }

@@ -89,7 +89,7 @@ import {
   versionNotFound,
 } from './versions.ts'
 
-/** bot 存档（add-bot-archive）：把 bot 文件夹里的文字按版本存进知识库的 Git 仓库。只有本人发起的退回会写 bot 的文件夹。 */
+/** bot 存档（add-bot-archive）：把 bot 文件夹里的文字按版本存进知识库的 Git 仓库。只有本人发起的恢复会写 bot 的文件夹。 */
 
 export interface BotArchiveOptions {
   home: string
@@ -107,7 +107,7 @@ const HISTORY_LIMIT = 30
 
 export const createBotArchive = (o: BotArchiveOptions): BotArchive => new Archive(o)
 
-/** 存版的做法：读不读平台上的清单；是退回之后的，写明退回到哪一版。 */
+/** 存版的做法：读不读平台上的清单；是恢复之后的，写明恢复到哪一版。 */
 interface SyncHow {
   readLists: boolean
   restoredFrom?: string
@@ -198,7 +198,7 @@ class Archive implements BotArchive {
     return this.detail(bot.data, (await this.statuses())[id] ?? NEVER_SYNCED)
   }
 
-  /** 状态整份可丢：读不到就当还没核对过，不挡着看存档。 */
+  /** 状态整份可丢：读不到就当还没存过，不挡着看存档。 */
   private statuses(): Promise<Record<string, StoredStatus>> {
     return this.status.all().catch(() => ({}))
   }
@@ -338,7 +338,7 @@ class Archive implements BotArchive {
     return this.syncAs(id, o.acceptEmpty === true, { readLists: true })
   }
 
-  /** `restoredFrom` 是刚退回到的那一版，写进提交说明；不读清单时沿用上一份。 */
+  /** `restoredFrom` 是刚恢复到的那一版，写进提交说明；不读清单时沿用上一份。 */
   private async syncAs(
     id: string,
     acceptEmpty: boolean,
@@ -563,7 +563,7 @@ class Archive implements BotArchive {
     })
   }
 
-  // ---------- 退回（add-bot-restore D2–D5） ----------
+  // ---------- 恢复（add-bot-restore D2–D5） ----------
 
   /** 扫描的写法和存版时一样：说明文档只看内容，技能里的文件另按文件名看一遍。 */
   private scan(items: Parameters<ScanContents>[0], names: readonly string[] = []) {
@@ -705,7 +705,7 @@ class Archive implements BotArchive {
     return ok({ ...result, saved: commit === null ? 'same' : 'new', commit, originals })
   }
 
-  /** 记下这一版里内容和放回的完全相同的文件，日报不为它们提醒。记不下最多多提醒一次，不改变退回的结果。 */
+  /** 记下这一版里内容和放回的完全相同的文件，日报不为它们提醒。记不下最多多提醒一次，不改变恢复的结果。 */
   private async rememberRestored(
     id: string,
     commit: string,

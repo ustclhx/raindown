@@ -99,7 +99,7 @@ const UNFIXABLE_ROWS: Record<UnfixableReason, string> = {
   source_invalid: '数据源的设置读不出来',
   source_other_workspace: '数据源属于别的项目',
   source_external: '是外部数据源',
-  no_interval: '推送的数据源没填"预期多久收到一次"',
+  no_interval: '推送的数据源没填"正常多久收到一次"',
   field_unsupported: '探测类数据源写了对象或额外的某一项',
   samples_unreachable: '探测次数注定凑不够',
   window_started: '观察期已经开始了',

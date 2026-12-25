@@ -277,7 +277,7 @@ export class BotVersions {
   }
 }
 
-/** 提交说明里写明退回到哪一版的那一行（add-bot-restore D5）；只用来显示。 */
+/** 提交说明里写明恢复到哪一版的那一行（add-bot-restore D5）；只用来显示。 */
 const ORIGIN = 'Raindown-Origin'
 export const originLine = (commit: string): string => `${ORIGIN}: restore ${commit}`
 
@@ -316,7 +316,7 @@ export interface LoggedVersion {
   origin: string
 }
 
-/** 退回到哪一版：指的必须是这个 bot 更早的一版，否则当作没写。 */
+/** 恢复到哪一版：指的必须是这个 bot 更早的一版，否则当作没写。 */
 function restoredFrom(
   v: LoggedVersion,
   commits: readonly { commit: string; at: string }[],

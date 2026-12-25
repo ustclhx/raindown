@@ -186,9 +186,23 @@ describe('createWorkspace', () => {
     mkdirSync(join(e.config, '.git/hooks'), { recursive: true })
     writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
     const failed = await createWorkspace(e.home, e.input)
-    expect(failed).toMatchObject({ ok: false, error: { code: 'config_commit_failed' } })
+    expect(failed).toMatchObject({
+      ok: false,
+      error: { code: 'config_commit_failed', details: { outcome: 'undone' } },
+    })
+    if (!failed.ok) expect(failed.error.message).toContain('没有建成')
     expect(readdirSync(join(e.config, 'workspaces')).filter((n) => n.includes('shop'))).toEqual([])
     expect(e.git('status', '--porcelain')).toBe('')
+    // 期间文件又被改了：撤不干净，它可能已经在用，不能说没有建成。
+    writeFileSync(hook, '#!/bin/sh\necho "# 手改" >> workspaces/shop.yaml\nexit 1\n')
+    const half = await createWorkspace(e.home, e.input)
+    expect(half).toMatchObject({
+      ok: false,
+      error: { code: 'config_commit_failed', details: { outcome: 'partial' } },
+    })
+    if (!half.ok) expect(half.error.message).not.toContain('没有建成')
+    expect(existsSync(e.file)).toBe(true)
+    rmSync(e.file)
     rmSync(hook)
 
     writeFileSync(e.file, 'x')

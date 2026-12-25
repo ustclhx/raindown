@@ -82,9 +82,10 @@ describe('接入向导', () => {
     expect(wizard.status).toBe(200)
     expect(wizard.html).toContain('data-form="role-create"')
     expect(wizard.html).toContain(
-      '同一台电脑、同一个系统用户下，本机上的程序读得到 Raindown 的令牌文件和数据库',
+      '它挡不住这台电脑上的其他程序：用你的账号运行的程序，读得到 Raindown 的凭据和数据。',
     )
-    expect(wizard.html).toContain('敏感的任务请放进托管隔离')
+    expect(wizard.html).toContain('涉及敏感数据的任务，请谨慎安排')
+    expect(wizard.html).not.toContain('托管隔离')
     for (const ws of [WS, OTHER_WS]) expect(wizard.html).toContain(`value="${ws}"`)
     expect(extraScripts(wizard.html)).toEqual([])
     expect(wizard.html).not.toContain(' style=')
@@ -196,11 +197,12 @@ describe('接入向导', () => {
       { href: '/ui/roles/writer?step=4', text: '配置好了，下一步' },
     ])
 
-    // 第 4 步：保存就是下一步；另有不改直接下一步。没填对留在第 4 步。
+    // 第 4 步只有一个“下一步”，它就是保存：没改过照样往下走，没填对留在第 4 步。
     const step4 = await at(4)
     expect(primaryLinks(step4)).toEqual([])
-    expect(step4).toContain('保存，下一步跑试单</button>')
-    expect(step4).toMatch(/href="\/ui\/roles\/writer\?step=5"[^>]*>不改，直接下一步</)
+    expect(step4).toMatch(/<button[^>]*form="wake-form"[^>]*>下一步：跑试单<\/button>/)
+    expect(step4).toContain('id="wake-form"')
+    expect(step4).not.toMatch(/href="\/ui\/roles\/writer\?step=5"/)
     const wake = (fields: Record<string, string>) => e.post('/ui/roles/writer?step=4', fields)
     const blank = await wake({ wake_mode: 'command', wake_command: '' })
     expect([blank.status, blank.html.includes('data-wizard-step="4"')]).toEqual([422, true])
@@ -403,7 +405,8 @@ describe('预览实际会发给它的东西', () => {
     const bytes = Number(/data-brief-bytes="(\d+)"/.exec(page.html)?.[1])
     expect(bytes).toBeGreaterThan(0)
     expect(bytes).toBeLessThanOrEqual(8192)
-    expect(page.html).toContain(`样例 ${bytes} 字节`)
+    expect(page.html).toContain('样例仅供查看，不会建任务。')
+    expect(page.html).not.toContain('字节')
     expect(keyValue(page.html, '看不到')).toBe('别的项目的任务和知识，以及工作日志')
     expect(files()).toEqual(before)
 
@@ -524,7 +527,7 @@ describe('签发凭据', () => {
       expect(html).not.toContain(digest)
     }
     const taskPage = pages[6] ?? ''
-    expect(taskPage).toMatch(/data-submitted-by="[^"]+">谁交的：写作助手（代你交）/)
+    expect(taskPage).toContain('<span data-record="submitted">写作助手（代你交）</span>')
     expect(taskPage).toMatch(
       new RegExp(`data-credential="[^"]+">[^<]*<code[^>]*>${credential}</code>`),
     )
@@ -637,13 +640,13 @@ describe('撤销与删除', () => {
     const where = started.location ?? ''
     const alive = (await e.get(where)).html
     expect(alive).toContain('href="/ui/roles/bot2"')
-    expect(alive).not.toContain('回到角色列表')
+    expect(alive).not.toContain('回到 bot 和角色')
     expect((await e.post('/ui/roles/bot2/remove')).status).toBe(303)
     expect((await e.get('/ui/roles/bot2')).status).toBe(404)
     const gone = await e.get(where)
     expect(gone.status).toBe(200)
     expect(gone.html).toContain('这一轮已结束')
-    expect(primaryLinks(gone.html)).toEqual([{ href: '/ui/roles', text: '回到角色列表' }])
+    expect(primaryLinks(gone.html)).toEqual([{ href: '/ui/roles', text: '回到 bot 和角色' }])
     expect(gone.html).not.toContain('href="/ui/roles/bot2"')
     expect(gone.html).not.toContain('回到角色页')
   })
@@ -682,7 +685,7 @@ describe('撤销与删除', () => {
     const detail = await e.get('/ui/roles/bot2')
     const remove = detail.html.slice(detail.html.indexOf('data-section="remove"'))
     expect(remove).toMatch(/<details><summary[^>]*>删除这个角色<\/summary>/)
-    expect(detail.html).toContain('删除会撤销它的全部凭据；它手里的任务不会自动放回')
+    expect(detail.html).toContain('删除后不能恢复，它的全部凭据会立刻失效')
 
     const r = await e.post('/ui/roles/bot2/remove')
     expect(r.status).toBe(303)

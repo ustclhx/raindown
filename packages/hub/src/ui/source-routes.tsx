@@ -75,6 +75,7 @@ import {
   SourceUnreadPage,
   type WriterChoice,
 } from './source-views.tsx'
+import { suggestionName } from './suggestion-names.ts'
 import { readRoles, roleNames } from './task-reads.ts'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError } from './task-shared.tsx'
@@ -157,7 +158,7 @@ const DUPLICATE_ID = '这个标识已经用过了，请换一个'
 const sourceWords = (text: string) =>
   webWording(text)
     .replace(/\bauthorization\b/g, '访问密钥存放位置')
-    .replace(/\bexpect_every_minutes\b/g, '“预期多久收到一次”')
+    .replace(/\bexpect_every_minutes\b/g, '“正常多久收到一次”')
     .replace(/\bfields\b/g, '附加项')
     .replace(/\bsubject\b/g, '对象')
     .replace(/\borigin\b/g, '来源')
@@ -238,10 +239,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
 
   const pageError = (error: Failure): PageError => ({
     code: error.code,
-    message:
-      error.code === 'config_commit_failed'
-        ? '数据源设置没能保存到变更记录。请检查数据源文件是否已恢复，再重新保存。'
-        : hide(sourceWords(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')),
+    message: hide(sourceWords(friendlyMessage(error) ?? error.message.split('\n')[0] ?? '')),
     problems: [],
   })
 
@@ -627,24 +625,16 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   const projectPage = async (c: Context, ref: string, name: string) => {
     const sources = await allSources()
     const roles = roleNames(await readRoles(deps.home), hide)
-    const suggestions = deps.ledger
-      .listSuggestions({ workspace: ref, state: 'pending' })
-      .map((s) => ({
+    const names = await projectNames()
+    const suggestions = await Promise.all(
+      deps.ledger.listSuggestions({ workspace: ref, state: 'pending' }).map(async (s) => ({
         id: s.id,
         // 含外部内容的建议在项目页只给编号，全文在建议页看（与看板一致）。
-        goal:
-          s.payload.provenance || deps.ledger.inboxItemProvenance(`sug.${s.id}`)
-            ? null
-            : hide(
-                sanitizeExternal(
-                  s.payload.kind === 'kb_diff'
-                    ? `知识修改：${s.payload.kb_diff.path}`
-                    : s.payload.task.goal,
-                ),
-              ),
+        goal: (await suggestionName({ ...deps, hide }, s, names)).goal,
         by: roles.get(s.by) ?? s.by,
         at: s.created_at,
-      }))
+      })),
+    )
     return gate.page(
       c,
       <ProjectPage
@@ -739,16 +729,13 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       const found = (r.error.details as { problems: { path: string; message: string }[] }).problems
       for (const p of found) add(p.path.split('.')[0] ?? '', p.message)
     }
-    const error =
-      r.error.code === 'config_commit_failed'
-        ? {
-            code: r.error.code,
-            message:
-              '项目没能保存到变更记录，这次没有建成。请在终端运行 raindown doctor 检查后再试。',
-            problems: [],
-          }
-        : pageError(r.error)
-    return newProjectPage(c, statusOf(r.error.code, r.error.kind), values, problems, error)
+    return newProjectPage(
+      c,
+      statusOf(r.error.code, r.error.kind),
+      values,
+      problems,
+      pageError(r.error),
+    )
   })
 
   app.get('/projects/:id', async (c) => {
@@ -853,7 +840,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
 
   const badForm = (what: '新建' | '保存'): PageError => ({
     code: 'invalid_arguments',
-    message: `表单内容不对，这次没有${what}。请刷新页面后重新填写。`,
+    message: `提交的内容格式不对，这次没有${what}。请刷新页面后再试。`,
     problems: [],
   })
   /** 逐项问题的总数（页顶写"有 N 项没填对"）。 */
@@ -1182,7 +1169,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       if (Buffer.byteLength(JSON.stringify(parsed.data)) > DATA_PUT_BODY_MAX_BYTES)
         return tooLarge()
       // 读文件到写入之间没有等待：写入与判定在同一段同步代码里（与收数据口相同）。
-      if (deps.stopping?.()) return c.text('中枢正在停止，这批没有收下，请稍后重试', 503)
+      if (deps.stopping?.()) return c.text('Raindown 正在停止，这批数据没有收下，请稍后重试。', 503)
       const put = writeNow(read.source, parsed.data.samples)
       const ticket = keep(id, {
         title: `已收下 ${put.count} 条数据`,
@@ -1229,7 +1216,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
                 message:
                   Array.isArray(files) && files.length
                     ? '接入密钥没有签发成功。请先手动删除下面的残留文件，再重新签发。'
-                    : '接入密钥没有签发成功，也没有留下记录。请检查数据目录能否写入，再点“签发一把接入密钥”。',
+                    : '接入密钥没有签发成功，也没有留下记录。请检查 Raindown 数据文件夹能不能写入，再点“签发一把接入密钥”。',
               }
             : {}),
           problems: Array.isArray(files)

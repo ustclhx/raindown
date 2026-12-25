@@ -186,6 +186,25 @@ describe('网页新建项目', () => {
     expect(head()).toBe(before)
   })
 
+  test('没能记进历史：撤回了写没有生效；没撤干净的不能说没有建成', async () => {
+    const { h } = await setup()
+    const b = await browser(h)
+    const config = raindownPaths(h.home).config
+    const hook = join(config, '.git/hooks/pre-commit')
+    const fields = { id: 'shop', name: '小店', description: '卖东西', kind: 'function', repos: '' }
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const undone = await b.post('/ui/projects', fields)
+    expect(undone.status).toBeGreaterThanOrEqual(500)
+    expect(undone.html).toContain('这次没有生效')
+    expect(existsSync(join(config, 'workspaces/shop.yaml'))).toBe(false)
+    writeFileSync(hook, '#!/bin/sh\necho "# 手改" >> workspaces/shop.yaml\nexit 1\n')
+    const half = await b.post('/ui/projects', fields)
+    expect(half.status).toBeGreaterThanOrEqual(500)
+    expect(half.html).toContain('没能完整撤回')
+    for (const no of ['没有建成', '没有生效']) expect(half.html).not.toContain(no)
+    expect(existsSync(join(config, 'workspaces/shop.yaml'))).toBe(true)
+  })
+
   test('跨站提交和没有会话的提交都不生效', async () => {
     const { h, head } = await setup()
     const before = head()
@@ -288,7 +307,9 @@ describe('网页上用项目名称（add-project-names）', () => {
     rmSync(file('shop-b'))
     writeFileSync(file('shop'), 'id: shop\n')
     const gone = await b.get(made.location as string)
-    expect(mainOf(gone.html)).toContain('<span class="min-w-0">shop</span>')
+    expect(mainOf(gone.html)).toMatch(
+      /<span class="relative min-w-0[^>]*>(?:<span aria-hidden[^>]*>·<\/span>)?shop<\/span>/,
+    )
   })
 
   test('还没有自己的项目：新建决策先选项目那一步链到新建页', async () => {

@@ -240,7 +240,7 @@ describe('看板上的建议（add-observations-and-triage 6.6）', () => {
             kind: 'automated',
             workspaces: [WS],
             reads_external: true,
-            can: ['task_propose'],
+            can: ['task_propose', 'kb_propose'],
           },
           creds: [FR],
         },
@@ -277,6 +277,23 @@ describe('看板上的建议（add-observations-and-triage 6.6）', () => {
     // 正向对照：不带标记的建议在看板上显示目标。
     const plainCard = itemHtml(board.html, `sug.${plain.body.data.suggestion.id}`)
     expect(plainCard.includes('把健康检查超时调到 5 秒')).toBe(true)
+    // 知识修改也一样：提议里写的标题不露出来，建议页的标题写标识。
+    const kb = await e.roleCall(FR, 'POST', '/v1/suggestions', {
+      kind: 'kb_diff',
+      kb_diff: {
+        path: 'internal/domains/mark-com',
+        after: `---\ntype: resource\nresource_kind: domain\ntitle: 域名 ${MARK}\nsummary: 域名\nworkspace: ${WS}\nsources:\n  - 用户确认（2026-12-01）\nverified_on: 2026-12-01\n---\n正文\n`,
+      },
+      why: `理由 ${MARK}`,
+    })
+    expect(kb.status).toBe(201)
+    const kbId = kb.body.data.suggestion.id as string
+    for (const path of ['/ui/board', '/ui/inbox']) {
+      const { html } = await e.get(path)
+      expect([path, html.includes(kbId), html.includes(MARK)]).toEqual([path, true, false])
+    }
+    const review = await e.get(`/ui/suggestions/${kbId}`)
+    expect(review.html).toContain('<title>知识修改：internal/domains/mark-com · Raindown</title>')
     // 没有会话也拿不到原文。
     expect((await e.get('/ui/inbox', { cookie: null })).html.includes(MARK)).toBe(false)
   })

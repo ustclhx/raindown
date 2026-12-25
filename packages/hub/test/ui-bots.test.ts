@@ -92,13 +92,13 @@ describe('角色页"bot 的存档"一节', () => {
     expect(['saved-bot', 'skip-bot', 'fail-bot', 'new-bot'].map((id) => stateOf(html, id))).toEqual(
       ['saved', 'partial', 'failed', 'never'],
     )
-    expect(text).toMatch(/已存好 示例 saved-bot 3 分钟前 ?核对 · 最近一次有改动是 3 小时前/)
+    expect(text).toMatch(/已存好 示例 saved-bot 3 分钟前 ?检查过 · 最近一次有改动是 3 小时前/)
     expect(text).toMatch(/有文件没存 · 1 个/)
     expect(text).toMatch(
-      /没核对成功 示例 fail-bot 打不开这个 bot 的文件夹.*上次核对成功是 2 小时前/,
+      /存档没成功 示例 fail-bot 打不开这个 bot 的文件夹.*上次存档成功是 2 小时前/,
     )
-    expect(text).toMatch(/还没核对过 示例 new-bot 还没有存下内容/)
-    expect(text).toMatch(/broken-bot 这个 bot 的设置读不出来，暂时不能核对：缺少名字/)
+    expect(text).toMatch(/还没存过 示例 new-bot 还没有存下内容/)
+    expect(text).toMatch(/broken-bot 这个 bot 的设置读不出来，暂时不能存档：缺少名字/)
     // 每一行：标识、点过去的地址、名称；设置坏了的没有名称，也不能点。
     expect(rowsOf(html, 'bot-id')).toEqual([
       ...['saved-bot', 'skip-bot', 'fail-bot', 'new-bot'].map((id) => [
@@ -199,7 +199,7 @@ describe('详情页', () => {
     expect(html).toMatch(
       /只能补行的文件<[\s\S]*?<code[^>]*>MEMORY.md<\/code>、<code[^>]*>notes\/a.md<\/code>[\s\S]*?平台会/,
     )
-    expect(html).toMatch(/<code[^>]*>notes\/key.md<\/code>（命中的规则：demo-rule）/)
+    expect(html).toMatch(/<code[^>]*>notes\/key.md<\/code>（疑似包含密钥，已跳过）/)
     expect(text).toContain('文件名本身像密钥，不在这里写出来：2 个')
     expect(html).toMatch(/<code[^>]*>img<\/code>：7 个/)
     // 只有个数变了不另存一版：写明是哪时候的个数。
@@ -327,7 +327,7 @@ describe('详情页', () => {
     expect(visibleText(r.html)).toContain('读不出存档。这次什么都没做。请回到这个 bot 的存档页刷新')
   })
 
-  test('"确实清空了"只在清空那种失败时出现，别的状态都没有；每种失败都写明怎么办', async () => {
+  test('"确认是我清空的"只在清空那种失败时出现，别的状态都没有；每种失败都写明怎么办', async () => {
     const f = fakeBots([botDetail('demo-bot')])
     const e = await setup(f)
     const bot = f.bots.get('demo-bot')
@@ -337,11 +337,11 @@ describe('详情页', () => {
       const { html, text } = await e.open('/ui/bots/demo-bot')
       expect([failure, html.includes('accept-empty')]).toEqual([failure, failure === 'emptied'])
       expect(html).toContain('action="/ui/bots/demo-bot/sync"')
-      expect(text.includes('没核对成功')).toBe(failure !== null)
+      expect(text.includes('存档没成功')).toBe(failure !== null)
     }
   })
 
-  test('没核对成功：成功过的才说"上次核对成功时没有"，从没成功过的不虚构一次成功', async () => {
+  test('存档没成功：成功过的才说"上次存档成功时没有"，从没成功过的不虚构一次成功', async () => {
     const failing = (id: string, last_success_at: string | null) =>
       botDetail(id, {
         ...(last_success_at === null ? { head: null, files: [] } : {}),
@@ -355,12 +355,12 @@ describe('详情页', () => {
         )?.[0] ?? '',
       )
     const fresh = await skipped('demo-new')
-    expect(fresh).toContain('还没有核对成功过')
-    expect(fresh).not.toContain('上次核对成功')
-    expect(await skipped('demo-old')).toContain('上次核对成功时没有')
+    expect(fresh).toContain('还没有成功存过')
+    expect(fresh).not.toContain('上次存档成功')
+    expect(await skipped('demo-old')).toContain('上次存档成功时没有')
   })
 
-  test('现在核对：有改动、没改动、没成功各自看得出来；确认清空只在还是清空时才生效', async () => {
+  test('现在存档：有改动、没改动、没成功各自看得出来；确认清空只在还是清空时才生效', async () => {
     const f = fakeBots([botDetail('demo-bot')])
     const e = await setup(f)
     const press = async (action: string) => {
@@ -378,13 +378,13 @@ describe('详情页', () => {
     expect(f.syncs).toEqual([])
     f.next = { failure: 'emptied' }
     const emptied = await press('sync')
-    expect(emptied).toContain('刚刚核对过了，没有成功')
-    expect(emptied).toContain('确实清空了')
-    // 根本没开始核对（Raindown 正在停）：不能说成"刚刚核对过了"。
+    expect(emptied).toContain('刚刚存了一次，没有成功')
+    expect(emptied).toContain('确认是我清空的')
+    // 根本没开始核对（Raindown 正在停）：不能说成"刚刚存了一次"。
     const { sync } = f.service
-    f.service.sync = async () => fail('retryable', 'hub_busy', '中枢正在停止，这次没有核对')
+    f.service.sync = async () => fail('retryable', 'hub_busy', '中枢正在停止，这次没有存档')
     const busy = await e.post('/ui/bots/demo-bot/sync')
-    expect([busy.status, busy.html.includes('刚刚核对过了')]).toEqual([503, false])
+    expect([busy.status, busy.html.includes('刚刚存了一次')]).toEqual([503, false])
     expect(webWordingProblems(busy.html)).toEqual([])
     f.service.sync = sync
     f.next = { commit: commitOf(8) }
@@ -529,7 +529,7 @@ describe('平台上的清单', () => {
     expect(part('failed')).toContain('&lt;img src=x&gt;')
     expect(part('read')).toContain('30 项，1 小时前读到')
     expect(folded(part('read'), '工具（')).not.toContain(' open=""')
-    expect(part('waiting')).toContain('还没读过，下次核对时会读')
+    expect(part('waiting')).toContain('还没读过，下次存档时会读')
   })
 
   test('历史和某一版写明清单怎么变的，不说成文件没变；前后逐项列出，太多的给出看全的命令', async () => {

@@ -64,7 +64,7 @@ const retryable: readonly string[] = RETRYABLE_BLOCKED_REASONS
 
 /**
  * 各展示渠道共用上报字段，避免再从终端片段提取问题或选项。
- * 交付任务（D7）的来源写"领取人上报"，卡住时列出缺什么、试过什么；不引用执行配置、执行器或节点。
+ * 交付任务卡住时列出缺什么、试过什么；不引用执行配置、执行器或节点。
  * 托管任务只在"不一定准"时说明是推断的；能重试的写明不处理就不会接着做。
  */
 export function blockedText(
@@ -73,10 +73,8 @@ export function blockedText(
   executor?: string,
 ): string {
   const question = payload.reason === 'question' ? payload.question : undefined
-  const source = kind === 'delivery' ? ['来源：领取人上报'] : []
   if (question) {
     return [
-      ...source,
       question.text,
       ...question.options.map(
         (option) =>
@@ -85,9 +83,8 @@ export function blockedText(
     ].join('\n')
   }
   if (kind === 'delivery') {
-    // 顺序是来源、缺什么、试过什么、概述：前三项各有上限，概述排最后，被截也不影响前三项。
+    // 顺序是缺什么、试过什么、概述：前两项各有上限，概述排最后，被截也不影响前两项。
     return [
-      ...source,
       ...(payload.missing ? [`缺什么：${clipChars(payload.missing, BLOCKED_ITEM_MAX)}`] : []),
       ...(payload.tried ? [`试过什么：${clipChars(payload.tried, BLOCKED_ITEM_MAX)}`] : []),
       payload.message,

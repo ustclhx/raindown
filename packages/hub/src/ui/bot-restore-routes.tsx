@@ -23,7 +23,7 @@ import { type FormValues, formValue, readLimitedForm } from './forms.ts'
 import type { UiGate } from './task-routes.tsx'
 
 /**
- * 退回 bot 文件的网页（add-bot-restore D6）。看和选、展开、确认、回去改、写都提交到同一个地址，按钮的 `do` 说明要做哪一步；
+ * 恢复 bot 文件的网页（add-bot-restore D6）。看和选、展开、确认、回去改、写都提交到同一个地址，按钮的 `do` 说明要做哪一步；
  * 每一步都重新比对，`base` 变了就从头看，所以页面上不留状态，关掉脚本也能用。会不会写坏由 core 把关，这里只管让人看全再选。
  */
 
@@ -175,7 +175,7 @@ export function createBotRestorePages({
     const v = await versionOf(c, id, commit)
     if ('stop' in v) return v.stop as Response
     const seen = await look(id, commit, NOTHING.seen)
-    if (!seen.ok) return failed(c, '现在看不了能退回什么', seen.error)
+    if (!seen.ok) return failed(c, '现在看不了能恢复什么', seen.error)
     const { plan } = seen.data
     const model: RestoreModel = {
       ...v.of,
@@ -190,7 +190,7 @@ export function createBotRestorePages({
 
   async function submit(c: Context, id: string, commit: string): Promise<Response> {
     const form = await readLimitedForm(c, FORM_MAX_BYTES, FORM_PARTS_MAX)
-    if (!form.ok) return failed(c, '这次没有退回', form.error)
+    if (!form.ok) return failed(c, '这次没有恢复', form.error)
     const step = formValue(form.data, 'do') ?? 'review'
     const picked = pickedOf(form.data)
     const expand = /^expand:(\d{1,6})$/.exec(step)?.[1]
@@ -200,7 +200,7 @@ export function createBotRestorePages({
     const v = await versionOf(c, id, commit)
     if ('stop' in v) return v.stop as Response
     const looked = await look(id, commit, seen)
-    if (!looked.ok) return failed(c, '这次没有退回', looked.error)
+    if (!looked.ok) return failed(c, '这次没有恢复', looked.error)
     const { plan, moved } = looked.data
     if (moved || plan.base !== formValue(form.data, 'base')) return open(c, id, commit, CHANGED)
 
@@ -221,7 +221,7 @@ export function createBotRestorePages({
     }
     if (chosen.length === 0 || chosen.some((f) => f.problem !== null)) {
       model.notice =
-        chosen.length === 0 ? '还没有选要退回的文件。' : '有的文件还没选好，请看下面的红字。'
+        chosen.length === 0 ? '还没有选要恢复的文件。' : '有的文件还没选好，请看下面的红字。'
       return gate.page(c, <RestorePage model={model} />, 400)
     }
     if (step === 'review') return gate.page(c, <RestoreConfirmPage model={model} />)
@@ -250,9 +250,9 @@ export function createBotRestorePages({
   ) {
     const TITLES: Record<string, string> = {
       bot_changed: '内容变了，请重新看一遍',
-      bot_restore_blocked: '有的文件现在不能退回',
-      bot_restore_failed: '没有换成，已经恢复原样',
-      bot_restore_partial: '没有换成，有的文件没能恢复成换之前的样子',
+      bot_restore_blocked: '有的文件现在不能恢复',
+      bot_restore_failed: '恢复没做成，文件都换回了原来的样子',
+      bot_restore_partial: '恢复中途出错，有几个文件需要你核对',
     }
     const partial =
       error.code === 'bot_restore_partial' ? botRestorePartial.safeParse(error.details) : null
@@ -262,7 +262,7 @@ export function createBotRestorePages({
         model={{
           ...of,
           code: error.code,
-          title: TITLES[error.code] ?? '没有退回',
+          title: TITLES[error.code] ?? '没有恢复',
           message: out(error.message),
           partial: partial?.success
             ? { left: partial.data.left.map(out), originals: out(partial.data.originals) }

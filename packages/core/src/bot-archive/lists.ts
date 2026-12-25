@@ -143,7 +143,7 @@ export const listForScan = (items: readonly BotListItem[]): string =>
 
 /**
  * 这一版的清单：读到的用新的，没读到的沿用登记没改过的上一份，都没有就不写；登记里去掉的不再写。
- * `readings` 为 null 是这一次不读（退回里的存版）。
+ * `readings` 为 null 是这一次不读（恢复里的存版）。
  */
 export function listEntries(
   lists: readonly BotList[],
@@ -186,7 +186,7 @@ export function listStatuses(
 }
 
 const REASON_TEXT: Record<ListFailure['reason'], (f: ListFailure) => string> = {
-  command_not_started: () => '程序没能运行起来。请看看登记里写的程序还在不在、有没有执行权限',
+  command_not_started: () => '程序没能运行起来。请看看登记里写的程序还在不在、允不允许运行',
   command_failed: () =>
     '平台的程序报错退出了。请看看平台开着没有、登录过期没有，或者在终端里运行一次登记的命令',
   timeout: () => '等太久没有结果。请看看平台是不是卡住了',

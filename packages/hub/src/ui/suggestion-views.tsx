@@ -40,20 +40,13 @@ export const suggestionHref = (id: string) => `/ui/suggestions/${encodeURICompon
 
 export type SuggestionState = 'pending' | 'approved' | 'rejected' | 'superseded'
 
-export const SUGGESTION_STATE_TEXT: Record<SuggestionState, string> = {
-  pending: '待批准',
-  approved: '已批准',
-  rejected: '已驳回',
-  superseded: '已被取代',
-}
-
 /** 只读的说明（新建任务页同一句；只管经 Raindown 做的事）。 */
 export const READONLY_HELP =
   '只想让对方查看、调研或汇总时勾上；指给能读外部内容的角色时必须勾。只管通过 Raindown 做的事，管不到工具直接改本机文件。'
 
-/** "我要亲自看"的说明（新建任务页同一句）。 */
-export const SIGN_OFF_HELP =
-  '勾上后，等你签收才算完成。不勾的话，检查都通过就自动完成，事后发现不对还能退回；自动检查没通过或没测成，或者交付约定里有人工确认的，仍会等你签收。'
+/** "我要亲自看"的说明；`confirmed` 写清哪些交付约定里有人工确认（新建任务页点名列出，建议页泛指）。 */
+export const signOffHelp = (confirmed: string): string =>
+  `勾上后，等你签收才算完成。不勾的话，检查都通过就自动完成，事后发现不对还能退回；自动检查没通过或没测成的，仍会等你签收。${confirmed}`
 
 const STATUS: Record<SuggestionState, Status> = {
   pending: 'waiting',
@@ -92,7 +85,7 @@ export interface SuggestionPageModel {
   workspace: string
   /** 项目名称。 */
   project: string
-  /** 提议的角色（"角色 名字（标识）"）。 */
+  /** 提议的角色的名字。 */
   by: string
   /** 提议的角色此刻是否还在这个项目。 */
   by_in_scope: boolean
@@ -180,17 +173,21 @@ const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
         name="sign_off"
         value="true"
         label="我要亲自看"
-        help={choice.sign_off_fixed ? '提议里要求你亲自看，不能去掉。' : SIGN_OFF_HELP}
+        help={
+          choice.sign_off_fixed
+            ? '提议里要求你亲自看，不能去掉。'
+            : signOffHelp('交付约定里有人工确认的也一样。')
+        }
         defaultChecked={choice.sign_off}
         disabled={choice.sign_off_fixed}
         form={form}
       />
       {form ? (
         <Button form={form} formAction={approveHref(model.id)} name="_preview" value="yes">
-          按这个重新看
+          更新预览
         </Button>
       ) : (
-        <Button>按这个重新看</Button>
+        <Button>更新预览</Button>
       )}
     </>
   )
@@ -402,7 +399,9 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
         ) : null}
         <PageHeader
           title={model.external ? '含外部内容的建议' : headline(model.goal, TITLE_MAX)}
-          status={<StatusBadge status={STATUS[model.state]} />}
+          status={
+            <StatusBadge status={STATUS[model.state]} detail={pending ? '批准' : undefined} />
+          }
           meta={
             <MetaLine
               who={`${model.by} 提的`}
@@ -421,8 +420,8 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
         )}
         {model.external ? (
           <>
-            <Alert variant="waiting" title="目标和理由里可能混有外人写的话">
-              不要当成角色自己的判断。
+            <Alert variant="waiting" title="这条建议参考了外部内容，例如网页、邮件或评论">
+              目标和理由里的字可能是外面的人写的，请看清后再决定是否批准。
             </Alert>
             <Disclosure
               summary={pending ? '看全文，确认可信后再批准' : '看全文'}

@@ -1,7 +1,6 @@
 import {
   CHECKERS,
   checkAssignee,
-  entryIdToPath,
   externalExit,
   hideSecrets,
   listDeliverables,
@@ -20,7 +19,6 @@ import {
   signOffText,
   type suggestionsShowData,
   suggestionsShowRequest,
-  trustedEntryOf,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
@@ -42,12 +40,13 @@ import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
 import { kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
-import { scopeText } from './knowledge-views.tsx'
 import { headerMeasureWords, internalSources } from './measure-form.ts'
 import { loadProjectNames } from './project-names.ts'
+import { knowledgeChange } from './suggestion-names.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
+import { roleOptionLabel } from './task-parts.tsx'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type PageError, personLabel, taskHref } from './task-shared.tsx'
+import { MessagePage, type PageError, taskHref } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**
@@ -174,7 +173,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const id = assigneeOfChoice(choice)
     if (id !== null && seen.assignee !== null) {
       const now = await loadPrincipal(deps.home, id)
-      const who = personLabel(`role:${id}`, names)
+      const who = names.get(id) ?? id
       if (!now.ok) out.push(`${who}现在不能用了（已删除，或角色文件有问题）`)
       else {
         const p = now.data
@@ -301,26 +300,23 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const facts = review ? null : await readKbFacts(deps.home, content.kb_diff.path, null)
     const currentText = review ? review.current : facts?.ok ? facts.data.current : null
     const currentHeader = currentText === null ? null : parseFrontmatter(currentText)
-    const currentTitle =
-      tierKind !== 'skill' && currentHeader?.ok && typeof currentHeader.data.data.title === 'string'
-        ? currentHeader.data.data.title
-        : null
     const research = review
       ? review.research
       : (provenance?.via ?? []).flatMap((v) => (v.startsWith('kb:') ? [v.slice(3)] : []))
     // 适用哪些项目按交上来的那份写，和条目页同一种写法；那份读不出时写建议归在哪个项目。
     const projects = await projectNames()
-    const proposed = trustedEntryOf(
-      entryIdToPath(content.kb_diff.path) ?? content.kb_diff.path,
-      Buffer.from(content.kb_diff.after),
-    )
-    const scope = proposed.ok
-      ? scopeText(proposed.entry, projects)
-      : projects.of(d.suggestion.workspace)
+    const change =
+      record?.payload.kind === 'kb_diff'
+        ? await knowledgeChange(
+            deps.home,
+            { workspace: record.workspace, payload: record.payload },
+            projects,
+          )
+        : null
     const model: KbReviewModel = {
       id,
       state: d.suggestion.state,
-      project: scope,
+      project: change?.project ?? projects.of(d.suggestion.workspace),
       by: hide((await lookups()).names.get(d.suggestion.by) ?? d.suggestion.by),
       by_in_scope: d.by_in_scope,
       created_at: d.suggestion.created_at,
@@ -328,7 +324,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       tier: KB_TIER_TEXT[tierKind],
       tier_kind: tierKind,
       path: content.kb_diff.path,
-      title: currentTitle === null ? null : hide(currentTitle),
+      title: change === null || change.title === content.kb_diff.path ? null : hide(change.title),
       exists: currentText !== null,
       why: out(content.why),
       from_task: content.from_task ?? null,
@@ -519,7 +515,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         .filter((r) => r.workspaces.includes(record.workspace))
         .map((r) => ({
           value: choiceOfAssignee(r.id),
-          label: `${r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}${
+          label: `${roleOptionLabel(r, all)}${
             r.reads_external ? ' · 能读外部内容，只接只读任务' : ''
           }`,
         })),
@@ -643,12 +639,12 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         note,
         error: {
           code: 'invalid_arguments',
-          message: '表单内容不合法，这次没有批准。请刷新页面后重新操作。',
+          message: '提交的内容格式不对，这次没有批准。请刷新页面后再试。',
           problems: [],
         },
       })
     }
-    // 点的是"按这个重新看"：回到带着这组选择的地址，不批准。
+    // 点的是"更新预览"：回到带着这组选择的地址，不批准。
     if (formValue(form, '_preview') !== undefined) {
       const to = new URLSearchParams({
         assignee,
@@ -717,7 +713,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
             hide,
           ),
           next: Object.hasOwn(CANDIDATE_TEXT, code)
-            ? '按现在的建法没法建任务，请在“换一种建法”里另选角色或交付约定，点“按这个重新看”后再批准。'
+            ? '按现在的建法没法建任务，请在“换一种建法”里另选角色或交付约定，点“更新预览”后再批准。'
             : '下面已经换成最新的设置，核对后再批准。',
         },
       })
@@ -728,7 +724,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         error: {
           code,
           message:
-            '这次没有批准：所选角色能读外部内容，只能接只读任务。请在下方勾上“只读”或换一个角色，点“按这个重新看”后再批准。',
+            '这次没有批准：所选角色能读外部内容，只能接只读任务。请在下方勾上“只读”或换一个角色，点“更新预览”后再批准。',
           problems: [],
         },
       })
@@ -748,7 +744,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       const code = 'invalid_arguments'
       const message = kb
         ? kbErrorText('reject', code)
-        : '表单内容不合法，这次没有驳回。请刷新页面后重新操作。'
+        : '提交的内容格式不对，这次没有驳回。请刷新页面后再试。'
       return render(c, id, {}, 400, {
         [kb ? 'notice' : 'error']: { code, message, problems: [] },
         note,

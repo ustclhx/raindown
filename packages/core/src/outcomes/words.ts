@@ -373,7 +373,7 @@ export function unfixableWords(
     source_external: () =>
       `数据源 ${name} 是外部数据源，不能用来判成效；请改用这个项目里的内部数据源`,
     no_interval: () =>
-      `数据源 ${name} 没填“预期多久收到一次”，没法判断数据是否缺漏；请到这个数据源的设置里补上`,
+      `数据源 ${name} 没填“正常多久收到一次”，没法判断数据是否缺漏；请到这个数据源的设置里补上`,
     field_unsupported: () =>
       '探测类数据源不能按对象或额外字段统计；请去掉对象，改按失败比例或用时来判',
     samples_unreachable: () =>

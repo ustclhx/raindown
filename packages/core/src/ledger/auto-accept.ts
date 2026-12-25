@@ -110,7 +110,7 @@ export function submissionOutcome(input: {
 
 /**
  * "谁签收"一行还没有签收人时，是不是在等（或以后要等）使用者：要求亲自看的一直是；
- * 没要求的，只有检查没全过、停在等你验收时才是。结束了的照旧写没有签收。
+ * 没要求的，只有检查没全过、停在等你签收时才是。结束了的照旧写没有签收。
  */
 export function expectsOwner(
   task: Pick<TaskView, 'contract' | 'deliverable' | 'status'>,

@@ -151,11 +151,17 @@ describe('建议页', () => {
     })
     expect(r.status).toBe(201)
     const id = r.body.data.suggestion.id as string
+    // 看板和全部提醒：还没有的条目用提议里写的标题，和建议页一致。
+    for (const path of ['/ui/board', '/ui/inbox']) {
+      const listed = await page(e, path)
+      expect(listed.html).toContain('知识修改：示例域名')
+      expect(listed.html).not.toContain('internal/domains/example-com')
+    }
     const p = await page(e, `/ui/suggestions/${id}`)
     const fields = [...p.html.matchAll(/<input type="hidden" name="([^"]+)"/g)].map((m) => m[1])
     checks({
       打开: p.status === 200,
-      标题: p.html.includes('<title>知识修改：internal/domains/example-com · Raindown</title>'),
+      标题: p.html.includes('<title>知识修改：示例域名 · Raindown</title>'),
       有差异: p.html.includes('data-section="diff"'),
       没有可编辑正文: !p.html.includes('name="after"') && !p.html.includes('name="approval"'),
       批准表单: p.html.includes(`/ui/suggestions/${id}/approve"`),
@@ -221,7 +227,7 @@ describe('建议页', () => {
       内容变了: staleText.includes(
         '刚才点击批准时，所选角色或交付约定已经变了，这次没有批准，也没有建任务',
       ),
-      说清变了什么: staleText.includes(`（aa）已不能进项目“${WS.slice(3)}”`),
+      说清变了什么: staleText.includes(`执行甲已不能进项目“${WS.slice(3)}”`),
       显示最新内容: stale.html.includes(GOAL),
       用语: webWordingProblems(stale.html).length === 0,
       没建任务: tasksNow(e) === before,
@@ -651,7 +657,7 @@ test('没有脚本：改了选择不重新看就批准，只给新的预览，�
   }
 })
 
-test('没有脚本：点“按这个重新看”回到带着这组选择的地址，不批准', async () => {
+test('没有脚本：点“更新预览”回到带着这组选择的地址，不批准', async () => {
   const e = await setup()
   const id = await propose(e)
   const url = `/ui/suggestions/${id}`

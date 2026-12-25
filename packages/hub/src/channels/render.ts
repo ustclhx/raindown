@@ -51,7 +51,7 @@ const REASON_LABEL: Readonly<Record<InboxCloseReason, string>> = {
   proposal_accepted: '已处理（提案已接受）',
   proposal_rejected: '已处理（提案已拒绝）',
   proposal_removed: '已处理（提案已不存在）',
-  dismissed: '已忽略',
+  dismissed: '已收起',
   acted: '已处理',
   digested: '已写入日报',
   approved: '已处理（建议已批准）',
@@ -63,7 +63,7 @@ const REASON_LABEL: Readonly<Record<InboxCloseReason, string>> = {
 /** 关闭说明：经由某个渠道处理的注明渠道；用户在终端处理（只有 cause_actor=user）的注明 CLI。 */
 export function closedLabel(closed: NonNullable<InboxItemView['closed']>): string {
   if (closed.reason === 'dismissed') {
-    return closed.via ? `已忽略（来自 ${VIA_LABEL[closed.via]}）` : REASON_LABEL.dismissed
+    return closed.via ? `已收起（来自 ${VIA_LABEL[closed.via]}）` : REASON_LABEL.dismissed
   }
   if (closed.via) return `已处理（来自 ${VIA_LABEL[closed.via]}）`
   if (closed.cause_actor === 'user' || closed.by === 'user') return '已处理（来自 CLI）'

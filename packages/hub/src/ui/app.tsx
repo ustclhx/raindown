@@ -45,6 +45,7 @@ import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
 import { readShell, withShell } from './shell.tsx'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
+import { EXTERNAL_SUGGESTION, suggestionName } from './suggestion-names.ts'
 import { mountSuggestionPages } from './suggestion-routes.tsx'
 import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
 import { MessagePage } from './task-shared.tsx'
@@ -252,6 +253,16 @@ async function boardModel(
       item.source === 'suggestion'
         ? deps.ledger.inboxItemProvenance(item.id)
         : undefined
+    const suggested =
+      item.source === 'suggestion' && item.source_ref
+        ? deps.ledger.getSuggestion(item.source_ref)
+        : null
+    // 知识修改写标题和适用哪些项目，和知识页一致；条目里存的是标识。
+    const suggestion = suggested
+      ? await suggestionName({ home: deps.home, ledger: deps.ledger, hide }, suggested, projects)
+      : null
+    const project =
+      suggestion?.project ?? (item.workspace === null ? null : projects.of(item.workspace))
     if (folded) {
       // 建议条目只写提议的角色（账本里的标识，不是外部文字）。
       const by =
@@ -259,9 +270,9 @@ async function boardModel(
           ? deps.ledger.getSuggestion(item.source_ref)?.by
           : undefined
       levels[item.level].push({
-        project: item.workspace === null ? null : projects.of(item.workspace),
+        project,
         item: { ...item, options: [], actions: [] },
-        title: item.source === 'suggestion' ? '含外部内容的建议' : '含外部内容',
+        title: item.source === 'suggestion' ? EXTERNAL_SUGGESTION : '含外部内容',
         body: by ? byText(by, await roleNames()) : '',
         pending: null,
         snippet: null,
@@ -290,13 +301,15 @@ async function boardModel(
       }
     }
     const entry: UiItem = {
-      project: item.workspace === null ? null : projects.of(item.workspace),
+      project,
       item,
       // 建议条目的标签已写"建议"，标题不再重复。
       title: redactSecrets(
-        item.source === 'suggestion' && shownTitle.startsWith('建议：')
-          ? shownTitle.slice('建议：'.length)
-          : shownTitle,
+        suggested?.payload.kind === 'kb_diff' && suggestion?.goal
+          ? suggestion.goal
+          : item.source === 'suggestion' && shownTitle.startsWith('建议：')
+            ? shownTitle.slice('建议：'.length)
+            : shownTitle,
       ),
       body: redactSecrets(body),
       snippet: snippetOf(deps, item),
@@ -319,7 +332,7 @@ async function boardModel(
     }
     if (item.source === 'proposal') {
       entry.item = availableInboxActions(item)
-      entry.body += '\n旧知识提案已停用，可以忽略这条提醒。'
+      entry.body += '\n旧知识提案已停用，可以收起这条提醒。'
     }
     // 没人来领（add-bot-access D15）：任务页、角色页的链接按账本里的事实生成（不取正文里的文字），
     // 角色已被删除时角色页打不开，只给任务页。
@@ -424,7 +437,13 @@ export function createUiApp(deps: UiAppDeps): Hono {
 
   /** 局部刷新用的片段。 */
   app.get('/items', async (c) => {
-    if (!authed(c)) return uiError(c, 401, 'unauthorized', '会话无效，请运行 raindown ui 重新登录')
+    if (!authed(c))
+      return uiError(
+        c,
+        401,
+        'unauthorized',
+        '登录已失效，请在装有 Raindown 的电脑上打开终端，运行 raindown ui 重新登录',
+      )
     return c.html(fragment(<Board model={await inbox()} />))
   })
 
@@ -466,10 +485,10 @@ export function createUiApp(deps: UiAppDeps): Hono {
     const form = await readLimitedForm(c, SMALL_FORM_MAX_BYTES)
     if (!form.ok) return failed(400, form.error.message)
     const raw = formValue(form.data, 'text')
-    const parsed = uiActRequest.safeParse({
-      action: formValue(form.data, 'action'),
-      ...(raw === undefined ? {} : { text: raw }),
-    })
+    const action = formValue(form.data, 'action')
+    // 驳回理由可以不填；回复不能是空的。
+    const blank = raw === undefined || (action !== 'reply' && raw.trim() === '')
+    const parsed = uiActRequest.safeParse({ action, ...(blank ? {} : { text: raw }) })
     if (!parsed.success)
       return failed(
         400,
@@ -499,17 +518,28 @@ export function createUiApp(deps: UiAppDeps): Hono {
         c,
         401,
         'unauthorized',
-        '登录已失效，这次操作没有生效。请在终端运行 raindown ui 登录，再做一次',
+        '登录已失效，这次操作没有生效。请在装有 Raindown 的电脑上打开终端，运行 raindown ui 重新登录，再做一次',
       )
     }
     let body: unknown
     try {
       body = await c.req.json()
     } catch {
-      return uiError(c, 400, 'invalid_arguments', '请求体不是合法的 JSON')
+      return uiError(
+        c,
+        400,
+        'invalid_arguments',
+        '提交的内容格式不对，这次操作没有生效。请刷新页面后再试。',
+      )
     }
     const parsed = uiActRequest.safeParse(body)
-    if (!parsed.success) return uiError(c, 400, 'invalid_arguments', '条目操作参数不合法')
+    if (!parsed.success)
+      return uiError(
+        c,
+        400,
+        'invalid_arguments',
+        '提交的内容格式不对，这次操作没有生效。请刷新页面后再试。',
+      )
     // 身份固定为 user，渠道固定为 web：页面不能声明其他身份或渠道。
     const result = await actOnInbox(
       deps.inbox,

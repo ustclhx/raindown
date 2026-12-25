@@ -367,10 +367,10 @@ export const PROTOCOL_ERRORS = {
   invalid_path: { status: 400, kind: 'usage' },
   /** 这个项目未过期的外部调研已满 500 条（add-reviewed-knowledge D6）：删掉一些或等过期后再写。 */
   research_full: { status: 409, kind: 'failure' },
-  // bot 存档（add-bot-archive）。核对没成的码与 `BOT_SYNC_FAILURES` 同名，说明见 `botFailureText`。
+  // bot 存档（add-bot-archive）。存档没成的码与 `BOT_SYNC_FAILURES` 同名，说明见 `botFailureText`。
   bot_not_found: { status: 404, kind: 'failure' },
   bot_exists: { status: 409, kind: 'failure' },
-  /** 这个 bot 只看平台进度，没有登记文件夹，没有存档可核对。 */
+  /** 这个 bot 只看平台进度，没有登记文件夹，没有要存档的。 */
   bot_not_archived: { status: 409, kind: 'failure' },
   /** 登记的内容不合法，或平台进度试读不通；details.problems 逐条列出。 */
   invalid_bot: { status: 422, kind: 'failure' },
@@ -939,7 +939,7 @@ export const handoffTaskRequest = z
     }),
     seen_submission_id: submissionId.optional().meta({
       description:
-        '任务已经交了结果、还没结束时（正在检查或等你验收），你看到的当前结果单编号；其他时候不带',
+        '任务已经交了结果、还没结束时（正在检查或等你签收），你看到的当前结果单编号；其他时候不带',
     }),
     stop_confirmed: z.literal(true).optional().meta({
       description:
@@ -1037,7 +1037,7 @@ export const handoffBasis = z
       description: '最近一次领取编号（含已结束的），换手的 --seen-claim 用它；从没被领过为空',
     }),
     pending_submission_id: submissionId.nullable().meta({
-      description: '正在检查或等你验收的结果单编号，换手的 --seen-submission 用它；没有时为空',
+      description: '正在检查或等你签收的结果单编号，换手的 --seen-submission 用它；没有时为空',
     }),
     stop_required: z.boolean().meta({
       description: '最近领取人是角色、领取有效或因到期结束且还没确认过停手：换手前要确认它已停手',
@@ -1940,7 +1940,7 @@ export const affectedTasksView = z
     z.object({
       group: z.enum(AFFECTED_GROUPS).meta({
         description:
-          'running 进行中；blocked 等回答或其他卡住；verifying 已交结果，正在检查或等你验收；expired 已到期等你安排；assigned 指给它的待领',
+          'running 进行中；blocked 等回答或其他卡住；verifying 已交结果，正在检查或等你签收；expired 已到期等你安排；assigned 指给它的待领',
       }),
       actions: z.array(z.enum(AFFECTED_ACTIONS)),
       tasks: z.array(
@@ -2022,7 +2022,7 @@ const wakeFields = {
 
 export const addRoleRequest = z
   .strictObject({
-    id: z.string().max(200).meta({ description: '角色标识，2–24 个小写字母、数字或连字符' }),
+    id: z.string().max(200).meta({ description: '角色标识，2–24 个小写字母、数字或短横线（-）' }),
     name: roleFields.name,
     kind: roleFields.kind,
     workspaces: roleFields.workspaces,
@@ -2045,7 +2045,10 @@ export type AddRoleData = z.infer<typeof addRoleData>
 /** 新建项目（add-workspace-create）：取值由写入函数逐项核对（`invalid_workspace`），这里只核对类型与传输大小。 */
 export const createWorkspaceRequest = z
   .strictObject({
-    id: z.string().max(200).meta({ description: '项目标识：小写字母、数字或连字符，建好后不能改' }),
+    id: z
+      .string()
+      .max(200)
+      .meta({ description: '项目标识：小写字母、数字或短横线（-），建好后不能改' }),
     name: z.string().max(1000).meta({ description: '名称' }),
     description: z.string().max(4000).meta({ description: '一句话说明' }),
     kind: z
@@ -2298,7 +2301,7 @@ const botVersionView = z.object({
   restored_from: z
     .object({ commit: z.string(), at: z.string() })
     .nullable()
-    .meta({ description: '这一版是退回来的：退回到哪一版、那一版的时间；不是为 null' }),
+    .meta({ description: '这一版是恢复出来的：恢复到哪一版、那一版的时间；不是为 null' }),
 }) satisfies z.ZodType<BotVersion>
 export const listBotVersionsRequest = z
   .strictObject({
@@ -2350,7 +2353,7 @@ export const exportBotData = z
   .meta({ title: 'POST /v1/bots/:id/export' })
 export type ExportBotData = z.infer<typeof exportBotData>
 
-// 退回（add-bot-restore D8）：先看会带回什么，再把选中的放回 bot 的文件夹。
+// 恢复（add-bot-restore D8）：先看会恢复什么，再把选中的写回 bot 的文件夹。
 const botPath = z.string().min(1).max(4096)
 export const botRestorePlanRequest = z
   .strictObject({
@@ -2361,7 +2364,7 @@ export const botRestorePlanData = z
   .object({
     id: z.string(),
     commit: z.string(),
-    base: z.string().meta({ description: '看到的这些内容的摘要，退回时原样带上' }),
+    base: z.string().meta({ description: '看到的这些内容的摘要，恢复时原样带上' }),
     files: z
       .array(
         z.object({
@@ -2401,20 +2404,20 @@ export const botRestorePlanData = z
             .meta({ description: '最近存下的那份什么时候读到的；最近一版里没有这份为 null' }),
         }),
       )
-      .meta({ description: '那一版有、最近存下的一版没有的平台清单内容；退回不会动它们' }),
+      .meta({ description: '那一版有、最近存下的一版没有的平台清单内容；恢复不会动它们' }),
     leftover: z
       .string()
       .nullable()
-      .meta({ description: '以前的退回留下的文件夹：没做完，或做完了但原件要本人看；没有为 null' }),
+      .meta({ description: '以前的恢复留下的文件夹：没做完，或做完了但原件要本人看；没有为 null' }),
   })
   .meta({
     title: 'GET /v1/bots/:id/versions/:commit/restore',
-    description: '看退回到这一版会带回什么，不写任何东西',
+    description: '看恢复到这一版会恢复什么，不写任何东西',
   }) satisfies z.ZodType<BotRestorePlan>
 
 export const restoreBotRequest = z
   .strictObject({
-    commit: z.string().min(1).max(100).meta({ description: '退回到哪一版' }),
+    commit: z.string().min(1).max(100).meta({ description: '恢复到哪一版' }),
     base: z.string().min(1).max(200).meta({ description: '看的时候返回的 base' }),
     files: z
       .array(
@@ -2432,7 +2435,7 @@ export const restoreBotRequest = z
   .meta({ title: 'POST /v1/bots/:id/restore 请求体' })
 export const restoreBotData = z
   .object({
-    files: z.array(z.string()).meta({ description: '已经放回并核对过的文件' }),
+    files: z.array(z.string()).meta({ description: '已经恢复并核对过的文件' }),
     not_executable: z.array(z.string()).meta({ description: '找回来的脚本，可能要自己加执行权限' }),
     saved: z
       .enum(['new', 'same', 'failed'])

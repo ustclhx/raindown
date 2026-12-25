@@ -85,7 +85,7 @@ async function setup() {
       if (how !== 'whole') line.push(...how.map((n) => `${index}:${n}`))
     }
     const confirm = seen(await e.post(url(commit), { ...fields, line, do: 'review' }))
-    expect([confirm.status, confirm.text.includes('确认退回')]).toEqual([200, true])
+    expect([confirm.status, confirm.text.includes('确认恢复')]).toEqual([200, true])
     const undo = /<div data-undo=""[^>]*>([\s\S]*?)<\/div>/.exec(confirm.html)?.[1] ?? ''
     const write = async () => {
       tick()
@@ -111,25 +111,25 @@ async function setup() {
   }
 }
 
-const BACK = '改掉的内容在历史版本里都有，能再退回来。'
-const MOVE = '放回来的文件 Raindown 不会删，不要了请自己从 bot 的文件夹里移走。'
+const BACK = '改掉的内容在历史版本里都有，能再恢复回来。'
+const MOVE = '恢复回来的文件 Raindown 不会删，不要了请自己从 bot 的文件夹里移走。'
 
 describe('退错了怎么办，只写选了的那种，照着做真的行', () => {
-  test('换掉的：换之前的内容在历史里，能再退回来', async () => {
+  test('换掉的：换之前的内容在历史里，能再恢复回来', async () => {
     const e = await setup()
     e.w.put('a.md', '旧\n')
     const first = await e.save()
     e.w.put('a.md', '还没存过的新内容\n')
     const { undo, write } = await e.choose(first, { 'a.md': 'whole' })
     expect(undo).toBe(BACK)
-    expect((await write()).text).toContain('已经放回 1 个文件')
+    expect((await write()).text).toContain('已恢复 1 个文件')
     expect(e.text('a.md')).toBe('旧\n')
     const before = data(await e.archive.history('demo-bot')).versions[1]?.commit as string
     await (await e.choose(before, { 'a.md': 'whole' })).write()
     expect(e.text('a.md')).toBe('还没存过的新内容\n')
   })
 
-  test('放回来的：再退回到没有它的那一版也不会删，不承诺能退回来', async () => {
+  test('放回来的：再恢复到没有它的那一版也不会删，不承诺能恢复回来', async () => {
     const e = await setup()
     e.w.put('keep.md', '在\n')
     e.w.put('gone.md', '丢了的\n')
@@ -139,11 +139,11 @@ describe('退错了怎么办，只写选了的那种，照着做真的行', () =
     const { undo, write } = await e.choose(first, { 'gone.md': 'whole' })
     expect(undo).toBe(MOVE)
     await write()
-    expect((await e.open(without)).text).toContain('没有要退回的')
+    expect((await e.open(without)).text).toContain('没有要恢复的')
     expect(e.text('gone.md')).toBe('丢了的\n')
   })
 
-  test('只能补行的：补上以后退回到补之前也去不掉，写明到平台上删', async () => {
+  test('只能补行的：补上以后恢复到补之前也去不掉，写明到平台上删', async () => {
     const e = await setup()
     data(await e.archive.edit('demo-bot', { append_only: ['MEMORY.md'] }))
     e.w.put('MEMORY.md', '甲\n乙\n')
@@ -156,10 +156,10 @@ describe('退错了怎么办，只写选了的那种，照着做真的行', () =
     expect(e.text('MEMORY.md')).toBe('甲\n乙\n')
     const again = await e.open(short)
     expect(e.card(again.html, 'MEMORY.md').text).toContain('没有能补的行')
-    expect(again.text).toContain('下面这些都不能退回')
+    expect(again.text).toContain('下面这些都不能恢复')
   })
 
-  test('文件夹清空了：没有多存一版，也不说能退回来', async () => {
+  test('文件夹清空了：没有多存一版，也不说能恢复回来', async () => {
     const e = await setup()
     e.w.put('a.md', '甲\n')
     const first = await e.save()
@@ -190,9 +190,9 @@ describe('留下的原件', () => {
     expect(done.text).toContain('还没存成新的一版')
     expect(done.text).toContain(originals)
     expect(done.text).toContain('bot 可能还往里面写过内容，请先看看，有要留的另外存好')
-    expect(done.text).toContain('等这个 bot 核对成功、放回的文件也都存好了，再删掉')
-    // 提示里说的两件事，在页面上都看得到：现在没核对成功，之后成功。
-    expect((await e.get('/ui/bots/demo-bot')).text).toContain('没核对成功')
+    expect(done.text).toContain('等这个 bot 存档成功、恢复的文件也都存好了，再删掉')
+    // 提示里说的两件事，在页面上都看得到：现在存档没成功，之后成功。
+    expect((await e.get('/ui/bots/demo-bot')).text).toContain('存档没成功')
     chmodSync(shut, 0o755)
     await e.save()
     expect((await e.get('/ui/bots/demo-bot')).text).toContain('已存好')
@@ -201,7 +201,7 @@ describe('留下的原件', () => {
     expect(readFileSync(join(originals, 'originals/a.md'), 'utf8')).toBe('新\n后来写的\n')
   })
 
-  test('退回和存版都成了、只是留着原件：再打开不说没做完，写明在哪、先核对', async () => {
+  test('恢复和存版都成了、只是留着原件：再打开不说没做完，写明在哪、先核对', async () => {
     const e = await setup()
     e.w.put('a.md', '旧\n')
     const first = await e.save()
@@ -212,7 +212,7 @@ describe('留下的原件', () => {
     expect((await write()).text).toContain('已经存成新的一版')
     closeSync(fd)
     const { text } = await e.open(first)
-    expect(text).toContain('上次退回留下了文件，请核对')
+    expect(text).toContain('上次恢复留下了文件，请核对')
     expect(text).toContain(join(e.w.bot, e.leftovers()[0] as string))
     expect(text).not.toContain('没做完')
   })
@@ -242,14 +242,13 @@ test('不能选的只写原因：设置了不存但内容没变、被文件夹�
   unlinkSync(join(e.w.bot, 'dir.md'))
   mkdirSync(join(e.w.bot, 'dir.md'))
   e.w.put('a.md', '新\n')
-  const { html, text } = await e.open(first)
-  expect(text).toContain('不能退回的也列出来了，写明了原因。')
+  const { html } = await e.open(first)
   for (const [path, why] of [
     ['same.md', '你设置了不存它'],
     ['dir.md', '这个位置被别的东西占着'],
   ] as const) {
     const { text: shown } = e.card(html, path)
-    expect(shown).toMatch(new RegExp(`不能退回： ?${why}`))
+    expect(shown).toMatch(new RegExp(`不能恢复： ?${why}`))
     expect(shown).not.toMatch(/和那一版不同|现在没有这个文件/)
   }
   expect(e.card(html, 'a.md').text).toContain('现在的内容和那一版不同')

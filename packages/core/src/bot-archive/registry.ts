@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync } from 'node:fs'
 import { chmod, link, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { stringify } from 'yaml'
 import { answersDigest, answersRoleClash, answersState } from '../bot-progress/answers.ts'
 import { readProgress } from '../bot-progress/read.ts'
@@ -25,6 +26,7 @@ import { raindownPaths } from '../home.ts'
 import { blobObjectId, readHeadCommit } from '../kb/git-read.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { UNRECORDED_CHECK, unrecorded } from '../unrecorded.ts'
 import { problemsText } from '../validation-issue.ts'
 import { withWriteLock } from '../write/lock.ts'
 import { scanEachForSecrets } from '../write/secrets.ts'
@@ -60,7 +62,7 @@ export interface RegistryOptions {
 
 const SUBDIR = 'bots'
 const HEADER =
-  '# bot 的登记：root 是它的文件夹，progress 是平台上的进度从哪读；平时都只读，你在 Raindown 里点了退回才会写它的文件夹。改这个文件立即生效。\n'
+  '# bot 的登记：root 是它的文件夹，progress 是平台上的进度从哪读；平时都只读，你在 Raindown 里点了恢复才会写它的文件夹。改这个文件立即生效。\n'
 
 const repoPath = (id: string) => `${SUBDIR}/${id}.yaml`
 export const botFilePath = (id: string) => `config/${repoPath(id)}`
@@ -194,7 +196,7 @@ export function readBots(home: string): Result<BotFiles> {
       const message =
         read.state === 'invalid'
           ? read.message
-          : `config/${SUBDIR}/ 里有一个文件用不了：文件名要是 bot 的标识（小写字母、数字、连字符），而且是普通文件`
+          : `config/${SUBDIR}/ 里有一个文件用不了：文件名要是 bot 的标识（小写字母、数字、短横线（-）），而且是普通文件`
       const item: InvalidBot = {
         id: redactSecrets(id),
         message,
@@ -398,7 +400,7 @@ const checkFailed = (id: string): Result<never> =>
   fail(
     'failure',
     'config_check_failed',
-    `没能检查 config 仓库里 bot ${id} 的状态，没有改动任何文件；请运行 raindown doctor 检查后重试`,
+    `没能检查 config 仓库里 bot ${id} 的状态，没有改动任何文件。${UNRECORDED_CHECK}`,
   )
 
 const writeFailed = (id: string): Result<never> =>
@@ -535,12 +537,12 @@ async function save(
   const stop = async (reason: Result<never>): Promise<Result<never>> =>
     (await undo())
       ? reason
-      : fail(
-          'failure',
-          reason.ok ? 'bot_write_failed' : reason.error.code,
-          `没有保存，也没能完整撤回；请检查 ${botFilePath(id)} 和 config 暂存区${
+      : unrecorded(
+          'partial',
+          `没有保存，也没能完整撤回；请先看一眼 ${botFilePath(id)} 对不对${
             keep ? '，原来的文件还在 state 里名字以 bot-config- 开头的文件夹中' : ''
           }`,
+          reason.ok ? 'bot_write_failed' : reason.error.code,
         )
   try {
     await mkdir(join(config, SUBDIR), { recursive: true })
@@ -581,13 +583,7 @@ async function save(
       },
     })
     if (committed.ok) return ok(undefined)
-    return await stop(
-      fail(
-        'failure',
-        'config_commit_failed',
-        '没能提交到 config 仓库，已撤回，没有保存；请运行 raindown doctor 检查后重试',
-      ),
-    )
+    return await stop(unrecorded('undone', '登记没能记进 config 的历史，改动已撤回，和原来一样'))
   } catch (err) {
     if (err instanceof StrandedFile) keep = true
     const raced = (err as NodeJS.ErrnoException).code === 'EEXIST'
@@ -699,7 +695,7 @@ export async function editBot(
 ): Promise<Result<BotRegistration>> {
   const unconfirmed = confirmedProblem(edit.progress)
   if (!unconfirmed.ok) return unconfirmed
-  const next = (): Result<{ bot: BotRegistration; text: string }> => {
+  const next = (): Result<{ bot: BotRegistration; old: BotRegistration; text: string }> => {
     const read = readBot(o.home, id)
     if (read.state === 'absent') return botNotFound(id)
     if (read.state === 'invalid') return invalidBotFile(id, read.message)
@@ -719,7 +715,11 @@ export async function editBot(
     if (!all.ok) return all
     const roles = rolesProblem(parsed.data, all.data.bots)
     if (!roles.ok) return roles
-    return ok({ bot: keepConfirmed(parsed.data, old?.answers?.confirmed), text: read.text })
+    return ok({
+      bot: keepConfirmed(parsed.data, old?.answers?.confirmed),
+      old: read.bot,
+      text: read.text,
+    })
   }
   const planned = next()
   if (!planned.ok) return planned
@@ -734,6 +734,8 @@ export async function editBot(
     if (!now.ok) return now
     // 扫描过的必须就是要写的那一份。
     if (render(now.data.bot) !== render(planned.data.bot)) return changedMeanwhile(id)
+    // 值都没变就不写：重写一遍会丢掉手写的注释。
+    if (isDeepStrictEqual(now.data.bot, now.data.old)) return ok(now.data.bot)
     const saved = await save(
       o,
       id,

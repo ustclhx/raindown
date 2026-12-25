@@ -65,7 +65,7 @@ import { redactDeep } from '../secrets/redactor.ts'
 import { boardHref } from './board-cards.tsx'
 import type { TaskDetail } from './board-pane.tsx'
 import type { Board } from './board-routes.tsx'
-import { friendlyMessage } from './error-text.ts'
+import { friendlyMessage, issueReason } from './error-text.ts'
 import {
   FIELD_PREFIX,
   type FormValues,
@@ -80,10 +80,11 @@ import {
 } from './forms.ts'
 import { readKbSnapshot, taskKnowledgeView } from './knowledge-read.ts'
 import { type NewTaskModel, NewTaskPage } from './new-task-views.tsx'
-import { type OutcomePages, suggestionGoal } from './outcome-routes.tsx'
+import type { OutcomePages } from './outcome-routes.tsx'
 import type { ProgressReader } from './progress-board.ts'
 import type { TaskProgress } from './progress-views.tsx'
 import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
+import { EXTERNAL_SUGGESTION, suggestionName } from './suggestion-names.ts'
 import { nameOf as personName } from './task-parts.tsx'
 import { NO_PROGRESS, roleNames, signOffOfTask } from './task-reads.ts'
 import { MessagePage, type PageError, taskHref } from './task-shared.tsx'
@@ -211,6 +212,17 @@ function leadOf(message: string, problems: readonly string[]): string {
   return lead.replace(/[：:；;，,\s]+$/u, '')
 }
 
+/** 驳回时填的那一框叫"驳回理由"，接口里和回复同一个字段。 */
+const asDenyReason = (error: Failure): Failure =>
+  Array.isArray(error.details)
+    ? {
+        ...error,
+        details: (error.details as { field?: string }[]).map((d) =>
+          d.field === 'text' ? { ...d, field: 'reason' } : d,
+        ),
+      }
+    : error
+
 /** 签收备注与退回原因在框旁的中文提示（与服务的校验一致：去掉首尾空白后 1–2000 字）。 */
 function decisionHint(kind: 'accept' | 'return', text: string, withdraw: boolean): string | null {
   const what = kind === 'accept' ? '签收备注' : withdraw ? '撤回原因' : '退回原因'
@@ -249,10 +261,15 @@ export function mountTaskPages(
       if (message === null) return []
       return [typeof o.path === 'string' && o.path ? `${o.path}：${message}` : message]
     })
+    const friendly = friendlyMessage(error)
     return {
       code: error.code,
-      message: hide(webWording(friendlyMessage(error) ?? leadOf(error.message, problems))),
-      problems: problems.map((p) => hide(webWording(p))),
+      message: hide(webWording(friendly ?? leadOf(error.message, problems))),
+      // 接口按字段核对的问题已经写进说明里，不再列一遍。
+      problems:
+        friendly && error.code === 'invalid_arguments'
+          ? []
+          : problems.map((p) => hide(webWording(p))),
     }
   }
 
@@ -485,10 +502,15 @@ export function mountTaskPages(
     }
   }
 
+  /** 任务页"建议"和"成效"两节；没有接成效时为 null。 */
+  const linksOf = async (task: TaskView): Promise<TaskPageModel['links']> =>
+    deps.outcomes ? deps.outcomes.task(task) : null
+
   /** 读取任务页模型；`submit` 给出时用它代替空白的交结果表单（失败后保留输入）。 */
   const taskModel = (
     task: TaskView,
     ctx: Awaited<ReturnType<typeof roleContext>>,
+    links: TaskPageModel['links'],
     extra: TaskExtra = {},
   ): Omit<TaskPageModel, 'project' | 'context' | 'parent' | 'source_names'> => {
     const events = ledger.taskEvents(task.id)
@@ -795,7 +817,7 @@ export function mountTaskPages(
           source,
           subject: subject_key === WHOLE_SOURCE_KEY ? null : subjectLabel(subject_key),
         })),
-      links: deps.outcomes ? deps.outcomes.task(task) : null,
+      links,
       error: extra.error ?? null,
       now: deps.now(),
     })
@@ -818,7 +840,7 @@ export function mountTaskPages(
             },
           }
         : null
-    // 签收、退回失败时回填的文字只对同一份结果单有效（等你验收的，或已完成、还能退回或撤回的）。
+    // 签收、退回失败时回填的文字只对同一份结果单有效（等你签收的，或已完成、还能退回或撤回的）。
     const draft = extra.decision ?? null
     const decision =
       draft && draft.submission_id === (model.pending ?? model.auto_accepted ?? model.withdrawable)
@@ -868,7 +890,12 @@ export function mountTaskPages(
       const s = ledger.getSuggestion(id)
       if (!s) return plain
       // 含外部内容的建议只写固定说明，与看板、项目页一致。
-      const name = suggestionGoal(ledger, s, hide) ?? '含外部内容的建议'
+      const { goal } = await suggestionName(
+        { home: deps.home, ledger, hide },
+        s,
+        await projectNames(),
+      )
+      const name = goal ?? EXTERNAL_SUGGESTION
       return {
         kind: '建议',
         name: firstLine(name),
@@ -902,18 +929,20 @@ export function mountTaskPages(
   const taskDetail = async (task: TaskView, extra: TaskExtra = {}): Promise<TaskDetail> => {
     const ctx = await roleContext()
     const knowledge = await knowledgeOf(task)
-    return { ...taskModel(ledger.getTask(task.id) ?? task, ctx, extra), knowledge }
+    const links = await linksOf(task)
+    return { ...taskModel(ledger.getTask(task.id) ?? task, ctx, links, extra), knowledge }
   }
 
   const renderTask = async (c: Context, task: TaskView, status = 200, extra: TaskExtra = {}) => {
     const ctx = await roleContext()
     const knowledge = await knowledgeOf(task)
     const progress = await progressOf(task.id)
+    const links = await linksOf(task)
     // 现读角色之后按最新状态出页面：读角色期间任务可能已经变了。
     const fresh = ledger.getTask(task.id) ?? task
     const context = await Promise.all((fresh.contract.context ?? []).map(contextRef))
     const { parent } = fresh.contract
-    const model = taskModel(fresh, ctx, extra)
+    const model = taskModel(fresh, ctx, links, extra)
     const sources = [...new Set(model.observations.map((o) => o.source))]
     const sourceNames = new Map<string, string>()
     for (const id of sources) {
@@ -1230,8 +1259,9 @@ export function mountTaskPages(
     } else if (error.code === 'invalid_arguments' && Array.isArray(error.details)) {
       for (const p of error.details as { field?: string; message?: string }[]) {
         if (typeof p?.message !== 'string') continue
-        if (p.field === 'summary') problems.summary.push(p.message)
-        else problems.other.push(p.message)
+        if (p.field === 'summary') problems.summary.push(issueReason(p.message))
+        // 页面带上的编号不是使用者填的，由总说明请人刷新。
+        else if (p.field?.startsWith('fields')) problems.other.push(issueReason(p.message))
       }
     }
     // 保留已填内容；被判为疑似密钥的字段清空，不写回页面。其余文字渲染前仍会再遮蔽一遍。
@@ -1287,12 +1317,18 @@ export function mountTaskPages(
       task.id,
       (kind === undefined
         ? { kind: 'text', block_seq, ...(text.trim() ? { text } : {}) }
-        : { kind, block_seq }) as ReplyTaskRequest,
+        : {
+            kind,
+            block_seq,
+            ...(kind === 'deny' && text.trim() ? { text } : {}),
+          }) as ReplyTaskRequest,
       { actor: WEB_ACTOR, via: 'web' },
     )
     return r.ok
       ? done(c, task.id)
-      : failed(c, task.id, r.error, { reply: formValue(form, '_text') ?? '' })
+      : failed(c, task.id, kind === 'deny' ? asDenyReason(r.error) : r.error, {
+          reply: formValue(form, '_text') ?? '',
+        })
   })
 
   write('/tasks/:id/accept', SMALL_FORM_MAX_BYTES, async (c, form) => {
@@ -1406,7 +1442,7 @@ export function mountTaskPages(
       return renderTask(c, task, 400, {
         error: {
           code: 'invalid_arguments',
-          message: '表单内容不合法，没有换手。请刷新页面后重新操作。',
+          message: '提交的内容格式不对，没有换手。请刷新页面后再试。',
           problems: [],
         },
         handoff: { note, to },

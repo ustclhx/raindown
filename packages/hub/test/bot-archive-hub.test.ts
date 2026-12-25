@@ -246,7 +246,7 @@ describe('接口', () => {
     expect([bad.status, bad.text.includes(BODY_MARK)]).toEqual([400, false])
   }, 30_000)
 
-  test('退回：看能带回什么、看全一个文件、写；四种没做成的说清楚，只带出选过的文件名和原件文件夹', async () => {
+  test('恢复：看能带回什么、看全一个文件、写；四种没做成的说清楚，只带出选过的文件名和原件文件夹', async () => {
     const archive = fakeBots(demoBot())
     const { user, logs } = await start(archive)
     const plan = await user(`/v1/bots/demo-bot/versions/${V1}/restore`)
@@ -291,7 +291,7 @@ describe('接口', () => {
     })
     const undone = await failing('bot_restore_failed', { left: [BODY_MARK] })
     expect([undone.status, undone.details]).toEqual([500, undefined])
-    expect(undone.message).toContain('已经恢复原样')
+    expect(undone.message).toContain('已经换回原来的样子')
     const originals = '/tmp/raindown-demo/demo-bot/.raindown-restore-1'
     const partial = await failing('bot_restore_partial', {
       left: ['MEMORY.md', BODY_MARK],
@@ -300,16 +300,16 @@ describe('接口', () => {
     })
     expect(partial.details).toEqual({ left: ['MEMORY.md'], originals })
     expect(partial.message).toContain(originals)
-    // 文件夹不是退回自己建的那种名字、细节对不上：不带出来。
+    // 文件夹不是恢复自己建的那种名字、细节对不上：不带出来。
     for (const details of [{ left: [], originals: `/tmp/${BODY_MARK}` }, undefined]) {
       expect((await failing('bot_restore_partial', details)).code).toBe('internal_error')
     }
-    // 退回前先存一版没成：说清一个都没换。
-    expect((await failing('unstable')).message).toMatch(/一个文件都没有换。核对时文件一直在变/)
+    // 恢复前先存一版没成：说清一个都没换。
+    expect((await failing('unstable')).message).toMatch(/一个文件都没有换。检查时文件一直在变/)
     archive.restorePlan = async () => fail('failure', 'unreadable', BODY_MARK)
     const unread = await user(`/v1/bots/demo-bot/versions/${V1}/restore`)
     expect([unread.status, unread.text.includes(BODY_MARK)]).toEqual([409, false])
-    expect(unread.body.error.message).toContain('现在比不出能退回什么')
+    expect(unread.body.error.message).toContain('现在比不出能恢复什么')
     expect(logs.join('\n').includes(BODY_MARK)).toBe(false)
   }, 30_000)
 

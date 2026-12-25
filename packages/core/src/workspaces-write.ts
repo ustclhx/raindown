@@ -10,6 +10,7 @@ import { redactSecrets } from './ledger/redact.ts'
 import { fail, ok, type Result } from './result.ts'
 import { WORKSPACE_ID_RE } from './schema/common.ts'
 import { WORKSPACE_KIND_PROBLEM } from './schema/workspace.ts'
+import { UNRECORDED_CHECK, unrecorded, unstage } from './unrecorded.ts'
 import { brokenWorkspaceFile, loadWorkspaces, unusableWorkspaceText } from './workspaces.ts'
 import { withWriteLock } from './write/lock.ts'
 
@@ -111,7 +112,7 @@ function check(input: WorkspaceInput): Result<Omit<CreatedWorkspace, 'file'>> {
   if (!WORKSPACE_ID_RE.test(id) || id.length > WORKSPACE_ID_MAX) {
     problems.push({
       path: 'id',
-      message: `请用 1–${WORKSPACE_ID_MAX} 个小写字母、数字或连字符，以字母或数字开头，例如 my-shop`,
+      message: `请用 1–${WORKSPACE_ID_MAX} 个小写字母、数字或短横线（-），以字母或数字开头，例如 my-shop`,
     })
   } else if (Object.hasOwn(RESERVED, id)) {
     problems.push({ path: 'id', message: RESERVED[id] as string })
@@ -173,7 +174,7 @@ const checkFailed = (id: string): Result<never> =>
   fail(
     'failure',
     'config_check_failed',
-    `没能检查 config 仓库里项目 ${id} 的状态，没有改动任何文件；请运行 raindown doctor 检查后重试`,
+    `没能检查 config 仓库里项目 ${id} 的状态，没有改动任何文件。${UNRECORDED_CHECK}`,
   )
 
 /** 同名已有。文件写坏了的说改哪个文件，换标识解决不了（建项目只有本人能做，可以说细）。 */
@@ -214,7 +215,7 @@ async function checkNewFile(home: string, id: string): Promise<Result<void>> {
 
 /** 提交失败：只撤下自己写的那份；期间被别人改过就不碰，如实说明。 */
 async function undo(home: string, id: string, abs: string, text: string): Promise<Result<never>> {
-  const reset = await git(config(home), ['reset', '-q', '--', repoPath(id)])
+  const clean = await unstage(config(home), [repoPath(id)])
   let removed = false
   try {
     const current = readRegularFile(abs, FILE_MAX_BYTES)
@@ -223,13 +224,12 @@ async function undo(home: string, id: string, abs: string, text: string): Promis
       removed = true
     }
   } catch {}
-  return fail(
-    'failure',
-    'config_commit_failed',
-    removed && reset.code === 0
-      ? `项目 ${id} 没能提交到 config 仓库，已撤回，没有建成；请运行 raindown doctor 检查后重试`
-      : `项目 ${id} 没能提交到 config 仓库，也没能完整撤回；请检查 ${filePath(id)} 和 config 暂存区`,
-  )
+  return removed && clean
+    ? unrecorded('undone', `项目 ${id} 没能记进 config 的历史，已撤回，没有建成`)
+    : unrecorded(
+        'partial',
+        `项目 ${id} 没能记进 config 的历史，也没能完整撤回，它可能已经在用；请先看一眼 ${filePath(id)}`,
+      )
 }
 
 /** 新建项目：不合法返回 `invalid_workspace`（逐项问题），同名已有返回 `workspace_exists`。 */

@@ -17,7 +17,8 @@ export type PrCommentCause =
 /** 任务说明的上限。 */
 const REASON_MAX = 1000
 
-const NEW_TASK = '想让 AI 处理，请在电脑的看板上点“新建任务”，写清要做的事。不用处理就点“忽略”。'
+const NEW_TASK =
+  '想让 AI 处理，请在电脑的看板上点“新建任务”，写清要做的事。不用处理就点“收起提醒”。'
 
 export const prCommentItemId = (prEventSeq: number, taskId?: string) =>
   `prc.${prEventSeq}${taskId ? `.${taskId}` : ''}`

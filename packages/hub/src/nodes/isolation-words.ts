@@ -159,7 +159,7 @@ export function unisolatedText(o: {
         : `电脑${computer}上的${tool}跑任务时，Raindown 没有限制它能读写哪些文件，只剩工具自带的限制。任务照常派给它。`,
       uncertain
         ? '确认之前，先别让它跑你信不过的任务。'
-        : '只让它跑你信得过的任务，就不用管，忽略这条提醒即可。',
+        : '只让它跑你信得过的任务，就不用管，收起这条提醒即可。',
       `引起这条提醒的任务：${o.task_id}（执行配置 ${o.target.role}）。原因没变就不再提醒；恢复后又出问题会再提醒。`,
       ...whyUnisolated(o),
     ].join('\n'),

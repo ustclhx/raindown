@@ -973,7 +973,7 @@ describe('角色看到的历史：真实的换手组合', () => {
             level: 'decide',
             source: 'task',
             source_ref: ID,
-            title: '收件箱：等你验收',
+            title: '收件箱：等你签收',
             body: '收件箱正文',
             actions: [],
           },
