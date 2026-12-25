@@ -228,7 +228,7 @@ describe('在平台上签收、退回的', () => {
     const { e } = await setup()
     const { task, sub } = await waiting(e)
     decide(e, task.id, sub, 'accepted')
-    const r = await e.post(`/ui/tasks/${task.id}/return`, { _submission: sub, _reason: ' ' })
+    const r = await e.post(`/ui/tasks/${task.id}/return`, { _submission: sub, _note: ' ' })
     expect(r.status).toBe(400)
     expect(visibleText(r.html)).toContain('请写明撤回原因')
     expect(e.store.getTask(task.id)?.status).toBe('done')

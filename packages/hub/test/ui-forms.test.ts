@@ -82,14 +82,14 @@ describe('签收备注与退回原因', () => {
     const e = await setup()
     const { task, submissionId } = await e.verifying()
     const page = await e.get(`/ui/tasks/${task.id}`)
-    expect(page.html).toContain(`name="_reason" rows="3" maxlength="${DECISION_TEXT_MAX}"`)
+    expect(page.html).toContain(`name="_note" rows="3" maxlength="${DECISION_TEXT_MAX}"`)
     expect(page.html).toContain(`最多 ${DECISION_TEXT_MAX} 字`)
 
     const tooLong = `${'改'.repeat(DECISION_TEXT_MAX)}多`
     const before = e.eventCount()
     const r = await e.post(`/ui/tasks/${task.id}/return`, {
       _submission: submissionId,
-      _reason: tooLong,
+      _note: tooLong,
     })
     expect(r.status).toBe(400)
     expect(e.eventCount()).toBe(before)
@@ -102,7 +102,7 @@ describe('签收备注与退回原因', () => {
 
     const ok = await e.post(`/ui/tasks/${task.id}/return`, {
       _submission: submissionId,
-      _reason: '改'.repeat(DECISION_TEXT_MAX),
+      _note: '改'.repeat(DECISION_TEXT_MAX),
     })
     expect(ok.status).toBe(303)
     expect(e.store.taskSubmissions(task.id)[0]?.decision?.text).toBe('改'.repeat(DECISION_TEXT_MAX))
@@ -115,21 +115,20 @@ describe('签收备注与退回原因', () => {
     const long = `${'改'.repeat(DECISION_TEXT_MAX)} ${secret}`
     const masked = await e.post(`/ui/tasks/${task.id}/return`, {
       _submission: first,
-      _reason: long,
+      _note: long,
     })
     expect(masked.status).toBe(400)
     expect(masked.html).not.toContain('k3'.repeat(12))
     expect(masked.html).toContain('改'.repeat(100))
 
     expect(
-      (await e.post(`/ui/tasks/${task.id}/return`, { _submission: first, _reason: '再看看' }))
-        .status,
+      (await e.post(`/ui/tasks/${task.id}/return`, { _submission: first, _note: '再看看' })).status,
     ).toBe(303)
     expect((await e.webSubmit(task.id, { 'field.output': '第二版' })).status).toBe(303)
     const before = e.eventCount()
     const stale = await e.post(`/ui/tasks/${task.id}/return`, {
       _submission: first,
-      _reason: '这是针对第一份的旧意见',
+      _note: '这是针对第一份的旧意见',
     })
     expect(stale.status).toBe(409)
     expect(stale.html).toContain('stale_submission')

@@ -314,7 +314,7 @@ describe('网页上', () => {
     expect(html).toContain('撤回签收')
     expect(html).toContain(`value="${t.submission_id}"`)
     const _submission = t.submission_id
-    expect(await web.post(`${page}/return`, { _submission, _reason: '不是我点的' })).toBe(303)
+    expect(await web.post(`${page}/return`, { _submission, _note: '不是我点的' })).toBe(303)
     expect(await w.status(t.id)).toBe('queued')
     expect(plain(await web.get(page))).toContain('你撤回了在 示例平台 上的签收，原因：“不是我点的”')
     await w.round()

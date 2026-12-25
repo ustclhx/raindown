@@ -139,7 +139,7 @@ describe('任务页', () => {
     const first = submissions(e, task.id)[0]?.submission_id ?? ''
     const ret = await e.post(`/ui/tasks/${task.id}/return`, {
       _submission: first,
-      _reason: '缺少截图',
+      _note: '缺少截图',
     })
     expect(ret.status).toBe(303)
     expect((await e.webSubmit(task.id, { 'field.output': '截图已补' })).status).toBe(303)
@@ -165,14 +165,14 @@ describe('任务页', () => {
     const before = e.eventCount()
     const blank = await e.post(`/ui/tasks/${task.id}/return`, {
       _submission: submissionId,
-      _reason: '   ',
+      _note: '   ',
     })
     expect(blank.status).toBe(400)
     expect(blank.html).toContain('invalid_arguments')
     expect(e.eventCount()).toBe(before)
     const r = await e.post(`/ui/tasks/${task.id}/return`, {
       _submission: submissionId,
-      _reason: '结论太笼统',
+      _note: '结论太笼统',
     })
     expect(r.status).toBe(303)
     expect(r.location).toBe(`/ui/tasks/${task.id}`)
@@ -188,7 +188,7 @@ describe('任务页', () => {
     const { task, submissionId: first } = await e.verifying()
     const oldPage = await e.get(`/ui/tasks/${task.id}`)
     expect(e.hidden(oldPage.html, '_submission')).toBe(first)
-    await e.post(`/ui/tasks/${task.id}/return`, { _submission: first, _reason: '再看看' })
+    await e.post(`/ui/tasks/${task.id}/return`, { _submission: first, _note: '再看看' })
     expect((await e.webSubmit(task.id, { 'field.output': '第二版' })).status).toBe(303)
     const second = submissions(e, task.id)[1]?.submission_id
     const before = e.eventCount()
@@ -579,7 +579,7 @@ describe('交结果表单', () => {
     await e.claim(task.id)
     expect((await e.webSubmit(task.id)).status).toBe(303)
     const first = submissions(e, task.id)[0]?.submission_id ?? ''
-    await e.post(`/ui/tasks/${task.id}/return`, { _submission: first, _reason: '再确认一次' })
+    await e.post(`/ui/tasks/${task.id}/return`, { _submission: first, _note: '再确认一次' })
     expect((await e.webSubmit(task.id)).status).toBe(303)
     const subs = submissions(e, task.id)
     expect(subs).toHaveLength(2)
@@ -750,7 +750,7 @@ describe('网页上的其他写入口', () => {
       (
         await e.post(
           `/ui/tasks/${b.task.id}/return`,
-          { _submission: b.submissionId, _reason: '再改改' },
+          { _submission: b.submissionId, _note: '再改改' },
           { headers: forged },
         )
       ).status,
@@ -804,7 +804,7 @@ describe('跨站提交', () => {
       },
       {
         path: `/ui/tasks/${verifying.task.id}/return`,
-        form: { _submission: verifying.submissionId, _reason: '不行' },
+        form: { _submission: verifying.submissionId, _note: '不行' },
       },
       { path: `/ui/tasks/${queued.id}/cancel`, form: {} },
     ]

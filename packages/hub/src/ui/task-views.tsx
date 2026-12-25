@@ -1035,7 +1035,7 @@ const ReturnForm: FC<{
       </label>
       <textarea
         id="f-reason"
-        name="_reason"
+        name="_note"
         rows={3}
         maxLength={DECISION_TEXT_MAX}
         defaultValue={textareaValue(ret?.text ?? '')}

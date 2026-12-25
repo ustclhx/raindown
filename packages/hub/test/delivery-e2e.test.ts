@@ -906,7 +906,7 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
     for (const [name, headers] of apiCases) {
       for (const [path, fields] of [
         [`/ui/tasks/${id}/accept`, { _submission: sid }],
-        [`/ui/tasks/${id}/return`, { _submission: sid, _reason: REASON }],
+        [`/ui/tasks/${id}/return`, { _submission: sid, _note: REASON }],
       ] as const) {
         const form = new FormData()
         for (const [k, v] of Object.entries(fields)) form.append(k, v)
