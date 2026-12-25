@@ -22,13 +22,14 @@ export function Textarea({
   disabled,
   invalid,
   'aria-label': label,
+  form,
   rows = 3,
   maxLength,
   mono,
   className,
   ...props
 }: TextareaProps) {
-  const control = useControl({ name, id, required, disabled, invalid, 'aria-label': label })
+  const control = useControl({ name, id, required, disabled, invalid, 'aria-label': label, form })
   return (
     <textarea
       data-slot="textarea"

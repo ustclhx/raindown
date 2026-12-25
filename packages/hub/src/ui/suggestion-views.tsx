@@ -31,8 +31,8 @@ import { ErrorBanner, type PageError, taskHref } from './task-shared.tsx'
  *
  * 顺序固定：先是建议的全文（目标、理由、涉及什么、出自哪张任务），再是"批准后会建的任务"，批准、驳回在最下面的
  * 签收条里，让人看完内容再决定。带外部内容的建议，全文和批准一起折叠，展开才看得到批准按钮，签收条里只有驳回。
- * 批准表单带的是上面预览的那一组选择和它的快照；"换一种建法"是另一张表单，先重新预览。改了选择没重新预览就点批准的，
- * `app.js` 把改过的一起带上，服务端发现和快照不同就不批准，改为显示新的预览。
+ * "换一种建法"的选择框和批准在同一张表单里（选择框用 `form` 指过去），批准时一并交上页面所见的快照；改了选择没重新看
+ * 就点批准的，服务端发现和快照对不上，不建任务，改为显示新的预览。这一组合不能批时没有批准表单，选择框自成一张。
  * 模型里的文字已在路由中遮蔽过；这里只用 JSX 默认转义输出，不写内联脚本和样式。
  */
 
@@ -134,72 +134,77 @@ export interface SuggestionPageModel {
   now: number
 }
 
+/** 批准的那张表单：普通建议在底部签收条里，带外部内容的在"批准后会建的任务"里。 */
+const APPROVE_FORM = 'approve'
+
 const Choices: FC<{ model: SuggestionPageModel }> = ({ model }) => {
   const choice = model.choice
   if (!choice) return null
   const known = model.deliverables.some((d) => d.value === choice.deliverable)
+  const form = model.candidate ? APPROVE_FORM : undefined
+  const look = 'flex max-w-form flex-col items-start gap-4 pt-2'
+  const fields = (
+    <>
+      <Field id="sg-assignee" label="指给谁">
+        <Select
+          name="assignee"
+          options={model.assignees}
+          defaultValue={choice.assignee}
+          form={form}
+        />
+      </Field>
+      <Field id="sg-deliverable" label="交付约定">
+        <Select
+          name="deliverable"
+          options={[
+            ...(known
+              ? []
+              : [{ value: choice.deliverable, label: `${choice.deliverable} · 现在不能选` }]),
+            ...model.deliverables,
+          ]}
+          defaultValue={choice.deliverable}
+          form={form}
+        />
+      </Field>
+      <Checkbox
+        id="sg-readonly"
+        name="readonly"
+        value="true"
+        label="只读"
+        help={READONLY_HELP}
+        defaultChecked={choice.readonly}
+        form={form}
+      />
+      <Checkbox
+        id="sg-sign-off"
+        name="sign_off"
+        value="true"
+        label="我要亲自看"
+        help={choice.sign_off_fixed ? '提议里要求你亲自看，不能去掉。' : SIGN_OFF_HELP}
+        defaultChecked={choice.sign_off}
+        disabled={choice.sign_off_fixed}
+        form={form}
+      />
+      {form ? (
+        <Button form={form} formAction={approveHref(model.id)} name="_preview" value="yes">
+          按这个重新看
+        </Button>
+      ) : (
+        <Button>按这个重新看</Button>
+      )}
+    </>
+  )
   return (
     <Disclosure summary="换一种建法" open={model.choice_open}>
-      <form
-        method="get"
-        action={`${suggestionHref(model.id)}#decide`}
-        className="flex max-w-form flex-col items-start gap-4 pt-2"
-        data-form="suggestion-choice"
-      >
-        <Field id="sg-assignee" label="指给谁">
-          <Select name="assignee" options={model.assignees} defaultValue={choice.assignee} />
-        </Field>
-        <Field id="sg-deliverable" label="交付约定">
-          <Select
-            name="deliverable"
-            options={[
-              ...(known
-                ? []
-                : [
-                    {
-                      value: choice.deliverable,
-                      label: `${choice.deliverable} · 现在不能选`,
-                    },
-                  ]),
-              ...model.deliverables,
-            ]}
-            defaultValue={choice.deliverable}
-          />
-        </Field>
-        <Checkbox
-          id="sg-readonly"
-          name="readonly"
-          value="true"
-          label="只读"
-          help={READONLY_HELP}
-          defaultChecked={choice.readonly}
-        />
-        <Checkbox
-          id="sg-sign-off"
-          name="sign_off"
-          value="true"
-          label="我要亲自看"
-          help={choice.sign_off_fixed ? '提议里要求你亲自看，不能去掉。' : SIGN_OFF_HELP}
-          defaultChecked={choice.sign_off}
-          disabled={choice.sign_off_fixed}
-        />
-        <Button>按这个重新看</Button>
-      </form>
+      {form ? (
+        <div className={look}>{fields}</div>
+      ) : (
+        <form method="get" action={`${suggestionHref(model.id)}#decide`} className={look}>
+          {fields}
+        </form>
+      )}
     </Disclosure>
   )
-}
-
-/** 批准表单带的字段：预览的那一组选择，和页面所见的快照。 */
-const approveFields = (model: SuggestionPageModel): Record<string, string> => {
-  const { candidate, choice } = model
-  if (!candidate || !choice) return {}
-  return {
-    assignee: choice.assignee,
-    deliverable: choice.deliverable,
-    ...(candidate.readonly ? { readonly: 'true' } : {}),
-    ...(choice.sign_off ? { sign_off: 'true' } : {}),
-    approval: candidate.approval,
-  }
 }
 
 const approveHref = (id: string) => `${suggestionHref(id)}/approve`
@@ -230,10 +235,13 @@ const Decide: FC<{ model: SuggestionPageModel }> = ({ model }) => {
               <p>
                 批准后，会以你本人的名义按上面的目标建一张任务，不再按外部内容处理，接手的角色会把它当成你的指令照做。请先逐字看清上面的目标再批准。
               </p>
-              <form method="post" action={approveHref(model.id)} encType="multipart/form-data">
-                {Object.entries(approveFields(model)).map(([name, value]) => (
-                  <input key={name} type="hidden" name={name} value={value} />
-                ))}
+              <form
+                id={APPROVE_FORM}
+                method="post"
+                action={approveHref(model.id)}
+                encType="multipart/form-data"
+              >
+                <input type="hidden" name="approval" value={c.approval} />
                 <Button variant="primary">{APPROVE}</Button>
               </form>
             </CardFooter>
@@ -359,9 +367,10 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
   const footer = !pending ? null : model.candidate && !model.external ? (
     <SignOffBar
       {...bar}
+      id={APPROVE_FORM}
       action={approveHref(model.id)}
       returnAction={reject}
-      fields={approveFields(model)}
+      fields={{ approval: model.candidate.approval }}
     />
   ) : (
     <SignOffBar {...bar} returnAction={reject} />

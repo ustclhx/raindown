@@ -4,6 +4,8 @@ import { Field } from '../components/field.tsx'
 import { Textarea } from '../components/textarea.tsx'
 
 interface SignOffBarBase {
+  /** 表单的 id：页面别处的控件用 `form` 写上它，就随这张表单一起提交。 */
+  id?: string
   /** 主按钮上的字，缺省"签收"；知识审阅和建议写"批准"。 */
   submitLabel?: string
   /** 另一个按钮上的字，缺省"退回"；知识审阅和建议写"驳回"。 */
@@ -37,6 +39,7 @@ export type SignOffBarProps = SignOffBarBase &
 
 /** 签收条：备注框、退回、签收。放进 `PageBody` 的 `footer`：桌面吸底，手机在底部栏上方。 */
 export function SignOffBar({
+  id,
   action,
   returnAction,
   submitLabel = '签收',
@@ -48,6 +51,7 @@ export function SignOffBar({
   const hint = note.placeholder ?? '备注（退回时写原因）'
   return (
     <form
+      id={id}
       method="post"
       action={action ?? returnAction}
       encType="multipart/form-data"

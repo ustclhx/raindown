@@ -304,7 +304,7 @@ export function formFields(html: string): Record<string, string | string[]> {
   for (const m of form.matchAll(/<input\b([^>]*)>/g)) {
     const attrs = m[1] ?? ''
     const name = /name="([^"]+)"/.exec(attrs)?.[1]
-    if (!name) continue
+    if (!name || /\bdisabled\b/.test(attrs)) continue
     const type = /type="([^"]+)"/.exec(attrs)?.[1] ?? 'text'
     if ((type === 'checkbox' || type === 'radio') && !/\bchecked\b/.test(attrs)) continue
     add(name, unescapeHtml(/value="([^"]*)"/.exec(attrs)?.[1] ?? ''))
@@ -332,11 +332,20 @@ export function formTo(html: string, action: string): string | null {
   return null
 }
 
-/** 建议页的批准表单会提交的内容：预览的那一组选择和页面所见的快照；不能批时为 null。 */
+/** 在表单外面、用 `form` 指到它的控件。 */
+function outsideControls(html: string, form: string): string {
+  const id = /^<form[^>]*\bid="([^"]+)"/.exec(form)?.[1]
+  if (id === undefined) return ''
+  return (html.match(/<input\b[^>]*>|<(select|textarea)\b[\s\S]*?<\/\1>/g) ?? [])
+    .filter((el) => el.slice(0, el.indexOf('>')).includes(` form="${id}"`))
+    .join('')
+}
+
+/** 建议页点批准时浏览器会提交的内容：表单里的，加上"换一种建法"里现在选的；不能批时为 null。 */
 export function approveFields(html: string, id: string): Record<string, string> | null {
   const form = formTo(html, `/ui/suggestions/${id}/approve`)
   if (!form) return null
-  const { _note, ...fields } = formFields(form)
+  const { _note, ...fields } = formFields(form + outsideControls(html, form))
   return fields as Record<string, string>
 }
 

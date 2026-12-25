@@ -63,11 +63,23 @@ interface Found {
   legacy: boolean
   oldClasses: string[]
   looseStatus: string[]
+  /** 收长文字、编码却不对的表单提交到哪。 */
+  longForms: string[]
 }
 
 /** 把一页读一遍。`old` 是旧样式表里的类。 */
 function read(html: string, old: ReadonlySet<string>): Found {
-  const out: Found = { h1: 0, styled: 0, legacy: false, oldClasses: [], looseStatus: [] }
+  const out: Found = {
+    h1: 0,
+    styled: 0,
+    legacy: false,
+    oldClasses: [],
+    looseStatus: [],
+    longForms: [],
+  }
+  const forms: { id: string | null; action: string; multipart: boolean; long: boolean }[] = []
+  /** 用 `form` 指到别处表单的多行输入框。 */
+  const pointed = new Set<string>()
   const open: { tag: string; status: boolean; text: string }[] = []
   new HTMLRewriter()
     .on('*', {
@@ -77,6 +89,19 @@ function read(html: string, old: ReadonlySet<string>): Found {
         if (el.hasAttribute('data-legacy')) out.legacy = true
         for (const c of (el.getAttribute('class') ?? '').split(/\s+/))
           if (old.has(c)) out.oldClasses.push(c)
+        if (el.tagName === 'form')
+          forms.push({
+            id: el.getAttribute('id'),
+            action: el.getAttribute('action') ?? '',
+            multipart: el.getAttribute('enctype')?.toLowerCase() === 'multipart/form-data',
+            long: false,
+          })
+        if (el.tagName === 'textarea') {
+          const to = el.getAttribute('form')
+          const own = forms.at(-1)
+          if (to !== null) pointed.add(to)
+          else if (own && open.some((n) => n.tag === 'form')) own.long = true
+        }
         const node = { tag: el.tagName, status: el.hasAttribute('data-status'), text: '' }
         if (!el.canHaveContent || el.selfClosing) return
         open.push(node)
@@ -98,6 +123,9 @@ function read(html: string, old: ReadonlySet<string>): Found {
       },
     })
     .transform(html)
+  for (const f of forms)
+    if ((f.long || (f.id !== null && pointed.has(f.id))) && !f.multipart)
+      out.longForms.push(f.action)
   return out
 }
 
@@ -113,6 +141,10 @@ function problems(
   if (f.h1 !== 1)
     out.push(`有 ${f.h1} 个一级标题：每页恰好一个，有上级的页面写在 PageHeader，顶层页面由外壳写`)
   if (f.styled > 0) out.push('有行内样式：浏览器会拦下，改用类')
+  if (f.longForms.length > 0)
+    out.push(
+      `提交到 ${f.longForms.join('、')} 的表单有多行输入框：加上 encType="multipart/form-data"，不然中文会膨胀到超过上限`,
+    )
   if (page.section !== null) {
     if (extraScripts(html).length > 0) out.push('自己带了脚本：外壳已经带上，删掉它')
     if (currentOf(html).join() !== page.section)
@@ -205,6 +237,14 @@ describe('检查 5：每一页', () => {
     expect(at('</main>', '<script>1</script></main>')).toContain('自己带了脚本')
     expect(at('</main>', '<div data-legacy=""></div></main>')).toContain('还有 data-legacy')
     expect(at('</main>', '<p class="task-page">x</p></main>')).toContain('旧样式的类 task-page')
+    const area = '<textarea name="t"></textarea>'
+    expect(at('</main>', `<form action="/f">${area}</form></main>`)).toContain('提交到 /f 的表单')
+    expect(
+      at('</main>', `<form id="x" action="/f"></form>${area.replace(' ', ' form="x" ')}</main>`),
+    ).toContain('提交到 /f 的表单')
+    expect(
+      at('</main>', `<form action="/f" enctype="multipart/form-data">${area}</form></main>`),
+    ).toBe('')
     expect(at('</main>', '<span>进行中</span></main>')).toContain('直接写了状态“进行中”')
     expect(at('</main>', '<a href="/x"><b>标题</b><span>失败</span></a></main>')).toContain(
       '直接写了状态“失败”',

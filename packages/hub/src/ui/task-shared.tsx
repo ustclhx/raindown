@@ -136,12 +136,25 @@ export const external = (on: boolean, body: ReactNode): ReactNode =>
     body
   )
 
+/** 出错页必须说清数据有没有受影响，两种选一种。 */
+export type DataEffect =
+  /** 确定什么都没写：打开页面，或写之前就被拒了。 */
+  | 'unchanged'
+  /** 提交时中途出错，写没写进去说不准。 */
+  | 'unknown'
+
+const EFFECT_TEXT: Record<DataEffect, string> = {
+  unchanged: '数据没有改动。',
+  unknown: '不能确定刚才的操作有没有生效。请先回去看看最新的状态，没有生效再做一次。',
+}
+
 /** 没有页面内容可显示时的提示页（例如任务不存在、请求来源不被允许）。 */
-export const MessagePage: FC<{ current: SiteSection; title: string; error: PageError }> = ({
-  current,
-  title,
-  error,
-}) => {
+export const MessagePage: FC<{
+  current: SiteSection
+  title: string
+  error: PageError
+  data: DataEffect
+}> = ({ current, title, error, data }) => {
   const back = sectionCrumb(current)
   return (
     <SitePage current={current} title={title}>
@@ -157,7 +170,7 @@ export const MessagePage: FC<{ current: SiteSection; title: string; error: PageE
             </ButtonLink>
           }
         >
-          {error.problems.length > 0 ? <PageProblems list={error.problems} /> : null}
+          <PageProblems list={[...error.problems, EFFECT_TEXT[data]]} />
         </EmptyState>
       </PageBody>
     </SitePage>

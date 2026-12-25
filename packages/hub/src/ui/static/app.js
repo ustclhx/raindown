@@ -6,6 +6,7 @@
   if (!board) return
   const sync = document.getElementById('sync')
   const refreshButton = document.getElementById('refresh')
+  const expiredNote = document.getElementById('expired')
 
   const DONE = { approve: '已批准', deny: '已驳回', reply: '已回复', dismiss: '已忽略' }
   const AUTO_REFRESH_MS = 30_000
@@ -14,6 +15,8 @@
   let refreshQueued = false
   let refreshTimer = 0
   let refreshing = false
+  /** 登录失效了：不再自动刷新，等重新登录后再提交或点刷新成功。 */
+  let expired = false
 
   const setSync = (text) => {
     if (sync) sync.textContent = text
@@ -41,8 +44,20 @@
     return Boolean(el && el.tagName === 'TEXTAREA' && board.contains(el))
   }
 
+  const drafting = () =>
+    [...board.querySelectorAll('textarea[name="text"]')].some((el) => el.value.trim() !== '')
+
+  function setExpired(on) {
+    expired = on
+    if (expiredNote) expiredNote.hidden = !on
+    if (!on) return
+    window.clearTimeout(refreshTimer)
+    setSync('')
+  }
+
   function scheduleRefresh(delay) {
     window.clearTimeout(refreshTimer)
+    if (expired) return
     refreshTimer = window.setTimeout(() => {
       void refresh()
     }, delay)
@@ -95,10 +110,13 @@
         cache: 'no-store',
       })
       if (res.status === 401) {
-        window.location.reload()
+        // 有没发出去的字、没说完的操作：留在这一页；什么都没有才换成登录页。
+        if (expired || inflight > 0 || typing() || drafting()) setExpired(true)
+        else window.location.reload()
         return
       }
       if (!res.ok) throw new Error(String(res.status))
+      setExpired(false)
       const markup = await res.text()
       // 取的时候又开始打字或又点了操作：这一份不用，等空下来再取。
       if (inflight > 0 || typing()) {
@@ -129,6 +147,7 @@
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ action, ...(text ? { text } : {}) }),
       })
+      setExpired(res.status === 401)
       const doc = await res.json().catch(() => null)
       if (res.ok && doc?.ok) {
         const open = doc.data?.item?.state === 'open'
@@ -189,34 +208,11 @@
   })
 
   window.setInterval(() => {
-    if (document.visibilityState === 'visible') void refresh()
+    if (!expired && document.visibilityState === 'visible') void refresh()
   }, AUTO_REFRESH_MS)
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void refresh()
+    if (!expired && document.visibilityState === 'visible') void refresh()
   })
-})()
-
-// 建议页：改了"换一种建法"没点"按这个重新看"就点批准的，把改过的选择一起交上去；和页面上的预览对不上，
-// 服务端不批准，改为显示新的预览。没改过的照常。
-;(() => {
-  const choice = document.querySelector('form[data-form="suggestion-choice"]')
-  if (!choice) return
-  let changed = false
-  choice.addEventListener('change', () => {
-    changed = true
-  })
-  for (const form of document.querySelectorAll('form[method="post"]')) {
-    if (!form.querySelector('input[name="approval"]')) continue
-    form.addEventListener('formdata', (event) => {
-      if (!changed) return
-      const picked = new FormData(choice)
-      for (const name of ['assignee', 'deliverable', 'readonly', 'sign_off']) {
-        event.formData.delete(name)
-        const value = picked.get(name)
-        if (value !== null) event.formData.set(name, value)
-      }
-    })
-  }
 })()
 
 // 新建任务页的"指给谁"：只显示所选项目的那一组角色。没有脚本时各组都显示，选了进不了项目的角色由建任务服务拒绝。

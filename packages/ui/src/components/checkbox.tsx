@@ -22,6 +22,8 @@ export interface CheckboxProps extends Marked {
   required?: boolean
   disabled?: boolean
   invalid?: boolean
+  /** 不在表单里面时，写表单的 id。 */
+  form?: string | undefined
   className?: string
 }
 

@@ -625,6 +625,55 @@ test('批准按当前选择复核，未重新预览不能建任务，两个标�
   expect(tasksNow(e)).toBe(before + 1)
 })
 
+test('没有脚本：改了选择不重新看就批准，只给新的预览，不建任务；再批准才按改过的建', async () => {
+  const e = await setup()
+  for (const by of [TRIAGE, FR]) {
+    const id = await propose(e, by)
+    const url = `/ui/suggestions/${id}`
+    const before = tasksNow(e)
+    // 浏览器提交的是选择框此刻选的，和页面打开时的快照。
+    const first = approveFields((await page(e, url)).html, id)
+    expect(first).toMatchObject({ assignee: 'aa', deliverable: 'general' })
+    const picked = { ...first, assignee: 'bb', sign_off: 'true' }
+    const stale = await e.post(`${url}/approve`, { ...picked, _note: '先只改一处' })
+    expect([stale.status, tasksNow(e)]).toEqual([409, before])
+    const text = visibleText(unescapeHtml(stale.html))
+    expect(text).toContain('没有建任务')
+    expect(text).toContain('你勾了“我要亲自看”')
+    const fresh = approveFields(stale.html, id)
+    expect(fresh).toMatchObject({ assignee: 'bb', sign_off: 'true' })
+    const done = await e.post(`${url}/approve`, fresh)
+    expect(done.status).toBe(303)
+    const task = e.store.getTask(done.location?.split('/').at(-1) ?? '')
+    expect(task?.contract).toMatchObject({ owner_sign_off: true })
+    expect(JSON.stringify(task?.contract)).toContain('bb')
+  }
+})
+
+test('没有脚本：点“按这个重新看”回到带着这组选择的地址，不批准', async () => {
+  const e = await setup()
+  const id = await propose(e)
+  const url = `/ui/suggestions/${id}`
+  const { html } = await page(e, url)
+  const button = /<button[^>]*name="_preview"[^>]*>/.exec(html)?.[0] ?? ''
+  expect(button).toContain('form="approve"')
+  const events = e.eventCount()
+  const r = await e.post(`${url}/approve`, {
+    ...approveFields(html, id),
+    assignee: 'bb',
+    readonly: 'true',
+    _preview: 'yes',
+    _note: '',
+  })
+  expect([r.status, r.location]).toEqual([
+    303,
+    `${url}?assignee=bb&deliverable=general&readonly=true#decide`,
+  ])
+  expect(e.eventCount()).toBe(events)
+  const again = approveFields((await page(e, r.location?.split('#')[0] ?? '')).html, id)
+  expect(again).toMatchObject({ assignee: 'bb', readonly: 'true' })
+})
+
 test('只读和角色能力冲突时预览说明原因，不给批准按钮', async () => {
   const e = await setup()
   const id = await propose(e)

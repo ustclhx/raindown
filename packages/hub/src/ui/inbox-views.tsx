@@ -69,6 +69,8 @@ const LEVEL_TITLE: Record<InboxLevel, string> = {
   digest: '只是告诉你',
 }
 
+const WAITING_TITLE = '已提交'
+
 /** 来源的叫法：按收件箱来源逐个写全，新加来源漏写这里就编译不过。 */
 const SOURCE_LABEL: Record<InboxSource, string> = {
   task: '任务',
@@ -362,7 +364,12 @@ const Reply: FC<{ entry: UiItem; draft: string | undefined }> = ({ entry, draft 
           summary={approval ? '不批准，并说明' : item.options?.length ? '自己写回复' : '写回复'}
           open={draft !== undefined}
         >
-          <form method="post" action={actHref(item.id)} className="flex flex-col items-start gap-3">
+          <form
+            method="post"
+            action={actHref(item.id)}
+            encType="multipart/form-data"
+            className="flex flex-col items-start gap-3"
+          >
             <input type="hidden" name="action" value="reply" />
             <Field
               id={`reply-${item.id}`}
@@ -453,6 +460,11 @@ const Waiting: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => (
 /** 局部刷新的片段：`/ui/inbox` 与 `/ui/items` 共用。`data-urgent` 给浏览器标题里的计数用。 */
 export const Board: FC<{ model: BoardModel }> = ({ model }) => {
   const { levels, waiting } = model
+  const jumpTo = (level: InboxLevel) => ({
+    id: `lvl-${level}`,
+    title: LEVEL_TITLE[level],
+    count: levels[level].length,
+  })
   const group = (level: InboxLevel) =>
     levels[level].length === 0 ? null : (
       <Section
@@ -466,9 +478,24 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
         ))}
       </Section>
     )
+  // 只有一组时没有可跳的。
+  const jumps = [
+    ...(['interrupt', 'decide'] as const).map(jumpTo),
+    { id: 'waiting', title: WAITING_TITLE, count: waiting.length },
+    jumpTo('digest'),
+  ].filter((j) => j.count > 0)
   const mine = levels.interrupt.length + levels.decide.length + waiting.length
   return (
     <div className="flex flex-col gap-8" data-urgent={levels.interrupt.length}>
+      {jumps.length > 1 ? (
+        <nav aria-label="跳到" className="flex flex-wrap gap-2">
+          {jumps.map((j) => (
+            <ButtonLink key={j.id} href={`#${j.id}`} size="sm">
+              {j.title} {j.count}
+            </ButtonLink>
+          ))}
+        </nav>
+      ) : null}
       {waiting.length === 0 && INBOX_LEVELS.every((l) => levels[l].length === 0) ? (
         <EmptyState kind="empty" title="没有提醒">
           有新提醒时会自动出现在这里。等你签收的任务在看板上。
@@ -477,7 +504,7 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
       {group('interrupt')}
       {group('decide')}
       {waiting.length === 0 ? null : (
-        <Section title="已提交" id="waiting" count={waiting.length}>
+        <Section title={WAITING_TITLE} id="waiting" count={waiting.length}>
           {waiting.map((entry) => (
             <Waiting key={entry.item.id} entry={entry} now={model.now} />
           ))}
@@ -516,6 +543,12 @@ export const InboxPage: FC<{ model: BoardModel }> = ({ model }) => {
             {model.failed.message}
           </Alert>
         ) : null}
+        {/* 登录失效时由 app.js 显示：写着回复就不跳走，留着草稿。 */}
+        <div id="expired" hidden>
+          <Alert variant="danger" title="登录已失效，这一页不再自动刷新">
+            写好的回复还留在这里。请在终端运行 raindown ui 登录，再回到这一页重做刚才的操作。
+          </Alert>
+        </div>
         <div id="board">
           <Board model={model} />
         </div>

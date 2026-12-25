@@ -1,8 +1,31 @@
 import { WS } from './delivery-fixtures.ts'
-import { approveFields } from './ui-fixtures.ts'
+import { approveFields, type UiEnv } from './ui-fixtures.ts'
 import type { PageWorld, UiPage } from './ui-pages.ts'
 
 /** 全部提醒、建议页的各种状态、登录页和地址不存在的演示内容。第一次打开其中一页时才放进去。 */
+
+/** 放一条提醒；`task` 给了就是这张任务卡住、等回复的。 */
+export function remind(e: UiEnv, id: string, over: Record<string, unknown> = {}) {
+  e.must(
+    e.store.append(
+      {
+        type: 'inbox.item_created',
+        payload: {
+          item_id: id,
+          source: 'task',
+          source_ref: id,
+          level: 'decide',
+          title: `提醒 ${id}`,
+          body: '写着要做什么。',
+          actions: [],
+          ...over,
+        },
+      } as Parameters<UiEnv['store']['append']>[0],
+      { actor: 'hub' },
+    ),
+  )
+  return id
+}
 
 /** 能读外部内容、又能提任务建议的角色：它的建议要展开才看得到全文和批准按钮。 */
 const SCOUT = 11

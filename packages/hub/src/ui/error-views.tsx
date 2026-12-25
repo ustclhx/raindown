@@ -27,13 +27,12 @@ export function errorPages(deps: {
         <MessagePage
           current="board"
           title={title}
+          data={read ? 'unchanged' : 'unknown'}
           error={{
             code: 'internal_error',
             message: title,
             problems: [
-              read
-                ? 'Raindown 读取这一页时出了错，数据没有改动。请过一会儿刷新再试。'
-                : '不能确定刚才的操作有没有生效。请先回去看看最新的状态，没有生效再做一次。',
+              ...(read ? ['Raindown 读取这一页时出了错。请过一会儿刷新再试。'] : []),
               `出错信息：${deps.hide(redactSecrets(c.error.message))}`,
             ],
           }}
@@ -50,10 +49,11 @@ export function errorPages(deps: {
           <MessagePage
             current="board"
             title="没有这一页"
+            data="unchanged"
             error={{
               code: 'not_found',
               message: '没有这一页',
-              problems: ['地址可能写错了，或者这一页已经不在了。数据没有改动。'],
+              problems: ['地址可能写错了，或者这一页已经不在了。'],
             }}
           />,
           404,

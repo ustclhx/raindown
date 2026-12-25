@@ -25,6 +25,8 @@ export interface ControlProps {
   invalid?: boolean | undefined
   /** 不在 `Field` 里、旁边也没有文字标签时写。 */
   'aria-label'?: string | undefined
+  /** 控件不在表单里面时，写表单的 id。 */
+  form?: string | undefined
 }
 
 /** 合并控件自己的属性和外面 `Field` 给的。 */
@@ -37,6 +39,7 @@ export function useControl(props: ControlProps) {
     required: props.required ?? field?.required ?? false,
     disabled: props.disabled ?? field?.disabled ?? false,
     'aria-label': props['aria-label'],
+    form: props.form,
     'aria-describedby': field?.describedBy,
     'aria-invalid': invalid || undefined,
   }

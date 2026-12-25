@@ -436,6 +436,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
           <MessagePage
             current="board"
             title={title}
+            data="unchanged"
             error={{
               code: 'origin_denied',
               message: title,

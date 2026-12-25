@@ -28,7 +28,7 @@ import {
 } from './bot-views.tsx'
 import { friendlyMessage } from './error-text.ts'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type PageError } from './task-shared.tsx'
+import { type DataEffect, MessagePage, type PageError } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**
@@ -70,6 +70,7 @@ export function createBotPages(deps: BotPagesDeps) {
     error: Failure,
     status = statusOf(error.code, error.kind),
     next = '',
+    data: DataEffect = 'unchanged',
   ) => {
     const why = webWording(out(friendlyMessage(error) ?? error.message.split('\n')[0] ?? ''))
     const e: PageError = {
@@ -77,7 +78,7 @@ export function createBotPages(deps: BotPagesDeps) {
       message: next === '' ? why : `${why.replace(/。?$/, '。')}${next}`,
       problems: [],
     }
-    return gate.page(c, <MessagePage current="roles" title={title} error={e} />, status)
+    return gate.page(c, <MessagePage current="roles" title={title} error={e} data={data} />, status)
   }
   const versionNotFound = (c: Context) =>
     gate.page(
@@ -85,6 +86,7 @@ export function createBotPages(deps: BotPagesDeps) {
       <MessagePage
         current="roles"
         title="找不到这一版"
+        data="unchanged"
         error={{
           code: 'not_found',
           message: '没有这个历史版本。请回到这个 bot 的存档页，从“历史版本”里点进来。',
@@ -271,7 +273,7 @@ export function createBotPages(deps: BotPagesDeps) {
       const shown = await bots.show(id)
       return shown.ok && shown.data.status.failure === r.error.code
         ? c.redirect(`${botHref(id)}?done=failed`, 303)
-        : failed(c, '没有核对', r.error)
+        : failed(c, '没有核对', r.error, undefined, '', 'unknown')
     }
 
     app.get('/bots/:id/versions/:commit/restore', async (c) => {

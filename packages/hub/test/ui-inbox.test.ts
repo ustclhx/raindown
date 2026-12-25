@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { formFields, formTo, HOST, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import { formFields, formTo, HOST, ORIGIN, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import { remind } from './ui-pages-inbox.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /** 全部提醒：没有脚本时照样能做、等你处理的和只是告诉你的分开；地址不存在和出错时的页面。 */
@@ -15,28 +16,6 @@ async function setup() {
   return e
 }
 
-/** 放一条提醒；`task` 给了就是这张任务卡住、等回复的。 */
-function remind(e: UiEnv, id: string, over: Record<string, unknown> = {}) {
-  e.must(
-    e.store.append(
-      {
-        type: 'inbox.item_created',
-        payload: {
-          item_id: id,
-          source: 'task',
-          source_ref: id,
-          level: 'decide',
-          title: `提醒 ${id}`,
-          body: '写着要做什么。',
-          actions: [],
-          ...over,
-        },
-      } as Parameters<UiEnv['store']['append']>[0],
-      { actor: 'hub' },
-    ),
-  )
-  return id
-}
 const act = (id: string) => `/ui/items/${encodeURIComponent(id)}/act`
 const text = (html: string) => visibleText(unescapeHtml(html))
 const HTML = { Accept: 'text/html,application/xhtml+xml' }
@@ -102,6 +81,51 @@ describe('没有脚本时', () => {
   })
 })
 
+test('一万多字的中文回复：按表单写明的编码交上去，收得下', async () => {
+  const e = await setup()
+  const id = remind(e, 'ask.long', { actions: ['reply'] })
+  const form = formTo((await e.get('/ui/inbox')).html, act(id)) ?? ''
+  const words = '字'.repeat(11_000)
+  const body = /enctype="multipart\/form-data"/i.test(form)
+    ? Object.entries({ action: 'reply', text: words }).reduce((f, [k, v]) => {
+        f.append(k, v)
+        return f
+      }, new FormData())
+    : new URLSearchParams({ action: 'reply', text: words })
+  const res = await e.ui.request(act(id), {
+    method: 'POST',
+    headers: { Host: HOST, Origin: ORIGIN, Cookie: e.session },
+    body,
+  })
+  const html = await res.text()
+  // 这条提醒没有对应的任务，回复发不出去；要紧的是没有因为太长被拒，字也都还在。
+  expect(text(html)).not.toContain('内容太长')
+  expect(formFields(formTo(html, act(id)) ?? '').text).toBe(words)
+})
+
+test('有几组时顶部能跳到每一组，只有一组时不出现；局部刷新的片段里也有', async () => {
+  const e = await setup()
+  const jumps = (html: string) =>
+    [...html.matchAll(/<a [^>]*href="#([^"]+)"[^>]*>([^<]*(?:<!-- -->)?[^<]*)<\/a>/g)].map((m) => [
+      m[1],
+      m[2]?.trim(),
+    ])
+  remind(e, 'dig.1', { level: 'digest', source: 'digest', title: '日报' })
+  expect(jumps((await e.get('/ui/items')).html)).toEqual([])
+  remind(e, 'ask.1')
+  remind(e, 'ask.2', { level: 'interrupt' })
+  for (const path of ['/ui/inbox', '/ui/items']) {
+    const { html } = await e.get(path)
+    const found = jumps(html).filter(([id]) => id !== 'main')
+    expect(found).toEqual([
+      ['lvl-interrupt', '立即处理 1'],
+      ['lvl-decide', '待决定 1'],
+      ['lvl-digest', '只是告诉你 1'],
+    ])
+    for (const [id] of found) expect(html).toContain(`id="${id}"`)
+  }
+})
+
 test('等你处理的在前，只是告诉你的在后；没有的分组不出现', async () => {
   const e = await setup()
   remind(e, 'dig.1', { level: 'digest', source: 'digest', title: '日报' })
@@ -135,6 +159,21 @@ describe('地址不存在、页面出错', () => {
     expect(await script.json()).toMatchObject({ ok: false })
   })
 
+  test('编号不存在：建议和任务都写明数据没有改动', async () => {
+    const e = await setup()
+    const pages = [
+      await e.get('/ui/suggestions/nope'),
+      await e.get('/ui/tasks/nope'),
+      await e.post('/ui/suggestions/nope/approve'),
+      await e.post('/ui/tasks/nope/cancel'),
+    ]
+    for (const p of pages) {
+      expect(p.status).toBe(404)
+      expect(text(p.html)).toContain('数据没有改动')
+      expect(text(p.html)).not.toContain('不能确定')
+    }
+  })
+
   test('页面出错：打开时写数据没有改动，提交时写不能确定；出错信息里的密钥遮掉', async () => {
     const e = await setup()
     const id = remind(e, 'ask.e')
@@ -155,6 +194,7 @@ describe('地址不存在、页面出错', () => {
     expect([res.status, post.status]).toEqual([500, 500])
     expect(text(get)).toContain('数据没有改动')
     expect(text(post.html)).toContain('不能确定刚才的操作有没有生效')
+    expect(text(post.html)).not.toContain('数据没有改动')
     for (const html of [get, post.html]) {
       expect(html).toContain('读不出来')
       expect(html.includes(secret)).toBe(false)

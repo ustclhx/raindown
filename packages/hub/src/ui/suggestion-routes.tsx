@@ -80,6 +80,7 @@ const TASK_FIELDS = new Set([
   'sign_off',
   'approval',
   '_note',
+  '_preview',
 ])
 const KB_FIELDS = new Set(['fingerprint', '_note'])
 
@@ -119,8 +120,13 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
   const hideAll = <T,>(value: T): T => redactDeep(value, hide)
 
+  /** 只在确定没写进去时用：打开页面，或写之前就被拒了。 */
   const messagePage = (c: Context, status: number, title: string, error: PageError) =>
-    gate.page(c, <MessagePage current="board" title={title} error={error} />, status)
+    gate.page(
+      c,
+      <MessagePage current="board" title={title} error={error} data="unchanged" />,
+      status,
+    )
 
   const notFound = (c: Context) =>
     messagePage(c, 404, '找不到这条建议', {
@@ -462,7 +468,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           assignee: query.assignee ?? cand?.assignee ?? choiceOfAssignee(content.task.assignee),
           deliverable:
             query.deliverable ?? cand?.deliverable.name ?? content.task.deliverable ?? 'general',
-          readonly: query.readonly !== undefined ? query.readonly === 'true' : false,
+          readonly:
+            query.readonly !== undefined ? query.readonly === 'true' : cand?.readonly === true,
           sign_off: query.owner_sign_off === 'true' || content.task.owner_sign_off === true,
           sign_off_fixed: content.task.owner_sign_off === true,
         }
@@ -628,6 +635,16 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           problems: [],
         },
       })
+    }
+    // 点的是"按这个重新看"：回到带着这组选择的地址，不批准。
+    if (formValue(form, '_preview') !== undefined) {
+      const to = new URLSearchParams({
+        assignee,
+        ...(deliverable ? { deliverable } : {}),
+        ...(readonly ? { readonly: 'true' } : {}),
+        ...(formValue(form, 'sign_off') === 'true' ? { sign_off: 'true' } : {}),
+      })
+      return c.redirect(`${suggestionHref(id)}?${to}#decide`, 303)
     }
     // 没有指纹（页面上这一组合本来就不能批）：按这一组合再看一次，原因照实说。
     if (!seen) {
