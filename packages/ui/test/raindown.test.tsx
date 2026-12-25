@@ -5,6 +5,7 @@ import {
   AppShell,
   type AppShellProps,
   Checkbox,
+  CopyBlock,
   DiffView,
   EmptyState,
   ItemRow,
@@ -203,4 +204,17 @@ test('正文里的链接：去别的网站的在新标签页打开', () => {
       </TextLink>,
     ),
   ).toContain('target="_blank" rel="noopener noreferrer"')
+})
+
+test('要复制的文字：没有脚本时不出按钮，文字只出一份，点一下能全部选中', () => {
+  const out = html(
+    <CopyBlock copy="复制命令" data-line="add">
+      {'bun "a"'}
+    </CopyBlock>,
+  )
+  expect(out).toMatch(
+    /<pre class="[^"]*\bselect-all\b[^"]*" data-line="add">bun &quot;a&quot;<\/pre>/,
+  )
+  expect(out.split('bun &quot;a').length).toBe(2)
+  expect(out).not.toContain('<button')
 })

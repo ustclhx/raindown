@@ -217,7 +217,7 @@
 
 /* 整块能点的卡片里：别的链接和按钮浮在盖住整块的链接上面，其余的字和空白不挡它。 */
 @utility links-above {
-  & :is(a, button) {
+  & :is(a, button, label, input, select, textarea, details) {
     position: relative;
     z-index: 1;
   }

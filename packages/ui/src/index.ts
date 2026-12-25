@@ -46,6 +46,7 @@ export {
   type SiteSection,
   sectionCrumb,
 } from './raindown/app-shell.tsx'
+export { CopyBlock, type CopyBlockProps } from './raindown/copy-block.tsx'
 export { type DiffRow, DiffView } from './raindown/diff-view.tsx'
 export { AlertDialog, Select, type SelectProps } from './raindown/interactive.tsx'
 export { ItemRow, type ItemRowProps, ItemRows } from './raindown/item-rows.tsx'

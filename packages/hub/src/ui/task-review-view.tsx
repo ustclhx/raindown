@@ -321,7 +321,6 @@ export function taskSignOff(
         ...fields,
       }}
       note={{
-        name: '_note',
         limit: DECISION_TEXT_MAX,
         defaultValue: textareaValue(draft?.text ?? ''),
         error: draft?.problem,

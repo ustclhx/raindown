@@ -66,13 +66,15 @@ export function ItemRow({
             title
           )}
         </p>
-        {problem ? <p className="wrap-anywhere text-destructive">{problem}</p> : null}
-        {children ? (
-          <div className="relative z-1 min-w-0 wrap-anywhere text-foreground">{children}</div>
-        ) : null}
-        {meta}
+        <div className="contents links-above">
+          {problem ? <p className="wrap-anywhere text-destructive">{problem}</p> : null}
+          {children ? (
+            <div className="min-w-0 wrap-anywhere text-foreground">{children}</div>
+          ) : null}
+          {meta}
+        </div>
       </div>
-      {action ? <div className="relative z-1 shrink-0 sm:order-2">{action}</div> : null}
+      {action ? <div className="shrink-0 links-above sm:order-2">{action}</div> : null}
     </li>
   )
 }

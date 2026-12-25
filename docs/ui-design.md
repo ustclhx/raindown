@@ -74,6 +74,7 @@
 - 每一项用 `Field` 包住：标签、说明、字数上限和错误自动连到控件。错误写在那一项下面，填过的内容保留。
 - 选了某一项才要填的字段：选项上写 `mark`，字段上写 `without-push:hidden` 这样的类，见 `packages/ui/src/marks.ts`。
 - 不能撤回的操作（取消、删除、撤销）用 `AlertDialog`，写明会失去什么；已经有确认页的不再加弹窗。`AlertDialog` 自带表单，不能放进别的表单。
+- 要原样复制的命令、配置、凭据用 `CopyBlock`：点按钮复制；没有脚本时点一下文字就全部选中。
 - 签收和退回用 `SignOffBar`，放进 `PageBody` 的 `footer`。
 
 ## 不做
