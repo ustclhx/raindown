@@ -49,6 +49,17 @@ describe('服务端出的内容', () => {
     expect(field(<Textarea name="goal" />)).toContain('maxLength="400"')
   })
 
+  test('能填的在触屏上都不矮于 44 像素，一行的多行输入框也是', () => {
+    for (const h of [
+      html(<Input name="a" />),
+      html(<Textarea name="a" rows={1} />),
+      html(<Select name="a" options={options} />),
+      html(<Checkbox name="a" label="甲" />),
+      html(<RadioGroup name="a" legend="甲" options={[{ value: '1', label: '乙' }]} />),
+    ])
+      expect(h).toMatch(/touch:(min-)?h-touch/)
+  })
+
   test('按钮默认提交表单；纯图标的有名字；链接样子的按钮是链接', () => {
     expect(html(<Button>保存</Button>)).toContain('type="submit"')
     const icon = html(

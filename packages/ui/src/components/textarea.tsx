@@ -36,7 +36,7 @@ export function Textarea({
       maxLength={useLimit(maxLength)}
       {...props}
       {...control}
-      className={cn(controlLook, 'block py-2', mono && 'font-mono', className)}
+      className={cn(controlLook, 'block py-2 touch:min-h-touch', mono && 'font-mono', className)}
     />
   )
 }
