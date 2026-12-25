@@ -221,7 +221,7 @@ describe('详情页', () => {
     writeFileSync(join(e.home, 'config/principals/broken-role.yaml'), 'name: [')
     const { html, text } = await e.open('/ui/bots/demo-bot')
     expect(html).toMatch(/<a href="\/ui\/roles\/helper"[^>]*>写作助手<\/a>/)
-    expect(text).toContain('、broken-role（设置读不出来）、gone-role（已经不在了）')
+    expect(text).toMatch(/写作助手 broken-role（设置读不出来） ?gone-role（已经不在了）/)
   })
 
   test('存着的文件按用处分组；一组多了先收起来', () => {
@@ -272,6 +272,9 @@ describe('详情页', () => {
       answers: { ...answers, confirmed: { digest: answersDigest(bot), at: ago(1) } },
     }
     expect(await state()).toBe('on')
+    expect((await e.open('/ui/bots/demo-bot')).text).toContain(
+      '含外部内容的任务仍在 Raindown 里签收',
+    )
     f.bots.set('other-bot', botDetail('other-bot', { bot: { roles: ['helper'], progress } }))
     expect(await state()).toBe('off')
     f.service.list = async () => fail('failure', 'config_invalid', '读不出来')

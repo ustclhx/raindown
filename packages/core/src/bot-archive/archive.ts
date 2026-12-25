@@ -693,7 +693,10 @@ class Archive implements BotArchive {
         ...result,
         saved: 'failed',
         commit: null,
-        originals: await put.data.locate(),
+        // 只放回了原来没有的文件：没有原件要留，空文件夹顺手清掉。
+        originals: writes.every((w) => w.current === null)
+          ? await put.data.clean()
+          : await put.data.locate(),
       })
     const { commit } = after.data
     if (commit !== null) await this.rememberRestored(id, commit, writes)

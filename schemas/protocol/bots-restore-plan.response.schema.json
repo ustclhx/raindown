@@ -202,7 +202,7 @@
           "description": "那一版有、最近存下的一版没有的平台清单内容；退回不会动它们"
         },
         "leftover": {
-          "description": "上次退回没做完留下的文件夹，原件在里面；没有为 null",
+          "description": "以前的退回留下的文件夹：没做完，或做完了但原件要本人看；没有为 null",
           "type": [
             "string",
             "null"

@@ -4,8 +4,11 @@ import { z } from 'zod'
 import { botLists } from '../bot-archive/list-schema.ts'
 import {
   BOT_APPEND_ONLY_WHY,
+  BOT_LEFTOVER_HOW,
+  BOT_LEFTOVER_TITLE,
   BOT_NOT_EXECUTABLE_WHY,
   BOT_ORIGINALS_KEPT_WHY,
+  BOT_ORIGINALS_UNSAVED_HOW,
   BOT_RESTORE_LISTS_WHY,
   BOT_SECRET_NAME_TITLE,
   BOT_SECRET_NAME_WHY,
@@ -102,7 +105,7 @@ const sizeText = (bytes: number): string =>
 const describeBot = (bot: BotRegistration): string[] => [
   `${plain(bot.name)}（${bot.id}）`,
   bot.root === undefined ? '没有登记文件夹，不存档' : `文件夹：${plain(bot.root)}`,
-  ...(bot.exclude.length > 0 ? [`登记里写了不存：${bot.exclude.map(plain).join('、')}`] : []),
+  ...(bot.exclude.length > 0 ? [`你设置了不存：${bot.exclude.map(plain).join('、')}`] : []),
   ...(bot.append_only.length > 0
     ? [`只能补行的文件：${bot.append_only.map(plain).join('、')}（${BOT_APPEND_ONLY_WHY}）`]
     : []),
@@ -756,10 +759,10 @@ function parseLines(text: string): { path: string; lines: number[] } | null {
 
 const restoreFileText = (f: BotRestoreFile): string => {
   if (f.path === '') return `${BOT_SECRET_NAME_TITLE}\n  ${BOT_SECRET_NAME_WHY}`
-  const head = `${plain(f.path)}（${f.state === 'missing' ? '现在没有' : '和那一版不同'}）`
-  if (f.blocked !== null) return `${head}\n  不能退回：${botRestoreBlockText(f.blocked)}`
+  // 不能选的没有比过内容，不说它和那一版同不同。
+  if (f.blocked !== null) return `${plain(f.path)}\n  不能退回：${botRestoreBlockText(f.blocked)}`
   return [
-    head,
+    `${plain(f.path)}（${f.state === 'missing' ? '现在没有' : '和那一版不同'}）`,
     ...hunkLines(f.hunks),
     ...(f.truncated ? [`  （太长，没有显示全。看全：加上 --show ${plain(f.path)}）`] : []),
     ...(f.whole ? [`  整份换成那一版：--file ${plain(f.path)}`] : []),
@@ -781,9 +784,7 @@ const restorePlanText = (p: BotRestorePlan): string =>
   [
     ...(p.leftover === null
       ? []
-      : [
-          `上次退回没做完，原件在 ${plain(p.leftover)}。请先看看里面的文件要不要放回去，处理完再删掉这个文件夹；Raindown 不会自动写回`,
-        ]),
+      : [`${BOT_LEFTOVER_TITLE}：${plain(p.leftover)}。${BOT_LEFTOVER_HOW}`]),
     ...(p.files.length === 0
       ? ['那一版里的文件现在都在，内容也一样，没有要退回的']
       : [
@@ -815,7 +816,11 @@ const restoredText = (r: BotRestored): string =>
       ? `放回后的样子已经存成新的一版：${r.commit}`
       : r.saved === 'same'
         ? '放回后和最近存的一版一样，没有另存'
-        : `放回后的样子还没存成一版，稍后会自动再存。换之前的原件在 ${originalsText(r.originals ?? '')}，等存好了再删`,
+        : `放回后的样子还没存成一版，稍后会自动再存。${
+            r.originals === null
+              ? ''
+              : `换之前的原件在 ${originalsText(r.originals)}。${BOT_ORIGINALS_UNSAVED_HOW}`
+          }`,
     ...(r.saved !== 'failed' && r.originals !== null
       ? [`${BOT_ORIGINALS_KEPT_WHY}：${originalsText(r.originals)}`]
       : []),

@@ -43,7 +43,7 @@ const FAILURE_TEXT: Record<BotSyncFailure, string> = {
 export const botFailureText = (reason: BotSyncFailure): string => FAILURE_TEXT[reason]
 
 const SKIP_TEXT: Record<BotSkipReason, string> = {
-  excluded: '登记里写了不存',
+  excluded: '你设置了不存',
   hidden: '隐藏文件（名字以点开头），不存',
   link: '是链接，或里面另有一个独立的代码文件夹，不存',
   not_text: '不是能存的文字文件，不存（只存 .md 文件和技能文件夹里的文字文件）',
@@ -60,10 +60,10 @@ export const BOT_APPEND_ONLY_WHY =
   '平台会把直接删掉的行补回去，所以这些文件不能整份换成旧版，只能补上缺的行'
 
 const RESTORE_BLOCK_TEXT: Record<BotRestoreBlock, string> = {
-  excluded: '登记里写了不存它，现在的内容没有留底，换掉就找不回来了',
+  excluded: '你设置了不存它，Raindown 不给它留底，所以也不换它',
   hidden: '它在隐藏的文件夹里，现在的内容没有留底',
   link: '这个位置现在是快捷方式（链接），或里面另有一个独立的代码仓库，不能直接换',
-  not_text: '现在的文件不是文字，没有留底，换掉就找不回来了',
+  not_text: '现在的文件或那一版不是文字，不能换',
   too_large: '现在的文件或那一版超过 256 KiB，太大了',
   secret:
     '里面像是有密钥。如果是现在的文件里有，先把密钥拿掉就能选了；如果是那一版里有，就不能退回到那一版',
@@ -80,6 +80,15 @@ export const BOT_NOT_EXECUTABLE_WHY = '存档不记执行权限，这些文件�
 /** 退回成了、也存好了，原件却还留着：换的时候 bot 又写了内容；命令行和网页共用。 */
 export const BOT_ORIGINALS_KEPT_WHY =
   '换的时候 bot 又写了内容，所以换之前的原件没有删。请看看里面有没有要留的，看完再删掉这个文件夹'
+
+/** 放回了、却没存成新的一版时，原件怎么处理：只看有没有新的一版，会漏掉 bot 后来写进旧文件的；命令行和网页共用。 */
+export const BOT_ORIGINALS_UNSAVED_HOW =
+  'bot 可能还往里面写过内容，请先看看，有要留的另外存好。等这个 bot 核对成功、放回的文件也都存好了，再删掉这个文件夹'
+
+/** 文件夹里有以前退回留下的临时文件夹：分不出是没做完还是做完了留着的，两种都照这个处理；命令行和网页共用。 */
+export const BOT_LEFTOVER_TITLE = '上次退回留下了文件，请核对'
+export const BOT_LEFTOVER_HOW =
+  '里面可能有没放回去的原件，也可能有 bot 后来写的内容。请看看有没有要留的，处理好再删掉这个文件夹。Raindown 不会自动放回去'
 
 /** 原件文件夹只剩名字时怎么找（bot 的文件夹途中被挪动过）；是完整路径时为空。命令行和网页共用。 */
 export const botOriginalsHint = (originals: string): string =>

@@ -204,7 +204,7 @@ describe('raindown bot', () => {
     const show = await cli('show', 'demo-bot')
     for (const text of [
       '文件夹：/tmp/raindown-demo/demo-bot',
-      '登记里写了不存：AGENTS.md、cache/',
+      '你设置了不存：AGENTS.md、cache/',
       '只能补行的文件：MEMORY.md（平台会把直接删掉的行补回去',
       '对应的角色：demo-role',
       '记忆/每日 笔记.md（2.0 KB）',
@@ -373,7 +373,10 @@ describe('raindown bot', () => {
     archive.restored = ok({ ...common, saved: 'failed', originals })
     const unsaved = (await cli(...base, '--file', 'a.md')).text
     expect([unsaved.includes('稍后会自动再存'), unsaved.includes(originals)]).toEqual([true, true])
+    expect(unsaved).toContain('有要留的另外存好')
     expect(unsaved).toContain('自己加上执行权限：skills/run.sh')
+    archive.restored = ok({ ...common, saved: 'failed', originals: null })
+    expect((await cli(...base, '--file', 'a.md')).text).not.toContain('原件')
     archive.restored = ok({ ...common, saved: 'same', originals: null })
     expect((await cli(...base, '--file', 'a.md')).text).toContain('和最近存的一版一样')
     archive.restored = ok({ ...common, saved: 'same', originals })

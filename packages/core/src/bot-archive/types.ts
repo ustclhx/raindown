@@ -329,7 +329,7 @@ export interface BotRestorePlan {
   files: BotRestoreFile[]
   /** 那一版有、最近存下的一版没有的清单内容：退回不动平台，只列出来给本人照着改；不算进 `base`。 */
   lists: BotRestoreList[]
-  /** 上次退回没做完留下的文件夹（完整路径），原件在里面；没有为 null。 */
+  /** 以前的退回留下的文件夹（完整路径）：没做完，或做完了但原件要本人看；没有为 null。 */
   leftover: string | null
 }
 

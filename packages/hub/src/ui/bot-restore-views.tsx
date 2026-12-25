@@ -1,8 +1,11 @@
 import {
   BOT_APPEND_ONLY_WHY,
   BOT_LEFT_FOLDER_WHY,
+  BOT_LEFTOVER_HOW,
+  BOT_LEFTOVER_TITLE,
   BOT_NOT_EXECUTABLE_WHY,
   BOT_ORIGINALS_KEPT_WHY,
+  BOT_ORIGINALS_UNSAVED_HOW,
   BOT_SECRET_NAME_TITLE,
   BOT_SECRET_NAME_WHY,
   type BotRestoreBlock,
@@ -234,7 +237,14 @@ const FileCard: FC<{ file: RestoreFileModel; action: string }> = ({ file: f, act
     <Card>
       <CardHeader
         title={<Path>{f.path}</Path>}
-        description={f.state === 'missing' ? '现在没有这个文件' : '现在的内容和那一版不同'}
+        // 不能选的没有比过内容，只写原因。
+        description={
+          f.blocked
+            ? undefined
+            : f.state === 'missing'
+              ? '现在没有这个文件'
+              : '现在的内容和那一版不同'
+        }
       />
       <CardContent className="flex flex-col gap-3">
         {f.blocked ? (
@@ -311,9 +321,8 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
     >
       {model.notice ? <Alert variant="danger" title={model.notice} /> : null}
       {model.leftover ? (
-        <Alert variant="waiting" title="上次退回没做完">
-          换之前的原件在 <Path>{model.leftover}</Path>
-          。请先打开看看有没有要放回去的，处理完再删掉这个文件夹。Raindown 不会自动放回去。
+        <Alert variant="waiting" title={BOT_LEFTOVER_TITLE}>
+          在 <Path>{model.leftover}</Path>。{BOT_LEFTOVER_HOW}。
         </Alert>
       ) : null}
       {model.files.length === 0 ? (
@@ -335,11 +344,18 @@ export const RestorePage: FC<{ model: RestoreModel }> = ({ model }) => {
         >
           <div className="flex flex-col gap-1">
             <p>
-              下面是那一版里有、现在没有或者不同的文件。选要退回的，下一步还会让你确认；没选的不会动。
+              {choosable
+                ? '下面是那一版里有、现在没有或者不同的文件。选要退回的，下一步还会让你确认；没选的不会动。'
+                : '下面这些都不能退回，原因写在各自下面。'}
+              {choosable && model.files.some((f) => f.blocked)
+                ? '不能退回的也列出来了，写明了原因。'
+                : ''}
             </p>
-            <p className="text-note text-muted-foreground">
-              行首“+”是那一版有、现在没有的，“−”是现在有、那一版没有的。
-            </p>
+            {model.files.some((f) => f.hunks.length > 0) ? (
+              <p className="text-note text-muted-foreground">
+                行首“+”是那一版有、现在没有的，“−”是现在有、那一版没有的。
+              </p>
+            ) : null}
           </div>
           <Carried model={model} />
           {model.files.map((f) =>
@@ -364,6 +380,31 @@ function outcomeText(f: RestoreFileModel): string {
   if (f.state === 'missing') return '现在没有这个文件，会放回来'
   const gone = count(f.hunks, 'del')
   return `整份换成那一版${gone > 0 ? `，现在有、那一版没有的 ${gone} 行会去掉` : ''}`
+}
+
+/** 退错了怎么办，只写选了的那几种：退回从不删文件，也去不掉只能补行的文件里的行。 */
+const Undo: FC<{ chosen: readonly RestoreFileModel[] }> = ({ chosen }) => {
+  const now = chosen.filter((f) => f.state === 'differs')
+  const stuck = now.filter((f) => !f.whole)
+  return (
+    <div data-undo="" className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+      {now.length > stuck.length ? <p>改掉的内容在历史版本里都有，能再退回来。</p> : null}
+      {stuck.length > 0 ? (
+        <p>
+          {stuck.map((f, i) => (
+            <Fragment key={f.index}>
+              {i > 0 ? '、' : ''}
+              <Path>{f.path}</Path>
+            </Fragment>
+          ))}{' '}
+          补上的行 Raindown 去不掉，要到平台上删。
+        </p>
+      ) : null}
+      {chosen.length > now.length ? (
+        <p>放回来的文件 Raindown 不会删，不要了请自己从 bot 的文件夹里移走。</p>
+      ) : null}
+    </div>
+  )
 }
 
 const ConfirmCard: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
@@ -431,10 +472,7 @@ export const RestoreConfirmPage: FC<{ model: RestoreModel }> = ({ model }) => {
               ),
             },
             { label: '不会改', value: model.lists ? '平台上的日程、工具这些' : null },
-            {
-              label: '退错了',
-              value: '能再退回来，Raindown 会先把现在的样子存成一版',
-            },
+            { label: '退错了', value: <Undo chosen={chosen} /> },
           ]}
         />
         <Section title="这些文件会变">
@@ -473,8 +511,12 @@ export const RestoreDonePage: FC<{ model: Common & { done: BotRestored } }> = ({
     <RestoreShell model={model} title={`已经放回 ${done.files.length} 个文件`}>
       {done.saved === 'failed' ? (
         <Alert variant="waiting" title="文件都放回了，只是还没存成新的一版">
-          稍后会自动再存，不用重做。换之前的原件在 <Originals at={done.originals ?? ''} />
-          ，等历史版本里出现新的一版，再删掉这个文件夹。
+          稍后会自动再存，不用重做。
+          {done.originals === null ? null : (
+            <>
+              换之前的原件在 <Originals at={done.originals} />。{BOT_ORIGINALS_UNSAVED_HOW}。
+            </>
+          )}
         </Alert>
       ) : (
         <Alert

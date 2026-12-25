@@ -434,7 +434,7 @@ const History: FC<{ model: BotDetailModel }> = ({ model: { bot, history, now } }
 }
 
 const SIGN_OFF_TEXT: Record<AnswersState | 'unknown', ReactNode> = {
-  on: '已启用：要你签收的任务，在 bot 的平台上回答一次就行',
+  on: '已启用：bot 在平台上问你签收时，直接回答就行。含外部内容的任务仍在 Raindown 里签收',
   unconfirmed: '还没启用：要先试一次、确认过才生效。现在要你签收的任务仍在 Raindown 里点',
   off: '用不了：另一个 bot 也对应了同一个角色，分不清是谁的任务。请先改掉其中一个的角色',
   unknown: '现在读不出来，请稍后刷新再看',
@@ -482,23 +482,25 @@ const Settings: FC<{ model: BotDetailModel }> = ({ model: { bot, roles, signOff 
             label: '对应的角色',
             value:
               roles.length === 0 ? null : (
-                <span data-bot-roles="">
-                  {joined(
-                    roles.map((r) =>
-                      r.name === null ? (
+                <ul
+                  data-bot-roles=""
+                  className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 touch:gap-x-8"
+                >
+                  {roles.map((r) => (
+                    <li key={r.id} className="min-w-0 wrap-anywhere">
+                      {r.name === null ? (
                         `${r.id}（${r.missing === 'unreadable' ? '设置读不出来' : '已经不在了'}）`
                       ) : (
                         <a
-                          key={r.id}
                           href={`/ui/roles/${encodeURIComponent(r.id)}`}
-                          className="rounded-tag underline focus-ring"
+                          className="inline-flex items-center rounded-tag underline focus-ring touch-target touch:min-h-touch"
                         >
                           {r.name}
                         </a>
-                      ),
-                    ),
-                  )}
-                </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               ),
           },
           {

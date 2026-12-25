@@ -2405,7 +2405,7 @@ export const botRestorePlanData = z
     leftover: z
       .string()
       .nullable()
-      .meta({ description: '上次退回没做完留下的文件夹，原件在里面；没有为 null' }),
+      .meta({ description: '以前的退回留下的文件夹：没做完，或做完了但原件要本人看；没有为 null' }),
   })
   .meta({
     title: 'GET /v1/bots/:id/versions/:commit/restore',
