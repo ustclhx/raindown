@@ -124,7 +124,7 @@ const record = (c: Ctx, decision: string, state?: 'pending' | 'judged') =>
   c.o.store.outcomesByWorkspace(WS, state ? { state } : {}).find((r) => r.decision === decision)
 
 describe('项目页顶部', () => {
-  test('有一份观察中：最上面是[观察中]标题、目标那句和"下次判定"，标题链到成效页', async () => {
+  test('有一份观察中：写[观察中]标题、目标那句和"下次判定"，标题链到成效页', async () => {
     const c = await setup()
     c.o.pushSource('site', 10)
     await c.o.decision('internal/decisions/cache', { title: '首页加缓存', judge_on: dec(23) })
@@ -137,14 +137,15 @@ describe('项目页顶部', () => {
     expect(p.text).toContain(
       '观察中 首页加缓存 数据源 site 的失败比例不超过 2%（原来约 5%）。观察 12 月 22 日（1 天），至少 100 次。',
     )
-    expect(p.text).toContain('下次判定：12 月 23 日 08:30 已统计 0/1 天')
+    expect(p.text).toContain('下次判定：12 月 23 日 08:30 · 已统计 0/1 天')
     expect(p.text).not.toContain('08:30。')
     expect(linkTo(p.html, /^\/ui\/outcomes\//)).toEqual([`/ui/outcomes/${rec?.record}`])
     // 只有决策标题是链接，目标那句是普通文字。
-    expect(p.html).toContain(`<a href="/ui/outcomes/${rec?.record}">首页加缓存</a>`)
-    // 最上面：在数据源、待批建议之前。
+    expect(p.html).toMatch(new RegExp(`<a href="/ui/outcomes/${rec?.record}"[^>]*>首页加缓存</a>`))
+    // 等你的在它前面，数据源在它后面。
     const next = p.html.indexOf('data-next-judge')
     expect(next).toBeGreaterThan(-1)
+    expect(next).toBeGreaterThan(p.html.indexOf('data-section="waiting"'))
     expect(next).toBeLessThan(p.html.indexOf('data-section="sources"'))
     // 成效页同样写着下次判定。
     const o = await page(c, `/ui/outcomes/${rec?.record}`)
@@ -174,17 +175,17 @@ describe('项目页顶部', () => {
     const p = await page(c, PROJECT)
     // 只有"数据不全"那半句是琥珀色。
     expect(p.html).toContain(
-      '已统计 1/2 天；<span class="outcome-warn" data-warn="true">已有 1 天数据不全，到期会判证据不足</span>',
+      '已统计 1/2 天；<span class="text-waiting-text" data-warn="">已有 1 天数据不全，到期会判证据不足</span>',
     )
     const rec = record(c, 'internal/decisions/cache', 'pending')
     const o = await page(c, `/ui/outcomes/${rec?.record}`)
     expect(o.html).toContain('data-complete="false"')
     expect(o.html).toContain(
-      '已统计 1/2 天；<span class="outcome-warn" data-warn="true">已有 1 天数据不全，到期会判证据不足</span>',
+      '已统计 1/2 天；<span class="text-waiting-text" data-warn="">已有 1 天数据不全，到期会判证据不足</span>',
     )
     // 日期打头：12 月 22 日：[数据不全] 14:00 到 16:00 没有可用数据；有效…次，其中异常…次
     expect(o.text).toMatch(
-      /12 月 22 日： 数据不全 \d\d:\d\d 到 16:00 没有可用数据；有效 \d+ 次，其中异常 0 次/,
+      /12 月 22 日： 数据不全 ，\d\d:\d\d 到 16:00 没有可用数据；有效 \d+ 次，其中异常 0 次/,
     )
     // 23 日还没统计：不显示占位的 0。
     expect(o.text).toContain('12 月 23 日：尚未统计')
@@ -353,7 +354,7 @@ describe('三种结论、补判、截断', () => {
     await three(c)
     const p = await page(c, PROJECT)
     const tag = (v: string) =>
-      new RegExp(`class="verdict" data-verdict="${v}">([^<]+)<`).exec(p.html)?.[1]
+      new RegExp(`data-verdict="${v}">[\\s\\S]*?data-status="\\w+">([^<]+)<`).exec(p.html)?.[1]
     expect([tag('met'), tag('missed'), tag('insufficient')]).toEqual(['达标', '未达标', '证据不足'])
     expect(p.text).toContain('实测 3.0%（100 次里 3 次），目标不超过 2%。')
     expect(p.text).toContain('只有 20 次，至少要 100 次')
@@ -490,7 +491,7 @@ describe('三种结论、补判、截断', () => {
     expect(o.text).not.toContain('没统计到')
     // 改后的目标另算一份：链到项目页的"成效"。
     expect(o.text).toContain('改后的目标另算一份，到 项目页的“成效” 里看。')
-    expect(o.html).toContain('<a href="/ui/projects/product-res">项目页的“成效”</a>')
+    expect(o.html).toMatch(/<a href="\/ui\/projects\/product-res[^"]*"[^>]*>项目页的“成效”<\/a>/)
     // 大标题已是决策标题，目标一节那句不再重复标题。
     expect(o.text).toContain('目标 数据源 site 的失败比例不超过 2%')
   })
@@ -508,8 +509,8 @@ describe('三种结论、补判、截断', () => {
     const rec = record(c, 'internal/decisions/a', 'judged')
     expect(rec?.judged?.verdict).toBe('insufficient')
     const o = await page(c, `/ui/outcomes/${rec?.record}`)
-    expect(o.text).toContain('证据不足 12 月 22 日 14:00 到 16:00 没有可用数据')
-    expect(o.html).toContain('data-verdict="insufficient"')
+    expect(o.text).toContain('结论 12 月 22 日 14:00 到 16:00 没有可用数据')
+    expect(o.html).toMatch(/data-verdict="insufficient">[\s\S]*?>证据不足</)
   })
 })
 
@@ -709,9 +710,9 @@ describe('从故障一路点到成效', () => {
     expect(oc.status).toBe(200)
     expect(oc.text).toContain('健康检查超时调到 5 秒')
     expect(linkTo(oc.html, /^\/ui\/tasks\//)).toEqual([fixHref])
-    // 相关的任务用任务目标当链接文字，编号放在旁边。
+    // 相关的任务用任务目标当链接文字。
     const fixGoal = o.store.getTask(fixId)?.contract.goal ?? ''
-    expect(oc.html).toContain(`<a href="${fixHref}">${fixGoal}</a>`)
+    expect(oc.html).toMatch(new RegExp(`<a href="${fixHref}"[^>]*>${fixGoal}</a>`))
     const [entryHref] = linkTo(oc.html, /^\/ui\/knowledge\/entry\//)
     expect(entryHref).toBe('/ui/knowledge/entry/internal/decisions/health-wait')
     // 第五跳：决策条目页（知识页）真能打开，写着这条决策。

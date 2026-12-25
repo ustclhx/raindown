@@ -14,12 +14,28 @@ import {
   VERDICT_LABEL,
   withoutDate,
 } from '@raindown/core'
-import { sectionCrumb } from '@raindown/ui'
-import type { FC } from 'react'
+import {
+  Badge,
+  ButtonLink,
+  Disclosure,
+  ItemRow,
+  ItemRows,
+  KeyValue,
+  MetaLine,
+  PageBody,
+  PageHeader,
+  Section,
+  type Status,
+  StatusBadge,
+  sectionCrumb,
+  TextLink,
+} from '@raindown/ui'
+import type { FC, ReactNode } from 'react'
 import type { DecisionLine, DecisionPresence } from '../outcomes/preview.ts'
 import { outcomePagePath, projectPagePath } from '../reports/outcomes.ts'
 import { kbEntryHref, Time } from './page.tsx'
 import { SitePage } from './shell.tsx'
+import { MissingPage, Quiet } from './source-parts.tsx'
 import { SUGGESTION_STATE_TEXT } from './suggestion-views.tsx'
 import { webWording } from './wording.tsx'
 
@@ -51,6 +67,27 @@ const VerdictTag: FC<{ o: Pick<OutcomeSummaryView, 'verdict' | 'late'> }> = ({ o
   </>
 )
 
+const VERDICT: Record<NonNullable<OutcomeSummaryView['verdict']> | 'pending', Status> = {
+  pending: 'observing',
+  met: 'met',
+  missed: 'missed',
+  insufficient: 'insufficient',
+}
+
+/** 结论的角标；机器停过、晚了几天才判的另标"补判"。 */
+const Verdict: FC<{ o: Pick<OutcomeSummaryView, 'verdict' | 'late'> }> = ({ o }) => (
+  <>
+    <span data-verdict={o.verdict ?? 'pending'}>
+      <StatusBadge status={VERDICT[o.verdict ?? 'pending']} />
+    </span>
+    {o.late ? (
+      <span data-verdict="late">
+        <Badge>补判</Badge>
+      </span>
+    ) : null}
+  </>
+)
+
 /** 列表里标题已经单独写了，成效目标那句去掉开头的"标题："。 */
 const withoutTitle = (o: Pick<OutcomeSummaryView, 'title' | 'measure'>): string =>
   o.measure.startsWith(`${o.title}：`) ? o.measure.slice(o.title.length + 1) : o.measure
@@ -62,7 +99,7 @@ const afterTag = (o: Pick<OutcomeSummaryView, 'verdict' | 'summary'>): string =>
   return head && s.startsWith(head) ? s.slice(head.length) : s
 }
 
-// ---------- 项目页顶部 ----------
+// ---------- 项目页 ----------
 
 /** 观察中的进度两半：前半"已统计 1/3 天"，后半有不完整的天时"已有 1 天数据不全，到期会判证据不足"（琥珀色）。 */
 export interface OutcomeProgress {
@@ -92,15 +129,23 @@ const Progress: FC<{ p: OutcomeProgress; tail?: string }> = ({ p, tail }) => (
   </>
 )
 
-/** 观察中的一行：[观察中] 决策标题（链到成效页），下面是目标那句（不加链接）。 */
-const PendingHead: FC<{ v: OutcomeSummaryView }> = ({ v }) => (
-  <>
-    <VerdictTag o={v} /> <a href={outcomePagePath(v.id)}>{v.title}</a>
-  </>
+/** 进度：数据不全那半句用"要你注意"的颜色。 */
+const ProgressText: FC<{ p: OutcomeProgress }> = ({ p }) => (
+  <span data-progress="">
+    {p.head}
+    {p.warn ? (
+      <>
+        ；
+        <span className="text-waiting-text" data-warn="">
+          {p.warn}
+        </span>
+      </>
+    ) : null}
+  </span>
 )
 
 export interface ProjectOutcomesModel {
-  /** 观察中的，判定日最近的在前（同一天按决策标识）。第一项是"当前关注"。 */
+  /** 观察中的，判定日最近的在前（同一天按决策标识）。 */
   pending: ProjectOutcomeLine[]
   /** 最近 5 条已判的，新判的在前。 */
   judged: OutcomeSummaryView[]
@@ -113,103 +158,108 @@ export interface ProjectOutcomesModel {
   emptyText: string
 }
 
-const DecisionTitle: FC<{ line: DecisionLine }> = ({ line }) => (
-  <a href={kbEntryHref(line.decision)}>{line.title}</a>
+/** 成效里的一组：小标题加列表。 */
+const Group: FC<{ title: string; list: string; children: ReactNode }> = ({
+  title,
+  list,
+  children,
+}) => (
+  <div className="flex flex-col gap-2 pt-1">
+    <h3 className="text-body font-medium text-muted-foreground">{title}</h3>
+    <ItemRows data-list={list}>{children}</ItemRows>
+  </div>
 )
 
 export const ProjectOutcomes: FC<{ model: ProjectOutcomesModel }> = ({ model }) => {
-  const [focus, ...rest] = model.pending
   const unreadable = model.unfixable === null
+  const unfixable = model.unfixable ?? []
+  const toFix = model.toFix ?? []
   const empty =
     !unreadable &&
-    model.pending.length === 0 &&
-    model.judged.length === 0 &&
-    (model.unfixable ?? []).length === 0 &&
-    (model.toFix ?? []).length === 0
+    model.pending.length + model.judged.length + unfixable.length + toFix.length === 0
   return (
-    <section data-section="outcomes" className="outcomes">
-      <h2>成效</h2>
-      {focus ? (
-        <div className="outcome-focus" data-focus={focus.view.id}>
-          <p>
-            <PendingHead v={focus.view} />
-          </p>
-          <p>{webWording(withoutTitle(focus.view))}</p>
-          <p className="outcome-next" data-next-judge>
-            <b>{focus.next}</b>
-          </p>
-          <p className="meta" data-progress>
-            <Progress p={focus.progress} />
-          </p>
-        </div>
-      ) : null}
+    <Section title="成效" data-section="outcomes">
       {empty ? (
-        <p className="empty-note" data-empty="outcomes">
-          {model.emptyText} <a href={OUTCOMES_DOC}>怎么写成效目标</a>
-        </p>
+        <Quiet data-empty="outcomes">
+          {model.emptyText}{' '}
+          <TextLink href={OUTCOMES_DOC} external>
+            怎么写成效目标
+          </TextLink>
+        </Quiet>
       ) : null}
-      {rest.length > 0 ? (
-        <>
-          <h3>其余观察中</h3>
-          <ul className="samples" data-list="pending">
-            {rest.map((l) => (
-              <li key={l.view.id} data-outcome={l.view.id}>
-                <PendingHead v={l.view} />
-                <span className="outcome-goal">{webWording(withoutTitle(l.view))}</span>
-                <span className="meta" data-progress>
-                  {l.next} · <Progress p={l.progress} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        </>
+      {model.pending.length > 0 ? (
+        <ItemRows data-list="pending">
+          {model.pending.map((l) => (
+            <ItemRow
+              key={l.view.id}
+              data-outcome={l.view.id}
+              href={outcomePagePath(l.view.id)}
+              title={l.view.title}
+              status={<Verdict o={l.view} />}
+              meta={
+                <MetaLine
+                  more={[
+                    <span key="next" data-next-judge="">
+                      {l.next}
+                    </span>,
+                    <ProgressText key="progress" p={l.progress} />,
+                  ]}
+                />
+              }
+            >
+              {webWording(withoutTitle(l.view))}
+            </ItemRow>
+          ))}
+        </ItemRows>
       ) : null}
       {unreadable ? (
-        <p className="help" data-unfixable="unknown">
+        <Quiet data-unfixable="unknown">
           暂时读不到知识库或数据源设置，无法检查有哪些成效目标未生效或待生效。稍后刷新再看。
-        </p>
+        </Quiet>
       ) : null}
-      {(model.unfixable ?? []).length > 0 ? (
-        <>
-          <h3>没能生效</h3>
-          <ul className="samples" data-list="unfixable">
-            {(model.unfixable ?? []).map((l) => (
-              <li key={l.decision} data-decision={l.decision}>
-                <DecisionTitle line={l} />
-                <span className="meta">{webWording(l.words ?? '')}</span>
-              </li>
-            ))}
-          </ul>
-        </>
+      {unfixable.length > 0 ? (
+        <Group title="没能生效" list="unfixable">
+          {unfixable.map((l) => (
+            <ItemRow
+              key={l.decision}
+              data-decision={l.decision}
+              href={kbEntryHref(l.decision)}
+              title={l.title}
+              problem={webWording(l.words ?? '')}
+            />
+          ))}
+        </Group>
       ) : null}
-      {(model.toFix ?? []).length > 0 ? (
-        <>
-          <h3>已批准，等待生效</h3>
-          <ul className="samples" data-list="to-fix">
-            {(model.toFix ?? []).map((l) => (
-              <li key={l.decision} data-decision={l.decision}>
-                <DecisionTitle line={l} />
-                <span className="meta">{model.fixWhen}</span>
-              </li>
-            ))}
-          </ul>
-        </>
+      {toFix.length > 0 ? (
+        <Group title="已批准，等待生效" list="to-fix">
+          {toFix.map((l) => (
+            <ItemRow
+              key={l.decision}
+              data-decision={l.decision}
+              href={kbEntryHref(l.decision)}
+              title={l.title}
+              meta={<MetaLine more={[model.fixWhen]} />}
+            />
+          ))}
+        </Group>
       ) : null}
       {model.judged.length > 0 ? (
-        <>
-          <h3>最近判定的</h3>
-          <ul className="samples" data-list="judged">
-            {model.judged.map((o) => (
-              <li key={o.id} data-outcome={o.id} data-verdict={o.verdict}>
-                <VerdictTag o={o} /> <a href={outcomePagePath(o.id)}>{o.title}</a>
-                <span className="meta">{afterTag(o)}</span>
-                <span className="meta">{webWording(withoutTitle(o))}</span>
-              </li>
-            ))}
-          </ul>
-        </>
+        <Group title="最近判定的" list="judged">
+          {model.judged.map((o) => (
+            <ItemRow
+              key={o.id}
+              data-outcome={o.id}
+              href={outcomePagePath(o.id)}
+              title={o.title}
+              status={<Verdict o={o} />}
+              meta={<MetaLine more={[webWording(withoutTitle(o))]} />}
+            >
+              {afterTag(o)}
+            </ItemRow>
+          ))}
+        </Group>
       ) : null}
-    </section>
+    </Section>
   )
 }
 
@@ -233,27 +283,28 @@ const DayLine: FC<{ d: OutcomesShowData['days'][number]; stopped: boolean }> = (
   const head = `${dateWords(d.date)}：`
   if (!d.recorded) {
     return (
-      <li data-day={d.date} data-recorded="false">
+      <li data-day={d.date} data-recorded="false" className="text-muted-foreground">
         {head}
         {stopped ? STOPPED_DAY_TEXT : d.note ? webWording(withoutDate(d.note, d.date)) : '尚未统计'}
       </li>
     )
   }
-  return d.complete ? (
-    <li data-day={d.date} data-complete="true">
+  return (
+    <li data-day={d.date} data-complete={String(d.complete)}>
       {head}
+      {d.complete ? null : (
+        <>
+          <span className="text-waiting-text">数据不全</span>，
+          {webWording(withoutDate(d.note ?? '', d.date))}；
+        </>
+      )}
       {countWords(d)}
-    </li>
-  ) : (
-    <li data-day={d.date} data-complete="false">
-      {head}
-      <span className="state" data-state="interrupted">
-        数据不全
-      </span>{' '}
-      {webWording(withoutDate(d.note ?? '', d.date))}；{countWords(d)}
     </li>
   )
 }
+
+/** 每天统计先列这么多天，更长的收起来。 */
+const DAYS_OPEN = 14
 
 /** 结论下面接着说的一句：到期证据不足说明意味着什么、怎么重来；未达标说明接下来可以怎么选；中途停止说明接下来去哪看。 */
 const VerdictNext: FC<{ o: OutcomesShowData }> = ({ o }) => {
@@ -262,59 +313,60 @@ const VerdictNext: FC<{ o: OutcomesShowData }> = ({ o }) => {
     const link = '项目页的“成效”'
     const at = text.indexOf(link)
     return (
-      <p className="meta" data-verdict-next>
+      <Quiet data-verdict-next="">
         {text.slice(0, at)}
-        <a href={projectPagePath(o.workspace)}>{link}</a>
+        <TextLink href={projectPagePath(o.workspace)}>{link}</TextLink>
         {text.slice(at + link.length)}
-      </p>
+      </Quiet>
     )
   }
   if (o.cut !== undefined) {
-    return (
-      <p className="meta" data-verdict-next>
-        {CUT_REASON_WORDS[o.cut].fix}
-      </p>
-    )
+    return <Quiet data-verdict-next="">{CUT_REASON_WORDS[o.cut].fix}</Quiet>
   }
   if (o.verdict === 'insufficient' || o.verdict === 'missed') {
     return (
-      <p className="meta" data-verdict-next>
+      <Quiet data-verdict-next="">
         {o.verdict === 'missed' ? MISSED_NEXT_TEXT : INSUFFICIENT_NEXT_TEXT}
-      </p>
+      </Quiet>
     )
   }
   return null
 }
 
 /** 生效与判定的日期：按期判的只写判定日；补判写原定和实际；中途停止写哪天停（原来的判定日不再作数）。 */
-const Dates: FC<{ o: OutcomesShowData }> = ({ o }) => (
-  <dl>
-    <dt>生效日</dt>
-    <dd>{dateWords(o.fixed_on)}</dd>
-    {o.cut && o.judged_on ? (
-      <>
-        <dt>{CUT_ON_LABEL}</dt>
-        <dd>{dateWords(o.judged_on)}</dd>
-      </>
-    ) : o.late && o.judged_on ? (
-      <>
-        <dt>原定判定日</dt>
-        <dd>{dateWords(o.judge_on)}</dd>
-        <dt>实际判定</dt>
-        <dd>{dateWords(o.judged_on)}（补判）</dd>
-      </>
-    ) : (
-      <>
-        <dt>判定日</dt>
-        <dd>{dateWords(o.judge_on)}</dd>
-      </>
-    )}
-  </dl>
-)
+const datesOf = (o: OutcomesShowData) => [
+  { label: '生效日', value: dateWords(o.fixed_on) },
+  ...(o.cut && o.judged_on
+    ? [{ label: CUT_ON_LABEL, value: dateWords(o.judged_on) }]
+    : o.late && o.judged_on
+      ? [
+          { label: '原定判定日', value: dateWords(o.judge_on) },
+          { label: '实际判定', value: `${dateWords(o.judged_on)}（补判）` },
+        ]
+      : [{ label: '判定日', value: dateWords(o.judge_on) }]),
+]
+
+const DaysSection: FC<{ o: OutcomesShowData }> = ({ o }) => {
+  const list = (days: OutcomesShowData['days']) => (
+    <ul className="flex flex-col gap-1.5 text-body wrap-anywhere">
+      {days.map((d) => (
+        <DayLine key={d.date} d={d} stopped={o.cut !== undefined} />
+      ))}
+    </ul>
+  )
+  return (
+    <Section title="每天统计" data-section="days">
+      {o.days.length > DAYS_OPEN ? (
+        <Disclosure summary={`共 ${o.days.length} 天，点开看每天的次数`}>{list(o.days)}</Disclosure>
+      ) : (
+        list(o.days)
+      )}
+    </Section>
+  )
+}
 
 export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
   const o = model.detail
-  const pending = o.state === 'pending'
   return (
     <SitePage
       current="projects"
@@ -326,126 +378,113 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
       ]}
       project={o.workspace}
     >
-      <div
-        data-legacy=""
-        className="task-page outcome-page"
-        data-outcome={o.id}
-        data-state={o.state}
-      >
-        <h1 className="goal">{o.title}</h1>
-        <p className="sid">
-          <code>{o.id}</code>
-        </p>
-        <p data-decision-link={model.decision}>
+      <PageBody>
+        <div data-outcome={o.id} data-state={o.state} className="flex flex-col gap-2">
+          <PageHeader
+            title={o.title}
+            status={<Verdict o={o} />}
+            actions={
+              model.decision === 'absent' ? null : (
+                <ButtonLink
+                  href={kbEntryHref(o.decision)}
+                  size="sm"
+                  data-decision-link={model.decision}
+                >
+                  看这条决策
+                </ButtonLink>
+              )
+            }
+          />
           {model.decision === 'absent' ? (
-            '这条决策已不在知识库里（可能已删除、改名或移到别的项目），下面是它生效时留下的记录。'
-          ) : (
-            <>
-              <a href={kbEntryHref(o.decision)}>看这条决策</a>
-              {model.decision === 'unknown' ? '（现在读不到知识库，打开后可能看不到内容）' : ''}
-            </>
-          )}
-        </p>
+            <Quiet data-decision-link="absent">
+              这条决策已不在知识库里（可能已删除、改名或移到别的项目），下面是它生效时留下的记录。
+            </Quiet>
+          ) : model.decision === 'unknown' ? (
+            <Quiet>现在读不到知识库，打开后可能看不到内容。</Quiet>
+          ) : null}
+        </div>
 
-        <section data-section="verdict">
-          <h2>{pending ? '进度' : '结论'}</h2>
-          <p>
-            <VerdictTag o={o} /> {model.progress ? <Progress p={model.progress} /> : afterTag(o)}
+        <Section title={o.state === 'pending' ? '进度' : '结论'} data-section="verdict">
+          <p className="text-body font-medium wrap-anywhere">
+            {model.progress ? <ProgressText p={model.progress} /> : afterTag(o)}
           </p>
           <VerdictNext o={o} />
           {model.next ? (
-            <p className="outcome-next" data-next-judge>
-              <b>{model.next}</b>
+            <p className="text-body" data-next-judge="">
+              {model.next}
             </p>
           ) : null}
-        </section>
-
-        <section data-section="measure">
-          <h2>目标</h2>
-          <p>{webWording(withoutTitle(o))}</p>
-          <Dates o={o} />
-        </section>
-
-        <section data-section="days">
-          <h2>每天统计</h2>
-          <ul className="samples">
-            {o.days.map((d) => (
-              <DayLine key={d.date} d={d} stopped={o.cut !== undefined} />
-            ))}
-          </ul>
           {o.days.some((d) => d.recorded) ? (
-            <>
-              <h3 data-totals-label>{totalsLabel(o)}</h3>
-              <dl data-totals>
-                <dt>有效次数</dt>
-                <dd>{o.counted} 次</dd>
-                <dt>异常次数</dt>
-                <dd>{o.bad} 次</dd>
-                {o.unknown > 0 ? (
-                  <>
-                    <dt>没测成</dt>
-                    <dd>{o.unknown} 次</dd>
-                  </>
-                ) : null}
-                {o.ratio === null ? null : (
-                  <>
-                    <dt>实测比例</dt>
-                    <dd>{o.ratio}</dd>
-                  </>
-                )}
-              </dl>
-            </>
+            <div data-totals="" className="flex flex-col gap-3 pt-1">
+              <h3 data-totals-label="" className="text-body font-medium text-muted-foreground">
+                {totalsLabel(o)}
+              </h3>
+              <KeyValue
+                items={[
+                  { label: '有效次数', value: `${o.counted} 次` },
+                  { label: '异常次数', value: `${o.bad} 次` },
+                  { label: '没测成', value: o.unknown > 0 ? `${o.unknown} 次` : null },
+                  { label: '实测比例', value: o.ratio },
+                ]}
+              />
+            </div>
           ) : null}
-        </section>
+        </Section>
 
-        <section data-section="tasks">
-          <h2>相关的任务</h2>
+        <Section title="目标" data-section="measure">
+          <p className="text-body wrap-anywhere">{webWording(withoutTitle(o))}</p>
+          <KeyValue items={datesOf(o)} />
+        </Section>
+
+        <DaysSection o={o} />
+
+        <Section title="相关的任务" data-section="tasks">
           {model.tasks.length === 0 ? (
-            <p className="empty-note" data-empty="tasks">
+            <Quiet data-empty="tasks">
               这份目标生效时，决策的出处里没有写任务。下次在生效之前把 <code>task:任务编号</code>{' '}
               写进决策的出处，就能在这里和任务页之间互相点到。
-            </p>
+            </Quiet>
           ) : (
-            <ul>
-              {model.tasks.map((t) => (
-                <li key={t.id} data-task={t.id}>
-                  {t.goal !== null ? (
-                    <>
-                      <a href={taskHref(t.id)}>{t.goal}</a> <code>{t.id}</code>
-                    </>
-                  ) : (
-                    <>
-                      <code>{t.id}</code>（这张任务已不在了）
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <ItemRows>
+              {model.tasks.map((t) =>
+                t.goal !== null ? (
+                  <ItemRow key={t.id} data-task={t.id} href={taskHref(t.id)} title={t.goal} />
+                ) : (
+                  <ItemRow
+                    key={t.id}
+                    data-task={t.id}
+                    title="这张任务已不在了"
+                    meta={<MetaLine more={[`编号 ${t.id}`]} />}
+                  />
+                ),
+              )}
+            </ItemRows>
           )}
-          {o.tasks_truncated ? <p className="help">只列了前 20 张。</p> : null}
-        </section>
-      </div>
+          {o.tasks_truncated ? <Quiet>只列了前 20 张。</Quiet> : null}
+        </Section>
+
+        <Disclosure summary="详情">
+          <KeyValue
+            items={[
+              { label: '记录编号', value: <code className="font-mono">{o.id}</code> },
+              { label: '决策', value: <code className="font-mono">{o.decision}</code> },
+            ]}
+          />
+        </Disclosure>
+      </PageBody>
     </SitePage>
   )
 }
 
 export const OutcomeNotFoundPage: FC = () => (
-  <SitePage
+  <MissingPage
     current="projects"
-    title="成效"
-    tabTitle="找不到这份成效"
-    crumbs={[sectionCrumb('projects')]}
-  >
-    <div data-legacy="" className="task-page">
-      <h1>找不到这份成效</h1>
-      <div className="page-error" role="alert" data-error-code="not_found">
-        <p>没有这份成效记录。请从项目页的“成效”一节点进来。</p>
-      </div>
-      <p>
-        <a href="/ui/projects">回到项目列表</a>
-      </p>
-    </div>
-  </SitePage>
+    title="找不到这份成效"
+    code="not_found"
+    what="没有这份成效记录"
+    href="/ui/projects"
+    go="从项目里找"
+  />
 )
 
 // ---------- 任务页 ----------
@@ -513,20 +552,22 @@ export const ReportOutcomes: FC<{
   views: ReadonlyMap<string, OutcomeSummaryView>
 }> = ({ rows, views }) =>
   rows.length === 0 ? null : (
-    <section data-section="outcomes">
-      <h2>{REPORT_OUTCOMES_HEADING.replace(/：$/, '')}</h2>
-      <ul className="samples">
+    <Section title={REPORT_OUTCOMES_HEADING.replace(/：$/, '')} data-section="outcomes">
+      <ItemRows>
         {rows.map((r) => {
           const v = views.get(r.record)
           return (
-            <li key={r.record} data-outcome={r.record} data-verdict={r.verdict}>
-              <VerdictTag o={{ verdict: r.verdict, late: v?.late ?? false }} />{' '}
-              <a href={outcomePagePath(r.record)}>{r.title}</a>
-              {r.cut === undefined || v ? '' : `（${CUT_REASON_WORDS[r.cut].what}）`}
-              {v ? <span className="meta">{afterTag(v)}</span> : null}
-            </li>
+            <ItemRow
+              key={r.record}
+              data-outcome={r.record}
+              href={outcomePagePath(r.record)}
+              title={r.title}
+              status={<Verdict o={{ verdict: r.verdict, late: v?.late ?? false }} />}
+            >
+              {v ? afterTag(v) : r.cut === undefined ? null : CUT_REASON_WORDS[r.cut].what}
+            </ItemRow>
           )
         })}
-      </ul>
-    </section>
+      </ItemRows>
+    </Section>
   )

@@ -35,6 +35,7 @@ import type { PrincipalService } from '../principals/service.ts'
 import type { ProbeSourceResult } from '../probe/service.ts'
 import type { DailyReports } from '../reports/daily.ts'
 import type { CreateWorkspace } from '../workspaces/index.ts'
+import type { BoardRead } from './board-routes.tsx'
 import { friendlyMessage } from './error-text.ts'
 import {
   DATA_PUT_FORM_MAX_BYTES,
@@ -56,6 +57,7 @@ import {
   type Notice,
   PendingPage,
   type ProjectFormValues,
+  type ProjectModel,
   ProjectNotFoundPage,
   ProjectPage,
   type ProjectRow,
@@ -71,8 +73,10 @@ import {
   type SourceStateView,
   type WriterChoice,
 } from './source-views.tsx'
+import { readRoles, roleNames } from './task-reads.ts'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError } from './task-shared.tsx'
+import { waitingAsk } from './waiting-ask.ts'
 import { webWording } from './wording.tsx'
 
 /**
@@ -103,7 +107,7 @@ export interface SourcePagesDeps {
   >
   /** 再探一次（与 `POST /v1/sources/:id/probe` 同一个探测服务）；没接上时按钮提交返回说明。 */
   probe?: (id: string) => Promise<Result<ProbeSourceResult>>
-  ledger: Pick<LedgerStore, 'listSuggestions' | 'inboxItemProvenance'>
+  ledger: Pick<LedgerStore, 'listSuggestions' | 'inboxItemProvenance' | 'getTask'>
   principals?: Pick<PrincipalService, 'list'>
   /** 接入密钥明文文件的位置（登记表的同一个规则）：撤销后据此现查文件还在不在。 */
   keyFile: (keyId: string) => string
@@ -115,6 +119,8 @@ export interface SourcePagesDeps {
   reportTime?: () => string
   /** 决策成效（add-decision-outcomes 第 7 节）：项目页顶部与日报页的成效一节。没接上时不显示。 */
   outcomes?: Pick<OutcomePages, 'project' | 'report'>
+  /** 看板的取数：项目列表的件数、项目页的等你和进行中都从这里来，和看板是同一份。没接上时不显示。 */
+  board?: BoardRead
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
@@ -450,6 +456,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   ): Promise<SourcePageModel> => {
     const file = detail.source
     const names = await projectNames()
+    const roles = roleNames(await readRoles(deps.home), hide)
     // 标题、来源标记和采样必须来自同一份配置，不能在两次读取之间混入另一种来源。
     const source = file ? dataSourceOf(id, file) : null
     const status = stateOf(detail.status)
@@ -477,7 +484,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         last_used_at: k.last_used_at,
         revoked_at: k.revoked_at,
       })),
-      usedBy: detail.used_by,
+      usedBy: detail.used_by.map((u) => ({ ...u, name: roles.get(u.role) ?? u.role })),
       values: file ? valuesOf(file) : emptySourceForm(),
       writers: file ? await writerChoices(file.workspace) : [],
       problems: new Map(),
@@ -535,15 +542,22 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const listed = await deps.sources.list({ kind: 'user' })
     const sources = listed.ok ? listed.data.sources : []
     const pending = deps.ledger.listSuggestions({ state: 'pending' })
+    const cards = (await deps.board?.(null))?.cards
     const projects: ProjectRow[] = names.refs.map((ref) => {
       const mine = sources.filter((s) => s.workspace === ref)
+      const suggestions = pending.filter((s) => s.workspace === ref).length
+      const inColumn = (column: 'waiting_you' | 'doing') =>
+        cards?.filter((t) => t.workspace === ref && t.column === column).length ?? null
+      const waiting = inColumn('waiting_you')
       return {
         ref,
         name: names.plain(ref),
         sources: mine.length,
         failing: mine.filter((s) => s.status?.state === 'failing').length,
         interrupted: mine.filter((s) => s.status?.state === 'interrupted').length,
-        suggestions: pending.filter((s) => s.workspace === ref).length,
+        suggestions,
+        waiting: waiting === null ? null : waiting + suggestions,
+        doing: inColumn('doing'),
       }
     })
     return gate.page(
@@ -553,13 +567,36 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
           projects,
           notice: recall(c, '/projects'),
           broken: sources.filter((s) => s.name === null).map((s) => s.id),
-          latestReport: deps.reports?.latest()?.date ?? null,
           reports: deps.reports !== undefined,
-          reportTime: reportTime(),
         }}
       />,
     )
   })
+
+  /** 这个项目里等你的和进行中的任务，和看板上筛了这个项目时一样。 */
+  const projectTasks = async (ref: string): Promise<ProjectModel['tasks']> => {
+    if (!deps.board) return null
+    const { cards } = await deps.board(ref)
+    const base = (t: (typeof cards)[number]) => ({
+      id: t.id,
+      goal: t.goal,
+      who: t.who ?? t.assignee,
+      at: t.updated_at,
+      evidence_failed: t.evidence_failed,
+    })
+    return {
+      waiting: cards
+        .filter((t) => t.column === 'waiting_you')
+        .map((t) => ({
+          ...base(t),
+          ask: waitingAsk({
+            ...t,
+            blocked_reason: deps.ledger.getTask(t.id)?.blocked?.reason ?? null,
+          }),
+        })),
+      doing: cards.filter((t) => t.column === 'doing').map(base),
+    }
+  }
 
   const projectPage = async (c: Context, ref: string, name: string) => {
     const listed = await deps.sources.list({ kind: 'user' }, ref)
@@ -588,6 +625,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         model={{
           ref,
           name,
+          tasks: await projectTasks(ref),
           sources: sources.flatMap((s) =>
             s.name === null || s.origin === null || s.kind === null
               ? []

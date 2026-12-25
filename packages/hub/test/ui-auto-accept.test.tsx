@@ -333,10 +333,9 @@ test('日报页：自动完成的逐张列标题和入口，最多 10 条，写�
     ),
   )
   const section = html.slice(html.indexOf('data-report-auto="12"'))
-  expect([...section.matchAll(/href="\/ui\/tasks\/([^"]+)">([^<]+)</g)].map((m) => m[2])).toEqual([
-    'task-0',
-    ...ids.slice(1).map((id) => `标题 ${id}`),
-  ])
+  expect(
+    [...section.matchAll(/href="\/ui\/tasks\/([^"]+)"[^>]*>([^<]+)</g)].map((m) => m[2]),
+  ).toEqual(['task-0', ...ids.slice(1).map((id) => `标题 ${id}`)])
   expect(section).toContain('还有 2 张没列出')
   // 只写一次：命令行那一行不再出现在网页上。
   expect(html.split('自动完成 12 张')).toHaveLength(2)

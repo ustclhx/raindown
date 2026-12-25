@@ -115,6 +115,15 @@ const onceOf = (html: string, form: string) => {
   return v
 }
 
+/** 数据源页标题上面的状态。 */
+const stateOf = (html: string) => /<span data-state="(\w+)">/.exec(html)?.[1]
+/** 某一项下面的红字（`id` 是输入框的 id）；没有问题时是空的。 */
+const errorUnder = (html: string, id: string) =>
+  visibleText(new RegExp(`<p id="${id}-error"[^>]*>([\\s\\S]*?)</p>`).exec(html)?.[1] ?? '').trim()
+/** 折起来的外部内容都拿掉以后剩下的。 */
+const withoutExternal = (html: string) =>
+  html.replace(/<details [^>]*data-external=""[^>]*>[\s\S]*?<\/details>/g, '')
+
 const titleOf = (html: string) => /<title>([^<]*)<\/title>/.exec(html)?.[1] ?? ''
 
 /** 页面上显示的绝对时间（与页面同一个写法：本地年月日时分）。 */
@@ -190,11 +199,13 @@ describe('顶层导航', () => {
     const projects = navOf(board.html).find((n) => n.label === '项目')?.href as string
     expect(projects).toBe('/ui/projects')
     const list = await b.get(projects)
-    const projectHref = /<li data-project="ws\/demo"><a href="([^"]+)">/.exec(list.html)?.[1]
+    const projectHref = /<li data-project="ws\/demo"[\s\S]*?<a href="([^"]+)"/.exec(list.html)?.[1]
     expect(projectHref).toBe(PROJECT)
     const project = await b.get(projectHref as string)
     expect(crumbsOf(project.html)).toBe('项目 › 演示项目')
-    const sourceHref = /<li data-source="demo-site"><a href="([^"]+)">/.exec(project.html)?.[1]
+    const sourceHref = /<li data-source="demo-site"[\s\S]*?<a href="([^"]+)"/.exec(
+      project.html,
+    )?.[1]
     expect(sourceHref).toBe('/ui/sources/demo-site')
     const source = await b.get(sourceHref as string)
     expect(source.status).toBe(200)
@@ -224,9 +235,10 @@ describe('项目页与数据源页', () => {
     const page = await b.get('/ui/sources/demo-site')
     expect(page.status).toBe(200)
     const text = visibleText(page.html).replace(/\s+/g, ' ')
-    expect(page.html).toContain('class="state-line" data-state="interrupted"')
+    expect(stateOf(page.html)).toBe('interrupted')
+    expect(text).toContain('监测中断')
     expect(text.replace(/\s+/g, '')).toContain(
-      `监测中断：自${shownTime(lastAt)}起没收到新数据`.replace(/\s+/g, ''),
+      `自${shownTime(lastAt)}起没收到新数据`.replace(/\s+/g, ''),
     )
     expect(text).toContain('现在不知道好坏：不代表对方坏了，也不能当成正常。')
     expect(text).not.toContain('失败中')
@@ -235,7 +247,7 @@ describe('项目页与数据源页', () => {
     expect(text).not.toContain('停机')
     const list = await b.get('/ui/projects')
     expect(
-      /<li data-project="ws\/demo">[\s\S]*?data-count="interrupted">(\d+)</.exec(list.html)?.[1],
+      /<li data-project="ws\/demo"[\s\S]*?data-count="interrupted">(\d+)</.exec(list.html)?.[1],
     ).toBe('1')
     // 正向对照：确实还没到下一次探测，靶子没有被再访问。
     expect(t.requests.length).toBe(requestsBefore)
@@ -249,7 +261,7 @@ describe('项目页与数据源页', () => {
     expect((await h.user('/v1/sources/demo-site/probe', {})).status).toBe(200)
     const b = await browser(h)
     const failing = await b.get('/ui/sources/demo-site')
-    expect(failing.html).toContain('class="state-line" data-state="failing"')
+    expect(stateOf(failing.html)).toBe('failing')
     expect(visibleText(failing.html)).toContain('对方回了 500')
     // 改成要密钥但密钥库里没有：没测成，写本机原因，并说明不代表对方出了问题。
     await h.user('/v1/sources/demo-site', {
@@ -265,7 +277,7 @@ describe('项目页与数据源页', () => {
     })
     expect((await h.user('/v1/sources/demo-site/probe', {})).status).toBe(200)
     const local = await b.get('/ui/sources/demo-site')
-    expect(local.html).toContain('class="state-line" data-state="interrupted"')
+    expect(stateOf(local.html)).toBe('interrupted')
     expect(local.html).toContain('data-local-reason="secret_missing"')
     const text = visibleText(local.html)
     expect(text).toContain('取不到登记的密钥')
@@ -284,7 +296,9 @@ describe('项目页与数据源页', () => {
     })
     const b = await browser(h)
     const page = await b.get('/ui/sources/demo-site')
-    expect(page.html).toContain('<a href="/ui/roles/triage-bot">triage-bot</a> 的规则 site-down')
+    expect(page.html).toMatch(
+      /data-section="used-by"[\s\S]*?<a href="\/ui\/roles\/triage-bot"[\s\S]*?规则 site-down/,
+    )
     const refused = await b.post('/ui/sources/demo-site/remove', {})
     expect(refused.status).toBe(409)
     expect(refused.html).toContain('data-error-code="source_in_use"')
@@ -309,7 +323,7 @@ describe('项目页与数据源页', () => {
     const empty = await b.get('/ui/projects/demo-other')
     expect(empty.html).toContain('data-empty="sources"')
     expect(empty.html).toContain('data-action="new-source"')
-    expect(empty.html).toContain('data-empty="suggestions"')
+    expect(empty.html).toContain('data-empty="waiting"')
     await pushSource(h)
     const source = await b.get('/ui/sources/feed')
     expect(source.html).toContain('data-empty="data"')
@@ -341,8 +355,8 @@ describe('项目页与数据源页', () => {
     const bad = await b.post(`${PROJECT}/sources`, fields)
     expect(bad.status).toBe(422)
     expect(bad.html).toContain('value="官网"')
-    const days = bad.html.slice(bad.html.indexOf('data-field="retention_days"'))
-    expect(days.slice(0, days.indexOf('</div>'))).toContain('class="field-problems"')
+    expect(errorUnder(bad.html, 's-days')).not.toBe('')
+    expect(errorUnder(bad.html, 's-max')).toBe('')
     expect((await h.user('/v1/sources/site')).status).toBe(404)
     const good = await b.post(`${PROJECT}/sources`, { ...fields, retention_days: '7' })
     expect(good.status).toBe(303)
@@ -400,10 +414,9 @@ describe('数据源页的写入口', () => {
     const issued = await b.post('/ui/sources/feed/keys', { _once: once, note: '给日志系统' })
     expect(issued.status).toBe(200)
     expect(issued.cache).toBe('no-store')
-    const secret =
-      /<details class="secret" data-secret[^>]*>[\s\S]*?<pre class="cmd">([^<]+)<\/pre>/.exec(
-        issued.html,
-      )?.[1]
+    const secret = /<details [^>]*data-secret=""[^>]*>[\s\S]*?<pre [^>]*>([^<]+)<\/pre>/.exec(
+      issued.html,
+    )?.[1]
     expect(secret?.startsWith('fhk_')).toBe(true)
     const keys = (await h.user('/v1/sources/feed')).body.data.keys
     expect(keys.length).toBe(1)
@@ -411,7 +424,7 @@ describe('数据源页的写入口', () => {
     expect(issued.location).toBeNull()
     expect(h.logs.some((l) => l.includes(secret as string))).toBe(false)
     expect(issued.html.includes(`data-issued-key="${keys[0].id}"`)).toBe(true)
-    expect(issued.html.includes(`密钥编号 <code>${keys[0].id}</code>`)).toBe(true)
+    expect(issued.html).toMatch(new RegExp(`密钥编号</dt><dd[^>]*><code[^>]*>${keys[0].id}</code>`))
     // 同一个随机值再交（刷新、后退重发）：不再签发，也不再显示明文。
     const again = await b.post('/ui/sources/feed/keys', { _once: once, note: '给日志系统' })
     expect(again.status).toBe(200)
@@ -564,13 +577,13 @@ describe('数据源页的写入口', () => {
     expect(put.status).toBe(200)
     const b = await browser(h)
     const page = await b.get('/ui/sources/news')
-    expect(page.html.includes('class="state-line" data-state="failing"')).toBe(true)
+    expect(stateOf(page.html)).toBe('failing')
     // 对象名只出现在标了"外部内容"的折叠区里。
-    const outside = page.html.replace(/<details class="external"[\s\S]*?<\/details>/g, '')
+    const outside = withoutExternal(page.html)
     expect(page.html.includes(mark)).toBe(true)
     expect(outside.includes(mark)).toBe(false)
-    expect(page.html.includes('<summary>外部内容：对象名</summary>')).toBe(true)
-    expect(page.html.includes('<summary>外部内容：原文</summary>')).toBe(true)
+    expect(page.html).toMatch(/外部内容：对象名<\/summary>/)
+    expect(page.html).toMatch(/外部内容：原文<\/summary>/)
     // 手改来源：旧采样不再算数，对象名不再显示。
     handEditSource(home, 'news', { name: '推送 news', workspace: WS, origin: 'internal' })
     const after = await b.get('/ui/sources/news')
@@ -580,7 +593,7 @@ describe('数据源页的写入口', () => {
     await h.clock.advance(7 * 86400000)
     const expired = await (await browser(h)).get('/ui/sources/news')
     expect(expired.html.includes(mark)).toBe(false)
-    expect(expired.html.includes('data-state="no_data"')).toBe(true)
+    expect(stateOf(expired.html)).toBe('no_data')
   })
 
   test('每个新表单的跨站提交都被拒，什么也没变；同源的正向对照成功', async () => {
@@ -702,9 +715,7 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     const day = dayOf(h.clock.now())
     const b = await browser(h)
 
-    // 还没有日报：项目列表写明，项目页最近 7 天为空；今天的日报页现算到此刻。
     // 已有装好那天的一份（资料不足）；今天的日报页现算到此刻。
-    expect((await b.get('/ui/projects')).html).toContain(`href="/ui/reports/${shift(day, -1)}"`)
     // 导航里的"日报"打开最近的一份。
     const latest = await fetch(`${h.hub.url}/ui/reports`, {
       headers: { Cookie: b.cookie },
@@ -719,11 +730,8 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
 
     await nextMorning(h)
     const list = await b.get('/ui/projects')
-    const link = /<a class="btn secondary" href="(\/ui\/reports\/[0-9-]+)">日报<\/a>/.exec(
-      list.html,
-    )?.[1]
-    expect(link).toBe(`/ui/reports/${day}`)
-    const report = await b.get(link as string)
+    expect(list.html).toMatch(/<a href="\/ui\/reports"[^>]*aria-label="日报"/)
+    const report = await b.get(`/ui/reports/${day}`)
     expect(report.status).toBe(200)
     expect(titleOf(report.html)).toBe(`${day} 日报 · Raindown`)
     expect(crumbsOf(report.html)).toBe(`日报 › ${day}`)
@@ -735,8 +743,8 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
       `${day} 这一天一切正常：监测了 1 个数据源共 2 次，都正常；自动化没有开任务；没有在等你的事。`,
     )
     // 按项目分节：ws/demo 一节，锚点给项目页用；数据源行链接到数据源页。
-    expect(report.html).toContain('<section id="project-demo" data-project="ws/demo">')
-    expect(report.html).toContain('<a href="/ui/sources/feed">推送 feed</a>')
+    expect(report.html).toMatch(/<section id="project-demo"[^>]* data-project="ws\/demo">/)
+    expect(report.html).toMatch(/<a href="\/ui\/sources\/feed"[^>]*>推送 feed<\/a>/)
     expect(visibleText(report.html)).toContain('收到 2 条')
     // 项目页：最近 7 天日报里有这一天，链到这一节。
     expect((await b.get(PROJECT)).html).toContain(`href="/ui/reports/${day}#project-demo"`)
@@ -781,23 +789,24 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     const report = await b.get(`/ui/reports/${day}`)
     expect(report.status).toBe(200)
     const row = (id: string) =>
-      new RegExp(`<li data-source="${id}"[^>]*>([\\s\\S]*?)</li>`).exec(report.html)?.[1] ?? ''
+      new RegExp(`<li data-source="${id}"[\\s\\S]*?</li>`).exec(report.html)?.[0] ?? ''
     const feed = row('feed')
-    expect(feed).toContain('<a href="/ui/sources/feed">下单日志</a>')
+    expect(feed).toMatch(/<a href="\/ui\/sources\/feed"[^>]*>下单日志<\/a>/)
     expect(visibleText(feed)).toContain('标识 feed')
-    expect(feed).toContain('class="meta state" data-state="failing"')
+    expect(feed).toContain('data-state="failing"')
+    expect(feed).toMatch(/text-destructive[^>]*>收到 2 条，其中 1 条是失败/)
     const gone = row('gone')
-    expect(gone).toContain('<a href="/ui/sources/gone">gone</a>')
+    expect(gone).toMatch(/<a href="\/ui\/sources\/gone"[^>]*>gone<\/a>/)
     expect(visibleText(gone).includes('标识')).toBe(false)
     expect(gone.includes('data-state="failing"')).toBe(false)
   })
 
-  test('还没有日报：项目列表写明还没有，项目页最近 7 天写明还没有', async () => {
+  test('还没有日报：日报页写明还没有，项目页最近 7 天写明还没有', async () => {
     const h = await hubAt(await dataHome(roots))
     const b = await browser(h)
-    expect(visibleText((await b.get('/ui/projects')).html)).toContain(
-      '日报：还没有日报。每天 08:30 会算出前一天的一份。',
-    )
+    const none = visibleText((await b.get('/ui/reports')).html)
+    expect(none).toContain('还没有日报')
+    expect(none).toContain('每天 08:30 生成前一天的日报。')
     expect((await b.get(PROJECT)).html).toContain('data-empty="reports"')
   })
 
@@ -827,12 +836,12 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     const api = await h.user('/v1/inbox')
     expect(JSON.stringify(api.body)).toContain(`- feed（${WS}）：`)
     expect(report.html).toContain('data-reasons')
-    const invalid = /<section data-section="invalid-sources">([\s\S]*?)<\/section>/.exec(
+    const invalid = /<section [^>]*data-section="invalid-sources"[^>]*>([\s\S]*?)<\/section>/.exec(
       report.html,
     )
     expect(invalid).not.toBeNull()
     expect(visibleText(invalid?.[1] ?? '').replace(/\s+/g, '')).toContain(
-      'broken：设置有问题，读不出来，没法知道这一天监测得怎样；请先改好设置',
+      'broken设置有问题，读不出来，没法知道这一天监测得怎样；请先改好设置',
     )
     // 读不出来的不归任何项目。
     const project = /<section id="project-demo"[\s\S]*?<\/section>/.exec(report.html)?.[0] ?? ''
@@ -886,7 +895,7 @@ describe('网页与服务的边界', () => {
     const edit = await b.post('/ui/sources/feed', fields)
     expect([add.status, edit.status]).toEqual([422, 422])
     expect([add, edit].some((r) => r.html.includes(mark))).toBe(false)
-    expect(visibleText(edit.html)).toContain('保留 7 天')
+    expect(visibleText(edit.html).replace(/\s+/g, ' ')).toContain('保留 7 天')
     const valid = {
       ...fields,
       authorization: 'secret://ops/key',
@@ -948,13 +957,11 @@ describe('网页与服务的边界', () => {
       samples: [{ text: `${mark}\u202e<tag>`, fields: { item: `${mark}\u202e` }, status: 'ok' }],
     })
     const page = (await b.get(path)).html
-    expect(page.includes('data-state="ok"')).toBe(true)
+    expect(stateOf(page)).toBe('ok')
     expect(page.includes(`${mark}&lt;tag&gt;`) && !page.includes('\u202e')).toBe(true)
     const bad = await b.post(`${path}/upload`, { _once: onceOf(page, 'upload'), lines: mark })
     expect(bad.status).toBe(422)
-    expect(
-      bad.html.replace(/<details class="external"[^>]*>[\s\S]*?<\/details>/g, '').includes(mark),
-    ).toBe(false)
+    expect(withoutExternal(bad.html).includes(mark)).toBe(false)
   })
 })
 

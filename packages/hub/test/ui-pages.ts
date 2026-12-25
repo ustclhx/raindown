@@ -295,6 +295,7 @@ export const PAGES: UiPage[] = [
     ['projects', 'GET /ui/projects', page('/ui/projects')],
     ['project-new', 'GET /ui/projects/new', page('/ui/projects/new')],
     ['project', 'GET /ui/projects/:id', page('/ui/projects/product-res')],
+    ['project-empty', 'GET /ui/projects/:id', page('/ui/projects/global')],
     ['project-missing', 'GET /ui/projects/:id', page('/ui/projects/nope')],
     [
       'source-new',
@@ -328,6 +329,7 @@ export const PAGES: UiPage[] = [
   ]),
   ...pages('2.3', '日报', [
     ['report', 'GET /ui/reports/:date', page(`/ui/reports/${dec(21)}`)],
+    ['report-empty', 'GET /ui/reports/:date', page(`/ui/reports/${dec(10)}`)],
     ['report-missing', 'GET /ui/reports/:date', page('/ui/reports/nope')],
     [
       'report-none',

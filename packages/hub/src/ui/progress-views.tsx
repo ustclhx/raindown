@@ -226,9 +226,9 @@ export const TaskProgressSection: FC<{ progress: TaskProgress; now: number }> = 
 export const ReportProgressLines: FC<{ report: DailyReport }> = ({ report }) => {
   const lines = reportProgressLines(report.progress)
   return lines.length === 0 ? null : (
-    <div data-report-progress>
+    <div data-report-progress="">
       <p>{REPORT_PROGRESS_HEADING}</p>
-      <ul>
+      <ul className="flex list-disc flex-col gap-1 pt-1 pl-4">
         {lines.map((line) => (
           <li key={line}>{line}</li>
         ))}

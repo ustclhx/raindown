@@ -20,19 +20,33 @@ import {
   reportTailLines,
   reportUnansweredNote,
 } from '@raindown/core'
-import { EmptyState, PageBody, sectionCrumb } from '@raindown/ui'
-import type { FC } from 'react'
+import {
+  Alert,
+  ButtonLink,
+  EmptyState,
+  ItemRow,
+  ItemRows,
+  MetaLine,
+  PageBody,
+  PageHeader,
+  Section,
+  sectionCrumb,
+  TextLink,
+} from '@raindown/ui'
+import type { FC, ReactNode } from 'react'
 import { BOTS_ANCHOR, botHref } from './bot-views.tsx'
 import { ReportOutcomes } from './outcome-views.tsx'
 import { KB_PATROL } from './page.tsx'
 import { ReportProgressLines } from './progress-views.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { SitePage } from './shell.tsx'
+import { MissingPage, Quiet } from './source-parts.tsx'
 import { reportAnchor, sourceHref } from './source-views.tsx'
 import { external, taskHref } from './task-shared.tsx'
 
 /**
- * 日报页 `/ui/reports/<日期>`（add-observations-and-triage D16、D18）：按项目分节显示程序算出的日报。
+ * 日报页 `/ui/reports/<日期>`（add-observations-and-triage D16、D18）：先是总的一句，再是自动完成的和成效，
+ * 然后是任务、知识和 bot，最后按项目列数据源。
  *
  * 文字全部取自核心的日报函数（`reportHeadline`、`reportSourceSummary` 等），与收件箱条目、
  * `raindown report show` 同一套说法；页面只负责分节和链接。日报里没有外部原文（只有计数、编号、时间段和对象摘要）。
@@ -74,93 +88,122 @@ function byProject(sources: readonly DailyReportSource[]): [string, DailyReportS
   return [...groups].sort(([a], [b]) => a.localeCompare(b))
 }
 
-/** 数据源写现在的名字，后面小字带标识；已删或读不出（没有名字）时只写标识。 */
-const SourceLabel: FC<{ id: string; names: ReadonlyMap<string, string> }> = ({ id, names }) => {
-  const name = names.get(id)
-  return name === undefined ? (
-    <a href={sourceHref(id)}>{id}</a>
-  ) : (
-    <>
-      <a href={sourceHref(id)}>{name}</a> <span className="sid">标识 {id}</span>
-    </>
+/** 一个数据源这一天的情况：写现在的名字，后面小字带标识；已删或读不出（没有名字）时只写标识。 */
+const SourceDay: FC<{ s: DailyReportSource; date: string; name: string | undefined }> = ({
+  s,
+  date,
+  name,
+}) => {
+  const failed = hasFailures(s)
+  const summary = reportSourceSummary(s)
+  const notes = reportSourceNotes(s, date)
+  return (
+    <ItemRow
+      data-source={s.id}
+      data-kind={s.kind}
+      data-state={failed ? 'failing' : undefined}
+      href={sourceHref(s.id)}
+      title={name ?? s.id}
+      problem={failed ? summary : undefined}
+      meta={<MetaLine more={[KIND_TEXT[s.kind], name === undefined ? null : `标识 ${s.id}`]} />}
+    >
+      {failed && notes.length === 0 ? null : (
+        <>
+          {failed ? null : <p>{summary}</p>}
+          {notes.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </>
+      )}
+    </ItemRow>
   )
 }
 
 const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model, report: r }) => {
   const head = reportHeadline(r, { today: model.today })
   const directoryUnavailable = r.insufficient && !r.sources.some((s) => s.insufficient)
+  const clear = reportAllClear(r)
   return (
     <>
-      <section data-section="summary" data-all-clear={reportAllClear(r) ? 'true' : undefined}>
-        <p className="report-headline">{head.text}</p>
-        {head.reasons.length > 0 ? (
-          <ul data-reasons>
-            {head.reasons.map((x) => (
-              <li key={x}>{x}</li>
-            ))}
-          </ul>
-        ) : null}
-        {directoryUnavailable ? (
-          <p data-directory-unavailable>{REPORT_DIRECTORY_UNAVAILABLE_TEXT}</p>
-        ) : null}
-      </section>
+      <div data-section="summary" data-all-clear={clear ? 'true' : undefined}>
+        <Alert variant={clear ? 'done' : r.attention ? 'waiting' : 'info'} title={head.text}>
+          {head.reasons.length > 0 || directoryUnavailable ? (
+            <>
+              {head.reasons.length > 0 ? (
+                <ul data-reasons="" className="flex list-disc flex-col gap-1 pt-1 pl-4">
+                  {head.reasons.map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {directoryUnavailable ? (
+                <p data-directory-unavailable="">{REPORT_DIRECTORY_UNAVAILABLE_TEXT}</p>
+              ) : null}
+            </>
+          ) : null}
+        </Alert>
+      </div>
 
-      {byProject(r.sources).map(([ref, rows]) => (
-        <section key={ref} id={reportAnchor(ref)} data-project={ref}>
-          <h2>{model.projects.of(ref)}</h2>
-          <p className="meta">{new Set(rows.map((s) => s.id)).size} 个数据源</p>
-          <ul className="samples">
-            {rows.map((s) => (
-              <li key={s.id} data-source={s.id} data-kind={s.kind}>
-                <SourceLabel id={s.id} names={model.names} />
-                <span
-                  className={hasFailures(s) ? 'meta state' : 'meta'}
-                  data-state={hasFailures(s) ? 'failing' : undefined}
-                >
-                  {KIND_TEXT[s.kind]} · {reportSourceSummary(s)}
-                </span>
-                {reportSourceNotes(s, r.date).map((line) => (
-                  <span key={line} className="meta report-note">
-                    {line}
-                  </span>
-                ))}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+      <AutoAccepted report={r} titles={model.titles} questions={model.questions} />
+      <ReportOutcomes rows={r.outcomes ?? []} views={model.outcomes} />
+
+      <Section title="任务、知识和 bot" data-section="tail">
+        <div className="flex flex-col gap-3 text-body wrap-anywhere">
+          {reportTailLines(r, null).map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+          <KnowledgeLine report={r} />
+          <BotsLines report={r} />
+          <ReportProgressLines report={r} />
+        </div>
+      </Section>
 
       {r.invalid_sources.length > 0 ? (
-        <section data-section="invalid-sources">
-          <h2>设置读不出来的数据源</h2>
-          <ul>
+        <Section title="设置读不出来的数据源" data-section="invalid-sources">
+          <ItemRows>
             {r.invalid_sources.map((id) => (
-              <li key={id} data-invalid-source={id}>
-                <SourceLabel id={id} names={model.names} />：
-                {reportInvalidSourceText({ today: model.today })}
-              </li>
+              <ItemRow
+                key={id}
+                data-invalid-source={id}
+                href={sourceHref(id)}
+                title={model.names.get(id) ?? id}
+                problem={reportInvalidSourceText({ today: model.today })}
+                meta={model.names.has(id) ? <MetaLine more={[`标识 ${id}`]} /> : null}
+              />
             ))}
-          </ul>
-        </section>
+          </ItemRows>
+        </Section>
       ) : null}
 
-      <section data-section="tail">
-        <h2>自动化、任务和等你的事</h2>
-        {reportTailLines(r, null).map((line) => (
-          <p key={line}>{line}</p>
-        ))}
-        <AutoAccepted report={r} titles={model.titles} questions={model.questions} />
-        <KnowledgeLine report={r} />
-        <BotsLines report={r} />
-        <ReportProgressLines report={r} />
-      </section>
-
-      <ReportOutcomes rows={r.outcomes ?? []} views={model.outcomes} />
+      {byProject(r.sources).map(([ref, rows]) => (
+        <Section
+          key={ref}
+          id={reportAnchor(ref)}
+          data-project={ref}
+          title={model.projects.of(ref)}
+          action={
+            <span className="text-note text-muted-foreground">
+              {new Set(rows.map((s) => s.id)).size} 个数据源
+            </span>
+          }
+        >
+          <ItemRows>
+            {rows.map((s) => (
+              <SourceDay
+                key={`${s.id}/${s.kind}`}
+                s={s}
+                date={r.date}
+                name={model.names.get(s.id)}
+              />
+            ))}
+          </ItemRows>
+        </Section>
+      ))}
     </>
   )
 }
 
-/** 自动完成的任务（add-auto-accept D6）：几张，逐张列标题和入口；一张都没有时不写。 */
+/** 自动完成的任务（add-auto-accept D6）：几张，逐张列标题和入口，在任务页退回；一张都没有时不写。 */
 const AutoAccepted: FC<{
   report: DailyReport
   titles: ReadonlyMap<string, string>
@@ -169,36 +212,36 @@ const AutoAccepted: FC<{
   const auto = reportAutoAccepted(report)
   if (auto === null) return null
   return (
-    <div data-report-auto={String(auto.count)}>
-      <p>
-        自动完成 {auto.count}{' '}
-        张，没有经过你确认。发现不对，打开任务查看当前状态，可退回时请写明原因。
-      </p>
-      <ul>
-        {auto.tasks.map((id) => {
-          const note = reportUnansweredNote(report, id)
-          const q = questions.get(id)
-          return (
-            <li key={id}>
-              <a href={taskHref(id)}>{titles.get(id) || id}</a>
-              {note === null ? null : (
-                <div data-report-unanswered={id}>
-                  {note}
-                  {q === undefined ? null : q.external ? (
-                    external(true, <p>{reportQuestionText(q)}</p>)
-                  ) : (
-                    <>：{reportQuestionText(q)}</>
-                  )}
-                </div>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-      {auto.more > 0 ? <p>还有 {auto.more} 张没列出。</p> : null}
-    </div>
+    <Section title={`自动完成 ${auto.count} 张`} data-report-auto={String(auto.count)}>
+      <Quiet>没有经过你确认。发现不对，打开任务看现在的状态，能退回的写明原因退回。</Quiet>
+      <ItemRows>
+        {auto.tasks.map((id) => (
+          <ItemRow key={id} href={taskHref(id)} title={titles.get(id) || id}>
+            <Unanswered note={reportUnansweredNote(report, id)} id={id} q={questions.get(id)} />
+          </ItemRow>
+        ))}
+      </ItemRows>
+      {auto.more > 0 ? <Quiet>还有 {auto.more} 张没列出。</Quiet> : null}
+    </Section>
   )
 }
+
+/** bot 提过问、没等到回答就交了的那句注明和那一问。 */
+const Unanswered: FC<{ note: string | null; id: string; q: ReportTaskQuestion | undefined }> = ({
+  note,
+  id,
+  q,
+}) =>
+  note === null ? null : (
+    <div data-report-unanswered={id} className="text-waiting-text">
+      {note}
+      {q === undefined ? null : q.external ? (
+        external(true, <p>{reportQuestionText(q)}</p>)
+      ) : (
+        <>：{reportQuestionText(q)}</>
+      )}
+    </div>
+  )
 
 /**
  * 日报的"知识"一行（add-reviewed-knowledge D12）：各类问题的条数，链到知识页"需要整理"。说法取自核心同一个函数，
@@ -210,7 +253,7 @@ export const KnowledgeLine: FC<{ report: DailyReport }> = ({ report }) => {
     return (
       <p data-report-knowledge="unknown">
         知识库：这份日报没有统计知识库（当时读不到，或还没启用），不知道当时有没有问题。
-        <a href={KB_PATROL}>查看现在需要整理的内容</a>。
+        <TextLink href={KB_PATROL}>查看现在需要整理的内容</TextLink>。
       </p>
     )
   }
@@ -223,10 +266,10 @@ export const KnowledgeLine: FC<{ report: DailyReport }> = ({ report }) => {
       {tail && line.endsWith(tail) ? line.slice(0, -tail.length) : line}
       {truncated ? (
         <>
-          <a href={KB_PATROL}>请到知识页“需要整理”查看</a>。
+          <TextLink href={KB_PATROL}>请到知识页“需要整理”查看</TextLink>。
         </>
       ) : listed ? (
-        <a href={KB_PATROL}>具体是哪些，到知识页“需要整理”看</a>
+        <TextLink href={KB_PATROL}>具体是哪些，到知识页“需要整理”看</TextLink>
       ) : null}
     </p>
   )
@@ -242,16 +285,16 @@ const BotsLines: FC<{ report: DailyReport }> = ({ report }) => {
     <div data-report-bots={report.bots?.read ? 'read' : 'unread'}>
       <p>
         {linked ? head.slice(0, -REPORT_BOTS_PAGE_TEXT.length) : head}
-        {linked ? <a href={BOTS_ANCHOR}>去“bot 的存档”看</a> : null}
+        {linked ? <TextLink href={BOTS_ANCHOR}>去“bot 的存档”看</TextLink> : null}
       </p>
       {lines.length > 0 ? (
-        <ul>
+        <ul className="flex list-disc flex-col gap-1 pt-1 pl-4">
           {lines.map((line, i) => {
             const alert = report.bots?.read ? report.bots.new[i] : undefined
             const who = alert ? reportBotWho(alert) : ''
             return (
               <li key={line}>
-                {alert ? <a href={botHref(alert.bot)}>{who}</a> : null}
+                {alert ? <TextLink href={botHref(alert.bot)}>{who}</TextLink> : null}
                 {line.slice(who.length)}
               </li>
             )
@@ -265,45 +308,58 @@ const BotsLines: FC<{ report: DailyReport }> = ({ report }) => {
 /** 没列全时日报正文末尾的半句（网页换成链接）。 */
 const TRUNCATED_TAIL = '请到知识页看。'
 
+const DayLink: FC<{ date: string; day: 'prev' | 'next'; children: ReactNode }> = ({
+  date,
+  day,
+  children,
+}) => (
+  <ButtonLink href={`/ui/reports/${date}`} data-day={day}>
+    {children}
+  </ButtonLink>
+)
+
 export const ReportPage: FC<{ model: ReportPageModel }> = ({ model }) => (
   <SitePage
     current="reports"
     title={model.date}
     tabTitle={`${model.date} 日报`}
     crumbs={[sectionCrumb('reports')]}
-  >
-    <div data-legacy="" className="task-page report-page" data-report={model.date}>
-      <h1>
-        {model.date} 日报{model.today ? '（今天到现在）' : ''}
-      </h1>
-      <p className="lead-actions report-days" data-report-days>
+    actions={
+      <>
         {model.prev ? (
-          <a className="btn secondary small" href={`/ui/reports/${model.prev}`} data-day="prev">
-            前一天 {model.prev}
-          </a>
+          <DayLink date={model.prev} day="prev">
+            前一天
+          </DayLink>
         ) : null}
         {model.next ? (
-          <a className="btn secondary small" href={`/ui/reports/${model.next}`} data-day="next">
-            后一天 {model.next}
-          </a>
+          <DayLink date={model.next} day="next">
+            后一天
+          </DayLink>
         ) : null}
-      </p>
+      </>
+    }
+  >
+    <PageBody>
+      <PageHeader title={`${model.date} 日报${model.today ? '（今天到现在）' : ''}`} />
       {model.report ? (
         <ReportBody model={model} report={model.report} />
       ) : (
-        <section data-section="summary">
-          <p className="empty-note" data-empty="report">
-            这一天没有日报。每天 {model.reportTime}{' '}
-            会算出前一天的一份；装好之前的日子，或者这一天的日报还没算出来时，就没有。
-          </p>
-          {model.latest ? (
-            <p>
-              <a href={`/ui/reports/${model.latest}`}>看最近的一份（{model.latest}）</a>
-            </p>
-          ) : null}
-        </section>
+        <EmptyState
+          kind="empty"
+          data-empty="report"
+          title="这一天没有日报"
+          action={
+            model.latest ? (
+              <ButtonLink href={`/ui/reports/${model.latest}`}>
+                看最近的一份（{model.latest}）
+              </ButtonLink>
+            ) : null
+          }
+        >
+          每天 {model.reportTime} 生成前一天的日报。
+        </EmptyState>
       )}
-    </div>
+    </PageBody>
   </SitePage>
 )
 
@@ -319,22 +375,14 @@ export const NoReportPage: FC<{ reportTime: string }> = ({ reportTime }) => (
 )
 
 export const ReportNotFoundPage: FC = () => (
-  <SitePage
+  <MissingPage
     current="reports"
-    title="找不到"
-    tabTitle="找不到这份日报"
-    crumbs={[sectionCrumb('reports')]}
+    title="找不到这份日报"
+    code="invalid_arguments"
+    what="网址里的日期不对"
+    href="/ui/reports"
+    go="打开最近的日报"
   >
-    <div data-legacy="" className="task-page">
-      <h1>找不到这份日报</h1>
-      <div className="page-error" role="alert" data-error-code="invalid_arguments">
-        <p>
-          地址里的日期不对，要写成 2026-12-22 这样。请从日报页打开最近的一份，再翻到要看的那天。
-        </p>
-      </div>
-      <p>
-        <a href="/ui/reports">打开最近的日报</a>
-      </p>
-    </div>
-  </SitePage>
+    日期要写成 2026-12-22 这样。
+  </MissingPage>
 )

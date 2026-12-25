@@ -369,7 +369,9 @@ test('日报页：逐处列出，链到角色页的存档一节；没有这一�
   const html = page(report)
   expect(webWordingProblems(html)).toEqual([])
   expect(html).toContain('href="/ui/roles#bots"')
-  expect(html).toContain('<a href="/ui/bots/demo-bot">示例机器人（demo-bot）</a>的 MEMORY.md')
+  expect(html).toMatch(
+    /<a href="\/ui\/bots\/demo-bot"[^>]*>示例机器人（demo-bot）<\/a>的 MEMORY\.md/,
+  )
   expect(mainOf(html)).not.toContain('<img')
   expect(visibleText(html)).toContain('MEMORY.md')
 })
