@@ -722,9 +722,8 @@ describe('8.3 混合账本、重启与重建', () => {
     const retryManaged = await cli('task', 'create', '--file', managedFile)
     expect(retryManaged.exit).toBe(0)
     expect(retryManaged.doc.data.task.id).toBe(managed)
-    // 网页会话不跨重启：重新登录后，把重启前那张新建表单（同一个幂等键）再提交一次。
-    const relogged = await browser()
-    const retryWeb = await relogged.submit(newPage, '/ui/tasks', webValues)
+    // 网页登录跨重启有效：不重新登录，把重启前那张新建表单（同一个幂等键）再提交一次。
+    const retryWeb = await web.submit(newPage, '/ui/tasks', webValues)
     expect(retryWeb.posted).toBe(303)
     expect(retryWeb.url.pathname).toBe(`/ui/tasks/${webTask}`)
     expect(store().listTasks({ limit: -1 })).toHaveLength(count)

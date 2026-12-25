@@ -616,21 +616,22 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   )
 }
 
-/** 没有有效会话时的页面：只提示登录，不包含任何条目。 */
-export const LoginPage: FC<{ reason: 'missing' | 'invalid' }> = ({ reason }) => (
+const LOGIN_TEXT = {
+  missing: ['请运行 raindown ui 登录', '这个页面只对本机已登录的浏览器开放。'],
+  not_done: ['刚才的操作没有生效', '登录已失效，请登录后再做一次。'],
+  invalid: ['登录链接无效或已过期', '登录链接只能使用一次，并在 60 秒后失效。'],
+} as const
+
+/** 没有有效会话时的页面：只提示登录，不包含任何条目。`not_done`：提交了操作，但没有登录。 */
+export const LoginPage: FC<{ reason: keyof typeof LOGIN_TEXT }> = ({ reason }) => (
   <Shell title="登录 · Raindown">
     <body className="center">
       <main className="login">
         <span className="logo big" aria-hidden="true" />
-        <h1>{reason === 'invalid' ? '登录链接无效或已过期' : '请运行 raindown ui 登录'}</h1>
-        <p>
-          {reason === 'invalid'
-            ? '登录链接只能使用一次，并在 60 秒后失效。'
-            : '这个页面只对本机已登录的浏览器开放。'}
-        </p>
+        <h1>{LOGIN_TEXT[reason][0]}</h1>
+        <p>{LOGIN_TEXT[reason][1]}</p>
         <p>在终端中运行下面的命令，它会生成一次性登录链接并在浏览器中打开：</p>
         <pre className="cmd">raindown ui</pre>
-        <p className="fine">Raindown 重启后需要重新登录。</p>
       </main>
     </body>
   </Shell>

@@ -498,8 +498,14 @@ creatable_by:
    中枢只在内存中保存它的 sha256 摘要，60 秒内有效、只能使用一次（无论成功与否，提交即作废）。
 2. `raindown ui` 打开 `http://127.0.0.1:<端口>/ui/login?code=...`（macOS 用 `open`；`--print` 只输出链接）。
 3. `/ui/login` 校验登录码，写入会话 cookie `raindown_ui_session`（HttpOnly、SameSite=Strict、Path=/ui、
-   Max-Age 7 天），303 跳转到 `/ui`，登录码不留在地址栏与历史记录中。会话同样只在内存中保存摘要；
-   **中枢重启后会话全部失效，需要重新运行 `raindown ui`**。
+   Max-Age 7 天），303 跳转到原来那一页（没有就到 `/ui`），登录码不留在地址栏与历史记录中。
+4. 会话的 sha256 摘要和到期时间存在 `state/ui-sessions.json`（0600），**中枢重启后会话继续有效**，到期或退出为止；
+   退出时立即作废并从文件里去掉。文件没有、坏了或读不了时当作没有登录，重新运行 `raindown ui` 即可。登录码不落盘，重启后作废。
+
+没有有效会话时，页面返回登录页，并把要回的地址记进 cookie `raindown_ui_return`（HttpOnly、SameSite=Strict、
+Path=/ui/login、1 小时，登录成功后清除）：打开页面时是它自己，提交表单时是表单所在的页面（取自 `Referer`）。
+记的时候和跳转之前都要核对：只认 `/ui/` 下实际有的页面，外站、`//` 开头、接口片段和登录页本身都不收，不合要求就到 `/ui`。
+提交没有登录时，登录页写明"刚才的操作没有生效"；登录后只回到那一页，不会自动重做操作。
 
 | 接口 | 无会话 | 有效会话 | 额外校验 |
 |---|---|---|---|
@@ -508,7 +514,7 @@ creatable_by:
 | `GET /ui/login?code=` | 登录码无效或过期：401 | — | Host |
 | `GET /ui/items`（局部刷新片段） | 401 | 片段 | Host |
 | `POST /ui/items/:id/act` | 401 | 以 `user`、`via: web` 调用收件箱操作 | Host、Origin |
-| 其他页面的提交（任务、角色、知识等） | 401 | 以 `user`、`via: web` 执行 | Host、Origin |
+| 其他页面的提交（任务、角色、知识等） | 401，写明操作没有生效 | 以 `user`、`via: web` 执行 | Host、Origin |
 | `POST /ui/logout` | 303 | 撤销会话并清除 cookie | Host、Origin |
 | `GET /ui/static/*`（脚本、样式、图标） | ✓ | ✓ | Host |
 

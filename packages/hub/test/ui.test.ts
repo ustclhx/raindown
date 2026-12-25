@@ -12,6 +12,7 @@ import {
   LOGIN_CODE_TTL_MS,
   SESSION_COOKIE,
   SESSION_TTL_MS,
+  uiSessionsPath,
 } from '../src/index.ts'
 import { anyRole, contractInput, must, tempLedger } from './ledger-helpers.ts'
 import { authHeaders, FakeClock } from './server-fixtures.ts'
@@ -43,7 +44,7 @@ async function setup() {
   const reactor = createInboxReactor({ ledger: store })
   reactor.start()
   const inbox = { ledger: store, tasks, home: dir }
-  const sessions = createUiSessions({ now: clock.now })
+  const sessions = createUiSessions({ path: uiSessionsPath(dir), now: clock.now })
   const app = createHubApp({
     token: 'x'.repeat(43),
     mount: [
