@@ -62,7 +62,6 @@ const OLD_PAGES = [
   // 2.7
   'inbox',
   'suggestion',
-  'message',
   'login',
 ]
 

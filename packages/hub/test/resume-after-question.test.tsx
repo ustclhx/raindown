@@ -475,12 +475,12 @@ describe('日报', () => {
     expect(asked).toMatchObject({ count: 1, external: true })
     expect(asked?.text).not.toContain('\u202e')
     const daily = (await page(e, `/ui/reports/${(await e.reports.today()).date}`)).html
-    const folded = /<details class="external"[\s\S]*?<\/details>/.exec(daily)?.[0]
+    const folded = /<div data-external="true"><details[\s\S]*?<\/details><\/div>/.exec(daily)?.[0]
     expect(folded).toContain('照这个做吗？')
     expect(daily.replace(folded ?? '', '')).not.toContain('照这个做吗？')
     const { html } = await page(e, `/ui/tasks/${t.id}`)
     const section = html.split('data-section="resumed"')[1]?.split('</section>')[0]
-    expect(section).toContain('<details class="external"')
+    expect(section).toContain('<div data-external="true"><details')
   })
 
   test('标题和那一问显示前再遮一遍：藏着零宽字符的、提问之后才登记的、正好在截断处的都不露', async () => {

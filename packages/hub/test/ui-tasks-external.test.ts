@@ -44,7 +44,7 @@ async function setup() {
 
 /** 去掉全部折叠块之后剩下的页面。 */
 const outsideFolds = (html: string) =>
-  html.replace(/<details class="external" data-external="true">[\s\S]*?<\/details>/g, '')
+  html.replace(/<div data-external="true"><details[\s\S]*?<\/details><\/div>/g, '')
 
 describe('带外部内容的任务（D12）', () => {
   test('能读外部内容的角色提的问题：本人页面上折叠并标明来自外部，点开能看到原文；看板卡片标"含外部内容"', async () => {
