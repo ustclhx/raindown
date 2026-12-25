@@ -9,8 +9,6 @@ import ts from 'typescript'
  */
 
 const ROOT = join(import.meta.dir, '..', '..', '..')
-/** 准许直接塞 HTML 的文件（相对仓库根）→ 原因。只留给服务端标出部件的 `Island`（任务 1.2）。 */
-const RAW_HTML_ALLOWED: Record<string, string> = {}
 
 const HONO_VIEW = /^hono\/(?:jsx|html)(?:\/|$)/
 const RAW_HTML = 'dangerouslySetInnerHTML'
@@ -24,11 +22,7 @@ function scan(file: string, code: string): string[] {
   const visit = (n: ts.Node) => {
     if (ts.isStringLiteralLike(n) && HONO_VIEW.test(n.text))
       out.push(`${file} 引用了 ${n.text}：${HONO_FIX}`)
-    if (
-      (ts.isIdentifier(n) || ts.isStringLiteralLike(n)) &&
-      n.text === RAW_HTML &&
-      !(file in RAW_HTML_ALLOWED)
-    )
+    if ((ts.isIdentifier(n) || ts.isStringLiteralLike(n)) && n.text === RAW_HTML)
       out.push(`${file} 用了 ${RAW_HTML}：${RAW_FIX}`)
     ts.forEachChild(n, visit)
   }

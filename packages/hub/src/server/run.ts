@@ -118,6 +118,7 @@ import { currentRuntime } from '../serve.ts'
 import { createSuggestionRoutes } from '../suggestions/routes.ts'
 import { createSuggestionService } from '../suggestions/service.ts'
 import { createUiApp, createUiLoginCodeRoutes } from '../ui/app.tsx'
+import { loadUiAssets } from '../ui/assets.ts'
 import { createUiSessions } from '../ui/sessions.ts'
 import { createWakeService, type WakeService } from '../wake/service.ts'
 import { createWorkerReportRoutes } from '../worker-report/routes.ts'
@@ -133,6 +134,8 @@ export interface RunHubOptions
     StartHubOptions,
     'ledger' | 'openLedger' | 'onLedgerOpen' | 'onListening' | 'routes' | 'onStop' | 'leaseHolders'
   > {
+  /** 网页构建结果的目录（测试用）。 */
+  uiDist?: string
   /** 已有 PR 判定的只读查询注入点（测试用）。 */
   existingPrQuery?: ExistingPrLookup
   /** PR 订阅采集的注入点（测试用）：假的 gh 查询、登记仓库 origin 与轮询间隔。 */
@@ -202,6 +205,9 @@ export interface RunHubOptions
  * 注入的 clock 同时用于账本的事件时间戳，保证租约到期时间与扫描用同一个时钟。
  */
 export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> {
+  // 没有网页的样式和脚本就不启动，此时还没动任何数据。
+  const assets = loadUiAssets(input.uiDist)
+  if (!assets.ok) return assets
   const clock = input.clock ?? systemClock
   // 脱敏名单在任何事件写入之前就绪：取得锁后、打开账本时先解析一次密钥。
   // 名单注册进 core 的 redactSecrets，使正则兜底之前先替换已知值（名单优先）。
