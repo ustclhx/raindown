@@ -195,3 +195,17 @@ for (const service of ['hub', 'node']) {
     }
   })
 }
+
+test('安装先构建网页：构建不成就停下，不动正在运行的服务', async () => {
+  const seen: string[] = []
+  const broken = createDaemonCommands(options, async (bunPath) => {
+    seen.push(bunPath)
+    return fail('failure', 'ui_build_failed', '网页的样式和脚本没有构建成')
+  })
+  const result = await runCli(['daemon', 'install'], broken)
+  expect(result.exitCode).toBe(1)
+  expect(result.stderr).toContain('网页的样式和脚本没有构建成')
+  expect(seen).toEqual([process.execPath])
+  expect(calls).toEqual([])
+  expect(existsSync(options.launchAgentsDir as string)).toBe(false)
+})

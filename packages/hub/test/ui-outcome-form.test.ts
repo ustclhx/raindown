@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseFrontmatter } from '@raindown/core'
 import { stringify } from 'yaml'
 import { fixedOf } from '../../core/test/fixtures/outcome-events.ts'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
-import { APP_CSS, APP_JS } from '../src/ui/assets.ts'
+import { uiAssets } from '../src/ui/assets.ts'
 import { MEASURE_CUT_WARNING } from '../src/ui/kb-review-views.tsx'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import {
@@ -138,6 +138,7 @@ describe('决策表单的成效目标', () => {
       '2026-12-30',
     ])
     // 用页面给的数据跑真正的脚本：只搭它用到的几个元素。
+    const script = readFileSync(join(import.meta.dir, '../src/ui/static/app.js'), 'utf8')
     const run = (mode: string, judgeOn: string) => {
       const el = (value: string, dataset: Record<string, string> = {}) => {
         const on: (() => void)[] = []
@@ -164,7 +165,7 @@ describe('决策表单的成效目标', () => {
         getElementById: (id: string) =>
           ({ 'kb-m_observe_days': days, 'kb-judge_on': judge })[id] ?? null,
       }
-      new Function('document', APP_JS)(document)
+      new Function('document', script)(document)
       return { days, judge, earliest }
     }
     const a = run('new', '2026-12-30')
@@ -182,7 +183,7 @@ describe('决策表单的成效目标', () => {
   })
 
   test('只看哪个对象、看哪一项：选了推送的数据源才显示，没选时收起', () => {
-    expect(APP_CSS).toContain(
+    expect(uiAssets().files['app.css']).toContain(
       '.task-form:not(:has(#kb-m_source option[data-kind="push"]:checked)) [data-measure-push]',
     )
   })

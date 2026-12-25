@@ -26,7 +26,7 @@ import { availableInboxActions } from '../inbox/read.ts'
 import { respond } from '../ledger/routes.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
 import type { SuggestionService } from '../suggestions/service.ts'
-import { APP_CSS, APP_JS, ICON_SVG } from './assets.ts'
+import { ICON_SVG, type UiAssetName, uiAssets } from './assets.ts'
 import { createBotPages } from './bot-routes.tsx'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
 import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
@@ -336,14 +336,15 @@ export function createUiApp(deps: UiAppDeps): Hono {
       hideSecrets(text, deps.delivery?.registeredSecrets ?? NO_REGISTERED_SECRETS),
     )
 
-  app.get('/static/app.css', (c) => {
-    c.header('Cache-Control', 'no-cache')
-    return c.body(APP_CSS, 200, { 'Content-Type': 'text/css; charset=utf-8' })
-  })
-  app.get('/static/app.js', (c) => {
-    c.header('Cache-Control', 'no-cache')
-    return c.body(APP_JS, 200, { 'Content-Type': 'text/javascript; charset=utf-8' })
-  })
+  // 地址里的摘要与内容相符才能长期缓存；没带或是旧的，每次都来问。
+  const asset = (c: Context, name: UiAssetName, type: string) => {
+    const { files, versions } = uiAssets()
+    const current = c.req.query('v') === versions[name]
+    c.header('Cache-Control', current ? 'public, max-age=31536000, immutable' : 'no-cache')
+    return c.body(files[name], 200, { 'Content-Type': `${type}; charset=utf-8` })
+  }
+  app.get('/static/app.css', (c) => asset(c, 'app.css', 'text/css'))
+  app.get('/static/app.js', (c) => asset(c, 'app.js', 'text/javascript'))
   app.get('/static/icon.svg', (c) => {
     c.header('Cache-Control', 'no-cache')
     return c.body(ICON_SVG, 200, { 'Content-Type': 'image/svg+xml' })

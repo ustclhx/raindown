@@ -1,0 +1,247 @@
+/*
+ * 取值（design D3）。全仓库只有这里能写颜色、字号、间距、圆角的数值；别处只用由它生成的类。
+ * 不引入 Tailwind 自带的取值：`bg-red-500`、`p-5`、`text-lg` 这类写法不生成样式，检查会报。
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@source "../**/*.{ts,tsx}";
+@source "../../../hub/src/ui/**/*.{ts,tsx}";
+
+@layer theme {
+  @theme static {
+    --*: initial;
+
+    /* 底和字 */
+    --color-background: #ffffff;
+    --color-foreground: #17181a;
+    --color-sidebar: #fafafa;
+    --color-card: #ffffff;
+    /** 鼠标移上去的底。 */
+    --color-muted: #f4f4f5;
+    --color-muted-foreground: #62666d;
+    /** 导航当前项、分段切换的底。 */
+    --color-accent: #ededef;
+    /** 列表里选中的一条。 */
+    --color-selected: #f3f7ff;
+    --color-selected-border: #cfdefb;
+
+    /* 线 */
+    --color-border: #ebebec;
+    /** 次要按钮和角标的边。 */
+    --color-border-strong: #dcdde0;
+    /** 输入框、下拉的边：要看得出哪里能填。 */
+    --color-input: #8b8f97;
+    /** 焦点环。 */
+    --color-ring: #1f5fe0;
+
+    --color-primary: #17181a;
+    --color-primary-foreground: #ffffff;
+    --color-destructive: #c42320;
+    --color-destructive-foreground: #ffffff;
+
+    /* 状态：不带 text 的给图标，带 text 的给字 */
+    --color-icon: #84888f;
+    --color-active: #1f5fe0;
+    --color-active-text: #1b55cc;
+    --color-waiting: #e86310;
+    --color-waiting-text: #a8430a;
+    --color-waiting-foreground: #17181a;
+    --color-done: #38a140;
+    --color-done-text: #1d7331;
+
+    --color-overlay: rgb(20 22 26 / 0.4);
+    --color-transparent: transparent;
+    --color-current: currentcolor;
+
+    /* 字号 / 行高 */
+    --text-title: 24px;
+    --text-title--line-height: 32px;
+    --text-group: 20px;
+    --text-group--line-height: 28px;
+    --text-section: 16px;
+    --text-section--line-height: 22px;
+    --text-body: 14px;
+    --text-body--line-height: 20px;
+    --text-note: 12px;
+    --text-note--line-height: 16px;
+    --text-tag: 11px;
+    --text-tag--line-height: 14px;
+
+    --font-sans:
+      -apple-system, blinkmacsystemfont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+    --font-mono: ui-monospace, sfmono-regular, menlo, consolas, "Liberation Mono", monospace;
+    --default-font-family: var(--font-sans);
+    --default-mono-font-family: var(--font-mono);
+    --font-weight-normal: 400;
+    --font-weight-medium: 500;
+    --font-weight-semibold: 600;
+
+    /* 间距：类名里的数字乘 4 就是像素 */
+    --spacing-0: 0px;
+    --spacing-0_5: 2px;
+    --spacing-1: 4px;
+    --spacing-1_5: 6px;
+    --spacing-2: 8px;
+    --spacing-3: 12px;
+    --spacing-4: 16px;
+    --spacing-6: 24px;
+    --spacing-8: 32px;
+    --spacing-12: 48px;
+
+    /* 尺寸 */
+    --height-control: 36px;
+    --height-control-sm: 32px;
+    --height-touch: 44px;
+    --height-bar: 56px;
+    --width-control: 36px;
+    --width-control-sm: 32px;
+    --width-touch: 44px;
+    --width-sidebar: 240px;
+    --container-dialog: 448px;
+    --container-form: 672px;
+    --container-detail: 896px;
+
+    --radius-tag: 6px;
+    --radius-control: 10px;
+    --radius-card: 16px;
+
+    --shadow-card: 0 1px 2px rgb(20 22 26 / 0.06), 0 0 0 1px var(--color-border);
+    --shadow-popup: 0 8px 24px rgb(20 22 26 / 0.12), 0 0 0 1px var(--color-border);
+
+    --breakpoint-sm: 640px;
+    --breakpoint-md: 768px;
+    --breakpoint-lg: 1024px;
+    --breakpoint-xl: 1280px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-background: #141517;
+      --color-foreground: #ececee;
+      --color-sidebar: #101113;
+      --color-card: #1b1c1f;
+      --color-muted: #202226;
+      --color-muted-foreground: #a3a7af;
+      --color-accent: #2a2c31;
+      --color-selected: #182033;
+      --color-selected-border: #2f4472;
+
+      --color-border: #292b2f;
+      --color-border-strong: #3a3d43;
+      --color-input: #6f747d;
+      --color-ring: #4d86f7;
+
+      --color-primary: #ececee;
+      --color-primary-foreground: #17181a;
+      --color-destructive: #ff8a84;
+      --color-destructive-foreground: #17181a;
+
+      --color-icon: #7f848d;
+      --color-active: #4d86f7;
+      --color-active-text: #8fb2ff;
+      --color-waiting: #f58a45;
+      --color-waiting-text: #f9a870;
+      --color-waiting-foreground: #17181a;
+      --color-done: #4fbf58;
+      --color-done-text: #7bd685;
+
+      --color-overlay: rgb(0 0 0 / 0.6);
+      --shadow-card: 0 0 0 1px var(--color-border);
+      --shadow-popup: 0 8px 24px rgb(0 0 0 / 0.5), 0 0 0 1px var(--color-border-strong);
+    }
+  }
+}
+
+/* 触屏上的写法，如 `touch:h-touch`。 */
+@custom-variant touch (@media (pointer: coarse));
+/* 一组链接里当前的那一个。 */
+@custom-variant current (&[aria-current="page"]);
+/* 浏览器没开脚本时的写法。 */
+@custom-variant noscript (@media (scripting: none));
+
+/* 键盘焦点环：所有能点、能填的都用这一个。 */
+@utility focus-ring {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  &:focus-visible {
+    outline-color: var(--color-ring);
+  }
+}
+
+/* 控件填错了：边线换色，焦点环也换。 */
+@utility invalid-ring {
+  &[aria-invalid="true"] {
+    border-color: var(--color-destructive);
+    outline-color: var(--color-destructive);
+    outline-width: 1px;
+    outline-offset: 0;
+  }
+}
+
+/* 小号控件在触屏上样子不变，能点的范围扩到 44 像素。 */
+@utility touch-target {
+  position: relative;
+  @media (pointer: coarse) {
+    &::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, var(--width-touch));
+      height: max(100%, var(--height-touch));
+      transform: translate(-50%, -50%);
+    }
+  }
+}
+
+/* 展开收起自带的三角，Safari 只认后一种写法。 */
+@utility no-marker {
+  list-style: none;
+  &::-webkit-details-marker {
+    display: none;
+  }
+}
+
+/* 下拉的浮层：和触发的按钮一样宽，放不下时自己滚动。 */
+@utility select-popup {
+  min-width: var(--anchor-width);
+  max-width: var(--available-width);
+  max-height: var(--available-height);
+}
+
+@layer base {
+  html {
+    color-scheme: light dark;
+  }
+
+  html,
+  body {
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /*
+   * Base UI 随表单提交的隐藏输入框靠行内样式藏起来，内容安全策略不允许行内样式，所以在这里藏。
+   * 不能用 display: none，浏览器校验必填时要能定位到它。
+   */
+  [data-island] input[aria-hidden="true"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+  }
+}

@@ -3,9 +3,12 @@ import {
   type DaemonOptions,
   type DaemonStatus,
   daemonStatus,
+  execCommand,
   fail,
   findExecutable,
   installDaemons,
+  ok,
+  type Result,
   renderTable,
   resolveRaindownHome,
   sameHome,
@@ -79,8 +82,24 @@ export function formatDaemonStatus(status: DaemonStatus): string {
   ])
 }
 
+const CODE_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
+
+/** 构建网页的样式和脚本：代码更新后漏了 `bun install`，也不会用旧的。 */
+async function buildUiAssets(bunPath: string): Promise<Result<unknown>> {
+  const built = await execCommand(bunPath, ['run', 'ui:build'], { cwd: CODE_ROOT })
+  if (built.code === 0) return ok({})
+  return fail(
+    'failure',
+    'ui_build_failed',
+    `网页的样式和脚本没有构建成，服务没有改动。请在 ${CODE_ROOT} 运行 bun install，再运行一次 raindown daemon install。原因：${(built.stderr || built.stdout).trim().slice(-800)}`,
+  )
+}
+
 /** 命令工厂让测试注入所有系统边界，默认注册表使用真实适配器。 */
-export function createDaemonCommands(overrides: Partial<DaemonOptions> = {}) {
+export function createDaemonCommands(
+  overrides: Partial<DaemonOptions> = {},
+  buildUi: (bunPath: string) => Promise<Result<unknown>> = buildUiAssets,
+) {
   const options = (): DaemonOptions => ({ home: resolveRaindownHome(process.env), ...overrides })
   return [
     defineCommand({
@@ -89,6 +108,9 @@ export function createDaemonCommands(overrides: Partial<DaemonOptions> = {}) {
       run: async () => {
         const bunPath = process.versions.bun ? process.execPath : findExecutable('bun')
         if (!bunPath) return fail('failure', 'bun_not_found', '未找到 bun，请先安装 bun')
+        // 先构建再动服务：构建不成时，正在运行的服务照旧。
+        const built = await buildUi(bunPath)
+        if (!built.ok) return built
         return installDaemons({
           ...options(),
           bunPath,

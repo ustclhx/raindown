@@ -6,6 +6,7 @@
     "packages/*"
   ],
   "scripts": {
+    "postinstall": "bun scripts/build-ui.ts",
     "test": "bun test",
     "lint": "biome check .",
     "format": "biome check --write .",
@@ -13,12 +14,17 @@
     "schemas:gen": "bun scripts/gen-schemas.ts",
     "schemas:check": "bun scripts/gen-schemas.ts --check",
     "docs:agent-config": "bun scripts/docs-agent-config.ts",
-    "demo": "bun scripts/demo.ts"
+    "demo": "bun scripts/demo.ts",
+    "ui:build": "bun scripts/build-ui.ts",
+    "ui:dev": "bun scripts/build-ui.ts --watch"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.2.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@tailwindcss/node": "^4.3.5",
+    "@tailwindcss/oxide": "^4.3.5",
     "@types/bun": "latest",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.9.0"
   }
 }
