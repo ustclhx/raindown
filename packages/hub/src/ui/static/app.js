@@ -218,7 +218,7 @@
 // 决策表单的成效目标：改观察天数，最早可选的判定日跟着变（下一次算日报的日期 + 1 + 观察天数）。
 // 判定日还是新建页预填的那个时一起换；手填过的、修改已有决策时的不动。
 ;(() => {
-  const fields = document.querySelector('.measure-fields[data-next-batch]')
+  const fields = document.querySelector('fieldset[data-next-batch]')
   const days = document.getElementById('kb-m_observe_days')
   const judge = document.getElementById('kb-judge_on')
   const earliest = fields?.querySelector('[data-earliest]')

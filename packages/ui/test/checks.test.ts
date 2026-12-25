@@ -26,7 +26,7 @@ const theme = await Bun.file(join(ROOT, THEME_PATH)).text()
 const page = (text: string, path = 'packages/hub/src/ui/sample.tsx') => [{ path, text }]
 
 /** 欠账：旧页面上只作记号、旧样式表里也没有样式的类。换掉一页就删掉它的，不许加。 */
-const OLD_MARKERS = ['diff-legend', 'external-title', 'suggestion-page', 'summary']
+const OLD_MARKERS: string[] = []
 
 describe('检查 1：谁能引用谁', () => {
   test('仓库里没有违规的引用和依赖', async () => {
@@ -127,6 +127,10 @@ describe('检查 2：样式只用现有的取值', () => {
     )
     expect(await found(`const a = <p className={'p-' + n} />`)).toContain('拼了半个类名 p-')
     expect(one(`const a = <div {...{ style: { width: 1 } }} />`)).toContain('展开的属性里有 style')
+    // 常量的值里又用到同名的属性：看得完，不会一直绕。
+    expect(
+      one(`const value = o.value; const k = o.value === value; const a = <p {...(k ? {} : {})} />`),
+    ).toBe('')
     expect(one(`const s = { style: x }; const a = <div {...s} />`)).toContain(
       '展开的属性里有 style',
     )

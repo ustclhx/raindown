@@ -30,7 +30,8 @@ export interface MeasureSourceOption {
 }
 
 export interface MeasureFormInfo {
-  sources: MeasureSourceOption[]
+  /** null：数据源目录读不出来，不等于没有。 */
+  sources: MeasureSourceOption[] | null
   /** 下一次算日报的日期与钟点。 */
   next: { date: string; time: string }
   /** 按表单里的观察天数（没填按缺省）算的最早判定日。 */
@@ -40,11 +41,12 @@ export interface MeasureFormInfo {
 /** 一天的分钟数：推送间隔正好一天的数据源是"每天推一次"。 */
 const DAY_MINUTES = 1440
 
-/** 数据源目录里的内部数据源（读不出来的文件跳过；目录读不出来为空）。 */
-export async function internalSources(home: string): Promise<MeasureSourceOption[]> {
+/** 数据源目录里的内部数据源（读不出来的文件跳过；目录读不出来为 null）。 */
+async function readInternalSources(home: string): Promise<MeasureSourceOption[] | null> {
   const listed = await listSources(home).catch(() => null)
+  if (listed === null || (listed.dir.state !== 'ok' && listed.dir.state !== 'missing')) return null
   const out: MeasureSourceOption[] = []
-  for (const e of listed?.entries ?? []) {
+  for (const e of listed.entries) {
     if (!e.ok || e.source.origin !== 'internal') continue
     out.push({
       id: e.id,
@@ -57,16 +59,20 @@ export async function internalSources(home: string): Promise<MeasureSourceOption
   return out
 }
 
+/** 只用来把数据源写成名字：目录读不出来时为空，写标识。 */
+export const internalSources = async (home: string): Promise<MeasureSourceOption[]> =>
+  (await readInternalSources(home)) ?? []
+
 export async function measureFormInfo(
   home: string,
   o: { workspace: string; observeDays: string; nextAt: number },
 ): Promise<MeasureFormInfo> {
-  const all = await internalSources(home)
+  const all = await readInternalSources(home)
   const date = localDate(new Date(o.nextAt))
   const days = Number(o.observeDays)
   const observe = Number.isInteger(days) && days >= 1 && days <= 90 ? days : 7
   return {
-    sources: all.filter((s) => s.workspace === o.workspace),
+    sources: all?.filter((s) => s.workspace === o.workspace) ?? null,
     next: { date, time: batchTime(o.nextAt) },
     earliest: earliestJudgeOn(date, observe),
   }

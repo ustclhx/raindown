@@ -1,17 +1,33 @@
 import { NO_NEWLINE_MARK } from '@raindown/core'
-import { sectionCrumb } from '@raindown/ui'
-import { type FC, Fragment } from 'react'
+import {
+  Alert,
+  Badge,
+  Button,
+  ButtonLink,
+  DiffView,
+  Disclosure,
+  KeyValue,
+  MetaLine,
+  PageBody,
+  PageHeader,
+  Section,
+  SignOffBar,
+  StatusBadge,
+  sectionCrumb,
+  TextLink,
+} from '@raindown/ui'
+import type { FC, ReactNode } from 'react'
+import { KbShell, proposedBy, Unverified } from './knowledge-views.tsx'
 import { kbEntryHref, Time } from './page.tsx'
-import { SitePage } from './shell.tsx'
 import { type SuggestionState, suggestionHref } from './suggestion-views.tsx'
-import { ErrorBanner, type PageError, taskHref } from './task-shared.tsx'
+import { type PageError, taskHref } from './task-shared.tsx'
 
 /**
  * 审一份知识修改（add-reviewed-knowledge D5、D16；task-board-web"审知识差异只批或驳"）。
  *
  * 给不懂技术的人：先看清改了哪里（完整差异：加上的行、删掉的行、没变的行各有记号，不只靠颜色；末尾没有换行也写出来），
- * 再决定。页面上没有能改正文的输入框；批准只带页面所见的那份的指纹，批下去的就是看到的这一份。
- * 五种审阅状态各一句话，各配能点的东西。模型里的文字已在路由中经出口函数与遮蔽；这里只用 JSX 默认转义输出。
+ * 再决定。页面上没有能改正文的输入框；批准带页面所见的那份的指纹，批下去的就是看到的这一份。
+ * 五种审阅状态各一句话，各配能点的东西；批准和驳回在底部同一条里。模型里的文字已在路由中经出口函数与遮蔽；这里只用 JSX 默认转义输出。
  */
 
 export type KbReviewState =
@@ -58,8 +74,6 @@ export const visibleControls = (text: string) =>
     .replace(/(?<! ) +$/u, (spaces) => '\\u{20}'.repeat(spaces.length))
 
 export interface KbReviewModel {
-  /** 没处理成时填回去的驳回理由。 */
-  note?: string
   id: string
   state: SuggestionState
   /** 项目名称。 */
@@ -100,339 +114,325 @@ export interface KbReviewModel {
   /** 这次操作没成：页面顶部的说明（批准时内容已变等）。 */
   notice: PageError | null
   error: PageError | null
+  /** 没处理成时填回去的驳回理由。 */
+  note?: string | undefined
   now: number
-}
-
-const STATE_TEXT: Record<SuggestionState, string> = {
-  pending: '待批准',
-  approved: '已批准',
-  rejected: '已驳回',
-  superseded: '已被取代',
 }
 
 /** 五种审阅状态的一句话（与命令行 `raindown suggestion show` 同一件事）。`ready` 是规范与技能的说法，内部知识另见下。 */
 export const KB_REVIEW_TEXT: Record<KbReviewState, string> = {
-  ready:
-    '核对完上面的改动再决定。批准后立刻生效，之后相关角色都会照着这份内容做事（已经建好的任务仍按原来的版本）。',
-  base_changed:
-    '这条知识在角色提出修改之后又被改过，不能再直接批准。请先驳回；如果还需要改，让角色按现在的内容重新提一份。',
-  approval_pending:
-    '这份修改已经写进知识库，只差补记一条批准记录。点“补记批准”只会补上记录，不会再改知识内容。这时不能驳回。',
+  ready: '批准后立刻生效，之后新建的任务按这份内容做；已经建好的任务仍按原来的版本。',
+  base_changed: '请先驳回。如果还需要改，让角色按现在的内容重新提一份。',
+  approval_pending: '点“补记批准”只补上记录，不会再改内容。现在不能驳回。',
   history_mismatch:
-    '知识库的记录和这条批准记录对不上，Raindown 没法判断这份修改到底写进去没有，所以现在不能批准也不能驳回。请找懂的人在知识库文件夹里核对。',
-  unavailable: '现在读不到知识库，看不到改了哪里，也不能批准。请稍后点下面的“刷新”再看。',
+    'Raindown 判断不了这份修改有没有写进去，所以不能批准也不能驳回。请找懂的人在知识库文件夹里核对。',
+  unavailable: '看不到改了哪里，也不能批准。请稍后刷新。',
 }
 
 /** 内部知识可以批准时的一句：没有"已建任务"一说，角色查到的就是这份。 */
-export const KB_REVIEW_READY_INTERNAL =
-  '核对完上面的改动再决定。批准后立刻生效，之后角色查到的就是这份内容。'
+export const KB_REVIEW_READY_INTERNAL = '批准后立刻生效，之后角色查到的就是这份内容。'
 
 /** 差异里遮住了内容：不给批准。 */
-export const KB_REVIEW_MASKED =
-  '上面的改动里有内容被遮住，看不全，所以不能在这里批准。请在本机核对原文件。'
+export const KB_REVIEW_MASKED = '看不全，所以不能在这里批准。请在本机核对原文件，或者驳回。'
 
-/** 逐行差异：加的、删的、没变的除颜色外还有行首记号和读屏文字；bot 存档的版本页也用它。 */
-export const DiffLines: FC<{ rows: DiffRow[] }> = ({ rows }) => (
-  <div className="kb-diff" data-section="diff">
-    {rows.length === 0 ? <p className="empty-note">（全文是空的）</p> : null}
-    {rows.map((r, i) => (
-      <Fragment key={i}>
-        <div className={`diff-line diff-${r.op}`} data-op={r.op}>
-          <span className="diff-mark" aria-hidden="true">
-            {r.op === 'add' ? '+' : r.op === 'del' ? '−' : ''}
-          </span>
-          <span className="sr-only">
-            {r.op === 'add' ? '加上：' : r.op === 'del' ? '删掉：' : '没变：'}
-          </span>
-          {/* 文件原文放在 code 里原样显示：头部字段名等是文件内容，不是页面说法。 */}
-          <code className="diff-text">{r.text === '' ? ' ' : r.text}</code>
-        </div>
-        {r.noEol ? (
-          <div className="diff-note" data-no-eol>
-            <span className="diff-mark" aria-hidden="true" />
-            <span className="diff-text">
-              ↑ {r.op === 'del' ? '原来' : r.op === 'add' ? '改后' : '这里'}
-              到这一行就结束（末尾没有换行，一般不影响使用）
-            </span>
-          </div>
-        ) : null}
-      </Fragment>
-    ))}
-  </div>
-)
+/** 不能直接批准的几种情况，提示的第一句。 */
+const BLOCKED_TITLE: Record<Exclude<KbReviewState, 'ready'>, string> = {
+  base_changed: '这条知识后来又被改过，不能再直接批准',
+  approval_pending: '这份修改已经写进知识库，只差补记批准',
+  history_mismatch: '知识库的记录和这份修改对不上',
+  unavailable: '现在读不到知识库',
+}
 
-const DiffView: FC<{ rows: DiffRow[]; created: boolean }> = ({ rows, created }) => (
-  <>
-    <p className="help diff-legend">
-      {created
-        ? '这是一条新知识，下面每一行都是新加的（行首“+”）。'
-        : '行首“+”是加上的，“−”是删掉的，没有记号的是没变的。'}
-      {rows.some((r) => r.text === '---')
-        ? '两条 --- 之间是这条知识的设置（标题、版本、生效日期等），下面是正文。'
-        : ''}
-    </p>
-    <DiffLines rows={rows} />
-  </>
-)
+const REASON_MAX = 2000
 
-const RejectForm: FC<{ id: string }> = ({ id }) => (
-  <form
-    method="post"
-    action={`${suggestionHref(id)}/reject`}
-    encType="multipart/form-data"
-    className="task-form"
-    data-form="suggestion-reject"
-  >
-    <label htmlFor="sg-reason">驳回理由（可不填，提的角色看得到）</label>
-    <textarea id="sg-reason" name="_note" rows={2} maxLength={2000} />
-    <button type="submit" className="btn danger">
-      驳回
-    </button>
-  </form>
-)
-
-const Decide: FC<{ model: KbReviewModel }> = ({ model }) => {
+/** 能不能批、为什么：不能批时写在最上面。 */
+const ReviewState: FC<{ model: KbReviewModel }> = ({ model }) => {
   const r = model.review
   if (!r) return null
+  if (r.state === 'ready')
+    return (
+      <div data-review="ready" className="contents">
+        {r.masked ? (
+          <Alert variant="waiting" title="改动里有内容被遮住">
+            {KB_REVIEW_MASKED}
+          </Alert>
+        ) : null}
+      </div>
+    )
   return (
-    <section className="actions" id="decide" data-section="decide" data-review={r.state}>
-      <h2>你的决定</h2>
-      <p
-        className={r.state === 'ready' || r.state === 'approval_pending' ? 'help' : 'page-error'}
-        data-review-text
+    <div data-review={r.state}>
+      <Alert
+        variant={r.state === 'unavailable' ? 'danger' : 'waiting'}
+        title={BLOCKED_TITLE[r.state]}
+        action={
+          r.state === 'unavailable' ? (
+            <ButtonLink size="sm" href={suggestionHref(model.id)}>
+              刷新
+            </ButtonLink>
+          ) : null
+        }
       >
-        {r.masked
-          ? KB_REVIEW_MASKED
-          : r.state === 'ready' && model.tier_kind === 'internal'
-            ? KB_REVIEW_READY_INTERNAL
-            : KB_REVIEW_TEXT[r.state]}
-      </p>
-      {!r.masked && r.fingerprint && (r.state === 'ready' || r.state === 'approval_pending') ? (
-        <form
-          method="post"
-          action={`${suggestionHref(model.id)}/approve`}
-          encType="multipart/form-data"
-          className="task-form"
-          data-form={r.state === 'ready' ? 'kb-approve' : 'kb-record'}
-        >
-          <input type="hidden" name="fingerprint" value={r.fingerprint} />
-          {model.external && r.state === 'ready' ? (
-            <p className="help warn">
-              这份修改含外部内容，还没有人核实。一旦批准，就会去掉“外部 ·
-              未核实”标记，当作你确认过的知识，之后角色都会照着它做事。请逐行看完再批准。
-            </p>
-          ) : null}
-          <button type="submit" className="btn primary">
-            {r.state === 'ready' ? '批准' : '补记批准'}
-          </button>
-        </form>
-      ) : null}
-      {r.state === 'ready' ? (
-        <details className="cancel-task" data-section="reject">
-          <summary>不批准，驳回这份修改</summary>
-          <RejectForm id={model.id} />
-        </details>
-      ) : null}
-      {/* 只能驳回时不折叠：按钮直接摆出来。 */}
-      {r.state === 'base_changed' ? (
-        <div data-section="reject">
-          <RejectForm id={model.id} />
-        </div>
-      ) : null}
-      {r.state === 'unavailable' ? (
-        <p>
-          <a className="btn secondary small" href={suggestionHref(model.id)}>
-            刷新
-          </a>
-        </p>
-      ) : null}
-    </section>
+        {KB_REVIEW_TEXT[r.state]}
+      </Alert>
+    </div>
   )
 }
 
-const Closed: FC<{ model: KbReviewModel }> = ({ model }) => {
-  switch (model.state) {
-    case 'approved':
-      return (
-        <p className="page-notice" role="status" data-suggestion-state="approved">
-          已批准，这份修改已写进知识库并生效。
-          <a href={kbEntryHref(model.path)}>去看现在的内容</a>。
-        </p>
-      )
-    case 'rejected':
-      return (
-        <p className="page-notice" role="status" data-suggestion-state="rejected">
-          这份修改已驳回，知识库没有变。不用再处理。
-        </p>
-      )
-    case 'superseded':
-      return (
-        <p className="page-notice" role="status" data-suggestion-state="superseded">
-          角色已提了新的一份取代这一份，这份不能再批准。
-          {model.superseded_by ? (
-            <a href={suggestionHref(model.superseded_by)}>
-              去看新的一份 <code>{model.superseded_by}</code>
-            </a>
-          ) : null}
-        </p>
-      )
-    default:
-      return null
+/** 底部的一条：按状态给批准、驳回，或都不给。 */
+function footerOf(model: KbReviewModel): ReactNode {
+  const r = model.review
+  if (model.state !== 'pending' || !r) return null
+  const approve = `${suggestionHref(model.id)}/approve`
+  const reject = `${suggestionHref(model.id)}/reject`
+  const bar = {
+    returnLabel: '驳回',
+    note: { limit: REASON_MAX, placeholder: '驳回理由（可不填）', defaultValue: model.note ?? '' },
   }
+  const fields = r.fingerprint && !r.masked ? { fingerprint: r.fingerprint } : null
+  if (r.state === 'ready')
+    return fields ? (
+      <SignOffBar
+        {...bar}
+        submitLabel="批准"
+        action={approve}
+        returnAction={reject}
+        fields={fields}
+      />
+    ) : (
+      <SignOffBar {...bar} returnAction={reject} />
+    )
+  if (r.state === 'base_changed') return <SignOffBar {...bar} returnAction={reject} />
+  return null
 }
 
-/** 审决策的修改：差异上方把新旧成效目标各写成一句；会让正在观察的那份停止时提醒。 */
-const MeasureChange: FC<{ change: NonNullable<KbReviewModel['measure']> }> = ({ change }) => (
-  <div className="measure-change" data-section="measure-change">
-    <p>
-      <b>成效目标</b>
-    </p>
-    <p data-measure="before">原来：{change.before ?? '没写成效目标'}</p>
-    <p data-measure="after">改成：{change.after ?? '不写成效目标了'}</p>
-    {change.warn ? (
-      <p className="warn-note" data-measure-warn>
-        {MEASURE_CUT_WARNING}
-      </p>
-    ) : null}
-  </div>
-)
+/** 已经写进知识库、只差一条记录：只有一个按钮，不用写字。 */
+const RecordApproval: FC<{ model: KbReviewModel }> = ({ model }) =>
+  model.review?.state === 'approval_pending' && model.review.fingerprint ? (
+    <form
+      method="post"
+      action={`${suggestionHref(model.id)}/approve`}
+      encType="multipart/form-data"
+      data-form="kb-record"
+    >
+      <input type="hidden" name="fingerprint" value={model.review.fingerprint} />
+      <Button variant="primary">补记批准</Button>
+    </form>
+  ) : null
+
+const Closed: FC<{ model: KbReviewModel }> = ({ model }) => {
+  if (model.state === 'pending') return null
+  const look = {
+    approved: {
+      variant: 'done',
+      title: '这份修改已写进知识库并生效',
+      go: { href: kbEntryHref(model.path), text: '看现在的内容' },
+    },
+    rejected: { variant: 'info', title: '这份修改没有采用，知识库没有变', go: null },
+    superseded: {
+      variant: 'info',
+      title: '角色提了新的一份，这份不用再看',
+      go: model.superseded_by
+        ? { href: suggestionHref(model.superseded_by), text: '看新的一份' }
+        : null,
+    },
+  } as const
+  const { variant, title, go } = look[model.state]
+  return (
+    <div data-suggestion-state={model.state}>
+      <Alert
+        variant={variant}
+        title={title}
+        action={
+          go ? (
+            <ButtonLink size="sm" href={go.href}>
+              {go.text}
+            </ButtonLink>
+          ) : null
+        }
+      />
+    </div>
+  )
+}
 
 /** 批准后正在观察的那份会停止时的提醒（D8）。 */
 export const MEASURE_CUT_WARNING =
   '批准后，如果下一次算日报时观察期还没结束，正在观察的那份会停止，判为证据不足。'
 
+/** 审决策的修改：差异上方把新旧成效目标各写成一句；会让正在观察的那份停止时提醒。 */
+const MeasureChange: FC<{ change: NonNullable<KbReviewModel['measure']> }> = ({ change }) => (
+  <Section title="成效目标" data-section="measure-change">
+    <KeyValue
+      items={[
+        {
+          label: '原来',
+          value: <span data-measure="before">{change.before ?? '没写成效目标'}</span>,
+        },
+        {
+          label: '改成',
+          value: <span data-measure="after">{change.after ?? '不写成效目标了'}</span>,
+        },
+      ]}
+    />
+    {change.warn ? (
+      <div data-measure-warn="">
+        <Alert variant="waiting" title={MEASURE_CUT_WARNING} />
+      </div>
+    ) : null}
+  </Section>
+)
+
+/** 改了哪里；已经处理过的给角色当时提交的全文。 */
+const Change: FC<{ model: KbReviewModel }> = ({ model }) => {
+  const r = model.review
+  if (model.state !== 'pending' || !r)
+    return (
+      <Section title="当时提交的全文">
+        <pre
+          data-section="after"
+          className="min-w-0 rounded-card bg-card px-4 py-3 font-mono text-note wrap-anywhere whitespace-pre-wrap shadow-card"
+        >
+          {model.after}
+        </pre>
+      </Section>
+    )
+  if (r.state === 'unavailable') return null
+  return (
+    <Section title={r.created ? '新知识的全文' : '改了哪里'}>
+      {r.rows.some((row) => row.text === '---') ? (
+        <p className="text-note text-muted-foreground">
+          两条横线（---）之间是标题、版本这类信息，下面是正文。
+        </p>
+      ) : null}
+      <DiffView rows={r.rows} label={r.created ? '新知识的全文' : '改了哪里'} />
+    </Section>
+  )
+}
+
+const Details: FC<{ model: KbReviewModel }> = ({ model }) => (
+  <Disclosure summary="详情">
+    <KeyValue
+      items={[
+        {
+          label: '哪一条',
+          value: model.exists ? (
+            <TextLink href={kbEntryHref(model.path)}>
+              <span className="font-mono text-note">{model.path}</span>
+            </TextLink>
+          ) : (
+            <span className="font-mono text-note">{model.path}</span>
+          ),
+        },
+        {
+          label: '参考的外部调研',
+          value:
+            model.research.length > 0 ? (
+              <span data-research-refs="" className="flex flex-col items-start gap-1">
+                {model.research.map((id) => (
+                  <TextLink key={id} href={kbEntryHref(id)}>
+                    <span className="font-mono text-note">{id}</span>
+                  </TextLink>
+                ))}
+                <Unverified />
+              </span>
+            ) : null,
+        },
+        {
+          label: '来自任务',
+          value: model.from_task ? (
+            <TextLink href={taskHref(model.from_task)}>
+              <span className="font-mono text-note">{model.from_task}</span>
+            </TextLink>
+          ) : null,
+        },
+        {
+          label: '取代了',
+          value: model.replaces ? (
+            <TextLink href={suggestionHref(model.replaces)}>
+              <span className="font-mono text-note">{model.replaces}</span>
+            </TextLink>
+          ) : null,
+        },
+        { label: '编号', value: <span className="font-mono text-note">{model.id}</span> },
+      ]}
+    />
+  </Disclosure>
+)
+
 export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
   const pending = model.state === 'pending'
-  const content = (
-    <>
-      <dl data-section="content">
-        <dt>{model.exists ? '改哪一条' : '新建哪一条'}</dt>
-        <dd>
-          {model.tier}{' '}
-          {model.exists ? (
-            <a href={kbEntryHref(model.path)}>
-              <code>{model.path}</code>
-            </a>
-          ) : (
-            <>
-              <code>{model.path}</code>
-              {pending ? '（新建，批准后才会创建）' : ''}
-            </>
-          )}
-        </dd>
-        <dt>理由</dt>
-        <dd>
-          <pre className="field-text">{model.why}</pre>
-        </dd>
-        {model.research.length > 0 ? (
-          <>
-            <dt>参考的外部调研</dt>
-            <dd data-research-refs>
-              {model.research.map((id) => (
-                <Fragment key={id}>
-                  <a href={kbEntryHref(id)}>
-                    <code>{id}</code>
-                  </a>{' '}
-                </Fragment>
-              ))}
-              <span className="tag external" data-external="true">
-                外部 · 未核实
-              </span>
-            </dd>
-          </>
-        ) : null}
-      </dl>
-      <h2>{pending ? '改了哪里' : '提的全文'}</h2>
-      {pending && model.measure ? <MeasureChange change={model.measure} /> : null}
-      {pending && model.review ? (
-        model.review.state === 'unavailable' ? (
-          <p className="empty-note">现在读不到知识库，显示不了和现在内容的对比。</p>
-        ) : (
-          <DiffView rows={model.review.rows} created={model.review.created} />
-        )
-      ) : (
-        <>
-          <p className="help">下面是角色当时提交的完整内容：</p>
-          <pre className="field-text" data-section="after">
-            {model.after}
-          </pre>
-        </>
-      )}
-    </>
-  )
+  const ready = pending && model.review?.state === 'ready' && !model.review.masked
+  const failed = model.notice ?? model.error
+  const name = model.title ?? model.path
+  // 读不到知识库时不知道原来有没有这一条，不写成"新建"。
+  const verb = model.exists
+    ? '修改'
+    : model.review?.created && model.review.state !== 'unavailable'
+      ? '新建'
+      : '知识修改'
   return (
-    <SitePage
-      current="knowledge"
-      title="知识修改"
-      tabTitle={`知识修改：${model.title ?? model.path}`}
-      crumbs={[sectionCrumb('knowledge')]}
-    >
-      <div
-        data-legacy=""
-        className="task-page suggestion-page kb-review"
-        data-suggestion-id={model.id}
-      >
-        {model.notice ? (
-          <div className="page-error" role="alert" data-error-code={model.notice.code} data-notice>
-            <p>{model.notice.message}</p>
-            <p>
-              <a href={suggestionHref(model.id)}>重新打开本页</a>
-            </p>
+    <KbShell title="知识修改" tabTitle={`知识修改：${name}`} crumbs={[sectionCrumb('knowledge')]}>
+      <PageBody footer={footerOf(model)}>
+        {failed ? (
+          <div data-error-code={failed.code} data-notice="">
+            <Alert
+              variant="danger"
+              title={failed.message}
+              action={
+                <ButtonLink size="sm" href={suggestionHref(model.id)}>
+                  重新打开本页
+                </ButtonLink>
+              }
+            />
           </div>
         ) : null}
-        <ErrorBanner error={model.error} />
-        <h1 className="goal">知识修改：{model.title ?? model.path}</h1>
-        <p className="sid">
-          <code>{model.id}</code> · {model.project} · {model.by} 提的 ·{' '}
-          <Time iso={model.created_at} now={model.now} /> ·{' '}
-          <span data-state={model.state}>{STATE_TEXT[model.state]}</span>
-          {model.external ? (
-            <span className="tag external" data-external="true">
-              含外部内容
-            </span>
-          ) : null}
-        </p>
         <Closed model={model} />
+        <ReviewState model={model} />
+        <PageHeader
+          title={`${verb}“${name}”`}
+          status={
+            <>
+              {model.state === 'pending' ? null : <StatusBadge status={model.state} />}
+              <Badge>{model.tier}</Badge>
+              {model.external ? (
+                <span data-external="true">
+                  <Badge>含外部内容</Badge>
+                </span>
+              ) : null}
+            </>
+          }
+          meta={
+            <MetaLine
+              who={proposedBy(model.by)}
+              project={model.project}
+              time={<Time iso={model.created_at} now={model.now} />}
+            />
+          }
+        />
+        <RecordApproval model={model} />
         {!pending || model.by_in_scope ? null : (
-          <p className="page-notice" role="status" data-by-out-of-scope>
-            提的角色现在不能进这个项目了。你仍可决定批准或驳回。
-          </p>
+          <div data-by-out-of-scope="">
+            <Alert title="提的角色现在不能进这个项目了">你仍可以批准或驳回。</Alert>
+          </div>
         )}
-        {model.from_task || model.replaces ? (
-          <p className="help" data-section="origin">
-            {model.from_task ? (
-              <>
-                来自{' '}
-                <a href={taskHref(model.from_task)}>
-                  任务 <code>{model.from_task}</code>
-                </a>
-                。
-              </>
-            ) : null}
-            {model.replaces ? (
-              <>
-                取代了更早的{' '}
-                <a href={suggestionHref(model.replaces)}>
-                  一份 <code>{model.replaces}</code>
-                </a>
-                。
-              </>
-            ) : null}
+        {model.external ? (
+          <div data-section="external">
+            <Alert variant="waiting" title="理由和内容里可能有外部内容，没有人核实过">
+              {ready ? '批准就等于你确认过，之后角色会照着做。请逐行看完再批准。' : null}
+            </Alert>
+          </div>
+        ) : null}
+        <Section title="理由" data-section="why">
+          <p className="wrap-anywhere whitespace-pre-wrap">{model.why}</p>
+        </Section>
+        {pending && model.measure ? <MeasureChange change={model.measure} /> : null}
+        <Change model={model} />
+        {ready ? (
+          <p className="text-muted-foreground" data-review-text="">
+            {model.tier_kind === 'internal' ? KB_REVIEW_READY_INTERNAL : KB_REVIEW_TEXT.ready}
           </p>
         ) : null}
-        {model.external ? (
-          <section className="external-box" data-external="true" data-section="external">
-            <p className="external-label">
-              外部内容 ·
-              未核实：这份修改的理由和内容可能混有外人写的话，没有人核实过，不要当成角色自己的判断。
-            </p>
-            {content}
-          </section>
-        ) : (
-          content
-        )}
-        {pending ? <Decide model={model} /> : null}
-      </div>
-    </SitePage>
+        <Details model={model} />
+      </PageBody>
+    </KbShell>
   )
 }

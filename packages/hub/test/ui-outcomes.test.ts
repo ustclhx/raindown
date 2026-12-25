@@ -246,7 +246,7 @@ describe('项目页顶部', () => {
     c.o.pushSource('src', 10)
     const saved = async (name: string) => {
       const p = await page(c, `/ui/knowledge/entry/internal/decisions/${name}?saved=1`)
-      return visibleText(/<p[^>]*data-saved[^>]*>[\s\S]*?<\/p>/.exec(p.html)?.[0] ?? '').trim()
+      return visibleText(/<div[^>]*data-saved[^>]*>[\s\S]*?<\/div>/.exec(p.html)?.[0] ?? '').trim()
     }
     const write = (name: string, over: Parameters<typeof c.o.decision>[1]) =>
       c.o.decision(`internal/decisions/${name}`, over)

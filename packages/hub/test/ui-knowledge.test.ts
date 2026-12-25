@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeResearch } from '@raindown/core'
 import { stringify } from 'yaml'
@@ -54,6 +54,17 @@ async function open(e: UiEnv, path: string) {
   return { ...r, text: visibleText(unescapeHtml(r.html)) }
 }
 
+/** 带着某个 `data-*` 的每一行：准确的链接和名称（没有链接时为 null）。 */
+const rowsOf = (html: string, mark: string) =>
+  [...html.matchAll(new RegExp(`<li[^>]* ${mark}[\\s\\S]*?</li>`, 'g'))].map(([li]) => {
+    const a = /<a [^>]*?href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(li)
+    const name = a?.[2] ?? /<p class="font-medium[^>]*>([\s\S]*?)<\/p>/.exec(li)?.[1] ?? ''
+    return [
+      a?.[1] === undefined ? null : unescapeHtml(a[1]),
+      visibleText(unescapeHtml(name)).replace(/\s+/g, ' ').trim(),
+    ]
+  })
+
 const titleOf = (html: string) => /<title>([^<]+)<\/title>/.exec(html)?.[1] ?? ''
 /** 规范：测试时钟在 2026-10 月，生效日期写在它之前。 */
 const norm = (v: number, body = '正文\n') => normDoc(v, body, { effective_on: '2026-10-01' })
@@ -83,8 +94,20 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
     const home = await open(e, '/ui/knowledge')
     checks({
       知识首页标题: titleOf(home.html) === '知识 · Raindown',
-      首页列出待批修改: home.html.includes(`/ui/suggestions/${id}`),
+      不写路径: !home.text.includes(NORM),
     })
+    expect(rowsOf(home.html, 'data-suggestion-id=')).toEqual([
+      [`/ui/suggestions/${id}`, '报告怎么核实'],
+    ])
+    // 提的人写名字，不带标识；是 0 的数量不写。
+    expect(home.text).toContain('整理员提的')
+    expect(home.text).not.toContain('curator')
+    expect(rowsOf(home.html, 'data-tier=')).toEqual([
+      ['/ui/knowledge/norms', '规范 1'],
+      ['/ui/knowledge/internal', '内部知识'],
+      ['/ui/knowledge/skills', '技能'],
+      ['/ui/knowledge/research', '外部调研'],
+    ])
 
     const page = await open(e, href.replaceAll('&amp;', '&'))
     const inputs = [...page.html.matchAll(/<(?:input|textarea|select)\b[^>]*name="([^"]+)"/g)].map(
@@ -92,15 +115,21 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
     )
     checks({
       打开: page.status === 200,
-      // 已有的规范：标题用知识库里现在的标题，路径留在"改哪一条"里。
+      // 已有的规范：标题用知识库里现在的标题，路径收在"详情"里。
       标题: titleOf(page.html) === '知识修改：报告怎么核实 · Raindown',
-      写明路径: page.html.includes(`<code>${NORM}</code>`),
+      写明路径: new RegExp(
+        `<a [^>]*href="/ui/knowledge/entry/${NORM}"[^>]*><span[^>]*>${NORM}</span></a>`,
+      ).test(page.html),
       导航标知识: currentOf(page.html).join() === '知识',
       有删掉的行: /data-op="del"[^>]*>[\s\S]*?结果单写明怎么核实。/.test(page.html),
       有加上的行: /data-op="add"[^>]*>[\s\S]*?附上截图/.test(page.html),
-      行首记号不只靠颜色: page.html.includes('class="diff-mark" aria-hidden="true">+</span>'),
-      一句话: page.text.includes('批准后立刻生效，之后相关角色都会照着这份内容做事'),
-      写明设置在哪: page.text.includes('两条 --- 之间是这条知识的设置'),
+      行首记号不只靠颜色: /data-op="add"[^>]*><span aria-hidden="true"[^>]*>\+<\/span>/.test(
+        page.html,
+      ),
+      一句话: page.text.includes('批准后立刻生效，之后新建的任务按这份内容做'),
+      提的人只写名字: page.text.includes('整理员提的') && !page.text.includes('curator'),
+      适用所有项目: page.text.includes('所有项目') && !page.text.includes('全局'),
+      写明设置在哪: page.text.includes('两条横线（---）之间是标题、版本这类信息'),
       // 页面上只有指纹（隐藏）和驳回理由两项输入：没有能改正文的框。
       只有指纹与驳回理由: inputs.sort().join(',') === '_note,fingerprint',
     })
@@ -110,7 +139,7 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
     const after = await open(e, `/ui/suggestions/${id}`)
     checks({
       已批准: after.html.includes('data-suggestion-state="approved"'),
-      没有批准按钮: !after.html.includes('data-form="kb-approve"'),
+      没有批准按钮: !after.html.includes('data-form="sign-off"'),
       链到条目: after.html.includes(`href="/ui/knowledge/entry/${NORM}"`),
       写进去的就是看到的: readBrain(e.e, NORM_FILE) === norm(2, V2),
     })
@@ -140,12 +169,13 @@ describe('审知识修改的状态', () => {
       状态码: stale.status === 409,
       不是空白页: stale.html.includes('data-section="diff"'),
       说明: text.includes('刚才点批准没有生效，知识库没有变：这条知识在此之前已被改过'),
-      重新打开本页: stale.html.includes(`<a href="/ui/suggestions/${id}">重新打开本页</a>`),
+      重新打开本页: new RegExp(`<a href="/ui/suggestions/${id}"[^>]*>重新打开本页</a>`).test(
+        stale.html,
+      ),
       不叫人刷新: !text.includes('刷新'),
-      驳回不折叠: !/<details[^>]*data-section="reject"/.test(stale.html),
       换成最新: stale.html.includes('data-review="base_changed"'),
-      没有批准: !stale.html.includes('data-form="kb-approve"'),
-      能驳回: stale.html.includes('data-form="suggestion-reject"'),
+      没有批准: !stale.html.includes(`/ui/suggestions/${id}/approve"`),
+      能驳回: stale.html.includes(`action="/ui/suggestions/${id}/reject"`),
       文件没动: readBrain(e.e, NORM_FILE) === mine,
       仍待批: e.store.getSuggestion(id)?.state === 'pending',
     })
@@ -170,6 +200,49 @@ describe('审知识修改的状态', () => {
     })
   })
 
+  test('批准和驳回是同一张表单：没有脚本时按哪个按钮就交哪边，驳回理由记进账本', async () => {
+    const e = await setup()
+    await withNorm(e)
+    const note = '手机上看不全，先不改。\n下周再提。'
+    const send = async (id: string, button: string) => {
+      const { html } = await e.get(`/ui/suggestions/${id}`)
+      const form = /<form[^>]*data-form="sign-off"[\s\S]*?<\/form>/.exec(html)?.[0] ?? ''
+      const press = new RegExp(`<button([^>]*)>${button}</button>`).exec(form)?.[1] ?? ''
+      const to = /formaction="([^"]+)"/i.exec(press)?.[1] ?? /action="([^"]+)"/.exec(form)?.[1]
+      return e.post(to ?? '', { fingerprint: e.hidden(form, 'fingerprint'), _note: note })
+    }
+    const a = await proposedKb(e.e, CURATOR, NORM, norm(2, V2))
+    expect([(await send(a, '驳回')).status, e.store.getSuggestion(a)?.state]).toEqual([
+      303,
+      'rejected',
+    ])
+    const rejected = e.store
+      .eventsAfter(0, {}, 100_000)
+      .filter((v) => v.type === 'suggestion.rejected')
+      .map((v) => v.payload as { id: string; reason?: string })
+    expect(rejected).toEqual([{ id: a, reason: note }])
+    const b = await proposedKb(e.e, CURATOR, NORM, norm(2, V2))
+    expect([(await send(b, '批准')).status, readBrain(e.e, NORM_FILE)]).toEqual([303, norm(2, V2)])
+  })
+
+  test('驳回理由太长：没有驳回，写过的字一个不少还在框里；改短后能驳回', async () => {
+    const e = await setup()
+    await withNorm(e)
+    const id = await proposedKb(e.e, CURATOR, NORM, norm(2, V2))
+    const { html } = await e.get(`/ui/suggestions/${id}`)
+    // 中文按网址编码会变成九倍长，带多行输入框的表单都不用缺省的编码。
+    const form = /<form[^>]*data-form="sign-off"[^>]*>/.exec(html)?.[0] ?? ''
+    expect(form).toMatch(/enctype="multipart\/form-data"/i)
+    const fingerprint = e.hidden(html, 'fingerprint')
+    const long = '先不改。'.repeat(501)
+    const r = await e.post(`/ui/suggestions/${id}/reject`, { fingerprint, _note: long })
+    const kept = /<textarea[^>]*name="_note"[^>]*>([\s\S]*?)<\/textarea>/.exec(r.html)?.[1]
+    expect([r.status, kept, e.store.getSuggestion(id)?.state]).toEqual([400, long, 'pending'])
+    expect(visibleText(unescapeHtml(r.html))).toContain('理由最多 2000 个字，请改短后再点驳回')
+    const ok = await e.post(`/ui/suggestions/${id}/reject`, { fingerprint, _note: '先不改。' })
+    expect([ok.status, e.store.getSuggestion(id)?.state]).toEqual([303, 'rejected'])
+  })
+
   test('读不到知识库：写明读不到、给刷新，不能批准', async () => {
     const e = await setup()
     await withNorm(e)
@@ -181,7 +254,9 @@ describe('审知识修改的状态', () => {
       checks({
         状态: page.html.includes('data-review="unavailable"'),
         一句话: page.text.includes('现在读不到知识库'),
-        没有批准: !page.html.includes('data-form="kb-approve"'),
+        没有批准: !page.html.includes('data-form="sign-off"'),
+        // 读不到就不知道原来有没有，不能写成新建。
+        不说新建: !page.text.includes('新建“') && !page.text.includes('新知识'),
         有刷新: page.text.includes('刷新'),
       })
     } finally {
@@ -220,15 +295,17 @@ describe('审知识修改的状态', () => {
     })
   })
 
-  test('能读外部内容的角色提的修改：放进外框，写明来自外部、没有核实', async () => {
+  test('能读外部内容的角色提的修改：写明混有外部内容、没有核实', async () => {
     const e = await setup()
     await withNorm(e)
     const id = await proposedKb(e.e, FR, NORM, norm(2, V2))
     const page = await open(e, `/ui/suggestions/${id}`)
     checks({
-      外框: page.html.includes('class="external-box"'),
-      未核实: page.text.includes('外部内容 · 未核实'),
-      批准前提醒: page.text.includes('没有人核实过'),
+      标明: page.text.includes('含外部内容'),
+      提醒在改动上方:
+        page.html.includes('data-section="external"') &&
+        page.html.indexOf('data-section="external"') < page.html.indexOf('data-op='),
+      批准前提醒: page.text.includes('没有人核实过') && page.text.includes('批准就等于你确认过'),
     })
   })
 })
@@ -351,7 +428,10 @@ describe('外部调研与整理成内部知识', () => {
     const page = await open(e, `/ui/knowledge/entry/${id}`)
     checks({
       打开: page.status === 200,
-      外框: page.html.includes('class="external-box"'),
+      外框:
+        /<section[^>]*data-section="external"[\s\S]*?<\/section>/
+          .exec(page.html)?.[0]
+          .match(/没有核实过，不能直接当真[\s\S]*价格见附表/) != null,
       未核实: page.text.includes('未核实'),
       不执行: !page.html.includes('<script>alert') && !page.html.includes('<b>定价'),
       转义: page.html.includes('&lt;script&gt;'),
@@ -625,7 +705,9 @@ describe('知识页的"全局"只有一个（add-project-names）', () => {
       doc(internalHeaderOf('decision', { workspace: 'ws/global', title: '全局决策' }), '正文\n'),
     )
     await commitBrain(e.e)
-    expect((await open(e, '/ui/knowledge')).html).toContain('data-count="internal">4</b>')
+    expect((await open(e, '/ui/knowledge')).html).toContain(
+      'data-count="internal" class="text-note font-normal text-muted-foreground tabular-nums">4</span>',
+    )
     for (const q of ['global', 'ws%2Fglobal']) {
       const r = await open(e, `/ui/knowledge/internal?workspace=${q}`)
       expect([
@@ -633,13 +715,14 @@ describe('知识页的"全局"只有一个（add-project-names）', () => {
         r.text.includes('写着全局') && r.text.includes('全局决策'),
         r.text.includes('别的项目'),
       ]).toEqual([true, true, false])
-      const nav = /<nav class="board-filter"[\s\S]*?<\/nav>/.exec(r.html)?.[0] ?? ''
-      expect(nav.match(/>全局<\/a>/g)).toHaveLength(1)
-      expect(nav).toMatch(/aria-current="true">全局</)
+      const pick = /<select[^>]*name="workspace"[\s\S]*?<\/select>/.exec(r.html)?.[0] ?? ''
+      expect(pick.match(/>适用所有项目的<\/option>/g)).toHaveLength(1)
+      expect(pick).not.toContain('>全局<')
+      expect(pick).toMatch(/<option value="global" selected="">适用所有项目的</)
     }
     const form = await open(e, '/ui/knowledge/new?tier=internal&type=note')
     expect(form.html).not.toContain('<option value="ws/global"')
-    expect(form.text).toContain('全局（不属于某个项目）')
+    expect(form.text).toContain('所有项目')
   })
   test('项目已移除时，笔记出错回填保留标识值，只显示短标识', async () => {
     const e = await setup()
@@ -661,9 +744,9 @@ describe('知识页的"全局"只有一个（add-project-names）', () => {
     const e = await setup()
     const form = await open(e, '/ui/knowledge/new?tier=internal&type=note&workspace=ws%2Fglobal')
     expect(form.html).toContain('<option value="ws/global" selected')
-    expect(form.html).not.toContain('全局（不属于某个项目）')
+    expect(form.html.match(/>所有项目<\/option>/g)).toHaveLength(1)
     const skillForm = await open(e, '/ui/knowledge/new?tier=skills')
-    expect(skillForm.html).toContain('全局（各项目的任务都能用）')
+    expect(skillForm.html).toContain('>所有项目</option>')
     expect(skillForm.html).toContain('全局（仅限全局项目的任务）')
   })
 
@@ -685,7 +768,9 @@ describe('知识页的"全局"只有一个（add-project-names）', () => {
     }
     await commitBrain(e.e)
     const home = await open(e, '/ui/knowledge')
-    expect(home.html).toContain('data-count="skills">3</b>')
+    expect(home.html).toContain(
+      'data-count="skills" class="text-note font-normal text-muted-foreground tabular-nums">3</span>',
+    )
     for (const q of ['global', 'ws%2Fglobal']) {
       const list = await open(e, `/ui/knowledge/skills?workspace=${q}`)
       expect([...list.html.matchAll(/data-entry="([^"]+)"/g)].map((m) => m[1]).sort()).toEqual([
@@ -710,5 +795,223 @@ describe('知识页的"全局"只有一个（add-project-names）', () => {
       })
       expect(task.status).toBe(name === 'wide' ? 303 : 400)
     }
+  })
+})
+
+describe('搜索和筛选', () => {
+  async function world() {
+    const e = await setup()
+    await withNorm(e)
+    put(
+      e.e,
+      'internal/plan.md',
+      doc(
+        internalHeaderOf('note', { title: '上线安排', workspace: WS }),
+        '周五 Deploy 到正式环境。\n',
+      ),
+    )
+    put(e.e, 'internal/other.md', doc(internalHeaderOf('note', { title: '没写项目' }), '正文\n'))
+    await commitBrain(e.e)
+    return e
+  }
+  const PLAN = ['/ui/knowledge/entry/internal/plan', '上线安排']
+  const OTHER = ['/ui/knowledge/entry/internal/other', '没写项目']
+  const entries = (html: string) => rowsOf(html, 'data-entry=')
+
+  test('首页搜全部知识：标题和正文都找，不分大小写；几个词都要有；搜不到给"清除筛选"', async () => {
+    const e = await world()
+    const find = async (q: string) => open(e, `/ui/knowledge?q=${encodeURIComponent(q)}`)
+    expect(entries((await find('deploy')).html)).toEqual([PLAN])
+    expect(entries((await find('安排 周五')).html)).toEqual([PLAN])
+    const none = await find('安排 周六')
+    expect(entries(none.html)).toEqual([])
+    checks({
+      写明没找到: none.text.includes('没有找到“安排 周六”'),
+      清除: /<a href="\/ui\/knowledge"[^>]*>清除筛选<\/a>/.test(none.html),
+      搜的字还在框里: none.html.includes('value="安排 周六"'),
+    })
+  })
+
+  test('一级的列表：搜索和按项目筛选一起用；没有符合的给"清除筛选"，不写成"还没有"', async () => {
+    const e = await world()
+    const list = (q: string) => open(e, `/ui/knowledge/internal?${q}`)
+    const ws = encodeURIComponent(WS)
+    expect(entries((await list('')).html)).toEqual([OTHER, PLAN])
+    expect(entries((await list(`workspace=${ws}&q=`)).html)).toEqual([PLAN])
+    const none = await list(`workspace=global&q=${encodeURIComponent('安排')}`)
+    checks({
+      没有符合的: none.html.includes('data-empty="no-results"') && !none.text.includes('还没有'),
+      清除: /<a href="\/ui\/knowledge\/internal"[^>]*>清除筛选<\/a>/.test(none.html),
+    })
+    const empty = await open(e, '/ui/knowledge/skills')
+    checks({
+      本来就没有: empty.html.includes('data-empty="empty"') && empty.text.includes('还没有技能'),
+      没有筛选: !empty.html.includes('data-form="find"'),
+    })
+  })
+})
+
+describe('正文套得很深、标题写在引用和列表里：保存以后条目页照样打得开', () => {
+  const save = async (e: UiEnv, name: string, body: string) => {
+    const r = await e.post('/ui/knowledge/new', {
+      tier: 'internal',
+      type: 'note',
+      name,
+      title: '套得很深',
+      summary: '一句话',
+      body,
+    })
+    expect([name, r.status]).toEqual([name, 303])
+    return open(e, r.location ?? '')
+  }
+
+  test('列表、引用、两种混着、强调、链接：最里面的字还在，层数有上限', async () => {
+    const e = await setup()
+    const cases: Record<string, string> = {
+      list: `${'- '.repeat(1000)}最里面`,
+      ordered: `${'1. '.repeat(1000)}最里面`,
+      quote: `${'> '.repeat(2000)}最里面`,
+      mixed: `${'> - '.repeat(1000)}最里面`,
+      steps: Array.from({ length: 24 }, (_, i) => `${'  '.repeat(i)}- 第 ${i} 层`).join('\n'),
+      strong: `${'**a '.repeat(500)}最里面${' b**'.repeat(500)}`,
+      emphasis: `${'*a _b '.repeat(500)}最里面${' b_ a*'.repeat(500)}`,
+      link: `${'['.repeat(500)}最里面${'](https://example.test)'.repeat(500)}`,
+      strike: `${'~~a '.repeat(500)}最里面${' b~~'.repeat(500)}`,
+    }
+    for (const [name, body] of Object.entries(cases)) {
+      const page = await save(e, name, `${body}\n`)
+      const shown = /data-section="body"[\s\S]*?(?=<section|<\/main>)/.exec(page.html)?.[0] ?? ''
+      let depth = 0
+      let deepest = 0
+      for (const [, close] of shown.matchAll(/<(\/?)(?:ul|ol|blockquote)\b/g)) {
+        depth += close ? -1 : 1
+        deepest = Math.max(deepest, depth)
+      }
+      expect([
+        name,
+        page.status,
+        page.text.includes(name === 'steps' ? '第 23 层' : '最里面'),
+        deepest <= 6,
+      ]).toEqual([name, 200, true, true])
+    }
+  }, 120_000)
+
+  test('整页只有一个 h1，正文标题只在 h2 到 h6', async () => {
+    const e = await setup()
+    const cases: Record<string, [string, string[]]> = {
+      'quote-low': ['> ##### 引用标题', ['h2']],
+      'quote-top': ['> # 一级', ['h2']],
+      'list-head': ['- ## 标题', ['h2']],
+      both: ['### 外面\n\n> # 引用里\n\n- ###### 列表里', ['h4', 'h2', 'h6']],
+      deep: ['> - > ## 很里面\n\n# 外面', ['h3', 'h2']],
+    }
+    for (const [name, [body, want]] of Object.entries(cases)) {
+      const page = await save(e, `head-${name}`, `${body}\n`)
+      const shown = /data-section="body"[\s\S]*?(?=<section|<\/main>)/.exec(page.html)?.[0] ?? ''
+      expect([
+        name,
+        [...shown.matchAll(/<(h[^\s>]*)/g)].map((m) => m[1]).filter((t) => t !== 'hr'),
+      ]).toEqual([name, want])
+      expect(page.html.match(/<h1[\s>]/g)).toHaveLength(1)
+      expect(page.html).not.toMatch(/<h(?:-|0|[7-9]|\d\d)/)
+    }
+  }, 60_000)
+})
+
+describe('读不到、读不出时不写成"还没有"', () => {
+  test('一级里只有格式不对的：写明有几条列不出来，去"需要整理"看；修好后照常列出', async () => {
+    const e = await setup()
+    put(e.e, 'internal/bad.md', '没有头部\n')
+    await commitBrain(e.e)
+    const bad = await open(e, '/ui/knowledge/internal')
+    checks({
+      写明: bad.text.includes('1 条内部知识格式不对，没有算进来'),
+      去处: /<a href="\/ui\/knowledge\/patrol"[^>]*>去看哪些要改<\/a>/.test(bad.html),
+      不说还没有: !bad.text.includes('还没有'),
+    })
+    put(e.e, 'internal/bad.md', doc(internalHeaderOf('note', { title: '修好了' }), '正文\n'))
+    await commitBrain(e.e)
+    expect(rowsOf((await open(e, '/ui/knowledge/internal')).html, 'data-entry=')).toEqual([
+      ['/ui/knowledge/entry/internal/bad', '修好了'],
+    ])
+  })
+
+  test('条目页读不到知识库、技能里的文件不是文字：各写各的，都不说找不到', async () => {
+    const e = await setup()
+    put(e.e, 'skills/weekly/SKILL.md', doc(skillHeaderOf('weekly'), '正文\n'))
+    mkdirSync(join(brainOf(e.e), 'skills/weekly/assets'), { recursive: true })
+    writeFileSync(join(brainOf(e.e), 'skills/weekly/assets/logo.png'), Buffer.from([0x89, 0xff, 0]))
+    await commitBrain(e.e)
+    const image = await open(e, '/ui/knowledge/entry/skills/weekly/assets/logo.png')
+    expect(image.status).toBe(415)
+    expect(image.text).toContain('它不是文字文件')
+    const git = join(brainOf(e.e), '.git')
+    renameSync(git, `${git}-away`)
+    try {
+      for (const id of ['skills/weekly', 'skills/weekly/assets/logo.png']) {
+        const r = await open(e, `/ui/knowledge/entry/${id}`)
+        expect([r.status, r.text.includes('现在读不到知识库')]).toEqual([503, true])
+        expect(r.text).not.toContain('找不到这条知识')
+      }
+    } finally {
+      renameSync(`${git}-away`, git)
+    }
+  })
+
+  test('一部分读不出：列表、筛选、搜索上面都写明几条没算进来，正常的照列；首页也写', async () => {
+    const e = await setup()
+    await withNorm(e)
+    put(
+      e.e,
+      'internal/plan.md',
+      doc(internalHeaderOf('note', { title: '上线安排', workspace: WS }), '正文\n'),
+    )
+    put(e.e, 'internal/bad.md', '没有头部\n')
+    put(e.e, 'research/product-res/r-a1b2c3d4e5f6.md', '没有头部\n')
+    await commitBrain(e.e)
+    const PLAN = ['/ui/knowledge/entry/internal/plan', '上线安排']
+    const go = /<a href="\/ui\/knowledge\/patrol"[^>]*>去看哪些要改<\/a>/
+    for (const [path, said, rows] of [
+      ['/ui/knowledge/internal', '1 条内部知识格式不对，没有算进来', [PLAN]],
+      ['/ui/knowledge/internal?workspace=global&q=', '1 条内部知识格式不对，没有算进来', []],
+      ['/ui/knowledge/internal?q=没有这样的', '1 条内部知识格式不对，没有算进来', []],
+      ['/ui/knowledge?q=上线', '2 条知识格式不对，没有算进来', [PLAN]],
+      ['/ui/knowledge?q=没有这样的', '2 条知识格式不对，没有算进来', []],
+    ] as const) {
+      const page = await open(e, encodeURI(path))
+      expect([path, page.text.includes(said), go.test(page.html)]).toEqual([path, true, true])
+      expect(rowsOf(page.html, 'data-entry=')).toEqual(rows.map((r) => [...r]))
+    }
+    const home = await open(e, '/ui/knowledge')
+    expect(home.text.match(/另有 1 条格式不对，没有算进来/g)).toHaveLength(2)
+    // 点过去能看到是哪几条。
+    const patrol = await open(e, '/ui/knowledge/patrol')
+    expect(patrol.text).toContain('internal/bad')
+    expect(patrol.text).toContain('research/product-res/r-a1b2c3d4e5f6')
+    // 没有坏的那一级不写。
+    expect((await open(e, '/ui/knowledge/norms')).html).not.toContain('data-left-out')
+  })
+
+  test('选项目时读不到项目、写成效目标时读不到数据源：写明读不到', async () => {
+    const e = await setup()
+    const blocked = async (name: string, path: string) => {
+      const dir = join(e.e.home, 'config', name)
+      const had = existsSync(dir)
+      if (had) renameSync(dir, `${dir}-away`)
+      writeFileSync(dir, '')
+      try {
+        return (await open(e, path)).text
+      } finally {
+        rmSync(dir)
+        if (had) renameSync(`${dir}-away`, dir)
+      }
+    }
+    const NEW = '/ui/knowledge/new?tier=internal&type=decision'
+    const projects = await blocked('workspaces', NEW)
+    expect(projects).toContain('现在读不到项目')
+    expect(projects).not.toContain('还没有建过项目')
+    const sources = await blocked('sources', `${NEW}&workspace=${encodeURIComponent(WS)}`)
+    expect(sources).toContain('现在读不到数据源')
+    expect(sources).not.toContain('还没有内部数据源')
   })
 })

@@ -186,12 +186,18 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
       head1,
     ])
 
-    // 旧页面：先打开 A 的审阅页，留住页面里的批准表单（只有指纹，就是接口给的那份）。
+    // 旧页面：先打开 A 的审阅页，留住页面里的批准表单（接口给的那份指纹，和没写的驳回理由）。
     const web = await webSession(w)
     const oldPage = async (id: string, fp: string) => {
       const page = await web.get(`/ui/suggestions/${id}`)
       const form = pageForm(page.html, `/ui/suggestions/${id}/approve`)
-      expect([page.status, form?.fields]).toEqual([200, [['fingerprint', fp]]])
+      expect([page.status, form?.fields]).toEqual([
+        200,
+        [
+          ['fingerprint', fp],
+          ['_note', ''],
+        ],
+      ])
       return form?.fields ?? []
     }
     /** 按留住的表单提交：没有新提交、没有批准事件、页面上的说明与模板逐字一致。 */
@@ -203,7 +209,7 @@ describe('验收 2：谁都批不了，看过之后变了要重看', () => {
       expect([
         r.status,
         r.html.includes(`data-error-code="${code}"`),
-        r.html.includes(`<p>${text}</p>`),
+        r.html.includes(text),
         await headOf(w),
         (await ledgerOf(w, id)).approved,
         approveLines(w, id),

@@ -58,13 +58,13 @@ const rows = [
 
 describe('审知识修改的五种状态', () => {
   const cases = [
-    ['ready', 'fp', ['kb-approve', 'suggestion-reject'], '批准'],
-    ['base_changed', null, ['suggestion-reject'], null],
-    ['approval_pending', 'fp', ['kb-record'], '补记批准'],
-    ['history_mismatch', null, [], null],
-    ['unavailable', null, [], null],
+    ['ready', 'fp', ['sign-off'], ['驳回', '批准']],
+    ['base_changed', null, ['sign-off'], ['驳回']],
+    ['approval_pending', 'fp', ['kb-record'], ['补记批准']],
+    ['history_mismatch', null, [], []],
+    ['unavailable', null, [], []],
   ] as const
-  for (const [state, fp, forms, button] of cases) {
+  for (const [state, fp, forms, buttons] of cases) {
     test(`${state}：一句话与对应的按钮`, () => {
       const h = html(
         <KbReviewPage model={model({ state, rows, fingerprint: fp, created: false })} />,
@@ -72,13 +72,31 @@ describe('审知识修改的五种状态', () => {
       const found = [...h.matchAll(/data-form="([^"]+)"/g)].map((m) => m[1])
       expect(found).toEqual([...forms])
       expect(text(h).includes(KB_REVIEW_TEXT[state])).toBe(true)
-      if (button) expect(new RegExp(`<button[^>]*>${button}</button>`).test(h)).toBe(true)
+      const main = /<main[\s\S]*<\/main>/.exec(h)?.[0] ?? ''
+      expect([...main.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1])).toEqual([
+        ...buttons,
+      ])
       expect(webWordingProblems(h)).toEqual([])
     })
   }
 
+  test('读不到知识库时不知道原来有没有：不写成新建', () => {
+    const h = html(
+      <KbReviewPage
+        model={{
+          ...model({ state: 'unavailable', rows: [], fingerprint: null, created: true }),
+          title: null,
+          exists: false,
+        }}
+      />,
+    )
+    expect(h).toMatch(/<h1[^>]*>知识修改“norms\/report-how-verified”<\/h1>/)
+    expect(text(h)).not.toContain('新建')
+    expect(text(h)).not.toContain('新知识')
+  })
+
   test('补记批准写明不会再次改文件；五句话互不相同', () => {
-    expect(KB_REVIEW_TEXT.approval_pending.includes('只会补上记录，不会再改知识内容')).toBe(true)
+    expect(KB_REVIEW_TEXT.approval_pending.includes('只补上记录，不会再改内容')).toBe(true)
     expect(new Set(Object.values(KB_REVIEW_TEXT)).size).toBe(5)
     // 读不到时给刷新；历史对不上写明请人核对。
     const unavailable = html(
@@ -161,7 +179,9 @@ test('差异被遮住时不提供批准入口，仍能驳回', () => {
     />,
   )
   expect(h.includes('name="fingerprint"')).toBe(false)
-  expect(h.includes('data-form="suggestion-reject"')).toBe(true)
+  expect(h.includes('action="/ui/suggestions/sg-1/reject"')).toBe(true)
+  expect(h.includes('/ui/suggestions/sg-1/approve')).toBe(false)
+  expect(text(h)).toContain('改动里有内容被遮住')
 })
 
 test('任务里叫 edit 的规范、技能链接到内容页', () => {
@@ -190,21 +210,31 @@ test('任务里叫 edit 的规范、技能链接到内容页', () => {
 })
 
 describe('审知识修改：第二步改的说法与交互', () => {
-  test('可以批准时驳回折起来，只能驳回时直接摆出驳回按钮', () => {
-    const ready = html(
-      <KbReviewPage model={model({ state: 'ready', rows, fingerprint: 'fp', created: false })} />,
-    )
-    const changed = html(
+  test('没处理成时，写过的驳回理由还在框里；没有脚本也有重新打开的链接', () => {
+    const h = html(
       <KbReviewPage
-        model={model({ state: 'base_changed', rows, fingerprint: null, created: false })}
+        model={{
+          ...model({ state: 'ready', rows, fingerprint: 'fp', created: false }),
+          notice: { code: 'lock_timeout', message: '知识库正忙，这次没有驳回。', problems: [] },
+          note: '先不改',
+        }}
       />,
     )
-    expect([
-      /<details[^>]*data-section="reject"/.test(ready),
-      text(ready).includes('不批准，驳回这份修改'),
-      /<details[^>]*data-section="reject"/.test(changed),
-      /<button[^>]*>驳回<\/button>/.test(changed),
-    ]).toEqual([true, true, false, true])
+    expect(h).toMatch(/<textarea[^>]*name="_note"[^>]*>先不改<\/textarea>/)
+    expect(h).toMatch(/role="alert"[\s\S]*这次没有驳回[\s\S]*href="\/ui\/suggestions\/sg-1"/)
+  })
+
+  test('能驳回的每一种状态，没处理成时理由都填回去', () => {
+    const states = [
+      { state: 'ready' as const, rows, fingerprint: 'fp', created: false },
+      { state: 'ready' as const, rows, fingerprint: 'fp', created: false, masked: true },
+      { state: 'base_changed' as const, rows, fingerprint: null, created: false },
+    ]
+    const long = '先不改。'.repeat(501)
+    for (const review of states) {
+      const h = html(<KbReviewPage model={{ ...model(review), note: long }} />)
+      expect(/<textarea[^>]*name="_note"[^>]*>([^<]*)<\/textarea>/.exec(h)?.[1]).toBe(long)
+    }
   })
 
   test('内部知识可以批准时说角色查到的就是这份；规范与技能说已建任务不变', () => {
@@ -242,11 +272,13 @@ describe('审知识修改：第二步改的说法与交互', () => {
     )
     expect([
       existing.includes('<title>知识修改：报告怎么核实 · Raindown</title>'),
-      existing.includes('href="/ui/knowledge/entry/norms/report-how-verified"'),
+      /<a [^>]*href="\/ui\/knowledge\/entry\/norms\/report-how-verified"[^>]*><span[^>]*>norms\/report-how-verified<\/span><\/a>/.test(
+        existing,
+      ),
       created.includes('<title>知识修改：internal/new-plan · Raindown</title>'),
       created.includes('href="/ui/knowledge/entry/internal/new-plan"'),
-      text(created).includes('新建哪一条'),
-      text(created).includes('批准后才会创建'),
+      text(created).includes('新建“internal/new-plan”'),
+      text(created).includes('新知识的全文'),
     ]).toEqual([true, true, true, false, true, true])
   })
 
@@ -257,8 +289,8 @@ describe('审知识修改：第二步改的说法与交互', () => {
       />,
     )
     expect([
-      text(h).includes('下面是角色当时提交的完整内容'),
-      text(h).includes('这是一条新知识'),
+      text(h).includes('当时提交的全文') && h.includes('title: 新'),
+      text(h).includes('新知识的全文'),
       text(h).includes('提交 '),
     ]).toEqual([true, false, false])
   })

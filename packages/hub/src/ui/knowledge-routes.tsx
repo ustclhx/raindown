@@ -1,9 +1,11 @@
 import {
+  bodyLinks,
   CHECKERS,
   checkText,
   classifyEntryId,
   commitPatrolFiles,
   DEFAULT_NORM_LABELS,
+  entryIdToPath,
   externalExit,
   hasUncommitted,
   hideSecrets,
@@ -48,8 +50,11 @@ import {
   kbFormOf,
   RESOURCE_KIND_TEXT,
 } from './knowledge-form.ts'
+import { type KbFormModel, KbFormPage } from './knowledge-form-views.tsx'
 import {
   entryWorkspace,
+  type KbSnapshot,
+  type ResearchItem,
   readAttachmentText,
   readKbSnapshot,
   readResearchBody,
@@ -58,8 +63,7 @@ import {
   KB_TIER_SLUGS,
   type KbEntryModel,
   KbEntryPage,
-  type KbFormModel,
-  KbFormPage,
+  type KbField,
   KbHomePage,
   KbListPage,
   type KbListRow,
@@ -69,7 +73,7 @@ import {
   kbEditHref,
   mergesGlobal,
   SLUG_OF_TIER,
-  workspaceText,
+  scopeText,
 } from './knowledge-views.tsx'
 import {
   headerMeasureWords,
@@ -84,7 +88,7 @@ import type { OutcomePages } from './outcome-routes.tsx'
 import { absoluteTime, kbEntryHref } from './page.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type PageError, personLabel } from './task-shared.tsx'
+import { MessagePage, type PageError } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**
@@ -201,14 +205,11 @@ const PATROL_FIX: Record<PatrolKind, string> = {
   research_expired:
     '这些外部调研已过保质期，角色查找资料时已经看不到。确认用不上了，可以在终端运行 raindown kb research remove 删掉。',
 }
-/** 会进日报提醒的类。 */
-const REMINDS: ReadonlySet<PatrolKind> = new Set([
-  'invalid',
-  'norm_too_long',
-  'broken_link',
-  'no_source',
-  'stale',
-])
+/** 规范由哪项检查管，换成网页的说法。 */
+const normLabel = {
+  checker: (id: string) => webWording(DEFAULT_NORM_LABELS.checker(id)),
+  policy: (action: string) => webWording(DEFAULT_NORM_LABELS.policy(action)),
+}
 
 /** 没给日报钟点时的缺省（收件箱配置的缺省摘要时间）。 */
 const DEFAULT_REPORT_TIME = '08:30'
@@ -238,6 +239,13 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       problems: [],
     })
 
+  const unreadable = (c: Context) =>
+    messagePage(c, 503, '没有打开这条知识', {
+      code: 'git_failed',
+      message: '现在读不到知识库，请稍后刷新再试。',
+      problems: [],
+    })
+
   /** 外部调研的文字：经出口函数（本人有资格，原样）、清洗控制字符、遮蔽疑似密钥。 */
   const researchText = (id: string, text: string) =>
     hide(
@@ -258,12 +266,84 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     )
   }
 
+  /** 角色的名字；已经删除的写标识。 */
+  const roleName = (names: ReadonlyMap<string, string>, id: string) => names.get(id) ?? id
+
   const pendingDiffs = () =>
     deps.ledger
       .listSuggestions({ state: 'pending' })
       .flatMap((s) => (s.payload.kind === 'kb_diff' ? [{ s, path: s.payload.kb_diff.path }] : []))
 
   const uncommitted = () => hasUncommitted(raindownPaths(deps.home).brain)
+
+  const titleOf = (e: TrustedEntry) => (e.tier === 'skill' ? e.header.name : e.header.title)
+
+  // ---------- 列表里的一条、搜索 ----------
+
+  /** 标题下面那一行里，项目后面的几项。 */
+  const factsOf = (e: TrustedEntry): string[] => {
+    if (e.tier === 'norm')
+      return [
+        `第 ${e.header.version} 版`,
+        `${e.header.effective_on} 起生效`,
+        e.header.enforced_by === undefined ? '需要人核对' : '由程序检查',
+      ]
+    if (e.tier === 'internal')
+      return [INTERNAL_TYPE_TEXT[e.header.type as InternalTypeName] ?? e.header.type]
+    const v = skillVersionOf(e.header)
+    return v === null ? [] : [`版本 ${v}`]
+  }
+  const rowOf = (e: TrustedEntry, projects: ProjectNames): KbListRow => ({
+    id: e.id,
+    slug: SLUG_OF_TIER[e.tier],
+    title: titleOf(e),
+    summary: e.tier === 'skill' ? e.header.description : e.header.summary,
+    project: scopeText(e, projects),
+    facts: factsOf(e),
+  })
+  const researchRow = (r: ResearchItem, projects: ProjectNames): KbListRow => ({
+    id: r.id,
+    slug: 'research',
+    title: researchText(r.id, r.title),
+    summary: researchText(r.id, r.summary),
+    project: projects.of(r.workspace),
+    facts: [`保质期到 ${r.expires_on}`],
+  })
+
+  /** 要找的字：几个词用空格隔开，每个都要有；不分大小写。 */
+  const queryOf = (c: Context) => (c.req.query('q') ?? '').trim().slice(0, 100)
+  const hasWords = (query: string, texts: string[]) => {
+    const all = hide(texts.join('\n')).toLowerCase()
+    return query
+      .toLowerCase()
+      .split(/\s+/)
+      .every((word) => all.includes(word))
+  }
+  const matches = (query: string) => (e: TrustedEntry) =>
+    hasWords(query, [
+      titleOf(e),
+      e.tier === 'skill' ? e.header.description : e.header.summary,
+      e.id,
+      e.body,
+    ])
+  /** 外部调研只找标题和摘要：正文只在它自己的条目页现读。 */
+  const rowMatches = (query: string) => (r: KbListRow) =>
+    hasWords(query, [r.title, r.summary, r.id])
+
+  /** 巡检不读外部调研的内容，格式不对的不会列；列表里说"没有算进来"的，要在"需要整理"里都找得到。 */
+  const withBroken = (
+    issues: readonly { kind: PatrolKind; id: string; target?: string | undefined }[],
+    snap: KbSnapshot,
+  ) => {
+    const listed = new Set(issues.flatMap((i) => (i.kind === 'invalid' ? [i.id] : [])))
+    const missing = snap.ok ? Object.values(snap.broken).flat() : []
+    return [
+      ...issues,
+      ...missing
+        .filter((id) => !listed.has(id))
+        .map((id) => ({ kind: 'invalid' as const, id, target: undefined })),
+    ]
+  }
 
   // ---------- 首页 ----------
 
@@ -281,7 +361,18 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           )
         : null
     const names = await roleNames()
+    const query = queryOf(c)
+    const projects = await projectNames()
+    const titles = new Map(snap.ok ? snap.entries.map((e) => [e.id, titleOf(e)] as const) : [])
     const model = hideAll({
+      query,
+      found:
+        query === '' || !snap.ok
+          ? null
+          : [
+              ...snap.entries.filter(matches(query)).map((e) => rowOf(e, projects)),
+              ...snap.research.map((r) => researchRow(r, projects)).filter(rowMatches(query)),
+            ],
       counts: snap.ok
         ? {
             norms: snap.entries.filter((e) => e.tier === 'norm').length,
@@ -290,16 +381,26 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
             research: snap.research.length,
           }
         : null,
+      broken: {
+        norms: snap.ok ? snap.broken.norm.length : 0,
+        internal: snap.ok ? snap.broken.internal.length : 0,
+        skills: snap.ok ? snap.broken.skill.length : 0,
+        research: snap.ok ? snap.broken.research.length : 0,
+      },
       research_expired: snap.ok ? snap.research.filter((r) => r.expired).length : 0,
       pending: pendingDiffs().map(({ s, path }) => ({
         id: s.id,
-        path,
-        by: personLabel(`role:${s.by}`, names),
+        title: titles.get(path) ?? path,
+        by: roleName(names, s.by),
         created_at: s.created_at,
         external: s.payload.provenance !== undefined,
       })),
       // 还没有任何提交：没有生效的知识，也就没有要整理的。
-      patrol: !snap.ok ? null : snap.commit === null ? 0 : (issues?.length ?? null),
+      patrol: !snap.ok
+        ? null
+        : snap.commit === null
+          ? 0
+          : issues && withBroken(issues, snap).length,
       uncommitted: snap.ok ? await uncommitted() : false,
       now: deps.now(),
     })
@@ -310,22 +411,27 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
 
   app.get('/knowledge/patrol', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
-    const r = await patrolHeadCommit(deps.home, { today: today() })
-    const projects = await projectNames()
+    const [r, snap, projects] = await Promise.all([
+      patrolHeadCommit(deps.home, { today: today() }),
+      readKbSnapshot(deps.home, today()),
+      projectNames(),
+    ])
+    const titles = new Map(snap.ok ? snap.entries.map((e) => [e.id, titleOf(e)] as const) : [])
+    const found = r.ok ? withBroken(r.issues, snap) : []
     // 还没有任何提交：没有生效的知识，也就没有要整理的。
     const groups: KbPatrolGroup[] | null = r.ok
       ? PATROL_KINDS.flatMap((kind) => {
-          const items = r.issues.filter((i) => i.kind === kind)
+          const items = found.filter((i) => i.kind === kind)
           if (items.length === 0) return []
           return [
             {
               kind,
               title: KNOWLEDGE_KIND_TEXT[kind],
               fix: PATROL_FIX[kind],
-              reminds: REMINDS.has(kind),
               items: items.map((i) => ({
-                // 外部调研只写标识（不读标题），旧格式文件没有条目页。
                 id: i.id,
+                // 外部调研只写标识（不读标题），格式不对的读不出标题。
+                title: titles.get(i.id) ?? null,
                 target:
                   i.target === undefined
                     ? null
@@ -357,11 +463,11 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       { value: 'human', label: '需要人核对' },
       ...Object.keys(CHECKERS).map((id) => ({
         value: `checker:${id}`,
-        label: `由程序检查：${DEFAULT_NORM_LABELS.checker(id)}`,
+        label: `由程序检查：${normLabel.checker(id)}`,
       })),
       ...policies.map((a) => ({
         value: `policy:${a}`,
-        label: `由程序检查：${DEFAULT_NORM_LABELS.policy(a)}`,
+        label: `由程序检查：${normLabel.policy(a)}`,
       })),
     ]
     // 现在写着、但已不在登记里的检查方式：照写，保存时由校验说明。
@@ -371,7 +477,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       if (kind === 'checker' || kind === 'policy') {
         list.push({
           value: current,
-          label: `由程序检查：${kind === 'checker' ? DEFAULT_NORM_LABELS.checker(target) : DEFAULT_NORM_LABELS.policy(target)}（现在的设置）`,
+          label: `由程序检查：${kind === 'checker' ? normLabel.checker(target) : normLabel.policy(target)}（现在的设置）`,
         })
       }
     }
@@ -556,7 +662,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if ([...form.data.keys()].some((k) => k !== 'tier' && !KB_FORM_FIELDS.has(k))) {
       return messagePage(c, 400, '没有保存', {
         code: 'invalid_arguments',
-        message: '表单内容不合法，这次没有保存。请刷新页面后重新填写。',
+        message: '提交的内容格式不对，这次没有保存。请刷新页面后再填。',
         problems: [],
       })
     }
@@ -594,7 +700,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     if (tierRaw !== 'norm' && tierRaw !== 'internal' && tierRaw !== 'skill') {
       return messagePage(c, 400, '没有保存', {
         code: 'invalid_arguments',
-        message: '表单内容不合法，这次没有保存。请刷新页面后重新填写。',
+        message: '提交的内容格式不对，这次没有保存。请刷新页面后再填。',
         problems: [],
       })
     }
@@ -633,8 +739,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
             'name',
             [
               tier === 'internal'
-                ? '只能用小写英文字母、数字和连字符，以字母或数字开头，最多 64 个字符；分组写成 分组/名字，只能有一层。'
-                : '只能用小写英文字母、数字和连字符，以字母或数字开头，最多 64 个字符。',
+                ? '只能用小写英文字母、数字和短横线（-），以字母或数字开头，最多 64 个字符；分组写成 分组/名字，只能有一层。'
+                : '只能用小写英文字母、数字和短横线（-），以字母或数字开头，最多 64 个字符。',
             ],
           ],
         ]),
@@ -722,24 +828,44 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     }
   }
 
-  const fieldsOf = (
-    e: TrustedEntry,
-    sources: readonly MeasureSourceOption[],
-    projects: ProjectNames,
-  ): KbEntryModel['fields'] => {
+  const decisionOf = (e: TrustedEntry): KbEntryModel['decision'] => {
     const h = e.header as Record<string, unknown>
-    const ws = entryWorkspace(e)
+    if (e.tier !== 'internal' || h.type !== 'decision') return null
+    const status = String(h.status)
+    return {
+      approved: status === 'approved',
+      label: DECISION_STATUS_TEXT[status as keyof typeof DECISION_STATUS_TEXT] ?? status,
+    }
+  }
+
+  /** 正文前面就要看到的：决策期待什么、怎么算达到、哪天判定。 */
+  const leadOf = (e: TrustedEntry, sources: readonly MeasureSourceOption[]): KbField[] => {
+    if (e.tier !== 'internal' || e.header.type !== 'decision') return []
+    const h = e.header as Record<string, unknown>
+    const measure = headerMeasureWords(h, sources)
+    return [
+      { label: '预期结果', value: String(h.expected_outcome ?? '') },
+      ...(measure === null
+        ? []
+        : [
+            {
+              label: '成效目标',
+              value: measure === 'invalid' ? '写得不对，到期不会检查；请点“修改”重新选填' : measure,
+            },
+            { label: '判定日', value: typeof h.judge_on === 'string' ? h.judge_on : '没写' },
+          ]),
+    ]
+  }
+
+  const fieldsOf = (e: TrustedEntry): KbField[] => {
+    const h = e.header as Record<string, unknown>
     if (e.tier === 'norm') {
       const by = e.header.enforced_by
       return [
-        { label: '摘要', value: e.header.summary },
-        { label: '版本', value: String(e.header.version) },
-        { label: '生效日期', value: e.header.effective_on },
-        { label: '适用的项目', value: ws === null ? '所有项目' : projects.of(ws) },
         {
           label: '适用的交付约定',
           value: e.header.deliverables
-            ? e.header.deliverables.map((d) => deliverableTitles().get(d) ?? d).join('、')
+            ? e.header.deliverables.map((d) => deliverableTitles().get(d) ?? d)
             : '所有交付约定',
         },
         {
@@ -751,12 +877,12 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
                 ? {
                     kind: 'checker',
                     id: by.checker,
-                    label: DEFAULT_NORM_LABELS.checker(by.checker),
+                    label: normLabel.checker(by.checker),
                   }
                 : {
                     kind: 'policy',
                     action: by.policy,
-                    label: DEFAULT_NORM_LABELS.policy(by.policy),
+                    label: normLabel.policy(by.policy),
                   },
           ),
         },
@@ -764,68 +890,59 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     }
     if (e.tier === 'internal') {
       const type = e.header.type as InternalTypeName
-      const out = [
-        { label: '种类', value: INTERNAL_TYPE_TEXT[type] ?? type },
-        { label: '摘要', value: e.header.summary },
-        { label: '项目', value: ws === null ? '全局' : projects.of(ws) },
+      return [
+        ...(type === 'resource'
+          ? [
+              {
+                label: '资源的种类',
+                value:
+                  RESOURCE_KIND_TEXT[h.resource_kind as keyof typeof RESOURCE_KIND_TEXT] ??
+                  String(h.resource_kind),
+              },
+            ]
+          : []),
+        ...(type === 'decision'
+          ? [
+              {
+                label: '决定的日期',
+                value: typeof h.decided_on === 'string' ? h.decided_on : '还没定',
+              },
+            ]
+          : []),
         {
           label: '出处',
           value:
-            Array.isArray(h.sources) && h.sources.length > 0
-              ? (h.sources as string[]).join('；')
-              : '没写',
+            Array.isArray(h.sources) && h.sources.length > 0 ? (h.sources as string[]) : '没写',
         },
+        ...(type !== 'note' || h.verified_on !== undefined
+          ? [
+              {
+                label: '最近核实的日期',
+                value: typeof h.verified_on === 'string' ? h.verified_on : '从没核实过',
+              },
+            ]
+          : []),
       ]
-      if (type !== 'note' || h.verified_on !== undefined) {
-        out.push({
-          label: '最近核实的日期',
-          value: typeof h.verified_on === 'string' ? h.verified_on : '从没核实过',
-        })
-      }
-      if (type === 'resource')
-        out.push({
-          label: '资源的种类',
-          value:
-            RESOURCE_KIND_TEXT[h.resource_kind as keyof typeof RESOURCE_KIND_TEXT] ??
-            String(h.resource_kind),
-        })
-      if (type === 'decision') {
-        out.push(
-          {
-            label: '决策的状态',
-            value:
-              DECISION_STATUS_TEXT[h.status as keyof typeof DECISION_STATUS_TEXT] ??
-              String(h.status),
-          },
-          { label: '预期结果', value: String(h.expected_outcome ?? '') },
-          {
-            label: '决定的日期',
-            value: typeof h.decided_on === 'string' ? h.decided_on : '还没定',
-          },
-        )
-        const measure = headerMeasureWords(h, sources)
-        if (measure !== null) {
-          out.push(
-            {
-              label: '成效目标',
-              value: measure === 'invalid' ? '写得不对，到期不会检查；请点“修改”重新选填' : measure,
-            },
-            {
-              label: '判定日',
-              value: typeof h.judge_on === 'string' ? h.judge_on : '没写',
-            },
-          )
-        }
-      }
-      return out
     }
     return [
-      { label: '描述', value: e.header.description },
-      { label: '项目', value: workspaceText('skill', ws ?? '', projects) },
-      { label: '显示版本', value: skillVersionOf(e.header) ?? '没写' },
       ...(e.header.license ? [{ label: '许可证', value: e.header.license }] : []),
       ...(e.header.compatibility ? [{ label: '适用环境', value: e.header.compatibility }] : []),
     ]
+  }
+
+  /** 正文引用到、现在还在的知识（标识 → 标题）；已经不在的不做成链接。 */
+  const linkedTitles = (
+    snap: Extract<KbSnapshot, { ok: true }>,
+    id: string,
+    body: string,
+  ): Record<string, string> => {
+    const wanted = new Set(bodyLinks(body, entryIdToPath(id) ?? id).map((l) => l.target))
+    return Object.fromEntries([
+      ...snap.entries.filter((e) => wanted.has(e.id)).map((e) => [e.id, titleOf(e)]),
+      ...snap.attachments
+        .filter((a) => wanted.has(a.id))
+        .map((a) => [a.id, a.id.split('/').at(-1) ?? a.id]),
+    ])
   }
 
   /** 表单与字段表没管到的头部键：原样列出（例如资源的自定义字段、决策的度量）。 */
@@ -903,44 +1020,44 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const day = today()
     const snap = await readKbSnapshot(deps.home, day)
     if (!snap.ok || snap.commit === null) {
-      return snap.ok
-        ? notFound(c)
-        : messagePage(c, 503, '没有打开这条知识', {
-            code: 'git_failed',
-            message: '现在读不到知识库，请稍后刷新再试。',
-            problems: [],
-          })
+      return snap.ok ? notFound(c) : unreadable(c)
     }
     const kind = classifyEntryId(id)?.kind
     const justSaved = c.req.query('saved') === '1'
     let saved = justSaved ? savedText(kind) : null
     const pending = pendingDiffs()
       .filter((d) => d.path === id)
-      .map((d) => ({ id: d.s.id, path: d.path }))
+      .map((d) => ({ id: d.s.id }))
     let model: KbEntryModel
     if (kind === 'research') {
       const r = snap.research.find((x) => x.id === id)
       const body = r ? await readResearchBody(deps.home, snap.commit, id) : null
-      if (!r || body === null) return notFound(c)
+      if (!r) return notFound(c)
+      if (body === null) return unreadable(c)
       const t = (s: string) => researchText(id, s)
       model = {
         id,
         slug: 'research',
         title: t(r.title),
+        summary: t(r.summary),
+        project: (await projectNames()).of(r.workspace),
+        facts: [`保质期到 ${r.expires_on}`],
+        decision: null,
+        lead: [],
         fields: [
-          { label: '摘要', value: t(r.summary) },
-          { label: '项目', value: (await projectNames()).of(r.workspace) },
-          { label: '出处', value: r.sources.map(t).join('；') },
+          { label: '出处', value: r.sources.map(t) },
           {
             label: '谁写的',
             value:
-              r.written_by === 'user' ? '你本人' : personLabel(r.written_by, await roleNames()),
+              r.written_by === 'user'
+                ? '你本人'
+                : roleName(await roleNames(), r.written_by.replace(/^role:/, '')),
           },
           { label: '写的时间', value: absoluteTime(r.written_at) },
-          { label: '保质期到', value: r.expires_on },
         ],
         other: [],
         body: t(body),
+        titles: {},
         skill: null,
         files: [],
         research: {
@@ -951,15 +1068,29 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       }
     } else if (kind === 'skill_file') {
       const a = snap.attachments.find((x) => x.id === id)
-      const text = a ? await readAttachmentText(deps.home, snap.commit, id) : null
-      if (!a || text === null) return notFound(c)
+      const file = a ? await readAttachmentText(deps.home, snap.commit, id) : null
+      if (!a) return notFound(c)
+      if (file === null) return unreadable(c)
+      if (file === 'not_text')
+        return messagePage(c, 415, '这个文件不能在网页上看', {
+          code: 'not_text',
+          message: '它不是文字文件。请在知识库文件夹里打开。',
+          problems: [],
+        })
+      const { text } = file
       model = hideAll({
         id,
         slug: 'skills',
         title: id.split('/').at(-1) ?? id,
-        fields: [{ label: '所属技能', value: a.skill }],
+        summary: '',
+        project: null,
+        facts: [],
+        decision: null,
+        lead: [],
+        fields: [],
         other: [],
         body: text,
+        titles: linkedTitles(snap, id, text),
         skill: a.skill,
         files: [],
         research: null,
@@ -982,10 +1113,17 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       model = hideAll({
         id,
         slug: SLUG_OF_TIER[e.tier],
-        title: e.tier === 'skill' ? e.header.name : e.header.title,
-        fields: fieldsOf(e, await internalSources(deps.home), await projectNames()),
+        title: titleOf(e),
+        summary: e.tier === 'skill' ? e.header.description : e.header.summary,
+        project: scopeText(e, await projectNames()),
+        // 规范怎么检查写在"详情"里，标题下面不再写一遍。
+        facts: e.tier === 'norm' ? factsOf(e).slice(0, 2) : factsOf(e),
+        decision: decisionOf(e),
+        lead: leadOf(e, await internalSources(deps.home)),
+        fields: fieldsOf(e),
         other: otherOf(e),
         body: e.body,
+        titles: linkedTitles(snap, id, e.body),
         skill: null,
         files:
           e.tier === 'skill' ? snap.attachments.filter((a) => a.skill === id).map((a) => a.id) : [],
@@ -1087,42 +1225,6 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
 
   // ---------- 某一级的列表 ----------
 
-  const rowOf = (e: TrustedEntry): KbListRow => {
-    const ws = entryWorkspace(e)
-    if (e.tier === 'norm') {
-      const by = e.header.enforced_by
-      return {
-        id: e.id,
-        title: e.header.title,
-        summary: e.header.summary,
-        workspace: ws,
-        facts: [
-          `第 ${e.header.version} 版`,
-          `${e.header.effective_on} 起生效`,
-          by === undefined ? '需要人核对' : '由程序检查',
-        ],
-      }
-    }
-    if (e.tier === 'internal') {
-      const type = e.header.type as InternalTypeName
-      return {
-        id: e.id,
-        title: e.header.title,
-        summary: e.header.summary,
-        workspace: ws,
-        facts: [INTERNAL_TYPE_TEXT[type] ?? type],
-      }
-    }
-    const v = skillVersionOf(e.header)
-    return {
-      id: e.id,
-      title: e.header.name,
-      summary: e.header.description,
-      workspace: ws,
-      facts: v === null ? [] : [`版本 ${v}`],
-    }
-  }
-
   app.get('/knowledge/:tier', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
     const slug = c.req.param('tier') ?? ''
@@ -1135,33 +1237,32 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       (filter === 'global'
         ? ws === null || (mergesGlobal(slug) && ws === GLOBAL_REF)
         : ws === filter)
-    let rows: KbListRow[] | null = null
-    let expired: KbListRow[] = []
-    if (snap.ok) {
-      if (slug === 'research') {
-        const all = snap.research
-          .filter((r) => keep(r.workspace))
-          .map((r) => ({
-            id: r.id,
-            title: researchText(r.id, r.title),
-            summary: researchText(r.id, r.summary),
-            workspace: r.workspace,
-            facts: [`保质期到 ${r.expires_on}`],
-            expired: r.expired,
-          }))
-        rows = all.filter((r) => !r.expired).map(({ expired: _e, ...r }) => r)
-        expired = all.filter((r) => r.expired).map(({ expired: _e, ...r }) => r)
-      } else {
-        const tier = TIER_OF_SLUG[slug]
-        rows = snap.entries.filter((e) => e.tier === tier && keep(entryWorkspace(e))).map(rowOf)
-      }
-    }
+    const query = queryOf(c)
+    const projects = await projectNames()
+    const found = (r: KbListRow) => query === '' || rowMatches(query)(r)
+    const research = (expired: boolean) =>
+      snap.ok && slug === 'research'
+        ? snap.research
+            .filter((r) => r.expired === expired && keep(r.workspace))
+            .map((r) => researchRow(r, projects))
+            .filter(found)
+        : []
+    const tier = TIER_OF_SLUG[slug]
     const model = hideAll({
       slug,
+      query,
       filter,
-      projects: await projectNames(),
-      rows,
-      expired,
+      projects,
+      rows: !snap.ok
+        ? null
+        : slug === 'research'
+          ? research(false)
+          : snap.entries
+              .filter((e) => e.tier === tier && keep(entryWorkspace(e)))
+              .filter((e) => query === '' || matches(query)(e))
+              .map((e) => rowOf(e, projects)),
+      expired: research(true),
+      broken: snap.ok ? snap.broken[tier].length : 0,
     })
     return gate.page(c, <KbListPage model={model} />)
   })

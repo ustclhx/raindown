@@ -3,6 +3,7 @@ import { STATUSES, statusLabel } from '@raindown/ui'
 import { classesWithoutStyle } from '../../../scripts/build-ui.ts'
 import { currentOf, extraScripts, navOf, tabsOf } from './shell-html.ts'
 import { NOT_PAGES, PAGES, type PageWorld, pageWorld, type Section } from './ui-pages.ts'
+import { webWordingProblems } from './web-wording.ts'
 
 /**
  * 检查 5（redesign-web-ui D8）：把每一页真的出一遍，查外壳、标题、状态和旧样式。
@@ -13,19 +14,7 @@ import { NOT_PAGES, PAGES, type PageWorld, pageWorld, type Section } from './ui-
  * 欠账：内容还是旧样子的页面。换完一页删掉它那一行，不许加。
  * 第 2 组七项都换完后，这份名单、`data-legacy` 和旧 `app.css` 一起删。
  */
-const OLD_PAGES = [
-  // 2.6
-  'knowledge',
-  'knowledge-tier',
-  'knowledge-entry',
-  'knowledge-research',
-  'knowledge-edit',
-  'knowledge-new',
-  'knowledge-patrol',
-  'knowledge-review',
-  'knowledge-new-rejected',
-  'knowledge-approve-rejected',
-]
+const OLD_PAGES: string[] = []
 
 const TAB: Record<Section, string> = {
   看板: '看板',
@@ -186,6 +175,7 @@ describe('检查 5：每一页', () => {
     expect(status).toBeLessThan(500)
     if (!/missing|message|login|rejected/.test(name)) expect(status).toBe(200)
     expect(problems(page, html, old, OLD_PAGES)).toEqual([])
+    if (page.section === '知识') expect(webWordingProblems(html)).toEqual([])
   })
 
   test('欠账名单里都是真有的页面', () => {
