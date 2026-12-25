@@ -221,6 +221,14 @@ const SecretNameCard: FC = () => (
 const count = (hunks: DiffRow[][], op: DiffRow['op']) =>
   hunks.flat().filter((r) => r.op === op).length
 
+/** 多几行、少几行；没有的那一边不写，两边都没有就只有开头。 */
+const summaryOf = (lead: string, hunks: DiffRow[][], add: string, del: string) => {
+  const parts = [[add, count(hunks, 'add')] as const, [del, count(hunks, 'del')] as const].flatMap(
+    ([verb, n]) => (n > 0 ? [`${verb} ${n} 行`] : []),
+  )
+  return parts.length > 0 ? `${lead}（${parts.join('，')}）` : lead
+}
+
 const FileCard: FC<{ file: RestoreFileModel; action: string }> = ({ file: f, action }) => (
   <article id={`f-${f.index}`} data-file="" data-state={f.state} data-blocked={f.blocked}>
     <Card>
@@ -242,7 +250,7 @@ const FileCard: FC<{ file: RestoreFileModel; action: string }> = ({ file: f, act
               summary={
                 f.state === 'missing'
                   ? `看那一版的内容（${count(f.hunks, 'add')} 行）`
-                  : `看不同的地方（那一版多 ${count(f.hunks, 'add')} 行，现在多 ${count(f.hunks, 'del')} 行）`
+                  : summaryOf('看不同的地方', f.hunks, '那一版多', '现在多')
               }
             />
             {f.problem ? (
@@ -374,7 +382,7 @@ const ConfirmCard: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
               summary={
                 f.state === 'missing'
                   ? `看放回的内容（${count(f.hunks, 'add')} 行）`
-                  : `看会变的地方（加回 ${count(f.hunks, 'add')} 行，去掉 ${count(f.hunks, 'del')} 行）`
+                  : summaryOf('看会变的地方', f.hunks, '加回', '去掉')
               }
             />
           ) : (

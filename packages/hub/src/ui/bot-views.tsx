@@ -179,8 +179,8 @@ export interface BotDetailModel {
   files: BotArchivedFile[]
   /** 登记的平台清单，各存着什么。 */
   lists: BotListView[]
-  /** 对应的角色；角色已不在时 name 为 null。 */
-  roles: { id: string; name: string | null }[]
+  /** 对应的角色；没有名字的写明是已经不在了，还是设置读不出来。 */
+  roles: { id: string; name: string | null; missing: 'gone' | 'unreadable' | null }[]
   /** 能不能在平台上签收；没登记这一项为 null，读不出别的登记、说不准时为 'unknown'。 */
   signOff: AnswersState | 'unknown' | null
   history: { versions: BotVersion[]; more: boolean; older: boolean } | null
@@ -486,7 +486,7 @@ const Settings: FC<{ model: BotDetailModel }> = ({ model: { bot, roles, signOff 
                   {joined(
                     roles.map((r) =>
                       r.name === null ? (
-                        `${r.id}（已经不在了）`
+                        `${r.id}（${r.missing === 'unreadable' ? '设置读不出来' : '已经不在了'}）`
                       ) : (
                         <a
                           key={r.id}

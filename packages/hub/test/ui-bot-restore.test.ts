@@ -172,6 +172,29 @@ describe('看和选', () => {
     }
   })
 
+  test('长的差异收起来，写明多了几行；没有的那一边不写“0 行”', async () => {
+    const rows = (kind: 'added' | 'deleted', n: number) =>
+      Array.from({ length: n }, (_, i) => ({ kind, text: `第 ${i} 行` }))
+    const e = await setup([
+      file('a.md', { hunks: [rows('added', 30)] }),
+      file('b.md', { hunks: [rows('deleted', 30)] }),
+      file('c.md', { hunks: [[...rows('added', 20), ...rows('deleted', 10)]] }),
+    ])
+    const { text } = await e.open()
+    expect(text.match(/看不同的地方（[^）]*）/g)).toEqual([
+      '看不同的地方（那一版多 30 行）',
+      '看不同的地方（现在多 30 行）',
+      '看不同的地方（那一版多 20 行，现在多 10 行）',
+    ])
+    const whole = { 'mode.0': 'whole', 'mode.1': 'whole', 'mode.2': 'whole' }
+    const confirm = await e.send({ do: 'review', ...whole })
+    expect(confirm.text.match(/看会变的地方（[^）]*）/g)).toEqual([
+      '看会变的地方（加回 30 行）',
+      '看会变的地方（去掉 30 行）',
+      '看会变的地方（加回 20 行，去掉 10 行）',
+    ])
+  })
+
   test('没看全的硬塞进来也不算选了；没选、选了补行却没勾行，留在原页说明', async () => {
     const e = await setup()
     const none = await e.send(

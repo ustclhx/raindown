@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   answersDigest,
   BOT_SYNC_FAILURES,
@@ -53,6 +55,15 @@ async function setup(f: FakeBots) {
 const stateOf = (html: string, id: string) =>
   new RegExp(`data-bot-id="${id}"[\\s\\S]*?data-bot-state="([a-z]+)"`).exec(html)?.[1]
 
+/** 列表的每一行：标识、整行的链接、标题。 */
+const rowsOf = (html: string, key: 'bot-id' | 'version') =>
+  [...html.matchAll(new RegExp(`<li data-${key}="([^"]*)"[^>]*>([\\s\\S]*?)</li>`, 'g'))].map(
+    ([, id, row = '']) => {
+      const title = /<p class="font-medium[^>]*>([\s\S]*?)<\/p>/.exec(row)?.[1] ?? ''
+      return [id, /<a href="([^"]*)"/.exec(title)?.[1] ?? null, visibleText(title).trim()]
+    },
+  )
+
 describe('角色页"bot 的存档"一节', () => {
   test('四种状态各一句话；登记坏了的照样列出；不进顶层导航', async () => {
     const f = fakeBots([
@@ -88,7 +99,15 @@ describe('角色页"bot 的存档"一节', () => {
     )
     expect(text).toMatch(/还没核对过 示例 new-bot 还没有存下内容/)
     expect(text).toMatch(/broken-bot 这个 bot 的设置读不出来，暂时不能核对：缺少名字/)
-    expect(html).toContain('href="/ui/bots/saved-bot"')
+    // 每一行：标识、点过去的地址、名称；设置坏了的没有名称，也不能点。
+    expect(rowsOf(html, 'bot-id')).toEqual([
+      ...['saved-bot', 'skip-bot', 'fail-bot', 'new-bot'].map((id) => [
+        id,
+        `/ui/bots/${id}`,
+        `示例 ${id}`,
+      ]),
+      ['broken-bot', null, 'broken-bot'],
+    ])
     expect(navOf(html).some((n) => n.href.startsWith('/ui/bots'))).toBe(false)
   })
 
@@ -168,6 +187,13 @@ describe('详情页', () => {
     const e = await setup(f)
     const { html, text } = await e.open('/ui/bots/demo-bot')
     expect(html).toContain('<title>示例 demo-bot 的存档 · Raindown</title>')
+    const to = (n: number) => `/ui/bots/demo-bot/versions/${commitOf(n)}`
+    expect(rowsOf(html, 'version')).toEqual([
+      [commitOf(5), to(5), '改了 2 个文件：MEMORY.md、SOUL.md'],
+      [commitOf(4), to(4), '存着的文件没变，只是没存进去的有变化'],
+      [commitOf(3), to(3), '新增 1 个文件：a.md；删了 4 个文件：old-1.md、old-2.md、old-3.md 等'],
+      [commitOf(2), to(2), '第一次存下，共 1 个文件：MEMORY.md'],
+    ])
     expect(currentOf(html)).toEqual(['bot 和角色'])
     expect(html).toMatch(/<code[^>]*>技能\/说明 一.md<\/code>/)
     expect(html).toMatch(
@@ -186,6 +212,16 @@ describe('详情页', () => {
     expect(text).toContain('新增 1 个文件：a.md；删了 4 个文件：old-1.md、old-2.md、old-3.md 等')
     expect(text).toContain('第一次存下，共 1 个文件：MEMORY.md')
     expect(html).toContain(`href="/ui/bots/demo-bot/versions/${commitOf(5)}"`)
+  })
+
+  test('角色的设置读不出来，不说成角色不在了', async () => {
+    const e = await setup(
+      fakeBots([botDetail('demo-bot', { bot: { roles: ['helper', 'broken-role', 'gone-role'] } })]),
+    )
+    writeFileSync(join(e.home, 'config/principals/broken-role.yaml'), 'name: [')
+    const { html, text } = await e.open('/ui/bots/demo-bot')
+    expect(html).toMatch(/<a href="\/ui\/roles\/helper"[^>]*>写作助手<\/a>/)
+    expect(text).toContain('、broken-role（设置读不出来）、gone-role（已经不在了）')
   })
 
   test('存着的文件按用处分组；一组多了先收起来', () => {

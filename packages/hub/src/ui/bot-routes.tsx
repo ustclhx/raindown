@@ -141,6 +141,9 @@ export function createBotPages(deps: BotPagesDeps) {
         e.ok ? [[e.principal.id, e.principal.name] as const] : [],
       ),
     )
+    // 整个文件夹或这一份读不出来，不能说成角色不在了。
+    const unreadable = (id: string) =>
+      principals.dir.state === 'unsafe' || principals.entries.some((e) => !e.ok && e.id === id)
     const { files, lists: _, ...o } = shown.data
     const done = c.req.query('done')
     const model: BotDetailModel = {
@@ -163,7 +166,9 @@ export function createBotPages(deps: BotPagesDeps) {
       })),
       roles: o.bot.roles.map((r) => {
         const name = roleNames.get(r)
-        return { id: out(r), name: name === undefined ? null : out(name) }
+        return name === undefined
+          ? { id: out(r), name: null, missing: unreadable(r) ? 'unreadable' : 'gone' }
+          : { id: out(r), name: out(name), missing: null }
       }),
       signOff:
         all === null
