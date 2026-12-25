@@ -7,6 +7,8 @@ import {
   Checkbox,
   DiffView,
   EmptyState,
+  ItemRow,
+  ItemRows,
   KeyValue,
   MetaLine,
   PageHeader,
@@ -19,6 +21,7 @@ import {
   TaskCard,
   TaskRow,
   TaskRows,
+  TextLink,
 } from '../src/index.ts'
 
 const html = (node: ReactNode) => renderToStaticMarkup(node)
@@ -174,4 +177,30 @@ test('任务卡片和任务行：标题是链接，选中的一条标出来，�
   const mine = html(<TaskRow {...one} look={{ kind: 'waiting', reason: '看结果', go: '去看' }} />)
   expect(mine).toContain('看结果')
   expect(mine).toMatch(/<a [^>]*>去看<\/a>/)
+})
+
+test('一行一条的列表：能点的标题是链接，不能点的没有链接；操作和正文都在', () => {
+  const h = html(
+    <ItemRows data-list="sources">
+      <ItemRow href="/ui/sources/a" title="甲" status="有效" problem="读不到" data-source="a">
+        正文
+      </ItemRow>
+      <ItemRow title="乙" action={<button type="button">撤销</button>} />
+    </ItemRows>,
+  )
+  expect(h).toMatch(/^<ul data-list="sources"[^>]*><li data-source="a"/)
+  expect(h.match(/<a /g)).toHaveLength(1)
+  expect(h).toMatch(/有效[\s\S]*<a href="\/ui\/sources\/a"[^>]*>甲<\/a>[\s\S]*读不到[\s\S]*正文/)
+  expect(h).toMatch(/乙[\s\S]*撤销/)
+})
+
+test('正文里的链接：去别的网站的在新标签页打开', () => {
+  expect(html(<TextLink href="/ui/tasks">任务</TextLink>)).not.toContain('target')
+  expect(
+    html(
+      <TextLink href="https://example.com" external>
+        外面
+      </TextLink>,
+    ),
+  ).toContain('target="_blank" rel="noopener noreferrer"')
 })

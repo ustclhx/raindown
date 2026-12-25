@@ -48,6 +48,7 @@ export {
 } from './raindown/app-shell.tsx'
 export { type DiffRow, DiffView } from './raindown/diff-view.tsx'
 export { AlertDialog, Select, type SelectProps } from './raindown/interactive.tsx'
+export { ItemRow, type ItemRowProps, ItemRows } from './raindown/item-rows.tsx'
 export {
   EmptyState,
   type EmptyStateProps,
@@ -73,3 +74,4 @@ export {
   statusLabel,
 } from './raindown/status.tsx'
 export { TaskCard, TaskRow, type TaskRowProps, TaskRows } from './raindown/task.tsx'
+export { TextLink, type TextLinkProps } from './raindown/text-link.tsx'
