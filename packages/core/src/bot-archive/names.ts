@@ -7,7 +7,7 @@ export const foldPath = (path: string): string => path.normalize('NFC').toLowerC
 
 export const samePath = (a: string, b: string): boolean => foldPath(a) === foldPath(b)
 
-/** 不收的名单匹不匹配：写着它自己或它的上级；以 `/` 结尾的只匹配目录。文件在不在都能问。 */
+/** 不存的名单匹不匹配：写着它自己或它的上级；以 `/` 结尾的只匹配目录。文件在不在都能问。 */
 export function excluder(rules: readonly string[]): (path: string, isDir: boolean) => boolean {
   const folded = new Set(rules.map(foldPath))
   return (path, isDir) => {

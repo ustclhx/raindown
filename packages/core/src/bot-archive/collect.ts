@@ -20,11 +20,11 @@ const SKILLS_PREFIX = 'skills/'
 
 export const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
-/** 名字能不能收。`git~1` 是 `.git` 在另一种磁盘上的别名，Git 不收。 */
+/** 名字能不能存。`git~1` 是 `.git` 在另一种磁盘上的别名，Git 不存。 */
 export const isBadName = (name: string, path: string): boolean =>
   UNSAFE_NAME_RE.test(name) || /^git~\d+$/i.test(name) || path.toLowerCase() === MANIFEST_NAME
 
-/** 按位置和扩展名看收不收：任何地方的 `.md`，和 `skills/` 里的。 */
+/** 按位置和扩展名看存不存：任何地方的 `.md`，和 `skills/` 里的。 */
 export const isWanted = (path: string): boolean =>
   /\.md$/i.test(path) || path.startsWith(SKILLS_PREFIX)
 
@@ -56,7 +56,7 @@ class CollectFailure extends Error {
 const codeOf = (err: unknown) => (err as NodeJS.ErrnoException | undefined)?.code
 const GONE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP'])
 
-/** 没收的合计：`hidden`、`not_text` 按目录累加，其余一项一条。 */
+/** 没存的合计：`hidden`、`not_text` 按目录累加，其余一项一条。 */
 export class SkipTally {
   private readonly items = new Map<string, BotSkip>()
   add(path: string, reason: BotSkipReason, count = 1, rules: readonly string[] = []): void {
@@ -235,7 +235,7 @@ export function isText(bytes: Uint8Array): boolean {
 }
 
 export interface Collected {
-  /** 可收的文件（还没过密钥扫描）：相对路径 → 读进来的那一份字节。 */
+  /** 可存的文件（还没过密钥扫描）：相对路径 → 读进来的那一份字节。 */
   files: Map<string, Buffer>
   skips: SkipTally
 }

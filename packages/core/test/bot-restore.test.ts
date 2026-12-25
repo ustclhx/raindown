@@ -285,7 +285,7 @@ describe('放回去', () => {
     expect(data(await w.archive.sync('demo-bot')).commit).toBeNull()
   })
 
-  test('看过之后任何一项变了都不写：文件、文件夹、不收名单、只能补行的文件、换一版', async () => {
+  test('看过之后任何一项变了都不写：文件、文件夹、不存名单、只能补行的文件、换一版', async () => {
     const w = await registered()
     w.put('a.md', '旧\n')
     w.put('b.md', '旧\n')

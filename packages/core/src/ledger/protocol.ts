@@ -2085,7 +2085,7 @@ const botFields = {
   exclude: z
     .array(z.string().max(4096))
     .max(1000)
-    .meta({ description: '不收的路径，相对 bot 的文件夹；目录以 / 结尾' }),
+    .meta({ description: '不存的路径，相对 bot 的文件夹；目录以 / 结尾' }),
   append_only: z.array(z.string().max(4096)).max(1000).meta({
     description: '只能补行的 .md 文件，相对 bot 的文件夹，不支持通配符：平台会把直接删掉的行补回去',
   }),

@@ -232,7 +232,7 @@ describe('核对时读', () => {
 })
 
 describe('给人看', () => {
-  test('历史写明哪份开始存、改了哪几项、读法改过、不再有；差异带每一项的前后；只改了没收的名单时没有清单', async () => {
+  test('历史写明哪份开始存、改了哪几项、读法改过、不再有；差异带每一项的前后；只改了没存的名单时没有清单', async () => {
     const { w, p } = await listed()
     const newest = async () => data(await w.archive.history('demo-bot', { limit: 1 })).versions[0]
     const said = async () => (await newest())?.lists.map(botListChangeText)

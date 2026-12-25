@@ -60,11 +60,11 @@ export const botFile = z
       })
       .exactOptional(),
     exclude: z
-      .array(botPath('不收的路径', 'AGENTS.md 或 cache/'))
-      .max(PATHS_MAX, `不收的路径最多 ${PATHS_MAX} 条`)
-      .refine(uniqueItems, '不收的路径不能重复')
+      .array(botPath('不存的路径', 'AGENTS.md 或 cache/'))
+      .max(PATHS_MAX, `不存的路径最多 ${PATHS_MAX} 条`)
+      .refine(uniqueItems, '不存的路径不能重复')
       .default([])
-      .meta({ description: '不收的路径，相对 root；目录以 / 结尾' }),
+      .meta({ description: '不存的路径，相对 root；目录以 / 结尾' }),
     append_only: z
       .array(
         botPath('只能补行的文件', 'MEMORY.md 或 notes/plan.md').refine(
@@ -97,7 +97,7 @@ export const botFile = z
         message: '要写 bot 的文件夹；只看平台进度、不存档的，就要写 progress',
       })
     if (b.exclude.length > 0)
-      ctx.addIssue({ code: 'custom', path: ['exclude'], message: '没有写 root，用不上不收的名单' })
+      ctx.addIssue({ code: 'custom', path: ['exclude'], message: '没有写 root，用不上不存的名单' })
     if (b.append_only.length > 0)
       ctx.addIssue({
         code: 'custom',

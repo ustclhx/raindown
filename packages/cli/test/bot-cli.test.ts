@@ -197,14 +197,14 @@ describe('raindown bot', () => {
     archive.invalid = [{ id: 'broken', message: 'name 不能为空' }]
     const list = await cli('list')
     expect(list.text.split('\n')).toEqual([
-      'demo-bot  示例 bot  有 1 个文件没收，其余已存好（刚刚核对）',
+      'demo-bot  示例 bot  有 1 个文件没存，其余已存好（刚刚核对）',
       'broken  登记文件有问题，没有核对：name 不能为空',
       '',
     ])
     const show = await cli('show', 'demo-bot')
     for (const text of [
       '文件夹：/tmp/raindown-demo/demo-bot',
-      '登记里写了不收：AGENTS.md、cache/',
+      '登记里写了不存：AGENTS.md、cache/',
       '只能补行的文件：MEMORY.md（平台会把直接删掉的行补回去',
       '对应的角色：demo-role',
       '记忆/每日 笔记.md（2.0 KB）',

@@ -438,7 +438,7 @@ exit 1
     await failsAndRestores(w, () => unlinkSync(merging))
   })
 
-  test('核对期间登记被移除或改了不收名单：不落盘', async () => {
+  test('核对期间登记被移除或改了不存名单：不落盘', async () => {
     const w = await registered({ settleMs: 400 })
     w.put('MEMORY.md', '记忆')
     const head = w.head()

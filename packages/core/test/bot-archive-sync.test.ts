@@ -43,7 +43,7 @@ async function expectFailure(w: World, reason: string, o?: { acceptEmpty?: boole
 }
 
 describe('按版本存下文字', () => {
-  test('两家目录结构不同的 bot 都能存，各按自己的不收名单', async () => {
+  test('两家目录结构不同的 bot 都能存，各按自己的不存名单', async () => {
     const w = await registered({}, ['AGENTS.md', 'cache/'])
     w.put('AGENTS.md', '平台生成')
     w.put('cache/a.md', '缓存')
@@ -113,7 +113,7 @@ describe('按版本存下文字', () => {
       // 天天在变的日志不是文字：不为它存一版。
       w.put(`data/${i}.jsonl`, '{}')
       if (i === 0) {
-        // 第一次出现一个没收的目录要写进清单。
+        // 第一次出现一个没存的目录要写进清单。
         data(await sync(w))
         expect(skipOf(w, 'data')).toEqual({ path: 'data', reason: 'not_text', count: 1 })
         continue
@@ -182,8 +182,8 @@ describe('按版本存下文字', () => {
   })
 })
 
-describe('收什么、没收什么', () => {
-  test('每种没收的原因都写进清单；不进链接、嵌套仓库和隐藏目录', async () => {
+describe('存什么、没存什么', () => {
+  test('每种没存的原因都写进清单；不进链接、嵌套仓库和隐藏目录', async () => {
     const w = await registered()
     const outside = join(w.root, 'outside.md')
     writeFileSync(outside, '外面的内容')
@@ -223,14 +223,14 @@ describe('收什么、没收什么', () => {
     expect(w.git('grep', '-c', '', 'HEAD', '--', 'bots/')).not.toContain('外面')
   })
 
-  test('只有大小写不同的重名（含目录段、字符组合方式）两边都不收', () => {
+  test('只有大小写不同的重名（含目录段、字符组合方式）两边都不存', () => {
     expect([
       ...clashingPaths(['a.md', 'A.md', 'Notes/x.md', 'notes/y.md', 'é.md', 'e\u0301.md', 'b.md']),
     ]).toEqual(['a.md', 'A.md', 'Notes/x.md', 'notes/y.md', 'é.md', 'e\u0301.md'])
     expect(clashingPaths(['a/x.md', 'a/y.md', 'b/x.md']).size).toBe(0)
   })
 
-  test('i.md 和 ı.md 是两个文件：两份都收，只排除一份时另一份照收', async () => {
+  test('i.md 和 ı.md 是两个文件：两份都存，只排除一份时另一份照存', async () => {
     const w = await registered()
     w.put('i.md', '有点')
     w.put('ı.md', '无点')
@@ -446,7 +446,7 @@ describe('读不到不等于删光了', () => {
     expect(w.stored('memory/a.md').toString()).toBe('里面')
   })
 
-  test('能打开但没有可收的：保留上一版，本人确认后才存成清空；确认时又有文件就照常存', async () => {
+  test('能打开但没有可存的：保留上一版，本人确认后才存成清空；确认时又有文件就照常存', async () => {
     const w = await registered()
     w.put('MEMORY.md', '记忆')
     w.put('b.md', 'b')

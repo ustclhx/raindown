@@ -28,7 +28,7 @@ const FAILURE_TEXT: Record<BotSyncFailure, string> = {
     '文件夹里已经没有能存的文件了，而上一版还有。为防误删，已有的存档没有动。如果是你有意清空的，请确认“确实清空了”；不是的话，请先把文件找回来。',
   unstable: '核对时文件一直在变，这次没有存，已有的存档没有动。不用处理，下一轮会自动再试。',
   archive_too_large:
-    '能存的文件超过了上限（最多 3000 个、合计 32 MiB），这次没有存，已有的存档没有动。请在终端用 raindown bot edit <标识> --exclude <目录>/ 把不需要存的目录加到不收的名单里；这会替换整份名单，原来写过的要一起写上。',
+    '能存的文件超过了上限（最多 3000 个、合计 32 MiB），这次没有存，已有的存档没有动。请在终端用 raindown bot edit <标识> --exclude <目录>/ 把不需要存的目录加到不存的名单里；这会替换整份名单，原来写过的要一起写上。',
   secret_scan_unavailable:
     '检查密钥的工具（gitleaks）用不了，为防把密钥存进去，这次没有存，已有的存档没有动。请先装好 gitleaks，装好后会自动再核对。',
   archive_modified:
@@ -43,16 +43,16 @@ const FAILURE_TEXT: Record<BotSyncFailure, string> = {
 export const botFailureText = (reason: BotSyncFailure): string => FAILURE_TEXT[reason]
 
 const SKIP_TEXT: Record<BotSkipReason, string> = {
-  excluded: '登记里写了不收',
-  hidden: '隐藏文件（名字以点开头），不收',
-  link: '是链接，或里面另有一个独立的代码文件夹，不收',
-  not_text: '不是能存的文字文件，不收（只存 .md 文件和技能文件夹里的文字文件）',
+  excluded: '登记里写了不存',
+  hidden: '隐藏文件（名字以点开头），不存',
+  link: '是链接，或里面另有一个独立的代码文件夹，不存',
+  not_text: '不是能存的文字文件，不存（只存 .md 文件和技能文件夹里的文字文件）',
   too_large: '单个文件超过 256 KiB，太大，没有存；想存的话请拆成几个小文件',
   secret: '像是含有密钥，新内容没有存；请把密钥从文件里拿掉，下一轮会自动存上',
   bad_name: '文件名里有不能用的字符，或和别的文件重名（包括只有大小写不同），没有存；请改个名字',
 }
 
-/** 这一项为什么没收；需要处理的写明怎么做。 */
+/** 这一项为什么没存；需要处理的写明怎么做。 */
 export const botSkipText = (reason: BotSkipReason): string => SKIP_TEXT[reason]
 
 /** 为什么有的文件只能补行；命令行和网页共用。 */
@@ -60,7 +60,7 @@ export const BOT_APPEND_ONLY_WHY =
   '平台会把直接删掉的行补回去，所以这些文件不能整份换成旧版，只能补上缺的行'
 
 const RESTORE_BLOCK_TEXT: Record<BotRestoreBlock, string> = {
-  excluded: '登记里写了不收它，现在的内容没有留底，换掉就找不回来了',
+  excluded: '登记里写了不存它，现在的内容没有留底，换掉就找不回来了',
   hidden: '它在隐藏的文件夹里，现在的内容没有留底',
   link: '这个位置现在是快捷方式（链接），或里面另有一个独立的代码仓库，不能直接换',
   not_text: '现在的文件不是文字，没有留底，换掉就找不回来了',
@@ -93,12 +93,12 @@ export const BOT_LEFT_FOLDER_WHY =
 export const BOT_SECRET_NAME_TITLE = '有文件的名字像是有密钥'
 export const BOT_SECRET_NAME_WHY = '名字不在这里写出来，也不能退回'
 
-/** 要本人处理才存得上的原因；其余是按规则本来就不收的，不算"有文件没收"。 */
+/** 要本人处理才存得上的原因；其余是按规则本来就不存的，不算"有文件没存"。 */
 const NEEDS_ATTENTION: readonly BotSkipReason[] = ['secret', 'too_large', 'bad_name']
 export const botSkipNeedsAttention = (skip: Pick<BotSkip, 'reason'>): boolean =>
   NEEDS_ATTENTION.includes(skip.reason)
 
-/** 存档的状态（D6）：只看进度不存档、还没核对过、没核对成功、有文件没收、已存好。 */
+/** 存档的状态（D6）：只看进度不存档、还没核对过、没核对成功、有文件没存、已存好。 */
 export type BotState = 'none' | 'never' | 'failed' | 'partial' | 'saved'
 export function botState(o: Pick<BotOverview, 'bot' | 'status' | 'skipped'>): BotState {
   if (o.bot.root === undefined) return 'none'
@@ -129,7 +129,7 @@ export function botStatusText(
   }
   if (success === null) return '还没核对过'
   const left = o.skipped.filter(botSkipNeedsAttention).reduce((n, s) => n + s.count, 0)
-  const what = left > 0 ? `有 ${left} 个文件没收，其余已存好` : '已存好'
+  const what = left > 0 ? `有 ${left} 个文件没存，其余已存好` : '已存好'
   return `${what}（${botAgoText(success, now)}核对）`
 }
 

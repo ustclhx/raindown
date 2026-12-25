@@ -53,7 +53,7 @@ describe('角色页"bot 的存档"一节', () => {
   test('四种状态各一句话；登记坏了的照样列出；不进顶层导航', async () => {
     const f = fakeBots([
       botDetail('saved-bot', {
-        // 自己写了不收的、隐藏的不算"没存进去"。
+        // 自己写了不存的、隐藏的不算"没存进去"。
         skipped: [
           { path: 'AGENTS.md', reason: 'excluded', count: 1 },
           { path: '', reason: 'hidden', count: 4 },
@@ -78,7 +78,7 @@ describe('角色页"bot 的存档"一节', () => {
       ['saved', 'partial', 'failed', 'never'],
     )
     expect(text).toContain('已存好（3 分钟前核对）')
-    expect(text).toMatch(/有 1 个文件没收 ?，其余已存好/)
+    expect(text).toMatch(/有 1 个文件没存 ?，其余已存好/)
     expect(text).toMatch(/没核对成功。 ?打不开这个 bot 的文件夹.*上次成功.*2 小时前/)
     expect(text).toContain('还没核对过')
     expect(text).toContain('最近一次有改动： 3 小时前')
@@ -131,7 +131,7 @@ test('只看平台进度的 bot：两页都写明不存档，没有文件夹、�
 })
 
 describe('详情页', () => {
-  test('写明现在存着什么、没收什么和为什么、历史版本；对应的角色能点过去', async () => {
+  test('写明现在存着什么、没存什么和为什么、历史版本；对应的角色能点过去', async () => {
     const f = fakeBots([
       botDetail('demo-bot', {
         bot: { append_only: ['MEMORY.md', 'notes/a.md'], roles: ['helper', 'gone-role'] },

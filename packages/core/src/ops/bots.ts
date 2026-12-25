@@ -102,7 +102,7 @@ const sizeText = (bytes: number): string =>
 const describeBot = (bot: BotRegistration): string[] => [
   `${plain(bot.name)}（${bot.id}）`,
   bot.root === undefined ? '没有登记文件夹，不存档' : `文件夹：${plain(bot.root)}`,
-  ...(bot.exclude.length > 0 ? [`登记里写了不收：${bot.exclude.map(plain).join('、')}`] : []),
+  ...(bot.exclude.length > 0 ? [`登记里写了不存：${bot.exclude.map(plain).join('、')}`] : []),
   ...(bot.append_only.length > 0
     ? [`只能补行的文件：${bot.append_only.map(plain).join('、')}（${BOT_APPEND_ONLY_WHY}）`]
     : []),
@@ -156,7 +156,7 @@ function describeOverview(o: BotDetail, now: number): string {
           `存了 ${o.head.files} 个文件，共 ${sizeText(o.head.bytes)}；最近一次有改动：${botAgoText(o.head.at, now)}（${botMinuteText(o.head.at)}）`,
         ]),
     ...o.files.map((f) => `  ${plain(f.path)}（${sizeText(f.bytes)}）`),
-    ...(skipped.length > 0 ? ['没收的：', ...skipped.map(skipLine)] : []),
+    ...(skipped.length > 0 ? ['没存的：', ...skipped.map(skipLine)] : []),
     ...botListViews(o, now).flatMap((l) => [
       `平台上的“${plain(l.title)}”：${plain(l.text)}`,
       ...itemLines(l.items ?? []),
@@ -247,7 +247,7 @@ export const botListOp = defineOperation({
 export const botShowOp = defineOperation({
   name: 'bot_show',
   cli: 'bot show',
-  summary: '查看一个 bot 的登记、存档状态，存了哪些文件，没收哪些、为什么（只限使用者本人）',
+  summary: '查看一个 bot 的登记、存档状态，存了哪些文件，没存哪些、为什么（只限使用者本人）',
   input: z.strictObject({ id: botId }),
   positional: ['id'],
   access: 'read',
@@ -279,7 +279,7 @@ export const botAddOp = defineOperation({
       .optional()
       .meta({ description: 'bot 文件夹的完整路径，以 / 开头，建好后不能改；不写就不存档' }),
     exclude: exclude.optional().meta({
-      description: '不收的文件或目录，相对 bot 的文件夹，目录以 / 结尾，可以写多次',
+      description: '不存的文件或目录，相对 bot 的文件夹，目录以 / 结尾，可以写多次',
     }),
     append_only: appendOnly.optional().meta({
       description:
@@ -356,14 +356,14 @@ export const botEditOp = defineOperation({
   name: 'bot_edit',
   cli: 'bot edit',
   summary:
-    '改一个 bot 的名字、不收的名单、只能补行的文件、平台上的清单、对应的角色或平台进度从哪读；没写的不变，写了的整组替换。文件夹的位置不能改（只限使用者本人）',
+    '改一个 bot 的名字、不存的名单、只能补行的文件、平台上的清单、对应的角色或平台进度从哪读；没写的不变，写了的整组替换。文件夹的位置不能改（只限使用者本人）',
   input: z.strictObject({
     id: botId,
     name: name.optional(),
     exclude: exclude.optional().meta({
-      description: '不收的文件或目录，整组替换原来的名单，目录以 / 结尾，可以写多次',
+      description: '不存的文件或目录，整组替换原来的名单，目录以 / 结尾，可以写多次',
     }),
-    clear_exclude: z.boolean().optional().meta({ description: '清空不收的名单' }),
+    clear_exclude: z.boolean().optional().meta({ description: '清空不存的名单' }),
     append_only: appendOnly.optional().meta({
       description: '只能补行的 .md 文件，整组替换原来的，不支持通配符，可以写多次',
     }),
@@ -600,8 +600,8 @@ const CHANGE_LABEL: Record<BotVersionFile['change'], string> = {
 const restoredFrom = (v: BotVersion): string =>
   v.restored_from === null ? '' : `退回到 ${botMinuteText(v.restored_from.at)} 那一版；`
 
-/** 只有"没收哪些"变了时，一版里没有文件和清单的改动。 */
-const ONLY_SKIPS = '文件没变，只更新了没收的名单'
+/** 只有"没存哪些"变了时，一版里没有文件和清单的改动。 */
+const ONLY_SKIPS = '文件没变，只更新了没存的名单'
 
 const versionSummary = (v: BotVersion): string => {
   const shown = v.files.slice(0, 5).map((f) => `${CHANGE_LABEL[f.change]} ${plain(f.path)}`)
