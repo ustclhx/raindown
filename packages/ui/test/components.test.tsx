@@ -28,45 +28,6 @@ const options = [
 ]
 
 describe('服务端出的内容', () => {
-  test('下拉是原生的：选项、停用、默认值、换行和空字符串都原样在，没有脚本也能选能提交', () => {
-    const h = html(
-      <Select
-        name="contract"
-        defaultValue={'x\ny'}
-        options={[
-          { value: 'off', label: '停用的', disabled: true },
-          { value: 'x\ny', label: '两行' },
-          { value: '', label: '不指定' },
-          { label: '代码', options: [{ value: 'pr', label: '合并"请求"' }] },
-        ]}
-      />,
-    )
-    expect(h).toMatch(/<select [^>]*name="contract"/)
-    expect(h).toMatch(/<option [^>]*disabled=""[^>]*value="off"|value="off"[^>]*disabled=""/)
-    expect(h).toMatch(/<option (?=[^>]*value="x\ny")(?=[^>]*selected="")/)
-    expect(h).toContain('<optgroup label="代码">')
-    expect(h.match(/selected=""/g)).toHaveLength(1)
-    // 没写默认值、默认值不存在时都不替浏览器选，由它按自己的规则来。
-    for (const node of [
-      <Select key="a" name="a" options={options} />,
-      <Select key="b" name="b" options={options} defaultValue="none" />,
-    ])
-      expect(html(node)).not.toContain('selected=""')
-    // 只有一个会提交的字段。
-    expect(h.match(/ name="/g)).toHaveLength(1)
-    expect(h).not.toMatch(/<style|style="/)
-  })
-
-  test('占位的字是值为空的第一项：必填时不算选了，也不出现在列表里', () => {
-    const node = (required: boolean) =>
-      html(<Select name="a" options={options} placeholder="请选择" required={required} />)
-    expect(node(true)).toMatch(
-      /<select [^>]*required=""[^>]*><option (?=[^>]*hidden="")[^>]*value=""/,
-    )
-    expect(node(false)).toMatch(/<option [^>]*value=""[^>]*>请选择/)
-    expect(node(false)).not.toContain('hidden=""')
-  })
-
   test('一项表单：标签、说明、错误、字数上限都连到控件上，下拉也一样', () => {
     const field = (control: ReactNode) =>
       html(
@@ -102,7 +63,7 @@ describe('服务端出的内容', () => {
     )
   })
 
-  test('确认危险操作：不用脚本就有一份能展开、能提交的表单；同页两个互不串', () => {
+  test('确认危险操作：同页两个互不串，不带行内样式', () => {
     const one = (
       <AlertDialog
         trigger="取消任务"
@@ -120,12 +81,6 @@ describe('服务端出的内容', () => {
         {one}
       </main>,
     )
-    expect(h).toMatch(
-      /<details><summary [^>]*>取消任务<\/summary><form [^>]*action="\/ui\/tasks\/t1\/cancel"/,
-    )
-    expect(h).toContain('<input type="hidden" name="seq" value="3"/>')
-    expect(h).toMatch(/type="submit"[^>]*>取消这张任务</)
-    expect(h).not.toContain('<noscript')
     const ids = [...h.matchAll(/<textarea [^>]*? id="([^"]+)"/g)].map((m) => m[1])
     expect(new Set(ids).size).toBe(2)
     for (const id of ids) expect(h).toContain(`for="${id}"`)
@@ -172,7 +127,30 @@ test('浏览器接管：选中写回原生的，出错退回原生的', () => {
   // 另起一个进程：模拟浏览器要改全局变量，不能影响别的测试。
   const run = Bun.spawnSync([process.execPath, `${import.meta.dir}/takeover.tsx`])
   expect(run.stderr.toString()).toBe('')
-  expect(JSON.parse(run.stdout.toString())).toEqual({
+  const { 下拉, 确认, ...rest } = JSON.parse(run.stdout.toString())
+  // 接管前、接管后、选了、重置后，提交的内容和有效性都以手写的原生表单为准。
+  expect(Object.keys(下拉.raw)).toEqual([
+    '首项禁用',
+    '没有选项',
+    '默认值不存在',
+    '带换行',
+    '空字符串',
+    '必填',
+  ])
+  expect(下拉.ours).toEqual(下拉.raw)
+  // 脚本没加载时和接管后，签收、取消交到同一处、交同样的字段；必填没填都交不出去。
+  expect(Object.keys(确认.raw)).toEqual(['签收', '取消'])
+  expect(确认.ours).toEqual(确认.raw)
+  expect(rest).toEqual({
+    接管时有焦点的: true,
+    接管到一半出错: [false, 0, null],
+    填过又收起的: [
+      false,
+      [
+        ['seq', '4'],
+        ['why', '草稿'],
+      ],
+    ],
     接管: [true, true, true],
     坏数据的没接管: false,
     展开着的没接管: false,

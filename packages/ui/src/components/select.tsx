@@ -140,6 +140,7 @@ function SelectItem({ value, label, disabled }: Item) {
 }
 
 declare const window: EventTarget
+declare const document: { activeElement: unknown }
 declare const MutationObserver: new (
   callback: () => void,
 ) => { observe(target: unknown, options: object): void; disconnect(): void }
@@ -166,18 +167,9 @@ export function SelectControl({ size, native }: SelectControlProps & { native: N
     const focus = () => (trigger.current as unknown as { focus(): void } | null)?.focus()
     const invalid = () => setMissing(true)
     const { form, tabIndex } = select
-    select.tabIndex = -1
-    select.setAttribute('aria-hidden', 'true')
-    select.addEventListener('change', sync)
-    select.addEventListener('invalid', invalid)
-    // 点标签、浏览器提示必填时焦点会落到原生的上，转给看得见的。
-    select.addEventListener('focus', focus)
-    form?.addEventListener('reset', later)
-    // 后退、刷新时浏览器会恢复上次选的，不发 change。
-    window.addEventListener('pageshow', later)
     const observer = new MutationObserver(sync)
-    observer.observe(select, { attributes: true, childList: true, subtree: true })
-    return () => {
+    // 卸载时和接管到一半出错时都用它，让原生的恢复原样。
+    const undo = () => {
       observer.disconnect()
       window.removeEventListener('pageshow', later)
       form?.removeEventListener('reset', later)
@@ -187,6 +179,24 @@ export function SelectControl({ size, native }: SelectControlProps & { native: N
       select.removeAttribute('aria-hidden')
       select.tabIndex = tabIndex
     }
+    try {
+      select.tabIndex = -1
+      select.setAttribute('aria-hidden', 'true')
+      select.addEventListener('change', sync)
+      select.addEventListener('invalid', invalid)
+      // 点标签、浏览器提示必填时焦点会落到原生的上，转给看得见的。
+      select.addEventListener('focus', focus)
+      form?.addEventListener('reset', later)
+      // 后退、刷新时浏览器会恢复上次选的，不发 change。
+      window.addEventListener('pageshow', later)
+      observer.observe(select, { attributes: true, childList: true, subtree: true })
+      // 接管前焦点就在原生的上，等不到 focus 事件。
+      if (document.activeElement === select) focus()
+    } catch (error) {
+      undo()
+      throw error
+    }
+    return undo
   }, [select])
 
   // 名字取自原生下拉的标签。

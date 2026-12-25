@@ -29,6 +29,7 @@ export interface NativeElement extends Element {
   childElementCount: number
   open?: boolean
   querySelector(selector: string): NativeElement | null
+  querySelectorAll(selector: 'textarea'): Iterable<{ value: string }>
   setAttribute(name: string, value: string): void
   removeAttribute(name: string): void
 }

@@ -12,8 +12,10 @@ function enhance(host: NativeElement, index: number) {
   const part = ISLANDS[host.dataset.island as keyof IslandProps] as EnhancedPart<object> | undefined
   const native = host.querySelector('[data-island-native]')
   const target = host.querySelector('[data-island-root]')
-  // 已经展开、可能正在填的，不打断。
-  if (!part || !native || !target || native.querySelector('details[open]')) return
+  if (!part || !native || !target) return
+  // 已经展开、可能正在填的，不打断；填过又收起的也不换，换了填的字就不见了。
+  if (native.querySelector('details[open]')) return
+  if ([...native.querySelectorAll('textarea')].some((note) => note.value !== '')) return
   const root = createRoot(target, {
     identifierPrefix: `island-${index}`,
     onUncaughtError: (error) => {
