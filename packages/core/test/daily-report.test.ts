@@ -8,6 +8,7 @@ import {
   renderDailyReport,
   reportAllClear,
   reportDailyPayload,
+  reportHeadline,
   subjectKey,
 } from '../src/index.ts'
 
@@ -616,6 +617,14 @@ describe('自动化与其他段', () => {
     expect(renderDailyReport(r).split('\n')[0]).toBe(
       '2026-12-21 这一天一切正常：没有在监测的数据源；自动化没有开任务；没有在等你的事。',
     )
+  })
+
+  test('旁边已写着日期时，总的一句不再写日期和冒号', () => {
+    const quiet = buildDailyReport(input({}))
+    expect(reportHeadline(quiet, { undated: true }).text).not.toMatch(/2026|这一天|今天/)
+    const failed = { ...quiet, attention: true, attention_reasons: ['gap' as const] }
+    expect(reportHeadline(failed, { undated: true }).text).toBe('有 1 件事要看一眼')
+    expect(reportHeadline(failed).text).toBe('2026-12-21 这一天有 1 件事要看一眼：')
   })
 
   test('现算今天到现在：统计到此刻为止，末端空档只算到此刻', () => {

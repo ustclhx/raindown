@@ -160,5 +160,7 @@ export function createBoard(deps: BoardDeps) {
       return gate.page(c, <BoardPage model={model} />)
     })
   }
-  return { waiting, mount }
+  return { read, waiting, mount }
 }
+
+export type BoardRead = ReturnType<typeof createBoard>['read']

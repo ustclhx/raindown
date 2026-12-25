@@ -1915,47 +1915,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   font-size: 11.5px;
 }
 
-/* ========== 2.3 项目、数据源、日报、成效 ========== */
-
-.task-page .probe-action {
-  margin: 12px 0 0;
-}
-
-/* 日报页：一句总的话加粗；前一天、后一天两个按钮并排。 */
-.task-page .report-headline {
-  font-weight: 600;
-}
-
-.task-page > .report-days {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.task-page .outcome-focus {
-  margin: 0 0 6px;
-  padding: 0 0 8px;
-  border-bottom: 1px solid var(--border);
-}
-
-.task-page .outcome-focus:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.task-page .outcome-next {
-  margin: 4px 0 0;
-}
-
-.task-page section.outcomes > h3 {
-  margin: 12px 0 4px;
-}
-
-/* 其余观察中：目标那句在标题下面另起一行。 */
-.task-page .outcome-goal {
-  display: block;
-}
-
 /* ========== 2.4 角色、接入向导、试单、签发 ========== */
 
 .layout-switch {

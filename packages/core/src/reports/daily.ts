@@ -640,9 +640,17 @@ function ruleList(list: readonly RuleCount[]): string {
 /** 日报开头：一句总的话，要看一眼时再列出理由。 */
 export function reportHeadline(
   r: DailyReport,
-  o: { today?: boolean } = {},
+  /** `undated`：旁边已经写着是哪一天时（日报页的标题），开头不再写日期。 */
+  o: { today?: boolean; undated?: boolean } = {},
 ): { text: string; reasons: string[] } {
-  const when = o.today ? '今天到现在' : `${r.date} 这一天`
+  if (o.undated) {
+    const { text, reasons } = headline(r, '')
+    return { text: text.trim().replace(/：$/, ''), reasons }
+  }
+  return headline(r, o.today ? '今天到现在' : `${r.date} 这一天`)
+}
+
+function headline(r: DailyReport, when: string): { text: string; reasons: string[] } {
   // 平台上的事不在日报里数：登记了平台进度时，总的结论只说 Raindown 里的。
   const inside = r.platform_progress ? ' Raindown 里' : ''
   const elsewhere = r.platform_progress ? REPORT_PLATFORM_WAITING : ''
@@ -731,9 +739,12 @@ export function reportTailLines(
   }
   lines.push(auto.length > 0 ? `自动化：${auto.join('；')}。` : '自动化：没有开任务。')
   const t = r.tasks
-  lines.push(
-    `任务：新建 ${t.created} 个，完成 ${t.done} 个，失败 ${t.failed.length} 个${t.failed.length > 0 ? `（${t.failed.join('、')}）` : ''}。`,
-  )
+  const counts = [
+    t.created > 0 ? `新建 ${t.created} 个` : '',
+    t.done > 0 ? `完成 ${t.done} 个` : '',
+    t.failed.length > 0 ? `失败 ${t.failed.length} 个（${t.failed.join('、')}）` : '',
+  ].filter(Boolean)
+  lines.push(counts.length > 0 ? `任务：${counts.join('，')}。` : '任务：没有新建、完成或失败的。')
   const auto_accepted = titles === null ? null : reportAutoAccepted(r)
   if (auto_accepted !== null) {
     const names = auto_accepted.tasks.map((id) => {
