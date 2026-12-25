@@ -10,6 +10,7 @@ import {
   PageHeader,
   Section,
   StatusBadge,
+  TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import {
@@ -18,6 +19,7 @@ import {
   CardBadges,
   ExternalBadge,
   LinkedProgressLines,
+  ownStatus,
   PlatformDecision,
   type SuggestionCard,
   summaryOf,
@@ -103,9 +105,7 @@ const TaskPane: FC<{
         title={card.goal}
         status={
           <>
-            {card.column === 'waiting_you' ||
-            s.status === 'failed' ||
-            s.status === 'cancelled' ? null : (
+            {card.column === 'waiting_you' || ownStatus(card) !== null ? null : (
               <StatusBadge status={s.status} />
             )}
             <CardBadges card={card} />
@@ -192,13 +192,7 @@ const ProgressPane: FC<{ entry: ProgressEntry; now: number }> = ({ entry: e, now
       <PageHeader
         level={2}
         title={e.title}
-        status={
-          s.ask ? null : e.state === 'todo' ? (
-            <Badge>还没开始</Badge>
-          ) : (
-            <StatusBadge status={s.status} />
-          )
-        }
+        status={s.ask ? null : <StatusBadge status={s.status} />}
         meta={<MetaLine who={s.who} project={s.project} time={s.time} />}
       />
       {s.ask ? (
@@ -214,20 +208,20 @@ const ProgressPane: FC<{ entry: ProgressEntry; now: number }> = ({ entry: e, now
       {e.links.length > 0 ? (
         <ul className="flex flex-col gap-2 text-body wrap-anywhere">
           {e.links.map((link) => (
-            <li key={link} className="flex items-start gap-1.5">
-              <LinkIcon className="mt-0.5 text-icon" />
-              {isWebLink(link) ? (
-                <a
-                  href={link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="touch-target min-w-0 rounded-tag underline focus-ring"
-                >
-                  {link}
-                </a>
-              ) : (
-                <span className="min-w-0">{link}</span>
-              )}
+            <li
+              key={link}
+              className="flex items-start gap-1.5 touch:min-h-touch touch:items-center"
+            >
+              <LinkIcon className="mt-0.5 text-icon touch:mt-0" />
+              <span className="min-w-0">
+                {isWebLink(link) ? (
+                  <TextLink href={link} external>
+                    {link}
+                  </TextLink>
+                ) : (
+                  link
+                )}
+              </span>
             </li>
           ))}
         </ul>

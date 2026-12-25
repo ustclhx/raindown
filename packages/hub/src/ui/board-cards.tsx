@@ -190,21 +190,30 @@ export const LinkedProgressLines: FC<{ entries: readonly ProgressEntry[] }> = ({
   </>
 )
 
-/** 类别角标：只写和平常不一样的。 */
-export const CardBadges: FC<{ card: BoardCard }> = ({ card }) => (
-  <>
-    {card.status === 'failed' || card.status === 'cancelled' ? (
-      <StatusBadge status={card.status} />
-    ) : null}
-    {card.kind === 'managed' ? <Badge>{KIND_LABEL.managed}</Badge> : null}
-    {card.readonly ? (
-      <span data-badge="readonly">
-        <Badge>只读</Badge>
-      </span>
-    ) : null}
-    {card.external ? <ExternalBadge /> : null}
-  </>
-)
+/** 和所在分组说的不是一回事的状态：没做成、取消了、在排队；一样的为 null。 */
+export const ownStatus = (card: BoardCard): Status | null =>
+  card.status === 'failed' || card.status === 'cancelled'
+    ? card.status
+    : card.stage === 'queued' && card.column === 'todo'
+      ? 'queued'
+      : null
+
+/** 状态和类别的角标：只写和平常不一样的。 */
+export const CardBadges: FC<{ card: BoardCard }> = ({ card }) => {
+  const own = ownStatus(card)
+  return (
+    <>
+      {own ? <StatusBadge status={own} /> : null}
+      {card.kind === 'managed' ? <Badge>{KIND_LABEL.managed}</Badge> : null}
+      {card.readonly ? (
+        <span data-badge="readonly">
+          <Badge>只读</Badge>
+        </span>
+      ) : null}
+      {card.external ? <ExternalBadge /> : null}
+    </>
+  )
+}
 export const ExternalBadge = () => (
   <span data-external="true" data-badge="external">
     <Badge>含外部内容</Badge>
@@ -240,8 +249,7 @@ const problemOf = (card: BoardCard): ReactNode => {
 
 /** 阶段和分组说的不是一回事时才写。 */
 const stageNote = (card: BoardCard): string | null =>
-  autoProgressText(card) ??
-  (card.stage === 'queued' || card.stage === 'idle' ? TASK_STAGE_LABELS[card.stage] : null)
+  autoProgressText(card) ?? (card.stage === 'idle' ? TASK_STAGE_LABELS.idle : null)
 
 interface Summary {
   /** 点了去哪。 */
@@ -291,14 +299,21 @@ export function summaryOf(item: BoardItem, now: number): Summary {
     return {
       href: boardHref({ layout: 'list', item: e.id }),
       title: e.title,
-      status: e.state === 'cancelled' ? 'cancelled' : COLUMN_STATUS[PROGRESS_COLUMN[e.state]],
+      status:
+        e.state === 'cancelled'
+          ? 'cancelled'
+          : e.state === 'todo'
+            ? 'not_started'
+            : COLUMN_STATUS[PROGRESS_COLUMN[e.state]],
       who: whoOnPlatform(e),
       // 平台上的事不归哪个项目，这里写它在哪个平台、哪里；等你的在下面写明去哪处理。
       project: waiting ? null : whereText(e),
       time: <Time iso={progressTime(e)} now={now} />,
-      more: e.state === 'todo' ? [STATE_TEXT.todo] : [],
+      more: [],
       extra: [
-        e.state === 'cancelled' ? <StatusBadge key="state" status="cancelled" /> : null,
+        e.state === 'cancelled' || e.state === 'todo' ? (
+          <StatusBadge key="state" status={e.state === 'todo' ? 'not_started' : 'cancelled'} />
+        ) : null,
         e.waiting_for && e.closed_at === null ? (
           <p key="for" className={cn(line, 'text-muted-foreground')}>
             在等：{e.waiting_for}
@@ -326,17 +341,12 @@ export function summaryOf(item: BoardItem, now: number): Summary {
   }
   const c = item.card
   const waiting = c.column === 'waiting_you'
-  const marked =
-    c.status === 'failed' ||
-    c.status === 'cancelled' ||
-    c.kind === 'managed' ||
-    c.readonly ||
-    c.external
+  const marked = ownStatus(c) !== null || c.kind === 'managed' || c.readonly || c.external
   const note = stageNote(c)
   return {
     href: `${taskHref(c.id)}${waiting && !c.asked_on_platform ? '#actions' : ''}`,
     title: c.goal,
-    status: c.status === 'failed' || c.status === 'cancelled' ? c.status : COLUMN_STATUS[c.column],
+    status: ownStatus(c) ?? COLUMN_STATUS[c.column],
     who: c.who,
     project: c.project,
     time: <Time iso={c.updated_at} now={now} />,
