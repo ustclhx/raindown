@@ -5,7 +5,7 @@ import { parseFrontmatter } from '@raindown/core'
 import { stringify } from 'yaml'
 import { fixedOf } from '../../core/test/fixtures/outcome-events.ts'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
-import { assetHref, uiAssets } from '../src/ui/assets.ts'
+import { assetHref } from '../src/ui/assets.ts'
 import { MEASURE_CUT_WARNING } from '../src/ui/kb-review-views.tsx'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import {
@@ -107,7 +107,7 @@ describe('决策表单的成效目标', () => {
     const page = await open(e, NEW)
     expect(page.status).toBe(200)
     expect(page.html).toContain('data-field="measure"')
-    const select = /<select id="kb-m_source"[\s\S]*?<\/select>/.exec(page.html)?.[0] ?? ''
+    const select = /<select[^>]*id="kb-m_source"[\s\S]*?<\/select>/.exec(page.html)?.[0] ?? ''
     const values = [...select.matchAll(/<option value="([^"]*)"/g)].map((m) => m[1])
     // 第一项是"请选择"（还没选），其后只有本项目的两个内部数据源。
     expect(values).toEqual(['', 'orders', 'site'])
@@ -117,10 +117,10 @@ describe('决策表单的成效目标', () => {
     expect(bad.html).not.toContain('<option value="elsewhere"')
     expect(bad.html).toContain('请从下拉框里选这个项目的一个内部数据源')
     expect(select).toContain('每日订单（推送，每天一次）')
-    expect(/<option value="orders"[^>]*data-daily="true"/.test(select)).toBe(true)
+    expect(/<option value="orders"[^>]*data-mark="push daily"/.test(select)).toBe(true)
     expect(page.text).toContain('推送时间离 0 点至少留一小时')
     expect(page.text).toContain(
-      '最早可以选 12 月 30 日 ：观察的是判定日之前的那几天，最早从生效后第二天开始。',
+      '最早可以选 12 月 30 日 。观察的是判定日之前的那几天，从生效后第二天算起。',
     )
     expect(page.html).toContain(`type="date" id="kb-judge_on" name="judge_on" value="2026-12-30"`)
     expect(page.html).toMatch(/name="m_observe_days"[^>]*value="7"/)
@@ -161,7 +161,7 @@ describe('决策表单的成效目标', () => {
         querySelector: () => earliest,
       }
       const document = {
-        querySelector: (q: string) => (q.startsWith('.measure-fields') ? fields : null),
+        querySelector: (q: string) => (q.startsWith('fieldset[data-next-batch]') ? fields : null),
         getElementById: (id: string) =>
           ({ 'kb-m_observe_days': days, 'kb-judge_on': judge })[id] ?? null,
       }
@@ -182,10 +182,38 @@ describe('决策表单的成效目标', () => {
     expect([b.earliest.textContent, b.judge.value]).toEqual(['12 月 24 日', '2026-12-30'])
   })
 
-  test('只看哪个对象、看哪一项：选了推送的数据源才显示，没选时收起', () => {
-    expect(uiAssets().files['app.css']).toContain(
-      '.task-form:not(:has(#kb-m_source option[data-kind="push"]:checked)) [data-measure-push]',
-    )
+  test('随所选项显示：不写目标全收起，越线条件、对象、用时单位各跟着自己的那一项；收起的不写必填', async () => {
+    const e = await setup()
+    const { html } = await open(e, NEW)
+    const marks = (value: string) =>
+      new RegExp(`<option value="${value}"[^>]*?data-mark="([^"]*)"`).exec(html)?.[1]
+    expect(['fail_rate', 'over_threshold', 'site', 'orders'].map(marks)).toEqual([
+      'measure',
+      'measure threshold',
+      'probe',
+      'push daily',
+    ])
+    const look = (at: string) =>
+      new RegExp(`<[^>]*${at}[^>]*>`).exec(html)?.[0].match(/without-[a-z]+:hidden/g)
+    expect(
+      [
+        'data-measure-detail',
+        'data-measure-threshold',
+        'data-field="m_subject"',
+        'data-field="m_threshold_key"',
+        'data-daily-hint',
+      ].map(look),
+    ).toEqual([
+      ['without-measure:hidden'],
+      ['without-threshold:hidden'],
+      ['without-push:hidden'],
+      ['without-push:hidden'],
+      ['without-daily:hidden'],
+    ])
+    const measure =
+      /<fieldset[^>]*data-field="measure"[\s\S]*(?=<div data-field="name")/.exec(html)?.[0] ?? ''
+    expect(measure).toContain('name="judge_on"')
+    expect(measure).not.toMatch(/<(?:input|select|textarea)[^>]*\srequired/)
   })
 
   test('填错：选了"越过某个数的比例"却没填越线条件，保存失败，越线条件处写明要填什么，其他项保留', async () => {
@@ -196,7 +224,7 @@ describe('决策表单的成效目标', () => {
     expect(webWordingProblems(r.html).map((p) => p.word)).toEqual([])
     const field = /data-field="m_threshold_value"[\s\S]*?<\/div>/.exec(r.html)?.[0] ?? ''
     // 探测只有用时一个数：写明单位，不提推送才有的"看哪一项"。
-    const said = /<ul class="field-problems"[\s\S]*?<\/ul>/.exec(field)?.[0] ?? ''
+    const said = /<p [^>]*role="alert"[\s\S]*?<\/p>/.exec(field)?.[0] ?? ''
     expect(visibleText(said).trim()).toBe(
       '选了“越过某个数的比例”，要写清怎样算异常：选好怎么比，并在这里填一个数。探测比的是用时，单位毫秒。',
     )
@@ -329,10 +357,10 @@ describe('审决策的修改：差异上方写新旧成效目标', () => {
     const e = await setup()
     const page = await proposed(e, true)
     expect(page.status).toBe(200)
-    const block = /data-section="measure-change"[\s\S]*?<\/div>/.exec(page.html)?.[0] ?? ''
+    const block = /data-section="measure-change"[\s\S]*?<\/section>/.exec(page.html)?.[0] ?? ''
     const text = visibleText(unescapeHtml(block)).replace(/\s+/g, ' ')
-    expect(text).toContain('原来：演示官网的失败比例不超过 2%')
-    expect(text).toContain('改成：演示官网的失败比例不超过 5%')
+    expect(text).toMatch(/原来 演示官网的失败比例不超过 2%/)
+    expect(text).toMatch(/改成 演示官网的失败比例不超过 5%/)
     expect(text).toContain(MEASURE_CUT_WARNING)
     // 在差异上方。
     expect(page.html.indexOf('data-section="measure-change"')).toBeLessThan(
@@ -343,7 +371,7 @@ describe('审决策的修改：差异上方写新旧成效目标', () => {
   test('没有正在观察的一份：只写原来和改成，不提醒', async () => {
     const e = await setup()
     const page = await proposed(e, false)
-    expect(page.text).toContain('改成：演示官网的失败比例不超过 5%')
+    expect(page.text).toContain('改成 演示官网的失败比例不超过 5%')
     expect(page.html).not.toContain('data-measure-warn')
   })
 
@@ -352,7 +380,7 @@ describe('审决策的修改：差异上方写新旧成效目标', () => {
     const page = await proposed(e, true, `${decisionDoc(2)}补充说明。\n`)
     // 目标没变：不列两句一样的话，也不提醒。
     expect(page.html).toContain('补充说明')
-    expect(page.text).not.toContain('原来：')
+    expect(page.html).not.toContain('data-measure=')
     expect(page.html).not.toContain('data-measure-warn')
     const other = await setup()
     const withdrawal = await proposed(
@@ -372,9 +400,9 @@ describe('审决策的修改：差异上方写新旧成效目标', () => {
     const first = await proposed(e, true)
     put(e.e, FILE, decisionDoc(3))
     await commitBrain(e.e)
-    const id = /data-suggestion-id="([^"]+)"/.exec(first.html)?.[1]
+    const id = /action="\/ui\/suggestions\/([^/"]+)\//.exec(first.html)?.[1]
     const page = await open(e, `/ui/suggestions/${id}`)
-    expect(page.text).toContain('原来：演示官网的失败比例不超过 3%')
+    expect(page.text).toContain('原来 演示官网的失败比例不超过 3%')
     expect(page.html).not.toContain('data-measure-warn')
   }, 15000)
 })

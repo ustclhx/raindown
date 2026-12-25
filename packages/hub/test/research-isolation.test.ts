@@ -1273,13 +1273,14 @@ describe('网页知识页的正向对照（第 8B 节）', () => {
     const entry = JSON.parse(
       await webCall(withTarget, 'user', `/ui/knowledge/entry/${TARGET_ID}`, WEB_SESSION),
     ) as { status: number; text: string }
-    const box = /<section class="external-box"[\s\S]*?<\/section>/.exec(entry.text)?.[0] ?? ''
+    const box =
+      /<section [^>]*data-section="external"[\s\S]*?<\/section>/.exec(entry.text)?.[0] ?? ''
     expect([
       listA.includes(TARGET_ID),
       listB.includes(TARGET_ID),
       entry.status,
       box.includes(MARKS[2] as string),
-      box.includes('未核实'),
+      box.includes('没有核实过'),
     ]).toEqual([true, false, 200, true, true])
   })
 })

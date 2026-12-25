@@ -158,7 +158,7 @@ describe('建议页', () => {
       标题: p.html.includes('<title>知识修改：internal/domains/example-com · Raindown</title>'),
       有差异: p.html.includes('data-section="diff"'),
       没有可编辑正文: !p.html.includes('name="after"') && !p.html.includes('name="approval"'),
-      批准表单: p.html.includes('data-form="kb-approve"'),
+      批准表单: p.html.includes(`/ui/suggestions/${id}/approve"`),
       只带指纹: fields.join(',') === 'fingerprint',
     })
     const bad = await e.post(`/ui/suggestions/${id}/approve`, { approval: '{}' })

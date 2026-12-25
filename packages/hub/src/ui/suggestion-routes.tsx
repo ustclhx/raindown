@@ -1,6 +1,7 @@
 import {
   CHECKERS,
   checkAssignee,
+  entryIdToPath,
   externalExit,
   hideSecrets,
   listDeliverables,
@@ -19,6 +20,7 @@ import {
   signOffText,
   type suggestionsShowData,
   suggestionsShowRequest,
+  trustedEntryOf,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
@@ -40,6 +42,7 @@ import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
 import { kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
+import { scopeText } from './knowledge-views.tsx'
 import { headerMeasureWords, internalSources } from './measure-form.ts'
 import { loadProjectNames } from './project-names.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
@@ -305,11 +308,20 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const research = review
       ? review.research
       : (provenance?.via ?? []).flatMap((v) => (v.startsWith('kb:') ? [v.slice(3)] : []))
+    // 适用哪些项目按交上来的那份写，和条目页同一种写法；那份读不出时写建议归在哪个项目。
+    const projects = await projectNames()
+    const proposed = trustedEntryOf(
+      entryIdToPath(content.kb_diff.path) ?? content.kb_diff.path,
+      Buffer.from(content.kb_diff.after),
+    )
+    const scope = proposed.ok
+      ? scopeText(proposed.entry, projects)
+      : projects.of(d.suggestion.workspace)
     const model: KbReviewModel = {
       id,
       state: d.suggestion.state,
-      project: (await projectNames()).of(d.suggestion.workspace),
-      by: hide(personLabel(`role:${d.suggestion.by}`, (await lookups()).names)),
+      project: scope,
+      by: hide((await lookups()).names.get(d.suggestion.by) ?? d.suggestion.by),
       by_in_scope: d.by_in_scope,
       created_at: d.suggestion.created_at,
       external: d.suggestion.external,

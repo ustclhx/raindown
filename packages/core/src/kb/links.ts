@@ -117,7 +117,7 @@ const REF_DEF_RE = /^ {0,3}\[[^\]\n]+\]:[ \t]*<?([^\s<>]+)>?/gm
 const SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:/
 
 /** `[[…]]` 的目标：允许写成带 `.md` 的路径，换算成标识。 */
-function wikiTarget(raw: string): KbLink {
+export function wikiTarget(raw: string): KbLink {
   const text = raw.trim()
   const asPath = text.endsWith('.md') ? pathToEntryId(text) : null
   const target = asPath ?? text
@@ -125,7 +125,7 @@ function wikiTarget(raw: string): KbLink {
 }
 
 /** 相对 Markdown 链接 → 相对 `brain/` 的标识；网址、绝对路径、锚点、非 `.md`、跳出 `brain/` 的不算。 */
-function markdownTarget(href: string, fromPath: string): KbLink | null {
+export function markdownTarget(href: string, fromPath: string): KbLink | null {
   if (SCHEME_RE.test(href) || href.startsWith('/') || href.startsWith('#')) return null
   let path = href.replace(/[?#].*$/, '')
   try {

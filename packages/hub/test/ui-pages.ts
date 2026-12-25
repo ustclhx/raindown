@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { ProgressEntry, ProgressView } from '@raindown/core'
+import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import { createSourceService } from '../src/data/sources.ts'
 import type { EventInput } from '../src/index.ts'
 import { sourceNamesOf } from '../src/outcomes/present.ts'
@@ -7,7 +8,17 @@ import { createOutcomePreview } from '../src/outcomes/preview.ts'
 import { workspaceCreator } from '../src/workspaces/index.ts'
 import { BOT, BOT_PAGES, demoBots } from './bot-pages.ts'
 import { QUESTION_OPTIONS } from './delivery-fixtures.ts'
-import { CURATOR, KB_ROLES, NORM, normDoc, proposedKb, put, research } from './kb-diff-fixtures.ts'
+import {
+  CURATOR,
+  doc,
+  FR,
+  KB_ROLES,
+  NORM,
+  normDoc,
+  proposedKb,
+  put,
+  research,
+} from './kb-diff-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
 import { startTrial, type UiEnv, uiEnv } from './ui-fixtures.ts'
@@ -52,6 +63,9 @@ export const NOT_PAGES = [
 
 export type PageWorld = Awaited<ReturnType<typeof pageWorld>>
 
+const KB_GUIDE = 'internal/release-guide'
+const KB_DEEP = 'internal/deep-notes'
+const KB_SKILL = 'skills/weekly-report'
 const LONG_GOAL =
   '把上周收到的反馈整理成一页：哪些已经回复、哪些要改产品、哪些还不清楚，附上原文出处 https://example.test/feedback/2026/12/weekly-summary?view=all&sort=newest'
 
@@ -97,6 +111,59 @@ const PROGRESS: ProgressView = {
   ],
   not_shown: { needs_owner: 0, open: 0, closed: 0 },
 }
+
+/** 列表和引用一层套一层、标题写在引用里。 */
+const DEEP = `> ##### 引用里的标题
+> 引用的话
+
+${Array.from({ length: 24 }, (_, i) => `${'  '.repeat(i)}- 第 ${i + 1} 层`).join('\n')}
+
+${'> - '.repeat(12)}引用和列表混着套，最里面这句话稍微长一点，要能折行
+
+- [ ] 要做的
+  - [ ] 分成几步
+    - [ ] 再分
+      - [ ] 还要再分
+        - [ ] 继续分下去，这一步的说明写得长一点
+`
+
+/** 一篇什么写法都有的正文：各级标题、列表、代码、引用、表格、链接和很长的一行。 */
+const GUIDE = `# 上线前要看的
+
+上线前按这一页走一遍。**没走完不要上线**，拿不准就问，规矩见 [[${NORM}]]。
+
+## 先核对
+
+1. 版本号和更新说明写好了
+2. 演示环境里走过一遍
+   - 手机
+   - 桌面，深浅两种颜色
+3. 数据备份在 \`backups/\` 里
+
+- [x] 通知要用到的人
+- [ ] 约好出问题时谁来撤回
+
+### 怎么发布
+
+\`\`\`sh
+make release VERSION=1.4.0 TARGET=production REGION=example-region-1 NOTES=docs/releases/1.4.0.md
+\`\`\`
+
+> 发布以后十分钟内看一眼首页和登录。
+> 不对就先撤回，再查原因。
+
+## 出问题找谁
+
+| 哪里出问题 | 先看什么 | 多久没好就撤回 |
+| --- | --- | ---: |
+| 首页打不开 | 站点监测 | 5 分钟 |
+| 登录失败 | 登录服务的日志和最近一次改动 | 10 分钟 |
+| 数据不更新 | 数据源页 | 60 分钟 |
+
+---
+
+更多说明见 https://example.test/docs/release/checklist?version=1.4.0&section=before-you-start-the-release-process
+`
 
 /** 起一套有内容的演示环境。`port` 是打算监听的端口：网页只认这个端口来的请求。 */
 export async function pageWorld(port?: number) {
@@ -149,12 +216,49 @@ export async function pageWorld(port?: number) {
 
   // 知识：一条规范、一条待批的修改、一条外部调研。
   put(o, `${NORM}.md`, normDoc(1, '结果单写明怎么核实。\n'))
+  put(
+    o,
+    `${KB_GUIDE}.md`,
+    doc(
+      internalHeaderOf('project', {
+        title: '上线前要看的',
+        summary: '每次上线前后要核对什么、出问题先看哪里、多久没好就撤回。',
+        workspace: WS,
+        sources: ['用户确认（2026-12-01）', 'https://example.test/docs/release/checklist'],
+        verified_on: '2026-12-01',
+      }),
+      GUIDE,
+    ),
+  )
+  put(
+    o,
+    `${KB_DEEP}.md`,
+    doc(internalHeaderOf('note', { title: '一层套一层的笔记', summary: '看深层内容' }), DEEP),
+  )
+  // 一条格式不对的：列表和搜索上面写明没算进来。
+  put(o, 'internal/half-written.md', '还没写好\n')
+  put(
+    o,
+    `${KB_SKILL}/SKILL.md`,
+    doc(
+      skillHeaderOf('weekly-report', { metadata: { version: '3' } }),
+      '先看[模板](templates/page.md)，再汇总。\n',
+    ),
+  )
+  put(o, `${KB_SKILL}/templates/page.md`, '# 周报\n\n- 做完了什么\n- 卡在哪里\n')
+  put(o, `${KB_SKILL}/scripts/sum.sh`, '#!/bin/sh\ncat reports/*.txt | sort | uniq -c\n')
   await o.commit()
   const kbSuggestion = await proposedKb(
     o,
     CURATOR,
     NORM,
     normDoc(2, '结果单写明怎么核实，附上截图。\n'),
+  )
+  const kbExternal = await proposedKb(
+    o,
+    FR,
+    'norms/reply-in-two-days',
+    normDoc(1, '收到反馈，两个工作日内回复。\n', { title: '两天内回复反馈' }),
   )
   const researchId = await research(o, 'a1b2c3d4e5f6')
 
@@ -277,6 +381,7 @@ export async function pageWorld(port?: number) {
       approval: approval.task.id,
       suggestion: proposed.body.data.suggestion.id as string,
       kbSuggestion,
+      kbExternal,
       researchId,
       outcome: outcome ?? '',
       trial: trial.location,
@@ -507,15 +612,60 @@ export const PAGES: UiPage[] = [
   ]),
   ...pages('2.6', '知识', [
     ['knowledge', 'GET /ui/knowledge', page('/ui/knowledge')],
+    ['knowledge-search', 'GET /ui/knowledge', page('/ui/knowledge?q=上线')],
     ['knowledge-tier', 'GET /ui/knowledge/:tier', page('/ui/knowledge/norms')],
+    ['knowledge-tier-partial', 'GET /ui/knowledge/:tier', page('/ui/knowledge/internal')],
+    ['knowledge-search-none', 'GET /ui/knowledge', page('/ui/knowledge?q=没有这样的字')],
+    ['knowledge-tier-research', 'GET /ui/knowledge/:tier', page('/ui/knowledge/research')],
+    [
+      'knowledge-tier-none',
+      'GET /ui/knowledge/:tier',
+      page('/ui/knowledge/internal?q=没有这样的字&workspace=global'),
+    ],
     ['knowledge-entry', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${NORM}`)],
+    ['knowledge-deep', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${KB_DEEP}`)],
+    ['knowledge-guide', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${KB_GUIDE}`)],
+    [
+      'knowledge-decision',
+      'GET /ui/knowledge/entry/*',
+      page('/ui/knowledge/entry/internal/decisions/cache'),
+    ],
+    ['knowledge-skill', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${KB_SKILL}`)],
+    [
+      'knowledge-skill-file',
+      'GET /ui/knowledge/entry/*',
+      page(`/ui/knowledge/entry/${KB_SKILL}/scripts/sum.sh`),
+    ],
     [
       'knowledge-research',
       'GET /ui/knowledge/entry/*',
       page((i) => `/ui/knowledge/entry/${i.researchId}`),
     ],
     ['knowledge-edit', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${NORM}/edit`)],
+    [
+      'knowledge-edit-decision',
+      'GET /ui/knowledge/entry/*',
+      page('/ui/knowledge/entry/internal/decisions/cache/edit'),
+    ],
     ['knowledge-new', 'GET /ui/knowledge/new', page('/ui/knowledge/new?tier=norm')],
+    ['knowledge-new-type', 'GET /ui/knowledge/new', page('/ui/knowledge/new?tier=internal')],
+    [
+      'knowledge-new-project',
+      'GET /ui/knowledge/new',
+      page('/ui/knowledge/new?tier=internal&type=decision'),
+    ],
+    [
+      'knowledge-new-decision-rejected',
+      'POST /ui/knowledge/new',
+      rejected('/ui/knowledge/new', {
+        tier: 'internal',
+        type: 'decision',
+        name: '首页',
+        title: '首页换新图',
+        workspace: WS,
+        m_metric: 'over_threshold',
+      }),
+    ],
     ['knowledge-patrol', 'GET /ui/knowledge/patrol', page('/ui/knowledge/patrol')],
     [
       'knowledge-new-rejected',
@@ -536,6 +686,11 @@ export const PAGES: UiPage[] = [
       'knowledge-approve-rejected',
       'POST /ui/suggestions/:id/approve',
       rejected((i) => `/ui/suggestions/${i.kbSuggestion}/approve`),
+    ],
+    [
+      'knowledge-review-external',
+      'GET /ui/suggestions/:id',
+      page((i) => `/ui/suggestions/${i.kbExternal}`),
     ],
   ]),
   ...pages('2.7', '看板', INBOX_PAGES),

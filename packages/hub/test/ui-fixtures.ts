@@ -303,10 +303,13 @@ export function formFields(html: string): Record<string, string | string[]> {
   }
   for (const m of form.matchAll(/<input\b([^>]*)>/g)) {
     const attrs = m[1] ?? ''
+    // 只认独立的属性：类名里也会有 `disabled:`、`checked:`。
+    const has = (name: string) =>
+      new RegExp(`\\s${name}(?=[\\s=/]|$)`).test(attrs.replace(/="[^"]*"/g, '=""'))
     const name = /name="([^"]+)"/.exec(attrs)?.[1]
-    if (!name || /\bdisabled\b/.test(attrs)) continue
+    if (!name || has('disabled')) continue
     const type = /type="([^"]+)"/.exec(attrs)?.[1] ?? 'text'
-    if ((type === 'checkbox' || type === 'radio') && !/\bchecked\b/.test(attrs)) continue
+    if ((type === 'checkbox' || type === 'radio') && !has('checked')) continue
     add(name, unescapeHtml(/value="([^"]*)"/.exec(attrs)?.[1] ?? ''))
   }
   for (const m of form.matchAll(/<textarea\b[^>]*name="([^"]+)"[^>]*>([\s\S]*?)<\/textarea>/g))

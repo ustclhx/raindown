@@ -201,7 +201,7 @@ describe('网页新建项目', () => {
 
 describe('网页上用项目名称（add-project-names）', () => {
   test('建好后，项目列表、项目页、看板、任务与角色表单、任务页、数据源、日报入口都写名称；重名带标识，删掉后退回标识', async () => {
-    const { h, repo, file } = await setup()
+    const { h, home, repo, file } = await setup()
     const b = await browser(h)
     const create = (id: string, name: string) =>
       b.post('/ui/projects', { id, name, description: '说明', kind: 'product', repos: repo })
@@ -216,6 +216,18 @@ describe('网页上用项目名称（add-project-names）', () => {
       deliverable: 'general',
     })
     expect(made.status).toBe(303)
+
+    // 知识列表空着时不给筛选，放一条属于这个项目的。
+    const internal = join(home, 'brain', 'internal')
+    mkdirSync(internal, { recursive: true })
+    writeFileSync(
+      join(internal, 'shop-note.md'),
+      '---\ntitle: 店铺笔记\nsummary: 记一笔\ntype: note\nworkspace: ws/shop\n---\n正文\n',
+    )
+    const brain = join(home, 'brain')
+    const as = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
+    execFileSync('git', ['-C', brain, 'add', '-A'])
+    execFileSync('git', ['-C', brain, ...as, 'commit', '-qm', '放一条笔记'])
 
     const list = (await b.get('/ui/projects')).html
     expect(projectLink(list, 'shop')).toEqual([['/ui/projects/shop', SHOWN]])
@@ -258,8 +270,8 @@ describe('网页上用项目名称（add-project-names）', () => {
       /href="\/ui\/board\?workspace=ws%2Fshop" aria-current="true"[^>]*>改名后<\/a>/,
     )
     expect(board).toContain('data-workspace="ws/shop"')
-    expect((await b.get('/ui/knowledge/internal')).html).toContain(
-      'href="/ui/knowledge/internal?workspace=ws%2Fshop">改名后</a>',
+    expect((await b.get('/ui/knowledge/internal')).html).toMatch(
+      /<option value="ws\/shop"[^>]*>改名后<\/option>/,
     )
     expect((await b.get('/ui/tasks/new?workspace=ws%2Fshop')).html).toMatch(
       /<option value="ws\/shop" selected[^>]*>改名后<\/option>/,
@@ -285,6 +297,6 @@ describe('网页上用项目名称（add-project-names）', () => {
     const b = await browser(h)
     const r = await b.get('/ui/knowledge/new?tier=internal&type=decision')
     expect(visibleText(r.html)).toContain('你还没有建过项目')
-    expect(r.html).toContain('<a href="/ui/projects/new">新建项目</a>')
+    expect(r.html).toMatch(/<a [^>]*href="\/ui\/projects\/new"[^>]*>新建项目<\/a>/)
   })
 })
