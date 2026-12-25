@@ -1,4 +1,5 @@
 import { dateWords, MEASURE_METRICS, OP_WORDS } from '@raindown/core'
+import { sectionCrumb } from '@raindown/ui'
 import { type FC, Fragment, type ReactNode } from 'react'
 import {
   DECISION_STATUS_TEXT,
@@ -10,12 +11,13 @@ import {
   RESOURCE_KIND_TEXT,
 } from './knowledge-form.ts'
 import type { MeasureFormInfo } from './measure-form.ts'
-import { Crumbs, KB_PATROL, kbEntryHref, Shell, Time } from './page.tsx'
+import { KB_PATROL, kbEntryHref, Time } from './page.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
 import { textareaValue } from './render.ts'
+import { SitePage, type SitePageProps } from './shell.tsx'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
-import { ErrorBanner, type PageError, TopBar } from './task-views.tsx'
+import { ErrorBanner, type PageError } from './task-shared.tsx'
 
 /**
  * 知识页（add-reviewed-knowledge D16；task-board-web"知识页""知识页的新建、编辑与整理入口"）。
@@ -72,13 +74,12 @@ const KbUnavailable: FC = () => (
 const UNCOMMITTED_NOTE =
   '知识库文件夹里有改动还没提交（还没记进历史），还没生效。下面显示的都是已经生效的内容。'
 
-const KbShell: FC<{ title: string; children?: ReactNode }> = ({ title, children }) => (
-  <Shell title={title}>
-    <body>
-      <TopBar current="knowledge" />
-      <main className="task-page knowledge-page">{children}</main>
-    </body>
-  </Shell>
+const KbShell: FC<Omit<SitePageProps, 'current'>> = ({ children, ...page }) => (
+  <SitePage current="knowledge" {...page}>
+    <div data-legacy="" className="task-page knowledge-page">
+      {children}
+    </div>
+  </SitePage>
 )
 
 // ---------- 首页 ----------
@@ -135,8 +136,7 @@ const PendingDiffs: FC<{ model: KbHomeModel }> = ({ model }) => (
 )
 
 export const KbHomePage: FC<{ model: KbHomeModel }> = ({ model }) => (
-  <KbShell title="知识 · Raindown">
-    <h1>知识</h1>
+  <KbShell title="知识">
     {model.uncommitted ? (
       <p className="page-notice" role="status" data-uncommitted>
         {UNCOMMITTED_NOTE}
@@ -252,8 +252,7 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
     </li>
   )
   return (
-    <KbShell title={`${name} · 知识 · Raindown`}>
-      <Crumbs trail={[{ label: '知识', href: KB_HOME }, { label: name }]} />
+    <KbShell title={name} tabTitle={`${name} · 知识`} crumbs={[sectionCrumb('knowledge')]}>
       <h1>{name}</h1>
       <p className="help">{TIER_TEXT[slug].help}。</p>
       {research ? (
@@ -366,20 +365,16 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
   )
   return (
     <KbShell
-      title={
-        research
-          ? `外部调研 ${model.id.split('/').at(-1)} · 知识 · Raindown`
-          : `${model.title} · ${name} · Raindown`
+      title={model.id.split('/').at(-1) ?? model.id}
+      tabTitle={
+        research ? `外部调研 ${model.id.split('/').at(-1)} · 知识` : `${model.title} · ${name}`
       }
+      crumbs={[
+        sectionCrumb('knowledge'),
+        { label: name, href: kbTierHref(model.slug) },
+        ...(model.skill ? [{ label: model.skill, href: kbEntryHref(model.skill) }] : []),
+      ]}
     >
-      <Crumbs
-        trail={[
-          { label: '知识', href: KB_HOME },
-          { label: name, href: kbTierHref(model.slug) },
-          ...(model.skill ? [{ label: model.skill, href: kbEntryHref(model.skill) }] : []),
-          { label: model.id.split('/').at(-1) ?? model.id },
-        ]}
-      />
       {saved ? (
         <p className="page-notice" role="status" data-saved>
           {saved}
@@ -492,8 +487,7 @@ export interface KbPatrolModel {
 }
 
 export const KbPatrolPage: FC<{ model: KbPatrolModel }> = ({ model }) => (
-  <KbShell title="需要整理 · 知识 · Raindown">
-    <Crumbs trail={[{ label: '知识', href: KB_HOME }, { label: '需要整理' }]} />
+  <KbShell title="需要整理" tabTitle="需要整理 · 知识" crumbs={[sectionCrumb('knowledge')]}>
     <h1>需要整理</h1>
     <p className="help">
       打开这一页时按已经生效的知识现查一遍，列出格式不对、链接断了、很久没核实等问题。按下面每一类的提示处理，改完保存后刷新这里就会更新。
@@ -1260,17 +1254,17 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
   const action =
     model.mode === 'new' ? '/ui/knowledge/new' : `/ui/knowledge/entry/${model.id ?? ''}/edit`
   return (
-    <KbShell title={`${heading} · 知识 · Raindown`}>
-      <Crumbs
-        trail={[
-          { label: '知识', href: KB_HOME },
-          { label: TIER_TEXT[slug].name, href: kbTierHref(slug) },
-          ...(model.mode === 'edit' && model.id
-            ? [{ label: model.id.split('/').at(-1) ?? model.id, href: kbEntryHref(model.id) }]
-            : []),
-          { label: model.mode === 'new' ? '新建' : '修改' },
-        ]}
-      />
+    <KbShell
+      title={model.mode === 'new' ? '新建' : '修改'}
+      tabTitle={`${heading} · 知识`}
+      crumbs={[
+        sectionCrumb('knowledge'),
+        { label: TIER_TEXT[slug].name, href: kbTierHref(slug) },
+        ...(model.mode === 'edit' && model.id
+          ? [{ label: model.id.split('/').at(-1) ?? model.id, href: kbEntryHref(model.id) }]
+          : []),
+      ]}
+    >
       <h1>{heading}</h1>
       <ErrorBanner error={model.error} />
       {model.draft !== undefined ? <Draft model={model} /> : null}
@@ -1322,7 +1316,6 @@ export const KbFormPage: FC<{ model: KbFormModel }> = ({ model }) => {
             保存
           </button>
           {/* 按观察天数更新最早可选的判定日。 */}
-          {model.measure ? <script src="/ui/static/app.js" defer /> : null}
         </form>
       )}
     </KbShell>

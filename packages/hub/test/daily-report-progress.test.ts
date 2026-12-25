@@ -14,8 +14,10 @@ import { createDailyReports } from '../src/reports/daily.ts'
 import type { ProjectNames } from '../src/ui/project-names.ts'
 import { fragment } from '../src/ui/render.ts'
 import { ReportPage } from '../src/ui/report-views.tsx'
+import { inShell } from './bare-page.ts'
 import { botDetail, type FakeBots, fakeBots } from './bot-fixtures.ts'
 import { deliveryEnv } from './delivery-fixtures.ts'
+import { mainOf } from './shell-html.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /** 日报里的平台进度（add-platform-progress D3、D7）：连续半小时以上没读成，每次故障提一次。 */
@@ -160,25 +162,27 @@ test('日报页：有这一节时逐条列出，名字当普通文字', async ()
   const r = await rig()
   const { report } = await r.fire(21, [outage(at(20, 9), null, { name: '<img src=x>' })])
   const html = fragment(
-    createElement(ReportPage, {
-      model: {
-        date: report.date,
-        today: false,
-        report,
-        prev: null,
-        next: null,
-        latest: null,
-        reportTime: '08:30',
-        projects: { of: (ref: string) => ref } as ProjectNames,
-        names: new Map(),
-        titles: new Map(),
-        questions: new Map(),
-        outcomes: new Map(),
-      },
-    }),
+    inShell(
+      createElement(ReportPage, {
+        model: {
+          date: report.date,
+          today: false,
+          report,
+          prev: null,
+          next: null,
+          latest: null,
+          reportTime: '08:30',
+          projects: { of: (ref: string) => ref } as ProjectNames,
+          names: new Map(),
+          titles: new Map(),
+          questions: new Map(),
+          outcomes: new Map(),
+        },
+      }),
+    ),
   )
   expect(webWordingProblems(html)).toEqual([])
-  expect(html).not.toContain('<img')
+  expect(mainOf(html)).not.toContain('<img')
   expect(visibleText(html)).toContain(
     '（demo-bot）在 示例平台 上：从 12 月 20 日 09:00 起一直没读到',
   )

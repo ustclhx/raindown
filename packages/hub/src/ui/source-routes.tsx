@@ -26,7 +26,6 @@ import {
   wakeSecretPath,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { probeFacts } from '../data/facts.ts'
 import type { ObservationsStore } from '../data/observations.ts'
 import type { SourceService } from '../data/sources.ts'
@@ -47,8 +46,7 @@ import {
 } from './forms.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
 import { loadProjectNames } from './project-names.ts'
-import { page } from './render.ts'
-import { ReportNotFoundPage, ReportPage } from './report-views.tsx'
+import { NoReportPage, ReportNotFoundPage, ReportPage } from './report-views.tsx'
 import {
   emptyProjectForm,
   emptySourceForm,
@@ -74,7 +72,7 @@ import {
   type WriterChoice,
 } from './source-views.tsx'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type PageError } from './task-views.tsx'
+import { MessagePage, type PageError } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**
@@ -223,7 +221,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   // ---------- 公共部分 ----------
 
   const messagePage = (c: Context, status: number, title: string, error: PageError) =>
-    c.html(page(<MessagePage title={title} error={error} />), status as ContentfulStatusCode)
+    gate.page(c, <MessagePage current="projects" title={title} error={error} />, status)
 
   const pageError = (error: Failure): PageError => ({
     code: error.code,
@@ -505,9 +503,9 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     extra: Partial<SourcePageModel> & { retryUpload?: string } = {},
   ) => {
     const shown = await deps.sources.show(id)
-    if (!shown.ok) return c.html(page(<SourceNotFoundPage />), 404)
+    if (!shown.ok) return gate.page(c, <SourceNotFoundPage />, 404)
     const model = await sourceModel(id, shown.data, extra)
-    return c.html(page(<SourcePage model={model} />), status as ContentfulStatusCode)
+    return gate.page(c, <SourcePage model={model} />, status)
   }
 
   // ---------- 项目列表与项目页 ----------
@@ -548,19 +546,18 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         suggestions: pending.filter((s) => s.workspace === ref).length,
       }
     })
-    return c.html(
-      page(
-        <ProjectsPage
-          model={{
-            projects,
-            notice: recall(c, '/projects'),
-            broken: sources.filter((s) => s.name === null).map((s) => s.id),
-            latestReport: deps.reports?.latest()?.date ?? null,
-            reports: deps.reports !== undefined,
-            reportTime: reportTime(),
-          }}
-        />,
-      ),
+    return gate.page(
+      c,
+      <ProjectsPage
+        model={{
+          projects,
+          notice: recall(c, '/projects'),
+          broken: sources.filter((s) => s.name === null).map((s) => s.id),
+          latestReport: deps.reports?.latest()?.date ?? null,
+          reports: deps.reports !== undefined,
+          reportTime: reportTime(),
+        }}
+      />,
     )
   })
 
@@ -585,34 +582,33 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         by: s.by,
         at: s.created_at,
       }))
-    return c.html(
-      page(
-        <ProjectPage
-          model={{
-            ref,
-            name,
-            sources: sources.flatMap((s) =>
-              s.name === null || s.origin === null || s.kind === null
-                ? []
-                : [
-                    {
-                      id: s.id,
-                      name: hide(sanitizeExternal(s.name)),
-                      origin: s.origin,
-                      kind: s.kind,
-                      status: s.status as SourceStateView | null,
-                    },
-                  ],
-            ),
-            suggestions,
-            outcomes: deps.outcomes ? await deps.outcomes.project(ref) : null,
-            reports: recentReports(),
-            reportTime: reportTime(),
-            notice: recall(c, ref),
-            now: deps.now(),
-          }}
-        />,
-      ),
+    return gate.page(
+      c,
+      <ProjectPage
+        model={{
+          ref,
+          name,
+          sources: sources.flatMap((s) =>
+            s.name === null || s.origin === null || s.kind === null
+              ? []
+              : [
+                  {
+                    id: s.id,
+                    name: hide(sanitizeExternal(s.name)),
+                    origin: s.origin,
+                    kind: s.kind,
+                    status: s.status as SourceStateView | null,
+                  },
+                ],
+          ),
+          suggestions,
+          outcomes: deps.outcomes ? await deps.outcomes.project(ref) : null,
+          reports: recentReports(),
+          reportTime: reportTime(),
+          notice: recall(c, ref),
+          now: deps.now(),
+        }}
+      />,
     )
   }
 
@@ -625,24 +621,23 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     problems: SourceProblems = new Map(),
     error: PageError | null = null,
   ) =>
-    c.html(
-      page(
-        <NewProjectPage
-          model={{
-            // 即使因别的格子被拒，误贴的密钥也不送回浏览器。
-            values: {
-              ...values,
-              id: hide(values.id),
-              name: hide(values.name),
-              description: hide(values.description),
-              repos: hide(values.repos),
-            },
-            problems,
-            error,
-          }}
-        />,
-      ),
-      status as ContentfulStatusCode,
+    gate.page(
+      c,
+      <NewProjectPage
+        model={{
+          // 即使因别的格子被拒，误贴的密钥也不送回浏览器。
+          values: {
+            ...values,
+            id: hide(values.id),
+            name: hide(values.name),
+            description: hide(values.description),
+            repos: hide(values.repos),
+          },
+          problems,
+          error,
+        }}
+      />,
+      status,
     )
 
   // 在 `/projects/:id` 之前登记：`new` 不能当项目标识（写入函数拒绝）。
@@ -691,7 +686,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const ref = refOf(c)
     const projects = await projectNames()
     if (!projects.refs.includes(ref)) {
-      return c.html(page(<ProjectNotFoundPage />), 404)
+      return gate.page(c, <ProjectNotFoundPage />, 404)
     }
     return projectPage(c, ref, projects.of(ref))
   })
@@ -700,12 +695,20 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
 
   if (deps.reports) {
     const reports = deps.reports
+    // 导航里的"日报"：打开最近的一份；一份都没有时说明什么时候会有。
+    app.get('/reports', async (c) => {
+      if (!gate.authed(c)) return gate.login(c)
+      const latest = reports.latest()
+      return latest
+        ? c.redirect(`/ui/reports/${latest.date}`, 303)
+        : gate.page(c, <NoReportPage reportTime={reportTime()} />)
+    })
     app.get('/reports/:date', async (c) => {
       if (!gate.authed(c)) return gate.login(c)
       const date = c.req.param('date') ?? ''
       // 只认真实存在的日历日期（2026-02-30 这类转回来对不上的不认）。
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || shiftDate(date, 0) !== date) {
-        return c.html(page(<ReportNotFoundPage />), 404)
+        return gate.page(c, <ReportNotFoundPage />, 404)
       }
       const t = today()
       const isToday = date === t
@@ -719,27 +722,26 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
           if (s.name !== null) names.set(s.id, hide(sanitizeExternal(s.name)))
         }
       }
-      return c.html(
-        page(
-          <ReportPage
-            model={{
-              date,
-              today: isToday,
-              report,
-              prev: date === '0000-01-01' ? null : shiftDate(date, -1),
-              next: date >= t ? null : shiftDate(date, 1),
-              latest: report ? null : (reports.latest()?.date ?? null),
-              reportTime: reportTime(),
-              projects: await projectNames(),
-              names,
-              titles: new Map(Object.entries(reports.taskTitles(report))),
-              questions: new Map(Object.entries(reports.taskQuestions(report))),
-              outcomes: report?.outcomes
-                ? (deps.outcomes?.report(report.outcomes.map((o) => o.record)) ?? new Map())
-                : new Map(),
-            }}
-          />,
-        ),
+      return gate.page(
+        c,
+        <ReportPage
+          model={{
+            date,
+            today: isToday,
+            report,
+            prev: date === '0000-01-01' ? null : shiftDate(date, -1),
+            next: date >= t ? null : shiftDate(date, 1),
+            latest: report ? null : (reports.latest()?.date ?? null),
+            reportTime: reportTime(),
+            projects: await projectNames(),
+            names,
+            titles: new Map(Object.entries(reports.taskTitles(report))),
+            questions: new Map(Object.entries(reports.taskQuestions(report))),
+            outcomes: report?.outcomes
+              ? (deps.outcomes?.report(report.outcomes.map((o) => o.record)) ?? new Map())
+              : new Map(),
+          }}
+        />,
       )
     })
   }
@@ -755,20 +757,19 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     problems: SourceProblems,
     error: PageError | null,
   ) =>
-    c.html(
-      page(
-        <NewSourcePage
-          model={{
-            ref,
-            project,
-            values: redisplay(values),
-            writers: await writerChoices(ref),
-            problems,
-            error,
-          }}
-        />,
-      ),
-      status as ContentfulStatusCode,
+    gate.page(
+      c,
+      <NewSourcePage
+        model={{
+          ref,
+          project,
+          values: redisplay(values),
+          writers: await writerChoices(ref),
+          problems,
+          error,
+        }}
+      />,
+      status,
     )
 
   app.get('/projects/:id/sources/new', async (c) => {
@@ -776,7 +777,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const ref = refOf(c)
     const projects = await projectNames()
     if (!projects.refs.includes(ref)) {
-      return c.html(page(<ProjectNotFoundPage />), 404)
+      return gate.page(c, <ProjectNotFoundPage />, 404)
     }
     return newSourcePage(c, ref, projects.of(ref), 200, emptySourceForm(), new Map(), null)
   })
@@ -803,7 +804,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       const ref = refOf(c)
       const projects = await projectNames()
       if (!projects.refs.includes(ref)) {
-        return c.html(page(<ProjectNotFoundPage />), 404)
+        return gate.page(c, <ProjectNotFoundPage />, 404)
       }
       const values = formOf(form)
       if (unknownFields(form, SOURCE_FORM_FIELDS).length > 0) {
@@ -854,7 +855,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     async (c, form) => {
       const id = c.req.param('id') ?? ''
       const shown = await deps.sources.show(id)
-      if (!shown.ok) return c.html(page(<SourceNotFoundPage />), 404)
+      if (!shown.ok) return gate.page(c, <SourceNotFoundPage />, 404)
       const file = shown.data.source
       if (file === null) return sourcePage(c, id, 409, { error: pageError(invalidFile()) })
       const values = { ...formOf(form), id: '', origin: file.origin }
@@ -871,7 +872,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       }
       const r = await deps.sources.edit(id, raw)
       if (!r.ok) {
-        if (r.error.code === 'not_found') return c.html(page(<SourceNotFoundPage />), 404)
+        if (r.error.code === 'not_found') return gate.page(c, <SourceNotFoundPage />, 404)
         const fields = problemsOf(r.error)
         return sourcePage(c, id, statusOf(r.error.code, r.error.kind), {
           draft: redisplay(values),
@@ -913,20 +914,19 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       })
     if (!once || once.source.id !== id || once.kind !== kind) return expired()
     if (once.state === 'pending') {
-      return c.html(page(<PendingPage source={id} what={what} />), 202)
+      return gate.page(c, <PendingPage source={id} what={what} />, 202)
     }
     if (once.state === 'done') {
       if (kind === 'issue' && once.key) {
         c.header('Cache-Control', 'no-store')
-        return c.html(
-          page(
-            <KeyIssuedPage
-              source={id}
-              keyId={once.key.id}
-              file={hide(once.key.file)}
-              secret={null}
-            />,
-          ),
+        return gate.page(
+          c,
+          <KeyIssuedPage
+            source={id}
+            keyId={once.key.id}
+            file={hide(once.key.file)}
+            secret={null}
+          />,
         )
       }
       const ticket = keep(id, {
@@ -995,7 +995,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     }
     if (!r.ok) {
       releaseOnce(value)
-      if (r.error.code === 'not_found') return c.html(page(<SourceNotFoundPage />), 404)
+      if (r.error.code === 'not_found') return gate.page(c, <SourceNotFoundPage />, 404)
       return sourcePage(c, id, statusOf(r.error.code, r.error.kind), { error: pageError(r.error) })
     }
     const { reading } = r.data
@@ -1058,7 +1058,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       const read = await readSource(deps.home, id, await workspaceRefs())
       if (read.state === 'absent') {
         releaseOnce(value)
-        return c.html(page(<SourceNotFoundPage />), 404)
+        return gate.page(c, <SourceNotFoundPage />, 404)
       }
       if (read.state === 'invalid') {
         return rejected(409, {
@@ -1149,7 +1149,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const r = await deps.sources.issueKey(id, req.data.note)
     if (!r.ok) {
       releaseOnce(value)
-      if (r.error.code === 'not_found') return c.html(page(<SourceNotFoundPage />), 404)
+      if (r.error.code === 'not_found') return gate.page(c, <SourceNotFoundPage />, 404)
       const files = (r.error.details as { files_not_removed?: unknown } | undefined)
         ?.files_not_removed
       return sourcePage(c, id, statusOf(r.error.code, r.error.kind), {
@@ -1173,10 +1173,9 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const { key, secret, credential_file } = r.data
     finishOnce(value, { id: key.id, file: credential_file })
     // 明文原样显示（遮蔽会把它换成标记）；其余文字照常遮蔽。
-    return c.html(
-      page(
-        <KeyIssuedPage source={id} keyId={key.id} file={hide(credential_file)} secret={secret} />,
-      ),
+    return gate.page(
+      c,
+      <KeyIssuedPage source={id} keyId={key.id} file={hide(credential_file)} secret={secret} />,
     )
   })
 
@@ -1184,7 +1183,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const id = c.req.param('id') ?? ''
     const keyId = c.req.param('key') ?? ''
     const shown = await deps.sources.show(id)
-    if (!shown.ok) return c.html(page(<SourceNotFoundPage />), 404)
+    if (!shown.ok) return gate.page(c, <SourceNotFoundPage />, 404)
     // 只撤这个数据源自己的密钥；编号对不上与不存在同样处理。
     if (!shown.data.keys.some((k) => k.id === keyId)) {
       return sourcePage(c, id, 404, {
@@ -1226,13 +1225,13 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
   write('/sources/:id/remove', async (c) => {
     const id = c.req.param('id') ?? ''
     const shown = await deps.sources.show(id)
-    if (!shown.ok) return c.html(page(<SourceNotFoundPage />), 404)
+    if (!shown.ok) return gate.page(c, <SourceNotFoundPage />, 404)
     const workspace = shown.data.source?.workspace ?? null
     const days = shown.data.source?.retention_days ?? null
     const keys = shown.data.keys.map((k) => k.id)
     const r = await deps.sources.remove(id)
     if (!r.ok) {
-      if (r.error.code === 'not_found') return c.html(page(<SourceNotFoundPage />), 404)
+      if (r.error.code === 'not_found') return gate.page(c, <SourceNotFoundPage />, 404)
       const used = (r.error.details as { used_by?: { role: string }[] } | undefined)?.used_by
       return sourcePage(c, id, statusOf(r.error.code, r.error.kind), {
         error:

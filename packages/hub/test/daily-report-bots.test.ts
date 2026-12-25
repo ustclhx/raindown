@@ -15,11 +15,13 @@ import { createDailyReports } from '../src/reports/daily.ts'
 import type { ProjectNames } from '../src/ui/project-names.ts'
 import { fragment } from '../src/ui/render.ts'
 import { ReportPage } from '../src/ui/report-views.tsx'
+import { inShell } from './bare-page.ts'
 import { botDetail, type FakeBots, fakeBots } from './bot-fixtures.ts'
 import { inboxRig, local, MemoryChannel, specOf } from './channel-fixtures.ts'
 import { deliveryEnv } from './delivery-fixtures.ts'
 import { boundSecret } from './roles-fixtures.ts'
 import { sseReader, testToken } from './server-fixtures.ts'
+import { mainOf } from './shell-html.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
@@ -344,29 +346,31 @@ test('日报页：逐处列出，链到角色页的存档一节；没有这一�
   )
   const page = (r: DailyReport) =>
     fragment(
-      createElement(ReportPage, {
-        model: {
-          date: r.date,
-          today: false,
-          report: r,
-          prev: null,
-          next: null,
-          latest: null,
-          reportTime: '08:30',
-          projects: { of: (ref: string) => ref } as ProjectNames,
-          names: new Map(),
-          titles: new Map(),
-          questions: new Map(),
-          outcomes: new Map(),
-        },
-      }),
+      inShell(
+        createElement(ReportPage, {
+          model: {
+            date: r.date,
+            today: false,
+            report: r,
+            prev: null,
+            next: null,
+            latest: null,
+            reportTime: '08:30',
+            projects: { of: (ref: string) => ref } as ProjectNames,
+            names: new Map(),
+            titles: new Map(),
+            questions: new Map(),
+            outcomes: new Map(),
+          },
+        }),
+      ),
     )
   expect(page(without.report)).not.toContain('data-report-bots')
   const html = page(report)
   expect(webWordingProblems(html)).toEqual([])
   expect(html).toContain('href="/ui/roles#bots"')
   expect(html).toContain('<a href="/ui/bots/demo-bot">示例机器人（demo-bot）</a>的 MEMORY.md')
-  expect(html).not.toContain('<img')
+  expect(mainOf(html)).not.toContain('<img')
   expect(visibleText(html)).toContain('MEMORY.md')
 })
 

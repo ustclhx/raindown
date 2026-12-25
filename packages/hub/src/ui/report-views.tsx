@@ -20,14 +20,16 @@ import {
   reportTailLines,
   reportUnansweredNote,
 } from '@raindown/core'
+import { EmptyState, PageBody, sectionCrumb } from '@raindown/ui'
 import type { FC } from 'react'
 import { BOTS_ANCHOR, botHref } from './bot-views.tsx'
 import { ReportOutcomes } from './outcome-views.tsx'
-import { Crumbs, KB_PATROL, Shell } from './page.tsx'
+import { KB_PATROL } from './page.tsx'
 import { ReportProgressLines } from './progress-views.tsx'
 import type { ProjectNames } from './project-names.ts'
+import { SitePage } from './shell.tsx'
 import { reportAnchor, sourceHref } from './source-views.tsx'
-import { external, TopBar, taskHref } from './task-views.tsx'
+import { external, taskHref } from './task-shared.tsx'
 
 /**
  * 日报页 `/ui/reports/<日期>`（add-observations-and-triage D16、D18）：按项目分节显示程序算出的日报。
@@ -264,61 +266,75 @@ const BotsLines: FC<{ report: DailyReport }> = ({ report }) => {
 const TRUNCATED_TAIL = '请到知识页看。'
 
 export const ReportPage: FC<{ model: ReportPageModel }> = ({ model }) => (
-  <Shell title={`${model.date} 日报 · Raindown`}>
-    <body>
-      <TopBar current="projects" />
-      <main className="task-page report-page" data-report={model.date}>
-        <Crumbs
-          trail={[{ label: '项目', href: '/ui/projects' }, { label: `日报 ${model.date}` }]}
-        />
-        <h1>
-          {model.date} 日报{model.today ? '（今天到现在）' : ''}
-        </h1>
-        <p className="lead-actions report-days" data-report-days>
-          {model.prev ? (
-            <a className="btn secondary small" href={`/ui/reports/${model.prev}`} data-day="prev">
-              前一天 {model.prev}
-            </a>
-          ) : null}
-          {model.next ? (
-            <a className="btn secondary small" href={`/ui/reports/${model.next}`} data-day="next">
-              后一天 {model.next}
-            </a>
-          ) : null}
-        </p>
-        {model.report ? (
-          <ReportBody model={model} report={model.report} />
-        ) : (
-          <section data-section="summary">
-            <p className="empty-note" data-empty="report">
-              这一天没有日报。每天 {model.reportTime}{' '}
-              会算出前一天的一份；装好之前的日子，或者这一天的日报还没算出来时，就没有。
+  <SitePage
+    current="reports"
+    title={model.date}
+    tabTitle={`${model.date} 日报`}
+    crumbs={[sectionCrumb('reports')]}
+  >
+    <div data-legacy="" className="task-page report-page" data-report={model.date}>
+      <h1>
+        {model.date} 日报{model.today ? '（今天到现在）' : ''}
+      </h1>
+      <p className="lead-actions report-days" data-report-days>
+        {model.prev ? (
+          <a className="btn secondary small" href={`/ui/reports/${model.prev}`} data-day="prev">
+            前一天 {model.prev}
+          </a>
+        ) : null}
+        {model.next ? (
+          <a className="btn secondary small" href={`/ui/reports/${model.next}`} data-day="next">
+            后一天 {model.next}
+          </a>
+        ) : null}
+      </p>
+      {model.report ? (
+        <ReportBody model={model} report={model.report} />
+      ) : (
+        <section data-section="summary">
+          <p className="empty-note" data-empty="report">
+            这一天没有日报。每天 {model.reportTime}{' '}
+            会算出前一天的一份；装好之前的日子，或者这一天的日报还没算出来时，就没有。
+          </p>
+          {model.latest ? (
+            <p>
+              <a href={`/ui/reports/${model.latest}`}>看最近的一份（{model.latest}）</a>
             </p>
-            {model.latest ? (
-              <p>
-                <a href={`/ui/reports/${model.latest}`}>看最近的一份（{model.latest}）</a>
-              </p>
-            ) : null}
-          </section>
-        )}
-      </main>
-    </body>
-  </Shell>
+          ) : null}
+        </section>
+      )}
+    </div>
+  </SitePage>
+)
+
+/** 一份日报都还没有时的日报页。 */
+export const NoReportPage: FC<{ reportTime: string }> = ({ reportTime }) => (
+  <SitePage current="reports" title="日报">
+    <PageBody width="full">
+      <EmptyState kind="empty" title="还没有日报">
+        每天 {reportTime} 生成前一天的日报。
+      </EmptyState>
+    </PageBody>
+  </SitePage>
 )
 
 export const ReportNotFoundPage: FC = () => (
-  <Shell title="找不到这份日报 · Raindown">
-    <body>
-      <TopBar current="projects" />
-      <main className="task-page">
-        <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: '日报' }]} />
-        <div className="page-error" role="alert" data-error-code="invalid_arguments">
-          <p>地址里的日期不对，要写成 2026-12-22 这样。请回到项目列表，从“日报”进去。</p>
-        </div>
+  <SitePage
+    current="reports"
+    title="找不到"
+    tabTitle="找不到这份日报"
+    crumbs={[sectionCrumb('reports')]}
+  >
+    <div data-legacy="" className="task-page">
+      <h1>找不到这份日报</h1>
+      <div className="page-error" role="alert" data-error-code="invalid_arguments">
         <p>
-          <a href="/ui/projects">回到项目列表</a>
+          地址里的日期不对，要写成 2026-12-22 这样。请从日报页打开最近的一份，再翻到要看的那天。
         </p>
-      </main>
-    </body>
-  </Shell>
+      </div>
+      <p>
+        <a href="/ui/reports">打开最近的日报</a>
+      </p>
+    </div>
+  </SitePage>
 )

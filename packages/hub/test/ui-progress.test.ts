@@ -8,6 +8,7 @@ import {
 } from '@raindown/core'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
+import { mainOf } from './shell-html.ts'
 import { boardCards, cardHtml, LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -303,8 +304,8 @@ describe.each(LAYOUTS)('平台上的事（%s 排列）', (layout) => {
     expect(notice('bad-file')).toContain('设置文件读不出来')
     expect(notice('never-ok')).toMatch(/还没有读到过\s+never-ok\s+在平台上的事.*设置文件读不出来/)
     expect(notice('fine-bot')).toBeNull()
-    // 提示放在 `main` 外面：手机上四列横向滚动时，它不能跟着滚出屏幕。
-    expect(html.indexOf('progress-notices')).toBeLessThan(html.indexOf('<main'))
+    // 提示放在四列外面：手机上四列横向滚动时，它不能跟着滚出屏幕。
+    expect(html.indexOf('progress-notices')).toBeLessThan(html.indexOf('board-tasks'))
   })
 
   test('放登记的文件夹读不了：不当成没有配置，写明不知道有没有事在等', async () => {
@@ -435,7 +436,7 @@ test('平台来的文字当普通文字；只有 http、https 做成链接', asy
   e.set(viewOf([entry('alone', item), entry('linked', { ...item, task_id: task.id })], { bots }))
   const pages = [await board(e, 'list'), (await e.get(`/ui/tasks/${task.id}`)).html]
   for (const html of pages) {
-    expect(html).not.toContain('<img')
+    expect(mainOf(html)).not.toContain('<img')
     expect(html).toContain('&lt;img')
     const hrefs = [...html.matchAll(/<a href="([^"]*)" target="_blank"/g)].map((m) => m[1])
     expect([...new Set(hrefs)]).toEqual(['https://example.test/a', 'http://example.test/b'])

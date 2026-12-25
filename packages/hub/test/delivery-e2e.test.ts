@@ -415,7 +415,7 @@ async function deliveryFlow(id: string, web: Awaited<ReturnType<typeof browser>>
   // 收件箱：命令行原样显示，网页按文字显示。
   const listed = await human('inbox', 'list')
   expect(listed.stdout).toContain(GOAL.slice(0, 20))
-  const inboxPage = await web.open('/ui')
+  const inboxPage = await web.open('/ui/inbox')
   expectText(inboxPage.html, QUESTION)
   expectText(inboxPage.html, GOAL)
   const shortId = (await cli('inbox', 'list')).doc.data.items.find(
@@ -906,7 +906,7 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
     for (const [name, headers] of apiCases) {
       for (const [path, fields] of [
         [`/ui/tasks/${id}/accept`, { _submission: sid }],
-        [`/ui/tasks/${id}/return`, { _submission: sid, _reason: REASON }],
+        [`/ui/tasks/${id}/return`, { _submission: sid, _note: REASON }],
       ] as const) {
         const form = new FormData()
         for (const [k, v] of Object.entries(fields)) form.append(k, v)

@@ -16,6 +16,9 @@ const GLOBAL_NAME = '全局'
 /** 项目标识（`ws/shop` → `shop`）：网址里用的，也是新建项目时填的那个。 */
 export const projectId = (ref: string): string => ref.replace(/^ws\//, '')
 
+/** 项目页的地址。 */
+export const projectHref = (ref: string) => `/ui/projects/${encodeURIComponent(projectId(ref))}`
+
 /** 系统写的说明里提到的项目（不用在使用者或 AI 写的文字上）。 */
 const REF_IN_TEXT = /\bws\/[a-z0-9][a-z0-9-]*/g
 

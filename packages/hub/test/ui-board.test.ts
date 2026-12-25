@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { TRIAL_DELIVERABLE, trialDecoyContract, trialMainContract } from '@raindown/core'
 import { deliveryQuestion, OTHER_WS, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
+import { currentOf, extraScripts, navOf, tabsOf } from './shell-html.ts'
 import { boardCards, cardHtml, LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
 /**
@@ -239,37 +240,29 @@ describe('看板的三种排列', () => {
 })
 
 describe('页头导航与排列入口（第 7A 节）', () => {
-  const current = (html: string) =>
-    [...html.matchAll(/<a href="([^"]+)" aria-current="page">([^<]+)<\/a>/g)].map((m) => m[2])
-
-  // 导航改成四项（add-observations-and-triage D18、第 9A 节）："新建任务"移出导航，改在看板页头与项目页上的按钮；
-  // 新建任务页标"看板"。add-reviewed-knowledge D16（8B.1）再改为"项目、看板、角色、知识"："需要我的"不再是导航项，
-  // 改名"全部提醒"，地址 /ui/inbox，从看板"等你"一组的页头进（标"看板"），没有待办时这个链接也在；原断言按新导航改写。
-  test('每页导航恰好是项目、看板、角色、知识，并标出当前所在页；全部提醒从看板"等你"页头进；新建任务在看板页头', async () => {
+  // 全部提醒不是导航项，从看板"等你"一组的页头进（标"看板"），没有待办时这个链接也在；新建任务在看板的顶部条。
+  test('每页导航相同，标出当前所在的一项；全部提醒从看板"等你"页头进；新建任务在看板', async () => {
     const e = await setup()
     const task = await e.create()
-    const nav = (html: string) =>
-      [
-        ...(/<nav class="site-nav"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '').matchAll(
-          /<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g,
-        ),
-      ].map((m) => `${m[2]} ${m[1]}`)
     for (const [path, name] of [
       ['/ui/board', '看板'],
       ['/ui/inbox', '看板'],
       ['/ui/tasks/new', '看板'],
       ['/ui/knowledge', '知识'],
-      [`/ui/tasks/${task.id}`, null],
+      [`/ui/tasks/${task.id}`, '看板'],
     ] as const) {
       const page = await e.get(path)
       expect(page.status).toBe(200)
-      expect(nav(page.html)).toEqual([
-        '项目 /ui/projects',
+      const nav = navOf(page.html).filter((n) => !n.href.startsWith('/ui/projects/'))
+      expect(nav.map((n) => `${n.label} ${n.href}`)).toEqual([
         '看板 /ui/board',
-        '角色 /ui/roles',
+        '项目 /ui/projects',
         '知识 /ui/knowledge',
+        '日报 /ui/reports',
+        'bot 和角色 /ui/roles',
       ])
-      expect(current(page.html)).toEqual(name === null ? [] : [name])
+      expect(tabsOf(page.html).map((n) => n.label)).toEqual(['看板', '项目', '知识', 'bot'])
+      expect(currentOf(page.html)).toEqual([name])
       expect(page.html.includes('需要我的')).toBe(false)
     }
     // 看板"等你"页头的"全部提醒（n）"：没有待办时也在，n 是没处理的提醒条数，与 /ui/inbox 标题里的计数相同。
@@ -281,9 +274,9 @@ describe('页头导航与排列入口（第 7A 节）', () => {
     }
     const inboxEmpty = await e.get('/ui/inbox')
     expect(/<title>([^<]+)<\/title>/.exec(inboxEmpty.html)?.[1]).toBe('全部提醒 · Raindown')
-    // 旧地址 /ui 转到 /ui/inbox，原来的书签还能用。
+    // 旧地址 /ui 转到看板，原来的书签还能用。
     const old = await e.get('/ui')
-    expect([old.status, old.res.headers.get('location')]).toEqual([303, '/ui/inbox'])
+    expect([old.status, old.res.headers.get('location')]).toEqual([303, '/ui/board'])
     await deliveryQuestion(e.e)
     const n = e.store.listInboxItems({ state: 'open', limit: -1 }).length
     expect(n).toBeGreaterThan(0)
@@ -292,13 +285,9 @@ describe('页头导航与排列入口（第 7A 节）', () => {
     const inbox = await e.get(busy?.[1] ?? '')
     expect(/<title>([^<]+)<\/title>/.exec(inbox.html)?.[1]).toBe(`(${n}) 全部提醒 · Raindown`)
     const board = await e.get('/ui/board')
-    expect(board.html).toMatch(
-      /<a class="btn primary small" href="\/ui\/tasks\/new" data-action="new-task">新建任务<\/a>/,
-    )
+    expect(board.html).toMatch(/<a href="\/ui\/tasks\/new"[^>]*>新建任务<\/a>/)
     const filtered = await e.get(`/ui/board?workspace=${encodeURIComponent(WS)}`)
-    expect(filtered.html).toContain(
-      `href="/ui/tasks/new?workspace=${encodeURIComponent(WS)}" data-action="new-task"`,
-    )
+    expect(filtered.html).toContain(`href="/ui/tasks/new?workspace=${encodeURIComponent(WS)}"`)
   })
 
   test('排列入口标出当前所选，且不依赖脚本和内联样式', async () => {
@@ -306,11 +295,9 @@ describe('页头导航与排列入口（第 7A 节）', () => {
     for (const layout of LAYOUTS) {
       const page = await board(e, layout)
       expect(page.html).toMatch(
-        new RegExp(
-          `data-layout="${layout}"[^>]*aria-current="true"|aria-current="true"[^>]*data-layout="${layout}"`,
-        ),
+        new RegExp(`<a href="/ui/board\\?layout=${layout}" aria-current="page"`),
       )
-      expect(page.html).not.toContain('<script')
+      expect(extraScripts(page.html)).toEqual([])
       expect(page.html).not.toContain(' style=')
     }
   })

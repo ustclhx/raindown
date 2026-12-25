@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { type DailyReport, PATROL_KINDS, type PatrolKind } from '@raindown/core'
+import type { ReactNode } from 'react'
 import {
   KB_REVIEW_READY_INTERNAL,
   KB_REVIEW_TEXT,
@@ -10,6 +11,7 @@ import {
 import { fragment } from '../src/ui/render.ts'
 import { KnowledgeLine } from '../src/ui/report-views.tsx'
 import { TaskKnowledge, type TaskKnowledgeView } from '../src/ui/task-views.tsx'
+import { inShell } from './bare-page.ts'
 import { unescapeHtml } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -19,7 +21,7 @@ import { visibleText, webWordingProblems } from './web-wording.ts'
  * 真实环境走不到或要停机才能造出的状态（补记批准、历史对不上）在这里按模板逐一核对，其余状态的真实走法在 ui-knowledge.test.ts。
  */
 
-const html = fragment
+const html = (node: ReactNode) => fragment(inShell(node))
 const text = (h: string) => visibleText(unescapeHtml(h))
 
 const model = (state: KbReviewModel['review'] extends infer R ? R : never): KbReviewModel => ({

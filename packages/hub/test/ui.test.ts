@@ -14,6 +14,7 @@ import {
   SESSION_TTL_MS,
   uiSessionsPath,
 } from '../src/index.ts'
+import { assetHref } from '../src/ui/assets.ts'
 import { anyRole, contractInput, must, tempLedger } from './ledger-helpers.ts'
 import { authHeaders, FakeClock } from './server-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
@@ -512,8 +513,8 @@ describe('访问限制与安全头', () => {
     for (const path of [
       '/ui/inbox',
       '/ui/items',
-      '/ui/static/app.js',
-      '/ui/static/app.css',
+      assetHref('app.js'),
+      assetHref('app.css'),
       '/ui/nope',
     ]) {
       const res = await ctx.get(path, { Cookie: cookie })
@@ -532,17 +533,18 @@ describe('访问限制与安全头', () => {
       expect(res.headers.get('x-content-type-options')).toBe('nosniff')
       expect(res.headers.get('referrer-policy')).toBe('same-origin')
     }
-    const js = await ctx.get('/ui/static/app.js')
+    const js = await ctx.get(assetHref('app.js'))
     expect(js.status).toBe(200)
     expect(js.headers.get('content-type')).toContain('text/javascript')
-    const css = await ctx.get('/ui/static/app.css')
+    const css = await ctx.get(assetHref('app.css'))
     expect(css.headers.get('content-type')).toContain('text/css')
     const page = await ctx.get('/ui/inbox', { Cookie: cookie })
     expect(page.headers.get('cache-control')).toBe('no-store')
     const html = await page.text()
     expect(html.startsWith('<!doctype html>')).toBe(true)
     expect(html.match(/<script/g)).toHaveLength(1)
-    expect(html).toContain('<script src="/ui/static/app.js" defer=""></script>')
+    expect(html).toContain(`<script src="${assetHref('app.js')}" defer=""></script>`)
+    expect(html).toContain(`<link rel="stylesheet" href="${assetHref('app.css')}"/>`)
     expect(html).not.toMatch(/<style|style="/)
   })
 
@@ -615,7 +617,7 @@ describe('访问限制与安全头', () => {
   })
 
   test('正文太长时停在整行处，不露半行', async () => {
-    const css = await (await (await setup()).get('/ui/static/app.css')).text()
+    const css = await (await (await setup()).get(assetHref('app.css'))).text()
     expect(/\n\.body \{[^}]*max-height: \d+lh;/.test(css)).toBe(true)
   })
 
@@ -632,7 +634,7 @@ describe('访问限制与安全头', () => {
       const html = await (await ctx.get(path, { Cookie: cookie })).text()
       expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
       expect(html).not.toContain('<script>alert')
-      expect(html).not.toContain('<img')
+      expect(html).not.toContain('<img src=x')
       expect(html).toContain('&lt;img src=x onerror=alert(2)&gt; &amp;')
     }
   })

@@ -10,6 +10,7 @@ import {
   renderAgentConfig,
   roleSessionToolNames,
 } from '@raindown/core'
+import { assetHref } from '../src/ui/assets.ts'
 import { PRIVATE_NETWORK_DOC } from '../src/ui/role-views.tsx'
 import { webWording } from '../src/ui/wording.tsx'
 import { cleanRoots, credId, principalPath, roleSecret } from './roles-fixtures.ts'
@@ -906,7 +907,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
   test('没人来领、角色已删除：任务页、看板、需要我的；新建页带脚本', async () => {
     const { h, web } = await hubWithReceiver()
     const form = await web.get('/ui/tasks/new')
-    checks({ 新建页带脚本: form.html.includes('<script src="/ui/static/app.js" defer') })
+    checks({ 新建页带脚本: form.html.includes(`<script src="${assetHref('app.js')}" defer`) })
     const id = await userCreate(h, 'aa', '指给 aa 的任务')
     await finished(h, id)
     const before = await web.get('/ui/board')

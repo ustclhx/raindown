@@ -27,6 +27,7 @@ const FIX =
 /** 名字像、但不是项目标识的地方：写明它是什么。 */
 const NOT_PROJECTS: Record<string, string> = {
   'source-views.tsx {projectId(p.ref)}': '项目列表名称旁的小字标识',
+  'task-review-view.tsx {r.ref}': '结果单里的一条证据（网址、提交、文件位置）',
   'task-views.tsx {r.ref}': '结果单里的一条证据（网址、提交、文件位置）',
 }
 

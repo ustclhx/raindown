@@ -26,12 +26,14 @@ import {
   wakeResultPhrase,
   wakeSecretPath,
 } from '@raindown/core'
+import { LogoutButton, sectionCrumb } from '@raindown/ui'
 import { type FC, Fragment } from 'react'
 import { BotsSection, type BotsSectionModel } from './bot-views.tsx'
-import { AbsoluteTime, Shell, Time } from './page.tsx'
+import { AbsoluteTime, Time } from './page.tsx'
 import type { ProjectNames } from './project-names.ts'
+import { SitePage } from './shell.tsx'
 import { hasOwnProject, NEW_PROJECT_HREF } from './source-views.tsx'
-import { ErrorBanner, type PageError, STATUS_LABEL, TopBar, taskHref } from './task-views.tsx'
+import { ErrorBanner, type PageError, STATUS_LABEL, taskHref } from './task-shared.tsx'
 import { WebText } from './wording.tsx'
 
 /**
@@ -392,59 +394,57 @@ export const RolesPage: FC<{
   bots: BotsSectionModel | null
   now: number
 }> = ({ roles, projects, bots, now }) => (
-  <Shell title="角色 · Raindown">
-    <body>
-      <TopBar current="roles" />
-      <main className="task-page roles-page">
-        <h1>角色</h1>
-        <p>
-          角色是能领交付任务的身份。新建一个角色、接到本机的 AI
-          工具上，它就能以这个身份领任务、交结果单。
-        </p>
-        <p className="lead-actions">
-          <a className="btn primary" href="/ui/roles/new/start" data-action="wizard">
-            新建角色
-          </a>
-        </p>
-        {roles.length === 0 ? (
-          <p className="empty-note">还没有角色。点上面的“新建角色”，接好第一个工具。</p>
-        ) : null}
-        <ul className="role-list">
-          {roles.map((r) => (
-            <li key={r.id} data-role-id={r.id}>
-              <a href={roleHref(r.id)}>{r.name ?? r.id}</a>
-              <span className="meta">
-                {[
-                  r.kind ? KIND_TEXT[r.kind] : null,
-                  r.workspaces.length > 0 ? `项目 ${projects.list(r.workspaces)}` : null,
-                  r.problems.length > 0
-                    ? `未撤销凭据 ${r.active_credentials} 份`
-                    : `有效凭据 ${r.active_credentials} 份`,
-                ]
-                  .filter((x) => x !== null)
-                  .join(' · ')}
-                {' · '}最近一次试单：
-                {r.trial ? (
-                  <>
-                    {TRIAL_STATE_TEXT[r.trial.state]}（<Time iso={r.trial.at} now={now} />）
-                  </>
-                ) : (
-                  '还没跑过'
-                )}
-                {' · '}标识 {r.id}
-              </span>
-              {r.problems.length > 0 ? (
-                <p className="field-problems" data-role-problems>
-                  角色文件有问题，暂时不能用：{r.problems.join('；')}
-                </p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-        {bots ? <BotsSection model={bots} now={now} /> : null}
-      </main>
-    </body>
-  </Shell>
+  <SitePage current="roles" title="bot 和角色">
+    <div data-legacy="" className="task-page roles-page">
+      <p>
+        角色是能领交付任务的身份。新建一个角色、接到本机的 AI
+        工具上，它就能以这个身份领任务、交结果单。
+      </p>
+      <p className="lead-actions">
+        <a className="btn primary" href="/ui/roles/new/start" data-action="wizard">
+          新建角色
+        </a>
+      </p>
+      {roles.length === 0 ? (
+        <p className="empty-note">还没有角色。点上面的“新建角色”，接好第一个工具。</p>
+      ) : null}
+      <ul className="role-list">
+        {roles.map((r) => (
+          <li key={r.id} data-role-id={r.id}>
+            <a href={roleHref(r.id)}>{r.name ?? r.id}</a>
+            <span className="meta">
+              {[
+                r.kind ? KIND_TEXT[r.kind] : null,
+                r.workspaces.length > 0 ? `项目 ${projects.list(r.workspaces)}` : null,
+                r.problems.length > 0
+                  ? `未撤销凭据 ${r.active_credentials} 份`
+                  : `有效凭据 ${r.active_credentials} 份`,
+              ]
+                .filter((x) => x !== null)
+                .join(' · ')}
+              {' · '}最近一次试单：
+              {r.trial ? (
+                <>
+                  {TRIAL_STATE_TEXT[r.trial.state]}（<Time iso={r.trial.at} now={now} />）
+                </>
+              ) : (
+                '还没跑过'
+              )}
+              {' · '}标识 {r.id}
+            </span>
+            {r.problems.length > 0 ? (
+              <p className="field-problems" data-role-problems>
+                角色文件有问题，暂时不能用：{r.problems.join('；')}
+              </p>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {bots ? <BotsSection model={bots} now={now} /> : null}
+    </div>
+    {/* 手机上没有侧栏，退出放在这一页最下面。 */}
+    <LogoutButton className="px-2 pb-6 md:hidden" />
+  </SitePage>
 )
 
 // ---------- 向导第 ① 步 ----------
@@ -469,34 +469,31 @@ const Steps: FC<{ current: number }> = ({ current }) => (
 )
 
 export const WizardPage: FC<{ model: WizardModel }> = ({ model }) => (
-  <Shell title="新建角色 · Raindown">
-    <body>
-      <TopBar current="roles" />
-      <main className="task-page wizard-page">
-        <ErrorBanner error={model.error} />
-        <h1>新建角色</h1>
-        <Steps current={1} />
-        <SameUserNotice />
-        <form
-          method="post"
-          action="/ui/roles"
-          encType="multipart/form-data"
-          className="task-form"
-          data-form="role-create"
-        >
-          <RoleFields
-            values={model.values}
-            projects={model.projects}
-            problems={model.problems}
-            withId
-          />
-          <button type="submit" className="btn primary">
-            建角色，下一步预览
-          </button>
-        </form>
-      </main>
-    </body>
-  </Shell>
+  <SitePage current="roles" title="新建角色" crumbs={[sectionCrumb('roles')]}>
+    <div data-legacy="" className="task-page wizard-page">
+      <ErrorBanner error={model.error} />
+      <h1>新建角色</h1>
+      <Steps current={1} />
+      <SameUserNotice />
+      <form
+        method="post"
+        action="/ui/roles"
+        encType="multipart/form-data"
+        className="task-form"
+        data-form="role-create"
+      >
+        <RoleFields
+          values={model.values}
+          projects={model.projects}
+          problems={model.problems}
+          withId
+        />
+        <button type="submit" className="btn primary">
+          建角色，下一步预览
+        </button>
+      </form>
+    </div>
+  </SitePage>
 )
 
 // ---------- 角色详情 ----------
@@ -1609,270 +1606,268 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
   const title = model.name ?? model.id
   const latest = model.trial.latest
   return (
-    <Shell title={`${title} · 角色 · Raindown`}>
-      <body>
-        <TopBar current="roles" />
-        <main className="task-page role-page" data-role-id={model.id}>
-          {model.error && !model.revokeRetry && (model.wake?.problems.length ?? 0) > 0 ? (
-            // 叫醒表单被拒：页顶只说去哪儿看，具体的红字在"④ 叫醒方式"里。
-            <div className="page-error" role="alert" data-error-code={model.error.code}>
-              <p>
-                叫醒方式有一项没填对，还没有保存。请到<a href="#wake">“④ 叫醒方式”</a>
-                看红字提示。
-              </p>
-            </div>
-          ) : (
-            <ErrorBanner error={model.revokeRetry ? null : model.error} />
-          )}
-          {model.revokeRetry ? (
-            <div
-              className="page-error"
-              role="alert"
-              data-revoke-retry={model.revokeRetry.credential}
-            >
-              <p>
-                凭据 <code>{model.revokeRetry.credential}</code>{' '}
-                现在已经不能用了，但撤销还没有保存成功：Raindown
-                重启后它可能又能用。请点下面的按钮重试保存。
-              </p>
-              {model.revokeRetry.file ? (
-                <p>
-                  这份凭据文件也没能删掉，请手动删除：<code>{model.revokeRetry.file}</code>
-                </p>
-              ) : null}
-              <form
-                method="post"
-                action={`${roleHref(model.id)}/credentials/${encodeURIComponent(model.revokeRetry.credential)}/revoke`}
-                encType="multipart/form-data"
-                data-form="revoke-retry"
-              >
-                <input type="hidden" name="retry" value="1" />
-                <button type="submit" className="btn danger">
-                  重试保存撤销
-                </button>
-              </form>
-            </div>
-          ) : null}
-          {model.revokeRetry && model.revokeRetry.affected.length > 0 ? (
-            <AffectedGroups affected={model.revokeRetry.affected} />
-          ) : null}
-          {model.result?.kind === 'revoked' ? (
-            model.result.file.removed ? (
-              <p className="page-notice" role="status" data-revoked={model.result.credential}>
-                凭据 {model.result.credential} 已撤销，用它的工具下一次调用就会被拒绝。
-              </p>
-            ) : (
-              <div className="page-error" role="alert" data-revoked={model.result.credential}>
-                <p>
-                  凭据 {model.result.credential}{' '}
-                  已失效，用它的工具下一次调用就会被拒绝；撤销时凭据文件没能删掉，请确认它还在的话手动删除：
-                  <code>{model.result.file.path}</code>
-                </p>
-              </div>
-            )
-          ) : null}
-          {model.result?.kind === 'edited' ? (
-            <p className="page-notice" role="status" data-edited>
-              已保存。{PERMISSION_NOTE}
+    <SitePage
+      current="roles"
+      title={title}
+      tabTitle={`${title} · 角色`}
+      crumbs={[sectionCrumb('roles')]}
+    >
+      <div data-legacy="" className="task-page role-page" data-role-id={model.id}>
+        {model.error && !model.revokeRetry && (model.wake?.problems.length ?? 0) > 0 ? (
+          // 叫醒表单被拒：页顶只说去哪儿看，具体的红字在"④ 叫醒方式"里。
+          <div className="page-error" role="alert" data-error-code={model.error.code}>
+            <p>
+              叫醒方式有一项没填对，还没有保存。请到<a href="#wake">“④ 叫醒方式”</a>
+              看红字提示。
             </p>
-          ) : null}
-          {model.result && model.result.kind !== 'wake_test' ? (
-            <AffectedGroups affected={model.result.affected} />
-          ) : null}
-          {model.result?.kind === 'wake_test' ? (
-            <p className="page-notice" role="status" data-wake-tested>
-              试了一次叫醒，<a href="#wake">结果在“④ 叫醒方式”里</a>。
+          </div>
+        ) : (
+          <ErrorBanner error={model.revokeRetry ? null : model.error} />
+        )}
+        {model.revokeRetry ? (
+          <div className="page-error" role="alert" data-revoke-retry={model.revokeRetry.credential}>
+            <p>
+              凭据 <code>{model.revokeRetry.credential}</code>{' '}
+              现在已经不能用了，但撤销还没有保存成功：Raindown
+              重启后它可能又能用。请点下面的按钮重试保存。
             </p>
-          ) : null}
-          <h1>{title}</h1>
-          <p className="sid">
-            角色标识 <code>{model.id}</code>
-            {model.kind ? ` · ${KIND_TEXT[model.kind]}` : ''}
-          </p>
-          {model.problems.length > 0 ? (
-            <div className="page-error" role="alert" data-role-problems>
-              <p>角色文件有问题，这个角色暂时不能用。请按下面改好：</p>
-              <ul>
-                {model.problems.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-          <Steps current={currentStep(model)} />
-
-          <section className="scope" data-section="scope">
-            <h2>① 基本设置</h2>
+            {model.revokeRetry.file ? (
+              <p>
+                这份凭据文件也没能删掉，请手动删除：<code>{model.revokeRetry.file}</code>
+              </p>
+            ) : null}
             <form
               method="post"
-              action={roleHref(model.id)}
+              action={`${roleHref(model.id)}/credentials/${encodeURIComponent(model.revokeRetry.credential)}/revoke`}
               encType="multipart/form-data"
-              className="task-form"
-              id="role-edit"
-              data-form="role-edit"
+              data-form="revoke-retry"
             >
-              <RoleFields
-                values={model.values}
-                projects={model.projects}
-                problems={model.editProblems}
-                withId={false}
-                kindLocked={model.kindLocked}
-              />
-              <button type="submit" className="btn primary">
-                保存
+              <input type="hidden" name="retry" value="1" />
+              <button type="submit" className="btn danger">
+                重试保存撤销
               </button>
             </form>
-          </section>
+          </div>
+        ) : null}
+        {model.revokeRetry && model.revokeRetry.affected.length > 0 ? (
+          <AffectedGroups affected={model.revokeRetry.affected} />
+        ) : null}
+        {model.result?.kind === 'revoked' ? (
+          model.result.file.removed ? (
+            <p className="page-notice" role="status" data-revoked={model.result.credential}>
+              凭据 {model.result.credential} 已撤销，用它的工具下一次调用就会被拒绝。
+            </p>
+          ) : (
+            <div className="page-error" role="alert" data-revoked={model.result.credential}>
+              <p>
+                凭据 {model.result.credential}{' '}
+                已失效，用它的工具下一次调用就会被拒绝；撤销时凭据文件没能删掉，请确认它还在的话手动删除：
+                <code>{model.result.file.path}</code>
+              </p>
+            </div>
+          )
+        ) : null}
+        {model.result?.kind === 'edited' ? (
+          <p className="page-notice" role="status" data-edited>
+            已保存。{PERMISSION_NOTE}
+          </p>
+        ) : null}
+        {model.result && model.result.kind !== 'wake_test' ? (
+          <AffectedGroups affected={model.result.affected} />
+        ) : null}
+        {model.result?.kind === 'wake_test' ? (
+          <p className="page-notice" role="status" data-wake-tested>
+            试了一次叫醒，<a href="#wake">结果在“④ 叫醒方式”里</a>。
+          </p>
+        ) : null}
+        <h1>{title}</h1>
+        <p className="sid">
+          角色标识 <code>{model.id}</code>
+          {model.kind ? ` · ${KIND_TEXT[model.kind]}` : ''}
+        </p>
+        {model.problems.length > 0 ? (
+          <div className="page-error" role="alert" data-role-problems>
+            <p>角色文件有问题，这个角色暂时不能用。请按下面改好：</p>
+            <ul>
+              {model.problems.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        <Steps current={currentStep(model)} />
 
-          {model.automation ? (
-            <AutomationSection id={model.id} automation={model.automation} />
-          ) : null}
+        <section className="scope" data-section="scope">
+          <h2>① 基本设置</h2>
+          <form
+            method="post"
+            action={roleHref(model.id)}
+            encType="multipart/form-data"
+            className="task-form"
+            id="role-edit"
+            data-form="role-edit"
+          >
+            <RoleFields
+              values={model.values}
+              projects={model.projects}
+              problems={model.editProblems}
+              withId={false}
+              kindLocked={model.kindLocked}
+            />
+            <button type="submit" className="btn primary">
+              保存
+            </button>
+          </form>
+        </section>
 
-          {model.preview ? (
-            <section className="preview" data-section="preview">
-              <h2>② 预览：它实际会看到什么</h2>
-              <h3>能看到的范围</h3>
-              <ul data-preview-scope>
-                <li>项目：{model.projects.list(model.preview.workspaces)}</li>
-                <li>
-                  另外能做什么：
-                  {model.preview.can.length > 0
-                    ? model.preview.can
-                        .map((c) =>
-                          (PRINCIPAL_CAPABILITIES as readonly string[]).includes(c)
-                            ? CAPABILITY_TEXT(c as PrincipalCapability)
-                            : c,
-                        )
-                        .join('、')
-                    : '没有'}
+        {model.automation ? (
+          <AutomationSection id={model.id} automation={model.automation} />
+        ) : null}
+
+        {model.preview ? (
+          <section className="preview" data-section="preview">
+            <h2>② 预览：它实际会看到什么</h2>
+            <h3>能看到的范围</h3>
+            <ul data-preview-scope>
+              <li>项目：{model.projects.list(model.preview.workspaces)}</li>
+              <li>
+                另外能做什么：
+                {model.preview.can.length > 0
+                  ? model.preview.can
+                      .map((c) =>
+                        (PRINCIPAL_CAPABILITIES as readonly string[]).includes(c)
+                          ? CAPABILITY_TEXT(c as PrincipalCapability)
+                          : c,
+                      )
+                      .join('、')
+                  : '没有'}
+              </li>
+              <li>领取时长：{model.preview.claim_minutes} 分钟</li>
+              <li>看不到别的项目的任务和知识，也看不到工作日志。</li>
+            </ul>
+            <h3>接好后，AI 工具里会看到这些功能</h3>
+            <ul className="preview-tools">
+              {model.preview.tools.map((t) => (
+                <li key={t.name} data-tool-name={t.name}>
+                  <code>{t.name}</code>
+                  <p className="tool-description">{t.description}</p>
                 </li>
-                <li>领取时长：{model.preview.claim_minutes} 分钟</li>
-                <li>看不到别的项目的任务和知识，也看不到工作日志。</li>
-              </ul>
-              <h3>接好后，AI 工具里会看到这些功能</h3>
-              <ul className="preview-tools">
-                {model.preview.tools.map((t) => (
-                  <li key={t.name} data-tool-name={t.name}>
-                    <code>{t.name}</code>
-                    <p className="tool-description">{t.description}</p>
-                  </li>
-                ))}
-              </ul>
-              {model.preview.brief !== null ? (
-                <>
-                  <p data-brief-bytes={String(model.preview.bytes)}>
-                    它读一张任务时拿到的说明就是下面这个样子（样例 {model.preview.bytes} 字节，上限
-                    8192 字节）。样例只在这里显示，没有建任何任务。
-                  </p>
-                  <details className="sample">
-                    <summary>展开查看样例任务说明</summary>
-                    <pre className="cmd" data-sample-brief>
-                      {model.preview.brief}
-                    </pre>
-                  </details>
-                </>
-              ) : (
-                <p className="empty-note">样例生成不出来（这个项目里还没有可用的交付约定）。</p>
-              )}
-            </section>
-          ) : null}
-
-          <section className="credentials-section" data-section="credentials">
-            <h2>③ 凭据</h2>
-            <p>
-              工具靠凭据文件证明自己是这个角色。明文只在签发成功后显示一次，配置里只写文件的路径。同一个角色的几份凭据共用这个角色的权限和领取。
-            </p>
-            {model.credentials.length === 0 ? <p className="empty-note">还没有签发过凭据</p> : null}
-            <CredentialList model={model} />
-            {model.problems.length === 0 ? (
-              <form
-                method="post"
-                action={`${roleHref(model.id)}/credentials`}
-                encType="multipart/form-data"
-                className="task-form"
-                data-form="issue"
-              >
-                <input type="hidden" name="_once" value={model.once} />
-                <label htmlFor="cred-note">备注（可不填，例如给哪个工具用）</label>
-                <input id="cred-note" name="note" maxLength={200} defaultValue={model.issueNote} />
-                <button type="submit" className="btn primary">
-                  签发一份凭据
-                </button>
-              </form>
-            ) : null}
-          </section>
-
-          {model.problems.length === 0 ? <ConfigSection model={model} /> : null}
-
-          {model.wake ? <WakeSection model={model} wake={model.wake} /> : null}
-
-          <section className="trials" data-section="trials">
-            <h2>⑤ 跑试单、⑥ 看结果</h2>
-            <p>
-              试单会建两张任务：一张指给它，一张故意不让它看。看它能不能领取、查看、被拒绝、交结果；领取和交结果要用同一份凭据。只有实测通过的能力，才会写“实测通过”。
-            </p>
-            {latest ? (
+              ))}
+            </ul>
+            {model.preview.brief !== null ? (
               <>
-                {model.trial.stopped ? (
-                  <p className="page-notice" role="status" data-trial-stopped>
-                    {model.trial.stopped}
-                  </p>
-                ) : null}
-                {model.trial.prompt ? (
-                  <>
-                    <p>把下面这段话原样发给工具，等它做完再回来刷新：</p>
-                    <pre className="cmd" data-trial-prompt>
-                      {model.trial.prompt}
-                    </pre>
-                  </>
-                ) : null}
-                <TrialResult trial={latest} now={model.now} />
-                <p>
-                  <a href={`${roleHref(model.id)}/trials/${encodeURIComponent(latest.run_id)}`}>
-                    {trialEnded(latest) ? '单独打开这一轮的结果页' : '打开试单页，查看进度'}
-                  </a>
+                <p data-brief-bytes={String(model.preview.bytes)}>
+                  它读一张任务时拿到的说明就是下面这个样子（样例 {model.preview.bytes} 字节，上限
+                  8192 字节）。样例只在这里显示，没有建任何任务。
                 </p>
+                <details className="sample">
+                  <summary>展开查看样例任务说明</summary>
+                  <pre className="cmd" data-sample-brief>
+                    {model.preview.brief}
+                  </pre>
+                </details>
               </>
             ) : (
-              <p className="empty-note">还没跑过试单。</p>
+              <p className="empty-note">样例生成不出来（这个项目里还没有可用的交付约定）。</p>
             )}
-            {model.problems.length === 0 ? (
-              <form
-                method="post"
-                action={`${roleHref(model.id)}/trials`}
-                encType="multipart/form-data"
-                data-form="trial"
-              >
-                <button type="submit" className="btn primary">
-                  {latest ? '重跑试单' : '跑试单'}
-                </button>
-              </form>
-            ) : null}
           </section>
+        ) : null}
 
-          <ExperienceSection model={model} />
-
-          <SameUserNotice />
-
-          <details className="cancel-task" data-section="remove">
-            <summary>删除这个角色</summary>
-            <p>
-              删除会撤销它的全部凭据；它手里的任务不会自动放回，删除后会列出来请你安排。它没做完的试单会一并结束。
-            </p>
+        <section className="credentials-section" data-section="credentials">
+          <h2>③ 凭据</h2>
+          <p>
+            工具靠凭据文件证明自己是这个角色。明文只在签发成功后显示一次，配置里只写文件的路径。同一个角色的几份凭据共用这个角色的权限和领取。
+          </p>
+          {model.credentials.length === 0 ? <p className="empty-note">还没有签发过凭据</p> : null}
+          <CredentialList model={model} />
+          {model.problems.length === 0 ? (
             <form
               method="post"
-              action={`${roleHref(model.id)}/remove`}
+              action={`${roleHref(model.id)}/credentials`}
               encType="multipart/form-data"
-              data-form="remove"
+              className="task-form"
+              data-form="issue"
             >
-              <button type="submit" className="btn danger">
-                确认删除这个角色
+              <input type="hidden" name="_once" value={model.once} />
+              <label htmlFor="cred-note">备注（可不填，例如给哪个工具用）</label>
+              <input id="cred-note" name="note" maxLength={200} defaultValue={model.issueNote} />
+              <button type="submit" className="btn primary">
+                签发一份凭据
               </button>
             </form>
-          </details>
-        </main>
-      </body>
-    </Shell>
+          ) : null}
+        </section>
+
+        {model.problems.length === 0 ? <ConfigSection model={model} /> : null}
+
+        {model.wake ? <WakeSection model={model} wake={model.wake} /> : null}
+
+        <section className="trials" data-section="trials">
+          <h2>⑤ 跑试单、⑥ 看结果</h2>
+          <p>
+            试单会建两张任务：一张指给它，一张故意不让它看。看它能不能领取、查看、被拒绝、交结果；领取和交结果要用同一份凭据。只有实测通过的能力，才会写“实测通过”。
+          </p>
+          {latest ? (
+            <>
+              {model.trial.stopped ? (
+                <p className="page-notice" role="status" data-trial-stopped>
+                  {model.trial.stopped}
+                </p>
+              ) : null}
+              {model.trial.prompt ? (
+                <>
+                  <p>把下面这段话原样发给工具，等它做完再回来刷新：</p>
+                  <pre className="cmd" data-trial-prompt>
+                    {model.trial.prompt}
+                  </pre>
+                </>
+              ) : null}
+              <TrialResult trial={latest} now={model.now} />
+              <p>
+                <a href={`${roleHref(model.id)}/trials/${encodeURIComponent(latest.run_id)}`}>
+                  {trialEnded(latest) ? '单独打开这一轮的结果页' : '打开试单页，查看进度'}
+                </a>
+              </p>
+            </>
+          ) : (
+            <p className="empty-note">还没跑过试单。</p>
+          )}
+          {model.problems.length === 0 ? (
+            <form
+              method="post"
+              action={`${roleHref(model.id)}/trials`}
+              encType="multipart/form-data"
+              data-form="trial"
+            >
+              <button type="submit" className="btn primary">
+                {latest ? '重跑试单' : '跑试单'}
+              </button>
+            </form>
+          ) : null}
+        </section>
+
+        <ExperienceSection model={model} />
+
+        <SameUserNotice />
+
+        <details className="cancel-task" data-section="remove">
+          <summary>删除这个角色</summary>
+          <p>
+            删除会撤销它的全部凭据；它手里的任务不会自动放回，删除后会列出来请你安排。它没做完的试单会一并结束。
+          </p>
+          <form
+            method="post"
+            action={`${roleHref(model.id)}/remove`}
+            encType="multipart/form-data"
+            data-form="remove"
+          >
+            <button type="submit" className="btn danger">
+              确认删除这个角色
+            </button>
+          </form>
+        </details>
+      </div>
+    </SitePage>
   )
 }
 
@@ -1887,26 +1882,27 @@ export const RemovedPage: FC<{
   /** 删除已生效、但删除记录没保存好时的说明（没删掉的文件在它的问题列表里）。 */
   error?: PageError | null
 }> = ({ id, revoked, files, affected, error = null }) => (
-  <Shell title={error ? '角色已删除，但删除记录没保存好 · Raindown' : '角色已删除 · Raindown'}>
-    <body>
-      <TopBar current="roles" />
-      <main className="task-page" data-removed-role={id}>
-        <ErrorBanner error={error} />
-        <h1>{error ? `角色 ${id} 已删除，但删除记录没保存好` : `角色 ${id} 已删除`}</h1>
-        {error ? null : (
-          <p>
-            {revoked.length > 0 ? `它的 ${revoked.length} 份凭据都已失效。` : '它没有有效的凭据。'}
-            它没做完的试单已经结束。
-          </p>
-        )}
-        <LeftFiles files={files} />
-        <AffectedGroups affected={affected} />
+  <SitePage
+    current="roles"
+    title={error ? '角色已删除，但删除记录没保存好' : '角色已删除'}
+    crumbs={[sectionCrumb('roles')]}
+  >
+    <div data-legacy="" className="task-page" data-removed-role={id}>
+      <ErrorBanner error={error} />
+      <h1>{error ? `角色 ${id} 已删除，但删除记录没保存好` : `角色 ${id} 已删除`}</h1>
+      {error ? null : (
         <p>
-          <a href="/ui/roles">回到角色列表</a>
+          {revoked.length > 0 ? `它的 ${revoked.length} 份凭据都已失效。` : '它没有有效的凭据。'}
+          它没做完的试单已经结束。
         </p>
-      </main>
-    </body>
-  </Shell>
+      )}
+      <LeftFiles files={files} />
+      <AffectedGroups affected={affected} />
+      <p>
+        <a href="/ui/roles">回到角色列表</a>
+      </p>
+    </div>
+  </SitePage>
 )
 
 /**
@@ -1919,62 +1915,64 @@ export const IssuedPage: FC<{
   file: string | null
   secret: string | null
 }> = ({ id, credential, file, secret }) => (
-  <Shell title={secret ? '凭据已签发 · Raindown' : '凭据已签发过 · Raindown'}>
-    <body>
-      <TopBar current="roles" />
-      <main className="task-page" data-issued={credential}>
-        <h1>{secret ? '凭据已签发' : '这份凭据已签发，明文不再显示'}</h1>
+  <SitePage
+    current="roles"
+    title={secret ? '凭据已签发' : '凭据已签发过'}
+    crumbs={[sectionCrumb('roles'), { label: id, href: roleHref(id) }]}
+  >
+    <div data-legacy="" className="task-page" data-issued={credential}>
+      <h1>{secret ? '凭据已签发' : '这份凭据已签发，明文不再显示'}</h1>
+      <p>
+        凭据编号 <code>{credential}</code>
+      </p>
+      {file ? (
         <p>
-          凭据编号 <code>{credential}</code>
+          凭据文件：<code>{file}</code>
         </p>
-        {file ? (
-          <p>
-            凭据文件：<code>{file}</code>
-          </p>
-        ) : null}
-        {secret ? (
-          <>
-            <p>凭据已经存成上面那个文件。配置里只写文件的路径，不用抄明文。</p>
-            <p>明文只显示这一次，离开这一页就再也看不到了。</p>
-            <details className="secret" data-secret>
-              <summary>显示凭据明文（只显示这一次）</summary>
-              <pre className="cmd">{secret}</pre>
-            </details>
-          </>
-        ) : (
-          <p>
-            刷新或重新提交不会再签发一份。签发时已把凭据存成文件。请先回角色页确认这份凭据仍然有效、文件还在，再复制配置。
-          </p>
-        )}
+      ) : null}
+      {secret ? (
+        <>
+          <p>凭据已经存成上面那个文件。配置里只写文件的路径，不用抄明文。</p>
+          <p>明文只显示这一次，离开这一页就再也看不到了。</p>
+          <details className="secret" data-secret>
+            <summary>显示凭据明文（只显示这一次）</summary>
+            <pre className="cmd">{secret}</pre>
+          </details>
+        </>
+      ) : (
         <p>
-          <a
-            className="btn primary"
-            href={`${roleHref(id)}?credential=${encodeURIComponent(credential)}#config`}
-          >
-            {secret ? '下一步：复制工具的配置' : '回角色页查看凭据和配置'}
-          </a>
+          刷新或重新提交不会再签发一份。签发时已把凭据存成文件。请先回角色页确认这份凭据仍然有效、文件还在，再复制配置。
         </p>
-      </main>
-    </body>
-  </Shell>
+      )}
+      <p>
+        <a
+          className="btn primary"
+          href={`${roleHref(id)}?credential=${encodeURIComponent(credential)}#config`}
+        >
+          {secret ? '下一步：复制工具的配置' : '回角色页查看凭据和配置'}
+        </a>
+      </p>
+    </div>
+  </SitePage>
 )
 
 /** 同一张签发表单的第一次还没结束时（202）：结果未定，不显示凭据编号、不说已签发、不给配置入口。 */
 export const IssuingPage: FC<{ id: string }> = ({ id }) => (
-  <Shell title="正在签发 · Raindown">
-    <body>
-      <TopBar current="roles" />
-      <main className="task-page" data-issuing>
-        <h1>正在签发，结果还没确定</h1>
-        <p>
-          这张表单上一次提交的签发还在处理，请不要重复提交。稍等一会儿，回到角色页看凭据列表里有没有新的一份。
-        </p>
-        <p>
-          <a href={roleHref(id)}>回到角色页</a>
-        </p>
-      </main>
-    </body>
-  </Shell>
+  <SitePage
+    current="roles"
+    title="正在签发"
+    crumbs={[sectionCrumb('roles'), { label: id, href: roleHref(id) }]}
+  >
+    <div data-legacy="" className="task-page" data-issuing>
+      <h1>正在签发，结果还没确定</h1>
+      <p>
+        这张表单上一次提交的签发还在处理，请不要重复提交。稍等一会儿，回到角色页看凭据列表里有没有新的一份。
+      </p>
+      <p>
+        <a href={roleHref(id)}>回到角色页</a>
+      </p>
+    </div>
+  </SitePage>
 )
 
 /** 试单结果页（不自动刷新：进行中给"刷新查看进度"，结束后引导回角色页）。 */
@@ -1996,49 +1994,53 @@ export const TrialPage: FC<{
   const homeText = roleFound ? '回到角色页' : '回到角色列表'
   const refresh = `${roleHref(id)}/trials/${encodeURIComponent(trial.run_id)}`
   return (
-    <Shell title="试单 · Raindown">
-      <body>
-        <TopBar current="roles" />
-        <main className="task-page" data-trial-page={trial.run_id}>
-          <h1>{name && name !== id ? `${name}（${id}）的试单` : `角色 ${id} 的试单`}</h1>
-          {stopped ? (
-            <p className="page-notice" role="status" data-trial-stopped>
-              {stopped}
-            </p>
-          ) : null}
-          {prompt ? (
-            <>
-              <p>把下面这段话原样发给工具，等它做完再回来刷新：</p>
-              <pre className="cmd" data-trial-prompt>
-                {prompt}
-              </pre>
-            </>
-          ) : null}
-          <TrialResult trial={trial} now={now} roleLink={roleFound ? roleHref(id) : null} />
-          <p>
-            {ended || mustRerun ? (
-              <>
-                <a className="btn primary" href={home}>
-                  {homeText}
-                </a>
-                {mustRerun && !ended ? (
-                  <>
-                    {' '}
-                    <a href={refresh}>刷新查看进度</a>
-                  </>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <a className="btn primary" href={refresh}>
-                  刷新查看进度
-                </a>{' '}
-                <a href={home}>{homeText}</a>
-              </>
-            )}
+    <SitePage
+      current="roles"
+      title="试单"
+      crumbs={[
+        sectionCrumb('roles'),
+        ...(roleFound ? [{ label: name ?? id, href: roleHref(id) }] : []),
+      ]}
+    >
+      <div data-legacy="" className="task-page" data-trial-page={trial.run_id}>
+        <h1>{name && name !== id ? `${name}（${id}）的试单` : `角色 ${id} 的试单`}</h1>
+        {stopped ? (
+          <p className="page-notice" role="status" data-trial-stopped>
+            {stopped}
           </p>
-        </main>
-      </body>
-    </Shell>
+        ) : null}
+        {prompt ? (
+          <>
+            <p>把下面这段话原样发给工具，等它做完再回来刷新：</p>
+            <pre className="cmd" data-trial-prompt>
+              {prompt}
+            </pre>
+          </>
+        ) : null}
+        <TrialResult trial={trial} now={now} roleLink={roleFound ? roleHref(id) : null} />
+        <p>
+          {ended || mustRerun ? (
+            <>
+              <a className="btn primary" href={home}>
+                {homeText}
+              </a>
+              {mustRerun && !ended ? (
+                <>
+                  {' '}
+                  <a href={refresh}>刷新查看进度</a>
+                </>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <a className="btn primary" href={refresh}>
+                刷新查看进度
+              </a>{' '}
+              <a href={home}>{homeText}</a>
+            </>
+          )}
+        </p>
+      </div>
+    </SitePage>
   )
 }

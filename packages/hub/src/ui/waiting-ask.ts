@@ -1,0 +1,46 @@
+import { agreedOnPlatform, type PlatformSignOffStatus, type TaskStage } from '@raindown/core'
+
+/** 等你的一条要你做什么：`reason` 写在右边，`go` 是按钮上的字。 */
+export interface WaitingAsk {
+  reason: string
+  go: string
+}
+
+/** 算这句话要用到的几项；看板的卡片（`BoardCard`）直接能传。 */
+export interface WaitingFacts {
+  stage: TaskStage | null
+  /** 通知后没人来领时有。 */
+  note: string | null
+  /** 卡住的原因；没卡住为 null。 */
+  blocked_reason: string | null
+  sign_off: PlatformSignOffStatus | null
+  /** 只是平台上在问你，Raindown 里没有要处理的。 */
+  asked_on_platform?: boolean
+}
+
+/** 等你的任务要你做什么。看板和项目页共用，按钮去任务页的 `#actions`（只是平台上在问的去任务页开头）。 */
+export function waitingAsk(card: WaitingFacts): WaitingAsk {
+  if (card.asked_on_platform) return { reason: '平台上在问你', go: '去看' }
+  switch (card.stage) {
+    case 'waiting-human-review':
+      // 已经在平台上同意、只等核对的，不再叫人去看结果。
+      return card.sign_off !== null &&
+        agreedOnPlatform(card.sign_off) &&
+        card.sign_off.state !== 'evidence_failed'
+        ? { reason: '你已同意，等核对', go: '去看' }
+        : { reason: '看结果', go: '去看' }
+    case 'waiting-human-approval':
+      return { reason: '等你批准', go: '去批准' }
+    case 'waiting-human-answer':
+      return card.blocked_reason === 'question'
+        ? { reason: '在问你', go: '去回答' }
+        : { reason: '卡住了', go: '去处理' }
+    case 'waiting-human-reassign':
+      return { reason: card.note === null ? '领取到期了' : '没人来领', go: '去安排' }
+    default:
+      return { reason: '卡住了', go: '去处理' }
+  }
+}
+
+/** 待批的建议。 */
+export const SUGGESTION_ASK: WaitingAsk = { reason: '有个建议', go: '去看' }

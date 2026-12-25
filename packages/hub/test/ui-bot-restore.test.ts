@@ -1,14 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { type BotRestoreFile, type BotRestorePlan, fail, ok } from '@raindown/core'
-import {
-  botDetail,
-  changed,
-  commitOf,
-  type FakeBots,
-  fakeBots,
-  NOW,
-  version,
-} from './bot-fixtures.ts'
+import { botDetail, changed, commitOf, fakeBots, NOW, version } from './bot-fixtures.ts'
+import { extraScripts, mainOf } from './shell-html.ts'
 import { type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -77,7 +70,7 @@ async function setup(files = FILES, over: Partial<BotRestorePlan> = {}) {
   const checked = (r: { status: number; html: string }, status: number) => {
     expect(r.status).toBe(status)
     expect(webWordingProblems(r.html)).toEqual([])
-    expect(r.html).not.toContain('<script')
+    expect(extraScripts(r.html)).toEqual([])
     expect(r.html).not.toContain(' style=')
     return { html: r.html, text: visibleText(r.html).replace(/\s+/g, ' ') }
   }
@@ -317,10 +310,9 @@ test('文件名和内容里的 HTML 只当文字；没有这个 bot、这一版�
   const e = await setup([
     file(`${evil}.md`, { lines: [{ line: 1, text: evil, after: null }], hunks: [] }),
   ])
-  expect((await e.open()).html).not.toContain('<img')
-  expect((await e.send({ do: 'review', 'mode.0': 'lines', line: '0:1' })).html).not.toContain(
-    '<img',
-  )
+  expect(mainOf((await e.open()).html)).not.toContain('<img')
+  const sent = await e.send({ do: 'review', 'mode.0': 'lines', line: '0:1' })
+  expect(mainOf(sent.html)).not.toContain('<img')
   await e.open(URL_.replace('demo-bot', 'nope'), 404)
   await e.open(URL_.replace(commitOf(5), commitOf(9)), 404)
   await e.open(URL_.replace(commitOf(5), 'HEAD'), 404)

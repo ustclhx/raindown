@@ -11,6 +11,7 @@ import { createElement } from 'react'
 import { ProjectNames } from '../src/ui/project-names.ts'
 import { fragment } from '../src/ui/render.ts'
 import { WizardPage } from '../src/ui/role-views.tsx'
+import { inShell } from './bare-page.ts'
 import { visibleText } from './web-wording.ts'
 
 /**
@@ -25,22 +26,24 @@ const files = (pattern: string) => [...new Glob(pattern).scanSync({ cwd: ROOT })
 describe('能力名只有一处', () => {
   test('角色表单每一项必须显示核心给这项能力的名字', () => {
     const html = fragment(
-      createElement(WizardPage, {
-        model: {
-          values: {
-            id: '',
-            name: '',
-            kind: 'automated',
-            workspaces: [],
-            can: [],
-            claim_minutes: '',
-            reads_external: false,
+      inShell(
+        createElement(WizardPage, {
+          model: {
+            values: {
+              id: '',
+              name: '',
+              kind: 'automated',
+              workspaces: [],
+              can: [],
+              claim_minutes: '',
+              reads_external: false,
+            },
+            projects: new ProjectNames(),
+            error: null,
+            problems: new Map(),
           },
-          projects: new ProjectNames(),
-          error: null,
-          problems: new Map(),
-        },
-      }),
+        }),
+      ),
     )
     for (const cap of PRINCIPAL_CAPABILITIES) {
       const label =

@@ -49,6 +49,7 @@ import type { HubTokenStore } from '../src/server/tokens.ts'
 import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
 import { createSuggestionService } from '../src/suggestions/service.ts'
 import { mountKnowledgePages } from '../src/ui/knowledge-routes.tsx'
+import { barePage } from './bare-page.ts'
 import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { deliveryEnv } from './delivery-fixtures.ts'
 import {
@@ -726,6 +727,7 @@ function webApp(home: string): Hono {
       authed: (c) => (c.req.header('cookie') ?? '') === WEB_SESSION,
       sameOrigin: () => true,
       login: (c) => c.html('请运行 raindown ui 登录', 401),
+      page: barePage,
     },
   )
   webApps.set(home, app)

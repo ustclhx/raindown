@@ -96,6 +96,7 @@
     --height-control-sm: 32px;
     --height-touch: 44px;
     --height-bar: 56px;
+    --height-tabbar: 64px;
     --width-control: 36px;
     --width-control-sm: 32px;
     --width-touch: 44px;
@@ -197,6 +198,31 @@
   }
 }
 
+/* 手机底部栏：高度让开屏幕底部的横条；正文末尾留出它的位置，吸底的东西停在它上面。 */
+@utility tabbar {
+  height: calc(var(--height-tabbar) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@utility tabbar-space {
+  @media (width < 768px) {
+    padding-bottom: calc(var(--height-tabbar) + env(safe-area-inset-bottom));
+  }
+}
+@utility above-tabbar {
+  bottom: 0;
+  @media (width < 768px) {
+    bottom: calc(var(--height-tabbar) + env(safe-area-inset-bottom));
+  }
+}
+
+/* 整块能点的卡片里：别的链接和按钮浮在盖住整块的链接上面，其余的字和空白不挡它。 */
+@utility links-above {
+  & :is(a, button, label, input, select, textarea, details) {
+    position: relative;
+    z-index: 1;
+  }
+}
+
 /* 展开收起自带的三角，Safari 只认后一种写法。 */
 @utility no-marker {
   list-style: none;
@@ -223,6 +249,8 @@
 @layer base {
   html {
     color-scheme: light dark;
+    /* 点页内链接时，目标停在顶部条下面。 */
+    scroll-padding-top: calc(var(--height-bar) + var(--spacing-4));
   }
 
   html,
@@ -233,5 +261,193 @@
     font-size: var(--text-body);
     line-height: var(--text-body--line-height);
     -webkit-font-smoothing: antialiased;
+  }
+}
+
+/*
+ * 按所选项显示（用法见 `src/marks.ts`）：表单里选中了（或没选中）带某个记号的选项时才生效。
+ * 可以叠着写，如 `with-external:without-task-create:hidden`。
+ * 都包在 `@supports` 里：不认识 `:has()` 的浏览器里整条不生效，该填的都看得见。
+ */
+@custom-variant with-push {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="push"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-push {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="push"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-probe {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="probe"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-probe {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="probe"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-daily {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="daily"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-daily {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="daily"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-measure {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="measure"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-measure {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="measure"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-threshold {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="threshold"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-threshold {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="threshold"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-external {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="external"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-external {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="external"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-task-create {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="task-create"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-task-create {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="task-create"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-research {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="research"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-research {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="research"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-wake {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="wake"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-wake {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="wake"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-wake-url {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="wake-url"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-wake-url {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="wake-url"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-wake-command {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="wake-command"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-wake-command {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="wake-command"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-secret {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="secret"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-secret {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="secret"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-lines {
+  @supports selector(:has(*)) {
+    &:is([data-file]:has(:checked[data-mark~="lines"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-lines {
+  @supports selector(:has(*)) {
+    &:is([data-file]:not(:has(:checked[data-mark~="lines"])) *) {
+      @slot;
+    }
   }
 }

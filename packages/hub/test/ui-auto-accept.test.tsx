@@ -6,6 +6,7 @@ import { ProjectNames } from '../src/ui/project-names.ts'
 import { fragment } from '../src/ui/render.ts'
 import { ReportPage } from '../src/ui/report-views.tsx'
 import { AffectedGroups } from '../src/ui/role-views.tsx'
+import { inShell } from './bare-page.ts'
 import { WS } from './delivery-fixtures.ts'
 import { cliShow, signOffWordingProblems } from './no-sign-off-wording.ts'
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
@@ -155,11 +156,11 @@ describe('自动完成的任务', () => {
     const e = await setup()
     const task = await plain(e)
     const sub = await submit(e, task.id)
-    const empty = await e.post(`/ui/tasks/${task.id}/return`, { _submission: sub, _reason: ' ' })
+    const empty = await e.post(`/ui/tasks/${task.id}/return`, { _submission: sub, _note: ' ' })
     expect(visibleText(empty.html)).toContain('请写明退回原因')
     expect(e.store.getTask(task.id)?.status).toBe('done')
 
-    const r = await e.post(`/ui/tasks/${task.id}/return`, { _submission: sub, _reason: '缺少截图' })
+    const r = await e.post(`/ui/tasks/${task.id}/return`, { _submission: sub, _note: '缺少截图' })
     expect(r.status).toBe(303)
     expect(e.store.getTask(task.id)?.status).toBe('queued')
     const t = await text(e, `/ui/tasks/${task.id}`)
@@ -167,7 +168,7 @@ describe('自动完成的任务', () => {
     expect(t).toContain('等它重新领取')
 
     const count = e.eventCount()
-    const old = await e.post(`/ui/tasks/${task.id}/return`, { _submission: sub, _reason: '又退' })
+    const old = await e.post(`/ui/tasks/${task.id}/return`, { _submission: sub, _note: '又退' })
     expect(old.status).toBe(409)
     expect(visibleText(old.html)).toContain('这张任务在你打开页面之后变了，这次没有退回')
     expect(e.eventCount()).toBe(count)
@@ -177,7 +178,7 @@ describe('自动完成的任务', () => {
     const e = await setup()
     const a = await plain(e, { assignee: undefined })
     const subA = await submit(e, a.id)
-    await e.post(`/ui/tasks/${a.id}/return`, { _submission: subA, _reason: '不对' })
+    await e.post(`/ui/tasks/${a.id}/return`, { _submission: subA, _note: '不对' })
     expect(e.store.getTask(a.id)?.contract).not.toHaveProperty('assignee')
     expect(cardHtml((await e.get('/ui/board')).html, a.id)).toContain('指给 角色')
     expect((await e.get(`/ui/tasks/${a.id}`)).html).toContain('<dt>指给</dt>')
@@ -188,7 +189,7 @@ describe('自动完成的任务', () => {
     rmSync(principalPath(e.home, 'bot'))
     // 退回之前不能承诺一定交给它重做。
     expect(await text(e, `/ui/tasks/${b.id}`)).toContain('原角色还能接就指给它，否则由你重新安排')
-    await e.post(`/ui/tasks/${b.id}/return`, { _submission: subB, _reason: '不对' })
+    await e.post(`/ui/tasks/${b.id}/return`, { _submission: subB, _note: '不对' })
     // 建任务时指给了 bot，退回后不再指给它：不能还显示原来的指派。
     expect(cardHtml((await e.get('/ui/board')).html, b.id)).not.toContain('指给')
     expect(await text(e, `/ui/tasks/${b.id}`)).toContain('没有指给任何角色')
@@ -312,22 +313,24 @@ test('日报页：自动完成的逐张列标题和入口，最多 10 条，写�
     tasks: { ...base.tasks, auto_accepted: { count: 12, tasks: ids } },
   }
   const html = fragment(
-    <ReportPage
-      model={{
-        date: report.date,
-        today: false,
-        report,
-        prev: null,
-        next: null,
-        latest: null,
-        reportTime: '08:30',
-        projects: new ProjectNames([]),
-        names: new Map(),
-        titles: new Map(ids.slice(1).map((id) => [id, `标题 ${id}`])),
-        questions: new Map(),
-        outcomes: new Map(),
-      }}
-    />,
+    inShell(
+      <ReportPage
+        model={{
+          date: report.date,
+          today: false,
+          report,
+          prev: null,
+          next: null,
+          latest: null,
+          reportTime: '08:30',
+          projects: new ProjectNames([]),
+          names: new Map(),
+          titles: new Map(ids.slice(1).map((id) => [id, `标题 ${id}`])),
+          questions: new Map(),
+          outcomes: new Map(),
+        }}
+      />,
+    ),
   )
   const section = html.slice(html.indexOf('data-report-auto="12"'))
   expect([...section.matchAll(/href="\/ui\/tasks\/([^"]+)">([^<]+)</g)].map((m) => m[2])).toEqual([

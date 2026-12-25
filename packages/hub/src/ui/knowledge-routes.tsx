@@ -27,7 +27,6 @@ import {
   writeKnowledge,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { nextBatchAt } from '../outcomes/preview.ts'
@@ -84,9 +83,8 @@ import {
 import type { OutcomePages } from './outcome-routes.tsx'
 import { absoluteTime, kbEntryHref } from './page.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
-import { page } from './render.ts'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type PageError, personLabel } from './task-views.tsx'
+import { MessagePage, type PageError, personLabel } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**
@@ -226,7 +224,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   const stopped = () => deps.stopping?.() === true
 
   const messagePage = (c: Context, status: number, title: string, error: PageError) =>
-    c.html(page(<MessagePage title={title} error={error} />), status as ContentfulStatusCode)
+    gate.page(c, <MessagePage current="knowledge" title={title} error={error} />, status)
 
   const notFound = (c: Context) =>
     messagePage(c, 404, '找不到这条知识', {
@@ -300,7 +298,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       uncommitted: snap.ok ? await uncommitted() : false,
       now: deps.now(),
     })
-    return c.html(page(<KbHomePage model={model} />))
+    return gate.page(c, <KbHomePage model={model} />)
   })
 
   // ---------- 需要整理 ----------
@@ -343,7 +341,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         ? []
         : null
     const model = hideAll({ groups, uncommitted: groups === null ? false : await uncommitted() })
-    return c.html(page(<KbPatrolPage model={model} />))
+    return gate.page(c, <KbPatrolPage model={model} />)
   })
 
   // ---------- 新建与编辑 ----------
@@ -423,7 +421,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         message: '内容有遮挡，保存会覆盖原文。请在本机核对原文件。',
         problems: [],
       })
-    return c.html(page(<KbFormPage model={model} />), status as ContentfulStatusCode)
+    return gate.page(c, <KbFormPage model={model} />, status)
   }
 
   const formTierOf = (id: string): KbFormTier | null => {
@@ -990,7 +988,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         pending,
       })
     }
-    return c.html(page(<KbEntryPage model={model} saved={saved} />))
+    return gate.page(c, <KbEntryPage model={model} saved={saved} />)
   })
 
   app.post('/knowledge/entry/*', async (c) => {
@@ -1160,6 +1158,6 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       rows,
       expired,
     })
-    return c.html(page(<KbListPage model={model} />))
+    return gate.page(c, <KbListPage model={model} />)
   })
 }

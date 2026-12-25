@@ -21,7 +21,6 @@ import {
   suggestionsShowRequest,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
 import { localDate } from '../inbox/cadence.ts'
 import { statusOf } from '../ledger/routes.ts'
@@ -43,10 +42,9 @@ import { kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
 import { headerMeasureWords, internalSources } from './measure-form.ts'
 import { loadProjectNames } from './project-names.ts'
-import { page } from './render.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
 import type { UiGate } from './task-routes.tsx'
-import { MessagePage, type PageError, personLabel, taskHref } from './task-views.tsx'
+import { MessagePage, type PageError, personLabel, taskHref } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**
@@ -114,7 +112,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
   const hideAll = <T,>(value: T): T => redactDeep(value, hide)
 
   const messagePage = (c: Context, status: number, title: string, error: PageError) =>
-    c.html(page(<MessagePage title={title} error={error} />), status as ContentfulStatusCode)
+    gate.page(c, <MessagePage current="board" title={title} error={error} />, status)
 
   const notFound = (c: Context) =>
     messagePage(c, 404, '找不到这条建议', {
@@ -336,7 +334,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       error: extra.error,
       now: deps.now(),
     }
-    return c.html(page(<KbReviewPage model={model} />), status as ContentfulStatusCode)
+    return gate.page(c, <KbReviewPage model={model} />, status)
   }
 
   /** 读取并渲染建议页。`choice` 是要看的组合（地址里的查询参数，或批准表单带回的）。 */
@@ -531,7 +529,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       error: extra.error ?? null,
       now: deps.now(),
     })
-    return c.html(page(<SuggestionPage model={model} />), status as ContentfulStatusCode)
+    return gate.page(c, <SuggestionPage model={model} />, status)
   }
 
   app.get('/suggestions/:id', async (c) => {

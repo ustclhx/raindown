@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { raindownPaths } from '@raindown/core'
 import { type DataHub, dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { cleanRoots } from './roles-fixtures.ts'
+import { crumbsOf, mainOf } from './shell-html.ts'
 import { tidyHtml } from './tidy-html.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -218,7 +219,7 @@ describe('网页上用项目名称（add-project-names）', () => {
     const project = (await b.get('/ui/projects/shop')).html
     expect(project).toContain(`<title>${SHOWN} · 项目 · Raindown</title>`)
     expect(project).toContain(`<h1>${SHOWN}</h1>`)
-    expect(project).toContain(`<span aria-current="page">${SHOWN}</span>`)
+    expect(crumbsOf(project)).toBe(`项目 › ${SHOWN}`)
     const pages = [
       '/ui/board?layout=list',
       '/ui/board?layout=projects',
@@ -231,12 +232,13 @@ describe('网页上用项目名称（add-project-names）', () => {
     ]
     for (const path of pages) {
       const { status, html } = await b.get(path)
-      expect([path, status, html.includes(SHOWN), html.includes(NAME)]).toEqual([
+      // 侧栏本来就列着项目名，这里只看面包屑和正文。
+      expect([
         path,
-        200,
-        true,
-        false,
-      ])
+        status,
+        (crumbsOf(html) + mainOf(html)).includes(SHOWN),
+        html.includes(NAME),
+      ]).toEqual([path, 200, true, false])
     }
     // 提交的值、网址仍是标识。
     expect((await b.get(pages[2] as string)).html).toMatch(/<option value="ws\/shop" selected/)
@@ -259,7 +261,7 @@ describe('网页上用项目名称（add-project-names）', () => {
       expect(twice).toContain(`>${SHOWN}</a> <span class="sid">标识 ${id}</span>`)
       expect((await b.get(`/ui/projects/${id}`)).html).toContain(`<h1>${SHOWN}（${id}）</h1>`)
     }
-    expect(twice).not.toContain(`${SHOWN}（`)
+    expect(mainOf(twice)).not.toContain(`${SHOWN}（`)
 
     rmSync(file('shop-b'))
     writeFileSync(file('shop'), 'id: shop\n')

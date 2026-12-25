@@ -18,6 +18,7 @@ import {
   NOW,
   version,
 } from './bot-fixtures.ts'
+import { currentOf, extraScripts, mainOf, navOf } from './shell-html.ts'
 import { type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -39,7 +40,7 @@ async function setup(f: FakeBots) {
     const r = await e.get(path)
     expect(r.status).toBe(status)
     expect(webWordingProblems(r.html)).toEqual([])
-    expect(r.html).not.toContain('<script')
+    expect(extraScripts(r.html)).toEqual([])
     expect(r.html).not.toContain(' style=')
     return { ...r, text: visibleText(r.html).replace(/\s+/g, ' ') }
   }
@@ -83,7 +84,7 @@ describe('角色页"bot 的存档"一节', () => {
     expect(text).toContain('最近一次有改动： 3 小时前')
     expect(text).toMatch(/broken-bot 这个 bot 的设置读不出来，暂时不能核对：缺少名字/)
     expect(html).toContain('href="/ui/bots/saved-bot"')
-    expect(/<nav class="site-nav"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? '').not.toContain('/ui/bots')
+    expect(navOf(html).some((n) => n.href.startsWith('/ui/bots'))).toBe(false)
   })
 
   test('没有登记：写明这是什么，给一条能照抄的命令', async () => {
@@ -162,7 +163,7 @@ describe('详情页', () => {
     const e = await setup(f)
     const { html, text } = await e.open('/ui/bots/demo-bot')
     expect(html).toContain('<title>示例 demo-bot 的存档 · Raindown</title>')
-    expect(html).toMatch(/<a href="\/ui\/roles" aria-current="page">角色<\/a>/)
+    expect(currentOf(html)).toEqual(['bot 和角色'])
     expect(html).toContain('<code>技能/说明 一.md</code>')
     expect(html).toMatch(
       /只能补行的文件：<code>MEMORY.md<\/code>、<code>notes\/a.md<\/code>。平台会/,
@@ -322,7 +323,7 @@ describe('某一版的逐行差异', () => {
     for (const path of ['/ui/bots/demo-bot', `/ui/bots/demo-bot/versions/${commitOf(5)}`]) {
       const { html } = await e.open(path)
       expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
-      expect(html).not.toContain('<img')
+      expect(mainOf(html)).not.toContain('<img')
       expect(html).not.toMatch(/(?:href|src)="(?:javascript|https?):/)
     }
     const { html, text } = await e.open(`/ui/bots/demo-bot/versions/${commitOf(5)}`)

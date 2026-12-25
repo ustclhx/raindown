@@ -46,7 +46,7 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   // 网页
   'GET /ui/login',
   'POST /ui/logout',
-  // `/ui` 转到 `/ui/inbox`（全部提醒，add-reviewed-knowledge D16）
+  // `/ui` 转到看板（redesign-web-ui D4）
   'GET /ui',
   // 末尾多一个斜杠：转到 `/ui`
   'GET /ui/',
@@ -91,6 +91,7 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/projects',
   'GET /ui/projects/:id',
   'GET /ui/projects/:id/sources/new',
+  'GET /ui/reports',
   'GET /ui/reports/:date',
   'POST /ui/projects/:id/sources',
   'GET /ui/sources/:id',

@@ -67,11 +67,11 @@ describe('raindown ui', () => {
     expect(login.status).toBe(303)
     const cookie = /raindown_ui_session=[^;]+/.exec(login.headers.get('set-cookie') ?? '')?.[0]
     expect(cookie).toBeDefined()
-    // 登录后落到 /ui，再转到看板"等你"里的"全部提醒"（add-reviewed-knowledge D16，原"需要我的"）。
+    // 登录后落到 /ui，再转到看板。
     const page = await fetch(`${hub.url}/ui`, { headers: { Cookie: cookie ?? '' } })
     expect(page.status).toBe(200)
-    expect(page.url.endsWith('/ui/inbox')).toBe(true)
-    expect(await page.text()).toContain('全部提醒')
+    expect(page.url.endsWith('/ui/board')).toBe(true)
+    expect(await page.text()).toContain('<title>看板 · Raindown</title>')
     expect((await fetch(url, { redirect: 'manual' })).status).toBe(401)
     // 没有会话直接访问：只提示登录。
     const direct = await fetch(`${hub.url}/ui`)

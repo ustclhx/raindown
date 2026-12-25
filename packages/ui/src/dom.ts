@@ -28,6 +28,8 @@ export interface NativeElement extends Element {
   dataset: Record<string, string | undefined>
   childElementCount: number
   open?: boolean
+  textContent: string | null
+  closest(selector: string): NativeElement | null
   querySelector(selector: string): NativeElement | null
   querySelectorAll(selector: 'textarea'): Iterable<{ value: string }>
   setAttribute(name: string, value: string): void

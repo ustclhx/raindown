@@ -1,9 +1,10 @@
 import { NO_NEWLINE_MARK } from '@raindown/core'
+import { sectionCrumb } from '@raindown/ui'
 import { type FC, Fragment } from 'react'
-import { KB_HOME } from './knowledge-views.tsx'
-import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
+import { kbEntryHref, Time } from './page.tsx'
+import { SitePage } from './shell.tsx'
 import { type SuggestionState, suggestionHref } from './suggestion-views.tsx'
-import { ErrorBanner, type PageError, TopBar, taskHref } from './task-views.tsx'
+import { ErrorBanner, type PageError, taskHref } from './task-shared.tsx'
 
 /**
  * 审一份知识修改（add-reviewed-knowledge D5、D16；task-board-web"审知识差异只批或驳"）。
@@ -363,78 +364,78 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
     </>
   )
   return (
-    <Shell title={`知识修改：${model.title ?? model.path} · Raindown`}>
-      <body>
-        <TopBar current="knowledge" />
-        <main className="task-page suggestion-page kb-review" data-suggestion-id={model.id}>
-          <Crumbs trail={[{ label: '知识', href: KB_HOME }, { label: '知识修改' }]} />
-          {model.notice ? (
-            <div
-              className="page-error"
-              role="alert"
-              data-error-code={model.notice.code}
-              data-notice
-            >
-              <p>{model.notice.message}</p>
-              <p>
-                <a href={suggestionHref(model.id)}>重新打开本页</a>
-              </p>
-            </div>
+    <SitePage
+      current="knowledge"
+      title="知识修改"
+      tabTitle={`知识修改：${model.title ?? model.path}`}
+      crumbs={[sectionCrumb('knowledge')]}
+    >
+      <div
+        data-legacy=""
+        className="task-page suggestion-page kb-review"
+        data-suggestion-id={model.id}
+      >
+        {model.notice ? (
+          <div className="page-error" role="alert" data-error-code={model.notice.code} data-notice>
+            <p>{model.notice.message}</p>
+            <p>
+              <a href={suggestionHref(model.id)}>重新打开本页</a>
+            </p>
+          </div>
+        ) : null}
+        <ErrorBanner error={model.error} />
+        <h1 className="goal">知识修改：{model.title ?? model.path}</h1>
+        <p className="sid">
+          <code>{model.id}</code> · {model.project} · {model.by} 提的 ·{' '}
+          <Time iso={model.created_at} now={model.now} /> ·{' '}
+          <span data-state={model.state}>{STATE_TEXT[model.state]}</span>
+          {model.external ? (
+            <span className="tag external" data-external="true">
+              含外部内容
+            </span>
           ) : null}
-          <ErrorBanner error={model.error} />
-          <h1 className="goal">知识修改：{model.title ?? model.path}</h1>
-          <p className="sid">
-            <code>{model.id}</code> · {model.project} · {model.by} 提的 ·{' '}
-            <Time iso={model.created_at} now={model.now} /> ·{' '}
-            <span data-state={model.state}>{STATE_TEXT[model.state]}</span>
-            {model.external ? (
-              <span className="tag external" data-external="true">
-                含外部内容
-              </span>
+        </p>
+        <Closed model={model} />
+        {!pending || model.by_in_scope ? null : (
+          <p className="page-notice" role="status" data-by-out-of-scope>
+            提的角色现在不能进这个项目了。你仍可决定批准或驳回。
+          </p>
+        )}
+        {model.from_task || model.replaces ? (
+          <p className="help" data-section="origin">
+            {model.from_task ? (
+              <>
+                来自{' '}
+                <a href={taskHref(model.from_task)}>
+                  任务 <code>{model.from_task}</code>
+                </a>
+                。
+              </>
+            ) : null}
+            {model.replaces ? (
+              <>
+                取代了更早的{' '}
+                <a href={suggestionHref(model.replaces)}>
+                  一份 <code>{model.replaces}</code>
+                </a>
+                。
+              </>
             ) : null}
           </p>
-          <Closed model={model} />
-          {!pending || model.by_in_scope ? null : (
-            <p className="page-notice" role="status" data-by-out-of-scope>
-              提的角色现在不能进这个项目了。你仍可决定批准或驳回。
+        ) : null}
+        {model.external ? (
+          <section className="external-box" data-external="true" data-section="external">
+            <p className="external-label">
+              外部内容 ·
+              未核实：这份修改的理由和内容可能混有外人写的话，没有人核实过，不要当成角色自己的判断。
             </p>
-          )}
-          {model.from_task || model.replaces ? (
-            <p className="help" data-section="origin">
-              {model.from_task ? (
-                <>
-                  来自{' '}
-                  <a href={taskHref(model.from_task)}>
-                    任务 <code>{model.from_task}</code>
-                  </a>
-                  。
-                </>
-              ) : null}
-              {model.replaces ? (
-                <>
-                  取代了更早的{' '}
-                  <a href={suggestionHref(model.replaces)}>
-                    一份 <code>{model.replaces}</code>
-                  </a>
-                  。
-                </>
-              ) : null}
-            </p>
-          ) : null}
-          {model.external ? (
-            <section className="external-box" data-external="true" data-section="external">
-              <p className="external-label">
-                外部内容 ·
-                未核实：这份修改的理由和内容可能混有外人写的话，没有人核实过，不要当成角色自己的判断。
-              </p>
-              {content}
-            </section>
-          ) : (
-            content
-          )}
-          {pending ? <Decide model={model} /> : null}
-        </main>
-      </body>
-    </Shell>
+            {content}
+          </section>
+        ) : (
+          content
+        )}
+        {pending ? <Decide model={model} /> : null}
+      </div>
+    </SitePage>
   )
 }

@@ -8,7 +8,6 @@ import {
   type Result,
 } from '@raindown/core'
 import type { Context } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { statusOf } from '../ledger/routes.ts'
 import {
   RestoreConfirmPage,
@@ -21,7 +20,7 @@ import {
 } from './bot-restore-views.tsx'
 import { COMMIT_RE, DIFF_CHARS_MAX, DIFF_LINES_MAX, type Failure } from './bot-routes.tsx'
 import { type FormValues, formValue, readLimitedForm } from './forms.ts'
-import { page } from './render.ts'
+import type { UiGate } from './task-routes.tsx'
 
 /**
  * 退回 bot 文件的网页（add-bot-restore D6）。看和选、展开、确认、回去改、写都提交到同一个地址，按钮的 `do` 说明要做哪一步；
@@ -30,6 +29,7 @@ import { page } from './render.ts'
 
 export interface BotRestorePagesDeps {
   bots: BotArchiveService
+  gate: UiGate
   /** 遮蔽密钥与控制字符。 */
   out: (text: string) => string
   shownItem: (item: BotListItem) => BotListItem
@@ -70,6 +70,7 @@ function pickedOf(form: FormValues): Picked {
 
 export function createBotRestorePages({
   bots,
+  gate,
   out,
   shownItem,
   failed,
@@ -178,7 +179,7 @@ export function createBotRestorePages({
       lists: listsOf(plan, v.hasLists),
       notice,
     }
-    return c.html(page(<RestorePage model={model} />), notice === null ? 200 : 409)
+    return gate.page(c, <RestorePage model={model} />, notice === null ? 200 : 409)
   }
 
   async function submit(c: Context, id: string, commit: string): Promise<Response> {
@@ -210,14 +211,14 @@ export function createBotRestorePages({
     if (step !== 'review' && step !== 'write') {
       // 展开和回去改还没到检查的时候。
       model.files = files.map((f) => ({ ...f, problem: null }))
-      return c.html(page(<RestorePage model={model} />))
+      return gate.page(c, <RestorePage model={model} />)
     }
     if (chosen.length === 0 || chosen.some((f) => f.problem !== null)) {
       model.notice =
         chosen.length === 0 ? '还没有选要退回的文件。' : '有的文件还没选好，请看下面的红字。'
-      return c.html(page(<RestorePage model={model} />), 400)
+      return gate.page(c, <RestorePage model={model} />, 400)
     }
-    if (step === 'review') return c.html(page(<RestoreConfirmPage model={model} />))
+    if (step === 'review') return gate.page(c, <RestoreConfirmPage model={model} />)
 
     const choices = chosen.map((f): BotRestoreChoice => {
       const path = (plan.files[f.index] as BotRestorePlan['files'][number]).path
@@ -231,7 +232,7 @@ export function createBotRestorePages({
         not_executable: r.data.not_executable.map(out),
         originals: r.data.originals === null ? null : out(r.data.originals),
       }
-      return c.html(page(<RestoreDonePage model={{ ...v.of, done }} />))
+      return gate.page(c, <RestoreDonePage model={{ ...v.of, done }} />)
     }
     return notDone(c, v.of, r.error)
   }
@@ -249,21 +250,20 @@ export function createBotRestorePages({
     }
     const partial =
       error.code === 'bot_restore_partial' ? botRestorePartial.safeParse(error.details) : null
-    return c.html(
-      page(
-        <RestoreFailedPage
-          model={{
-            ...of,
-            code: error.code,
-            title: TITLES[error.code] ?? '没有退回',
-            message: out(error.message),
-            partial: partial?.success
-              ? { left: partial.data.left.map(out), originals: out(partial.data.originals) }
-              : null,
-          }}
-        />,
-      ),
-      statusOf(error.code, error.kind) as ContentfulStatusCode,
+    return gate.page(
+      c,
+      <RestoreFailedPage
+        model={{
+          ...of,
+          code: error.code,
+          title: TITLES[error.code] ?? '没有退回',
+          message: out(error.message),
+          partial: partial?.success
+            ? { left: partial.data.left.map(out), originals: out(partial.data.originals) }
+            : null,
+        }}
+      />,
+      statusOf(error.code, error.kind),
     )
   }
 

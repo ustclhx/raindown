@@ -15,7 +15,7 @@ for (const key of Object.getOwnPropertyNames(w))
 
 // 组件加载时会看有没有浏览器，所以先有浏览器再加载。
 const { renderToStaticMarkup } = await import('react-dom/server')
-const { AlertDialog, Field, Select } = await import('../src/index.ts')
+const { AlertDialog, CopyBlock, Field, Select } = await import('../src/index.ts')
 const confirm = (trigger: string) => (
   <AlertDialog trigger={trigger} title="取消这张任务？" confirm="取消" action="/cancel" />
 )
@@ -160,6 +160,9 @@ document.body.innerHTML =
         <Select name="v" options={[{ value: 'a', label: '甲' }]} />
       </div>
       <div id="填过的">{ACTIONS.取消?.[0]}</div>
+      <div id="复制的">
+        <CopyBlock copy="复制命令">{'第一行 "引号"\n  第二行 <尖括号>'}</CopyBlock>
+      </div>
     </>,
   )
 const at = (id: string, selector: string) => document.getElementById(id).querySelector(selector)
@@ -367,6 +370,20 @@ out.填过又收起的 = [
   on(at('填过的', '[data-island]')),
   (submit(at('填过的', 'form')) as { entries: unknown }).entries,
 ]
+
+// 复制：写进剪贴板的和页面上的一字不差；浏览器不让写时选中文字，请人自己复制。
+const copied: string[] = []
+const clipboard = (writeText: (text: string) => Promise<void>) =>
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+const copyAndRead = async () => {
+  at('复制的', 'button').click()
+  await wait()
+  return at('复制的', '[role=status]').textContent
+}
+clipboard(async (text) => void copied.push(text))
+out.复制 = [at('复制的', 'button').textContent, await copyAndRead(), ...copied]
+clipboard(() => Promise.reject(new Error('不让写')))
+out.复制不了 = [await copyAndRead(), w.getSelection().toString()]
 out.下拉 = compared
 out.确认 = actions
 process.stdout.write(JSON.stringify(out))

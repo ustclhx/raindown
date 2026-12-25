@@ -1,0 +1,339 @@
+import {
+  agreedOnPlatform,
+  CHECKERS,
+  type CheckResult,
+  DECISION_TEXT_MAX,
+  type NormalizedField,
+  PLATFORM_SIGN_OFF_TEXT,
+  type PlatformSignOffStatus,
+  platformSignOffProblem,
+  type SubmissionView,
+  showsLastRead,
+  signOffReason,
+  signOffText,
+} from '@raindown/core'
+import {
+  Button,
+  Card,
+  CardContent,
+  Checkbox,
+  LinkIcon,
+  Section,
+  SignOffBar,
+  type Status,
+  StatusIcon,
+} from '@raindown/ui'
+import type { FC, ReactNode } from 'react'
+import { textareaValue } from './render.ts'
+import { EVIDENCE_KIND_LABEL, external, LastRead, taskHref } from './task-shared.tsx'
+import type { EvidenceModel, TaskPageModel } from './task-views.tsx'
+
+/**
+ * 一份结果单交了什么、检查得怎么样，和签收条（redesign-web-ui D5、D6）。任务页和看板的清单共用：
+ * `TaskReview` 放正文里，`TaskSignOff` 放 `PageBody` 的 `footer`。文字在路由里已经遮蔽过。
+ */
+
+/** 用到的几项；任务页的 `TaskPageModel` 直接能传。 */
+export type TaskReviewModel = Pick<
+  TaskPageModel,
+  | 'task'
+  | 'stage'
+  | 'submissions'
+  | 'pending'
+  | 'evidence'
+  | 'external'
+  | 'knowledge'
+  | 'reviews'
+  | 'review_task'
+  | 'sign_off'
+  | 'decision'
+>
+
+/** 当前待签收的那份；没有时是最近一份，一份都没交过为 undefined。 */
+export const currentSubmission = (
+  model: Pick<TaskReviewModel, 'submissions' | 'pending'>,
+): SubmissionView | undefined =>
+  model.submissions.find((s) => s.submission_id === model.pending) ?? model.submissions.at(-1)
+
+/** 交了就自动结束的（试单、自动开的审查）：没有人要签收。 */
+const selfClosing = ({ task, review_task }: TaskReviewModel) =>
+  review_task !== null || (task.contract.kind === 'delivery' && task.contract.trial !== undefined)
+
+const isWebLink = (ref: string) => /^https?:$/.test(URL.parse(ref)?.protocol ?? '')
+
+const FieldValue: FC<{ field: NormalizedField; plain: boolean }> = ({ field, plain }) => {
+  switch (field.type) {
+    case 'text':
+      return <p className="whitespace-pre-wrap">{field.text}</p>
+    case 'choice':
+      return field.choice
+    case 'number':
+      return String(field.number)
+    case 'evidence':
+      return (
+        <ul className="flex flex-col gap-1">
+          {field.refs.map((r) => (
+            <li key={`${r.kind}:${r.ref}`} className="flex items-start gap-1.5">
+              {r.kind === 'url' && isWebLink(r.ref) && !plain ? (
+                <>
+                  <LinkIcon className="mt-0.5 text-icon" />
+                  <a
+                    href={r.ref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-w-0 rounded-tag underline focus-ring"
+                  >
+                    {r.ref}
+                  </a>
+                </>
+              ) : (
+                <span className="min-w-0">
+                  {EVIDENCE_KIND_LABEL[r.kind]}：{r.ref}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )
+  }
+}
+
+/** 交了什么：结论和各项内容。来自外部的折起来，里面的网址不做成链接。 */
+export const Delivered: FC<{ model: TaskReviewModel; sub: SubmissionView }> = ({ model, sub }) => {
+  const labels = new Map(model.task.deliverable?.spec.fields.map((f) => [f.name, f.label]))
+  return external(
+    model.external,
+    <Card>
+      <CardContent className="flex flex-col gap-3 wrap-anywhere">
+        <p className="whitespace-pre-wrap">{sub.summary}</p>
+        {sub.fields.length > 0 ? (
+          <dl className="flex flex-col gap-3">
+            {sub.fields.map((f) => (
+              <div key={f.name} className="flex flex-col gap-0.5">
+                <dt className="text-note text-muted-foreground">{labels.get(f.name) ?? f.name}</dt>
+                <dd>
+                  <FieldValue field={f} plain={model.external} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+      </CardContent>
+    </Card>,
+  )
+}
+
+const CheckRow: FC<{
+  status: Status
+  children: ReactNode
+  data: Record<`data-${string}`, string | number>
+}> = ({ status, children, data }) => (
+  <li className="flex items-start gap-2" {...data}>
+    <StatusIcon status={status} className="mt-0.5" />
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 wrap-anywhere">
+      {children}
+    </div>
+  </li>
+)
+
+const checkText = (r: CheckResult): string => {
+  if (r.outcome === 'needs_human') return `要你确认：${r.prompt}`
+  if (r.outcome === 'pending') return '自动检查：已安排'
+  if (r.checker === 'required_fields' && r.outcome === 'pass') return '必填的都交了'
+  const label =
+    r.checker === 'hub_probe'
+      ? '自动检查'
+      : Object.hasOwn(CHECKERS, r.checker)
+        ? CHECKERS[r.checker as keyof typeof CHECKERS].label
+        : r.checker
+  return r.outcome === 'pass'
+    ? `${label}：通过`
+    : `${label}：没通过（${r.problems.map((p) => p.message).join('；')}）`
+}
+const CHECK_STATUS: Record<CheckResult['outcome'], Status> = {
+  pass: 'passed',
+  fail: 'not_passed',
+  needs_human: 'waiting',
+  pending: 'pending',
+}
+const EVIDENCE_STATUS: Record<EvidenceModel['outcome'], Status> = {
+  pass: 'passed',
+  fail: 'not_passed',
+  unknown: 'unchecked',
+  pending: 'pending',
+}
+
+/** 为什么要你看；不用你看的写明不用管。已经在平台上同意了的，只说到哪一步了。 */
+const WhyYou: FC<{ model: TaskReviewModel; evidence: EvidenceModel | null }> = ({
+  model,
+  evidence,
+}) => {
+  const reason = signOffReason(model.task.contract, model.task.deliverable)
+  return (
+    <p data-why={reason ?? (model.stage === 'working' ? 'waiting' : 'check')}>
+      {reason !== null
+        ? `${signOffText(reason)}。`
+        : model.stage === 'working'
+          ? '现在不用操作：检查通过就自动完成，没通过或没测成再找你。'
+          : `自动检查${evidence?.text ?? '没有全部通过'}，所以没有自动完成，要你看一下。`}
+    </p>
+  )
+}
+
+/** 平台那边到哪一步了。 */
+const OnPlatform: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) => {
+  const problem = platformSignOffProblem(s)
+  return (
+    <p data-platform-sign-off={s.state} data-agreed={agreedOnPlatform(s)}>
+      {PLATFORM_SIGN_OFF_TEXT[s.state].full(s.platform)}
+      {showsLastRead(s) ? (
+        <>
+          <LastRead status={s} />。
+        </>
+      ) : null}
+      {problem === null ? null : <span data-platform-problem>{problem}。之后会自动再读。</span>}
+    </p>
+  )
+}
+
+/** 检查的结果；待签收的那份另有要你自己核对的规范，和为什么要你看。 */
+export const Checks: FC<{ model: TaskReviewModel; sub: SubmissionView }> = ({ model, sub }) => {
+  const evidence = model.evidence?.submission_id === sub.submission_id ? model.evidence : null
+  const pending = model.pending === sub.submission_id && !selfClosing(model)
+  const norms =
+    pending && model.knowledge?.state === 'ok'
+      ? model.knowledge.norms.filter((n) => n.checked_by === null)
+      : []
+  const checks = (sub.checks ?? [])
+    .filter((r) => !selfClosing(model) || r.outcome !== 'needs_human')
+    // 自动检查已有最新状态（单独一行）时，不再写"已安排"。
+    .filter((r) => evidence === null || r.outcome !== 'pending')
+  const reviewing =
+    pending &&
+    model.reviews
+      ?.find((r) => r.submission_id === sub.submission_id)
+      ?.lines.some((l) => l.kind === 'waiting')
+  return (
+    <>
+      {checks.length + norms.length > 0 || evidence !== null || reviewing ? (
+        <ul className="flex flex-col gap-2">
+          {checks.map((r) => (
+            <CheckRow
+              key={r.index}
+              status={CHECK_STATUS[r.outcome]}
+              data={{ 'data-check': r.checker, 'data-outcome': r.outcome }}
+            >
+              {checkText(r)}
+            </CheckRow>
+          ))}
+          {evidence ? (
+            <CheckRow
+              status={EVIDENCE_STATUS[evidence.outcome]}
+              data={{
+                'data-evidence': evidence.outcome,
+                'data-evidence-attempt': evidence.attempt,
+              }}
+            >
+              自动检查：{evidence.text}（第 {evidence.attempt} 次）
+              {pending ? (
+                <form
+                  method="post"
+                  action={`${taskHref(model.task.id)}/evidence`}
+                  encType="multipart/form-data"
+                  data-form="evidence"
+                >
+                  <Button size="sm">再查一次</Button>
+                </form>
+              ) : null}
+            </CheckRow>
+          ) : null}
+          {norms.map((n) => (
+            <CheckRow key={n.id} status="waiting" data={{ 'data-norm': n.id }}>
+              要你自己核对：{n.text}
+            </CheckRow>
+          ))}
+          {reviewing ? (
+            <CheckRow status="pending" data={{ 'data-review-pending': '' }}>
+              审查还没交，你可以现在签收
+            </CheckRow>
+          ) : null}
+        </ul>
+      ) : null}
+      {pending ? (
+        <div className="flex flex-col gap-1 text-note wrap-anywhere text-muted-foreground">
+          <WhyYou model={model} evidence={evidence} />
+          {model.sign_off ? <OnPlatform status={model.sign_off} /> : null}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
+/** 一份结果单的"交了什么"和"检查"两块；没有检查结果时没有后一块。`level` 按它在页面里的层次写。 */
+export const TaskReview: FC<{ model: TaskReviewModel; sub: SubmissionView; level?: 2 | 3 }> = ({
+  model,
+  sub,
+  level = 2,
+}) => (
+  <>
+    <Section
+      title="交了什么"
+      level={level}
+      data-submission-id={sub.submission_id}
+      data-state={sub.state}
+    >
+      <Delivered model={model} sub={sub} />
+    </Section>
+    {sub.checks?.length || model.pending === sub.submission_id ? (
+      <Section title="检查" level={level} data-section="checks">
+        <Checks model={model} sub={sub} />
+      </Section>
+    ) : null}
+  </>
+)
+
+/**
+ * 签收条；没有要签收的为 null。签收和退回是同一个表单，备注框里的字签收时是备注、退回时是原因。
+ * `fields` 是另外随表单带上的隐藏字段。
+ */
+export function taskSignOff(
+  model: TaskReviewModel,
+  fields: Record<string, string> = {},
+): ReactNode {
+  if (model.pending === null || selfClosing(model)) return null
+  const draft = model.decision?.submission_id === model.pending ? model.decision : null
+  const evidence = model.evidence?.submission_id === model.pending ? model.evidence : null
+  // 自动检查不是"通过"时，签收要另外勾选确认，并带上页面所见的第几次和状态。
+  const unverified = evidence && evidence.outcome !== 'pass' ? evidence : null
+  const href = taskHref(model.task.id)
+  return (
+    <SignOffBar
+      action={`${href}/accept`}
+      returnAction={`${href}/return`}
+      fields={{
+        _submission: model.pending,
+        ...(unverified
+          ? {
+              _evidence_attempt: String(unverified.attempt),
+              _evidence_outcome: unverified.outcome,
+            }
+          : {}),
+        ...fields,
+      }}
+      note={{
+        limit: DECISION_TEXT_MAX,
+        defaultValue: textareaValue(draft?.text ?? ''),
+        error: draft?.problem,
+      }}
+    >
+      {unverified ? (
+        <Checkbox
+          name="_evidence_ack"
+          value="yes"
+          label={`自动检查结果是${unverified.text}，我仍然签收`}
+          help="签收后任务就会完成，之后即使没通过也不会自动重开。"
+        />
+      ) : null}
+    </SignOffBar>
+  )
+}

@@ -261,7 +261,7 @@ export async function outcomeEnv(opts: Parameters<typeof deliveryEnv>[0] = {}) {
     cleanup: () => {
       obs.close()
       rmSync(dir, { recursive: true, force: true })
-      e.cleanup()
+      return e.cleanup()
     },
   }
 }

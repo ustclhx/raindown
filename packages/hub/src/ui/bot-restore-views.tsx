@@ -12,12 +12,13 @@ import {
   botOriginalsHint,
   botRestoreBlockText,
 } from '@raindown/core'
+import { sectionCrumb } from '@raindown/ui'
 import { type FC, Fragment, type ReactNode } from 'react'
 import { RestoreLists } from './bot-list-views.tsx'
 import { BOTS_ANCHOR, botHref, restoreHref, versionHref } from './bot-views.tsx'
 import { DiffLines, type DiffRow } from './kb-review-views.tsx'
-import { AbsoluteTime, Crumbs, Shell } from './page.tsx'
-import { TopBar } from './task-views.tsx'
+import { AbsoluteTime } from './page.tsx'
+import { SitePage } from './shell.tsx'
 import { WebText } from './wording.tsx'
 
 /**
@@ -70,24 +71,22 @@ const RestoreShell: FC<{ model: Common; title: string; children?: ReactNode }> =
   title,
   children,
 }) => (
-  <Shell title={`${title} · ${name} · Raindown`}>
-    <body>
-      <TopBar current="roles" />
-      <main className="task-page bot-page" data-bot-id={id} data-version={commit}>
-        <Crumbs
-          trail={[
-            { label: '角色', href: '/ui/roles' },
-            { label: 'bot 的存档', href: BOTS_ANCHOR },
-            { label: name, href: botHref(id) },
-            { label: '这一版', href: versionHref(id, commit) },
-            { label: '退回' },
-          ]}
-        />
-        <h1>{title}</h1>
-        {children}
-      </main>
-    </body>
-  </Shell>
+  <SitePage
+    current="roles"
+    title="退回"
+    tabTitle={`${title} · ${name}`}
+    crumbs={[
+      sectionCrumb('roles'),
+      { label: 'bot 的存档', href: BOTS_ANCHOR },
+      { label: name, href: botHref(id) },
+      { label: '这一版', href: versionHref(id, commit) },
+    ]}
+  >
+    <div data-legacy="" className="task-page bot-page" data-bot-id={id} data-version={commit}>
+      <h1>{title}</h1>
+      {children}
+    </div>
+  </SitePage>
 )
 
 const BackToBot: FC<{ id: string }> = ({ id }) => (

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { Hono } from 'hono'
 import { diffRows } from '../src/ui/kb-review-views.tsx'
 import { mountKnowledgePages } from '../src/ui/knowledge-routes.tsx'
+import { barePage } from './bare-page.ts'
 import { tidyHtml } from './tidy-html.ts'
 
 test('差异能区分空白、不可见字符与字面转义，长行不截断', () => {
@@ -70,7 +71,12 @@ test('技能编辑不提交名字，保留附加字段和正文首行，再交�
         registeredSecrets: (s) => (mask ? s.replaceAll('新文', '***') : s),
         ledger: { listSuggestions: () => [], dailyReport: () => null },
       },
-      { authed: () => true, sameOrigin: () => true, login: (c) => c.text('login', 401) },
+      {
+        authed: () => true,
+        sameOrigin: () => true,
+        login: (c) => c.text('login', 401),
+        page: barePage,
+      },
     )
     const norm = tidyHtml(await (await app.request('/ui/knowledge/entry/norms/rule/edit')).text())
     expect(/name="deliverables" value="removed" checked/.test(norm)).toBe(true)
@@ -119,7 +125,12 @@ test('未登录时条目是否存在不影响任何知识路由的响应', async
       registeredSecrets: (s) => s,
       ledger: { listSuggestions: () => [], dailyReport: () => null },
     },
-    { authed: () => false, sameOrigin: () => true, login: (c) => c.text('login', 401) },
+    {
+      authed: () => false,
+      sameOrigin: () => true,
+      login: (c) => c.text('login', 401),
+      page: barePage,
+    },
   )
   for (const path of [
     '',
