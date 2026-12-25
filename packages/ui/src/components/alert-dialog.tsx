@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import { AlertDialog as AlertDialogPrimitive } from '@base-ui/react/alert-dialog'
 import { useId } from 'react'
 import { cn } from '../cn.ts'

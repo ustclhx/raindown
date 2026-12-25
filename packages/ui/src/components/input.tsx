@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import { Input as InputPrimitive } from '@base-ui/react/input'
 import { cn } from '../cn.ts'
 import { type ControlProps, useControl, useLimit } from './field.tsx'

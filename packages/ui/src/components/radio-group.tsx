@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import { type ReactNode, useId } from 'react'
 import { cn } from '../cn.ts'
 import { choiceMark, choiceRow } from './checkbox.tsx'

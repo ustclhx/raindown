@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import { cn } from '../cn.ts'
 import { type ControlProps, useControl, useLimit } from './field.tsx'
 import { controlLook } from './input.tsx'

@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import { createContext, type ReactNode, useContext } from 'react'
 import { cn } from '../cn.ts'
 import { Label } from './label.tsx'

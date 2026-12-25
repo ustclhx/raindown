@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import type { LucideIcon } from 'lucide-react'
 import BookOpen from 'lucide-react/icons/book-open'
 import Bot from 'lucide-react/icons/bot'

@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 // @ts-expect-error 这个包没有类型
 import { JSDOM } from 'jsdom'
 

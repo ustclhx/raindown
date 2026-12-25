@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import { Select as SelectPrimitive } from '@base-ui/react/select'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '../cn.ts'

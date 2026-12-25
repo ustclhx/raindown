@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import { CSPProvider } from '@base-ui/react/csp-provider'
 import type { ReactNode } from 'react'
 

@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import { cva } from 'class-variance-authority'
 import type { ReactNode } from 'react'
 import { cn } from '../cn.ts'

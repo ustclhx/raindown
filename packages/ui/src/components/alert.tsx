@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import type { ReactNode } from 'react'
 import { cn } from '../cn.ts'
 import { AlertIcon, DoneIcon, InfoIcon } from '../icons.tsx'

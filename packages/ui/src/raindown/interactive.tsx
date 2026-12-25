@@ -1,4 +1,3 @@
-/** @jsxImportSource react */
 import { type AlertDialogProps, ConfirmDisclosure } from '../components/alert-dialog.tsx'
 import { type ControlProps, useControl } from '../components/field.tsx'
 import { NativeSelect, type NativeSelectProps } from '../components/select.tsx'
