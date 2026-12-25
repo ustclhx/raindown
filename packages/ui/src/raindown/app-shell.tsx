@@ -226,9 +226,10 @@ function Crumbs({ trail, title }: { trail: Crumb[]; title: string }) {
             <BackIcon className="text-icon md:hidden" />
             <a
               href={c.href}
-              className="touch-target truncate rounded-tag text-foreground no-underline focus-ring hover:underline md:text-muted-foreground"
+              className="touch-target min-w-0 rounded-tag text-foreground no-underline focus-ring hover:underline md:text-muted-foreground"
             >
-              {c.label}
+              {/* 截断放在里层：写在链接上会把扩大的点击范围一起裁掉。 */}
+              <span className="block truncate">{c.label}</span>
             </a>
             <ExpandIcon className="hidden text-icon md:block" />
           </li>

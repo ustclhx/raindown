@@ -16,11 +16,12 @@ interface TaskSummary extends DataAttributes {
 }
 
 const problemLook = cn('text-note wrap-anywhere text-destructive')
-/** 整块都能点：链接盖住整张卡片，里面别的链接和按钮在它上面。 */
+/** 整块都能点：链接盖住整张卡片，只有里面别的链接和按钮在它上面（`links-above`）。 */
 const coverLink = cn(
   'text-foreground no-underline focus-ring after:absolute after:inset-0 after:rounded-card',
 )
-const above = cn('relative z-1 flex flex-wrap items-center gap-2 text-note')
+const extra = cn('flex flex-wrap items-center gap-2 text-note')
+const rest = cn('contents links-above')
 
 /** 看板上的一张卡片。标题最多三行。 */
 export function TaskCard({ href, title, meta, problem, children, ...data }: TaskSummary) {
@@ -34,9 +35,11 @@ export function TaskCard({ href, title, meta, problem, children, ...data }: Task
           {title}
         </a>
       </h3>
-      {problem ? <p className={problemLook}>{problem}</p> : null}
-      {meta}
-      {children ? <div className={above}>{children}</div> : null}
+      <div className={rest}>
+        {problem ? <p className={problemLook}>{problem}</p> : null}
+        {meta}
+        {children ? <div className={extra}>{children}</div> : null}
+      </div>
     </article>
   )
 }
@@ -73,9 +76,11 @@ export function TaskRow({ href, title, meta, problem, look, children, ...data }:
           {title}
         </a>
       </h3>
-      {problem ? <p className={problemLook}>{problem}</p> : null}
-      {meta}
-      {children ? <div className={above}>{children}</div> : null}
+      <div className={rest}>
+        {problem ? <p className={problemLook}>{problem}</p> : null}
+        {meta}
+        {children ? <div className={extra}>{children}</div> : null}
+      </div>
     </div>
   )
   if (look.kind === 'list')
@@ -87,7 +92,7 @@ export function TaskRow({ href, title, meta, problem, look, children, ...data }:
         )}
         {...data}
       >
-        <StatusIcon status={look.status} className="mt-0.5" />
+        <StatusIcon status={look.status} alone className="mt-0.5" />
         {text}
       </li>
     )

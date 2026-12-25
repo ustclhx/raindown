@@ -98,7 +98,7 @@ test('签收条：签收和退回是同一个表单的两个按钮，备注框�
       action="/ui/tasks/t1/accept"
       returnAction="/ui/tasks/t1/return"
       fields={{ _submission: 's1' }}
-      note={{ name: '_note', limit: 200, defaultValue: '再看看', error: '写明原因' }}
+      note={{ limit: 200, defaultValue: '再看看', error: '写明原因' }}
     >
       <Checkbox name="checked" label="打开看过了" />
     </SignOffBar>,
@@ -109,6 +109,22 @@ test('签收条：签收和退回是同一个表单的两个按钮，备注框�
   expect(h).toContain('name="_submission" value="s1"')
   expect(h).toMatch(/<textarea[^>]*aria-describedby="sign-off-note-error/)
   expect(h).toContain('>再看看</textarea>')
+  // 两个按钮提交的是同一个字段。
+  expect(h.match(/<textarea/g)).toHaveLength(1)
+  expect(h).toMatch(/<textarea[^>]*name="_note"/)
+})
+
+test('签收条：按钮的字、提示字能换；没给地址的那一侧没有按钮', () => {
+  const buttons = (h: string) => [...h.matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1])
+  const words = { submitLabel: '批准', returnLabel: '驳回' }
+  const note = { limit: 200, placeholder: '备注（驳回时写原因）' }
+  const both = html(<SignOffBar action="/ok" returnAction="/no" {...words} note={note} />)
+  expect(buttons(both)).toEqual(['驳回', '批准'])
+  expect(both).toContain('placeholder="备注（驳回时写原因）"')
+  expect(buttons(html(<SignOffBar action="/ok" note={{ limit: 200 }} />))).toEqual(['签收'])
+  const no = html(<SignOffBar returnAction="/no" {...words} note={note} />)
+  expect(buttons(no)).toEqual(['驳回'])
+  expect(no).toMatch(/<form[^>]* action="\/no"/)
 })
 
 test('没有的内容不占位：标题下一行、名称和值、空页面', () => {
@@ -154,6 +170,7 @@ test('任务卡片和任务行：标题是链接，选中的一条标出来，�
   )
   expect(list).toMatch(/^<ul[^>]*><li/)
   expect(list).toContain('aria-current="true"')
+  expect(list).toContain('role="img" aria-label="进行中"')
   const mine = html(<TaskRow {...one} look={{ kind: 'waiting', reason: '看结果', go: '去看' }} />)
   expect(mine).toContain('看结果')
   expect(mine).toMatch(/<a [^>]*>去看<\/a>/)

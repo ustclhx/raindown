@@ -215,6 +215,14 @@
   }
 }
 
+/* 整块能点的卡片里：别的链接和按钮浮在盖住整块的链接上面，其余的字和空白不挡它。 */
+@utility links-above {
+  & :is(a, button) {
+    position: relative;
+    z-index: 1;
+  }
+}
+
 /* 展开收起自带的三角，Safari 只认后一种写法。 */
 @utility no-marker {
   list-style: none;

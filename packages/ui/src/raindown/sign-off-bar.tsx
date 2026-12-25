@@ -3,16 +3,18 @@ import { Button } from '../components/button.tsx'
 import { Field } from '../components/field.tsx'
 import { Textarea } from '../components/textarea.tsx'
 
-export interface SignOffBarProps {
-  /** 签收提交到哪。 */
-  action: string
-  /** 退回提交到哪；同一个表单，备注框里的字就是退回的原因。 */
-  returnAction: string
+interface SignOffBarBase {
+  /** 主按钮上的字，缺省"签收"；知识审阅和建议写"批准"。 */
+  submitLabel?: string
+  /** 另一个按钮上的字，缺省"退回"；知识审阅和建议写"驳回"。 */
+  returnLabel?: string
   /** 随表单提交的隐藏字段。 */
   fields?: Record<string, string>
+  /** 备注框。两个按钮共用它，提交的字段名固定是 `_note`。 */
   note: {
-    name: string
     limit: number
+    /** 框里的提示字，也是读屏念的名称。缺省"备注（退回时写原因）"。 */
+    placeholder?: string
     defaultValue?: string
     /** 上次提交时哪里没填对。 */
     error?: ReactNode
@@ -21,12 +23,33 @@ export interface SignOffBarProps {
   children?: ReactNode
 }
 
+/** 两个地址至少给一个；没给的那一侧不显示按钮。 */
+export type SignOffBarProps = SignOffBarBase &
+  (
+    | {
+        /** 主按钮（签收）提交到哪。 */
+        action: string
+        /** 另一个按钮（退回）提交到哪；同一个表单，备注框里的字就是退回的原因。 */
+        returnAction?: string
+      }
+    | { action?: undefined; returnAction: string }
+  )
+
 /** 签收条：备注框、退回、签收。放进 `PageBody` 的 `footer`：桌面吸底，手机在底部栏上方。 */
-export function SignOffBar({ action, returnAction, fields, note, children }: SignOffBarProps) {
+export function SignOffBar({
+  action,
+  returnAction,
+  submitLabel = '签收',
+  returnLabel = '退回',
+  fields,
+  note,
+  children,
+}: SignOffBarProps) {
+  const hint = note.placeholder ?? '备注（退回时写原因）'
   return (
     <form
       method="post"
-      action={action}
+      action={action ?? returnAction}
       encType="multipart/form-data"
       data-form="sign-off"
       className="above-tabbar sticky z-10 flex flex-col gap-2 border-t border-border bg-background px-4 py-3 md:px-6"
@@ -38,25 +61,29 @@ export function SignOffBar({ action, returnAction, fields, note, children }: Sig
       <div className="flex max-w-detail flex-col gap-2 sm:flex-row sm:items-end">
         <Field
           id="sign-off-note"
-          label={<span className="sr-only">备注，退回时写原因</span>}
+          label={<span className="sr-only">{hint}</span>}
           error={note.error}
           className="gap-0 sm:flex-1"
         >
           <Textarea
-            name={note.name}
+            name="_note"
             rows={1}
             maxLength={note.limit}
             defaultValue={note.defaultValue}
-            placeholder="备注（退回时写原因）"
+            placeholder={hint}
           />
         </Field>
         <div className="flex gap-2">
-          <Button formAction={returnAction} className="flex-1 sm:flex-none">
-            退回
-          </Button>
-          <Button variant="primary" className="flex-1 sm:flex-none">
-            签收
-          </Button>
+          {returnAction === undefined ? null : (
+            <Button formAction={returnAction} className="flex-1 sm:flex-none">
+              {returnLabel}
+            </Button>
+          )}
+          {action === undefined ? null : (
+            <Button variant="primary" className="flex-1 sm:flex-none">
+              {submitLabel}
+            </Button>
+          )}
         </div>
       </div>
     </form>
