@@ -267,7 +267,7 @@ test.each([
   const busy = renderDailyReport({ ...report, waiting: { ...report.waiting, verifying: 1 } })
   expect(busy).toContain('这一天 Raindown 里没有要特别处理的事')
   expect(busy).toContain(
-    '现在 Raindown 里在等你：等你验收 1 个。bot 平台上有没有事在等你，请到看板看。',
+    '现在 Raindown 里在等你：等你签收 1 个。bot 平台上有没有事在等你，请到看板看。',
   )
 })
 

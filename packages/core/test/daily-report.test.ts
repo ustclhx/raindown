@@ -127,7 +127,7 @@ describe('全部正常', () => {
     expect(reportAllClear(r)).toBe(false)
     const text = renderDailyReport(r)
     expect(text.includes('一切正常')).toBe(false)
-    expect(text).toContain('现在在等你：等你验收 1 个，待批的建议 2 条。')
+    expect(text).toContain('现在在等你：等你签收 1 个，待批的建议 2 条。')
   })
 
   test('在等你的事和全部提醒里等你决定的提醒：只要有一处不为 0，就不写"没有在等你的事"', () => {

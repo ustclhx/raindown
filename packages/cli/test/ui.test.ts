@@ -76,7 +76,7 @@ describe('raindown ui', () => {
     // 没有会话直接访问：只提示登录。
     const direct = await fetch(`${hub.url}/ui`)
     expect(direct.status).toBe(401)
-    expect(await direct.text()).toContain('请运行 raindown ui 登录')
+    expect(await direct.text()).toMatch(/<title>登录 · Raindown<[\s\S]*raindown ui/)
   })
 
   test('--print 只输出链接；AI 身份不能申请登录码', async () => {

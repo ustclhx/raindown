@@ -140,7 +140,7 @@ describe('检查 5：每一页', () => {
     expect(status).toBeLessThan(500)
     if (!/missing|message|login|rejected/.test(name)) expect(status).toBe(200)
     expect(problems(page, html)).toEqual([])
-    if (page.section === '知识') expect(webWordingProblems(html)).toEqual([])
+    expect(webWordingProblems(html)).toEqual([])
   })
 
   test('侧栏和底部栏上等你的数量，和看板"等你"一组的一样；侧栏列出项目', async () => {

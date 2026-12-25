@@ -97,7 +97,7 @@ describe('生效', () => {
     await e.decision('internal/decisions/a', { judge_on: dec(30) })
     await e.fire(21)
     expect(
-      e.outcomeItems().map((i) => [i.state, i.body.includes('没填“预期多久收到一次”')]),
+      e.outcomeItems().map((i) => [i.state, i.body.includes('没填“正常多久收到一次”')]),
     ).toEqual([['open', true]])
     e.pushSource('site', 60)
     await e.fire(22)

@@ -249,10 +249,15 @@ export function mountTaskPages(
       if (message === null) return []
       return [typeof o.path === 'string' && o.path ? `${o.path}：${message}` : message]
     })
+    const friendly = friendlyMessage(error)
     return {
       code: error.code,
-      message: hide(webWording(friendlyMessage(error) ?? leadOf(error.message, problems))),
-      problems: problems.map((p) => hide(webWording(p))),
+      message: hide(webWording(friendly ?? leadOf(error.message, problems))),
+      // 接口按字段核对的问题已经写进说明里，不再列一遍。
+      problems:
+        friendly && error.code === 'invalid_arguments'
+          ? []
+          : problems.map((p) => hide(webWording(p))),
     }
   }
 
@@ -818,7 +823,7 @@ export function mountTaskPages(
             },
           }
         : null
-    // 签收、退回失败时回填的文字只对同一份结果单有效（等你验收的，或已完成、还能退回或撤回的）。
+    // 签收、退回失败时回填的文字只对同一份结果单有效（等你签收的，或已完成、还能退回或撤回的）。
     const draft = extra.decision ?? null
     const decision =
       draft && draft.submission_id === (model.pending ?? model.auto_accepted ?? model.withdrawable)
@@ -1231,7 +1236,8 @@ export function mountTaskPages(
       for (const p of error.details as { field?: string; message?: string }[]) {
         if (typeof p?.message !== 'string') continue
         if (p.field === 'summary') problems.summary.push(p.message)
-        else problems.other.push(p.message)
+        // 页面带上的编号不是使用者填的，由总说明请人刷新。
+        else if (p.field?.startsWith('fields')) problems.other.push(p.message)
       }
     }
     // 保留已填内容；被判为疑似密钥的字段清空，不写回页面。其余文字渲染前仍会再遮蔽一遍。

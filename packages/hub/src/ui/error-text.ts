@@ -113,6 +113,37 @@ const BY_CODE: Record<string, (e: ErrorLike) => string> = {
  */
 export const ROLE_ONLY_CODES = ['too_many_suggestions'] as const
 
+/** 使用者在网页上自己填的内容：接口字段名 → 页面上的叫法。 */
+const FILLED: Record<string, string> = {
+  text: '回复',
+  reason: '理由',
+  note: '备注',
+  goal: '目标',
+  context: '背景',
+  parent: '上级任务',
+  summary: '总结',
+  skills: '技能',
+}
+
+/**
+ * 接口按字段核对没通过（"X 不合法：字段 y：……"）：自己填的写明哪里要改；页面带上的编号这类改不了，
+ * 只请人刷新，不露出接口的字段名。
+ */
+function argumentsText(details: unknown): string {
+  const issues = Array.isArray(details) ? (details as { field?: string; message?: string }[]) : []
+  const lines = issues.flatMap(({ field = '', message = '' }) => {
+    const key = field.split('.')[0] ?? ''
+    const label = Object.hasOwn(FILLED, key) ? FILLED[key] : undefined
+    if (!label) return []
+    if (message.startsWith('缺少必填字段')) return [`请填写${label}`]
+    const detail = message.replace(/^(?:字段 )?[\w.]+：/, '')
+    return [detail.includes(label) ? detail : `${label}：${detail}`]
+  })
+  return lines.length > 0 && lines.length === issues.length
+    ? `这次没有生效：${lines.join('；')}。`
+    : '提交的内容格式不对，这次没有生效。请刷新页面后再试。'
+}
+
 /** 返回中文说明；这个错误码没有登记时返回 null，由调用方沿用服务返回的说明。 */
 export function friendlyMessage(e: ErrorLike): string | null {
   if (e.code === 'workspace_mismatch') {
@@ -123,7 +154,8 @@ export function friendlyMessage(e: ErrorLike): string | null {
   }
   if (e.code === 'invalid_arguments') {
     const reason = (e.details as { reason?: string } | undefined)?.reason
-    return reason === 'too_large' ? '填写的内容太多，超过了一次能提交的上限，请精简后再试。' : null
+    if (reason === 'too_large') return '填写的内容太多，超过了一次能提交的上限，请精简后再试。'
+    return e.message.includes('不合法') ? argumentsText(e.details) : null
   }
   const f = Object.hasOwn(BY_CODE, e.code) ? BY_CODE[e.code] : undefined
   return f ? f(e) : null
