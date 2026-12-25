@@ -844,7 +844,7 @@ const SourceFields: FC<{
 
       <div className="flex flex-col gap-6 without-push:hidden" data-fields="push">
         <fieldset className="flex min-w-0 flex-col gap-2">
-          <legend className="mb-1.5 text-body font-medium">还有哪些角色能写数据</legend>
+          <legend className="mb-1.5 text-body font-medium">还有哪些角色能送数据</legend>
           <p className="text-note text-muted-foreground">
             {all.length === 0
               ? `你本人和接入密钥都能送数据。这个项目里还没有能送数据的角色，要先在角色页给它勾选“${PRINCIPAL_CAPABILITY_TEXT.data_put}”。`
@@ -1350,7 +1350,7 @@ const SettingsSection: FC<{ model: SourcePageModel }> = ({ model }) => {
           method="post"
           action={sourceHref(model.id)}
           encType="multipart/form-data"
-          className="flex max-w-form flex-col items-start gap-6 pt-2"
+          className="flex max-w-form flex-col gap-6 pt-2"
           data-form="source-edit"
         >
           <SourceFields
@@ -1362,7 +1362,7 @@ const SettingsSection: FC<{ model: SourcePageModel }> = ({ model }) => {
           <Quiet data-overwrite-note="">
             保存会用这里填的内容整份替换当前设置；打开本页后如果在命令行或别的页面改过，那些改动会被覆盖。项目和来源不能改，要换请新建一个数据源。
           </Quiet>
-          <Button>保存设置</Button>
+          <Button className="w-fit">保存设置</Button>
         </form>
       </Disclosure>
     </Section>
