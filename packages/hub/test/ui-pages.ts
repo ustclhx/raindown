@@ -275,7 +275,15 @@ export async function pageWorld(port?: number) {
 
   // 任务：待领、等签收、退回过的、问了问题的、托管的、完成的。
   const todo = await o.create({ goal: '写一页新功能的说明' })
-  const review = await o.verifying({ goal: LONG_GOAL })
+  const review = await o.verifying(
+    { goal: LONG_GOAL },
+    {
+      fields: {
+        output: '见共享文档第三节',
+        evidence: ['https://example.test/a', 'https://example.test/b', 'path:docs/report.md'],
+      },
+    },
+  )
   const done = await o.verifying({ goal: '核对十二月的账单' })
   await u.post(`/ui/tasks/${done.task.id}/accept`, { _submission: done.submissionId, _note: '' })
   const returned = await o.verifying({ goal: '改登录页的错误提示' })
