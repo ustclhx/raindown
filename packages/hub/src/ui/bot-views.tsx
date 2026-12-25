@@ -22,10 +22,12 @@ import {
   AlertDialog,
   Button,
   ButtonLink,
-  cn,
+  CopyBlock,
   type DiffRow,
   Disclosure,
   EmptyState,
+  ItemRow,
+  ItemRows,
   KeyValue,
   MetaLine,
   PageBody,
@@ -37,7 +39,7 @@ import {
 } from '@raindown/ui'
 import { type FC, Fragment, type ReactNode } from 'react'
 import { type ListChangeModel, ListChanges, StoredLists } from './bot-list-views.tsx'
-import { Changes, Command, coverLink, Path, Row, Rows } from './bot-parts.tsx'
+import { Changes, Path } from './bot-parts.tsx'
 import { AbsoluteTime, Time } from './page.tsx'
 import { SitePage } from './shell.tsx'
 import { WebText } from './wording.tsx'
@@ -131,37 +133,41 @@ export const BotsSection: FC<{ model: BotsSectionModel; now: number }> = ({ mode
           在终端里运行下面这行，先把三处换成你的：demo-bot 换成英文标识，“示例 bot”换成名字，
           ~/bots/demo-bot 换成它的文件夹。
         </p>
-        <Command>{ADD_COMMAND}</Command>
+        <CopyBlock copy="复制命令">{ADD_COMMAND}</CopyBlock>
       </div>
     ) : null}
     {model.bots.length + model.invalid.length > 0 ? (
-      <Rows>
+      <ItemRows>
         {model.bots.map((b) => (
-          <Row key={b.bot.id} linked data-bot-id={b.bot.id}>
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <a href={botHref(b.bot.id)} className={coverLink}>
-                {b.bot.name}
-              </a>
-              {b.bot.root !== undefined && b.status.failure !== null ? (
-                <p className="text-note text-destructive">
-                  <WebText text={botFailureText(b.status.failure)} />
-                </p>
-              ) : null}
-              <ArchiveTimes bot={b} now={now} />
-            </div>
-            <ArchiveState bot={b} />
-          </Row>
+          <ItemRow
+            key={b.bot.id}
+            data-bot-id={b.bot.id}
+            href={botHref(b.bot.id)}
+            title={b.bot.name}
+            status={<ArchiveState bot={b} />}
+            problem={
+              b.bot.root !== undefined && b.status.failure !== null ? (
+                <WebText text={botFailureText(b.status.failure)} />
+              ) : null
+            }
+            meta={<ArchiveTimes bot={b} now={now} />}
+          />
         ))}
         {model.invalid.map((b) => (
-          <Row key={b.id} data-bot-id={b.id} data-bot-invalid="">
-            <span>{b.id}</span>
-            <p className="text-note text-destructive">
-              这个 bot 的设置读不出来，暂时不能核对：
-              <WebText text={b.message} />
-            </p>
-          </Row>
+          <ItemRow
+            key={b.id}
+            data-bot-id={b.id}
+            data-bot-invalid=""
+            title={b.id}
+            problem={
+              <>
+                这个 bot 的设置读不出来，暂时不能核对：
+                <WebText text={b.message} />
+              </>
+            }
+          />
         ))}
-      </Rows>
+      </ItemRows>
     ) : null}
   </Section>
 )
@@ -348,7 +354,7 @@ const Stored: FC<{ model: BotDetailModel }> = ({ model }) => (
         summary={`${g.title}（${g.files.length} 个文件）`}
         open={g.files.length <= OPEN_FILES}
       >
-        <Rows>
+        <ItemRows>
           {g.files.map((f) => (
             <li key={f.path} className="flex min-w-0 items-baseline gap-4 px-4 py-2">
               <span className="min-w-0 flex-1">
@@ -359,7 +365,7 @@ const Stored: FC<{ model: BotDetailModel }> = ({ model }) => (
               </span>
             </li>
           ))}
-        </Rows>
+        </ItemRows>
       </Disclosure>
     ))}
     {model.lists.length > 0 ? (
@@ -387,19 +393,22 @@ const History: FC<{ model: BotDetailModel }> = ({ model: { bot, history, now } }
               有文件被改坏了，就点进改坏之前的那一版，把它退回到那时的样子。
             </p>
           )}
-          <Rows>
+          <ItemRows>
             {history.versions.map((v, i) => (
-              <Row key={v.commit} linked data-version={v.commit}>
-                <a href={versionHref(id, v.commit)} className={cn(coverLink, 'min-w-0 flex-1')}>
-                  <RestoredFrom version={v} />
-                  {versionText(v, !history.more && i === history.versions.length - 1)}
-                </a>
-                <span className="shrink-0 text-note text-muted-foreground">
-                  <Time iso={v.at} now={now} />
-                </span>
-              </Row>
+              <ItemRow
+                key={v.commit}
+                data-version={v.commit}
+                href={versionHref(id, v.commit)}
+                title={
+                  <>
+                    <RestoredFrom version={v} />
+                    {versionText(v, !history.more && i === history.versions.length - 1)}
+                  </>
+                }
+                meta={<MetaLine time={<Time iso={v.at} now={now} />} />}
+              />
             ))}
-          </Rows>
+          </ItemRows>
         </>
       )}
       {history && (history.older || history.more) ? (
@@ -611,7 +620,7 @@ export const BotVersionPage: FC<{ model: BotVersionModel }> = ({ model }) => {
           在终端里运行下面这行。这一版的全部文件会放进 ~/bot-copy（可以换成别的空文件夹），不会改动
           bot 现在的文件。
         </p>
-        <Command>{`raindown bot export ${id} --version ${version.commit} --to ~/bot-copy`}</Command>
+        <CopyBlock copy="复制命令">{`raindown bot export ${id} --version ${version.commit} --to ~/bot-copy`}</CopyBlock>
       </div>
     </Disclosure>
   )

@@ -135,7 +135,7 @@ describe('看和选', () => {
     )
     // 能补的行跟在"只补缺的行"后面，选中它才露出来。
     expect(card(html, 1)).toMatch(
-      /class="peer"[\s\S]*value="lines"[\s\S]*<fieldset data-lines="" class="hidden [^"]*peer-has-checked:flex/,
+      /data-mark="lines"[\s\S]*<fieldset data-lines="" class="[^"]*without-lines:hidden/,
     )
     expect(card(html, 2)).toContain('放回这个文件')
     expect(card(html, 3)).toContain('value="expand:3"')

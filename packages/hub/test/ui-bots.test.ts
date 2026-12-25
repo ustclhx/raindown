@@ -81,10 +81,12 @@ describe('角色页"bot 的存档"一节', () => {
     expect(['saved-bot', 'skip-bot', 'fail-bot', 'new-bot'].map((id) => stateOf(html, id))).toEqual(
       ['saved', 'partial', 'failed', 'never'],
     )
-    expect(text).toMatch(/3 分钟前 ?核对 · 最近一次有改动是 3 小时前 已存好/)
+    expect(text).toMatch(/已存好 示例 saved-bot 3 分钟前 ?核对 · 最近一次有改动是 3 小时前/)
     expect(text).toMatch(/有文件没存 · 1 个/)
-    expect(text).toMatch(/打不开这个 bot 的文件夹.*上次核对成功是 2 小时前.*没核对成功/)
-    expect(text).toMatch(/还没有存下内容 还没核对过/)
+    expect(text).toMatch(
+      /没核对成功 示例 fail-bot 打不开这个 bot 的文件夹.*上次核对成功是 2 小时前/,
+    )
+    expect(text).toMatch(/还没核对过 示例 new-bot 还没有存下内容/)
     expect(text).toMatch(/broken-bot 这个 bot 的设置读不出来，暂时不能核对：缺少名字/)
     expect(html).toContain('href="/ui/bots/saved-bot"')
     expect(navOf(html).some((n) => n.href.startsWith('/ui/bots'))).toBe(false)

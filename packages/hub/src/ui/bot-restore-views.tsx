@@ -185,7 +185,6 @@ const Choices: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
       />
     )
   }
-  // 第三种单独一组，它后面的行才能只在选中它时露出来；三个同名，仍然只能选一个。
   return (
     <div className="flex min-w-0 flex-col">
       <RadioGroup
@@ -195,19 +194,12 @@ const Choices: FC<{ file: RestoreFileModel }> = ({ file: f }) => {
         options={[
           { value: '', label: '不退回' },
           { value: 'whole', label: '整份换成那一版' },
+          { value: 'lines', label: '只补缺的行，现在的内容都留着', mark: 'lines' },
         ]}
       />
-      <div className="peer">
-        <RadioGroup
-          name={name}
-          legend={<span className="sr-only">或者只补缺的行</span>}
-          defaultValue={f.mode === null ? '' : f.mode}
-          options={[{ value: 'lines', label: '只补缺的行，现在的内容都留着' }]}
-        />
-      </div>
       <fieldset
         data-lines=""
-        className="hidden min-w-0 flex-col gap-2 pt-2 pl-6 peer-has-checked:flex"
+        className="flex min-w-0 flex-col gap-2 pt-2 pl-6 without-lines:hidden"
       >
         <legend className="sr-only">选要补回来的行</legend>
         <LineChoices file={f} />

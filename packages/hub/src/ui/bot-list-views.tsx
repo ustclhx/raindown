@@ -8,9 +8,9 @@ import {
   botListGoneText,
   botListValueText,
 } from '@raindown/core'
-import { cn, type DiffRow, Disclosure, Section } from '@raindown/ui'
+import { CopyBlock, cn, type DiffRow, Disclosure, Section } from '@raindown/ui'
 import type { FC } from 'react'
-import { Changes, Command } from './bot-parts.tsx'
+import { Changes } from './bot-parts.tsx'
 import { WebText } from './wording.tsx'
 
 /**
@@ -111,7 +111,7 @@ export const ListChanges: FC<{ lists: readonly ListChangeModel[]; command: strin
       {rows === null ? (
         <>
           <p className="text-body">内容太多，没有显示。要看全，在终端里运行：</p>
-          <Command>{command}</Command>
+          <CopyBlock copy="复制命令">{command}</CopyBlock>
         </>
       ) : (
         <Changes hunks={rows} label={`平台上的“${change.title}”`} />
