@@ -204,7 +204,7 @@ describe('挂载守卫', () => {
   test('实际挂载的路由与 ENDPOINTS 加公开与网页路由表一一对应', async () => {
     const routes = await startedRoutes()
     expect(registryProblems(routes, ENDPOINTS, PUBLIC_AND_WEB_ROUTES)).toEqual([])
-    // 实际挂载里的 ALL 注册恰好是五条中间件（网络入口的来源检查、认证、令牌管理守卫两条、网页守卫），
+    // 实际挂载里的 ALL 注册恰好是六条中间件（网络入口的来源检查、认证、令牌管理守卫两条、网页守卫、网页的出错页），
     // 按处理器身份去掉，不按 ALL 整类忽略。来源检查在认证之前（add-bot-access D4）。
     // 第 2 节拦住角色读数据的七条已在第 4 节随真实过滤一起删掉（add-role-claims 4.1）。
     const all = routes.filter((r) => r.method === 'ALL')
@@ -214,6 +214,7 @@ describe('挂载守卫', () => {
         'ALL /v1/*',
         'ALL /v1/hub/tokens',
         'ALL /v1/hub/tokens/*',
+        'ALL /ui/*',
         'ALL /ui/*',
       ].sort(),
     )

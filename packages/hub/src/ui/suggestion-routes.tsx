@@ -72,8 +72,16 @@ type Failure = Extract<Result<unknown>, { ok: false }>['error']
 /** 知识的三级在审阅页上的叫法。 */
 const KB_TIER_TEXT = { norm: '规范', internal: '内部知识', skill: '技能' } as const
 
-/** 批准表单认得的项。 */
-const APPROVE_FIELDS = new Set(['assignee', 'deliverable', 'readonly', 'sign_off', 'approval'])
+/** 批准和驳回在同一张表单里，两边都带着这些项；`_note` 是驳回理由，批准时不用。 */
+const TASK_FIELDS = new Set([
+  'assignee',
+  'deliverable',
+  'readonly',
+  'sign_off',
+  'approval',
+  '_note',
+])
+const KB_FIELDS = new Set(['fingerprint', '_note'])
 
 /** 所选角色或约定此刻不成立时的说明：发生了什么、怎么办。 */
 const CANDIDATE_TEXT: Record<string, string> = {
@@ -269,7 +277,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     id: string,
     d: z.infer<typeof suggestionsShowData>,
     status: number,
-    extra: { error: PageError | null; notice: PageError | null },
+    extra: { error: PageError | null; notice: PageError | null; note: string },
   ) => {
     if (d.content.kind !== 'kb_diff') return notFound(c)
     const record = deps.ledger.getSuggestion(id)
@@ -332,6 +340,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           : null,
       notice: extra.notice,
       error: extra.error,
+      note: extra.note,
       now: deps.now(),
     }
     return gate.page(c, <KbReviewPage model={model} />, status)
@@ -348,6 +357,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       changed?: SuggestionPageModel['changed']
       /** 知识修改：这次操作没成的说明（页面顶部）。 */
       notice?: PageError | null
+      /** 没处理成时填回去的驳回理由。 */
+      note?: string | undefined
     } = {},
   ) => {
     if (!suggestionsShowRequest.safeParse(query).success)
@@ -379,6 +390,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       return renderKb(c, id, d, status, {
         error: extra.error ?? null,
         notice: extra.notice ?? null,
+        note: extra.note ?? '',
       })
     }
     const content = d.content
@@ -455,12 +467,14 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           sign_off_fixed: content.task.owner_sign_off === true,
         }
       : null
+    // 只写名字；角色已删除、读不到名字时写标识。
+    const nameOf = (role: string) => names.get(role) ?? role
     const candidate = cand
       ? {
           assignee:
             assigneeOfChoice(cand.assignee) === null
               ? null
-              : `${personLabel(`role:${assigneeOfChoice(cand.assignee)}`, names)}${
+              : `${nameOf(assigneeOfChoice(cand.assignee) ?? '')}${
                   all.find((r) => r.id === assigneeOfChoice(cand.assignee))?.reads_external
                     ? '（能读外部内容，只能接只读任务）'
                     : ''
@@ -505,7 +519,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       state: d.suggestion.state,
       workspace: d.suggestion.workspace,
       project: (await projectNames()).of(d.suggestion.workspace),
-      by: personLabel(`role:${d.suggestion.by}`, names),
+      by: nameOf(d.suggestion.by),
       by_in_scope: d.by_in_scope,
       created_at: d.suggestion.created_at,
       external: d.suggestion.external,
@@ -527,6 +541,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       deliverables,
       changed: extra.changed ?? null,
       error: extra.error ?? null,
+      note: extra.note ?? '',
       now: deps.now(),
     })
     return gate.page(c, <SuggestionPage model={model} />, status)
@@ -566,15 +581,17 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     const id = c.req.param('id') ?? ''
     const record = deps.ledger.getSuggestion(id)
     if (!record) return notFound(c)
+    const note = formValue(form, '_note')
     if (record.payload.kind === 'kb_diff') {
       // 只带页面所见那一份的指纹：批下去的就是看到的那一份（D5）。
-      if ([...form.keys()].some((k) => k !== 'fingerprint')) {
+      if ([...form.keys()].some((k) => !KB_FIELDS.has(k))) {
         return render(c, id, {}, 400, {
           notice: {
             code: 'invalid_arguments',
             message: kbErrorText('approve', 'invalid_arguments'),
             problems: [],
           },
+          note,
         })
       }
       const r = await deps.suggestions.approve(id, {
@@ -587,6 +604,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       if (r.error.code === 'not_found') return notFound(c)
       return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
         notice: kbNotice('approve', r.error),
+        note,
       })
     }
     const assignee = formValue(form, 'assignee') ?? 'none'
@@ -601,8 +619,9 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       readonly: readonly ? 'true' : 'false',
       ...(signOff ? { owner_sign_off: 'true' } : {}),
     }
-    if ([...form.keys()].some((k) => !APPROVE_FIELDS.has(k))) {
+    if ([...form.keys()].some((k) => !TASK_FIELDS.has(k))) {
       return render(c, id, query, 400, {
+        note,
         error: {
           code: 'invalid_arguments',
           message: '表单内容不合法，这次没有批准。请刷新页面后重新操作。',
@@ -613,6 +632,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     // 没有指纹（页面上这一组合本来就不能批）：按这一组合再看一次，原因照实说。
     if (!seen) {
       return render(c, id, query, 409, {
+        note,
         error: {
           code: 'suggestion_changed',
           message: '按现在的建法没法建任务，这次没有批准。请在下方换一个角色或交付约定。',
@@ -627,6 +647,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       seen.owner_sign_off !== signOff
     ) {
       return render(c, id, query, 409, {
+        note,
         error: {
           code: 'suggestion_changed',
           message: '选择和刚才的任务预览不同，没有建任务。请核对更新后的预览再批准。',
@@ -661,18 +682,20 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         titles,
       )
       return render(c, id, query, 409, {
+        note,
         changed: {
           reasons: (reasons.length > 0 ? reasons : ['所选角色或交付约定与打开页面时不一致']).map(
             hide,
           ),
           next: Object.hasOwn(CANDIDATE_TEXT, code)
-            ? '按现在的建法没法建任务，请在下方“换一种建法”另选角色或交付约定，点“按这个重新看”后再批准。'
-            : '下方已更新为最新设置，核对后再点“批准并建任务”。',
+            ? '按现在的建法没法建任务，请在“换一种建法”里另选角色或交付约定，点“按这个重新看”后再批准。'
+            : '下面已经换成最新的设置，核对后再批准。',
         },
       })
     }
     if (code === 'external_reader_limit') {
       return render(c, id, query, statusOf(code, r.error.kind), {
+        note,
         error: {
           code,
           message:
@@ -682,43 +705,36 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       })
     }
     if (code === 'not_found') return notFound(c)
-    return render(c, id, query, statusOf(code, r.error.kind), { error: pageError(r.error) })
+    return render(c, id, query, statusOf(code, r.error.kind), { error: pageError(r.error), note })
   })
 
   write('/suggestions/:id/reject', async (c, form) => {
     const id = c.req.param('id') ?? ''
-    if (!deps.ledger.getSuggestion(id)) return notFound(c)
-    if ([...form.keys()].some((k) => k !== 'reason')) {
-      if (deps.ledger.getSuggestion(id)?.payload.kind === 'kb_diff')
-        return render(c, id, {}, 400, {
-          notice: {
-            code: 'invalid_arguments',
-            message: kbErrorText('reject', 'invalid_arguments'),
-            problems: [],
-          },
-        })
+    const record = deps.ledger.getSuggestion(id)
+    if (!record) return notFound(c)
+    const kb = record.payload.kind === 'kb_diff'
+    const note = formValue(form, '_note') ?? ''
+    const allowed = kb ? KB_FIELDS : TASK_FIELDS
+    if ([...form.keys()].some((k) => !allowed.has(k))) {
+      const code = 'invalid_arguments'
+      const message = kb
+        ? kbErrorText('reject', code)
+        : '表单内容不合法，这次没有驳回。请刷新页面后重新操作。'
       return render(c, id, {}, 400, {
-        error: {
-          code: 'invalid_arguments',
-          message: '表单内容不合法，这次没有驳回。请刷新页面后重新操作。',
-          problems: [],
-        },
+        [kb ? 'notice' : 'error']: { code, message, problems: [] },
+        note,
       })
     }
-    const reason = (formValue(form, 'reason') ?? '').trim()
+    const reason = note.trim()
     const r = await deps.suggestions.reject(id, reason ? { reason } : {})
     if (r.ok) {
       await deps.settle?.()
       return c.redirect(suggestionHref(id), 303)
     }
     if (r.error.code === 'not_found') return notFound(c)
-    if (deps.ledger.getSuggestion(id)?.payload.kind === 'kb_diff') {
-      return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
-        notice: kbNotice('reject', r.error),
-      })
-    }
     return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
-      error: pageError(r.error),
+      ...(kb ? { notice: kbNotice('reject', r.error) } : { error: pageError(r.error) }),
+      note,
     })
   })
 }

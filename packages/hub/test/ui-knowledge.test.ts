@@ -102,7 +102,7 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
       一句话: page.text.includes('批准后立刻生效，之后相关角色都会照着这份内容做事'),
       写明设置在哪: page.text.includes('两条 --- 之间是这条知识的设置'),
       // 页面上只有指纹（隐藏）和驳回理由两项输入：没有能改正文的框。
-      只有指纹与驳回理由: inputs.sort().join(',') === 'fingerprint,reason',
+      只有指纹与驳回理由: inputs.sort().join(',') === '_note,fingerprint',
     })
     const fingerprint = e.hidden(page.html, 'fingerprint')
     const ok = await e.post(`/ui/suggestions/${id}/approve`, { fingerprint })
@@ -149,7 +149,7 @@ describe('审知识修改的状态', () => {
       文件没动: readBrain(e.e, NORM_FILE) === mine,
       仍待批: e.store.getSuggestion(id)?.state === 'pending',
     })
-    const rej = await e.post(`/ui/suggestions/${id}/reject`, { reason: '已经改过了' })
+    const rej = await e.post(`/ui/suggestions/${id}/reject`, { _note: '已经改过了' })
     expect([rej.status, e.store.getSuggestion(id)?.state]).toEqual([303, 'rejected'])
   })
 

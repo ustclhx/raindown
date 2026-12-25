@@ -41,12 +41,6 @@ const OLD_PAGES = [
   'knowledge-review',
   'knowledge-new-rejected',
   'knowledge-approve-rejected',
-  // 2.7
-  'inbox',
-  'suggestion',
-  'login',
-  'suggestion-approve-rejected',
-  'suggestion-reject-rejected',
 ]
 
 const TAB: Record<Section, string> = {
@@ -164,7 +158,7 @@ describe('检查 5：每一页', () => {
         .filter((r) => /^(GET|POST)$/.test(r.method) && r.path.startsWith('/ui'))
         .map((r) => `${r.method} ${r.path}`),
     )
-    const listed = new Set([...NOT_PAGES, ...PAGES.map((p) => p.route)])
+    const listed = new Set([...NOT_PAGES, ...PAGES.flatMap((p) => p.route ?? [])])
     // 漏了：在 ui-pages.ts 的 PAGES 补一行，并配好能打开它的内容；不出整页的写进 NOT_PAGES。
     expect([...mounted].filter((r) => !listed.has(r))).toEqual([])
     expect([...listed].filter((r) => !mounted.has(r))).toEqual([])

@@ -101,11 +101,18 @@ export async function uiEnv(
   if (!value) throw new Error('没有会话 cookie')
   const session = `raindown_ui_session=${value}`
 
-  /** GET 一个页面；`cookie: null` 表示不带会话。 */
-  async function get(path: string, o: { cookie?: string | null; extra?: string } = {}) {
+  /** GET 一个页面；`cookie: null` 表示不带会话；`accept: 'text/html'` 表示浏览器直接打开。 */
+  async function get(
+    path: string,
+    o: { cookie?: string | null; extra?: string; accept?: string } = {},
+  ) {
     const cookies = [o.cookie === null ? null : (o.cookie ?? session), o.extra].filter(Boolean)
     const res = await ui.request(path, {
-      headers: { Host: HOST, ...(cookies.length > 0 ? { Cookie: cookies.join('; ') } : {}) },
+      headers: {
+        Host: HOST,
+        ...(cookies.length > 0 ? { Cookie: cookies.join('; ') } : {}),
+        ...(o.accept ? { Accept: o.accept } : {}),
+      },
     })
     return { res, status: res.status, html: tidyHtml(await res.text()) }
   }
@@ -310,3 +317,29 @@ export function formFields(html: string): Record<string, string | string[]> {
   }
   return out
 }
+
+/** 页面上提交到 `action` 的那张表单（按钮自带地址的也算）；没有为 null。 */
+export function formTo(html: string, action: string): string | null {
+  for (const form of html.match(/<form [\s\S]*?<\/form>/g) ?? []) {
+    const head = form.slice(0, form.indexOf('>'))
+    if (!head.includes('method="post"')) continue
+    if (
+      head.includes(`action="${action}"`) ||
+      form.toLowerCase().includes(`formaction="${action.toLowerCase()}"`)
+    )
+      return form
+  }
+  return null
+}
+
+/** 建议页的批准表单会提交的内容：预览的那一组选择和页面所见的快照；不能批时为 null。 */
+export function approveFields(html: string, id: string): Record<string, string> | null {
+  const form = formTo(html, `/ui/suggestions/${id}/approve`)
+  if (!form) return null
+  const { _note, ...fields } = formFields(form)
+  return fields as Record<string, string>
+}
+
+/** 页面上有没有驳回这条建议的入口。 */
+export const canReject = (html: string, id: string) =>
+  formTo(html, `/ui/suggestions/${id}/reject`) !== null

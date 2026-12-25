@@ -8,7 +8,10 @@ import { stepClock } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 import { crumbsOf, currentOf } from './shell-html.ts'
 import {
+  approveFields as approveFieldsOf,
   boardItem,
+  canReject,
+  formTo,
   HOST,
   LAYOUTS,
   linksIn,
@@ -113,24 +116,9 @@ async function page(e: UiEnv, path: string) {
 const field = (html: string, name: string) =>
   new RegExp(`name="${name}" value="([^"]*)"`).exec(html)?.[1] ?? null
 
-/** 读取批准按钮及同一表单里的实际选择，复选框未勾时不提交。 */
-function approveFields(html: string): Record<string, string> {
-  const at = html.indexOf('data-form="suggestion-approve"')
-  if (at < 0) return {}
-  const form = html.slice(at, html.indexOf('</form>', at))
-  const value = field(form, 'approval')
-  if (!value || !form.includes('formmethod="post"') || !form.includes('/approve"'))
-    throw new Error('批准按钮缺少提交信息')
-  const out: Record<string, string> = { approval: unescapeHtml(value) }
-  for (const key of ['assignee', 'deliverable']) {
-    const options = form.split(`<select id="sg-${key}"`)[1]?.split('</select>')[0]
-    const selected = options?.match(/<option value="([^"]*)" selected/)?.[1]
-    if (!selected) throw new Error('未找到预览的选择')
-    out[key] = unescapeHtml(selected)
-  }
-  if (/<input [^>]*name="readonly"[^>]*checked/.test(form)) out.readonly = 'true'
-  return out
-}
+/** 能批时批准表单会提交的内容；不能批时为空。 */
+const approveFields = (html: string, id: string) => approveFieldsOf(html, id) ?? {}
+const canApprove = (html: string, id: string) => approveFieldsOf(html, id) !== null
 const fingerprint = (f: Record<string, string>) =>
   f.approval ? JSON.parse(f.approval).fingerprint : undefined
 
@@ -182,9 +170,11 @@ describe('建议页', () => {
     const e = await setup()
     const id = await propose(e)
     const p = await page(e, `/ui/suggestions/${id}`)
-    const goalAt = p.html.indexOf(GOAL)
-    const approveAt = p.html.indexOf('data-form="suggestion-approve"')
-    const fields = approveFields(p.html)
+    const goalAt = p.html.indexOf(GOAL, p.html.indexOf('<main'))
+    const approveAt = p.html.indexOf(
+      formTo(p.html, `/ui/suggestions/${id}/approve`) ?? '没有批准表单',
+    )
+    const fields = approveFields(p.html, id)
     checks({
       打开: p.status === 200,
       标题: p.html.includes(' · 建议 · Raindown</title>'),
@@ -193,11 +183,11 @@ describe('建议页', () => {
       全文在前: goalAt > 0 && approveAt > goalAt,
       理由: p.html.includes('最近一周连续失败都是超时'),
       涉及: p.text.includes('配置'),
-      谁提的: p.text.includes('角色 分诊（triage） 提的'),
-      批准后建什么: p.text.includes('执行甲（aa）'),
+      谁提的: p.text.includes('分诊 提的') && !p.text.includes('（triage） 提的'),
+      批准后建什么: /指给谁\s*执行甲\s*交付约定/.test(p.text),
       带指纹: /^[0-9a-f]{64}$/.test(fingerprint(fields) ?? ''),
       指给aa: fields.assignee === 'aa',
-      有驳回: p.html.includes('data-form="suggestion-reject"'),
+      有驳回: canReject(p.html, id),
     })
     const before = tasksNow(e)
     const ok = await e.post(`/ui/suggestions/${id}/approve`, fields)
@@ -208,9 +198,9 @@ describe('建议页', () => {
     checks({
       建了一张: tasksNow(e) === before + 1,
       任务链接回建议: task.html.includes(`data-from-suggestion="${id}"`),
-      建议页已批准: after.html.includes('data-suggestion-state="approved"'),
+      建议页已批准: after.text.includes('已批准，任务已经建好'),
       链接到任务: after.html.includes(`/ui/tasks/${taskId}`),
-      不再有批准: !after.html.includes('data-form="suggestion-approve"'),
+      不再有批准: !canApprove(after.html, id),
     })
   })
 
@@ -218,7 +208,7 @@ describe('建议页', () => {
     const e = await setup()
     const id = await propose(e)
     const opened = await page(e, `/ui/suggestions/${id}`)
-    const seen = approveFields(opened.html)
+    const seen = approveFields(opened.html, id)
     expect(fingerprint(seen)).toBeDefined()
     // 另一个标签页：把执行人 aa 的项目改掉（移出 WS）。
     await editRole(e, 'aa', [OTHER_WS])
@@ -241,7 +231,7 @@ describe('建议页', () => {
     const fresh = await page(e, `/ui/suggestions/${id}`)
     checks({
       写明不能进: fresh.text.includes('所选角色现在不能进这个项目'),
-      没有批准表单: !fresh.html.includes('data-form="suggestion-approve"'),
+      没有批准表单: !canApprove(fresh.html, id),
       原选的角色照写是谁: fresh.text.includes('执行甲（aa） · 现在不能选'),
     })
     const forced = await e.post(`/ui/suggestions/${id}/approve`, {
@@ -255,7 +245,7 @@ describe('建议页', () => {
     })
     // 换一个执行人：重新取指纹后批准成功。
     const other = await page(e, `/ui/suggestions/${id}?assignee=bb&deliverable=general`)
-    const bb = approveFields(other.html)
+    const bb = approveFields(other.html, id)
     checks({ 换人后有指纹: bb.assignee === 'bb' && fingerprint(bb) !== fingerprint(seen) })
     // 旧指纹（aa 那一组）不能拿来批新组合。
     const mixed = await e.post(`/ui/suggestions/${id}/approve`, {
@@ -282,10 +272,10 @@ describe('建议页', () => {
     const id = await propose(e)
     await editRole(e, 'aa', [OTHER_WS])
     const blocked = await page(e, `/ui/suggestions/${id}`)
-    expect(fingerprint(approveFields(blocked.html))).toBeUndefined()
+    expect(fingerprint(approveFields(blocked.html, id))).toBeUndefined()
     await editRole(e, 'aa', [WS, OTHER_WS])
     const back = await page(e, `/ui/suggestions/${id}`)
-    const fields = approveFields(back.html)
+    const fields = approveFields(back.html, id)
     expect(fields.assignee).toBe('aa')
     expect((await e.post(`/ui/suggestions/${id}/approve`, fields)).status).toBe(303)
   })
@@ -294,9 +284,11 @@ describe('建议页', () => {
     const e = await setup()
     const id = await propose(e, FR, { task: { goal: GOAL } })
     const p = await page(e, `/ui/suggestions/${id}`)
-    const details = p.html.indexOf('<details class="external"')
+    const details = p.html.indexOf('data-external="true"')
     const close = p.html.indexOf('</details>', details)
-    const approveAt = p.html.indexOf('data-form="suggestion-approve"')
+    const approveAt = p.html.indexOf(
+      formTo(p.html, `/ui/suggestions/${id}/approve`) ?? '没有批准表单',
+    )
     const board = await page(e, '/ui/board')
     const inbox = await page(e, '/ui/inbox')
     checks({
@@ -319,27 +311,30 @@ describe('建议页', () => {
     const second = await propose(e, TRIAGE, { replaces: first })
     const old = await page(e, `/ui/suggestions/${first}`)
     checks({
-      已取代: old.html.includes('data-suggestion-state="superseded"'),
+      已取代: old.text.includes('角色提了新的建议，这一条不用再处理'),
       指向新的: old.html.includes(`/ui/suggestions/${second}`),
-      不能再批: !old.html.includes('data-form="suggestion-approve"'),
+      不能再批: !canApprove(old.html, first),
     })
     // 提议人被移出项目：仍可批，写明。
     await editRole(e, 'triage', [OTHER_WS])
     const out = await page(e, `/ui/suggestions/${second}`)
     checks({
       写明不在项目: out.text.includes('提议的角色现在不能进这个项目了'),
-      仍能批: out.html.includes('data-form="suggestion-approve"'),
+      仍能批: canApprove(out.html, second),
     })
-    const rejected = await e.post(`/ui/suggestions/${second}/reject`, { reason: '先不改' })
+    const rejected = await e.post(`/ui/suggestions/${second}/reject`, { _note: '先不改' })
     expect(rejected.status).toBe(303)
+    expect(
+      e.store.eventsByPayload('suggestion.rejected', 'id', second).map((x) => x.payload),
+    ).toEqual([{ id: second, reason: '先不改' }])
     const after = await page(e, `/ui/suggestions/${second}`)
     checks({
-      已驳回: after.html.includes('data-suggestion-state="rejected"'),
-      没有驳回入口: !after.html.includes('data-form="suggestion-reject"'),
+      已驳回: after.text.includes('这条建议已驳回'),
+      没有驳回入口: !canReject(after.html, second),
     })
     // 处理过的再批：建议已处理，没建任务。
     const before = tasksNow(e)
-    const again = await e.post(`/ui/suggestions/${second}/approve`, approveFields(out.html))
+    const again = await e.post(`/ui/suggestions/${second}/approve`, approveFields(out.html, second))
     checks({
       再批被拒: again.status === 409,
       写明处理过: visibleText(unescapeHtml(again.html)).includes('已经处理过了'),
@@ -350,7 +345,7 @@ describe('建议页', () => {
   test('跨站提交批准、驳回都被拒且账本不变；正向对照：同源同样的表单生效', async () => {
     const e = await setup()
     const id = await propose(e)
-    const fields = approveFields((await page(e, `/ui/suggestions/${id}`)).html)
+    const fields = approveFields((await page(e, `/ui/suggestions/${id}`)).html, id)
     const events = e.eventCount()
     for (const path of [`/ui/suggestions/${id}/approve`, `/ui/suggestions/${id}/reject`]) {
       const evil = await e.post(path, path.endsWith('approve') ? fields : {}, {
@@ -403,7 +398,7 @@ describe('看板', () => {
         [`${layout} 筛本项目出现`]: inWaiting(mine.html),
       })
     }
-    const fields = approveFields((await page(e, `/ui/suggestions/${id}`)).html)
+    const fields = approveFields((await page(e, `/ui/suggestions/${id}`)).html, id)
     expect((await e.post(`/ui/suggestions/${id}/approve`, fields)).status).toBe(303)
     for (const layout of LAYOUTS) {
       const b = await page(e, `/ui/board?layout=${layout}`)
@@ -612,14 +607,14 @@ test('批准按当前选择复核，未重新预览不能建任务，两个标�
   const e = await setup()
   const id = await propose(e)
   const url = `/ui/suggestions/${id}`
-  const fields = approveFields((await page(e, url)).html)
+  const fields = approveFields((await page(e, url)).html, id)
   const before = tasksNow(e)
   for (const change of [{ assignee: 'bb' }, { readonly: 'true' }, { deliverable: 'other' }]) {
     const stale = await e.post(`${url}/approve`, { ...fields, ...change })
     expect(stale.status).toBe(409)
     expect(tasksNow(e)).toBe(before)
   }
-  const fresh = approveFields((await page(e, `${url}?assignee=bb&readonly=true`)).html)
+  const fresh = approveFields((await page(e, `${url}?assignee=bb&readonly=true`)).html, id)
   expect(fresh.readonly).toBe('true')
   const results = await Promise.all([
     e.post(`${url}/approve`, fresh),
@@ -725,8 +720,9 @@ test('自动化按本地日算已开和未开成，调高上限后不把旧的�
 
 test('预览后角色权限和交付约定变更，批准显示两项变化，不建任务', async () => {
   const e = await setup()
-  const url = `/ui/suggestions/${await propose(e)}`
-  const fields = approveFields((await page(e, url)).html)
+  const id = await propose(e)
+  const url = `/ui/suggestions/${id}`
+  const fields = approveFields((await page(e, url)).html, id)
   const before = tasksNow(e)
   writePrincipal(e.home, 'aa', {
     kind: 'automated',

@@ -57,7 +57,7 @@ const check = ({ phone, name }) => {
   const bar = [...document.querySelectorAll('body nav')].find(
     (el) => getComputedStyle(el).position === 'fixed' && el.checkVisibility(),
   )
-  if (phone && name !== 'login' && !bar) out.push('手机上没有底部栏')
+  if (phone && !name.startsWith('login') && !bar) out.push('手机上没有底部栏')
   if (bar) {
     scrollTo(0, root.scrollHeight)
     const last = document.querySelector('main')?.getBoundingClientRect().bottom ?? 0

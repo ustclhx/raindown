@@ -1020,7 +1020,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
       条目不显示来源行: !visibleText(card).includes('来源：'),
       条目有去任务页处理: /data-pick-link="task"[^>]*>\s*去任务页处理/.test(card),
       条目不再列任务页一行: !card.includes('打开这张任务'),
-      角色链接用名字: /data-pick-link="role"[^>]*>\s*角色 角色 aa（aa）的角色页/.test(card),
+      角色链接用名字: /data-pick-link="role"[^>]*>角色 aa的角色页<\/a>/.test(card),
       写进入待领: visibleText(card).includes('进入待领时起等了 1 分钟，一直没人来领。'),
     })
     expect((await web.post('/ui/roles/aa/remove')).status).toBe(303)
