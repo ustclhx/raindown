@@ -37,6 +37,7 @@ import {
   USER_ACTOR,
   WITHDRAW_LIMITS_TEXT,
 } from '@raindown/core'
+import { sectionCrumb } from '@raindown/ui'
 import { type FC, Fragment } from 'react'
 import { FIELD_PREFIX } from './forms.ts'
 import {
@@ -46,9 +47,10 @@ import {
   type TaskSuggestionLine,
   TaskSuggestions,
 } from './outcome-views.tsx'
-import { AbsoluteTime, kbEntryHref, REASON_LABEL, Shell, Snippet, Time } from './page.tsx'
+import { AbsoluteTime, kbEntryHref, REASON_LABEL, Snippet, Time } from './page.tsx'
 import { type TaskProgress, TaskProgressSection } from './progress-views.tsx'
 import { textareaValue } from './render.ts'
+import { SitePage } from './shell.tsx'
 import {
   confirmationLabel,
   ErrorBanner,
@@ -62,7 +64,6 @@ import {
   type RoleNames,
   stateText,
   submitterLabel,
-  TopBar,
   taskHref,
 } from './task-shared.tsx'
 import type { ManagedResult, StoryEntry } from './task-story.ts'
@@ -2039,112 +2040,115 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
     </>
   ) : null
   return (
-    <Shell title={`${short} · Raindown`}>
-      <body>
-        <TopBar />
-        <main className="task-page" data-task-id={task.id} data-kind={task.contract.kind}>
-          <ErrorBanner error={model.error} />
-          {model.voided_now ? (
-            <p className="page-notice" role="status" data-voided={model.voided_now}>
-              已换手。原结果单 {model.voided_now} 已作废，不能再签收或退回。
-            </p>
-          ) : null}
-          <h1 className="goal">{goal}</h1>
-          <p className="sid">
-            <code>{task.id}</code>
-            {model.readonly ? (
-              <span className="tag" data-badge="readonly">
-                只读
-              </span>
-            ) : null}
-            {model.external ? (
-              <span className="tag external" data-external="true">
-                含外部内容
-              </span>
-            ) : null}
+    <SitePage
+      current="board"
+      title={short}
+      crumbs={[sectionCrumb('board')]}
+      project={task.workspace}
+    >
+      <div
+        data-legacy=""
+        className="task-page"
+        data-task-id={task.id}
+        data-kind={task.contract.kind}
+      >
+        <ErrorBanner error={model.error} />
+        {model.voided_now ? (
+          <p className="page-notice" role="status" data-voided={model.voided_now}>
+            已换手。原结果单 {model.voided_now} 已作废，不能再签收或退回。
           </p>
+        ) : null}
+        <h1 className="goal">{goal}</h1>
+        <p className="sid">
+          <code>{task.id}</code>
           {model.readonly ? (
-            <p className="help readonly-note" data-readonly-note>
-              只能通过 Raindown 查看、记录和交结果单；管不到工具直接改本机文件。
+            <span className="tag" data-badge="readonly">
+              只读
+            </span>
+          ) : null}
+          {model.external ? (
+            <span className="tag external" data-external="true">
+              含外部内容
+            </span>
+          ) : null}
+        </p>
+        {model.readonly ? (
+          <p className="help readonly-note" data-readonly-note>
+            只能通过 Raindown 查看、记录和交结果单；管不到工具直接改本机文件。
+          </p>
+        ) : null}
+        <Contract model={model} />
+        {model.knowledge ? <TaskKnowledge k={model.knowledge} /> : null}
+        <RecordRows model={model} />
+        <Blocked
+          info={model.blocked}
+          dueAt={model.claims.at(-1)?.due_at ?? null}
+          external={model.external}
+        />
+        <ResumedNotice model={model} />
+        <ReturnedNotice model={model} />
+        {model.progress ? <TaskProgressSection progress={model.progress} now={now} /> : null}
+        <PickupOverdue model={model} />
+        {model.holder_ineligible ? (
+          <p className="page-notice" role="status" data-holder-ineligible={model.holder_ineligible}>
+            当前角色已不能继续处理这张任务，请在下方接管或转给别的角色。
+          </p>
+        ) : null}
+        <ManagedResultView model={model} />
+        {review ? (
+          <section data-section="pr-review">
+            <h2>{review.verdict === 'approve' ? '审查通过' : '审查要求修改'}</h2>
+            <p>
+              审查的提交 <code>{review.reviewed_sha}</code>
             </p>
-          ) : null}
-          <Contract model={model} />
-          {model.knowledge ? <TaskKnowledge k={model.knowledge} /> : null}
-          <RecordRows model={model} />
-          <Blocked
-            info={model.blocked}
-            dueAt={model.claims.at(-1)?.due_at ?? null}
-            external={model.external}
-          />
-          <ResumedNotice model={model} />
-          <ReturnedNotice model={model} />
-          {model.progress ? <TaskProgressSection progress={model.progress} now={now} /> : null}
-          <PickupOverdue model={model} />
-          {model.holder_ineligible ? (
-            <p
-              className="page-notice"
-              role="status"
-              data-holder-ineligible={model.holder_ineligible}
-            >
-              当前角色已不能继续处理这张任务，请在下方接管或转给别的角色。
-            </p>
-          ) : null}
-          <ManagedResultView model={model} />
-          {review ? (
-            <section data-section="pr-review">
-              <h2>{review.verdict === 'approve' ? '审查通过' : '审查要求修改'}</h2>
-              <p>
-                审查的提交 <code>{review.reviewed_sha}</code>
-              </p>
-              {review.blocking.length ? (
-                <ul>
-                  {review.blocking.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              ) : null}
-              {review.notes ? <p>{review.notes}</p> : null}
-            </section>
-          ) : null}
-          {model.review_task ? <ReviewTaskNotice info={model.review_task} /> : null}
-          {model.role_created ? (
-            <p className="page-notice" role="status" data-role-created={model.role_created}>
-              这张任务是{personLabel(`role:${model.role_created}`, model.names)}
-              建的，不是你本人建的：Raindown 不会通知指给的角色，到时间没人领也不会转给你。
-            </p>
-          ) : null}
-          {delivery ? (
-            reviewFirst ? (
-              <>
-                <Submissions model={model} anchor />
-                <Reviews model={model} />
-                <Actions model={model} anchor={false} />
-                <Observations model={model} />
-                {links}
-                <Deliverable task={task} selfClosing={selfClosing(model)} />
-                <Claims model={model} />
-              </>
-            ) : (
-              <>
-                <Actions model={model} anchor={model.overdue === null} />
-                <Observations model={model} />
-                {links}
-                <Deliverable task={task} selfClosing={selfClosing(model)} />
-                <Claims model={model} />
-                <Submissions model={model} anchor={false} />
-                <Reviews model={model} />
-              </>
-            )
+            {review.blocking.length ? (
+              <ul>
+                {review.blocking.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            ) : null}
+            {review.notes ? <p>{review.notes}</p> : null}
+          </section>
+        ) : null}
+        {model.review_task ? <ReviewTaskNotice info={model.review_task} /> : null}
+        {model.role_created ? (
+          <p className="page-notice" role="status" data-role-created={model.role_created}>
+            这张任务是{personLabel(`role:${model.role_created}`, model.names)}
+            建的，不是你本人建的：Raindown 不会通知指给的角色，到时间没人领也不会转给你。
+          </p>
+        ) : null}
+        {delivery ? (
+          reviewFirst ? (
+            <>
+              <Submissions model={model} anchor />
+              <Reviews model={model} />
+              <Actions model={model} anchor={false} />
+              <Observations model={model} />
+              {links}
+              <Deliverable task={task} selfClosing={selfClosing(model)} />
+              <Claims model={model} />
+            </>
           ) : (
             <>
-              <ManagedActions model={model} />
-              <ManagedStory model={model} />
+              <Actions model={model} anchor={model.overdue === null} />
+              <Observations model={model} />
+              {links}
+              <Deliverable task={task} selfClosing={selfClosing(model)} />
+              <Claims model={model} />
+              <Submissions model={model} anchor={false} />
+              <Reviews model={model} />
             </>
-          )}
-          {delivery ? null : links}
-          {delivery ? null : <RunDetails model={model} />}
-        </main>
-      </body>
-    </Shell>
+          )
+        ) : (
+          <>
+            <ManagedActions model={model} />
+            <ManagedStory model={model} />
+          </>
+        )}
+        {delivery ? null : links}
+        {delivery ? null : <RunDetails model={model} />}
+      </div>
+    </SitePage>
   )
 }

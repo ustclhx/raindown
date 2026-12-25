@@ -91,6 +91,7 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/projects',
   'GET /ui/projects/:id',
   'GET /ui/projects/:id/sources/new',
+  'GET /ui/reports',
   'GET /ui/reports/:date',
   'POST /ui/projects/:id/sources',
   'GET /ui/sources/:id',

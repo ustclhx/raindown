@@ -1,5 +1,9 @@
-/* 网页样式（"全部提醒"页起于 add-m1-inbox 6.1）。系统字体，不加载外部资源；明暗两套配色。 */
+/* 旧页面的样式，按 redesign-web-ui 第 2 组的分工分段：换完自己那几页，整段删掉。
+   每段后面的盖过前面的，次序别动。这里不再加新样式。 */
 
+/* ========== 公共：不止一项用到的。各项都换完后在 3.1 删 ========== */
+
+/* 网页样式（"全部提醒"页起于 add-m1-inbox 6.1）。系统字体，不加载外部资源；明暗两套配色。 */
 :root {
   color-scheme: light dark;
   --bg: #f5f6f8;
@@ -80,233 +84,17 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 新外壳里的旧内容 */
+[data-legacy] {
+  padding-top: 16px;
+  color: var(--text);
+  font: 14px / 1.55 var(--font);
+}
+
 button,
 textarea {
   font: inherit;
   color: inherit;
-}
-
-.sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-
-/* 顶栏 */
-
-.top {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 14px 20px 10px;
-  padding-top: max(14px, env(safe-area-inset-top));
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: saturate(1.4) blur(10px);
-  -webkit-backdrop-filter: saturate(1.4) blur(10px);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.brand {
-  color: inherit;
-  text-decoration: none;
-}
-
-.brand-name {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-}
-
-.logo {
-  display: inline-block;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: var(--accent) url("/ui/static/icon.svg") center / cover no-repeat;
-}
-
-.logo.big {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-}
-
-.tools {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.tools form {
-  margin: 0;
-}
-
-.sync {
-  color: var(--faint);
-  font-size: 12px;
-  margin-right: 4px;
-}
-
-.sync.is-error {
-  color: var(--danger);
-}
-
-/* 主体与级别导航 */
-
-.board {
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 0 20px 48px;
-  padding-bottom: max(48px, env(safe-area-inset-bottom));
-}
-
-.inbox-title {
-  max-width: 880px;
-  margin: 16px auto 0;
-  padding: 0 20px;
-  font-size: 20px;
-}
-
-.levels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 2px 0 18px;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text);
-  text-decoration: none;
-  font-size: 13px;
-}
-
-.chip b {
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-
-.chip .dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--lvl);
-}
-
-.chip.zero {
-  color: var(--faint);
-}
-
-.chip.zero .dot {
-  background: var(--border-strong);
-}
-
-.chip.lvl-interrupt:not(.zero) {
-  border-color: var(--int-border);
-  background: var(--int-bg);
-  color: var(--int);
-}
-
-.lvl-interrupt {
-  --lvl: var(--int);
-}
-
-.lvl-decide {
-  --lvl: var(--dec);
-}
-
-.lvl-digest {
-  --lvl: var(--dig);
-}
-
-/* 分组 */
-
-.group {
-  margin: 0 0 26px;
-}
-
-.group h2 {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--lvl, var(--muted));
-}
-
-.group h2 .hint {
-  color: var(--faint);
-  font-weight: 500;
-  font-size: 12px;
-}
-
-.group h2 .count {
-  margin-left: auto;
-  color: var(--faint);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.group.lvl-interrupt h2 {
-  font-size: 14px;
-}
-
-/* 卡片 */
-
-.card {
-  position: relative;
-  margin: 0 0 10px;
-  padding: 13px 16px 13px 18px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow);
-  overflow: hidden;
-  transition:
-    opacity 0.2s ease,
-    transform 0.2s ease;
-}
-
-.card::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 4px;
-  background: var(--lvl);
-}
-
-.card.lvl-interrupt {
-  border-color: var(--int-border);
-  background: linear-gradient(var(--int-bg), var(--surface) 140px);
-  box-shadow: var(--shadow-int);
-}
-
-.card.lvl-digest::before {
-  width: 3px;
-  opacity: 0.6;
 }
 
 .meta {
@@ -350,29 +138,6 @@ textarea {
   font-weight: 620;
   line-height: 1.4;
   overflow-wrap: anywhere;
-}
-
-.lvl-interrupt .title {
-  font-size: 16.5px;
-}
-
-/* 正文太长时停在整行处，里面可以滚动。末行不再露半截，所以滚动条要一直看得见，免得以为到底了。 */
-.body {
-  margin: 6px 0 0;
-  max-height: 11lh;
-  overflow: auto;
-  color: var(--text);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.body::-webkit-scrollbar {
-  width: 6px;
-}
-
-.body::-webkit-scrollbar-thumb {
-  border-radius: 3px;
-  background: var(--border-strong);
 }
 
 .snippet {
@@ -421,22 +186,11 @@ textarea {
 }
 
 /* 按钮 */
-
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
-}
-
-.actions .push {
-  margin-left: auto;
-}
-
-/* 没人来领的正文只有几行，整段显示，手机上也不出现内层滚动条。 */
-.body.pick-body {
-  max-height: none;
-  overflow: visible;
 }
 
 .btn {
@@ -492,17 +246,6 @@ textarea:focus-visible,
   background: var(--danger-bg);
 }
 
-.btn.ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-}
-
-.btn.ghost:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
 .btn.small {
   min-height: 30px;
   padding: 0 10px;
@@ -514,164 +257,10 @@ textarea:focus-visible,
   cursor: default;
 }
 
-.btn.is-busy {
-  opacity: 1;
-}
-
-.btn.is-busy::before {
-  content: "";
-  width: 12px;
-  height: 12px;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-}
-
 @keyframes spin {
   to {
     transform: rotate(360deg);
   }
-}
-
-/* 只有"忽略"时收紧，不占一整行大按钮的高度。 */
-.actions.only-dismiss {
-  margin-top: 2px;
-}
-
-.actions.only-dismiss .btn {
-  min-height: 28px;
-  padding: 0 10px;
-  font-size: 13px;
-}
-
-/* 回复 */
-
-.reply {
-  margin-top: 10px;
-}
-
-.reply[hidden] {
-  display: none;
-}
-
-/* 提问的选项 */
-.options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.reply textarea {
-  display: block;
-  width: 100%;
-  min-height: 76px;
-  padding: 9px 11px;
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  background: var(--surface);
-  resize: vertical;
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.reply-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.card.is-replying .actions {
-  display: none;
-}
-
-/* 卡片状态 */
-
-.status {
-  margin: 8px 0 0;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.status:empty {
-  display: none;
-}
-
-.card.is-error .status {
-  color: var(--danger);
-}
-
-.card.is-done {
-  opacity: 0.62;
-}
-
-.card.is-done .status {
-  color: var(--ok);
-  font-weight: 560;
-}
-
-.card.is-done .actions,
-.card.is-done .reply {
-  display: none;
-}
-
-.card.is-leaving {
-  opacity: 0;
-  transform: translateX(12px);
-}
-
-.card.waiting {
-  padding-top: 10px;
-  padding-bottom: 10px;
-  border-style: dashed;
-  background: transparent;
-  box-shadow: none;
-}
-
-.card.waiting::before {
-  opacity: 0.35;
-}
-
-.card.waiting .title {
-  font-size: 14px;
-  color: var(--muted);
-}
-
-.card.waiting .note {
-  margin: 4px 0 0;
-  color: var(--ok);
-  font-size: 12.5px;
-}
-
-.group.waiting-group h2 {
-  color: var(--muted);
-}
-
-/* 空状态与登录页 */
-
-.empty {
-  padding: 56px 16px;
-  text-align: center;
-  color: var(--muted);
-}
-
-.empty-title {
-  margin: 0 0 6px;
-  color: var(--text);
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.empty p {
-  margin: 0;
-}
-
-body.center {
-  display: grid;
-  min-height: 100vh;
-  place-items: center;
-  padding: 16px;
 }
 
 .login {
@@ -708,97 +297,6 @@ body.center {
   color: var(--faint);
 }
 
-/* 页头导航（项目、看板、角色、知识） */
-
-.site-nav {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 8px;
-}
-
-.site-nav a {
-  padding: 5px 11px;
-  border-radius: 8px;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 560;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.site-nav a:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.site-nav a[aria-current="page"] {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-}
-
-.top .tools {
-  margin-left: auto;
-}
-
-/* 每一列一个主色 */
-
-.col-waiting_you {
-  --col: var(--int);
-}
-
-.col-todo {
-  --col: var(--dec);
-}
-
-.col-doing {
-  --col: var(--accent);
-}
-
-.col-done {
-  --col: var(--ok);
-}
-
-body.wide .top {
-  max-width: 1280px;
-}
-
-.board-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 2px 20px 14px;
-}
-
-.layout-switch {
-  display: inline-flex;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-2);
-}
-
-.layout-switch a {
-  padding: 4px 14px;
-  border-radius: 7px;
-  color: var(--muted);
-  font-size: 13px;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.layout-switch a[aria-current="true"] {
-  background: var(--surface);
-  color: var(--text);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--border-strong);
-}
-
 .board-filter {
   display: flex;
   flex-wrap: wrap;
@@ -823,13 +321,6 @@ body.wide .top {
   font-weight: 600;
 }
 
-.board-tasks {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 0 20px 48px;
-  padding-bottom: max(48px, env(safe-area-inset-bottom));
-}
-
 .empty-note {
   margin: 0;
   color: var(--muted);
@@ -837,7 +328,6 @@ body.wide .top {
 }
 
 /* 看板卡片 */
-
 .task-card {
   position: relative;
   min-width: 0;
@@ -847,18 +337,6 @@ body.wide .top {
   border-radius: 8px;
   background: var(--surface);
   box-shadow: var(--shadow);
-}
-
-.task-card.col-waiting_you {
-  border-left: 3px solid var(--int);
-}
-
-.board-tasks .task-card .title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 580;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
 }
 
 .task-card .title a {
@@ -894,11 +372,6 @@ body.wide .top {
   color: var(--danger);
 }
 
-.task-card .meta .stage {
-  color: var(--col);
-  font-weight: 600;
-}
-
 .task-card .meta .who {
   overflow-wrap: anywhere;
 }
@@ -908,49 +381,7 @@ body.wide .top {
   color: var(--muted);
 }
 
-.task-card.col-todo .meta .stage {
-  color: var(--dec-text);
-}
-
-.board-tasks .board-group h2 {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.board-tasks .board-group h2::before {
-  content: "";
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--col);
-}
-
-.board-tasks .board-group h2 .count {
-  color: var(--muted);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-/* "等你"一组页头的"全部提醒（n）"：靠右，链接色 */
-.board-tasks .board-group h2 .group-link {
-  margin-left: auto;
-  color: var(--accent);
-  font-weight: 500;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.board-tasks .board-group h2 .group-link:hover {
-  text-decoration: underline;
-}
-
 /* bot 平台上的事：单独的卡片、收进任务卡片里的一行、最上面的提示 */
-
 .progress-notices {
   max-width: 1280px;
   margin: 0 auto;
@@ -1002,13 +433,6 @@ body.wide .top {
   line-clamp: 2;
 }
 
-.more-done > summary {
-  padding: 6px 14px;
-  color: var(--accent);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-
 .progress-go {
   color: var(--int);
   font-weight: 600;
@@ -1056,178 +480,6 @@ body.wide .top {
   overflow-wrap: anywhere;
 }
 
-.layout-list .task-card.kind-progress,
-.layout-list .task-card:has(> .progress-line) {
-  flex-wrap: wrap;
-}
-
-.layout-list .task-card.kind-progress > :not(.title, .meta),
-.layout-list .task-card > .progress-line {
-  flex: 0 0 100%;
-  min-width: 0;
-  margin-top: 0;
-}
-
-/* 四列：窄屏整体横向滚动 */
-
-.layout-columns {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(240px, 1fr));
-  gap: 14px;
-  align-items: start;
-  overflow-x: auto;
-}
-
-.layout-columns .board-group {
-  min-width: 0;
-}
-
-/* 按项目：一个项目一行，行内四格；窄屏每行内横向滚动 */
-
-.project-row {
-  margin: 0 0 18px;
-}
-
-.project-name {
-  margin: 0 0 8px;
-  font-size: 14px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-
-.project-groups {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(220px, 1fr));
-  gap: 10px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-}
-
-.project-groups .board-group {
-  min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--surface) 55%, transparent);
-}
-
-.board-tasks .project-groups .board-group h2 {
-  font-size: 12px;
-}
-
-.project-groups .task-card {
-  padding: 8px 10px;
-}
-
-.project-groups .task-card:last-child {
-  margin-bottom: 0;
-}
-
-.project-groups .task-card .meta .ws {
-  display: none;
-}
-
-/* 清单：等你置顶成醒目的一块，其余一行一条 */
-
-.layout-list {
-  max-width: 880px;
-}
-
-.layout-list .board-group {
-  margin: 0 0 14px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.board-tasks.layout-list .board-group h2 {
-  margin: 0;
-  padding: 7px 14px;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
-}
-
-.layout-list .board-group .empty-note {
-  padding: 9px 14px;
-}
-
-.layout-list .board-group.col-waiting_you {
-  border-color: var(--int-border);
-  background: var(--int-bg);
-  box-shadow: var(--shadow-int);
-}
-
-.layout-list .board-group.col-waiting_you h2 {
-  background: transparent;
-  border-bottom-color: var(--int-border);
-  color: var(--int);
-}
-
-/* 没有任务的分组收成一条窄条，不占版面 */
-.layout-list .board-group:has(> .empty-note) {
-  border-color: var(--border);
-  background: var(--surface);
-  box-shadow: none;
-}
-
-.layout-list .board-group:has(> .empty-note) h2 {
-  border-bottom: 0;
-  background: transparent;
-  color: var(--muted);
-}
-
-.layout-list .board-group > .empty-note {
-  display: none;
-}
-
-body:has(.layout-list) .board-tools,
-body:has(.layout-list) .progress-notices,
-body:has(.layout-list) .top {
-  max-width: 880px;
-}
-
-.layout-list .task-card {
-  display: flex;
-  align-items: center;
-  gap: 6px 14px;
-  margin: 0;
-  padding: 9px 14px;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.layout-list .task-card:last-child {
-  border-bottom: 0;
-}
-
-.layout-list .board-group.col-waiting_you .task-card {
-  margin: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--int);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.layout-list .task-card .title {
-  flex: 1 1 220px;
-  min-width: 0;
-}
-
-.layout-list .task-card .meta {
-  flex: 0 1 auto;
-  margin-top: 0;
-  justify-content: flex-end;
-}
-
-.layout-list .task-card .btn {
-  flex: none;
-}
-
 .task-form {
   display: flex;
   flex-direction: column;
@@ -1265,7 +517,6 @@ body:has(.layout-list) .top {
 }
 
 /* 任务页与新建页 */
-
 .task-page {
   max-width: 880px;
   margin: 0 auto;
@@ -1362,15 +613,6 @@ body:has(.layout-list) .top {
   overflow-wrap: anywhere;
 }
 
-.task-page .evidence {
-  margin: 0;
-}
-
-.task-page > .blocked {
-  border-color: var(--int-border);
-  background: var(--int-bg);
-}
-
 .task-page > .actions[data-section],
 .task-page :where(details.external) > .actions[data-section] {
   display: block;
@@ -1390,59 +632,6 @@ body:has(.layout-list) .top {
 .task-page .actions > .task-form {
   padding-top: 12px;
   border-top: 1px solid var(--border);
-}
-
-.task-page .submission {
-  margin: 0 0 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-
-.task-page .submission[data-state="accepted"] {
-  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
-}
-
-.task-page .submission[data-state="returned"] {
-  border-color: color-mix(in srgb, var(--dec) 50%, var(--border));
-}
-
-.task-page .submission .meta {
-  display: block;
-  margin: 4px 0;
-}
-
-.task-page .submission .meta time {
-  margin-left: 0;
-  color: var(--muted);
-}
-
-.task-page .checks {
-  padding-left: 0;
-  color: var(--muted);
-  font-size: 13px;
-  list-style: none;
-}
-
-.task-page .checks [data-outcome="pass"] {
-  color: var(--ok);
-}
-
-.task-page .checks [data-outcome="fail"] {
-  color: var(--danger);
-}
-
-.task-page .decision {
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.task-page .observation,
-.task-page .spec-fields,
-.task-page .spec-checks {
-  color: var(--muted);
-  font-size: 13px;
 }
 
 .form-field {
@@ -1532,17 +721,6 @@ body:has(.layout-list) .top {
   padding-left: 18px;
 }
 
-.page-error .error-code {
-  margin-top: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.page-error .error-code code {
-  color: inherit;
-}
-
 .task-page a:not(.btn),
 .login a:not(.btn) {
   color: var(--accent);
@@ -1557,43 +735,8 @@ a.btn {
   color: var(--accent-text);
 }
 
-/* 卡片标题最多三行；卡片上的"去处理" */
-
-.board-tasks .task-card .title {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-}
-
 .task-card > a.btn {
   margin-top: 8px;
-}
-
-.board-tasks.layout-list .task-card > a.btn {
-  margin-top: 0;
-}
-
-.board-empty {
-  padding: 4px 0 14px;
-  font-size: 14px;
-}
-
-/* 等你签收、平台那边也在问的卡片：说明单占一行，"去处理"和别的卡片一样留在右边 */
-@media (min-width: 601px) {
-  .board-tasks.layout-list .task-card:has(> [data-platform-sign-off]) {
-    display: grid;
-    grid-template-columns: minmax(220px, 1fr) auto auto;
-  }
-
-  .board-tasks.layout-list .task-card:has(> [data-platform-sign-off]) > .progress-line {
-    grid-column: 1 / -1;
-  }
-
-  .board-tasks.layout-list .task-card:has(> [data-platform-sign-off]) > a.btn {
-    grid-area: 1 / 3;
-  }
 }
 
 .task-page .actions > .task-form + [data-platform-sign-off] {
@@ -1601,7 +744,6 @@ a.btn {
 }
 
 /* 取消任务：折叠起来，点开才出现确认按钮 */
-
 .task-page details.cancel-task {
   margin-top: 16px;
   padding-top: 10px;
@@ -1630,13 +772,7 @@ a.btn {
   font-weight: 400;
 }
 
-.task-page .submission .fields {
-  margin: 8px 0;
-}
-
 /* 键盘焦点 */
-
-.site-nav a:focus-visible,
 .layout-switch a:focus-visible,
 .board-filter a:focus-visible,
 .task-card a:focus-visible,
@@ -1648,27 +784,11 @@ a.btn {
   outline-offset: 1px;
 }
 
-/* 手机宽度 */
-
 @media (max-width: 600px) {
+  /* 手机宽度 */
+
   html {
     scroll-padding-top: 112px;
-  }
-
-  .top {
-    flex-wrap: wrap;
-    row-gap: 6px;
-  }
-
-  .site-nav {
-    order: 3;
-    width: 100%;
-    margin-left: 0;
-    overflow-x: auto;
-  }
-
-  .board-tools {
-    padding: 2px 12px 12px;
   }
 
   .progress-notices {
@@ -1679,23 +799,9 @@ a.btn {
     scroll-margin-top: 112px;
   }
 
-  .board-tasks,
   .task-page {
     padding-left: 12px;
     padding-right: 12px;
-  }
-
-  .layout-list .task-card {
-    flex-wrap: wrap;
-    align-items: flex-start;
-  }
-
-  .layout-list .task-card .title {
-    flex-basis: 100%;
-  }
-
-  .layout-list .task-card .meta {
-    justify-content: flex-start;
   }
 
   .task-page dl {
@@ -1707,24 +813,6 @@ a.btn {
     margin-bottom: 8px;
   }
 
-  .top {
-    padding-left: 14px;
-    padding-right: 14px;
-  }
-
-  .brand-name {
-    font-size: 18px;
-  }
-
-  .board {
-    padding-left: 12px;
-    padding-right: 12px;
-  }
-
-  .card {
-    padding: 12px 13px 12px 15px;
-  }
-
   .meta time {
     margin-left: 0;
   }
@@ -1732,20 +820,10 @@ a.btn {
   .actions .btn:not(.ghost) {
     flex: 1 1 auto;
   }
-
-  .actions .push {
-    margin-left: 0;
-  }
-
-  /* 只有"忽略"时仍靠右，和别的卡片在同一个位置。 */
-  .actions.only-dismiss {
-    justify-content: flex-end;
-  }
 }
 
 @media (pointer: coarse) {
-  .btn,
-  .actions.only-dismiss .btn {
+  .btn {
     min-height: 40px;
   }
 
@@ -1755,25 +833,15 @@ a.btn {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .card,
   .btn,
   .snippet summary::before {
     transition: none;
   }
-
-  .btn.is-busy::before {
-    animation-duration: 2s;
-  }
 }
 
 /* 角色页、向导、签发结果页、试单页（add-role-claims 10B）：沿用卡片、按钮和配色，只补页面里用到的类。 */
-
 .task-page .btn.secondary {
   background: var(--surface);
-}
-
-.task-page .affected-group li .btn.small {
-  margin-left: 6px;
 }
 
 .task-page .page-notice {
@@ -1837,11 +905,6 @@ a.btn {
   overflow-y: auto;
 }
 
-.task-page .path {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-}
-
 /* 角色列表 */
 .task-page .role-list {
   display: flex;
@@ -1862,41 +925,6 @@ a.btn {
 .task-page .role-list > li > a {
   font-size: 15px;
   font-weight: 620;
-}
-
-/* 向导五步 */
-.task-page .wizard-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0 14px;
-  padding: 0;
-  counter-reset: step;
-  list-style: none;
-}
-
-.task-page .wizard-steps li {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 12.5px;
-  counter-increment: step;
-}
-
-.task-page .wizard-steps li::before {
-  content: counter(step);
-  font-weight: 650;
-}
-
-.task-page .wizard-steps li[aria-current="step"] {
-  border-color: var(--accent);
-  background: var(--surface);
-  color: var(--text);
-  font-weight: 600;
 }
 
 /* 表单里的选项：单选、多选一行一个，框和文字对齐 */
@@ -1997,45 +1025,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   margin-bottom: 12px;
 }
 
-/* 建议页"换一种建法"：能批时收起 */
-.task-page details.choice > summary {
-  cursor: pointer;
-  font-weight: 650;
-}
-
-.task-page details.choice:where([open]) > summary {
-  margin-bottom: 8px;
-}
-
-/* 建议页：批准区和"换一种建法"共用一张表单卡片，上下排，中间一条分隔线 */
-.task-page form.suggestion-choice > .suggestion-decide {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  margin: 0;
-  width: 100%;
-}
-
-.task-page form.suggestion-choice > details.choice {
-  width: 100%;
-  margin-top: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.task-page .choice-fields {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-
-/* 任务页只读：紧跟小标的一行小字 */
-.task-page .readonly-note {
-  margin: -10px 0 14px;
-}
-
 .task-page .task-form {
   align-items: stretch;
 }
@@ -2046,11 +1035,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 
 .task-page .form-field input[type="number"] {
   max-width: 12em;
-}
-
-/* 同一系统用户的提醒 */
-.task-page .notice {
-  background: var(--surface-2);
 }
 
 /* 凭据、预览、结果 */
@@ -2083,58 +1067,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   border-top: 1px solid var(--border);
 }
 
-.task-page .preview-tools {
-  padding: 0;
-  list-style: none;
-}
-
-.task-page .preview-tools > li {
-  margin: 0 0 8px;
-}
-
-.task-page .tool-description {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.task-page .config-block h3 {
-  margin: 12px 0 0;
-}
-
-.task-page .config-notes {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.task-page .layout-switch {
-  flex-wrap: wrap;
-  max-width: 100%;
-  margin: 4px 0 10px;
-}
-
-.task-page .trial-steps,
-.task-page .capabilities {
-  margin: 6px 0;
-  padding-left: 20px;
-}
-
-.task-page .trial-steps li[data-passed="true"] {
-  color: var(--ok);
-}
-
-.task-page .trial-steps li[data-passed="false"] {
-  color: var(--danger);
-}
-
-.task-page .trial-steps li[data-passed="false"][data-waiting="true"] {
-  color: var(--muted);
-}
-
-.task-page .capabilities li[data-state="not_covered"] {
-  color: var(--muted);
-}
-
 .task-page details.secret {
   margin: 8px 0;
   padding: 8px 12px;
@@ -2150,93 +1082,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 /* 删除角色：和"取消任务"一样折叠，展开后的按钮是红色 */
 .task-page details.cancel-task[data-section="remove"] {
   margin-top: 24px;
-}
-
-/* 受影响的任务 */
-.task-page section.affected {
-  border-color: color-mix(in srgb, var(--dec) 55%, var(--border));
-}
-
-.task-page .affected-group h3 .count {
-  margin-left: 8px;
-  color: var(--muted);
-  font-weight: 400;
-}
-
-.task-page .affected-group > ul {
-  padding-left: 0;
-  list-style: none;
-}
-
-.task-page .affected-group li {
-  margin: 0 0 8px;
-}
-
-/* 任务页换手区 */
-.task-page .handoff {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.task-page .handoff-promise {
-  margin: 8px 0;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-2);
-  font-size: 13px;
-}
-
-.task-page .handoff .stop-hint,
-.task-page .handoff .void-hint {
-  font-weight: 560;
-}
-
-.task-page .handoff .rejected,
-.task-page .handoff .previous {
-  color: var(--muted);
-}
-
-.task-page .handoff-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.task-page .handoff-buttons .btn[type] {
-  margin-top: 0;
-}
-
-.task-page .handoff .task-form label.check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--dec) 55%, var(--border));
-  border-radius: 8px;
-}
-
-.task-page .handoff .task-form input[type="checkbox"] {
-  width: auto;
-  margin: 0;
-}
-
-.task-page .retry-note,
-.task-page .cancel-scope {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-@media (max-width: 600px) {
-  .task-page .wizard-steps li {
-    flex: 1 1 100%;
-    border-radius: 8px;
-  }
-
-  .task-page .handoff-buttons .btn {
-    flex: 1 1 100%;
-  }
 }
 
 /* 10B 第二轮：凭据状态、样例折叠、换手区说明、进行中的试单步骤 */
@@ -2270,140 +1115,8 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   font-size: 13px;
 }
 
-.task-page .trial-steps li[data-waiting="true"] {
-  color: var(--muted);
-}
-
-.task-page .handoff-promise ul {
-  margin: 2px 0 8px;
-}
-
-.task-page .handoff-promise p {
-  margin: 4px 0 0;
-}
-
-.task-page .actions > .handoff:first-child {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: 0;
-}
-
-/* 连法、叫醒方式与试单里的叫醒情况（add-bot-access 第 6 节），沿用现有的颜色与区块写法 */
-.task-page div.notice {
-  margin: 8px 0;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
 .task-page code.wrap {
   word-break: break-all;
-}
-
-.task-page .config-steps ol,
-.task-page .wake-args {
-  margin: 6px 0;
-  padding-left: 20px;
-}
-
-.task-page .wake-recent {
-  padding-left: 18px;
-  font-size: 13px;
-}
-
-.task-page .wake-recent li[data-result^="http_"],
-.task-page .wake-recent li[data-result^="exit_"],
-.task-page .wake-recent li[data-result^="signal_"],
-.task-page .wake-recent li[data-result="timeout"],
-.task-page .wake-recent li[data-result="unreachable"],
-.task-page .wake-recent li[data-result="redirect_refused"],
-.task-page .wake-recent li[data-result="secret_missing"],
-.task-page .wake-recent li[data-result="spawn_failed"] {
-  color: var(--danger);
-}
-
-.task-page .wake-form {
-  margin-top: 8px;
-}
-
-.task-page .wake-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 100%;
-}
-
-/* 只显示所选方式要填的输入框；不认识 :has 的浏览器全部显示，提交时只用所选方式的内容 */
-@supports selector(:has(*)) {
-  .task-page .wake-fields {
-    display: none;
-  }
-
-  .task-page .wake-form:has(#w-mode-url:checked) [data-wake-fields="url"],
-  .task-page .wake-form:has(#w-mode-command:checked) [data-wake-fields="command"],
-  .task-page
-    .wake-form:has(:is(#w-mode-url, #w-mode-command, #w-mode-minutes):checked)
-    [data-wake-fields="minutes"] {
-    display: flex;
-  }
-
-  /* 选了"带密钥"才显示密钥存放位置；不认识 :has 的浏览器一直显示 */
-  .task-page .wake-form:not(:has(#w-auth-secret:checked)) [data-wake-secret-field] {
-    display: none;
-  }
-}
-
-.task-page .wake-secret-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-/* 登记本机命令：与普通操作区分开 */
-.task-page .danger-zone {
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
-  border-left-width: 4px;
-  border-radius: 8px;
-}
-
-.task-page .danger-note {
-  margin: 0 0 4px;
-  color: var(--danger);
-  font-weight: 600;
-}
-
-.task-page .wake-arg-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
-  gap: 6px;
-}
-
-.task-page details .wake-arg-list {
-  margin-top: 6px;
-}
-
-.task-page .trial-wake {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.task-page .trial-wake p[data-wake-lit="true"] {
-  color: var(--ok);
-}
-
-.task-page .wake h3 {
-  margin-top: 18px;
-}
-
-.task-page .wake dl {
-  margin-bottom: 10px;
-}
-
-/* 没人来领条目里的任务页、角色页链接：与任务页里的链接同色 */
-.body a[data-pick-link] {
-  color: var(--accent);
 }
 
 /* 来自外部的内容（add-observations-and-triage D12）：折叠起来，标明来源，点开才看。 */
@@ -2422,47 +1135,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 
 .task-page details.external[open] > summary {
   margin-bottom: 6px;
-}
-
-/* 托管任务的结果与经过：原话保留换行；更早的、太长的收起来；排查用的信息放在页尾，不抢眼。 */
-.task-page .story-quote {
-  margin: 4px 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.task-page .story li + li {
-  margin-top: 8px;
-}
-
-.task-page .story .story-quote,
-.task-page .story .story-more {
-  color: var(--muted);
-}
-
-.story-more > summary,
-.run-details > summary {
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.task-page .run-details {
-  margin: 14px 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-/* 面包屑与项目、数据源页（add-observations-and-triage 9A） */
-
-.crumbs {
-  margin: 4px 0 10px;
-  font-size: 13.5px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
-.crumbs [aria-current="page"] {
-  color: var(--text);
 }
 
 .task-page .samples {
@@ -2498,10 +1170,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   margin: 12px 0 0;
 }
 
-.task-page .probe-action {
-  margin: 12px 0 0;
-}
-
 /* 状态颜色：失败中（对方出错）用红，监测中断（没有数据）用琥珀；正常、暂无数据保持灰。 */
 .task-page .state-line[data-state="failing"] b,
 .task-page .state[data-state="failing"],
@@ -2516,27 +1184,16 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   font-weight: 600;
 }
 
-/* 数据源表单：按"数据怎么来"只显示对应的一组；不认识 :has 的浏览器两组都显示（服务端只取所选那组）。 */
 @supports selector(:has(*)) {
+  /* 数据源表单：按"数据怎么来"只显示对应的一组；不认识 :has 的浏览器两组都显示（服务端只取所选那组）。 */
+
   .task-page form:has(#s-kind-probe:checked) [data-fields="push"],
   .task-page form:has(#s-kind-push:checked) [data-fields="probe"] {
     display: none;
   }
 }
 
-/* 日报页：一句总的话加粗；前一天、后一天两个按钮并排。 */
-.task-page .report-headline {
-  font-weight: 600;
-}
-
-.task-page > .report-days {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 /* 知识页、审知识修改与任务页的规范与技能（add-reviewed-knowledge 8B）。沿用任务页的卡片与配色。 */
-
 .sr-only {
   position: absolute;
   width: 1px;
@@ -2547,11 +1204,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
-}
-
-.task-page .kb-body {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 /* 差异：增、删、不变三种行除颜色外还有行首记号（+、−、空）和删除线，末尾没有换行另起一行说明。
@@ -2622,21 +1274,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   background: var(--dec-bg);
 }
 
-/* 外部调研与带外部标记的修改：虚线外框，框上写明来自外部、没有核实。 */
-.task-page .external-box {
-  margin: 0 0 14px;
-  padding: 12px 14px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-}
-
-.task-page .external-box .external-label {
-  margin: 0 0 8px;
-  color: var(--dec-text);
-  font-weight: 650;
-}
-
 .task-page .kb-list li,
 .task-page .pinned-norms li,
 .task-page .pinned-skills li,
@@ -2659,6 +1296,590 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
 .task-page .pinned-norms p,
 .task-page .experience li p {
   margin: 2px 0;
+}
+
+/* 知识页、审知识修改与任务页的小标沿用看板卡片上的样式："外部 · 未核实"“含外部内容”“已有新版”。 */
+.task-page.knowledge-page .tag,
+.task-page.kb-review .tag,
+.task-page .pinned-norms .tag,
+.task-page .pinned-skills .tag {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* 决策成效（add-decision-outcomes 第 7 节）：结论小标各有文字，颜色只是辅助。达标绿、未达标红、
+   证据不足琥珀（和未达标分开）、观察中与补判用主色。项目页"当前关注"的下次判定加粗。 */
+.task-page .verdict {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.task-page .verdict[data-verdict="met"] {
+  color: var(--ok);
+}
+
+.task-page .verdict[data-verdict="missed"] {
+  color: var(--danger);
+}
+
+.task-page .verdict[data-verdict="insufficient"] {
+  color: var(--dec-text);
+  border-style: dashed;
+}
+
+.task-page .verdict[data-verdict="pending"],
+.task-page .verdict[data-verdict="late"] {
+  color: var(--accent);
+}
+
+.task-page section[data-section="result"] h3 {
+  margin-top: 12px;
+}
+
+/* 每天统计下面的合计：小标题和上面的逐天隔开。 */
+.task-page h3[data-totals-label] {
+  margin: 12px 0 4px;
+}
+
+/* 观察中已有数据不全的天：只把"到期会判证据不足"那半句标成琥珀色。 */
+.task-page .outcome-warn {
+  color: var(--dec-text);
+}
+
+.task-page .measure-fields [data-daily-hint].shown,
+.task-form:has(#kb-m_source option[data-daily]:checked) [data-daily-hint] {
+  display: block;
+}
+
+.task-form:has(#kb-m_source option:not([data-daily]):checked) [data-daily-hint].shown,
+.task-form:has(#kb-m_metric option[value=""]:checked) [data-measure-detail],
+.task-form:not(:has(#kb-m_metric option[value="over_threshold"]:checked)) [data-measure-threshold],
+.task-form:not(:has(#kb-m_source option[data-kind="push"]:checked)) [data-measure-push],
+.task-form:not(:has(#kb-m_source option[data-kind="probe"]:checked)) [data-measure-probe] {
+  display: none;
+}
+
+.task-page .bot-files li,
+.task-page .bot-path,
+.bot-page code,
+.bot-page [data-section="history"] a,
+.bot-page .source-facts,
+.task-page [data-report-bots] li {
+  overflow-wrap: anywhere;
+}
+
+/* ========== 2.1 看板 ========== */
+
+/* 每一列一个主色 */
+.col-waiting_you {
+  --col: var(--int);
+}
+
+.col-todo {
+  --col: var(--dec);
+}
+
+.col-doing {
+  --col: var(--accent);
+}
+
+.col-done {
+  --col: var(--ok);
+}
+
+.board-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 2px 20px 14px;
+}
+
+.board-tasks {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 20px 48px;
+  padding-bottom: max(48px, env(safe-area-inset-bottom));
+}
+
+.task-card.col-waiting_you {
+  border-left: 3px solid var(--int);
+}
+
+.board-tasks .task-card .title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 580;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.task-card .meta .stage {
+  color: var(--col);
+  font-weight: 600;
+}
+
+.task-card.col-todo .meta .stage {
+  color: var(--dec-text);
+}
+
+.board-tasks .board-group h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.board-tasks .board-group h2::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--col);
+}
+
+.board-tasks .board-group h2 .count {
+  color: var(--muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* "等你"一组页头的"全部提醒（n）"：靠右，链接色 */
+.board-tasks .board-group h2 .group-link {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.board-tasks .board-group h2 .group-link:hover {
+  text-decoration: underline;
+}
+
+.more-done > summary {
+  padding: 6px 14px;
+  color: var(--accent);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.layout-list .task-card.kind-progress,
+.layout-list .task-card:has(> .progress-line) {
+  flex-wrap: wrap;
+}
+
+.layout-list .task-card.kind-progress > :not(.title, .meta),
+.layout-list .task-card > .progress-line {
+  flex: 0 0 100%;
+  min-width: 0;
+  margin-top: 0;
+}
+
+/* 四列：窄屏整体横向滚动 */
+.layout-columns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(240px, 1fr));
+  gap: 14px;
+  align-items: start;
+  overflow-x: auto;
+}
+
+.layout-columns .board-group {
+  min-width: 0;
+}
+
+/* 按项目：一个项目一行，行内四格；窄屏每行内横向滚动 */
+.project-row {
+  margin: 0 0 18px;
+}
+
+.project-name {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.project-groups {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(220px, 1fr));
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.project-groups .board-group {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
+}
+
+.board-tasks .project-groups .board-group h2 {
+  font-size: 12px;
+}
+
+.project-groups .task-card {
+  padding: 8px 10px;
+}
+
+.project-groups .task-card:last-child {
+  margin-bottom: 0;
+}
+
+.project-groups .task-card .meta .ws {
+  display: none;
+}
+
+/* 清单：等你置顶成醒目的一块，其余一行一条 */
+.layout-list {
+  max-width: 880px;
+}
+
+.layout-list .board-group {
+  margin: 0 0 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.board-tasks.layout-list .board-group h2 {
+  margin: 0;
+  padding: 7px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.layout-list .board-group .empty-note {
+  padding: 9px 14px;
+}
+
+.layout-list .board-group.col-waiting_you {
+  border-color: var(--int-border);
+  background: var(--int-bg);
+  box-shadow: var(--shadow-int);
+}
+
+.layout-list .board-group.col-waiting_you h2 {
+  background: transparent;
+  border-bottom-color: var(--int-border);
+  color: var(--int);
+}
+
+/* 没有任务的分组收成一条窄条，不占版面 */
+.layout-list .board-group:has(> .empty-note) {
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.layout-list .board-group:has(> .empty-note) h2 {
+  border-bottom: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.layout-list .board-group > .empty-note {
+  display: none;
+}
+
+.layout-list .task-card {
+  display: flex;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.layout-list .task-card:last-child {
+  border-bottom: 0;
+}
+
+.layout-list .board-group.col-waiting_you .task-card {
+  margin: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--int);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.layout-list .task-card .title {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.layout-list .task-card .meta {
+  flex: 0 1 auto;
+  margin-top: 0;
+  justify-content: flex-end;
+}
+
+.layout-list .task-card .btn {
+  flex: none;
+}
+
+/* 卡片标题最多三行；卡片上的"去处理" */
+.board-tasks .task-card .title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.board-tasks.layout-list .task-card > a.btn {
+  margin-top: 0;
+}
+
+.board-empty {
+  padding: 4px 0 14px;
+  font-size: 14px;
+}
+
+@media (min-width: 601px) {
+  /* 等你签收、平台那边也在问的卡片：说明单占一行，"去处理"和别的卡片一样留在右边 */
+
+  .board-tasks.layout-list .task-card:has(> [data-platform-sign-off]) {
+    display: grid;
+    grid-template-columns: minmax(220px, 1fr) auto auto;
+  }
+
+  .board-tasks.layout-list .task-card:has(> [data-platform-sign-off]) > .progress-line {
+    grid-column: 1 / -1;
+  }
+
+  .board-tasks.layout-list .task-card:has(> [data-platform-sign-off]) > a.btn {
+    grid-area: 1 / 3;
+  }
+}
+
+@media (max-width: 600px) {
+  .board-tools {
+    padding: 2px 12px 12px;
+  }
+
+  .board-tasks {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .layout-list .task-card {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .layout-list .task-card .title {
+    flex-basis: 100%;
+  }
+
+  .layout-list .task-card .meta {
+    justify-content: flex-start;
+  }
+}
+
+/* ========== 2.2 任务页、新建任务 ========== */
+
+.task-page .evidence {
+  margin: 0;
+}
+
+.task-page > .blocked {
+  border-color: var(--int-border);
+  background: var(--int-bg);
+}
+
+.task-page .submission {
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.task-page .submission[data-state="accepted"] {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.task-page .submission[data-state="returned"] {
+  border-color: color-mix(in srgb, var(--dec) 50%, var(--border));
+}
+
+.task-page .submission .meta {
+  display: block;
+  margin: 4px 0;
+}
+
+.task-page .submission .meta time {
+  margin-left: 0;
+  color: var(--muted);
+}
+
+.task-page .checks {
+  padding-left: 0;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
+}
+
+.task-page .checks [data-outcome="pass"] {
+  color: var(--ok);
+}
+
+.task-page .checks [data-outcome="fail"] {
+  color: var(--danger);
+}
+
+.task-page .decision {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .observation,
+.task-page .spec-fields,
+.task-page .spec-checks {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.task-page .submission .fields {
+  margin: 8px 0;
+}
+
+/* 任务页只读：紧跟小标的一行小字 */
+.task-page .readonly-note {
+  margin: -10px 0 14px;
+}
+
+/* 任务页换手区 */
+.task-page .handoff {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .handoff-promise {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 13px;
+}
+
+.task-page .handoff .stop-hint,
+.task-page .handoff .void-hint {
+  font-weight: 560;
+}
+
+.task-page .handoff .rejected,
+.task-page .handoff .previous {
+  color: var(--muted);
+}
+
+.task-page .handoff-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.task-page .handoff-buttons .btn[type] {
+  margin-top: 0;
+}
+
+.task-page .handoff .task-form label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--dec) 55%, var(--border));
+  border-radius: 8px;
+}
+
+.task-page .handoff .task-form input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+
+.task-page .retry-note,
+.task-page .cancel-scope {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .task-page .handoff-buttons .btn {
+    flex: 1 1 100%;
+  }
+}
+
+.task-page .handoff-promise ul {
+  margin: 2px 0 8px;
+}
+
+.task-page .handoff-promise p {
+  margin: 4px 0 0;
+}
+
+.task-page .actions > .handoff:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* 托管任务的结果与经过：原话保留换行；更早的、太长的收起来；排查用的信息放在页尾，不抢眼。 */
+.task-page .story-quote {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.task-page .story li + li {
+  margin-top: 8px;
+}
+
+.task-page .story .story-quote,
+.task-page .story .story-more {
+  color: var(--muted);
+}
+
+.story-more > summary,
+.run-details > summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.task-page .run-details {
+  margin: 14px 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .task-page .pin-text {
@@ -2697,100 +1918,27 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   display: block;
 }
 
-/* 知识页的间距：首页四张卡片与下面两块、列表页说明与筛选、需要整理页说明与第一块之间留同样的空。 */
-.knowledge-page > .kb-tiers,
-.knowledge-page > p.help,
-.knowledge-page > details[data-section="draft"],
-.knowledge-page > .lead-actions {
-  margin: 0 0 14px;
-}
-
-/* 表单里只读的一项（内部知识的种类、修改时的项目）：标签和其他字段一样加粗。 */
-.task-form .form-field > .label {
-  font-weight: 560;
-}
-
-/* 知识页、审知识修改与任务页的小标沿用看板卡片上的样式："外部 · 未核实"“含外部内容”“已有新版”。 */
-.task-page.knowledge-page .tag,
-.task-page.kb-review .tag,
-.task-page .pinned-norms .tag,
-.task-page .pinned-skills .tag {
-  display: inline-block;
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.task-page.knowledge-page .tag.external,
-.task-page.kb-review .tag.external {
-  border-color: color-mix(in srgb, var(--dec) 55%, var(--border));
-  color: var(--dec-text);
-  background: var(--dec-bg);
-}
-
-/* 需要整理页每一类的条数：和看板分组标题里的条数一样，隔开、弱化。 */
-.task-page.knowledge-page section[data-patrol-kind] h2 .count {
-  margin-left: 8px;
-  color: var(--muted);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 审知识修改：可以批准时"驳回"折起来，露出浏览器自带的展开箭头。 */
-.task-page.kb-review details.cancel-task > summary {
-  display: list-item;
-}
-
-/* 已处理的修改：角色提交的全文和差异用同一种框和等宽字。 */
-.task-page.kb-review pre.field-text[data-section="after"] {
-  margin: 8px 0 14px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  font: 13px / 1.6 var(--mono);
-}
-
 /* 任务页规范的标识跟在标题后面，弱化。 */
 .task-page .pinned-norms .pin-id {
   color: var(--muted);
   font-size: 11.5px;
 }
 
-/* 决策成效（add-decision-outcomes 第 7 节）：结论小标各有文字，颜色只是辅助。达标绿、未达标红、
-   证据不足琥珀（和未达标分开）、观察中与补判用主色。项目页"当前关注"的下次判定加粗。 */
-.task-page .verdict {
-  display: inline-block;
-  margin-right: 4px;
-  padding: 0 6px;
-  border: 1px solid currentColor;
-  border-radius: 6px;
-  font-size: 12px;
+/* ========== 2.3 项目、数据源、日报、成效 ========== */
+
+.task-page .probe-action {
+  margin: 12px 0 0;
+}
+
+/* 日报页：一句总的话加粗；前一天、后一天两个按钮并排。 */
+.task-page .report-headline {
   font-weight: 600;
-  line-height: 1.6;
-  white-space: nowrap;
 }
 
-.task-page .verdict[data-verdict="met"] {
-  color: var(--ok);
-}
-
-.task-page .verdict[data-verdict="missed"] {
-  color: var(--danger);
-}
-
-.task-page .verdict[data-verdict="insufficient"] {
-  color: var(--dec-text);
-  border-style: dashed;
-}
-
-.task-page .verdict[data-verdict="pending"],
-.task-page .verdict[data-verdict="late"] {
-  color: var(--accent);
+.task-page > .report-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .task-page .outcome-focus {
@@ -2808,10 +1956,6 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   margin: 4px 0 0;
 }
 
-.task-page section[data-section="result"] h3 {
-  margin-top: 12px;
-}
-
 .task-page section.outcomes > h3 {
   margin: 12px 0 4px;
 }
@@ -2821,63 +1965,272 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   display: block;
 }
 
-/* 每天统计下面的合计：小标题和上面的逐天隔开。 */
-.task-page h3[data-totals-label] {
-  margin: 12px 0 4px;
-}
+/* ========== 2.4 角色、接入向导、试单、签发 ========== */
 
-/* 观察中已有数据不全的天：只把"到期会判证据不足"那半句标成琥珀色。 */
-.task-page .outcome-warn {
-  color: var(--dec-text);
-}
-
-/* 决策表单的成效目标（add-decision-outcomes 第 7 节 7.3）：一组字段用细框圈起来。随所选项显示或收起，不用脚本：
-   没选"看什么"收起其余各项；不是"越过某个数的比例"收起越线条件；选了推送的数据源才显示对象和"看哪一项"，
-   选了探测的才显示用时的单位；
-   选了每天只推一次的数据源才显示推送时间的提示（服务端按当前所选先标上 shown）。 */
-.task-page fieldset.measure-fields {
-  margin: 12px 0;
-  padding: 10px 12px 4px;
+.layout-switch {
+  display: inline-flex;
+  padding: 3px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.task-page fieldset.measure-fields > legend {
-  padding: 0 4px;
-}
-
-.task-page .measure-fields [data-daily-hint] {
-  display: none;
-  color: var(--dec-text);
-}
-
-.task-page .measure-fields [data-daily-hint].shown,
-.task-form:has(#kb-m_source option[data-daily]:checked) [data-daily-hint] {
-  display: block;
-}
-
-.task-form:has(#kb-m_source option:not([data-daily]):checked) [data-daily-hint].shown,
-.task-form:has(#kb-m_metric option[value=""]:checked) [data-measure-detail],
-.task-form:not(:has(#kb-m_metric option[value="over_threshold"]:checked)) [data-measure-threshold],
-.task-form:not(:has(#kb-m_source option[data-kind="push"]:checked)) [data-measure-push],
-.task-form:not(:has(#kb-m_source option[data-kind="probe"]:checked)) [data-measure-probe] {
-  display: none;
-}
-
-/* 审知识修改页：差异上方把新旧成效目标各写成一句。 */
-.task-page .measure-change {
-  margin: 0 0 12px;
-  padding: 8px 12px;
-  border-left: 3px solid var(--border-strong);
+  border-radius: 10px;
   background: var(--surface-2);
 }
 
-.task-page div.measure-change > p {
-  margin: 2px 0;
+.layout-switch a {
+  padding: 4px 14px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
 }
 
-.task-page .measure-change .warn-note {
-  color: var(--dec-text);
+.layout-switch a[aria-current="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.task-page .affected-group li .btn.small {
+  margin-left: 6px;
+}
+
+.task-page .path {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+
+/* 向导五步 */
+.task-page .wizard-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 14px;
+  padding: 0;
+  counter-reset: step;
+  list-style: none;
+}
+
+.task-page .wizard-steps li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12.5px;
+  counter-increment: step;
+}
+
+.task-page .wizard-steps li::before {
+  content: counter(step);
+  font-weight: 650;
+}
+
+.task-page .wizard-steps li[aria-current="step"] {
+  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* 同一系统用户的提醒 */
+.task-page .notice {
+  background: var(--surface-2);
+}
+
+.task-page .preview-tools {
+  padding: 0;
+  list-style: none;
+}
+
+.task-page .preview-tools > li {
+  margin: 0 0 8px;
+}
+
+.task-page .tool-description {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.task-page .config-block h3 {
+  margin: 12px 0 0;
+}
+
+.task-page .config-notes {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.task-page .layout-switch {
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin: 4px 0 10px;
+}
+
+.task-page .trial-steps,
+.task-page .capabilities {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.task-page .trial-steps li[data-passed="true"] {
+  color: var(--ok);
+}
+
+.task-page .trial-steps li[data-passed="false"] {
+  color: var(--danger);
+}
+
+.task-page .trial-steps li[data-passed="false"][data-waiting="true"] {
+  color: var(--muted);
+}
+
+.task-page .capabilities li[data-state="not_covered"] {
+  color: var(--muted);
+}
+
+/* 受影响的任务 */
+.task-page section.affected {
+  border-color: color-mix(in srgb, var(--dec) 55%, var(--border));
+}
+
+.task-page .affected-group h3 .count {
+  margin-left: 8px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.task-page .affected-group > ul {
+  padding-left: 0;
+  list-style: none;
+}
+
+.task-page .affected-group li {
+  margin: 0 0 8px;
+}
+
+@media (max-width: 600px) {
+  .task-page .wizard-steps li {
+    flex: 1 1 100%;
+    border-radius: 8px;
+  }
+}
+
+.task-page .trial-steps li[data-waiting="true"] {
+  color: var(--muted);
+}
+
+/* 连法、叫醒方式与试单里的叫醒情况（add-bot-access 第 6 节），沿用现有的颜色与区块写法 */
+.task-page div.notice {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.task-page .config-steps ol,
+.task-page .wake-args {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+
+.task-page .wake-recent {
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.task-page .wake-recent li[data-result^="http_"],
+.task-page .wake-recent li[data-result^="exit_"],
+.task-page .wake-recent li[data-result^="signal_"],
+.task-page .wake-recent li[data-result="timeout"],
+.task-page .wake-recent li[data-result="unreachable"],
+.task-page .wake-recent li[data-result="redirect_refused"],
+.task-page .wake-recent li[data-result="secret_missing"],
+.task-page .wake-recent li[data-result="spawn_failed"] {
+  color: var(--danger);
+}
+
+.task-page .wake-form {
+  margin-top: 8px;
+}
+
+.task-page .wake-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+@supports selector(:has(*)) {
+  /* 只显示所选方式要填的输入框；不认识 :has 的浏览器全部显示，提交时只用所选方式的内容 */
+
+  .task-page .wake-fields {
+    display: none;
+  }
+
+  .task-page .wake-form:has(#w-mode-url:checked) [data-wake-fields="url"],
+  .task-page .wake-form:has(#w-mode-command:checked) [data-wake-fields="command"],
+  .task-page
+    .wake-form:has(:is(#w-mode-url, #w-mode-command, #w-mode-minutes):checked)
+    [data-wake-fields="minutes"] {
+    display: flex;
+  }
+
+  /* 选了"带密钥"才显示密钥存放位置；不认识 :has 的浏览器一直显示 */
+  .task-page .wake-form:not(:has(#w-auth-secret:checked)) [data-wake-secret-field] {
+    display: none;
+  }
+}
+
+.task-page .wake-secret-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 登记本机命令：与普通操作区分开 */
+.task-page .danger-zone {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-left-width: 4px;
+  border-radius: 8px;
+}
+
+.task-page .danger-note {
+  margin: 0 0 4px;
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.task-page .wake-arg-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
+  gap: 6px;
+}
+
+.task-page details .wake-arg-list {
+  margin-top: 6px;
+}
+
+.task-page .trial-wake {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .trial-wake p[data-wake-lit="true"] {
+  color: var(--ok);
+}
+
+.task-page .wake h3 {
+  margin-top: 18px;
+}
+
+.task-page .wake dl {
+  margin-bottom: 10px;
 }
 
 /* bot 的存档（add-bot-archive）：路径和文件名可能很长，手机上也要折行。 */
@@ -2885,18 +2238,11 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   margin-top: 22px;
 }
 
+/* ========== 2.5 bot 页、历史版本、退回 ========== */
+
 .task-page .bot-files {
   margin: 6px 0 0;
   padding-left: 18px;
-}
-
-.task-page .bot-files li,
-.task-page .bot-path,
-.bot-page code,
-.bot-page [data-section="history"] a,
-.bot-page .source-facts,
-.task-page [data-report-bots] li {
-  overflow-wrap: anywhere;
 }
 
 .bot-page .bot-path {
@@ -3016,4 +2362,540 @@ form[data-form="role-create"]:has(#r-reads-external:checked):has(#r-can-task_cre
   color: var(--text);
   font: inherit;
   white-space: pre-wrap;
+}
+
+/* ========== 2.6 知识各页、知识修改审阅 ========== */
+
+.task-page .kb-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 外部调研与带外部标记的修改：虚线外框，框上写明来自外部、没有核实。 */
+.task-page .external-box {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.task-page .external-box .external-label {
+  margin: 0 0 8px;
+  color: var(--dec-text);
+  font-weight: 650;
+}
+
+/* 知识页的间距：首页四张卡片与下面两块、列表页说明与筛选、需要整理页说明与第一块之间留同样的空。 */
+.knowledge-page > .kb-tiers,
+.knowledge-page > p.help,
+.knowledge-page > details[data-section="draft"],
+.knowledge-page > .lead-actions {
+  margin: 0 0 14px;
+}
+
+/* 表单里只读的一项（内部知识的种类、修改时的项目）：标签和其他字段一样加粗。 */
+.task-form .form-field > .label {
+  font-weight: 560;
+}
+
+.task-page.knowledge-page .tag.external,
+.task-page.kb-review .tag.external {
+  border-color: color-mix(in srgb, var(--dec) 55%, var(--border));
+  color: var(--dec-text);
+  background: var(--dec-bg);
+}
+
+/* 需要整理页每一类的条数：和看板分组标题里的条数一样，隔开、弱化。 */
+.task-page.knowledge-page section[data-patrol-kind] h2 .count {
+  margin-left: 8px;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 审知识修改：可以批准时"驳回"折起来，露出浏览器自带的展开箭头。 */
+.task-page.kb-review details.cancel-task > summary {
+  display: list-item;
+}
+
+/* 已处理的修改：角色提交的全文和差异用同一种框和等宽字。 */
+.task-page.kb-review pre.field-text[data-section="after"] {
+  margin: 8px 0 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font: 13px / 1.6 var(--mono);
+}
+
+/* 决策表单的成效目标（add-decision-outcomes 第 7 节 7.3）：一组字段用细框圈起来。随所选项显示或收起，不用脚本：
+   没选"看什么"收起其余各项；不是"越过某个数的比例"收起越线条件；选了推送的数据源才显示对象和"看哪一项"，
+   选了探测的才显示用时的单位；
+   选了每天只推一次的数据源才显示推送时间的提示（服务端按当前所选先标上 shown）。 */
+.task-page fieldset.measure-fields {
+  margin: 12px 0;
+  padding: 10px 12px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.task-page fieldset.measure-fields > legend {
+  padding: 0 4px;
+}
+
+.task-page .measure-fields [data-daily-hint] {
+  display: none;
+  color: var(--dec-text);
+}
+
+/* 审知识修改页：差异上方把新旧成效目标各写成一句。 */
+.task-page .measure-change {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--border-strong);
+  background: var(--surface-2);
+}
+
+.task-page div.measure-change > p {
+  margin: 2px 0;
+}
+
+.task-page .measure-change .warn-note {
+  color: var(--dec-text);
+}
+
+/* ========== 2.7 全部提醒、建议、登录、出错页 ========== */
+
+.login-page {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 16px;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.logo {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--accent) url("/ui/static/icon.svg") center / cover no-repeat;
+}
+
+.logo.big {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+/* 主体与级别导航 */
+.board {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 0 20px 48px;
+  padding-bottom: max(48px, env(safe-area-inset-bottom));
+}
+
+.inbox-title {
+  max-width: 880px;
+  margin: 16px auto 0;
+  padding: 0 20px;
+  font-size: 20px;
+}
+
+.levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 18px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.chip b {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.chip .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--lvl);
+}
+
+.chip.zero {
+  color: var(--faint);
+}
+
+.chip.zero .dot {
+  background: var(--border-strong);
+}
+
+.chip.lvl-interrupt:not(.zero) {
+  border-color: var(--int-border);
+  background: var(--int-bg);
+  color: var(--int);
+}
+
+.lvl-interrupt {
+  --lvl: var(--int);
+}
+
+.lvl-decide {
+  --lvl: var(--dec);
+}
+
+.lvl-digest {
+  --lvl: var(--dig);
+}
+
+/* 分组 */
+.group {
+  margin: 0 0 26px;
+}
+
+.group h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--lvl, var(--muted));
+}
+
+.group h2 .hint {
+  color: var(--faint);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.group h2 .count {
+  margin-left: auto;
+  color: var(--faint);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.group.lvl-interrupt h2 {
+  font-size: 14px;
+}
+
+/* 卡片 */
+.card {
+  position: relative;
+  margin: 0 0 10px;
+  padding: 13px 16px 13px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease;
+}
+
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--lvl);
+}
+
+.card.lvl-interrupt {
+  border-color: var(--int-border);
+  background: linear-gradient(var(--int-bg), var(--surface) 140px);
+  box-shadow: var(--shadow-int);
+}
+
+.card.lvl-digest::before {
+  width: 3px;
+  opacity: 0.6;
+}
+
+.lvl-interrupt .title {
+  font-size: 16.5px;
+}
+
+/* 正文太长时停在整行处，里面可以滚动。末行不再露半截，所以滚动条要一直看得见，免得以为到底了。 */
+.body {
+  margin: 6px 0 0;
+  max-height: 11lh;
+  overflow: auto;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.body::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+
+.actions .push {
+  margin-left: auto;
+}
+
+/* 没人来领的正文只有几行，整段显示，手机上也不出现内层滚动条。 */
+.body.pick-body {
+  max-height: none;
+  overflow: visible;
+}
+
+.btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.btn.ghost:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.btn.is-busy {
+  opacity: 1;
+}
+
+.btn.is-busy::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+/* 只有"忽略"时收紧，不占一整行大按钮的高度。 */
+.actions.only-dismiss {
+  margin-top: 2px;
+}
+
+.actions.only-dismiss .btn {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+/* 回复 */
+.reply {
+  margin-top: 10px;
+}
+
+.reply[hidden] {
+  display: none;
+}
+
+/* 提问的选项 */
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.reply textarea {
+  display: block;
+  width: 100%;
+  min-height: 76px;
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  resize: vertical;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.reply-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.card.is-replying .actions {
+  display: none;
+}
+
+/* 卡片状态 */
+.status {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.status:empty {
+  display: none;
+}
+
+.card.is-error .status {
+  color: var(--danger);
+}
+
+.card.is-done {
+  opacity: 0.62;
+}
+
+.card.is-done .status {
+  color: var(--ok);
+  font-weight: 560;
+}
+
+.card.is-done .actions,
+.card.is-done .reply {
+  display: none;
+}
+
+.card.is-leaving {
+  opacity: 0;
+  transform: translateX(12px);
+}
+
+.card.waiting {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
+}
+
+.card.waiting::before {
+  opacity: 0.35;
+}
+
+.card.waiting .title {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.card.waiting .note {
+  margin: 4px 0 0;
+  color: var(--ok);
+  font-size: 12.5px;
+}
+
+.group.waiting-group h2 {
+  color: var(--muted);
+}
+
+/* 空状态与登录页 */
+.empty {
+  padding: 56px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.empty-title {
+  margin: 0 0 6px;
+  color: var(--text);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.empty p {
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .board {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .card {
+    padding: 12px 13px 12px 15px;
+  }
+
+  .actions .push {
+    margin-left: 0;
+  }
+
+  /* 只有"忽略"时仍靠右，和别的卡片在同一个位置。 */
+  .actions.only-dismiss {
+    justify-content: flex-end;
+  }
+}
+
+@media (pointer: coarse) {
+  .actions.only-dismiss .btn {
+    min-height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition: none;
+  }
+
+  .btn.is-busy::before {
+    animation-duration: 2s;
+  }
+}
+
+/* 建议页"换一种建法"：能批时收起 */
+.task-page details.choice > summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.task-page details.choice:where([open]) > summary {
+  margin-bottom: 8px;
+}
+
+/* 建议页：批准区和"换一种建法"共用一张表单卡片，上下排，中间一条分隔线 */
+.task-page form.suggestion-choice > .suggestion-decide {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  width: 100%;
+}
+
+.task-page form.suggestion-choice > details.choice {
+  width: 100%;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.task-page .choice-fields {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* 没人来领条目里的任务页、角色页链接：与任务页里的链接同色 */
+.body a[data-pick-link] {
+  color: var(--accent);
 }

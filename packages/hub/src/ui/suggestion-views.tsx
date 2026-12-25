@@ -1,7 +1,9 @@
+import { sectionCrumb } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
-import { Crumbs, Shell, Time } from './page.tsx'
-import { projectHref } from './source-views.tsx'
-import { ErrorBanner, type PageError, TopBar, taskHref } from './task-shared.tsx'
+import { Time } from './page.tsx'
+import { projectHref } from './project-names.ts'
+import { SitePage } from './shell.tsx'
+import { ErrorBanner, type PageError, taskHref } from './task-shared.tsx'
 
 /**
  * 建议页（add-observations-and-triage D13、D18；task-board-web"日报页与建议页"）。
@@ -309,90 +311,80 @@ export const SuggestionPage: FC<{ model: SuggestionPageModel }> = ({ model }) =>
     </>
   )
   return (
-    <Shell
-      title={
-        model.external
-          ? '含外部内容的建议 · Raindown'
-          : `${headline(model.goal, 40)} · 建议 · Raindown`
-      }
+    <SitePage
+      current="board"
+      title="建议"
+      tabTitle={model.external ? '含外部内容的建议' : `${headline(model.goal, 40)} · 建议`}
+      crumbs={[sectionCrumb('board'), { label: model.project, href: projectHref(model.workspace) }]}
+      project={model.workspace}
     >
-      <body>
-        <TopBar current="board" />
-        <main className="task-page suggestion-page" data-suggestion-id={model.id}>
-          <Crumbs
-            trail={[
-              { label: '项目', href: '/ui/projects' },
-              { label: model.project, href: projectHref(model.workspace) },
-              { label: '建议' },
-            ]}
-          />
-          <ErrorBanner error={model.error} />
-          {model.changed ? (
-            <div className="page-error" role="alert" data-error-code="suggestion_changed">
-              <p>刚才点击批准时，所选角色或交付约定已经变了，这次没有批准，也没有建任务：</p>
-              {model.changed.reasons.length > 0 ? (
-                <ul>
-                  {model.changed.reasons.map((r) => (
-                    <li key={r}>{r}</li>
-                  ))}
-                </ul>
-              ) : null}
-              <p>{model.changed.next}</p>
-            </div>
+      <div data-legacy="" className="task-page suggestion-page" data-suggestion-id={model.id}>
+        <ErrorBanner error={model.error} />
+        {model.changed ? (
+          <div className="page-error" role="alert" data-error-code="suggestion_changed">
+            <p>刚才点击批准时，所选角色或交付约定已经变了，这次没有批准，也没有建任务：</p>
+            {model.changed.reasons.length > 0 ? (
+              <ul>
+                {model.changed.reasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            ) : null}
+            <p>{model.changed.next}</p>
+          </div>
+        ) : null}
+        <h1 className="goal">{model.external ? '含外部内容的建议' : headline(model.goal, 60)}</h1>
+        <p className="sid">
+          <code>{model.id}</code> · {model.project} · {model.by} 提的 ·{' '}
+          <Time iso={model.created_at} now={model.now} /> ·{' '}
+          <span data-state={model.state}>{SUGGESTION_STATE_TEXT[model.state]}</span>
+          {model.external ? (
+            <span className="tag external" data-external="true">
+              含外部内容
+            </span>
           ) : null}
-          <h1 className="goal">{model.external ? '含外部内容的建议' : headline(model.goal, 60)}</h1>
-          <p className="sid">
-            <code>{model.id}</code> · {model.project} · {model.by} 提的 ·{' '}
-            <Time iso={model.created_at} now={model.now} /> ·{' '}
-            <span data-state={model.state}>{SUGGESTION_STATE_TEXT[model.state]}</span>
-            {model.external ? (
-              <span className="tag external" data-external="true">
-                含外部内容
-              </span>
+        </p>
+        <Closed model={model} />
+        {!pending || model.by_in_scope ? null : (
+          <p className="page-notice" role="status" data-by-out-of-scope>
+            提议的角色现在不能进这个项目了。你仍可决定批准或驳回，批准后照常建任务。
+          </p>
+        )}
+        {model.from_task || model.replaces ? (
+          <p className="help" data-section="origin">
+            {model.from_task ? (
+              <>
+                来自{' '}
+                <a href={taskHref(model.from_task)}>
+                  任务 <code>{model.from_task}</code>
+                </a>
+                （批准这条建议只会建一张新任务，不代表签收那张任务的结果单）。
+              </>
+            ) : null}
+            {model.replaces ? (
+              <>
+                已取代更早的{' '}
+                <a href={suggestionHref(model.replaces)}>
+                  建议 <code>{model.replaces}</code>
+                </a>
+                。
+              </>
             ) : null}
           </p>
-          <Closed model={model} />
-          {!pending || model.by_in_scope ? null : (
-            <p className="page-notice" role="status" data-by-out-of-scope>
-              提议的角色现在不能进这个项目了。你仍可决定批准或驳回，批准后照常建任务。
-            </p>
-          )}
-          {model.from_task || model.replaces ? (
-            <p className="help" data-section="origin">
-              {model.from_task ? (
-                <>
-                  来自{' '}
-                  <a href={taskHref(model.from_task)}>
-                    任务 <code>{model.from_task}</code>
-                  </a>
-                  （批准这条建议只会建一张新任务，不代表签收那张任务的结果单）。
-                </>
-              ) : null}
-              {model.replaces ? (
-                <>
-                  已取代更早的{' '}
-                  <a href={suggestionHref(model.replaces)}>
-                    建议 <code>{model.replaces}</code>
-                  </a>
-                  。
-                </>
-              ) : null}
-            </p>
-          ) : null}
-          {model.external ? (
-            <details className="external" data-external="true" data-section="external">
-              <summary>
-                这条建议含外部内容，下面的目标和理由可能混有外人写的话，不要当成角色自己的判断。点开看全文
-                {pending ? '，确认可信后再批准' : ''}
-              </summary>
-              {body}
-            </details>
-          ) : (
-            body
-          )}
-          {pending ? <Reject model={model} /> : null}
-        </main>
-      </body>
-    </Shell>
+        ) : null}
+        {model.external ? (
+          <details className="external" data-external="true" data-section="external">
+            <summary>
+              这条建议含外部内容，下面的目标和理由可能混有外人写的话，不要当成角色自己的判断。点开看全文
+              {pending ? '，确认可信后再批准' : ''}
+            </summary>
+            {body}
+          </details>
+        ) : (
+          body
+        )}
+        {pending ? <Reject model={model} /> : null}
+      </div>
+    </SitePage>
   )
 }

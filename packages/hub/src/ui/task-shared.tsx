@@ -9,8 +9,10 @@ import {
   type TaskView,
   USER_ACTOR,
 } from '@raindown/core'
+import { type SiteSection, sectionCrumb } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
-import { AbsoluteTime, Shell, SiteNav, type SiteSection } from './page.tsx'
+import { AbsoluteTime } from './page.tsx'
+import { SitePage } from './shell.tsx'
 
 /**
  * 看板、任务页和其他页面共用的小块（add-delivery-tasks 第 7B 节，D14）：人名、状态、出错提示、折叠的外部内容。
@@ -90,23 +92,6 @@ export const EVIDENCE_KIND_LABEL: Record<EvidenceKind, string> = {
   commit: '提交记录',
 }
 
-export const TopBar: FC<{ current?: SiteSection | undefined }> = ({ current }) => (
-  <header className="top">
-    <a className="brand" href="/ui/board">
-      <span className="logo" aria-hidden="true" />
-      <span className="brand-name">Raindown</span>
-    </a>
-    <SiteNav current={current} />
-    <div className="tools">
-      <form method="post" action="/ui/logout">
-        <button type="submit" className="btn ghost small">
-          退出
-        </button>
-      </form>
-    </div>
-  </header>
-)
-
 /** 最后读到几点；从没读到过时照实写。 */
 export const LastRead: FC<{ status: PlatformSignOffStatus }> = ({ status: s }) =>
   s.last_read_at === null ? (
@@ -138,16 +123,18 @@ export const external = (on: boolean, body: ReactNode): ReactNode =>
   )
 
 /** 没有页面内容可显示时的提示页（例如任务不存在、请求来源不被允许）。 */
-export const MessagePage: FC<{ title: string; error: PageError }> = ({ title, error }) => (
-  <Shell title={`${title} · Raindown`}>
-    <body className="center">
-      <main className="login">
-        <h1>{title}</h1>
-        <ErrorBanner error={error} />
-        <p>
-          <a href="/ui/board">回到看板</a>
-        </p>
-      </main>
-    </body>
-  </Shell>
+export const MessagePage: FC<{ current: SiteSection; title: string; error: PageError }> = ({
+  current,
+  title,
+  error,
+}) => (
+  <SitePage current={current} title={title} crumbs={[sectionCrumb(current)]}>
+    <div data-legacy="" className="login">
+      <h1>{title}</h1>
+      <ErrorBanner error={error} />
+      <p>
+        <a href="/ui/board">回到看板</a>
+      </p>
+    </div>
+  </SitePage>
 )

@@ -7,8 +7,10 @@ import {
   REPORT_KNOWLEDGE_PATROL_TEXT,
   RETRYABLE_BLOCKED_REASONS,
 } from '@raindown/core'
+import { Button, sectionCrumb } from '@raindown/ui'
 import { type FC, Fragment, type ReactNode } from 'react'
 import { BLOCKED_LABEL } from '../inbox/words.ts'
+import { Document, SitePage } from './shell.tsx'
 
 /**
  * "全部提醒"页面（`/ui/inbox`）的服务端渲染（add-m1-inbox 6.1，design D5；导航见 add-reviewed-knowledge D16）。
@@ -523,96 +525,30 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
   )
 }
 
-export const Shell: FC<{ title: string; children?: ReactNode }> = ({ title, children }) => (
-  <html lang="zh-CN">
-    <head>
-      <meta charSet="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-      <meta name="color-scheme" content="light dark" />
-      <meta name="referrer" content="same-origin" />
-      <title>{title}</title>
-      <link rel="icon" href="/ui/static/icon.svg" type="image/svg+xml" />
-      <link rel="stylesheet" href="/ui/static/app.css" />
-    </head>
-    {children}
-  </html>
-)
-
-export type SiteSection = 'projects' | 'board' | 'inbox' | 'new' | 'roles' | 'knowledge'
-
-/**
- * 页头的页面导航（add-reviewed-knowledge D16）：四项"项目、看板、角色、知识"，当前所在的页用 aria-current 标出。
- * "全部提醒"（`/ui/inbox`）不在导航里，从看板"等你"一组的页头进；它和新建任务页都标"看板"。
- */
-export const SiteNav: FC<{ current?: SiteSection | undefined }> = ({ current }) => {
-  const at = (s: SiteSection) =>
-    current === s || (s === 'board' && (current === 'new' || current === 'inbox'))
-      ? 'page'
-      : undefined
-  return (
-    <nav className="site-nav" aria-label="页面">
-      <a href="/ui/projects" aria-current={at('projects')}>
-        项目
-      </a>
-      <a href="/ui/board" aria-current={at('board')}>
-        看板
-      </a>
-      <a href="/ui/roles" aria-current={at('roles')}>
-        角色
-      </a>
-      <a href="/ui/knowledge" aria-current={at('knowledge')}>
-        知识
-      </a>
-    </nav>
-  )
-}
-
-/** 面包屑（D18）：项目 › <项目> › <数据源 / 日报 / 建议>；最后一项是当前页，不做链接。 */
-export const Crumbs: FC<{ trail: { label: string; href?: string }[] }> = ({ trail }) => (
-  <nav className="crumbs" aria-label="位置">
-    {trail.map((t, i) => (
-      <Fragment key={t.label}>
-        {i > 0 ? <span aria-hidden="true"> › </span> : null}
-        {t.href && i < trail.length - 1 ? (
-          <a href={t.href}>{t.label}</a>
-        ) : (
-          <span aria-current="page">{t.label}</span>
-        )}
-      </Fragment>
-    ))}
-  </nav>
-)
-
 export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
   const urgent = model.levels.interrupt.length
   return (
-    <Shell title={urgent > 0 ? `(${urgent}) 全部提醒 · Raindown` : '全部提醒 · Raindown'}>
-      <body>
-        <header className="top">
-          <a className="brand" href="/ui/board">
-            <span className="logo" aria-hidden="true" />
-            <span className="brand-name">Raindown</span>
-          </a>
-          <SiteNav current="inbox" />
-          <div className="tools">
-            <span className="sync" id="sync" aria-live="polite" />
-            <button type="button" className="btn ghost small" id="refresh">
-              刷新
-            </button>
-            <form method="post" action="/ui/logout">
-              <button type="submit" className="btn ghost small">
-                退出
-              </button>
-            </form>
-          </div>
-        </header>
+    <SitePage
+      current="board"
+      title="全部提醒"
+      tabTitle={urgent > 0 ? `(${urgent}) 全部提醒` : '全部提醒'}
+      crumbs={[sectionCrumb('board')]}
+      actions={
+        <>
+          <span className="text-note text-muted-foreground" id="sync" aria-live="polite" />
+          <Button type="button" id="refresh">
+            刷新
+          </Button>
+        </>
+      }
+    >
+      <div data-legacy="">
         <h1 className="inbox-title">全部提醒</h1>
-        <main id="board" className="board">
+        <div id="board" className="board">
           <Board model={model} />
-        </main>
-        <script src="/ui/static/app.js" defer />
-      </body>
-    </Shell>
+        </div>
+      </div>
+    </SitePage>
   )
 }
 
@@ -622,10 +558,10 @@ const LOGIN_TEXT = {
   invalid: ['登录链接无效或已过期', '登录链接只能使用一次，并在 60 秒后失效。'],
 } as const
 
-/** 没有有效会话时的页面：只提示登录，不包含任何条目。`not_done`：提交了操作，但没有登录。 */
+/** 没有有效会话时的页面：只提示登录，不包含任何条目，也没有外壳。`not_done`：提交了操作，但没有登录。 */
 export const LoginPage: FC<{ reason: keyof typeof LOGIN_TEXT }> = ({ reason }) => (
-  <Shell title="登录 · Raindown">
-    <body className="center">
+  <Document title="登录">
+    <div data-legacy="" className="login-page">
       <main className="login">
         <span className="logo big" aria-hidden="true" />
         <h1>{LOGIN_TEXT[reason][0]}</h1>
@@ -633,8 +569,8 @@ export const LoginPage: FC<{ reason: keyof typeof LOGIN_TEXT }> = ({ reason }) =
         <p>在终端中运行下面的命令，它会生成一次性登录链接并在浏览器中打开：</p>
         <pre className="cmd">raindown ui</pre>
       </main>
-    </body>
-  </Shell>
+    </div>
+  </Document>
 )
 
 /** 条目页地址。标识末段恰好是 `edit` 时，最后一个斜杠写成 `%2F`，免得和编辑页混淆。 */

@@ -26,7 +26,6 @@ import {
   type TaskSuggestionLine,
 } from './outcome-views.tsx'
 import { loadProjectNames } from './project-names.ts'
-import { page } from './render.ts'
 import type { UiGate } from './task-routes.tsx'
 import { webWording } from './wording.tsx'
 
@@ -191,7 +190,7 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
         if (!gate.authed(c)) return gate.login(c)
         const id = c.req.param('id')
         const rec = OUTCOME_RECORD_RE.test(id) ? ledger.outcomeById(id) : null
-        if (!rec) return c.html(page(<OutcomeNotFoundPage />), 404)
+        if (!rec) return gate.page(c, <OutcomeNotFoundPage />, 404)
         const tallies = ledger.talliesOf(rec.record)
         const detail = detailOf(rec, tallies, await deps.names())
         const model = hideDeep({
@@ -205,7 +204,7 @@ export function createOutcomePages(deps: OutcomePagesDeps) {
             goal: ledger.getTask(t)?.contract.goal ?? null,
           })),
         })
-        return c.html(page(<OutcomePage model={model} />))
+        return gate.page(c, <OutcomePage model={model} />)
       })
     },
   }

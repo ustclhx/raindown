@@ -19,6 +19,7 @@ import {
   readBrain,
 } from './kb-diff-fixtures.ts'
 import { roleSecret } from './roles-fixtures.ts'
+import { currentOf } from './shell-html.ts'
 import { formFields, ORIGIN, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -94,7 +95,7 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
       // 已有的规范：标题用知识库里现在的标题，路径留在"改哪一条"里。
       标题: titleOf(page.html) === '知识修改：报告怎么核实 · Raindown',
       写明路径: page.html.includes(`<code>${NORM}</code>`),
-      导航标知识: /<a href="\/ui\/knowledge" aria-current="page">知识<\/a>/.test(page.html),
+      导航标知识: currentOf(page.html).join() === '知识',
       有删掉的行: /data-op="del"[^>]*>[\s\S]*?结果单写明怎么核实。/.test(page.html),
       有加上的行: /data-op="add"[^>]*>[\s\S]*?附上截图/.test(page.html),
       行首记号不只靠颜色: page.html.includes('class="diff-mark" aria-hidden="true">+</span>'),

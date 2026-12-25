@@ -14,12 +14,13 @@ import {
   VERDICT_LABEL,
   withoutDate,
 } from '@raindown/core'
+import { sectionCrumb } from '@raindown/ui'
 import type { FC } from 'react'
 import type { DecisionLine, DecisionPresence } from '../outcomes/preview.ts'
 import { outcomePagePath, projectPagePath } from '../reports/outcomes.ts'
-import { Crumbs, kbEntryHref, Shell, Time } from './page.tsx'
+import { kbEntryHref, Time } from './page.tsx'
+import { SitePage } from './shell.tsx'
 import { SUGGESTION_STATE_TEXT } from './suggestion-views.tsx'
-import { TopBar } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
 
 /**
@@ -315,130 +316,135 @@ export const OutcomePage: FC<{ model: OutcomePageModel }> = ({ model }) => {
   const o = model.detail
   const pending = o.state === 'pending'
   return (
-    <Shell title={`${o.title} · 成效 · Raindown`}>
-      <body>
-        <TopBar current="projects" />
-        <main className="task-page outcome-page" data-outcome={o.id} data-state={o.state}>
-          <Crumbs
-            trail={[
-              { label: '项目', href: '/ui/projects' },
-              { label: model.project, href: projectPagePath(o.workspace) },
-              { label: '成效' },
-            ]}
-          />
-          <h1 className="goal">{o.title}</h1>
-          <p className="sid">
-            <code>{o.id}</code>
-          </p>
-          <p data-decision-link={model.decision}>
-            {model.decision === 'absent' ? (
-              '这条决策已不在知识库里（可能已删除、改名或移到别的项目），下面是它生效时留下的记录。'
-            ) : (
-              <>
-                <a href={kbEntryHref(o.decision)}>看这条决策</a>
-                {model.decision === 'unknown' ? '（现在读不到知识库，打开后可能看不到内容）' : ''}
-              </>
-            )}
-          </p>
+    <SitePage
+      current="projects"
+      title="成效"
+      tabTitle={`${o.title} · 成效`}
+      crumbs={[
+        sectionCrumb('projects'),
+        { label: model.project, href: projectPagePath(o.workspace) },
+      ]}
+      project={o.workspace}
+    >
+      <div
+        data-legacy=""
+        className="task-page outcome-page"
+        data-outcome={o.id}
+        data-state={o.state}
+      >
+        <h1 className="goal">{o.title}</h1>
+        <p className="sid">
+          <code>{o.id}</code>
+        </p>
+        <p data-decision-link={model.decision}>
+          {model.decision === 'absent' ? (
+            '这条决策已不在知识库里（可能已删除、改名或移到别的项目），下面是它生效时留下的记录。'
+          ) : (
+            <>
+              <a href={kbEntryHref(o.decision)}>看这条决策</a>
+              {model.decision === 'unknown' ? '（现在读不到知识库，打开后可能看不到内容）' : ''}
+            </>
+          )}
+        </p>
 
-          <section data-section="verdict">
-            <h2>{pending ? '进度' : '结论'}</h2>
-            <p>
-              <VerdictTag o={o} /> {model.progress ? <Progress p={model.progress} /> : afterTag(o)}
+        <section data-section="verdict">
+          <h2>{pending ? '进度' : '结论'}</h2>
+          <p>
+            <VerdictTag o={o} /> {model.progress ? <Progress p={model.progress} /> : afterTag(o)}
+          </p>
+          <VerdictNext o={o} />
+          {model.next ? (
+            <p className="outcome-next" data-next-judge>
+              <b>{model.next}</b>
             </p>
-            <VerdictNext o={o} />
-            {model.next ? (
-              <p className="outcome-next" data-next-judge>
-                <b>{model.next}</b>
-              </p>
-            ) : null}
-          </section>
+          ) : null}
+        </section>
 
-          <section data-section="measure">
-            <h2>目标</h2>
-            <p>{webWording(withoutTitle(o))}</p>
-            <Dates o={o} />
-          </section>
+        <section data-section="measure">
+          <h2>目标</h2>
+          <p>{webWording(withoutTitle(o))}</p>
+          <Dates o={o} />
+        </section>
 
-          <section data-section="days">
-            <h2>每天统计</h2>
-            <ul className="samples">
-              {o.days.map((d) => (
-                <DayLine key={d.date} d={d} stopped={o.cut !== undefined} />
-              ))}
-            </ul>
-            {o.days.some((d) => d.recorded) ? (
-              <>
-                <h3 data-totals-label>{totalsLabel(o)}</h3>
-                <dl data-totals>
-                  <dt>有效次数</dt>
-                  <dd>{o.counted} 次</dd>
-                  <dt>异常次数</dt>
-                  <dd>{o.bad} 次</dd>
-                  {o.unknown > 0 ? (
+        <section data-section="days">
+          <h2>每天统计</h2>
+          <ul className="samples">
+            {o.days.map((d) => (
+              <DayLine key={d.date} d={d} stopped={o.cut !== undefined} />
+            ))}
+          </ul>
+          {o.days.some((d) => d.recorded) ? (
+            <>
+              <h3 data-totals-label>{totalsLabel(o)}</h3>
+              <dl data-totals>
+                <dt>有效次数</dt>
+                <dd>{o.counted} 次</dd>
+                <dt>异常次数</dt>
+                <dd>{o.bad} 次</dd>
+                {o.unknown > 0 ? (
+                  <>
+                    <dt>没测成</dt>
+                    <dd>{o.unknown} 次</dd>
+                  </>
+                ) : null}
+                {o.ratio === null ? null : (
+                  <>
+                    <dt>实测比例</dt>
+                    <dd>{o.ratio}</dd>
+                  </>
+                )}
+              </dl>
+            </>
+          ) : null}
+        </section>
+
+        <section data-section="tasks">
+          <h2>相关的任务</h2>
+          {model.tasks.length === 0 ? (
+            <p className="empty-note" data-empty="tasks">
+              这份目标生效时，决策的出处里没有写任务。下次在生效之前把 <code>task:任务编号</code>{' '}
+              写进决策的出处，就能在这里和任务页之间互相点到。
+            </p>
+          ) : (
+            <ul>
+              {model.tasks.map((t) => (
+                <li key={t.id} data-task={t.id}>
+                  {t.goal !== null ? (
                     <>
-                      <dt>没测成</dt>
-                      <dd>{o.unknown} 次</dd>
+                      <a href={taskHref(t.id)}>{t.goal}</a> <code>{t.id}</code>
                     </>
-                  ) : null}
-                  {o.ratio === null ? null : (
+                  ) : (
                     <>
-                      <dt>实测比例</dt>
-                      <dd>{o.ratio}</dd>
+                      <code>{t.id}</code>（这张任务已不在了）
                     </>
                   )}
-                </dl>
-              </>
-            ) : null}
-          </section>
-
-          <section data-section="tasks">
-            <h2>相关的任务</h2>
-            {model.tasks.length === 0 ? (
-              <p className="empty-note" data-empty="tasks">
-                这份目标生效时，决策的出处里没有写任务。下次在生效之前把 <code>task:任务编号</code>{' '}
-                写进决策的出处，就能在这里和任务页之间互相点到。
-              </p>
-            ) : (
-              <ul>
-                {model.tasks.map((t) => (
-                  <li key={t.id} data-task={t.id}>
-                    {t.goal !== null ? (
-                      <>
-                        <a href={taskHref(t.id)}>{t.goal}</a> <code>{t.id}</code>
-                      </>
-                    ) : (
-                      <>
-                        <code>{t.id}</code>（这张任务已不在了）
-                      </>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {o.tasks_truncated ? <p className="help">只列了前 20 张。</p> : null}
-          </section>
-        </main>
-      </body>
-    </Shell>
+                </li>
+              ))}
+            </ul>
+          )}
+          {o.tasks_truncated ? <p className="help">只列了前 20 张。</p> : null}
+        </section>
+      </div>
+    </SitePage>
   )
 }
 
 export const OutcomeNotFoundPage: FC = () => (
-  <Shell title="找不到这份成效 · Raindown">
-    <body>
-      <TopBar current="projects" />
-      <main className="task-page">
-        <Crumbs trail={[{ label: '项目', href: '/ui/projects' }, { label: '成效' }]} />
-        <div className="page-error" role="alert" data-error-code="not_found">
-          <p>没有这份成效记录。请从项目页的“成效”一节点进来。</p>
-        </div>
-        <p>
-          <a href="/ui/projects">回到项目列表</a>
-        </p>
-      </main>
-    </body>
-  </Shell>
+  <SitePage
+    current="projects"
+    title="成效"
+    tabTitle="找不到这份成效"
+    crumbs={[sectionCrumb('projects')]}
+  >
+    <div data-legacy="" className="task-page">
+      <div className="page-error" role="alert" data-error-code="not_found">
+        <p>没有这份成效记录。请从项目页的“成效”一节点进来。</p>
+      </div>
+      <p>
+        <a href="/ui/projects">回到项目列表</a>
+      </p>
+    </div>
+  </SitePage>
 )
 
 // ---------- 任务页 ----------

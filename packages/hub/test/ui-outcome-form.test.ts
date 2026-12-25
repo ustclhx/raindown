@@ -5,7 +5,7 @@ import { parseFrontmatter } from '@raindown/core'
 import { stringify } from 'yaml'
 import { fixedOf } from '../../core/test/fixtures/outcome-events.ts'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
-import { uiAssets } from '../src/ui/assets.ts'
+import { assetHref, uiAssets } from '../src/ui/assets.ts'
 import { MEASURE_CUT_WARNING } from '../src/ui/kb-review-views.tsx'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import {
@@ -130,7 +130,7 @@ describe('决策表单的成效目标', () => {
   test('改观察天数：最早可选的日期跟着变；预填的判定日一起换，手填过的和修改时的不动', async () => {
     const e = await setup()
     const { html } = await open(e, NEW)
-    expect(html).toContain('<script src="/ui/static/app.js" defer=""></script>')
+    expect(html).toContain(`<script src="${assetHref('app.js')}" defer`)
     const attr = (name: string) => new RegExp(` ${name}="([^"]*)"`).exec(html)?.[1] ?? ''
     expect([attr('data-mode'), attr('data-next-batch'), attr('data-earliest')]).toEqual([
       'new',

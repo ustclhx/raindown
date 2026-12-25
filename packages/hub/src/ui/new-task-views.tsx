@@ -1,11 +1,12 @@
 import { SKILLS_PER_TASK_MAX } from '@raindown/core'
+import { sectionCrumb } from '@raindown/ui'
 import type { FC } from 'react'
 import { deliverableLabels } from './deliverable-label.ts'
-import { Shell } from './page.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { textareaValue } from './render.ts'
+import { SitePage } from './shell.tsx'
 import { READONLY_HELP, SIGN_OFF_HELP } from './suggestion-views.tsx'
-import { ErrorBanner, type PageError, TopBar } from './task-shared.tsx'
+import { ErrorBanner, type PageError } from './task-shared.tsx'
 
 /** 新建任务页（`/ui/tasks/new`）。 */
 
@@ -164,101 +165,97 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
     d.human_confirm ? [deliverableTitles.get(d.name) ?? d.title] : [],
   )
   return (
-    <Shell title="新建任务 · Raindown">
-      <body>
-        <TopBar current="new" />
-        <main className="task-page">
-          <ErrorBanner error={model.error} />
-          <form
-            method="post"
-            action="/ui/tasks"
-            encType="multipart/form-data"
-            className="task-form"
-            data-form="create"
-          >
-            <input type="hidden" name="_key" value={model.key} />
-            <label htmlFor="nt-workspace">项目（必填）</label>
-            <Choice
-              id="nt-workspace"
-              name="workspace"
-              what="项目"
-              options={model.projects.refs.map((ws) => ({
-                value: ws,
-                label: model.projects.of(ws),
-              }))}
-              selected={v.workspace}
-              selectedLabel={model.projects.of(v.workspace)}
-              submitted={model.submitted === true}
+    <SitePage current="board" title="新建任务" crumbs={[sectionCrumb('board')]}>
+      <div data-legacy="" className="task-page">
+        <ErrorBanner error={model.error} />
+        <form
+          method="post"
+          action="/ui/tasks"
+          encType="multipart/form-data"
+          className="task-form"
+          data-form="create"
+        >
+          <input type="hidden" name="_key" value={model.key} />
+          <label htmlFor="nt-workspace">项目（必填）</label>
+          <Choice
+            id="nt-workspace"
+            name="workspace"
+            what="项目"
+            options={model.projects.refs.map((ws) => ({
+              value: ws,
+              label: model.projects.of(ws),
+            }))}
+            selected={v.workspace}
+            selectedLabel={model.projects.of(v.workspace)}
+            submitted={model.submitted === true}
+          />
+          <label htmlFor="nt-goal">目标（必填）</label>
+          <textarea
+            id="nt-goal"
+            name="goal"
+            rows={4}
+            maxLength={4000}
+            required
+            placeholder="写清楚要做成什么"
+            defaultValue={textareaValue(v.goal)}
+          />
+          <label htmlFor="nt-deliverable">交付约定（必填）</label>
+          <Choice
+            id="nt-deliverable"
+            name="deliverable"
+            what="交付约定"
+            options={model.deliverables.map((d) => ({
+              value: d.name,
+              label: deliverableTitles.get(d.name) ?? d.title,
+            }))}
+            selected={v.deliverable}
+            submitted={model.submitted === true}
+          />
+          <AssigneeChoice model={model} />
+          <label className="check" htmlFor="nt-readonly" data-field="readonly">
+            <input
+              type="checkbox"
+              id="nt-readonly"
+              name="readonly"
+              value="yes"
+              defaultChecked={v.readonly}
             />
-            <label htmlFor="nt-goal">目标（必填）</label>
-            <textarea
-              id="nt-goal"
-              name="goal"
-              rows={4}
-              maxLength={4000}
-              required
-              placeholder="写清楚要做成什么"
-              defaultValue={textareaValue(v.goal)}
+            只读
+          </label>
+          <p className="help">{READONLY_HELP}</p>
+          <label className="check" htmlFor="nt-sign-off" data-field="sign_off">
+            <input
+              type="checkbox"
+              id="nt-sign-off"
+              name="sign_off"
+              value="yes"
+              defaultChecked={v.sign_off}
             />
-            <label htmlFor="nt-deliverable">交付约定（必填）</label>
-            <Choice
-              id="nt-deliverable"
-              name="deliverable"
-              what="交付约定"
-              options={model.deliverables.map((d) => ({
-                value: d.name,
-                label: deliverableTitles.get(d.name) ?? d.title,
-              }))}
-              selected={v.deliverable}
-              submitted={model.submitted === true}
-            />
-            <AssigneeChoice model={model} />
-            <label className="check" htmlFor="nt-readonly" data-field="readonly">
-              <input
-                type="checkbox"
-                id="nt-readonly"
-                name="readonly"
-                value="yes"
-                defaultChecked={v.readonly}
-              />
-              只读
-            </label>
-            <p className="help">{READONLY_HELP}</p>
-            <label className="check" htmlFor="nt-sign-off" data-field="sign_off">
-              <input
-                type="checkbox"
-                id="nt-sign-off"
-                name="sign_off"
-                value="yes"
-                defaultChecked={v.sign_off}
-              />
-              我要亲自看
-            </label>
-            <p className="help" data-sign-off-help>
-              {SIGN_OFF_HELP}
-              {confirmed.length > 0
-                ? `${confirmed.map((c) => `“${c}”`).join('、')}里有人工确认，不勾也会等你签收。`
-                : null}
-            </p>
-            <SkillChoice model={model} />
-            <label htmlFor="nt-context">参考资料（一行一条，可不填）</label>
-            <textarea
-              id="nt-context"
-              name="context"
-              rows={3}
-              placeholder="例如网页地址、文件路径或笔记编号"
-              defaultValue={textareaValue(v.context)}
-            />
-            <label htmlFor="nt-parent">上级任务（可不填）</label>
-            <input id="nt-parent" name="parent" defaultValue={v.parent} placeholder="填任务编号" />
-            <button type="submit" className="btn primary">
-              创建任务
-            </button>
-          </form>
-        </main>
-        {/* 同源外部脚本：按所选项目过滤"指给谁"。前半段的收件箱刷新在这一页找不到看板，直接退出。 */}
-        <script src="/ui/static/app.js" defer />
-      </body>
-    </Shell>
+            我要亲自看
+          </label>
+          <p className="help" data-sign-off-help>
+            {SIGN_OFF_HELP}
+            {confirmed.length > 0
+              ? `${confirmed.map((c) => `“${c}”`).join('、')}里有人工确认，不勾也会等你签收。`
+              : null}
+          </p>
+          <SkillChoice model={model} />
+          <label htmlFor="nt-context">参考资料（一行一条，可不填）</label>
+          <textarea
+            id="nt-context"
+            name="context"
+            rows={3}
+            placeholder="例如网页地址、文件路径或笔记编号"
+            defaultValue={textareaValue(v.context)}
+          />
+          <label htmlFor="nt-parent">上级任务（可不填）</label>
+          <input id="nt-parent" name="parent" defaultValue={v.parent} placeholder="填任务编号" />
+          <button type="submit" className="btn primary">
+            创建任务
+          </button>
+        </form>
+      </div>
+      {/* 同源外部脚本：按所选项目过滤"指给谁"。前半段的收件箱刷新在这一页找不到看板，直接退出。 */}
+    </SitePage>
   )
 }

@@ -415,7 +415,7 @@ async function deliveryFlow(id: string, web: Awaited<ReturnType<typeof browser>>
   // 收件箱：命令行原样显示，网页按文字显示。
   const listed = await human('inbox', 'list')
   expect(listed.stdout).toContain(GOAL.slice(0, 20))
-  const inboxPage = await web.open('/ui')
+  const inboxPage = await web.open('/ui/inbox')
   expectText(inboxPage.html, QUESTION)
   expectText(inboxPage.html, GOAL)
   const shortId = (await cli('inbox', 'list')).doc.data.items.find(

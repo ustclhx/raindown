@@ -10,9 +10,10 @@ import {
   type TaskStage,
   type TaskView,
 } from '@raindown/core'
+import { ButtonLink, ReportIcon, Segmented, sectionCrumb } from '@raindown/ui'
 import type { FC } from 'react'
 import { BOARD_LAYOUTS, type BoardLayout } from './forms.ts'
-import { Shell, Time } from './page.tsx'
+import { Time } from './page.tsx'
 import {
   type BoardProgress,
   interleave,
@@ -22,8 +23,9 @@ import {
 } from './progress-board.ts'
 import { LinkedProgressLines, ProgressCard, ProgressNotices } from './progress-views.tsx'
 import type { ProjectNames } from './project-names.ts'
+import { SitePage } from './shell.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
-import { KIND_LABEL, LastRead, stateText, TopBar, taskHref } from './task-shared.tsx'
+import { KIND_LABEL, LastRead, stateText, taskHref } from './task-shared.tsx'
 
 /** 看板（`/ui/board`）的三种排列；用 `data-*` 标出测试要定位的元素。 */
 
@@ -272,33 +274,46 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
       </section>
     ) : null
   return (
-    <Shell title={waiting > 0 ? `(${waiting}) 看板 · Raindown` : '看板 · Raindown'}>
-      <body className="wide">
-        <TopBar current="board" />
-        <div className="board-tools">
-          <a
-            className="btn primary small"
+    <SitePage
+      current="board"
+      title="看板"
+      tabTitle={waiting > 0 ? `(${waiting}) 看板` : '看板'}
+      views={
+        <Segmented
+          label="排列"
+          items={BOARD_LAYOUTS.map((l) => ({
+            href: boardHref({ layout: l, workspace: model.workspace }),
+            label: LAYOUT_LABEL[l],
+            current: l === layout,
+          }))}
+        />
+      }
+      actions={
+        <>
+          {/* 手机底部栏没有日报，从这里进。 */}
+          <ButtonLink
+            href={sectionCrumb('reports').href}
+            variant="ghost"
+            iconLabel="日报"
+            className="md:hidden"
+          >
+            <ReportIcon className="text-icon" />
+          </ButtonLink>
+          <ButtonLink
             href={
               model.workspace
                 ? `/ui/tasks/new?workspace=${encodeURIComponent(model.workspace)}`
                 : '/ui/tasks/new'
             }
-            data-action="new-task"
+            variant="primary"
           >
             新建任务
-          </a>
-          <nav className="layout-switch" aria-label="排列">
-            {BOARD_LAYOUTS.map((l) => (
-              <a
-                key={l}
-                href={boardHref({ layout: l, workspace: model.workspace })}
-                data-layout={l}
-                aria-current={l === layout ? 'true' : undefined}
-              >
-                {LAYOUT_LABEL[l]}
-              </a>
-            ))}
-          </nav>
+          </ButtonLink>
+        </>
+      }
+    >
+      <div data-legacy="">
+        <div className="board-tools">
           <nav className="board-filter" aria-label="按项目筛选">
             <a href={boardHref({})} aria-current={model.workspace === null ? 'true' : undefined}>
               全部项目
@@ -315,7 +330,7 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
           </nav>
         </div>
         {model.progress ? <ProgressNotices progress={model.progress} /> : null}
-        <main className={`board-tasks layout-${layout}`} data-layout={layout}>
+        <div className={`board-tasks layout-${layout}`} data-layout={layout}>
           {cards.length + suggestions.length + entries.length === 0 ? (
             <p className="empty-note board-empty">
               {incomplete ? '已读到的内容里，' : ''}
@@ -362,9 +377,9 @@ export const BoardPage: FC<{ model: BoardModel }> = ({ model }) => {
                 />
               ))}
           {asked ? null : platformRow}
-        </main>
-      </body>
-    </Shell>
+        </div>
+      </div>
+    </SitePage>
   )
 }
 

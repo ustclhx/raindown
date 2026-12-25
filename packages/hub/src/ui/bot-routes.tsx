@@ -13,7 +13,6 @@ import {
   type Result,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { statusOf } from '../ledger/routes.ts'
 import type { ListChangeModel } from './bot-list-views.tsx'
 import { createBotRestorePages } from './bot-restore-routes.tsx'
@@ -27,7 +26,6 @@ import {
 } from './bot-views.tsx'
 import { friendlyMessage } from './error-text.ts'
 import type { DiffRow } from './kb-review-views.tsx'
-import { page } from './render.ts'
 import type { UiGate } from './task-routes.tsx'
 import { MessagePage, type PageError } from './task-shared.tsx'
 import { webWording } from './wording.tsx'
@@ -42,6 +40,7 @@ export interface BotPagesDeps {
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
+  gate: UiGate
 }
 
 export type Failure = Extract<Result<unknown>, { ok: false }>['error']
@@ -61,7 +60,7 @@ const plain = (text: string) =>
 const OP = { added: 'add', deleted: 'del', same: 'same' } as const
 
 export function createBotPages(deps: BotPagesDeps) {
-  const { bots, now } = deps
+  const { bots, now, gate } = deps
   const out = (text: string) => plain(hideSecrets(text, deps.registeredSecrets))
 
   const failed = (
@@ -77,20 +76,20 @@ export function createBotPages(deps: BotPagesDeps) {
       message: next === '' ? why : `${why.replace(/。?$/, '。')}${next}`,
       problems: [],
     }
-    return c.html(page(<MessagePage title={title} error={e} />), status as ContentfulStatusCode)
+    return gate.page(c, <MessagePage current="roles" title={title} error={e} />, status)
   }
   const versionNotFound = (c: Context) =>
-    c.html(
-      page(
-        <MessagePage
-          title="找不到这一版"
-          error={{
-            code: 'not_found',
-            message: '没有这个历史版本。请回到这个 bot 的存档页，从“历史版本”里点进来。',
-            problems: [],
-          }}
-        />,
-      ),
+    gate.page(
+      c,
+      <MessagePage
+        current="roles"
+        title="找不到这一版"
+        error={{
+          code: 'not_found',
+          message: '没有这个历史版本。请回到这个 bot 的存档页，从“历史版本”里点进来。',
+          problems: [],
+        }}
+      />,
       404,
     )
 
@@ -172,7 +171,7 @@ export function createBotPages(deps: BotPagesDeps) {
       done: done === 'saved' || done === 'same' || done === 'failed' ? done : null,
       now: now(),
     }
-    return c.html(page(<BotPage model={model} />))
+    return gate.page(c, <BotPage model={model} />)
   }
 
   /** 按行数和字数的总额度放内容；放不下的给 null。 */
@@ -201,9 +200,9 @@ export function createBotPages(deps: BotPagesDeps) {
     }))
   }
 
-  const restore = createBotRestorePages({ bots, out, shownItem, failed, versionNotFound })
+  const restore = createBotRestorePages({ bots, gate, out, shownItem, failed, versionNotFound })
 
-  function mount(app: Hono, gate: UiGate): void {
+  function mount(app: Hono): void {
     app.get('/bots/:id', async (c) => {
       if (!gate.authed(c)) return gate.login(c)
       return detail(c, c.req.param('id'))
@@ -230,7 +229,7 @@ export function createBotPages(deps: BotPagesDeps) {
         files: versionFiles(diff.data.files),
         lists: versionLists(diff.data.lists),
       }
-      return c.html(page(<BotVersionPage model={model} />))
+      return gate.page(c, <BotVersionPage model={model} />)
     })
 
     const act = (path: string, run: (c: Context, id: string) => Promise<Response>) =>

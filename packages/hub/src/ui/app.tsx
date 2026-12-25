@@ -20,6 +20,7 @@ import type { Context, MiddlewareHandler } from 'hono'
 import { Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import type { ReactNode } from 'react'
 import { z } from 'zod'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { availableInboxActions } from '../inbox/read.ts'
@@ -27,6 +28,7 @@ import { respond } from '../ledger/routes.ts'
 import { asMiddleware, userOnly } from '../server/auth.ts'
 import type { SuggestionService } from '../suggestions/service.ts'
 import { ICON_SVG, type UiAssetName, uiAssets } from './assets.ts'
+import { createBoard } from './board-routes.tsx'
 import { createBotPages } from './bot-routes.tsx'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
 import { createOutcomePages, type OutcomePagesDeps } from './outcome-routes.tsx'
@@ -37,6 +39,7 @@ import { fragment, page } from './render.ts'
 import { rememberPage, takePage } from './return-page.ts'
 import { mountRolePages, type RolePagesDeps } from './role-routes.tsx'
 import { SESSION_TTL_MS, type UiSessions } from './sessions.ts'
+import { readShell, withShell } from './shell.tsx'
 import { mountSourcePages, type SourcePagesDeps } from './source-routes.tsx'
 import { mountSuggestionPages } from './suggestion-routes.tsx'
 import { mountTaskPages, type TaskPagesDeps } from './task-routes.tsx'
@@ -332,10 +335,26 @@ export function createUiApp(deps: UiAppDeps): Hono {
 
   const session = (c: Context) => getCookie(c, SESSION_COOKIE)
   const authed = (c: Context) => deps.sessions.valid(session(c))
-  const inbox = () =>
-    boardModel(deps.inbox, now(), (text) =>
-      hideSecrets(text, deps.delivery?.registeredSecrets ?? NO_REGISTERED_SECRETS),
-    )
+  const hide = (text: string) =>
+    hideSecrets(text, deps.delivery?.registeredSecrets ?? NO_REGISTERED_SECRETS)
+  const board = deps.delivery
+    ? createBoard({
+        ...deps.delivery,
+        ...(deps.progress ? { progress: deps.progress } : {}),
+        ledger: deps.inbox.ledger,
+        home: deps.inbox.home,
+        now,
+      })
+    : undefined
+  /** 除登录页外，每一整页都从这里出：外壳要的数据统一在这里取。 */
+  const show = async (c: Context, node: ReactNode, status = 200) => {
+    const shell = await readShell({
+      waiting: board?.waiting,
+      projects: () => loadProjectNames(deps.inbox.home, hide),
+    })
+    return c.html(page(withShell(node, shell)), status as ContentfulStatusCode)
+  }
+  const inbox = () => boardModel(deps.inbox, now(), hide)
 
   // 地址里的摘要与内容相符才能长期缓存；没带或是旧的，每次都来问。
   const asset = (c: Context, name: UiAssetName, type: string) => {
@@ -377,12 +396,12 @@ export function createUiApp(deps: UiAppDeps): Hono {
     return c.html(page(<LoginPage reason={reason} />), 401)
   }
 
-  // 原地址 `/ui`（登录后落脚的地方、旧书签）跳到全部提醒页。
-  app.get('/', (c) => c.redirect('/ui/inbox', 303))
+  // 登录后落脚的地方和旧书签：看板。
+  app.get('/', (c) => c.redirect('/ui/board', 303))
 
   app.get('/inbox', async (c) => {
     if (!authed(c)) return login(c)
-    return c.html(page(<BoardPage model={await inbox()} />))
+    return show(c, <BoardPage model={await inbox()} />)
   })
 
   /** 局部刷新用的片段。 */
@@ -445,7 +464,9 @@ export function createUiApp(deps: UiAppDeps): Hono {
         return port !== undefined && sameOrigin(c, port)
       },
       login,
+      page: show,
     }
+    board?.mount(app, gate)
     const outcomes = deps.outcomes
       ? createOutcomePages({
           ...deps.outcomes,
@@ -522,9 +543,10 @@ export function createUiApp(deps: UiAppDeps): Hono {
             home: deps.inbox.home,
             registeredSecrets: deps.delivery.registeredSecrets,
             now,
+            gate,
           })
         : undefined
-      bots?.mount(app, gate)
+      bots?.mount(app)
       mountRolePages(
         app,
         {

@@ -14,6 +14,7 @@ import {
 import { type ProbeTarget, portReleased, startTarget } from './probe-target.ts'
 import { E2eClock } from './roles-e2e-fixtures.ts'
 import { cleanRoots, writePrincipal } from './roles-fixtures.ts'
+import { crumbsOf, currentOf, navOf } from './shell-html.ts'
 import { tidyHtml } from './tidy-html.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -113,18 +114,6 @@ const onceOf = (html: string, form: string) => {
   return v
 }
 
-const navOf = (html: string) =>
-  [
-    ...(/<nav class="site-nav"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '').matchAll(
-      /<a href="([^"]+)"( aria-current="page")?>([^<]+)<\/a>/g,
-    ),
-  ].map((m) => ({ href: m[1], label: m[3], current: m[2] !== undefined }))
-
-const crumbsOf = (html: string) =>
-  visibleText(/<nav class="crumbs"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '')
-    .replace(/\s+/g, ' ')
-    .trim()
-
 const titleOf = (html: string) => /<title>([^<]*)<\/title>/.exec(html)?.[1] ?? ''
 
 /** 页面上显示的绝对时间（与页面同一个写法：本地年月日时分）。 */
@@ -149,15 +138,13 @@ async function pushSource(h: DataHub, id = 'feed', origin: 'internal' | 'externa
 }
 
 describe('顶层导航', () => {
-  // add-reviewed-knowledge D16（8B.1）："需要我的"不再是导航项，改为看板"等你"页头的"全部提醒"（/ui/inbox，标"看板"），
-  // 导航加"知识"。原断言按新导航改写。
-  test('导航是四项：看板、全部提醒、角色列表、项目列表、新建任务页、知识页都恰好是项目、看板、角色、知识', async () => {
+  test('每页导航都一样：看板、项目（下面列出各项目）、知识、日报、bot 和角色', async () => {
     const h = await hubAt(await dataHome(roots))
     const b = await browser(h)
     const expected = [
       ['/ui/board', '看板'],
       ['/ui/inbox', '看板'],
-      ['/ui/roles', '角色'],
+      ['/ui/roles', 'bot 和角色'],
       ['/ui/knowledge', '知识'],
       ['/ui/projects', '项目'],
       ['/ui/tasks/new', '看板'],
@@ -168,18 +155,21 @@ describe('顶层导航', () => {
       expect(page.status).toBe(200)
       const nav = navOf(page.html)
       expect(nav.map((n) => `${n.label} ${n.href}`)).toEqual([
-        '项目 /ui/projects',
         '看板 /ui/board',
-        '角色 /ui/roles',
+        '项目 /ui/projects',
+        `demo ${PROJECT}`,
+        'demo-other /ui/projects/demo-other',
         '知识 /ui/knowledge',
+        '日报 /ui/reports',
+        'bot 和角色 /ui/roles',
       ])
       expect(nav.filter((n) => n.current).map((n) => n.label)).toEqual([current])
       // 导航里不再有"新建任务"。
       expect(nav.some((n) => n.label === '新建任务')).toBe(false)
     }
-    // 看板页头与项目页各有一个"新建任务"按钮；项目页的按钮打开的表单已选好这个项目。
+    // 看板的顶部条与项目页各有一个"新建任务"按钮；项目页的按钮打开的表单已选好这个项目。
     const board = await b.get('/ui/board')
-    expect(board.html).toContain('href="/ui/tasks/new" data-action="new-task">新建任务</a>')
+    expect(board.html).toMatch(/<a href="\/ui\/tasks\/new"[^>]*>新建任务<\/a>/)
     const project = await b.get(PROJECT)
     const href = /href="([^"]+)" data-action="new-task"/.exec(project.html)?.[1]
     expect(href).toBe(`/ui/tasks/new?workspace=${encodeURIComponent(WS)}`)
@@ -209,11 +199,7 @@ describe('顶层导航', () => {
     expect(source.status).toBe(200)
     expect(titleOf(source.html)).toContain('官网健康检查')
     expect(crumbsOf(source.html)).toBe('项目 › 演示项目 › demo-site')
-    expect(
-      navOf(source.html)
-        .filter((n) => n.current)
-        .map((n) => n.label),
-    ).toEqual(['项目'])
+    expect(currentOf(source.html)).toEqual(['项目'])
   })
 })
 
@@ -733,8 +719,8 @@ describe('日报页（task-board-web "日报页与建议页"）', () => {
     const report = await b.get(link as string)
     expect(report.status).toBe(200)
     expect(titleOf(report.html)).toBe(`${day} 日报 · Raindown`)
-    expect(crumbsOf(report.html)).toBe(`项目 › 日报 ${day}`)
-    expect(navOf(report.html).find((n) => n.current)?.label).toBe('项目')
+    expect(crumbsOf(report.html)).toBe(`日报 › ${day}`)
+    expect(currentOf(report.html)).toEqual(['日报'])
     expect(report.html).toContain(`href="/ui/reports/${shift(day, -1)}" data-day="prev"`)
     expect(report.html).toContain(`href="/ui/reports/${shift(day, 1)}" data-day="next"`)
     expect(report.html).toContain('data-all-clear="true"')

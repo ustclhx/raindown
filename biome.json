@@ -20,7 +20,7 @@
   "linter": { "enabled": true, "rules": { "preset": "recommended" } },
   "overrides": [
     {
-      "includes": ["packages/hub/src/ui/**"],
+      "includes": ["packages/hub/src/ui/**", "packages/ui/src/raindown/**"],
       "linter": { "rules": { "suspicious": { "noArrayIndexKey": "off" } } }
     },
     {

@@ -96,6 +96,7 @@
     --height-control-sm: 32px;
     --height-touch: 44px;
     --height-bar: 56px;
+    --height-tabbar: 64px;
     --width-control: 36px;
     --width-control-sm: 32px;
     --width-touch: 44px;
@@ -194,6 +195,23 @@
       height: max(100%, var(--height-touch));
       transform: translate(-50%, -50%);
     }
+  }
+}
+
+/* 手机底部栏：高度让开屏幕底部的横条；正文末尾留出它的位置，吸底的东西停在它上面。 */
+@utility tabbar {
+  height: calc(var(--height-tabbar) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@utility tabbar-space {
+  @media (width < 768px) {
+    padding-bottom: calc(var(--height-tabbar) + env(safe-area-inset-bottom));
+  }
+}
+@utility above-tabbar {
+  bottom: 0;
+  @media (width < 768px) {
+    bottom: calc(var(--height-tabbar) + env(safe-area-inset-bottom));
   }
 }
 

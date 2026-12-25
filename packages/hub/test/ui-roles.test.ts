@@ -7,6 +7,7 @@ import { roleSessionToolList } from '../../mcp/test/helpers.ts'
 import { credentialsDir, hubTokensPath, sha256Hex } from '../src/index.ts'
 import { OTHER_WS, type ResponseJson, WS } from './delivery-fixtures.ts'
 import { credId, principalPath } from './roles-fixtures.ts'
+import { currentOf, extraScripts } from './shell-html.ts'
 import {
   boardCards,
   cardHtml,
@@ -71,7 +72,7 @@ describe('接入向导', () => {
     const list = await e.get('/ui/roles')
     expect(list.status).toBe(200)
     expect(list.html).toContain('href="/ui/roles/new/start"')
-    expect(list.html).toMatch(/<a href="\/ui\/roles" aria-current="page">角色<\/a>/)
+    expect(currentOf(list.html)).toEqual(['bot 和角色'])
     const wizard = await e.get('/ui/roles/new/start')
     expect(wizard.status).toBe(200)
     expect(wizard.html).toContain('data-form="role-create"')
@@ -80,7 +81,7 @@ describe('接入向导', () => {
     )
     expect(wizard.html).toContain('敏感的任务请放进托管隔离')
     for (const ws of [WS, OTHER_WS]) expect(wizard.html).toContain(`value="${ws}"`)
-    expect(wizard.html).not.toContain('<script')
+    expect(extraScripts(wizard.html)).toEqual([])
     expect(wizard.html).not.toContain(' style=')
 
     const created = await e.post('/ui/roles', {
@@ -654,13 +655,13 @@ describe('写入口的安全做法', () => {
     expect(existsSync(principalPath(e.home, 'extra'))).toBe(false)
   })
 
-  test('页面不依赖脚本和内联样式；导航有"角色"', async () => {
+  test('页面不依赖脚本和内联样式；导航标"bot 和角色"', async () => {
     const e = await setup()
     for (const path of ['/ui/roles', '/ui/roles/helper', '/ui/roles/new/start']) {
       const page = await e.get(path)
-      expect(page.html).not.toContain('<script')
+      expect(extraScripts(page.html)).toEqual([])
       expect(page.html).not.toContain(' style=')
-      expect(page.html).toContain('>角色</a>')
+      expect(currentOf(page.html)).toEqual(['bot 和角色'])
     }
   })
 })

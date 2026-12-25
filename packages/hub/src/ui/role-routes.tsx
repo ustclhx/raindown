@@ -50,7 +50,6 @@ import {
   wakeTestHint,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { WakeTestResult } from '../app.ts'
 import { statusOf } from '../ledger/routes.ts'
 import { type LedgerStore, openLedger } from '../ledger/store.ts'
@@ -69,7 +68,6 @@ import {
   TOO_LARGE,
 } from './forms.ts'
 import { loadProjectNames, type ProjectNames } from './project-names.ts'
-import { page } from './render.ts'
 import {
   type AutomationModel,
   type ConfigModel,
@@ -289,7 +287,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
   // ---------- 公共部分 ----------
 
   const messagePage = (c: Context, status: number, title: string, error: PageError) =>
-    c.html(page(<MessagePage title={title} error={error} />), status as ContentfulStatusCode)
+    gate.page(c, <MessagePage current="roles" title={title} error={error} />, status)
 
   const roleNotFound = (c: Context) =>
     messagePage(c, 404, '找不到这个角色', {
@@ -440,8 +438,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         )
       : []
     const bots = (await deps.botsSection?.()) ?? null
-    return c.html(
-      page(<RolesPage roles={hideAll(roles)} projects={projects} bots={bots} now={deps.now()} />),
+    return gate.page(
+      c,
+      <RolesPage roles={hideAll(roles)} projects={projects} bots={bots} now={deps.now()} />,
     )
   })
 
@@ -464,18 +463,17 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     error: PageError | null,
     problems: FieldProblems,
   ) =>
-    c.html(
-      page(
-        <WizardPage
-          model={{
-            values: hideAll(values),
-            projects: await projectNames(),
-            error,
-            problems,
-          }}
-        />,
-      ),
-      status as ContentfulStatusCode,
+    gate.page(
+      c,
+      <WizardPage
+        model={{
+          values: hideAll(values),
+          projects: await projectNames(),
+          error,
+          problems,
+        }}
+      />,
+      status,
     )
 
   // 向导入口不用 `/roles/new`：`new` 是合法的角色标识，它的详情页就在 `/roles/new`（D15）。
@@ -953,7 +951,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       once: newOnce(id),
       now: deps.now(),
     }
-    return c.html(page(<RoleDetailPage model={model} />), status as ContentfulStatusCode)
+    return gate.page(c, <RoleDetailPage model={model} />, status)
   }
 
   app.get('/roles/:id', async (c) => {
@@ -962,15 +960,14 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const stored = recall(c.req.query('result'), id)
     // 删除之后：角色文件已经没了，结果页只按服务当时返回的内容显示。
     if (stored?.kind === 'removed' && (await readPrincipal(deps.home, id)).state === 'absent') {
-      return c.html(
-        page(
-          <RemovedPage
-            id={hide(id)}
-            revoked={hideAll(stored.revoked)}
-            files={hideAll(stored.files)}
-            affected={hideAll(stored.affected)}
-          />,
-        ),
+      return gate.page(
+        c,
+        <RemovedPage
+          id={hide(id)}
+          revoked={hideAll(stored.revoked)}
+          files={hideAll(stored.files)}
+          affected={hideAll(stored.affected)}
+        />,
       )
     }
     return detail(c, id, 200)
@@ -1251,22 +1248,21 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       // 详情页（会变成"找不到这个角色"），直接说清现状，没删掉的凭据文件照列。
       if ((await readPrincipal(deps.home, id)).state === 'absent') {
         await deps.settle?.()
-        return c.html(
-          page(
-            <RemovedPage
-              id={hide(id)}
-              revoked={[]}
-              files={[]}
-              affected={hideAll(deps.principals.affectedWithoutCredentials(id))}
-              error={{
-                code: r.error.code,
-                message:
-                  '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除这件事没有记录进数据目录的变更记录里。请在命令行运行 raindown doctor，检查数据目录的状态。',
-                problems: files.map((f) => `这份凭据文件没能删掉，请手动删除：${f}`),
-              }}
-            />,
-          ),
-          status as ContentfulStatusCode,
+        return gate.page(
+          c,
+          <RemovedPage
+            id={hide(id)}
+            revoked={[]}
+            files={[]}
+            affected={hideAll(deps.principals.affectedWithoutCredentials(id))}
+            error={{
+              code: r.error.code,
+              message:
+                '凭据已全部撤销，角色也已经删除，这个角色不能再用了。但删除这件事没有记录进数据目录的变更记录里。请在命令行运行 raindown doctor，检查数据目录的状态。',
+              problems: files.map((f) => `这份凭据文件没能删掉，请手动删除：${f}`),
+            }}
+          />,
+          status,
         )
       }
       return detail(c, id, status, {
@@ -1316,18 +1312,17 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     }
     // 同一张表单的第一次还没结束：结果还不确定，不能说已签发，也不给配置入口。
     if (once.state === 'pending') {
-      return c.html(page(<IssuingPage id={hide(id)} />), 202)
+      return gate.page(c, <IssuingPage id={hide(id)} />, 202)
     }
     if (once.state === 'done') {
-      return c.html(
-        page(
-          <IssuedPage
-            id={hide(id)}
-            credential={hide(once.credential)}
-            file={once.file ? hide(once.file) : null}
-            secret={null}
-          />,
-        ),
+      return gate.page(
+        c,
+        <IssuedPage
+          id={hide(id)}
+          credential={hide(once.credential)}
+          file={once.file ? hide(once.file) : null}
+          secret={null}
+        />,
       )
     }
     onces.set(value, { role: id, state: 'pending' })
@@ -1351,15 +1346,14 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const { credential, secret } = r.data
     onces.set(value, { role: id, state: 'done', credential: credential.id, file: credential.file })
     // 明文原样显示（遮蔽会把它换成标记）；其余文字照常遮蔽。
-    return c.html(
-      page(
-        <IssuedPage
-          id={hide(id)}
-          credential={hide(credential.id)}
-          file={credential.file ? hide(credential.file) : null}
-          secret={secret}
-        />,
-      ),
+    return gate.page(
+      c,
+      <IssuedPage
+        id={hide(id)}
+        credential={hide(credential.id)}
+        file={credential.file ? hide(credential.file) : null}
+        secret={secret}
+      />,
     )
   })
 
@@ -1451,19 +1445,18 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const guide = await trialGuide(id, trial, 'trial')
     const shownRole = await deps.principals.show(id)
     const roleName = shownRole.ok ? (shownRole.data.role.role?.name ?? null) : null
-    return c.html(
-      page(
-        <TrialPage
-          id={hide(id)}
-          name={roleName === null ? null : hide(roleName)}
-          roleFound={shownRole.ok}
-          trial={hideAll(trial)}
-          prompt={guide.prompt}
-          stopped={guide.stopped}
-          mustRerun={guide.mustRerun}
-          now={deps.now()}
-        />,
-      ),
+    return gate.page(
+      c,
+      <TrialPage
+        id={hide(id)}
+        name={roleName === null ? null : hide(roleName)}
+        roleFound={shownRole.ok}
+        trial={hideAll(trial)}
+        prompt={guide.prompt}
+        stopped={guide.stopped}
+        mustRerun={guide.mustRerun}
+        now={deps.now()}
+      />,
     )
   })
 }

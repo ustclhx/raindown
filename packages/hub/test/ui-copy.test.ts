@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { raindownPaths } from '@raindown/core'
 import { friendlyMessage } from '../src/ui/error-text.ts'
 import { WS } from './delivery-fixtures.ts'
+import { extraScripts } from './shell-html.ts'
 import { LAYOUTS, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
 /**
@@ -131,7 +132,7 @@ describe('任务页的区块与文字', () => {
     expect(d).toContain('<summary>取消任务</summary>')
     expect(d).toContain('取消后任务就结束了，不能恢复。')
     expect(d).toContain('确认取消')
-    expect(html).not.toContain('<script')
+    expect(extraScripts(html)).toEqual([])
   })
 
   test('基本信息里的叫法，状态只显示一个说法，签收备注一行', async () => {
@@ -185,12 +186,11 @@ describe('看板与新建页的文字', () => {
     expect(html).not.toContain('>建任务<')
   })
 
-  test('页头左上角是 Raindown，点它回看板', async () => {
+  test('侧栏左上角是 Raindown，点它回看板', async () => {
     const e = await setup()
     for (const path of ['/ui/board', '/ui/tasks/new', '/ui/inbox']) {
       const { html } = await e.get(path)
-      expect(html).toContain('<a class="brand" href="/ui/board">')
-      expect(html).toContain('Raindown</span>')
+      expect(html).toMatch(/<aside[^>]*><a href="\/ui\/board"[^>]*><img [^>]*>Raindown<\/a>/)
     }
   })
 })
