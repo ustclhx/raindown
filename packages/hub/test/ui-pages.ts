@@ -6,6 +6,7 @@ import { sourceNamesOf } from '../src/outcomes/present.ts'
 import { createOutcomePreview } from '../src/outcomes/preview.ts'
 import { workspaceCreator } from '../src/workspaces/index.ts'
 import { BOT, BOT_PAGES, demoBots } from './bot-pages.ts'
+import { QUESTION_OPTIONS } from './delivery-fixtures.ts'
 import { CURATOR, KB_ROLES, NORM, normDoc, proposedKb, put, research } from './kb-diff-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
@@ -204,6 +205,46 @@ export async function pageWorld(port?: number) {
   )
   if (!ended.ok) throw new Error(`做完托管任务：${ended.error.message}`)
   const managed = await o.managedLease()
+  // 角色在问的、检查过就自动完成的、托管任务要你批准的。
+  const asked = await o.create({ goal: '给新功能的说明定一个标题', assignee: 'bot' })
+  const asking = await o.roleCall(2, 'POST', `/v1/tasks/${asked.id}/claim`, {})
+  await o.roleCall(2, 'POST', `/v1/tasks/${asked.id}/report`, {
+    claim_id: asking.body.data.claim.claim_id,
+    status: 'question',
+    summary: '两个标题都能用，短的好记，长的说得清楚。',
+    question: '标题用哪个？',
+    options: QUESTION_OPTIONS,
+    recommended: 'A',
+  })
+  const auto = await o.create({
+    goal: '每周汇总一次反馈',
+    assignee: 'bot',
+    owner_sign_off: false,
+  })
+  const doing = await o.roleCall(2, 'POST', `/v1/tasks/${auto.id}/claim`, {})
+  await o.roleCall(2, 'POST', `/v1/tasks/${auto.id}/report`, {
+    claim_id: doing.body.data.claim.claim_id,
+    status: 'ready',
+    summary: '本周收到 12 条反馈，都已经归好类。',
+    fields: { output: '见共享文档第四节' },
+  })
+  const approval = await o.managedLease()
+  o.must(
+    o.store.append(
+      {
+        type: 'task.blocked',
+        task_id: approval.task.id,
+        workspace: WS,
+        payload: {
+          reason: 'awaiting_approval',
+          message: '要运行 bun install，装三个新的依赖。',
+          basis: 'reported',
+          lease_held: true,
+        },
+      },
+      { actor: 'node:n1' },
+    ),
+  )
   const proposed = await o.roleCall(7, 'POST', '/v1/suggestions', {
     workspace: WS,
     kind: 'task',
@@ -231,6 +272,9 @@ export async function pageWorld(port?: number) {
       returned: returned.task.id,
       managed: managed.task.id,
       finished: finished.task.id,
+      asked: asked.id,
+      auto: auto.id,
+      approval: approval.task.id,
       suggestion: proposed.body.data.suggestion.id as string,
       kbSuggestion,
       researchId,
@@ -339,6 +383,20 @@ export const PAGES: UiPage[] = [
       'task-handoff-rejected',
       'POST /ui/tasks/:id/handoff',
       rejected((i) => `/ui/tasks/${i.review}/handoff`),
+    ],
+    ['task-asked', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.asked}`)],
+    ['task-auto', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.auto}`)],
+    ['task-approval', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.approval}`)],
+    [
+      'task-new-filled-rejected',
+      'POST /ui/tasks',
+      posted('/ui/tasks/new', '/ui/tasks', (html, w) => ({
+        _key: w.u.hidden(html, '_key'),
+        workspace: WS,
+        goal: '整理一份常见问题，发给新来的人看',
+        deliverable: 'nope',
+        assignee: 'nobody',
+      })),
     ],
   ]),
   ...pages('2.3', '项目', [

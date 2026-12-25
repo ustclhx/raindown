@@ -275,14 +275,19 @@ export function styleProblems(files: SourceFile[]): string[] {
     const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
     const known = constants(source)
     /** 展开进来的对象里有没有 `style`。 */
-    const spreadsStyle = (input: ts.Node): boolean => {
+    const spreadsStyle = (input: ts.Node, seen = new Set<ts.Node>()): boolean => {
       const node = ts.isIdentifier(input) ? (known.get(input.text) ?? input) : input
+      // 名字按文件记，里外同名时会绕回自己，看过的不再看。
+      if (seen.has(node)) return false
+      seen.add(node)
       if (
         ts.isObjectLiteralExpression(node) &&
         node.properties.some((p) => p.name && nameOf(p.name) === 'style')
       )
         return true
-      return ts.isIdentifier(node) ? false : (ts.forEachChild(node, spreadsStyle) ?? false)
+      return ts.isIdentifier(node)
+        ? false
+        : (ts.forEachChild(node, (n) => spreadsStyle(n, seen)) ?? false)
     }
     const visit = (node: ts.Node): void => {
       // 链接里的 `#123` 是页内位置，不是颜色。

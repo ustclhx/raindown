@@ -80,7 +80,7 @@ describe('新建任务页的"我要亲自看"', () => {
     const e = await setup()
     writeSpec(e, 'checked', '要人看的约定', HUMAN)
     const page = await e.get('/ui/tasks/new')
-    expect(page.html).toContain('name="sign_off" value="yes"/>')
+    expect(page.html).toContain('name="sign_off" value="yes" class=')
     const t = await text(e, '/ui/tasks/new')
     expect(t).toContain('检查都通过就自动完成')
     expect(t).toMatch(/“要人看的约定”[^。]*里有人工确认，不勾也会等你签收/)
@@ -102,7 +102,10 @@ describe('新建任务页的"我要亲自看"', () => {
     await submit(e, id)
     expect(e.store.getTask(id)?.status).toBe('verifying')
     const waiting = await e.get(`/ui/tasks/${id}`)
-    expect([has(waiting.html, 'accept'), has(waiting.html, 'return')]).toEqual([true, true])
+    expect([
+      has(waiting.html, 'sign-off'),
+      waiting.html.includes(`formaction="/ui/tasks/${id}/return"`),
+    ]).toEqual([true, true])
     expect(waiting.html).toContain('data-why="owner_sign_off"')
   })
 
@@ -136,8 +139,8 @@ describe('自动完成的任务', () => {
     const t = await text(e, `/ui/tasks/${auto.id}`)
     expect(t).toContain('没有经过你确认。通过的检查：必填项。')
     expect(t).toContain('已经写进知识库的内容不会撤回，接着做的其他任务也不会停')
-    expect(page.html).toContain('<dd data-record="signed">自动完成，没有经过你确认</dd>')
-    expect([has(page.html, 'accept'), has(page.html, 'return')]).toEqual([false, true])
+    expect(page.html).toContain('<span data-record="signed">自动完成，没有经过你确认</span>')
+    expect([has(page.html, 'sign-off'), has(page.html, 'return')]).toEqual([false, true])
     // 先看到结果单，再看到退回。
     expect(page.html.indexOf('data-section="submissions"')).toBeLessThan(
       page.html.indexOf('data-section="actions"'),
@@ -163,7 +166,7 @@ describe('自动完成的任务', () => {
     expect(r.status).toBe(303)
     expect(e.store.getTask(task.id)?.status).toBe('queued')
     const t = await text(e, `/ui/tasks/${task.id}`)
-    expect(t).toContain('你退回了自动完成的结果，原因：“缺少截图”')
+    expect(t).toMatch(/你退回了自动完成的结果\s+原因：缺少截图/)
     expect(t).toContain('等它重新领取')
 
     const count = e.eventCount()
@@ -180,7 +183,9 @@ describe('自动完成的任务', () => {
     await e.post(`/ui/tasks/${a.id}/return`, { _submission: subA, _note: '不对' })
     expect(e.store.getTask(a.id)?.contract).not.toHaveProperty('assignee')
     expect(cardHtml((await e.get('/ui/board')).html, a.id)).toContain('>自动评审<')
-    expect((await e.get(`/ui/tasks/${a.id}`)).html).toContain('<dt>指给</dt>')
+    expect((await e.get(`/ui/tasks/${a.id}`)).html).toContain(
+      '<span data-assignee="true">自动评审</span>',
+    )
 
     const b = await plain(e)
     const subB = await submit(e, b.id)
@@ -216,7 +221,12 @@ test('只在等自动检查：写"自动检查中"、不算等你；没通过后
   expect(cardHtml(board.html, task.id)).toContain('自动检查中')
   const wait = await text(e, `/ui/tasks/${task.id}`)
   expect(wait).toContain('现在不用操作：检查通过就自动完成')
-  expect(wait).toContain('第 1 份结果单 · 自动检查中')
+  // 页头和这份结果单旁边各写着现在的状态。
+  expect(wait).toContain('进行中 · 自动检查中')
+  const { html: waiting } = await e.get(`/ui/tasks/${task.id}`)
+  const mine = /<p [^>]*data-submitted-by="([^"]+)">([\s\S]*?)<\/p>/.exec(waiting)
+  expect(mine?.[1]).toBe(e.store.taskSubmissions(task.id).at(-1)?.submission_id)
+  expect(visibleText(mine?.[2] ?? '')).toContain('自动检查中')
   expect(wait).toContain('换手会作废当前结果单')
   const shown = cliShow((await e.call('GET', `/v1/tasks/${task.id}`)).body.data)
   expect(shown).toContain('自动检查中')

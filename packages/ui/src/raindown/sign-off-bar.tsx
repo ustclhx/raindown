@@ -15,7 +15,7 @@ interface SignOffBarBase {
   /** 备注框。两个按钮共用它，提交的字段名固定是 `_note`。 */
   note: {
     limit: number
-    /** 框里的提示字，也是读屏念的名称。缺省"备注（退回时写原因）"。 */
+    /** 框里的提示字，也是读屏念的名称，后面自动接上最多几个字。缺省"备注（退回时写原因）"。 */
     placeholder?: string
     defaultValue?: string
     /** 上次提交时哪里没填对。 */
@@ -48,7 +48,7 @@ export function SignOffBar({
   note,
   children,
 }: SignOffBarProps) {
-  const hint = note.placeholder ?? '备注（退回时写原因）'
+  const hint = `${note.placeholder ?? '备注（退回时写原因）'}，最多 ${note.limit} 字`
   return (
     <form
       id={id}
@@ -56,38 +56,41 @@ export function SignOffBar({
       action={action ?? returnAction}
       encType="multipart/form-data"
       data-form="sign-off"
-      className="above-tabbar sticky z-10 flex flex-col gap-2 border-t border-border bg-background px-4 py-3 md:px-6"
+      className="above-tabbar sticky z-10 border-t border-border bg-background"
     >
       {Object.entries(fields ?? {}).map(([name, value]) => (
         <input key={name} type="hidden" name={name} value={value} />
       ))}
-      {children}
-      <div className="flex max-w-detail flex-col gap-2 sm:flex-row sm:items-end">
-        <Field
-          id="sign-off-note"
-          label={<span className="sr-only">{hint}</span>}
-          error={note.error}
-          className="gap-0 sm:flex-1"
-        >
-          <Textarea
-            name="_note"
-            rows={1}
-            maxLength={note.limit}
-            defaultValue={note.defaultValue}
-            placeholder={hint}
-          />
-        </Field>
-        <div className="flex gap-2">
-          {returnAction === undefined ? null : (
-            <Button formAction={returnAction} className="flex-1 sm:flex-none">
-              {returnLabel}
-            </Button>
-          )}
-          {action === undefined ? null : (
-            <Button variant="primary" className="flex-1 sm:flex-none">
-              {submitLabel}
-            </Button>
-          )}
+      {/* 宽度和边距与 `PageBody` 的正文一样，两边对齐。 */}
+      <div className="flex w-full max-w-detail flex-col gap-2 px-4 py-3 md:px-6">
+        {children}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <Field
+            id="sign-off-note"
+            label={<span className="sr-only">{hint}</span>}
+            error={note.error}
+            className="gap-0 sm:flex-1"
+          >
+            <Textarea
+              name="_note"
+              rows={1}
+              maxLength={note.limit}
+              defaultValue={note.defaultValue}
+              placeholder={hint}
+            />
+          </Field>
+          <div className="flex gap-2">
+            {returnAction === undefined ? null : (
+              <Button formAction={returnAction} className="flex-1 sm:flex-none">
+                {returnLabel}
+              </Button>
+            )}
+            {action === undefined ? null : (
+              <Button variant="primary" className="flex-1 sm:flex-none">
+                {submitLabel}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
     </form>

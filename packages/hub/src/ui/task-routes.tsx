@@ -84,8 +84,9 @@ import { type OutcomePages, suggestionGoal } from './outcome-routes.tsx'
 import type { ProgressReader } from './progress-board.ts'
 import type { TaskProgress } from './progress-views.tsx'
 import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
-import { NO_PROGRESS, readRoles, roleNames, signOffOfTask } from './task-reads.ts'
-import { MessagePage, type PageError, personLabel, taskHref } from './task-shared.tsx'
+import { nameOf as personName } from './task-parts.tsx'
+import { NO_PROGRESS, roleNames, signOffOfTask } from './task-reads.ts'
+import { MessagePage, type PageError, taskHref } from './task-shared.tsx'
 import { managedResult, taskStory } from './task-story.ts'
 import {
   type BlockedInfo,
@@ -270,7 +271,6 @@ export function mountTaskPages(
   const failureStatus = (error: Failure) => statusOf(error.code, error.kind)
 
   const projectNames = () => loadProjectNames(deps.home, hide)
-  const loadRoles = () => readRoles(deps.home)
   const namesOf = (roles: readonly { id: string; name: string }[]) => roleNames(roles, hide)
   const signOffOf = (task: TaskView) => signOffOfTask(deps.signOffStatus, task)
 
@@ -301,7 +301,7 @@ export function mountTaskPages(
         : [],
     )
     const projects = await projectNames()
-    const roles = await loadRoles()
+    const { roles, unread } = await roleContext()
     // 指给谁（add-bot-access D8）：每个项目下能进它的角色；登记了叫醒方式的标“已设为收通知”。
     const assignees = projects.refs
       .map((ws) => ({
@@ -335,7 +335,12 @@ export function mountTaskPages(
       projects,
       skills: hideDeep(skills),
       deliverables: hideDeep(deliverables),
+      deliverables_unread: {
+        files: listed.entries.flatMap((e) => (e.ok ? [] : [hide(e.file)])),
+        all: listed.dir.state !== 'ok' && listed.dir.state !== 'missing',
+      },
       assignees: hideDeep(assignees),
+      roles_unread: unread,
       values: hideDeep(values),
       key: newFormKey(),
       error,
@@ -386,6 +391,7 @@ export function mountTaskPages(
     const { dir, entries } = await listPrincipals(deps.home)
     return {
       roles: entries.flatMap((e) => (e.ok ? [e.principal] : [])),
+      unread: dir.state === 'unsafe' || entries.some((e) => !e.ok),
       exists: (id: string) => dir.state === 'unsafe' || entries.some((e) => e.id === id),
     }
   }
@@ -481,7 +487,7 @@ export function mountTaskPages(
     task: TaskView,
     ctx: Awaited<ReturnType<typeof roleContext>>,
     extra: TaskExtra = {},
-  ): Omit<TaskPageModel, 'project' | 'context' | 'source_names'> => {
+  ): Omit<TaskPageModel, 'project' | 'context' | 'parent' | 'source_names'> => {
     const events = ledger.taskEvents(task.id)
     const terminal = ['done', 'failed', 'cancelled'].includes(task.status)
     const stage = terminal ? null : stageFromEvents(task, events, stageEvidence(ledger, task))
@@ -551,9 +557,10 @@ export function mountTaskPages(
             roles: ctx.roles
               .filter((r) => r.workspaces.includes(task.workspace))
               .map((r) => ({ id: r.id, name: r.name })),
+            roles_unread: ctx.unread,
             previous: latest
               ? {
-                  label: personLabel(latest.claimant, namesOf(ctx.roles)),
+                  label: personName(latest.claimant, namesOf(ctx.roles)),
                   role: latest.claimant.startsWith('role:'),
                   role_id:
                     prevRole !== null && ctx.roles.some((r) => r.id === prevRole) ? prevRole : null,
@@ -697,6 +704,7 @@ export function mountTaskPages(
       | 'knowledge'
       | 'project'
       | 'context'
+      | 'parent'
       | 'source_names'
     > = hideDeep({
       task,
@@ -870,6 +878,11 @@ export function mountTaskPages(
       : plain
   }
 
+  const parentRef = async (id: string): Promise<ContextRef> => {
+    const ref = await contextRef(`task:${id}`)
+    return 'text' in ref ? { text: hide(id) } : ref
+  }
+
   /** 关联这张任务的平台事项；没有为 null。 */
   const progressOf = async (task: string): Promise<TaskProgress | null> => {
     const view = hideDeep((await deps.progress?.view({ task })) ?? NO_PROGRESS)
@@ -896,6 +909,7 @@ export function mountTaskPages(
     // 现读角色之后按最新状态出页面：读角色期间任务可能已经变了。
     const fresh = ledger.getTask(task.id) ?? task
     const context = await Promise.all((fresh.contract.context ?? []).map(contextRef))
+    const { parent } = fresh.contract
     const model = taskModel(fresh, ctx, extra)
     const sources = [...new Set(model.observations.map((o) => o.source))]
     const sourceNames = new Map<string, string>()
@@ -909,6 +923,7 @@ export function mountTaskPages(
         model={{
           ...model,
           context,
+          parent: parent ? await parentRef(parent) : null,
           source_names: sourceNames,
           project: (await projectNames()).of(fresh.workspace),
           knowledge,

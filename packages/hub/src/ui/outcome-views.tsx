@@ -33,10 +33,10 @@ import {
 import type { FC, ReactNode } from 'react'
 import type { DecisionLine, DecisionPresence } from '../outcomes/preview.ts'
 import { outcomePagePath, projectPagePath } from '../reports/outcomes.ts'
-import { kbEntryHref, Time } from './page.tsx'
+import { kbEntryHref } from './page.tsx'
 import { SitePage } from './shell.tsx'
 import { MissingPage, Quiet } from './source-parts.tsx'
-import { SUGGESTION_STATE_TEXT } from './suggestion-views.tsx'
+import type { SUGGESTION_STATE_TEXT } from './suggestion-views.tsx'
 import { webWording } from './wording.tsx'
 
 /**
@@ -51,21 +51,6 @@ import { webWording } from './wording.tsx'
 export const OUTCOMES_DOC = 'https://github.com/ustclhx/raindown/blob/main/docs/outcomes.md'
 
 const taskHref = (id: string) => `/ui/tasks/${encodeURIComponent(id)}`
-const suggestionHref = (id: string) => `/ui/suggestions/${encodeURIComponent(id)}`
-
-/** 结论小标：达标、未达标、证据不足、观察中，各有文字，颜色只是辅助。 */
-const VerdictTag: FC<{ o: Pick<OutcomeSummaryView, 'verdict' | 'late'> }> = ({ o }) => (
-  <>
-    <span className="verdict" data-verdict={o.verdict ?? 'pending'}>
-      {o.verdict === undefined ? '观察中' : VERDICT_LABEL[o.verdict]}
-    </span>
-    {o.late ? (
-      <span className="verdict" data-verdict="late">
-        补判
-      </span>
-    ) : null}
-  </>
-)
 
 const VERDICT: Record<NonNullable<OutcomeSummaryView['verdict']> | 'pending', Status> = {
   pending: 'observing',
@@ -113,21 +98,6 @@ export interface ProjectOutcomeLine {
   next: string
   progress: OutcomeProgress
 }
-
-const Progress: FC<{ p: OutcomeProgress; tail?: string }> = ({ p, tail }) => (
-  <>
-    {p.head}
-    {tail ?? ''}
-    {p.warn ? (
-      <>
-        ；
-        <span className="outcome-warn" data-warn>
-          {p.warn}
-        </span>
-      </>
-    ) : null}
-  </>
-)
 
 /** 进度：数据不全那半句用"要你注意"的颜色。 */
 const ProgressText: FC<{ p: OutcomeProgress }> = ({ p }) => (
@@ -497,52 +467,11 @@ export interface TaskSuggestionLine {
   at: string
 }
 
-/** 任务页"这张任务提出的建议"（按建议的 `from_task`）。没有就不显示。 */
-export const TaskSuggestions: FC<{ list: TaskSuggestionLine[]; now: number }> = ({ list, now }) =>
-  list.length === 0 ? null : (
-    <section data-section="task-suggestions">
-      <h2>这张任务提出的建议</h2>
-      <ul className="samples">
-        {list.map((s) => (
-          <li key={s.id} data-suggestion={s.id}>
-            <a href={suggestionHref(s.id)}>{s.goal ?? `含外部内容的建议（${s.id}），点开看全文`}</a>
-            <span className="meta">
-              {s.state === 'pending' ? '等你批准' : SUGGESTION_STATE_TEXT[s.state]} ·{' '}
-              <Time iso={s.at} now={now} />
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-
 /** 任务页的一份成效：观察中的另带进度（写判定日）。 */
 export interface TaskOutcomeLine {
   view: OutcomeSummaryView
   progress: OutcomeProgress | null
 }
-
-/** 任务页"相关决策的成效"：出处里写了这张任务的决策的成效。没有就不显示。 */
-export const TaskOutcomes: FC<{ list: TaskOutcomeLine[] }> = ({ list }) =>
-  list.length === 0 ? null : (
-    <section data-section="task-outcomes">
-      <h2>相关决策的成效</h2>
-      <ul className="samples">
-        {list.map(({ view: o, progress }) => (
-          <li key={o.id} data-outcome={o.id}>
-            <VerdictTag o={o} /> <a href={outcomePagePath(o.id)}>{o.title}</a>
-            <span className="meta">
-              {progress ? (
-                <Progress p={progress} tail={` · ${dateWords(o.judge_on)}判定`} />
-              ) : (
-                afterTag(o)
-              )}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
 
 // ---------- 日报页 ----------
 

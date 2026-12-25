@@ -8,6 +8,11 @@ export interface SelectProps
     Pick<NativeSelectProps, 'options' | 'defaultValue' | 'size'> {
   /** 还没选时显示的字；给了它又没有默认值时，提交的是空字符串。必填时它不算选了。 */
   placeholder?: string | undefined
+  /**
+   * 同一个表单里另一个下拉的 `name`：它选中什么，这里就只列 `when` 是那个值的组，没写 `when` 的一直列着。
+   * 没有脚本时各组都列着，选得对不对由服务端核对。
+   */
+  dependsOn?: string | undefined
   /** 只放布局类；默认占满一行。 */
   className?: string
 }
@@ -18,6 +23,7 @@ export function Select({
   defaultValue,
   placeholder,
   size,
+  dependsOn,
   className,
   ...own
 }: SelectProps) {
@@ -29,6 +35,7 @@ export function Select({
         defaultValue={defaultValue}
         placeholder={placeholder}
         size={size}
+        dependsOn={dependsOn}
       />
     </Island>
   )

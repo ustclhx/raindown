@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { UiProvider } from './components/provider.tsx'
+import { followSelects, openDisclosures } from './depends.ts'
 import type { NativeElement } from './dom.ts'
 import { type EnhancedPart, ISLANDS, type IslandProps } from './registry.ts'
 
@@ -27,6 +28,9 @@ function enhance(host: NativeElement, index: number) {
   flushSync(() => root.render(createElement(UiProvider, null, createElement(part, props))))
   if (target.childElementCount > 0) host.setAttribute('data-enhanced', '')
 }
+
+followSelects()
+openDisclosures()
 
 /** 浏览器里的入口：接管页面上每个标了 `data-island` 的部件；一个失败不影响别的。 */
 let index = 0

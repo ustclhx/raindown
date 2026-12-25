@@ -1,11 +1,23 @@
 import { SKILLS_PER_TASK_MAX } from '@raindown/core'
-import { sectionCrumb } from '@raindown/ui'
-import type { FC } from 'react'
+import {
+  Button,
+  Checkbox,
+  Disclosure,
+  Field,
+  Input,
+  PageBody,
+  PageHeader,
+  Select,
+  sectionCrumb,
+  Textarea,
+} from '@raindown/ui'
+import type { FC, ReactNode } from 'react'
 import { deliverableLabels } from './deliverable-label.ts'
 import type { ProjectNames } from './project-names.ts'
 import { textareaValue } from './render.ts'
 import { SitePage } from './shell.tsx'
 import { READONLY_HELP, SIGN_OFF_HELP } from './suggestion-views.tsx'
+import { mutedNote, RolesUnread, roleOptionLabel } from './task-parts.tsx'
 import { ErrorBanner, type PageError } from './task-shared.tsx'
 
 /** 新建任务页（`/ui/tasks/new`）。 */
@@ -14,6 +26,8 @@ export interface NewTaskModel {
   projects: ProjectNames
   /** 合法的约定：名字、标题与版本；里面有没有人工确认（有就总要你看）。 */
   deliverables: { name: string; title: string; version: string; human_confirm: boolean }[]
+  /** 列不出来的约定：写错的文件名；整个文件夹读不了时 `all`。 */
+  deliverables_unread: { files: string[]; all: boolean }
   values: {
     workspace: string
     goal: string
@@ -31,6 +45,8 @@ export interface NewTaskModel {
   }
   /** 知识库当前提交里可选的技能；读不到知识库为 null。 */
   skills: { name: string; version: string | null; description: string }[] | null
+  /** 有角色读不出来，候选不全。 */
+  roles_unread: boolean
   /**
    * "指给谁"的候选：按项目列出能进这个项目的角色，登记了叫醒方式的标“已设为收通知”，能读外部内容的标出来
    * （它只能接只读任务）。
@@ -46,138 +62,169 @@ export interface NewTaskModel {
   submitted?: boolean
 }
 
+type Choices = { value: string; label: string }[]
+
 /**
- * 项目与约定的下拉框：原来的选择不在可选项里时，放一个选中、禁用的占位项，
- * 浏览器不会默认改选第一项，必须重新选择；禁用的项不会被提交，服务端按缺字段拒绝。
+ * 项目和约定的下拉：原来选的不在可选项里时不默认改选第一项，必须重新选；空着提交由服务端按缺字段拒绝。
  */
 const Choice: FC<{
   id: string
   name: string
   what: string
-  options: { value: string; label: string }[]
+  options: Choices
   selected: string
   /** 选过的那一项不在列表里时怎么称呼它；缺省写它的值。 */
   selectedLabel?: string
   submitted: boolean
-}> = ({ id, name, what, options, selected, selectedLabel, submitted }) => {
+  help?: ReactNode
+}> = ({ id, name, what, options, selected, selectedLabel, submitted, help }) => {
   const known = options.some((o) => o.value === selected)
   return (
-    <>
-      <select id={id} name={name} defaultValue={known ? selected : ''} required>
-        {known ? null : (
-          <option value="" disabled>
-            {submitted ? '请重新选择' : '请选择'}
-            {what}
-          </option>
-        )}
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      {!known && submitted && selected ? (
-        <p className="field-problems" role="alert" data-unavailable={name}>
-          原来选的{what}「{selectedLabel ?? selected}」现在不可用，请重新选择
-        </p>
-      ) : null}
-    </>
+    <Field
+      id={id}
+      label={`${what}（必填）`}
+      required
+      help={help}
+      error={
+        !known && submitted && selected ? (
+          <span data-unavailable={name}>
+            原来选的{what}「{selectedLabel ?? selected}」现在不可用，请重新选择
+          </span>
+        ) : undefined
+      }
+    >
+      <Select
+        name={name}
+        options={options}
+        defaultValue={known ? selected : ''}
+        placeholder={`${submitted ? '请重新选择' : '请选择'}${what}`}
+      />
+    </Field>
   )
 }
 
 /**
- * 指给谁（可不选）：按项目分组列出能进那个项目的角色，登记了叫醒方式的标"已设为收通知"。
- * 选了不在所选项目里的角色时，由建任务服务拒绝并说明原因。脚本在场时只显示所选项目的那一组。
+ * 指给谁（可不选）：选项按项目分组，选了项目就只列能进它的角色；没有脚本时各组都列着，
+ * 选了进不了所选项目的角色时，由建任务服务拒绝并说明原因。
  */
 const AssigneeChoice: FC<{ model: NewTaskModel }> = ({ model }) => {
   const chosen = model.values.assignee
   const listed = model.assignees.some((g) => g.roles.some((r) => r.id === chosen))
   return (
-    <>
-      <label htmlFor="nt-assignee">指给谁（可不选）</label>
-      <select id="nt-assignee" name="assignee" defaultValue={chosen} data-assignee>
-        <option value="">不指定：由符合条件的角色领取，不通知谁</option>
-        {chosen !== '' && !listed ? (
-          <option value={chosen}>角色 {chosen}（现在不可用）</option>
-        ) : null}
-        {model.assignees.map((g) => (
-          <optgroup
-            key={g.workspace}
-            label={`项目“${model.projects.of(g.workspace)}”里的角色`}
-            data-workspace={g.workspace}
-          >
-            {g.roles.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name && r.name !== r.id ? `${r.name}（${r.id}）` : r.id}
-                {r.notified ? ' · 已设为收通知' : ''}
-                {r.external ? ' · 能读外部内容，只接只读任务' : ''}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
-      <p className="help">
-        指给一个角色后，只有它和你本人能领。标“已设为收通知”的，建好后 Raindown
-        会尝试通知它；其余的（自己来）要它自己来查。
-      </p>
-    </>
+    <Field
+      id="nt-assignee"
+      label="指给谁"
+      error={
+        // 不放进选项里：它不属于哪个项目，换了项目也清不掉。
+        chosen !== '' && !listed ? (
+          <span data-unavailable="assignee">原来选的角色「{chosen}」现在不可用，请重新选择</span>
+        ) : undefined
+      }
+      help={
+        <>
+          指定后只有它和你能领。标着“已设为收通知”的，建好后 Raindown
+          会通知它；其余的要等它自己来查。
+          {model.roles_unread ? <RolesUnread /> : null}
+        </>
+      }
+    >
+      <Select
+        name="assignee"
+        defaultValue={listed ? chosen : ''}
+        dependsOn="workspace"
+        options={[
+          { value: '', label: '不指定：符合条件的角色和你本人都能领，不通知任何角色' },
+          ...model.assignees.map((g) => ({
+            label: `项目“${model.projects.of(g.workspace)}”里的角色`,
+            when: g.workspace,
+            options: g.roles.map((r) => ({
+              value: r.id,
+              ...(r.external ? { mark: 'external' as const } : {}),
+              label: [
+                roleOptionLabel(r, g.roles),
+                ...(r.notified ? ['已设为收通知'] : []),
+                ...(r.external ? ['能读外部内容，只接只读任务'] : []),
+              ].join(' · '),
+            })),
+          })),
+        ]}
+      />
+    </Field>
   )
 }
 
-/** 新建任务选技能（add-reviewed-knowledge D10）：最多 3 个，建任务时固定当时的版本。 */
+/** 哪些约定没列出来、怎么恢复；都正常时没有。 */
+const deliverablesUnread = (model: NewTaskModel): ReactNode => {
+  const { files, all } = model.deliverables_unread
+  const none = model.deliverables.length === 0
+  if (!all && files.length === 0 && !none) return null
+  return (
+    <span className="text-waiting-text" data-deliverables-unread={none ? 'all' : 'some'}>
+      {none ? '现在没有能用的交付约定，建不了任务。' : ''}
+      {files.length > 0
+        ? `${files.join('、')} 写错了，没有列在这里。请改好 Raindown 数据文件夹里 config/deliverables 下的这${files.length > 1 ? '几个' : '个'}文件，再刷新。`
+        : all
+          ? '请看看 Raindown 数据文件夹里的 config/deliverables 能不能打开，好了再刷新。'
+          : '在终端运行 raindown init 会补上自带的几份，再刷新。'}
+    </span>
+  )
+}
+
+/** 选技能（add-reviewed-knowledge D10）：最多 3 个，建任务时固定当时的版本。 */
 const SkillChoice: FC<{ model: NewTaskModel }> = ({ model }) => (
-  <fieldset className="skill-choice" data-field="skills">
-    <legend>要用的技能（可不选，最多 {SKILLS_PER_TASK_MAX} 个）</legend>
+  <fieldset className="flex min-w-0 flex-col gap-2 touch:gap-0" data-field="skills">
+    <legend className="mb-1.5 text-body font-medium">要用的技能</legend>
     {model.skills === null ? (
-      <p className="help" data-skills-unavailable>
-        现在读不到知识库，列不出技能。可以先不选技能建任务。
+      <p className={mutedNote} data-skills-unavailable>
+        现在读不到知识库，列不出技能。可以先不选，照样能建任务。
       </p>
-    ) : model.skills.length === 0 ? (
-      <p className="help">知识库里还没有技能。</p>
     ) : (
       <>
         {model.skills.map((sk) => (
-          <label key={sk.name} className="check">
-            <input
-              type="checkbox"
-              name="skills"
-              value={sk.name}
-              defaultChecked={model.values.skills.includes(sk.name)}
-            />
-            {sk.name}
-            {sk.version ? `（版本 ${sk.version}）` : ''}
-            {sk.description ? <span className="help"> · {sk.description}</span> : null}
-          </label>
+          <Checkbox
+            key={sk.name}
+            name="skills"
+            value={sk.name}
+            defaultChecked={model.values.skills.includes(sk.name)}
+            label={sk.version ? `${sk.name}（版本 ${sk.version}）` : sk.name}
+            help={sk.description || undefined}
+          />
         ))}
-        <p className="help">
-          选中的技能会随任务交给角色参考，Raindown
-          不会自动执行；建任务时会按当时的版本固定，之后改技能不影响这张任务。
+        <p className={mutedNote}>
+          最多选 {SKILLS_PER_TASK_MAX} 个，给做的人参考。之后改了技能，这张任务仍用现在的版本。
         </p>
       </>
     )}
   </fieldset>
 )
 
+/** "更多设置"里填过东西，或所选角色必须勾"只读"：一开始就展开。里面的内容被拒时一定填过。 */
+const moreOpen = ({ values: v, assignees }: NewTaskModel): boolean =>
+  v.readonly ||
+  v.skills.length > 0 ||
+  v.context.trim() !== '' ||
+  v.parent !== '' ||
+  assignees.some((g) => g.roles.some((r) => r.id === v.assignee && r.external))
+
 export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
   const v = model.values
-  const deliverableTitles = deliverableLabels(model.deliverables)
+  const titles = deliverableLabels(model.deliverables)
   const confirmed = model.deliverables.flatMap((d) =>
-    d.human_confirm ? [deliverableTitles.get(d.name) ?? d.title] : [],
+    d.human_confirm ? [`“${titles.get(d.name) ?? d.title}”`] : [],
   )
   return (
     <SitePage current="board" title="新建任务" crumbs={[sectionCrumb('board')]}>
-      <div data-legacy="" className="task-page">
-        <h1>新建任务</h1>
+      <PageBody width="form">
+        <PageHeader title="新建任务" />
         <ErrorBanner error={model.error} />
         <form
           method="post"
           action="/ui/tasks"
           encType="multipart/form-data"
-          className="task-form"
+          className="flex flex-col gap-6"
           data-form="create"
         >
           <input type="hidden" name="_key" value={model.key} />
-          <label htmlFor="nt-workspace">项目（必填）</label>
           <Choice
             id="nt-workspace"
             name="workspace"
@@ -190,73 +237,74 @@ export const NewTaskPage: FC<{ model: NewTaskModel }> = ({ model }) => {
             selectedLabel={model.projects.of(v.workspace)}
             submitted={model.submitted === true}
           />
-          <label htmlFor="nt-goal">目标（必填）</label>
-          <textarea
-            id="nt-goal"
-            name="goal"
-            rows={4}
-            maxLength={4000}
-            required
-            placeholder="写清楚要做成什么"
-            defaultValue={textareaValue(v.goal)}
-          />
-          <label htmlFor="nt-deliverable">交付约定（必填）</label>
+          <Field id="nt-goal" label="目标（必填）" limit={4000} required>
+            <Textarea
+              name="goal"
+              rows={4}
+              placeholder="写清楚要做成什么"
+              defaultValue={textareaValue(v.goal)}
+            />
+          </Field>
           <Choice
             id="nt-deliverable"
             name="deliverable"
             what="交付约定"
             options={model.deliverables.map((d) => ({
               value: d.name,
-              label: deliverableTitles.get(d.name) ?? d.title,
+              label: titles.get(d.name) ?? d.title,
             }))}
             selected={v.deliverable}
             submitted={model.submitted === true}
+            help={deliverablesUnread(model)}
           />
           <AssigneeChoice model={model} />
-          <label className="check" htmlFor="nt-readonly" data-field="readonly">
-            <input
-              type="checkbox"
-              id="nt-readonly"
-              name="readonly"
-              value="yes"
-              defaultChecked={v.readonly}
-            />
-            只读
-          </label>
-          <p className="help">{READONLY_HELP}</p>
-          <label className="check" htmlFor="nt-sign-off" data-field="sign_off">
-            <input
-              type="checkbox"
+          <div data-field="sign_off">
+            <Checkbox
               id="nt-sign-off"
               name="sign_off"
               value="yes"
               defaultChecked={v.sign_off}
+              label="我要亲自看"
+              help={
+                <span data-sign-off-help>
+                  {SIGN_OFF_HELP}
+                  {confirmed.length > 0
+                    ? `${confirmed.join('、')}里有人工确认，不勾也会等你签收。`
+                    : null}
+                </span>
+              }
             />
-            我要亲自看
-          </label>
-          <p className="help" data-sign-off-help>
-            {SIGN_OFF_HELP}
-            {confirmed.length > 0
-              ? `${confirmed.map((c) => `“${c}”`).join('、')}里有人工确认，不勾也会等你签收。`
-              : null}
-          </p>
-          <SkillChoice model={model} />
-          <label htmlFor="nt-context">参考资料（一行一条，可不填）</label>
-          <textarea
-            id="nt-context"
-            name="context"
-            rows={3}
-            placeholder="例如网页地址、文件路径或笔记编号"
-            defaultValue={textareaValue(v.context)}
-          />
-          <label htmlFor="nt-parent">上级任务（可不填）</label>
-          <input id="nt-parent" name="parent" defaultValue={v.parent} placeholder="填任务编号" />
-          <button type="submit" className="btn primary">
+          </div>
+          <Disclosure summary="更多设置" open={moreOpen(model)} openWith="external" id="nt-more">
+            <div className="flex flex-col gap-6">
+              <div data-field="readonly">
+                <Checkbox
+                  id="nt-readonly"
+                  name="readonly"
+                  value="yes"
+                  defaultChecked={v.readonly}
+                  label="只读"
+                  help={READONLY_HELP}
+                />
+              </div>
+              {model.skills?.length === 0 ? null : <SkillChoice model={model} />}
+              <Field
+                id="nt-context"
+                label="参考资料"
+                help="一行一条：网页地址、文件路径或笔记编号。"
+              >
+                <Textarea name="context" rows={3} defaultValue={textareaValue(v.context)} />
+              </Field>
+              <Field id="nt-parent" label="上级任务">
+                <Input name="parent" defaultValue={v.parent} placeholder="填任务编号" />
+              </Field>
+            </div>
+          </Disclosure>
+          <Button variant="primary" className="self-start">
             创建任务
-          </button>
+          </Button>
         </form>
-      </div>
-      {/* 同源外部脚本：按所选项目过滤"指给谁"。前半段的收件箱刷新在这一页找不到看板，直接退出。 */}
+      </PageBody>
     </SitePage>
   )
 }

@@ -113,6 +113,11 @@ test('签收条：签收和退回是同一个表单的两个按钮，备注框�
   expect(h).toContain('name="_submission" value="s1"')
   expect(h).toMatch(/<textarea[^>]*aria-describedby="sign-off-note-error/)
   expect(h).toContain('>再看看</textarea>')
+  // 没填过的人看得到上限，和正文一样宽、一样的边距。
+  expect(h).toContain('placeholder="备注（退回时写原因），最多 200 字"')
+  expect(h).toMatch(
+    /<form[^>]*>(?:<input[^>]*>)*<div class="[^"]*max-w-detail[^"]*px-4[^"]*md:px-6/,
+  )
   // 两个按钮提交的是同一个字段。
   expect(h.match(/<textarea/g)).toHaveLength(1)
   expect(h).toMatch(/<textarea[^>]*name="_note"/)
@@ -124,7 +129,7 @@ test('签收条：按钮的字、提示字能换；没给地址的那一侧没�
   const note = { limit: 200, placeholder: '备注（驳回时写原因）' }
   const both = html(<SignOffBar action="/ok" returnAction="/no" {...words} note={note} />)
   expect(buttons(both)).toEqual(['驳回', '批准'])
-  expect(both).toContain('placeholder="备注（驳回时写原因）"')
+  expect(both).toContain('placeholder="备注（驳回时写原因），最多 200 字"')
   expect(buttons(html(<SignOffBar action="/ok" note={{ limit: 200 }} />))).toEqual(['签收'])
   const no = html(<SignOffBar returnAction="/no" {...words} note={note} />)
   expect(buttons(no)).toEqual(['驳回'])

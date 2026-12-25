@@ -34,7 +34,10 @@ import type { TaskPageModel } from './task-views.tsx'
 /** 清单右边那一栏（redesign-web-ui D5）：选中的一条的全文，和这里就能做的操作。 */
 
 /** 任务页的内容里这一栏要用的；由任务页的取数给出。 */
-export type TaskDetail = Omit<TaskPageModel, 'project' | 'context' | 'source_names' | 'progress'>
+export type TaskDetail = Omit<
+  TaskPageModel,
+  'project' | 'context' | 'parent' | 'source_names' | 'progress'
+>
 
 export type PaneItem =
   | Exclude<BoardItem, { card: BoardCard }>
@@ -218,11 +221,6 @@ const TaskPane: FC<{
         <div className="flex flex-col gap-3 text-body">
           <LinkedProgressLines entries={card.progress} />
         </div>
-      ) : null}
-      {bar !== null && detail.knowledge?.state === 'unavailable' ? (
-        <p className="text-body text-muted-foreground" data-knowledge-note="unavailable">
-          建任务时读不到知识库，这张任务没带规范。
-        </p>
       ) : null}
       {sub ? (
         <TaskReview model={detail} sub={sub} level={3} fields={back} />

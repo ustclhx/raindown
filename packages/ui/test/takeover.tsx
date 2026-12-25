@@ -15,7 +15,7 @@ for (const key of Object.getOwnPropertyNames(w))
 
 // 组件加载时会看有没有浏览器，所以先有浏览器再加载。
 const { renderToStaticMarkup } = await import('react-dom/server')
-const { AlertDialog, CopyBlock, Field, Select } = await import('../src/index.ts')
+const { AlertDialog, CopyBlock, Disclosure, Field, Select } = await import('../src/index.ts')
 const confirm = (trigger: string) => (
   <AlertDialog trigger={trigger} title="取消这张任务？" confirm="取消" action="/cancel" />
 )
@@ -160,6 +160,52 @@ document.body.innerHTML =
         <Select name="v" options={[{ value: 'a', label: '甲' }]} />
       </div>
       <div id="填过的">{ACTIONS.取消?.[0]}</div>
+      <form id="跟着变">
+        <Select
+          name="project"
+          defaultValue="a"
+          options={[
+            { value: 'a', label: '甲项目' },
+            { value: 'b', label: '乙项目' },
+          ]}
+        />
+        <Select
+          name="who"
+          defaultValue="both"
+          dependsOn="project"
+          options={[
+            { value: '', label: '不指定' },
+            {
+              label: '甲项目的人',
+              when: 'a',
+              options: [
+                { value: 'one', label: '小一' },
+                { value: 'both', label: '都在（甲）' },
+              ],
+            },
+            {
+              label: '乙项目的人',
+              when: 'b',
+              options: [
+                { value: 'both', label: '都在（乙）' },
+                { value: 'two', label: '小二' },
+              ],
+            },
+          ]}
+        />
+      </form>
+      <form id="随选项展开">
+        <Select
+          name="kind"
+          options={[
+            { value: 'x', label: '普通' },
+            { value: 'y', label: '特别', mark: 'external' },
+          ]}
+        />
+        <Disclosure summary="更多" openWith="external">
+          里面
+        </Disclosure>
+      </form>
       <div id="复制的">
         <CopyBlock copy="复制命令">{'第一行 "引号"\n  第二行 <尖括号>'}</CopyBlock>
       </div>
@@ -370,6 +416,43 @@ out.填过又收起的 = [
   on(at('填过的', '[data-island]')),
   (submit(at('填过的', 'form')) as { entries: unknown }).entries,
 ]
+
+// 选项跟着另一项变：列表里只有所选项目的人；提交的值跟着对，选的人进不了新项目就回到"不指定"。
+const following = document.getElementById('跟着变')
+const [project, person] = following.querySelectorAll('select')
+const personBox = following.querySelectorAll('[role=combobox]')[1]
+const now = () => [...new w.FormData(following).values(), personBox.textContent].join(' ')
+const pick = async (select: { value: string; dispatchEvent(e: unknown): void }, value: string) => {
+  select.value = value
+  select.dispatchEvent(new w.Event('change', { bubbles: true }))
+  await wait()
+  return now()
+}
+const listed = async () => {
+  personBox.focus()
+  press('ArrowDown')
+  await wait()
+  const names = [...popupOf(personBox).querySelectorAll('[role=option]')].map((o) => o.textContent)
+  press('Escape')
+  await wait()
+  return names.join(' ')
+}
+out.跟着变 = [now(), await listed(), await pick(project, 'b'), await listed()]
+out.选的人进不了新项目 = [await pick(person, 'two'), await pick(project, 'a')]
+following.reset()
+await wait()
+out.跟着变的重置 = now()
+
+// 选中带记号的就展开；换回去不替人收起。
+const kind = at('随选项展开', 'select')
+const more = at('随选项展开', 'details')
+const opens = [more.open]
+for (const value of ['x', 'y', 'x']) {
+  kind.value = value
+  kind.dispatchEvent(new w.Event('change', { bubbles: true }))
+  opens.push(more.open)
+}
+out.随选项展开 = opens
 
 // 复制：写进剪贴板的和页面上的一字不差；浏览器不让写时选中文字，请人自己复制。
 const copied: string[] = []

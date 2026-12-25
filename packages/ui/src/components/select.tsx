@@ -17,6 +17,8 @@ export interface SelectOption extends Marked {
 export interface SelectGroup {
   /** 这一组的名字。 */
   label: string
+  /** 下拉写了 `dependsOn` 时：那一项选中这个值，才列出这一组。 */
+  when?: string | undefined
   options: SelectOption[]
 }
 
@@ -40,6 +42,7 @@ export interface NativeSelectProps extends ReturnType<typeof useControl> {
   defaultValue?: string | undefined
   placeholder?: string | undefined
   size?: Size | undefined
+  dependsOn?: string | undefined
 }
 
 /** 服务端出的原生下拉。始终由它提交、校验、决定默认选中哪项。 */
@@ -48,6 +51,7 @@ export function NativeSelect({
   defaultValue,
   placeholder,
   size,
+  dependsOn,
   ...control
 }: NativeSelectProps) {
   return (
@@ -56,6 +60,7 @@ export function NativeSelect({
         data-slot="select"
         {...control}
         defaultValue={defaultValue}
+        data-depends-on={dependsOn}
         className={cn(look(size), 'appearance-none truncate pr-8')}
       >
         {placeholder === undefined ? null : (
@@ -65,7 +70,7 @@ export function NativeSelect({
         )}
         {options.map((o) =>
           isGroup(o) ? (
-            <optgroup key={o.label} label={o.label}>
+            <optgroup key={o.when ?? o.label} label={o.label} data-when={o.when}>
               {o.options.map(option)}
             </optgroup>
           ) : (

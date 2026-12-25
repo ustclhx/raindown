@@ -104,7 +104,7 @@ describe('等你签收时', () => {
     expect(detail).not.toHaveProperty('platform_sign_off')
   })
 
-  test('五步各有各的说法，三处一致；签收按钮照旧在原处，说明是小字', async () => {
+  test('五步各有各的说法，三处一致；签收条照旧都在，说明是小字', async () => {
     const { e, now } = await setup()
     const { task } = await waiting(e)
     // 说法、看板短句、写不写最后读到几点、是不是已经同意了。
@@ -139,13 +139,14 @@ describe('等你签收时', () => {
       expect(visibleText(card)).toContain(short)
       for (const t of [page, visibleText(card), shown])
         expect(t.includes('最后一次读到是')).toBe(lastRead)
-      // 已经同意了的，不再叫人核对后签收。
-      expect(page.includes('请核对结果后签收')).toBe(!agreed)
-      expect(html).toContain(`<p class="help" data-platform-sign-off="${state}">`)
-      expect(html).toContain('data-form="accept"')
-      // 还没答的写在签收按钮下面，已经同意了的写在上面；看板上按钮照旧在。
-      const before = html.indexOf('data-platform-sign-off=') < html.indexOf('data-form="accept"')
-      expect(before).toBe(agreed)
+      // 已经同意了的，不再叫人签收。
+      expect(html.includes('data-why=')).toBe(!agreed)
+      expect(html).toContain(`<p data-platform-sign-off="${state}" data-agreed="${agreed}">`)
+      expect(html).toContain('data-form="sign-off"')
+      // 说明在正文里，签收条在它后面。
+      expect(html.indexOf('data-platform-sign-off=')).toBeLessThan(
+        html.indexOf('data-form="sign-off"'),
+      )
       expect(card).toMatch(new RegExp(`href="/ui/tasks/${task.id}#actions"[^>]*>去看</a>`))
     }
   })
@@ -208,7 +209,7 @@ describe('在平台上签收、退回的', () => {
     expect(section(html, 'actions')).toContain(`datetime="${answer.answered_at}"`)
     expect(page).toContain('已经发布、花掉、发出或删掉的恢复不了')
     expect(html).toContain('撤回签收')
-    expect(html).not.toContain('data-form="accept"')
+    expect(html).not.toContain('data-form="sign-off"')
 
     const board = await e.get('/ui/board')
     expect(boardCards(board.html).map((c) => c.column)).toEqual(['done'])
@@ -254,7 +255,7 @@ describe('在平台上签收、退回的', () => {
       ),
     )
     const page = await text(e, `/ui/tasks/${task.id}`)
-    expect(page).toContain(`你撤回了在 ${PLATFORM} 上的签收，原因：“不是我点的”`)
+    expect(page).toContain(`你撤回了在 ${PLATFORM} 上的签收 原因：不是我点的`)
     expect(page).toMatch(/在 示例平台 上签收过，后来撤回了 ?，原因： ?不是我点的/)
     expect(page).not.toContain('你退回了自动完成的结果')
     expect(cardHtml((await e.get('/ui/board')).html, task.id)).not.toContain('platform-decision')

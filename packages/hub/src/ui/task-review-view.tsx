@@ -208,6 +208,13 @@ export const Checks: FC<{
     pending && model.knowledge?.state === 'ok'
       ? model.knowledge.norms.filter((n) => n.checked_by === null)
       : []
+  const k = pending ? model.knowledge : null
+  const warning =
+    k?.state === 'unavailable'
+      ? '建任务时读不到知识库，这张任务没带规范，请自己多核对'
+      : k?.state === 'ok' && k.omitted > 0
+        ? `还有 ${k.omitted} 条适用的规范没带进这张任务，做的人没看到，请自己多核对`
+        : null
   const checks = (sub.checks ?? [])
     .filter((r) => !selfClosing(model) || r.outcome !== 'needs_human')
     // 自动检查已有最新状态（单独一行）时，不再写"已安排"。
@@ -219,7 +226,7 @@ export const Checks: FC<{
       ?.lines.some((l) => l.kind === 'waiting')
   return (
     <>
-      {checks.length + norms.length > 0 || evidence !== null || reviewing ? (
+      {checks.length + norms.length > 0 || evidence !== null || reviewing || warning ? (
         <ul className="flex flex-col gap-2">
           {checks.map((r) => (
             <CheckRow
@@ -259,6 +266,11 @@ export const Checks: FC<{
               要你自己核对：{n.text}
             </CheckRow>
           ))}
+          {warning ? (
+            <CheckRow status="waiting" data={{ 'data-knowledge-warning': k?.state ?? '' }}>
+              {warning}
+            </CheckRow>
+          ) : null}
           {reviewing ? (
             <CheckRow status="pending" data={{ 'data-review-pending': '' }}>
               审查还没交，你可以现在签收
@@ -268,7 +280,9 @@ export const Checks: FC<{
       ) : null}
       {pending ? (
         <div className="flex flex-col gap-1 text-note wrap-anywhere text-muted-foreground">
-          <WhyYou model={model} evidence={evidence} />
+          {model.sign_off && agreedOnPlatform(model.sign_off) ? null : (
+            <WhyYou model={model} evidence={evidence} />
+          )}
           {model.sign_off ? <OnPlatform status={model.sign_off} /> : null}
         </div>
       ) : null}
