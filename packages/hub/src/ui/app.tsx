@@ -363,9 +363,9 @@ export function createUiApp(deps: UiAppDeps): Hono {
       })
     : undefined
   /** 除登录页外，每一整页都从这里出：外壳要的数据统一在这里取。 */
-  const show = async (c: Context, node: ReactNode, status = 200) => {
+  const show = async (c: Context, node: ReactNode, status = 200, waiting?: number) => {
     const shell = await readShell({
-      waiting: board?.waiting,
+      waiting: waiting === undefined ? board?.waiting : async () => waiting,
       projects: () => loadProjectNames(deps.inbox.home, hide),
     })
     return c.html(page(withShell(node, shell)), status as ContentfulStatusCode)

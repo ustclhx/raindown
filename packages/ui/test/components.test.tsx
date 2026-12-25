@@ -2,13 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { compile } from '@tailwindcss/node'
 import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import {
-  buildCss,
-  buildJs,
-  classesWithoutStyle,
-  scopeLayers,
-  THEME_CSS,
-} from '../../../scripts/build-ui.ts'
+import { buildJs, classesWithoutStyle, THEME_CSS } from '../../../scripts/build-ui.ts'
 import {
   Alert,
   AlertDialog,
@@ -239,22 +233,6 @@ test('浏览器接管：选中写回原生的，出错退回原生的', () => {
 })
 
 describe('构建结果', () => {
-  test('新样式只在标了 data-ui 的范围里生效，旧样式在最低一层且原样保留', async () => {
-    const css = await buildCss()
-    expect(css.startsWith('@layer legacy, theme, base, components, utilities;')).toBe(true)
-    expect(css).toContain('--color-background:#fff')
-    for (const layer of ['base', 'utilities'])
-      expect(css).toMatch(new RegExp(`@layer ${layer}\\{@scope ?\\(\\[data-ui\\]\\) to`))
-    const legacy = await Bun.file('packages/hub/src/ui/static/app.css').text()
-    expect(css.endsWith(`@layer legacy {\n${legacy}}\n`)).toBe(true)
-  })
-
-  test('包范围时认得引号和转义里的花括号', () => {
-    expect(scopeLayers('@layer base{a{content:"}"}.b\\}{c:d}}x{y:z}')).toBe(
-      '@layer base{@scope ([data-ui]) to ([data-legacy]){a{content:"}"}.b\\}{c:d}}}x{y:z}',
-    )
-  })
-
   test('脚本里没有服务端渲染的代码，也不需要 eval', async () => {
     const js = await buildJs()
     expect(js).not.toContain('renderToString')

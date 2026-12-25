@@ -35,6 +35,7 @@ import type { PrincipalService } from '../principals/service.ts'
 import type { ProbeSourceResult } from '../probe/service.ts'
 import type { DailyReports } from '../reports/daily.ts'
 import type { CreateWorkspace } from '../workspaces/index.ts'
+import { itemsIn } from './board-cards.tsx'
 import type { BoardRead } from './board-routes.tsx'
 import { friendlyMessage } from './error-text.ts'
 import {
@@ -565,7 +566,8 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const all = await allSources()
     const sources = all ?? []
     const pending = deps.ledger.listSuggestions({ state: 'pending' })
-    const cards = (await deps.board?.(null))?.cards
+    const board = await deps.board?.(null)
+    const cards = board?.cards
     const projects: ProjectRow[] = names.refs.map((ref) => {
       const mine = sources.filter((s) => s.workspace === ref)
       const suggestions = pending.filter((s) => s.workspace === ref).length
@@ -594,6 +596,8 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
           reports: deps.reports !== undefined,
         }}
       />,
+      200,
+      board && itemsIn('waiting_you', board).length,
     )
   })
 

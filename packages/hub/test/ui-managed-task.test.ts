@@ -403,13 +403,6 @@ describe('提醒卡片的入口', () => {
   })
 })
 
-test('页面开头并排的几个按钮（新建项目、日报等）之间留出间距', () => {
-  const css = readFileSync(join(import.meta.dir, '../src/ui/static/app.css'), 'utf8')
-  const rule = /^\.lead-actions \{([^}]*)\}/m.exec(css)?.[1] ?? ''
-  expect(rule).toMatch(/display:\s*flex/)
-  expect(rule).toMatch(/gap:\s*[1-9]\d*px/)
-})
-
 test('两次执行：首轮交付物不串到第二次，非网页地址无链接，重复网址只列一次', async () => {
   const e = await setup()
   const { task, lease } = await e.managedLease()

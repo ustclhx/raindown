@@ -11,12 +11,9 @@ import CircleAlert from 'lucide-react/icons/circle-alert'
 import CircleCheck from 'lucide-react/icons/circle-check'
 import Info from 'lucide-react/icons/info'
 import Link from 'lucide-react/icons/link'
-import List from 'lucide-react/icons/list'
 import LogOut from 'lucide-react/icons/log-out'
 import Plus from 'lucide-react/icons/plus'
 import Kanban from 'lucide-react/icons/square-kanban'
-import User from 'lucide-react/icons/user'
-import X from 'lucide-react/icons/x'
 import { cn } from './cn.ts'
 
 export interface IconProps {
@@ -43,16 +40,13 @@ export const BackIcon = icon(ChevronLeft)
 export const BoardIcon = icon(Kanban)
 export const BotIcon = icon(Bot)
 export const CheckIcon = icon(Check)
-export const CloseIcon = icon(X)
 export const DoneIcon = icon(CircleCheck)
 export const ExpandIcon = icon(ChevronRight)
 export const InfoIcon = icon(Info)
 export const KnowledgeIcon = icon(BookOpen)
 export const LinkIcon = icon(Link)
-export const ListIcon = icon(List)
 export const LogOutIcon = icon(LogOut)
 export const PlusIcon = icon(Plus)
 export const ProjectIcon = icon(Box)
 export const ReportIcon = icon(CalendarDays)
 export const SelectIcon = icon(ChevronDown)
-export const UserIcon = icon(User)

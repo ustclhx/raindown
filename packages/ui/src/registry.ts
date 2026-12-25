@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 import { AlertDialogControl, type AlertDialogProps } from './components/alert-dialog.tsx'
-import { SelectControl, type SelectControlProps } from './components/select.tsx'
+import { SelectControl } from './components/select.tsx'
 import type { NativeElement } from './dom.ts'
 import { CopyButton, type CopyButtonProps } from './raindown/copy-button.tsx'
 
@@ -13,7 +13,7 @@ type DataOnly<T> = T extends (...args: never[]) => unknown
 
 /** 要在浏览器里接管的部件和它们的属性；两边按同一个名字找。 */
 export type IslandProps = DataOnly<{
-  select: SelectControlProps
+  select: object
   'alert-dialog': AlertDialogProps
   copy: CopyButtonProps
 }>

@@ -324,20 +324,15 @@ export function styleProblems(files: SourceFile[]): string[] {
   })
 }
 
-/** 检查 2 的另一半：类都要能生成出样式。`old` 是还没换掉的旧样式表里的类。 */
+/** 检查 2 的另一半：类都要能生成出样式。 */
 export async function classProblems(
   files: SourceFile[],
   withoutStyle: (classes: string[]) => Promise<string[]>,
-  old: ReadonlySet<string> = new Set(),
 ): Promise<string[]> {
-  const oldNames = [...old]
   const used = files.map((f) => ({
     path: f.path,
-    classes: classesIn(f).filter((c) => !old.has(c)),
-    // 旧页面里 `lvl-${level}` 这类：旧样式表里有这样开头或结尾的就先放过。
-    halves: classUse(f).halves.filter(
-      (h) => !oldNames.some((name) => name.startsWith(h) || name.endsWith(h)),
-    ),
+    classes: classesIn(f),
+    halves: classUse(f).halves,
   }))
   const missing = new Set(await withoutStyle([...new Set(used.flatMap((u) => u.classes))]))
   return used.flatMap(({ path, classes, halves }) => [
