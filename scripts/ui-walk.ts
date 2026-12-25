@@ -5,7 +5,7 @@
  *   bun scripts/ui-walk.ts                       全部页面
  *   bun scripts/ui-walk.ts board task-review     只走这几页（名字见 packages/hub/test/ui-pages.ts）
  *   bun scripts/ui-walk.ts 2.3                   只走第 2 组某一项的页面
- *   bun scripts/ui-walk.ts --serve               只起演示环境，自己打开看；按 Ctrl+C 停
+ *   bun scripts/ui-walk.ts --serve               只起演示环境，自己打开看；一直开着，按 Ctrl+C 或结束进程才停
  *   … --out <目录>                               截图放哪儿，缺省 /tmp/rd-ui-shots/walk
  *
  * 改了组件或样式先运行 `bun run ui:build`。需要本机装好 Ego Lite 并已打开；数据在临时目录里，跑完就删。
@@ -90,7 +90,12 @@ async function main() {
   if (outAt >= 0) args.splice(outAt, 2)
   const serveOnly = args.includes('--serve')
   const pages = choose(args.filter((a) => a !== '--serve'))
-  mkdirSync(out, { recursive: true })
+  // 先接住信号再起环境：起到一半被停，也会走到清理。
+  const stopped = serveOnly
+    ? new Promise<void>((done) => {
+        for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => done())
+      })
+    : null
 
   const port = await freePort()
   const world = await pageWorld(port)
@@ -105,14 +110,16 @@ async function main() {
   const base = `http://127.0.0.1:${port}`
   const stop = async () => {
     await server.stop(true)
-    world.cleanup()
+    await world.cleanup()
   }
-  if (serveOnly) {
+  if (stopped) {
     console.log(stops.map((s) => `${s.name.padEnd(22)}${base}${s.url}`).join('\n'))
-    process.once('SIGINT', () => void stop().then(() => process.exit(0)))
+    await stopped
+    await stop()
     return
   }
   try {
+    mkdirSync(out, { recursive: true })
     const input = JSON.stringify({ base, out, stops, widths: WIDTHS, schemes: SCHEMES })
     const code = `const input = ${input}\n${await Bun.file(BROWSER_PART).text()}`
     const run = Bun.spawn(['ego-browser', 'nodejs'], {

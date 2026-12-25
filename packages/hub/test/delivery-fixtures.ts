@@ -392,14 +392,19 @@ export async function deliveryEnv(
     probes?.stop()
     observations?.close()
     reactor?.stop()
-    void tokenStore?.close()
+    const closed = tokenStore?.close()
     try {
       store.close()
     } catch {
       // 已关闭
     }
-    rmSync(dir, { recursive: true, force: true })
-    rmSync(dirname(home), { recursive: true, force: true })
+    const remove = () => {
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(dirname(home), { recursive: true, force: true })
+    }
+    remove()
+    // 凭据关的时候还会写一次文件，会把删掉的目录又建出来；写完再删一遍。
+    return Promise.resolve(closed).then(remove)
   }
   return {
     home,
