@@ -12,6 +12,7 @@
         "@types/bun": "latest",
         "tailwindcss": "^4.3.5",
         "typescript": "^5.9.0",
+        "zod": "^4.6.7",
       },
     },
     "packages/cli": {
