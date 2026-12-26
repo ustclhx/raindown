@@ -50,6 +50,8 @@ export interface InboxServiceOptions {
   backoff?: { baseMs?: number; maxMs?: number }
   /** 日报（add-observations-and-triage D16）：中枢组装时带上数据源与采样文件；不给时只按账本算。 */
   reports?: DailyReports
+  /** 先不推送的条目：自动写入还没试完的知识修改（add-knowledge-evolution D6）。 */
+  held?: (itemId: string) => boolean
 }
 
 export interface InboxService {
@@ -97,6 +99,7 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
     ...(o.act ? { act: o.act } : {}),
     ...(o.resolve ? { resolve: o.resolve } : {}),
     ...(o.backoff ? { backoff: o.backoff } : {}),
+    ...(o.held ? { held: o.held } : {}),
     ...(o.logger ? { logger: o.logger } : {}),
   })
   pusher = createInboxPusher({
@@ -106,6 +109,7 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
     flush: () => channels.flush(),
     ...(o.scheduler ? { scheduler: o.scheduler } : {}),
     ...(o.reports ? { reports: o.reports } : {}),
+    ...(o.held ? { held: o.held } : {}),
     ...(o.logger ? { logger: o.logger } : {}),
   })
   const activePusher = pusher

@@ -1,0 +1,19 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/auto-apply-set.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "on",
+        "off"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false,
+  "title": "POST /v1/knowledge/auto-apply 请求体"
+}

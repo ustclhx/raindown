@@ -1466,6 +1466,8 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
     const cases: [string, string][] = [
       ['raindown suggestion approve sg-0123456789ab --fingerprint abc', 'suggestion.decide'],
       ['raindown suggestion reject sg-0123456789ab --reason 不做', 'suggestion.decide'],
+      ['raindown kb auto on', 'suggestion.decide'],
+      ['raindown --json kb auto off', 'suggestion.decide'],
       ['npx raindown --actor user suggestion approve sg-0123456789ab', 'suggestion.decide'],
     ]
     for (const [command, action] of cases) {
@@ -1481,8 +1483,14 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
     expect(GUARDED_ACTIONS).toContain('suggestion.decide')
     expect(RAINDOWN_TOOL_ACTIONS.suggestion_approve).toBe('suggestion.decide')
     expect(RAINDOWN_TOOL_ACTIONS.suggestion_reject).toBe('suggestion.decide')
+    expect(RAINDOWN_TOOL_ACTIONS.kb_auto_on).toBe('suggestion.decide')
+    expect(RAINDOWN_TOOL_ACTIONS.kb_auto_off).toBe('suggestion.decide')
     // 看建议是只读的，不产生动作。
-    for (const command of ['raindown suggestion list', 'raindown suggestion show sg-0123456789ab'])
+    for (const command of [
+      'raindown suggestion list',
+      'raindown suggestion show sg-0123456789ab',
+      'raindown kb auto status',
+    ])
       expect(classifyAction({ tool: 'Bash', command })).toEqual(['tool:Bash'])
   })
 

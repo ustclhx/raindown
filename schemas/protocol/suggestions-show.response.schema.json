@@ -56,6 +56,11 @@
             },
             "external": {
               "type": "boolean"
+            },
+            "auto": {
+              "description": "由中枢自动生效的，没有经过本人确认；本人批准的没有这一项",
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [
@@ -638,10 +643,11 @@
                 "ready",
                 "base_changed",
                 "approval_pending",
+                "auto_pending",
                 "history_mismatch",
                 "unavailable"
               ],
-              "description": "ready 可以批；base_changed 差异提出后条目又改过，不能再批准；approval_pending 已写进知识库、只差补记批准记录；history_mismatch 知识库历史与批准记录对不上；unavailable 现在读不到知识库"
+              "description": "ready 可以批；base_changed 差异提出后条目又改过，不能再批准；approval_pending 已写进知识库、只差补记批准记录；auto_pending 已自动写进知识库、只差补记，不能批准或驳回；history_mismatch 知识库历史与批准记录对不上；unavailable 现在读不到知识库"
             },
             "current": {
               "description": "当前提交里这份文件的全文；新建为 null",
@@ -665,6 +671,21 @@
                 "type": "string"
               },
               "description": "来源提示：差异 sources 里列出的外部调研（未核实）"
+            },
+            "auto": {
+              "description": "按规则可以自动生效、现在却在等本人批的原因：trial 还在试判，其余是开启之后没写成的原因",
+              "type": "string",
+              "enum": [
+                "trial",
+                "before_on",
+                "proposer_invalid",
+                "rules_failed",
+                "base_changed",
+                "uncommitted_changes",
+                "unavailable",
+                "check_failed",
+                "not_finished"
+              ]
             }
           },
           "required": [

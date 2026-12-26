@@ -1,4 +1,4 @@
-import { NO_NEWLINE_MARK } from '@raindown/core'
+import { NO_NEWLINE_MARK, REJECT_VERDICT_TEXT, REJECT_VERDICTS } from '@raindown/core'
 import {
   Alert,
   Badge,
@@ -10,6 +10,7 @@ import {
   MetaLine,
   PageBody,
   PageHeader,
+  RadioGroup,
   Section,
   SignOffBar,
   StatusBadge,
@@ -27,13 +28,14 @@ import { type PageError, taskHref } from './task-shared.tsx'
  *
  * 给不懂技术的人：先看清改了哪里（完整差异：加上的行、删掉的行、没变的行各有记号，不只靠颜色；末尾没有换行也写出来），
  * 再决定。页面上没有能改正文的输入框；批准带页面所见的那份的指纹，批下去的就是看到的这一份。
- * 五种审阅状态各一句话，各配能点的东西；批准和驳回在底部同一条里。模型里的文字已在路由中经出口函数与遮蔽；这里只用 JSX 默认转义输出。
+ * 各种审阅状态各一句话，各配能点的东西；批准和驳回在底部同一条里。模型里的文字已在路由中经出口函数与遮蔽；这里只用 JSX 默认转义输出。
  */
 
 export type KbReviewState =
   | 'ready'
   | 'base_changed'
   | 'approval_pending'
+  | 'auto_pending'
   | 'history_mismatch'
   | 'unavailable'
 
@@ -104,6 +106,10 @@ export interface KbReviewModel {
     fingerprint: string | null
     created: boolean
   } | null
+  /** 按规则可以自动生效：驳回时要选原因。 */
+  needs_verdict: boolean
+  /** 上次提交时选的原因。 */
+  verdict?: string | undefined
   /** 已处理时：角色当时提交的全文（不可见字符已写成 `\u{…}`）。 */
   after: string
   /**
@@ -119,11 +125,12 @@ export interface KbReviewModel {
   now: number
 }
 
-/** 五种审阅状态的一句话（与命令行 `raindown suggestion show` 同一件事）。`ready` 是规范与技能的说法，内部知识另见下。 */
+/** 各种审阅状态的一句话（与命令行 `raindown suggestion show` 同一件事）。`ready` 是规范与技能的说法，内部知识另见下。 */
 export const KB_REVIEW_TEXT: Record<KbReviewState, string> = {
   ready: '批准后立刻生效，之后新建的任务按这份内容做；已经建好的任务仍按原来的版本。',
   base_changed: '请先驳回。如果还需要改，让角色按现在的内容重新提一份。',
   approval_pending: '点“补记批准”只补上记录，不会再改内容。现在不能驳回。',
+  auto_pending: 'Raindown 下次处理知识修改或重启时会补上记录，你不用做什么。现在不能批准或驳回。',
   history_mismatch:
     'Raindown 判断不了这份修改有没有写进去，所以不能批准也不能驳回。请找懂的人在知识库文件夹里核对。',
   unavailable: '看不到改了哪里，也不能批准。请稍后刷新。',
@@ -139,6 +146,7 @@ export const KB_REVIEW_MASKED = '看不全，所以不能在这里批准。请�
 const BLOCKED_TITLE: Record<Exclude<KbReviewState, 'ready'>, string> = {
   base_changed: '这条知识后来又被改过，不能再直接批准',
   approval_pending: '这份修改已经写进知识库，只差补记批准',
+  auto_pending: '这份修改已经自动写进知识库，只差补上记录',
   history_mismatch: '知识库的记录和这份修改对不上',
   unavailable: '现在读不到知识库',
 }
@@ -187,6 +195,15 @@ function footerOf(model: KbReviewModel): ReactNode {
   const bar = {
     returnLabel: '驳回',
     note: { limit: REASON_MAX, placeholder: '驳回理由（可不填）', defaultValue: model.note ?? '' },
+    // 按规则可以自动生效的，驳回时要选原因（add-knowledge-evolution D5）；批准不用选。
+    children: model.needs_verdict ? (
+      <RadioGroup
+        name="verdict"
+        legend="驳回的话，选一个原因"
+        options={REJECT_VERDICTS.map((value) => ({ value, label: REJECT_VERDICT_TEXT[value] }))}
+        defaultValue={model.verdict ?? ''}
+      />
+    ) : null,
   }
   const fields = r.fingerprint && !r.masked ? { fingerprint: r.fingerprint } : null
   if (r.state === 'ready')

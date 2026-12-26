@@ -22,6 +22,7 @@ const SOURCES = [
   'packages/core/src/kb/git-read.ts',
   'packages/core/src/kb/schema.ts',
   'packages/hub/src/suggestions/kb-diff.ts',
+  'packages/hub/src/suggestions/auto.ts',
   'packages/hub/src/suggestions/service.ts',
 ]
 
@@ -75,6 +76,8 @@ describe('知识写入与批驳的错误码都有网页说法', () => {
           'uncommitted_changes',
           'approval_pending',
           'history_mismatch',
+          'auto_pending',
+          'verdict',
         ]) {
           const t = kbErrorText(a, code, reason)
           const said = /这次没有(保存|批准|驳回)|没有改动，不用保存|没有生效|没能确认/.test(t)

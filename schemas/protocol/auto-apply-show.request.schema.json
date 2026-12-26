@@ -1,0 +1,8 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/auto-apply-show.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false,
+  "title": "GET /v1/knowledge/auto-apply 查询参数"
+}

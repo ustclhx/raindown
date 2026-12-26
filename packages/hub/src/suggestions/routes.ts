@@ -1,7 +1,10 @@
 import {
+  autoApplySetData,
+  autoApplyShowData,
   ENDPOINTS,
   fail,
   isSuggestCapability,
+  ok,
   quotedCapability,
   type Result,
   suggestionsApproveData,
@@ -16,7 +19,7 @@ import { callerFrom, currentCaller } from '../principals/caller.ts'
 import type { SuggestionReader, SuggestionService } from './service.ts'
 
 /**
- * 建议的五个接口（add-observations-and-triage D13、D17，第 6 节）：
+ * 建议的五个接口（add-observations-and-triage D13、D17，第 6 节），与自动生效的开关（同一个服务、同一把写锁）：
  * - `POST /v1/suggestions`：只给开了建议类能力（`task_propose`、`kb_propose`）的角色，按 kind 判对应能力
  *   （本人与其他身份 403 `forbidden`）；
  * - `GET /v1/suggestions`、`GET /v1/suggestions/:id`：本人看全部（详情带指纹），角色只看自己提的；
@@ -102,6 +105,16 @@ export function createSuggestionRoutes(service: SuggestionService): Hono {
     const body = await jsonBody(c, true)
     if (!body.ok) return respond(c, body, suggestionsRejectData)
     return respond(c, await service.reject(c.req.param('id'), body.data), suggestionsRejectData)
+  })
+
+  // 自动生效的开关（add-knowledge-evolution D5）：看和改都只给本人。
+  app.get(ENDPOINTS['auto-apply-show'].path, endpointGuard('auto-apply-show'), (c) =>
+    respond(c, ok({ auto_apply: service.autoApply() }), autoApplyShowData),
+  )
+  app.post(ENDPOINTS['auto-apply-set'].path, endpointGuard('auto-apply-set'), async (c) => {
+    const body = await jsonBody(c, false)
+    if (!body.ok) return respond(c, body, autoApplySetData)
+    return respond(c, await service.setAutoApply(body.data), autoApplySetData)
   })
 
   return app

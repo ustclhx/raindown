@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import {
+  AUTO_PENDING_TEXT,
   type Caller,
   checkKbProposal,
   classifyEntryId,
@@ -7,7 +8,7 @@ import {
   editKbEntry,
   externalExit,
   fail,
-  findKbApproval,
+  findKbMark,
   type GitOptions,
   KB_DIFF_TOUCH,
   type KbApprovePoint,
@@ -38,8 +39,8 @@ import type { z } from 'zod'
 
 /**
  * 知识差异（add-reviewed-knowledge D5）在中枢里的部分：提的时候核目标、项目、引用与来源名额；
- * 看的时候按读者此刻的可见范围构造；批、驳、取代前按批准标记找已完成的提交。写文件与提交在
- * `@raindown/core` 的 `approveKbDiff`（统一写锁由调用方持有）。
+ * 看的时候按读者此刻的可见范围构造；批、驳、取代前按标记找已完成的提交。写文件与提交在
+ * `@raindown/core` 的 `applyKbDiff`（统一写锁由调用方持有）。
  */
 
 export type KbDiffSuggestion = Extract<SuggestionCreated, { kind: 'kb_diff' }>
@@ -276,12 +277,15 @@ export async function reviewOf(deps: KbDiffDeps, s: KbDiffSuggestion): Promise<R
   const research = researchRefsOf(s.kb_diff.path, s.kb_diff.after)
   const opts = deps.git ? { git: deps.git } : {}
   const unavailable: Review = { state: 'unavailable', current: null, diff: '', research }
-  const found = await findKbApproval(deps.home, recordOf(s), opts)
+  const found = await findKbMark(deps.home, recordOf(s), opts)
   if (!found.ok) return unavailable
   const facts = await readKbFacts(deps.home, s.kb_diff.path, s.kb_diff.after, opts)
   if (!facts.ok) return unavailable
   const current = facts.data.current
   const diff = renderKbDiff(s.kb_diff.path, current, s.kb_diff.after)
+  if (found.data.state === 'found' && found.data.act === 'auto') {
+    return { state: 'auto_pending', current, diff, research }
+  }
   if (found.data.state === 'found') {
     return {
       state: 'approval_pending',
@@ -311,8 +315,11 @@ export async function closableProblem(
   deps: KbDiffDeps,
   s: KbDiffSuggestion,
 ): Promise<Result<never> | null> {
-  const found = await findKbApproval(deps.home, recordOf(s), deps.git ? { git: deps.git } : {})
+  const found = await findKbMark(deps.home, recordOf(s), deps.git ? { git: deps.git } : {})
   if (!found.ok) return found
+  if (found.data.state === 'found' && found.data.act === 'auto') {
+    return fail('failure', 'conflict', AUTO_PENDING_TEXT, { reason: 'auto_pending' })
+  }
   if (found.data.state === 'found') {
     return fail(
       'failure',

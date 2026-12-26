@@ -79,6 +79,10 @@ export const AUTO_APPLY_WINDOW_DAYS = 30
 export const AUTO_APPLY_WRONG_MIN = 2
 export const AUTO_APPLY_WRONG_PERCENT = 10
 
+/** 判满几条才能开启、其中最多错几条（D5）。 */
+export const AUTO_APPLY_TRIAL_SAMPLES = 50
+export const AUTO_APPLY_TRIAL_WRONG_MAX = 1
+
 /** 这一段自动生效的里面，"内容有误"的是不是多到要停用。 */
 export const autoApplyTripped = (n: { applied: number; wrong: number }): boolean =>
   n.wrong >= AUTO_APPLY_WRONG_MIN && n.wrong * 100 > n.applied * AUTO_APPLY_WRONG_PERCENT

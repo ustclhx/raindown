@@ -45,6 +45,7 @@ import { readTaskStage } from '../ledger/task-stage.ts'
 import { probeCron } from '../probe/service.ts'
 import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
+import { suggestionItemId } from '../suggestions/service.ts'
 import {
   clipWhole,
   composeOutcomes,
@@ -87,6 +88,8 @@ export interface DailyReportsOptions {
   }
   /** 已登记密钥值的替换函数：标题和提问从账本现取，按现在的名单再遮一遍。缺省只用进程里注册的名单。 */
   registeredSecrets?: RegisteredSecrets
+  /** 自动写入还没试完的知识修改：条目与待批条数都先不算（add-knowledge-evolution D6）。 */
+  held?: (itemId: string) => boolean
   logger?: Pick<HubLogger, 'warn'>
   actor?: string
 }
@@ -360,7 +363,9 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   ) {
     const end = Math.min(w.day_end, w.now)
     const store = o.observations?.() ?? null
-    const open = ledger.listInboxItems({ state: 'open', limit: 100_000 })
+    const open = ledger
+      .listInboxItems({ state: 'open', limit: 100_000 })
+      .filter((i) => !o.held?.(i.id))
     // 上一份日报之后才建的条目算新出现：只有它们让日报要看一眼，列出时也排在前面，不会被条数上限挤掉。
     const lastReport = ledger.latestEvent(undefined, 'report.daily')?.seq ?? 0
     const isNew = (i: InboxItemView) => Number.parseInt(i.short_id, 36) > lastReport
@@ -406,7 +411,9 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
             (task) =>
               task.contract.kind === 'delivery' || isWaitingHumanStage(readTaskStage(ledger, task)),
           ).length,
-        suggestions: ledger.listSuggestions({ state: 'pending' }).length,
+        suggestions: ledger
+          .listSuggestions({ state: 'pending' })
+          .filter((s) => !o.held?.(suggestionItemId(s.id))).length,
         unclaimed: open.filter((i) => i.source === 'pick').length,
       },
       other: {

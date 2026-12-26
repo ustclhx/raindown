@@ -7,7 +7,6 @@ import { openLedger } from '../src/index.ts'
 import type { KbApproveHubPoint } from '../src/suggestions/kb-diff.ts'
 import { createSuggestionService, suggestionItemId } from '../src/suggestions/service.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
-import type { stepClock } from './ledger-helpers.ts'
 
 /**
  * 知识差异测试的共用夹具（add-reviewed-knowledge 第 6 节）。
@@ -49,15 +48,18 @@ export const KB_ROLES = {
 }
 
 /** 一个带中断替身的环境：`crash.at` 设成某个点时，批准走到那里就抛错（模拟停机）。 */
-export async function kbEnv(opts: { clock?: ReturnType<typeof stepClock> } = {}) {
+export type KbEnvOptions = Pick<NonNullable<Parameters<typeof deliveryEnv>[0]>, 'clock' | 'service'>
+export async function kbEnv(opts: KbEnvOptions = {}) {
   const crash: { at: KbApproveHubPoint | null; checked?: () => void; stopping?: boolean } = {
     at: null,
   }
   const e = await deliveryEnv({
     roles: true,
     ...(opts.clock ? { clock: opts.clock } : {}),
+    ...(opts.service ? { service: opts.service } : {}),
     extraRoles: KB_ROLES,
     suggestionDeps: {
+      ...(opts.clock ? { now: () => new Date(opts.clock?.peek() ?? 0) } : {}),
       stopping: () => {
         crash.checked?.()
         return crash.stopping === true

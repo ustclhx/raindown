@@ -9,8 +9,9 @@ import { aliasesOf, isCurrent } from '../kb/schema.ts'
 import { entryVisible } from '../kb/superseded.ts'
 import { ok, type Result } from '../result.ts'
 import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
-import { APPROVAL_MARKER_PREFIX, readKbFacts, readTrustedEntriesAt } from './knowledge.ts'
+import { readKbFacts, readTrustedEntriesAt } from './knowledge.ts'
 import { type LaneEntry, type LaneInput, type LanePeer, laneRefsOf } from './lane.ts'
+import { parseKbMark } from './marks.ts'
 
 /** 判定要用的知识库事实（add-knowledge-evolution design D4），全部取自同一个提交。判定本身在 `lane.ts`。 */
 export interface LaneKnowledge {
@@ -34,13 +35,13 @@ export type ApprovedWrite = (suggestion: string) => { path: string; commit: stri
 export function writtenByOwner(id: string, commit: LastCommit, approved: ApprovedWrite): boolean {
   if (commit.author !== 'Raindown (user)') return false
   if (commit.message === `write(user): ${id}`) return true
-  const lines = commit.message.split('\n')
-  const mark = lines.at(-1) ?? ''
-  const suggestion = mark.startsWith(APPROVAL_MARKER_PREFIX)
-    ? /^(sg-[0-9a-f]{12}) [0-9a-f]{64}$/.exec(mark.slice(APPROVAL_MARKER_PREFIX.length))?.[1]
-    : undefined
-  if (suggestion === undefined || lines[0] !== `approve(user): ${suggestion} ${id}`) return false
-  const effect = approved(suggestion)
+  const mark = parseKbMark(commit.message)
+  if (
+    mark?.act !== 'approve' ||
+    commit.message.split('\n')[0] !== `approve(user): ${mark.id} ${id}`
+  )
+    return false
+  const effect = approved(mark.id)
   return effect?.path === id && effect.commit === commit.commit
 }
 

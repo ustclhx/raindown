@@ -107,6 +107,9 @@ const SAMPLES: Record<string, Record<string, string>> = {
   task_evidence_recheck: { id: 't_guard' },
   suggestion_approve: { id: 'sg-0123456789ab', fingerprint: '0'.repeat(64) },
   suggestion_reject: { id: 'sg-0123456789ab' },
+  kb_auto_status: {},
+  kb_auto_on: {},
+  kb_auto_off: {},
   report_show: { date: '2026-12-21' },
   outcome_list: {},
   outcome_show: { id: 'oc-0123456789ab' },
@@ -364,6 +367,10 @@ describe('本人专用守卫', () => {
       // 批、驳建议（add-observations-and-triage 第 6 节）。
       suggestion_approve: ['suggestions-approve'],
       suggestion_reject: ['suggestions-reject'],
+      // 自动生效的开关（add-knowledge-evolution D5）。
+      kb_auto_status: ['auto-apply-show'],
+      kb_auto_on: ['auto-apply-set'],
+      kb_auto_off: ['auto-apply-set'],
       // 看日报（add-observations-and-triage 第 8 节）。
       report_show: ['reports-daily'],
       // 看成效（add-decision-outcomes 第 6 节）。
@@ -413,6 +420,8 @@ describe('本人专用守卫', () => {
         'task-evidence-recheck',
         'suggestions-approve',
         'suggestions-reject',
+        'auto-apply-show',
+        'auto-apply-set',
         'reports-daily',
         'outcomes-list',
         'outcomes-show',

@@ -325,6 +325,8 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       .map(([name]) => name)
       .sort()
     expect(userOnly).toEqual([
+      'auto-apply-set',
+      'auto-apply-show',
       'bot-progress',
       'bots-add',
       'bots-check-answers',

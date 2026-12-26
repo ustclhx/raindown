@@ -64,6 +64,8 @@ export interface ChannelManagerOptions {
    * 缺省时入站操作返回 `not_implemented`（只在单独使用管理器时出现）。
    */
   act?: InboxActFn
+  /** 先不推送的条目。 */
+  held?: (itemId: string) => boolean
   /** 解析 `secret://` 引用（`HubSecrets.resolve`）；缺省不解析。 */
   resolve?: <T>(value: T) => { value: T; missing: string[] }
   /** 外发文字的脱敏，默认 core 的 `redactSecrets`（名单 + 正则）。 */
@@ -387,7 +389,9 @@ export function createChannelManager(o: ChannelManagerOptions): ChannelManager {
 
   /** 推送到期的条目。遇到传输层错误时抛出（由 runSlot 退避）。 */
   async function sendDue(slot: Slot, plugin: ChannelPlugin) {
-    const open = ledger.listInboxItems({ state: 'open', limit: 10_000 })
+    const open = ledger
+      .listInboxItems({ state: 'open', limit: 10_000 })
+      .filter((i) => !o.held?.(i.id))
     for (const plan of planPushes(open, slot.id, clock.now(), cadence())) {
       if (stopped) return
       // 推送前重新确认：条目仍是 open、还没推送到该渠道（例如处理期间被用户在终端答复），
