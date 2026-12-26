@@ -230,7 +230,14 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
         why: '写清楚',
       }
       const first = await call('aa', 'kb_propose', base)
-      return [{ ...base, from_task: (await held()).id, replaces: first.suggestion.id }]
+      return [
+        { ...base, from_task: (await held()).id, replaces: first.suggestion.id },
+        {
+          path: 'skills/hello',
+          edits: [{ find: '打个招呼', replace: '先打个招呼' }],
+          why: '写清楚',
+        },
+      ]
     },
   },
   data_put: {

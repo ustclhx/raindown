@@ -111,15 +111,38 @@
               "description": "条目标识：norms/<名>、internal/<名>、skills/<名> 或 skills/<名>/<文件>"
             },
             "after": {
+              "description": "改完后的完整文件内容（含头部）；与 edits 二选一",
               "type": "string",
               "minLength": 1,
-              "maxLength": 65536,
-              "description": "改完后的完整文件内容（含头部）"
+              "maxLength": 65536
+            },
+            "edits": {
+              "minItems": 1,
+              "maxItems": 10,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "find": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "原文里的一段，要恰好出现一次"
+                  },
+                  "replace": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "find",
+                  "replace"
+                ],
+                "additionalProperties": false
+              },
+              "description": "只写改哪几处（1–10 处），按顺序逐字替换；与 after 二选一"
             }
           },
           "required": [
-            "path",
-            "after"
+            "path"
           ],
           "additionalProperties": false
         },

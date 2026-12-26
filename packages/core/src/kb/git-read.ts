@@ -322,6 +322,31 @@ export async function findCommitsMentioning(
   return ok(out)
 }
 
+/**
+ * 某个提交里这个文件最近一次是哪次提交改的（add-knowledge-evolution D4：这一版是谁写的）。没有这个文件的历史时为 null。
+ */
+export async function readLastCommitOf(
+  brainDir: string,
+  commit: string,
+  path: string,
+  opts: GitReadOptions = {},
+): Promise<Result<{ author: string; message: string } | null>> {
+  if (!OBJECT_ID_RE.test(commit)) return fail('usage', 'invalid_arguments', '提交号的写法不对')
+  const { kind } = classifyBrainPath(path)
+  if (kind === 'legacy' || kind === 'bot_archive')
+    return fail('failure', 'invalid_path', '这个路径不是知识库里的文件')
+  if (!isRepoRoot(brainDir)) return gitFailed('仓库')
+  const r = await git(
+    brainDir,
+    ['--literal-pathspecs', 'log', '-1', '--format=%an%x00%B', commit, '--', path],
+    opts,
+  )
+  if (r.code !== 0) return gitFailed('历史')
+  if (r.stdout === '') return ok(null)
+  const at = r.stdout.indexOf('\0')
+  return ok({ author: r.stdout.slice(0, at), message: r.stdout.slice(at + 1).trimEnd() })
+}
+
 /** 只用于跨日恢复已暂存的批准日志。调用方仍要核对字节、模式、基线和唯一新行。 */
 export async function readIndexLog(brain: string, opts: GitReadOptions): Promise<Result<string>> {
   const r = await git(brain, ['show', ':log.md'], opts)

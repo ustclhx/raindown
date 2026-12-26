@@ -59,6 +59,7 @@ import {
   asInputProblem,
   checkKbProposalFor,
   closableProblem,
+  editedTextFor,
   type KbApproveHubPoint,
   type KbDiffSuggestion,
   recordOf,
@@ -420,11 +421,19 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
   ): Promise<Result<SuggestionsCreateData>> {
     if (!caller.principal.can.includes('kb_propose')) return noKbCapability()
     // 提议、显示、写入用同一份清洗后的文字（去掉不可见字符、规范化）。
-    const after = sanitizeExternal(req.kb_diff.after)
+    const { path, edits } = req.kb_diff
+    let after = sanitizeExternal(req.kb_diff.after ?? '')
+    let from: string | undefined
+    if (edits !== undefined) {
+      const edited = await editedTextFor(kbDeps, caller.principal, path, edits)
+      if (!edited.ok) return edited
+      after = sanitizeExternal(edited.data.after)
+      from = edited.data.commit
+    }
     const why = sanitizeExternal(req.why)
     const secretFields = (
       [
-        ['kb_diff.after', after],
+        [edits === undefined ? 'kb_diff.after' : 'kb_diff.edits', after],
         ['why', why],
       ] as const
     ).filter(([, v]) => containsSpecSecret(v, registeredSecrets))
@@ -458,9 +467,10 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     const checked = await checkKbProposalFor(
       kbDeps,
       caller.principal,
-      req.kb_diff.path,
+      path,
       after,
       fromTask?.external === true,
+      from,
     )
     if (!checked.ok) return checked
     const facts = checked.data
@@ -547,6 +557,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
           after,
           after_digest: createHash('sha256').update(after, 'utf8').digest('hex'),
         },
+        ...(edits === undefined ? {} : { by_edits: true as const }),
         why,
         touches: touchesOf(facts.tier),
         target: facts.path,

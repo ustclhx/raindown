@@ -292,22 +292,43 @@ export const taskSuggestionCreateRequest = z.strictObject({
 /** 差异全文在请求里的上限（字符数）：按字节的上限另由中枢按目标级核（规范 4 KiB，其余 64 KiB）。 */
 export const KB_DIFF_AFTER_MAX_CHARS = 65_536
 
+/** 一份差异最多改几处（add-knowledge-evolution D3）。 */
+export const KB_DIFF_EDITS_MAX = 10
+export const kbDiffEdits = z
+  .array(
+    z.strictObject({
+      find: z.string().min(1).meta({ description: '原文里的一段，要恰好出现一次' }),
+      replace: z.string(),
+    }),
+  )
+  .min(1)
+  .max(KB_DIFF_EDITS_MAX)
+  .meta({
+    description: `只写改哪几处（1–${KB_DIFF_EDITS_MAX} 处），按顺序逐字替换；与 after 二选一`,
+  })
+
 /**
- * 提一份知识差异（add-reviewed-knowledge D5）：只写目标、新全文与理由。项目、基线、涉及什么与
+ * 提一份知识差异（add-reviewed-knowledge D5）：只写目标、新全文（或改哪几处）与理由。项目、基线、涉及什么与
  * `target` 由中枢推导，请求里带这些键按格式错误拒绝。路径是否属于可信三级由中枢核（`invalid_path`）。
  */
 export const kbDiffSuggestionCreateRequest = z.strictObject({
   kind: z.literal('kb_diff'),
-  kb_diff: z.strictObject({
-    path: z.string().min(1).max(SUGGESTION_TARGET_MAX).meta({
-      description: '条目标识：norms/<名>、internal/<名>、skills/<名> 或 skills/<名>/<文件>',
+  kb_diff: z
+    .strictObject({
+      path: z.string().min(1).max(SUGGESTION_TARGET_MAX).meta({
+        description: '条目标识：norms/<名>、internal/<名>、skills/<名> 或 skills/<名>/<文件>',
+      }),
+      after: z
+        .string()
+        .min(1)
+        .max(KB_DIFF_AFTER_MAX_CHARS)
+        .optional()
+        .meta({ description: '改完后的完整文件内容（含头部）；与 edits 二选一' }),
+      edits: kbDiffEdits.optional(),
+    })
+    .refine((d) => (d.after === undefined) !== (d.edits === undefined), {
+      message: 'after 与 edits 要写而且只能写一个',
     }),
-    after: z
-      .string()
-      .min(1)
-      .max(KB_DIFF_AFTER_MAX_CHARS)
-      .meta({ description: '改完后的完整文件内容（含头部）' }),
-  }),
   why: suggestionCommonShape.why,
   from_task: suggestionCommonShape.from_task,
   replaces: suggestionCommonShape.replaces,
@@ -387,7 +408,10 @@ export const kbDiffRoleContent = z
     kb_diff: z.strictObject({
       tier: z.enum(KB_DIFF_TIERS),
       path: kbDiffPath,
-      after: z.string().meta({ description: '按你此刻的可见范围构造的全文' }),
+      after: z
+        .string()
+        .optional()
+        .meta({ description: '按你此刻的可见范围构造的全文；用 edits 提的不给' }),
     }),
   })
   .meta({ description: '提议的角色看到的知识差异：不含基线、摘要与提交号' })

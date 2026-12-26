@@ -186,6 +186,9 @@ export const SUGGESTION_CONTENTS = [
       kind: z.literal('kb_diff'),
       kb_diff: kbDiffSuggestionContent,
       lane: kbLane.optional(),
+      by_edits: z.literal(true).optional().meta({
+        description: '提的时候只写了改哪几处：提议的角色读回时不给全文；修改的原文不入账',
+      }),
     })
     .superRefine((s, ctx) => {
       // 中枢填：`touches` 是按级的单元素数组，`target` 是目标路径（D5）。
