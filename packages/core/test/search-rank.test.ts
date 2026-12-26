@@ -45,8 +45,50 @@ describe('切词', () => {
     ])
   })
   test('查询的词去重；只有单字、单个字母或符号时没有词', () => {
-    expect(queryTerms('续费 续费 a')).toEqual(['续费', 'a'])
+    expect(queryTerms('续费 续费 a')).toEqual(['续费', 'a', '续', '费'])
     for (const q of ['域', 'a', '？！', '', '域 a']) expect(queryTerms(q)).toEqual([])
+  })
+})
+
+describe('虚词与单个汉字', () => {
+  test('整个词都是虚词用字才不计；带别的字的照常；全是虚词时没有词', () => {
+    expect(queryTerms('我怎么续费呢')).toEqual(['么续', '续费', '费呢', '续', '费'])
+    for (const q of ['怎么', '为什么', '有没有']) expect(queryTerms(q)).toEqual([])
+    for (const word of ['应用', '可用', '要点', '上线', '会员', '权限'])
+      expect(queryTerms(word)).toContain(word)
+  })
+  test('只碰上虚词的不算命中', () => {
+    const docs = [doc('noise', '怎么还没有'), doc('renew', '域名续费')]
+    expect(ids('域名怎么续费', docs)).toEqual(['renew'])
+  })
+  test('共用一个字的排前面；只共用一个字的不返回', () => {
+    const docs = [
+      doc('a-plain', '订单', '编号规则'),
+      doc('b-refund', '订单', '退款规则'),
+      doc('c-only-char', '退货', '地址'),
+    ]
+    expect(ids('订单退钱', docs)).toEqual(['b-refund', 'a-plain'])
+    expect(ids('退钱', docs)).toEqual([])
+  })
+  test('单个汉字的得分是整词的一半，也不算进长度', () => {
+    const { tf, length } = termFrequencies([{ text: '退款', weight: 1 }])
+    expect([...tf]).toEqual([
+      ['退款', 1],
+      ['退', 1],
+      ['款', 1],
+    ])
+    expect(length).toBe(1)
+    const stats = {
+      docs: 3,
+      avgLength: 1,
+      df: new Map([
+        ['退款', 1],
+        ['退', 1],
+      ]),
+    }
+    const word = bm25(tf, length, ['退款'], stats)
+    expect(bm25(tf, length, ['退款', '退'], stats)).toBeCloseTo(word * 1.5, 10)
+    expect(bm25(tf, length, ['退'], stats)).toBe(0)
   })
 })
 

@@ -107,7 +107,7 @@ test('版本 4 重建中断后并发重开，只同步可见项目，跨日、�
   expect(await hits(day)).toBe(1)
   const fresh = await openDatabase(path)
   try {
-    expect(fresh.prepare('PRAGMA user_version').get()).toEqual({ user_version: 6 })
+    expect(fresh.prepare('PRAGMA user_version').get()).toEqual({ user_version: 7 })
     expect(fresh.prepare('SELECT workspace FROM research_entries').all()).toEqual([{ workspace }])
   } finally {
     fresh.close()

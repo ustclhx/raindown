@@ -38,12 +38,49 @@ export function tokenize(text: string): string[] {
 }
 
 /**
- * 查询里用来匹配的词（去重）。切不出两字以上的词（单个汉字、单个字母、纯符号）时是空的，
- * 表示直接用整串子串匹配（`substringScore`）。
+ * 两字以上的汉字段里的每一个字，按出现顺序、保留重复。换个说法时整词对不上，常常还共用一个字
+ * （"退钱"与"退款"），所以另外按字记一份：分量减半，只给已经命中的文档加分，不单独算命中。
+ */
+function hanChars(text: string): string[] {
+  return [...foldText(text).matchAll(RUN_RE)].flatMap(([run]) => {
+    const chars = HAN_RE.test(run) ? Array.from(run) : []
+    return chars.length < 2 ? [] : chars
+  })
+}
+
+/** 单个汉字的分量，乘在得分上；其余的词是 1。 */
+const HAN_CHAR_WEIGHT = 0.5
+
+const isHanChar = (term: string) => HAN_RE.test(term) && Array.from(term).length === 1
+
+/** 能单独算命中的词：单个汉字太常见，只加分。 */
+export const isAnchor = (term: string): boolean => !isHanChar(term)
+
+/**
+ * 查询里不计分的虚词用字。整个词都由这些字组成才不计（"怎么""有没"），只要带一个别的字就照常算。
+ * 能组成实词的字不收（"用"会丢掉"应用"，"点"会丢掉"要点"）。
+ */
+const FUNCTION_CHARS = new Set(
+  [
+    '的地得了着过吗呢吧啊呀嘛么哦', // 助词、语气词
+    '我你您他她它们咱这那', // 代词
+    '哪谁什怎啥几多少', // 疑问词
+    '和与及或但而且则若因为所以在就把被给让叫对向从到于由', // 连词、介词
+    '都也还又才再很太更最不没别', // 副词
+    '是有会能可要想该', // 判断与能愿
+    '个些', // 量词
+  ].flatMap((chars) => Array.from(chars)),
+)
+const isFunctionWord = (term: string) => Array.from(term).every((c) => FUNCTION_CHARS.has(c))
+
+/**
+ * 查询里用来匹配的词（去重，不含虚词），汉字另带单字。切不出两字以上的词（单个汉字、单个字母、纯符号、
+ * 全是虚词）时是空的，表示直接用整串子串匹配（`substringScore`）。
  */
 export function queryTerms(query: string): string[] {
-  const terms = [...new Set(tokenize(query))]
-  return terms.some((t) => Array.from(t).length > 1) ? terms : []
+  const words = tokenize(query).filter((t) => !isFunctionWord(t))
+  if (!words.some((t) => Array.from(t).length > 1)) return []
+  return [...new Set([...words, ...hanChars(query).filter((t) => !isFunctionWord(t))])]
 }
 
 export interface RankField {
@@ -57,7 +94,7 @@ export interface RankDoc<T> {
   fields: readonly RankField[]
 }
 
-/** 一篇文档的加权词频，与不加权的总词数（长度）。索引存的就是这两样。 */
+/** 一篇文档的加权词频（含单字），与不加权的总词数（长度，另记的单字不算）。索引存的就是这两样。 */
 export function termFrequencies(fields: readonly RankField[]): {
   tf: Map<string, number>
   length: number
@@ -65,10 +102,9 @@ export function termFrequencies(fields: readonly RankField[]): {
   const tf = new Map<string, number>()
   let length = 0
   for (const f of fields) {
-    for (const t of tokenize(f.text)) {
-      tf.set(t, (tf.get(t) ?? 0) + f.weight)
-      length++
-    }
+    const words = tokenize(f.text)
+    length += words.length
+    for (const t of [...words, ...hanChars(f.text)]) tf.set(t, (tf.get(t) ?? 0) + f.weight)
   }
   return { tf, length }
 }
@@ -80,7 +116,10 @@ export interface TermStats {
   df: ReadonlyMap<string, number>
 }
 
-/** 一篇文档的 BM25 分数（k1=1.2，b=0.75）。`tf` 与 `length` 按 `termFrequencies` 算；一个词也没命中是 0。 */
+/**
+ * 一篇文档的 BM25 分数（k1=1.2，b=0.75，单个汉字减半）。`tf` 与 `length` 按 `termFrequencies` 算；
+ * 没有命中任何能单独算命中的词（`isAnchor`）是 0。
+ */
 export function bm25(
   tf: ReadonlyMap<string, number>,
   length: number,
@@ -89,14 +128,17 @@ export function bm25(
 ): number {
   const norm = K1 * (1 - B + (stats.avgLength > 0 ? (B * length) / stats.avgLength : B))
   let score = 0
+  let anchored = false
   for (const t of new Set(terms)) {
     const f = tf.get(t) ?? 0
     if (f <= 0) continue
+    const anchor = isAnchor(t)
+    anchored ||= anchor
     const df = stats.df.get(t) ?? 0
     const idf = Math.log(1 + (stats.docs - df + 0.5) / (df + 0.5))
-    score += (idf * f * (K1 + 1)) / (f + norm)
+    score += ((anchor ? 1 : HAN_CHAR_WEIGHT) * idf * f * (K1 + 1)) / (f + norm)
   }
-  return score
+  return anchored ? score : 0
 }
 
 /** 整串子串匹配（不区分大小写与全半角）的分数：含这一串的各部分里最大的分量；都不含是 0。 */
@@ -111,7 +153,7 @@ export const byScore = (a: { id: string; score: number }, b: { id: string; score
   b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 /**
- * 给一批文档排序，只返回命中的：命中任一个词就算。查询切不出两字以上的词，或按词一条也没有时，
+ * 给一批文档排序，只返回命中的：命中任一个词就算（单个汉字不算）。查询切不出两字以上的词，或按词一条也没有时，
  * 退回整串子串匹配（搜半个英文单词靠它）。
  */
 export function rankDocs<T>(

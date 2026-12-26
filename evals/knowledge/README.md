@@ -9,6 +9,7 @@
 - `brain/`：知识条目，包含 `norms/`（规范）、`internal/`（项目说明、计划、资源、决策、笔记）、`skills/`（技能及少量附件）。
 - `workspaces/`：三个产品项目定义文件（`shop.yaml` 线上茶具商店、`journal.yaml` 茶志内容站、`desk.yaml` 内部客服台）；全局条目不写 `workspace`，对应隐式的 `ws/global`。
 - `questions.jsonl`（由独立出题人另行提交）：与这套语料配套的评测题集，含多词、整句、换说法、库里没有答案、以及涉及已被取代旧说法的题目。
+- `dev-questions.jsonl`：60 道练习题。调检索只用它，正式考题（`questions.jsonl`）只用来验收。
 
 语料里有意识地设计了真实使用中容易搜偏的场景：多个项目里主题相近但规则不同的条目、已经被新版本取代的旧条目（通过 `superseded_by` 与 `status: superseded` 标出）、很久未核实的过期条目（`verified_on` 早于 `2026-08`），以及处于 `proposed` 或 `rejected` 状态的决策。
 
