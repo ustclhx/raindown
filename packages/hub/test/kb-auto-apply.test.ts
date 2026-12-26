@@ -303,26 +303,13 @@ describe('自动写入', () => {
     expect(await review(e, s.id)).toMatchObject({ state: 'ready', auto: 'before_on' })
   })
 
-  test('有没提交的改动：正在改同一个文件、恰好和提议相同、index.md、log.md、只在暂存区，都原样保留、留给本人', async () => {
-    const { e, source } = await opened()
-    const orig = readBrain(e, FILE)
+  /** 工作区里先有这样的改动，再提一份会自动写同一个文件的。 */
+  async function dirtyFirst(
+    e: KbEnv,
+    source: string,
+    cases: [name: string, path: string, text: string, staged: boolean][],
+  ) {
     const base = await head(e)
-    // 先看一眼提议的全文，再把它原样放进工作区。
-    await turn(e, 'off')
-    const probe = await propose(e, more(source, '探'))
-    const offered = e.store.getSuggestion(probe.id)?.payload
-    const want = offered?.kind === 'kb_diff' ? offered.kb_diff.after : ''
-    expect(want).toContain('探')
-    expect((await reject(e, probe.id, { verdict: 'not_needed' })).status).toBe(200)
-    rights(e.store, 100, 50)
-    await turn(e, 'on')
-    const cases: [string, string, string, boolean][] = [
-      ['改了同一个文件', FILE, `${orig}我正在写\n`, false],
-      ['恰好和提议相同', FILE, want, false],
-      ['改了索引', 'index.md', `${readBrain(e, 'index.md')}手改\n`, false],
-      ['改了日志', 'log.md', `${readBrain(e, 'log.md')}手改\n`, false],
-      ['改动已暂存', FILE, `${orig}暂存的\n`, true],
-    ]
     for (const [name, path, text, staged] of cases) {
       const old = readBrain(e, path)
       put(e, path, text)
@@ -346,6 +333,33 @@ describe('自动写入', () => {
       expect(await review(e, s.id)).toMatchObject({ auto: 'not_finished' })
       await reject(e, s.id, { verdict: 'not_needed' })
     }
+  }
+
+  test('同一个文件有没提交的改动：正在改、恰好和提议相同、只在暂存区，都原样保留、留给本人', async () => {
+    const e = await setup()
+    const source = `task:${await accepted(e)}`
+    const orig = readBrain(e, FILE)
+    // 开启之前先看一眼提议的全文，再把它原样放进工作区。
+    const probe = await propose(e, more(source, '探'))
+    const offered = e.store.getSuggestion(probe.id)?.payload
+    const want = offered?.kind === 'kb_diff' ? offered.kb_diff.after : ''
+    expect(want).toContain('探')
+    expect((await reject(e, probe.id, { verdict: 'not_needed' })).status).toBe(200)
+    rights(e.store, 1, 50)
+    expect((await turn(e, 'on')).status).toBe(200)
+    await dirtyFirst(e, source, [
+      ['改了同一个文件', FILE, `${orig}我正在写\n`, false],
+      ['恰好和提议相同', FILE, want, false],
+      ['改动已暂存', FILE, `${orig}暂存的\n`, true],
+    ])
+  })
+
+  test('index.md、log.md 有没提交的改动：都原样保留、留给本人', async () => {
+    const { e, source } = await opened()
+    await dirtyFirst(e, source, [
+      ['改了索引', 'index.md', `${readBrain(e, 'index.md')}手改\n`, false],
+      ['改了日志', 'log.md', `${readBrain(e, 'log.md')}手改\n`, false],
+    ])
   })
 
   test('两份建议抢同一个文件：先写的生效，后一份基线变了，留给本人', async () => {
@@ -695,56 +709,64 @@ describe('停机', () => {
     if (r.code !== 0) throw new Error('改写失败')
   }
 
-  test('标记、作者、标题、日志有一处和别处矛盾：这一条不能批、驳，不记成谁写的；别的照样自动写入', async () => {
-    const approve = (m: string) => m.replace('Raindown-Auto', 'Raindown-Approval')
-    const title = (m: string) => m.replace(/^auto: /, 'approve(user): ')
-    const cases: Record<string, Parameters<typeof amend>[1]> = {
-      只换标记: { message: approve },
-      只换作者: { author: 'Raindown (user)' },
-      只换标题: { message: title },
-      只换日志: { log: 'user' },
-      只剩日志是自动: { author: 'Raindown (user)', message: (m) => title(approve(m)) },
-      指纹不对: { message: (m) => m.replace(/[0-9a-f]{64}$/, '0'.repeat(64)) },
+  /** 停机后把那次提交改得自相矛盾：这一条不能批、驳，不记成谁写的；别的照样自动写入。 */
+  async function contradicted(cases: Record<string, Parameters<typeof amend>[1]>) {
+    // 只停机一次，每种矛盾都从停机时的那次提交改起。
+    const { e, store, service, id, shown } = await crashed('committed')
+    const written = await head(e)
+    const p = await loadPrincipal(e.home, 'curator')
+    if (!p.ok) throw new Error('没有角色')
+    const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
+    const source = `task:${store.listTasks({}).find((t) => t.status === 'done')?.id}`
+    const fp = kbMark({ act: 'auto', id, ref: 'a'.repeat(64) }).slice(-64)
+    for (const [n, [name, change]] of Object.entries(cases).entries()) {
+      expect((await git(brainOf(e), ['reset', '-q', '--hard', written])).code).toBe(0)
+      await amend(e, change)
+      must(await service.settle())
+      const now = await shown()
+      expect([name, now?.state, now?.fingerprint]).toEqual([name, 'history_mismatch', undefined])
+      const tries = [
+        await service.approve(id, { fingerprint: fp }),
+        await service.reject(id, { verdict: 'wrong' }),
+      ]
+      expect(tries.map((r) => (r.ok ? null : r.error.details))).toEqual(
+        tries.map(() => ({ reason: 'history_mismatch' })),
+      )
+      expect(store.getSuggestion(id)?.state).toBe('pending')
+      // 只冻结这一条。
+      const other = must(
+        await service.create(
+          caller,
+          body({
+            path: `internal/another-${n}`,
+            after: noteDoc('另一条\n', { title: '另一条', sources: [source] }),
+          }),
+          async () => ok(caller),
+        ),
+      )
+      expect([name, other.suggestion.state, other.suggestion.auto]).toEqual([
+        name,
+        'approved',
+        true,
+      ])
     }
-    await Promise.all(
-      Object.entries(cases).map(async ([name, change]) => {
-        const { e, store, service, id, shown } = await crashed('committed')
-        await amend(e, change)
-        must(await service.settle())
-        const now = await shown()
-        expect([name, now?.state, now?.fingerprint]).toEqual([name, 'history_mismatch', undefined])
-        const p = await loadPrincipal(e.home, 'curator')
-        if (!p.ok) throw new Error('没有角色')
-        const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
-        const fp = kbMark({ act: 'auto', id, ref: 'a'.repeat(64) }).slice(-64)
-        const tries = [
-          await service.approve(id, { fingerprint: fp }),
-          await service.reject(id, { verdict: 'wrong' }),
-        ]
-        expect(tries.map((r) => (r.ok ? null : r.error.details))).toEqual(
-          tries.map(() => ({ reason: 'history_mismatch' })),
-        )
-        expect(store.getSuggestion(id)?.state).toBe('pending')
-        // 只冻结这一条。
-        const source = `task:${store.listTasks({}).find((t) => t.status === 'done')?.id}`
-        const other = must(
-          await service.create(
-            caller,
-            body({
-              path: 'internal/another',
-              after: noteDoc('另一条\n', { title: '另一条', sources: [source] }),
-            }),
-            async () => ok(caller),
-          ),
-        )
-        expect([name, other.suggestion.state, other.suggestion.auto]).toEqual([
-          name,
-          'approved',
-          true,
-        ])
-      }),
-    )
-  })
+  }
+  const asApproval = (m: string) => m.replace('Raindown-Auto', 'Raindown-Approval')
+  const asUserTitle = (m: string) => m.replace(/^auto: /, 'approve(user): ')
+
+  test('标记、作者、标题只有一处和别处矛盾：这一条不能批、驳，不记成谁写的；别的照样自动写入', () =>
+    contradicted({
+      只换标记: { message: asApproval },
+      只换作者: { author: 'Raindown (user)' },
+      只换标题: { message: asUserTitle },
+    }))
+
+  test('日志和别处矛盾、指纹不对：这一条不能批、驳，不记成谁写的；别的照样自动写入', () =>
+    contradicted({
+      只换日志: { log: 'user' },
+      只剩日志是自动: { author: 'Raindown (user)', message: (m) => asUserTitle(asApproval(m)) },
+      指纹不对: { message: (m) => m.replace(/[0-9a-f]{64}$/, '0'.repeat(64)) },
+    }))
 
   test('开启之前提的，历史里却有它的自动标记：不可能是自动写的，不补记', async () => {
     const e = await setup()

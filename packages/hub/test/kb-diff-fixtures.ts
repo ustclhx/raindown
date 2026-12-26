@@ -133,6 +133,30 @@ export async function research(e: Env, hex: string, workspace = WS): Promise<str
   return w.data.id
 }
 
+/** 直接写好 `count` 条外部调研，一次提交：只要"库里有这么多条"时用，不逐条走写入函数。 */
+export async function researches(e: Env, count: number): Promise<string[]> {
+  const ids = Array.from(
+    { length: count },
+    (_, i) => `research/${WS.replace('ws/', '')}/r-0123456789${(0xa0 + i).toString(16)}`,
+  )
+  for (const id of ids)
+    put(
+      e,
+      `${id}.md`,
+      doc({
+        title: `竞品调研 ${id.slice(-12)}`,
+        summary: '竞品定价',
+        workspace: WS,
+        sources: ['https://example.com/pricing'],
+        written_by: 'user',
+        written_at: '2026-12-01T09:00:00+08:00',
+        expires_on: '2099-12-31',
+      }),
+    )
+  await commitBrain(e, '补齐外部调研')
+  return ids
+}
+
 export const kbBody = (path: string, after: string, over: Record<string, unknown> = {}) => ({
   kind: 'kb_diff',
   kb_diff: { path, after },
