@@ -23,10 +23,12 @@ import {
   turn,
 } from './kb-auto-fixtures.ts'
 import {
+  approveKb,
   brainOf,
   CURATOR,
   commitBrain,
   commits,
+  fingerprintKb,
   head,
   type KbEnv,
   NORM,
@@ -263,6 +265,18 @@ describe('建议页', () => {
     const norm = await proposedKb(e, CURATOR, NORM, normDoc(1))
     const early = await u.post(`${page(norm)}/revert`, { verdict: 'wrong' })
     expect([early.status, early.html.includes('没有写进知识库，不用退回')]).toEqual([409, true])
+  })
+
+  test('本人批准过的退回之后，写的是当时是你批准的', async () => {
+    const e = await setup()
+    const { u, open } = await web(e)
+    const id = await proposedKb(e, CURATOR, NORM, normDoc(1))
+    const r = await approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })
+    expect(r.status).toBe(200)
+    await u.post(`${page(id)}/revert`, { verdict: 'not_needed' })
+    const { html, text } = await open(page(id))
+    expect(has(html, 'data-revert="restored"', 'data-applied-by="user"')).toEqual([true, true])
+    expect([text.includes('当时是你批准的'), text.includes('自动生效的')]).toEqual([true, false])
   })
 
   test('退到错得太多：当场写明自动生效停用了和原因，知识页也写着', async () => {
