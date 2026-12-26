@@ -15,6 +15,6 @@ aliases:
 
 ## 现行重试规则
 
-- 每次创建支付意图或退款单，先把幂等键持久化到数据库（`pay:<order_id>:v<n>` 或 `ref:<refund_id>`），再发 HTTP 请求，重试时严格复用同一把 `X-Idempotency-Key`。
+- 每次创建支付意图或退款单，先把幂等键持久化到数据库（`pay:<order_id>:v<n>` 或 `ref:<refund_id>`），再发 HTTP 请求；同笔请求超时重试时严格复用同一把 `X-Idempotency-Key`（仅在用户重新发起新一轮支付意图时才递增 `v<n>`）。
 - 客户端超时设为 **10 秒**，仅对网络错误、`ECONNRESET`、HTTP `408`/`502`/`503`/`504` 自动退避重试，最多 **3 次**（间隔 1s / 3s / 7s）。
 - 3 次仍不确定结果时，**不要直接标失败**，转入 `pending_verify` 状态，由定时任务 2 分钟后调 `GET /v2/transactions?idempotency_key=...` 主动反查最终状态。

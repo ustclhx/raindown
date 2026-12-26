@@ -1,7 +1,7 @@
 ---
 type: note
 title: 客服工单队列积压告警阈值与值班介入规则
-summary: 工作时段待首响 P1 超 5 单或 P2 超 30 单即发告警，客服主管须在 15 分钟内调配班次或启用临时应答
+summary: 工作时段待首响 P1 达到 5 单或 P2 达到 30 单即发告警，客服主管须在 15 分钟内调配班次或启用临时应答
 workspace: ws/desk
 sources:
   - https://infra.bozhou-tea.example/alerts/desk-queue

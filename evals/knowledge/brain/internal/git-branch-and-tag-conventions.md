@@ -1,7 +1,7 @@
 ---
 type: note
 title: 全公司 Git 分支命名、发版 Tag 与 Hotfix 合回约定
-summary: 三个仓库统一使用 main 主干开发，feat/fix/hotfix 分支前缀，按 semver 打发版 Tag 且热修须当天合回 main
+summary: 三个仓库统一使用 main 主干开发，feat/fix/hotfix 分支前缀；商店与客服按语义版本打标、内容站只打里程碑标签，热修须 24 小时内合回 main
 sources:
   - 用户确认（2026-09-12）
 verified_on: 2026-09-12

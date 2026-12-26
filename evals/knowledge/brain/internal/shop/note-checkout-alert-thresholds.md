@@ -1,7 +1,7 @@
 ---
 type: note
-title: 商店结账成功率与支付延迟告警阈值
-summary: 结账接口 5 分钟失败率超 3%、支付回调延迟超 60 秒或连续 3 次 5xx 即触发值班告警
+title: 商店结账成功率与交易链路告警阈值
+summary: 结账接口 5 分钟 5xx 占比超 3%、连续 3 分钟有 5xx，或支付回调验签 401 与发货单延迟越线即触发值班告警
 workspace: ws/shop
 sources:
   - https://infra.bozhou-tea.example/alerts/shop-checkout
@@ -9,7 +9,7 @@ verified_on: 2026-11-03
 aliases:
   - 商店告警阈值是多少
   - 下单失败率多少报 P1
-  - 支付回调延迟告警线
+  - 结账 5xx 告警线
 ---
 商店核心交易链路的监控告警挂在监控面板 `shop-checkout-slo`，升级路径遵循 [[internal/oncall-escalation-guide]]：
 

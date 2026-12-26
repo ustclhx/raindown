@@ -18,5 +18,5 @@ aliases:
 双周茶志通讯统一通过 `digest@bozhou-tea.example`（独立广播 IP 池与 DKIM 选择器 `s2026digest`）发出，彻底与商店交易邮件 `orders@bozhou-tea.example`（[[internal/shop/res-acct-transactional-mail]]）隔离。
 
 - **投递限速**：每期约 2.6 万订户，按每分钟 1,200 封匀速发出（约 22 分钟发完），避免对单一免费邮箱服务商瞬间打满连接被临时退信。
-- **退订与洗名单**：硬退信立即移出活跃名单，连续 3 次软退信自动暂停投递（详见 [[internal/journal/note-newsletter-deliverability]]）。
+- **退订与洗名单**：硬退信立即移出活跃名单，连续 3 期软退信自动暂停投递（详见 [[internal/journal/note-newsletter-deliverability]]）。
 - **发信密钥**：存放于 `secret://journal/postmark-digest-token`。

@@ -2,7 +2,7 @@
 type: resource
 resource_kind: other
 title: 客服工单问题分类标签清单
-summary: 客服台 5 大类 26 个受控工单标签（破损、物流、釉色工艺、支付发票、退换货），用于自动派单与周报归因
+summary: 客服台 5 大类 16 个受控工单标签（破损、物流、釉色工艺、支付发票、退换货），用于自动派单与周报归因
 workspace: ws/desk
 sources:
   - https://docs.bozhou-tea.example/desk/ticket-tags-v2

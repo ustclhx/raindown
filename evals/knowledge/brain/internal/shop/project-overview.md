@@ -21,5 +21,5 @@ aliases:
 ## 计划与决策
 
 - 计划：[冬窑](plan-2026-q4-kiln-drop.md)、[支付迁移](plan-payment-v2-migration.md)、[归档](plan-cold-archive-orders.md)。
-- 决策：[退货](dec-refund-window-v2.md)、[锁库存](dec-inventory-reserve-ttl-v2.md)、[包邮](dec-free-shipping-threshold-v2.md)、[叠加](dec-coupon-stacking-rule.md)、[限流](dec-checkout-rate-limit.md)、[登录](dec-sms-login-only.md)、[不分期](dec-buy-now-pay-later.md)、[直邮](dec-overseas-dhl-shipping.md)。
+- 决策：[退货](dec-refund-window-v2.md)、[锁库存](dec-inventory-reserve-ttl-v2.md)、[包邮](dec-free-shipping-threshold-v2.md)、[叠加](dec-coupon-stacking-rule.md)、[限流](dec-checkout-rate-limit.md)、[登录](dec-sms-login-only.md)、[不分期](dec-buy-now-pay-later.md)、[直邮](dec-overseas-shipping.md)。
 - 技能：[[skills/shop-reconcile-daily]]、[[skills/shop-flash-sale-prep]]。

@@ -1,7 +1,7 @@
 ---
 type: note
 title: 茶志邮件通讯防进垃圾箱实操笔记
-summary: 通过独立发信域 digest@bozhou-tea.example、DMARC p=quarantine、3 次软退信自动暂停与匀速发信维持 98.7% 送达率
+summary: 通过独立发信通道 digest@bozhou-tea.example（专用退信子域、DKIM 与 IP 池）、DMARC p=quarantine、3 期软退信自动暂停与匀速发信维持 98.7% 送达率
 workspace: ws/journal
 sources:
   - https://mail.postmark-mock.example/reports/bozhou-digest-2026-10
@@ -11,7 +11,7 @@ aliases:
   - 邮件通讯送达率优化
   - newsletter 退信清理规则
 ---
-自 2026-04 把周刊从商店域名拆出来独立走 [[internal/journal/res-acct-newsletter-mail]] 后（取代旧的混发做法 [[internal/journal/note-newsletter-old-sender]]），茶志通讯送达率从 89% 回升至 **98.7%**，垃圾邮件投诉率压在 0.04% 以内。
+自 2026-04 把周刊从商店发信通道拆出来独立走 [[internal/journal/res-acct-newsletter-mail]]（独立发信地址、退信子域 `bounce.digest.bozhou-tea.example`、DKIM 选择器与广播 IP 池，取代旧的混发做法 [[internal/journal/note-newsletter-old-sender]]）后，茶志通讯送达率从 89% 回升至 **98.7%**，垃圾邮件投诉率压在 0.04% 以内。
 
 ## 必须守住的四条做法
 

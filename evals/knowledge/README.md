@@ -22,10 +22,11 @@
   bun test packages/core/test/kb-finding-eval.test.ts
   ```
 
-- 手动跑检索评测（给 bot 作答打分亦由同一脚本提供）：
+- 手动跑检索评测与给 bot 作答打分：
 
   ```sh
   bun scripts/kb-eval.ts search --brain evals/knowledge/brain --workspaces evals/knowledge/workspaces --questions evals/knowledge/questions.jsonl
+  bun scripts/kb-eval.ts score --brain evals/knowledge/brain --workspaces evals/knowledge/workspaces --questions evals/knowledge/questions.jsonl --answers <作答文件> --verdicts <核对结果>
   ```
 
 - 对本机真实知识库做只读评估时，也用同一个 `scripts/kb-eval.ts` 指向本机数据目录和本机题目文件；脚本只在临时目录建索引，不改动原数据目录。真实知识库的题目与结果只留在本机，**不要提交进仓库**。
@@ -34,5 +35,5 @@
 
 - **语料、题目与检索代码三方独立**：写检索实现的人不看 `questions.jsonl`，也不针对题目调参。
 - **不得为了达标改题**：自动检查或 bot 作答未达标时，应改进切词、打分、目录或说明，而不是放宽题目或删改标准答案。
-- **题目确有错误时的改法**：只有出题方（或在第三方核对确认后）才能修改 `questions.jsonl`，且必须在提交说明里写清哪一题原为何错、为何修改。
+- **题目确有错误时的改法**：只有出题方才能修改 `questions.jsonl`（第三方仅负责核对），且必须在提交说明里写清哪一题原为何错、为何修改。
 - 语料与题目中严禁加入真实公司、真实域名、真实人名或疑似密钥的字符串。

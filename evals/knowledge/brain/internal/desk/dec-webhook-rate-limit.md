@@ -1,7 +1,7 @@
 ---
 type: decision
 title: 客服入站 Webhook 限流与退信防循环规则
-summary: 同一外部发件人 10 分钟最多建 5 张新单，自动丢弃带 Auto-Submitted 或休假自动回复头的邮件，防止工单风暴
+summary: 同一外部发件人 10 分钟最多建 5 张新单；带 Auto-Submitted 或休假自动回复头的邮件不发回执、不建新单（匹配已有工单仅追加内部备注）
 workspace: ws/desk
 sources:
   - task:T-2026-236
