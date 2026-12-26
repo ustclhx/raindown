@@ -870,11 +870,23 @@ export function createApplier(db: Database): Applier {
         const p = e.payload
         stmt(
           `INSERT INTO suggestions (id, workspace, by_role, kind, state, payload_json, digest,
-             created_seq, created_at)
-           VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
-        ).run(p.id, p.workspace, p.by, p.kind, JSON.stringify(p), p.digest, e.seq, e.ts)
+             created_seq, created_at, lane)
+           VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+        ).run(
+          p.id,
+          p.workspace,
+          p.by,
+          p.kind,
+          JSON.stringify(p),
+          p.digest,
+          e.seq,
+          e.ts,
+          p.kind !== 'kb_diff' || p.lane === undefined ? null : p.lane.auto ? 'auto' : 'owner',
+        )
         return
       }
+      // 自动生效与本人批准的投影相同，只有 decided_by 不同（add-knowledge-evolution D8）。
+      case 'suggestion.auto_approved':
       case 'suggestion.approved':
         stmt(
           `UPDATE suggestions SET state = 'approved', decided_seq = ?, decided_at = ?, decided_by = ?,
@@ -900,6 +912,29 @@ export function createApplier(db: Database): Applier {
              superseded_by = ? WHERE id = ?`,
         ).run(e.seq, e.ts, e.actor, e.payload.by, e.payload.id)
         return
+      case 'suggestion.judged':
+        stmt('UPDATE suggestions SET counted = ?, verdict = ? WHERE id = ?').run(
+          e.payload.counted ? 1 : 0,
+          e.payload.verdict,
+          e.payload.id,
+        )
+        return
+      case 'suggestion.reverted': {
+        const { id, ...reverted } = e.payload
+        stmt('UPDATE suggestions SET reverted = ? WHERE id = ?').run(
+          JSON.stringify({ ...reverted, at: e.ts }),
+          id,
+        )
+        return
+      }
+      case 'suggestion.restored': {
+        const { id, ...restored } = e.payload
+        stmt('UPDATE suggestions SET restored = ? WHERE id = ?').run(
+          JSON.stringify({ ...restored, at: e.ts }),
+          id,
+        )
+        return
+      }
       case 'report.daily':
         stmt(
           `INSERT INTO daily_reports (date, planned_at, attention, payload_json, seq, created_at)

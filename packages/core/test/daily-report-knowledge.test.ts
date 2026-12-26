@@ -13,6 +13,7 @@ import {
   reportDailyWriteProblem,
   reportHeadline,
   reportKnowledgeLine,
+  reportPatrolOf,
 } from '../src/index.ts'
 import { type PatrolIssue, type PatrolKind, patrolKey } from '../src/kb/patrol.ts'
 import { VALID_PAYLOADS } from './fixtures/observation-events.ts'
@@ -73,8 +74,9 @@ function day(issues: readonly PatrolIssue[] | undefined, previous: ReportKnowled
   return r
 }
 const k = (r: DailyReport): ReportKnowledge => {
-  if (!r.knowledge) throw new Error('没有知识一节')
-  return r.knowledge
+  const patrol = reportPatrolOf(r)
+  if (!patrol) throw new Error('没有知识一节')
+  return patrol
 }
 
 describe('计数、key 与只计数的几类', () => {

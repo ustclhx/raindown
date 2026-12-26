@@ -88,6 +88,7 @@ import {
   readExecutorInfo,
 } from './events.ts'
 import { isolationProbeReport, readIsolationProbeReport } from './isolation-probe.ts'
+import { isKnowledgeEventType } from './knowledge-events.ts'
 import {
   ACCEPT_EVIDENCE_EXTENSION,
   dataPutData,
@@ -1197,7 +1198,8 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
     return { ...exited, payload } as TaskEventOut
   }
   if (exited.type !== 'task.submitted') return exited
-  const { submit_key: _key, digest: _digest, ...payload } = exited.payload
+  // 用了哪几条知识、有什么问题，要按读的人能看到哪些条目给（add-knowledge-evolution D1），不随原始事件带出。
+  const { submit_key: _key, digest: _digest, knowledge: _knowledge, ...payload } = exited.payload
   return { ...exited, payload } as TaskEventOut
 }
 
@@ -1208,15 +1210,18 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
 export function ownerOnlyEvent(event: { type: string; payload: unknown }): boolean {
   // 成效快照含提交号和配置，日报可能汇集多个项目；只给本人读原始事件。
   if (isOutcomeEventType(event.type)) return true
+  // 知识演进的事件跨着项目，带查询原文、指纹、提交号和退回理由（add-knowledge-evolution D8）。
+  if (isKnowledgeEventType(event.type)) return true
   if (event.type === 'report.daily') {
     const p = event.payload as
-      | { outcomes?: unknown; bots?: unknown; progress?: unknown }
+      | { outcomes?: unknown; bots?: unknown; progress?: unknown; knowledge?: { auto?: unknown } }
       | undefined
     // bot 的存档一节写着名字和文件路径（add-bot-archive D7、D8）；收件箱条目只写个数，不用管。
     // 平台进度一节也写着 bot 和平台的名字（add-platform-progress D7）。
     return (
       (Array.isArray(p?.outcomes) && p.outcomes.length > 0) ||
       p?.bots !== undefined ||
+      p?.knowledge?.auto !== undefined ||
       p?.progress !== undefined
     )
   }

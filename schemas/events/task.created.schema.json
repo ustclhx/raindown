@@ -1310,6 +1310,17 @@
             "cond": {
               "type": "string",
               "pattern": "^[0-9a-f]{16}$"
+            },
+            "signals": {
+              "minItems": 1,
+              "maxItems": 10,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:reported|returned|outcome_missed|source_changed|missed|patrol):[0-9a-f]{16}$",
+                "description": "线索的稳定标识"
+              },
+              "description": "这张任务带着的知识线索；没写进合同的不列"
             }
           },
           "required": [

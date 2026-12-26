@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { git, initRaindownHome, renderDailyReport } from '@raindown/core'
+import { git, initRaindownHome, renderDailyReport, reportPatrolOf } from '@raindown/core'
 import { openLedger } from '../src/ledger/store.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
 
@@ -98,8 +98,8 @@ test('跨缺报、读不到、截断、重启和补算，按最近一次实际�
         known === undefined || known.length > 500 || n > 500
           ? []
           : keys.filter((k) => !old.has(k)).slice(0, 50)
-      expect(r.knowledge?.keys).toEqual(keys.slice(0, 500))
-      expect(r.knowledge?.new).toEqual(fresh)
+      expect(reportPatrolOf(r)?.keys).toEqual(keys.slice(0, 500))
+      expect(reportPatrolOf(r)?.new).toEqual(fresh)
       expect(renderDailyReport(r).includes('没列全')).toBe(n > 500)
       expect(r.attention_reasons.includes('knowledge_new')).toBe(fresh.length > 0)
       expect(item !== null).toBe(fresh.length > 0)

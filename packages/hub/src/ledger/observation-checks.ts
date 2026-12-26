@@ -16,8 +16,10 @@ import {
   parseRoleActor,
   REPORT_BOTS_NEW_MAX,
   REPORT_KNOWLEDGE_NEW_MAX,
+  type ReportKnowledge,
   type Result,
   reportDailyWriteProblem,
+  reportPatrolOf,
   reviewGroup,
   roleActor,
   type SqlValue,
@@ -107,7 +109,7 @@ export interface ObservationChecks {
 export function createObservationChecks(q: {
   get: Get
   all: All
-  latestKnowledgeReport(before: string): import('@raindown/core').DailyReport | null
+  latestKnowledgeReport(before: string): { knowledge: ReportKnowledge } | null
   latestBotsReport(before: string): { bots: import('@raindown/core').ReportBotsRead } | null
   latestProgressKeys(before: string): readonly string[]
 }): ObservationChecks {
@@ -275,6 +277,9 @@ export function createObservationChecks(q: {
               : null
       if (a.group !== expected) return invalid('自动化任务的分组与规则、条件或审查对象对不上')
       if (c.assignee !== a.role) return invalid('自动化任务要指派给规则的主人')
+      if (a.signals !== undefined && a.open !== 'task') {
+        return invalid('只有定时规则开的任务能带知识线索')
+      }
     }
     if (p.review_of !== undefined) {
       const target = created(p.review_of.task, bound)
@@ -689,8 +694,8 @@ export function createObservationChecks(q: {
   function knowledgeNewProblem(
     p: Extract<LedgerEventDraft, { type: 'report.daily' }>['payload'],
   ): Result<never> | null {
-    const k = p.knowledge
-    if (k === undefined) return null
+    const k = reportPatrolOf(p)
+    if (k === null) return null
     const prev = q.latestKnowledgeReport(p.date)?.knowledge
     let expected: string[] = []
     if (prev !== undefined && !prev.truncated && !k.truncated) {

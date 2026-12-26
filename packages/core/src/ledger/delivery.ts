@@ -5,7 +5,9 @@ import {
   deliverableVersionSchema,
   sheetProblem,
 } from '../deliverables/schema.ts'
+import { classifyEntryId } from '../kb/paths.ts'
 import { principalId } from '../principals/types.ts'
+import { KB_ID_MAX } from '../schema/search.ts'
 import { actor, taskId, taskStatus, timestamp } from './common.ts'
 
 /**
@@ -218,6 +220,60 @@ export const normalizedField = z
   ])
   .meta({ description: '规范化后的结果单字段' })
 export type NormalizedField = z.infer<typeof normalizedField>
+
+// ---------- 用了哪几条知识、有什么问题（add-knowledge-evolution D1） ----------
+
+export const KNOWLEDGE_USED_MAX = 10
+export const KNOWLEDGE_PROBLEMS_MAX = 5
+/** 一项问题的说明最多几个字。 */
+export const KNOWLEDGE_NOTE_MAX = 300
+
+const usedEntryId = z
+  .string()
+  .max(KB_ID_MAX)
+  .refine((id) => classifyEntryId(id) !== null, { message: '应为知识条目的标识' })
+  .meta({ description: '知识条目的标识' })
+
+const problemNote = z
+  .string()
+  .refine((t) => t.trim().length > 0 && [...t].length <= KNOWLEDGE_NOTE_MAX, {
+    message: `说明要 1–${KNOWLEDGE_NOTE_MAX} 个字`,
+  })
+  .meta({ minLength: 1, maxLength: KNOWLEDGE_NOTE_MAX, description: '哪里有问题' })
+
+export const knowledgeProblem = z
+  .discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('wrong'), id: usedEntryId, note: problemNote }),
+    z.strictObject({ kind: z.literal('outdated'), id: usedEntryId, note: problemNote }),
+    z.strictObject({ kind: z.literal('missing'), note: problemNote }),
+  ])
+  .meta({
+    description: '知识的一处问题：wrong 写错了、outdated 过时了（都要写标识）、missing 缺一条',
+  })
+export type KnowledgeProblem = z.infer<typeof knowledgeProblem>
+
+/** 规范化后的 `knowledge`：没有内容时整项不写，空数组不出现。 */
+export const submissionKnowledge = z
+  .strictObject({
+    used: z
+      .array(usedEntryId)
+      .min(1)
+      .max(KNOWLEDGE_USED_MAX)
+      .refine((ids) => new Set(ids).size === ids.length, { message: '条目标识不能重复' })
+      .optional()
+      .meta({ description: '用了哪几条' }),
+    problems: z
+      .array(knowledgeProblem)
+      .min(1)
+      .max(KNOWLEDGE_PROBLEMS_MAX)
+      .optional()
+      .meta({ description: '有什么问题' }),
+  })
+  .refine((k) => k.used !== undefined || k.problems !== undefined, {
+    message: '用了哪几条与有什么问题至少写一样',
+  })
+  .meta({ description: '做这张任务用了哪几条知识、发现了什么问题；只记不判' })
+export type SubmissionKnowledge = z.infer<typeof submissionKnowledge>
 
 // ---------- 检查结果（D3、D5） ----------
 

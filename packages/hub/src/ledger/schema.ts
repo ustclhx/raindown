@@ -127,11 +127,51 @@ CREATE TABLE IF NOT EXISTS task_submissions (
 CREATE INDEX IF NOT EXISTS task_submissions_task ON task_submissions (task_id, submitted_seq);
 `
 
-/** 约束改过的投影表与新约束里才有的写法：打开账本时表定义里找不到它，就按新定义重建（迁移计划）。 */
+export const SUGGESTIONS_DDL = `
+-- 建议（add-observations-and-triage D13）：由 suggestion.* 派生。
+-- 后五列（add-knowledge-evolution D8）：能不能自动生效（没有判过的旧记录为空）、本人裁决时算不算样本与判断、
+-- 退回与恢复结果的 JSON（事件载荷去掉编号，加时间 at）。都不是新的状态。
+CREATE TABLE IF NOT EXISTS suggestions (
+  id            TEXT PRIMARY KEY,
+  workspace     TEXT NOT NULL,
+  by_role       TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  state         TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'rejected', 'superseded')),
+  payload_json  TEXT NOT NULL,
+  digest        TEXT NOT NULL,
+  created_seq   INTEGER NOT NULL,
+  created_at    TEXT NOT NULL,
+  decided_seq   INTEGER,
+  decided_at    TEXT,
+  decided_by    TEXT,
+  fingerprint   TEXT,
+  effect_json   TEXT,
+  superseded_by TEXT,
+  reason        TEXT,
+  lane          TEXT CHECK (lane IS NULL OR lane IN ('auto', 'owner')),
+  counted       INTEGER,
+  verdict       TEXT CHECK (verdict IS NULL OR verdict IN ('right', 'wrong', 'not_needed')),
+  reverted      TEXT,
+  restored      TEXT
+);
+CREATE INDEX IF NOT EXISTS suggestions_pending ON suggestions (workspace, by_role, state, created_seq);
+`
+
+/** 和 `suggestions` 的新列一起加的索引：旧库里在升级重放的同一个事务里建，失败时一起回滚；不需要升级的库打开时建。 */
+export const KB_MISSED_INDEX_DDL = `
+-- 搜不到（add-knowledge-evolution D2）：同一读者同一查询一天只记一次，由索引保证。
+CREATE UNIQUE INDEX IF NOT EXISTS events_kb_missed ON events
+  (json_extract(payload_json, '$.reader'), json_extract(payload_json, '$.query'),
+   json_extract(payload_json, '$.day'))
+  WHERE type = 'kb.missed';
+`
+
+/** 约束或列改过的投影表与新定义里才有的写法：打开账本时表定义里找不到它，就按新定义重建（迁移计划）。 */
 export const CONSTRAINT_UPGRADE_TABLES: ReadonlyArray<{ table: ProjectionTable; marker: string }> =
   [
     { table: 'task_claims', marker: "'superseded'" },
     { table: 'task_submissions', marker: "'auto_accepted'" },
+    { table: 'suggestions', marker: 'lane ' },
   ]
 
 export const LEDGER_DDL = `
@@ -405,27 +445,7 @@ CREATE TABLE IF NOT EXISTS monitor_states (
   PRIMARY KEY (role, rule, cond, subject_key)
 );
 
--- 建议（add-observations-and-triage D13）：由 suggestion.* 派生。
-CREATE TABLE IF NOT EXISTS suggestions (
-  id            TEXT PRIMARY KEY,
-  workspace     TEXT NOT NULL,
-  by_role       TEXT NOT NULL,
-  kind          TEXT NOT NULL,
-  state         TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'rejected', 'superseded')),
-  payload_json  TEXT NOT NULL,
-  digest        TEXT NOT NULL,
-  created_seq   INTEGER NOT NULL,
-  created_at    TEXT NOT NULL,
-  decided_seq   INTEGER,
-  decided_at    TEXT,
-  decided_by    TEXT,
-  fingerprint   TEXT,
-  effect_json   TEXT,
-  superseded_by TEXT,
-  reason        TEXT
-);
-CREATE INDEX IF NOT EXISTS suggestions_pending ON suggestions (workspace, by_role, state, created_seq);
-
+${SUGGESTIONS_DDL}
 -- 日报（add-observations-and-triage D16）：由 report.daily 派生，同一日期只有一份。
 CREATE TABLE IF NOT EXISTS daily_reports (
   date         TEXT PRIMARY KEY,

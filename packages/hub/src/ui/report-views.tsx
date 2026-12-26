@@ -14,6 +14,7 @@ import {
   reportHeadline,
   reportInvalidSourceText,
   reportKnowledgeLine,
+  reportPatrolOf,
   reportQuestionText,
   reportSourceNotes,
   reportSourceSummary,
@@ -257,7 +258,7 @@ export const KnowledgeLine: FC<{ report: DailyReport }> = ({ report }) => {
     )
   }
   const listed = line.endsWith(REPORT_KNOWLEDGE_PATROL_TEXT)
-  const truncated = report.knowledge?.truncated === true
+  const truncated = reportPatrolOf(report)?.truncated === true
   // 末句换成链接（日报正文里那半句是给命令行看的）。
   const tail = truncated ? TRUNCATED_TAIL : listed ? REPORT_KNOWLEDGE_PATROL_TEXT : ''
   return (

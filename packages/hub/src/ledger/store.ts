@@ -34,9 +34,9 @@ import {
   isDeliveryTaskEventType,
   isIsolationUnavailable,
   isManagedTask,
-  isOutcomeEventType,
   isQueueEvent,
   isRoleCredential,
+  isStrictScopeType,
   type LedgerEvent,
   type LedgerEventDraft,
   type ListTasksQuery,
@@ -45,7 +45,6 @@ import {
   type NodeView,
   type NormalizedField,
   normalizePrUrl,
-  OBSERVATION_EVENT_SCOPES,
   type OutcomeFixed,
   type OutcomeJudged,
   type OutcomeTallied,
@@ -62,15 +61,18 @@ import {
   type RebuildData,
   type ReplyView,
   type ReportBotsRead,
+  type ReportKnowledge,
   type Result,
   type RoleTaskLookup,
   readExecutorInfo,
   readIsolationProbeReport,
+  reportPatrolOf,
   roleActor,
   type SqlValue,
   type SubmissionView,
   type SuggestionCreated,
   type SuggestionEffect,
+  type SuggestionVerdict,
   sanitizeText,
   signOffInOrder,
   type TaskKind,
@@ -96,6 +98,7 @@ import {
 import type { z } from 'zod'
 import { redactDeep } from '../secrets/redactor.ts'
 import { type Applier, createApplier } from './apply.ts'
+import { createKnowledgeChecks } from './knowledge-checks.ts'
 import { createObservationChecks, type Settlement } from './observation-checks.ts'
 import {
   createOutcomeChecks,
@@ -108,12 +111,14 @@ import { indexTaskPrs } from './pr-index.ts'
 import {
   CLAIMS_AND_SUBMISSIONS_DDL,
   CONSTRAINT_UPGRADE_TABLES,
+  KB_MISSED_INDEX_DDL,
   LEDGER_COLUMN_MIGRATIONS,
   LEDGER_DDL,
   PROJECTION_KEYS,
   PROJECTION_TABLES,
   type ProjectionTable,
   SOFT_COLUMNS,
+  SUGGESTIONS_DDL,
 } from './schema.ts'
 import { knownSecretRedactor, scrubPayload } from './scrub.ts'
 
@@ -152,9 +157,21 @@ export interface SuggestionRecord {
   decided_at: string | null
   decided_by: string | null
   effect: SuggestionEffect | null
-  /** 批准时本人带的指纹（`suggestion.approved.fingerprint`）；没批准为 null。 */
+  /** 批准或自动生效时记下的指纹；没生效为 null。 */
   fingerprint: string | null
   superseded_by: string | null
+  /** 按规则能不能自动生效；原因代码在 `payload.lane`。任务建议与没判过的旧记录为 null。 */
+  lane: 'auto' | 'owner' | null
+  /** 本人裁决时算不算试判的样本，与当时的判断；没记过为 null。 */
+  counted: boolean | null
+  verdict: SuggestionVerdict | null
+  /** 本人退回的原因与时间；没退过为 null。 */
+  reverted: (Omit<EventPayload<'suggestion.reverted'>, 'id'> & { at: string }) | null
+  /** 退回之后文件恢复了没有；退过而这里为 null，就是停在了恢复途中。 */
+  restored:
+    | { restored: true; commit: string; at: string }
+    | { restored: false; reason: string; at: string }
+    | null
 }
 
 export interface SuggestionFilter {
@@ -480,7 +497,7 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   /** 最近一天的日报（按日期）。还没有为 null。 */
   latestDailyReport(): DailyReport | null
   /** 早于指定日期、含知识一节的最近一份日报。 */
-  latestKnowledgeReport(before: string): DailyReport | null
+  latestKnowledgeReport(before: string): { knowledge: ReportKnowledge } | null
   /** 早于指定日期、读到了 bot 存档的最近一份日报：它的日期与这一节。 */
   latestBotsReport(before: string): { date: string; bots: ReportBotsRead } | null
   /** 早于指定日期、写明没读到 bot 存档的最早一份日报的日期；没有为 null。 */
@@ -637,8 +654,16 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
   const hadPrIndex = db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_prs'")
     .get()
+  // 约束改过的投影表（add-observations-and-triage 迁移计划）：旧库里表定义找不到新约束才重建。
+  const needsUpgrade = () =>
+    CONSTRAINT_UPGRADE_TABLES.some(({ table, marker }) => {
+      const row = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get(table) as { sql: string } | undefined
+      return !row?.sql.includes(marker)
+    })
   // 建表与回填在一个事务中完成，升级中断后不会留下貌似已初始化的空索引。
-  db.transaction(() => {
+  const outdated = db.transaction(() => {
     db.exec(LEDGER_DDL)
     migrateColumns(db)
     if (!hadPrIndex) {
@@ -654,13 +679,9 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
         after = rows.at(-1)?.seq ?? after
       }
     }
-  })
-  // 约束改过的投影表（add-observations-and-triage 迁移计划）：旧库里表定义找不到新约束才重建。
-  const outdated = CONSTRAINT_UPGRADE_TABLES.some(({ table, marker }) => {
-    const row = db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
-      .get(table) as { sql: string } | undefined
-    return !row?.sql.includes(marker)
+    const old = needsUpgrade()
+    if (!old) db.exec(KB_MISSED_INDEX_DDL)
+    return old
   })
   const store = createStore(db, opts)
   if (outdated) {
@@ -1194,6 +1215,12 @@ const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>>
   'outcome.fixed': ['hub'],
   'outcome.tallied': ['hub'],
   'outcome.judged': ['hub'],
+  // 知识演进（add-knowledge-evolution D8）：判断与退回只有本人能写；开关的写入者与 by 一致，另行核对。
+  'kb.missed': ['hub'],
+  'suggestion.auto_approved': ['hub'],
+  'suggestion.judged': ['user'],
+  'suggestion.reverted': ['user'],
+  'suggestion.restored': ['hub'],
 }
 
 /**
@@ -2213,12 +2240,13 @@ function createStore(
   let trialBatch: { mains: Map<string, string>; decoys: Set<string> } | null = null
   /** 这一批已经写入的事件（只在写入时非空；重放为 null，配对核对只在写入收口做）。 */
   let obsBatch: LedgerEvent[] | null = null
-  function latestKnowledgeReport(before: string): DailyReport | null {
+  function latestKnowledgeReport(before: string): { knowledge: ReportKnowledge } | null {
     const row = get<{ payload_json: string }>(
-      "SELECT payload_json FROM daily_reports WHERE date < ? AND json_type(payload_json, '$.knowledge') = 'object' ORDER BY date DESC LIMIT 1",
+      "SELECT payload_json FROM daily_reports WHERE date < ? AND json_type(payload_json, '$.knowledge.counts') = 'object' ORDER BY date DESC LIMIT 1",
       before,
     )
-    return row ? storedReport(row.payload_json) : null
+    const knowledge = row ? reportPatrolOf(storedReport(row.payload_json)) : null
+    return knowledge && { knowledge }
   }
   function latestBotsReport(before: string): { date: string; bots: ReportBotsRead } | null {
     const row = get<{ payload_json: string }>(
@@ -2250,6 +2278,7 @@ function createStore(
     latestProgressKeys,
   })
   const outcomeChecks = createOutcomeChecks({ get, all })
+  const knowledgeChecks = createKnowledgeChecks({ get })
   /** 这一批的成效上下文（写入时取自 `AppendOptions.outcomes`）。 */
   let outcomeBatch: OutcomeBatch | undefined
   /** 这一批是中枢核对过平台答复后写的（写入时取自 `AppendOptions.platformSignOff`）。 */
@@ -2405,6 +2434,10 @@ function createStore(
     const outcome =
       outcomeChecks.structure(draft) ?? (replaying ? null : outcomeChecks.gate(draft, outcomeBatch))
     if (outcome !== null) return outcome
+    const knowledge =
+      knowledgeChecks.structure(draft, bound) ??
+      (replaying ? null : knowledgeChecks.gate(draft, ts, bound, obsBatch ?? []))
+    if (knowledge !== null) return knowledge
     // 交付任务上的任务事件走交付校验；收件箱等作用域为 none 的事件照常走下面的通用校验。
     if (
       task?.kind === 'delivery' &&
@@ -2891,8 +2924,8 @@ function createStore(
       event = { ...draft, seq: row.seq, ts } as LedgerEvent
       apply(event)
     } catch (err) {
-      // 成效的唯一性由索引保证（同一批里的重复也算）：撞上时整批回滚，给出说明而不是内部错误。
-      const duplicate = isOutcomeEventType(draft.type) ? outcomeDuplicate(draft.type, err) : null
+      // 成效与搜不到的唯一性由索引保证（同一批里的重复也算）：撞上时整批回滚，给出说明而不是内部错误。
+      const duplicate = duplicateEvent(draft.type, err)
       if (duplicate) throw new Abort(duplicate)
       throw err
     }
@@ -2989,8 +3022,8 @@ function createStore(
     }
   }
 
-  /** 成效事件撞上唯一索引时的说明；不是唯一约束错误时为 null。 */
-  function outcomeDuplicate(type: string, err: unknown): Result<never> | null {
+  /** 成效与搜不到的事件撞上唯一索引时的说明；不是这些索引时为 null。 */
+  function duplicateEvent(type: string, err: unknown): Result<never> | null {
     if (!(err instanceof Error)) return null
     const constraint = err.message.match(/^UNIQUE constraint failed: (.+)$/)?.[1]
     let why: string
@@ -3003,6 +3036,8 @@ function createStore(
       why = '同一份成效同一天只能记一条统计'
     } else if (type === 'outcome.judged' && constraint === "index 'events_outcome_judged'") {
       why = '同一份成效只能判一次'
+    } else if (type === 'kb.missed' && constraint === "index 'events_kb_missed'") {
+      why = '同一读者同一查询一天只记一次'
     } else {
       return null
     }
@@ -3199,13 +3234,9 @@ function createStore(
             ),
           )
         // 交付任务的事件（建任务及其任务事件）重放前按写入时同样的严格结构解析；
-        // 新观察事件与成效事件也严格解析（含全局与项目作用域）。不按今天的名单重新脱敏，托管历史保持原样重放。
+        // 监测、成效与知识演进的新事件也严格解析（含全局与项目作用域）。不按今天的名单重新脱敏，托管历史保持原样重放。
         let replay = event
-        if (
-          Object.hasOwn(OBSERVATION_EVENT_SCOPES, event.type) ||
-          isOutcomeEventType(event.type) ||
-          isDeliveryHistory(event)
-        ) {
+        if (isStrictScopeType(event.type) || isDeliveryHistory(event)) {
           const { seq: _seq, ts: _ts, ...draft } = event
           const parsed = parseLedgerEventDraft(draft)
           if (!parsed.ok) throw inconsistent(parsed.error)
@@ -3225,7 +3256,7 @@ function createStore(
   }
 
   /**
-   * 约束升级（add-observations-and-triage 迁移计划）：一个事务里删掉约束改过的两张投影表、按新定义重建表和索引、
+   * 约束升级（add-observations-and-triage 迁移计划）：一个事务里删掉约束或列改过的投影表、按新定义重建表和索引、
    * 从账本重放全部投影；软状态列（活动、心跳、租约到期）原样留下，不写重建标记。失败整体回滚，旧表与旧投影不动。
    */
   function upgradeConstraints(): Result<null> {
@@ -3245,6 +3276,8 @@ function createStore(
       db.transaction(() => {
         for (const { table } of CONSTRAINT_UPGRADE_TABLES) run(`DROP TABLE ${table}`)
         db.exec(CLAIMS_AND_SUBMISSIONS_DDL)
+        db.exec(SUGGESTIONS_DDL)
+        db.exec(KB_MISSED_INDEX_DDL)
         replayProjections()
         for (const { table, keys, cols, rows } of soft) {
           const update = db.prepare(
@@ -4329,7 +4362,7 @@ function createStore(
 }
 
 const SUGGESTION_COLUMNS =
-  'id, workspace, by_role, state, payload_json, created_seq, created_at, decided_at, decided_by, effect_json, fingerprint, superseded_by'
+  'id, workspace, by_role, state, payload_json, created_seq, created_at, decided_at, decided_by, effect_json, fingerprint, superseded_by, lane, counted, verdict, reverted, restored'
 
 interface SuggestionRow {
   id: string
@@ -4344,6 +4377,11 @@ interface SuggestionRow {
   effect_json: string | null
   fingerprint: string | null
   superseded_by: string | null
+  lane: SuggestionRecord['lane']
+  counted: number | null
+  verdict: SuggestionRecord['verdict']
+  reverted: string | null
+  restored: string | null
 }
 
 const suggestionRecord = (r: SuggestionRow): SuggestionRecord => ({
@@ -4359,4 +4397,9 @@ const suggestionRecord = (r: SuggestionRow): SuggestionRecord => ({
   effect: r.effect_json ? (JSON.parse(r.effect_json) as SuggestionEffect) : null,
   fingerprint: r.fingerprint,
   superseded_by: r.superseded_by,
+  lane: r.lane,
+  counted: r.counted === null ? null : r.counted === 1,
+  verdict: r.verdict,
+  reverted: r.reverted ? JSON.parse(r.reverted) : null,
+  restored: r.restored ? JSON.parse(r.restored) : null,
 })

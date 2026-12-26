@@ -260,6 +260,107 @@
           "pattern": "^[0-9a-f]{16}$",
           "description": "约定版本：补齐缺省值后内容的 SHA-256 前 16 位"
         },
+        "knowledge": {
+          "type": "object",
+          "properties": {
+            "used": {
+              "description": "用了哪几条",
+              "minItems": 1,
+              "maxItems": 10,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 512,
+                "description": "知识条目的标识"
+              }
+            },
+            "problems": {
+              "description": "有什么问题",
+              "minItems": 1,
+              "maxItems": 5,
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "wrong"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "description": "知识条目的标识"
+                      },
+                      "note": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 300,
+                        "description": "哪里有问题"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "note"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "outdated"
+                      },
+                      "id": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "description": "知识条目的标识"
+                      },
+                      "note": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 300,
+                        "description": "哪里有问题"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "note"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "missing"
+                      },
+                      "note": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 300,
+                        "description": "哪里有问题"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "note"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "description": "知识的一处问题：wrong 写错了、outdated 过时了（都要写标识）、missing 缺一条"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "description": "做这张任务用了哪几条知识、发现了什么问题；只记不判"
+        },
         "provenance": {
           "type": "object",
           "properties": {

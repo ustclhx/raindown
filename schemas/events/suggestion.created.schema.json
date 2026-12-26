@@ -311,6 +311,48 @@
               ],
               "additionalProperties": false,
               "description": "一份知识差异：把一个文件从基线改成这份全文"
+            },
+            "lane": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "auto": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "auto"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "auto": {
+                      "type": "boolean",
+                      "const": false
+                    },
+                    "reasons": {
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z_]+$"
+                      },
+                      "description": "要本人批的原因代码"
+                    }
+                  },
+                  "required": [
+                    "auto",
+                    "reasons"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "按规则能不能自动生效；只由中枢写"
             }
           },
           "required": [

@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { type DailyReport, git, renderDailyReport } from '@raindown/core'
+import {
+  type DailyReport,
+  git,
+  type ReportKnowledge,
+  renderDailyReport,
+  reportPatrolOf,
+} from '@raindown/core'
 import { internalHeaderOf, writeKbFile, writeText } from '../../core/test/helpers.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
 import { deliveryEnv } from './delivery-fixtures.ts'
@@ -77,28 +83,28 @@ describe('新问题只提醒一次，旧问题不打扰', () => {
       await commitAll(e.home)
       // 第一份（上一份不存在）：全算已知。
       const d1 = await fire(e, 22)
-      expect([d1.knowledge?.counts.broken_link, d1.knowledge?.new, d1.attention]).toEqual([
-        1,
-        [],
-        false,
-      ])
+      expect([
+        reportPatrolOf(d1)?.counts.broken_link,
+        reportPatrolOf(d1)?.new,
+        d1.attention,
+      ]).toEqual([1, [], false])
       expect(item(e, 22)).toBeNull()
       // 只有旧问题的一天。
       const d2 = await fire(e, 23)
-      expect([d2.knowledge?.counts.broken_link, d2.knowledge?.new, d2.attention]).toEqual([
-        1,
-        [],
-        false,
-      ])
+      expect([
+        reportPatrolOf(d2)?.counts.broken_link,
+        reportPatrolOf(d2)?.new,
+        d2.attention,
+      ]).toEqual([1, [], false])
       expect(item(e, 23)).toBeNull()
       // 工作区里有没提交的没出处资源：不算。
       noSource(e.home)
       const d3 = await fire(e, 24)
-      expect([d3.knowledge?.counts.no_source, d3.attention]).toEqual([0, false])
+      expect([reportPatrolOf(d3)?.counts.no_source, d3.attention]).toEqual([0, false])
       // 提交后：新出现一条，进收件箱，理由"知识库有新问题"。
       await commitAll(e.home)
       const d4 = await fire(e, 25)
-      expect([d4.knowledge?.counts.no_source, d4.knowledge?.new.length]).toEqual([1, 1])
+      expect([reportPatrolOf(d4)?.counts.no_source, reportPatrolOf(d4)?.new.length]).toEqual([1, 1])
       expect(d4.attention_reasons).toEqual(['knowledge_new'])
       const body = item(e, 25)?.body ?? ''
       expect([
@@ -110,21 +116,19 @@ describe('新问题只提醒一次，旧问题不打扰', () => {
       ]).toEqual([true, true, true])
       // 第二天仍在、没有别的新问题：不进收件箱。
       const d5 = await fire(e, 26)
-      expect([d5.knowledge?.new, d5.attention, item(e, 26)]).toEqual([[], false, null])
+      expect([reportPatrolOf(d5)?.new, d5.attention, item(e, 26)]).toEqual([[], false, null])
       // 中间缺一天日报（中枢没开），修好后与最近一份比：没有新问题。
       noSource(e.home, true)
       await commitAll(e.home)
       const d7 = await fire(e, 28)
-      expect([d7.knowledge?.counts.no_source, d7.knowledge?.new, d7.attention]).toEqual([
-        0,
-        [],
-        false,
-      ])
+      expect([reportPatrolOf(d7)?.counts.no_source, reportPatrolOf(d7)?.new, d7.attention]).toEqual(
+        [0, [], false],
+      )
       // 同一问题修好后又出现：算新出现。
       noSource(e.home)
       await commitAll(e.home)
       const d8 = await fire(e, 29)
-      expect(d8.knowledge?.new).toEqual(d4.knowledge?.new as string[])
+      expect(reportPatrolOf(d8)?.new).toEqual(reportPatrolOf(d4)?.new as string[])
       expect(d8.attention_reasons).toEqual(['knowledge_new'])
       // 日报事件与条目里没有条目标题。
       const events = JSON.stringify(
@@ -155,9 +159,9 @@ describe('新问题只提醒一次，旧问题不打扰', () => {
       await commitAll(e.home)
       const r = await fire(e, 23)
       expect([
-        r.knowledge?.counts.broken_link,
-        r.knowledge?.counts.legacy,
-        r.knowledge?.new,
+        reportPatrolOf(r)?.counts.broken_link,
+        reportPatrolOf(r)?.counts.legacy,
+        reportPatrolOf(r)?.new,
         r.attention,
         item(e, 23),
       ]).toEqual([25, 5, [], false, null])
@@ -178,9 +182,9 @@ describe('新问题只提醒一次，旧问题不打扰', () => {
       await commitAll(e.home)
       const r = await fire(e, 23)
       expect([
-        r.knowledge?.truncated,
-        r.knowledge?.keys.length,
-        r.knowledge?.new,
+        reportPatrolOf(r)?.truncated,
+        reportPatrolOf(r)?.keys.length,
+        reportPatrolOf(r)?.new,
         r.attention,
         item(e, 23),
       ]).toEqual([true, 500, [], false, null])
@@ -189,7 +193,7 @@ describe('新问题只提醒一次，旧问题不打扰', () => {
       brokenNote(e.home, 'hub', ['a', 'b', 'c'])
       await commitAll(e.home)
       const next = await fire(e, 24)
-      expect([next.knowledge?.truncated, next.knowledge?.new, next.attention]).toEqual([
+      expect([reportPatrolOf(next)?.truncated, reportPatrolOf(next)?.new, next.attention]).toEqual([
         false,
         [],
         false,
@@ -216,11 +220,11 @@ describe('知识库读不到时日报照常生成', () => {
       expect(renderDailyReport(r).includes('知识库')).toBe(false)
       renameSync(moved, gitDir)
       const back = await fire(e, 23)
-      expect([back.knowledge?.counts.broken_link, back.knowledge?.new, back.attention]).toEqual([
-        1,
-        [],
-        false,
-      ])
+      expect([
+        reportPatrolOf(back)?.counts.broken_link,
+        reportPatrolOf(back)?.new,
+        back.attention,
+      ]).toEqual([1, [], false])
       rmSync(join(e.home, 'brain'), { recursive: true, force: true })
       const gone = await fire(e, 24, { logs })
       expect([gone.knowledge, gone.attention, logs.at(-1)]).toEqual([
@@ -241,16 +245,16 @@ describe('账本：写入收口与重放分开', () => {
       brokenNote(e.home, 'hub', ['nope'])
       await commitAll(e.home)
       const first = await fire(e, 22)
-      const keys = first.knowledge?.keys ?? []
+      const keys = reportPatrolOf(first)?.keys ?? []
       // 伪造的一份：多了一个 key，却说没有新问题。
       const extra = 'abcdef012345'
       const forged: DailyReport = {
         ...first,
         date: dateOf(23),
         knowledge: {
-          ...(first.knowledge as NonNullable<DailyReport['knowledge']>),
+          ...(reportPatrolOf(first) as ReportKnowledge),
           counts: {
-            ...(first.knowledge?.counts as NonNullable<DailyReport['knowledge']>['counts']),
+            ...(reportPatrolOf(first) as ReportKnowledge).counts,
             broken_link: 2,
           },
           keys: [...keys, extra],
