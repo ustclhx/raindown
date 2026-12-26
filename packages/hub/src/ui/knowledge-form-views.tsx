@@ -62,6 +62,15 @@ export interface KbFormModel {
   checks: { value: string; label: string }[]
   /** 决策的成效目标要的数据源与日期（只有决策有）。 */
   measure: MeasureFormInfo | null
+  /** 能选来取代这一条的知识；只有内部知识有，读不到知识库为 null。 */
+  replacements: KbReplacement[] | null
+}
+
+export interface KbReplacement {
+  id: string
+  label: string
+  /** 属于哪个项目：只能选同一个项目的。 */
+  workspace: string
 }
 
 const TIER_NAME: Record<KbFormTier, string> = {
@@ -82,6 +91,7 @@ function fieldOrder(model: Pick<KbFormModel, 'tier' | 'mode' | 'values'>): Field
         'title',
         'summary',
         'body',
+        'aliases',
         'workspace',
         'deliverables',
         'check',
@@ -95,11 +105,13 @@ function fieldOrder(model: Pick<KbFormModel, 'tier' | 'mode' | 'values'>): Field
         'title',
         'summary',
         'body',
+        'aliases',
         ...(t === 'resource' ? (['resource_kind'] as FieldKey[]) : []),
         ...(t === 'decision' ? (['status', 'expected_outcome', 'decided_on'] as FieldKey[]) : []),
         'workspace',
         'sources',
         'verified_on',
+        'superseded_by',
         ...(t === 'decision' ? MEASURE_KEYS : []),
       ])
     }
@@ -108,6 +120,7 @@ function fieldOrder(model: Pick<KbFormModel, 'tier' | 'mode' | 'values'>): Field
         ...(model.mode === 'new' ? (['name'] as FieldKey[]) : []),
         'description',
         'body',
+        'aliases',
         'workspace',
         'skill_version',
         'license',
@@ -147,6 +160,7 @@ function fieldLabel(tier: KbFormTier, key: FieldKey): string {
     summary: '摘要',
     body: '正文',
     content: '文件内容',
+    aliases: '常见问法（可不填）',
     version: '版本',
     effective_on: '生效日期',
     workspace: tier === 'norm' ? '适用的项目' : '属于哪个项目',
@@ -155,6 +169,7 @@ function fieldLabel(tier: KbFormTier, key: FieldKey): string {
     type: '种类',
     sources: '出处',
     verified_on: '最近核实的日期',
+    superseded_by: '被哪一条取代',
     resource_kind: '资源的种类',
     status: '决策的状态',
     expected_outcome: '预期结果',
@@ -450,6 +465,61 @@ const MeasureFields: FC<{ model: KbFormModel }> = ({ model }) => {
   )
 }
 
+/** 这份表单里的项目已经定了、不能再选：修改时，和先选好项目的决策。 */
+const fixedWorkspace = (model: KbFormModel) =>
+  model.mode === 'edit' ||
+  (model.values.type === 'decision' && model.projects.refs.includes(model.values.workspace))
+
+/** 被哪一条取代：只列同一个项目的；项目还能改时跟着项目换。一条能选的也没有就不出现。 */
+const SupersededBy: FC<{ model: KbFormModel }> = ({ model }) => {
+  const { superseded_by: now, type } = model.values
+  const problems = problemsOf(model, 'superseded_by')
+  const list = model.replacements ?? []
+  const of = (ws: string) =>
+    list
+      .filter((r) => r.workspace === (ws || GLOBAL_REF))
+      .map((r) => ({ value: r.id, label: r.label }))
+  const fixed = fixedWorkspace(model)
+  const groups = fixed
+    ? []
+    : workspaceOptions(model)
+        .map((o) => ({ label: o.label, when: o.value, options: of(o.value) }))
+        .filter((g) => g.options.length > 0)
+  const flat = fixed ? of(model.values.workspace) : []
+  if (flat.length === 0 && groups.length === 0 && now === '' && problems === null) return null
+  const known =
+    now === '' || [...flat, ...groups.flatMap((g) => g.options)].some((o) => o.value === now)
+  return (
+    <Disclosure summary="这条已被新知识取代？" open={now !== '' || problems !== null}>
+      <div data-field="superseded_by">
+        <Field
+          id="kb-superseded_by"
+          label={fieldLabel(model.tier, 'superseded_by')}
+          help={
+            <>
+              选好后，角色不会再搜到这条；列表里仍保留，标着“已被取代”。只能选同一个项目的知识。
+              {type === 'decision' ? '同时要把“决策的状态”改为“已被新决定取代”。' : ''}
+            </>
+          }
+          error={problems}
+        >
+          <Select
+            name="superseded_by"
+            defaultValue={now}
+            {...(fixed ? {} : { dependsOn: 'workspace' })}
+            options={[
+              { value: '', label: '没有被取代' },
+              ...(known ? [] : [{ value: now, label: `${now}（现在的设置）` }]),
+              ...flat,
+              ...groups,
+            ]}
+          />
+        </Field>
+      </div>
+    </Disclosure>
+  )
+}
+
 /** 一项表单字段。 */
 const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) => {
   const { tier, mode, values } = model
@@ -495,6 +565,17 @@ const FormItem: FC<{ model: KbFormModel; name: FieldKey }> = ({ model, name }) =
       )
     case 'content':
       return <Text model={model} name="content" rows={16} />
+    case 'aliases':
+      return (
+        <Text
+          model={model}
+          name="aliases"
+          rows={3}
+          help={`别人会怎么问、怎么叫，写了更容易搜到。每行一条，${tier === 'skill' ? '总共最多 200 字' : '最多 12 条，每条最多 60 字'}。`}
+        />
+      )
+    case 'superseded_by':
+      return <SupersededBy model={model} />
     case 'version':
       return (
         <Text
@@ -700,6 +781,11 @@ function draftValue(model: KbFormModel, key: FieldKey): string {
       return pick(options(RESOURCE_KIND_TEXT), d.resource_kind)
     case 'status':
       return pick(options(DECISION_STATUS_TEXT), d.status)
+    case 'superseded_by':
+      return pick(
+        (model.replacements ?? []).map((r) => ({ value: r.id, label: r.label })),
+        d.superseded_by,
+      )
     case 'm_metric':
       return d.m_metric === ''
         ? '不写'

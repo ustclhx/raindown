@@ -816,17 +816,18 @@ describe('搜索和筛选', () => {
   const OTHER = ['/ui/knowledge/entry/internal/other', '没写项目']
   const entries = (html: string) => rowsOf(html, 'data-entry=')
 
-  test('首页搜全部知识：标题和正文都找，不分大小写；几个词都要有；搜不到给"清除筛选"', async () => {
+  test('首页搜全部知识：标题和正文都找，不分大小写；对上的词多的在前；搜不到给"清除筛选"', async () => {
     const e = await world()
     const find = async (q: string) => open(e, `/ui/knowledge?q=${encodeURIComponent(q)}`)
     expect(entries((await find('deploy')).html)).toEqual([PLAN])
     expect(entries((await find('安排 周五')).html)).toEqual([PLAN])
-    const none = await find('安排 周六')
+    expect(entries((await find('没写 周五')).html)).toEqual([OTHER, PLAN])
+    const none = await find('会员 退款')
     expect(entries(none.html)).toEqual([])
     checks({
-      写明没找到: none.text.includes('没有找到“安排 周六”'),
+      写明没找到: none.text.includes('没有找到“会员 退款”'),
       清除: /<a href="\/ui\/knowledge"[^>]*>清除筛选<\/a>/.test(none.html),
-      搜的字还在框里: none.html.includes('value="安排 周六"'),
+      搜的字还在框里: none.html.includes('value="会员 退款"'),
     })
   })
 
