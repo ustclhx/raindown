@@ -138,6 +138,26 @@ describe('第 1 条：只新建笔记或在文末补充', () => {
       expect(reasons(supplement({}, now, { before: doc(OLD, old) }))).toEqual([])
   })
 
+  test('原文最后是列表、引用、表格、缩进代码：要用顶格的普通文字或标题另起', () => {
+    const after = (old: string, tail: string) =>
+      reasons(supplement({}, `${old}\n${tail}`, { before: doc(OLD, old) }))
+    for (const old of [
+      '甲：\n- 乙\n',
+      '1. 甲\n\n   乙\n',
+      '> 甲\n',
+      '| 甲 |\n|---|\n| 乙 |\n',
+      '甲 | 乙\n--- | ---\n',
+      '甲\n\n    代码\n',
+    ]) {
+      for (const tail of ['- 丙\n', '2. 丙\n', '> 丙\n', '| 丙 |\n', '```\n丙\n```\n', '***\n'])
+        expect([old, tail, after(old, tail)]).toEqual([old, tail, ['not_appended']])
+      for (const tail of ['丙\n\n- 丁\n', '## 丙\n', '**丙**：丁\n'])
+        expect([old, tail, after(old, tail)]).toEqual([old, tail, []])
+    }
+    // 原文最后是普通段落：接着写列表没有问题。
+    expect(after('- 甲\n\n乙\n', '- 丙\n')).toEqual([])
+  })
+
   test('头部：改标题、加字段、少一条出处或问法、注释有变、换了写法都拦', () => {
     expect(reasons(supplement({ title: '换个标题' }))).toEqual(['header_changed'])
     expect(reasons(supplement({ workspace: undefined }))).toContain('header_changed')
@@ -257,6 +277,11 @@ describe('第 6 条：敏感的词', () => {
       'ＰＡＳＳＷＯＲＤ',
       'P a s s w o r d',
       'my_api_key',
+      'sendMail',
+      'ｓｅｎｄＭａｉｌ',
+      's\u200bend\u0301Mail',
+      'URLSend',
+      'ＡＰＩＫｅｙ',
       'myApiKey',
       'the key1 file',
       '管理员權限',
@@ -291,6 +316,11 @@ describe('第 6 条：敏感的词', () => {
       only,
     )
     expect(reasons(created({}, {}, '上线前看一眼\n'))).toEqual(only)
+    // 随机的任务编号里凑巧有词表里的词，不算。
+    const id = 't-20261227-101010-1fee23'
+    expect(
+      reasons(created({ sources: [`task:${id}`] }, { tasks: new Map([[id, SIGNED]]) })),
+    ).toEqual([])
     const before = doc({ ...OLD, title: '上线检查' }, '部署。\n')
     expect(reasons(supplement({ title: '上线检查' }, '部署。\n\n第二段。\n', { before }))).toEqual(
       [],
@@ -317,11 +347,45 @@ test('第 8 条：取代关系、控制字符、注释、代码围栏', () => {
   const only = ['not_plain_text'] as LaneReason[]
   expect(reasons(created({ summary: '第一行\n第二行' }))).toEqual(only)
   expect(reasons(created({ aliases: ['甲\u2028乙'] }))).toEqual(only)
-  for (const body of ['甲\u0007\n', '<!-- 藏着 -->\n', '```\n没收尾\n', '- 甲\n  ~~~~\n  ~~~\n'])
-    expect(reasons(created({}, {}, body))).toEqual(only)
+  for (const c of ['\u202e', '\u2066', '\u200f', '\u200b'])
+    for (const over of [
+      { title: `丙${c}丁` },
+      { summary: `丙${c}丁` },
+      { aliases: [`丙${c}丁`] },
+      { sources: ['task:t-1', `docs/${c}a.md`] },
+    ])
+      expect([over, reasons(created(over))]).toEqual([over, only])
+  for (const body of [
+    '甲\u0007\n',
+    '甲\u202e乙\n',
+    '<!-- 藏着 -->\n',
+    '```\n没收尾\n',
+    '- 甲\n  ~~~~\n  ~~~\n',
+    ...['> ~~~', '- ~~~', '    ~~~', '1. ~~~'].map((end) => `~~~\n甲\n${end}\n`),
+    '> ```\n> 甲\n> ```\n',
+    '甲\n<pre>\n乙\n',
+    '<div hidden>\n\n乙\n',
+    '[a]: https://example.test/a\n',
+    '  [a]: https://example.test/a\n',
+    '> [a]: https://example.test/a\n',
+    '[a]:\n  https://example.test/a\n',
+    '[a\nb]: https://example.test/a\n',
+    '[^1]: 脚注\n',
+  ])
+    expect([body, reasons(created({}, {}, body))]).toEqual([body, only])
+  // 围栏里的不算；平常的链接照放。
+  expect(
+    reasons(created({}, {}, '```\n<b>\nx[0]: 1\n```\n见[说明](https://example.test/a)\n')),
+  ).toEqual([])
   expect(reasons(created({}, {}, '```sh\nls\n```\n\n~~~\n```\n~~~\n'))).toEqual([])
   // 原文里没收尾的注释、代码块会把新内容吞进去。
-  for (const open of ['甲 <!-- 乙\n', '```\n甲\n'])
+  for (const open of [
+    '甲 <!-- 乙\n',
+    '```\n甲\n',
+    '~~~\n甲\n> ~~~\n',
+    '- ~~~\n  甲\n  ~~~\n',
+    '<pre>\n甲\n',
+  ])
     expect(reasons(supplement({}, `${open}\n第二段。\n`, { before: doc(OLD, open) }))).toEqual(only)
 })
 
@@ -338,7 +402,22 @@ test('这一版是谁写的：只认本人批准的标记与本人直接写', ()
   const user = 'Raindown (user)'
   const mark = `Raindown-Approval: sg-0123456789ab ${'a'.repeat(64)}`
   const approve = `approve(user): sg-0123456789ab internal/a\n\n${mark}`
-  const is = (author: string, message: string) => writtenByOwner('internal/a', { author, message })
+  const effect = { path: 'internal/a', commit: 'c1' }
+  const is = (
+    author: string,
+    message: string,
+    commit = 'c1',
+    found: typeof effect | null = effect,
+  ) =>
+    writtenByOwner('internal/a', { author, message, commit }, (id) =>
+      id === 'sg-0123456789ab' ? found : null,
+    )
+  // 账本里没有这次批准、批的是另一次提交或另一个文件。
+  expect([
+    is(user, approve, 'c1', null),
+    is(user, approve, 'c2'),
+    is(user, approve, 'c1', { ...effect, path: 'internal/b' }),
+  ]).toEqual([false, false, false])
   expect([is(user, approve), is(user, 'write(user): internal/a')]).toEqual([true, true])
   for (const [author, message] of [
     ['某人', 'write(user): internal/a'],
@@ -392,7 +471,7 @@ describe('从知识库读事实', () => {
       const head = (await git(brain, ['rev-parse', 'HEAD'])).stdout.trim()
       const read = await readLaneKnowledge(home, { id: 'internal/paging', after, commit: head })
       if (!read.ok) throw new Error(read.error.code)
-      const facts = laneKnowledgeFor(read.data, reader, 'ws/demo')
+      const facts = laneKnowledgeFor(read.data, reader, 'ws/demo', () => null)
       return judgeLane({ ...created(), after, ...facts })
     }
     return { home, commit, judge }

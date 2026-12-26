@@ -1,10 +1,19 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { parse } from 'yaml'
 import { git } from '../src/git.ts'
 import type { KbReader } from '../src/kb/access.ts'
-import { applyKbEdits, editKbEntry, headerComments } from '../src/write/edits.ts'
-import { internalHeaderOf, skillHeaderOf, tempHome, writeKbFile, writeText } from './helpers.ts'
+import { rewriteHeader } from '../src/kb/header-edit.ts'
+import { appendToKb, applyKbEdits, editKbEntry, headerComments } from '../src/write/edits.ts'
+import {
+  internalHeaderOf,
+  normHeaderOf,
+  skillHeaderOf,
+  tempHome,
+  writeKbFile,
+  writeText,
+} from './helpers.ts'
 
 /** 只写改哪一段（add-knowledge-evolution D3）：替换、取目标、隐藏内容。 */
 
@@ -77,6 +86,7 @@ describe('取目标', () => {
     const home = tempHome('kb-edits-')
     homes.push(home)
     const brain = join(home, 'brain')
+    writeKbFile(home, 'norms/rule.md', normHeaderOf(OWN))
     writeKbFile(home, 'internal/mine.md', internalHeaderOf('note', OWN), '甲句\n乙句\n')
     writeKbFile(
       home,
@@ -107,6 +117,19 @@ describe('取目标', () => {
       internalHeaderOf('note', { ...OWN, superseded_by: 'internal/mine' }),
       '甲句\n',
     )
+    for (const [name, sources] of [
+      ['bare', []],
+      ['only-research', [rid]],
+    ] as const)
+      writeKbFile(
+        home,
+        `internal/${name}.md`,
+        internalHeaderOf('note', { ...OWN, sources }),
+        '甲句\n',
+      )
+    // 连入口共 51 个文件，超过上限，谁也读不到。
+    writeKbFile(home, 'skills/big/SKILL.md', skillHeaderOf('big', { metadata: OWN }))
+    for (let i = 0; i < 50; i++) writeText(join(brain, `skills/big/f${i}.md`), '甲句\n')
     for (const [name, workspace] of [
       ['ours', 'ws/demo'],
       ['theirs', 'ws/other'],
@@ -139,42 +162,84 @@ describe('取目标', () => {
         'skills/theirs/steps.md',
         'skills/none/steps.md',
         'skills/ours/none.md',
+        'skills/big',
+        'skills/big/f0.md',
       ].flatMap((id) =>
-        [FIND, ABSENT].map(async (e) => JSON.stringify(await editKbEntry(home, id, [e], demo))),
+        [FIND, ABSENT].map(async (e) =>
+          JSON.stringify(await editKbEntry(home, id, { edits: [e] }, demo)),
+        ),
       ),
     )
     expect(new Set(got).size).toBe(1)
     expect(got[0]).toContain('not_found')
-    const mine = await editKbEntry(home, 'skills/ours/steps.md', [FIND], demo)
+    const mine = await editKbEntry(home, 'skills/ours/steps.md', { edits: [FIND] }, demo)
     expect(mine.ok && mine.data.after).toBe('丙句\n')
   })
 
   test('原文里有隐藏内容：不看 find 就拒绝；本人照常；看得到取代目标的照常', async () => {
     const { home } = await setup()
-    for (const id of ['internal/cites', 'internal/remark', 'internal/old']) {
+    // 明写着没有出处，不算有隐藏内容。
+    const bare = await editKbEntry(home, 'internal/bare', { edits: [FIND] }, demo)
+    expect(bare.ok && bare.data.after).toContain('sources: []')
+    for (const id of [
+      'internal/cites',
+      'internal/remark',
+      'internal/old',
+      'internal/only-research',
+    ]) {
       const [hit, miss] = await Promise.all(
-        [FIND, ABSENT].map((e) => editKbEntry(home, id, [e], role(['ws/demo'], true))),
+        [FIND, ABSENT].map((e) => editKbEntry(home, id, { edits: [e] }, role(['ws/demo'], true))),
       )
       expect([id, JSON.stringify(hit)]).toEqual([id, JSON.stringify(miss)])
       expect(why(hit as never)).toContain('由使用者来改')
-      expect((await editKbEntry(home, id, [FIND], { kind: 'user' })).ok).toBe(true)
+      expect((await editKbEntry(home, id, { edits: [FIND] }, { kind: 'user' })).ok).toBe(true)
     }
-    expect((await editKbEntry(home, 'internal/older', [FIND], demo)).ok).toBe(true)
+    expect((await editKbEntry(home, 'internal/older', { edits: [FIND] }, demo)).ok).toBe(true)
     // 取代目标换到看得到的范围就不算隐藏。
     expect(
-      (await editKbEntry(home, 'internal/old', [FIND], role(['ws/demo', 'ws/other']))).ok,
+      (await editKbEntry(home, 'internal/old', { edits: [FIND] }, role(['ws/demo', 'ws/other'])))
+        .ok,
     ).toBe(true)
+  })
+
+  test('append 与 edits 走同一条路：看不到、有隐藏内容回得一样；没有那一项的种类写明', async () => {
+    const { home } = await setup()
+    const run = (id: string, append: object) =>
+      editKbEntry(home, id, { append: { text: '乙', ...append } }, demo)
+    for (const id of [
+      'internal/other',
+      'internal/none',
+      'skills/big',
+      'internal/cites',
+      'internal/old',
+    ])
+      expect(JSON.stringify(await run(id, {}))).toBe(
+        JSON.stringify(await editKbEntry(home, id, { edits: [ABSENT] }, demo)),
+      )
+    const ok = await run('internal/bare', { sources: ['task:t-1'] })
+    expect(ok.ok && ok.data.after).toContain('sources:')
+    expect(ok.ok && ok.data.after.endsWith('甲句\n\n乙\n')).toBe(true)
+    expect((await run('skills/ours', {})).ok).toBe(true)
+    const file = await run('skills/ours/steps.md', {})
+    expect(file.ok && file.data.after).toBe('甲句\n\n乙\n')
+    expect(why((await run('skills/ours', { verified_on: '2026-12-27' })) as never)).toContain(
+      '技能不能用 append 写 verified_on',
+    )
+    expect(
+      why((await run('skills/ours/steps.md', { sources: ['a'], aliases: ['b'] })) as never),
+    ).toContain('附件不能用 append 写 sources、aliases')
+    expect(why((await run('norms/rule', {})) as never)).toContain('不能用 append')
   })
 
   test('全文与返回的提交号是同一个：按旧提交取就用旧原文，工作区没提交的改动不算', async () => {
     const { home, commit, first } = await setup()
     writeKbFile(home, 'internal/mine.md', internalHeaderOf('note', OWN), '甲句\n新的乙句\n')
-    const dirty = await editKbEntry(home, 'internal/mine', [FIND], demo)
+    const dirty = await editKbEntry(home, 'internal/mine', { edits: [FIND] }, demo)
     expect(dirty.ok && dirty.data.after.endsWith('丙句\n乙句\n')).toBe(true)
     const second = await commit()
     const [old, now] = await Promise.all([
-      editKbEntry(home, 'internal/mine', [FIND], demo, { commit: first }),
-      editKbEntry(home, 'internal/mine', [FIND], demo),
+      editKbEntry(home, 'internal/mine', { edits: [FIND] }, demo, { commit: first }),
+      editKbEntry(home, 'internal/mine', { edits: [FIND] }, demo),
     ])
     expect(old.ok && [old.data.commit, old.data.after.endsWith('丙句\n乙句\n')]).toEqual([
       first,
@@ -184,5 +249,90 @@ describe('取目标', () => {
       second,
       true,
     ])
+  })
+})
+
+describe('在文末补一段', () => {
+  const HEAD = `type:   note
+title: "带 # 号: 的标题"
+summary: '单引号'
+sources:
+    - "docs/a.md"
+    - 'task:t-0'
+workspace:    ws/demo
+verified_on: 2026-12-01
+`
+  const FILE = `---\n${HEAD}---\n甲\n`
+  const header = {
+    type: 'note',
+    title: '带 # 号: 的标题',
+    summary: '单引号',
+    sources: ['docs/a.md', 'task:t-0'],
+    workspace: 'ws/demo',
+    verified_on: '2026-12-01',
+  }
+  const without = (yaml: string, ...keys: string[]) => {
+    let skip = false
+    return yaml
+      .split('\n')
+      .filter((l) => {
+        if (/^\S/.test(l)) skip = keys.some((k) => l.startsWith(`${k}:`))
+        return !skip
+      })
+      .join('\n')
+  }
+
+  test('只加没有的出处：别的行连引号和空格都不变，原来的几条留着原来的引号；正文前面空一行', () => {
+    const out = text(
+      appendToKb(
+        FILE,
+        header,
+        { text: '\n乙\n\n', sources: ['task:t-0', 'task:t-1', 'task:t-1'] },
+        MAX,
+      ),
+    ) as string
+    const [, yaml = '', body] = /^---\n([\s\S]*?)---\n([\s\S]*)$/.exec(out) ?? []
+    expect(body).toBe('甲\n\n乙\n')
+    expect(without(yaml, 'sources')).toBe(without(HEAD, 'sources'))
+    expect(
+      /sources:\n([\s\S]*?)workspace/
+        .exec(yaml)?.[1]
+        ?.split('\n')
+        .map((l) => l.trim()),
+    ).toEqual(['- "docs/a.md"', "- 'task:t-0'", '- task:t-1', ''])
+  })
+
+  test('问法原来没有就加在最后，核实日期直接换；都不写或写的都已经有，头部一字不动', () => {
+    const more = { text: '乙', aliases: ['问法'], verified_on: '2026-12-27' }
+    expect(text(appendToKb(FILE, header, more, MAX))).toBe(
+      `---\n${HEAD.replace('2026-12-01', '2026-12-27')}aliases:\n  - 问法\n---\n甲\n\n乙\n`,
+    )
+    for (const same of [{}, { sources: ['docs/a.md'], verified_on: '2026-12-01' }])
+      expect(text(appendToKb(FILE, header, { text: '乙', ...same }, MAX))).toBe(`${FILE}\n乙\n`)
+  })
+
+  test('正文末尾：没有换行、已经空着一行、空正文、回车换行', () => {
+    const tail = (body: string) => text(appendToKb(body, null, { text: '乙\n丙' }, MAX))
+    expect(tail('甲')).toBe('甲\n\n乙\n丙\n')
+    expect(tail('甲\n\n')).toBe('甲\n\n乙\n丙\n')
+    expect(tail('')).toBe('乙\n丙\n')
+    expect(tail('甲\r\n')).toBe('甲\r\n\r\n乙\r\n丙\r\n')
+  })
+
+  test('空白的 text、超过大小：不行；正好到上限可以', () => {
+    expect(why(appendToKb('甲\n', null, { text: ' \n ' }, MAX))).toContain('不能是空白')
+    expect(why(appendToKb('甲\n', null, { text: '乙' }, 8))).toContain('补完以后有 9 字节')
+    expect(appendToKb('甲\n', null, { text: '乙' }, 9).ok).toBe(true)
+  })
+
+  test('头部的写法拆不开、换回原文会变意思时，整个重排，内容仍然对', () => {
+    for (const yaml of ['{ type: note, title: 甲 }', 'type: note\ntitle: |+\n  甲\n'])
+      expect(parse(rewriteHeader(yaml, parse(yaml), { ...parse(yaml), aliases: ['乙'] }))).toEqual({
+        ...parse(yaml),
+        aliases: ['乙'],
+      })
+    const noted = 'title:   甲 # 一\nsources:\n  - a # 二\n# 三\nsummary:   乙\n# 末尾'
+    const next = rewriteHeader(noted, parse(noted), { ...parse(noted), sources: ['a', 'b'] })
+    expect(next).toBe('title:   甲 # 一\nsources:\n  - a # 二\n  - b\n# 三\nsummary:   乙\n# 末尾')
   })
 })

@@ -330,7 +330,7 @@ export async function readLastCommitOf(
   commit: string,
   path: string,
   opts: GitReadOptions = {},
-): Promise<Result<{ author: string; message: string } | null>> {
+): Promise<Result<{ commit: string; author: string; message: string } | null>> {
   if (!OBJECT_ID_RE.test(commit)) return fail('usage', 'invalid_arguments', '提交号的写法不对')
   const { kind } = classifyBrainPath(path)
   if (kind === 'legacy' || kind === 'bot_archive')
@@ -338,13 +338,13 @@ export async function readLastCommitOf(
   if (!isRepoRoot(brainDir)) return gitFailed('仓库')
   const r = await git(
     brainDir,
-    ['--literal-pathspecs', 'log', '-1', '--format=%an%x00%B', commit, '--', path],
+    ['--literal-pathspecs', 'log', '-1', '--format=%H%x00%an%x00%B', commit, '--', path],
     opts,
   )
   if (r.code !== 0) return gitFailed('历史')
   if (r.stdout === '') return ok(null)
-  const at = r.stdout.indexOf('\0')
-  return ok({ author: r.stdout.slice(0, at), message: r.stdout.slice(at + 1).trimEnd() })
+  const [sha = '', author = '', ...message] = r.stdout.split('\0')
+  return ok({ commit: sha, author, message: message.join('\0').trimEnd() })
 }
 
 /** 只用于跨日恢复已暂存的批准日志。调用方仍要核对字节、模式、基线和唯一新行。 */

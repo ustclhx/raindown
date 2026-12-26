@@ -12,7 +12,7 @@ import {
   KB_DIFF_TOUCH,
   type KbApprovePoint,
   type KbDiffRecord,
-  type KbEdit,
+  type KbPartial,
   kbDiffFingerprint,
   kbDiffPath,
   type kbDiffReview,
@@ -176,16 +176,16 @@ const badPath = (): Result<never> =>
     '路径要是规范、内部知识或技能里一个文件的条目标识（外部调研、旧格式与保留名都不行）',
   )
 
-/** 用 `edits` 提的：按这个角色读得到的原文算出全文，连同它出自哪个提交（add-knowledge-evolution D3）。 */
+/** 用 `edits` 或 `append` 提的：按这个角色读得到的原文算出全文，连同它出自哪个提交（add-knowledge-evolution D3）。 */
 export async function editedTextFor(
   deps: KbDiffDeps,
   me: Principal,
   path: string,
-  edits: readonly KbEdit[],
+  change: KbPartial,
 ): Promise<Result<{ after: string; commit: string }>> {
   if (tierOfPath(path) === null) return badPath()
   const reader = kbReaderOf({ kind: 'role', principal: me } as Caller)
-  return editKbEntry(deps.home, path, edits, reader, deps.git ? { git: deps.git } : {})
+  return editKbEntry(deps.home, path, change, reader, deps.git ? { git: deps.git } : {})
 }
 
 /** `touches`：按级的单元素数组。 */

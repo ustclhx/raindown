@@ -304,7 +304,21 @@ export const kbDiffEdits = z
   .min(1)
   .max(KB_DIFF_EDITS_MAX)
   .meta({
-    description: `只写改哪几处（1–${KB_DIFF_EDITS_MAX} 处），按顺序逐字替换；与 after 二选一`,
+    description: `只写改哪几处（1–${KB_DIFF_EDITS_MAX} 处），按顺序逐字替换；与 after、append 三选一`,
+  })
+
+/** 在已有条目的文末补一段（add-knowledge-evolution D3）；头部由中枢改，提的人不用知道头部怎么写。 */
+export const kbDiffAppend = z
+  .strictObject({
+    text: z.string().min(1).max(KB_DIFF_AFTER_MAX_CHARS),
+    // 几条、每条多长由目标的头部模式核，这里不重复写给角色看。
+    sources: z.array(z.string()).optional(),
+    aliases: z.array(z.string()).optional(),
+    verified_on: dateString.optional(),
+  })
+  .meta({
+    description:
+      '在已有条目文末补一段；sources、aliases 只写要增加的，verified_on 写新的核实日期；与 after、edits 三选一',
   })
 
 /**
@@ -323,11 +337,12 @@ export const kbDiffSuggestionCreateRequest = z.strictObject({
         .min(1)
         .max(KB_DIFF_AFTER_MAX_CHARS)
         .optional()
-        .meta({ description: '改完后的完整文件内容（含头部）；与 edits 二选一' }),
+        .meta({ description: '改完后的完整文件内容（含头部）；与 edits、append 三选一' }),
       edits: kbDiffEdits.optional(),
+      append: kbDiffAppend.optional(),
     })
-    .refine((d) => (d.after === undefined) !== (d.edits === undefined), {
-      message: 'after 与 edits 要写而且只能写一个',
+    .refine((d) => [d.after, d.edits, d.append].filter((x) => x !== undefined).length === 1, {
+      message: 'after、edits、append 要写而且只能写一个',
     }),
   why: suggestionCommonShape.why,
   from_task: suggestionCommonShape.from_task,
@@ -411,7 +426,7 @@ export const kbDiffRoleContent = z
       after: z
         .string()
         .optional()
-        .meta({ description: '按你此刻的可见范围构造的全文；用 edits 提的不给' }),
+        .meta({ description: '按你此刻的可见范围构造的全文；用 edits、append 提的不给' }),
     }),
   })
   .meta({ description: '提议的角色看到的知识差异：不含基线、摘要与提交号' })

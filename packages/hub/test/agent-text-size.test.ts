@@ -30,7 +30,7 @@ const TOOL_SIZES: Record<string, number> = {
   task_propose: 953,
   data_put: 807,
   data_query: 484,
-  kb_propose: 815,
+  kb_propose: 1130,
   kb_research: 537,
 }
 /** 清单响应在工具之外占的字符数（外壳；工具之间的逗号另按个数加）。外层多了字段或同名工具重复都算在这里。 */

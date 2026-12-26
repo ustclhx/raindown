@@ -143,6 +143,8 @@ const NOT_WRITERS: Record<string, string> = {
   readKbFacts: '只读（按提交读目标、项目与技能根）',
   readTrustedEntriesAt: '只读（某个提交里的全部可信条目）',
   applyKbEdits: '纯函数（依次替换算出全文）',
+  appendToKb: '纯函数（在文末补一段，算出全文）',
+  skillFolderFits: '只读判定（技能的文件数）',
   editKbEntry: '只读（按提交取原文，算出改完的全文）',
   headerSource: '纯函数（头部原文）',
   headerComments: '纯函数（头部注释）',

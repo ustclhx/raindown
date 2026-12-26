@@ -187,7 +187,7 @@ export const SUGGESTION_CONTENTS = [
       kb_diff: kbDiffSuggestionContent,
       lane: kbLane.optional(),
       by_edits: z.literal(true).optional().meta({
-        description: '提的时候只写了改哪几处：提议的角色读回时不给全文；修改的原文不入账',
+        description: '提的时候只写了改哪几处或补哪一段：提议的角色读回时不给全文；修改的原文不入账',
       }),
     })
     .superRefine((s, ctx) => {

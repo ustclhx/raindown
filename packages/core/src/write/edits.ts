@@ -5,15 +5,18 @@ import type { GitOptions } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { type KbReader, publicView } from '../kb/access.ts'
 import { kbFilePath } from '../kb/diff.ts'
-import { readFileAt, readHeadCommit } from '../kb/git-read.ts'
+import { listTreeAtCommit, readFileAt, readHeadCommit } from '../kb/git-read.ts'
+import { rewriteHeader, splitKbText } from '../kb/header-edit.ts'
 import { classifyEntryId } from '../kb/paths.ts'
 import { FILE_MAX_BYTES, validateKbFile } from '../kb/schema.ts'
 import { entryVisible, supersededById, supersededFields } from '../kb/superseded.ts'
 import { utf8Bytes } from '../kb/text.ts'
 import { fail, ok, type Result } from '../result.ts'
+import { skillFolderFits } from './knowledge.ts'
 
 /**
- * 只写改哪一段（add-knowledge-evolution design D3）：取目标、看有没有对这位读者隐藏的内容、依次替换算出全文。
+ * 只写改哪一段（add-knowledge-evolution design D3）：取目标、看有没有对这位读者隐藏的内容，再依次替换（`edits`）
+ * 或在文末补一段（`append`），算出全文。
  * 之后的检查与交整份全文相同，由调用方接着做；返回的 `commit` 要一路带下去，基线与校验才和这份原文出自同一个提交。
  */
 
@@ -21,6 +24,16 @@ export interface KbEdit {
   find: string
   replace: string
 }
+
+/** 在文末补一段；头部只增加出处和常见问法、改核实日期。 */
+export interface KbAppend {
+  text: string
+  sources?: string[] | undefined
+  aliases?: string[] | undefined
+  verified_on?: string | undefined
+}
+
+export type KbPartial = { edits: readonly KbEdit[] } | { append: KbAppend }
 
 /** 看不到与不存在同一句，不带标识。 */
 export const EDIT_TARGET_MISSING_TEXT =
@@ -58,8 +71,12 @@ function hidesContent(entry: TrustedEntry, target: TrustedEntry | null, reader: 
     ...supersededFields(entry, target, reader),
   }
   return (
-    Object.entries(entry.header).some(([key, value]) => !isDeepStrictEqual(shown[key], value)) ||
-    headerComments(headerSource(entry.text, entry.body)).length > 0
+    Object.entries(entry.header).some(
+      // 空的出处列表在视图里不写出来，不算隐藏。
+      ([key, value]) =>
+        !isDeepStrictEqual(shown[key], value) &&
+        !(key === 'sources' && Array.isArray(value) && value.length === 0),
+    ) || headerComments(headerSource(entry.text, entry.body)).length > 0
   )
 }
 
@@ -88,11 +105,57 @@ export function applyKbEdits(
   return ok(out)
 }
 
+/** 在文末另起一段；`header` 是解析出来的头部，技能里的附件没有头部，为 null。 */
+export function appendToKb(
+  text: string,
+  header: Record<string, unknown> | null,
+  append: KbAppend,
+  maxBytes: number,
+): Result<string> {
+  const added = append.text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd()
+  if (added === '') return invalid('append 的 text 不能是空白')
+  const parts = header === null ? null : splitKbText(text)
+  let head = ''
+  let body = text
+  if (header !== null) {
+    if (parts === null) return invalid('这个条目的头部读不出来，不能用 append')
+    const next = { ...header }
+    for (const key of ['sources', 'aliases'] as const) {
+      const old = (header[key] ?? []) as string[]
+      const more = [...new Set(append[key] ?? [])].filter((x) => !old.includes(x))
+      if (more.length > 0) next[key] = [...old, ...more]
+    }
+    if (append.verified_on !== undefined) next.verified_on = append.verified_on
+    const close = parts.close.endsWith('\n') ? parts.close : `${parts.close}\n`
+    head = parts.open + rewriteHeader(parts.yaml, header, next) + close
+    body = parts.body
+  }
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const gap =
+    body.trim() === '' || /\n[ \t]*\r?\n$/.test(body) ? '' : body.endsWith('\n') ? eol : eol + eol
+  const out = `${head}${body}${gap}${added.replace(/\r?\n/g, eol)}${eol}`
+  const bytes = utf8Bytes(out)
+  return bytes > maxBytes
+    ? invalid(`补完以后有 ${bytes} 字节，这一级的文件不超过 ${maxBytes} 字节`)
+    : ok(out)
+}
+
+/** 这种知识不能用 `append` 写的项；都能写为 null。 */
+function appendProblem(kind: 'norm' | 'internal' | 'skill' | 'skill_file', append: KbAppend) {
+  if (kind === 'norm') return '规范每次修改都要换版本和生效日期，不能用 append；请用 edits 一起改'
+  if (kind === 'internal') return null
+  const extra = (['sources', 'aliases', 'verified_on'] as const).filter(
+    (k) => append[k] !== undefined,
+  )
+  if (extra.length === 0) return null
+  return `${kind === 'skill' ? '技能' : '技能里的附件'}不能用 append 写 ${extra.join('、')}，只能写 text`
+}
+
 /** 取目标并算出全文。`id` 已核过是可信三级的条目标识。`commit` 缺省取当前提交。 */
 export async function editKbEntry(
   home: string,
   id: string,
-  edits: readonly KbEdit[],
+  change: KbPartial,
   reader: KbReader,
   opts: { git?: GitOptions; commit?: string } = {},
 ): Promise<Result<{ after: string; commit: string }>> {
@@ -128,6 +191,12 @@ export async function editKbEntry(
   const owner = await entryAt(p.kind === 'skill_file' ? p.root : id)
   if (!owner.ok) return owner
   if (owner.data === null || !entryVisible(owner.data, reader)) return missing()
+  // 文件太多的技能谁也读不到，和不存在一样回。
+  if (owner.data.tier === 'skill') {
+    const tree = await listTreeAtCommit(brain, commit, owner.data.id, git)
+    if (!tree.ok) return tree
+    if (!skillFolderFits(tree.data, owner.data.id)) return missing()
+  }
   let text = owner.data.text
   if (p.kind === 'skill_file') {
     const file = await read(id)
@@ -141,10 +210,14 @@ export async function editKbEntry(
     if (hidesContent(owner.data, target.data, reader))
       return fail('failure', 'validation_failed', EDIT_HIDDEN_TEXT)
   }
-  const after = applyKbEdits(
-    text,
-    edits,
-    FILE_MAX_BYTES[p.kind === 'skill_file' ? 'skill' : p.kind],
-  )
+  const max = FILE_MAX_BYTES[p.kind === 'skill_file' ? 'skill' : p.kind]
+  let after: Result<string>
+  if ('edits' in change) after = applyKbEdits(text, change.edits, max)
+  else {
+    const problem = appendProblem(p.kind, change.append)
+    if (problem !== null) return invalid(problem)
+    const header = p.kind === 'skill_file' ? null : (owner.data.header as Record<string, unknown>)
+    after = appendToKb(text, header, change.append, max)
+  }
   return after.ok ? ok({ after: after.data, commit }) : after
 }

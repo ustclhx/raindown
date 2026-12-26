@@ -1,4 +1,5 @@
 import {
+  type ApprovedWrite,
   type Caller,
   canSeeTask,
   judgeLane,
@@ -21,7 +22,7 @@ import type { LedgerStore } from '../ledger/store.ts'
 
 type LaneLedger = Pick<
   LedgerStore,
-  'roleTaskLookup' | 'taskObservation' | 'taskSubmissions' | 'taskEvents'
+  'getSuggestion' | 'roleTaskLookup' | 'taskObservation' | 'taskSubmissions' | 'taskEvents'
 >
 
 /** 一张任务按这个角色此刻看的样子；看不到与不存在都是 null。 */
@@ -45,6 +46,19 @@ export function laneTaskOf(ledger: LaneLedger, me: Principal, id: string): LaneT
         ),
   }
 }
+
+/** 账本里本人批准、没有退回的一份知识差异写进去的那次提交。 */
+const approvedIn =
+  (ledger: LaneLedger): ApprovedWrite =>
+  (id) => {
+    const s = ledger.getSuggestion(id)
+    return s?.state === 'approved' &&
+      s.decided_by === USER_ACTOR &&
+      s.reverted === null &&
+      s.effect?.kind === 'kb_diff'
+      ? s.effect
+      : null
+  }
 
 export function laneOf(
   ledger: LaneLedger,
@@ -72,6 +86,6 @@ export function laneOf(
     tasks: new Map(
       laneRefsOf(diff.id, diff.after).tasks.map((id) => [id, laneTaskOf(ledger, me, id)]),
     ),
-    ...laneKnowledgeFor(knowledge, reader, diff.workspace),
+    ...laneKnowledgeFor(knowledge, reader, diff.workspace, approvedIn(ledger)),
   })
 }

@@ -28,7 +28,7 @@ export const LANE_REASON_TEXT = {
   new_resource: '新建资源要你批：它的标题和摘要会写进项目的 AGENTS.md',
   not_readable: '这份文件的格式读不出来，要你看过再定',
   body_changed: '改动了原来的正文，不只是在文末补充',
-  not_appended: '新内容没有在文末另起一段',
+  not_appended: '新内容没有在文末另起一段，或者可能和原文最后的列表、引用、表格连在一起',
   header_changed: '改了头部里不能自动改的内容，自动生效只能增加出处和常见问法、把核实日期往后改',
   superseded_by: '写了被哪一条取代',
   verified_on: '核实日期写得不对：不能晚于今天，也不能比原来早',
@@ -45,7 +45,7 @@ export const LANE_REASON_TEXT = {
   sensitive_words: '新增的文字可能涉及钱、账号、密钥、权限、发布、对外发送或删除',
   duplicate_name: '标题或常见问法和已有的条目相同',
   not_plain_text:
-    '标题、摘要、问法或出处不是单行文字，或者新增正文里有注释、控制字符、没收尾的代码块',
+    '标题、摘要、问法或出处不是单行文字，或者正文里有注释、网页代码、链接定义、控制字符、看不准有没有收尾的代码块',
 } as const satisfies Record<string, string>
 export type LaneReason = keyof typeof LANE_REASON_TEXT
 export const LANE_REASONS = Object.keys(LANE_REASON_TEXT) as LaneReason[]
@@ -140,17 +140,25 @@ const refKey = (value: string): string => {
 // ---------- 归一与词表 ----------
 
 /** 折叠全半角、大小写与不可见字符。 */
-const fold = (text: string, form: 'NFKC' | 'NFKD') =>
+const fold = (text: string) =>
   text
-    .normalize(form)
+    .normalize('NFKC')
     .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .toLowerCase()
+/** 查词用：折叠全半角，去掉不可见字符与组合标记，拆开连写的英文词（`apiKey`、`APIKey`），最后才转小写。 */
+const foldWords = (text: string) =>
+  text
+    .normalize('NFKD')
+    .replace(/\p{Default_Ignorable_Code_Point}|\p{M}/gu, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
     .toLowerCase()
 /** 再去掉字与字之间的空格、标点等分隔。 */
 const squeeze = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, '')
 
 /** 标题与问法比对用；全是符号的没有字可比，按折叠后的原文比。 */
 const laneName = (text: string): string => {
-  const folded = fold(text, 'NFKC').trim()
+  const folded = fold(text).trim()
   return squeeze(folded) || folded
 }
 
@@ -197,7 +205,7 @@ const SENSITIVE_WORDS = [
   ...'delete remove truncate purge destroy unlink erase uninstall drop wipe rm'.split(' '),
 ]
 const isShortLatin = (w: string) => /^[a-z0-9]{1,4}$/.test(w)
-const SUBSTRINGS = SENSITIVE_WORDS.filter((w) => !isShortLatin(w)).map((w) => fold(w, 'NFKD'))
+const SUBSTRINGS = SENSITIVE_WORDS.filter((w) => !isShortLatin(w)).map(foldWords)
 const SHORT_RE = new RegExp(
   `(?<![a-z])(?:${SENSITIVE_WORDS.filter(isShortLatin)
     .map((w) => [...w].join('[^\\p{L}\\p{N}]*'))
@@ -208,8 +216,7 @@ const MONEY_RE = /[¥€£$]\s*\d|\d\s*[¥€£$元]/u
 
 /** 一段文字里有没有词表里的词。 */
 export function hasSensitiveWord(text: string): boolean {
-  // 先把连写的英文词（`apiKey`）拆开，短词才认得出边界。
-  const folded = fold(text.replace(/([a-z])([A-Z])/g, '$1 $2'), 'NFKD').replace(/\p{M}/gu, '')
+  const folded = foldWords(text)
   const squeezed = squeeze(folded)
   return (
     SUBSTRINGS.some((w) => squeezed.includes(w)) || SHORT_RE.test(folded) || MONEY_RE.test(folded)
@@ -249,24 +256,52 @@ const keepsItems = (before: readonly string[], after: readonly string[]) =>
     [...before],
   )
 
-/** 代码围栏都收了尾。引用、列表里的围栏一样算。 */
-function fencesClosed(text: string): boolean {
+/**
+ * 代码围栏以外的正文；看不准就是 null，由本人批：围栏没有顶格写、没有收尾，或者围栏以外有一行以网页标签开头
+ * （有的标签会把后面的内容一直吞到收尾处）。
+ */
+function outsideFences(text: string): string | null {
+  const out: string[] = []
   let open: string | null = null
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/^(?:[ \t>]|[-+*][ \t]|\d{1,9}[.)][ \t])*/, '')
-    const run = /^(`{3,}|~{3,})(.*)$/.exec(line)
-    if (!run) continue
-    const [, mark, rest] = run as unknown as [string, string, string]
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    const [, mark = '', rest = ''] = /^(`{3,}|~{3,})(.*)$/.exec(line) ?? []
+    if (/`{3}|~{3}/.test(mark === '' ? line : rest)) return null
     if (open === null) {
-      if (!(mark.startsWith('`') && rest.includes('`'))) open = mark
+      if (/^[ \t]*<(?!https?:)[a-z/!?]/i.test(line)) return null
+      if (mark === '') out.push(line)
+      else if (mark.startsWith('`') && rest.includes('`')) return null
+      else open = mark
     } else if (mark[0] === open[0] && mark.length >= open.length && rest.trim() === '') open = null
   }
-  return open === null
+  return open === null ? out.join('\n') : null
 }
 
-const singleLine = (text: string) => !/[\p{Cc}\u2028\u2029]/u.test(text)
-const plainBody = (added: string) =>
-  !/(?![\n\t\r])\p{Cc}/u.test(added) && !/<!--|-->/.test(added) && fencesClosed(added)
+/** 原文最后一块是列表、引用、表格或缩进的内容：后面接的东西可能并进去。 */
+function endsInContainer(body: string): boolean {
+  const last =
+    body
+      .trimEnd()
+      .split(/\r?\n[ \t]*\r?\n/)
+      .at(-1) ?? ''
+  return last.split(/\r?\n/).some((l) => /^[ \t]|^[>|]|^(?:[-+*]|\d{1,9}[.)])(?:\s|$)|\|/.test(l))
+}
+/** 顶格的普通文字或标题。 */
+const startsPlain = (text: string) => {
+  const first = /^[^\r\n]*/.exec(text)?.[0] ?? ''
+  return !/^[\s>|<`~]|^(?:[-+*]|\d{1,9}[.)])(?:\s|$)|^([-*_])(?:[ \t]*\1){2,}[ \t]*$|\|/.test(first)
+}
+
+const singleLine = (text: string) => !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text)
+/** 新增正文是看得见的平常文字，也不会改掉别处的意思（链接和脚注的定义会）。 */
+const plainBody = (added: string) => {
+  const outside = outsideFences(added)
+  return (
+    outside !== null &&
+    !/(?![\n\t\r])[\p{Cc}\p{Cf}]/u.test(added) &&
+    !/<!--|-->/.test(added) &&
+    !outside.includes(']:')
+  )
+}
 
 // ---------- 判定 ----------
 
@@ -302,9 +337,13 @@ export function judgeLane(input: LaneInput): Lane {
       // 原文末尾到新内容之间要有一个空行，新内容顶格写：否则会接进原来的段落、列表或代码。
       const gap = `${/\s*$/.exec(prev.body)?.[0]}${/^\s*/.exec(addedBody)?.[0]}`
       const own = prev.body.trim() === '' || /\n[ \t]*\r?\n$/.test(gap)
-      if (addedBody.trim() === '' || !own) found.add('not_appended')
+      const joins = endsInContainer(prev.body) && !startsPlain(addedBody.trimStart())
+      if (addedBody.trim() === '' || !own || joins) found.add('not_appended')
       // 原文里没收尾的注释或代码块会把新内容吞进去。
-      if (prev.body.lastIndexOf('<!--') > prev.body.lastIndexOf('-->') || !fencesClosed(prev.body))
+      if (
+        prev.body.lastIndexOf('<!--') > prev.body.lastIndexOf('-->') ||
+        outsideFences(prev.body) === null
+      )
         found.add('not_plain_text')
     } else found.add('body_changed')
     const [was, now] = [prev, next].map((e) => headerSource(e.text, e.body)) as [string, string]
@@ -367,7 +406,8 @@ export function judgeLane(input: LaneInput): Lane {
   const added = [
     ...(prev === null ? [input.id, title, summary] : []),
     ...aliases.filter((a) => !oldAliases.includes(a)),
-    ...sources.filter((s) => !oldSources.includes(s)),
+    // 任务编号是随机生成的，凑巧含有 `fee`、`rm` 不算；编号不存在的上面已经拦了。
+    ...sources.filter((s) => !oldSources.includes(s) && laneSourceRef(s).kind !== 'task'),
     addedBody,
   ]
   if (added.some(hasSensitiveWord)) found.add('sensitive_words')

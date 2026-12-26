@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import {
+  git,
   type LaneTask,
   loadPrincipal,
   readLaneKnowledge,
@@ -10,15 +11,17 @@ import {
 import { internalHeaderOf } from '../../core/test/helpers.ts'
 import { checkKbProposalFor, editedTextFor } from '../src/suggestions/kb-diff.ts'
 import { laneOf, laneTaskOf } from '../src/suggestions/lane.ts'
-import { OTHER_WS, WS } from './delivery-fixtures.ts'
+import { deliveryEnv, OTHER_WS, WS } from './delivery-fixtures.ts'
 import {
   approveKb,
+  brainOf,
   CURATOR,
   commitBrain,
   doc,
   FR,
   fingerprintKb,
   head,
+  KB_ROLES,
   type KbEnv,
   kbEnv,
   NARROW,
@@ -26,6 +29,7 @@ import {
   readBrain,
   review,
 } from './kb-diff-fixtures.ts'
+import { platformAnswerOf } from './ledger-helpers.ts'
 
 /** 只写改哪一段（add-knowledge-evolution D3）走真实接口；从账本取自动生效判定要用的事实（D4）。 */
 
@@ -161,7 +165,9 @@ describe('用 edits 提修改', () => {
     const me = await loadPrincipal(e.home, 'curator')
     if (!me.ok) throw new Error(me.error.code)
     const deps = { home: e.home, now: () => new Date() }
-    const edited = await editedTextFor(deps, me.data, ID, [{ find: '甲', replace: '乙' }])
+    const edited = await editedTextFor(deps, me.data, ID, {
+      edits: [{ find: '甲', replace: '乙' }],
+    })
     if (!edited.ok) throw new Error(edited.error.code)
     put(e, `${ID}.md`, noteDoc('甲\n\n本人刚补的\n'))
     await commitBrain(e)
@@ -238,6 +244,40 @@ describe('任务是不是本人签收的', () => {
     expect((await as('narrow', v.task.id))?.accepted_by_owner).toBe(false)
     await e.post(`/v1/tasks/${v.task.id}/accept`, { submission_id: second })
     expect((await as('narrow', v.task.id))?.accepted_by_owner).toBe(true)
+  })
+
+  test('平台上签收的算；本人撤回以后不算', async () => {
+    const e = await deliveryEnv({
+      roles: true,
+      extraRoles: KB_ROLES,
+      service: { platformSignOff: () => true },
+    })
+    envs.push(e as KbEnv)
+    const me = await loadPrincipal(e.home, 'narrow')
+    if (!me.ok) throw new Error(me.error.code)
+    const task_ = await e.create({ assignee: 'bot' })
+    const claimed = await e.roleCall(2, 'POST', `/v1/tasks/${task_.id}/claim`, {})
+    await e.roleCall(2, 'POST', `/v1/tasks/${task_.id}/report`, {
+      claim_id: claimed.body.data.claim.claim_id,
+      status: 'ready',
+      summary: '写好了',
+      fields: { output: '见共享文档' },
+    })
+    const q = e.delivery.signOffQuestions()[0]
+    if (!q) throw new Error('没有要签收的')
+    const signed = e.delivery.applyPlatformSignOff(
+      q,
+      { kind: 'accept' },
+      platformAnswerOf(e.store, task_.id),
+    )
+    expect(signed.ok && signed.data).toBe('applied')
+    expect(laneTaskOf(e.store, me.data, task_.id)).toEqual(task())
+    const back = await e.post(`/v1/tasks/${task_.id}/return`, {
+      submission_id: q.submission_id,
+      reason: '点错了',
+    })
+    expect(back.status).toBe(200)
+    expect(laneTaskOf(e.store, me.data, task_.id)).toEqual(task({ accepted_by_owner: false }))
   })
 
   test('看不到与不存在都是空；带外部内容的写明', async () => {
@@ -356,6 +396,83 @@ describe('判定随建议入账', () => {
       const r = await e.roleCall(CURATOR, 'POST', '/v1/suggestions', body)
       expect([r.status, r.body.error?.code]).toEqual([400, 'invalid_arguments'])
     }
+  })
+
+  const headOf = (text: string) => text.slice(0, text.indexOf('\n---\n') + 1)
+  const add = (sources: string[], text = '丙') => ({ path: ID, append: { text, sources } })
+
+  test('给已有出处的笔记补一段、加一条签收过的任务：可以自动生效；头部除 sources 外逐字节不变，读回没有全文', async () => {
+    const head = `---\ntype:   note\ntitle: "列表翻页会漏最后一条"\nsummary: '多取一条'\nsources:\n    - "docs/a.md"\nworkspace:   ${WS}\n`
+    const e = await withNote(`${head}---\n甲\n`)
+    const source = `task:${await accepted(e)}`
+    const { p } = await propose(e, add([source, 'docs/a.md']))
+    expect([p.lane, p.by_edits]).toEqual([{ auto: true }, true])
+    const lines = (t: string) => t.split('\n').filter((l) => !/^sources:|^ +- /.test(l))
+    expect(lines(headOf(p.kb_diff.after))).toEqual(lines(headOf(`${head}---\n`)))
+    expect(p.kb_diff.after).toMatch(/- "docs\/a\.md"\n +- task:/)
+    expect(p.kb_diff.after.endsWith('---\n甲\n\n丙\n')).toBe(true)
+    const mine = await e.roleCall(CURATOR, 'GET', `/v1/suggestions/${p.id}`)
+    expect(mine.body.data.content.kb_diff).toEqual({ tier: 'internal', path: ID })
+    const done = await approveKb(e, p.id, { fingerprint: await fingerprintKb(e, p.id) })
+    expect([done.status, readBrain(e, `${ID}.md`)]).toEqual([200, p.kb_diff.after])
+  })
+
+  test('append：密钥、两种一起写、新条目、坏日期都不行', async () => {
+    const e = await withNote(noteDoc('甲\n', NOTE))
+    const send = async (kb_diff: object) => {
+      const r = await e.roleCall(CURATOR, 'POST', '/v1/suggestions', {
+        kind: 'kb_diff',
+        kb_diff,
+        why: '补',
+      })
+      return r.body.error?.code
+    }
+    const before = seq(e)
+    const fake = ['ghp', 'Zq8RtV2mXk9LpW4sYb7NcD3fGh6JkT1aQe5U'].join('_')
+    expect(await send(add(['docs/a.md'], fake))).toBe('secret_detected')
+    expect(await send({ ...add(['docs/a.md']), path: 'internal/none' })).toBe('not_found')
+    expect(await send(add(['docs/a.md'], ' \n'))).toBe('validation_failed')
+    for (const bad of [
+      { ...add(['docs/a.md']), edits: [{ find: '甲', replace: '乙' }] },
+      { path: ID, append: { sources: ['docs/a.md'] } },
+      { path: ID, append: { text: '乙', verified_on: '2026-02-30' } },
+      { path: ID, append: { text: '乙', title: '换' } },
+    ])
+      expect(await send(bad)).toBe('invalid_arguments')
+    expect(seq(e)).toBe(before)
+  })
+
+  test('本人批准写进去的能作保；改写那次提交、说明与标记都留着，也不再算', async () => {
+    const e = await setup()
+    const base = noteDoc('甲\n', { ...NOTE, title: '底稿' })
+    const id = (await propose(e, { path: 'internal/base', after: base })).p.id
+    const done = await approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })
+    expect(done.status).toBe(200)
+    const citing = { path: ID, after: noteDoc('乙\n', { ...NOTE, sources: ['internal/base'] }) }
+    expect((await propose(e, citing)).p.lane).toEqual({ auto: true })
+    put(e, 'internal/base.md', base.replace('甲\n', '改过的\n'))
+    const dir = brainOf(e)
+    const last = async () => (await git(dir, ['log', '-1', '--format=%an%n%B'])).stdout
+    const was = await last()
+    for (const args of [
+      ['add', '-A'],
+      [
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.test',
+        'commit',
+        '-q',
+        '--amend',
+        '--no-edit',
+      ],
+    ])
+      expect((await git(dir, args)).code).toBe(0)
+    expect([await last(), was.includes(id)]).toEqual([was, true])
+    expect((await propose(e, citing, { why: '再提' })).p.lane).toEqual({
+      auto: false,
+      reasons: ['no_reliable_source'],
+    })
   })
 
   test('知识库还没有提交：没有已有条目可比，照样能判', async () => {

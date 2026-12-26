@@ -295,6 +295,10 @@ export async function readTrustedEntriesAt(
   return ok({ entries: entriesAfter(view.data, null, null), paths })
 }
 
+/** 提交里这个技能的文件数没有超限；超限的技能整个读不到。 */
+export const skillFolderFits = (tree: readonly TreeEntry[], root: string): boolean =>
+  checkSkillFolderSize(skillCount(tree, root)).ok
+
 /** 技能文件夹里的文件数（提交里，含名字不合规的文件，与工作区枚举一致）。 */
 const skillCount = (tree: readonly TreeEntry[], root: string) =>
   tree.filter((e) => e.type !== 'tree' && e.path.startsWith(`${root}/`)).length

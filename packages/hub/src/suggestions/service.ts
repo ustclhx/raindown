@@ -423,11 +423,12 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
   ): Promise<Result<SuggestionsCreateData>> {
     if (!caller.principal.can.includes('kb_propose')) return noKbCapability()
     // 提议、显示、写入用同一份清洗后的文字（去掉不可见字符、规范化）。
-    const { path, edits } = req.kb_diff
+    const { path, edits, append } = req.kb_diff
+    const change = edits ? { edits } : append ? { append } : undefined
     let text = req.kb_diff.after ?? ''
     let from: string | undefined
-    if (edits !== undefined) {
-      const edited = await editedTextFor(kbDeps, caller.principal, path, edits)
+    if (change !== undefined) {
+      const edited = await editedTextFor(kbDeps, caller.principal, path, change)
       if (!edited.ok) return edited
       text = edited.data.after
       from = edited.data.commit
@@ -436,7 +437,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     const why = sanitizeExternal(req.why)
     const secretFields = (
       [
-        [edits === undefined ? 'kb_diff.after' : 'kb_diff.edits', after],
+        [`kb_diff.${edits ? 'edits' : append ? 'append' : 'after'}`, after],
         ['why', why],
       ] as const
     ).filter(([, v]) => containsSpecSecret(v, registeredSecrets))
@@ -566,7 +567,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
           after,
           after_digest: createHash('sha256').update(after, 'utf8').digest('hex'),
         },
-        ...(edits === undefined ? {} : { by_edits: true as const }),
+        ...(change === undefined ? {} : { by_edits: true as const }),
         why,
         touches: touchesOf(facts.tier),
         target: facts.path,
