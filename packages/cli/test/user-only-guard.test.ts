@@ -107,6 +107,7 @@ const SAMPLES: Record<string, Record<string, string>> = {
   task_evidence_recheck: { id: 't_guard' },
   suggestion_approve: { id: 'sg-0123456789ab', fingerprint: '0'.repeat(64) },
   suggestion_reject: { id: 'sg-0123456789ab' },
+  kb_revert: { id: 'sg-0123456789ab', kind: 'wrong' },
   kb_auto_status: {},
   kb_auto_on: {},
   kb_auto_off: {},
@@ -368,6 +369,7 @@ describe('本人专用守卫', () => {
       suggestion_approve: ['suggestions-approve'],
       suggestion_reject: ['suggestions-reject'],
       // 自动生效的开关（add-knowledge-evolution D5）。
+      kb_revert: ['suggestions-revert'],
       kb_auto_status: ['auto-apply-show'],
       kb_auto_on: ['auto-apply-set'],
       kb_auto_off: ['auto-apply-set'],
@@ -420,6 +422,7 @@ describe('本人专用守卫', () => {
         'task-evidence-recheck',
         'suggestions-approve',
         'suggestions-reject',
+        'suggestions-revert',
         'auto-apply-show',
         'auto-apply-set',
         'reports-daily',

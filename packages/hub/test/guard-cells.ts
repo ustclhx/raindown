@@ -257,6 +257,8 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
       `/v1/suggestions/${caller === 'user' ? await h.suggested() : await oneSuggestion(h)}/reject`,
       { reason: '已处理' },
     ),
+  'suggestions-revert': async (h) =>
+    post(`/v1/suggestions/${await oneSuggestion(h)}/revert`, { kind: 'wrong' }),
   'auto-apply-show': async () => ({ path: '/v1/knowledge/auto-apply' }),
   // 本来就没开，关一次不改变什么。
   'auto-apply-set': async () => post('/v1/knowledge/auto-apply', { state: 'off' }),

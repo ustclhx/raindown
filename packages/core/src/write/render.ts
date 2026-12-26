@@ -74,6 +74,7 @@ export const LOG_OPS = [
   'write',
   'remove',
   'approve',
+  'revert',
   'research',
   'owner-change',
   'sync',

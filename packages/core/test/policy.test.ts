@@ -1467,6 +1467,7 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
       ['raindown suggestion approve sg-0123456789ab --fingerprint abc', 'suggestion.decide'],
       ['raindown suggestion reject sg-0123456789ab --reason 不做', 'suggestion.decide'],
       ['raindown kb auto on', 'suggestion.decide'],
+      ['raindown kb revert sg-0123456789ab --kind wrong', 'suggestion.decide'],
       ['raindown --json kb auto off', 'suggestion.decide'],
       ['npx raindown --actor user suggestion approve sg-0123456789ab', 'suggestion.decide'],
     ]
@@ -1483,6 +1484,7 @@ describe('交付任务的策略识别（add-delivery-tasks D13）', () => {
     expect(GUARDED_ACTIONS).toContain('suggestion.decide')
     expect(RAINDOWN_TOOL_ACTIONS.suggestion_approve).toBe('suggestion.decide')
     expect(RAINDOWN_TOOL_ACTIONS.suggestion_reject).toBe('suggestion.decide')
+    expect(RAINDOWN_TOOL_ACTIONS.kb_revert).toBe('suggestion.decide')
     expect(RAINDOWN_TOOL_ACTIONS.kb_auto_on).toBe('suggestion.decide')
     expect(RAINDOWN_TOOL_ACTIONS.kb_auto_off).toBe('suggestion.decide')
     // 看建议是只读的，不产生动作。

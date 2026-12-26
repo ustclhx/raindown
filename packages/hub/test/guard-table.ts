@@ -167,6 +167,8 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'suggestions-show': row('200', F, F, SD, F, '200', F, U),
   'suggestions-approve': row('200', UO, UO, SD, F, F, F, U),
   'suggestions-reject': row('200', UO, UO, SD, F, F, F, U),
+  // 退回（add-knowledge-evolution D7）：只给本人；本人那格拿的是还没生效的建议，退回真正生效的见 kb-revert.test.ts。
+  'suggestions-revert': row('409 conflict', UO, UO, SD, F, F, F, U),
   // 自动生效的开关（add-knowledge-evolution D5）：只给本人。
   'auto-apply-show': row('200', UO, UO, SD, F, F, F, U),
   'auto-apply-set': row('200', UO, UO, SD, F, F, F, U),

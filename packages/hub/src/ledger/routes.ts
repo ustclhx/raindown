@@ -101,6 +101,7 @@ const USER_ONLY_WHAT: Partial<Record<EndpointName, string>> = {
   'sources-probe': '再探一次',
   'suggestions-approve': '批准建议',
   'suggestions-reject': '驳回建议',
+  'suggestions-revert': '退回知识修改',
   'auto-apply-show': '看自动生效的状态',
   'auto-apply-set': '开关自动生效',
 }

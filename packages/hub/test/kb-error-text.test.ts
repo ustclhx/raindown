@@ -23,6 +23,7 @@ const SOURCES = [
   'packages/core/src/kb/schema.ts',
   'packages/hub/src/suggestions/kb-diff.ts',
   'packages/hub/src/suggestions/auto.ts',
+  'packages/hub/src/suggestions/revert.ts',
   'packages/hub/src/suggestions/service.ts',
 ]
 
@@ -40,6 +41,7 @@ const NOT_FROM_WEB: Record<string, string> = {
   secret_suspected: '提建议时的密钥检查（角色）',
   unauthorized: '网页先查会话，没登录不会走到服务',
   invalid_field: '校验问题里的码（逐项红字），不是顶层错误',
+  kb_not_restorable: '退回时没恢复的原因，记进建议的 revert.reason，不作为错误返回',
   // 页面自己先处理、另有说法的：
   entry_changed: '修改页按打开时的摘要核对，换成最新内容并保留草稿',
 }

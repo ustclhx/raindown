@@ -181,6 +181,8 @@ export interface SuggestionFilter {
   by?: string | undefined
   state?: SuggestionRecord['state'] | undefined
   lane?: 'auto' | undefined
+  /** 只要退回已记下、文件还没有恢复结果的。 */
+  unfinishedRevert?: true | undefined
 }
 
 export interface AppendOptions {
@@ -495,6 +497,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   autoApplyStatus(now: Date): AutoApplyStatus
   /** 自动生效现在开着时，最近一次开启的事件序号；没开着为 null。 */
   autoApplyOnSince(): number | null
+  /** 把这一条以"内容有误"退回之后，最近 30 天自动生效几条、其中内容有误几条。 */
+  autoApplyIfWrong(id: string, now: Date): { applied: number; wrong: number }
   /** 这个角色在这个项目里还没处理的建议条数（每角色每项目最多 20 条，D13）。 */
   countPendingSuggestions(workspace: string, by: string): number
   /** 某一天入账的日报（add-observations-and-triage D16，第 8 节补的读入口，取自投影 `daily_reports`）；没有为 null。 */
@@ -3770,6 +3774,7 @@ function createStore(
         where.push('lane = ?')
         params.push(filter.lane)
       }
+      if (filter.unfinishedRevert) where.push('reverted IS NOT NULL AND restored IS NULL')
       return all<SuggestionRow>(
         `SELECT ${SUGGESTION_COLUMNS} FROM suggestions${where.length ? ` WHERE ${where.join(' AND ')}` : ''}
          ORDER BY created_seq DESC`,
@@ -3777,6 +3782,7 @@ function createStore(
       ).map(suggestionRecord)
     },
     autoApplyStatus: (now) => autoApply.status(now),
+    autoApplyIfWrong: (id, now) => autoApply.recent(Number.MAX_SAFE_INTEGER, now.toISOString(), id),
     autoApplyOnSince() {
       const last = autoApply.lastSwitch(Number.MAX_SAFE_INTEGER)
       return last?.payload.state === 'on' ? last.seq : null

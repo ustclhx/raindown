@@ -30,6 +30,7 @@ import {
   put,
   readBrain,
   research,
+  researches,
   review,
   TASKER,
 } from './kb-diff-fixtures.ts'
@@ -362,8 +363,7 @@ describe('外部调研的引用与来源标记', () => {
 
   test('引用太多外部调研：能读外部内容的角色（标记已有 role: 一项）列 8 条被拒、说明最多还能引用 7 条；7 条成功、via 恰好 8 项', async () => {
     const e = await setup()
-    const ids: string[] = []
-    for (let i = 0; i < 8; i++) ids.push(await research(e, `0123456789a${i}`))
+    const ids = await researches(e, 8)
     const eight = await proposeKb(
       e,
       FR,

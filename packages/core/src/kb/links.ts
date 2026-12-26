@@ -187,10 +187,17 @@ export const isResearchSource = (value: string): boolean => {
   return isResearchId(s) || (s.endsWith('.md') && isResearchId(s.slice(0, -3)))
 }
 
-/** 这条出处指的是不是条目 `id`：标识、带 `.md` 的写法都算；`id` 是技能时，文件夹里的文件也算。 */
+/**
+ * 这条出处指的是不是条目 `id`：标识、带 `.md` 的写法都算；`id` 是技能时，文件夹里的文件也算。
+ * 技能里的文件扩展名是标识的一部分：`skills/x/a.md` 自己就是一个标识，不是 `skills/x/a` 的另一种写法。
+ */
 export const sourcePointsAt = (value: string, id: string): boolean => {
   const s = value.trim()
-  return s === id || s === `${id}.md` || (id.startsWith('skills/') && s.startsWith(`${id}/`))
+  return (
+    s === id ||
+    (s === `${id}.md` && classifyEntryId(s) === null) ||
+    (id.startsWith('skills/') && s.startsWith(`${id}/`))
+  )
 }
 
 /** 公开视图用：去掉 `sources` 里的外部调研标识，其余项与顺序不变（D7）。 */

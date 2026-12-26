@@ -56,9 +56,10 @@ export const COMMAND_ACTION_MAPPINGS: readonly CommandActionMapping[] = [
   // 批准或驳回角色提的建议（add-observations-and-triage D13）：替使用者做决定。list、show 是只读命令，不算。
   { prefix: ['raindown', 'suggestion', 'approve'], action: 'suggestion.decide' },
   { prefix: ['raindown', 'suggestion', 'reject'], action: 'suggestion.decide' },
-  // 自动生效的开关（add-knowledge-evolution D5）：同样是替使用者做决定；status 只读，不算。
+  // 自动生效的开关与退回（add-knowledge-evolution D5、D7）：同样是替使用者做决定；status 只读，不算。
   { prefix: ['raindown', 'kb', 'auto', 'on'], action: 'suggestion.decide' },
   { prefix: ['raindown', 'kb', 'auto', 'off'], action: 'suggestion.decide' },
+  { prefix: ['raindown', 'kb', 'revert'], action: 'suggestion.decide' },
   // 管理命令：中枢、token、策略、守护进程、MCP 服务、节点与初始化（raindown secrets 已映射为受保护的 secrets）。
   { prefix: ['raindown', 'hub'], action: 'raindown.admin' },
   { prefix: ['raindown', 'policy'], action: 'raindown.admin' },
@@ -142,6 +143,7 @@ export const RAINDOWN_TOOL_ACTIONS: Readonly<Record<string, string>> = {
   suggestion_reject: 'suggestion.decide',
   kb_auto_on: 'suggestion.decide',
   kb_auto_off: 'suggestion.decide',
+  kb_revert: 'suggestion.decide',
 }
 
 /**

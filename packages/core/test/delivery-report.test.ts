@@ -363,6 +363,7 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       'sources-show',
       'suggestions-approve',
       'suggestions-reject',
+      'suggestions-revert',
       'task-evidence-recheck',
       'tasks-accept',
       'tasks-handoff',

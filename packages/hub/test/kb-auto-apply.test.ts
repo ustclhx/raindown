@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { copyFileSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  type AutoApplyStatus,
   type Caller,
   describeAutoApply,
   git,
@@ -15,18 +12,44 @@ import {
   ok,
   raindownPaths,
   searchIndex,
-  suggestionDigest,
   suggestionShowOp,
   withWriteLock,
 } from '@raindown/core'
-import { internalHeaderOf } from '../../core/test/helpers.ts'
 import { startInbox } from '../src/inbox/index.ts'
-import { type EventInput, type LedgerStore, runHub } from '../src/index.ts'
+import { runHub } from '../src/index.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
 import type { KbApproveHubPoint } from '../src/suggestions/kb-diff.ts'
 import { suggestionItemId } from '../src/suggestions/service.ts'
 import { MemoryChannel, specOf } from './channel-fixtures.ts'
-import { WS } from './delivery-fixtures.ts'
+import {
+  accepted,
+  applied,
+  autoLines,
+  body,
+  cleanup,
+  closers,
+  code,
+  DAY,
+  ev,
+  FILE,
+  ID,
+  judged,
+  killedAt,
+  lastCommit,
+  more,
+  noteDoc,
+  opened,
+  propose,
+  reject,
+  revert,
+  rights,
+  setup,
+  signedOnPlatform,
+  status,
+  turn,
+  typesOf,
+  user,
+} from './kb-auto-fixtures.ts'
 import {
   approveKb,
   approveLines,
@@ -35,20 +58,17 @@ import {
   CURATOR,
   commitBrain,
   commits,
-  doc,
   fingerprintKb,
   HELPER,
   head,
   type KbEnv,
-  type KbEnvOptions,
-  kbEnv,
   ledgerState,
   put,
   readBrain,
   restart,
   review,
 } from './kb-diff-fixtures.ts'
-import { must, platformAnswerOf, stepClock } from './ledger-helpers.ts'
+import { must, stepClock } from './ledger-helpers.ts'
 
 /**
  * 自动写入、停机恢复、试判与开关（add-knowledge-evolution D5、D6；knowledge-evolution"先试判再开启"
@@ -61,168 +81,7 @@ import { must, platformAnswerOf, stepClock } from './ledger-helpers.ts'
 // 每条都要跑好几次 git 和密钥扫描，机器忙时五秒不够。
 setDefaultTimeout(30_000)
 
-const envs: KbEnv[] = []
-const closers: (() => void)[] = []
-afterEach(() => {
-  for (const c of closers.splice(0)) c()
-  for (const e of envs.splice(0)) e.cleanup()
-})
-
-const ID = 'internal/paging'
-const FILE = `${ID}.md`
-const NOTE = { title: '列表翻页会漏最后一条', summary: '多取一条' }
-const noteDoc = (body: string, over: Record<string, unknown> = {}) =>
-  doc(internalHeaderOf('note', { workspace: WS, ...NOTE, ...over }), body)
-const sha = (t: string) => createHash('sha256').update(t).digest('hex')
-const DAY = 86_400_000
-const user = { actor: 'user' }
-
-async function setup(clock = stepClock(), service: KbEnvOptions['service'] = {}) {
-  const e = await kbEnv({ clock, service })
-  envs.push(e)
-  put(e, FILE, noteDoc('甲\n'))
-  await commitBrain(e)
-  return e
-}
-
-/** 一张本人签收过的任务，能给补充作保。 */
-async function accepted(e: KbEnv) {
-  const v = await e.verifying()
-  const r = await e.post(`/v1/tasks/${v.task.id}/accept`, { submission_id: v.submissionId })
-  if (r.status !== 200) throw new Error(JSON.stringify(r.body))
-  return v.task.id
-}
-
-/** 一张在平台上签收过的任务：能作保，本人还能撤回。 */
-async function signedOnPlatform(e: KbEnv) {
-  const task = await e.create({ assignee: 'bot' })
-  const claimed = await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/claim`, {})
-  await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/report`, {
-    claim_id: claimed.body.data.claim.claim_id,
-    status: 'ready',
-    summary: '写好了',
-    fields: { output: '见共享文档' },
-  })
-  const q = e.delivery.signOffQuestions()[0]
-  if (!q) throw new Error('没有要签收的')
-  const accept = { kind: 'accept' } as const
-  must(e.delivery.applyPlatformSignOff(q, accept, platformAnswerOf(e.store, task.id)))
-  const takeBack = async () => {
-    const r = await e.post(`/v1/tasks/${task.id}/return`, {
-      submission_id: q.submission_id,
-      reason: '数字不对',
-    })
-    expect(r.status).toBe(200)
-  }
-  return { source: `task:${task.id}`, takeBack }
-}
-
-// ---------- 直接写账本的试判样本 ----------
-
-const sg = (n: number) => `sg-${n.toString(16).padStart(12, '0')}`
-const ev = (type: string, payload: unknown, workspace: string | null = WS): EventInput =>
-  ({ type, payload, ...(workspace === null ? {} : { workspace }) }) as unknown as EventInput
-function sample(n: number, same = n): EventInput {
-  const after = `第 ${same} 条\n`
-  const path = `internal/sample-${same}`
-  const content = {
-    workspace: WS,
-    by: 'curator',
-    kind: 'kb_diff' as const,
-    kb_diff: { tier: 'internal' as const, path, base: null, after, after_digest: sha(after) },
-    why: '写下来',
-    touches: ['other' as const],
-    target: path,
-  }
-  return ev('suggestion.created', {
-    id: sg(n),
-    ...content,
-    lane: { auto: true },
-    digest: suggestionDigest(content),
-  })
-}
-const effect = (n: number, same = n) => ({
-  id: sg(n),
-  fingerprint: 'b'.repeat(64),
-  effect: {
-    kind: 'kb_diff',
-    path: `internal/sample-${same}`,
-    commit: 'c'.repeat(40),
-    after_digest: sha(`第 ${same} 条\n`),
-  },
-})
-type Verdict = 'right' | 'wrong' | 'not_needed'
-/** 提一条并当场裁决。 */
-function judged(store: LedgerStore, n: number, verdict: Verdict, o = { counted: true, same: n }) {
-  must(store.append(sample(n, o.same), { actor: 'role:curator' }))
-  must(
-    store.appendMany(
-      [
-        verdict === 'right'
-          ? ev('suggestion.approved', effect(n, o.same))
-          : ev('suggestion.rejected', { id: sg(n) }),
-        ev('suggestion.judged', {
-          id: sg(n),
-          verdict,
-          counted: verdict === 'not_needed' ? false : o.counted,
-        }),
-      ],
-      user,
-    ),
-  )
-}
-function rights(store: LedgerStore, from: number, count: number) {
-  for (let n = from; n < from + count; n++) judged(store, n, 'right')
-}
-const revert = (store: LedgerStore, n: number, kind: 'wrong' | 'not_needed') =>
-  must(store.append(ev('suggestion.reverted', { id: sg(n), kind }), user))
-/** 开着的时候自动生效一条。 */
-function applied(store: LedgerStore, n: number) {
-  must(store.append(sample(n), { actor: 'role:curator' }))
-  must(store.append(ev('suggestion.auto_approved', effect(n)), { actor: 'hub' }))
-}
-
-const status = async (e: KbEnv): Promise<AutoApplyStatus> =>
-  (await e.call('GET', '/v1/knowledge/auto-apply')).body.data.auto_apply
-const turn = (e: KbEnv, state: 'on' | 'off') =>
-  e.call('POST', '/v1/knowledge/auto-apply', { state })
-/** 判满 50 条后由本人开启。 */
-async function opened(clock = stepClock(), service: KbEnvOptions['service'] = {}) {
-  const e = await setup(clock, service)
-  const source = `task:${await accepted(e)}`
-  rights(e.store, 1, 50)
-  const r = await turn(e, 'on')
-  if (r.status !== 200) throw new Error(JSON.stringify(r.body))
-  return { e, source }
-}
-
-const body = (kb_diff: object, over: object = {}) => ({
-  kind: 'kb_diff',
-  kb_diff,
-  why: '记下来',
-  ...over,
-})
-const more = (source: string, text = '乙') =>
-  body({ path: ID, append: { text, sources: [source] } })
-async function propose(e: KbEnv, req: object) {
-  const r = await e.roleCall(CURATOR, 'POST', '/v1/suggestions', req)
-  if (r.status !== 201) throw new Error(r.text)
-  return r.body.data.suggestion as { id: string; state: string; auto?: true }
-}
-const typesOf = (store: LedgerStore, id: string) =>
-  store
-    .eventsAfter(0, {}, 100_000)
-    .filter((x) => x.type.startsWith('suggestion.') && (x.payload as { id: string }).id === id)
-    .map((x) => [x.type, x.actor])
-const lastCommit = async (e: KbEnv) =>
-  (await git(brainOf(e), ['log', '-1', '--format=%an%n%B'])).stdout.trim().split('\n')
-const reject = (e: KbEnv, id: string, over: object = {}) =>
-  e.call('POST', `/v1/suggestions/${id}/reject`, over)
-const code = (r: { body: { error?: { code?: string } } }) => r.body.error?.code
-const autoLines = (e: KbEnv, id: string) =>
-  readBrain(e, 'log.md')
-    .split('\n')
-    .filter((l) => l.includes(` approve 自动 ${id} `)).length
+afterEach(cleanup)
 
 const rebuiltSame = async (e: KbEnv) => {
   const before = await status(e)
@@ -444,40 +303,43 @@ describe('自动写入', () => {
     expect(await review(e, s.id)).toMatchObject({ state: 'ready', auto: 'before_on' })
   })
 
-  test('有没提交的改动：正在改同一个文件、恰好和提议相同、index.md、log.md、只在暂存区，都原样保留、留给本人', async () => {
-    const { e, source } = await opened()
-    const orig = readBrain(e, FILE)
-    const base = await head(e)
-    // 先看一眼提议的全文，再把它原样放进工作区。
-    await turn(e, 'off')
-    const probe = await propose(e, more(source, '探'))
-    const offered = e.store.getSuggestion(probe.id)?.payload
-    const want = offered?.kind === 'kb_diff' ? offered.kb_diff.after : ''
-    expect(want).toContain('探')
-    expect((await reject(e, probe.id, { verdict: 'not_needed' })).status).toBe(200)
-    rights(e.store, 100, 50)
-    await turn(e, 'on')
-    const cases: [string, string, string, boolean][] = [
-      ['改了同一个文件', FILE, `${orig}我正在写\n`, false],
-      ['恰好和提议相同', FILE, want, false],
-      ['改了索引', 'index.md', `${readBrain(e, 'index.md')}手改\n`, false],
-      ['改了日志', 'log.md', `${readBrain(e, 'log.md')}手改\n`, false],
-      ['改动已暂存', FILE, `${orig}暂存的\n`, true],
-    ]
-    for (const [name, path, text, staged] of cases) {
+  const dirtyCases: [name: string, path: string, text: (old: string, want: string) => string][] = [
+    ['改了同一个文件', FILE, (old) => `${old}我正在写\n`],
+    ['恰好和提议相同', FILE, (_, want) => want],
+    ['改了索引', 'index.md', (old) => `${old}手改\n`],
+    ['改了日志', 'log.md', (old) => `${old}手改\n`],
+    ['改动已暂存', FILE, (old) => `${old}暂存的\n`],
+  ]
+  for (const [name, path, change] of dirtyCases) {
+    test(`有没提交的改动（${name}）：原样保留、留给本人`, async () => {
+      const e = await setup()
+      const source = `task:${await accepted(e)}`
+      let want = ''
+      if (name === '恰好和提议相同') {
+        // 开启之前先看一眼提议的全文，再把它原样放进工作区。
+        const probe = await propose(e, more(source, '探'))
+        const offered = e.store.getSuggestion(probe.id)?.payload
+        want = offered?.kind === 'kb_diff' ? offered.kb_diff.after : ''
+        expect(want).toContain('探')
+        expect((await reject(e, probe.id, { verdict: 'not_needed' })).status).toBe(200)
+      }
+      rights(e.store, 1, 50)
+      expect((await turn(e, 'on')).status).toBe(200)
+      const staged = name === '改动已暂存'
+      const base = await head(e)
       const old = readBrain(e, path)
+      const text = change(old, want)
       put(e, path, text)
       if (staged) await git(brainOf(e), ['add', '--', path])
       const s = await propose(e, more(source, '探'))
       const state = await brainState(e)
-      expect([name, s.state, readBrain(e, path) === text, state.dirty, state.staged]).toEqual([
-        name,
+      expect([s.state, readBrain(e, path) === text, state.dirty, state.staged]).toEqual([
         'pending',
         true,
         [path],
         staged ? [path] : [],
       ])
-      expect([name, await head(e)]).toEqual([name, base])
+      expect(await head(e)).toBe(base)
       expect(await review(e, s.id)).toMatchObject({ auto: 'uncommitted_changes' })
       expect(ledgerState(e.store, s.id).inbox).toBe('open')
       await git(brainOf(e), ['reset', '-q'])
@@ -485,14 +347,12 @@ describe('自动写入', () => {
       // 改动撤掉以后也不会再试。
       expect(e.store.getSuggestion(s.id)?.state).toBe('pending')
       expect(await review(e, s.id)).toMatchObject({ auto: 'not_finished' })
-      await reject(e, s.id, { verdict: 'not_needed' })
-    }
-  })
+    })
+  }
 
   test('两份建议抢同一个文件：先写的生效，后一份基线变了，留给本人', async () => {
     const { e, source } = await opened()
     const another = `task:${await accepted(e)}`
-    const third = `task:${await accepted(e)}`
     const before = await commits(e)
     const [a, b] = await Promise.all([
       propose(e, more(source, '乙')),
@@ -510,7 +370,10 @@ describe('自动写入', () => {
         auto: 'base_changed',
       })
     }
-    // 明确造出"提出后又被改过"：等锁的时候别的提交先进去。
+  })
+
+  test('等锁的时候本人先提交了同一个文件：基线变了，不写，留给本人', async () => {
+    const { e, source } = await opened()
     let first = true
     e.crash.checked = () => {
       const pendingNow = e.store.listSuggestions({ state: 'pending', lane: 'auto' })
@@ -534,7 +397,7 @@ describe('自动写入', () => {
     }
     const s = await propose(
       e,
-      body({ path: ID, append: { text: '戊', sources: [third] } }, { why: '晚到' }),
+      body({ path: ID, append: { text: '戊', sources: [source] } }, { why: '晚到' }),
     )
     delete e.crash.checked
     expect([first, s.state, (await review(e, s.id)).state]).toEqual([
@@ -600,8 +463,8 @@ describe('自动写入', () => {
     expect(await review(e, s?.id ?? '')).toMatchObject({ state: 'ready', auto: 'before_on' })
   })
 
-  test('检查都过了、还没落笔时撤回唯一的签收，或收回角色的权限：不写，留给本人；本人批准照写，不算样本', async () => {
-    for (const act of ['出处', '权限'] as const) {
+  for (const act of ['出处', '权限'] as const) {
+    test(`检查都过了、还没落笔时${act === '出处' ? '撤回唯一的签收' : '收回角色的权限'}：不写，留给本人`, async () => {
       const { e } = await opened(stepClock(), { platformSignOff: () => true })
       const signed = await signedOnPlatform(e)
       const role = join(e.home, 'config', 'principals', 'curator.yaml')
@@ -619,7 +482,10 @@ describe('自动写入', () => {
       expect((await review(e, s.id)) as object).toMatchObject({
         auto: act === '出处' ? 'rules_failed' : 'proposer_invalid',
       })
-    }
+    })
+  }
+
+  test('本人批准的检查都过了、还没落笔时撤回唯一的签收：照写，不算样本', async () => {
     const e = await setup(stepClock(), { platformSignOff: () => true })
     const signed = await signedOnPlatform(e)
     const s = await propose(e, more(signed.source))
@@ -657,13 +523,19 @@ describe('本人的保证只看本人写的和批的', () => {
     return e.store.getSuggestion(s.id)?.payload as { lane?: { auto: boolean; reasons?: string[] } }
   }
 
-  test('批准过的能作保；又被自动补充就不能；退回那次提交之后也不能', async () => {
+  test('没批准过的不能作保，批准过的能', async () => {
     const e = await setup()
     const source = `task:${await accepted(e)}`
     expect((await relies(e, 'a')).lane?.reasons).toEqual(['no_reliable_source'])
     const first = await propose(e, more(source))
     await approveKb(e, first.id, { fingerprint: await fingerprintKb(e, first.id) })
     expect((await relies(e, 'b')).lane).toEqual({ auto: true })
+  })
+
+  test('批准过、又被自动补充就不能作保；退回那次提交之后也不能', async () => {
+    const e = await setup()
+    const first = await propose(e, more(`task:${await accepted(e)}`))
+    await approveKb(e, first.id, { fingerprint: await fingerprintKb(e, first.id) })
     const approvedText = readBrain(e, FILE)
     rights(e.store, 1, 50)
     await turn(e, 'on')
@@ -686,20 +558,9 @@ describe('停机', () => {
   async function crashed(point: KbApproveHubPoint, text = '乙') {
     const { e, source } = await opened()
     const before = await commits(e)
-    e.store.close()
-    const signal = await new Promise<string | null>((done) => {
-      const child = spawn(process.execPath, [join(import.meta.dir, 'kb-auto-crash.ts')], {
-        env: {
-          ...process.env,
-          HOME_DIR: e.home,
-          LEDGER: e.ledgerPath,
-          ROLE: 'curator',
-          POINT: point,
-          BODY: JSON.stringify(more(source, text)),
-        },
-        stdio: ['ignore', 'ignore', 'inherit'],
-      })
-      child.on('exit', (_code, sig) => done(sig))
+    const signal = await killedAt(e, point, {
+      ROLE: 'curator',
+      BODY: JSON.stringify(more(source, text)),
     })
     expect(signal).toBe('SIGKILL')
     const { store, service } = await restart(e, closers)
@@ -768,36 +629,35 @@ describe('停机', () => {
     })
   }
 
-  test('已提交还没记账时关开关、批准、驳回、取代：都先补记为自动生效', async () => {
-    const acts = ['off', 'approve', 'reject', 'replace'] as const
-    await Promise.all(
-      acts.map(async (act) => {
-        const { e, source, store, service, id } = await crashed('committed')
-        const fp = 'a'.repeat(64)
-        const p = await loadPrincipal(e.home, 'curator')
-        if (!p.ok) throw new Error('没有角色')
-        const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
-        const r = await {
-          off: () => service.setAutoApply({ state: 'off' }),
-          approve: () => service.approve(id, { fingerprint: fp }),
-          reject: () => service.reject(id, { verdict: 'wrong' }),
-          replace: () =>
-            service.create(caller, { ...more(source, '换'), replaces: id }, async () => ok(caller)),
-        }[act]()
-        expect([act, r.ok ? 'ok' : r.error.code]).toEqual([
-          act,
-          act === 'off' ? 'ok' : 'suggestion_closed',
-        ])
-        expect([act, store.getSuggestion(id)?.decided_by]).toEqual([act, 'hub'])
-        const types = store.eventsAfter(0, {}, 100_000).map((x) => x.type)
-        expect(types).not.toContain('suggestion.rejected')
-        if (act === 'off')
-          expect(types.indexOf('suggestion.auto_approved')).toBeLessThan(
-            types.lastIndexOf('knowledge.auto_apply'),
-          )
-      }),
-    )
-  })
+  for (const [act, doing] of [
+    ['off', '关开关'],
+    ['approve', '批准'],
+    ['reject', '驳回'],
+    ['replace', '取代'],
+  ] as const) {
+    test(`已提交还没记账时${doing}：先补记为自动生效`, async () => {
+      const { e, source, store, service, id } = await crashed('committed')
+      const fp = 'a'.repeat(64)
+      const p = await loadPrincipal(e.home, 'curator')
+      if (!p.ok) throw new Error('没有角色')
+      const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
+      const r = await {
+        off: () => service.setAutoApply({ state: 'off' }),
+        approve: () => service.approve(id, { fingerprint: fp }),
+        reject: () => service.reject(id, { verdict: 'wrong' }),
+        replace: () =>
+          service.create(caller, { ...more(source, '换'), replaces: id }, async () => ok(caller)),
+      }[act]()
+      expect(r.ok ? 'ok' : r.error.code).toBe(act === 'off' ? 'ok' : 'suggestion_closed')
+      expect(store.getSuggestion(id)?.decided_by).toBe('hub')
+      const types = store.eventsAfter(0, {}, 100_000).map((x) => x.type)
+      expect(types).not.toContain('suggestion.rejected')
+      if (act === 'off')
+        expect(types.indexOf('suggestion.auto_approved')).toBeLessThan(
+          types.lastIndexOf('knowledge.auto_apply'),
+        )
+    })
+  }
 
   test('真正的中枢启动：监听起来时已经补记好', async () => {
     const { e, store, id } = await crashed('committed')
@@ -847,56 +707,50 @@ describe('停机', () => {
     if (r.code !== 0) throw new Error('改写失败')
   }
 
-  test('标记、作者、标题、日志有一处和别处矛盾：这一条不能批、驳，不记成谁写的；别的照样自动写入', async () => {
-    const approve = (m: string) => m.replace('Raindown-Auto', 'Raindown-Approval')
-    const title = (m: string) => m.replace(/^auto: /, 'approve(user): ')
-    const cases: Record<string, Parameters<typeof amend>[1]> = {
-      只换标记: { message: approve },
-      只换作者: { author: 'Raindown (user)' },
-      只换标题: { message: title },
-      只换日志: { log: 'user' },
-      只剩日志是自动: { author: 'Raindown (user)', message: (m) => title(approve(m)) },
-      指纹不对: { message: (m) => m.replace(/[0-9a-f]{64}$/, '0'.repeat(64)) },
-    }
-    await Promise.all(
-      Object.entries(cases).map(async ([name, change]) => {
-        const { e, store, service, id, shown } = await crashed('committed')
-        await amend(e, change)
-        must(await service.settle())
-        const now = await shown()
-        expect([name, now?.state, now?.fingerprint]).toEqual([name, 'history_mismatch', undefined])
-        const p = await loadPrincipal(e.home, 'curator')
-        if (!p.ok) throw new Error('没有角色')
-        const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
-        const fp = kbMark({ act: 'auto', id, ref: 'a'.repeat(64) }).slice(-64)
-        const tries = [
-          await service.approve(id, { fingerprint: fp }),
-          await service.reject(id, { verdict: 'wrong' }),
-        ]
-        expect(tries.map((r) => (r.ok ? null : r.error.details))).toEqual(
-          tries.map(() => ({ reason: 'history_mismatch' })),
-        )
-        expect(store.getSuggestion(id)?.state).toBe('pending')
-        // 只冻结这一条。
-        const source = `task:${store.listTasks({}).find((t) => t.status === 'done')?.id}`
-        const other = must(
-          await service.create(
-            caller,
-            body({
-              path: 'internal/another',
-              after: noteDoc('另一条\n', { title: '另一条', sources: [source] }),
-            }),
-            async () => ok(caller),
-          ),
-        )
-        expect([name, other.suggestion.state, other.suggestion.auto]).toEqual([
-          name,
-          'approved',
-          true,
-        ])
-      }),
-    )
-  })
+  const asApproval = (m: string) => m.replace('Raindown-Auto', 'Raindown-Approval')
+  const asUserTitle = (m: string) => m.replace(/^auto: /, 'approve(user): ')
+  const contradictions: Record<string, Parameters<typeof amend>[1]> = {
+    只换标记: { message: asApproval },
+    只换作者: { author: 'Raindown (user)' },
+    只换标题: { message: asUserTitle },
+    只换日志: { log: 'user' },
+    只剩日志是自动: { author: 'Raindown (user)', message: (m) => asUserTitle(asApproval(m)) },
+    指纹不对: { message: (m) => m.replace(/[0-9a-f]{64}$/, '0'.repeat(64)) },
+  }
+  for (const [name, change] of Object.entries(contradictions)) {
+    test(`提交和别处矛盾（${name}）：这一条不能批、驳，不记成谁写的；别的照样自动写入`, async () => {
+      const { e, store, service, id, shown } = await crashed('committed')
+      await amend(e, change)
+      must(await service.settle())
+      const now = await shown()
+      expect([now?.state, now?.fingerprint]).toEqual(['history_mismatch', undefined])
+      const p = await loadPrincipal(e.home, 'curator')
+      if (!p.ok) throw new Error('没有角色')
+      const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
+      const fp = kbMark({ act: 'auto', id, ref: 'a'.repeat(64) }).slice(-64)
+      const tries = [
+        await service.approve(id, { fingerprint: fp }),
+        await service.reject(id, { verdict: 'wrong' }),
+      ]
+      expect(tries.map((r) => (r.ok ? null : r.error.details))).toEqual(
+        tries.map(() => ({ reason: 'history_mismatch' })),
+      )
+      expect(store.getSuggestion(id)?.state).toBe('pending')
+      // 只冻结这一条。
+      const source = `task:${store.listTasks({}).find((t) => t.status === 'done')?.id}`
+      const other = must(
+        await service.create(
+          caller,
+          body({
+            path: 'internal/another',
+            after: noteDoc('另一条\n', { title: '另一条', sources: [source] }),
+          }),
+          async () => ok(caller),
+        ),
+      )
+      expect([other.suggestion.state, other.suggestion.auto]).toEqual(['approved', true])
+    })
+  }
 
   test('开启之前提的，历史里却有它的自动标记：不可能是自动写的，不补记', async () => {
     const e = await setup()
