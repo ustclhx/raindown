@@ -36,6 +36,7 @@ import {
   proposedKb,
   put,
   readBrain,
+  research,
 } from './kb-diff-fixtures.ts'
 import { must, stepClock } from './ledger-helpers.ts'
 import { formTo, uiEnv, unescapeHtml } from './ui-fixtures.ts'
@@ -277,6 +278,36 @@ describe('建议页', () => {
     const { html, text } = await open(page(id))
     expect(has(html, 'data-revert="restored"', 'data-applied-by="user"')).toEqual([true, true])
     expect([text.includes('当时是你批准的'), text.includes('自动生效的')]).toEqual([true, false])
+  })
+
+  test('没恢复的原因照实写在页面上：外部调研引用着新条目、原来的头部写坏了；补充被引用照样恢复', async () => {
+    const { e, source } = await opened()
+    const { u, open } = await web(e)
+    const fresh = 'internal/fresh'
+    const made = await propose(
+      e,
+      body({ path: fresh, after: noteDoc('新写的\n', { title: '新的', sources: [source] }) }),
+    )
+    const rid = await research(e, '0123456789ab', undefined, [fresh, ID])
+    await u.post(`${page(made.id)}/revert`, { verdict: 'not_needed' })
+    const cited = await open(page(made.id))
+    expect(cited.html).toContain('data-revert="not_restored"')
+    expect(cited.text).toContain(`别的条目引用着它，所以没有删：外部调研 ${rid}`)
+
+    const old = readBrain(e, FILE)
+    const added = await propose(e, more(source))
+    await u.post(`${page(added.id)}/revert`, { verdict: 'wrong' })
+    expect((await open(page(added.id))).html).toContain('data-revert="restored"')
+    expect(readBrain(e, FILE)).toBe(old)
+
+    put(e, `${NORM}.md`, normDoc(3).replace('version: 3', 'version: ['))
+    await commitBrain(e)
+    const id = await proposedKb(e, CURATOR, NORM, normDoc(4))
+    expect((await approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })).status).toBe(200)
+    await u.post(`${page(id)}/revert`, { verdict: 'wrong' })
+    const broken = await open(page(id))
+    expect(broken.html).toContain('data-revert="not_restored"')
+    expect(broken.text).toContain('开头那一段的格式写坏了，读不出来')
   })
 
   test('退到错得太多：当场写明自动生效停用了和原因，知识页也写着', async () => {
