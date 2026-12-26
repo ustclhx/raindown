@@ -3,10 +3,15 @@ import { resolve } from 'node:path'
 import { z } from 'zod'
 import { HubClient } from '../daemon/client.ts'
 import { researchWriteInput } from '../kb/research-input.ts'
-import type { suggestionsCreateData } from '../ledger/observation-protocol.ts'
+import {
+  kbDiffAppend,
+  kbDiffEdits,
+  type suggestionsCreateData,
+} from '../ledger/observation-protocol.ts'
 import type { KbResearchWriteData } from '../ledger/protocol.ts'
 import { CAPABILITY_TOOLS } from '../principals/types.ts'
 import { fail, ok } from '../result.ts'
+import type { KbAppend, KbEdit } from '../write/edits.ts'
 import { type KnowledgeWriteReceipt, writeKnowledge } from '../write/knowledge.ts'
 import { removeResearch, writeResearch } from '../write/research.ts'
 import { defineOperation, requireUser } from './operation.ts'
@@ -33,10 +38,12 @@ export const kbProposeOp = defineOperation({
       description:
         '要改的条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>；一份只改一个文件',
     }),
-    after: z
-      .string()
-      .max(65_536)
-      .meta({ description: '改完后的完整文件内容（含头部）；规范不超过 4 KiB，其余不超过 64 KiB' }),
+    after: z.string().max(65_536).optional().meta({
+      description:
+        '改完后的完整文件内容（含头部），新建时用；规范不超过 4 KiB，其余不超过 64 KiB；与 edits、append 三选一',
+    }),
+    edits: kbDiffEdits.optional(),
+    append: kbDiffAppend.optional(),
     why: z.string().max(4000).meta({ description: '为什么要这样改' }),
     from_task: z.string().max(200).optional().meta({ description: '出自哪张任务' }),
     replaces: z
@@ -47,20 +54,35 @@ export const kbProposeOp = defineOperation({
   }),
   roleParams: {
     path: 'norms/<名>、internal/<名>、skills/<名>（即 SKILL.md）或 skills/<名>/<文件>',
-    after: '改完后的完整文件（含头部），不是差异；规范不超过 4 KiB，其余不超过 64 KiB',
+    after: '新建时写完整文件（含头部）；规范不超过 4 KiB，其余不超过 64 KiB',
+    edits: '按顺序逐字替换',
+    append: '补在文末；sources、aliases 只写新增的',
     why: '',
     from_task: '出自哪张任务',
     replaces: '取代自己哪一份还没处理的修改（编号）',
   },
   roleOnly: true,
   run: async (
-    input: { path: string; after: string; why: string; from_task?: string; replaces?: string },
+    input: {
+      path: string
+      after?: string
+      edits?: KbEdit[]
+      append?: KbAppend
+      why: string
+      from_task?: string
+      replaces?: string
+    },
     ctx,
   ) => {
-    const { path, after, ...rest } = input
+    const { path, after, edits, append, ...rest } = input
     return new HubClient(ctx).request('suggestions-create', {
       kind: 'kb_diff',
-      kb_diff: { path, after },
+      kb_diff: {
+        path,
+        ...(after === undefined ? {} : { after }),
+        ...(edits === undefined ? {} : { edits }),
+        ...(append === undefined ? {} : { append }),
+      },
       ...rest,
     })
   },

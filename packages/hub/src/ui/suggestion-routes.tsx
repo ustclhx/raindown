@@ -340,7 +340,10 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
             created: review.current === null,
           }
         : null,
-      after: out(content.kb_diff.after).split('\n').map(visibleControls).join('\n'),
+      after: out(content.kb_diff.after ?? '')
+        .split('\n')
+        .map(visibleControls)
+        .join('\n'),
       measure:
         tierKind === 'internal' && review && review.state !== 'unavailable'
           ? await measureChangeOf({
@@ -348,7 +351,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
               path: content.kb_diff.path,
               workspace: d.suggestion.workspace,
               current: currentHeader?.ok ? currentHeader.data.data : null,
-              after: content.kb_diff.after,
+              after: content.kb_diff.after ?? '',
               out,
             })
           : null,

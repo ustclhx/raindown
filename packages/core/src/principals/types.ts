@@ -105,7 +105,8 @@ export const CAPABILITY_TOOLS = {
   },
   kb_propose: {
     tool: 'kb_propose',
-    description: '提一份对规范、技能或内部知识的修改，使用者批准后才写入；一份只改一个文件',
+    description:
+      '提一份对规范、技能或内部知识的修改，使用者批准后才写入；一份只改一个文件。after、edits、append 选一个：补充用 append，改原文用 edits，新建才用 after 写全文',
   },
   kb_research: {
     tool: 'kb_research',

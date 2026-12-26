@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
-import { measureSchema } from '@raindown/core'
-import { isMap, parseDocument, stringify } from 'yaml'
+import { measureSchema, rewriteHeader, splitKbText } from '@raindown/core'
+import { stringify } from 'yaml'
 import type { FormValues } from './forms.ts'
 import { formValue } from './forms.ts'
 
@@ -480,39 +480,13 @@ export function kbFileOf(
   }
   if (current && before) keepUntouched(managed, current, FIELDS_OF, v, before)
   const next = merge(current, managed)
-  // 只改正文时，头部连注释、空行和引号都保留。改字段时只碰变化的节点。
-  const parts =
-    original &&
-    /^(\uFEFF?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))([\s\S]*)$/.exec(original)
+  // 头部只碰变化的几项，其余连注释、空行和引号都保留。
+  const parts = original ? splitKbText(original) : null
   if (current && parts) {
-    const [, start, yaml = '', end = '', oldBody = ''] = parts
+    const { open, yaml, close: end, body: oldBody } = parts
     const body = lf(oldBody) === lf(v.body) ? oldBody : bodyOf(v.body)
     const close = end.endsWith('\n') || !body ? end : `${end}\n`
-    if (isDeepStrictEqual({ ...next }, current)) return start + yaml + close + body
-    const doc = parseDocument(yaml)
-    for (const key of Object.keys(managed)) {
-      if (isDeepStrictEqual(current[key], next[key])) continue
-      if (next[key] === undefined) doc.delete(key)
-      else if (isMap(doc.get(key, true)) && isRecord(current[key]) && isRecord(next[key])) {
-        // 改一项不重写同级其他项，保留手写顺序及各项注释。
-        const update = (
-          path: string[],
-          old: Record<string, unknown>,
-          value: Record<string, unknown>,
-        ) => {
-          for (const k of new Set([...Object.keys(old), ...Object.keys(value)])) {
-            if (isDeepStrictEqual(old[k], value[k])) continue
-            const at = [...path, k]
-            if (value[k] === undefined) doc.deleteIn(at)
-            else if (isMap(doc.getIn(at, true)) && isRecord(old[k]) && isRecord(value[k]))
-              update(at, old[k], value[k])
-            else doc.setIn(at, value[k])
-          }
-        }
-        update([key], current[key], next[key])
-      } else doc.set(key, next[key])
-    }
-    return start + doc.toString({ lineWidth: 0 }).replace(/\n$/, '') + close + body
+    return open + rewriteHeader(yaml, current, next) + close + body
   }
   return `---\n${stringify(next)}---\n${bodyOf(v.body)}`
 }
