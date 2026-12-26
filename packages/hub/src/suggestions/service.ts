@@ -422,14 +422,15 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     if (!caller.principal.can.includes('kb_propose')) return noKbCapability()
     // 提议、显示、写入用同一份清洗后的文字（去掉不可见字符、规范化）。
     const { path, edits } = req.kb_diff
-    let after = sanitizeExternal(req.kb_diff.after ?? '')
+    let text = req.kb_diff.after ?? ''
     let from: string | undefined
     if (edits !== undefined) {
       const edited = await editedTextFor(kbDeps, caller.principal, path, edits)
       if (!edited.ok) return edited
-      after = sanitizeExternal(edited.data.after)
+      text = edited.data.after
       from = edited.data.commit
     }
+    const after = sanitizeExternal(text)
     const why = sanitizeExternal(req.why)
     const secretFields = (
       [
