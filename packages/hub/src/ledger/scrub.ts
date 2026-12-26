@@ -1,4 +1,5 @@
 import {
+  AUTO_APPLY_REASON_MAX,
   clipText,
   DECISION_TEXT_MAX,
   DIFF_STAT_MAX,
@@ -102,8 +103,9 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   'task.accepted': [['note']],
   // 换手留言（add-role-claims D17）：接手的人会在任务说明里看到。
   'task.handed_off': [['note']],
-  // 知识演进（add-knowledge-evolution D2、D7）：检索的原话、退回的理由。
+  // 知识演进（add-knowledge-evolution D2、D5、D7）：检索的原话、开关的原因、退回的理由。
   'kb.missed': [['query']],
+  'knowledge.auto_apply': [['reason']],
   'suggestion.reverted': [['note']],
 }
 
@@ -151,6 +153,7 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
   'task.accepted': { note: DECISION_TEXT_MAX },
   'task.handed_off': { note: HANDOFF_NOTE_MAX },
   'kb.missed': { query: KB_MISSED_QUERY_MAX },
+  'knowledge.auto_apply': { reason: AUTO_APPLY_REASON_MAX },
   'suggestion.reverted': { note: SUGGESTION_REJECT_REASON_MAX },
 }
 

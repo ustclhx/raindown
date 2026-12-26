@@ -17127,35 +17127,26 @@
                             "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
                           },
                           "payload": {
-                            "anyOf": [
+                            "oneOf": [
                               {
                                 "type": "object",
                                 "properties": {
                                   "state": {
                                     "type": "string",
-                                    "const": "on"
+                                    "enum": [
+                                      "on",
+                                      "off"
+                                    ]
                                   },
                                   "by": {
                                     "type": "string",
                                     "const": "user"
-                                  }
-                                },
-                                "required": [
-                                  "state",
-                                  "by"
-                                ],
-                                "additionalProperties": false
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "state": {
-                                    "type": "string",
-                                    "const": "off"
                                   },
-                                  "by": {
+                                  "reason": {
+                                    "description": "本人附的原因；可以不写",
                                     "type": "string",
-                                    "const": "user"
+                                    "minLength": 1,
+                                    "maxLength": 500
                                   }
                                 },
                                 "required": [
@@ -38682,35 +38673,26 @@
                         "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
                       },
                       "payload": {
-                        "anyOf": [
+                        "oneOf": [
                           {
                             "type": "object",
                             "properties": {
                               "state": {
                                 "type": "string",
-                                "const": "on"
+                                "enum": [
+                                  "on",
+                                  "off"
+                                ]
                               },
                               "by": {
                                 "type": "string",
                                 "const": "user"
-                              }
-                            },
-                            "required": [
-                              "state",
-                              "by"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "state": {
-                                "type": "string",
-                                "const": "off"
                               },
-                              "by": {
+                              "reason": {
+                                "description": "本人附的原因；可以不写",
                                 "type": "string",
-                                "const": "user"
+                                "minLength": 1,
+                                "maxLength": 500
                               }
                             },
                             "required": [

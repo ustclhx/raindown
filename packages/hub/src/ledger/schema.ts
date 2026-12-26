@@ -157,6 +157,15 @@ CREATE TABLE IF NOT EXISTS suggestions (
 CREATE INDEX IF NOT EXISTS suggestions_pending ON suggestions (workspace, by_role, state, created_seq);
 `
 
+/** 和 `suggestions` 的新列一起加的索引：旧库里在升级重放的同一个事务里建，失败时一起回滚；不需要升级的库打开时建。 */
+export const KB_MISSED_INDEX_DDL = `
+-- 搜不到（add-knowledge-evolution D2）：同一读者同一查询一天只记一次，由索引保证。
+CREATE UNIQUE INDEX IF NOT EXISTS events_kb_missed ON events
+  (json_extract(payload_json, '$.reader'), json_extract(payload_json, '$.query'),
+   json_extract(payload_json, '$.day'))
+  WHERE type = 'kb.missed';
+`
+
 /** 约束或列改过的投影表与新定义里才有的写法：打开账本时表定义里找不到它，就按新定义重建（迁移计划）。 */
 export const CONSTRAINT_UPGRADE_TABLES: ReadonlyArray<{ table: ProjectionTable; marker: string }> =
   [
@@ -455,12 +464,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS events_outcome_tallied ON events
 CREATE UNIQUE INDEX IF NOT EXISTS events_outcome_judged ON events
   (json_extract(payload_json, '$.record'))
   WHERE type = 'outcome.judged';
-
--- 搜不到（add-knowledge-evolution D2）：同一读者同一查询一天只记一次，由索引保证。
-CREATE UNIQUE INDEX IF NOT EXISTS events_kb_missed ON events
-  (json_extract(payload_json, '$.reader'), json_extract(payload_json, '$.query'),
-   json_extract(payload_json, '$.day'))
-  WHERE type = 'kb.missed';
 
 -- 成效投影：由 outcome.fixed / outcome.judged 派生，可由事件重建。同一决策同时只有一份在测（部分唯一索引）。
 CREATE TABLE IF NOT EXISTS outcomes (

@@ -56,14 +56,19 @@ export const kbMissedPayload = z
 
 export const AUTO_APPLY_REASON_MAX = 500
 
+const autoApplyReason = z.string().min(1).max(AUTO_APPLY_REASON_MAX)
+
 export const knowledgeAutoApplyPayload = z
-  .union([
-    z.strictObject({ state: z.literal('on'), by: z.literal('user') }),
-    z.strictObject({ state: z.literal('off'), by: z.literal('user') }),
+  .discriminatedUnion('by', [
+    z.strictObject({
+      state: z.enum(['on', 'off']),
+      by: z.literal('user'),
+      reason: autoApplyReason.optional().meta({ description: '本人附的原因；可以不写' }),
+    }),
     z.strictObject({
       state: z.literal('off'),
       by: z.literal('hub'),
-      reason: z.string().min(1).max(AUTO_APPLY_REASON_MAX).meta({ description: '停用的原因' }),
+      reason: autoApplyReason.meta({ description: '停用的原因' }),
     }),
   ])
   .meta({ description: '自动生效的开启与停用；只有本人能开启，没有这种事件时是试判' })

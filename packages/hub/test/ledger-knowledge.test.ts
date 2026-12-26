@@ -200,6 +200,15 @@ describe('旧数据目录升级', () => {
       db.close()
     }
   }
+  /** 全部表、索引、触发器的定义。 */
+  const definitions = async (path: string) => {
+    const db = await openDatabase(path)
+    try {
+      return db.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name').all()
+    } finally {
+      db.close()
+    }
+  }
   const ddlOf = async (path: string) => {
     const db = await openDatabase(path)
     try {
@@ -306,16 +315,32 @@ describe('旧数据目录升级', () => {
     expect(store.getSuggestion(id)).toMatchObject({ state: 'approved', decided_by: 'user' })
   })
 
-  test('重放失败：整体回滚，表与数据都不变，账本打不开', async () => {
+  test('重放中断：表、索引与数据都不变，账本打不开；中断消除后重开就升级好', async () => {
     const path = fixture()
-    const db = await openDatabase(path)
-    db.prepare(
-      'INSERT INTO events (ts, type, workspace, actor, payload_json) VALUES (?, ?, ?, ?, ?)',
-    ).run('2026-12-21T00:00:00.000Z', 'suggestion.rejected', WS, 'user', `{"id":"${sg(99)}"}`)
-    db.close()
-    const before = [await ddlOf(path), await oldRows(path)]
+    const sql = async (text: string) => {
+      const db = await openDatabase(path)
+      db.exec(text)
+      db.close()
+    }
+    await sql(
+      "CREATE TRIGGER stop_replay BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT, '中断'); END",
+    )
+    const before = [await definitions(path), await oldRows(path)]
     await expect(openLedger(path)).rejects.toThrow('账本升级失败')
-    expect([await ddlOf(path), await oldRows(path)]).toEqual(before)
+    expect([await definitions(path), await oldRows(path)]).toEqual(before)
+
+    await sql('DROP TRIGGER stop_replay')
+    const store = await openLedger(path)
+    must(store.append(missed(), hub))
+    expect(refused(store, [missed()], hub)).toBe('duplicate_event')
+    store.close()
+    expect(await oldRows(path)).toEqual(before[1] as Awaited<ReturnType<typeof oldRows>>)
+    // 升级好的库与新建的库定义相同。
+    const fresh = join(path, '..', 'fresh.db')
+    ;(await openLedger(fresh)).close()
+    const names = async (p: string) =>
+      ((await definitions(p)) as { type: string; name: string }[]).map((d) => `${d.type} ${d.name}`)
+    expect(await names(path)).toEqual(await names(fresh))
   })
 })
 
@@ -482,6 +507,29 @@ describe('不合规的事件：整批回滚，账本序号不变', () => {
     must(store.append(OFF, user))
     const byHub = ev('knowledge.auto_apply', { state: 'on', by: 'hub' }, null)
     expect(refused(store, [byHub], hub)).toBe('invalid_event')
+  })
+
+  test('本人开关可以附原因：先脱敏再截断，重放后不变；中枢停用必须写原因', async () => {
+    const { store } = await ledger()
+    const by = (state: string, reason: string) =>
+      ev('knowledge.auto_apply', { state, by: 'user', reason }, null)
+    const token = `ghp_${'a1B2'.repeat(9)}`
+    must(store.append(by('on', '判满了，先开着'), user))
+    must(store.append(by('off', `暂时停用 ${token}`), user))
+    must(store.append(ON, user))
+    must(store.append(by('off', `${'停'.repeat(490)} ${token}`), user))
+    const reasons = store
+      .eventsAfter(0)
+      .flatMap((e) => (e.type === 'knowledge.auto_apply' ? [e.payload.reason] : []))
+    expect(reasons.slice(0, 3)).toEqual(['判满了，先开着', expect.any(String), undefined])
+    expect(reasons[1]).toMatch(/^暂时停用 \[REDACTED/)
+    expect(reasons[3]).toHaveLength(500)
+    expect(JSON.stringify(reasons)).not.toContain('a1B2')
+    rebuiltSame(store)
+    must(store.append(ON, user))
+    const silent = ev('knowledge.auto_apply', { state: 'off', by: 'hub' }, null)
+    expect(refused(store, [silent], hub)).toBe('invalid_event')
+    expect(refused(store, [by('off', '')], user)).toBe('invalid_event')
   })
 })
 

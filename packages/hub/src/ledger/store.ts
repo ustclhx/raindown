@@ -111,6 +111,7 @@ import { indexTaskPrs } from './pr-index.ts'
 import {
   CLAIMS_AND_SUBMISSIONS_DDL,
   CONSTRAINT_UPGRADE_TABLES,
+  KB_MISSED_INDEX_DDL,
   LEDGER_COLUMN_MIGRATIONS,
   LEDGER_DDL,
   PROJECTION_KEYS,
@@ -653,8 +654,16 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
   const hadPrIndex = db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_prs'")
     .get()
+  // 约束改过的投影表（add-observations-and-triage 迁移计划）：旧库里表定义找不到新约束才重建。
+  const needsUpgrade = () =>
+    CONSTRAINT_UPGRADE_TABLES.some(({ table, marker }) => {
+      const row = db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get(table) as { sql: string } | undefined
+      return !row?.sql.includes(marker)
+    })
   // 建表与回填在一个事务中完成，升级中断后不会留下貌似已初始化的空索引。
-  db.transaction(() => {
+  const outdated = db.transaction(() => {
     db.exec(LEDGER_DDL)
     migrateColumns(db)
     if (!hadPrIndex) {
@@ -670,13 +679,9 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
         after = rows.at(-1)?.seq ?? after
       }
     }
-  })
-  // 约束改过的投影表（add-observations-and-triage 迁移计划）：旧库里表定义找不到新约束才重建。
-  const outdated = CONSTRAINT_UPGRADE_TABLES.some(({ table, marker }) => {
-    const row = db
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
-      .get(table) as { sql: string } | undefined
-    return !row?.sql.includes(marker)
+    const old = needsUpgrade()
+    if (!old) db.exec(KB_MISSED_INDEX_DDL)
+    return old
   })
   const store = createStore(db, opts)
   if (outdated) {
@@ -3272,6 +3277,7 @@ function createStore(
         for (const { table } of CONSTRAINT_UPGRADE_TABLES) run(`DROP TABLE ${table}`)
         db.exec(CLAIMS_AND_SUBMISSIONS_DDL)
         db.exec(SUGGESTIONS_DDL)
+        db.exec(KB_MISSED_INDEX_DDL)
         replayProjections()
         for (const { table, keys, cols, rows } of soft) {
           const update = db.prepare(
