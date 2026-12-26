@@ -30,12 +30,20 @@
 ## ADDED Requirements
 
 ### Requirement: 被取代的内容
-内部知识 SHALL 能用 `superseded_by` 写明被哪一条取代。写入时 MUST 核对：目标是存在的内部知识、规范或技能，不是自己，和本条属于同一个项目（或都是全局），自己没有被取代；决策写了 `superseded_by` 时 `status` MUST 是 `superseded`。写了 `superseded_by` 的条目和 `status: superseded` 的决策算不现行：检索、目录、项目简报、任务说明里都没有它们；按标识 `kb_get` 仍能读到，并看得出被谁取代；网页知识页仍列出并标"已被取代"。
+内部知识 SHALL 能用 `superseded_by` 写明被哪一条取代。写入时 MUST 核对：目标是存在的内部知识、规范或技能，不是自己，和本条属于同一个项目（或都是全局），顺着取代关系走不会绕回自己；角色提差异时，目标不存在与它看不到 MUST 是同一句。批准一份差异时 SHALL 按当时的提交再核对一次，已提交、待补记的批准不重核。决策写了 `superseded_by` 时 `status` MUST 是 `superseded`。写了 `superseded_by` 的条目和 `status: superseded` 的决策算不现行：检索、目录、项目简报、项目资源列表、受管区块、任务说明里都没有它们；按标识 `kb_get` 仍能读到，标 `superseded: true`，并写被谁取代；不是本人的读者看不到那一条时 MUST NOT 给出它的标识，也不说明是不存在还是看不到；网页知识页仍列出并标"已被取代"。
 
 #### Scenario: 旧规矩被新规矩取代
 - **WHEN** 笔记 A 写了 `superseded_by: internal/b`，两条都含"浏览器任务派给谁"，角色检索这句话
 - **THEN** 只返回 B；`kb_get` 读 A 能读到全文和 `superseded_by`
 
 #### Scenario: 指向不合适的条目
-- **WHEN** 本人分别把 `superseded_by` 写成不存在的标识、自己、另一个项目的条目、一条已被取代的条目
-- **THEN** 都返回 `validation_failed` 并写明是哪一种，`brain/` 没有提交
+- **WHEN** 本人分别把 `superseded_by` 写成不存在的标识、自己、另一个项目的条目、一条最终被本条取代的条目
+- **THEN** 都返回 `validation_failed` 并写明是哪一种，`brain/` 没有提交；角色提同样的前三种，"不存在"和"另一个项目"的返回逐字节相同
+
+#### Scenario: 取代它的条目后来换了项目
+- **WHEN** 资源 A 写着被 B 取代，之后本人把 B 转到 `ws/other`，只能进 `ws/demo` 的角色读 A、按 `superseded_by` 字段查询
+- **THEN** 读到 A 带 `superseded: true`、没有 B 的标识；字段查询返回 `invalid_filter`；巡检对本人报断链
+
+#### Scenario: 等批期间取代它的条目没了
+- **WHEN** 一份写了 `superseded_by: internal/b` 的差异待批，本人删掉 `internal/b` 后点批准
+- **THEN** 返回 `validation_failed` 并说明原因，`brain/` 没有新提交，建议仍待批
