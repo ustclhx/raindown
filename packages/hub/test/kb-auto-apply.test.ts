@@ -365,7 +365,6 @@ describe('自动写入', () => {
   test('两份建议抢同一个文件：先写的生效，后一份基线变了，留给本人', async () => {
     const { e, source } = await opened()
     const another = `task:${await accepted(e)}`
-    const third = `task:${await accepted(e)}`
     const before = await commits(e)
     const [a, b] = await Promise.all([
       propose(e, more(source, '乙')),
@@ -383,7 +382,10 @@ describe('自动写入', () => {
         auto: 'base_changed',
       })
     }
-    // 明确造出"提出后又被改过"：等锁的时候别的提交先进去。
+  })
+
+  test('等锁的时候本人先提交了同一个文件：基线变了，不写，留给本人', async () => {
+    const { e, source } = await opened()
     let first = true
     e.crash.checked = () => {
       const pendingNow = e.store.listSuggestions({ state: 'pending', lane: 'auto' })
@@ -407,7 +409,7 @@ describe('自动写入', () => {
     }
     const s = await propose(
       e,
-      body({ path: ID, append: { text: '戊', sources: [third] } }, { why: '晚到' }),
+      body({ path: ID, append: { text: '戊', sources: [source] } }, { why: '晚到' }),
     )
     delete e.crash.checked
     expect([first, s.state, (await review(e, s.id)).state]).toEqual([
@@ -473,8 +475,8 @@ describe('自动写入', () => {
     expect(await review(e, s?.id ?? '')).toMatchObject({ state: 'ready', auto: 'before_on' })
   })
 
-  test('检查都过了、还没落笔时撤回唯一的签收，或收回角色的权限：不写，留给本人；本人批准照写，不算样本', async () => {
-    for (const act of ['出处', '权限'] as const) {
+  for (const act of ['出处', '权限'] as const) {
+    test(`检查都过了、还没落笔时${act === '出处' ? '撤回唯一的签收' : '收回角色的权限'}：不写，留给本人`, async () => {
       const { e } = await opened(stepClock(), { platformSignOff: () => true })
       const signed = await signedOnPlatform(e)
       const role = join(e.home, 'config', 'principals', 'curator.yaml')
@@ -492,7 +494,10 @@ describe('自动写入', () => {
       expect((await review(e, s.id)) as object).toMatchObject({
         auto: act === '出处' ? 'rules_failed' : 'proposer_invalid',
       })
-    }
+    })
+  }
+
+  test('本人批准的检查都过了、还没落笔时撤回唯一的签收：照写，不算样本', async () => {
     const e = await setup(stepClock(), { platformSignOff: () => true })
     const signed = await signedOnPlatform(e)
     const s = await propose(e, more(signed.source))
@@ -530,13 +535,19 @@ describe('本人的保证只看本人写的和批的', () => {
     return e.store.getSuggestion(s.id)?.payload as { lane?: { auto: boolean; reasons?: string[] } }
   }
 
-  test('批准过的能作保；又被自动补充就不能；退回那次提交之后也不能', async () => {
+  test('没批准过的不能作保，批准过的能', async () => {
     const e = await setup()
     const source = `task:${await accepted(e)}`
     expect((await relies(e, 'a')).lane?.reasons).toEqual(['no_reliable_source'])
     const first = await propose(e, more(source))
     await approveKb(e, first.id, { fingerprint: await fingerprintKb(e, first.id) })
     expect((await relies(e, 'b')).lane).toEqual({ auto: true })
+  })
+
+  test('批准过、又被自动补充就不能作保；退回那次提交之后也不能', async () => {
+    const e = await setup()
+    const first = await propose(e, more(`task:${await accepted(e)}`))
+    await approveKb(e, first.id, { fingerprint: await fingerprintKb(e, first.id) })
     const approvedText = readBrain(e, FILE)
     rights(e.store, 1, 50)
     await turn(e, 'on')
@@ -709,22 +720,27 @@ describe('停机', () => {
     if (r.code !== 0) throw new Error('改写失败')
   }
 
-  /** 停机后把那次提交改得自相矛盾：这一条不能批、驳，不记成谁写的；别的照样自动写入。 */
-  async function contradicted(cases: Record<string, Parameters<typeof amend>[1]>) {
-    // 只停机一次，每种矛盾都从停机时的那次提交改起。
-    const { e, store, service, id, shown } = await crashed('committed')
-    const written = await head(e)
-    const p = await loadPrincipal(e.home, 'curator')
-    if (!p.ok) throw new Error('没有角色')
-    const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
-    const source = `task:${store.listTasks({}).find((t) => t.status === 'done')?.id}`
-    const fp = kbMark({ act: 'auto', id, ref: 'a'.repeat(64) }).slice(-64)
-    for (const [n, [name, change]] of Object.entries(cases).entries()) {
-      expect((await git(brainOf(e), ['reset', '-q', '--hard', written])).code).toBe(0)
+  const asApproval = (m: string) => m.replace('Raindown-Auto', 'Raindown-Approval')
+  const asUserTitle = (m: string) => m.replace(/^auto: /, 'approve(user): ')
+  const contradictions: Record<string, Parameters<typeof amend>[1]> = {
+    只换标记: { message: asApproval },
+    只换作者: { author: 'Raindown (user)' },
+    只换标题: { message: asUserTitle },
+    只换日志: { log: 'user' },
+    只剩日志是自动: { author: 'Raindown (user)', message: (m) => asUserTitle(asApproval(m)) },
+    指纹不对: { message: (m) => m.replace(/[0-9a-f]{64}$/, '0'.repeat(64)) },
+  }
+  for (const [name, change] of Object.entries(contradictions)) {
+    test(`提交和别处矛盾（${name}）：这一条不能批、驳，不记成谁写的；别的照样自动写入`, async () => {
+      const { e, store, service, id, shown } = await crashed('committed')
       await amend(e, change)
       must(await service.settle())
       const now = await shown()
-      expect([name, now?.state, now?.fingerprint]).toEqual([name, 'history_mismatch', undefined])
+      expect([now?.state, now?.fingerprint]).toEqual(['history_mismatch', undefined])
+      const p = await loadPrincipal(e.home, 'curator')
+      if (!p.ok) throw new Error('没有角色')
+      const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
+      const fp = kbMark({ act: 'auto', id, ref: 'a'.repeat(64) }).slice(-64)
       const tries = [
         await service.approve(id, { fingerprint: fp }),
         await service.reject(id, { verdict: 'wrong' }),
@@ -734,39 +750,20 @@ describe('停机', () => {
       )
       expect(store.getSuggestion(id)?.state).toBe('pending')
       // 只冻结这一条。
+      const source = `task:${store.listTasks({}).find((t) => t.status === 'done')?.id}`
       const other = must(
         await service.create(
           caller,
           body({
-            path: `internal/another-${n}`,
+            path: 'internal/another',
             after: noteDoc('另一条\n', { title: '另一条', sources: [source] }),
           }),
           async () => ok(caller),
         ),
       )
-      expect([name, other.suggestion.state, other.suggestion.auto]).toEqual([
-        name,
-        'approved',
-        true,
-      ])
-    }
+      expect([other.suggestion.state, other.suggestion.auto]).toEqual(['approved', true])
+    })
   }
-  const asApproval = (m: string) => m.replace('Raindown-Auto', 'Raindown-Approval')
-  const asUserTitle = (m: string) => m.replace(/^auto: /, 'approve(user): ')
-
-  test('标记、作者、标题只有一处和别处矛盾：这一条不能批、驳，不记成谁写的；别的照样自动写入', () =>
-    contradicted({
-      只换标记: { message: asApproval },
-      只换作者: { author: 'Raindown (user)' },
-      只换标题: { message: asUserTitle },
-    }))
-
-  test('日志和别处矛盾、指纹不对：这一条不能批、驳，不记成谁写的；别的照样自动写入', () =>
-    contradicted({
-      只换日志: { log: 'user' },
-      只剩日志是自动: { author: 'Raindown (user)', message: (m) => asUserTitle(asApproval(m)) },
-      指纹不对: { message: (m) => m.replace(/[0-9a-f]{64}$/, '0'.repeat(64)) },
-    }))
 
   test('开启之前提的，历史里却有它的自动标记：不可能是自动写的，不补记', async () => {
     const e = await setup()

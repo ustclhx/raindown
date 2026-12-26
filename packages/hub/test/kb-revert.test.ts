@@ -130,14 +130,18 @@ describe('能恢复', () => {
     expect(said[0]).toContain('已退回')
   })
 
-  test('退回本人批准的新条目：删掉文件，索引里也没有了；规范的版本加 1、正文回到之前', async () => {
+  test('退回本人批准的新条目：删掉文件，索引里也没有了', async () => {
     const e = await setup()
     const note = await approved(e, NEW, fresh())
     expect(readBrain(e, 'index.md')).toContain(NEW)
     expect(reasonOf(await revert(e, note, { kind: 'not_needed' }))).toEqual(['restored', undefined])
     expect(existsSync(join(brainOf(e), `${NEW}.md`))).toBe(false)
     expect(readBrain(e, 'index.md')).not.toContain(NEW)
+    expect((await brainState(e)).dirty).toEqual([])
+  })
 
+  test('退回本人批准的规范：版本加 1、正文回到之前', async () => {
+    const e = await setup()
     put(e, `${NORM}.md`, normDoc(3, '原来的\n'))
     await commitBrain(e)
     const norm = await approved(e, NORM, normDoc(4, '改过的\n'))
