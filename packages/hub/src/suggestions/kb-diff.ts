@@ -4,6 +4,7 @@ import {
   checkKbProposal,
   classifyEntryId,
   type ExitReader,
+  editKbEntry,
   externalExit,
   fail,
   findKbApproval,
@@ -11,6 +12,7 @@ import {
   KB_DIFF_TOUCH,
   type KbApprovePoint,
   type KbDiffRecord,
+  type KbPartial,
   kbDiffFingerprint,
   kbDiffPath,
   type kbDiffReview,
@@ -78,6 +80,8 @@ export interface KbProposalFacts {
   workspace: string
   base: string | null
   research: string[]
+  /** 以上都按哪个提交读的；仓库还没有提交时为 null。 */
+  commit: string | null
 }
 
 /**
@@ -90,19 +94,20 @@ export async function checkKbProposalFor(
   path: string,
   after: string,
   fromTaskExternal: boolean,
+  /** 全文是从哪个提交改出来的；缺省当前提交。 */
+  from?: string,
 ): Promise<Result<KbProposalFacts>> {
   const tier = tierOfPath(path)
-  if (tier === null) {
-    return fail(
-      'usage',
-      'invalid_path',
-      '路径要是规范、内部知识或技能里一个文件的条目标识（外部调研、旧格式与保留名都不行）',
-    )
-  }
-  const opts = deps.git ? { git: deps.git } : {}
+  if (tier === null) return badPath()
+  const git = deps.git ? { git: deps.git } : {}
   // 先推导项目：范围外与不存在同一个回复，再往下校验全文（不让范围外的人借校验说明探到别的项目的条目）。
-  const pre = await readKbFacts(deps.home, path, after, opts)
+  const pre = await readKbFacts(deps.home, path, after, {
+    ...git,
+    ...(from === undefined ? {} : { commit: from }),
+  })
   if (!pre.ok) return pre
+  // 往下都按同一个提交核：中途有人提交，也不会拿旧原文配新基线。
+  const opts = { ...git, commit: pre.data.commit }
   if (!roleCoversWorkspace(me, pre.data.workspace)) return workspaceHidden()
   const facts = await checkKbProposal(deps.home, path, after, opts)
   if (!facts.ok) return facts
@@ -146,6 +151,7 @@ export async function checkKbProposalFor(
     workspace: facts.data.workspace,
     base: facts.data.base,
     research,
+    commit: pre.data.commit,
   })
 }
 
@@ -161,6 +167,25 @@ function tierOfPath(path: string): KbDiffSuggestion['kb_diff']['tier'] | null {
   if (p?.kind === 'internal') return 'internal'
   if (p?.kind === 'skill' || p?.kind === 'skill_file') return 'skill'
   return null
+}
+
+const badPath = (): Result<never> =>
+  fail(
+    'usage',
+    'invalid_path',
+    '路径要是规范、内部知识或技能里一个文件的条目标识（外部调研、旧格式与保留名都不行）',
+  )
+
+/** 用 `edits` 或 `append` 提的：按这个角色读得到的原文算出全文，连同它出自哪个提交（add-knowledge-evolution D3）。 */
+export async function editedTextFor(
+  deps: KbDiffDeps,
+  me: Principal,
+  path: string,
+  change: KbPartial,
+): Promise<Result<{ after: string; commit: string }>> {
+  if (tierOfPath(path) === null) return badPath()
+  const reader = kbReaderOf({ kind: 'role', principal: me } as Caller)
+  return editKbEntry(deps.home, path, change, reader, deps.git ? { git: deps.git } : {})
 }
 
 /** `touches`：按级的单元素数组。 */
@@ -239,7 +264,9 @@ export function roleContentOf(
     kb_diff: {
       tier: s.kb_diff.tier,
       path: s.kb_diff.path,
-      after: text(refsHidden ? KB_DIFF_HIDDEN_AFTER : roleAfterOf(reader, s)),
+      ...(s.by_edits
+        ? {}
+        : { after: text(refsHidden ? KB_DIFF_HIDDEN_AFTER : roleAfterOf(reader, s)) }),
     },
   }
 }

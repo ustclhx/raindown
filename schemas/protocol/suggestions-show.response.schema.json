@@ -396,6 +396,11 @@
                         }
                       ],
                       "description": "按规则能不能自动生效；只由中枢写"
+                    },
+                    "by_edits": {
+                      "description": "提的时候只写了改哪几处或补哪一段：提议的角色读回时不给全文；修改的原文不入账",
+                      "type": "boolean",
+                      "const": true
                     }
                   },
                   "required": [
@@ -513,14 +518,13 @@
                       "description": "条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>"
                     },
                     "after": {
-                      "type": "string",
-                      "description": "按你此刻的可见范围构造的全文"
+                      "description": "按你此刻的可见范围构造的全文；用 edits、append 提的不给",
+                      "type": "string"
                     }
                   },
                   "required": [
                     "tier",
-                    "path",
-                    "after"
+                    "path"
                   ],
                   "additionalProperties": false
                 }

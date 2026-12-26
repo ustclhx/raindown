@@ -204,7 +204,7 @@ function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb
   const quote = (text: string) => (d.suggestion.external ? text.replace(/^/gmu, '│ ') : text)
   const review = d.kb_review
   // 基线是本人可能手改过的原文。控制符按码点显示，不改变批准所用的字节。
-  const diff = (review ? review.diff : c.kb_diff.after).replace(
+  const diff = (review ? review.diff : (c.kb_diff.after ?? '')).replace(
     /(?![\n\t])[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu,
     (ch) => `\\u{${ch.codePointAt(0)?.toString(16)}}`,
   )
@@ -219,8 +219,12 @@ function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb
       : '',
     c.from_task ? `出自任务：${c.from_task}` : '',
     c.replaces ? `取代：${c.replaces}` : '',
-    review ? '从当前知识库到这份修改的完整差异：' : '改完后的全文：',
-    quote(diff.replace(/\n$/, '')),
+    ...(review === undefined && c.kb_diff.after === undefined
+      ? ['提的时候只写了改哪几处，这里不显示全文。']
+      : [
+          review ? '从当前知识库到这份修改的完整差异：' : '改完后的全文：',
+          quote(diff.replace(/\n$/, '')),
+        ]),
     d.effect?.kind === 'kb_diff' ? `已写进知识库：提交 ${d.effect.commit.slice(0, 12)}` : '',
     review ? REVIEW_TEXT[review.state] : '',
     review?.fingerprint && d.suggestion.state === 'pending'

@@ -46,6 +46,7 @@ export * from './kb/catalogue.ts'
 export * from './kb/diff.ts'
 export * from './kb/experience.ts'
 export { readFileAt, readHeadCommit, readPatrolTree, type TreeEntry } from './kb/git-read.ts'
+export { rewriteHeader, splitKbText } from './kb/header-edit.ts'
 export * from './kb/knowledge.ts'
 export { bodyLinks, markdownTarget, wikiTarget } from './kb/links.ts'
 export { checkText, DEFAULT_NORM_LABELS, HUMAN_CHECK_TEXT } from './kb/norms.ts'
@@ -167,7 +168,16 @@ export * from './workspaces-write.ts'
 export * from './write/api.ts'
 export * from './write/commit.ts'
 export * from './write/diagnostics.ts'
+export {
+  applyKbEdits,
+  editKbEntry,
+  type KbAppend,
+  type KbEdit,
+  type KbPartial,
+} from './write/edits.ts'
 export * from './write/knowledge.ts'
+export * from './write/lane.ts'
+export * from './write/lane-facts.ts'
 export * from './write/lock.ts'
 export * from './write/policy.ts'
 export * from './write/render.ts'

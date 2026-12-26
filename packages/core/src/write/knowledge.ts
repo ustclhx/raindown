@@ -268,8 +268,12 @@ interface HeadView {
   blobs: Map<string, Buffer>
 }
 
-async function headView(brain: string, o: GitReadOptions): Promise<Result<HeadView>> {
-  const head = await readHeadCommit(brain, o)
+async function headView(
+  brain: string,
+  o: GitReadOptions,
+  commit?: string | null,
+): Promise<Result<HeadView>> {
+  const head = commit === undefined ? await readHeadCommit(brain, o) : ok(commit)
   if (!head.ok) return head
   if (head.data === null) return ok({ commit: null, tree: [], blobs: new Map() })
   const read = await readPatrolTree(brain, head.data, o)
@@ -277,15 +281,33 @@ async function headView(brain: string, o: GitReadOptions): Promise<Result<HeadVi
   return ok({ commit: head.data, tree: read.data.tree, blobs: read.data.blobs })
 }
 
+/** 某个提交里全部合法的可信条目，和全部文件路径。 */
+export async function readTrustedEntriesAt(
+  home: string,
+  commit: string,
+  opts: { git?: GitOptions } = {},
+): Promise<Result<{ entries: TrustedEntry[]; paths: ReadonlySet<string> }>> {
+  const view = await headView(raindownPaths(home).brain, gitRead(opts.git), commit)
+  if (!view.ok) return view
+  const paths = new Set(
+    view.data.tree.filter((e) => e.type === 'blob' && e.allowed).map((e) => e.path),
+  )
+  return ok({ entries: entriesAfter(view.data, null, null), paths })
+}
+
+/** 提交里这个技能的文件数没有超限；超限的技能整个读不到。 */
+export const skillFolderFits = (tree: readonly TreeEntry[], root: string): boolean =>
+  checkSkillFolderSize(skillCount(tree, root)).ok
+
 /** 技能文件夹里的文件数（提交里，含名字不合规的文件，与工作区枚举一致）。 */
 const skillCount = (tree: readonly TreeEntry[], root: string) =>
   tree.filter((e) => e.type !== 'tree' && e.path.startsWith(`${root}/`)).length
 
-/** "当前提交 + 这一处变更"里的全部可信条目（索引与预算用）。 */
-function entriesAfter(view: HeadView, path: string, after: string | null): TrustedEntry[] {
+/** "当前提交 + 这一处变更"里的全部可信条目（索引与预算用）；`path` 为 null 表示没有变更。 */
+function entriesAfter(view: HeadView, path: string | null, after: string | null): TrustedEntry[] {
   const out: TrustedEntry[] = []
   const created = after !== null && !view.tree.some((e) => e.path === path)
-  const removed = after === null
+  const removed = path !== null && after === null
   const changedRoot = skillRootOf(path)
   const count = (root: string) =>
     skillCount(view.tree, root) + (root === changedRoot ? (created ? 1 : 0) - (removed ? 1 : 0) : 0)
@@ -302,7 +324,7 @@ function entriesAfter(view: HeadView, path: string, after: string | null): Trust
     const bytes = view.blobs.get(e.oid)
     if (bytes) consider(e.path, new Uint8Array(bytes))
   }
-  if (after !== null) {
+  if (path !== null && after !== null) {
     const kind = classifyBrainPath(path).kind
     if (kind === 'norm' || kind === 'internal' || kind === 'skill') consider(path, utf8(after))
   }
@@ -610,17 +632,17 @@ async function changeIssues(
 /**
  * 提一份知识差异时按当前提交核这份全文（D5"提"）：读目标的事实（项目、基线），全文与当前相同时拒绝，
  * 再按统一写入的规则校验（按级的模式、已有条目不能改项目、改规范要加版本、技能附件要有技能根）。
- * 成功返回事实，供中枢判范围与记基线。
+ * 成功返回事实，供中枢判范围与记基线。`commit` 是按哪个提交核，缺省当前提交。
  */
 export async function checkKbProposal(
   home: string,
   id: string,
   after: string,
-  opts: { git?: GitOptions } = {},
+  opts: { git?: GitOptions; commit?: string | null } = {},
 ): Promise<Result<KbFacts>> {
   const brain = raindownPaths(home).brain
   const o = gitRead(opts.git)
-  const view = await headView(brain, o)
+  const view = await headView(brain, o, opts.commit)
   if (!view.ok) return view
   const facts = await readKbFacts(home, id, after, {
     ...(opts.git ? { git: opts.git } : {}),

@@ -111,15 +111,70 @@
               "description": "条目标识：norms/<名>、internal/<名>、skills/<名> 或 skills/<名>/<文件>"
             },
             "after": {
+              "description": "改完后的完整文件内容（含头部）；与 edits、append 三选一",
               "type": "string",
               "minLength": 1,
-              "maxLength": 65536,
-              "description": "改完后的完整文件内容（含头部）"
+              "maxLength": 65536
+            },
+            "edits": {
+              "minItems": 1,
+              "maxItems": 10,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "find": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "原文里的一段，要恰好出现一次"
+                  },
+                  "replace": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "find",
+                  "replace"
+                ],
+                "additionalProperties": false
+              },
+              "description": "只写改哪几处（1–10 处），按顺序逐字替换；与 after、append 三选一"
+            },
+            "append": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 65536
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "aliases": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "verified_on": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "日期，格式 YYYY-MM-DD"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false,
+              "description": "在已有条目文末补一段；sources、aliases 只写要增加的，verified_on 写新的核实日期；与 after、edits 三选一"
             }
           },
           "required": [
-            "path",
-            "after"
+            "path"
           ],
           "additionalProperties": false
         },

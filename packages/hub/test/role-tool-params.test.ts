@@ -10,7 +10,7 @@ import {
   raindownPaths,
 } from '@raindown/core'
 import { stringify } from 'yaml'
-import { normHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
+import { internalHeaderOf, normHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import {
   AA,
   BB,
@@ -59,6 +59,11 @@ beforeAll(async () => {
       writeFileSync(
         join(config, 'sources', 'site.yaml'),
         stringify({ name: '站点', workspace: WS, origin: 'internal', writers: ['aa'] }),
+      )
+      mkdirSync(join(brain, 'internal'), { recursive: true })
+      writeFileSync(
+        join(brain, 'internal', 'hello.md'),
+        `---\n${stringify(internalHeaderOf('note'))}---\n打个招呼\n`,
       )
       mkdirSync(join(brain, 'skills', 'hello'), { recursive: true })
       writeFileSync(
@@ -230,7 +235,24 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
         why: '写清楚',
       }
       const first = await call('aa', 'kb_propose', base)
-      return [{ ...base, from_task: (await held()).id, replaces: first.suggestion.id }]
+      return [
+        { ...base, from_task: (await held()).id, replaces: first.suggestion.id },
+        {
+          path: 'skills/hello',
+          edits: [{ find: '打个招呼', replace: '先打个招呼' }],
+          why: '写清楚',
+        },
+        {
+          path: 'internal/hello',
+          append: {
+            text: '再补一句',
+            sources: ['docs/a.md'],
+            aliases: ['怎么打招呼'],
+            verified_on: '2026-12-27',
+          },
+          why: '写清楚',
+        },
+      ]
     },
   },
   data_put: {

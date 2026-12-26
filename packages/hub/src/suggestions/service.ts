@@ -26,6 +26,7 @@ import {
   quotedCapability,
   type RegisteredSecrets,
   type Result,
+  readLaneKnowledge,
   researchRefVisible,
   roleActor,
   SUGGESTION_PENDING_MAX,
@@ -59,6 +60,7 @@ import {
   asInputProblem,
   checkKbProposalFor,
   closableProblem,
+  editedTextFor,
   type KbApproveHubPoint,
   type KbDiffSuggestion,
   recordOf,
@@ -69,6 +71,7 @@ import {
   trustedRefsHiddenFrom,
   viaLeft,
 } from './kb-diff.ts'
+import { laneOf } from './lane.ts'
 
 /**
  * 建议（add-observations-and-triage D13，第 6 节）：角色提，本人批或驳回。
@@ -420,11 +423,21 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
   ): Promise<Result<SuggestionsCreateData>> {
     if (!caller.principal.can.includes('kb_propose')) return noKbCapability()
     // 提议、显示、写入用同一份清洗后的文字（去掉不可见字符、规范化）。
-    const after = sanitizeExternal(req.kb_diff.after)
+    const { path, edits, append } = req.kb_diff
+    const change = edits ? { edits } : append ? { append } : undefined
+    let text = req.kb_diff.after ?? ''
+    let from: string | undefined
+    if (change !== undefined) {
+      const edited = await editedTextFor(kbDeps, caller.principal, path, change)
+      if (!edited.ok) return edited
+      text = edited.data.after
+      from = edited.data.commit
+    }
+    const after = sanitizeExternal(text)
     const why = sanitizeExternal(req.why)
     const secretFields = (
       [
-        ['kb_diff.after', after],
+        [`kb_diff.${edits ? 'edits' : append ? 'append' : 'after'}`, after],
         ['why', why],
       ] as const
     ).filter(([, v]) => containsSpecSecret(v, registeredSecrets))
@@ -458,12 +471,19 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     const checked = await checkKbProposalFor(
       kbDeps,
       caller.principal,
-      req.kb_diff.path,
+      path,
       after,
       fromTask?.external === true,
+      from,
     )
     if (!checked.ok) return checked
     const facts = checked.data
+    const knowledge = await readLaneKnowledge(
+      home,
+      { id: path, after, commit: facts.commit },
+      kbDeps.git ? { git: kbDeps.git } : {},
+    )
+    if (!knowledge.ok) return knowledge
     const write = async (): Promise<Result<SuggestionsCreateData>> => {
       if (stopped()) return busy()
       // 取代：旧的那份已经写进知识库（找到批准标记）时不能取代（D5）。
@@ -547,6 +567,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
           after,
           after_digest: createHash('sha256').update(after, 'utf8').digest('hex'),
         },
+        ...(change === undefined ? {} : { by_edits: true as const }),
         why,
         touches: touchesOf(facts.tier),
         target: facts.path,
@@ -556,6 +577,20 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       const payload = suggestionCreatedPayload.safeParse({
         id,
         ...content,
+        // 能不能自动生效（add-knowledge-evolution D4）：按重新认定的角色判，不进内容摘要。
+        lane: laneOf(
+          ledger,
+          me,
+          {
+            id: path,
+            after,
+            workspace: facts.workspace,
+            from_task: req.from_task,
+            external: provenance !== undefined,
+          },
+          knowledge.data,
+          kbDeps.now(),
+        ),
         ...(provenance ? { provenance } : {}),
         digest: suggestionDigest(content),
       })
