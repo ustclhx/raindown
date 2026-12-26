@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 日报的知识一节
-日报生成时 SHALL 对 `brain` 当前提交跑一遍巡检，`report.daily` 加可选段 `knowledge: {counts, keys, truncated, new, auto?}`（`auto` 是自动生效的情况，见 `daily-report`；没有自动生效、没有试判也没有退回时不写）：`counts` 是每类的条数；`keys` 是需要提醒的类（`invalid`、`norm_too_long`、`broken_link`、`no_source`、`stale`）按稳定顺序的 key，最多 500 个，`truncated` 表示没列全；`new` 是这次有、此前最近一份含知识一节的日报没有的（最多 50 条）。任一份没列全时 MUST NOT 判断新增或因此提醒。只有本份没列全时写"知识库问题超过 500 条，没列全，请到知识页看"。从未有过知识一节时全部算已知。提交仅指 `brain`，原件路径、项目与登记表按巡检当时状态核对。`legacy`、`orphan`、`research_expired` 只计数、不提醒。知识一节 MUST NOT 含外部调研的标题、摘要或正文。不新增定时器、收件箱条目种类或另一份报告。
+日报生成时 SHALL 对 `brain` 当前提交跑一遍巡检，`report.daily` 加可选段 `knowledge: {counts, keys, truncated, new, auto?}`（`auto` 是自动生效的情况，见 `daily-report`；没有自动生效、没有试判也没有退回时不写；巡检失败时只有 `auto`，"此前最近一份"按最近一份有巡检计数的算）：`counts` 是每类的条数；`keys` 是需要提醒的类（`invalid`、`norm_too_long`、`broken_link`、`no_source`、`stale`）按稳定顺序的 key，最多 500 个，`truncated` 表示没列全；`new` 是这次有、此前最近一份含知识一节的日报没有的（最多 50 条）。任一份没列全时 MUST NOT 判断新增或因此提醒。只有本份没列全时写"知识库问题超过 500 条，没列全，请到知识页看"。从未有过知识一节时全部算已知。提交仅指 `brain`，原件路径、项目与登记表按巡检当时状态核对。`legacy`、`orphan`、`research_expired` 只计数、不提醒。知识一节 MUST NOT 含外部调研的标题、摘要或正文。不新增定时器、收件箱条目种类或另一份报告。
 
 #### Scenario: 真正无问题的一天
 - **WHEN** 昨天数据源都正常、没有任务、知识库没有任何问题
