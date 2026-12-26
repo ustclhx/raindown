@@ -58,9 +58,10 @@ import {
  * （`type`）分列；字段值与全文都按公开视图收（不收 `sources` 里的外部调研项）；外部调研从枚举第一步就跳过。
  * 5（第 2 节）：外部调研另有两张表，由 `search/research.ts` 独占读写，默认检索不碰它们。
  * 6（add-knowledge-finding）：全文表换成词表（`docs`、`terms`），打分在 `rank.ts`；日志按一条记录入索引。
+ * 7（add-knowledge-finding）：词表另收单个汉字。
  * 版本号变化时打开即整体重建。
  */
-const INDEX_VERSION = 6
+const INDEX_VERSION = 7
 const JOURNAL_FILE = /^\d{4}-\d{2}-\d{2}\.md$/
 
 function scalar(value: unknown): string | undefined {

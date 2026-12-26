@@ -38,12 +38,62 @@ export function tokenize(text: string): string[] {
 }
 
 /**
- * 查询里用来匹配的词（去重）。切不出两字以上的词（单个汉字、单个字母、纯符号）时是空的，
- * 表示直接用整串子串匹配（`substringScore`）。
+ * 两字以上的汉字段里的每一个字，按出现顺序、保留重复。换个说法时整词对不上，常常还共用一个字
+ * （"退钱"与"退款"），所以另外按字记一份：分量减半，只给已经命中的文档加分，不单独算命中。
+ */
+function hanChars(text: string): string[] {
+  return [...foldText(text).matchAll(RUN_RE)].flatMap(([run]) => {
+    const chars = HAN_RE.test(run) ? Array.from(run) : []
+    return chars.length < 2 ? [] : chars
+  })
+}
+
+/** 单个汉字的分量，乘在得分上；其余的词是 1。 */
+const HAN_CHAR_WEIGHT = 0.5
+
+const isHanChar = (term: string) => HAN_RE.test(term) && Array.from(term).length === 1
+
+/** 能单独算命中的词：单个汉字太常见，只加分。 */
+export const isAnchor = (term: string): boolean => !isHanChar(term)
+
+/**
+ * 查询里不计分的虚词：两字的逐个列明，不拿虚字任意配对（"会所""被叫""可可"的每个字都像虚字，合起来是实词）。
+ * 另收固定词和相邻虚字切出来的组合（"为什么"切出"为什"）。拿不准是不是实词的不收。
+ */
+const FUNCTION_WORDS = new Set(
+  [
+    '我们 你们 他们 她们 它们 咱们 我的 你的 他的 她的 它的', // 代词
+    '这个 那个 哪个 这些 那些 哪些 这么 那么 这是 那是', // 指示
+    '什么 怎么 为什 是什 有什 没什 的什 么的 么了 要怎 该怎 是怎 我怎', // 什么、怎么、为什么
+    '是谁 谁是 谁的 在哪 是哪 有哪 几个 多少 是多 有多', // 其他疑问
+    '有没 没有 是不 不是 能不 不能 会不 不会 要不 不要 可不 该不 不该', // 正反问与否定
+    '了吗 了呢 了吧 了啊 的吗 的呢 的吧 是吗 有吗 吗我', // 句尾
+    '因为 所以 但是 而且 或是 还是 就是 都是 也是 要是 若是 由于 对于 为了 以及 可以', // 连接
+    '还有 还没 都有 也有 都没 也没 是在 就在 还在 都在 的是 是的', // 副词与判断
+  ].flatMap((line) => line.split(' ')),
+)
+/** 单个汉字里不加分的虚字；只影响加分，不影响两字词。 */
+const FUNCTION_CHARS = new Set(
+  [
+    '的地得了着过吗呢吧啊呀嘛么哦', // 助词、语气词
+    '我你您他她它们咱这那', // 代词
+    '哪谁什怎啥几多少', // 疑问词
+    '和与及或但而且则若因为所以在就把被给让叫对向从到于由', // 连词、介词
+    '都也还又才再很太更最不没别', // 副词
+    '是有会能可要想该', // 判断与能愿
+    '个些', // 量词
+  ].flatMap((chars) => Array.from(chars)),
+)
+const isFunctionWord = (term: string) => FUNCTION_WORDS.has(term) || FUNCTION_CHARS.has(term)
+
+/**
+ * 查询里用来匹配的词（去重，不含虚词），汉字另带单字。切不出两字以上的词（单个汉字、单个字母、纯符号、
+ * 全是虚词）时是空的，表示直接用整串子串匹配（`substringScore`）。
  */
 export function queryTerms(query: string): string[] {
-  const terms = [...new Set(tokenize(query))]
-  return terms.some((t) => Array.from(t).length > 1) ? terms : []
+  const words = tokenize(query).filter((t) => !isFunctionWord(t))
+  if (!words.some((t) => Array.from(t).length > 1)) return []
+  return [...new Set([...words, ...hanChars(query).filter((t) => !isFunctionWord(t))])]
 }
 
 export interface RankField {
@@ -57,7 +107,7 @@ export interface RankDoc<T> {
   fields: readonly RankField[]
 }
 
-/** 一篇文档的加权词频，与不加权的总词数（长度）。索引存的就是这两样。 */
+/** 一篇文档的加权词频（含单字），与不加权的总词数（长度，另记的单字不算）。索引存的就是这两样。 */
 export function termFrequencies(fields: readonly RankField[]): {
   tf: Map<string, number>
   length: number
@@ -65,10 +115,9 @@ export function termFrequencies(fields: readonly RankField[]): {
   const tf = new Map<string, number>()
   let length = 0
   for (const f of fields) {
-    for (const t of tokenize(f.text)) {
-      tf.set(t, (tf.get(t) ?? 0) + f.weight)
-      length++
-    }
+    const words = tokenize(f.text)
+    length += words.length
+    for (const t of [...words, ...hanChars(f.text)]) tf.set(t, (tf.get(t) ?? 0) + f.weight)
   }
   return { tf, length }
 }
@@ -80,7 +129,10 @@ export interface TermStats {
   df: ReadonlyMap<string, number>
 }
 
-/** 一篇文档的 BM25 分数（k1=1.2，b=0.75）。`tf` 与 `length` 按 `termFrequencies` 算；一个词也没命中是 0。 */
+/**
+ * 一篇文档的 BM25 分数（k1=1.2，b=0.75，单个汉字减半）。`tf` 与 `length` 按 `termFrequencies` 算；
+ * 没有命中任何能单独算命中的词（`isAnchor`）是 0。
+ */
 export function bm25(
   tf: ReadonlyMap<string, number>,
   length: number,
@@ -89,14 +141,17 @@ export function bm25(
 ): number {
   const norm = K1 * (1 - B + (stats.avgLength > 0 ? (B * length) / stats.avgLength : B))
   let score = 0
+  let anchored = false
   for (const t of new Set(terms)) {
     const f = tf.get(t) ?? 0
     if (f <= 0) continue
+    const anchor = isAnchor(t)
+    anchored ||= anchor
     const df = stats.df.get(t) ?? 0
     const idf = Math.log(1 + (stats.docs - df + 0.5) / (df + 0.5))
-    score += (idf * f * (K1 + 1)) / (f + norm)
+    score += ((anchor ? 1 : HAN_CHAR_WEIGHT) * idf * f * (K1 + 1)) / (f + norm)
   }
-  return score
+  return anchored ? score : 0
 }
 
 /** 整串子串匹配（不区分大小写与全半角）的分数：含这一串的各部分里最大的分量；都不含是 0。 */
@@ -111,7 +166,7 @@ export const byScore = (a: { id: string; score: number }, b: { id: string; score
   b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 /**
- * 给一批文档排序，只返回命中的：命中任一个词就算。查询切不出两字以上的词，或按词一条也没有时，
+ * 给一批文档排序，只返回命中的：命中任一个词就算（单个汉字不算）。查询切不出两字以上的词，或按词一条也没有时，
  * 退回整串子串匹配（搜半个英文单词靠它）。
  */
 export function rankDocs<T>(

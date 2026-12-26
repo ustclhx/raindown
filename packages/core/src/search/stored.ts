@@ -1,5 +1,13 @@
 import type { Database, SqlValue } from '../sqlite.ts'
-import { bm25, byScore, foldText, queryTerms, type RankField, substringScore } from './rank.ts'
+import {
+  bm25,
+  byScore,
+  foldText,
+  isAnchor,
+  queryTerms,
+  type RankField,
+  substringScore,
+} from './rank.ts'
 
 /**
  * 从词表取行打分（add-knowledge-finding design D2）。可信条目、工作日志、外部调研各有自己的候选，
@@ -61,15 +69,13 @@ export function rankStored(db: Database, query: string, set: StoredSet): StoredR
       doc.tf.set(r.term, r.tf)
       found.set(r.doc, doc)
     }
-    if (found.size > 0) {
-      const stats = { docs: totals.docs, avgLength: totals.length / totals.docs, df }
-      return {
-        hits: [...found]
-          .map(([doc, d]) => ({ doc, id: d.name, score: bm25(d.tf, d.length, terms, stats) }))
-          .sort(byScore),
-        needles: terms.map((text) => ({ text, word: true })),
-      }
-    }
+    const stats = { docs: totals.docs, avgLength: totals.length / (totals.docs || 1), df }
+    const hits = [...found]
+      .map(([doc, d]) => ({ doc, id: d.name, score: bm25(d.tf, d.length, terms, stats) }))
+      .filter((h) => h.score > 0)
+      .sort(byScore)
+    if (hits.length > 0)
+      return { hits, needles: terms.filter(isAnchor).map((text) => ({ text, word: true })) }
   }
   const rows = db
     .prepare(`SELECT d.doc, d.name, d.parts FROM ${set.docs} d WHERE ${set.where}`)
