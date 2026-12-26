@@ -50,6 +50,8 @@ export interface KbFormValues {
   title: string
   summary: string
   body: string
+  /** 常见问法，每行一个。 */
+  aliases: string
   version: string
   effective_on: string
   /** 空串表示所有项目（规范）或全局（笔记、技能）。 */
@@ -61,6 +63,8 @@ export interface KbFormValues {
   /** 每行一条出处。 */
   sources: string
   verified_on: string
+  /** 取代它的那一条的标识；空表示没有被取代。 */
+  superseded_by: string
   resource_kind: string
   status: string
   expected_outcome: string
@@ -109,6 +113,7 @@ export const emptyKbForm = (): KbFormValues => ({
   title: '',
   summary: '',
   body: '',
+  aliases: '',
   version: '1',
   effective_on: '',
   workspace: '',
@@ -117,6 +122,7 @@ export const emptyKbForm = (): KbFormValues => ({
   type: '',
   sources: '',
   verified_on: '',
+  superseded_by: '',
   resource_kind: '',
   status: '',
   expected_outcome: '',
@@ -165,6 +171,22 @@ export function kbFormFrom(form: FormValues): KbFormValues {
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v === undefined ? '' : String(v))
 
+/** 技能的常见问法是一段文字：有顿号就按顿号分，没有才按空格分。 */
+export const skillAliases = (text: string): string[] =>
+  text
+    .split(/[、\n]/.test(text) ? /[、\n]/ : /\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+/** 头部里的常见问法 → 表单上每行一个。 */
+function aliasLines(tier: Exclude<KbFormTier, 'file'>, header: Record<string, unknown>): string {
+  if (tier === 'skill') {
+    const meta = (header.metadata ?? {}) as Record<string, unknown>
+    return skillAliases(str(meta.aliases)).join('\n')
+  }
+  return Array.isArray(header.aliases) ? header.aliases.map(str).join('\n') : str(header.aliases)
+}
+
 /** 编辑：由当前提交里的头部与正文预填。规范预填"当前版本 + 1"和今天。 */
 export function kbFormOf(
   tier: Exclude<KbFormTier, 'file'>,
@@ -176,6 +198,7 @@ export function kbFormOf(
   v.title = str(header.title)
   v.summary = str(header.summary)
   v.body = body
+  v.aliases = aliasLines(tier, header)
   if (tier === 'norm') {
     const version = typeof header.version === 'number' ? header.version : 0
     v.version = String(version + 1)
@@ -191,6 +214,7 @@ export function kbFormOf(
     v.workspace = str(header.workspace)
     v.sources = Array.isArray(header.sources) ? header.sources.map(str).join('\n') : ''
     v.verified_on = header.verified_on === null ? '' : str(header.verified_on)
+    v.superseded_by = str(header.superseded_by)
     v.resource_kind = str(header.resource_kind)
     v.status = str(header.status)
     v.expected_outcome = str(header.expected_outcome)
@@ -324,12 +348,17 @@ export function kbFileOf(
   probe = false,
 ): string {
   let managed: Record<string, unknown>
+  // 没改过的常见问法照文件里的原样写回；改过的一行一个。
+  const aliasesKept = current !== null && lf(v.aliases) === lf(aliasLines(tier, current))
+  const asked = linesOf(v.aliases)
+  const aliases = aliasesKept ? current.aliases : asked.length > 0 ? asked : undefined
   if (tier === 'norm') {
     const [kind, ...rest] = v.check.split(':')
     const target = rest.join(':')
     managed = {
       title: v.title.trim(),
       summary: v.summary.trim(),
+      aliases,
       version: versionOf(v.version),
       effective_on: v.effective_on.trim(),
       owner: 'user',
@@ -354,6 +383,8 @@ export function kbFileOf(
       sources: note && sources.length === 0 ? undefined : sources,
       // 笔记以外必须有这个键：空表示从未核实。
       verified_on: opt(v.verified_on) ?? (note ? undefined : null),
+      aliases,
+      superseded_by: opt(v.superseded_by),
       ...(type === 'resource' ? { resource_kind: opt(v.resource_kind) } : {}),
       ...(type === 'decision'
         ? {
@@ -366,8 +397,10 @@ export function kbFileOf(
         : {}),
     }
   } else {
-    // 技能：附加信息里只管显示版本与项目两项，其余原样保留。
+    // 技能：附加信息里只管显示版本、项目与常见问法，其余原样保留。
     const meta = { ...((current?.metadata ?? {}) as Record<string, unknown>) }
+    const words = aliasesKept ? meta.aliases : asked.length > 0 ? asked.join('、') : undefined
+    delete meta.aliases
     delete meta.version
     delete meta.workspace
     const version = opt(v.skill_version)
@@ -376,6 +409,7 @@ export function kbFileOf(
       ...meta,
       ...(version === undefined ? {} : { version }),
       ...(workspace === undefined ? {} : { workspace }),
+      ...(words === undefined ? {} : { aliases: words }),
     }
     managed = {
       name: str(current?.name ?? v.name.trim()),

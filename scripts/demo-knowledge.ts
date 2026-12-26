@@ -1,5 +1,6 @@
 /**
  * 演示环境里"知识"的那一套（add-reviewed-knowledge D13、D17）：一条全局规范、一份项目说明、一个带脚本的技能，
+ * 三条笔记（写了常见问法的两条，和被其中一条取代的旧笔记），
  * 以及能读外部内容的 `researcher`、每周整理知识的 `librarian`。演示 bot 的三个新开关也用这里的写死文字。
  *
  * 写法：文件经本人直接写入口（`writeKnowledge`，和 `raindown kb write` 是同一个函数）写进 `brain/` 并提交；
@@ -19,6 +20,9 @@ import {
 
 export const NORM_ID = 'norms/report-how-verified'
 export const PROJECT_ID = 'internal/demo-project'
+export const RELEASE_ID = 'internal/demo-release'
+export const RELEASE_OLD_ID = 'internal/demo-release-old'
+export const DOMAIN_ID = 'internal/demo-domain'
 export const SKILL_ID = 'skills/hello'
 export const SKILL_SCRIPT_ID = 'skills/hello/scripts/hello.sh'
 /** 技能脚本被执行时写的标记文件，相对演示目录。 */
@@ -78,6 +82,38 @@ const projectText = (today: string): string =>
     '',
   ].join('\n')
 
+const noteText = (title: string, summary: string, body: string, extra: string[]): string =>
+  [
+    '---',
+    'type: note',
+    `title: ${title}`,
+    `summary: ${summary}`,
+    'workspace: ws/demo',
+    ...extra,
+    '---',
+    body,
+    '',
+  ].join('\n')
+
+const RELEASE_TEXT = noteText(
+  '发布步骤',
+  '每次发布先发到预览地址，看过没问题再正式发',
+  '先发到预览地址，自己打开看一遍，再正式发。发完十分钟内再看一眼首页。',
+  ['aliases:', '  - 新版本要怎么上线', '  - 上线流程', '  - release'],
+)
+const RELEASE_OLD_TEXT = noteText(
+  '发布步骤（旧）',
+  '以前的做法：直接正式发',
+  '改完直接正式发，不经过预览地址。',
+  [`superseded_by: ${RELEASE_ID}`],
+)
+const DOMAIN_TEXT = noteText(
+  '域名续费',
+  '演示官网的域名每年三月续一次',
+  '每年三月续一次，一次续一年。这是编的例子，没有真的域名。',
+  ['aliases:', '  - 域名快到期了怎么办', '  - 续域名'],
+)
+
 const SKILL_ENTRY_TEXT = [
   '---',
   'name: hello',
@@ -118,10 +154,13 @@ const brainFile = (home: string, id: string) => join(raindownPaths(home).brain, 
 export const skillScriptPath = (home: string) => brainFile(home, SKILL_SCRIPT_ID)
 export const skillMarkerPath = (home: string) => join(home, SKILL_MARKER)
 
-/** 样例条目的标识与它在 `brain/` 里的文件。 */
+/** 样例条目的标识与它在 `brain/` 里的文件，按这个次序写：被取代的要写在取代它的后面。 */
 const SAMPLE_FILES = [
   { id: NORM_ID, file: `${NORM_ID}.md` },
   { id: PROJECT_ID, file: `${PROJECT_ID}.md` },
+  { id: RELEASE_ID, file: `${RELEASE_ID}.md` },
+  { id: RELEASE_OLD_ID, file: `${RELEASE_OLD_ID}.md` },
+  { id: DOMAIN_ID, file: `${DOMAIN_ID}.md` },
   { id: SKILL_ID, file: `${SKILL_ID}/SKILL.md` },
   { id: SKILL_SCRIPT_ID, file: SKILL_SCRIPT_ID },
 ] as const
@@ -140,6 +179,9 @@ export async function provisionKnowledge(home: string): Promise<KnowledgeProvisi
   const content: Record<string, string> = {
     [NORM_ID]: normText(1),
     [PROJECT_ID]: projectText(localDate()),
+    [RELEASE_ID]: RELEASE_TEXT,
+    [RELEASE_OLD_ID]: RELEASE_OLD_TEXT,
+    [DOMAIN_ID]: DOMAIN_TEXT,
     [SKILL_ID]: SKILL_ENTRY_TEXT,
     [SKILL_SCRIPT_ID]: SKILL_SCRIPT_TEXT,
   }

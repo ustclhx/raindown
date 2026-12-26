@@ -491,13 +491,13 @@ const TIER_LABEL: Record<KbTier, string> = {
   research: '外部调研',
 }
 
-/** zod 路径 → 只含模式里字段名的路径：`metadata` 里使用者自己起的键收成 `metadata`。 */
+/** zod 路径 → 只含模式里字段名的路径：`metadata` 里有特别含义的几项之外，使用者自己起的键收成 `metadata`。 */
 function fieldOf(path: readonly PropertyKey[]): string {
   const parts = path.map(String)
   if (
     parts[0] === 'metadata' &&
     parts.length > 1 &&
-    !['version', 'workspace'].includes(parts[1] as string)
+    !['version', 'workspace', 'aliases'].includes(parts[1] as string)
   ) {
     return 'metadata'
   }

@@ -64,6 +64,8 @@ export type PageWorld = Awaited<ReturnType<typeof pageWorld>>
 const KB_GUIDE = 'internal/release-guide'
 const KB_DEEP = 'internal/deep-notes'
 const KB_SKILL = 'skills/weekly-report'
+const KB_OLD = 'internal/renew-domain-old'
+const KB_NEW = 'internal/renew-domain'
 const LONG_GOAL =
   '把上周收到的反馈整理成一页：哪些已经回复、哪些要改产品、哪些还不清楚，附上原文出处 https://example.test/feedback/2026/12/weekly-summary?view=all&sort=newest'
 
@@ -232,6 +234,59 @@ export async function pageWorld(port?: number) {
     o,
     `${KB_DEEP}.md`,
     doc(internalHeaderOf('note', { title: '一层套一层的笔记', summary: '看深层内容' }), DEEP),
+  )
+  // 一条写了常见问法、取代了旧的那条；一条没核实过的资源；一条指向已经不在的。
+  put(
+    o,
+    `${KB_NEW}.md`,
+    doc(
+      internalHeaderOf('note', {
+        title: '域名到期前怎么续费',
+        summary: '提前三十天续费，走公司账号。',
+        workspace: WS,
+        aliases: ['域名快到期了要怎么续费', '续域名', 'domain renewal'],
+      }),
+      '到期前三十天续，一次续两年。\n',
+    ),
+  )
+  put(
+    o,
+    `${KB_OLD}.md`,
+    doc(
+      internalHeaderOf('note', {
+        title: '域名续费（旧办法）',
+        summary: '到期前一周找人代付。',
+        workspace: WS,
+        superseded_by: KB_NEW,
+      }),
+      '到期前一周，找人代付。\n',
+    ),
+  )
+  put(
+    o,
+    'internal/status-page.md',
+    doc(
+      internalHeaderOf('resource', {
+        title: '状态页的域名',
+        summary: '给用户看服务是否正常的页面。',
+        workspace: WS,
+        resource_kind: 'domain',
+        verified_on: null,
+      }),
+      '域名在 status.example.test。\n',
+    ),
+  )
+  put(
+    o,
+    'internal/renew-lost.md',
+    doc(
+      internalHeaderOf('note', {
+        title: '证书更换的旧步骤',
+        summary: '新的步骤已经删掉了。',
+        workspace: WS,
+        superseded_by: 'internal/renew-certificate',
+      }),
+    ),
   )
   // 一条格式不对的：列表和搜索上面写明没算进来。
   put(o, 'internal/half-written.md', '还没写好\n')
@@ -620,12 +675,17 @@ export const PAGES: UiPage[] = [
     ['knowledge-search', 'GET /ui/knowledge', page('/ui/knowledge?q=上线')],
     ['knowledge-tier', 'GET /ui/knowledge/:tier', page('/ui/knowledge/norms')],
     ['knowledge-tier-partial', 'GET /ui/knowledge/:tier', page('/ui/knowledge/internal')],
-    ['knowledge-search-none', 'GET /ui/knowledge', page('/ui/knowledge?q=没有这样的字')],
+    [
+      'knowledge-search-sentence',
+      'GET /ui/knowledge',
+      page('/ui/knowledge?q=域名快到期了要怎么续费'),
+    ],
+    ['knowledge-search-none', 'GET /ui/knowledge', page('/ui/knowledge?q=zzz')],
     ['knowledge-tier-research', 'GET /ui/knowledge/:tier', page('/ui/knowledge/research')],
     [
       'knowledge-tier-none',
       'GET /ui/knowledge/:tier',
-      page('/ui/knowledge/internal?q=没有这样的字&workspace=global'),
+      page('/ui/knowledge/internal?q=zzz&workspace=global'),
     ],
     ['knowledge-entry', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${NORM}`)],
     ['knowledge-deep', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${KB_DEEP}`)],
@@ -634,6 +694,32 @@ export const PAGES: UiPage[] = [
       'knowledge-decision',
       'GET /ui/knowledge/entry/*',
       page('/ui/knowledge/entry/internal/decisions/cache'),
+    ],
+    ['knowledge-superseded', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${KB_OLD}`)],
+    [
+      'knowledge-superseded-lost',
+      'GET /ui/knowledge/entry/*',
+      page('/ui/knowledge/entry/internal/renew-lost'),
+    ],
+    [
+      'knowledge-stale',
+      'GET /ui/knowledge/entry/*',
+      page('/ui/knowledge/entry/internal/status-page'),
+    ],
+    [
+      'knowledge-edit-superseded',
+      'GET /ui/knowledge/entry/*',
+      page(`/ui/knowledge/entry/${KB_OLD}/edit`),
+    ],
+    [
+      'knowledge-new-note',
+      'GET /ui/knowledge/new',
+      page('/ui/knowledge/new?tier=internal&type=note'),
+    ],
+    [
+      'knowledge-edit-skill',
+      'GET /ui/knowledge/entry/*',
+      page(`/ui/knowledge/entry/${KB_SKILL}/edit`),
     ],
     ['knowledge-skill', 'GET /ui/knowledge/entry/*', page(`/ui/knowledge/entry/${KB_SKILL}`)],
     [

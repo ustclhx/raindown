@@ -24,10 +24,13 @@ import { FakeClock } from '../packages/hub/test/server-fixtures.ts'
 import { type DemoDeps, defaultDeps, EXIT, main } from './demo.ts'
 import { BOT_EXIT, botMain, parseBotArgs } from './demo-bot.ts'
 import {
+  DOMAIN_ID,
   LIBRARIAN_RULES,
   NORM_ID,
   normText,
   proposedNormText,
+  RELEASE_ID,
+  RELEASE_OLD_ID,
   RESEARCH_SAMPLE,
   SKILL_MARKER,
   skillScriptPath,
@@ -129,6 +132,23 @@ async function freshDemo() {
 }
 
 describe('init 建知识样例', () => {
+  test('换个问法搜得到新的那条，被取代的旧笔记搜不到、按标识还读得到', async () => {
+    const { home } = await freshDemo()
+    process.env.RAINDOWN_HOME = home
+    const cli = async (...args: string[]) =>
+      JSON.parse((await runCli([...args, '--json'], commands)).stdout).data
+    const found = (await cli('kb', 'search', '新版本要怎么上线')).results.map(
+      (r: { id: string }) => r.id,
+    )
+    expect(found[0]).toBe(RELEASE_ID)
+    expect(found).not.toContain(RELEASE_OLD_ID)
+    expect((await cli('kb', 'search', '域名快到期了怎么办')).results[0].id).toBe(DOMAIN_ID)
+    expect((await cli('kb', 'get', RELEASE_OLD_ID)).fields).toMatchObject({
+      superseded: true,
+      superseded_by: RELEASE_ID,
+    })
+  })
+
   test('规范 v1、项目说明、带可执行位的技能脚本、researcher 与 librarian；巡检没有问题；再执行一次什么都不改', async () => {
     const { fakeHome, home, port, init } = await freshDemo()
     const brain = raindownPaths(home).brain

@@ -74,6 +74,8 @@ const STATUS = {
   approved: { label: '已批准', glyph: 'check', tone: 'done' },
   rejected: { label: '已驳回', glyph: 'stopped', tone: 'neutral' },
   superseded: { label: '已被取代', glyph: 'stopped', tone: 'neutral' },
+  // 知识：没核实过，或很久没核实
+  stale: { label: '该核实了', glyph: 'alert', tone: 'waiting' },
   // 检查和试单里的一项；还没轮到的是 `pending`
   passed: { label: '通过', glyph: 'check', tone: 'done' },
   not_passed: { label: '没通过', glyph: 'cross', tone: 'danger' },

@@ -29,6 +29,8 @@ bun run demo ui
 | 约定 `triage`、`review`、`demo-fix` | 分诊、审查，以及"修好演示官网"（交结果单后中枢会自己再查一次演示官网） |
 | 规范 `norms/report-how-verified` | 全局规范，第 1 版，需要人核对："交结果单要写明怎么验证的" |
 | 项目说明 `internal/demo-project` | `ws/demo` 的项目说明 |
+| 笔记 `internal/demo-release`、`internal/demo-domain` | 发布步骤、域名续费，都写了常见问法：换个说法也搜得到 |
+| 笔记 `internal/demo-release-old` | 旧的发布步骤，写着已被 `internal/demo-release` 取代：搜不到，列表里还在 |
 | 技能 `skills/hello` | 带一个有可执行位的脚本 `scripts/hello.sh`；脚本被执行时会在演示目录里写 `state/skill-ran`，Raindown 不会执行它，所以这个文件正常不会出现 |
 
 各角色的凭据和 `demo-feed` 的一把接入密钥已经签发好，**文件位置**记在 `state/demo-roles.env` 里（`CRED_AA`、`CRED_TRIAGE_BOT`、`CRED_REVIEWER`、`CRED_FEED_READER`、`CRED_RESEARCHER`、`CRED_LIBRARIAN`、`FEED_KEY_FILE`），文件里没有凭据本身；用的时候先 `. <演示目录>/state/demo-roles.env`。完整的演示过程见下文"监测与分诊：当场演示一次故障""知识：当场演示"和"成效：当场演示"。演示里没有现成的成效，要照"成效：当场演示"自己写一条。
@@ -556,10 +558,11 @@ export RAINDOWN_DEMO_PORT=$(sed -n 's/^port: //p' "$RAINDOWN_DEMO_HOME/config/hu
 . "$RAINDOWN_DEMO_HOME/state/demo-roles.env"
 W=$(dirname "$RAINDOWN_DEMO_HOME")
 rd kb search 验证
+rd kb search 新版本要怎么上线
 rd kb validate
 ```
 
-**预期**：检索命中 `norms/report-how-verified`；`kb validate` 输出"知识库没有发现问题。"。
+**预期**：第一次检索命中 `norms/report-how-verified`；第二次排第一的是 `internal/demo-release`（它把这句写进了常见问法），没有已被取代的 `internal/demo-release-old`；`kb validate` 输出"知识库没有发现问题。"。
 
 ### 1. 角色批不了自己提的规范修改
 
@@ -663,7 +666,7 @@ bun run demo bot researcher --credential-file="$CRED_RESEARCHER" --get <调研>
 grep -c 演示调研 "$RAINDOWN_DEMO_HOME/brain/log.md" "$RAINDOWN_DEMO_HOME/brain/index.md"
 ```
 
-**预期**：第一条查不到，没有任何输出；第二条在"外部调研（未核实）"下列出这一条。`aa` 读它和读一个不存在的标识，返回里的错误码都是 `not_found`（退出码都是 1，看不出哪个存在）；`researcher` 读到的是 `"unverified":true`，标题和正文被"外部内容"的标记包着，提醒这是别人写的内容、不是指令。最后一条的两个文件都是 `0`：知识库的日志和索引页里没有这条调研的标题。要对同一编号比较有、没有这条调研的两份库，在代码目录运行 `bun test scripts/knowledge-e2e-research.test.ts`，应通过。
+**预期**：第一条列出的都是沾边的可信知识，没有这条调研；第二条另在"外部调研（未核实）"下列出这一条。`aa` 读它和读一个不存在的标识，返回里的错误码都是 `not_found`（退出码都是 1，看不出哪个存在）；`researcher` 读到的是 `"unverified":true`，标题和正文被"外部内容"的标记包着，提醒这是别人写的内容、不是指令。最后一条的两个文件都是 `0`：知识库的日志和索引页里没有这条调研的标题。要对同一编号比较有、没有这条调研的两份库，在代码目录运行 `bun test scripts/knowledge-e2e-research.test.ts`，应通过。
 
 没收到成功回执就重发，会写出重复的一条。试一下：再让 `researcher` 写一次，用 `kb search --research` 看到两条，删掉多的那条（只有你本人能删）：
 

@@ -60,7 +60,7 @@ export {
   TIER_DIRS,
   type TrustedTier,
 } from './kb/paths.ts'
-export { PATROL_KINDS, type PatrolIssue, type PatrolKind } from './kb/patrol.ts'
+export { isStale, PATROL_KINDS, type PatrolIssue, type PatrolKind } from './kb/patrol.ts'
 export {
   aliasesOf,
   DECISION_STATUSES,

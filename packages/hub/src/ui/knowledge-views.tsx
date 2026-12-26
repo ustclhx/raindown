@@ -23,7 +23,7 @@ import {
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { type BodyLinks, CodeBlock, KnowledgeBody } from './knowledge-body.tsx'
-import type { KbFormTier } from './knowledge-form.ts'
+import { DECISION_STATUS_TEXT, type KbFormTier } from './knowledge-form.ts'
 import { entryWorkspace } from './knowledge-read.ts'
 import { KB_PATROL, kbEntryHref, Time } from './page.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
@@ -136,6 +136,24 @@ export interface KbListRow {
   project: string
   /** 一行补充说明（规范：版本、生效日期、怎么检查；内部知识：种类；技能：版本）。 */
   facts: string[]
+  state: KbState | null
+}
+
+/** 这条知识要留意的：被取代了、该核实了，或决策的状态。 */
+export type KbState = 'superseded' | 'stale' | 'approved' | 'proposed' | 'rejected'
+
+const KbStatus: FC<{ state: KbState }> = ({ state }) =>
+  state === 'proposed' || state === 'rejected' ? (
+    <Badge>{DECISION_STATUS_TEXT[state]}</Badge>
+  ) : (
+    <StatusBadge status={state} />
+  )
+
+/** 搜到的：按相关度排，只列前面的。 */
+export interface KbFound {
+  rows: KbListRow[]
+  /** 没列出来的条数。 */
+  more: number
 }
 
 /** `tier` 为真时写出是哪一级（各级混在一起的搜索结果）。 */
@@ -144,7 +162,9 @@ const EntryRow: FC<{ row: KbListRow; tier?: boolean }> = ({ row, tier }) => (
     data-entry={row.id}
     href={kbEntryHref(row.id)}
     title={row.title}
-    status={row.slug === 'research' ? <Unverified /> : null}
+    status={
+      row.slug === 'research' ? <Unverified /> : row.state ? <KbStatus state={row.state} /> : null
+    }
     meta={
       <MetaLine
         project={row.project}
@@ -201,6 +221,21 @@ const LeftOut: FC<{ name: string; n: number }> = ({ name, n }) =>
     </div>
   ) : null
 
+const FoundRows: FC<{ found: KbFound; tier?: boolean }> = ({ found, tier = false }) => (
+  <>
+    <ItemRows>
+      {found.rows.map((row) => (
+        <EntryRow key={row.id} row={row} tier={tier} />
+      ))}
+    </ItemRows>
+    {found.more > 0 ? (
+      <p className="text-note text-muted-foreground" data-more={found.more}>
+        只显示最相关的 {found.rows.length} 条，还有 {found.more} 条未列出。换个更具体的说法再搜。
+      </p>
+    ) : null}
+  </>
+)
+
 const NoResults: FC<{ title: string; clear: string }> = ({ title, clear }) => (
   <EmptyState
     kind="no-results"
@@ -232,8 +267,8 @@ export interface KbHomeModel {
   uncommitted: boolean
   now: number
   query: string
-  /** 搜到的各级条目；没有在搜时为 null。 */
-  found: KbListRow[] | null
+  /** 搜到的；外部调研没核实过，单独一块。没有在搜时为 null。 */
+  found: { trusted: KbFound; research: KbFound } | null
 }
 
 const PendingDiffs: FC<{ model: KbHomeModel }> = ({ model }) =>
@@ -328,17 +363,29 @@ export const KbHomePage: FC<{ model: KbHomeModel }> = ({ model }) => (
       ) : (
         <>
           <LeftOut name="知识" n={KB_TIER_SLUGS.reduce((n, slug) => n + model.broken[slug], 0)} />
-          {model.found.length === 0 ? (
-            <NoResults title={`没有找到“${model.query}”`} clear={KB_HOME} />
+          {model.found.trusted.rows.length === 0 ? (
+            <NoResults
+              title={`${model.found.research.rows.length > 0 ? '已确认的知识里' : ''}没有找到“${model.query}”`}
+              clear={KB_HOME}
+            />
           ) : (
-            <Section title="搜索结果" count={model.found.length} data-section="found">
-              <ItemRows>
-                {model.found.map((row) => (
-                  <EntryRow key={row.id} row={row} tier />
-                ))}
-              </ItemRows>
+            <Section
+              title="搜索结果"
+              count={model.found.trusted.rows.length + model.found.trusted.more}
+              data-section="found"
+            >
+              <FoundRows found={model.found.trusted} tier />
             </Section>
           )}
+          {model.found.research.rows.length > 0 ? (
+            <Section
+              title="外部调研"
+              count={model.found.research.rows.length + model.found.research.more}
+              data-section="found-research"
+            >
+              <FoundRows found={model.found.research} />
+            </Section>
+          ) : null}
         </>
       )}
     </PageBody>
@@ -355,6 +402,8 @@ export interface KbListModel {
   projects: ProjectNames
   /** null：读不到知识库。 */
   rows: KbListRow[] | null
+  /** 搜索时没列出来的条数。 */
+  more: number
   /** 外部调研里过了保质期的（另列）。 */
   expired: KbListRow[]
   /** 这一级里格式不对、列不出来的条数。 */
@@ -429,11 +478,7 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
             </SearchForm>
             <LeftOut name={name} n={model.broken} />
             {rows.length > 0 ? (
-              <ItemRows>
-                {rows.map((row) => (
-                  <EntryRow key={row.id} row={row} />
-                ))}
-              </ItemRows>
+              <FoundRows found={{ rows, more: model.more }} />
             ) : expired.length === 0 ? (
               <NoResults title={`没有符合条件的${name}`} clear={kbTierHref(slug)} />
             ) : null}
@@ -474,8 +519,9 @@ export interface KbEntryModel {
   /** 标题下面一行：项目，和种类、版本这类。 */
   project: string | null
   facts: string[]
-  /** 决策的状态。 */
-  decision: { approved: boolean; label: string } | null
+  state: KbState | null
+  /** 写了被哪一条取代：`title` 为 null 时那一条打不开。 */
+  superseded_by: { id: string; title: string | null; why: 'gone' | 'broken' } | null
   /** 正文前面就要看到的（决策的预期结果、成效目标、判定日）。 */
   lead: KbField[]
   /** 收在"详情"里的头部字段（已换成中文说法）。 */
@@ -544,6 +590,32 @@ const Pending: FC<{ list: KbEntryModel['pending'] }> = ({ list }) =>
     </div>
   ))
 
+/** 这条被哪一条取代。 */
+const Replaced: FC<{ by: NonNullable<KbEntryModel['superseded_by']> }> = ({ by }) => (
+  <div data-superseded-by={by.id}>
+    {by.title === null ? (
+      <Alert
+        variant="waiting"
+        title={by.why === 'gone' ? '取代这条的知识找不到了' : '取代这条的知识格式不对，打不开'}
+      >
+        原来写的是 <code className="font-mono wrap-anywhere">{by.id}</code>
+        。角色现在仍搜不到这条；想让它重新被搜到，点“修改”，把“被哪一条取代”改为“没有被取代”。
+      </Alert>
+    ) : (
+      <Alert
+        title={`已被“${by.title}”取代`}
+        action={
+          <ButtonLink size="sm" href={kbEntryHref(by.id)}>
+            查看新知识
+          </ButtonLink>
+        }
+      >
+        角色不会再搜到这条。
+      </Alert>
+    )}
+  </div>
+)
+
 /** 外部调研的原文：照原样显示，框起来，和 Raindown 自己的字分开。 */
 const ExternalText: FC<{ model: KbEntryModel }> = ({ model }) => (
   <section
@@ -588,7 +660,7 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
   saved,
 }) => {
   const { name } = TIER_TEXT[model.slug]
-  const { research, decision } = model
+  const { research, state } = model
   // 外部写来的标题不当成这一页的标题：它只出现在"外部内容"的框里。
   const title = research ? '外部调研' : model.title
   return (
@@ -631,19 +703,10 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
             <Alert title="过了保质期，角色查资料时已经看不到它" />
           </div>
         ) : null}
+        {model.superseded_by ? <Replaced by={model.superseded_by} /> : null}
         <PageHeader
           title={title}
-          status={
-            research ? (
-              <Unverified />
-            ) : decision ? (
-              decision.approved ? (
-                <StatusBadge status="approved" />
-              ) : (
-                <Badge>{decision.label}</Badge>
-              )
-            ) : null
-          }
+          status={research ? <Unverified /> : state ? <KbStatus state={state} /> : null}
           meta={<MetaLine project={model.project} more={model.facts} />}
         />
         {research ? (

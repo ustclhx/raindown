@@ -1,4 +1,5 @@
 import {
+  aliasesOf,
   bodyLinks,
   CHECKERS,
   checkText,
@@ -7,8 +8,11 @@ import {
   DEFAULT_NORM_LABELS,
   entryIdToPath,
   externalExit,
+  FIELD_WEIGHTS,
   hasUncommitted,
   hideSecrets,
+  isCurrent,
+  isStale,
   KNOWLEDGE_KIND_TEXT,
   listDeliverables,
   listPrincipals,
@@ -18,12 +22,16 @@ import {
   parseFrontmatter,
   patrolHeadCommit,
   patrolSnapshot,
+  type RankField,
   type RegisteredSecrets,
   type Result,
   raindownPaths,
+  rankDocs,
+  rankFieldsOf,
   readKbFacts,
   sanitizeExternal,
   skillVersionOf,
+  supersededById,
   type TrustedEntry,
   withWriteLock,
   writeKnowledge,
@@ -38,7 +46,6 @@ import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, TOO_LARGE } from './forms.ts'
 import { kbErrorText } from './kb-error-text.ts'
 import {
-  DECISION_STATUS_TEXT,
   emptyKbForm,
   INTERNAL_TYPE_TEXT,
   type InternalTypeName,
@@ -49,8 +56,9 @@ import {
   kbFormFrom,
   kbFormOf,
   RESOURCE_KIND_TEXT,
+  skillAliases,
 } from './knowledge-form.ts'
-import { type KbFormModel, KbFormPage } from './knowledge-form-views.tsx'
+import { type KbFormModel, KbFormPage, type KbReplacement } from './knowledge-form-views.tsx'
 import {
   entryWorkspace,
   type KbSnapshot,
@@ -64,16 +72,19 @@ import {
   type KbEntryModel,
   KbEntryPage,
   type KbField,
+  type KbFound,
   KbHomePage,
   KbListPage,
   type KbListRow,
   type KbPatrolGroup,
   KbPatrolPage,
+  type KbState,
   type KbTierSlug,
   kbEditHref,
   mergesGlobal,
   SLUG_OF_TIER,
   scopeText,
+  TIER_TEXT,
 } from './knowledge-views.tsx'
 import {
   headerMeasureWords,
@@ -148,6 +159,8 @@ const FIELD_LABEL: Record<string, string> = {
   type: '种类',
   sources: '出处',
   verified_on: '最近核实的日期',
+  aliases: '常见问法',
+  superseded_by: '被哪一条取代',
   resource_kind: '资源的种类',
   status: '决策的状态',
   expected_outcome: '预期结果',
@@ -167,8 +180,35 @@ const FIELD_LABEL: Record<string, string> = {
 const FORM_FIELD_OF: Record<string, keyof KbFormValues> = {
   'metadata.version': 'skill_version',
   'metadata.workspace': 'workspace',
+  'metadata.aliases': 'aliases',
   enforced_by: 'check',
 }
+
+/** 这几条说明只换字段名读不通，按表单上看到的重写。 */
+const OWN_WORDS: { field: string; when: RegExp; say: string }[] = [
+  {
+    field: 'metadata.aliases',
+    when: /不超过/,
+    say: '常见问法总共最多 200 字，请删掉几条或写短一点。',
+  },
+  {
+    field: 'status',
+    when: /superseded_by/,
+    say: '已选“被哪一条取代”，这里请改为“已被新决定取代”。',
+  },
+  { field: 'superseded_by', when: /自己$/, say: '不能选当前这条，请换一条。' },
+  { field: 'superseded_by', when: /不存在/, say: '选的这条找不到了，请重新选。' },
+  {
+    field: 'superseded_by',
+    when: /另一个项目/,
+    say: '选的这条不属于同一个项目，请改选同一个项目里的。',
+  },
+  {
+    field: 'superseded_by',
+    when: /一圈/,
+    say: '不能互相取代，也不能绕一圈又指回当前这条，请换一条。',
+  },
+]
 
 /** 说明里的字段名换成表单上的叫法（长的先换）。 */
 function fieldWords(text: string): string {
@@ -196,7 +236,7 @@ const PATROL_FIX: Record<PatrolKind, string> = {
   norm_too_long:
     '某个项目和交付约定合起来要带的规范总字数超了，放不下。点进去精简这些规范的正文、合并几条，或缩小它们适用的项目和交付约定。',
   broken_link:
-    '这些知识里引用了已经不存在的知识、检查方式或交付约定（箭头后面是找不到的那一项）。点进去改掉它，或者把缺的那一项补上。',
+    '这些知识里引用了已经不存在的知识、检查方式或交付约定，或者写着被取代，取代它的那一条却不在了、换了项目、又绕回了自己。标题下面是有问题的那一项。点进去改掉它，或者把缺的那一项补上。',
   no_source:
     '这些知识的出处只有外部调研。点进去补至少一条不是外部调研的出处（例如网址、文件位置，或“用户确认（2026-12-01）”）。',
   stale:
@@ -214,6 +254,9 @@ const normLabel = {
 
 /** 没给日报钟点时的缺省（收件箱配置的缺省摘要时间）。 */
 const DEFAULT_REPORT_TIME = '08:30'
+
+/** 搜索最多列几条：一句话会碰上很多只沾一点边的，后面的没有用。 */
+const FOUND_MAX = 20
 
 const isSlug = (s: string): s is KbTierSlug => (KB_TIER_SLUGS as readonly string[]).includes(s)
 
@@ -298,6 +341,12 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const v = skillVersionOf(e.header)
     return v === null ? [] : [`版本 ${v}`]
   }
+  const stateOf = (e: TrustedEntry): KbState | null => {
+    if (!isCurrent(e)) return 'superseded'
+    if (e.tier !== 'internal') return null
+    if (isStale(e.header, today())) return 'stale'
+    return e.header.type === 'decision' ? ((e.header as { status: KbState }).status ?? null) : null
+  }
   const rowOf = (e: TrustedEntry, projects: ProjectNames): KbListRow => ({
     id: e.id,
     slug: SLUG_OF_TIER[e.tier],
@@ -305,6 +354,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     summary: e.tier === 'skill' ? e.header.description : e.header.summary,
     project: scopeText(e, projects),
     facts: factsOf(e),
+    state: stateOf(e),
   })
   const researchRow = (r: ResearchItem, projects: ProjectNames): KbListRow => ({
     id: r.id,
@@ -313,27 +363,49 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     summary: researchText(r.id, r.summary),
     project: projects.of(r.workspace),
     facts: [`保质期到 ${r.expires_on}`],
+    state: null,
   })
 
-  /** 要找的字：几个词用空格隔开，每个都要有；不分大小写。 */
   const queryOf = (c: Context) => (c.req.query('q') ?? '').trim().slice(0, 100)
-  const hasWords = (query: string, texts: string[]) => {
-    const all = hide(texts.join('\n')).toLowerCase()
-    return query
-      .toLowerCase()
-      .split(/\s+/)
-      .every((word) => all.includes(word))
+  const listed = (rows: KbListRow[]): KbFound => ({
+    rows: rows.slice(0, FOUND_MAX),
+    more: Math.max(0, rows.length - FOUND_MAX),
+  })
+  /** 按相关度排，匹配与打分和角色的检索是同一套；遮住的内容不能靠搜索试出来。 */
+  const ranked = <T extends { id: string }>(
+    query: string,
+    list: readonly T[],
+    fieldsOf: (item: T) => RankField[],
+  ): T[] =>
+    rankDocs(
+      query,
+      list.map((item) => ({
+        ref: item,
+        id: item.id,
+        fields: fieldsOf(item).map((f) => ({ ...f, text: hide(f.text) })),
+      })),
+    ).map((h) => h.ref)
+  /**
+   * 搜可信的知识：先由调用方按级和项目筛好；被取代的不算。标识不参与打分，对得上的另外加：
+   * 写全了名字、或搜的字像标识（带斜杠或短横线）时放最前，其余放最后。
+   */
+  const search = (query: string, entries: readonly TrustedEntry[]): TrustedEntry[] => {
+    const live = entries.filter(isCurrent)
+    const id = query.toLowerCase()
+    const byId = live.filter((e) => e.id.includes(id))
+    const first = /[/-]/.test(id) ? byId : byId.filter((e) => e.id.split('/').at(-1) === id)
+    return [...new Set([...first, ...ranked(query, live, rankFieldsOf), ...byId])]
   }
-  const matches = (query: string) => (e: TrustedEntry) =>
-    hasWords(query, [
-      titleOf(e),
-      e.tier === 'skill' ? e.header.description : e.header.summary,
-      e.id,
-      e.body,
-    ])
   /** 外部调研只找标题和摘要：正文只在它自己的条目页现读。 */
-  const rowMatches = (query: string) => (r: KbListRow) =>
-    hasWords(query, [r.title, r.summary, r.id])
+  const searchResearch = (query: string, rows: readonly KbListRow[]): KbListRow[] => [
+    ...new Set([
+      ...rows.filter((r) => r.id.split('/').at(-1) === query.toLowerCase()),
+      ...ranked(query, rows, (r) => [
+        { text: r.title, weight: FIELD_WEIGHTS.title },
+        { text: r.summary, weight: FIELD_WEIGHTS.summary },
+      ]),
+    ]),
+  ]
 
   /** 巡检不读外部调研的内容，格式不对的不会列；列表里说"没有算进来"的，要在"需要整理"里都找得到。 */
   const withBroken = (
@@ -373,10 +445,15 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       found:
         query === '' || !snap.ok
           ? null
-          : [
-              ...snap.entries.filter(matches(query)).map((e) => rowOf(e, projects)),
-              ...snap.research.map((r) => researchRow(r, projects)).filter(rowMatches(query)),
-            ],
+          : {
+              trusted: listed(search(query, snap.entries).map((e) => rowOf(e, projects))),
+              research: listed(
+                searchResearch(
+                  query,
+                  snap.research.map((r) => researchRow(r, projects)),
+                ),
+              ),
+            },
       counts: snap.ok
         ? {
             norms: snap.entries.filter((e) => e.tier === 'norm').length,
@@ -500,8 +577,29 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       }).entries.flatMap((e) => (e.ok ? [e] : [])),
     )
 
-  type FormBase = Omit<KbFormModel, 'projects' | 'deliverables' | 'checks' | 'measure'> & {
+  type FormBase = Omit<
+    KbFormModel,
+    'projects' | 'deliverables' | 'checks' | 'measure' | 'replacements'
+  > & {
     projects?: ProjectNames
+  }
+  /** 能选来取代这一条的：还在用的、不是它自己。 */
+  const replacementsFor = async (self: string | null): Promise<KbReplacement[] | null> => {
+    const snap = await readKbSnapshot(deps.home, today())
+    if (!snap.ok) return null
+    const list = snap.entries.filter((e) => e.id !== self && isCurrent(e))
+    const kind = (e: TrustedEntry) =>
+      e.tier === 'internal'
+        ? INTERNAL_TYPE_TEXT[e.header.type]
+        : TIER_TEXT[SLUG_OF_TIER[e.tier]].name
+    const label = (e: TrustedEntry) => `${titleOf(e)}（${kind(e)}）`
+    const labels = list.map(label)
+    return list.map((e, i) => ({
+      id: e.id,
+      // 同名的写上标识才分得开。
+      label: labels.filter((l) => l === labels[i]).length > 1 ? `${label(e)} ${e.id}` : label(e),
+      workspace: entryWorkspace(e) ?? GLOBAL_REF,
+    }))
   }
   const formModel = async (base: FormBase): Promise<KbFormModel> => {
     const listed = listDeliverables(deps.home, {
@@ -528,6 +626,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
             nextAt: nextReport(),
           })
         : null,
+      replacements: base.tier === 'internal' ? await replacementsFor(base.id) : [],
     })
   }
 
@@ -623,9 +722,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         const msg =
           i.code === 'no_trusted_source'
             ? NO_TRUSTED_SOURCE_TEXT
-            : CHOICE_FIELDS.has(known) && /只能是/.test(i.message ?? '')
-              ? '请从下拉框里选一项。'
-              : fieldWords(i.message ?? '')
+            : (OWN_WORDS.find((w) => w.field === field && w.when.test(i.message ?? ''))?.say ??
+              (CHOICE_FIELDS.has(known) && /只能是/.test(i.message ?? '')
+                ? '请从下拉框里选一项。'
+                : fieldWords(i.message ?? '')))
         add(known, known === '' && field ? `${FIELD_LABEL[field] ?? field}：${msg}` : msg)
       }
       return {
@@ -835,13 +935,17 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     }
   }
 
-  const decisionOf = (e: TrustedEntry): KbEntryModel['decision'] => {
-    const h = e.header as Record<string, unknown>
-    if (e.tier !== 'internal' || h.type !== 'decision') return null
-    const status = String(h.status)
+  const replacedBy = (
+    snap: Extract<KbSnapshot, { ok: true }>,
+    e: TrustedEntry,
+  ): KbEntryModel['superseded_by'] => {
+    const id = supersededById(e)
+    if (id === null) return null
+    const target = snap.entries.find((x) => x.id === id)
     return {
-      approved: status === 'approved',
-      label: DECISION_STATUS_TEXT[status as keyof typeof DECISION_STATUS_TEXT] ?? status,
+      id,
+      title: target ? titleOf(target) : null,
+      why: Object.values(snap.broken).flat().includes(id) ? 'broken' : 'gone',
     }
   }
 
@@ -864,7 +968,12 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     ]
   }
 
-  const fieldsOf = (e: TrustedEntry): KbField[] => {
+  const aliasField = (e: TrustedEntry): KbField[] => {
+    const words = aliasesOf(e).flatMap((w) => (e.tier === 'skill' ? skillAliases(w) : [w]))
+    return words.length > 0 ? [{ label: '常见问法', value: [...new Set(words)] }] : []
+  }
+  const fieldsOf = (e: TrustedEntry): KbField[] => [...aliasField(e), ...ownFieldsOf(e)]
+  const ownFieldsOf = (e: TrustedEntry): KbField[] => {
     const h = e.header as Record<string, unknown>
     if (e.tier === 'norm') {
       const by = e.header.enforced_by
@@ -957,6 +1066,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     norm: [
       'title',
       'summary',
+      'aliases',
       'version',
       'effective_on',
       'owner',
@@ -971,6 +1081,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       'workspace',
       'sources',
       'verified_on',
+      'aliases',
+      'superseded_by',
       'resource_kind',
       'status',
       'expected_outcome',
@@ -986,6 +1098,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       const meta = { ...((h.metadata ?? {}) as Record<string, unknown>) }
       delete meta.version
       delete meta.workspace
+      delete meta.aliases
       delete h.metadata
       if (Object.keys(meta).length > 0) h.metadata = meta
     }
@@ -1049,7 +1162,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         summary: t(r.summary),
         project: (await projectNames()).of(r.workspace),
         facts: [`保质期到 ${r.expires_on}`],
-        decision: null,
+        state: null,
+        superseded_by: null,
         lead: [],
         fields: [
           { label: '出处', value: r.sources.map(t) },
@@ -1092,7 +1206,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         summary: '',
         project: null,
         facts: [],
-        decision: null,
+        state: null,
+        superseded_by: null,
         lead: [],
         fields: [],
         other: [],
@@ -1125,7 +1240,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         project: scopeText(e, await projectNames()),
         // 规范怎么检查写在"详情"里，标题下面不再写一遍。
         facts: e.tier === 'norm' ? factsOf(e).slice(0, 2) : factsOf(e),
-        decision: decisionOf(e),
+        state: stateOf(e),
+        superseded_by: replacedBy(snap, e),
         lead: leadOf(e, await internalSources(deps.home)),
         fields: fieldsOf(e),
         other: otherOf(e),
@@ -1246,28 +1362,32 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         : ws === filter)
     const query = queryOf(c)
     const projects = await projectNames()
-    const found = (r: KbListRow) => query === '' || rowMatches(query)(r)
-    const research = (expired: boolean) =>
-      snap.ok && slug === 'research'
-        ? snap.research
-            .filter((r) => r.expired === expired && keep(r.workspace))
-            .map((r) => researchRow(r, projects))
-            .filter(found)
-        : []
+    const research = (expired: boolean) => {
+      const rows =
+        snap.ok && slug === 'research'
+          ? snap.research
+              .filter((r) => r.expired === expired && keep(r.workspace))
+              .map((r) => researchRow(r, projects))
+          : []
+      return query === '' ? rows : searchResearch(query, rows)
+    }
     const tier = TIER_OF_SLUG[slug]
+    // 先按级和项目筛，再排：别的项目不影响次序。
+    const inScope = snap.ok
+      ? snap.entries.filter((e) => e.tier === tier && keep(entryWorkspace(e)))
+      : []
+    const rows =
+      slug === 'research'
+        ? research(false)
+        : (query === '' ? inScope : search(query, inScope)).map((e) => rowOf(e, projects))
+    const shown = query === '' ? { rows, more: 0 } : listed(rows)
     const model = hideAll({
       slug,
       query,
       filter,
       projects,
-      rows: !snap.ok
-        ? null
-        : slug === 'research'
-          ? research(false)
-          : snap.entries
-              .filter((e) => e.tier === tier && keep(entryWorkspace(e)))
-              .filter((e) => query === '' || matches(query)(e))
-              .map((e) => rowOf(e, projects)),
+      rows: snap.ok ? shown.rows : null,
+      more: shown.more,
       expired: research(true),
       broken: snap.ok ? snap.broken[tier].length : 0,
     })
