@@ -83,7 +83,7 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
     // 另一个项目的 55 张比上面的都结束得晚：先截再筛会让 WS 只剩几张。
     for (let i = 0; i < 55; i++) cancel((await make(OTHER_WS)).id)
     must(
-      e.delivery.report(
+      await e.delivery.report(
         failed.id,
         { claim_id: failedClaim, status: 'failed', summary: '做不下去', reason: '缺权限' },
         user,
@@ -93,7 +93,7 @@ describe.each(LAYOUTS)('看板（%s 排列）', (layout) => {
     cancel(cancelled.id)
     // 普通任务交齐就自动完成，此刻才结束。
     must(
-      e.delivery.report(
+      await e.delivery.report(
         early.id,
         {
           claim_id: earlyClaim,

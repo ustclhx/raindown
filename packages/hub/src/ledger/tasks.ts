@@ -29,6 +29,7 @@ import {
   isKnownEventType,
   isTerminalStatus,
   isWaitingHumanStage,
+  knowledgeEntryIds,
   type LedgerEvent,
   type ListTasksData,
   layoutTaskBrief,
@@ -211,6 +212,8 @@ export interface TaskServiceOptions {
   samples?: SampleAccess
   /** 任务说明"知识目录"一节的条目；中枢里用 `catalogueReaderFromHome`，不提供时没有这一节。 */
   catalogue?: CatalogueReader
+  /** 这几条知识里角色此刻看得到哪些：历史一节按它给结果单的 `knowledge`（add-knowledge-evolution D1），不提供时不带。 */
+  readableEntries?: (principal: Principal, ids: readonly string[]) => Promise<Set<string>>
   workspaceExists: WorkspaceCheck
   /** 数据目录：项目建不了任务时，给本人说清是没有这个项目还是它的设置文件写坏了。 */
   home?: string
@@ -316,12 +319,18 @@ const roleReader = (principal: Principal): ExitReader => ({
 /**
  * 角色看到的这张任务的事件（D6、D8）：只取这一张任务的事件，去掉提交键与摘要、遮蔽疑似密钥，
  * 带外部标记的文字过出口（add-observations-and-triage D12），再交给净化。调用方已判定这张任务对角色可见。
+ * `entries` 是角色此刻看得到的知识条目，只有历史一节传：结果单的 `knowledge` 按它给（add-knowledge-evolution D1）。
  */
-function roleEventsOf(principal: Principal, events: readonly LedgerEvent[]): TaskEventOut[] {
+function roleEventsOf(
+  principal: Principal,
+  events: readonly LedgerEvent[],
+  entries?: ReadonlySet<string>,
+): TaskEventOut[] {
   return events.map((event) =>
     toEventOut(
       { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
       roleReader(principal),
+      entries,
     ),
   )
 }
@@ -1005,10 +1014,16 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
             : undefined
         return ok(roleContractOf(task, knowledge))
       }
-      if (section === 'history')
-        return briefHistoryPage(roleEventsOf(principal, ledger.taskEvents(task.id)), cursor.data, {
+      if (section === 'history') {
+        const events = ledger.taskEvents(task.id)
+        const ids = events.flatMap((e) =>
+          e.type === 'task.submitted' ? knowledgeEntryIds(e.payload.knowledge) : [],
+        )
+        const entries = await o.readableEntries?.(principal, ids)
+        return briefHistoryPage(roleEventsOf(principal, events, entries), cursor.data, {
           readsExternal: principal.reads_external,
         })
+      }
       return roleBriefOf(ledger, principal, task, o)
     },
 

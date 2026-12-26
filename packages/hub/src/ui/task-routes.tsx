@@ -16,6 +16,7 @@ import {
   isQueueEvent,
   isTerminalStatus,
   isWaitingHumanStage,
+  knowledgeEntryIds,
   listDeliverables,
   listPrincipals,
   localDate,
@@ -26,7 +27,9 @@ import {
   type RegisteredSecrets,
   type ReplyTaskRequest,
   type Result,
+  raindownPaths,
   readSource,
+  readTrustedEntry,
   type SheetProblem,
   type SubmissionView,
   sanitizeExternal,
@@ -727,6 +730,7 @@ export function mountTaskPages(
       | 'evidence_acks'
       | 'withdrawn'
       | 'knowledge'
+      | 'entry_titles'
       | 'project'
       | 'context'
       | 'parent'
@@ -854,6 +858,7 @@ export function mountTaskPages(
       evidence_acks: evidenceAcks,
       withdrawn,
       knowledge: null,
+      entry_titles: new Map(),
     }
   }
 
@@ -866,6 +871,27 @@ export function mountTaskPages(
         ? created.payload.knowledge
         : undefined
     return hideDeep(await taskKnowledgeView(deps.home, localDate(new Date(deps.now())), fixed))
+  }
+
+  /** 结果单里写到的知识条目现在的标题；已经不在、写坏了的查不到。 */
+  const entryTitles = async (task: TaskView): Promise<ReadonlyMap<string, string>> => {
+    const ids = new Set(
+      ledger.taskSubmissions(task.id).flatMap((s) => knowledgeEntryIds(s.knowledge)),
+    )
+    const found = await Promise.all(
+      [...ids].map(async (id) => {
+        const read = await readTrustedEntry(raindownPaths(deps.home).brain, id)
+        if (!read.ok || read.data.kind !== 'entry') return []
+        const { entry } = read.data
+        return [
+          [
+            id,
+            hide(entry.tier === 'skill' ? entry.header.description : entry.header.title),
+          ] as const,
+        ]
+      }),
+    )
+    return new Map(found.flat())
   }
 
   /** 数据源的名称；文件不在、写坏了的查不到。 */
@@ -930,7 +956,12 @@ export function mountTaskPages(
     const ctx = await roleContext()
     const knowledge = await knowledgeOf(task)
     const links = await linksOf(task)
-    return { ...taskModel(ledger.getTask(task.id) ?? task, ctx, links, extra), knowledge }
+    const entry_titles = await entryTitles(task)
+    return {
+      ...taskModel(ledger.getTask(task.id) ?? task, ctx, links, extra),
+      knowledge,
+      entry_titles,
+    }
   }
 
   const renderTask = async (c: Context, task: TaskView, status = 200, extra: TaskExtra = {}) => {
@@ -938,6 +969,7 @@ export function mountTaskPages(
     const knowledge = await knowledgeOf(task)
     const progress = await progressOf(task.id)
     const links = await linksOf(task)
+    const entry_titles = await entryTitles(task)
     // 现读角色之后按最新状态出页面：读角色期间任务可能已经变了。
     const fresh = ledger.getTask(task.id) ?? task
     const context = await Promise.all((fresh.contract.context ?? []).map(contextRef))
@@ -959,6 +991,7 @@ export function mountTaskPages(
           source_names: sourceNames,
           project: (await projectNames()).of(fresh.workspace),
           knowledge,
+          entry_titles,
           progress,
         }}
       />,
@@ -1238,7 +1271,7 @@ export function mountTaskPages(
     if (!task) return res
     const spec = task.deliverable?.spec
     if (!spec) return notFound(c)
-    const r = deps.delivery.report(task.id, sheetRequestFromForm(form, spec), {
+    const r = await deps.delivery.report(task.id, sheetRequestFromForm(form, spec), {
       caller: USER_CALLER,
     })
     if (r.ok) return done(c, task.id)

@@ -50,20 +50,20 @@ export const readerOrLocal = (reader: KbReader | undefined | null): KbReader =>
 export function kbReaderOf(caller: Caller | undefined | null): KbReader {
   if (caller == null) return LOCAL_READER
   if (caller.kind === 'user') return { kind: 'user' }
-  if (caller.kind === 'role') {
-    const p = caller.principal
-    return {
-      kind: 'role',
-      principal: {
-        id: p.id,
-        workspaces: p.workspaces,
-        reads_external: p.reads_external,
-        can: p.can,
-      },
-    }
-  }
+  if (caller.kind === 'role') return kbReaderOfRole(caller.principal)
   return LOCAL_READER
 }
+
+/** 角色 → 读取上下文。 */
+export const kbReaderOfRole = (p: KbRoleFacts): KbReader => ({
+  kind: 'role',
+  principal: {
+    id: p.id,
+    workspaces: [...p.workspaces],
+    reads_external: p.reads_external,
+    can: [...p.can],
+  },
+})
 
 /**
  * P10 不满足时的说明（保存角色文件时 `invalid_role`；手改文件绕过时角色不可用 `role_unavailable`）。

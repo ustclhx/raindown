@@ -152,6 +152,7 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
         status: 'ready',
         summary: '整理好了',
         fields: { output: '周报正文' },
+        knowledge: { problems: [{ kind: 'missing', note: '没有写周报发给谁' }] },
         idempotency_key: 'k1',
       },
       {

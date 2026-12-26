@@ -188,6 +188,48 @@
           },
           "description": "结果单字段：键是约定里的字段名"
         },
+        "knowledge": {
+          "type": "object",
+          "properties": {
+            "used": {
+              "maxItems": 10,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "problems": {
+              "maxItems": 5,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "wrong",
+                      "outdated",
+                      "missing"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "note"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false,
+          "description": "ready 时可选：used 是用到的知识条目标识；problems 是知识里的问题，wrong、outdated 要写 id，missing 不写"
+        },
         "idempotency_key": {
           "description": "交结果的幂等键；同一领取下同键同内容返回原回执，同键不同内容报冲突",
           "type": "string",

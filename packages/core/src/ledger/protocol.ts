@@ -76,6 +76,7 @@ import {
   submissionId,
   submissionView,
   TRIAL_FINISH_REASONS,
+  visibleKnowledge,
 } from './delivery.ts'
 import {
   type EventOf,
@@ -1176,10 +1177,12 @@ export const taskEventOut = readEventUnion as unknown as z.ZodType<TaskEventOut,
  * 事件 → 读出形态：只有使用者本人读到结果单的提交键与摘要，其余身份去掉这两项（add-role-claims D6）；
  * 带外部标记的自由文字按读者过出口（add-observations-and-triage D12）。
  * 详情、分页、单条事件、事件流与角色历史共用；读者是必填参数，调用处写不出"不过出口"的读法。
+ * `entries` 是这位读者此刻看得到的知识条目（`readableEntryIds`），结果单的 `knowledge` 按它给；不传就不带。
  */
 export function toEventOut<E extends LedgerEvent | TaskEventOut>(
   event: E,
   reader: ExitReader,
+  entries?: ReadonlySet<string>,
 ): TaskEventOut {
   const exited = exitEvent(reader, event as TaskEventOut)
   if (reader.kind === 'user') return exited
@@ -1198,9 +1201,13 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
     return { ...exited, payload } as TaskEventOut
   }
   if (exited.type !== 'task.submitted') return exited
-  // 用了哪几条知识、有什么问题，要按读的人能看到哪些条目给（add-knowledge-evolution D1），不随原始事件带出。
-  const { submit_key: _key, digest: _digest, knowledge: _knowledge, ...payload } = exited.payload
-  return { ...exited, payload } as TaskEventOut
+  // 用了哪几条知识、有什么问题：按读的人看得到哪些条目给（add-knowledge-evolution D1）；没核过的不带。
+  const { submit_key: _key, digest: _digest, knowledge, ...payload } = exited.payload
+  const shown = entries === undefined ? undefined : visibleKnowledge(knowledge, entries)
+  return {
+    ...exited,
+    payload: { ...payload, ...(shown === undefined ? {} : { knowledge: shown }) },
+  } as TaskEventOut
 }
 
 /**

@@ -45,9 +45,17 @@ export * from './kb/access.ts'
 export * from './kb/catalogue.ts'
 export * from './kb/diff.ts'
 export * from './kb/experience.ts'
-export { readFileAt, readHeadCommit, readPatrolTree, type TreeEntry } from './kb/git-read.ts'
+export {
+  type GitReadOptions,
+  type PathChange,
+  readFileAt,
+  readHeadCommit,
+  readPathChanges,
+  readPatrolTree,
+  type TreeEntry,
+} from './kb/git-read.ts'
 export * from './kb/knowledge.ts'
-export { bodyLinks, markdownTarget, wikiTarget } from './kb/links.ts'
+export { bodyLinks, markdownTarget, sourceLinks, wikiTarget } from './kb/links.ts'
 export { checkText, DEFAULT_NORM_LABELS, HUMAN_CHECK_TEXT } from './kb/norms.ts'
 export {
   classifyBrainPath,
@@ -73,6 +81,7 @@ export {
   type ResearchHeader,
   researchHeader,
   type SkillHeader,
+  validateKbFile,
 } from './kb/schema.ts'
 export { readSkillPin, SKILL_FILE_NOTE, SKILLS_PER_TASK_MAX, skillVersionOf } from './kb/skills.ts'
 export * from './kb/superseded.ts'

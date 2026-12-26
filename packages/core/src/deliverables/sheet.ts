@@ -1,25 +1,28 @@
 import { createHash } from 'node:crypto'
+import { classifyEntryId } from '../kb/paths.ts'
 import {
   type CheckResult,
   type EvidenceRef,
+  KNOWLEDGE_NOTE_MAX,
+  type KnowledgeProblem,
   type NormalizedField,
   parseEvidenceRef,
   SUBMISSION_SUMMARY_MAX,
 } from '../ledger/delivery.ts'
+import type { KnowledgeReport } from '../ledger/worker-report.ts'
 import {
   containsSheetSecret,
   containsSpecSecret,
   hideSecrets,
   type RegisteredSecrets,
 } from './secrets.ts'
-import { sheetSizeProblem } from './size.ts'
+import { sheetJson, sheetSizeProblem } from './size.ts'
 import type {
   DeliverableFieldSpec,
   DeliverableSpec,
   NormalizedSheet,
   SheetProblem,
 } from './types.ts'
-import { canonicalJson } from './version.ts'
 
 /**
  * 结果单的规范化、摘要与提交键（add-delivery-tasks D5）。
@@ -41,6 +44,8 @@ export interface SheetInput {
    * 它会被散列成提交键，含密钥时整单拒收。与名叫 `idempotency_key` 的业务字段互不相干。
    */
   idempotency_key?: string | undefined
+  /** 用了哪几条知识、有什么问题。 */
+  knowledge?: KnowledgeReport | undefined
 }
 
 export interface NormalizeOptions {
@@ -175,6 +180,90 @@ function checkField(
   }
 }
 
+/** 标识写得不对、条目不存在、交的人看不到，都是这一句。 */
+export const KNOWLEDGE_ENTRY_MISSING_TEXT = '没有这个条目，或者你看不到它'
+
+const knowledgeIssue = (
+  list: 'used' | 'problems',
+  index: number,
+  message: string,
+  code: SheetProblem['code'] = 'invalid',
+): SheetProblem => ({
+  target: 'sheet',
+  field: null,
+  label: list === 'used' ? `用到的知识第 ${index + 1} 项` : `知识的问题第 ${index + 1} 项`,
+  code,
+  message,
+})
+
+/** 标识本身的问题：含登记过的密钥（写账本时会被改掉），或者不是条目的写法。 */
+function entryIdIssue(id: string, registered: RegisteredSecrets) {
+  if (containsSpecSecret(id, registered))
+    return { message: '标识疑似含有密钥，请删掉', code: 'secret_suspected' as const }
+  return classifyEntryId(id) === null
+    ? { message: KNOWLEDGE_ENTRY_MISSING_TEXT, code: 'invalid' as const }
+    : null
+}
+
+/** 规范化 `knowledge`：重复的标识只留一个，空的列表和空的整项都当没写。看不看得到由 `hiddenKnowledgeProblems` 核。 */
+function normalizeKnowledge(
+  input: KnowledgeReport | undefined,
+  registered: RegisteredSecrets,
+): { knowledge?: NormalizedSheet['knowledge']; problems: SheetProblem[] } {
+  const found: SheetProblem[] = []
+  const used: string[] = []
+  for (const [i, id] of (input?.used ?? []).entries()) {
+    const issue = entryIdIssue(id, registered)
+    if (issue !== null) found.push(knowledgeIssue('used', i, issue.message, issue.code))
+    else if (!used.includes(id)) used.push(id)
+  }
+  const problems: KnowledgeProblem[] = []
+  for (const [i, p] of (input?.problems ?? []).entries()) {
+    const bad = (message: string, code?: SheetProblem['code']) =>
+      found.push(knowledgeIssue('problems', i, message, code))
+    const note = p.note.trim()
+    const length = charCount(note)
+    const issue = p.id === undefined ? null : entryIdIssue(p.id, registered)
+    if (length === 0) bad('note 要写清哪里有问题')
+    else if (length > KNOWLEDGE_NOTE_MAX)
+      bad(`note 不能超过 ${KNOWLEDGE_NOTE_MAX} 字（现在 ${length} 字）`)
+    else if (p.kind === 'missing') {
+      if (p.id === undefined) problems.push({ kind: p.kind, note })
+      else bad('missing 是缺一条知识，不写 id')
+    } else if (p.id === undefined) bad(`${p.kind} 要用 id 写明是哪一条`)
+    else if (issue !== null) bad(issue.message, issue.code)
+    else problems.push({ kind: p.kind, id: p.id, note })
+  }
+  if (used.length === 0 && problems.length === 0) return { problems: found }
+  return {
+    knowledge: {
+      ...(used.length > 0 ? { used } : {}),
+      ...(problems.length > 0 ? { problems } : {}),
+    },
+    problems: found,
+  }
+}
+
+/** 交的人看不到的条目，按他写的次序各报一条。 */
+export function hiddenKnowledgeProblems(
+  input: KnowledgeReport | undefined,
+  visible: ReadonlySet<string>,
+): SheetProblem[] {
+  // 写法不对的在规范化里已经报过，不重复。
+  const hidden = (id: string | undefined) =>
+    id !== undefined && classifyEntryId(id) !== null && !visible.has(id)
+  return [
+    ...(input?.used ?? []).flatMap((id, i) =>
+      hidden(id) ? [knowledgeIssue('used', i, KNOWLEDGE_ENTRY_MISSING_TEXT)] : [],
+    ),
+    ...(input?.problems ?? []).flatMap((p, i) =>
+      p.kind !== 'missing' && hidden(p.id)
+        ? [knowledgeIssue('problems', i, KNOWLEDGE_ENTRY_MISSING_TEXT)]
+        : [],
+    ),
+  ]
+}
+
 /**
  * 按固定副本规范化结果单，记录全部结构问题。结论不合法、未知字段、字段值不合法、
  * 幂等键疑似含密钥、整体超过 128 KiB 都记为问题；无效的字段不进入规范化结果。
@@ -255,7 +344,14 @@ export function normalizeSheet(
     })
   }
 
-  const sheet: NormalizedSheet = { summary: input.summary, fields }
+  const { knowledge, problems: knowledgeProblems } = normalizeKnowledge(input.knowledge, registered)
+  problems.push(...knowledgeProblems)
+
+  const sheet: NormalizedSheet = {
+    summary: input.summary,
+    fields,
+    ...(knowledge === undefined ? {} : { knowledge }),
+  }
   const tooLarge = sheetSizeProblem(sheet)
   if (tooLarge !== null) problems.push(tooLarge)
   return { sheet, problems, problemFieldIndexes, valid: problems.length === 0 }
@@ -305,9 +401,8 @@ export function collectProblems(
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
-/** 结果单内容摘要：规范 JSON `{ summary, fields }` 的 SHA-256（脱敏前计算）。 */
-export const sheetDigest = (sheet: NormalizedSheet): string =>
-  sha256(canonicalJson({ summary: sheet.summary, fields: sheet.fields }))
+/** 结果单内容摘要：规范 JSON（`sheetJson`）的 SHA-256（脱敏前计算）。 */
+export const sheetDigest = (sheet: NormalizedSheet): string => sha256(sheetJson(sheet))
 
 /**
  * 提交键：带幂等键时 `k:` + sha256(幂等键)，不带时 `d:` + 内容摘要。两类分开编码，

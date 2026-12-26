@@ -1,0 +1,94 @@
+import {
+  GLOBAL_WORKSPACE_REF,
+  type KbReader,
+  localDate,
+  type Principal,
+  roleActor,
+  type SearchInput,
+  type SearchOutput,
+  searchIndex,
+} from '@raindown/core'
+import type { LedgerStore } from '../ledger/store.ts'
+
+/**
+ * 搜不到的记录（add-knowledge-evolution D2）：检索在读者看得到的范围里没有任何知识命中时记一条 `kb.missed`。
+ *
+ * 只有定得准项目的才记：派工会话按它绑定的任务；角色要只能进一个项目（全局不算）、不能读外部内容，手上没有
+ * 进行中的试单和自动化任务（检索不带任务，分不清是为哪件事搜的），自己也没有知识线索的规则。
+ * 同一读者同一查询一天一次由账本的唯一索引保证；记不下来不影响检索的结果。
+ */
+
+export type MissedLedger = Pick<
+  LedgerStore,
+  | 'append'
+  | 'getTask'
+  | 'latestTaskEvent'
+  | 'taskObservation'
+  | 'roleOpenTrialRuns'
+  | 'roleHasAutomationTask'
+>
+
+/** 谁在搜：派工会话给任务编号，角色给认证出的角色。 */
+export type MissedReader = { task: string } | { role: Principal }
+
+/** 这次搜空记到哪个项目、记成谁；不该记的为 null。 */
+function placeOf(
+  ledger: MissedLedger,
+  who: MissedReader,
+): { reader: string; workspace: string } | null {
+  if ('task' in who) {
+    const task = ledger.getTask(who.task)
+    if (!task || (task.contract.kind === 'delivery' && task.contract.trial !== undefined))
+      return null
+    const created = ledger.latestTaskEvent(task.id, 'task.created')
+    if (created?.type !== 'task.created' || created.payload.automation !== undefined) return null
+    if (ledger.taskObservation(task.id)?.external != null) return null
+    return { reader: `task:${task.id}`, workspace: task.workspace }
+  }
+  const p = who.role
+  const [workspace, ...others] = p.workspaces.filter((w) => w !== GLOBAL_WORKSPACE_REF)
+  if (workspace === undefined || others.length > 0 || p.reads_external) return null
+  if ((p.automation ?? []).some((r) => r.if.check === 'knowledge_signals')) return null
+  if (ledger.roleOpenTrialRuns(p.id).length > 0 || ledger.roleHasAutomationTask(p.id)) return null
+  return { reader: roleActor(p.id), workspace }
+}
+
+export async function recordMissed(
+  o: {
+    home: string
+    ledger: MissedLedger
+    at: number
+    /** 写之前按原凭据再认一次是谁；读的范围变了、凭据失效了为 null。 */
+    recheck: () => Promise<MissedReader | null>
+  },
+  who: MissedReader,
+  reader: KbReader,
+  input: SearchInput,
+  found: SearchOutput,
+): Promise<void> {
+  const query = input.query?.trim() ?? ''
+  // 目录请求不是检索；点名要外部调研的，查询可能抄自外部内容，不进账本。日志不是知识，只命中日志也算搜空。
+  if (query === '' || input.research === true || found.results.some((r) => r.tier !== 'journal'))
+    return
+  if (placeOf(o.ledger, who) === null) return
+  // 没有筛选又一条结果都没有：就是搜不到。只搜了某一级、某一种，或者名额可能被日志占满的，不带这些再看一次。
+  const settled = found.results.length === 0 && input.tier === undefined && input.type === undefined
+  if (!settled) {
+    const all = await searchIndex(o.home, { query, limit: 1, includeJournal: false }, reader, {
+      now: new Date(o.at),
+    })
+    if (!all.ok || all.data.results.length > 0) return
+  }
+  // 从这里到写入没有等待。
+  const now = await o.recheck()
+  const place = now === null ? null : placeOf(o.ledger, now)
+  if (place === null) return
+  o.ledger.append(
+    {
+      type: 'kb.missed',
+      workspace: place.workspace,
+      payload: { ...place, query, day: localDate(new Date(o.at)) },
+    },
+    { actor: 'hub', at: o.at },
+  )
+}

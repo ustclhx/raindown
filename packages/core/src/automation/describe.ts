@@ -59,6 +59,8 @@ export function ruleIfText(
       return `${c.field} 连续 ${c.n} 次${OP_TEXT[c.op]} ${c.value}${only}`
     case 'deliverable_is':
       return `交付约定是 ${orList(c.names.map(titleOf))}`
+    case 'knowledge_signals':
+      return '有新的知识线索（搜不到、被退回、报上来的问题这类）'
     case 'always':
       return '没有额外条件'
   }

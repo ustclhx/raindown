@@ -12,10 +12,10 @@ import {
   kbGetRequest,
   kbQueryOutput,
   kbQueryRequest,
+  kbReaderOfRole,
   kbSearchOutput,
   kbSearchRequest,
   ok,
-  type Principal,
   queryIndex,
   type Result,
   searchIndex,
@@ -27,8 +27,9 @@ import { respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
 import { kbOutcomeOf } from '../outcomes/present.ts'
-import { confirmRoleRead, currentCaller } from '../principals/caller.ts'
+import { confirmRoleRead, currentCaller, sameReadScope } from '../principals/caller.ts'
 import { readLimitedJson } from '../server/body.ts'
+import { type MissedLedger, type MissedReader, recordMissed } from './missed.ts'
 
 /**
  * 任务绑定的知识读取路由（add-worker-credential-isolation D3；knowledge-access "任务绑定会话经中枢读取"）。
@@ -48,12 +49,22 @@ export interface KbRoutesDeps {
   now?: () => number
   /**
    * `kb_get` 带 `task` 时核任务可见、取建单事件里固定的技能（add-reviewed-knowledge D9）。
-   * 不给时带 `task` 的读取一律 `not_found`。
+   * 不给时带 `task` 的读取一律 `not_found`，搜不到的也不记。
    */
   ledger?: Pick<
     LedgerStore,
     'roleTaskLookup' | 'latestTaskEvent' | 'outcomesOfDecision' | 'talliesOf'
-  >
+  > &
+    MissedLedger
+}
+
+/** 搜的人此刻是谁：角色按原凭据现读（规则也是现在的），读的范围和搜的时候不一样了为 null。 */
+async function stillSearching(c: Context, who: MissedReader): Promise<MissedReader | null> {
+  if ('task' in who) return who
+  const fresh = await currentCaller(c)
+  if (!fresh.ok || fresh.data.kind !== 'role') return null
+  const { principal } = fresh.data
+  return sameReadScope(principal, who.role) ? { role: principal } : null
 }
 
 /** 请求体字节上限（先看 Content-Length，再边读边计数）：最长的合法请求也远小于它。 */
@@ -67,19 +78,9 @@ const BODY_MAX = 32 * 1024
 function readerOf(c: Context): KbReader | null {
   const auth = c.get('auth')
   if (auth?.kind === 'task') return { kind: 'task', workspace: auth.task.workspace }
-  if (auth?.kind === 'role') return roleReader(auth.principal)
+  if (auth?.kind === 'role') return kbReaderOfRole(auth.principal)
   return null
 }
-
-const roleReader = (p: Principal): KbReader => ({
-  kind: 'role',
-  principal: {
-    id: p.id,
-    workspaces: [...p.workspaces],
-    reads_external: p.reads_external,
-    can: [...p.can],
-  },
-})
 
 async function parseBody<S extends z.ZodType>(c: Context, schema: S): Promise<Result<z.infer<S>>> {
   const body = await readLimitedJson(c, BODY_MAX, '请求体不是合法的 JSON 或超过 32 KiB')
@@ -108,7 +109,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
   const route = <S extends z.ZodType, O>(
     schema: S,
     output: z.ZodType,
-    run: (input: z.infer<S>, reader: KbReader) => Promise<Result<O>>,
+    run: (input: z.infer<S>, reader: KbReader, c: Context) => Promise<Result<O>>,
     touchesResearch: (input: z.infer<S>) => boolean = () => false,
   ) => {
     return async (c: Context) => {
@@ -118,7 +119,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
         return errorResponse(c, 'scope_denied', 'kb 读取路由只接受任务绑定令牌和角色凭据')
       const input = await parseBody(c, schema)
       if (!input.ok) return respond(c, input, output)
-      const result = await run(input.data, reader)
+      const result = await run(input.data, reader, c)
       const auth = c.get('auth')
       if (auth?.kind !== 'role' || !touchesResearch(input.data)) return respond(c, result, output)
       const confirmed = await confirmRoleRead(c, auth.principal)
@@ -128,7 +129,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
       if (!fresh.ok) return respond(c, fresh, output)
       if (fresh.data.kind !== 'role')
         return respond(c, fail('failure', 'unauthorized', '未授权'), output)
-      const reread = await run(input.data, roleReader(fresh.data.principal))
+      const reread = await run(input.data, kbReaderOfRole(fresh.data.principal), c)
       const again = await confirmRoleRead(c, fresh.data.principal)
       return respond(c, again.ok ? reread : again, output)
     }
@@ -139,7 +140,26 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
     route(
       kbSearchRequest,
       kbSearchOutput,
-      (input, reader) => searchIndex(deps.home, input, reader, { now: new Date(now()) }),
+      async (input, reader, c) => {
+        const at = now()
+        const found = await searchIndex(deps.home, input, reader, { now: new Date(at) })
+        const auth = c.get('auth')
+        const who =
+          auth?.kind === 'task'
+            ? { task: auth.task.task_id }
+            : auth?.kind === 'role'
+              ? { role: auth.principal }
+              : null
+        if (found.ok && who && deps.ledger)
+          await recordMissed(
+            { home: deps.home, ledger: deps.ledger, at, recheck: () => stillSearching(c, who) },
+            who,
+            reader,
+            input,
+            found.data,
+          )
+        return found
+      },
       (input) => input.research === true,
     ),
   )

@@ -641,6 +641,20 @@ export async function getEntry(
   return ok({ ...entryOutput(item.entry, owner, superseded), ...staleOf(item.entry, today) })
 }
 
+/** 这几条里这位读者此刻读得到的（和 `kb_get` 同一个判断）；日志不是条目，不算。 */
+export async function readableEntryIds(
+  home: string,
+  ids: readonly string[],
+  reader: KbReader,
+): Promise<Set<string>> {
+  const seen = await Promise.all(
+    [...new Set(ids)].map(async (id) =>
+      classifyEntryId(id) !== null && (await getEntry(home, id, reader)).ok ? id : null,
+    ),
+  )
+  return new Set(seen.filter((id) => id !== null))
+}
+
 /** 带核实日期的条目加 `stale`；被取代的不再要求核实。 */
 function staleOf(e: TrustedEntry, today: string): { stale?: boolean } {
   if (e.tier !== 'internal' || (e.header as { verified_on?: unknown }).verified_on === undefined)

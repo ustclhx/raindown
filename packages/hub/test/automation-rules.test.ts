@@ -366,7 +366,7 @@ describe('退回自动完成的分诊任务撞上同一故障', () => {
     const [t1] = e.tasks() as [string]
     const claim = must(delivery.claimTask(t1, {}, caller)).claim
     must(
-      delivery.report(
+      await delivery.report(
         t1,
         {
           claim_id: claim.claim_id,
@@ -428,7 +428,7 @@ describe('退回自动完成的分诊任务撞上同一故障', () => {
     const [t1] = e.tasks() as [string]
     const { claim } = must(delivery.claimTask(t1, {}, role))
     must(
-      delivery.report(
+      await delivery.report(
         t1,
         {
           claim_id: claim.claim_id,

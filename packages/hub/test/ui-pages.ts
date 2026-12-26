@@ -392,6 +392,13 @@ export async function pageWorld(port?: number) {
     status: 'ready',
     summary: '本周收到 12 条反馈，都已经归好类。',
     fields: { output: '见共享文档第四节' },
+    knowledge: {
+      used: [KB_GUIDE],
+      problems: [
+        { kind: 'outdated', id: KB_GUIDE, note: '第二步的按钮改了名字，现在叫"发布"。' },
+        { kind: 'missing', note: '没有写反馈按什么分类。' },
+      ],
+    },
   })
   const approval = await o.managedLease()
   o.must(
