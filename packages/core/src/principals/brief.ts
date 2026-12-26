@@ -58,6 +58,10 @@ export const BRIEF_HISTORY_ITEMS_MAX = 3
 export const HISTORY_PAGE_MAX_BYTES = 8192
 /** 角色看到的列表项每项的上限。 */
 export const BRIEF_LIST_ITEM_MAX_BYTES = 1024
+/** 知识目录整节（`,"knowledge":{…}`，含键名与提示）的上限。 */
+export const BRIEF_KNOWLEDGE_MAX_BYTES = 1536
+/** 知识目录没列全时怎么看更多。 */
+export const BRIEF_KNOWLEDGE_MORE = '没列全，kb_search 不带 query 能看更多。'
 /** 列表项里的目标最多多少个字（码点）。 */
 export const BRIEF_LIST_GOAL_MAX_CHARS = 200
 
@@ -347,6 +351,17 @@ export const briefExperience = z
   })
 export type BriefExperience = z.infer<typeof briefExperience>
 
+export const briefKnowledge = z
+  .strictObject({
+    text: z.string().meta({ description: '一行一条：标识和标题（技能是描述），按项目分组' }),
+    omitted: z.number().int().min(0).meta({ description: '没列出的条数' }),
+    more: z.literal(BRIEF_KNOWLEDGE_MORE).optional().meta({ description: '没列全时才有' }),
+  })
+  .meta({
+    description: `知识目录：本项目与全局里你看得到的现行内部知识与技能，整节不超过 ${BRIEF_KNOWLEDGE_MAX_BYTES} 字节`,
+  })
+export type BriefKnowledge = z.infer<typeof briefKnowledge>
+
 export const taskBriefSchema = z
   .strictObject({
     id: taskId,
@@ -362,6 +377,9 @@ export const taskBriefSchema = z
     skills: briefSkills.optional().meta({ description: '任务固定的技能；没有时不出现' }),
     goal: z.string(),
     goal_truncated: z.boolean(),
+    knowledge: briefKnowledge
+      .optional()
+      .meta({ description: '知识目录；没有条目或放不下时不出现，用不带 query 的 kb_search 看' }),
     experience: briefExperience
       .optional()
       .meta({ description: '你在这个项目里的经验；没有时不出现' }),

@@ -73,6 +73,7 @@ import {
 } from '../inbox/index.ts'
 import { createKbRoutes } from '../kb/index.ts'
 import { createKbResearchRoutes } from '../kb/research.ts'
+import { catalogueReaderFromHome } from '../ledger/catalogue-brief.ts'
 import { createTaskRoutes } from '../ledger/routes.ts'
 import { knownSecretRedactor } from '../ledger/scrub.ts'
 import { type LedgerStore, openLedger } from '../ledger/store.ts'
@@ -513,6 +514,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       })
       // 平台签收到哪一步了（add-platform-signoff D5）：任务详情接口与网页读同一个。
       const signOffStatus: PlatformSignOffReader = (id) => signOff?.status(id) ?? null
+      // 任务说明"知识目录"一节：读任务与领取用同一个。
+      const catalogue = catalogueReaderFromHome(options.home)
       const tasks = createTaskService({
         ledger,
         policy,
@@ -522,6 +525,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         roles: roleLookupFromHome(options.home),
         principals: readPrincipalFrom(options),
         samples,
+        catalogue,
         signOffStatus,
         now: () => clock.now(),
       })
@@ -700,6 +704,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           path: '/',
           app: createDeliveryRoutes(delivery, ledger, {
             samples,
+            catalogue,
             ...(evidence ? { evidence } : {}),
           }),
         },
