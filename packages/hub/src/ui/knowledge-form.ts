@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { measureSchema } from '@raindown/core'
-import { parseDocument, stringify } from 'yaml'
+import { isMap, parseDocument, stringify } from 'yaml'
 import type { FormValues } from './forms.ts'
 import { formValue } from './forms.ts'
 
@@ -338,6 +338,69 @@ const bodyOf = (s: string) => {
   return b === '' || b.endsWith('\n') ? b : `${b}\n`
 }
 
+type FormKey = keyof KbFormValues
+
+/**
+ * 头部的键由表单上的哪几项决定。表单没动过的，保存时照文件里的原样留着。规范的版本和生效日期不在这里：
+ * 表单预填的是新的一版，本来就要改。
+ */
+const FIELDS_OF: Record<string, readonly FormKey[]> = {
+  type: ['type'],
+  title: ['title'],
+  summary: ['summary'],
+  aliases: ['aliases'],
+  workspace: ['workspace'],
+  deliverables: ['deliverables'],
+  enforced_by: ['check'],
+  sources: ['sources'],
+  verified_on: ['verified_on'],
+  superseded_by: ['superseded_by'],
+  resource_kind: ['resource_kind'],
+  status: ['status'],
+  expected_outcome: ['expected_outcome'],
+  decided_on: ['decided_on'],
+  measure: MEASURE_FORM_FIELDS,
+  judge_on: MEASURE_FORM_FIELDS,
+  description: ['description'],
+  license: ['license'],
+  compatibility: ['compatibility'],
+}
+/** 技能附加信息里表单管的几项。 */
+const META_FIELDS_OF: Record<string, readonly FormKey[]> = {
+  version: ['skill_version'],
+  workspace: ['workspace'],
+  aliases: ['aliases'],
+}
+
+/** 这几项和打开表单时一样。交付约定只看勾了哪些，不看次序。 */
+function untouched(v: KbFormValues, before: KbFormValues, fields: readonly FormKey[]): boolean {
+  // 读不懂的成效目标要明确重选或移除，不算没动过。
+  if (fields === MEASURE_FORM_FIELDS && v.m_metric === 'invalid') return false
+  return fields.every((key) =>
+    key === 'deliverables'
+      ? isDeepStrictEqual([...v[key]].sort(), [...before[key]].sort())
+      : lf(v[key]) === lf(before[key]),
+  )
+}
+
+/** 表单没动过、文件里又写着的键，换回文件里的值（空值也照留）。 */
+function keepUntouched(
+  managed: Record<string, unknown>,
+  current: Record<string, unknown>,
+  fieldsOf: Record<string, readonly FormKey[]>,
+  v: KbFormValues,
+  before: KbFormValues,
+): void {
+  for (const key of Object.keys(managed)) {
+    const fields = fieldsOf[key]
+    if (fields && Object.hasOwn(current, key) && untouched(v, before, fields))
+      managed[key] = current[key]
+  }
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
 /** 拼出整份文件（头部 + 正文）。`current` 是编辑时当前提交里的头部，新建为 null。 */
 export function kbFileOf(
   tier: Exclude<KbFormTier, 'file'>,
@@ -348,10 +411,9 @@ export function kbFileOf(
   probe = false,
 ): string {
   let managed: Record<string, unknown>
-  // 没改过的常见问法照文件里的原样写回；改过的一行一个。
-  const aliasesKept = current !== null && lf(v.aliases) === lf(aliasLines(tier, current))
+  const before = current && kbFormOf(tier, current, '', '')
   const asked = linesOf(v.aliases)
-  const aliases = aliasesKept ? current.aliases : asked.length > 0 ? asked : undefined
+  const aliases = asked.length > 0 ? asked : undefined
   if (tier === 'norm') {
     const [kind, ...rest] = v.check.split(':')
     const target = rest.join(':')
@@ -398,38 +460,25 @@ export function kbFileOf(
     }
   } else {
     // 技能：附加信息里只管显示版本、项目与常见问法，其余原样保留。
-    const meta = { ...((current?.metadata ?? {}) as Record<string, unknown>) }
-    const words = aliasesKept ? meta.aliases : asked.length > 0 ? asked.join('、') : undefined
-    delete meta.aliases
-    delete meta.version
-    delete meta.workspace
-    const version = opt(v.skill_version)
-    const workspace = opt(v.workspace)
-    const metadata = {
-      ...meta,
-      ...(version === undefined ? {} : { version }),
-      ...(workspace === undefined ? {} : { workspace }),
-      ...(words === undefined ? {} : { aliases: words }),
+    const old = isRecord(current?.metadata) ? current.metadata : {}
+    const ours: Record<string, unknown> = {
+      version: opt(v.skill_version),
+      workspace: opt(v.workspace),
+      aliases: asked.length > 0 ? asked.join('、') : undefined,
     }
+    if (before) keepUntouched(ours, old, META_FIELDS_OF, v, before)
+    const metadata = merge(old, ours)
+    // 一项都没改时连空的也照留；改到一项不剩才去掉。
+    const same = isDeepStrictEqual({ ...metadata }, { ...old })
     managed = {
       name: str(current?.name ?? v.name.trim()),
       description: v.description.trim(),
       license: opt(v.license),
       compatibility: opt(v.compatibility),
-      metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
+      metadata: same ? current?.metadata : Object.keys(metadata).length > 0 ? metadata : undefined,
     }
   }
-  if (current?.type === 'decision' && tier === 'internal') {
-    // 保留手写的首尾空格。探测配置改变时，隐藏项也不能因只改正文而被删掉。
-    const before = kbFormOf(tier, current, '', '')
-    for (const key of ['title', 'summary', 'sources', 'expected_outcome'] as const) {
-      if (lf(v[key]) === lf(before[key])) managed[key] = current[key]
-    }
-    if (v.m_metric !== 'invalid' && MEASURE_FORM_FIELDS.every((key) => v[key] === before[key])) {
-      managed.measure = current.measure
-      managed.judge_on = current.judge_on
-    }
-  }
+  if (current && before) keepUntouched(managed, current, FIELDS_OF, v, before)
   const next = merge(current, managed)
   // 只改正文时，头部连注释、空行和引号都保留。改字段时只碰变化的节点。
   const parts =
@@ -444,7 +493,7 @@ export function kbFileOf(
     for (const key of Object.keys(managed)) {
       if (isDeepStrictEqual(current[key], next[key])) continue
       if (next[key] === undefined) doc.delete(key)
-      else if (key === 'measure' && measureSchema.safeParse(current.measure).success) {
+      else if (isMap(doc.get(key, true)) && isRecord(current[key]) && isRecord(next[key])) {
         // 改一项不重写同级其他项，保留手写顺序及各项注释。
         const update = (
           path: string[],
@@ -455,16 +504,12 @@ export function kbFileOf(
             if (isDeepStrictEqual(old[k], value[k])) continue
             const at = [...path, k]
             if (value[k] === undefined) doc.deleteIn(at)
-            else if (k === 'threshold' && old[k])
-              update(at, old[k] as Record<string, unknown>, value[k] as Record<string, unknown>)
+            else if (isMap(doc.getIn(at, true)) && isRecord(old[k]) && isRecord(value[k]))
+              update(at, old[k], value[k])
             else doc.setIn(at, value[k])
           }
         }
-        update(
-          [key],
-          current.measure as Record<string, unknown>,
-          next.measure as Record<string, unknown>,
-        )
+        update([key], current[key], next[key])
       } else doc.set(key, next[key])
     }
     return start + doc.toString({ lineWidth: 0 }).replace(/\n$/, '') + close + body

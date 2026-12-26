@@ -521,7 +521,12 @@ export interface KbEntryModel {
   facts: string[]
   state: KbState | null
   /** 写了被哪一条取代：`title` 为 null 时那一条打不开。 */
-  superseded_by: { id: string; title: string | null; why: 'gone' | 'broken' } | null
+  superseded_by: {
+    id: string
+    title: string | null
+    why: 'gone' | 'broken'
+    decision: boolean
+  } | null
   /** 正文前面就要看到的（决策的预期结果、成效目标、判定日）。 */
   lead: KbField[]
   /** 收在"详情"里的头部字段（已换成中文说法）。 */
@@ -599,7 +604,10 @@ const Replaced: FC<{ by: NonNullable<KbEntryModel['superseded_by']> }> = ({ by }
         title={by.why === 'gone' ? '取代这条的知识找不到了' : '取代这条的知识格式不对，打不开'}
       >
         原来写的是 <code className="font-mono wrap-anywhere">{by.id}</code>
-        。角色现在仍搜不到这条；想让它重新被搜到，点“修改”，把“被哪一条取代”改为“没有被取代”。
+        。角色现在仍搜不到这条；想让它重新被搜到，点“修改”，把“被哪一条取代”改为“没有被取代”
+        {by.decision
+          ? '，再把“决策的状态”从“已被新决定取代”改成现在的实际情况，两处都改了才搜得到。'
+          : '。'}
       </Alert>
     ) : (
       <Alert

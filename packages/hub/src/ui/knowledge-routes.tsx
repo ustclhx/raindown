@@ -386,26 +386,34 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       })),
     ).map((h) => h.ref)
   /**
-   * 搜可信的知识：先由调用方按级和项目筛好；被取代的不算。标识不参与打分，对得上的另外加：
-   * 写全了名字、或搜的字像标识（带斜杠或短横线）时放最前，其余放最后。
+   * 标识不参与打分，对得上的另外加：写全了的放最前；搜的字像标识（带斜杠或短横线）时，
+   * 含这一段的跟在后面，不像时放最后。
    */
+  const withIds = <T extends { id: string }>(
+    query: string,
+    list: readonly T[],
+    found: readonly T[],
+  ): T[] => {
+    const id = query.toLowerCase()
+    const byId = list.filter((x) => x.id.includes(id))
+    const whole = byId.filter((x) => x.id === id || x.id.split('/').at(-1) === id)
+    return [...new Set([...whole, ...(/[/-]/.test(id) ? byId : []), ...found, ...byId])]
+  }
+  /** 搜可信的知识：先由调用方按级和项目筛好；被取代的不算。 */
   const search = (query: string, entries: readonly TrustedEntry[]): TrustedEntry[] => {
     const live = entries.filter(isCurrent)
-    const id = query.toLowerCase()
-    const byId = live.filter((e) => e.id.includes(id))
-    const first = /[/-]/.test(id) ? byId : byId.filter((e) => e.id.split('/').at(-1) === id)
-    return [...new Set([...first, ...ranked(query, live, rankFieldsOf), ...byId])]
+    return withIds(query, live, ranked(query, live, rankFieldsOf))
   }
   /** 外部调研只找标题和摘要：正文只在它自己的条目页现读。 */
-  const searchResearch = (query: string, rows: readonly KbListRow[]): KbListRow[] => [
-    ...new Set([
-      ...rows.filter((r) => r.id.split('/').at(-1) === query.toLowerCase()),
-      ...ranked(query, rows, (r) => [
+  const searchResearch = (query: string, rows: readonly KbListRow[]): KbListRow[] =>
+    withIds(
+      query,
+      rows,
+      ranked(query, rows, (r) => [
         { text: r.title, weight: FIELD_WEIGHTS.title },
         { text: r.summary, weight: FIELD_WEIGHTS.summary },
       ]),
-    ]),
-  ]
+    )
 
   /** 巡检不读外部调研的内容，格式不对的不会列；列表里说"没有算进来"的，要在"需要整理"里都找得到。 */
   const withBroken = (
@@ -946,6 +954,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       id,
       title: target ? titleOf(target) : null,
       why: Object.values(snap.broken).flat().includes(id) ? 'broken' : 'gone',
+      decision: e.tier === 'internal' && e.header.type === 'decision',
     }
   }
 

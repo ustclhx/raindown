@@ -144,6 +144,28 @@ describe('搜索', () => {
   })
 })
 
+describe('按标识搜外部调研', () => {
+  test('完整标识、编号、片段都搜得到，写全了的在最前；和标题命中的不重复', async () => {
+    const e = await setup({ 'internal/product': note('产品') })
+    const [one, two] = [
+      await research(e.e, 'a1b2c3d4e5f6'),
+      await research(e.e, 'a1b2c3000000'),
+    ] as [string, string]
+    const at = async (page: string, q: string) =>
+      rows((await open(e, `${page}?q=${encodeURIComponent(q)}`)).html).filter((id) =>
+        id?.startsWith('research/'),
+      )
+    for (const page of ['/ui/knowledge', '/ui/knowledge/research']) {
+      for (const id of [one, two]) {
+        expect((await at(page, id))[0]).toBe(id)
+        expect((await at(page, id.split('/').at(-1) as string))[0]).toBe(id)
+      }
+      expect((await at(page, 'r-a1b2c3')).sort()).toEqual([one, two].sort())
+      expect((await at(page, 'a1b2c3d4')).sort()).toEqual([one])
+    }
+  }, 30_000)
+})
+
 describe('列表与条目页', () => {
   test('找一条旧的：列表里还在、标着已被取代，点进去写着被哪一条取代；过期与决策状态也标', async () => {
     const e = await world()
@@ -171,6 +193,38 @@ describe('列表与条目页', () => {
     expect(lost.html).not.toContain('href="/ui/knowledge/entry/internal/none"')
     expect((await open(e, '/ui/knowledge/entry/internal/bad-target')).text).toContain('格式不对')
   })
+})
+
+test('按标识搜可信的知识：写全了名字的排在只含这一段的前面', async () => {
+  const e = await setup({ 'internal/a-pay-x': note('甲'), 'internal/pay-x': note('乙') })
+  expect(rows((await open(e, '/ui/knowledge?q=pay-x')).html)).toEqual([
+    'internal/pay-x',
+    'internal/a-pay-x',
+  ])
+}, 30_000)
+
+describe('取代它的那条没了，照提示恢复', () => {
+  test('决策：提示写明还要改状态；两处都改了才重新搜得到', async () => {
+    const e = await setup({
+      'internal/lost': doc(
+        internalHeaderOf('decision', {
+          title: '缓存放哪里',
+          workspace: WS,
+          status: 'superseded',
+          superseded_by: 'internal/none',
+        }),
+      ),
+      'internal/note': note('甲', { superseded_by: 'internal/none' }),
+    })
+    const find = async () =>
+      rows((await open(e, `/ui/knowledge?q=${encodeURIComponent('缓存')}`)).html)
+    expect((await open(e, '/ui/knowledge/entry/internal/lost')).text).toContain('决策的状态')
+    expect((await open(e, '/ui/knowledge/entry/internal/note')).text).not.toContain('决策的状态')
+    expect((await edit(e, 'internal/lost', { superseded_by: '' })).status).toBe(303)
+    expect(await find()).toEqual([])
+    expect((await edit(e, 'internal/lost', { status: 'approved' })).status).toBe(303)
+    expect(await find()).toEqual(['internal/lost'])
+  }, 30_000)
 })
 
 describe('表单', () => {
@@ -207,6 +261,24 @@ describe('表单', () => {
       expect(readBrain(e.e, file)).toBe(before.replace(/正文\n$/, '新正文\n'))
     }
   })
+
+  test('只改问法、只改取代关系：标题的空格、空着的核实日期、技能别的附加信息和注释都不动', async () => {
+    const old = `---\ntype: note\ntitle: " 甲 " # 标题\nsummary: 摘要\nworkspace: ${WS}\nverified_on: null\n---\n正文\n`
+    const skill =
+      '---\nname: demo\ndescription: 示例\nmetadata:\n  custom: 保留 # 负责人填写\n  version: "3"\n---\n正文\n'
+    const e = await setup({ [RENEW]: note('新'), [OLD]: old, 'skills/demo': skill })
+    expect((await edit(e, OLD, { aliases: '乙' })).status).toBe(303)
+    const added = old.replace('null\n---', 'null\naliases:\n  - 乙\n---')
+    expect(readBrain(e.e, `${OLD}.md`)).toBe(added)
+    expect((await edit(e, OLD, { superseded_by: RENEW })).status).toBe(303)
+    expect(readBrain(e.e, `${OLD}.md`)).toBe(
+      added.replace('乙\n---', `乙\nsuperseded_by: ${RENEW}\n---`),
+    )
+    expect((await edit(e, 'skills/demo', { aliases: '乙' })).status).toBe(303)
+    expect(readBrain(e.e, 'skills/demo/SKILL.md')).toBe(
+      skill.replace('"3"\n', '"3"\n  aliases: 乙\n'),
+    )
+  }, 30_000)
 
   test('被哪一条取代：只列同项目、还在用的；选好保存后写进文件', async () => {
     const e = await world()
