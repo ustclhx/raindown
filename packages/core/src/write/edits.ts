@@ -6,7 +6,7 @@ import { raindownPaths } from '../home.ts'
 import { type KbReader, publicView } from '../kb/access.ts'
 import { kbFilePath } from '../kb/diff.ts'
 import { listTreeAtCommit, readFileAt, readHeadCommit } from '../kb/git-read.ts'
-import { rewriteHeader, splitKbText } from '../kb/header-edit.ts'
+import { patchHeader, splitKbText } from '../kb/header-edit.ts'
 import { classifyEntryId } from '../kb/paths.ts'
 import { FILE_MAX_BYTES, validateKbFile } from '../kb/schema.ts'
 import { entryVisible, supersededById, supersededFields } from '../kb/superseded.ts'
@@ -40,6 +40,11 @@ export const EDIT_TARGET_MISSING_TEXT =
   '没有这个条目，或者你看不到它；新建条目请用 after 写完整文件'
 export const EDIT_HIDDEN_TEXT =
   '这个条目里有你看不到的内容，不能只改一段；请在任务里说明要改什么，由使用者来改'
+
+export const EDIT_CRLF_TEXT =
+  '这个文件的行尾是回车加换行，只改一段会把整篇的行尾都改掉；请在任务里说明要改什么，由使用者来改'
+export const APPEND_HEADER_TEXT =
+  '这个条目的头部写法特殊（例如全写在一行花括号里），加出处、问法或改核实日期会动到别的内容；请在任务里说明要改什么，由使用者来改'
 
 const invalid = (message: string): Result<never> => fail('failure', 'validation_failed', message)
 
@@ -112,7 +117,11 @@ export function appendToKb(
   append: KbAppend,
   maxBytes: number,
 ): Result<string> {
-  const added = append.text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd()
+  // 空白只认空格、制表符和换行：全角空格、不换行空格在正文里是字。
+  const added = append.text
+    .replace(/\r\n?/g, '\n')
+    .replace(/^(?:[ \t]*\n)+/, '')
+    .replace(/[ \t\n]+$/, '')
   if (added === '') return invalid('append 的 text 不能是空白')
   const parts = header === null ? null : splitKbText(text)
   let head = ''
@@ -127,13 +136,14 @@ export function appendToKb(
     }
     if (append.verified_on !== undefined) next.verified_on = append.verified_on
     const close = parts.close.endsWith('\n') ? parts.close : `${parts.close}\n`
-    head = parts.open + rewriteHeader(parts.yaml, header, next) + close
+    const yaml = patchHeader(parts.yaml, header, next)
+    if (yaml === null) return invalid(APPEND_HEADER_TEXT)
+    head = parts.open + yaml + close
     body = parts.body
   }
-  const eol = text.includes('\r\n') ? '\r\n' : '\n'
-  const gap =
-    body.trim() === '' || /\n[ \t]*\r?\n$/.test(body) ? '' : body.endsWith('\n') ? eol : eol + eol
-  const out = `${head}${body}${gap}${added.replace(/\r?\n/g, eol)}${eol}`
+  const spaced = body === '' || body.endsWith('\n\n')
+  const gap = spaced ? '' : body.endsWith('\n') ? '\n' : '\n\n'
+  const out = `${head}${body}${gap}${added}\n`
   const bytes = utf8Bytes(out)
   return bytes > maxBytes
     ? invalid(`补完以后有 ${bytes} 字节，这一级的文件不超过 ${maxBytes} 字节`)
@@ -210,6 +220,8 @@ export async function editKbEntry(
     if (hidesContent(owner.data, target.data, reader))
       return fail('failure', 'validation_failed', EDIT_HIDDEN_TEXT)
   }
+  // 入账前统一清洗会去掉回车。
+  if (text.includes('\r')) return invalid(EDIT_CRLF_TEXT)
   const max = FILE_MAX_BYTES[p.kind === 'skill_file' ? 'skill' : p.kind]
   let after: Result<string>
   if ('edits' in change) after = applyKbEdits(text, change.edits, max)

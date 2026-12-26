@@ -256,8 +256,12 @@ const keepsItems = (before: readonly string[], after: readonly string[]) =>
     [...before],
   )
 
+// 正文里的空白只认空格、制表符和换行；全角空格、不换行空格在排版时是字，不能用 `\s`、`trim`。
+const BLANK_RE = /^[ \t\r\n]*$/
+const trimBlank = (text: string) => text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '')
+
 /**
- * 代码围栏以外的正文；看不准就是 null，由本人批：围栏没有顶格写、没有收尾，或者围栏以外有一行以网页标签开头
+ * 代码围栏以外的正文；看不准就是 null，由本人批：围栏没有顶格写、没有收尾、像收尾又带着别的字，或者围栏以外有一行以网页标签开头
  * （有的标签会把后面的内容一直吞到收尾处）。
  */
 function outsideFences(text: string): string | null {
@@ -271,7 +275,10 @@ function outsideFences(text: string): string | null {
       if (mark === '') out.push(line)
       else if (mark.startsWith('`') && rest.includes('`')) return null
       else open = mark
-    } else if (mark[0] === open[0] && mark.length >= open.length && rest.trim() === '') open = null
+    } else if (mark[0] === open[0]) {
+      if (!/^[ \t]*$/.test(rest)) return null
+      if (mark.length >= open.length) open = null
+    }
   }
   return open === null ? out.join('\n') : null
 }
@@ -279,16 +286,19 @@ function outsideFences(text: string): string | null {
 /** 原文最后一块是列表、引用、表格或缩进的内容：后面接的东西可能并进去。 */
 function endsInContainer(body: string): boolean {
   const last =
-    body
-      .trimEnd()
+    trimBlank(`.\n${body}`)
       .split(/\r?\n[ \t]*\r?\n/)
       .at(-1) ?? ''
-  return last.split(/\r?\n/).some((l) => /^[ \t]|^[>|]|^(?:[-+*]|\d{1,9}[.)])(?:\s|$)|\|/.test(l))
+  return last
+    .split(/\r?\n/)
+    .some((l) => /^[ \t]|^[>|]|^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|\|/.test(l))
 }
 /** 顶格的普通文字或标题。 */
 const startsPlain = (text: string) => {
   const first = /^[^\r\n]*/.exec(text)?.[0] ?? ''
-  return !/^[\s>|<`~]|^(?:[-+*]|\d{1,9}[.)])(?:\s|$)|^([-*_])(?:[ \t]*\1){2,}[ \t]*$|\|/.test(first)
+  return !/^[\s>|<`~]|^(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)|^([-*_])(?:[ \t]*\1){2,}[ \t]*$|\|/.test(
+    first,
+  )
 }
 
 const singleLine = (text: string) => !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text)
@@ -334,15 +344,21 @@ export function judgeLane(input: LaneInput): Lane {
     const appended = next.body.startsWith(prev.body)
     if (appended) {
       addedBody = next.body.slice(prev.body.length)
-      // 原文末尾到新内容之间要有一个空行，新内容顶格写：否则会接进原来的段落、列表或代码。
-      const gap = `${/\s*$/.exec(prev.body)?.[0]}${/^\s*/.exec(addedBody)?.[0]}`
-      const own = prev.body.trim() === '' || /\n[ \t]*\r?\n$/.test(gap)
-      const joins = endsInContainer(prev.body) && !startsPlain(addedBody.trimStart())
-      if (addedBody.trim() === '' || !own || joins) found.add('not_appended')
-      // 原文里没收尾的注释或代码块会把新内容吞进去。
+      // 原文末尾到新内容之间要有一个什么都没有的空行（只有制表符的，表格不当它是空行），新内容顶格写：
+      // 否则会接进原来的段落、列表、表格或代码。
+      const gap = `${/[ \t\r\n]*$/.exec(prev.body)?.[0]}${/^[ \t\r\n]*/.exec(addedBody)?.[0]}`
+      // 原文停在一行的半中间：最后一行只有空白，或者新内容没有先换行。
+      const midLine =
+        /(?:^|\n)[ \t]+$/.test(prev.body) || (/[^\n]$/.test(prev.body) && !/^\r?\n/.test(addedBody))
+      const own = BLANK_RE.test(prev.body) || /\n\r?\n(?:[ \t]*\r?\n)*$/.test(gap)
+      const joins = endsInContainer(prev.body) && !startsPlain(trimBlank(addedBody))
+      if (BLANK_RE.test(addedBody) || !own || midLine || joins) found.add('not_appended')
+      // 原文里没收尾的注释或代码块会把新内容吞进去；链接定义会吞掉下一行，也会把新内容里的方括号变成链接。
+      const outside = outsideFences(prev.body)
       if (
         prev.body.lastIndexOf('<!--') > prev.body.lastIndexOf('-->') ||
-        outsideFences(prev.body) === null
+        outside === null ||
+        outside.includes(']:')
       )
         found.add('not_plain_text')
     } else found.add('body_changed')

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { parse } from 'yaml'
 import { git } from '../src/git.ts'
 import type { KbReader } from '../src/kb/access.ts'
-import { rewriteHeader } from '../src/kb/header-edit.ts'
+import { patchHeader, rewriteHeader } from '../src/kb/header-edit.ts'
 import { appendToKb, applyKbEdits, editKbEntry, headerComments } from '../src/write/edits.ts'
 import {
   internalHeaderOf,
@@ -231,6 +231,26 @@ describe('取目标', () => {
     expect(why((await run('norms/rule', {})) as never)).toContain('不能用 append')
   })
 
+  test('行尾是回车换行的文件：两种提法都说明原因，不看 find；看不到的照旧按不存在', async () => {
+    const { home, commit } = await setup()
+    const crlf = (workspace: string) =>
+      `---\ntype: note\ntitle: 甲\nsummary: 乙\nworkspace: ${workspace}\n---\n甲句\n`.replaceAll(
+        '\n',
+        '\r\n',
+      )
+    writeText(join(home, 'brain/internal/crlf.md'), crlf('ws/demo'))
+    writeText(join(home, 'brain/internal/crlf-other.md'), crlf('ws/other'))
+    await commit()
+    for (const change of [{ edits: [FIND] }, { edits: [ABSENT] }, { append: { text: '乙' } }]) {
+      expect(why((await editKbEntry(home, 'internal/crlf', change, demo)) as never)).toContain(
+        '行尾是回车加换行',
+      )
+      expect(
+        why((await editKbEntry(home, 'internal/crlf-other', change, demo)) as never),
+      ).toContain('not_found')
+    }
+  })
+
   test('全文与返回的提交号是同一个：按旧提交取就用旧原文，工作区没提交的改动不算', async () => {
     const { home, commit, first } = await setup()
     writeKbFile(home, 'internal/mine.md', internalHeaderOf('note', OWN), '甲句\n新的乙句\n')
@@ -311,12 +331,15 @@ verified_on: 2026-12-01
       expect(text(appendToKb(FILE, header, { text: '乙', ...same }, MAX))).toBe(`${FILE}\n乙\n`)
   })
 
-  test('正文末尾：没有换行、已经空着一行、空正文、回车换行', () => {
+  test('正文末尾：没有换行、已经空着一行、空正文；只有制表符的一行不算空行，全角空格是字', () => {
     const tail = (body: string) => text(appendToKb(body, null, { text: '乙\n丙' }, MAX))
     expect(tail('甲')).toBe('甲\n\n乙\n丙\n')
     expect(tail('甲\n\n')).toBe('甲\n\n乙\n丙\n')
     expect(tail('')).toBe('乙\n丙\n')
-    expect(tail('甲\r\n')).toBe('甲\r\n\r\n乙\r\n丙\r\n')
+    expect(tail('甲\n\t\n')).toBe('甲\n\t\n\n乙\n丙\n')
+    expect(text(appendToKb('甲\n', null, { text: '\u3000乙\u3000\n' }, MAX))).toBe(
+      '甲\n\n\u3000乙\u3000\n',
+    )
   })
 
   test('空白的 text、超过大小：不行；正好到上限可以', () => {
@@ -325,12 +348,25 @@ verified_on: 2026-12-01
     expect(appendToKb('甲\n', null, { text: '乙' }, 9).ok).toBe(true)
   })
 
-  test('头部的写法拆不开、换回原文会变意思时，整个重排，内容仍然对', () => {
-    for (const yaml of ['{ type: note, title: 甲 }', 'type: note\ntitle: |+\n  甲\n'])
+  test('头部的写法拆不开、换不回原文：不能用 append 改头部，只补正文的可以；表单照旧整个重排', () => {
+    for (const yaml of [
+      '{type:   note, title:  "甲", sources: [docs/a.md]}',
+      'type: note\nsources: [docs/a.md]\ntitle: |+\n  甲\n',
+    ]) {
+      const file = `---\n${yaml}\n---\n甲\n`
+      // 第二种在中间改出处换得回，往最后加一项才换不回。
+      const inline = yaml.startsWith('{') ? [{ sources: ['b'] }] : []
+      for (const more of [...inline, { aliases: ['乙'] }, { verified_on: '2026-12-27' }])
+        expect(why(appendToKb(file, parse(yaml), { text: '乙', ...more }, MAX))).toContain(
+          '由使用者来改',
+        )
+      expect(text(appendToKb(file, parse(yaml), { text: '乙' }, MAX))).toBe(`${file}\n乙\n`)
+      expect(patchHeader(yaml, parse(yaml), { ...parse(yaml), aliases: ['乙'] })).toBe(null)
       expect(parse(rewriteHeader(yaml, parse(yaml), { ...parse(yaml), aliases: ['乙'] }))).toEqual({
         ...parse(yaml),
         aliases: ['乙'],
       })
+    }
     const noted = 'title:   甲 # 一\nsources:\n  - a # 二\n# 三\nsummary:   乙\n# 末尾'
     const next = rewriteHeader(noted, parse(noted), { ...parse(noted), sources: ['a', 'b'] })
     expect(next).toBe('title:   甲 # 一\nsources:\n  - a # 二\n  - b\n# 三\nsummary:   乙\n# 末尾')

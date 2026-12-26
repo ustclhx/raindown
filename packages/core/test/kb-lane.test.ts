@@ -128,7 +128,14 @@ describe('第 1 条：只新建笔记或在文末补充', () => {
   })
 
   test('没有另起一段：接在原段落后面、缩进、只有空行、什么都没加', () => {
-    for (const tail of ['接着写。\n', '\n    缩进\n', '\n\n', ''])
+    for (const tail of [
+      '接着写。\n',
+      '\n    缩进\n',
+      '\t\n第二段。\n',
+      '\u3000\n第二段。\n',
+      '\n\n',
+      '',
+    ])
       expect(reasons(supplement({}, `第一段。\n${tail}`))).toEqual(['not_appended'])
     // 原文末尾没有换行、用回车换行的也认得出空行。
     for (const [old, now] of [
@@ -363,6 +370,10 @@ test('第 8 条：取代关系、控制字符、注释、代码围栏', () => {
     '- 甲\n  ~~~~\n  ~~~\n',
     ...['> ~~~', '- ~~~', '    ~~~', '1. ~~~'].map((end) => `~~~\n甲\n${end}\n`),
     '> ```\n> 甲\n> ```\n',
+    // 全角空格、不换行空格不算空白，这一行没有收尾。
+    '~~~\n甲\n~~~\u3000\n',
+    '~~~\n~~~\u00a0\n~~~\n[a]: https://example.test/abc\n~~~\n',
+    '~~~\n甲\n~~~ 乙\n~~~\n',
     '甲\n<pre>\n乙\n',
     '<div hidden>\n\n乙\n',
     '[a]: https://example.test/a\n',
@@ -385,6 +396,10 @@ test('第 8 条：取代关系、控制字符、注释、代码围栏', () => {
     '~~~\n甲\n> ~~~\n',
     '- ~~~\n  甲\n  ~~~\n',
     '<pre>\n甲\n',
+    '~~~\n甲\n~~~\u3000\n',
+    '~~~\n甲\n~~~\u00a0\n',
+    '甲\n\n[a]:\n',
+    '见[说明][a]\n\n[a]: https://example.test/a\n',
   ])
     expect(reasons(supplement({}, `${open}\n第二段。\n`, { before: doc(OLD, open) }))).toEqual(only)
 })

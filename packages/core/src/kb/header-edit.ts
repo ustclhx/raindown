@@ -50,19 +50,23 @@ function pieces(source: string): { lead: string; of: Map<string, string> } | nul
   }
 }
 
-/** `yaml` 解析出来是 `current`，改成 `next`；不带结尾换行。 */
-export function rewriteHeader(yaml: string, current: Header, next: Header): string {
-  if (isDeepStrictEqual({ ...next }, { ...current })) return yaml
+/**
+ * `yaml` 解析出来是 `current`，改成 `next`；不带结尾换行。没改的键换不回原文时（写成一行的映射等），
+ * `kept` 为假，`text` 是整个重排过的：表单照用，`append` 不用。
+ */
+function rewrite(yaml: string, current: Header, next: Header): { text: string; kept: boolean } {
+  if (isDeepStrictEqual({ ...next }, { ...current })) return { text: yaml, kept: true }
   const doc = parseDocument(yaml)
   for (const key of new Set([...Object.keys(current), ...Object.keys(next)]))
     setAt(doc, [key], current[key], next[key])
   const whole = doc.toString({ lineWidth: 0 }).replace(/\n$/, '')
+  const reflowed = { text: whole, kept: false }
 
   // 库会把整个头部重排一遍：没改的键换回原文。有键去掉时，它前后的注释归谁说不准，用重排的。
-  if (Object.keys(current).some((k) => next[k] === undefined)) return whole
+  if (Object.keys(current).some((k) => next[k] === undefined)) return reflowed
   const eol = yaml.includes('\r\n') ? '\r\n' : '\n'
   const [was, now] = [pieces(`${yaml}${eol}`), pieces(`${whole}\n`)]
-  if (was === null || now === null) return whole
+  if (was === null || now === null) return reflowed
   let out = was.lead
   for (const [key, text] of now.of) {
     const old = was.of.get(key)
@@ -76,9 +80,19 @@ export function rewriteHeader(yaml: string, current: Header, next: Header): stri
   const comments = (s: string) => s.split('#').length
   try {
     return isDeepStrictEqual(parse(out), { ...next }) && comments(out) === comments(whole)
-      ? out
-      : whole
+      ? { text: out, kept: true }
+      : reflowed
   } catch {
-    return whole
+    return reflowed
   }
+}
+
+/** 换不回原文时整个重排。 */
+export const rewriteHeader = (yaml: string, current: Header, next: Header): string =>
+  rewrite(yaml, current, next).text
+
+/** 没改的键必须逐字节不变；做不到为 null。 */
+export function patchHeader(yaml: string, current: Header, next: Header): string | null {
+  const { text, kept } = rewrite(yaml, current, next)
+  return kept ? text : null
 }
