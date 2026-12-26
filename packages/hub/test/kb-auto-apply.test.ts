@@ -303,27 +303,43 @@ describe('自动写入', () => {
     expect(await review(e, s.id)).toMatchObject({ state: 'ready', auto: 'before_on' })
   })
 
-  /** 工作区里先有这样的改动，再提一份会自动写同一个文件的。 */
-  async function dirtyFirst(
-    e: KbEnv,
-    source: string,
-    cases: [name: string, path: string, text: string, staged: boolean][],
-  ) {
-    const base = await head(e)
-    for (const [name, path, text, staged] of cases) {
+  const dirtyCases: [name: string, path: string, text: (old: string, want: string) => string][] = [
+    ['改了同一个文件', FILE, (old) => `${old}我正在写\n`],
+    ['恰好和提议相同', FILE, (_, want) => want],
+    ['改了索引', 'index.md', (old) => `${old}手改\n`],
+    ['改了日志', 'log.md', (old) => `${old}手改\n`],
+    ['改动已暂存', FILE, (old) => `${old}暂存的\n`],
+  ]
+  for (const [name, path, change] of dirtyCases) {
+    test(`有没提交的改动（${name}）：原样保留、留给本人`, async () => {
+      const e = await setup()
+      const source = `task:${await accepted(e)}`
+      let want = ''
+      if (name === '恰好和提议相同') {
+        // 开启之前先看一眼提议的全文，再把它原样放进工作区。
+        const probe = await propose(e, more(source, '探'))
+        const offered = e.store.getSuggestion(probe.id)?.payload
+        want = offered?.kind === 'kb_diff' ? offered.kb_diff.after : ''
+        expect(want).toContain('探')
+        expect((await reject(e, probe.id, { verdict: 'not_needed' })).status).toBe(200)
+      }
+      rights(e.store, 1, 50)
+      expect((await turn(e, 'on')).status).toBe(200)
+      const staged = name === '改动已暂存'
+      const base = await head(e)
       const old = readBrain(e, path)
+      const text = change(old, want)
       put(e, path, text)
       if (staged) await git(brainOf(e), ['add', '--', path])
       const s = await propose(e, more(source, '探'))
       const state = await brainState(e)
-      expect([name, s.state, readBrain(e, path) === text, state.dirty, state.staged]).toEqual([
-        name,
+      expect([s.state, readBrain(e, path) === text, state.dirty, state.staged]).toEqual([
         'pending',
         true,
         [path],
         staged ? [path] : [],
       ])
-      expect([name, await head(e)]).toEqual([name, base])
+      expect(await head(e)).toBe(base)
       expect(await review(e, s.id)).toMatchObject({ auto: 'uncommitted_changes' })
       expect(ledgerState(e.store, s.id).inbox).toBe('open')
       await git(brainOf(e), ['reset', '-q'])
@@ -331,36 +347,8 @@ describe('自动写入', () => {
       // 改动撤掉以后也不会再试。
       expect(e.store.getSuggestion(s.id)?.state).toBe('pending')
       expect(await review(e, s.id)).toMatchObject({ auto: 'not_finished' })
-      await reject(e, s.id, { verdict: 'not_needed' })
-    }
+    })
   }
-
-  test('同一个文件有没提交的改动：正在改、恰好和提议相同、只在暂存区，都原样保留、留给本人', async () => {
-    const e = await setup()
-    const source = `task:${await accepted(e)}`
-    const orig = readBrain(e, FILE)
-    // 开启之前先看一眼提议的全文，再把它原样放进工作区。
-    const probe = await propose(e, more(source, '探'))
-    const offered = e.store.getSuggestion(probe.id)?.payload
-    const want = offered?.kind === 'kb_diff' ? offered.kb_diff.after : ''
-    expect(want).toContain('探')
-    expect((await reject(e, probe.id, { verdict: 'not_needed' })).status).toBe(200)
-    rights(e.store, 1, 50)
-    expect((await turn(e, 'on')).status).toBe(200)
-    await dirtyFirst(e, source, [
-      ['改了同一个文件', FILE, `${orig}我正在写\n`, false],
-      ['恰好和提议相同', FILE, want, false],
-      ['改动已暂存', FILE, `${orig}暂存的\n`, true],
-    ])
-  })
-
-  test('index.md、log.md 有没提交的改动：都原样保留、留给本人', async () => {
-    const { e, source } = await opened()
-    await dirtyFirst(e, source, [
-      ['改了索引', 'index.md', `${readBrain(e, 'index.md')}手改\n`, false],
-      ['改了日志', 'log.md', `${readBrain(e, 'log.md')}手改\n`, false],
-    ])
-  })
 
   test('两份建议抢同一个文件：先写的生效，后一份基线变了，留给本人', async () => {
     const { e, source } = await opened()
@@ -641,36 +629,35 @@ describe('停机', () => {
     })
   }
 
-  test('已提交还没记账时关开关、批准、驳回、取代：都先补记为自动生效', async () => {
-    const acts = ['off', 'approve', 'reject', 'replace'] as const
-    await Promise.all(
-      acts.map(async (act) => {
-        const { e, source, store, service, id } = await crashed('committed')
-        const fp = 'a'.repeat(64)
-        const p = await loadPrincipal(e.home, 'curator')
-        if (!p.ok) throw new Error('没有角色')
-        const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
-        const r = await {
-          off: () => service.setAutoApply({ state: 'off' }),
-          approve: () => service.approve(id, { fingerprint: fp }),
-          reject: () => service.reject(id, { verdict: 'wrong' }),
-          replace: () =>
-            service.create(caller, { ...more(source, '换'), replaces: id }, async () => ok(caller)),
-        }[act]()
-        expect([act, r.ok ? 'ok' : r.error.code]).toEqual([
-          act,
-          act === 'off' ? 'ok' : 'suggestion_closed',
-        ])
-        expect([act, store.getSuggestion(id)?.decided_by]).toEqual([act, 'hub'])
-        const types = store.eventsAfter(0, {}, 100_000).map((x) => x.type)
-        expect(types).not.toContain('suggestion.rejected')
-        if (act === 'off')
-          expect(types.indexOf('suggestion.auto_approved')).toBeLessThan(
-            types.lastIndexOf('knowledge.auto_apply'),
-          )
-      }),
-    )
-  })
+  for (const [act, doing] of [
+    ['off', '关开关'],
+    ['approve', '批准'],
+    ['reject', '驳回'],
+    ['replace', '取代'],
+  ] as const) {
+    test(`已提交还没记账时${doing}：先补记为自动生效`, async () => {
+      const { e, source, store, service, id } = await crashed('committed')
+      const fp = 'a'.repeat(64)
+      const p = await loadPrincipal(e.home, 'curator')
+      if (!p.ok) throw new Error('没有角色')
+      const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
+      const r = await {
+        off: () => service.setAutoApply({ state: 'off' }),
+        approve: () => service.approve(id, { fingerprint: fp }),
+        reject: () => service.reject(id, { verdict: 'wrong' }),
+        replace: () =>
+          service.create(caller, { ...more(source, '换'), replaces: id }, async () => ok(caller)),
+      }[act]()
+      expect(r.ok ? 'ok' : r.error.code).toBe(act === 'off' ? 'ok' : 'suggestion_closed')
+      expect(store.getSuggestion(id)?.decided_by).toBe('hub')
+      const types = store.eventsAfter(0, {}, 100_000).map((x) => x.type)
+      expect(types).not.toContain('suggestion.rejected')
+      if (act === 'off')
+        expect(types.indexOf('suggestion.auto_approved')).toBeLessThan(
+          types.lastIndexOf('knowledge.auto_apply'),
+        )
+    })
+  }
 
   test('真正的中枢启动：监听起来时已经补记好', async () => {
     const { e, store, id } = await crashed('committed')
