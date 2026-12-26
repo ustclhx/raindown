@@ -268,31 +268,82 @@ describe('日志', () => {
 })
 
 describe('日志按日期与时间', () => {
-  test('派工按完整日期查得到当天，知识再多也留一个位置；那天只有看不到的记录和没有这一天一样', async () => {
-    journal('2026-12-26', '# 2026-12-26\n\n## 09:00:00 · codex · ws/demo\n\n昨天的事\n')
-    for (let i = 0; i < 6; i++) note(`n${i}`, { verified_on: '2026-12-01' })
-    const query = '2026-12-27'
-    const none = await search({ query }, TASK)
-    expect(none.results.map((r) => r.id)).not.toContain('journal/2026-12-27')
+  const DAY = '2026-12-27'
+  const day = (date: string, ...records: [time: string, ws: string, text: string][]) =>
     journal(
-      '2026-12-27',
-      '# 2026-12-27\n\n## 09:00:00 · codex · ws/other\n\n别人的\n## 9:30 不规范 2026-12-27\n',
+      date,
+      `# ${date}\n\n${records.map(([t, ws, text]) => `## ${t} · codex · ${ws}\n\n${text}\n`).join('')}`,
     )
-    expect(await search({ query }, TASK)).toEqual(none)
+
+  test('没有知识竞争时，按完整日期查得到当天；当天没写到日期就给最早一条，分数是 0', async () => {
+    day(
+      DAY,
+      ['10:00:00', 'ws/demo', '晚一点'],
+      ['09:00:00', 'ws/demo', '早起'],
+      ['08:00:00', 'ws/other', '别人的'],
+    )
+    for (const limit of [1, 5]) {
+      const { results } = await search({ query: DAY, limit }, TASK)
+      expect(results.map((r) => [r.id, r.score])).toEqual([[`journal/${DAY}`, 0]])
+      expect(results[0]?.snippet).toContain('早起')
+    }
+    expect((await ids(DAY))[0]).toBe(`journal/${DAY}`)
+    expect(await ids(DAY, DEMO)).toEqual([])
+    // 平常的词不会因为日期带出日志；按级、种类过滤或不要日志时也没有。
+    expect(await ids('2026 年计划', TASK)).toEqual([])
+    for (const over of [{ tier: 'norm' }, { type: 'note' }, { includeJournal: false }] as const)
+      expect(await ids(DAY, TASK, over)).toEqual([])
+  })
+
+  test('知识先占名额：精确命中的知识不被当天的日志挤掉', async () => {
+    day(DAY, ['09:00:00', 'ws/demo', '早起'])
+    note('n0', { title: DAY }, DAY)
+    for (const reader of [USER, TASK]) {
+      expect(await ids(DAY, reader, { limit: 1 })).toEqual(['internal/n0'])
+      expect((await ids(DAY, reader)).slice(0, 2)).toEqual(['internal/n0', `journal/${DAY}`])
+    }
+    for (let i = 1; i < 5; i++) note(`n${i}`, { title: DAY }, DAY)
+    const five = [0, 1, 2, 3, 4].map((i) => `internal/n${i}`)
+    for (const reader of [USER, TASK, DEMO]) expect(await ids(DAY, reader)).toEqual(five)
+    expect(await ids(DAY, TASK, { limit: 6 })).toEqual([...five, `journal/${DAY}`])
+  })
+
+  test('当天有实际命中时，片段和分数都用命中的那条，不借别的记录、别的日期的', async () => {
+    day(DAY, ['01:11:11', 'ws/demo', '早起'], ['23:55:55', 'ws/demo', `${DAY} ${DAY} 灯塔`])
+    const alone = (await search({ query: DAY }, TASK)).results[0]
+    expect(alone?.snippet).toContain('灯塔')
+    // 命中的分数就是同样的词换个写法（不当日期看）时那条记录的分数。
+    const plain = (await search({ query: `${DAY}，` }, TASK)).results[0]
+    expect(plain?.snippet).toContain('灯塔')
+    expect(alone?.score).toBe(plain?.score as number)
+
+    // 另一天得分更高：当天仍排在日志最前，两天各用各的分数。
+    day('2026-12-28', ['09:00:00', 'ws/demo', `${DAY} `.repeat(10)])
+    const both = (await search({ query: DAY }, TASK)).results
+    const other = (await search({ query: `${DAY}，` }, TASK)).results
+    expect(both.map((r) => r.id)).toEqual([`journal/${DAY}`, 'journal/2026-12-28'])
+    expect(other.map((r) => r.id)).toEqual(['journal/2026-12-28', `journal/${DAY}`])
+    expect(both).toEqual([...other].reverse())
+    expect(both[0]?.score).toBeLessThan(both[1]?.score as number)
+    // 当天没有命中时，也不借另一天的分数。
+    day(DAY, ['01:11:11', 'ws/demo', '早起'])
+    const [first, second] = (await search({ query: DAY }, TASK)).results
+    expect([first?.id, first?.score]).toEqual([`journal/${DAY}`, 0])
+    expect(second?.score).toBeGreaterThan(0)
+  })
+
+  test('那天只有看不到的记录时，和没有这一天逐字节相同', async () => {
+    day('2026-12-26', ['09:00:00', 'ws/demo', '昨天的事'])
+    const both = async () => [
+      JSON.stringify(await search({ query: DAY }, TASK)),
+      JSON.stringify(await search({ query: DAY }, DEMO)),
+    ]
+    const none = await both()
     journal(
-      '2026-12-27',
-      '# 2026-12-27\n\n## 09:00:00 · codex · ws/other\n\n别人的\n## 10:00:00 · codex · ws/demo\n\n自己的\n',
+      DAY,
+      `# ${DAY}\n\n## 09:00:00 · codex · ws/other\n\n别人的 ${DAY}\n## 9:30 不规范 ${DAY}\n`,
     )
-    const got = await search({ query }, TASK)
-    expect(got.results).toHaveLength(5)
-    expect(got.results.at(-1)?.id).toBe('journal/2026-12-27')
-    expect(got.results.at(-1)?.snippet).toContain('自己的')
-    expect(JSON.stringify(got)).not.toContain('别人的')
-    expect(await ids(query, TASK, { limit: 1 })).toEqual(['journal/2026-12-27'])
-    expect(await ids(query)).toContain('journal/2026-12-27')
-    expect(await ids(query, DEMO)).not.toContain('journal/2026-12-27')
-    // 平常的词不会因为日期带出日志。
-    expect(await ids('2026 年计划', TASK, { limit: 100 })).not.toContain('journal/2026-12-27')
+    expect(await both()).toEqual(none)
   })
 
   test('同分按记录时间，时间也相同按原来的先后', async () => {

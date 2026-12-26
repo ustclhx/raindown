@@ -419,10 +419,8 @@ function rankAll(
     input.tier === undefined &&
     input.type === undefined &&
     (visibility === undefined || journalReadable(visibility))
-  // 查的就是某一天：当天有读得到的记录时一定返回它，知识再多也给它留一个位置。
-  const day = journal ? dayOf(db, query, scope) : undefined
   const trusted = rank(conditions.join(' AND '), params)
-  const results = trusted.hits.slice(0, day ? limit - 1 : limit).map((h): SearchHit => {
+  const results = trusted.hits.slice(0, limit).map((h): SearchHit => {
     const e = db
       .prepare('SELECT tier, type, title, summary, verified_on, status FROM entries WHERE id = ?')
       .get(h.id) as {
@@ -457,12 +455,17 @@ function rankAll(
   const records = rank("tier = 'journal'", [])
   // 先归并成天再截条数：一天只留得分最高的那条记录，同分取时间早的。
   const days = new Map<string, { doc: number; score: number }>()
-  if (day) days.set(day.id, { doc: day.doc, score: records.hits[0]?.score ?? 1 })
   for (const h of records.hits) {
     const id = h.id.slice(0, h.id.indexOf('#'))
     if (!days.has(id)) days.set(id, h)
   }
-  for (const [id, h] of [...days].slice(0, limit - results.length)) {
+  // 查的就是某一天：日志里先给那一天。先垫上最早一条，没命中词所以分数是 0；当天有命中时被命中的那条盖掉。
+  const day = dayOf(db, query, scope)
+  const ordered = new Map([
+    ...(day ? [[day.id, { doc: day.doc, score: 0 }] as const] : []),
+    ...days,
+  ])
+  for (const [id, h] of [...ordered].slice(0, limit - results.length)) {
     results.push({
       id,
       tier: 'journal',
