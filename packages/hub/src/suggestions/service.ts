@@ -66,6 +66,7 @@ import {
   roleContentOf,
   roleCoversWorkspace,
   touchesOf,
+  trustedRefsHiddenFrom,
   viaLeft,
 } from './kb-diff.ts'
 
@@ -282,14 +283,17 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     })
 
   /** 自由文字经出口：目标、理由、涉及哪里。编号、执行人、约定名等标识原样。 */
-  function contentView(reader: SuggestionReader, s: SuggestionRecord) {
+  async function contentView(reader: SuggestionReader, s: SuggestionRecord) {
     const r = exitReader(reader)
     const mark = s.payload.provenance
     const exit = (text: string) => externalExit(r, { text, provenance: mark, object: s.id })
     const p = s.payload
     if (p.kind === 'kb_diff') {
       // 知识差异：提议的角色按它此刻的可见范围看，不带基线与摘要（D5"看"）。
-      if (reader.kind === 'role') return roleContentOf(reader.principal, p, r)
+      if (reader.kind === 'role') {
+        const hiddenAfter = await trustedRefsHiddenFrom(kbDeps, reader.principal, p)
+        return roleContentOf(reader.principal, p, r, hiddenAfter)
+      }
       return { ...p, why: exit(p.why), kb_diff: { ...p.kb_diff, after: exit(p.kb_diff.after) } }
     }
     return {
@@ -903,7 +907,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       const effectShown = s.effect && (reader.kind === 'user' || s.effect.kind === 'task')
       const base = {
         suggestion: summary(reader, s),
-        content: contentView(reader, s),
+        content: await contentView(reader, s),
         ...(effectShown && s.effect ? { effect: s.effect } : {}),
       }
       if (reader.kind === 'role') return ok({ ...base, by_in_scope: true })

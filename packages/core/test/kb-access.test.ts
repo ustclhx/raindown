@@ -148,6 +148,16 @@ describe('公开视图', () => {
     expect('sources' in a.fields).toBe(false)
     expect(JSON.stringify(a)).toBe(JSON.stringify(b))
   })
+  test('常见问法照给；被取代的只标 superseded，不带目标标识（看不看得到要另外判）', () => {
+    const rec = record(['用户确认（2026-12-01）'])
+    const v = publicView({
+      ...rec,
+      header: { ...rec.header, aliases: ['主站'], superseded_by: 'internal/other' },
+    })
+    expect([v.fields.aliases, v.fields.superseded]).toEqual([['主站'], true])
+    expect(JSON.stringify(v).includes('internal/other')).toBe(false)
+    expect('superseded' in publicView(rec).fields).toBe(false)
+  })
   test('本人拿完整记录，其他读者拿公开视图', () => {
     const rec = record(['用户确认（2026-12-01）', R])
     expect(viewFor({ kind: 'user' }, rec)).toBe(rec)

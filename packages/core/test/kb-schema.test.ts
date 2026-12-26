@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { stringify } from 'yaml'
 import {
+  aliasesOf,
   checkSkillFolderSize,
+  isCurrent,
   type KbIssue,
   kbFieldDocs,
   kbJsonSchemas,
@@ -437,6 +439,79 @@ describe('错误说明不回显字段的值与键名', () => {
   })
 })
 
+describe('常见问法与被谁取代（add-knowledge-finding D1）', () => {
+  const note = (over: Record<string, unknown> = {}) => ({
+    type: 'note',
+    title: '笔记',
+    summary: '摘要',
+    ...over,
+  })
+  const many = (n: number) => Array.from({ length: n }, (_, i) => `问法 ${i}`)
+
+  test('aliases：1–12 项、每项 1–60 字、不重复、不能只有空白；规范与五种内部知识都能写', () => {
+    for (const ok of [many(1), many(3), many(12), ['字'.repeat(60)]]) {
+      expect(okFile('internal/a.md', file(note({ aliases: ok })))).toBe(true)
+    }
+    const over = issues('internal/a.md', file(note({ aliases: many(13) })))
+    expect(over.map((i) => i.message)).toEqual(['aliases 最多 12 项'])
+    for (const bad of [[], ['字'.repeat(61)], ['a', 'a'], [' '], '一句话', [1]]) {
+      expect(okFile('internal/a.md', file(note({ aliases: bad })))).toBe(false)
+    }
+    const aliases = ['怎么提交']
+    expect(okFile('norms/a.md', file(norm({ aliases })))).toBe(true)
+    expect(okFile('internal/a.md', file(resource({ aliases })))).toBe(true)
+    expect(okFile('internal/a.md', file(decision({ aliases })))).toBe(true)
+  })
+
+  test('技能写在 metadata.aliases，是一段文字；顶层键不接受', () => {
+    expect(
+      okFile('skills/hello/SKILL.md', file(skill({ metadata: { aliases: '问候 你好' } }))),
+    ).toBe(true)
+    expect(okFile('skills/hello/SKILL.md', file(skill({ aliases: ['问候'] })))).toBe(false)
+    const header = skill({ metadata: { aliases: '问候 你好' } })
+    expect(aliasesOf({ tier: 'skill', header })).toEqual(['问候 你好'])
+    expect(aliasesOf({ tier: 'norm', header: norm({ aliases: ['a'] }) })).toEqual(['a'])
+    expect(aliasesOf({ tier: 'internal', header: note() })).toEqual([])
+  })
+
+  test('superseded_by 只能是规范、内部知识或技能的根标识；规范没有这个字段', () => {
+    for (const ok of ['norms/a', 'internal/x/b', 'skills/hello']) {
+      expect(okFile('internal/a.md', file(note({ superseded_by: ok })))).toBe(true)
+    }
+    for (const bad of [
+      'research/demo/r-0123456789ab',
+      'skills/hello/SKILL.md',
+      'skills/hello/run.sh',
+      'raw/a',
+      'a',
+      '',
+      null,
+    ]) {
+      expect(okFile('internal/a.md', file(note({ superseded_by: bad })))).toBe(false)
+    }
+    expect(okFile('norms/a.md', file(norm({ superseded_by: 'norms/b' })))).toBe(false)
+  })
+
+  test('决策写了 superseded_by，status 必须是 superseded', () => {
+    const by = { superseded_by: 'internal/b' }
+    expect(issues('internal/a.md', file(decision(by))).map((i) => i.field)).toEqual(['status'])
+    expect(okFile('internal/a.md', file(decision({ ...by, status: 'superseded' })))).toBe(true)
+  })
+
+  test('isCurrent：写了 superseded_by 或决策 superseded 都不现行；驳回的决策仍算现行', () => {
+    const of = (header: Record<string, unknown>) => isCurrent({ tier: 'internal', header })
+    expect([
+      of(note()),
+      of(note({ superseded_by: 'internal/b' })),
+      of(decision({ status: 'superseded' })),
+      of(decision({ status: 'rejected' })),
+      // 资源的自定义字段 status 不是决策的状态。
+      of(resource({ status: 'superseded' })),
+      isCurrent({ tier: 'norm', header: norm() }),
+    ]).toEqual([true, false, false, true, true, true])
+  })
+})
+
 describe('JSON Schema 与字段说明出自同一份模式', () => {
   test('四份 JSON Schema', () => {
     const s = kbJsonSchemas()
@@ -460,6 +535,8 @@ describe('JSON Schema 与字段说明出自同一份模式', () => {
       '`resource_kind`（必填）',
       '`allowed-tools`（可选）',
       '`expires_on`（必填）',
+      '`aliases`（可选）',
+      '`superseded_by`（可选）',
       '1500',
       '4096',
       '65536',

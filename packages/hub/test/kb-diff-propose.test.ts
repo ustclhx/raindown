@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { NO_NEWLINE_MARK, suggestionShowOp } from '@raindown/core'
 import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
@@ -479,5 +479,108 @@ describe('收件箱：只有"打开"与"忽略"', () => {
     ])
     const r = await approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })
     expect([r.status, e.store.getSuggestion(id)?.state]).toEqual([200, 'approved'])
+  })
+})
+
+describe('被谁取代（add-knowledge-finding D1）', () => {
+  const NEWER = 'internal/domains/new-com'
+  const OLDER = 'internal/domains/old-com'
+  const note = (over: Record<string, unknown> = {}) =>
+    doc(internalHeaderOf('note', { workspace: WS, ...over }))
+
+  async function seeded() {
+    const e = await setup()
+    put(e, `${NEWER}.md`, resourceDoc())
+    put(e, 'internal/far.md', note({ workspace: OTHER_WS }))
+    await commitBrain(e)
+    return e
+  }
+
+  test('角色提：不存在、在另一个项目、看不到逐字节相同；自己另说；没写 sources 也核；账本不变', async () => {
+    const e = await seeded()
+    const before = seq(e)
+    const by = (id: string) => proposeKb(e, NARROW, 'internal/n', note({ superseded_by: id }))
+    const absent = await by('internal/nope')
+    const far = await by('internal/far')
+    expect(err(absent)).toEqual([400, 'validation_failed'])
+    expect(absent.body.error?.message.includes('superseded_by')).toBe(true)
+    expect(far.text).toBe(absent.text)
+    // 进得了那个项目的角色也是同一句。
+    writePrincipal(e.home, 'narrow', { ...KB_ROLES.narrow.file, workspaces: [WS, OTHER_WS] })
+    expect((await by('internal/far')).text).toBe(absent.text)
+    const self = await by('internal/n')
+    expect(err(self)).toEqual([400, 'validation_failed'])
+    expect(self.body.error?.message.includes('自己')).toBe(true)
+    expect(seq(e)).toBe(before)
+    expect((await by(NEWER)).status).toBe(201)
+  })
+
+  test('先查密钥再核取代关系', async () => {
+    const e = await seeded()
+    const fake = ['ghp', 'Zq8RtV2mXk9LpW4sYb7NcD3fGh6JkT1aQe5U'].join('_')
+    const text = `${note({ superseded_by: 'internal/nope' })}令牌 ${fake}\n`
+    expect(err(await proposeKb(e, CURATOR, 'internal/n', text))).toEqual([422, 'secret_detected'])
+  })
+
+  test('等批期间取代它的条目没了：批准返回 validation_failed 并说明，知识库没有新提交，建议仍待批', async () => {
+    const e = await seeded()
+    const id = await proposedKb(e, CURATOR, OLDER, resourceDoc({ superseded_by: NEWER }))
+    rmSync(join(brainOf(e), `${NEWER}.md`))
+    await commitBrain(e, '删掉')
+    const before = await brainState(e)
+    const r = await approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })
+    expect(r.body.error?.code).toBe('validation_failed')
+    expect(r.body.error?.message.includes('superseded_by 写的条目不存在')).toBe(true)
+    expect(await brainState(e)).toEqual(before)
+    expect(ledgerState(e.store, id).state).toBe('pending')
+  })
+
+  test('已批准的不受目标后来变化影响：批准过的修改仍是已批准', async () => {
+    const e = await seeded()
+    const id = await proposedKb(e, CURATOR, OLDER, resourceDoc({ superseded_by: NEWER }))
+    const fingerprint = await fingerprintKb(e, id)
+    // 提交已写进知识库、还没记账时停机。
+    e.crash.at = 'recording'
+    await approveKb(e, id, { fingerprint }).catch(() => undefined)
+    e.crash.at = null
+    expect(ledgerState(e.store, id).state).toBe('pending')
+    rmSync(join(brainOf(e), `${NEWER}.md`))
+    await commitBrain(e, '删掉')
+    expect((await approveKb(e, id, { fingerprint })).status).toBe(200)
+    expect(ledgerState(e.store, id).state).toBe('approved')
+  })
+
+  test('只在出处里引用的条目换了项目：角色看自己的修改也整份遮住；本人照看', async () => {
+    const e = await seeded()
+    const after = resourceDoc({ sources: ['用户确认（2026-12-01）', NEWER] })
+    const id = await proposedKb(e, CURATOR, OLDER, after)
+    const show = () => e.roleCall(CURATOR, 'GET', `/v1/suggestions/${id}`)
+    expect((await show()).text.includes(NEWER)).toBe(true)
+    put(e, `${NEWER}.md`, resourceDoc({ workspace: OTHER_WS }))
+    await commitBrain(e, '换项目')
+    const hidden = await show()
+    expect([hidden.text.includes(NEWER), hidden.text.includes('全文不再给你显示')]).toEqual([
+      false,
+      true,
+    ])
+    const owner = await e.call('GET', `/v1/suggestions/${id}`)
+    expect(JSON.stringify(owner.body).includes(NEWER)).toBe(true)
+  })
+
+  test('角色看自己提过的修改：取代目标还看得到时给全文，换了项目后整份遮住；本人照看', async () => {
+    const e = await seeded()
+    const id = await proposedKb(e, CURATOR, OLDER, resourceDoc({ superseded_by: NEWER }))
+    const show = () => e.roleCall(CURATOR, 'GET', `/v1/suggestions/${id}`)
+    expect((await show()).text.includes(NEWER)).toBe(true)
+    put(e, `${NEWER}.md`, resourceDoc({ workspace: OTHER_WS }))
+    await commitBrain(e, '换项目')
+    const hidden = await show()
+    expect([
+      hidden.status,
+      hidden.text.includes(NEWER),
+      hidden.text.includes('全文不再给你显示'),
+    ]).toEqual([200, false, true])
+    const owner = await e.call('GET', `/v1/suggestions/${id}`)
+    expect(JSON.stringify(owner.body).includes(NEWER)).toBe(true)
   })
 })

@@ -12,10 +12,10 @@
 
 ## 1. 字段、切词打分与目录的纯函数
 
-- [ ] 1.1 `aliases`、`superseded_by` 进模式、导出的 JSON Schema 与 `brain/AGENTS.md` 的字段说明；写入、提差异、批准时核对取代关系；不是本人的读者看不到目标时不给标识（D1）
-- [ ] 1.2 `isCurrent`；巡检按它处理被取代的条目
-- [ ] 1.3 `search/rank.ts`：切词、按可见集合打分（D2）
-- [ ] 1.4 `kb/catalogue.ts`：目录、上限、按相关度取前几条（D4）
+- [x] 1.1 `aliases`、`superseded_by` 进模式、导出的 JSON Schema 与 `brain/AGENTS.md` 的字段说明；写入、提差异、批准时核对取代关系；不是本人的读者看不到目标时不给标识（D1）
+- [x] 1.2 `isCurrent`；巡检按它处理被取代的条目
+- [x] 1.3 `search/rank.ts`：切词、按可见集合打分（D2）
+- [x] 1.4 `kb/catalogue.ts`：目录、上限、按相关度取前几条（D4）
 
 ## 2. 检索
 

@@ -12,13 +12,14 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { countSkillFiles, pathReadable, scanBrain } from '../entries.ts'
+import { countSkillFiles, pathReadable, scanBrain, trustedEntryOf } from '../entries.ts'
 import { parseFrontmatter } from '../frontmatter.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { readFileAt, readHeadCommit } from '../kb/git-read.ts'
-import { skillRootOf } from '../kb/paths.ts'
+import { entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import { checkSkillFolderSize, type KbIssue, validateKbFile } from '../kb/schema.ts'
+import { supersededProblem } from '../kb/superseded.ts'
 import {
   measureSourceProblem,
   measureSourceReader,
@@ -223,6 +224,11 @@ export interface EntryCheckContext {
   workspaces: ReadonlyMap<string, Workspace>
   /** 当前提交里同一文件的内容；没有提交或文件不在提交里为 null。 */
   head: (path: string) => Promise<string | null>
+  /**
+   * 当前提交里另一个条目的内容（取代关系的目标）；没有、不是文本等读不成条目的都是 null。
+   * 不提供就不查：知识差异与本人直接写另由 `kbRefsProblem` 和 `sources` 引用一起核。
+   */
+  target?: (path: string) => Promise<string | null>
   exists: (path: string) => Promise<boolean>
   skillFileCount: (root: string) => Promise<number>
   ownerChange: boolean
@@ -288,6 +294,19 @@ async function validateEntries(entries: Planned[], ctx: EntryCheckContext): Prom
       else if (header.type === 'resource' && defined.kind === 'function') {
         at(path, 'workspace', 'function_owner', '职能项目不能拥有资源，请换一个项目')
       }
+    }
+    const readTarget = ctx.target
+    const self = trustedEntryOf(path, new TextEncoder().encode(p.after))
+    if (readTarget && self.ok) {
+      const find = async (id: string) => {
+        const file = entryIdToPath(id) as string
+        const other = planned.get(file)
+        const text = other ? other.after : await readTarget(file)
+        const read = text === null ? null : trustedEntryOf(file, new TextEncoder().encode(text))
+        return read?.ok ? read.entry : null
+      }
+      const problem = await supersededProblem(self.entry, find, { kind: 'user' })
+      if (problem !== null) at(path, 'superseded_by', 'superseded_by', problem)
     }
     const measure = header.measure
     if (ctx.measureSource && measure !== null && typeof measure === 'object') {
@@ -579,15 +598,24 @@ async function commitLocked(
       if (!commit.ok) return commit
       const head = commit.data
       const workspaces = new Map(ws.data.workspaces.map((w) => [w.ref, w]))
+      const readHead = async (path: string) =>
+        head === null
+          ? fail('failure', 'not_found', '还没有提交')
+          : readFileAt(dir, { commit: head }, path, gitRead)
       const issues = await validateEntries(entries, {
         workspaces,
         measureSource: measureSourceReader(home, workspaces),
         workspaceText: (ref) => unusableWorkspaceText(home, [ref]),
         ownerChange: ctx[OWNER_CHANGE] === true,
         head: async (path) => {
-          if (head === null) return null
-          const r = await readFileAt(dir, { commit: head }, path, gitRead)
+          const r = await readHead(path)
           if (!r.ok && r.error.code !== 'not_found')
+            throw new RaindownWriteError(r.error.code, r.error.message)
+          return r.ok ? r.data.text : null
+        },
+        target: async (path) => {
+          const r = await readHead(path)
+          if (!r.ok && r.error.code === 'git_failed')
             throw new RaindownWriteError(r.error.code, r.error.message)
           return r.ok ? r.data.text : null
         },

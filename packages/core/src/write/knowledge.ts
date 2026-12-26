@@ -23,6 +23,7 @@ import { sourceLinks } from '../kb/links.ts'
 import type { NormRecord } from '../kb/norms.ts'
 import { classifyBrainPath, classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import { checkSkillFolderSize, validateKbFile } from '../kb/schema.ts'
+import { entryVisible, supersededById, supersededProblem } from '../kb/superseded.ts'
 import { measureSourceReader } from '../outcomes/source-check.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { getResearch } from '../search/research.ts'
@@ -320,15 +321,18 @@ const normsOf = (entries: readonly TrustedEntry[]): NormRecord[] =>
 /**
  * `sources` 里引用的条目对这位读者存在（D5"先判范围再判存在"）：外部调研先按项目与身份判可见（`researchVisible`，
  * 经 `getResearch`），再看文件在不在；可信条目要在当前提交里，且对角色而言属于它范围里的项目或是全局。
- * 看不见与不存在同一个回复，不带标识。
+ * 看不见与不存在同一个回复，不带标识。`superseded_by` 也在这里核（add-knowledge-finding D1），没有 `sources` 也核。
+ * `commit` 是按哪个提交核，缺省当前提交。
  */
 export async function kbRefsProblem(
   home: string,
   id: string,
   after: string,
   reader: KbReader,
-  opts: { git?: GitOptions; now?: Date } = {},
+  opts: { git?: GitOptions; now?: Date; commit?: string | null } = {},
 ): Promise<Result<null>> {
+  const superseded = await supersededRefProblem(home, id, after, reader, opts)
+  if (!superseded.ok) return superseded
   const parsed = validateKbFile(kbFilePath(id), after)
   if (!parsed.ok || parsed.data.tier === 'skill_file') return ok(null)
   const sources = (parsed.data.header as { sources?: unknown }).sources
@@ -341,7 +345,7 @@ export async function kbRefsProblem(
     })
   const brain = raindownPaths(home).brain
   const o = gitRead(opts.git)
-  let head: string | null | undefined
+  let head: string | null | undefined = opts.commit
   for (const link of sourceLinks(sources)) {
     const entry = link.entry
     if (entry === null) continue
@@ -378,6 +382,98 @@ export async function kbRefsProblem(
     }
   }
   return ok(null)
+}
+
+/** 按某个提交（缺省当前提交）取可信条目；不存在、格式不对都是 null，git 读不出时抛错。 */
+async function entryFinder(
+  home: string,
+  opts: { git?: GitOptions; commit?: string | null },
+): Promise<Result<(id: string) => Promise<TrustedEntry | null>>> {
+  const brain = raindownPaths(home).brain
+  const o = gitRead(opts.git)
+  let commit = opts.commit
+  if (commit === undefined) {
+    const head = await readHeadCommit(brain, o)
+    if (!head.ok) return head
+    commit = head.data
+  }
+  return ok(async (id) => {
+    if (commit === null || commit === undefined) return null
+    const path = kbFilePath(id)
+    const r = await textAt(brain, commit, path, o)
+    if (!r.ok && r.error.code === 'git_failed') throw new Error(r.error.code)
+    if (!r.ok || r.data === null) return null
+    const read = trustedEntryOf(path, utf8(r.data.text))
+    return read.ok ? read.entry : null
+  })
+}
+
+/** `superseded_by` 指得对不对（`supersededProblem`），按某个提交核。 */
+async function supersededRefProblem(
+  home: string,
+  id: string,
+  after: string,
+  reader: KbReader,
+  opts: { git?: GitOptions; commit?: string | null },
+): Promise<Result<null>> {
+  const self = trustedEntryOf(kbFilePath(id), utf8(after))
+  if (!self.ok || supersededById(self.entry) === null) return ok(null)
+  const find = await entryFinder(home, opts)
+  if (!find.ok) return find
+  let text: string | null
+  try {
+    text = await supersededProblem(self.entry, find.data, reader)
+  } catch {
+    return fail('retryable', 'git_failed', '现在读不到知识库，请稍后重试')
+  }
+  return text === null
+    ? ok(null)
+    : fail('failure', 'validation_failed', text, {
+        issues: [{ field: 'superseded_by', code: 'superseded_by', message: text }],
+      })
+}
+
+/**
+ * 这份全文引用的可信条目（`superseded_by` 与 `sources`）里，有没有这位读者现在看不到的：不存在、换了项目、
+ * 读不出都算。角色看自己提过的差异时用它决定要不要遮住全文；外部调研另按 `researchRefVisible` 判。
+ */
+export async function trustedRefsHidden(
+  home: string,
+  id: string,
+  after: string,
+  reader: KbReader,
+  opts: { git?: GitOptions } = {},
+): Promise<boolean> {
+  const self = trustedEntryOf(kbFilePath(id), utf8(after))
+  if (!self.ok) return false
+  const by = supersededById(self.entry)
+  const { sources } = self.entry.header as { sources?: unknown }
+  const refs = new Set(by === null ? [] : [by])
+  for (const l of sourceLinks(Array.isArray(sources) ? sources : [])) {
+    if (l.entry !== null && l.entry.kind !== 'research') refs.add(l.entry.id)
+  }
+  if (refs.size === 0) return false
+  const brain = raindownPaths(home).brain
+  const o = gitRead(opts.git)
+  const head = await readHeadCommit(brain, o)
+  if (!head.ok || head.data === null) return true
+  const find = await entryFinder(home, { ...opts, commit: head.data })
+  if (!find.ok) return true
+  try {
+    for (const ref of refs) {
+      // 技能里的文件归技能根的项目，文件自己也要还在。
+      const p = classifyEntryId(ref)
+      const entry = await find.data(p?.kind === 'skill_file' ? p.root : ref)
+      if (entry === null || !entryVisible(entry, reader)) return true
+      if (p?.kind === 'skill_file') {
+        const file = await textAt(brain, head.data, kbFilePath(ref), o)
+        if (!file.ok || file.data === null) return true
+      }
+    }
+    return false
+  } catch {
+    return true
+  }
 }
 
 /** 引用的外部调研（结构化地列在 `sources` 里的，去重、按出现顺序）。来源标记与审阅页的来源提示用。 */
@@ -747,6 +843,7 @@ async function applyChange(
     const refs = await kbRefsProblem(home, plan.id, plan.after, plan.reader, {
       ...(opts.git ? { git: opts.git } : {}),
       now,
+      commit: head,
     })
     if (!refs.ok) return refs
   }

@@ -30,6 +30,7 @@ import {
   researchRefVisible,
   type SuggestionCreated,
   scanForSecrets,
+  trustedRefsHidden,
 } from '@raindown/core'
 import type { z } from 'zod'
 
@@ -51,8 +52,6 @@ export interface KbDiffDeps {
   now: () => Date
 }
 
-/** 看不到与不存在同一句（引用检查，D5"先判范围再判存在"）。 */
-export const KB_REF_HIDDEN_TEXT = 'sources 里引用的条目不存在，或者你看不到它'
 /**
  * 条目没过校验（`validation_failed`）是请求里的全文不对：接口上按用法错误（400）返回，码与说明不变。
  * 协议表不给 `validation_failed` 定状态（别处它是中枢内部生成失败，按 500 返回）。
@@ -129,7 +128,7 @@ export async function checkKbProposalFor(
   })
   if (!refs.ok) {
     return refs.error.code === 'validation_failed'
-      ? fail('failure', 'validation_failed', KB_REF_HIDDEN_TEXT)
+      ? fail('failure', 'validation_failed', refs.error.message)
       : refs
   }
   const research = researchRefsOf(path, after)
@@ -188,6 +187,20 @@ function roleAfterOf(reader: Principal, s: KbDiffSuggestion): string {
     : s.kb_diff.after
 }
 
+/** 全文引用的可信条目（被谁取代、出处）里有提议的角色此刻看不到的，就整份遮住（add-knowledge-finding D1）。 */
+export const trustedRefsHiddenFrom = (
+  deps: KbDiffDeps,
+  reader: Principal,
+  s: KbDiffSuggestion,
+): Promise<boolean> =>
+  trustedRefsHidden(
+    deps.home,
+    s.kb_diff.path,
+    s.kb_diff.after,
+    kbReaderOf({ kind: 'role', principal: reader } as Caller),
+    deps.git ? { git: deps.git } : {},
+  )
+
 /** 来源标记里它此刻读不到的外部调研（`kb:` 项）去掉；全去掉时不给标记（"有外部内容"仍由摘要的 `external` 说明）。 */
 function roleProvenanceOf(
   reader: Principal,
@@ -207,6 +220,7 @@ export function roleContentOf(
   reader: Principal,
   s: KbDiffSuggestion,
   exit: ExitReader,
+  refsHidden: boolean,
 ): RoleContent {
   const mark = s.provenance
   const text = (t: string) => externalExit(exit, { text: t, provenance: mark, object: s.id })
@@ -222,7 +236,11 @@ export function roleContentOf(
     ...(s.from_task === undefined ? {} : { from_task: s.from_task }),
     ...(s.replaces === undefined ? {} : { replaces: s.replaces }),
     ...(provenance === undefined ? {} : { provenance }),
-    kb_diff: { tier: s.kb_diff.tier, path: s.kb_diff.path, after: text(roleAfterOf(reader, s)) },
+    kb_diff: {
+      tier: s.kb_diff.tier,
+      path: s.kb_diff.path,
+      after: text(refsHidden ? KB_DIFF_HIDDEN_AFTER : roleAfterOf(reader, s)),
+    },
   }
 }
 
