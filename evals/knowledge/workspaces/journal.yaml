@@ -1,0 +1,6 @@
+id: journal
+kind: product
+name: 柏舟茶志
+description: 柏舟茶器内容站，发布产区窑口考察、器物工艺长文、双周邮件通讯与付费专栏
+repos:
+  - /repos/bozhou-journal
