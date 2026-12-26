@@ -25,6 +25,7 @@ import {
   fingerprintKb,
   proposedKb,
   put,
+  readBrain,
 } from './kb-diff-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
 import { seedOutcome } from './outcome-seed.ts'
@@ -539,6 +540,30 @@ describe('从条目来的线索', () => {
     if (ok.status !== 200) throw new Error(JSON.stringify(ok.body))
     expect(await e.fire()).toBeNull()
     expect((await e.fire('second', 'again'))?.context[0]).toContain('出处变了：internal/a')
+  })
+
+  test('被引用的条目退回补充：照常恢复；引用方对别的规则又是一条新线索，对提补充的整理员不是', async () => {
+    const e = await setup()
+    const old = note('乙')
+    put(e, 'internal/a.md', note('甲', { sources: ['internal/b'], verified_on: '2026-01-02' }))
+    put(e, 'internal/b.md', old)
+    await commitOn(e, '2026-01-02')
+    const id = await proposedKb(e, KEEPER, 'internal/b', note('乙', {}, '正文\n\n补一段\n'))
+    const ok = await approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })
+    if (ok.status !== 200) throw new Error(JSON.stringify(ok.body))
+    const applied = await e.fire('second', 'again')
+    expect(applied?.context[0]).toContain('出处变了：internal/a')
+    await e.nextDay(applied)
+    expect(await e.fire('second', 'again')).toBeNull()
+
+    const r = await e.call('POST', `/v1/suggestions/${id}/revert`, { kind: 'wrong' })
+    expect(r.body.data?.revert.file).toBe('restored')
+    expect(readBrain(e, 'internal/b.md')).toBe(old)
+    expect(await e.fire()).toBeNull()
+    const again = await e.fire('second', 'again')
+    expect(again?.context).toHaveLength(1)
+    expect(again?.context[0]).toContain('出处变了：internal/a')
+    expect(again?.signals).not.toEqual(applied?.signals)
   })
 
   test('别人改过、整理员又改了出处：不翻回去派别人那次；之后别人再改才派', async () => {

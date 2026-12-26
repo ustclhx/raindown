@@ -117,7 +117,12 @@ export function put(e: Env, path: string, text: string): void {
 export const readBrain = (e: Env, path: string) => readFileSync(join(brainOf(e), path), 'utf8')
 
 /** 写一条外部调研（本人经写入函数，标识固定）。 */
-export async function research(e: Env, hex: string, workspace = WS): Promise<string> {
+export async function research(
+  e: Env,
+  hex: string,
+  workspace = WS,
+  sources = ['https://example.com/pricing'],
+): Promise<string> {
   const w = await writeResearch(
     e.home,
     {
@@ -125,7 +130,7 @@ export async function research(e: Env, hex: string, workspace = WS): Promise<str
       title: `竞品调研 ${hex}`,
       summary: '竞品定价',
       body: '正文\n',
-      sources: ['https://example.com/pricing'],
+      sources,
     },
     { writer: { kind: 'user' }, random: () => hex },
   )

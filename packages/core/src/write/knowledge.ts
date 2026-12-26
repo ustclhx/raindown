@@ -3,6 +3,7 @@ import { chmod, lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:f
 import { dirname, join } from 'node:path'
 import { parse } from 'yaml'
 import { type TrustedEntry, trustedEntryOf } from '../entries.ts'
+import { parseFrontmatter } from '../frontmatter.ts'
 import { type GitOptions, git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { type KbReader, researchVisible } from '../kb/access.ts'
@@ -22,7 +23,7 @@ import {
 } from '../kb/git-read.ts'
 import { rewriteHeader, splitKbText } from '../kb/header-edit.ts'
 import { normBudgetCheck } from '../kb/knowledge.ts'
-import { extractLinks, sourceLinks, sourcePointsAt } from '../kb/links.ts'
+import { bodyLinks, sourceLinks, sourcePointsAt } from '../kb/links.ts'
 import type { NormRecord } from '../kb/norms.ts'
 import { classifyBrainPath, classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import { checkSkillFolderSize, validateKbFile } from '../kb/schema.ts'
@@ -1282,18 +1283,34 @@ function restoreProblem(r: Result<never>): Result<never> {
   }
 }
 
-/** 删掉它以后，还有哪些条目指着它：出处、被它取代、正文链接。 */
-function entriesPointingAt(entries: readonly TrustedEntry[], id: string): TrustedEntry[] {
-  return entries.filter((e) => {
-    if (e.id === id) return false
-    const { sources } = e.header as { sources?: unknown }
+/**
+ * 删掉 `id` 以后，还有哪些条目指着它（给本人看的写法）：可信条目的出处、被它取代、正文链接，和外部调研的出处。
+ * 外部调研是外面来的文字，只写标识，不带标题。
+ */
+function pointingAt(view: HeadView, id: string): string[] {
+  const cites = (header: object) => {
+    const { sources } = header as { sources?: unknown }
     return (
-      supersededById(e) === id ||
-      extractLinks(e.body, kbFilePath(e.id), Array.isArray(sources) ? sources : []).some((l) =>
-        sourcePointsAt(l.target, id),
-      )
+      Array.isArray(sources) && sources.some((s) => typeof s === 'string' && sourcePointsAt(s, id))
     )
+  }
+  const trusted = entriesAfter(view, kbFilePath(id), null).filter(
+    (e) =>
+      supersededById(e) === id ||
+      cites(e.header) ||
+      bodyLinks(e.body, kbFilePath(e.id)).some((l) => sourcePointsAt(l.target, id)),
+  )
+  const research = view.tree.flatMap((e) => {
+    const bytes = view.blobs.get(e.oid)
+    if (e.type !== 'blob' || !e.allowed || classifyBrainPath(e.path).kind !== 'research' || !bytes)
+      return []
+    const r = validateKbFile(e.path, new Uint8Array(bytes))
+    return r.ok && r.data.tier === 'research' && cites(r.data.header) ? [r.data.id] : []
   })
+  return [
+    ...trusted.map((e) => `“${clipText(titleOf(e), REVERT_TITLE_MAX)}”（${e.id}）`),
+    ...research.map((r) => `外部调研 ${r}`),
+  ]
 }
 
 /**
@@ -1325,7 +1342,18 @@ async function revertPlan(
   if (!last.ok) return last
   if (last.data?.commit !== commit)
     return cannotRestore('changed_since', `这条知识后来又改过，所以文件没动。${REVERT_SELF_TEXT}`)
-  const after = restoredKbText(path, found.data.before, s.kb_diff.after)
+  const { before } = found.data
+  // 头部读不了的旧内容算不出要恢复成什么样；解析器的说明会带原文，不写进原因。
+  if (
+    before !== null &&
+    classifyEntryId(path)?.kind !== 'skill_file' &&
+    !parseFrontmatter(before).ok
+  )
+    return cannotRestore(
+      'check_failed',
+      `原来的内容过不了现在的检查，所以文件没动：开头那一段的格式写坏了，读不出来。${REVERT_SELF_TEXT}`,
+    )
+  const after = restoredKbText(path, before, s.kb_diff.after)
   if (after === null) {
     const view = await headView(brain, o, head.data)
     if (!view.ok) return view
@@ -1341,11 +1369,9 @@ async function revertPlan(
         'referenced',
         '这个技能的文件夹里还有别的文件，所以没有删。要删掉它，请先删掉那些文件，再到知识页删这一条',
       )
-    const refs = entriesPointingAt(entriesAfter(view.data, file, null), path)
+    const refs = pointingAt(view.data, path)
     if (refs.length > 0) {
-      const shown = refs
-        .slice(0, REVERT_REFS_SHOWN)
-        .map((e) => `“${clipText(titleOf(e), REVERT_TITLE_MAX)}”（${e.id}）`)
+      const shown = refs.slice(0, REVERT_REFS_SHOWN)
       return cannotRestore(
         'referenced',
         `别的条目引用着它，所以没有删：${shown.join('、')}${refs.length > shown.length ? `等 ${refs.length} 条` : ''}。请先改掉这些引用，再到知识页删这一条`,

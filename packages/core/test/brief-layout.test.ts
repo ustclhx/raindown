@@ -896,28 +896,32 @@ test('整理知识的任务：10 条最长的线索、最长标识、中文、�
     return out
   }
   const signals = Array.from({ length: 10 }, (_, i) => clip(kinds[i % 3]?.(i) ?? ''))
-  let cut = 0
+  let omitted = 0
   for (const lead of ['', '目'.repeat(300), '目'.repeat(1500)]) {
     for (const knowledge of [
       { catalogue },
       { catalogue, norms: fullNorms(Number.MAX_SAFE_INTEGER - 2), skills: longSkills() },
     ]) {
-      const goal = [`先查有没有同一件事的条目。${lead}`, ...signals].join('\n')
-      const b = layout(makeTask({ id: 'T'.repeat(128), goal, context: FULL_CONTEXT }), [], ALPHA, {
+      // 目标是规则里写的那句，线索在合同的上下文里（`automation/index.ts` 开任务时这样放）。
+      const goal = `先查有没有同一件事的条目。${lead}`
+      const b = layout(makeTask({ id: 'T'.repeat(128), goal, context: signals }), [], ALPHA, {
         knowledge,
       })
       checkLayout(b)
-      // 规范和技能不被挤掉；目标没放全就写明，并说怎么看合同全文。
+      // 规范和技能不被挤掉；线索按次序原样放，没放下的写明几条，并说怎么看合同全文。
       expect([b.norms?.items.length, b.skills?.items.length]).toEqual(
         'norms' in knowledge ? [2, 3] : [undefined, undefined],
       )
-      if (b.goal_truncated) {
-        cut++
-        expect(b.more).toContain('section=contract')
-      } else expect(b.goal).toBe(goal)
+      expect(b.context).toEqual(
+        signals.slice(0, b.context.length).map((text) => ({ text, truncated: false })),
+      )
+      expect(b.context.length + b.context_omitted).toBe(signals.length)
+      if (b.context_omitted > 0) omitted++
+      if (b.goal_truncated || b.context_omitted > 0) expect(b.more).toContain('section=contract')
+      if (!b.goal_truncated) expect(b.goal).toBe(goal)
     }
   }
-  expect(cut).toBeGreaterThan(0)
+  expect(omitted).toBeGreaterThan(0)
 })
 
 test('试单即使收到普通任务的候选资料也不附三节', () => {

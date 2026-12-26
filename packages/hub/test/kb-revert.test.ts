@@ -3,6 +3,7 @@ import { existsSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { git, kbRevertOp, searchIndex, suggestionShowOp } from '@raindown/core'
 import { suggestionItemId } from '../src/suggestions/service.ts'
+import { WS } from './delivery-fixtures.ts'
 import {
   accepted,
   applied,
@@ -40,6 +41,7 @@ import {
   proposedKb,
   put,
   readBrain,
+  research,
   restart,
 } from './kb-diff-fixtures.ts'
 import { must } from './ledger-helpers.ts'
@@ -73,6 +75,7 @@ const revertLines = (e: KbEnv, id: string) =>
     .split('\n')
     .filter((l) => l.includes(` revert user ${id} `)).length
 const NEW = 'internal/fresh'
+const SKILL = `---\nname: hello\ndescription: 打招呼\nmetadata:\n  workspace: ${WS}\n---\n用法\n`
 const fresh = (over: Record<string, unknown> = {}) =>
   noteDoc('新写的\n', { title: '新的', ...over })
 
@@ -202,6 +205,7 @@ describe('不能恢复：判断照样记下，文件不动', () => {
     const link = { title: '指着它的' }
     const cases = {
       sources: noteDoc('正文\n', { ...link, sources: [NEW] }),
+      path: noteDoc('正文\n', { ...link, sources: [`${NEW}.md`] }),
       body: noteDoc(`见 [[${NEW}]]\n`, link),
       superseded: noteDoc('正文\n', { ...link, superseded_by: NEW }),
     }
@@ -222,6 +226,66 @@ describe('不能恢复：判断照样记下，文件不动', () => {
         expect(typesOf(e.store, id).map(([t]) => t)).toContain('suggestion.reverted')
       }),
     )
+  })
+
+  test('外部调研的出处引用着它：不删，只写调研的标识，不带里面的文字', async () => {
+    const e = await setup()
+    const id = await approved(e, NEW, fresh())
+    const rid = await research(e, '0123456789ab', undefined, [NEW])
+    const before = await commits(e)
+    const [file, reason] = reasonOf(await revert(e, id))
+    expect([file, reason?.includes(`外部调研 ${rid}`)]).toEqual(['not_restored', true])
+    expect(reason).not.toContain('竞品')
+    expect([existsSync(join(brainOf(e), `${NEW}.md`)), await commits(e)]).toEqual([true, before])
+  })
+
+  test('技能里两个只差 .md 的文件是两回事：引用后一个，不挡退回前一个；退回后一个照样拦住', async () => {
+    const e = await setup()
+    put(e, 'skills/hello/SKILL.md', SKILL)
+    await commitBrain(e)
+    const plain = await approved(e, 'skills/hello/readme', '说明\n')
+    const md = await approved(e, 'skills/hello/readme.md', '另一份说明\n')
+    put(
+      e,
+      'internal/pointer.md',
+      noteDoc('见 [[skills/hello/readme.md]]\n', {
+        title: '指着它的',
+        sources: ['skills/hello/readme.md'],
+      }),
+    )
+    await commitBrain(e)
+    expect(reasonOf(await revert(e, plain))).toEqual(['restored', undefined])
+    expect(existsSync(join(brainOf(e), 'skills/hello/readme'))).toBe(false)
+    const [file, reason] = reasonOf(await revert(e, md))
+    expect([file, reason?.includes('internal/pointer')]).toEqual(['not_restored', true])
+    expect(existsSync(join(brainOf(e), 'skills/hello/readme.md'))).toBe(true)
+  })
+
+  test('原来的头部写坏了、修好后再退回：判断照样记下，写明去哪里改，不带报错和原文', async () => {
+    for (const [path, broken, fixed] of [
+      [NORM, normDoc(3).replace('version: 3', 'version: ['), normDoc(4)],
+      [ID, noteDoc('甲\n').replace('type: note', 'type: ['), noteDoc('修好了\n')],
+    ] as const) {
+      const e = await setup()
+      expect(broken).toContain(': [')
+      put(e, `${path}.md`, broken)
+      await commitBrain(e)
+      const id = await approved(e, path, fixed)
+      const state = await brainState(e)
+      const r = await revert(e, id)
+      const [file, reason] = reasonOf(r)
+      expect([r.status, file]).toEqual([200, 'not_restored'])
+      expect(reason).toContain('过不了现在的检查')
+      expect(reason).toContain('知识页')
+      expect(reason).not.toMatch(/YAML|frontmatter|\[|\bat line\b/i)
+      expect([await brainState(e), readBrain(e, `${path}.md`)]).toEqual([state, fixed])
+      expect(typesOf(e.store, id).map(([t]) => t)).toEqual([
+        'suggestion.created',
+        'suggestion.approved',
+        'suggestion.reverted',
+        'suggestion.restored',
+      ])
+    }
   })
 
   test('有没提交的改动：恰好等于旧内容、index.md、log.md、只在暂存区，都原样留着；重启后也没有接着恢复', async () => {

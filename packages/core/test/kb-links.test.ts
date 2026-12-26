@@ -5,6 +5,7 @@ import {
   codeFreeText,
   extractLinks,
   sourceLinks,
+  sourcePointsAt,
   stripResearchSources,
 } from '../src/kb/links.ts'
 
@@ -83,6 +84,19 @@ describe('sources 里的链接', () => {
       ['source', R],
       ['raw', 'raw/inbox/2026-12-01.md'],
     ])
+  })
+  test('出处指不指向一个条目：标识、带 .md 的路径、技能文件夹里的文件都算；技能文件的扩展名是标识的一部分', () => {
+    for (const [value, id, want] of [
+      ['internal/b', 'internal/b', true],
+      [' internal/b.md ', 'internal/b', true],
+      ['internal/b2', 'internal/b', false],
+      ['skills/hello/a.md', 'skills/hello', true],
+      ['skills/hello/SKILL.md', 'skills/hello', true],
+      ['skills/hello/a.md', 'skills/hello/a.md', true],
+      ['skills/hello/a.md', 'skills/hello/a', false],
+      ['skills/hello/a', 'skills/hello/a.md', false],
+    ] as const)
+      expect([value, id, sourcePointsAt(value, id)]).toEqual([value, id, want])
   })
   test('extractLinks 正文在前', () => {
     expect(
