@@ -1,6 +1,7 @@
 import { readTrustedEntry, type TrustedEntry } from '../entries.ts'
 import { GLOBAL_WORKSPACE_REF, scopesVisible, visibilityOfReader } from '../search/visibility.ts'
-import { type KbReader, ownerView } from './access.ts'
+import { type KbReader, ownerView, publicSources } from './access.ts'
+import { sourcePointsAt } from './links.ts'
 import { isCurrent } from './schema.ts'
 
 /**
@@ -69,21 +70,34 @@ export async function supersededProblem(
   return null
 }
 
+export interface SupersededFields {
+  superseded?: true
+  superseded_by?: string
+  sources?: string[]
+}
+
 /**
- * 读一条被取代的条目时要加的两个字段（合并进公开视图的 `fields`）：不现行的带 `superseded: true`；
- * 读者看得到目标时才带 `superseded_by`，看不到时不说明是不存在还是看不到。本人总能看到写的是什么。
+ * 读一条被取代的条目时要加的字段（合并进公开视图的 `fields`）：不现行的带 `superseded: true`；
+ * 读者看得到目标时才带 `superseded_by`，出处里也指向它的（公开视图去掉了）连同原来的顺序一起还原；
+ * 看不到时不说明是不存在还是看不到。本人总能看到写的是什么，出处以原记录为准，这里不给。
  * `target` 是按标识取到的目标，不存在为 null。
  */
 export function supersededFields(
   entry: Pick<TrustedEntry, 'tier' | 'header'>,
   target: Pick<TrustedEntry, 'workspaces'> | null,
   reader: KbReader,
-): { superseded?: true; superseded_by?: string } {
+): SupersededFields {
   if (isCurrent(entry)) return {}
   const by = supersededById(entry)
-  const shown =
-    by !== null && (ownerView(reader) || (target !== null && entryVisible(target, reader)))
-  return { superseded: true, ...(shown ? { superseded_by: by } : {}) }
+  if (by === null) return { superseded: true }
+  if (ownerView(reader)) return { superseded: true, superseded_by: by }
+  if (target === null || !entryVisible(target, reader)) return { superseded: true }
+  const sources = publicSources(entry.header)
+  return {
+    superseded: true,
+    superseded_by: by,
+    ...(sources.some((s) => sourcePointsAt(s, by)) ? { sources } : {}),
+  }
 }
 
 /** 同上，目标从知识库工作区里读（单条读取用）。 */
@@ -91,7 +105,7 @@ export async function readSupersededFields(
   brainDir: string,
   entry: Pick<TrustedEntry, 'tier' | 'header'>,
   reader: KbReader,
-): Promise<{ superseded?: true; superseded_by?: string }> {
+): Promise<SupersededFields> {
   const by = supersededById(entry)
   const read = by === null ? null : await readTrustedEntry(brainDir, by)
   const target = read?.ok && read.data.kind === 'entry' ? read.data.entry : null

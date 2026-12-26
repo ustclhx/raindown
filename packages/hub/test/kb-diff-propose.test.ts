@@ -550,6 +550,23 @@ describe('被谁取代（add-knowledge-finding D1）', () => {
     expect(ledgerState(e.store, id).state).toBe('approved')
   })
 
+  test('只在出处里引用的条目换了项目：角色看自己的修改也整份遮住；本人照看', async () => {
+    const e = await seeded()
+    const after = resourceDoc({ sources: ['用户确认（2026-12-01）', NEWER] })
+    const id = await proposedKb(e, CURATOR, OLDER, after)
+    const show = () => e.roleCall(CURATOR, 'GET', `/v1/suggestions/${id}`)
+    expect((await show()).text.includes(NEWER)).toBe(true)
+    put(e, `${NEWER}.md`, resourceDoc({ workspace: OTHER_WS }))
+    await commitBrain(e, '换项目')
+    const hidden = await show()
+    expect([hidden.text.includes(NEWER), hidden.text.includes('全文不再给你显示')]).toEqual([
+      false,
+      true,
+    ])
+    const owner = await e.call('GET', `/v1/suggestions/${id}`)
+    expect(JSON.stringify(owner.body).includes(NEWER)).toBe(true)
+  })
+
   test('角色看自己提过的修改：取代目标还看得到时给全文，换了项目后整份遮住；本人照看', async () => {
     const e = await seeded()
     const id = await proposedKb(e, CURATOR, OLDER, resourceDoc({ superseded_by: NEWER }))

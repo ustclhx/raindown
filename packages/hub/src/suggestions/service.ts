@@ -65,8 +65,8 @@ import {
   reviewOf,
   roleContentOf,
   roleCoversWorkspace,
-  supersederHiddenFrom,
   touchesOf,
+  trustedRefsHiddenFrom,
   viaLeft,
 } from './kb-diff.ts'
 
@@ -291,7 +291,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     if (p.kind === 'kb_diff') {
       // 知识差异：提议的角色按它此刻的可见范围看，不带基线与摘要（D5"看"）。
       if (reader.kind === 'role') {
-        const hiddenAfter = await supersederHiddenFrom(kbDeps, reader.principal, p)
+        const hiddenAfter = await trustedRefsHiddenFrom(kbDeps, reader.principal, p)
         return roleContentOf(reader.principal, p, r, hiddenAfter)
       }
       return { ...p, why: exit(p.why), kb_diff: { ...p.kb_diff, after: exit(p.kb_diff.after) } }

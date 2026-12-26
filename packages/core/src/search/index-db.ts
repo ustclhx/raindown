@@ -8,7 +8,7 @@ import { type GitReadOptions, readFileAt } from '../kb/git-read.ts'
 import { classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import { validateKbFile } from '../kb/schema.ts'
 import { SKILL_FILE_NOTE } from '../kb/skills.ts'
-import { readSupersededFields } from '../kb/superseded.ts'
+import { readSupersededFields, type SupersededFields } from '../kb/superseded.ts'
 import { fail, ok, type Result } from '../result.ts'
 import type { GetOutput, QueryOutput, SearchInput, SearchOutput } from '../schema/search.ts'
 import { type Database, openDatabase, type SqlValue } from '../sqlite.ts'
@@ -460,7 +460,7 @@ function attachmentOutput(
 function entryOutput(
   e: TrustedEntry,
   owner: boolean,
-  superseded: Record<string, unknown> = {},
+  superseded: SupersededFields = {},
 ): GetOutput {
   const record = { id: e.id, tier: e.tier, header: e.header, body: e.body }
   const view = publicView(record)
@@ -468,7 +468,13 @@ function entryOutput(
   if (!owner) {
     return { ...view, fields: { ...view.fields, ...superseded }, ...(type ? { type } : {}) }
   }
-  const { title: _t, summary: _s, ...fields } = e.header as Record<string, unknown>
+  // `superseded` 只用推导出来的，资源自己写的同名字段在原始头部里看。
+  const {
+    title: _t,
+    summary: _s,
+    superseded: _own,
+    ...fields
+  } = e.header as Record<string, unknown>
   return {
     id: e.id,
     tier: e.tier,

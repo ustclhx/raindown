@@ -4,7 +4,7 @@ import type { KbReader } from '../src/kb/access.ts'
 import { readKnowledgeAt, taskKnowledgeOf } from '../src/kb/knowledge.ts'
 import { DEFAULT_NORM_LABELS } from '../src/kb/norms.ts'
 import { supersededFields } from '../src/kb/superseded.ts'
-import { getEntry } from '../src/search/index-db.ts'
+import { getEntry, queryIndex } from '../src/search/index-db.ts'
 import { renderEntry, transferResource, writeEntry } from '../src/write/api.ts'
 import { commitWrite } from '../src/write/commit.ts'
 import { writeKnowledge } from '../src/write/knowledge.ts'
@@ -53,7 +53,15 @@ beforeAll(async () => {
   const res = internalHeaderOf('resource', { workspace: DEMO })
   const files: Record<string, string> = {
     'internal/r-new.md': renderEntry(res, '正文\n'),
-    'internal/r-old.md': renderEntry({ ...res, superseded_by: 'internal/r-new' }, '旧的\n'),
+    'internal/r-old.md': renderEntry(
+      {
+        ...res,
+        superseded_by: 'internal/r-new',
+        sources: ['internal/r-new', '用户确认（2026-12-01）', 'internal/r-new-2'],
+      },
+      '旧的\n',
+    ),
+    'internal/r-own.md': renderEntry({ ...res, superseded: true }, '现行的\n'),
     'internal/b.md': note({ title: '新规矩' }),
     'internal/far.md': note({ workspace: OTHER }),
     'internal/global.md': renderEntry(internalHeaderOf('note'), '正文\n'),
@@ -168,10 +176,17 @@ describe('读时再判', () => {
     const f = (r.data as { fields: Record<string, unknown> }).fields
     return [f.superseded, f.superseded_by]
   }
+  const sourcesOf = async (reader: KbReader) => {
+    const r = await getEntry(home, 'internal/r-old', reader)
+    return r.ok ? (r.data as { fields: { sources?: string[] } }).fields.sources : r.error.code
+  }
+  const LEFT = ['用户确认（2026-12-01）', 'internal/r-new-2']
+  const ALL = ['internal/r-new', ...LEFT]
 
   test('看得到目标时给标识；目标换了项目或删了，非本人只看到已被取代，两种返回相同', async () => {
     const demo = role(DEMO)
     expect(await fields('internal/r-old', demo)).toEqual([true, 'internal/r-new'])
+    expect(await sourcesOf(demo)).toEqual(ALL)
     expect(await fields('internal/r-new', demo)).toEqual([undefined, undefined])
 
     const moved = await transferResource(
@@ -184,13 +199,37 @@ describe('读时再判', () => {
     if (!moved.ok) throw new Error(moved.error.message)
     const afterMove = JSON.stringify(await getEntry(home, 'internal/r-old', demo))
     expect(await fields('internal/r-old', demo)).toEqual([true, undefined])
-    expect(afterMove.includes('r-new')).toBe(false)
+    // 出处里也写着同一个目标，一起去掉；名字只是开头相同的另一条留着。
+    expect(await sourcesOf(demo)).toEqual(LEFT)
+    expect(afterMove.includes('"internal/r-new"')).toBe(false)
+    expect(await sourcesOf(role(DEMO, OTHER))).toEqual(ALL)
+    expect(await sourcesOf({ kind: 'user' })).toEqual(ALL)
+    // 字段索引里没有这个标识：按出处查，别的出处查得到，它查不到。
+    const query = async (source: string) => {
+      const r = await queryIndex(home, [`sources=${source}`], demo)
+      return r.ok ? JSON.stringify(r.data).includes('internal/r-old') : r.error.code
+    }
+    expect([await query('internal/r-new-2'), await query('internal/r-new')]).toEqual([true, false])
     expect(await fields('internal/r-old', role(DEMO, OTHER))).toEqual([true, 'internal/r-new'])
 
     await must('internal/r-new', null)
     expect(JSON.stringify(await getEntry(home, 'internal/r-old', demo))).toBe(afterMove)
     expect(await fields('internal/r-old', { kind: 'local' })).toEqual([true, undefined])
     expect(await fields('internal/r-old', { kind: 'user' })).toEqual([true, 'internal/r-new'])
+  })
+
+  test('资源自己写的 superseded 不算数：现行的读回来没有标记，按它也查不到；原始头部照旧', async () => {
+    for (const reader of [role(DEMO), { kind: 'user' } as const]) {
+      expect(await fields('internal/r-own', reader)).toEqual([undefined, undefined])
+    }
+    const owner = await getEntry(home, 'internal/r-own', { kind: 'user' })
+    expect(JSON.stringify(owner).includes('superseded: true')).toBe(true)
+    const r = await queryIndex(home, ['superseded=true'], role(DEMO))
+    expect([
+      r.ok,
+      JSON.stringify(r).includes('r-own'),
+      JSON.stringify(r).includes('r-old'),
+    ]).toEqual([true, false, true])
   })
 
   test('没写目标的被取代决策只有标记；现行条目什么都不加', () => {

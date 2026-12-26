@@ -30,7 +30,7 @@ import {
   researchRefVisible,
   type SuggestionCreated,
   scanForSecrets,
-  supersededRefHidden,
+  trustedRefsHidden,
 } from '@raindown/core'
 import type { z } from 'zod'
 
@@ -187,13 +187,13 @@ function roleAfterOf(reader: Principal, s: KbDiffSuggestion): string {
     : s.kb_diff.after
 }
 
-/** 全文写的"被谁取代"，提议的角色此刻看不看得到（add-knowledge-finding D1）；看不到就整份遮住。 */
-export const supersederHiddenFrom = (
+/** 全文引用的可信条目（被谁取代、出处）里有提议的角色此刻看不到的，就整份遮住（add-knowledge-finding D1）。 */
+export const trustedRefsHiddenFrom = (
   deps: KbDiffDeps,
   reader: Principal,
   s: KbDiffSuggestion,
 ): Promise<boolean> =>
-  supersededRefHidden(
+  trustedRefsHidden(
     deps.home,
     s.kb_diff.path,
     s.kb_diff.after,
@@ -220,7 +220,7 @@ export function roleContentOf(
   reader: Principal,
   s: KbDiffSuggestion,
   exit: ExitReader,
-  supersederHidden: boolean,
+  refsHidden: boolean,
 ): RoleContent {
   const mark = s.provenance
   const text = (t: string) => externalExit(exit, { text: t, provenance: mark, object: s.id })
@@ -239,7 +239,7 @@ export function roleContentOf(
     kb_diff: {
       tier: s.kb_diff.tier,
       path: s.kb_diff.path,
-      after: text(supersederHidden ? KB_DIFF_HIDDEN_AFTER : roleAfterOf(reader, s)),
+      after: text(refsHidden ? KB_DIFF_HIDDEN_AFTER : roleAfterOf(reader, s)),
     },
   }
 }

@@ -434,10 +434,10 @@ async function supersededRefProblem(
 }
 
 /**
- * 这份全文写的取代目标，这位读者现在看不到（不存在、换了项目、读不出都算）。没写 `superseded_by` 为 false。
- * 角色看自己提过的差异时用它决定要不要遮住全文。
+ * 这份全文引用的可信条目（`superseded_by` 与 `sources`）里，有没有这位读者现在看不到的：不存在、换了项目、
+ * 读不出都算。角色看自己提过的差异时用它决定要不要遮住全文；外部调研另按 `researchRefVisible` 判。
  */
-export async function supersededRefHidden(
+export async function trustedRefsHidden(
   home: string,
   id: string,
   after: string,
@@ -445,13 +445,32 @@ export async function supersededRefHidden(
   opts: { git?: GitOptions } = {},
 ): Promise<boolean> {
   const self = trustedEntryOf(kbFilePath(id), utf8(after))
-  const by = self.ok ? supersededById(self.entry) : null
-  if (by === null) return false
-  const find = await entryFinder(home, opts)
+  if (!self.ok) return false
+  const by = supersededById(self.entry)
+  const { sources } = self.entry.header as { sources?: unknown }
+  const refs = new Set(by === null ? [] : [by])
+  for (const l of sourceLinks(Array.isArray(sources) ? sources : [])) {
+    if (l.entry !== null && l.entry.kind !== 'research') refs.add(l.entry.id)
+  }
+  if (refs.size === 0) return false
+  const brain = raindownPaths(home).brain
+  const o = gitRead(opts.git)
+  const head = await readHeadCommit(brain, o)
+  if (!head.ok || head.data === null) return true
+  const find = await entryFinder(home, { ...opts, commit: head.data })
   if (!find.ok) return true
   try {
-    const target = await find.data(by)
-    return target === null || !entryVisible(target, reader)
+    for (const ref of refs) {
+      // 技能里的文件归技能根的项目，文件自己也要还在。
+      const p = classifyEntryId(ref)
+      const entry = await find.data(p?.kind === 'skill_file' ? p.root : ref)
+      if (entry === null || !entryVisible(entry, reader)) return true
+      if (p?.kind === 'skill_file') {
+        const file = await textAt(brain, head.data, kbFilePath(ref), o)
+        if (!file.ok || file.data === null) return true
+      }
+    }
+    return false
   } catch {
     return true
   }
