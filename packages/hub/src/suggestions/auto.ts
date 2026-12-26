@@ -174,33 +174,35 @@ export function createAutoApply(deps: AutoDeps) {
     const s = pending(id)
     // 开关中途关过又开的，不是这一轮提的，留给本人。
     if (s === null || !maybeAuto(ledger, s)) return
-    const now = ledger.autoApplyStatus(kb.now())
-    // 先核有没有越线：窗口往前走也会越线。
-    if (autoApplyTripped(now.recent)) {
-      ledger.append(
-        {
-          type: 'knowledge.auto_apply',
-          payload: { state: 'off', by: 'hub', reason: autoTrippedText(now.recent) },
-        },
-        { actor: 'hub' },
-      )
-      return
-    }
     const ready = await prepare(s)
     if (typeof ready === 'string') return
-    /** 凭据、权限和任务的事实不归写锁管：等全部耗时的检查做完、落笔之前再判，不满足就停手。 */
+    /**
+     * 凭据、权限和任务的事实不归写锁管，30 天的窗口也一直在往前走：等全部耗时的检查做完、落笔之前再判，
+     * 不满足就停手；出错多了就在这时停用（D5）。
+     */
     const confirm = async (): Promise<Result<null>> => {
+      const notNow = fail('failure', 'conflict', '现在不能自动生效了', { reason: 'not_auto' })
       const fresh = await recheck()
-      return !deps.stopped() &&
-        fresh.ok &&
+      if (deps.stopped()) return notNow
+      const { recent } = ledger.autoApplyStatus(kb.now())
+      if (autoApplyTripped(recent)) {
+        ledger.append(
+          {
+            type: 'knowledge.auto_apply',
+            payload: { state: 'off', by: 'hub', reason: autoTrippedText(recent) },
+          },
+          { actor: 'hub' },
+        )
+        return notNow
+      }
+      return fresh.ok &&
         fresh.data.kind === 'role' &&
         fresh.data.principal.id === s.by &&
         pending(id) !== null &&
         ready.judge(fresh.data.principal) === null
         ? ok(null)
-        : fail('failure', 'conflict', '现在不能自动生效了', { reason: 'not_auto' })
+        : notNow
     }
-    if (!(await confirm()).ok) return
     // 从这里到记完账，出任何错都要按标记核对一遍才算清楚。
     unsure.add(id)
     const done = await applyKbDiff(
@@ -290,8 +292,10 @@ export function createAutoApply(deps: AutoDeps) {
 
     status: (): AutoApplyStatus => ledger.autoApplyStatus(kb.now()),
 
-    /** 开、关；原来就是这样的不写事件。开启时现算够不够。 */
-    set(state: 'on' | 'off'): Result<{ auto_apply: AutoApplyStatus; changed: boolean }> {
+    /** 开、关；原来就是这样的不写事件。开启时现算够不够。历史读不全时不能改：试判进度会跟着清零，先补全再说。 */
+    async set(
+      state: 'on' | 'off',
+    ): Promise<Result<{ auto_apply: AutoApplyStatus; changed: boolean }>> {
       const now = ledger.autoApplyStatus(kb.now())
       if ((now.state === 'on') === (state === 'on')) return ok({ auto_apply: now, changed: false })
       if (state === 'on' && !now.ready) {
@@ -302,6 +306,10 @@ export function createAutoApply(deps: AutoDeps) {
           missing: now.missing,
         })
       }
+      // 补记只在有本轮待批的时候才读历史，这里不管有没有都要确认读得全。
+      const history = await autoMarkedSuggestions(kb.home, git)
+      if (!history.ok) return history
+      if (deps.stopped()) return fail('retryable', 'hub_busy', '中枢正在停止，请稍后重试')
       const written = ledger.append(
         { type: 'knowledge.auto_apply', payload: { state, by: 'user' } },
         { actor: USER_ACTOR },

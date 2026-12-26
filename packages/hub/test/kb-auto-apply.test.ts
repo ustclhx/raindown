@@ -945,6 +945,27 @@ describe('停机', () => {
     expect(store.getSuggestion(id)?.decided_by).toBe('hub')
   })
 
+  test('历史只有最近一部分、待批的都是开启前提的：开和关同样停下，试判进度不清零；补全之后照常', async () => {
+    const e = await setup()
+    await propose(e, more(`task:${await accepted(e)}`))
+    rights(e.store, 1, 50)
+    const file = join(brainOf(e), '.git', 'shallow')
+    const cut = async () => writeFileSync(file, `${await head(e)}\n`)
+    for (const [state, was] of [
+      ['on', { state: 'trial', judged: 50 }],
+      ['off', { state: 'on', judged: 50 }],
+    ] as const) {
+      await cut()
+      const seq = e.store.seq()
+      const r = await turn(e, state)
+      expect([state, r.status, r.body.error?.details]).toEqual([state, 503, { reason: 'shallow' }])
+      expect(e.store.seq()).toBe(seq)
+      expect(await status(e)).toMatchObject(was)
+      rmSync(file)
+      expect((await turn(e, state)).status).toBe(200)
+    }
+  })
+
   test('停机期间本人改了同一个文件：内容原样保留，批准被拒并说明有没提交的改动', async () => {
     const { e, before, store, service, id, shown } = await crashed('target')
     const mine = `${readBrain(e, FILE)}本人接着写的\n`
@@ -1001,6 +1022,39 @@ describe('出错多了自动停', () => {
     expect(describeAutoApply(now)).toContain('Raindown 自动停的')
     expect(await review(e, s.id)).toMatchObject({ auto: 'trial' })
     await rebuiltSame(e)
+  })
+
+  test('检查期间最早那条滑出 30 天：20 条错 2 条变成 19 条错 2 条，落笔之前算出来，不写并停用', async () => {
+    const clock = stepClock()
+    const { e, source } = await opened(clock)
+    applied(e.store, 200)
+    clock.advance(20 * DAY)
+    for (let n = 201; n < 220; n++) applied(e.store, n)
+    revert(e.store, 210, 'wrong')
+    revert(e.store, 211, 'wrong')
+    clock.advance(10 * DAY - DAY / 24)
+    const before = await commits(e)
+    const seen: unknown[] = []
+    e.crash.on = async (p) => {
+      if (p !== 'checked' || seen.length > 0) return
+      seen.push((await status(e)).recent)
+      clock.advance(DAY / 12)
+      seen.push((await status(e)).recent)
+    }
+    const s = await propose(e, more(source))
+    expect(seen).toMatchObject([
+      { applied: 20, wrong: 2 },
+      { applied: 19, wrong: 2 },
+    ])
+    expect([s.state, await commits(e), (await brainState(e)).dirty]).toEqual([
+      'pending',
+      before,
+      [],
+    ])
+    expect(await status(e)).toMatchObject({
+      state: 'trial',
+      last_off: { by: 'hub', reason: '最近 30 天自动生效 19 条，其中 2 条内容有误' },
+    })
   })
 
   test('25 条错 2 条没越线：照样自动写入', async () => {
