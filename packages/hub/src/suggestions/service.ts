@@ -49,6 +49,8 @@ import {
   suggestionsListRequest,
   type suggestionsRejectData,
   suggestionsRejectRequest,
+  type suggestionsRevertData,
+  suggestionsRevertRequest,
   type suggestionsShowData,
   suggestionsShowRequest,
   taskSuggestionApproveRequest,
@@ -80,6 +82,7 @@ import {
   viaLeft,
 } from './kb-diff.ts'
 import { laneOf } from './lane.ts'
+import { createRevert, revertViewOf } from './revert.ts'
 
 /**
  * 建议（add-observations-and-triage D13，第 6 节）：角色提，本人批或驳回。
@@ -97,6 +100,7 @@ type SuggestionsListData = z.infer<typeof suggestionsListData>
 type SuggestionsShowData = z.infer<typeof suggestionsShowData>
 type SuggestionsApproveData = z.infer<typeof suggestionsApproveData>
 type SuggestionsRejectData = z.infer<typeof suggestionsRejectData>
+type SuggestionsRevertData = z.infer<typeof suggestionsRevertData>
 
 /** 看不到与不存在共用的说明：固定一句，不带编号，两种情况返回体逐字相同。 */
 export const SUGGESTION_HIDDEN_TEXT = '没有这条建议，或者你看不到它'
@@ -151,10 +155,12 @@ export interface SuggestionService {
   show(reader: SuggestionReader, id: string, query: unknown): Promise<Result<SuggestionsShowData>>
   approve(id: string, body: unknown): Promise<Result<SuggestionsApproveData>>
   reject(id: string, body: unknown): Promise<Result<SuggestionsRejectData>>
+  /** 退回一份已生效的知识差异，或接着恢复（add-knowledge-evolution D7）。 */
+  revert(id: string, body: unknown): Promise<Result<SuggestionsRevertData>>
   /** 自动生效的开关与试判（add-knowledge-evolution D5）。 */
   autoApply(): AutoApplyStatus
   setAutoApply(body: unknown): Promise<Result<z.infer<typeof autoApplySetData>>>
-  /** 启动时补记停机前已经写进知识库、还没记账的自动写入（D6）。 */
+  /** 启动时补记停机前已经写进知识库、还没记账的自动写入与退回（D6、D7）。 */
   settle(): Promise<Result<unknown>>
   /** 这个收件箱条目对应的建议正在试写或待补记：先不推送，也不进日报。 */
   held(itemId: string): boolean
@@ -350,6 +356,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       created_at: s.created_at,
       external: s.payload.provenance !== undefined,
       ...(isAuto(s) ? { auto: true as const } : {}),
+      ...(s.reverted === null ? {} : { reverted: true as const }),
     }
   }
 
@@ -448,7 +455,9 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     closeItem: (id) => closeItem(id, 'approved', 'hub'),
   })
 
-  /** 裁决、取代、开关都先把已经提交、没记账的自动写入补记完；补不上就停下（add-knowledge-evolution D6）。 */
+  const revertNow = createRevert({ ledger, kb: kbDeps, stopped, interrupt: deps.interrupt })
+
+  /** 裁决、取代、退回、开关都先把已经提交、没记账的补记完；补不上就停下（add-knowledge-evolution D6）。 */
   const lockedSettled = <T>(fn: (lock: WriteLock) => Promise<Result<T>>): Promise<Result<T>> =>
     locked(async (lock) => {
       if (stopped()) return busy()
@@ -1063,10 +1072,12 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       }
       // 知识差异的效果（提交号）只给本人（D5"看"）。
       const effectShown = s.effect && (reader.kind === 'user' || s.effect.kind === 'task')
+      const revert = revertViewOf(s, reader.kind === 'user')
       const base = {
         suggestion: summary(reader, s),
         content: await contentView(reader, s),
         ...(effectShown && s.effect ? { effect: s.effect } : {}),
+        ...(revert === null ? {} : { revert }),
       }
       if (reader.kind === 'role') return ok({ ...base, by_in_scope: true })
       // 本人：提议人此刻还在不在这个项目；待批的给出这一组合的指纹。
@@ -1230,6 +1241,15 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         })
       }
       return rejectNow(id, reason)
+    },
+
+    async revert(id, body) {
+      const parsed = suggestionsRevertRequest.safeParse(body)
+      if (!parsed.success) {
+        return invalid('退回请求', parsed.error, body, ['kind', 'note', 'resume'])
+      }
+      if (!ledger.getSuggestion(id)) return hidden()
+      return lockedSettled((lock) => revertNow(id, parsed.data, lock))
     },
 
     autoApply: () => auto.status(),

@@ -1,0 +1,84 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/suggestions-revert.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^sg-[0-9a-f]{12}$",
+          "description": "建议编号，由中枢在提建议时生成"
+        },
+        "revert": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "wrong",
+                "not_needed"
+              ],
+              "description": "wrong 内容有误；not_needed 不需要"
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            "file": {
+              "type": "string",
+              "enum": [
+                "restored",
+                "not_restored",
+                "unfinished"
+              ],
+              "description": "restored 文件已经恢复；not_restored 没有恢复，文件没动；unfinished 已记下，文件还没恢复完，可以接着恢复"
+            },
+            "commit": {
+              "description": "恢复文件的那次提交（只给本人）",
+              "type": "string"
+            },
+            "reason": {
+              "description": "为什么没恢复、去哪里改（只给本人）",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "at",
+            "file"
+          ],
+          "additionalProperties": false,
+          "description": "本人退回的判断与文件恢复了没有"
+        },
+        "auto_apply_off": {
+          "description": "这次退回让自动生效停用了：停用的原因",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "revert"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/suggestions/:id/revert"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { copyFileSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  type AutoApplyStatus,
   type Caller,
   describeAutoApply,
   git,
@@ -15,18 +12,44 @@ import {
   ok,
   raindownPaths,
   searchIndex,
-  suggestionDigest,
   suggestionShowOp,
   withWriteLock,
 } from '@raindown/core'
-import { internalHeaderOf } from '../../core/test/helpers.ts'
 import { startInbox } from '../src/inbox/index.ts'
-import { type EventInput, type LedgerStore, runHub } from '../src/index.ts'
+import { runHub } from '../src/index.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
 import type { KbApproveHubPoint } from '../src/suggestions/kb-diff.ts'
 import { suggestionItemId } from '../src/suggestions/service.ts'
 import { MemoryChannel, specOf } from './channel-fixtures.ts'
-import { WS } from './delivery-fixtures.ts'
+import {
+  accepted,
+  applied,
+  autoLines,
+  body,
+  cleanup,
+  closers,
+  code,
+  DAY,
+  ev,
+  FILE,
+  ID,
+  judged,
+  killedAt,
+  lastCommit,
+  more,
+  noteDoc,
+  opened,
+  propose,
+  reject,
+  revert,
+  rights,
+  setup,
+  signedOnPlatform,
+  status,
+  turn,
+  typesOf,
+  user,
+} from './kb-auto-fixtures.ts'
 import {
   approveKb,
   approveLines,
@@ -35,20 +58,17 @@ import {
   CURATOR,
   commitBrain,
   commits,
-  doc,
   fingerprintKb,
   HELPER,
   head,
   type KbEnv,
-  type KbEnvOptions,
-  kbEnv,
   ledgerState,
   put,
   readBrain,
   restart,
   review,
 } from './kb-diff-fixtures.ts'
-import { must, platformAnswerOf, stepClock } from './ledger-helpers.ts'
+import { must, stepClock } from './ledger-helpers.ts'
 
 /**
  * 自动写入、停机恢复、试判与开关（add-knowledge-evolution D5、D6；knowledge-evolution"先试判再开启"
@@ -61,168 +81,7 @@ import { must, platformAnswerOf, stepClock } from './ledger-helpers.ts'
 // 每条都要跑好几次 git 和密钥扫描，机器忙时五秒不够。
 setDefaultTimeout(30_000)
 
-const envs: KbEnv[] = []
-const closers: (() => void)[] = []
-afterEach(() => {
-  for (const c of closers.splice(0)) c()
-  for (const e of envs.splice(0)) e.cleanup()
-})
-
-const ID = 'internal/paging'
-const FILE = `${ID}.md`
-const NOTE = { title: '列表翻页会漏最后一条', summary: '多取一条' }
-const noteDoc = (body: string, over: Record<string, unknown> = {}) =>
-  doc(internalHeaderOf('note', { workspace: WS, ...NOTE, ...over }), body)
-const sha = (t: string) => createHash('sha256').update(t).digest('hex')
-const DAY = 86_400_000
-const user = { actor: 'user' }
-
-async function setup(clock = stepClock(), service: KbEnvOptions['service'] = {}) {
-  const e = await kbEnv({ clock, service })
-  envs.push(e)
-  put(e, FILE, noteDoc('甲\n'))
-  await commitBrain(e)
-  return e
-}
-
-/** 一张本人签收过的任务，能给补充作保。 */
-async function accepted(e: KbEnv) {
-  const v = await e.verifying()
-  const r = await e.post(`/v1/tasks/${v.task.id}/accept`, { submission_id: v.submissionId })
-  if (r.status !== 200) throw new Error(JSON.stringify(r.body))
-  return v.task.id
-}
-
-/** 一张在平台上签收过的任务：能作保，本人还能撤回。 */
-async function signedOnPlatform(e: KbEnv) {
-  const task = await e.create({ assignee: 'bot' })
-  const claimed = await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/claim`, {})
-  await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/report`, {
-    claim_id: claimed.body.data.claim.claim_id,
-    status: 'ready',
-    summary: '写好了',
-    fields: { output: '见共享文档' },
-  })
-  const q = e.delivery.signOffQuestions()[0]
-  if (!q) throw new Error('没有要签收的')
-  const accept = { kind: 'accept' } as const
-  must(e.delivery.applyPlatformSignOff(q, accept, platformAnswerOf(e.store, task.id)))
-  const takeBack = async () => {
-    const r = await e.post(`/v1/tasks/${task.id}/return`, {
-      submission_id: q.submission_id,
-      reason: '数字不对',
-    })
-    expect(r.status).toBe(200)
-  }
-  return { source: `task:${task.id}`, takeBack }
-}
-
-// ---------- 直接写账本的试判样本 ----------
-
-const sg = (n: number) => `sg-${n.toString(16).padStart(12, '0')}`
-const ev = (type: string, payload: unknown, workspace: string | null = WS): EventInput =>
-  ({ type, payload, ...(workspace === null ? {} : { workspace }) }) as unknown as EventInput
-function sample(n: number, same = n): EventInput {
-  const after = `第 ${same} 条\n`
-  const path = `internal/sample-${same}`
-  const content = {
-    workspace: WS,
-    by: 'curator',
-    kind: 'kb_diff' as const,
-    kb_diff: { tier: 'internal' as const, path, base: null, after, after_digest: sha(after) },
-    why: '写下来',
-    touches: ['other' as const],
-    target: path,
-  }
-  return ev('suggestion.created', {
-    id: sg(n),
-    ...content,
-    lane: { auto: true },
-    digest: suggestionDigest(content),
-  })
-}
-const effect = (n: number, same = n) => ({
-  id: sg(n),
-  fingerprint: 'b'.repeat(64),
-  effect: {
-    kind: 'kb_diff',
-    path: `internal/sample-${same}`,
-    commit: 'c'.repeat(40),
-    after_digest: sha(`第 ${same} 条\n`),
-  },
-})
-type Verdict = 'right' | 'wrong' | 'not_needed'
-/** 提一条并当场裁决。 */
-function judged(store: LedgerStore, n: number, verdict: Verdict, o = { counted: true, same: n }) {
-  must(store.append(sample(n, o.same), { actor: 'role:curator' }))
-  must(
-    store.appendMany(
-      [
-        verdict === 'right'
-          ? ev('suggestion.approved', effect(n, o.same))
-          : ev('suggestion.rejected', { id: sg(n) }),
-        ev('suggestion.judged', {
-          id: sg(n),
-          verdict,
-          counted: verdict === 'not_needed' ? false : o.counted,
-        }),
-      ],
-      user,
-    ),
-  )
-}
-function rights(store: LedgerStore, from: number, count: number) {
-  for (let n = from; n < from + count; n++) judged(store, n, 'right')
-}
-const revert = (store: LedgerStore, n: number, kind: 'wrong' | 'not_needed') =>
-  must(store.append(ev('suggestion.reverted', { id: sg(n), kind }), user))
-/** 开着的时候自动生效一条。 */
-function applied(store: LedgerStore, n: number) {
-  must(store.append(sample(n), { actor: 'role:curator' }))
-  must(store.append(ev('suggestion.auto_approved', effect(n)), { actor: 'hub' }))
-}
-
-const status = async (e: KbEnv): Promise<AutoApplyStatus> =>
-  (await e.call('GET', '/v1/knowledge/auto-apply')).body.data.auto_apply
-const turn = (e: KbEnv, state: 'on' | 'off') =>
-  e.call('POST', '/v1/knowledge/auto-apply', { state })
-/** 判满 50 条后由本人开启。 */
-async function opened(clock = stepClock(), service: KbEnvOptions['service'] = {}) {
-  const e = await setup(clock, service)
-  const source = `task:${await accepted(e)}`
-  rights(e.store, 1, 50)
-  const r = await turn(e, 'on')
-  if (r.status !== 200) throw new Error(JSON.stringify(r.body))
-  return { e, source }
-}
-
-const body = (kb_diff: object, over: object = {}) => ({
-  kind: 'kb_diff',
-  kb_diff,
-  why: '记下来',
-  ...over,
-})
-const more = (source: string, text = '乙') =>
-  body({ path: ID, append: { text, sources: [source] } })
-async function propose(e: KbEnv, req: object) {
-  const r = await e.roleCall(CURATOR, 'POST', '/v1/suggestions', req)
-  if (r.status !== 201) throw new Error(r.text)
-  return r.body.data.suggestion as { id: string; state: string; auto?: true }
-}
-const typesOf = (store: LedgerStore, id: string) =>
-  store
-    .eventsAfter(0, {}, 100_000)
-    .filter((x) => x.type.startsWith('suggestion.') && (x.payload as { id: string }).id === id)
-    .map((x) => [x.type, x.actor])
-const lastCommit = async (e: KbEnv) =>
-  (await git(brainOf(e), ['log', '-1', '--format=%an%n%B'])).stdout.trim().split('\n')
-const reject = (e: KbEnv, id: string, over: object = {}) =>
-  e.call('POST', `/v1/suggestions/${id}/reject`, over)
-const code = (r: { body: { error?: { code?: string } } }) => r.body.error?.code
-const autoLines = (e: KbEnv, id: string) =>
-  readBrain(e, 'log.md')
-    .split('\n')
-    .filter((l) => l.includes(` approve 自动 ${id} `)).length
+afterEach(cleanup)
 
 const rebuiltSame = async (e: KbEnv) => {
   const before = await status(e)
@@ -686,20 +545,9 @@ describe('停机', () => {
   async function crashed(point: KbApproveHubPoint, text = '乙') {
     const { e, source } = await opened()
     const before = await commits(e)
-    e.store.close()
-    const signal = await new Promise<string | null>((done) => {
-      const child = spawn(process.execPath, [join(import.meta.dir, 'kb-auto-crash.ts')], {
-        env: {
-          ...process.env,
-          HOME_DIR: e.home,
-          LEDGER: e.ledgerPath,
-          ROLE: 'curator',
-          POINT: point,
-          BODY: JSON.stringify(more(source, text)),
-        },
-        stdio: ['ignore', 'ignore', 'inherit'],
-      })
-      child.on('exit', (_code, sig) => done(sig))
+    const signal = await killedAt(e, point, {
+      ROLE: 'curator',
+      BODY: JSON.stringify(more(source, text)),
     })
     expect(signal).toBe('SIGKILL')
     const { store, service } = await restart(e, closers)

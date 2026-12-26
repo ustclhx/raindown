@@ -15,17 +15,19 @@ import {
   readHeadCommit,
   readIndexEntries,
   readIndexLog,
+  readLastCommitOf,
   readPatrolTree,
   readTreeId,
   type TreeEntry,
 } from '../kb/git-read.ts'
 import { rewriteHeader, splitKbText } from '../kb/header-edit.ts'
 import { normBudgetCheck } from '../kb/knowledge.ts'
-import { sourceLinks } from '../kb/links.ts'
+import { extractLinks, sourceLinks, sourcePointsAt } from '../kb/links.ts'
 import type { NormRecord } from '../kb/norms.ts'
 import { classifyBrainPath, classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import { checkSkillFolderSize, validateKbFile } from '../kb/schema.ts'
 import { entryVisible, supersededById, supersededProblem } from '../kb/superseded.ts'
+import { clipText } from '../ledger/redact.ts'
 import { measureSourceReader } from '../outcomes/source-check.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { getResearch } from '../search/research.ts'
@@ -214,6 +216,8 @@ export type KbMarkLookup =
       act: Exclude<KbAct, 'revert'>
       commit: string
       fingerprint: string
+      /** 那次之前这份文件的全文；是它新建的为 null。 */
+      before: string | null
       reverted: string | null
     }
   | { state: 'mismatch' }
@@ -295,6 +299,7 @@ export async function findKbMark(
     act: c.mark.act === 'auto' ? 'auto' : 'approve',
     commit: c.commit,
     fingerprint: c.mark.ref,
+    before: before.data.current,
     reverted: r?.commit ?? null,
   })
 }
@@ -793,17 +798,17 @@ interface ChangePlan {
   /** 写后的全文；删除为 null。 */
   after: string | null
   /** 日志操作与简述。 */
-  op: 'approve' | 'write' | 'remove'
+  op: 'approve' | 'write' | 'remove' | 'revert'
   summary: string
   /** 提交说明（批准时最后一行是标记）。 */
   message: string
   /** 提交作者与 `log.md` 的操作者。 */
   actor: 'user' | typeof KB_AUTO_ACTOR
-  /** 本人批准：允许续做（暂存区、工作区可以是预期值）。 */
+  /** 本人批准、接着恢复：允许续做（暂存区、工作区可以是预期值）。 */
   resume: boolean
   /** 只核对，不写：过得了全部检查就返回当前提交。 */
   dry?: boolean
-  /** 第 3 步：当前提交里这个文件应有的摘要（批准用；本人写为 undefined 不判）。 */
+  /** 第 3 步：当前提交里这个文件应有的摘要（批准、退回用；本人写为 undefined 不判）。 */
   base?: string | null
   /** 第 4 步：重算指纹并比较（批准用）。 */
   fingerprint?: (facts: KbFacts) => Result<null>
@@ -1112,8 +1117,11 @@ async function applyChange(
   }
   const go = await confirm()
   if (!go.ok) return go as Result<never>
-  const add = await git(brain, ['add', '-A', '--', ...pathsToCommit], opts.git ?? {})
-  if (add.code !== 0) {
+  // 停在暂存之后再续做删除时，暂存区里已经没有这个文件，再 add 会报找不到。
+  const toStage = slots.filter((s) => !sameIndex(s.index, s.want)).map((s) => s.path)
+  const add =
+    toStage.length === 0 ? null : await git(brain, ['add', '-A', '--', ...toStage], opts.git ?? {})
+  if (add !== null && add.code !== 0) {
     await restore(false)
     return hideWriteDiagnostics(
       { ok: false, error: { kind: 'failure', code: 'git_failed', message: 'add' } },
@@ -1233,6 +1241,173 @@ const changedFailure = (): Result<never> =>
     'suggestion_changed',
     '这条建议涉及的内容变了，请重新看一遍再批（重新取一次详情，用新的指纹批准）',
   )
+
+// ---------- 退回一份已生效的知识差异 ----------
+
+const REVERT_SELF_TEXT = '要改回去，请到知识页打开这一条自己修改'
+const REVERT_HISTORY_TEXT =
+  '知识库的历史和当时的记录对不上，所以文件没动。请找懂的人在知识库文件夹里核对'
+/** 列出几条引用着它的条目、标题留几个字。 */
+const REVERT_REFS_SHOWN = 3
+const REVERT_TITLE_MAX = 40
+
+/** 不能恢复：文件没动，`message` 说明原因与去哪里改，直接记进 `suggestion.restored`。 */
+const cannotRestore = (reason: string, message: string): Result<never> =>
+  fail('failure', 'kb_not_restorable', message, { reason })
+
+/** 过不了核对的，说成"没恢复"；读不出、写不进这类以后可能会好的原样返回。 */
+function restoreProblem(r: Result<never>): Result<never> {
+  if (r.ok) return r
+  switch (r.error.code) {
+    case 'conflict':
+      return cannotRestore(
+        'uncommitted_changes',
+        `知识库文件夹里有改动还没提交（还没记进历史），所以文件没动，那些改动也原样留着。请先存好或撤掉它们；${REVERT_SELF_TEXT}`,
+      )
+    case 'kb_base_changed':
+      return cannotRestore('changed_since', `这条知识后来又改过，所以文件没动。${REVERT_SELF_TEXT}`)
+    case 'validation_failed':
+    case 'norm_budget_exceeded':
+      return cannotRestore(
+        'check_failed',
+        `原来的内容过不了现在的检查，所以文件没动：${clipText(r.error.message, 600)}。${REVERT_SELF_TEXT}`,
+      )
+    case 'secret_detected':
+      return cannotRestore(
+        'check_failed',
+        `原来的内容里疑似有密钥，所以文件没动。${REVERT_SELF_TEXT}`,
+      )
+    default:
+      return r
+  }
+}
+
+/** 删掉它以后，还有哪些条目指着它：出处、被它取代、正文链接。 */
+function entriesPointingAt(entries: readonly TrustedEntry[], id: string): TrustedEntry[] {
+  return entries.filter((e) => {
+    if (e.id === id) return false
+    const { sources } = e.header as { sources?: unknown }
+    return (
+      supersededById(e) === id ||
+      extractLinks(e.body, kbFilePath(e.id), Array.isArray(sources) ? sources : []).some((l) =>
+        sourcePointsAt(l.target, id),
+      )
+    )
+  })
+}
+
+/**
+ * 退回要写的那一处变更（D7 第 1 步里读历史的部分）：这个文件最近一次提交就是当时生效的那次，恢复成它之前的样子。
+ * 已经提交过退回的给 `done`。
+ */
+async function revertPlan(
+  home: string,
+  s: KbDiffRecord,
+  commit: string,
+  resume: boolean,
+  opts: { git?: GitOptions },
+): Promise<Result<{ done: string } | { plan: ChangePlan }>> {
+  const notReady = checkRepoReady(home, 'brain')
+  if (notReady) return notReady
+  const brain = raindownPaths(home).brain
+  const o = gitRead(opts.git)
+  const git = opts.git ? { git: opts.git } : {}
+  const found = await findKbMark(home, s, git)
+  if (!found.ok) return found
+  if (found.data.state !== 'found' || found.data.commit !== commit)
+    return cannotRestore('history_mismatch', REVERT_HISTORY_TEXT)
+  if (found.data.reverted !== null) return ok({ done: found.data.reverted })
+  const head = await readHeadCommit(brain, o)
+  if (!head.ok) return head
+  const { path } = s.kb_diff
+  const file = kbFilePath(path)
+  const last = await readLastCommitOf(brain, head.data as string, file, o)
+  if (!last.ok) return last
+  if (last.data?.commit !== commit)
+    return cannotRestore('changed_since', `这条知识后来又改过，所以文件没动。${REVERT_SELF_TEXT}`)
+  const after = restoredKbText(path, found.data.before, s.kb_diff.after)
+  if (after === null) {
+    const view = await headView(brain, o, head.data)
+    if (!view.ok) return view
+    const root = skillRootOf(path)
+    if (
+      root !== null &&
+      file === `${root}/SKILL.md` &&
+      view.data.tree.some(
+        (e) => e.type !== 'tree' && e.path !== file && skillRootOf(e.path) === root,
+      )
+    )
+      return cannotRestore(
+        'referenced',
+        '这个技能的文件夹里还有别的文件，所以没有删。要删掉它，请先删掉那些文件，再到知识页删这一条',
+      )
+    const refs = entriesPointingAt(entriesAfter(view.data, file, null), path)
+    if (refs.length > 0) {
+      const shown = refs
+        .slice(0, REVERT_REFS_SHOWN)
+        .map((e) => `“${clipText(titleOf(e), REVERT_TITLE_MAX)}”（${e.id}）`)
+      return cannotRestore(
+        'referenced',
+        `别的条目引用着它，所以没有删：${shown.join('、')}${refs.length > shown.length ? `等 ${refs.length} 条` : ''}。请先改掉这些引用，再到知识页删这一条`,
+      )
+    }
+  }
+  return ok({
+    plan: {
+      id: path,
+      after,
+      op: 'revert',
+      actor: 'user',
+      summary: summaryOf(s),
+      message: `${commitWords('revert', s).title}\n\n${kbMark({ act: 'revert', id: s.id, ref: commit })}`,
+      resume,
+      base: s.kb_diff.after_digest,
+      reader: { kind: 'user' },
+    },
+  })
+}
+
+const titleOf = (e: TrustedEntry) => (e.tier === 'skill' ? e.header.name : e.header.title)
+
+/**
+ * 退回之前的只读检查（add-knowledge-evolution D7 第 1 步）：能恢复返回成功；不能恢复是 `kb_not_restorable`，说明写原因
+ * 与去哪里改；读不出、查不了是别的错误码，调用方不能据此下结论。不沿用续做例外：没提交的改动哪怕恰好相同也算不能。
+ */
+export async function checkKbRevert(
+  home: string,
+  s: KbDiffRecord,
+  commit: string,
+  opts: Omit<KnowledgeWriteOptions, 'lock' | 'interrupt'> = {},
+): Promise<Result<null>> {
+  const p = await revertPlan(home, s, commit, false, opts)
+  if (!p.ok) return p
+  if ('done' in p.data) return ok(null)
+  const r = await applyChange(home, { ...p.data.plan, dry: true }, opts)
+  return r.ok ? ok(null) : restoreProblem(r)
+}
+
+/**
+ * 把一份已生效的知识差异恢复成它之前的样子（D7 第 3 步）：一次新提交，末行标记写当时生效的那次。调用方必须持统一写锁，
+ * 并已经把判断记进账本。`commit` 是账本里记的生效提交；`resume` 是本人点"接着恢复"，这时才认得停在半路留下的文件。
+ * 已经提交过的直接返回那次提交。
+ */
+export async function revertKbDiff(
+  home: string,
+  s: KbDiffRecord,
+  how: { commit: string; resume: boolean },
+  opts: KnowledgeWriteOptions & { lock: WriteLock },
+): Promise<Result<{ commit: string }>> {
+  const p = await revertPlan(home, s, how.commit, how.resume, opts)
+  if (!p.ok) return p
+  if ('done' in p.data) return ok({ commit: p.data.done })
+  const committed = await applyChange(home, p.data.plan, opts)
+  if (!committed.ok) return restoreProblem(committed)
+  await opts.interrupt?.('readback')
+  const back = await findKbMark(home, s, opts.git ? { git: opts.git } : {})
+  if (back.ok && back.data.state === 'found' && back.data.reverted !== null)
+    return ok({ commit: back.data.reverted })
+  return fail('retryable', 'git_failed', '文件已经恢复，但没能读回这次提交；请再点一次接着恢复')
+}
 
 // ---------- 本人直接写 ----------
 

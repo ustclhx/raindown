@@ -457,6 +457,7 @@ describe('端点清单与 JSON Schema 导出', () => {
       'GET /v1/suggestions/:id',
       'POST /v1/suggestions/:id/approve',
       'POST /v1/suggestions/:id/reject',
+      'POST /v1/suggestions/:id/revert',
       'GET /v1/knowledge/auto-apply',
       'POST /v1/knowledge/auto-apply',
       'GET /v1/reports/daily',

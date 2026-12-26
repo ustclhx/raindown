@@ -123,6 +123,8 @@ import {
   suggestionsListRequest,
   suggestionsRejectData,
   suggestionsRejectRequest,
+  suggestionsRevertData,
+  suggestionsRevertRequest,
   suggestionsShowData,
   suggestionsShowRequest,
   taskEvidenceRecheckData,
@@ -3636,6 +3638,16 @@ export const ENDPOINTS = {
     userOnly: true,
     request: suggestionsRejectRequest,
     response: suggestionsRejectData,
+  },
+  // 退回一份已生效的知识差异，或接着恢复（add-knowledge-evolution D7）。
+  'suggestions-revert': {
+    method: 'POST',
+    path: '/v1/suggestions/:id/revert',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: suggestionsRevertRequest,
+    response: suggestionsRevertData,
   },
   // 自动生效的开关（add-knowledge-evolution D5）：看和改都只限本人。
   'auto-apply-show': {

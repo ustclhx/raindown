@@ -154,6 +154,7 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   },
   'suggestions-approve': userOnly,
   'suggestions-reject': userOnly,
+  'suggestions-revert': userOnly,
   'auto-apply-show': userOnly,
   'auto-apply-set': userOnly,
   // 日报（第 8 节）：入账的只有计数、编号、时间段和对象摘要；条目正文附带的其他条目过 exitInboxItem。

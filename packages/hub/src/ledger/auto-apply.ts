@@ -34,14 +34,18 @@ export function createAutoApplyReader(get: Get) {
     return row ? { seq: row.seq, at: row.ts, payload: JSON.parse(row.payload_json) } : null
   }
 
-  /** 最近一次开关之后、`ts` 往前 30 天内自动生效的：几条、其中"内容有误"几条。 */
-  function recent(bound: number, ts: string): { applied: number; wrong: number } {
+  /**
+   * 最近一次开关之后、`ts` 往前 30 天内自动生效的：几条、其中"内容有误"几条。
+   * `wrong` 是正要以"内容有误"退回、还没入账的那一条，一起算上。
+   */
+  function recent(bound: number, ts: string, wrong = ''): { applied: number; wrong: number } {
     return (
       get<{ applied: number; wrong: number }>(
         `SELECT COUNT(*) AS applied,
-           COALESCE(SUM(json_extract(reverted, '$.kind') = 'wrong'), 0) AS wrong
+           COALESCE(SUM(json_extract(reverted, '$.kind') = 'wrong' OR id = ?), 0) AS wrong
          FROM suggestions
          WHERE state = 'approved' AND decided_by = 'hub' AND decided_seq > ? AND decided_at >= ?`,
+        wrong,
         lastSwitch(bound)?.seq ?? 0,
         new Date(Date.parse(ts) - AUTO_APPLY_WINDOW_DAYS * DAY_MS).toISOString(),
       ) ?? { applied: 0, wrong: 0 }

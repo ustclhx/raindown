@@ -876,6 +876,50 @@ describe('最坏情况放得下', () => {
   })
 })
 
+test('整理知识的任务：10 条最长的线索、最长标识、中文、满规范、技能与知识目录同时出现，领取说明不超限', () => {
+  const longId = (n: number) => `internal/${`${n}`.padEnd(64, 'x')}/${'y'.repeat(64)}`
+  const catalogue = Array.from({ length: 60 }, (_, i) => {
+    const text = `---\ntype: note\ntitle: ${`第 ${i} 条线索${'长'.repeat(60)}`}\nsummary: 摘要\nworkspace: ${WS}\n---\n正文\n`
+    const r = trustedEntryOf(`${longId(i)}.md`, new TextEncoder().encode(text))
+    if (!r.ok) throw new Error(JSON.stringify(r.issues))
+    return catalogueEntryOf(r.entry)
+  })
+  // 每条线索按编码后 200 字节截断（knowledge-evolution"该改的线索由程序找"）。
+  const kinds: ((n: number) => string)[] = [
+    (n) => `过期：${longId(n)}`,
+    () => `搜不到：「${'域名怎么续费'.repeat(20)}」`,
+    () => `搜不到：「${'\\"'.repeat(60)}`,
+  ]
+  const clip = (s: string) => {
+    let out = s
+    while (bytes(out) > 200) out = out.slice(0, -1)
+    return out
+  }
+  const signals = Array.from({ length: 10 }, (_, i) => clip(kinds[i % 3]?.(i) ?? ''))
+  let cut = 0
+  for (const lead of ['', '目'.repeat(300), '目'.repeat(1500)]) {
+    for (const knowledge of [
+      { catalogue },
+      { catalogue, norms: fullNorms(Number.MAX_SAFE_INTEGER - 2), skills: longSkills() },
+    ]) {
+      const goal = [`先查有没有同一件事的条目。${lead}`, ...signals].join('\n')
+      const b = layout(makeTask({ id: 'T'.repeat(128), goal, context: FULL_CONTEXT }), [], ALPHA, {
+        knowledge,
+      })
+      checkLayout(b)
+      // 规范和技能不被挤掉；目标没放全就写明，并说怎么看合同全文。
+      expect([b.norms?.items.length, b.skills?.items.length]).toEqual(
+        'norms' in knowledge ? [2, 3] : [undefined, undefined],
+      )
+      if (b.goal_truncated) {
+        cut++
+        expect(b.more).toContain('section=contract')
+      } else expect(b.goal).toBe(goal)
+    }
+  }
+  expect(cut).toBeGreaterThan(0)
+})
+
 test('试单即使收到普通任务的候选资料也不附三节', () => {
   const task = makeTask()
   if (task.contract.kind !== 'delivery') throw new Error('需要交付合同')

@@ -30,6 +30,7 @@ import {
   suggestionEffect,
   suggestionId,
   suggestionRejectedPayload,
+  suggestionRevertedPayload,
   taskSuggestionContent,
 } from '../suggestions/schema.ts'
 import { AUTO_HELD_REASONS } from '../write/auto-apply.ts'
@@ -372,6 +373,7 @@ export const suggestionSummaryView = z.strictObject({
     .literal(true)
     .optional()
     .meta({ description: '由中枢自动生效的，没有经过本人确认；本人批准的没有这一项' }),
+  reverted: z.literal(true).optional().meta({ description: '生效以后又被本人退回了' }),
 })
 
 export const suggestionsCreateData = z
@@ -470,6 +472,25 @@ export const kbDiffReview = z
   })
   .meta({ description: '只给本人：知识差异的审阅内容' })
 
+/** 退回之后文件怎么样了。 */
+export const KB_REVERT_FILES = ['restored', 'not_restored', 'unfinished'] as const
+
+/** 一份知识差异的退回（add-knowledge-evolution D7）；没退过就没有这一项。 */
+export const kbRevertView = z
+  .strictObject({
+    kind: suggestionRevertedPayload.shape.kind,
+    note: suggestionRevertedPayload.shape.note,
+    at: timestamp,
+    file: z.enum(KB_REVERT_FILES).meta({
+      description:
+        'restored 文件已经恢复；not_restored 没有恢复，文件没动；unfinished 已记下，文件还没恢复完，可以接着恢复',
+    }),
+    commit: z.string().optional().meta({ description: '恢复文件的那次提交（只给本人）' }),
+    reason: z.string().optional().meta({ description: '为什么没恢复、去哪里改（只给本人）' }),
+  })
+  .meta({ description: '本人退回的判断与文件恢复了没有' })
+export type KbRevertView = z.infer<typeof kbRevertView>
+
 export const suggestionsShowData = z
   .strictObject({
     suggestion: suggestionSummaryView,
@@ -493,6 +514,7 @@ export const suggestionsShowData = z
     effect: suggestionEffect
       .optional()
       .meta({ description: '已批准时的效果（知识差异的效果只给本人）' }),
+    revert: kbRevertView.optional(),
   })
   .meta({ title: 'GET /v1/suggestions/:id' })
 
@@ -542,6 +564,33 @@ export const suggestionsRejectRequest = z
 export const suggestionsRejectData = z
   .strictObject({ id: suggestionId, state: z.literal('rejected') })
   .meta({ title: 'POST /v1/suggestions/:id/reject' })
+
+// ---------- 退回（add-knowledge-evolution D7） ----------
+
+export const suggestionsRevertRequest = z
+  .union([
+    z.strictObject({
+      kind: suggestionRevertedPayload.shape.kind,
+      note: suggestionRevertedPayload.shape.note,
+    }),
+    z.strictObject({
+      resume: z.literal(true).meta({ description: '接着恢复上次没恢复完的文件，判断不变' }),
+    }),
+  ])
+  .meta({
+    title: 'POST /v1/suggestions/:id/revert 请求体',
+    description: '退回一份已生效的知识差异（选原因，可附理由），或接着恢复没恢复完的',
+  })
+export const suggestionsRevertData = z
+  .strictObject({
+    id: suggestionId,
+    revert: kbRevertView,
+    auto_apply_off: z
+      .string()
+      .optional()
+      .meta({ description: '这次退回让自动生效停用了：停用的原因' }),
+  })
+  .meta({ title: 'POST /v1/suggestions/:id/revert' })
 
 // ---------- 自动生效的开关（add-knowledge-evolution D5） ----------
 

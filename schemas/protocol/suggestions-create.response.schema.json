@@ -61,6 +61,11 @@
               "description": "由中枢自动生效的，没有经过本人确认；本人批准的没有这一项",
               "type": "boolean",
               "const": true
+            },
+            "reverted": {
+              "description": "生效以后又被本人退回了",
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [

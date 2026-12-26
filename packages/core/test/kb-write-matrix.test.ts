@@ -105,6 +105,8 @@ const FIXED_WRITERS: Record<string, string> = {
   removeResearch: 'research/ 下已有的一条外部调研；只有本人，其余 ai_forbidden_file',
   applyKbDiff:
     '一份知识差异指定的那一个可信文件与 index.md、log.md；只由中枢持写锁调用：本人批准（userOnly 接口，见 hub/test/kb-diff-approve.test.ts），或本人开启后自动写入（见 hub/test/kb-auto-apply.test.ts）',
+  revertKbDiff:
+    '退回那一份知识差异写过的可信文件与 index.md、log.md；只由中枢持写锁、记下判断之后调用，接口只给本人（见 hub/test/kb-revert.test.ts）',
   commitBotArchive:
     'bots/<标识>/ 下的存档，不是知识；只由核对存档时持写锁调用，见 bot-archive-commit.test.ts',
 }
@@ -142,6 +144,7 @@ const NOT_WRITERS: Record<string, string> = {
   kbMark: '拼出标记行',
   parseKbMark: '认出标记行',
   checkKbApply: '只读（核对这份差异此刻能不能写进去）',
+  checkKbRevert: '只读（核对一份已生效的差异此刻能不能恢复）',
   autoMarkedSuggestions: '只读（按标记查历史）',
   restoredKbText: '纯函数（退回后应有的全文）',
   readKbFacts: '只读（按提交读目标、项目与技能根）',

@@ -62,6 +62,7 @@ import {
   sourceShowOp,
 } from './sources.ts'
 import {
+  kbRevertOp,
   suggestionApproveOp,
   suggestionListOp,
   suggestionRejectOp,
@@ -176,6 +177,7 @@ export const operations = [
   suggestionShowOp,
   suggestionApproveOp,
   suggestionRejectOp,
+  kbRevertOp,
   kbAutoStatusOp,
   kbAutoOnOp,
   kbAutoOffOp,

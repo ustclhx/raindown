@@ -62,6 +62,16 @@ interface Prepared {
 export const autoTrippedText = (n: { applied: number; wrong: number }) =>
   `最近 30 天自动生效 ${n.applied} 条，其中 ${n.wrong} 条内容有误`
 
+/** 文件恢复成功的那条记录（D7 第 3 步）。 */
+export const restoredEvent = (
+  s: Pick<SuggestionRecord, 'id' | 'workspace'>,
+  commit: string,
+): EventInput => ({
+  type: 'suggestion.restored',
+  workspace: s.workspace,
+  payload: { id: s.id, restored: true, commit },
+})
+
 export function createAutoApply(deps: AutoDeps) {
   const { ledger, kb } = deps
   const git = kb.git ? { git: kb.git } : {}
@@ -100,7 +110,7 @@ export function createAutoApply(deps: AutoDeps) {
   }
 
   /**
-   * 把已经提交、没记账的自动写入补记完。标记和历史对不上的，只冻结那一条：不能批、驳、取代，也不会再自动写，
+   * 把已经提交、没记账的自动写入与退回补记完。标记和历史对不上的，只冻结那一条：不能批、驳、取代，也不会再自动写，
    * 留给本人核对，别的照常。读不到历史、记不上账就失败，调用方停下后面的写入。
    */
   async function settle(): Promise<Result<null>> {
@@ -117,6 +127,14 @@ export function createAutoApply(deps: AutoDeps) {
         const written = recordApplied(s, found.data.commit, found.data.fingerprint)
         if (!written.ok) return written
       }
+    }
+    for (const s of ledger.listSuggestions({ unfinishedRevert: true }).filter(isKb)) {
+      const found = await findKbMark(kb.home, record(s), git)
+      if (!found.ok) return found
+      if (deps.stopped()) return fail('retryable', 'hub_busy', '中枢正在停止，请稍后重试')
+      if (found.data.state !== 'found' || found.data.reverted === null) continue
+      const written = ledger.append(restoredEvent(s, found.data.reverted), { actor: 'hub' })
+      if (!written.ok) return written
     }
     const released = !started || unsure.size > 0
     started = true

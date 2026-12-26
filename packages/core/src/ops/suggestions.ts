@@ -1,12 +1,14 @@
 import { z } from 'zod'
 import { HubClient } from '../daemon/client.ts'
 import {
+  type KbRevertView,
   REJECT_VERDICT_TEXT,
   REJECT_VERDICTS,
   type suggestionsApproveData,
   type suggestionsCreateData,
   type suggestionsListData,
   type suggestionsRejectData,
+  type suggestionsRevertData,
   type suggestionsShowData,
 } from '../ledger/observation-protocol.ts'
 import { CAPABILITY_TOOLS } from '../principals/types.ts'
@@ -28,6 +30,7 @@ type ListData = z.infer<typeof suggestionsListData>
 type ShowData = z.infer<typeof suggestionsShowData>
 type ApproveData = z.infer<typeof suggestionsApproveData>
 type RejectData = z.infer<typeof suggestionsRejectData>
+type RevertData = z.infer<typeof suggestionsRevertData>
 
 const STATE_TEXT = {
   pending: '等你处理',
@@ -45,7 +48,7 @@ const TOUCH_TEXT: Record<string, string> = {
 }
 
 const summaryLine = (s: ListData['suggestions'][number]) =>
-  `${s.id}  ${s.auto ? '已自动生效' : STATE_TEXT[s.state]}  ${s.workspace}  ${s.by}  ${s.external ? '含外部内容，请查看详情' : s.title}`
+  `${s.id}  ${s.reverted ? '已退回' : s.auto ? '已自动生效' : STATE_TEXT[s.state]}  ${s.workspace}  ${s.by}  ${s.external ? '含外部内容，请查看详情' : s.title}`
 
 export const taskProposeOp = defineOperation({
   name: 'task_propose',
@@ -206,6 +209,19 @@ const REVIEW_TEXT = {
 
 const VERDICT_HINT = REJECT_VERDICTS.join('|')
 
+/** 退回的判断与文件恢复了没有（add-knowledge-evolution D7）。 */
+function describeRevert(id: string, r: KbRevertView): string {
+  const file = {
+    restored: `文件已经恢复成之前的样子${r.commit ? `（提交 ${r.commit.slice(0, 12)}）` : ''}。`,
+    not_restored: `文件没有恢复${r.reason ? `：${r.reason}` : ''}。`,
+    unfinished: `已记下，文件还没恢复完。接着恢复：raindown kb revert ${id} --resume`,
+  }[r.file]
+  return [
+    `已退回 ${id}，原因：${REJECT_VERDICT_TEXT[r.kind]}${r.note ? `（${r.note}）` : ''}。`,
+    file,
+  ].join('\n')
+}
+
 /** 知识差异的人读格式：目标、完整差异、理由、来源提示；本人另看到批准命令（只带编号与指纹）。 */
 function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb_diff' }>): string {
   const quote = (text: string) => (d.suggestion.external ? text.replace(/^/gmu, '│ ') : text)
@@ -233,6 +249,7 @@ function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb
           quote(diff.replace(/\n$/, '')),
         ]),
     d.effect?.kind === 'kb_diff' ? `已写进知识库：提交 ${d.effect.commit.slice(0, 12)}` : '',
+    d.revert ? describeRevert(d.suggestion.id, d.revert) : '',
     review ? REVIEW_TEXT[review.state] : '',
     review?.auto ? `${AUTO_HELD_TEXT[review.auto]}。` : '',
     review?.fingerprint && d.suggestion.state === 'pending'
@@ -364,4 +381,41 @@ export const suggestionRejectOp = defineOperation({
     return client(ctx).request('suggestions-reject', rest, { id })
   },
   human: (d: RejectData) => `已驳回 ${d.id}。`,
+})
+
+export const kbRevertOp = defineOperation({
+  name: 'kb_revert',
+  cli: 'kb revert',
+  summary:
+    '退回一份已经写进知识库的修改（只限使用者本人）：文件恢复成那次之前的样子，后来又改过的只记下判断、不动文件；每份只能退一次',
+  input: z.strictObject({
+    id: z.string().max(200).meta({ description: '建议编号（sg- 开头）' }),
+    kind: z
+      .string()
+      .max(16)
+      .optional()
+      .meta({
+        description: `为什么退回，必须选一个：${REJECT_VERDICTS.map((v) => `${v}（${REJECT_VERDICT_TEXT[v]}）`).join('、')}`,
+      }),
+    note: z.string().max(4000).optional().meta({ description: '附一句理由，提的角色看得到' }),
+    resume: z
+      .boolean()
+      .optional()
+      .meta({ description: '上次退回记下了、文件没恢复完时，接着恢复；不用再选原因' }),
+  }),
+  positional: ['id'],
+  userOnly: true,
+  run: async (input: { id: string; kind?: string; note?: string; resume?: boolean }, ctx) => {
+    const denied = requireUser(ctx)
+    if (!denied.ok) return denied
+    const { id, ...rest } = input
+    return client(ctx).request('suggestions-revert', rest, { id })
+  },
+  human: (d: RevertData) =>
+    [
+      describeRevert(d.id, d.revert),
+      d.auto_apply_off ? `${d.auto_apply_off}，自动生效已停用，之后的知识修改都等你批。` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
 })

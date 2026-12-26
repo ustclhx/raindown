@@ -11,6 +11,7 @@ import {
   suggestionsCreateData,
   suggestionsListData,
   suggestionsRejectData,
+  suggestionsRevertData,
   suggestionsShowData,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
@@ -19,11 +20,11 @@ import { callerFrom, currentCaller } from '../principals/caller.ts'
 import type { SuggestionReader, SuggestionService } from './service.ts'
 
 /**
- * 建议的五个接口（add-observations-and-triage D13、D17，第 6 节），与自动生效的开关（同一个服务、同一把写锁）：
+ * 建议的六个接口（add-observations-and-triage D13、D17，第 6 节），与自动生效的开关（同一个服务、同一把写锁）：
  * - `POST /v1/suggestions`：只给开了建议类能力（`task_propose`、`kb_propose`）的角色，按 kind 判对应能力
  *   （本人与其他身份 403 `forbidden`）；
  * - `GET /v1/suggestions`、`GET /v1/suggestions/:id`：本人看全部（详情带指纹），角色只看自己提的；
- * - `POST /v1/suggestions/:id/approve|reject`：只给本人（`userOnly`）。
+ * - `POST /v1/suggestions/:id/approve|reject|revert`：只给本人（`userOnly`）。
  */
 
 const forbidden = (what: string): Result<never> =>
@@ -105,6 +106,13 @@ export function createSuggestionRoutes(service: SuggestionService): Hono {
     const body = await jsonBody(c, true)
     if (!body.ok) return respond(c, body, suggestionsRejectData)
     return respond(c, await service.reject(c.req.param('id'), body.data), suggestionsRejectData)
+  })
+
+  // 退回已生效的知识修改，或接着恢复（add-knowledge-evolution D7）。
+  app.post(ENDPOINTS['suggestions-revert'].path, endpointGuard('suggestions-revert'), async (c) => {
+    const body = await jsonBody(c, false)
+    if (!body.ok) return respond(c, body, suggestionsRevertData)
+    return respond(c, await service.revert(c.req.param('id'), body.data), suggestionsRevertData)
   })
 
   // 自动生效的开关（add-knowledge-evolution D5）：看和改都只给本人。

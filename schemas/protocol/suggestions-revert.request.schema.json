@@ -1,0 +1,44 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/suggestions-revert.request.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "wrong",
+            "not_needed"
+          ],
+          "description": "wrong 内容有误；not_needed 不需要"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "resume": {
+          "type": "boolean",
+          "const": true,
+          "description": "接着恢复上次没恢复完的文件，判断不变"
+        }
+      },
+      "required": [
+        "resume"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "title": "POST /v1/suggestions/:id/revert 请求体",
+  "description": "退回一份已生效的知识差异（选原因，可附理由），或接着恢复没恢复完的"
+}
