@@ -25,7 +25,7 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991,
-              "description": "这一轮算数的样本，最多取最近 50 条"
+              "description": "这一轮判过的样本，最多取最近 50 条"
             },
             "wrong": {
               "type": "integer",

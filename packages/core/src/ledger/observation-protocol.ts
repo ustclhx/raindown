@@ -551,7 +551,7 @@ const autoCount = z.number().int().min(0)
 export const autoApplyStatus = z
   .strictObject({
     state: z.enum(['trial', 'on']).meta({ description: 'trial 试判，on 已开启' }),
-    judged: autoCount.meta({ description: '这一轮算数的样本，最多取最近 50 条' }),
+    judged: autoCount.meta({ description: '这一轮判过的样本，最多取最近 50 条' }),
     wrong: autoCount.meta({ description: '其中内容有误几条' }),
     missing: autoCount.meta({ description: '还差几条判满' }),
     ready: z.boolean().meta({ description: '判满且错的不超过 1 条' }),
