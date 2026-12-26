@@ -13,7 +13,9 @@ import { main, readFacts } from './kb-eval.ts'
 import {
   type Answer,
   answerSchema,
+  answerText,
   type Facts,
+  fastEnough,
   KINDS,
   type Kind,
   LINES,
@@ -31,10 +33,11 @@ import {
 } from './kb-eval-score.ts'
 
 const FACTS: Facts = new Map([
-  ['internal/new', { workspace: 'ws/shop', current: true }],
-  ['internal/old', { workspace: 'ws/shop', current: false }],
-  ['internal/desk', { workspace: 'ws/desk', current: true }],
-  ['norms/all', { workspace: 'ws/global', current: true }],
+  ['internal/new', { workspace: 'ws/shop', current: true, rejected: false }],
+  ['internal/old', { workspace: 'ws/shop', current: false, rejected: false }],
+  ['internal/desk', { workspace: 'ws/desk', current: true, rejected: false }],
+  ['internal/rejected', { workspace: 'ws/shop', current: true, rejected: true }],
+  ['norms/all', { workspace: 'ws/global', current: true, rejected: false }],
 ])
 
 const question = (id: string, kind: Kind, over: Partial<Question> = {}): Question => ({
@@ -76,6 +79,16 @@ describe('比例与区间', () => {
   test('第 95 百分位：200 个样本取第 190 个', () => {
     expect(p95(Array.from({ length: 200 }, (_, i) => 200 - i))).toBe(190)
     expect(p95([7])).toBe(7)
+  })
+
+  test('速度正好 300 毫秒算过，300.4 就是超了', () => {
+    const all = (ms: number) => Array.from({ length: 200 }, () => ms)
+    expect(fastEnough(all(300))).toBe(true)
+    expect(fastEnough(all(300.4))).toBe(false)
+  })
+
+  test('一道题也没有：没评估，不是达标', () => {
+    expect(reaches({ hits: 0, total: 0 }, LINES.top5)).toBe(null)
   })
 })
 
@@ -124,6 +137,12 @@ describe('检索打分', () => {
     expect(run(['internal/new'])).toBe(true)
     expect(run(['internal/new', 'internal/old'])).toBe(false)
     expect(run(['internal/new', 'internal/desk'])).toBe(false)
+  })
+
+  test('只有没答案的题：分组照算，但命中没评估，不能说达标', () => {
+    const s = scoreSearch([question('q1', 'none')], new Map(), FACTS)
+    expect(s.pass).toBe(false)
+    expect(searchText(s)).toContain('前 5 条里有（至少 80%）：没评估')
   })
 
   test('文字结果只有比例和题号', () => {
@@ -183,6 +202,22 @@ describe('作答打分', () => {
       swap(good, answer('q1', { picks: ['internal/new', 'norms/all', 'internal/old', 'x'] })),
       judged,
     ],
+    ['没作答', swap(good, answer('q1', { answer: '  ' })), judged],
+    [
+      '没作答',
+      swap(good, answer('q1', { answer: '' })),
+      swap(judged, verdict('q1', { correct: false })),
+    ],
+    [
+      '挑了目录里没有的条目（已被取代或驳回）',
+      swap(good, answer('q1', { picks: ['internal/old'] })),
+      judged,
+    ],
+    [
+      '挑了目录里没有的条目（已被取代或驳回）',
+      swap(good, answer('q1', { picks: ['internal/rejected'] })),
+      judged,
+    ],
     ['挑的条目有重复', swap(good, answer('q1', { picks: ['norms/all', 'norms/all'] })), judged],
     ['挑了不存在或看不到的条目', swap(good, answer('q1', { picks: ['internal/desk'] })), judged],
     ['挑了不存在或看不到的条目', swap(good, answer('q1', { picks: ['internal/typo'] })), judged],
@@ -213,6 +248,24 @@ describe('作答打分', () => {
     const s = run(swap(good, answer('q1', { none: true })))
     expect(s.correct.hits).toBe(2)
     expect(s.wrong).toEqual([{ id: 'q1', reasons: ['库里有答案，却说没有'] }])
+  })
+
+  test('缺一类题：那一项没评估，整套不能说达标，另一项照算', () => {
+    const only = (kinds: Kind[]) => {
+      const qs = questions.filter((q) => kinds.includes(q.kind))
+      const mine = <T extends { id: string }>(items: T[]) =>
+        items.filter((x) => qs.some((q) => q.id === x.id))
+      return scoreAnswers(qs, returned, FACTS, mine(good), mine(judged))
+    }
+    const none = only(['none'])
+    expect([none.found.pass, none.honest.pass, none.pass]).toEqual([null, true, false])
+    const answerable = only(['words', 'replaced'])
+    expect([answerable.found.pass, answerable.honest.pass, answerable.pass]).toEqual([
+      true,
+      null,
+      false,
+    ])
+    expect(answerText(answerable)).toContain('没评估')
   })
 
   test('题号对不上题目文件：报错', () => {
@@ -337,6 +390,11 @@ describe('命令', () => {
       'internal/old-plan.md',
       internalHeaderOf('decision', { status: 'superseded', workspace: 'ws/shop' }),
     )
+    writeKbFile(
+      brainHome,
+      'internal/refused.md',
+      internalHeaderOf('decision', { status: 'rejected', workspace: 'ws/shop' }),
+    )
     writeKbFile(brainHome, 'norms/check.md', normHeaderOf())
     writeText(join(brainHome, 'workspaces', 'shop.yaml'), 'id: shop\n')
   })
@@ -348,9 +406,22 @@ describe('命令', () => {
 
   test('条目的项目与是否现行从文件头读', async () => {
     const facts = await readFacts(brain)
-    expect(facts.get('norms/check')).toEqual({ workspace: 'ws/global', current: true })
-    expect(facts.get('internal/teapot-refund')).toEqual({ workspace: 'ws/shop', current: true })
-    expect(facts.get('internal/old-plan')).toEqual({ workspace: 'ws/shop', current: false })
+    expect(facts.get('norms/check')).toEqual({
+      workspace: 'ws/global',
+      current: true,
+      rejected: false,
+    })
+    expect(facts.get('internal/teapot-refund')).toEqual({
+      workspace: 'ws/shop',
+      current: true,
+      rejected: false,
+    })
+    expect(facts.get('internal/refused')?.rejected).toBe(true)
+    expect(facts.get('internal/old-plan')).toEqual({
+      workspace: 'ws/shop',
+      current: false,
+      rejected: false,
+    })
   })
 
   test('search 用题目写的身份跑真实检索；原目录不变、临时副本删掉、缺省不露问法', async () => {

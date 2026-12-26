@@ -75,12 +75,13 @@ export async function tempCopy(
   }
 }
 
-/** 从文件头直接读出属于哪个项目、有没有被取代，不借用检索那边的判断。 */
+/** 从文件头直接读出属于哪个项目、有没有被取代或驳回，不借用检索那边的判断。 */
 export function factOf(entry: TrustedEntry): EntryFact {
   const h = entry.header as { type?: unknown; status?: unknown; superseded_by?: unknown }
   return {
     workspace: entry.workspaces[0] ?? 'ws/global',
     current: h.superseded_by === undefined && !(h.type === 'decision' && h.status === 'superseded'),
+    rejected: h.type === 'decision' && h.status === 'rejected',
   }
 }
 

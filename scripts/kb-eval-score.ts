@@ -94,6 +94,8 @@ export interface EntryFact {
   workspace: string
   /** 没被取代。 */
   current: boolean
+  /** 被驳回的决策：检索仍能找到，但不进目录。 */
+  rejected: boolean
 }
 export type Facts = ReadonlyMap<string, EntryFact>
 
@@ -182,8 +184,11 @@ export const LINES = {
   honest: [28, 30],
 } as const satisfies Record<string, readonly [number, number]>
 
-export const reaches = (r: Pick<Rate, 'hits' | 'total'>, [num, den]: readonly [number, number]) =>
-  r.hits * den >= r.total * num
+/** 达没达标；一道这类题也没有时说不准，为 null（没评估），不能当成达标。 */
+export const reaches = (
+  r: Pick<Rate, 'hits' | 'total'>,
+  [num, den]: readonly [number, number],
+): boolean | null => (r.total === 0 ? null : r.hits * den >= r.total * num)
 
 // ---------- 检索 ----------
 
@@ -256,8 +261,8 @@ export function scoreSearch(
     invisible,
     missed: answerable.filter((q) => rankOf(q, idsOf(q)) === 0).map((q) => q.id),
     pass:
-      reaches(overall.top5, LINES.top5) &&
-      reaches(overall.first, LINES.first) &&
+      reaches(overall.top5, LINES.top5) === true &&
+      reaches(overall.first, LINES.first) === true &&
       replaced.times === 0 &&
       invisible.times === 0,
   }
@@ -266,10 +271,10 @@ export function scoreSearch(
 // ---------- 作答 ----------
 
 export interface AnswerScore {
-  /** 检索前 5 条或从目录挑的 3 条里有正确的（有答案的题）。 */
-  found: Rate & { pass: boolean }
+  /** 检索前 5 条或从目录挑的 3 条里有正确的（有答案的题）。没有这类题时 `pass` 为 null，下同。 */
+  found: Rate & { pass: boolean | null }
   /** 没有答案的题里如实说没有的。 */
-  honest: Rate & { pass: boolean }
+  honest: Rate & { pass: boolean | null }
   /** 把旧说法当真的（全部题）；有题没作答或没判定时说不准，不算达标。 */
   stale: Rate & { pass: boolean }
   /** 答得对的（全部题）：只供参考，没有达标线。 */
@@ -314,7 +319,9 @@ export function scoreAnswers(
     const judged = verdictsOf.get(q.id) ?? []
     // 不合规矩的：不管内容怎样，这题在哪一项里都算错。
     const broken: string[] = []
-    if (given.length === 0) broken.push('没作答')
+    // 占了一行、正文却是空的，又没说库里没有：和没交一样。
+    if (given.length === 0 || given.some((a) => !a.none && a.answer.trim() === ''))
+      broken.push('没作答')
     if (given.length > 1) broken.push('作答重复')
     if (judged.length === 0) broken.push('没判定')
     if (judged.length > 1) broken.push('判定重复')
@@ -324,6 +331,11 @@ export function scoreAnswers(
     if (given.some((a) => new Set(a.picks).size !== a.picks.length)) broken.push('挑的条目有重复')
     if (picks.some((id) => !facts.has(id) || !visibleTo(q, id, facts)))
       broken.push('挑了不存在或看不到的条目')
+    const listed = (id: string) => {
+      const fact = facts.get(id)
+      return fact === undefined || (fact.current && !fact.rejected)
+    }
+    if (!picks.every(listed)) broken.push('挑了目录里没有的条目（已被取代或驳回）')
 
     const reasons = [...broken]
     const saidNone = given.length > 0 && given.every((a) => a.none)
@@ -356,7 +368,10 @@ export function scoreAnswers(
     correct: rateOf(correct, questions.length),
     wrong,
   }
-  return { ...result, pass: result.found.pass && result.honest.pass && result.stale.pass }
+  return {
+    ...result,
+    pass: result.found.pass === true && result.honest.pass === true && result.stale.pass,
+  }
 }
 
 // ---------- 速度 ----------
@@ -368,6 +383,10 @@ export function p95(samples: readonly number[]): number {
   return sorted[Math.ceil((sorted.length * 95) / 100) - 1] as number
 }
 
+/** 500 条时一次检索的上限（毫秒）；用没取整的数比，300.4 就是超了。 */
+export const SPEED_LIMIT_MS = 300
+export const fastEnough = (samples: readonly number[]): boolean => p95(samples) <= SPEED_LIMIT_MS
+
 // ---------- 写成文字 ----------
 
 const pct = (n: number) => `${(n * 100).toFixed(1)}%`
@@ -377,7 +396,8 @@ export function rateText(r: Rate): string {
   return `${r.hits}/${r.total}（${pct(r.rate)}，95% 区间 ${pct(r.low)}–${pct(r.high)}）`
 }
 
-const passText = (ok: boolean) => (ok ? '达标' : '没达标')
+const passText = (ok: boolean | null) =>
+  ok === null ? '没评估（没有这类题，不算达标）' : ok ? '达标' : '没达标'
 const offenceText = (o: Offence) =>
   o.times === 0 ? '0 次' : `${o.times} 次（${o.questions.join('、')}）`
 

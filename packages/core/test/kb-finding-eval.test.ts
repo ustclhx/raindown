@@ -5,12 +5,14 @@ import { join } from 'node:path'
 import { ask, askAll, factOf, tempCopy } from '../../../scripts/kb-eval.ts'
 import {
   type Facts,
+  fastEnough,
   type Identity,
   p95,
   parseLines,
   type Question,
   questionProblems,
   questionSchema,
+  SPEED_LIMIT_MS,
   scoreSearch,
   searchText,
   visibleTo,
@@ -29,7 +31,6 @@ const WORKSPACES = join(EVALS, 'workspaces')
 const TIMEOUT = 60_000
 const SPEED_ENTRIES = 500
 const SPEED_SEARCHES = 200
-const SPEED_LIMIT_MS = 300
 
 // 等虚构知识库（5.1）、题目（5.2）和新的检索（第 2 节）都合并后，把 skip 去掉。
 describe.skip('知识检索的考题', () => {
@@ -127,7 +128,7 @@ describe.skip('知识检索的考题', () => {
         await ask(home, at(i))
         samples.push(performance.now() - start)
       }
-      expect(Math.round(p95(samples))).toBeLessThanOrEqual(SPEED_LIMIT_MS)
+      if (!fastEnough(samples)) throw new Error(`第 95 百分位是 ${p95(samples).toFixed(1)} 毫秒`)
     },
     // 每次都压线也要能跑完，才看得到实测的毫秒数。
     SPEED_SEARCHES * SPEED_LIMIT_MS * 2,
