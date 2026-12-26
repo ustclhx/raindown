@@ -14,7 +14,7 @@ export type ProvenanceInput =
       target: 'review_task'
       reviewed: { task: string; task_external: boolean; submission_external: boolean }
     }
-  /** 自动化开的定时任务：上下文为空，不带标记。 */
+  /** 自动化开的定时任务：上下文为空，或只有知识线索（带外部标记的任务不成线索），不带标记。 */
   | { target: 'schedule_task' }
   /**
    * 带自由文字的上报（结果单及证据、提问、报卡住、报失败）：写入者能读外部内容，或任务已带标记时带，

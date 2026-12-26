@@ -293,8 +293,11 @@ describe('角色凭据默认拒绝（D4）', () => {
         await call('/v1/delivery-tasks', { token: bot, body: { goal: 'x', workspace: 'ws/demo' } }),
       ),
     ).toEqual([403, 'forbidden'])
-    // 知识：检索放行；读不存在与读不到的条目都是 404 not_found。
+    // 只有看得到的那次领取写了账本；看不到、不存在的请求和其余写都没有。
+    expect(await seq()).toBe(before + 1)
+    // 知识：检索放行，搜不到的记一条（add-knowledge-evolution D2）；读不存在与读不到的条目都是 404 not_found。
     expect((await call('/v1/kb/search', { token: bot, body: { query: '周报' } })).status).toBe(200)
+    expect(await seq()).toBe(before + 2)
     expect(code(await call('/v1/kb/get', { token: bot, body: { id: 'x' } }))).toEqual([
       404,
       'not_found',
@@ -302,8 +305,8 @@ describe('角色凭据默认拒绝（D4）', () => {
     for (const def of [ENDPOINTS['tasks-list'], ENDPOINTS['tasks-show']]) {
       expect(def.role).toBe('scoped')
     }
-    // 只有看得到的那次领取写了账本；看不到、不存在的请求和其余写都没有。
-    expect(await seq()).toBe(before + 1)
+    // 读不到的条目不写账本。
+    expect(await seq()).toBe(before + 2)
     // 本人照常。
     expect((await call(`/v1/tasks/${hidden}`)).status).toBe(200)
   })

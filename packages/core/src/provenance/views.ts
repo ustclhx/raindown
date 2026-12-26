@@ -1,4 +1,4 @@
-import type { NormalizedField, SubmissionView } from '../ledger/delivery.ts'
+import type { NormalizedField, SubmissionKnowledge, SubmissionView } from '../ledger/delivery.ts'
 import type { TaskView } from '../ledger/task.ts'
 import type { ReportQuestion } from '../ledger/worker-report.ts'
 import { type ExitReader, exitQualified, externalPlaceholder } from './exit.ts'
@@ -76,6 +76,15 @@ export function mapFields(fields: readonly NormalizedField[], f: TextMapper): No
   })
 }
 
+/** 知识问题的说明是上报的文字；条目标识核对过，不换。 */
+function mapKnowledge(k: SubmissionKnowledge, f: TextMapper): SubmissionKnowledge {
+  if (k.problems === undefined) return k
+  return {
+    ...k,
+    problems: k.problems.map((p, i) => ({ ...p, note: f(p.note, `knowledge.problems.${i}.note`) })),
+  }
+}
+
 /** 卡住说明（事件载荷与任务视图共用）：说明、终端末尾、缺什么、试过什么、提问。 */
 function mapBlocked<T extends Obj>(p: T, f: TextMapper): T {
   const out: Obj = { ...p }
@@ -97,6 +106,9 @@ export function mapEventText<P>(type: string, payload: P, f: TextMapper): P {
         ...p,
         summary: f(p.summary as string, 'summary'),
         fields: mapFields(p.fields as NormalizedField[], f),
+        ...(p.knowledge === undefined
+          ? {}
+          : { knowledge: mapKnowledge(p.knowledge as SubmissionKnowledge, f) }),
       } as P
     case 'task.blocked':
       return mapBlocked(p, f) as P
@@ -191,19 +203,21 @@ export function exitTaskView<T extends TaskView>(
 }
 
 /**
- * 结果单的出口：任务带外部内容、读者无资格时换掉结论与字段；
- * 平台签收的依据只给本人（add-platform-signoff D6）。
+ * 结果单的出口：任务带外部内容、读者无资格时换掉结论与字段；平台签收的依据（add-platform-signoff D6）与
+ * `knowledge`（要按读者看得到哪些条目给，这里不知道，见 `toEventOut`）只给本人。
  */
 export function exitSubmission(
   reader: ExitReader,
   shown: SubmissionView,
   external: Provenance | null | undefined,
 ): SubmissionView {
+  if (reader.kind === 'user') return shown
+  const { knowledge: _knowledge, ...rest } = shown
   const { platform_answer: _answer, ...decision } = shown.decision ?? {}
-  const submission =
-    reader.kind === 'user' || shown.decision === null
-      ? shown
-      : { ...shown, decision: decision as NonNullable<SubmissionView['decision']> }
+  const submission: SubmissionView =
+    shown.decision === null
+      ? rest
+      : { ...rest, decision: decision as NonNullable<SubmissionView['decision']> }
   if (external == null || exitQualified(reader)) return submission
   const f = placeholderMapper(submission.task_id)
   return {

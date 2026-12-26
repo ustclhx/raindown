@@ -349,6 +349,19 @@
                             "properties": {
                               "check": {
                                 "type": "string",
+                                "const": "knowledge_signals"
+                              }
+                            },
+                            "required": [
+                              "check"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "check": {
+                                "type": "string",
                                 "const": "always"
                               }
                             },

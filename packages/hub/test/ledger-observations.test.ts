@@ -1410,7 +1410,7 @@ test('取代不改旧领取的到期、换手原因，已完结不能再取代',
         workspaceExists: () => true,
       })
       for (const status of ['ready', 'progress', 'blocked', 'failed']) {
-        const result = service.report(
+        const result = await service.report(
           't_r',
           { claim_id: claim, status },
           { caller: { kind: 'user' } },

@@ -4,6 +4,9 @@ import { issueDetail } from '../validation-issue.ts'
 import { taskId } from './common.ts'
 import {
   claimId,
+  KNOWLEDGE_PROBLEM_KINDS,
+  KNOWLEDGE_PROBLEMS_MAX,
+  KNOWLEDGE_USED_MAX,
   SUBMISSION_IDEMPOTENCY_KEY_MAX,
   SUBMISSION_SUMMARY_MAX,
   submissionReceipt,
@@ -172,6 +175,31 @@ export const deliveryFields = z
     additionalProperties: fieldValueJsonSchema,
     description: '结果单字段：键是约定里的字段名',
   }) as unknown as z.ZodType<DeliveryFields>
+
+/**
+ * 交结果时顺手写的 `knowledge`（add-knowledge-evolution D1）：这里只看形状，标识、说明的核对在规范化里，
+ * 问题连同字段的问题一次返回、写明第几项。
+ */
+export const knowledgeReport = z
+  .strictObject({
+    used: z.array(z.string()).max(KNOWLEDGE_USED_MAX).optional(),
+    problems: z
+      .array(
+        z.strictObject({
+          kind: z.enum(KNOWLEDGE_PROBLEM_KINDS),
+          id: z.string().optional(),
+          note: z.string(),
+        }),
+      )
+      .max(KNOWLEDGE_PROBLEMS_MAX)
+      .optional(),
+  })
+  .meta({
+    description:
+      'ready 时可选：used 是用到的知识条目标识；problems 是知识里的问题，wrong、outdated 要写 id，missing 不写',
+  })
+export type KnowledgeReport = z.infer<typeof knowledgeReport>
+
 const noUrlDeliverables = (key: string) =>
   z
     .never({ error: `交付任务不接受 ${key}，请把产出写进结果单字段 fields` })
@@ -186,6 +214,7 @@ const deliveryReportShape = {
   options: z.array(reportOption).min(2).max(8).optional(),
   recommended: z.string().trim().min(1).max(100).optional(),
   fields: deliveryFields.optional(),
+  knowledge: knowledgeReport.optional(),
   idempotency_key: z.string().min(1).max(SUBMISSION_IDEMPOTENCY_KEY_MAX).optional().meta({
     description: '交结果的幂等键；同一领取下同键同内容返回原回执，同键不同内容报冲突',
   }),
@@ -204,6 +233,7 @@ type DeliveryReportKey =
   | 'options'
   | 'recommended'
   | 'fields'
+  | 'knowledge'
   | 'idempotency_key'
   | 'missing'
   | 'tried'
@@ -219,7 +249,7 @@ const DELIVERY_REPORT_FIELDS: Record<
     allowed: ['question', 'options', 'recommended'],
     required: ['question', 'options', 'recommended'],
   },
-  ready: { allowed: ['fields', 'idempotency_key'], required: ['fields'] },
+  ready: { allowed: ['fields', 'knowledge', 'idempotency_key'], required: ['fields'] },
   blocked: { allowed: ['missing', 'tried'], required: ['missing', 'tried'] },
   failed: { allowed: ['reason'], required: ['reason'] },
   // 不要求原因：解析通过后由中枢返回 report_status_unsupported，让上报者看到真正的原因。
@@ -248,6 +278,7 @@ function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {
     'options',
     'recommended',
     'fields',
+    'knowledge',
     'idempotency_key',
     'missing',
     'tried',
@@ -315,6 +346,7 @@ export const raindownReportInput = z.strictObject({
   ...reportShape,
   claim_id: claimId.optional().meta({ description: '交付任务必填：领取编号' }),
   fields: deliveryFields.optional().meta({ description: '交付任务 ready 时的结果单字段' }),
+  knowledge: knowledgeReport.optional(),
   idempotency_key: deliveryReportShape.idempotency_key,
 })
 export type RaindownReportInput = z.infer<typeof raindownReportInput>
@@ -323,7 +355,11 @@ export type RaindownReportInput = z.infer<typeof raindownReportInput>
 export const roleReportInput = z
   .strictObject({ id: taskId, ...deliveryReportShape })
   .omit({ deliverables: true, handback: true })
-  .extend({ status: reportShape.status.exclude(DELIVERY_UNSUPPORTED_STATUSES) })
+  .extend({
+    status: reportShape.status.exclude(DELIVERY_UNSUPPORTED_STATUSES),
+    // 清单里只列成对象，形状写在 `roleParams` 那一句里（每个会话都要读，逐层列出来太长）；中枢照样严格核对。
+    knowledge: z.looseObject({}).optional(),
+  })
 
 /**
  * 交付上报的成功响应（D6）：新提交带正整数序号与 `duplicate: false` 的回执；重复提交序号为空、

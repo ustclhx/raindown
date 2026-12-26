@@ -242,6 +242,8 @@ export interface TaskPageModel {
   }[]
   /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）；托管任务与试单为 null。 */
   knowledge: TaskKnowledgeView | null
+  /** 结果单里写到的知识条目的标题；查不到的没有。 */
+  entry_titles: ReadonlyMap<string, string>
   /** 这张任务提出的建议、出处里写了这张任务的决策的度量（add-decision-outcomes D8）；没接上时为 null。 */
   links: { suggestions: TaskSuggestionLine[]; outcomes: TaskOutcomeLine[] } | null
   /** 关联的平台事项（add-platform-progress D6）；没有时没有。 */

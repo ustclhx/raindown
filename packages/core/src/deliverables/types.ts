@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { NormalizedField } from '../ledger/delivery.ts'
+import type { NormalizedField, SubmissionKnowledge } from '../ledger/delivery.ts'
 import type {
   CheckerPhase,
   checkOutcome,
@@ -36,6 +36,8 @@ export interface SpecProblem {
 export interface NormalizedSheet {
   summary: string
   fields: NormalizedField[]
+  /** 用了哪几条知识、有什么问题（add-knowledge-evolution D1）；没写就没有这一项。 */
+  knowledge?: SubmissionKnowledge
 }
 
 /**

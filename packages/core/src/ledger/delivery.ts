@@ -241,6 +241,13 @@ const problemNote = z
   })
   .meta({ minLength: 1, maxLength: KNOWLEDGE_NOTE_MAX, description: '哪里有问题' })
 
+export const KNOWLEDGE_PROBLEM_KINDS = ['wrong', 'outdated', 'missing'] as const
+export const KNOWLEDGE_PROBLEM_TEXT = {
+  wrong: '写错了',
+  outdated: '过时了',
+  missing: '缺一条',
+} as const satisfies Record<(typeof KNOWLEDGE_PROBLEM_KINDS)[number], string>
+
 export const knowledgeProblem = z
   .discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('wrong'), id: usedEntryId, note: problemNote }),
@@ -274,6 +281,30 @@ export const submissionKnowledge = z
   })
   .meta({ description: '做这张任务用了哪几条知识、发现了什么问题；只记不判' })
 export type SubmissionKnowledge = z.infer<typeof submissionKnowledge>
+
+/** 结果单里写到的全部条目标识。 */
+export const knowledgeEntryIds = (k: SubmissionKnowledge | undefined): string[] => [
+  ...new Set([
+    ...(k?.used ?? []),
+    ...(k?.problems ?? []).flatMap((p) => (p.kind === 'missing' ? [] : [p.id])),
+  ]),
+]
+
+/**
+ * 按读者此刻看得到的条目给：看不到的整条去掉，不留编号和数量；一条都不剩时整项没有，和没写过一样。
+ */
+export function visibleKnowledge(
+  k: SubmissionKnowledge | undefined,
+  visible: ReadonlySet<string>,
+): SubmissionKnowledge | undefined {
+  const used = (k?.used ?? []).filter((id) => visible.has(id))
+  const problems = (k?.problems ?? []).filter((p) => p.kind === 'missing' || visible.has(p.id))
+  if (used.length === 0 && problems.length === 0) return undefined
+  return {
+    ...(used.length > 0 ? { used } : {}),
+    ...(problems.length > 0 ? { problems } : {}),
+  }
+}
 
 // ---------- 检查结果（D3、D5） ----------
 
@@ -401,6 +432,9 @@ export const submissionView = z
     on_behalf_of: onBehalfOf,
     summary: z.string().meta({ description: '结论' }),
     fields: z.array(normalizedField),
+    knowledge: submissionKnowledge.optional().meta({
+      description: '用了哪几条知识、有什么问题；只给使用者本人，角色在 section=history 里读',
+    }),
     deliverable_version: deliverableVersionSchema,
     submitted_at: timestamp,
     checks: z

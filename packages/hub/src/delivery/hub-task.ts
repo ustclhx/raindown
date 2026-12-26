@@ -43,6 +43,8 @@ export interface HubTaskInput {
    */
   wakePlan?: { role: string; pickup_minutes: number }
   /** 约定含中枢取证时中枢固定的数据源快照（D14、D22）；不含不带。 */
+  /** 写进上下文的知识线索（add-knowledge-evolution D2）：随建单入账，同一条规则不再派。 */
+  signals?: string[]
   probeSnapshot?: { id: string; workspace: string; origin: 'internal'; criteria: string }
 }
 
@@ -89,6 +91,7 @@ export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
         open: i.open,
         group: automationGroupOf(i),
         cond: i.cond,
+        ...(i.signals === undefined ? {} : { signals: i.signals }),
       },
       ...(i.review_of === undefined ? {} : { review_of: i.review_of }),
       ...(provenance === undefined ? {} : { provenance }),

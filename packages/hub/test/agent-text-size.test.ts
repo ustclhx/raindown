@@ -23,7 +23,7 @@ const TOOL_SIZES: Record<string, number> = {
   task_list: 426,
   task_claim: 215,
   task_show: 442,
-  raindown_report: 1173,
+  raindown_report: 1327,
   kb_search: 505,
   kb_get: 244,
   task_create: 835,

@@ -238,7 +238,8 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       }
       const query = c.req.query()
       const shown = await tasks.roleShowTask(auth.principal, id, query)
-      if (shown.ok && 'observation' in shown.data) {
+      // 这两样要读知识库或附录，读完再核一次权限：按旧权限取到的不给出。
+      if (shown.ok && ('observation' in shown.data || query.section === 'history')) {
         const current = await confirmRoleRead(c, auth.principal)
         if (!current.ok) return respond(c, current, roleTaskShowData)
       }

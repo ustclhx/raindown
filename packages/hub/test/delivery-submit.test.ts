@@ -265,7 +265,7 @@ describe('上报必须指明领取', () => {
       registeredSecrets: e.registeredSecrets,
     })
     const seq = e.store.seq()
-    const r = service.report(a.id, body(foreign.claim_id), { caller: { kind: 'user' } })
+    const r = await service.report(a.id, body(foreign.claim_id), { caller: { kind: 'user' } })
     expect(r.ok ? 'ok' : r.error.code).toBe('not_claimant')
     expect(e.store.seq()).toBe(seq)
   })

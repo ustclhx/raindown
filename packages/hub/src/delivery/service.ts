@@ -39,12 +39,15 @@ import {
   type HandoffTaskData,
   HUB_PROBE_CHECKER,
   handoffTaskRequest,
+  hiddenKnowledgeProblems,
   hideSecrets,
   invalidArgumentsFailure,
   isRoleCredential,
   isTerminalStatus,
   isUnsupportedDeliveryStatus,
   type KnowledgeSnapshots,
+  kbReaderOf,
+  knowledgeReport,
   knowledgeSnapshots,
   type LedgerEvent,
   loadDeliverable,
@@ -74,6 +77,7 @@ import {
   type ReturnUnassignedReason,
   type RoleCreatedTask,
   raindownPaths,
+  readableEntryIds,
   readSource,
   returnTaskRequest,
   roleActor,
@@ -254,7 +258,12 @@ export interface SuggestionApproval {
 export interface DeliveryService {
   createTask(body: unknown, opts: CreateDeliveryOptions): Promise<Result<CreateTaskData>>
   claimTask(id: string, body: unknown, opts: { caller: Caller }): Result<ClaimTaskData>
-  report(id: string, body: unknown, opts: { caller: Caller }): Result<DeliveryReportData>
+  /** `confirm`：读完结果单写到的知识条目、写入之前，再核一次交的人权限没变；不通过就不收。 */
+  report(
+    id: string,
+    body: unknown,
+    opts: { caller: Caller; confirm?: () => Promise<Result<null>> },
+  ): Promise<Result<DeliveryReportData>>
   acceptTask(id: string, body: unknown, opts: { caller: Caller }): Result<DecideTaskData>
   /** 退回待验收的结果单；或退回已自动完成的、撤回在平台上签收的任务（重新排队，指回交这一版的角色）。 */
   returnTask(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<DecideTaskData>>
@@ -1183,7 +1192,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     ]
   }
 
-  const service: DeliveryService = {
+  const service: Omit<DeliveryService, 'report'> & {
+    report(
+      id: string,
+      body: unknown,
+      opts: { caller: Caller; entries: ReadonlySet<string> },
+    ): Result<DeliveryReportData>
+  } = {
     async createTask(body, opts) {
       const { caller } = opts
       const parsed = createDeliveryTaskRequest.safeParse(body)
@@ -1675,6 +1690,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           summary: report.summary,
           fields: report.fields ?? {},
           idempotency_key: report.idempotency_key,
+          knowledge: report.knowledge,
         },
         { registeredSecrets },
       )
@@ -1708,7 +1724,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!active()) return inactive()
       if (!canReport) return notRunning()
       const intake = runChecks('intake', spec, normalized.sheet, registry)
-      const problems = collectProblems(normalized, intake, spec, { registeredSecrets })
+      const problems = [
+        ...collectProblems(normalized, intake, spec, { registeredSecrets }),
+        ...hiddenKnowledgeProblems(report.knowledge, opts.entries),
+      ]
       if (problems.length > 0 || digest === undefined || key === undefined) {
         return rejected(problems)
       }
@@ -1736,6 +1755,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           digest,
           summary: normalized.sheet.summary,
           fields: normalized.sheet.fields,
+          ...(normalized.sheet.knowledge === undefined
+            ? {}
+            : { knowledge: normalized.sheet.knowledge }),
           deliverable_version: task.deliverable.version,
           ...(provenance === undefined ? {} : { provenance }),
         },
@@ -2058,7 +2080,22 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   return {
     createTask: async (body, opts) => hide(await service.createTask(body, opts)),
     claimTask: (id, body, opts) => hide(service.claimTask(id, body, opts)),
-    report: (id, body, opts) => hide(service.report(id, body, opts)),
+    async report(id, body, opts) {
+      // 结果单写到的知识条目，交的人此刻看得到哪几条：先读完再进同步段，核对和写入之间没有等待。
+      const parsed = knowledgeReport.safeParse((body as { knowledge?: unknown } | null)?.knowledge)
+      const ids = !parsed.success
+        ? []
+        : [
+            ...(parsed.data.used ?? []),
+            ...(parsed.data.problems ?? []).flatMap((p) => (p.id === undefined ? [] : [p.id])),
+          ]
+      const entries = await readableEntryIds(o.home, ids, kbReaderOf(opts.caller))
+      if (ids.length > 0 && opts.confirm) {
+        const same = await opts.confirm()
+        if (!same.ok) return same
+      }
+      return hide(service.report(id, body, { caller: opts.caller, entries }))
+    },
     acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
     returnTask: async (id, body, opts) => hide(await service.returnTask(id, body, opts)),
     handoff: async (id, body, opts) => hide(await service.handoff(id, body, opts)),

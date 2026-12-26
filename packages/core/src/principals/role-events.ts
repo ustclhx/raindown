@@ -11,7 +11,12 @@ import type {
   SheetProblem,
 } from '../deliverables/types.ts'
 import { actor, timestamp } from '../ledger/common.ts'
-import type { CheckResult, Credential, NormalizedField } from '../ledger/delivery.ts'
+import type {
+  CheckResult,
+  Credential,
+  NormalizedField,
+  SubmissionKnowledge,
+} from '../ledger/delivery.ts'
 import { eventPayloads } from '../ledger/events.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
 import { deliveryContractShape, replyId, replyKind } from '../ledger/task.ts'
@@ -74,6 +79,7 @@ const roleEventPayloads = {
     summary: true,
     fields: true,
     deliverable_version: true,
+    knowledge: true,
   }),
   'task.checked': eventPayloads['task.checked'].pick({ submission_id: true, results: true }),
   'task.accepted': eventPayloads['task.accepted'].pick({
@@ -255,6 +261,16 @@ function publicField(f: NormalizedField): NormalizedField {
   }
 }
 
+const publicKnowledge = (k: SubmissionKnowledge): SubmissionKnowledge =>
+  defined({
+    used: k.used === undefined ? undefined : [...k.used],
+    problems: k.problems?.map((p) =>
+      p.kind === 'missing'
+        ? { kind: p.kind, note: p.note }
+        : { kind: p.kind, id: p.id, note: p.note },
+    ),
+  }) as SubmissionKnowledge
+
 const publicProblem = (p: SheetProblem): SheetProblem =>
   p.target === 'field'
     ? { target: 'field', field: p.field, label: p.label, code: p.code, message: p.message }
@@ -308,6 +324,7 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
         summary: p.summary,
         fields: p.fields.map(publicField),
         deliverable_version: p.deliverable_version,
+        ...(p.knowledge === undefined ? {} : { knowledge: publicKnowledge(p.knowledge) }),
       }
     }
     case 'task.checked':

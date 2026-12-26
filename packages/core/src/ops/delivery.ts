@@ -24,7 +24,9 @@ import {
   formatEvidenceRef,
   HANDOFF_MODES,
   HANDOFF_NOTE_MAX,
+  KNOWLEDGE_PROBLEM_TEXT,
   type NormalizedField,
+  type SubmissionKnowledge,
   type SubmissionView,
   submissionId,
 } from '../ledger/delivery.ts'
@@ -531,6 +533,17 @@ function describeCheck(check: CheckResult): string {
   return head
 }
 
+/** 用到了哪几条知识、里面有什么问题；没写就没有这几行。 */
+const describeKnowledge = (k: SubmissionKnowledge | undefined): string[] => [
+  ...(k?.used ? [`    用到的知识：${k.used.join('、')}`] : []),
+  ...(k?.problems ?? []).map((p) =>
+    indent(
+      `知识里的问题：${p.kind === 'missing' ? '' : `${p.id} `}${KNOWLEDGE_PROBLEM_TEXT[p.kind]}：${p.note}`,
+      '    ',
+    ),
+  ),
+]
+
 function describeSubmission(
   sub: SubmissionView,
   n: number,
@@ -552,6 +565,7 @@ function describeSubmission(
     `- 第 ${n} 份 ${sub.submission_id}：${submissionStateText(sub.state, task)}（交的人：${submitter(sub)}；交于 ${sub.submitted_at}，约定版本 ${sub.deliverable_version}）`,
     indent(`结论：${sub.summary}`, '    '),
     ...sub.fields.map((f) => indent(`${labels.get(f.name) ?? f.name}：${fieldValue(f)}`, '    ')),
+    ...describeKnowledge(sub.knowledge),
     ...(checks?.length === 0 && sub.checks?.length
       ? []
       : [`    检查：${checks === null ? '还没出结果' : checks.length ? '' : '（无）'}`]),

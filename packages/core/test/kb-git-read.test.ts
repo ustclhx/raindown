@@ -8,6 +8,7 @@ import {
   listTreeAtCommit,
   readFileAt,
   readHeadCommit,
+  readPathChanges,
   readTreeId,
 } from '../src/kb/git-read.ts'
 
@@ -223,4 +224,57 @@ test('brain 不是仓库时不读上级仓库的 HEAD 和树', async () => {
     readTreeId(nested, c1, 'skills/hello', opts),
   ]))
     expect(!result.ok && result.error.code).toBe('git_failed')
+})
+
+describe('知识文件最近被哪几次提交改过', () => {
+  test('带空格和中文的文件名、改名、合并进来的都认得；知识以外的文件和起始日期之前的不算', async () => {
+    const dir = tempDir()
+    await run(dir, ['init', '-q', '-b', 'main'])
+    const on = async (
+      day: string,
+      args: string[] = ['commit', '-q', '-m', 'x\n\ninternal/假的.md'],
+    ) => {
+      const at = String(new Date(`${day}T12:00:00`).getTime() / 1000)
+      const env = { ...ENV, GIT_COMMITTER_DATE: `${at} +0000`, GIT_AUTHOR_DATE: `${at} +0000` }
+      await run(dir, ['add', '-A'])
+      const r = await git(dir, ['-c', 'commit.gpgsign=false', ...args], { env })
+      if (r.code !== 0) throw new Error(r.stderr)
+      return { commit: await run(dir, ['rev-parse', 'HEAD']), at: Number(at) * 1000 }
+    }
+    put(dir, 'internal/old.md', '旧\n')
+    await on('2026-01-01')
+    put(dir, 'internal/带 空格.md', '一\n')
+    put(dir, 'norms/n.md', '一\n')
+    put(dir, 'log.md', '一\n')
+    const both = await on('2026-02-01')
+    put(dir, 'log.md', '二\n')
+    await on('2026-02-02')
+    await run(dir, ['checkout', '-q', '-b', 'side'])
+    put(dir, 'skills/s/SKILL.md', '技能\n')
+    await on('2026-02-03')
+    await run(dir, ['checkout', '-q', 'main'])
+    put(dir, 'log.md', '三\n')
+    await on('2026-02-04')
+    const merged = await on('2026-02-05', ['merge', '-q', '--no-ff', '-m', 'm', 'side'])
+    await run(dir, ['mv', 'internal/old.md', 'internal/new.md'])
+    const moved = await on('2026-02-06')
+    const read = await readPathChanges(dir, moved.commit, '2026-02-01', opts)
+    if (!read.ok) throw new Error(read.error.message)
+    expect(read.data.map((c) => ({ ...c, paths: c.paths.sort() }))).toEqual([
+      { ...moved, paths: ['internal/new.md', 'internal/old.md'] },
+      { ...merged, paths: ['skills/s/SKILL.md'] },
+      { ...both, paths: ['internal/带 空格.md', 'norms/n.md'] },
+    ])
+    expect(await readPathChanges(dir, moved.commit, '2026-02-07', opts)).toMatchObject({ data: [] })
+  })
+
+  test('提交号、日期写错，不是仓库：失败，不当成没有改动', async () => {
+    const none = tempDir()
+    for (const [dir, commit, since] of [
+      [brain, 'HEAD', '2026-01-01'],
+      [brain, c1, '昨天'],
+      [none, c1, '2026-01-01'],
+    ] as const)
+      expect((await readPathChanges(dir, commit, since, opts)).ok).toBe(false)
+  })
 })

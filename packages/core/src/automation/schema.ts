@@ -135,25 +135,31 @@ const deliverableIs = z.strictObject({
     .refine((n) => new Set(n).size === n.length, { message: '约定名不能重复' }),
 })
 const always = z.strictObject({ check: z.literal('always') })
+const knowledgeSignals = z.strictObject({ check: z.literal('knowledge_signals') })
 
 /** 登记过的判定名：条件只能从这里选。 */
 export const RULE_CHECKS = [
   'consecutive_failures',
   'threshold',
   'deliverable_is',
+  'knowledge_signals',
   'always',
 ] as const
 export type RuleCheckName = (typeof RULE_CHECKS)[number]
 export const RULE_CHECK_ONLY_MESSAGE = `条件只能从列出的几种里选：${RULE_CHECKS.join('、')}，并按要求填参数；不能写脚本、表达式或正则`
 
 export const ruleIf = z
-  .discriminatedUnion('check', [consecutiveFailures, threshold, deliverableIs, always], {
-    // 不是登记过的判定（含整句表达式字符串）一律同一句说明。
-    error: (iss) =>
-      iss.code === 'invalid_union' || iss.code === 'invalid_type'
-        ? RULE_CHECK_ONLY_MESSAGE
-        : undefined,
-  })
+  .discriminatedUnion(
+    'check',
+    [consecutiveFailures, threshold, deliverableIs, knowledgeSignals, always],
+    {
+      // 不是登记过的判定（含整句表达式字符串）一律同一句说明。
+      error: (iss) =>
+        iss.code === 'invalid_union' || iss.code === 'invalid_type'
+          ? RULE_CHECK_ONLY_MESSAGE
+          : undefined,
+    },
+  )
   .meta({ description: '满足什么：只能从登记过的判定里选' })
 export type RuleIf = z.infer<typeof ruleIf>
 export type ConsecutiveFailuresCheck = z.infer<typeof consecutiveFailures>
@@ -230,7 +236,7 @@ const COMBINATIONS: Readonly<
 > = {
   data: { checks: ['consecutive_failures', 'threshold'], open: 'triage' },
   delivered: { checks: ['deliverable_is'], open: 'review' },
-  schedule: { checks: ['always'], open: 'task' },
+  schedule: { checks: ['always', 'knowledge_signals'], open: 'task' },
 }
 
 export const automationRule = z
@@ -257,7 +263,7 @@ export const automationRule = z
         code: 'custom',
         path: [],
         message:
-          '只允许三种组合：数据进来时 + 连续失败或越过阈值 → 分诊；交了结果单时 + 交付约定是哪几种 → 审查；定时 + 总是 → 定时任务',
+          '只允许三种组合：数据进来时 + 连续失败或越过阈值 → 分诊；交了结果单时 + 交付约定是哪几种 → 审查；定时 + 总是或有新的知识线索 → 定时任务',
       })
       return
     }

@@ -2,7 +2,13 @@ import { expect } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { HubClient, loadPrincipal, type TaskView } from '@raindown/core'
+import {
+  HubClient,
+  kbReaderOfRole,
+  loadPrincipal,
+  readableEntryIds,
+  type TaskView,
+} from '@raindown/core'
 import { initTempHome } from '../../core/test/helpers.ts'
 import { observationsPath, openObservations } from '../src/data/observations.ts'
 import { createEvidenceService, type EvidenceServiceOptions } from '../src/delivery/evidence.ts'
@@ -25,6 +31,7 @@ import {
   type TaskServiceOptions,
   workspaceCheckFromHome,
 } from '../src/index.ts'
+import { createKbRoutes } from '../src/kb/index.ts'
 import { catalogueReaderFromHome } from '../src/ledger/catalogue-brief.ts'
 import type { SampleAccess } from '../src/ledger/observation-brief.ts'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
@@ -131,6 +138,7 @@ export async function deliveryEnv(
     principals: (id: string) => loadPrincipal(home, id),
     ...(opts.samples ? { samples: opts.samples } : {}),
     catalogue: catalogueReaderFromHome(home),
+    readableEntries: (p, ids) => readableEntryIds(home, ids, kbReaderOfRole(p)),
     now: clock,
     rejections,
     ...(opts.signOffStatus ? { signOffStatus: opts.signOffStatus } : {}),
@@ -214,6 +222,7 @@ export async function deliveryEnv(
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
       { path: '/', app: createInboxRoutes(inboxDeps) },
       { path: '/', app: createReportRoutes(reports, () => '08:30') },
+      { path: '/', app: createKbRoutes({ home, ledger: store, now: clock.peek }) },
       // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务；网页建议页用同一个服务。
       { path: '/', app: createSuggestionRoutes(suggestions) },
     ],

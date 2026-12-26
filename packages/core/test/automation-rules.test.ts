@@ -16,6 +16,7 @@ import {
   PLACEHOLDER_ONLY_MESSAGE,
   RULE_CHECK_ONLY_MESSAGE,
   reviewContract,
+  ruleIfText,
   sampleRowsOf,
   scheduleContract,
   subjectKey,
@@ -61,6 +62,28 @@ describe('规则模式（D9）', () => {
     expect(messages(dataRule({ then: { open: 'review', goal: 'x' } }))[0]).toContain(
       '只允许三种组合',
     )
+  })
+
+  test('有新的知识线索：只配定时，不带参数；写给人看的那句话不露判定名', () => {
+    const rule = (over: Record<string, unknown> = {}) => ({
+      id: 'tidy',
+      when: { on: 'schedule', workspace: 'ws/demo', daily_at: '09:00' },
+      if: { check: 'knowledge_signals' },
+      then: { open: 'task', goal: '整理知识' },
+      ...over,
+    })
+    expect(messages(rule())).toEqual([])
+    expect(messages(rule({ if: { check: 'knowledge_signals', n: 3 } })).length).toBeGreaterThan(0)
+    expect(messages(dataRule({ if: { check: 'knowledge_signals' } }))[0]).toContain(
+      '只允许三种组合',
+    )
+    const delivered = { when: { on: 'delivered' }, then: { open: 'review', goal: '看 {task}' } }
+    expect(messages(rule(delivered))[0]).toContain('只允许三种组合')
+    const parsed = automationRule.parse(rule())
+    expect(ruleIfText(parsed)).toContain('知识线索')
+    expect(ruleIfText(parsed)).not.toContain('knowledge_signals')
+    const contract = scheduleContract('tidy-bot', parsed as never, ['搜不到：「怎么退款」'])
+    expect(contract.context).toEqual(['搜不到：「怎么退款」'])
   })
 
   test('写了一个表达式：条件只能从列出的几种里选（模式层）', () => {
