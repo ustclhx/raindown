@@ -51,12 +51,39 @@ describe('切词', () => {
 })
 
 describe('虚词与单个汉字', () => {
-  test('整个词都是虚词用字才不计；带别的字的照常；全是虚词时没有词', () => {
+  test('列明的虚词不计；别的词照常；全是虚词时没有词', () => {
     expect(queryTerms('我怎么续费呢')).toEqual(['么续', '续费', '费呢', '续', '费'])
     for (const q of ['怎么', '为什么', '有没有']) expect(queryTerms(q)).toEqual([])
     for (const word of ['应用', '可用', '要点', '上线', '会员', '权限'])
       expect(queryTerms(word)).toContain(word)
   })
+  test.each([
+    ...[
+      '过多',
+      '所有',
+      '都会',
+      '会所',
+      '可可',
+      '被叫',
+      '所得',
+      '有向',
+      '所在',
+      '个别',
+      '太太',
+      '多地',
+    ],
+    ...['向上', '地方'],
+  ])('由虚字组成的实词和别的词一起搜，两条都找得到：%s', (word) => {
+    const docs = [doc('word', word), doc('rule', '规则'), doc('noise', '怎么还没有')]
+    expect(ids(`${word} 规则`, docs).sort()).toEqual(['rule', 'word'])
+  })
+  test.each(['被叫 是谁', '会所 怎么走', '可可 价格', '所得 怎么算'])(
+    '由虚字组成的实词和问法一起搜，只找到它：%s',
+    (query) => {
+      const docs = [doc('word', query.split(' ')[0] as string), doc('noise', '怎么还没有')]
+      expect(ids(query, docs)).toEqual(['word'])
+    },
+  )
   test('只碰上虚词的不算命中', () => {
     const docs = [doc('noise', '怎么还没有'), doc('renew', '域名续费')]
     expect(ids('域名怎么续费', docs)).toEqual(['renew'])

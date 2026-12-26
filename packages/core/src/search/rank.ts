@@ -57,9 +57,22 @@ const isHanChar = (term: string) => HAN_RE.test(term) && Array.from(term).length
 export const isAnchor = (term: string): boolean => !isHanChar(term)
 
 /**
- * 查询里不计分的虚词用字。整个词都由这些字组成才不计（"怎么""有没"），只要带一个别的字就照常算。
- * 能组成实词的字不收（"用"会丢掉"应用"，"点"会丢掉"要点"）。
+ * 查询里不计分的虚词：两字的逐个列明，不拿虚字任意配对（"会所""被叫""可可"的每个字都像虚字，合起来是实词）。
+ * 另收固定词和相邻虚字切出来的组合（"为什么"切出"为什"）。拿不准是不是实词的不收。
  */
+const FUNCTION_WORDS = new Set(
+  [
+    '我们 你们 他们 她们 它们 咱们 我的 你的 他的 她的 它的', // 代词
+    '这个 那个 哪个 这些 那些 哪些 这么 那么 这是 那是', // 指示
+    '什么 怎么 为什 是什 有什 没什 的什 么的 么了 要怎 该怎 是怎 我怎', // 什么、怎么、为什么
+    '是谁 谁是 谁的 在哪 是哪 有哪 几个 多少 是多 有多', // 其他疑问
+    '有没 没有 是不 不是 能不 不能 会不 不会 要不 不要 可不 该不 不该', // 正反问与否定
+    '了吗 了呢 了吧 了啊 的吗 的呢 的吧 是吗 有吗 吗我', // 句尾
+    '因为 所以 但是 而且 或是 还是 就是 都是 也是 要是 若是 由于 对于 为了 以及 可以', // 连接
+    '还有 还没 都有 也有 都没 也没 是在 就在 还在 都在 的是 是的', // 副词与判断
+  ].flatMap((line) => line.split(' ')),
+)
+/** 单个汉字里不加分的虚字；只影响加分，不影响两字词。 */
 const FUNCTION_CHARS = new Set(
   [
     '的地得了着过吗呢吧啊呀嘛么哦', // 助词、语气词
@@ -71,7 +84,7 @@ const FUNCTION_CHARS = new Set(
     '个些', // 量词
   ].flatMap((chars) => Array.from(chars)),
 )
-const isFunctionWord = (term: string) => Array.from(term).every((c) => FUNCTION_CHARS.has(c))
+const isFunctionWord = (term: string) => FUNCTION_WORDS.has(term) || FUNCTION_CHARS.has(term)
 
 /**
  * 查询里用来匹配的词（去重，不含虚词），汉字另带单字。切不出两字以上的词（单个汉字、单个字母、纯符号、

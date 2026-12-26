@@ -23,6 +23,9 @@ import { scanBrain, type TrustedEntry } from '../src/entries.ts'
 const EVALS = join(import.meta.dir, '../../../evals/knowledge')
 const BRAIN = join(EVALS, 'brain')
 const TIMEOUT = 60_000
+/** 60 道里实测命中的道数：只许涨，涨了就改高。 */
+const TOP5_MIN = 50
+const FIRST_MIN = 44
 
 describe('知识检索的练习题', () => {
   let questions: Question[] = []
@@ -51,10 +54,15 @@ describe('知识检索的练习题', () => {
   })
 
   test(
-    '前 5 条至少 80%，第一条至少 65%，被取代的和看不到的 0 次',
+    '命中不少于实测的道数，被取代的和看不到的 0 次',
     async () => {
       const score = scoreSearch(questions, await askAll(await copy(), questions), facts)
-      if (!score.pass) throw new Error(`练习题退步了\n${searchText(score)}`)
+      const { overall, replaced, invisible } = score
+      const good =
+        overall.top5.hits >= TOP5_MIN &&
+        overall.first.hits >= FIRST_MIN &&
+        replaced.times + invisible.times === 0
+      if (!good) throw new Error(`练习题退步了\n${searchText(score)}`)
     },
     TIMEOUT,
   )
