@@ -7,6 +7,7 @@ import {
   inBotArchive,
   isCanonicalDir,
   skillRootOf,
+  TIER_DIRS,
   treeEntryAllowed,
 } from './paths.ts'
 
@@ -317,6 +318,47 @@ export async function findCommitsMentioning(
       commit,
       parents: parents === '' ? [] : parents.split(' '),
       message: rest.join('\0'),
+    })
+  }
+  return ok(out)
+}
+
+/** 一次提交改了哪些知识文件。 */
+export interface PathChange {
+  commit: string
+  /** 提交时间（毫秒）。 */
+  at: number
+  paths: string[]
+}
+
+/**
+ * 从 `commit` 往回，`since`（`YYYY-MM-DD`，本地日期）当天及以后改过可信条目的提交，新的在前
+ * （add-knowledge-evolution D2"出处变了"）。只沿第一父提交走：合并进来的算合并的那一次。
+ */
+export async function readPathChanges(
+  brainDir: string,
+  commit: string,
+  since: string,
+  opts: GitReadOptions = {},
+): Promise<Result<PathChange[]>> {
+  if (!OBJECT_ID_RE.test(commit)) return fail('usage', 'invalid_arguments', '提交号的写法不对')
+  const from = new Date(`${since}T00:00:00`).getTime() / 1000
+  if (!Number.isInteger(from)) return fail('usage', 'invalid_arguments', '日期的写法不对')
+  if (!isRepoRoot(brainDir)) return gitFailed('仓库')
+  const format = '--format=%x1e%H%x00%ct'
+  const dirs = [TIER_DIRS.norm, TIER_DIRS.internal, TIER_DIRS.skill]
+  const args = ['log', '--first-parent', '-m', '--name-only', '--no-renames', '-z', format]
+  const r = await git(brainDir, [...args, `--since=${from}`, commit, '--', ...dirs], opts)
+  if (r.code !== 0) return gitFailed('历史')
+  const out: PathChange[] = []
+  for (const record of r.stdout.split('\x1e').slice(1)) {
+    const [id, seconds, ...paths] = record.split('\0')
+    if (id === undefined || !OBJECT_ID_RE.test(id) || !/^\d+$/.test(seconds ?? ''))
+      return gitFailed('历史')
+    out.push({
+      commit: id,
+      at: Number(seconds) * 1000,
+      paths: paths.map((p) => p.replace(/^\n/, '')).filter((p) => p !== ''),
     })
   }
   return ok(out)

@@ -29,6 +29,7 @@ import { fieldIssues } from '../ledger/tasks.ts'
 import { kbOutcomeOf } from '../outcomes/present.ts'
 import { confirmRoleRead, currentCaller } from '../principals/caller.ts'
 import { readLimitedJson } from '../server/body.ts'
+import { type MissedLedger, recordMissed } from './missed.ts'
 
 /**
  * 任务绑定的知识读取路由（add-worker-credential-isolation D3；knowledge-access "任务绑定会话经中枢读取"）。
@@ -48,12 +49,13 @@ export interface KbRoutesDeps {
   now?: () => number
   /**
    * `kb_get` 带 `task` 时核任务可见、取建单事件里固定的技能（add-reviewed-knowledge D9）。
-   * 不给时带 `task` 的读取一律 `not_found`。
+   * 不给时带 `task` 的读取一律 `not_found`，搜不到的也不记。
    */
   ledger?: Pick<
     LedgerStore,
     'roleTaskLookup' | 'latestTaskEvent' | 'outcomesOfDecision' | 'talliesOf'
-  >
+  > &
+    MissedLedger
 }
 
 /** 请求体字节上限（先看 Content-Length，再边读边计数）：最长的合法请求也远小于它。 */
@@ -98,7 +100,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
   const route = <S extends z.ZodType, O>(
     schema: S,
     output: z.ZodType,
-    run: (input: z.infer<S>, reader: KbReader) => Promise<Result<O>>,
+    run: (input: z.infer<S>, reader: KbReader, c: Context) => Promise<Result<O>>,
     touchesResearch: (input: z.infer<S>) => boolean = () => false,
   ) => {
     return async (c: Context) => {
@@ -108,7 +110,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
         return errorResponse(c, 'scope_denied', 'kb 读取路由只接受任务绑定令牌和角色凭据')
       const input = await parseBody(c, schema)
       if (!input.ok) return respond(c, input, output)
-      const result = await run(input.data, reader)
+      const result = await run(input.data, reader, c)
       const auth = c.get('auth')
       if (auth?.kind !== 'role' || !touchesResearch(input.data)) return respond(c, result, output)
       const confirmed = await confirmRoleRead(c, auth.principal)
@@ -118,7 +120,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
       if (!fresh.ok) return respond(c, fresh, output)
       if (fresh.data.kind !== 'role')
         return respond(c, fail('failure', 'unauthorized', '未授权'), output)
-      const reread = await run(input.data, kbReaderOfRole(fresh.data.principal))
+      const reread = await run(input.data, kbReaderOfRole(fresh.data.principal), c)
       const again = await confirmRoleRead(c, fresh.data.principal)
       return respond(c, again.ok ? reread : again, output)
     }
@@ -129,7 +131,26 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
     route(
       kbSearchRequest,
       kbSearchOutput,
-      (input, reader) => searchIndex(deps.home, input, reader, { now: new Date(now()) }),
+      async (input, reader, c) => {
+        const at = now()
+        const found = await searchIndex(deps.home, input, reader, { now: new Date(at) })
+        const auth = c.get('auth')
+        const who =
+          auth?.kind === 'task'
+            ? { task: auth.task.task_id }
+            : auth?.kind === 'role'
+              ? { role: auth.principal }
+              : null
+        if (found.ok && who && deps.ledger)
+          await recordMissed(
+            { home: deps.home, ledger: deps.ledger, at },
+            who,
+            reader,
+            input,
+            found.data,
+          )
+        return found
+      },
       (input) => input.research === true,
     ),
   )

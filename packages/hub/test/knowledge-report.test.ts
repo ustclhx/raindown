@@ -24,9 +24,13 @@ afterEach(async () => {
 })
 
 /** 时钟不走：同样的步骤得到只有编号不同的账本。 */
-async function setup() {
+async function setup(afterPrincipalRead?: () => Promise<void>) {
   const clock = stepClock(undefined, 0)
-  const e = await deliveryEnv({ roles: true, clock })
+  const e = await deliveryEnv({
+    roles: true,
+    clock,
+    ...(afterPrincipalRead ? { afterPrincipalRead } : {}),
+  })
   envs.push(e)
   const note = (path: string, workspace: string, title: string) =>
     writeKbFile(e.home, `${path}.md`, internalHeaderOf('note', { workspace, title }))
@@ -188,6 +192,23 @@ describe('交的时候', () => {
 })
 
 describe('读的时候', () => {
+  test('读历史的途中权限变窄：按旧权限取到的不给出', async () => {
+    let e!: Env
+    let narrow = false
+    e = await setup(async () => {
+      if (!narrow) return
+      narrow = false
+      writePrincipal(e.home, 'bot', { workspaces: [WS] })
+    })
+    const t = await take(e)
+    await hand(e, t, { knowledge: { used: [HIDDEN] } })
+    expect(await history(e, t.id, BOTH)).toContain(HIDDEN)
+    narrow = true
+    const during = await e.roleCall(BOTH, 'GET', `/v1/tasks/${t.id}?section=history`)
+    expect(during.body.ok).toBe(false)
+    expect(during.text).not.toContain(HIDDEN)
+  })
+
   test('角色读历史：看得到的条目照给，看不到的整条没有；换了权限马上跟着变', async () => {
     const e = await setup()
     const t = await take(e)

@@ -4,7 +4,8 @@ import { type AutomationRule, expandGoal, ruleDeliverable } from './schema.ts'
 /**
  * 自动化开的任务的合同形状（add-observations-and-triage D14）：目标 = 规则目标填好占位；负责人是使用者本人；
  * 指给规则主人；项目与上下文按 D9 表——分诊在数据源的项目、上下文 `source:<标识>`；审查在原任务的项目、
- * 上下文 `task:<编号>`；定时在规则写明的项目、上下文为空。
+ * 上下文 `task:<编号>`；定时在规则写明的项目、上下文为空，
+ * 条件是知识线索时是那几条线索。
  *
  * 只是构造函数，第 1A 节不建单。建单时中枢照现有合同模式（字符串长度等）再验一遍。
  */
@@ -48,7 +49,11 @@ export function reviewContract(
   }
 }
 
-/** 定时任务：规则写明的项目，上下文为空。 */
-export function scheduleContract(owner: string, rule: RuleOf<'schedule'>): AutomationContract {
-  return { ...base(rule, owner, rule.then.goal, rule.when.workspace), context: [] }
+/** 定时任务：规则写明的项目，上下文是知识线索；没有线索这个条件的为空。 */
+export function scheduleContract(
+  owner: string,
+  rule: RuleOf<'schedule'>,
+  signals: readonly string[] = [],
+): AutomationContract {
+  return { ...base(rule, owner, rule.then.goal, rule.when.workspace), context: [...signals] }
 }

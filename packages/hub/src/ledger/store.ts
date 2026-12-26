@@ -556,6 +556,19 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   roleHeldTasks(
     roleId: string,
   ): { task: TaskView; via: 'claim' | 'expired' | 'assigned'; due_at: string | null }[]
+  /** 指给这个角色、或由它领着的自动化任务里还有没有没结束的（add-knowledge-evolution D2）。 */
+  roleHasAutomationTask(roleId: string): boolean
+  /**
+   * 能算出知识线索的事件（add-knowledge-evolution D2），按先后：这个项目里报了知识问题的结果单、本人的退回
+   * （含带原因的重新排队）、搜不到，以及全部项目里没达标的成效判定（决策现在归哪个项目由调用方看知识库）。
+   */
+  knowledgeSignalEvents(
+    workspace: string,
+  ): EventOf<
+    'task.submitted' | 'task.returned' | 'task.requeued' | 'kb.missed' | 'outcome.judged'
+  >[]
+  /** 这条规则派过的线索和最近一次派出的时间（毫秒）。 */
+  dispatchedSignals(role: string, rule: string): { id: string; at: number }[]
   /** 一轮试单的主任务与诱饵（add-role-claims D13）；没有这一轮时两者都为 null。 */
   trialRun(runId: string): { main: TaskView | null; decoy: TaskView | null }
   /** 指给这个角色、主任务或诱饵还没结束的试单编号（按建立先后）。 */
@@ -3907,6 +3920,48 @@ function createStore(
         const row = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ?`, r.id)
         return row ? [{ task: rowToTask(row), via: r.via, due_at: r.due_at }] : []
       })
+    },
+    roleHasAutomationTask(roleId) {
+      const open = TERMINAL_STATUSES.map(() => '?').join(', ')
+      return (
+        get<{ id: string }>(
+          `SELECT t.id FROM tasks t WHERE t.automation_group IS NOT NULL AND t.status NOT IN (${open})
+             AND (t.assignee = ? OR EXISTS (SELECT 1 FROM task_claims c
+               WHERE c.task_id = t.id AND c.state = 'active' AND c.claimant = ?)) LIMIT 1`,
+          ...TERMINAL_STATUSES,
+          roleId,
+          roleActor(roleId),
+        ) !== undefined
+      )
+    },
+    knowledgeSignalEvents(workspace) {
+      return all<EventRow>(
+        `SELECT * FROM events WHERE
+             (type = 'task.submitted' AND workspace = ?
+               AND json_type(payload_json, '$.knowledge.problems') = 'array')
+             OR (type = 'task.returned' AND workspace = ?)
+             OR (type = 'task.requeued' AND workspace = ?
+               AND json_extract(payload_json, '$.return_reason') IS NOT NULL)
+             OR (type = 'kb.missed' AND workspace = ?)
+             OR (type = 'outcome.judged' AND json_extract(payload_json, '$.verdict') = 'missed')
+           ORDER BY seq`,
+        workspace,
+        workspace,
+        workspace,
+        workspace,
+      ).map(rowToEvent) as ReturnType<LedgerStore['knowledgeSignalEvents']>
+    },
+    dispatchedSignals(role, rule) {
+      return all<{ id: string; ts: string }>(
+        `SELECT s.value AS id, MAX(e.ts) AS ts FROM events e,
+             json_each(e.payload_json, '$.automation.signals') s
+           WHERE e.type = 'task.created'
+             AND json_extract(e.payload_json, '$.automation.role') = ?
+             AND json_extract(e.payload_json, '$.automation.rule') = ?
+           GROUP BY s.value`,
+        role,
+        rule,
+      ).map((r) => ({ id: r.id, at: Date.parse(r.ts) }))
     },
     trialRun(runId) {
       const rows = all<TaskRow>(`${TASK_SELECT} WHERE t.trial_run = ?`, runId).map(rowToTask)

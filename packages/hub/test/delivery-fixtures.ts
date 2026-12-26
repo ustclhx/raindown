@@ -31,6 +31,7 @@ import {
   type TaskServiceOptions,
   workspaceCheckFromHome,
 } from '../src/index.ts'
+import { createKbRoutes } from '../src/kb/index.ts'
 import { catalogueReaderFromHome } from '../src/ledger/catalogue-brief.ts'
 import type { SampleAccess } from '../src/ledger/observation-brief.ts'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
@@ -221,6 +222,7 @@ export async function deliveryEnv(
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
       { path: '/', app: createInboxRoutes(inboxDeps) },
       { path: '/', app: createReportRoutes(reports, () => '08:30') },
+      { path: '/', app: createKbRoutes({ home, ledger: store, now: clock.peek }) },
       // 建议（add-observations-and-triage 第 6 节）：批准走同一个交付服务；网页建议页用同一个服务。
       { path: '/', app: createSuggestionRoutes(suggestions) },
     ],

@@ -13,6 +13,7 @@ import {
   INTERRUPT_FACTOR,
   inWindow,
   judge,
+  KNOWLEDGE_SIGNALS_MAX,
   type KnowledgeSnapshot,
   type KnowledgeSnapshots,
   localDate,
@@ -51,6 +52,13 @@ import type { SampleJudge } from '../data/routes.ts'
 import { hubTaskCreated } from '../delivery/hub-task.ts'
 import { inboxItemCreated } from '../inbox/item.ts'
 import { principalDisplayName } from '../inbox/reactor.ts'
+import {
+  type KnowledgeSignal,
+  knowledgeSignals,
+  readSignalView,
+  type SignalLedger,
+  type SignalView,
+} from '../kb/signals.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { generateTaskId } from '../ledger/tasks.ts'
 import { probeCron } from '../probe/service.ts'
@@ -107,7 +115,8 @@ export interface AutomationDeps {
     | 'latestTaskEvent'
     | 'taskSubmissions'
     | 'taskObservation'
-  >
+  > &
+    SignalLedger
   /** 首次签发固定下来的事实（`principals.evidence`）；还没签发过为 null。 */
   evidence(id: string): { kind: PrincipalKind; reads_external: boolean } | null
   /** 这个角色此刻有没有有效凭据。 */
@@ -135,13 +144,15 @@ export interface Automation {
   readonly rules: ConfigRuleGroup
   /**
    * 定时规则到点（`auto:<角色>:<规则>` 的回调先取快照再调它）；测试直接调用。
-   * `knowledge` 是调用前取好的知识库快照，这里同步现读规则、核对、写账，不再等待。
+   * `knowledge` 是调用前取好的知识库快照，这里同步现读规则、核对、写账，不再等待。`view` 是条件为
+   * `knowledge_signals` 时找线索用的知识库内容（`readSignalView`）；没读到就不开，留给下一次。
    */
   fireSchedule(
     role: string,
     rule: string,
     planned: Date,
     knowledge: KnowledgeSnapshot,
+    view?: SignalView | null,
   ): Result<{ written: number }>
   /** 关掉日期已经过去的受阻条目（`auto:day-over` 的回调）；返回关了几条。 */
   closeDayOver(): number
@@ -666,11 +677,25 @@ export function createAutomation(d: AutomationDeps): Automation {
     }
   }
 
+  /** 规则此刻要看知识线索时读知识库；不看线索的不读，读不到为 null。 */
+  async function takeSignalView(roleId: string, ruleId: string): Promise<SignalView | null> {
+    const wanted = allRules(workspaceRefsSync(d.home)).some(
+      ({ entry, rule }) =>
+        entry.id === roleId && rule.id === ruleId && rule.if.check === 'knowledge_signals',
+    )
+    if (!wanted) return null
+    const view = await readSignalView(d.home, localDate(new Date(d.now())))
+    if (view === null)
+      d.logger?.warn('读不到知识库，这次没有找知识线索', { role: roleId, rule: ruleId })
+    return view
+  }
+
   function fireSchedule(
     roleId: string,
     ruleId: string,
     planned: Date,
     knowledge: KnowledgeSnapshot,
+    view?: SignalView | null,
     expectedCron?: string,
   ): Result<{ written: number }> {
     const at = d.now()
@@ -689,6 +714,15 @@ export function createAutomation(d: AutomationDeps): Automation {
     const group = scheduleGroup(roleId, rule.id, workspace)
     // 分组里有没结束的任务：这次什么也不做、不写账本。
     if (d.ledger.openAutomationTask(group)) return ok({ written: 0 })
+    // 没有这条规则没派过的线索：同样什么也不做。放不进这张任务的不算派过，留给下一次。
+    let signals: KnowledgeSignal[] | undefined
+    if (rule.if.check === 'knowledge_signals' && entry.ok) {
+      if (!view) return ok({ written: 0 })
+      const owner = entry.principal
+      signals = knowledgeSignals(view, d.ledger, { owner, rule: rule.id, workspace, at })
+      if (signals.length === 0) return ok({ written: 0 })
+      signals = signals.slice(0, KNOWLEDGE_SIGNALS_MAX)
+    }
     const r = d.ledger.automationDay(roleId, rule.id, day, since)
     const counts: DayCounts = { ...r, outcomes: new Set(r.outcomes) }
     const ready = readiness(entry, rule, index, workspaces)
@@ -732,7 +766,8 @@ export function createAutomation(d: AutomationDeps): Automation {
         hubTaskCreated(id, {
           workspace,
           goal: rule.then.goal,
-          context: [],
+          context: signals?.map((s) => s.text) ?? [],
+          ...(signals ? { signals: signals.map((s) => s.id) } : {}),
           deliverable: ready.deliverable,
           role: roleId,
           rule: rule.id,
@@ -950,8 +985,9 @@ export function createAutomation(d: AutomationDeps): Automation {
             if (missed) return
             // 先取知识库快照；等待之后 `fireSchedule` 同步现读规则、主人、项目与计数再写账。
             const knowledge = await d.knowledge.take()
+            const view = await takeSignalView(role, rule.id)
             if (d.stopping?.()) return
-            const r = fireSchedule(role, rule.id, planned, knowledge, cron)
+            const r = fireSchedule(role, rule.id, planned, knowledge, view, cron)
             if (!r.ok)
               d.logger?.warn('定时规则没有记下', { role, rule: rule.id, code: r.error.code })
           },
