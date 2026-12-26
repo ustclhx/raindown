@@ -20,10 +20,12 @@ import {
   ok,
   type Principal,
   publicTaskKnowledge,
+  type ReportKnowledge,
   raindownPaths,
   removeResearch,
   renderDailyReport,
   renderManagedBlock,
+  reportPatrolOf,
   suggestionCreatedPayload,
   suggestionDigest,
   taskKnowledgeOf,
@@ -1244,8 +1246,8 @@ describe('日报里外部调研只出现计数', () => {
     expect([withIt.leaked, without.leaked]).toEqual([NO_LEAK, NO_LEAK])
     // 两份都有知识一节，确实跑了巡检（断链与过期都在）。
     expect([
-      without.report.knowledge?.counts.broken_link,
-      without.report.knowledge?.counts.stale,
+      reportPatrolOf(without.report)?.counts.broken_link,
+      reportPatrolOf(without.report)?.counts.stale,
     ]).toEqual([1, 1])
   })
 
@@ -1253,8 +1255,8 @@ describe('日报里外部调研只出现计数', () => {
     const without = await run('none')
     const expired = await run('expired')
     expect(expired.planted).toBe(true)
-    expect(expired.report.knowledge?.counts.research_expired).toBe(1)
-    const k = expired.report.knowledge as NonNullable<DailyReport['knowledge']>
+    expect(reportPatrolOf(expired.report)?.counts.research_expired).toBe(1)
+    const k = reportPatrolOf(expired.report) as ReportKnowledge
     const normalized = {
       ...expired.report,
       knowledge: { ...k, counts: { ...k.counts, research_expired: 0 } },

@@ -1,0 +1,103 @@
+{
+  "$id": "https://raindown.local/schemas/events/knowledge.auto_apply.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "账本序号，单调递增"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+    },
+    "type": {
+      "type": "string",
+      "const": "knowledge.auto_apply"
+    },
+    "actor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+    },
+    "payload": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "on"
+            },
+            "by": {
+              "type": "string",
+              "const": "user"
+            }
+          },
+          "required": [
+            "state",
+            "by"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "off"
+            },
+            "by": {
+              "type": "string",
+              "const": "user"
+            }
+          },
+          "required": [
+            "state",
+            "by"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "off"
+            },
+            "by": {
+              "type": "string",
+              "const": "hub"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "description": "停用的原因"
+            }
+          },
+          "required": [
+            "state",
+            "by",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "自动生效的开启与停用；只有本人能开启，没有这种事件时是试判"
+    }
+  },
+  "required": [
+    "seq",
+    "ts",
+    "type",
+    "actor",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "title": "knowledge.auto_apply"
+}

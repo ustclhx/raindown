@@ -77,6 +77,21 @@ const checkResults = [
   },
 ]
 
+const sg = 'sg-0123456789ab'
+const hex = 'a'.repeat(64)
+const missed = {
+  reader: 'role:curator',
+  workspace: 'ws/demo',
+  query: '发票抬头怎么改',
+  day: '2026-12-27',
+}
+const kbEffect = {
+  kind: 'kb_diff',
+  path: 'internal/note',
+  commit: 'c'.repeat(40),
+  after_digest: hex,
+}
+
 /** 每种事件一个合法样例（只写 type 之外的信封字段与载荷）与一个非法样例。 */
 const samples: Record<
   EventType,
@@ -450,6 +465,38 @@ const samples: Record<
     invalid: {
       payload: { record: 'oc-0123456789ab', verdict: 'met', judged_on: '2026-12-23' },
     },
+  },
+  // 知识演进的 6 种事件（add-knowledge-evolution D8）：开关全局，其余项目作用域。
+  'kb.missed': {
+    valid: { workspace: 'ws/demo', payload: missed },
+    invalid: { workspace: 'ws/demo', payload: { ...missed, reader: 'user' } },
+  },
+  'suggestion.auto_approved': {
+    valid: { workspace: 'ws/demo', payload: { id: sg, fingerprint: hex, effect: kbEffect } },
+    invalid: {
+      workspace: 'ws/demo',
+      payload: {
+        id: sg,
+        fingerprint: hex,
+        effect: { kind: 'task', task: 't_1', readonly: false },
+      },
+    },
+  },
+  'suggestion.judged': {
+    valid: { workspace: 'ws/demo', payload: { id: sg, counted: true, verdict: 'wrong' } },
+    invalid: { workspace: 'ws/demo', payload: { id: sg, counted: true, verdict: 'not_needed' } },
+  },
+  'suggestion.reverted': {
+    valid: { workspace: 'ws/demo', payload: { id: sg, kind: 'wrong', note: '数字写错了' } },
+    invalid: { workspace: 'ws/demo', payload: { id: sg, kind: 'right' } },
+  },
+  'suggestion.restored': {
+    valid: { workspace: 'ws/demo', payload: { id: sg, restored: true, commit: 'c'.repeat(40) } },
+    invalid: { workspace: 'ws/demo', payload: { id: sg, restored: false } },
+  },
+  'knowledge.auto_apply': {
+    valid: { payload: { state: 'on', by: 'user' } },
+    invalid: { payload: { state: 'on', by: 'hub' } },
   },
 }
 

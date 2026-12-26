@@ -8,11 +8,14 @@ import {
   INBOX_NOTE_MAX,
   INBOX_PUSH_REASON_MAX,
   INBOX_TITLE_MAX,
+  KB_MISSED_QUERY_MAX,
+  KNOWLEDGE_NOTE_MAX,
   PROTOCOL_MESSAGE_MAX,
   redactKnownSecrets,
   redactSecrets,
   redactThenClip,
   SUBMISSION_SUMMARY_MAX,
+  SUGGESTION_REJECT_REASON_MAX,
   TEXT_FIELD_MAX_LENGTH,
 } from '@raindown/core'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -94,11 +97,14 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   'inbox.pushed': [['reason']],
   // 交付任务（add-delivery-tasks D10）：结论与文本字段、退回原因、签收备注是自由文本。
   // 选项、证据、键等结构化值不在这里：含密钥时交付服务在写入前就拒收，名单替换不会改动它们。
-  'task.submitted': [['summary'], ['fields', '*', 'text']],
+  'task.submitted': [['summary'], ['fields', '*', 'text'], ['knowledge', 'problems', '*', 'note']],
   'task.returned': [['reason']],
   'task.accepted': [['note']],
   // 换手留言（add-role-claims D17）：接手的人会在任务说明里看到。
   'task.handed_off': [['note']],
+  // 知识演进（add-knowledge-evolution D2、D7）：检索的原话、退回的理由。
+  'kb.missed': [['query']],
+  'suggestion.reverted': [['note']],
 }
 
 /**
@@ -136,10 +142,16 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
   'inbox.item_updated': { title: INBOX_TITLE_MAX, body: INBOX_BODY_MAX },
   'inbox.item_closed': { note: INBOX_NOTE_MAX },
   'inbox.pushed': { reason: INBOX_PUSH_REASON_MAX },
-  'task.submitted': { summary: SUBMISSION_SUMMARY_MAX, 'fields.*.text': TEXT_FIELD_MAX_LENGTH },
+  'task.submitted': {
+    summary: SUBMISSION_SUMMARY_MAX,
+    'fields.*.text': TEXT_FIELD_MAX_LENGTH,
+    'knowledge.problems.*.note': KNOWLEDGE_NOTE_MAX,
+  },
   'task.returned': { reason: DECISION_TEXT_MAX },
   'task.accepted': { note: DECISION_TEXT_MAX },
   'task.handed_off': { note: HANDOFF_NOTE_MAX },
+  'kb.missed': { query: KB_MISSED_QUERY_MAX },
+  'suggestion.reverted': { note: SUGGESTION_REJECT_REASON_MAX },
 }
 
 function mapPath(value: unknown, path: FieldPath, fn: (s: string) => string): unknown {
@@ -171,7 +183,7 @@ export const knownSecretMatcher = (extra?: (text: string) => string) => {
 }
 
 /**
- * 交付任务的自由文本（D10）与它们的 schema 一样按 Unicode 码点限长：按 UTF-16 单元截断会把
+ * 交付任务与知识演进的自由文本（D10）与它们的 schema 一样按 Unicode 码点限长：按 UTF-16 单元截断会把
  * 合法的表情、生僻字文本截短，还可能切断一个字符。
  */
 const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
@@ -180,6 +192,8 @@ const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
   'task.accepted',
   'task.handed_off',
   'task.requeued',
+  'kb.missed',
+  'suggestion.reverted',
 ])
 
 /** 按码点截到 max 个字符以内（不切断字符）；未超限时原样返回。 */

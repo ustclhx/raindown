@@ -645,98 +645,485 @@
           "type": "boolean"
         },
         "knowledge": {
-          "description": "知识一节；知识库读不到（没有目录、不是仓库、还没有提交）时没有",
-          "type": "object",
-          "properties": {
-            "counts": {
+          "description": "知识一节；知识库读不到（没有目录、不是仓库、还没有提交）时没有巡检计数",
+          "anyOf": [
+            {
               "type": "object",
               "properties": {
-                "invalid": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "invalid": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "legacy": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "norm_too_long": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "broken_link": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "no_source": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "stale": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "orphan": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "research_expired": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "invalid",
+                    "legacy",
+                    "norm_too_long",
+                    "broken_link",
+                    "no_source",
+                    "stale",
+                    "orphan",
+                    "research_expired"
+                  ],
+                  "additionalProperties": false,
+                  "description": "每类问题的条数"
                 },
-                "legacy": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
+                "keys": {
+                  "maxItems": 500,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{12}$",
+                    "description": "巡检问题的摘要（类、标识、目标的 sha256 前 12 位）"
+                  },
+                  "description": "要提醒的几类按巡检的稳定顺序排的 key，最多 500 个"
                 },
-                "norm_too_long": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
+                "truncated": {
+                  "type": "boolean",
+                  "description": "要提醒的问题超过 500 个，keys 没列全"
                 },
-                "broken_link": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
+                "new": {
+                  "maxItems": 50,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{12}$",
+                    "description": "巡检问题的摘要（类、标识、目标的 sha256 前 12 位）"
+                  },
+                  "description": "这次有、此前最近一份有知识统计的日报没有的 key（最多 50 个）；两份里任一份没列全时为空"
                 },
-                "no_source": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "stale": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "orphan": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "research_expired": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
+                "auto": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "applied": {
+                          "type": "object",
+                          "properties": {
+                            "count": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "suggestions": {
+                              "maxItems": 10,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^sg-[0-9a-f]{12}$",
+                                "description": "建议编号，由中枢在提建议时生成"
+                              }
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "suggestions"
+                          ],
+                          "additionalProperties": false,
+                          "description": "这一天自动生效的条数与建议编号；标题在显示时按编号取"
+                        },
+                        "reverted": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "这一天被退回几条"
+                        },
+                        "stopped": {
+                          "description": "这一天被中枢停用时：停用前最近 30 天自动生效几条、内容有误几条",
+                          "type": "object",
+                          "properties": {
+                            "applied": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "wrong": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "applied",
+                            "wrong"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "state": {
+                          "type": "string",
+                          "const": "trial"
+                        },
+                        "judged": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "判了几条"
+                        },
+                        "wrong": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "其中内容有误几条"
+                        },
+                        "missing": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "还差几条判满"
+                        },
+                        "ready": {
+                          "description": "这一天刚达标，可以开启了",
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "applied",
+                        "reverted",
+                        "state",
+                        "judged",
+                        "wrong",
+                        "missing"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "applied": {
+                          "type": "object",
+                          "properties": {
+                            "count": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "suggestions": {
+                              "maxItems": 10,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^sg-[0-9a-f]{12}$",
+                                "description": "建议编号，由中枢在提建议时生成"
+                              }
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "suggestions"
+                          ],
+                          "additionalProperties": false,
+                          "description": "这一天自动生效的条数与建议编号；标题在显示时按编号取"
+                        },
+                        "reverted": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "这一天被退回几条"
+                        },
+                        "stopped": {
+                          "description": "这一天被中枢停用时：停用前最近 30 天自动生效几条、内容有误几条",
+                          "type": "object",
+                          "properties": {
+                            "applied": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "wrong": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "applied",
+                            "wrong"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "state": {
+                          "type": "string",
+                          "const": "on"
+                        },
+                        "recent": {
+                          "type": "object",
+                          "properties": {
+                            "applied": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "wrong": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "applied",
+                            "wrong"
+                          ],
+                          "additionalProperties": false,
+                          "description": "最近 30 天自动生效几条、内容有误几条"
+                        }
+                      },
+                      "required": [
+                        "applied",
+                        "reverted",
+                        "state",
+                        "recent"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "自动生效的知识修改：来自账本，知识库巡检失败时照写"
                 }
               },
               "required": [
-                "invalid",
-                "legacy",
-                "norm_too_long",
-                "broken_link",
-                "no_source",
-                "stale",
-                "orphan",
-                "research_expired"
+                "counts",
+                "keys",
+                "truncated",
+                "new"
               ],
-              "additionalProperties": false,
-              "description": "每类问题的条数"
+              "additionalProperties": false
             },
-            "keys": {
-              "maxItems": 500,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{12}$",
-                "description": "巡检问题的摘要（类、标识、目标的 sha256 前 12 位）"
+            {
+              "type": "object",
+              "properties": {
+                "auto": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "applied": {
+                          "type": "object",
+                          "properties": {
+                            "count": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "suggestions": {
+                              "maxItems": 10,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^sg-[0-9a-f]{12}$",
+                                "description": "建议编号，由中枢在提建议时生成"
+                              }
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "suggestions"
+                          ],
+                          "additionalProperties": false,
+                          "description": "这一天自动生效的条数与建议编号；标题在显示时按编号取"
+                        },
+                        "reverted": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "这一天被退回几条"
+                        },
+                        "stopped": {
+                          "description": "这一天被中枢停用时：停用前最近 30 天自动生效几条、内容有误几条",
+                          "type": "object",
+                          "properties": {
+                            "applied": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "wrong": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "applied",
+                            "wrong"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "state": {
+                          "type": "string",
+                          "const": "trial"
+                        },
+                        "judged": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "判了几条"
+                        },
+                        "wrong": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "其中内容有误几条"
+                        },
+                        "missing": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "还差几条判满"
+                        },
+                        "ready": {
+                          "description": "这一天刚达标，可以开启了",
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "applied",
+                        "reverted",
+                        "state",
+                        "judged",
+                        "wrong",
+                        "missing"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "applied": {
+                          "type": "object",
+                          "properties": {
+                            "count": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "suggestions": {
+                              "maxItems": 10,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "pattern": "^sg-[0-9a-f]{12}$",
+                                "description": "建议编号，由中枢在提建议时生成"
+                              }
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "suggestions"
+                          ],
+                          "additionalProperties": false,
+                          "description": "这一天自动生效的条数与建议编号；标题在显示时按编号取"
+                        },
+                        "reverted": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "这一天被退回几条"
+                        },
+                        "stopped": {
+                          "description": "这一天被中枢停用时：停用前最近 30 天自动生效几条、内容有误几条",
+                          "type": "object",
+                          "properties": {
+                            "applied": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "wrong": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "applied",
+                            "wrong"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "state": {
+                          "type": "string",
+                          "const": "on"
+                        },
+                        "recent": {
+                          "type": "object",
+                          "properties": {
+                            "applied": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "wrong": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "applied",
+                            "wrong"
+                          ],
+                          "additionalProperties": false,
+                          "description": "最近 30 天自动生效几条、内容有误几条"
+                        }
+                      },
+                      "required": [
+                        "applied",
+                        "reverted",
+                        "state",
+                        "recent"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "description": "自动生效的知识修改：来自账本，知识库巡检失败时照写"
+                }
               },
-              "description": "要提醒的几类按巡检的稳定顺序排的 key，最多 500 个"
-            },
-            "truncated": {
-              "type": "boolean",
-              "description": "要提醒的问题超过 500 个，keys 没列全"
-            },
-            "new": {
-              "maxItems": 50,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{12}$",
-                "description": "巡检问题的摘要（类、标识、目标的 sha256 前 12 位）"
-              },
-              "description": "这次有、此前最近一份有知识统计的日报没有的 key（最多 50 个）；两份里任一份没列全时为空"
+              "required": [
+                "auto"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "counts",
-            "keys",
-            "truncated",
-            "new"
-          ],
-          "additionalProperties": false
+          ]
         },
         "bots": {
           "description": "bot 的存档一节；没有登记 bot 时没有",

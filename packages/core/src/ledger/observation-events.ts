@@ -25,6 +25,7 @@ import {
 } from '../suggestions/schema.ts'
 import { taskId, timestamp } from './common.ts'
 import { submissionId } from './delivery.ts'
+import { dispatchedSignals, reportKnowledgeAuto } from './knowledge-events.ts'
 import { reportOutcomes } from './outcome-events.ts'
 import { REPORT_GAPS_MAX } from './report-limits.ts'
 
@@ -334,7 +335,7 @@ const patrolIssueKey = z
   .regex(/^[0-9a-f]{12}$/, '应为 12 位小写十六进制')
   .meta({ description: '巡检问题的摘要（类、标识、目标的 sha256 前 12 位）' })
 
-export const reportKnowledge = z.strictObject({
+const reportPatrol = z.strictObject({
   counts: z
     .strictObject(
       Object.fromEntries(PATROL_KINDS.map((k) => [k, count])) as Record<PatrolKind, typeof count>,
@@ -349,7 +350,23 @@ export const reportKnowledge = z.strictObject({
     description:
       '这次有、此前最近一份有知识统计的日报没有的 key（最多 50 个）；两份里任一份没列全时为空',
   }),
+  auto: reportKnowledgeAuto.optional(),
 })
+
+/** 知识一节：巡检计数，可带自动生效的情况；巡检失败时只有后者（add-knowledge-evolution D9）。 */
+export const reportKnowledge = z.union([
+  reportPatrol,
+  z.strictObject({ auto: reportKnowledgeAuto }),
+])
+/** 有巡检计数的知识一节。 */
+export type ReportKnowledge = z.infer<typeof reportPatrol>
+
+/** 这份日报的巡检计数；没有知识一节，或巡检失败、只有自动生效的情况时为 null。 */
+export function reportPatrolOf(r: {
+  knowledge?: z.infer<typeof reportKnowledge> | undefined
+}): ReportKnowledge | null {
+  return r.knowledge !== undefined && 'counts' in r.knowledge ? r.knowledge : null
+}
 
 /**
  * 日报的"bot 的存档"一节（add-bot-archive D7）：`keys` 是要留意的全部异常，用来和下一份比，
@@ -407,9 +424,9 @@ export const reportDailyPayload = z
       .array(z.enum(REPORT_ATTENTION_REASONS))
       .max(REPORT_ATTENTION_REASONS.length),
     insufficient: z.boolean(),
-    knowledge: reportKnowledge
-      .optional()
-      .meta({ description: '知识一节；知识库读不到（没有目录、不是仓库、还没有提交）时没有' }),
+    knowledge: reportKnowledge.optional().meta({
+      description: '知识一节；知识库读不到（没有目录、不是仓库、还没有提交）时没有巡检计数',
+    }),
     bots: reportBots.optional().meta({ description: 'bot 的存档一节；没有登记 bot 时没有' }),
     progress: reportProgress
       .optional()
@@ -450,9 +467,9 @@ function botsProblem(r: z.infer<typeof reportDailyPayload>): string | null {
 }
 
 function knowledgeProblem(r: z.infer<typeof reportDailyPayload>): string | null {
-  const k = r.knowledge
+  const k = reportPatrolOf(r)
   const flagged = r.attention_reasons.includes('knowledge_new')
-  if (k === undefined) return flagged ? '没有知识一节时不能以"知识库有新问题"提醒' : null
+  if (k === null) return flagged ? '没有巡检计数时不能以"知识库有新问题"提醒' : null
   const alerts = KNOWLEDGE_ALERT_KINDS.reduce((n, kind) => n + k.counts[kind], 0)
   const keys = new Set(k.keys)
   if (keys.size !== k.keys.length || new Set(k.new).size !== k.new.length) return 'key 不能重复'
@@ -545,6 +562,7 @@ export const automationMark = z.strictObject({
   open: z.enum(RULE_OPENS),
   group: z.string().min(1).max(300),
   cond: z.string().regex(COND_DIGEST_RE),
+  signals: dispatchedSignals.optional(),
 })
 
 export const reviewOf = z.strictObject({ task: taskId, submission_id: submissionId })

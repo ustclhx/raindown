@@ -42,10 +42,16 @@ import {
   platformAnswer,
   SUBMISSION_SUMMARY_MAX,
   submissionId,
+  submissionKnowledge,
   TRIAL_FINISH_REASONS,
   TRIAL_STEPS,
 } from './delivery.ts'
 import { isolationProbeReport } from './isolation-probe.ts'
+import {
+  isKnowledgeEventType,
+  KNOWLEDGE_EVENT_PAYLOADS,
+  KNOWLEDGE_EVENT_SCOPES,
+} from './knowledge-events.ts'
 import {
   OBSERVATION_EVENT_PAYLOADS,
   OBSERVATION_EVENT_SCOPES,
@@ -251,6 +257,7 @@ export const eventPayloads = {
       .array(normalizedField)
       .meta({ description: '按固定副本字段顺序规范化的结果单字段，没填的不出现' }),
     deliverable_version: deliverableVersionSchema,
+    knowledge: submissionKnowledge.optional(),
     ...PROVENANCE_EXTENSION,
   }),
   'task.checked': z.strictObject({
@@ -679,6 +686,8 @@ export const eventPayloads = {
   ...OBSERVATION_EVENT_PAYLOADS,
   // 决策成效的 3 种事件（add-decision-outcomes D7）：载荷定义在 outcome-events.ts。
   ...OUTCOME_EVENT_PAYLOADS,
+  // 知识演进的 6 种事件（add-knowledge-evolution D8）：载荷定义在 knowledge-events.ts。
+  ...KNOWLEDGE_EVENT_PAYLOADS,
 } as const
 
 export type EventType = keyof typeof eventPayloads
@@ -760,6 +769,7 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'pr.dispatched': 'workspace',
   ...OBSERVATION_EVENT_SCOPES,
   ...OUTCOME_EVENT_SCOPES,
+  ...KNOWLEDGE_EVENT_SCOPES,
 }
 
 const scopeShape = (scope: Scope) =>
@@ -770,7 +780,7 @@ const scopeShape = (scope: Scope) =>
       : { workspace: workspaceRef.optional(), task_id: taskId.optional() }
 
 /**
- * 新事件（add-observations-and-triage D17；add-decision-outcomes D7）的信封按作用域收紧：项目作用域不带任务编号，全局不带任何标识。
+ * 新事件（add-observations-and-triage D17；add-decision-outcomes D7；add-knowledge-evolution D8）的信封按作用域收紧：项目作用域不带任务编号，全局不带任何标识。
  * 旧事件的写法（项目作用域可带任务编号、全局可带两种标识）不变。
  */
 const strictScopeShape = (scope: Scope) =>
@@ -782,9 +792,9 @@ const strictScopeShape = (scope: Scope) =>
 
 const isObservationEventType = (type: EventType): type is ObservationEventType =>
   Object.hasOwn(OBSERVATION_EVENT_SCOPES, type)
-/** 信封按作用域严格收紧的事件：监测与分诊、决策成效两批新事件。 */
-const isStrictScopeType = (type: EventType) =>
-  isObservationEventType(type) || isOutcomeEventType(type)
+/** 信封按作用域严格收紧、重放时也严格解析的事件：监测与分诊、决策成效、知识演进三批新事件。 */
+export const isStrictScopeType = (type: EventType) =>
+  isObservationEventType(type) || isOutcomeEventType(type) || isKnowledgeEventType(type)
 
 const seq = z.number().int().min(1).meta({ description: '账本序号，单调递增' })
 
@@ -878,6 +888,8 @@ export const TASK_EVENT_RULES: Readonly<
       | `suggestion.${string}`
       | `report.${string}`
       | `outcome.${string}`
+      | `kb.${string}`
+      | `knowledge.${string}`
     >,
     TransitionRule
   >

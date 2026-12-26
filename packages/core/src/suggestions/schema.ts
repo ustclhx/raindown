@@ -126,6 +126,27 @@ export const kbDiffSuggestionContent = z
   .meta({ description: '一份知识差异：把一个文件从基线改成这份全文' })
 export type KbDiffContent = z.infer<typeof kbDiffSuggestionContent>
 
+export const KB_LANE_REASONS_MAX = 20
+
+/**
+ * 一份知识差异按规则能不能自动生效（add-knowledge-evolution D4）：提出时由中枢判定并随建议入账。
+ * 不进内容摘要与批准指纹；没有它的旧记录一律按要本人批。
+ */
+export const kbLane = z
+  .discriminatedUnion('auto', [
+    z.strictObject({ auto: z.literal(true) }),
+    z.strictObject({
+      auto: z.literal(false),
+      reasons: z
+        .array(z.string().regex(/^[a-z_]+$/, '原因应为小写字母和下划线的固定代码'))
+        .min(1)
+        .max(KB_LANE_REASONS_MAX)
+        .meta({ description: '要本人批的原因代码' }),
+    }),
+  ])
+  .meta({ description: '按规则能不能自动生效；只由中枢写' })
+export type KbLane = z.infer<typeof kbLane>
+
 /** 建议的公共外层（提、看、批对所有 kind 都一样）。 */
 export const suggestionCommonShape = {
   id: suggestionId,
@@ -164,6 +185,7 @@ export const SUGGESTION_CONTENTS = [
       ...suggestionCommonShape,
       kind: z.literal('kb_diff'),
       kb_diff: kbDiffSuggestionContent,
+      lane: kbLane.optional(),
     })
     .superRefine((s, ctx) => {
       // 中枢填：`touches` 是按级的单元素数组，`target` 是目标路径（D5）。
@@ -190,6 +212,15 @@ export type SuggestionKind = SuggestionCreated['kind']
 
 // ---------- 批准的效果（按 kind 区分） ----------
 
+const commitId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, '应为提交号')
+
+const kbDiffEffect = z.strictObject({
+  kind: z.literal('kb_diff'),
+  path: kbDiffPath,
+  commit: commitId.meta({ description: '写进 brain 的那次提交（带批准标记行）' }),
+  after_digest: sha256Hex.meta({ description: '写进去的文件内容的 sha256' }),
+})
+
 /** 每种 kind 批准后的效果；任务编号只在 `kind: task` 里。 */
 export const SUGGESTION_EFFECTS = [
   z.strictObject({
@@ -197,15 +228,7 @@ export const SUGGESTION_EFFECTS = [
     task: taskId.meta({ description: '批准时同批建出的任务' }),
     readonly: z.boolean().meta({ description: '建出的任务是否只读' }),
   }),
-  z.strictObject({
-    kind: z.literal('kb_diff'),
-    path: kbDiffPath,
-    commit: z
-      .string()
-      .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, '应为提交号')
-      .meta({ description: '写进 brain 的那次提交（带批准标记行）' }),
-    after_digest: sha256Hex.meta({ description: '写进去的文件内容的 sha256' }),
-  }),
+  kbDiffEffect,
 ] as const
 
 export const suggestionEffect = z
@@ -239,16 +262,80 @@ export const suggestionSupersededPayload = z
   })
   .meta({ description: '提议的角色用新建议取代了旧的' })
 
+// ---------- 知识差异的自动生效、判断与退回（add-knowledge-evolution D5–D8） ----------
+
+export const suggestionAutoApprovedPayload = z
+  .strictObject({
+    id: suggestionId,
+    fingerprint: sha256Hex.meta({ description: '中枢写入时这份差异的指纹' }),
+    effect: kbDiffEffect,
+  })
+  .meta({ description: '一份知识差异查过后由中枢自动生效，没有经过本人确认' })
+
+/** 本人裁决一份可以自动生效的差异时的判断：算对、内容有误、不需要。 */
+export const SUGGESTION_VERDICTS = ['right', 'wrong', 'not_needed'] as const
+export type SuggestionVerdict = (typeof SUGGESTION_VERDICTS)[number]
+
+export const suggestionJudgedPayload = z
+  .strictObject({
+    id: suggestionId,
+    counted: z.boolean().meta({ description: '算不算试判的样本：裁决当时定下，之后不重算' }),
+    verdict: z
+      .enum(SUGGESTION_VERDICTS)
+      .meta({ description: 'right 批准了；wrong 驳回，内容有误；not_needed 驳回，不需要' }),
+  })
+  .refine((j) => !(j.counted && j.verdict === 'not_needed'), {
+    message: '以"不需要"驳回的不算样本',
+    path: ['counted'],
+  })
+  .meta({ description: '本人裁决时对"能不能自动生效"的判断，紧跟在批准或驳回后面' })
+
+/** 退回时选的原因。 */
+export const SUGGESTION_REVERT_KINDS = ['wrong', 'not_needed'] as const
+export type SuggestionRevertKind = (typeof SUGGESTION_REVERT_KINDS)[number]
+
+export const suggestionRevertedPayload = z
+  .strictObject({
+    id: suggestionId,
+    kind: z
+      .enum(SUGGESTION_REVERT_KINDS)
+      .meta({ description: 'wrong 内容有误；not_needed 不需要' }),
+    note: textBetween(1, SUGGESTION_REJECT_REASON_MAX, '退回理由').optional(),
+  })
+  .meta({ description: '本人退回一份已生效的知识差异；先记判断，再动文件' })
+
+/** 没能恢复的说明最多几个字。 */
+export const SUGGESTION_RESTORE_REASON_MAX = 1000
+
+export const suggestionRestoredPayload = z
+  .discriminatedUnion('restored', [
+    z.strictObject({
+      id: suggestionId,
+      restored: z.literal(true),
+      commit: commitId.meta({ description: '恢复文件的那次提交' }),
+    }),
+    z.strictObject({
+      id: suggestionId,
+      restored: z.literal(false),
+      reason: textBetween(1, SUGGESTION_RESTORE_REASON_MAX, '没恢复的原因').meta({
+        description: '为什么没恢复、去哪里改',
+      }),
+    }),
+  ])
+  .meta({ description: '退回之后文件恢复了没有；每份退回只有一条' })
+
 // ---------- 内容摘要与指纹 ----------
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
-/** 建议的内容摘要（D13）：除编号、`digest` 与来源标记外的全部入账内容（已脱敏）的规范 JSON 的 SHA-256。 */
+/** 建议的内容摘要（D13）：除编号、`digest`、来源标记与中枢判的 `lane` 外的全部入账内容（已脱敏）的规范 JSON 的 SHA-256。 */
 export function suggestionDigest(
   s: Omit<SuggestionCreated, 'id' | 'digest' | 'provenance'> &
-    Partial<Pick<SuggestionCreated, 'id' | 'digest' | 'provenance'>>,
+    Partial<Pick<SuggestionCreated, 'id' | 'digest' | 'provenance'>> & {
+      lane?: KbLane | undefined
+    },
 ): string {
-  const { id: _id, digest: _digest, provenance: _provenance, ...content } = s
+  const { id: _id, digest: _digest, provenance: _provenance, lane: _lane, ...content } = s
   return sha256(canonicalJson(content))
 }
 

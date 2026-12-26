@@ -19,7 +19,6 @@ import type {
   reportBots,
   reportCounts,
   reportDailyPayload,
-  reportKnowledge,
   reportOther,
   reportSource,
   reportTasks,
@@ -31,6 +30,8 @@ import {
   REPORT_GAPS_MAX,
   REPORT_KNOWLEDGE_KEYS_MAX,
   REPORT_KNOWLEDGE_NEW_MAX,
+  type ReportKnowledge,
+  reportPatrolOf,
 } from '../ledger/observation-events.ts'
 import type { reportTaskQuestion } from '../ledger/observation-protocol.ts'
 import type { ReportOutcomeRow } from '../ledger/outcome-events.ts'
@@ -56,7 +57,6 @@ import { INTERRUPT_FACTOR } from '../sources/status.ts'
 export type DailyReport = z.infer<typeof reportDailyPayload>
 export type DailyReportSource = z.infer<typeof reportSource>
 export type ReportCounts = z.infer<typeof reportCounts>
-export type ReportKnowledge = z.infer<typeof reportKnowledge>
 export type ReportBots = z.infer<typeof reportBots>
 export type ReportBotsRead = Extract<ReportBots, { read: true }>
 export type ReportBotAlert = z.infer<typeof reportBotAlert>
@@ -809,11 +809,11 @@ export const REPORT_KNOWLEDGE_PATROL_TEXT =
 export const REPORT_KNOWLEDGE_TRUNCATED_TEXT = `知识库问题超过 ${REPORT_KNOWLEDGE_KEYS_MAX} 条，没列全，请到知识页看。`
 
 /**
- * 知识一节的一行（D12）；没有知识一节时为 null。只写各类的条数，不写是哪些条目：具体的到知识页"需要整理"看。
+ * 知识一节的一行（D12）；没有巡检计数时为 null。只写各类的条数，不写是哪些条目：具体的到知识页"需要整理"看。
  */
 export function reportKnowledgeLine(r: DailyReport): string | null {
-  const k = r.knowledge
-  if (k === undefined) return null
+  const k = reportPatrolOf(r)
+  if (k === null) return null
   const parts = PATROL_KINDS.filter((kind) => k.counts[kind] > 0).map(
     (kind) => `${KNOWLEDGE_KIND_TEXT[kind]} ${k.counts[kind]} 处`,
   )
