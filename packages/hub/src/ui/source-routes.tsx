@@ -117,7 +117,10 @@ export interface SourcePagesDeps {
   registeredSecrets: RegisteredSecrets
   now: () => number
   /** 日报（第 8 节）：已入账的某天、最近一天、今天到此刻。没接上时不显示日报入口。 */
-  reports?: Pick<DailyReports, 'stored' | 'latest' | 'today' | 'taskTitles' | 'taskQuestions'>
+  reports?: Pick<
+    DailyReports,
+    'stored' | 'latest' | 'today' | 'taskTitles' | 'taskQuestions' | 'knowledgeChanges'
+  >
   /** 每天算日报的钟点 `HH:MM`；没给按缺省 08:30。 */
   reportTime?: () => string
   /** 决策成效（add-decision-outcomes 第 7 节）：项目页顶部与日报页的成效一节。没接上时不显示。 */
@@ -793,6 +796,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
             names,
             titles: new Map(Object.entries(reports.taskTitles(report))),
             questions: new Map(Object.entries(reports.taskQuestions(report))),
+            changes: new Map(Object.entries(await reports.knowledgeChanges(report))),
             outcomes: report?.outcomes
               ? (deps.outcomes?.report(report.outcomes.map((o) => o.record)) ?? new Map())
               : new Map(),

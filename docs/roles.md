@@ -14,7 +14,7 @@
 | 名字 | 给你看的，最多 40 个字 |
 | 类别 | **人带着的 agent**（`human`）：你坐在旁边用它，它交的结果单会写明"代你交"；**自动化**（`automated`）：没人盯着，自己跑 |
 | 项目 | 它能进哪些项目（`ws/<名字>`）。进不去的项目里的任务，对它来说就是不存在 |
-| 另开的能力 | 默认没有。可以开：建任务（`task_create`）、提建议（`task_propose`，由你批准后才建任务，见 [suggestions.md](suggestions.md)）、往数据源写数据（`data_put`）、查数据源的数据（`data_query`）、提知识修改（`kb_propose`，由你看过完整差异批准后才写进知识库）、写外部调研（`kb_research`，只能给能读外部内容的角色开）；写和查还要数据源那边允许，见 [data-sources.md](data-sources.md)；后两项见 [knowledge.md](knowledge.md) |
+| 另开的能力 | 默认没有。可以开：建任务（`task_create`）、提建议（`task_propose`，由你批准后才建任务，见 [suggestions.md](suggestions.md)）、往数据源写数据（`data_put`）、查数据源的数据（`data_query`）、提知识修改（`kb_propose`，由你看过完整差异再批准；开启自动生效后，一部分新笔记和文末补充不用批）、写外部调研（`kb_research`，只能给能读外部内容的角色开）；写和查还要数据源那边允许，见 [data-sources.md](data-sources.md)；后两项见 [knowledge.md](knowledge.md) |
 | 领取时长 | 领一张任务后给它多久（5 分钟到 7 天，缺省 120 分钟） |
 | 能读外部内容 | 默认不能。用命令行建角色时加 `--reads-external` 才能读外部文字。查外部采样还要开 `data_query` 并能进入对应项目。除试单外，这类角色只能领只读任务，也不能开建任务。建好后不能用编辑命令更改此项 |
 

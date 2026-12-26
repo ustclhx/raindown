@@ -12,6 +12,7 @@ import {
   blobObjectId,
   findCommitsMentioning,
   type GitReadOptions,
+  readCommitsOf,
   readFileAt,
   readHeadCommit,
   readIndexEntries,
@@ -342,6 +343,51 @@ const historyFailed = (why?: Result<never>): Result<never> =>
         { reason: 'shallow' },
       )
     : fail('retryable', 'git_failed', '现在读不到知识库的历史，请稍后重试')
+
+/** 往回最多看几次：退回要成对地跳过去。 */
+const WRITER_COMMITS_MAX = 20
+
+/**
+ * 某个提交里这个条目现在的内容是不是自动写进来的（add-knowledge-evolution D9"条目页"）：是就给那条建议，和它是不是
+ * 新写了这一条；本人写过、批过之后是 null。退回不算本人写过：看退回之前的那一版是谁写的。
+ */
+export async function lastAutoApplied(
+  home: string,
+  id: string,
+  commit: string,
+  opts: { git?: GitOptions } = {},
+): Promise<Result<{ suggestion: string; created: boolean } | null>> {
+  const brain = raindownPaths(home).brain
+  const found = await readCommitsOf(
+    brain,
+    commit,
+    kbFilePath(id),
+    WRITER_COMMITS_MAX,
+    gitRead(opts.git),
+  )
+  if (!found.ok) return found
+  let undone: string | null = null
+  for (const [i, c] of found.data.entries()) {
+    if (undone !== null) {
+      if (c.commit === undone) undone = null
+      continue
+    }
+    const mark = parseKbMark(c.message)
+    if (mark?.act === 'revert') {
+      undone = mark.ref
+      continue
+    }
+    return ok(
+      mark?.act === 'auto'
+        ? {
+            suggestion: mark.id,
+            created: i === found.data.length - 1 && i < WRITER_COMMITS_MAX - 1,
+          }
+        : null,
+    )
+  }
+  return ok(null)
+}
 
 /** 历史里有自动写入标记的建议编号；对不对再由 `findKbMark` 逐个核。 */
 export async function autoMarkedSuggestions(

@@ -10772,7 +10772,7 @@
               "type": "boolean"
             },
             "attention_reasons": {
-              "maxItems": 11,
+              "maxItems": 13,
               "type": "array",
               "items": {
                 "type": "string",
@@ -10787,7 +10787,9 @@
                   "invalid_source",
                   "digest_items",
                   "knowledge_new",
-                  "bots_new"
+                  "bots_new",
+                  "auto_ready",
+                  "auto_stopped"
                 ]
               }
             },

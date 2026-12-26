@@ -1,6 +1,13 @@
-import type { TrustedEntry } from '@raindown/core'
+import {
+  AUTO_APPLY_TRIAL_SAMPLES,
+  type AutoApplyStatus,
+  autoRecentText,
+  autoTrialText,
+  type TrustedEntry,
+} from '@raindown/core'
 import {
   Alert,
+  AlertDialog,
   Badge,
   Button,
   ButtonLink,
@@ -25,10 +32,12 @@ import type { FC, ReactNode } from 'react'
 import { type BodyLinks, CodeBlock, KnowledgeBody } from './knowledge-body.tsx'
 import { DECISION_STATUS_TEXT, type KbFormTier } from './knowledge-form.ts'
 import { entryWorkspace } from './knowledge-read.ts'
-import { KB_PATROL, kbEntryHref, Time } from './page.tsx'
+import { AbsoluteTime, KB_PATROL, kbEntryHref, Time } from './page.tsx'
 import { GLOBAL_REF, type ProjectNames } from './project-names.ts'
 import { SitePage, type SitePageProps } from './shell.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
+import type { PageError } from './task-shared.tsx'
+import { webWording } from './wording.tsx'
 
 /**
  * 知识页（add-reviewed-knowledge D16；task-board-web"知识页""知识页的新建、编辑与整理入口"）；新建和修改在
@@ -43,7 +52,7 @@ export type KbTierSlug = (typeof KB_TIER_SLUGS)[number]
 
 export const TIER_TEXT: Record<KbTierSlug, { name: string; help: string }> = {
   norms: { name: '规范', help: '必守的规矩，建任务时自动带上' },
-  internal: { name: '内部知识', help: '你确认过的项目资料和决策，角色做事时会查' },
+  internal: { name: '内部知识', help: '项目资料、笔记和决策，角色做事时会查' },
   skills: { name: '技能', help: '做某一类任务的步骤，角色照着做' },
   research: { name: '外部调研', help: '角色从外面查来的资料，没有核实过' },
 }
@@ -255,7 +264,18 @@ export interface KbPendingDiff {
   external: boolean
 }
 
+/** 首页"自动生效"一块（add-knowledge-evolution D9）。 */
+export interface KbAutoModel {
+  status: AutoApplyStatus
+  /** 最近自动生效的几条，新的在前。 */
+  recent: { id: string; title: string; by: string; at: string; reverted: boolean }[]
+}
+
 export interface KbHomeModel {
+  /** 没接建议服务时为 null。 */
+  auto: KbAutoModel | null
+  /** 刚才开启或关闭没成。 */
+  notice: PageError | null
   /** null：读不到知识库。 */
   counts: Record<KbTierSlug, number> | null
   research_expired: number
@@ -345,20 +365,93 @@ const Tiers: FC<{ model: KbHomeModel; counts: Record<KbTierSlug, number> }> = ({
   </ItemRows>
 )
 
+/** 开关提交到哪。 */
+export const KB_AUTO_APPLY = '/ui/knowledge/auto-apply'
+
+/** 自动生效：现在怎样、能不能开、最近写进去了哪些。 */
+const AutoApply: FC<{ auto: KbAutoModel; now: number }> = ({
+  auto: { status: s, recent },
+  now,
+}) => (
+  <Section title="自动生效" id="auto" data-section="auto-apply" data-state={s.state}>
+    <p>
+      {s.state === 'on' ? '已开启。' : '还没开启。开启后，'}
+      角色新写的笔记、在已有资料末尾补的一段，只要出处靠得住，就不用你批，直接写进知识库；其他修改始终要你批。
+    </p>
+    {s.state === 'on' ? (
+      <p data-auto-recent="">{autoRecentText(s.recent)}。错得多了会自动停用，改回由你批。</p>
+    ) : (
+      <p data-auto-trial="">
+        {s.missing > 0 ? `现在先由你批，攒够 ${AUTO_APPLY_TRIAL_SAMPLES} 条看准不准：` : ''}
+        {autoTrialText(s)}。
+      </p>
+    )}
+    {s.state === 'trial' && s.last_off ? (
+      <p className="text-muted-foreground" data-auto-off={s.last_off.by}>
+        <AbsoluteTime iso={s.last_off.at} />{' '}
+        {s.last_off.by === 'hub'
+          ? `自动停用了：当时${webWording(s.last_off.reason ?? '')}。条数从那时重新攒。`
+          : '你关掉了自动生效，条数从那时重新攒。'}
+      </p>
+    ) : null}
+    {s.state === 'on' ? (
+      <AlertDialog
+        trigger="关闭自动生效"
+        title="关闭自动生效？"
+        description={`之后的知识修改都等你批，已经写进去的不变。想再开启，要重新攒够 ${AUTO_APPLY_TRIAL_SAMPLES} 条。`}
+        action={KB_AUTO_APPLY}
+        fields={{ state: 'off' }}
+        confirm="关闭自动生效"
+      />
+    ) : s.ready ? (
+      <form method="post" action={KB_AUTO_APPLY} data-form="auto-on">
+        <input type="hidden" name="state" value="on" />
+        <Button variant="primary">开启自动生效</Button>
+      </form>
+    ) : null}
+    {recent.length > 0 ? (
+      <>
+        <p className="text-muted-foreground">
+          最近自动生效的修改，没有经过你确认。点进去看改了什么，不对就退回。
+        </p>
+        <ItemRows>
+          {recent.map((r) => (
+            <ItemRow
+              key={r.id}
+              data-auto-applied={r.id}
+              href={suggestionHref(r.id)}
+              title={r.title}
+              status={r.reverted ? <StatusBadge status="reverted" /> : null}
+              meta={<MetaLine who={proposedBy(r.by)} time={<Time iso={r.at} now={now} />} />}
+            />
+          ))}
+        </ItemRows>
+      </>
+    ) : null}
+  </Section>
+)
+
 export const KbHomePage: FC<{ model: KbHomeModel }> = ({ model }) => (
   <KbShell title="知识">
     <PageBody>
+      {model.notice ? (
+        <div data-error-code={model.notice.code} data-notice="">
+          <Alert variant="danger" title={model.notice.message} />
+        </div>
+      ) : null}
       <SearchForm action={KB_HOME} label="搜索全部知识" query={model.query} />
       {model.uncommitted ? <Uncommitted /> : null}
       {model.counts === null ? (
         <>
           <PendingDiffs model={model} />
           <KbUnavailable retry={KB_HOME} />
+          {model.auto ? <AutoApply auto={model.auto} now={model.now} /> : null}
         </>
       ) : model.found === null ? (
         <>
           <PendingDiffs model={model} />
           <Tiers model={model} counts={model.counts} />
+          {model.auto ? <AutoApply auto={model.auto} now={model.now} /> : null}
         </>
       ) : (
         <>
@@ -544,6 +637,8 @@ export interface KbEntryModel {
   research: { expired: boolean; distill: string } | null
   /** 这条有待批的知识修改。 */
   pending: { id: string }[]
+  /** 现在这一版是自动写进来的：哪条建议，是不是整条新写的；本人写过、批过之后为 null。 */
+  auto: { suggestion: string; created: boolean } | null
 }
 
 const fieldValue = (value: string | string[]): ReactNode =>
@@ -706,6 +801,22 @@ export const KbEntryPage: FC<{ model: KbEntryModel; saved?: string | null }> = (
           </div>
         ) : null}
         <Pending list={model.pending} />
+        {model.auto ? (
+          <div data-auto-applied={model.auto.suggestion}>
+            <Alert
+              title={
+                model.auto.created
+                  ? '这条是自动生效的，没有经过你确认'
+                  : '最近一次补充是自动生效的，没有经过你确认'
+              }
+              action={
+                <ButtonLink size="sm" href={suggestionHref(model.auto.suggestion)}>
+                  看改了什么
+                </ButtonLink>
+              }
+            />
+          </div>
+        ) : null}
         {research?.expired ? (
           <div data-expired="">
             <Alert title="过了保质期，角色查资料时已经看不到它" />

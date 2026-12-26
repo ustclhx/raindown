@@ -83,6 +83,10 @@ export const AUTO_APPLY_WRONG_PERCENT = 10
 export const AUTO_APPLY_TRIAL_SAMPLES = 50
 export const AUTO_APPLY_TRIAL_WRONG_MAX = 1
 
+/** 判满了、错的也不多：可以由本人开启。 */
+export const autoApplyReady = (n: { missing: number; wrong: number }): boolean =>
+  n.missing === 0 && n.wrong <= AUTO_APPLY_TRIAL_WRONG_MAX
+
 /** 这一段自动生效的里面，"内容有误"的是不是多到要停用。 */
 export const autoApplyTripped = (n: { applied: number; wrong: number }): boolean =>
   n.wrong >= AUTO_APPLY_WRONG_MIN && n.wrong * 100 > n.applied * AUTO_APPLY_WRONG_PERCENT

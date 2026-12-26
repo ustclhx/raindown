@@ -1,14 +1,23 @@
 /**
- * 知识页保存、审知识修改批准与驳回没成时，网页上的说法（按错误码，add-reviewed-knowledge 8B.5）。
+ * 知识页保存、开关自动生效，审知识修改批准、驳回与退回没成时，网页上的说法（按错误码，add-reviewed-knowledge 8B.5）。
  *
  * 每句都说清：这次没有保存（批准、驳回）、知识库变没变、现在做什么。不透传写入函数面向命令行的原话
  * （里面有 `.gitleaks.toml`、"暂存区"这类词）。写入与批准会返回的每个错误码都要在这里有一句：
  * `kb-error-text.test.ts` 从写入与批准的源码里收集错误码逐个核对，漏一个就失败。
  */
 
-export type KbAction = 'save' | 'approve' | 'reject'
+/** `resume` 是接着恢复，`on`、`off` 是开启和关闭自动生效。 */
+export type KbAction = 'save' | 'approve' | 'reject' | 'revert' | 'resume' | 'on' | 'off'
 
-const VERB: Record<KbAction, string> = { save: '保存', approve: '批准', reject: '驳回' }
+const VERB: Record<KbAction, string> = {
+  save: '保存',
+  approve: '批准',
+  reject: '驳回',
+  revert: '退回',
+  resume: '恢复',
+  on: '开启',
+  off: '关闭',
+}
 
 /** 批准、驳回失败的页面上有"重新打开本页"链接（回到详情地址，不重发表单）。 */
 const REOPEN = '“重新打开本页”'
@@ -95,8 +104,45 @@ export type KbErrorCode = keyof typeof KB_ERROR_TEXT
 export const isKbErrorCode = (code: string): code is KbErrorCode =>
   Object.hasOwn(KB_ERROR_TEXT, code)
 
+/** 退回、接着恢复、开关自动生效：和批准、驳回说法不同的几个码。别处写着"请驳回"的，这几个动作走不到。 */
+const OTHER_ACTION_TEXT: Partial<Record<KbErrorCode, Text>> = {
+  invalid_arguments: (a, reason) =>
+    a === 'revert' && reason === 'verdict'
+      ? '这次没有退回：请先在下面选一个原因（内容有误或不需要），再点退回。'
+      : a === 'revert'
+        ? `理由太长，或提交的内容格式不对，这次没有退回。理由最多 2000 个字，请改短后再点退回；还是不行就点${REOPEN}。`
+        : `提交的内容格式不对，这次没有${VERB[a]}。请刷新页面后再试。`,
+  conflict: (a, reason) =>
+    reason === 'trial_not_ready'
+      ? '还没到能开启的时候，这次没有开启。下面是现在的进度。'
+      : reason === 'already_reverted'
+        ? '这份修改之前已经退回过了，每份只能退一次，这次没有退回。下面是它现在的状态。'
+        : reason === 'not_applied'
+          ? '这份修改没有写进知识库，不用退回，这次没有退回。'
+          : reason === 'nothing_to_resume'
+            ? '这份修改没有要接着恢复的，这次没有恢复。下面是它现在的状态。'
+            : KB_ERROR_TEXT.conflict(a, reason),
+  git_failed: (a) => `现在读不到知识库，这次没有${VERB[a]}，知识库没有变。请稍后再试。`,
+}
+const SHARED_CODES: ReadonlySet<KbErrorCode> = new Set([
+  'not_text',
+  'gitleaks_missing',
+  'secret_scan_failed',
+  'write_failed',
+  'not_initialized',
+  'lock_timeout',
+  'lock_failed',
+  'hub_busy',
+  'internal_error',
+])
+
 /** 这次没成的说法；表里没有的码给一句通用的（表外的码由测试拦住，这里只防万一）。 */
 export function kbErrorText(action: KbAction, code: string, reason?: string): string {
-  if (isKbErrorCode(code)) return KB_ERROR_TEXT[code](action, reason)
+  if (isKbErrorCode(code)) {
+    if (action === 'save' || action === 'approve' || action === 'reject' || SHARED_CODES.has(code))
+      return KB_ERROR_TEXT[code](action, reason)
+    const own = OTHER_ACTION_TEXT[code]
+    if (own) return own(action, reason)
+  }
   return `这次没有${VERB[action]}，${unchanged(action)}。请稍后再试。`
 }

@@ -229,14 +229,16 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
   ].join('\n'),
   suggestion: [
     '建议是角色提给你的一件事（例如改一处配置），你批准后才会建任务；也可以是一份知识修改',
-    '（改一条规范、内部知识或技能里的一个文件），你批准后才写进知识库。',
+    '（改一条规范、内部知识或技能里的一个文件），你批准后写进知识库；开启自动生效后，',
+    '一部分新笔记和文末补充不用你批，看开没开用 kb auto status。',
     '- 用 suggestion list 看有哪些在等你，suggestion show 看全文、批准后要建的任务或知识修改的完整差异。',
     '  知识修改只能批准或驳回，不能在审的时候改正文。',
     '- 批准时带上 suggestion show 给的指纹：suggestion approve <编号> --fingerprint <指纹>。',
     '  想换执行人、交付约定或改成只读，先用 show 加 --assignee、--deliverable、--readonly 再看一遍，',
     '  用那一遍给的指纹批准。建议被角色取代或内容变了，批准会被拒，重新看一遍即可。',
     '- 不做就用 suggestion reject 驳回；按规则可以自动生效的知识修改，驳回时要用 --verdict 选原因。',
-    '  只有你本人能批准和驳回。',
+    '  已经写进知识库的发现不对，用 kb revert 退回。',
+    '  只有你本人能批准、驳回和退回。',
   ].join('\n'),
   outcome: [
     `决策写上成效目标、生效后，中枢按实际数据判定成效。结论有三种，分别是${VERDICT_LABEL.met}、${VERDICT_LABEL.missed}和${VERDICT_LABEL.insufficient}。`,

@@ -69,7 +69,7 @@ describe('知识写入与批驳的错误码都有网页说法', () => {
   })
 
   test('每一句都说清这次没成，并且不含网页禁用的写法', () => {
-    const actions: KbAction[] = ['save', 'approve', 'reject']
+    const actions: KbAction[] = ['save', 'approve', 'reject', 'revert', 'resume', 'on', 'off']
     const bad: string[] = []
     for (const code of Object.keys(KB_ERROR_TEXT)) {
       for (const a of actions) {
@@ -82,7 +82,10 @@ describe('知识写入与批驳的错误码都有网页说法', () => {
           'verdict',
         ]) {
           const t = kbErrorText(a, code, reason)
-          const said = /这次没有(保存|批准|驳回)|没有改动，不用保存|没有生效|没能确认/.test(t)
+          const said =
+            /这次没有(保存|批准|驳回|退回|恢复|开启|关闭)|没有改动，不用保存|没有生效|没能确认/.test(
+              t,
+            )
           const words = FORBIDDEN_WEB_WORDS.filter(([re]) => re.test(t)).map(([re]) => re.source)
           if (!said || words.length > 0)
             bad.push(`${code}/${a}/${reason ?? '-'}: ${words.join(',')}`)
@@ -90,5 +93,19 @@ describe('知识写入与批驳的错误码都有网页说法', () => {
       }
     }
     expect(bad).toEqual([])
+  })
+
+  test('退回、接着恢复被拒的每个原因都有自己的一句', () => {
+    const text = readFileSync(join(ROOT, 'packages/hub/src/suggestions/revert.ts'), 'utf8')
+    const reasons = [...text.matchAll(/refused\(\s*'([a-z_]+)'/g)].map((m) => m[1] as string)
+    expect(reasons.length).toBeGreaterThanOrEqual(3)
+    // 失败时：在 kb-error-text.ts 的 OTHER_ACTION_TEXT.conflict 里给这个原因写一句。
+    expect(
+      reasons.filter((r) =>
+        (['revert', 'resume'] as const).every(
+          (a) => kbErrorText(a, 'conflict', r) === kbErrorText(a, 'conflict'),
+        ),
+      ),
+    ).toEqual([])
   })
 })

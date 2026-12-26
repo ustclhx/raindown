@@ -2,12 +2,16 @@ import {
   type DailyReport,
   type DailyReportSource,
   type OutcomeSummaryView,
+  REPORT_AUTO_PAGE_TEXT,
   REPORT_BOTS_PAGE_TEXT,
   REPORT_DIRECTORY_UNAVAILABLE_TEXT,
   REPORT_KNOWLEDGE_PATROL_TEXT,
+  type ReportKnowledgeChange,
   type ReportTaskQuestion,
   reportAllClear,
   reportAutoAccepted,
+  reportAutoApplied,
+  reportAutoLines,
   reportBotLines,
   reportBotsHeadline,
   reportBotWho,
@@ -36,13 +40,15 @@ import {
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { BOTS_ANCHOR, botHref } from './bot-views.tsx'
+import { proposedBy } from './knowledge-views.tsx'
 import { ReportOutcomes } from './outcome-views.tsx'
-import { KB_PATROL } from './page.tsx'
+import { KB_AUTO, KB_PATROL } from './page.tsx'
 import { ReportProgressLines } from './progress-views.tsx'
 import type { ProjectNames } from './project-names.ts'
 import { SitePage } from './shell.tsx'
 import { MissingPage, Quiet } from './source-parts.tsx'
 import { reportAnchor, sourceHref } from './source-views.tsx'
+import { suggestionHref } from './suggestion-views.tsx'
 import { external, taskHref } from './task-shared.tsx'
 
 /**
@@ -72,6 +78,8 @@ export interface ReportPageModel {
   titles: ReadonlyMap<string, string>
   /** 没等到回答就自动完成的任务的那一问。 */
   questions: ReadonlyMap<string, ReportTaskQuestion>
+  /** 自动生效的知识修改的标题与谁提的（按编号）。 */
+  changes: ReadonlyMap<string, ReportKnowledgeChange>
   /** 这份日报成效一节里每一份的成效记录（按编号；找不到的只写日报里的标题与结论）。 */
   outcomes: ReadonlyMap<string, OutcomeSummaryView>
 }
@@ -146,6 +154,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
       </div>
 
       <AutoAccepted report={r} titles={model.titles} questions={model.questions} />
+      <AutoApplied report={r} changes={model.changes} />
       <ReportOutcomes rows={r.outcomes ?? []} views={model.outcomes} />
 
       <Section title="任务、知识和 bot" data-section="tail">
@@ -154,6 +163,7 @@ const ReportBody: FC<{ model: ReportPageModel; report: DailyReport }> = ({ model
             <p key={line}>{line}</p>
           ))}
           <KnowledgeLine report={r} />
+          <AutoLines report={r} />
           <BotsLines report={r} />
           <ReportProgressLines report={r} />
         </div>
@@ -225,6 +235,46 @@ const AutoAccepted: FC<{
     </Section>
   )
 }
+
+/** 自动生效的知识修改（add-knowledge-evolution D9）：逐条列标题、谁提的和入口，点进去看改了什么、能退回。 */
+const AutoApplied: FC<{
+  report: DailyReport
+  changes: ReadonlyMap<string, ReportKnowledgeChange>
+}> = ({ report, changes }) => {
+  const auto = reportAutoApplied(report)
+  if (auto === null) return null
+  return (
+    <Section title={`自动生效的知识修改 ${auto.count} 条`} data-report-applied={auto.count}>
+      <Quiet>没有经过你确认。点进去看改了什么，不对就退回。</Quiet>
+      <ItemRows>
+        {auto.suggestions.map((id) => {
+          const c = changes.get(id)
+          return (
+            <ItemRow
+              key={id}
+              href={suggestionHref(id)}
+              title={c?.title ?? id}
+              meta={c ? <MetaLine who={proposedBy(c.by)} /> : undefined}
+            />
+          )
+        })}
+      </ItemRows>
+      {auto.more > 0 ? <Quiet>还有 {auto.more} 条没列出。</Quiet> : null}
+    </Section>
+  )
+}
+
+/** 自动生效开没开、攒到哪了、退回几条：说法取自核心，去哪开启那半句换成链接。 */
+const AutoLines: FC<{ report: DailyReport }> = ({ report }) =>
+  reportAutoLines(report).map((line) => {
+    const linked = line.endsWith(REPORT_AUTO_PAGE_TEXT)
+    return (
+      <p key={line} data-report-auto-apply="">
+        {linked ? line.slice(0, -REPORT_AUTO_PAGE_TEXT.length) : line}
+        {linked ? <TextLink href={KB_AUTO}>去知识页开启</TextLink> : null}
+      </p>
+    )
+  })
 
 /** bot 提过问、没等到回答就交了的那句注明和那一问。 */
 const Unanswered: FC<{ note: string | null; id: string; q: ReportTaskQuestion | undefined }> = ({

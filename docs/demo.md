@@ -25,7 +25,7 @@ bun run demo ui
 | `feed-reader`（订阅读取员） | 能读外部内容，能往数据源写数据、查数据 |
 | `aa`（演示执行者） | 普通的执行者，领任务、交结果单；还能提知识修改，能进 `ws/demo` 和 `ws/global`（全局规范放在 `ws/global`） |
 | `researcher`（调研员） | 能读外部内容，能写外部调研 |
-| `librarian`（知识整理员） | 只能提知识修改；规则：每周一 09:00 开一张只读的整理任务 |
+| `librarian`（知识整理员） | 只能提知识修改；规则：每天 09:00 看一次，有新的知识线索才开一张只读的整理任务 |
 | 约定 `triage`、`review`、`demo-fix` | 分诊、审查，以及"修好演示官网"（交结果单后中枢会自己再查一次演示官网） |
 | 规范 `norms/report-how-verified` | 全局规范，第 1 版，需要人核对："交结果单要写明怎么验证的" |
 | 项目说明 `internal/demo-project` | `ws/demo` 的项目说明 |
@@ -836,27 +836,30 @@ test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && test -x "$RAINDOWN_DEMO_HOME/
 
 **在网页上看**（可选）：**知识**页点"技能"，点进 `hello`，"正文"里是技能说明；"技能里的其他文件"一节列出 `skills/hello/scripts/hello.sh`，并写着"Raindown 不会执行这些文件，角色需要时自己读"。
 
-### 8. 整理员：每周整理知识的规则真的跑起来
+### 8. 整理员：有线索才整理知识的规则真的跑起来
 
-`librarian` 只有"提知识修改"，带一条每周一 09:00 开只读整理任务的规则：
+`librarian` 只有"提知识修改"，带一条规则：每天 09:00 看有没有新的知识线索（报上来的知识问题、被退回的结果、巡检发现的问题这类），有才开一张只读的整理任务：
 
 ```bash
 rd role show librarian
 ```
 
-**预期**：能进项目 `ws/demo`、`ws/global`，另开的能力只有 `kb_propose`，规则 `weekly-tidy` 写着"每周一 09:00（在项目 ws/demo）……开一张只读的定时任务"。先确认没有未处理的整理任务，今天也没有开过这一条规则的任务，否则不会重复开。想亲眼看它到点开任务，把规则的时间改成两分钟之后（`<HH:MM>` 换成现在的时间加两分钟，24 小时制）：
+**预期**：能进项目 `ws/demo`、`ws/global`，另开的能力只有 `kb_propose`，规则 `tidy` 写着每天 09:00、"有新的知识线索（搜不到、被退回、报上来的问题这类）"时"开一张只读的定时任务"。先给它一条线索：把那张自动完成的旧任务退回去（结果单编号在 `rd task show <旧任务>` 的"结果单"一栏）：
+
+```bash
+rd task return <旧任务> --submission-id <旧任务的结果单编号> --reason 漏了撤回的步骤
+```
+
+再确认没有未处理的整理任务，今天也没有开过这一条规则的任务，否则不会重复开。想亲眼看它到点开任务，把规则的时间改成两分钟之后（`<HH:MM>` 换成现在的时间加两分钟，24 小时制）：
 
 ```bash
 cat > "$W/rules-now.yaml" <<EOF
-- id: weekly-tidy
-  when:
-    on: schedule
-    workspace: ws/demo
-    daily_at: "<HH:MM>"
-  if: { check: always }
+- id: tidy
+  when: { on: schedule, daily_at: "<HH:MM>", workspace: ws/demo }
+  if: { check: knowledge_signals }
   then:
     open: task
-    goal: 用 kb_search、kb_get 看 ws/demo 的知识，结合你能看到的最近完成的任务，发现断链、缺出处、过期或互相矛盾的条目时，用 kb_propose 提差异并附出处
+    goal: 照任务里的线索整理 ws/demo 的知识：先用 kb_search、kb_get 查同一件事有没有条目；有就用 kb_propose 只改有问题的那一段，或在末尾补充，没有再新写，都附上出处；没有可靠出处的照实写明，等本人批；互相矛盾又说不清的不要改，写进结果单请本人定
   per_day: 1
 EOF
 rd role edit librarian --automation-file "$W/rules-now.yaml"
@@ -868,7 +871,7 @@ rd role edit librarian --automation-file "$W/rules-now.yaml"
 rd task list --workspace=ws/demo
 ```
 
-**预期**：多出一张目标以"用 kb_search、kb_get 看 ws/demo 的知识"开头的任务，项目 `ws/demo`，`rd task show` 里有 `"readonly": true`；这是中枢按规则自己开的，没有用模型。再以整理员的凭据提一份差异：
+**预期**：多出一张目标以"照任务里的线索整理 ws/demo 的知识"开头的任务，项目 `ws/demo`，`rd task show` 里有 `"readonly": true`；里面写着哪张任务被退回过；这是中枢按规则自己开的，没有用模型。没有新线索的那天不开。再以整理员的凭据改一条规范：
 
 ```bash
 bun run demo bot librarian --credential-file="$CRED_LIBRARIAN" --propose-norm
@@ -876,9 +879,9 @@ rd suggestion list
 git -C "$RAINDOWN_DEMO_HOME/brain" status --short
 ```
 
-**预期**：bot 打印"已提规范修改 sg-…"；`suggestion list` 里多一条提议人是 `librarian` 的"等你处理"；最后的 `status` 没有输出（批准之前知识库一个字没变）。整理员的产出只能是等你批的差异。
+**预期**：bot 打印"已提规范修改 sg-…"；`suggestion list` 里多一条提议人是 `librarian` 的"等你处理"；最后的 `status` 没有输出（批准之前知识库一个字没变）。规范始终要你批；新写的笔记和文末补充要在你[开启自动生效](knowledge.md#自动生效哪些不用你批)以后才可以不用批，演示环境里没有开启。
 
-**在网页上看**（可选）：**bot 和角色**页点进"知识整理员"，能力里是"提知识修改"，自动化一节列出当前规则（刚才改成了每天，网页只能看）。如果要保留这个目录，用 [知识库](knowledge.md) 里的每周规则保存为 `librarian-rules.yaml`，再运行 `rd role edit librarian --automation-file librarian-rules.yaml` 恢复每周一次。它提的差异出现在**知识**页的"待审的知识修改"里。
+**在网页上看**（可选）：**bot 和角色**页点进"知识整理员"，能力里是"提知识修改"，自动化一节列出当前规则（刚才改了钟点，网页只能看）。如果要保留这个目录，用 [知识库](knowledge.md) 里的规则保存为 `librarian-rules.yaml`，再运行 `rd role edit librarian --automation-file librarian-rules.yaml` 恢复成每天 09:00。它提的差异出现在**知识**页的"待审的知识修改"里。
 
 ### 9. 平静的一天
 

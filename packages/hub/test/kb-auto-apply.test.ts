@@ -105,7 +105,7 @@ describe('先试判再开启', () => {
     const shown = await e.client().request('suggestions-show', {}, { id: s.id })
     if (!shown.ok) throw new Error(shown.error.code)
     const said = suggestionShowOp.human?.(shown.data as never) ?? ''
-    expect([said.includes('现在还在试判'), said.includes('--verdict <wrong|not_needed>')]).toEqual([
+    expect([said.includes('现在先由你批'), said.includes('--verdict <wrong|not_needed>')]).toEqual([
       true,
       true,
     ])

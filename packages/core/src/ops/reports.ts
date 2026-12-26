@@ -38,6 +38,7 @@ export const reportShowOp = defineOperation({
     digest_time,
     task_titles,
     task_questions,
+    knowledge_changes,
   }: z.infer<typeof reportsDailyData>) => {
     if (report === null) {
       return `这一天还没有日报。日报每天 ${digest_time} 算前一天的；想看今天到现在，用 raindown report show --today。`
@@ -49,6 +50,7 @@ export const reportShowOp = defineOperation({
       today: !stored,
       titles: new Map(Object.entries(task_titles)),
       questions: new Map(Object.entries(task_questions)),
+      changes: new Map(Object.entries(knowledge_changes)),
     })}`
   },
 })

@@ -64,6 +64,8 @@ const check = ({ phone, name }) => {
     if (last > bar.getBoundingClientRect().top + 1) out.push('滚到底时正文还被底部栏遮着')
   }
   scrollTo(0, 0)
+  // 地址带锚点的停在那一块，截图才拍得到。
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
   return out
 }
 

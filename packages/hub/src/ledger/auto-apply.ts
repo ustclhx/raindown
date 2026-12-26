@@ -1,8 +1,8 @@
 import {
   AUTO_APPLY_TRIAL_SAMPLES,
-  AUTO_APPLY_TRIAL_WRONG_MAX,
   AUTO_APPLY_WINDOW_DAYS,
   type AutoApplyStatus,
+  autoApplyReady,
   type EventPayload,
   type SqlValue,
 } from '@raindown/core'
@@ -15,6 +15,8 @@ import {
 type Get = <T>(sql: string, ...params: SqlValue[]) => T | undefined
 
 const DAY_MS = 86_400_000
+/** 比任何时间都晚：不限制退回的时间。 */
+const LAST_TS = '9999'
 
 export interface AutoApplySwitch {
   seq: number
@@ -36,16 +38,22 @@ export function createAutoApplyReader(get: Get) {
 
   /**
    * 最近一次开关之后、`ts` 往前 30 天内自动生效的：几条、其中"内容有误"几条。
-   * `wrong` 是正要以"内容有误"退回、还没入账的那一条，一起算上。
+   * `wrong` 是正要以"内容有误"退回、还没入账的那一条，一起算上；给了 `until` 就只算到那时退回的。
    */
-  function recent(bound: number, ts: string, wrong = ''): { applied: number; wrong: number } {
+  function recent(
+    bound: number,
+    ts: string,
+    { wrong = '', until = LAST_TS }: { wrong?: string; until?: string } = {},
+  ): { applied: number; wrong: number } {
     return (
       get<{ applied: number; wrong: number }>(
         `SELECT COUNT(*) AS applied,
-           COALESCE(SUM(json_extract(reverted, '$.kind') = 'wrong' OR id = ?), 0) AS wrong
+           COALESCE(SUM(id = ? OR (json_extract(reverted, '$.kind') = 'wrong'
+             AND json_extract(reverted, '$.at') <= ?)), 0) AS wrong
          FROM suggestions
          WHERE state = 'approved' AND decided_by = 'hub' AND decided_seq > ? AND decided_at >= ?`,
         wrong,
+        until,
         lastSwitch(bound)?.seq ?? 0,
         new Date(Date.parse(ts) - AUTO_APPLY_WINDOW_DAYS * DAY_MS).toISOString(),
       ) ?? { applied: 0, wrong: 0 }
@@ -86,7 +94,7 @@ export function createAutoApplyReader(get: Get) {
       judged,
       wrong,
       missing,
-      ready: missing === 0 && wrong <= AUTO_APPLY_TRIAL_WRONG_MAX,
+      ready: autoApplyReady({ missing, wrong }),
       recent: recent(bound, now.toISOString()),
       last_off: off
         ? {
@@ -98,5 +106,13 @@ export function createAutoApplyReader(get: Get) {
     }
   }
 
-  return { lastSwitch, recent, status }
+  /** `after` 之后被 Raindown 停用时：停用那一刻的对错（之后才退回的不算进去）；没有为 null。 */
+  function stoppedSince(after: number): { applied: number; wrong: number } | null {
+    const off = lastSwitch(Number.MAX_SAFE_INTEGER, 'off')
+    return off === null || off.seq <= after || off.payload.by !== 'hub'
+      ? null
+      : recent(off.seq, off.at, { until: off.at })
+  }
+
+  return { lastSwitch, recent, status, stoppedSince }
 }

@@ -115,7 +115,7 @@ export const KIND_TEXT: Record<PrincipalKind, string> = {
 /** 能力名取自核心的同一张表；这里只补页面上的半句说明。 */
 const CAPABILITY_HINT: Partial<Record<PrincipalCapability, string>> = {
   task_propose: '（由你批准后才建任务）',
-  kb_propose: '（只能提修改，由你批准后才生效）',
+  kb_propose: '（只能提修改，由你批准；开启自动生效后，一部分新笔记和补充不用批）',
   kb_research: '（记下从外面查来的未核实资料，不改内部知识）',
 }
 const CAPABILITY_TEXT = (c: PrincipalCapability) =>

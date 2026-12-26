@@ -69,7 +69,11 @@ test('技能编辑不提交名字，保留附加字段和正文首行，再交�
         home,
         now: Date.now,
         registeredSecrets: (s) => (mask ? s.replaceAll('新文', '***') : s),
-        ledger: { listSuggestions: () => [], dailyReport: () => null },
+        ledger: {
+          listSuggestions: () => [],
+          autoAppliedSuggestions: () => [],
+          dailyReport: () => null,
+        },
       },
       {
         authed: () => true,
@@ -123,7 +127,11 @@ test('未登录时条目是否存在不影响任何知识路由的响应', async
       home: tmpdir(),
       now: Date.now,
       registeredSecrets: (s) => s,
-      ledger: { listSuggestions: () => [], dailyReport: () => null },
+      ledger: {
+        listSuggestions: () => [],
+        autoAppliedSuggestions: () => [],
+        dailyReport: () => null,
+      },
     },
     {
       authed: () => false,

@@ -5,6 +5,7 @@ import {
   applyKbDiff,
   autoApplyTripped,
   autoMarkedSuggestions,
+  autoRecentText,
   type Caller,
   checkKbApply,
   fail,
@@ -58,9 +59,6 @@ interface Prepared {
   fingerprint: string
   judge: (me: Principal) => AutoHeld | null
 }
-
-export const autoTrippedText = (n: { applied: number; wrong: number }) =>
-  `最近 30 天自动生效 ${n.applied} 条，其中 ${n.wrong} 条内容有误`
 
 /** 文件恢复成功的那条记录（D7 第 3 步）。 */
 export const restoredEvent = (
@@ -207,7 +205,7 @@ export function createAutoApply(deps: AutoDeps) {
         ledger.append(
           {
             type: 'knowledge.auto_apply',
-            payload: { state: 'off', by: 'hub', reason: autoTrippedText(recent) },
+            payload: { state: 'off', by: 'hub', reason: autoRecentText(recent) },
           },
           { actor: 'hub' },
         )

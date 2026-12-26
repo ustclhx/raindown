@@ -72,6 +72,8 @@ const STATUS = {
   not_started: { label: '还没开始', glyph: 'dashed', tone: 'neutral' },
   // 建议和知识修改；待批的是 `waiting`
   approved: { label: '已批准', glyph: 'check', tone: 'done' },
+  auto_applied: { label: '已自动生效', glyph: 'check', tone: 'done' },
+  reverted: { label: '已退回', glyph: 'stopped', tone: 'neutral' },
   rejected: { label: '已驳回', glyph: 'stopped', tone: 'neutral' },
   superseded: { label: '已被取代', glyph: 'stopped', tone: 'neutral' },
   // 知识：没核实过，或很久没核实

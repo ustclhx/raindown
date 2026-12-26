@@ -610,7 +610,7 @@
                   "type": "boolean"
                 },
                 "attention_reasons": {
-                  "maxItems": 11,
+                  "maxItems": 13,
                   "type": "array",
                   "items": {
                     "type": "string",
@@ -625,7 +625,9 @@
                       "invalid_source",
                       "digest_items",
                       "knowledge_new",
-                      "bots_new"
+                      "bots_new",
+                      "auto_ready",
+                      "auto_stopped"
                     ]
                   }
                 },
@@ -1464,6 +1466,33 @@
             "additionalProperties": false
           },
           "description": "日报里没等到回答就自动完成的任务：最后一问与一共几问（显示时现取）"
+        },
+        "knowledge_changes": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^sg-[0-9a-f]{12}$",
+            "description": "建议编号，由中枢在提建议时生成"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "标题"
+              },
+              "by": {
+                "type": "string",
+                "description": "谁提的：角色的名字，读不到时是标识"
+              }
+            },
+            "required": [
+              "title",
+              "by"
+            ],
+            "additionalProperties": false
+          },
+          "description": "日报里自动生效的知识修改：标题与谁提的（显示时按编号现取）"
         }
       },
       "required": [
@@ -1471,7 +1500,8 @@
         "stored",
         "digest_time",
         "task_titles",
-        "task_questions"
+        "task_questions",
+        "knowledge_changes"
       ],
       "additionalProperties": false,
       "title": "GET /v1/reports/daily"

@@ -1,7 +1,7 @@
 /**
  * 演示环境里"知识"的那一套（add-reviewed-knowledge D13、D17）：一条全局规范、一份项目说明、一个带脚本的技能，
  * 三条笔记（写了常见问法的两条，和被其中一条取代的旧笔记），
- * 以及能读外部内容的 `researcher`、每周整理知识的 `librarian`。演示 bot 的三个新开关也用这里的写死文字。
+ * 以及能读外部内容的 `researcher`、照线索整理知识的 `librarian`。演示 bot 的三个新开关也用这里的写死文字。
  *
  * 写法：文件经本人直接写入口（`writeKnowledge`，和 `raindown kb write` 是同一个函数）写进 `brain/` 并提交；
  * 只有技能脚本的可执行位是写完之后单独加的（写入口只写普通文件），也单独提交。
@@ -135,16 +135,13 @@ const SKILL_SCRIPT_TEXT = [
   '',
 ].join('\n')
 
-/** `librarian` 的规则：每周一早上开一张只读的整理任务；写法按 `automation/schema.ts` 的实际模式。 */
-export const LIBRARIAN_RULES = `- id: weekly-tidy
-  when:
-    on: schedule
-    workspace: ws/demo
-    weekly: { day: mon, at: "09:00" }
-  if: { check: always }
+/** `librarian` 的规则：每天早上看一次，有新的知识线索才开一张只读的整理任务；写法按 `automation/schema.ts` 的实际模式。 */
+export const LIBRARIAN_RULES = `- id: tidy
+  when: { on: schedule, daily_at: "09:00", workspace: ws/demo }
+  if: { check: knowledge_signals }
   then:
     open: task
-    goal: 用 kb_search、kb_get 看 ws/demo 的知识，结合你能看到的最近完成的任务，发现断链、缺出处、过期或互相矛盾的条目时，用 kb_propose 提差异并附出处
+    goal: 照任务里的线索整理 ws/demo 的知识：先用 kb_search、kb_get 查同一件事有没有条目；有就用 kb_propose 只改有问题的那一段，或在末尾补充，没有再新写，都附上出处；没有可靠出处的照实写明，等本人批；互相矛盾又说不清的不要改，写进结果单请本人定
   per_day: 1
 `
 

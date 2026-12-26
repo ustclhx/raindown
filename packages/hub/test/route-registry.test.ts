@@ -105,9 +105,11 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'GET /ui/suggestions/:id',
   'POST /ui/suggestions/:id/approve',
   'POST /ui/suggestions/:id/reject',
+  'POST /ui/suggestions/:id/revert',
   // 知识页（add-reviewed-knowledge 第 8B 节）：条目标识带斜杠，条目页与编辑用通配
   'GET /ui/knowledge',
   'GET /ui/knowledge/patrol',
+  'POST /ui/knowledge/auto-apply',
   'GET /ui/knowledge/new',
   'POST /ui/knowledge/new',
   'GET /ui/knowledge/entry/*',
