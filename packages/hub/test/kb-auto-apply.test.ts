@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, readFileSync, renameSync } from 'node:fs'
+import { copyFileSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   type AutoApplyStatus,
@@ -93,6 +93,30 @@ async function accepted(e: KbEnv) {
   return v.task.id
 }
 
+/** 一张在平台上签收过的任务：能作保，本人还能撤回。 */
+async function signedOnPlatform(e: KbEnv) {
+  const task = await e.create({ assignee: 'bot' })
+  const claimed = await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/claim`, {})
+  await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/report`, {
+    claim_id: claimed.body.data.claim.claim_id,
+    status: 'ready',
+    summary: '写好了',
+    fields: { output: '见共享文档' },
+  })
+  const q = e.delivery.signOffQuestions()[0]
+  if (!q) throw new Error('没有要签收的')
+  const accept = { kind: 'accept' } as const
+  must(e.delivery.applyPlatformSignOff(q, accept, platformAnswerOf(e.store, task.id)))
+  const takeBack = async () => {
+    const r = await e.post(`/v1/tasks/${task.id}/return`, {
+      submission_id: q.submission_id,
+      reason: '数字不对',
+    })
+    expect(r.status).toBe(200)
+  }
+  return { source: `task:${task.id}`, takeBack }
+}
+
 // ---------- 直接写账本的试判样本 ----------
 
 const sg = (n: number) => `sg-${n.toString(16).padStart(12, '0')}`
@@ -163,8 +187,8 @@ const status = async (e: KbEnv): Promise<AutoApplyStatus> =>
 const turn = (e: KbEnv, state: 'on' | 'off') =>
   e.call('POST', '/v1/knowledge/auto-apply', { state })
 /** 判满 50 条后由本人开启。 */
-async function opened(clock = stepClock()) {
-  const e = await setup(clock)
+async function opened(clock = stepClock(), service: KbEnvOptions['service'] = {}) {
+  const e = await setup(clock, service)
   const source = `task:${await accepted(e)}`
   rights(e.store, 1, 50)
   const r = await turn(e, 'on')
@@ -296,26 +320,10 @@ describe('先试判再开启', () => {
 
   test('裁决前出处失效：批准成功，不计入样本；重建账本后不变', async () => {
     const e = await setup(stepClock(), { platformSignOff: () => true })
-    // 平台上签收的，本人还能撤回。
-    const task = await e.create({ assignee: 'bot' })
-    const claimed = await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/claim`, {})
-    await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/report`, {
-      claim_id: claimed.body.data.claim.claim_id,
-      status: 'ready',
-      summary: '写好了',
-      fields: { output: '见共享文档' },
-    })
-    const q = e.delivery.signOffQuestions()[0]
-    if (!q) throw new Error('没有要签收的')
-    const accept = { kind: 'accept' } as const
-    must(e.delivery.applyPlatformSignOff(q, accept, platformAnswerOf(e.store, task.id)))
-    const s = await propose(e, more(`task:${task.id}`))
+    const signed = await signedOnPlatform(e)
+    const s = await propose(e, more(signed.source))
     expect(e.store.getSuggestion(s.id)?.lane).toBe('auto')
-    const back = await e.post(`/v1/tasks/${task.id}/return`, {
-      submission_id: q.submission_id,
-      reason: '数字不对',
-    })
-    expect(back.status).toBe(200)
+    await signed.takeBack()
     const r = await approveKb(e, s.id, { fingerprint: await fingerprintKb(e, s.id) })
     expect(r.status).toBe(200)
     expect(e.store.getSuggestion(s.id)).toMatchObject({ counted: false, verdict: 'right' })
@@ -570,6 +578,57 @@ describe('自动写入', () => {
     expect((await brainState(e)).dirty).toEqual([])
   })
 
+  test('等锁的时候关了又重新开启：上一轮提的不写，留给本人', async () => {
+    const { e, source } = await opened()
+    const before = await commits(e)
+    let entered: ReturnType<typeof propose> | undefined
+    must(
+      await withWriteLock(e.home, async () => {
+        entered = propose(e, more(source))
+        const waiting = () => e.store.listSuggestions({ state: 'pending', lane: 'auto' }).length
+        while (waiting() === 0) await Bun.sleep(10)
+        const flip = (state: 'on' | 'off') =>
+          must(e.store.append(ev('knowledge.auto_apply', { state, by: 'user' }, null), user))
+        flip('off')
+        rights(e.store, 100, 50)
+        flip('on')
+        return ok(null)
+      }),
+    )
+    const s = await entered
+    expect([s?.state, await commits(e)]).toEqual(['pending', before])
+    expect(await review(e, s?.id ?? '')).toMatchObject({ state: 'ready', auto: 'before_on' })
+  })
+
+  test('检查都过了、还没落笔时撤回唯一的签收，或收回角色的权限：不写，留给本人；本人批准照写，不算样本', async () => {
+    for (const act of ['出处', '权限'] as const) {
+      const { e } = await opened(stepClock(), { platformSignOff: () => true })
+      const signed = await signedOnPlatform(e)
+      const role = join(e.home, 'config', 'principals', 'curator.yaml')
+      const before = await commits(e)
+      let done = false
+      e.crash.on = async (p) => {
+        if (p !== 'checked' || done) return
+        done = true
+        if (act === '出处') await signed.takeBack()
+        else writeFileSync(role, readFileSync(role, 'utf8').replace('kb_propose', 'data_query'))
+      }
+      const s = await propose(e, more(signed.source))
+      expect([act, done, s.state, await commits(e)]).toEqual([act, true, 'pending', before])
+      expect((await brainState(e)).dirty).toEqual([])
+      expect((await review(e, s.id)) as object).toMatchObject({
+        auto: act === '出处' ? 'rules_failed' : 'proposer_invalid',
+      })
+    }
+    const e = await setup(stepClock(), { platformSignOff: () => true })
+    const signed = await signedOnPlatform(e)
+    const s = await propose(e, more(signed.source))
+    e.crash.on = async (p) => (p === 'checked' ? signed.takeBack() : undefined)
+    const r = await approveKb(e, s.id, { fingerprint: await fingerprintKb(e, s.id) })
+    expect(r.status).toBe(200)
+    expect(e.store.getSuggestion(s.id)).toMatchObject({ counted: false, verdict: 'right' })
+  })
+
   test('写的时候关开关：两种先后都行，不会关了之后还写', async () => {
     const { e, source } = await opened()
     const [s, off] = await Promise.all([propose(e, more(source)), turn(e, 'off')])
@@ -756,6 +815,134 @@ describe('停机', () => {
     } finally {
       await hub.data.stop()
     }
+  })
+
+  /** 把当前这次提交改写成别的样子；`log` 改日志里那一行的操作者。 */
+  async function amend(
+    e: KbEnv,
+    o: { message?: (m: string) => string; author?: string; log?: string },
+  ) {
+    const dir = brainOf(e)
+    const [author = ''] = await lastCommit(e)
+    const message = (await git(dir, ['log', '-1', '--format=%B'])).stdout.trim()
+    if (o.log) {
+      put(
+        e,
+        'log.md',
+        readBrain(e, 'log.md').replace(/ approve 自动 (?=[^\n]*\n$)/, ` approve ${o.log} `),
+      )
+      await git(dir, ['add', 'log.md'])
+    }
+    const name = o.author ?? author
+    const id = ['-c', `user.name=${name}`, '-c', 'user.email=test@example.invalid']
+    const r = await git(dir, [
+      ...id,
+      'commit',
+      '-q',
+      '--amend',
+      `--author=${name} <test@example.invalid>`,
+      '-m',
+      o.message?.(message) ?? message,
+    ])
+    if (r.code !== 0) throw new Error('改写失败')
+  }
+
+  test('标记、作者、标题、日志有一处和别处矛盾：这一条不能批、驳，不记成谁写的；别的照样自动写入', async () => {
+    const approve = (m: string) => m.replace('Raindown-Auto', 'Raindown-Approval')
+    const title = (m: string) => m.replace(/^auto: /, 'approve(user): ')
+    const cases: Record<string, Parameters<typeof amend>[1]> = {
+      只换标记: { message: approve },
+      只换作者: { author: 'Raindown (user)' },
+      只换标题: { message: title },
+      只换日志: { log: 'user' },
+      只剩日志是自动: { author: 'Raindown (user)', message: (m) => title(approve(m)) },
+      指纹不对: { message: (m) => m.replace(/[0-9a-f]{64}$/, '0'.repeat(64)) },
+    }
+    await Promise.all(
+      Object.entries(cases).map(async ([name, change]) => {
+        const { e, store, service, id, shown } = await crashed('committed')
+        await amend(e, change)
+        must(await service.settle())
+        const now = await shown()
+        expect([name, now?.state, now?.fingerprint]).toEqual([name, 'history_mismatch', undefined])
+        const p = await loadPrincipal(e.home, 'curator')
+        if (!p.ok) throw new Error('没有角色')
+        const caller = { kind: 'role', principal: p.data } as Extract<Caller, { kind: 'role' }>
+        const fp = kbMark({ act: 'auto', id, ref: 'a'.repeat(64) }).slice(-64)
+        const tries = [
+          await service.approve(id, { fingerprint: fp }),
+          await service.reject(id, { verdict: 'wrong' }),
+        ]
+        expect(tries.map((r) => (r.ok ? null : r.error.details))).toEqual(
+          tries.map(() => ({ reason: 'history_mismatch' })),
+        )
+        expect(store.getSuggestion(id)?.state).toBe('pending')
+        // 只冻结这一条。
+        const source = `task:${store.listTasks({}).find((t) => t.status === 'done')?.id}`
+        const other = must(
+          await service.create(
+            caller,
+            body({
+              path: 'internal/another',
+              after: noteDoc('另一条\n', { title: '另一条', sources: [source] }),
+            }),
+            async () => ok(caller),
+          ),
+        )
+        expect([name, other.suggestion.state, other.suggestion.auto]).toEqual([
+          name,
+          'approved',
+          true,
+        ])
+      }),
+    )
+  })
+
+  test('开启之前提的，历史里却有它的自动标记：不可能是自动写的，不补记', async () => {
+    const e = await setup()
+    const s = await propose(e, more(`task:${await accepted(e)}`))
+    const fingerprint = await fingerprintKb(e, s.id)
+    rights(e.store, 1, 50)
+    expect((await turn(e, 'on')).status).toBe(200)
+    const diff = e.store.getSuggestion(s.id)?.payload
+    if (diff?.kind !== 'kb_diff') throw new Error('不是知识修改')
+    put(e, FILE, diff.kb_diff.after)
+    put(e, 'log.md', `${readBrain(e, 'log.md')}2026-12-27 approve 自动 ${s.id} ${ID}\n`)
+    await commitBrain(
+      e,
+      `auto: ${s.id} ${ID}\n\n${kbMark({ act: 'auto', id: s.id, ref: fingerprint })}`,
+    )
+    await amend(e, { author: 'Raindown (自动)' })
+    expect(await review(e, s.id)).toMatchObject({ state: 'history_mismatch' })
+    expect((await turn(e, 'off')).status).toBe(200)
+    expect(e.store.getSuggestion(s.id)?.state).toBe('pending')
+  })
+
+  test('历史只有最近一部分：当作读不到，开关和裁决都停下；补全之后再补记', async () => {
+    const { e, service, store, id, shown } = await crashed('committed')
+    const file = join(brainOf(e), '.git', 'shallow')
+    const written = await head(e)
+    put(e, 'internal/other.md', noteDoc('别的\n', { title: '别的' }))
+    await commitBrain(e)
+    // 边界在后来那次提交上（看不到自动写的那次），和恰好在自动写的那次上（看不到它的父提交）。
+    for (const at of [await head(e), written]) {
+      writeFileSync(file, `${at}\n`)
+      const seq = store.seq()
+      const failed = [
+        await service.settle(),
+        await service.setAutoApply({ state: 'off' }),
+        await service.reject(id, { verdict: 'wrong' }),
+        await service.approve(id, { fingerprint: 'a'.repeat(64) }),
+      ]
+      expect(failed.map((r) => (r.ok ? 'ok' : r.error.details))).toEqual(
+        failed.map(() => ({ reason: 'shallow' })),
+      )
+      expect([store.seq(), (await shown())?.state]).toEqual([seq, 'unavailable'])
+      expect(service.held(suggestionItemId(id))).toBe(true)
+      rmSync(file)
+    }
+    must(await service.settle())
+    expect(store.getSuggestion(id)?.decided_by).toBe('hub')
   })
 
   test('停机期间本人改了同一个文件：内容原样保留，批准被拒并说明有没提交的改动', async () => {

@@ -36,6 +36,7 @@ import {
   trustedRefsHidden,
 } from '@raindown/core'
 import type { z } from 'zod'
+import type { LedgerStore, SuggestionRecord } from '../ledger/store.ts'
 
 /**
  * 知识差异（add-reviewed-knowledge D5）在中枢里的部分：提的时候核目标、项目、引用与来源名额；
@@ -197,12 +198,23 @@ export const touchesOf = (tier: KbDiffSuggestion['kb_diff']['tier']) => [KB_DIFF
 type RoleContent = z.infer<typeof kbDiffRoleContent>
 type Review = z.infer<typeof kbDiffReview>
 
-/** 这条建议在指纹与历史核对里要用的部分。 */
-export const recordOf = (s: KbDiffSuggestion): KbDiffRecord => ({
+/** 这条建议在指纹与历史核对里要用的部分。`auto` 见 `KbDiffRecord`，由 `maybeAuto` 按账本算。 */
+export const recordOf = (s: KbDiffSuggestion, auto: boolean): KbDiffRecord => ({
   id: s.id,
   digest: s.digest,
   kb_diff: s.kb_diff,
+  auto,
 })
+
+/** 这条建议有没有可能已经自动写进去：按规则可以，而且是最近一次开启之后提出的、现在还开着；或者已经记为自动生效。 */
+export const maybeAuto = (
+  ledger: Pick<LedgerStore, 'autoApplyOnSince'>,
+  s: Pick<SuggestionRecord, 'lane' | 'created_seq' | 'decided_by'>,
+): boolean => {
+  if (s.decided_by !== null) return s.decided_by === 'hub'
+  const since = ledger.autoApplyOnSince()
+  return s.lane === 'auto' && since !== null && s.created_seq > since
+}
 
 // 只按已解析的引用决定是否展示原文，不从 YAML 中按行拼接一个近似版本。
 const KB_DIFF_HIDDEN_AFTER = '（这份修改引用了你现在看不到的内容，全文不再给你显示）'
@@ -273,11 +285,15 @@ export function roleContentOf(
 }
 
 /** 本人审阅一份待批的差异（D5"看"）：当前提交里的全文、完整差异、状态与批准用的指纹。 */
-export async function reviewOf(deps: KbDiffDeps, s: KbDiffSuggestion): Promise<Review> {
+export async function reviewOf(
+  deps: KbDiffDeps,
+  s: KbDiffSuggestion,
+  record: KbDiffRecord,
+): Promise<Review> {
   const research = researchRefsOf(s.kb_diff.path, s.kb_diff.after)
   const opts = deps.git ? { git: deps.git } : {}
   const unavailable: Review = { state: 'unavailable', current: null, diff: '', research }
-  const found = await findKbMark(deps.home, recordOf(s), opts)
+  const found = await findKbMark(deps.home, record, opts)
   if (!found.ok) return unavailable
   const facts = await readKbFacts(deps.home, s.kb_diff.path, s.kb_diff.after, opts)
   if (!facts.ok) return unavailable
@@ -302,7 +318,7 @@ export async function reviewOf(deps: KbDiffDeps, s: KbDiffSuggestion): Promise<R
     state: 'ready',
     current,
     diff,
-    fingerprint: kbDiffFingerprint(recordOf(s), facts.data),
+    fingerprint: kbDiffFingerprint(record, facts.data),
     research,
   }
 }
@@ -313,9 +329,9 @@ export async function reviewOf(deps: KbDiffDeps, s: KbDiffSuggestion): Promise<R
  */
 export async function closableProblem(
   deps: KbDiffDeps,
-  s: KbDiffSuggestion,
+  record: KbDiffRecord,
 ): Promise<Result<never> | null> {
-  const found = await findKbMark(deps.home, recordOf(s), deps.git ? { git: deps.git } : {})
+  const found = await findKbMark(deps.home, record, deps.git ? { git: deps.git } : {})
   if (!found.ok) return found
   if (found.data.state === 'found' && found.data.act === 'auto') {
     return fail('failure', 'conflict', AUTO_PENDING_TEXT, { reason: 'auto_pending' })

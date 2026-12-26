@@ -70,6 +70,7 @@ import {
   editedTextFor,
   type KbApproveHubPoint,
   type KbDiffSuggestion,
+  maybeAuto,
   recordOf,
   reviewOf,
   roleContentOf,
@@ -435,6 +436,8 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     ...(deps.gitleaksBin === undefined ? {} : { gitleaksBin: deps.gitleaksBin }),
   }
 
+  const kbRecord = (s: KbDiffSuggestionRecord) => recordOf(s.payload, maybeAuto(ledger, s))
+
   const auto = createAutoApply({
     ledger,
     kb: kbDeps,
@@ -535,7 +538,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       if (req.replaces !== undefined) {
         const old = ledger.getSuggestion(req.replaces)
         if (old && isKbDiffSuggestion(old) && old.state === 'pending') {
-          const problem = await closableProblem(kbDeps, old.payload)
+          const problem = await closableProblem(kbDeps, kbRecord(old))
           if (problem) return !problem.ok && problem.error.code === 'conflict' ? closed() : problem
         }
       }
@@ -780,14 +783,19 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       const s = ledger.getSuggestion(s0.id)
       if (!s || !isKbDiffSuggestion(s)) return hidden()
       if (s.state !== 'pending') return recorded(s, fingerprint)
-      // 算不算试判的样本，写入之前重判一次；写完再判，基线已经变了（add-knowledge-evolution D5）。
-      const countable = s.lane === 'auto' && (await auto.rejudge(s)).ok
+      // 算不算试判的样本，落笔之前重判一次；写完再判，基线已经变了（add-knowledge-evolution D5）。不算也照样批准。
+      const countable = s.lane === 'auto' ? await auto.countable(s) : null
+      let counted = false
       const done = await applyKbDiff(
         home,
-        recordOf(s.payload),
+        kbRecord(s),
         { act: 'approve', fingerprint },
         {
           lock,
+          confirm: async (commit) => {
+            counted = (await countable?.(commit)) === true
+            return ok(null)
+          },
           now: kbDeps.now(),
           ...(deps.git ? { git: deps.git } : {}),
           ...(deps.gitleaksBin === undefined ? {} : { gitleaksBin: deps.gitleaksBin }),
@@ -818,7 +826,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
                   id: now.id,
                   verdict: 'right',
                   // 停机后靠标记补记的不算样本。
-                  counted: countable && !done.data.recovered,
+                  counted: counted && !done.data.recovered,
                 },
               },
             ]
@@ -1070,7 +1078,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         if (Object.keys(parsed.data).length > 0) {
           return fail('usage', 'invalid_arguments', '知识修改没有可换的执行人、交付约定或只读', [])
         }
-        const review = await reviewOf(kbDeps, s.payload)
+        const review = await reviewOf(kbDeps, s.payload, kbRecord(s))
         // 历史对不上、已经写进去的，状态本身就说清了，不再给没自动生效的原因。
         const why =
           review.state === 'ready' || review.state === 'base_changed'
@@ -1214,9 +1222,9 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         return lockedSettled(async () => {
           // 等锁期间可能已被批准、取代：先按此刻的状态判。
           if (ledger.getSuggestion(id)?.state !== 'pending') return closed()
-          const problem = await closableProblem(kbDeps, s.payload)
+          const problem = await closableProblem(kbDeps, kbRecord(s))
           if (problem) return problem
-          const counted = verdict === 'wrong' && (await auto.rejudge(s)).ok
+          const counted = verdict === 'wrong' && (await (await auto.countable(s))())
           if (stopped()) return busy()
           return rejectNow(id, reason, verdict === undefined ? undefined : { verdict, counted })
         })

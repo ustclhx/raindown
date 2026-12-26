@@ -493,8 +493,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   listSuggestions(filter?: SuggestionFilter): SuggestionRecord[]
   /** 自动生效此刻的状态（add-knowledge-evolution D5），从投影现算；`now` 定"最近 30 天"。 */
   autoApplyStatus(now: Date): AutoApplyStatus
-  /** 最近一次开关自动生效的事件序号；从没开过为 null。 */
-  autoApplySwitchSeq(): number | null
+  /** 自动生效现在开着时，最近一次开启的事件序号；没开着为 null。 */
+  autoApplyOnSince(): number | null
   /** 这个角色在这个项目里还没处理的建议条数（每角色每项目最多 20 条，D13）。 */
   countPendingSuggestions(workspace: string, by: string): number
   /** 某一天入账的日报（add-observations-and-triage D16，第 8 节补的读入口，取自投影 `daily_reports`）；没有为 null。 */
@@ -3777,7 +3777,10 @@ function createStore(
       ).map(suggestionRecord)
     },
     autoApplyStatus: (now) => autoApply.status(now),
-    autoApplySwitchSeq: () => autoApply.lastSwitch(Number.MAX_SAFE_INTEGER)?.seq ?? null,
+    autoApplyOnSince() {
+      const last = autoApply.lastSwitch(Number.MAX_SAFE_INTEGER)
+      return last?.payload.state === 'on' ? last.seq : null
+    },
     countPendingSuggestions(workspace, by) {
       return (
         get<{ n: number }>(

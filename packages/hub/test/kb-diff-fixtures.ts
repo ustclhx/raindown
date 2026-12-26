@@ -50,9 +50,13 @@ export const KB_ROLES = {
 /** 一个带中断替身的环境：`crash.at` 设成某个点时，批准走到那里就抛错（模拟停机）。 */
 export type KbEnvOptions = Pick<NonNullable<Parameters<typeof deliveryEnv>[0]>, 'clock' | 'service'>
 export async function kbEnv(opts: KbEnvOptions = {}) {
-  const crash: { at: KbApproveHubPoint | null; checked?: () => void; stopping?: boolean } = {
-    at: null,
-  }
+  const crash: {
+    at: KbApproveHubPoint | null
+    checked?: () => void
+    stopping?: boolean
+    /** 走到这一点时先做别的事（与写入同时发生的操作）。 */
+    on?: (p: KbApproveHubPoint) => Promise<unknown> | undefined
+  } = { at: null }
   const e = await deliveryEnv({
     roles: true,
     ...(opts.clock ? { clock: opts.clock } : {}),
@@ -64,7 +68,8 @@ export async function kbEnv(opts: KbEnvOptions = {}) {
         crash.checked?.()
         return crash.stopping === true
       },
-      interrupt: (p) => {
+      interrupt: async (p) => {
+        await crash.on?.(p)
         if (crash.at === p) throw new Error(`停在 ${p}`)
       },
     },

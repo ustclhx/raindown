@@ -23,6 +23,7 @@ import {
   type KbApproveHubPoint,
   type KbDiffDeps,
   type KbDiffSuggestion,
+  maybeAuto,
   recordOf,
   roleCoversWorkspace,
 } from './kb-diff.ts'
@@ -51,8 +52,12 @@ export interface AutoDeps {
 type KbRecord = SuggestionRecord & { payload: KbDiffSuggestion }
 const isKb = (s: SuggestionRecord): s is KbRecord => s.payload.kind === 'kb_diff'
 
-/** 重判的结果：可以自动生效（连同依据的提交与指纹），或为什么不行。 */
-type Judged = { ok: true; commit: string; fingerprint: string } | { ok: false; why: AutoHeld }
+/** 重判要用的知识库事实都读好了：依据哪个提交、那时的指纹；`judge` 同步，按这个角色此刻的权限和账本此刻的事实判。 */
+interface Prepared {
+  commit: string
+  fingerprint: string
+  judge: (me: Principal) => AutoHeld | null
+}
 
 export const autoTrippedText = (n: { applied: number; wrong: number }) =>
   `最近 30 天自动生效 ${n.applied} 条，其中 ${n.wrong} 条内容有误`
@@ -67,9 +72,15 @@ export function createAutoApply(deps: AutoDeps) {
   /** 写到一半出错、不知道提交了没有的，同样要补记过一遍才清楚。 */
   const unsure = new Set<string>()
 
-  const waiting = () => ledger.listSuggestions({ state: 'pending', lane: 'auto' }).filter(isKb)
+  /** 最近一次开启之后提出、还没有结果的：只有它们可能是自动写进去的。 */
+  const waiting = () =>
+    ledger
+      .listSuggestions({ state: 'pending', lane: 'auto' })
+      .filter(isKb)
+      .filter((s) => maybeAuto(ledger, s))
+  const record = (s: KbRecord) => recordOf(s.payload, maybeAuto(ledger, s))
 
-  function record(s: KbRecord, commit: string, fingerprint: string): Result<unknown> {
+  function recordApplied(s: KbRecord, commit: string, fingerprint: string): Result<unknown> {
     const { path, after_digest } = s.payload.kb_diff
     return ledger.appendMany(
       [
@@ -89,25 +100,21 @@ export function createAutoApply(deps: AutoDeps) {
   }
 
   /**
-   * 把已经提交、没记账的自动写入补记完。`clean` 为假：有一条的标记和历史对不上，那一条留给本人核对，
-   * 之后不再自动写入。读不到历史、记不上账就失败，调用方停下后面的写入。
+   * 把已经提交、没记账的自动写入补记完。标记和历史对不上的，只冻结那一条：不能批、驳、取代，也不会再自动写，
+   * 留给本人核对，别的照常。读不到历史、记不上账就失败，调用方停下后面的写入。
    */
-  async function settle(): Promise<Result<{ clean: boolean }>> {
-    const open = ledger.autoApplySwitchSeq() === null ? [] : waiting()
-    let clean = true
+  async function settle(): Promise<Result<null>> {
+    const open = waiting()
     if (open.length > 0) {
       const marked = await autoMarkedSuggestions(kb.home, git)
       if (!marked.ok) return marked
       for (const s of open) {
         if (!marked.data.has(s.id)) continue
-        const found = await findKbMark(kb.home, recordOf(s.payload), git)
+        const found = await findKbMark(kb.home, record(s), git)
         if (!found.ok) return found
         if (deps.stopped()) return fail('retryable', 'hub_busy', '中枢正在停止，请稍后重试')
-        if (found.data.state !== 'found' || found.data.act !== 'auto') {
-          clean = false
-          continue
-        }
-        const written = record(s, found.data.commit, found.data.fingerprint)
+        if (found.data.state !== 'found' || found.data.act !== 'auto') continue
+        const written = recordApplied(s, found.data.commit, found.data.fingerprint)
         if (!written.ok) return written
       }
     }
@@ -115,41 +122,44 @@ export function createAutoApply(deps: AutoDeps) {
     started = true
     unsure.clear()
     if (released) deps.onReleased?.()
-    return ok({ clean })
+    return ok(null)
   }
 
-  /** 按这个角色、当前提交重判一次。 */
-  async function rejudge(s: KbRecord, me: Principal): Promise<Judged> {
+  /** 按当前提交把重判要用的知识库事实读好。 */
+  async function prepare(s: KbRecord): Promise<Prepared | AutoHeld> {
     const { path, after, base } = s.payload.kb_diff
-    if (!me.can.includes('kb_propose') || !roleCoversWorkspace(me, s.workspace)) {
-      return { ok: false, why: 'proposer_invalid' }
-    }
     const facts = await readKbFacts(kb.home, path, after, git)
-    if (!facts.ok || facts.data.commit === null) return { ok: false, why: 'unavailable' }
-    if (facts.data.base !== base) return { ok: false, why: 'base_changed' }
+    if (!facts.ok || facts.data.commit === null) return 'unavailable'
+    if (facts.data.base !== base) return 'base_changed'
     const { commit } = facts.data
     const knowledge = await readLaneKnowledge(kb.home, { id: path, after, commit }, git)
-    if (!knowledge.ok) return { ok: false, why: 'unavailable' }
-    const lane = laneOf(
-      ledger,
-      me,
-      {
-        id: path,
-        after,
-        workspace: s.workspace,
-        from_task: s.payload.from_task,
-        external: s.payload.provenance !== undefined,
-      },
-      knowledge.data,
-      kb.now(),
-    )
-    if (!lane.auto) return { ok: false, why: 'rules_failed' }
-    return { ok: true, commit, fingerprint: kbDiffFingerprint(recordOf(s.payload), facts.data) }
+    if (!knowledge.ok) return 'unavailable'
+    const judge = (me: Principal): AutoHeld | null => {
+      if (!me.can.includes('kb_propose') || !roleCoversWorkspace(me, s.workspace))
+        return 'proposer_invalid'
+      const lane = laneOf(
+        ledger,
+        me,
+        {
+          id: path,
+          after,
+          workspace: s.workspace,
+          from_task: s.payload.from_task,
+          external: s.payload.provenance !== undefined,
+        },
+        knowledge.data,
+        kb.now(),
+      )
+      return lane.auto ? null : 'rules_failed'
+    }
+    return { commit, fingerprint: kbDiffFingerprint(record(s), facts.data), judge }
   }
 
-  const rejudgeNow = async (s: KbRecord): Promise<Judged> => {
+  /** 按提的角色此刻的文件判；等待都在判之前，返回时的结论就是此刻的。 */
+  const judgeNow = async (s: KbRecord, ready: Prepared | AutoHeld): Promise<AutoHeld | null> => {
+    if (typeof ready === 'string') return ready
     const me = await deps.principals(s.by)
-    return me.ok ? rejudge(s, me.data) : { ok: false, why: 'proposer_invalid' }
+    return me.ok ? ready.judge(me.data) : 'proposer_invalid'
   }
 
   const pending = (id: string): KbRecord | null => {
@@ -160,13 +170,11 @@ export function createAutoApply(deps: AutoDeps) {
   /** 依次核对、写入、记账（D6）；任一条不满足就停手，留给本人。`recheck` 按提的时候那份凭据重新认定角色。 */
   async function write(id: string, recheck: () => Promise<Result<Caller>>, lock: WriteLock) {
     const before = await settle()
-    if (!before.ok || !before.data.clean) return
-    const fresh = await recheck()
-    if (deps.stopped() || !fresh.ok || fresh.data.kind !== 'role') return
+    if (!before.ok || deps.stopped()) return
     const s = pending(id)
-    if (s === null || fresh.data.principal.id !== s.by) return
+    // 开关中途关过又开的，不是这一轮提的，留给本人。
+    if (s === null || !maybeAuto(ledger, s)) return
     const now = ledger.autoApplyStatus(kb.now())
-    if (now.state !== 'on') return
     // 先核有没有越线：窗口往前走也会越线。
     if (autoApplyTripped(now.recent)) {
       ledger.append(
@@ -178,16 +186,30 @@ export function createAutoApply(deps: AutoDeps) {
       )
       return
     }
-    const judged = await rejudge(s, fresh.data.principal)
-    if (!judged.ok || deps.stopped()) return
+    const ready = await prepare(s)
+    if (typeof ready === 'string') return
+    /** 凭据、权限和任务的事实不归写锁管：等全部耗时的检查做完、落笔之前再判，不满足就停手。 */
+    const confirm = async (): Promise<Result<null>> => {
+      const fresh = await recheck()
+      return !deps.stopped() &&
+        fresh.ok &&
+        fresh.data.kind === 'role' &&
+        fresh.data.principal.id === s.by &&
+        pending(id) !== null &&
+        ready.judge(fresh.data.principal) === null
+        ? ok(null)
+        : fail('failure', 'conflict', '现在不能自动生效了', { reason: 'not_auto' })
+    }
+    if (!(await confirm()).ok) return
     // 从这里到记完账，出任何错都要按标记核对一遍才算清楚。
     unsure.add(id)
     const done = await applyKbDiff(
       kb.home,
-      recordOf(s.payload),
-      { act: 'auto', fingerprint: judged.fingerprint, at: judged.commit },
+      record(s),
+      { act: 'auto', fingerprint: ready.fingerprint, at: ready.commit },
       {
         lock,
+        confirm,
         now: kb.now(),
         ...git,
         ...(kb.gitleaksBin === undefined ? {} : { gitleaksBin: kb.gitleaksBin }),
@@ -197,14 +219,25 @@ export function createAutoApply(deps: AutoDeps) {
     if (!done.ok) return
     await deps.interrupt?.('recording')
     if (deps.stopped()) return
-    if (!record(s, done.data.commit, judged.fingerprint).ok) return
+    if (!recordApplied(s, done.data.commit, ready.fingerprint).ok) return
     unsure.delete(id)
     await deps.interrupt?.('recorded')
   }
 
   return {
     settle,
-    rejudge: rejudgeNow,
+
+    /**
+     * 本人裁决时算不算试判的样本（D5）：知识库的事实先读好，返回的函数在写入之前调用，按那一刻的角色与任务事实判。
+     * `commit` 是写的时候按哪个提交核的，和读事实的不是同一个就不算。
+     */
+    async countable(s: KbRecord): Promise<(commit?: string) => Promise<boolean>> {
+      const ready = await prepare(s)
+      return async (commit) =>
+        typeof ready !== 'string' &&
+        (commit === undefined || commit === ready.commit) &&
+        (await judgeNow(s, ready)) === null
+    },
 
     /** 入账之前先占上，入账后立即可见的条目就不会先被推送。 */
     begin: (id: string) => {
@@ -228,7 +261,8 @@ export function createAutoApply(deps: AutoDeps) {
     held(id: string): boolean {
       if (trying.has(id)) return true
       if (unsure.has(id)) return true
-      return !started && ledger.autoApplySwitchSeq() !== null && pending(id)?.lane === 'auto'
+      const s = started ? null : pending(id)
+      return s !== null && maybeAuto(ledger, s)
     },
 
     /** 可以自动生效、现在却在等本人批的原因；不是这种建议为 null。只读，每次现算。 */
@@ -236,10 +270,11 @@ export function createAutoApply(deps: AutoDeps) {
       const s = pending(id)
       if (s?.lane !== 'auto') return null
       if (ledger.autoApplyStatus(kb.now()).state !== 'on') return 'trial'
-      if (s.created_seq < (ledger.autoApplySwitchSeq() ?? 0)) return 'before_on'
-      const judged = await rejudgeNow(s)
-      if (!judged.ok) return judged.why
-      const checked = await checkKbApply(kb.home, recordOf(s.payload), judged.fingerprint, {
+      if (!maybeAuto(ledger, s)) return 'before_on'
+      const ready = await prepare(s)
+      const why = await judgeNow(s, ready)
+      if (typeof ready === 'string' || why !== null) return why
+      const checked = await checkKbApply(kb.home, record(s), ready.fingerprint, {
         now: kb.now(),
         ...git,
         ...(kb.gitleaksBin === undefined ? {} : { gitleaksBin: kb.gitleaksBin }),

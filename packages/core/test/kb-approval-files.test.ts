@@ -40,6 +40,7 @@ const suggestion: KbDiffRecord = {
     after,
     after_digest: createHash('sha256').update(after).digest('hex'),
   },
+  auto: false,
 }
 const fp = kbDiffFingerprint(suggestion, { workspace: 'ws/global', base: null, skillRoot: null })
 async function setup(empty = false) {
