@@ -23,9 +23,9 @@
 
 ## 4. 给本人看的
 
-- [ ] 4.1 知识页的"自动生效"、建议页与条目页（D9）
-- [ ] 4.2 日报（D9）
-- [ ] 4.3 仍写着"都等本人批""只交全文"的地方一起改：`packages/core/src/templates.ts`、`agents-sync/render.ts`、`write/policy.ts`、`principals/types.ts`、`ops/knowledge.ts` 及它们的测试；`docs/knowledge.md`、`docs/prd.md` §8、§10、§11、`docs/executors.md`、`docs/demo.md`；演示环境的整理员样例（D10），另留一条规范仍须本人批的用例
+- [x] 4.1 知识页的"自动生效"、建议页与条目页（D9）
+- [x] 4.2 日报（D9）
+- [x] 4.3 仍写着"都等本人批""只交全文"的地方一起改：`packages/core/src/templates.ts`、`agents-sync/render.ts`、`write/policy.ts`、`principals/types.ts`、`ops/knowledge.ts` 及它们的测试；`docs/knowledge.md`、`docs/prd.md` §8、§10、§11、`docs/executors.md`、`docs/demo.md`；演示环境的整理员样例（D10），另留一条规范仍须本人批的用例
 
 ## 5. 上线
 

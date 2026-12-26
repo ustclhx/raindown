@@ -1,4 +1,9 @@
-import { NO_NEWLINE_MARK, REJECT_VERDICT_TEXT, REJECT_VERDICTS } from '@raindown/core'
+import {
+  type KbRevertView,
+  NO_NEWLINE_MARK,
+  REJECT_VERDICT_TEXT,
+  REJECT_VERDICTS,
+} from '@raindown/core'
 import {
   Alert,
   Badge,
@@ -6,6 +11,7 @@ import {
   ButtonLink,
   DiffView,
   Disclosure,
+  Field,
   KeyValue,
   MetaLine,
   PageBody,
@@ -15,10 +21,11 @@ import {
   SignOffBar,
   StatusBadge,
   sectionCrumb,
+  Textarea,
   TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
-import { KbShell, proposedBy, Unverified } from './knowledge-views.tsx'
+import { KbShell, kbEditHref, proposedBy, Unverified } from './knowledge-views.tsx'
 import { kbEntryHref, Time } from './page.tsx'
 import { type SuggestionState, suggestionHref } from './suggestion-views.tsx'
 import { type PageError, taskHref } from './task-shared.tsx'
@@ -106,6 +113,18 @@ export interface KbReviewModel {
     fingerprint: string | null
     created: boolean
   } | null
+  /** 待批时：为什么要你来批（可以自动生效却还没写的，也在这里说）；旧记录没有判过为 null。 */
+  held: string | null
+  /** 由 Raindown 自动写进知识库的，没有经过本人确认。 */
+  auto: boolean
+  /** 已生效的：当时那次改了什么；知识库的历史对不上、读不到时为 null，改给全文。 */
+  change: { rows: DiffRow[]; created: boolean } | null
+  /** 本人退回过：判断、文件恢复了没有、没恢复的原因；这次退回让自动生效停用了时写原因。 */
+  revert:
+    | (Pick<KbRevertView, 'kind' | 'note' | 'file' | 'reason'> & {
+        auto_off: { reason: string; on_now: boolean } | null
+      })
+    | null
   /** 按规则可以自动生效：驳回时要选原因。 */
   needs_verdict: boolean
   /** 上次提交时选的原因。 */
@@ -186,6 +205,15 @@ const ReviewState: FC<{ model: KbReviewModel }> = ({ model }) => {
   )
 }
 
+const VerdictChoice: FC<{ legend: string; value: string | undefined }> = ({ legend, value }) => (
+  <RadioGroup
+    name="verdict"
+    legend={legend}
+    options={REJECT_VERDICTS.map((v) => ({ value: v, label: REJECT_VERDICT_TEXT[v] }))}
+    defaultValue={value ?? ''}
+  />
+)
+
 /** 底部的一条：按状态给批准、驳回，或都不给。 */
 function footerOf(model: KbReviewModel): ReactNode {
   const r = model.review
@@ -197,12 +225,7 @@ function footerOf(model: KbReviewModel): ReactNode {
     note: { limit: REASON_MAX, placeholder: '驳回理由（可不填）', defaultValue: model.note ?? '' },
     // 按规则可以自动生效的，驳回时要选原因（add-knowledge-evolution D5）；批准不用选。
     children: model.needs_verdict ? (
-      <RadioGroup
-        name="verdict"
-        legend="驳回的话，选一个原因"
-        options={REJECT_VERDICTS.map((value) => ({ value, label: REJECT_VERDICT_TEXT[value] }))}
-        defaultValue={model.verdict ?? ''}
-      />
+      <VerdictChoice legend="驳回的话，选一个原因" value={model.verdict} />
     ) : null,
   }
   const fields = r.fingerprint && !r.masked ? { fingerprint: r.fingerprint } : null
@@ -236,13 +259,92 @@ const RecordApproval: FC<{ model: KbReviewModel }> = ({ model }) =>
     </form>
   ) : null
 
+/** 已生效的：不对就选原因退回，每份只能退一次。写法和任务页"退回这个结果"一样。 */
+const Revert: FC<{ model: KbReviewModel }> = ({ model }) => (
+  <Section title="不对就退回" data-section="revert">
+    <p className="text-muted-foreground">
+      退回后，知识库恢复成这次修改之前的样子；如果之后又改过，只记下你的判断，不动现在的内容。每份只能退一次。
+    </p>
+    <Disclosure summary="退回这份修改" open={model.notice !== null}>
+      <form
+        method="post"
+        action={`${suggestionHref(model.id)}/revert`}
+        encType="multipart/form-data"
+        className="flex flex-col gap-4"
+        data-form="kb-revert"
+      >
+        <VerdictChoice legend="为什么退回" value={model.verdict} />
+        <Field id="f-revert-note" label="理由（可不填）" limit={REASON_MAX}>
+          <Textarea name="_note" defaultValue={model.note ?? ''} />
+        </Field>
+        <Button variant="danger" className="self-start">
+          退回
+        </Button>
+      </form>
+    </Disclosure>
+  </Section>
+)
+
+/** 退过的：判断是什么、文件恢复了没有、还要不要做什么。 */
+const Reverted: FC<{ model: KbReviewModel; revert: NonNullable<KbReviewModel['revert']> }> = ({
+  model,
+  revert: r,
+}) => {
+  const said = `你退回了这份修改（${REJECT_VERDICT_TEXT[r.kind]}）`
+  // 退回之后也写明当时是怎么写进去的，和恢复了没有分开说。
+  const how = model.auto ? '当时是自动生效的，没有经过你确认。' : '当时是你批准的。'
+  const text = {
+    restored: `${said}，知识库已恢复成原来的样子`,
+    not_restored: `${said}，但知识库里的内容没有动`,
+    unfinished: `${said}，但知识库还没恢复完`,
+  }[r.file]
+  return (
+    <div data-revert={r.file} className="flex flex-col items-start gap-3 *:w-full">
+      <Alert
+        variant={r.file === 'restored' ? 'info' : 'waiting'}
+        title={text}
+        action={
+          r.file === 'not_restored' && model.exists ? (
+            <ButtonLink size="sm" href={kbEditHref(model.path)}>
+              去修改
+            </ButtonLink>
+          ) : null
+        }
+      >
+        <p data-applied-by={model.auto ? 'auto' : 'user'}>{how}</p>
+        {r.reason ? <p>{r.reason}。</p> : null}
+        {r.file === 'unfinished' ? <p>点“接着恢复”，把它恢复成原来的样子。</p> : null}
+        {r.note ? <p className="whitespace-pre-wrap">你写的理由：{r.note}</p> : null}
+        {r.auto_off ? (
+          <p data-auto-off="">
+            这次退回后，自动生效停用了：{r.auto_off.reason}。
+            {r.auto_off.on_now ? '后来你又开启了。' : '现在的知识修改都等你批。'}
+          </p>
+        ) : null}
+      </Alert>
+      {r.file === 'unfinished' ? (
+        <form
+          method="post"
+          action={`${suggestionHref(model.id)}/revert`}
+          encType="multipart/form-data"
+          data-form="kb-resume"
+        >
+          <input type="hidden" name="resume" value="true" />
+          <Button variant="primary">接着恢复</Button>
+        </form>
+      ) : null}
+    </div>
+  )
+}
+
 const Closed: FC<{ model: KbReviewModel }> = ({ model }) => {
   if (model.state === 'pending') return null
+  if (model.revert) return <Reverted model={model} revert={model.revert} />
   const look = {
     approved: {
-      variant: 'done',
-      title: '这份修改已写进知识库并生效',
-      go: { href: kbEntryHref(model.path), text: '看现在的内容' },
+      variant: model.auto ? 'info' : 'done',
+      title: model.auto ? '自动生效，没有经过你确认' : '你批准了，这份修改已写进知识库并生效',
+      go: model.exists ? { href: kbEntryHref(model.path), text: '看现在的内容' } : null,
     },
     rejected: { variant: 'info', title: '这份修改没有采用，知识库没有变', go: null },
     superseded: {
@@ -298,9 +400,18 @@ const MeasureChange: FC<{ change: NonNullable<KbReviewModel['measure']> }> = ({ 
   </Section>
 )
 
-/** 改了哪里；已经处理过的给角色当时提交的全文。 */
+/** 改了哪里；已生效的给当时那次改动，别的处理过的给角色当时提交的全文。 */
 const Change: FC<{ model: KbReviewModel }> = ({ model }) => {
   const r = model.review
+  if (model.change)
+    return (
+      <Section title={model.change.created ? '新写的全文' : '当时改了哪里'} data-section="change">
+        <DiffView
+          rows={model.change.rows}
+          label={model.change.created ? '新写的全文' : '当时改了哪里'}
+        />
+      </Section>
+    )
   if (model.state !== 'pending' || !r)
     return (
       <Section title="当时提交的全文">
@@ -381,11 +492,13 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
   const failed = model.notice ?? model.error
   const name = model.title ?? model.path
   // 读不到知识库时不知道原来有没有这一条，不写成"新建"。
-  const verb = model.exists
-    ? '修改'
-    : model.review?.created && model.review.state !== 'unavailable'
-      ? '新建'
-      : '知识修改'
+  const verb = model.change?.created
+    ? '新建'
+    : model.exists
+      ? '修改'
+      : model.review?.created && model.review.state !== 'unavailable'
+        ? '新建'
+        : '知识修改'
   return (
     <KbShell title="知识修改" tabTitle={`知识修改：${name}`} crumbs={[sectionCrumb('knowledge')]}>
       <PageBody footer={footerOf(model)}>
@@ -408,7 +521,11 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
           title={`${verb}“${name}”`}
           status={
             <>
-              {model.state === 'pending' ? null : <StatusBadge status={model.state} />}
+              {model.state === 'pending' ? null : (
+                <StatusBadge
+                  status={model.revert ? 'reverted' : model.auto ? 'auto_applied' : model.state}
+                />
+              )}
               <Badge>{model.tier}</Badge>
               {model.external ? (
                 <span data-external="true">
@@ -443,11 +560,13 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
         </Section>
         {pending && model.measure ? <MeasureChange change={model.measure} /> : null}
         <Change model={model} />
+        {ready && model.held ? <p data-held="">{model.held}</p> : null}
         {ready ? (
           <p className="text-muted-foreground" data-review-text="">
             {model.tier_kind === 'internal' ? KB_REVIEW_READY_INTERNAL : KB_REVIEW_TEXT.ready}
           </p>
         ) : null}
+        {model.state === 'approved' && !model.revert ? <Revert model={model} /> : null}
         <Details model={model} />
       </PageBody>
     </KbShell>

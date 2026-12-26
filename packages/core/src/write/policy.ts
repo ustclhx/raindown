@@ -5,7 +5,7 @@ import { fail, type Result } from '../result.ts'
 /**
  * 写入边界（add-reviewed-knowledge design D3；knowledge-access "AI 写入边界"、knowledge-tiers "谁能写哪一级"）。
  * `actor !== 'user'` 即不是本人。这里的规则在统一写入路径的最前面执行，按目标的级裁决：
- * - 规范、内部知识、技能（可信三级）只有本人能写，其他身份 `ai_forbidden_file`；
+ * - 规范、内部知识、技能（可信三级）只有本人能直接写，其他身份 `ai_forbidden_file`；
  * - 任何身份经普通写入口写 `research/` 或旧格式路径都是 `invalid_path`（外部调研只有它自己的写入函数）；
  * - `journal/` 任何操作者都能追加；`index.md`、`log.md` 由 Raindown 维护。
  */
@@ -94,7 +94,7 @@ export function classifyBrainPath(path: string): Result<never> | BrainFileKind {
 
 /** 非本人写可信三级时的说明（D3）。 */
 export const TRUSTED_WRITE_MESSAGE =
-  '规范、内部知识、技能只有使用者本人能直接改；其他身份请改为提一份知识差异，等使用者批准'
+  '规范、内部知识、技能只有使用者本人能直接改；其他身份请改为提一份知识修改（kb_propose）'
 
 export interface PolicyOptions {
   /**

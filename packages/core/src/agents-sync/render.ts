@@ -42,7 +42,7 @@ export function renderManagedBlock(
   ]
   const suffix = [
     `- 访问知识库：MCP 工具 \`kb_search\`、\`kb_get\`、\`kb_query\`、\`ws_brief\`；或 CLI \`raindown kb search <词>\`、\`raindown ws brief ${workspace.id}\``,
-    '- 写入规则：工作日志用 `kb_journal`；随手记用 `capture`；规范、内部知识、技能只有使用者本人能改，agent 只能提知识差异，等使用者批准。',
+    '- 写入规则：工作日志用 `kb_journal`；随手记用 `capture`；规范、内部知识、技能不能直接改，只能提修改，多数要使用者批准后才生效。',
     END_MARKER,
   ]
   const levels = [

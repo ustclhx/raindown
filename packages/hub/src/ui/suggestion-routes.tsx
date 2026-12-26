@@ -1,8 +1,13 @@
 import {
+  AUTO_HELD_TEXT,
+  type AutoHeld,
   CHECKERS,
   checkAssignee,
   externalExit,
+  findKbMark,
   hideSecrets,
+  LANE_REASON_TEXT,
+  type LaneReason,
   listDeliverables,
   listPrincipals,
   loadDeliverable,
@@ -16,6 +21,7 @@ import {
   type RegisteredSecrets,
   type Result,
   readKbFacts,
+  renderKbDiff,
   signOffReason,
   signOffText,
   type suggestionsShowData,
@@ -25,9 +31,10 @@ import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { localDate } from '../inbox/cadence.ts'
 import { statusOf } from '../ledger/routes.ts'
-import type { LedgerStore } from '../ledger/store.ts'
+import type { LedgerStore, SuggestionRecord } from '../ledger/store.ts'
 import { nextBatchAt } from '../outcomes/preview.ts'
 import { redactDeep } from '../secrets/redactor.ts'
+import { recordOf } from '../suggestions/kb-diff.ts'
 import {
   assigneeOfChoice,
   choiceOfAssignee,
@@ -63,7 +70,10 @@ import { webWording } from './wording.tsx'
 export interface SuggestionPagesDeps {
   reportTime?: () => string
   suggestions: SuggestionService
-  ledger: Pick<LedgerStore, 'getSuggestion' | 'outcomesByWorkspace' | 'dailyReport'>
+  ledger: Pick<
+    LedgerStore,
+    'getSuggestion' | 'outcomesByWorkspace' | 'dailyReport' | 'autoApplyStoppedByRevert'
+  >
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
@@ -86,6 +96,7 @@ const TASK_FIELDS = new Set([
   '_preview',
 ])
 const KB_FIELDS = new Set(['fingerprint', 'verdict', '_note'])
+const REVERT_FIELDS = new Set(['verdict', '_note', 'resume'])
 
 /** 所选角色或约定此刻不成立时的说明：发生了什么、怎么办。 */
 const CANDIDATE_TEXT: Record<string, string> = {
@@ -93,6 +104,17 @@ const CANDIDATE_TEXT: Record<string, string> = {
     '所选角色现在不能进这个项目（可能已删除、不可用，或未勾选此项目）。请在下方换一个角色或选“不指定”，也可以到角色页的“能进哪些项目”里勾上它后回来刷新。',
   unknown_deliverable: '所选的交付约定现在不能用了，请在下方换一个再看。',
   invalid_deliverable: '所选的交付约定写得有问题，暂时不能用。请在下方换一个，或先改好对应文件。',
+}
+
+/** 待批的知识修改为什么要本人批：可以自动生效却没写的说原因，其余列出判定的原因。 */
+function heldText(held: AutoHeld | undefined, record: SuggestionRecord | null): string | null {
+  if (held !== undefined) return webWording(`${AUTO_HELD_TEXT[held]}。`)
+  const lane = record?.payload.kind === 'kb_diff' ? record.payload.lane : undefined
+  if (lane === undefined || lane.auto) return null
+  const why = lane.reasons.flatMap((r) =>
+    Object.hasOwn(LANE_REASON_TEXT, r) ? [LANE_REASON_TEXT[r as LaneReason]] : [],
+  )
+  return why.length === 0 ? null : webWording(`这份要你批：${why.join('；')}。`)
 }
 
 /** 批准时发现变了：顶部已写明原因，批准区只留一句怎么办。 */
@@ -219,7 +241,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
    * 批或驳一份知识修改没成：发生了什么、知识库变没变、接下来做什么。页面随后按此刻的状态重画（不是空白页），
    * 内容变了的就显示最新的差异。
    */
-  const kbNotice = (op: 'approve' | 'reject', error: Failure): PageError => ({
+  const kbNotice = (op: 'approve' | 'reject' | 'revert' | 'resume', error: Failure): PageError => ({
     code: error.code,
     message: kbErrorText(
       op,
@@ -319,6 +341,13 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
             projects,
           )
         : null
+    // 已生效的按当时那次提交和它之前的那一版写差异：之后又改过的不混进来（add-knowledge-evolution D9）。
+    const mark =
+      record?.state === 'approved' && record.payload.kind === 'kb_diff'
+        ? await findKbMark(deps.home, recordOf(record.payload, record.decided_by === 'hub'))
+        : null
+    const applied = mark?.ok && mark.data.state === 'found' ? mark.data : null
+    const off = d.revert ? deps.ledger.autoApplyStoppedByRevert(id) : null
     const model: KbReviewModel = {
       id,
       state: d.suggestion.state,
@@ -364,6 +393,28 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       notice: extra.notice,
       error: extra.error,
       note: extra.note,
+      held: review ? heldText(review.auto, record) : null,
+      auto: d.suggestion.auto === true,
+      change: applied
+        ? {
+            created: applied.before === null,
+            rows: diffRows(
+              out(renderKbDiff(content.kb_diff.path, applied.before, content.kb_diff.after ?? '')),
+            ),
+          }
+        : null,
+      revert: d.revert
+        ? {
+            kind: d.revert.kind,
+            file: d.revert.file,
+            ...(d.revert.note === undefined ? {} : { note: hide(d.revert.note) }),
+            ...(d.revert.reason === undefined ? {} : { reason: hide(webWording(d.revert.reason)) }),
+            auto_off:
+              off === null
+                ? null
+                : { reason: webWording(off), on_now: deps.suggestions.autoApply().state === 'on' },
+          }
+        : null,
       needs_verdict: record?.lane === 'auto',
       verdict: extra.verdict,
       now: deps.now(),
@@ -793,6 +844,43 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       ...(kb ? { notice: kbNotice('reject', r.error) } : { error: pageError(r.error) }),
       note,
       ...(verdict ? { verdict } : {}),
+    })
+  })
+
+  // 退回一份已生效的知识修改，或接着恢复（add-knowledge-evolution D7、D9）。
+  write('/suggestions/:id/revert', async (c, form) => {
+    const id = c.req.param('id') ?? ''
+    const record = deps.ledger.getSuggestion(id)
+    if (record?.payload.kind !== 'kb_diff') return notFound(c)
+    const resume = formValue(form, 'resume') === 'true'
+    const op = resume ? 'resume' : 'revert'
+    const note = formValue(form, '_note') ?? ''
+    const verdict = REJECT_VERDICTS.find((v) => v === formValue(form, 'verdict'))
+    const bad = (reason?: string) =>
+      render(c, id, {}, 400, {
+        notice: {
+          code: 'invalid_arguments',
+          message: kbErrorText(op, 'invalid_arguments', reason),
+          problems: [],
+        },
+        note,
+        verdict,
+      })
+    if ([...form.keys()].some((k) => !REVERT_FIELDS.has(k))) return bad()
+    if (!resume && record.reverted === null && verdict === undefined) return bad('verdict')
+    const r = await deps.suggestions.revert(
+      id,
+      resume ? { resume: true } : { kind: verdict, ...(note.trim() ? { note: note.trim() } : {}) },
+    )
+    if (r.ok) {
+      await deps.settle?.()
+      return c.redirect(suggestionHref(id), 303)
+    }
+    if (r.error.code === 'not_found') return notFound(c)
+    return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
+      notice: kbNotice(op, r.error),
+      note,
+      verdict,
     })
   })
 }

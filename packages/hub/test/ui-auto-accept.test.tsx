@@ -336,6 +336,7 @@ test('日报页：自动完成的逐张列标题和入口，最多 10 条，写�
           names: new Map(),
           titles: new Map(ids.slice(1).map((id) => [id, `标题 ${id}`])),
           questions: new Map(),
+          changes: new Map(),
           outcomes: new Map(),
         }}
       />,

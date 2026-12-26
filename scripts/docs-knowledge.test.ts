@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import {
+  AUTO_APPLY_TRIAL_SAMPLES,
+  AUTO_APPLY_TRIAL_WRONG_MAX,
   EXPERIENCE_MAX_ITEMS,
   formatValidationReport,
   RESEARCH_ACTIVE_MAX,
@@ -22,6 +24,7 @@ import {
 } from '../packages/core/src/kb/schema.ts'
 import { SKILLS_PER_TASK_MAX } from '../packages/core/src/kb/skills.ts'
 import { CAPABILITIES } from '../packages/core/src/principals/types.ts'
+import { LIBRARIAN_RULES } from './demo-knowledge.ts'
 import { DEMO_ROLES } from './demo-observations.ts'
 
 /**
@@ -120,4 +123,10 @@ test('demo.md 的角色与凭据变量和演示的角色清单一致', () => {
       DEMO_ROLES.map((r) => `${r.env}`),
     ),
   ).toEqual([])
+})
+
+test('整理员的规则：文档里的和演示用的是同一份；自动生效的门槛和代码一致', () => {
+  expect(knowledge).toContain(`\`\`\`yaml\n${LIBRARIAN_RULES}\`\`\``)
+  const gate = `攒够 ${AUTO_APPLY_TRIAL_SAMPLES} 条，其中内容有误的不超过 ${AUTO_APPLY_TRIAL_WRONG_MAX} 条`
+  expect(missing(knowledge, [gate])).toEqual([])
 })

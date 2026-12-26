@@ -22,7 +22,7 @@ import { listPrincipals, loadHubConfig, raindownPaths } from '../packages/core/s
 import { runHub } from '../packages/hub/src/index.ts'
 import { FakeClock } from '../packages/hub/test/server-fixtures.ts'
 import { type DemoDeps, defaultDeps, EXIT, main } from './demo.ts'
-import { BOT_EXIT, botMain, parseBotArgs } from './demo-bot.ts'
+import { BOT_EXIT, BOT_USAGE, botMain, parseBotArgs } from './demo-bot.ts'
 import {
   DOMAIN_ID,
   LIBRARIAN_RULES,
@@ -41,7 +41,7 @@ import { freePort } from './free-port.ts'
 /**
  * 演示环境里"知识"的那一套（add-reviewed-knowledge 第 9 节，demo-environment"照知识一节做一遍"的自动部分、
  * knowledge-patrol"样例跑通"）：init 建的规范、项目说明、技能、两个角色与它们的凭据，演示 bot 的三个单次动作与
- * `--once` 打印的经验一节，整理员的每周规则真的开出任务并提出一份差异，技能脚本在任何一步都不被执行。
+ * `--once` 打印的经验一节，整理员的规则有线索时真的开出任务并提出一份差异，技能脚本在任何一步都不被执行。
  * 只用临时目录和临时的假主目录，不碰真实的默认数据目录。
  */
 
@@ -173,7 +173,7 @@ describe('init 建知识样例', () => {
       `$RAINDOWN_DEMO_HOME/${SKILL_MARKER}`,
     )
 
-    // 角色：researcher 能读外部内容、只有写外部调研；librarian 只有提知识修改并带一条每周规则；aa 加了提知识修改与 ws/global。
+    // 角色：researcher 能读外部内容、只有写外部调研；librarian 只有提知识修改并带一条每天的规则；aa 加了提知识修改与 ws/global。
     const roles = Object.fromEntries(
       (await listPrincipals(home)).entries.flatMap((e) => (e.ok ? [[e.id, e.principal]] : [])),
     )
@@ -190,7 +190,7 @@ describe('init 建知识样例', () => {
     expect(roles.aa).toMatchObject({ can: ['kb_propose'], workspaces: ['ws/demo', 'ws/global'] })
     const rule = roles.librarian?.automation?.[0]
     expect(rule?.when).toMatchObject({ on: 'schedule', workspace: 'ws/demo' })
-    expect(rule?.if).toMatchObject({ check: 'always' })
+    expect(rule?.if).toEqual({ check: 'knowledge_signals' })
     expect(rule?.then).toMatchObject({ open: 'task' })
     expect(rule?.then.goal.includes('kb_propose')).toBe(true)
 
@@ -569,10 +569,36 @@ describe('在演示目录跑：--once 逐张处理并打印领取响应里的经
 })
 
 describe('整理员样例：规则真的开出任务，再以它的凭据提出一份差异', () => {
-  test('周一 09:00 开出一张只读的 ws/demo 任务；会话的工具是六个加 kb_propose；差异待批，知识库没变', async () => {
-    // 假时钟停在周一 08:59，往后走到 09:00 之后。
+  test('一次真的搜不到、一份结果被退回，09:00 开出一张只读的 ws/demo 任务；会话的工具是六个加 kb_propose；改规范仍要本人批，知识库没变', async () => {
+    // 假时钟停在 08:59，往后走到 09:00 之后。
     const d = await startDemo(new Date(2026, 11, 21, 8, 59, 0).getTime())
     const head = brainHead(d.home)
+    // 没有线索这条规则不开任务。线索一：只能进一个项目的 aa 真的去搜、真的没有结果。
+    const missed = await d.bot('aa', ['--search', 'invoice-title'])
+    expect([missed.code, missed.out]).toEqual([BOT_EXIT.ok, ['没有搜到：invoice-title']])
+    // 整理员自己有整理规则，搜不到不算线索；帮助和文档都写"符合条件的"，不说搜不到就会记。
+    const own = await d.bot('librarian', ['--search', 'receipt-footer'])
+    expect(own.out).toEqual(['没有搜到：receipt-footer'])
+    const md = readFileSync(new URL('../docs/demo.md', import.meta.url), 'utf8')
+    for (const text of [BOT_USAGE, md]) expect(text).toContain('符合条件的搜索没找到结果时')
+    // 线索二：退回一份结果。
+    const made = await d.cli(
+      'task',
+      'new',
+      '写一页发布说明',
+      '--workspace',
+      'ws/demo',
+      '--assignee',
+      'aa',
+      '--sign-off',
+    )
+    const returned = made.doc.data.task.id as string
+    await d.bot('aa', ['--once'])
+    const sub = (await d.cli('task', 'show', returned)).doc.data.delivery.submissions[0]
+      .submission_id
+    expect(
+      (await d.cli('task', 'return', returned, '漏了撤回的步骤', '--submission-id', sub)).exit,
+    ).toBe(0)
     await d.clock.advance(90_000)
     let tasks: Json[] = []
     for (let i = 0; i < 200 && tasks.length === 0; i++) {
@@ -587,6 +613,10 @@ describe('整理员样例：规则真的开出任务，再以它的凭据提出�
     expect(
       JSON.stringify(shown.doc).includes('"readonly":true') || shown.text.includes('只读'),
     ).toBe(true)
+    // 两条线索都写在任务里。
+    for (const clue of ['invoice-title', returned])
+      expect([clue, JSON.stringify(shown.doc).includes(clue)]).toEqual([clue, true])
+    expect(JSON.stringify(shown.doc).includes('receipt-footer')).toBe(false)
     // 目标就是规则里写的那句（规则按现在的模式写，开出来的任务带着它）。
     expect(tasks[0]?.contract.goal).toBe(
       (LIBRARIAN_RULES.match(/goal: (.+)/) as RegExpMatchArray)[1],
@@ -616,7 +646,7 @@ describe('整理员样例：规则真的开出任务，再以它的凭据提出�
       ].sort(),
     )
 
-    // 以整理员的凭据提一份差异：成功，等本人批，知识库一个字没变。
+    // 以整理员的凭据改一条规范：仍须本人批，知识库一个字没变。
     const proposed = await d.bot('librarian', ['--propose-norm'])
     expect(proposed.code).toBe(BOT_EXIT.ok)
     const pending = ((await d.cli('suggestion', 'list')).doc.data.suggestions as Json[]).filter(

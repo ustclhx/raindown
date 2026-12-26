@@ -8,10 +8,12 @@ import { createOutcomePreview } from '../src/outcomes/preview.ts'
 import { workspaceCreator } from '../src/workspaces/index.ts'
 import { BOT, BOT_PAGES, demoBots } from './bot-pages.ts'
 import { QUESTION_OPTIONS } from './delivery-fixtures.ts'
+import { ev, judged, rights } from './kb-auto-fixtures.ts'
 import {
   CURATOR,
   doc,
   FR,
+  fingerprintKb,
   KB_ROLES,
   NORM,
   normDoc,
@@ -66,6 +68,7 @@ const KB_DEEP = 'internal/deep-notes'
 const KB_SKILL = 'skills/weekly-report'
 const KB_OLD = 'internal/renew-domain-old'
 const KB_NEW = 'internal/renew-domain'
+const KB_AUTO_NOTE = 'internal/list-paging'
 const LONG_GOAL =
   '把上周收到的反馈整理成一页：哪些已经回复、哪些要改产品、哪些还不清楚，附上原文出处 https://example.test/feedback/2026/12/weekly-summary?view=all&sort=newest'
 
@@ -165,12 +168,101 @@ make release VERSION=1.4.0 TARGET=production REGION=example-region-1 NOTES=docs/
 更多说明见 https://example.test/docs/release/checklist?version=1.4.0&section=before-you-start-the-release-process
 `
 
+/**
+ * 知识修改自动生效：判到一半、判满能开启的首页各留一份；开启后写进去几条，有的退回了——恢复好的、后来又改过没恢复的、
+ * 停在半路没恢复完的各一条；另有一条本人批准的。
+ */
+async function autoApplied(o: Awaited<ReturnType<typeof outcomeEnv>>, u: UiEnv) {
+  rights(o.store, 1, 11)
+  judged(o.store, 12, 'wrong')
+  const trial = await u.get('/ui/knowledge')
+  rights(o.store, 13, 38)
+  const ready = await u.get('/ui/knowledge')
+  const on = await u.post('/ui/knowledge/auto-apply', { state: 'on' })
+  if (on.status !== 303) throw new Error('演示环境没有开启自动生效')
+
+  /** 一张本人签收过的任务，给一条修改作出处。 */
+  const accepted = async (goal: string) => {
+    const t = await o.verifying({ goal })
+    await u.post(`/ui/tasks/${t.task.id}/accept`, { _submission: t.submissionId, _note: '' })
+    return [`task:${t.task.id}`]
+  }
+  const sources = await accepted('核对列表翻页的结果')
+  const later = await accepted('核对列表的排序')
+  const propose = async (kb_diff: object, why: string) => {
+    const r = await o.roleCall(CURATOR, 'POST', '/v1/suggestions', {
+      kind: 'kb_diff',
+      kb_diff,
+      why,
+    })
+    if (r.body.data?.suggestion?.state !== 'approved') throw new Error(`没有自动生效：${r.text}`)
+    return r.body.data.suggestion.id as string
+  }
+  const note = (title: string, summary: string, text: string) =>
+    doc(internalHeaderOf('note', { title, summary, workspace: WS, sources }), `${text}\n`)
+  const created = await propose(
+    {
+      path: KB_AUTO_NOTE,
+      after: note(
+        '列表翻页会漏最后一条',
+        '一页多取一条，就知道后面还有没有。',
+        '一页多取一条再判断。',
+      ),
+    },
+    '核对时发现翻页漏了一条，写下来以后不再踩。',
+  )
+  const applied = await propose(
+    {
+      path: KB_AUTO_NOTE,
+      append: { text: '按时间排的列表，时间相同的再按编号排。', sources: later },
+    },
+    '同一批核对里又发现时间相同会乱序。',
+  )
+  const renew = await propose(
+    { path: KB_NEW, append: { text: '续好以后在状态页看一眼到期的日子。', sources } },
+    '续好以后怎么确认，原来没有写。',
+  )
+  const half = await propose(
+    {
+      path: 'internal/empty-list',
+      after: note('空列表要写明原因', '分清没有和没读到。', '分清没有和没读到。'),
+    },
+    '空列表看不出是没有还是没读到。',
+  )
+  const undo = async (id: string, fields: Record<string, string>) => {
+    const r = await u.post(`/ui/suggestions/${id}/revert`, fields)
+    if (r.status !== 303) throw new Error(`演示环境没有退回：${r.html}`)
+  }
+  await undo(renew, { verdict: 'not_needed', _note: '这句在状态页的说明里已经有了。' })
+  await undo(created, { verdict: 'wrong', _note: '' })
+  o.must(
+    o.store.append(ev('suggestion.reverted', { id: half, kind: 'not_needed' }), { actor: 'user' }),
+  )
+
+  const approved = await proposedKb(
+    o,
+    CURATOR,
+    'norms/plain-titles',
+    normDoc(1, '标题写清楚是什么事，不写内部代号。\n', { title: '标题要让人看懂' }),
+  )
+  await u.post(`/ui/suggestions/${approved}/approve`, {
+    fingerprint: await fingerprintKb(o, approved),
+  })
+  return {
+    trial,
+    ready,
+    ids: { applied, restored: renew, notRestored: created, unfinished: half, approvedKb: approved },
+  }
+}
+
 /** 起一套有内容的演示环境。`port` 是打算监听的端口：网页只认这个端口来的请求。 */
 export async function pageWorld(port?: number) {
+  const clock = stepClock(at(20, 9))
   const o = await outcomeEnv({
     reactor: true,
     roles: true,
-    clock: stepClock(at(20, 9)),
+    clock,
+    suggestionDeps: { now: () => new Date(clock.peek()) },
     extraRoles: { ...KB_ROLES, ...INBOX_ROLES },
   })
   const bots = demoBots()
@@ -324,6 +416,8 @@ export async function pageWorld(port?: number) {
   })
   await o.fire(20)
   o.push('site', at(21, 0), at(22, 0), 10 * MIN, (i) => i % 25 === 0)
+  clock.advance(at(21, 10) - clock.peek())
+  const evolving = await autoApplied(o, u)
   await o.fire(22)
   o.setNow(at(22, 10))
   const outcome = o.store.outcomesByWorkspace(WS, {})[0]?.record
@@ -437,7 +531,10 @@ export async function pageWorld(port?: number) {
     o,
     u,
     noReport,
+    homeTrial: evolving.trial,
+    homeReady: evolving.ready,
     ids: {
+      ...evolving.ids,
       todo: todo.id,
       review: review.task.id,
       done: done.task.id,
@@ -679,6 +776,49 @@ export const PAGES: UiPage[] = [
   ]),
   ...pages('知识', [
     ['knowledge', 'GET /ui/knowledge', page('/ui/knowledge')],
+    ['knowledge-auto', 'GET /ui/knowledge', page('/ui/knowledge#auto')],
+    [
+      'knowledge-auto-trial',
+      'GET /ui/knowledge',
+      async (w) => ({ status: w.homeTrial.status, html: w.homeTrial.html, url: null }),
+    ],
+    [
+      'knowledge-auto-ready',
+      'GET /ui/knowledge',
+      async (w) => ({ status: w.homeReady.status, html: w.homeReady.html, url: null }),
+    ],
+    [
+      'knowledge-auto-rejected',
+      'POST /ui/knowledge/auto-apply',
+      rejected('/ui/knowledge/auto-apply'),
+    ],
+    [
+      'knowledge-auto-entry',
+      'GET /ui/knowledge/entry/*',
+      page(`/ui/knowledge/entry/${KB_AUTO_NOTE}`),
+    ],
+    ['knowledge-applied', 'GET /ui/suggestions/:id', page((i) => `/ui/suggestions/${i.applied}`)],
+    [
+      'knowledge-approved',
+      'GET /ui/suggestions/:id',
+      page((i) => `/ui/suggestions/${i.approvedKb}`),
+    ],
+    ['knowledge-restored', 'GET /ui/suggestions/:id', page((i) => `/ui/suggestions/${i.restored}`)],
+    [
+      'knowledge-not-restored',
+      'GET /ui/suggestions/:id',
+      page((i) => `/ui/suggestions/${i.notRestored}`),
+    ],
+    [
+      'knowledge-unfinished',
+      'GET /ui/suggestions/:id',
+      page((i) => `/ui/suggestions/${i.unfinished}`),
+    ],
+    [
+      'knowledge-revert-rejected',
+      'POST /ui/suggestions/:id/revert',
+      rejected((i) => `/ui/suggestions/${i.applied}/revert`),
+    ],
     ['knowledge-search', 'GET /ui/knowledge', page('/ui/knowledge?q=上线')],
     ['knowledge-tier', 'GET /ui/knowledge/:tier', page('/ui/knowledge/norms')],
     ['knowledge-tier-partial', 'GET /ui/knowledge/:tier', page('/ui/knowledge/internal')],

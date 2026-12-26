@@ -60,7 +60,7 @@ describe('AI 写入边界（knowledge-access、knowledge-tiers"谁能写哪一�
     expect(isAiActor('claude')).toBe(true)
   })
 
-  test('AI 试图改决策：ai_forbidden_file，提示改为提知识差异', async () => {
+  test('AI 试图改决策：ai_forbidden_file，提示改为提知识修改', async () => {
     const home = await initTempHome()
     await expectRejected(
       home,
@@ -71,7 +71,7 @@ describe('AI 写入边界（knowledge-access、knowledge-tiers"谁能写哪一�
           { actor: 'codex' },
         ),
       'ai_forbidden_file',
-      '知识差异',
+      '知识修改',
     )
   })
 
@@ -87,7 +87,7 @@ describe('AI 写入边界（knowledge-access、knowledge-tiers"谁能写哪一�
           { actor: 'claude' },
         ),
       'ai_forbidden_file',
-      '知识差异',
+      '知识修改',
     )
     expect(readFileSync(join(home, 'brain', 'log.md'), 'utf8')).toBe(log)
   })

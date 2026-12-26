@@ -1,5 +1,6 @@
 import {
   autoApplyTripped,
+  autoRecentText,
   checkKbRevert,
   fail,
   type KbRevertView,
@@ -13,7 +14,7 @@ import {
 } from '@raindown/core'
 import type { z } from 'zod'
 import type { EventInput, LedgerStore, SuggestionRecord } from '../ledger/store.ts'
-import { autoTrippedText, restoredEvent } from './auto.ts'
+import { restoredEvent } from './auto.ts'
 import {
   type KbApproveHubPoint,
   type KbDiffDeps,
@@ -143,7 +144,7 @@ export function createRevert(deps: {
     if (req.kind === 'wrong' && ledger.autoApplyStatus(kb.now()).state === 'on') {
       const recent = ledger.autoApplyIfWrong(id, kb.now())
       if (autoApplyTripped(recent)) {
-        off = autoTrippedText(recent)
+        off = autoRecentText(recent)
         events.push({
           event: {
             type: 'knowledge.auto_apply',

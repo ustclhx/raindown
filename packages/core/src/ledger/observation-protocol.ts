@@ -652,6 +652,11 @@ export const reportTaskQuestion = z.strictObject({
   count: z.number().int().min(1).meta({ description: '一共几问没等到回答' }),
   external: z.boolean().meta({ description: '这一问带外部内容' }),
 })
+/** 日报里自动生效的一条知识修改（显示用）。 */
+export const reportKnowledgeChange = z.strictObject({
+  title: z.string().meta({ description: '标题' }),
+  by: z.string().meta({ description: '谁提的：角色的名字，读不到时是标识' }),
+})
 export const reportsDailyData = z
   .strictObject({
     report: reportDailyPayload.nullable().meta({ description: '这一天还没有日报时为 null' }),
@@ -662,6 +667,9 @@ export const reportsDailyData = z
     }),
     task_questions: z.record(taskId, reportTaskQuestion).meta({
       description: '日报里没等到回答就自动完成的任务：最后一问与一共几问（显示时现取）',
+    }),
+    knowledge_changes: z.record(suggestionId, reportKnowledgeChange).meta({
+      description: '日报里自动生效的知识修改：标题与谁提的（显示时按编号现取）',
     }),
   })
   .meta({ title: 'GET /v1/reports/daily' })

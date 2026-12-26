@@ -25,7 +25,7 @@ import {
 } from '../suggestions/schema.ts'
 import { taskId, timestamp } from './common.ts'
 import { submissionId } from './delivery.ts'
-import { dispatchedSignals, reportKnowledgeAuto } from './knowledge-events.ts'
+import { autoApplyReady, dispatchedSignals, reportKnowledgeAuto } from './knowledge-events.ts'
 import { reportOutcomes } from './outcome-events.ts'
 import { REPORT_GAPS_MAX } from './report-limits.ts'
 
@@ -313,6 +313,8 @@ export const REPORT_ATTENTION_REASONS = [
   'digest_items',
   'knowledge_new',
   'bots_new',
+  'auto_ready',
+  'auto_stopped',
 ] as const
 
 /**
@@ -449,7 +451,18 @@ export const reportDailyPayload = z
 export function reportDailyWriteProblem(draft: { type: string; payload: unknown }): string | null {
   if (draft.type !== 'report.daily') return null
   const r = draft.payload as z.infer<typeof reportDailyPayload>
-  return knowledgeProblem(r) ?? botsProblem(r)
+  return knowledgeProblem(r) ?? autoProblem(r) ?? botsProblem(r)
+}
+
+/** 自动生效一段（add-knowledge-evolution D9）：刚达标、被停用时才以它们提醒；说达标时数字要够。 */
+function autoProblem(r: z.infer<typeof reportDailyPayload>): string | null {
+  const a = r.knowledge?.auto
+  const ready = a?.state === 'trial' && a.ready === true
+  if (r.attention_reasons.includes('auto_ready') !== ready) return '自动生效刚达标时才以它提醒'
+  if (r.attention_reasons.includes('auto_stopped') !== (a?.stopped !== undefined)) {
+    return '自动生效被停用时才以它提醒'
+  }
+  return ready && !autoApplyReady(a) ? '判满而且错的不多才算达标' : null
 }
 
 function botsProblem(r: z.infer<typeof reportDailyPayload>): string | null {

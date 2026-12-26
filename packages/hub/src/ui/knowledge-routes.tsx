@@ -14,6 +14,7 @@ import {
   isCurrent,
   isStale,
   KNOWLEDGE_KIND_TEXT,
+  lastAutoApplied,
   listDeliverables,
   listPrincipals,
   localDate,
@@ -41,6 +42,7 @@ import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { nextBatchAt } from '../outcomes/preview.ts'
 import { redactDeep } from '../secrets/redactor.ts'
+import type { SuggestionService } from '../suggestions/service.ts'
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import { type FormValues, formValue, readLimitedForm, TOO_LARGE } from './forms.ts'
@@ -69,6 +71,7 @@ import {
 } from './knowledge-read.ts'
 import {
   KB_TIER_SLUGS,
+  type KbAutoModel,
   type KbEntryModel,
   KbEntryPage,
   type KbField,
@@ -96,7 +99,7 @@ import {
   withMeasureDefaults,
 } from './measure-form.ts'
 import type { OutcomePages } from './outcome-routes.tsx'
-import { absoluteTime, kbEntryHref } from './page.tsx'
+import { absoluteTime, KB_AUTO, kbEntryHref } from './page.tsx'
 import { GLOBAL_REF, loadProjectNames, type ProjectNames } from './project-names.ts'
 import { knowledgeChange } from './suggestion-names.ts'
 import type { UiGate } from './task-routes.tsx'
@@ -117,7 +120,9 @@ const savedText = (kind: string | undefined) =>
 
 export interface KnowledgePagesDeps {
   home: string
-  ledger: Pick<LedgerStore, 'listSuggestions' | 'dailyReport'>
+  ledger: Pick<LedgerStore, 'listSuggestions' | 'autoAppliedSuggestions' | 'dailyReport'>
+  /** 自动生效的开关与进度（add-knowledge-evolution D9）；没给就不显示这一块。 */
+  suggestions?: Pick<SuggestionService, 'autoApply' | 'setAutoApply'>
   registeredSecrets: RegisteredSecrets
   now: () => number
   /** Raindown 开始停止后为真：等待写锁前后都要看，停了就不写。 */
@@ -257,6 +262,9 @@ const DEFAULT_REPORT_TIME = '08:30'
 
 /** 搜索最多列几条：一句话会碰上很多只沾一点边的，后面的没有用。 */
 const FOUND_MAX = 20
+
+/** 首页列最近自动生效的几条。 */
+const RECENT_AUTO = 10
 
 const isSlug = (s: string): s is KbTierSlug => (KB_TIER_SLUGS as readonly string[]).includes(s)
 
@@ -432,8 +440,35 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
 
   // ---------- 首页 ----------
 
-  app.get('/knowledge', async (c) => {
-    if (!gate.authed(c)) return gate.login(c)
+  /** 自动生效一块：开关与进度，加最近自动写进去的几条。 */
+  const autoOf = async (
+    names: ReadonlyMap<string, string>,
+    projects: ProjectNames,
+  ): Promise<KbAutoModel | null> => {
+    if (!deps.suggestions) return null
+    return {
+      status: deps.suggestions.autoApply(),
+      recent: await Promise.all(
+        deps.ledger.autoAppliedSuggestions(RECENT_AUTO).flatMap((s) => {
+          const { payload } = s
+          if (payload.kind !== 'kb_diff') return []
+          return [
+            knowledgeChange(deps.home, { workspace: s.workspace, payload }, projects).then(
+              ({ title }) => ({
+                id: s.id,
+                title,
+                by: roleName(names, s.by),
+                at: s.decided_at ?? s.created_at,
+                reverted: s.reverted !== null,
+              }),
+            ),
+          ]
+        }),
+      ),
+    }
+  }
+
+  const renderHome = async (c: Context, status = 200, notice: PageError | null = null) => {
     const day = today()
     const snap = await readKbSnapshot(deps.home, day)
     // 条数与巡检出自同一个提交（同一次请求只读一遍树）。
@@ -449,6 +484,8 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const query = queryOf(c)
     const projects = await projectNames()
     const model = hideAll({
+      notice,
+      auto: query === '' ? await autoOf(names, projects) : null,
       query,
       found:
         query === '' || !snap.ok
@@ -496,7 +533,32 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       uncommitted: snap.ok ? await uncommitted() : false,
       now: deps.now(),
     })
-    return gate.page(c, <KbHomePage model={model} />)
+    return gate.page(c, <KbHomePage model={model} />, status)
+  }
+
+  app.get('/knowledge', (c) => (gate.authed(c) ? renderHome(c) : gate.login(c)))
+
+  app.post('/knowledge/auto-apply', async (c) => {
+    const form = await readForm(c, (k) => k === 'state')
+    if (form instanceof Response) return form
+    const state = formValue(form, 'state')
+    if (!deps.suggestions || (state !== 'on' && state !== 'off'))
+      return renderHome(c, 400, {
+        code: 'invalid_arguments',
+        message: kbErrorText(state === 'on' ? 'on' : 'off', 'invalid_arguments'),
+        problems: [],
+      })
+    const r = await deps.suggestions.setAutoApply({ state })
+    if (r.ok) return c.redirect(KB_AUTO, 303)
+    return renderHome(c, statusOf(r.error.code, r.error.kind), {
+      code: r.error.code,
+      message: kbErrorText(
+        state,
+        r.error.code,
+        (r.error.details as { reason?: string } | undefined)?.reason,
+      ),
+      problems: [],
+    })
   })
 
   // ---------- 需要整理 ----------
@@ -752,7 +814,10 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   })
 
   /** 写入口：先查同源，再查会话，通过后才读表单；表单只认这些项。 */
-  const readForm = async (c: Context): Promise<Response | FormValues> => {
+  const readForm = async (
+    c: Context,
+    known = (k: string) => k === 'tier' || KB_FORM_FIELDS.has(k),
+  ): Promise<Response | FormValues> => {
     if (!gate.sameOrigin(c)) {
       return messagePage(c, 403, '这次操作没有生效', {
         code: 'origin_denied',
@@ -774,7 +839,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         },
       )
     }
-    if ([...form.data.keys()].some((k) => k !== 'tier' && !KB_FORM_FIELDS.has(k))) {
+    if (![...form.data.keys()].every(known)) {
       return messagePage(c, 400, '没有保存', {
         code: 'invalid_arguments',
         message: '提交的内容格式不对，这次没有保存。请刷新页面后再填。',
@@ -1157,6 +1222,12 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const pending = pendingDiffs()
       .filter((d) => d.path === id)
       .map((d) => ({ id: d.s.id }))
+    // 历史读不出时照常显示条目，只是少这一句。
+    const { commit } = snap
+    const autoLast = async () => {
+      const last = await lastAutoApplied(deps.home, id, commit)
+      return last.ok ? last.data : null
+    }
     let model: KbEntryModel
     if (kind === 'research') {
       const r = snap.research.find((x) => x.id === id)
@@ -1195,6 +1266,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           distill: `/ui/knowledge/new?tier=internal&workspace=${encodeURIComponent(r.workspace)}&source=${encodeURIComponent(id)}`,
         },
         pending: [],
+        auto: null,
       }
     } else if (kind === 'skill_file') {
       const a = snap.attachments.find((x) => x.id === id)
@@ -1226,6 +1298,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         files: [],
         research: null,
         pending,
+        auto: await autoLast(),
       })
     } else {
       const e = snap.entries.find((x) => x.id === id)
@@ -1261,6 +1334,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           e.tier === 'skill' ? snap.attachments.filter((a) => a.skill === id).map((a) => a.id) : [],
         research: null,
         pending,
+        auto: await autoLast(),
       })
     }
     return gate.page(c, <KbEntryPage model={model} saved={saved} />)

@@ -62,7 +62,7 @@ describe('renderManagedBlock', () => {
     for (const tool of ['kb_search', 'kb_get', 'kb_query', 'ws_brief', 'kb_journal', 'capture']) {
       expect(block).toContain(`\`${tool}\``)
     }
-    expect(block).toContain('规范、内部知识、技能只有使用者本人能改，agent 只能提知识差异')
+    expect(block).toContain('规范、内部知识、技能不能直接改，只能提修改')
     expect(block.includes('kb_propose') || block.includes('personal')).toBe(false)
     expect(renderManagedBlock(input, { maxChars: block.length })).toBe(block)
   })

@@ -83,6 +83,10 @@ export const AUTO_APPLY_WRONG_PERCENT = 10
 export const AUTO_APPLY_TRIAL_SAMPLES = 50
 export const AUTO_APPLY_TRIAL_WRONG_MAX = 1
 
+/** 判满了、错的也不多：可以由本人开启。 */
+export const autoApplyReady = (n: { missing: number; wrong: number }): boolean =>
+  n.missing === 0 && n.wrong <= AUTO_APPLY_TRIAL_WRONG_MAX
+
 /** 这一段自动生效的里面，"内容有误"的是不是多到要停用。 */
 export const autoApplyTripped = (n: { applied: number; wrong: number }): boolean =>
   n.wrong >= AUTO_APPLY_WRONG_MIN && n.wrong * 100 > n.applied * AUTO_APPLY_WRONG_PERCENT
@@ -151,9 +155,10 @@ const reportAutoBase = {
     )
     .meta({ description: '这一天自动生效的条数与建议编号；标题在显示时按编号取' }),
   reverted: count.meta({ description: '这一天被退回几条' }),
-  stopped: autoCounts
-    .optional()
-    .meta({ description: '这一天被中枢停用时：停用前最近 30 天自动生效几条、内容有误几条' }),
+  stopped: z.array(autoCounts).min(1).optional().meta({
+    description:
+      '上一份日报之后被中枢停用过时，每次一项，先停的在前：那次停用前最近 30 天自动生效几条、内容有误几条',
+  }),
 }
 
 export const reportKnowledgeAuto = z
@@ -164,7 +169,7 @@ export const reportKnowledgeAuto = z
       judged: count.meta({ description: '判了几条' }),
       wrong: count.meta({ description: '其中内容有误几条' }),
       missing: count.meta({ description: '还差几条判满' }),
-      ready: z.literal(true).optional().meta({ description: '这一天刚达标，可以开启了' }),
+      ready: z.literal(true).optional().meta({ description: '这一轮刚达标，可以开启了' }),
     }),
     z.strictObject({
       ...reportAutoBase,

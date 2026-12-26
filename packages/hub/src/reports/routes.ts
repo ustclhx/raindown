@@ -34,6 +34,7 @@ export function createReportRoutes(reports: DailyReports, digestTime: () => stri
           digest_time: digestTime(),
           task_titles: reports.taskTitles(report),
           task_questions: reports.taskQuestions(report),
+          knowledge_changes: await reports.knowledgeChanges(report),
         }),
         reportsDailyData,
       )
@@ -47,6 +48,7 @@ export function createReportRoutes(reports: DailyReports, digestTime: () => stri
         digest_time: digestTime(),
         task_titles: reports.taskTitles(report),
         task_questions: reports.taskQuestions(report),
+        knowledge_changes: await reports.knowledgeChanges(report),
       }),
       reportsDailyData,
     )

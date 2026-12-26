@@ -1,8 +1,8 @@
 import {
   AUTO_APPLY_TRIAL_SAMPLES,
-  AUTO_APPLY_TRIAL_WRONG_MAX,
   AUTO_APPLY_WINDOW_DAYS,
   type AutoApplyStatus,
+  autoApplyReady,
   type EventPayload,
   type SqlValue,
 } from '@raindown/core'
@@ -13,6 +13,7 @@ import {
  */
 
 type Get = <T>(sql: string, ...params: SqlValue[]) => T | undefined
+type All = <T>(sql: string, ...params: SqlValue[]) => T[]
 
 const DAY_MS = 86_400_000
 
@@ -35,18 +36,25 @@ export function createAutoApplyReader(get: Get) {
   }
 
   /**
-   * 最近一次开关之后、`ts` 往前 30 天内自动生效的：几条、其中"内容有误"几条。
+   * `bound` 之前那次开关到 `bound` 之间、`ts` 往前 30 天内自动生效的：几条、其中"内容有误"几条。
    * `wrong` 是正要以"内容有误"退回、还没入账的那一条，一起算上。
+   * 生效、退回都按事件先后截到 `bound`；时间只用来划 30 天。
    */
   function recent(bound: number, ts: string, wrong = ''): { applied: number; wrong: number } {
     return (
       get<{ applied: number; wrong: number }>(
         `SELECT COUNT(*) AS applied,
-           COALESCE(SUM(json_extract(reverted, '$.kind') = 'wrong' OR id = ?), 0) AS wrong
+           COALESCE(SUM(id = ? OR id IN (
+             SELECT json_extract(payload_json, '$.id') FROM events
+             WHERE type = 'suggestion.reverted' AND seq < ?
+               AND json_extract(payload_json, '$.kind') = 'wrong')), 0) AS wrong
          FROM suggestions
-         WHERE state = 'approved' AND decided_by = 'hub' AND decided_seq > ? AND decided_at >= ?`,
+         WHERE state = 'approved' AND decided_by = 'hub'
+           AND decided_seq > ? AND decided_seq < ? AND decided_at >= ?`,
         wrong,
+        bound,
         lastSwitch(bound)?.seq ?? 0,
+        bound,
         new Date(Date.parse(ts) - AUTO_APPLY_WINDOW_DAYS * DAY_MS).toISOString(),
       ) ?? { applied: 0, wrong: 0 }
     )
@@ -86,7 +94,7 @@ export function createAutoApplyReader(get: Get) {
       judged,
       wrong,
       missing,
-      ready: missing === 0 && wrong <= AUTO_APPLY_TRIAL_WRONG_MAX,
+      ready: autoApplyReady({ missing, wrong }),
       recent: recent(bound, now.toISOString()),
       last_off: off
         ? {
@@ -98,5 +106,41 @@ export function createAutoApplyReader(get: Get) {
     }
   }
 
-  return { lastSwitch, recent, status }
+  /**
+   * `after` 之后 Raindown 每一次停用，先停的在前：停用那一刻、那一轮的对错。之后又开启过、本人又关过都照样给；
+   * 停用之后才生效、才退回的不算进去。
+   */
+  function stoppedSince(all: All, after: number): { applied: number; wrong: number }[] {
+    return all<{ seq: number; ts: string }>(
+      `SELECT seq, ts FROM events WHERE type = 'knowledge.auto_apply' AND seq > ?
+         AND json_extract(payload_json, '$.by') = 'hub' ORDER BY seq`,
+      after,
+    ).map((off) => recent(off.seq, off.ts))
+  }
+
+  /** 这次退回让 Raindown 停用了自动生效时的原因：两件事是同一批记下的，停用紧跟在退回后面。没有为 null。 */
+  function stoppedByRevert(id: string): string | null {
+    return (
+      get<{ reason: string }>(
+        `SELECT json_extract(off.payload_json, '$.reason') AS reason
+         FROM events AS back JOIN events AS off ON off.seq = back.seq + 1 AND off.ts = back.ts
+         WHERE back.type = 'suggestion.reverted' AND json_extract(back.payload_json, '$.id') = ?
+           AND off.type = 'knowledge.auto_apply' AND json_extract(off.payload_json, '$.by') = 'hub'`,
+        id,
+      )?.reason ?? null
+    )
+  }
+
+  /** 这一轮（最近一次停用之后）有没有哪份日报提醒过可以开启了。 */
+  function readyTold(): boolean {
+    return (
+      get(
+        `SELECT 1 AS told FROM events WHERE type = 'report.daily' AND seq > ?
+           AND json_extract(payload_json, '$.knowledge.auto.ready') = 1 LIMIT 1`,
+        lastSwitch(Number.MAX_SAFE_INTEGER, 'off')?.seq ?? 0,
+      ) !== undefined
+    )
+  }
+
+  return { lastSwitch, recent, status, stoppedSince, stoppedByRevert, readyTold }
 }

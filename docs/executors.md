@@ -647,7 +647,7 @@ SDK 0.3.310（随包 Claude Code 2.1.310）的本地 `sdk.d.ts` 将两组工具�
 「派工令牌与任务绑定工具」：worker 会话只有 `raindown_report`、`task_show`、`event_get`、`kb_search`、`kb_get`、`kb_query`，
 没有知识写入、`task_create_managed`、`task_create`、`task_claim`、`task_cancel`、`task_reply` 等写类工具。
 
-执行配置文件里旧的 `mcp__raindown__task_create` 允许项（含带参数的写法）不生效：这个名字现在指交付任务，执行器组装允许名单时会去掉它，也不转给托管工具。规范、内部知识和技能只有本人能改。不要用宽泛的 allowedTools 绕过审批。
+执行配置文件里旧的 `mcp__raindown__task_create` 允许项（含带参数的写法）不生效：这个名字现在指交付任务，执行器组装允许名单时会去掉它，也不转给托管工具。规范、内部知识和技能只有本人能直接改，其他身份只能提修改。不要用宽泛的 allowedTools 绕过审批。
 只给本人的操作（`task_accept`、`task_return`、`task_reply`、`task_unsubscribe`、`resource_transfer`）不出现在任何 MCP 会话里，按名调用返回 `unknown_tool`，只能由本人执行（命令行；签收、退回与回复也可以在网页上）：AI 不能代替用户批准自己。
 
 ### pr-reviewer：审查准备与结构化输出

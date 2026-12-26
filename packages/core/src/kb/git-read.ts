@@ -388,6 +388,19 @@ export async function readLastCommitOf(
   path: string,
   opts: GitReadOptions = {},
 ): Promise<Result<{ commit: string; author: string; message: string } | null>> {
+  const r = await readCommitsOf(brainDir, commit, path, 1, opts)
+  return r.ok ? ok(r.data[0] ?? null) : r
+}
+
+/** 某个提交里这个文件是哪些提交改的，新的在前；`skip` 跳过最近几次，用来分批往前读。 */
+export async function readCommitsOf(
+  brainDir: string,
+  commit: string,
+  path: string,
+  limit: number,
+  opts: GitReadOptions = {},
+  skip = 0,
+): Promise<Result<{ commit: string; parent: string | null; author: string; message: string }[]>> {
   if (!OBJECT_ID_RE.test(commit)) return fail('usage', 'invalid_arguments', '提交号的写法不对')
   const { kind } = classifyBrainPath(path)
   if (kind === 'legacy' || kind === 'bot_archive')
@@ -395,13 +408,32 @@ export async function readLastCommitOf(
   if (!isRepoRoot(brainDir)) return gitFailed('仓库')
   const r = await git(
     brainDir,
-    ['--literal-pathspecs', 'log', '-1', '--format=%H%x00%an%x00%B', commit, '--', path],
+    [
+      '--literal-pathspecs',
+      'log',
+      `-${limit}`,
+      `--skip=${skip}`,
+      '--format=%H%x00%P%x00%an%x00%B%x00',
+      commit,
+      '--',
+      path,
+    ],
     opts,
   )
   if (r.code !== 0) return gitFailed('历史')
-  if (r.stdout === '') return ok(null)
-  const [sha = '', author = '', ...message] = r.stdout.split('\0')
-  return ok({ commit: sha, author, message: message.join('\0').trimEnd() })
+  const out: { commit: string; parent: string | null; author: string; message: string }[] = []
+  // 提交说明里不会有 NUL；每条四段，后面跟一个换行。
+  const parts = r.stdout.split('\0')
+  for (let i = 0; i + 3 < parts.length; i += 4) {
+    const [sha = '', parents = '', author = '', message = ''] = parts.slice(i, i + 4)
+    out.push({
+      commit: sha.trim(),
+      parent: parents.split(' ')[0] || null,
+      author,
+      message: message.trimEnd(),
+    })
+  }
+  return ok(out)
 }
 
 /** 只用于跨日恢复已暂存的批准日志。调用方仍要核对字节、模式、基线和唯一新行。 */

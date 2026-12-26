@@ -10,6 +10,11 @@ import {
 } from '../bot-progress/report.ts'
 import type { ProgressAlert } from '../bot-progress/view.ts'
 import { PATROL_KINDS, type PatrolIssue, type PatrolKind } from '../kb/patrol.ts'
+import {
+  AUTO_APPLY_TRIAL_SAMPLES,
+  autoApplyReady,
+  type ReportKnowledgeAuto,
+} from '../ledger/knowledge-events.ts'
 import type {
   AutomationFired,
   observationCrossedPayload,
@@ -33,11 +38,12 @@ import {
   type ReportKnowledge,
   reportPatrolOf,
 } from '../ledger/observation-events.ts'
-import type { reportTaskQuestion } from '../ledger/observation-protocol.ts'
+import type { reportKnowledgeChange, reportTaskQuestion } from '../ledger/observation-protocol.ts'
 import type { ReportOutcomeRow } from '../ledger/outcome-events.ts'
 import { CUT_REASON_WORDS, spanWords, VERDICT_LABEL } from '../outcomes/words.ts'
 import { LOCAL_REASON_CODES, LOCAL_REASON_TEXT, type LocalReasonCode } from '../sources/samples.ts'
 import { INTERRUPT_FACTOR } from '../sources/status.ts'
+import { autoRecentText, autoTrialText } from '../write/auto-apply.ts'
 
 /**
  * 日报（add-observations-and-triage D16）：由程序算出的一天，不调用模型。
@@ -140,6 +146,8 @@ export interface DailyReportInput {
    * 知识一节（从来没有这一节为 null）。知识库读不到时不给，日报就没有知识一节。
    */
   knowledge?: { issues: readonly PatrolIssue[]; previous: ReportKnowledge | null }
+  /** 自动生效的情况（add-knowledge-evolution D9）：来自账本，知识库读不到时照写；从没用到过时不给。 */
+  knowledge_auto?: ReportKnowledgeAuto
   /**
    * bot 的存档一节的材料（add-bot-archive D7）：要留意的异常（读不出为 null），和这一天之前最近一份
    * 读到了存档的日报的这一节（从来没有为 null）。没有登记 bot 时不给，日报与以前逐字节相同。
@@ -468,6 +476,9 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
       ? undefined
       : buildReportKnowledge(input.knowledge.issues, input.knowledge.previous)
   if (knowledge !== undefined && knowledge.new.length > 0) reasons.push('knowledge_new')
+  const auto = input.knowledge_auto
+  if (auto?.state === 'trial' && auto.ready) reasons.push('auto_ready')
+  if (auto?.stopped) reasons.push('auto_stopped')
   const bots: ReportBots | undefined =
     input.bots === undefined
       ? undefined
@@ -495,7 +506,11 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
     attention: reasons.length > 0,
     attention_reasons: reasons,
     insufficient,
-    ...(knowledge === undefined ? {} : { knowledge }),
+    ...(auto === undefined
+      ? knowledge === undefined
+        ? {}
+        : { knowledge }
+      : { knowledge: { ...knowledge, auto } }),
     ...(bots === undefined ? {} : { bots }),
     ...(progress === undefined ? {} : { progress }),
     ...(input.platform_progress ? { platform_progress: true as const } : {}),
@@ -631,6 +646,8 @@ const REASON_TEXT: Record<ReportAttentionReason, string> = {
   digest_items: '有新的只进日报的提醒',
   knowledge_new: '知识库有新问题',
   bots_new: 'bot 的存档有新情况',
+  auto_ready: '知识修改的自动生效可以开启了',
+  auto_stopped: '知识修改的自动生效因为错得多停用过',
 }
 
 function ruleList(list: readonly RuleCount[]): string {
@@ -826,6 +843,64 @@ export function reportKnowledgeLine(r: DailyReport): string | null {
   return `知识库：有 ${total} 处要整理（${parts.join('、')}）${fresh}。${tail}`
 }
 
+/** 自动生效的那几条的标题与谁提的，显示时按编号取。 */
+export type ReportKnowledgeChange = z.infer<typeof reportKnowledgeChange>
+
+/** 日报里自动生效的知识修改：几条、列出哪几条、还有几条没列；没有时为 null。网页与命令行共用。 */
+export function reportAutoApplied(
+  r: DailyReport,
+): { count: number; suggestions: readonly string[]; more: number } | null {
+  const a = r.knowledge?.auto?.applied
+  return a === undefined || a.count === 0
+    ? null
+    : { count: a.count, suggestions: a.suggestions, more: a.count - a.suggestions.length }
+}
+
+/** 自动生效一段里除了逐条列出的：退回几条、停用、攒到哪了或近 30 天对错；没有这一段时为空。 */
+export function reportAutoLines(r: DailyReport): string[] {
+  const a = r.knowledge?.auto
+  if (a === undefined) return []
+  const lines = a.reverted > 0 ? [`你退回了 ${a.reverted} 条知识修改。`] : []
+  if (a.stopped) {
+    const each = a.stopped.map(
+      (n, i) => `${(a.stopped?.length ?? 0) > 1 ? `第 ${i + 1} 次` : ''}停用前${autoRecentText(n)}`,
+    )
+    lines.push(
+      `知识修改的自动生效停用过${each.length > 1 ? ` ${each.length} 次` : ''}：${each.join('；')}，错得太多。${a.state === 'on' ? '' : a.judged > 0 ? '现在都等你批。' : `现在都等你批，重新攒够 ${AUTO_APPLY_TRIAL_SAMPLES} 条才能再开启。`}`,
+    )
+  }
+  if (a.state === 'on') lines.push(`知识修改的自动生效现在开着：${autoRecentText(a.recent)}。`)
+  else if (!a.stopped || a.judged > 0) {
+    lines.push(
+      a.missing > 0
+        ? `知识修改的自动生效还没开启，先由你批，攒够 ${AUTO_APPLY_TRIAL_SAMPLES} 条看准不准：${autoTrialText(a)}。`
+        : `知识修改的自动生效${autoTrialText(a)}。${autoApplyReady(a) ? REPORT_AUTO_PAGE_TEXT : ''}`,
+    )
+  }
+  return lines
+}
+
+/** 达标那句的末句：去哪开启（网页把它换成链接）。 */
+export const REPORT_AUTO_PAGE_TEXT = '到网页知识页“自动生效”（/ui/knowledge#auto）开启。'
+
+/** 命令行与提醒里的自动生效一段：给了标题就逐条列；提醒会推送出去，不给标题，只写几条。 */
+function autoAppliedLine(
+  r: DailyReport,
+  changes?: ReadonlyMap<string, ReportKnowledgeChange>,
+): string[] {
+  const auto = reportAutoApplied(r)
+  if (auto === null) return []
+  const head = `自动生效的知识修改 ${auto.count} 条`
+  if (changes === undefined) return [`${head}，没有经过你确认。是哪几条，到网页日报看。`]
+  const names = auto.suggestions.map((id) => {
+    const c = changes.get(id)
+    return c === undefined ? id : `${c.title}（${c.by} 提的，${id}）`
+  })
+  return [
+    `${head}：${names.join('、')}${auto.more > 0 ? `，还有 ${auto.more} 条` : ''}。没有经过你确认。不对就打开那一条退回。`,
+  ]
+}
+
 /** bot 的存档一节首行的末句：去哪看（网页把它换成链接）。 */
 export const REPORT_BOTS_PAGE_TEXT = '到网页“bot 和角色”页下方“bot 的存档”（/ui/roles）看。'
 
@@ -925,6 +1000,7 @@ export function renderDailyReport(
     today?: boolean
     titles?: ReadonlyMap<string, string>
     questions?: ReadonlyMap<string, ReportTaskQuestion>
+    changes?: ReadonlyMap<string, ReportKnowledgeChange>
   } = {},
 ): string {
   const head = reportHeadline(r, o)
@@ -939,6 +1015,7 @@ export function renderDailyReport(
   lines.push('', ...reportTailLines(r, o.titles, o.questions))
   const knowledge = reportKnowledgeLine(r)
   if (knowledge !== null) lines.push(knowledge)
+  lines.push(...autoAppliedLine(r, o.changes), ...reportAutoLines(r))
   const bots = reportBotsHeadline(r)
   if (bots !== null) lines.push('', bots, ...reportBotLines(r).map((x) => `- ${x}`))
   const progress = reportProgressLines(r.progress)

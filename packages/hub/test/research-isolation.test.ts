@@ -721,7 +721,11 @@ function webApp(home: string): Hono {
     app,
     {
       home,
-      ledger: { listSuggestions: () => [], dailyReport: () => null },
+      ledger: {
+        listSuggestions: () => [],
+        autoAppliedSuggestions: () => [],
+        dailyReport: () => null,
+      },
       registeredSecrets: (t) => t,
       now: () => Date.parse('2026-12-21T00:00:00Z'),
     },

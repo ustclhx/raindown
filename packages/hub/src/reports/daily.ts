@@ -13,16 +13,21 @@ import {
   INBOX_TITLE_MAX,
   type InboxItemView,
   isWaitingHumanStage,
+  listPrincipals,
   listSources,
   NO_REGISTERED_SECRETS,
   type PatrolIssue,
   type ProgressAlert,
   type ProgressView,
+  parseFrontmatter,
   patrolSnapshot,
   questionsWithoutAnswer,
+  REPORT_AUTO_APPLIED_MAX,
   REPORT_OUTCOMES_HEADING,
   type RegisteredSecrets,
   type ReportAutomationEvent,
+  type ReportKnowledgeAuto,
+  type ReportKnowledgeChange,
   type ReportOutcomeRow,
   type ReportSample,
   type ReportSourceInput,
@@ -110,6 +115,8 @@ export interface DailyReports {
   taskTitles(report: DailyReport | null): Record<string, string>
   /** 日报里没等到回答就自动完成的任务：最后一问与一共几问，同样现取。 */
   taskQuestions(report: DailyReport | null): Record<string, ReportTaskQuestion>
+  /** 日报里自动生效的知识修改：标题与谁提的，同样现取（add-knowledge-evolution D9）。 */
+  knowledgeChanges(report: DailyReport | null): Promise<Record<string, ReportKnowledgeChange>>
   /** 关账本前等已触发的日报完成。 */
   drain(): Promise<void>
 }
@@ -355,6 +362,36 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const platforms = o.progress !== undefined && hasProgressSources(await o.progress.view())
     return { listed, issues, listedRaw, snapshot, bots, progress, platforms }
   }
+  /**
+   * 自动生效一段（add-knowledge-evolution D9）：只读账本。生效与退回几条按这一天算；开没开、攒到哪了是此刻的，
+   * 上一份日报之后停用的都写。达标每一轮只提醒一次。从没用到过时没有这一段。
+   */
+  function knowledgeAuto(w: Window, lastReport: number): ReportKnowledgeAuto | undefined {
+    const [from, to] = [iso(w.day_start), iso(Math.min(w.day_end, w.now))]
+    const applied = ledger
+      .eventsBetween('suggestion.auto_approved', from, to, 1_000_000)
+      .map((e) => (e.payload as { id: string }).id)
+      .reverse()
+    const s = ledger.autoApplyStatus(new Date(w.now))
+    const stopped = ledger.autoApplyStoppedSince(lastReport)
+    const base = {
+      applied: { count: applied.length, suggestions: applied.slice(0, REPORT_AUTO_APPLIED_MAX) },
+      reverted: ledger.eventsBetween('suggestion.reverted', from, to, 1_000_000).length,
+      ...(stopped.length === 0 ? {} : { stopped }),
+    }
+    if (s.state === 'on') return { ...base, state: 'on', recent: s.recent }
+    if (s.judged === 0 && s.last_off === null && applied.length + base.reverted === 0)
+      return undefined
+    return {
+      ...base,
+      state: 'trial',
+      judged: s.judged,
+      wrong: s.wrong,
+      missing: s.missing,
+      ...(s.ready && !ledger.autoApplyReadyTold() ? { ready: true as const } : {}),
+    }
+  }
+
   // 从取上一份知识统计到入账不再让出执行权。
   function compose(
     w: Window,
@@ -368,6 +405,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       .filter((i) => !o.held?.(i.id))
     // 上一份日报之后才建的条目算新出现：只有它们让日报要看一眼，列出时也排在前面，不会被条数上限挤掉。
     const lastReport = ledger.latestEvent(undefined, 'report.daily')?.seq ?? 0
+    const auto = knowledgeAuto(w, lastReport)
     const isNew = (i: InboxItemView) => Number.parseInt(i.short_id, 36) > lastReport
     // 只进日报的条目。日报自己的不算；成效的只给本人，另写在成效一段里（reportItemOutcomes）。
     const digest = open
@@ -434,6 +472,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
               previous: ledger.latestKnowledgeReport(w.date)?.knowledge ?? null,
             },
           }),
+      ...(auto === undefined ? {} : { knowledge_auto: auto }),
       ...(bots === undefined
         ? {}
         : { bots: { alerts: bots, previous: ledger.latestBotsReport(w.date)?.bots ?? null } }),
@@ -664,6 +703,32 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
           ]
         }),
       ),
+    async knowledgeChanges(report) {
+      const ids = report?.knowledge?.auto?.applied.suggestions ?? []
+      if (ids.length === 0) return {}
+      const roles = o.home ? (await listPrincipals(o.home)).entries : []
+      const names = new Map(
+        roles.flatMap((e) => (e.ok ? [[e.principal.id, e.principal.name]] : [])),
+      )
+      const line = (text: string) => shownLine(text, Number.POSITIVE_INFINITY, hide)
+      return Object.fromEntries(
+        ids.flatMap((id) => {
+          const s = ledger.getSuggestion(id)
+          if (s?.payload.kind !== 'kb_diff') return []
+          const header = parseFrontmatter(s.payload.kb_diff.after)
+          const title = header.ok ? header.data.data.title : undefined
+          return [
+            [
+              id,
+              {
+                title: line(typeof title === 'string' ? title : s.payload.kb_diff.path),
+                by: line(names.get(s.by) ?? s.by),
+              },
+            ],
+          ]
+        }),
+      )
+    },
     drain: async () => {
       await chain
     },
