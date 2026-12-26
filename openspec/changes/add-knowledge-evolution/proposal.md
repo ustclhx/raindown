@@ -11,7 +11,7 @@
 - 交结果时可以顺手写用了哪几条知识、发现了什么问题（有错、过时、缺少）。
 - 程序记下该改的线索：搜不到、任务被退回、报上来的问题、出处变了、决策没达标、巡检问题。有新线索才给整理知识的角色开任务，线索写在任务里；没有就不开。
 - 提知识修改可以只写改哪一段，不用交整篇。
-- **小事查过就自动生效（改变现行规定）**：只限笔记和资源的新增与补充，有可靠的原始出处、不动原文、不来自外部、不涉及钱、账号、权限和发布、不与已有条目重名。其余照旧由本人批。
+- **小事查过就自动生效（改变现行规定）**：只限新建笔记，和在笔记、非账号类资源的文末补充；出处要是本人签收过的任务，或本人写过、批过的条目；不动原文、不来自外部、不涉及钱、账号、权限和发布、不与已有条目重名。其余照旧由本人批。
 - 先试判：开始时全部由本人批，程序只标"按规则可以自动生效"。判满 50 条、内容有误的不超过 1 条，本人点一下才开启；开启后有误的超过一成自动停用。
 - 批过的和自动生效的修改都能一键退回。自动生效的列进日报。
 
@@ -38,13 +38,15 @@
 
 ### Modified Capabilities
 
-- `knowledge-review`、`suggestions`、`knowledge-tiers`、`knowledge-access`：谁能让一份修改生效；只写改哪一段。
+- `knowledge-review`、`suggestions`、`knowledge-tiers`、`knowledge-access`、`agent-context-sync`：谁能让一份修改生效；只写改哪一段。
+- `task-ledger`：五种新事件与投影的新列。
+- `knowledge-patrol`、`task-board-web`：整理员按线索开工；审阅页的标注、原因与退回。
 - `delivery-tasks`：结果单可带用到的知识。
 - `automation-rules`：定时规则多一种判定。
 - `daily-report`：列自动生效的修改。
 
 ## Impact
 
-- 账本多三种事件：`kb.missed`、`suggestion.auto_approved`、`suggestion.reverted`，加一种开关记录 `knowledge.auto_apply`；旧账本照常重放。
+- 账本多五种事件：`kb.missed`、`suggestion.auto_approved`、`suggestion.judged`、`suggestion.reverted`、`knowledge.auto_apply`；旧账本照常重放，旧建议的批准指纹不变。
 - 权限变化：中枢能在限定范围内写内部知识。使用者已同意（先试判）。
 - 依赖变更 `add-knowledge-finding` 的切词、`aliases` 与"现行"判断。
