@@ -1,0 +1,6 @@
+id: shop
+kind: product
+name: 柏舟茶器商店
+description: 柏舟茶器线上自营茶具商店，含建盏、紫砂、白瓷商品、订单、库存与支付结算
+repos:
+  - /repos/bozhou-shop

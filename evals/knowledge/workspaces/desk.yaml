@@ -1,0 +1,6 @@
+id: desk
+kind: product
+name: 柏舟客服台
+description: 柏舟茶器内部客服工单与售后系统，处理破损补发、退款审批、物流异常与客户邮件
+repos:
+  - /repos/bozhou-desk
