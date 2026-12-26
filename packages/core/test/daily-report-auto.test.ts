@@ -88,8 +88,23 @@ describe('哪些天要看一眼', () => {
     expect(Object.keys(r.knowledge ?? {})).toEqual(['auto'])
     expect([r.attention_reasons, reportAllClear(r)]).toEqual([['auto_stopped'], false])
     const text = renderDailyReport(r)
-    expect(text).toContain('已停用：停用前最近 30 天自动生效 15 条，其中 2 条内容有误')
+    expect(text).toContain('停用过：停用前最近 30 天自动生效 15 条，其中 2 条内容有误')
+    expect(text).toContain('现在都等你批，重新攒够 50 条才能再开启')
     expect(text.includes('一切正常')).toBe(false)
+  })
+
+  test('停用之后又开启了：停用写成过去的事，只说现在开着，不说还要等你批', () => {
+    const r = report({
+      ...NONE,
+      state: 'on',
+      recent: { applied: 1, wrong: 0 },
+      stopped: { applied: 2, wrong: 2 },
+    })
+    expect(r.attention_reasons).toEqual(['auto_stopped'])
+    const text = renderDailyReport(r)
+    expect(text).toContain('停用过：停用前最近 30 天自动生效 2 条，其中 2 条内容有误，错得太多。')
+    expect(text).toContain('现在开着：最近 30 天自动生效 1 条，其中 0 条内容有误')
+    expect(text.includes('等你批')).toBe(false)
   })
 })
 

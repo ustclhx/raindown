@@ -392,14 +392,15 @@ export async function readLastCommitOf(
   return r.ok ? ok(r.data[0] ?? null) : r
 }
 
-/** 某个提交里这个文件最近几次是哪些提交改的，新的在前。 */
+/** 某个提交里这个文件是哪些提交改的，新的在前；`skip` 跳过最近几次，用来分批往前读。 */
 export async function readCommitsOf(
   brainDir: string,
   commit: string,
   path: string,
   limit: number,
   opts: GitReadOptions = {},
-): Promise<Result<{ commit: string; author: string; message: string }[]>> {
+  skip = 0,
+): Promise<Result<{ commit: string; parent: string | null; author: string; message: string }[]>> {
   if (!OBJECT_ID_RE.test(commit)) return fail('usage', 'invalid_arguments', '提交号的写法不对')
   const { kind } = classifyBrainPath(path)
   if (kind === 'legacy' || kind === 'bot_archive')
@@ -407,16 +408,30 @@ export async function readCommitsOf(
   if (!isRepoRoot(brainDir)) return gitFailed('仓库')
   const r = await git(
     brainDir,
-    ['--literal-pathspecs', 'log', `-${limit}`, '--format=%H%x00%an%x00%B%x00', commit, '--', path],
+    [
+      '--literal-pathspecs',
+      'log',
+      `-${limit}`,
+      `--skip=${skip}`,
+      '--format=%H%x00%P%x00%an%x00%B%x00',
+      commit,
+      '--',
+      path,
+    ],
     opts,
   )
   if (r.code !== 0) return gitFailed('历史')
-  const out: { commit: string; author: string; message: string }[] = []
-  // 提交说明里不会有 NUL；每条三段，后面跟一个换行。
+  const out: { commit: string; parent: string | null; author: string; message: string }[] = []
+  // 提交说明里不会有 NUL；每条四段，后面跟一个换行。
   const parts = r.stdout.split('\0')
-  for (let i = 0; i + 2 < parts.length; i += 3) {
-    const [sha = '', author = '', message = ''] = parts.slice(i, i + 3)
-    out.push({ commit: sha.trim(), author, message: message.trimEnd() })
+  for (let i = 0; i + 3 < parts.length; i += 4) {
+    const [sha = '', parents = '', author = '', message = ''] = parts.slice(i, i + 4)
+    out.push({
+      commit: sha.trim(),
+      parent: parents.split(' ')[0] || null,
+      author,
+      message: message.trimEnd(),
+    })
   }
   return ok(out)
 }

@@ -569,11 +569,14 @@ describe('在演示目录跑：--once 逐张处理并打印领取响应里的经
 })
 
 describe('整理员样例：规则真的开出任务，再以它的凭据提出一份差异', () => {
-  test('有一份结果被退回，09:00 开出一张只读的 ws/demo 任务；会话的工具是六个加 kb_propose；改规范仍要本人批，知识库没变', async () => {
+  test('一次真的搜不到、一份结果被退回，09:00 开出一张只读的 ws/demo 任务；会话的工具是六个加 kb_propose；改规范仍要本人批，知识库没变', async () => {
     // 假时钟停在 08:59，往后走到 09:00 之后。
     const d = await startDemo(new Date(2026, 11, 21, 8, 59, 0).getTime())
     const head = brainHead(d.home)
-    // 线索：退回一份结果。没有线索这条规则不开任务。
+    // 没有线索这条规则不开任务。线索一：只能进一个项目的 aa 真的去搜、真的没有结果。
+    const missed = await d.bot('aa', ['--search', 'invoice-title'])
+    expect([missed.code, missed.out]).toEqual([BOT_EXIT.ok, ['没有搜到：invoice-title']])
+    // 线索二：退回一份结果。
     const made = await d.cli(
       'task',
       'new',
@@ -605,6 +608,9 @@ describe('整理员样例：规则真的开出任务，再以它的凭据提出�
     expect(
       JSON.stringify(shown.doc).includes('"readonly":true') || shown.text.includes('只读'),
     ).toBe(true)
+    // 两条线索都写在任务里。
+    for (const clue of ['invoice-title', returned])
+      expect([clue, JSON.stringify(shown.doc).includes(clue)]).toEqual([clue, true])
     // 目标就是规则里写的那句（规则按现在的模式写，开出来的任务带着它）。
     expect(tasks[0]?.contract.goal).toBe(
       (LIBRARIAN_RULES.match(/goal: (.+)/) as RegExpMatchArray)[1],

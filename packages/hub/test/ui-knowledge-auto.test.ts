@@ -86,6 +86,8 @@ async function web(e: KbEnv, clock?: ReturnType<typeof stepClock>) {
 }
 const HOME = '/ui/knowledge'
 const page = (id: string) => `/ui/suggestions/${id}`
+/** 退回之后，三种恢复结果都写着当时怎么写进去的。 */
+const WAS_AUTO = '当时是自动生效的，没有经过你确认'
 const section = (html: string, name: string) =>
   new RegExp(`<section[^>]*data-section="${name}"[\\s\\S]*?</section>`).exec(html)?.[0] ?? ''
 const has = (html: string, ...marks: string[]) => marks.map((m) => html.includes(m))
@@ -99,6 +101,8 @@ describe('知识页的"自动生效"', () => {
     const trial = await open(HOME)
     expect(trial.text).toContain('已经攒了 49 条，其中 1 条内容有误，还差 1 条')
     expect(has(trial.html, 'data-form="auto-on"')).toEqual([false])
+    expect(trial.text).toContain('只有新笔记、在笔记或普通资料末尾补的一段，才可能')
+    expect(trial.text).toContain('决策、规范、账号类始终要你批')
     const early = await u.post(`${HOME}/auto-apply`, { state: 'on' })
     expect([early.status, early.html.includes('还没到能开启的时候，这次没有开启')]).toEqual([
       409,
@@ -215,6 +219,7 @@ describe('建议页', () => {
       false,
     ])
     expect(shown.text).toContain('你退回了这份修改（内容有误），知识库已恢复成原来的样子')
+    expect(shown.text).toContain(WAS_AUTO)
     const again = await u.post(`${page(s.id)}/revert`, { verdict: 'wrong' })
     expect([again.status, again.html.includes('每份只能退一次')]).toEqual([409, true])
   })
@@ -228,6 +233,7 @@ describe('建议页', () => {
     const kept = await open(page(first.id))
     expect(has(kept.html, 'data-revert="not_restored"', `${ID}/edit`)).toEqual([true, true])
     expect(kept.text).toContain('后来又改过')
+    expect(kept.text).toContain(WAS_AUTO)
 
     must(
       e.store.append(
@@ -244,6 +250,7 @@ describe('建议页', () => {
       true,
       true,
     ])
+    expect(half.text).toContain(WAS_AUTO)
     expect((await u.post(`${page(second.id)}/revert`, { resume: 'true' })).status).toBe(303)
     expect(readBrain(e, FILE).includes('乙补')).toBe(false)
     expect(has((await open(page(second.id))).html, 'data-revert="restored"')).toEqual([true])
@@ -294,6 +301,37 @@ describe('条目页', () => {
     put(e, FILE, `${readBrain(e, FILE)}\n本人写的\n`)
     await commitBrain(e)
     expect([await last(e), (await open(ENTRY)).text.includes('自动生效')]).toEqual([null, false])
+  })
+
+  test('自动补过一次，之后又自动补、退回十次：仍写着没有经过你确认', async () => {
+    const { e, source } = await opened()
+    const { u, open } = await web(e)
+    const a = await propose(e, more(source, '甲补'))
+    // 出处要是这次新写的：换一张，退回后又能再用。
+    const other = `task:${await accepted(e)}`
+    for (let n = 0; n < 10; n++) {
+      const s = await propose(e, more(other, `第 ${n} 次补`))
+      expect(s.auto).toBe(true)
+      await u.post(`${page(s.id)}/revert`, { verdict: 'not_needed' })
+      expect(await last(e)).toEqual({ suggestion: a.id, created: false })
+    }
+    const shown = await open(ENTRY)
+    expect(shown.text).toContain('最近一次补充是自动生效的，没有经过你确认')
+    expect(shown.html).toContain(`data-auto-applied="${a.id}"`)
+  })
+
+  test('删掉的条目由角色在原来的地址重新写：算整条都是自动新写的', async () => {
+    const { e, source } = await opened()
+    const { open } = await web(e)
+    rmSync(join(brainOf(e), FILE))
+    await commitBrain(e)
+    const s = await propose(
+      e,
+      body({ path: ID, after: noteDoc('重新写的\n', { sources: [source] }) }),
+    )
+    expect(s.auto).toBe(true)
+    expect(await last(e)).toEqual({ suggestion: s.id, created: true })
+    expect((await open(ENTRY)).text).toContain('这条是自动生效的，没有经过你确认')
   })
 
   test('整条都是自动新写的，说的是"这条"', async () => {
@@ -395,5 +433,97 @@ describe('日报', () => {
     expect([text.includes('一切正常'), item !== null]).toEqual([false, true])
     const next = await fire(22)
     expect([next.report.attention, next.item]).toEqual([false, null])
+  })
+
+  /** 自动生效两条都退回"内容有误"：Raindown 当场停用。返回第二条。 */
+  async function stopped(e: KbEnv, u: Awaited<ReturnType<typeof web>>['u'], source: string) {
+    applied(e.store, 200)
+    revertSample(e.store, 200, 'wrong')
+    const s = await propose(e, more(source))
+    await u.post(`${page(s.id)}/revert`, { verdict: 'wrong' })
+    return s
+  }
+
+  test('停用后重新攒够又开启、又自动生效一条，三天后才出日报：停用写当时的 2 条错 2 条，现在写开着', async () => {
+    const clock = stepClock(at(20, 9, 0))
+    const { e, source } = await opened(clock)
+    const { open, fire, u } = await web(e, clock)
+    const s = await stopped(e, u, source)
+    expect((await open(page(s.id))).text).toContain('现在的知识修改都等你批')
+    clock.advance(DAY)
+    rights(e.store, 301, 50)
+    expect((await turn(e, 'on')).status).toBe(200)
+    applied(e.store, 400)
+    clock.advance(2 * DAY)
+    const { report, item } = await fire(24)
+    expect(report.knowledge?.auto).toMatchObject({
+      state: 'on',
+      recent: { applied: 1, wrong: 0 },
+      stopped: { applied: 2, wrong: 2 },
+    })
+    expect([report.attention_reasons, item !== null]).toEqual([['auto_stopped'], true])
+    clock.advance(DAY)
+    const shown = await open(`/ui/reports/${dateOf(24)}`)
+    expect(shown.text).toContain('停用过：停用前最近 30 天自动生效 2 条，其中 2 条内容有误')
+    expect(shown.text).toContain('现在开着：最近 30 天自动生效 1 条，其中 0 条内容有误')
+    expect(shown.text.includes('等你批')).toBe(false)
+    // 退回的那一页同样：停用是当时的事，现在按现在的状态说。
+    const back = (await open(page(s.id))).text
+    expect(back).toContain('自动生效停用了：最近 30 天自动生效 2 条，其中 2 条内容有误')
+    expect([back.includes('后来你又开启了'), back.includes('都等你批')]).toEqual([true, false])
+  })
+
+  test('停用后又开启、本人自己又关掉：日报仍提醒停用过，退回页仍写着；停用之后才退回的不算进当时', async () => {
+    const clock = stepClock(at(20, 9, 0))
+    const { e, source } = await opened(clock)
+    const { open, fire, u } = await web(e, clock)
+    // 这条在停用之前生效、停用之后才退回。
+    applied(e.store, 201)
+    const s = await stopped(e, u, source)
+    clock.advance(60_000)
+    revertSample(e.store, 201, 'wrong')
+    rights(e.store, 301, 50)
+    for (const state of ['on', 'off'] as const) expect((await turn(e, state)).status).toBe(200)
+    clock.advance(DAY)
+    const { report, item } = await fire(22)
+    expect([report.attention_reasons, item !== null]).toEqual([['auto_stopped'], true])
+    expect(report.knowledge?.auto).toMatchObject({
+      state: 'trial',
+      stopped: { applied: 3, wrong: 2 },
+    })
+    const back = (await open(page(s.id))).text
+    expect(back).toContain('自动生效停用了：最近 30 天自动生效 3 条，其中 2 条内容有误')
+    expect(back).toContain('现在的知识修改都等你批')
+  })
+
+  test('达标提醒过、开启、又关掉、重新攒够：新的一轮再提醒一次', async () => {
+    const clock = stepClock(at(20, 9, 0))
+    const e = await setup(clock)
+    const { fire } = await web(e, clock)
+    rights(e.store, 1, 50)
+    expect((await fire(21)).report.attention_reasons).toEqual(['auto_ready'])
+    clock.advance(DAY)
+    for (const state of ['on', 'off'] as const) expect((await turn(e, state)).status).toBe(200)
+    rights(e.store, 101, 50)
+    const again = await fire(22)
+    expect([again.report.attention_reasons, again.item !== null]).toEqual([['auto_ready'], true])
+  })
+
+  test('同一轮达标提醒过，退回让它不达标、又判对一条重新达标：不再提醒', async () => {
+    const clock = stepClock(at(20, 9, 0))
+    const e = await setup(clock)
+    const { fire } = await web(e, clock)
+    judged(e.store, 1, 'wrong')
+    rights(e.store, 2, 49)
+    expect((await fire(21)).report.attention_reasons).toEqual(['auto_ready'])
+    clock.advance(DAY)
+    revertSample(e.store, 30, 'wrong')
+    const lost = (await fire(22)).report
+    expect(lost.knowledge?.auto).toMatchObject({ judged: 50, wrong: 2 })
+    clock.advance(DAY)
+    rights(e.store, 60, 1)
+    const { report, item } = await fire(23)
+    expect(report.knowledge?.auto).toMatchObject({ judged: 50, wrong: 1 })
+    expect([report.attention, item]).toEqual([false, null])
   })
 })

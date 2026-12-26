@@ -13,7 +13,7 @@
  * 三个单次动作的开关（各自单独就能跑，不要求 `--listen` 或 `--once`，也不看任务列表）：
  * `--propose-norm` 以所扮演的角色（要有"提知识修改"）按全局规范的当前版本加 1 提一份修改；
  * `--research` 以所扮演的角色（要有"写外部调研"）写一条写死文字的外部调研并打印编号；
- * `--get <标识>` 以所扮演的角色读一条知识，把返回原样打印。
+ * `--get <标识>` 以所扮演的角色读一条知识，把返回原样打印；`--search <词>` 以它搜一次，打印搜到哪几条。
  *
  * 它不是产品代码，但会被端到端测试和真实验收当作 bot 用，所以监听与凭据保管按下面几条做：
  * - 凭据只从文件读进内存，不出现在命令行参数、环境变量、输出和报错里；
@@ -106,17 +106,18 @@ export interface BotArgs {
   demoHome: string | null
   /** 只领这一张任务；不给就按任务列表处理指给自己的。 */
   task: string | null
-  /** 单次动作：提规范修改、写外部调研、读一条知识；不是这三种时为 null。 */
+  /** 单次动作：提规范修改、写外部调研、读一条知识、搜一次；不是这四种时为 null。 */
   action: BotAction | null
 }
 
-/** 三个单次动作（各自单独运行）。 */
+/** 四个单次动作（各自单独运行）。 */
 export type BotAction =
   | { kind: 'propose-norm' }
   | { kind: 'research' }
   | { kind: 'get'; id: string }
+  | { kind: 'search'; query: string }
 
-export const BOT_USAGE = `用法：bun run demo bot <角色标识> --credential-file <路径> (--listen <端口> [--expect-auth-file <路径>] [--ignore] | --once [--task <编号>] | --propose-norm | --research | --get <标识>) [--demo-home <路径>]
+export const BOT_USAGE = `用法：bun run demo bot <角色标识> --credential-file <路径> (--listen <端口> [--expect-auth-file <路径>] [--ignore] | --once [--task <编号>] | --propose-norm | --research | --get <标识> | --search <词>) [--demo-home <路径>]
   --credential-file   角色凭据文件（只从文件读，不要把内容写进命令）
   --listen            在本机 127.0.0.1 的这个端口等叫醒通知（地址方式）；0 表示随便挑一个空闲端口
   --expect-auth-file  只接受 Authorization 等于 "Bearer " 加这个文件内容的通知，其余回 401
@@ -126,6 +127,7 @@ export const BOT_USAGE = `用法：bun run demo bot <角色标识> --credential-
   --propose-norm      以这个角色（要有"提知识修改"）按全局规范的当前版本加 1 提一份修改，等本人批准
   --research          以这个角色（要有"写外部调研"）写一条演示用的外部调研，打印它的编号
   --get               以这个角色读一条知识（标识形如 norms/report-how-verified），把返回原样打印
+  --search            以这个角色搜一次知识，打印搜到哪几条；没搜到会记成整理知识的线索
   --demo-home         演示目录；不给时用环境变量 RAINDOWN_DEMO_HOME（两者都没有就拒绝运行）`
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; exit: number; message: string }
@@ -155,8 +157,9 @@ export function parseBotArgs(argv: readonly string[]): Parsed<BotArgs> {
     values['propose-norm'] === true,
     values.research === true,
     values.get !== undefined,
+    values.search !== undefined,
   ].filter(Boolean).length
-  if (chosen > 1) return usage('--propose-norm、--research、--get 一次只能选一个')
+  if (chosen > 1) return usage('--propose-norm、--research、--get、--search 一次只能选一个')
   let action: BotAction | null = null
   if (values['propose-norm'] === true) action = { kind: 'propose-norm' }
   else if (values.research === true) action = { kind: 'research' }
@@ -164,6 +167,9 @@ export function parseBotArgs(argv: readonly string[]): Parsed<BotArgs> {
     if (values.get.trim() === '' || values.get.length > 512)
       return usage('--get 要写一个知识的标识')
     action = { kind: 'get', id: values.get }
+  } else if (values.search !== undefined) {
+    if (values.search.trim() === '') return usage('--search 要写搜什么')
+    action = { kind: 'search', query: values.search }
   }
   let listen: number | null = null
   if (values.listen !== undefined) {
@@ -173,11 +179,13 @@ export function parseBotArgs(argv: readonly string[]): Parsed<BotArgs> {
     listen = n
   }
   if (action !== null && (once || listen !== null))
-    return usage('--propose-norm、--research、--get 单独使用，不和 --listen、--once 一起用')
+    return usage(
+      '--propose-norm、--research、--get、--search 单独使用，不和 --listen、--once 一起用',
+    )
   if (once && listen !== null) return usage('--once 和 --listen 只能选一个')
   if (action === null && !once && listen === null)
     return usage(
-      '要写 --listen <端口>（常驻等通知）、--once（做一遍就退出），或 --propose-norm、--research、--get <标识> 之一',
+      '要写 --listen <端口>（常驻等通知）、--once（做一遍就退出），或 --propose-norm、--research、--get <标识>、--search <词> 之一',
     )
   if (ignore && listen === null) return usage('--ignore 只和 --listen 一起用')
   const task = values.task ?? null
@@ -222,6 +230,7 @@ function parseBotArgsRaw(argv: readonly string[]) {
       'propose-norm': { type: 'boolean' },
       research: { type: 'boolean' },
       get: { type: 'string' },
+      search: { type: 'string' },
       help: { type: 'boolean' },
     },
   })
@@ -686,6 +695,7 @@ const ACTION_TOOL = {
   'propose-norm': 'kb_propose',
   research: 'kb_research',
   get: 'kb_get',
+  search: 'kb_search',
 } as const
 const ACTION_CAPABILITY: Record<'kb_propose' | 'kb_research', PrincipalCapability> = {
   kb_propose: 'kb_propose',
@@ -707,7 +717,7 @@ export async function runAction(conn: Conn, action: BotAction): Promise<ActionRe
     const tool = ACTION_TOOL[action.kind]
     const tools = (await client.listTools()).tools.map((t) => t.name)
     if (!tools.includes(tool)) {
-      const need = tool === 'kb_get' ? null : ACTION_CAPABILITY[tool]
+      const need = tool === 'kb_get' || tool === 'kb_search' ? null : ACTION_CAPABILITY[tool]
       return {
         ok: true,
         success: false,
@@ -721,6 +731,20 @@ export async function runAction(conn: Conn, action: BotAction): Promise<ActionRe
     if (action.kind === 'get') {
       const got = await callToolText(client, 'kb_get', { id: action.id })
       return { ok: true, success: got.doc.ok, lines: [got.text] }
+    }
+    if (action.kind === 'search') {
+      const doc = await callTool(client, 'kb_search', { query: action.query })
+      if (!doc.ok) return { ok: true, success: false, lines: [failedLine('搜知识', doc)] }
+      const found = (doc.data as { results: { id: string }[] }).results
+      return {
+        ok: true,
+        success: true,
+        lines: [
+          found.length === 0
+            ? `没有搜到：${action.query}`
+            : `搜到 ${found.length} 条：${found.map((r) => r.id).join('、')}`,
+        ],
+      }
     }
     if (action.kind === 'research') {
       const doc = await callTool(client, 'kb_research', {

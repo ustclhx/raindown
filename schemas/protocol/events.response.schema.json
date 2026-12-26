@@ -11070,7 +11070,7 @@
                               "description": "这一天被退回几条"
                             },
                             "stopped": {
-                              "description": "这一天被中枢停用时：停用前最近 30 天自动生效几条、内容有误几条",
+                              "description": "上一份日报之后被中枢停用过时：那次停用前最近 30 天自动生效几条、内容有误几条",
                               "type": "object",
                               "properties": {
                                 "applied": {
@@ -11113,7 +11113,7 @@
                               "description": "还差几条判满"
                             },
                             "ready": {
-                              "description": "这一天刚达标，可以开启了",
+                              "description": "这一轮刚达标，可以开启了",
                               "type": "boolean",
                               "const": true
                             }
@@ -11163,7 +11163,7 @@
                               "description": "这一天被退回几条"
                             },
                             "stopped": {
-                              "description": "这一天被中枢停用时：停用前最近 30 天自动生效几条、内容有误几条",
+                              "description": "上一份日报之后被中枢停用过时：那次停用前最近 30 天自动生效几条、内容有误几条",
                               "type": "object",
                               "properties": {
                                 "applied": {
@@ -11269,7 +11269,7 @@
                               "description": "这一天被退回几条"
                             },
                             "stopped": {
-                              "description": "这一天被中枢停用时：停用前最近 30 天自动生效几条、内容有误几条",
+                              "description": "上一份日报之后被中枢停用过时：那次停用前最近 30 天自动生效几条、内容有误几条",
                               "type": "object",
                               "properties": {
                                 "applied": {
@@ -11312,7 +11312,7 @@
                               "description": "还差几条判满"
                             },
                             "ready": {
-                              "description": "这一天刚达标，可以开启了",
+                              "description": "这一轮刚达标，可以开启了",
                               "type": "boolean",
                               "const": true
                             }
@@ -11362,7 +11362,7 @@
                               "description": "这一天被退回几条"
                             },
                             "stopped": {
-                              "description": "这一天被中枢停用时：停用前最近 30 天自动生效几条、内容有误几条",
+                              "description": "上一份日报之后被中枢停用过时：那次停用前最近 30 天自动生效几条、内容有误几条",
                               "type": "object",
                               "properties": {
                                 "applied": {

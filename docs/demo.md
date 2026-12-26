@@ -52,6 +52,7 @@ bun run demo ui
 | `bun run demo bot aa --credential-file=<凭据文件> --propose-norm` | 以所扮演的角色（要有"提知识修改"）按全局规范的当前版本加 1，提一份规范修改，等你批准；不用 `--once`、`--listen` |
 | `bun run demo bot researcher --credential-file=<凭据文件> --research` | 以所扮演的角色（要有"写外部调研"）写一条写死文字的外部调研，打印它的编号；单独就能用 |
 | `bun run demo bot <角色标识> --credential-file=<凭据文件> --get <标识>` | 以所扮演的角色读一条知识，把返回原样打印（读不到时退出码是 1）；单独就能用 |
+| `bun run demo bot <角色标识> --credential-file=<凭据文件> --search <词>` | 以所扮演的角色搜一次知识，打印搜到哪几条；没搜到会记成整理知识的线索 |
 | `bun run demo bot <角色标识> --credential-file=<凭据文件> --listen=<端口>` | 用脚本扮演一个 bot，经网络入口接入、等中枢的叫醒通知（见下文“网络入口与叫醒”） |
 | `bun run demo reset` | 只打印将被删除的目录，不动任何东西 |
 | `bun run demo reset --yes` | 删除演示环境并重新创建，回到刚初始化的样子 |
@@ -522,7 +523,7 @@ rd task show <另一张>
 
 ## 知识：当场演示
 
-这一节用演示里现成的规范 `norms/report-how-verified`、技能 `skills/hello`、`aa`、`researcher`、`librarian`，当场走一遍：角色批不了自己提的规范修改；文件被改过之后旧的修改只能驳回；批准新规范后，新任务带新版本、旧任务仍是旧版本；外部调研写进去后默认查不到；角色的经验只有你签收过的；巡检每一类各有一个样例；带脚本的技能走完全部路径，脚本也不会被执行；整理员每周整理的规则真的跑起来。全程不需要模型，只用脚本扮演的 bot，最后试定时规则时要等约两分钟。**请用一个新的演示目录**，不要接着前面几节的目录做。总共约 20 分钟。
+这一节用演示里现成的规范 `norms/report-how-verified`、技能 `skills/hello`、`aa`、`researcher`、`librarian`，当场走一遍：角色批不了自己提的规范修改；文件被改过之后旧的修改只能驳回；批准新规范后，新任务带新版本、旧任务仍是旧版本；外部调研写进去后默认查不到；角色的经验只有你签收过的；巡检每一类各有一个样例；带脚本的技能走完全部路径，脚本也不会被执行；整理员每天有新线索才开整理任务的规则真的跑起来。全程不需要模型，只用脚本扮演的 bot，最后试定时规则时要等约两分钟。**请用一个新的演示目录**，不要接着前面几节的目录做。总共约 20 分钟。
 
 `aa` 交了"通用"约定的结果单，演示里的"审查助手"可能会多开一张审查任务（达到每天上限后不再开），任务列表里多出来的"看一下……交的结果单"就是它们，这一节不用管。
 
@@ -844,11 +845,15 @@ test ! -e "$RAINDOWN_DEMO_HOME/state/skill-ran" && test -x "$RAINDOWN_DEMO_HOME/
 rd role show librarian
 ```
 
-**预期**：能进项目 `ws/demo`、`ws/global`，另开的能力只有 `kb_propose`，规则 `tidy` 写着每天 09:00、"有新的知识线索（搜不到、被退回、报上来的问题这类）"时"开一张只读的定时任务"。先给它一条线索：把那张自动完成的旧任务退回去（结果单编号在 `rd task show <旧任务>` 的"结果单"一栏）：
+**预期**：能进项目 `ws/demo`、`ws/global`，另开的能力只有 `kb_propose`，规则 `tidy` 写着每天 09:00、"有新的知识线索（搜不到、被退回、报上来的问题这类）"时"开一张只读的定时任务"。先给它两条线索。一条是搜不到：只能进一个项目的角色搜了没结果才会记下来，所以先把 `aa` 改回只进 `ws/demo`（`ws/global` 是全局的，不算一个项目），再让它搜一句库里没有的话。另一条是退回：把那张自动完成的旧任务退回去（结果单编号在 `rd task show <旧任务>` 的"结果单"一栏）：
 
 ```bash
-rd task return <旧任务> --submission-id <旧任务的结果单编号> --reason 漏了撤回的步骤
+rd role edit aa --workspace ws/demo --workspace ws/global
+bun run demo bot aa --credential-file="$CRED_AA2" --search invoice-title
+rd task return <旧任务> 漏了撤回的步骤 --submission-id <旧任务的结果单编号>
 ```
+
+**预期**：bot 打印"没有搜到：invoice-title"；旧任务回到等人处理的状态。
 
 再确认没有未处理的整理任务，今天也没有开过这一条规则的任务，否则不会重复开。想亲眼看它到点开任务，把规则的时间改成两分钟之后（`<HH:MM>` 换成现在的时间加两分钟，24 小时制）：
 
@@ -871,7 +876,7 @@ rd role edit librarian --automation-file "$W/rules-now.yaml"
 rd task list --workspace=ws/demo
 ```
 
-**预期**：多出一张目标以"照任务里的线索整理 ws/demo 的知识"开头的任务，项目 `ws/demo`，`rd task show` 里有 `"readonly": true`；里面写着哪张任务被退回过；这是中枢按规则自己开的，没有用模型。没有新线索的那天不开。再以整理员的凭据改一条规范：
+**预期**：多出一张目标以"照任务里的线索整理 ws/demo 的知识"开头的任务，项目 `ws/demo`，`rd task show` 里有 `"readonly": true`；里面写着哪句话搜不到、哪张任务被退回过；这是中枢按规则自己开的，没有用模型。没有新线索的那天不开。再以整理员的凭据改一条规范：
 
 ```bash
 bun run demo bot librarian --credential-file="$CRED_LIBRARIAN" --propose-norm
@@ -879,7 +884,7 @@ rd suggestion list
 git -C "$RAINDOWN_DEMO_HOME/brain" status --short
 ```
 
-**预期**：bot 打印"已提规范修改 sg-…"；`suggestion list` 里多一条提议人是 `librarian` 的"等你处理"；最后的 `status` 没有输出（批准之前知识库一个字没变）。规范始终要你批；新写的笔记和文末补充要在你[开启自动生效](knowledge.md#自动生效哪些不用你批)以后才可以不用批，演示环境里没有开启。
+**预期**：bot 打印"已提规范修改 sg-…"；`suggestion list` 里多一条提议人是 `librarian` 的"等你处理"；最后的 `status` 没有输出（批准之前知识库一个字没变）。规范始终要你批；新写的笔记、给笔记或普通资源的文末补充，在你[开启自动生效](knowledge.md#自动生效哪些不用你批)以后、通过检查的才不用批，演示环境里没有开启。
 
 **在网页上看**（可选）：**bot 和角色**页点进"知识整理员"，能力里是"提知识修改"，自动化一节列出当前规则（刚才改了钟点，网页只能看）。如果要保留这个目录，用 [知识库](knowledge.md) 里的规则保存为 `librarian-rules.yaml`，再运行 `rd role edit librarian --automation-file librarian-rules.yaml` 恢复成每天 09:00。它提的差异出现在**知识**页的"待审的知识修改"里。
 

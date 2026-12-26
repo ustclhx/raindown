@@ -1,5 +1,4 @@
 import {
-  autoApplyReady,
   type BotAlert,
   type BotArchive,
   buildDailyReport,
@@ -365,7 +364,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
   }
   /**
    * 自动生效一段（add-knowledge-evolution D9）：只读账本。生效与退回几条按这一天算；开没开、攒到哪了是此刻的，
-   * 上一份日报之后停用的都写。达标只在上一份日报里还没达标时提醒。从没用到过时没有这一段。
+   * 上一份日报之后停用的都写。达标每一轮只提醒一次。从没用到过时没有这一段。
    */
   function knowledgeAuto(w: Window, lastReport: number): ReportKnowledgeAuto | undefined {
     const [from, to] = [iso(w.day_start), iso(Math.min(w.day_end, w.now))]
@@ -383,15 +382,13 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     if (s.state === 'on') return { ...base, state: 'on', recent: s.recent }
     if (s.judged === 0 && s.last_off === null && applied.length + base.reverted === 0)
       return undefined
-    const last = ledger.latestDailyReport()?.knowledge?.auto
-    const told = last?.state === 'trial' && autoApplyReady(last)
     return {
       ...base,
       state: 'trial',
       judged: s.judged,
       wrong: s.wrong,
       missing: s.missing,
-      ...(s.ready && !told ? { ready: true as const } : {}),
+      ...(s.ready && !ledger.autoApplyReadyTold() ? { ready: true as const } : {}),
     }
   }
 

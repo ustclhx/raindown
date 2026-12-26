@@ -647,7 +647,7 @@ const REASON_TEXT: Record<ReportAttentionReason, string> = {
   knowledge_new: '知识库有新问题',
   bots_new: 'bot 的存档有新情况',
   auto_ready: '知识修改的自动生效可以开启了',
-  auto_stopped: '知识修改的自动生效已停用',
+  auto_stopped: '知识修改的自动生效因为错得多停用过',
 }
 
 function ruleList(list: readonly RuleCount[]): string {
@@ -863,10 +863,10 @@ export function reportAutoLines(r: DailyReport): string[] {
   const lines = a.reverted > 0 ? [`你退回了 ${a.reverted} 条知识修改。`] : []
   if (a.stopped) {
     lines.push(
-      `知识修改的自动生效已停用：停用前${autoRecentText(a.stopped)}，错得太多。之后都等你批，重新攒够 ${AUTO_APPLY_TRIAL_SAMPLES} 条才能再开启。`,
+      `知识修改的自动生效停用过：停用前${autoRecentText(a.stopped)}，错得太多。${a.state === 'on' ? '' : a.judged > 0 ? '现在都等你批。' : `现在都等你批，重新攒够 ${AUTO_APPLY_TRIAL_SAMPLES} 条才能再开启。`}`,
     )
   }
-  if (a.state === 'on') lines.push(`知识修改的自动生效已开启：${autoRecentText(a.recent)}。`)
+  if (a.state === 'on') lines.push(`知识修改的自动生效现在开着：${autoRecentText(a.recent)}。`)
   else if (!a.stopped || a.judged > 0) {
     lines.push(
       a.missing > 0

@@ -121,7 +121,9 @@ export interface KbReviewModel {
   change: { rows: DiffRow[]; created: boolean } | null
   /** 本人退回过：判断、文件恢复了没有、没恢复的原因；这次退回让自动生效停用了时写原因。 */
   revert:
-    | (Pick<KbRevertView, 'kind' | 'note' | 'file' | 'reason'> & { auto_off: string | null })
+    | (Pick<KbRevertView, 'kind' | 'note' | 'file' | 'reason'> & {
+        auto_off: { reason: string; on_now: boolean } | null
+      })
     | null
   /** 按规则可以自动生效：驳回时要选原因。 */
   needs_verdict: boolean
@@ -289,6 +291,8 @@ const Reverted: FC<{ model: KbReviewModel; revert: NonNullable<KbReviewModel['re
   revert: r,
 }) => {
   const said = `你退回了这份修改（${REJECT_VERDICT_TEXT[r.kind]}）`
+  // 退回之后也写明当时是怎么写进去的，和恢复了没有分开说。
+  const how = model.auto ? '当时是自动生效的，没有经过你确认。' : '当时是你批准的。'
   const text = {
     restored: `${said}，知识库已恢复成原来的样子`,
     not_restored: `${said}，但知识库里的内容没有动`,
@@ -307,11 +311,15 @@ const Reverted: FC<{ model: KbReviewModel; revert: NonNullable<KbReviewModel['re
           ) : null
         }
       >
+        <p data-applied-by={model.auto ? 'auto' : 'user'}>{how}</p>
         {r.reason ? <p>{r.reason}。</p> : null}
         {r.file === 'unfinished' ? <p>点“接着恢复”，把它恢复成原来的样子。</p> : null}
         {r.note ? <p className="whitespace-pre-wrap">你写的理由：{r.note}</p> : null}
         {r.auto_off ? (
-          <p data-auto-off="">这次退回后，自动生效停用了：{r.auto_off}。之后的知识修改都等你批。</p>
+          <p data-auto-off="">
+            这次退回后，自动生效停用了：{r.auto_off.reason}。
+            {r.auto_off.on_now ? '后来你又开启了。' : '现在的知识修改都等你批。'}
+          </p>
         ) : null}
       </Alert>
       {r.file === 'unfinished' ? (

@@ -70,7 +70,10 @@ import { webWording } from './wording.tsx'
 export interface SuggestionPagesDeps {
   reportTime?: () => string
   suggestions: SuggestionService
-  ledger: Pick<LedgerStore, 'getSuggestion' | 'outcomesByWorkspace' | 'dailyReport'>
+  ledger: Pick<
+    LedgerStore,
+    'getSuggestion' | 'outcomesByWorkspace' | 'dailyReport' | 'autoApplyStoppedByRevert'
+  >
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
@@ -344,7 +347,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         ? await findKbMark(deps.home, recordOf(record.payload, record.decided_by === 'hub'))
         : null
     const applied = mark?.ok && mark.data.state === 'found' ? mark.data : null
-    const off = d.revert ? deps.suggestions.autoApply().last_off : null
+    const off = d.revert ? deps.ledger.autoApplyStoppedByRevert(id) : null
     const model: KbReviewModel = {
       id,
       state: d.suggestion.state,
@@ -406,9 +409,10 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
             file: d.revert.file,
             ...(d.revert.note === undefined ? {} : { note: hide(d.revert.note) }),
             ...(d.revert.reason === undefined ? {} : { reason: hide(webWording(d.revert.reason)) }),
-            // 停用和退回是同一批记下的，时间一样。
             auto_off:
-              off?.by === 'hub' && off.at === d.revert.at ? webWording(off.reason ?? '') : null,
+              off === null
+                ? null
+                : { reason: webWording(off), on_now: deps.suggestions.autoApply().state === 'on' },
           }
         : null,
       needs_verdict: record?.lane === 'auto',

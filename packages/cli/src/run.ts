@@ -21,7 +21,7 @@ import {
 import type { Command, OptionSpec } from './command.ts'
 import { type Rendered, render } from './output.ts'
 
-const GLOBAL_OPTIONS: Record<string, OptionSpec> = {
+export const GLOBAL_OPTIONS: Record<string, OptionSpec> = {
   json: { type: 'boolean', description: '输出机器可读的 JSON' },
   actor: { type: 'string', description: '操作者标识，默认 user' },
   help: { type: 'boolean', short: 'h' },
@@ -203,7 +203,7 @@ export function resolveActor(
 }
 
 /** 取能匹配的最长命令路径，例如 `hub token issue` 优先于 `hub token`。 */
-function matchCommand(positionals: string[], commands: Command<unknown>[]) {
+export function matchCommand(positionals: string[], commands: Command<unknown>[]) {
   let best: Command<unknown> | undefined
   for (const c of commands) {
     const parts = c.name.split(' ')
