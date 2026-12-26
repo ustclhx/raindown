@@ -114,17 +114,21 @@ function render(entries: readonly CatalogueEntry[]): string {
 
 /**
  * 拼目录。放不下时按整行取前几条：给了 `relevantTo` 就先取和它最相关的、再按目录顺序补满；没给就按目录顺序。
- * 取到的仍按目录顺序排。`measure` 缺省按 UTF-8 字节，要随文字变长而变大。`omitted` 是没列出的条数，
- * 怎么说明由调用方写（说明的篇幅要先从 `maxBytes` 里留出来）。
+ * 取到的仍按目录顺序排。`measure` 缺省按 UTF-8 字节，多列一条就要变大；它的第二个参数是
+ * 这时没列出几条（只数现行的），调用方据此把提示和条数一起量。`omitted` 同样只数现行的。
  */
 export function buildCatalogue(
   entries: readonly CatalogueEntry[],
-  opts: { maxBytes: number; measure?: (text: string) => number; relevantTo?: string },
+  opts: {
+    maxBytes: number
+    measure?: (text: string, omitted: number) => number
+    relevantTo?: string
+  },
 ): { text: string; omitted: number } {
-  const measure = opts.measure ?? utf8Bytes
+  const measure = opts.measure ?? ((text: string) => utf8Bytes(text))
   const listed = entries.filter((e) => e.current && e.status !== 'rejected').sort(byPlace)
   const all = render(listed)
-  if (measure(all) <= opts.maxBytes) return { text: all, omitted: 0 }
+  if (measure(all, 0) <= opts.maxBytes) return { text: all, omitted: 0 }
 
   let order = listed
   if (opts.relevantTo !== undefined) {
@@ -136,7 +140,7 @@ export function buildCatalogue(
   let high = order.length - 1
   while (low < high) {
     const mid = Math.ceil((low + high) / 2)
-    if (measure(render(order.slice(0, mid))) <= opts.maxBytes) low = mid
+    if (measure(render(order.slice(0, mid)), order.length - mid) <= opts.maxBytes) low = mid
     else high = mid - 1
   }
   return { text: render(order.slice(0, low)), omitted: order.length - low }

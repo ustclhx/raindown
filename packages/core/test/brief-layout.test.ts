@@ -1141,8 +1141,8 @@ describe('说明没放全就不说不用再读，并指对去哪里读', () => {
 })
 
 describe('知识目录：只用剩下的空间（add-knowledge-finding D4）', () => {
-  const note = (id: string, title: string): CatalogueEntry => {
-    const text = `---\ntype: note\ntitle: ${title}\nsummary: 摘要\nworkspace: ${WS}\n---\n正文\n`
+  const note = (id: string, title: string, head = 'type: note'): CatalogueEntry => {
+    const text = `---\n${head}\ntitle: ${title}\nsummary: 摘要\nworkspace: ${WS}\n---\n正文\n`
     const r = trustedEntryOf(`internal/${id}.md`, new TextEncoder().encode(text))
     if (!r.ok) throw new Error(JSON.stringify(r.issues))
     return catalogueEntryOf(r.entry)
@@ -1224,6 +1224,28 @@ describe('知识目录：只用剩下的空间（add-knowledge-finding D4）', (
       knowledge: { ...knowledge, catalogue: many },
     })
     expect(full).not.toHaveProperty('knowledge')
+  })
+
+  test('被取代的条目和驳回的决策不占地方：加进来前后，目录逐字节相同', () => {
+    // 99 条现行的恰好装满 1536 字节；再多一条，总数就从两位变成三位。
+    const now = Array.from({ length: 99 }, (_, i) =>
+      note(`n-${String(i).padStart(3, '0')}`, i === 0 ? 'a'.repeat(51) : '甲'.repeat(15)),
+    )
+    const of = (catalogue: CatalogueEntry[]) =>
+      layout(makeTask(), [], ALPHA, { knowledge: { catalogue } }).knowledge
+    const before = of(now)
+    expect(fieldCost('knowledge', before)).toBe(1536)
+    expect(before?.omitted).toBe(76)
+    const replaced = note('old', '旧的', 'type: note\nsuperseded_by: internal/n-001')
+    const rejected = note(
+      'no',
+      '驳回的',
+      "type: decision\nstatus: rejected\ndecided_on: '2026-12-01'\nsources: [会议]\nverified_on: null\nexpected_outcome: 更快",
+    )
+    expect(replaced.current).toBe(false)
+    expect(rejected.status).toBe('rejected')
+    for (const extra of [replaced, rejected])
+      expect(JSON.stringify(of([...now, extra]))).toBe(JSON.stringify(before))
   })
 
   test('没有条目、试单都没有这一节', () => {

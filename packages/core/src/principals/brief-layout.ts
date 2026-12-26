@@ -481,18 +481,17 @@ function briefKnowledgeOf(
   goal: string,
   room: number,
 ): BriefKnowledge | null {
-  const build = (extra: Omit<BriefKnowledge, 'text'>) =>
-    buildCatalogue(entries, {
-      maxBytes: Math.min(BRIEF_KNOWLEDGE_MAX_BYTES, room),
-      measure: (text) => jsonBytes({ knowledge: { text, ...extra } }) - 1,
-      relevantTo: goal,
-    })
-  const all = build({ omitted: 0 })
-  if (all.omitted === 0) return all.text === '' ? null : all
-  // 没列全：把提示和最大的省略数一起量，换成实际的条数只会更短。
-  const more = { more: BRIEF_KNOWLEDGE_MORE } as const
-  const some = build({ omitted: entries.length, ...more })
-  return some.text === '' ? null : { ...some, ...more }
+  const sectionOf = (text: string, omitted: number): BriefKnowledge => ({
+    text,
+    omitted,
+    ...(omitted === 0 ? {} : { more: BRIEF_KNOWLEDGE_MORE }),
+  })
+  const { text, omitted } = buildCatalogue(entries, {
+    maxBytes: Math.min(BRIEF_KNOWLEDGE_MAX_BYTES, room),
+    measure: (t, n) => jsonBytes({ knowledge: sectionOf(t, n) }) - 1,
+    relevantTo: goal,
+  })
+  return text === '' ? null : sectionOf(text, omitted)
 }
 
 // ---------- 骨架 ----------
