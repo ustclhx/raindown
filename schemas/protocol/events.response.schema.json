@@ -11070,25 +11070,29 @@
                               "description": "这一天被退回几条"
                             },
                             "stopped": {
-                              "description": "上一份日报之后被中枢停用过时：那次停用前最近 30 天自动生效几条、内容有误几条",
-                              "type": "object",
-                              "properties": {
-                                "applied": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
+                              "description": "上一份日报之后被中枢停用过时，每次一项，先停的在前：那次停用前最近 30 天自动生效几条、内容有误几条",
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "applied": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "wrong": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
                                 },
-                                "wrong": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
-                                }
-                              },
-                              "required": [
-                                "applied",
-                                "wrong"
-                              ],
-                              "additionalProperties": false
+                                "required": [
+                                  "applied",
+                                  "wrong"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             "state": {
                               "type": "string",
@@ -11163,25 +11167,29 @@
                               "description": "这一天被退回几条"
                             },
                             "stopped": {
-                              "description": "上一份日报之后被中枢停用过时：那次停用前最近 30 天自动生效几条、内容有误几条",
-                              "type": "object",
-                              "properties": {
-                                "applied": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
+                              "description": "上一份日报之后被中枢停用过时，每次一项，先停的在前：那次停用前最近 30 天自动生效几条、内容有误几条",
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "applied": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "wrong": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
                                 },
-                                "wrong": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
-                                }
-                              },
-                              "required": [
-                                "applied",
-                                "wrong"
-                              ],
-                              "additionalProperties": false
+                                "required": [
+                                  "applied",
+                                  "wrong"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             "state": {
                               "type": "string",
@@ -11269,25 +11277,29 @@
                               "description": "这一天被退回几条"
                             },
                             "stopped": {
-                              "description": "上一份日报之后被中枢停用过时：那次停用前最近 30 天自动生效几条、内容有误几条",
-                              "type": "object",
-                              "properties": {
-                                "applied": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
+                              "description": "上一份日报之后被中枢停用过时，每次一项，先停的在前：那次停用前最近 30 天自动生效几条、内容有误几条",
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "applied": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "wrong": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
                                 },
-                                "wrong": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
-                                }
-                              },
-                              "required": [
-                                "applied",
-                                "wrong"
-                              ],
-                              "additionalProperties": false
+                                "required": [
+                                  "applied",
+                                  "wrong"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             "state": {
                               "type": "string",
@@ -11362,25 +11374,29 @@
                               "description": "这一天被退回几条"
                             },
                             "stopped": {
-                              "description": "上一份日报之后被中枢停用过时：那次停用前最近 30 天自动生效几条、内容有误几条",
-                              "type": "object",
-                              "properties": {
-                                "applied": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
+                              "description": "上一份日报之后被中枢停用过时，每次一项，先停的在前：那次停用前最近 30 天自动生效几条、内容有误几条",
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "applied": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "wrong": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
                                 },
-                                "wrong": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
-                                }
-                              },
-                              "required": [
-                                "applied",
-                                "wrong"
-                              ],
-                              "additionalProperties": false
+                                "required": [
+                                  "applied",
+                                  "wrong"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             "state": {
                               "type": "string",

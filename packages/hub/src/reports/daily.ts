@@ -377,7 +377,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const base = {
       applied: { count: applied.length, suggestions: applied.slice(0, REPORT_AUTO_APPLIED_MAX) },
       reverted: ledger.eventsBetween('suggestion.reverted', from, to, 1_000_000).length,
-      ...(stopped === null ? {} : { stopped }),
+      ...(stopped.length === 0 ? {} : { stopped }),
     }
     if (s.state === 'on') return { ...base, state: 'on', recent: s.recent }
     if (s.judged === 0 && s.last_off === null && applied.length + base.reverted === 0)

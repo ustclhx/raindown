@@ -52,7 +52,7 @@ bun run demo ui
 | `bun run demo bot aa --credential-file=<凭据文件> --propose-norm` | 以所扮演的角色（要有"提知识修改"）按全局规范的当前版本加 1，提一份规范修改，等你批准；不用 `--once`、`--listen` |
 | `bun run demo bot researcher --credential-file=<凭据文件> --research` | 以所扮演的角色（要有"写外部调研"）写一条写死文字的外部调研，打印它的编号；单独就能用 |
 | `bun run demo bot <角色标识> --credential-file=<凭据文件> --get <标识>` | 以所扮演的角色读一条知识，把返回原样打印（读不到时退出码是 1）；单独就能用 |
-| `bun run demo bot <角色标识> --credential-file=<凭据文件> --search <词>` | 以所扮演的角色搜一次知识，打印搜到哪几条；没搜到会记成整理知识的线索 |
+| `bun run demo bot <角色标识> --credential-file=<凭据文件> --search <词>` | 以所扮演的角色搜一次知识，打印搜到哪几条；符合条件的搜索没找到结果时，会留下整理线索，见“知识：当场演示”第 8 步 |
 | `bun run demo bot <角色标识> --credential-file=<凭据文件> --listen=<端口>` | 用脚本扮演一个 bot，经网络入口接入、等中枢的叫醒通知（见下文“网络入口与叫醒”） |
 | `bun run demo reset` | 只打印将被删除的目录，不动任何东西 |
 | `bun run demo reset --yes` | 删除演示环境并重新创建，回到刚初始化的样子 |

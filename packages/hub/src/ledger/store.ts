@@ -499,8 +499,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   autoApplyOnSince(): number | null
   /** 最近自动生效的几条，新的在前。 */
   autoAppliedSuggestions(limit: number): SuggestionRecord[]
-  /** 这个序号之后 Raindown 最近一次停用，停用那一刻、那一轮最近 30 天的对错；没有为 null。 */
-  autoApplyStoppedSince(seq: number): { applied: number; wrong: number } | null
+  /** 这个序号之后 Raindown 每一次停用，停用那一刻、那一轮最近 30 天的对错；先停的在前。 */
+  autoApplyStoppedSince(seq: number): { applied: number; wrong: number }[]
   /** 退回这一条时让 Raindown 停用了自动生效的原因；没有为 null。 */
   autoApplyStoppedByRevert(id: string): string | null
   /** 这一轮试判（最近一次停用之后）有没有哪份日报提醒过可以开启。 */
@@ -3800,11 +3800,10 @@ function createStore(
       const last = autoApply.lastSwitch(Number.MAX_SAFE_INTEGER)
       return last?.payload.state === 'on' ? last.seq : null
     },
-    autoApplyStoppedSince: (seq) => autoApply.stoppedSince(seq),
+    autoApplyStoppedSince: (seq) => autoApply.stoppedSince(all, seq),
     autoApplyStoppedByRevert: (id) => autoApply.stoppedByRevert(id),
     autoApplyReadyTold: () => autoApply.readyTold(),
-    autoApplyIfWrong: (id, now) =>
-      autoApply.recent(Number.MAX_SAFE_INTEGER, now.toISOString(), { wrong: id }),
+    autoApplyIfWrong: (id, now) => autoApply.recent(Number.MAX_SAFE_INTEGER, now.toISOString(), id),
     countPendingSuggestions(workspace, by) {
       return (
         get<{ n: number }>(

@@ -22,7 +22,7 @@ import { listPrincipals, loadHubConfig, raindownPaths } from '../packages/core/s
 import { runHub } from '../packages/hub/src/index.ts'
 import { FakeClock } from '../packages/hub/test/server-fixtures.ts'
 import { type DemoDeps, defaultDeps, EXIT, main } from './demo.ts'
-import { BOT_EXIT, botMain, parseBotArgs } from './demo-bot.ts'
+import { BOT_EXIT, BOT_USAGE, botMain, parseBotArgs } from './demo-bot.ts'
 import {
   DOMAIN_ID,
   LIBRARIAN_RULES,
@@ -576,6 +576,11 @@ describe('整理员样例：规则真的开出任务，再以它的凭据提出�
     // 没有线索这条规则不开任务。线索一：只能进一个项目的 aa 真的去搜、真的没有结果。
     const missed = await d.bot('aa', ['--search', 'invoice-title'])
     expect([missed.code, missed.out]).toEqual([BOT_EXIT.ok, ['没有搜到：invoice-title']])
+    // 整理员自己有整理规则，搜不到不算线索；帮助和文档都写"符合条件的"，不说搜不到就会记。
+    const own = await d.bot('librarian', ['--search', 'receipt-footer'])
+    expect(own.out).toEqual(['没有搜到：receipt-footer'])
+    const md = readFileSync(new URL('../docs/demo.md', import.meta.url), 'utf8')
+    for (const text of [BOT_USAGE, md]) expect(text).toContain('符合条件的搜索没找到结果时')
     // 线索二：退回一份结果。
     const made = await d.cli(
       'task',
@@ -611,6 +616,7 @@ describe('整理员样例：规则真的开出任务，再以它的凭据提出�
     // 两条线索都写在任务里。
     for (const clue of ['invoice-title', returned])
       expect([clue, JSON.stringify(shown.doc).includes(clue)]).toEqual([clue, true])
+    expect(JSON.stringify(shown.doc).includes('receipt-footer')).toBe(false)
     // 目标就是规则里写的那句（规则按现在的模式写，开出来的任务带着它）。
     expect(tasks[0]?.contract.goal).toBe(
       (LIBRARIAN_RULES.match(/goal: (.+)/) as RegExpMatchArray)[1],

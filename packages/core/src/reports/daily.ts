@@ -862,8 +862,11 @@ export function reportAutoLines(r: DailyReport): string[] {
   if (a === undefined) return []
   const lines = a.reverted > 0 ? [`你退回了 ${a.reverted} 条知识修改。`] : []
   if (a.stopped) {
+    const each = a.stopped.map(
+      (n, i) => `${(a.stopped?.length ?? 0) > 1 ? `第 ${i + 1} 次` : ''}停用前${autoRecentText(n)}`,
+    )
     lines.push(
-      `知识修改的自动生效停用过：停用前${autoRecentText(a.stopped)}，错得太多。${a.state === 'on' ? '' : a.judged > 0 ? '现在都等你批。' : `现在都等你批，重新攒够 ${AUTO_APPLY_TRIAL_SAMPLES} 条才能再开启。`}`,
+      `知识修改的自动生效停用过${each.length > 1 ? ` ${each.length} 次` : ''}：${each.join('；')}，错得太多。${a.state === 'on' ? '' : a.judged > 0 ? '现在都等你批。' : `现在都等你批，重新攒够 ${AUTO_APPLY_TRIAL_SAMPLES} 条才能再开启。`}`,
     )
   }
   if (a.state === 'on') lines.push(`知识修改的自动生效现在开着：${autoRecentText(a.recent)}。`)

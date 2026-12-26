@@ -127,7 +127,7 @@ export const BOT_USAGE = `用法：bun run demo bot <角色标识> --credential-
   --propose-norm      以这个角色（要有"提知识修改"）按全局规范的当前版本加 1 提一份修改，等本人批准
   --research          以这个角色（要有"写外部调研"）写一条演示用的外部调研，打印它的编号
   --get               以这个角色读一条知识（标识形如 norms/report-how-verified），把返回原样打印
-  --search            以这个角色搜一次知识，打印搜到哪几条；没搜到会记成整理知识的线索
+  --search            以这个角色搜一次知识，打印搜到哪几条；符合条件的搜索没找到结果时，会留下整理线索，见“知识：当场演示”第 8 步
   --demo-home         演示目录；不给时用环境变量 RAINDOWN_DEMO_HOME（两者都没有就拒绝运行）`
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; exit: number; message: string }

@@ -473,7 +473,7 @@ describe('日报', () => {
     expect(report.knowledge?.auto).toMatchObject({
       state: 'on',
       recent: { applied: 1, wrong: 0 },
-      stopped: { applied: 2, wrong: 2 },
+      stopped: [{ applied: 2, wrong: 2 }],
     })
     expect([report.attention_reasons, item !== null]).toEqual([['auto_stopped'], true])
     clock.advance(DAY)
@@ -485,6 +485,45 @@ describe('日报', () => {
     const back = (await open(page(s.id))).text
     expect(back).toContain('自动生效停用了：最近 30 天自动生效 2 条，其中 2 条内容有误')
     expect([back.includes('后来你又开启了'), back.includes('都等你批')]).toEqual([true, false])
+  })
+
+  test('两轮都被停用、中间没出日报：两次各写各的数字，只有一份提醒；下一份不再写', async () => {
+    const clock = stepClock(at(20, 9, 0))
+    const { e, source } = await opened(clock)
+    const { open, fire, u } = await web(e, clock)
+    await stopped(e, u, source)
+    clock.advance(DAY)
+    rights(e.store, 301, 50)
+    expect((await turn(e, 'on')).status).toBe(200)
+    for (const n of [400, 401, 402]) applied(e.store, n)
+    revertSample(e.store, 400, 'wrong')
+    const s = await propose(e, more(`task:${await accepted(e)}`, '丙'))
+    await u.post(`${page(s.id)}/revert`, { verdict: 'wrong' })
+    clock.advance(DAY)
+    const { report, item } = await fire(23)
+    expect(report.knowledge?.auto?.stopped).toEqual([
+      { applied: 2, wrong: 2 },
+      { applied: 4, wrong: 2 },
+    ])
+    expect([report.attention_reasons, item !== null]).toEqual([['auto_stopped'], true])
+    clock.advance(DAY)
+    const shown = await open(`/ui/reports/${dateOf(23)}`)
+    expect(shown.text).toContain('停用过 2 次：第 1 次停用前最近 30 天自动生效 2 条')
+    expect(shown.text.split('现在都等你批')).toHaveLength(2)
+    const next = await fire(24)
+    expect([next.report.knowledge?.auto?.stopped, next.item]).toEqual([undefined, null])
+  })
+
+  test('同一毫秒里先停用、再退回第三条：日报和退回页都只算停用之前退回的', async () => {
+    const clock = stepClock(at(20, 9, 0), 0)
+    const { e, source } = await opened(clock)
+    const { open, fire, u } = await web(e, clock)
+    applied(e.store, 201)
+    const s = await stopped(e, u, source)
+    revertSample(e.store, 201, 'wrong')
+    const { report } = await fire(21)
+    expect(report.knowledge?.auto?.stopped).toEqual([{ applied: 3, wrong: 2 }])
+    expect((await open(page(s.id))).text).toContain('自动生效 3 条，其中 2 条内容有误')
   })
 
   test('停用后又开启、本人自己又关掉：日报仍提醒停用过，退回页仍写着；停用之后才退回的不算进当时', async () => {
@@ -503,7 +542,7 @@ describe('日报', () => {
     expect([report.attention_reasons, item !== null]).toEqual([['auto_stopped'], true])
     expect(report.knowledge?.auto).toMatchObject({
       state: 'trial',
-      stopped: { applied: 3, wrong: 2 },
+      stopped: [{ applied: 3, wrong: 2 }],
     })
     const back = (await open(page(s.id))).text
     expect(back).toContain('自动生效停用了：最近 30 天自动生效 3 条，其中 2 条内容有误')

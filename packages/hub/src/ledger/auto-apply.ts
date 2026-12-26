@@ -13,10 +13,9 @@ import {
  */
 
 type Get = <T>(sql: string, ...params: SqlValue[]) => T | undefined
+type All = <T>(sql: string, ...params: SqlValue[]) => T[]
 
 const DAY_MS = 86_400_000
-/** 比任何时间都晚：不限制退回的时间。 */
-const LAST_TS = '9999'
 
 export interface AutoApplySwitch {
   seq: number
@@ -38,23 +37,22 @@ export function createAutoApplyReader(get: Get) {
 
   /**
    * `bound` 之前那次开关到 `bound` 之间、`ts` 往前 30 天内自动生效的：几条、其中"内容有误"几条。
-   * `wrong` 是正要以"内容有误"退回、还没入账的那一条，一起算上；给了 `until` 就只算到那时退回的。
+   * `wrong` 是正要以"内容有误"退回、还没入账的那一条，一起算上。
+   * 生效、退回都按事件先后截到 `bound`；时间只用来划 30 天。
    */
-  function recent(
-    bound: number,
-    ts: string,
-    { wrong = '', until = LAST_TS }: { wrong?: string; until?: string } = {},
-  ): { applied: number; wrong: number } {
+  function recent(bound: number, ts: string, wrong = ''): { applied: number; wrong: number } {
     return (
       get<{ applied: number; wrong: number }>(
         `SELECT COUNT(*) AS applied,
-           COALESCE(SUM(id = ? OR (json_extract(reverted, '$.kind') = 'wrong'
-             AND json_extract(reverted, '$.at') <= ?)), 0) AS wrong
+           COALESCE(SUM(id = ? OR id IN (
+             SELECT json_extract(payload_json, '$.id') FROM events
+             WHERE type = 'suggestion.reverted' AND seq < ?
+               AND json_extract(payload_json, '$.kind') = 'wrong')), 0) AS wrong
          FROM suggestions
          WHERE state = 'approved' AND decided_by = 'hub'
            AND decided_seq > ? AND decided_seq < ? AND decided_at >= ?`,
         wrong,
-        until,
+        bound,
         lastSwitch(bound)?.seq ?? 0,
         bound,
         new Date(Date.parse(ts) - AUTO_APPLY_WINDOW_DAYS * DAY_MS).toISOString(),
@@ -109,16 +107,15 @@ export function createAutoApplyReader(get: Get) {
   }
 
   /**
-   * `after` 之后 Raindown 最近一次停用：停用那一刻、那一轮的对错。之后又开启过、本人又关过都照样给；
-   * 停用之后才生效、才退回的不算进去。没有为 null。
+   * `after` 之后 Raindown 每一次停用，先停的在前：停用那一刻、那一轮的对错。之后又开启过、本人又关过都照样给；
+   * 停用之后才生效、才退回的不算进去。
    */
-  function stoppedSince(after: number): { applied: number; wrong: number } | null {
-    const off = get<{ seq: number; ts: string }>(
+  function stoppedSince(all: All, after: number): { applied: number; wrong: number }[] {
+    return all<{ seq: number; ts: string }>(
       `SELECT seq, ts FROM events WHERE type = 'knowledge.auto_apply' AND seq > ?
-         AND json_extract(payload_json, '$.by') = 'hub' ORDER BY seq DESC LIMIT 1`,
+         AND json_extract(payload_json, '$.by') = 'hub' ORDER BY seq`,
       after,
-    )
-    return off === undefined ? null : recent(off.seq, off.ts, { until: off.ts })
+    ).map((off) => recent(off.seq, off.ts))
   }
 
   /** 这次退回让 Raindown 停用了自动生效时的原因：两件事是同一批记下的，停用紧跟在退回后面。没有为 null。 */

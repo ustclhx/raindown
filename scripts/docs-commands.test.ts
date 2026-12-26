@@ -19,12 +19,14 @@ const FILL = '\u0001'
 function simpleCommands(script: string): string[][] {
   const nested: string[] = []
   const text = script
+    .replace(/(?<!<)<(?!<)[^<>\n]+>/g, FILL)
+    // 引号外、单词开头的 # 到行尾是说明。
+    .replace(/("[^"]*"|'[^']*')|(?<![^\s;|&(])#.*/g, (_, quoted?: string) => quoted ?? '')
     .replace(/\\\n/g, ' ')
     .replace(/\$\(([^()]*)\)/g, (_, inner: string) => {
       nested.push(inner)
       return FILL
     })
-    .replace(/(?<!<)<(?!<)[^<>\n]+>/g, FILL)
     .replace(/\$\{?\w+\}?/g, FILL)
   const out: string[][] = []
   for (const line of text.split('\n')) {
@@ -131,6 +133,9 @@ test('拦得住：不存在的命令和选项、少写、多写、写死的值�
     'rd task return <旧任务> 漏了撤回的步骤 --submission-id <结果单编号>',
     'rd kb validate; echo "退出码 $?"',
     'rd suggestion show <建议 1> | tail -2',
+    "rd task list # 看任务，it's $(rd nothing)",
+    'bun run demo bot aa --credential-file="$CRED_AA2" --search invoice-title # 搜不到',
+    'rd task new "修 #12" --workspace=ws/demo --assignee=aa',
   ]
   expect(good.flatMap(block)).toEqual([])
   const bad: [string, string][] = [
@@ -141,6 +146,9 @@ test('拦得住：不存在的命令和选项、少写、多写、写死的值�
     ['rd kb validate; rd suggestion show <建议> 多写的', '多了位置参数'],
     ['X=$(rd task lists)', '没有这条命令'],
     ['rd task list --stage=nowhere', '--stage 的值不合法'],
+    // 引号里的、单词中间的 # 不是说明，后面的照样核对。
+    ['rd task show "#1" 多写的', '多了位置参数'],
+    ['rd task show a#1 多写的', '多了位置参数'],
     ['bun run demo bot aa --credential-file="$CRED_AA" --look x', '--look'],
   ]
   for (const [line, why] of bad) {

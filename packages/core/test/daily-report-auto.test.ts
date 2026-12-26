@@ -84,7 +84,7 @@ describe('哪些天要看一眼', () => {
   })
 
   test('被停用、又没有巡检计数：写停用和原因，要看一眼，不写一切正常', () => {
-    const r = report({ ...trial(0, 0, 50), stopped: { applied: 15, wrong: 2 } })
+    const r = report({ ...trial(0, 0, 50), stopped: [{ applied: 15, wrong: 2 }] })
     expect(Object.keys(r.knowledge ?? {})).toEqual(['auto'])
     expect([r.attention_reasons, reportAllClear(r)]).toEqual([['auto_stopped'], false])
     const text = renderDailyReport(r)
@@ -93,12 +93,24 @@ describe('哪些天要看一眼', () => {
     expect(text.includes('一切正常')).toBe(false)
   })
 
+  test('停用过两次：按先后各写各的数字，现在的状态只写一次', () => {
+    const stopped = [
+      { applied: 2, wrong: 2 },
+      { applied: 4, wrong: 2 },
+    ]
+    const text = renderDailyReport(report({ ...trial(0, 0, 50), stopped }))
+    expect(text).toContain(
+      '停用过 2 次：第 1 次停用前最近 30 天自动生效 2 条，其中 2 条内容有误；第 2 次停用前最近 30 天自动生效 4 条，其中 2 条内容有误，错得太多。',
+    )
+    expect(text.split('等你批')).toHaveLength(2)
+  })
+
   test('停用之后又开启了：停用写成过去的事，只说现在开着，不说还要等你批', () => {
     const r = report({
       ...NONE,
       state: 'on',
       recent: { applied: 1, wrong: 0 },
-      stopped: { applied: 2, wrong: 2 },
+      stopped: [{ applied: 2, wrong: 2 }],
     })
     expect(r.attention_reasons).toEqual(['auto_stopped'])
     const text = renderDailyReport(r)
@@ -110,7 +122,7 @@ describe('哪些天要看一眼', () => {
 
 test('提醒的理由和这一段对不上：写入时拒绝', () => {
   const ready = report({ ...trial(50, 1, 0), ready: true })
-  const stopped = report({ ...trial(0, 0, 50), stopped: { applied: 15, wrong: 2 } })
+  const stopped = report({ ...trial(0, 0, 50), stopped: [{ applied: 15, wrong: 2 }] })
   const quiet = { attention: false, attention_reasons: [] }
   const bad: DailyReport[] = [
     { ...ready, ...quiet },

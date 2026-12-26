@@ -155,8 +155,9 @@ const reportAutoBase = {
     )
     .meta({ description: '这一天自动生效的条数与建议编号；标题在显示时按编号取' }),
   reverted: count.meta({ description: '这一天被退回几条' }),
-  stopped: autoCounts.optional().meta({
-    description: '上一份日报之后被中枢停用过时：那次停用前最近 30 天自动生效几条、内容有误几条',
+  stopped: z.array(autoCounts).min(1).optional().meta({
+    description:
+      '上一份日报之后被中枢停用过时，每次一项，先停的在前：那次停用前最近 30 天自动生效几条、内容有误几条',
   }),
 }
 
