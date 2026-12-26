@@ -284,12 +284,15 @@ export async function readIndexEntries(
 export interface CommitInfo {
   commit: string
   parents: string[]
+  /** 作者的名字。 */
+  author: string
   message: string
 }
 
 /**
  * 从当前提交往回找说明里含 `needle`（按字面）的提交，新的在前（add-reviewed-knowledge D5"先找已完成的提交"）。
  * 只给出候选：标记是否在说明最后一行、格式对不对由调用方判断。仓库还没有提交时为空。
+ * 历史只取了一部分（浅库）时，找不到不能说明没有，边界上的提交也看不到父提交：一律算读不到。
  */
 export async function findCommitsMentioning(
   brainDir: string,
@@ -301,9 +304,15 @@ export async function findCommitsMentioning(
   const head = await readHeadCommit(brainDir, opts)
   if (!head.ok) return head
   if (head.data === null) return ok([])
+  const shallow = await git(brainDir, ['rev-parse', '--is-shallow-repository'], opts)
+  if (shallow.code !== 0) return gitFailed('历史')
+  if (shallow.stdout.trim() !== 'false')
+    return fail('failure', 'git_failed', '知识库的历史不完整，只有最近的一部分', {
+      reason: 'shallow',
+    })
   const r = await git(
     brainDir,
-    ['log', '-F', `--grep=${needle}`, '--format=%H%x00%P%x00%B%x1e', head.data, '--'],
+    ['log', '-F', `--grep=${needle}`, '--format=%H%x00%P%x00%an%x00%B%x1e', head.data, '--'],
     opts,
   )
   if (r.code !== 0) return gitFailed('历史')
@@ -311,12 +320,18 @@ export async function findCommitsMentioning(
   for (const record of r.stdout.split('\x1e')) {
     const trimmed = record.replace(/^\n+/, '')
     if (trimmed === '') continue
-    const [commit, parents, ...rest] = trimmed.split('\0')
-    if (commit === undefined || parents === undefined || !OBJECT_ID_RE.test(commit))
+    const [commit, parents, author, ...rest] = trimmed.split('\0')
+    if (
+      commit === undefined ||
+      parents === undefined ||
+      author === undefined ||
+      !OBJECT_ID_RE.test(commit)
+    )
       return gitFailed('历史')
     out.push({
       commit,
       parents: parents === '' ? [] : parents.split(' '),
+      author,
       message: rest.join('\0'),
     })
   }

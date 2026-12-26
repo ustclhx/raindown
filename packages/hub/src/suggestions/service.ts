@@ -1,7 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto'
 import {
   ASSIGNEE_FIX,
-  approveKbDiff,
+  type AutoApplyStatus,
+  applyKbDiff,
+  type autoApplySetData,
+  autoApplySetRequest,
   type Caller,
   canSeeTask,
   clipText,
@@ -24,7 +27,10 @@ import {
   type PinnedDeliverable,
   type Principal,
   quotedCapability,
+  REJECT_VERDICT_TEXT,
+  REJECT_VERDICTS,
   type RegisteredSecrets,
+  type RejectVerdict,
   type Result,
   readLaneKnowledge,
   researchRefVisible,
@@ -56,6 +62,7 @@ import type { DeliveryService } from '../delivery/service.ts'
 import { inboxItemCreated } from '../inbox/item.ts'
 import type { EventInput, LedgerStore, SuggestionRecord } from '../ledger/store.ts'
 import { USER_CALLER } from '../principals/caller.ts'
+import { createAutoApply } from './auto.ts'
 import {
   asInputProblem,
   checkKbProposalFor,
@@ -63,6 +70,7 @@ import {
   editedTextFor,
   type KbApproveHubPoint,
   type KbDiffSuggestion,
+  maybeAuto,
   recordOf,
   reviewOf,
   roleContentOf,
@@ -128,6 +136,8 @@ export interface SuggestionServiceDeps {
   now?: () => Date
   /** 测试替身：批准知识差异时在这些点抛错，模拟停机（不是请求开关）。 */
   interrupt?: (point: KbApproveHubPoint) => void | Promise<void>
+  /** 自动写入试完、这条建议仍在等本人批：现在可以推送了。 */
+  onReleased?: () => void
 }
 
 export interface SuggestionService {
@@ -141,6 +151,13 @@ export interface SuggestionService {
   show(reader: SuggestionReader, id: string, query: unknown): Promise<Result<SuggestionsShowData>>
   approve(id: string, body: unknown): Promise<Result<SuggestionsApproveData>>
   reject(id: string, body: unknown): Promise<Result<SuggestionsRejectData>>
+  /** 自动生效的开关与试判（add-knowledge-evolution D5）。 */
+  autoApply(): AutoApplyStatus
+  setAutoApply(body: unknown): Promise<Result<z.infer<typeof autoApplySetData>>>
+  /** 启动时补记停机前已经写进知识库、还没记账的自动写入（D6）。 */
+  settle(): Promise<Result<unknown>>
+  /** 这个收件箱条目对应的建议正在试写或待补记：先不推送，也不进日报。 */
+  held(itemId: string): boolean
 }
 
 /** 请求体可填的键（两种建议的并集），格式错误时只回显这些键名。 */
@@ -227,6 +244,10 @@ export type TaskSuggestionRecord = SuggestionRecord & {
 }
 /** 知识差异的记录（`kind: kb_diff`）。 */
 export type KbDiffSuggestionRecord = SuggestionRecord & { payload: KbDiffSuggestion }
+
+/** 由中枢自动生效的：状态同为已批准，但没有经过本人（add-knowledge-evolution D6）。 */
+export const isAuto = (s: Pick<SuggestionRecord, 'state' | 'decided_by'>): boolean =>
+  s.state === 'approved' && s.decided_by === 'hub'
 
 export const isTaskSuggestion = (s: SuggestionRecord): s is TaskSuggestionRecord =>
   s.payload.kind === 'task'
@@ -328,6 +349,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       state: s.state,
       created_at: s.created_at,
       external: s.payload.provenance !== undefined,
+      ...(isAuto(s) ? { auto: true as const } : {}),
     }
   }
 
@@ -377,7 +399,11 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
   }
 
   /** 关条目：条目还开着才写（本人可能已经在收件箱里忽略了它）。 */
-  function closeItem(id: string, reason: 'approved' | 'rejected' | 'superseded'): EventInput[] {
+  function closeItem(
+    id: string,
+    reason: 'approved' | 'rejected' | 'superseded',
+    cause = USER_ACTOR,
+  ): EventInput[] {
     const item = ledger.getInboxItem(suggestionItemId(id))
     if (item?.state !== 'open') return []
     return [
@@ -386,7 +412,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         payload: {
           item_id: suggestionItemId(id),
           reason,
-          ...(reason === 'superseded' ? {} : { cause_actor: USER_ACTOR }),
+          ...(reason === 'superseded' ? {} : { cause_actor: cause }),
         },
       },
     ]
@@ -409,6 +435,28 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     ...(deps.git ? { git: deps.git } : {}),
     ...(deps.gitleaksBin === undefined ? {} : { gitleaksBin: deps.gitleaksBin }),
   }
+
+  const kbRecord = (s: KbDiffSuggestionRecord) => recordOf(s.payload, maybeAuto(ledger, s))
+
+  const auto = createAutoApply({
+    ledger,
+    kb: kbDeps,
+    principals: deps.principals,
+    stopped,
+    interrupt: deps.interrupt,
+    onReleased: deps.onReleased,
+    closeItem: (id) => closeItem(id, 'approved', 'hub'),
+  })
+
+  /** 裁决、取代、开关都先把已经提交、没记账的自动写入补记完；补不上就停下（add-knowledge-evolution D6）。 */
+  const lockedSettled = <T>(fn: (lock: WriteLock) => Promise<Result<T>>): Promise<Result<T>> =>
+    locked(async (lock) => {
+      if (stopped()) return busy()
+      const before = await auto.settle()
+      if (!before.ok) return before
+      if (stopped()) return busy()
+      return fn(lock)
+    })
 
   /**
    * 提一份知识差异（add-reviewed-knowledge D5"提"）：要 `kb_propose`；目标、项目、全文、密钥、引用、来源名额都在
@@ -490,7 +538,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       if (req.replaces !== undefined) {
         const old = ledger.getSuggestion(req.replaces)
         if (old && isKbDiffSuggestion(old) && old.state === 'pending') {
-          const problem = await closableProblem(kbDeps, old.payload)
+          const problem = await closableProblem(kbDeps, kbRecord(old))
           if (problem) return !problem.ok && problem.error.code === 'conflict' ? closed() : problem
         }
       }
@@ -556,6 +604,7 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         if (i >= 5) return fail('failure', 'internal_error', '无法生成不重复的建议编号')
         id = newId()
       }
+      created = id
       const content = {
         workspace: facts.workspace,
         by: me.id,
@@ -633,24 +682,59 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       const actors = events.map((e) =>
         e.type === 'suggestion.created' || e.type === 'suggestion.superseded' ? actor : 'hub',
       )
+      if (
+        payload.data.kind === 'kb_diff' &&
+        payload.data.lane?.auto &&
+        auto.status().state === 'on'
+      )
+        auto.begin(id)
       const written = ledger.appendMany(events, { actor, actors })
       if (!written.ok) return written
-      const record = ledger.getSuggestion(id)
+      return view(me)
+    }
+    let created = ''
+    const view = (me: Principal): Result<SuggestionsCreateData> => {
+      const record = ledger.getSuggestion(created)
       if (!record) return fail('failure', 'internal_error', '建议写入后不可见')
       return ok({
         suggestion: summary({ kind: 'role', principal: me }, record),
         ...(req.replaces === undefined ? {} : { superseded: req.replaces }),
       })
     }
-    return req.replaces === undefined ? write() : locked(write)
+    try {
+      const done = await (req.replaces === undefined ? write() : lockedSettled(write))
+      if (!done.ok || !auto.trying(created)) return done
+      // 已经入账、在"等你"里了；开启自动生效时紧接着试写一次，写不成就留给本人（add-knowledge-evolution D6）。
+      try {
+        await locked(async (lock) => {
+          await auto.attempt(created, recheck, lock)
+          return ok(null)
+        })
+      } catch {
+        // 建议已经提出；没写成的原因在详情里现算。
+      }
+      return view(caller.principal)
+    } finally {
+      if (auto.trying(created)) {
+        auto.end(created)
+        if (ledger.getSuggestion(created)?.state === 'pending') deps.onReleased?.()
+      }
+    }
   }
 
   /** 驳回：同步段里再核一次还待批，只写账本并关条目。 */
-  function rejectNow(id: string, reason: string | undefined): Result<SuggestionsRejectData> {
+  function rejectNow(
+    id: string,
+    reason: string | undefined,
+    judged?: { verdict: RejectVerdict; counted: boolean },
+  ): Result<SuggestionsRejectData> {
     const s = ledger.getSuggestion(id)
     if (!s) return hidden()
     if (s.state !== 'pending') return closed()
     const close = closeItem(id, 'rejected')
+    const judgement: EventInput[] = judged
+      ? [{ type: 'suggestion.judged', workspace: s.workspace, payload: { id, ...judged } }]
+      : []
     const written = ledger.appendMany(
       [
         {
@@ -658,17 +742,26 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
           workspace: s.workspace,
           payload: { id, ...(reason === undefined ? {} : { reason }) },
         },
+        ...judgement,
         ...close,
       ],
-      { actor: USER_ACTOR, actors: [USER_ACTOR, ...close.map(() => 'hub')] },
+      {
+        actor: USER_ACTOR,
+        actors: [USER_ACTOR, ...judgement.map(() => USER_ACTOR), ...close.map(() => 'hub')],
+      },
     )
     if (!written.ok) return written
     return ok({ id, state: 'rejected' as const })
   }
 
-  /** 已入账的批准：同一个指纹返回原来的效果（记账后、返回前断开，再点一次，D5）。 */
+  /** 已入账的本人批准：同一个指纹返回原来的效果（记账后、返回前断开，再点一次，D5）。自动生效的不算批准。 */
   function recorded(s: SuggestionRecord, fingerprint: string): Result<SuggestionsApproveData> {
-    if (s.state === 'approved' && s.fingerprint === fingerprint && s.effect?.kind === 'kb_diff')
+    if (
+      s.state === 'approved' &&
+      s.decided_by === USER_ACTOR &&
+      s.fingerprint === fingerprint &&
+      s.effect?.kind === 'kb_diff'
+    )
       return ok({ id: s.id, effect: s.effect })
     return closed()
   }
@@ -686,18 +779,29 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     const fingerprint = parsed.data.fingerprint
     if (s0.state !== 'pending') return recorded(s0, fingerprint)
     if (stopped()) return busy()
-    return locked(async (lock): Promise<Result<SuggestionsApproveData>> => {
-      if (stopped()) return busy()
+    return lockedSettled(async (lock): Promise<Result<SuggestionsApproveData>> => {
       const s = ledger.getSuggestion(s0.id)
       if (!s || !isKbDiffSuggestion(s)) return hidden()
       if (s.state !== 'pending') return recorded(s, fingerprint)
-      const done = await approveKbDiff(home, recordOf(s.payload), fingerprint, {
-        lock,
-        now: kbDeps.now(),
-        ...(deps.git ? { git: deps.git } : {}),
-        ...(deps.gitleaksBin === undefined ? {} : { gitleaksBin: deps.gitleaksBin }),
-        ...(deps.interrupt ? { interrupt: deps.interrupt } : {}),
-      })
+      // 算不算试判的样本，落笔之前重判一次；写完再判，基线已经变了（add-knowledge-evolution D5）。不算也照样批准。
+      const countable = s.lane === 'auto' ? await auto.countable(s) : null
+      let counted = false
+      const done = await applyKbDiff(
+        home,
+        kbRecord(s),
+        { act: 'approve', fingerprint },
+        {
+          lock,
+          confirm: async (commit) => {
+            counted = (await countable?.(commit)) === true
+            return ok(null)
+          },
+          now: kbDeps.now(),
+          ...(deps.git ? { git: deps.git } : {}),
+          ...(deps.gitleaksBin === undefined ? {} : { gitleaksBin: deps.gitleaksBin }),
+          ...(deps.interrupt ? { interrupt: deps.interrupt } : {}),
+        },
+      )
       if (!done.ok) return done
       await deps.interrupt?.('recording')
       // 等待之后：中枢在停就不记账（下次批准按批准标记补记）；建议的状态再核一次。
@@ -712,6 +816,21 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         after_digest: now.payload.kb_diff.after_digest,
       }
       const close = closeItem(now.id, 'approved')
+      const judgement: EventInput[] =
+        now.lane === 'auto'
+          ? [
+              {
+                type: 'suggestion.judged',
+                workspace: now.workspace,
+                payload: {
+                  id: now.id,
+                  verdict: 'right',
+                  // 停机后靠标记补记的不算样本。
+                  counted: counted && !done.data.recovered,
+                },
+              },
+            ]
+          : []
       const written = ledger.appendMany(
         [
           {
@@ -725,9 +844,13 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
               ...(now.payload.provenance ? { provenance_cleared: true } : {}),
             },
           },
+          ...judgement,
           ...close,
         ],
-        { actor: USER_ACTOR, actors: [USER_ACTOR, ...close.map(() => 'hub')] },
+        {
+          actor: USER_ACTOR,
+          actors: [USER_ACTOR, ...judgement.map(() => USER_ACTOR), ...close.map(() => 'hub')],
+        },
       )
       if (!written.ok) return written
       await deps.interrupt?.('recorded')
@@ -955,12 +1078,21 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
         if (Object.keys(parsed.data).length > 0) {
           return fail('usage', 'invalid_arguments', '知识修改没有可换的执行人、交付约定或只读', [])
         }
-        const review = await reviewOf(kbDeps, s.payload)
+        const review = await reviewOf(kbDeps, s.payload, kbRecord(s))
+        // 历史对不上、已经写进去的，状态本身就说清了，不再给没自动生效的原因。
+        const why =
+          review.state === 'ready' || review.state === 'base_changed'
+            ? await auto.blockOf(id)
+            : null
         // 等待期间可能已被批准、驳回或取代：按此刻的状态重来一遍。
         if (stopped()) return busy()
         const now = ledger.getSuggestion(id)
         if (now?.state !== 'pending') return this.show(reader, id, query)
-        return ok({ ...base, by_in_scope: byInScope, kb_review: review })
+        return ok({
+          ...base,
+          by_in_scope: byInScope,
+          kb_review: { ...review, ...(why === null ? {} : { auto: why }) },
+        })
       }
       if (!isTaskSuggestion(s)) return hidden()
       const explicit =
@@ -1074,19 +1206,41 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       const s = ledger.getSuggestion(id)
       if (!s) return hidden()
       if (s.state !== 'pending') return closed()
+      const { reason, verdict } = parsed.data
+      if (s.lane === 'auto' ? verdict === undefined : verdict !== undefined) {
+        return fail(
+          'usage',
+          'invalid_arguments',
+          s.lane === 'auto'
+            ? `驳回这份修改要选一个原因：${REJECT_VERDICTS.map((v) => `${v}（${REJECT_VERDICT_TEXT[v]}）`).join('、')}`
+            : '只有按规则可以自动生效的知识修改，驳回时才要选原因；这一条不用选',
+          [{ field: 'verdict', code: 'invalid_field', message: '驳回的原因不合要求' }],
+        )
+      }
       if (isKbDiffSuggestion(s)) {
         // 知识差异：持统一写锁，先按批准标记确认它没有已完成的提交（D5），驳回只写账本。
-        return locked(async () => {
-          if (stopped()) return busy()
+        return lockedSettled(async () => {
           // 等锁期间可能已被批准、取代：先按此刻的状态判。
           if (ledger.getSuggestion(id)?.state !== 'pending') return closed()
-          const problem = await closableProblem(kbDeps, s.payload)
+          const problem = await closableProblem(kbDeps, kbRecord(s))
           if (problem) return problem
+          const counted = verdict === 'wrong' && (await (await auto.countable(s))())
           if (stopped()) return busy()
-          return rejectNow(id, parsed.data.reason)
+          return rejectNow(id, reason, verdict === undefined ? undefined : { verdict, counted })
         })
       }
-      return rejectNow(id, parsed.data.reason)
+      return rejectNow(id, reason)
     },
+
+    autoApply: () => auto.status(),
+    async setAutoApply(body) {
+      const parsed = autoApplySetRequest.safeParse(body)
+      if (!parsed.success) return invalid('开关请求', parsed.error, body, ['state'])
+      return lockedSettled(async () => auto.set(parsed.data.state))
+    },
+    settle: () => lockedSettled(async () => ok(null)),
+    held: (itemId) =>
+      itemId.startsWith(suggestionItemId('')) &&
+      auto.held(itemId.slice(suggestionItemId('').length)),
   }
 }

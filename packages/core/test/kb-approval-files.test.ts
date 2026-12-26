@@ -14,8 +14,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { git } from '../src/git.ts'
 import {
-  approveKbDiff,
-  findKbApproval,
+  applyKbDiff,
+  findKbMark,
   type KbApprovePoint,
   type KbDiffRecord,
   kbDiffFingerprint,
@@ -40,6 +40,7 @@ const suggestion: KbDiffRecord = {
     after,
     after_digest: createHash('sha256').update(after).digest('hex'),
   },
+  auto: false,
 }
 const fp = kbDiffFingerprint(suggestion, { workspace: 'ws/global', base: null, skillRoot: null })
 async function setup(empty = false) {
@@ -61,7 +62,12 @@ async function setup(empty = false) {
     now = new Date(2026, 11, 1, 12),
   ) =>
     withWriteLock(home, (lock) =>
-      approveKbDiff(home, suggestion, fp, { lock, now, ...(interrupt ? { interrupt } : {}) }),
+      applyKbDiff(
+        home,
+        suggestion,
+        { act: 'approve', fingerprint: fp },
+        { lock, now, ...(interrupt ? { interrupt } : {}) },
+      ),
     )
   return { home, b, run, approve, log: join(b, 'log.md'), target: join(b, `${id}.md`) }
 }
@@ -124,7 +130,7 @@ test('次日工作区日志已还原，仍采用暂存区里昨天的唯一记�
     data: { commit: r.data.commit, recovered: true },
   })
   await run('cherry-pick', r.data.commit)
-  expect(await findKbApproval(home, suggestion)).toEqual({ ok: true, data: { state: 'mismatch' } })
+  expect(await findKbMark(home, suggestion)).toEqual({ ok: true, data: { state: 'mismatch' } })
 })
 test('替换已有的技能脚本时新文件按普通文本写入', async () => {
   const { home, b, run } = await setup()

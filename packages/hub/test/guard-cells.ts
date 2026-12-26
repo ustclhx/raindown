@@ -257,6 +257,9 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
       `/v1/suggestions/${caller === 'user' ? await h.suggested() : await oneSuggestion(h)}/reject`,
       { reason: '已处理' },
     ),
+  'auto-apply-show': async () => ({ path: '/v1/knowledge/auto-apply' }),
+  // 本来就没开，关一次不改变什么。
+  'auto-apply-set': async () => post('/v1/knowledge/auto-apply', { state: 'off' }),
   // 每格先由本人签一份，本人那格撤销它；守卫表那份接入密钥不动。
   'source-keys-revoke': async (h) => {
     const r = await h.user('/v1/sources/site/keys', {})

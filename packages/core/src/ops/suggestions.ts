@@ -1,13 +1,16 @@
 import { z } from 'zod'
 import { HubClient } from '../daemon/client.ts'
-import type {
-  suggestionsApproveData,
-  suggestionsCreateData,
-  suggestionsListData,
-  suggestionsRejectData,
-  suggestionsShowData,
+import {
+  REJECT_VERDICT_TEXT,
+  REJECT_VERDICTS,
+  type suggestionsApproveData,
+  type suggestionsCreateData,
+  type suggestionsListData,
+  type suggestionsRejectData,
+  type suggestionsShowData,
 } from '../ledger/observation-protocol.ts'
 import { CAPABILITY_TOOLS } from '../principals/types.ts'
+import { AUTO_HELD_TEXT } from '../write/auto-apply.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
 /**
@@ -42,7 +45,7 @@ const TOUCH_TEXT: Record<string, string> = {
 }
 
 const summaryLine = (s: ListData['suggestions'][number]) =>
-  `${s.id}  ${STATE_TEXT[s.state]}  ${s.workspace}  ${s.by}  ${s.external ? '含外部内容，请查看详情' : s.title}`
+  `${s.id}  ${s.auto ? '已自动生效' : STATE_TEXT[s.state]}  ${s.workspace}  ${s.by}  ${s.external ? '含外部内容，请查看详情' : s.title}`
 
 export const taskProposeOp = defineOperation({
   name: 'task_propose',
@@ -194,10 +197,14 @@ const REVIEW_TEXT = {
     '这条知识在角色提出修改之后又被改过，不能再直接批准。请驳回；还需要的话，让角色按现在的内容重新提一份。',
   approval_pending:
     '这份修改已经写进知识库，只差补记一条批准记录：用下面的批准命令补记（只补记录，不会再改知识内容）。这时不能驳回。',
+  auto_pending:
+    '这份修改已经自动写进知识库，只差补上记录，现在不能批准或驳回。中枢下次处理知识修改或重启时会补上。',
   history_mismatch:
     '知识库的记录和这条批准记录对不上，没法判断这份修改到底写进去没有，所以现在不能批准也不能驳回。请找懂的人在知识库文件夹里核对。',
   unavailable: '现在读不到知识库，稍后再看。',
 } as const
+
+const VERDICT_HINT = REJECT_VERDICTS.join('|')
 
 /** 知识差异的人读格式：目标、完整差异、理由、来源提示；本人另看到批准命令（只带编号与指纹）。 */
 function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb_diff' }>): string {
@@ -227,6 +234,7 @@ function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb
         ]),
     d.effect?.kind === 'kb_diff' ? `已写进知识库：提交 ${d.effect.commit.slice(0, 12)}` : '',
     review ? REVIEW_TEXT[review.state] : '',
+    review?.auto ? `${AUTO_HELD_TEXT[review.auto]}。` : '',
     review?.fingerprint && d.suggestion.state === 'pending'
       ? [
           d.suggestion.external ? '只有确认全文可信时才批准。写进知识库的文件不带外部标记。' : '',
@@ -234,6 +242,9 @@ function describeKbDiff(d: ShowData, c: Extract<ShowData['content'], { kind: 'kb
         ]
           .filter(Boolean)
           .join('\n')
+      : '',
+    review?.auto
+      ? `驳回要选原因：raindown suggestion reject ${d.suggestion.id} --verdict <${VERDICT_HINT}>`
       : '',
   ]
     .filter(Boolean)
@@ -336,10 +347,17 @@ export const suggestionRejectOp = defineOperation({
   input: z.strictObject({
     id: z.string().max(200),
     reason: z.string().max(4000).optional().meta({ description: '驳回理由' }),
+    verdict: z
+      .string()
+      .max(16)
+      .optional()
+      .meta({
+        description: `按规则可以自动生效的知识修改必须选一个原因：${REJECT_VERDICTS.map((v) => `${v}（${REJECT_VERDICT_TEXT[v]}）`).join('、')}；其余的不用写`,
+      }),
   }),
   positional: ['id'],
   userOnly: true,
-  run: async (input: { id: string; reason?: string }, ctx) => {
+  run: async (input: { id: string; reason?: string; verdict?: string }, ctx) => {
     const denied = requireUser(ctx)
     if (!denied.ok) return denied
     const { id, ...rest } = input

@@ -1,7 +1,5 @@
 import {
-  AUTO_APPLY_WINDOW_DAYS,
   autoApplyTripped,
-  type EventPayload,
   fail,
   isKnowledgeEventType,
   type LedgerEvent,
@@ -11,6 +9,7 @@ import {
   type SuggestionCreated,
   USER_ACTOR,
 } from '@raindown/core'
+import { createAutoApplyReader } from './auto-apply.ts'
 
 /**
  * 知识演进六种事件的账本核对（add-knowledge-evolution design D8）。
@@ -18,13 +17,13 @@ import {
  * - `structure`：写入与重放共用，只看此前的事实（建议的状态与内容、开关此刻开没开）。写入者固定的由 store 的
  *   `EVENT_ACTORS` 挡，这里只核对开关的写入者与 `by`。不读文件、git、权限和时钟。
  * - `gate`：**只在写入收口**：判断紧跟同批的裁决；中枢停用时确实越线。以后调整越线的算法，旧事件照样能重放。
+ * - `finish`：同在写入收口：裁决可以自动生效的修改，同批一定紧跟着一条判断。
  *
  * 同一读者同一查询一天一次由数据库的唯一索引保证（`schema.ts`），store 把撞索引转成 `duplicate_event`。
  */
 
 type Get = <T>(sql: string, ...params: SqlValue[]) => T | undefined
 
-const DAY_MS = 86_400_000
 const invalid = (message: string): Result<never> => fail('failure', 'invalid_event', message)
 
 interface SuggestionFacts {
@@ -47,20 +46,11 @@ export interface KnowledgeChecks {
     bound: number,
     batch: readonly LedgerEvent[],
   ): Result<never> | null
+  finish(written: readonly LedgerEvent[]): Result<never> | null
 }
 
 export function createKnowledgeChecks({ get }: { get: Get }): KnowledgeChecks {
-  /** 序号上界之前最近一次开关；没有就是试判。 */
-  const lastSwitch = (bound: number): { seq: number; state: 'on' | 'off' } | null => {
-    const row = get<{ seq: number; payload_json: string }>(
-      `SELECT seq, payload_json FROM events WHERE type = 'knowledge.auto_apply' AND seq < ?
-       ORDER BY seq DESC LIMIT 1`,
-      bound,
-    )
-    if (!row) return null
-    const { state } = JSON.parse(row.payload_json) as EventPayload<'knowledge.auto_apply'>
-    return { seq: row.seq, state }
-  }
+  const { lastSwitch, recent } = createAutoApplyReader(get)
 
   function structure(draft: LedgerEventDraft, bound: number): Result<never> | null {
     if (!isKnowledgeEventType(draft.type)) return null
@@ -81,7 +71,7 @@ export function createKnowledgeChecks({ get }: { get: Get }): KnowledgeChecks {
           actor: draft.actor,
         })
       }
-      const on = lastSwitch(bound)?.state === 'on'
+      const on = lastSwitch(bound)?.payload.state === 'on'
       if ((draft.payload.state === 'on') === on) {
         return invalid(on ? '自动生效已经开着' : '自动生效没有开着，不能停用')
       }
@@ -106,7 +96,7 @@ export function createKnowledgeChecks({ get }: { get: Get }): KnowledgeChecks {
       case 'suggestion.auto_approved': {
         if (s.state !== 'pending') return invalid('建议只能处理一次')
         if (s.lane !== 'auto') return invalid('这份修改没有标为可以自动生效')
-        if (lastSwitch(bound)?.state !== 'on') return invalid('自动生效没有开着')
+        if (lastSwitch(bound)?.payload.state !== 'on') return invalid('自动生效没有开着')
         const { path, after_digest } = (
           JSON.parse(s.payload_json) as Extract<SuggestionCreated, { kind: 'kb_diff' }>
         ).kb_diff
@@ -148,18 +138,28 @@ export function createKnowledgeChecks({ get }: { get: Get }): KnowledgeChecks {
     }
     if (draft.type === 'knowledge.auto_apply' && draft.payload.by === 'hub') {
       // 同批在先的退回已经进了投影，这里一起算到。
-      const n = get<{ applied: number; wrong: number }>(
-        `SELECT COUNT(*) AS applied,
-           COALESCE(SUM(json_extract(reverted, '$.kind') = 'wrong'), 0) AS wrong
-         FROM suggestions
-         WHERE state = 'approved' AND decided_by = 'hub' AND decided_seq > ? AND decided_at >= ?`,
-        lastSwitch(bound)?.seq ?? 0,
-        new Date(Date.parse(ts) - AUTO_APPLY_WINDOW_DAYS * DAY_MS).toISOString(),
-      )
-      return n && autoApplyTripped(n) ? null : invalid('内容有误的没有多到要停用自动生效')
+      return autoApplyTripped(recent(bound, ts))
+        ? null
+        : invalid('内容有误的没有多到要停用自动生效')
     }
     return null
   }
 
-  return { structure, gate }
+  function finish(written: readonly LedgerEvent[]): Result<never> | null {
+    for (const [i, e] of written.entries()) {
+      if (e.type !== 'suggestion.approved' && e.type !== 'suggestion.rejected') continue
+      const { id } = e.payload
+      const lane = get<{ lane: string | null }>('SELECT lane FROM suggestions WHERE id = ?', id)
+      const next = written[i + 1]
+      if (
+        lane?.lane === 'auto' &&
+        !(next?.type === 'suggestion.judged' && next.payload.id === id)
+      ) {
+        return invalid('批准或驳回可以自动生效的修改，要同批紧跟一条判断')
+      }
+    }
+    return null
+  }
+
+  return { structure, gate, finish }
 }

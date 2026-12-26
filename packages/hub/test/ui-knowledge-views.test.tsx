@@ -17,7 +17,7 @@ import { unescapeHtml } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
- * 知识页的几处固定说法（add-reviewed-knowledge 8B）：审知识修改的五种状态各一句话、各配能点的东西；
+ * 知识页的几处固定说法（add-reviewed-knowledge 8B）：审知识修改的六种状态各一句话、各配能点的东西；
  * 任务页"规范与技能"三种来路的说法不同；日报"知识"一行在没有统计时写"不知道"，不写成没有问题。
  * 真实环境走不到或要停机才能造出的状态（补记批准、历史对不上）在这里按模板逐一核对，其余状态的真实走法在 ui-knowledge.test.ts。
  */
@@ -46,6 +46,7 @@ const model = (state: KbReviewModel['review'] extends infer R ? R : never): KbRe
   research: [],
   review: state,
   after: '',
+  needs_verdict: false,
   notice: null,
   error: null,
   now: Date.parse('2026-12-02T00:00:00.000Z'),
@@ -56,11 +57,12 @@ const rows = [
   { op: 'add' as const, text: '新的', noEol: true },
 ]
 
-describe('审知识修改的五种状态', () => {
+describe('审知识修改的六种状态', () => {
   const cases = [
     ['ready', 'fp', ['sign-off'], ['驳回', '批准']],
     ['base_changed', null, ['sign-off'], ['驳回']],
     ['approval_pending', 'fp', ['kb-record'], ['补记批准']],
+    ['auto_pending', null, [], []],
     ['history_mismatch', null, [], []],
     ['unavailable', null, [], []],
   ] as const
@@ -95,9 +97,9 @@ describe('审知识修改的五种状态', () => {
     expect(text(h)).not.toContain('新知识')
   })
 
-  test('补记批准写明不会再次改文件；五句话互不相同', () => {
+  test('补记批准写明不会再次改文件；六句话互不相同', () => {
     expect(KB_REVIEW_TEXT.approval_pending.includes('只补上记录，不会再改内容')).toBe(true)
-    expect(new Set(Object.values(KB_REVIEW_TEXT)).size).toBe(5)
+    expect(new Set(Object.values(KB_REVIEW_TEXT)).size).toBe(6)
     // 读不到时给刷新；历史对不上写明请人核对。
     const unavailable = html(
       <KbReviewPage

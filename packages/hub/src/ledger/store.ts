@@ -1,6 +1,7 @@
 import {
   ACTIVITY_TEXT_MAX,
   type Activity,
+  type AutoApplyStatus,
   CHECKERS,
   type CheckResult,
   type ClaimView,
@@ -98,6 +99,7 @@ import {
 import type { z } from 'zod'
 import { redactDeep } from '../secrets/redactor.ts'
 import { type Applier, createApplier } from './apply.ts'
+import { createAutoApplyReader } from './auto-apply.ts'
 import { createKnowledgeChecks } from './knowledge-checks.ts'
 import { createObservationChecks, type Settlement } from './observation-checks.ts'
 import {
@@ -178,6 +180,7 @@ export interface SuggestionFilter {
   workspace?: string | undefined
   by?: string | undefined
   state?: SuggestionRecord['state'] | undefined
+  lane?: 'auto' | undefined
 }
 
 export interface AppendOptions {
@@ -488,6 +491,10 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   getSuggestion(id: string): SuggestionRecord | null
   /** 按条件列建议，新的在前。 */
   listSuggestions(filter?: SuggestionFilter): SuggestionRecord[]
+  /** 自动生效此刻的状态（add-knowledge-evolution D5），从投影现算；`now` 定"最近 30 天"。 */
+  autoApplyStatus(now: Date): AutoApplyStatus
+  /** 自动生效现在开着时，最近一次开启的事件序号；没开着为 null。 */
+  autoApplyOnSince(): number | null
   /** 这个角色在这个项目里还没处理的建议条数（每角色每项目最多 20 条，D13）。 */
   countPendingSuggestions(workspace: string, by: string): number
   /** 某一天入账的日报（add-observations-and-triage D16，第 8 节补的读入口，取自投影 `daily_reports`）；没有为 null。 */
@@ -2296,6 +2303,7 @@ function createStore(
   })
   const outcomeChecks = createOutcomeChecks({ get, all })
   const knowledgeChecks = createKnowledgeChecks({ get })
+  const autoApply = createAutoApplyReader(get)
   /** 这一批的成效上下文（写入时取自 `AppendOptions.outcomes`）。 */
   let outcomeBatch: OutcomeBatch | undefined
   /** 这一批是中枢核对过平台答复后写的（写入时取自 `AppendOptions.platformSignOff`）。 */
@@ -3028,6 +3036,8 @@ function createStore(
       }
       const paired = observation.finishBatch(written)
       if (paired !== null) throw new Abort(paired)
+      const judged = knowledgeChecks.finish(written)
+      if (judged !== null) throw new Abort(judged)
       const reported = outcomeChecks.finishBatch(written)
       if (reported !== null) throw new Abort(reported)
       return written
@@ -3756,11 +3766,20 @@ function createStore(
         where.push('state = ?')
         params.push(filter.state)
       }
+      if (filter.lane !== undefined) {
+        where.push('lane = ?')
+        params.push(filter.lane)
+      }
       return all<SuggestionRow>(
         `SELECT ${SUGGESTION_COLUMNS} FROM suggestions${where.length ? ` WHERE ${where.join(' AND ')}` : ''}
          ORDER BY created_seq DESC`,
         ...params,
       ).map(suggestionRecord)
+    },
+    autoApplyStatus: (now) => autoApply.status(now),
+    autoApplyOnSince() {
+      const last = autoApply.lastSwitch(Number.MAX_SAFE_INTEGER)
+      return last?.payload.state === 'on' ? last.seq : null
     },
     countPendingSuggestions(workspace, by) {
       return (

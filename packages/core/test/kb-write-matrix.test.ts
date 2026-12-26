@@ -103,8 +103,8 @@ const FIXED_WRITERS: Record<string, string> = {
   writeResearch:
     'research/<项目>/ 下由它自己生成的新文件；本人与有资格的角色（P11），其余身份 unknown_workspace',
   removeResearch: 'research/ 下已有的一条外部调研；只有本人，其余 ai_forbidden_file',
-  approveKbDiff:
-    '一份知识差异指定的那一个可信文件与 index.md、log.md；只由中枢在本人批准（userOnly 接口）时持写锁调用，见 hub/test/kb-diff-approve.test.ts',
+  applyKbDiff:
+    '一份知识差异指定的那一个可信文件与 index.md、log.md；只由中枢持写锁调用：本人批准（userOnly 接口，见 hub/test/kb-diff-approve.test.ts），或本人开启后自动写入（见 hub/test/kb-auto-apply.test.ts）',
   commitBotArchive:
     'bots/<标识>/ 下的存档，不是知识；只由核对存档时持写锁调用，见 bot-archive-commit.test.ts',
 }
@@ -139,7 +139,11 @@ const NOT_WRITERS: Record<string, string> = {
   describeEntryIssues: '拼出校验说明',
   canonicalOnDisk: '只读判定',
   hideWriteDiagnostics: '把扫描器与提交的原始诊断换成固定说明',
-  approvalMarker: '拼出批准标记行',
+  kbMark: '拼出标记行',
+  parseKbMark: '认出标记行',
+  checkKbApply: '只读（核对这份差异此刻能不能写进去）',
+  autoMarkedSuggestions: '只读（按标记查历史）',
+  restoredKbText: '纯函数（退回后应有的全文）',
   readKbFacts: '只读（按提交读目标、项目与技能根）',
   readTrustedEntriesAt: '只读（某个提交里的全部可信条目）',
   applyKbEdits: '纯函数（依次替换算出全文）',
@@ -156,7 +160,7 @@ const NOT_WRITERS: Record<string, string> = {
   readLaneKnowledge: '只读（判定要用的知识库事实）',
   laneKnowledgeFor: '纯函数（按读者取出看得到的事实）',
   kbDiffFingerprint: '计算指纹',
-  findKbApproval: '只读（按批准标记查历史）',
+  findKbMark: '只读（按标记查历史）',
   kbRefsProblem: '只读（引用存在性与取代关系）',
   trustedRefsHidden: '可见性判定（只读）',
   researchRefsOf: '取出引用的外部调研',

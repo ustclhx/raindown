@@ -34,6 +34,8 @@ export interface InboxPusherOptions {
   flush?: () => Promise<void>
   /** 日报（D16）；不给时按只有账本算（没有数据源一节）。 */
   reports?: DailyReports
+  /** 先不推送的条目，也不顺延。 */
+  held?: (itemId: string) => boolean
   logger?: Pick<HubLogger, 'warn'>
   actor?: string
 }
@@ -81,6 +83,7 @@ export function createInboxPusher(o: InboxPusherOptions): InboxPusher {
     for (const item of open) {
       if (item.level !== 'interrupt' && item.source !== 'digest') continue
       if (item.deferred_until !== null || item.pushed_at !== null) continue
+      if (o.held?.(item.id)) continue
       if (!isQuiet(Date.parse(item.created_at), c.quiet)) continue
       drafts.push({
         type: 'inbox.item_updated',

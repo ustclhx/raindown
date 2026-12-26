@@ -312,6 +312,49 @@ describe('审知识修改的状态', () => {
   })
 })
 
+describe('驳回可以自动生效的修改', () => {
+  test('页面上选原因才能驳回；没选留在原页、写过的话还在；要你批的没有这一项', async () => {
+    const e = await setup()
+    const v = await e.e.verifying()
+    await e.e.post(`/v1/tasks/${v.task.id}/accept`, { submission_id: v.submissionId })
+    const note = (title: string, sources: string[]) =>
+      doc(
+        internalHeaderOf('note', { workspace: WS, title, summary: '多取一条', sources }),
+        '正文\n',
+      )
+    const auto = await proposedKb(
+      e.e,
+      CURATOR,
+      'internal/paging',
+      note('翻页会漏一条', [`task:${v.task.id}`]),
+    )
+    expect(e.store.getSuggestion(auto)?.lane).toBe('auto')
+    const page = await open(e, `/ui/suggestions/${auto}`)
+    expect([...page.html.matchAll(/name="verdict" value="([^"]+)"/g)].map((m) => m[1])).toEqual([
+      'wrong',
+      'not_needed',
+    ])
+    expect(page.text).toContain('内容有误')
+    const none = await e.post(`/ui/suggestions/${auto}/reject`, { _note: '数字写错了' })
+    const said = visibleText(unescapeHtml(none.html))
+    expect([
+      none.status,
+      said.includes('请先在下面选一个原因'),
+      none.html.includes('数字写错了'),
+    ]).toEqual([400, true, true])
+    expect(webWordingProblems(none.html)).toEqual([])
+    expect(e.store.getSuggestion(auto)?.state).toBe('pending')
+    const done = await e.post(`/ui/suggestions/${auto}/reject`, {
+      verdict: 'wrong',
+      _note: '数字写错了',
+    })
+    expect([done.status, e.store.getSuggestion(auto)?.verdict]).toEqual([303, 'wrong'])
+
+    const owner = await proposedKb(e.e, CURATOR, 'internal/other', note('没有出处', []))
+    expect((await open(e, `/ui/suggestions/${owner}`)).html).not.toContain('name="verdict"')
+  })
+})
+
 describe('同源检查与停止时不写', () => {
   test('每个新表单：跨站提交被拒且不写；同源的正向对照写成功', async () => {
     const e = await setup()

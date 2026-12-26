@@ -1,0 +1,132 @@
+{
+  "$id": "https://raindown.local/schemas/protocol/auto-apply-set.response.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "const": true
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "auto_apply": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "trial",
+                "on"
+              ],
+              "description": "trial 试判，on 已开启"
+            },
+            "judged": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "这一轮判过的样本，最多取最近 50 条"
+            },
+            "wrong": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "其中内容有误几条"
+            },
+            "missing": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "还差几条判满"
+            },
+            "ready": {
+              "type": "boolean",
+              "description": "判满且错的不超过 1 条"
+            },
+            "recent": {
+              "type": "object",
+              "properties": {
+                "applied": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "wrong": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "applied",
+                "wrong"
+              ],
+              "additionalProperties": false,
+              "description": "上次开启之后、最近 30 天自动生效几条，其中内容有误几条"
+            },
+            "last_off": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "by": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "hub"
+                      ]
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "by",
+                    "at"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "最近一次停用是谁停的、为什么；没停用过为 null"
+            }
+          },
+          "required": [
+            "state",
+            "judged",
+            "wrong",
+            "missing",
+            "ready",
+            "recent",
+            "last_off"
+          ],
+          "additionalProperties": false,
+          "description": "自动生效的状态"
+        },
+        "changed": {
+          "type": "boolean",
+          "description": "这次有没有改变开关；原来就是这样的为 false"
+        }
+      },
+      "required": [
+        "auto_apply",
+        "changed"
+      ],
+      "additionalProperties": false,
+      "title": "POST /v1/knowledge/auto-apply"
+    }
+  },
+  "required": [
+    "ok",
+    "data"
+  ],
+  "additionalProperties": false
+}

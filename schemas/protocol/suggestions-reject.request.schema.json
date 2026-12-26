@@ -7,6 +7,14 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 2000
+    },
+    "verdict": {
+      "description": "按规则可以自动生效的知识修改必须带：wrong 内容有误，not_needed 不需要；其余建议不能带",
+      "type": "string",
+      "enum": [
+        "wrong",
+        "not_needed"
+      ]
     }
   },
   "additionalProperties": false,

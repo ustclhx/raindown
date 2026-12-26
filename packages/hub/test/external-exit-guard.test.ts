@@ -154,6 +154,8 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   },
   'suggestions-approve': userOnly,
   'suggestions-reject': userOnly,
+  'auto-apply-show': userOnly,
+  'auto-apply-set': userOnly,
   // 日报（第 8 节）：入账的只有计数、编号、时间段和对象摘要；条目正文附带的其他条目过 exitInboxItem。
   // 没等到回答的那一问从账本现取（add-platform-signoff 1），可能是外部原文：只有本人读得到，带外部标记。
   'reports-daily': {

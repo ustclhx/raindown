@@ -473,7 +473,18 @@ describe('不合规的事件：整批回滚，账本序号不变', () => {
     for (const n of [1, 2, 3, 4]) must(store.append(proposed(n, AUTO), role))
     must(store.append(proposed(5, OWNER), role))
     must(store.append(proposed(6), role))
-    must(store.append(approved(1), user))
+    // 裁决可以自动生效的修改，不带判断、判断没紧跟都不行；要本人批的与旧记录照旧。
+    for (const bad of [
+      [approved(1)],
+      [rejected(1)],
+      [approved(1), approved(5), judged(1, 'right')],
+    ])
+      expect(refused(store, bad, user)).toBe('invalid_event')
+    must(store.append(approved(5), user))
+    must(store.append(rejected(6), user))
+    must(store.append(proposed(7, OWNER), role))
+    must(store.append(proposed(8), role))
+    must(store.appendMany([approved(1), judged(1, 'right')], user))
     for (const bad of [
       [judged(1, 'right')],
       [judged(2, 'right')],
@@ -481,8 +492,8 @@ describe('不合规的事件：整批回滚，账本序号不变', () => {
       [approved(2), judged(2, 'wrong')],
       [rejected(2), judged(2, 'right')],
       [approved(2), judged(3, 'right')],
-      [approved(5), judged(5, 'right')],
-      [approved(6), judged(6, 'right')],
+      [approved(7), judged(7, 'right')],
+      [approved(8), judged(8, 'right')],
       [rejected(2), judged(2, 'wrong'), judged(2, 'wrong')],
     ]) {
       expect(refused(store, bad, user)).toBe('invalid_event')
@@ -506,7 +517,7 @@ describe('不合规的事件：整批回滚，账本序号不变', () => {
       ),
     )
     for (const n of [1, 2, 3, 9]) expect(refused(store, [reverted(n)], user)).toBe('invalid_event')
-    must(store.append(approved(1), user))
+    must(store.appendMany([approved(1), judged(1, 'right')], user))
     expect(refused(store, [restored(1)], hub)).toBe('invalid_event')
     must(store.append(reverted(1), user))
     expect(refused(store, [reverted(1, 'not_needed')], user)).toBe('invalid_event')

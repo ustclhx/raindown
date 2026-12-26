@@ -275,6 +275,7 @@ describe('操作的读写归类', () => {
         'bot_show',
         'event_get',
         'inbox_list',
+        'kb_auto_status',
         'kb_get',
         'kb_query',
         'kb_search',

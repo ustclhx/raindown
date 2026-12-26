@@ -1,4 +1,5 @@
 import { VERDICT_LABEL } from '../outcomes/words.ts'
+import { kbAutoOffOp, kbAutoOnOp, kbAutoStatusOp } from './auto-apply.ts'
 import {
   botAddOp,
   botCheckAnswersOp,
@@ -78,6 +79,7 @@ import {
 } from './tasks.ts'
 import { resourceTransferOp, wsBriefOp, wsCreateOp, wsListOp, wsResourcesOp } from './workspace.ts'
 
+export * from './auto-apply.ts'
 export * from './binding.ts'
 export * from './bots.ts'
 export * from './data.ts'
@@ -174,6 +176,9 @@ export const operations = [
   suggestionShowOp,
   suggestionApproveOp,
   suggestionRejectOp,
+  kbAutoStatusOp,
+  kbAutoOnOp,
+  kbAutoOffOp,
   reportShowOp,
   outcomeListOp,
   outcomeShowOp,
@@ -228,7 +233,8 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '- 批准时带上 suggestion show 给的指纹：suggestion approve <编号> --fingerprint <指纹>。',
     '  想换执行人、交付约定或改成只读，先用 show 加 --assignee、--deliverable、--readonly 再看一遍，',
     '  用那一遍给的指纹批准。建议被角色取代或内容变了，批准会被拒，重新看一遍即可。',
-    '- 不做就用 suggestion reject 驳回。只有你本人能批准和驳回。',
+    '- 不做就用 suggestion reject 驳回；按规则可以自动生效的知识修改，驳回时要用 --verdict 选原因。',
+    '  只有你本人能批准和驳回。',
   ].join('\n'),
   outcome: [
     `决策写上成效目标、生效后，中枢按实际数据判定成效。结论有三种，分别是${VERDICT_LABEL.met}、${VERDICT_LABEL.missed}和${VERDICT_LABEL.insufficient}。`,

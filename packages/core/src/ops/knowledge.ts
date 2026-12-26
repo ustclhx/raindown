@@ -88,7 +88,9 @@ export const kbProposeOp = defineOperation({
   },
   human: (d: CreateData) =>
     [
-      `已提知识修改 ${d.suggestion.id}，等使用者处理。`,
+      d.suggestion.auto
+        ? `知识修改 ${d.suggestion.id} 已自动生效，没有经过使用者确认。`
+        : `已提知识修改 ${d.suggestion.id}，等使用者处理。`,
       d.superseded ? `取代了 ${d.superseded}。` : '',
     ]
       .filter(Boolean)

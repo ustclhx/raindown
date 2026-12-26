@@ -167,6 +167,9 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'suggestions-show': row('200', F, F, SD, F, '200', F, U),
   'suggestions-approve': row('200', UO, UO, SD, F, F, F, U),
   'suggestions-reject': row('200', UO, UO, SD, F, F, F, U),
+  // 自动生效的开关（add-knowledge-evolution D5）：只给本人。
+  'auto-apply-show': row('200', UO, UO, SD, F, F, F, U),
+  'auto-apply-set': row('200', UO, UO, SD, F, F, F, U),
   // 日报（第 8 节）：只给本人，照现有同类接口 role-wake-test。
   'reports-daily': row('200', UO, UO, SD, F, F, F, U),
   // 成效（add-decision-outcomes 第 6 节）：只给本人，照日报。

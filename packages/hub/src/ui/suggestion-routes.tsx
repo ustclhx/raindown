@@ -12,6 +12,7 @@ import {
   type Principal,
   parseFrontmatter,
   quotedCapability,
+  REJECT_VERDICTS,
   type RegisteredSecrets,
   type Result,
   readKbFacts,
@@ -84,7 +85,7 @@ const TASK_FIELDS = new Set([
   '_note',
   '_preview',
 ])
-const KB_FIELDS = new Set(['fingerprint', '_note'])
+const KB_FIELDS = new Set(['fingerprint', 'verdict', '_note'])
 
 /** 所选角色或约定此刻不成立时的说明：发生了什么、怎么办。 */
 const CANDIDATE_TEXT: Record<string, string> = {
@@ -285,7 +286,12 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     id: string,
     d: z.infer<typeof suggestionsShowData>,
     status: number,
-    extra: { error: PageError | null; notice: PageError | null; note: string },
+    extra: {
+      error: PageError | null
+      notice: PageError | null
+      note: string
+      verdict: string | undefined
+    },
   ) => {
     if (d.content.kind !== 'kb_diff') return notFound(c)
     const record = deps.ledger.getSuggestion(id)
@@ -358,6 +364,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       notice: extra.notice,
       error: extra.error,
       note: extra.note,
+      needs_verdict: record?.lane === 'auto',
+      verdict: extra.verdict,
       now: deps.now(),
     }
     return gate.page(c, <KbReviewPage model={model} />, status)
@@ -376,6 +384,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       notice?: PageError | null
       /** 没处理成时填回去的驳回理由。 */
       note?: string | undefined
+      verdict?: string | undefined
     } = {},
   ) => {
     if (!suggestionsShowRequest.safeParse(query).success)
@@ -408,6 +417,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         error: extra.error ?? null,
         notice: extra.notice ?? null,
         note: extra.note ?? '',
+        verdict: extra.verdict,
       })
     }
     const content = d.content
@@ -754,7 +764,26 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       })
     }
     const reason = note.trim()
-    const r = await deps.suggestions.reject(id, reason ? { reason } : {})
+    // 按规则可以自动生效的要选原因（add-knowledge-evolution D5）；没选就停在这里说清楚。
+    const verdict = formValue(form, 'verdict') || undefined
+    if (
+      record.state === 'pending' &&
+      record.lane === 'auto' &&
+      !REJECT_VERDICTS.some((v) => v === verdict)
+    ) {
+      return render(c, id, {}, 400, {
+        notice: {
+          code: 'invalid_arguments',
+          message: kbErrorText('reject', 'invalid_arguments', 'verdict'),
+          problems: [],
+        },
+        note,
+      })
+    }
+    const r = await deps.suggestions.reject(id, {
+      ...(reason ? { reason } : {}),
+      ...(verdict ? { verdict } : {}),
+    })
     if (r.ok) {
       await deps.settle?.()
       return c.redirect(suggestionHref(id), 303)
@@ -763,6 +792,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
       ...(kb ? { notice: kbNotice('reject', r.error) } : { error: pageError(r.error) }),
       note,
+      ...(verdict ? { verdict } : {}),
     })
   })
 }

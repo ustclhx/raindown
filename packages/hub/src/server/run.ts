@@ -119,7 +119,7 @@ import { SecretRedactor } from '../secrets/redactor.ts'
 import { createHubSecrets, type HubSecretsOptions } from '../secrets/service.ts'
 import { currentRuntime } from '../serve.ts'
 import { createSuggestionRoutes } from '../suggestions/routes.ts'
-import { createSuggestionService } from '../suggestions/service.ts'
+import { createSuggestionService, type SuggestionService } from '../suggestions/service.ts'
 import { createUiApp, createUiLoginCodeRoutes } from '../ui/app.tsx'
 import { loadUiAssets } from '../ui/assets.ts'
 import { createUiSessions, uiSessionsPath } from '../ui/sessions.ts'
@@ -278,6 +278,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const startedAt = clock.now()
   let scheduler: Scheduler | undefined
   let inbox: InboxService | undefined
+  let suggestions: SuggestionService | undefined
   /** 现在设的每天算日报的时间（`config/inbox.yaml` 的 `digest.time`）。 */
   const digestTime = () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time
   /** 收件箱操作的依赖：HTTP 路由与中枢内渠道共用同一个实现（actOnInbox）。 */
@@ -393,6 +394,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             (await progress?.view()) ?? { bots: [], registrations_unreadable: false },
         },
         registeredSecrets: knownSecretRedactor(redactor.redact),
+        held: (itemId) => suggestions?.held(itemId) === true,
         logger,
       })
       // 策略文件错误由 status 报告；后续判定继续失败关闭，定期检查会重试。
@@ -670,13 +672,17 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
       })
       // 建议（add-observations-and-triage D13）：接口与网页建议页共用同一个服务。
-      const suggestions = createSuggestionService({
+      suggestions = createSuggestionService({
         ledger,
         home: options.home,
         delivery,
         principals: readPrincipalFrom(options),
         registeredSecrets: knownSecretRedactor(redactor.redact),
         stopping: () => stopping,
+        now: () => new Date(clock.now()),
+        onReleased: () => {
+          void inbox?.pusher.tick()
+        },
       })
       const mount = [
         { path: '/', app: status },
@@ -923,6 +929,12 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           },
         }))
       stop.throwIfAborted()
+      // 自动写入（add-knowledge-evolution D6）：停机前已经写进知识库的先补记，再开放推送；补不上的继续压着。
+      const settledAuto = await suggestions?.settle()
+      if (settledAuto && !settledAuto.ok) {
+        logger.warn('停机前自动生效的知识修改没有补记上', settledAuto.error)
+      }
+      stop.throwIfAborted()
       // 收件箱（add-m1-inbox 3.1）：hub.started 之后补处理停机期间的事件，再开始监听。
       inbox = await startInbox({
         ledger,
@@ -931,6 +943,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         logger,
         scheduler,
         ...(reports ? { reports } : {}),
+        held: (itemId) => suggestions?.held(itemId) === true,
         resolve: (value) => secrets.resolve(value),
         channels,
         // 渠道在中枢进程内运行，不经过 HTTP 鉴权，直接以 user 身份执行并记录 via（design D9）。

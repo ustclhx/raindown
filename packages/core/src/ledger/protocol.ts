@@ -92,6 +92,10 @@ import { isolationProbeReport, readIsolationProbeReport } from './isolation-prob
 import { isKnowledgeEventType } from './knowledge-events.ts'
 import {
   ACCEPT_EVIDENCE_EXTENSION,
+  autoApplySetData,
+  autoApplySetRequest,
+  autoApplyShowData,
+  autoApplyShowRequest,
   dataPutData,
   dataPutRequest,
   dataQueryData,
@@ -3632,6 +3636,25 @@ export const ENDPOINTS = {
     userOnly: true,
     request: suggestionsRejectRequest,
     response: suggestionsRejectData,
+  },
+  // 自动生效的开关（add-knowledge-evolution D5）：看和改都只限本人。
+  'auto-apply-show': {
+    method: 'GET',
+    path: '/v1/knowledge/auto-apply',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: autoApplyShowRequest,
+    response: autoApplyShowData,
+  },
+  'auto-apply-set': {
+    method: 'POST',
+    path: '/v1/knowledge/auto-apply',
+    auth: true,
+    role: 'deny',
+    userOnly: true,
+    request: autoApplySetRequest,
+    response: autoApplySetData,
   },
   // 日报（add-observations-and-triage D16，第 8 节）：只给本人；today=true 现算今天到此刻，不入账。
   'reports-daily': {

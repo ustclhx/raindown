@@ -32,6 +32,7 @@ import {
   suggestionRejectedPayload,
   taskSuggestionContent,
 } from '../suggestions/schema.ts'
+import { AUTO_HELD_REASONS } from '../write/auto-apply.ts'
 import { taskId, timestamp } from './common.ts'
 import { submissionId } from './delivery.ts'
 import { EVIDENCE_OUTCOMES, evidenceAck, reportDailyPayload } from './observation-events.ts'
@@ -367,6 +368,10 @@ export const suggestionSummaryView = z.strictObject({
   state: z.enum(SUGGESTION_STATES),
   created_at: timestamp,
   external: z.boolean(),
+  auto: z
+    .literal(true)
+    .optional()
+    .meta({ description: '由中枢自动生效的，没有经过本人确认；本人批准的没有这一项' }),
 })
 
 export const suggestionsCreateData = z
@@ -436,6 +441,7 @@ export const KB_REVIEW_STATES = [
   'ready',
   'base_changed',
   'approval_pending',
+  'auto_pending',
   'history_mismatch',
   'unavailable',
 ] as const
@@ -445,7 +451,7 @@ export const kbDiffReview = z
   .strictObject({
     state: z.enum(KB_REVIEW_STATES).meta({
       description:
-        'ready 可以批；base_changed 差异提出后条目又改过，不能再批准；approval_pending 已写进知识库、只差补记批准记录；history_mismatch 知识库历史与批准记录对不上；unavailable 现在读不到知识库',
+        'ready 可以批；base_changed 差异提出后条目又改过，不能再批准；approval_pending 已写进知识库、只差补记批准记录；auto_pending 已自动写进知识库、只差补记，不能批准或驳回；history_mismatch 知识库历史与批准记录对不上；unavailable 现在读不到知识库',
     }),
     current: z.string().nullable().meta({ description: '当前提交里这份文件的全文；新建为 null' }),
     diff: z.string().meta({ description: '当前提交到 after 的完整差异（含末尾换行的变化）' }),
@@ -457,6 +463,10 @@ export const kbDiffReview = z
     research: z
       .array(z.string())
       .meta({ description: '来源提示：差异 sources 里列出的外部调研（未核实）' }),
+    auto: z.enum(AUTO_HELD_REASONS).optional().meta({
+      description:
+        '按规则可以自动生效、现在却在等本人批的原因：trial 还在试判，其余是开启之后没写成的原因',
+    }),
   })
   .meta({ description: '只给本人：知识差异的审阅内容' })
 
@@ -512,12 +522,69 @@ export const suggestionsApproveData = z
   .strictObject({ id: suggestionId, effect: suggestionEffect })
   .meta({ title: 'POST /v1/suggestions/:id/approve' })
 
+/** 驳回可以自动生效的修改时，为什么驳回（add-knowledge-evolution D5）。 */
+export const REJECT_VERDICTS = ['wrong', 'not_needed'] as const
+export type RejectVerdict = (typeof REJECT_VERDICTS)[number]
+export const REJECT_VERDICT_TEXT: Readonly<Record<RejectVerdict, string>> = {
+  wrong: '内容有误',
+  not_needed: '不需要',
+}
+
 export const suggestionsRejectRequest = z
-  .strictObject({ reason: suggestionRejectedPayload.shape.reason })
+  .strictObject({
+    reason: suggestionRejectedPayload.shape.reason,
+    verdict: z.enum(REJECT_VERDICTS).optional().meta({
+      description:
+        '按规则可以自动生效的知识修改必须带：wrong 内容有误，not_needed 不需要；其余建议不能带',
+    }),
+  })
   .meta({ title: 'POST /v1/suggestions/:id/reject 请求体' })
 export const suggestionsRejectData = z
   .strictObject({ id: suggestionId, state: z.literal('rejected') })
   .meta({ title: 'POST /v1/suggestions/:id/reject' })
+
+// ---------- 自动生效的开关（add-knowledge-evolution D5） ----------
+
+const autoCount = z.number().int().min(0)
+
+/** 自动生效此刻的状态，全部从账本现算。 */
+export const autoApplyStatus = z
+  .strictObject({
+    state: z.enum(['trial', 'on']).meta({ description: 'trial 试判，on 已开启' }),
+    judged: autoCount.meta({ description: '这一轮判过的样本，最多取最近 50 条' }),
+    wrong: autoCount.meta({ description: '其中内容有误几条' }),
+    missing: autoCount.meta({ description: '还差几条判满' }),
+    ready: z.boolean().meta({ description: '判满且错的不超过 1 条' }),
+    recent: z
+      .strictObject({ applied: autoCount, wrong: autoCount })
+      .meta({ description: '上次开启之后、最近 30 天自动生效几条，其中内容有误几条' }),
+    last_off: z
+      .strictObject({
+        by: z.enum(['user', 'hub']),
+        at: timestamp,
+        reason: z.string().optional(),
+      })
+      .nullable()
+      .meta({ description: '最近一次停用是谁停的、为什么；没停用过为 null' }),
+  })
+  .meta({ description: '自动生效的状态' })
+export type AutoApplyStatus = z.infer<typeof autoApplyStatus>
+
+export const autoApplyShowRequest = z
+  .strictObject({})
+  .meta({ title: 'GET /v1/knowledge/auto-apply 查询参数' })
+export const autoApplyShowData = z
+  .strictObject({ auto_apply: autoApplyStatus })
+  .meta({ title: 'GET /v1/knowledge/auto-apply' })
+export const autoApplySetRequest = z
+  .strictObject({ state: z.enum(['on', 'off']) })
+  .meta({ title: 'POST /v1/knowledge/auto-apply 请求体' })
+export const autoApplySetData = z
+  .strictObject({
+    auto_apply: autoApplyStatus,
+    changed: z.boolean().meta({ description: '这次有没有改变开关；原来就是这样的为 false' }),
+  })
+  .meta({ title: 'POST /v1/knowledge/auto-apply' })
 
 // ---------- 日报（D16） ----------
 
