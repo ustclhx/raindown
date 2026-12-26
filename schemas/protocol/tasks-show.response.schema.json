@@ -5904,7 +5904,7 @@
                                   },
                                   "signals": {
                                     "minItems": 1,
-                                    "maxItems": 10,
+                                    "maxItems": 50,
                                     "type": "array",
                                     "items": {
                                       "type": "string",
@@ -27450,7 +27450,7 @@
                               },
                               "signals": {
                                 "minItems": 1,
-                                "maxItems": 10,
+                                "maxItems": 50,
                                 "type": "array",
                                 "items": {
                                   "type": "string",

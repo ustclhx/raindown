@@ -782,7 +782,7 @@ export function createAutomation(d: AutomationDeps): Automation {
           workspace,
           goal: rule.then.goal,
           context: signals?.map((s) => s.text) ?? [],
-          ...(signals ? { signals: signals.map((s) => s.id) } : {}),
+          ...(signals ? { signals: signals.flatMap((s) => s.ids) } : {}),
           deliverable: ready.deliverable,
           role: roleId,
           rule: rule.id,

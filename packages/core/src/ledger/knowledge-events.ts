@@ -10,6 +10,7 @@ import {
   suggestionRevertedPayload,
 } from '../suggestions/schema.ts'
 import { LEDGER_ID_RE } from './common.ts'
+import { KNOWLEDGE_PROBLEMS_MAX } from './delivery.ts'
 
 /**
  * 知识演进的六种事件（add-knowledge-evolution D8），以及自动建单与日报里多出来的两处可选字段。
@@ -95,7 +96,7 @@ export const KNOWLEDGE_SIGNAL_KINDS = [
 ] as const
 export type KnowledgeSignalKind = (typeof KNOWLEDGE_SIGNAL_KINDS)[number]
 
-/** 一张任务最多带几条线索。 */
+/** 一张任务最多带几条线索（几句话）；同一份结果单的几个问题算一条，标识仍逐个记。 */
 export const KNOWLEDGE_SIGNALS_MAX = 10
 
 export const knowledgeSignalId = z
@@ -119,7 +120,7 @@ export const knowledgeSignalIdOf = (
 export const dispatchedSignals = z
   .array(knowledgeSignalId)
   .min(1)
-  .max(KNOWLEDGE_SIGNALS_MAX)
+  .max(KNOWLEDGE_SIGNALS_MAX * KNOWLEDGE_PROBLEMS_MAX)
   .refine((ids) => new Set(ids).size === ids.length, { message: '线索标识不能重复' })
   .meta({ description: '这张任务带着的知识线索；没写进合同的不列' })
 

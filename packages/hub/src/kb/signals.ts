@@ -59,8 +59,9 @@ export interface SignalView {
   changes: readonly PathChange[]
 }
 
+/** 写进任务的一句话。同一份结果单的几个问题合成一句：句数和字数都不露出有几个；`ids` 照旧一个问题一项。 */
 export interface KnowledgeSignal {
-  id: string
+  ids: string[]
   kind: KnowledgeSignalKind
   text: string
 }
@@ -211,7 +212,9 @@ export function knowledgeSignals(
     }
     if (ids.has(id)) return
     ids.add(id)
-    found[kind].push({ id, kind, text: clipSignal(text) })
+    const last = found[kind].at(-1)
+    if (kind === 'reported' && last?.text === text) last.ids.push(id)
+    else found[kind].push({ ids: [id], kind, text: clipSignal(text) })
   }
 
   /** 只触发一跳：试单、自动化开的、规则主人自己建的任务都不算；带外部标记的由本人在任务页看。 */
@@ -312,8 +315,12 @@ export function knowledgeSignals(
   }
 
   const sent = new Map(ledger.dispatchedSignals(o.owner.id, o.rule).map((s) => [s.id, s.at]))
-  return KNOWLEDGE_SIGNAL_KINDS.flatMap((k) => found[k]).filter((s) => {
-    const last = sent.get(s.id)
-    return last === undefined || (s.kind === 'patrol' && o.at - last >= PATROL_AGAIN_MS)
+  const fresh = (kind: KnowledgeSignalKind, id: string): boolean => {
+    const last = sent.get(id)
+    return last === undefined || (kind === 'patrol' && o.at - last >= PATROL_AGAIN_MS)
+  }
+  return KNOWLEDGE_SIGNAL_KINDS.flatMap((k) => found[k]).flatMap((s) => {
+    const ids = s.ids.filter((id) => fresh(s.kind, id))
+    return ids.length === 0 ? [] : [{ ...s, ids }]
   })
 }

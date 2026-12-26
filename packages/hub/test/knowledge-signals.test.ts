@@ -124,7 +124,8 @@ async function setup(afterPrincipalRead?: () => Promise<void>) {
       }
       const context = created.payload.contract.context ?? []
       const signals = created.payload.automation?.signals ?? []
-      expect(signals).toHaveLength(context.length)
+      expect(signals.length).toBeGreaterThanOrEqual(context.length)
+      expect(new Set(signals).size).toBe(signals.length)
       for (const line of context)
         expect(Buffer.byteLength(JSON.stringify(line))).toBeLessThanOrEqual(SIGNAL_TEXT_MAX_BYTES)
       return { id: created.task_id as string, context, signals, payload: created.payload }
@@ -372,29 +373,53 @@ describe('从任务来的线索', () => {
     expect(context[0]).toContain(auto.id)
   })
 
-  test('报上来的问题：整理员看得到的每个一条，写进任务的话和没有那条看不到的时一样', async () => {
-    const e = await setup()
-    put(e, 'internal/refund.md', note('退款怎么处理'))
-    put(e, 'internal/elsewhere.md', note('别的项目的安排', { workspace: OTHER_WS }))
-    await commitBrain(e)
+  test('报上来的问题：一份结果单一句，多一个看不到的问题，任务里的文字逐字节不变；标识逐个记', async () => {
     const first = { kind: 'outdated', id: 'internal/refund', note: '期限改成 14 天了' }
-    const hidden = { kind: 'wrong', id: 'internal/elsewhere', note: '别的项目那条不对' }
+    const elsewhere = { kind: 'wrong', id: 'internal/elsewhere', note: '别的项目那条不对' }
+    const global = { kind: 'wrong', id: 'internal/world', note: '全局那条不对' }
     const last = { kind: 'missing', note: '没有写发票' }
-    const lines = async (problems: unknown[]) => {
+    /** 编号每次不同、长度固定：换成等长的占位再比。`waiting` 是同时积压的搜不到。 */
+    const opened = async (problems: unknown[], waiting = 0) => {
+      const e = await setup()
+      // 交的人三条都看得到；整理员看不到别的项目那条，只能进这个项目的人看不到全局那条。
+      writePrincipal(e.home, 'several', role('都能进', [WS, OTHER_WS, GLOBAL]))
+      put(e, 'internal/refund.md', note('退款怎么处理'))
+      put(e, 'internal/elsewhere.md', note('别的项目的安排', { workspace: OTHER_WS }))
+      put(e, 'internal/world.md', note('全局的', { workspace: undefined }))
+      await commitBrain(e)
+      for (let i = 0; i < waiting; i++) await e.search(ONE, `第 ${i} 件没写过的事`)
       const t = await handedIn(e, { by: SEVERAL, knowledge: { problems } })
       const task = await e.fire()
-      const history = await e.roleCall(KEEPER, 'GET', `/v1/tasks/${t.id}?section=history`)
-      for (const x of ['14 天', '没有写发票']) expect(history.text).toContain(x)
-      expect(history.text).not.toContain('别的项目那条不对')
+      if (!task) throw new Error('没有开任务')
+      // 同项目的角色看得到这张任务，标识（一个问题一项）不给它看。
+      for (const section of ['contract', 'history']) {
+        const seen = await e.roleCall(ONE, 'GET', `/v1/tasks/${task.id}?section=${section}`)
+        expect(seen.status).toBe(200)
+        expect(seen.text).not.toContain('reported:')
+      }
+      const text = JSON.stringify(task.payload.contract)
+        .replaceAll(t.id, 't'.repeat(t.id.length))
+        .replaceAll(t.sub, 's'.repeat(t.sub.length))
       await e.nextDay(task)
-      for (const c of task?.context ?? []) expect(c).toContain(`任务 ${t.id} 的结果单 ${t.sub}`)
-      return task?.context.map((c) => c.replaceAll(t.id, '任务').replaceAll(t.sub, '单'))
+      return { text, context: task.context, signals: task.signals, next: await e.fire() }
     }
-    const without = await lines([first, last])
-    expect(without).toHaveLength(2)
-    expect(await lines([first, hidden, last])).toEqual(without)
-    expect(without?.join()).not.toMatch(/internal\/|14 天|发票|第/)
-  })
+    const plain = await opened([first, last])
+    expect(plain.context).toHaveLength(1)
+    expect(plain.context[0]).toContain('写了知识问题')
+    expect(plain.context[0]).not.toMatch(/internal\/|14 天|发票|第|个/)
+    expect([plain.signals.length, plain.next]).toEqual([2, null])
+    const hidden = await opened([first, elsewhere, last])
+    expect([hidden.text, hidden.signals.length, hidden.next]).toEqual([plain.text, 2, null])
+    // 整理员看得到、同项目别人看不到的那条：标识多一个，文字不变。
+    const partly = await opened([first, global, last])
+    expect([partly.text, partly.signals.length, partly.next]).toEqual([plain.text, 3, null])
+    // 名额满了也一样：按句数算，不按问题个数算。
+    const [few, many] = [await opened([first], 12), await opened([first, global, last], 12)]
+    expect(many.text).toBe(few.text)
+    expect([few.signals.length, many.signals.length]).toEqual([10, 12])
+    expect(many.next?.context).toEqual(few.next?.context as string[])
+    expect(many.next?.context).toHaveLength(3)
+  }, 30_000)
 
   test('技能里的文件：删掉之后报它的问题不派，放回来再派', async () => {
     const e = await setup()
@@ -624,7 +649,10 @@ describe('从条目来的线索', () => {
         skipped: (kind) => skipped.push(kind),
       },
     )
-    expect(found.map((s) => s.kind)).toEqual(['missed', 'patrol'])
+    expect(found.map((s) => [s.kind, s.ids.length])).toEqual([
+      ['missed', 1],
+      ['patrol', 1],
+    ])
     expect(skipped).toEqual(['patrol'])
   })
 

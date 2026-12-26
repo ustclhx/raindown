@@ -664,9 +664,9 @@ describe('已有事件的可选字段', () => {
     rebuiltSame(store)
   })
 
-  test('自动建单带的线索：定时规则开的可以带，最多 10 条不重复；分诊任务不能带', async () => {
+  test('自动建单带的线索：定时规则开的可以带，最多 10 条、每条最多 5 个标识，不重复；分诊任务不能带', async () => {
     const { store } = await ledger()
-    const ids = Array.from({ length: 11 }, (_, n) => knowledgeSignalIdOf('returned', [n]))
+    const ids = Array.from({ length: 51 }, (_, n) => knowledgeSignalIdOf('returned', [n]))
     const opened = (id: string, signals: string[], open = 'task') => [
       ev('task.created', {
         contract: deliveryContractOf({ assignee: BY }),
@@ -701,7 +701,7 @@ describe('已有事件的可选字段', () => {
     }
     const triage = store.appendMany(at('t_1', opened('t_1', ids.slice(0, 1), 'triage')), hub)
     expect(triage.ok ? '' : triage.error.message).toContain('只有定时规则开的任务能带知识线索')
-    must(store.appendMany(at('t_1', opened('t_1', ids.slice(0, 10))), hub))
+    must(store.appendMany(at('t_1', opened('t_1', ids.slice(0, 50))), hub))
     rebuiltSame(store)
   })
 
