@@ -7,15 +7,16 @@ import { aliasesOf, INTERNAL_TYPES, isCurrent } from './schema.ts'
 import { codePoints, fitGraphemes, utf8Bytes } from './text.ts'
 
 /**
- * 知识目录（add-knowledge-finding design D4）：纯函数。一行一条 `<标识> <标题>`，按项目分组（每组先一行项目标识），
+ * 知识目录（add-knowledge-finding design D4）：纯函数。一行一条 `<标识> <标题>`（技能写描述），按项目分组（每组先一行项目标识），
  * 组内按级、种类、标识排。调用方先按读者过滤好再传进来；不现行的与驳回的决策在这里去掉，也不算进省略数。
  */
 
-/** 目录里标题最多多少字（含截短记号）。 */
+/** 目录里标题（技能是描述）最多多少字（含截短记号）。 */
 export const CATALOGUE_TITLE_MAX = 60
 
 export interface CatalogueEntry {
   id: string
+  /** 这一行写的文字：标题；技能的标题就是文件夹名，和标识重复，所以用描述。 */
   title: string
   tier: TrustedTier
   /** 内部知识的种类。 */
@@ -65,7 +66,7 @@ export function rankFieldsOf(entry: TrustedEntry): RankField[] {
 export function catalogueEntryOf(entry: TrustedEntry): CatalogueEntry {
   return {
     id: entry.id,
-    title: entry.tier === 'skill' ? entry.header.name : entry.header.title,
+    title: entry.tier === 'skill' ? entry.header.description : entry.header.title,
     tier: entry.tier,
     ...(entry.tier === 'internal' ? { type: entry.header.type } : {}),
     workspace: entry.workspaces[0] ?? GLOBAL_WORKSPACE_REF,

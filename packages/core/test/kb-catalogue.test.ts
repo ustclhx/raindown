@@ -57,7 +57,7 @@ describe('列什么、怎么排', () => {
         'internal/z-plan 计划',
         'internal/a-note A',
         'internal/b-note B',
-        'skills/deploy deploy',
+        'skills/deploy deploy 技能：什么时候用',
       ].join('\n'),
     })
   })
@@ -84,6 +84,16 @@ describe('列什么、怎么排', () => {
     expect(line('字'.repeat(60))[1]).toBe(`internal/a ${'字'.repeat(60)}`)
     expect(line('字'.repeat(61))[1]).toBe(`internal/a ${'字'.repeat(59)}…`)
   })
+})
+
+test('技能写描述：换行换成空格，60 字原样，61 字截短', () => {
+  const line = (description: string) => {
+    const e = cat('skills/deploy/SKILL.md', skillHeaderOf('deploy', { description }))
+    return buildCatalogue([e], { maxBytes: 8192 }).text.split('\n').slice(1)
+  }
+  expect(line('发布前检查\n再上线')).toEqual(['skills/deploy 发布前检查 再上线'])
+  expect(line('字'.repeat(60))).toEqual([`skills/deploy ${'字'.repeat(60)}`])
+  expect(line('字'.repeat(61))).toEqual([`skills/deploy ${'字'.repeat(59)}…`])
 })
 
 describe('放不下时', () => {
