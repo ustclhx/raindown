@@ -10,7 +10,7 @@ import {
 import { fail, ok, type Result } from '../result.ts'
 import { dateString, workspaceRef } from '../schema/common.ts'
 import { bodyLinksResearch, isResearchSource } from './links.ts'
-import { classifyBrainPath, type KbTier, SKILL_NAME_RE } from './paths.ts'
+import { classifyBrainPath, classifyEntryId, type KbTier, SKILL_NAME_RE } from './paths.ts'
 import { codePoints, utf8Bytes } from './text.ts'
 
 /**
@@ -43,6 +43,9 @@ export const NORM_DELIVERABLES_MAX = 20
 export const KB_SOURCES_MAX = 20
 export const KB_SOURCE_MAX = 2000
 export const DECISION_OUTCOME_MAX = 2000
+/** 常见问法（`aliases`）最多几项、每项最多几个字。 */
+export const KB_ALIASES_MAX = 12
+export const KB_ALIAS_MAX = 60
 
 /** 每一级的文件字节上限（技能指文件夹里的每个文件）。 */
 export const FILE_MAX_BYTES = {
@@ -111,6 +114,36 @@ const sourcesList = (min: number) =>
     .max(KB_SOURCES_MAX, `sources 最多 ${KB_SOURCES_MAX} 项`)
     .refine(unique, { message: 'sources 不能重复' })
 
+const aliases = z
+  .array(
+    chars('aliases 的每一项', 1, KB_ALIAS_MAX, `一种问法或叫法，1–${KB_ALIAS_MAX} 字`).refine(
+      (s) => s.trim().length > 0,
+      { message: 'aliases 的每一项不能只有空白' },
+    ),
+    { error: 'aliases 要是列表' },
+  )
+  .min(1, 'aliases 写了就至少 1 项')
+  .max(KB_ALIASES_MAX, `aliases 最多 ${KB_ALIASES_MAX} 项`)
+  .refine(unique, { message: 'aliases 不能重复' })
+  .meta({
+    description: `常见问法与别名（1–${KB_ALIASES_MAX} 项，每项 1–${KB_ALIAS_MAX} 字）：别人会怎么问、怎么叫，例如中英文名、旧称、常见问句；检索靠它找到换了说法的内容`,
+    uniqueItems: true,
+  })
+
+/** 能取代别的条目的：规范、内部知识或技能（不含技能里的附件与外部调研）。 */
+const isTrustedEntryId = (s: string): boolean => {
+  const kind = classifyEntryId(s)?.kind
+  return kind === 'norm' || kind === 'internal' || kind === 'skill'
+}
+const SUPERSEDED_BY_MESSAGE = 'superseded_by 要写规范、内部知识或技能的标识'
+const supersededBy = z
+  .string({ error: SUPERSEDED_BY_MESSAGE })
+  .refine(isTrustedEntryId, { message: SUPERSEDED_BY_MESSAGE })
+  .meta({
+    description:
+      '被哪一条取代：写同一个项目里（全局的写全局的）内部知识、规范或技能的标识；写了之后检索和目录里不再出现这一条，按标识仍能读到',
+  })
+
 // ---------- 规范 ----------
 
 export const normHeader = z
@@ -128,6 +161,7 @@ export const normHeader = z
       .literal('user', { error: 'owner 只能是 user' })
       .meta({ description: '负责人，只能是 user（使用者本人）' }),
     workspace: ws('workspace', '只适用于这个项目；不写表示所有项目').optional(),
+    aliases: aliases.optional(),
     deliverables: z
       .array(
         z
@@ -200,6 +234,8 @@ const internalCommon = (type: Exclude<InternalType, 'note'>) => ({
   workspace: ws('workspace', '属于哪个项目'),
   sources: trustedSources,
   verified_on: verifiedOn,
+  aliases: aliases.optional(),
+  superseded_by: supersededBy.optional(),
 })
 
 const projectHeader = z.strictObject(internalCommon('project')).meta({ title: '项目' })
@@ -247,6 +283,13 @@ const decisionHeader = z
         message: '状态不是“提议中”时要写 decided_on',
       })
     }
+    if (d.superseded_by !== undefined && d.status !== 'superseded') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['status'],
+        message: '写了 superseded_by 的决策，status 要是 superseded',
+      })
+    }
     if ((d.measure === undefined) !== (d.judge_on === undefined)) {
       ctx.addIssue({
         code: 'custom',
@@ -269,6 +312,8 @@ const noteHeader = z
       .meta({ description: `出处，最多 ${KB_SOURCES_MAX} 项；笔记可以不写` })
       .optional(),
     verified_on: verifiedOn.optional(),
+    aliases: aliases.optional(),
+    superseded_by: supersededBy.optional(),
   })
   .meta({ title: '笔记' })
 
@@ -349,7 +394,7 @@ export const skillHeader = z
         }
       })
       .meta({
-        description: `附加信息，名字到文字的映射，每个值不超过 ${SKILL_METADATA_VALUE_MAX} 字；version（正整数，只用于显示）、workspace（属于哪个项目，不写为全局）有特别含义`,
+        description: `附加信息，名字到文字的映射，每个值不超过 ${SKILL_METADATA_VALUE_MAX} 字；version（正整数，只用于显示）、workspace（属于哪个项目，不写为全局）、aliases（常见问法与别名，空格或顿号隔开）有特别含义`,
       })
       .optional(),
   })
@@ -395,6 +440,25 @@ export const TIER_HEADERS = {
   skill: skillHeader,
   research: researchHeader,
 } as const satisfies Record<KbTier, z.ZodType>
+
+// ---------- 两个字段的读法（add-knowledge-finding design D1） ----------
+
+/**
+ * 条目还现行：没写 `superseded_by`，也不是 `status: superseded` 的决策。检索、目录、简报、巡检都用这一处判断。
+ * 驳回的决策仍算现行（它是当时的记录），要不要列由各处自己定。
+ */
+export function isCurrent(entry: { tier: KbTier; header: object }): boolean {
+  if (entry.tier !== 'internal') return true
+  const h = entry.header as { type?: unknown; status?: unknown; superseded_by?: unknown }
+  return h.superseded_by === undefined && !(h.type === 'decision' && h.status === 'superseded')
+}
+
+/** 条目写的常见问法；技能的 `metadata.aliases` 是一段文字，整段作一项。 */
+export function aliasesOf(entry: { tier: KbTier; header: object }): string[] {
+  const h = entry.header as { aliases?: string[]; metadata?: Record<string, string> }
+  if (entry.tier !== 'skill') return h.aliases ?? []
+  return h.metadata?.aliases === undefined ? [] : [h.metadata.aliases]
+}
 
 // ---------- 出错说明 ----------
 

@@ -36,6 +36,19 @@
       "description": "只适用于这个项目；不写表示所有项目",
       "pattern": "^ws/[a-z0-9][a-z0-9-]*$"
     },
+    "aliases": {
+      "minItems": 1,
+      "maxItems": 12,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "description": "一种问法或叫法，1–60 字",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "description": "常见问法与别名（1–12 项，每项 1–60 字）：别人会怎么问、怎么叫，例如中英文名、旧称、常见问句；检索靠它找到换了说法的内容",
+      "uniqueItems": true
+    },
     "deliverables": {
       "minItems": 1,
       "maxItems": 20,

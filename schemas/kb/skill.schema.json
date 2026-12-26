@@ -40,7 +40,7 @@
       "additionalProperties": {
         "type": "string"
       },
-      "description": "附加信息，名字到文字的映射，每个值不超过 200 字；version（正整数，只用于显示）、workspace（属于哪个项目，不写为全局）有特别含义"
+      "description": "附加信息，名字到文字的映射，每个值不超过 200 字；version（正整数，只用于显示）、workspace（属于哪个项目，不写为全局）、aliases（常见问法与别名，空格或顿号隔开）有特别含义"
     }
   },
   "required": [

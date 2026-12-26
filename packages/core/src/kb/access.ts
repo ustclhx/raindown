@@ -1,6 +1,7 @@
 import { type Caller, type Capability, quotedCapability } from '../principals/types.ts'
 import { stripResearchSources } from './links.ts'
 import type { KbTier, TrustedTier } from './paths.ts'
+import { isCurrent } from './schema.ts'
 
 /**
  * 知识读取的身份与两条权限（add-reviewed-knowledge design D7，接上一步 P1–P9 的编号）：
@@ -125,6 +126,8 @@ export interface TrustedEntryRecord {
  * 公开视图（D7）：标识、级、标题、摘要、正文，以及去掉外部调研项后的 `sources` 与其余格式字段；
  * 不含原始头部、文件摘要、字节数、提交号、写入者。`sources` 过滤后为空（只有笔记会这样）时省略这个键，
  * 与从没写过出处的笔记同形。过滤只看标识的写法，不看被引用的条目在不在。
+ * 被取代的带 `superseded: true`，**不带 `superseded_by`**：目标看不看得到要读了才知道，由调用方合并
+ * `supersededFields` 的结果（`kb/superseded.ts`）。
  */
 export interface KbPublicView {
   id: string
@@ -136,8 +139,9 @@ export interface KbPublicView {
 }
 
 export function publicView(entry: TrustedEntryRecord): KbPublicView {
-  const { title, summary, sources, ...rest } = entry.header
+  const { title, summary, sources, superseded_by: _by, ...rest } = entry.header
   const fields: Record<string, unknown> = { ...rest }
+  if (!isCurrent(entry)) fields.superseded = true
   if (Array.isArray(sources)) {
     const kept = stripResearchSources(sources.filter((s): s is string => typeof s === 'string'))
     if (kept.length > 0) fields.sources = kept

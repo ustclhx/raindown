@@ -42,6 +42,7 @@ export * from './init.ts'
 export * from './interface.ts'
 export * from './isolation/index.ts'
 export * from './kb/access.ts'
+export * from './kb/catalogue.ts'
 export * from './kb/diff.ts'
 export * from './kb/experience.ts'
 export { readFileAt, readHeadCommit, readPatrolTree, type TreeEntry } from './kb/git-read.ts'
@@ -61,10 +62,12 @@ export {
 } from './kb/paths.ts'
 export { PATROL_KINDS, type PatrolIssue, type PatrolKind } from './kb/patrol.ts'
 export {
+  aliasesOf,
   DECISION_STATUSES,
   INTERNAL_TYPES,
   type InternalHeader,
   type InternalType,
+  isCurrent,
   type NormHeader,
   RESOURCE_KINDS,
   type ResearchHeader,
@@ -72,6 +75,7 @@ export {
   type SkillHeader,
 } from './kb/schema.ts'
 export { readSkillPin, SKILL_FILE_NOTE, SKILLS_PER_TASK_MAX, skillVersionOf } from './kb/skills.ts'
+export * from './kb/superseded.ts'
 export * from './ledger/index.ts'
 export * from './local-command/limits.ts'
 export * from './local-command/run.ts'
@@ -147,6 +151,7 @@ export * from './result.ts'
 export * from './roles.ts'
 export * from './schema/index.ts'
 export * from './search/index-db.ts'
+export * from './search/rank.ts'
 export * from './search/visibility.ts'
 export * from './secrets.ts'
 export * from './sources/index.ts'

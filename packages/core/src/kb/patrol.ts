@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto'
 import { parseFrontmatter } from '../frontmatter.ts'
 import { dateString } from '../schema/common.ts'
+import { GLOBAL_WORKSPACE_REF } from '../search/visibility.ts'
 import { extractLinks, type KbLink } from './links.ts'
 import { checkNormBudget, DEFAULT_NORM_LABELS, type NormRecord } from './norms.ts'
 import { type BrainPath, classifyBrainPath, type FsNodeType } from './paths.ts'
 import {
   checkSkillFolderSize,
+  isCurrent,
   type NormHeader,
   onlyNoTrustedSource,
   validateKbFile,
@@ -214,6 +216,29 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
     if (!checkSkillFolderSize(n).ok) issues.push(issueAt('invalid', root))
   }
 
+  const byId = new Map(entries.map((e) => [e.id, e]))
+  const homeOf = (e: Entry): unknown =>
+    (e.tier === 'skill'
+      ? (e.header.metadata as Record<string, unknown> | undefined)?.workspace
+      : e.header.workspace) ?? GLOBAL_WORKSPACE_REF
+
+  const supersederOf = (e: Entry): string | null =>
+    e.tier === 'internal' && typeof e.header.superseded_by === 'string'
+      ? e.header.superseded_by
+      : null
+  const supersededInCircle = (e: Entry): boolean => {
+    const seen = new Set<string>()
+    let at: Entry | undefined = e
+    while (at !== undefined) {
+      const next = supersederOf(at)
+      if (next === e.id) return true
+      if (next === null || seen.has(next)) return false
+      seen.add(next)
+      at = byId.get(next)
+    }
+    return false
+  }
+
   const invalidIds = new Set(issues.filter((i) => i.kind === 'invalid').map((i) => i.id))
   const reportable = (e: Entry): boolean => !invalidIds.has(e.id)
 
@@ -247,6 +272,15 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
         issues.push(issueAt('broken_link', e.id, l.target))
       }
     }
+    // 取代关系：目标不在、在另一个项目，或者顺着走绕回自己。目标又被别的取代是正常的；目标格式错误已单独报，不连带。
+    const by = supersederOf(e)
+    if (by !== null) {
+      const target = byId.get(by)
+      const elsewhere = target !== undefined && reportable(target) && homeOf(target) !== homeOf(e)
+      if (!present.has(by) || elsewhere || supersededInCircle(e)) {
+        issues.push(issueAt('broken_link', e.id, by))
+      }
+    }
     if (e.tier === 'norm' && e.valid) {
       const h = e.header as unknown as NormHeader
       if (h.enforced_by !== undefined && 'checker' in h.enforced_by) {
@@ -273,9 +307,9 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
     )
   }
 
-  // 过期与孤页只看内部知识。
+  // 过期与孤页只看内部知识；被取代的不再要求核实，也不要求有人链接。
   for (const e of entries) {
-    if (e.tier !== 'internal' || !reportable(e)) continue
+    if (e.tier !== 'internal' || !reportable(e) || !isCurrent(e)) continue
     const type = e.header.type
     // 决策是当时的记录、笔记不要求核实，都不谈过期。
     if (type === 'project' || type === 'plan' || type === 'resource') {

@@ -8,6 +8,7 @@ import { type GitReadOptions, readFileAt } from '../kb/git-read.ts'
 import { classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
 import { validateKbFile } from '../kb/schema.ts'
 import { SKILL_FILE_NOTE } from '../kb/skills.ts'
+import { readSupersededFields } from '../kb/superseded.ts'
 import { fail, ok, type Result } from '../result.ts'
 import type { GetOutput, QueryOutput, SearchInput, SearchOutput } from '../schema/search.ts'
 import { type Database, openDatabase, type SqlValue } from '../sqlite.ts'
@@ -434,7 +435,8 @@ export async function getEntry(
   if (visibility && !scopesVisible(scopes, visibility)) return notFound
   const owner = ownerView(r)
   if (item.kind === 'attachment') return ok(attachmentOutput(item, owner))
-  return ok(entryOutput(item.entry, owner))
+  const superseded = await readSupersededFields(raindownPaths(home).brain, item.entry, r)
+  return ok(entryOutput(item.entry, owner, superseded))
 }
 
 /** 技能里的文件：正文原样给，附"Raindown 不执行这个文件"；文件位置、摘要与字节数只给本人。 */
@@ -454,12 +456,18 @@ function attachmentOutput(
   }
 }
 
-/** 一条可信条目：本人拿完整记录，其余读者拿公开视图。 */
-function entryOutput(e: TrustedEntry, owner: boolean): GetOutput {
+/** 一条可信条目：本人拿完整记录，其余读者拿公开视图；`superseded` 是按读者算好的取代标记。 */
+function entryOutput(
+  e: TrustedEntry,
+  owner: boolean,
+  superseded: Record<string, unknown> = {},
+): GetOutput {
   const record = { id: e.id, tier: e.tier, header: e.header, body: e.body }
   const view = publicView(record)
   const type = e.tier === 'internal' ? e.header.type : undefined
-  if (!owner) return { ...view, ...(type ? { type } : {}) }
+  if (!owner) {
+    return { ...view, fields: { ...view.fields, ...superseded }, ...(type ? { type } : {}) }
+  }
   const { title: _t, summary: _s, ...fields } = e.header as Record<string, unknown>
   return {
     id: e.id,
@@ -468,7 +476,7 @@ function entryOutput(e: TrustedEntry, owner: boolean): GetOutput {
     title: view.title,
     summary: view.summary,
     body: e.body,
-    fields,
+    fields: { ...fields, ...superseded },
     file: e.file,
     digest: e.digest,
     bytes: e.bytes,

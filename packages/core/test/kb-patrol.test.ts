@@ -737,3 +737,63 @@ test('原件出处要精确存在，不能用另一个带扩展名的文件替�
     shape(run({ 'internal/a.md': doc(project({ sources: ['raw/log'] })) }, ['raw/log.md'])),
   ).toEqual([['broken_link', 'internal/a', 'raw/log']])
 })
+
+describe('被取代的条目（add-knowledge-finding）', () => {
+  const by = (id: string) => ({ superseded_by: id })
+  const oldPlan = (over: Record<string, unknown> = {}) => doc(plan({ verified_on: null, ...over }))
+
+  test('核实日期为空、没人链接、写了合法取代的计划不报；去掉取代关系就报过期', () => {
+    const files = (over: Record<string, unknown>) => ({
+      'internal/p.md': hub('internal/new'),
+      'internal/new.md': doc(plan()),
+      'internal/old.md': oldPlan(over),
+    })
+    expect(run(files(by('internal/new')))).toEqual([])
+    expect(shape(run(files({})))).toEqual([['stale', 'internal/old', null]])
+  })
+
+  test('指向不存在的、另一个项目的报断链；全局写不写 ws/global 都算同一处', () => {
+    const files = {
+      'internal/a.md': doc(note(by('internal/nope'))),
+      'internal/b.md': doc(note({ workspace: 'ws/demo', ...by('internal/far') })),
+      'internal/c.md': doc(note(by('internal/far'))),
+      'internal/far.md': doc(note({ workspace: 'ws/global' })),
+    }
+    expect(shape(run(files))).toEqual([
+      ['broken_link', 'internal/a', 'internal/nope'],
+      ['broken_link', 'internal/b', 'internal/far'],
+    ])
+  })
+
+  test('连着取代不报；自己、两条互相、三条一圈都报，圈外指进来的不报', () => {
+    const chain = {
+      'internal/a.md': doc(note(by('internal/b'))),
+      'internal/b.md': doc(note(by('internal/c'))),
+      'internal/c.md': doc(note()),
+    }
+    expect(run(chain)).toEqual([])
+    expect(shape(run({ 'internal/a.md': doc(note(by('internal/a'))) }))).toEqual([
+      ['broken_link', 'internal/a', 'internal/a'],
+    ])
+    expect(
+      shape(
+        run({
+          ...chain,
+          'internal/c.md': doc(note(by('internal/a'))),
+          'internal/out.md': doc(note(by('internal/a'))),
+        }),
+      ),
+    ).toEqual([
+      ['broken_link', 'internal/a', 'internal/b'],
+      ['broken_link', 'internal/b', 'internal/c'],
+      ['broken_link', 'internal/c', 'internal/a'],
+    ])
+  })
+
+  test('目标格式错误时只报目标自己', () => {
+    const { summary: _s, ...bad } = note({ workspace: 'ws/other' })
+    expect(
+      shape(run({ 'internal/a.md': doc(note(by('internal/b'))), 'internal/b.md': doc(bad) })),
+    ).toEqual([['invalid', 'internal/b', null]])
+  })
+})
