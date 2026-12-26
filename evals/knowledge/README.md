@@ -22,10 +22,10 @@
   bun test packages/core/test/kb-finding-eval.test.ts
   ```
 
-- 手动跑评测脚本或给 bot 作答打分：
+- 手动跑检索评测（给 bot 作答打分亦由同一脚本提供）：
 
   ```sh
-  bun scripts/kb-eval.ts --brain evals/knowledge/brain --workspaces evals/knowledge/workspaces --questions evals/knowledge/questions.jsonl
+  bun scripts/kb-eval.ts search --brain evals/knowledge/brain --workspaces evals/knowledge/workspaces --questions evals/knowledge/questions.jsonl
   ```
 
 - 对本机真实知识库做只读评估时，也用同一个 `scripts/kb-eval.ts` 指向本机数据目录和本机题目文件；脚本只在临时目录建索引，不改动原数据目录。真实知识库的题目与结果只留在本机，**不要提交进仓库**。
