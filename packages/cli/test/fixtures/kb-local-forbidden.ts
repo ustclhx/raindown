@@ -5,7 +5,7 @@ import { plugin } from 'bun'
  * 角色会话测试的预加载替身（add-role-claims 8.4）：把会话进程里打开本地知识库的函数换成"一调用就失败"，
  * 并在 `KB_LOCAL_MARK` 指向的文件里记一笔。只在测试启动的子进程里用 `bun --preload` 加载。
  */
-const FUNCTIONS = ['syncIndex', 'searchIndex', 'queryIndex', 'getEntry'] as const
+const FUNCTIONS = ['searchIndex', 'queryIndex', 'getEntry'] as const
 
 plugin({
   name: 'kb-local-forbidden',

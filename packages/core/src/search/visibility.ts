@@ -83,36 +83,56 @@ const SEGMENT_START_RE = /^[ \t]*#/
 /** 文件头只承认 `# YYYY-MM-DD` 标题行。 */
 const JOURNAL_TITLE_RE = /^# \d{4}-\d{2}-\d{2}$/
 
-/**
- * 只保留可见的 journal 记录（正向选择）：按任何 `^##\s` 行切段，只保留首行严格匹配记录标题、且未标
- * workspace 或标了可见 workspace 的段；格式不规范的段（例如小时一位、多余空格、多余字段）一律丢弃。
- * 文件头（第一段之前）只保留 `# YYYY-MM-DD` 标题行。
- *
- * - 没有任何可见记录时返回空串：调用方据此把整个 journal 视为不可见（kb_get 返回 not_found）。
- * - 全部内容都被保留时返回原文，便于调用方判断是否需要重算摘要片段。
- */
-export function filterJournalBody(body: string, visibility: KbVisibility): string {
-  const lines = body.split('\n')
+/** 日志里的一段。`scope` 是它的归属：没标项目为空（全局），标题不规范的是 `['?']`，按项目过滤的读者都看不到。 */
+export interface JournalSegment {
+  text: string
+  scope: string[]
+  /** 记录标题里的时间；标题不规范的没有。 */
+  time: string | null
+}
+
+/** 无法判定的归属：永远不在任何可见集合里。 */
+export const UNKNOWN_SCOPE = '?'
+
+/** 把一天的日志切成文件头与各段：`kb_get` 的过滤与检索按记录入索引用的是同一个函数。 */
+export function splitJournal(body: string): { header: string[]; segments: JournalSegment[] } {
   const header: string[] = []
   const segments: string[][] = []
-  for (const line of lines) {
+  for (const line of body.split('\n')) {
     // 第一段之前的 `# YYYY-MM-DD` 是文件标题，不开始新段。
     if (segments.length === 0 && JOURNAL_TITLE_RE.test(line.replace(/\r$/, ''))) header.push(line)
     else if (SEGMENT_START_RE.test(line)) segments.push([line])
     else if (segments.length > 0) (segments[segments.length - 1] as string[]).push(line)
     else header.push(line)
   }
-  let changed = false
-  const kept: string[] = []
-  for (const seg of segments) {
-    const m = JOURNAL_HEADING_RE.exec((seg[0] as string).replace(/\r$/, ''))
-    const ws = m?.[3]
-    if (m && (ws === undefined || scopesVisible([ws], visibility))) kept.push(seg.join('\n'))
-    else changed = true
+  return {
+    header,
+    segments: segments.map((seg) => {
+      const m = JOURNAL_HEADING_RE.exec((seg[0] as string).replace(/\r$/, ''))
+      return {
+        text: seg.join('\n'),
+        scope: m === null ? [UNKNOWN_SCOPE] : m[3] ? [m[3]] : [],
+        time: m?.[1] ?? null,
+      }
+    }),
   }
+}
+
+/**
+ * 只保留可见的 journal 记录（正向选择）：只保留首行严格匹配记录标题、且未标 workspace 或标了可见 workspace
+ * 的段；格式不规范的段（例如小时一位、多余空格、多余字段）一律丢弃。
+ * 文件头（第一段之前）只保留 `# YYYY-MM-DD` 标题行。
+ *
+ * - 没有任何可见记录时返回空串：调用方据此把整个 journal 视为不可见（kb_get 返回 not_found）。
+ * - 全部内容都被保留时返回原文。
+ */
+export function filterJournalBody(body: string, visibility: KbVisibility): string {
+  const { header, segments } = splitJournal(body)
+  // 没标项目的记录总是可见，不看 `ws/global` 在不在范围里。
+  const kept = segments.filter((s) => s.scope.length === 0 || scopesVisible(s.scope, visibility))
   if (kept.length === 0) return ''
   const title = header.find((l) => JOURNAL_TITLE_RE.test(l.replace(/\r$/, '')))
-  if (header.some((l) => l.trim() !== '' && l !== title)) changed = true
-  if (!changed) return body
-  return [...(title ? [title, ''] : []), ...kept].join('\n')
+  const extra = header.some((l) => l.trim() !== '' && l !== title)
+  if (!extra && kept.length === segments.length) return body
+  return [...(title ? [title, ''] : []), ...kept.map((s) => s.text)].join('\n')
 }

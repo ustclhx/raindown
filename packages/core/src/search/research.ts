@@ -13,6 +13,8 @@ import { fail, ok, type Result } from '../result.ts'
 import { type KbGetResearch, type KbResearchSection, RESEARCH_DATA_HINT } from '../schema/search.ts'
 import type { Database, SqlValue } from '../sqlite.ts'
 import { localDate } from '../validate.ts'
+import { FIELD_WEIGHTS, type RankField, termFrequencies } from './rank.ts'
+import { insertTerms, rankStored, snippetOf, termsTableSql } from './stored.ts'
 import { syncTransaction } from './sync.ts'
 
 /**
@@ -33,12 +35,10 @@ export function resetResearchTables(db: Database): void {
     DROP TABLE IF EXISTS research_search;
     DROP TABLE IF EXISTS research_entries;
     CREATE TABLE research_entries (
-      id TEXT PRIMARY KEY, file TEXT NOT NULL, hash TEXT NOT NULL, workspace TEXT NOT NULL,
-      expires_on TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL
+      doc INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, file TEXT NOT NULL, hash TEXT NOT NULL,
+      workspace TEXT NOT NULL, expires_on TEXT NOT NULL, length INTEGER NOT NULL, parts TEXT NOT NULL
     );
-    CREATE VIRTUAL TABLE research_search USING fts5(
-      id UNINDEXED, title, summary, body, tokenize='trigram'
-    );
+    ${termsTableSql('research_search')}
   `)
 }
 
@@ -51,6 +51,13 @@ interface ResearchDoc {
   header: ResearchHeader
   body: string
 }
+
+/** 参与检索的三部分，按这个顺序存：标题、摘要、正文。 */
+const partsOf = (doc: ResearchDoc): [RankField, RankField, RankField] => [
+  { text: doc.header.title, weight: FIELD_WEIGHTS.title },
+  { text: doc.header.summary, weight: FIELD_WEIGHTS.summary },
+  { text: doc.body, weight: FIELD_WEIGHTS.body },
+]
 
 /** 只更新这次有资格读取的项目，未枚举的项目不删、不参与排序。 */
 async function syncResearch(home: string, db: Database, scope: string[] | null): Promise<void> {
@@ -68,7 +75,9 @@ async function syncResearch(home: string, db: Database, scope: string[] | null):
   syncTransaction(db, () => {
     const previous = new Map(
       (
-        db.prepare(`SELECT id, file, hash FROM research_entries${where}`).all(...(scope ?? [])) as {
+        db
+          .prepare(`SELECT name AS id, file, hash FROM research_entries${where}`)
+          .all(...(scope ?? [])) as {
           id: string
           file: string
           hash: string
@@ -76,36 +85,40 @@ async function syncResearch(home: string, db: Database, scope: string[] | null):
       ).map((e) => [e.id, e]),
     )
     const remove = (id: string) => {
-      db.prepare('DELETE FROM research_search WHERE id = ?').run(id)
-      db.prepare('DELETE FROM research_entries WHERE id = ?').run(id)
+      db.prepare(
+        'DELETE FROM research_search WHERE doc IN (SELECT doc FROM research_entries WHERE name = ?)',
+      ).run(id)
+      db.prepare('DELETE FROM research_entries WHERE name = ?').run(id)
     }
     for (const doc of docs) {
       const old = previous.get(doc.id)
       previous.delete(doc.id)
       if (old?.hash === doc.hash && old.file === doc.file) continue
       remove(doc.id)
-      db.prepare('INSERT INTO research_entries VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-        doc.id,
-        doc.file,
-        doc.hash,
-        doc.header.workspace,
-        doc.header.expires_on,
-        doc.header.title,
-        doc.header.summary,
-      )
-      db.prepare('INSERT INTO research_search (id, title, summary, body) VALUES (?, ?, ?, ?)').run(
-        doc.id,
-        doc.header.title,
-        doc.header.summary,
-        doc.body,
-      )
+      const parts = partsOf(doc)
+      const { tf, length } = termFrequencies(parts)
+      const { doc: key } = db
+        .prepare(
+          `INSERT INTO research_entries (name, file, hash, workspace, expires_on, length, parts)
+           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING doc`,
+        )
+        .get(
+          doc.id,
+          doc.file,
+          doc.hash,
+          doc.header.workspace,
+          doc.header.expires_on,
+          length,
+          JSON.stringify(parts),
+        ) as { doc: number }
+      insertTerms(db, 'research_search', key, tf)
     }
     for (const id of previous.keys()) remove(id)
   })
 }
 
-/** 没资格、没命中时的固定一节。 */
-const emptyResearchSection = (): KbResearchSection => ({
+/** 没资格、没命中、没写查询词时的固定一节。 */
+export const emptyResearchSection = (): KbResearchSection => ({
   hint: RESEARCH_DATA_HINT,
   items: [],
 })
@@ -117,17 +130,6 @@ function researchScope(reader: KbReader): string[] | null {
   if (reader.kind === 'user') return null
   if (reader.kind !== 'role') return []
   return reader.principal.workspaces.filter((w) => researchVisible(reader, w))
-}
-
-const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, '\\$&')}%`
-
-function excerpt(text: string, query: string): string {
-  const position = text.toLowerCase().indexOf(query.toLowerCase())
-  const start = Math.max(0, position - 40)
-  return `${start ? '…' : ''}${text
-    .slice(start, start + 160)
-    .replace(/\s+/g, ' ')
-    .trim()}${text.length > start + 160 ? '…' : ''}`
 }
 
 type Piece = {
@@ -159,42 +161,41 @@ export async function searchResearch(
   const scope = researchScope(readerOrLocal(reader))
   if (scope !== null && scope.length === 0) return emptyResearchSection()
   await syncResearch(home, db, scope)
-  const query = input.query.trim()
-  const short = Array.from(query).length < 3
-  const conditions: string[] = ['e.expires_on >= ?']
-  const params: SqlValue[] = [likePattern(query), likePattern(query), localDate(now)]
-  if (short) {
-    conditions.push(
-      "(s.title LIKE ? ESCAPE '\\' OR s.summary LIKE ? ESCAPE '\\' OR s.body LIKE ? ESCAPE '\\')",
-    )
-    params.push(...Array<SqlValue>(3).fill(likePattern(query)))
-  } else {
-    conditions.push('research_search MATCH ?')
-    params.push(`"${query.replaceAll('"', '""')}"`)
-  }
+  // 候选只有读者有资格、今天没过期的：别的项目和过期的不影响顺序。
+  const conditions = ['d.expires_on >= ?']
+  const params: SqlValue[] = [localDate(now)]
   if (scope !== null) {
-    conditions.push(`e.workspace IN (${scope.map(() => '?').join(', ')})`)
+    conditions.push(`d.workspace IN (${scope.map(() => '?').join(', ')})`)
     params.push(...scope)
   }
-  // 全库平均文档长度会随不可见项目变化。按命中字段排序，同分时按标识排序。
-  const rows = db
-    .prepare(`
-      SELECT e.id, e.workspace, e.expires_on, e.title, e.summary, s.body,
-        CASE WHEN e.title LIKE ? ESCAPE '\\' THEN 3 WHEN e.summary LIKE ? ESCAPE '\\' THEN 2 ELSE 1 END AS score,
-        ${short ? "''" : "snippet(research_search, -1, '', '', '…', 40)"} AS snippet
-      FROM research_search s JOIN research_entries e ON e.id = s.id
-      WHERE ${conditions.join(' AND ')}
-      ORDER BY score DESC, e.id LIMIT ?
-    `)
-    .all(...params, input.limit) as {
-    id: string
-    workspace: string
-    expires_on: string
-    title: string
-    summary: string
-    body: string
-    snippet: string
-  }[]
+  const { rows, needles } = db.transaction(() => {
+    const ranked = rankStored(db, input.query, {
+      docs: 'research_entries',
+      terms: 'research_search',
+      where: conditions.join(' AND '),
+      params,
+    })
+    const read = db.prepare(
+      'SELECT name AS id, workspace, expires_on, parts FROM research_entries WHERE doc = ?',
+    )
+    return {
+      needles: ranked.needles,
+      rows: ranked.hits.slice(0, input.limit).map((h) => {
+        const { parts, ...row } = read.get(h.doc) as {
+          id: string
+          workspace: string
+          expires_on: string
+          parts: string
+        }
+        const [title, summary, body] = (JSON.parse(parts) as RankField[]).map((p) => p.text) as [
+          string,
+          string,
+          string,
+        ]
+        return { ...row, title, summary, body }
+      }),
+    }
+  })
   if (rows.length === 0) return emptyResearchSection()
   const data = fence(
     rows.flatMap((r, item) => [
@@ -203,7 +204,7 @@ export async function searchResearch(
       {
         item,
         field: 'snippet' as const,
-        text: short ? excerpt(r.body, query) : r.snippet.replace(/\s+/g, ' ').trim(),
+        text: snippetOf([r.body, r.summary, r.title], needles),
       },
     ]),
   )

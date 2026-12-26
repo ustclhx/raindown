@@ -452,7 +452,8 @@ describe('在演示目录跑：三个单次动作单独就能用', () => {
     const known = id as string
 
     const plain = await d.cli('kb', 'search', '演示调研')
-    expect(plain.doc.data.results).toEqual([])
+    expect(plain.text).not.toContain(known)
+    expect('research' in plain.doc.data).toBe(false)
     const withResearch = await d.cli('kb', 'search', '演示调研', '--research')
     expect(withResearch.doc.data.research.items.map((i: Json) => i.id)).toEqual([known])
     expect(withResearch.text).toContain('外部调研（未核实）')

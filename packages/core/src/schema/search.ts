@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { INTERNAL_TYPES } from '../kb/schema.ts'
+import { DECISION_STATUSES, INTERNAL_TYPES } from '../kb/schema.ts'
 import { SKILL_FILE_NOTE } from '../kb/skills.ts'
 import { taskId } from '../ledger/common.ts'
 import { kbOutcomeView } from '../ledger/outcome-protocol.ts'
@@ -10,6 +10,7 @@ import { kbOutcomeView } from '../ledger/outcome-protocol.ts'
  */
 export const KB_QUERY_MAX = 500
 export const KB_LIMIT_MAX = 100
+export const KB_LIMIT_DEFAULT = 5
 export const KB_ID_MAX = 512
 export const KB_FILTERS_MAX = 20
 /** 检索与读取结果里的级：可信三级，另加工作日志（不是条目，派工令牌与本人能读）。 */
@@ -31,8 +32,20 @@ const kbEntryIdParam = z
   .describe('条目标识：相对 brain/ 的路径，不含 .md')
 
 export const kbSearchInput = z.object({
-  query: z.string().trim().min(1).max(KB_QUERY_MAX).describe('检索短语'),
-  limit: z.number().int().positive().max(KB_LIMIT_MAX).default(20).describe('最多返回的条目数'),
+  query: z
+    .string()
+    .trim()
+    .min(1)
+    .max(KB_QUERY_MAX)
+    .optional()
+    .describe('要找的词或一句话；不写就返回知识目录'),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .max(KB_LIMIT_MAX)
+    .default(KB_LIMIT_DEFAULT)
+    .describe('最多返回的条目数'),
   tier: z.enum(['norm', 'internal', 'skill']).optional().describe('只检索这一级'),
   type: z.enum(INTERNAL_TYPES).optional().describe('只检索这一种内部知识'),
   includeJournal: z.boolean().default(true).describe('是否包含工作日志'),
@@ -97,8 +110,36 @@ export const kbResearchSection = z
   .meta({ description: '外部调研（未核实）：只在请求带 research: true 时出现' })
 export type KbResearchSection = z.infer<typeof kbResearchSection>
 
+/** 搜空时的说明（add-knowledge-finding design D3）：只说可信的知识，不说外部调研。 */
+export const KB_NOT_FOUND_NOTE =
+  '可信的知识里没有找到。下面是目录；目录里也没有对得上的，就如实说没有找到，不要猜'
+
+/** 知识目录最多多少字节（整个 `catalogue` 编码成 JSON 之后）。 */
+export const KB_CATALOGUE_MAX_BYTES = 8 * 1024
+
+const kbCatalogue = z
+  .strictObject({
+    text: z.string().meta({ description: '一行一条：标识和标题，按项目分组' }),
+    omitted: z.number().int().nonnegative().meta({ description: '没列出的条数' }),
+    hint: z.string().optional().meta({ description: '没列全时：还有几条、怎么找' }),
+  })
+  .meta({ description: '知识目录：没有写 query，或没有找到时给' })
+export type KbCatalogue = z.infer<typeof kbCatalogue>
+
 export const kbSearchOutput = z.object({
-  results: z.array(entrySummary.extend({ snippet: z.string(), score: z.number() })),
+  results: z.array(
+    entrySummary.extend({
+      snippet: z.string(),
+      score: z.number(),
+      verified_on: z.string().nullable().optional().meta({
+        description: '最近一次核实的日期，没核实过是空；没有这个字段的种类不带',
+      }),
+      stale: z.boolean().optional().meta({ description: '该重新核实了' }),
+      status: z.enum(DECISION_STATUSES).optional().meta({ description: '决策的状态' }),
+    }),
+  ),
+  note: z.literal(KB_NOT_FOUND_NOTE).optional().meta({ description: '没有找到时的说明' }),
+  catalogue: kbCatalogue.optional(),
   research: kbResearchSection.optional(),
 })
 /**
@@ -113,6 +154,7 @@ const kbGetTrusted = z.object({
   summary: z.string(),
   body: z.string(),
   fields: z.record(z.string(), z.unknown()),
+  stale: z.boolean().optional().meta({ description: '该重新核实了；只有带核实日期的条目才有' }),
   file: z.string().optional(),
   digest: z.string().optional(),
   bytes: z.number().optional(),
@@ -137,7 +179,13 @@ export const kbGetResearch = z.strictObject({
 })
 export type KbGetResearch = z.infer<typeof kbGetResearch>
 export const kbGetOutput = z.union([kbGetTrusted, kbGetResearch])
-export const kbQueryOutput = z.object({ results: z.array(entrySummary) })
+export const kbQueryOutput = z.object({
+  results: z.array(
+    entrySummary.extend({
+      superseded: z.literal(true).optional().meta({ description: '已被取代' }),
+    }),
+  ),
+})
 
 export type SearchInput = z.input<typeof kbSearchInput>
 export type SearchOutput = z.infer<typeof kbSearchOutput>

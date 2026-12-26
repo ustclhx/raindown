@@ -44,7 +44,9 @@ export function commandFromOperation(op: Operation<never, unknown>): Command<unk
     ...positional.map((p, i) =>
       i === positional.length - 1 && fieldKind(shape[p] as z.ZodType) === 'array'
         ? `<${p}...>`
-        : `<${p}>`,
+        : (shape[p] as z.ZodType).safeParse(undefined).success
+          ? `[${p}]`
+          : `<${p}>`,
     ),
   ].join(' ')
   // 能从文件读输入的操作：帮助里同时列出文件写法，并说明两种写法不能混用。

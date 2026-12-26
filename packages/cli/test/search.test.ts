@@ -73,6 +73,18 @@ describe('检索操作的 CLI 等价性', () => {
     expect(agentHasRaw).toBe(false)
   })
 
+  test('不写词就列出目录；帮助里写明词可以不写', async () => {
+    const r = await runCli(['kb', 'search'], commands)
+    expect(r.exitCode).toBe(0)
+    expect(r.stdout).toContain('internal/east 干支日')
+    const json = await runCli(['kb', 'search', '--json'], commands)
+    expect(JSON.parse(json.stdout).data.catalogue.omitted).toBe(0)
+    const help = await runCli(['kb', 'search', '--help'], commands)
+    expect(help.stdout).toContain('kb search [query]')
+    const missing = await runCli(['kb', 'search', '火星基地'], commands)
+    expect(missing.stdout).toContain('可信的知识里没有找到')
+  })
+
   test('缺失条目退出 1，非法过滤条件和输入退出 2', async () => {
     const missing = await runCli(['kb', 'get', 'missing', '--json'], commands)
     expect(missing.exitCode).toBe(1)
@@ -80,7 +92,10 @@ describe('检索操作的 CLI 等价性', () => {
     const invalid = await runCli(['kb', 'query', 'type', '--json'], commands)
     expect(invalid.exitCode).toBe(2)
     expect(JSON.parse(invalid.stdout).error.code).toBe('invalid_filter')
-    for (const args of [[], ['干支日', '--limit', '0'], ['干支日', '--limit', 'bad']]) {
+    for (const args of [
+      ['干支日', '--limit', '0'],
+      ['干支日', '--limit', 'bad'],
+    ]) {
       expect((await runCli(['kb', 'search', ...args, '--json'], commands)).exitCode).toBe(2)
     }
   })

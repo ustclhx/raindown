@@ -5,7 +5,7 @@ import { initRaindownHome } from '../src/init.ts'
 import { kbGetOp, kbQueryOp, kbSearchOp } from '../src/ops/search.ts'
 import type { Result } from '../src/result.ts'
 import { kbGetOutput, kbQueryOutput, kbSearchOutput } from '../src/schema/search.ts'
-import { syncIndex } from '../src/search/index-db.ts'
+import { searchIndex } from '../src/search/index-db.ts'
 import { openDatabase } from '../src/sqlite.ts'
 import { internalHeaderOf, tempHome, writeKbFile, writeText } from './helpers.ts'
 
@@ -66,7 +66,7 @@ describe('检索、读取与结构化查询', () => {
     rmSync(dirname(home), { recursive: true, force: true })
   })
 
-  test('中文检索：三字 trigram 与两字 LIKE 都返回完整摘要和匹配片段', async () => {
+  test('中文检索：三个字与两个字都返回完整摘要和匹配片段', async () => {
     for (const term of ['干支日', '域名']) {
       const results = await search(term)
       expect(results.map((r) => r.id)).toEqual(['internal/east'])
@@ -149,6 +149,7 @@ describe('检索、读取与结构化查询', () => {
         sources: ['docs/east.md', 'docs/east-zh.md'],
         verified_on: '2026-12-01',
       },
+      stale: false,
     })
     expect(kbGetOutput.safeParse(entry).success).toBe(true)
     const owner = data(
@@ -242,7 +243,7 @@ describe('检索、读取与结构化查询', () => {
     expect((await search('部署完成')).map((r) => r.id)).toEqual([])
   })
 
-  test('FTS 操作符和 LIKE 通配符全部作为字面短语，不报错也不扩大结果', async () => {
+  test('检索语法的操作符和通配符都当普通文字，不报错也不扩大结果', async () => {
     writeEntry(
       home,
       'internal/literal',
@@ -253,8 +254,12 @@ describe('检索、读取与结构化查询', () => {
       const output = data(await kbSearchOp.run({ query: term, type: 'note' }, context()))
       expect(output.results.map((r) => r.id)).toEqual(['internal/literal'])
     }
-    expect(await search('干支日 OR 未收录')).toEqual([])
-    for (const term of ['"""', '***', 'OR*', 'NEAR(a b)']) {
+    // OR 不是操作符，只是一个词：三个词都有的排在前面。
+    expect((await search('干支日 OR 未收录')).map((r) => r.id)).toEqual([
+      'internal/literal',
+      'internal/east',
+    ])
+    for (const term of ['"""', '***', 'NEAR(未收录)']) {
       expect(await search(term)).toEqual([])
     }
   })
@@ -270,7 +275,7 @@ describe('检索、读取与结构化查询', () => {
   })
 
   test('未初始化时返回 not_initialized', async () => {
-    expect(await syncIndex(join(home, 'missing'))).toMatchObject({
+    expect(await searchIndex(join(home, 'missing'), { query: '干支日' })).toMatchObject({
       ok: false,
       error: { code: 'not_initialized' },
     })

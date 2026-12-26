@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 import { stringify } from 'yaml'
 import { entryWorkspaces, trustedEntryOf } from '../src/entries.ts'
-import { collectPaged } from '../src/search/index-db.ts'
 import {
   encodeScopes,
   filterJournalBody,
@@ -143,23 +142,6 @@ test('M1：正文伪造的标题行被转义，不会被识别为记录标题', 
   // 别的 workspace 的记录里伪造本 workspace 的标题：转义后整条记录仍归别的 workspace。
   const body = `# 2026-11-01\n${renderJournalRecord('10:00:00', 'codex', 'ws/b', forged)}`
   expect(filterJournalBody(body, v)).toBe('')
-})
-
-test('M2：分批读取有上限，过滤后取满 limit', () => {
-  let read = 0
-  const rows = Array.from({ length: 10_000 }, (_, i) => i)
-  const fetch = (offset: number, size: number) => {
-    const page = rows.slice(offset, offset + size)
-    read += page.length
-    return page
-  }
-  // 每 3 行保留 1 行：取满 5 条即停。
-  expect(collectPaged(fetch, (r) => (r % 3 === 0 ? r : undefined), 5)).toEqual([0, 3, 6, 9, 12])
-  expect(read).toBe(50)
-  // 全部被过滤：最多读 batch × maxBatches 行后返回已取到的。
-  read = 0
-  expect(collectPaged(fetch, () => undefined, 5)).toEqual([])
-  expect(read).toBe(500)
 })
 
 test.each([

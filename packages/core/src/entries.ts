@@ -124,6 +124,16 @@ async function lstatType(abs: string): Promise<FsNodeType | null> {
   }
 }
 
+/** 读到一半文件没了就是 null；别的错误照常抛出。 */
+async function unlessGone<T>(reading: Promise<T>): Promise<T | null> {
+  try {
+    return await reading
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw err
+  }
+}
+
 /** 目录里有 `.git`（嵌套仓库）。 */
 const hasGitMarker = async (dir: string): Promise<boolean> =>
   (await lstatType(join(dir, '.git'))) !== null
@@ -193,7 +203,11 @@ export async function scanBrain(brainDir: string): Promise<Result<BrainScan>> {
   const tierFiles: { path: string; type: FsNodeType; executable: boolean }[] = []
 
   async function walk(abs: string, rel: string, inTier: boolean): Promise<void> {
-    const items = (await readdir(abs, { withFileTypes: true })).sort((a, b) => cmp(a.name, b.name))
+    // 扫描途中被删掉的目录、文件当作不存在；`brain/` 自己没了照常报错。
+    const listed = readdir(abs, { withFileTypes: true })
+    const items = (rel === '' ? await listed : ((await unlessGone(listed)) ?? [])).sort((a, b) =>
+      cmp(a.name, b.name),
+    )
     for (const item of items) {
       const name = item.name
       const path = rel === '' ? name : `${rel}/${name}`
@@ -220,7 +234,11 @@ export async function scanBrain(brainDir: string): Promise<Result<BrainScan>> {
       }
       if (tier) {
         let executable = false
-        if (type === 'file') executable = ((await lstat(join(abs, name))).mode & 0o111) !== 0
+        if (type === 'file') {
+          const stat = await unlessGone(lstat(join(abs, name)))
+          if (stat === null) continue
+          executable = (stat.mode & 0o111) !== 0
+        }
         tierFiles.push({ path, type, executable })
       } else if (name.endsWith('.md')) {
         legacy.push({ path, type })
@@ -232,6 +250,7 @@ export async function scanBrain(brainDir: string): Promise<Result<BrainScan>> {
   const entries: TrustedEntry[] = []
   const invalid: InvalidEntry[] = []
   const executable = new Set<string>()
+  const gone = new Set<string>()
   const attachmentsRaw: SkillAttachment[] = []
   const classified = tierFiles.map((f) => ({ f, p: classifyBrainPath(f.path) as BrainPath }))
   /** 每个技能文件夹的文件数（含名字不合规的附件）。 */
@@ -264,8 +283,12 @@ export async function scanBrain(brainDir: string): Promise<Result<BrainScan>> {
       })
       continue
     }
-    const bytes = new Uint8Array(await readFile(join(brainDir, f.path)))
-    const r = trustedEntryOf(f.path, bytes)
+    const bytes = await unlessGone(readFile(join(brainDir, f.path)))
+    if (bytes === null) {
+      gone.add(p.id)
+      continue
+    }
+    const r = trustedEntryOf(f.path, new Uint8Array(bytes))
     if (!r.ok) {
       invalid.push({ id: p.id, path: f.path, issues: r.issues })
       continue
@@ -282,7 +305,9 @@ export async function scanBrain(brainDir: string): Promise<Result<BrainScan>> {
   }
   // 附件只有在同一文件夹有 SKILL.md 时才算技能里的文件（入口不合法时它也不可读）；否则按旧格式文件计（与巡检一致）。
   const rootFiles = new Set(
-    classified.flatMap(({ f, p }) => (p.kind === 'skill' && f.type === 'file' ? [p.id] : [])),
+    classified.flatMap(({ f, p }) =>
+      p.kind === 'skill' && f.type === 'file' && !gone.has(p.id) ? [p.id] : [],
+    ),
   )
   const attachments: SkillAttachment[] = []
   for (const a of attachmentsRaw) {
@@ -438,7 +463,7 @@ export async function listResearchFiles(
   )
     return out
   async function walk(abs: string, rel: string) {
-    for (const item of await readdir(abs, { withFileTypes: true })) {
+    for (const item of (await unlessGone(readdir(abs, { withFileTypes: true }))) ?? []) {
       if (scope && rel === TIER_DIRS.research && !scope.includes(`ws/${item.name}`)) continue
       if (scope !== undefined && rel !== TIER_DIRS.research && item.isDirectory()) continue
       const path = `${rel}/${item.name}`

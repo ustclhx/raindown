@@ -197,6 +197,8 @@ describe('令牌种类', () => {
   })
 })
 
+const noScore = (results: readonly object[]) => results.map((r) => ({ ...r, score: undefined }))
+
 describe('可见范围', () => {
   test('search：只返回本 workspace 与 global；结果与不过滤的同一实现在可见条目上一致', async () => {
     const { status, doc } = await call('/v1/kb/search', { query: '干支日' })
@@ -206,10 +208,10 @@ describe('可见范围', () => {
     )
     const full = await searchIndex(home, { query: '干支日' })
     if (!full.ok) throw new Error(full.error.message)
-    // 没有被过滤的条目与 CLI（同一实现、不带可见范围）完全相同，顺序也相同。
+    // 没有被过滤的条目与 CLI（同一实现、不带可见范围）相同，顺序也相同；分数只按各自看得到的内容算，不比。
     const visible = new Set(['internal/ganzhi', 'internal/repos/res'])
-    expect(doc.data.results.filter((r) => visible.has(r.id))).toEqual(
-      full.data.results.filter((r) => visible.has(r.id)),
+    expect(noScore(doc.data.results.filter((r) => visible.has(r.id)))).toEqual(
+      noScore(full.data.results.filter((r) => visible.has(r.id))),
     )
     // 别的 workspace 的令牌看到另一半。
     const other = await call('/v1/kb/search', { query: '干支日' }, TASK_XUANXUE)
@@ -342,8 +344,8 @@ describe('检索在大量别的 workspace 条目时（M2）', () => {
       expect(doc.data.results).toHaveLength(25)
       const full = await searchIndex(bulk, { query, limit: 1000 })
       if (!full.ok) throw new Error(full.error.message)
-      expect(doc.data.results as unknown).toEqual(
-        full.data.results.filter((r) => r.id.startsWith('internal/own-')).slice(0, 25),
+      expect(noScore(doc.data.results)).toEqual(
+        noScore(full.data.results.filter((r) => r.id.startsWith('internal/own-')).slice(0, 25)),
       )
     }
   })

@@ -37,6 +37,21 @@ export type PatrolKind = (typeof PATROL_KINDS)[number]
 /** 缺省的"过期"天数：核实日期早于这么多天前算过期。 */
 export const DEFAULT_PATROL_STALE_DAYS = 90
 
+/**
+ * 内部知识该重新核实了：没核实过，或核实日期太早。决策是当时的记录、笔记不要求核实，都不谈过期。
+ * 巡检、检索与 `kb_get` 用同一条；被取代的由调用方先去掉。
+ */
+export function isStale(
+  header: { type?: unknown; verified_on?: unknown },
+  today: string,
+  staleDays: number = DEFAULT_PATROL_STALE_DAYS,
+): boolean {
+  if (header.type !== 'project' && header.type !== 'plan' && header.type !== 'resource')
+    return false
+  const v = header.verified_on
+  return !isDate(v) || dayNumber(today) - dayNumber(v) > staleDays
+}
+
 /** 快照里的一个文件。 */
 export interface PatrolFile {
   /** 相对 `brain/` 的路径。 */
@@ -311,12 +326,7 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
   for (const e of entries) {
     if (e.tier !== 'internal' || !reportable(e) || !isCurrent(e)) continue
     const type = e.header.type
-    // 决策是当时的记录、笔记不要求核实，都不谈过期。
-    if (type === 'project' || type === 'plan' || type === 'resource') {
-      const v = e.header.verified_on
-      const stale = !isDate(v) || today - dayNumber(v) > staleDays
-      if (stale) issues.push(issueAt('stale', e.id))
-    }
+    if (isStale(e.header, registry.today, staleDays)) issues.push(issueAt('stale', e.id))
     if ((type === 'plan' || type === 'resource' || type === 'decision') && !inbound.has(e.id)) {
       issues.push(issueAt('orphan', e.id))
     }
