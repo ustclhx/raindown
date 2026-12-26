@@ -258,7 +258,12 @@ export interface SuggestionApproval {
 export interface DeliveryService {
   createTask(body: unknown, opts: CreateDeliveryOptions): Promise<Result<CreateTaskData>>
   claimTask(id: string, body: unknown, opts: { caller: Caller }): Result<ClaimTaskData>
-  report(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<DeliveryReportData>>
+  /** `confirm`：读完结果单写到的知识条目、写入之前，再核一次交的人权限没变；不通过就不收。 */
+  report(
+    id: string,
+    body: unknown,
+    opts: { caller: Caller; confirm?: () => Promise<Result<null>> },
+  ): Promise<Result<DeliveryReportData>>
   acceptTask(id: string, body: unknown, opts: { caller: Caller }): Result<DecideTaskData>
   /** 退回待验收的结果单；或退回已自动完成的、撤回在平台上签收的任务（重新排队，指回交这一版的角色）。 */
   returnTask(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<DecideTaskData>>
@@ -2085,7 +2090,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             ...(parsed.data.problems ?? []).flatMap((p) => (p.id === undefined ? [] : [p.id])),
           ]
       const entries = await readableEntryIds(o.home, ids, kbReaderOf(opts.caller))
-      return hide(service.report(id, body, { ...opts, entries }))
+      if (ids.length > 0 && opts.confirm) {
+        const same = await opts.confirm()
+        if (!same.ok) return same
+      }
+      return hide(service.report(id, body, { caller: opts.caller, entries }))
     },
     acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
     returnTask: async (id, body, opts) => hide(await service.returnTask(id, body, opts)),

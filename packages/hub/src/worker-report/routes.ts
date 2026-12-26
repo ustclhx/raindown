@@ -24,7 +24,7 @@ import { actorPolicy, type DeliveryService } from '../delivery/service.ts'
 import { respond } from '../ledger/routes.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { prCommentItem, prCommentItemId } from '../pr/comment-item.ts'
-import { callerFrom, currentCaller } from '../principals/caller.ts'
+import { callerFrom, confirmRoleRead, currentCaller } from '../principals/caller.ts'
 import { readLimitedJson } from '../server/body.ts'
 
 const execFileAsync = promisify(execFile)
@@ -152,9 +152,18 @@ export function createWorkerReportRoutes({
         // 按它与最新任务再判一次可见与领取（门口的判定不是写入许可）。
         const fresh = await currentCaller(c)
         if (!fresh.ok) return respond(c, fresh, deliveryReportData)
+        const caller = fresh.data
         return respond(
           c,
-          await delivery.report(id, body.data, { caller: fresh.data }),
+          await delivery.report(id, body.data, {
+            caller,
+            ...(caller.kind === 'role'
+              ? {
+                  confirm: () =>
+                    confirmRoleRead(c, caller.principal, '交结果期间角色权限变了，请重新提交'),
+                }
+              : {}),
+          }),
           deliveryReportData,
         )
       }

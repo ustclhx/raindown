@@ -23,6 +23,16 @@ afterEach(async () => {
   for (const e of envs.splice(0)) await e.cleanup()
 })
 
+/** 两个都能进的角色收回一个项目，别的不变。 */
+const narrowBot = (e: Env) =>
+  writePrincipal(e.home, 'bot', {
+    name: '自动评审',
+    kind: 'automated',
+    workspaces: [WS],
+    can: ['task_create'],
+    claim_minutes: 60,
+  })
+
 /** 时钟不走：同样的步骤得到只有编号不同的账本。 */
 async function setup(afterPrincipalRead?: () => Promise<void>) {
   const clock = stepClock(undefined, 0)
@@ -192,20 +202,44 @@ describe('交的时候', () => {
 })
 
 describe('读的时候', () => {
+  test('交的途中权限变窄：请重新提交，账本没有新事件；再交时看不到的那条被指出来', async () => {
+    let e!: Env
+    let reads = 0
+    e = await setup(async () => {
+      // 第 1 次是认证，第 2 次是读完请求体之后；之后才读条目。
+      if (reads > 0 && ++reads === 3) narrowBot(e)
+    })
+    const t = await take(e)
+    const seq = e.store.seq()
+    reads = 1
+    const during = await hand(e, t, { knowledge: { used: [HIDDEN] } })
+    expect(during.body.error).toMatchObject({
+      code: 'role_unavailable',
+      message: '交结果期间角色权限变了，请重新提交',
+    })
+    const again = await hand(e, t, { knowledge: { used: [HIDDEN] } })
+    expect([again.status, again.body.error.code]).toEqual([422, 'submission_rejected'])
+    expect(e.store.seq()).toBe(seq)
+    expect((await hand(e, t, { knowledge: { used: [A] } })).status).toBe(200)
+  })
+
   test('读历史的途中权限变窄：按旧权限取到的不给出', async () => {
     let e!: Env
     let narrow = false
     e = await setup(async () => {
       if (!narrow) return
       narrow = false
-      writePrincipal(e.home, 'bot', { workspaces: [WS] })
+      narrowBot(e)
     })
     const t = await take(e)
     await hand(e, t, { knowledge: { used: [HIDDEN] } })
     expect(await history(e, t.id, BOTH)).toContain(HIDDEN)
     narrow = true
     const during = await e.roleCall(BOTH, 'GET', `/v1/tasks/${t.id}?section=history`)
-    expect(during.body.ok).toBe(false)
+    expect(during.body.error).toMatchObject({
+      code: 'role_unavailable',
+      message: '读取期间角色权限变了，请重新读取',
+    })
     expect(during.text).not.toContain(HIDDEN)
   })
 
@@ -227,13 +261,7 @@ describe('读的时候', () => {
     for (const s of [A, '导出步骤旧了']) expect(one).toContain(s)
     for (const s of [HIDDEN, '别的项目那条不对']) expect(one).not.toContain(s)
     // 两个都能进的角色收回一个项目之后，和只能进一个的看到一样多。
-    writePrincipal(e.home, 'bot', {
-      name: '自动评审',
-      kind: 'automated',
-      workspaces: [WS],
-      can: ['task_create'],
-      claim_minutes: 60,
-    })
+    narrowBot(e)
     expect(await history(e, t.id, BOTH)).toBe(one)
   })
 

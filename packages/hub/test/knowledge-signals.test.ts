@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { renameSync } from 'node:fs'
+import { renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   git,
@@ -13,7 +13,8 @@ import { fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
 import { createAutomation } from '../src/automation/index.ts'
 import { sweepExpiredClaims } from '../src/delivery/expiry.ts'
-import { SIGNAL_TEXT_MAX_BYTES } from '../src/kb/signals.ts'
+import { recordMissed } from '../src/kb/missed.ts'
+import { knowledgeSignals, readSignalView, SIGNAL_TEXT_MAX_BYTES } from '../src/kb/signals.ts'
 import { createTrialService } from '../src/principals/trial.ts'
 import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
 import {
@@ -82,9 +83,14 @@ afterEach(async () => {
   for (const e of envs.splice(0)) await e.cleanup()
 })
 
-async function setup() {
+async function setup(afterPrincipalRead?: () => Promise<void>) {
   const clock = stepClock(T0, 0)
-  const e = await deliveryEnv({ roles: true, clock, extraRoles: ROLES })
+  const e = await deliveryEnv({
+    roles: true,
+    clock,
+    extraRoles: ROLES,
+    ...(afterPrincipalRead ? { afterPrincipalRead } : {}),
+  })
   envs.push(e)
   const automation = () =>
     createAutomation({
@@ -248,6 +254,48 @@ describe('搜不到', () => {
     expect(e.of('kb.missed')).toHaveLength(1)
   })
 
+  test('检索的途中角色变了：范围变宽、加了线索规则都不记，只改名字照记', async () => {
+    let e!: S
+    let change: Record<string, unknown> | null = null
+    e = await setup(async () => {
+      const next = change
+      change = null
+      if (next) writePrincipal(e.home, 'one', next)
+    })
+    const search = async (query: string, next: Record<string, unknown>) => {
+      writePrincipal(e.home, 'one', ROLES.one.file)
+      change = next
+      expect((await e.search(ONE, query)).status).toBe(200)
+      expect(change).toBeNull()
+      return e.of('kb.missed').length
+    }
+    expect(await search('第一句', role('变宽', [WS, OTHER_WS]))).toBe(0)
+    expect(await search('第二句', role('换了项目', [OTHER_WS]))).toBe(0)
+    expect(await search('第三句', { ...ROLES.one.file, automation: [RULE] })).toBe(0)
+    expect(await search('第四句', role('只改名字', [WS, GLOBAL]))).toBe(1)
+  })
+
+  test('没有筛选又一条结果都没有：不再看第二次；带筛选的要再看一次', async () => {
+    const e = await setup()
+    const missed = async (input: Record<string, unknown>) => {
+      const before = e.of('kb.missed').length
+      const query = `没人写过的事 ${JSON.stringify(input)}`
+      const who = { task: (await e.create()).id }
+      await recordMissed(
+        // 数据目录不存在：再看一次就会失败，记不下来。
+        { home: join(e.home, 'gone'), ledger: e.store, at: T0, recheck: async () => who },
+        who,
+        { kind: 'task', workspace: WS },
+        { query, limit: 5, includeJournal: true, ...input },
+        { results: [] } as never,
+      )
+      return e.of('kb.missed').length - before
+    }
+    expect(await missed({})).toBe(1)
+    expect(await missed({ tier: 'norm' })).toBe(0)
+    expect(await missed({ type: 'note' })).toBe(0)
+  })
+
   test('查询里的密钥先换掉再截到 200 字', async () => {
     const e = await setup()
     await e.search(ONE, `${REGISTERED} ${'问'.repeat(300)}`)
@@ -324,25 +372,45 @@ describe('从任务来的线索', () => {
     expect(context[0]).toContain(auto.id)
   })
 
-  test('报上来的问题：每个问题一条，不写是哪一条知识；整理员看不到的那条不算', async () => {
+  test('报上来的问题：整理员看得到的每个一条，写进任务的话和没有那条看不到的时一样', async () => {
     const e = await setup()
     put(e, 'internal/refund.md', note('退款怎么处理'))
     put(e, 'internal/elsewhere.md', note('别的项目的安排', { workspace: OTHER_WS }))
     await commitBrain(e)
-    const t = await handedIn(e, {
-      by: SEVERAL,
-      knowledge: {
-        problems: [
-          { kind: 'outdated', id: 'internal/refund', note: '期限改成 14 天了' },
-          { kind: 'wrong', id: 'internal/elsewhere', note: '别的项目那条不对' },
-          { kind: 'missing', note: '没有写发票' },
-        ],
-      },
+    const first = { kind: 'outdated', id: 'internal/refund', note: '期限改成 14 天了' }
+    const hidden = { kind: 'wrong', id: 'internal/elsewhere', note: '别的项目那条不对' }
+    const last = { kind: 'missing', note: '没有写发票' }
+    const lines = async (problems: unknown[]) => {
+      const t = await handedIn(e, { by: SEVERAL, knowledge: { problems } })
+      const task = await e.fire()
+      const history = await e.roleCall(KEEPER, 'GET', `/v1/tasks/${t.id}?section=history`)
+      for (const x of ['14 天', '没有写发票']) expect(history.text).toContain(x)
+      expect(history.text).not.toContain('别的项目那条不对')
+      await e.nextDay(task)
+      for (const c of task?.context ?? []) expect(c).toContain(`任务 ${t.id} 的结果单 ${t.sub}`)
+      return task?.context.map((c) => c.replaceAll(t.id, '任务').replaceAll(t.sub, '单'))
+    }
+    const without = await lines([first, last])
+    expect(without).toHaveLength(2)
+    expect(await lines([first, hidden, last])).toEqual(without)
+    expect(without?.join()).not.toMatch(/internal\/|14 天|发票|第/)
+  })
+
+  test('技能里的文件：删掉之后报它的问题不派，放回来再派', async () => {
+    const e = await setup()
+    const skill = `---\nname: hello\ndescription: 打招呼\nmetadata:\n  workspace: ${WS}\n---\n用法\n`
+    put(e, 'skills/hello/SKILL.md', skill)
+    put(e, 'skills/hello/a.txt', '怎么问好\n')
+    await commitBrain(e)
+    await handedIn(e, {
+      knowledge: { problems: [{ kind: 'wrong', id: 'skills/hello/a.txt', note: '写反了' }] },
     })
-    const context = (await e.fire())?.context ?? []
-    expect(context.map((c) => /第 (\d) 个/.exec(c)?.[1])).toEqual(['1', '3'])
-    for (const c of context) expect(c).toContain(`任务 ${t.id} 的结果单 ${t.sub}`)
-    expect(context.join()).not.toMatch(/internal\/|14 天|发票/)
+    rmSync(join(brainOf(e), 'skills/hello/a.txt'))
+    await commitBrain(e)
+    expect(await e.fire()).toBeNull()
+    put(e, 'skills/hello/a.txt', '怎么问好\n')
+    await commitBrain(e)
+    expect((await e.fire())?.context[0]).toContain('报上来的问题')
   })
 
   test('整理员自己的：自己开出的任务里搜空、报缺，自己交的、被退回的，都不再叫醒自己', async () => {
@@ -448,6 +516,24 @@ describe('从条目来的线索', () => {
     expect((await e.fire('second', 'again'))?.context[0]).toContain('出处变了：internal/a')
   })
 
+  test('别人改过、整理员又改了出处：不翻回去派别人那次；之后别人再改才派', async () => {
+    const e = await setup()
+    const a = { sources: ['internal/b'], verified_on: '2026-12-01' }
+    put(e, 'internal/a.md', note('甲', a))
+    put(e, 'internal/b.md', note('乙'))
+    await commitOn(e, '2026-12-01')
+    put(e, 'internal/b.md', note('乙', {}, '别人改的\n'))
+    await commitOn(e, '2026-12-10')
+    const id = await proposedKb(e, KEEPER, 'internal/b', note('乙', {}, '别人改的\n\n补一段\n'))
+    const ok = await approveKb(e, id, { fingerprint: await fingerprintKb(e, id) })
+    if (ok.status !== 200) throw new Error(JSON.stringify(ok.body))
+    expect(await e.fire()).toBeNull()
+    expect((await e.fire('second', 'again'))?.context[0]).toContain('出处变了：internal/a')
+    put(e, 'internal/b.md', note('乙', {}, '别人再改\n'))
+    await commitBrain(e)
+    expect((await e.fire())?.context[0]).toContain('出处变了：internal/a')
+  })
+
   test('巡检问题：过期、断链、没出处各一条，30 天内只派一次；取代断了不写目标；孤页不算', async () => {
     const e = await setup()
     const plan = (over: Record<string, unknown>, body?: string) =>
@@ -455,23 +541,91 @@ describe('从条目来的线索', () => {
     put(e, 'internal/old.md', plan({ title: '旧计划', verified_on: '2026-01-02' }))
     put(e, 'internal/link.md', note('断链的', {}, '见 [[internal/gone]]\n'))
     put(e, 'internal/by.md', note('被取代的', { superseded_by: 'internal/hidden-one' }))
-    put(e, 'internal/bare.md', plan({ title: '没出处的', sources: ['research/abc'] }))
+    put(
+      e,
+      'internal/bare.md',
+      plan({ title: '没出处的', sources: ['research/demo/r-111111111111'] }),
+    )
     put(e, 'internal/world.md', note('全局的', { workspace: undefined }, '见 [[internal/gone2]]\n'))
     await commitOn(e, '2026-12-01')
     const t = await e.fire()
     const text = t?.context.join('\n') ?? ''
-    expect(text).toContain('过期：internal/old')
-    expect(text).toContain('断链：internal/link 里写的 internal/gone 找不到了')
-    expect(text).toContain('断链：internal/by 里写的一条找不到了')
+    for (const line of [
+      '过期：internal/old 很久没有核实过了，用 kb_get 看原条目',
+      '断链：internal/link 里写的 internal/gone 找不到了，用 kb_get 看原条目',
+      '断链：internal/by 里写的一条找不到了，用 kb_get 看原条目',
+      '没出处：internal/bare 没有可用的出处，检索和 kb_get 都读不到它，要使用者处理',
+    ])
+      expect(t?.context).toContain(line)
     expect(text).not.toMatch(/hidden-one|孤页|internal\/world/)
     await e.nextDay(t)
     expect(await e.fire()).toBeNull()
     // 全局条目只归写着 ws/global 的规则。
     expect((await e.fire('world'))?.context).toEqual([
-      '断链：internal/world 里写的 internal/gone2 找不到了',
+      '断链：internal/world 里写的 internal/gone2 找不到了，用 kb_get 看原条目',
     ])
     e.clock.advance(30 * DAY)
     expect((await e.fire())?.context.join('\n')).toContain('过期：internal/old')
+  })
+
+  test('取代的那条换了一个还是断的：是新的线索，任务里仍不写是哪一条', async () => {
+    const e = await setup()
+    const by = (id: string) => put(e, 'internal/by.md', note('被取代的', { superseded_by: id }))
+    by('internal/gone-one')
+    await commitBrain(e)
+    const first = await e.fire()
+    expect(first?.context).toHaveLength(1)
+    by('internal/gone-two')
+    await commitBrain(e)
+    await e.nextDay(first)
+    const second = await e.fire()
+    expect(second?.context).toEqual(first?.context as string[])
+    expect(second?.context.join()).not.toContain('gone')
+    expect(second?.signals).not.toEqual(first?.signals)
+  })
+
+  test('读不到的条目里有两处断链：各算一条，同一批别的线索照常派', async () => {
+    const e = await setup()
+    const bare = internalHeaderOf('plan', {
+      title: '没出处的',
+      workspace: WS,
+      sources: ['research/demo/r-111111111111'],
+    })
+    put(e, 'internal/bare.md', doc(bare, '见 [[internal/gone]] 和 [[internal/lost]]\n'))
+    await commitBrain(e)
+    await e.search(ONE, '没人写过的事')
+    const t = await e.fire()
+    const broken = '断链：internal/bare 里写的一条找不到了，检索和 kb_get 都读不到它，要使用者处理'
+    expect(t?.context.filter((c) => c === broken)).toHaveLength(2)
+    expect(t?.context).toContain('搜不到：「没人写过的事」')
+    expect(new Set(t?.signals).size).toBe(t?.signals.length as number)
+    await e.nextDay(t)
+    expect(await e.fire()).toBeNull()
+  })
+
+  test('一批里有一条算不出标识、有两条重复：只影响它们自己', async () => {
+    const e = await setup()
+    put(e, 'internal/link.md', note('断链的', {}, '见 [[internal/gone]]\n'))
+    await commitBrain(e)
+    await e.search(ONE, '没人写过的事')
+    const view = await readSignalView(e.home, localDate(new Date(T0)))
+    const [issue] = view?.issues ?? []
+    if (!view || !issue) throw new Error('没有巡检问题')
+    const skipped: string[] = []
+    const found = knowledgeSignals(
+      // JSON 写不出来的目标：标识算不出来。
+      { ...view, issues: [{ ...issue, target: 1n as never }, issue, issue] },
+      e.store,
+      {
+        owner: { id: 'keeper', workspaces: [WS, GLOBAL], reads_external: false, can: [] },
+        rule: 'tidy',
+        workspace: WS,
+        at: T0,
+        skipped: (kind) => skipped.push(kind),
+      },
+    )
+    expect(found.map((s) => s.kind)).toEqual(['missed', 'patrol'])
+    expect(skipped).toEqual(['patrol'])
   })
 
   test('决策没达标：归条目现在的项目；条目不在了、达标的不算', async () => {
@@ -550,6 +704,15 @@ describe('派一次', () => {
       '断链',
     ])
     expect(t?.context[2]).toMatch(/^搜不到：「怎么 办 很长.*…$/)
+  })
+
+  test('角色文件写坏了：不开、不写账本、不提醒，改好了照常派', async () => {
+    const e = await setup()
+    await e.search(ONE, '没人写过的事')
+    writePrincipal(e.home, 'keeper', { ...ROLES.keeper.file, can: ['task_create'] })
+    expect(await e.fire()).toBeNull()
+    writePrincipal(e.home, 'keeper', ROLES.keeper.file)
+    expect((await e.fire())?.context).toHaveLength(1)
   })
 
   test('读不到知识库：这次不开、不写账本，好了照常派', async () => {

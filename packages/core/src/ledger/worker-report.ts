@@ -355,7 +355,11 @@ export type RaindownReportInput = z.infer<typeof raindownReportInput>
 export const roleReportInput = z
   .strictObject({ id: taskId, ...deliveryReportShape })
   .omit({ deliverables: true, handback: true })
-  .extend({ status: reportShape.status.exclude(DELIVERY_UNSUPPORTED_STATUSES) })
+  .extend({
+    status: reportShape.status.exclude(DELIVERY_UNSUPPORTED_STATUSES),
+    // 清单里只列成对象，形状写在 `roleParams` 那一句里（每个会话都要读，逐层列出来太长）；中枢照样严格核对。
+    knowledge: z.looseObject({}).optional(),
+  })
 
 /**
  * 交付上报的成功响应（D6）：新提交带正整数序号与 `duplicate: false` 的回执；重复提交序号为空、

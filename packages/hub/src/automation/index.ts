@@ -681,7 +681,10 @@ export function createAutomation(d: AutomationDeps): Automation {
   async function takeSignalView(roleId: string, ruleId: string): Promise<SignalView | null> {
     const wanted = allRules(workspaceRefsSync(d.home)).some(
       ({ entry, rule }) =>
-        entry.id === roleId && rule.id === ruleId && rule.if.check === 'knowledge_signals',
+        entry.ok &&
+        entry.id === roleId &&
+        rule.id === ruleId &&
+        rule.if.check === 'knowledge_signals',
     )
     if (!wanted) return null
     const view = await readSignalView(d.home, localDate(new Date(d.now())))
@@ -716,10 +719,22 @@ export function createAutomation(d: AutomationDeps): Automation {
     if (d.ledger.openAutomationTask(group)) return ok({ written: 0 })
     // 没有这条规则没派过的线索：同样什么也不做。放不进这张任务的不算派过，留给下一次。
     let signals: KnowledgeSignal[] | undefined
-    if (rule.if.check === 'knowledge_signals' && entry.ok) {
-      if (!view) return ok({ written: 0 })
+    if (rule.if.check === 'knowledge_signals') {
+      // 角色文件写坏时不知道主人看得到什么，算不出有没有线索：不开、不提醒，角色页和诊断照常报。
+      if (!view || !entry.ok) return ok({ written: 0 })
       const owner = entry.principal
-      signals = knowledgeSignals(view, d.ledger, { owner, rule: rule.id, workspace, at })
+      signals = knowledgeSignals(view, d.ledger, {
+        owner,
+        rule: rule.id,
+        workspace,
+        at,
+        skipped: (kind) =>
+          d.logger?.warn('有一条知识线索算不出标识，这次跳过', {
+            role: roleId,
+            rule: ruleId,
+            kind,
+          }),
+      })
       if (signals.length === 0) return ok({ written: 0 })
       signals = signals.slice(0, KNOWLEDGE_SIGNALS_MAX)
     }

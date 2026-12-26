@@ -54,7 +54,13 @@ function placeOf(
 }
 
 export async function recordMissed(
-  o: { home: string; ledger: MissedLedger; at: number },
+  o: {
+    home: string
+    ledger: MissedLedger
+    at: number
+    /** 写之前按原凭据再认一次是谁；读的范围变了、凭据失效了为 null。 */
+    recheck: () => Promise<MissedReader | null>
+  },
   who: MissedReader,
   reader: KbReader,
   input: SearchInput,
@@ -65,12 +71,17 @@ export async function recordMissed(
   if (query === '' || input.research === true || found.results.some((r) => r.tier !== 'journal'))
     return
   if (placeOf(o.ledger, who) === null) return
-  // 这次可能只搜了某一级、某一种，或者名额被日志占满：不带这些条件再看一次，确实一条都没有才算。
-  const all = await searchIndex(o.home, { query, limit: 1, includeJournal: false }, reader, {
-    now: new Date(o.at),
-  })
-  if (!all.ok || all.data.results.length > 0) return
-  const place = placeOf(o.ledger, who)
+  // 没有筛选又一条结果都没有：就是搜不到。只搜了某一级、某一种，或者名额可能被日志占满的，不带这些再看一次。
+  const settled = found.results.length === 0 && input.tier === undefined && input.type === undefined
+  if (!settled) {
+    const all = await searchIndex(o.home, { query, limit: 1, includeJournal: false }, reader, {
+      now: new Date(o.at),
+    })
+    if (!all.ok || all.data.results.length > 0) return
+  }
+  // 从这里到写入没有等待。
+  const now = await o.recheck()
+  const place = now === null ? null : placeOf(o.ledger, now)
   if (place === null) return
   o.ledger.append(
     {

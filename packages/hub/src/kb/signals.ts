@@ -20,6 +20,7 @@ import {
   roleActor,
   sourceLinks,
   type TrustedEntry,
+  validateKbFile,
 } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 
@@ -43,7 +44,17 @@ export const SIGNAL_TEXT_MAX_BYTES = 200
 
 export interface SignalView {
   entries: ReadonlyMap<string, TrustedEntry>
-  issues: readonly { kind: PatrolSignal; id: string; target?: string; workspace: string }[]
+  /** `target` 是巡检报的原样，只用来算标识；`named` 为真才能写给看任务的人，`readable` 是角色读不读得到这一条。 */
+  issues: readonly {
+    kind: PatrolSignal
+    id: string
+    target?: string
+    named: boolean
+    readable: boolean
+    workspace: string
+  }[]
+  /** 技能里现在读得到的文件（条目标识）。 */
+  attachments: ReadonlySet<string>
   /** 知识条目所在的文件最近被哪几次提交改过，新的在前；只读到最早的核实日期为止。 */
   changes: readonly PathChange[]
 }
@@ -105,12 +116,13 @@ export async function readSignalView(
   const issues = patrol.flatMap((i) => {
     const kind = PATROL_SIGNALS.find((k) => k === i.kind)
     if (kind === undefined) return []
+    const found = { kind, id: i.id, ...(i.target === undefined ? {} : { target: i.target }) }
     const entry = entries.get(i.id)
     if (entry !== undefined) {
       // 取代它的那一条，别的角色未必看得到：断在这里时不写目标。
       const by = (entry.header as { superseded_by?: unknown }).superseded_by
-      const target = i.target === undefined || i.target === by ? {} : { target: i.target }
-      return [{ kind, id: i.id, ...target, workspace: workspaceOf(entry) }]
+      const named = i.target !== undefined && i.target !== by
+      return [{ ...found, named, readable: true, workspace: workspaceOf(entry) }]
     }
     // 没出处的过不了校验，不在条目里：项目从头部取。
     const text = files.get(`${i.id}.md`)?.read()
@@ -118,19 +130,28 @@ export async function readSignalView(
     const workspace = head?.ok ? head.data.data.workspace : undefined
     return [
       {
-        kind,
-        id: i.id,
+        ...found,
+        named: false,
+        readable: false,
         workspace: typeof workspace === 'string' ? workspace : GLOBAL_WORKSPACE_REF,
       },
     ]
   })
+  const attachments = new Set(
+    snapshot.files.flatMap((f) => {
+      const p = classifyEntryId(f.path)
+      if (p?.kind !== 'skill_file' || (f.type ?? 'file') !== 'file') return []
+      const checked = validateKbFile(f.path, f.read())
+      return checked.ok && checked.data.tier === 'skill_file' ? [p.id] : []
+    }),
+  )
   const since = snapshot.entries
     .filter((e) => isCurrent(e) && sourceEntries(e, entries).length > 0)
     .flatMap((e) => verifiedOn(e) ?? [])
     .sort()[0]
-  if (since === undefined) return { entries, issues, changes: [] }
+  if (since === undefined) return { entries, issues, attachments, changes: [] }
   const changes = await readPathChanges(raindownPaths(home).brain, head.commit, since, git)
-  return changes.ok ? { entries, issues, changes: changes.data } : null
+  return changes.ok ? { entries, issues, attachments, changes: changes.data } : null
 }
 
 /** 按 JSON 编码的字节数截断，不切断字符。 */
@@ -146,16 +167,28 @@ const PATROL_TEXT = {
   stale: (id: string) => `过期：${id} 很久没有核实过了`,
   broken_link: (id: string, target?: string) =>
     `断链：${id} 里写的${target === undefined ? '一条' : ` ${target} `}找不到了`,
-  no_source: (id: string) => `没出处：${id} 没有可用的出处，检索和 kb_get 都读不到，要使用者补`,
+  no_source: (id: string) => `没出处：${id} 没有可用的出处`,
 } as const satisfies Record<PatrolSignal, (id: string, target?: string) => string>
+
+const patrolText = (i: SignalView['issues'][number]): string =>
+  `${PATROL_TEXT[i.kind](i.id, i.named ? i.target : undefined)}，${
+    i.readable ? '用 kb_get 看原条目' : '检索和 kb_get 都读不到它，要使用者处理'
+  }`
 
 /**
  * 这条规则还没派过的线索，按种类的次序，同一种先旧后新。`owner` 是规则主人此刻的权限，`workspace` 是规则写的项目。
+ * 标识算不出来的那一条跳过（`skipped` 收到它的种类），重复的只留第一条：账本整批拒收，不能让一条拖累别的。
  */
 export function knowledgeSignals(
   view: SignalView,
   ledger: SignalLedger,
-  o: { owner: KbRoleFacts; rule: string; workspace: string; at: number },
+  o: {
+    owner: KbRoleFacts
+    rule: string
+    workspace: string
+    at: number
+    skipped?: (kind: KnowledgeSignalKind) => void
+  },
 ): KnowledgeSignal[] {
   const me = roleActor(o.owner.id)
   const reader = kbReaderOfRole(o.owner)
@@ -167,8 +200,19 @@ export function knowledgeSignals(
     missed: [],
     patrol: [],
   }
-  const add = (kind: KnowledgeSignalKind, parts: (string | number)[], text: string) =>
-    found[kind].push({ id: knowledgeSignalIdOf(kind, parts), kind, text: clipSignal(text) })
+  const ids = new Set<string>()
+  const add = (kind: KnowledgeSignalKind, parts: (string | number)[], text: string) => {
+    let id: string
+    try {
+      id = knowledgeSignalIdOf(kind, parts)
+    } catch {
+      o.skipped?.(kind)
+      return
+    }
+    if (ids.has(id)) return
+    ids.add(id)
+    found[kind].push({ id, kind, text: clipSignal(text) })
+  }
 
   /** 只触发一跳：试单、自动化开的、规则主人自己建的任务都不算；带外部标记的由本人在任务页看。 */
   const counts = (taskId: string): boolean => {
@@ -185,6 +229,7 @@ export function knowledgeSignals(
   }
   const visible = (id: string): boolean => {
     const p = classifyEntryId(id)
+    if (p?.kind === 'skill_file' && !view.attachments.has(id)) return false
     const entry = view.entries.get(p?.kind === 'skill_file' ? p.root : id)
     return entry !== undefined && entryVisible(entry, reader)
   }
@@ -199,7 +244,8 @@ export function knowledgeSignals(
         add(
           'reported',
           [sub, i],
-          `报上来的问题：任务 ${task} 的结果单 ${sub} 里第 ${i + 1} 个知识问题，用 task_show 的 section=history 看`,
+          // 不写第几个：看任务的人未必看得到全部问题，序号会露出还有别的。
+          `报上来的问题：任务 ${task} 的结果单 ${sub} 里写了知识问题，用 task_show 的 section=history 看`,
         )
       })
     } else if (e.type === 'task.returned' || e.type === 'task.requeued') {
@@ -234,7 +280,6 @@ export function knowledgeSignals(
         ...(s.restored?.restored ? [s.restored.commit] : []),
       ]),
   )
-  const changes = view.changes.filter((c) => !own.has(c.commit))
   const moved: { at: number; run: () => void }[] = []
   for (const entry of view.entries.values()) {
     const on = verifiedOn(entry)
@@ -242,10 +287,12 @@ export function knowledgeSignals(
     for (const source of sourceEntries(entry, view.entries)) {
       if (!entryVisible(source, reader)) continue
       const inside = source.tier === 'skill' ? `${source.id}/` : null
-      const last = changes.find((c) =>
+      const last = view.changes.find((c) =>
         c.paths.some((p) => p === source.path || (inside !== null && p.startsWith(inside))),
       )
-      if (last === undefined || localDate(new Date(last.at)) <= on) continue
+      // 最近一次就是自己改的：不越过它去翻更早的。
+      if (last === undefined || own.has(last.commit)) continue
+      if (localDate(new Date(last.at)) <= on) continue
       moved.push({
         at: last.at,
         run: () =>
@@ -261,7 +308,7 @@ export function knowledgeSignals(
 
   for (const i of view.issues) {
     if (i.workspace !== o.workspace) continue
-    add('patrol', [i.id, i.kind, i.target ?? ''], PATROL_TEXT[i.kind](i.id, i.target))
+    add('patrol', [i.id, i.kind, i.target ?? ''], patrolText(i))
   }
 
   const sent = new Map(ledger.dispatchedSignals(o.owner.id, o.rule).map((s) => [s.id, s.at]))

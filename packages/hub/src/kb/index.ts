@@ -27,9 +27,9 @@ import { respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { fieldIssues } from '../ledger/tasks.ts'
 import { kbOutcomeOf } from '../outcomes/present.ts'
-import { confirmRoleRead, currentCaller } from '../principals/caller.ts'
+import { confirmRoleRead, currentCaller, sameReadScope } from '../principals/caller.ts'
 import { readLimitedJson } from '../server/body.ts'
-import { type MissedLedger, recordMissed } from './missed.ts'
+import { type MissedLedger, type MissedReader, recordMissed } from './missed.ts'
 
 /**
  * 任务绑定的知识读取路由（add-worker-credential-isolation D3；knowledge-access "任务绑定会话经中枢读取"）。
@@ -56,6 +56,15 @@ export interface KbRoutesDeps {
     'roleTaskLookup' | 'latestTaskEvent' | 'outcomesOfDecision' | 'talliesOf'
   > &
     MissedLedger
+}
+
+/** 搜的人此刻是谁：角色按原凭据现读（规则也是现在的），读的范围和搜的时候不一样了为 null。 */
+async function stillSearching(c: Context, who: MissedReader): Promise<MissedReader | null> {
+  if ('task' in who) return who
+  const fresh = await currentCaller(c)
+  if (!fresh.ok || fresh.data.kind !== 'role') return null
+  const { principal } = fresh.data
+  return sameReadScope(principal, who.role) ? { role: principal } : null
 }
 
 /** 请求体字节上限（先看 Content-Length，再边读边计数）：最长的合法请求也远小于它。 */
@@ -143,7 +152,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
               : null
         if (found.ok && who && deps.ledger)
           await recordMissed(
-            { home: deps.home, ledger: deps.ledger, at },
+            { home: deps.home, ledger: deps.ledger, at, recheck: () => stillSearching(c, who) },
             who,
             reader,
             input,

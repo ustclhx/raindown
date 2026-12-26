@@ -81,6 +81,7 @@ export {
   type ResearchHeader,
   researchHeader,
   type SkillHeader,
+  validateKbFile,
 } from './kb/schema.ts'
 export { readSkillPin, SKILL_FILE_NOTE, SKILLS_PER_TASK_MAX, skillVersionOf } from './kb/skills.ts'
 export * from './kb/superseded.ts'

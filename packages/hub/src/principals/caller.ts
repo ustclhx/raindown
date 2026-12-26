@@ -73,23 +73,27 @@ export function exitReaderFrom(c: Context): ExitReader {
   return auth ? exitReaderOf(callerFrom(auth, c.get('actor') ?? 'unknown')) : { kind: 'other' }
 }
 
+/** 读得到什么由这几项定：两次读到的角色一样，按哪一次读都相同。 */
+export const sameReadScope = (a: Principal, b: Principal): boolean =>
+  a.reads_external === b.reads_external &&
+  isDeepStrictEqual(a.workspaces, b.workspaces) &&
+  isDeepStrictEqual(a.can, b.can)
+
 /**
  * 读采样、列数据源期间，角色权限可能变化。返回之前按原凭据复核；
  * 已经按旧权限生成的内容不能再发出，请调用者重读。
  */
-export async function confirmRoleRead(c: Context, before: Principal): Promise<Result<null>> {
+export async function confirmRoleRead(
+  c: Context,
+  before: Principal,
+  message = '读取期间角色权限变了，请重新读取',
+): Promise<Result<null>> {
   const fresh = await currentCaller(c)
   if (!fresh.ok) return fresh
   if (fresh.data.kind !== 'role') return fail('failure', 'unauthorized', '未授权')
-  const now = fresh.data.principal
-  if (
-    now.reads_external !== before.reads_external ||
-    !isDeepStrictEqual(now.workspaces, before.workspaces) ||
-    !isDeepStrictEqual(now.can, before.can)
-  ) {
-    return fail('failure', 'role_unavailable', '读取期间角色权限变了，请重新读取')
-  }
-  return ok(null)
+  return sameReadScope(fresh.data.principal, before)
+    ? ok(null)
+    : fail('failure', 'role_unavailable', message)
 }
 
 /** 本人（使用者令牌未降级，或已认证的网页会话）。 */
