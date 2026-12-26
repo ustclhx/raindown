@@ -146,10 +146,11 @@ test('任务绑定会话在 raindown-home（含 config/）不可读时经中枢�
     const search = await callJson(mcp, 'kb_search', { query: '干支日' })
     expect(search.isError).toBe(false)
     const cliSearch = await cli(['kb', 'search', '干支日'])
-    // 与 CLI 相同，只是去掉了别的 workspace 的条目（顺序不变）。
-    expect(search.doc.data).toEqual({
-      results: cliSearch.results.filter((r: { id: string }) => r.id !== 'internal/repos/xuanxue'),
-    })
+    // 与 CLI 相同，只是去掉了别的 workspace 的条目（顺序不变）；分数只按各自看得到的内容算，不比。
+    const noScore = (results: object[]) => results.map((r) => ({ ...r, score: undefined }))
+    expect(noScore((search.doc.data as { results: object[] }).results)).toEqual(
+      noScore(cliSearch.results.filter((r: { id: string }) => r.id !== 'internal/repos/xuanxue')),
+    )
     expect(cliSearch.results.map((r: { id: string }) => r.id)).toContain('internal/repos/xuanxue')
 
     const query = await callJson(mcp, 'kb_query', { filters: ['type=resource'] })

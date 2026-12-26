@@ -34,6 +34,27 @@
           },
           "score": {
             "type": "number"
+          },
+          "verified_on": {
+            "description": "最近一次核实的日期，没核实过是空；没有这个字段的种类不带",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stale": {
+            "description": "该重新核实了",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "决策的状态",
+            "type": "string",
+            "enum": [
+              "proposed",
+              "approved",
+              "rejected",
+              "superseded"
+            ]
           }
         },
         "required": [
@@ -46,6 +67,36 @@
         ],
         "additionalProperties": false
       }
+    },
+    "note": {
+      "description": "没有找到时的说明",
+      "type": "string",
+      "const": "可信的知识里没有找到。下面是目录；目录里也没有对得上的，就如实说没有找到，不要猜"
+    },
+    "catalogue": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "一行一条：标识和标题，按项目分组"
+        },
+        "omitted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "没列出的条数"
+        },
+        "hint": {
+          "description": "没列全时：还有几条、怎么找",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "omitted"
+      ],
+      "additionalProperties": false,
+      "description": "知识目录：没有写 query，或没有找到时给"
     },
     "research": {
       "type": "object",

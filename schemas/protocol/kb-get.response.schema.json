@@ -43,6 +43,10 @@
               },
               "additionalProperties": {}
             },
+            "stale": {
+              "description": "该重新核实了；只有带核实日期的条目才有",
+              "type": "boolean"
+            },
             "file": {
               "type": "string"
             },

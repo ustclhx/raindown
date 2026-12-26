@@ -54,10 +54,12 @@ describe('JSON Schema 导出', () => {
         expect(files).toContain(`operations/${name}.${direction}.schema.json`)
       }
     }
+    // 检索词可以不写（返回目录）；默认 5 条。
     const searchInput = jsonSchemas()['operations/kb-search.input.schema.json'] as {
-      required: string[]
+      required?: string[]
+      properties: { limit: { default: number } }
     }
-    expect(searchInput.required).toEqual(['query'])
+    expect([searchInput.required, searchInput.properties.limit.default]).toEqual([undefined, 5])
     const norm = jsonSchemas()['kb/norm.schema.json'] as { required: string[] }
     expect(norm.required).toEqual(
       expect.arrayContaining(['title', 'summary', 'version', 'effective_on', 'owner']),

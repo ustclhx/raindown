@@ -107,7 +107,8 @@ export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
     '列出你看得到的任务，含进行中的试单，缺省 20 条；mine=true 只列你能领的和你持有的。has_more 为真时把 next_offset 填到 offset 续读',
   task_claim:
     '领取一张任务，返回领取编号 claim.claim_id（上报都要带）和任务说明 brief；没放全的内容按 brief.more 去读',
-  kb_search: '检索你能看的规范、内部知识和技能（不含工作日志），要全文再用 kb_get',
+  kb_search:
+    '检索你能看的规范、内部知识和技能（不含工作日志），要全文再用 kb_get。结果答不上问题就是没有记录，如实说',
   // 能力对应工具的说明只写在能力表里一处（principals/types.ts 的 CAPABILITY_TOOLS）。
   task_create: CAPABILITY_TOOLS.task_create.description,
   task_propose: CAPABILITY_TOOLS.task_propose.description,

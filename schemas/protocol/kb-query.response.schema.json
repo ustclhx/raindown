@@ -35,6 +35,11 @@
               },
               "summary": {
                 "type": "string"
+              },
+              "superseded": {
+                "description": "已被取代",
+                "type": "boolean",
+                "const": true
               }
             },
             "required": [

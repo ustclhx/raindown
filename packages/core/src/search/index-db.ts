@@ -3,16 +3,41 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readTrustedEntry, scanBrain, type TrustedEntry, trustedEntryOf } from '../entries.ts'
 import { raindownPaths } from '../home.ts'
-import { type KbReader, ownerView, publicView, readerOrLocal } from '../kb/access.ts'
+import { type KbReader, ownerView, publicSources, publicView, readerOrLocal } from '../kb/access.ts'
+import { buildCatalogue, catalogueEntryOf, rankFieldsOf } from '../kb/catalogue.ts'
 import { type GitReadOptions, readFileAt } from '../kb/git-read.ts'
 import { classifyEntryId, entryIdToPath, skillRootOf } from '../kb/paths.ts'
-import { validateKbFile } from '../kb/schema.ts'
+import { isStale } from '../kb/patrol.ts'
+import { isCurrent, validateKbFile } from '../kb/schema.ts'
 import { SKILL_FILE_NOTE } from '../kb/skills.ts'
-import { readSupersededFields, type SupersededFields } from '../kb/superseded.ts'
+import {
+  readSupersededFields,
+  type SupersededFields,
+  supersededById,
+  supersededFields,
+} from '../kb/superseded.ts'
+import { jsonBytes } from '../kb/text.ts'
 import { fail, ok, type Result } from '../result.ts'
-import type { GetOutput, QueryOutput, SearchInput, SearchOutput } from '../schema/search.ts'
+import {
+  type GetOutput,
+  KB_CATALOGUE_MAX_BYTES,
+  KB_LIMIT_DEFAULT,
+  KB_NOT_FOUND_NOTE,
+  type KbCatalogue,
+  type QueryOutput,
+  type SearchInput,
+  type SearchOutput,
+} from '../schema/search.ts'
 import { type Database, openDatabase, type SqlValue } from '../sqlite.ts'
-import { getResearch, resetResearchTables, searchResearch } from './research.ts'
+import { localDate } from '../validate.ts'
+import { FIELD_WEIGHTS, type RankField, termFrequencies } from './rank.ts'
+import {
+  emptyResearchSection,
+  getResearch,
+  resetResearchTables,
+  searchResearch,
+} from './research.ts'
+import { insertTerms, rankStored, snippetOf, termsTableSql } from './stored.ts'
 import { syncTransaction } from './sync.ts'
 import {
   encodeScopes,
@@ -20,6 +45,8 @@ import {
   journalReadable,
   type KbVisibility,
   scopesVisible,
+  splitJournal,
+  UNKNOWN_SCOPE,
   visibilityOfReader,
   visibleScopeSql,
 } from './visibility.ts'
@@ -30,9 +57,10 @@ import {
  * 4（add-reviewed-knowledge 第 1B 节）：只收四级里合法的可信条目与工作日志，按级（`tier`）与内部知识的种类
  * （`type`）分列；字段值与全文都按公开视图收（不收 `sources` 里的外部调研项）；外部调研从枚举第一步就跳过。
  * 5（第 2 节）：外部调研另有两张表，由 `search/research.ts` 独占读写，默认检索不碰它们。
+ * 6（add-knowledge-finding）：全文表换成词表（`docs`、`terms`），打分在 `rank.ts`；日志按一条记录入索引。
  * 版本号变化时打开即整体重建。
  */
-const INDEX_VERSION = 5
+const INDEX_VERSION = 6
 const JOURNAL_FILE = /^\d{4}-\d{2}-\d{2}\.md$/
 
 function scalar(value: unknown): string | undefined {
@@ -57,7 +85,7 @@ function fieldsOf(fields: Record<string, unknown>): [string, string][] {
   })
 }
 
-/** 索引里的一份文档：可信条目（公开视图）或一天的工作日志。 */
+/** 索引里的一个文件：一条可信条目（公开视图）或一天的工作日志。 */
 interface Doc {
   id: string
   file: string
@@ -66,32 +94,48 @@ interface Doc {
   type: string
   title: string
   summary: string
-  body: string
+  /** 现行（`isCurrent`）；不现行的留在字段查询里，不进检索。 */
+  current: boolean
+  /** 核实日期：没有这个字段是 null，没核实过是空串。 */
+  verified_on: string | null
+  status: string | null
   fields: [string, string][]
   /** 归属列表（空为全局）。 */
   scopes: string[]
+  /** 参与检索的文档：可信条目一份，日志一条记录一份。 */
+  parts: { name: string; scopes: string[]; fields: RankField[] }[]
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
 function trustedDoc(e: TrustedEntry): Doc {
   const view = publicView({ id: e.id, tier: e.tier, header: e.header, body: e.body })
+  const header = e.header as { verified_on?: string | null; status?: string }
+  const type = e.tier === 'internal' ? e.header.type : ''
   return {
     id: e.id,
     file: e.file,
     hash: e.digest,
     tier: e.tier,
-    type: e.tier === 'internal' ? e.header.type : '',
+    type,
     title: view.title,
     summary: view.summary,
-    body: e.body,
+    current: isCurrent(e),
+    verified_on:
+      e.tier === 'internal' && header.verified_on !== undefined ? (header.verified_on ?? '') : null,
+    status: type === 'decision' ? (header.status ?? null) : null,
     fields: [['tier', e.tier], ...fieldsOf(view.fields)],
     scopes: e.workspaces,
+    parts: [{ name: e.id, scopes: e.workspaces, fields: rankFieldsOf(e) }],
   }
 }
 
+/** 一天的日志：每条记录一份，归属就是那条记录的项目；名字按先后编号，同分时靠前的在前。 */
 function journalDoc(name: string, body: string): Doc {
   const id = `journal/${name.slice(0, -3)}`
+  const { header, segments } = splitJournal(body)
+  // 第一条记录之前的文字和不规范的段一样，只有不按项目过滤的读者搜得到。
+  const texts = [{ text: header.join('\n'), scope: [UNKNOWN_SCOPE] }, ...segments]
   return {
     id,
     file: `brain/${id}.md`,
@@ -100,10 +144,19 @@ function journalDoc(name: string, body: string): Doc {
     type: '',
     title: id,
     summary: '',
-    body,
+    current: true,
+    verified_on: null,
+    status: null,
     fields: [],
-    // journal 的归属按记录在读取时过滤，文件本身记为 global。
+    // 归属按记录判，文件本身记为 global。
     scopes: [],
+    parts: texts
+      .filter((s) => s.text.trim() !== '')
+      .map((s, i) => ({
+        name: `${id}#${String(i).padStart(6, '0')}`,
+        scopes: s.scope,
+        fields: [{ text: s.text, weight: FIELD_WEIGHTS.body }],
+      })),
   }
 }
 
@@ -126,15 +179,21 @@ function ensureSchema(db: Database): void {
     DROP TABLE IF EXISTS search;
     DROP TABLE IF EXISTS fields;
     DROP TABLE IF EXISTS entries;
+    DROP TABLE IF EXISTS docs;
+    DROP TABLE IF EXISTS terms;
     CREATE TABLE entries (
       id TEXT PRIMARY KEY, file TEXT NOT NULL, hash TEXT NOT NULL, tier TEXT NOT NULL,
-      type TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, scope TEXT NOT NULL
+      type TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, scope TEXT NOT NULL,
+      current INTEGER NOT NULL, verified_on TEXT, status TEXT
     );
     CREATE TABLE fields (entry_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL);
     CREATE INDEX fields_lookup ON fields (key, value, entry_id);
-    CREATE VIRTUAL TABLE search USING fts5(
-      id UNINDEXED, title, summary, body, field_values, tokenize='trigram'
+    CREATE TABLE docs (
+      doc INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, entry TEXT NOT NULL, scope TEXT NOT NULL,
+      length INTEGER NOT NULL, parts TEXT NOT NULL
     );
+    CREATE INDEX docs_entry ON docs (entry);
+    ${termsTableSql('terms')}
   `)
   resetResearchTables(db)
   db.exec(`PRAGMA user_version = ${INDEX_VERSION};`)
@@ -145,8 +204,8 @@ export interface KbReadOptions {
   now?: Date
 }
 
-/** 对比文件清单与 SHA-256；索引版本变化时整体重建。 */
-export async function syncIndex(home: string): Promise<Result<undefined>> {
+/** 对比文件清单与 SHA-256；索引版本变化时整体重建。返回这次枚举到的可信条目。 */
+export async function syncIndex(home: string): Promise<Result<TrustedEntry[]>> {
   let db: Database | undefined
   try {
     const paths = raindownPaths(home)
@@ -172,7 +231,10 @@ export async function syncIndex(home: string): Promise<Result<undefined>> {
         ).map((e) => [e.id, e]),
       )
       const remove = (id: string) => {
-        index.prepare('DELETE FROM search WHERE id = ?').run(id)
+        index
+          .prepare('DELETE FROM terms WHERE doc IN (SELECT doc FROM docs WHERE entry = ?)')
+          .run(id)
+        index.prepare('DELETE FROM docs WHERE entry = ?').run(id)
         index.prepare('DELETE FROM fields WHERE entry_id = ?').run(id)
         index.prepare('DELETE FROM entries WHERE id = ?').run(id)
       }
@@ -182,7 +244,7 @@ export async function syncIndex(home: string): Promise<Result<undefined>> {
         if (old?.hash === doc.hash && old.file === doc.file) continue
         remove(doc.id)
         index
-          .prepare('INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .prepare('INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
           .run(
             doc.id,
             doc.file,
@@ -192,18 +254,31 @@ export async function syncIndex(home: string): Promise<Result<undefined>> {
             doc.title,
             doc.summary,
             encodeScopes(doc.scopes),
+            doc.current ? 1 : 0,
+            doc.verified_on,
+            doc.status,
           )
-        index
-          .prepare(
-            'INSERT INTO search (id, title, summary, body, field_values) VALUES (?, ?, ?, ?, ?)',
-          )
-          .run(doc.id, doc.title, doc.summary, doc.body, doc.fields.map(([, v]) => v).join('\n'))
+        for (const part of doc.parts) {
+          const { tf, length } = termFrequencies(part.fields)
+          const { doc: key } = index
+            .prepare(
+              'INSERT INTO docs (name, entry, scope, length, parts) VALUES (?, ?, ?, ?, ?) RETURNING doc',
+            )
+            .get(
+              part.name,
+              doc.id,
+              encodeScopes(part.scopes),
+              length,
+              JSON.stringify(part.fields),
+            ) as { doc: number }
+          insertTerms(index, 'terms', key, tf)
+        }
         const insertField = index.prepare('INSERT INTO fields VALUES (?, ?, ?)')
         for (const [key, value] of doc.fields) insertField.run(doc.id, key, value)
       }
       for (const id of previous.keys()) remove(id)
     })
-    return ok(undefined)
+    return ok(scan.data.entries)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
       return fail('failure', 'not_initialized', '未找到 brain，请先运行 raindown init')
@@ -214,57 +289,134 @@ export async function syncIndex(home: string): Promise<Result<undefined>> {
   }
 }
 
-/** LIKE 通配符也按字面匹配，避免用户输入改变查询含义。 */
-const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, '\\$&')}%`
+const catalogueHint = (omitted: number) =>
+  `还有 ${omitted} 条没有列出；换个词检索，或者用 tier、type 缩小范围`
 
-function excerpt(text: string, query: string): string {
-  const position = text.toLowerCase().indexOf(query.toLowerCase())
-  const start = Math.max(0, position - 40)
-  return `${start ? '…' : ''}${text
-    .slice(start, start + 160)
-    .replace(/\s+/g, ' ')
-    .trim()}${text.length > start + 160 ? '…' : ''}`
+/** 这位读者看得到的知识目录；提示和省略数先按最长的算进上限。 */
+function catalogueFor(
+  entries: readonly TrustedEntry[],
+  visibility: KbVisibility | undefined,
+  input: Pick<SearchInput, 'tier' | 'type'>,
+): KbCatalogue {
+  const listed = entries
+    .filter((e) => visibility === undefined || scopesVisible(e.workspaces, visibility))
+    .filter((e) => input.tier === undefined || e.tier === input.tier)
+    .filter(
+      (e) => input.type === undefined || (e.tier === 'internal' && e.header.type === input.type),
+    )
+    .map(catalogueEntryOf)
+  const { text, omitted } = buildCatalogue(listed, {
+    maxBytes: KB_CATALOGUE_MAX_BYTES,
+    measure: (t) =>
+      jsonBytes({ text: t, omitted: listed.length, hint: catalogueHint(listed.length) }),
+  })
+  return { text, omitted, ...(omitted > 0 ? { hint: catalogueHint(omitted) } : {}) }
 }
 
-/** 文本是否包含查询词（不区分大小写）；与 trigram 短语匹配、LIKE 子串匹配的语义一致。 */
-const containsQuery = (text: string, query: string) =>
-  text.toLowerCase().includes(query.toLowerCase())
+type SearchHit = SearchOutput['results'][number]
 
-/** 带可见范围检索时每批读取的行数下限，以及最多读取的批数（只有 journal 会在读取后被过滤掉）。 */
-const VISIBLE_BATCH_MIN = 50
-const VISIBLE_BATCH_MAX = 10
+/** 取片段时各部分的先后：正文、常见问法和其余字段在前，标题与摘要结果里已经有了。 */
+const SNIPPET_ORDER = [3, 1, 4, 2, 0]
 
-/**
- * 分批读取并过滤，直到取满 `limit`、没有更多行或达到批数上限（返回已取到的）。
- * 读取的行数因此有上界：`batch × maxBatches`。
- */
-export function collectPaged<R, T>(
-  fetch: (offset: number, size: number) => R[],
-  keep: (row: R) => T | undefined,
+/** 可信条目与日志的命中，知识在前。各自在自己的候选里打分、各自决定要不要退回整串子串。 */
+function rankAll(
+  db: Database,
+  query: string,
+  input: SearchInput,
+  visibility: KbVisibility | undefined,
   limit: number,
-  batch = Math.max(limit * 2, VISIBLE_BATCH_MIN),
-  maxBatches = VISIBLE_BATCH_MAX,
-): T[] {
-  const out: T[] = []
-  for (let i = 0; i < maxBatches && out.length < limit; i++) {
-    const rows = fetch(i * batch, batch)
-    for (const row of rows) {
-      const kept = keep(row)
-      if (kept !== undefined) out.push(kept)
-      if (out.length >= limit) break
-    }
-    if (rows.length < batch) break
+  today: string,
+): SearchHit[] {
+  const scope = visibility ? visibleScopeSql(visibility, 'd.scope') : { sql: '1', params: [] }
+  const rank = (entryIs: string, params: SqlValue[]) =>
+    rankStored(db, query, {
+      docs: 'docs',
+      terms: 'terms',
+      where: `d.entry IN (SELECT id FROM entries WHERE ${entryIs}) AND ${scope.sql}`,
+      params: [...params, ...scope.params],
+    })
+  const partsOf = (doc: number) =>
+    JSON.parse(
+      (db.prepare('SELECT parts FROM docs WHERE doc = ?').get(doc) as { parts: string }).parts,
+    ) as RankField[]
+
+  const conditions = ["tier != 'journal'", 'current = 1']
+  const params: SqlValue[] = []
+  if (input.tier !== undefined) {
+    conditions.push('tier = ?')
+    params.push(input.tier)
   }
-  return out
+  if (input.type !== undefined) {
+    conditions.push("tier = 'internal' AND type = ?")
+    params.push(input.type)
+  }
+  const trusted = rank(conditions.join(' AND '), params)
+  const results = trusted.hits.slice(0, limit).map((h): SearchHit => {
+    const e = db
+      .prepare('SELECT tier, type, title, summary, verified_on, status FROM entries WHERE id = ?')
+      .get(h.id) as {
+      tier: SearchHit['tier']
+      type: string
+      title: string
+      summary: string
+      verified_on: string | null
+      status: SearchHit['status'] | null
+    }
+    const verified_on = e.verified_on || null
+    const parts = partsOf(h.doc)
+    return {
+      id: h.id,
+      tier: e.tier,
+      ...(e.type ? { type: e.type } : {}),
+      title: e.title,
+      summary: e.summary,
+      ...(e.verified_on === null
+        ? {}
+        : { verified_on, stale: isStale({ type: e.type, verified_on }, today) }),
+      ...(e.status === null ? {} : { status: e.status }),
+      snippet: snippetOf(
+        SNIPPET_ORDER.map((i) => parts[i]?.text ?? ''),
+        trusted.needles,
+      ),
+      score: h.score,
+    }
+  })
+
+  // 日志不属于任何一级；角色读不到日志（D6）：按来源排除，不看项目集合。
+  const journal =
+    input.includeJournal !== false &&
+    input.tier === undefined &&
+    input.type === undefined &&
+    (visibility === undefined || journalReadable(visibility))
+  if (!journal || results.length >= limit) return results
+  const records = rank("tier = 'journal'", [])
+  // 先归并成天再截条数：一天只留得分最高的那条记录，同分取当天靠前的。
+  const days = new Map<string, (typeof records.hits)[number]>()
+  for (const h of records.hits) {
+    const day = h.id.slice(0, h.id.indexOf('#'))
+    if (!days.has(day)) days.set(day, h)
+  }
+  for (const [id, h] of [...days].slice(0, limit - results.length)) {
+    results.push({
+      id,
+      tier: 'journal',
+      title: id,
+      summary: '',
+      snippet: snippetOf(
+        partsOf(h.doc).map((p) => p.text),
+        records.needles,
+      ),
+      score: h.score,
+    })
+  }
+  return results
 }
 
 /**
- * 每次检索前同步；FTS 输入统一引用为短语，短查询使用 LIKE。score 越大越相关。
+ * 检索（add-knowledge-finding design D2–D4）：每次先同步，再按词匹配、按相关度排序。`score` 越大越相关。
  *
- * 给出 `visibility`（经中枢读取，D3、add-role-claims D6）时：非 journal 条目在 SQL 中按归属过滤
- * （`visibleScopeSql`）；角色来源不命中 journal；派工来源的 journal 在读取后去掉不可见的记录，没有可见记录或不再包含查询词
- * 时不返回，片段按过滤后的正文重算。为了过滤后仍能取满 `limit`，分批读取（有上限，见 `collectPaged`），
- * 排序与不带可见范围时相同。
+ * 先按读者、级、种类和是否现行选出候选，统计、排序、退回子串、片段和目录都只看候选：看不到的内容增删，
+ * 返回的东西一个字节都不变。不写 `query` 时返回目录；没有找到时写明并附目录。
  */
 export async function searchIndex(
   home: string,
@@ -275,84 +427,32 @@ export async function searchIndex(
   const visibility = visibilityOfReader(readerOrLocal(reader)) ?? undefined
   const synced = await syncIndex(home)
   if (!synced.ok) return synced
+  const now = opts.now ?? new Date()
+  const query = input.query?.trim() ?? ''
+  if (query === '') {
+    return ok({
+      results: [],
+      catalogue: catalogueFor(synced.data, visibility, input),
+      ...(input.research === true ? { research: emptyResearchSection() } : {}),
+    })
+  }
   const db = await openDatabase(join(raindownPaths(home).state, 'index.db'))
   try {
-    const query = input.query.trim()
-    const short = Array.from(query).length < 3
-    const params: SqlValue[] = []
-    const conditions: string[] = []
-    if (short) {
-      conditions.push(`(s.title LIKE ? ESCAPE '\\' OR s.summary LIKE ? ESCAPE '\\'
-        OR s.body LIKE ? ESCAPE '\\' OR EXISTS (
-          SELECT 1 FROM fields f WHERE f.entry_id = e.id AND f.value LIKE ? ESCAPE '\\'))`)
-      params.push(...Array<SqlValue>(4).fill(likePattern(query)))
-    } else {
-      conditions.push('search MATCH ?')
-      params.push(`"${query.replaceAll('"', '""')}"`)
-    }
-    if (input.tier !== undefined) {
-      conditions.push('e.tier = ?')
-      params.push(input.tier)
-    }
-    if (input.type !== undefined) {
-      conditions.push("e.tier = 'internal' AND e.type = ?")
-      params.push(input.type)
-    }
-    // 角色读不到日志（D6）：按来源排除，不看项目集合。
-    if (input.includeJournal === false || (visibility && !journalReadable(visibility)))
-      conditions.push("e.tier != 'journal'")
-    if (visibility) {
-      const scope = visibleScopeSql(visibility)
-      conditions.push(scope.sql)
-      params.push(...scope.params)
-    }
-    const limit = input.limit ?? 20
-    type Row = Omit<SearchOutput['results'][number], 'type'> & {
-      type: string
-      body: string
-      field_values: string
-    }
-    const statement = db.prepare(`
-      SELECT e.id, e.tier, e.type, e.title, e.summary, s.body, s.field_values,
-        ${short ? '1.0' : '-bm25(search, 0, 5, 2, 1, 1)'} AS score,
-        ${short ? "''" : "snippet(search, -1, '', '', '…', 40)"} AS snippet
-      FROM search s JOIN entries e ON e.id = s.id
-      WHERE ${conditions.join(' AND ')}
-      ORDER BY (e.tier = 'journal'), score DESC, e.id LIMIT ? OFFSET ?
-    `)
-    const rows = visibility
-      ? collectPaged(
-          (offset, size) => statement.all(...params, size, offset) as Row[],
-          (row): Row | undefined => {
-            if (!row.id.startsWith('journal/')) return row
-            const body = filterJournalBody(row.body, visibility)
-            if (body === row.body) return row
-            if (body === '') return undefined
-            // 去掉了别的 workspace 的记录：只按剩下的正文判断是否命中，片段也只从剩下的正文中取。
-            if (![row.title, row.summary, body].some((v) => containsQuery(v, query)))
-              return undefined
-            return { ...row, body, snippet: short ? '' : excerpt(body, query) }
-          },
-          limit,
-        )
-      : (statement.all(...params, limit, 0) as Row[])
+    const limit = input.limit ?? KB_LIMIT_DEFAULT
+    // 一个事务里读完：别的进程这时同步，也不会读到一半旧一半新。
+    const results = db.transaction(() =>
+      rankAll(db, query, input, visibility, limit, localDate(now)),
+    )
     // 外部调研（D7）：只在请求带 `research: true` 时有这一节；没资格的读者是固定空节，不碰外部调研。
     const research =
       input.research === true
-        ? await searchResearch(home, db, { query, limit }, reader, opts.now ?? new Date())
+        ? await searchResearch(home, db, { query, limit }, reader, now)
         : undefined
     return ok({
-      results: rows.map(({ body, field_values, type, ...row }) => ({
-        ...row,
-        ...(type ? { type } : {}),
-        snippet: short
-          ? excerpt(
-              [row.title, row.summary, body, field_values].find((v) => containsQuery(v, query)) ??
-                body,
-              query,
-            )
-          : row.snippet.replace(/\s+/g, ' ').trim(),
-      })),
+      results,
+      ...(results.length === 0
+        ? { note: KB_NOT_FOUND_NOTE, catalogue: catalogueFor(synced.data, visibility, input) }
+        : {}),
       ...(research ? { research } : {}),
     })
   } catch (err) {
@@ -360,6 +460,23 @@ export async function searchIndex(
   } finally {
     db.close()
   }
+}
+
+/** 这位读者单条读取时看得到的出处；外部调研项谁都不能拿来查。 */
+function readableSources(
+  entry: TrustedEntry,
+  byId: ReadonlyMap<string, TrustedEntry>,
+  reader: KbReader,
+): readonly string[] {
+  if (ownerView(reader)) return publicSources(entry.header)
+  const by = supersededById(entry)
+  const target = by === null ? null : (byId.get(by) ?? null)
+  const view = publicView({ id: entry.id, tier: entry.tier, header: entry.header, body: '' })
+  return (
+    supersededFields(entry, target, reader).sources ??
+    (view.fields.sources as string[] | undefined) ??
+    []
+  )
 }
 
 /** 多条件 AND；同一字段可以重复指定以匹配数组中的多个值。给出 `visibility` 时只返回可见的条目。 */
@@ -373,14 +490,26 @@ export async function queryIndex(
   if (filters.length === 0 || parsed.some((p) => !p?.[2]?.trim())) {
     return fail('usage', 'invalid_filter', '过滤条件必须为 key=value，且键和值不能为空')
   }
+  // 目标可能是读者看不到的条目，按它查等于能试出标识。
+  if (parsed.some((p) => p?.[1] === 'superseded_by')) {
+    return fail('usage', 'invalid_filter', '不能按 superseded_by 查询')
+  }
   const synced = await syncIndex(home)
   if (!synced.ok) return synced
   const db = await openDatabase(join(raindownPaths(home).state, 'index.db'))
   try {
-    const conditions = parsed.map(
-      () => 'EXISTS (SELECT 1 FROM fields f WHERE f.entry_id = e.id AND f.key = ? AND f.value = ?)',
-    )
-    const params: SqlValue[] = parsed.flatMap((p) => [p?.[1] as string, p?.[2] as string])
+    const wanted = parsed.map((p) => ({ key: p?.[1] as string, value: p?.[2] as string }))
+    // 出处不按索引查：被取代的条目，指向取代目标的出处只有看得到目标的读者才有，要按读者还原了再比。
+    const sources = wanted.filter((w) => w.key === 'sources').map((w) => w.value)
+    const indexed = wanted.filter((w) => w.key !== 'sources')
+    const conditions = [
+      '1',
+      ...indexed.map(
+        () =>
+          'EXISTS (SELECT 1 FROM fields f WHERE f.entry_id = e.id AND f.key = ? AND f.value = ?)',
+      ),
+    ]
+    const params: SqlValue[] = indexed.flatMap((w) => [w.key, w.value])
     if (visibility) {
       if (!journalReadable(visibility)) conditions.push("e.tier != 'journal'")
       const scope = visibleScopeSql(visibility)
@@ -389,10 +518,27 @@ export async function queryIndex(
     }
     const rows = db
       .prepare(
-        `SELECT id, tier, type, title, summary FROM entries e WHERE ${conditions.join(' AND ')} ORDER BY id`,
+        `SELECT id, tier, type, title, summary, current FROM entries e WHERE ${conditions.join(' AND ')} ORDER BY id`,
       )
-      .all(...params) as (Omit<QueryOutput['results'][number], 'type'> & { type: string })[]
-    return ok({ results: rows.map(({ type, ...r }) => ({ ...r, ...(type ? { type } : {}) })) })
+      .all(...params) as (Omit<QueryOutput['results'][number], 'type' | 'superseded'> & {
+      type: string
+      current: number
+    })[]
+    const byId = new Map(synced.data.map((e) => [e.id, e]))
+    const matched = rows.filter((r) => {
+      if (sources.length === 0) return true
+      const entry = byId.get(r.id)
+      if (entry === undefined) return false
+      const own = readableSources(entry, byId, readerOrLocal(reader))
+      return sources.every((v) => own.includes(v))
+    })
+    return ok({
+      results: matched.map(({ type, current, ...r }) => ({
+        ...r,
+        ...(type ? { type } : {}),
+        ...(current === 1 ? {} : { superseded: true as const }),
+      })),
+    })
   } catch (err) {
     return fail('failure', 'query_failed', `字段查询失败：${(err as Error).message}`)
   } finally {
@@ -436,7 +582,15 @@ export async function getEntry(
   const owner = ownerView(r)
   if (item.kind === 'attachment') return ok(attachmentOutput(item, owner))
   const superseded = await readSupersededFields(raindownPaths(home).brain, item.entry, r)
-  return ok(entryOutput(item.entry, owner, superseded))
+  const today = localDate(opts.now ?? new Date())
+  return ok({ ...entryOutput(item.entry, owner, superseded), ...staleOf(item.entry, today) })
+}
+
+/** 带核实日期的条目加 `stale`；被取代的不再要求核实。 */
+function staleOf(e: TrustedEntry, today: string): { stale?: boolean } {
+  if (e.tier !== 'internal' || (e.header as { verified_on?: unknown }).verified_on === undefined)
+    return {}
+  return { stale: isCurrent(e) && isStale(e.header, today) }
 }
 
 /** 技能里的文件：正文原样给，附"Raindown 不执行这个文件"；文件位置、摘要与字节数只给本人。 */

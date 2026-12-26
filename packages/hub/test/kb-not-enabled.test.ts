@@ -232,11 +232,13 @@ describe('1B 起：默认读取完全跳过 research/', () => {
         { home, actor: 'user', via: 'cli' },
       )
       return {
-        search: await searchIndex(home, { query: '干支日' }),
+        search: await searchIndex(home, { query: '干支日', limit: 20 }),
         searchOwner: await searchIndex(home, { query: '干支日' }, { kind: 'user' }),
         page1: await searchIndex(home, { query: '干支日', limit: 1 }),
         page2: await searchIndex(home, { query: '干支日', limit: 2 }),
         short: await searchIndex(home, { query: '干' }),
+        empty: await searchIndex(home, { query: '火星基地' }),
+        catalogue: await searchIndex(home, {}),
         query: await queryIndex(home, ['type=note']),
         queryTask: await queryIndex(home, ['workspace=ws/xuanxue-saas'], {
           kind: 'task',

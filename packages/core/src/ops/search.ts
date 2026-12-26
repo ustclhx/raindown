@@ -72,12 +72,12 @@ export const kbSearchOp = defineOperation({
   name: 'kb_search',
   access: 'read',
   cli: 'kb search',
-  summary: '检索规范、内部知识、技能和工作日志，可另查未核实的外部调研',
+  summary: '按词检索规范、内部知识、技能和工作日志，可另查未核实的外部调研；不写词就列出知识目录',
   input: kbSearchInput,
   // 角色读不到工作日志（中枢按角色范围判），不列这个开关。
   roleInput: kbSearchInput.omit({ includeJournal: true }),
   roleParams: {
-    query: '',
+    query: '不写就给目录',
     limit: '',
     tier: '',
     type: '内部知识的种类',
@@ -90,12 +90,45 @@ export const kbSearchOp = defineOperation({
       : searchIndex(ctx.home, input, localReader(ctx)),
   human: (output) =>
     [
-      output.results.map((r) => `${r.id} — ${r.title}：${r.summary}\n  ${r.snippet}`).join('\n'),
-      ...(output.research ? [researchHuman(output.research)] : []),
+      output.results.map(resultHuman).join('\n'),
+      output.note ?? '',
+      output.catalogue ? catalogueHuman(output.catalogue) : '',
+      output.research ? researchHuman(output.research) : '',
     ]
       .filter((part) => part !== '')
       .join('\n\n'),
 })
+
+const DECISION_STATUS_HUMAN: Record<
+  NonNullable<SearchOutput['results'][number]['status']>,
+  string
+> = {
+  proposed: '提议中',
+  approved: '已批准',
+  rejected: '已否决',
+  superseded: '已被新决定取代',
+}
+
+/** 一条结果：标题与摘要一行，核实日期、过期和决策状态一行（有才写），片段一行。 */
+function resultHuman(r: SearchOutput['results'][number]): string {
+  const facts = [
+    ...(r.status === undefined ? [] : [DECISION_STATUS_HUMAN[r.status]]),
+    ...(r.verified_on === undefined
+      ? []
+      : [r.verified_on === null ? '还没核实过' : `核实于 ${r.verified_on}`]),
+    ...(r.stale ? ['已过期，要重新核实'] : []),
+  ]
+  return [
+    `${r.id} — ${r.title}：${r.summary}`,
+    ...(facts.length > 0 ? [`  ${facts.join('，')}`] : []),
+    `  ${r.snippet}`,
+  ].join('\n')
+}
+
+const catalogueHuman = (c: NonNullable<SearchOutput['catalogue']>): string =>
+  c.text === '' && c.omitted === 0
+    ? '知识目录是空的'
+    : [c.text, ...(c.hint === undefined ? [] : [c.hint])].join('\n')
 
 /** 去掉包裹标记，只给本人在终端里读（角色与 MCP 拿到的仍是包住的原文）。 */
 const unfence = (text: string) =>
@@ -183,5 +216,8 @@ export const kbQueryOp = defineOperation({
     viaHub(ctx)
       ? hubKb<QueryOutput>(ctx, 'kb-query', { filters: input.filters })
       : queryIndex(ctx.home, input.filters, localReader(ctx)),
-  human: (output) => output.results.map((r) => `${r.id} — ${r.title}：${r.summary}`).join('\n'),
+  human: (output) =>
+    output.results
+      .map((r) => `${r.id} — ${r.title}：${r.summary}${r.superseded ? '（已被取代）' : ''}`)
+      .join('\n'),
 })
