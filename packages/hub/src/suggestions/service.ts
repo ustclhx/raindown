@@ -26,6 +26,7 @@ import {
   quotedCapability,
   type RegisteredSecrets,
   type Result,
+  readLaneKnowledge,
   researchRefVisible,
   roleActor,
   SUGGESTION_PENDING_MAX,
@@ -70,6 +71,7 @@ import {
   trustedRefsHiddenFrom,
   viaLeft,
 } from './kb-diff.ts'
+import { laneOf } from './lane.ts'
 
 /**
  * 建议（add-observations-and-triage D13，第 6 节）：角色提，本人批或驳回。
@@ -475,6 +477,12 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
     )
     if (!checked.ok) return checked
     const facts = checked.data
+    const knowledge = await readLaneKnowledge(
+      home,
+      { id: path, after, commit: facts.commit },
+      kbDeps.git ? { git: kbDeps.git } : {},
+    )
+    if (!knowledge.ok) return knowledge
     const write = async (): Promise<Result<SuggestionsCreateData>> => {
       if (stopped()) return busy()
       // 取代：旧的那份已经写进知识库（找到批准标记）时不能取代（D5）。
@@ -568,6 +576,20 @@ export function createSuggestionService(deps: SuggestionServiceDeps): Suggestion
       const payload = suggestionCreatedPayload.safeParse({
         id,
         ...content,
+        // 能不能自动生效（add-knowledge-evolution D4）：按重新认定的角色判，不进内容摘要。
+        lane: laneOf(
+          ledger,
+          me,
+          {
+            id: path,
+            after,
+            workspace: facts.workspace,
+            from_task: req.from_task,
+            external: provenance !== undefined,
+          },
+          knowledge.data,
+          kbDeps.now(),
+        ),
         ...(provenance ? { provenance } : {}),
         digest: suggestionDigest(content),
       })

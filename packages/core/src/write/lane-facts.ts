@@ -35,15 +35,17 @@ export function writtenByOwner(id: string, commit: { author: string; message: st
   return suggestion !== undefined && lines[0] === `approve(user): ${suggestion} ${id}`
 }
 
-/** 读一份差异要用的知识库事实。`commit` 与算全文、记基线用的是同一个。 */
+/** 读一份差异要用的知识库事实。`commit` 与算全文、记基线用的是同一个；仓库还没有提交时为 null，什么都没有。 */
 export async function readLaneKnowledge(
   home: string,
-  diff: { id: string; after: string; commit: string },
+  diff: { id: string; after: string; commit: string | null },
   opts: { git?: GitOptions } = {},
 ): Promise<Result<LaneKnowledge>> {
-  const facts = await readKbFacts(home, diff.id, diff.after, { ...opts, commit: diff.commit })
+  const { commit } = diff
+  if (commit === null) return ok({ before: null, entries: [], refs: new Map() })
+  const facts = await readKbFacts(home, diff.id, diff.after, { ...opts, commit })
   if (!facts.ok) return facts
-  const read = await readTrustedEntriesAt(home, diff.commit, opts)
+  const read = await readTrustedEntriesAt(home, commit, opts)
   if (!read.ok) return read
   const { entries, paths } = read.data
   const git = {
@@ -55,7 +57,7 @@ export async function readLaneKnowledge(
     const p = classifyEntryId(id)
     const owner = entries.find((e) => e.id === (p?.kind === 'skill_file' ? p.root : id))
     if (owner === undefined || !paths.has(kbFilePath(id))) continue
-    const last = await readLastCommitOf(raindownPaths(home).brain, diff.commit, kbFilePath(id), git)
+    const last = await readLastCommitOf(raindownPaths(home).brain, commit, kbFilePath(id), git)
     if (!last.ok) return last
     refs.set(id, { owner, written_by_owner: last.data !== null && writtenByOwner(id, last.data) })
   }

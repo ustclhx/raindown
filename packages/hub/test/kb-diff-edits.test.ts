@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { type LaneTask, loadPrincipal, readLaneKnowledge } from '@raindown/core'
+import {
+  type LaneTask,
+  loadPrincipal,
+  readLaneKnowledge,
+  type SuggestionCreated,
+  suggestionDigest,
+} from '@raindown/core'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
 import { checkKbProposalFor, editedTextFor } from '../src/suggestions/kb-diff.ts'
 import { laneOf, laneTaskOf } from '../src/suggestions/lane.ts'
@@ -273,6 +279,95 @@ describe('任务是不是本人签收的', () => {
     expect(judge({ from_task: 't-none' })).toEqual({
       auto: false,
       reasons: ['from_task_unavailable'],
+    })
+  })
+})
+
+describe('判定随建议入账', () => {
+  const created = (e: KbEnv, id: string) => {
+    const p = e.store.getSuggestion(id)?.payload as SuggestionCreated | undefined
+    if (p?.kind !== 'kb_diff') throw new Error('没有这条知识修改')
+    return p
+  }
+  const propose = async (e: KbEnv, kb_diff: object, over: object = {}) => {
+    const r = await e.roleCall(CURATOR, 'POST', '/v1/suggestions', {
+      kind: 'kb_diff',
+      kb_diff,
+      why: '记下来',
+      ...over,
+    })
+    if (r.status !== 201) throw new Error(r.text)
+    return { p: created(e, r.body.data.suggestion.id), text: r.text }
+  }
+  const accepted = async (e: KbEnv) => {
+    const v = await e.verifying()
+    const r = await e.post(`/v1/tasks/${v.task.id}/accept`, { submission_id: v.submissionId })
+    if (r.status !== 200) throw new Error(JSON.stringify(r.body))
+    return v.task.id
+  }
+  const NOTE = { title: '列表翻页会漏最后一条', summary: '多取一条' }
+
+  test('新建和用 edits 补充：够条件的记可以自动生效，不够的记原因；不进摘要，角色看不到', async () => {
+    const e = await withNote(noteDoc('甲\n', NOTE))
+    const source = `task:${await accepted(e)}`
+    const after = noteDoc('乙\n', { ...NOTE, title: '排序不稳定', sources: [source] })
+    const good = await propose(e, { path: 'internal/sorting', after })
+    expect(good.p.lane).toEqual({ auto: true })
+    expect(Object.hasOwn(good.p, 'by_edits')).toBe(false)
+    const more = await propose(e, { path: ID, edits: [{ find: '甲\n', replace: '甲\n\n丙\n' }] })
+    expect(more.p.lane).toEqual({ auto: false, reasons: ['no_reliable_source'] })
+    expect(more.p.by_edits).toBe(true)
+    for (const { p, text } of [good, more]) {
+      const { lane: _lane, ...rest } = p
+      expect(p.digest).toBe(suggestionDigest(rest))
+      const mine = await e.roleCall(CURATOR, 'GET', `/v1/suggestions/${p.id}`)
+      const list = await e.roleCall(CURATOR, 'GET', '/v1/suggestions')
+      expect([mine.status, list.status]).toEqual([200, 200])
+      for (const t of [text, mine.text, list.text])
+        expect([t.includes('"lane"'), t.includes('by_edits')]).toEqual([false, false])
+    }
+    // 只记判定，不自动写：还是等本人批，批准照旧。
+    expect(e.store.getSuggestion(good.p.id)?.state).toBe('pending')
+    const done = await approveKb(e, good.p.id, { fingerprint: await fingerprintKb(e, good.p.id) })
+    expect(done.status).toBe(200)
+  })
+
+  test('出自带外部内容的任务：记下外部标记；角色自己写 lane 不合法', async () => {
+    const e = await setup()
+    const outside = await e.create({ readonly: true, assignee: 'fr' })
+    const claimed = await e.roleCall(FR, 'POST', `/v1/tasks/${outside.id}/claim`, {})
+    await e.roleCall(FR, 'POST', `/v1/tasks/${outside.id}/report`, {
+      claim_id: claimed.body.data.claim.claim_id,
+      status: 'ready',
+      summary: '写好了',
+      fields: { output: '见共享文档' },
+    })
+    const kb = {
+      path: ID,
+      after: noteDoc('乙\n', { ...NOTE, sources: [`task:${await accepted(e)}`] }),
+    }
+    const { p } = await propose(e, kb, { from_task: outside.id })
+    expect(p.lane).toEqual({ auto: false, reasons: ['external_mark', 'external_task'] })
+    for (const body of [
+      { kind: 'kb_diff', kb_diff: kb, why: '记', lane: { auto: true } },
+      { kind: 'kb_diff', kb_diff: { ...kb, lane: { auto: true } }, why: '记' },
+      { kind: 'kb_diff', kb_diff: kb, why: '记', by_edits: true },
+    ]) {
+      const r = await e.roleCall(CURATOR, 'POST', '/v1/suggestions', body)
+      expect([r.status, r.body.error?.code]).toEqual([400, 'invalid_arguments'])
+    }
+  })
+
+  test('知识库还没有提交：没有已有条目可比，照样能判', async () => {
+    const e = await setup()
+    const after = noteDoc('乙\n', NOTE)
+    const k = await readLaneKnowledge(e.home, { id: ID, after, commit: null })
+    const me = await loadPrincipal(e.home, 'curator')
+    if (!k.ok || !me.ok) throw new Error('读不出')
+    const diff = { id: ID, after, workspace: WS, external: false }
+    expect(laneOf(e.store, me.data, diff, k.data, new Date())).toEqual({
+      auto: false,
+      reasons: ['no_reliable_source'],
     })
   })
 })

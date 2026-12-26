@@ -9,6 +9,7 @@ import {
   openDatabase,
   ownerOnlyEvent,
   scheduleGroup,
+  suggestionCreatedPayload,
   suggestionDigest,
   suggestionFingerprint,
   toEventOut,
@@ -40,7 +41,7 @@ import {
 
 /**
  * 知识演进的账本（add-knowledge-evolution 1.1，design D8；task-ledger"知识演进的事件"）：六种事件谁能写、
- * 前面要有什么，四处可选字段，投影多出来的五列，旧数据目录升级。这里直接写事件，不经过业务服务。
+ * 前面要有什么，五处可选字段，投影多出来的五列，旧数据目录升级。这里直接写事件，不经过业务服务。
  */
 
 const cleanups: (() => void)[] = []
@@ -288,6 +289,20 @@ describe('旧数据目录升级', () => {
     expect(refused(store, [e], hub)).toBe('invalid_event')
     must(store.append({ ...e, type: 'suggestion.approved' } as EventInput, user))
     expect(store.getSuggestion(p.id)?.state).toBe('approved')
+  })
+
+  test('没有 lane 与 by_edits 的旧建议：读出来再写回去逐字节不变，摘要还是入账时那个', async () => {
+    const db = await openDatabase(fixture())
+    cleanups.push(() => db.close())
+    const rows = db
+      .prepare("SELECT payload_json FROM events WHERE type = 'suggestion.created' ORDER BY seq")
+      .all() as { payload_json: string }[]
+    expect(rows).toHaveLength(7)
+    for (const { payload_json } of rows) {
+      const p = suggestionCreatedPayload.parse(JSON.parse(payload_json))
+      expect(JSON.stringify(p)).toBe(payload_json)
+      expect(suggestionDigest(p)).toBe(p.digest)
+    }
   })
 
   test('升级前待批的差异，升级后用原来的指纹真的能批准', async () => {

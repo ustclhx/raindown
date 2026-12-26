@@ -109,7 +109,7 @@
 
 写入收口核对：`auto_approved` 的前态是待批且 `lane.auto`、开关开着，写入者 `hub`；`reverted` 的前态是已批准且没退过，写入者 `user`；`restored` 的前态是退过、还没有恢复结果；`knowledge.auto_apply` 的 `by` 与写入者一致，`off` 由中枢写时同批或此前有越线的事实。
 
-已有事件只多四处可选字段：`suggestion.created` 的 `kb_diff` 分支多 `lane`，`task.submitted` 多 `knowledge`，`task.created` 的自动化来源多已派的线索标识，`report.daily.knowledge` 多 `auto`。没有这些字段的旧记录原样可读。
+已有事件只多五处可选字段：`suggestion.created` 的 `kb_diff` 分支多 `lane` 和 `by_edits`（只标明是用 `edits` 提的，值只能是 `true`，角色读回时据此不给全文；不存 `edits` 的内容），`task.submitted` 多 `knowledge`，`task.created` 的自动化来源多已派的线索标识，`report.daily.knowledge` 多 `auto`。没有这些字段的旧记录原样可读。
 
 投影 `suggestions` 加列 `lane`、`counted`、`verdict`、`reverted`、`restored`，按现有办法在一个事务里重建重放；现有的 `decided_by` 照旧记实际写入者，自动生效的就是 `hub`。重放不读文件、git、权限和时钟；旧账本重放后旧列逐行相同，旧建议的批准指纹不变。
 

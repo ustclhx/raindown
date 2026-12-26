@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { git } from '../src/git.ts'
 import type { KbReader } from '../src/kb/access.ts'
+import { kbLane } from '../src/suggestions/schema.ts'
 import {
   hasSensitiveWord,
   judgeLane,
@@ -464,4 +465,13 @@ describe('从知识库读事实', () => {
     await commit('write(user): internal/same')
     expect(await judge(citing)).toEqual({ auto: true })
   })
+})
+
+test('原因代码都能入账：格式合规，同时出现的也放得下', () => {
+  // 前三种各自单独给出，不和别的一起出现。
+  expect(LANE_REASONS.slice(0, 3)).toEqual(['kind_not_allowed', 'new_resource', 'not_readable'])
+  expect(kbLane.safeParse({ auto: false, reasons: LANE_REASONS.slice(3) }).success).toBe(true)
+  expect(LANE_REASONS.every((r) => kbLane.safeParse({ auto: false, reasons: [r] }).success)).toBe(
+    true,
+  )
 })
