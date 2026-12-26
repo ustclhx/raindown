@@ -30,7 +30,7 @@ import {
 } from '../schema/search.ts'
 import { type Database, openDatabase, type SqlValue } from '../sqlite.ts'
 import { localDate } from '../validate.ts'
-import { FIELD_WEIGHTS, type RankField, termFrequencies } from './rank.ts'
+import { FIELD_WEIGHTS, foldText, type RankField, termFrequencies } from './rank.ts'
 import {
   emptyResearchSection,
   getResearch,
@@ -130,12 +130,15 @@ function trustedDoc(e: TrustedEntry): Doc {
   }
 }
 
-/** 一天的日志：每条记录一份，归属就是那条记录的项目；名字按先后编号，同分时靠前的在前。 */
+/** 标题不规范、没有时间的段排在当天最后。 */
+const NO_TIME = '99:99:99'
+
+/** 一天的日志：每条记录一份，归属就是那条记录的项目；名字按时间、再按原来的先后排，同分时早的在前。 */
 function journalDoc(name: string, body: string): Doc {
   const id = `journal/${name.slice(0, -3)}`
   const { header, segments } = splitJournal(body)
   // 第一条记录之前的文字和不规范的段一样，只有不按项目过滤的读者搜得到。
-  const texts = [{ text: header.join('\n'), scope: [UNKNOWN_SCOPE] }, ...segments]
+  const texts = [{ text: header.join('\n'), scope: [UNKNOWN_SCOPE], time: null }, ...segments]
   return {
     id,
     file: `brain/${id}.md`,
@@ -153,7 +156,7 @@ function journalDoc(name: string, body: string): Doc {
     parts: texts
       .filter((s) => s.text.trim() !== '')
       .map((s, i) => ({
-        name: `${id}#${String(i).padStart(6, '0')}`,
+        name: `${id}#${s.time ?? NO_TIME}#${String(i).padStart(6, '0')}`,
         scopes: s.scope,
         fields: [{ text: s.text, weight: FIELD_WEIGHTS.body }],
       })),
@@ -204,26 +207,66 @@ export interface KbReadOptions {
   now?: Date
 }
 
-/** 对比文件清单与 SHA-256；索引版本变化时整体重建。返回这次枚举到的可信条目。 */
-export async function syncIndex(home: string): Promise<Result<TrustedEntry[]>> {
+/** 扫描途中被删掉的文件当作不存在；别的读取错误照常抛出。 */
+async function readJournals(home: string): Promise<Doc[]> {
+  const docs: Doc[] = []
+  for (const name of await journalFiles(home)) {
+    try {
+      docs.push(journalDoc(name, await readFile(join(raindownPaths(home).journal, name), 'utf8')))
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
+  }
+  return docs
+}
+
+const NOT_INITIALIZED = fail('failure', 'not_initialized', '未找到 brain，请先运行 raindown init')
+
+/** 出错时给读者的话：原始错误里可能有文件路径，只给本人看。 */
+const readFailed = (code: string, what: string, err: unknown, reader: KbReader) =>
+  fail(
+    'failure',
+    code,
+    ownerView(reader)
+      ? `${what}失败：${(err as Error).message}`
+      : `${what}失败，请让使用者检查知识库`,
+  )
+
+/**
+ * 先同步索引，再在**同一个写事务**里读：命中、归属、出处和目录都来自这一次枚举，别的进程这时改了文件、
+ * 同步了索引，也不会读到一半旧一半新。按文件清单与 SHA-256 对比；索引版本变化时整体重建。
+ *
+ * 读不到日志的读者（角色）不碰日志文件，库里已有的日志原样留着：日志怎么变、读不读得了，都影响不到它。
+ */
+async function readSynced<T>(
+  home: string,
+  reader: KbReader,
+  code: string,
+  read: (db: Database, entries: TrustedEntry[]) => T,
+): Promise<Result<T>> {
+  const visibility = visibilityOfReader(reader)
+  const withJournal = visibility === null || journalReadable(visibility)
+  let step = 'index_failed'
   let db: Database | undefined
   try {
     const paths = raindownPaths(home)
     // 先枚举 brain，避免未初始化时创建 state/。
     const scan = await scanBrain(paths.brain)
-    if (!scan.ok) return scan
+    if (!scan.ok) return ownerView(reader) ? scan : NOT_INITIALIZED
     const documents: Doc[] = scan.data.entries.map(trustedDoc)
-    for (const name of await journalFiles(home)) {
-      documents.push(journalDoc(name, await readFile(join(paths.journal, name), 'utf8')))
-    }
+    if (withJournal) documents.push(...(await readJournals(home)))
     await mkdir(paths.state, { recursive: true })
     db = await openDatabase(join(paths.state, 'index.db'))
     const index = db
-    syncTransaction(index, () => {
+    const data = syncTransaction(index, () => {
       ensureSchema(index)
       const previous = new Map(
         (
-          index.prepare('SELECT id, file, hash FROM entries').all() as {
+          index
+            .prepare(
+              `SELECT id, file, hash FROM entries ${withJournal ? '' : "WHERE tier != 'journal'"}`,
+            )
+            .all() as {
             id: string
             file: string
             hash: string
@@ -277,13 +320,13 @@ export async function syncIndex(home: string): Promise<Result<TrustedEntry[]>> {
         for (const [key, value] of doc.fields) insertField.run(doc.id, key, value)
       }
       for (const id of previous.keys()) remove(id)
+      step = code
+      return read(index, scan.data.entries)
     })
-    return ok(scan.data.entries)
+    return ok(data)
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return fail('failure', 'not_initialized', '未找到 brain，请先运行 raindown init')
-    }
-    return fail('failure', 'index_failed', `同步检索索引失败：${(err as Error).message}`)
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return NOT_INITIALIZED
+    return readFailed(step, step === 'index_failed' ? '同步检索索引' : '检索', err, reader)
   } finally {
     db?.close()
   }
@@ -292,7 +335,13 @@ export async function syncIndex(home: string): Promise<Result<TrustedEntry[]>> {
 const catalogueHint = (omitted: number) =>
   `还有 ${omitted} 条没有列出；换个词检索，或者用 tier、type 缩小范围`
 
-/** 这位读者看得到的知识目录；提示和省略数先按最长的算进上限。 */
+const catalogueOf = (text: string, omitted: number): KbCatalogue => ({
+  text,
+  omitted,
+  ...(omitted > 0 ? { hint: catalogueHint(omitted) } : {}),
+})
+
+/** 这位读者看得到的知识目录；上限按最后给出去的整个对象量。 */
 function catalogueFor(
   entries: readonly TrustedEntry[],
   visibility: KbVisibility | undefined,
@@ -307,16 +356,30 @@ function catalogueFor(
     .map(catalogueEntryOf)
   const { text, omitted } = buildCatalogue(listed, {
     maxBytes: KB_CATALOGUE_MAX_BYTES,
-    measure: (t) =>
-      jsonBytes({ text: t, omitted: listed.length, hint: catalogueHint(listed.length) }),
+    measure: (t, left) => jsonBytes(catalogueOf(t, left)),
   })
-  return { text, omitted, ...(omitted > 0 ? { hint: catalogueHint(omitted) } : {}) }
+  return catalogueOf(text, omitted)
 }
 
 type SearchHit = SearchOutput['results'][number]
 
 /** 取片段时各部分的先后：正文、常见问法和其余字段在前，标题与摘要结果里已经有了。 */
 const SNIPPET_ORDER = [3, 1, 4, 2, 0]
+
+/** 查询正好是一个完整日期、那天又有读得到的记录时，给那一天和它最早的一条。 */
+function dayOf(
+  db: Database,
+  query: string,
+  scope: { sql: string; params: string[] },
+): { id: string; doc: number } | undefined {
+  const date = foldText(query)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined
+  const id = `journal/${date}`
+  const first = db
+    .prepare(`SELECT d.doc FROM docs d WHERE d.entry = ? AND ${scope.sql} ORDER BY d.name LIMIT 1`)
+    .get(id, ...scope.params) as { doc: number } | undefined
+  return first && { id, doc: first.doc }
+}
 
 /** 可信条目与日志的命中，知识在前。各自在自己的候选里打分、各自决定要不要退回整串子串。 */
 function rankAll(
@@ -350,8 +413,16 @@ function rankAll(
     conditions.push("tier = 'internal' AND type = ?")
     params.push(input.type)
   }
+  // 日志不属于任何一级；角色读不到日志（D6）：按来源排除，不看项目集合。
+  const journal =
+    input.includeJournal !== false &&
+    input.tier === undefined &&
+    input.type === undefined &&
+    (visibility === undefined || journalReadable(visibility))
+  // 查的就是某一天：当天有读得到的记录时一定返回它，知识再多也给它留一个位置。
+  const day = journal ? dayOf(db, query, scope) : undefined
   const trusted = rank(conditions.join(' AND '), params)
-  const results = trusted.hits.slice(0, limit).map((h): SearchHit => {
+  const results = trusted.hits.slice(0, day ? limit - 1 : limit).map((h): SearchHit => {
     const e = db
       .prepare('SELECT tier, type, title, summary, verified_on, status FROM entries WHERE id = ?')
       .get(h.id) as {
@@ -382,19 +453,14 @@ function rankAll(
     }
   })
 
-  // 日志不属于任何一级；角色读不到日志（D6）：按来源排除，不看项目集合。
-  const journal =
-    input.includeJournal !== false &&
-    input.tier === undefined &&
-    input.type === undefined &&
-    (visibility === undefined || journalReadable(visibility))
   if (!journal || results.length >= limit) return results
   const records = rank("tier = 'journal'", [])
-  // 先归并成天再截条数：一天只留得分最高的那条记录，同分取当天靠前的。
-  const days = new Map<string, (typeof records.hits)[number]>()
+  // 先归并成天再截条数：一天只留得分最高的那条记录，同分取时间早的。
+  const days = new Map<string, { doc: number; score: number }>()
+  if (day) days.set(day.id, { doc: day.doc, score: records.hits[0]?.score ?? 1 })
   for (const h of records.hits) {
-    const day = h.id.slice(0, h.id.indexOf('#'))
-    if (!days.has(day)) days.set(day, h)
+    const id = h.id.slice(0, h.id.indexOf('#'))
+    if (!days.has(id)) days.set(id, h)
   }
   for (const [id, h] of [...days].slice(0, limit - results.length)) {
     results.push({
@@ -424,41 +490,32 @@ export async function searchIndex(
   reader?: KbReader,
   opts: KbReadOptions = {},
 ): Promise<Result<SearchOutput>> {
-  const visibility = visibilityOfReader(readerOrLocal(reader)) ?? undefined
-  const synced = await syncIndex(home)
-  if (!synced.ok) return synced
+  const who = readerOrLocal(reader)
+  const visibility = visibilityOfReader(who) ?? undefined
   const now = opts.now ?? new Date()
   const query = input.query?.trim() ?? ''
-  if (query === '') {
-    return ok({
-      results: [],
-      catalogue: catalogueFor(synced.data, visibility, input),
-      ...(input.research === true ? { research: emptyResearchSection() } : {}),
-    })
-  }
-  const db = await openDatabase(join(raindownPaths(home).state, 'index.db'))
+  const limit = input.limit ?? KB_LIMIT_DEFAULT
+  const found = await readSynced(home, who, 'search_failed', (db, entries): SearchOutput => {
+    if (query === '') return { results: [], catalogue: catalogueFor(entries, visibility, input) }
+    const results = rankAll(db, query, input, visibility, limit, localDate(now))
+    return results.length > 0
+      ? { results }
+      : { results, note: KB_NOT_FOUND_NOTE, catalogue: catalogueFor(entries, visibility, input) }
+  })
+  // 外部调研（D7）：只在请求带 `research: true` 时有这一节；没资格的读者是固定空节，不碰外部调研。
+  if (!found.ok || input.research !== true) return found
+  if (query === '') return ok({ ...found.data, research: emptyResearchSection() })
+  let db: Database | undefined
   try {
-    const limit = input.limit ?? KB_LIMIT_DEFAULT
-    // 一个事务里读完：别的进程这时同步，也不会读到一半旧一半新。
-    const results = db.transaction(() =>
-      rankAll(db, query, input, visibility, limit, localDate(now)),
-    )
-    // 外部调研（D7）：只在请求带 `research: true` 时有这一节；没资格的读者是固定空节，不碰外部调研。
-    const research =
-      input.research === true
-        ? await searchResearch(home, db, { query, limit }, reader, now)
-        : undefined
+    db = await openDatabase(join(raindownPaths(home).state, 'index.db'))
     return ok({
-      results,
-      ...(results.length === 0
-        ? { note: KB_NOT_FOUND_NOTE, catalogue: catalogueFor(synced.data, visibility, input) }
-        : {}),
-      ...(research ? { research } : {}),
+      ...found.data,
+      research: await searchResearch(home, db, { query, limit }, who, now),
     })
   } catch (err) {
-    return fail('failure', 'search_failed', `检索失败：${(err as Error).message}`)
+    return readFailed('search_failed', '检索', err, who)
   } finally {
-    db.close()
+    db?.close()
   }
 }
 
@@ -485,7 +542,8 @@ export async function queryIndex(
   filters: string[],
   reader?: KbReader,
 ): Promise<Result<QueryOutput>> {
-  const visibility = visibilityOfReader(readerOrLocal(reader)) ?? undefined
+  const who = readerOrLocal(reader)
+  const visibility = visibilityOfReader(who) ?? undefined
   const parsed = filters.map((filter) => /^([^=\s]+)=(.+)$/s.exec(filter))
   if (filters.length === 0 || parsed.some((p) => !p?.[2]?.trim())) {
     return fail('usage', 'invalid_filter', '过滤条件必须为 key=value，且键和值不能为空')
@@ -494,10 +552,7 @@ export async function queryIndex(
   if (parsed.some((p) => p?.[1] === 'superseded_by')) {
     return fail('usage', 'invalid_filter', '不能按 superseded_by 查询')
   }
-  const synced = await syncIndex(home)
-  if (!synced.ok) return synced
-  const db = await openDatabase(join(raindownPaths(home).state, 'index.db'))
-  try {
+  return readSynced(home, who, 'query_failed', (db, entries) => {
     const wanted = parsed.map((p) => ({ key: p?.[1] as string, value: p?.[2] as string }))
     // 出处不按索引查：被取代的条目，指向取代目标的出处只有看得到目标的读者才有，要按读者还原了再比。
     const sources = wanted.filter((w) => w.key === 'sources').map((w) => w.value)
@@ -524,26 +579,22 @@ export async function queryIndex(
       type: string
       current: number
     })[]
-    const byId = new Map(synced.data.map((e) => [e.id, e]))
+    const byId = new Map(entries.map((e) => [e.id, e]))
     const matched = rows.filter((r) => {
       if (sources.length === 0) return true
       const entry = byId.get(r.id)
       if (entry === undefined) return false
-      const own = readableSources(entry, byId, readerOrLocal(reader))
+      const own = readableSources(entry, byId, who)
       return sources.every((v) => own.includes(v))
     })
-    return ok({
+    return {
       results: matched.map(({ type, current, ...r }) => ({
         ...r,
         ...(type ? { type } : {}),
         ...(current === 1 ? {} : { superseded: true as const }),
       })),
-    })
-  } catch (err) {
-    return fail('failure', 'query_failed', `字段查询失败：${(err as Error).message}`)
-  } finally {
-    db.close()
-  }
+    }
+  })
 }
 
 /**

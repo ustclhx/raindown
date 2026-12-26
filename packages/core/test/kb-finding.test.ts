@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { rmSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import { chmodSync, rmSync } from 'node:fs'
+import * as fsp from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { scanHomeBrain } from '../src/entries.ts'
 import { initRaindownHome } from '../src/init.ts'
@@ -19,6 +20,7 @@ import {
 import { getEntry, queryIndex, searchIndex } from '../src/search/index-db.ts'
 import { rankDocs } from '../src/search/rank.ts'
 import { snippetOf } from '../src/search/stored.ts'
+import * as sqlite from '../src/sqlite.ts'
 import {
   internalHeaderOf,
   normHeaderOf,
@@ -265,6 +267,44 @@ describe('日志', () => {
   })
 })
 
+describe('日志按日期与时间', () => {
+  test('派工按完整日期查得到当天，知识再多也留一个位置；那天只有看不到的记录和没有这一天一样', async () => {
+    journal('2026-12-26', '# 2026-12-26\n\n## 09:00:00 · codex · ws/demo\n\n昨天的事\n')
+    for (let i = 0; i < 6; i++) note(`n${i}`, { verified_on: '2026-12-01' })
+    const query = '2026-12-27'
+    const none = await search({ query }, TASK)
+    expect(none.results.map((r) => r.id)).not.toContain('journal/2026-12-27')
+    journal(
+      '2026-12-27',
+      '# 2026-12-27\n\n## 09:00:00 · codex · ws/other\n\n别人的\n## 9:30 不规范 2026-12-27\n',
+    )
+    expect(await search({ query }, TASK)).toEqual(none)
+    journal(
+      '2026-12-27',
+      '# 2026-12-27\n\n## 09:00:00 · codex · ws/other\n\n别人的\n## 10:00:00 · codex · ws/demo\n\n自己的\n',
+    )
+    const got = await search({ query }, TASK)
+    expect(got.results).toHaveLength(5)
+    expect(got.results.at(-1)?.id).toBe('journal/2026-12-27')
+    expect(got.results.at(-1)?.snippet).toContain('自己的')
+    expect(JSON.stringify(got)).not.toContain('别人的')
+    expect(await ids(query, TASK, { limit: 1 })).toEqual(['journal/2026-12-27'])
+    expect(await ids(query)).toContain('journal/2026-12-27')
+    expect(await ids(query, DEMO)).not.toContain('journal/2026-12-27')
+    // 平常的词不会因为日期带出日志。
+    expect(await ids('2026 年计划', TASK, { limit: 100 })).not.toContain('journal/2026-12-27')
+  })
+
+  test('同分按记录时间，时间也相同按原来的先后', async () => {
+    journal(
+      '2026-12-27',
+      '# 2026-12-27\n\n## 23:55:55 · codex · ws/demo\n\n灯塔 迟到\n## 01:11:11 · codex · ws/demo\n\n灯塔 早起\n## 01:11:11 · codex · ws/demo\n\n灯塔 又来\n',
+    )
+    for (const reader of [TASK, USER])
+      expect((await search({ query: '灯塔' }, reader)).results[0]?.snippet).toContain('早起')
+  })
+})
+
 describe('被取代的', () => {
   test('检索和目录只有新的；按标识读得到旧的；字段查询标出来，不能按取代它的条目查', async () => {
     note('a', { title: '旧规矩', superseded_by: 'internal/b' }, '浏览器任务派给谁：甲')
@@ -386,6 +426,189 @@ describe('目录与搜空', () => {
     expect(catalogue.omitted).toBe(500 - lines.length)
     expect(catalogue.hint).toContain(`还有 ${catalogue.omitted} 条没有列出；换个词`)
   }, 30_000)
+})
+
+describe('同一次读取只看一个版本', () => {
+  /** 每次打开索引库之前，先让"别的请求"改文件并完整同步一遍：返回要和改前或改后其中一版完全一样。 */
+  const interleaved = async (
+    change: () => void,
+    undo: () => void,
+    read: () => Promise<unknown>,
+  ) => {
+    const before = JSON.stringify(await read())
+    change()
+    const after = JSON.stringify(await read())
+    const open = sqlite.openDatabase
+    const seen: string[] = []
+    // 第几次打开时插进去：每个空当各试一遍。
+    for (const at of [1, 2]) {
+      undo()
+      await read()
+      let n = 0
+      let ran = false
+      const spy = spyOn(sqlite, 'openDatabase').mockImplementation(async (...args) => {
+        n++
+        if (n === at && !ran) {
+          ran = true
+          change()
+          value(await searchIndex(home, { query: '别的请求' }, USER, { now: NOW }))
+        }
+        return open(...args)
+      })
+      try {
+        seen.push(JSON.stringify(await read()))
+      } finally {
+        spy.mockRestore()
+      }
+      if (at === 1) expect(ran).toBe(true)
+    }
+    for (const s of seen) expect([before, after]).toContain(s)
+    return { before, after }
+  }
+
+  test('字段查询：中途换项目、换出处，查不到原项目的出处', async () => {
+    const r = await interleaved(
+      () => note('a', { title: '甲', sources: ['visible.md'] }),
+      () => other('a', { title: '甲', sources: ['hidden.md'] }),
+      async () => {
+        const out = value(await queryIndex(home, ['sources=hidden.md'], DEMO))
+        expect(out.results).toEqual([])
+        return out
+      },
+    )
+    expect(r.before).toBe(r.after)
+  })
+
+  test('检索：中途改标题和项目，命中、搜空和附的目录出自同一版', async () => {
+    note('keep', { title: '一直在' })
+    note('a', { title: '灯塔' })
+    const r = await interleaved(
+      () => other('a', { title: '换了' }),
+      () => note('a', { title: '灯塔' }),
+      () => search({ query: '灯塔' }, DEMO),
+    )
+    expect(r.before).toContain('internal/a')
+    expect(r.after).toContain(KB_NOT_FOUND_NOTE)
+    expect(r.after).not.toContain('internal/a')
+  })
+})
+
+describe('读文件出错', () => {
+  const readers = [DEMO, role(['ws/demo', 'ws/global'], true)]
+  const responses = async () => {
+    const out: string[] = []
+    for (const reader of readers) {
+      for (const input of [{ query: '灯塔' }, { query: '2026-12-27' }, { query: '没有的' }, {}])
+        out.push(JSON.stringify(await searchIndex(home, input, reader, { now: NOW })))
+      out.push(JSON.stringify(await queryIndex(home, ['type=note'], reader)))
+    }
+    return out
+  }
+
+  test('日志增、删、改、读不了，角色拿到的逐字节相同，库里已有的日志索引也留着', async () => {
+    note('a', { title: '灯塔' })
+    const before = await responses()
+    expect(before[0]).toContain('internal/a')
+    const day = '2026-12-27'
+    const file = join(home, 'brain/journal', `${day}.md`)
+    journal(day, `# ${day}\n\n## 09:00:00 · codex · ws/demo\n\n灯塔 没有的\n`)
+    expect(await responses()).toEqual(before)
+    // 本人同步一遍让日志进索引；角色再查之后，日志没有被当成删除。
+    expect(await ids('灯塔')).toEqual(['internal/a', `journal/${day}`])
+    expect(await responses()).toEqual(before)
+    const db = await sqlite.openDatabase(join(home, 'state/index.db'))
+    const kept = db.prepare("SELECT count(*) AS n FROM entries WHERE tier = 'journal'").get()
+    db.close()
+    expect(kept).toEqual({ n: 1 })
+    journal(day, `# ${day}\n\n## 09:00:00 · user\n\n灯塔 灯塔 改过\n`)
+    expect(await responses()).toEqual(before)
+    chmodSync(file, 0)
+    try {
+      expect(await responses()).toEqual(before)
+      // 读得到日志的：照旧报错；路径只给本人看。
+      const owner = await searchIndex(home, { query: '灯塔' }, USER)
+      expect(owner.ok ? '' : owner.error.message).toContain(file)
+      for (const reader of [TASK, { kind: 'local' } as KbReader])
+        for (const r of [
+          await searchIndex(home, { query: '灯塔' }, reader),
+          await queryIndex(home, ['type=note'], reader),
+        ])
+          expect(r).toEqual({
+            ok: false,
+            error: {
+              kind: 'failure',
+              code: 'index_failed',
+              message: '同步检索索引失败，请让使用者检查知识库',
+            },
+          })
+    } finally {
+      chmodSync(file, 0o600)
+    }
+    rmSync(file)
+    expect(await responses()).toEqual(before)
+  })
+
+  test('扫描途中文件没了当作已删除', async () => {
+    note('a', { title: '灯塔' })
+    note('b', { title: '灯塔' })
+    journal('2026-12-27', '# 2026-12-27\n\n## 09:00:00 · codex · ws/demo\n\n灯塔\n')
+    const real = fsp.readFile
+    const spy = spyOn(fsp, 'readFile').mockImplementation(((path: string, ...rest: unknown[]) => {
+      if (/internal\/b\.md$|2026-12-27\.md$/.test(String(path))) rmSync(path, { force: true })
+      return (real as (...a: unknown[]) => unknown)(path, ...rest)
+    }) as typeof fsp.readFile)
+    try {
+      expect(await ids('灯塔')).toEqual(['internal/a'])
+      expect(spy.mock.calls.length).toBeGreaterThan(0)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})
+
+describe('目录的上限只看现行的', () => {
+  test.each([
+    ['被取代的', { type: 'note', superseded_by: 'internal/n100' }],
+    ['驳回的', { type: 'decision', status: 'rejected' }],
+  ] as const)('99 条变 100 条，多的那条是%s：不带词和搜空都逐字节相同', async (_name, extra) => {
+    for (let i = 100; i <= 198; i++)
+      note(`n${i}`, { title: i === 144 ? `${'风'.repeat(30)}a` : '风'.repeat(55) })
+    const both = async () => [
+      JSON.stringify(await search({}, DEMO)),
+      JSON.stringify(await search({ query: '火星基地' }, DEMO)),
+    ]
+    const before = await both()
+    const size = Buffer.byteLength(JSON.stringify((await search({}, DEMO)).catalogue))
+    expect(size).toBeLessThanOrEqual(KB_CATALOGUE_MAX_BYTES)
+    const { type, ...over } = extra
+    writeKbFile(
+      home,
+      'internal/zz.md',
+      internalHeaderOf(type, { workspace: 'ws/demo', title: '旧的', ...over }),
+    )
+    expect(await both()).toEqual(before)
+  })
+
+  test('全量刚好装得下时不为提示留位置', async () => {
+    const wrap = (text: string) => Buffer.byteLength(JSON.stringify({ text, omitted: 0 }))
+    const lines = Array.from({ length: 80 }, (_, i) => [`n${100 + i}`, 'x'.repeat(60)] as const)
+    let left =
+      KB_CATALOGUE_MAX_BYTES -
+      wrap(['ws/demo', ...lines.map(([id, t]) => `internal/${id} ${t}`)].join('\n'))
+    for (const [id, title] of lines) note(id, { title })
+    // 用短标题的几条把剩下的字节正好填满：每条占 \\n、标识、空格和标题。
+    for (let i = 0; left > 0; i++) {
+      const base = 2 + `internal/z${i} `.length
+      const room = left - base > 60 ? Math.min(60, left - base - (base + 1)) : left - base
+      note(`z${i}`, { title: 'y'.repeat(room) })
+      left -= base + room
+    }
+    const { catalogue } = await search({}, DEMO)
+    expect([catalogue?.omitted, Buffer.byteLength(JSON.stringify(catalogue))]).toEqual([
+      0,
+      KB_CATALOGUE_MAX_BYTES,
+    ])
+  })
 })
 
 test('片段取命中词最密的一段，不超过 160 字，英文按整词算', () => {

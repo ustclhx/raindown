@@ -5,7 +5,7 @@ import { initRaindownHome } from '../src/init.ts'
 import { kbGetOp, kbQueryOp, kbSearchOp } from '../src/ops/search.ts'
 import type { Result } from '../src/result.ts'
 import { kbGetOutput, kbQueryOutput, kbSearchOutput } from '../src/schema/search.ts'
-import { syncIndex } from '../src/search/index-db.ts'
+import { searchIndex } from '../src/search/index-db.ts'
 import { openDatabase } from '../src/sqlite.ts'
 import { internalHeaderOf, tempHome, writeKbFile, writeText } from './helpers.ts'
 
@@ -275,7 +275,7 @@ describe('检索、读取与结构化查询', () => {
   })
 
   test('未初始化时返回 not_initialized', async () => {
-    expect(await syncIndex(join(home, 'missing'))).toMatchObject({
+    expect(await searchIndex(join(home, 'missing'), { query: '干支日' })).toMatchObject({
       ok: false,
       error: { code: 'not_initialized' },
     })

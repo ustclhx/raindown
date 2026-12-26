@@ -87,6 +87,8 @@ const JOURNAL_TITLE_RE = /^# \d{4}-\d{2}-\d{2}$/
 export interface JournalSegment {
   text: string
   scope: string[]
+  /** 记录标题里的时间；标题不规范的没有。 */
+  time: string | null
 }
 
 /** 无法判定的归属：永远不在任何可见集合里。 */
@@ -107,7 +109,11 @@ export function splitJournal(body: string): { header: string[]; segments: Journa
     header,
     segments: segments.map((seg) => {
       const m = JOURNAL_HEADING_RE.exec((seg[0] as string).replace(/\r$/, ''))
-      return { text: seg.join('\n'), scope: m === null ? [UNKNOWN_SCOPE] : m[3] ? [m[3]] : [] }
+      return {
+        text: seg.join('\n'),
+        scope: m === null ? [UNKNOWN_SCOPE] : m[3] ? [m[3]] : [],
+        time: m?.[1] ?? null,
+      }
     }),
   }
 }
