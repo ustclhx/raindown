@@ -206,8 +206,8 @@ describe('上报先核领取再报字段问题', () => {
 
   async function expectSame(e: Env, taskId: string, claimId: string, want: string, s = spied(e)) {
     const seq = e.store.seq()
-    const results = bodies(claimId).map((b) =>
-      s.service.report(taskId, b, { caller: { kind: 'user' } }),
+    const results = await Promise.all(
+      bodies(claimId).map((b) => s.service.report(taskId, b, { caller: { kind: 'user' } })),
     )
     expect(results.map(code)).toEqual([want, want, want, want])
     for (const r of results) expect(r as Result<unknown>).toEqual(results[0] as Result<unknown>)
@@ -244,7 +244,7 @@ describe('上报先核领取再报字段问题', () => {
     const failed = await e.create()
     const failedClaim = await e.claim(failed.id)
     must(
-      e.delivery.report(
+      await e.delivery.report(
         failed.id,
         { claim_id: failedClaim, status: 'failed', summary: '做不了', reason: '缺' },
         { caller: { kind: 'user' } },
@@ -295,7 +295,7 @@ describe('上报先核领取再报字段问题', () => {
     )
     const s = spied(e)
     const r = must(
-      s.service.report(
+      await s.service.report(
         task.id,
         {
           claim_id: claimId,

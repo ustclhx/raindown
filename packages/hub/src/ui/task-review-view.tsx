@@ -3,10 +3,12 @@ import {
   CHECKERS,
   type CheckResult,
   DECISION_TEXT_MAX,
+  KNOWLEDGE_PROBLEM_TEXT,
   type NormalizedField,
   PLATFORM_SIGN_OFF_TEXT,
   type PlatformSignOffStatus,
   platformSignOffProblem,
+  type SubmissionKnowledge,
   type SubmissionView,
   showsLastRead,
   signOffReason,
@@ -22,8 +24,10 @@ import {
   SignOffBar,
   type Status,
   StatusIcon,
+  TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
+import { kbEntryHref } from './page.tsx'
 import { textareaValue } from './render.ts'
 import { EVIDENCE_KIND_LABEL, external, LastRead, taskHref } from './task-shared.tsx'
 import type { EvidenceModel, TaskPageModel } from './task-views.tsx'
@@ -43,6 +47,7 @@ export type TaskReviewModel = Pick<
   | 'evidence'
   | 'external'
   | 'knowledge'
+  | 'entry_titles'
   | 'reviews'
   | 'review_task'
   | 'sign_off'
@@ -98,6 +103,54 @@ const FieldValue: FC<{ field: NormalizedField; plain: boolean }> = ({ field, pla
   }
 }
 
+/** 知识条目：有标题的链过去；已经不在的只写标识。 */
+const EntryName: FC<{ id: string; titles: ReadonlyMap<string, string> }> = ({ id, titles }) => {
+  const title = titles.get(id)
+  return title === undefined ? id : <TextLink href={kbEntryHref(id)}>{title}</TextLink>
+}
+
+/** 交的人说用到了哪几条知识、里面有什么问题。 */
+const KnowledgeUsed: FC<{ k: SubmissionKnowledge; titles: ReadonlyMap<string, string> }> = ({
+  k,
+  titles,
+}) => (
+  <>
+    {k.used ? (
+      <div className="flex flex-col gap-0.5" data-knowledge="used">
+        <dt className="text-note text-muted-foreground">用到的知识</dt>
+        <dd>
+          <ul className="flex flex-col gap-1">
+            {k.used.map((id) => (
+              <li key={id}>
+                <EntryName id={id} titles={titles} />
+              </li>
+            ))}
+          </ul>
+        </dd>
+      </div>
+    ) : null}
+    {k.problems ? (
+      <div className="flex flex-col gap-0.5" data-knowledge="problems">
+        <dt className="text-note text-muted-foreground">知识里的问题</dt>
+        <dd>
+          <ul className="flex flex-col gap-1">
+            {k.problems.map((p) => (
+              <li key={JSON.stringify(p)} className="whitespace-pre-wrap">
+                {p.kind === 'missing' ? null : (
+                  <>
+                    <EntryName id={p.id} titles={titles} />{' '}
+                  </>
+                )}
+                {KNOWLEDGE_PROBLEM_TEXT[p.kind]}：{p.note}
+              </li>
+            ))}
+          </ul>
+        </dd>
+      </div>
+    ) : null}
+  </>
+)
+
 /** 交了什么：结论和各项内容。来自外部的折起来，里面的网址不做成链接。 */
 export const Delivered: FC<{ model: TaskReviewModel; sub: SubmissionView }> = ({ model, sub }) => {
   const labels = new Map(model.task.deliverable?.spec.fields.map((f) => [f.name, f.label]))
@@ -106,7 +159,7 @@ export const Delivered: FC<{ model: TaskReviewModel; sub: SubmissionView }> = ({
     <Card>
       <CardContent className="flex flex-col gap-3 wrap-anywhere">
         <p className="whitespace-pre-wrap">{sub.summary}</p>
-        {sub.fields.length > 0 ? (
+        {sub.fields.length > 0 || sub.knowledge ? (
           <dl className="flex flex-col gap-3">
             {sub.fields.map((f) => (
               <div key={f.name} className="flex flex-col gap-0.5">
@@ -116,6 +169,7 @@ export const Delivered: FC<{ model: TaskReviewModel; sub: SubmissionView }> = ({
                 </dd>
               </div>
             ))}
+            {sub.knowledge ? <KnowledgeUsed k={sub.knowledge} titles={model.entry_titles} /> : null}
           </dl>
         ) : null}
       </CardContent>

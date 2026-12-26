@@ -2,7 +2,13 @@ import { expect } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { HubClient, loadPrincipal, type TaskView } from '@raindown/core'
+import {
+  HubClient,
+  kbReaderOfRole,
+  loadPrincipal,
+  readableEntryIds,
+  type TaskView,
+} from '@raindown/core'
 import { initTempHome } from '../../core/test/helpers.ts'
 import { observationsPath, openObservations } from '../src/data/observations.ts'
 import { createEvidenceService, type EvidenceServiceOptions } from '../src/delivery/evidence.ts'
@@ -131,6 +137,7 @@ export async function deliveryEnv(
     principals: (id: string) => loadPrincipal(home, id),
     ...(opts.samples ? { samples: opts.samples } : {}),
     catalogue: catalogueReaderFromHome(home),
+    readableEntries: (p, ids) => readableEntryIds(home, ids, kbReaderOfRole(p)),
     now: clock,
     rejections,
     ...(opts.signOffStatus ? { signOffStatus: opts.signOffStatus } : {}),

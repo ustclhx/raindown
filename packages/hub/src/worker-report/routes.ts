@@ -154,7 +154,7 @@ export function createWorkerReportRoutes({
         if (!fresh.ok) return respond(c, fresh, deliveryReportData)
         return respond(
           c,
-          delivery.report(id, body.data, { caller: fresh.data }),
+          await delivery.report(id, body.data, { caller: fresh.data }),
           deliveryReportData,
         )
       }

@@ -11,6 +11,7 @@ import {
   inboxActRequest,
   inboxCadence,
   type KnowledgeSnapshots,
+  kbReaderOfRole,
   knowledgeSnapshots,
   listPrincipals,
   listSources,
@@ -24,6 +25,7 @@ import {
   policyRuleHash,
   type Result,
   raindownPaths,
+  readableEntryIds,
   readProgress,
   readRecords,
   redactSecrets,
@@ -526,6 +528,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         principals: readPrincipalFrom(options),
         samples,
         catalogue,
+        readableEntries: (p, ids) => readableEntryIds(options.home, ids, kbReaderOfRole(p)),
         signOffStatus,
         now: () => clock.now(),
       })

@@ -796,6 +796,7 @@ interface SubmissionRow {
   decision_text: string | null
   /** 作出决定的那条事件里的 `platform_answer`；从事件现取，不占投影的列。 */
   platform_answer: string | null
+  knowledge: string | null
 }
 
 const rowToClaim = (r: ClaimRow): ClaimView => ({
@@ -821,6 +822,7 @@ const rowToSubmission = (r: SubmissionRow): SubmissionRecord => ({
   on_behalf_of: r.on_behalf_of,
   summary: r.summary,
   fields: JSON.parse(r.fields_json),
+  ...(r.knowledge === null ? {} : { knowledge: JSON.parse(r.knowledge) }),
   deliverable_version: r.deliverable_version,
   submitted_at: r.submitted_at,
   checks: r.checks_json === null ? null : JSON.parse(r.checks_json),
@@ -839,9 +841,11 @@ const rowToSubmission = (r: SubmissionRow): SubmissionRecord => ({
   digest: r.digest,
 })
 
-/** 读结果单：连同作出决定的那条事件里的平台签收依据。 */
+/** 读结果单：连同作出决定的那条事件里的平台签收依据，和交单事件里的 `knowledge`。 */
 const SUBMISSION_SELECT = `SELECT s.*, (SELECT json_extract(e.payload_json, '$.platform_answer')
-    FROM events e WHERE e.seq = s.decided_seq) AS platform_answer
+    FROM events e WHERE e.seq = s.decided_seq) AS platform_answer,
+  (SELECT json_extract(e.payload_json, '$.knowledge')
+    FROM events e WHERE e.seq = s.submitted_seq) AS knowledge
   FROM task_submissions s`
 
 /** 去掉提交键与内容摘要，得到对外的结果单视图。 */

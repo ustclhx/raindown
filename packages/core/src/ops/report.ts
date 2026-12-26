@@ -25,6 +25,8 @@ export const raindownReportOp = defineOperation({
     claim_id: '领取编号',
     summary: '',
     fields: '键是约定里的字段名',
+    knowledge:
+      'ready 可选：used 写用到的知识标识；problems 写知识里的问题，missing（缺一条）不写 id',
     idempotency_key: '同一领取原样重发用原键，不会重复入账；改稿换新键',
   },
   positional: ['status', 'summary'],

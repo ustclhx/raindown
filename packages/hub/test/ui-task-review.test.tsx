@@ -56,6 +56,7 @@ const model = (o: Partial<TaskReviewModel> = {}): TaskReviewModel => ({
   evidence: null,
   external: false,
   knowledge: null,
+  entry_titles: new Map(),
   reviews: null,
   review_task: null,
   sign_off: null,
@@ -68,6 +69,40 @@ const bar = (m: TaskReviewModel, fields?: Record<string, string>) =>
   tidyHtml(fragment(taskSignOff(m, fields)))
 
 describe('交了什么、检查', () => {
+  test('用到的知识和里面的问题：有标题的链到条目，已经不在的只写标识；没写就没有这两项', () => {
+    const knowledge = {
+      used: ['internal/a', 'internal/gone'],
+      problems: [
+        { kind: 'outdated' as const, id: 'internal/a', note: '期限改成 14 天了' },
+        { kind: 'missing' as const, note: '没有写发票怎么开' },
+      ],
+    }
+    const html = review(
+      model({
+        submissions: [sub('s-2', { fields: [], knowledge })],
+        entry_titles: new Map([['internal/a', '退款怎么处理']]),
+      }),
+    )
+    const text = visibleText(html)
+    for (const words of [
+      '用到的知识',
+      '退款怎么处理',
+      'internal/gone',
+      '过时了：期限改成 14 天了',
+      '缺一条：没有写发票怎么开',
+    ])
+      expect(text).toContain(words)
+    expect([...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1])).toEqual([
+      '/ui/knowledge/entry/internal/a',
+      '/ui/knowledge/entry/internal/a',
+    ])
+    expect(review(model())).not.toContain('data-knowledge')
+    // 来自外部的任务：说明和其他内容一起折起来。
+    expect(review(model({ external: true, submissions: [sub('s-2', { knowledge })] }))).toMatch(
+      /data-external="true"[\s\S]*期限改成 14 天了/,
+    )
+  })
+
   test('当前待签收的那份：内容、检查、为什么要你看；只有网址做成链接', () => {
     const html = review(model())
     const text = visibleText(html)

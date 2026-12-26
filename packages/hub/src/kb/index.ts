@@ -12,10 +12,10 @@ import {
   kbGetRequest,
   kbQueryOutput,
   kbQueryRequest,
+  kbReaderOfRole,
   kbSearchOutput,
   kbSearchRequest,
   ok,
-  type Principal,
   queryIndex,
   type Result,
   searchIndex,
@@ -67,19 +67,9 @@ const BODY_MAX = 32 * 1024
 function readerOf(c: Context): KbReader | null {
   const auth = c.get('auth')
   if (auth?.kind === 'task') return { kind: 'task', workspace: auth.task.workspace }
-  if (auth?.kind === 'role') return roleReader(auth.principal)
+  if (auth?.kind === 'role') return kbReaderOfRole(auth.principal)
   return null
 }
-
-const roleReader = (p: Principal): KbReader => ({
-  kind: 'role',
-  principal: {
-    id: p.id,
-    workspaces: [...p.workspaces],
-    reads_external: p.reads_external,
-    can: [...p.can],
-  },
-})
 
 async function parseBody<S extends z.ZodType>(c: Context, schema: S): Promise<Result<z.infer<S>>> {
   const body = await readLimitedJson(c, BODY_MAX, '请求体不是合法的 JSON 或超过 32 KiB')
@@ -128,7 +118,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
       if (!fresh.ok) return respond(c, fresh, output)
       if (fresh.data.kind !== 'role')
         return respond(c, fail('failure', 'unauthorized', '未授权'), output)
-      const reread = await run(input.data, roleReader(fresh.data.principal))
+      const reread = await run(input.data, kbReaderOfRole(fresh.data.principal))
       const again = await confirmRoleRead(c, fresh.data.principal)
       return respond(c, again.ok ? reread : again, output)
     }

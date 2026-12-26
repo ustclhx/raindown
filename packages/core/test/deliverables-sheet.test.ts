@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
 import {
   CHECKERS,
   collectProblems,
@@ -307,6 +308,20 @@ describe('摘要与提交键', () => {
     expect(sheetDigest(a.sheet)).toBe(sheetDigest(b.sheet))
     expect(sheetDigest(a.sheet)).not.toBe(sheetDigest(c.sheet))
     expect(sheetDigest(a.sheet)).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  test('没写 knowledge 时，摘要和大小与没有这一项之前逐字节相同；写了才进摘要', () => {
+    const base = { summary: '好', fields: { output: 'x' } }
+    const old = '{"fields":[{"name":"output","text":"x","type":"text"}],"summary":"好"}'
+    const plain = normalizeSheet(spec, base, opts).sheet
+    expect(sheetDigest(plain)).toBe(createHash('sha256').update(old, 'utf8').digest('hex'))
+    expect(sheetBytes(plain)).toBe(Buffer.byteLength(old, 'utf8'))
+    const empty = normalizeSheet(spec, { ...base, knowledge: { used: [], problems: [] } }, opts)
+    expect(sheetDigest(empty.sheet)).toBe(sheetDigest(plain))
+    const digests = [{ used: ['internal/a'] }, { used: ['internal/b'] }].map((knowledge) =>
+      sheetDigest(normalizeSheet(spec, { ...base, knowledge }, opts).sheet),
+    )
+    expect(new Set([...digests, sheetDigest(plain)]).size).toBe(3)
   })
 
   test('同一字符串作为显式键与作为摘要得到的提交键不同', () => {
