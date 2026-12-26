@@ -16,6 +16,7 @@ import {
   taskNotFound,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
+import type { CatalogueReader } from '../ledger/catalogue-brief.ts'
 import type { SampleAccess } from '../ledger/observation-brief.ts'
 import { endpointGuard, exitTaskResult, jsonBody, respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
@@ -53,9 +54,13 @@ export function createDeliveryRoutes(
   >,
   /**
    * `evidence`：取证（第 3 节）；`samples`：任务说明"观察"一节读采样与判查询权（D14），不给时采样只有编号，
-   * 与任务服务用同一个。
+   * 与任务服务用同一个；`catalogue`：任务说明"知识目录"一节的条目，也与任务服务用同一个。
    */
-  o: { evidence?: Pick<EvidenceService, 'recheck'>; samples?: SampleAccess } = {},
+  o: {
+    evidence?: Pick<EvidenceService, 'recheck'>
+    samples?: SampleAccess
+    catalogue?: CatalogueReader
+  } = {},
 ): Hono {
   const app = new Hono()
 
@@ -126,7 +131,7 @@ export function createDeliveryRoutes(
     if (!r.ok) return respond(c, r, roleClaimTaskData)
     // 领取成功后按最新快照生成任务说明（D8）。说明生成失败时领取照样有效：如实告诉调用方，不当成没领到。
     const { task, claim, claimed } = r.data
-    let brief = await roleBriefOf(ledger, caller.principal, task, o.samples)
+    let brief = await roleBriefOf(ledger, caller.principal, task, o)
     if (brief.ok && brief.data.observation) {
       const current = await confirmRoleRead(c, caller.principal)
       if (!current.ok) brief = current

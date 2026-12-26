@@ -91,6 +91,7 @@ import {
 } from '../delivery/service.ts'
 import { auditRules } from '../policy/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
+import type { CatalogueReader } from './catalogue-brief.ts'
 import { observationBriefInput, type SampleAccess } from './observation-brief.ts'
 import type { LedgerStore, TaskListFilter } from './store.ts'
 import {
@@ -208,6 +209,8 @@ export interface TaskServiceOptions {
   ledger: LedgerStore
   /** 任务说明"观察"一节读采样与判查询权（数据区接好后由中枢传入；没有时观察一节不列采样）。 */
   samples?: SampleAccess
+  /** 任务说明"知识目录"一节的条目；中枢里用 `catalogueReaderFromHome`，不提供时没有这一节。 */
+  catalogue?: CatalogueReader
   workspaceExists: WorkspaceCheck
   /** 数据目录：项目建不了任务时，给本人说清是没有这个项目还是它的设置文件写坏了。 */
   home?: string
@@ -325,7 +328,8 @@ function roleEventsOf(principal: Principal, events: readonly LedgerEvent[]): Tas
 
 /**
  * 角色读到的任务说明（D8）：按最新快照现算阶段与历史；记到任务上的观察进"观察"一节（D14）。
- * 规范与技能取建单事件里固定的那份（add-reviewed-knowledge D9、D10），经验按角色标识与此刻可见的任务现算（D11）。
+ * 规范与技能取建单事件里固定的那份（add-reviewed-knowledge D9、D10），经验按角色标识与此刻可见的任务现算（D11），
+ * 知识目录按角色此刻看得到的条目现算（add-knowledge-finding D4）。
  * 读任务详情与领取成功后共用；调用方已判定这张任务对角色可见。
  */
 export async function roleBriefOf(
@@ -339,28 +343,33 @@ export async function roleBriefOf(
   >,
   principal: Principal,
   task: TaskView,
-  samples?: SampleAccess,
+  read: { samples?: SampleAccess | undefined; catalogue?: CatalogueReader | undefined } = {},
 ): Promise<Result<TaskBrief>> {
   const all = ledger.taskEvents(task.id)
   const events = roleEventsOf(principal, all)
   const stage = isTerminalStatus(task.status)
     ? null
     : stageFromEvents(task, all, stageEvidence(ledger, task))
-  const observation = await observationBriefInput(ledger, task.id, principal, samples)
+  const observation = await observationBriefInput(ledger, task.id, principal, read.samples)
+  const catalogue = hasBriefKnowledge(task) ? await read.catalogue?.(principal, task.workspace) : []
   return layoutTaskBrief({ ...task, stage }, events, principal, {
     ...(observation === undefined ? {} : { observation }),
-    knowledge: briefKnowledgeOf(ledger, principal, task, all),
+    knowledge: { ...briefKnowledgeOf(ledger, principal, task, all), catalogue: catalogue ?? [] },
   })
 }
 
-/** 任务说明三节的输入：建单时固定的规范与技能，加上这个角色在这个项目的经验。试单与托管任务没有。 */
+/** 试单与托管任务的说明没有规范、技能、经验、知识目录。 */
+const hasBriefKnowledge = (task: TaskView): boolean =>
+  task.contract.kind === 'delivery' && task.contract.trial === undefined
+
+/** 任务说明三节的输入：建单时固定的规范与技能，加上这个角色在这个项目的经验。 */
 function briefKnowledgeOf(
   ledger: Pick<LedgerStore, 'roleExperienceRows'>,
   principal: Principal,
   task: TaskView,
   all: readonly LedgerEvent[],
 ): BriefKnowledgeInput {
-  if (task.contract.kind !== 'delivery' || task.contract.trial !== undefined) return {}
+  if (!hasBriefKnowledge(task)) return {}
   const created = all.find((e) => e.type === 'task.created')
   const knowledge =
     created?.type === 'task.created' && created.payload.contract.kind === 'delivery'
@@ -1000,7 +1009,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return briefHistoryPage(roleEventsOf(principal, ledger.taskEvents(task.id)), cursor.data, {
           readsExternal: principal.reads_external,
         })
-      return roleBriefOf(ledger, principal, task, o.samples)
+      return roleBriefOf(ledger, principal, task, o)
     },
 
     getTask,

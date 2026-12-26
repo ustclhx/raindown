@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { z } from 'zod'
+import { trustedEntryOf } from '../src/entries.ts'
 import {
   BRIEF_MAX_BYTES,
   BRIEF_MORE_COMPLETE,
@@ -19,6 +20,7 @@ import {
   taskBriefSchema,
   taskView,
 } from '../src/index.ts'
+import { type CatalogueEntry, catalogueEntryOf } from '../src/kb/catalogue.ts'
 import {
   EXPERIENCE_SECTION_MAX_BYTES,
   type ExperiencePack,
@@ -987,7 +989,7 @@ describe('说明没放全就不说不用再读，并指对去哪里读', () => {
     expect(complete(layout(base, [], ALPHA))).toBe(true)
   })
 
-  test('模式里每一个"截短、省略、精简"的标记都算没放全', () => {
+  test('模式里每一个"截短、省略、精简"的标记都算没放全，只有知识目录例外', () => {
     // 从模式里找，不手列：以后加的标记自动进来。
     const markers: string[][] = []
     const walk = (node: unknown, path: string[]) => {
@@ -1019,6 +1021,11 @@ describe('说明没放全就不说不用再读，并指对去哪里读', () => {
       const last = path[path.length - 1] as string
       at[last] = /omitted$/.test(last) ? 1 : true
       const found = markedGaps(b as Partial<TaskBrief>)
+      // 目录不是任务内容，没列全不叫人再读（add-knowledge-finding D4）；例外只有这一处。
+      if (path.join('.') === 'knowledge.omitted') {
+        expect(found).toEqual([])
+        continue
+      }
       if (found.length === 0) throw new Error(`${path.join('.')} 没有算进"没放全"的判断`)
     }
   })
@@ -1130,5 +1137,128 @@ describe('说明没放全就不说不用再读，并指对去哪里读', () => {
     l.submitted('alpha', 1, 1, '外部原文', true)
     expect(layout(makeTask(), l.events, ALPHA).more).toContain('读不到')
     expect(complete(layout(makeTask(), l.events, principal('fr', true)))).toBe(true)
+  })
+})
+
+describe('知识目录：只用剩下的空间（add-knowledge-finding D4）', () => {
+  const note = (id: string, title: string, head = 'type: note'): CatalogueEntry => {
+    const text = `---\n${head}\ntitle: ${title}\nsummary: 摘要\nworkspace: ${WS}\n---\n正文\n`
+    const r = trustedEntryOf(`internal/${id}.md`, new TextEncoder().encode(text))
+    if (!r.ok) throw new Error(JSON.stringify(r.issues))
+    return catalogueEntryOf(r.entry)
+  }
+  const few = [note('a', '甲的说明'), note('b', '乙的说明')]
+  const many = [
+    ...Array.from({ length: 200 }, (_, i) =>
+      note(`n-${String(i).padStart(3, '0')}`, `第 ${i} 条无关的资料"\\与说明`.replaceAll('"', '”')),
+    ),
+    note('z-renew', '域名续费流程'),
+    note('z-renew-fee', '续费域名的价格'),
+  ]
+  const without = ({ knowledge: _, ...rest }: TaskBrief) => JSON.stringify(rest)
+
+  test('都放得下：在目标后面列全，没有省略提示，仍说不用再读', () => {
+    const b = layout(makeTask(), [], ALPHA, { knowledge: { catalogue: few } })
+    checkLayout(b)
+    expect(b.knowledge).toEqual({
+      text: `${WS}\ninternal/a 甲的说明\ninternal/b 乙的说明`,
+      omitted: 0,
+    })
+    const keys = Object.keys(b)
+    expect(keys[keys.indexOf('goal_truncated') + 1]).toBe('knowledge')
+    expect(b.more).toContain(BRIEF_MORE_COMPLETE)
+  })
+
+  test('200 条：整节不超过 1536 字节，和目标有关的在里面，写明省略几条、怎么看更多，仍说不用再读', () => {
+    const b = layout(makeTask({ goal: '续费域名' }), [], ALPHA, { knowledge: { catalogue: many } })
+    checkLayout(b)
+    const k = b.knowledge
+    if (k === undefined) throw new Error('没有目录')
+    expect(fieldCost('knowledge', k)).toBeLessThanOrEqual(1536)
+    expect(fieldCost('knowledge', k)).toBeGreaterThan(1400)
+    expect(k.text).toContain('internal/z-renew 域名续费流程')
+    expect(k.text).toContain('internal/z-renew-fee 续费域名的价格')
+    expect(k.omitted).toBe(many.length - (k.text.split('\n').length - 1))
+    expect(k.more).toContain('kb_search 不带 query')
+    expect(b.more).toContain(BRIEF_MORE_COMPLETE)
+  })
+
+  test('其他各节与没有目录时逐字节相同；很满的任务没有目录，照常发出', () => {
+    const events = (() => {
+      const l = new Ledger()
+      l.created()
+      l.claimed('alpha', 1)
+      l.question('alpha', '问'.repeat(400))
+      l.reply(1, '答'.repeat(400))
+      l.handoff('alpha', 1, 2, '留'.repeat(400))
+      l.submitted('alpha', 2, 1, '结论'.repeat(200))
+      l.returned(1, '退'.repeat(400))
+      return l.events
+    })()
+    const knowledge = {
+      norms: fullNorms(),
+      skills: longSkills(),
+      experience: pack([1, 2, 3].map((n) => experience(n))),
+    }
+    let shown = 0
+    let absent = 0
+    // 目标逐步变长，走过"放得下""只剩几行""一行也放不下"。
+    for (let n = 0; n <= 1000; n += 40) {
+      const task = makeTask({ goal: `续费域名${'目'.repeat(n)}`, context: ['上下文'.repeat(20)] })
+      for (const [log, given] of [
+        [[], {}],
+        [events, {}],
+        [events, knowledge],
+      ] as const) {
+        const plain = layout(task, log, ALPHA, { knowledge: given })
+        const b = layout(task, log, ALPHA, { knowledge: { ...given, catalogue: many } })
+        checkLayout(b)
+        expect(without(b) === JSON.stringify(plain)).toBe(true)
+        if (b.knowledge === undefined) absent++
+        else shown++
+      }
+    }
+    expect(shown).toBeGreaterThan(0)
+    expect(absent).toBeGreaterThan(0)
+    const full = layout(makeTask({ goal: '目'.repeat(4000) }), events, ALPHA, {
+      knowledge: { ...knowledge, catalogue: many },
+    })
+    expect(full).not.toHaveProperty('knowledge')
+  })
+
+  test('被取代的条目和驳回的决策不占地方：加进来前后，目录逐字节相同', () => {
+    // 99 条现行的恰好装满 1536 字节；再多一条，总数就从两位变成三位。
+    const now = Array.from({ length: 99 }, (_, i) =>
+      note(`n-${String(i).padStart(3, '0')}`, i === 0 ? 'a'.repeat(51) : '甲'.repeat(15)),
+    )
+    const of = (catalogue: CatalogueEntry[]) =>
+      layout(makeTask(), [], ALPHA, { knowledge: { catalogue } }).knowledge
+    const before = of(now)
+    expect(fieldCost('knowledge', before)).toBe(1536)
+    expect(before?.omitted).toBe(76)
+    const replaced = note('old', '旧的', 'type: note\nsuperseded_by: internal/n-001')
+    const rejected = note(
+      'no',
+      '驳回的',
+      "type: decision\nstatus: rejected\ndecided_on: '2026-12-01'\nsources: [会议]\nverified_on: null\nexpected_outcome: 更快",
+    )
+    expect(replaced.current).toBe(false)
+    expect(rejected.status).toBe('rejected')
+    for (const extra of [replaced, rejected])
+      expect(JSON.stringify(of([...now, extra]))).toBe(JSON.stringify(before))
+  })
+
+  test('没有条目、试单都没有这一节', () => {
+    expect(layout(makeTask(), [], ALPHA, { knowledge: { catalogue: [] } })).not.toHaveProperty(
+      'knowledge',
+    )
+    const task = makeTask()
+    const trial = {
+      ...task,
+      contract: { ...task.contract, trial: { run_id: 'tr-000000000000', role: 'main' } },
+    } as unknown as BriefTask
+    expect(layout(trial, [], ALPHA, { knowledge: { catalogue: few } })).not.toHaveProperty(
+      'knowledge',
+    )
   })
 })

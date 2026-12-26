@@ -88,3 +88,25 @@ test('存在格式错误的可信条目时拒绝生成目标', async () => {
   expect(result.ok).toBe(false)
   if (!result.ok) expect(result.error.code).toBe('invalid_raindown_home')
 })
+
+test('项目说明换了新的一条：区块里是新的，没有被取代的资源', async () => {
+  const home = fixture()
+  // 旧的标识排在前面：先过滤再取第一条才会取到新的。
+  writeKbFile(
+    home,
+    'internal/a-about.md',
+    internalHeaderOf('project', { title: '旧说明', superseded_by: 'internal/xuanxue-saas' }),
+  )
+  writeKbFile(
+    home,
+    'internal/domains/old-com.md',
+    internalHeaderOf('resource', { superseded_by: 'internal/domains/arcanumber-com' }),
+  )
+  const r = await loadSyncTargets(home)
+  if (!r.ok) throw new Error(r.error.message)
+  const block = r.data.map((t) => renderManagedBlock(t.input)).join('\n')
+  expect(block).toContain('`internal/xuanxue-saas`')
+  expect(block).toContain('internal/domains/arcanumber-com')
+  expect(block).not.toContain('internal/a-about')
+  expect(block).not.toContain('old-com')
+})

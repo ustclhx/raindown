@@ -1,6 +1,7 @@
 import { subjectLabel } from '../automation/checks.ts'
 import { CHECKERS, findChecker } from '../deliverables/checkers.ts'
 import type { DeliverableFieldSpec, DeliverableSpec } from '../deliverables/types.ts'
+import { buildCatalogue, type CatalogueEntry } from '../kb/catalogue.ts'
 import {
   EXPERIENCE_SECTION_MAX_BYTES,
   type ExperienceItem,
@@ -31,6 +32,8 @@ import {
   BRIEF_HELP_MAX_BYTES,
   BRIEF_HISTORY_ITEMS_MAX,
   BRIEF_HISTORY_TEXT_MAX_BYTES,
+  BRIEF_KNOWLEDGE_MAX_BYTES,
+  BRIEF_KNOWLEDGE_MORE,
   BRIEF_MAX_BYTES,
   BRIEF_MORE_COMPLETE,
   BRIEF_MORE_RECORDS,
@@ -40,6 +43,7 @@ import {
   type BriefField,
   type BriefGap,
   type BriefHistoryItem,
+  type BriefKnowledge,
   type BriefNorms,
   type BriefObservationInput,
   type BriefPinnedItem,
@@ -76,8 +80,8 @@ import { type Principal, roleActor } from './types.ts'
  * 角色领到的任务说明（add-role-claims D8；add-reviewed-knowledge D10、D11）：读任务详情与领取共用这一个函数。
  *
  * 打包顺序：骨架（含四条置顶的位置）→ 规范（整节）→ 技能 → 目标（至少留 1000 编码字节）→ 经验 →
- * 观察 → 上下文 → 约定 → 数据原文 → 历史。每放一段都按最终紧凑 JSON 的 UTF-8 字节量一次整体。
- * 规范、技能取自建任务时固定的 `knowledge`（不带提交号、树编号、正文摘要）；经验由中枢按角色此刻可见的任务现算。
+ * 观察 → 上下文 → 约定 → 数据原文 → 历史 → 知识目录（只用剩下的空间，写在目标后面）。每放一段都按最终紧凑 JSON 的 UTF-8 字节量一次整体。
+ * 规范、技能取自建任务时固定的 `knowledge`（不带提交号、树编号、正文摘要）；经验与知识目录由中枢按角色此刻看得到的现算。
  *
  * 常量、字节函数、模式与历史文字都在 `brief.ts`；本文件单向引用它，`brief.ts` 不引用本文件。
  */
@@ -102,6 +106,8 @@ export interface BriefKnowledgeInput {
   skills?: readonly SkillPin[]
   /** `packExperience` 的结果（已按 1024 字节装好）。没有条目也没有省略时没有"经验"一节。 */
   experience?: ExperiencePack
+  /** 知识目录的候选（add-knowledge-finding D4）：调用方已按角色与项目过滤好，不含规范。 */
+  catalogue?: readonly CatalogueEntry[]
 }
 
 export interface BriefLayoutOptions extends TaskBriefOptions {
@@ -464,6 +470,30 @@ function experienceEntries(pack: ExperiencePack, readsExternal: boolean) {
   })
 }
 
+// ---------- 知识目录 ----------
+
+/**
+ * 知识目录一节：不超过 1536 字节与 `room`（都按 `,"knowledge":{…}` 的最终编码量）。放不下时按任务目标取最相关的几条；
+ * 一行都放不下或没有条目时没有这一节。
+ */
+function briefKnowledgeOf(
+  entries: readonly CatalogueEntry[],
+  goal: string,
+  room: number,
+): BriefKnowledge | null {
+  const sectionOf = (text: string, omitted: number): BriefKnowledge => ({
+    text,
+    omitted,
+    ...(omitted === 0 ? {} : { more: BRIEF_KNOWLEDGE_MORE }),
+  })
+  const { text, omitted } = buildCatalogue(entries, {
+    maxBytes: Math.min(BRIEF_KNOWLEDGE_MAX_BYTES, room),
+    measure: (t, n) => jsonBytes({ knowledge: sectionOf(t, n) }) - 1,
+    relevantTo: goal,
+  })
+  return text === '' ? null : sectionOf(text, omitted)
+}
+
 // ---------- 骨架 ----------
 
 type AnyKey<T> = T extends unknown ? keyof T : never
@@ -529,6 +559,8 @@ const GAP_OF = {
   skills: 'skills',
   goal: 'contract',
   goal_truncated: 'contract',
+  // 目录不是任务内容，没列全不算没放全；怎么看更多写在它自己那一节。
+  knowledge: null,
   experience: 'experience',
   observation: 'history',
   context: 'contract',
@@ -538,7 +570,7 @@ const GAP_OF = {
   data: 'history',
   history: 'history',
   history_omitted: 'history',
-} as const satisfies Record<keyof TaskBrief, BriefGap>
+} as const satisfies Record<keyof TaskBrief, BriefGap | null>
 
 const GAP_MARKER = /(^|_)(truncated|omitted|reduced)$/
 
@@ -553,7 +585,7 @@ function hasOpenMarker(key: string, value: unknown): boolean {
 export const markedGaps = (brief: Partial<TaskBrief>): BriefGap[] =>
   (Object.entries(brief) as [keyof TaskBrief, unknown][])
     .filter(([key, value]) => hasOpenMarker(key, value))
-    .map(([key]) => GAP_OF[key])
+    .flatMap(([key]) => GAP_OF[key] ?? [])
 
 /** 历史里只有这两类略过不算没放全：建任务与领取，说明里别处都写了。 */
 const listable = (v: RoleEventView): boolean =>
@@ -677,6 +709,7 @@ const tooLarge = (message: string) => fail('failure', 'validation_failed', messa
  * - 技能描述在整节 512 字节与目标预留之内按余量截短。
  * - 经验逐条试放：可信项与它的 `data` 片一起量，整节加片不超过 1024 字节且整体放得下才放，否则整条计入省略。
  * - 观察逐条放，放不下的计入省略，`more` 写明"全部记录和观察用 section=history"读。
+ * - 知识目录最后放，只用剩下的空间：其他各节与没有目录时逐字节相同。
  */
 export function layoutTaskBrief(
   task: BriefTask,
@@ -970,5 +1003,21 @@ export function layoutTaskBrief(
   )
     gaps.add('lost')
   result.more = briefMore(gaps, observationsOmitted > 0)
-  return ok(result)
+
+  const section = briefKnowledgeOf(
+    knowledge.catalogue ?? [],
+    contract.goal,
+    BRIEF_MAX_BYTES - jsonBytes(result),
+  )
+  if (section === null) return ok(result)
+  // 位置在目标后面。
+  const placed = Object.entries(result).flatMap(([key, value]) =>
+    key === 'goal_truncated'
+      ? [
+          [key, value],
+          ['knowledge', section],
+        ]
+      : [[key, value]],
+  )
+  return ok(Object.fromEntries(placed) as TaskBrief)
 }

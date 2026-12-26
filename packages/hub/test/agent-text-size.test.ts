@@ -6,6 +6,7 @@ import {
   SIZE_ROLES,
   type SizeRole,
   startSizeHub,
+  writeSampleKnowledge,
 } from './agent-text-fixtures.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
 import type { EntryHub } from './mcp-entry-fixtures.ts'
@@ -42,6 +43,8 @@ const STEP_SIZES: Record<string, number> = {
   领: 1407,
   交: 645,
 }
+/** 同一张任务，知识库里有三十条笔记时领取的字符数：目录一节只多在这一步。 */
+const CLAIM_WITH_KNOWLEDGE = 2341
 
 const HOW =
   '先删说明里从名字和结构就看得出的话；参数说明写在操作定义的 roleParams，工具说明写在 ROLE_SESSION_SUMMARIES 或 CAPABILITY_TOOLS，长内容改成要用时再带参数取。' +
@@ -122,6 +125,25 @@ test('走完一张普通任务不超过上限，领取的返回就够交结果',
   // 默认约定自己的说明也在里面，所以不用为它再读合同。
   expect(task.brief.deliverable.description).toBe('适合大多数一次性的工作，交的时候说清产出在哪。')
 }, 30_000)
+
+test('知识库里有东西：只有领取多一节目录，不超过上限，仍说不用再读', async () => {
+  const more: string[] = []
+  const full = await startSizeHub(more, writeSampleKnowledge)
+  try {
+    const task = await measureTask(full, 'bot-min')
+    const problem = overBudget(
+      '有目录的普通任务',
+      Object.fromEntries(task.steps.map((s) => [s.step, s.request + s.response])),
+      { ...STEP_SIZES, 领: CLAIM_WITH_KNOWLEDGE },
+    )
+    if (problem !== null) throw new Error(problem)
+    expect(task.brief.knowledge.omitted).toBeGreaterThan(0)
+    expect(task.brief.more).toContain('不用再读')
+  } finally {
+    await full.hub.stop()
+    cleanRoots(more)
+  }
+}, 60_000)
 
 test('平台签收的题面不超过上限；没启用的回执、任务说明一个字不多', async () => {
   const goal =

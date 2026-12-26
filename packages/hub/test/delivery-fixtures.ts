@@ -25,6 +25,7 @@ import {
   type TaskServiceOptions,
   workspaceCheckFromHome,
 } from '../src/index.ts'
+import { catalogueReaderFromHome } from '../src/ledger/catalogue-brief.ts'
 import type { SampleAccess } from '../src/ledger/observation-brief.ts'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
 import { createNodeService } from '../src/nodes/service.ts'
@@ -129,6 +130,7 @@ export async function deliveryEnv(
     roles: anyRole,
     principals: (id: string) => loadPrincipal(home, id),
     ...(opts.samples ? { samples: opts.samples } : {}),
+    catalogue: catalogueReaderFromHome(home),
     now: clock,
     rejections,
     ...(opts.signOffStatus ? { signOffStatus: opts.signOffStatus } : {}),
@@ -205,6 +207,7 @@ export async function deliveryEnv(
         app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? store, {
           ...(evidence ? { evidence } : {}),
           ...(opts.samples ? { samples: opts.samples } : {}),
+          catalogue: catalogueReaderFromHome(home),
         }),
       },
       ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),

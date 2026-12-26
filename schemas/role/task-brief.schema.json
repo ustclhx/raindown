@@ -385,6 +385,32 @@
     "goal_truncated": {
       "type": "boolean"
     },
+    "knowledge": {
+      "description": "知识目录；没有条目或放不下时不出现，用不带 query 的 kb_search 看",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "一行一条：标识和标题（技能是描述），按项目分组"
+        },
+        "omitted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "没列出的条数"
+        },
+        "more": {
+          "description": "没列全时才有",
+          "type": "string",
+          "const": "没列全，kb_search 不带 query 能看更多。"
+        }
+      },
+      "required": [
+        "text",
+        "omitted"
+      ],
+      "additionalProperties": false
+    },
     "experience": {
       "description": "你在这个项目里的经验；没有时不出现",
       "type": "object",

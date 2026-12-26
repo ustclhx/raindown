@@ -132,6 +132,18 @@ describe('workspace 操作', () => {
     ).toEqual(['account', 'domain', 'domain'])
   })
 
+  test('资源列表里没有被取代的', async () => {
+    const h = await home()
+    fixtureEntry(h, 'internal/domains/new-com', domain('new.example'))
+    fixtureEntry(
+      h,
+      'internal/domains/old-com',
+      domain('old.example', { superseded_by: 'internal/domains/new-com' }),
+    )
+    const { resources } = data(await wsResourcesOp.run({ workspace: 'xuanxue-saas' }, ctx(h)))
+    expect(resources.map((r) => r.id)).toEqual(['internal/domains/new-com'])
+  })
+
   test('转移域名：同一锁内读写，owner-change 记录原项目与新项目，保留正文', async () => {
     const h = await home()
     const id = 'internal/domains/ganjiday-com'

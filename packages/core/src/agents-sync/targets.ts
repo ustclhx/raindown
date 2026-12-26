@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { scanHomeBrain } from '../entries.ts'
+import { isCurrent } from '../kb/schema.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { loadWorkspaces } from '../workspaces.ts'
 import type { SyncTarget } from './types.ts'
@@ -41,7 +42,7 @@ export async function loadSyncTargets(home: string): Promise<Result<SyncTarget[]
   for (const w of ws.data.workspaces) {
     if (w.kind !== 'product') continue
     const internal = brain.data.entries.flatMap((e) =>
-      e.tier === 'internal' && e.header.workspace === w.ref ? [e] : [],
+      e.tier === 'internal' && e.header.workspace === w.ref && isCurrent(e) ? [e] : [],
     )
     const project = internal.find((e) => e.header.type === 'project')
     const resources = internal

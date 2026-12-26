@@ -1,3 +1,4 @@
+import { internalHeaderOf, writeKbFile } from '../../core/test/helpers.ts'
 import {
   callMsg,
   type EntryHub,
@@ -25,8 +26,24 @@ export const SIZE_ROLES = {
 } as const
 export type SizeRole = keyof typeof SIZE_ROLES
 
-export const startSizeHub = (roots: string[]): Promise<EntryHub> =>
+/** 有目录的样例：三十条笔记，标题长短接近真实，目录一节放不下全部。 */
+export function writeSampleKnowledge(home: string): void {
+  for (let i = 1; i <= 30; i++) {
+    const n = String(i).padStart(2, '0')
+    writeKbFile(
+      home,
+      `internal/feedback-${n}.md`,
+      internalHeaderOf('note', { title: `第 ${n} 周用户反馈的归类与处理结论`, workspace: WS }),
+    )
+  }
+}
+
+export const startSizeHub = (
+  roots: string[],
+  beforeStart?: (home: string) => void,
+): Promise<EntryHub> =>
   startEntryHub(roots, {
+    ...(beforeStart ? { beforeStart } : {}),
     principals: Object.fromEntries(
       Object.entries(SIZE_ROLES).map(([id, { can, external }]) => [
         id,
@@ -137,9 +154,12 @@ if (import.meta.main) {
       console.log(`\n${role}：工具清单 ${total} 字符`)
       console.table(tools)
     }
-    const task = await measureTask(h, 'bot-min')
-    console.log(`\n一张普通任务全程 ${task.total} 字符`)
-    console.table(task.steps)
+    for (const what of ['空库', '有目录']) {
+      if (what === '有目录') writeSampleKnowledge(h.home)
+      const task = await measureTask(h, 'bot-min')
+      console.log(`\n一张普通任务（${what}）全程 ${task.total} 字符`)
+      console.table(task.steps)
+    }
   } finally {
     await h.hub.stop()
     cleanRoots(roots)

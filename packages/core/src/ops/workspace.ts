@@ -5,7 +5,8 @@ import { HubClient } from '../daemon/client.ts'
 import { scanHomeBrain, type TrustedEntry } from '../entries.ts'
 import { renderTable } from '../format/table.ts'
 import { raindownPaths } from '../home.ts'
-import { RESOURCE_KINDS } from '../kb/schema.ts'
+import { buildCatalogue, catalogueEntryOf } from '../kb/catalogue.ts'
+import { isCurrent, RESOURCE_KINDS } from '../kb/schema.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { staleEntryIds } from '../validate.ts'
 import { loadWorkspaces, type Workspace, workspaceProblemText } from '../workspaces.ts'
@@ -34,7 +35,7 @@ const internalOf = (entries: readonly TrustedEntry[], ref: string, type: string)
       e.tier === 'internal' && e.header.type === type && e.header.workspace === ref,
   )
 
-/** 这个项目的资源（内部知识 `type: resource`），按种类、标识排序。 */
+/** 这个项目的资源（内部知识 `type: resource`），按种类、标识排序。调用方先去掉不现行的。 */
 function resourcesFor(entries: readonly TrustedEntry[], ref: string) {
   return internalOf(entries, ref, 'resource')
     .map((e) => ({
@@ -134,7 +135,7 @@ export const wsResourcesOp = defineOperation({
     if (!ws.ok) return ws
     const read = await scanHomeBrain(ctx.home)
     if (!read.ok) return read
-    const resources = resourcesFor(read.data.entries, ws.data.ref).filter(
+    const resources = resourcesFor(read.data.entries.filter(isCurrent), ws.data.ref).filter(
       (e) => !input.type || e.type === input.type,
     )
     return ok({ workspace: ws.data.ref, resources })
@@ -210,6 +211,8 @@ async function recentJournal(home: string, workspace: string, limit: number): Pr
 const DEFAULT_BRIEF_BUDGET = 4000
 const DECISION_LIMIT = 10
 const GOAL_MAX = 120
+/** 简报的目录列哪几种内部知识；其余各种在别的节里。 */
+const CATALOGUE_TYPES: readonly string[] = ['plan', 'note']
 
 /** 压成单行并截断，用于列表项。 */
 const oneLine = (text: string, max: number) => {
@@ -232,6 +235,20 @@ function decisionLines(entries: readonly TrustedEntry[], ref: string): string[] 
       ({ e, h }) =>
         `- [${e.header.title}](${e.path}) · ${String(h.status)}${h.decided_on ? ` · 决定于 ${String(h.decided_on)}` : ''}：${oneLine(String(h.expected_outcome ?? e.header.summary), GOAL_MAX)}`,
     )
+}
+
+/** 别的节没列到的现行知识（计划、笔记、技能）的目录；整份简报只有一个项目，不写项目那一行。 */
+function catalogueLines(entries: readonly TrustedEntry[], ref: string): string[] {
+  const listed = entries
+    .map(catalogueEntryOf)
+    .filter(
+      (e) => e.workspace === ref && (e.tier === 'skill' || CATALOGUE_TYPES.includes(e.type ?? '')),
+    )
+  const { text } = buildCatalogue(listed, { maxBytes: Number.POSITIVE_INFINITY })
+  return text
+    .split('\n')
+    .slice(1)
+    .map((line) => `- ${line}`)
 }
 
 export const wsBriefOp = defineOperation({
@@ -266,7 +283,8 @@ export const wsBriefOp = defineOperation({
       // 独立的可信枚举（D7）：外部调研从枚举第一步就跳过，坏的外部调研不影响简报。
       const read = await scanHomeBrain(ctx.home)
       if (!read.ok) return read
-      const all = read.data.entries
+      // 先去掉不现行的，再取、计数、截断（add-knowledge-finding D1）。
+      const all = read.data.entries.filter(isCurrent)
       const cards = internalOf(all, ref, 'project').map(
         (e) =>
           `### ${e.header.title}\n${e.header.summary}\n\n${e.body.trim().split('\n').slice(0, 5).join('\n')}`,
@@ -275,6 +293,7 @@ export const wsBriefOp = defineOperation({
         (e) => `- ${e.type} [${e.title}](${e.id}.md)：${e.summary}`,
       )
       const decisions = decisionLines(all, ref)
+      const catalogue = catalogueLines(all, ref)
       const journals = await recentJournal(ctx.home, ref, limit)
       // "可能过时"即巡检的 stale：只看项目说明、计划、资源。
       const stale = staleEntryIds(all)
@@ -296,6 +315,8 @@ export const wsBriefOp = defineOperation({
         sections.push({ label: '项目说明', text: `## 项目说明\n\n${cards.join('\n\n')}` })
       if (resources.length)
         sections.push({ label: '资源列表', text: `## 资源列表\n\n${resources.join('\n')}` })
+      if (catalogue.length)
+        sections.push({ label: '知识目录', text: `## 知识目录\n\n${catalogue.join('\n')}` })
       if (journals.length)
         sections.push({
           label: '最近 journal',

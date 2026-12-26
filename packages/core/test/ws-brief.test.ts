@@ -6,7 +6,15 @@ import { fitBrief, truncateSection } from '../src/ops/brief-fit.ts'
 import { wsBriefOp } from '../src/ops/workspace.ts'
 import { renderJournalRecord, writeEntry } from '../src/write/api.ts'
 import { writeResearch } from '../src/write/research.ts'
-import { initTempHome, internalHeaderOf, isolateHub, writeKbFile, writeText } from './helpers.ts'
+import {
+  initTempHome,
+  internalHeaderOf,
+  isolateHub,
+  normHeaderOf,
+  skillHeaderOf,
+  writeKbFile,
+  writeText,
+} from './helpers.ts'
 
 /** 项目简报：近期决策怎么列、长日志不挤掉别的节、看不到外部调研、不请求中枢。 */
 
@@ -202,4 +210,58 @@ test('截断一节：保留标题并标注，放不下标题时整节不给', ()
   expect(section.startsWith(cut.replace('…（本节已截断）', ''))).toBe(true)
   expect(truncateSection(section, 20)).toBeNull()
   expect(truncateSection('短', 20)).toBe('短')
+})
+
+describe('现行的知识（add-knowledge-finding 3.2）', () => {
+  test('目录列出笔记、计划和技能；被取代的在哪一节都不出现', async () => {
+    const s = await setup()
+    const put = (
+      id: string,
+      type: Parameters<typeof internalHeaderOf>[0],
+      over: Record<string, unknown>,
+    ) =>
+      writeKbFile(s.home, `internal/${id}.md`, internalHeaderOf(type, { workspace: WS, ...over }))
+    put('note-now', 'note', { title: '现在的笔记' })
+    put('note-old', 'note', { title: '以前的笔记', superseded_by: 'internal/note-now' })
+    put('plan-now', 'plan', { title: '现在的计划' })
+    put('about-new', 'project', { title: '新的项目说明' })
+    put('about-a-old', 'project', { title: '以前的项目说明', superseded_by: 'internal/about-new' })
+    put('site', 'resource', { title: '现在的域名', verified_on: null })
+    put('site-old', 'resource', {
+      title: '以前的域名',
+      verified_on: null,
+      superseded_by: 'internal/site',
+    })
+    s.decision('kept', { title: '现在的决策' })
+    s.decision('replaced', { title: '以前的决策', status: 'superseded' })
+    put('elsewhere', 'note', { title: '别的项目', workspace: 'ws/xuanxue-saas' })
+    writeKbFile(s.home, 'internal/everywhere.md', internalHeaderOf('note', { title: '全局的' }))
+    writeKbFile(s.home, 'norms/check.md', normHeaderOf({ workspace: WS }))
+    writeKbFile(
+      s.home,
+      'skills/deploy/SKILL.md',
+      skillHeaderOf('deploy', { metadata: { workspace: WS } }),
+    )
+    const { text } = await s.brief(8000)
+    const section = text.split('## 知识目录\n\n')[1]?.split('\n\n')[0]?.split('\n') ?? []
+    expect(section.map((line) => line.split(' ')[1])).toEqual([
+      'internal/plan-now',
+      'internal/note-now',
+      'skills/deploy',
+    ])
+    expect(section[1]).toBe('- internal/note-now 现在的笔记')
+    for (const now of ['新的项目说明', '现在的域名', '现在的决策']) expect(text).toContain(now)
+    expect(text).not.toContain('以前的')
+    expect(text).not.toContain('-old')
+  })
+
+  test('被取代的决策不占近期决策的十条', async () => {
+    const s = await setup()
+    s.decision('keep', { decided_on: '2026-10-01' })
+    for (let i = 1; i <= 10; i++)
+      s.decision(`gone-${i}`, { decided_on: '2026-11-01', status: 'superseded' })
+    const { text } = await s.brief(8000)
+    expect(text).toContain('internal/decisions/keep.md')
+    expect(text).not.toContain('gone-')
+  })
 })
