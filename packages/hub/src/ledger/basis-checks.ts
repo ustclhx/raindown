@@ -19,7 +19,7 @@ export interface BasisChecks {
   created(draft: Extract<LedgerEventDraft, { type: 'task.created' }>, bound: number): Failure
   /** 工作流的任务（按投影里的运行标识认）。 */
   isFlowTask(taskId: string): boolean
-  /** 工作流任务的重新排队；没有工作流来源的任务用不了两种新原因。状态机已经核过出发状态。 */
+  /** 工作流任务的重新排队：只有重做和换人两种原因，别的任务用不了这两种。状态机已经核过出发状态。 */
   requeued(taskId: string, p: EventPayload<'task.requeued'>, actor: string, bound: number): Failure
   /** 工作流任务的领取人必须是角色（领取、接管共用）。 */
   claimant(taskId: string, claimant: string): Failure
@@ -146,7 +146,7 @@ export function createBasisChecks(q: {
       const place = placeOf(flow, bound)
       if (place.latest?.id !== taskId) return invalid('只能重做或换掉这个位置最新的一张任务')
       if (p.reason === 'flow_rework') return nextRound(place.round, p.round)
-      if (p.reason !== 'flow_backup') return null
+      if (p.reason !== 'flow_backup') return invalid('工作流的任务只能因重做或换人重新排队')
       // 换手不改指派，所以"原来的"是最近领取它的那个，不看指派。
       const last = q.get<{ claimant: string }>(
         'SELECT claimant FROM task_claims WHERE task_id = ? ORDER BY claimed_seq DESC LIMIT 1',

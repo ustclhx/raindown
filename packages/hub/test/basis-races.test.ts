@@ -8,6 +8,7 @@ import { taskKeyPrefix } from '../src/ledger/task-rules.ts'
 import { createTaskService, principalNowFrom } from '../src/ledger/tasks.ts'
 import { chatBasis, flowBasis, flowDraft, taskFrom } from './basis-fixtures.ts'
 import { deliveryEnv, type Env, OTHER_WS, ROLES, WS } from './delivery-fixtures.ts'
+import { ensureRunsOf } from './flow-ledger-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 
@@ -214,26 +215,36 @@ describe('账本不收时不说出别的任务', () => {
       const idempotency_key = `${taskKeyPrefix('hub', 'flow')}same`
       return { ...d, payload: { ...p, contract: { ...p.contract, idempotency_key } } } as EventInput
     }
-    must(t.e.store.append(keyed('t-secret', flowOf()), { actor: 'hub' }))
+    /** 草稿的运行先开跑：之后写不进去只能是因为撞了。 */
+    const ready = (d: EventInput) => {
+      ensureRunsOf(t.e.store, d)
+      return d
+    }
+    must(t.e.store.append(ready(keyed('t-secret', flowOf())), { actor: 'hub' }))
     expect((await t.e.roleCall(BOT2, 'GET', '/v1/tasks/t-secret')).status).toBe(404)
     for (const make of [() => keyed('t-next', flowOf()), () => keyed('t-secret', flowOf())]) {
       const id = t.put(flowOf())
       const claim = await t.claimed(BOT2, id)
+      const [clash, fine] = [
+        ready(make()),
+        ready(
+          flowDraft(`t-ok-${++made}`, {
+            workspace: WS,
+            deliverable: t.deliverable,
+            role: 'helper',
+            basis: flowOf(),
+          }),
+        ),
+      ]
       const seq = t.e.store.seq()
-      next = make
+      next = () => clash
       const r = await t.report(BOT2, id, body(claim))
       expect(r.body.ok).toBe(false)
       expect(r.text).not.toContain('t-secret')
       expect(r.body.error.message).toContain('重发号')
       expect(t.e.store.seq()).toBe(seq)
       // 不再撞了，原样重发就收。
-      next = () =>
-        flowDraft(`t-ok-${++made}`, {
-          workspace: WS,
-          deliverable: t.deliverable,
-          role: 'helper',
-          basis: flowOf(),
-        })
+      next = () => fine
       expect((await t.report(BOT2, id, body(claim))).status).toBe(200)
     }
   })
