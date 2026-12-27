@@ -154,7 +154,7 @@ describe('参与排序的各部分', () => {
     )
     expect(words(e)).toEqual([
       [3, 'deploy'],
-      [3, '上线 发布'],
+      [3, '上线\n发布'],
       [2, 'deploy 技能：什么时候用'],
       [1, '步骤'],
       [1, 'MIT\nops'],

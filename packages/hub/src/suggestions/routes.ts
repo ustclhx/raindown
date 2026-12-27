@@ -16,7 +16,7 @@ import {
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
 import { endpointGuard, jsonBody, respond } from '../ledger/routes.ts'
-import { callerFrom, currentCaller } from '../principals/caller.ts'
+import { callerFrom, confirmRoleRead, currentCaller } from '../principals/caller.ts'
 import type { SuggestionReader, SuggestionService } from './service.ts'
 
 /**
@@ -85,11 +85,13 @@ export function createSuggestionRoutes(service: SuggestionService): Hono {
   app.get(ENDPOINTS['suggestions-show'].path, endpointGuard('suggestions-show'), async (c) => {
     const reader = readerOf(c)
     if (!reader) return respond(c, forbidden('看建议'), suggestionsShowData)
-    return respond(
-      c,
-      await service.show(reader, c.req.param('id'), c.req.query()),
-      suggestionsShowData,
-    )
+    const shown = await service.show(reader, c.req.param('id'), c.req.query())
+    // 知识修改里引用的条目看不看得到是现读的，读完再核一次权限：按旧权限取到的不给出。
+    if (shown.ok && reader.kind === 'role') {
+      const current = await confirmRoleRead(c, reader.principal)
+      if (!current.ok) return respond(c, current, suggestionsShowData)
+    }
+    return respond(c, shown, suggestionsShowData)
   })
 
   app.post(

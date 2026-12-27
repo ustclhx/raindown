@@ -23,7 +23,10 @@ describe('检索、读取与结构化查询', () => {
   let home: string
   let previousHome: string | undefined
   const context = () => ({ home, actor: 'codex', via: 'mcp' as const })
-  const search = async (query: string) => data(await kbSearchOp.run({ query }, context())).results
+  const output = async (query: string) => data(await kbSearchOp.run({ query }, context()))
+  const search = async (query: string) => (await output(query)).results
+  /** 按词有没有对上；没对上时 `results` 里的都只是意思相近的。 */
+  const matched = async (query: string) => (await output(query)).note === undefined
   const query = async (...filters: string[]) =>
     data(await kbQueryOp.run({ filters }, context())).results
   beforeEach(async () => {
@@ -69,7 +72,8 @@ describe('检索、读取与结构化查询', () => {
   test('中文检索：三个字与两个字都返回完整摘要和匹配片段', async () => {
     for (const term of ['干支日', '域名']) {
       const results = await search(term)
-      expect(results.map((r) => r.id)).toEqual(['internal/east'])
+      expect(await matched(term)).toBe(true)
+      expect(results[0]).toMatchObject({ id: 'internal/east' })
       expect(results[0]).toMatchObject({
         tier: 'internal',
         type: 'project',
@@ -177,7 +181,7 @@ describe('检索、读取与结构化查询', () => {
   })
 
   test('增量同步检测相同 mtime 的内容修改，并清除旧的全文和字段值', async () => {
-    expect((await search('干支日')).length).toBe(1)
+    expect(await matched('干支日')).toBe(true)
     const file = join(home, 'brain/internal/east.md')
     const before = statSync(file)
     writeEntry(
@@ -191,8 +195,10 @@ describe('检索、读取与结构化查询', () => {
       '新历法查询',
     )
     utimesSync(file, before.atime, before.mtime)
-    expect((await search('新历法')).map((r) => r.id)).toEqual(['internal/east'])
-    expect(await search('干支日')).toEqual([])
+    expect(await matched('新历法')).toBe(true)
+    expect((await search('新历法'))[0]?.id).toBe('internal/east')
+    expect(await matched('干支日')).toBe(false)
+    expect(JSON.stringify(await search('干支日'))).not.toContain('干支日')
     expect(await query('sources=docs/east-zh.md')).toEqual([])
     expect((await query('workspace=ws/product-res')).map((r) => r.id)).toEqual([
       'internal/east',
@@ -204,9 +210,10 @@ describe('检索、读取与结构化查询', () => {
     await search('干支日')
     writeEntry(home, 'internal/new', note({ title: '新增内容', summary: '新标签' }))
     expect((await query('type=note')).map((r) => r.id)).toEqual(['internal/new'])
-    expect((await search('新增内容')).map((r) => r.id)).toEqual(['internal/new'])
+    expect((await search('新增内容'))[0]?.id).toBe('internal/new')
     unlinkSync(join(home, 'brain/internal/new.md'))
-    expect(await search('新增内容')).toEqual([])
+    expect(await matched('新增内容')).toBe(false)
+    expect((await search('新增内容')).map((r) => r.id)).not.toContain('internal/new')
     expect(await query('type=note')).toEqual([])
   })
 
@@ -223,24 +230,25 @@ describe('检索、读取与结构化查询', () => {
 
   test('journal 可检索、读取、过滤，默认排在普通条目之后，删除后也同步移除', async () => {
     writeText(join(home, 'brain/journal/2026-10-24.md'), '# 日志\n\n干支日部署完成\n')
-    expect((await search('干支日')).map((r) => r.id)).toEqual([
-      'internal/east',
-      'journal/2026-10-24',
-    ])
+    const both = (await search('干支日')).map((r) => r.id)
+    expect([both[0], both.at(-1)]).toEqual(['internal/east', 'journal/2026-10-24'])
     const without = data(
       await kbSearchOp.run({ query: '干支日', includeJournal: false }, context()),
     )
-    expect(without.results.map((r) => r.id)).toEqual(['internal/east'])
+    expect(without.results[0]?.id).toBe('internal/east')
+    expect(without.results.some((r) => r.tier === 'journal')).toBe(false)
     const internalOnly = data(
       await kbSearchOp.run({ query: '干支日', tier: 'internal' }, context()),
     )
-    expect(internalOnly.results.map((r) => r.id)).toEqual(['internal/east'])
+    expect(internalOnly.results[0]?.id).toBe('internal/east')
+    expect(internalOnly.results.every((r) => r.tier === 'internal')).toBe(true)
     expect(data(await kbGetOp.run({ id: 'journal/2026-10-24' }, context()))).toMatchObject({
       tier: 'journal',
       body: '# 日志\n\n干支日部署完成\n',
     })
     unlinkSync(join(home, 'brain/journal/2026-10-24.md'))
-    expect((await search('部署完成')).map((r) => r.id)).toEqual([])
+    expect(await matched('部署完成')).toBe(false)
+    expect((await search('部署完成')).some((r) => r.tier === 'journal')).toBe(false)
   })
 
   test('检索语法的操作符和通配符都当普通文字，不报错也不扩大结果', async () => {
@@ -252,15 +260,16 @@ describe('检索、读取与结构化查询', () => {
     )
     for (const term of ['"', '*', 'OR', 'a"b', '%', '_', '\\', '干支日 OR 不存在']) {
       const output = data(await kbSearchOp.run({ query: term, type: 'note' }, context()))
+      expect(output.note).toBeUndefined()
       expect(output.results.map((r) => r.id)).toEqual(['internal/literal'])
     }
     // OR 不是操作符，只是一个词：三个词都有的排在前面。
-    expect((await search('干支日 OR 未收录')).map((r) => r.id)).toEqual([
+    expect((await search('干支日 OR 未收录')).slice(0, 2).map((r) => r.id)).toEqual([
       'internal/literal',
       'internal/east',
     ])
     for (const term of ['"""', '***', 'NEAR(未收录)']) {
-      expect(await search(term)).toEqual([])
+      expect(await matched(term)).toBe(false)
     }
   })
 

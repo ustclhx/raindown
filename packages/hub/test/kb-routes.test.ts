@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import {
   getEntry,
   initRaindownHome,
+  KB_SIMILAR_NOTE,
   ok,
   type Principal,
   queryIndex,
@@ -197,6 +198,9 @@ describe('令牌种类', () => {
   })
 })
 
+/** `ws/product-res` 看得到的知识（全局的一条、它自己的一条）。 */
+const VISIBLE = ['internal/ganzhi', 'internal/repos/res']
+
 const noScore = (results: readonly object[]) => results.map((r) => ({ ...r, score: undefined }))
 
 describe('可见范围', () => {
@@ -221,14 +225,16 @@ describe('可见范围', () => {
   })
 
   test('search：journal 中别的 workspace 的记录不参与匹配，也不出现在片段中', async () => {
-    const secret = await call('/v1/kb/search', { query: '机密排期' })
-    expect(ids(secret.doc)).toEqual([])
+    // 长短两种写法都一样：没有对上的，列出来的只是看得到的知识里意思相近的，没有那天的日志。
+    for (const query of ['机密排期', '机密']) {
+      const secret = await call('/v1/kb/search', { query })
+      expect(ids(secret.doc).sort()).toEqual(VISIBLE)
+      expect(secret.doc.data.note).toBe(KB_SIMILAR_NOTE)
+      expect(JSON.stringify(secret.doc)).not.toContain('机密')
+    }
     const own = await call('/v1/kb/search', { query: '进展' })
-    expect(ids(own.doc)).toEqual(['journal/2026-11-01'])
+    expect(ids(own.doc).filter((id) => id.startsWith('journal/'))).toEqual(['journal/2026-11-01'])
     expect(JSON.stringify(own.doc)).not.toContain('机密')
-    // 短查询（LIKE 路径）同样过滤。
-    const short = await call('/v1/kb/search', { query: '机密' })
-    expect(ids(short.doc)).toEqual([])
   })
 
   test('search：过滤后仍能取满 limit', async () => {
@@ -293,18 +299,21 @@ describe('可见范围', () => {
       expect((await call('/v1/kb/get', { id })).status).toBe(404)
     }
     const { doc } = await call('/v1/kb/search', { query: '无归属' })
-    expect(ids(doc)).toEqual([])
+    expect(ids(doc).sort()).toEqual(VISIBLE)
+    expect(doc.data.note).toBe(KB_SIMILAR_NOTE)
+    expect(JSON.stringify(doc)).not.toContain('无归属')
   })
 })
 
 describe('检索在大量别的 workspace 条目时（M2）', () => {
+  /** 有 300 条别人的条目和 9 天别人的日志；`alone` 里只有看得到的那 30 条。 */
   let bulk: string
-  let bulkApp: ReturnType<typeof createHubApp>
-  beforeAll(async () => {
-    bulk = tempHome('raindown-kb-bulk-')
+  let alone: string
+  const fill = async (others: boolean) => {
+    const bulk = tempHome('raindown-kb-bulk-')
     const r = await initRaindownHome(bulk)
     if (!r.ok) throw new Error(r.error.message)
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; others && i < 300; i++) {
       writeKbFile(
         bulk,
         `internal/repos/other-${String(i).padStart(3, '0')}.md`,
@@ -318,45 +327,47 @@ describe('检索在大量别的 workspace 条目时（M2）', () => {
         summary: '全局',
       })
     }
-    for (let d = 1; d <= 9; d++) {
+    for (let d = 1; others && d <= 9; d++) {
       writeText(
         join(bulk, 'brain', 'journal', `2026-10-0${d}.md`),
         `# 2026-10-0${d}\n\n## 09:00:00 · codex · ws/xuanxue-saas\n\n批量词 别人的日志\n`,
       )
     }
-    bulkApp = createHubApp({
+    return bulk
+  }
+  beforeAll(async () => {
+    ;[bulk, alone] = await Promise.all([fill(true), fill(false)])
+  })
+  afterAll(() => {
+    for (const h of [bulk, alone]) rmSync(dirname(h), { recursive: true, force: true })
+  })
+  const searchIn = async (h: string, body: object) => {
+    const res = await createHubApp({
       taskTokens: {
         authenticate: (t: string) => (t === TASK ? taskCaller('ws/product-res') : null),
       },
-      mount: [{ path: '/', app: createKbRoutes({ home: bulk }) }],
+      mount: [{ path: '/', app: createKbRoutes({ home: h }) }],
+    }).request('/v1/kb/search', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TASK}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
     })
-  })
-  afterAll(() => rmSync(dirname(bulk), { recursive: true, force: true }))
+    return res.text()
+  }
 
-  test('取满 limit，顺序与 CLI（同一实现、不带可见范围）中可见条目的顺序一致', async () => {
+  test('取满 limit；返回与库里根本没有别人的条目时逐字节相同', async () => {
     for (const query of ['批量词', '批量']) {
-      const res = await bulkApp.request('/v1/kb/search', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${TASK}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query, limit: 25 }),
-      })
-      const doc = (await res.json()) as Doc
-      expect(doc.data.results).toHaveLength(25)
-      const full = await searchIndex(bulk, { query, limit: 1000 })
-      if (!full.ok) throw new Error(full.error.message)
-      expect(noScore(doc.data.results)).toEqual(
-        noScore(full.data.results.filter((r) => r.id.startsWith('internal/own-')).slice(0, 25)),
-      )
+      const text = await searchIn(bulk, { query, limit: 25 })
+      expect((JSON.parse(text) as Doc).data.results).toHaveLength(25)
+      expect(text).toBe(await searchIn(alone, { query, limit: 25 }))
     }
   })
 
   test('只剩别人的 journal 时不返回，也不泄露内容', async () => {
-    const res = await bulkApp.request('/v1/kb/search', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${TASK}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: '别人的日志' }),
-    })
-    expect(((await res.json()) as Doc).data.results).toEqual([])
+    const text = await searchIn(bulk, { query: '别人的日志' })
+    expect(ids(JSON.parse(text) as Doc).filter((id) => !id.startsWith('internal/own-'))).toEqual([])
+    expect(text).not.toContain('别人的日志')
+    expect(text).toBe(await searchIn(alone, { query: '别人的日志' }))
   })
 })
 
@@ -491,9 +502,9 @@ describe('角色凭据（add-role-claims 4.5）', () => {
     const task = await roleCall('/v1/kb/search', { query: '干支日' }, TASK)
     expect(ids(JSON.parse(task.text) as Doc)).toContain('journal/2026-11-01')
     // 日志专有的内容：角色一条也搜不到。
-    expect(
-      ids(JSON.parse((await roleCall('/v1/kb/search', { query: '进展' })).text) as Doc),
-    ).toEqual([])
+    const progress = await roleCall('/v1/kb/search', { query: '进展' })
+    expect(ids(JSON.parse(progress.text) as Doc).sort()).toEqual(VISIBLE)
+    expect(progress.text).not.toContain('进展')
   })
 
   test('直接读：同一个编号在写入前（不存在）与写入后（看不到）各读一次，状态、正文、响应头相同', async () => {
@@ -565,9 +576,9 @@ describe('角色凭据（add-role-claims 4.5）', () => {
     expect((await roleCall('/v1/kb/get', { id: 'internal/ganzhi' })).status).toBe(404)
     workspaces = ['ws/xuanxue-saas', 'ws/global']
     const other = await roleCall('/v1/kb/search', { query: '干支日' })
-    expect(ids(JSON.parse(other.text) as Doc).sort()).toEqual([
-      'internal/ganzhi',
-      'internal/repos/xuanxue',
-    ])
+    // 对上词的两条在前；后面可以有这个项目里意思相近的，不会有原来那个项目的。
+    const found = ids(JSON.parse(other.text) as Doc)
+    expect(found.slice(0, 2).sort()).toEqual(['internal/ganzhi', 'internal/repos/xuanxue'])
+    expect(found).not.toContain('internal/repos/res')
   })
 })

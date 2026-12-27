@@ -9,6 +9,8 @@ import {
   writeText,
 } from '../../core/test/helpers.ts'
 import { deliveryEnv, type Env, OTHER_WS, WS } from './delivery-fixtures.ts'
+import { commitBrain, doc, proposedKb } from './kb-diff-fixtures.ts'
+import { writePrincipal } from './roles-fixtures.ts'
 
 /**
  * 任务说明里的知识目录（add-knowledge-finding 3.1）：真实知识库、角色凭据，领取与读说明都从接口走。
@@ -22,15 +24,17 @@ afterEach(() => {
   for (const e of envs.splice(0)) e.cleanup()
 })
 
-async function setup() {
+async function setup(afterPrincipalRead?: () => Promise<void>) {
   const e = await deliveryEnv({
     roles: true,
+    ...(afterPrincipalRead ? { afterPrincipalRead } : {}),
     extraRoles: {
       both: {
         file: {
           name: '都能进',
           kind: 'automated',
           workspaces: [WS, OTHER_WS, 'ws/global'],
+          can: ['kb_propose'],
           claim_minutes: 60,
         },
         creds: [BOTH],
@@ -121,4 +125,48 @@ test('现算：领取之后新写的条目，再读说明就有；知识库读�
   expect(claimed.status).toBe(200)
   expect(claimed.body.data.brief.goal).toBe('再整理一次')
   expect(claimed.body.data.brief).not.toHaveProperty('knowledge')
+}, 30_000)
+
+test('读的过程中撤了项目：任务说明、领取、自己提的知识修改都不给按旧权限取到的内容', async () => {
+  /** 再读几次角色文件之后撤掉这个项目；null 是不撤。 */
+  let left: number | null = null
+  const file = (workspaces: string[]) => ({
+    name: '都能进',
+    kind: 'automated' as const,
+    workspaces,
+    can: ['kb_propose'],
+    claim_minutes: 60,
+  })
+  const e = await setup(async () => {
+    if (left !== null && --left === 0) writePrincipal(e.home, 'both', file([OTHER_WS]))
+  })
+  await commitBrain(e)
+  const task = await e.create({ goal: '整理退款说明', workspace: WS, assignee: 'both' })
+  const suggestion = await proposedKb(
+    e,
+    BOTH,
+    'internal/tips',
+    doc(internalHeaderOf('note', { title: '小窍门', workspace: WS, sources: ['internal/refund'] })),
+  )
+  /** 认证读角色文件 `reads` 次之后撤权，再还原。 */
+  const during = async (reads: number, method: 'GET' | 'POST', path: string) => {
+    left = reads
+    const r = await e.roleCall(BOTH, method, path, method === 'POST' ? {} : undefined)
+    expect(left).toBeLessThanOrEqual(0)
+    left = null
+    writePrincipal(e.home, 'both', file([WS, OTHER_WS, 'ws/global']))
+    return r
+  }
+  for (const path of [`/v1/tasks/${task.id}`, `/v1/suggestions/${suggestion}`]) {
+    const shown = await during(1, 'GET', path)
+    expect([path, shown.status, shown.body.error.code]).toEqual([path, 403, 'role_unavailable'])
+    expect(shown.text).not.toContain('退款')
+    // 对照：不撤时读得到。
+    expect((await e.roleCall(BOTH, 'GET', path)).status).toBe(200)
+  }
+  // 领取在读完请求体之后再认一次角色，之后撤的：领取有效，说明不给。
+  const claimed = await during(2, 'POST', `/v1/tasks/${task.id}/claim`)
+  expect([claimed.status, claimed.body.data.brief]).toEqual([200, null])
+  expect(claimed.body.data.brief_error).toContain('role_unavailable')
+  expect(claimed.text).not.toContain('退款')
 }, 30_000)

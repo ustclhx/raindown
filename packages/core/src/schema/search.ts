@@ -110,9 +110,13 @@ export const kbResearchSection = z
   .meta({ description: '外部调研（未核实）：只在请求带 research: true 时出现' })
 export type KbResearchSection = z.infer<typeof kbResearchSection>
 
-/** 搜空时的说明（add-knowledge-finding design D3）：只说可信的知识，不说外部调研。 */
+/** 按词没有找到、也没有意思相近的（add-knowledge-finding design D3）：只说可信的知识，不说外部调研。 */
 export const KB_NOT_FOUND_NOTE =
   '可信的知识里没有找到。下面是目录；目录里也没有对得上的，就如实说没有找到，不要猜'
+
+/** 按词没有找到，`results` 里的几条只是意思相近（D3、D6）。 */
+export const KB_SIMILAR_NOTE =
+  '可信的知识里没有对得上这些词的。上面几条只是意思相近，读过再判断。下面是目录；都没有对得上的，就如实说没有找到，不要猜'
 
 /** 知识目录最多多少字节（整个 `catalogue` 编码成 JSON 之后）。 */
 export const KB_CATALOGUE_MAX_BYTES = 8 * 1024
@@ -123,7 +127,7 @@ const kbCatalogue = z
     omitted: z.number().int().nonnegative().meta({ description: '没列出的条数' }),
     hint: z.string().optional().meta({ description: '没列全时：还有几条、怎么找' }),
   })
-  .meta({ description: '知识目录：没有写 query，或没有找到时给' })
+  .meta({ description: '知识目录：没有写 query，或按词没有找到时给' })
 export type KbCatalogue = z.infer<typeof kbCatalogue>
 
 export const kbSearchOutput = z.object({
@@ -138,7 +142,10 @@ export const kbSearchOutput = z.object({
       status: z.enum(DECISION_STATUSES).optional().meta({ description: '决策的状态' }),
     }),
   ),
-  note: z.literal(KB_NOT_FOUND_NOTE).optional().meta({ description: '没有找到时的说明' }),
+  note: z
+    .enum([KB_NOT_FOUND_NOTE, KB_SIMILAR_NOTE])
+    .optional()
+    .meta({ description: '按词没有找到时的说明；results 里若有条目，都只是意思相近' }),
   catalogue: kbCatalogue.optional(),
   research: kbResearchSection.optional(),
 })

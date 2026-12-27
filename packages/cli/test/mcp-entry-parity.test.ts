@@ -229,8 +229,9 @@ describe('两个入口逐字相同', () => {
         '检索不可见',
         'kb_search',
         { query: HIDDEN },
-        (d) => d.data.results.map((r: { id: string }) => r.id),
-        [],
+        // 说明按词没有对上；意思相近的也只有看得到的那条。
+        (d) => [d.data.note !== undefined, d.data.results.map((r: { id: string }) => r.id)],
+        [true, ['internal/visible']],
       ],
       ['读可见条目', 'kb_get', { id: 'internal/visible' }, (d) => d.data.id, 'internal/visible'],
       ['读不可见条目', 'kb_get', { id: 'internal/secret' }, (d) => d.error.code, 'not_found'],

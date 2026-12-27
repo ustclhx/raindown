@@ -469,7 +469,7 @@ describe('常见问法与被谁取代（add-knowledge-finding D1）', () => {
     ).toBe(true)
     expect(okFile('skills/hello/SKILL.md', file(skill({ aliases: ['问候'] })))).toBe(false)
     const header = skill({ metadata: { aliases: '问候 你好' } })
-    expect(aliasesOf({ tier: 'skill', header })).toEqual(['问候 你好'])
+    expect(aliasesOf({ tier: 'skill', header })).toEqual(['问候', '你好'])
     expect(aliasesOf({ tier: 'norm', header: norm({ aliases: ['a'] }) })).toEqual(['a'])
     expect(aliasesOf({ tier: 'internal', header: note() })).toEqual([])
   })

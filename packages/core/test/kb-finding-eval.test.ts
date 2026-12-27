@@ -32,8 +32,7 @@ const TIMEOUT = 60_000
 const SPEED_ENTRIES = 500
 const SPEED_SEARCHES = 200
 
-// 等虚构知识库（5.1）、题目（5.2）和新的检索（第 2 节）都合并后，把 skip 去掉。
-describe.skip('知识检索的考题', () => {
+describe('知识检索的考题', () => {
   let questions: Question[] = []
   let entries: TrustedEntry[] = []
   let facts: Facts = new Map()

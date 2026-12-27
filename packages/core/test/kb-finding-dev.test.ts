@@ -23,9 +23,12 @@ import { scanBrain, type TrustedEntry } from '../src/entries.ts'
 const EVALS = join(import.meta.dir, '../../../evals/knowledge')
 const BRAIN = join(EVALS, 'brain')
 const TIMEOUT = 60_000
-/** 60 道里实测命中的道数：只许涨，涨了就改高。 */
-const TOP5_MIN = 50
-const FIRST_MIN = 44
+/**
+ * 防退步的线，不是验收线。60 道里实测：Mac（arm64）上前 5 条 55 道、第一条 46 道；自动检查的 Linux（x64）上 54 与 44 道。
+ * 8 位的模型在两种处理器上算出的向量略有差别；前 5 条差的一道，是技能的常见问法逐项切开以后，
+ * 同一道题（d033）在 Linux 上从第 5 名到了第 6 名。只许涨，涨了就改高。
+ */
+const [TOP5_MIN, FIRST_MIN] = process.arch === 'arm64' ? [55, 46] : [54, 44]
 
 describe('知识检索的练习题', () => {
   let questions: Question[] = []

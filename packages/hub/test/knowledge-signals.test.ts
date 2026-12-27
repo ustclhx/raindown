@@ -3,6 +3,8 @@ import { renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   git,
+  KB_NOT_FOUND_NOTE,
+  KB_SIMILAR_NOTE,
   KNOWLEDGE_SIGNALS_MAX,
   knowledgeSnapshots,
   localDate,
@@ -13,7 +15,7 @@ import { fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
 import { createAutomation } from '../src/automation/index.ts'
 import { sweepExpiredClaims } from '../src/delivery/expiry.ts'
-import { recordMissed } from '../src/kb/missed.ts'
+import { missedOf } from '../src/kb/missed.ts'
 import { knowledgeSignals, readSignalView, SIGNAL_TEXT_MAX_BYTES } from '../src/kb/signals.ts'
 import { createTrialService } from '../src/principals/trial.ts'
 import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
@@ -277,25 +279,62 @@ describe('搜不到', () => {
     expect(await search('第四句', role('只改名字', [WS, GLOBAL]))).toBe(1)
   })
 
-  test('没有筛选又一条结果都没有：不再看第二次；带筛选的要再看一次', async () => {
+  test('检索的途中角色失效了：不管在哪一次读角色之后，被拒的都不记', async () => {
+    let e!: S
+    let left = 0
+    e = await setup(async () => {
+      if (--left === 0) writePrincipal(e.home, 'one', { name: '只剩名字' })
+    })
+    const seen: [number, number][] = []
+    for (const after of [1, 2, 3]) {
+      writePrincipal(e.home, 'one', ROLES.one.file)
+      const before = e.of('kb.missed').length
+      left = after
+      const { status } = await e.search(ONE, `第 ${after} 次之后失效`)
+      left = 0
+      seen.push([status, e.of('kb.missed').length - before])
+    }
+    expect(seen[0]).toEqual([403, 0])
+    for (const [status, added] of seen) expect(added).toBe(status === 200 ? 1 : 0)
+  })
+
+  test('库里有别的条目、只搜到意思相近的：照样记；按词对上了就不记', async () => {
     const e = await setup()
-    const missed = async (input: Record<string, unknown>) => {
+    put(e, 'internal/leave.md', note('员工离职当天停用账号'))
+    await commitBrain(e)
+    const near = (await e.search(ONE, '有人不干了，权限怎么收回')).body.data
+    expect(near.results.map((r: { id: string }) => r.id)).toContain('internal/leave')
+    expect(near.note).toBeDefined()
+    expect(e.of('kb.missed')).toHaveLength(1)
+    await e.search(ONE, '离职')
+    expect(e.of('kb.missed')).toHaveLength(1)
+  })
+
+  test('没有筛选又都没对上：不再看第二次；带筛选的、只对上日志的要再看一次', async () => {
+    const e = await setup()
+    const none = { results: [], note: KB_NOT_FOUND_NOTE }
+    const missed = async (input: Record<string, unknown>, found: unknown = none) => {
       const before = e.of('kb.missed').length
       const query = `没人写过的事 ${JSON.stringify(input)}`
       const who = { task: (await e.create()).id }
-      await recordMissed(
+      const record = await missedOf(
         // 数据目录不存在：再看一次就会失败，记不下来。
-        { home: join(e.home, 'gone'), ledger: e.store, at: T0, recheck: async () => who },
+        { home: join(e.home, 'gone'), ledger: e.store, at: T0 },
         who,
         { kind: 'task', workspace: WS },
         { query, limit: 5, includeJournal: true, ...input },
-        { results: [] } as never,
+        found as never,
       )
+      record?.(who)
       return e.of('kb.missed').length - before
     }
     expect(await missed({})).toBe(1)
     expect(await missed({ tier: 'norm' })).toBe(0)
     expect(await missed({ type: 'note' })).toBe(0)
+    const near = { results: [{ tier: 'internal' }], note: KB_SIMILAR_NOTE }
+    expect(await missed({ a: 1 }, near)).toBe(1)
+    expect(await missed({ a: 2 }, { results: [{ tier: 'internal' }] })).toBe(0)
+    expect(await missed({ a: 3 }, { results: [{ tier: 'journal' }] })).toBe(0)
   })
 
   test('查询里的密钥先换掉再截到 200 字', async () => {

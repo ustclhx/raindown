@@ -573,12 +573,12 @@ describe('整理员样例：规则真的开出任务，再以它的凭据提出�
     // 假时钟停在 08:59，往后走到 09:00 之后。
     const d = await startDemo(new Date(2026, 11, 21, 8, 59, 0).getTime())
     const head = brainHead(d.home)
-    // 没有线索这条规则不开任务。线索一：只能进一个项目的 aa 真的去搜、真的没有结果。
+    // 没有线索这条规则不开任务。线索一：只能进一个项目的 aa 真的去搜、按词真的没有对上。
     const missed = await d.bot('aa', ['--search', 'invoice-title'])
-    expect([missed.code, missed.out]).toEqual([BOT_EXIT.ok, ['没有搜到：invoice-title']])
+    expect([missed.code, missed.out[0]]).toEqual([BOT_EXIT.ok, '没有搜到：invoice-title'])
     // 整理员自己有整理规则，搜不到不算线索；帮助和文档都写"符合条件的"，不说搜不到就会记。
     const own = await d.bot('librarian', ['--search', 'receipt-footer'])
-    expect(own.out).toEqual(['没有搜到：receipt-footer'])
+    expect(own.out[0]).toBe('没有搜到：receipt-footer')
     const md = readFileSync(new URL('../docs/demo.md', import.meta.url), 'utf8')
     for (const text of [BOT_USAGE, md]) expect(text).toContain('符合条件的搜索没找到结果时')
     // 线索二：退回一份结果。

@@ -23,6 +23,7 @@ import {
   KB_CATALOGUE_MAX_BYTES,
   KB_LIMIT_DEFAULT,
   KB_NOT_FOUND_NOTE,
+  KB_SIMILAR_NOTE,
   type KbCatalogue,
   type QueryOutput,
   type SearchInput,
@@ -30,7 +31,14 @@ import {
 } from '../schema/search.ts'
 import { type Database, openDatabase, type SqlValue } from '../sqlite.ts'
 import { localDate } from '../validate.ts'
-import { FIELD_WEIGHTS, foldText, type RankField, termFrequencies } from './rank.ts'
+import {
+  type MeaningHit,
+  type MeaningRank,
+  mergeRanks,
+  rankByMeaning,
+  segmentsOf,
+} from './meaning.ts'
+import { FIELD_WEIGHTS, foldText, type RankField, rankDocs, termFrequencies } from './rank.ts'
 import {
   emptyResearchSection,
   getResearch,
@@ -59,9 +67,10 @@ import {
  * 5（第 2 节）：外部调研另有两张表，由 `search/research.ts` 独占读写，默认检索不碰它们。
  * 6（add-knowledge-finding）：全文表换成词表（`docs`、`terms`），打分在 `rank.ts`；日志按一条记录入索引。
  * 7（add-knowledge-finding）：词表另收单个汉字。
+ * 8（add-knowledge-finding）：另存每段文字的向量（`vectors`），按意思找用。换模型或改切段也要升版本。
  * 版本号变化时打开即整体重建。
  */
-const INDEX_VERSION = 7
+const INDEX_VERSION = 8
 const JOURNAL_FILE = /^\d{4}-\d{2}-\d{2}\.md$/
 
 function scalar(value: unknown): string | undefined {
@@ -185,6 +194,7 @@ function ensureSchema(db: Database): void {
     DROP TABLE IF EXISTS entries;
     DROP TABLE IF EXISTS docs;
     DROP TABLE IF EXISTS terms;
+    DROP TABLE IF EXISTS vectors;
     CREATE TABLE entries (
       id TEXT PRIMARY KEY, file TEXT NOT NULL, hash TEXT NOT NULL, tier TEXT NOT NULL,
       type TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, scope TEXT NOT NULL,
@@ -198,10 +208,39 @@ function ensureSchema(db: Database): void {
     );
     CREATE INDEX docs_entry ON docs (entry);
     ${termsTableSql('terms')}
+    CREATE TABLE vectors (hash TEXT PRIMARY KEY, vector BLOB NOT NULL);
   `)
   resetResearchTables(db)
   db.exec(`PRAGMA user_version = ${INDEX_VERSION};`)
 }
+
+/** 库里存着的向量。 */
+function readVectors(db: Database, hashes: string[]): Map<string, Float32Array> {
+  const rows = db
+    .prepare('SELECT hash, vector FROM vectors WHERE hash IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(hashes)) as { hash: string; vector: Uint8Array }[]
+  // 复制一份：驱动给的字节不保证按四字节对齐。
+  return new Map(rows.map((r) => [r.hash, new Float32Array(new Uint8Array(r.vector).buffer)]))
+}
+
+function writeVectors(db: Database, fresh: MeaningRank['fresh']): void {
+  const insert = db.prepare('INSERT OR IGNORE INTO vectors VALUES (?, ?)')
+  for (const [hash, v] of fresh)
+    insert.run(hash, new Uint8Array(v.buffer, v.byteOffset, v.byteLength))
+}
+
+/** 按意思排一遍。算向量要等，所以在写事务之外：这里只用一个很短的事务取出存着的。 */
+const meaningOf = (
+  db: Database,
+  query: string,
+  docs: readonly { id: string; fields: readonly RankField[] }[],
+): Promise<MeaningRank> =>
+  rankByMeaning(query, docs, (hashes) =>
+    syncTransaction(db, () => {
+      ensureSchema(db)
+      return readVectors(db, hashes)
+    }),
+  )
 
 /** 读取时的选项：检索当时的时钟（外部调研的保质期按它判断），测试注入。 */
 export interface KbReadOptions {
@@ -238,12 +277,16 @@ const readFailed = (code: string, what: string, err: unknown, reader: KbReader) 
  * 同步了索引，也不会读到一半旧一半新。按文件清单与 SHA-256 对比；索引版本变化时整体重建。
  *
  * 读不到日志的读者（角色）不碰日志文件，库里已有的日志原样留着：日志怎么变、读不读得了，都影响不到它。
+ *
+ * `prepare` 在写事务之前，按同一次枚举算好按意思的排序和缺的向量，写事务里只写。用到的向量这时已经都在手里，
+ * 别的进程随后删改库里的向量也不用回头重算。
  */
 async function readSynced<T>(
   home: string,
   reader: KbReader,
   code: string,
-  read: (db: Database, entries: TrustedEntry[]) => T,
+  read: (db: Database, entries: TrustedEntry[], meaning: MeaningHit[]) => T,
+  prepare?: (db: Database, entries: TrustedEntry[]) => Promise<MeaningRank>,
 ): Promise<Result<T>> {
   const visibility = visibilityOfReader(reader)
   const withJournal = visibility === null || journalReadable(visibility)
@@ -259,6 +302,7 @@ async function readSynced<T>(
     await mkdir(paths.state, { recursive: true })
     db = await openDatabase(join(paths.state, 'index.db'))
     const index = db
+    const meaning = await prepare?.(index, scan.data.entries)
     const data = syncTransaction(index, () => {
       ensureSchema(index)
       const previous = new Map(
@@ -282,10 +326,12 @@ async function readSynced<T>(
         index.prepare('DELETE FROM fields WHERE entry_id = ?').run(id)
         index.prepare('DELETE FROM entries WHERE id = ?').run(id)
       }
+      let changed = false
       for (const doc of documents) {
         const old = previous.get(doc.id)
         previous.delete(doc.id)
         if (old?.hash === doc.hash && old.file === doc.file) continue
+        changed = true
         remove(doc.id)
         index
           .prepare('INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -321,8 +367,18 @@ async function readSynced<T>(
         for (const [key, value] of doc.fields) insertField.run(doc.id, key, value)
       }
       for (const id of previous.keys()) remove(id)
+      if (meaning) writeVectors(index, meaning.fresh)
+      // 条目变了或刚写了向量：没有现行条目再用到的删掉。
+      if (changed || previous.size > 0 || (meaning && meaning.fresh.size > 0)) {
+        const used = scan.data.entries
+          .filter(isCurrent)
+          .flatMap((e) => segmentsOf(rankFieldsOf(e)).map((s) => s.hash))
+        index
+          .prepare('DELETE FROM vectors WHERE hash NOT IN (SELECT value FROM json_each(?))')
+          .run(JSON.stringify(used))
+      }
       step = code
-      return read(index, scan.data.entries)
+      return read(index, scan.data.entries, meaning?.hits ?? [])
     })
     return ok(data)
   } catch (err) {
@@ -342,19 +398,26 @@ const catalogueOf = (text: string, omitted: number): KbCatalogue => ({
   ...(omitted > 0 ? { hint: catalogueHint(omitted) } : {}),
 })
 
+/** 这位读者看得到、又符合级与种类过滤的条目。 */
+const inScope = (
+  entries: readonly TrustedEntry[],
+  visibility: KbVisibility | undefined,
+  input: Pick<SearchInput, 'tier' | 'type'>,
+): TrustedEntry[] =>
+  entries
+    .filter((e) => visibility === undefined || scopesVisible(e.workspaces, visibility))
+    .filter((e) => input.tier === undefined || e.tier === input.tier)
+    .filter(
+      (e) => input.type === undefined || (e.tier === 'internal' && e.header.type === input.type),
+    )
+
 /** 这位读者看得到的知识目录；上限按最后给出去的整个对象量。 */
 function catalogueFor(
   entries: readonly TrustedEntry[],
   visibility: KbVisibility | undefined,
   input: Pick<SearchInput, 'tier' | 'type'>,
 ): KbCatalogue {
-  const listed = entries
-    .filter((e) => visibility === undefined || scopesVisible(e.workspaces, visibility))
-    .filter((e) => input.tier === undefined || e.tier === input.tier)
-    .filter(
-      (e) => input.type === undefined || (e.tier === 'internal' && e.header.type === input.type),
-    )
-    .map(catalogueEntryOf)
+  const listed = inScope(entries, visibility, input).map(catalogueEntryOf)
   const { text, omitted } = buildCatalogue(listed, {
     maxBytes: KB_CATALOGUE_MAX_BYTES,
     measure: (t, left) => jsonBytes(catalogueOf(t, left)),
@@ -382,7 +445,10 @@ function dayOf(
   return first && { id, doc: first.doc }
 }
 
-/** 可信条目与日志的命中，知识在前。各自在自己的候选里打分、各自决定要不要退回整串子串。 */
+/**
+ * 可信条目与日志，知识在前。各自在自己的候选里打分、各自决定要不要退回整串子串；可信条目再和按意思的名次合并。
+ * `matched`：按词有没有对上（知识或日志），只是意思相近的不算。
+ */
 function rankAll(
   db: Database,
   query: string,
@@ -390,7 +456,8 @@ function rankAll(
   visibility: KbVisibility | undefined,
   limit: number,
   today: string,
-): SearchHit[] {
+  meaning: readonly MeaningHit[],
+): { results: SearchHit[]; matched: boolean } {
   const scope = visibility ? visibleScopeSql(visibility, 'd.scope') : { sql: '1', params: [] }
   const rank = (entryIs: string, params: SqlValue[]) =>
     rankStored(db, query, {
@@ -421,7 +488,10 @@ function rankAll(
     input.type === undefined &&
     (visibility === undefined || journalReadable(visibility))
   const trusted = rank(conditions.join(' AND '), params)
-  const results = trusted.hits.slice(0, limit).map((h): SearchHit => {
+  const byWord = new Map(trusted.hits.map((h) => [h.id, h.doc]))
+  const sources = new Map(meaning.map((h) => [h.id, h.source]))
+  const merged = mergeRanks([...byWord.keys()], [...sources.keys()])
+  const hitOf = (h: { id: string; score: number }): SearchHit => {
     const e = db
       .prepare('SELECT tier, type, title, summary, verified_on, status FROM entries WHERE id = ?')
       .get(h.id) as {
@@ -433,7 +503,8 @@ function rankAll(
       status: SearchHit['status'] | null
     }
     const verified_on = e.verified_on || null
-    const parts = partsOf(h.doc)
+    const doc = byWord.get(h.id)
+    const parts = doc === undefined ? [] : partsOf(doc)
     return {
       id: h.id,
       tier: e.tier,
@@ -444,15 +515,21 @@ function rankAll(
         ? {}
         : { verified_on, stale: isStale({ type: e.type, verified_on }, today) }),
       ...(e.status === null ? {} : { status: e.status }),
-      snippet: snippetOf(
-        SNIPPET_ORDER.map((i) => parts[i]?.text ?? ''),
-        trusted.needles,
-      ),
+      snippet:
+        doc === undefined
+          ? snippetOf([sources.get(h.id) ?? ''], [])
+          : snippetOf(
+              SNIPPET_ORDER.map((i) => parts[i]?.text ?? ''),
+              trusted.needles,
+            ),
       score: h.score,
     }
-  })
+  }
 
-  if (!journal || results.length >= limit) return results
+  // 日志的位子按"按词对上的知识占完之后还剩几个"算：只是意思相近的不挤掉它。
+  const room = limit - byWord.size
+  if (!journal || room <= 0)
+    return { results: merged.slice(0, limit).map(hitOf), matched: byWord.size > 0 }
   const records = rank("tier = 'journal'", [])
   // 先归并成天再截条数：一天只留得分最高的那条记录，同分取时间早的。
   const days = new Map<string, { doc: number; score: number }>()
@@ -466,7 +543,9 @@ function rankAll(
     ...(day ? [[day.id, { doc: day.doc, score: 0 }] as const] : []),
     ...days,
   ])
-  for (const [id, h] of [...ordered].slice(0, limit - results.length)) {
+  const shown = [...ordered].slice(0, room)
+  const results = merged.slice(0, limit - shown.length).map(hitOf)
+  for (const [id, h] of shown) {
     results.push({
       id,
       tier: 'journal',
@@ -479,14 +558,15 @@ function rankAll(
       score: h.score,
     })
   }
-  return results
+  return { results, matched: byWord.size > 0 || shown.length > 0 }
 }
 
 /**
- * 检索（add-knowledge-finding design D2–D4）：每次先同步，再按词匹配、按相关度排序。`score` 越大越相关。
+ * 检索（add-knowledge-finding design D2–D4）：每次先同步，再按词、按意思各排一次，按名次合并（D6）。
  *
  * 先按读者、级、种类和是否现行选出候选，统计、排序、退回子串、片段和目录都只看候选：看不到的内容增删，
- * 返回的东西一个字节都不变。不写 `query` 时返回目录；没有找到时写明并附目录。
+ * 返回的东西一个字节都不变。不写 `query` 时返回目录；按词没有找到时写明并附目录，
+ * 哪怕有意思相近的。`score` 只用来比同一级里的先后：知识是名次合并的得分，日志是按词的分数。
  */
 export async function searchIndex(
   home: string,
@@ -499,13 +579,30 @@ export async function searchIndex(
   const now = opts.now ?? new Date()
   const query = input.query?.trim() ?? ''
   const limit = input.limit ?? KB_LIMIT_DEFAULT
-  const found = await readSynced(home, who, 'search_failed', (db, entries): SearchOutput => {
-    if (query === '') return { results: [], catalogue: catalogueFor(entries, visibility, input) }
-    const results = rankAll(db, query, input, visibility, limit, localDate(now))
-    return results.length > 0
-      ? { results }
-      : { results, note: KB_NOT_FOUND_NOTE, catalogue: catalogueFor(entries, visibility, input) }
-  })
+  const found = await readSynced(
+    home,
+    who,
+    'search_failed',
+    (db, entries, meaning): SearchOutput => {
+      const catalogue = () => catalogueFor(entries, visibility, input)
+      if (query === '') return { results: [], catalogue: catalogue() }
+      const today = localDate(now)
+      const { results, matched } = rankAll(db, query, input, visibility, limit, today, meaning)
+      if (matched) return { results }
+      const note = results.length > 0 ? KB_SIMILAR_NOTE : KB_NOT_FOUND_NOTE
+      return { results, note, catalogue: catalogue() }
+    },
+    query === ''
+      ? undefined
+      : (db, entries) =>
+          meaningOf(
+            db,
+            query,
+            inScope(entries, visibility, input)
+              .filter(isCurrent)
+              .map((e) => ({ id: e.id, fields: rankFieldsOf(e) })),
+          ),
+  )
   // 外部调研（D7）：只在请求带 `research: true` 时有这一节；没资格的读者是固定空节，不碰外部调研。
   if (!found.ok || input.research !== true) return found
   if (query === '') return ok({ ...found.data, research: emptyResearchSection() })
@@ -520,6 +617,39 @@ export async function searchIndex(
     return readFailed('search_failed', '检索', err, who)
   } finally {
     db?.close()
+  }
+}
+
+/**
+ * 网页的知识搜索用：给调用方筛好的这些条目排序，和 `searchIndex` 同一套打分、同一个合并。向量也存在索引库里。
+ * `matched` 是按词对上的；其余的只是意思相近。
+ */
+export async function rankKnowledge(
+  home: string,
+  query: string,
+  docs: readonly { id: string; fields: readonly RankField[] }[],
+): Promise<{ ids: string[]; matched: Set<string> }> {
+  const byWord = rankDocs(
+    query,
+    docs.map((d) => ({ ref: d.id, ...d })),
+  ).map((h) => h.id)
+  const { state } = raindownPaths(home)
+  await mkdir(state, { recursive: true })
+  const db = await openDatabase(join(state, 'index.db'))
+  try {
+    const { hits, fresh } = await meaningOf(db, query, docs)
+    if (fresh.size > 0)
+      syncTransaction(db, () => {
+        ensureSchema(db)
+        writeVectors(db, fresh)
+      })
+    const merged = mergeRanks(
+      byWord,
+      hits.map((h) => h.id),
+    )
+    return { ids: merged.map((h) => h.id), matched: new Set(byWord) }
+  } finally {
+    db.close()
   }
 }
 

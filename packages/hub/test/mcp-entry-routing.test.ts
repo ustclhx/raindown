@@ -272,11 +272,13 @@ describe('知识越界', () => {
     const hit = await search(a, seen)
     expect(hit.body.data.results.map((r: { id: string }) => r.id)).toEqual(['internal/visible'])
     const miss = await search(a, hidden)
-    expect([miss.isError, miss.text.includes(hidden), miss.body.data.results]).toEqual([
-      false,
-      false,
-      [],
-    ])
+    // 搜那条看不到的，只列出看得到的里意思相近的；与库里根本没有它时的返回逐字相同。
+    expect([
+      miss.isError,
+      miss.text.includes(hidden),
+      miss.body.data.results.map((r: { id: string }) => r.id),
+      miss.text === (await search(b, hidden)).text,
+    ]).toEqual([false, false, ['internal/visible'], true])
     // 正向对照：能进那个项目的 bb 检索得到、读得到它。
     const other = toolDoc(
       (await a.rpc(callMsg('kb_search', { query: hidden }), { token: roleSecret(BB) })).json(),

@@ -453,11 +453,18 @@ export function isCurrent(entry: { tier: KbTier; header: object }): boolean {
   return h.superseded_by === undefined && !(h.type === 'decision' && h.status === 'superseded')
 }
 
-/** 条目写的常见问法；技能的 `metadata.aliases` 是一段文字，整段作一项。 */
+/** 技能的常见问法写成一段文字：有顿号就按顿号分，没有才按空格分。 */
+export const skillAliases = (text: string): string[] =>
+  text
+    .split(/[、\n]/.test(text) ? /[、\n]/ : /\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+/** 条目写的常见问法，一种说法一项。 */
 export function aliasesOf(entry: { tier: KbTier; header: object }): string[] {
   const h = entry.header as { aliases?: string[]; metadata?: Record<string, string> }
   if (entry.tier !== 'skill') return h.aliases ?? []
-  return h.metadata?.aliases === undefined ? [] : [h.metadata.aliases]
+  return skillAliases(h.metadata?.aliases ?? '')
 }
 
 // ---------- 出错说明 ----------

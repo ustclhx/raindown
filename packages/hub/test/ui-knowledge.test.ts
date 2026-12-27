@@ -858,18 +858,19 @@ describe('搜索和筛选', () => {
   const PLAN = ['/ui/knowledge/entry/internal/plan', '上线安排']
   const OTHER = ['/ui/knowledge/entry/internal/other', '没写项目']
   const entries = (html: string) => rowsOf(html, 'data-entry=')
+  const SIMILAR = '没有哪条写着你搜的词。下面这些只是意思相近'
 
-  test('首页搜全部知识：标题和正文都找，不分大小写；对上的词多的在前；搜不到给"清除筛选"', async () => {
+  test('首页搜全部知识：标题和正文都找，不分大小写；对上的词多的在前；没有对上的写明只是意思相近', async () => {
     const e = await world()
     const find = async (q: string) => open(e, `/ui/knowledge?q=${encodeURIComponent(q)}`)
-    expect(entries((await find('deploy')).html)).toEqual([PLAN])
-    expect(entries((await find('安排 周五')).html)).toEqual([PLAN])
-    expect(entries((await find('没写 周五')).html)).toEqual([OTHER, PLAN])
+    const hit = await find('deploy')
+    expect(entries(hit.html)[0]).toEqual(PLAN)
+    expect(entries((await find('安排 周五')).html)[0]).toEqual(PLAN)
+    expect(entries((await find('没写 周五')).html).slice(0, 2)).toEqual([OTHER, PLAN])
     const none = await find('会员 退款')
-    expect(entries(none.html)).toEqual([])
     checks({
-      写明没找到: none.text.includes('没有找到“会员 退款”'),
-      清除: /<a href="\/ui\/knowledge"[^>]*>清除筛选<\/a>/.test(none.html),
+      写明只是意思相近:
+        none.text.includes(SIMILAR) && entries(none.html).length > 0 && !hit.text.includes(SIMILAR),
       搜的字还在框里: none.html.includes('value="会员 退款"'),
     })
   })
@@ -880,6 +881,11 @@ describe('搜索和筛选', () => {
     const ws = encodeURIComponent(WS)
     expect(entries((await list('')).html)).toEqual([OTHER, PLAN])
     expect(entries((await list(`workspace=${ws}&q=`)).html)).toEqual([PLAN])
+    const near = await list(`workspace=global&q=${encodeURIComponent('安排')}`)
+    expect([entries(near.html), near.text.includes(SIMILAR)]).toEqual([[OTHER], true])
+    // 这个项目里一条都没有时，才是没有符合的。
+    rmSync(join(brainOf(e.e), 'internal/other.md'))
+    await commitBrain(e.e)
     const none = await list(`workspace=global&q=${encodeURIComponent('安排')}`)
     checks({
       没有符合的: none.html.includes('data-empty="no-results"') && !none.text.includes('还没有'),
@@ -1012,17 +1018,19 @@ describe('读不到、读不出时不写成"还没有"', () => {
     put(e.e, 'research/product-res/r-a1b2c3d4e5f6.md', '没有头部\n')
     await commitBrain(e.e)
     const PLAN = ['/ui/knowledge/entry/internal/plan', '上线安排']
+    const NORM = ['/ui/knowledge/entry/norms/report-how-verified', '报告怎么核实']
     const go = /<a href="\/ui\/knowledge\/patrol"[^>]*>去看哪些要改<\/a>/
     for (const [path, said, rows] of [
       ['/ui/knowledge/internal', '1 条内部知识格式不对，没有算进来', [PLAN]],
       ['/ui/knowledge/internal?workspace=global&q=', '1 条内部知识格式不对，没有算进来', []],
-      ['/ui/knowledge/internal?q=没有这样的', '1 条内部知识格式不对，没有算进来', []],
-      ['/ui/knowledge?q=上线', '2 条知识格式不对，没有算进来', [PLAN]],
-      ['/ui/knowledge?q=没有这样的', '2 条知识格式不对，没有算进来', []],
+      ['/ui/knowledge/internal?q=没有这样的', '1 条内部知识格式不对，没有算进来', [PLAN]],
+      ['/ui/knowledge?q=上线', '2 条知识格式不对，没有算进来', [PLAN, NORM]],
+      ['/ui/knowledge?q=没有这样的', '2 条知识格式不对，没有算进来', [NORM, PLAN]],
     ] as const) {
       const page = await open(e, encodeURI(path))
       expect([path, page.text.includes(said), go.test(page.html)]).toEqual([path, true, true])
-      expect(rowsOf(page.html, 'data-entry=')).toEqual(rows.map((r) => [...r]))
+      // 只是意思相近的谁先谁后不作数。
+      expect(rowsOf(page.html, 'data-entry=').sort()).toEqual(rows.map((r) => [...r]).sort())
     }
     const home = await open(e, '/ui/knowledge')
     expect(home.text.match(/另有 1 条格式不对，没有算进来/g)).toHaveLength(2)

@@ -76,9 +76,12 @@
           }
         },
         "note": {
-          "description": "没有找到时的说明",
+          "description": "按词没有找到时的说明；results 里若有条目，都只是意思相近",
           "type": "string",
-          "const": "可信的知识里没有找到。下面是目录；目录里也没有对得上的，就如实说没有找到，不要猜"
+          "enum": [
+            "可信的知识里没有找到。下面是目录；目录里也没有对得上的，就如实说没有找到，不要猜",
+            "可信的知识里没有对得上这些词的。上面几条只是意思相近，读过再判断。下面是目录；都没有对得上的，就如实说没有找到，不要猜"
+          ]
         },
         "catalogue": {
           "type": "object",
@@ -103,7 +106,7 @@
             "omitted"
           ],
           "additionalProperties": false,
-          "description": "知识目录：没有写 query，或没有找到时给"
+          "description": "知识目录：没有写 query，或按词没有找到时给"
         },
         "research": {
           "type": "object",

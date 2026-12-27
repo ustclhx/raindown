@@ -239,7 +239,7 @@ export interface DeliveryServiceOptions {
 }
 
 export interface CreateDeliveryOptions {
-  recheck?: () => Promise<Result<null>>
+  recheck?: () => Promise<Result<unknown>>
   caller: Caller
   /**
    * 本人批准建议时建任务（add-observations-and-triage D13，第 6 节）：任务带 `suggestion` 标记，
@@ -262,7 +262,7 @@ export interface DeliveryService {
   report(
     id: string,
     body: unknown,
-    opts: { caller: Caller; confirm?: () => Promise<Result<null>> },
+    opts: { caller: Caller; confirm?: () => Promise<Result<unknown>> },
   ): Promise<Result<DeliveryReportData>>
   acceptTask(id: string, body: unknown, opts: { caller: Caller }): Result<DecideTaskData>
   /** 退回待验收的结果单；或退回已自动完成的、撤回在平台上签收的任务（重新排队，指回交这一版的角色）。 */

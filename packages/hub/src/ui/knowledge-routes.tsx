@@ -13,6 +13,7 @@ import {
   hideSecrets,
   isCurrent,
   isStale,
+  KB_LIMIT_DEFAULT,
   KNOWLEDGE_KIND_TEXT,
   lastAutoApplied,
   listDeliverables,
@@ -29,6 +30,7 @@ import {
   raindownPaths,
   rankDocs,
   rankFieldsOf,
+  rankKnowledge,
   readKbFacts,
   sanitizeExternal,
   skillVersionOf,
@@ -58,7 +60,6 @@ import {
   kbFormFrom,
   kbFormOf,
   RESOURCE_KIND_TEXT,
-  skillAliases,
 } from './knowledge-form.ts'
 import { type KbFormModel, KbFormPage, type KbReplacement } from './knowledge-form-views.tsx'
 import {
@@ -375,11 +376,14 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   })
 
   const queryOf = (c: Context) => (c.req.query('q') ?? '').trim().slice(0, 100)
-  const listed = (rows: KbListRow[]): KbFound => ({
+  const listed = (rows: KbListRow[], similar = false): KbFound => ({
     rows: rows.slice(0, FOUND_MAX),
     more: Math.max(0, rows.length - FOUND_MAX),
+    similar,
   })
-  /** 按相关度排，匹配与打分和角色的检索是同一套；遮住的内容不能靠搜索试出来。 */
+  /** 遮住的内容不能靠搜索试出来。 */
+  const hidden = (fields: RankField[]) => fields.map((f) => ({ ...f, text: hide(f.text) }))
+  /** 只按词排：外部调研用。 */
   const ranked = <T extends { id: string }>(
     query: string,
     list: readonly T[],
@@ -390,7 +394,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       list.map((item) => ({
         ref: item,
         id: item.id,
-        fields: fieldsOf(item).map((f) => ({ ...f, text: hide(f.text) })),
+        fields: hidden(fieldsOf(item)),
       })),
     ).map((h) => h.ref)
   /**
@@ -407,10 +411,38 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const whole = byId.filter((x) => x.id === id || x.id.split('/').at(-1) === id)
     return [...new Set([...whole, ...(/[/-]/.test(id) ? byId : []), ...found, ...byId])]
   }
-  /** 搜可信的知识：先由调用方按级和项目筛好；被取代的不算。 */
-  const search = (query: string, entries: readonly TrustedEntry[]): TrustedEntry[] => {
+  /**
+   * 搜可信的知识，和角色的检索是同一套排法：先由调用方按级和项目筛好；被取代的不算。
+   * 对上词的都列；只是意思相近的，排进检索默认给的前几条才列，免得每次都拖着一长串不相干的。
+   * `similar`：没有一条对得上词或标识，列出来的都只是意思相近。
+   */
+  const search = async (
+    query: string,
+    entries: readonly TrustedEntry[],
+  ): Promise<{ found: TrustedEntry[]; similar: boolean }> => {
     const live = entries.filter(isCurrent)
-    return withIds(query, live, ranked(query, live, rankFieldsOf))
+    const { ids, matched } = await rankKnowledge(
+      deps.home,
+      query,
+      live.map((e) => ({ id: e.id, fields: hidden(rankFieldsOf(e)) })),
+    )
+    const byId = new Map(live.map((e) => [e.id, e]))
+    const near = ids
+      .filter((id, i) => matched.has(id) || i < KB_LIMIT_DEFAULT)
+      .flatMap((id) => byId.get(id) ?? [])
+    const similar = matched.size === 0 && withIds(query, live, []).length === 0
+    return { found: withIds(query, live, near), similar: similar && near.length > 0 }
+  }
+  const searched = async (
+    query: string,
+    entries: readonly TrustedEntry[],
+    projects: ProjectNames,
+  ): Promise<KbFound> => {
+    const { found, similar } = await search(query, entries)
+    return listed(
+      found.map((e) => rowOf(e, projects)),
+      similar,
+    )
   }
   /** 外部调研只找标题和摘要：正文只在它自己的条目页现读。 */
   const searchResearch = (query: string, rows: readonly KbListRow[]): KbListRow[] =>
@@ -491,7 +523,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
         query === '' || !snap.ok
           ? null
           : {
-              trusted: listed(search(query, snap.entries).map((e) => rowOf(e, projects))),
+              trusted: await searched(query, snap.entries, projects),
               research: listed(
                 searchResearch(
                   query,
@@ -1043,7 +1075,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   }
 
   const aliasField = (e: TrustedEntry): KbField[] => {
-    const words = aliasesOf(e).flatMap((w) => (e.tier === 'skill' ? skillAliases(w) : [w]))
+    const words = aliasesOf(e)
     return words.length > 0 ? [{ label: '常见问法', value: [...new Set(words)] }] : []
   }
   const fieldsOf = (e: TrustedEntry): KbField[] => [...aliasField(e), ...ownFieldsOf(e)]
@@ -1459,11 +1491,16 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
     const inScope = snap.ok
       ? snap.entries.filter((e) => e.tier === tier && keep(entryWorkspace(e)))
       : []
-    const rows =
-      slug === 'research'
-        ? research(false)
-        : (query === '' ? inScope : search(query, inScope)).map((e) => rowOf(e, projects))
-    const shown = query === '' ? { rows, more: 0 } : listed(rows)
+    const shown: KbFound =
+      query === ''
+        ? {
+            rows: slug === 'research' ? research(false) : inScope.map((e) => rowOf(e, projects)),
+            more: 0,
+            similar: false,
+          }
+        : slug === 'research'
+          ? listed(research(false))
+          : await searched(query, inScope, projects)
     const model = hideAll({
       slug,
       query,
@@ -1471,6 +1508,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
       projects,
       rows: snap.ok ? shown.rows : null,
       more: shown.more,
+      similar: shown.similar,
       expired: research(true),
       broken: snap.ok ? snap.broken[tier].length : 0,
     })

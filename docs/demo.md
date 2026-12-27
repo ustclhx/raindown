@@ -29,7 +29,7 @@ bun run demo ui
 | 约定 `triage`、`review`、`demo-fix` | 分诊、审查，以及"修好演示官网"（交结果单后中枢会自己再查一次演示官网） |
 | 规范 `norms/report-how-verified` | 全局规范，第 1 版，需要人核对："交结果单要写明怎么验证的" |
 | 项目说明 `internal/demo-project` | `ws/demo` 的项目说明 |
-| 笔记 `internal/demo-release`、`internal/demo-domain` | 发布步骤、域名续费，都写了常见问法：换个说法也搜得到 |
+| 笔记 `internal/demo-release`、`internal/demo-domain` | 发布步骤、域名续费，都写了常见问法：换个说法也能排在前面 |
 | 笔记 `internal/demo-release-old` | 旧的发布步骤，写着已被 `internal/demo-release` 取代：搜不到，列表里还在 |
 | 技能 `skills/hello` | 带一个有可执行位的脚本 `scripts/hello.sh`；脚本被执行时会在演示目录里写 `state/skill-ran`，Raindown 不会执行它，所以这个文件正常不会出现 |
 
@@ -853,7 +853,7 @@ bun run demo bot aa --credential-file="$CRED_AA2" --search invoice-title
 rd task return <旧任务> 漏了撤回的步骤 --submission-id <旧任务的结果单编号>
 ```
 
-**预期**：bot 打印"没有搜到：invoice-title"；旧任务回到等人处理的状态。
+**预期**：bot 打印"没有搜到：invoice-title"，下一行可能列几条"只是意思相近的"，那不算搜到；旧任务回到等人处理的状态。
 
 再确认没有未处理的整理任务，今天也没有开过这一条规则的任务，否则不会重复开。想亲眼看它到点开任务，把规则的时间改成两分钟之后（`<HH:MM>` 换成现在的时间加两分钟，24 小时制）：
 

@@ -20,6 +20,7 @@ import {
   loadInboxConfig,
   loadPrincipal,
   ok,
+  onMeaningProblem,
   type PrincipalKind,
   policyActionsOf,
   policyRuleHash,
@@ -218,6 +219,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const unregister = registerKnownSecrets(redactor.redact)
   const logger = redactingLogger(input.logger ?? consoleLogger, redactSecrets)
   const options: RunHubOptions = { ...input, logger }
+  // 小模型第一次检索时才加载，失败只会发生一次。
+  onMeaningProblem((p) => logger.warn(`检索现在只按词找：${p.reason}。${p.hint}`))
   const secrets = createHubSecrets({
     home: options.home,
     redactor,

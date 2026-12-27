@@ -11,6 +11,7 @@
       "!.pi",
       "!docs",
       "!schemas",
+      "!packages/core/models",
       "!**/*.md"
     ]
   },

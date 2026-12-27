@@ -364,7 +364,8 @@ describe('命令', () => {
   // 问法都用正文里连续的原词，检索怎么切词都找得到。
   const found = () => question('q1', 'words', { q: '茶壶退货', accept: ['internal/teapot-refund'] })
   const missed = () =>
-    question('q2', 'words', { q: '量子纠缠态', accept: ['internal/teapot-refund'] })
+    // 按意思总能排出几条，所以指到不会返回的那条：它已经被取代。
+    question('q2', 'words', { q: '量子纠缠态', accept: ['internal/old-plan'] })
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'raindown-test-kb-eval-'))
@@ -452,7 +453,8 @@ describe('命令', () => {
     expect(data.questions).toEqual([{ id: 'q1', kind: 'words', rank: 1 }])
     const shown = JSON.parse((await run(...args, '--show')).out)
     // 角色看不到 ws/desk 的那条。
-    expect(shown.questions[0].returned).toEqual(['internal/teapot-refund'])
+    expect(shown.questions[0].returned[0]).toBe('internal/teapot-refund')
+    expect(shown.questions[0].returned).not.toContain('internal/desk-refund')
   })
 
   test('score 读作答和判定；备注只在 --show 时打印', async () => {

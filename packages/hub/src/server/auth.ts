@@ -50,6 +50,8 @@ declare module 'hono' {
     auth: AuthInfo
     /** 角色凭据才有：按认证认定的凭据编号重新读角色文件、查登记表（见下文 `recheck`）。 */
     roleRecheck: () => Promise<Result<RoleAuth>>
+    /** 派工凭证才有：这份凭证此刻还有没有效（任务结束、租约失效后没有）。 */
+    taskRecheck: () => boolean
   }
 }
 
@@ -453,6 +455,7 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       }
       actor = task.actor
       c.set('auth', { kind: 'task', task })
+      c.set('taskRecheck', () => taskTokens?.authenticate(presented) != null)
     } else return errorResponse(c, 'unauthorized', '未授权')
     c.set('actor', actor)
     if (c.get('auth').kind === 'task') {

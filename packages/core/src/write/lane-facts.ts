@@ -99,7 +99,7 @@ export function laneKnowledgeFor(
   return { before: k.before, entries, peers }
 }
 
-/** 标题与常见问法。技能的问法是一整段文字，按空白与顿号、逗号分开。 */
+/** 标题与常见问法。查重从严：技能的每种问法再按空白与逗号分开。 */
 function namesOf(e: TrustedEntry): string[] {
   if (e.tier !== 'skill') return [e.header.title, ...aliasesOf(e)]
   return [

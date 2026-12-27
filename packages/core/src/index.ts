@@ -82,6 +82,7 @@ export {
   type ResearchHeader,
   researchHeader,
   type SkillHeader,
+  skillAliases,
   validateKbFile,
 } from './kb/schema.ts'
 export { readSkillPin, SKILL_FILE_NOTE, SKILLS_PER_TASK_MAX, skillVersionOf } from './kb/skills.ts'
@@ -161,6 +162,7 @@ export * from './result.ts'
 export * from './roles.ts'
 export * from './schema/index.ts'
 export * from './search/index-db.ts'
+export { type MeaningProblem, meaningProblem, onMeaningProblem } from './search/meaning.ts'
 export * from './search/rank.ts'
 export * from './search/visibility.ts'
 export * from './secrets.ts'
