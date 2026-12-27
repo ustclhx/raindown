@@ -6,6 +6,7 @@ import { stringify } from 'yaml'
 import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import { WS } from './delivery-fixtures.ts'
 import {
+  BOTH,
   brainOf,
   CURATOR,
   commitBrain,
@@ -20,7 +21,14 @@ import {
 } from './kb-diff-fixtures.ts'
 import { roleSecret } from './roles-fixtures.ts'
 import { currentOf } from './shell-html.ts'
-import { formFields, ORIGIN, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import {
+  approveFields,
+  formFields,
+  ORIGIN,
+  type UiEnv,
+  uiEnv,
+  unescapeHtml,
+} from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
@@ -137,10 +145,11 @@ describe('不懂技术的人批一条规范（从导航逐页点进去）', () =
     })
     const fingerprint = e.hidden(page.html, 'fingerprint')
     const ok = await e.post(`/ui/suggestions/${id}/approve`, { fingerprint })
-    expect([ok.status, ok.location]).toEqual([303, `/ui/suggestions/${id}`])
-    const after = await open(e, `/ui/suggestions/${id}`)
+    expect([ok.status, ok.location]).toEqual([303, `/ui/suggestions/${id}?done=${id}`])
+    const after = await open(e, ok.location ?? '')
     checks({
       已批准: after.html.includes('data-suggestion-state="approved"'),
+      写明都批完了: after.text.includes('都批完了'),
       没有批准按钮: !after.html.includes('data-form="sign-off"'),
       链到条目: after.html.includes(`href="/ui/knowledge/entry/${NORM}"`),
       写进去的就是看到的: readBrain(e.e, NORM_FILE) === norm(2, V2),
@@ -352,6 +361,118 @@ describe('驳回可以自动生效的修改', () => {
 
     const owner = await proposedKb(e.e, CURATOR, 'internal/other', note('没有出处', []))
     expect((await open(e, `/ui/suggestions/${owner}`)).html).not.toContain('name="verdict"')
+  })
+})
+
+describe('批完一条直接到下一条', () => {
+  const page = (id: string, done?: string) =>
+    `/ui/suggestions/${id}${done === undefined ? '' : `?done=${done}`}`
+  const local = (title: string) =>
+    normDoc(1, `${title}。\n`, { title, workspace: WS, effective_on: '2026-10-01' })
+  const approve = async (e: UiEnv, id: string) => {
+    const { html } = await e.get(page(id))
+    return e.post(`${page(id)}/approve`, { fingerprint: e.hidden(html, 'fingerprint') })
+  }
+  /** 最上面那条"刚处理完"的提示：是哪一条、写着什么。 */
+  const banner = (html: string) => {
+    const m = /<div role="status" data-done="([^"]+)">([\s\S]*?)<h1/.exec(html)
+    return m
+      ? {
+          id: m[1],
+          text: visibleText(unescapeHtml(m[2] ?? ''))
+            .replace(/\s+/g, ' ')
+            .trim(),
+        }
+      : null
+  }
+
+  test('批准、驳回后按提交时间到同项目的下一条，写明刚才的结果和还有几条；最后一条留在原页；别的项目的不跳', async () => {
+    const e = await setup()
+    await withNorm(e)
+    const a = await proposedKb(e.e, CURATOR, 'norms/aa', local('甲规范'))
+    const other = await proposedKb(e.e, CURATOR, NORM, norm(2, V2))
+    const b = await proposedKb(e.e, CURATOR, 'norms/bb', local('乙规范'))
+    const c = await proposedKb(e.e, CURATOR, 'norms/cc', local('丙规范'))
+
+    // 从中间一条批起：先到后面的，后面没有了再回到最早的。
+    const first = await approve(e, b)
+    expect([first.status, first.location]).toEqual([303, page(c, b)])
+    const atC = await open(e, first.location ?? '')
+    const said = banner(atC.html)
+    checks({
+      写明刚才那条: said?.id === b && said.text.includes('已批准： 乙规范'),
+      能点回去: atC.html.includes(`href="${page(b)}"`),
+      还有几条: said?.text.includes('还有 2 条待批') === true,
+      打开的是下一条: titleOf(atC.html).includes('丙规范'),
+      下一条照常单独批: atC.html.includes(`action="${page(c)}/approve"`),
+    })
+    // 刷新只是再看一遍：下一条仍待批。
+    await open(e, first.location ?? '')
+    expect(e.store.getSuggestion(c)?.state).toBe('pending')
+
+    const second = await e.post(`${page(c)}/reject`, { _note: '' })
+    expect([second.status, second.location]).toEqual([303, page(a, c)])
+    const atA = await open(e, second.location ?? '')
+    // 驳回的新条目不在知识库里，仍写提议里的标题。
+    expect(banner(atA.html)?.text).toContain('已驳回： 丙规范')
+    expect(banner(atA.html)?.text).toContain('还有 1 条待批')
+
+    // 这个项目没有了：别的项目还有一条也不跳。
+    const last = await approve(e, a)
+    expect([last.status, last.location]).toEqual([303, page(a, a)])
+    const end = await open(e, last.location ?? '')
+    checks({
+      留在原页: end.html.includes('data-suggestion-state="approved"'),
+      都批完了: end.text.includes('这个项目的知识修改都批完了'),
+      不重复写结果: banner(end.html) === null,
+      别的项目的仍待批: e.store.getSuggestion(other)?.state === 'pending',
+    })
+  })
+
+  test('任务建议不变：同项目还有别的待批，驳回后仍留在它自己，批准后仍到新任务', async () => {
+    const e = await setup()
+    await proposedKb(e.e, CURATOR, 'norms/aa', local('甲规范'))
+    const propose = async (goal: string) => {
+      const r = await e.roleCall(BOTH, 'POST', '/v1/suggestions', {
+        workspace: WS,
+        kind: 'task',
+        task: { goal },
+        why: '想做这件事',
+        touches: ['config'],
+      })
+      expect(r.status).toBe(201)
+      return r.body.data.suggestion.id as string
+    }
+    const one = await propose('第一件事')
+    const two = await propose('第二件事')
+    const rejected = await e.post(`${page(one)}/reject`, { _note: '' })
+    expect([rejected.status, rejected.location]).toEqual([303, page(one)])
+    const fields = approveFields((await e.get(page(two))).html, two) ?? {}
+    const approved = await e.post(`${page(two)}/approve`, fields)
+    expect(approved.status).toBe(303)
+    expect(approved.location).toStartWith('/ui/tasks/')
+  })
+
+  test('没批成留在原页，不跳也不写刚才的结果', async () => {
+    const e = await setup()
+    await withNorm(e)
+    const a = await proposedKb(e.e, CURATOR, 'norms/aa', local('甲规范'))
+    await proposedKb(e.e, CURATOR, 'norms/bb', local('乙规范'))
+    const r = await e.post(`${page(a)}/approve`, { fingerprint: 'f'.repeat(64) })
+    expect([r.status, r.location, banner(r.html)]).toEqual([409, null, null])
+    expect(r.html).toContain('data-notice')
+    expect(e.store.getSuggestion(a)?.state).toBe('pending')
+  })
+
+  test('地址里写的不是刚处理的同项目那条时，什么都不写', async () => {
+    const e = await setup()
+    await withNorm(e)
+    const a = await proposedKb(e.e, CURATOR, 'norms/aa', local('甲规范'))
+    const b = await proposedKb(e.e, CURATOR, 'norms/bb', local('乙规范'))
+    const other = await proposedKb(e.e, CURATOR, NORM, norm(2, V2))
+    await approve(e, other)
+    for (const done of [b, other, 'sg-000000000000', '<b>'])
+      expect(banner((await open(e, page(a, encodeURIComponent(done)))).html)).toBeNull()
   })
 })
 

@@ -248,10 +248,25 @@ async function autoApplied(o: Awaited<ReturnType<typeof outcomeEnv>>, u: UiEnv) 
   await u.post(`/ui/suggestions/${approved}/approve`, {
     fingerprint: await fingerprintKb(o, approved),
   })
+  // 只有这个项目适用、也只有这一条待批的：驳回以后就都批完了。
+  const lastKb = await proposedKb(
+    o,
+    CURATOR,
+    'norms/weekly-on-monday',
+    normDoc(1, '周报在周一上午交。\n', { title: '周报周一交', workspace: WS }),
+  )
+  await u.post(`/ui/suggestions/${lastKb}/reject`, { _note: '改成周五了。' })
   return {
     trial,
     ready,
-    ids: { applied, restored: renew, notRestored: created, unfinished: half, approvedKb: approved },
+    ids: {
+      applied,
+      restored: renew,
+      notRestored: created,
+      unfinished: half,
+      approvedKb: approved,
+      lastKb,
+    },
   }
 }
 
@@ -919,6 +934,16 @@ export const PAGES: UiPage[] = [
       'knowledge-review',
       'GET /ui/suggestions/:id',
       page((i) => `/ui/suggestions/${i.kbSuggestion}`),
+    ],
+    [
+      'knowledge-review-next',
+      'GET /ui/suggestions/:id',
+      page((i) => `/ui/suggestions/${i.kbSuggestion}?done=${i.approvedKb}`),
+    ],
+    [
+      'knowledge-review-last',
+      'GET /ui/suggestions/:id',
+      page((i) => `/ui/suggestions/${i.lastKb}?done=${i.lastKb}`),
     ],
     [
       'knowledge-approve-rejected',
