@@ -759,10 +759,9 @@ export function randomRuns(file: number): void {
           if (failure) throw new Error(failure.text)
           for (const x of seen) count.set(x, (count.get(x) ?? 0) + 1)
         }
-        // 本机一小份时按比例算，少见的几种不要求。
-        const few = Object.entries(SEEN).filter(
-          ([what, least]) => (count.get(what) ?? 0) < Math.floor((least * PER_FILE) / 400),
-        )
+        // 够不够多只在跑满四百组时看：本机十几组，碰没碰到只是种子的巧合。
+        if (PER_FILE < 400) return
+        const few = Object.entries(SEEN).filter(([what, least]) => (count.get(what) ?? 0) < least)
         expect(
           few.map(([what, least]) => `${what} 只有 ${count.get(what) ?? 0} 组，要 ${least}`),
         ).toEqual([])
