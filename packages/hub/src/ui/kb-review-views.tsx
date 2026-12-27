@@ -136,6 +136,14 @@ export interface KbReviewModel {
    * 正在观察的那份会不会因此停止。
    */
   measure: { before: string | null; after: string | null; warn: boolean } | null
+  /** 刚处理完、从它跳过来的那条（可能就是这一条），和同项目还有几条待批；不是跳过来的为 null。 */
+  done: {
+    id: string
+    state: 'approved' | 'rejected'
+    title: string
+    left: number
+    all_projects: boolean
+  } | null
   /** 这次操作没成：页面顶部的说明（批准时内容已变等）。 */
   notice: PageError | null
   error: PageError | null
@@ -337,6 +345,30 @@ const Reverted: FC<{ model: KbReviewModel; revert: NonNullable<KbReviewModel['re
   )
 }
 
+/** 同项目还剩几条；都批完了也说一声。 */
+const leftText = (d: NonNullable<KbReviewModel['done']>) => {
+  const which = d.all_projects ? '适用所有项目的知识修改' : '这个项目的知识修改'
+  return d.left === 0 ? `${which}都批完了。` : `${which}还有 ${d.left} 条待批。`
+}
+
+/** 批完一条直接到了下一条：最上面写明刚才那条的结果，能点回去看。 */
+const JustDone: FC<{ model: KbReviewModel }> = ({ model: { id, done } }) =>
+  done === null || done.id === id ? null : (
+    <div role="status" data-done={done.id}>
+      <Alert
+        variant={done.state === 'approved' ? 'done' : 'info'}
+        title={
+          <>
+            {done.state === 'approved' ? '已批准：' : '已驳回：'}
+            <TextLink href={suggestionHref(done.id)}>{done.title}</TextLink>
+          </>
+        }
+      >
+        {leftText(done)}
+      </Alert>
+    </div>
+  )
+
 const Closed: FC<{ model: KbReviewModel }> = ({ model }) => {
   if (model.state === 'pending') return null
   if (model.revert) return <Reverted model={model} revert={model.revert} />
@@ -356,6 +388,8 @@ const Closed: FC<{ model: KbReviewModel }> = ({ model }) => {
     },
   } as const
   const { variant, title, go } = look[model.state]
+  // 没有下一条、留在刚处理的这一条时，结果就是下面这句，只补一句都批完了。
+  const finished = model.done?.id === model.id && model.done.left === 0 ? model.done : null
   return (
     <div data-suggestion-state={model.state}>
       <Alert
@@ -368,7 +402,9 @@ const Closed: FC<{ model: KbReviewModel }> = ({ model }) => {
             </ButtonLink>
           ) : null
         }
-      />
+      >
+        {finished ? leftText(finished) : null}
+      </Alert>
     </div>
   )
 }
@@ -502,6 +538,7 @@ export const KbReviewPage: FC<{ model: KbReviewModel }> = ({ model }) => {
   return (
     <KbShell title="知识修改" tabTitle={`知识修改：${name}`} crumbs={[sectionCrumb('knowledge')]}>
       <PageBody footer={footerOf(model)}>
+        <JustDone model={model} />
         {failed ? (
           <div data-error-code={failed.code} data-notice="">
             <Alert
