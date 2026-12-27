@@ -412,7 +412,7 @@ const trialResult = async (role: string, run: string) =>
 const readCode = async (role: string, id: string) => {
   const r = await asRole(role, `/v1/tasks/${id}`)
   expect(r.status).toBe(200)
-  return (r.text.match(/试单暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray)[1] as string
+  return (r.text.match(/暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray)[1] as string
 }
 const mineIds = async (role: string) =>
   (ok(await asRole(role, '/v1/tasks?mine=true&limit=50')).tasks as { id: string }[]).map(

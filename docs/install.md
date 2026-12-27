@@ -153,7 +153,7 @@ raindown role config shop-helper --tool claude --credential-file "$credential_fi
 
 ### 8. 试一单
 
-试单用来确认接对了，不需要改代码。在角色页点“跑试单”，或者运行：
+试单用来确认接对了，不需要改代码。在角色页点“试一试”，或者运行：
 
 ```sh
 raindown role trial start shop-helper
@@ -161,7 +161,7 @@ raindown role trial start shop-helper
 
 然后在项目文件夹里，原样运行第 7 步给出的**“先试一试”**命令。
 
-- **做完会看到**：角色页的试单结果里四步都通过。用命令行的，运行上一条命令最后一行给出的查看命令。
+- **做完会看到**：角色页“试一试”的结果里四步都通过。用命令行的，运行上一条命令最后一行给出的查看命令。
 - **不对时**：工具说看不到 Raindown 的工具，先看服务是否在运行（第 4 步）；用 Claude Code 的，再看 `.mcp.json` 在不在你运行命令的文件夹里。改好后从本步开头重来。
 
 ### 9. 派一张小任务，然后签收

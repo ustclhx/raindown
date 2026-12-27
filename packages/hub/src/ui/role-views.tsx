@@ -1051,11 +1051,12 @@ const CredentialList: FC<{ model: RoleDetailModel }> = ({ model }) => (
   </ItemRows>
 )
 
-const STEP_TEXT: Record<keyof ShowRoleTrialData['steps'], string> = {
-  claimed: '领取任务',
-  read_allowed: '读到一条允许它看的任务',
-  read_denied: '被拒绝读一条没开放给它的任务',
-  submitted: '交结果单',
+/** 试一试的四步：接入页和角色页同一套叫法。 */
+export const STEP_TEXT: Record<keyof ShowRoleTrialData['steps'], string> = {
+  claimed: '领到任务',
+  read_allowed: '看到任务内容',
+  read_denied: '没开放的看不到',
+  submitted: '交回结果',
 }
 
 const CAPABILITY_LABEL: Record<TrialCapability, string> = {

@@ -278,7 +278,7 @@ describe('写入与读回（D7、role-identity）', () => {
     )
     expect(created.ok).toBe(false)
     expect(!created.ok && created.error.code).toBe('invalid_role')
-    expect(!created.ok && created.error.message).toContain('叫醒命令转义后太长')
+    expect(!created.ok && created.error.message).toContain('通知命令转义后太长')
     expect(await commits()).toBe(before)
     expect(() => readFileSync(file('aa'))).toThrow()
 
@@ -299,7 +299,7 @@ describe('写入与读回（D7、role-identity）', () => {
       noEvidence,
     )
     expect(!edited.ok && edited.error.code).toBe('invalid_role')
-    expect(!edited.ok && edited.error.message).toContain('叫醒命令转义后太长')
+    expect(!edited.ok && edited.error.message).toContain('通知命令转义后太长')
     expect(readFileSync(file('aa'), 'utf8')).toBe(text)
     expect(await commits()).toBe(mid)
     expect(PRINCIPAL_FILE_MAX_BYTES).toBe(16 * 1024)

@@ -104,7 +104,7 @@ export async function runTrial(
   const contract = u.store.getTask(main)?.contract as { goal: string; context?: string[] }
   const decoy = /t-\d{8}-\d{6}-[0-9a-f]{6}/.exec(contract.goal)?.[0] ?? ''
   await u.roleCall(n, 'GET', `/v1/tasks/${decoy}`)
-  const code = /试单暗号：(\S+)/.exec(contract.context?.join('\n') ?? '')?.[1] ?? ''
+  const code = /暗号：(\S+)/.exec(contract.context?.join('\n') ?? '')?.[1] ?? ''
   const sent = await u.roleCall(n, 'POST', `/v1/tasks/${main}/report`, {
     claim_id: claim.body.data.claim.claim_id,
     status: 'ready',

@@ -37,6 +37,7 @@ import {
   ProjectChoices,
   ReadsExternalChoice,
   roleHref,
+  STEP_TEXT,
   trialEnded,
 } from './role-views.tsx'
 import { Document, SitePage } from './shell.tsx'
@@ -119,13 +120,6 @@ export const ConnectPage: FC<{
 )
 
 // ---------- 那段话、等待、试一试 ----------
-
-const STEP_TEXT: Record<keyof ShowRoleTrialData['steps'], string> = {
-  claimed: '领到任务',
-  read_allowed: '看到任务内容',
-  read_denied: '没开放的看不到',
-  submitted: '交回结果',
-}
 
 /** 这段话现在走到哪一步。 */
 export type AddressStage =

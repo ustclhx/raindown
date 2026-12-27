@@ -36,7 +36,7 @@ afterEach(async () => {
 async function setup(
   o: {
     recent?: WakeRecentRecord[]
-    /** 试一次叫醒时收到的请求头：密钥位置已换成存着的值。 */
+    /** 试一次通知时收到的地址和请求头：密钥位置已换成存着的值。 */
     sent?: Record<string, string>[]
     saveSecret?: (path: string, value: string) => Promise<Result<unknown>>
     vault?: Map<string, string>
@@ -65,7 +65,10 @@ async function setup(
           ledger: env.store,
           ...(o.saveSecret ? { saveSecret: o.saveSecret } : {}),
           ...(vault && !o.saveSecret
-            ? { saveSecret: async (path, value) => ok(vault.set(path, value)) }
+            ? {
+                saveSecret: async (path, value) => ok(vault.set(path, value)),
+                secret: (path) => vault.get(path),
+              }
             : {}),
           ...(sent
             ? {
@@ -77,6 +80,7 @@ async function setup(
                   sent.push(
                     Object.fromEntries(
                       Object.entries({
+                        url: wake.url,
                         ...(wake.authorization ? { authorization: wake.authorization } : {}),
                         ...wake.headers,
                       }).map(([k, v]) => [k, read(v)]),
@@ -587,20 +591,83 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
       wake_body: '{"text":"{{text}}"}',
     })
     expect(saved.status).toBe(303)
-    expect(sent).toEqual([{ 'X-Api-Key': secret(1), 'X-Demo': secret(2) }])
+    expect(sent).toEqual([{ url: url.wake_url, 'X-Api-Key': secret(1), 'X-Demo': secret(2) }])
     const wake = await wakeOf(e, roles.connected)
     const places = Object.values(wake?.headers ?? {})
     expect(new Set(places).size).toBe(2)
     for (const p of places) expect(p).toMatch(/^secret:\/\/bots\/demo-bot\/wake-[0-9a-f]{8}$/)
     expect(wake?.body).toBe('{"text":"{{text}}"}')
     const after = await get(unescapeHtml(saved.location ?? ''))
-    expect(after.text).toContain('试了一次叫醒（调用地址）：成功')
+    expect(after.text).toContain('试了一次通知（调用地址）：成功')
     const history = execFileSync('git', ['-C', raindownPaths(e.home).config, 'log', '-p'], {
       encoding: 'utf8',
     })
     for (const n of [1, 2])
       for (const text of [after.html, (await get(path)).html, history])
         expect(text).not.toContain(secret(n))
+  })
+
+  test('填的地址存进密钥库，不用选要不要带密钥；页面只写主机名，文件、历史和页面里都没有整条；取不到时只写“已设置”（网页上填地址）', async () => {
+    const vault = new Map<string, string>()
+    const { e, get, post } = await setup({ vault })
+    const path = `/ui/roles/${roles.connected}`
+    const address = `https://hooks.example.test/in/${secret(8)}?a=1`
+    const saved = await post(path, { ...url, wake_url: address })
+    expect(saved.status).toBe(303)
+    const wake = await wakeOf(e, roles.connected)
+    expect(wake).toEqual({ url: expect.any(String) as never, pickup_minutes: 15 })
+    expect(wake?.url).toMatch(/^secret:\/\/bots\/demo-bot\/wake-[0-9a-f]{8}$/)
+    const place = wake?.url.replace('secret://', '') ?? ''
+    expect(vault.get(place)).toBe(address)
+    const after = await get(unescapeHtml(saved.location ?? ''))
+    expect(after.text).toContain('地址 已设置（hooks.example.test）')
+    const history = execFileSync('git', ['-C', raindownPaths(e.home).config, 'log', '-p'], {
+      encoding: 'utf8',
+    })
+    for (const text of [after.html, (await get(path)).html, history])
+      expect(text).not.toContain(secret(8))
+    vault.delete(place)
+    const gone = (await get(path)).text
+    expect(gone).toContain('地址 已设置 ')
+    expect(gone).not.toContain('hooks.example.test')
+  })
+
+  test('填的已经是位置就照收、不另存；原来的明文地址留空时不动（网页上填位置、原来的明文地址）', async () => {
+    const vault = new Map([['bots/demo', 'https://hooks.example.test/in/demo']])
+    const { e, get, post } = await setup({ vault })
+    const path = `/ui/roles/${roles.connected}`
+    expect((await post(path, { ...url, wake_url: 'secret://bots/demo' })).status).toBe(303)
+    expect((await wakeOf(e, roles.connected))?.url).toBe('secret://bots/demo')
+    expect((await get(path)).text).toContain('地址 已设置（hooks.example.test）')
+    expect((await get('/ui/roles/ee')).text).toContain('地址 已设置（hooks.example.test）')
+    const minutes = { wake_mode: 'url', wake_url: '', pickup_minutes: '30' }
+    expect((await post('/ui/roles/ee', minutes)).status).toBe(303)
+    expect((await wakeOf(e, 'ee'))?.url).toBe('https://hooks.example.test/wake')
+    expect(vault.size).toBe(1)
+  })
+
+  test('地址写得不对：不存、不保存，写明怎么改，不带回页面（网页上填错地址）', async () => {
+    const vault = new Map<string, string>()
+    const { e, post } = await setup({ vault })
+    const mark = secret(9)
+    for (const [address, said] of [
+      [`http://hooks.example.test/${mark}`, '地址要以 https:// 开头'],
+      [`http://localhost:8787/${mark}`, '地址要以 https:// 开头'],
+      [`hooks.example.test/${mark}`, '地址写法不对'],
+      [`https://hooks.example.test/#${mark}`, '地址里不能带 #'],
+      [`https://demo:${mark}@hooks.example.test/`, '地址里不能带用户名或密码'],
+      [`ftp://hooks.example.test/${mark}`, '地址只能是 http: 或 https:'],
+    ] as const) {
+      const r = await post(`/ui/roles/${roles.connected}`, { ...url, wake_url: address })
+      expect(r.status).toBe(422)
+      expect(r.text).toContain(said)
+      expect(r.text).toContain('请重新填一遍')
+      expect(r.html).not.toContain(mark)
+    }
+    expect(vault.size).toBe(0)
+    expect(await wakeOf(e, roles.connected)).toBeNull()
+    const local = { ...url, wake_url: 'http://127.0.0.1:8787/hook' }
+    expect((await post(`/ui/roles/${roles.connected}`, local)).status).toBe(303)
   })
 
   test('留空不变：地址、请求头、正文都还在；清空名字就去掉这一个', async () => {
@@ -626,7 +693,8 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
   })
 
   test('换地址：旧的密钥、请求头不跟过去，页面提醒重填哪几个（换地址）', async () => {
-    const { e, get, post } = await setup({ vault: new Map() })
+    const vault = new Map<string, string>()
+    const { e, get, post } = await setup({ vault })
     const r = await post('/ui/roles/ee', {
       ...url,
       wake_auth_kind: 'none',
@@ -635,7 +703,7 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
     })
     expect(r.status).toBe(303)
     const wake = await wakeOf(e, 'ee')
-    expect(wake?.url).toBe(url.wake_url)
+    expect(vault.get(wake?.url.replace('secret://', '') ?? '')).toBe(url.wake_url)
     expect(wake?.headers).toBeUndefined()
     expect(wake?.authorization).toBeUndefined()
     const after = await get(unescapeHtml(r.location ?? ''))

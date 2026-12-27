@@ -373,13 +373,13 @@ describe('接不下去的试单', () => {
       run,
       revoked.location ?? '',
     )
-    expect(trialPage).toContain('回到角色页点“重跑试单”')
+    expect(trialPage).toContain('回到角色页点“重跑一次”')
     // 接不上了：试单页的主操作是回角色页，刷新只剩次要链接。
     expect(primaryLinks(trialPage as string)).toEqual([
       { href: '/ui/roles/bot2', text: '回到角色页' },
     ])
-    expect(afterPage).toContain('点下面的“重跑试单”')
-    expect(detailPage).toContain('点下面的“重跑试单”')
+    expect(afterPage).toContain('点下面的“重跑一次”')
+    expect(detailPage).toContain('点下面的“重跑一次”')
     // 一份能用的凭据都没有：先去签发，签发了才有重跑。
     expect(detailPage).toContain('data-need-credential')
     expect(detailPage).not.toContain('data-form="trial"')
@@ -389,7 +389,7 @@ describe('接不下去的试单', () => {
     const ready = (await e.get('/ui/roles/bot2')).html
     expect(ready).not.toContain('data-need-credential')
     const form = ready.slice(ready.indexOf('data-form="trial"'))
-    expect(form).toContain('重跑试单')
+    expect(form).toContain('重跑一次')
     expect(form).toContain('这一轮还没做完，重跑会马上结束它')
   })
 
@@ -411,7 +411,7 @@ describe('接不下去的试单', () => {
     expect(edited.status).toBe(303)
     const seq = e.store.seq()
     for (const html of await stoppedPages(e, 'bot', run, edited.location ?? '')) {
-      expect(html).toContain('这一轮试单所在的项目已经不在它的范围里')
+      expect(html).toContain('这一轮练习任务所在的项目已经不在它的范围里')
       expect(html).not.toContain('data-trial-prompt')
     }
     // 项目重新勾上就能接着做，所以试单页的主操作仍是刷新。
@@ -452,7 +452,7 @@ describe('接不下去的试单', () => {
         expect(html).toContain('角色文件现在有问题')
         expect(html).toContain('请先修好角色文件，再刷新查看能否继续')
         expect(html).not.toContain('data-trial-prompt')
-        expect(html).not.toContain('还没跑过试单')
+        expect(html).not.toContain('还没试过')
       }
       // 中枢同样拒绝这个角色的调用。
       expect((await e.roleCall(1, 'GET', `/v1/tasks/${main}`)).status).toBeGreaterThanOrEqual(400)

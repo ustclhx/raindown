@@ -294,9 +294,9 @@ describe('整条网址当钥匙存', () => {
     const web = await browser(h)
     const page = await web.post('/ui/roles/aa', {
       ...roleForm('aa'),
-      wake_mode: 'url',
-      wake_url: `https://Bot.example/hook/${token}`,
-      wake_auth_kind: 'none',
+      wake_mode: 'command',
+      wake_command: '/bin/echo',
+      wake_arg: `https://Bot.example/hook/${token}`,
     })
     expect([page.status, page.html.includes(token), page.html.includes('[secret:')]).toEqual([
       422,
@@ -325,7 +325,7 @@ describe('整条网址当钥匙存', () => {
     const url = { wake_mode: 'url' }
     const command = { wake_mode: 'command', wake_command: '/bin/echo' }
     const cases: Record<string, Record<string, string>> = {
-      没选鉴权的明文网址: { ...url, wake_url: secretUrl },
+      写法不对的网址: { ...url, wake_url: secretUrl.replace('https://', '') },
       引用里写了网址: { ...url, wake_url: `secret://${secretUrl}` },
       引用中间有空格: { ...url, wake_url: `secret:// ${secretUrl}` },
       引用前后有空格: { ...url, wake_url: ` secret://${secretUrl} ` },
@@ -384,8 +384,8 @@ describe('整条网址当钥匙存', () => {
       return {
         loaded: status.data.secrets?.loaded,
         missing: status.data.wake_secrets?.missing.map((m) => m.path),
-        doctor: JSON.stringify(report).includes('引用的位置都有值，能否发送请试一次叫醒'),
-        page: html.includes('引用的位置都有值，能否发送请试一次叫醒'),
+        doctor: JSON.stringify(report).includes('引用的位置都有值，能否发送请试一次通知'),
+        page: html.includes('引用的位置都有值，能否发送请试一次通知'),
         warned: ['url', 'authorization'].filter((f) =>
           html.includes(`data-wake-secret-field="${f}"`),
         ),

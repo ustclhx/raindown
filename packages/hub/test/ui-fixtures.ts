@@ -1,4 +1,5 @@
 import { expect } from 'bun:test'
+import { ok } from '@raindown/core'
 import {
   createHubApp,
   createPrincipalService,
@@ -33,9 +34,11 @@ export async function uiEnv(
     ui?: (e: Env) => Partial<UiAppDeps>
     /** 真的在某个端口上监听时用（走查脚本）；缺省只在内存里收请求。 */
     port?: number
+    /** 只在内存里的密钥库：给了它，网页上填的地址和密钥就存进这里。 */
+    vault?: Map<string, string>
   } = {},
 ) {
-  const { base, ui: extraUi, port = PORT, ...envOpts } = opts
+  const { base, ui: extraUi, port = PORT, vault, ...envOpts } = opts
   const HOST = `127.0.0.1:${port}`
   const ORIGIN = `http://${HOST}`
   const e: Env = base ?? (await deliveryEnv({ reactor: true, ...envOpts }))
@@ -81,7 +84,21 @@ export async function uiEnv(
             ...(e.evidence ? { evidence: e.evidence } : {}),
             ...(opts.signOffStatus ? { signOffStatus: opts.signOffStatus } : {}),
           },
-          ...(roles ? { roles: { ...roles, ledger: e.store } } : {}),
+          ...(roles
+            ? {
+                roles: {
+                  ...roles,
+                  ledger: e.store,
+                  ...(vault
+                    ? {
+                        saveSecret: async (path: string, value: string) =>
+                          ok(vault.set(path, value)),
+                        secret: (path: string) => vault.get(path),
+                      }
+                    : {}),
+                },
+              }
+            : {}),
           suggestions: e.suggestions,
           knowledge: { stopping: () => stopping },
           ...extraUi?.(e),

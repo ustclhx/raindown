@@ -232,7 +232,7 @@ describe('经网络入口走完试单四步，叫醒观察照常', () => {
       const claimId = JSON.parse(claimed.text).data.claim.claim_id as string
       const shown = await rpcTool(h, 'task_show', { id: main_task_id })
       expect(shown.isError).toBe(false)
-      const code = (shown.text.match(/试单暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray)[1]
+      const code = (shown.text.match(/暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray)[1]
       const denied = await rpcTool(h, 'task_show', { id: decoy_task_id })
       expect(denied.isError).toBe(true)
       const denial = JSON.parse(denied.text).error.code

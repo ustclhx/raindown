@@ -291,6 +291,7 @@ export async function pageWorld(port?: number) {
   const connect = demoConnect(at(22, 10))
   const u: UiEnv = await uiEnv({
     base: o,
+    vault: new Map([['bots/demo-url', 'https://hooks.example.test/wake']]),
     ...(port === undefined ? {} : { port }),
     ui: (e) => ({
       now: () => o.now(),

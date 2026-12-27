@@ -159,9 +159,9 @@ describe('raindown role add|edit 的叫醒选项', () => {
     expect(
       jsonOf(missing).error.message.includes('--wake-auth=secret://<路径> 或 --wake-no-auth'),
     ).toBe(true)
-    expect(jsonOf(missing).error.message.startsWith('网址本身就能叫醒 bot 时，先存进密钥库')).toBe(
-      true,
-    )
+    expect(
+      jsonOf(missing).error.message.startsWith('网址本身就能通知到 bot 时，先存进密钥库'),
+    ).toBe(true)
     expect(existsSync(principalPath(home, 'aa'))).toBe(false)
 
     const saved = await sh(home, `${ADD_LINE} --wake-url=${url} --wake-auth=secret://bots/a --json`)
@@ -243,7 +243,7 @@ describe('raindown role add|edit 的叫醒选项', () => {
       ],
       [
         ['--wake-self', `--wake-command=${script}`],
-        '--wake-self（自己来）不能和其他叫醒选项一起用',
+        '--wake-self（自己来）不能和其他通知选项一起用',
       ],
     ]
     for (const [extra, message] of cases) {

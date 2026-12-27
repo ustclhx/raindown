@@ -237,7 +237,7 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
     const page = await web.get('/ui/roles/aa')
     const wakeHtml = section(page.html, 'wake')
     checks({
-      有第四步: /<h3[^>]*>叫醒方式<\/h3>/.test(wakeHtml),
+      有第四步: /<h3[^>]*>通知方式<\/h3>/.test(wakeHtml),
       现在是自己来: wakeHtml.includes('data-wake-current="self"'),
       自己来时没有试一次叫醒: !wakeHtml.includes('data-form="wake-test"'),
       输入框没有预填: !/name="wake_url"[^>]*value="[^"]+"/.test(page.html),
@@ -260,7 +260,7 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
     const after = await web.get(saved.location ?? '')
     checks({
       写明叫醒方式改了:
-        /叫醒方式已保存。<\/p><div[^>]*>之后发通知时使用新设置，已在等待的任务不重新计时。/.test(
+        /通知方式已保存。<\/p><div[^>]*>之后发通知时使用新设置，已在等待的任务不重新计时。/.test(
           section(after.html, 'wake'),
         ),
       显示现在的地址: section(after.html, 'wake').includes('data-wake-current="url"'),
@@ -280,7 +280,7 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
       写明方式: !!notice?.includes('调用地址'),
       写明用时: !!notice && /用时 [0-9.]+ ?(毫秒|秒)/.test(notice),
       不说已送达: !result.html.includes('已送达'),
-      说明要跑试单才算: !!notice?.includes('要确认它真的会来，请跑一次试单'),
+      说明要跑试单才算: !!notice?.includes('要确认它真的会来，请用下面的“试一试”'),
       最近记录里有这次试一次叫醒: section(result.html, 'wake').includes('data-trigger="test"'),
     })
     expect(rx.count('aa')).toBe(2)
@@ -370,7 +370,7 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     expect((await wakeOfFile(h, 'bb')) === undefined).toBe(true)
     // 结果提示里不说叫醒方式改了。
     const shown = await web.get(self.location ?? '')
-    checks({ 不说叫醒改了: !shown.html.includes('叫醒方式已保存') })
+    checks({ 不说叫醒改了: !shown.html.includes('通知方式已保存') })
   })
 
   test('叫醒方式单独一张表单：只改叫醒，别处刚改的名字、能力都不动；没填对时也不动', async () => {
@@ -525,7 +525,6 @@ describe('普通地址不进页面', () => {
 describe('整条网址存在密钥库里（add-secret-wake-url）', () => {
   test('地址填 secret:// 位置、不选带不带密钥就能保存；两处都取不到时各提示一条；填错时保留填的位置', async () => {
     const { h, web } = await hubWithReceiver({}, () => undefined)
-    const form = await web.get('/ui/roles/aa')
     const saved = await web.post('/ui/roles/aa', {
       ...base('aa', { can: 'task_create' }),
       wake_mode: 'url',
@@ -540,9 +539,8 @@ describe('整条网址存在密钥库里（add-secret-wake-url）', () => {
     const plain = (html: string) => section(html, 'wake').replace(/<\/?code[^>]*>/g, '')
     const one = await web.get('/ui/roles/aa')
     checks({
-      表单说明怎么填: plain(form.html).includes('raindown secrets set bots/demo'),
       保存成功: saved.status === 303,
-      写明网址存在哪: plain(one.html).includes('secret://bots/demo 里存的网址'),
+      网址只写已设置: /<dt[^>]*>地址<\/dt><dd[^>]*>已设置<\/dd>/.test(plain(one.html)),
       网址取不到有提示: one.html.includes('data-wake-secret-field="url"'),
       没有第二条提示: !one.html.includes('data-wake-secret-field="authorization"'),
       写的是网址的位置: plain(one.html).includes('网址存放的位置 secret://bots/demo 现在取不到值'),
@@ -698,7 +696,7 @@ describe('试一次叫醒：忙、没登记、正在停止、对方失败', () =
     const busy = await web.post('/ui/roles/aa/wake-test')
     checks({
       忙409: busy.status === 409,
-      说明在收另一次: busy.html.includes('这次没有再发。请等一会儿再点“试一次叫醒”'),
+      说明在收另一次: busy.html.includes('这次没有再发。请等一会儿再点“试一次通知”'),
     })
     next = 'stopped'
     const stopped = await web.post('/ui/roles/aa/wake-test')
@@ -720,7 +718,7 @@ describe('试一次叫醒：忙、没登记、正在停止、对方失败', () =
     const box = /<div[^>]*data-wake-test="http_500"[\s\S]*?<\/div>/.exec(shown.html)?.[0] ?? ''
     checks({
       结果页200: shown.status === 200,
-      写成短语: box.includes('试了一次叫醒（调用地址）：没成功，对方返回错误 500，用时 '),
+      写成短语: box.includes('试了一次通知（调用地址）：没成功，对方返回错误 500，用时 '),
       结果码只在属性里:
         box.includes('data-result="http_500"') && !visibleText(box).includes('http_500'),
       有排查提示: box.includes('地址回了 500：请在接收的一方查看它为什么没有接受这次请求'),
@@ -785,7 +783,7 @@ describe('试单页的叫醒情况', () => {
     checks({
       状态是成功: part.startsWith('data-trial-wake="succeeded"'),
       领取晚于开始发送: part.includes('data-wake-lit="true"'),
-      有先后: part.includes('先后：试单开始 → 开始发送叫醒 → 叫醒的结果返回 → 它来领取'),
+      有先后: part.includes('先后：发出练习任务 → 开始发送通知 → 通知的结果返回 → 它来领取'),
       写明通知后来领了: visibleText(part).includes('来领了任务'),
       没有地址: !page.html.includes(rx.url('aa')),
     })
@@ -977,7 +975,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     const trialPage = await web.get(trial.location ?? '')
     checks({
       试单页写没有叫醒: trialPage.html.includes(
-        '这次试单没有叫醒：试单开始时这个角色还是“自己来”。你现在已经改成收通知（调用地址），下一轮试单才会通知它。',
+        '这次没有通知它：开始试的时候，这个角色还是“自己来”。你现在已经改成收通知（调用地址），再试一次就会通知它。',
       ),
     })
 
@@ -996,10 +994,10 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     const okHtml = await command('/usr/bin/true')
     const falseHtml = await command('/usr/bin/false')
     checks({
-      命令正常结束: okHtml.includes('试了一次叫醒（运行本机命令）：成功，命令正常结束，用时 '),
+      命令正常结束: okHtml.includes('试了一次通知（运行本机命令）：成功，命令正常结束，用时 '),
       只说明命令正常结束: okHtml.includes('这只说明命令正常结束，不说明 bot 已经读到通知'),
       命令出错写短语: falseHtml.includes(
-        '试了一次叫醒（运行本机命令）：没成功，命令出错结束（退出码 1），用时 ',
+        '试了一次通知（运行本机命令）：没成功，命令出错结束（退出码 1），用时 ',
       ),
       最近记录写短语: /试一次 · 运行本机命令 · 没成功：命令出错结束（退出码 1） · 用时/.test(
         visibleText(section(falseHtml, 'wake')),
@@ -1023,7 +1021,7 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     checks({
       保存后落在叫醒一节: !!secretSaved.location?.endsWith('#wake'),
       叫醒一节顶上写已保存: section(savedPage.html, 'wake').includes('data-wake-saved'),
-      没有发出: missingHtml.html.includes('试了一次叫醒（调用地址）：没有发出。'),
+      没有发出: missingHtml.html.includes('试了一次通知（调用地址）：没有发出。'),
       现在的设置写带密钥: wakeText.includes('带密钥（取 secret://wake/aa 里存的值）'),
       提示怎么存: wakeText.includes('密钥位置 secret://wake/aa 现在取不到值'),
       接收端没收到: rx.count('aa') === 0,
@@ -1037,10 +1035,10 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     })
     checks({
       '422': bad.status === 422,
-      页顶说明: bad.html.includes('叫醒方式有一项没填对，还没有保存。'),
-      链到叫醒一节: /<a href="#wake"[^>]*>[^<]*叫醒方式/.test(bad.html),
+      页顶说明: bad.html.includes('通知方式有一项没填对，还没有保存。'),
+      链到叫醒一节: /<a href="#wake"[^>]*>[^<]*通知方式/.test(bad.html),
       红字先说网址本身就是钥匙的:
-        /网址本身就能叫醒 bot 时，先[^。]*。普通地址请选要不要带密钥/.test(bad.html),
+        /网址本身就能通知到 bot 时，先[^。]*。普通地址请选要不要带密钥/.test(bad.html),
     })
     expect(rx.count('aa')).toBe(0)
     void h

@@ -546,7 +546,7 @@ export function isMine(
   return item.claimant === null && item.assignee === role && item.status === 'queued'
 }
 
-const TRIAL_CODE = /试单暗号：([A-Za-z0-9]{6})/
+const TRIAL_CODE = /暗号：([A-Za-z0-9]{6})/
 const TRIAL_DECOY = /用 task_show 查看任务 (\S+?)，这一步应当被拒绝/
 
 /**

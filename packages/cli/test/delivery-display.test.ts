@@ -235,7 +235,7 @@ describe('9A.3 结果单按实际凭据显示（D12）', () => {
     const read = await fetch(`${hub?.url}/v1/tasks/${main}`, {
       headers: { Authorization: `Bearer ${roleSecret(BOT)}` },
     })
-    const code = (await read.text()).match(/试单暗号：([A-Za-z0-9]{6})/)?.[1] as string
+    const code = (await read.text()).match(/暗号：([A-Za-z0-9]{6})/)?.[1] as string
     const denied = await role(BOT, `/v1/tasks/${started.decoy_task_id}`)
     const sent = await role(BOT, `/v1/tasks/${main}/report`, {
       claim_id: claimId,

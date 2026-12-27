@@ -237,7 +237,11 @@ export function observeDecoyRead(
 }
 
 const trialNotFound = (roleId: string, runId: string) =>
-  fail('failure', 'not_found', `角色 ${redactSecrets(roleId)} 没有这一轮试一试 ${redactSecrets(runId)}`)
+  fail(
+    'failure',
+    'not_found',
+    `角色 ${redactSecrets(roleId)} 没有这一轮试一试 ${redactSecrets(runId)}`,
+  )
 
 /** 试单结果（D13）：四步各自是否通过及时间、所用凭据、服务用时，只点亮实测通过的能力。叫醒情况由 `show` 另算。 */
 export function trialView(
