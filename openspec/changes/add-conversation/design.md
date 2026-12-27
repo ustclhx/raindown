@@ -138,7 +138,7 @@ entry:
 - "没变过"不用它带版本：中枢记得这一包是什么时候给的（`chat.claimed` 的序号），那之后任务换过人、退回过、结束了，就整批拒绝，写明是哪一张，让它带编号重领一次再决定。
 - 全部生效或全部不生效。最多派 5 张。它自己能做的用 `start`，不和 `route` 混用。
 - 任务要求 = `msgs` 指的那几句整句原话。它不能改字、不能选约定、不能写"不用亲自看"。
-- `stop` 用现有的 `task.cancelled`，写入者是总入口，带可选的 `basis` 指出是哪几句；账本核对它停的是同一个对话派出去的任务。角色现在不能取消任务，只为这一种放开。卡片写明"已停。它在自己平台上可能还在跑"。
+- `stop` 用现有的 `task.cancelled`，写入者是总入口，带可选的 `basis: { chat_id, msgs }` 指出是哪几句；账本核对它停的是同一个对话派出去的任务。角色现在不能取消任务，只为这一种放开。卡片写明"已停。它在自己平台上可能还在跑"。
 - `readonly` 现在只有使用者能写（`hub/src/delivery/service.ts`），因为角色拿它没有别的用处；这里只会更严，所以放开给派单，`task_create` 仍不收。
 - 有先后的整句话：这一期没有 `after`，说明里写明"交给一个 bot 做完整件，或者把没派的部分用 `ask` 问回来"。
 - `actions` 在工具清单里只写"总入口用，见 `task_create`"，六种写法放在 `task_create` 的说明里。只有总入口才会开这个工具，普通 bot 不用多读一个字，工具说明也仍是写死的一份，不随角色变。
@@ -217,7 +217,7 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 
 ## D13 补话
 
-事件 `task.noted { note_id, text, basis? }`，写入者是使用者（卡片上写的）或总入口（`attach`，要求 `basis` 指出是哪几句，正文是原话）。
+事件 `task.noted { note_id, text, basis?: { chat_id, msgs } }`，写入者是使用者（卡片上写的）或总入口（`attach`，要求 `basis` 指出是哪几句，正文是原话）。
 
 - **没看过的**最多 10 条、合计 2000 字，并按实际字节核；到了就先不收，写明等它取走再补。看过之后可以接着补。
 - 什么算看过，从账本算：这个角色某一次领取之前写的，那次领取时已经给过它。转给别的角色后，对新的人全部算没看过。
@@ -280,7 +280,7 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 
 | 量什么 | 上限 | 怎么来的 |
 |---|---|---|
-| 六个基本工具的清单 | 3600 字符 | 现在 3206。本变更加的字段最多 300，`add-flows` 最多 85 |
+| 六个基本工具的清单 | 3600 字符 | 现在 3227。本变更加的字段最多 300，`add-flows` 最多 85 |
 | 总入口：六个加 `task_create` | 5000 字符 | 六种决定的写法在 `task_create` 里 |
 | 一轮问答，问答各 20 字、没有前文 | 650 字符 | 按 D2 的写法估 604 |
 | 同上，前文放满 | 2300 字符 | 估 2210 |
@@ -288,6 +288,11 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 
 - 本变更的 300 分给：四种状态 35、`did` 120、`actions` 70、`seen_note` 40、`seen` 35。`did` 的说明写不下时去掉各项的字段声明，写法放到出错时的说明里。`approval` 不另加字段：要做的那一件就写在 `did` 里，只能有一项。
 - 超了先缩说明和字段名，**不调高上限**。第 1 块就把完整清单拼出来量。
+- 2026-12-27 两路一起拼出来量过：直接加是 3681，照下面缩完是 3586，加 `task_create` 是 4624。
+  - `did`、`actions` 每项只列成对象，写法放在说明里。
+  - `task_show` 的说明改成"重读任务说明，没放全的按说明里的 more 读：section=contract 是完整的要求和约定；history 是历史，续页填上一页的 until_seq、next.seq、next.part"。
+  - `raindown_report` 的说明去掉"claim_id 填领取时拿到的"，这句挪去换掉参数说明"领取编号"。
+  - `did` 的说明是"重要动作：先报 approval 问，做了随 ready 写。[{action,target,detail}] 或 [{approval_id}]"。
 - 列出的每个入口都登记：领取（普通、前文放满、总入口、带 `seen`）、`reply`、`start`、`route`、`approval`、`ready` 带 `did`、`notes_unread`、翻前文、`task_create`。
 - 第 1 期的普通任务上限 2150 不变：没有补话、没有点头时，领取和回执一个字符也不多。
 

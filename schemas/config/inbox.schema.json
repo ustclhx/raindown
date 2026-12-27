@@ -21,7 +21,9 @@
               "pick",
               "suggestion",
               "automation",
-              "outcome"
+              "outcome",
+              "chat",
+              "flow"
             ]
           },
           "workspace": {

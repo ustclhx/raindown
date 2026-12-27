@@ -570,6 +570,184 @@
               "title": "Wake plan",
               "description": "中枢在入队时计算的叫醒计划；调用方不能提供，旧事件没有这个字段"
             },
+            "basis": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "chat"
+                    },
+                    "chat_id": {
+                      "type": "string",
+                      "pattern": "^h-[0-9a-f]{16}$",
+                      "description": "对话标识，由中枢分配"
+                    },
+                    "msgs": {
+                      "minItems": 1,
+                      "maxItems": 20,
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "话在这个对话里的编号，从 1 递增"
+                      },
+                      "description": "依据的是哪几句"
+                    },
+                    "via": {
+                      "type": "string",
+                      "enum": [
+                        "self",
+                        "entry",
+                        "owner"
+                      ],
+                      "description": "self：bot 自己起的；entry：总入口派的；owner：本人点\"转成任务\""
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "chat_id",
+                    "msgs",
+                    "via"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "relayed"
+                    },
+                    "entry": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                      "description": "说本人在别处交代了的那个总入口；中枢核实不了"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "flow"
+                    },
+                    "run_id": {
+                      "type": "string",
+                      "pattern": "^r-[0-9a-f]{16}$",
+                      "description": "一次工作流运行的标识，由中枢分配"
+                    },
+                    "step": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                      "description": "工作流或步骤的标识"
+                    },
+                    "seat": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 8,
+                      "description": "这一步的第几个位置，从 1 数"
+                    },
+                    "round": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991,
+                      "description": "这个位置的第几轮：第一次是 1，重做和重开各加一"
+                    },
+                    "inputs": {
+                      "maxItems": 9,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "step": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                            "description": "工作流或步骤的标识"
+                          },
+                          "seat": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 8,
+                            "description": "这一步的第几个位置，从 1 数"
+                          },
+                          "task_id": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                            "description": "任务 id，由中枢在创建时分配"
+                          },
+                          "submission_id": {
+                            "type": "string",
+                            "pattern": "^s-[0-9a-f]{16}$",
+                            "description": "结果单的提交编号，由中枢在交结果时生成"
+                          }
+                        },
+                        "required": [
+                          "step",
+                          "seat",
+                          "task_id",
+                          "submission_id"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "这一轮看的是上游哪几份结果；重做时含提意见的那一份"
+                    },
+                    "missing": {
+                      "maxItems": 8,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "step": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                            "description": "工作流或步骤的标识"
+                          },
+                          "seat": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 8,
+                            "description": "这一步的第几个位置，从 1 数"
+                          },
+                          "why": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "为什么缺这一份",
+                            "maxLength": 200
+                          }
+                        },
+                        "required": [
+                          "step",
+                          "seat",
+                          "why"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "上游缺哪几份、为什么"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "run_id",
+                    "step",
+                    "seat",
+                    "round",
+                    "inputs",
+                    "missing"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "这张任务依据什么建的；只由中枢写，请求里不能带"
+            },
             "readonly": {
               "description": "只读任务：只能诊断和交结果单",
               "type": "boolean",
@@ -3436,9 +3614,11 @@
               "type": "string",
               "enum": [
                 "manual",
-                "owner_return"
+                "owner_return",
+                "flow_rework",
+                "flow_backup"
               ],
-              "description": "manual：本人重新排队；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务"
+              "description": "manual：本人重新排队；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务；flow_rework：工作流让这一步重做；flow_backup：工作流里这一份没成，换别的角色做。后两种只由中枢写"
             },
             "requested_by": {
               "type": "string",
@@ -3487,7 +3667,7 @@
               "maxLength": 2000
             },
             "assignee": {
-              "description": "reason 为 owner_return 时：重新指给的角色（只能是交这一版的角色）；空表示不指给任何人",
+              "description": "重新指给的角色。owner_return 时只能是交这一版的角色，空表示不指给任何人；flow_rework、flow_backup 时必填",
               "anyOf": [
                 {
                   "type": "string",
@@ -3498,6 +3678,83 @@
                   "type": "null"
                 }
               ]
+            },
+            "round": {
+              "description": "reason 为 flow_rework 时：新的轮次",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "inputs": {
+              "description": "reason 为 flow_rework 时：这一轮看上游哪几份",
+              "maxItems": 9,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "step": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                    "description": "工作流或步骤的标识"
+                  },
+                  "seat": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8,
+                    "description": "这一步的第几个位置，从 1 数"
+                  },
+                  "task_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                    "description": "任务 id，由中枢在创建时分配"
+                  },
+                  "submission_id": {
+                    "type": "string",
+                    "pattern": "^s-[0-9a-f]{16}$",
+                    "description": "结果单的提交编号，由中枢在交结果时生成"
+                  }
+                },
+                "required": [
+                  "step",
+                  "seat",
+                  "task_id",
+                  "submission_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "missing": {
+              "description": "reason 为 flow_rework 时：上游缺哪几份",
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "step": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                    "description": "工作流或步骤的标识"
+                  },
+                  "seat": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8,
+                    "description": "这一步的第几个位置，从 1 数"
+                  },
+                  "why": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "为什么缺这一份",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "step",
+                  "seat",
+                  "why"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "required": [
@@ -3937,7 +4194,9 @@
                 "pick",
                 "suggestion",
                 "automation",
-                "outcome"
+                "outcome",
+                "chat",
+                "flow"
               ],
               "description": "条目来源"
             },

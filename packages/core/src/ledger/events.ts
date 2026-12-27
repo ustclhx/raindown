@@ -32,6 +32,8 @@ import {
 import type { WakePlan } from '../principals/wake.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
+import { flowInputs, flowMissing, flowRound, taskBasis } from './basis.ts'
+import { CHAT_EVENT_PAYLOADS, CHAT_EVENT_SCOPES, isChatEventType } from './chat-events.ts'
 import { actor, taskId, timestamp } from './common.ts'
 import {
   checkResult,
@@ -50,6 +52,7 @@ import {
   TRIAL_FINISH_REASONS,
   TRIAL_STEPS,
 } from './delivery.ts'
+import { FLOW_EVENT_PAYLOADS, FLOW_EVENT_SCOPES, isFlowEventType } from './flow-events.ts'
 import {
   isKnowledgeEventType,
   KNOWLEDGE_EVENT_PAYLOADS,
@@ -166,6 +169,13 @@ export const reportKeySchema = z
 export type ReportKey = z.infer<typeof reportKeySchema>
 const reportKeyField = reportKeySchema.optional()
 
+/** 重新排队的原因。从已完成出发的是 `owner_return`、`flow_rework`，从失败出发的是另两种。 */
+export const REQUEUE_REASONS = ['manual', 'owner_return', 'flow_rework', 'flow_backup'] as const
+const REQUEUE_FROM = {
+  done: ['owner_return', 'flow_rework'],
+  failed: ['manual', 'flow_backup'],
+} as const satisfies Partial<Record<TaskStatus, readonly (typeof REQUEUE_REASONS)[number][]>>
+
 export const eventPayloads = {
   'task.created': z.strictObject({
     contract: taskContract,
@@ -174,6 +184,7 @@ export const eventPayloads = {
       description: '交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供',
     }),
     wake_plan: wakePlanField,
+    basis: taskBasis.optional(),
     // 监测与分诊（add-observations-and-triage D14）：都由中枢计算，写入者约束在账本的写入收口核对。
     ...TASK_CREATED_EXTENSION,
     knowledge: taskKnowledgeSchema.optional().meta({
@@ -350,9 +361,9 @@ export const eventPayloads = {
     text: z.string().min(1).max(16_384).meta({ description: '回复文字' }),
   }),
   'task.requeued': z.strictObject({
-    reason: z.enum(['manual', 'owner_return']).meta({
+    reason: z.enum(REQUEUE_REASONS).meta({
       description:
-        'manual：本人重新排队；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务',
+        'manual：本人重新排队；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务；flow_rework：工作流让这一步重做；flow_backup：工作流里这一份没成，换别的角色做。后两种只由中枢写',
     }),
     requested_by: z.literal('user').optional(),
     retry_reason: z.string().trim().min(1).max(PROTOCOL_MESSAGE_MAX).optional(),
@@ -369,8 +380,13 @@ export const eventPayloads = {
       .meta({ description: 'reason 为 owner_return 时：退回原因' }),
     assignee: principalId.nullable().optional().meta({
       description:
-        'reason 为 owner_return 时：重新指给的角色（只能是交这一版的角色）；空表示不指给任何人',
+        '重新指给的角色。owner_return 时只能是交这一版的角色，空表示不指给任何人；flow_rework、flow_backup 时必填',
     }),
+    round: flowRound.optional().meta({ description: 'reason 为 flow_rework 时：新的轮次' }),
+    inputs: flowInputs
+      .optional()
+      .meta({ description: 'reason 为 flow_rework 时：这一轮看上游哪几份' }),
+    missing: flowMissing.optional().meta({ description: 'reason 为 flow_rework 时：上游缺哪几份' }),
   }),
   'task.cancelled': z.strictObject({ reason: z.string().optional() }),
   'hub.started': z.strictObject({
@@ -513,6 +529,8 @@ export const eventPayloads = {
   ...OUTCOME_EVENT_PAYLOADS,
   // 知识演进的 6 种事件（add-knowledge-evolution D8）：载荷定义在 knowledge-events.ts。
   ...KNOWLEDGE_EVENT_PAYLOADS,
+  ...CHAT_EVENT_PAYLOADS,
+  ...FLOW_EVENT_PAYLOADS,
 } as const
 
 export type EventType = keyof typeof eventPayloads
@@ -571,6 +589,8 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   ...OBSERVATION_EVENT_SCOPES,
   ...OUTCOME_EVENT_SCOPES,
   ...KNOWLEDGE_EVENT_SCOPES,
+  ...CHAT_EVENT_SCOPES,
+  ...FLOW_EVENT_SCOPES,
 }
 
 const scopeShape = (scope: Scope) =>
@@ -593,9 +613,13 @@ const strictScopeShape = (scope: Scope) =>
 
 const isObservationEventType = (type: EventType): type is ObservationEventType =>
   Object.hasOwn(OBSERVATION_EVENT_SCOPES, type)
-/** 信封按作用域严格收紧、重放时也严格解析的事件：监测与分诊、决策成效、知识演进三批新事件。 */
+/** 信封按作用域严格收紧、重放时也严格解析的事件：监测与分诊、决策成效、知识演进、对话、工作流运行。 */
 export const isStrictScopeType = (type: EventType) =>
-  isObservationEventType(type) || isOutcomeEventType(type) || isKnowledgeEventType(type)
+  isObservationEventType(type) ||
+  isOutcomeEventType(type) ||
+  isKnowledgeEventType(type) ||
+  isChatEventType(type) ||
+  isFlowEventType(type)
 
 const seq = z.number().int().min(1).meta({ description: '账本序号，单调递增' })
 
@@ -688,6 +712,8 @@ export const TASK_EVENT_RULES: Readonly<
       | `outcome.${string}`
       | `kb.${string}`
       | `knowledge.${string}`
+      | `chat.${string}`
+      | `flow.${string}`
     >,
     TransitionRule
   >
@@ -790,9 +816,10 @@ export function checkTaskEvent(
   }
   if (event.type === 'task.requeued' && current !== null) {
     const reason = (event.payload as EventPayload<'task.requeued'>).reason
-    // done 只能因使用者退回自动完成、撤回平台签收（owner_return）；failed 只能手动重试。
-    const expected = current === 'done' ? 'owner_return' : 'manual'
-    if (reason !== expected) return reject(`task.requeued 的 reason 应为 ${expected}`)
+    const expected: readonly string[] = REQUEUE_FROM[current === 'done' ? 'done' : 'failed']
+    if (!expected.includes(reason)) {
+      return reject(`task.requeued 的 reason 应为 ${expected.join(' 或 ')}`)
+    }
   }
   const to = next === 'unchanged' ? current : next
   if (to !== null && current !== null && to !== current && !canTransition(current, to)) {

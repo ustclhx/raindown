@@ -2,6 +2,7 @@ import {
   AUTO_APPLY_REASON_MAX,
   DECISION_TEXT_MAX,
   type EventType,
+  FLOW_MISSING_WHY_MAX,
   HANDOFF_NOTE_MAX,
   INBOX_BODY_MAX,
   INBOX_NOTE_MAX,
@@ -49,7 +50,9 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   ],
   'task.unblocked': [['note']],
   'task.replied': [['text']],
-  'task.requeued': [['note'], ['retry_reason'], ['return_reason']],
+  // 工作流缺席的原因引自别的角色报的失败，下一步的人会看到。
+  'task.created': [['basis', 'missing', '*', 'why']],
+  'task.requeued': [['note'], ['retry_reason'], ['return_reason'], ['missing', '*', 'why']],
   // 收件箱条目的文字会外发到渠道（notify-channel "外发内容脱敏"），入账前就按自由文本处理。
   'inbox.item_created': [['title'], ['body'], ['options', '*']],
   'inbox.item_updated': [['title'], ['body']],
@@ -81,7 +84,12 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
     'question.options.*.description': PROTOCOL_MESSAGE_MAX,
     'question.recommended': 100,
   },
-  'task.requeued': { retry_reason: PROTOCOL_MESSAGE_MAX, return_reason: DECISION_TEXT_MAX },
+  'task.created': { 'basis.missing.*.why': FLOW_MISSING_WHY_MAX },
+  'task.requeued': {
+    retry_reason: PROTOCOL_MESSAGE_MAX,
+    return_reason: DECISION_TEXT_MAX,
+    'missing.*.why': FLOW_MISSING_WHY_MAX,
+  },
   'inbox.item_created': { title: INBOX_TITLE_MAX, body: INBOX_BODY_MAX },
   'inbox.item_updated': { title: INBOX_TITLE_MAX, body: INBOX_BODY_MAX },
   'inbox.item_closed': { note: INBOX_NOTE_MAX },
@@ -132,6 +140,7 @@ export const knownSecretMatcher = (extra?: (text: string) => string) => {
  * 合法的表情、生僻字文本截短，还可能切断一个字符。
  */
 const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
+  'task.created',
   'task.submitted',
   'task.returned',
   'task.accepted',

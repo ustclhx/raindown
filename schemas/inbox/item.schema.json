@@ -31,7 +31,9 @@
         "pick",
         "suggestion",
         "automation",
-        "outcome"
+        "outcome",
+        "chat",
+        "flow"
       ],
       "description": "条目来源"
     },

@@ -885,6 +885,197 @@
           "type": "null"
         }
       ]
+    },
+    "basis": {
+      "description": "此刻的来源；工作流重做过的是最近一轮。没有来源的任务没有这一项",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "chat"
+            },
+            "chat_id": {
+              "type": "string",
+              "pattern": "^h-[0-9a-f]{16}$",
+              "description": "对话标识，由中枢分配"
+            },
+            "msgs": {
+              "minItems": 1,
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991,
+                "description": "话在这个对话里的编号，从 1 递增"
+              },
+              "description": "依据的是哪几句"
+            },
+            "via": {
+              "type": "string",
+              "enum": [
+                "self",
+                "entry",
+                "owner"
+              ],
+              "description": "self：bot 自己起的；entry：总入口派的；owner：本人点\"转成任务\""
+            }
+          },
+          "required": [
+            "kind",
+            "chat_id",
+            "msgs",
+            "via"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "relayed"
+            },
+            "entry": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "说本人在别处交代了的那个总入口；中枢核实不了"
+            }
+          },
+          "required": [
+            "kind",
+            "entry"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flow"
+            },
+            "run_id": {
+              "type": "string",
+              "pattern": "^r-[0-9a-f]{16}$",
+              "description": "一次工作流运行的标识，由中枢分配"
+            },
+            "step": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,19}$",
+              "description": "工作流或步骤的标识"
+            },
+            "seat": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8,
+              "description": "这一步的第几个位置，从 1 数"
+            },
+            "round": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "这个位置的第几轮：第一次是 1，重做和重开各加一"
+            },
+            "inputs": {
+              "maxItems": 9,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "step": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                    "description": "工作流或步骤的标识"
+                  },
+                  "seat": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8,
+                    "description": "这一步的第几个位置，从 1 数"
+                  },
+                  "task_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                    "description": "任务 id，由中枢在创建时分配"
+                  },
+                  "submission_id": {
+                    "type": "string",
+                    "pattern": "^s-[0-9a-f]{16}$",
+                    "description": "结果单的提交编号，由中枢在交结果时生成"
+                  }
+                },
+                "required": [
+                  "step",
+                  "seat",
+                  "task_id",
+                  "submission_id"
+                ],
+                "additionalProperties": false
+              },
+              "description": "这一轮看的是上游哪几份结果；重做时含提意见的那一份"
+            },
+            "missing": {
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "step": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                    "description": "工作流或步骤的标识"
+                  },
+                  "seat": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8,
+                    "description": "这一步的第几个位置，从 1 数"
+                  },
+                  "why": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "为什么缺这一份",
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "step",
+                  "seat",
+                  "why"
+                ],
+                "additionalProperties": false
+              },
+              "description": "上游缺哪几份、为什么"
+            }
+          },
+          "required": [
+            "kind",
+            "run_id",
+            "step",
+            "seat",
+            "round",
+            "inputs",
+            "missing"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "last_claimant": {
+      "description": "最近一次领取的人（含已结束的），从没被领过为 null；只有带来源的任务有这一项",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

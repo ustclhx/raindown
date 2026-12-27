@@ -121,15 +121,23 @@ const roleEventPayloads = {
   }),
   'task.failed': z.strictObject({ message: z.string().optional() }),
   'task.cancelled': z.strictObject({ reason: z.string().optional() }),
-  'task.requeued': eventPayloads['task.requeued'].pick({
-    reason: true,
-    requested_by: true,
-    retry_reason: true,
-    note: true,
-    // 退回自动完成（add-auto-accept D4）：接手的角色要看得到退的是哪一版、为什么。
-    submission_id: true,
-    return_reason: true,
-  }),
+  'task.requeued': eventPayloads['task.requeued']
+    .pick({
+      reason: true,
+      requested_by: true,
+      retry_reason: true,
+      note: true,
+      // 退回自动完成（add-auto-accept D4）：接手的角色要看得到退的是哪一版、为什么。
+      submission_id: true,
+      return_reason: true,
+    })
+    // 工作流的重做和换人不进历史（add-task-sharing-rules D4）：第几轮、看哪几份、谁的意见由说明里给。
+    .extend({
+      reason: z.enum(['manual', 'owner_return']).meta({
+        description:
+          'manual：本人重新排队；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务',
+      }),
+    }),
   'task.handed_off': eventPayloads['task.handed_off']
     .pick({
       mode: true,
@@ -394,6 +402,7 @@ function payloadFor(
     case 'task.requeued': {
       const { reason, requested_by, retry_reason, note, submission_id, return_reason } =
         event.payload
+      if (reason !== 'manual' && reason !== 'owner_return') return null
       return defined({ reason, requested_by, retry_reason, note, submission_id, return_reason })
     }
     case 'task.handed_off': {

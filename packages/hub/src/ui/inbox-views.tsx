@@ -77,6 +77,8 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   suggestion: '建议',
   automation: '自动化规则',
   outcome: '成效',
+  chat: '对话',
+  flow: '工作流',
 }
 
 /** 卡片上的标签：任务来的按原因，其余按来源。 */

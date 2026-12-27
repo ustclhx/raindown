@@ -6,6 +6,7 @@ import {
   type TaskKnowledge,
 } from '../kb/knowledge.ts'
 import { taskAssignee } from '../ledger/auto-accept.ts'
+import { basisRules, type TaskBasisKind } from '../ledger/basis.ts'
 import { taskId } from '../ledger/common.ts'
 import type { ClaimView, TrialStep } from '../ledger/delivery.ts'
 import { ROLE_LIST_LIMIT_MAX } from '../ledger/protocol.ts'
@@ -24,7 +25,7 @@ import { type Principal, roleActor } from './types.ts'
  */
 
 /**
- * 判定要用到的任务字段（D6）：只有编号、项目、状态、指派与试单标记，不含合同正文、约定、领取与结果。
+ * 判定要用到的任务字段（D6）：只有编号、项目、状态、指派、试单标记和最近是谁领的，不含合同正文、约定与结果。
  * 中枢按编号读判定信息时只取这几列（`roleTaskLookup`），完整任务等判为看得到之后再读。
  */
 export interface VisibilityTask {
@@ -34,10 +35,24 @@ export interface VisibilityTask {
   assignee: string | null
   trial_run: string | null
   trial_part: string | null
+  /** 只给现在经手的角色看（add-task-sharing-rules D4）；同项目都看得到的没有这一项。 */
+  audience?: 'holder'
+  /** 最近一次领取的人；只和 `audience` 一起有。 */
+  last_claimant?: string | null
+}
+
+/** 判定字段从哪来：来源种类和最近领取人必须给，漏了过不了类型检查。 */
+export interface VisibilitySource
+  extends Pick<
+    VisibilityTask,
+    'id' | 'workspace' | 'status' | 'assignee' | 'trial_run' | 'trial_part'
+  > {
+  basis_kind: TaskBasisKind | null
+  last_claimant: string | null
 }
 
 /** 同一个投影：账本行（列）与完整任务视图都经这里得到判定字段。 */
-export function visibilityTask(src: VisibilityTask): VisibilityTask {
+export function visibilityTask(src: VisibilitySource): VisibilityTask {
   return {
     id: src.id,
     workspace: src.workspace,
@@ -45,6 +60,9 @@ export function visibilityTask(src: VisibilityTask): VisibilityTask {
     assignee: src.assignee,
     trial_run: src.trial_run,
     trial_part: src.trial_part,
+    ...(basisRules(src.basis_kind).audience === 'holder'
+      ? { audience: 'holder', last_claimant: src.last_claimant }
+      : {}),
   }
 }
 
@@ -58,6 +76,8 @@ export function visibilityOfTask(task: TaskView): VisibilityTask {
     assignee: taskAssignee(task),
     trial_run: c.trial?.run_id ?? null,
     trial_part: c.trial?.part ?? null,
+    basis_kind: task.basis?.kind ?? null,
+    last_claimant: task.last_claimant ?? null,
   })
 }
 
