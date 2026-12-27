@@ -6,6 +6,7 @@ import {
   BRIEF_GAP_TEXT,
   BRIEF_MAX_BYTES,
   BRIEF_MORE_COMPLETE,
+  BRIEF_MORE_RECORDS,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefApproval,
   type BriefObservationInput,
@@ -316,6 +317,8 @@ function checkLayout(b: TaskBrief) {
   expect(bytes(b) <= BRIEF_MAX_BYTES).toBe(true)
   const parsed = taskBriefSchema.safeParse(JSON.parse(JSON.stringify(b)))
   expect(parsed.success && sameJson(parsed.data, b)).toBe(true)
+  // 让位之后规范和技能没列全，同一段里不能又说不用再读。
+  if (b.more.includes('读全再动手')) expect(b.more).not.toContain(BRIEF_MORE_COMPLETE)
 }
 
 /** 一条规范（事件里的固定形态），正文用指定字符串。 */
@@ -1712,6 +1715,25 @@ describe('另加的一段放不下时，规范和技能让位（add-conversation
       )
       must(SECTIONS.补话(left - BRIEF_READ_FIRST_BYTES), { knowledge: own })
     }
+  })
+
+  test('其余内容都放全了，只有规范和技能让位：只说先去读全，不说不用再读', () => {
+    const short = { goal: '处理' }
+    const l = new Ledger()
+    l.created(short)
+    l.claimed('alpha', 1)
+    const pins = [1, 2, 3].map((n) => norm(n, '𠮷'.repeat(180)))
+    const extra = { approval: leastBriefApproval([]), notes: { unread: ['𠮷'.repeat(970)] } }
+    const r = layoutTaskBrief(
+      makeTask({ ...short, claim: { claimant: 'role:alpha', claim: 1 } }),
+      l.events,
+      ALPHA,
+      { knowledge: { norms: { pins, omitted: 0 }, skills: longSkills() }, extra: () => extra },
+    )
+    if (!r.ok) throw new Error(r.error.message)
+    checkLayout(r.data)
+    const left = briefReadFirst({ norms: 1, skills: 3 })
+    expect(r.data.more).toBe(`${left}${BRIEF_MORE_RECORDS}`)
   })
 
   test('没有要让位的内容：说明逐字节不变', () => {

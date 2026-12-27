@@ -673,12 +673,20 @@ function summaryDropsContent(v: RoleEventView): boolean {
   }
 }
 
-/** `more` 的写法：一处不缺才说不用再读，否则逐项写去哪里读。 */
-function briefMore(gaps: ReadonlySet<BriefGap>, observationsOmitted: boolean): string {
+/**
+ * `more` 的写法：一处不缺才说不用再读，否则逐项写去哪里读。`readFirst` 是规范和技能让位时开头的那一句，
+ * 有它就是没放全。
+ */
+function briefMore(
+  readFirst: string | null,
+  gaps: ReadonlySet<BriefGap>,
+  observationsOmitted: boolean,
+): string {
   const parts = (Object.keys(BRIEF_GAP_TEXT) as BriefGap[])
     .filter((gap) => gaps.has(gap))
     .map((gap) => BRIEF_GAP_TEXT[gap])
-  const text = `${parts.length === 0 ? BRIEF_MORE_COMPLETE : parts.join('')}${BRIEF_MORE_RECORDS}`
+  const said = [...(readFirst === null ? [] : [readFirst]), ...parts]
+  const text = `${said.length === 0 ? BRIEF_MORE_COMPLETE : said.join('')}${BRIEF_MORE_RECORDS}`
   return observationsOmitted ? text.replace(MORE_RECORDS, MORE_RECORDS_AND_OBSERVATIONS) : text
 }
 
@@ -711,7 +719,8 @@ export function briefShell(input: BriefShellInput): TaskBrief {
   return {
     ...input.head,
     pinned: input.pinned,
-    more: `${input.readFirst ?? ''}${briefMore(
+    more: briefMore(
+      input.readFirst ?? null,
       new Set<BriefGap>([
         'contract',
         'history',
@@ -721,7 +730,7 @@ export function briefShell(input: BriefShellInput): TaskBrief {
         ...(input.experience === null ? [] : (['experience'] as const)),
       ]),
       input.observation !== null,
-    )}`,
+    ),
     ...(input.readonly ? { readonly: READONLY_TASK_NOTE } : {}),
     ...(input.extra ?? {}),
     ...(input.norms === null ? {} : { norms: input.norms }),
@@ -1273,7 +1282,7 @@ function layoutWith(
     (!principal.reads_external && rawViews.some((v) => v.external === true))
   )
     gaps.add('lost')
-  result.more = `${step.readFirst ?? ''}${briefMore(gaps, observationsOmitted > 0)}`
+  result.more = briefMore(step.readFirst ?? null, gaps, observationsOmitted > 0)
 
   const section = briefKnowledgeOf(
     knowledge.catalogue ?? [],

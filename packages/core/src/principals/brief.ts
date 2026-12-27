@@ -340,7 +340,9 @@ export const briefSkills = z
     items: z.array(briefSkillItem),
     omitted: z.number().int().min(0),
   })
-  .meta({ description: `技能：名字与版本必送，整节不超过 ${SKILLS_SECTION_MAX_BYTES} 字节` })
+  .meta({
+    description: `技能：名字与版本必送，整节不超过 ${SKILLS_SECTION_MAX_BYTES} 字节；另加的一段放不下时可省，more 开头写明去哪里读`,
+  })
 export type BriefSkills = z.infer<typeof briefSkills>
 
 const briefExperienceItem = z
