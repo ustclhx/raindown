@@ -132,7 +132,8 @@ export function createDeliveryRoutes(
     // 领取成功后按最新快照生成任务说明（D8）。说明生成失败时领取照样有效：如实告诉调用方，不当成没领到。
     const { task, claim, claimed } = r.data
     let brief = await roleBriefOf(ledger, caller.principal, task, o)
-    if (brief.ok && brief.data.observation) {
+    // 知识目录、附录要现读，读完再核一次权限：按旧权限取到的不给出。
+    if (brief.ok) {
       const current = await confirmRoleRead(c, caller.principal)
       if (!current.ok) brief = current
     }

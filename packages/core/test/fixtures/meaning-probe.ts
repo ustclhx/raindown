@@ -1,12 +1,15 @@
 /**
- * 在单独的进程里检索，由 `kb-meaning.test.ts` 运行：`bun meaning-probe.ts <offline|broken> <数据目录> <问法>…`。
+ * 在单独的进程里检索，由 `kb-meaning.test.ts` 运行：`bun meaning-probe.ts <模式> <数据目录> <问法>…`。
  *
  * - `offline`：拦住这个进程的一切对外连接再检索。macOS 上外面另用系统沙箱拦一层，本机代码也连不出去。
  * - `broken`：推理库加载不了。
+ * - `corrupt`：模型文件坏了。
+ * - `poison:<字>`：加载和自检都正常，文字里有这个字时推理出错（把它的编号改到词表以外）。
  */
 import { mock } from 'bun:test'
 import dgram from 'node:dgram'
 import dns from 'node:dns'
+import * as fs from 'node:fs/promises'
 import net from 'node:net'
 
 const [mode, home, ...queries] = process.argv.slice(2) as [string, string, ...string[]]
@@ -29,6 +32,21 @@ if (mode === 'broken')
   mock.module('onnxruntime-node', () => {
     throw new Error('打不开推理库')
   })
+if (mode === 'corrupt' || mode.startsWith('poison:')) {
+  const readFile = fs.readFile
+  const poison = mode.split(':')[1] as string
+  mock.module('node:fs/promises', () => ({
+    ...fs,
+    readFile: async (path: unknown, ...rest: unknown[]) => {
+      const data = await (readFile as (...a: unknown[]) => Promise<unknown>)(path, ...rest)
+      if (mode === 'corrupt') return String(path).endsWith('.onnx') ? Buffer.from('坏的') : data
+      if (!String(path).endsWith('/tokenizer.json')) return data
+      const doc = JSON.parse(data as string)
+      doc.model.vocab[poison] = 32000
+      return JSON.stringify(doc)
+    },
+  }))
+}
 
 const { meaningProblem, onMeaningProblem, searchIndex } = await import('../../src/index.ts')
 const { runDoctor } = await import('../../src/doctor.ts')

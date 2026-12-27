@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { measureSchema, rewriteHeader, splitKbText } from '@raindown/core'
+import { measureSchema, rewriteHeader, skillAliases, splitKbText } from '@raindown/core'
 import { stringify } from 'yaml'
 import type { FormValues } from './forms.ts'
 import { formValue } from './forms.ts'
@@ -170,13 +170,6 @@ export function kbFormFrom(form: FormValues): KbFormValues {
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v === undefined ? '' : String(v))
-
-/** 技能的常见问法是一段文字：有顿号就按顿号分，没有才按空格分。 */
-export const skillAliases = (text: string): string[] =>
-  text
-    .split(/[、\n]/.test(text) ? /[、\n]/ : /\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
 
 /** 头部里的常见问法 → 表单上每行一个。 */
 function aliasLines(tier: Exclude<KbFormTier, 'file'>, header: Record<string, unknown>): string {

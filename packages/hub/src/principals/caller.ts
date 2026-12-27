@@ -96,6 +96,10 @@ export async function confirmRoleRead(
     : fail('failure', 'role_unavailable', message)
 }
 
+/** 派工会话的读取，返回之前核一次凭证还有没有效。它的项目定死在凭证上，有效就不用重读。 */
+export const confirmTaskRead = (c: Context): Result<null> =>
+  c.get('taskRecheck')?.() ? ok(null) : fail('failure', 'unauthorized', '未授权')
+
 /** 本人（使用者令牌未降级，或已认证的网页会话）。 */
 export const USER_CALLER: Caller = Object.freeze({ kind: 'user' }) as Caller
 

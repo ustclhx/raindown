@@ -70,22 +70,29 @@ export interface MeaningProblem {
 /** 推理库带着哪几种电脑的版本（onnxruntime-node 1.30）。 */
 const SUPPORTED = ['darwin-arm64', 'linux-x64', 'linux-arm64', 'win32-x64', 'win32-arm64']
 
+const RESTORE = 'git checkout -- packages/core/models'
+const hintOf = (commands: string) => `在 Raindown 代码所在的文件夹运行 ${commands}，再重启 Raindown`
+
+/** 组件（`bun install` 装的）打不开。其余加载失败都出在随仓库的模型文件上。 */
+class LibraryError extends Error {}
+
 function problemOf(err: unknown): MeaningProblem {
   if (!SUPPORTED.includes(`${process.platform}-${process.arch}`))
     return {
       reason: `小模型不支持这种电脑（${process.platform} ${process.arch}）`,
       hint: '其他功能不受影响。要按意思找，得把 Raindown 装在苹果芯片的 Mac 或 Linux 电脑上',
     }
-  const { code, message } = err as NodeJS.ErrnoException
-  if (code === 'ENOENT')
-    return {
-      reason: '小模型的文件缺了',
-      hint: '在 Raindown 代码所在的文件夹运行 git checkout -- packages/core/models，再重启 Raindown',
-    }
-  return {
-    reason: `小模型加载不了：${message ?? String(err)}`,
-    hint: '在 Raindown 代码所在的文件夹运行 bun install，再重启 Raindown',
-  }
+  const { code, message = String(err) } = err as NodeJS.ErrnoException
+  if (err instanceof LibraryError)
+    return { reason: `运行小模型的组件打不开：${message}`, hint: hintOf('bun install') }
+  if (code === 'ENOENT') return { reason: '小模型的文件缺了', hint: hintOf(RESTORE) }
+  return { reason: `小模型的文件坏了：${message}`, hint: hintOf(RESTORE) }
+}
+
+/** 加载好以后算某一段时出错。原始报错里可能带出那段文字的内容，不转述。 */
+const RUN_PROBLEM: MeaningProblem = {
+  reason: '小模型算到一半出错，已经停用',
+  hint: hintOf(`${RESTORE} 和 bun install`),
 }
 
 async function load(): Promise<Embed> {
@@ -99,13 +106,17 @@ async function load(): Promise<Embed> {
   const [{ Tokenizer }, ort] = await Promise.all([
     import('@huggingface/tokenizers'),
     import('onnxruntime-node'),
-  ])
+  ]).catch((err: unknown) => {
+    throw new LibraryError((err as Error).message ?? String(err))
+  })
   const tokenizer = new Tokenizer(vocabulary, config)
   // 检索和中枢在同一个进程，只用一个线程，不和别的事抢。
   const session = await ort.InferenceSession.create(model, {
     executionProviders: ['cpu'],
     intraOpNumThreads: 1,
     interOpNumThreads: 1,
+    // 出错时它会自己往标准错误写一行，里面有词元编号，能反推出原文的字。
+    logSeverityLevel: 4,
   })
   /**
    * 一次只算一段：这个压缩过的模型，一批里的文字会互相影响结果。凑成一批算，看不到的内容就会改变
@@ -129,21 +140,28 @@ async function load(): Promise<Embed> {
 }
 
 let loading: Promise<Embed | MeaningProblem> | undefined
+let stopped: MeaningProblem | undefined
 let onProblem: ((problem: MeaningProblem) => void) | undefined
 
-/** 第一次用时加载，同一进程只加载一次；失败了也不重试，重启后再试。 */
-function embedder(): Promise<Embed | MeaningProblem> {
+/** 停用小模型：这个进程里不再用它，只告诉一次。 */
+function stop(problem: MeaningProblem): MeaningProblem {
+  if (stopped === undefined) {
+    stopped = problem
+    onProblem?.(problem)
+  }
+  return stopped
+}
+
+/** 第一次用时加载，同一进程只加载一次；加载或后来算的时候出过错就停用，不重试，重启后再试。 */
+async function embedder(): Promise<Embed | MeaningProblem> {
   loading ??= load()
     .then(async (embed) => {
       await embed('试')
       return embed
     })
-    .catch((err: unknown) => {
-      const problem = problemOf(err)
-      onProblem?.(problem)
-      return problem
-    })
-  return loading
+    .catch((err: unknown) => stop(problemOf(err)))
+  const loaded = await loading
+  return stopped ?? loaded
 }
 
 /** 小模型能不能用；能用是 null。会真的加载一次。 */
@@ -152,7 +170,7 @@ export async function meaningProblem(): Promise<MeaningProblem | null> {
   return typeof loaded === 'function' ? null : loaded
 }
 
-/** 加载失败时告诉谁（中枢写一次日志）。 */
+/** 小模型停用时告诉谁（中枢写一次日志）。 */
 export function onMeaningProblem(tell: (problem: MeaningProblem) => void): void {
   onProblem = tell
 }
@@ -190,7 +208,7 @@ const dot = (a: Float32Array, b: Float32Array): number => {
 
 /**
  * 按意思给这些条目排序：一条的分数是它各段里最高的余弦，同分按标识。`docs` 只能是读者看得到、符合过滤、现行的。
- * `stored` 按摘要取已经存着的向量，缺的现算。小模型用不了时是空的。
+ * `stored` 按摘要取已经存着的向量，缺的现算。小模型用不了、算到一半出错时是空的；`stored` 自己的错误照常抛出。
  */
 export async function rankByMeaning(
   query: string,
@@ -203,14 +221,23 @@ export async function rankByMeaning(
   if (typeof embed !== 'function') return { hits: [], fresh }
   const split = docs.map((d) => ({ id: d.id, segments: segmentsOf(d.fields) }))
   const known = stored(split.flatMap((d) => d.segments.map((s) => s.hash)))
-  const target = await embed(query)
+  const compute = (run: () => Promise<Float32Array>) =>
+    run().catch(() => {
+      stop(RUN_PROBLEM)
+      return null
+    })
+  const nothing = { hits: [], fresh: new Map() }
+  const target = await compute(() => embed(query))
+  if (target === null) return nothing
   const scored: { id: string; score: number; source: string }[] = []
   for (const { id, segments } of split) {
     let best = { score: Number.NEGATIVE_INFINITY, source: '' }
     for (const s of segments) {
       let vector = known.get(s.hash) ?? fresh.get(s.hash)
       if (vector === undefined) {
-        vector = await vectorOf(embed, s)
+        const computed = await compute(() => vectorOf(embed, s))
+        if (computed === null) return nothing
+        vector = computed
         fresh.set(s.hash, vector)
       }
       const score = dot(vector, target)
@@ -227,15 +254,17 @@ const MERGE_BASE = 60
 /**
  * 两边的名次等权合并：各取前 50 名，每条得分是 1/(60+名次) 之和。两边等权，同分很常见
  * （一条按词第一、按意思第二，另一条正好反过来）：按词排在前的在前，再按标识。
- * 按词排在 50 名以后的不参与合并，接在后面，免得要得多时反而少了对上词的。
+ * 按词排在 50 名以后的不参与合并（按意思排在前 50 也不计分），接在后面，免得要得多时反而少了对上词的。
  */
 export function mergeRanks(
   byWord: readonly string[],
   byMeaning: readonly string[],
 ): { id: string; score: number }[] {
   const scores = new Map<string, number>()
+  const tail = new Set(byWord.slice(MERGE_TOP))
   for (const ids of [byWord.slice(0, MERGE_TOP), byMeaning.slice(0, MERGE_TOP)])
     ids.forEach((id, rank) => {
+      if (tail.has(id)) return
       scores.set(id, (scores.get(id) ?? 0) + 1 / (MERGE_BASE + rank))
     })
   byWord.forEach((id, rank) => {

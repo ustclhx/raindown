@@ -15,6 +15,7 @@ import {
 } from '../src/schema/search.ts'
 import { queryIndex, rankKnowledge, searchIndex } from '../src/search/index-db.ts'
 import { mergeRanks, rankByMeaning, segmentsOf } from '../src/search/meaning.ts'
+import { rankDocs } from '../src/search/rank.ts'
 import * as sqlite from '../src/sqlite.ts'
 import {
   internalHeaderOf,
@@ -304,19 +305,61 @@ describe('切段与合并', () => {
     expect(merged).toHaveLength(110)
     expect(merged.slice(-10)).toEqual(word.slice(50))
     expect(merged).not.toContain('m50')
+    // 按词第 53 名正好是按意思第一：照样接在后面。
+    const names = Array.from({ length: 53 }, (_, i) => `${i}`)
+    expect(mergeRanks(names, ['52', '1']).map((h) => h.id)).toEqual(['1', '0', ...names.slice(2)])
+  })
+
+  test('要的条数多于 50：对上词的一条不少，50 名以后的按词的先后接在后面', async () => {
+    for (let i = 0; i < 60; i++)
+      note(`lamp-${i}`, { title: '灯塔', summary: `${'塔'.repeat(i)}说明` })
+    const { scanHomeBrain } = await import('../src/entries.ts')
+    const { rankFieldsOf } = await import('../src/kb/catalogue.ts')
+    const word = rankDocs(
+      '灯塔',
+      value(await scanHomeBrain(home)).entries.map((e) => ({
+        ref: e.id,
+        id: e.id,
+        fields: rankFieldsOf(e),
+      })),
+    ).map((h) => h.id)
+    const { results } = await search({ query: '灯塔', limit: 100 })
+    expect(results).toHaveLength(60)
+    expect(results.slice(50).map((r) => r.id)).toEqual(word.slice(50))
+  }, 30_000)
+
+  test('常见问法一条一段：技能按顿号或空格分开，普通条目的问法里的空格保留', async () => {
+    const { rankFieldsOf } = await import('../src/kb/catalogue.ts')
+    const { trustedEntryOf } = await import('../src/entries.ts')
+    const { renderEntry } = await import('../src/write/api.ts')
+    const sources = (path: string, header: Record<string, unknown>) => {
+      const r = trustedEntryOf(path, Buffer.from(renderEntry(header, '')))
+      if (!r.ok) throw new Error(path)
+      return segmentsOf(rankFieldsOf(r.entry)).map((s) => s.source)
+    }
+    const skill = (aliases: string) =>
+      sources('skills/doc/SKILL.md', skillHeaderOf('doc', { metadata: { aliases } })).slice(1)
+    expect(skill('写文档、写 手册')).toEqual(['写文档', '写 手册'])
+    expect(skill('写文档 写手册  做说明')).toEqual(['写文档', '写手册', '做说明'])
+    expect(
+      sources('internal/a.md', internalHeaderOf('note', { aliases: ['Claude Code 怎么装'] })),
+    ).toContain('Claude Code 怎么装')
   })
 })
 
 describe('在单独的进程里', () => {
-  const probe = async (mode: 'offline' | 'broken', ...queries: string[]) => {
+  const probe = async (
+    mode: 'offline' | 'broken' | 'corrupt' | `poison:${string}`,
+    ...queries: string[]
+  ) => {
     const args = [join(import.meta.dir, 'fixtures/meaning-probe.ts'), mode, home, ...queries]
     const sandbox =
       mode === 'offline' && process.platform === 'darwin'
         ? ['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)(deny network*)']
         : []
     const [bin, ...rest] = [...sandbox, process.execPath, ...args] as [string, ...string[]]
-    const { stdout } = await promisify(execFile)(bin, rest, { timeout: 60_000 })
-    return JSON.parse(stdout.trim().split('\n').at(-1) as string)
+    const { stdout, stderr } = await promisify(execFile)(bin, rest, { timeout: 60_000 })
+    return { ...JSON.parse(stdout.trim().split('\n').at(-1) as string), stderr }
   }
 
   test('断网：第一次检索按词和按意思都照常，没有任何对外连接', async () => {
@@ -337,8 +380,36 @@ describe('在单独的进程里', () => {
     expect(r.results[1].data).toMatchObject({ results: [], note: KB_NOT_FOUND_NOTE })
     expect(r.told).toHaveLength(1)
     expect(r.check).toMatchObject({ ok: false, severity: 'warning' })
-    expect(r.check.message).toContain('检索现在只按词找：小模型加载不了')
+    expect(r.check.message).toContain('检索现在只按词找：运行小模型的组件打不开')
     expect(r.check.message).toContain('打不开推理库')
     expect(r.check.hint).toContain('bun install')
   }, 60_000)
+
+  test('模型文件坏了：按词照常返回，体检给的办法是恢复模型文件', async () => {
+    note('renew', { title: '域名续费' })
+    const r = await probe('corrupt', '续费')
+    expect(r.results[0].data.results.map((x: { id: string }) => x.id)).toEqual(['internal/renew'])
+    expect(r.told).toHaveLength(1)
+    expect(r.check.message).toContain('小模型的文件坏了')
+    expect(r.check.hint).toContain('git checkout -- packages/core/models')
+  }, 60_000)
+
+  test.each([
+    ['搜的话', '续', ['续费', '续费']],
+    ['条目的文字', '域', ['续费', '续费']],
+  ])(
+    '加载好以后，算%s时出错：丢掉按意思的排名，按词照常返回，只告诉一次，原文不外漏',
+    async (_, bad, queries) => {
+      library()
+      note('renew', { title: '域名续费' })
+      const r = await probe(`poison:${bad}`, ...queries)
+      for (const found of r.results)
+        expect(found.data.results.map((x: { id: string }) => x.id)).toEqual(['internal/renew'])
+      expect(r.told).toEqual(['小模型算到一半出错，已经停用'])
+      expect(r.check.message).toBe('检索现在只按词找：小模型算到一半出错，已经停用')
+      expect(r.check.hint).toContain('git checkout -- packages/core/models 和 bun install')
+      expect(r.stderr).toBe('')
+    },
+    60_000,
+  )
 })

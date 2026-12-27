@@ -60,7 +60,6 @@ import {
   kbFormFrom,
   kbFormOf,
   RESOURCE_KIND_TEXT,
-  skillAliases,
 } from './knowledge-form.ts'
 import { type KbFormModel, KbFormPage, type KbReplacement } from './knowledge-form-views.tsx'
 import {
@@ -1076,7 +1075,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   }
 
   const aliasField = (e: TrustedEntry): KbField[] => {
-    const words = aliasesOf(e).flatMap((w) => (e.tier === 'skill' ? skillAliases(w) : [w]))
+    const words = aliasesOf(e)
     return words.length > 0 ? [{ label: '常见问法', value: [...new Set(words)] }] : []
   }
   const fieldsOf = (e: TrustedEntry): KbField[] => [...aliasField(e), ...ownFieldsOf(e)]
