@@ -729,8 +729,8 @@ export const TASK_EVENT_RULES: Readonly<
   'task.created': { from: [null], to: 'queued' },
   // 交付任务（D9）：领取、交结果、检查、签收、退回；verifying → running 只能由 task.returned 触发。
   'task.claimed': { from: ['queued'], to: 'running' },
-  // 接手（add-bot-connect D11）：只换领取编号，任务仍在进行中。
-  'task.reclaimed': { from: ['running'], to: 'unchanged' },
+  // 接手（add-bot-connect D11）：只换领取编号，状态不变。卡住时只有等点头的能换，由账本核（add-conversation D11）。
+  'task.reclaimed': { from: ['running', 'blocked'], to: 'unchanged' },
   'task.submitted': { from: ['running'], to: 'verifying' },
   'task.checked': { from: ['verifying'], to: 'unchanged' },
   'task.accepted': { from: ['verifying'], to: 'done' },

@@ -57,16 +57,18 @@ async function raw(path: string) {
     return {
       events: all('SELECT * FROM events ORDER BY seq'),
       projections: Object.fromEntries(
-        PROJECTION_TABLES.filter((t) => ![NEW_TABLE, 'flow_runs'].includes(t)).map((t) => [
-          t,
-          all(`SELECT * FROM ${t} ORDER BY ${PROJECTION_KEYS[t]}`).map(
-            ({ await_pickup_seq: _new, basis_kind, flow_run, ...row }) => {
-              // 后来补的两列（add-task-sharing-rules D1）：旧库还没有，升级后旧任务上都是空的。
-              expect([basis_kind ?? null, flow_run ?? null]).toEqual([null, null])
-              return row
-            },
-          ),
-        ]),
+        PROJECTION_TABLES.filter((t) => ![NEW_TABLE, 'flow_runs', 'chat_turns'].includes(t)).map(
+          (t) => [
+            t,
+            all(`SELECT * FROM ${t} ORDER BY ${PROJECTION_KEYS[t]}`).map(
+              ({ await_pickup_seq: _new, basis_kind, flow_run, ...row }) => {
+                // 后来补的两列（add-task-sharing-rules D1）：旧库还没有，升级后旧任务上都是空的。
+                expect([basis_kind ?? null, flow_run ?? null]).toEqual([null, null])
+                return row
+              },
+            ),
+          ],
+        ),
       ),
       schema: all('SELECT type, name, sql FROM sqlite_master ORDER BY type, name'),
     }

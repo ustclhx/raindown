@@ -706,7 +706,11 @@ describe('事件触发的状态转换', () => {
     'task.created': [[null, 'queued']],
     // 交付任务（add-delivery-tasks D9）。
     'task.claimed': [['queued', 'running']],
-    'task.reclaimed': [['running', 'running']],
+    // 卡住时只有等点头的能换会话，由账本核（add-conversation D11）。
+    'task.reclaimed': [
+      ['running', 'running'],
+      ['blocked', 'blocked'],
+    ],
     'task.submitted': [['running', 'verifying']],
     'task.checked': [['verifying', 'verifying']],
     'task.accepted': [['verifying', 'done']],
