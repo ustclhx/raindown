@@ -2,6 +2,7 @@ import {
   type FlowDefinition,
   type FlowFact,
   type FlowInput,
+  type FlowMissing,
   type FlowPause,
   flowSeats,
   type LedgerEvent,
@@ -134,8 +135,14 @@ const choicesOf = (fields: readonly NormalizedField[]): Record<string, string> =
 /** 逐条转成事实。`external` 记着每张任务到这一条为止累计的外部标记，和投影里的规则相同。 */
 function toFacts(events: readonly LedgerEvent[], external: Set<string>): FlowFact[] {
   const facts: FlowFact[] = []
-  const inherit = (id: string, inputs: readonly FlowInput[]) => {
-    if (inputs.some((i) => external.has(i.task_id))) external.add(id)
+  /** 每个位置此刻最新的一张。 */
+  const latest = new Map<string, string>()
+  const inherit = (id: string, inputs: readonly FlowInput[], missing: readonly FlowMissing[]) => {
+    const absent = missing.map((m) => latest.get(`${m.step}/${m.seat}`))
+    if (
+      [...inputs.map((i) => i.task_id), ...absent].some((t) => t !== undefined && external.has(t))
+    )
+      external.add(id)
   }
   for (const e of events) {
     const base = { seq: e.seq, at: Date.parse(e.ts) }
@@ -146,6 +153,8 @@ function toFacts(events: readonly LedgerEvent[], external: Set<string>): FlowFac
         if (basis?.kind !== 'flow') break
         if (e.payload.provenance !== undefined) external.add(task.task_id)
         const { step, seat, round, inputs, missing } = basis
+        inherit(task.task_id, inputs, missing)
+        latest.set(`${step}/${seat}`, task.task_id)
         const to = e.payload.contract.assignee as string
         facts.push({ ...task, kind: 'created', step, seat, round, inputs, missing, to })
         break
@@ -206,10 +215,10 @@ function toFacts(events: readonly LedgerEvent[], external: Set<string>): FlowFac
         const to = p.assignee as string
         if (p.reason === 'flow_backup') facts.push({ ...task, kind: 'backup', to })
         if (p.reason !== 'flow_rework') break
-        const inputs = p.inputs ?? []
-        inherit(task.task_id, inputs)
+        const [inputs, missing] = [p.inputs ?? [], p.missing ?? []]
+        inherit(task.task_id, inputs, missing)
         const round = p.round as number
-        facts.push({ ...task, kind: 'reworked', to, round, inputs, missing: p.missing ?? [] })
+        facts.push({ ...task, kind: 'reworked', to, round, inputs, missing })
         break
       }
       case 'task.cancelled':

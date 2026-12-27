@@ -3,6 +3,7 @@ import type {
   ClaimEndReason,
   Database,
   FlowInput,
+  FlowMissing,
   LedgerEvent,
   Provenance,
   ReportKey,
@@ -143,7 +144,7 @@ export function createApplier(db: Database): Applier {
   }
 
   /**
-   * 外部内容累计（add-observations-and-triage D12）：建任务、上报、卡住、失败带的来源标记，和工作流重做时
+   * 外部内容累计（add-observations-and-triage D12）：建任务、上报、卡住、失败带的来源标记，和工作流建单、重做时
    * 上游的，并进 `tasks.external`，只增不减；换手、放回不洗掉。
    */
   const addExternal = (e: LedgerEvent, mark: Provenance | undefined) => {
@@ -160,13 +161,28 @@ export function createApplier(db: Database): Applier {
   }
 
   /**
-   * 工作流重做（add-flows D2）：这一轮看的几份（含提意见的那份）里，来自带外部标记的任务的，标记并进这张。
-   * 按 `inputs` 回查投影，事件里不另记；上游的标记只增不减，它提问时带来的也在内。
+   * 工作流建单和重做（add-flows D2）：上游带外部标记的，标记并进这张。看的几份（含提意见的那份）按 `inputs` 查；
+   * 缺的几份，原因也写进说明，按 `missing` 查那个位置此刻最新的一张。都回查投影，事件里不另记；上游的标记只增不减，
+   * 它提问、报失败时带来的也在内。
    */
-  const addUpstreamExternal = (e: LedgerEvent, inputs: readonly FlowInput[]) => {
-    for (const { task_id } of inputs)
-      if (stmt('SELECT 1 FROM tasks WHERE id = ? AND external IS NOT NULL').get(task_id))
-        addExternal(e, { external: true, via: [viaOf('task', task_id)] })
+  const addUpstreamExternal = (
+    e: LedgerEvent,
+    inputs: readonly FlowInput[] = [],
+    missing: readonly FlowMissing[] = [],
+  ) => {
+    const absent = missing.flatMap(({ step, seat }) => {
+      const latest = stmt(
+        `SELECT t.id FROM tasks t JOIN events c ON c.seq = t.created_seq
+          WHERE t.flow_run = (SELECT flow_run FROM tasks WHERE id = ?)
+            AND json_extract(c.payload_json, '$.basis.step') = ?
+            AND json_extract(c.payload_json, '$.basis.seat') = ?
+          ORDER BY t.created_seq DESC LIMIT 1`,
+      ).get(e.task_id ?? null, step, seat) as { id: string } | undefined
+      return latest === undefined ? [] : [latest.id]
+    })
+    for (const id of [...inputs.map((i) => i.task_id), ...absent])
+      if (stmt('SELECT 1 FROM tasks WHERE id = ? AND external IS NOT NULL').get(id))
+        addExternal(e, { external: true, via: [viaOf('task', id)] })
   }
 
   /** 取证状态（D22）：按任务与最新结果单记编号最大的那次尝试；旧结果单的尝试只记自己，不改这里。 */
@@ -226,6 +242,8 @@ export function createApplier(db: Database): Applier {
             ? e.payload.basis.run_id
             : null,
         )
+        if (e.payload.basis?.kind === 'flow')
+          addUpstreamExternal(e, e.payload.basis.inputs, e.payload.basis.missing)
         return
       }
       // ---- 交付任务（D4、D5、D8） ----
@@ -523,7 +541,7 @@ export function createApplier(db: Database): Applier {
               'SELECT submission_id FROM task_submissions WHERE task_id = ? ORDER BY submitted_seq DESC LIMIT 1',
             ).get(e.task_id ?? null) as { submission_id: string }
             decideSubmission(e, latest.submission_id, 'returned', null, null)
-            addUpstreamExternal(e, e.payload.inputs ?? [])
+            addUpstreamExternal(e, e.payload.inputs, e.payload.missing)
           }
           setStatus(
             e,

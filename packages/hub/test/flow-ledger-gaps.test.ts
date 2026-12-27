@@ -415,6 +415,42 @@ describe('重做时的外部标记', () => {
     replays(store)
   })
 
+  test.each(['建单', '重做'])('缺席的那份报失败时带来外部内容，下一步也带标记：%s', async (how) => {
+    const { store, cleanup } = await tempLedger()
+    cleanups.push(cleanup)
+    const at = { workspace: WS, run_id: RUN, step: 'merge' }
+    const clean = [{ step: 'draft', seat: 2, why: '报失败：额度用完' }]
+    const missing = [...clean, { step: 'draft', seat: 1, why: '报失败：网页上写着停用' }]
+    step(store, 't-clean', 'draft', 2, 'bb')
+    claim(store, 't-clean', 'bb')
+    append(store, deliveryDrafts('t-clean')['task.failed'], roleActor('bb'))
+    step(store, 't-gone', 'draft', 1, 'aa')
+    if (how === '重做') {
+      append(store, stepDraft('t-merge', { ...at, role: 'cc', missing: clean }))
+      finish(store, 't-merge', 'cc')
+      expect(markOf(store, 't-merge')).toBeNull()
+    }
+    claim(store, 't-gone', 'aa')
+    const failed = over(deliveryDrafts('t-gone')['task.failed'], {
+      provenance: external('role:aa'),
+    })
+    append(store, failed, roleActor('aa'))
+    if (how === '重做')
+      append(store, {
+        type: 'task.requeued',
+        task_id: 't-merge',
+        payload: { reason: 'flow_rework', assignee: 'cc', round: 2, inputs: [], missing },
+      })
+    else append(store, stepDraft('t-merge', { ...at, role: 'cc', missing }))
+    // 只并带标记的那一份。
+    expect(markOf(store, 't-merge')).toEqual(external('task:t-gone'))
+    finish(store, 't-merge', 'cc')
+    const last = () => store.flowFacts(RUN)?.facts.at(-1)
+    expect(last()).toMatchObject({ kind: 'submitted', task_id: 't-merge', external: true })
+    replays(store)
+    expect(last()).toMatchObject({ external: true })
+  })
+
   test('提意见的那份带外部内容，连同提问时带来的，也并进来', async () => {
     const { store, cleanup } = await tempLedger()
     cleanups.push(cleanup)

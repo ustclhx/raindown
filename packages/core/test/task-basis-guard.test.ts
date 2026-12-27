@@ -42,6 +42,7 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
   ],
   'hub/src/ledger/apply.ts: automation_group, external, basis_kind, flow_run)': [1, '写投影'],
   'hub/src/ledger/apply.ts: e.payload.basis?.kind ?? null,': [1, '写投影'],
+  "hub/src/ledger/apply.ts: if (e.payload.basis?.kind === 'flow')": [1, '并进上游的外部标记'],
   "hub/src/ledger/observation-checks.ts: const fromChat = p.basis?.kind === 'chat'": [
     1,
     '对话来源的只读和外部标记，角色和本人也能写',
