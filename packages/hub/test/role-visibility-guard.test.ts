@@ -19,6 +19,7 @@ import {
   cellOf,
   GUARD_ROLE,
   type GuardHub,
+  INBOX_EVENT,
   OTHER_WS,
   type Reply,
   startGuardHub,
@@ -262,6 +263,8 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
     const wakeTestedBy: string[] = []
     // 写外部调研每格前后知识库的提交数：只有本人那格多一次提交，被拒的格子不写。
     const researchCommits: string[] = []
+    // 收件箱事件只给本人：别的身份的响应里出现就记下（返回前没过 toEventOut / toEventsOut）。
+    const inboxRead: string[] = []
     for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
       const cells: Cell[] = []
       for (const caller of CALLERS) {
@@ -307,6 +310,7 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
         if (name === 'kb-research-write' && brainCommits(h.home) !== commitsBefore)
           researchCommits.push(`${caller} ${brainCommits(h.home) - commitsBefore}`)
         if (name === 'mcp' && caller === 'role') roleList = r
+        if (caller !== 'user' && INBOX_EVENT.test(r.text)) inboxRead.push(`${name} ${caller}`)
         cells.push(cellOf(ENDPOINTS[name], r))
       }
       got[name] = row(...cells)
@@ -314,6 +318,7 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
     expect(got).toEqual({ ...GUARD_TABLE })
     expect(requests).toBe(Object.keys(ENDPOINTS).length * CALLERS.length)
     expect(keyWrote).toEqual([])
+    expect(inboxRead).toEqual([])
     expect(handledBy).toEqual(['mcp role 1'])
     expect(wakeTestedBy).toEqual(['role-wake-test user 1'])
     expect(researchCommits).toEqual(['user 1'])

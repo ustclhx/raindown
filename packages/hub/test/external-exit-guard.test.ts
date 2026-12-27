@@ -9,6 +9,7 @@ import {
   eventPayloads,
   evidenceOutcomeOf,
   isProbeCode,
+  ownerOnlyEvent,
   RECEIPT_FIELDS,
   reportShowOp,
   sourceProbeData,
@@ -22,6 +23,7 @@ import { toOutbound } from '../src/channels/render.ts'
 import { listOpenItems } from '../src/channels/telegram/commands.ts'
 import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
+import { INBOX_EVENT } from './guard-harness.ts'
 import { callMsg, startEntryHub, toolDoc } from './mcp-entry-fixtures.ts'
 import { boundSecret, cleanRoots, roleRecord, roleSecret } from './roles-fixtures.ts'
 import { sseReader, testToken } from './server-fixtures.ts'
@@ -398,7 +400,11 @@ describe('任务详情、分段与列表（降级身份、普通绑定）', () =
   )
 })
 
-describe('事件（单条、补发、实时，含派生的收件箱事件）', () => {
+/** 非本人读得到的最后一条事件的序号（派生的收件箱事件不推给他们，事件流读到这里为止）。 */
+const lastShown = (e: Env) =>
+  e.store.eventsAfter(0, undefined, 100_000).findLast((x) => !ownerOnlyEvent(x))?.seq ?? 0
+
+describe('事件（单条、补发、实时；派生的收件箱事件不给非本人）', () => {
   exitTest(
     ['events', 'events-get'],
     '降级身份与普通绑定的事件流补发和实时推送都只见固定提示，单条事件不给读；本人看得到原文',
@@ -435,17 +441,18 @@ describe('事件（单条、补发、实时，含派生的收件箱事件）', (
         expect(res.status).toBe(200)
         const stream = sseReader(res)
         let replay = ''
-        const end = e.store.seq()
+        const end = lastShown(e)
         while (!replay.includes(`id: ${end}\n`)) replay += `${await stream.next()}\n`
         expect([replay.includes(MARK), replay.includes(EXTERNAL_PLACEHOLDER)]).toEqual([
           false,
           true,
         ])
         const live = await externalQuestion(e)
-        const liveEnd = e.store.seq()
+        const liveEnd = lastShown(e)
         let pushed = ''
         while (!pushed.includes(`id: ${liveEnd}\n`)) pushed += `${await stream.next()}\n`
         expect(pushed.includes(live.task.id)).toBe(true)
+        expect([INBOX_EVENT.test(replay), INBOX_EVENT.test(pushed)]).toEqual([false, false])
         expect([pushed.includes(MARK), pushed.includes(EXTERNAL_PLACEHOLDER)]).toEqual([
           false,
           true,
@@ -750,7 +757,7 @@ test('外部建议和取代后的新建议在补发与实时推送中只显示�
   }
   const made = await e.roleCall(FR, 'POST', '/v1/suggestions', request)
   const id = made.body.data.suggestion.id as string
-  const end = e.store.seq()
+  const end = lastShown(e)
   const stream = sseReader(
     await e.app.request('/v1/events?after=0', {
       headers: { Authorization: `Bearer ${testToken}`, ...who.degraded },
@@ -769,7 +776,7 @@ test('外部建议和取代后的新建议在补发与实时推送中只显示�
     })
     expect(replacement.status).toBe(201)
     expect(e.store.getSuggestion(id)?.payload.provenance?.external).toBe(true)
-    await through(e.store.seq())
+    await through(lastShown(e))
   } finally {
     await stream.cancel()
   }
