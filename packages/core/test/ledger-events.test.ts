@@ -48,6 +48,21 @@ const deliveryContract = {
   deliverable: 'general',
 }
 const claim_id = 'c-0123456789abcdef'
+const flowStarted = {
+  run_id: 'r-0123456789abcdef',
+  flow_id: 'demo-flow',
+  version: '0123456789abcdef',
+  definition: {
+    id: 'demo-flow',
+    name: '写一份',
+    use_when: '要写一份的时候',
+    places: { writer: { who: ['aa'] } },
+    limits: { hours: 24, parallel: 4 },
+    steps: [{ id: 'draft', by: 'writer', goal: '写', gives: { text: 'doc' } }],
+  },
+  ask: '写一份',
+  key: 'k-1',
+}
 const submission_id = 's-0123456789abcdef'
 const submitted = {
   submission_id,
@@ -388,6 +403,43 @@ const samples: Record<
   'chat.deleted': {
     valid: { workspace: 'ws/demo', payload: { chat_id } },
     invalid: { workspace: 'ws/demo', task_id: 't_1', payload: { chat_id } },
+  },
+  // 工作流的 5 种事件（add-flows 1.2）：项目作用域，信封不带任务编号。
+  'flow.started': {
+    valid: { workspace: 'ws/demo', payload: flowStarted },
+    invalid: { workspace: 'ws/demo', payload: { ...flowStarted, ask: '' } },
+  },
+  'flow.decided': {
+    valid: {
+      workspace: 'ws/demo',
+      payload: { run_id: flowStarted.run_id, seen: 12, op: 'seen', step: 'draft' },
+    },
+    invalid: {
+      workspace: 'ws/demo',
+      payload: { run_id: flowStarted.run_id, op: 'seen', step: 'draft' },
+    },
+  },
+  'flow.paused': {
+    valid: { workspace: 'ws/demo', payload: { run_id: flowStarted.run_id, reason: 'deadline' } },
+    invalid: { workspace: 'ws/demo', payload: { run_id: flowStarted.run_id, reason: 'tired' } },
+  },
+  'flow.pause_cleared': {
+    valid: {
+      workspace: 'ws/demo',
+      payload: { run_id: flowStarted.run_id, reason: 'person_unfit', step: 'draft', seat: 1 },
+    },
+    invalid: {
+      workspace: 'ws/demo',
+      payload: { run_id: flowStarted.run_id, reason: 'person_unfit', step: 'draft' },
+    },
+  },
+  'flow.ended': {
+    valid: { workspace: 'ws/demo', payload: { run_id: flowStarted.run_id, how: 'done' } },
+    invalid: {
+      workspace: 'ws/demo',
+      task_id: 't_1',
+      payload: { run_id: flowStarted.run_id, how: 'done' },
+    },
   },
 }
 

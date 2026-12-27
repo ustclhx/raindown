@@ -147,9 +147,12 @@ export const formLines = (text: string | undefined): string[] =>
 
 const NUMBER_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
 
+/** 原样带上的字段类型。 */
+const PLAIN_FIELDS: ReadonlySet<string> = new Set(['text', 'choice', 'doc'])
+
 /**
  * 把交结果表单转成交付上报的请求体（`status: 'ready'`）。按固定副本的字段类型转换：
- * 短文本、选项原样；数值去掉空白后能读成有限数的转成数字，读不成的原样交给服务报错，空的不填；
+ * 短文本、长文、选项原样；数值去掉空白后能读成有限数的转成数字，读不成的原样交给服务报错，空的不填；
  * 证据一行一条。`field.` 开头但约定里没有的字段原样带上，由服务报"约定里没有这个字段"；
  * 其他不认识的项忽略。是否合法、是否疑似密钥全部由交付服务判定，这里不另做一套校验。
  */
@@ -172,7 +175,7 @@ export function sheetRequestFromForm(
     const name = key.slice(FIELD_PREFIX.length)
     const raw = list.length === 1 ? (list[0] as string) : list
     const type = types.get(name)
-    if (typeof raw !== 'string' || type === undefined || type === 'text' || type === 'choice') {
+    if (typeof raw !== 'string' || type === undefined || PLAIN_FIELDS.has(type)) {
       put(name, raw)
     } else if (type === 'number') {
       const trimmed = raw.trim()

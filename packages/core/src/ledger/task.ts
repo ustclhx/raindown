@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { deliverableName, storedDeliverable } from '../deliverables/schema.ts'
+import { deliverableName, pinnedDeliverable } from '../deliverables/schema.ts'
 import { SKILL_NAME_RE } from '../kb/paths.ts'
 import { SKILLS_PER_TASK_MAX } from '../kb/skills.ts'
 import { indexedPolicyRuleSchema } from '../policy/match.ts'
@@ -239,7 +239,7 @@ export const taskView = z
     workspace: workspaceRef,
     status: taskStatus,
     contract: taskContract,
-    deliverable: storedDeliverable.meta({ description: '建任务时固定的约定副本' }),
+    deliverable: pinnedDeliverable.meta({ description: '建任务时固定的约定副本' }),
     assignee: principalId.nullable().optional().meta({
       description:
         '交付任务现在指给的角色：建任务时的指派，或退回自动完成时重新指给的角色；没有指给任何人为 null',

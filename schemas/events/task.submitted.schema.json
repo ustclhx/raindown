@@ -249,6 +249,29 @@
                   "refs"
                 ],
                 "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                    "description": "结果单字段名"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "doc"
+                  },
+                  "doc": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type",
+                  "doc"
+                ],
+                "additionalProperties": false
               }
             ],
             "description": "规范化后的结果单字段"
@@ -423,6 +446,25 @@
           "description": "交的时候看到了哪一条补话；补过话才有，进内容摘要",
           "type": "string",
           "pattern": "^n-[0-9a-f]{16}$"
+        },
+        "model": {
+          "type": "object",
+          "properties": {
+            "registered": {
+              "description": "交的那一刻角色文件里登记的",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "reported": {
+              "description": "bot 自报的，中枢核实不了",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            }
+          },
+          "additionalProperties": false,
+          "description": "交的时候用的是什么模型：登记的、自报的"
         },
         "provenance": {
           "type": "object",

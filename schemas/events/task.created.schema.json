@@ -473,9 +473,42 @@
                           "max_items"
                         ],
                         "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                            "description": "结果单字段名"
+                          },
+                          "label": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 60,
+                            "description": "表单上显示的字段名，1–60 字"
+                          },
+                          "help": {
+                            "default": "",
+                            "description": "填写提示，不超过 200 字；缺省为空",
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "doc"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "label",
+                          "help",
+                          "type"
+                        ],
+                        "additionalProperties": false
                       }
                     ],
-                    "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                    "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索、doc 长文（最多 32768 字节）"
                   },
                   "description": "结果单字段，0–20 个，名字不重复"
                 },

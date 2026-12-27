@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import {
+  flowReportToolInput,
+  flowShowToolFields,
   OPEN_ROLE_TOOLS,
   type OpenRoleTool,
   operations,
@@ -9,6 +11,7 @@ import {
   roleToolInput,
 } from '@raindown/core'
 import { ROLE_INSTRUCTIONS } from '@raindown/mcp'
+import type { z } from 'zod'
 import { toolInputSchema } from '../../mcp/src/server.ts'
 import {
   measureTask,
@@ -122,11 +125,15 @@ for (const role of Object.keys(SIZE_ROLES) as SizeRole[]) {
 
 /**
  * 对话和工作流都打开之后的清单（add-conversation D16）：说明先写好、还没接上，按真的清单的拼法量。
- * `add-flows` 的字段还没写，先占它预留的数。
+ * 两边的参数都真的拼进去：工作流多的三个只有名字，没有说明（add-flows D9）。
  */
-const OPEN_MAX = { list: 3600, withCreate: 5000, flowsReserved: 85 }
+const OPEN_MAX = { list: 3600, withCreate: 5000 }
+const FLOW_PARAMS: Record<string, z.ZodRawShape> = {
+  raindown_report: { model: flowReportToolInput.shape.model },
+  task_show: flowShowToolFields,
+}
 
-test('打开之后的清单不超过上限，连同工作流预留的', () => {
+test('对话和工作流都打开之后的清单不超过上限', () => {
   const measure = (can: string[]) => {
     const open: Record<string, OpenRoleTool> = OPEN_ROLE_TOOLS
     const tools = roleSessionToolDescriptions(
@@ -134,16 +141,19 @@ test('打开之后的清单不超过上限，连同工作流预留的', () => {
       can,
     ).map(({ op, name, description }) => {
       const next = open[name]
+      const input = next?.input ?? roleToolInput(op)
+      const more = FLOW_PARAMS[name] ?? {}
+      const names = Object.fromEntries(Object.keys(more).map((key) => [key, '']))
       return {
         name,
         description: next?.description ?? description,
         inputSchema: toolInputSchema(
-          { input: next?.input ?? roleToolInput(op) },
-          next?.params ?? op.roleParams,
+          { input: input.extend(more) },
+          { ...(next?.params ?? op.roleParams), ...names },
         ),
       }
     })
-    return LIST_SHELL + JSON.stringify(tools).length - 2 + OPEN_MAX.flowsReserved
+    return LIST_SHELL + JSON.stringify(tools).length - 2
   }
   const [list, withCreate] = [measure([]), measure(['task_create'])]
   if (list > OPEN_MAX.list || withCreate > OPEN_MAX.withCreate)

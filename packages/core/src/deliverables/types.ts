@@ -4,20 +4,18 @@ import type {
   CheckerPhase,
   checkOutcome,
   deliverableCheckSpec,
-  deliverableFieldSpec,
   deliverableSpec,
   pinnedDeliverable,
+  pinnedFieldSpec,
+  pinnedSpec,
   sheetProblem,
-  storedDeliverableSpec,
 } from './schema.ts'
 
 /** 补齐缺省值后的约定全文（固定副本里存的就是它）。 */
-export type DeliverableSpec = z.output<typeof deliverableSpec>
-/** 账本里存的约定全文：另有 `acts`。 */
-export type StoredDeliverableSpec = z.output<typeof storedDeliverableSpec>
+export type DeliverableSpec = z.output<typeof pinnedSpec>
 /** 约定文件的写法（缺省值可以省略）。 */
 export type DeliverableSpecInput = z.input<typeof deliverableSpec>
-export type DeliverableFieldSpec = z.output<typeof deliverableFieldSpec>
+export type DeliverableFieldSpec = z.output<typeof pinnedFieldSpec>
 export type DeliverableCheckSpec = z.output<typeof deliverableCheckSpec>
 
 /** 中枢固定进任务的约定副本 `{ name, version, spec }`。 */
@@ -41,6 +39,8 @@ export interface NormalizedSheet {
   fields: NormalizedField[]
   /** 用了哪几条知识、有什么问题（add-knowledge-evolution D1）；没写就没有这一项。 */
   knowledge?: SubmissionKnowledge
+  /** 自报的模型（add-flows D7）；没报就没有这一项，报了也进内容摘要。 */
+  model?: string
 }
 
 /**

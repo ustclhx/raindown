@@ -4,7 +4,9 @@ import {
   AUTO_APPLY_REASON_MAX,
   DECISION_TEXT_MAX,
   type EventType,
+  FLOW_ASK_MAX,
   FLOW_MISSING_WHY_MAX,
+  FLOW_NOTE_MAX,
   HANDOFF_NOTE_MAX,
   INBOX_BODY_MAX,
   INBOX_NOTE_MAX,
@@ -67,9 +69,11 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   'inbox.pushed': [['reason']],
   // 交付任务（add-delivery-tasks D10）：结论与文本字段、退回原因、签收备注是自由文本。
   // 选项、证据、键等结构化值不在这里：含密钥时交付服务在写入前就拒收，名单替换不会改动它们。
+  // 长文不列长度：它按字节限长，交的时候已经核过，不能按短文本的字数截。
   'task.submitted': [
     ['summary'],
     ['fields', '*', 'text'],
+    ['fields', '*', 'doc'],
     ['knowledge', 'problems', '*', 'note'],
     ['did', '*', 'target'],
     ['did', '*', 'detail'],
@@ -82,6 +86,9 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   'kb.missed': [['query']],
   'knowledge.auto_apply': [['reason']],
   'suggestion.reverted': [['note']],
+  // 工作流（add-flows）：使用者开跑时、退回时写的话，每一步的说明里都有。
+  'flow.started': [['ask']],
+  'flow.decided': [['note']],
 }
 
 /**
@@ -124,6 +131,8 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
   'kb.missed': { query: KB_MISSED_QUERY_MAX },
   'knowledge.auto_apply': { reason: AUTO_APPLY_REASON_MAX },
   'suggestion.reverted': { note: SUGGESTION_REJECT_REASON_MAX },
+  'flow.started': { ask: FLOW_ASK_MAX },
+  'flow.decided': { note: FLOW_NOTE_MAX },
 }
 
 function mapPath(value: unknown, path: FieldPath, fn: (s: string) => string): unknown {
@@ -174,6 +183,8 @@ const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
   'task.unblocked:approval.note',
   'task.submitted:did.*.target',
   'task.submitted:did.*.detail',
+  'flow.started',
+  'flow.decided',
 ])
 
 /** 按码点截到 max 个字符以内（不切断字符）；未超限时原样返回。 */

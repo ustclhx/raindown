@@ -4,6 +4,7 @@ import {
   ASSIGNEE_FIX,
   approvalDecision,
   approvalLimit,
+  BRIEF_READ_FIRST_BYTES,
   briefExtraLeft,
   CHAT_BEFORE_CHARS_MAX,
   CHAT_BEFORE_ITEMS_MAX,
@@ -470,6 +471,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       } satisfies RoomLeft)
     }
     const left = (text: string) =>
+      -BRIEF_READ_FIRST_BYTES +
       briefExtraLeft(
         { id: `t-${hex(0)}`, workspace, contract: { goal: text }, readonly, knowledge: {} },
         readonly ? {} : { approval: leastBriefApproval([]) },
@@ -626,7 +628,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     )
     const read = t.notes.filter((n) => n.seen).length
     const { goal, context } = t.created.contract
-    return briefExtraLeft(
+    const left = briefExtraLeft(
       {
         id: t.view.id,
         workspace: t.view.workspace,
@@ -641,6 +643,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           : { notes: { ...(unread.length > 0 ? { unread } : {}), ...(read > 0 ? { read } : {}) } }),
       },
     )
+    return left - BRIEF_READ_FIRST_BYTES
   }
   /** 再补这一句放不放得下：条数、字数和任务说明的字节，碰到哪个就按哪个写还能写多少。 */
   const noteFits = (t: FakeTask, notes: FakeTask['notes'], text: string): Result<null> => {

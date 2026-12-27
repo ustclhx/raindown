@@ -3,7 +3,7 @@ import { z } from 'zod'
 import {
   DELIVERABLE_CHECKS_MAX,
   deliverableVersionSchema,
-  storedDeliverable,
+  pinnedDeliverable,
 } from '../deliverables/schema.ts'
 import {
   channelId,
@@ -53,6 +53,7 @@ import {
   SUBMISSION_SUMMARY_MAX,
   submissionId,
   submissionKnowledge,
+  submissionModel,
   TRIAL_FINISH_REASONS,
   TRIAL_STEPS,
 } from './delivery.ts'
@@ -148,7 +149,7 @@ export const eventPayloads = {
   'task.created': z.strictObject({
     contract: taskContract,
     mandate: taskMandate.optional(),
-    deliverable: storedDeliverable.optional().meta({
+    deliverable: pinnedDeliverable.optional().meta({
       description: '交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供',
     }),
     wake_plan: wakePlanField,
@@ -198,6 +199,7 @@ export const eventPayloads = {
     seen_note: noteId
       .optional()
       .meta({ description: '交的时候看到了哪一条补话；补过话才有，进内容摘要' }),
+    model: submissionModel.optional(),
     ...PROVENANCE_EXTENSION,
   }),
   'task.checked': z.strictObject({

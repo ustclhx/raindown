@@ -88,7 +88,12 @@ const WRITES: Record<string, EventInput> = {
 }
 
 test('名单里本变更的每一行都有一条反例', () => {
-  const mine = UNOPENED.filter(([event]) => event !== 'inbox.item_created')
+  // 工作流的几行（add-flows）各有自己的反例。
+  const flows = (event: string, path: string, value?: string) =>
+    event.startsWith('flow.') || path === 'model' || value === 'doc'
+  const mine = UNOPENED.filter(
+    ([event, path, value]) => event !== 'inbox.item_created' && !flows(event, path, value),
+  )
   expect(mine.map(([e, p, v]) => `${e} 的 ${p}${v === undefined ? '' : `: ${v}`}`)).toEqual(
     Object.keys(WRITES),
   )

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { pinnedDeliverable } from '../deliverables/schema.ts'
+import { rolePinnedDeliverable } from '../deliverables/schema.ts'
 import {
   publicTaskKnowledge,
   publicTaskKnowledgeSchema,
@@ -197,7 +197,7 @@ export const roleTaskContract = z
     section: z.literal('contract'),
     goal: z.string(),
     context: z.array(z.string()),
-    deliverable: pinnedDeliverable.nullable().meta({ description: '交付约定副本' }),
+    deliverable: rolePinnedDeliverable.nullable().meta({ description: '交付约定副本' }),
     knowledge: publicTaskKnowledgeSchema.nullable().meta({
       description: '建任务时固定的规范与技能（不含提交号）；练习任务与规则变更前的任务为空',
     }),

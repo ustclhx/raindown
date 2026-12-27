@@ -21,6 +21,7 @@ import {
   type ClaimView,
   claimId,
   DECISION_TEXT_MAX,
+  docWords,
   formatEvidenceRef,
   HANDOFF_MODES,
   HANDOFF_NOTE_MAX,
@@ -507,6 +508,8 @@ function fieldValue(field: NormalizedField): string {
   switch (field.type) {
     case 'text':
       return field.text
+    case 'doc':
+      return docWords(field.doc)
     case 'choice':
       return field.choice
     case 'number':

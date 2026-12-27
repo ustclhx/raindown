@@ -27,7 +27,7 @@
 | 目录 `config/flows/<项目>/` | 步骤没有地方存，每次都要重新说 |
 | 事件 `flow.started`（含那一版定义全文） | 跑到一半改了定义，后面的步骤就按新的走，前后对不上 |
 | 事件 `flow.decided` | 使用者点的退回、换人、停、我看过了，从任务事件里推不出来 |
-| 事件 `flow.paused`、`flow.ended` | 停下来问使用者的那条提醒会在每次检查时重复出现；跑完的运行一直占着名额 |
+| 事件 `flow.paused`、`flow.pause_cleared`、`flow.ended` | 停下来问使用者的那条提醒会在每次检查时重复出现，解决以后又停下时反而不提醒；跑完的运行一直占着名额 |
 | 投影 `flow_runs` | 每次推进和每次开页面都要扫全部事件，才知道哪些在跑 |
 | 约定字段类型 `doc` | 短文本每个最多 4000 字，方案稿有 10–13 KB，放不下 |
 | 角色文件的 `model`、上报里可选的 `model`、提交事件记下当时登记的和自报的 | 没法要求两个不同模型，交完再改登记就能绕过，也发现不了临时换了模型 |
@@ -59,4 +59,4 @@
 
 ## Impact
 
-依赖 `add-task-sharing-rules` 全部合并，不依赖 `add-conversation`，两边同时做，先好的先上线。新增 `packages/core/src/flows/`、`packages/hub/src/flows/`。
+依赖 `add-task-sharing-rules` 全部合并，和 `add-conversation` 两边同时做；只有第 4 块要等它的第 5 块：说明放不下时省规范和技能的排版由那边做，这边用现成的。新增 `packages/core/src/flows/`、`packages/hub/src/flows/`。

@@ -10,6 +10,7 @@ import {
   SUBMISSION_SUMMARY_MAX,
 } from '../ledger/delivery.ts'
 import type { KnowledgeReport } from '../ledger/worker-report.ts'
+import { DOC_FIELD_MAX_BYTES } from './schema.ts'
 import {
   containsSheetSecret,
   containsSpecSecret,
@@ -46,6 +47,8 @@ export interface SheetInput {
   idempotency_key?: string | undefined
   /** 用了哪几条知识、有什么问题。 */
   knowledge?: KnowledgeReport | undefined
+  /** 自报的模型：长短由请求的格式核过，这里只查密钥。 */
+  model?: string | undefined
 }
 
 export interface NormalizeOptions {
@@ -133,7 +136,8 @@ function checkField(
   if (containsSpecSecret(name, registered)) {
     return secret('这个字段的名字疑似含有密钥，暂时不能填写，请联系任务负责人')
   }
-  if (spec.type !== 'text') {
+  // 长文和短文本一样是自由文字：入账时遮蔽，不整份拒收。
+  if (spec.type !== 'text' && spec.type !== 'doc') {
     const hit = structuredSecret(value, registered)
     if (hit !== null) return hit
   }
@@ -144,6 +148,14 @@ function checkField(
       const n = charCount(value)
       if (n > spec.max_length) return invalid(`不能超过 ${spec.max_length} 字（现在 ${n} 字）`)
       return { kind: 'filled', value: { name, type: 'text', text: value } }
+    }
+    case 'doc': {
+      if (typeof value !== 'string') return invalid('应填写文本')
+      if (value.trim().length === 0) return { kind: 'empty' }
+      const n = Buffer.byteLength(value, 'utf8')
+      if (n > DOC_FIELD_MAX_BYTES)
+        return invalid(`不能超过 ${DOC_FIELD_MAX_BYTES} 字节（现在 ${n} 字节）`)
+      return { kind: 'filled', value: { name, type: 'doc', doc: value } }
     }
     case 'choice': {
       if (typeof value !== 'string') return invalid('应从可选项里选一个')
@@ -344,6 +356,16 @@ export function normalizeSheet(
     })
   }
 
+  if (input.model !== undefined && containsSheetSecret(input.model, registered)) {
+    problems.push({
+      target: 'sheet',
+      field: null,
+      label: '模型',
+      code: 'secret_suspected',
+      message: '写的模型疑似含有密钥，请只写模型的名字',
+    })
+  }
+
   const { knowledge, problems: knowledgeProblems } = normalizeKnowledge(input.knowledge, registered)
   problems.push(...knowledgeProblems)
 
@@ -351,6 +373,7 @@ export function normalizeSheet(
     summary: input.summary,
     fields,
     ...(knowledge === undefined ? {} : { knowledge }),
+    ...(input.model === undefined ? {} : { model: input.model }),
   }
   const tooLarge = sheetSizeProblem(sheet)
   if (tooLarge !== null) problems.push(tooLarge)

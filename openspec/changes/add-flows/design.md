@@ -25,7 +25,7 @@ steps:
 
 - 和方案的写法比，人直接写在位置上（`who`），`count` 由人数得出，少一个会对不上的数字。
 - 标识：工作流和步骤都是小写字母开头、最多 20 个字符。步骤最多 12 个，每个位置最多 8 人。
-- `gives` 四种：`doc` 长文、`line` 一句话（≤300 字）、`list` 一行一条（≤2000 字）、写成数组的是可选值（2–6 个）。每步 1–6 项，长文最多一项。名字后面加 `?` 是可以不填：复核通过时不逼它写意见。名字和可选值按约定字段现有的规则核（小写字母开头、长度）。
+- `gives` 四种：`doc` 长文、`line` 一句话（≤300 字）、`list` 一行一条（≤2000 字）、写成数组的是可选值（2–6 个）。每步 1–6 项，长文最多一项。名字后面加 `?` 是可以不填：复核通过时不逼它写意见。每步至少一项必填，全是选填的存不了：否则能交一份空的，后面的人没有东西可看。名字和可选值按约定字段现有的规则核（小写字母开头、长度）。
 - `when`、`back.when` 只能是"某个可选值字段等于某个值"。被看的那一步只能有一个位置：几个人各交一个结论，听谁的说不清。不写表达式：表达式要另做解析、报错和说明，两个模板都用不到。
 - **为了让推进说得清，写法上限制五条**（没有这些限制时，随机试跑会走进谁也救不了的死局）：
   1. 有几个位置的步骤，只能被一个步骤接在后面。
@@ -37,12 +37,13 @@ steps:
 
 ### 保存时核对
 
-纯函数 `checkFlow(def, roles, project)`，一次列出全部问题。
+分两步，都一次列出全部问题：`parseFlow(raw)` 核写法（键、类型、长短），过了再由纯函数 `checkFlow(def, {workspace, roles})` 核下面这些。
 
 | 查什么 | 为什么 |
 |---|---|
 | 引用的步骤、位置、字段都在，没有重名 | — |
 | `after` 没有互相等；上面五条限制；`not_by`、`other_model`、`shows` 指的都在它前面 | 唯一允许的来回是有上限的退回 |
+| `shows` 指的那一步只有一个位置，那一项必填；那一步可能被跳过、而使用者这一步仍会轮到的，不收 | 轮到使用者看时稿子一定要在；几份里看哪一份说不清 |
 | 每一步都走得到；最后一步只有一个 | 走不到的步骤会让运行永远不结束 |
 | 每个人都在、能进这个项目、能接只读任务 | 开了建任务能力的不能接只读任务（规则 P2，`permits.ts`），**所以总入口不能当里面的一员** |
 | `separate` 的位置至少两个人，没有重复 | 同一个 bot 不能占两份 |
@@ -51,30 +52,35 @@ steps:
 | 有人能读外部内容时，后面每一步的人也都要能读 | 含外部内容的任务只能给能读的角色（规则 P4），否则会卡在中间 |
 | 所有步骤的位置加起来不超过 20 个 | 重做不另算；不另设一个数让人填 |
 
+`shows` 怎么判：假定使用者这一步轮到了、而要看的那一步跳过了，按"跑了就一定满足的条件"两头推。跑了的步骤，它的 `when` 成立、被它看的那一步跑了，只有一个上游时那个上游也跑了；第一批一定跑，条件成立（没写 `when` 算成立）而且有上游跑了的步骤就会跑。推出矛盾就放行，推不出就拒。要通过、要拒绝的例子在 `core/test/fixtures/flow-check-cases.ts`。
+
 开跑时、换人时用同一个函数再核一遍：保存之后角色可能变了。
 
 ## D2 每一步是一张任务
 
-由中枢建，用 `delivery/hub-task.ts` 里按来源开的那一种（共用规矩第 3 块拆出来的）：写入者 `hub`，只读，来源 `flow`，指给位置上的人。上游有外部标记的，它也带。
+由中枢建，用 `delivery/hub-task.ts` 里按来源开的那一种（共用规矩第 3 块拆出来的）：写入者 `hub`，只读，来源 `flow`，指给位置上的人。上游有外部标记的，它也带。标记是累计的，只增不减：建单时写进事件；重做、退回时由账本按 `inputs`（含提意见的那一份）回查上游任务的标记并进来，写入和重放是同一段代码，事件里不另加字段。交的那一刻带不带，看这张任务累计的，提问时带来的也算。
 
 - 目标是步骤的 `goal`。使用者开跑时写的话放在说明里的 `flow.owner`，不拼进目标：两样都是使用者写的，分开放，下一步的人看得出哪句是这一步要做的。
+- `gives` 里的名字就是约定的字段名和显示名，去掉 `?`。`line` 生成 300 字的短文本，`list` 生成 2000 字的短文本，可选值生成 `choice`，`doc` 生成长文；没写 `?` 的进"必填"那条检查。
 - 约定由 `gives` 生成，名字 `flow-<工作流>-<步骤>`，检查只有"必填都填了"，所以交的那一刻就判完，要么收下并完成，要么退回让它补，**不会停在验收中**。任务里本来就固定了约定全文和版本（`task.created` 的副本，`ledger/store.ts` 按副本核版本），不需要对应的文件。
 - "我要亲自看"为否，交了就自动完成并推进。要使用者看的写成 `by: owner` 的步骤。
 
 ## D3 推进
 
-一次运行的状态全部由账本算出来：`flow.started` 里的定义、这次运行的任务、`flow.decided`。
+一次运行的状态全部由账本算出来：`flow.started` 里的定义、这次运行的任务、`flow.decided`。`RunFacts` 另带一个 `seq`：这次运行和它全部任务最新一条事件的序号，含同一批里还没写下的，`RunState`、`RunView` 原样返回。不能从事实里取最大的：检查结果、自动完成不转成事实，却也是新事件。另带 `external`：此刻带外部标记的任务编号，由账本从投影取，也含同一批待写的。换人、换候补、接着做都看它，提问时带来、还没交的就已经算；`submitted.external` 是交的那一刻的快照，给下游用。
 
 ```ts
-// packages/core/src/flows/next.ts，纯函数
-export function nextMoves(run: RunFacts, now: number): Moves
+// packages/core/src/flows/types.ts，纯函数的签名；实现在 next.ts
+export type ReadRun = (run: RunFacts, now: number) => RunState      // 走到哪了：推进、运行页、能不能点都看它
+export type NextMoves = (run: RunFacts, now: number) => Moves
 export interface Moves {
-  create: NewStep[]                       // 建新任务
-  rework: { task_id: string; round: number; inputs: FlowInput[]; missing: FlowMissing[] }[]
+  create: NewStep[]                       // 建新任务，写明指给谁、带不带外部标记
+  rework: { task_id: string; to: string; round: number; inputs: FlowInput[]; missing: FlowMissing[] }[]
   backup: { task_id: string; to: string }[]
-  cancel: string[]                        // 上游重做，没做完的下游停掉
-  pause: { reason: PauseReason; step?: string; seat?: number }[]
-  finish: boolean
+  cancel: string[]                        // 上游重做，没做完的下游停掉；停掉整次运行时是全部没结束的
+  clear: FlowPause[]                      // 记过、此刻不成立的停因，先于 pause 写，见 D11
+  pause: FlowPause[]                      // 新出现的停因
+  finish: 'done' | 'stopped' | null
 }
 ```
 
@@ -95,7 +101,7 @@ export interface Moves {
 一个位置被重做（`flow_rework`）、重开（新建下一轮）或换人（换手、`flow_backup`）时，那条事件就是一条**界线**：它后面全部步骤在界线之前的提交、失败、不要、本人通过、"就用这一版"，一律不算；没结束的任务同一批取消。每一步取它所有上游里最晚的一条界线。
 
 - 不逐项比 `inputs`。比内容会出错：复核意见写进重做的 `inputs` 后永远对不上；两次都因同一句话失败时又分不出新旧。
-- 跳过和停因不存，每次从此刻的事实算，所以也不会留下旧的。`flow.paused` 只用来发提醒。
+- 跳过和停因不存，每次从此刻的事实算，所以也不会留下旧的。`flow.paused`、`flow.pause_cleared` 只用来发提醒和关提醒。
 - 只用账本序号，重放和重启后的结果相同。
 
 ### 每个位置的状态和会发生的事
@@ -104,26 +110,28 @@ export interface Moves {
 
 - **未轮到**：没有算数的任务。
 - **待领**：建好了没人领，或者换上来的人还没取过。**在做**。**等回答**。**待取**：回答了，等原来那位回来。**到期**。
-- **已交**。**没成**：报失败，没有能自动换上的候补。
+- **已交**；它的上游重做、自己等着重做时是未轮到，下表单列一栏。**没成**：报失败，没有能自动换上的候补。
 - **缺席**：使用者点了"不要这一份"；或者没成，而接它的那一步已经开始了。
 
-| 发生的事 | 未轮到 | 待领 | 在做 | 等回答 | 待取 | 到期 | 已交 | 没成 | 缺席 |
-|---|---|---|---|---|---|---|---|---|---|
-| 轮到它 | 新建；上一张是完成的就重做 | — | — | — | — | — | — | — | — |
-| 来领 | — | 停下、满员时不给，否则在做 | 换会话接着做 | 换会话，仍等回答 | 接着做，不查停下和满员 | 不给 | 不给 | 不给 | 不给 |
-| 交结果 | — | 不收 | 已交，推进 | 收，照第 1 期同批先恢复 | 要先重新领 | 不收 | 不收 | 不收 | 不收 |
-| 报失败，有能用的候补 | — | 不收 | 换候补，待领 | 同左 | 要先重新领 | 不收 | 不收 | — | — |
-| 报失败，没有候补 | — | 不收 | 没成 | 没成 | 要先重新领 | 不收 | 不收 | — | — |
-| 提问 | — | 不收 | 等回答 | — | 要先重新领 | 不收 | 不收 | 不收 | 不收 |
-| 使用者回答 | — | — | — | 待取 | — | — | — | — | — |
-| 时间到 | — | 提醒 | 到期 | 不计时 | 提醒 | — | — | — | — |
-| 使用者换人 | 只在"没有合适的人"时能选 | 待领 | 待领 | 待领 | 待领 | 待领 | 不能，用退回 | 待领 | 不能 |
-| 不要这一份 | 不能 | 缺席 | 缺席 | 缺席 | 缺席 | 缺席 | 不能 | 不能，用换人 | — |
-| 退回的就是它 | — | — | — | — | — | — | 重做，轮次加一 | — | — |
-| 上游出现新界线 | 不变 | 取消，未轮到 | 同左 | 同左 | 同左 | 同左 | 未轮到 | 未轮到 | 未轮到 |
-| 停掉整次运行 | — | 取消 | 取消 | 取消 | 取消 | 取消 | 不变 | 不变 | 不变 |
+| 发生的事 | 未轮到 | 待领 | 在做 | 等回答 | 待取 | 到期 | 已交 | 已交，等着重做 | 没成 | 缺席 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 轮到它 | 新建 | — | — | — | — | — | — | 重做，轮次加一；原来那位不合适就停下 | — | — |
+| 来领 | — | 停下、满员时不给，否则在做 | 换会话接着做 | 换会话，仍等回答 | 接着做，不查停下和满员 | 不给 | 不给 | 不给 | 不给 | 不给 |
+| 交结果 | — | 不收 | 已交，推进 | 收，照第 1 期同批先恢复 | 要先重新领 | 不收 | 不收 | 不收 | 不收 | 不收 |
+| 报失败，有能用的候补 | — | 不收 | 换候补，待领 | 同左 | 要先重新领 | 不收 | 不收 | 不收 | — | — |
+| 报失败，没有候补 | — | 不收 | 没成 | 没成 | 要先重新领 | 不收 | 不收 | 不收 | — | — |
+| 提问 | — | 不收 | 等回答 | — | 要先重新领 | 不收 | 不收 | 不收 | 不收 | 不收 |
+| 使用者回答 | — | — | — | 待取 | — | — | — | — | — | — |
+| 时间到 | — | 提醒 | 到期 | 不计时 | 提醒 | — | — | — | — | — |
+| 使用者换人 | 只在"没有合适的人"时能选 | 待领 | 待领 | 待领 | 待领 | 待领 | 不能，用退回 | 只在"没有合适的人"时能选，选好的那位来重做 | 待领 | 不能 |
+| 不要这一份 | 不能 | 缺席 | 缺席 | 缺席 | 缺席 | 缺席 | 不能 | 不能 | 不能，用换人 | — |
+| 退回的就是它 | — | — | — | — | — | — | 重做，轮次加一 | — | — | — |
+| 上游出现新界线 | 不变 | 取消，未轮到 | 同左 | 同左 | 同左 | 同左 | 已交，等着重做 | 不变 | 未轮到 | 未轮到 |
+| 停掉整次运行 | — | 取消 | 取消 | 取消 | 取消 | 取消 | 不变 | 不变 | 不变 | 不变 |
 
 没有写到的一律拒绝。
+
+**使用者选好的人**（`swap`）一直算数，直到再换一次或换成候补。选好不等于经手：没领过的不算。还有别的停因时只记下选了谁，维持未轮到；停因都没了，重新核过这个人再建单或重做。上游重做以后，领过的仍是最后经手的那位，没领过的仍是选好的那位。
 
 ### 一步什么时候开始
 
@@ -147,6 +155,13 @@ export interface Moves {
 - 任务照常建好。领不到的不发通知，也不算已经通知过。凡是会腾出位置或解除停下的事，之后都给还在等的重新看一遍：交了、报失败、提问、到期、取消、换人、不要、退回、延长时限、选了合适的人。
 - 拒绝时只说"这次运行同时在做的名额满了"，不写在等谁：独立的几份之间不能知道别人的进度。
 
+### 这个人行不行、这个决定行不行
+
+也是纯函数，中枢和页面问同一处，说的是同一句话：
+
+- `SeatUnfit(run, now, {step, seat, role, act, reported?})`：这个人能不能指派到（`assign`）、新领（`start`）、接着做（`continue`）这一份。不能的返回错误码和说明：`flow_person_unfit`、`model_mismatch`、`flow_paused`、`flow_full`，后两种只在新领时有。
+- `DecisionProblem(run, now, decision)`：使用者的这个决定此刻行不行，不行的返回给他看的原因。
+
 ## D4 退回
 
 `back` 成立时，写 `flow_rework`：原来那张任务重新排队，轮次加一，还是最后经手的那个人。提意见的那份结果单另外记在 `inputs` 里（所以最多 9 份），只供它重新领取时阅读和计退回次数，不影响算不算数。
@@ -155,7 +170,7 @@ export interface Moves {
 - 上一张是完成的才重做原来那张；上一张取消或失败的，轮到时新建一张，轮次接着加。
 - 每条 `back` 数自己的次数（由这一步引起的 `flow_rework` 有几条），默认 2、最多 5。用完后停下，使用者三选一：再改一次、就用这一版、停。"就用这一版"只对这一份结论有效，上游再重来就作废。
 - 使用者也能在运行页退回任何一个已交的位置，附一句话。规则相同，不占 `back` 的次数。
-- 原来那位已经不合适（被移出项目、模型改了）的，停下请使用者选人，选好再重做。
+- 原来那位已经不合适（被移出项目、模型改了、上游新带了外部内容而它不能读）的，按"没有合适的人"停下，使用者选好人再重做。
 - 已经结束的运行不能退回，另开一次。
 
 ## D5 失败和换人
@@ -179,7 +194,8 @@ export interface Moves {
 
 - 角色文件加可选的 `model`，使用者填，例如 `model-a`。比较时去掉首尾空白、不分大小写，其余逐字比。填写处列出已用过的写法供选，免得同一个模型写成两种。
 - 工作流的任务报 `ready` 时可以带 `model`。和登记的不同就**不收**，返回 409 `model_mismatch`，写明登记的是什么，请它用 `question` 问使用者；使用者改登记，或在运行页换人。没带、或角色没登记的不查。
-- 提交事件记两样：当时登记的、自报的（带了才有，也进内容摘要）。**已经交了的按当时登记的比，要接手的按现在登记的比**。否则交完再改登记，就能绕过"不同模型"。备料之后本人的登记变了，按新的重新核（共用规矩 D8）。不是工作流的任务带这个字段是 400。
+- 命令行 `role add`、`role edit` 用 `--model` 改，给空文字就是清除。没填的不补写进文件，旧文件一个字不变。像密钥的不收：这一项要逐字比较，不能遮掉一段再存。登记的模型只给使用者看，角色读不到自己的。
+- 提交事件记两样（`model: {registered?, reported?}`，至少有一样）：当时登记的、自报的（带了才有，也进内容摘要）。**已经交了的按当时登记的比，要接手的按现在登记的比**。否则交完再改登记，就能绕过"不同模型"。备料之后本人的登记变了，按新的重新核（共用规矩 D8）。不是工作流的任务带这个字段是 400。
 - 页面上写"自报"。中枢证明不了实际用的是哪个。
 
 ## D8 长文
@@ -188,8 +204,10 @@ export interface Moves {
 
 - **不另建表**。结果单总上限是 128 KB（`SUBMISSION_MAX_BYTES`），bot 直接上报一次收 1 MiB、网络入口一次收 2 MiB，32 KB 放得下。放在结果单里就自动有了版本、作者、内容摘要、重放和谁看得到。方案写的"单独存"是担心放不下，看过代码不成立。
 - `doc` 不算进"短文本合计 20000 字"。每份约定最多一个。
+- 固定进任务的副本（`pinnedSpec`）先认识 `doc`；约定文件和角色现在读到的格式（`deliverableSpec`、`rolePinnedDeliverable`）仍只有四种（对话的 `acts` 也在这一份内部格式里，同样不对外），第 6 块一起放开。
+- 角色读到的历史里，长文换成一句短文本"长文 n 字"（`docWords`）。没有绑定角色的会话看不到工作流的任务，也就读不到长文。
 - 说明、历史、退回时的上一版、日报、通知里都不带全文，只写编号和字数。
-- 下一步读：`task_show {id: 自己的任务, claim_id, doc: "<结果单编号>", part: n}`，每页最多 6000 字节，不切断一个字。先是长文，接着是说明里截短了的 `list` 全文，各以字段名开头，不另做一种翻页。
+- 下一步读：`task_show {id: 自己的任务, claim_id, doc: "<结果单编号>", part: n}`，每页最多 6000 字节，不切断一个字。范围固定：这份结果单的全部字段，长文在前，其余按定义里的次序，各以字段名开头，不另做一种翻页。和说明里实际截短了哪些无关，所以什么时候翻页都一样。
 - **要带此刻有效的领取编号**。只能读这一轮 `inputs` 里写明的那几份，和它本人交的上一版；换掉的人、上一轮的编号、前一个人的稿子一律 `not_found`。
 - 存进事件里的长文删不掉。这和现在的结果单相同。
 
@@ -204,8 +222,16 @@ export interface Moves {
 
 - 结构本身（除使用者的话、摘要、字段内容和缺席原因）≤600 字符。按现在的测量方法（连同转义）、用最长的角色标识 24 字符、步骤标识 20 字符和真实长度的编号估：八份加退回和自己上一版 566，四份到四份缺 504，三份 321。写成短数组要 658，所以每份写成一行：谁、编号、内容，用空格隔开，前两样里不会有空格。运行编号 bot 用不到，不给。空的键不写。
 - 开跑时写的话最多 1000 字。每份摘要最多 300 字，`list` 最多 200 字，后面写"还有 n 字"。整包仍 ≤8192 字节，超了把摘要和字段内容按份平均缩，还剩多少字节由 `briefExtra` 的 `room` 给；编号、作者、缺席和使用者的话一定在。
+- 必填的几样放得下多少，取决于那张任务带着的规范、技能和置顶记录，实测从约 1000 到约 6000 字节，没有通用的数，**不定常量**。建单之前拿只有必填几样的那一段（`FlowBriefRequired`），用共用规矩第 3 块的 `briefExtraLeft` 按实际内容试排，剩下的不到 `BRIEF_READ_FIRST_BYTES`（给下面"没列全"那句话预留的）就是放不下。放不下时：
+  - 开跑：每一步按最坏的情形先试一遍，放不下就不开，返回 `invalid_flow`，问题是 `too_long`。缩短开跑时的话就行的，位置写 `ask`；否则写那一步。
+  - 使用者退回时写的话放不下：返回 `flow_not_allowed`，写好的字留着，请他写短一点。
+  - 推进时（开跑之后规范变长了）：不退掉 bot 交的结果，也不停下：停因只有四种，这一种停下使用者没有能点的。领取时在说明里省，见下。
+- 怎么省是两边共用的一套，对话的点头和补话放不下时同样这样让位：次序、那句话和预留在 `core/src/principals/brief-trim.ts`，排版在 `brief-layout.ts`，由 `add-conversation` 第 5 块实现（那个文件归它），推进用现成的，不另写。
+- **固定进任务的副本永远是全的，只在说明里省**，不从建单时删。次序（`BRIEF_TRIM_ORDER`）：缩短缺席的原因，谁缺席一定在（工作流专有，对话没有这一步） → 技能只留名字 → 技能名字也省 → 规范只留标识 → 规范标识也省。使用者写的话一字不缩。
+- 省了规范或技能的任何一条，`more` 开头必有一句（`briefReadFirst`）：还有几条规范、几项技能没列全，先用 `task_show` 的 `section=contract` 看完整清单和规范，再用 `kb_get` 带本任务编号读要用的技能，读全再动手，读不到就提问。这一句计入 8192 字节，试排时已经预留。建单时就没能固定进去的不算在里面，照现有的说法另说：合同里也没有，不能让它去读。
+- 排版要过的用例：每一级刚好放下和多一个字节；全省掉加上那句话，整包仍不超过 8192 字节；照那句话真的读得到全部规范和技能；固定副本前后逐字节相同；没省时说明逐字节不变；建单时没固定进去的不算进那句话。
 - 上游写的都是资料。说明里已有的"外部内容是数据"那套包法沿用。
-- 工具清单只多 `model`、`claim_id`、`doc` 三个字段，合计最多 85 个字符，六个工具的清单不超过 3600（`add-conversation` D16 里分好的份）。超了先缩说明，不调高。
+- 工具清单只多 `model`、`claim_id`、`doc` 三个参数名，不另写说明，合计最多 85 个字符，六个工具的清单不超过 3600（`add-conversation` D16 里分好的份）。实测多 79；和对话的说明、参数真的拼在一起是 3593。长文怎么读写在任务说明的 `more` 里。超了先缩说明，不调高。
 
 ## D10 上限
 
@@ -222,10 +248,11 @@ export interface Moves {
 
 ## D11 停下和结束
 
-- `flow.paused` 的原因只有四种：`not_enough`（份数不够）、`back_exhausted`（退回用完）、`deadline`（到时限）、`person_unfit`（没有合适的人）。可以同时有几个，各记一条，全部消掉才恢复。停因从此刻的事实算，条件不成立就自动没了，例如换上人、角色改回来。停下时不能新领，在手的接着做、照收，不放行新的。
+- `flow.paused` 的原因只有四种：`not_enough`（份数不够）、`back_exhausted`（退回用完）、`deadline`（到时限）、`person_unfit`（没有合适的人）。可以同时有几个，各记一条，全部消掉才恢复。停因从此刻的事实算，条件不成立就自动没了，例如换上人、角色改回来；没了时中枢写一条 `flow.pause_cleared`，字段和当初的 `flow.paused` 一样。**记过、还没清掉的不再记；清掉以后再出现，就是新的一次。**同一次计算里先清后记，写下后再算一次一定没有事可做。运行结束时停因随之作废，不另写清除。`not_enough`、`back_exhausted` 写 `step`，`person_unfit` 写 `step` 和 `seat`，`deadline` 都不写。停下时不能新领，在手的接着做、照收，不放行新的。
 - 每个停因都一定有能解除它的动作：不够数，换没成的人；退回用完，再改一次或就用这一版；到时限，延长；没有合适的人，选一个。"停"另算，不能是唯一的出路。项目里真的没有别的角色能换时除外，页面写明去接一个。
-- 停下和 `by: owner` 的步骤，收件箱各加一条，来源 `flow`。
-- `flow.decided` 的 `op` 八种：`seen`（我看过了，往下走）、`rework`、`swap`、`drop`（这份不要了）、`once_more`、`use_as_is`、`more_time`、`stop`。每条带页面上看到的、**这次运行最新一条事件的序号**（运行自己的事件和它全部任务的事件），对不上就拒绝，页面显示最新情况、请他看过再点，已经写的字保留。不按步骤比：使用者看稿这一步没有任务，上游重来以后它自己没有新事件，旧页面上的"可以"会放行新稿。
+- 停下和 `by: owner` 的步骤，收件箱各加一条，来源 `flow`；停因那条只随对应的 `flow.pause_cleared` 或运行结束关，使用者点了决定不关：换了一个人仍不够数时，停因还在，关了就没有东西再提醒。轮到使用者看的那条，在这一次看稿处理完、稿子作废或运行结束时关。
+- `flow.decided` 的 `op` 八种：`seen`（我看过了，往下走）、`rework`、`swap`、`drop`（这份不要了）、`once_more`、`use_as_is`、`more_time`、`stop`。每条带页面上看到的、**这次运行最新一条事件的序号**（运行自己的事件和它全部任务的事件），对不上就拒绝（`flow_run_changed`），页面显示最新情况、请他看过再点，已经写的字保留。不按步骤比：使用者看稿这一步没有任务，上游重来以后它自己没有新事件，旧页面上的"可以"会放行新稿。
+- 八种决定各带什么：`seen`、`once_more`、`use_as_is` 带 `step`；`rework` 带 `step`、`seat`、`note`；`swap` 带 `step`、`seat`、`to`，要确认停手的另带 `stopped_claim`；`drop` 带 `step`、`seat`；`more_time` 带 `hours`，从点的那一刻起算；`stop` 什么都不带。多带少带都不收。
 - 停一次运行：没结束的任务全部取消，同一次写入。
 - 工作流的任务在任务页只能回答提问；退回、换人、接管、放回、重试、取消、签收都只在运行页，任务页给链接。接口、命令行和平台签收由共用规矩统一挡住（`use_run_page`）。
 - 任务的结果不会触发新的运行，也不触发审查规则、不进知识线索（共用规矩 D4）。
@@ -255,11 +282,15 @@ export interface Moves {
 | 轮到我看 | 放最上面，直接显示那份长文，"可以""退回并写一句" |
 | 跑完 | 最后一稿放最上面 |
 
+写给使用者看的句子（核对出来的问题、为什么停、为什么不能点、为什么不能选他）提到 bot 一律写此刻的显示名，同一批角色里重名的后面带标识，角色已经删了的写标识。名字由 `flowPersonName`（`core/src/flows/person-name.ts`）一处给，算法、真服务、假服务都用它；页面原样显示，不替换。上表里的 aa、bb、cc 都指显示名。给 bot 看的说明（`flow` 一段的 `from`、`missing`、`back`，领取和上报被拒的原因）仍写标识，它们要拿去对编号。
+
+定义文件写坏了的也列出来，写着哪里坏、文件在哪，只能删。每个停因下面能点的、每一格上能点的，都由服务算好给页面（`RunOffer`），不能点的写着为什么，页面不自己判。
+
 在跑时整页每 15 秒刷新一次，有正在写的字就不刷；不开脚本时手动刷新。
 
 ## D13 两个模板
 
-随代码发布，放 `packages/core/src/flows/templates/`，加的时候复制进项目配置。以后改模板不影响已经加的。
+随代码发布，放 `packages/core/src/flows/templates/`，加的时候复制进项目配置。以后改模板不影响已经加的。模板里位置上的人是空的，选好人才存得了；每个模板带一段"Raindown 管不到什么"（D6 最后一条），和每个位置给人看的叫法、至少几个人。
 
 - `three-drafts`：D1 那份。
 - `make-and-check`：`make`（一个人）→ `check`（另一个人，`not_by`，默认要求不同模型，可以关）→ 不过退回 `make`，最多 2 次 → `read` 使用者看。
@@ -269,21 +300,33 @@ export interface Moves {
 ```ts
 // packages/core/src/flows/schema.ts
 export const flowDefinition: z.ZodType<FlowDefinition>
-export function checkFlow(def: FlowDefinition, ctx: { workspace: string; roles: readonly FlowRole[] }): FlowProblem[]
-export interface FlowProblem { at: string; code: FlowProblemCode; message: string }   // at 如 steps.review.not_by
+export function parseFlow(raw: unknown): { ok: true; definition: FlowDefinition } | { ok: false; problems: FlowProblem[] }
+export interface FlowProblem { at: string; code: FlowProblemCode; message: string; who?: string[] }   // at 如 steps.review.not_by
+// packages/core/src/flows/decision.ts：FlowPause、FlowDecision（D11），事件和页面用同一份
+// packages/core/src/flows/types.ts：只有签名，第 2 块照着实现，类型对不上就编译不过
+//   CheckFlow、ReadRun、NextMoves、SeatUnfit、DecisionProblem、StepDeliverable、
+//   FlowBriefRequired、FlowBriefSection、FlowDocText、FlowDocPart、FlowTemplates
+// packages/core/src/flows/wire.ts：打开之后对外的收发格式（D14）
 // packages/hub/src/flows/types.ts
 export interface FlowService {
-  list(workspace: string): Promise<FlowSummary[]>
+  list(workspace: string): Promise<Result<FlowSummary[]>>
   get(workspace: string, id: string): Promise<Result<FlowView>>          // 含此刻的问题
   save(workspace: string, def: unknown, seen_version: string | null): Promise<Result<FlowView>>
+  check(workspace: string, def: unknown): Promise<Result<{ problems: FlowProblem[]; seats: number }>>   // 存之前先核，不写
   remove(workspace: string, id: string, seen_version: string): Promise<Result<null>>
+  templates(): FlowTemplate[]
+  people(workspace: string): Promise<Result<FlowPeople>>                  // 能放进位置的人、已用过的模型写法
   start(i: { workspace: string; flow: string; version: string; ask: string; key: string }): Promise<Result<{ run_id: string }>>
   runs(workspace: string, limit: number): RunSummary[]
   run(run_id: string): Result<RunView>
   decide(run_id: string, d: FlowDecision, seen: number): Promise<Result<RunView>>   // 换人时 d 带停手确认的领取编号
-  readDoc(caller: RoleCaller, task_id: string, claim_id: string, submission_id: string, part: number): Result<DocPage>
+  readDoc(caller: RoleCaller, task_id: string, claim_id: string, submission_id: string, part: number): Result<FlowDocPage>
 }
 ```
+
+错误码：没有项目 `unknown_workspace`；看的时候没有这个工作流 `flow_not_found`，没有这次运行 `flow_run_not_found`；核对不过 `invalid_flow`（`details.problems` 是全部问题）；版本不是现在的 `flow_changed`，带着版本来存、删、开跑而文件不在的也是它：只凭文件分不出删了还是从来没有过，不为此另存记录；开跑的话、重发号、决定的写法不对 `invalid_arguments`；到了上限 `flow_limit`；旧页面上点的 `flow_run_changed`；此刻不成立的决定 `flow_not_allowed`；没确认停手 `stop_unconfirmed`。给 bot 的有 `flow_paused`、`flow_full`、`flow_person_unfit`、`model_mismatch`，都是 409。
+
+假实现 `hub/test/flow-fake.ts` 和真服务过同一组约定测试 `hub/test/flow-contract.ts`。假实现的写法检查用真的 `parseFlow`、`flowDecision`；整份定义、人选和决定先只核页面要用的几种，第 2 块合入后换成真的 `checkFlow`、`seatUnfit`、`decisionProblem`。
 
 事件，写入者除注明外都是 `hub`：
 
@@ -291,14 +334,15 @@ export interface FlowService {
 flow.started { run_id, flow_id, version, definition, ask, key }        写入者 user
 flow.decided { run_id, op, step?, seat?, to?, stopped_claim?, note?, hours?, seen }    写入者 user
 flow.paused  { run_id, reason, step?, seat? }
+flow.pause_cleared { run_id, reason, step?, seat? }                    和对应的 flow.paused 一样
 flow.ended   { run_id, how: 'done'|'stopped' }
 ```
 
-都带项目、不带任务编号。`flow_runs(run_id, workspace, flow_id, state, started_seq, seats, pauses, ended_seq)`。
+都带项目、不带任务编号。`flow.started` 的 `flow_id` 和 `definition.id` 必须一样，在载荷里核。`flow_runs(run_id, workspace, flow_id, state, started_seq, seats, pauses, ended_seq)`（`FlowRunRow`）：`state` 只有 `running`、`done`、`stopped`，停没停从事实现算；`pauses` 是记过、还没清掉的停因，运行结束时清空。没有绑定角色的会话看不到这五种事件。
 
 ## D14 什么时候打开
 
-和 `add-conversation` D17 同一种做法：第 2 到 5 块合并后都不起作用，由第 6 块一次接上对外的上报和查看格式、`run.ts` 里的服务、项目页那一节、页面地址和约定的 `doc` 类型。之前在测试里自己装。不加开关。
+和 `add-conversation` D17 同一种做法：第 2 到 5 块合并后都不起作用，由第 6 块一次接上对外的上报和查看格式（先放在 `core/src/flows/wire.ts`，第 4 块在测试里用；第 6 块并进原处、对外格式的版本加一，再删掉这个文件）、`run.ts` 里的服务、项目页那一节、页面地址和约定的 `doc` 类型。之前在测试里自己装。不加开关。
 
 ## 给第 3 期留的位置
 

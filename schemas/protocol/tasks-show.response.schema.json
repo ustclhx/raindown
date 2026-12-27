@@ -361,9 +361,42 @@
                                       "max_items"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                        "description": "结果单字段名"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 60,
+                                        "description": "表单上显示的字段名，1–60 字"
+                                      },
+                                      "help": {
+                                        "default": "",
+                                        "description": "填写提示，不超过 200 字；缺省为空",
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "type": {
+                                        "type": "string",
+                                        "const": "doc"
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "label",
+                                      "help",
+                                      "type"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ],
-                                "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                                "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索、doc 长文（最多 32768 字节）"
                               },
                               "description": "结果单字段，0–20 个，名字不重复"
                             },
@@ -1495,9 +1528,42 @@
                                       "max_items"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                        "description": "结果单字段名"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 60,
+                                        "description": "表单上显示的字段名，1–60 字"
+                                      },
+                                      "help": {
+                                        "default": "",
+                                        "description": "填写提示，不超过 200 字；缺省为空",
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "type": {
+                                        "type": "string",
+                                        "const": "doc"
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "label",
+                                      "help",
+                                      "type"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ],
-                                "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                                "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索、doc 长文（最多 32768 字节）"
                               },
                               "description": "结果单字段，0–20 个，名字不重复"
                             },
@@ -2772,9 +2838,42 @@
                                                 "max_items"
                                               ],
                                               "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "name": {
+                                                  "type": "string",
+                                                  "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                                  "description": "结果单字段名"
+                                                },
+                                                "label": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 60,
+                                                  "description": "表单上显示的字段名，1–60 字"
+                                                },
+                                                "help": {
+                                                  "default": "",
+                                                  "description": "填写提示，不超过 200 字；缺省为空",
+                                                  "type": "string",
+                                                  "maxLength": 200
+                                                },
+                                                "type": {
+                                                  "type": "string",
+                                                  "const": "doc"
+                                                }
+                                              },
+                                              "required": [
+                                                "name",
+                                                "label",
+                                                "help",
+                                                "type"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           ],
-                                          "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                                          "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索、doc 长文（最多 32768 字节）"
                                         },
                                         "description": "结果单字段，0–20 个，名字不重复"
                                       },
@@ -4187,6 +4286,29 @@
                                         "refs"
                                       ],
                                       "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                          "description": "结果单字段名"
+                                        },
+                                        "type": {
+                                          "type": "string",
+                                          "const": "doc"
+                                        },
+                                        "doc": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "type",
+                                        "doc"
+                                      ],
+                                      "additionalProperties": false
                                     }
                                   ],
                                   "description": "规范化后的结果单字段"
@@ -4361,6 +4483,25 @@
                                 "description": "交的时候看到了哪一条补话；补过话才有，进内容摘要",
                                 "type": "string",
                                 "pattern": "^n-[0-9a-f]{16}$"
+                              },
+                              "model": {
+                                "type": "object",
+                                "properties": {
+                                  "registered": {
+                                    "description": "交的那一刻角色文件里登记的",
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60
+                                  },
+                                  "reported": {
+                                    "description": "bot 自报的，中枢核实不了",
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "description": "交的时候用的是什么模型：登记的、自报的"
                               },
                               "provenance": {
                                 "type": "object",
@@ -12464,6 +12605,1102 @@
                         ],
                         "additionalProperties": false,
                         "title": "chat.deleted"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "账本序号，单调递增"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "flow.started"
+                          },
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                            "description": "workspace 标识，形如 ws/<id>"
+                          },
+                          "actor": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                          },
+                          "payload": {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "flow_id": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "工作流或步骤的标识"
+                              },
+                              "version": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{16}$",
+                                "description": "工作流的哪一版：文件原文的 SHA-256 前 16 位"
+                              },
+                              "definition": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "工作流或步骤的标识"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "description": "名字，1–40 个字",
+                                    "minLength": 1,
+                                    "maxLength": 40
+                                  },
+                                  "use_when": {
+                                    "type": "string",
+                                    "description": "什么时候用，1–200 个字",
+                                    "minLength": 1,
+                                    "maxLength": 200
+                                  },
+                                  "places": {
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                      "description": "工作流或步骤的标识"
+                                    },
+                                    "additionalProperties": {
+                                      "type": "object",
+                                      "properties": {
+                                        "who": {
+                                          "minItems": 1,
+                                          "maxItems": 8,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                            "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                                          },
+                                          "description": "这个位置上是谁，1–8 个；几个人就是几份",
+                                          "uniqueItems": true
+                                        },
+                                        "backup": {
+                                          "minItems": 1,
+                                          "maxItems": 8,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                            "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                                          },
+                                          "description": "报失败时依次换上的候补",
+                                          "uniqueItems": true
+                                        },
+                                        "different_models": {
+                                          "description": "几个人的模型要各不相同",
+                                          "type": "boolean",
+                                          "const": true
+                                        }
+                                      },
+                                      "required": [
+                                        "who"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "description": "有哪些位置，每个位置上是谁",
+                                    "maxProperties": 12
+                                  },
+                                  "limits": {
+                                    "default": {
+                                      "hours": 24,
+                                      "parallel": 4
+                                    },
+                                    "type": "object",
+                                    "properties": {
+                                      "hours": {
+                                        "default": 24,
+                                        "description": "跑到几小时停下来问，1–168",
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 168
+                                      },
+                                      "parallel": {
+                                        "default": 4,
+                                        "description": "同时做几份，1–8",
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 8
+                                      }
+                                    },
+                                    "required": [
+                                      "hours",
+                                      "parallel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "steps": {
+                                    "minItems": 1,
+                                    "maxItems": 12,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                          "description": "工作流或步骤的标识"
+                                        },
+                                        "by": {
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                          "description": "哪个位置来做；写 owner 是使用者来看"
+                                        },
+                                        "goal": {
+                                          "type": "string",
+                                          "description": "做什么，1–300 个字",
+                                          "minLength": 1,
+                                          "maxLength": 300
+                                        },
+                                        "gives": {
+                                          "type": "object",
+                                          "propertyNames": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9_]{0,39}\\??$"
+                                          },
+                                          "additionalProperties": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "enum": [
+                                                  "doc",
+                                                  "line",
+                                                  "list"
+                                                ]
+                                              },
+                                              {
+                                                "minItems": 2,
+                                                "maxItems": 6,
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 100
+                                                }
+                                              }
+                                            ],
+                                            "description": "doc 长文、line 一句话（≤300 字）、list 一行一条（≤2000 字）、写成数组的是可选值（2–6 个）"
+                                          },
+                                          "description": "要交什么：名字后面加 ? 是可以不填，至少一项必填",
+                                          "maxProperties": 6
+                                        },
+                                        "after": {
+                                          "minItems": 1,
+                                          "maxItems": 12,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                            "description": "工作流或步骤的标识"
+                                          },
+                                          "description": "在哪几步之后；不写就是第一批",
+                                          "uniqueItems": true
+                                        },
+                                        "at_least": {
+                                          "description": "前面几份里最少要到几份；不写是全部",
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 8
+                                        },
+                                        "separate": {
+                                          "description": "几份之间互相看不到",
+                                          "type": "boolean",
+                                          "const": true
+                                        },
+                                        "not_by": {
+                                          "minItems": 1,
+                                          "maxItems": 12,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                            "description": "工作流或步骤的标识"
+                                          },
+                                          "description": "不能和这几步是同一个 bot",
+                                          "uniqueItems": true
+                                        },
+                                        "other_model": {
+                                          "minItems": 1,
+                                          "maxItems": 12,
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                            "description": "工作流或步骤的标识"
+                                          },
+                                          "description": "不能和这几步是同一个模型",
+                                          "uniqueItems": true
+                                        },
+                                        "when": {
+                                          "type": "object",
+                                          "propertyNames": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9-]{0,19}\\.[a-z][a-z0-9_]{0,39}$"
+                                          },
+                                          "additionalProperties": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 100
+                                          },
+                                          "description": "前面某一步交了这个值才做，例如 {review.verdict: ok}",
+                                          "minProperties": 1,
+                                          "maxProperties": 1
+                                        },
+                                        "back": {
+                                          "description": "交了哪个值就退回前面那一步重做",
+                                          "type": "object",
+                                          "properties": {
+                                            "when": {
+                                              "type": "object",
+                                              "propertyNames": {
+                                                "type": "string",
+                                                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                                              },
+                                              "additionalProperties": {
+                                                "type": "string",
+                                                "minLength": 1,
+                                                "maxLength": 100
+                                              },
+                                              "description": "自己交了这个值就退回",
+                                              "minProperties": 1,
+                                              "maxProperties": 1
+                                            },
+                                            "max": {
+                                              "default": 2,
+                                              "description": "最多退几次，1–5，缺省 2",
+                                              "type": "integer",
+                                              "minimum": 1,
+                                              "maximum": 5
+                                            }
+                                          },
+                                          "required": [
+                                            "when",
+                                            "max"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "shows": {
+                                          "description": "使用者看的是哪一步交的哪一项",
+                                          "type": "string",
+                                          "pattern": "^[a-z][a-z0-9-]{0,19}\\.[a-z][a-z0-9_]{0,39}$"
+                                        },
+                                        "each": {
+                                          "description": "还不支持",
+                                          "not": {}
+                                        },
+                                        "every": {
+                                          "description": "还不支持",
+                                          "not": {}
+                                        },
+                                        "expect": {
+                                          "description": "还不支持",
+                                          "not": {}
+                                        },
+                                        "links": {
+                                          "description": "还不支持",
+                                          "not": {}
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "by"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "description": "有哪些步骤，先后由 after 决定"
+                                  },
+                                  "each": {
+                                    "description": "还不支持",
+                                    "not": {}
+                                  },
+                                  "every": {
+                                    "description": "还不支持",
+                                    "not": {}
+                                  },
+                                  "expect": {
+                                    "description": "还不支持",
+                                    "not": {}
+                                  },
+                                  "links": {
+                                    "description": "还不支持",
+                                    "not": {}
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "use_when",
+                                  "places",
+                                  "limits",
+                                  "steps"
+                                ],
+                                "additionalProperties": false,
+                                "title": "工作流",
+                                "description": "开跑那一刻的定义全文；之后改文件不影响这次"
+                              },
+                              "ask": {
+                                "type": "string",
+                                "description": "使用者开跑时写的话，1–1000 个字，每一步的说明里都有",
+                                "minLength": 1,
+                                "maxLength": 1000
+                              },
+                              "key": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200,
+                                "description": "重发号：同一个项目里同号的只开一次"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "flow_id",
+                              "version",
+                              "definition",
+                              "ask",
+                              "key"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "ts",
+                          "type",
+                          "workspace",
+                          "actor",
+                          "payload"
+                        ],
+                        "additionalProperties": false,
+                        "title": "flow.started"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "账本序号，单调递增"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "flow.decided"
+                          },
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                            "description": "workspace 标识，形如 ws/<id>"
+                          },
+                          "actor": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                          },
+                          "payload": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "seen": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991,
+                                    "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                                  },
+                                  "op": {
+                                    "type": "string",
+                                    "const": "seen",
+                                    "description": "使用者看过了，往下走"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "使用者来看的那一步"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "seen",
+                                  "op",
+                                  "step"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "seen": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991,
+                                    "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                                  },
+                                  "op": {
+                                    "type": "string",
+                                    "const": "rework",
+                                    "description": "退回一份已交的"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "工作流或步骤的标识"
+                                  },
+                                  "seat": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 8,
+                                    "description": "这一步的第几个位置，从 1 数"
+                                  },
+                                  "note": {
+                                    "type": "string",
+                                    "description": "使用者退回时写的话，1–300 个字",
+                                    "minLength": 1,
+                                    "maxLength": 300
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "seen",
+                                  "op",
+                                  "step",
+                                  "seat",
+                                  "note"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "seen": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991,
+                                    "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                                  },
+                                  "op": {
+                                    "type": "string",
+                                    "const": "swap",
+                                    "description": "换一个人"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "工作流或步骤的标识"
+                                  },
+                                  "seat": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 8,
+                                    "description": "这一步的第几个位置，从 1 数"
+                                  },
+                                  "to": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                    "description": "换成谁"
+                                  },
+                                  "stopped_claim": {
+                                    "description": "使用者确认已经停手的那条领取；没人领过、或已经报失败的不带",
+                                    "type": "string",
+                                    "pattern": "^c-[0-9a-f]{16}$"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "seen",
+                                  "op",
+                                  "step",
+                                  "seat",
+                                  "to"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "seen": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991,
+                                    "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                                  },
+                                  "op": {
+                                    "type": "string",
+                                    "const": "drop",
+                                    "description": "不要这一份"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "工作流或步骤的标识"
+                                  },
+                                  "seat": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 8,
+                                    "description": "这一步的第几个位置，从 1 数"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "seen",
+                                  "op",
+                                  "step",
+                                  "seat"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "seen": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991,
+                                    "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                                  },
+                                  "op": {
+                                    "type": "string",
+                                    "const": "once_more",
+                                    "description": "退回用完以后，再改一次"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "说要改的那一步"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "seen",
+                                  "op",
+                                  "step"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "seen": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991,
+                                    "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                                  },
+                                  "op": {
+                                    "type": "string",
+                                    "const": "use_as_is",
+                                    "description": "退回用完以后，就用这一版"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "说要改的那一步"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "seen",
+                                  "op",
+                                  "step"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "seen": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991,
+                                    "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                                  },
+                                  "op": {
+                                    "type": "string",
+                                    "const": "more_time",
+                                    "description": "延长时限"
+                                  },
+                                  "hours": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 168,
+                                    "description": "从点的那一刻起再给几小时"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "seen",
+                                  "op",
+                                  "hours"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "seen": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991,
+                                    "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                                  },
+                                  "op": {
+                                    "type": "string",
+                                    "const": "stop",
+                                    "description": "停掉整次运行"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "seen",
+                                  "op"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "ts",
+                          "type",
+                          "workspace",
+                          "actor",
+                          "payload"
+                        ],
+                        "additionalProperties": false,
+                        "title": "flow.decided"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "账本序号，单调递增"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "flow.paused"
+                          },
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                            "description": "workspace 标识，形如 ws/<id>"
+                          },
+                          "actor": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                          },
+                          "payload": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "const": "not_enough",
+                                    "description": "还可能到的份数少于要的"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "凑不够的是哪一步的上游：写要汇合的那一步"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "reason",
+                                  "step"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "const": "back_exhausted",
+                                    "description": "退回的次数用完了"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "说要改的那一步"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "reason",
+                                  "step"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "const": "deadline",
+                                    "description": "到时限了"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "const": "person_unfit",
+                                    "description": "这个位置没有合适的人"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "工作流或步骤的标识"
+                                  },
+                                  "seat": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 8,
+                                    "description": "这一步的第几个位置，从 1 数"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "reason",
+                                  "step",
+                                  "seat"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "description": "出现一处停因：记过、还没清掉的不再记"
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "ts",
+                          "type",
+                          "workspace",
+                          "actor",
+                          "payload"
+                        ],
+                        "additionalProperties": false,
+                        "title": "flow.paused"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "账本序号，单调递增"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "flow.pause_cleared"
+                          },
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                            "description": "workspace 标识，形如 ws/<id>"
+                          },
+                          "actor": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                          },
+                          "payload": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "const": "not_enough",
+                                    "description": "还可能到的份数少于要的"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "凑不够的是哪一步的上游：写要汇合的那一步"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "reason",
+                                  "step"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "const": "back_exhausted",
+                                    "description": "退回的次数用完了"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "说要改的那一步"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "reason",
+                                  "step"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "const": "deadline",
+                                    "description": "到时限了"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "run_id": {
+                                    "type": "string",
+                                    "pattern": "^r-[0-9a-f]{16}$",
+                                    "description": "一次工作流运行的标识，由中枢分配"
+                                  },
+                                  "reason": {
+                                    "type": "string",
+                                    "const": "person_unfit",
+                                    "description": "这个位置没有合适的人"
+                                  },
+                                  "step": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                    "description": "工作流或步骤的标识"
+                                  },
+                                  "seat": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 8,
+                                    "description": "这一步的第几个位置，从 1 数"
+                                  }
+                                },
+                                "required": [
+                                  "run_id",
+                                  "reason",
+                                  "step",
+                                  "seat"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "description": "这处停因没有了，字段和当初记下的那条一样；运行结束时停因随之作废，不另写"
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "ts",
+                          "type",
+                          "workspace",
+                          "actor",
+                          "payload"
+                        ],
+                        "additionalProperties": false,
+                        "title": "flow.pause_cleared"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "seq": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991,
+                            "description": "账本序号，单调递增"
+                          },
+                          "ts": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                            "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "flow.ended"
+                          },
+                          "workspace": {
+                            "type": "string",
+                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                            "description": "workspace 标识，形如 ws/<id>"
+                          },
+                          "actor": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                          },
+                          "payload": {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "how": {
+                                "type": "string",
+                                "enum": [
+                                  "done",
+                                  "stopped"
+                                ],
+                                "description": "done 全部走完；stopped 使用者停掉"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "how"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "seq",
+                          "ts",
+                          "type",
+                          "workspace",
+                          "actor",
+                          "payload"
+                        ],
+                        "additionalProperties": false,
+                        "title": "flow.ended"
                       }
                     ],
                     "title": "Raindown ledger event (read)",
@@ -12832,9 +14069,42 @@
                                       "max_items"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                        "description": "结果单字段名"
+                                      },
+                                      "label": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 60,
+                                        "description": "表单上显示的字段名，1–60 字"
+                                      },
+                                      "help": {
+                                        "default": "",
+                                        "description": "填写提示，不超过 200 字；缺省为空",
+                                        "type": "string",
+                                        "maxLength": 200
+                                      },
+                                      "type": {
+                                        "type": "string",
+                                        "const": "doc"
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "label",
+                                      "help",
+                                      "type"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ],
-                                "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                                "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索、doc 长文（最多 32768 字节）"
                               },
                               "description": "结果单字段，0–20 个，名字不重复"
                             },
@@ -14053,9 +15323,42 @@
                                   "max_items"
                                 ],
                                 "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                    "description": "结果单字段名"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60,
+                                    "description": "表单上显示的字段名，1–60 字"
+                                  },
+                                  "help": {
+                                    "default": "",
+                                    "description": "填写提示，不超过 200 字；缺省为空",
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "const": "doc"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "label",
+                                  "help",
+                                  "type"
+                                ],
+                                "additionalProperties": false
                               }
                             ],
-                            "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                            "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索、doc 长文（最多 32768 字节）"
                           },
                           "description": "结果单字段，0–20 个，名字不重复"
                         },
@@ -15322,9 +16625,42 @@
                                             "max_items"
                                           ],
                                           "additionalProperties": false
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "name": {
+                                              "type": "string",
+                                              "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                              "description": "结果单字段名"
+                                            },
+                                            "label": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 60,
+                                              "description": "表单上显示的字段名，1–60 字"
+                                            },
+                                            "help": {
+                                              "default": "",
+                                              "description": "填写提示，不超过 200 字；缺省为空",
+                                              "type": "string",
+                                              "maxLength": 200
+                                            },
+                                            "type": {
+                                              "type": "string",
+                                              "const": "doc"
+                                            }
+                                          },
+                                          "required": [
+                                            "name",
+                                            "label",
+                                            "help",
+                                            "type"
+                                          ],
+                                          "additionalProperties": false
                                         }
                                       ],
-                                      "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                                      "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索、doc 长文（最多 32768 字节）"
                                     },
                                     "description": "结果单字段，0–20 个，名字不重复"
                                   },
@@ -16737,6 +18073,29 @@
                                     "refs"
                                   ],
                                   "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                      "description": "结果单字段名"
+                                    },
+                                    "type": {
+                                      "type": "string",
+                                      "const": "doc"
+                                    },
+                                    "doc": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "type",
+                                    "doc"
+                                  ],
+                                  "additionalProperties": false
                                 }
                               ],
                               "description": "规范化后的结果单字段"
@@ -16911,6 +18270,25 @@
                             "description": "交的时候看到了哪一条补话；补过话才有，进内容摘要",
                             "type": "string",
                             "pattern": "^n-[0-9a-f]{16}$"
+                          },
+                          "model": {
+                            "type": "object",
+                            "properties": {
+                              "registered": {
+                                "description": "交的那一刻角色文件里登记的",
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 60
+                              },
+                              "reported": {
+                                "description": "bot 自报的，中枢核实不了",
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 60
+                              }
+                            },
+                            "additionalProperties": false,
+                            "description": "交的时候用的是什么模型：登记的、自报的"
                           },
                           "provenance": {
                             "type": "object",
@@ -25014,6 +26392,1102 @@
                     ],
                     "additionalProperties": false,
                     "title": "chat.deleted"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "账本序号，单调递增"
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "flow.started"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "run_id": {
+                            "type": "string",
+                            "pattern": "^r-[0-9a-f]{16}$",
+                            "description": "一次工作流运行的标识，由中枢分配"
+                          },
+                          "flow_id": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                            "description": "工作流或步骤的标识"
+                          },
+                          "version": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{16}$",
+                            "description": "工作流的哪一版：文件原文的 SHA-256 前 16 位"
+                          },
+                          "definition": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "工作流或步骤的标识"
+                              },
+                              "name": {
+                                "type": "string",
+                                "description": "名字，1–40 个字",
+                                "minLength": 1,
+                                "maxLength": 40
+                              },
+                              "use_when": {
+                                "type": "string",
+                                "description": "什么时候用，1–200 个字",
+                                "minLength": 1,
+                                "maxLength": 200
+                              },
+                              "places": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                  "description": "工作流或步骤的标识"
+                                },
+                                "additionalProperties": {
+                                  "type": "object",
+                                  "properties": {
+                                    "who": {
+                                      "minItems": 1,
+                                      "maxItems": 8,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                        "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                                      },
+                                      "description": "这个位置上是谁，1–8 个；几个人就是几份",
+                                      "uniqueItems": true
+                                    },
+                                    "backup": {
+                                      "minItems": 1,
+                                      "maxItems": 8,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                        "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                                      },
+                                      "description": "报失败时依次换上的候补",
+                                      "uniqueItems": true
+                                    },
+                                    "different_models": {
+                                      "description": "几个人的模型要各不相同",
+                                      "type": "boolean",
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "who"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "description": "有哪些位置，每个位置上是谁",
+                                "maxProperties": 12
+                              },
+                              "limits": {
+                                "default": {
+                                  "hours": 24,
+                                  "parallel": 4
+                                },
+                                "type": "object",
+                                "properties": {
+                                  "hours": {
+                                    "default": 24,
+                                    "description": "跑到几小时停下来问，1–168",
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 168
+                                  },
+                                  "parallel": {
+                                    "default": 4,
+                                    "description": "同时做几份，1–8",
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 8
+                                  }
+                                },
+                                "required": [
+                                  "hours",
+                                  "parallel"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "steps": {
+                                "minItems": 1,
+                                "maxItems": 12,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                      "description": "工作流或步骤的标识"
+                                    },
+                                    "by": {
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                      "description": "哪个位置来做；写 owner 是使用者来看"
+                                    },
+                                    "goal": {
+                                      "type": "string",
+                                      "description": "做什么，1–300 个字",
+                                      "minLength": 1,
+                                      "maxLength": 300
+                                    },
+                                    "gives": {
+                                      "type": "object",
+                                      "propertyNames": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9_]{0,39}\\??$"
+                                      },
+                                      "additionalProperties": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "doc",
+                                              "line",
+                                              "list"
+                                            ]
+                                          },
+                                          {
+                                            "minItems": 2,
+                                            "maxItems": 6,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 100
+                                            }
+                                          }
+                                        ],
+                                        "description": "doc 长文、line 一句话（≤300 字）、list 一行一条（≤2000 字）、写成数组的是可选值（2–6 个）"
+                                      },
+                                      "description": "要交什么：名字后面加 ? 是可以不填，至少一项必填",
+                                      "maxProperties": 6
+                                    },
+                                    "after": {
+                                      "minItems": 1,
+                                      "maxItems": 12,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                        "description": "工作流或步骤的标识"
+                                      },
+                                      "description": "在哪几步之后；不写就是第一批",
+                                      "uniqueItems": true
+                                    },
+                                    "at_least": {
+                                      "description": "前面几份里最少要到几份；不写是全部",
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "maximum": 8
+                                    },
+                                    "separate": {
+                                      "description": "几份之间互相看不到",
+                                      "type": "boolean",
+                                      "const": true
+                                    },
+                                    "not_by": {
+                                      "minItems": 1,
+                                      "maxItems": 12,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                        "description": "工作流或步骤的标识"
+                                      },
+                                      "description": "不能和这几步是同一个 bot",
+                                      "uniqueItems": true
+                                    },
+                                    "other_model": {
+                                      "minItems": 1,
+                                      "maxItems": 12,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                        "description": "工作流或步骤的标识"
+                                      },
+                                      "description": "不能和这几步是同一个模型",
+                                      "uniqueItems": true
+                                    },
+                                    "when": {
+                                      "type": "object",
+                                      "propertyNames": {
+                                        "type": "string",
+                                        "pattern": "^[a-z][a-z0-9-]{0,19}\\.[a-z][a-z0-9_]{0,39}$"
+                                      },
+                                      "additionalProperties": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 100
+                                      },
+                                      "description": "前面某一步交了这个值才做，例如 {review.verdict: ok}",
+                                      "minProperties": 1,
+                                      "maxProperties": 1
+                                    },
+                                    "back": {
+                                      "description": "交了哪个值就退回前面那一步重做",
+                                      "type": "object",
+                                      "properties": {
+                                        "when": {
+                                          "type": "object",
+                                          "propertyNames": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                                          },
+                                          "additionalProperties": {
+                                            "type": "string",
+                                            "minLength": 1,
+                                            "maxLength": 100
+                                          },
+                                          "description": "自己交了这个值就退回",
+                                          "minProperties": 1,
+                                          "maxProperties": 1
+                                        },
+                                        "max": {
+                                          "default": 2,
+                                          "description": "最多退几次，1–5，缺省 2",
+                                          "type": "integer",
+                                          "minimum": 1,
+                                          "maximum": 5
+                                        }
+                                      },
+                                      "required": [
+                                        "when",
+                                        "max"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "shows": {
+                                      "description": "使用者看的是哪一步交的哪一项",
+                                      "type": "string",
+                                      "pattern": "^[a-z][a-z0-9-]{0,19}\\.[a-z][a-z0-9_]{0,39}$"
+                                    },
+                                    "each": {
+                                      "description": "还不支持",
+                                      "not": {}
+                                    },
+                                    "every": {
+                                      "description": "还不支持",
+                                      "not": {}
+                                    },
+                                    "expect": {
+                                      "description": "还不支持",
+                                      "not": {}
+                                    },
+                                    "links": {
+                                      "description": "还不支持",
+                                      "not": {}
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "by"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "description": "有哪些步骤，先后由 after 决定"
+                              },
+                              "each": {
+                                "description": "还不支持",
+                                "not": {}
+                              },
+                              "every": {
+                                "description": "还不支持",
+                                "not": {}
+                              },
+                              "expect": {
+                                "description": "还不支持",
+                                "not": {}
+                              },
+                              "links": {
+                                "description": "还不支持",
+                                "not": {}
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "use_when",
+                              "places",
+                              "limits",
+                              "steps"
+                            ],
+                            "additionalProperties": false,
+                            "title": "工作流",
+                            "description": "开跑那一刻的定义全文；之后改文件不影响这次"
+                          },
+                          "ask": {
+                            "type": "string",
+                            "description": "使用者开跑时写的话，1–1000 个字，每一步的说明里都有",
+                            "minLength": 1,
+                            "maxLength": 1000
+                          },
+                          "key": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "description": "重发号：同一个项目里同号的只开一次"
+                          }
+                        },
+                        "required": [
+                          "run_id",
+                          "flow_id",
+                          "version",
+                          "definition",
+                          "ask",
+                          "key"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "workspace",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false,
+                    "title": "flow.started"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "账本序号，单调递增"
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "flow.decided"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                      },
+                      "payload": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "seen": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991,
+                                "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                              },
+                              "op": {
+                                "type": "string",
+                                "const": "seen",
+                                "description": "使用者看过了，往下走"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "使用者来看的那一步"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "seen",
+                              "op",
+                              "step"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "seen": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991,
+                                "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                              },
+                              "op": {
+                                "type": "string",
+                                "const": "rework",
+                                "description": "退回一份已交的"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "工作流或步骤的标识"
+                              },
+                              "seat": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 8,
+                                "description": "这一步的第几个位置，从 1 数"
+                              },
+                              "note": {
+                                "type": "string",
+                                "description": "使用者退回时写的话，1–300 个字",
+                                "minLength": 1,
+                                "maxLength": 300
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "seen",
+                              "op",
+                              "step",
+                              "seat",
+                              "note"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "seen": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991,
+                                "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                              },
+                              "op": {
+                                "type": "string",
+                                "const": "swap",
+                                "description": "换一个人"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "工作流或步骤的标识"
+                              },
+                              "seat": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 8,
+                                "description": "这一步的第几个位置，从 1 数"
+                              },
+                              "to": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                "description": "换成谁"
+                              },
+                              "stopped_claim": {
+                                "description": "使用者确认已经停手的那条领取；没人领过、或已经报失败的不带",
+                                "type": "string",
+                                "pattern": "^c-[0-9a-f]{16}$"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "seen",
+                              "op",
+                              "step",
+                              "seat",
+                              "to"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "seen": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991,
+                                "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                              },
+                              "op": {
+                                "type": "string",
+                                "const": "drop",
+                                "description": "不要这一份"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "工作流或步骤的标识"
+                              },
+                              "seat": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 8,
+                                "description": "这一步的第几个位置，从 1 数"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "seen",
+                              "op",
+                              "step",
+                              "seat"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "seen": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991,
+                                "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                              },
+                              "op": {
+                                "type": "string",
+                                "const": "once_more",
+                                "description": "退回用完以后，再改一次"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "说要改的那一步"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "seen",
+                              "op",
+                              "step"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "seen": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991,
+                                "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                              },
+                              "op": {
+                                "type": "string",
+                                "const": "use_as_is",
+                                "description": "退回用完以后，就用这一版"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "说要改的那一步"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "seen",
+                              "op",
+                              "step"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "seen": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991,
+                                "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                              },
+                              "op": {
+                                "type": "string",
+                                "const": "more_time",
+                                "description": "延长时限"
+                              },
+                              "hours": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 168,
+                                "description": "从点的那一刻起再给几小时"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "seen",
+                              "op",
+                              "hours"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "seen": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991,
+                                "description": "使用者看到的、这次运行最新一条事件的序号（含它的任务的事件），对不上就不收"
+                              },
+                              "op": {
+                                "type": "string",
+                                "const": "stop",
+                                "description": "停掉整次运行"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "seen",
+                              "op"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "workspace",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false,
+                    "title": "flow.decided"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "账本序号，单调递增"
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "flow.paused"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                      },
+                      "payload": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "const": "not_enough",
+                                "description": "还可能到的份数少于要的"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "凑不够的是哪一步的上游：写要汇合的那一步"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "reason",
+                              "step"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "const": "back_exhausted",
+                                "description": "退回的次数用完了"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "说要改的那一步"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "reason",
+                              "step"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "const": "deadline",
+                                "description": "到时限了"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "reason"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "const": "person_unfit",
+                                "description": "这个位置没有合适的人"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "工作流或步骤的标识"
+                              },
+                              "seat": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 8,
+                                "description": "这一步的第几个位置，从 1 数"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "reason",
+                              "step",
+                              "seat"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ],
+                        "description": "出现一处停因：记过、还没清掉的不再记"
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "workspace",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false,
+                    "title": "flow.paused"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "账本序号，单调递增"
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "flow.pause_cleared"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                      },
+                      "payload": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "const": "not_enough",
+                                "description": "还可能到的份数少于要的"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "凑不够的是哪一步的上游：写要汇合的那一步"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "reason",
+                              "step"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "const": "back_exhausted",
+                                "description": "退回的次数用完了"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "说要改的那一步"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "reason",
+                              "step"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "const": "deadline",
+                                "description": "到时限了"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "reason"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "run_id": {
+                                "type": "string",
+                                "pattern": "^r-[0-9a-f]{16}$",
+                                "description": "一次工作流运行的标识，由中枢分配"
+                              },
+                              "reason": {
+                                "type": "string",
+                                "const": "person_unfit",
+                                "description": "这个位置没有合适的人"
+                              },
+                              "step": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                                "description": "工作流或步骤的标识"
+                              },
+                              "seat": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 8,
+                                "description": "这一步的第几个位置，从 1 数"
+                              }
+                            },
+                            "required": [
+                              "run_id",
+                              "reason",
+                              "step",
+                              "seat"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ],
+                        "description": "这处停因没有了，字段和当初记下的那条一样；运行结束时停因随之作废，不另写"
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "workspace",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false,
+                    "title": "flow.pause_cleared"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991,
+                        "description": "账本序号，单调递增"
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "flow.ended"
+                      },
+                      "workspace": {
+                        "type": "string",
+                        "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                        "description": "workspace 标识，形如 ws/<id>"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "run_id": {
+                            "type": "string",
+                            "pattern": "^r-[0-9a-f]{16}$",
+                            "description": "一次工作流运行的标识，由中枢分配"
+                          },
+                          "how": {
+                            "type": "string",
+                            "enum": [
+                              "done",
+                              "stopped"
+                            ],
+                            "description": "done 全部走完；stopped 使用者停掉"
+                          }
+                        },
+                        "required": [
+                          "run_id",
+                          "how"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "workspace",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false,
+                    "title": "flow.ended"
                   }
                 ],
                 "title": "Raindown ledger event (read)",
@@ -25289,9 +27763,42 @@
                                   "max_items"
                                 ],
                                 "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                    "description": "结果单字段名"
+                                  },
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 60,
+                                    "description": "表单上显示的字段名，1–60 字"
+                                  },
+                                  "help": {
+                                    "default": "",
+                                    "description": "填写提示，不超过 200 字；缺省为空",
+                                    "type": "string",
+                                    "maxLength": 200
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "const": "doc"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "label",
+                                  "help",
+                                  "type"
+                                ],
+                                "additionalProperties": false
                               }
                             ],
-                            "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索"
+                            "description": "结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索、doc 长文（最多 32768 字节）"
                           },
                           "description": "结果单字段，0–20 个，名字不重复"
                         },
@@ -25347,6 +27854,23 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "acts": {
+                          "description": "这类活会做哪几种重要动作；写了就要在交结果时写明做了哪几件",
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "publish",
+                              "pay",
+                              "message",
+                              "delete",
+                              "access",
+                              "rules"
+                            ],
+                            "description": "重要动作：publish 发布上线、pay 花钱、message 对外发消息、delete 删数据、access 改权限或密钥、rules 改规范或技能"
+                          }
                         }
                       },
                       "required": [
@@ -25774,6 +28298,29 @@
                                 "name",
                                 "type",
                                 "refs"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string",
+                                  "pattern": "^[a-z][a-z0-9_]{0,39}$",
+                                  "description": "结果单字段名"
+                                },
+                                "type": {
+                                  "type": "string",
+                                  "const": "doc"
+                                },
+                                "doc": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "type",
+                                "doc"
                               ],
                               "additionalProperties": false
                             }

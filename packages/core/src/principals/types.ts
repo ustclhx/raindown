@@ -180,6 +180,22 @@ export const MAX_ACTIVE_MIN = 1
 export const MAX_ACTIVE_MAX = 20
 export const MAX_ACTIVE_DEFAULT = 1
 
+/** 角色用的是什么模型：使用者填的一句话，最多几个字（add-flows D7）。 */
+export const PRINCIPAL_MODEL_MAX = 60
+export const principalModel = z
+  .string()
+  .refine((s) => s.trim() !== '' && codePoints(s) <= PRINCIPAL_MODEL_MAX, {
+    message: `模型要写 1–${PRINCIPAL_MODEL_MAX} 个字`,
+  })
+  .meta({
+    description: `用的是什么模型，1–${PRINCIPAL_MODEL_MAX} 个字；只用来核对工作流里要求的不同模型`,
+    minLength: 1,
+    maxLength: PRINCIPAL_MODEL_MAX,
+  })
+/** 比较两个模型用的写法：去掉首尾空白、不分大小写，其余逐字比。没填的谁也不等于，调用方先看有没有填。 */
+export const modelKey = (model: string): string => model.trim().toLowerCase()
+export const sameModel = (a: string, b: string): boolean => modelKey(a) === modelKey(b)
+
 export const codePoints = (text: string) => [...text].length
 
 export const principalId = z
@@ -562,6 +578,8 @@ export interface Principal {
   claim_minutes: number
   /** 同时最多做几张（1–20）；文件里没写时不带，按 `MAX_ACTIVE_DEFAULT` 算（add-bot-connect D13）。 */
   max_active?: number | undefined
+  /** 用的是什么模型（add-flows D7）；文件里没写时不带。角色自己读不到，也不写进给它的任何返回。 */
+  model?: string | undefined
   /** 叫醒方式（D7）；没有表示自己来。只出现在本人专用的响应里。 */
   wake?: WakeConfig
   /**

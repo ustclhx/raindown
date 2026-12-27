@@ -413,6 +413,8 @@ function deliverableOf(task: BriefTask, selfClosing: boolean): BriefDeliverable[
           ...(f.max === undefined ? {} : { max: f.max }),
           integer: f.integer,
         }
+      case 'doc':
+        return base
       default:
         return { ...base, max_items: f.max_items }
     }
@@ -565,7 +567,8 @@ const SPEC_COVERED = {
   fields: true,
   checks: true,
   observation: true,
-} as const satisfies Record<keyof DeliverableSpec, true>
+  // `acts` 说明里还没有交代，写了的按没放全算；add-conversation 第 5 块排进说明以后登记。
+} as const satisfies Record<Exclude<keyof DeliverableSpec, 'acts'>, true>
 const FIELD_COVERED = {
   name: true,
   label: true,

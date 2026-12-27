@@ -56,10 +56,37 @@ const item = (source: string): EventInput =>
       title: '等你',
     },
   }) as EventInput
+const run_id = `r-${'0'.repeat(15)}1`
+/** 工作流的五种事件（add-flows 1.2），每种一条格式对的。 */
+const FLOW_EVENTS = [
+  {
+    type: 'flow.started',
+    payload: {
+      run_id,
+      flow_id: 'demo-flow',
+      version: '0'.repeat(16),
+      definition: {
+        id: 'demo-flow',
+        name: '写一份',
+        use_when: '要写一份的时候',
+        places: { writer: { who: ['aa'] } },
+        limits: { hours: 24, parallel: 4 },
+        steps: [{ id: 'draft', by: 'writer', goal: '写', gives: { text: 'doc' } }],
+      },
+      ask: '写一份',
+      key: 'k-1',
+    },
+  },
+  { type: 'flow.decided', payload: { run_id, seen: 1, op: 'stop' } },
+  { type: 'flow.paused', payload: { run_id, reason: 'deadline' } },
+  { type: 'flow.pause_cleared', payload: { run_id, reason: 'deadline' } },
+  { type: 'flow.ended', payload: { run_id, how: 'done' } },
+].map((d) => ({ workspace: 'ws/demo', ...d }) as EventInput)
 /** 现在还不收的写法，各带一个报错里要有的词。 */
 const UNSUPPORTED: [EventInput, string][] = [
   [item('chat'), 'chat'],
   [item('flow'), 'flow'],
+  ...FLOW_EVENTS.map((d): [EventInput, string] => [d, d.type]),
 ]
 /** 直接放进事件表，当作更新的版本写下的。 */
 const putRaw = async (path: string, drafts: [EventInput, string][]) => {
@@ -306,29 +333,30 @@ test('没有来源的任务，判定字段一项不多', async () => {
 })
 
 // 三种来源都从 UNOPENED 删掉以后自动启用（add-task-sharing-rules 第 2 块）。
-test.skipIf(
-  UNOPENED.some(([event, path]) => event === 'task.created' && path.startsWith('contract.basis')),
-)('账本里有来源时读得对：任务带此刻的来源和最近领取人，判定字段收窄', async () => {
-  const { store, path, cleanup } = await tempLedger()
-  cleanups.push(cleanup)
-  store.close()
-  await putRaw(path, [
-    [withBasis('t-b0', BASES[0]), 'role:aa'],
-    [withBasis('t-b1', BASES[1]), 'role:demo-bot'],
-    [withBasis('t-b2', flow), 'hub'],
-    [roleClaimDraft('t-b2', 'aa', 1, Date.parse('2026-12-27T01:00:00.000Z')), 'role:aa'],
-  ])
-  const again = await openLedger(path)
-  cleanups.unshift(() => again.close())
-  must(again.rebuild())
-  const vis = (id: string) => again.roleTaskLookup(id)?.task
-  expect(again.getTask('t-b0')).toMatchObject({ basis: BASES[0], last_claimant: null })
-  expect(vis('t-b0')).toMatchObject({ audience: 'holder', last_claimant: null })
-  expect(again.getTask('t-b1')).toMatchObject({ basis: BASES[1], last_claimant: null })
-  expect(vis('t-b1')).not.toHaveProperty('audience')
-  expect(again.getTask('t-b2')).toMatchObject({ basis: flow, last_claimant: 'role:aa' })
-  expect(vis('t-b2')).toMatchObject({ audience: 'holder', last_claimant: 'role:aa' })
-})
+test.skipIf(UNOPENED.some(([event, path]) => event === 'task.created' && path.startsWith('basis')))(
+  '账本里有来源时读得对：任务带此刻的来源和最近领取人，判定字段收窄',
+  async () => {
+    const { store, path, cleanup } = await tempLedger()
+    cleanups.push(cleanup)
+    store.close()
+    await putRaw(path, [
+      [withBasis('t-b0', BASES[0]), 'role:aa'],
+      [withBasis('t-b1', BASES[1]), 'role:demo-bot'],
+      [withBasis('t-b2', flow), 'hub'],
+      [roleClaimDraft('t-b2', 'aa', 1, Date.parse('2026-12-27T01:00:00.000Z')), 'role:aa'],
+    ])
+    const again = await openLedger(path)
+    cleanups.unshift(() => again.close())
+    must(again.rebuild())
+    const vis = (id: string) => again.roleTaskLookup(id)?.task
+    expect(again.getTask('t-b0')).toMatchObject({ basis: BASES[0], last_claimant: null })
+    expect(vis('t-b0')).toMatchObject({ audience: 'holder', last_claimant: null })
+    expect(again.getTask('t-b1')).toMatchObject({ basis: BASES[1], last_claimant: null })
+    expect(vis('t-b1')).not.toHaveProperty('audience')
+    expect(again.getTask('t-b2')).toMatchObject({ basis: flow, last_claimant: 'role:aa' })
+    expect(vis('t-b2')).toMatchObject({ audience: 'holder', last_claimant: 'role:aa' })
+  },
+)
 
 test('缺席原因里的密钥入账前遮掉，两处都管', () => {
   const secret = ['ghp', 'a1B2'.repeat(9)].join('_')

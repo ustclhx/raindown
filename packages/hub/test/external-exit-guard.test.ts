@@ -270,6 +270,10 @@ const MORE_TEXT: Readonly<Record<string, readonly (readonly string[])[]>> = {
 const SHELL: Readonly<Record<string, object>> = {
   'task.created': { contract: { goal: '整理' } },
   'task.submitted': { summary: 'x', fields: [{ name: 'output', type: 'text', text: 'x' }] },
+  'task.submitted fields.*.doc': {
+    summary: 'x',
+    fields: [{ name: 'plan', type: 'doc', doc: 'x' }],
+  },
   'task.failed': { message: 'x' },
   'inbox.item_created': { title: 'x' },
 }
@@ -301,10 +305,13 @@ describe('带标记的事件：载荷里每一处自由文字都换掉', () => {
       'task.blocked approval.detail',
       'task.submitted did.*.target',
       'task.submitted did.*.detail',
+      'task.submitted fields.*.doc',
     ])
       expect(named).toContain(must)
     const leaks = paths.filter(([type, path]) => {
-      const payload = structuredClone(SHELL[type] ?? {}) as Record<string, unknown>
+      const payload = structuredClone(
+        SHELL[`${type} ${path.join('.')}`] ?? SHELL[type] ?? {},
+      ) as Record<string, unknown>
       put(payload, path, MARK)
       const event = eventOf(type, payload)
       expect(JSON.stringify(event)).toContain(MARK)

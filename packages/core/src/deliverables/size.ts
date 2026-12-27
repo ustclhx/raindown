@@ -7,12 +7,13 @@ import { canonicalJson } from './version.ts'
  * 128 KiB 为整体限额。字段各自合法时整体仍可能超限，不保证所有组合都放得下。
  */
 
-/** 结果单的规范 JSON：大小与摘要都按它算。没写 `knowledge` 时与没有这一项之前逐字节相同。 */
+/** 结果单的规范 JSON：大小与摘要都按它算。没写 `knowledge`、`model` 时与没有这一项之前逐字节相同。 */
 export const sheetJson = (sheet: NormalizedSheet): string =>
   canonicalJson({
     summary: sheet.summary,
     fields: sheet.fields,
     ...(sheet.knowledge === undefined ? {} : { knowledge: sheet.knowledge }),
+    ...(sheet.model === undefined ? {} : { model: sheet.model }),
   })
 
 /** 结果单规范 JSON 的 UTF-8 字节数（与摘要用的是同一份规范 JSON）。 */

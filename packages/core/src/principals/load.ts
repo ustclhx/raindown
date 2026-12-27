@@ -127,6 +127,7 @@ export const principalOf = (id: string, file: PrincipalFile): Principal => ({
   reads_external: file.reads_external,
   claim_minutes: file.claim_minutes,
   ...(file.max_active === undefined ? {} : { max_active: file.max_active }),
+  ...(file.model === undefined ? {} : { model: file.model }),
   ...(file.wake === undefined ? {} : { wake: wakeConfigOf(file.wake) }),
   ...(file.automation === undefined ? {} : { automation: structuredClone(file.automation) }),
 })
