@@ -245,6 +245,10 @@ export function createObservationChecks(q: {
         return actorMismatch(`task.created 的 ${field}`, actor, 'hub')
       }
     }
+    // 带外部标记的只能是只读的（add-task-sharing-rules D9）；没有来源的旧任务不管，重放照旧。
+    if (p.basis !== undefined && p.provenance !== undefined && p.readonly !== true) {
+      return invalid('带外部标记的任务必须是只读的')
+    }
     if (p.suggestion !== undefined && actor !== USER_ACTOR) {
       return actorMismatch('task.created 的 suggestion', actor, '使用者本人')
     }

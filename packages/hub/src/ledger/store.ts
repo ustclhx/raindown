@@ -881,6 +881,7 @@ const LEVEL_ORDER = `CASE level ${Object.entries(INBOX_LEVEL_RANK)
  *   `limit: -1` 不截取；
  * - `trial`：`exclude` 不含试单（本人缺省的列表与看板），`only` 只列试单（add-role-claims D6）；
  * - `role`：只留这个角色看得到的（D6：范围内项目的交付任务；试单只留指给它、还没结束的主任务）；
+ * - `unbound`：给没有绑定角色的会话看的，去掉只给经手人看的（add-task-sharing-rules D4）；
  * - `mine`：只留这个角色能领的（待领、没指派或指派给它）与它持有的（有效领取的领取人是它）。
  */
 export type TaskListFilter = Partial<Omit<ListTasksQuery, 'trial' | 'mine'>> & {
@@ -888,6 +889,7 @@ export type TaskListFilter = Partial<Omit<ListTasksQuery, 'trial' | 'mine'>> & {
   exclude_ids?: readonly string[]
   trial?: 'exclude' | 'only'
   role?: { id: string; workspaces: readonly string[] }
+  unbound?: true
   mine?: string
 }
 
@@ -912,6 +914,7 @@ function taskListWhere(filter: TaskListFilter): { clause: string; params: SqlVal
   }
   if (filter.trial === 'exclude') where.push('t.trial_run IS NULL')
   if (filter.trial === 'only') where.push('t.trial_run IS NOT NULL')
+  if (filter.unbound === true) where.push(`(${NOT_HOLDER_ONLY})`)
   if (filter.role !== undefined) {
     // 与 core 的 canSeeTask 同一规则（守卫测试逐条核对两边一致）。
     where.push(
@@ -948,11 +951,13 @@ const LAST_CLAIMANT_IF_BASIS = `CASE WHEN t.basis_kind IS NULL THEN NULL ELSE ${
 const HOLDER_KINDS = taskBasis.options
   .map((o) => o.shape.kind.value)
   .filter((k) => basisRules(k).audience === 'holder')
+/** 不是只给经手人看的；`canUnboundSeeTask` 的 SQL。 */
+const NOT_HOLDER_ONLY = `t.basis_kind IS NULL OR t.basis_kind NOT IN (${HOLDER_KINDS.map((k) => `'${k}'`).join(', ')})`
 /**
  * `canSeeTask` 里"只给现在经手的角色看"那一条的 SQL（add-task-sharing-rules D4）：列表与经验都用它，
  * 参数由 `holderParams` 给。没有来源的任务在第一个条件就结束。
  */
-const HOLDER_CAN_SEE = `(t.basis_kind IS NULL OR t.basis_kind NOT IN (${HOLDER_KINDS.map((k) => `'${k}'`).join(', ')})
+const HOLDER_CAN_SEE = `(${NOT_HOLDER_ONLY}
    OR CASE WHEN t.status = 'queued' THEN t.assignee = ? ELSE ${LAST_CLAIMANT} = ? END)`
 const holderParams = (roleId: string): SqlValue[] => [roleId, roleActor(roleId)]
 
@@ -1592,14 +1597,14 @@ function createStore(
         }
         const byOwner = basisChecks.claimant(taskId, actorId)
         if (byOwner !== null) return byOwner
-        // 自己起的、当场就领走的不带叫醒计划（add-task-sharing-rules D7）。领取人能写这条建单，只会是自己起的。
+        // bot 自己起的、当场就领走的不带叫醒计划（add-task-sharing-rules D7）；别的来源照 D7 的表，不受这一条管。
         if (
           obsBatch?.some(
             (e) =>
               e.type === 'task.created' &&
               e.task_id === taskId &&
-              e.actor === actorId &&
-              e.payload.basis !== undefined &&
+              e.payload.basis?.kind === 'chat' &&
+              e.payload.basis.via === 'self' &&
               e.payload.wake_plan !== undefined,
           )
         ) {

@@ -15,7 +15,7 @@ import { jsonBody, respond } from '../ledger/routes.ts'
 import { exitReaderFrom } from '../principals/caller.ts'
 import { actOnInbox, type InboxActionDeps } from './actions.ts'
 import { ownerOnlyInboxItem, stripOwnerOnly } from './reactor.ts'
-import { readInboxItem } from './read.ts'
+import { readInboxItem, unboundInboxItem } from './read.ts'
 
 export function createInboxRoutes(deps: InboxActionDeps): Hono {
   const app = new Hono()
@@ -43,7 +43,13 @@ export function createInboxRoutes(deps: InboxActionDeps): Hono {
                 ...(parsed.data.workspace ? { workspace: parsed.data.workspace } : {}),
                 limit: -1,
               })
-              .filter((item) => owner || !ownerOnlyInboxItem(item))
+              .flatMap((item) =>
+                owner
+                  ? [item]
+                  : ownerOnlyInboxItem(item)
+                    ? []
+                    : (unboundInboxItem(deps.ledger, item) ?? []),
+              )
               .map((item) => shown(c, exit(c, readInboxItem(deps.ledger, item)))),
           })
         : fail('usage', 'invalid_arguments', '收件箱查询参数不合法'),

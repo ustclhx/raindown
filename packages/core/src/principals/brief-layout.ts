@@ -73,7 +73,12 @@ import {
   sliceDataTexts,
   splitExternalView,
 } from './brief-data.ts'
-import { knownCheckParams, type RoleEventView, reclaimedClaimIds } from './role-events.ts'
+import {
+  knownCheckParams,
+  type RoleEventView,
+  type RolePastFacts,
+  reclaimedClaimIds,
+} from './role-events.ts'
 import { type Principal, roleActor } from './types.ts'
 
 /**
@@ -112,6 +117,8 @@ export interface BriefKnowledgeInput {
 
 export interface BriefLayoutOptions extends TaskBriefOptions {
   knowledge?: BriefKnowledgeInput
+  /** `rolePast` 算好的；`events` 已经去掉过一部分的必须给。 */
+  facts?: RolePastFacts
 }
 
 /** 观察一节（带观察条数的省略数）。 */
@@ -255,12 +262,17 @@ interface PinnedSource {
 type PinnedSources = Partial<Record<keyof TaskBrief['pinned'], PinnedSource>>
 
 /** 置顶区的四个来源（规则同 `brief.ts`：回答只答它之前最近一次卡住；换手关掉收件箱不算回答）。 */
-function pinnedSourcesOf(views: readonly RoleEventView[]): PinnedSources {
+function pinnedSourcesOf(
+  views: readonly RoleEventView[],
+  answersToHidden: ReadonlySet<number> = new Set(),
+): PinnedSources {
   const answered = new Set<number>()
   let lastBlocked: ViewOf<'task.blocked'> | null = null
   for (const v of views) {
     if (v.type === 'task.blocked') lastBlocked = v
-    if (v.type === 'task.replied' && lastBlocked !== null) answered.add(lastBlocked.seq)
+    // 答的是没给它看的提问，不能算到它自己以前那一问上。
+    if (v.type === 'task.replied' && lastBlocked !== null && !answersToHidden.has(v.seq))
+      answered.add(lastBlocked.seq)
   }
   const at = (v: RoleEventView, text: string): PinnedSource => ({
     seq: v.seq,
@@ -720,8 +732,8 @@ export function layoutTaskBrief(
 ): Result<TaskBrief> {
   const selfClosing = isSelfClosing(task, events)
   const knowledge = task.contract.trial ? {} : (options.knowledge ?? {})
-  const rawViews = roleVisibleEvents(task.id, events)
-  const reclaimed = reclaimedClaimIds(events)
+  const reclaimed = options.facts?.reclaimed ?? reclaimedClaimIds(events)
+  const rawViews = roleVisibleEvents(task.id, events, reclaimed)
   const eventTexts: DataText[] = []
   const views = rawViews.map((v) => {
     const split = splitExternalView(v, principal.reads_external)
@@ -765,7 +777,7 @@ export function layoutTaskBrief(
           items: skillsPacked.items.map((it) => ({ ...it, description: '' })),
         }
 
-  const sources = pinnedSourcesOf(views)
+  const sources = pinnedSourcesOf(views, options.facts?.answers_to_hidden)
   const shellOf = (pinned: TaskBrief['pinned']) =>
     briefShell({
       head: {

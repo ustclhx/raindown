@@ -9,7 +9,7 @@ import {
 import type { LedgerStore } from '../ledger/store.ts'
 import type { TaskService } from '../ledger/tasks.ts'
 import { holdSourceSeq, ownerOnlyInboxItem } from './reactor.ts'
-import { readInboxItem } from './read.ts'
+import { readInboxItem, unboundInboxItem } from './read.ts'
 
 export interface InboxActionDeps {
   ledger: LedgerStore
@@ -32,8 +32,11 @@ export async function actOnInbox(
     return fail('usage', 'invalid_arguments', '条目 id 不合法')
   }
   const item = ledger.getInboxItem(id)
-  // 成效条目只给本人（add-decision-outcomes D8）：别的身份按不存在处理。
-  if (!item || (actor !== 'user' && ownerOnlyInboxItem(item))) {
+  // 成效条目只给本人（add-decision-outcomes D8），说的是它看不到的任务的也一样：别的身份按不存在处理。
+  if (
+    !item ||
+    (actor !== 'user' && (ownerOnlyInboxItem(item) || unboundInboxItem(ledger, item) === null))
+  ) {
     return fail('failure', 'not_found', '收件箱条目不存在')
   }
   if (actor !== 'user' && item.created_by !== actor) {

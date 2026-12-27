@@ -55,6 +55,8 @@ export interface KbRoutesDeps {
 interface Read<O> {
   result: Result<O>
   onReturn?: ((confirmed: Principal) => void) | null
+  /** 按任务读的：最后一次等待结束后再核一次此刻看不看得到，看不到就给这个（与不存在相同）。 */
+  gone?: (confirmed: Principal) => Result<never> | null
 }
 
 /** 请求体字节上限（先看 Content-Length，再边读边计数）：最长的合法请求也远小于它。 */
@@ -105,9 +107,11 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
       if (!principal) return errorResponse(c, 'scope_denied', 'kb 读取路由只接受角色凭据')
       const input = await parseBody(c, schema)
       if (!input.ok) return respond(c, input, output)
-      const { result, onReturn } = await run(input.data, principal)
+      const { result, onReturn, gone } = await run(input.data, principal)
       const confirmed = await confirmRoleRead(c, principal)
       if (confirmed.ok) {
+        const lost = gone?.(confirmed.data)
+        if (lost) return respond(c, lost, output)
         onReturn?.(confirmed.data)
         return respond(c, result, output)
       }
@@ -118,7 +122,7 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
         return respond(c, fail('failure', 'unauthorized', '未授权'), output)
       const reread = await run(input.data, fresh.data.principal)
       const again = await confirmRoleRead(c, fresh.data.principal)
-      return respond(c, again.ok ? reread.result : again, output)
+      return respond(c, again.ok ? (reread.gone?.(again.data) ?? reread.result) : again, output)
     }
   }
 
@@ -182,8 +186,13 @@ export function createKbRoutes(deps: KbRoutesDeps): Hono {
         return { result: entry.ok ? ok(withOutcomes(entry.data)) : entry }
       }
       const pins = pinnedSkills(input.task, principal)
-      if (pins === null) return { result: fail('failure', 'not_found', `未找到条目：${input.id}`) }
-      return { result: await getPinnedSkillEntry(deps.home, pins, input.id, reader) }
+      const missing = fail('failure', 'not_found', `未找到条目：${input.id}`)
+      if (pins === null) return { result: missing }
+      const { task } = input
+      return {
+        result: await getPinnedSkillEntry(deps.home, pins, input.id, reader),
+        gone: (confirmed) => (pinnedSkills(task, confirmed) === null ? missing : null),
+      }
     }),
   )
   return app

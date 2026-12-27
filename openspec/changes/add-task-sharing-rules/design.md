@@ -76,12 +76,14 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 | 地方 | 现在 | 要改 |
 |---|---|---|
 | `canSeeTask`（`core/src/principals/visibility.ts:67`） | 只看项目和试单 | 加上面的判断。详情、历史、领取、上报、`held`、叫醒、父任务、知识和建议里引用的任务都调它，跟着变 |
+| 没有绑定角色、也不是本人的会话（降级身份、普通绑定） | 所有任务都读得到 | 它不是经手人，只给经手人看的一律看不到，判断是 `canSeeTask` 旁边的 `canUnboundSeeTask`。列表在分页之前排除；详情各分段、取消按不存在；事件流的补发和实时、收件箱、日报条目里提到它的那几行都去掉（`hub/src/ledger/unbound.ts`）。普通任务照旧 |
+| 读到一半换手 | 只复核角色和凭据 | 说明、历史、合同、按任务读固定的技能，最后一次等待结束后再判一次任务，看不到按不存在返回 |
 | 列表查询 `taskListWhere`（`hub/src/ledger/store.ts`） | 同一规则另写了一份 SQL | 同改，守卫测试逐条对照 |
 | 经验 `roleExperienceRows`（`hub/src/ledger/store.ts`）和 `roleExperienceOf`（`hub/src/ledger/tasks.ts`） | 先取最近几条，再只判项目 | 在 SQL 截取之前过滤，否则看不到的几条会把看得到的挤掉 |
 | 交了结果触发的审查 `fireDelivered`（`hub/src/automation/index.ts`） | 只排除试单和自动化开的 | 只给经手人看的任务一律不触发。它会把任务编号和结果编号写进一张同项目都看得到的新任务。即时和重启补算都走这个函数 |
 | 自动知识线索（`hub/src/kb/signals.ts`、`missed.ts`） | 从最近的任务里找 | 排除只给经手人看的任务 |
 
-`past` 为 `own` 时，历史、合同和说明里，别的角色写的提问、结果单、失败原因都不给，只给它自己写的、使用者写的和中枢写的。过滤放在 `core/src/principals/role-events.ts` 一处，现在它默认带结果单的全部字段。
+`past` 为 `own` 时，历史、合同和说明里，别的角色写的提问、结果单、失败原因都不给，只给它自己写的、使用者写的和中枢写的。过滤放在 `core/src/principals/role-events.ts` 的 `rolePast` 一处，现在它默认带结果单的全部字段。要看过全部事件才认得出的（接手得来的领取编号、本人的答复答的是谁的提问）在过滤之前算好，说明、历史和到期引用共用。本人答复里点选的选项是前一个人写的，换成第几项；本人自己写的照常给。
 
 `flow_rework`、`flow_backup` 两种重新排队不进角色读的历史：第几轮、看哪几份、谁的意见由说明里 `flow` 那一段给。历史的格式因此不变，已经连着的本机会话不用重开。
 
@@ -189,7 +191,7 @@ export type SettleOutcome =
 | 从带标记的话或任务里引过来的 | 带 |
 | 使用者自己打的字 | 不带，粘贴来的中枢分辨不出 |
 
-带标记的内容引出的任务：只读、带来源标记，只能给能读外部内容的角色（现有规则 P2、P3、P4）。为此账本放开两处窄口（`hub/src/ledger/observation-checks.ts` 的 `createdProblem`）：来源是对话时，写入者是角色的 `task.created` 可以带 `readonly` 和 `provenance`。没有来源的照旧只许本人或中枢写。
+带标记的内容引出的任务：只读、带来源标记，只能给能读外部内容的角色（现有规则 P2、P3、P4）。有来源又带标记的，账本要求 `readonly` 为真，缺了或不为真都拒绝。为此账本放开两处窄口（`hub/src/ledger/observation-checks.ts` 的 `createdProblem`）：来源是对话时，写入者是角色的 `task.created` 可以带 `readonly` 和 `provenance`。没有来源的照旧只许本人或中枢写。
 
 ## D10 什么时候打开
 

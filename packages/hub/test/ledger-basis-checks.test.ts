@@ -188,6 +188,25 @@ describe('来源：由头只有一个、写入者对得上', () => {
     put(store, made('t-2', chat('owner'), extra), 'user')
     expect(refused(store, made('t-3', relayed, extra), 'role:demo-bot')).toContain('只读任务')
     expect(refused(store, made('t-3', undefined, extra), 'role:aa')).toContain('只读任务')
+    // 带外部标记的必须只读：没写、写成 false 都不收。
+    const marked: [object, string][] = [
+      [chat('entry'), 'role:bb'],
+      [chat('self'), 'role:aa'],
+      [chat('owner'), 'user'],
+      [flow(), 'hub'],
+    ]
+    for (const [basis, actor] of marked) {
+      expect(refused(store, made('t-4', basis, { provenance }), actor)).toContain('必须是只读的')
+      const loose = store.append(
+        made('t-4', basis, { provenance, readonly: false }) as EventInput,
+        { actor },
+      )
+      expect(loose.ok).toBe(false)
+    }
+    put(store, made('t-6', flow(), { ...extra, provenance }), 'hub')
+    expect(store.taskObservation('t-6')).toMatchObject({ readonly: true, external: provenance })
+    // 没有来源的旧任务不受这条管。
+    put(store, made('t-7', undefined, { provenance }), 'hub')
     put(store, made('t-4', chat('entry'), { ...extra, provenance }), 'role:bb')
     expect(store.taskObservation('t-4')?.external).toMatchObject(provenance)
     expect(refused(store, made('t-5', undefined, { provenance }), 'user')).toContain('provenance')
@@ -206,6 +225,25 @@ describe('叫醒计划', () => {
       '同一批就领走',
     )
     put(store, [made('t-1', chat('self')), take('t-1')], 'role:aa')
+    // 只管自己起的：本人转成的、别处交代的，同批领走也能带。
+    const mine = {
+      type: 'task.claimed',
+      task_id: 't-3',
+      workspace: WS,
+      payload: {
+        claim_id: claimIdOf(++n),
+        claimant: 'user',
+        credential: { kind: 'user' },
+        due_at: null,
+      },
+    }
+    put(store, [made('t-3', chat('owner'), wake), mine as EventInput], 'user')
+    const toEntry = {
+      contract: deliveryContractOf({ workspace: WS, assignee: 'demo-bot' }),
+      wake_plan: plan('demo-bot'),
+    }
+    const entryTakes = roleClaimDraft('t-4', 'demo-bot', ++n, T0 + minutes(60))
+    put(store, [made('t-4', relayed, toEntry), entryTakes], 'role:demo-bot')
     put(store, made('t-2', chat('self'), wake), 'role:aa')
     put(store, take('t-2'), 'role:aa')
     must(store.rebuild())
