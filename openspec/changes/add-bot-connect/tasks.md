@@ -92,14 +92,14 @@ held(role): HeldItem[]                // 正在做、看得见的，不截取；
 
 新建：`hub/src/connect/{store,cimd,oauth-routes,service,index}.ts`、`hub/src/mcp-entry/modern.ts`。改：`hub/src/server/{tokens,auth,run}.ts`、`hub/src/mcp-entry/{route,origin}.ts`、`hub/src/app.ts`、`core/src/ledger/redact.ts`、`packages/mcp/src/{server,http}.ts`、`hub/src/principals/{service,trial}.ts`。对页面只露出 `ConnectService`，对令牌登记表只加"加新撤旧一次写成""这份还在不在"两个函数。登记表的写入队列不能嵌套：在队列里要建角色或试单时，用不再排队的内部函数。
 
-- [ ] 3.1 `store.ts`：`state/role-logins.json` 的严格模式、原子写、0600、数量上限和清理。改地址、申请、授权码、凭据的动作全排在登记表的写入队列里；地址一变，它上面其他没走完的当场删掉（D1）。
-- [ ] 3.2 `cimd.ts`：可用判断、取文档、核对并固定解析结果（D4）。解析和连接都可注入，测试不连外网。
-- [ ] 3.3 `oauth-routes.ts`（开不了头的一律跳到 `connectProblemPath` 的一种原因）：D2 的六个接口、`Host` 与 `Origin` 检查、授权码和回跳地址（D5，拒绝停在本站）、核对码（D6，没输对前不露出申请）、续期轮换与重复使用作废（D7，令牌自带这份登录的随机串，不存用过的）。
-- [ ] 3.4 `service.ts`：`ConnectService`，含 `disconnectAll`（同一次排队里撤销登录的和手填的、清掉没走完的，没有凭据也照清）和 `LoginView.trial_run_id`；`TrialService.start` 收凭据编号；批准建角色；换令牌按 D7 的四步写，试单绑定这份凭据、在发令牌之前建好（D8、D17）。
-- [ ] 3.5 专用地址认证：401 带登录提示，令牌只在自己的地址有效，进程内转发的标记外面伪造不了；`/v1/mcp` 的 401 不变。
-- [ ] 3.6 新版协议三个方法和头部核对；旧版 `initialize` 加服务说明（D10）。本机连接同样带说明。
-- [ ] 3.7 `rda_`、`rdr_` 加进日志遮蔽；授权码、设备码、核对码、令牌不进日志。
-- [ ] 3.8 列出、有效凭据数、撤销用同一个判断认登录签发的凭据；文件位置为空，不拼路径、不去删文件。`raindown role show` 和两个撤销命令都照此显示。
+- [x] 3.1 `store.ts`：`state/role-logins.json` 的严格模式、原子写、0600、数量上限和清理。改地址、申请、授权码、凭据的动作全排在登记表的写入队列里；地址一变，它上面其他没走完的当场删掉（D1）。
+- [x] 3.2 `cimd.ts`：可用判断、取文档、核对并固定解析结果（D4）。解析和连接都可注入，测试不连外网。
+- [x] 3.3 `oauth-routes.ts`（开不了头的一律跳到 `connectProblemPath` 的一种原因）：D2 的六个接口、`Host` 与 `Origin` 检查、授权码和回跳地址（D5，拒绝停在本站）、核对码（D6，没输对前不露出申请）、续期轮换与重复使用作废（D7，令牌自带这份登录的随机串，不存用过的）。
+- [x] 3.4 `service.ts`：`ConnectService`，含 `disconnectAll`（同一次排队里撤销登录的和手填的、清掉没走完的，没有凭据也照清）和 `LoginView.trial_run_id`；`TrialService.start` 收凭据编号；批准建角色；换令牌按 D7 的四步写，试单绑定这份凭据、在发令牌之前建好（D8、D17）。
+- [x] 3.5 专用地址认证：401 带登录提示，令牌只在自己的地址有效，进程内转发的标记外面伪造不了；`/v1/mcp` 的 401 不变。
+- [x] 3.6 新版协议三个方法和头部核对；旧版 `initialize` 加服务说明（D10）。本机连接同样带说明。
+- [x] 3.7 `rda_`、`rdr_` 加进日志遮蔽；授权码、设备码、核对码、令牌不进日志。
+- [x] 3.8 列出、有效凭据数、撤销用同一个判断认登录签发的凭据；文件位置为空，不拼路径、不去删文件。`raindown role show` 和两个撤销命令都照此显示。
 
 验：
 - 用开发包自带的登录客户端走通四种组合：（元数据文档、动态登记）×（新版、旧版）；核对码用自写客户端走通。

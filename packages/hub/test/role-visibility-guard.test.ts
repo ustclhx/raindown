@@ -71,7 +71,7 @@ const SCOPED_CASES: Readonly<Record<string, string>> = {
   'tasks-claim-next':
     '还没做出来：角色一律 409 not_claimable，不读账本、不写账本；做好后只给看得到的任务（第 4 块）',
   'mcp-connect':
-    '现在没有任何专用地址，一律 404，不看凭据；做好后与 mcp 相同，只认在这个地址上登录的令牌（第 3 块）',
+    '只认在这个地址上登录签发的令牌，手填的角色凭据 401；放行之后与 mcp 是同一个处理（connect-hub.test.ts）；不能用的地址一律 404，不看凭据',
   'mcp-connect-stream': '同上，不返回任何数据',
   'data-put':
     '列在写入名单、开了 data_put、来源与能否读外部内容相符的角色写成功；看不到的数据源与不存在逐字节相同（404）、看得到不能写 403 source_not_writable，行数不变（data-put.test.ts）',

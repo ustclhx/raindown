@@ -163,7 +163,7 @@ describe('格式检查（入口自己判，开发包只收到合法的单条消�
         },
       })
     }
-    const cases: [string, Parameters<EntryHub['rpc']>[1], unknown, number, string][] = [
+    const cases: [string, Parameters<EntryHub['rpc']>[1], unknown, number, string | number][] = [
       [
         'text/plain',
         { headers: { 'Content-Type': 'text/plain' } },
@@ -184,7 +184,8 @@ describe('格式检查（入口自己判，开发包只收到合法的单条消�
         { headers: { 'MCP-Protocol-Version': `2099-${mk}` } },
         LIST,
         400,
-        'invalid_arguments',
+        // 规范给版本不认识另定了码（add-bot-connect D10），所以是 JSON-RPC 的错误，没有 ok 字段。
+        -32022,
       ],
     ]
     // 请求头就不对的、声明长度就超限的：请求体一个字节都不读（服务端 bodyUsed）；其余要读了才知道错。
@@ -199,7 +200,9 @@ describe('格式检查（入口自己判，开发包只收到合法的单条消�
       got.push(
         `${what} ${r.status} ${doc.ok} ${doc.error?.code} ${handled} ${internal} ${r.text.includes(mk)} 读体 ${trace[0]?.body_used}`,
       )
-      want.push(`${what} ${status} false ${code} 0 0 false 读体 ${!unread.has(what)}`)
+      want.push(
+        `${what} ${status} ${typeof code === 'number' ? undefined : false} ${code} 0 0 false 读体 ${!unread.has(what)}`,
+      )
       expect([what, trace.length]).toEqual([what, 1])
       if (what === '声明长度 3 MiB') expect(trace[0]?.body_bytes).toBe(0)
       if (what === '分块 3 MiB') {

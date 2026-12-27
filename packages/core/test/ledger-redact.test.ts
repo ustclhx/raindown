@@ -91,6 +91,19 @@ describe('中枢绑定 token 与名单标签', () => {
     expect(HIGH_CONFIDENCE_RULES).toContain('raindown-source-key')
   })
 
+  test('登录换来的访问令牌与续期令牌被替换，命中高置信度规则（add-bot-connect D7）', () => {
+    for (const token of [
+      `${'rd'}a_${randomBytes(32).toString('base64url')}`,
+      `${'rd'}r_${randomBytes(16).toString('base64url')}${randomBytes(32).toString('base64url')}`,
+    ]) {
+      expect(
+        redactSecrets(`token ${token} end`) === 'token [REDACTED:raindown-login-token] end',
+      ).toBe(true)
+      expect(findHighConfidenceSecrets(`x ${token} y`)).toHaveLength(1)
+    }
+    expect(HIGH_CONFIDENCE_RULES).toContain('raindown-login-token')
+  })
+
   test('fhr_ 前缀的角色凭据被替换，命中高置信度规则（add-role-claims D3）', () => {
     const role = `fhr_${randomBytes(32).toString('base64url')}`
     expect(redactSecrets(`token ${role} end`)).toBe('token [REDACTED:raindown-role-credential] end')

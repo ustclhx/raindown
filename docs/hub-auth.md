@@ -12,7 +12,7 @@
 绑定 token、角色凭据与接入密钥的记录保存在登记表 `state/hub-tokens.json`（0600），每条只有：
 `id`（`tok_` + 12 位十六进制）、`actor`、`sha256`（token 的摘要）、`issued_at`、`note`（可选）、
 `last_used_at`、`revoked_at`，角色凭据另有 `role`（角色标识、签发时的类别、代交标记，以及签发时固定的
-"能读外部内容"，没写按否），接入密钥另有 `source`（签发时数据源的标识、项目与来源）。一条记录只能是这三种之一。
+"能读外部内容"，没写按否），登录签发的角色凭据还标着 `login`（没有这一项就是手动签发的），接入密钥另有 `source`（签发时数据源的标识、项目与来源）。一条记录只能是这三种之一。
 接入密钥的明文和角色凭据一样，另存在 `state/credentials/<编号>.token`。
 登记表不存 token 明文。
 角色凭据的明文也只在签发时由中枢返回一次，并保存在数据目录的凭据文件 `state/credentials/<编号>.token`（文件 0600、目录 0700）里；命令行只显示编号和路径。本机角色会话只配这个文件的路径。网络方式每次请求都在 `Authorization: Bearer …` 里带凭据：Claude Code 和 Codex 的两条命令（“先试一单”和“平时干活”）从凭据文件读入环境变量，其他工具按各自的说明配置；把凭据填进配置文件后，那个文件里就有明文，不要提交。别的电脑上的 bot 请用平台的密钥栏，平台、有权限的程序和解密转发的一方都可能接触到凭据。
@@ -195,8 +195,8 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `events`<br>`GET /v1/events` | `200` | `200` | `200` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `mcp`<br>`POST /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
 | `mcp-stream`<br>`GET /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `405 method_not_allowed` | `403 forbidden` | `401 unauthorized` |
-| `mcp-connect`<br>`POST /v1/mcp/:code` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` |
-| `mcp-connect-stream`<br>`GET /v1/mcp/:code` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` |
+| `mcp-connect`<br>`POST /v1/mcp/:code` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` | `403 forbidden` | `401 unauthorized` |
+| `mcp-connect-stream`<br>`GET /v1/mcp/:code` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` | `403 forbidden` | `401 unauthorized` |
 | `data-put`<br>`POST /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `200` | `200` | `401 unauthorized` |
 | `data-query`<br>`GET /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
 | `sources-list`<br>`GET /v1/sources` | `200` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |

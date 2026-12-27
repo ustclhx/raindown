@@ -76,6 +76,12 @@ const RULES: readonly Rule[] = [
   { id: 'raindown-role-credential', confidence: 'high', re: /\bfhr_[A-Za-z0-9_-]{43}/g },
   // 数据源的接入密钥（add-observations-and-triage D4）：明文只在签发时返回一次，另存在本机凭据文件里。
   { id: 'raindown-source-key', confidence: 'high', re: /\bfhk_[A-Za-z0-9_-]{43}/g },
+  // 登录换来的访问令牌与续期令牌（add-bot-connect D7）：只在换的那一次返回，中枢只存摘要。
+  {
+    id: 'raindown-login-token',
+    confidence: 'high',
+    re: /\brd(?:a_[A-Za-z0-9_-]{43}|r_[A-Za-z0-9_-]{65})/g,
+  },
   { id: 'huggingface-token', confidence: 'high', re: /\bhf_[A-Za-z0-9]{30,255}/g },
   { id: 'api-key', confidence: 'high', re: /\bsk-ant-[A-Za-z0-9_-]{20,512}/g },
   // 通用的 sk- 前缀会命中 `sk-learn-…` 这类普通名字，只用于自由文本。

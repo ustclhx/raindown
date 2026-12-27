@@ -39,7 +39,7 @@ export interface ConnectService {
   ): Promise<Result<{ notify: { host: string; url: string } | null }>>
   /**
    * 断开这个角色的全部连接（D1）：在登记表的同一次排队里撤销它的全部凭据（登录的和手填的），清掉绑到它的
-   * 所有地址上没走完的申请、授权码和核对码。角色、任务、地址的绑定都留着。没有凭据时也照样清，不算出错。
+   * 和只给它留的地址上没走完的申请、授权码和核对码。角色、任务、地址的绑定都留着。没有凭据时也照样清，不算出错。
    */
   disconnectAll(role: string): Promise<Result<DisconnectAllOutcome>>
   /** 这个角色登录签发、没有撤销的凭据；因重复使用或太久没用而断开的也在，`ended` 写原因。 */

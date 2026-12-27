@@ -2451,7 +2451,7 @@ export interface EndpointDef {
 /** MCP 网络入口遵循的规范版本与地址（add-bot-access D1）。 */
 export const MCP_SPEC_VERSION = '2025-11-25'
 /**
- * 两个网络入口（`/v1/mcp` 与专用地址）另外要接受的新版规范（add-bot-connect D10，第 3 块接上，现在还只有上面那一版）；
+ * 两个网络入口（`/v1/mcp` 与专用地址）另外要接受的新版规范（add-bot-connect D10）；
  * 本机的标准输入输出只做上面那一版。
  */
 export const MCP_MODERN_SPEC_VERSION = '2026-07-28'
@@ -2460,7 +2460,7 @@ export const MCP_SPEC_URL = `https://modelcontextprotocol.io/specification/${MCP
 /** `envelope: 'mcp'` 的接口导出的模式：只有一条指向 MCP 规范的说明，不描述消息内容。 */
 export const mcpEnvelope = z.unknown().meta({
   title: 'MCP 网络入口',
-  description: `请求与响应是 MCP 规范 ${MCP_SPEC_VERSION} 定义的 JSON-RPC 消息（Streamable HTTP 传输），不用 /v1 的 JSON 信封；消息格式以规范为准：${MCP_SPEC_URL}。/v1/mcp 与专用地址 /v1/mcp/<接入码> 相同；${MCP_MODERN_SPEC_VERSION} 版的写法两处都会支持，现在还没有接上`,
+  description: `请求与响应是 MCP 规范 ${MCP_SPEC_VERSION} 定义的 JSON-RPC 消息（Streamable HTTP 传输），不用 /v1 的 JSON 信封；消息格式以规范为准：${MCP_SPEC_URL}。/v1/mcp 与专用地址 /v1/mcp/<接入码> 相同；${MCP_MODERN_SPEC_VERSION} 版的写法两处也都支持`,
 })
 
 export const ENDPOINT_ROLE_ACCESS = ['deny', 'scoped'] as const
