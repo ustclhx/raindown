@@ -47,7 +47,7 @@ export interface WakeState {
 export function createWakeState(o: {
   /** 状态文件的位置，见 `wakeStatePath`。 */
   path: string
-  ledger: Pick<LedgerStore, 'listTasks' | 'taskRound' | 'eventsAfter'>
+  ledger: Pick<LedgerStore, 'listTasks' | 'taskRound' | 'eventsAfter' | 'chats'>
   logger?: { warn(message: string, detail?: unknown): void } | undefined
 }): WakeState {
   const { path, ledger, logger } = o
@@ -60,14 +60,13 @@ export function createWakeState(o: {
     }
   }
 
-  /** 这条事件是不是某张任务此刻在等的那一轮。 */
+  /** 这条事件是不是某张任务此刻在等的那一轮，或对话里在等的那一轮的编号（add-conversation D14）。 */
   const waiting = (seq: number): boolean => {
     const event = ledger.eventsAfter(seq - 1, {}, 1)[0]
-    return (
-      event?.seq === seq &&
-      event.task_id !== undefined &&
-      ledger.taskRound(event.task_id)?.seq === seq
-    )
+    if (event?.seq !== seq) return false
+    return event.task_id === undefined
+      ? ledger.chats.turns({ state: 'waiting' }).some((t) => t.wait_seq === seq)
+      : ledger.taskRound(event.task_id)?.seq === seq
   }
 
   const save = () => {
@@ -106,6 +105,7 @@ export function createWakeState(o: {
       const round = ledger.taskRound(task.id)
       if (round !== null) sent.add(round.seq)
     }
+    for (const t of ledger.chats.turns({ state: 'waiting' })) sent.add(t.wait_seq)
     save()
   }
 

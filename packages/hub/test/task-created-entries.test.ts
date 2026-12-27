@@ -25,6 +25,11 @@ const REGISTERED: Record<string, { count: number; must?: string; why: string }> 
     must: 'knowledge: i.knowledge',
     why: '中枢开单：数据、定时、审查（HubTaskInput.knowledge 必填）',
   },
+  'hub/src/chat/new-task.ts': {
+    count: 1,
+    must: 'knowledge: fixed.data',
+    why: '从对话起的：使用者转成任务、bot 自己起，总入口派活也用它',
+  },
   'hub/src/principals/trial.ts': { count: 1, why: '试单：不带 knowledge' },
   'hub/src/ui/role-routes.tsx': {
     count: 1,

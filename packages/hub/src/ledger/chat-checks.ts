@@ -24,7 +24,7 @@ type Failure = Result<never> | null
 
 /**
  * 对话的账本核对（add-conversation 2.2–2.4），`store.ts` 已经接好。`structure` 写入与重放共用：只看此前的事实
- * 和事件自己的时间，不读文件、当前配置和时钟；`bound` 是序号上界，按事件表核对时只看它之前的。
+ * 和事件自己带的时间，不读文件、当前配置和时钟；`bound` 是序号上界，按事件表核对时只看它之前的。
  *
  * 一批里的先后：先写做的事（建任务、补话、停），再写 `chat.ended`，最后写重新排队的 `chat.sent`。
  * 谁此刻是总入口账本不知道，只认领取时写下的 `entry`。
@@ -52,6 +52,15 @@ const within = (part: readonly number[], whole: readonly number[]) =>
 const without = (msgs: readonly number[], gone: readonly number[]) =>
   msgs.filter((n) => !gone.includes(n))
 const msgsOf = (done: readonly ChatDone[] | undefined) => (done ?? []).flatMap((d) => d.msgs)
+
+/**
+ * 到没到期按请求到达的时刻判（D2）；没写的是写下那一刻。事件自己的时间照别处一样是写下的时刻，
+ * 回完后的 30 秒从它算（D14）。
+ */
+const arrivalOf = (p: { arrived_at?: string | undefined }, ts: string) =>
+  Date.parse(p.arrived_at ?? ts)
+const arrivalProblem = (p: { arrived_at?: string | undefined }, ts: string): Failure =>
+  arrivalOf(p, ts) > Date.parse(ts) ? invalid('到达的时刻不能在写下之后') : null
 
 /** 从对话来的才有依据的几句；别的来源为 null。 */
 const chatBasis = (basis: TaskBasis | undefined) => (basis?.kind === 'chat' ? basis : null)
@@ -174,18 +183,21 @@ export function createChatChecks(q: {
   function claimed(d: Draft<'chat.claimed'>, ts: string, bound: number): Failure {
     const p = d.payload
     if (d.actor !== roleActor(p.role)) return wrongWriter(d.type, '领取的那个角色', d.actor)
+    const early = arrivalProblem(p, ts)
+    if (early !== null) return early
+    const arrived = arrivalOf(p, ts)
     const cred = q.credentialProblem(d.actor, p.credential)
     if (cred !== null) return invalid(cred)
     const t = openTurn(p)
     if (t === null || t.role !== p.role) return invalid('这一轮不在等这个角色')
-    if (t.state === 'claimed' && Date.parse(ts) >= Date.parse(t.due_at as string))
+    if (t.state === 'claimed' && arrived >= Date.parse(t.due_at as string))
       return invalid('上一次领取已经到期，要先记到期')
     if (turns({ role: p.role, state: 'claimed' }).some((x) => x.turn_id !== t.turn_id))
       return invalid('一个 bot 同时只回一轮')
     // 别的几句可能已经另起一轮在等了，这时换成总入口的一包，新话就没有唯一该并进的一轮。
     if (t.state === 'claimed' && p.entry && !t.entry)
       return invalid('接手普通的一轮，不能换成总入口的那一包')
-    if (Date.parse(p.due_at) <= Date.parse(ts)) return invalid('到期的时刻必须在领取之后')
+    if (Date.parse(p.due_at) <= arrived) return invalid('到期的时刻必须在领取之后')
     const used = q.get(
       `SELECT 1 FROM events WHERE ${CHAT_EVENTS} AND json_extract(payload_json, '$.chat_id') = ?
          AND seq < ? AND type = 'chat.claimed' AND json_extract(payload_json, '$.claim_id') = ?`,
@@ -256,7 +268,9 @@ export function createChatChecks(q: {
     const p = d.payload
     const t = openTurn(p)
     if (t === null) return invalid('这一轮不在了，或已经结束')
-    const due = t.due_at !== null && Date.parse(ts) >= Date.parse(t.due_at)
+    const early = arrivalProblem(p, ts)
+    if (early !== null) return early
+    const due = t.due_at !== null && arrivalOf(p, ts) >= Date.parse(t.due_at)
     if (p.how === 'expired') {
       if (d.actor !== 'hub') return wrongWriter('到期', 'hub', d.actor)
       return t.state === 'claimed' && due ? null : invalid('还没到期')
@@ -327,8 +341,10 @@ export function createChatChecks(q: {
         ? null
         : invalid('总入口补的话，要写明依据哪几句')
     if (role === null) return invalid('依据哪几句只有总入口写')
+    const early = arrivalProblem(basis, ts)
+    if (early !== null) return early
     const t = turns({ chat_id: basis.chat_id, role, state: 'claimed' })[0]
-    if (!t?.entry || Date.parse(ts) >= Date.parse(t.due_at as string))
+    if (!t?.entry || arrivalOf(basis, ts) >= Date.parse(t.due_at as string))
       return invalid('它此刻没有在回这个对话，或者不是总入口的那一包')
     if (!within(basis.msgs, t.msgs)) return invalid('依据的话不在这一轮里')
     const task = createdOf(d.task_id as string, bound)

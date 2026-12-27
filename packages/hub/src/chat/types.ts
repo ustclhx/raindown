@@ -298,6 +298,11 @@ export interface RouteOutcome {
 }
 
 export interface EntryService {
+  /**
+   * 此刻能用的总入口是谁、从对话起的任务用哪份约定；没设、暂停、不合格都是 null。同步现读：领取时写不写成
+   * 总入口的一轮、默认发给谁，都要和写入在同一段里判。
+   */
+  usable(workspace: string): { role: string; deliverable: string } | null
   /** 没设返回 null；不合格的照样返回，`problem` 写原因。 */
   setting(workspace: string): Promise<EntrySetting | null>
   /**
@@ -312,7 +317,8 @@ export interface EntryService {
   /**
    * 先异步读好文件，返回的函数在写入那个同步段里再核一遍，算出要一起写的。
    * 按次序一项项试：前面的派出、补进、停掉以后，后面的还成不成立。任何一项不成立就整批不成立，
-   * 原因和第几项交给总入口（`route_rejected`），什么都没变。
+   * 原因和第几项交给总入口（`route_rejected`），什么都没变。`at` 是写下的时刻；到没到期对话服务已经按到达的
+   * 时刻核过，补进、停掉的依据里由它补上到达的时刻。
    */
   route(
     caller: RoleCaller,

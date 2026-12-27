@@ -2,12 +2,15 @@ import {
   type Caller,
   type ClaimTaskData,
   canSeeTask,
+  chatClaimData,
+  chatClaimRequest,
   claimTaskData,
   createTaskData,
   decideTaskData,
   ENDPOINTS,
   fail,
   handoffTaskData,
+  isTurnId,
   ok,
   type RoleClaimData,
   roleClaimData,
@@ -17,6 +20,7 @@ import {
   taskNotFound,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
+import type { ChatService } from '../chat/types.ts'
 import type { CatalogueReader } from '../ledger/catalogue-brief.ts'
 import type { SampleAccess } from '../ledger/observation-brief.ts'
 import { endpointGuard, exitTaskResult, jsonBody, respond } from '../ledger/routes.ts'
@@ -69,12 +73,11 @@ export function createDeliveryRoutes(
     catalogue?: CatalogueReader
     /** 说明里另加的一段（add-task-sharing-rules D8），也与任务服务用同一个。 */
     briefExtra?: DeliveryHooks['briefExtra']
-    /** 中枢的时钟，与交付服务用同一个；默认系统时钟。 */
-    now?: () => number
+    /** 对话（add-conversation D2）：领到一轮时组包，带轮次编号的领取交给它。没装时都当没有。 */
+    chat?: Pick<ChatService, 'pack' | 'claim'>
   } = {},
 ): Hono {
   const app = new Hono()
-  const now = o.now ?? Date.now
 
   app.post(
     ENDPOINTS['delivery-tasks-create'].path,
@@ -176,8 +179,6 @@ export function createDeliveryRoutes(
 
   // 领下一件（add-bot-connect D13）：只给角色。选哪一张、名额够不够都在交付服务里定。
   app.post(ENDPOINTS['tasks-claim-next'].path, endpointGuard('tasks-claim-next'), async (c) => {
-    // 请求到达的时刻只在这里取一次：读请求体、认角色的时候跨过了到期那一刻，也不改判。
-    const at = now()
     if (c.get('auth')?.kind !== 'role') {
       return respond(c, fail('failure', 'forbidden', '领下一件只给角色凭据'), roleClaimData)
     }
@@ -187,19 +188,50 @@ export function createDeliveryRoutes(
     const fresh = await currentCaller(c)
     if (!fresh.ok) return respond(c, fresh, roleClaimData)
     const caller = fresh.data
-    const r = delivery.claimNext(body.data, { caller, at })
+    const r = delivery.claimNext(body.data, { caller, at: c.get('arrivedAt') })
     if (!r.ok) return respond(c, r, roleClaimData)
     if (r.data.kind === 'none') return respond(c, ok(r.data), roleClaimData)
+    if (r.data.kind === 'turn' && caller.kind === 'role' && o.chat !== undefined) {
+      const { kind: _kind, ...turn } = r.data
+      const seen = chatClaimRequest.safeParse(body.data ?? {}).data?.seen
+      // 组包里等过的，它自己在返回前再核一次；之后到返回没有等待。
+      return respond(c, await o.chat.pack(caller, { ...turn, seen }), chatClaimData)
+    }
     if (r.data.kind === 'turn' || caller.kind !== 'role') {
-      // 只有装了对话的接入点才会给出一轮，那一路在此接上自己的组包。
+      // 接入点给出了一轮，却没装对话：如实报错，不当成领到了任务。
       return respond(c, fail('failure', 'internal_error', '对话还不能从这里领'), roleClaimData)
     }
     return claimedReply(c, caller, r.data)
   })
 
+  /** 带轮次编号再领是接手（add-conversation D2）。编号对不对、是不是它的，都由对话那边同一句说。 */
+  async function claimTurn(c: Context, chat: Pick<ChatService, 'claim'>, id: string) {
+    const body = await jsonBody(c, true)
+    if (!body.ok) return respond(c, body, chatClaimData)
+    const parsed = chatClaimRequest.safeParse(body.data ?? {})
+    if (!parsed.success)
+      return respond(c, fail('usage', 'invalid_arguments', '领取一轮对话只收 seen'), chatClaimData)
+    // 读完请求体之后重新认一次角色。
+    const fresh = await currentCaller(c)
+    if (!fresh.ok) return respond(c, fresh, chatClaimData)
+    if (fresh.data.kind !== 'role') return respond(c, taskNotFound(id), chatClaimData)
+    return respond(
+      c,
+      await chat.claim(fresh.data, {
+        turn_id: id,
+        at: c.get('arrivedAt'),
+        seen: parsed.data.seen,
+      }),
+      chatClaimData,
+    )
+  }
+
   app.post(ENDPOINTS['tasks-claim'].path, endpointGuard('tasks-claim'), async (c) => {
     const auth = c.get('auth')
     const id = c.req.param('id')
+    // 轮次编号在查任务之前分走，不然先得到"没有任务"。
+    if (auth?.kind === 'role' && o.chat !== undefined && isTurnId(id))
+      return claimTurn(c, o.chat, id)
     // 角色：认身份后先一次取出判定信息、判可见，再解析请求体；看不到与不存在走同一个出口（D6）。
     if (auth?.kind === 'role') {
       const found = ledger.roleTaskLookup(id)

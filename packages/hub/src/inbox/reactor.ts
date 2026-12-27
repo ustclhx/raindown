@@ -13,6 +13,7 @@ import {
   type InboxItemView,
   type InboxVia,
   inspectPrincipalsDir,
+  isChatEventType,
   type LedgerEvent,
   PRINCIPAL_FILE_MAX_BYTES,
   parseRoleActor,
@@ -25,6 +26,7 @@ import {
   wakePlanOf,
   withoutReportOutcomes,
 } from '@raindown/core'
+import { chatItemId } from '../chat/expiry.ts'
 import { approvalsOf, waitingApproval } from '../ledger/approvals.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import type { HubLogger } from '../server/maintenance.ts'
@@ -682,9 +684,36 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     for (const [taskId, items] of stale) closePickRounds(taskId, items)
   }
 
+  /**
+   * 没人来取的对话（add-conversation D14）：提醒由 30 秒清扫开，这里只管关。说的那一次等待过去了（取走、结束、
+   * 对话删掉）就关，只看此刻，所以补处理和重启后的核对用的是同一段。
+   */
+  function closeChats() {
+    const waiting = new Set(
+      ledger.chats.turns({ state: 'waiting' }).map((t) => chatItemId(t.turn_id, t.since_seq)),
+    )
+    write(
+      ...ledger
+        .listInboxItems({ source: 'chat', state: 'open', limit: -1 })
+        .filter((item) => !waiting.has(item.id))
+        .map(
+          (item): EventInput => ({
+            type: 'inbox.item_closed',
+            ...(item.workspace === null ? {} : { workspace: item.workspace }),
+            payload: {
+              item_id: item.id,
+              reason: 'resolved',
+              note: '这几句不用再等它来取了，这条提醒自动关闭',
+            },
+          }),
+        ),
+    )
+  }
+
   function handle(e: LedgerEvent) {
     if (e.seq <= done) return
     try {
+      if (isChatEventType(e.type)) closeChats()
       if (pickRoundEndReason(e) !== null && e.task_id !== undefined) {
         closePickRounds(e.task_id, openPicks(e.task_id), e.seq)
       }
@@ -757,6 +786,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   function reconcile() {
     needsReconcile = false
     reconcilePicks()
+    closeChats()
     for (const task of ledger.listTasks({ status: 'blocked', limit: 100_000 })) {
       const e = latestHold(task.id)
       if (e === null || ledger.getInboxItem(holdItemId(e))) continue
@@ -823,10 +853,10 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
 
 /**
  * 只给本人看的条目（add-decision-outcomes D8）：成效来源（`oc.`、`ocx.`）的条目，本人以外的身份
- * 列表里没有、操作时按不存在处理。
+ * 列表里没有、操作时按不存在处理。对话的提醒也是：使用者和 bot 说话只在他自己的网页里（add-conversation D1）。
  */
 export const ownerOnlyInboxItem = (item: Pick<InboxItemView, 'source'>): boolean =>
-  item.source === 'outcome'
+  item.source === 'outcome' || item.source === 'chat'
 
 /**
  * 去掉条目正文里只给本人看的部分，本人以外的调用方（降级身份、任务绑定）读收件箱时用：

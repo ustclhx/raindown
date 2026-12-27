@@ -21,7 +21,7 @@ const id = (p: string) => `${p}-0123456789abcdef`
 const thing = { action: 'publish', target: 'demo-app', detail: '构建号 1' }
 /** 名单里此刻的每一行各一条反例：入口做好以后从 `UNOPENED` 删掉，这里跟着删。 */
 const WRITES: Record<string, EventInput> = Object.fromEntries(
-  (['chat', 'flow'] as const).map((source) => [
+  (['flow'] as const).map((source) => [
     `inbox.item_created 的 source: ${source}`,
     {
       type: 'inbox.item_created',

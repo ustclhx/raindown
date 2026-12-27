@@ -45,6 +45,7 @@ import { probeFacts } from '../data/facts.ts'
 import type { ObservationsStore } from '../data/observations.ts'
 import { localDate, startOfLocalDay } from '../inbox/cadence.ts'
 import { inboxItemCreated } from '../inbox/item.ts'
+import { ownerOnlyInboxItem } from '../inbox/reactor.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { readTaskStage } from '../ledger/task-stage.ts'
 import { probeCron } from '../probe/service.ts'
@@ -406,9 +407,10 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const lastReport = ledger.latestEvent(undefined, 'report.daily')?.seq ?? 0
     const auto = knowledgeAuto(w, lastReport)
     const isNew = (i: InboxItemView) => Number.parseInt(i.short_id, 36) > lastReport
-    // 只进日报的条目。日报自己的不算；成效的只给本人，另写在成效一段里（reportItemOutcomes）。
+    // 只进日报的条目。日报自己的不算；成效的只给本人，另写在成效一段里（reportItemOutcomes）；
+    // 对话的也只给本人，留在收件箱里。
     const digest = open
-      .filter((i) => i.level === 'digest' && i.source !== 'digest' && i.source !== 'outcome')
+      .filter((i) => i.level === 'digest' && i.source !== 'digest' && !ownerOnlyInboxItem(i))
       .sort((a, b) => Number(isNew(b)) - Number(isNew(a)))
     const quietTasks = digest.filter((i) => i.source === 'task')
     const quietPicks = digest.filter((i) => i.source === 'pick')

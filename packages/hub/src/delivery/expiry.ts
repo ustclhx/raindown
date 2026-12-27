@@ -1,4 +1,5 @@
 import { type ClaimView, ok, type Result, type TaskView } from '@raindown/core'
+import { expireTurns, remindUnclaimed } from '../chat/expiry.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { createEvery } from '../scheduling/every.ts'
 import type { HubClock } from '../server/clock.ts'
@@ -66,6 +67,31 @@ export function sweepExpiredClaims(
   return written
 }
 
+/** 清扫里归对话的三步，每步各自独立。 */
+function chatSteps(
+  {
+    ledger,
+    nameOf,
+  }: {
+    ledger: Pick<LedgerStore, 'append' | 'chats' | 'getInboxItem'>
+    nameOf(role: string): string
+  },
+  now: () => number,
+  logger?: { warn(message: string, detail?: unknown): void },
+): [string, () => unknown][] {
+  const noted = (what: string, r: Result<unknown>) => {
+    if (!r.ok) logger?.warn(`${what}写入失败`, { code: r.error.code })
+  }
+  return [
+    ['对话到期检查', () => noted('对话到期', expireTurns(ledger, now()))],
+    [
+      '对话没人来取的检查',
+      () => noted('对话没人来取的提醒', remindUnclaimed(ledger, now(), nameOf)),
+    ],
+    ['删掉的对话接着清', () => ledger.chats.retryCleanup()],
+  ]
+}
+
 /**
  * 启动到期清扫：立即扫一次，之后每 30 秒一次。返回停止函数。
  * 先看名额有没有空出；同一次清扫里接着检查没人来领（add-bot-access D13）、没来取（add-bot-connect D16），再做配置核对（add-observations-and-triage D8）。各项各自独立：一项抛出的非业务异常照常报告，
@@ -94,6 +120,11 @@ export function startClaimExpiry(o: {
   configSync?: () => unknown
   /** 断开时没能关掉的点头在这里补关（add-conversation D11）。 */
   approvals?: { sweep(): void }
+  /** 对话（add-conversation D2、D14）：取走没回的作废、没人来取的提醒、删掉的接着清。`nameOf` 是角色的显示名。 */
+  chat?: {
+    ledger: Pick<LedgerStore, 'append' | 'chats' | 'getInboxItem'>
+    nameOf(role: string): string
+  }
 }): () => void {
   const pickup = o.pickupOverdue ?? sweepPickupOverdue
   const steps: [string, () => unknown][] = [
@@ -102,6 +133,7 @@ export function startClaimExpiry(o: {
     ...(o.slots ? [['名额核对', o.slots.refreshSlots] as [string, () => unknown]] : []),
     ['没人来领的检查', () => pickup(o.ledger, o.logger, o.slots?.waited)],
     ['没来取的检查', () => sweepAwaitPickup(o.ledger, o.logger, o.slots?.waited)],
+    ...(o.chat ? chatSteps(o.chat, () => o.clock.now(), o.logger) : []),
     ...(o.configSync ? [['配置核对', o.configSync] as [string, () => unknown]] : []),
   ]
   const sweep = () => {

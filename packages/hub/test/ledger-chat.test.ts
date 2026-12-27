@@ -2,9 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { copyFileSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type ChatDone, type LedgerEvent, openDatabase } from '@raindown/core'
-import { type LedgerStore, openLedger, PROJECTION_TABLES } from '../src/index.ts'
+import { type EventInput, type LedgerStore, openLedger, PROJECTION_TABLES } from '../src/index.ts'
 import { CHAT_DDL, type ChatTextInput, createChatTexts } from '../src/ledger/chat.ts'
 import {
+  at,
   cancelled,
   chatTask,
   claimed,
@@ -138,6 +139,36 @@ test('到期前到的、备料时跨过了到期：事件写请求到达的时�
     else ok(store, 9, batch, [text(1, 2)])
     rebuilt(store, [1, 2])
   }
+})
+
+/** 请求第 `m` 分钟就到了，比写下早。 */
+const arrived = (m: number) => ({ arrived_at: at(m) })
+const withArrival = (d: EventInput, m: number) =>
+  ({ ...d, payload: { ...d.payload, ...arrived(m) } }) as EventInput
+
+describe('到达的时刻另记在事件里：到没到期看它，事件时间是写下的时刻', () => {
+  test('回话：到期前到、到期后写，收；到期后到的不收；到达不能在写下之后；重建一样', async () => {
+    const { store } = await ledger()
+    say(store, 0, 1, 1, 'aa')
+    ok(store, 1, [['role:aa', claimed(1, 1, 1, 'aa', 10)]])
+    const reply = (m: number) =>
+      [['role:aa', withArrival(ended(1, 1, 'replied', { claim: 1, reply: 2 }), m)]] as const
+    expect(refused(store, 11, reply(10), [text(1, 2)])).toStartWith('claim_inactive')
+    expect(refused(store, 8, reply(9), [text(1, 2)])).toContain('到达')
+    ok(store, 11, reply(9), [text(1, 2)])
+    rebuilt(store, [1])
+  })
+
+  test('领取：接手按到达的时刻判上一次到没到期，新的到期也从那时算', async () => {
+    const { store } = await ledger()
+    say(store, 0, 1, 1, 'aa')
+    ok(store, 1, [['role:aa', claimed(1, 1, 1, 'aa', 10)]])
+    const again = (m: number) =>
+      [['role:aa', withArrival(claimed(1, 1, 2, 'aa', m + 10), m)]] as const
+    expect(refused(store, 21, again(10))).toContain('先记到期')
+    ok(store, 21, again(9))
+    rebuilt(store, [1])
+  })
 })
 
 describe('一个 bot 同时只回一轮；回完一轮，最早还在等的换编号', () => {
@@ -663,6 +694,21 @@ describe('总入口的一次决定', () => {
       ['role:cc', ended(1, 2, 'routed', { claim: 3, done })] as const
     expect(refused(store, 6, [...did, end(stop, add, make)])).toContain('逐条对上')
     ok(store, 6, [...did, end(make, add, stop)])
+    rebuilt(store, [1])
+  })
+
+  test('到期前到、到期后才写下的照样收；到期后到的不收', async () => {
+    const store = await dispatched()
+    const batch = (m: number) => {
+      const add = noted('t-1', 1, '补', [1, [2]])
+      const { basis } = add.payload as { basis: object }
+      return [
+        ['role:cc', { ...add, payload: { ...add.payload, basis: { ...basis, ...arrived(m) } } }],
+        ['role:cc', withArrival(act('attach')[1], m)],
+      ] as [string, EventInput][]
+    }
+    expect(refused(store, 61, batch(60))).toContain('此刻没有在回这个对话')
+    ok(store, 61, batch(59))
     rebuilt(store, [1])
   })
 

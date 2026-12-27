@@ -40,7 +40,6 @@ import {
   fail,
   type HandoffBasis,
   type HandoffTaskData,
-  HUB_PROBE_CHECKER,
   handoffTaskRequest,
   hiddenKnowledgeProblems,
   hideSecrets,
@@ -70,13 +69,11 @@ import {
   type PlatformAnswer,
   PROTOCOL_ERRORS,
   type Principal,
-  type ProbeSnapshot,
   type Provenance,
   parseRoleActor,
   permits,
   planWake,
   policiesAtCreate,
-  probeCriteriaDigest,
   quotedCapability,
   type RegisteredSecrets,
   type RejectedAfterEnd,
@@ -86,7 +83,6 @@ import {
   type RoleCreatedTask,
   raindownPaths,
   readableEntryIds,
-  readSource,
   returnTaskRequest,
   roleActor,
   runChecks,
@@ -144,6 +140,7 @@ import {
 import { awaitPickupOf } from './await-pickup.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
+import { hubProbeSnapshot, hubProbeSourceOf } from './hub-probe.ts'
 import { claimBatch, unseenNotes } from './notes.ts'
 import { createDeliveryQueue, type HeldItem, type WaitingItem } from './queue.ts'
 import { rulesOf, runPageOnly } from './run-page.ts'
@@ -374,6 +371,15 @@ const RESEND_LATER = '这次没有收下，任务没有动；角色配置好之�
 
 /** 领取编号：`c-` + 16 位十六进制。 */
 export const generateClaimId = () => `c-${randomBytes(8).toString('hex')}`
+/** 这份凭据有练习要做、还没做通：在那之前只给它练习，不给对话和普通任务（add-bot-connect D13）。 */
+export const trialPending = (
+  ledger: Pick<LedgerStore, 'listTasks' | 'credentialPassedTrial'>,
+  credential_id: string,
+): boolean =>
+  ledger
+    .listTasks({ trial: 'only', limit: -1 })
+    .some((t) => t.contract.trial?.credential_id === credential_id) &&
+  !ledger.credentialPassedTrial(credential_id)
 /** 提交编号：`s-` + 16 位十六进制。 */
 export const generateSubmissionId = () => `s-${randomBytes(8).toString('hex')}`
 
@@ -582,7 +588,7 @@ const answeredSince = (events: readonly LedgerEvent[], claimId: string): boolean
 }
 
 /** 提问、报卡住、报失败的内容摘要（add-bot-connect D14）：含状态，不含领取编号和重发号本身。 */
-const reportDigest = (report: Record<string, unknown>): string => {
+export const reportDigest = (report: Record<string, unknown>): string => {
   const { claim_id: _claim, idempotency_key: _key, ...content } = report
   return createHash('sha256').update(canonicalJson(content), 'utf8').digest('hex')
 }
@@ -882,11 +888,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     })
 
   /** 登录签发的凭据（有绑定它的试单）做通试单之前，只给试单（add-bot-connect D17）；手动签发的不受限。 */
-  const trialOnly = (caller: RoleCaller): boolean =>
-    ledger
-      .listTasks({ trial: 'only', limit: -1 })
-      .some((t) => t.contract.trial?.credential_id === caller.credential.id) &&
-    !ledger.credentialPassedTrial(caller.credential.id)
+  const trialOnly = (caller: RoleCaller): boolean => trialPending(ledger, caller.credential.id)
 
   /** 此刻能给这份凭据的，按次序；绑定了别的凭据的试单不算。 */
   const givable = (caller: RoleCaller, onlyTrial = trialOnly(caller)): WaitingItem[] =>
@@ -1236,44 +1238,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       )
     }
     return ok({ task, pending, input })
-  }
-
-  /** 约定副本里中枢取证所指的数据源；没有这一项为 null。 */
-  function hubProbeSourceOf(pinned: PinnedDeliverable): string | null {
-    const check = pinned.spec.checks.find((c) => c.checker === HUB_PROBE_CHECKER)
-    const source = (check?.params as { source?: unknown } | undefined)?.source
-    return typeof source === 'string' ? source : null
-  }
-
-  /**
-   * 建任务时的中枢取证快照（D22）：约定里有 hub_probe 时，所指数据源必须存在、与任务同一项目、是内部的、
-   * 带探测，否则 `invalid_deliverable`；通过时固定标识、项目、来源与探测判据摘要。没有这一项为 null。
-   */
-  async function hubProbeSnapshot(
-    name: string,
-    workspace: string,
-  ): Promise<Result<ProbeSnapshot | null>> {
-    const pinned = loadDeliverable(o.home, name, { registry, registeredSecrets })
-    // 约定本身的问题留给下面正式读取时报。
-    if (!pinned.ok) return ok(null)
-    const id = hubProbeSourceOf(pinned.data)
-    if (id === null) return ok(null)
-    const read = await readSource(o.home, id)
-    const src = read.state === 'ok' ? read.source : null
-    if (!src || src.workspace !== workspace || src.origin !== 'internal' || !src.probe) {
-      return fail(
-        'failure',
-        'invalid_deliverable',
-        `交付约定 ${name} 的中枢取证指向数据源 ${id}，它必须是同一项目里内部的、登记了探测地址的数据源`,
-        { problems: [{ path: 'checks', message: '取证的数据源必须是同一项目里内部的、带探测的' }] },
-      )
-    }
-    return ok({
-      id: src.id,
-      workspace: src.workspace,
-      origin: 'internal',
-      criteria: probeCriteriaDigest(src.probe),
-    })
   }
 
   /** 签收时的取证门槛（D22）：返回 400 / 409 或通过。 */
@@ -1717,7 +1681,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 授权依据：命中的策略规则与版本固定进任务。
       const policy = policiesAtCreate(o.home)
       // 中枢取证（add-observations-and-triage D22）：约定里有 hub_probe 时现读它所指的数据源，核对后固定快照。
-      const probeSnapshot = await hubProbeSnapshot(contract.deliverable, contract.workspace)
+      const probeSnapshot = await hubProbeSnapshot(
+        o.home,
+        contract.deliverable,
+        contract.workspace,
+        { registry, registeredSecrets },
+      )
       if (!probeSnapshot.ok) return probeSnapshot
       if (opts.recheck) {
         const current = await opts.recheck()

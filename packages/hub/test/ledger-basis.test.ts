@@ -61,10 +61,7 @@ const item = (source: string): EventInput =>
     },
   }) as EventInput
 /** 现在还不收的写法，各带一个报错里要有的词。 */
-const UNSUPPORTED: [EventInput, string][] = [
-  [item('chat'), 'chat'],
-  [item('flow'), 'flow'],
-]
+const UNSUPPORTED: [EventInput, string][] = [[item('flow'), 'flow']]
 /** 直接放进事件表，当作更新的版本写下的。 */
 const putRaw = async (path: string, drafts: [EventInput, string][]) => {
   const db = await openDatabase(path)
@@ -83,7 +80,7 @@ const putRaw = async (path: string, drafts: [EventInput, string][]) => {
 }
 
 describe('账本先一律拒绝', () => {
-  test('两种收件箱来源：连同同批的都不写', async () => {
+  test('还没打开的收件箱来源：连同同批的都不写', async () => {
     const { store, cleanup } = await tempLedger()
     cleanups.push(cleanup)
     must(store.append(createdDraft('t-1', { assignee: 'aa' }), { actor: 'user' }))

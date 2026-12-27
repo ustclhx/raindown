@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, test as bunTest, describe, expect } from 'bun:test'
 import {
   APPROVAL_TARGET_MAX,
   CHAT_BEFORE_ITEMS_MAX,
@@ -31,6 +31,7 @@ import type { ChatService, ChatTurnView, EntryService } from '../src/chat/types.
 import type { ApprovalService, NoteService } from '../src/delivery/approval.ts'
 import type { RoleCaller } from '../src/delivery/hooks.ts'
 import { CHAT_FAKE, createChatFake } from './chat-fake.ts'
+import { createChatReal } from './chat-real.ts'
 
 /**
  * `ChatService`、`EntryService`、点头和补话的约定（add-conversation 1.5）：同一组规则，真的和假的各过一遍。
@@ -75,8 +76,22 @@ interface Subject {
     handOff(task_id: string, to: string): Promise<Result<unknown>>
   }
 }
-const subjects: Record<string, () => Promise<Subject>> = {
+const subjects: Record<string, () => Promise<Subject & { close?: () => unknown }>> = {
   假的: () => createChatFake({ seed: false }).ready,
+  真的: () => createChatReal(),
+}
+/** 真的这一边还没接上的：哪一块接上，哪一块删掉自己的几行。名字对不上会失败。 */
+const PENDING = {
+  '第 4 块：总入口派活': [
+    '没设总入口：不替他选；设了默认发给它；不够格的不收',
+    '项目文件里的 entry 早就写着别的：按没设处理，保存之前说得出会换掉什么',
+    '一次回完：漏了一句、派给名单外的，整批不做；都对了一起生效',
+    '问回来的先挂着，和下一句一起给它',
+    '补进和停掉：只能是它在这个对话派的，给出那一包之后变过就不做',
+    '同一批里按先后试：先停再补不行，几次补话加起来超了也不行，都没成就什么都没变',
+    '在别处交代的：只有总入口能建，名单外、接不了的不行；暂停后都不行',
+    '口头交代的每天有上限；到数了，原样重发仍拿得回原来那张',
+  ],
 }
 
 const { entry: ENTRY_WS, plain: WS } = CHAT_FAKE.workspaces
@@ -105,8 +120,17 @@ const PUBLISH: ImportantThing = { action: 'publish', target: 'demo-app', detail:
 
 for (const [name, make] of Object.entries(subjects)) {
   describe(name, () => {
+    const closes: (() => unknown)[] = []
+    afterEach(async () => {
+      for (const close of closes.splice(0)) await close()
+    })
+    const pending = new Set(name === '真的' ? Object.values(PENDING).flat() : [])
+    const test = (title: string, run: () => Promise<void>) =>
+      pending.delete(title) ? bunTest.todo(title, run) : bunTest(title, run)
+
     const start = async () => {
       const s = await make()
+      if (s.close) closes.push(s.close)
       let key = 0
       const say = async (to: string, text: string, chat_id?: string, workspace: string = WS) =>
         must(
@@ -193,6 +217,38 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(b).toEqual(a)
       expect(s.view(a.chat_id).messages).toHaveLength(1)
       expect(s.chat.list()).toHaveLength(1)
+    })
+
+    test('同一个号、内容不一样：每个带号的动作都是冲突，什么都没变，也不给回旧的', async () => {
+      const s = await start()
+      const sent = { workspace: WS, to: 'aa', text: '你好', key: 'k' }
+      const { chat_id, turn_id } = must(await s.chat.send(sent))
+      await s.say('aa', '再说一句', chat_id)
+      const seen = s.view(chat_id).seen
+      const move = { turn_id, to: 'cc', seen, key: 'k' }
+      const moved = must(await s.chat.move(move))
+      must(
+        await s.report('cc', await s.next('cc'), { status: 'failed', summary: 'x', reason: 'x' }),
+      )
+      const ask = { turn_id: moved.turn_id, seen: s.view(chat_id).seen, key: 'k' }
+      const asked = must(await s.chat.again(ask))
+      const pick = { chat_id, msgs: [1], to: 'aa', seen: s.view(chat_id).seen, key: 'k' }
+      const made = must(await s.chat.toTask(pick))
+      const before = s.view(chat_id)
+      for (const r of [
+        await s.chat.send({ ...sent, text: '换了' }),
+        await s.chat.send({ ...sent, to: 'cc' }),
+        await s.chat.send({ ...sent, chat_id, refs: [1] }),
+        await s.chat.move({ ...move, to: 'dd' }),
+        await s.chat.again({ ...ask, turn_id }),
+        await s.chat.toTask({ ...pick, msgs: [2] }),
+        await s.chat.toTask({ ...pick, to: 'cc' }),
+      ])
+        expect(codeOf(r)).toBe('idempotency_conflict')
+      expect(must(await s.chat.move(move))).toEqual(moved)
+      expect(must(await s.chat.again(ask))).toEqual(asked)
+      expect(must(await s.chat.toTask(pick))).toEqual(made)
+      expect(s.view(chat_id)).toEqual(before)
     })
 
     test('一轮装不下时不收，写还能写多少；带密钥的不收', async () => {
@@ -478,6 +534,9 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(pack.material).toEqual([['role:aa', '12 单']])
       await s.reply('bb', pack, '今天 12 单')
       expect(s.view(chat_id).messages.at(-1)?.external).toBe(true)
+      expect(s.chat.list()[0]?.last_external).toBe(true)
+      const refused = await pass('aa', [4], '写显示名')
+      if (!refused.ok) expect(refused.error.message).toContain('查订单')
       expect(codeOf(await pass('aa', [4], '看看这句'))).toBe('external_task')
       expect(codeOf(await pass('aa', [9], '没有这句'))).toBe('invalid_arguments')
       expect(JSON.stringify(await pass('aa', [2], '再看看'))).not.toContain(CHAT_EXTERNAL_HIDDEN)
@@ -639,6 +698,23 @@ for (const [name, make] of Object.entries(subjects)) {
       await s.say('aa', '还有一句', chat_id)
       expect(must(await s.report('aa', pack, body))).toEqual({ ...first, more: 1 })
       expect(s.view(chat_id).messages.filter((m) => m.from !== 'owner')).toHaveLength(1)
+    })
+
+    test('起过任务再重发：还归它时和第一次一样；转给别人以后不给编号，也不重复建', async () => {
+      const s = await start()
+      const { chat_id } = await s.say('aa', '核对退款')
+      const pack = await s.next('aa')
+      const body = { status: 'start', summary: '核对', idempotency_key: 'r1' }
+      const first = must(await s.report('aa', pack, body))
+      expect(must(await s.report('aa', pack, body))).toEqual(first)
+      const [card] = s.view(chat_id).cards
+      const task_id = card?.task.id as string
+      must(await s.owner.handOff(task_id, 'cc'))
+      const again = await s.report('aa', pack, body)
+      expect(codeOf(again)).toBe('claim_inactive')
+      if (!again.ok) expect(again.error.message).toContain('已经起过任务')
+      expect(JSON.stringify(again)).not.toMatch(/[a-z]+-[0-9a-f]{16}|t-\d{8}/)
+      expect(s.view(chat_id).cards).toHaveLength(1)
     })
 
     test('用错状态：写明这个编号能用哪几种，什么也没变', async () => {
@@ -921,7 +997,10 @@ for (const [name, make] of Object.entries(subjects)) {
     test('删掉就没有了；已经起的任务不受影响', async () => {
       const s = await start()
       const { chat_id } = await s.say('aa', '你好')
-      must(s.chat.remove(chat_id))
+      expect(must(s.chat.remove(chat_id))).toEqual({ cleaned: true })
+      // 已经删了的再点一次还是删了；从来没有过的才是找不到。
+      expect(must(s.chat.remove(chat_id))).toEqual({ cleaned: true })
+      expect(codeOf(s.chat.remove('h-ffffffffffffffff'))).toBe('not_found')
       expect(codeOf(s.chat.view(chat_id))).toBe('not_found')
       expect(s.chat.list()).toEqual([])
       expect(s.chat.claimNext(s.bot.caller('aa'), s.now())).toBeNull()
@@ -969,6 +1048,8 @@ for (const [name, make] of Object.entries(subjects)) {
       expect((await compose()).default_to).toBeNull()
       const send = [{ op: 'dispatch', msgs: [1], to: 'aa', title: '核对' }]
       expect(codeOf(await s.route(pack, send))).toBe('not_entry')
+      const begin = { status: 'start', summary: '核对' }
+      expect(codeOf(await s.report('demo-bot', pack, begin))).toBe('not_entry')
       await s.reply('demo-bot', pack, '我来看')
       await s.say('aa', '你在吗', chat_id, ENTRY_WS)
       await s.say('demo-bot', '你在吗', chat_id, ENTRY_WS)
@@ -1467,6 +1548,10 @@ for (const [name, make] of Object.entries(subjects)) {
       must(await s.bot.startTask(s.task))
       const seen_note = s.card()?.notes.at(-1)?.note_id as string
       must(await s.bot.submit(s.task, { summary: '好了', seen_note }))
+    })
+
+    bunTest('没接上的名单和用例对得上', () => {
+      expect([...pending]).toEqual([])
     })
   })
 }
