@@ -63,7 +63,13 @@ export function checkPrincipalFile(
 ): { ok: true; file: PrincipalFile } | ({ ok: false } & InvalidFile) {
   const parsed = principalFile.safeParse(raw)
   if (!parsed.success)
-    return { ok: false, problems: issuesToProblems(parsed.error.issues, raw, principalFile) }
+    return {
+      ok: false,
+      // 不认识的设置项要点名才知道改哪里；名字里像密钥的部分遮掉。
+      problems: issuesToProblems(parsed.error.issues, raw, principalFile).map((p) =>
+        problem(redactSecrets(p.path), redactSecrets(p.message)),
+      ),
+    }
   const conflicts = roleFileConflicts({
     ...parsed.data,
     automation_rules: parsed.data.automation?.length ?? 0,
@@ -120,6 +126,7 @@ export const principalOf = (id: string, file: PrincipalFile): Principal => ({
   can: [...file.can],
   reads_external: file.reads_external,
   claim_minutes: file.claim_minutes,
+  ...(file.max_active === undefined ? {} : { max_active: file.max_active }),
   ...(file.wake === undefined ? {} : { wake: wakeConfigOf(file.wake) }),
   ...(file.automation === undefined ? {} : { automation: structuredClone(file.automation) }),
 })

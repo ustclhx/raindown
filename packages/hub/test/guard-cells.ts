@@ -154,6 +154,7 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
     })
   },
   'tasks-claim': async (h) => post(`/v1/tasks/${await h.newDelivery()}/claim`),
+  'tasks-claim-next': async () => post('/v1/tasks/claim-next'),
   // 本人那格：自己领取后接管（上一位是本人，不需要停手确认）。
   'tasks-handoff': async (h) => {
     const id = await h.newDelivery()
@@ -180,6 +181,11 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
     headers: MCP_ACCEPT,
   }),
   'mcp-stream': async () => ({ path: '/v1/mcp', headers: MCP_ACCEPT }),
+  'mcp-connect': async () => ({
+    ...post('/v1/mcp/demaaaaaaa', { jsonrpc: '2.0', id: MCP_LIST_ID, method: 'tools/list' }),
+    headers: MCP_ACCEPT,
+  }),
+  'mcp-connect-stream': async () => ({ path: '/v1/mcp/demaaaaaaa', headers: MCP_ACCEPT }),
   // 数据源与采样（add-observations-and-triage 第 2 节）：本人、角色、接入密钥都用数据源 site。
   'data-put': async () => post('/v1/data/site', { samples: [{ subject: 'home', status: 'ok' }] }),
   'data-query': async () => ({ path: '/v1/data/site' }),

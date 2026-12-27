@@ -31,22 +31,25 @@
 
 | 文件 | 谁改什么 |
 |---|---|
-| `core/src/ledger/protocol.ts`、`schemas/`、`docs/hub-auth.md` 的表 | 1 一次加完，含凭据视图和撤销返回的文件位置可空、`toEventOut` 去掉 `report`。4 只把 `task_claim` 的返回换成 1 定好的 `roleClaimData`。生成物谁改了模式谁重生成 |
+| `core/src/ledger/protocol.ts`、`schemas/`、`docs/hub-auth.md` 的表 | 1 一次加完，含凭据视图和撤销返回的文件位置可空、`toEventOut` 去掉 `report`、角色管理请求和返回的 `max_active`、请求头、正文样板与 `wake_cleared`。4 只把 `task_claim` 的返回换成 1 定好的 `roleClaimData`。生成物谁改了模式谁重生成 |
 | `core/src/ledger/{events,task,delivery}.ts` | 1（全部新事件和字段、`trialMark.credential_id`、结束原因 `reclaimed`）；之后不改 |
 | `core/src/ledger/stage.ts` | 5 独占（没来取的阶段和说明） |
-| `core/src/principals/{trial,brief,brief-layout,role-events,visibility}.ts`、`core/src/ledger/worker-report.ts` | 4 独占：凡是认 `task.claimed` 的地方都要认 `task.reclaimed`；历史去掉重发号；接手得来的号不写进说明 |
+| `core/src/principals/{trial,brief,brief-layout,role-events,visibility}.ts`、`core/src/ledger/worker-report.ts` | 4 独占：凡是认 `task.claimed` 的地方都要认 `task.reclaimed`；历史去掉重发号；接手得来的号不写进说明（只放宽说明里的，领取返回的 `claim_id` 一直必填） |
 | `core/src/principals/{types,load,file,write,wake}.ts` | 1（三个字段的读、查、写、保留原样）→ 5 只在 `wake.ts` 加填正文和取请求头的函数 |
 | `hub/src/ledger/{schema,apply,store}.ts` | 1 只在 `store.ts` 加一处"新事件和新字段一律拒绝"→ 2 换成真正的校验，之后不改 |
-| `hub/src/ledger/tasks.ts`、`hub/src/delivery/{service,routes}.ts` | 4 独占，包括回答、退回、转给角色时写 `await_pickup` |
+| `hub/src/ledger/tasks.ts`、`hub/src/delivery/{service,routes}.ts` | 1 只在 `routes.ts` 放领下一件的占位；其余 4 独占，包括回答、退回、转给角色时写 `await_pickup` |
 | `hub/src/delivery/{pickup-overdue,expiry}.ts` | 5 独占。到期的判定不用改：待取时本来就暂停 |
 | `hub/src/server/tokens.ts` | 3 独占 |
-| `hub/src/principals/service.ts` | 3 独占（凭据视图、有效数、撤销都认登录签发的） |
-| `hub/src/principals/trial.ts` | 3（在登记表队列里建试单、绑定凭据）→ 4（四步认接手；领取时核对凭据） |
+| `hub/src/principals/service.ts` | 1 只接上叫醒的两个新选项和 `wake_cleared` → 3（凭据视图、有效数、撤销都认登录签发的） |
+| `hub/src/principals/trial.ts` | 1 只定 `start` 的凭据编号参数和错误码 → 3（核对编号的归属和有效，在登记表队列里建试单、绑定凭据）→ 4（四步认接手；领取时核对凭据） |
 | `hub/src/inbox/reactor.ts`、`hub/src/reports/daily.ts`、`core/src/reports/daily.ts` | 5 独占 |
-| `hub/src/ui/{app,task-routes}.tsx` | 5 独占（没来取的文字）；6 不碰 |
+| `hub/src/ui/app.tsx` | 1（`connect` 参数）→ 5（没来取的文字）；6 只加一行挂接入页和出错页 |
+| `hub/src/ui/task-routes.tsx` | 5 独占（没来取的文字） |
 | `hub/src/ui/task-actions-view.tsx` | 4 独占（"它们共用这次领取"改成新领取会让旧的停手） |
-| `hub/src/app.ts` | 1（两条新接口的挂载位、`connect` 参数）→ 3（登录接口、专用地址）→ 6（只加一行挂网页路由） |
-| `hub/src/server/run.ts` | 3（建 `ConnectService`、停机时落盘）→ 5（读叫过的记录；启动时先扫到期再看有没有活；停机清定时） |
+| `hub/src/app.ts` | 1（专用地址的占位、`connect` 参数）→ 3（登录接口、专用地址）；网页路由挂在 `ui/app.tsx`，6 不碰这个文件 |
+| `hub/src/connect/types.ts` 的出错原因表 | 1 定死；3 只跳到表里的原因，6 画页 |
+| `hub/test/connect-fake.ts` | 1 写准行为 → 3 加一份假实现和真实现都要过的约定测试 |
+| `hub/src/server/run.ts` | 3（建 `ConnectService`、交给接口和网页、停机时落盘）→ 5（读叫过的记录；启动时先扫到期再看有没有活；停机清定时） |
 | `hub/test/agent-text-size.test.ts` | 3（只加 `INSTRUCTIONS_MAX`）→ 4（其余登记和上限） |
 | `hub/test/` 里的守卫和登记：`guard-table`、`guard-table-data`、`guard-cells`、`role-visibility-guard`、`route-registry`、`external-exit-guard`、`sample-access`、`endpoint-envelope`，和核对接口清单的 `ledger-protocol` 测试 | 1 定好期望，3、4 换成真实结果 |
 | 断言 `claimed` 或"再领返回原编号"的现有测试：`cli/test/{delivery-cli,mcp-entry-parity,mcp-role,roles-e2e}`、`hub/test/{roles-e2e,delivery-expiry,delivery-handoff,delivery-role-claim,delivery-role-recheck,delivery-submit,role-trial,ui-handoff}`、`scripts/{bot-access-e2e,demo-bot}` | 4 独占。连着领多张的用例给角色设 `max_active`，不放宽断言 |
@@ -56,11 +59,13 @@
 
 改：`core/src/ledger/{protocol,events,common,task,delivery}.ts`、`hub/src/ledger/store.ts`（只加拒绝）、`core/src/principals/{types,load,file,write,wake}.ts`、`hub/src/app.ts`、守卫期望、`docs/hub-auth.md` 的表。新建：`hub/src/connect/types.ts`、`hub/test/connect-fake.ts`。接口照 design"接口"一节逐字写。
 
-- [ ] 1.1 按 design 加 `mcp-connect`、`mcp-connect-stream`、`tasks-claim-next` 三行接口、`claimNextRequest`、`roleClaimData` 和四个错误码。还没做的先诚实地拒绝：专用地址一律 404 `connect_address_invalid`；`claim-next` 返回 `not_claimable`，工具先不指过去。
-- [ ] 1.2 加事件 `task.reclaimed`，`task.blocked`、`task.failed` 的可选 `report: { key, digest }`，`task.pickup_overdue` 的可选 `claim_id`，`task.unblocked`、`task.returned`、`task.handed_off` 的可选 `await_pickup: { role, minutes }`；`trialMark` 的可选 `credential_id`；`CLAIM_END_REASONS` 加 `reclaimed`。`wake_plan` 和它的校验一个字不动。账本收到新事件或新字段先整批拒绝，由第 2 块打开。
-- [ ] 1.3 角色文件加 `max_active`、`wake.headers`、`wake.body`：检查规则按 D13、D15；改别的字段时原样保留；没写的不补写进文件。
-- [ ] 1.4 写 `connect/types.ts`（`ConnectService` 和全部视图类型）和它的假实现 `connect-fake.ts`：等人来接、浏览器申请、没输对和输对后的核对码申请、重新登录、换平台、拒绝、已接好、登录被重复使用、过期各一份数据。
-- [ ] 1.5 跑 `schemas:gen`，更新 `docs/hub-auth.md` 的表和守卫期望。
+- [x] 1.1 按 design 加 `mcp-connect`、`mcp-connect-stream`、`tasks-claim-next` 三行接口、`claimNextRequest`、`roleClaimData` 和四个错误码。还没做的先诚实地拒绝：专用地址一律 404 `connect_address_invalid`；`claim-next` 返回 `not_claimable`，工具先不指过去。
+- [x] 1.2 加事件 `task.reclaimed`，`task.blocked`、`task.failed` 的可选 `report: { key, digest }`，`task.pickup_overdue` 的可选 `claim_id`，`task.unblocked`、`task.returned`、`task.handed_off` 的可选 `await_pickup: { role, minutes }`；`trialMark` 的可选 `credential_id`；`CLAIM_END_REASONS` 加 `reclaimed`。`wake_plan` 和它的校验一个字不动。账本收到新事件或新字段先整批拒绝，由第 2 块打开。
+- [x] 1.3 角色文件加 `max_active`、`wake.headers`、`wake.body`：检查规则按 D13、D15；改别的字段时原样保留；没写的不补写进文件。
+- [x] 1.4 写 `connect/types.ts`（`ConnectService` 和全部视图类型）和它的假实现 `connect-fake.ts`：等人来接、浏览器申请、没输对和输对后的核对码申请、重新登录、换平台、拒绝、已接好、登录被重复使用、过期各一份数据。
+- [x] 1.5 跑 `schemas:gen`，更新 `docs/hub-auth.md` 的表和守卫期望。
+
+- [x] 1.6 按审查补上：断开全部、每份登录自己的试单编号、按凭据开试单的签名（给了编号先答 `not_found`）、输核对码改成异步、说明没生成出来时必带任务编号、密钥类请求头只收引用、报错不带名字、混合编码、存不住的名字；假实现按 D5、D7 改成真的一次性兑换。
 
 验：旧角色文件读写前后逐字节相同；非法的上限、请求头、样板各一例被拒；守卫表认得三条新接口；没有一条生产路径写出新事件。
 
@@ -87,8 +92,8 @@ waiting(role): WaitingItem[]          // 类型见 design，按 D13 的次序
 
 - [ ] 3.1 `store.ts`：`state/role-logins.json` 的严格模式、原子写、0600、数量上限和清理。改地址、申请、授权码、凭据的动作全排在登记表的写入队列里；地址一变，它上面其他没走完的当场删掉（D1）。
 - [ ] 3.2 `cimd.ts`：可用判断、取文档、核对并固定解析结果（D4）。解析和连接都可注入，测试不连外网。
-- [ ] 3.3 `oauth-routes.ts`：D2 的六个接口、`Host` 与 `Origin` 检查、授权码和回跳地址（D5，拒绝停在本站）、核对码（D6，没输对前不露出申请）、续期轮换与重复使用作废（D7，令牌自带这份登录的随机串，不存用过的）。
-- [ ] 3.4 `service.ts`：`ConnectService`；批准建角色；换令牌按 D7 的四步写，试单绑定这份凭据、在发令牌之前建好（D8、D17）。
+- [ ] 3.3 `oauth-routes.ts`（开不了头的一律跳到 `connectProblemPath` 的一种原因）：D2 的六个接口、`Host` 与 `Origin` 检查、授权码和回跳地址（D5，拒绝停在本站）、核对码（D6，没输对前不露出申请）、续期轮换与重复使用作废（D7，令牌自带这份登录的随机串，不存用过的）。
+- [ ] 3.4 `service.ts`：`ConnectService`，含 `disconnectAll`（同一次排队里撤销登录的和手填的、清掉没走完的，没有凭据也照清）和 `LoginView.trial_run_id`；`TrialService.start` 收凭据编号；批准建角色；换令牌按 D7 的四步写，试单绑定这份凭据、在发令牌之前建好（D8、D17）。
 - [ ] 3.5 专用地址认证：401 带登录提示，令牌只在自己的地址有效，进程内转发的标记外面伪造不了；`/v1/mcp` 的 401 不变。
 - [ ] 3.6 新版协议三个方法和头部核对；旧版 `initialize` 加服务说明（D10）。本机连接同样带说明。
 - [ ] 3.7 `rda_`、`rdr_` 加进日志遮蔽；授权码、设备码、核对码、令牌不进日志。
@@ -134,7 +139,7 @@ waiting(role): WaitingItem[]          // 类型见 design，按 D13 的次序
 - [ ] 5.3 `wake/state.ts` 只存两样：叫过的轮次、每个角色名额从满变成有空的时间（D16）。发之前先记，确定没收到、还要补的再取出来；写不进去只记日志，照发。
 - [ ] 5.4 补发、期间来了新事就合并、名额满了不发、名额空出 60 秒后再查；启动时先扫到期和没来取，再查一次。定时只在内存，停机时清掉。
 - [ ] 5.5 没来取：清扫里加待取的任务，时限从"有活了"和名额空出的时间里较晚的算起；只有这张任务这一轮被取走或旧号续报才停。收件箱三种标题和"要是已经在做就不用管"；补偿时"没人来领"的旧规则不碰它；任务页、看板、日报的文字一起改。
-- [ ] 5.6 命令行 `role add`、`role edit` 加 `--max-active`、请求头和正文样板；密钥只从标准输入或文件读，每个新值存到密钥库里一个新位置，重新加载后再保存角色文件；保存失败时继续用旧位置旧值。请求头和正文样板同样过"不写成明文"的检查，同样只给本人看。
+- [ ] 5.6 命令行 `role add`、`role edit` 加 `--max-active`、请求头和正文样板，换地址后按 `wake_cleared` 提醒重填；密钥只从标准输入或文件读，每个新值存到密钥库里一个新位置，重新加载后再保存角色文件；保存失败时继续用旧位置旧值。请求头和正文样板同样过"不写成明文"的检查，同样只给本人看。
 
 验：
 - 假接收端依次为拒绝连接、断网后恢复、429、503：三分钟内补到，恰好一次成功；超时、连上再断、500、404：不补，且写明原因。Bun 和 Node 各跑一遍。
@@ -148,7 +153,7 @@ waiting(role): WaitingItem[]          // 类型见 design，按 D13 的次序
 
 ## 6. 页面
 
-新建：`hub/src/ui/{connect-routes,connect-views}.tsx`。改：`hub/src/ui/{role-routes,role-views,bot-list-views}.tsx`、`hub/src/app.ts`（一行）、`hub/test/ui-pages.ts`。动手前读 `docs/ui-design.md`，组件只从 `@raindown/ui` 取。批准页要有"页面自己再跳一次"和"批准后的中间页"，写法见 D5、D8。
+新建：`hub/src/ui/{connect-routes,connect-views}.tsx`。改：`hub/src/ui/{role-routes,role-views,bot-list-views}.tsx`、`hub/src/ui/app.tsx`（一行）、`hub/test/ui-pages.ts`。动手前读 `docs/ui-design.md`，组件只从 `@raindown/ui` 取。批准页要有"页面自己再跳一次"和"批准后的中间页"，写法见 D5、D8。
 
 | 地址 | 做什么 |
 |---|---|
@@ -158,9 +163,10 @@ waiting(role): WaitingItem[]          // 类型见 design，按 D13 的次序
 | `GET /ui/connect/requests/:id` | 批准页 |
 | `POST /ui/connect/requests/:id/approve` | 批准，回中间页，再跳回客户端 |
 | `POST /ui/connect/requests/:id/deny` | 拒绝，停在本站；要告诉对方时由使用者点链接 |
+| `GET /ui/connect/problem/:reason` | 登录开不了头时的说明：`connect/types.ts` 原因表里的五种各一句发生了什么、接下来怎么做（重新生成一段话、重试、手动填写）；不需要登录、不读会话、不显示登录状态，防嵌入的响应头与其他页相同；表外的一律 404 |
 
 - [ ] 6.1 对着 `connect-fake.ts` 做完上表的页面和每种出错页。
-- [ ] 6.2 角色页：登录签发的凭据列表与撤销、"重新接入"、还没连上的提示；同时几张；通知地址的请求头与正文；通知地址有问题时的提示。
+- [ ] 6.2 角色页（换地址后按 `wake_cleared` 提醒重填请求头和正文）：登录签发的凭据列表与撤销、"断开全部"（`disconnectAll`）、每个连接看自己的 `trial_run_id`、重跑时带它的凭据编号、"重新接入"、还没连上的提示；同时几张；通知地址的请求头与正文；通知地址有问题时的提示。
 - [ ] 6.3 原来的接入向导改成"手动填写"，从接入页进。
 - [ ] 6.4 界面文字先自己写一版，再请文案顾问改，对照功能核实后采纳。
 - [ ] 6.5 第 3 块合并后换成真实的 `ConnectService`，删掉只为过渡写的东西（测试用的假实现留着）。

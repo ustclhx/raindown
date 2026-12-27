@@ -74,6 +74,12 @@
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
                       },
+                      "max_active": {
+                        "description": "同时最多做几张；角色文件里没写时不带，按 1 算",
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
                       "automation": {
                         "description": "自动化规则；没写时不带",
                         "type": "array",

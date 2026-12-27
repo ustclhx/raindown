@@ -101,7 +101,8 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 写外部调研（还要角色开了写外部调研的能力、能读外部内容），
 写数据、查数据、列数据源（见 [data-sources.md](data-sources.md)），提建议（还要角色开了提建议的能力）、
 列建议、看建议（只看自己提的，见 [suggestions.md](suggestions.md)），以及网络入口的 `POST /v1/mcp` 与
-`GET /v1/mcp`（见下文"网络入口"）。
+`GET /v1/mcp`（见下文"网络入口"）。领下一件（`POST /v1/tasks/claim-next`）和登录接入的专用地址
+（`/v1/mcp/<码>`）也按范围放行，但功能还没开放：前者一律 409 `not_claimable`，后者一律 404 `connect_address_invalid`。
 放行之后，任务和知识再按角色自己的项目范围过滤：角色看不到的任务、知识条目，与根本不存在的返回逐字节相同，
 不会泄露它存在；角色读不到工作日志。每次认证都现读角色文件，改了文件下一次调用就生效。
 角色凭据对其余所有接口（包括换手、签收、退回、取消、回复、角色管理；不需要凭据的健康检查除外）一律返回 403 `forbidden`。
@@ -127,13 +128,15 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
   因为测试里的角色开了 `data_put`、`data_query`，并且列在那个数据源的写入名单里。提建议那一格是 201，
   因为测试里的角色开了 `task_propose`（提知识修改走同一个接口，要开 `kb_propose`）；建议只能由角色提，本人和其他调用方都是 403 `forbidden`。批准、驳回建议
   只给本人。写外部调研那一格是 `403 forbidden`，因为测试里的角色没开写外部调研的能力；开了、又能读外部内容的角色才放行。
+- 专用地址那两行现在六种调用方都是 `404 connect_address_invalid`：还签发不出任何地址，在认证之前就回，不看带的是什么凭据。
+  这里的 404 不表示已经放行。领下一件只给角色，现在角色那一格是 `409 not_claimable`。
 - 接入密钥这一列：只能往签发时那个数据源写数据（写数据那一格 200）；路径换成别的数据源是 403 `forbidden`，
-  数据源文件的项目或来源和签发时不一样了是 401 `unauthorized`。其余接口除健康检查外一律 403 `forbidden`，
+  数据源文件的项目或来源和签发时不一样了是 401 `unauthorized`。其余接口除健康检查和专用地址外一律 403 `forbidden`，
   被拒时账本不变。
 - 健康检查不需要凭据，所以所有格都是 200。
 
 <!-- 下面这张表由 bun run schemas:gen 从 packages/hub/test/guard-table.ts 生成，不要手改 -->
-共 76 个接口，其中 17 个按范围放行，守卫逐一核对 456 格。
+共 79 个接口，其中 20 个按范围放行，守卫逐一核对 474 格。
 
 | 接口 | 本人 | 降级 | 绑定 | 角色 | 接入密钥 | 无令牌 |
 |---|---|---|---|---|---|---|
@@ -186,6 +189,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `tasks-retry`<br>`POST /v1/tasks/:id/retry` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-reply`<br>`POST /v1/tasks/:id/reply` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-claim`<br>`POST /v1/tasks/:id/claim` | `200` | `403 user_only` | `403 user_only` | `200` | `403 forbidden` | `401 unauthorized` |
+| `tasks-claim-next`<br>`POST /v1/tasks/claim-next` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `409 not_claimable` | `403 forbidden` | `401 unauthorized` |
 | `tasks-handoff`<br>`POST /v1/tasks/:id/handoff` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-accept`<br>`POST /v1/tasks/:id/accept` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `task-evidence-recheck`<br>`POST /v1/tasks/:id/evidence` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
@@ -193,6 +197,8 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `events`<br>`GET /v1/events` | `200` | `200` | `200` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `mcp`<br>`POST /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
 | `mcp-stream`<br>`GET /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `405 method_not_allowed` | `403 forbidden` | `401 unauthorized` |
+| `mcp-connect`<br>`POST /v1/mcp/:code` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` |
+| `mcp-connect-stream`<br>`GET /v1/mcp/:code` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` |
 | `data-put`<br>`POST /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `200` | `200` | `401 unauthorized` |
 | `data-query`<br>`GET /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
 | `sources-list`<br>`GET /v1/sources` | `200` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |

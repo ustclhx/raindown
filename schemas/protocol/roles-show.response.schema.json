@@ -72,6 +72,12 @@
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991
                     },
+                    "max_active": {
+                      "description": "同时最多做几张；角色文件里没写时不带，按 1 算",
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
                     "automation": {
                       "description": "自动化规则；没写时不带",
                       "type": "array",
@@ -475,7 +481,7 @@
                 ]
               },
               "file": {
-                "description": "凭据文件的位置；已撤销的为 null",
+                "description": "凭据文件的位置；已撤销的和登录签发的（没有文件）为 null",
                 "type": [
                   "string",
                   "null"
@@ -509,6 +515,20 @@
                     },
                     "authorization": {
                       "description": "鉴权引用（secret://<路径>）；不写表示不带鉴权",
+                      "type": "string"
+                    },
+                    "headers": {
+                      "description": "另带的请求头：普通值或 secret://<路径>；没设置时不带",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "body": {
+                      "description": "正文样板；没设置时不带",
                       "type": "string"
                     },
                     "pickup_minutes": {

@@ -6,6 +6,7 @@ import {
   editRoleRequest,
   fail,
   hubTokenId,
+  invalidArgumentsFailure,
   issueRoleCredentialData,
   issueRoleCredentialRequest,
   listRolesData,
@@ -18,7 +19,6 @@ import {
 import { type Context, Hono } from 'hono'
 import type { z } from 'zod'
 import { jsonBody, respond } from '../ledger/routes.ts'
-import { fieldIssues } from '../ledger/tasks.ts'
 import { userOnly } from '../server/auth.ts'
 import type { PrincipalService } from './service.ts'
 import type { TrialService } from './trial.ts'
@@ -34,19 +34,15 @@ export function createPrincipalRoutes(service: PrincipalService, trials: TrialSe
   // userOnly() 返回的中间件已按处理器身份登记，挂载守卫与角色鉴权据此去掉它。
   const guard = userOnly('管理角色和角色凭据')
 
-  /** 读请求体并按请求模式校验；字段说明不回显请求里的值。 */
-  async function parse<S extends z.ZodType>(c: Context, schema: S) {
+  /** 读请求体并按请求模式校验；说明不回显请求里的键和值：填错位置的密钥也可能写成了键。 */
+  async function parse<S extends z.ZodObject>(c: Context, schema: S) {
     const body = await jsonBody(c, false)
     if (!body.ok) return body
     const parsed = schema.safeParse(body.data)
     if (parsed.success) return { ok: true as const, data: parsed.data as z.infer<S> }
-    const fields = fieldIssues(parsed.error.issues, body.data)
-    return fail(
-      'usage',
-      'invalid_arguments',
-      `请求体不合法：${fields.map((f) => f.message).join('；')}`,
-      fields,
-    )
+    return invalidArgumentsFailure('请求体', parsed.error.issues, body.data, {
+      allowed: Object.keys(schema.shape),
+    })
   }
 
   app.get(ENDPOINTS['roles-list'].path, guard, async (c) =>

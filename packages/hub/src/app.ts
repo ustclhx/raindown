@@ -19,6 +19,7 @@ import {
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import type { ConnectService } from './connect/types.ts'
 import type { LedgerReader } from './ledger/port.ts'
 import { createMcpEntryRoutes, type McpEntryOptions, mcpOriginGuard } from './mcp-entry/index.ts'
 import { MCP_ENTRY_PATH } from './mcp-entry/origin.ts'
@@ -84,6 +85,11 @@ export interface HubDeps {
   /** 网络入口的测试与预探选项（诊断记录、包住内部请求）；生产启动不传。 */
   mcpEntry?: McpEntryOptions
   /**
+   * 登录接入（add-bot-connect）：登录接口和专用地址用它。第 3 块接上之前没有实现，专用地址一律
+   * 404 `connect_address_invalid`。
+   */
+  connect?: ConnectService
+  /**
    * 试一次叫醒的发送入口（add-bot-access D12）：叫醒发送器的 `test`，与自动发送共用同一个占位。
    * 不写账本、不写叫醒计划。不提供时接口返回 `internal_error`。
    */
@@ -125,12 +131,27 @@ export function createHubApp(deps: HubDeps = {}): Hono {
   const app = new Hono()
   // 网络入口的来源检查（add-bot-access D4）：精确路径，注册在 /v1/* 认证之前。
   if (deps.home !== undefined) {
-    app.use(
-      MCP_ENTRY_PATH,
-      mcpOriginGuard({
-        errorResponse,
-        ...(deps.mcpEntry?.trace ? { trace: deps.mcpEntry.trace } : {}),
-      }),
+    const originGuard = mcpOriginGuard({
+      errorResponse,
+      ...(deps.mcpEntry?.trace ? { trace: deps.mcpEntry.trace } : {}),
+    })
+    app.use(MCP_ENTRY_PATH, originGuard)
+    // 专用地址（add-bot-connect D1）：还签发不出任何一个，来者一律 404，不看带没带凭据、不读请求体。
+    // 第 3 块在这里换成"先认地址、再认令牌"。
+    const connectPath = ENDPOINTS['mcp-connect'].path
+    app.use(connectPath, originGuard)
+    app.on(
+      [ENDPOINTS['mcp-connect'].method, ENDPOINTS['mcp-connect-stream'].method],
+      connectPath,
+      (c) => {
+        // 记下码，来源检查层就不会把这句说明换成认证层的固定文字。
+        c.get('mcpTrace').code = 'connect_address_invalid'
+        return errorResponse(
+          c,
+          'connect_address_invalid',
+          '这个接入地址不能用了，请让使用者重新生成',
+        )
+      },
     )
   }
   // 中间件按处理器身份登记（asMiddleware），挂载守卫与角色鉴权据此把它从路由里去掉。

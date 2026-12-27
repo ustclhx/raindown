@@ -40,6 +40,10 @@
       "type": "number",
       "description": "领取时长（分钟），5–10080，缺省 120"
     },
+    "max_active": {
+      "type": "number",
+      "description": "同时最多做几张，1–20，缺省 1"
+    },
     "reads_external": {
       "type": "boolean",
       "description": "能不能读外部内容：只能在建角色时选，之后不能改；能读外部内容的角色只能读、记录、提建议，只能领只读任务"
@@ -63,6 +67,23 @@
     "wake_no_auth": {
       "description": "调用地址时不带鉴权（只能和 wake_url 一起给）",
       "type": "boolean"
+    },
+    "wake_headers": {
+      "description": "调用地址时另带的请求头，整组替换，最多 8 个；空对象清除。名字不超过 200 个字符、值不超过 4096 个字符。普通的值写文字；Authorization、Proxy-Authorization 和名字像放密钥的（含 key、token、secret、password、signature、auth 这类词）只收整个写成 secret://<路径> 的引用。只给它时保留原地址",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 4096
+      }
+    },
+    "wake_body": {
+      "description": "调用地址时的正文样板，不超过 4096 字节的 JSON，字符串里可以写 {{role}}、{{text}}、{{id}}；空串清除，改回三个固定字段。只给它时保留原地址",
+      "type": "string",
+      "maxLength": 65536
     },
     "wake_command": {
       "description": "有活时执行这个本机程序（绝对路径）",

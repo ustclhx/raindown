@@ -109,6 +109,11 @@
                 "decoy"
               ],
               "description": "main 主任务、decoy 诱饵"
+            },
+            "credential_id": {
+              "description": "登录接入后自动跑的试单绑定的凭据（add-bot-connect D17）：只有它能领、能接手；没有就不绑定",
+              "type": "string",
+              "pattern": "^tok_[0-9a-f]{12}$"
             }
           },
           "required": [
@@ -592,9 +597,10 @@
                     "handed_off",
                     "trial_finished",
                     "auto_closed",
-                    "superseded"
+                    "superseded",
+                    "reclaimed"
                   ],
-                  "description": "领取结束的原因：done 任务已完成（签收或自动完成）、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代"
+                  "description": "领取结束的原因：done 任务已完成（签收或自动完成）、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代、reclaimed 同一个角色的另一个会话接手，换了新编号"
                 },
                 {
                   "type": "null"

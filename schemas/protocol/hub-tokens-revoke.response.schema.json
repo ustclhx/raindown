@@ -138,8 +138,11 @@
           "type": "object",
           "properties": {
             "path": {
-              "type": "string",
-              "description": "凭据文件的位置"
+              "description": "凭据文件的位置；为空表示这份凭据是登录签发的，没有文件",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "removed": {
               "type": "boolean",

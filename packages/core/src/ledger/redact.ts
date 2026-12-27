@@ -33,6 +33,9 @@ interface Rule {
 /** 敏感的键名片段：`DB_PASSWORD`、`GITHUB_TOKEN`、`OPENAI_API_KEY`、`AWS_SECRET_ACCESS_KEY` 等都含有其一。 */
 const KEY_WORDS = 'api[_-]?key|secret|token|passw(?:or)?d|pwd|access[_-]?key|private[_-]?key'
 
+/** 名字的结尾是不是遮蔽规则 `assignment` 认的写法；通知设置在它的基础上再按完整的名字判断（`wake.ts`）。 */
+export const ASSIGNED_NAME_RE = new RegExp(`(?:${KEY_WORDS})[A-Za-z0-9_]{0,40}$`, 'i')
+
 /**
  * 规则按替换顺序排列。同一类凭证可能拆成 high / low 两条（例如 ghp_ 与 ghu_），标签相同。
  * 替换（redactSecrets）使用全部规则；拒绝（findHighConfidenceSecrets）只用 high。
@@ -136,6 +139,19 @@ const HIGH_DETECTORS = RULES.filter((r) => r.confidence === 'high').map((r) => (
 /** 文本中命中的高置信度规则 id（去重）；不返回命中的值。 */
 export function findHighConfidenceSecrets(text: string): string[] {
   return [...new Set(HIGH_DETECTORS.filter((d) => d.re.test(text)).map((d) => d.id))]
+}
+
+const ALL_DETECTORS = RULES.map((r) => ({
+  id: r.id,
+  re: new RegExp((r.detect ?? r.re).source, (r.detect ?? r.re).flags.replace('g', '')),
+}))
+
+/**
+ * 文本中命中的全部规则 id（去重，含 Bearer、Basic、赋值这类按写法猜的）；不返回命中的值。
+ * 只用在本来就不该有密钥、又有别处可放的设置里（通知的地址、请求头、正文和命令）。
+ */
+export function findSuspectedSecrets(text: string): string[] {
+  return [...new Set(ALL_DETECTORS.filter((d) => d.re.test(text)).map((d) => d.id))]
 }
 
 /**

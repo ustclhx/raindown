@@ -21,6 +21,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { ReactNode } from 'react'
 import { z } from 'zod'
+import type { ConnectService } from '../connect/types.ts'
 import { actOnInbox, type InboxActionDeps } from '../inbox/actions.ts'
 import { availableInboxActions } from '../inbox/read.ts'
 import { respond, statusOf } from '../ledger/routes.ts'
@@ -132,6 +133,8 @@ export interface UiAppDeps {
    * `delivery` 与 `roles`；未提供时不显示、不挂载。
    */
   bots?: BotArchiveService
+  /** 登录接入（add-bot-connect）：接入页、批准页、核对码页用它；不提供时这些页面不挂载。 */
+  connect?: ConnectService
   /** bot 平台上的进度（add-platform-progress D6）：看板与任务页，与接口同一个服务。需要同时提供 `delivery`。 */
   progress?: ProgressReader
 }

@@ -2205,6 +2205,35 @@ function createStore(
      VALUES (?, ?, ?, ?, ?, ?) RETURNING seq`,
   )
 
+  /**
+   * 登录接入带来的新事件和新字段（add-bot-connect 第 1 块）：投影还不认得它们，写进去就会丢掉含义，
+   * 所以先一律拒绝；由第 2 块换成真正的校验。只管新写入，不影响重放。
+   */
+  function notOpenedYet(draft: LedgerEventDraft): Result<never> | null {
+    const what = (() => {
+      switch (draft.type) {
+        case 'task.reclaimed':
+          return 'task.reclaimed'
+        case 'task.blocked':
+        case 'task.failed':
+          return draft.payload.report === undefined ? null : 'report'
+        case 'task.pickup_overdue':
+          return draft.payload.claim_id === undefined ? null : 'claim_id'
+        case 'task.unblocked':
+        case 'task.returned':
+        case 'task.handed_off':
+          return draft.payload.await_pickup === undefined ? null : 'await_pickup'
+        case 'task.created':
+          return draft.payload.contract.trial?.credential_id === undefined
+            ? null
+            : 'contract.trial.credential_id'
+        default:
+          return null
+      }
+    })()
+    return what === null ? null : invalidEvent(`账本现在还不接受 ${what}（${draft.type}）`)
+  }
+
   /** 事务内：校验 → 插入 → apply。不合法时抛出 Abort 让事务回滚。 */
   function writeOne(raw: unknown, ts: string): LedgerEvent {
     // 先脱敏再校验：脱敏后的载荷仍须符合 schema。
@@ -2222,6 +2251,8 @@ function createStore(
     )
     if (!parsed.ok) throw new Abort(parsed)
     const draft = parsed.data
+    const unopened = notOpenedYet(draft)
+    if (unopened !== null) throw new Abort(unopened)
     const valid = validate(draft, ts, nextSeq())
     if (!valid.ok) throw new Abort(valid)
     let event: LedgerEvent

@@ -33,6 +33,7 @@ import {
   type WakeConfig,
   type WakeEditInput,
   type WakeRecentRecord,
+  wakeCleared,
 } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 import type { HubTokenStore } from '../server/tokens.ts'
@@ -133,6 +134,8 @@ function splitWake<T extends WakeEditInput>(
     wake_url,
     wake_auth,
     wake_no_auth,
+    wake_headers,
+    wake_body,
     wake_command,
     wake_arg,
     wake_self,
@@ -140,7 +143,17 @@ function splitWake<T extends WakeEditInput>(
     ...rest
   } = req
   return {
-    wake: { wake_url, wake_auth, wake_no_auth, wake_command, wake_arg, wake_self, pickup_minutes },
+    wake: {
+      wake_url,
+      wake_auth,
+      wake_no_auth,
+      wake_headers,
+      wake_body,
+      wake_command,
+      wake_arg,
+      wake_self,
+      pickup_minutes,
+    },
     rest,
   }
 }
@@ -327,9 +340,12 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
         const dropped = before
           ? before.workspaces.filter((ws) => !after.workspaces.includes(ws))
           : []
+        // 换掉目标时一起清掉的请求头和正文要说出来，好让本人重填（add-bot-connect D15）。
+        const cleared = wakeCleared(before?.wake, after.wake, wakeInput)
         return ok({
           role: after,
           wake: wakeOf(after.wake),
+          ...(cleared === null ? {} : { wake_cleared: cleared }),
           affected: dropped.length > 0 ? affected(id, dropped) : [],
         })
       })
@@ -357,7 +373,9 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
           )
         }
         const left = batch.outcomes.flatMap((o) =>
-          o.credential_file && !o.credential_file.removed ? [o.credential_file.path] : [],
+          o.credential_file && !o.credential_file.removed && o.credential_file.path !== null
+            ? [o.credential_file.path]
+            : [],
         )
         // D13：凭据撤销并落盘之后，在一笔账本事务里按取代规则结束它没结束的试单；成功才删角色文件。
         const closed = closeRoleTrials(ledger, id)

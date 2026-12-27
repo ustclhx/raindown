@@ -42,6 +42,27 @@
           "minLength": 1,
           "description": "放弃时的说明"
         },
+        "report": {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "pattern": "^k:[0-9a-f]{64}$",
+              "description": "重发号的摘要：k: 加 sha256(idempotency_key)"
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "这次上报内容的 SHA-256，含状态"
+            }
+          },
+          "required": [
+            "key",
+            "digest"
+          ],
+          "additionalProperties": false,
+          "description": "这次上报带的重发号；没带时没有这个字段"
+        },
         "provenance": {
           "type": "object",
           "properties": {

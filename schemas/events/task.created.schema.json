@@ -120,6 +120,11 @@
                     "decoy"
                   ],
                   "description": "main 主任务、decoy 诱饵"
+                },
+                "credential_id": {
+                  "description": "登录接入后自动跑的试单绑定的凭据（add-bot-connect D17）：只有它能领、能接手；没有就不绑定",
+                  "type": "string",
+                  "pattern": "^tok_[0-9a-f]{12}$"
                 }
               },
               "required": [

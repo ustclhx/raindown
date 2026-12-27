@@ -360,6 +360,7 @@ const CLAIM_END_LABEL: Record<ClaimEndReason, string> = {
   trial_finished: '试单结束',
   auto_closed: '审查交了就结束',
   superseded: '被新的结果单取代',
+  reclaimed: '同一个 bot 的另一个会话接手',
 }
 
 /** 谁处理、谁交的、谁签收（D12）：只按中枢给的事实显示，不在页面里重算。 */

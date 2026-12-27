@@ -105,6 +105,29 @@
           ],
           "additionalProperties": false,
           "description": "本人在 bot 的平台上作的决定，这是依据；没有这一项的是在 Raindown 里作的。只由中枢写入"
+        },
+        "await_pickup": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "有效领取的持有角色"
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10080,
+              "description": "多久没来取就提醒使用者（分钟）：收通知的角色取 pickup_minutes，自己来的取领取时长"
+            }
+          },
+          "required": [
+            "role",
+            "minutes"
+          ],
+          "additionalProperties": false,
+          "title": "Await pickup",
+          "description": "本人做完了、等这个角色来取；中枢计算，调用方不能提供，旧事件没有这个字段"
         }
       },
       "required": [

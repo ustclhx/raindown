@@ -6,6 +6,9 @@ import {
   CLAIM_MINUTES_MAX,
   CLAIM_MINUTES_MIN,
   codePoints,
+  MAX_ACTIVE_DEFAULT,
+  MAX_ACTIVE_MAX,
+  MAX_ACTIVE_MIN,
   PRINCIPAL_CAPABILITIES,
   PRINCIPAL_CAPABILITIES_DESCRIPTION,
   PRINCIPAL_KINDS,
@@ -64,6 +67,16 @@ export const principalFile = z
       .default(CLAIM_MINUTES_DEFAULT)
       .meta({
         description: `领取时长（分钟），${CLAIM_MINUTES_MIN}–${CLAIM_MINUTES_MAX}，缺省 ${CLAIM_MINUTES_DEFAULT}`,
+      }),
+    // 不设缺省值：没写的角色读出来也没有这一项，改别的字段时就不会补写进文件（add-bot-connect D13）。
+    max_active: z
+      .number()
+      .int('同时做几张要是整数')
+      .min(MAX_ACTIVE_MIN, `同时至少做 ${MAX_ACTIVE_MIN} 张`)
+      .max(MAX_ACTIVE_MAX, `同时最多做 ${MAX_ACTIVE_MAX} 张`)
+      .optional()
+      .meta({
+        description: `同时最多做几张任务，${MAX_ACTIVE_MIN}–${MAX_ACTIVE_MAX}，不写就是 ${MAX_ACTIVE_DEFAULT}`,
       }),
     reads_external: principalReadsExternal,
     wake: principalWake.optional(),

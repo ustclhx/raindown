@@ -708,7 +708,7 @@ export type RoleResult =
   | {
       kind: 'revoked'
       credential: string
-      file: { path: string; removed: boolean }
+      file: { path: string | null; removed: boolean }
       affected: AffectedTasksView
     }
 
@@ -830,7 +830,7 @@ export interface AutomationModel {
 /** 叫醒方式引用的网址或密钥此刻有问题的一条（只看这个角色的引用，读的是本人视图的 wake_secrets）。 */
 export interface WakeSecretState {
   state: 'not_initialized' | 'missing' | 'load_failed'
-  field: 'url' | 'authorization'
+  field: 'url' | 'authorization' | 'headers'
   path: string
 }
 
@@ -1422,7 +1422,11 @@ const WakeCurrent: FC<{ wake: ShownWake | null }> = ({ wake }) =>
     </div>
   )
 
-const WAKE_SECRET_PLACE = { url: '网址存放的位置', authorization: '密钥位置' } as const
+const WAKE_SECRET_PLACE = {
+  url: '网址存放的位置',
+  authorization: '密钥位置',
+  headers: '请求头的密钥位置',
+} as const
 
 /** 密钥此刻取不到时的提示（只说存放位置，不说值）。 */
 const WakeSecretWarning: FC<{ secret: WakeSecretState }> = ({ secret }) => {

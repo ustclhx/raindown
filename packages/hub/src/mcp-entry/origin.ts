@@ -49,7 +49,8 @@ async function fixAuthText(c: Context): Promise<string | undefined> {
 }
 
 /**
- * 来源检查（add-bot-access D4）：以精确路径注册在 `/v1/*` 认证之前，只作用于 `/v1/mcp`。
+ * 来源检查（add-bot-access D4）：以精确路径注册在 `/v1/*` 认证之前，只作用于 `/v1/mcp` 和登录接入的专用地址
+ * `/v1/mcp/<码>`（add-bot-connect D1）。
  * 请求带 `Origin` 头（含空值）就 403 `origin_not_allowed`，不认证、不读请求体、不回任何 `Access-Control-*`；
  * 浏览器页面因此拿不到凭据是否有效的任何信息。它包住认证与入口路由：不是入口路由自己回的错误，
  * 出去前把说明换成固定文字（`text.ts`）。注入了诊断记录函数时，每个请求结束记一条。

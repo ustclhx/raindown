@@ -71,7 +71,8 @@ export const claimState = z.enum(CLAIM_STATES).meta({ description: '领取状态
  * 领取结束的原因：任务完成 `done`（签收或自动完成）、失败 `failed`、取消 `cancelled`、到期 `expired`、
  * 换手 `handed_off`、试单结束 `trial_finished`（add-role-claims D10–D13）；
  * 审查任务交了就结束 `auto_closed`、审查被原任务的新结果单取代 `superseded`
- * （add-observations-and-triage D15：只有仍有效的领取会以它结束，已过期或已换手的保留原因）。
+ * （add-observations-and-triage D15：只有仍有效的领取会以它结束，已过期或已换手的保留原因）；
+ * 同一个角色换了会话接着做、领了新编号 `reclaimed`（add-bot-connect D11）。
  * 只有 `active` 与 `done` 的领取能取回旧回执，其余在查键前返回 `claim_inactive`。
  */
 export const CLAIM_END_REASONS = [
@@ -83,11 +84,12 @@ export const CLAIM_END_REASONS = [
   'trial_finished',
   'auto_closed',
   'superseded',
+  'reclaimed',
 ] as const
 export type ClaimEndReason = (typeof CLAIM_END_REASONS)[number]
 export const claimEndReason = z.enum(CLAIM_END_REASONS).meta({
   description:
-    '领取结束的原因：done 任务已完成（签收或自动完成）、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代',
+    '领取结束的原因：done 任务已完成（签收或自动完成）、failed 失败、cancelled 取消、expired 到期、handed_off 换手、trial_finished 试单结束、auto_closed 审查交了就结束、superseded 审查被新结果单取代、reclaimed 同一个角色的另一个会话接手，换了新编号',
 })
 
 /** 一次领取（`task show` 的领取记录、任务视图里的有效领取）。 */

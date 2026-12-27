@@ -394,6 +394,7 @@ const CLAIM_END_LABEL: Record<NonNullable<ClaimView['end_reason']>, string> = {
   trial_finished: '试单结束',
   auto_closed: '审查交了就结束',
   superseded: '原任务有了新的结果单，这份审查被取代',
+  reclaimed: '同一个角色的另一个会话接手，换了新的领取编号',
 }
 /**
  * 平台上的签收走到哪一步（add-platform-signoff D5）：任务详情写整句，看板写短句。命令行与网页共用。
