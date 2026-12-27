@@ -128,7 +128,7 @@ describe('撤了凭据，旧的同意就用不了：关点头那条没写进账�
     const { approval_id } = (await t.ask(r.id, r.claim)).body.data
     await t.revoke(AA)
     const late = await t.decide(r.id, approval_id, 'agreed', '标题改短一点')
-    expect(late.html).toMatch(/data-undelivered[^]*标题改短一点/)
+    expect(late.html).toMatch(/data-undelivered[\s\S]*标题改短一点/)
     const long = await t.note(r.id, '长'.repeat(2001))
     expect(long.status).toBe(409)
     expect(long.html).toContain('长'.repeat(2001))
