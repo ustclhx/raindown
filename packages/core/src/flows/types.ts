@@ -25,6 +25,7 @@ export type FlowRole = Pick<
  * 这一步仍会轮到的，不收。判法：假定使用者这一步轮到了、而要看的那一步跳过了，按跑了就一定满足的条件两头推：
  *
  * - 跑了的步骤，它的 `when` 成立，被它看的那一步跑了；只有一个上游的，那个上游也跑了；
+ * - 会退回的一步，后面有步骤跑了就是它通过了：那一项不是要退回的值，必填而且只有两个可选值时就是另一个；
  * - 第一批一定跑；条件成立（没写 `when` 的算成立）、而且有上游跑了的，就会跑。
  *
  * 推出矛盾就放行，推不出就拒。要通过、要拒绝的例子在 `core/test/fixtures/flow-check-cases.ts`。
@@ -186,6 +187,8 @@ export interface StepState {
   seats: SeatState[]
   /** 由这一步引起的退回有几次。 */
   backs: number
+  /** 退回用完、使用者说就用这一版：这份结论按通过算，条件里要退回的那个值不成立。新的一稿出来就作废。 */
+  as_is: boolean
 }
 
 /** 从事实算出来的现在，推进、运行页、能不能点都看它。 */
@@ -251,8 +254,8 @@ export type NextMoves = (run: RunFacts, now: number) => Moves
 export interface FlowUnfit {
   code: 'flow_person_unfit' | 'model_mismatch' | 'flow_paused' | 'flow_full'
   /**
-   * `act` 是 `assign` 时给使用者看，提到 bot 写 `flowPersonName` 给的名字；另两种给 bot 看，写标识，而且不写别的
-   * 位置、别的编号、在等谁。
+   * `act` 是 `assign` 时给使用者看，写详细原因，提到 bot 写 `flowPersonName` 给的名字；另几种给 bot 看，写标识，
+   * 只说它自己哪里不符合、请使用者处理，不提别的步骤、别的稿子、别人的模型和同时在做的另一份。
    */
   message: string
 }
@@ -260,8 +263,15 @@ export interface FlowUnfit {
 /**
  * 这个人此刻能不能做这个位置：不是同一个、不同模型、没经手过独立的另一份、能进项目、能接只读；这张任务带外部标记
  * （`RunFacts.external`），或者要看的几份里有带的，还要能读外部内容。
- * 指派、换人、候补、领取、上报都用它。`act` 是 `start`（第一次取这一张）时另查停下和名额；
- * `reported` 是上报时自报的模型。能就返回 null。
+ * 指派、换人、候补、领取、上报都用它。`act`：
+ *
+ * - `assign`：指派、换人；
+ * - `start`：第一次取这一张，另查停下和名额；
+ * - `continue`：换会话、回答后接着做、交结果；
+ * - `ask`：提问、报失败。和 `continue` 一样核，只是不要求登记了模型：没登记的要靠提问请使用者补填。
+ *
+ * 和"不同模型"有关的位置（自己写了要求，或者后面有步骤要求和它不同）没登记模型就不行。
+ * `reported` 是交结果时自报的模型。能就返回 null。
  */
 export type SeatUnfit = (
   run: RunFacts,
@@ -270,7 +280,7 @@ export type SeatUnfit = (
     step: string
     seat: number
     role: FlowRole
-    act: 'assign' | 'start' | 'continue'
+    act: 'assign' | 'start' | 'continue' | 'ask'
     reported?: string
   },
 ) => FlowUnfit | null
@@ -283,30 +293,24 @@ export type DecisionProblem = (run: RunFacts, now: number, decision: FlowDecisio
 /** 由 `gives` 生成约定（D2）：名字 `flow-<工作流>-<步骤>`，只有必填一条检查。 */
 export type StepDeliverable = (flowId: string, step: FlowWorkStep) => PinnedDeliverable
 
-/** 里面的 `who` 都是标识：写进给 bot 看的说明，bot 要拿去对编号。 */
+/** 别人交的一份，写进说明用。`who` 是标识：bot 要拿去对编号。 */
+export interface FlowBriefReport {
+  who: string
+  submission_id: string
+  summary: string
+  fields: readonly NormalizedField[]
+  /** 交它的那一步在这次运行的定义里写的 `gives`：一行一条的按它截，不靠内容猜。 */
+  gives: FlowWorkStep['gives']
+}
 export interface FlowBriefInput {
   step: string
   round: number
   /** 使用者开跑时写的话，一字不缩。 */
   ask: string
-  from: {
-    who: string
-    submission_id: string
-    summary: string
-    fields: readonly NormalizedField[]
-  }[]
+  from: FlowBriefReport[]
   missing: { who: string; why: string }[]
   /** 上次的意见：复核交的那一份，或者使用者写的一句（一字不缩）。没退回过是 null。 */
-  back:
-    | { by: 'user'; note: string }
-    | {
-        by: 'role'
-        who: string
-        submission_id: string
-        summary: string
-        fields: readonly NormalizedField[]
-      }
-    | null
+  back: { by: 'user'; note: string } | ({ by: 'role' } & FlowBriefReport) | null
   /** 本人自己交的上一版；前一个人的不给。 */
   mine: string | null
 }

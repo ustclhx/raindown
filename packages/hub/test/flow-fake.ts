@@ -1,33 +1,41 @@
 import {
+  checkFlow,
+  decisionProblem,
   docWords,
-  FLOW_DOC_PAGE_MAX_BYTES,
   FLOW_EVENT_PAYLOADS,
   FLOW_RUNS_PER_WORKSPACE,
   type FlowDecision,
   type FlowDefinition,
+  type FlowFact,
+  type FlowInput,
   type FlowPause,
-  type FlowPlace,
-  type FlowProblem,
-  type FlowSeatState,
+  type FlowRole,
   type FlowStep,
-  type FlowTemplate,
   type FlowWorkStep,
   fail,
   flowDecision,
+  flowDocPart,
+  flowDocText,
   flowPersonName,
   flowSeats,
+  flowTemplates,
   giveName,
   giveOptional,
+  hasActCapability,
   isOwnerStep,
   type NormalizedField,
+  nextMoves,
   ok,
   type ProtocolErrorCode,
   parseFlow,
-  placeOfStep,
   type Result,
+  type RunFacts,
+  type RunState,
+  readRun,
+  type SeatState,
+  type StepState,
   type SubmissionModel,
-  sameModel,
-  samePause,
+  seatUnfit,
 } from '@raindown/core'
 import { z } from 'zod'
 import type {
@@ -43,9 +51,10 @@ import type {
 } from '../src/flows/types.ts'
 
 /**
- * `FlowService` 的假实现（add-flows 1.5）：全在内存、有状态，页面不等推进那一块就能做完 D12 的全部状态。
- * `FLOW_FAKE` 里每种状态各有一份现成数据，字段和真服务一样；八种决定都会真的改状态，按钮给不给点照
- * design D3 的表。它不推进：没有 bot 来交，退回、换人之后就停在"待领"。真服务也要过 `flow-contract.ts` 里的同一组测试。
+ * `FlowService` 的假实现（add-flows 1.5、2.6）：全在内存、有状态，页面不等账本那一块就能做完 D12 的全部状态。
+ * `FLOW_FAKE` 里每种状态各有一份现成数据，字段和真服务一样。一次运行只存发生过的事，走到哪了、停没停、能不能点
+ * 都由真的算法从这些事推出来；使用者点了以后也照真的往下走，只是没有 bot 来交，走到"待领"就停在那里。
+ * 真服务也要过 `flow-contract.ts` 里的同一组测试。
  */
 
 const HOUR = 3_600_000
@@ -94,135 +103,61 @@ export type FakeRun = keyof typeof FLOW_FAKE.runs
 
 // ---------- 人和定义 ----------
 
-interface Role {
-  id: string
-  name: string
-  model: string | null
-  dispatches?: boolean
-  reads_external?: boolean
-}
-const ROLES: Role[] = [
-  { id: 'aa', name: '示例甲', model: 'model-a' },
-  { id: 'bb', name: '示例乙', model: 'model-b' },
-  { id: 'cc', name: '示例丙', model: 'model-c' },
-  { id: 'dd', name: '示例丁', model: null },
-  { id: 'demo-bot', name: '示例合稿', model: 'model-d' },
-  { id: 'entry-bot', name: '示例总入口', model: 'model-a', dispatches: true },
+type Role = FlowRole & { workspaces: string[] }
+const WORKSPACES: string[] = [
+  FLOW_FAKE.empty,
+  FLOW_FAKE.workspace,
+  FLOW_FAKE.full,
+  ...Object.keys(FLOW_FAKE.runs).map((name) => homeOf(name as FakeRun)),
 ]
-
-const NOTE =
-  'Raindown 管不到同一台电脑上的文件、平台自己的共享记忆，也管不到同一个会话里前面做过的事。独立的几份最好各开一个新会话。'
-
-const threeDrafts = (
-  who: { writer: string[]; lead: string[]; reviewer: string[] },
-  over: Partial<FlowDefinition> = {},
-): FlowDefinition => ({
-  id: 'three-drafts',
-  name: '多方独立出方案',
-  use_when: '大方案，要比较几种思路',
-  places: {
-    writer: { who: who.writer, different_models: true },
-    lead: { who: who.lead },
-    reviewer: { who: who.reviewer },
-  },
-  limits: { hours: 24, parallel: 4 },
-  steps: [
-    {
-      id: 'draft',
-      by: 'writer',
-      goal: '独立写一份方案',
-      separate: true,
-      gives: { plan: 'doc', unsure: 'line' },
-    },
-    {
-      id: 'merge',
-      by: 'lead',
-      after: ['draft'],
-      at_least: 2,
-      goal: '合成一稿，写明取舍',
-      gives: { plan: 'doc', choices: 'list' },
-    },
-    {
-      id: 'review',
-      by: 'reviewer',
-      after: ['merge'],
-      goal: '逐条写必须改和可以不改的',
-      not_by: ['merge'],
-      other_model: ['merge'],
-      gives: { verdict: ['ok', 'fix'], 'must?': 'list' },
-      back: { when: { verdict: 'fix' }, max: 2 },
-    },
-    { id: 'read', by: 'owner', after: ['review'], shows: 'merge.plan' },
-  ],
+/** 每种状态的运行各在自己的项目里，免得一个项目同时跑太多。 */
+function homeOf(name: FakeRun): string {
+  return name === 'done' ? FLOW_FAKE.workspace : `ws/demo-${name.replaceAll('_', '-')}`
+}
+const person = (id: string, name: string, over: Partial<Role> = {}): Role => ({
+  id,
+  name,
+  workspaces: WORKSPACES,
+  can: [],
+  reads_external: false,
   ...over,
 })
-
-const makeAndCheck = (maker: string[], checker: string[]): FlowDefinition => ({
-  id: 'make-and-check',
-  name: '一人做一人核',
-  use_when: '一件事要有人把关',
-  places: { maker: { who: maker }, checker: { who: checker } },
-  limits: { hours: 24, parallel: 4 },
-  steps: [
-    { id: 'make', by: 'maker', goal: '把这件事做出来', gives: { result: 'doc' } },
-    {
-      id: 'check',
-      by: 'checker',
-      after: ['make'],
-      goal: '核一遍，写明要改什么',
-      not_by: ['make'],
-      other_model: ['make'],
-      gives: { verdict: ['ok', 'fix'], 'must?': 'list' },
-      back: { when: { verdict: 'fix' }, max: 2 },
-    },
-    { id: 'read', by: 'owner', after: ['check'], shows: 'make.result' },
-  ],
-})
-
-const TEMPLATES: FlowTemplate[] = [
-  {
-    id: 'three-drafts',
-    name: '多方独立出方案',
-    use_when: '大方案，要比较几种思路',
-    note: NOTE,
-    places: {
-      writer: { label: '各写一份', need: 3 },
-      lead: { label: '合成一稿', need: 1 },
-      reviewer: { label: '复核', need: 1 },
-    },
-    definition: threeDrafts({ writer: [], lead: [], reviewer: [] }),
-  },
-  {
-    id: 'make-and-check',
-    name: '一人做一人核',
-    use_when: '一件事要有人把关',
-    note: NOTE,
-    places: { maker: { label: '来做', need: 1 }, checker: { label: '来核', need: 1 } },
-    definition: makeAndCheck([], []),
-  },
+const ROLES: Role[] = [
+  person('aa', '示例甲', { model: 'model-a' }),
+  person('bb', '示例乙', { model: 'model-b' }),
+  person('cc', '示例丙', { model: 'model-c' }),
+  person('dd', '示例丁'),
+  person('demo-bot', '示例合稿', { model: 'model-d' }),
+  person('entry-bot', '示例总入口', { model: 'model-a', can: ['task_create'] }),
 ]
+
+/** 模板填好人。 */
+function filledIn(
+  template: 'three-drafts' | 'make-and-check',
+  who: Record<string, string[]>,
+  over: Partial<FlowDefinition> = {},
+): FlowDefinition {
+  const found = flowTemplates().find((t) => t.id === template)
+  if (found === undefined) throw new Error(`没有模板 ${template}`)
+  const def = found.definition
+  const places = Object.entries(def.places).map(([key, p]) => [key, { ...p, who: who[key] ?? [] }])
+  return { ...def, places: Object.fromEntries(places), ...over }
+}
 const FULL = { writer: ['aa', 'bb', 'cc'], lead: ['demo-bot'], reviewer: ['bb'] }
+const threeDrafts = () => filledIn('three-drafts', FULL)
 
 // ---------- 一次运行 ----------
 
-interface Seat {
+/** 交过的一份：事实里只有编号和选了什么，内容另放。 */
+interface Sheet {
+  submission_id: string
+  step: string
   seat: number
-  who: string
-  state: FlowSeatState
   round: number
-  task_id: string | null
-  claim_id: string | null
-  instead_of: string | null
-  handled: string[]
-  result: { submission_id: string; summary: string; fields: NormalizedField[] } | null
-  model: SubmissionModel | null
-  back: { by: string; text: string; submission_id?: string } | null
-  /** 本人自己的上一版。 */
-  mine: { submission_id: string; fields: NormalizedField[] } | null
-  why: string | null
-  question: string | null
-  /** 这张任务带外部标记；换了人也还在。 */
-  external: boolean
+  who: string
+  summary: string
+  fields: NormalizedField[]
+  model: SubmissionModel
 }
 interface Run {
   run_id: string
@@ -233,22 +168,27 @@ interface Run {
   def: FlowDefinition
   ask: string
   started: number
-  deadline: number
-  ended: { at: number; how: 'done' | 'stopped' } | null
+  ended_at: number | null
   seq: number
-  pauses: FlowPause[]
-  seats: Record<string, Seat[]>
-  seen: Set<string>
+  facts: FlowFact[]
+  /** 带外部标记的任务；换了人也还在。 */
+  external: string[]
+  sheets: Sheet[]
+  /** 每张任务最近问的是什么。 */
+  questions: Map<string, string>
 }
+/** 让一份重做的意见；复核提的另带它那份的编号。 */
+interface Opinion {
+  by: string
+  text: string
+  submission_id?: string
+}
+type NewFact = FlowFact extends infer F
+  ? F extends unknown
+    ? Omit<F, 'seq' | 'at'>
+    : never
+  : never
 
-const HELD: ReadonlySet<FlowSeatState> = new Set([
-  'open',
-  'working',
-  'asking',
-  'answered',
-  'expired',
-])
-const SETTLED: ReadonlySet<FlowSeatState> = new Set(['submitted', 'absent'])
 const refuse = (code: ProtocolErrorCode, message: string, details?: unknown): Result<never> =>
   fail('failure', code, message, details)
 
@@ -306,7 +246,17 @@ export function createFlowFake(): FlowFake {
   const roles = structuredClone(ROLES)
   const role = (id: string) => roles.find((r) => r.id === id)
   const called = (id: string) => flowPersonName(roles, id)
-  const person = (id: string): RunPerson => ({ id, name: role(id)?.name ?? id })
+  const person = (id: string): RunPerson => ({ id, name: called(id) })
+  /** `models` 是假定还没填的人填了什么，已经登记的不看。 */
+  const check = (
+    workspace: string,
+    def: FlowDefinition,
+    models: Readonly<Record<string, string>> = {},
+  ) =>
+    checkFlow(def, {
+      workspace,
+      roles: roles.map((r) => ({ ...r, model: r.model ?? models[r.id] })),
+    })
   let ids = 100
   const nextId = (prefix: string) => `${prefix}-${hex(ids++)}`
   const taskId = () => `t-20261228-${String(ids++).padStart(4, '0')}`
@@ -326,152 +276,23 @@ export function createFlowFake(): FlowFake {
     return stored
   }
   files.set(FLOW_FAKE.empty, new Map())
-  put(FLOW_FAKE.workspace, FLOW_FAKE.flows.ready, threeDrafts(FULL))
-  put(FLOW_FAKE.workspace, FLOW_FAKE.flows.ready_small, makeAndCheck(['aa'], ['bb']))
+  put(FLOW_FAKE.workspace, FLOW_FAKE.flows.ready, threeDrafts())
+  put(
+    FLOW_FAKE.workspace,
+    FLOW_FAKE.flows.ready_small,
+    filledIn('make-and-check', { maker: ['aa'], checker: ['bb'] }),
+  )
   put(
     FLOW_FAKE.workspace,
     FLOW_FAKE.flows.stale,
-    threeDrafts({ ...FULL, writer: ['aa', 'bb', 'dd'] }, { id: 'stale-people', name: '人变了的' }),
+    filledIn(
+      'three-drafts',
+      { ...FULL, writer: ['aa', 'bb', 'dd'] },
+      { id: 'stale-people', name: '人变了的' },
+    ),
   )
   put(FLOW_FAKE.workspace, FLOW_FAKE.flows.broken, null)
-  put(FLOW_FAKE.full, FLOW_FAKE.flows.ready, threeDrafts(FULL))
-
-  /**
-   * 只核页面要写出来的几种：引用不到、互相等、缺人、没填模型、模型相同、能派活、自己核自己、凑不够份数。候补一起核。
-   * 不是全部规则：第 2 块合入后换成真的 `checkFlow`。
-   */
-  function problemsOf(
-    def: FlowDefinition,
-    models: Readonly<Record<string, string>> = {},
-  ): FlowProblem[] {
-    const modelAt = (id: string) => role(id)?.model ?? models[id] ?? null
-    const out: FlowProblem[] = []
-    const all = (p: FlowPlace | undefined) => [...(p?.who ?? []), ...(p?.backup ?? [])]
-    const noModel = (at: string, ids: string[]) => {
-      for (const id of ids)
-        if (role(id) && modelAt(id) === null)
-          out.push({
-            at,
-            code: 'model_missing',
-            message: `${called(id)} 用的是什么模型？`,
-            who: [id],
-          })
-    }
-    const sameModels = (at: string, pairs: [string, string][]) => {
-      for (const [a, b] of pairs) {
-        const [x, y] = [modelAt(a), modelAt(b)]
-        if (a !== b && x && y && sameModel(x, y))
-          out.push({
-            at,
-            code: 'model_same',
-            message: `${called(a)} 和 ${called(b)} 用的是同一个模型，换一个`,
-            who: [a, b],
-          })
-      }
-    }
-    for (const [name, place] of Object.entries(def.places)) {
-      for (const key of ['who', 'backup'] as const) {
-        const at = `places.${name}.${key}`
-        for (const id of place[key] ?? []) {
-          const r = role(id)
-          if (r === undefined)
-            out.push({
-              at,
-              code: 'person_missing',
-              message: `${called(id)} 不在了，换一个`,
-              who: [id],
-            })
-          else if (r.dispatches)
-            out.push({
-              at,
-              code: 'person_dispatches',
-              message: `${called(id)} 能派活，不能接只读的活，换一个`,
-              who: [id],
-            })
-        }
-      }
-      if (!place.different_models) continue
-      const ids = all(place)
-      noModel(`places.${name}.who`, ids)
-      sameModels(
-        `places.${name}.who`,
-        ids.flatMap((a, i) => ids.slice(i + 1).map((b): [string, string] => [a, b])),
-      )
-    }
-    const stepAt = (id: string) => def.steps.find((x) => x.id === id)
-    for (const s of def.steps) {
-      const missing = (key: string, what: string) =>
-        out.push({
-          at: `steps.${s.id}.${key}`,
-          code: 'missing_ref',
-          message: `没有 ${what}，改成有的那一个`,
-        })
-      for (const id of s.after ?? []) if (!stepAt(id)) missing('after', `${id} 这一步`)
-      if (isOwnerStep(s)) continue
-      if (!placeOfStep(def, s)) missing('by', `${s.by} 这个位置`)
-      if (s.separate && (placeOfStep(def, s)?.who.length ?? 2) < 2)
-        out.push({
-          at: `steps.${s.id}.separate`,
-          code: 'separate',
-          message: '互相看不到的一步至少要两个人，再加一个',
-        })
-      const ups = (s.after ?? []).map((id) => {
-        const up = stepAt(id)
-        return up && !isOwnerStep(up) ? placeOfStep(def, up)?.who.length : undefined
-      })
-      const most = ups.every((n) => n !== undefined) ? ups.reduce((a, n) => a + n, 0) : null
-      if (s.at_least !== undefined && most !== null && s.at_least > most)
-        out.push({
-          at: `steps.${s.id}.at_least`,
-          code: 'at_least',
-          message: `前面一共只有 ${most} 份，最少份数不能写 ${s.at_least}`,
-        })
-      const mine = all(placeOfStep(def, s))
-      for (const key of ['not_by', 'other_model'] as const)
-        for (const other of s[key] ?? []) {
-          const at = `steps.${s.id}.${key}`
-          const before = stepAt(other)
-          if (!before || isOwnerStep(before)) {
-            missing(key, `${other} 这一步`)
-            continue
-          }
-          const theirs = all(placeOfStep(def, before))
-          if (key === 'other_model') {
-            noModel(at, [...new Set([...mine, ...theirs])])
-            sameModels(
-              at,
-              mine.flatMap((a) => theirs.map((b): [string, string] => [a, b])),
-            )
-            continue
-          }
-          const same = mine.filter((id) => theirs.includes(id))
-          if (same.length > 0)
-            out.push({
-              at,
-              code: 'same_person',
-              message: `${same.map(called).join('、')} 做过前面那一步，不能自己核自己，换一个`,
-              who: same,
-            })
-        }
-    }
-    // 从没有上游的往后放，放不进去的就是互相等着的。
-    const placed = new Set<string>()
-    for (let more = true; more; ) {
-      const next = def.steps.filter(
-        (s) => !placed.has(s.id) && (s.after ?? []).every((id) => placed.has(id) || !stepAt(id)),
-      )
-      for (const s of next) placed.add(s.id)
-      more = next.length > 0
-    }
-    for (const s of def.steps)
-      if (!placed.has(s.id))
-        out.push({
-          at: `steps.${s.id}.after`,
-          code: 'cycle',
-          message: '这几步互相等着，谁也开始不了，改掉其中一步的先后',
-        })
-    return out
-  }
+  put(FLOW_FAKE.full, FLOW_FAKE.flows.ready, threeDrafts())
 
   const fileOf = (workspace: string, id: string) =>
     `config/flows/${workspace.slice('ws/'.length)}/${id}.yaml`
@@ -495,7 +316,7 @@ export function createFlowFake(): FlowFake {
           seats: flowSeats(def),
           broken: false,
           definition: structuredClone(def),
-          problems: problemsOf(def),
+          problems: check(workspace, def),
         }
   }
   const known = (workspace: string) =>
@@ -514,318 +335,62 @@ export function createFlowFake(): FlowFake {
     return of.get(id) ?? refuse('flow_changed', '这个工作流已经删了')
   }
 
-  // ---------- 运行的内部规矩 ----------
+  // ---------- 发生过的事 ----------
 
   const runs = new Map<string, Run>()
-  const stepOf = (run: Run, id: string) => run.def.steps.find((s) => s.id === id) as FlowStep
-  const afters = (step: FlowStep) => step.after ?? []
-  const nextOf = (run: Run, id: string) => run.def.steps.filter((s) => afters(s).includes(id))
-  const seatsOf = (run: Run, id: string) => run.seats[id] ?? []
-  const seatOf = (run: Run, id: string, n: number) => seatsOf(run, id).find((s) => s.seat === n)
-  const goalOf = (step: FlowStep) => (isOwnerStep(step) ? '你来看' : step.goal)
-  const begun = (run: Run, id: string) => seatsOf(run, id).some((s) => s.state !== 'waiting')
-  /** 这一步要几份；没写最少几份就是全部。 */
-  const needed = (run: Run, step: FlowStep) =>
-    (isOwnerStep(step) ? undefined : step.at_least) ??
-    afters(step).reduce((n, id) => n + seatsOf(run, id).length, 0)
-  const reachable = (run: Run, step: FlowStep) =>
-    afters(step)
-      .flatMap((id) => seatsOf(run, id))
-      .filter((s) => s.state !== 'failed' && s.state !== 'absent').length
-
-  function stepState(run: Run, step: FlowStep): RunStepView['state'] {
-    if (isOwnerStep(step)) {
-      if (run.seen.has(step.id)) return 'done'
-      const ready = afters(step).every((id) => stepState(run, stepOf(run, id)) === 'done')
-      return ready && run.ended === null ? 'owner_turn' : 'waiting'
-    }
-    if (run.pauses.some((p) => p.reason === 'back_exhausted' && p.step === step.id))
-      return 'running'
-    const seats = seatsOf(run, step.id)
-    if (seats.every((s) => SETTLED.has(s.state))) return 'done'
-    return seats.some((s) => s.state !== 'waiting') ? 'running' : 'waiting'
-  }
-
-  /** 这个人能不能换到这个位置上。 */
-  function swapBlock(run: Run, step: FlowWorkStep, seat: Seat, id: string): string | null {
-    const r = role(id)
-    if (r === undefined) return `${called(id)} 不在了`
-    if (id === seat.who) return '现在就是它'
-    if (r.dispatches) return `${called(id)} 能派活，不能接只读的活`
-    if (seat.external && !r.reads_external) return `${called(id)} 不能读外部内容，这一份里有`
-    const others = seatsOf(run, step.id).filter((s) => s.seat !== seat.seat)
-    if (others.some((s) => s.who === id || s.handled.includes(id)))
-      return `${called(id)} 已经经手过另一份`
-    if (run.def.places[step.by]?.different_models) {
-      if (!r.model) return `${called(id)} 还没填用的是什么模型`
-      for (const s of others) {
-        const used = s.model?.registered ?? role(s.who)?.model
-        if (used && sameModel(r.model, used))
-          return `${called(id)} 和 ${called(s.who)} 用的是同一个模型`
-      }
-    }
-    for (const before of step.not_by ?? [])
-      if (seatsOf(run, before).some((s) => s.who === id || s.handled.includes(id)))
-        return `${called(id)} 做过「${goalOf(stepOf(run, before))}」，不能自己核自己`
-    for (const before of step.other_model ?? [])
-      for (const s of seatsOf(run, before)) {
-        const used = s.model?.registered ?? role(s.who)?.model
-        if (!r.model || !used) return `${called(id)} 还没填用的是什么模型`
-        if (sameModel(r.model, used))
-          return `${called(id)} 和「${goalOf(stepOf(run, before))}」用的是同一个模型`
-      }
-    return null
-  }
-
-  function swapOffer(run: Run, step: FlowWorkStep, seat: Seat): RunOffer {
-    const people = roles.map((r) => ({
-      id: r.id,
-      name: r.name,
-      blocked: swapBlock(run, step, seat, r.id),
-    }))
-    return {
-      op: 'swap',
-      people,
-      ...(seat.claim_id !== null && seat.state !== 'failed'
-        ? { confirm_stopped: { claim_id: seat.claim_id, who: person(seat.who) } }
-        : {}),
-      blocked: people.some((p) => p.blocked === null)
-        ? null
-        : '这个项目里没有别的 bot 能接，先去接一个',
-    }
-  }
-
-  function dropBlock(run: Run, step: FlowWorkStep): string | null {
-    for (const next of nextOf(run, step.id)) {
-      if (isOwnerStep(next) || next.at_least === undefined) return '后面要用这一份，可以换人'
-      if (reachable(run, next) - 1 < next.at_least)
-        return `少了这一份就不够 ${next.at_least} 份了，可以换人`
-    }
-    return nextOf(run, step.id).length === 0 ? '这是最后一步，可以换人' : null
-  }
-
-  const unfitAt = (run: Run, step: string, seat: number) =>
-    run.pauses.some((p) => p.reason === 'person_unfit' && p.step === step && p.seat === seat)
-
-  function seatOffers(run: Run, step: FlowWorkStep, seat: Seat): RunOffer[] {
-    if (run.ended !== null) return []
-    if (HELD.has(seat.state))
-      return [swapOffer(run, step, seat), { op: 'drop', blocked: dropBlock(run, step) }]
-    if (seat.state === 'failed') return [swapOffer(run, step, seat)]
-    if (seat.state === 'submitted') return [{ op: 'rework', blocked: null }]
-    return unfitAt(run, step.id, seat.seat) ? [swapOffer(run, step, seat)] : []
-  }
-
-  // ---------- 给页面的样子 ----------
-
-  function seatView(run: Run, step: FlowWorkStep, seat: Seat): RunSeatView {
-    return {
-      seat: seat.seat,
-      state: seat.state,
-      who: person(seat.who),
-      instead_of: seat.instead_of === null ? null : person(seat.instead_of),
-      round: seat.round,
-      task_id: seat.state === 'waiting' ? null : seat.task_id,
-      model: seat.state === 'submitted' ? seat.model : null,
-      result:
-        seat.state === 'submitted' && seat.result !== null
-          ? {
-              submission_id: seat.result.submission_id,
-              summary: seat.result.summary,
-              fields: seat.result.fields.map((f) => ({
-                name: f.name,
-                text:
-                  f.type === 'doc'
-                    ? docWords(f.doc)
-                    : f.type === 'choice'
-                      ? f.choice
-                      : f.type === 'text'
-                        ? f.text
-                        : '',
-              })),
-            }
-          : null,
-      back:
-        seat.back === null
-          ? null
-          : {
-              by: seat.back.by === 'user' ? 'user' : person(seat.back.by),
-              text: seat.back.text,
-            },
-      why: seat.state === 'failed' || seat.state === 'absent' ? seat.why : null,
-      question: seat.state === 'asking' ? seat.question : null,
-      offers: seatOffers(run, step, seat),
-    }
-  }
-
-  function stepView(run: Run, step: FlowStep): RunStepView {
-    const work = isOwnerStep(step) ? null : step
-    return {
-      id: step.id,
-      goal: goalOf(step),
-      owner: work === null,
-      state: stepState(run, step),
-      skipped: null,
-      missing:
-        work !== null && begun(run, step.id)
-          ? afters(step)
-              .flatMap((id) => seatsOf(run, id))
-              .filter((s) => s.state === 'absent')
-              .map((s) => ({ who: person(s.who), why: s.why ?? '' }))
-          : [],
-      seats: work === null ? [] : seatsOf(run, step.id).map((s) => seatView(run, work, s)),
-    }
-  }
-
-  function docView(run: Run, shows: string): RunDocView | null {
-    const [stepId = '', field = ''] = shows.split('.')
-    const seat = seatsOf(run, stepId)[0]
-    if (seat?.result == null || seat.state !== 'submitted') return null
-    const f = seat.result.fields.find((x) => x.name === field)
-    return {
-      step: stepId,
-      seat: seat.seat,
-      who: person(seat.who),
-      round: seat.round,
-      submission_id: seat.result.submission_id,
-      field,
-      text: f?.type === 'doc' ? f.doc : f?.type === 'text' ? f.text : '',
-    }
-  }
-
-  function pauseView(run: Run, pause: FlowPause): RunPauseView {
-    const swap = (step: FlowWorkStep, seat: Seat) => ({
-      ...swapOffer(run, step, seat),
-      step: step.id,
-      seat: seat.seat,
-    })
-    switch (pause.reason) {
-      case 'not_enough': {
-        const step = stepOf(run, pause.step)
-        const lost = afters(step).flatMap((id) =>
-          seatsOf(run, id)
-            .filter((s) => s.state === 'failed')
-            .map((s) => ({ step: stepOf(run, id) as FlowWorkStep, seat: s })),
-        )
-        return {
-          pause,
-          message: `「${goalOf(step)}」要 ${needed(run, step)} 份，现在最多只能到 ${reachable(run, step)} 份。${lost.map(({ seat }) => `${called(seat.who)} ${seat.why}`).join('；')}`,
-          offers: lost.map((l) => swap(l.step, l.seat)),
-        }
-      }
-      case 'back_exhausted': {
-        const step = stepOf(run, pause.step) as FlowWorkStep
-        const max = step.back?.max ?? 0
-        return {
-          pause,
-          message: `已经退回改过 ${max} 次，${called(seatsOf(run, step.id)[0]?.who ?? '')} 还是说要改：${opinionOf(run, step.id)}`,
-          offers: [
-            { op: 'once_more', step: step.id, blocked: null },
-            { op: 'use_as_is', step: step.id, blocked: null },
-          ],
-        }
-      }
-      case 'deadline': {
-        const left = Object.values(run.seats)
-          .flat()
-          .filter((s) => HELD.has(s.state)).length
-        return {
-          pause,
-          message: `到了 ${run.def.limits.hours} 小时的时限，还有 ${left} 份在做；在做的交了照收`,
-          offers: [{ op: 'more_time', blocked: null }],
-        }
-      }
-      case 'person_unfit': {
-        const step = stepOf(run, pause.step) as FlowWorkStep
-        const seat = seatOf(run, pause.step, pause.seat) as Seat
-        return {
-          pause,
-          message: `「${goalOf(step)}」没有合适的人：${called(seat.who)} 已经不在这个项目里了`,
-          offers: [swap(step, seat)],
-        }
-      }
-    }
-  }
-
-  /** 复核写的要改什么。 */
-  const opinionOf = (run: Run, stepId: string): string => {
-    const result = seatsOf(run, stepId)[0]?.result
-    const list = result?.fields.flatMap((f) => (f.type === 'text' ? [f.text] : [])).join('\n')
-    return list || (result?.summary ?? '')
-  }
-
-  const depthOf = (run: Run, step: FlowStep): number =>
-    1 + Math.max(-1, ...afters(step).map((id) => depthOf(run, stepOf(run, id))))
-
-  function runView(run: Run): RunView {
-    const rows: RunStepView[][] = []
-    for (const step of run.def.steps) {
-      const depth = depthOf(run, step)
-      rows[depth] = [...(rows[depth] ?? []), stepView(run, step)]
-    }
-    const flat = rows.flat()
-    const turns = run.def.steps.flatMap((step) => {
-      if (!isOwnerStep(step) || stepState(run, step) !== 'owner_turn') return []
-      const doc = docView(run, step.shows)
-      const offers: RunOffer[] = [
-        { op: 'seen', blocked: null },
-        { op: 'rework', blocked: null },
-      ]
-      return doc === null ? [] : [{ step: step.id, doc, offers }]
-    })
-    const last = run.def.steps.at(-1) as FlowStep
-    const shown = isOwnerStep(last)
-      ? last.shows
-      : `${last.id}.${giveName(Object.keys(last.gives).find((k) => last.gives[k] === 'doc') ?? '')}`
-    const current = flat.find((s) => s.state !== 'done' && s.state !== 'skipped')
-    return {
-      run_id: run.run_id,
-      workspace: run.workspace,
-      flow_id: run.def.id,
-      name: run.def.name,
-      ask: run.ask,
-      status:
-        run.ended?.how ??
-        (run.pauses.length > 0 ? 'paused' : turns.length > 0 ? 'your_turn' : 'running'),
-      at: run.ended === null ? (current?.goal ?? null) : null,
-      started_at: iso(run.started),
-      ended_at: run.ended === null ? null : iso(run.ended.at),
-      seq: run.seq,
-      deadline_at: iso(run.deadline),
-      pauses: run.ended === null ? run.pauses.map((p) => pauseView(run, p)) : [],
-      turns,
-      rows,
-      final: run.ended?.how === 'done' ? docView(run, shown) : null,
-      offers: run.ended === null ? [{ op: 'stop', blocked: null }] : [],
-    }
-  }
-
-  // ---------- 改状态 ----------
-
-  const blank = (seat: number, who: string): Seat => ({
-    seat,
-    who,
-    state: 'waiting',
-    round: 0,
-    task_id: null,
-    claim_id: null,
-    instead_of: null,
-    handled: [],
-    result: null,
-    model: null,
-    back: null,
-    mine: null,
-    why: null,
-    question: null,
-    external: false,
+  const factsOf = (run: Run): RunFacts => ({
+    run_id: run.run_id,
+    workspace: run.workspace,
+    definition: run.def,
+    seq: run.seq,
+    started_at: run.started,
+    facts: run.facts,
+    external: run.external,
+    roles,
   })
-  function newRun(run_id: string, workspace: string, def: FlowDefinition, ask: string): Run {
-    const seats = Object.fromEntries(
-      def.steps.map((s) => [
-        s.id,
-        isOwnerStep(s) ? [] : (def.places[s.by]?.who ?? []).map((who, i) => blank(i + 1, who)),
-      ]),
-    )
+  const stateOf = (run: Run): RunState => readRun(factsOf(run), fake.now)
+  const problemOf = (run: Run, d: FlowDecision) => decisionProblem(factsOf(run), fake.now, d)
+  const write = (run: Run, fact: NewFact) => {
+    run.seq += 1
+    run.facts.push({ ...fact, seq: run.seq, at: fake.now } as FlowFact)
+  }
+
+  const latestTask = (run: Run, step: string, seat: number): string | undefined =>
+    run.facts
+      .flatMap((f) => (f.kind === 'created' && f.step === step && f.seat === seat ? f.task_id : []))
+      .at(-1)
+
+  /** 写下算法说的后续，次序和真服务一样：先取消、清停因、记停因，再重做、换候补、新建、结束。 */
+  function settle(run: Run) {
+    const moves = nextMoves(factsOf(run), fake.now)
+    for (const task_id of moves.cancel) write(run, { kind: 'cancelled', task_id })
+    for (const pause of moves.clear) write(run, { kind: 'pause_cleared', pause })
+    for (const pause of moves.pause) write(run, { kind: 'paused', pause })
+    for (const m of moves.rework) {
+      write(run, { kind: 'reworked', ...m })
+      const absent = m.missing.map((x) => latestTask(run, x.step, x.seat))
+      const from = [...m.inputs.map((i) => i.task_id), ...absent]
+      if (from.some((id) => id !== undefined && run.external.includes(id)))
+        run.external.push(m.task_id)
+    }
+    for (const m of moves.backup) write(run, { kind: 'backup', ...m })
+    for (const { external, ...m } of moves.create) {
+      const task_id = taskId()
+      write(run, { kind: 'created', task_id, ...m })
+      if (external) run.external.push(task_id)
+    }
+    if (moves.finish !== null) {
+      write(run, { kind: 'ended', how: moves.finish })
+      run.ended_at = fake.now
+    }
+  }
+  function newRun(
+    run_id: string,
+    workspace: string,
+    def: FlowDefinition,
+    ask: string,
+    started: number,
+  ): Run {
     const run: Run = {
       run_id,
       workspace,
@@ -833,247 +398,384 @@ export function createFlowFake(): FlowFake {
       version: '',
       def: structuredClone(def),
       ask,
-      started: START,
-      deadline: START + def.limits.hours * HOUR,
-      ended: null,
+      started,
+      ended_at: null,
       seq: ++ids,
-      pauses: [],
-      seats,
-      seen: new Set(),
+      facts: [],
+      external: [],
+      sheets: [],
+      questions: new Map(),
     }
     runs.set(run_id, run)
-    for (const s of def.steps) if (afters(s).length === 0) open(run, s.id)
+    settle(run)
     return run
   }
-  /** 轮到这一步：没建过的建一张，建过的重做，轮次加一。 */
-  function open(run: Run, stepId: string) {
-    for (const s of seatsOf(run, stepId)) {
-      s.state = 'open'
-      s.round += 1
-      s.task_id ??= taskId()
-      s.claim_id = null
-      run.seq += 1
-    }
-  }
-  /** 没有停因时，够条件的步骤一起开始；停着的不放行新的。 */
-  function advance(run: Run) {
-    if (run.ended !== null || run.pauses.length > 0) return
-    for (const step of run.def.steps) {
-      if (isOwnerStep(step) || begun(run, step.id)) continue
-      const ready = afters(step).every((id) => stepState(run, stepOf(run, id)) === 'done')
-      if (ready && reachable(run, step) >= needed(run, step)) open(run, step.id)
-    }
-  }
-  function claim(run: Run, stepId: string, n: number) {
-    const s = seatOf(run, stepId, n) as Seat
-    s.state = 'working'
-    s.claim_id = nextId('c')
-    if (!s.handled.includes(s.who)) s.handled.push(s.who)
-    run.seq += 1
-    return s
-  }
-  function submit(run: Run, stepId: string, n: number, verdict = 'ok') {
-    const s = claim(run, stepId, n)
-    const step = stepOf(run, stepId) as FlowWorkStep
-    const registered = role(s.who)?.model
-    s.state = 'submitted'
-    s.model = { ...(registered ? { registered, reported: registered } : { reported: 'model-x' }) }
-    s.result = {
-      submission_id: nextId('s'),
-      summary:
-        stepId === 'review' || stepId === 'check'
-          ? verdict === 'ok'
-            ? '可以用，没有必须改的'
-            : '有两处必须改'
-          : `写好了，${s.who} 的这一份主张先做最小的一版`,
-      fields: filled(step, s.who, s.round, verdict),
-    }
-    run.seq += 1
-  }
-  function lose(run: Run, stepId: string, n: number, why: string, state: 'failed' | 'absent') {
-    const s = claim(run, stepId, n)
-    s.state = state
-    s.why = why
-    run.seq += 1
-  }
-  /** 出现一条界线：它后面的全部步骤都不算了。 */
-  function voidAfter(run: Run, stepId: string) {
-    for (const next of nextOf(run, stepId)) {
-      run.seen.delete(next.id)
-      run.pauses = run.pauses.filter((p) => !('step' in p) || p.step !== next.id)
-      for (const s of seatsOf(run, next.id)) {
-        if (s.state === 'submitted' && s.result !== null) s.mine = s.result
-        s.state = 'waiting'
-        s.claim_id = null
-        s.result = null
-      }
-      voidAfter(run, next.id)
-    }
-  }
-  function rework(run: Run, stepId: string, n: number, back: NonNullable<Seat['back']>) {
-    const s = seatOf(run, stepId, n) as Seat
-    voidAfter(run, stepId)
-    s.mine = s.result
-    s.result = null
-    s.state = 'open'
-    s.claim_id = null
-    s.round += 1
-    s.back = back
-    run.seq += 1
-  }
-  function swap(run: Run, stepId: string, n: number, to: string) {
-    const s = seatOf(run, stepId, n) as Seat
-    s.instead_of = s.who
-    s.who = to
-    s.claim_id = null
-    s.why = null
-    s.mine = null
-    // 还没轮到的只是选好了人，停因都没了再由 `advance` 开始。
-    if (s.state !== 'waiting') s.state = 'open'
-    run.seq += 1
-    run.pauses = run.pauses.filter((p) => {
-      if (p.reason === 'person_unfit') return !(p.step === stepId && p.seat === n)
-      if (p.reason !== 'not_enough') return true
-      const step = stepOf(run, p.step)
-      return reachable(run, step) < needed(run, step)
-    })
-  }
-  /** 复核说要改：退给它前面那一步。 */
-  function sendBack(run: Run, stepId: string) {
-    const by = seatsOf(run, stepId)[0] as Seat
-    const back = {
-      by: by.who,
-      text: opinionOf(run, stepId),
-      submission_id: by.result?.submission_id as string,
-    }
-    rework(run, afters(stepOf(run, stepId))[0] as string, 1, back)
-  }
-  const finish = (run: Run, how: 'done' | 'stopped') => {
-    run.ended = { at: fake.now, how }
-    run.pauses = []
-    run.seq += 1
-    if (how === 'stopped')
-      for (const s of Object.values(run.seats).flat())
-        if (HELD.has(s.state)) {
-          s.state = 'waiting'
-          s.claim_id = null
-        }
+  function decide(run: Run, d: FlowDecision) {
+    const seat = d.op === 'swap' ? seatOf(stateOf(run), d.step, d.seat) : undefined
+    write(run, { kind: 'decided', decision: d })
+    // 还在他手上的，换手由服务自己写；报过失败的由算法给。
+    if (d.op === 'swap' && seat?.task_id != null && seat.state !== 'failed')
+      write(run, { kind: 'handed_off', task_id: seat.task_id, to: d.to })
+    settle(run)
   }
 
-  function apply(run: Run, d: FlowDecision) {
-    run.seq += 1
-    switch (d.op) {
-      case 'seen':
-        run.seen.add(d.step)
-        if (run.def.steps.every((s) => stepState(run, s) === 'done')) finish(run, 'done')
-        return
-      case 'rework':
-        return rework(run, d.step, d.seat, { by: 'user', text: d.note })
-      case 'swap':
-        return swap(run, d.step, d.seat, d.to)
-      case 'drop': {
-        const s = seatOf(run, d.step, d.seat) as Seat
-        s.state = 'absent'
-        s.why = '使用者不要这一份了'
-        s.claim_id = null
-        return
+  // ---------- 给页面的样子 ----------
+
+  const stepOf = (run: Run, id: string) => run.def.steps.find((s) => s.id === id) as FlowStep
+  const workOf = (run: Run, id: string) => stepOf(run, id) as FlowWorkStep
+  const goalOf = (step: FlowStep) => (isOwnerStep(step) ? '你来看' : step.goal)
+  const stateAt = (state: RunState, id: string) => state.steps.find((s) => s.id === id) as StepState
+  const seatOf = (state: RunState, id: string, n: number): SeatState | undefined =>
+    state.steps.find((s) => s.id === id)?.seats[n - 1]
+  const sheetOf = (run: Run, submission_id: string | null) =>
+    run.sheets.find((x) => x.submission_id === submission_id)
+
+  const plain = (f: NormalizedField): string =>
+    f.type === 'doc'
+      ? docWords(f.doc)
+      : f.type === 'choice'
+        ? f.choice
+        : f.type === 'text'
+          ? f.text
+          : ''
+  /** 复核写的要改什么。 */
+  const wordsOf = (sheet: Sheet | undefined): string =>
+    sheet?.fields.flatMap((f) => (f.type === 'text' ? [f.text] : [])).join('\n') ||
+    (sheet?.summary ?? '')
+
+  /** 这一张这一轮看的是哪几份，含提意见的那一份。 */
+  const inputsOf = (run: Run, task_id: string): FlowInput[] =>
+    run.facts
+      .flatMap((f) =>
+        (f.kind === 'created' || f.kind === 'reworked') && f.task_id === task_id ? [f.inputs] : [],
+      )
+      .at(-1) ?? []
+  /** 上次让这一格重做的意见：使用者写的一句，或者复核交的那一份。 */
+  function opinionOf(run: Run, step: string, seat: SeatState): Opinion | null {
+    let last: Opinion | null = null
+    const after = stepOf(run, step).after ?? []
+    for (const f of run.facts) {
+      if (f.kind === 'decided' && f.decision.op === 'rework') {
+        const { step: id, seat: n, note } = f.decision
+        if (id === step && n === seat.seat) last = { by: 'user', text: note }
       }
-      case 'once_more':
-        return sendBack(run, d.step)
-      case 'use_as_is':
-        run.pauses = run.pauses.filter(
-          (p) => !samePause(p, { reason: 'back_exhausted', step: d.step }),
+      if (f.kind !== 'reworked' || f.task_id !== seat.task_id) continue
+      const sheet = sheetOf(
+        run,
+        f.inputs.find((i) => !after.includes(i.step))?.submission_id ?? null,
+      )
+      if (sheet !== undefined)
+        last = { by: sheet.who, text: wordsOf(sheet), submission_id: sheet.submission_id }
+    }
+    return last
+  }
+
+  function swapOffer(run: Run, step: string, seat: SeatState): RunOffer {
+    const people = roles.map(({ id }) => ({
+      ...person(id),
+      blocked: problemOf(run, { op: 'swap', step, seat: seat.seat, to: id }),
+    }))
+    return {
+      op: 'swap',
+      people,
+      ...(seat.claim_id === null
+        ? {}
+        : { confirm_stopped: { claim_id: seat.claim_id, who: person(seat.who) } }),
+      blocked: people.some((p) => p.blocked === null)
+        ? null
+        : '这个项目里没有别的 bot 能接，先去接一个',
+    }
+  }
+  function seatOffers(run: Run, state: RunState, step: string, seat: SeatState): RunOffer[] {
+    const at = { step, seat: seat.seat }
+    const swap = () => swapOffer(run, step, seat)
+    switch (state.ended === null ? seat.state : null) {
+      case 'open':
+      case 'working':
+      case 'asking':
+      case 'answered':
+      case 'expired':
+        return [swap(), { op: 'drop', blocked: problemOf(run, { op: 'drop', ...at }) }]
+      case 'failed':
+        return [swap()]
+      case 'submitted':
+        return [{ op: 'rework', blocked: problemOf(run, { op: 'rework', ...at, note: '改' }) }]
+      case 'waiting': {
+        const stuck = state.pauses.some(
+          (p) => p.reason === 'person_unfit' && p.step === step && p.seat === seat.seat,
         )
-        return
-      case 'more_time':
-        run.deadline = fake.now + d.hours * HOUR
-        run.pauses = run.pauses.filter((p) => p.reason !== 'deadline')
-        return
-      case 'stop':
-        return finish(run, 'stopped')
+        return stuck ? [swap()] : []
+      }
+      default:
+        return []
     }
   }
 
-  /** 页面上给不给点、收不收，问的是同一处。 */
-  function decisionProblem(run: Run, d: FlowDecision): Result<never> | null {
-    const no = (message: string) => refuse('flow_not_allowed', message)
-    if (run.ended !== null) return no('这次运行已经结束了，要再做一次请另开一次')
-    const view = runView(run)
-    const offers: (RunOffer & { step?: string; seat?: number })[] = [
-      ...view.offers,
-      ...view.pauses.flatMap((p) => p.offers),
-      ...view.turns.flatMap((t) =>
-        t.offers.map((o) =>
-          o.op === 'seen' ? { ...o, step: t.step } : { ...o, step: t.doc.step, seat: t.doc.seat },
-        ),
-      ),
-      ...view.rows
-        .flat()
-        .flatMap((s) =>
-          s.seats.flatMap((x) => x.offers.map((o) => ({ ...o, step: s.id, seat: x.seat }))),
-        ),
-    ]
-    const offer = offers.find(
-      (o) =>
-        o.op === d.op &&
-        (!('step' in d) || o.step === d.step) &&
-        (!('seat' in d) || o.seat === d.seat),
+  function seatView(run: Run, state: RunState, step: string, seat: SeatState): RunSeatView {
+    const sheet = sheetOf(run, seat.submission_id)
+    const back = opinionOf(run, step, seat)
+    return {
+      seat: seat.seat,
+      state: seat.state,
+      who: person(seat.who),
+      instead_of: seat.instead_of === null ? null : person(seat.instead_of),
+      round: seat.round,
+      task_id: seat.task_id,
+      model: sheet?.model ?? null,
+      result:
+        sheet === undefined
+          ? null
+          : {
+              submission_id: sheet.submission_id,
+              summary: sheet.summary,
+              fields: sheet.fields.map((f) => ({ name: f.name, text: plain(f) })),
+            },
+      back:
+        back === null
+          ? null
+          : { by: back.by === 'user' ? 'user' : person(back.by), text: back.text },
+      why: seat.why,
+      question: seat.state === 'asking' ? (run.questions.get(seat.task_id ?? '') ?? null) : null,
+      offers: seatOffers(run, state, step, seat),
+    }
+  }
+
+  function stepView(run: Run, state: RunState, step: FlowStep): RunStepView {
+    const at = stateAt(state, step.id)
+    return {
+      id: step.id,
+      goal: goalOf(step),
+      owner: isOwnerStep(step),
+      state: at.state,
+      skipped: at.state === 'skipped' ? '按前面的结果，这次用不着做这一步' : null,
+      as_is: at.as_is,
+      missing: at.missing.map((m) => ({
+        who: person(seatOf(state, m.step, m.seat)?.who ?? ''),
+        why: m.why,
+      })),
+      seats: at.seats.map((s) => seatView(run, state, step.id, s)),
+    }
+  }
+
+  function docView(run: Run, state: RunState, shows: string): RunDocView | null {
+    const [step = '', field = ''] = shows.split('.')
+    const sheet = sheetOf(run, seatOf(state, step, 1)?.submission_id ?? null)
+    if (sheet === undefined) return null
+    const f = sheet.fields.find((x) => x.name === field)
+    return {
+      step,
+      seat: sheet.seat,
+      who: person(sheet.who),
+      round: sheet.round,
+      submission_id: sheet.submission_id,
+      field,
+      text: f === undefined ? '' : f.type === 'doc' ? f.doc : plain(f),
+    }
+  }
+
+  function pauseView(run: Run, state: RunState, pause: FlowPause): RunPauseView {
+    const swap = (step: string, seat: SeatState) => ({
+      ...swapOffer(run, step, seat),
+      step,
+      seat: seat.seat,
+    })
+    switch (pause.reason) {
+      case 'not_enough': {
+        const step = stepOf(run, pause.step)
+        const lostIn = (id: string) =>
+          stateAt(state, id)
+            .seats.filter((s) => s.state === 'failed')
+            .map((seat) => ({ step: id, seat }))
+        const ups = (step.after ?? []).filter((id) => stateAt(state, id).state !== 'skipped')
+        const before = ups.flatMap(lostIn)
+        // 少的是前面的，还是最后一步自己的。
+        const of = before.length > 0 ? ups : [step.id]
+        const lost = before.length > 0 ? before : lostIn(step.id)
+        const seats = of.flatMap((id) => stateAt(state, id).seats)
+        const most = seats.filter((s) => s.state !== 'failed' && s.state !== 'absent').length
+        const least = before.length > 0 && !isOwnerStep(step) ? step.at_least : undefined
+        return {
+          pause,
+          message: `「${goalOf(step)}」要 ${least ?? seats.length} 份，现在最多只能到 ${most} 份。${lost.map(({ seat }) => `${called(seat.who)} ${seat.why}`).join('；')}`,
+          offers: lost.map((l) => swap(l.step, l.seat)),
+        }
+      }
+      case 'back_exhausted': {
+        const { step } = pause
+        const { backs, seats } = stateAt(state, step)
+        const sheet = sheetOf(run, seats[0]?.submission_id ?? null)
+        return {
+          pause,
+          message: `已经退回改过 ${backs} 次，${called(sheet?.who ?? '')} 还是说要改：${wordsOf(sheet)}`,
+          offers: (['once_more', 'use_as_is'] as const).map((op) => ({
+            op,
+            step,
+            blocked: problemOf(run, { op, step }),
+          })),
+        }
+      }
+      case 'deadline': {
+        const left = state.steps
+          .flatMap((s) => s.seats)
+          .filter((s) => ['open', 'working', 'asking', 'answered', 'expired'].includes(s.state))
+        return {
+          pause,
+          message: `到了 ${run.def.limits.hours} 小时的时限，还有 ${left.length} 份没做完；在做的交了照收`,
+          offers: [{ op: 'more_time', blocked: problemOf(run, { op: 'more_time', hours: 1 }) }],
+        }
+      }
+      case 'person_unfit': {
+        const { step, seat: n } = pause
+        const seat = seatOf(state, step, n) as SeatState
+        const now = role(seat.who)
+        const why =
+          now === undefined
+            ? `${called(seat.who)} 不在了`
+            : seatUnfit(factsOf(run), fake.now, { step, seat: n, role: now, act: 'assign' })
+                ?.message
+        return {
+          pause,
+          message: `「${goalOf(stepOf(run, step))}」没有合适的人：${why}`,
+          offers: [swap(step, seat)],
+        }
+      }
+    }
+  }
+
+  const depthOf = (run: Run, step: FlowStep): number =>
+    1 + Math.max(-1, ...(step.after ?? []).map((id) => depthOf(run, stepOf(run, id))))
+
+  function runView(run: Run): RunView {
+    const state = stateOf(run)
+    const rows: RunStepView[][] = []
+    for (const step of run.def.steps) {
+      const depth = depthOf(run, step)
+      rows[depth] = [...(rows[depth] ?? []), stepView(run, state, step)]
+    }
+    const turns = run.def.steps.flatMap((step) => {
+      if (!isOwnerStep(step) || stateAt(state, step.id).state !== 'owner_turn') return []
+      const doc = docView(run, state, step.shows)
+      if (doc === null) return []
+      const rework = { op: 'rework', step: doc.step, seat: doc.seat, note: '改' } as const
+      const offers: RunOffer[] = [
+        { op: 'seen', blocked: problemOf(run, { op: 'seen', step: step.id }) },
+        { op: 'rework', blocked: problemOf(run, rework) },
+      ]
+      return [{ step: step.id, doc, offers }]
+    })
+    const last = run.def.steps.at(-1) as FlowStep
+    const shown = isOwnerStep(last)
+      ? last.shows
+      : `${last.id}.${giveName(Object.keys(last.gives).find((k) => last.gives[k] === 'doc') ?? '')}`
+    const current = rows.flat().find((s) => s.state !== 'done' && s.state !== 'skipped')
+    const { ended, pauses } = state
+    return {
+      run_id: run.run_id,
+      workspace: run.workspace,
+      flow_id: run.def.id,
+      name: run.def.name,
+      ask: run.ask,
+      status: ended ?? (pauses.length > 0 ? 'paused' : turns.length > 0 ? 'your_turn' : 'running'),
+      at: ended === null ? (current?.goal ?? null) : null,
+      started_at: iso(run.started),
+      ended_at: run.ended_at === null ? null : iso(run.ended_at),
+      seq: state.seq,
+      deadline_at: iso(state.deadline),
+      pauses: pauses.map((p) => pauseView(run, state, p)),
+      turns,
+      rows,
+      final: ended === 'done' ? docView(run, state, shown) : null,
+      offers: ended === null ? [{ op: 'stop', blocked: null }] : [],
+    }
+  }
+
+  // ---------- bot 做的事，只用来备数据 ----------
+
+  const held = (run: Run, step: string, n: number) => {
+    const seat = seatOf(stateOf(run), step, n)
+    if (seat?.task_id == null) throw new Error(`${step}.${n} 还没有任务`)
+    return { ...seat, task_id: seat.task_id }
+  }
+  function claim(run: Run, step: string, n: number) {
+    const { task_id, who } = held(run, step, n)
+    write(run, { kind: 'claimed', task_id, role: who, claim_id: nextId('c') })
+    return { task_id, role: who }
+  }
+  function submit(run: Run, id: string, n: number, verdict = 'ok') {
+    const by = claim(run, id, n)
+    const { round, who } = held(run, id, n)
+    const step = workOf(run, id)
+    const registered = role(who)?.model
+    const sheet: Sheet = {
+      submission_id: nextId('s'),
+      step: id,
+      seat: n,
+      round,
+      who,
+      model: registered ? { registered, reported: registered } : { reported: 'model-x' },
+      summary: !step.back
+        ? `写好了，${who} 的这一份主张先做最小的一版`
+        : verdict === 'ok'
+          ? '可以用，没有必须改的'
+          : '有两处必须改',
+      fields: filled(step, who, round, verdict),
+    }
+    run.sheets.push(sheet)
+    const { submission_id, model, fields } = sheet
+    const choices = Object.fromEntries(
+      fields.flatMap((f) => (f.type === 'choice' ? [[f.name, f.choice]] : [])),
     )
-    if (offer === undefined) return no('现在不能这样做')
-    if (offer.blocked !== null) return no(offer.blocked)
-    if (d.op !== 'swap') return null
-    const to = offer.people?.find((p) => p.id === d.to)
-    if (to === undefined) return no(`没有 ${d.to} 这个角色`)
-    if (to.blocked !== null) return no(to.blocked)
-    if (offer.confirm_stopped?.claim_id !== d.stopped_claim)
-      return refuse('stop_unconfirmed', '请先确认原来那位已经停手')
-    return null
+    const external = run.external.includes(by.task_id)
+    write(run, { kind: 'submitted', ...by, submission_id, choices, model, external })
+    settle(run)
+  }
+  function lose(run: Run, step: string, n: number, reason: string) {
+    write(run, { kind: 'failed', ...claim(run, step, n), reason })
+    settle(run)
+  }
+  function askOwner(run: Run, step: string, n: number, question: string) {
+    const { task_id } = held(run, step, n)
+    write(run, { kind: 'asked', task_id })
+    run.questions.set(task_id, question)
+    return task_id
   }
 
   // ---------- 现成的运行 ----------
 
   const ASK = '给新功能写一份方案，预算不超过两周'
-  const seed = (name: FakeRun, def = threeDrafts(FULL), workspace = `ws/demo-${name}`) =>
-    newRun(FLOW_FAKE.runs[name], workspace.replaceAll('_', '-'), def, ASK)
+  const seed = (name: FakeRun, started = START) =>
+    newRun(FLOW_FAKE.runs[name], homeOf(name), threeDrafts(), ASK, started)
   const drafts = (run: Run, seats: number[] = [1, 2, 3]) => {
     for (const n of seats) submit(run, 'draft', n)
-  }
-  /** 三份、合稿都交了，停在复核。 */
-  const toReview = (name: FakeRun, def?: FlowDefinition, workspace?: string) => {
-    const run = seed(name, def, workspace)
-    drafts(run)
-    open(run, 'merge')
-    submit(run, 'merge', 1)
-    open(run, 'review')
     return run
   }
-  const checked = (run: Run, verdict: 'ok' | 'fix') => submit(run, 'review', 1, verdict)
-  const redo = (run: Run) => {
-    sendBack(run, 'review')
+  /** 三份、合稿都交了，轮到复核。 */
+  const toReview = (name: FakeRun) => {
+    const run = drafts(seed(name))
     submit(run, 'merge', 1)
-    open(run, 'review')
+    return run
   }
 
   const fake: FlowFake = {
-    now: START + 5 * HOUR,
+    now: START,
     setModel(id, model) {
       const r = role(id)
-      if (r !== undefined) r.model = model
+      if (r !== undefined) r.model = model ?? undefined
     },
     setName(id, name) {
       const at = roles.findIndex((r) => r.id === id)
       if (name === null) roles.splice(at, 1)
       else (roles[at] as Role).name = name
     },
-    claimOf: (id, step, seat) => runs.get(id)?.seats[step]?.[seat - 1]?.claim_id ?? '',
-    opinionOf: (id, step, seat) => runs.get(id)?.seats[step]?.[seat - 1]?.back?.submission_id ?? '',
+    claimOf: (id, step, seat) => seatOf(stateOf(runs.get(id) as Run), step, seat)?.claim_id ?? '',
+    opinionOf: (id, step, n) => {
+      const run = runs.get(id) as Run
+      const seat = seatOf(stateOf(run), step, n)
+      return (seat && opinionOf(run, step, seat)?.submission_id) ?? ''
+    },
     askExternal: (id, step, seat) => {
       const run = runs.get(id) as Run
-      const s = seatOf(run, step, seat) as Seat
-      s.state = 'asking'
-      s.question = '网上查到两种说法，用哪一种？'
-      s.external = true
-      run.seq += 1
+      run.external.push(askOwner(run, step, seat, '网上查到两种说法，用哪一种？'))
     },
     touch: (id) => {
       const run = runs.get(id)
@@ -1099,7 +801,7 @@ export function createFlowFake(): FlowFake {
         const parsed = parseFlow(def)
         if (!parsed.ok) return ok({ problems: parsed.problems, seats: 0 })
         return ok({
-          problems: problemsOf(parsed.definition, models),
+          problems: check(workspace, parsed.definition, models),
           seats: flowSeats(parsed.definition),
         })
       },
@@ -1107,7 +809,7 @@ export function createFlowFake(): FlowFake {
         const of = known(workspace)
         if (isFail(of)) return of
         const parsed = parseFlow(def)
-        const problems = parsed.ok ? problemsOf(parsed.definition) : parsed.problems
+        const problems = parsed.ok ? check(workspace, parsed.definition) : parsed.problems
         if (!parsed.ok || problems.length > 0)
           return refuse('invalid_flow', '这个工作流还有要改的地方，没有保存', { problems })
         const { id } = parsed.definition
@@ -1121,18 +823,24 @@ export function createFlowFake(): FlowFake {
         files.get(workspace)?.delete(id)
         return ok(null)
       },
-      templates: () => structuredClone(TEMPLATES),
+      templates: flowTemplates,
       people: async (workspace) => {
         const of = known(workspace)
         if (isFail(of)) return of
+        const blocked = (r: Role) =>
+          hasActCapability(r.can)
+            ? `${called(r.id)} 能派活，不能接只读的活`
+            : r.workspaces.includes(workspace)
+              ? null
+              : `${called(r.id)} 不能进这个项目`
         return ok({
           people: roles.map((r) => ({
             id: r.id,
             name: r.name,
-            model: r.model,
-            blocked: r.dispatches ? `${called(r.id)} 能派活，不能接只读的活` : null,
+            model: r.model ?? null,
+            blocked: blocked(r),
           })),
-          models: [...new Set(roles.flatMap((r) => (r.model === null ? [] : [r.model])))].sort(),
+          models: [...new Set(roles.flatMap((r) => r.model ?? []))].sort(),
         })
       },
       start: async ({ workspace, flow, version, ask, key }) => {
@@ -1153,17 +861,17 @@ export function createFlowFake(): FlowFake {
         const { problems } = viewOf(workspace, flow, stored)
         if (stored.def === null || problems.length > 0)
           return refuse('invalid_flow', '这个工作流有要先处理的地方，没有开跑', { problems })
-        const busy = [...runs.values()].filter((r) => r.workspace === workspace && !r.ended)
+        const busy = [...runs.values()].filter(
+          (r) => r.workspace === workspace && r.ended_at === null,
+        )
         if (busy.length >= FLOW_RUNS_PER_WORKSPACE)
           return refuse(
             'flow_limit',
             `这个项目已经有 ${FLOW_RUNS_PER_WORKSPACE} 次在跑，等一次结束再开`,
           )
-        const run = newRun(nextId('r'), workspace, stored.def, ask)
+        const run = newRun(nextId('r'), workspace, stored.def, ask, fake.now)
         run.key = key
         run.version = version
-        run.started = fake.now
-        run.deadline = fake.now + stored.def.limits.hours * HOUR
         return ok({ run_id: run.run_id })
       },
       runs: (workspace, limit) =>
@@ -1187,30 +895,35 @@ export function createFlowFake(): FlowFake {
         const d = parsed.data
         if (seen !== run.seq)
           return refuse('flow_run_changed', '刚刚又有了新的进展，请看过现在的样子再点')
-        const problem = decisionProblem(run, d)
-        if (problem !== null) return problem
-        apply(run, d)
-        advance(run)
+        const problem = problemOf(run, d)
+        if (problem !== null) return refuse('flow_not_allowed', problem)
+        // 停没停手算法不管：确认的要是他现在的那条领取，没人领着的不用确认。
+        if (d.op === 'swap') {
+          const claim_id = seatOf(stateOf(run), d.step, d.seat)?.claim_id ?? undefined
+          if (claim_id !== d.stopped_claim)
+            return refuse('stop_unconfirmed', '请先确认原来那位已经停手')
+        }
+        decide(run, d)
         return ok(runView(run))
       },
       readDoc: (caller, task_id, claim_id, submission_id, part) => {
         const none = refuse('not_found', `任务 ${task_id} 不存在`)
+        const me = caller.principal.id
         for (const run of runs.values())
-          for (const step of run.def.steps)
-            for (const s of seatsOf(run, step.id)) {
+          for (const step of stateOf(run).steps)
+            for (const s of step.seats) {
               if (s.task_id !== task_id) continue
-              if (s.who !== caller.principal.id || s.claim_id !== claim_id) return none
+              if (s.who !== me || s.claim_id !== claim_id) return none
+              const mine = run.sheets.findLast(
+                (x) => x.step === step.id && x.seat === s.seat && x.who === me,
+              )
               const given = [
-                ...afters(step).flatMap((up) => seatsOf(run, up).map((x) => x.result)),
-                s.mine,
-                ...Object.values(run.seats)
-                  .flat()
-                  .map((x) => x.mine)
-                  .filter((m) => m !== null && m.submission_id === s.back?.submission_id),
+                ...inputsOf(run, task_id).map((i) => i.submission_id),
+                mine?.submission_id,
               ]
-              const found = given.find((g) => g?.submission_id === submission_id)
-              if (found == null) return none
-              const page = pageOf(textOf(found.fields), part)
+              const found = sheetOf(run, submission_id)
+              if (found === undefined || !given.includes(submission_id)) return none
+              const page = flowDocPart(flowDocText(found.fields), part)
               return page === null ? none : ok({ doc: submission_id, part, ...page })
             }
         return none
@@ -1221,103 +934,58 @@ export function createFlowFake(): FlowFake {
   const running = seed('running')
   submit(running, 'draft', 1)
   claim(running, 'draft', 2)
-  const asking = claim(running, 'draft', 3)
-  asking.state = 'asking'
-  asking.question = '预算包不包括买数据？'
+  claim(running, 'draft', 3)
+  askOwner(running, 'draft', 3, '预算包不包括买数据？')
 
   const round2 = toReview('round2')
-  checked(round2, 'fix')
-  sendBack(round2, 'review')
+  submit(round2, 'review', 1, 'fix')
   claim(round2, 'merge', 1)
 
   const swapped = toReview('swapped')
-  lose(swapped, 'review', 1, '报失败：打不开稿子', 'failed')
-  swap(swapped, 'review', 1, 'cc')
+  lose(swapped, 'review', 1, '打不开稿子')
+  decide(swapped, { op: 'swap', step: 'review', seat: 1, to: 'cc' })
   claim(swapped, 'review', 1)
 
-  const missing = seed('missing')
-  drafts(missing, [1, 2])
-  lose(missing, 'draft', 3, '报失败：额度用完', 'absent')
-  open(missing, 'merge')
+  const missing = drafts(seed('missing'), [1, 2])
+  lose(missing, 'draft', 3, '额度用完')
   claim(missing, 'merge', 1)
 
-  const lost = (name: 'not_enough' | 'two_pauses') => {
-    const run = seed(name)
-    if (name === 'not_enough') submit(run, 'draft', 1)
-    else claim(run, 'draft', 1)
-    lose(run, 'draft', 2, '报失败：额度用完', 'failed')
-    lose(run, 'draft', 3, '报失败：连不上', 'failed')
-    run.pauses = [{ reason: 'not_enough', step: 'merge' }]
-    if (name === 'two_pauses') {
-      run.deadline = START
-      run.pauses.push({ reason: 'deadline' })
-    }
-    run.seq += run.pauses.length
+  const lost = (run: Run) => {
+    lose(run, 'draft', 2, '额度用完')
+    lose(run, 'draft', 3, '连不上')
   }
-  lost('not_enough')
+  lost(drafts(seed('not_enough'), [1]))
 
   const exhausted = toReview('back_exhausted')
   for (let i = 0; i < 2; i++) {
-    checked(exhausted, 'fix')
-    redo(exhausted)
+    submit(exhausted, 'review', 1, 'fix')
+    submit(exhausted, 'merge', 1)
   }
-  checked(exhausted, 'fix')
-  exhausted.pauses = [{ reason: 'back_exhausted', step: 'review' }]
-  exhausted.seq += 1
+  submit(exhausted, 'review', 1, 'fix')
 
-  const late = seed('deadline')
-  drafts(late, [1, 2])
+  // 这两次开得早，下面把钟拨到现在就过了时限。
+  const late = drafts(seed('deadline', START - 20 * HOUR), [1, 2])
   claim(late, 'draft', 3)
-  late.started = START - 24 * HOUR
-  late.deadline = START
-  late.pauses = [{ reason: 'deadline' }]
-  late.seq += 1
-
-  const unfit = seed('person_unfit')
-  drafts(unfit)
-  open(unfit, 'merge')
+  // 三份交了以后，复核的那位被移出了项目。
+  const unfit = drafts(seed('person_unfit'))
+  const bb = role('bb') as Role
+  bb.workspaces = bb.workspaces.filter((ws) => ws !== unfit.workspace)
   submit(unfit, 'merge', 1)
-  unfit.pauses = [{ reason: 'person_unfit', step: 'review', seat: 1 }]
-  unfit.seq += 1
+  const both = seed('two_pauses', START - 20 * HOUR)
+  claim(both, 'draft', 1)
+  lost(both)
 
-  lost('two_pauses')
-  checked(toReview('your_turn'), 'ok')
-
-  const done = toReview('done', undefined, FLOW_FAKE.workspace)
-  checked(done, 'ok')
-  done.seen.add('read')
-  finish(done, 'done')
-  const stopped = seed('stopped')
-  submit(stopped, 'draft', 1)
+  submit(toReview('your_turn'), 'review', 1)
+  const done = toReview('done')
+  submit(done, 'review', 1)
+  const stopped = drafts(seed('stopped'), [1])
   claim(stopped, 'draft', 2)
-  finish(stopped, 'stopped')
   for (let i = 0; i < FLOW_RUNS_PER_WORKSPACE; i++)
-    newRun(nextId('r'), FLOW_FAKE.full, threeDrafts(FULL), ASK)
+    newRun(nextId('r'), FLOW_FAKE.full, threeDrafts(), ASK, START)
+
+  fake.now = START + 5 * HOUR
+  decide(done, { op: 'seen', step: 'read' })
+  decide(stopped, { op: 'stop' })
+  for (const run of runs.values()) settle(run)
   return fake
-}
-
-/** 全部字段，长文在前，其余按定义里的次序，都以字段名开头。 */
-const textOf = (fields: readonly NormalizedField[]): string =>
-  [...fields.filter((f) => f.type === 'doc'), ...fields.filter((f) => f.type !== 'doc')]
-    .map((f) => {
-      const text =
-        f.type === 'doc' ? f.doc : f.type === 'choice' ? f.choice : f.type === 'text' ? f.text : ''
-      return `${f.name}\n${text}`
-    })
-    .join('\n\n')
-
-function pageOf(text: string, part: number): { text: string; next: number | null } | null {
-  const pages: string[] = ['']
-  let used = 0
-  for (const ch of text) {
-    const size = Buffer.byteLength(ch, 'utf8')
-    if (used + size > FLOW_DOC_PAGE_MAX_BYTES) {
-      pages.push('')
-      used = 0
-    }
-    pages[pages.length - 1] += ch
-    used += size
-  }
-  const page = pages[part - 1]
-  return page === undefined ? null : { text: page, next: part < pages.length ? part + 1 : null }
 }

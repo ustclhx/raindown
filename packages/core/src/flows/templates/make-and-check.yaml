@@ -1,0 +1,29 @@
+# 模板：位置上的人由使用者选。改这里不影响已经加进项目的。
+id: make-and-check
+name: 一人做一人核
+use_when: 一件事做完要有另一个人把关
+note: >-
+  来核的只看得到交上来的那一份，Raindown 只管得到经过它的内容。同一台电脑上的文件、平台自己的共享记忆、
+  同一个会话里前面做过的事，它都拦不住。来核的最好开一个新会话。用的是什么模型以你填的为准，Raindown 核实不了。
+places:
+  maker: { label: 来做, need: 1 }
+  checker: { label: 来核, need: 1 }
+definition:
+  places:
+    maker: { who: [] }
+    checker: { who: [] }
+  limits: { hours: 24, parallel: 4 }
+  steps:
+    - id: make
+      by: maker
+      goal: 把这件事做出来，交完整的结果
+      gives: { result: doc }
+    - id: check
+      by: checker
+      after: [make]
+      goal: 核一遍，有必须改的选 fix 并逐条写进 must，没有就选 ok
+      not_by: [make]
+      other_model: [make]
+      gives: { verdict: [ok, fix], must?: list }
+      back: { when: { verdict: fix }, max: 2 }
+    - { id: read, by: owner, after: [check], shows: make.result }
