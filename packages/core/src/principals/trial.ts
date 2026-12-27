@@ -105,6 +105,11 @@ export interface TrialResult {
   }
 }
 
+/** 得到一条领取的两种事件：领取，和同一份凭据换了会话接手（add-bot-connect D11）。 */
+type ClaimingEvent = Extract<LedgerEvent, { type: 'task.claimed' | 'task.reclaimed' }>
+const isClaiming = (e: LedgerEvent): e is ClaimingEvent =>
+  e.type === 'task.claimed' || e.type === 'task.reclaimed'
+
 const step = (e: { ts: string } | undefined): TrialStepResult =>
   e ? { passed: true, at: e.ts } : { passed: false, at: null }
 
@@ -115,7 +120,8 @@ const fieldText = (fields: readonly NormalizedField[], name: string) => {
 
 /**
  * 试单判定（D13）。`events` 是主任务的事件（按序号排列），`contract` 是主任务合同。
- * 绑定的领取：最近一份结果单所在的领取；还没交时取最近一次领取。
+ * 绑定的领取：最近一份结果单所在的领取；还没交时取最近一次领取。接手也算领取，之后四步都按新的那条重新算，
+ * 接手之前的观察不算（add-bot-connect D17）。
  * - 领取：这条领取由指给的角色用角色凭据写下；
  * - 读一条允许的：这条领取上的 `read_allowed` 观察；
  * - 被拒一条看不到的：这条领取上的 `read_denied` 观察（与 `read_allowed` 不分先后）；
@@ -127,15 +133,14 @@ export function trialResult(
   contract: Pick<DeliveryContract, 'context' | 'trial' | 'assignee'>,
 ): TrialResult {
   let submitted: Extract<LedgerEvent, { type: 'task.submitted' }> | undefined
-  let lastClaimed: Extract<LedgerEvent, { type: 'task.claimed' }> | undefined
+  let lastClaimed: ClaimingEvent | undefined
   for (const e of events) {
     if (e.type === 'task.submitted') submitted = e
-    if (e.type === 'task.claimed') lastClaimed = e
+    if (isClaiming(e)) lastClaimed = e
   }
   const claimId = submitted?.payload.claim_id ?? lastClaimed?.payload.claim_id ?? null
   const claimed = events.find(
-    (e): e is Extract<LedgerEvent, { type: 'task.claimed' }> =>
-      e.type === 'task.claimed' && e.payload.claim_id === claimId,
+    (e): e is ClaimingEvent => isClaiming(e) && e.payload.claim_id === claimId,
   )
   const cred = claimed?.payload.credential ?? null
   const roleCred = isRoleCredential(cred) ? cred : null

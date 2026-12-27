@@ -1,15 +1,22 @@
 import { afterEach, expect, test } from 'bun:test'
-import { type EventInput, openTokenStore } from '../src/index.ts'
+import { openTokenStore } from '../src/index.ts'
 import { createTrialService } from '../src/principals/trial.ts'
 import {
-  claimIdOf,
-  createDelivery,
-  deliveryContractOf,
-  deliveryDrafts,
-  must,
-  tempLedger,
-  WS,
-} from './ledger-helpers.ts'
+  answerDrafts,
+  askDraft,
+  awaitOf,
+  awaitOverdueDraft,
+  claimedTask,
+  failDraft,
+  reassignDraft,
+  reclaimDraft,
+  reportOf,
+  returnDraft,
+  stateOf,
+  submitDrafts,
+  write,
+} from './connect-ledger-fixtures.ts'
+import { must, tempLedger, WS } from './ledger-helpers.ts'
 import {
   AA,
   credId,
@@ -19,10 +26,11 @@ import {
   startEntryHub,
 } from './mcp-entry-fixtures.ts'
 import { cleanRoots, roleHome, writePrincipal } from './roles-fixtures.ts'
+import { T0 } from './wake-ledger-fixtures.ts'
 
 /**
- * 登录接入还没接上时如实拒绝（add-bot-connect 1.1、1.2）：账本不收新事件和新字段，专用地址谁来都是 404，
- * 领下一件说还不能用。第 2、3、4 块各自打开时，改写这里对应的一条。
+ * 登录接入还没接上时如实拒绝（add-bot-connect 1.1、1.2）：专用地址谁来都是 404，
+ * 领下一件说还不能用。账本已由第 2 块打开；第 3、4 块各自打开时，改写这里对应的一条。
  */
 
 const roots: string[] = []
@@ -35,86 +43,28 @@ afterEach(async () => {
   cleanRoots(roots)
 })
 
-test('账本：新事件和新字段整批拒绝，去掉新字段的同一条照常写入', async () => {
-  const { store, cleanup } = await tempLedger()
+test('账本：新事件和新字段照规则收下，跟着的投影也对（逐条规则见 ledger-connect.test.ts）', async () => {
+  const { store, cleanup } = await tempLedger({ now: () => T0 })
   cleanups.push(cleanup)
-  const hex = 'a'.repeat(64)
-  const report = { key: `k:${hex}`, digest: hex }
-  const await_pickup = { role: 'demo-bot', minutes: 30 }
-  const task = (id: string, type: string, payload: unknown) =>
-    ({ task_id: id, workspace: WS, type, payload }) as EventInput
-  const d = deliveryDrafts('t_a')
-  const who: Record<string, string> = {
-    'task.pickup_overdue': 'hub',
-    'task.checked': 'hub',
-    'task.reclaimed': 'role:demo-bot',
-  }
-  const write = (...events: EventInput[]) =>
-    store.appendMany(events, {
-      actor: 'user',
-      actors: events.map((e) => who[e.type] ?? (e.type.startsWith('hub.') ? 'hub' : 'user')),
-    })
-  const refused = (event: EventInput) => {
-    const before = [store.seq(), store.snapshot()]
-    // 前面夹一条合法事件：整批都不能留下。
-    const pad: EventInput = {
-      type: 'hub.backup_done',
-      payload: { path: 'x', size_bytes: 1, duration_ms: 1 },
-    }
-    const r = write(pad, event)
-    expect([event.type, r.ok ? 'ok' : r.error.code]).toEqual([event.type, 'invalid_event'])
-    expect(!r.ok && r.error.message).toContain('还不接受')
-    expect([store.seq(), store.snapshot()]).toEqual(before)
-  }
-  const extended = (event: EventInput, extra: Record<string, unknown>) =>
-    ({ ...event, payload: { ...(event.payload as object), ...extra } }) as EventInput
-
-  const trial = { run_id: 'tr-0123456789ab', part: 'main', credential_id: 'tok_0123456789ab' }
-  refused(
-    extended(deliveryDrafts('t_x')['task.created'], { contract: deliveryContractOf({ trial }) }),
+  const wait = { await_pickup: awaitOf() }
+  claimedTask(store, 't_a', 1)
+  write(store, 1, askDraft('t_a', { report: reportOf(1) }))
+  const answered = write(store, 2, answerDrafts('t_a', wait))
+  write(store, 17, awaitOverdueDraft('t_a', answered, 1))
+  write(store, 18, reclaimDraft('t_a', 1, 2, 78))
+  write(store, 19, submitDrafts('t_a', 2, 1))
+  expect(stateOf(store, 't_a').await_seq).toBeNull()
+  const returned = write(store, 20, returnDraft('t_a', 1, wait))
+  expect(stateOf(store, 't_a').await_seq).toBe(returned)
+  const from = { n: 2, role: 'aa' }
+  const handed = write(
+    store,
+    21,
+    reassignDraft('t_a', 3, 81, { role: 'bb', from, await_pickup: awaitOf('bb') }),
   )
-  createDelivery(store, 't_a')
-  must(write(d['task.claimed']))
-  refused(
-    task('t_a', 'task.reclaimed', {
-      from_claim_id: claimIdOf(1),
-      claim_id: claimIdOf(2),
-      claimant: 'role:demo-bot',
-      credential: {
-        id: 'tok_0123456789ab',
-        role_id: 'demo-bot',
-        kind: 'automated',
-        delegate: false,
-      },
-      due_at: null,
-    }),
-  )
-  refused(
-    task('t_a', 'task.pickup_overdue', {
-      queued_seq: 1,
-      role: 'demo-bot',
-      claim_id: claimIdOf(1),
-    }),
-  )
-  refused(extended(d['task.failed'], { report }))
-  refused(extended(d['task.blocked:question'], { report }))
-  must(write(d['task.blocked:question']))
-  refused(extended(d['task.unblocked'], { await_pickup }))
-  must(write(d['task.replied'], d['task.unblocked']))
-  must(write(d['task.submitted'], d['task.checked']))
-  refused(extended(d['task.returned'], { await_pickup }))
-  refused(
-    task('t_a', 'task.handed_off', {
-      mode: 'reassign',
-      from_claim_id: claimIdOf(1),
-      previous_claim_id: claimIdOf(1),
-      previous_claimant: 'user',
-      stop_confirmed_claim_id: null,
-      to_claim: { claim_id: claimIdOf(2), claimant: 'role:demo-bot', due_at: null },
-      await_pickup,
-    }),
-  )
-  must(write(d['task.returned']))
+  expect(stateOf(store, 't_a').await_seq).toBe(handed)
+  write(store, 22, failDraft('t_a', { report: reportOf(1) }), 'bb')
+  expect(store.snapshot().claim_reports.map((r) => r.status)).toEqual(['question', 'failed'])
 })
 
 test('专用地址：带不带凭据、哪种方法都是同一句 404，不提示登录、不交给角色服务；带 Origin 是 403', async () => {

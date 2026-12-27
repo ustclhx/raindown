@@ -14,7 +14,7 @@ import {
  * 旧账本（没有任何 `wake_plan`、没有 `pickup_overdue_seq` 列）照常打开、重放、重建（add-bot-access 1C.5；
  * task-ledger "旧账本"）。夹具 `fixtures/role-named-wake/ledger-v2.db` 是 07d9bbc（第 1B 节之前）真实建出的，
  * 投影由那一版的代码增量维护；新代码重建两次，每张投影表与升级前逐字段相同，只多几列空的
- * （`pickup_overdue_seq` 等）、少了去掉的列（remove-managed-dispatch）。启动中枢并经接口重建的部分在 `role-named-wake.test.ts`。
+ * （`pickup_overdue_seq`、`await_pickup_seq` 等）、少了去掉的列（remove-managed-dispatch）。启动中枢并经接口重建的部分在 `role-named-wake.test.ts`。
  */
 
 const dirs: string[] = []
@@ -87,11 +87,12 @@ test('升级前的账本：新代码打开并重建两次，投影与升级前�
   expect(queueEvents.length).toBe(2)
   expect(oldEvents.some((e) => e.payload_json.includes('wake_plan'))).toBe(false)
 
-  // 升级后：补列、重建两次。期望值 = 旧投影 + 一列为空的 pickup_overdue_seq，以及监测与分诊补的列
+  // 升级后：补列、重建两次。期望值 = 旧投影 + 为空的 pickup_overdue_seq 和 await_pickup_seq，以及监测与分诊补的列
   // （只读为 0，自动化分组、来源标记、取证与收件箱来源为空）。
   const added: Partial<Record<(typeof PROJECTION_TABLES)[number], Record<string, unknown>>> = {
     tasks: {
       pickup_overdue_seq: null,
+      await_pickup_seq: null,
       readonly: 0,
       automation_group: null,
       external: null,
