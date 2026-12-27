@@ -306,6 +306,27 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       expect(said.find((p) => p.at === 'every')?.message).toContain('还不支持')
     })
 
+    test('先核一遍时可以假定没填模型的填了什么；已经登记的不看它，什么都不写', async () => {
+      const w = await make()
+      const { people } = must(await w.service.people(w.workspace))
+      const ready = people.filter((p) => p.blocked === null)
+      const bare = ready.find((p) => p.model === null)?.id as string
+      const known = ready.find((p) => p.model !== null)
+      const other = known?.id as string
+      const t = w.service.templates().find((x) => x.id === 'make-and-check')
+      const def = {
+        ...t?.definition,
+        places: { maker: { who: [other] }, checker: { who: [bare] } },
+      }
+      const codes = async (models?: Record<string, string>) =>
+        must(await w.service.check(w.workspace, def, models)).problems.map((p) => p.code)
+      expect(await codes()).toEqual(['model_missing'])
+      expect(await codes({ [bare]: 'model-new' })).toEqual([])
+      expect(await codes({ [bare]: known?.model as string })).toEqual(['model_same'])
+      expect(await codes({ [bare]: 'model-new', [other]: 'model-new' })).toEqual([])
+      expect(must(await w.service.people(w.workspace)).people).toEqual(people)
+    })
+
     test('两个模板：没填人时存不了，填好就能存', async () => {
       const w = await make()
       const templates = w.service.templates()
@@ -333,6 +354,7 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       const input = { workspace: w.workspace, flow: w.flow, version, ask: '写一份', key: 'k-1' }
       const { run_id } = must(await w.service.start(input))
       expect(must(await w.service.start(input))).toEqual({ run_id })
+      expect(must(await w.service.start({ ...input, ask: ' 写一份\n' }))).toEqual({ run_id })
       const v = must(w.service.run(run_id))
       expect(v).toMatchObject({ status: 'running', ask: '写一份', pauses: [], turns: [] })
       expect(v.rows[0]?.flatMap((s) => s.seats).map((s) => [s.state, s.round])).toEqual(
@@ -341,6 +363,32 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       for (const s of v.rows.slice(1).flat()) expect(s.state).toBe('waiting')
       expect(w.service.runs(w.workspace, 1)[0]?.run_id).toBe(run_id)
       expect(w.service.runs(w.workspace, 50).filter((r) => r.run_id === run_id)).toHaveLength(1)
+    })
+
+    test('重发号一样、内容变了：不开，说出原来是哪一次；换个号就能开', async () => {
+      const w = await make()
+      const { version, definition } = must(await w.service.get(w.workspace, w.flow))
+      const input = { workspace: w.workspace, flow: w.flow, version, ask: '第一条', key: 'k-3' }
+      const { run_id } = must(await w.service.start(input))
+      const changed = must(
+        await w.service.save(w.workspace, { ...definition, name: '改了名字' }, version),
+      )
+      for (const over of [
+        { ask: '第二条' },
+        { version: changed.version },
+        { flow: w.stale },
+        { ask: '第二条', flow: 'nowhere' },
+      ]) {
+        const r = await w.service.start({ ...input, ...over })
+        expect(r.ok ? r.data : [r.error.code, r.error.details]).toEqual([
+          'idempotency_conflict',
+          { run_id },
+        ])
+      }
+      // 后来改过工作流的，原样重发还是原来那次。
+      expect(must(await w.service.start(input))).toEqual({ run_id })
+      expect(w.service.runs(w.workspace, 50).filter((r) => r.ask === '第二条')).toHaveLength(0)
+      must(await w.service.start({ ...input, version: changed.version, ask: '第二条', key: 'k-4' }))
     })
 
     test('旧版本、有问题的、写坏的、话不对的、到了上限的都不开', async () => {

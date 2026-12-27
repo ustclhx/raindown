@@ -17,6 +17,7 @@ import {
   type BoardCard,
   type BoardItem,
   CardBadges,
+  CardRun,
   ExternalBadge,
   LinkedProgressLines,
   ownStatus,
@@ -162,6 +163,7 @@ const TaskPane: FC<{
         }
       />
       <ErrorBanner error={detail.error} />
+      {card.run ? <CardRun run={card.run} /> : null}
       {s.ask && bar === null ? (
         <Ask {...s.ask} href={s.href}>
           <BlockedText detail={detail} />

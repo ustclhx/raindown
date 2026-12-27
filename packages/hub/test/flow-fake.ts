@@ -163,6 +163,8 @@ interface Run {
   run_id: string
   workspace: string
   key: string
+  /** 开跑时带的那一版。 */
+  version: string
   def: FlowDefinition
   ask: string
   started: number
@@ -245,7 +247,16 @@ export function createFlowFake(): FlowFake {
   const role = (id: string) => roles.find((r) => r.id === id)
   const called = (id: string) => flowPersonName(roles, id)
   const person = (id: string): RunPerson => ({ id, name: called(id) })
-  const check = (workspace: string, def: FlowDefinition) => checkFlow(def, { workspace, roles })
+  /** `models` 是假定还没填的人填了什么，已经登记的不看。 */
+  const check = (
+    workspace: string,
+    def: FlowDefinition,
+    models: Readonly<Record<string, string>> = {},
+  ) =>
+    checkFlow(def, {
+      workspace,
+      roles: roles.map((r) => ({ ...r, model: r.model ?? models[r.id] })),
+    })
   let ids = 100
   const nextId = (prefix: string) => `${prefix}-${hex(ids++)}`
   const taskId = () => `t-20261228-${String(ids++).padStart(4, '0')}`
@@ -384,6 +395,7 @@ export function createFlowFake(): FlowFake {
       run_id,
       workspace,
       key: run_id,
+      version: '',
       def: structuredClone(def),
       ask,
       started,
@@ -783,13 +795,13 @@ export function createFlowFake(): FlowFake {
         const stored = find(workspace, id)
         return isFail(stored) ? stored : ok(viewOf(workspace, id, stored))
       },
-      check: async (workspace, def) => {
+      check: async (workspace, def, models) => {
         const of = known(workspace)
         if (isFail(of)) return of
         const parsed = parseFlow(def)
         if (!parsed.ok) return ok({ problems: parsed.problems, seats: 0 })
         return ok({
-          problems: check(workspace, parsed.definition),
+          problems: check(workspace, parsed.definition, models),
           seats: flowSeats(parsed.definition),
         })
       },
@@ -835,7 +847,14 @@ export function createFlowFake(): FlowFake {
         const words = startWords.safeParse({ ask, key })
         if (!words.success) return badInput(words.error)
         const again = [...runs.values()].find((r) => r.workspace === workspace && r.key === key)
-        if (again !== undefined) return ok({ run_id: again.run_id })
+        if (again !== undefined)
+          return again.def.id === flow &&
+            again.version === version &&
+            again.ask.trim() === ask.trim()
+            ? ok({ run_id: again.run_id })
+            : refuse('idempotency_conflict', '这个重发号已经开过一次了，这次的内容不一样，没有开', {
+                run_id: again.run_id,
+              })
         const stored = seenFile(workspace, flow)
         if (isFail(stored)) return stored
         if (stored.version !== version) return refuse('flow_changed', CHANGED)
@@ -852,6 +871,7 @@ export function createFlowFake(): FlowFake {
           )
         const run = newRun(nextId('r'), workspace, stored.def, ask, fake.now)
         run.key = key
+        run.version = version
         return ok({ run_id: run.run_id })
       },
       runs: (workspace, limit) =>

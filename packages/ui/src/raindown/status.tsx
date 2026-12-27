@@ -69,6 +69,13 @@ const STATUS = {
   cancelled: { label: '已取消', glyph: 'stopped', tone: 'neutral' },
   // 平台上还没动的事
   not_started: { label: '还没开始', glyph: 'dashed', tone: 'neutral' },
+  // 工作流：整次停下来问你、被你停掉；一个位置交了、还没轮到、不做了
+  paused: { label: '停下了', glyph: 'alert', tone: 'waiting' },
+  halted: { label: '已停掉', glyph: 'stopped', tone: 'neutral' },
+  handed_in: { label: '已交', glyph: 'check', tone: 'done' },
+  not_yet: { label: '还没轮到', glyph: 'dashed', tone: 'neutral' },
+  skipped: { label: '跳过了', glyph: 'stopped', tone: 'neutral' },
+  absent: { label: '没有这一份', glyph: 'stopped', tone: 'neutral' },
   // 建议和知识修改；待批的是 `waiting`
   approved: { label: '已批准', glyph: 'check', tone: 'done' },
   auto_applied: { label: '已自动生效', glyph: 'check', tone: 'done' },
