@@ -18,7 +18,14 @@ export type FlowRole = Pick<
   'id' | 'name' | 'workspaces' | 'can' | 'reads_external' | 'model'
 >
 
-/** 保存、开跑时核整份定义（D1 的表），一次列出全部问题；没有问题是空数组。 */
+/**
+ * 保存、开跑时核整份定义（D1 的表），一次列出全部问题；没有问题是空数组。
+ *
+ * `shows`：轮到使用者看时稿子一定要在。指的那一步只能有一个位置、那一项必填；这一步可能被跳过、而使用者
+ * 这一步仍会轮到的，不收。判法：假定它跳过了，往后推谁也跟着跳过（上游全跳过的、`when` 看的那一步跳过了的、
+ * `when` 和它写得一样的），推不出使用者这一步也跳过，就是会轮到。要通过、要拒绝的例子在
+ * `core/test/fixtures/flow-check-cases.ts`。
+ */
 export type CheckFlow = (
   def: FlowDefinition,
   ctx: { workspace: string; roles: readonly FlowRole[] },
@@ -36,7 +43,7 @@ type TaskFact<K extends string, F = unknown> = FactAt & { kind: K; task_id: stri
 
 /**
  * 这次运行发生过的事：它的任务的事件和 `flow.*`，按序号从旧到新，由调用方逐条转成这几种。
- * 事件类型对应的写在后面；别的事件（检查结果、观察）不算，不用转。
+ * 事件类型对应的写在后面；别的事件（检查结果、自动完成、观察）不用转，但算在 `RunFacts.seq` 里。
  */
 export type FlowFact =
   /** `task.created`。 */
@@ -53,7 +60,10 @@ export type FlowFact =
     >
   /** `task.claimed`、`task.reclaimed`：新领、换会话、回答后接着做都是它。 */
   | TaskFact<'claimed', { role: string; claim_id: string }>
-  /** `task.submitted`；`choices` 只有可选值字段，`model` 是交的时候记下的。 */
+  /**
+   * `task.submitted`；`choices` 只有可选值字段，`model` 是交的时候记下的。`external` 是交的那一刻这张任务累计的
+   * 标记，不只是这条事件带的：提问时、重做的上游带来的都在内。
+   */
   | TaskFact<
       'submitted',
       {
@@ -84,12 +94,19 @@ export type FlowFact =
   | TaskFact<'cancelled'>
   | (FactAt & { kind: 'decided'; decision: FlowDecision })
   | (FactAt & { kind: 'paused'; pause: FlowPause })
+  /** `flow.pause_cleared`。 */
+  | (FactAt & { kind: 'pause_cleared'; pause: FlowPause })
   | (FactAt & { kind: 'ended'; how: 'done' | 'stopped' })
 
 export interface RunFacts {
   run_id: string
   workspace: string
   definition: FlowDefinition
+  /**
+   * 这次运行和它全部任务最新一条事件的序号，含同一批里还没写下的。由账本给，不能从 `facts` 里取最大的：
+   * 检查结果、自动完成这些不在里面。
+   */
+  seq: number
   /** 开跑的时刻（毫秒）；时限从它算，`more_time` 从点的那一刻重新算。 */
   started_at: number
   facts: readonly FlowFact[]
@@ -117,7 +134,11 @@ export type FlowSeatState = (typeof FLOW_SEAT_STATES)[number]
 export interface SeatState {
   seat: number
   state: FlowSeatState
-  /** 现在是谁；还没建任务的是定义里写的那位，或者使用者选好的那位。 */
+  /**
+   * 现在是谁。使用者选好的人（`swap`）一直算数，直到再换一次或换成候补；只算选好，不算经手。
+   * 没建过任务的是选好的那位，没选过是定义里写的那位。上游重做以后：领过的仍是最后经手的那位，没领过的仍是选好的
+   * 那位。
+   */
   who: string
   /** 先后经手过这个位置的人，含候补和被换掉的，从先到后；只有领过的才算经手。 */
   handled: string[]
@@ -160,7 +181,7 @@ export interface StepState {
 
 /** 从事实算出来的现在，推进、运行页、能不能点都看它。 */
 export interface RunState {
-  /** 最新一条事实的序号；使用者的决定要带着它。 */
+  /** 原样是 `RunFacts.seq`；使用者的决定要带着它。 */
   seq: number
   ended: 'done' | 'stopped' | null
   steps: StepState[]
@@ -190,7 +211,11 @@ export interface NewStep {
 export interface Moves {
   /** 建新任务。 */
   create: NewStep[]
-  /** 重做已经完成的那张：还是最后经手的那位。`inputs` 里另加提意见的那一份。 */
+  /**
+   * 重做已经完成的那张：还是最后经手的那位；他已经不合适的，停下请使用者选人，选好的那位来重做。
+   * `inputs` 里另加提意见的那一份。上游的外部标记由账本按 `inputs` 回查并进来，这里不用给；
+   * 核这个人行不行时要算上。
+   */
   rework: {
     task_id: string
     to: string
@@ -202,7 +227,9 @@ export interface Moves {
   backup: { task_id: string; to: string }[]
   /** 上游重做，没做完的下游停掉；停掉整次运行时是全部没结束的。 */
   cancel: string[]
-  /** 新出现的停因：上次记下之后没有消失过的不再给，不会连写两条。 */
+  /** 记过、此刻已经不成立的停因，写 `flow.pause_cleared`；先写它，再写 `pause`。运行结束时不用给。 */
+  clear: FlowPause[]
+  /** 新出现的停因：记过、还没清掉的不再给；清掉以后再出现，就是新的一次。 */
   pause: FlowPause[]
   /** 走完了或被停掉，写 `flow.ended`。 */
   finish: 'done' | 'stopped' | null
@@ -289,13 +316,14 @@ export type FlowBrief = z.infer<typeof flowBrief>
  * 摘要和字段内容一个字不放。
  *
  * 建单之前拿它去试排：放得下多少取决于那张任务带着的规范、技能和置顶记录，没有通用的数，所以不定常量，
- * 用共用规矩第 3 块的 `briefExtraLeft`（`principals/brief-layout.ts`）按实际内容试排：小于 0 就是放不下。放不下时这样报：
+ * 用共用规矩第 3 块的 `briefExtraLeft`（`principals/brief-layout.ts`）按实际内容试排：剩下的不到
+ * `FLOW_READ_FIRST_BYTES`（给"还有几条没列全"那句话预留的，见 `trim.ts`）就是放不下。放不下时这样报：
  *
  * - 开跑：每一步都按最坏的情形先试一遍（上游全到、原因写到最长、规范照此刻的），放不下就不开，
  *   返回 `invalid_flow`，问题的 `code` 是 `too_long`：缩短开跑时的话就行的 `at` 写 `ask`，否则写那一步；
  * - 使用者退回时写的话放不下：返回 `flow_not_allowed`，写好的字留着，请他写短一点；
- * - 推进时（开跑之后规范变长了）：不能退掉 bot 交的结果，也不停下，因为这种停下使用者没有能点的。先缩短缺席的
- *   原因，谁缺席一定在；还放不下再整条少放规范和技能，记进"还有几条没放"。
+ * - 推进时（开跑之后规范变长了）：照样建单，固定进任务的规范和技能一条不少，领取时在说明里按
+ *   `FLOW_TRIM_ORDER` 省，省了就带上那句话。不退掉 bot 交的结果，也不停下。
  */
 export type FlowBriefRequired = (input: FlowBriefInput) => FlowBrief
 /** `room` 是整包还剩多少字节：先缩摘要和字段内容，必填的几样一定在。 */
@@ -303,7 +331,10 @@ export type FlowBriefSection = (input: FlowBriefInput, room: number) => FlowBrie
 
 // ---------- 长文 ----------
 
-/** 一份结果单里能按页读的全文：先是长文，再是说明里截短了的 `list`，各以字段名开头。 */
+/**
+ * 一份结果单能按页读的全文：全部字段，长文在前，其余按定义里的次序，各以字段名开头。和说明里实际截了哪些无关，
+ * 所以什么时候翻页都一样。
+ */
 export type FlowDocText = (fields: readonly NormalizedField[]) => string
 /** 第几页（从 1 数）；不切断一个字。没有这一页返回 null。 */
 export type FlowDocPart = (

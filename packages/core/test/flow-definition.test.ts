@@ -16,6 +16,7 @@ import {
   parseFlow,
   samePause,
 } from '../src/index.ts'
+import { FLOW_CHECK_CASES } from './fixtures/flow-check-cases.ts'
 
 /** 工作流定义的写法（add-flows D1；flow-definitions）：只核写法，别的由 `checkFlow` 核。 */
 
@@ -113,6 +114,7 @@ describe('写法', () => {
       [step(0, { gives: {} }), 'steps.draft.gives'],
       [step(0, { gives: { a: 'doc', b: 'doc' } }), 'steps.draft.gives'],
       [step(0, { gives: { a: 'line', 'a?': 'line' } }), 'steps.draft.gives'],
+      [step(0, { gives: { 'a?': 'line', 'b?': 'doc' } }), 'steps.draft.gives'],
       [step(0, { gives: { a: 'essay' } }), 'steps.draft.gives.a'],
       [step(0, { gives: { a: ['ok'] } }), 'steps.draft.gives.a'],
       [step(0, { gives: { a: ['ok', 'ok'] } }), 'steps.draft.gives.a'],
@@ -176,6 +178,31 @@ describe('写法', () => {
     expect(many(12)).toEqual([])
     expect(many(13).map((p) => p.at)).toEqual(['steps'])
   })
+})
+
+test('全是选填：写清怎么改', () => {
+  const [found] = step(0, { gives: { 'a?': 'line' } })
+  expect(found?.message).toContain('把最要紧的那一项名字后面的 ? 去掉')
+})
+
+test('位置只认自己写的键：标识叫 constructor 也算得出份数', () => {
+  const d = raw()
+  Object.assign(d.steps[0] as object, { by: 'constructor' })
+  const r = parseFlow(d)
+  if (!r.ok) throw new Error(JSON.stringify(r.problems))
+  expect(flowSeats(r.definition)).toBe(2)
+  Object.assign(d.places, { constructor: { who: ['aa', 'bb'] } })
+  const own = parseFlow(d)
+  if (!own.ok) throw new Error(JSON.stringify(own.problems))
+  expect(flowSeats(own.definition)).toBe(4)
+})
+
+test('给第 2 块的用例：写法都对，问题只在引用上', () => {
+  for (const c of FLOW_CHECK_CASES) {
+    expect(parseFlow(c.def)).toMatchObject({ ok: true })
+    if (c.code !== undefined) expect(FLOW_PROBLEM_CODES).toContain(c.code)
+    expect(c.at === null).toBe(c.code === undefined)
+  }
 })
 
 describe('停因和决定', () => {

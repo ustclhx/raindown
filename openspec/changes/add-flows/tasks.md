@@ -6,7 +6,7 @@
 |---|---|---|
 | 1 公共接口 | 定义的模式、事件、长文字段、模型字段、服务接口和假实现 | `add-task-sharing-rules` 全部 |
 | 2 算法 | 保存时核对、下一步、说明里那一段、两个模板；全是纯函数 | 1 |
-| 3 账本 | 四种事件的校验、投影 | 1 |
+| 3 账本 | 五种事件的校验、投影 | 1 |
 | 4 推进 | 保存、开跑、收尾、退回、换人、停下、读长文 | 2、3 |
 | 5 页面 | 加工作流、开跑、运行页、角色页填模型 | 1（先对着假实现做） |
 | 6 打开与验收 | 把入口一次接上（design D14）、文档、端到端、真事一件 | 4、5 |
@@ -33,7 +33,7 @@
 | `core/src/ops/roles.ts` | 1 加改模型 | 加总入口的显示 |
 | `core/src/ops/{report,tasks}.ts`、`core/src/daemon/client.ts` | 6 独占：`model`、`claim_id`、`doc` | 加对话的那些 |
 | `hub/src/ledger/{flow,flow-checks}.ts`、`hub/src/ledger/{schema,apply}.ts` | 3 独占 | `schema.ts`、`apply.ts` 各加一行 |
-| `hub/src/ledger/unopened.ts` | 1 加四行；3 删掉它们；4 删收件箱 `flow` 那一行 | 删 `chat` 那一行 |
+| `hub/src/ledger/unopened.ts` | 1 加八行（五种事件，提交里的 `model`，固定副本和结果单里的 `doc`）；3 删掉它们；4 删收件箱 `flow` 那一行 | 删 `chat` 那一行 |
 | `hub/src/ledger/tasks.ts` | 4 加读长文 | 加 `q-` 编号的读法 |
 | `hub/src/ledger/routes.ts` | 4：`tasks-show` 把凭据和领取编号传下去，返回认长文页 | 查任务之前先按 `q-` 分流 |
 | `core/src/principals/visibility.ts` 的 `roleTaskShowData` | 4 加长文页这一种返回 | 加前文页 |
@@ -45,10 +45,10 @@
 
 ## 1. 公共接口
 
-改：`core/src/ledger/{flow-events,events,protocol,worker-report}.ts`、`core/src/ops/roles.ts`、`core/src/deliverables/{schema,size}.ts`、`core/src/deliverables/sheet.ts`、`core/src/principals/{types,load,file,write}.ts`、`hub/src/ledger/unopened.ts`（只加拒绝）。认得长文、不带出全文要跟着改的：`core/src/deliverables/{types,version,checkers}.ts`、`core/src/ledger/delivery.ts`、`core/src/principals/{brief,brief-layout,role-events,visibility}.ts`、`core/src/provenance/views.ts`、`core/src/ops/delivery.ts`、`hub/src/ledger/{scrub,unbound}.ts`、`hub/src/ui/{forms.ts,task-actions-view.tsx,task-review-view.tsx}`。新建：`core/src/flows/{index,schema,decision,types,wire}.ts`、`hub/src/flows/types.ts`、`hub/test/{flow-fake,flow-contract}.ts`。
+改：`core/src/ledger/{flow-events,events,protocol,worker-report}.ts`、`core/src/ops/roles.ts`、`core/src/deliverables/{schema,size}.ts`、`core/src/deliverables/sheet.ts`、`core/src/principals/{types,load,file,write}.ts`、`hub/src/ledger/unopened.ts`（只加拒绝）。认得长文、不带出全文要跟着改的：`core/src/deliverables/{types,version,checkers}.ts`、`core/src/ledger/delivery.ts`、`core/src/principals/{brief,brief-layout,role-events,visibility}.ts`、`core/src/provenance/views.ts`、`core/src/ops/delivery.ts`、`hub/src/ledger/{scrub,unbound}.ts`、`hub/src/ui/{forms.ts,task-actions-view.tsx,task-review-view.tsx}`。新建：`core/src/flows/{index,schema,decision,types,trim,wire}.ts`、`core/test/fixtures/flow-check-cases.ts`、`hub/src/flows/types.ts`、`hub/test/{flow-fake,flow-contract}.ts`。
 
 - [x] 1.1 `flowDefinition` 按 D1；第 3 期的键单独报"还不支持"。
-- [x] 1.2 四种 `flow.*` 事件，账本先拒绝；运行投影的形状。
+- [x] 1.2 五种 `flow.*` 事件，账本先拒绝；运行投影的形状。提交里的 `model`、固定副本和结果单里的 `doc` 也先拒：写入、重放、打开已有账本三处一样。重做时上游的外部标记由账本并进来。
 - [x] 1.3 字段类型 `doc`：校验、大小、不算进短文本合计；旧约定的版本号不变。约定文件里先仍按不认识的类型拒绝，第 6 块放开。
 - [x] 1.4 角色文件的 `model`，命令行能改；上报的可选 `model`、`task_show` 的 `claim_id` 和 `doc` 的格式。打开之后的清单连同 `add-conversation` 的 300 个字符一起拼出来量，不超过 3600。
 - [x] 1.5 `FlowService`（删除也带 `seen_version`）类型和假实现：D12 表里每种状态各一份数据；一组约定测试，真服务也要过。
@@ -57,10 +57,10 @@
 
 ## 2. 算法
 
-新建：`core/src/flows/{check,next,brief,deliverable}.ts`、`core/src/flows/templates/*.yaml`、对应测试；`core/src/flows/index.ts` 加导出。不碰别的文件。签名照 `core/src/flows/types.ts`。
+新建：`core/src/flows/{check,next,brief,deliverable}.ts`、`core/src/flows/templates/*.yaml`、对应测试；`core/src/flows/index.ts` 加导出；2.6 改 `hub/test/flow-fake.ts`。不碰别的文件。签名照 `core/src/flows/types.ts`。
 
-- [ ] 2.1 `checkFlow` 按 D1 的表，每一行至少一例通过、一例不通过，一次列出全部问题。
-- [ ] 2.2 `nextMoves` 按 D3、D4、D5、D11；D3 那张表每一格一例，"一步什么时候开始"的次序每一条一例。生成缺席原因时先按编码后的字节数缩短，再入账：谁缺席和原因要点一定留下，不切断一个字；用例含四字节的字正好卡在边界上。
+- [ ] 2.1 `checkFlow` 按 D1 的表，每一行至少一例通过、一例不通过，一次列出全部问题；`shows` 的几条照 `core/test/fixtures/flow-check-cases.ts` 逐条过。
+- [ ] 2.2 `nextMoves` 按 D3、D4、D5、D11；停因先清后记，写下后再算一次是空的，清掉后再出现会再记一次；选好的人在还有别的停因时只记下，上游重做后仍算数，各一例；D3 那张表每一格一例，"一步什么时候开始"的次序每一条一例。生成缺席原因时先按编码后的字节数缩短，再入账：谁缺席和原因要点一定留下，不切断一个字；用例含四字节的字正好卡在边界上。
 - [ ] 2.3 `gives` 生成约定；说明里那一段的装法，先缩摘要。
 - [ ] 2.4 随机测试：两个模板和随机生成的、能过核对的定义；随机发生领取、交、失败、提问、回答、到期、换人、不要、退回、用旧领取再交、旧页面点击、角色变得不合适、时限到、延长、重启重放。每一步查：
   - 同一位置最多一张没结束的，没有孤立的；
@@ -70,6 +70,7 @@
   - 独立的几份没有一个人经手过两份；作废的领取、旧页面写不进去；
   - 从头重放和一路累加的结果相同，重启后不会多推进一次。
 - [ ] 2.5 两个模板过核对；D1 的五条限制各有一例被拒。
+- [ ] 2.6 `hub/test/flow-fake.ts` 换用真的 `checkFlow`、`seatUnfit`、`decisionProblem`，删掉里面代替它们的几段；`hub/test/flow-contract.ts` 照旧全过。
 
 验：随机测试在云端跑至少 2000 组，固定种子，拆开并行；另跑一遍故意去掉界线规则的，必须报错，证明检查有用。
 
@@ -77,9 +78,9 @@
 
 改：`hub/src/ledger/{schema,apply,flow-checks}.ts`、属性测试的生成器。新建：`hub/src/ledger/flow.ts`。
 
-- [ ] 3.1 四种事件的校验：写入者、运行存在且没结束、决定带的序号就是这次运行最新一条事件、同一个原因不能连写两次停下。
-  校验和投影都好了，从 `hub/src/ledger/unopened.ts` 删掉四种 `flow.*` 那几行，`hub/test/ledger-basis.test.ts` 的"还不收的写法"跟着删；`hub/test/flow-not-open.test.ts` 里"没有生产代码写这四种事件"改成只许工作流自己的文件写。
-- [ ] 3.2 投影 `flow_runs`；重建后相同。
+- [ ] 3.1 五种事件的校验：写入者、运行存在且没结束、决定带的序号就是这次运行最新一条事件；记过、还没清掉的停因不能再记，没记过或已经清掉的不能清。
+  校验和投影都好了，从 `hub/src/ledger/unopened.ts` 删掉工作流的八行，放开以后仍要核：`model` 只有工作流的任务能带；长文不超过 32768 字节，写入和重放都核。`hub/test/ledger-basis.test.ts` 的"还不收的写法"跟着删；`hub/test/flow-not-open.test.ts` 里"没有生产代码写这五种事件"改成只许工作流自己的文件写。
+- [ ] 3.2 投影 `flow_runs`，`pauses` 是记过、还没清掉的，结束时清空；`RunFacts.seq` 含同一批待写的；重建后相同。
 - [ ] 3.3 工作流来源的任务：运行在、步骤和位置在那一版定义里、写的上游都属于这次运行。
 
 验：伪造的写入逐种被拒；旧账本升级后投影不变。
@@ -90,14 +91,14 @@
 
 - [ ] 4.1 定义文件的读、存、删，都带看到的版本，写入前核对，对不上就拒绝。
 - [ ] 4.2 开跑：再核一遍、上限（按位置数先占上）、`flow.started` 和第一批任务同一次写入、重发键。
-- [ ] 4.2b 建单（开跑、下一步、重做、换候补）之前，先把 `briefExtra` 的必填内容（使用者的话、各份编号、缺谁和原因）整段拼好，用 `briefExtraLeft`（core，与说明的排版同一个骨架）按这张任务的项目、目标、固定的规范和技能试排：它把以后可能多出来的四条置顶记录和这一段自己的外壳都算上，返回还剩多少字节，负数就是超了多少。没有通用的额度，不写死数字，不按字数算。开跑时放不下就不开，写明超了多少；运行中放不下，先缩缺席原因，再整条少放规范和技能并记数，不停下（design D9）。用例：八份缺席、四条置顶都在、规范占满、四字节的字、正好和多一个字节。
+- [ ] 4.2b 建单（开跑、下一步、重做、换候补）之前，先把 `briefExtra` 的必填内容（使用者的话、各份编号、缺谁和原因）整段拼好，用 `briefExtraLeft`（core，与说明的排版同一个骨架）按这张任务的项目、目标、固定的规范和技能试排：它把以后可能多出来的四条置顶记录和这一段自己的外壳都算上，返回还剩多少字节，负数就是超了多少。没有通用的额度，不写死数字，不按字数算。开跑时放不下就不开，写明超了多少；剩下的不到 `FLOW_READ_FIRST_BYTES` 就算放不下。运行中放不下照样建单，固定进任务的规范和技能一条不少，不停下（design D9）。用例：八份缺席、四条置顶都在、规范占满、四字节的字、正好和多一个字节。
 - [ ] 4.3 `prepareSettle` 和 `applyMoves`：建、重做、换候补、取消、停下、结束。
 - [ ] 4.4 `refuse`：不是同一个、不同模型（已交的按当时登记的）、没经手过另一份；停下和满员只挡新领；模型不符不收。
 - [ ] 4.5 使用者的八种决定；换人带停手确认，没成的用 `flow_backup`；会凑不够数的"不要"拒绝。
-- [ ] 4.6 说明里那一段、带领取编号读长文。
+- [ ] 4.6 说明里那一段、带领取编号读长文。说明放不下时按 `FLOW_TRIM_ORDER` 省，只在领取说明里省；省了规范或技能就在 `more` 开头写 `flowReadFirst` 那句，建单时没固定进去的不算在内。用例：每一级刚好放下和多一个字节、全省掉时整包仍不超过 8192、照那句话真的读得到全部规范和技能、固定副本前后逐字节相同。
 - [ ] 4.7 启动和 30 秒清扫时补一次；时限。
 - [ ] 4.8 用真实中枢经网络入口跑 design"验收对照"的第 1、2、3 条。
-- [ ] 4.9 收件箱条目开始产生后，从 `hub/src/ledger/unopened.ts` 删掉 `flow` 来源那一行，在 `hub/test/inbox-levels.test.ts` 把 `flow` 从 `NOT_OPEN` 移走，并在 `ROWS` 里加一行用例。
+- [ ] 4.9 停因清掉、运行结束时关掉对应的收件箱条目，清掉后再停是新的一条。收件箱条目开始产生后，从 `hub/src/ledger/unopened.ts` 删掉 `flow` 来源那一行，在 `hub/test/inbox-levels.test.ts` 把 `flow` 从 `NOT_OPEN` 移走，并在 `ROWS` 里加一行用例。
 
 验：4.8 全过；真服务过 `hub/test/flow-contract.ts` 同一组约定测试；推进写到一半出错时，交结果也没写，重发后恰好推进一次；换掉的人、旧的领取编号读长文 100 次 0 成功；同时在做满了时等着的不发通知，因交、失败、提问、到期、取消、换人空出来后，本机接收端各真的收到一次；说明的结构用八份、最长的标识量，不超过 600；普通任务的领取和回执逐字节不变。
 

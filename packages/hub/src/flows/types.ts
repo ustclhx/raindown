@@ -23,14 +23,14 @@ import type { RoleCaller } from '../delivery/hooks.ts'
  * | 码 | 什么时候 |
  * |---|---|
  * | `unknown_workspace` | 没有这个项目 |
- * | `flow_not_found`、`flow_run_not_found` | 没有这个工作流、这次运行 |
+ * | `flow_not_found`、`flow_run_not_found` | `get` 时没有这个工作流；没有这次运行 |
  * | `invalid_flow` | 存或开跑时核对不过，什么都没写；`details.problems` 是全部问题（`FlowProblem[]`） |
- * | `flow_changed` | 存、删、开跑带的版本不是现在的：别处改过、删过，或者新建时已经有同名的 |
+ * | `flow_changed` | 存、删、开跑带的版本不是现在的：别处改过，或者新建时已经有同名的；带了版本而文件不在的，一律当看过之后被删了。只凭文件分不出"删了"和"从来没有过"，不为它另存记录 |
  * | `flow_limit` | 同时跑的次数或今天的位置数到了上限 |
  * | `flow_run_changed` | 决定带的序号不是这次运行最新的一条；什么都没写，页面重新取一次给他看，写好的字留着 |
  * | `flow_not_allowed` | 序号是新的，但这个决定此刻不成立，例如少了这一份就不够了、换上的人不合适 |
  * | `stop_unconfirmed` | 换人时没确认原来那位停手，或者确认的不是他现在的那条领取 |
- * | `invalid_arguments` | 开跑时的话是空的或太长 |
+ * | `invalid_arguments` | 开跑时的话、重发号是空的或太长；决定的写法不对，例如退回时没写话 |
  */
 export interface FlowService {
   /** 按名字排；文件写坏了的也在，`broken` 为真。 */
@@ -66,7 +66,7 @@ export interface FlowService {
   /** `seen` 是页面上 `RunView.seq`。返回写完之后的样子。 */
   decide(run_id: string, decision: FlowDecision, seen: number): Promise<Result<RunView>>
   /**
-   * bot 按页读：只给这一轮该看的那几份和它自己交的上一版，领取要此刻有效；其余一律 `not_found`，
+   * bot 按页读：一份结果单的全部字段，长文在前。只给这一轮该看的那几份和它自己交的上一版，领取要此刻有效；其余一律 `not_found`，
    * 和任务不存在时相同。`part` 从 1 数。
    */
   readDoc(
@@ -175,7 +175,7 @@ export interface RunDocView {
   who: RunPerson
   round: number
   submission_id: string
-  /** 要看的那一项的名字和内容；没填的是空文字。 */
+  /** 要看的那一项的名字和内容。 */
   field: string
   text: string
 }
@@ -224,7 +224,7 @@ export interface RunStepView {
 
 export interface RunView extends RunSummary {
   workspace: string
-  /** 这次运行最新一条事件的序号（含它的任务的事件），决定要原样带回来。 */
+  /** 这次运行和它全部任务最新一条事件的序号，由账本给（`RunFacts.seq`），决定要原样带回来。 */
   seq: number
   deadline_at: string
   /** 停因，有几个写几个；没停是空的。 */
@@ -242,7 +242,7 @@ export interface RunView extends RunSummary {
 // ---------- 投影 ----------
 
 /**
- * 账本投影 `flow_runs` 的一行，只由 `flow.*` 四种事件得出（add-flows 3.2）。走到哪了、停没停
+ * 账本投影 `flow_runs` 的一行，只由 `flow.*` 五种事件得出（add-flows 3.2）。走到哪了、停没停
  * 从任务的事件现算，不存在这里。
  */
 export interface FlowRunRow {
@@ -254,7 +254,7 @@ export interface FlowRunRow {
   started_seq: number
   /** 占了几个位置，算当天的合计用。 */
   seats: number
-  /** 每处停因最近一次记下的序号：同一处要再记，它之后这次运行必须有过别的事件。 */
-  pauses: (FlowPause & { seq: number })[]
+  /** 记过、还没清掉的停因：在这里的不能再记，不在的不能清。运行结束时清空。 */
+  pauses: FlowPause[]
   ended_seq: number | null
 }

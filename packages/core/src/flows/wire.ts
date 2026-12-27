@@ -15,6 +15,7 @@ import {
 } from '../principals/brief.ts'
 import { principalModel } from '../principals/types.ts'
 import { roleTaskContract } from '../principals/visibility.ts'
+import { FLOW_DOC_PAGE_MAX_BYTES } from './schema.ts'
 
 /**
  * 打开之后对外的收发格式（add-flows 1.4、D14）：上报多一个 `model`，`task_show` 多 `claim_id`、`doc`，
@@ -54,12 +55,17 @@ export const flowDocPage = z
   .strictObject({
     doc: submissionId,
     part: z.number().int().min(1),
-    text: z.string(),
+    text: z
+      .string()
+      .refine((s) => Buffer.byteLength(s, 'utf8') <= FLOW_DOC_PAGE_MAX_BYTES, {
+        message: `一页最多 ${FLOW_DOC_PAGE_MAX_BYTES} 字节`,
+      })
+      .meta({ description: `最多 ${FLOW_DOC_PAGE_MAX_BYTES} 字节，不切断一个字` }),
     next: z.number().int().min(2).nullable().meta({ description: '下一页的 part；空表示没有了' }),
   })
   .meta({
     title: '长文的一页',
-    description: `一份结果单的长文（最多 ${DOC_FIELD_MAX_BYTES} 字节），后面接说明里没给全的条目`,
+    description: `一份结果单的全部内容：长文（最多 ${DOC_FIELD_MAX_BYTES} 字节）在前，其余各项在后`,
   })
 export type FlowDocPage = z.infer<typeof flowDocPage>
 

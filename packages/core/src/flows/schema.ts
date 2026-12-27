@@ -117,11 +117,16 @@ export const flowGives = z
     const add = (message: string) => ctx.addIssue({ code: 'custom', message })
     const keys = Object.keys(gives)
     if (keys.length < 1 || keys.length > FLOW_GIVES_MAX) add(`要交的有 1–${FLOW_GIVES_MAX} 项`)
+    if (keys.length > 0 && keys.every(giveOptional))
+      add('至少要有一项必填：把最要紧的那一项名字后面的 ? 去掉')
     if (new Set(keys.map(giveName)).size !== keys.length)
       add('同一个名字写了两次（加不加 ? 算同一个）')
     if (Object.values(gives).filter((g) => g === 'doc').length > 1) add('长文（doc）最多一项')
   })
-  .meta({ description: '要交什么：名字后面加 ? 是可以不填', maxProperties: FLOW_GIVES_MAX })
+  .meta({
+    description: '要交什么：名字后面加 ? 是可以不填，至少一项必填',
+    maxProperties: FLOW_GIVES_MAX,
+  })
 
 /** 只有一项的"字段: 值"。 */
 const oneChoice = (key: RegExp, keyMessage: string, description: string) =>
@@ -318,9 +323,13 @@ export const flowDefinition = z
 
 export const isOwnerStep = (step: FlowStep): step is FlowOwnerStep => step.by === FLOW_OWNER
 
+/** 这一步的位置；没有这个位置是 undefined。只认自己写的键：标识可以叫 `constructor`。 */
+export const placeOfStep = (def: FlowDefinition, step: FlowWorkStep): FlowPlace | undefined =>
+  Object.hasOwn(def.places, step.by) ? def.places[step.by] : undefined
+
 /** 这份定义一次有几份活：全部步骤的位置合计，使用者看的不算。引用不到的位置算 0。 */
 export const flowSeats = (def: FlowDefinition): number =>
-  def.steps.reduce((n, s) => n + (isOwnerStep(s) ? 0 : (def.places[s.by]?.who.length ?? 0)), 0)
+  def.steps.reduce((n, s) => n + (isOwnerStep(s) ? 0 : (placeOfStep(def, s)?.who.length ?? 0)), 0)
 
 // ---------- 问题 ----------
 

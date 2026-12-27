@@ -1,17 +1,19 @@
 import {
   docWords,
   FLOW_DOC_PAGE_MAX_BYTES,
+  FLOW_EVENT_PAYLOADS,
   FLOW_RUNS_PER_WORKSPACE,
   type FlowDecision,
   type FlowDefinition,
   type FlowPause,
+  type FlowPlace,
   type FlowProblem,
   type FlowSeatState,
   type FlowStep,
   type FlowTemplate,
   type FlowWorkStep,
   fail,
-  flowAsk,
+  flowDecision,
   flowSeats,
   giveName,
   giveOptional,
@@ -20,11 +22,13 @@ import {
   ok,
   type ProtocolErrorCode,
   parseFlow,
+  placeOfStep,
   type Result,
   type SubmissionModel,
   sameModel,
   samePause,
 } from '@raindown/core'
+import { z } from 'zod'
 import type {
   FlowService,
   FlowView,
@@ -268,12 +272,22 @@ const filled = (step: FlowWorkStep, who: string, round: number, verdict: string)
     ]
   })
 
+/** 和 `flow.started` 核的一样。 */
+const { ask, key } = FLOW_EVENT_PAYLOADS['flow.started'].shape
+const startWords = z.object({ ask, key })
+const badInput = (error: z.ZodError): Result<never> =>
+  fail('usage', 'invalid_arguments', error.issues[0]?.message ?? '')
+
 export interface FlowFake {
   service: FlowService
   /** 页面"当场填模型"走改角色的入口；假实现里用它代替，返回之后 `people`、`check` 都按新的算。 */
   setModel(role: string, model: string | null): void
   /** 这一格此刻的领取编号；没人领着是空文字。 */
   claimOf(run_id: string, step: string, seat: number): string
+  /** 上次退回这一格的那份结果单；没有是空文字。 */
+  opinionOf(run_id: string, step: string, seat: number): string
+  /** 多一条不改状态的事件，例如检查结果；只有序号往后走。 */
+  touch(run_id: string): void
   /** 现在的时刻（毫秒），延长时限从它算。 */
   now: number
 }
@@ -311,54 +325,109 @@ export function createFlowFake(): FlowFake {
   put(FLOW_FAKE.workspace, FLOW_FAKE.flows.broken, null)
   put(FLOW_FAKE.full, FLOW_FAKE.flows.ready, threeDrafts(FULL))
 
-  /** 只核页面要写出来的几种：缺人、没填模型、模型相同、能派活、自己核自己。真的核对在 `checkFlow`。 */
+  /**
+   * 只核页面要写出来的几种：引用不到、互相等、缺人、没填模型、模型相同、能派活、自己核自己。候补一起核。
+   * 不是全部规则：第 2 块合入后换成真的 `checkFlow`。
+   */
   function problemsOf(def: FlowDefinition): FlowProblem[] {
     const out: FlowProblem[] = []
-    for (const [place, { who, different_models }] of Object.entries(def.places)) {
-      const at = `places.${place}.who`
-      for (const id of who) {
-        const r = role(id)
-        if (r === undefined)
-          out.push({ at, code: 'person_missing', message: `${id} 不在了，换一个`, who: [id] })
-        else if (r.dispatches)
+    const all = (p: FlowPlace | undefined) => [...(p?.who ?? []), ...(p?.backup ?? [])]
+    const noModel = (at: string, ids: string[]) => {
+      for (const id of ids)
+        if (role(id)?.model === null)
+          out.push({ at, code: 'model_missing', message: `${id} 用的是什么模型？`, who: [id] })
+    }
+    const sameModels = (at: string, pairs: [string, string][]) => {
+      for (const [a, b] of pairs) {
+        const [x, y] = [role(a)?.model, role(b)?.model]
+        if (a !== b && x && y && sameModel(x, y))
           out.push({
             at,
-            code: 'person_dispatches',
-            message: `${id} 能派活，不能接只读的活，换一个`,
-            who: [id],
+            code: 'model_same',
+            message: `${a} 和 ${b} 用的是同一个模型，换一个`,
+            who: [a, b],
           })
-        else if (different_models && r.model === null)
-          out.push({ at, code: 'model_missing', message: `${id} 用的是什么模型？`, who: [id] })
       }
-      if (different_models)
-        who.forEach((a, i) => {
-          for (const b of who.slice(i + 1)) {
-            const [x, y] = [role(a)?.model, role(b)?.model]
-            if (x && y && sameModel(x, y))
-              out.push({
-                at,
-                code: 'model_same',
-                message: `${a} 和 ${b} 用的是同一个模型，换一个`,
-                who: [a, b],
-              })
-          }
-        })
     }
+    for (const [name, place] of Object.entries(def.places)) {
+      for (const key of ['who', 'backup'] as const) {
+        const at = `places.${name}.${key}`
+        for (const id of place[key] ?? []) {
+          const r = role(id)
+          if (r === undefined)
+            out.push({ at, code: 'person_missing', message: `${id} 不在了，换一个`, who: [id] })
+          else if (r.dispatches)
+            out.push({
+              at,
+              code: 'person_dispatches',
+              message: `${id} 能派活，不能接只读的活，换一个`,
+              who: [id],
+            })
+        }
+      }
+      if (!place.different_models) continue
+      const ids = all(place)
+      noModel(`places.${name}.who`, ids)
+      sameModels(
+        `places.${name}.who`,
+        ids.flatMap((a, i) => ids.slice(i + 1).map((b): [string, string] => [a, b])),
+      )
+    }
+    const stepAt = (id: string) => def.steps.find((x) => x.id === id)
     for (const s of def.steps) {
+      const missing = (key: string, what: string) =>
+        out.push({
+          at: `steps.${s.id}.${key}`,
+          code: 'missing_ref',
+          message: `没有 ${what}，改成有的那一个`,
+        })
+      for (const id of s.after ?? []) if (!stepAt(id)) missing('after', `${id} 这一步`)
       if (isOwnerStep(s)) continue
-      for (const other of s.not_by ?? []) {
-        const before = def.steps.find((x) => x.id === other)
-        const mine = def.places[s.by]?.who ?? []
-        const same = mine.filter((id) => before && def.places[before.by]?.who.includes(id))
-        if (same.length > 0)
-          out.push({
-            at: `steps.${s.id}.not_by`,
-            code: 'same_person',
-            message: `${same.join('、')} 做过前面那一步，不能自己核自己，换一个`,
-            who: same,
-          })
-      }
+      if (!placeOfStep(def, s)) missing('by', `${s.by} 这个位置`)
+      const mine = all(placeOfStep(def, s))
+      for (const key of ['not_by', 'other_model'] as const)
+        for (const other of s[key] ?? []) {
+          const at = `steps.${s.id}.${key}`
+          const before = stepAt(other)
+          if (!before || isOwnerStep(before)) {
+            missing(key, `${other} 这一步`)
+            continue
+          }
+          const theirs = all(placeOfStep(def, before))
+          if (key === 'other_model') {
+            noModel(at, [...new Set([...mine, ...theirs])])
+            sameModels(
+              at,
+              mine.flatMap((a) => theirs.map((b): [string, string] => [a, b])),
+            )
+            continue
+          }
+          const same = mine.filter((id) => theirs.includes(id))
+          if (same.length > 0)
+            out.push({
+              at,
+              code: 'same_person',
+              message: `${same.join('、')} 做过前面那一步，不能自己核自己，换一个`,
+              who: same,
+            })
+        }
     }
+    // 从没有上游的往后放，放不进去的就是互相等着的。
+    const placed = new Set<string>()
+    for (let more = true; more; ) {
+      const next = def.steps.filter(
+        (s) => !placed.has(s.id) && (s.after ?? []).every((id) => placed.has(id) || !stepAt(id)),
+      )
+      for (const s of next) placed.add(s.id)
+      more = next.length > 0
+    }
+    for (const s of def.steps)
+      if (!placed.has(s.id))
+        out.push({
+          at: `steps.${s.id}.after`,
+          code: 'cycle',
+          message: '这几步互相等着，谁也开始不了，改掉其中一步的先后',
+        })
     return out
   }
 
@@ -396,6 +465,12 @@ export function createFlowFake(): FlowFake {
     return of.get(id) ?? refuse('flow_not_found', '没有这个工作流，可能已经删了')
   }
   const CHANGED = '这个工作流已经在别处改过，请看过现在的样子再点'
+  /** 带着看过的版本来的：文件不在，就是看过之后删了。 */
+  function seenFile(workspace: string, id: string): Stored | Result<never> {
+    const of = known(workspace)
+    if (isFail(of)) return of
+    return of.get(id) ?? refuse('flow_changed', '这个工作流已经删了')
+  }
 
   // ---------- 运行的内部规矩 ----------
 
@@ -437,6 +512,13 @@ export function createFlowFake(): FlowFake {
     if (r.dispatches) return `${id} 能派活，不能接只读的活`
     const others = seatsOf(run, step.id).filter((s) => s.seat !== seat.seat)
     if (others.some((s) => s.who === id || s.handled.includes(id))) return `${id} 已经经手过另一份`
+    if (run.def.places[step.by]?.different_models) {
+      if (!r.model) return `${id} 还没填用的是什么模型`
+      for (const s of others) {
+        const used = s.model?.registered ?? role(s.who)?.model
+        if (used && sameModel(r.model, used)) return `${id} 和 ${s.who} 用的是同一个模型`
+      }
+    }
     for (const before of step.not_by ?? [])
       if (seatsOf(run, before).some((s) => s.who === id || s.handled.includes(id)))
         return `${id} 做过「${goalOf(stepOf(run, before))}」，不能自己核自己`
@@ -726,6 +808,15 @@ export function createFlowFake(): FlowFake {
       run.seq += 1
     }
   }
+  /** 没有停因时，够条件的步骤一起开始；停着的不放行新的。 */
+  function advance(run: Run) {
+    if (run.ended !== null || run.pauses.length > 0) return
+    for (const step of run.def.steps) {
+      if (isOwnerStep(step) || begun(run, step.id)) continue
+      const ready = afters(step).every((id) => stepState(run, stepOf(run, id)) === 'done')
+      if (ready && reachable(run, step) >= needed(run, step)) open(run, step.id)
+    }
+  }
   function claim(run: Run, stepId: string, n: number) {
     const s = seatOf(run, stepId, n) as Seat
     s.state = 'working'
@@ -785,15 +876,13 @@ export function createFlowFake(): FlowFake {
   }
   function swap(run: Run, stepId: string, n: number, to: string) {
     const s = seatOf(run, stepId, n) as Seat
-    const wasWaiting = s.state === 'waiting'
     s.instead_of = s.who
     s.who = to
-    s.state = 'open'
     s.claim_id = null
     s.why = null
     s.mine = null
-    if (wasWaiting) s.round += 1
-    s.task_id ??= taskId()
+    // 还没轮到的只是选好了人，停因都没了再由 `advance` 开始。
+    if (s.state !== 'waiting') s.state = 'open'
     run.seq += 1
     run.pauses = run.pauses.filter((p) => {
       if (p.reason === 'person_unfit') return !(p.step === stepId && p.seat === n)
@@ -840,9 +929,6 @@ export function createFlowFake(): FlowFake {
         s.state = 'absent'
         s.why = '使用者不要这一份了'
         s.claim_id = null
-        for (const next of nextOf(run, d.step))
-          if (seatsOf(run, d.step).every((x) => SETTLED.has(x.state)) && !begun(run, next.id))
-            open(run, next.id)
         return
       }
       case 'once_more':
@@ -928,6 +1014,11 @@ export function createFlowFake(): FlowFake {
       if (r !== undefined) r.model = model
     },
     claimOf: (id, step, seat) => runs.get(id)?.seats[step]?.[seat - 1]?.claim_id ?? '',
+    opinionOf: (id, step, seat) => runs.get(id)?.seats[step]?.[seat - 1]?.back?.submission_id ?? '',
+    touch: (id) => {
+      const run = runs.get(id)
+      if (run !== undefined) run.seq += 1
+    },
     service: {
       list: async (workspace) => {
         const of = known(workspace)
@@ -964,7 +1055,7 @@ export function createFlowFake(): FlowFake {
         return ok(viewOf(workspace, id, put(workspace, id, parsed.definition)))
       },
       remove: async (workspace, id, seen_version) => {
-        const stored = find(workspace, id)
+        const stored = seenFile(workspace, id)
         if (isFail(stored)) return stored
         if (stored.version !== seen_version) return refuse('flow_changed', CHANGED)
         files.get(workspace)?.delete(id)
@@ -985,14 +1076,13 @@ export function createFlowFake(): FlowFake {
         })
       },
       start: async ({ workspace, flow, version, ask, key }) => {
+        const words = startWords.safeParse({ ask, key })
+        if (!words.success) return badInput(words.error)
         const again = [...runs.values()].find((r) => r.workspace === workspace && r.key === key)
         if (again !== undefined) return ok({ run_id: again.run_id })
-        const stored = find(workspace, flow)
+        const stored = seenFile(workspace, flow)
         if (isFail(stored)) return stored
         if (stored.version !== version) return refuse('flow_changed', CHANGED)
-        const text = flowAsk.safeParse(ask)
-        if (!text.success)
-          return fail('usage', 'invalid_arguments', text.error.issues[0]?.message ?? '')
         const { problems } = viewOf(workspace, flow, stored)
         if (stored.def === null || problems.length > 0)
           return refuse('invalid_flow', '这个工作流有要先处理的地方，没有开跑', { problems })
@@ -1021,14 +1111,18 @@ export function createFlowFake(): FlowFake {
         const run = runs.get(id)
         return run ? ok(runView(run)) : refuse('flow_run_not_found', '没有这次运行')
       },
-      decide: async (id, d, seen) => {
+      decide: async (id, raw, seen) => {
         const run = runs.get(id)
         if (run === undefined) return refuse('flow_run_not_found', '没有这次运行')
+        const parsed = flowDecision.safeParse(raw)
+        if (!parsed.success) return badInput(parsed.error)
+        const d = parsed.data
         if (seen !== run.seq)
           return refuse('flow_run_changed', '刚刚又有了新的进展，请看过现在的样子再点')
         const problem = decisionProblem(run, d)
         if (problem !== null) return problem
         apply(run, d)
+        advance(run)
         return ok(runView(run))
       },
       readDoc: (caller, task_id, claim_id, submission_id, part) => {
@@ -1135,12 +1229,15 @@ export function createFlowFake(): FlowFake {
   return fake
 }
 
-/** 长文在前，后面是各个文字项，都以字段名开头。 */
+/** 全部字段，长文在前，其余按定义里的次序，都以字段名开头。 */
 const textOf = (fields: readonly NormalizedField[]): string =>
-  [
-    ...fields.flatMap((f) => (f.type === 'doc' ? [`${f.name}\n${f.doc}`] : [])),
-    ...fields.flatMap((f) => (f.type === 'text' ? [`${f.name}\n${f.text}`] : [])),
-  ].join('\n\n')
+  [...fields.filter((f) => f.type === 'doc'), ...fields.filter((f) => f.type !== 'doc')]
+    .map((f) => {
+      const text =
+        f.type === 'doc' ? f.doc : f.type === 'choice' ? f.choice : f.type === 'text' ? f.text : ''
+      return `${f.name}\n${text}`
+    })
+    .join('\n\n')
 
 function pageOf(text: string, part: number): { text: string; next: number | null } | null {
   const pages: string[] = ['']

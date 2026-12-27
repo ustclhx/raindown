@@ -195,7 +195,7 @@
                       ],
                       "description": "doc 长文、line 一句话（≤300 字）、list 一行一条（≤2000 字）、写成数组的是可选值（2–6 个）"
                     },
-                    "description": "要交什么：名字后面加 ? 是可以不填",
+                    "description": "要交什么：名字后面加 ? 是可以不填，至少一项必填",
                     "maxProperties": 6
                   },
                   "after": {

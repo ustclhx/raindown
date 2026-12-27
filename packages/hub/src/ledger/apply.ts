@@ -2,13 +2,14 @@ import type {
   AwaitPickup,
   ClaimEndReason,
   Database,
+  FlowInput,
   LedgerEvent,
   Provenance,
   ReportKey,
   Statement,
   TaskStatus,
 } from '@raindown/core'
-import { EVIDENCE_INTERRUPTED, mergeProvenance } from '@raindown/core'
+import { EVIDENCE_INTERRUPTED, mergeProvenance, viaOf } from '@raindown/core'
 
 /**
  * 投影维护：唯一的 `apply(event)`（design D2）。
@@ -141,8 +142,8 @@ export function createApplier(db: Database): Applier {
   }
 
   /**
-   * 外部内容累计（add-observations-and-triage D12）：建任务、上报、卡住、失败带的来源标记并进 `tasks.external`，
-   * 只增不减；换手、放回不洗掉。
+   * 外部内容累计（add-observations-and-triage D12）：建任务、上报、卡住、失败带的来源标记，和工作流重做时
+   * 上游的，并进 `tasks.external`，只增不减；换手、放回不洗掉。
    */
   const addExternal = (e: LedgerEvent, mark: Provenance | undefined) => {
     if (mark === undefined) return
@@ -155,6 +156,16 @@ export function createApplier(db: Database): Applier {
       merged === undefined ? null : JSON.stringify(merged),
       e.task_id ?? null,
     )
+  }
+
+  /**
+   * 工作流重做（add-flows D2）：这一轮看的几份（含提意见的那份）里，来自带外部标记的任务的，标记并进这张。
+   * 按 `inputs` 回查投影，事件里不另记；上游的标记只增不减，它提问时带来的也在内。
+   */
+  const addUpstreamExternal = (e: LedgerEvent, inputs: readonly FlowInput[]) => {
+    for (const { task_id } of inputs)
+      if (stmt('SELECT 1 FROM tasks WHERE id = ? AND external IS NOT NULL').get(task_id))
+        addExternal(e, { external: true, via: [viaOf('task', task_id)] })
   }
 
   /** 取证状态（D22）：按任务与最新结果单记编号最大的那次尝试；旧结果单的尝试只记自己，不改这里。 */
@@ -508,6 +519,7 @@ export function createApplier(db: Database): Applier {
               'SELECT submission_id FROM task_submissions WHERE task_id = ? ORDER BY submitted_seq DESC LIMIT 1',
             ).get(e.task_id ?? null) as { submission_id: string }
             decideSubmission(e, latest.submission_id, 'returned', null, null)
+            addUpstreamExternal(e, e.payload.inputs ?? [])
           }
           setStatus(
             e,

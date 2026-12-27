@@ -57,7 +57,7 @@ const item = (source: string): EventInput =>
     },
   }) as EventInput
 const run_id = `r-${'0'.repeat(15)}1`
-/** 工作流的四种事件（add-flows 1.2），每种一条格式对的。 */
+/** 工作流的五种事件（add-flows 1.2），每种一条格式对的。 */
 const FLOW_EVENTS = [
   {
     type: 'flow.started',
@@ -79,6 +79,7 @@ const FLOW_EVENTS = [
   },
   { type: 'flow.decided', payload: { run_id, seen: 1, op: 'stop' } },
   { type: 'flow.paused', payload: { run_id, reason: 'deadline' } },
+  { type: 'flow.pause_cleared', payload: { run_id, reason: 'deadline' } },
   { type: 'flow.ended', payload: { run_id, how: 'done' } },
 ].map((d) => ({ workspace: 'ws/demo', ...d }) as EventInput)
 /** 现在还不收的写法，各带一个报错里要有的词。 */
@@ -332,7 +333,7 @@ test('没有来源的任务，判定字段一项不多', async () => {
 })
 
 // 三种来源都从 UNOPENED 删掉以后自动启用（add-task-sharing-rules 第 2 块）。
-test.skipIf(UNOPENED.some(([event]) => event === 'task.created'))(
+test.skipIf(UNOPENED.some(([event, path]) => event === 'task.created' && path.startsWith('basis')))(
   '账本里有来源时读得对：任务带此刻的来源和最近领取人，判定字段收窄',
   async () => {
     const { store, path, cleanup } = await tempLedger()

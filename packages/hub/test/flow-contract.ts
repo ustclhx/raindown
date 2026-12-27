@@ -1,12 +1,19 @@
 import { describe, expect, test } from 'bun:test'
 import {
   FLOW_DOC_PAGE_MAX_BYTES,
+  FLOW_NOTE_MAX,
   type FlowDecision,
   type FlowDefinition,
   type FlowDocPage,
   type FlowPauseReason,
+  type FlowPlace,
+  type FlowProblemCode,
+  type FlowWorkStep,
+  flowDocPage,
   flowSeats,
+  isOwnerStep,
   type Result,
+  SUBMISSION_IDEMPOTENCY_KEY_MAX,
 } from '@raindown/core'
 import type { RoleCaller } from '../src/delivery/hooks.ts'
 import type { FlowService, RunOffer, RunView } from '../src/flows/types.ts'
@@ -47,6 +54,10 @@ export interface FlowWorld {
   runs: Record<ContractRun, string>
   /** 用角色凭据读长文的那个人。 */
   caller(role: string): RoleCaller
+  /** 给这次运行多记一条不改状态的事件，例如检查结果。 */
+  touch(run: ContractRun): void
+  /** `round2` 里提意见的那份结果单的编号：它的说明里有，页面上看不到。 */
+  opinion(): string
   /** `round2`、`missing` 里第二步此刻的领取编号。 */
   claimOf(run: ContractRun): string
 }
@@ -149,10 +160,87 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       expect(await get()).toEqual(saved)
       // 新建给 null；没有这个名字却带了版本的不收。
       const fresh = { ...def, id: 'another-one' }
+      expect(code(await w.service.remove(w.workspace, 'another-one', old.version))).toBe(
+        'flow_changed',
+      )
       expect(code(await w.service.save(w.workspace, fresh, old.version))).toBe('flow_changed')
       must(await w.service.save(w.workspace, fresh, null))
       must(await w.service.remove(w.workspace, w.flow, saved.version))
       expect(code(await w.service.get(w.workspace, w.flow))).toBe('flow_not_found')
+      // 看过之后删了的：再存、再删、开跑都是"变了"。
+      const { version } = saved
+      expect(code(await w.service.save(w.workspace, def, version))).toBe('flow_changed')
+      expect(code(await w.service.remove(w.workspace, w.flow, version))).toBe('flow_changed')
+      const start = { workspace: w.workspace, flow: w.flow, version, ask: '写一份', key: 'k-gone' }
+      expect(code(await w.service.start(start))).toBe('flow_changed')
+    })
+
+    test('互相等着、引用不到、候补不合适、模型相同、同一个人：都报在那一处，存不进', async () => {
+      const w = await make()
+      const { definition, version } = must(await w.service.get(w.workspace, w.flow))
+      const people = must(await w.service.people(w.workspace)).people
+      const dispatches = people.find((p) => p.blocked !== null)?.id as string
+      const edit = (change: (d: FlowDefinition, work: FlowWorkStep[]) => void) => {
+        const d = structuredClone(definition) as FlowDefinition
+        change(
+          d,
+          d.steps.filter((s): s is FlowWorkStep => !isOwnerStep(s)),
+        )
+        return d
+      }
+      // 这三步依次是：几个人各写一份、一个人合、另一个人核（不能同人、不能同模型）。
+      const [draft, merge, review] = edit(() => {}).steps as [
+        FlowWorkStep,
+        FlowWorkStep,
+        FlowWorkStep,
+      ]
+      const place = (d: FlowDefinition, s: FlowWorkStep) => d.places[s.by] as FlowPlace
+      const cases: [FlowDefinition, string, FlowProblemCode][] = [
+        [
+          edit((_, [a]) => {
+            if (a) a.after = [merge.id]
+          }),
+          `steps.${draft.id}.after`,
+          'cycle',
+        ],
+        [
+          edit((_, [, b]) => {
+            if (b) b.after = ['nowhere']
+          }),
+          `steps.${merge.id}.after`,
+          'missing_ref',
+        ],
+        [
+          edit((_, [a]) => {
+            if (a) a.by = 'constructor'
+          }),
+          `steps.${draft.id}.by`,
+          'missing_ref',
+        ],
+        [
+          edit((d) => {
+            place(d, merge).backup = [dispatches]
+          }),
+          `places.${merge.by}.backup`,
+          'person_dispatches',
+        ],
+        [
+          edit((d) => {
+            place(d, merge).backup = [...place(d, review).who]
+          }),
+          `steps.${review.id}.not_by`,
+          'same_person',
+        ],
+      ]
+      for (const [d, at, code] of cases) {
+        const { problems } = must(await w.service.check(w.workspace, d))
+        expect(problems.map((p) => [p.at, p.code])).toContainEqual([at, code])
+        expect(await w.service.save(w.workspace, d, version)).toMatchObject({
+          ok: false,
+          error: { code: 'invalid_flow', details: { problems } },
+        })
+      }
+      expect(must(await w.service.get(w.workspace, w.flow)).version).toBe(version)
     })
 
     test('有问题就不存：一次列出全部，和先核一遍说的一样', async () => {
@@ -234,11 +322,13 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       }
       const before = w.service.runs(w.workspace, 50).length
       expect(await start(w.workspace, w.flow, { version: 'f'.repeat(16) })).toBe('flow_changed')
-      expect(await start(w.workspace, w.flow, { flow: 'nowhere' })).toBe('flow_not_found')
+      expect(await start(w.workspace, w.flow, { flow: 'nowhere' })).toBe('flow_changed')
       expect(await start(w.workspace, w.stale)).toBe('invalid_flow')
       expect(await start(w.workspace, w.broken)).toBe('invalid_flow')
       for (const ask of ['', ' \n', '字'.repeat(1001)])
         expect(await start(w.workspace, w.flow, { ask })).toBe('invalid_arguments')
+      for (const key of ['', 'k'.repeat(SUBMISSION_IDEMPOTENCY_KEY_MAX + 1)])
+        expect(await start(w.workspace, w.flow, { key })).toBe('invalid_arguments')
       expect(w.service.runs(w.workspace, 50)).toHaveLength(before)
       expect(await start(w.full, w.flow)).toBe('flow_limit')
     })
@@ -367,6 +457,54 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       }
     })
 
+    test('多了一条不改状态的事件，旧页面也不收；重新看过就收', async () => {
+      const w = await make()
+      const v = must(w.service.run(w.runs.your_turn))
+      w.touch('your_turn')
+      const now = must(w.service.run(v.run_id))
+      expect(now).toEqual({ ...v, seq: now.seq })
+      expect(now.seq).toBeGreaterThan(v.seq)
+      expect(code(await w.service.decide(v.run_id, { op: 'stop' }, v.seq))).toBe('flow_run_changed')
+      must(await w.service.decide(v.run_id, { op: 'stop' }, now.seq))
+    })
+
+    test('写法不对的决定不收，什么都没变', async () => {
+      const w = await make()
+      const v = must(w.service.run(w.runs.your_turn))
+      const doc = v.turns[0]?.doc
+      if (!doc) throw new Error('该轮到使用者看')
+      const { step, seat } = doc
+      for (const d of [
+        { op: 'rework', step, seat, note: '' },
+        { op: 'rework', step, seat, note: ' \n' },
+        { op: 'rework', step, seat, note: '字'.repeat(FLOW_NOTE_MAX + 1) },
+        { op: 'rework', step, seat },
+        { op: 'more_time', hours: 0 },
+        { op: 'stop', step },
+        { op: 'nothing' },
+      ])
+        expect(code(await w.service.decide(v.run_id, d as FlowDecision, v.seq))).toBe(
+          'invalid_arguments',
+        )
+      expect(must(w.service.run(v.run_id))).toEqual(v)
+    })
+
+    test('还停着就不开始新的一步：前面够了也等着，停因没了才开始', async () => {
+      const w = await make()
+      const v = must(w.service.run(w.runs.deadline))
+      const held = offersOf(v).find((o) => o.op === 'drop' && o.blocked === null) as Placed
+      const at = v.rows.flat().findIndex((s) => s.id === held.step)
+      const after = (x: RunView) => x.rows.flat()[at + 1]?.state
+      const dropped = must(await w.service.decide(v.run_id, decisionOf(held), v.seq))
+      expect(dropped.rows.flat()[at]?.state).toBe('done')
+      expect(dropped.pauses.map((p) => p.pause.reason)).toEqual(['deadline'])
+      expect(after(dropped)).toBe('waiting')
+      const more = { op: 'more_time', hours: 3 } as const
+      const next = must(await w.service.decide(v.run_id, more, dropped.seq))
+      expect(next).toMatchObject({ status: 'running', pauses: [] })
+      expect(after(next)).toBe('running')
+    })
+
     for (const run of CONTRACT_RUNS)
       test(`${run}：给点的都点得成，不给点的都不收`, async () => {
         const count = offersOf(await make().then((w) => must(w.service.run(w.runs[run])))).length
@@ -459,6 +597,17 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       expect(last).toMatchObject({ status: 'running', pauses: [] })
     })
 
+    test('还没轮到的那一格选好人：停因没了就由选好的那位开始', async () => {
+      const w = await make()
+      const v = must(w.service.run(w.runs.person_unfit))
+      const offer = v.pauses[0]?.offers.find((o) => o.op === 'swap' && !o.blocked) as Placed
+      const d = decisionOf(offer) as Extract<FlowDecision, { op: 'swap' }>
+      const next = must(await w.service.decide(v.run_id, d, v.seq))
+      expect(next).toMatchObject({ status: 'running', pauses: [] })
+      const seat = next.rows.flat().find((s) => s.id === d.step)?.seats[d.seat - 1]
+      expect(seat).toMatchObject({ who: { id: d.to }, state: 'open' })
+    })
+
     test('看过了就结束', async () => {
       const w = await make()
       const v = must(w.service.run(w.runs.your_turn))
@@ -491,7 +640,7 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
 
     test('上游每一份都读得到，逐页接起来不缺字；每页不超过上限', async () => {
       const w = await make()
-      const { up, read } = reading(w, 'missing')
+      const { up, read, v } = reading(w, 'missing')
       expect(up).toHaveLength(2)
       for (const sub of up) {
         let all = ''
@@ -500,10 +649,21 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
           expect(page).toMatchObject({ doc: sub, part })
           expect(Buffer.byteLength(page.text)).toBeLessThanOrEqual(FLOW_DOC_PAGE_MAX_BYTES)
           expect(page.text).not.toContain('�')
+          expect(flowDocPage.parse(page)).toEqual(page)
           all += page.text
           part = page.next
         }
         expect(all.length).toBeGreaterThan(100)
+        // 全部字段都在，短的也在；长文在最前。
+        const fields = v.rows
+          .flat()
+          .flatMap((s) => s.seats)
+          .find((s) => s.result?.submission_id === sub)?.result?.fields
+        expect(fields?.length).toBeGreaterThan(1)
+        const at = fields?.map((f) => all.indexOf(`${f.name}\n`)) ?? []
+        expect(at).not.toContain(-1)
+        expect(at[fields?.findIndex((f) => f.text.startsWith('长文 ')) ?? -1]).toBe(0)
+        for (const f of fields ?? []) if (!f.text.startsWith('长文 ')) expect(all).toContain(f.text)
         expect(code(read(sub, { part: 99 }))).toBe('not_found')
       }
     })
@@ -524,6 +684,8 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       const w = await make()
       const { up, read } = reading(w, 'round2')
       for (const sub of up) expect(code(read(sub))).toBe('ok')
+      // 选的是哪一个也读得到，不管说明里有没有给全。
+      expect(must(read(w.opinion())).text).toContain('verdict\nfix')
     })
   })
 }

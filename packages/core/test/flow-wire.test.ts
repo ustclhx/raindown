@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   deliverableVersion,
   deliveryReportRequest,
+  FLOW_DOC_PAGE_MAX_BYTES,
   flowClaimData,
   flowDocPage,
   flowReportRequest,
@@ -82,6 +83,13 @@ describe('读长文', () => {
     expect(errors(flowDocPage, { doc, part: 2, text: '正文', next: null })).toEqual([])
     expect(errors(flowTaskShowData, { doc, part: 2, text: '正文', next: null })).toEqual([])
     expect(errors(flowDocPage, { doc, part: 2, text: '正文' })).toEqual(['next'])
+  })
+
+  test('一页按字节核：正好 6000 收，多一个字节不收', () => {
+    const page = (text: string) => ({ doc, part: 1, text, next: null })
+    expect(FLOW_DOC_PAGE_MAX_BYTES).toBe(6000)
+    expect(errors(flowDocPage, page('字'.repeat(2000)))).toEqual([])
+    expect(errors(flowDocPage, page(`${'字'.repeat(2000)}a`))).toEqual(['text'])
   })
 })
 

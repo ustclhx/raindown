@@ -27,12 +27,18 @@ afterEach(async () => {
 
 const run_id = `r-${'0'.repeat(15)}1`
 
-test('没有绑定角色的会话：四种工作流事件都看不到；别的事件照旧', async () => {
+test('没有绑定角色的会话：五种工作流事件都看不到；别的事件照旧', async () => {
   const { store, cleanup } = await tempLedger()
   cleanups.push(cleanup)
   const event = (type: string, payload: object) =>
     ({ seq: 1, ts: '', actor: 'hub', workspace: 'ws/demo-app', type, payload }) as never
-  for (const type of ['flow.started', 'flow.decided', 'flow.paused', 'flow.ended'])
+  for (const type of [
+    'flow.started',
+    'flow.decided',
+    'flow.paused',
+    'flow.pause_cleared',
+    'flow.ended',
+  ])
     expect(unboundEvent(store, event(type, { run_id }))).toBeNull()
   const other: LedgerEvent = event('knowledge.auto_apply', { state: 'on', by: 'user' })
   expect(unboundEvent(store, other)).toEqual(other)
@@ -54,7 +60,7 @@ test('入账前遮密钥：长文、开跑时和退回时写的话；长文不�
   for (const text of texts) expect(text).not.toContain(secret)
 })
 
-test('没有生产代码写这四种事件，也没有接上工作流的服务', async () => {
+test('没有生产代码写这五种事件，也没有接上工作流的服务', async () => {
   const root = join(import.meta.dir, '../../..')
   // 格式、脱敏、挡住没绑定角色的、先一律拒绝的登记：都不写事件。
   const known = [
@@ -64,7 +70,11 @@ test('没有生产代码写这四种事件，也没有接上工作流的服务',
   ]
   const found: string[] = []
   for await (const path of new Glob('packages/*/src/**/*.{ts,tsx}').scan(root))
-    if (/['"]flow\.(started|decided|paused|ended)['"]/.test(readFileSync(join(root, path), 'utf8')))
+    if (
+      /['"]flow\.(started|decided|paused|pause_cleared|ended)['"]/.test(
+        readFileSync(join(root, path), 'utf8'),
+      )
+    )
       found.push(path)
   expect(found.sort()).toEqual(known)
 })

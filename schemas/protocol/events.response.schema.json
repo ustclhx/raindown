@@ -9605,7 +9605,7 @@
                           ],
                           "description": "doc 长文、line 一句话（≤300 字）、list 一行一条（≤2000 字）、写成数组的是可选值（2–6 个）"
                         },
-                        "description": "要交什么：名字后面加 ? 是可以不填",
+                        "description": "要交什么：名字后面加 ? 是可以不填，至少一项必填",
                         "maxProperties": 6
                       },
                       "after": {
@@ -10276,7 +10276,8 @@
               ],
               "additionalProperties": false
             }
-          ]
+          ],
+          "description": "出现一处停因：记过、还没清掉的不再记"
         }
       },
       "required": [
@@ -10289,6 +10290,157 @@
       ],
       "additionalProperties": false,
       "title": "flow.paused"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "账本序号，单调递增"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+        },
+        "type": {
+          "type": "string",
+          "const": "flow.pause_cleared"
+        },
+        "workspace": {
+          "type": "string",
+          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+          "description": "workspace 标识，形如 ws/<id>"
+        },
+        "actor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+        },
+        "payload": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "run_id": {
+                  "type": "string",
+                  "pattern": "^r-[0-9a-f]{16}$",
+                  "description": "一次工作流运行的标识，由中枢分配"
+                },
+                "reason": {
+                  "type": "string",
+                  "const": "not_enough",
+                  "description": "还可能到的份数少于要的"
+                },
+                "step": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                  "description": "凑不够的是哪一步的上游：写要汇合的那一步"
+                }
+              },
+              "required": [
+                "run_id",
+                "reason",
+                "step"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "run_id": {
+                  "type": "string",
+                  "pattern": "^r-[0-9a-f]{16}$",
+                  "description": "一次工作流运行的标识，由中枢分配"
+                },
+                "reason": {
+                  "type": "string",
+                  "const": "back_exhausted",
+                  "description": "退回的次数用完了"
+                },
+                "step": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                  "description": "说要改的那一步"
+                }
+              },
+              "required": [
+                "run_id",
+                "reason",
+                "step"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "run_id": {
+                  "type": "string",
+                  "pattern": "^r-[0-9a-f]{16}$",
+                  "description": "一次工作流运行的标识，由中枢分配"
+                },
+                "reason": {
+                  "type": "string",
+                  "const": "deadline",
+                  "description": "到时限了"
+                }
+              },
+              "required": [
+                "run_id",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "run_id": {
+                  "type": "string",
+                  "pattern": "^r-[0-9a-f]{16}$",
+                  "description": "一次工作流运行的标识，由中枢分配"
+                },
+                "reason": {
+                  "type": "string",
+                  "const": "person_unfit",
+                  "description": "这个位置没有合适的人"
+                },
+                "step": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                  "description": "工作流或步骤的标识"
+                },
+                "seat": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8,
+                  "description": "这一步的第几个位置，从 1 数"
+                }
+              },
+              "required": [
+                "run_id",
+                "reason",
+                "step",
+                "seat"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "这处停因没有了，字段和当初记下的那条一样；运行结束时停因随之作废，不另写"
+        }
+      },
+      "required": [
+        "seq",
+        "ts",
+        "type",
+        "workspace",
+        "actor",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "title": "flow.pause_cleared"
     },
     {
       "type": "object",

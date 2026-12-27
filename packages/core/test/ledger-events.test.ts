@@ -352,7 +352,7 @@ const samples: Record<
     valid: { payload: { state: 'on', by: 'user' } },
     invalid: { payload: { state: 'on', by: 'hub' } },
   },
-  // 工作流的 4 种事件（add-flows 1.2）：项目作用域，信封不带任务编号。
+  // 工作流的 5 种事件（add-flows 1.2）：项目作用域，信封不带任务编号。
   'flow.started': {
     valid: { workspace: 'ws/demo', payload: flowStarted },
     invalid: { workspace: 'ws/demo', payload: { ...flowStarted, ask: '' } },
@@ -370,6 +370,16 @@ const samples: Record<
   'flow.paused': {
     valid: { workspace: 'ws/demo', payload: { run_id: flowStarted.run_id, reason: 'deadline' } },
     invalid: { workspace: 'ws/demo', payload: { run_id: flowStarted.run_id, reason: 'tired' } },
+  },
+  'flow.pause_cleared': {
+    valid: {
+      workspace: 'ws/demo',
+      payload: { run_id: flowStarted.run_id, reason: 'person_unfit', step: 'draft', seat: 1 },
+    },
+    invalid: {
+      workspace: 'ws/demo',
+      payload: { run_id: flowStarted.run_id, reason: 'person_unfit', step: 'draft' },
+    },
   },
   'flow.ended': {
     valid: { workspace: 'ws/demo', payload: { run_id: flowStarted.run_id, how: 'done' } },
