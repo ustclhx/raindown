@@ -67,6 +67,7 @@ import {
 import { type ObservationsStore, observationsPath, openObservations } from '../data/observations.ts'
 import { createDataRoutes, writeSamples } from '../data/routes.ts'
 import { createSourceService, hubSampleAccess } from '../data/sources.ts'
+import { closeApprovalsOnRevoke } from '../delivery/approval.ts'
 import { createEvidenceService, type EvidenceService } from '../delivery/evidence.ts'
 import { startClaimExpiry } from '../delivery/expiry.ts'
 import { joinDeliveryHooks } from '../delivery/hooks.ts'
@@ -462,6 +463,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
       const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
+      closeApprovalsOnRevoke(tokens, ledger, logger)
       const roleService = createPrincipalService({
         home: options.home,
         tokens,

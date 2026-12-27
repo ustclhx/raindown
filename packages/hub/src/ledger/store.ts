@@ -1464,8 +1464,12 @@ function createStore(
     if (task?.external !== null) {
       return invalidEvent('任务带有外部内容，不能在平台上签收')
     }
-    if (observation.settlement(taskId, sub.submission_id, bound)?.outcome !== 'owner') {
+    const settle = observation.settlement(taskId, sub.submission_id, bound)
+    if (settle?.outcome !== 'owner') {
       return invalidEvent('这一版不在等使用者本人，不能在平台上签收或退回')
+    }
+    if (settle.web_only) {
+      return invalidEvent('这一版写的重要的事有对不上的，只能在网页上看着原因签收或退回')
     }
     if ('evidence_ack' in p && p.evidence_ack !== undefined) {
       return invalidEvent('平台签收只在中枢取证通过后写入，不能带取证确认')
@@ -2344,6 +2348,7 @@ function createStore(
     latestKnowledgeReport,
     latestBotsReport,
     latestProgressKeys,
+    taskEvents: taskEventsOf,
   })
   const outcomeChecks = createOutcomeChecks({ get, all })
   const knowledgeChecks = createKnowledgeChecks({ get })

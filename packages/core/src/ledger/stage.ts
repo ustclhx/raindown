@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { signOffReason } from './auto-accept.ts'
+import { type SubmissionActs, signOffReason } from './auto-accept.ts'
 import type { LedgerEvent } from './events.ts'
 import type { EvidenceStatus } from './observation-events.ts'
 import { isTerminalStatus, type TaskView } from './task.ts'
@@ -151,6 +151,7 @@ function deliveryStage(
   task: TaskView,
   events: readonly LedgerEvent[],
   evidence: Pick<EvidenceStatus, 'outcome'> | null,
+  acts: SubmissionActs | undefined,
 ): TaskStage {
   if (task.status === 'blocked' && task.blocked?.reason === 'claim_expired') {
     return 'waiting-human-reassign'
@@ -162,7 +163,8 @@ function deliveryStage(
   if (task.status === 'verifying') {
     // 等验收的结果单已过当场检查；没要求亲自看、只差中枢查完的不找使用者（add-auto-accept D1）。
     const onlyEvidence =
-      signOffReason(task.contract, task.deliverable) === null && evidence?.outcome === 'pending'
+      signOffReason(task.contract, task.deliverable, acts) === null &&
+      evidence?.outcome === 'pending'
     return onlyEvidence ? 'working' : 'waiting-human-review'
   }
   return pickupOverdueInRound(task, events) ? 'waiting-human-reassign' : 'working'
@@ -177,11 +179,13 @@ export function taskStage(
     events?: readonly LedgerEvent[]
     /** 任务当前的取证状态（投影里的那一份）；没有中枢取证为 null。 */
     evidence?: Pick<EvidenceStatus, 'outcome'> | null
+    /** 等验收的那一份里写的重要的事对下来怎样；没有不写。 */
+    acts?: SubmissionActs | undefined
   } = {},
 ): TaskStage | null {
   if (isTerminalStatus(task.status)) return null
   const events = (options.events ?? [])
     .filter((event) => event.task_id === task.id)
     .sort((a, b) => a.seq - b.seq)
-  return deliveryStage(task, events, options.evidence ?? null)
+  return deliveryStage(task, events, options.evidence ?? null, options.acts)
 }

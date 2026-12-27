@@ -33,6 +33,7 @@ import {
   triageGroup,
   USER_ACTOR,
 } from '@raindown/core'
+import { actsOf, submittedVerdict } from '../delivery/approval.ts'
 
 /**
  * 监测与分诊新事件与扩展字段的账本核对（add-observations-and-triage D14、D15、D17、D22；tasks 1B.1）。
@@ -85,6 +86,8 @@ function hubProbeChecks(pinned: PinnedDeliverable | undefined) {
 export interface Settlement {
   outcome: SubmissionOutcome
   evidence_attempt?: number
+  /** 交的时候写的重要的事有对不上的：只能在网页上看着原因签收，不给平台（add-conversation D12）。 */
+  web_only?: true
 }
 
 export interface ObservationChecks {
@@ -111,6 +114,8 @@ export function createObservationChecks(q: {
   latestKnowledgeReport(before: string): { knowledge: ReportKnowledge } | null
   latestBotsReport(before: string): { bots: import('@raindown/core').ReportBotsRead } | null
   latestProgressKeys(before: string): readonly string[]
+  /** 这张任务在序号上界之前的事件。 */
+  taskEvents(taskId: string, bound: number): LedgerEvent[]
 }): ObservationChecks {
   const { get, all } = q
 
@@ -222,12 +227,17 @@ export function createObservationChecks(q: {
       hubProbeChecks(t.payload.deliverable).length > 0
         ? evidenceStatusOf(evidenceAttempts(taskId, bound), submissionId)
         : null
+    const acts = actsOf(submittedVerdict(q.taskEvents(taskId, bound), submissionId))
     const outcome = submissionOutcome({
-      sign_off: signOffReason(c, t.payload.deliverable),
+      sign_off: signOffReason(c, t.payload.deliverable, acts),
       checks: JSON.parse(row.checks_json) as CheckResult[],
       evidence: status,
     })
-    return { outcome, ...(status === null ? {} : { evidence_attempt: status.attempt }) }
+    return {
+      outcome,
+      ...(status === null ? {} : { evidence_attempt: status.attempt }),
+      ...(acts === 'owner' ? { web_only: true as const } : {}),
+    }
   }
 
   // ---------- task.created 的新字段（D14） ----------

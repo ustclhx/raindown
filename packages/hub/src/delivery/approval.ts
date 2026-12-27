@@ -1,14 +1,32 @@
-import type {
-  ApprovalDecision,
-  ApprovalVoid,
-  Did,
-  ImportantThing,
-  LedgerEvent,
-  Result,
+import { createHash } from 'node:crypto'
+import {
+  type ApprovalDecision,
+  type ApprovalReceipt,
+  type ApprovalVoid,
+  type AskedApproval,
+  approvalDecision,
+  type Did,
+  type EventOf,
+  fail,
+  type ImportantThing,
+  type LedgerEvent,
+  ok,
+  type Principal,
+  parseRoleActor,
+  type Result,
+  type SubmissionActs,
+  taskRev,
+  USER_ACTOR,
 } from '@raindown/core'
+import { approvalsOf } from '../ledger/approvals.ts'
+import type { EventInput, LedgerStore } from '../ledger/store.ts'
+import type { HubLogger } from '../server/maintenance.ts'
+import type { HubTokenStore } from '../server/tokens.ts'
+import { awaitPickupFallback, awaitPickupOf } from './await-pickup.ts'
+import { runPageOnly } from './run-page.ts'
 
 /**
- * 重要动作的点头（add-conversation D11、D12）：形状和签名先定死，第 5 块照着实现。
+ * 重要动作的点头（add-conversation D11、D12）。
  * 都从任务自己的事件算，不另存；删掉投影重放出来的结论相同。
  */
 
@@ -67,4 +85,254 @@ export interface ApprovalService {
  */
 export interface NoteService {
   add(task_id: string, input: { text: string; key: string }): Promise<Result<{ note_id: string }>>
+}
+
+// ---------- 交结果时怎么对（D12） ----------
+
+const thingOf = ({ action, target, detail }: ImportantThing): ImportantThing => ({
+  action,
+  target,
+  detail,
+})
+
+/** 用掉之后那份结果又不作数了：是退回、转手，还是放回。 */
+function usedThen(events: readonly LedgerEvent[], approvalId: string): ApprovalVoid {
+  const used = events.findIndex(
+    (e) =>
+      e.type === 'task.submitted' &&
+      e.payload.did?.some((d) => 'approval_id' in d && d.approval_id === approvalId),
+  )
+  const next = events.slice(used + 1).find((e) => e.type === 'task.handed_off')
+  const returned = events.slice(used + 1).find((e) => e.type === 'task.returned')
+  if (next?.type !== 'task.handed_off' || (returned && returned.seq < next.seq)) return 'returned'
+  return next.payload.mode === 'release' ? 'released' : 'handed_off'
+}
+
+export const actsVerdict: ActsVerdictOf = (events, did) => {
+  const invalid = (message: string): ActsVerdict => ({ kind: 'invalid', message })
+  const created = events.find((e): e is EventOf<'task.created'> => e.type === 'task.created')
+  if (created === undefined) return { kind: 'none' }
+  const { contract, basis, review_of, deliverable, readonly } = created.payload
+  // 它们不走普通的完成判断，收下就没法收尾。
+  if (basis?.kind === 'flow' || contract.trial !== undefined || review_of !== undefined) {
+    return did === undefined
+      ? { kind: 'none' }
+      : invalid('这张任务不用写做了哪几件重要的事：去掉 did 再交')
+  }
+  const asked = approvalsOf(events)
+  if (did === undefined) {
+    // 这一版里问过的：问的时候和现在是同一版。
+    const rev = taskRev(events)
+    if (asked.some((a) => taskRev(events.filter((e) => e.seq <= a.asked_seq)) === rev))
+      return invalid('这一版问过点头：在 did 里写明做了哪几件，没做就交空列表')
+    return readonly !== true && (deliverable?.spec.acts?.length ?? 0) > 0
+      ? invalid('这类活会做重要的事：在 did 里写明做了哪几件，没做就交空列表')
+      : { kind: 'none' }
+  }
+  const concerns: ActsConcern[] = []
+  const named = new Set<string>()
+  for (const d of did) {
+    if (!('approval_id' in d)) {
+      concerns.push({ why: 'unasked', thing: thingOf(d) })
+      continue
+    }
+    const a = asked.find((x) => x.approval_id === d.approval_id)
+    if (a === undefined || a.state === 'waiting') return invalid('没有这个点头编号')
+    if (named.has(a.approval_id)) return invalid('同一个点头编号只能写一次')
+    named.add(a.approval_id)
+    const thing = thingOf(a)
+    if (a.state === 'declined') concerns.push({ why: 'declined', thing })
+    if (a.state === 'void') concerns.push({ why: 'void', thing, void: a.why })
+    // 一次同意只能用一次。
+    if (a.state === 'used')
+      concerns.push({ why: 'void', thing, void: usedThen(events, a.approval_id) })
+  }
+  for (const a of asked)
+    if (a.state === 'agreed' && !named.has(a.approval_id))
+      concerns.push({ why: 'unreported', thing: thingOf(a) })
+  if (did.length === 0) concerns.push({ why: 'empty' })
+  return concerns.length > 0 ? { kind: 'owner', concerns } : { kind: 'clear' }
+}
+
+/** 算完成时用的那一半：对不上又已经在账本里的，按要使用者看处理。 */
+export const actsOf = (verdict: ActsVerdict): SubmissionActs | undefined =>
+  verdict.kind === 'none' ? undefined : verdict.kind === 'clear' ? 'clear' : 'owner'
+
+/**
+ * 谁交的也要看：使用者自己接手做、自己交的，不用问自己，网页的表单上也没有这一项。他写了的照样对。
+ */
+export const verdictBy = (
+  events: readonly LedgerEvent[],
+  actor: string,
+  did: Did[] | undefined,
+): ActsVerdict =>
+  actor === USER_ACTOR && did === undefined ? { kind: 'none' } : actsVerdict(events, did)
+
+/** 已经交上来的那一份：按它之前的事件对。不写编号时取最近一份；没有交过为 `none`。 */
+export function submittedVerdict(
+  events: readonly LedgerEvent[],
+  submissionId?: string,
+): ActsVerdict {
+  const at = events.findLastIndex(
+    (e) =>
+      e.type === 'task.submitted' &&
+      (submissionId === undefined || e.payload.submission_id === submissionId),
+  )
+  const sub = events[at]
+  return sub?.type === 'task.submitted'
+    ? verdictBy(events.slice(0, at), sub.actor, sub.payload.did)
+    : { kind: 'none' }
+}
+
+// ---------- 申请 ----------
+
+/** 按任务、角色、重发号算：同一次请求总是同一个编号，换了人是新的。 */
+export const approvalIdOf = (taskId: string, actor: string, key: string): string =>
+  `a-${createHash('sha256')
+    .update(JSON.stringify([taskId, actor, key]))
+    .digest('hex')
+    .slice(0, 16)}`
+
+/** 说明里那一段的样子（`layoutBriefApproval` 的输入）。 */
+export const askedApprovals = (approvals: readonly Approval[]): AskedApproval[] =>
+  approvals.map((a) => ({
+    approval_id: a.approval_id,
+    state: a.state,
+    ...(a.state === 'void' ? { why: a.why } : {}),
+    ...(a.note === null ? {} : { note: a.note }),
+    ...thingOf(a),
+  }))
+
+export const receiptOfApproval = (
+  a: Approval,
+  url: string,
+  duplicate: boolean,
+): ApprovalReceipt => ({
+  seq: a.asked_seq,
+  ...(duplicate ? { duplicate: true as const } : {}),
+  approval_id: a.approval_id,
+  state: a.state,
+  ...(a.state === 'void' ? { why: a.why } : {}),
+  ...(a.note === null ? {} : { note: a.note }),
+  url,
+})
+
+// ---------- 使用者的决定 ----------
+
+/** 卡片关了以后再点，写给使用者看的。 */
+const CLOSED_TEXT: Readonly<Record<ApprovalVoid, string>> = {
+  note: '你后来又补了话，这一次不算了',
+  returned: '这份结果已经退回，这一次不用点了',
+  failed: '它已经报了没做成，这一次不用点了',
+  cancelled: '这张任务已经停了，不用再点',
+  handed_off: '这张任务已经换人，这一次不用点了',
+  released: '这张任务已经放回待领，这一次不用点了',
+  disconnected: '它已经断开，这一次不用点了。可以换个 bot 做，或者停掉这张任务',
+}
+
+export function createApprovalService(o: {
+  ledger: Pick<LedgerStore, 'getTask' | 'taskEvents' | 'append'>
+  /** 读角色文件：等它来取多久。 */
+  principals: (id: string) => Promise<Result<Principal>>
+  now?: () => number
+}): ApprovalService {
+  const { ledger } = o
+  return {
+    async decide(taskId, input) {
+      const parsed = approvalDecision.safeParse(input)
+      if (!parsed.success)
+        return fail(
+          'usage',
+          'invalid_arguments',
+          parsed.error.issues.every((i) => i.path[0] === 'note')
+            ? (parsed.error.issues[0]?.message ?? '附的话没有通过检查')
+            : '没有看懂这次的决定，请刷新页面再点',
+        )
+      const { approval_id } = parsed.data
+      /** 此刻还等不等着点这一件；读完角色文件再核一次。 */
+      const open = (): Result<string> => {
+        const events = ledger.getTask(taskId) === null ? [] : ledger.taskEvents(taskId)
+        const a = approvalsOf(events).find((x) => x.approval_id === approval_id)
+        if (a === undefined) return fail('failure', 'not_found', '没有这张卡片')
+        if (a.state !== 'waiting')
+          return fail(
+            'failure',
+            'approval_closed',
+            a.state === 'void' ? CLOSED_TEXT[a.why] : '这一件已经点过了',
+          )
+        const claimant = ledger.getTask(taskId)?.claim?.claimant ?? ''
+        return ok(parseRoleActor(claimant) ?? '')
+      }
+      const shown = ledger.getTask(taskId)
+      const elsewhere = shown === null ? null : runPageOnly(shown)
+      if (elsewhere !== null) return elsewhere
+      const before = open()
+      if (!before.ok) return before
+      const role = await o.principals(before.data)
+      const still = open()
+      if (!still.ok) return still
+      const task = ledger.getTask(taskId)
+      if (task === null) return fail('failure', 'not_found', '没有这张任务')
+      const written = ledger.append(
+        {
+          type: 'task.unblocked',
+          task_id: taskId,
+          workspace: task.workspace,
+          payload: {
+            approval: parsed.data,
+            await_pickup: role.ok ? awaitPickupOf(role.data) : awaitPickupFallback(still.data),
+          },
+        },
+        { actor: USER_ACTOR, ...(o.now === undefined ? {} : { at: o.now() }) },
+      )
+      return written.ok ? ok(null) : written
+    },
+  }
+}
+
+// ---------- 凭据断开 ----------
+
+/**
+ * 撤凭据和关点头接在一起，中枢启动时调用一次。没写成不挡撤销，只记下来。
+ */
+export function closeApprovalsOnRevoke(
+  tokens: Pick<HubTokenStore, 'onRoleRevoked'>,
+  ledger: Parameters<typeof closeRoleApprovals>[0],
+  logger?: Pick<HubLogger, 'warn'>,
+): void {
+  tokens.onRoleRevoked((id) => {
+    const closed = closeRoleApprovals(ledger, id)
+    if (!closed.ok)
+      logger?.warn('凭据已经撤掉，但它手上的点头没能关掉', { role: id, error: closed.error.code })
+  })
+}
+
+/**
+ * 角色的凭据撤掉时，把它手上在等的和同意了还没用的都关掉（D11）：重新接上以后也不恢复。随结果用掉的不动。
+ */
+export function closeRoleApprovals(
+  ledger: Pick<LedgerStore, 'roleHeldTasks' | 'taskEvents' | 'appendMany'>,
+  roleId: string,
+): Result<null> {
+  const seen = new Set<string>()
+  const drafts = ledger.roleHeldTasks(roleId).flatMap(({ task }): EventInput[] => {
+    if (seen.has(task.id)) return []
+    seen.add(task.id)
+    const open = approvalsOf(ledger.taskEvents(task.id)).filter(
+      (a) => a.state === 'waiting' || a.state === 'agreed',
+    )
+    return open.length === 0
+      ? []
+      : [
+          {
+            type: 'task.approval_closed',
+            task_id: task.id,
+            workspace: task.workspace,
+            payload: { approval_ids: open.map((a) => a.approval_id) },
+          },
+        ]
+  })
+  if (drafts.length === 0) return ok(null)
+  const written = ledger.appendMany(drafts, { actor: 'hub' })
+  return written.ok ? ok(null) : written
 }

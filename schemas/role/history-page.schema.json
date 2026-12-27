@@ -970,6 +970,64 @@
                             },
                             "additionalProperties": false,
                             "description": "做这张任务用了哪几条知识、发现了什么问题；只记不判"
+                          },
+                          "did": {
+                            "maxItems": 5,
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "approval_id": {
+                                      "type": "string",
+                                      "pattern": "^a-[0-9a-f]{16}$",
+                                      "description": "点头编号，由中枢在 bot 申请时分配"
+                                    }
+                                  },
+                                  "required": [
+                                    "approval_id"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "action": {
+                                      "type": "string",
+                                      "enum": [
+                                        "publish",
+                                        "pay",
+                                        "message",
+                                        "delete",
+                                        "access",
+                                        "rules"
+                                      ],
+                                      "description": "重要动作：publish 发布上线、pay 花钱、message 对外发消息、delete 删数据、access 改权限或密钥、rules 改规范或技能"
+                                    },
+                                    "target": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "description": "对象",
+                                      "maxLength": 100
+                                    },
+                                    "detail": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
+                                      "maxLength": 500
+                                    }
+                                  },
+                                  "required": [
+                                    "action",
+                                    "target",
+                                    "detail"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              ]
+                            },
+                            "description": "做了哪几件重要的事；空列表是说没有做"
                           }
                         },
                         "required": [
@@ -1515,9 +1573,10 @@
                             "enum": [
                               "question",
                               "other",
-                              "claim_expired"
+                              "claim_expired",
+                              "approval"
                             ],
-                            "description": "卡住原因：question 提问、other 做不下去、claim_expired 领取到期"
+                            "description": "卡住原因：question 提问、other 做不下去、claim_expired 领取到期、approval 等使用者点头"
                           },
                           "message": {
                             "type": "string",
@@ -1578,6 +1637,48 @@
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 8192
+                          },
+                          "approval": {
+                            "description": "reason 为 approval 时必有：这一次要做的是哪一件",
+                            "type": "object",
+                            "properties": {
+                              "approval_id": {
+                                "type": "string",
+                                "pattern": "^a-[0-9a-f]{16}$",
+                                "description": "点头编号，由中枢在 bot 申请时分配"
+                              },
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "publish",
+                                  "pay",
+                                  "message",
+                                  "delete",
+                                  "access",
+                                  "rules"
+                                ],
+                                "description": "重要动作：publish 发布上线、pay 花钱、message 对外发消息、delete 删数据、access 改权限或密钥、rules 改规范或技能"
+                              },
+                              "target": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "对象",
+                                "maxLength": 100
+                              },
+                              "detail": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
+                                "maxLength": 500
+                              }
+                            },
+                            "required": [
+                              "approval_id",
+                              "action",
+                              "target",
+                              "detail"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -1702,6 +1803,36 @@
                             "description": "交付任务的持有人没等到回答就接着做了：与它这次上报同批写入，不算使用者回答过",
                             "type": "boolean",
                             "const": true
+                          },
+                          "approval": {
+                            "description": "使用者对等点头的那一件的决定；等点头的任务只能这样解除",
+                            "type": "object",
+                            "properties": {
+                              "approval_id": {
+                                "type": "string",
+                                "pattern": "^a-[0-9a-f]{16}$",
+                                "description": "点头编号，由中枢在 bot 申请时分配"
+                              },
+                              "decision": {
+                                "type": "string",
+                                "enum": [
+                                  "agreed",
+                                  "declined"
+                                ],
+                                "description": "agreed 同意、declined 不同意"
+                              },
+                              "note": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "附的话",
+                                "maxLength": 2000
+                              }
+                            },
+                            "required": [
+                              "approval_id",
+                              "decision"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "additionalProperties": false
@@ -2150,6 +2281,123 @@
                         },
                         "required": [
                           "kind"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "external": {
+                        "description": "这条记录带外部内容：不能读外部内容的角色看到固定提示，能读的在 data 里看原文",
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "task.noted"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "note_id": {
+                            "type": "string",
+                            "pattern": "^n-[0-9a-f]{16}$",
+                            "description": "补话编号：由重发号算出，同一次提交重复送达是同一条"
+                          },
+                          "text": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "补的话",
+                            "maxLength": 2000
+                          }
+                        },
+                        "required": [
+                          "note_id",
+                          "text"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "external": {
+                        "description": "这条记录带外部内容：不能读外部内容的角色看到固定提示，能读的在 data 里看原文",
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
+                        "const": "task.approval_closed"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "approval_ids": {
+                            "minItems": 1,
+                            "maxItems": 5,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "pattern": "^a-[0-9a-f]{16}$",
+                              "description": "点头编号，由中枢在 bot 申请时分配"
+                            },
+                            "description": "bot 的凭据断开时关闭的那几件：在等的，和同意了还没用的；关闭后不能再点，也不能再用"
+                          }
+                        },
+                        "required": [
+                          "approval_ids"
                         ],
                         "additionalProperties": false
                       },

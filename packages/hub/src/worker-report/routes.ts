@@ -1,4 +1,4 @@
-import { canSeeTask, deliveryReportData, ENDPOINTS, taskNotFound } from '@raindown/core'
+import { canSeeTask, ENDPOINTS, openDeliveryReportData, taskNotFound } from '@raindown/core'
 import { Hono } from 'hono'
 import { actorPolicy, type DeliveryService, REPORT_SCOPE_CHANGED } from '../delivery/service.ts'
 import { respond } from '../ledger/routes.ts'
@@ -27,24 +27,24 @@ export function createWorkerReportRoutes({ ledger, delivery }: WorkerReportRoute
     if (auth?.kind === 'role') {
       const found = ledger.roleTaskLookup(id)
       if (!found || !canSeeTask(auth.principal, found.task)) {
-        return respond(c, taskNotFound(id), deliveryReportData)
+        return respond(c, taskNotFound(id), openDeliveryReportData)
       }
     }
     // 身份先于请求体（D17 第 1 步）：本人、角色可以上报，其他一律 user_only。
     const actor = c.get('actor') ?? 'unknown'
     const early = auth ? callerFrom(auth, actor) : { kind: 'other' as const, actor }
     const who = actorPolicy(early, '为交付任务上报', { role: 'any' })
-    if (!who.ok) return respond(c, who, deliveryReportData)
+    if (!who.ok) return respond(c, who, openDeliveryReportData)
     const body = await readLimitedJson(
       c,
       DELIVERY_REPORT_BODY_MAX,
       `上报请求体不合法或超过 ${DELIVERY_REPORT_BODY_MAX / 1024} KiB`,
     )
-    if (!body.ok) return respond(c, body, deliveryReportData)
+    if (!body.ok) return respond(c, body, openDeliveryReportData)
     // 读完请求体之后才生成写入用的 Caller（角色重新认证，add-role-claims D5），再由交付服务
     // 按它与最新任务再判一次可见与领取（门口的判定不是写入许可）。
     const fresh = await currentCaller(c)
-    if (!fresh.ok) return respond(c, fresh, deliveryReportData)
+    if (!fresh.ok) return respond(c, fresh, openDeliveryReportData)
     const caller = fresh.data
     return respond(
       c,
@@ -56,7 +56,7 @@ export function createWorkerReportRoutes({ ledger, delivery }: WorkerReportRoute
             }
           : {}),
       }),
-      deliveryReportData,
+      openDeliveryReportData,
     )
   })
   return app

@@ -1,10 +1,12 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
+  type ApprovalRequest,
   awaitOverdueText,
   type BlockedReason,
   clipText,
   type EventOf,
+  IMPORTANT_ACT_TEXT,
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
   type InboxCloseReason,
@@ -23,6 +25,7 @@ import {
   wakePlanOf,
   withoutReportOutcomes,
 } from '@raindown/core'
+import { waitingApproval } from '../ledger/approvals.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import type { HubLogger } from '../server/maintenance.ts'
 import { blockedText } from './blocked.ts'
@@ -89,6 +92,8 @@ const CLOSING: Partial<Record<LedgerEvent['type'], InboxCloseReason>> = {
   'task.auto_accepted': 'task_done',
   'task.failed': 'task_failed',
   'task.cancelled': 'task_cancelled',
+  // 断开时关掉的点头：不用再点了，任务页给换人或停（add-conversation D11）。
+  'task.approval_closed': 'superseded',
 }
 
 const STATUS_CLOSE: Readonly<Record<TaskStatus, InboxCloseReason>> = {
@@ -259,6 +264,25 @@ export function principalDisplayName(home: string | undefined, id: string): stri
   }
 }
 
+/** 等点头条目的正文（add-conversation D11）：谁要做什么、对象、细节，到哪里点。 */
+export function approvalBody(p: {
+  actor: string
+  name: string | null
+  approval: ApprovalRequest
+  message: string
+}): string {
+  // 只有角色申请得了点头。
+  const roleId = parseRoleActor(p.actor) ?? ''
+  const who = p.name === null ? `角色 ${roleId} ` : `角色「${p.name}」`
+  const { action, target, detail } = p.approval
+  return [
+    `${who}要${IMPORTANT_ACT_TEXT[action]}：${target}`,
+    detail,
+    p.message,
+    '到任务页点“同意”或“不同意”，点过它才会动手。',
+  ].join('\n')
+}
+
 /** 领取到期条目的正文：谁领的、何时领、何时到期，以及使用者可以怎么处理（D10）。 */
 export function expiredBody(p: {
   claimant: string
@@ -316,6 +340,12 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     return null
   }
 
+  /** 停在等点头、而那一件已经关了（断开）：没有要点的，不开条目，开着的关掉。 */
+  const nothingToApprove = (e: HoldEvent): boolean =>
+    e.type === 'task.blocked' &&
+    e.payload.reason === 'approval' &&
+    waitingApproval(ledger.taskEvents(e.task_id ?? '')) === null
+
   /** 任务卡住开出的未关闭条目（同一任务上其他来源的条目不随任务状态关闭）。 */
   const openTaskItems = (taskId: string) =>
     ledger.listInboxItems({ task_id: taskId, source: 'task', state: 'open', limit: 1000 })
@@ -352,6 +382,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
    * 若分两次写入、中间崩溃，关闭事件的 cause_seq 会把 inboxCursor 推过这次卡住，重启后不再补开。
    */
   function openBlocked(task: TaskView, e: EventOf<'task.blocked'>) {
+    if (nothingToApprove(e)) return
     // 同一任务再次卡住：旧条目由新条目取代。
     const closes = closeTaskDrafts(task, 'superseded', { seq: e.seq, actor: e.actor })
     write(...closes, blockedDraft(task, e))
@@ -419,11 +450,22 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         source_ref: task.id,
         reason: p.reason,
         title: blockedTitle(task, p.reason),
-        body: clipText(blockedText(p), INBOX_BODY_MAX),
+        body: clipText(
+          p.approval === undefined
+            ? blockedText(p)
+            : approvalBody({
+                actor: e.actor,
+                name: principalDisplayName(o.home, parseRoleActor(e.actor) ?? ''),
+                approval: p.approval,
+                message: p.message,
+              }),
+          INBOX_BODY_MAX,
+        ),
         ...(p.reason === 'question' && p.question
           ? { options: p.question.options.map((option) => option.label) }
           : {}),
-        actions: ['reply'],
+        // 点头只在任务页那张卡片上点，这里回复不算（add-conversation D11）。
+        actions: p.reason === 'approval' ? [] : ['reply'],
         source_seq: e.seq,
         // 派生的条目记下来源标记（add-observations-and-triage D12）：事件流、收件箱与推送据此过出口。
         ...(p.provenance === undefined ? {} : { provenance: p.provenance }),
@@ -711,7 +753,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       if (!task) continue
       const latest = latestHold(task.id)
       if (task.status === 'blocked' && latest !== null) {
-        if (item.id === holdItemId(latest)) continue
+        if (item.id === holdItemId(latest) && !nothingToApprove(latest)) continue
         // 最近一次卡住的条目还没开：由上面的补开与关闭一起原子写入，这里不单独关闭。
         if (!ledger.getInboxItem(holdItemId(latest))) continue
       }

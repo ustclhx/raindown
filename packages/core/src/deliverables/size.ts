@@ -1,3 +1,4 @@
+import type { Did } from '../ledger/approval-notes.ts'
 import { SUBMISSION_MAX_BYTES } from '../ledger/delivery.ts'
 import type { NormalizedSheet, SheetProblem } from './types.ts'
 import { canonicalJson } from './version.ts'
@@ -7,13 +8,24 @@ import { canonicalJson } from './version.ts'
  * 128 KiB 为整体限额。字段各自合法时整体仍可能超限，不保证所有组合都放得下。
  */
 
-/** 结果单的规范 JSON：大小与摘要都按它算。没写 `knowledge`、`model` 时与没有这一项之前逐字节相同。 */
-export const sheetJson = (sheet: NormalizedSheet): string =>
+/**
+ * 交结果时写在结果单外面、但算同一份内容的（add-conversation D12、D13）：做了哪几件重要的事、看到了哪一条补话。
+ * 进内容摘要，不算在结果单的大小里。
+ */
+export interface SheetExtra {
+  did?: readonly Did[] | undefined
+  seen_note?: string | undefined
+}
+
+/** 结果单的规范 JSON：大小与摘要都按它算。没写的几项与没有它们之前逐字节相同。 */
+export const sheetJson = (sheet: NormalizedSheet, extra: SheetExtra = {}): string =>
   canonicalJson({
     summary: sheet.summary,
     fields: sheet.fields,
-    ...(sheet.knowledge === undefined ? {} : { knowledge: sheet.knowledge }),
-    ...(sheet.model === undefined ? {} : { model: sheet.model }),
+    knowledge: sheet.knowledge,
+    model: sheet.model,
+    did: extra.did,
+    seen_note: extra.seen_note,
   })
 
 /** 结果单规范 JSON 的 UTF-8 字节数（与摘要用的是同一份规范 JSON）。 */
