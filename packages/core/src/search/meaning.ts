@@ -109,14 +109,14 @@ async function load(): Promise<Embed> {
   ]).catch((err: unknown) => {
     throw new LibraryError((err as Error).message ?? String(err))
   })
+  // 它自己往标准错误写的一律关掉：算的时候出错那一行里有词元编号，能反推出原文的字。
+  ort.env.logLevel = 'fatal'
   const tokenizer = new Tokenizer(vocabulary, config)
   // 检索和中枢在同一个进程，只用一个线程，不和别的事抢。
   const session = await ort.InferenceSession.create(model, {
     executionProviders: ['cpu'],
     intraOpNumThreads: 1,
     interOpNumThreads: 1,
-    // 出错时它会自己往标准错误写一行，里面有词元编号，能反推出原文的字。
-    logSeverityLevel: 4,
   })
   /**
    * 一次只算一段：这个压缩过的模型，一批里的文字会互相影响结果。凑成一批算，看不到的内容就会改变
