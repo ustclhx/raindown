@@ -122,10 +122,14 @@ export function connectClient(http: Http, backend: ConnectBackend, issuer: strin
     return `/oauth/authorize?${new URLSearchParams(q)}`
   }
   /** 发起一张浏览器申请。 */
-  const ask = async (code: string, given: { client_id?: string; name?: string } = {}) => {
-    const client_id = given.client_id ?? (await register(given.name))
+  const ask = async (
+    code: string,
+    given: { client_id?: string; name?: string; redirect_uri?: string } = {},
+  ) => {
+    const redirect_uri = given.redirect_uri ?? REDIRECT
+    const client_id = given.client_id ?? (await register(given.name, [redirect_uri]))
     const { verifier, challenge } = pkce()
-    const r = await http(authorizeQuery(code, client_id, challenge))
+    const r = await http(authorizeQuery(code, client_id, challenge, { redirect_uri }))
     const id = /^\/ui\/connect\/requests\/([\w-]+)$/.exec(r.headers.get('location') ?? '')?.[1]
     if (r.status !== 303 || id === undefined) throw new Error('没有开出申请')
     return { id, client_id, code, verifier }

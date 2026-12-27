@@ -30,6 +30,8 @@ interface Client {
 interface Subject {
   service: ConnectService
   ask(code: string, o?: { name?: string; device?: boolean }): Promise<Client>
+  /** 带着这个回跳地址来登录，收不收。 */
+  accepts(code: string, redirect_uri: string): Promise<boolean>
   removeRole(id: string): Promise<unknown>
   now(): number
   advance(ms: number): void
@@ -58,6 +60,14 @@ const subjects: Record<string, () => Promise<Subject>> = {
             )
             return r.ok ? 'ok' : r.error
           },
+        }
+      },
+      async accepts(code, redirect_uri) {
+        try {
+          fake.client.ask(code, { redirect_uri })
+          return true
+        } catch {
+          return false
         }
       },
       removeRole: fake.removeRole,
@@ -104,6 +114,11 @@ const subjects: Record<string, () => Promise<Subject>> = {
           },
         }
       },
+      accepts: (code, redirect_uri) =>
+        rig.ask(code, { redirect_uri }).then(
+          () => true,
+          () => false,
+        ),
       removeRole: (id) => rig.principals.remove(id),
       now: rig.now,
       advance: rig.advance,
@@ -277,8 +292,8 @@ for (const [name, open] of Object.entries(subjects)) {
       const late = await s.ask(other, { device: true })
       const waiting = service.enterCode(late.user_code as string, SESSION)
       s.advance(10 * MINUTE)
-      // 轮到时已经过期：真的那边排在前面的动作会先做完，所以两种结果都要是"不在了"之后的样子。
-      await waiting
+      // 排进去时还没过期，轮到时已经过期：按轮到时算。
+      expect(codeOf(await waiting)).toBe('connect_request_gone')
       expect(service.request(late.id, SESSION)).toBeNull()
       expect(await late.finish()).toBe('expired_token')
     })
@@ -443,9 +458,7 @@ for (const [name, open] of Object.entries(subjects)) {
         const { grant } = await approved(s, client.id, EXISTING as never)
         const jobs = [() => s.service.disconnectAll(role), () => client.finish(grant)]
         await Promise.all((cutFirst ? jobs : jobs.reverse()).map((job) => job()))
-        // 不论谁先到，再断一次之后什么都不剩；先断的那次换令牌必然落空。
-        if (cutFirst) expect(s.service.logins(role)).toEqual([])
-        else await s.service.disconnectAll(role)
+        // 不论谁先到，这一次断开之后就什么都不剩。
         expect(s.service.logins(role)).toEqual([])
         expect(await client.finish(grant)).toBe('invalid_grant')
       }
@@ -456,6 +469,90 @@ for (const [name, open] of Object.entries(subjects)) {
       expect(await client.finish(grant)).toBe('invalid_grant')
       for (const c of [code, open2]) expect(s.service.address(c)?.state).toBe('closed')
       expect(s.service.logins(role)).toEqual([])
+    })
+
+    test('用过的授权码再来，连带断开：这个地址上没走完的申请、核对码和授权码一起作废', async () => {
+      const s = await open()
+      const { service } = s
+      const { code, role, client, grant } = await connected(s)
+      const going = await s.ask(code)
+      const next = await approved(s, going.id, EXISTING as never)
+      const web = await s.ask(code)
+      const device = await s.ask(code, { device: true })
+      expect(await client.finish(grant)).toBe('invalid_grant')
+      expect(service.logins(role).map((l) => l.ended)).toEqual(['reused'])
+      expect(service.pending()).toEqual([])
+      expect(service.request(web.id, SESSION)).toBeNull()
+      expect(codeOf(await service.enterCode(device.user_code as string, SESSION))).toBe(
+        'connect_request_gone',
+      )
+      expect(await going.finish(next.grant)).toBe('invalid_grant')
+      // 地址还绑着，重新登录就好；断开的那条不再列出。
+      const back = await s.ask(code)
+      const again = await approved(s, back.id, EXISTING as never)
+      expect(await back.finish(again.grant)).toBe('ok')
+      expect(service.logins(role).map((l) => l.ended)).toEqual([null])
+    })
+
+    test('断开全部：只给这个角色留、还没批准的地址上没走完的也作废，有没有凭据都一样', async () => {
+      const s = await open()
+      const { service } = s
+      const { role } = await connected(s)
+      const spare = await made(s, { role })
+      const elsewhere = await made(s)
+      const other = await s.ask(elsewhere)
+      for (const revoked of [1, 0]) {
+        const web = await s.ask(spare)
+        const device = await s.ask(spare, { device: true })
+        const r = await service.disconnectAll(role)
+        expect(r.ok && r.data.revoked.length).toBe(revoked)
+        expect(service.request(web.id, SESSION)).toBeNull()
+        expect(codeOf(await service.approve(web.id, EXISTING, SESSION))).toBe(
+          'connect_request_gone',
+        )
+        expect(codeOf(await service.enterCode(device.user_code as string, SESSION))).toBe(
+          'connect_request_gone',
+        )
+        expect(service.address(spare)).toMatchObject({ state: 'open', role })
+      }
+      expect(service.request(other.id, SESSION)?.id).toBe(other.id)
+    })
+
+    test('90 天没用：写太久没用；这时重新登录照常，之后只剩新的', async () => {
+      const s = await open()
+      const { code, role } = await connected(s)
+      s.advance(90 * 24 * 60 * MINUTE - 1)
+      expect(s.service.logins(role).map((l) => l.ended)).toEqual([null])
+      s.advance(1)
+      expect(s.service.logins(role).map((l) => l.ended)).toEqual(['expired'])
+      const back = await s.ask(code)
+      const { grant } = await approved(s, back.id, EXISTING as never)
+      expect(await back.finish(grant)).toBe('ok')
+      expect(s.service.logins(role).map((l) => l.ended)).toEqual([null])
+    })
+
+    test('核对码批准后，过了 10 分钟再来取就晚了', async () => {
+      const s = await open()
+      const device = await s.ask(await made(s), { device: true })
+      await s.service.enterCode(device.user_code as string, SESSION)
+      const done = await s.service.approve(device.id, NEW, SESSION)
+      if (!done.ok) throw new Error(done.error.message)
+      s.advance(10 * MINUTE)
+      expect(await device.finish()).toBe('expired_token')
+      expect(s.service.logins(done.data.role as string)).toEqual([])
+    })
+
+    test('回跳地址：带用户名密码的不收，多写斜杠也不收', async () => {
+      const s = await open()
+      const code = await made(s)
+      expect(await s.accepts(code, 'https://client.example/cb')).toBe(true)
+      for (const uri of [
+        'https://user:pw@client.example/cb',
+        'https:///user:pw@client.example/cb',
+        'https:////client.example/cb',
+      ]) {
+        expect([uri, await s.accepts(code, uri)]).toEqual([uri, false])
+      }
     })
 
     test('拒绝：给出对方主机和点了才去的链接，地址还能用', async () => {

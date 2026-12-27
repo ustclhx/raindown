@@ -121,6 +121,7 @@ test('两个地址同一套：三个方法、头和正文不一致、版本不�
       ['没带名字头', { ...list, headers: { 'Mcp-Name': null } }, 400, -32020],
       ['名字头不一致', { ...list, headers: { 'Mcp-Name': MARK } }, 400, -32020],
       ['编码后的名字不一致', { ...list, headers: { 'Mcp-Name': b64(MARK) } }, 400, -32020],
+      ['清单请求多带了名字', { method: 'tools/list', headers: { 'Mcp-Name': MARK } }, 400, -32020],
       ['编码不成立', { ...list, headers: { 'Mcp-Name': '=?base64?/w==?=' } }, 400, -32020],
       [
         '不认识的版本',
@@ -149,6 +150,15 @@ test('两个地址同一套：三个方法、头和正文不一致、版本不�
       { 'MCP-Protocol-Version': V, 'Mcp-Method': 'notifications/cancelled' },
     )
     expect([note.status, note.text]).toEqual([202, ''])
+    // 通知也核对：方法不一致、版本头不一致、只有头是新版。
+    for (const [params, headers] of [
+      [{ _meta: base }, { 'MCP-Protocol-Version': V, 'Mcp-Method': 'tools/call' }],
+      [{ _meta: base }, { 'Mcp-Method': 'notifications/cancelled' }],
+      [{}, { 'MCP-Protocol-Version': V }],
+    ] as [object, Record<string, string>][]) {
+      const r = await post({ jsonrpc: '2.0', method: 'notifications/cancelled', params }, headers)
+      expect([r.status, r.body.error?.code]).toEqual([400, -32020])
+    }
 
     // 超过 2 MiB、坏 JSON、批量数组：两个地址结果相同。
     const bad = ['x'.repeat(3 * 1024 * 1024), '{', '[]']

@@ -202,13 +202,17 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
     const r = logins.live().find((x) => x.id === id)
     return r === undefined || (r.device && r.device.session !== session) ? null : r
   }
-  /** 这个角色名下的登录：登记还有效的，加上因故断开、要说明原因的。 */
+  const valid = (l: StoredLogin) => tokens.active(l.credential_id) !== null
+  /** 有效的，加上因故断开、要说明原因的；同一个地址又登录过了，断开的那份就不用再说。 */
+  const shownLogins = (): StoredLogin[] => {
+    const taken = new Set(logins.data.logins.filter(valid).map((l) => l.code))
+    return logins.data.logins.filter(
+      (l) => valid(l) || (logins.endedOf(l) !== null && !taken.has(l.code)),
+    )
+  }
   const loginsOf = (role: string): StoredLogin[] => {
-    const mine = new Map(tokens.roleCredentials(role).map((c) => [c.id, c]))
-    return logins.data.logins.filter((l) => {
-      const c = mine.get(l.credential_id)
-      return c !== undefined && (c.revoked_at === null || l.ended !== null)
-    })
+    const mine = new Set(tokens.roleCredentials(role).map((c) => c.id))
+    return shownLogins().filter((l) => mine.has(l.credential_id))
   }
 
   const gone = (details?: unknown): Result<never> =>
@@ -393,14 +397,12 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
         if (held.length === 0 && (await readPrincipal(home, role)).state === 'absent') {
           return noRole()
         }
-        for (const a of logins.data.addresses) {
-          if (a.state === 'bound' && a.role === role) logins.drop(a.code)
-        }
-        const ended = loginsOf(role)
-          .filter((l) => l.ended !== null)
-          .map((l) => l.credential_id)
+        logins.dropRole(role)
         const ids = [
-          ...new Set([...held.filter((c) => c.revoked_at === null).map((c) => c.id), ...ended]),
+          ...new Set([
+            ...held.filter((c) => c.revoked_at === null).map((c) => c.id),
+            ...loginsOf(role).map((l) => l.credential_id),
+          ]),
         ]
         const batch = await tx.revoke(ids, { stopIfUnsaved: true })
         if (!batch.saved) {
@@ -497,6 +499,24 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
       await tx.revoke([id])
     } finally {
       logins.keepEnded.delete(id)
+    }
+  }
+
+  /**
+   * 已经不能用、登记表还没写撤销的，收拾掉：太久没用的留下原因；令牌表里没有记录的（文件丢了）直接撤销，记一条。
+   * 有人在这个地址上重新登录之前也先收拾它，免得之后的定时收拾把刚开的申请一起清掉。
+   */
+  const settle = async (tx: TokenTx, code?: string) => {
+    for (const id of tokens.stoppedLogins()) {
+      const l = logins.data.logins.find((x) => x.credential_id === id)
+      if (code !== undefined && l?.code !== code) continue
+      if (l !== undefined) await end(tx, id, logins.endedOf(l) ?? 'expired')
+      else {
+        deps.logger?.warn('登录签发的凭据没有对应的登录记录，已经撤销，那个 bot 要重新接入一次', {
+          credential_id: id,
+        })
+        await tx.revoke([id])
+      }
     }
   }
 
@@ -623,8 +643,9 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
       ) {
         return problem('return-address')
       }
-      return await tokens.exclusive(async () => {
+      return await tokens.exclusive(async (tx) => {
         if (logins.usable(code) === null) return problem('address-unavailable')
+        await settle(tx, code)
         const id = secretOf(16)
         open({
           id,
@@ -644,8 +665,9 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
       const found = await clientOf(client_id)
       if (!found.ok) return no(found.unreachable ? 'temporarily_unavailable' : 'invalid_client')
       const { client } = found
-      return await tokens.exclusive(async () => {
+      return await tokens.exclusive(async (tx) => {
         if (logins.usable(code) === null) return no('invalid_target')
+        await settle(tx, code)
         const taken = new Set([...requests.values()].map((r) => r.device?.user_code))
         let user_code: string
         do user_code = `${pick(USER_CODE_ALPHABET, 3)}-${pick(USER_CODE_ALPHABET, 3)}`
@@ -679,7 +701,7 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
             (u) => u.sha256 === key && Date.parse(u.expires_at) > now(),
           )
           const login = logins.data.logins.find((l) => l.credential_id === before?.credential_id)
-          if (login && login.ended === null) await end(tx, login.credential_id, 'reused')
+          if (login && valid(login)) await end(tx, login.credential_id, 'reused')
           return no('invalid_grant')
         }
         const b = grant.browser
@@ -734,23 +756,19 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
             : logins.data.logins.find((l) => l.family === digestOf(family))
         if (login?.refresh == null) return no('invalid_grant')
         const id = login.credential_id
-        const ended = logins.endedOf(login)
+        // 已经断开、太久没用的到此为止，不改写它为什么断开。
+        const record = tokens.active(id)
+        if (!record?.role) return no('invalid_grant')
         // 随机串对得上、整个令牌却不是当前这个：用过的又来了，不管是谁拿来的，整份作废。
         if (login.refresh.sha256 !== digestOf(refresh_token)) {
           await end(tx, id, 'reused')
           return no('invalid_grant')
         }
-        if (ended !== null) {
-          await end(tx, id, ended)
-          return no('invalid_grant')
-        }
-        const record = tokens.active(id)
         const address = logins.usable(login.code)
         if (
           login.client.id !== client_id ||
           (resource !== null && codeOf(resource) !== login.code) ||
           address?.state !== 'bound' ||
-          !record?.role ||
           record.role.id !== address.role ||
           (await readPrincipal(home, record.role.id)).state === 'absent'
         ) {
@@ -785,25 +803,17 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
     },
     sweep: () =>
       tokens.exclusive(async (tx) => {
-        for (const l of [...logins.data.logins]) {
-          const ended = logins.endedOf(l)
-          if (ended !== null && tokens.active(l.credential_id) !== null) {
-            await end(tx, l.credential_id, ended)
-          }
-        }
+        await settle(tx)
         const absent = new Set<string>()
         for (const role of new Set(logins.data.addresses.map((a) => a.role))) {
           if (role !== null && (await readPrincipal(home, role)).state === 'absent')
             absent.add(role)
         }
+        // 列表里不会出现的登录：第 3 步之前停下的、断开时没清完的、换掉了没清掉的。
         const known = new Set(tokens.list().map((t) => t.id))
-        // 没有有效登记的登录：第 3 步之前停下的、断开时没清完的。因故断开的留着，直到同一地址重新登录。
-        const live = logins.data.logins.filter((l) => tokens.active(l.credential_id) !== null)
-        const keep = (l: StoredLogin) =>
-          live.includes(l) ||
-          (l.ended !== null && known.has(l.credential_id) && !live.some((x) => x.code === l.code))
+        const keep = new Set(shownLogins().filter((l) => known.has(l.credential_id)))
         const stale = new Set(
-          logins.data.logins.filter((l) => !keep(l)).map((l) => l.credential_id),
+          logins.data.logins.filter((l) => !keep.has(l)).map((l) => l.credential_id),
         )
         const orphaned = logins.data.addresses.filter(
           (a) => a.state !== 'closed' && a.role !== null && absent.has(a.role),

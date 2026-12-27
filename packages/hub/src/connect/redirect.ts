@@ -11,8 +11,8 @@ export function redirectAllowed(raw: string): boolean {
   }
   if (!URL.canParse(raw)) return false
   const url = new URL(raw)
-  const authority = raw.split('/')[2] ?? ''
-  if (authority.split('?')[0]?.includes('@')) return false
+  // `//` 后面要紧跟主机：多写的斜杠解析时会被忽略，后面照样能藏用户名和密码。
+  if (!/^https?:\/\/[^/?@]+(?:[/?]|$)/.test(raw)) return false
   if (url.protocol === 'http:' && !LOOPBACK_RE.test(raw)) return false
   return !OURS.some((name) => url.searchParams.has(name))
 }

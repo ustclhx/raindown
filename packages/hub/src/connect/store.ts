@@ -134,11 +134,13 @@ export interface LoginStore extends LoginRecords {
   denied: Map<string, { client_id: string; code: string; expires: number }>
   /** 还在的申请：没过期，地址也还能用。 */
   live(): PendingRequest[]
-  /** 地址有变化：它上面没走完的申请、授权码、核对码当场删掉。 */
+  /** 地址有变化：它上面没走完的申请、授权码、核对码当场删掉。断开一份登录时由 `revoked` 调用。 */
   drop(code: string): void
-  /** 这个地址上、没断开的登录里，访问令牌对得上的那份的凭据编号。它在登记表里还在不在，由调用方接着问。 */
+  /** 角色的全部连接断开或角色删除：绑到它的和只给它留的地址，都 `drop`。返回这些地址。 */
+  dropRole(role: string): string[]
+  /** 这个地址上访问令牌对得上的那份的凭据编号。它还有没有效由登记表判断，调用方接着问。 */
   authenticate(code: string, presented: string): string | null
-  /** 断开的原因；还能用为 null。太久没用是现算的。 */
+  /** 断开的原因；还能用为 null。太久没用是现算的，只在这里算。 */
   endedOf(login: StoredLogin): StoredLogin['ended']
   /** 角色删掉了：绑到它的和只给它留的地址都不能再用。在写入队列里调用。 */
   roleRemoved(role: string): Promise<void>
@@ -169,10 +171,11 @@ function prune(f: RoleLoginsFile, now: number): void {
   f.clients = f.clients.filter(
     (c) => c.last_used_at !== null || Date.parse(c.created_at) + CLIENT_UNUSED_TTL > now,
   )
-  // 满了先清从没批准过的里最早的，都批准过才清最久没用的。
+  // 满了先清从没批准过的里最早的，都批准过才清最久没用的。刚登记的那个（最后一个）不算：清了它就谁也登记不上。
   while (f.clients.length > CLIENTS_MAX) {
-    const unused = f.clients.filter((c) => c.last_used_at === null)
-    const pool = unused.length > 0 ? unused : f.clients
+    const others = f.clients.slice(0, -1)
+    const unused = others.filter((c) => c.last_used_at === null)
+    const pool = unused.length > 0 ? unused : others
     const oldest = pool.reduce((a, b) =>
       (b.last_used_at ?? b.created_at) < (a.last_used_at ?? a.created_at) ? b : a,
     )
@@ -270,28 +273,44 @@ export async function openLoginStore(
       for (const l of data.logins)
         for (const a of l.access)
           if (same(a.sha256, digest) && Date.parse(a.expires_at) > t && l.code === code)
-            if (endedOf(l) === null) found = l.credential_id
+            found = l.credential_id
       return usable(code)?.state === 'bound' ? found : null
     },
     endedOf,
-    issued: (id) => data.logins.some((l) => l.credential_id === id),
-    async revoked(ids) {
-      const gone = data.logins.filter(
-        (l) => ids.includes(l.credential_id) && !keepEnded.has(l.credential_id),
-      )
-      if (gone.length === 0) return
-      // 断开就是地址有变化：批准了还没换的也一起作废，不能断开之后又冒出一份。
-      for (const l of gone) store.drop(l.code)
-      const codes = new Set(gone.map((l) => l.credential_id))
+    dropRole(role) {
+      const codes = data.addresses
+        .filter((a) => a.role === role && a.state !== 'closed')
+        .map((a) => a.code)
+      for (const code of codes) store.drop(code)
+      return codes
+    },
+    stopped(id) {
+      const l = data.logins.find((x) => x.credential_id === id)
+      if (l === undefined) return { since: null }
+      if (endedOf(l) === null) return null
+      const idle = l.ended === null && l.refresh !== null
+      return {
+        since: idle
+          ? new Date(
+              Date.parse((l.refresh as { last_used_at: string }).last_used_at) + REFRESH_IDLE,
+            ).toISOString()
+          : null,
+      }
+    },
+    async revoked(ids, saved) {
+      const cut = data.logins.filter((l) => ids.includes(l.credential_id))
+      // 断开就是地址有变化：批准了还没换的也一起作废，不能断开之后又冒出一份。留着原因的那几份也一样。
+      for (const l of cut) store.drop(l.code)
+      const codes = new Set(cut.map((l) => l.credential_id).filter((id) => !keepEnded.has(id)))
+      if (!saved || codes.size === 0) return
       // 写不成也不要紧：登记表里已经撤销，两边对不上的一律不认，下次启动时再清。
       await store.commit((f) => {
         f.logins = f.logins.filter((l) => !codes.has(l.credential_id))
       })
     },
     async roleRemoved(role) {
-      const codes = data.addresses.filter((a) => a.role === role).map((a) => a.code)
+      const codes = store.dropRole(role)
       if (codes.length === 0) return
-      for (const code of codes) store.drop(code)
       // 写不成也不要紧：角色和凭据都不在了，谁也用不了；下次启动时再关。
       await store.commit((f) => {
         for (const a of f.addresses) {

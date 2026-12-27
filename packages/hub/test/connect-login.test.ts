@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { statSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { roleShowOp } from '@raindown/core'
 import { type LoginFs, openLoginStore, roleLoginsPath } from '../src/connect/store.ts'
+import { hubTokensPath, openTokenStore } from '../src/server/tokens.ts'
 import {
   behindProxy,
   connectRig,
@@ -154,6 +155,8 @@ describe('登录说明与登记', () => {
       'http://localhost.evil.example/cb',
       'https://user@client.example/cb',
       'https://user:pw@client.example/cb',
+      'https:///user:pw@client.example/cb',
+      'https:////client.example/cb',
       'https://client.example/cb#x',
       'https://client.example/cb?code=1',
       'https://client.example/cb?a=1&state=2',
@@ -200,6 +203,31 @@ describe('登录说明与登记', () => {
     const last = await rig.register('last')
     expect(kept()).toEqual([asked.client_id, last])
   })
+
+  test('200 个全都批准过：新来的照样登记得上、开得了申请，清掉的是最久没用的', async () => {
+    const rig = await rigOf()
+    const { code, asked } = await rig.signIn()
+    const at = (i: number) => new Date(rig.now() + i).toISOString()
+    await rig.logins.commit((f) => {
+      for (let i = 1; i < 200; i++) {
+        f.clients.push({
+          client_id: `rdc_${i}`,
+          name: 'x',
+          redirect_uris: [REDIRECT],
+          created_at: at(0),
+          last_used_at: at(i),
+        })
+      }
+    })
+    rig.advance(1000)
+    const fresh = await rig.ask(code)
+    const kept = rig.logins.data.clients.map((c) => c.client_id)
+    expect([kept.length, kept.at(-1), kept.includes(asked.client_id)]).toEqual([
+      200,
+      fresh.client_id,
+      false,
+    ])
+  })
 })
 
 describe('授权请求', () => {
@@ -225,6 +253,7 @@ describe('授权请求', () => {
       ['https 换端口', { redirect_uri: 'https://client.example:444/cb?a=1' }, 'return-address'],
       ['localhost 顶替', { redirect_uri: 'http://localhost:51945/callback' }, 'return-address'],
       ['带用户名', { redirect_uri: 'http://u@127.0.0.1:51945/callback' }, 'return-address'],
+      ['多写斜杠', { redirect_uri: 'https:///u:p@client.example/cb?a=1' }, 'return-address'],
       ['带片段', { redirect_uri: `${REDIRECT}#x` }, 'return-address'],
       ['带 code', { redirect_uri: `${REDIRECT}?code=1` }, 'return-address'],
       ['换掉的地址', { resource: rig.urlOf(other) }, 'address-unavailable'],
@@ -440,12 +469,28 @@ describe('令牌', () => {
       })
       expect([path, r.status, r.headers.get('www-authenticate')]).toEqual([path, 401, null])
     }
+    // 同一个角色的两个地址也不能互换：换平台时两个连接互不相通。
+    const twin = await rig.signIn(await rig.address({ role: a.role }))
+    expect(twin.role).toBe(a.role)
+    expect([await rig.call(twin.access, twin.code), await rig.call(a.access, a.code)]).toEqual([
+      200, 200,
+    ])
+    expect([await rig.call(twin.access, a.code), await rig.call(a.access, twin.code)]).toEqual([
+      401, 401,
+    ])
     // 续期令牌不能当访问令牌用；手填的角色凭据在专用地址上不认。
     expect(await rig.call(a.refresh, a.code)).toBe(401)
     const manual = await rig.principals.issueCredential(a.role, {})
     if (!manual.ok) throw new Error(manual.error.message)
     expect(await rig.call(manual.data.secret, null)).toBe(200)
+    const used = () =>
+      rig.tokens.list().find((t) => t.id === manual.data.credential.id)?.last_used_at
+    const before = used()
+    rig.advance(1000)
     expect(await rig.call(manual.data.secret, a.code)).toBe(401)
+    // 没放行的不算来过。
+    expect(used()).toBe(before)
+    rig.advance(-1000)
     expect(await rig.call(USER_TOKEN, a.code)).toBe(403)
     rig.advance(HOUR + 59_000)
     expect(await rig.call(a.access, a.code)).toBe(200)
@@ -547,6 +592,115 @@ describe('令牌', () => {
     const cut = await again.service.disconnectAll(a.role)
     expect(cut.ok && cut.data.revoked).toEqual([a.credential])
     expect(again.service.logins(a.role)).toEqual([])
+  })
+
+  test('令牌的角色要和地址绑定的角色一致', async () => {
+    const rig = await rigOf()
+    const a = await rig.signIn()
+    const b = await rig.signIn()
+    await rig.logins.commit((f) => {
+      for (const x of f.addresses) if (x.code === a.code) x.role = b.role
+    })
+    expect(await rig.call(a.access, a.code)).toBe(401)
+    expect(errorOf(await rig.refresh(a.asked, a.refresh))).toEqual([400, 'invalid_grant'])
+  })
+
+  test('旧的续期令牌再来，连带断开：没走完的申请、批准了没换的都作废', async () => {
+    const rig = await rigOf()
+    const a = await rig.signIn()
+    expect((await rig.refresh(a.asked, a.refresh)).status).toBe(200)
+    const going = await rig.ask(a.code)
+    const { grant } = await rig.approve(going, EXISTING)
+    const waiting = await rig.ask(a.code)
+    expect(errorOf(await rig.refresh(a.asked, a.refresh))).toEqual([400, 'invalid_grant'])
+    expect(rig.service.request(waiting.id, SESSION)).toBeNull()
+    expect(errorOf(await rig.redeem(going, grant))).toEqual([400, 'invalid_grant'])
+    expect(rig.service.logins(a.role).map((l) => l.ended)).toEqual(['reused'])
+  })
+
+  test('90 天一到、还没收拾：列表、有效数、调用、续期说的都一样；开始重新登录后，收拾也不会把它弄没', async () => {
+    const rig = await rigOf()
+    const a = await rig.signIn()
+    const state = async () => {
+      const shown = await rig.principals.show(a.role)
+      if (!shown.ok) throw new Error(shown.error.message)
+      const listed = await rig.principals.list()
+      return {
+        ended: rig.service.logins(a.role).map((l) => l.ended),
+        active: [
+          shown.data.role.active_credentials,
+          listed.ok ? listed.data.roles[0]?.active_credentials : null,
+          rig.tokens.active(a.credential) === null ? 0 : 1,
+        ],
+        since: shown.data.credentials[0]?.revoked_at,
+      }
+    }
+    expect(await state()).toEqual({ ended: [null], active: [1, 1, 1], since: null })
+    const expiry = new Date(rig.now() + 90 * DAY).toISOString()
+    rig.advance(90 * DAY)
+    const over = { ended: ['expired'], active: [0, 0, 0], since: expiry }
+    expect(await state()).toEqual(over as never)
+    expect(await rig.call(a.access, a.code)).toBe(401)
+    // 不经收拾，直接拿它来续。
+    expect(errorOf(await rig.refresh(a.asked, a.refresh))).toEqual([400, 'invalid_grant'])
+    expect((await state()).active).toEqual([0, 0, 0])
+
+    const b = await rig.signIn()
+    rig.advance(90 * DAY)
+    const back = await rig.ask(b.code)
+    await rig.backend.sweep()
+    const { grant } = await rig.approve(back, EXISTING)
+    expect((await rig.redeem(back, grant)).status).toBe(200)
+    expect(rig.service.logins(b.role).map((l) => l.ended)).toEqual([null])
+  })
+
+  test('撤销过的、被重新登录换掉的再撤一次：仍然没有文件位置，不去删文件', async () => {
+    const rig = await rigOf()
+    const a = await rig.signIn()
+    const fresh = await rig.signIn(a.code)
+    const none = { path: null, removed: true }
+    for (const id of [a.credential, fresh.credential, fresh.credential]) {
+      const r = await rig.principals.revokeCredential(id)
+      expect(r.ok && r.data.credential_file).toEqual(none)
+      const t = await rig.principals.revokeToken(id)
+      expect(t.ok && t.data.credential_file).toEqual(none)
+    }
+    const shown = await rig.principals.show(a.role)
+    expect(shown.ok && shown.data.credentials.map((c) => c.file)).toEqual([null, null])
+  })
+
+  test('令牌表丢了再启动：登录的凭据不算有效、没有文件位置，收拾时撤销并记一条；手填的一点不变', async () => {
+    const first = await rigOf()
+    const a = await first.signIn()
+    const manual = await first.principals.issueCredential(a.role, {})
+    if (!manual.ok) throw new Error(manual.error.message)
+    await first.close()
+    unlinkSync(roleLoginsPath(first.home))
+    const rig = await rigOf({ home: first.home, now: first.now() })
+    const shown = async () => {
+      const r = await rig.principals.show(a.role)
+      if (!r.ok) throw new Error(r.error.message)
+      return {
+        active: r.data.role.active_credentials,
+        files: r.data.credentials.map((c) => c.file !== null),
+      }
+    }
+    expect(await shown()).toEqual({ active: 1, files: [false, true] })
+    const stored = () =>
+      (
+        JSON.parse(readFileSync(hubTokensPath(rig.home), 'utf8')) as {
+          tokens: { id: string; revoked_at: string | null; login?: boolean }[]
+        }
+      ).tokens.map((t) => [t.id, t.revoked_at === null, t.login])
+    const kept = [manual.data.credential.id, true, undefined]
+    expect(stored()).toEqual([[a.credential, true, true], kept])
+    await rig.backend.sweep()
+    expect(stored()).toEqual([[a.credential, false, true], kept])
+    expect(rig.logs.filter((l) => l.includes(a.credential)).length).toBe(1)
+    await rig.backend.sweep()
+    expect(rig.logs.filter((l) => l.includes(a.credential)).length).toBe(1)
+    expect(await shown()).toEqual({ active: 1, files: [false, true] })
+    expect(await rig.call(manual.data.secret, null)).toBe(200)
   })
 
   test('90 天没用：续不了，页面写太久没用；定时收拾后登记也撤销', async () => {
@@ -654,6 +808,71 @@ describe('写不下去的时候', () => {
     expect(errorOf(await rig.refresh(old.asked, old.refresh))).toEqual([500, 'server_error'])
     login.flag.on = false
     expect((await rig.refresh(old.asked, old.refresh)).status).toBe(200)
+  })
+
+  test('重新登录成了、旧的没清掉：同一个地址只列新的一条，旧令牌再来也改不了它', async () => {
+    // 换令牌要写两次令牌表：第一次加上新的，第二次清掉旧的。让第二次写不成。
+    let left = Number.POSITIVE_INFINITY
+    const real = await import('node:fs/promises')
+    const rig = await rigOf({
+      loginFs: {
+        rename: async (from, to) => {
+          if (left-- <= 0) throw new Error('盘满了')
+          await real.rename(from, to)
+        },
+      },
+    })
+    const swap = async (code: string) => {
+      const asked = await rig.ask(code)
+      const { grant } = await rig.approve(asked, EXISTING)
+      left = 1
+      expect((await rig.redeem(asked, grant)).status).toBe(200)
+      left = Number.POSITIVE_INFINITY
+    }
+    // 旧的早先因为重复使用断开过。
+    const a = await rig.signIn()
+    await rig.redeem(a.asked, a.grant)
+    expect(rig.service.logins(a.role).map((l) => l.ended)).toEqual(['reused'])
+    await swap(a.code)
+    expect(rig.logins.data.logins.length).toBe(2)
+    expect(rig.service.logins(a.role).map((l) => l.ended)).toEqual([null])
+    // 旧的本来有效：换掉之后，拿它用过的令牌来，不改写任何东西。
+    const b = await rig.signIn()
+    expect((await rig.refresh(b.asked, b.refresh)).status).toBe(200)
+    await swap(b.code)
+    const now = rig.service.logins(b.role)
+    expect(errorOf(await rig.refresh(b.asked, b.refresh))).toEqual([400, 'invalid_grant'])
+    expect(errorOf(await rig.redeem(b.asked, b.grant))).toEqual([400, 'invalid_grant'])
+    const rows = rig.logins.data.logins.filter((l) => l.code === b.code)
+    expect(rows.map((l) => l.ended)).toEqual([null, null])
+    expect(rig.service.logins(b.role)).toEqual(now)
+    expect(now.map((l) => l.ended)).toEqual([null])
+  })
+
+  test('撤销没能写进登记表：当场一样不能用，没走完的登录也一样作废', async () => {
+    const token = failing()
+    const rig = await rigOf({ tokenFs: token.fs })
+    const a = await rig.signIn()
+    const waiting = await rig.ask(a.code)
+    token.flag.on = true
+    const r = await rig.principals.revokeCredential(a.credential)
+    expect(!r.ok && r.error.code).toBe('hub_tokens_write_failed')
+    token.flag.on = false
+    expect(await rig.call(a.access, a.code)).toBe(401)
+    expect(rig.service.request(waiting.id, SESSION)).toBeNull()
+    expect(rig.service.logins(a.role)).toEqual([])
+  })
+
+  test('登录签发的标记只能在角色凭据上，写在别处就拒绝启动', async () => {
+    const rig = await rigOf()
+    await rig.signIn()
+    await rig.close()
+    const path = hubTokensPath(rig.home)
+    const file = JSON.parse(readFileSync(path, 'utf8'))
+    const { role: _role, ...plain } = file.tokens[0]
+    writeFileSync(path, JSON.stringify({ ...file, tokens: [{ ...plain, actor: 'demo' }] }))
+    const r = await openTokenStore(rig.home)
+    expect(!r.ok && r.error.message).toContain('标着登录签发')
   })
 
   test('批准时地址没写成：刚建的角色删掉，申请还在，可以再点', async () => {

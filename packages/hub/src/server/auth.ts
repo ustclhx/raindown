@@ -248,13 +248,11 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
     const isUser =
       timingSafeEqual(digest(presented), expected) && token !== undefined && token !== ''
     // 各种 token 都检查，避免按 token 种类出现时间差。
-    const known = tokens?.authenticate(presented) ?? null
     const code = connectCodeOf(c)
-    // 专用地址上的角色只有登录签发的这一种；手填的角色凭据在这里等于不认识。
-    const bound =
-      code === undefined
-        ? known
-        : (options.connect?.(code, presented) ?? (known?.role ? null : known))
+    // 专用地址上的角色只有登录签发的这一种；手填的角色凭据在这里等于不认识，也不算来过。
+    const known =
+      tokens?.authenticate(presented, (who) => code === undefined || who.role === undefined) ?? null
+    const bound = code === undefined ? known : (options.connect?.(code, presented) ?? known)
     if (!isUser && !bound) return errorResponse(c, 'unauthorized', '未授权')
 
     const currentActor = c.req.header(HEADERS.actor)?.trim()

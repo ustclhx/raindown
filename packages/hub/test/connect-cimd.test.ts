@@ -51,6 +51,14 @@ const json =
     r.end(typeof body === 'string' ? body : JSON.stringify(body))
   }
 
+/** 正文是一份合格的文档，只有状态码不对。 */
+const withStatus =
+  (status: number, headers: Record<string, string> = {}): RequestListener =>
+  (_q, r) => {
+    r.writeHead(status, { 'Content-Type': 'application/json', ...headers })
+    r.end(JSON.stringify(doc()))
+  }
+
 /** 探测用的域名总是公网；其余按给的答。连接时的那次解析照常做完核对，然后才接到本机的接收端上。 */
 function cimdAt(port: number, found: Address[] = [PUBLIC], o: CimdOptions = {}) {
   const asked: string[] = []
@@ -219,6 +227,8 @@ test('文档不合格：跳转、不是 200、不是 JSON、编号对不上、�
         r.end()
       },
     ],
+    ['跳转，正文合格', withStatus(302, { Location: 'https://client.example/other' })],
+    ['201，正文合格', withStatus(201)],
     ['404', (_q, r) => void r.writeHead(404).end()],
     ['网页', (_q, r) => void r.writeHead(200, { 'Content-Type': 'text/html' }).end('<p>')],
     ['坏 JSON', json('{"client_id":')],
@@ -298,6 +308,30 @@ test('开着代理：公网域名解析成保留地址，就不声明支持，�
   expect(await cimd.fetch(ID)).toEqual({ ok: false, reason: 'unreachable' })
   expect(await cimd.available()).toBe(false)
   expect(connections()).toBe(0)
+})
+
+test('探测的解析一直不返回：到时间就当不可用；同时来的只解析一次，之后晚到的结果不算', async () => {
+  let asked = 0
+  let answer: (found: Address[]) => void = () => {}
+  const cimd = createCimd({
+    timeoutMs: 50,
+    resolve: () => {
+      asked++
+      return new Promise((r) => {
+        answer = r
+      })
+    },
+  })
+  const all = await Promise.race([
+    Promise.all([cimd.available(), cimd.available(), cimd.fetch(ID)]),
+    new Promise((r) => setTimeout(r, 2000, '没有返回')),
+  ])
+  expect(all).toEqual([false, false, { ok: false, reason: 'unreachable' }])
+  expect(asked).toBe(1)
+  answer([PUBLIC])
+  await Promise.resolve()
+  expect(await cimd.available()).toBe(false)
+  expect(asked).toBe(1)
 })
 
 test('合格的按缓存头留着，最短 5 分钟、最长 24 小时；不合格的不留', async () => {

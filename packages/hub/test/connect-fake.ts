@@ -1,4 +1,5 @@
 import { type AffectedTasksView, fail, ok, type Result } from '@raindown/core'
+import { redirectAllowed, returnTo } from '../src/connect/redirect.ts'
 import type {
   ConnectAddressView,
   ConnectRequestView,
@@ -21,6 +22,7 @@ const GRANT_TTL = MINUTE
 const ISSUER = 'http://127.0.0.1:8123'
 const OPEN_MAX = 20
 const REQUESTS_PER_ADDRESS = 5
+const LOGIN_IDLE = 90 * 24 * 60 * MINUTE
 const WRONG_MAX = 5
 const WRONG_WINDOW = 10 * MINUTE
 
@@ -189,6 +191,10 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
   const backTo = (r: FakeRequest, query: Record<string, string>): string =>
     `${r.return_to?.local === false ? 'https' : 'http'}://${r.return_to?.host}/callback?${new URLSearchParams({ ...query, state: 'demo', iss: ISSUER })}`
 
+  /** 假的不会续期，所以从接上那时算起。 */
+  const endedOf = (l: LoginView): LoginView['ended'] =>
+    l.ended ?? (Date.parse(l.connected_at) + LOGIN_IDLE <= now ? 'expired' : null)
+
   const nextCode = (): string => {
     serial += 1
     // 末四位用 2–9 写序号，取自同样的 31 个字符。
@@ -341,7 +347,7 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
         logins.delete(role)
         manual.delete(role)
         for (const a of addresses.values()) {
-          if (a.state === 'bound' && a.role === role) dropPending(a.code)
+          if (a.state !== 'closed' && a.role === role) dropPending(a.code)
         }
         return ok({
           role,
@@ -351,7 +357,7 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
         })
       }),
 
-    logins: (role) => (logins.get(role) ?? []).map((l) => ({ ...l })),
+    logins: (role) => (logins.get(role) ?? []).map((l) => ({ ...l, ended: endedOf(l) })),
   }
 
   /** 客户端那一头：发起一张申请，地址不能用时抛错（真实的登录后端会跳到出错页）。 */
@@ -364,8 +370,12 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
       /** 给了就是核对码方式。 */
       user_code?: string
       return_to?: { host: string; local: boolean }
+      /** 给了就按它核对写法，并由它得出 `return_to`。 */
+      redirect_uri?: string
     } = {},
   ): FakeAsked => {
+    const redirect = init.redirect_uri
+    if (redirect !== undefined && !redirectAllowed(redirect)) throw new Error('回跳地址不合规矩')
     if (usable(code) === null) throw new Error(`地址 ${code} 不能用了`)
     const waiting = live().filter((r) => r.code === code)
     if (waiting.length >= REQUESTS_PER_ADDRESS) requests.delete((waiting[0] as FakeRequest).id)
@@ -386,7 +396,11 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
       client: { name: init.name ?? 'Demo Client', verified_host: init.verified_host ?? null },
       return_to:
         init.user_code === undefined
-          ? (init.return_to ?? { host: '127.0.0.1:51945', local: true })
+          ? (init.return_to ??
+            (redirect === undefined ? undefined : returnTo(redirect)) ?? {
+              host: '127.0.0.1:51945',
+              local: true,
+            })
           : null,
       user_code: init.user_code ?? null,
       session: null,
@@ -436,7 +450,10 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
         }
         const before = used.get(key)
         const login = before && before.expires > now ? loginOf(before.credential_id) : undefined
-        if (login) login.ended = 'reused'
+        if (login && endedOf(login) === null) {
+          login.ended = 'reused'
+          dropPending(login.code)
+        }
         return no('invalid_grant')
       }
       if (!byDevice) grants.delete(key)

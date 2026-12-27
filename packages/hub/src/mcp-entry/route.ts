@@ -141,10 +141,11 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
       // 第 3 步：信封。
       let ignore = false
       const request = JSONRPCRequestSchema.safeParse(body)
-      const modern = checkModern(c, body as Record<string, unknown>)
+      const modern = checkModern(c, body as Record<string, unknown>, !request.success)
       if (!request.success) {
         const notification = JSONRPCNotificationSchema.safeParse(body)
         if (!notification.success) return err(c, 'invalid_arguments', TEXT.notMessage)
+        if (modern?.ok === false) return rpcError(c, undefined, modern.error)
         // 不处理的通知照规范回 202 空体（仍要先过下面的角色复核）。
         ignore = modern !== null || !HANDLED_NOTIFICATIONS.has(notification.data.method)
       } else if (modern !== null) {
@@ -183,7 +184,7 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
           fetch: internalFetch ? (r: Request) => internalFetch(r, appFetch) : appFetch,
         },
       } as const
-      if (modern?.ok && request.success) {
+      if (modern?.ok && modern.call && request.success) {
         const result = await serveModern(modern.call, session)
         const names = (result as { tools?: { name: string }[] }).tools?.map((t) => t.name)
         if (names) traceOf(c).tool_names = names

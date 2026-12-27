@@ -16,6 +16,8 @@ import { DAY, MINUTE } from './store.ts'
 const PROBE_HOST = 'modelcontextprotocol.io'
 const VERDICT_TTL = 10 * MINUTE
 const FETCH_TIMEOUT_MS = 5000
+/** 登录说明要等这次探测：解析挂住时按不可用答，客户端还能改用动态登记。 */
+const PROBE_TIMEOUT_MS = 2000
 const BODY_MAX = 5 * 1024
 const CACHE_ENTRIES = 32
 
@@ -156,10 +158,23 @@ export function createCimd(o: CimdOptions = {}): Cimd {
   let verdict: { ok: boolean; until: number } | null = null
   const cache = new Map<string, { doc: ClientDocument; until: number }>()
 
-  const judge = async (): Promise<boolean> => {
-    const ok = await resolve(PROBE_HOST).then(allPublic, () => false)
+  const probe = async (): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<false>((r) => {
+      timer = setTimeout(r, Math.min(PROBE_TIMEOUT_MS, o.timeoutMs ?? PROBE_TIMEOUT_MS), false)
+    })
+    const ok = await Promise.race([resolve(PROBE_HOST).then(allPublic, () => false), late])
+    clearTimeout(timer)
     verdict = { ok, until: now() + VERDICT_TTL }
     return ok
+  }
+  /** 同时来的共用一次探测。 */
+  let probing: Promise<boolean> | null = null
+  const judge = (): Promise<boolean> => {
+    probing ??= probe().finally(() => {
+      probing = null
+    })
+    return probing
   }
   const available = async () =>
     verdict !== null && verdict.until > now() ? verdict.ok : await judge()

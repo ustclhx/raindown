@@ -60,11 +60,12 @@ function headerName(raw: string | undefined): string | null {
   }
 }
 
-/** 不是新版的请求返回 null，照旧版处理；是新版就核对完再给出要做的事。 */
+/** 不是新版的请求返回 null，照旧版处理；是新版就核对完再给出要做的事。通知只核对版本和方法，没有要做的事。 */
 export function checkModern(
   c: Context,
   body: Record<string, unknown>,
-): { ok: true; call: ModernCall } | { ok: false; error: RpcFailure } | null {
+  notification: boolean,
+): { ok: true; call: ModernCall | null } | { ok: false; error: RpcFailure } | null {
   const no = (error: RpcFailure) => ({ ok: false as const, error })
   const header = c.req.header('mcp-protocol-version')
   const params = isObject(body.params) ? body.params : {}
@@ -79,6 +80,7 @@ export function checkModern(
   }
   const { method } = body
   if (header !== MODERN_VERSION || c.req.header('mcp-method') !== method) return no(HEADER_MISMATCH)
+  if (notification) return { ok: true, call: null }
   if (method === 'tools/call') {
     if (typeof params.name !== 'string') return no(BAD_PARAMS)
     if (headerName(c.req.header('mcp-name')) !== params.name) return no(HEADER_MISMATCH)
@@ -86,6 +88,8 @@ export function checkModern(
   if (method !== 'server/discover' && method !== 'tools/list' && method !== 'tools/call') {
     return no(NO_METHOD)
   }
+  // 只有调工具才有名字；别的方法带了，就是头和正文说的不是一件事。
+  if (method !== 'tools/call' && c.req.header('mcp-name') !== undefined) return no(HEADER_MISMATCH)
   const client = meta[`${META}clientInfo`]
   if (!isObject(meta[`${META}clientCapabilities`])) return no(BAD_PARAMS)
   if (client !== undefined && (!isObject(client) || typeof client.name !== 'string')) {
