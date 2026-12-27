@@ -50,4 +50,4 @@ export function handleRoleMcpHttp(request: Request, opts: RoleMcpHttpOptions): P
   const { parsedBody, ...rest } = opts
   return serveMcpHttp(createRoleMcpServer(rest), request, parsedBody)
 }
-export type { NetworkChannel } from '@raindown/core'
+export { MCP_MODERN_SPEC_VERSION, type NetworkChannel } from '@raindown/core'

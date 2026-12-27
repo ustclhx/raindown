@@ -61,6 +61,8 @@ export interface PrincipalServiceDeps {
   recentWakes?: (id: string) => WakeRecentRecord[]
   /** 角色文件经官方入口写成之后（加、改、删）：自动化的定时规则立即重新核对（第 4 节）。 */
   onWritten?: () => void
+  /** 角色文件删掉之后：绑到它的专用地址不能再用，没走完的登录一起清掉（add-bot-connect D1）。在写入队列里调用。 */
+  onRemoved?: (id: string) => Promise<void>
 }
 
 export interface PrincipalService {
@@ -77,6 +79,11 @@ export interface PrincipalService {
     id: string,
     req: IssueRoleCredentialRequest,
   ): Promise<Result<IssueRoleCredentialData>>
+  /**
+   * 此刻能不能给这个角色签发凭据（D2、D3 第 1 步）：现读角色文件，存在、合法，类别与能不能读外部内容和依据一致。
+   * 手填的和登录签发的用同一个判断；在写入队列里调用。
+   */
+  issuable(id: string): Promise<Result<Principal>>
   revokeCredential(id: string): Promise<Result<RevokeRoleCredentialData>>
   /**
    * 撤销一条登记记录并给角色凭据算出受影响的任务（D3 的同一个撤销过程）：`hub token revoke` 与
@@ -178,7 +185,8 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
     ...(t.note === undefined ? {} : { note: t.note }),
     last_used_at: t.last_used_at,
     revoked_at: t.revoked_at,
-    file: t.revoked_at === null ? tokens.credentialPath(t.id) : null,
+    // 登录签发的没有文件（add-bot-connect D7）。
+    file: t.revoked_at === null && !tokens.loginIssued(t.id) ? tokens.credentialPath(t.id) : null,
   })
 
   const lastUsedAt = (id: string): string | null => {
@@ -397,47 +405,54 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
             { files_not_removed: left },
           )
         }
+        await deps.onRemoved?.(id)
         return ok({ id, revoked: active, files_not_removed: left, affected: list })
       })
     },
 
     revokeToken,
 
+    async issuable(id) {
+      const read = await readPrincipal(home, id)
+      if (read.state === 'absent') return notFound(id)
+      if (read.state === 'invalid') {
+        return fail(
+          'failure',
+          'invalid_role',
+          `角色 ${id} 的文件有问题，凭据未签发；请先改好角色文件`,
+          { problems: read.problems },
+        )
+      }
+      const { kind, reads_external } = read.principal
+      const fixed = evidence(id)
+      if (fixed !== null && fixed.kind !== kind) {
+        return fail(
+          'failure',
+          'role_kind_immutable',
+          `角色 ${id} 以前按"${KIND_TEXT[fixed.kind]}"签发过凭据或用凭据写过记录，现在文件里是"${KIND_TEXT[kind]}"，凭据未签发；请把角色文件的类别改回去，或换一个新标识`,
+        )
+      }
+      // 能不能读外部内容从第一次签发起固定（add-observations-and-triage D11）：手改后重签不行。
+      if (fixed !== null && fixed.reads_external !== reads_external) {
+        return fail(
+          'failure',
+          'invalid_role',
+          `角色 ${id} 的文件里"能不能读外部内容"与第一次签发凭据时不一样，凭据未签发。${READS_EXTERNAL_FIXED_MESSAGE}`,
+          { problems: [{ path: 'reads_external', message: READS_EXTERNAL_FIXED_MESSAGE }] },
+        )
+      }
+      return ok(read.principal)
+    },
+
     issueCredential(id, req) {
       return tokens.exclusive(async (tx) => {
-        // 第 1 步：现读角色文件，核对存在、合法，类别与已有依据一致。
-        const read = await readPrincipal(home, id)
-        if (read.state === 'absent') return notFound(id)
-        if (read.state === 'invalid') {
-          return fail(
-            'failure',
-            'invalid_role',
-            `角色 ${id} 的文件有问题，凭据未签发；请先改好角色文件`,
-            { problems: read.problems },
-          )
-        }
-        const { kind, reads_external } = read.principal
-        const fixed = evidence(id)
-        if (fixed !== null && fixed.kind !== kind) {
-          return fail(
-            'failure',
-            'role_kind_immutable',
-            `角色 ${id} 以前按"${KIND_TEXT[fixed.kind]}"签发过凭据或用凭据写过记录，现在文件里是"${KIND_TEXT[kind]}"，凭据未签发；请把角色文件的类别改回去，或换一个新标识`,
-          )
-        }
-        // 能不能读外部内容从第一次签发起固定（add-observations-and-triage D11）：手改后重签不行。
-        if (fixed !== null && fixed.reads_external !== reads_external) {
-          return fail(
-            'failure',
-            'invalid_role',
-            `角色 ${id} 的文件里"能不能读外部内容"与第一次签发凭据时不一样，凭据未签发。${READS_EXTERNAL_FIXED_MESSAGE}`,
-            { problems: [{ path: 'reads_external', message: READS_EXTERNAL_FIXED_MESSAGE }] },
-          )
-        }
+        // 第 1 步。
+        const role = await service.issuable(id)
+        if (!role.ok) return role
         const issued = await tx.issueRole({
           role: id,
-          kind,
-          reads_external,
+          kind: role.data.kind,
+          reads_external: role.data.reads_external,
           ...(req.note === undefined ? {} : { note: req.note }),
         })
         if (!issued.ok) return issued
@@ -454,13 +469,14 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
       if (!record?.role) {
         return fail('failure', 'not_found', `没有这份角色凭据：${credentialId}`)
       }
+      const login = tokens.loginIssued(credentialId)
       const revoked = await revokeToken(credentialId)
       if (!revoked.ok) return revoked
       return ok({
         credential: credentialView(revoked.data.token),
         role: record.role.id,
         credential_file: revoked.data.credential_file ?? {
-          path: tokens.credentialPath(credentialId),
+          path: login ? null : tokens.credentialPath(credentialId),
           removed: true,
         },
         affected: revoked.data.affected ?? [],

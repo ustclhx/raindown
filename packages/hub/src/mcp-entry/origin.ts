@@ -5,6 +5,8 @@ import type { McpEntryDeps, McpEntryTrace } from './types.ts'
 
 /** 网络入口的路径（与 `ENDPOINTS.mcp.path` 相同，`test/mcp-entry.test.ts` 核对）。 */
 export const MCP_ENTRY_PATH = '/v1/mcp'
+/** 登录接入的专用地址（与 `ENDPOINTS['mcp-connect'].path` 相同，同一处核对）。 */
+export const MCP_CONNECT_PATH = '/v1/mcp/:code'
 
 /**
  * 服务端看到的连接端口：Bun 下由 `server.requestIP` 给出，Node 下取套接字的对端端口。

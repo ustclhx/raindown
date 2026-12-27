@@ -31,7 +31,8 @@ import { z } from 'zod'
  * 身份是 `role:<角色>`；接入密钥只有 `source`（签发时的数据源快照），身份是 `key:<编号>`。
  *
  * - 登记表只存编号、身份、类别、代交标记、时间、摘要与备注，不存明文；备注是自由文本，写进去之前遮蔽疑似密钥；普通令牌（以前给节点签发的）不再签发，旧记录照读，能列出、能撤销；
- *   角色凭据的明文另存在数据目录 `state/credentials/<编号>.token` 里，供本机工具配置引用；
+ *   角色凭据的明文另存在数据目录 `state/credentials/<编号>.token` 里，供本机工具配置引用；登录签发的（add-bot-connect
+ *   D7）没有明文：这里只登记"这份还在不在"，摘要是丢弃了的随机数的，令牌在 `connect/store.ts` 那份文件里；
  * - 校验时对**每一条**记录做常数时间比较，不提前退出；
  * - 写登记表、角色文件与凭据文件的操作都排在同一条写入队列里串行执行（`exclusive`），定时刷新最近使用时间
  *   也走这条队列，不会把已撤销的记录写回成有效；
@@ -102,7 +103,15 @@ export interface BoundTokenLookup {
 /** 撤销的结果：记录与（角色凭据的）凭据文件删没删掉。 */
 export interface RevokeOutcome {
   token: HubTokenView
-  credential_file?: { path: string; removed: boolean }
+  /** 登录签发的没有文件，`path` 为 null。 */
+  credential_file?: { path: string | null; removed: boolean }
+}
+
+/** 登录签发的凭据记在另一份文件里（add-bot-connect D7）："是不是登录签发的"只问它。 */
+export interface LoginRecords {
+  issued(id: string): boolean
+  /** 这几份已经撤销并落盘，随后清掉它们的令牌和没走完的登录；在写入队列里调用。 */
+  revoked(ids: readonly string[]): Promise<void>
 }
 
 /** 队列内的操作：只能在 `exclusive` 的回调里用，自身不再排队。 */
@@ -130,6 +139,20 @@ export interface TokenTx {
    * `stopIfUnsaved` 时登记表落盘失败就不删凭据文件（删除角色按 D2 的次序停止）。
    */
   revoke(ids: readonly string[], opts?: { stopIfUnsaved?: boolean }): Promise<RevokeBatch>
+  /** 登录后端用：登记表里没有的新编号，令牌表要先用它落盘。 */
+  freshId(): string
+  /**
+   * 登录后端用（add-bot-connect D7 第 3 步）：加上一份登录签发的凭据，同时撤销同一地址旧的那几份，登记表只写一次。
+   * 写不成返回 false，登记表和内存都不变。
+   */
+  swapLogin(req: {
+    id: string
+    role: string
+    kind: PrincipalKind
+    reads_external: boolean
+    note: string
+    revoke: readonly string[]
+  }): Promise<boolean>
 }
 
 /** 签发成功的结果：公开视图、凭据文件位置与仅这一次的明文。 */
@@ -158,8 +181,12 @@ export interface HubTokenStore extends BoundTokenLookup {
    * 缺字段按否。从没签发过为 null。D2 的类别依据与 add-observations-and-triage D12 的外读依据之一。
    */
   issuedEvidence(roleId: string): { kind: PrincipalKind; reads_external: boolean } | null
-  /** 角色凭据文件的位置。 */
+  /** 角色凭据文件的位置；登录签发的没有文件，先用 `loginIssued` 问。 */
   credentialPath(id: string): string
+  /** 这份是不是登录签发的（add-bot-connect D7）。 */
+  loginIssued(id: string): boolean
+  /** 登录令牌对上之后，按编号取仍有效的记录，并记一次使用；撤销了或没有返回 null。 */
+  use(id: string): BoundIdentity | null
   /** 在同一条写入队列里执行（D2、D3）：角色文件的增删改与凭据的撤销都在这里串行。 */
   exclusive<T>(fn: (tx: TokenTx) => Promise<T>): Promise<T>
   /** 把最近使用时间写盘并停止定时器。 */
@@ -172,6 +199,8 @@ export interface TokenStoreOptions {
   flushMs?: number
   /** 写登记表与凭据文件用的文件操作；测试替身用它让某一步失败或停在某一步（模拟停机）。 */
   fs?: Partial<TokenFs>
+  /** 登录签发的凭据；不提供就是一份都没有。 */
+  logins?: LoginRecords
 }
 
 /** 登记表与凭据文件的写入用到的文件操作。 */
@@ -210,7 +239,11 @@ const REAL_FS: TokenFs = { writeFile, open, rename, chmod, unlink }
  * 先写 0600 临时文件再原子改名，最后再 chmod 一次（防止既有文件权限过宽）。改名成功就算落盘：
  * 之后的 chmod 失败不报错（新文件本来就按 0600 创建），否则调用方会把已落盘的内容当成没写进去。
  */
-async function writeAtomic(fs: TokenFs, path: string, content: string): Promise<void> {
+export async function writeAtomic(
+  fs: Pick<TokenFs, 'writeFile' | 'rename' | 'chmod' | 'unlink'>,
+  path: string,
+  content: string,
+): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   const tmp = `${path}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
   try {
@@ -337,6 +370,7 @@ export async function openTokenStore(
   const now = opts.now ?? Date.now
   const fs: TokenFs = { ...REAL_FS, ...opts.fs }
   const iso = () => new Date(now()).toISOString()
+  const loginIssued = (id: string) => opts.logins?.issued(id) === true
   const read = await readTokenRegistry(home)
   if (!read.ok) return read
   const records0 = read.data
@@ -400,6 +434,10 @@ export async function openTokenStore(
         outcomes.push({ token: view(r) })
         continue
       }
+      if (loginIssued(r.id)) {
+        outcomes.push({ token: view(r), credential_file: { path: null, removed: true } })
+        continue
+      }
       const file = credentialFilePath(home, r.id)
       let removed = true
       try {
@@ -409,6 +447,8 @@ export async function openTokenStore(
       }
       outcomes.push({ token: view(r), credential_file: { path: file, removed } })
     }
+    // 没落盘的重启后可能恢复，令牌也留着，好让重试时仍认得它是登录签发的。
+    if (saved) await opts.logins?.revoked(found.map((r) => r.id).filter(loginIssued))
     return { saved, outcomes }
   }
 
@@ -527,6 +567,45 @@ export async function openTokenStore(
       markRevoked(found)
       return finishRevoke(found, o.stopIfUnsaved === true)
     },
+
+    freshId,
+
+    async swapLogin(req) {
+      const at = iso()
+      const old = new Set(req.revoke)
+      const next: TokenRecord[] = [
+        ...records.map((r) =>
+          old.has(r.id) && r.revoked_at === null ? { ...r, revoked_at: at } : r,
+        ),
+        {
+          id: req.id,
+          actor: roleActor(req.role),
+          // 生成后即丢弃：这份登记自己不能拿来认证。
+          sha256: sha256Hex(randomBytes(32).toString('hex')),
+          issued_at: at,
+          ...cleanNote(req.note),
+          last_used_at: null,
+          revoked_at: null,
+          role: {
+            id: req.role,
+            kind: req.kind,
+            delegate: req.kind === 'human',
+            ...(req.reads_external ? { reads_external: true } : {}),
+          },
+        },
+      ]
+      try {
+        await writeNow(next)
+      } catch {
+        return false
+      }
+      // 写的时候别处可能撤销了某一份：那是改在原对象上的，换过去时带上。
+      records = next.map((r) => {
+        const live = records.find((x) => x.id === r.id)
+        return live && live.revoked_at !== null ? live : r
+      })
+      return true
+    },
   }
 
   const identity = (r: TokenRecord): BoundIdentity => ({
@@ -540,6 +619,16 @@ export async function openTokenStore(
     active(id) {
       const r = records.find((x) => x.id === id)
       return r && r.revoked_at === null ? identity(r) : null
+    },
+
+    loginIssued,
+
+    use(id) {
+      const r = records.find((x) => x.id === id)
+      if (!r || r.revoked_at !== null) return null
+      r.last_used_at = iso()
+      scheduleFlush()
+      return identity(r)
     },
 
     authenticate(presented) {

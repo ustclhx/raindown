@@ -197,8 +197,8 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `events`<br>`GET /v1/events` | `200` | `200` | `200` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `mcp`<br>`POST /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
 | `mcp-stream`<br>`GET /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `405 method_not_allowed` | `403 forbidden` | `401 unauthorized` |
-| `mcp-connect`<br>`POST /v1/mcp/:code` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` |
-| `mcp-connect-stream`<br>`GET /v1/mcp/:code` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` | `404 connect_address_invalid` |
+| `mcp-connect`<br>`POST /v1/mcp/:code` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` | `403 forbidden` | `401 unauthorized` |
+| `mcp-connect-stream`<br>`GET /v1/mcp/:code` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` | `403 forbidden` | `401 unauthorized` |
 | `data-put`<br>`POST /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `200` | `200` | `401 unauthorized` |
 | `data-query`<br>`GET /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
 | `sources-list`<br>`GET /v1/sources` | `200` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
