@@ -4,12 +4,12 @@ import { type EventInput, openLedger } from '../src/index.ts'
 import { scrubPayload } from '../src/ledger/scrub.ts'
 import { UNOPENED } from '../src/ledger/unopened.ts'
 import { WS as DELIVERY_WS, deliveryEnv } from './delivery-fixtures.ts'
-import { must, pinnedPlain, sys, tempLedger } from './ledger-helpers.ts'
+import { must, sys, tempLedger } from './ledger-helpers.ts'
 import { createdDraft } from './wake-ledger-fixtures.ts'
 
 /**
- * 对话、点头和补话先只认得格式，一条都不收（add-conversation 1.1）：写入、重放、打开账本三处同一份名单。
- * 第 2 块做好投影和校验以后，从 `UNOPENED` 删掉对应的行，这里跟着删；对外的格式由第 7 块接上。
+ * 还没打开的写法一条都不收（add-conversation 1.1）：写入、重放、打开账本三处同一份名单。对话、点头和补话
+ * 账本已经收了（第 2 块），对外的格式由第 7 块接上，这之前接口一样都不收。
  */
 
 const cleanups: (() => unknown)[] = []
@@ -19,82 +19,26 @@ afterEach(async () => {
 
 const id = (p: string) => `${p}-0123456789abcdef`
 const thing = { action: 'publish', target: 'demo-app', detail: '构建号 1' }
-const report = { key: `k:${'a'.repeat(64)}`, digest: 'b'.repeat(64) }
-const credential = { id: 'tok_0123456789ab', role_id: 'aa', kind: 'automated', delegate: false }
-const turn = { chat_id: id('h'), turn_id: id('q') }
-const chat = (type: string, payload: object) =>
-  ({ type, workspace: 'ws/demo', payload }) as unknown as EventInput
-const task = (type: string, payload: object) =>
-  ({ type, workspace: 'ws/demo', task_id: 't-1', payload }) as unknown as EventInput
-const created = (more: (payload: { contract: object; deliverable: object }) => object) => {
-  const draft = createdDraft('t-new', { assignee: 'aa' })
-  return { ...draft, payload: more(draft.payload as never) } as unknown as EventInput
-}
-const submitted = {
-  claim_id: id('c'),
-  submission_id: id('s'),
-  submit_key: `k:${'a'.repeat(64)}`,
-  digest: 'b'.repeat(64),
-  summary: '好了',
-  fields: [],
-  deliverable_version: pinnedPlain.version,
-  credential,
-  on_behalf_of: null,
-}
+/** 名单里此刻的每一行各一条反例：入口做好以后从 `UNOPENED` 删掉，这里跟着删。 */
+const WRITES: Record<string, EventInput> = Object.fromEntries(
+  (['chat', 'flow'] as const).map((source) => [
+    `inbox.item_created 的 source: ${source}`,
+    {
+      type: 'inbox.item_created',
+      workspace: 'ws/demo',
+      payload: {
+        item_id: `${source}.x1`,
+        level: 'interrupt',
+        source,
+        source_ref: 'x1',
+        title: '等你',
+      },
+    } as EventInput,
+  ]),
+)
 
-const WRITES: Record<string, EventInput> = {
-  'chat.sent 的 chat_id': chat('chat.sent', {
-    ...turn,
-    to: 'aa',
-    msgs: [1],
-    refs: [],
-    key: report.key,
-  }),
-  'chat.claimed 的 chat_id': chat('chat.claimed', {
-    ...turn,
-    claim_id: id('c'),
-    role: 'aa',
-    credential,
-    due_at: '2026-12-28T00:10:00.000Z',
-    entry: false,
-  }),
-  'chat.ended 的 chat_id': chat('chat.ended', { ...turn, how: 'stopped' }),
-  'chat.deleted 的 chat_id': chat('chat.deleted', { chat_id: id('h') }),
-  'task.noted 的 note_id': task('task.noted', { note_id: id('n'), text: '补一句' }),
-  'task.approval_closed 的 approval_ids': task('task.approval_closed', { approval_ids: [id('a')] }),
-  'task.blocked 的 reason: approval': task('task.blocked', {
-    reason: 'approval',
-    message: '等你点头',
-    approval: { approval_id: id('a'), ...thing },
-    report,
-  }),
-  'task.unblocked 的 approval': task('task.unblocked', {
-    approval: { approval_id: id('a'), decision: 'agreed' },
-  }),
-  'task.submitted 的 did': task('task.submitted', { ...submitted, did: [] }),
-  'task.submitted 的 seen_note': task('task.submitted', { ...submitted, seen_note: id('n') }),
-  'task.cancelled 的 basis': task('task.cancelled', { basis: { chat_id: id('h'), msgs: [1] } }),
-  'task.created 的 contract.title': created((p) => ({
-    ...p,
-    contract: { ...p.contract, title: '整理' },
-  })),
-  'task.created 的 deliverable.spec.acts': created((p) => ({
-    ...p,
-    deliverable: {
-      ...p.deliverable,
-      spec: { ...(p.deliverable as { spec: object }).spec, acts: ['publish'] },
-    },
-  })),
-}
-
-test('名单里本变更的每一行都有一条反例', () => {
-  // 工作流的几行（add-flows）各有自己的反例。
-  const flows = (event: string, path: string, value?: string) =>
-    event.startsWith('flow.') || path === 'model' || value === 'doc'
-  const mine = UNOPENED.filter(
-    ([event, path, value]) => event !== 'inbox.item_created' && !flows(event, path, value),
-  )
-  expect(mine.map(([e, p, v]) => `${e} 的 ${p}${v === undefined ? '' : `: ${v}`}`)).toEqual(
+test('名单里的每一行都有一条反例', () => {
+  expect(UNOPENED.map(([e, p, v]) => `${e} 的 ${p}${v === undefined ? '' : `: ${v}`}`)).toEqual(
     Object.keys(WRITES),
   )
 })

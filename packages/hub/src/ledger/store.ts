@@ -87,8 +87,24 @@ import {
 import type { z } from 'zod'
 import type { FlowRunRow } from '../flows/types.ts'
 import { type Applier, createApplier } from './apply.ts'
+import {
+  askProblem,
+  blockProblem,
+  closeProblem,
+  decideProblem,
+  noteProblem,
+  submitProblem,
+  waitingApproval,
+} from './approvals.ts'
 import { createAutoApplyReader } from './auto-apply.ts'
 import { createBasisChecks } from './basis-checks.ts'
+import {
+  CHAT_EVENTS,
+  type ChatReader,
+  type ChatTextInput,
+  createChatQueries,
+  createChatTexts,
+} from './chat.ts'
 import { createChatChecks } from './chat-checks.ts'
 import { createFlowReads, type FlowPending, type LedgerRunFacts } from './flow.ts'
 import { createFlowChecks } from './flow-checks.ts'
@@ -207,6 +223,8 @@ export interface AppendOptions {
    * `platform_answer`。接口、命令行、上报和导入都不经过这里，带不进来。
    */
   platformSignOff?: true
+  /** 这批里新说的话的正文（add-conversation D1）：和 `chat.*` 事件一一对上，同一个写事务写入。 */
+  texts?: readonly ChatTextInput[]
 }
 
 /** 一份度量的成效（add-decision-outcomes D7，取自投影 `outcomes`）。 */
@@ -595,6 +613,9 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    */
   inboxCursor(): number
 
+  /** 对话（add-conversation D1）：轮次、事件和正文。正文只有这里读得到。 */
+  readonly chats: ChatReader
+
   /** 工作流的一次运行（add-flows 3.2）；没有返回 null。下面四个只给中枢推进和使用者的页面，不直接给角色。 */
   flowRun(run_id: string): FlowRunRow | null
   /** 新开的在前。 */
@@ -636,7 +657,9 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
     const unopened = exists('table', 'events') ? unopenedInLedger(db) : null
     if (unopened !== null)
       throw new Error(`账本第 ${unopened.seq} 条是 ${unopened.what}。${UNOPENED_HINT}`)
-    return db.transaction(() => {
+    // 删掉的内容用零盖掉，不留在库文件里（add-conversation D1，见 `createChatTexts`）。
+    db.exec('PRAGMA secure_delete = ON')
+    const store = db.transaction(() => {
       db.exec(LEDGER_DDL)
       migrateColumns(db)
       const store = createStore(db, opts)
@@ -645,6 +668,9 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
       db.exec(FLOW_RUN_INDEX_DDL)
       return store
     })
+    // 上次删了对话、还没清日志就退出的，在这里补上。
+    store[RECOVER_CLEANUP]()
+    return store
   } catch (err) {
     db.close()
     if (err instanceof Abort)
@@ -655,6 +681,7 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
 
 /** 只给 `openLedger` 用的内部入口：不在 `LedgerStore` 公开接口里。 */
 const UPGRADE_PROJECTIONS = Symbol('upgradeProjections')
+const RECOVER_CLEANUP = Symbol('recoverCleanup')
 
 /** 给旧账本补上新增的投影列（见 `LEDGER_COLUMN_MIGRATIONS`）。 */
 function migrateColumns(db: Database) {
@@ -1279,7 +1306,7 @@ const invalidEvent = (message: string, details?: unknown) =>
 function createStore(
   db: Database,
   opts: OpenLedgerOptions,
-): LedgerStore & { [UPGRADE_PROJECTIONS]: () => void } {
+): LedgerStore & { [UPGRADE_PROJECTIONS]: () => void; [RECOVER_CLEANUP]: () => void } {
   const nowMs = opts.now ?? Date.now
   const iso = (ms?: number) => new Date(ms ?? nowMs()).toISOString()
   const redact = opts.redact
@@ -1605,7 +1632,12 @@ function createStore(
     const claim = activeClaimRow(taskId)
     const meta = deliveryMeta(taskId)
     const trial = meta?.trial_run != null
-    const expiredBlock = status === 'blocked' && blockedReasonOf(taskId) === 'claim_expired'
+    const blockedBy = status === 'blocked' ? blockedReasonOf(taskId) : null
+    const expiredBlock = blockedBy === 'claim_expired'
+    const approvalBlock = blockedBy === 'approval'
+    const needsDecision = () =>
+      wrongState(status, draft.type, '等点头的任务只能由使用者在那张卡片上决定')
+    const refused = (why: string | null) => (why === null ? null : invalidEvent(why))
     const answered = () =>
       wrongState(status, draft.type, '领取到期的任务不能回答或重试，只能换手或取消')
     switch (draft.type) {
@@ -1658,8 +1690,10 @@ function createStore(
         return ok(null)
       }
       case 'task.reclaimed': {
-        // 同一个角色换了会话接着做（add-bot-connect D11）。状态机已核过任务在进行中。
+        // 同一个角色换了会话接着做（add-bot-connect D11）。卡住的只有正在等点头的能换（add-conversation D11）。
         const p = draft.payload
+        if (status === 'blocked' && waitingApproval(taskEventsOf(taskId, bound)) === null)
+          return wrongState(status, draft.type, '卡住的任务只有在等点头时能接手')
         if (!claim || claim.claim_id !== p.from_claim_id) {
           return invalidEvent('接手的必须是任务当前的有效领取')
         }
@@ -1731,7 +1765,11 @@ function createStore(
         if (get('SELECT 1 FROM task_submissions WHERE submission_id = ?', p.submission_id)) {
           return invalidEvent(`提交编号 ${p.submission_id} 已存在`)
         }
-        return reportKeyProblem(taskId, p.claim_id, p.submit_key, '提交键') ?? ok(null)
+        return (
+          refused(submitProblem(taskEventsOf(taskId, bound), draft)) ??
+          reportKeyProblem(taskId, p.claim_id, p.submit_key, '提交键') ??
+          ok(null)
+        )
       }
       case 'task.checked': {
         if (actorId !== 'hub') {
@@ -1813,8 +1851,18 @@ function createStore(
         }
         if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
         const p = draft.payload
+        const events = taskEventsOf(taskId, bound)
+        const stale = refused(blockProblem(events))
+        if (stale !== null) return stale
+        if (p.reason === 'approval') {
+          return (
+            refused(askProblem(events, draft, isReadonly(taskId))) ??
+            reportKeyProblem(taskId, claim.claim_id, p.report?.key) ??
+            ok(null)
+          )
+        }
         if (p.reason !== 'question' && p.reason !== 'other') {
-          return invalidEvent('交付任务卡住的原因只能是提问或其他')
+          return invalidEvent('交付任务卡住的原因只能是提问、点头或其他')
         }
         if (p.reason === 'question' && p.question === undefined) {
           return invalidEvent('交付任务的提问必须带问题')
@@ -1827,6 +1875,7 @@ function createStore(
       case 'task.replied': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         if (expiredBlock) return answered()
+        if (approvalBlock) return needsDecision()
         const p = draft.payload
         if (get('SELECT 1 FROM replies WHERE id = ?', p.reply_id)) {
           return invalidEvent(`回复 ${p.reply_id} 已存在`)
@@ -1843,6 +1892,18 @@ function createStore(
         return ok(null)
       }
       case 'task.unblocked': {
+        // 等点头的只认使用者对那一件的决定；决定也只能用在它上面（add-conversation D11）。
+        if (approvalBlock || draft.payload.approval !== undefined) {
+          if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
+          if (!approvalBlock || draft.payload.approval === undefined) return needsDecision()
+          if (draft.payload.await_pickup === undefined)
+            return invalidEvent('答完要等它重新来领，必须带 await_pickup')
+          return (
+            refused(decideProblem(taskEventsOf(taskId, bound), draft)) ??
+            awaitPickupProblem(draft.payload.await_pickup, claim?.claimant, trial) ??
+            ok(null)
+          )
+        }
         // 持有人没等到回答就接着做（add-platform-signoff D1）；与它这次上报同批由写入收口核对。
         if (draft.payload.resumed) {
           if (trial) return wrongState(status, draft.type, '练习任务不能接着做')
@@ -1867,8 +1928,8 @@ function createStore(
         )
       }
       case 'task.failed': {
-        if (status !== 'running') {
-          return wrongState(status, draft.type, '交付任务只能在进行中报失败')
+        if (status !== 'running' && !approvalBlock) {
+          return wrongState(status, draft.type, '交付任务只能在进行中或等点头时报失败')
         }
         if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
         return reportKeyProblem(taskId, claim.claim_id, draft.payload.report?.key) ?? ok(null)
@@ -1876,7 +1937,10 @@ function createStore(
       case 'task.cancelled': {
         // 上游要重做而这一张没做完时由中枢停掉（add-task-sharing-rules D6）；别的任务只有本人能取消。
         const stoppedByFlow = actorId === 'hub' && basisChecks.isFlowTask(taskId)
-        if (actorId !== DELIVERY_OWNER && !stoppedByFlow) return notUser(draft.type, actorId)
+        // 总入口停掉自己派出去的：带依据的已由 `chatChecks` 核过（add-conversation D8）。
+        const stoppedByEntry = draft.payload.basis !== undefined
+        if (actorId !== DELIVERY_OWNER && !stoppedByFlow && !stoppedByEntry)
+          return notUser(draft.type, actorId)
         if (trial)
           return wrongState(status, draft.type, '练习任务不能单独取消，只能重跑或随删除角色结束')
         return ok(null)
@@ -1961,6 +2025,20 @@ function createStore(
       case 'task.trial_finished':
         if (actorId !== 'hub') return hubOnly(draft.type, actorId)
         return validateTrialFinished(draft.payload, taskId, status, claim, meta)
+      case 'task.noted': {
+        // 待领、在做由状态机核；停住的只有等回答和等点头能补（D13）。依据哪几句由 `chatChecks` 核。
+        if (status === 'blocked' && blockedBy !== 'question' && !approvalBlock)
+          return wrongState(status, draft.type, '领取到期或卡住的任务不收补话，要先换手或重试')
+        if (trial || basisChecks.isFlowTask(taskId))
+          return wrongState(status, draft.type, '练习任务和工作流的任务不收补话')
+        const { assignee } = meta ?? { assignee: null }
+        const next = status === 'queued' && assignee !== null ? roleActor(assignee) : null
+        const reader = status === 'queued' ? next : (claim?.claimant ?? lastClaimantOf(taskId))
+        return refused(noteProblem(taskEventsOf(taskId, bound), draft, reader)) ?? ok(null)
+      }
+      case 'task.approval_closed':
+        if (actorId !== 'hub') return hubOnly(draft.type, actorId)
+        return refused(closeProblem(taskEventsOf(taskId, bound), draft)) ?? ok(null)
       // 监测与分诊的三种事件：写入者、引用与配对已在 observation-checks 核过（D15、D22）。
       default:
         return ok(null)
@@ -1987,6 +2065,14 @@ function createStore(
     )
     return confirmed ? null : latest.claim_id
   }
+
+  const isReadonly = (taskId: string) =>
+    !!get('SELECT 1 FROM tasks WHERE id = ? AND readonly = 1', taskId)
+  const lastClaimantOf = (taskId: string) =>
+    get<{ claimant: string }>(
+      'SELECT claimant FROM task_claims WHERE task_id = ? ORDER BY claimed_seq DESC LIMIT 1',
+      taskId,
+    )?.claimant ?? null
 
   /** 换手的账本复核（D11）：最近一次领取、实际有效领取、停手确认、作废的结果单与新领取。 */
   function validateHandoff(
@@ -2261,7 +2347,14 @@ function createStore(
   })
   const outcomeChecks = createOutcomeChecks({ get, all })
   const knowledgeChecks = createKnowledgeChecks({ get })
-  const chatChecks = createChatChecks({ get, all })
+  const chatChecks = createChatChecks({
+    get,
+    all,
+    credentialProblem,
+    batchFrom: () => batchFrom,
+  })
+  const chatTexts = createChatTexts(db, (text) => knownOnly(text) !== text)
+  const chatQueries = createChatQueries({ get, all })
   const flowChecks = createFlowChecks({ get, all })
   const flowReads = createFlowReads({
     get,
@@ -2275,6 +2368,8 @@ function createStore(
   let outcomeBatch: OutcomeBatch | undefined
   /** 这一批是中枢核对过平台答复后写的（写入时取自 `AppendOptions.platformSignOff`）。 */
   let platformBatch = false
+  /** 这一批第一条事件的序号；重放时不知道哪几条是一批，为 null。 */
+  let batchFrom: number | null = null
   /** 正在从账本重放投影：成效只验结构，不过写入收口。 */
   let replaying = false
 
@@ -2638,6 +2733,7 @@ function createStore(
     }
     trialBatch = { mains: new Map(), decoys: new Set() }
     obsBatch = []
+    batchFrom = nextSeq()
     outcomeBatch = o.outcomes
     platformBatch = o.platformSignOff === true
     try {
@@ -2653,10 +2749,13 @@ function createStore(
       if (judged !== null) throw new Abort(judged)
       const reported = outcomeChecks.finishBatch(written)
       if (reported !== null) throw new Abort(reported)
+      const talked = chatChecks.finishBatch(written) ?? chatTexts.write(written, o.texts ?? [])
+      if (talked !== null) throw new Abort(talked)
       return written
     } finally {
       trialBatch = null
       obsBatch = null
+      batchFrom = null
       outcomeBatch = undefined
       platformBatch = false
     }
@@ -2688,8 +2787,15 @@ function createStore(
     if (writing) return reentered('append / appendMany')
     if (drafts.length === 0) return ok([])
     const result = outerWrite('append / appendMany', () => appendInTransaction(drafts, o))
-    if (result.ok) notify(result.data)
+    if (result.ok) committed(result.data)
     return result
+  }
+
+  /** 提交之后：先通知订阅者；这一批删过对话的再把预写日志收掉，收不掉不影响这次写入，也不让别的写入跟着等。 */
+  function committed(events: readonly LedgerEvent[]) {
+    const clean = chatTexts.committed(events)
+    notify(events)
+    if (clean) chatTexts.retry()
   }
 
   function withTaskSnapshot<T>(
@@ -2752,7 +2858,7 @@ function createStore(
       if (!out.ok) throw new Abort(out)
       return out.data
     })
-    if (result.ok) notify(written)
+    if (result.ok) committed(written)
     return result
   }
 
@@ -2858,6 +2964,14 @@ function createStore(
       count += batch.length
       after = batch[batch.length - 1]?.seq ?? after
     }
+    // 一批里的配对重放时核不了，全部折叠完再看一遍有没有丢下的话。
+    const dropped = chatChecks.finishReplay()
+    if (dropped !== null && !dropped.ok)
+      throw new Abort(
+        fail('failure', 'ledger_inconsistent', `重放完发现账本自相矛盾：${dropped.error.message}`, {
+          error: dropped.error,
+        }),
+      )
     return count
   }
 
@@ -3723,6 +3837,30 @@ function createStore(
       )
     },
 
+    chats: {
+      turn: chatQueries.turn,
+      turns: chatQueries.turns,
+      held: (id, role) => chatQueries.held(id, role),
+      nextNo: (id) => chatQueries.nextNo(id),
+      texts: chatTexts.texts,
+      events: (id) =>
+        all<EventRow>(
+          `SELECT * FROM events WHERE ${CHAT_EVENTS} AND json_extract(payload_json, '$.chat_id') = ?
+           ORDER BY seq`,
+          id,
+        ).map(rowToEvent),
+      tasks: (id) =>
+        chatQueries.last(id)?.type === 'chat.deleted'
+          ? []
+          : all<EventRow>(
+              `SELECT * FROM events WHERE type = 'task.created'
+                 AND json_extract(payload_json, '$.basis.chat_id') = ? ORDER BY seq`,
+              id,
+            ).map((r) => rowToEvent(r) as EventOf<'task.created'>),
+      pendingCleanup: chatTexts.pending,
+      retryCleanup: chatTexts.retry,
+    },
+
     snapshot() {
       const out = {} as ProjectionSnapshot
       for (const table of PROJECTION_TABLES) {
@@ -3741,6 +3879,7 @@ function createStore(
       db.close()
     },
     [UPGRADE_PROJECTIONS]: upgradeProjections,
+    [RECOVER_CLEANUP]: chatTexts.recover,
   }
 }
 

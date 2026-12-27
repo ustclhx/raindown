@@ -202,8 +202,10 @@ describe('旧数据目录升级', () => {
     const db = await openDatabase(path)
     try {
       return Object.fromEntries(
-        // 重发号、工作流运行的表那一版还没有，夹具里也没有带重发号的上报和运行。
-        PROJECTION_TABLES.filter((t) => !['claim_reports', 'flow_runs'].includes(t)).map((t) => [
+        // 重发号、工作流运行、对话的表那一版还没有，夹具里也没有带重发号的上报和运行。
+        PROJECTION_TABLES.filter(
+          (t) => !['claim_reports', 'flow_runs', 'chat_turns'].includes(t),
+        ).map((t) => [
           t,
           (db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all() as Record<string, unknown>[]).map(
             ({ basis_kind = null, flow_run = null, ...r }) => {

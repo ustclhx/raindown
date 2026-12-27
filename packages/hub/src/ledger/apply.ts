@@ -11,6 +11,7 @@ import type {
   TaskStatus,
 } from '@raindown/core'
 import { EVIDENCE_INTERRUPTED, mergeProvenance, viaOf } from '@raindown/core'
+import { createChatApplier } from './chat.ts'
 import { createFlowApplier } from './flow.ts'
 
 /**
@@ -202,6 +203,7 @@ export function createApplier(db: Database): Applier {
   }
 
   const applyFlow = createFlowApplier(stmt)
+  const chat = createChatApplier(db)
 
   return (e) => {
     applyFlow(e)
@@ -267,18 +269,21 @@ export function createApplier(db: Database): Applier {
       }
       case 'task.reclaimed': {
         // 同一个角色换了会话接着做（add-bot-connect D11）：换领取，任务状态不变；待取的就算取走了。
+        // 等点头时换的，新领取从这一刻起就停着计时（add-conversation D11）。
         const p = e.payload
         endClaim(e, 'reclaimed')
         stmt(
-          `INSERT INTO task_claims (claim_id, task_id, claimant, credential_json, due_at,
+          `INSERT INTO task_claims (claim_id, task_id, claimant, credential_json, due_at, paused_at,
              claimed_at, claimed_seq, state)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
+           VALUES (?, ?, ?, ?, ?, (SELECT ? FROM tasks WHERE id = ? AND status = 'blocked'), ?, ?, 'active')`,
         ).run(
           p.claim_id,
           e.task_id ?? null,
           p.claimant,
           JSON.stringify(p.credential),
           p.due_at,
+          e.ts,
+          e.task_id ?? null,
           e.ts,
           e.seq,
         )
@@ -476,6 +481,7 @@ export function createApplier(db: Database): Applier {
         return
       case 'task.blocked': {
         const p = e.payload
+        // 等点头的是哪一件不存在这里：一律从事件算（add-conversation 2.0）。
         const blocked = {
           reason: p.reason,
           basis: p.basis,
@@ -514,6 +520,11 @@ export function createApplier(db: Database): Applier {
           e.ts,
           e.seq,
         )
+        touchTask(e, '')
+        return
+      // 补话、断开时关掉的点头：从事件算（`approvals.ts`），投影只刷新最近变动。
+      case 'task.noted':
+      case 'task.approval_closed':
         touchTask(e, '')
         return
       case 'task.requeued':
@@ -849,6 +860,12 @@ export function createApplier(db: Database): Applier {
           JSON.stringify(e.payload),
           e.payload.record,
         )
+        return
+      case 'chat.sent':
+      case 'chat.claimed':
+      case 'chat.ended':
+      case 'chat.deleted':
+        chat(e)
         return
       case 'hub.resumed':
       case 'hub.backup_done':
