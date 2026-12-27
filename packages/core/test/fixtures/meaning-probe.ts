@@ -5,6 +5,7 @@
  * - `broken`：推理库加载不了。
  * - `corrupt`：模型文件坏了。
  * - `poison:<字>`：加载和自检都正常，文字里有这个字时推理出错（把它的编号改到词表以外）。
+ * - `together:<字>`：同 `poison`，几个问法同时搜；`later` 是停用之后又开始算的次数。
  */
 import { mock } from 'bun:test'
 import dgram from 'node:dgram'
@@ -32,7 +33,8 @@ if (mode === 'broken')
   mock.module('onnxruntime-node', () => {
     throw new Error('打不开推理库')
   })
-if (mode === 'corrupt' || mode.startsWith('poison:')) {
+const together = mode.startsWith('together:')
+if (mode === 'corrupt' || mode.startsWith('poison:') || together) {
   const readFile = fs.readFile
   const poison = mode.split(':')[1] as string
   mock.module('node:fs/promises', () => ({
@@ -48,18 +50,30 @@ if (mode === 'corrupt' || mode.startsWith('poison:')) {
   }))
 }
 
+const told: string[] = []
+let later = 0
+if (together) {
+  const { Tokenizer } = await import('@huggingface/tokenizers')
+  const encode = Tokenizer.prototype.encode as (...args: unknown[]) => unknown
+  Tokenizer.prototype.encode = function (this: unknown, ...args: unknown[]) {
+    if (told.length > 0) later++
+    return encode.apply(this, args)
+  } as typeof Tokenizer.prototype.encode
+}
+
 const { meaningProblem, onMeaningProblem, searchIndex } = await import('../../src/index.ts')
 const { runDoctor } = await import('../../src/doctor.ts')
 const { doctorOptions } = await import('../doctor-helpers.ts')
-const told: string[] = []
 onMeaningProblem((p) => told.push(p.reason))
 
 const reader = {
   kind: 'role',
   principal: { id: 'reader', workspaces: ['ws/demo'], reads_external: false, can: [] },
 } as const
+const search = (query: string) => searchIndex(home, { query }, reader)
 const results = []
-for (const query of queries) results.push(await searchIndex(home, { query }, reader))
+if (together) results.push(...(await Promise.all(queries.map(search))))
+else for (const query of queries) results.push(await search(query))
 
 let controls = 0
 if (mode === 'offline') {
@@ -80,6 +94,7 @@ console.log(
     attempts,
     controls,
     told,
+    later,
     check: report.ok ? report.data.checks.find((c) => c.id === 'search.meaning') : report,
   }),
 )

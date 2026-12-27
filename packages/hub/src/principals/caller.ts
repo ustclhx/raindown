@@ -81,18 +81,18 @@ export const sameReadScope = (a: Principal, b: Principal): boolean =>
 
 /**
  * 读采样、列数据源期间，角色权限可能变化。返回之前按原凭据复核；
- * 已经按旧权限生成的内容不能再发出，请调用者重读。
+ * 已经按旧权限生成的内容不能再发出，请调用者重读。没变时给出此刻读到的角色。
  */
 export async function confirmRoleRead(
   c: Context,
   before: Principal,
   message = '读取期间角色权限变了，请重新读取',
-): Promise<Result<null>> {
+): Promise<Result<Principal>> {
   const fresh = await currentCaller(c)
   if (!fresh.ok) return fresh
   if (fresh.data.kind !== 'role') return fail('failure', 'unauthorized', '未授权')
   return sameReadScope(fresh.data.principal, before)
-    ? ok(null)
+    ? ok(fresh.data.principal)
     : fail('failure', 'role_unavailable', message)
 }
 

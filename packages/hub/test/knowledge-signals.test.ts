@@ -15,7 +15,7 @@ import { fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
 import { internalHeaderOf } from '../../core/test/helpers.ts'
 import { createAutomation } from '../src/automation/index.ts'
 import { sweepExpiredClaims } from '../src/delivery/expiry.ts'
-import { recordMissed } from '../src/kb/missed.ts'
+import { missedOf } from '../src/kb/missed.ts'
 import { knowledgeSignals, readSignalView, SIGNAL_TEXT_MAX_BYTES } from '../src/kb/signals.ts'
 import { createTrialService } from '../src/principals/trial.ts'
 import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
@@ -279,6 +279,25 @@ describe('搜不到', () => {
     expect(await search('第四句', role('只改名字', [WS, GLOBAL]))).toBe(1)
   })
 
+  test('检索的途中角色失效了：不管在哪一次读角色之后，被拒的都不记', async () => {
+    let e!: S
+    let left = 0
+    e = await setup(async () => {
+      if (--left === 0) writePrincipal(e.home, 'one', { name: '只剩名字' })
+    })
+    const seen: [number, number][] = []
+    for (const after of [1, 2, 3]) {
+      writePrincipal(e.home, 'one', ROLES.one.file)
+      const before = e.of('kb.missed').length
+      left = after
+      const { status } = await e.search(ONE, `第 ${after} 次之后失效`)
+      left = 0
+      seen.push([status, e.of('kb.missed').length - before])
+    }
+    expect(seen[0]).toEqual([403, 0])
+    for (const [status, added] of seen) expect(added).toBe(status === 200 ? 1 : 0)
+  })
+
   test('库里有别的条目、只搜到意思相近的：照样记；按词对上了就不记', async () => {
     const e = await setup()
     put(e, 'internal/leave.md', note('员工离职当天停用账号'))
@@ -298,14 +317,15 @@ describe('搜不到', () => {
       const before = e.of('kb.missed').length
       const query = `没人写过的事 ${JSON.stringify(input)}`
       const who = { task: (await e.create()).id }
-      await recordMissed(
+      const record = await missedOf(
         // 数据目录不存在：再看一次就会失败，记不下来。
-        { home: join(e.home, 'gone'), ledger: e.store, at: T0, recheck: async () => who },
+        { home: join(e.home, 'gone'), ledger: e.store, at: T0 },
         who,
         { kind: 'task', workspace: WS },
         { query, limit: 5, includeJournal: true, ...input },
         found as never,
       )
+      record?.(who)
       return e.of('kb.missed').length - before
     }
     expect(await missed({})).toBe(1)

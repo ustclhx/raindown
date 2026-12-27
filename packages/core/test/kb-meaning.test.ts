@@ -348,8 +348,9 @@ describe('切段与合并', () => {
 })
 
 describe('在单独的进程里', () => {
+  const idsOf = (r: { data: { results: { id: string }[] } }) => r.data.results.map((x) => x.id)
   const probe = async (
-    mode: 'offline' | 'broken' | 'corrupt' | `poison:${string}`,
+    mode: 'offline' | 'broken' | 'corrupt' | `poison:${string}` | `together:${string}`,
     ...queries: string[]
   ) => {
     const args = [join(import.meta.dir, 'fixtures/meaning-probe.ts'), mode, home, ...queries]
@@ -412,4 +413,13 @@ describe('在单独的进程里', () => {
     },
     60_000,
   )
+
+  test('几个同时搜、其中一个出错停用：别的也不再往下算，都只按词返回，不留下算了一半的向量', async () => {
+    library()
+    note('renew', { title: '域名续费' })
+    const r = await probe('together:续', '停用账号', '续费', LEAVE)
+    expect(r.results.map(idsOf)).toEqual([['internal/leave'], ['internal/renew'], []])
+    expect([r.told.length, r.later]).toEqual([1, 0])
+    expect((await vectors()).size).toBe(0)
+  }, 60_000)
 })

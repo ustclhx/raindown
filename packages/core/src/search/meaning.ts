@@ -208,7 +208,7 @@ const dot = (a: Float32Array, b: Float32Array): number => {
 
 /**
  * 按意思给这些条目排序：一条的分数是它各段里最高的余弦，同分按标识。`docs` 只能是读者看得到、符合过滤、现行的。
- * `stored` 按摘要取已经存着的向量，缺的现算。小模型用不了、算到一半出错时是空的；`stored` 自己的错误照常抛出。
+ * `stored` 按摘要取已经存着的向量，缺的现算。小模型用不了、算到一半出错或被停用时是空的；`stored` 自己的错误照常抛出。
  */
 export async function rankByMeaning(
   query: string,
@@ -221,11 +221,15 @@ export async function rankByMeaning(
   if (typeof embed !== 'function') return { hits: [], fresh }
   const split = docs.map((d) => ({ id: d.id, segments: segmentsOf(d.fields) }))
   const known = stored(split.flatMap((d) => d.segments.map((s) => s.hash)))
+  // 等的时候别的检索可能出了错、已经停用：这一份也丢掉，不再算下一段。
   const compute = (run: () => Promise<Float32Array>) =>
-    run().catch(() => {
-      stop(RUN_PROBLEM)
-      return null
-    })
+    run().then(
+      (vector) => (stopped === undefined ? vector : null),
+      () => {
+        stop(RUN_PROBLEM)
+        return null
+      },
+    )
   const nothing = { hits: [], fresh: new Map() }
   const target = await compute(() => embed(query))
   if (target === null) return nothing

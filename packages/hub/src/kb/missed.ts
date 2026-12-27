@@ -54,43 +54,43 @@ function placeOf(
   return { reader: roleActor(p.id), workspace }
 }
 
-export async function recordMissed(
-  o: {
-    home: string
-    ledger: MissedLedger
-    at: number
-    /** 写之前按原凭据再认一次是谁；读的范围变了、凭据失效了为 null。 */
-    recheck: () => Promise<MissedReader | null>
-  },
+/**
+ * 这次检索是不是搜空了。是就给出记下来的办法，不是为 null。
+ *
+ * 这里只判断、不写：返回之前的最后一次复核才定得下这次检索作不作数，被拒的不能记。
+ * 复核过了，由调用方用那时读到的身份调一次；它没有等待。
+ */
+export async function missedOf(
+  o: { home: string; ledger: MissedLedger; at: number },
   who: MissedReader,
   reader: KbReader,
   input: SearchInput,
   found: SearchOutput,
-): Promise<void> {
+): Promise<((confirmed: MissedReader) => void) | null> {
   const query = input.query?.trim() ?? ''
   // 目录请求不是检索；点名要外部调研的，查询可能抄自外部内容，不进账本。
-  if (query === '' || input.research === true) return
+  if (query === '' || input.research === true) return null
   // 有 `note` 就是按词都没对上。没有 `note` 又没有日志：对上的是知识。日志不是知识，只对上日志也算搜空。
-  if (found.note === undefined && !found.results.some((r) => r.tier === 'journal')) return
-  if (placeOf(o.ledger, who) === null) return
+  if (found.note === undefined && !found.results.some((r) => r.tier === 'journal')) return null
+  if (placeOf(o.ledger, who) === null) return null
   // 没有筛选又都没对上：就是搜不到。只搜了某一级、某一种，或者结果里有日志的，不带这些再看一次。
   const settled = found.note !== undefined && input.tier === undefined && input.type === undefined
   if (!settled) {
     const all = await searchIndex(o.home, { query, limit: 1, includeJournal: false }, reader, {
       now: new Date(o.at),
     })
-    if (!all.ok || all.data.note === undefined) return
+    if (!all.ok || all.data.note === undefined) return null
   }
-  // 从这里到写入没有等待。
-  const now = await o.recheck()
-  const place = now === null ? null : placeOf(o.ledger, now)
-  if (place === null) return
-  o.ledger.append(
-    {
-      type: 'kb.missed',
-      workspace: place.workspace,
-      payload: { ...place, query, day: localDate(new Date(o.at)) },
-    },
-    { actor: 'hub', at: o.at },
-  )
+  return (confirmed) => {
+    const place = placeOf(o.ledger, confirmed)
+    if (place === null) return
+    o.ledger.append(
+      {
+        type: 'kb.missed',
+        workspace: place.workspace,
+        payload: { ...place, query, day: localDate(new Date(o.at)) },
+      },
+      { actor: 'hub', at: o.at },
+    )
+  }
 }
