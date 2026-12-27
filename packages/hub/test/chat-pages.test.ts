@@ -80,6 +80,7 @@ test('每种状态写什么', async () => {
     [C.waiting, '已发出，等 查订单 来取'],
     [C.pull, '写文案 要自己来取，不会收到通知'],
     [C.notice_failed, '通知没发出去：对方没有收下'],
+    [C.notice_tried, '通知过，还没来取'],
     [C.claimed, '看反馈 取走了，正在回'],
     [C.slow, '1 分钟了，查订单 还没来取'],
     [C.overdue, '16 分钟了，查订单 还没来取'],
@@ -94,6 +95,11 @@ test('每种状态写什么', async () => {
     [C.submitted, '已经交了。要改请退回并写一句，或另派一张'],
   ]
   for (const [id, words] of says) expect(await chatText(id)).toContain(words)
+  // 不知道通知成没成：不写已发出，也不写没发出去；照样能改发、能停。
+  expect(await chatText(C.notice_tried)).not.toMatch(/已发出|没发出去/)
+  const tried = (await w.get(`/ui/chats/${C.notice_tried}`)).html
+  for (const action of ['move', 'stop'])
+    expect(tried).toMatch(new RegExp(`action="[^"]*/turns/[^"/]+/${action}"`))
   // 90 秒没来取，“改发给…”直接展开。
   const opened = async (id: string) =>
     /<details[^>]* open/.test((await w.get(`/ui/chats/${id}`)).html)

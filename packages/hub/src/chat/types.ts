@@ -214,9 +214,9 @@ export interface ChatTurnView {
   due_at: string | null
   /** 只在 `waiting` 时有意义。 */
   waited: ChatWaited
-  /** 通知怎么样了：`none` 是它收不到通知，要自己来取。取走以后不再变。 */
+  /** 通知怎么样了：`none` 是它收不到通知，要自己来取；`tried` 是通知过，但中枢重启过，不知道成没成。取走以后不再变。 */
   notice:
-    | { state: 'none' | 'pending' | 'sent' }
+    | { state: 'none' | 'pending' | 'sent' | 'tried' }
     | { state: 'failed'; result: WakeResultCode; reason: string }
   /** 没回成的原因：`failed` 是它写的，`expired` 是中枢写的。 */
   reason: string | null

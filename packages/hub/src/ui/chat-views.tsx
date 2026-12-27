@@ -445,9 +445,11 @@ function turnText(
         tone: 'danger',
         text: `通知没发出去：${undelivered(t.notice)}${slow ? `。${late}` : ''}`,
       }
-    return slow
-      ? { tone: 'waiting', text: late }
-      : { tone: 'quiet', text: `已发出，等 ${who} 来取` }
+    if (slow) return { tone: 'waiting', text: late }
+    return {
+      tone: 'quiet',
+      text: t.notice.state === 'tried' ? '通知过，还没来取' : `已发出，等 ${who} 来取`,
+    }
   }
   if (t.how === 'failed' || t.how === 'expired')
     return t.reason !== null && t.reason_external

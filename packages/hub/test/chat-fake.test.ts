@@ -45,6 +45,8 @@ const ROWS: Record<string, () => unknown | Promise<unknown>> = {
       result: 'http_404',
       reason: '对方返回 404',
     }),
+  '通知过，不知道成没成': () =>
+    expect(last(C.notice_tried)).toMatchObject({ state: 'waiting', notice: { state: 'tried' } }),
   取走了: () => expect(last(C.claimed)).toMatchObject({ state: 'claimed' }),
   '90 秒没来取': () => expect(last(C.slow)).toMatchObject({ state: 'waiting', waited: 'slow' }),
   '15 分钟没来取': () =>

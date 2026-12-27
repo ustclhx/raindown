@@ -160,6 +160,8 @@ export const CHAT_FAKE = {
     external: chatOf(18),
     /** 在等点头的时候 bot 断开了：卡片关了，给换人或停。 */
     disconnected: chatOf(19),
+    /** 通知过，但中枢重启过，不知道成没成。 */
+    notice_tried: chatOf(20),
   },
 } as const
 
@@ -173,7 +175,7 @@ type FakeMessage = Omit<ChatMessage, 'turn_id' | 'ignored'>
 interface FakeTurn extends ChatTurn {
   since: number
   claimed_at: number | null
-  notice: WakeResultCode | null
+  notice: WakeResultCode | 'tried' | null
   reason: string | null
   reply: number | null
   from: ChatTurnView['from']
@@ -1437,8 +1439,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
             notice:
               t.notice === null
                 ? { state: 'none' }
-                : t.notice === 'ok'
-                  ? { state: 'sent' }
+                : t.notice === 'ok' || t.notice === 'tried'
+                  ? { state: t.notice === 'ok' ? 'sent' : 'tried' }
                   : { state: 'failed', result: t.notice, reason: wakeResultPhrase(t.notice) },
             reason: t.reason,
             reply: t.reply,
@@ -2180,6 +2182,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         key: 'seed-task',
       }),
     )
+    await send(C.notice_tried, W.plain, 'aa', '上周退了几单？')
+    for (const t of chats.get(C.notice_tried)?.turns ?? []) t.notice = 'tried'
     await send(C.pull, W.plain, 'cc', '写一句欢迎语')
     await send(C.notice_failed, W.plain, 'dd', '按钮改成绿色')
     await send(C.waiting, W.plain, 'aa', '昨天卖了多少？')
