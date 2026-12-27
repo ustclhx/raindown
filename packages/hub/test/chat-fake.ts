@@ -188,8 +188,8 @@ interface FakeChat {
   seen: number
   messages: FakeMessage[]
   turns: FakeTurn[]
-  /** 总入口问回来、还挂着的。 */
-  held: number[]
+  /** 总入口问回来、还挂着的，按问的是哪一位分开：换了总入口不带给新的。 */
+  held: Map<string, number[]>
   /** 给过哪些 `seen`，各是给谁、哪份凭据的。 */
   receipts: { seen: string; role: string; credential: string }[]
   last_to: string
@@ -407,7 +407,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     more: number[],
     text?: string,
   ): Result<null> => {
-    const held = usableEntry(workspace)?.role === to ? (chat?.held ?? []) : []
+    const held = usableEntry(workspace)?.role === to ? (chat?.held.get(to) ?? []) : []
     const msgs = chat
       ? mergeMsgs(...openTurns(chat, to).map((t) => t.msgs), held, more)
       : ([] as number[])
@@ -851,7 +851,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           switch (a.op) {
             case 'reply':
             case 'ask':
-              if (a.op === 'ask') chat.held = [...msgs]
+              if (a.op === 'ask') chat.held.set(who, [...msgs])
               return {
                 op,
                 msgs,
@@ -1062,8 +1062,9 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       claimed_at: now,
       due_at: iso(now + CHAT_CLAIM_MINUTES * MINUTE),
       credential: caller.credential.id,
-      // 总入口暂停、不合格时，照普通的一轮给（D6）。
-      entry: usableEntry(chat.workspace)?.role === turn.role,
+      // 总入口暂停、不合格时，照普通的一轮给（D6）；接手普通的一轮，还是普通的一轮。
+      entry:
+        usableEntry(chat.workspace)?.role === turn.role && (turn.state === 'waiting' || turn.entry),
     } satisfies Partial<FakeTurn>)
     return { turn_id: turn.turn_id, claim_id }
   }
@@ -1221,7 +1222,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           seen: 0,
           messages: [],
           turns: [],
-          held: [],
+          held: new Map(),
           receipts: [],
           last_to: i.to,
           last_at: now,
@@ -1229,8 +1230,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         chats.set(chat.chat_id, chat)
         const n = say(chat, { from: 'owner', to: i.to, text, external: false, refs })
         // 上次问回来还挂着的，和这一句一起给总入口。
-        const held = usableEntry(i.workspace)?.role === i.to ? chat.held : []
-        if (held.length > 0) chat.held = []
+        const held = usableEntry(i.workspace)?.role === i.to ? (chat.held.get(i.to) ?? []) : []
+        if (held.length > 0) chat.held.delete(i.to)
         const turn = enqueue(chat, i.to, [...held, n])
         return ok({ chat_id: chat.chat_id, turn_id: turn.turn_id, n })
       })
@@ -1328,7 +1329,11 @@ export function createChatFake(o: ChatFakeOptions = {}) {
             rest.add(
               enqueue(chat, turn.role, others, { turn_id: turn.turn_id, why: 'rest' }).turn_id,
             )
-        chat.held = chat.held.filter((n) => !msgs.includes(n))
+        for (const [who, held] of chat.held)
+          chat.held.set(
+            who,
+            held.filter((n) => !msgs.includes(n)),
+          )
         return ok({ task_id: t.view.id, rest: [...rest] })
       })
     },

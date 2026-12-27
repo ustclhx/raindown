@@ -17,13 +17,14 @@ const PACKAGES = join(import.meta.dir, '..', '..')
 const STORE = 'hub/src/ledger/store.ts'
 const PORT = 'hub/src/ledger/port.ts'
 
-/** 读得到任务内容、历史、领取、结果，或者哪几张任务存在的；带得出任务编号或任务统计的提醒、建议、日报也算。 */
+/** 读得到任务内容、历史、领取、结果，或者哪几张任务存在的；带得出任务编号或任务统计的提醒、建议、日报，和对话的原话也算。 */
 const TASK_READS = [
   'activeClaim',
   'autoAppliedSuggestions',
   'automationDay',
   'awaitPickupCandidates',
   'channelMessageItems',
+  'chats',
   'claimReport',
   'countPendingSuggestions',
   'countTasks',
@@ -257,9 +258,11 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskObservation: 1,
     },
   ],
-  'hub/src/ledger/apply.ts': ['账本自己的核对和投影，不对外', { SQL: 7 }],
+  'hub/src/ledger/apply.ts': ['账本自己的核对和投影，不对外', { SQL: 8 }],
   'hub/src/ledger/auto-apply.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
   'hub/src/ledger/basis-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
+  'hub/src/ledger/chat.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
+  'hub/src/ledger/chat-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 9 }],
   'hub/src/ledger/flow-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 4 }],
   'hub/src/ledger/flow.ts': [
     '账本自己的投影；几个读法只给中枢推进和使用者的页面，还没有人用',

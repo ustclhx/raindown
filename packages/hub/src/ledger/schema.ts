@@ -1,3 +1,5 @@
+import { CHAT_DDL } from './chat.ts'
+
 /**
  * 账本表结构（design D2）。
  *
@@ -5,6 +7,7 @@
  * - 投影表：`tasks`、`replies`、`inbox_items`、`channel_messages`，
  *   以及交付任务的 `task_claims`、`task_submissions`（add-delivery-tasks D4、D5），全部由 `apply(event)` 维护，
  *   可随时清空后按 seq 重放得到（`rebuild()`）。
+ * - `chat_texts`：对话的正文，不是投影，重建时不清（见 `chat.ts`）。
  */
 
 export const PROJECTION_TABLES = [
@@ -20,6 +23,7 @@ export const PROJECTION_TABLES = [
   'daily_reports',
   'outcomes',
   'flow_runs',
+  'chat_turns',
 ] as const
 export type ProjectionTable = (typeof PROJECTION_TABLES)[number]
 
@@ -37,6 +41,7 @@ export const PROJECTION_KEYS: Readonly<Record<ProjectionTable, string>> = {
   daily_reports: 'date',
   outcomes: 'record',
   flow_runs: 'run_id',
+  chat_turns: 'turn_id',
 }
 
 /**
@@ -404,7 +409,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS outcomes_pending ON outcomes (workspace, decis
   WHERE state = 'pending';
 CREATE INDEX IF NOT EXISTS outcomes_state ON outcomes (workspace, state, judge_on);
 CREATE INDEX IF NOT EXISTS outcomes_decision ON outcomes (workspace, decision);
-${FLOW_RUNS_DDL}`
+${FLOW_RUNS_DDL}
+${CHAT_DDL}`
 
 /**
  * 旧版本账本缺少的列（`CREATE TABLE IF NOT EXISTS` 不会补列）。打开账本时逐一补上；
