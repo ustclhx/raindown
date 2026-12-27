@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
+  awaitOverdueText,
   type BlockedReason,
   clipText,
   type EventOf,
@@ -35,7 +36,7 @@ import { BLOCKED_LABEL, localMinute } from './words.ts'
  * - `task.blocked` → 开条目（按卡住原因与 `config/inbox.yaml` 分级）；
  * - `task.claim_expired` → 开一条"领取到期"条目（没有回复动作；试单不开，add-role-claims D10）；
  * - `task.unblocked`、`task.requeued`、换手、试单结束、终态 → 关闭该任务未关闭的条目（换手连提问一起关）；
- * - `task.pickup_overdue` → 开一条"没人来领"条目（`pick` 来源，没有回复动作，add-bot-access D15），
+ * - `task.pickup_overdue` → 开一条"没人来领"条目，带 `claim_id` 的是"没来取"（add-bot-connect D16）（`pick` 来源，没有回复动作，add-bot-access D15），
  *   这一轮结束（领走或转手、取消、再次入队）时按序号关闭；其他来源的条目不受它影响。
  *
  * **幂等**：条目 id 由源事件确定（`blk.<seq>`、`exp.<seq>`、`pick.<seq>`），账本拒绝重复创建（`duplicate_item`）
@@ -103,7 +104,7 @@ const STATUS_CLOSE: Readonly<Record<TaskStatus, InboxCloseReason>> = {
 export const blockedItemId = (seq: number) => `blk.${seq}`
 /** 领取到期条目：`exp.<task.claim_expired 的 seq>`，同一次到期只有一条。 */
 export const expiredItemId = (seq: number) => `exp.${seq}`
-/** 没人来领条目：`pick.<task.pickup_overdue 的 seq>`，同一轮只有一条（add-bot-access D15）。 */
+/** 没人来领、没来取条目：`pick.<task.pickup_overdue 的 seq>`，同一轮只有一条（add-bot-access D15）。 */
 export const pickItemId = (seq: number) => `pick.${seq}`
 const PICK_PREFIX = 'pick.'
 /** 没人来领条目的源事件 seq；不是这种条目时为 NaN。 */
@@ -112,13 +113,15 @@ const pickSourceSeq = (itemId: string) =>
 
 /**
  * 结束"没人来领"这一轮的事件对应的关闭原因（D15）；不结束这一轮的事件为 null。
- * 一轮从入队开始、到任务第一次改状态为止：变成进行中（领取、接管、转给）→ `task_running`；
+ * 没人来领的一轮从入队开始、到任务第一次改状态为止；没来取的从回答、退回、转给开始，到角色来取或续报为止：变成进行中（领取、接管、转给）→ `task_running`；
  * 取消 → `task_cancelled`；再次入队（重试、放回待领）→ `superseded`。待领任务不会直接到其他状态，
  * 其余改状态的事件按去向给出原因，只为不漏。
  */
 export function pickRoundEndReason(e: LedgerEvent): InboxCloseReason | null {
   switch (e.type) {
     case 'task.claimed':
+    // 等它来取的，角色重新领取了；用原编号直接接着报的看那次上报。
+    case 'task.reclaimed':
     case 'task.unblocked':
     case 'task.returned':
     case 'task.submitted':
@@ -145,17 +148,19 @@ export function pickRoundEndReason(e: LedgerEvent): InboxCloseReason | null {
   }
 }
 
+/** 没来取的条目在角色来取、续报或转手之后的说明（add-bot-connect D16）。 */
+const AWAIT_CLOSE_NOTE = '任务已经有人在做，这条提醒自动关闭'
 const PICK_CLOSE_NOTE: Partial<Record<InboxCloseReason, string>> = {
   task_running: '任务已经有人接手，这条提醒自动关闭',
   task_cancelled: '任务已取消，这条提醒自动关闭',
   superseded: '任务回到待领、重新开始等待，这条提醒自动关闭',
 }
 
-/** 没人来领条目的标题：目标第一行的前 60 个字。 */
-export function pickTitle(goal: string): string {
+/** 没人来领、没来取条目的标题：发生了什么，加目标第一行的前 60 个字。 */
+export function pickTitle(goal: string, what = '没人来领'): string {
   const chars = Array.from(goal.split('\n')[0] ?? '')
   const head = chars.length > 60 ? `${chars.slice(0, 60).join('')}…` : chars.join('')
-  return clipText(`没人来领：${head}`, INBOX_TITLE_MAX)
+  return clipText(`${what}：${head}`, INBOX_TITLE_MAX)
 }
 
 /**
@@ -186,6 +191,36 @@ export function pickBody(p: {
       '你可以在任务页转给别的角色、点“领取”自己接手，或者取消。',
       `想调整它怎么收通知、等多久，去角色页：/ui/roles/${encodeURIComponent(p.role)}`,
       '有人接手、任务取消或重新放回待领之后，这条提醒会自动关闭。',
+    ].join('\n'),
+    INBOX_BODY_MAX,
+  )
+}
+
+/** 使用者做完了什么、在等它来取，正文开头用；和 `awaitOverdueText` 一样按这一轮的事件写。 */
+const AWAIT_STARTED: Readonly<Record<string, string>> = {
+  'task.unblocked': '回答了它的提问',
+  'task.returned': '退回了它交的结果',
+  'task.handed_off': '把这张任务转给了它',
+}
+
+/**
+ * 没来取条目的正文（add-bot-connect D16）：哪个角色、等了多久、现在要不要使用者做什么。旧 bot 看到回答后可能直接
+ * 接着做，不会重新领取，所以先说"已经在做就不用管"。
+ */
+export function awaitBody(p: {
+  role: string
+  started: string
+  since: string
+  overdue_at: string
+}): string {
+  const waited = Math.floor((Date.parse(p.overdue_at) - Date.parse(p.since)) / 60_000)
+  return clipText(
+    [
+      '来源：没来取',
+      `你在 ${localMinute(p.since)} ${AWAIT_STARTED[p.started] ?? '处理了这张任务'}，角色 ${p.role} 等了 ${waited} 分钟还没来取。`,
+      '它要是已经在做，不用管，交了会自动关闭。',
+      '不想等的话，可以在任务页转给别的角色，或者自己接管。',
+      `想调整它怎么收通知、等多久，去角色页：/ui/roles/${encodeURIComponent(p.role)}`,
     ].join('\n'),
     INBOX_BODY_MAX,
   )
@@ -451,17 +486,20 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         actor: e.actor,
         note:
           p.reason === 'superseded'
-            ? '试单被重跑或随角色删除而结束，这条提醒自动关闭'
-            : '试单已结束，这条提醒自动关闭',
+            ? '这次试一试被重跑或随角色删除而结束，这条提醒自动关闭'
+            : '这次试一试已结束，这条提醒自动关闭',
       }),
     )
   }
 
-  /** 没人来领条目的创建草稿；源事件对应的入队事件或叫醒计划找不到时为 null（账本校验保证不会发生）。 */
+  /** 没人来领、没来取条目的创建草稿；源事件所指的那一轮找不到时为 null（账本校验保证不会发生）。 */
   function pickDraft(task: TaskView, e: EventOf<'task.pickup_overdue'>): EventInput | null {
     const queued = ledger.taskEvents(task.id).find((x) => x.seq === e.payload.queued_seq)
-    const plan = queued === undefined ? null : wakePlanOf(queued)
-    if (queued === undefined || plan === null) return null
+    if (queued === undefined) return null
+    const plan = wakePlanOf(queued)
+    const waiting = e.payload.claim_id !== undefined
+    if (!waiting && plan === null) return null
+    const { role } = e.payload
     return inboxItemCreated(ledger, {
       task_id: task.id,
       workspace: task.workspace,
@@ -469,14 +507,17 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         item_id: pickItemId(e.seq),
         source: 'pick',
         source_ref: task.id,
-        title: pickTitle(task.contract.goal),
-        body: pickBody({
-          task_id: task.id,
-          role: e.payload.role,
-          queued_at: queued.ts,
-          overdue_at: e.ts,
-          pickup_minutes: plan.pickup_minutes,
-        }),
+        title: pickTitle(task.contract.goal, waiting ? awaitOverdueText(queued.type) : undefined),
+        body:
+          plan === null
+            ? awaitBody({ role, started: queued.type, since: queued.ts, overdue_at: e.ts })
+            : pickBody({
+                task_id: task.id,
+                role,
+                queued_at: queued.ts,
+                overdue_at: e.ts,
+                pickup_minutes: plan.pickup_minutes,
+              }),
         // 换手、自己领、取消都在任务页做：条目上没有回复动作。
         actions: [],
         source_seq: e.seq,
@@ -485,12 +526,13 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   }
 
   /**
-   * 当前轮（投影 `pickup_overdue_seq` 等于这条事件、任务仍待领）还没有条目时开一条；条目已存在
+   * 当前轮（投影 `pickup_overdue_seq` 等于这条事件；没人来领的任务仍待领，没来取的仍在进行中）还没有条目时开一条；条目已存在
    * （包括已被忽略而关闭的）不再开。试单不开（账本也不让试单写这种事件）。
    */
   function openPick(e: EventOf<'task.pickup_overdue'>) {
     const task = ledger.getTask(e.task_id ?? '')
-    if (task?.status !== 'queued' || isTrialTask(task)) return
+    const status = e.payload.claim_id === undefined ? 'queued' : 'running'
+    if (task?.status !== status || isTrialTask(task)) return
     if (ledger.pickupOverdueRounds(task.id)[0]?.seq !== e.seq) return
     if (ledger.getInboxItem(pickItemId(e.seq))) return
     const draft = pickDraft(task, e)
@@ -501,7 +543,9 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     item: { id: string; task_id: string | null; workspace: string | null },
     reason: InboxCloseReason,
     cause: LedgerEvent,
+    waiting: boolean,
   ): EventInput {
+    const note = waiting && reason === 'task_running' ? AWAIT_CLOSE_NOTE : PICK_CLOSE_NOTE[reason]
     return {
       type: 'inbox.item_closed',
       ...(item.task_id === null ? {} : { task_id: item.task_id }),
@@ -509,7 +553,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       payload: {
         item_id: item.id,
         reason,
-        note: PICK_CLOSE_NOTE[reason] ?? '任务已经结束，这条提醒自动关闭',
+        note: note ?? '任务已经结束，这条提醒自动关闭',
         cause_seq: cause.seq,
         cause_actor: cause.actor,
       },
@@ -537,9 +581,14 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       for (const e of events) {
         if (e.seq <= seq) continue
         if (e.seq > upTo) break
-        const reason = pickRoundEndReason(e)
-        if (reason === null) continue
-        drafts.push(closePickDraft(item, reason, e))
+        const ended = pickRoundEndReason(e)
+        if (ended === null) continue
+        const source = events.find((x) => x.seq === seq)
+        const waiting =
+          source?.type === 'task.pickup_overdue' && source.payload.claim_id !== undefined
+        // 等它来取时又提问、报卡住，说明它一直在做。
+        const reason = waiting && e.type === 'task.blocked' ? 'task_running' : ended
+        drafts.push(closePickDraft(item, reason, e, waiting))
         break
       }
     }
@@ -556,8 +605,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     })
 
   /**
-   * 没人来领条目的重启补偿（D15，按轮次判断，不只看任务最新状态）：
-   * - 当前轮（投影 `pickup_overdue_seq` 记着的、任务仍待领）：缺失就补开；已关闭的不复活；
+   * 没人来领、没来取条目的重启补偿（D15，按轮次判断，不只看任务最新状态）：
+   * - 当前轮（投影 `pickup_overdue_seq` 记着的；离开待领、不再等它来取时投影已清空）：缺失就补开；已关闭的不复活；
    * - 其余开着的是旧轮：按这一轮之后这张任务上第一条结束这一轮的事件补关；缺失的旧轮条目不补建。
    */
   function reconcilePicks() {
@@ -730,8 +779,8 @@ export function stripOwnerOnly(body: string, report: boolean): string {
   return report ? withoutReportOutcomes(body) : body
 }
 
-/** 试单里的条目标题前缀（add-role-claims D13）：一眼和正常任务的提醒分开。 */
-export const TRIAL_TITLE_PREFIX = '【试单】'
+/** 试单里的条目标题前缀（add-role-claims D13）：一眼和正常任务的提醒分开；页面上叫“试一试”。 */
+export const TRIAL_TITLE_PREFIX = '【试一试】'
 
 /** 任务类条目的标题：项目、发生了什么、任务目标的第一行。 */
 function taskTitle(task: TaskView, what: string): string {

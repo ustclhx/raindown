@@ -31,9 +31,14 @@ afterEach(async () => {
   await Promise.all(opened.splice(0).map((s) => s.close()))
 })
 
-function run(program: string, arg: string, env: Record<string, string>): Promise<string> {
+function run(
+  program: string,
+  arg: string,
+  env: Record<string, string>,
+  script = fixture,
+): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(program, [fixture, arg], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(program, [script, arg], { env, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     child.stdout.on('data', (c: Buffer) => {
       out += c.toString('utf8')
@@ -141,6 +146,38 @@ describe('地址方式在两种运行时下：直连、请求头与请求体', (
       expect(proxy.hits.length).toBeGreaterThan(0)
       expect(proxy.hits.every((h) => h.includes('/control'))).toBe(true)
       expect(proxy.hits.some((h) => h.includes('/hook'))).toBe(false)
+    }, 30_000)
+  }
+})
+
+describe('请求有没有整个交出去，两种运行时说法一样（add-bot-connect 5.2）', () => {
+  const outcome = join(import.meta.dir, 'fixtures', 'wake-outcome-probe.ts')
+  for (const rt of RUNTIMES) {
+    test(`${rt.name}：拒绝连接是没交出去；收下后断开、不回应、回了状态码都是交出去了`, async () => {
+      const receiver = await startReceiver((req, res) => {
+        const status = Number((req.url ?? '').slice(1))
+        if (req.url === '/drop') req.socket.destroy()
+        else if (status) res.writeHead(status).end()
+      })
+      opened.push(receiver)
+      const gone = await startReceiver()
+      await gone.close()
+      const urls = [
+        gone.url(),
+        ...['/drop', '/hang', '/200', '/404', '/429', '/500', '/503'].map(receiver.url),
+      ]
+      const env = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' }
+      const out = await run(rt.program, JSON.stringify(urls), env, outcome)
+      expect(JSON.parse(out)).toEqual([
+        ['unreachable', false],
+        ['unreachable', true],
+        ['timeout', true],
+        ['ok', true],
+        ['http_404', true],
+        ['http_429', true],
+        ['http_500', true],
+        ['http_503', true],
+      ])
     }, 30_000)
   }
 })

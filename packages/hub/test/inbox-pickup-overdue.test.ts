@@ -691,7 +691,7 @@ describe('配置成只进日报', () => {
       }
     }
     const { body: first } = await digestBody(T0 + minutes(30))
-    expect(first).toContain('通知后没人来领、只进日报的任务 2 个：')
+    expect(first).toContain('没人来领或没来取、只进日报的任务 2 个：')
     expect(first).toContain('- 没人来领：整理甲')
     expect(first).toContain('- 没人来领：整理乙')
     // 进日报之后条目不关闭。
@@ -753,7 +753,7 @@ describe('配置成只进日报', () => {
     // 正向对照：那一段确实在里面，而且列不全了。
     expect(digest?.body.length ?? 0).toBeLessThanOrEqual(INBOX_BODY_MAX)
     expect(digest?.body).toMatch(/只进日报的其他提醒 25 条：[\s\S]*……另有 \d+ 项/)
-    expect(digest?.body.includes('通知后没人来领、只进日报的任务 1 个：')).toBe(true)
+    expect(digest?.body.includes('没人来领或没来取、只进日报的任务 1 个：')).toBe(true)
     expect(digest?.body.includes('- 没人来领：整理甲')).toBe(true)
     expect(r.summary('t-a')).toEqual([[`pick.${a.overdue}`, 'open', null]])
   })

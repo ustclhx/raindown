@@ -1444,7 +1444,7 @@ export const roleWakeView = z
   .meta({
     title: '叫醒方式',
     description:
-      'url 或 command 二选一；pickup_minutes 是从任务进入待领时起多久没来领就转给你（分钟）',
+      'url 或 command 二选一；pickup_minutes 是有活后多久没来领、没来取就转给你（分钟，手上满着的时间不算）',
   })
 export type RoleWakeView = z.infer<typeof roleWakeView>
 
@@ -1567,7 +1567,7 @@ const wakeFields = {
     .number()
     .optional()
     .meta({
-      description: `从任务进入待领时起，多久没来领就转给你（分钟），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}；只给它时保留原来的叫醒目标`,
+      description: `有活后多久没来领、没来取就转给你（分钟，手上满着的时间不算），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}；只给它时保留原来的叫醒目标`,
     }),
 }
 

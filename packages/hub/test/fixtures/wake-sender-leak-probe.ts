@@ -24,7 +24,7 @@ try {
       authorization: 'secret://bots/hook',
       pickup_minutes: 15,
     }),
-    recheck: () => true,
+    due: (_role, offered) => [...offered],
     secret: () => secret,
   })
   const outcome = await sender.test('aa')

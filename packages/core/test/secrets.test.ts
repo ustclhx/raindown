@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { parse } from 'yaml'
 import { readRaindownEnv } from '../src/env.ts'
 import { type ExecOptions, execCommand, git } from '../src/git.ts'
 import { initRaindownHome } from '../src/init.ts'
+import { withWakeSecrets } from '../src/principals/wake-secret.ts'
+import { fail, ok } from '../src/result.ts'
 import { initSecrets, loadSecrets, type SecretsOptions, setSecret } from '../src/secrets.ts'
 import { GITLEAKS_TOML } from '../src/templates.ts'
 import { scanForSecrets } from '../src/write/secrets.ts'
@@ -240,4 +242,68 @@ describe('真实 sops + age', () => {
       )
     },
   )
+})
+
+describe('新存通知密钥（add-bot-connect D15）', () => {
+  const values = ['demo value one', 'demo value two']
+  async function stored() {
+    const { home, config, ageKeyFile } = await setup()
+    const fake = fakeSops(ageKeyFile)
+    expect((await initSecrets(home, fake.opts)).ok).toBe(true)
+    // 按旧说明存过网址的角色：这个位置已经是一个值，不是一层目录。
+    expect((await setSecret(home, 'bots/aa', 'old address', fake.opts)).ok).toBe(true)
+    const all = async () => {
+      const r = await loadSecrets(home, fake.opts)
+      return r.ok ? Object.fromEntries(r.data) : null
+    }
+    return { home, config, opts: fake.opts, all }
+  }
+
+  test('按旧说明存过网址的角色也能加；撞上已有的位置就换一个，不覆盖', async () => {
+    const { home, opts, all } = await stored()
+    await setSecret(home, 'wake-secrets/aa/11111111', 'kept', opts)
+    const picks = ['11111111', '22222222', '22222222', '33333333']
+    const r = await withWakeSecrets(home, 'aa', values, async (refs) => ok(refs), {
+      ...opts,
+      random: () => picks.shift() as string,
+    })
+    expect(r).toEqual(
+      ok(['secret://wake-secrets/aa/22222222', 'secret://wake-secrets/aa/33333333']),
+    )
+    expect(await all()).toEqual({
+      'bots/aa': 'old address',
+      'wake-secrets/aa/11111111': 'kept',
+      'wake-secrets/aa/22222222': values[0] as string,
+      'wake-secrets/aa/33333333': values[1] as string,
+    })
+  })
+
+  test('角色没保存成：这次新建的删掉，返回原来的错误；抛错时也删', async () => {
+    const { home, opts, all } = await stored()
+    const refused = fail('usage', 'invalid_role', '没填对')
+    expect(await withWakeSecrets(home, 'aa', values, async () => refused, opts)).toEqual(refused)
+    expect(await all()).toEqual({ 'bots/aa': 'old address' })
+    const thrown = withWakeSecrets(home, 'aa', values, () => Promise.reject(new Error('x')), opts)
+    expect(await thrown.catch((e) => e.message)).toBe('x')
+    expect(await all()).toEqual({ 'bots/aa': 'old address' })
+  })
+
+  test('没等到明确结果，或角色文件其实已经用上：不删', async () => {
+    const { home, config, opts, all } = await stored()
+    const unknown = fail('retryable', 'hub_unavailable', '没有回应')
+    await withWakeSecrets(home, 'aa', ['one value'], async () => unknown, opts)
+    expect(Object.keys((await all()) ?? {}).length).toBe(2)
+    await mkdir(join(config, 'principals'), { recursive: true })
+    await withWakeSecrets(
+      home,
+      'bb',
+      ['two value'],
+      async ([ref]) => {
+        await writeFile(join(config, 'principals/bb.yaml'), `x: ${ref}\n`)
+        return fail('failure', 'internal_error', '保存之后才出错')
+      },
+      opts,
+    )
+    expect(Object.keys((await all()) ?? {}).length).toBe(3)
+  })
 })

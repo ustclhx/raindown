@@ -495,7 +495,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         .map((i) => `- ${i.title}`)
       sections.push({ title, rows, total: items.length, shown: 0 })
     }
-    section(`通知后没人来领、只进日报的任务 ${c.quietPicks.length} 个：`, c.quietPicks)
+    section(`没人来领或没来取、只进日报的任务 ${c.quietPicks.length} 个：`, c.quietPicks)
     section(`只进日报的卡住任务 ${c.quietTasks.length} 个：`, c.quietTasks)
     section(`只进日报的其他提醒 ${c.quietOthers.length} 条：`, c.quietOthers)
     // 先为每类的条数和省略提示留位置，再轮流放标题，避免前一类挤掉后面的整段。

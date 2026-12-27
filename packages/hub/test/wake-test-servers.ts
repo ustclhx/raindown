@@ -26,6 +26,7 @@ export type Handler = (req: IncomingMessage, res: ServerResponse, body: string) 
 export async function startReceiver(
   handler: Handler = (_req, res) => res.end(),
   host = '127.0.0.1',
+  listenOn = 0,
 ): Promise<TestServer> {
   const received: Received[] = []
   const sockets = new Set<Socket>()
@@ -47,7 +48,7 @@ export async function startReceiver(
     sockets.add(s)
     s.on('close', () => sockets.delete(s))
   })
-  await new Promise<void>((r) => server.listen(0, host, r))
+  await new Promise<void>((r) => server.listen(listenOn, host, r))
   const port = (server.address() as AddressInfo).port
   const shown = host.includes(':') ? `[${host}]` : host
   return {

@@ -44,8 +44,14 @@ export interface UiItem {
   body: string
   /** 上报的推荐选项标签；回复仍使用原标签。 */
   recommended?: string
-  /** 没人来领条目：任务编号、指给的角色，以及角色此刻还在不在（不在时角色页打不开）。 */
-  pick?: { task_id: string; role: string; role_exists: boolean; role_name: string }
+  /** 没人来领、没来取的条目：任务编号、指给的角色、是不是没来取，以及角色此刻还在不在（不在时角色页打不开）。 */
+  pick?: {
+    task_id: string
+    role: string
+    awaiting: boolean
+    role_exists: boolean
+    role_name: string
+  }
 }
 
 export interface BoardModel {
@@ -74,13 +80,15 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
 }
 
 /** 卡片上的标签：任务来的按原因，其余按来源。 */
-const tagOf = (item: InboxItemView): string =>
-  item.source === 'task' && item.reason
+const tagOf = ({ item, pick }: UiItem): string => {
+  if (pick?.awaiting) return '没来取'
+  return item.source === 'task' && item.reason
     ? (REASON_LABEL[item.reason] ?? item.reason)
     : (SOURCE_LABEL[item.source] ?? item.source)
+}
 
-const Tag: FC<{ item: InboxItemView }> = ({ item }) => {
-  const tag = tagOf(item)
+const Tag: FC<{ entry: UiItem }> = ({ entry }) => {
+  const tag = tagOf(entry)
   return tag === statusLabel('stuck') ? <StatusBadge status="stuck" /> : <Badge>{tag}</Badge>
 }
 
@@ -91,7 +99,7 @@ const Meta: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => (
 /** 以前存下的交付任务条目，正文第一行是这一句；现在不写了，旧的也不显示。 */
 const OLD_SOURCE = '来源：领取人上报'
 
-/** 正文里的"来源：…"一行给推送和接口用；和卡片标签说的是同一件事时（没人来领、领取到期），网页上不再重复。 */
+/** 正文里的"来源：…"一行给推送和接口用；和卡片标签说的是同一件事时（没人来领、没来取、领取到期），网页上不再重复。 */
 const webBody = (body: string, tag: string): string =>
   body
     .split('\n')
@@ -224,6 +232,8 @@ const pickLine =
       return (
         <span data-pick-role-gone>任务仍在待领。角色 {pick.role} 已经删除，不会再来领了。</span>
       )
+    if (text.startsWith('它要是已经在做') && !pick.role_exists)
+      return <span data-pick-role-gone>角色 {pick.role} 已经删除，不会再来了。</span>
     return text
   }
 
@@ -326,7 +336,7 @@ const Reply: FC<{ entry: UiItem; draft: string | undefined }> = ({ entry, draft 
 
 const Item: FC<{ entry: UiItem; model: BoardModel }> = ({ entry, model }) => {
   const { item } = entry
-  const full = webBody(entry.body, tagOf(item))
+  const full = webBody(entry.body, tagOf(entry))
   const found = entry.external ? null : linkInBody(item, full)
   const next = found?.go ?? goOf(entry)
   const failed = model.failed?.id === item.id ? model.failed : undefined
@@ -340,7 +350,7 @@ const Item: FC<{ entry: UiItem; model: BoardModel }> = ({ entry, model }) => {
       data-state="open"
     >
       <Card className="gap-3 p-4">
-        <Tag item={item} />
+        <Tag entry={entry} />
         <div className="flex flex-col gap-1">
           <h3 className="text-body font-semibold wrap-anywhere">{entry.title}</h3>
           <Meta entry={entry} now={model.now} />

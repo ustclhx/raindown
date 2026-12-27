@@ -48,7 +48,7 @@ export interface BoardCard extends LinkedProgress {
   project: string
   status: TaskView['status']
   stage: TaskStage | null
-  /** 阶段的补充说明（待领且通知后没人来领时有）；没有为 null。 */
+  /** 阶段的补充说明（没人来领、等它来取、没来取时有）；没有为 null。 */
   note: string | null
   column: BoardColumn
   /** 谁在做：人和 bot 写名称。没人时写"没指定"。 */
@@ -341,7 +341,7 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
     who: c.who,
     project: c.project,
     time: <Time iso={c.updated_at} now={now} />,
-    more: note === null ? [] : [note],
+    more: [note, c.column === 'doing' ? c.note : null].filter((x) => x !== null),
     problem: problemOf(c),
     extra: [
       marked ? <CardBadges key="badges" card={c} /> : null,
