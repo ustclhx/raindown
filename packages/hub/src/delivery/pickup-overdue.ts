@@ -2,18 +2,22 @@ import { ok, wakePlanOf } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 
 /**
- * 时限从什么时候算起（add-bot-connect D16）："有活了"（`since`）和这个角色名额空出的时间两者较晚的一刻，毫秒；
- * 名额此刻满着返回 null，先不算。
+ * 这一轮到 `now` 为止等了多久（add-bot-connect D16），毫秒：只算角色名额有空的时间，占满时停表。
+ * 还有该先做完的通知（到点的首次复查、排定的补发、正在发的）时返回 null，这次不提醒。
  */
-export type StartsAt = (role: string, since: string) => number | null
-const fromEvent: StartsAt = (_role, since) => Date.parse(since)
+export type WaitedMs = (
+  role: string,
+  round: { task_id: string; seq: number; ts: string },
+  now: number,
+) => number | null
+const sinceEvent: WaitedMs = (_role, round, now) => now - Date.parse(round.ts)
 
 /**
  * 没人来领的检查（add-bot-access D13）。
  *
- * 一张待领任务，最近一次入队事件带叫醒计划，从 `startsAt` 算出的时间起过了计划里的分钟数仍没离开待领，
+ * 一张待领任务，最近一次入队事件带叫醒计划，`waited` 算出的等待满了计划里的分钟数仍没离开待领，
  * 写一条 `task.pickup_overdue`（写入者 `hub`）。判定只看账本：期限取入队事件上记的分钟数，
- * 不看通知发没发成；名额由 `startsAt` 现看。
+ * 不看通知发没发成；名额和没做完的通知由 `waited` 现看。
  *
  * 每张候选在写事务快照里重取任务、最近入队与投影记号，用快照里的时间（账本时钟，可注入）判期限，
  * 判过就在同一个事务里写；领取先提交的，快照里已不是待领，不写。时钟回拨时还没到期限，不写也不报错。
@@ -24,7 +28,7 @@ const fromEvent: StartsAt = (_role, since) => Date.parse(since)
 export function sweepPickupOverdue(
   ledger: Pick<LedgerStore, 'pickupOverdueCandidates' | 'withTaskSnapshot'>,
   logger?: { warn(message: string, detail?: unknown): void },
-  startsAt: StartsAt = fromEvent,
+  waited: WaitedMs = sinceEvent,
 ): number {
   let written = 0
   for (const id of ledger.pickupOverdueCandidates()) {
@@ -36,8 +40,8 @@ export function sweepPickupOverdue(
       const queued = snap.last_queued
       const plan = queued === null ? null : wakePlanOf(queued)
       if (queued === null || plan === null) return ok(false)
-      const from = startsAt(plan.role, queued.ts)
-      if (from === null || snap.now < from + plan.pickup_minutes * 60_000) return ok(false)
+      const ms = waited(plan.role, { task_id: id, seq: queued.seq, ts: queued.ts }, snap.now)
+      if (ms === null || ms < plan.pickup_minutes * 60_000) return ok(false)
       tx.append(
         [
           {
@@ -68,7 +72,7 @@ export function sweepPickupOverdue(
 export function sweepAwaitPickup(
   ledger: Pick<LedgerStore, 'awaitPickupCandidates' | 'taskRound' | 'withTaskSnapshot'>,
   logger?: { warn(message: string, detail?: unknown): void },
-  startsAt: StartsAt = fromEvent,
+  waited: WaitedMs = sinceEvent,
 ): number {
   let written = 0
   for (const id of ledger.awaitPickupCandidates()) {
@@ -79,8 +83,8 @@ export function sweepAwaitPickup(
       if (task.contract.trial !== undefined) return ok(false)
       const wait = 'await_pickup' in round.payload ? round.payload.await_pickup : undefined
       if (wait === undefined) return ok(false)
-      const from = startsAt(wait.role, round.ts)
-      if (from === null || snap.now < from + wait.minutes * 60_000) return ok(false)
+      const ms = waited(wait.role, { task_id: id, seq: round.seq, ts: round.ts }, snap.now)
+      if (ms === null || ms < wait.minutes * 60_000) return ok(false)
       tx.append(
         [
           {

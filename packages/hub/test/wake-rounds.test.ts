@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import type { EventInput } from '../src/index.ts'
+import { createWakeState } from '../src/wake/state.ts'
 import {
   answerDrafts,
   askDraft,
@@ -132,17 +134,36 @@ describe('确定没收到的补发', () => {
     expect(r.received.length).toBe(1)
   })
 
-  test('等补发时来了新的事：取消定时，合成一次立刻发', async () => {
+  test('等补发时来了新任务：新任务另算一次、立刻发；补发到时照发，编号还是原来的', async () => {
     const r = await rig({ aa: { max_active: 2 } })
     r.reply(503)
     await put(r, planned('t-1'))
     r.reply(200)
     await r.advance(5 * SECOND)
     await put(r, planned('t-2'))
-    expect(tasksOf(r)).toEqual([['t-1'], ['t-1', 't-2']])
-    expect(r.clock.pending).toBe(0)
+    expect(tasksOf(r)).toEqual([['t-1'], ['t-2']])
+    await r.advance(25 * SECOND)
+    expect(tasksOf(r)).toEqual([['t-1'], ['t-2'], ['t-1']])
+    const [first, other, again] = r.ids()
+    expect([again === first, other === first]).toEqual([true, false])
     await r.advance(minutes(5))
-    expect(r.received.length).toBe(2)
+    expect(r.received.length).toBe(3)
+  })
+
+  test('一次叫两张没送到，其中一张被领走：只补剩下的，编号不变', async () => {
+    const r = await rig({ aa: { max_active: 2, wake: false } })
+    await put(r, createdDraft('t-1', { assignee: 'aa' }))
+    await put(r, createdDraft('t-2', { assignee: 'aa' }))
+    r.setRole('aa', { max_active: 2 })
+    r.reply(503)
+    r.svc.review()
+    await r.idle()
+    await claim(r, 't-2', 1)
+    r.reply(200)
+    await r.advance(30 * SECOND)
+    expect(tasksOf(r)).toEqual([['t-1', 't-2'], ['t-1']])
+    const [first, again] = r.ids()
+    expect(first === again).toBe(true)
   })
 
   test('停止时清掉补发和空位复查的定时', async () => {
@@ -224,7 +245,7 @@ describe('名额', () => {
 })
 
 describe('同一轮只叫一次', () => {
-  test('五张任务：送到、404、超时、发送途中停机、等补发；重启后只有最后一张再收到一次，编号相同，其余到时提醒', async () => {
+  test('五张任务：送到、404、超时、发送途中停机、等补发；重启后只有最后一张再收到一次（算新通知），其余到时提醒', async () => {
     const r = await rig({ aa: { max_active: 5 }, bb: {} }, { httpTimeoutMs: 300 })
     await put(r, planned('t-ok'))
     r.reply(404)
@@ -234,7 +255,6 @@ describe('同一轮只叫一次', () => {
     r.reply(503)
     await put(r, planned('t-retry'))
     expect(results(r)).toEqual(['ok', 'http_404', 'timeout', 'http_503'])
-    const before = r.ids()
     // 发送途中停掉：请求已经到了对方，没等到结果；这一轮在发出之前就已经记下。
     r.reply('hang')
     const seq = write(r.store, now(r), planned('t-stopped', 'bb'))
@@ -248,7 +268,7 @@ describe('同一轮只叫一次', () => {
     expect(r.received.length).toBe(sent + 1)
     expect(tasksOf(r)).toEqual([['t-retry']])
     expect(r.svc.sender.recent('bb')).toEqual([])
-    expect(r.ids().at(-1) === before[3]).toBe(true)
+    expect(new Set(r.ids()).size).toBe(sent + 1)
 
     await r.to(15)
     expect(r.sweep()).toBe(5)
@@ -311,6 +331,51 @@ describe('同一轮只叫一次', () => {
   })
 })
 
+describe('去重记录', () => {
+  test('放记录的目录用不了：照发一次，不中断，警告里是原来的错误', async () => {
+    const r = await rig(
+      { aa: {} },
+      {
+        before: (x) => {
+          const dir = dirname(x.statePath)
+          rmSync(dir, { recursive: true, force: true })
+          writeFileSync(dir, '')
+        },
+      },
+    )
+    await put(r, planned('t-1'))
+    expect([results(r), r.received.length]).toEqual([['ok'], 1])
+    const warned: unknown[] = []
+    const state = createWakeState({
+      path: r.statePath,
+      ledger: r.store,
+      logger: { warn: (_m, detail) => void warned.push(detail) },
+    })
+    state.mark([1])
+    expect(warned).toEqual([{ code: 'EEXIST' }, { code: 'EEXIST' }])
+  })
+
+  test('结束的轮次和删掉的角色都收回', async () => {
+    const r = await rig({ aa: {}, bb: {} })
+    const file = () => JSON.parse(readFileSync(r.statePath, 'utf8'))
+    const seq = await put(r, planned('t-1'))
+    await r.to(5)
+    claimedTask(r.store, 't-2', 1, 5)
+    await r.idle()
+    expect(file()).toMatchObject({
+      sent: [seq],
+      waited: { [seq]: minutes(5) },
+      open: { aa: null },
+    })
+    await put(r, submitDrafts('t-2', 1, 1))
+    await claim(r, 't-1', 2)
+    expect(file()).toEqual({ version: 1, sent: [], waited: {}, open: { aa: null } })
+    rmSync(principalPath(r.home, 'aa'))
+    r.svc.refreshSlots()
+    expect(file().open).toEqual({})
+  })
+})
+
 describe('补叫只看这一轮是谁安排的', () => {
   test('使用者先指派、之后才登记通知：没有叫醒计划，重启后仍叫一次', async () => {
     const r = await rig({ aa: { wake: false } })
@@ -353,19 +418,87 @@ describe('补叫只看这一轮是谁安排的', () => {
 })
 
 describe('没来领、没来取的时限', () => {
-  test('满着时不算，从名额空出时重新算起', async () => {
+  for (const restart of [false, true]) {
+    test(`占满一小时后刚空出不会立刻提醒，前后有空的时间累计够了才提醒${restart ? '；中途两次重启也接得上' : ''}`, async () => {
+      const r = await rig()
+      const reboot = async () => {
+        if (!restart) return
+        await r.stop()
+        await r.boot()
+      }
+      await put(r, planned('t-2'))
+      await r.to(5)
+      claimedTask(r.store, 't-1', 1, 5)
+      await r.idle()
+      await r.to(30)
+      await reboot()
+      await r.to(65)
+      expect(r.sweep()).toBe(0)
+      await put(r, submitDrafts('t-1', 1, 1))
+      expect(r.sweep()).toBe(0)
+      await r.to(70)
+      await reboot()
+      await r.to(74)
+      expect(r.sweep()).toBe(0)
+      await r.to(75)
+      expect(r.sweep()).toBe(1)
+      expect(overdue(r)).toEqual(['t-2'])
+    })
+  }
+
+  test('反复短暂占满：每 10 分钟做别的 1 分钟，有空的时间接着累计，不会永远等不到', async () => {
     const r = await rig()
-    claimedTask(r.store, 't-1', 1)
     await put(r, planned('t-2'))
-    await r.to(20)
-    expect(r.sweep()).toBe(0)
+    await r.to(9)
+    claimedTask(r.store, 't-1', 1, 9)
+    await r.to(10)
     await put(r, submitDrafts('t-1', 1, 1))
-    await r.to(34)
+    await r.to(15)
     expect(r.sweep()).toBe(0)
-    await r.to(35)
+    await r.to(16)
     expect(r.sweep()).toBe(1)
-    expect(overdue(r)).toEqual(['t-2'])
   })
+
+  /** 过 `ms` 之后清扫一次；和别的定时撞在同一刻时，先排的先跑。 */
+  const sweepAt = (r: Rig, ms: number, seen: number[]) =>
+    r.clock.setTimeout(() => void seen.push(r.sweep()), ms)
+
+  for (const sweepFirst of [true, false]) {
+    const order = sweepFirst ? '先清扫' : '先到定时'
+    test(`一分钟时限撞上首次空位复查（${order}）：先叫一次，再提醒；提醒后不再叫`, async () => {
+      const r = await rig()
+      claimedTask(r.store, 't-1', 1)
+      await put(r, createdDraft('t-2', { assignee: 'aa', plan: { role: 'aa', pickup_minutes: 1 } }))
+      const seen: number[] = []
+      await r.to(5)
+      if (sweepFirst) sweepAt(r, minutes(1), seen)
+      await put(r, submitDrafts('t-1', 1, 1))
+      if (!sweepFirst) sweepAt(r, minutes(1), seen)
+      await r.advance(minutes(1))
+      expect([seen, r.received.length]).toEqual([[0], 1])
+      await r.advance(30 * SECOND)
+      expect(r.sweep()).toBe(1)
+      await r.advance(minutes(5))
+      expect(r.received.length).toBe(1)
+    })
+
+    test(`一分钟时限撞上排定的补发（${order}）：最后一次补完才提醒`, async () => {
+      const r = await rig()
+      r.reply(503)
+      const seen: number[] = []
+      // 首发后第 30 秒那次补完才排第 120 秒的补发：清扫要么早排、要么晚排。
+      if (sweepFirst) sweepAt(r, minutes(2), seen)
+      await put(r, createdDraft('t-1', { assignee: 'aa', plan: { role: 'aa', pickup_minutes: 1 } }))
+      await r.advance(30 * SECOND)
+      if (!sweepFirst) sweepAt(r, 90 * SECOND, seen)
+      r.reply(200)
+      await r.advance(30 * SECOND)
+      expect(r.sweep()).toBe(0)
+      await r.advance(minutes(1))
+      expect([seen, results(r)]).toEqual([[0], ['http_503', 'http_503', 'ok']])
+      expect(r.sweep()).toBe(1)
+    })
+  }
 
   test('角色已删：不看名额，照计划提醒', async () => {
     const r = await rig()

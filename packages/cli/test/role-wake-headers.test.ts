@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
+  fail,
   initSecrets,
   loadPrincipal,
   loadSecrets,
@@ -39,13 +40,21 @@ async function setup() {
   const init = await initSecrets(home, { ageKeyFile })
   if (!init.ok) throw new Error(init.error.code)
   const logs: string[] = []
+  /** 为真时中枢解不开密钥库（命令行自己照常能存）。 */
+  const broken = { load: false }
   const log = (...a: unknown[]) => void logs.push(JSON.stringify(a))
   const started = await runHub({
     home,
     port: 0,
     logger: { info: log, warn: log },
     // 不监听文件：保存角色之前主动重新加载就够了。
-    secrets: { watch: false, load: (h) => loadSecrets(h, { ageKeyFile }) },
+    secrets: {
+      watch: false,
+      load: async (h) =>
+        broken.load
+          ? fail('failure', 'sops_failed', '测试里解不开')
+          : loadSecrets(h, { ageKeyFile }),
+    },
     inbox: { watch: false, channels: [] },
   })
   if (!started.ok) throw new Error(started.error.message)
@@ -73,7 +82,12 @@ async function setup() {
     const p = await loadPrincipal(home, 'aa')
     return (p.ok ? p.data.wake : null) as Extract<WakeConfig, { url: string }>
   }
-  return { home, root, logs, sh, file, wakeOf }
+  /** 密钥库里此刻的位置。 */
+  const stored = async () => {
+    const r = await loadSecrets(home, { ageKeyFile })
+    return r.ok ? [...r.data.keys()].sort() : null
+  }
+  return { home, root, logs, sh, file, wakeOf, stored, broken }
 }
 
 async function receiver(): Promise<TestServer> {
@@ -95,7 +109,7 @@ const keyFrom = (file: string) => `--wake-header-file=X-Api-Key=${file}`
 const BODY = '{"input":"{{text}}","id":"{{id}}"}'
 
 test('两个请求头各填一个密钥：收到的各是各的；文件里只有两个位置；换地址保存失败时旧地址仍收到旧密钥，新密钥没有发出；值不进文件、提交、日志和输出', async () => {
-  const { home, logs, sh, file, wakeOf } = await setup()
+  const { home, logs, sh, file, wakeOf, stored } = await setup()
   const old = await receiver()
   const next = await receiver()
   const [key, other, fresh] = [newSecret(), newSecret(), newSecret()] as const
@@ -111,7 +125,7 @@ test('两个请求头各填一个密钥：收到的各是各的；文件里只�
   expect(added.out.includes(`  正文样板：${BODY}`)).toBe(true)
   const headers = (await wakeOf()).headers ?? {}
   const refs = [headers['X-Api-Key'], headers['X-Other-Token']]
-  expect(refs.every((x) => /^secret:\/\/bots\/aa\/wake-[0-9a-f]{8}$/.test(x ?? ''))).toBe(true)
+  expect(refs.every((x) => /^secret:\/\/wake-secrets\/aa\/[0-9a-f]{8}$/.test(x ?? ''))).toBe(true)
   expect(new Set(refs).size).toBe(2)
 
   expect((await sh('raindown task new 一张 --workspace=ws/demo --assignee=aa')).code).toBe(0)
@@ -125,12 +139,14 @@ test('两个请求头各填一个密钥：收到的各是各的；文件里只�
   expect(Object.keys(body)).toEqual(['input', 'id'])
   expect(body.input).toBe('Raindown 有事要你处理，请调用 task_claim。')
 
-  // 换地址、填新密钥，领取时长填错：没保存成。
+  // 换地址、填新密钥，领取时长填错：没保存成，刚存的也删掉。
+  const kept = await stored()
   const before = readFileSync(principalPath(home, 'aa'), 'utf8')
   const failed = await sh(
     `raindown role edit aa --wake-url=${next.url('/hook')} --wake-no-auth ${keyFrom('fresh')} --claim-minutes=1`,
   )
   expect(failed.code).toBe(1)
+  expect(await stored()).toEqual(kept)
   expect(readFileSync(principalPath(home, 'aa'), 'utf8') === before).toBe(true)
   expect((await sh('raindown task new 又一张 --workspace=ws/demo --assignee=aa')).code).toBe(0)
   const second = await nth(old, 2)
@@ -154,6 +170,26 @@ test('两个请求头各填一个密钥：收到的各是各的；文件里只�
   const seen = [added, failed, moved, shown, doctor, history].map((x) => x.out).join('\n')
   const everything = [seen, logs.join('\n'), readFileSync(principalPath(home, 'aa'), 'utf8')].join()
   expect([key, other, fresh].filter((v) => everything.includes(v)).length).toBe(0)
+}, 60_000)
+
+test('中枢读不出新存的密钥：不换设置，说清楚没换成，刚存的删掉，旧地址照样收到旧密钥；手填一个还没存的引用照旧允许', async () => {
+  const { home, sh, file, stored, broken } = await setup()
+  const old = await receiver()
+  const [key, fresh] = [newSecret(), newSecret()] as const
+  file('key', key)
+  file('fresh', fresh)
+  expect((await sh(`${ADD} --wake-url=${old.url('/hook')} ${keyFrom('key')}`)).code).toBe(0)
+  const [before, kept] = [readFileSync(principalPath(home, 'aa'), 'utf8'), await stored()]
+  broken.load = true
+  const failed = await sh(`raindown role edit aa ${keyFrom('fresh')}`)
+  expect(failed.code).toBe(1)
+  expect(failed.out.includes('原来的设置照旧')).toBe(true)
+  expect(readFileSync(principalPath(home, 'aa'), 'utf8') === before).toBe(true)
+  expect(await stored()).toEqual(kept)
+  expect((await sh('raindown task new 一张 --workspace=ws/demo --assignee=aa')).code).toBe(0)
+  expect(headerValues(await nth(old, 1), 'x-api-key')[0] === key).toBe(true)
+  const byHand = await sh('raindown role edit aa --wake-header=X-Api-Key=secret://bots/later')
+  expect(byHand.code).toBe(0)
 }, 60_000)
 
 test('选项写错：重名、没有等号、清除和新写一起用、密钥是空的，都是用法错误，说明里不带写的内容，文件不变', async () => {

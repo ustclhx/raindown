@@ -9,6 +9,7 @@ import {
   type HubStatusData,
   inboxActRequest,
   inboxCadence,
+  isStoredWakeSecret,
   type KnowledgeSnapshots,
   kbReaderOfRole,
   knowledgeSnapshots,
@@ -31,6 +32,7 @@ import {
   type TelegramChannelConfig,
   telegramChannelConfigSchema,
   VERSION,
+  wakeSecretNotLoaded,
   wakeSecretRefs,
 } from '@raindown/core'
 import { Hono } from 'hono'
@@ -108,7 +110,7 @@ import { startSleepWatch } from '../scheduler/sleep.ts'
 import { type ConfigSync, createConfigSync } from '../scheduling/config-sync.ts'
 import { redactingLogger } from '../secrets/logger.ts'
 import { SecretRedactor } from '../secrets/redactor.ts'
-import { createHubSecrets, type HubSecretsOptions } from '../secrets/service.ts'
+import { collectSecretRefs, createHubSecrets, type HubSecretsOptions } from '../secrets/service.ts'
 import { currentRuntime } from '../serve.ts'
 import { createSuggestionRoutes } from '../suggestions/routes.ts'
 import { createSuggestionService, type SuggestionService } from '../suggestions/service.ts'
@@ -468,19 +470,22 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         onRemoved: (id) => logins.roleRemoved(id),
       })
       // 角色文件里新写了密钥引用：先重新加载密钥库再保存（add-bot-connect D15），刚存的新值马上能用，不等文件监听。
-      const loadSecretsFor = async (req: object) => {
-        if (JSON.stringify(req).includes('secret://')) await secrets.reload()
+      // 系统这次代存的（在代存前缀下、角色原来没用着）还要确认真的读得出来，读不出就不保存；手填的引用允许先写后存。
+      const loadSecretsFor = async (id: string, req: object) => {
+        const refs = collectSecretRefs(req)
+        if (refs.size === 0) return null
+        await secrets.reload()
+        const stored = [...refs].filter(isStoredWakeSecret)
+        if (stored.length === 0) return null
+        const before = await loadPrincipal(options.home, id)
+        const used = collectSecretRefs(before.ok ? before.data.wake : undefined)
+        const fresh = stored.filter((path) => !used.has(path)).map((path) => `secret://${path}`)
+        return secrets.resolve(fresh).missing.length > 0 ? wakeSecretNotLoaded() : null
       }
       const principals: typeof roleService = {
         ...roleService,
-        add: async (req) => {
-          await loadSecretsFor(req)
-          return roleService.add(req)
-        },
-        edit: async (id, req) => {
-          await loadSecretsFor(req)
-          return roleService.edit(id, req)
-        },
+        add: async (req) => (await loadSecretsFor(req.id, req)) ?? roleService.add(req),
+        edit: async (id, req) => (await loadSecretsFor(id, req)) ?? roleService.edit(id, req),
       }
       // 自动化规则（第 4 节）：首次签发的事实取自角色服务，凭据取自登记表，写账本与开任务都在中枢。
       automation = createAutomation({

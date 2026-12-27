@@ -31,6 +31,7 @@ import {
   wakeTargets,
   workspaceRefsSync,
 } from '@raindown/core'
+import type { WaitedMs } from '../delivery/pickup-overdue.ts'
 import { createDeliveryQueue, type DeliveryQueue } from '../delivery/queue.ts'
 import type { LedgerStore, RoundEvent } from '../ledger/store.ts'
 import { type HubClock, systemClock } from '../server/clock.ts'
@@ -80,10 +81,10 @@ export interface WakeService {
   /** 角色文件改了，或定时清扫之前：重新看每个角色的名额有没有从满变成有空（调高上限也算）。 */
   refreshSlots(): void
   /**
-   * 没来领、没来取从什么时候算起（毫秒）："有活了"和名额空出两者较晚的一刻；此刻满着返回 null（先不算）。
-   * 角色已删或读不出时不看名额。
+   * 这一轮等了多久（没来领、没来取用）：名额占满时停表，空出后接着走；没占满、只是在做别的不停。角色已删或
+   * 读不出时不看名额。还有该先做完的通知时返回 null：正在发的、排定的补发，和还没叫过这一轮的首次空位复查。
    */
-  startsAt(role: string, since: string): number | null
+  waited: WaitedMs
   /** 停止（D11 的 ①–④）：停订阅，丢弃待发，取消在途地址请求，整组结束在途命令。只做一次。 */
   stop(): Promise<void>
 }
@@ -119,13 +120,12 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
   const now = o.now ?? Date.now
   const setTimer = o.setTimeout ?? systemClock.setTimeout
   const state = createWakeState({ path: wakeStatePath(o.dataHome), ledger, logger: o.logger })
-  const queue: DeliveryQueue = createDeliveryQueue({
-    ledger,
-    principal(id) {
-      const read = readPrincipalSync(o.dataHome, id, workspaceRefsSync(o.dataHome))
-      return read.state === 'ok' ? read.principal : null
-    },
-  })
+  const readRole = (id: string) => readPrincipalSync(o.dataHome, id, workspaceRefsSync(o.dataHome))
+  const roleNow = (id: string): Principal | null => {
+    const read = readRole(id)
+    return read.state === 'ok' ? read.principal : null
+  }
+  const queue: DeliveryQueue = createDeliveryQueue({ ledger, principal: roleNow })
 
   const loadRole = async (id: string): Promise<Principal | null> => {
     try {
@@ -193,13 +193,36 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     return max === null ? null : used >= max
   }
 
+  /** 这一轮在名额有空时等了多久，算到 `at`；`openedAt` 是这次空出的时间，没满过就从"有活了"算。 */
+  const waitedOpen = (role: string, round: { seq: number; ts: string }, at: number): number => {
+    const since = Date.parse(round.ts)
+    const from = Math.max(since, state.openedAt(role) ?? since)
+    return Math.max(0, at - from)
+  }
+
+  /** 占满了：在等它的每一轮，把这次有空的时间记进累计。 */
+  const pauseClock = (role: string) => {
+    const at = now()
+    const more = new Map<number, number>()
+    for (const status of ['queued', 'running'] as const) {
+      for (const task of ledger.listTasks({ status, mine: role, limit: -1 })) {
+        const round = ledger.taskRound(task.id)
+        if (round !== null) more.set(round.seq, waitedOpen(role, round, at))
+      }
+    }
+    state.setFull(role, more)
+  }
+
   /** 记下名额变满、从满变成有空；变成有空时排 60 秒后的复查。 */
   const refreshRole = (role: string) => {
     const full = isFull(role)
-    if (full === null) return
+    if (full === null) {
+      if (readRole(role).state === 'absent') state.forget(role)
+      return
+    }
     if (full) {
       cancelReview(role)
-      if (state.openedAt(role) !== null) state.setOpen(role, null)
+      if (state.openedAt(role) !== null) pauseClock(role)
       return
     }
     if (state.openedAt(role) !== null) return
@@ -222,6 +245,14 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       if (role !== null) roles.add(role)
     }
     for (const role of roles) refreshRole(role)
+  }
+
+  /** 名额刚空出、60 秒后的复查还没到，而这一轮还没叫过、到时可能会叫：先叫，再谈没来。 */
+  const awaitsReview = (role: string, round: { task_id: string; seq: number }): boolean => {
+    if (!reviews.has(role) || state.called(round.seq) || !roleNow(role)?.wake) return false
+    const task = ledger.getTask(round.task_id)
+    const event = ledger.taskRound(round.task_id)
+    return task !== null && event !== null && arrangedFor(role, task, event)
   }
 
   const sender = createWakeSender({
@@ -291,11 +322,13 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       for (const role of roles) sender.review(role)
     },
     refreshSlots,
-    startsAt(role, since) {
-      const at = Date.parse(since)
+    waited(role, round, at) {
+      if (sender.settling(role, round.seq) || awaitsReview(role, round)) return null
+      const total = at - Date.parse(round.ts)
       const full = isFull(role)
-      if (full === null) return at
-      return full ? null : Math.max(at, state.openedAt(role) ?? at)
+      if (full === null) return total
+      const before = state.waited(round.seq)
+      return full ? before : Math.min(total, before + waitedOpen(role, round, at))
     },
     stop() {
       stopping ??= (async () => {

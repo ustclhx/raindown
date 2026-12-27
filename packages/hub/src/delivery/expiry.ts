@@ -2,7 +2,7 @@ import { type ClaimView, ok, type Result, type TaskView } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 import { createEvery } from '../scheduling/every.ts'
 import type { HubClock } from '../server/clock.ts'
-import { type StartsAt, sweepAwaitPickup, sweepPickupOverdue } from './pickup-overdue.ts'
+import { sweepAwaitPickup, sweepPickupOverdue, type WaitedMs } from './pickup-overdue.ts'
 
 /**
  * 角色领取的截止时间与到期（add-role-claims D10）。
@@ -85,8 +85,8 @@ export function startClaimExpiry(o: {
   logger?: { warn(message: string, detail?: unknown): void }
   /** 没人来领的检查；缺省为 `sweepPickupOverdue`（测试注入以计数或制造异常）。 */
   pickupOverdue?: typeof sweepPickupOverdue
-  /** 名额（add-bot-connect D16）：清扫前重看一遍，时限从名额空出时算起。不给就只按"有活了"的时间算。 */
-  slots?: { refreshSlots(): void; startsAt: StartsAt } | undefined
+  /** 名额（add-bot-connect D16）：清扫前重看一遍；时限只算有空的时间。不给就从"有活了"一直算。 */
+  slots?: { refreshSlots(): void; waited: WaitedMs } | undefined
   /**
    * 配置核对（add-observations-and-triage D8）：同步读数据源与角色文件，定时设置变了才重新登记内部规则。
    * 调度器在清扫启动之后才建好，所以传函数，调用时再取。
@@ -97,8 +97,8 @@ export function startClaimExpiry(o: {
   const steps: [string, () => unknown][] = [
     ['领取到期检查', () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger)],
     ...(o.slots ? [['名额核对', o.slots.refreshSlots] as [string, () => unknown]] : []),
-    ['没人来领的检查', () => pickup(o.ledger, o.logger, o.slots?.startsAt)],
-    ['没来取的检查', () => sweepAwaitPickup(o.ledger, o.logger, o.slots?.startsAt)],
+    ['没人来领的检查', () => pickup(o.ledger, o.logger, o.slots?.waited)],
+    ['没来取的检查', () => sweepAwaitPickup(o.ledger, o.logger, o.slots?.waited)],
     ...(o.configSync ? [['配置核对', o.configSync] as [string, () => unknown]] : []),
   ]
   const sweep = () => {

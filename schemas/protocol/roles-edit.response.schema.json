@@ -426,7 +426,7 @@
                 }
               ],
               "title": "叫醒方式",
-              "description": "url 或 command 二选一；pickup_minutes 是从任务进入待领时起多久没来领就转给你（分钟）"
+              "description": "url 或 command 二选一；pickup_minutes 是有活后多久没来领、没来取就转给你（分钟，手上满着的时间不算）"
             },
             {
               "type": "null"

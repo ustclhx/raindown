@@ -6,8 +6,8 @@ import { z } from 'zod'
 import type { LedgerStore } from '../ledger/store.ts'
 
 /**
- * 通知的去重记录（add-bot-connect D16），`state/wake-state.json`。只存两样：叫过的轮次（那条事件的序号），
- * 每个角色的名额从满变成有空的时间。任务、次数、结果和编号都不存。
+ * 通知的去重记录（add-bot-connect D16），`state/wake-state.json`。只存三样：叫过的轮次（那条事件的序号），
+ * 每一轮已经累计等了多久，每个角色这次从什么时候起有空。任务内容、次数、结果和编号都不存。
  *
  * 全部同步：核对该叫谁、记下叫过、发出之间不能有等待。写不进去只记日志，内存里的照用。
  */
@@ -15,7 +15,9 @@ const wakeStateFile = z.strictObject({
   version: z.literal(1),
   /** 叫过的轮；写入时去掉已经不在等的。 */
   sent: z.array(z.number().int().positive()),
-  /** 名额从满变成有空的时间；null 是此刻满着，没有这个角色就是没满过。 */
+  /** 每一轮在名额有空时累计等了多少毫秒，算到上次占满为止；没有就是 0。写入时去掉已经不在等的。 */
+  waited: z.record(z.string().regex(/^[1-9]\d*$/), z.number().int().positive()),
+  /** 这次从满变成有空的时间；null 是此刻满着，没有这个角色就是没满过。 */
   open: z.record(z.string(), z.iso.datetime().nullable()),
 })
 
@@ -30,7 +32,14 @@ export interface WakeState {
   unmark(seqs: readonly number[]): void
   /** 名额空出的时间（毫秒）；null 是此刻满着，undefined 是没满过。 */
   openedAt(role: string): number | null | undefined
-  setOpen(role: string, at: number | null): void
+  /** 从满变成有空。 */
+  setOpen(role: string, at: number): void
+  /** 占满了：给在等的几轮各加上这次等了多少毫秒，停表。 */
+  setFull(role: string, waited: ReadonlyMap<number, number>): void
+  /** 这一轮算到上次占满为止累计等了多少毫秒。 */
+  waited(seq: number): number
+  /** 角色已删，不再记它。 */
+  forget(role: string): void
   /** 记着名额的角色。 */
   roles(): string[]
 }
@@ -62,18 +71,23 @@ export function createWakeState(o: {
   }
 
   const save = () => {
-    for (const seq of sent) if (!waiting(seq)) sent.delete(seq)
     const tmp = `${path}.${randomUUID()}.tmp`
     try {
+      for (const seq of sent) if (!waiting(seq)) sent.delete(seq)
+      for (const seq of waited.keys()) if (!waiting(seq)) waited.delete(seq)
       mkdirSync(dirname(path), { recursive: true })
       writeFileSync(
         tmp,
-        `${JSON.stringify({ version: 1, sent: [...sent], open: Object.fromEntries(open) })}\n`,
+        `${JSON.stringify({ version: 1, sent: [...sent], waited: Object.fromEntries(waited), open: Object.fromEntries(open) })}\n`,
         { mode: 0o600 },
       )
       renameSync(tmp, path)
     } catch (err) {
-      rmSync(tmp, { force: true })
+      try {
+        rmSync(tmp, { force: true })
+      } catch {
+        // 目录本身就用不了：没有临时文件可清，要报的是上面那个错。
+      }
       logger?.warn('通知的去重记录没能写进状态文件，重启后可能多叫一次', {
         code: (err as NodeJS.ErrnoException).code,
       })
@@ -82,6 +96,9 @@ export function createWakeState(o: {
 
   const stored = load()
   const sent = new Set<number>(stored?.sent)
+  const waited = new Map<number, number>(
+    Object.entries(stored?.waited ?? {}).map(([seq, ms]) => [Number(seq), ms]),
+  )
   const open = new Map<string, string | null>(Object.entries(stored?.open ?? {}))
   if (stored === null) {
     // 刚升级、文件被删或坏了：此刻在等的都当成叫过，不把旧任务全叫一遍。
@@ -107,8 +124,17 @@ export function createWakeState(o: {
       return typeof at === 'string' ? Date.parse(at) : at
     },
     setOpen(role, at) {
-      open.set(role, at === null ? null : new Date(at).toISOString())
+      open.set(role, new Date(at).toISOString())
       save()
+    },
+    setFull(role, more) {
+      open.set(role, null)
+      for (const [seq, ms] of more) if (ms > 0) waited.set(seq, (waited.get(seq) ?? 0) + ms)
+      save()
+    },
+    waited: (seq) => waited.get(seq) ?? 0,
+    forget(role) {
+      if (open.delete(role)) save()
     },
     roles: () => [...open.keys()],
   }

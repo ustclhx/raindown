@@ -45,7 +45,7 @@ import {
   type WakeEditInput,
 } from '../principals/wake.ts'
 import { type WakeRecentRecord, wakeAddressProblem } from '../principals/wake-result.ts'
-import { storeWakeSecret } from '../principals/wake-secret.ts'
+import { withWakeSecrets } from '../principals/wake-secret.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { problemsText } from '../validation-issue.ts'
 import { roleSessionToolNames } from './binding.ts'
@@ -133,7 +133,7 @@ export function describeWake(wake: RoleWakeView | null): string {
         ]
       : []
   return [
-    `叫醒方式：有活时${target}；从任务进入待领时起 ${wake.pickup_minutes} 分钟没人来领就转给你`,
+    `叫醒方式：有活时${target}；有活后 ${wake.pickup_minutes} 分钟没来就转给你（手上满着的时间不算）`,
     ...extras,
   ].join('\n')
 }
@@ -258,7 +258,7 @@ const wakeOptions = {
     })
     .optional()
     .meta({
-      description: `从任务进入待领时起，多久没人来领就转给你（分钟），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}，缺省 15；只写它时保留原来的叫醒目标`,
+      description: `有活后多久没来领、没来取就转给你（分钟，手上满着的时间不算），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}，缺省 15；只写它时保留原来的叫醒目标`,
     }),
 }
 
@@ -335,21 +335,20 @@ async function readSecretSource(source: string): Promise<Result<string>> {
 }
 
 /**
- * 请求头选项换成接口的 `wake_headers`；都没写返回 undefined（保持不变）。密钥先全部读出来，再逐个存进密钥库的新位置。
+ * 请求头选项换成接口的 `wake_headers`；都没写返回 undefined（保持不变）。密钥只读出来放在 `secrets`，
+ * 由 `wakeRequest` 存进密钥库、再把位置填回 `entries` 的最后几项。
  * 说明里只说第几个，不带写的内容：填错位置的密钥可能正好写在里面。
  */
 async function wakeHeadersOf(
-  home: string,
-  role: string,
   o: WakeHeaderOptions,
-): Promise<Result<Record<string, string> | undefined>> {
+): Promise<Result<{ entries: [name: string, value: string][]; secrets: string[] } | undefined>> {
   const usage = (message: string) => fail('usage', 'invalid_arguments', message)
   const plain = o.wake_header ?? []
   const files = o.wake_header_file ?? []
   if (o.wake_headers_clear) {
     return plain.length + files.length > 0
       ? usage('--wake-headers-clear 不能和 --wake-header、--wake-header-file 一起用')
-      : ok({})
+      : ok({ entries: [], secrets: [] })
   }
   if (plain.length + files.length === 0) return ok(undefined)
   const entries: [name: string, value: string][] = []
@@ -375,31 +374,39 @@ async function wakeHeadersOf(
     if (!read.ok) return read
     values.push(read.data)
   }
-  for (const [i, value] of values.entries()) {
-    const stored = await storeWakeSecret(home, role, value)
-    if (!stored.ok) return stored
-    ;(entries[plain.length + i] as [string, string])[1] = stored.data
-  }
-  return ok(Object.fromEntries(entries))
+  return ok({ entries, secrets: values })
 }
 
-/** 操作输入里的叫醒选项交给中枢；没写的不带，请求头先换成接口的写法。 */
-async function wakeRequest<T extends WakeCliInput>(
-  home: string,
+/**
+ * 操作输入里的叫醒选项换成接口的写法，再交给 `save`；没写的不带。密钥先存进密钥库的新位置，角色没保存成就删掉
+ * （见 `withWakeSecrets`），所以存之前先确认中枢开着。
+ */
+async function wakeRequest<I extends WakeCliInput, T>(
+  ctx: OpContext,
   role: string,
-  { wake_header, wake_header_file, wake_headers_clear, ...rest }: T,
-): Promise<Result<Omit<T, keyof WakeHeaderOptions> & Pick<WakeEditInput, 'wake_headers'>>> {
-  const headers = await wakeHeadersOf(home, role, {
-    wake_header,
-    wake_header_file,
-    wake_headers_clear,
+  { wake_header, wake_header_file, wake_headers_clear, ...rest }: I,
+  save: (
+    request: Omit<I, keyof WakeHeaderOptions> & Pick<WakeEditInput, 'wake_headers'>,
+  ) => Promise<Result<T>>,
+): Promise<Result<T>> {
+  const read = await wakeHeadersOf({ wake_header, wake_header_file, wake_headers_clear })
+  if (!read.ok) return read
+  const { entries, secrets } = read.data ?? { entries: [], secrets: [] }
+  if (secrets.length > 0) {
+    const up = await client(ctx).health()
+    if (!up.ok) return up
+  }
+  return withWakeSecrets(ctx.home, role, secrets, (refs) => {
+    const plain = entries.length - refs.length
+    const headers =
+      read.data &&
+      Object.fromEntries(entries.map(([name, value], i) => [name, refs[i - plain] ?? value]))
+    return save(
+      Object.fromEntries(
+        Object.entries({ ...rest, wake_headers: headers }).filter(([, v]) => v !== undefined),
+      ) as Omit<I, keyof WakeHeaderOptions> & Pick<WakeEditInput, 'wake_headers'>,
+    )
   })
-  if (!headers.ok) return headers
-  return ok(
-    Object.fromEntries(
-      Object.entries({ ...rest, wake_headers: headers.data }).filter(([, v]) => v !== undefined),
-    ) as Omit<T, keyof WakeHeaderOptions> & Pick<WakeEditInput, 'wake_headers'>,
-  )
 }
 
 export const roleListOp = defineOperation({
@@ -492,13 +499,13 @@ export const roleAddOp = defineOperation({
     const automation =
       automation_file === undefined ? null : await readAutomationFile(automation_file)
     if (automation && !automation.ok) return automation
-    const request = await wakeRequest(ctx.home, input.id, rest)
-    if (!request.ok) return request
-    return client(ctx).request('roles-add', {
-      ...request.data,
-      workspaces: workspace,
-      ...(automation ? { automation: automation.data } : {}),
-    })
+    return wakeRequest(ctx, input.id, rest, (request) =>
+      client(ctx).request('roles-add', {
+        ...request,
+        workspaces: workspace,
+        ...(automation ? { automation: automation.data } : {}),
+      }),
+    )
   },
   human: ({ role, wake }) => `已建好角色：${describeRole(role)}\n${describeWake(wake)}`,
 })
@@ -567,22 +574,22 @@ export const roleEditOp = defineOperation({
     const automation =
       automation_file === undefined ? null : await readAutomationFile(automation_file)
     if (automation && !automation.ok) return automation
-    const request = await wakeRequest(ctx.home, id, rest)
-    if (!request.ok) return request
-    return client(ctx).request(
-      'roles-edit',
-      {
-        ...request.data,
-        ...(automation ? { automation: automation.data } : {}),
-        ...(automation_clear ? { automation: [] } : {}),
-        // 命令行写成 --reads-external false：按文字转成布尔值，由中枢按"不能改"判定。
-        ...(reads_external === undefined
-          ? {}
-          : { reads_external: reads_external === true || reads_external === 'true' }),
-        ...(clear_can ? { can: [] } : {}),
-        ...(workspace === undefined ? {} : { workspaces: workspace }),
-      },
-      { id },
+    return wakeRequest(ctx, id, rest, (request) =>
+      client(ctx).request(
+        'roles-edit',
+        {
+          ...request,
+          ...(automation ? { automation: automation.data } : {}),
+          ...(automation_clear ? { automation: [] } : {}),
+          // 命令行写成 --reads-external false：按文字转成布尔值，由中枢按"不能改"判定。
+          ...(reads_external === undefined
+            ? {}
+            : { reads_external: reads_external === true || reads_external === 'true' }),
+          ...(clear_can ? { can: [] } : {}),
+          ...(workspace === undefined ? {} : { workspaces: workspace }),
+        },
+        { id },
+      ),
     )
   },
   human: ({ role, wake, wake_cleared, affected }) =>

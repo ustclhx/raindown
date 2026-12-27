@@ -131,11 +131,11 @@ export async function roundRig(
     },
     to: (m) => rig.advance(T0 + minutes(m) - clock.now()),
     sweep() {
-      const { refreshSlots, startsAt } = active()
+      const { refreshSlots, waited } = active()
       refreshSlots()
       return (
-        sweepPickupOverdue(l.store, undefined, startsAt) +
-        sweepAwaitPickup(l.store, undefined, startsAt)
+        sweepPickupOverdue(l.store, undefined, waited) +
+        sweepAwaitPickup(l.store, undefined, waited)
       )
     },
     async stop() {

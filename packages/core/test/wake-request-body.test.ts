@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  principalWake,
   type WakeConfig,
   type WakeRecentRecord,
   wakeAddressProblem,
@@ -37,6 +38,25 @@ describe('正文样板', () => {
     const filled = wakeRequestBody(withBody('{"a":"{{id}}"}'), 'aa', '","b":"x\n$&')
     expect(JSON.parse(filled)).toEqual({ a: '","b":"x\n$&' })
   })
+})
+
+test('保存时：同一层有重名字段就拒绝，换个写法转义的也算；不同层、不同项里同名的照收', () => {
+  const ok = (body: string) => principalWake.safeParse(withBody(body)).success
+  for (const body of [
+    '{"a":"{{unknown}}","a":42}',
+    '{"a":1,"\\u0061":2}',
+    '{"x":[{"b":1,"b":2}]}',
+    '{"x":{"y":1},"x":{"y":1}}',
+  ]) {
+    expect([body, ok(body)]).toEqual([body, false])
+  }
+  for (const body of [
+    '{"a":{"a":"a"},"b":["a","a"]}',
+    '[{"a":1},{"a":":{"}]',
+    '{"a":"a:","b":"a"}',
+  ]) {
+    expect([body, ok(body)]).toEqual([body, true])
+  }
 })
 
 describe('通知地址有没有问题', () => {
