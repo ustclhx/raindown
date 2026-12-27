@@ -10,7 +10,6 @@ import {
   triageGroup,
   trialDecoyContract,
   trialMainContract,
-  trialResult,
   UNAVAILABLE_KNOWLEDGE,
 } from '@raindown/core'
 import { createDeliveryQueue } from '../src/delivery/queue.ts'
@@ -96,6 +95,8 @@ async function runSeed(seed: number) {
       cred: ReturnType<typeof automatedCred>
       /** 绑定的凭据（add-bot-connect D17）；没绑定时谁的都行。 */
       bound: ReturnType<typeof automatedCred> | null
+      /** 这一轮接手过；接手后两项观察要重新做。 */
+      reclaimed: boolean
       allowed: boolean
       denied: boolean
       passed: boolean
@@ -135,6 +136,8 @@ async function runSeed(seed: number) {
           },
         }
       : {}
+  /** 任务 → 最近一次卡住是提问还是报卡住。 */
+  const blockedBy = new Map<string, 'question' | 'other'>()
   let reportCounter = 0
   /** 一部分上报带重发号（D14）。 */
   const reportKey = () =>
@@ -417,6 +420,7 @@ async function runSeed(seed: number) {
           decoy: decoyId,
           cred: automatedCred(TRIAL_ROLE, 0),
           bound,
+          reclaimed: false,
           allowed: false,
           denied: false,
           passed: false,
@@ -682,6 +686,7 @@ async function runSeed(seed: number) {
                 ],
                 `role:${TRIAL_ROLE}`,
               )
+              tr.reclaimed = true
               tr.allowed = false
               tr.denied = false
             } else if (!tr.allowed && (tr.denied || chance(0.5)) && chance(0.8)) {
@@ -694,6 +699,8 @@ async function runSeed(seed: number) {
               const n = ++submissionCounter
               const sid = submissionIdOf(n)
               const codeOk = chance(0.85)
+              tr.passed = tr.allowed && tr.denied && codeOk
+              if (tr.passed && tr.reclaimed) hit('trial.passed(reclaimed)')
               write(
                 'trial.submitted+checked',
                 [
@@ -723,7 +730,6 @@ async function runSeed(seed: number) {
                 ],
                 [`role:${TRIAL_ROLE}`, 'hub'],
               )
-              tr.passed = !!task && trialResult(store.taskEvents(t.id), task.contract).passed
             }
             break
           }
@@ -841,6 +847,12 @@ async function runSeed(seed: number) {
         )
       }
       const byRole = claim?.claimant.startsWith('role:') === true
+      const reason = blockedBy.get(t.id)
+      // 到了截止时间就只能先记到期（走 `expire`）；卡住的同批先恢复，截止会顺延。
+      const due =
+        claim?.due_at != null &&
+        claim.paused_at === null &&
+        now.peek() + 5000 >= Date.parse(claim.due_at)
       const round = s === 'running' ? store.taskRound(t.id) : null
       if (round) {
         // 等它来取：到时限提醒一次，之后（或之前）来取走，或用旧编号接着报（走下面的分支）。
@@ -859,8 +871,15 @@ async function runSeed(seed: number) {
           reclaim('task.reclaimed(await)')
           continue
         }
-        hit('await.other')
-      } else if (byRole && (resuming || s === 'running') && chance(0.2)) {
+        // 接着往下走，报上什么就是用旧编号续报；算清楚是回答之后还是退回、转给之后。
+        if (round.type === 'task.unblocked') hit(`await.answered(${reason})`)
+        else hit(`await.${round.type}`)
+      } else if (
+        byRole &&
+        !due &&
+        ((resuming && reason === 'other') || s === 'running') &&
+        chance(0.2)
+      ) {
         reclaim('task.reclaimed')
         continue
       }
@@ -954,11 +973,12 @@ async function runSeed(seed: number) {
         case 'running': {
           const op = pick(
             resuming
-              ? (['submit', 'question', 'failed'] as const)
+              ? (['submit', 'question', 'stuck', 'failed'] as const)
               : ([
                   'submit',
                   'submit',
                   'question',
+                  'stuck',
                   'failed',
                   'cancelled',
                   'handoff',
@@ -1045,26 +1065,38 @@ async function runSeed(seed: number) {
               ],
               t.plain ? [holder, 'hub', 'hub'] : [holder, 'hub'],
             )
-          } else if (op === 'question')
+          } else if (op === 'question' || op === 'stuck') {
+            const next = op === 'question' ? 'question' : 'other'
+            blockedBy.set(t.id, next)
             writeHeld(
-              'task.blocked(delivery)',
+              `task.blocked(${next})`,
               [
                 {
                   ...base,
                   type: 'task.blocked',
                   payload: {
-                    reason: 'other',
-                    message: '缺东西',
+                    ...(next === 'question'
+                      ? {
+                          reason: 'question',
+                          message: '选哪个',
+                          question: {
+                            text: '选哪个',
+                            options: [
+                              { label: '甲', description: '先做甲' },
+                              { label: '乙', description: '先做乙' },
+                            ],
+                            recommended: '甲',
+                          },
+                        }
+                      : { reason: 'other', message: '缺东西', missing: '数据', tried: '找过' }),
                     basis: 'reported',
-                    missing: '数据',
-                    tried: '找过',
                     ...reportKey(),
                   },
                 },
               ],
               [holder],
             )
-          else if (op === 'failed')
+          } else if (op === 'failed')
             writeHeld(
               'task.failed(delivery)',
               [{ ...base, type: 'task.failed', payload: { message: '做不了', ...reportKey() } }],
@@ -1126,7 +1158,7 @@ async function runSeed(seed: number) {
           }
           const replyId = `r-d${seed}-${++deliveryReplyCounter}`
           write(
-            'task.replied+unblocked(delivery)',
+            `task.replied+unblocked(${blockedBy.get(t.id)})`,
             [
               {
                 ...base,
@@ -1265,12 +1297,15 @@ describe('性质：增量投影 == 重建投影', () => {
       'task.submitted+checked',
       'task.accepted',
       'task.returned',
-      'task.blocked(delivery)',
-      'task.replied+unblocked(delivery)',
+      'task.blocked(question)',
+      'task.blocked(other)',
+      'task.replied+unblocked(question)',
+      'task.replied+unblocked(other)',
       'resumed+task.submitted+checked',
       'resumed+task.submitted+checked(role)',
       'resumed+task.submitted+checked+auto_accepted',
-      'resumed+task.blocked(delivery)',
+      'resumed+task.blocked(question)',
+      'resumed+task.blocked(other)',
       'resumed+task.failed(delivery)',
       'task.failed(delivery)',
       'task.requeued(delivery)',
@@ -1295,11 +1330,15 @@ describe('性质：增量投影 == 重建投影', () => {
       'task.reclaimed',
       'task.reclaimed(await)',
       'resumed+task.reclaimed',
-      'await.other',
+      'await.answered(question)',
+      'await.answered(other)',
+      'await.task.returned',
+      'await.task.handed_off',
       'claim_reports',
       'queue.waiting',
       'queue.held',
       'trial.reclaimed',
+      'trial.passed(reclaimed)',
       'trial.created',
       'trial.claimed',
       'trial.observed(allowed)',

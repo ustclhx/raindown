@@ -140,15 +140,6 @@ export function createObservationChecks(q: {
       : null
   }
 
-  /** 序号上界之前最近一次提问或报卡住的原因。 */
-  const lastBlockReason = (taskId: string | null, bound: number) =>
-    get<{ reason: string }>(
-      `SELECT json_extract(payload_json, '$.reason') AS reason FROM events
-        WHERE task_id = ? AND type = 'task.blocked' AND seq < ? ORDER BY seq DESC LIMIT 1`,
-      taskId,
-      bound,
-    )?.reason
-
   const submissionOf = (taskId: string, submissionId: string) =>
     get<{ submitted_seq: number; state: string }>(
       'SELECT submitted_seq, state FROM task_submissions WHERE task_id = ? AND submission_id = ?',
@@ -925,13 +916,6 @@ export function createObservationChecks(q: {
             next.type !== 'task.reclaimed')
         ) {
           return invalid('持有人接着做要与它这次上报或接手同批写入，并紧接在它之前')
-        }
-        // 自己报的卡住可以换个会话接着做；提问要等使用者回答（add-bot-connect D11）。
-        if (
-          next.type === 'task.reclaimed' &&
-          lastBlockReason(next.task_id ?? null, e.seq) === 'question'
-        ) {
-          return invalid('还在等使用者回答的任务不能接手')
         }
       }
       if (e.type === 'task.auto_accepted') {

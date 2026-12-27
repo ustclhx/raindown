@@ -1557,6 +1557,17 @@ function createStore(
         if (actorId !== p.claimant || actorId !== claim.claimant) {
           return notHolder(draft.type, actorId)
         }
+        if (resumedFromQuestion(taskId, bound)) {
+          return invalidEvent('还在等使用者回答的任务不能接手')
+        }
+        // 到了截止就该先记到期（D11）；暂停着的是在等它来取，不计时。
+        if (
+          claim.paused_at === null &&
+          claim.due_at !== null &&
+          Date.parse(ts) >= Date.parse(claim.due_at)
+        ) {
+          return wrongState(status, draft.type, '领取已到截止时间，要先记到期，不能接手')
+        }
         const cred = credentialProblem(actorId, p.credential)
         if (cred !== null) return invalidEvent(cred)
         const claimCred = claimCredentialOf(claim)
@@ -1611,17 +1622,7 @@ function createStore(
         if (get('SELECT 1 FROM task_submissions WHERE submission_id = ?', p.submission_id)) {
           return invalidEvent(`提交编号 ${p.submission_id} 已存在`)
         }
-        if (
-          get(
-            'SELECT 1 FROM task_submissions WHERE task_id = ? AND claim_id = ? AND submit_key = ?',
-            taskId,
-            p.claim_id,
-            p.submit_key,
-          )
-        ) {
-          return invalidEvent('这次领取已经用过这个提交键')
-        }
-        return reportKeyProblem(p.claim_id, p.submit_key) ?? ok(null)
+        return reportKeyProblem(taskId, p.claim_id, p.submit_key, '提交键') ?? ok(null)
       }
       case 'task.checked': {
         if (actorId !== 'hub') {
@@ -1712,7 +1713,7 @@ function createStore(
         if (p.basis !== 'reported') {
           return invalidEvent('交付任务的卡住必须是领取人上报（basis: reported）')
         }
-        return reportKeyProblem(claim.claim_id, p.report?.key) ?? ok(null)
+        return reportKeyProblem(taskId, claim.claim_id, p.report?.key) ?? ok(null)
       }
       case 'task.replied': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
@@ -1761,7 +1762,7 @@ function createStore(
           return wrongState(status, draft.type, '交付任务只能在进行中报失败')
         }
         if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
-        return reportKeyProblem(claim.claim_id, draft.payload.report?.key) ?? ok(null)
+        return reportKeyProblem(taskId, claim.claim_id, draft.payload.report?.key) ?? ok(null)
       }
       case 'task.cancelled': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
@@ -1986,12 +1987,46 @@ function createStore(
   }
 
   /** 同一次领取里一个重发号只用一次，四种上报共用（add-bot-connect D14）；返回原结果由交付服务做。 */
-  function reportKeyProblem(claimId: string, key: string | undefined): Result<never> | null {
+  function reportKeyProblem(
+    taskId: string,
+    claimId: string,
+    key: string | undefined,
+    own: '提交键' | '重发号' = '重发号',
+  ): Result<never> | null {
     if (key === undefined) return null
-    const used =
-      get('SELECT 1 FROM claim_reports WHERE claim_id = ? AND key = ?', claimId, key) ??
-      get('SELECT 1 FROM task_submissions WHERE claim_id = ? AND submit_key = ?', claimId, key)
-    return used ? invalidEvent('这次领取已经用过这个重发号') : null
+    // 三列都给，才用得上结果单的唯一索引；升级重放时每份结果单都要查一次。
+    const submitted = get(
+      'SELECT 1 FROM task_submissions WHERE task_id = ? AND claim_id = ? AND submit_key = ?',
+      taskId,
+      claimId,
+      key,
+    )
+    if (submitted) return invalidEvent(`这次领取已经用过这个${own}`)
+    return get('SELECT 1 FROM claim_reports WHERE claim_id = ? AND key = ?', claimId, key)
+      ? invalidEvent('这次领取已经用过这个重发号')
+      : null
+  }
+
+  /**
+   * 上界之前紧挨着的那条是不是"持有人自己接着做"、而之前卡住的原因是提问（add-bot-connect D11）：
+   * 自己报的卡住可以换个会话接着做，提问要等使用者回答。写入和重放都查。
+   */
+  function resumedFromQuestion(taskId: string, bound: number): boolean {
+    const last = get<{ type: string; resumed: number | null }>(
+      `SELECT type, json_extract(payload_json, '$.resumed') AS resumed FROM events
+        WHERE task_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1`,
+      taskId,
+      bound,
+    )
+    if (last?.type !== 'task.unblocked' || last.resumed !== 1) return false
+    return (
+      get<{ reason: string }>(
+        `SELECT json_extract(payload_json, '$.reason') AS reason FROM events
+          WHERE task_id = ? AND type = 'task.blocked' AND seq < ? ORDER BY seq DESC LIMIT 1`,
+        taskId,
+        bound,
+      )?.reason === 'question'
+    )
   }
 
   /**

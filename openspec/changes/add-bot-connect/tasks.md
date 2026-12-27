@@ -34,7 +34,8 @@
 | `core/src/ledger/protocol.ts`、`schemas/`、`docs/hub-auth.md` 的表 | 1 一次加完，含凭据视图和撤销返回的文件位置可空、`toEventOut` 去掉 `report`、角色管理请求和返回的 `max_active`、请求头、正文样板与 `wake_cleared`。4 只把 `task_claim` 的返回换成 1 定好的 `roleClaimData`。生成物谁改了模式谁重生成 |
 | `core/src/ledger/{events,task,delivery}.ts` | 1（全部新事件和字段、`trialMark.credential_id`、结束原因 `reclaimed`）；之后不改 |
 | `core/src/ledger/stage.ts` | 5 独占（没来取的阶段和说明） |
-| `core/src/principals/{trial,brief,brief-layout,role-events,visibility}.ts`、`core/src/ledger/worker-report.ts` | 4 独占：凡是认 `task.claimed` 的地方都要认 `task.reclaimed`；历史去掉重发号；接手得来的号不写进说明（只放宽说明里的，领取返回的 `claim_id` 一直必填） |
+| `core/src/principals/trial.ts` | 2（`trialResult` 认接手：账本重放要用它重算试单结论）；之后不改 |
+| `core/src/principals/{brief,brief-layout,role-events,visibility}.ts`、`core/src/ledger/worker-report.ts` | 4 独占：凡是认 `task.claimed` 的地方都要认 `task.reclaimed`；历史去掉重发号；接手得来的号不写进说明（只放宽说明里的，领取返回的 `claim_id` 一直必填） |
 | `core/src/principals/{types,load,file,write,wake}.ts` | 1（三个字段的读、查、写、保留原样）→ 5 只在 `wake.ts` 加填正文和取请求头的函数 |
 | `hub/src/ledger/{schema,apply,store}.ts` | 1 只在 `store.ts` 加一处"新事件和新字段一律拒绝"→ 2 换成真正的校验，之后不改 |
 | `hub/src/ledger/tasks.ts`、`hub/src/delivery/{service,routes}.ts` | 1 只在 `routes.ts` 放领下一件的占位；其余 4 独占，包括回答、退回、转给角色时写 `await_pickup` |
@@ -71,7 +72,7 @@
 
 ## 2. 账本
 
-改：`hub/src/ledger/{schema,apply,store}.ts`、属性测试的生成器。新建：`hub/src/delivery/queue.ts`。
+改：`hub/src/ledger/{schema,apply,store,observation-checks}.ts`、`core/src/principals/trial.ts` 的 `trialResult`、属性测试的生成器。新建：`hub/src/delivery/queue.ts`。
 
 ```ts
 slots(role): { used: number; max: number | null }   // 角色文件读不出时 max 为 null
@@ -114,13 +115,13 @@ held(role): HeldItem[]                // 正在做、看得见的，不截取；
 
 ## 4. 领取与上报
 
-改：`core/src/ledger/{delivery,worker-report}.ts`、`core/src/principals/visibility.ts`、`core/src/ops/{delivery,report,binding}.ts`、`hub/src/ledger/tasks.ts`、`hub/src/delivery/{service,routes}.ts`、`core/src/principals/{trial,brief,brief-layout,role-events}.ts`、`hub/src/principals/trial.ts`、`hub/src/ui/task-actions-view.tsx`、字数测试和夹具。只用第 2 块的 `slots`、`waiting`，不自己查名额。
+改：`core/src/ledger/{delivery,worker-report}.ts`、`core/src/principals/visibility.ts`、`core/src/ops/{delivery,report,binding}.ts`、`hub/src/ledger/tasks.ts`、`hub/src/delivery/{service,routes}.ts`、`core/src/principals/{brief,brief-layout,role-events}.ts`、`hub/src/principals/trial.ts`、`hub/src/ui/task-actions-view.tsx`、字数测试和夹具。只用第 2 块的 `slots`、`waiting`，不自己查名额。
 
 - [ ] 4.1 `claim-next`：选单、查名额、换号在同一次同步写入里做完（D13）；`task_claim` 的编号改成可选，两种用法都返回 `roleClaimData`。网络入口的工具路由期望表同步登记。登录凭据做通试单前只给它的试单。
 - [ ] 4.2 带编号的接手、`awaiting_owner`、`claim_limit`、卡住后接着做先查名额（D11）；旧号的停手说明；接手得来的新号只在领取返回里出现，任务详情和历史都不写。
 - [ ] 4.3 三种上报的重发号，次序照 D14：可见、资格、领取、到期、结束原因、查键、状态；交结果的回执带 `remaining`。
 - [ ] 4.4 回答、退回、转给角色时由中枢写 `await_pickup`，请求里夹带就拒绝；从平台读来的答复不写。用旧号续报时先恢复计时，不查名额（D12）。
-- [ ] 4.5 试单按最后一次领取判四步；绑定了凭据的试单只有那份凭据领得到、接得了；试单不占名额。
+- [ ] 4.5 试单按最后一次领取判四步（判定函数第 2 块已改好，这里接页面和说明）；绑定了凭据的试单只有那份凭据领得到、接得了；试单不占名额。
 - [ ] 4.6 工具说明改短、改准；按 D18 改上限：清单 3300、普通任务 2150、带 30 条笔记 3100、服务说明 200。登记的数字填实测值。
 
 验：

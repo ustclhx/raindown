@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { TRIAL_DELIVERABLE, trialDecoyContract, trialMainContract } from '@raindown/core'
+import {
+  openDatabase,
+  TRIAL_DELIVERABLE,
+  trialDecoyContract,
+  trialMainContract,
+} from '@raindown/core'
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import {
   answerDrafts,
@@ -144,6 +149,51 @@ describe('接手', () => {
     refuseAll(store, 6, [['没有跟着接手', [resumedDraft('t-a')], { says: '同批' }]])
     write(store, 6, [resumedDraft('t-a'), reclaimDraft('t-a', 1, 2, 66)])
     expect(stateOf(store, 't-a')).toMatchObject({ status: 'running', due: at(66), paused: null })
+  })
+
+  test('到了截止时间先记到期，不能接手；在等它来取的不计时，过了原来的截止也能接手', async () => {
+    const store = await ledger()
+    const ms = (n: number) => 60 + n / minutes(1)
+    claimedTask(store, 't-a', 1)
+    claimedTask(store, 't-b', 2)
+    claimedTask(store, 't-c', 3)
+    claimedTask(store, 't-d', 4)
+    write(store, 50, submitDrafts('t-c', 3, 3))
+    write(store, 51, returnDraft('t-c', 3, { await_pickup: awaitOf() }))
+    write(store, 52, stuckDraft('t-d'))
+    write(store, ms(-1), reclaimDraft('t-a', 1, 11, 120))
+    refuseAll(store, 60, [
+      ['恰好到截止', [reclaimDraft('t-b', 2, 12, 120)], { says: '先记到期' }],
+      ['过了一毫秒', [reclaimDraft('t-b', 2, 12, 120)], { at: ms(1), says: '先记到期' }],
+    ])
+    write(store, 60, {
+      type: 'task.claim_expired',
+      task_id: 't-b',
+      workspace: WS,
+      payload: { claim_id: claimIdOf(2), due_at: at(60) },
+    } as EventInput)
+    expect(store.taskClaims('t-b')[0]?.end_reason).toBe('expired')
+    write(store, 200, reclaimDraft('t-c', 3, 13, 260))
+    // 自己报的卡住：先恢复，截止顺延等的那一段，也不算过期。
+    write(store, 200, [resumedDraft('t-d'), reclaimDraft('t-d', 4, 14, 260)])
+    expect(['t-c', 't-d'].map((id) => stateOf(store, id).due)).toEqual([at(260), at(260)])
+  })
+
+  test('重放和写入同一条规则：账本里混进"提问后没等回答就接手"，重建也拒绝', async () => {
+    const t = await tempLedger({ now: () => T0 })
+    cleanups.push(t.cleanup)
+    claimedTask(t.store, 't-a', 1)
+    write(t.store, 5, askDraft('t-a'))
+    const before = t.store.snapshot()
+    const db = await openDatabase(t.path)
+    for (const e of [resumedDraft('t-a'), reclaimDraft('t-a', 1, 2, 66)])
+      db.prepare(
+        'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
+      ).run(at(6), e.type, WS, 't-a', 'role:aa', JSON.stringify(e.payload))
+    db.close()
+    const r = t.store.rebuild()
+    expect(r.ok || r.error.message).toContain('还在等使用者回答')
+    expect(t.store.snapshot()).toEqual(before)
   })
 
   test('试单：绑定的凭据才领得到；接手也要用领取时那一份，不带截止时间', async () => {

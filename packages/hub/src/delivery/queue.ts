@@ -49,7 +49,10 @@ export interface WaitingItem {
   claim_id: string | null
   /** 试单绑定的凭据；只有它能领。没绑定和不是试单的为空。 */
   credential_id: string | null
-  /** 这一轮是使用者或自动化安排给它的（待取，或入队时带叫醒计划），可以为它发通知。 */
+  /**
+   * 这一轮等它来取，或入队时带了给它的叫醒计划。不能单独拿来决定要不要补叫：指给它时还没有通知、后来才登记的
+   * 也是 false，和角色自己建的单分不开。要配合 `taskRound` 看那条事件是谁写的，并排除已经提醒过的。
+   */
   planned: boolean
 }
 
@@ -146,7 +149,10 @@ export function createDeliveryQueue(o: DeliveryQueueOptions): DeliveryQueue {
       const principal = o.principal(role)
       if (principal === null) return []
       const holder = { kind: 'role', role: permitRoleOf(principal) } as const
-      const items = ledger.listTasks({ mine: role, limit: -1 }).flatMap((task): WaitingItem[] => {
+      const open = (['queued', 'running'] as const).flatMap((status) =>
+        ledger.listTasks({ status, mine: role, limit: -1 }),
+      )
+      const items = open.flatMap((task): WaitingItem[] => {
         const round = ledger.taskRound(task.id)
         if (round === null) return []
         const claims = { active: task.claim, latest: task.claim }
