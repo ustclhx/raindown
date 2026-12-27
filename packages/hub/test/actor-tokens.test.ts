@@ -135,10 +135,20 @@ describe('Token 认证（hub-daemon 增量）', () => {
     expect(b).toMatchObject({ status: 403, body: { error: { code: 'user_only' } } })
   })
 
-  test('user token 不能声明保留身份（不区分大小写）或 node:*，不产生事件', async () => {
+  test('user token 不能声明保留身份（不区分大小写）、node:* 或 key:*，不产生事件', async () => {
     const { call, seq } = await start()
     const before = await seq()
-    for (const actor of ['hub', 'Scheduler', 'POLICY', 'unknown', 'USER', 'node:n1', 'Node:n1']) {
+    for (const actor of [
+      'hub',
+      'HUB',
+      'Scheduler',
+      'POLICY',
+      'unknown',
+      'USER',
+      'node:n1',
+      'Node:n1',
+      'Key:dev',
+    ]) {
       const r = await call('/v1/delivery-tasks', { actor, body: contract })
       expect(r).toMatchObject({ status: 403, body: { error: { code: 'reserved_actor' } } })
     }

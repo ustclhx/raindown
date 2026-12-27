@@ -112,6 +112,28 @@ describe('工具清单', () => {
     }
   })
 
+  test('只给本人的操作、只属于角色的工具、上报与原始事件：普通会话和绑定了项目的会话按名调用都是 unknown_tool', async () => {
+    const hidden = operations.filter(
+      (op) =>
+        op.userOnly ||
+        ['raindown_report', 'event_get', 'task_propose', 'kb_propose', 'kb_research'].includes(
+          op.name,
+        ),
+    )
+    expect(hidden.map((op) => op.name)).toContain('task_reply')
+    for (const binding of [undefined, { workspace: 'ws/product-res' }]) {
+      const client = await connect({ actor: 'claude', ...(binding ? { binding } : {}) })
+      for (const op of hidden) {
+        const { isError, doc } = await callJson(client, op.name, {})
+        expect([op.name, isError, (doc.error as { code: string }).code]).toEqual([
+          op.name,
+          true,
+          'unknown_tool',
+        ])
+      }
+    }
+  })
+
   test('kb_journal 的 inputSchema 带字段说明与必填项', async () => {
     const client = await connect({ actor: 'claude' })
     const { tools } = await client.listTools()

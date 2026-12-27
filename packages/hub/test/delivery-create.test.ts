@@ -124,6 +124,14 @@ describe('建交付任务', () => {
     expect(r.body.error.code).toBe('user_only')
   })
 
+  test('agent 用本人已经用过的防重键建任务：照样 user_only，拿不到那张任务', async () => {
+    const e = await setup()
+    const task = await e.create({ idempotency_key: 'k-shared' })
+    const r = await rejectedCreate(e, { idempotency_key: 'k-shared' }, 'claude')
+    expect([r.status, r.body.error.code]).toEqual([403, 'user_only'])
+    expect(JSON.stringify(r.body)).not.toContain(task.id)
+  })
+
   test('请求里有不认识的字段（例如以前的 executor）：拒绝，不写事件；直接往账本写也被拒', async () => {
     const e = await setup()
     const r = await rejectedCreate(e, { executor: 'fake' })

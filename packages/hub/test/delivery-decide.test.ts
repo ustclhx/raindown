@@ -337,6 +337,29 @@ describe('取消与重试', () => {
     expect(e.store.getTask(task.id)?.status).toBe('queued')
   })
 
+  test('重试的理由不能是空白、不是文字，也不能自称是谁发起的：都拒绝、不写账；理由入账前脱敏', async () => {
+    const e = await setup()
+    const task = await e.create()
+    const claimId = await e.claim(task.id)
+    await okData(
+      e.report(task.id, { claim_id: claimId, status: 'failed', summary: '做不了', reason: '缺' }),
+    )
+    for (const body of [
+      { reason: '' },
+      { reason: '   ' },
+      { reason: 123 },
+      { reason: '恢复', requested_by: 'user' },
+    ]) {
+      const r = await unchanged(e, task.id, () => e.post(`/v1/tasks/${task.id}/retry`, body))
+      expect([body, r.status, r.body.error.code]).toEqual([body, 400, 'invalid_arguments'])
+    }
+    const secret = `ghp_${'R1'.repeat(18)}`
+    await okData(e.post(`/v1/tasks/${task.id}/retry`, { reason: `  账号开好了 ${secret}  ` }))
+    const payload = JSON.stringify(e.events(task.id).at(-1)?.payload)
+    expect(payload).toContain('账号开好了')
+    expect(payload).not.toContain(secret)
+  })
+
   test('重试失败的交付任务：回到待领，写 task.requeued{manual}，不带策略版本', async () => {
     const e = await setup()
     const task = await e.create()

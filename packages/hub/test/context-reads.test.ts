@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { HubClient, type LedgerEvent, okBody, showTaskData, taskSectionData } from '@raindown/core'
-import { createHubApp, createTaskRoutes, createTaskService } from '../src/index.ts'
+import { createHubApp, createTaskRoutes, createTaskService, type EventInput } from '../src/index.ts'
 import { createDelivery, must, startTask, sys, tempLedger, WS } from './ledger-helpers.ts'
 import { authHeaders, testToken } from './server-fixtures.ts'
 
@@ -89,4 +89,58 @@ test('task_show 默认保持完整；分段分页列出事件与回复，每段�
   // 早先给执行过程用的两段已经没有。
   for (const section of ['tail', 'attempts'])
     expect((await s.read(`/v1/tasks/task-1?section=${section}`)).status).toBe(400)
+})
+
+test('这张任务名下的收件箱事件对降级身份不出现，总数与分页也不算；本人照常看到', async () => {
+  const s = await setup()
+  createDelivery(s.store, 'task-1')
+  const add = (event: Record<string, unknown>) =>
+    must(s.store.append(event as unknown as EventInput, { actor: 'hub' }))
+  add({
+    type: 'inbox.item_created',
+    task_id: 'task-1',
+    workspace: WS,
+    payload: {
+      item_id: 'blk.1',
+      source: 'task',
+      source_ref: 'task-1',
+      level: 'decide',
+      title: '只给本人看的条目',
+      body: '',
+      actions: ['reply'],
+    },
+  })
+  add({
+    type: 'inbox.item_updated',
+    task_id: 'task-1',
+    workspace: WS,
+    payload: { item_id: 'blk.1', body: '只给本人看的更新' },
+  })
+  // 排在收件箱事件后面的一条，分页时不能因为滤掉前面的而漏掉或错位。
+  startTask(s.store, 'task-1')
+  const read = async (query: string, actor?: string) => {
+    const res = await s.app.request(`/v1/tasks/task-1${query}`, {
+      headers: { ...authHeaders, ...(actor ? { 'X-Raindown-Actor': actor } : {}) },
+    })
+    expect(res.status).toBe(200)
+    return (await res.json()) as {
+      data: { events: { type: string }[]; total?: number; has_more?: boolean }
+    }
+  }
+  const types = (r: Awaited<ReturnType<typeof read>>) => r.data.events.map((e) => e.type)
+  for (const query of ['', '?section=events&limit=500']) {
+    const ai = await read(query, 'claude')
+    expect(types(ai)).toEqual(['task.created', 'task.claimed'])
+    expect(JSON.stringify(ai)).not.toContain('只给本人看的')
+    const own = await read(query)
+    expect(types(own)).toEqual([
+      'task.created',
+      'inbox.item_created',
+      'inbox.item_updated',
+      'task.claimed',
+    ])
+    expect(JSON.stringify(own)).toContain('只给本人看的更新')
+  }
+  const last = await read('?section=events&offset=1&limit=1', 'claude')
+  expect([types(last), last.data.total, last.data.has_more]).toEqual([['task.claimed'], 2, false])
 })

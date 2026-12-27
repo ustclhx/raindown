@@ -354,7 +354,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     const task = exitTaskView(reader, rawTask, external)
     if (section === 'summary') return ok({ task, section })
     const all = ledger.taskEvents(id)
-    const events = all.filter((event) => isKnownEventType(event.type))
+    // 收件箱条目是写给使用者看的：别的身份读任务时看不到，总数与分页也不算它们。
+    const events = all.filter(
+      (event) => isKnownEventType(event.type) && (keys || !event.type.startsWith('inbox.')),
+    )
     if (section === undefined) {
       const delivery = deliveryDetail(ledger, task, {
         forUser: keys,

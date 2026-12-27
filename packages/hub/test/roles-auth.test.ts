@@ -102,6 +102,19 @@ const bot = roleSecret(2)
 const code = (r: Reply) => [r.status, r.body.error?.code]
 
 describe('角色凭据认证（D4）', () => {
+  test('路径里的百分号编码写坏了：角色凭据得到明确的拒绝，不写事件', async () => {
+    const { call, seq } = await start()
+    const before = await seq()
+    for (const [method, path] of [
+      ['GET', '/v1/tasks/%'],
+      ['POST', '/v1/tasks/%E0%A4%A/report'],
+    ] as const) {
+      const r = await call(path, { method, token: helper })
+      expect([path, ...code(r)]).toEqual([path, 404, 'not_found'])
+    }
+    expect(await seq()).toBe(before)
+  })
+
   test('会话绑定：显式映射成公开字段，不带负责人等内部字段', async () => {
     const { call } = await start()
     const r = await call('/v1/binding', { token: helper })
