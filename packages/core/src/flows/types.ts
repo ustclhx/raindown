@@ -317,13 +317,14 @@ export type FlowBrief = z.infer<typeof flowBrief>
  *
  * 建单之前拿它去试排：放得下多少取决于那张任务带着的规范、技能和置顶记录，没有通用的数，所以不定常量，
  * 用共用规矩第 3 块的 `briefExtraLeft`（`principals/brief-layout.ts`）按实际内容试排：剩下的不到
- * `FLOW_READ_FIRST_BYTES`（给"还有几条没列全"那句话预留的，见 `trim.ts`）就是放不下。放不下时这样报：
+ * `BRIEF_READ_FIRST_BYTES`（给"还有几条没列全"那句话预留的，见 `principals/brief-trim.ts`）就是放不下。
+ * 放不下时这样报：
  *
  * - 开跑：每一步都按最坏的情形先试一遍（上游全到、原因写到最长、规范照此刻的），放不下就不开，
  *   返回 `invalid_flow`，问题的 `code` 是 `too_long`：缩短开跑时的话就行的 `at` 写 `ask`，否则写那一步；
  * - 使用者退回时写的话放不下：返回 `flow_not_allowed`，写好的字留着，请他写短一点；
  * - 推进时（开跑之后规范变长了）：照样建单，固定进任务的规范和技能一条不少，领取时在说明里按
- *   `FLOW_TRIM_ORDER` 省，省了就带上那句话。不退掉 bot 交的结果，也不停下。
+ *   `BRIEF_TRIM_ORDER` 省，省了就带上那句话。不退掉 bot 交的结果，也不停下。
  */
 export type FlowBriefRequired = (input: FlowBriefInput) => FlowBrief
 /** `room` 是整包还剩多少字节：先缩摘要和字段内容，必填的几样一定在。 */

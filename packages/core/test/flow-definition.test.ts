@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { parse } from 'yaml'
 import {
+  FLOW_EVENT_PAYLOADS,
   FLOW_LATER_KEYS,
   FLOW_PAUSE_REASONS,
   FLOW_PROBLEM_CODES,
@@ -195,6 +196,24 @@ test('位置只认自己写的键：标识叫 constructor 也算得出份数', (
   const own = parseFlow(d)
   if (!own.ok) throw new Error(JSON.stringify(own.problems))
   expect(flowSeats(own.definition)).toBe(4)
+})
+
+test('开跑事件：写的标识和定义里的不一样就不收', () => {
+  const definition = flowDefinition.parse(raw())
+  const started = (flow_id: string) =>
+    FLOW_EVENT_PAYLOADS['flow.started'].safeParse({
+      run_id: `r-${'0'.repeat(16)}`,
+      flow_id,
+      version: '0'.repeat(16),
+      definition,
+      ask: '写一份方案',
+      key: 'k-1',
+    })
+  expect(started(definition.id).success).toBe(true)
+  const other = started('another-flow')
+  expect(other.error?.issues.map((i) => [i.path.join('.'), i.message])).toEqual([
+    ['flow_id', '和定义里写的标识不一样'],
+  ])
 })
 
 test('给第 2 块的用例：写法都对，问题只在引用上', () => {

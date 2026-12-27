@@ -7,13 +7,13 @@
 | 1 公共接口 | 定义的模式、事件、长文字段、模型字段、服务接口和假实现 | `add-task-sharing-rules` 全部 |
 | 2 算法 | 保存时核对、下一步、说明里那一段、两个模板；全是纯函数 | 1 |
 | 3 账本 | 五种事件的校验、投影 | 1 |
-| 4 推进 | 保存、开跑、收尾、退回、换人、停下、读长文 | 2、3 |
+| 4 推进 | 保存、开跑、收尾、退回、换人、停下、读长文 | 2、3；`add-conversation` 第 5 块（说明放不下时的省法） |
 | 5 页面 | 加工作流、开跑、运行页、角色页填模型 | 1（先对着假实现做） |
 | 6 打开与验收 | 把入口一次接上（design D14）、文档、端到端、真事一件 | 4、5 |
 
 次序：1 → 2、3、5 同时 → 4 → 6。算法、账本、页面三块改的文件互不相同。第 6 块合并前，1 到 5 合进主分支、随别的改动部署都没有影响。
 
-和 `add-conversation` 互不依赖，哪一路先好哪一路先上线：这一期全是只读的活，不需要点头。同一个文件两边都要改的，谁后合并谁变基，并重新生成 `schemas/`。
+和 `add-conversation` 只有一处先后：第 4 块要等它的第 5 块合并，说明放不下时省规范和技能的排版由那一块做（`brief-layout.ts` 归它独占），这边用现成的。其余互不依赖，哪一路先好哪一路先上线：这一期全是只读的活，不需要点头。同一个文件两边都要改的，谁后合并谁变基，并重新生成 `schemas/`。
 
 ### 每块合并的条件
 
@@ -45,7 +45,7 @@
 
 ## 1. 公共接口
 
-改：`core/src/ledger/{flow-events,events,protocol,worker-report}.ts`、`core/src/ops/roles.ts`、`core/src/deliverables/{schema,size}.ts`、`core/src/deliverables/sheet.ts`、`core/src/principals/{types,load,file,write}.ts`、`hub/src/ledger/unopened.ts`（只加拒绝）。认得长文、不带出全文要跟着改的：`core/src/deliverables/{types,version,checkers}.ts`、`core/src/ledger/delivery.ts`、`core/src/principals/{brief,brief-layout,role-events,visibility}.ts`、`core/src/provenance/views.ts`、`core/src/ops/delivery.ts`、`hub/src/ledger/{scrub,unbound}.ts`、`hub/src/ui/{forms.ts,task-actions-view.tsx,task-review-view.tsx}`。新建：`core/src/flows/{index,schema,decision,types,trim,wire}.ts`、`core/test/fixtures/flow-check-cases.ts`、`hub/src/flows/types.ts`、`hub/test/{flow-fake,flow-contract}.ts`。
+改：`core/src/ledger/{flow-events,events,protocol,worker-report}.ts`、`core/src/ops/roles.ts`、`core/src/deliverables/{schema,size}.ts`、`core/src/deliverables/sheet.ts`、`core/src/principals/{types,load,file,write}.ts`、`hub/src/ledger/unopened.ts`（只加拒绝）。认得长文、不带出全文要跟着改的：`core/src/deliverables/{types,version,checkers}.ts`、`core/src/ledger/delivery.ts`、`core/src/principals/{brief,brief-layout,role-events,visibility}.ts`、`core/src/provenance/views.ts`、`core/src/ops/delivery.ts`、`hub/src/ledger/{scrub,unbound}.ts`、`hub/src/ui/{forms.ts,task-actions-view.tsx,task-review-view.tsx}`。新建：`core/src/flows/{index,schema,decision,types,wire}.ts`、`core/src/principals/brief-trim.ts`、`core/test/fixtures/flow-check-cases.ts`、`hub/src/flows/types.ts`、`hub/test/{flow-fake,flow-contract}.ts`。
 
 - [x] 1.1 `flowDefinition` 按 D1；第 3 期的键单独报"还不支持"。
 - [x] 1.2 五种 `flow.*` 事件，账本先拒绝；运行投影的形状。提交里的 `model`、固定副本和结果单里的 `doc` 也先拒：写入、重放、打开已有账本三处一样。重做时上游的外部标记由账本并进来。
@@ -91,11 +91,11 @@
 
 - [ ] 4.1 定义文件的读、存、删，都带看到的版本，写入前核对，对不上就拒绝。
 - [ ] 4.2 开跑：再核一遍、上限（按位置数先占上）、`flow.started` 和第一批任务同一次写入、重发键。
-- [ ] 4.2b 建单（开跑、下一步、重做、换候补）之前，先把 `briefExtra` 的必填内容（使用者的话、各份编号、缺谁和原因）整段拼好，用 `briefExtraLeft`（core，与说明的排版同一个骨架）按这张任务的项目、目标、固定的规范和技能试排：它把以后可能多出来的四条置顶记录和这一段自己的外壳都算上，返回还剩多少字节，负数就是超了多少。没有通用的额度，不写死数字，不按字数算。开跑时放不下就不开，写明超了多少；剩下的不到 `FLOW_READ_FIRST_BYTES` 就算放不下。运行中放不下照样建单，固定进任务的规范和技能一条不少，不停下（design D9）。用例：八份缺席、四条置顶都在、规范占满、四字节的字、正好和多一个字节。
+- [ ] 4.2b 建单（开跑、下一步、重做、换候补）之前，先把 `briefExtra` 的必填内容（使用者的话、各份编号、缺谁和原因）整段拼好，用 `briefExtraLeft`（core，与说明的排版同一个骨架）按这张任务的项目、目标、固定的规范和技能试排：它把以后可能多出来的四条置顶记录和这一段自己的外壳都算上，返回还剩多少字节，负数就是超了多少。没有通用的额度，不写死数字，不按字数算。开跑时放不下就不开，写明超了多少；剩下的不到 `BRIEF_READ_FIRST_BYTES` 就算放不下。运行中放不下照样建单，固定进任务的规范和技能一条不少，不停下（design D9）。用例：八份缺席、四条置顶都在、规范占满、四字节的字、正好和多一个字节。
 - [ ] 4.3 `prepareSettle` 和 `applyMoves`：建、重做、换候补、取消、停下、结束。
 - [ ] 4.4 `refuse`：不是同一个、不同模型（已交的按当时登记的）、没经手过另一份；停下和满员只挡新领；模型不符不收。
 - [ ] 4.5 使用者的八种决定；换人带停手确认，没成的用 `flow_backup`；会凑不够数的"不要"拒绝。
-- [ ] 4.6 说明里那一段、带领取编号读长文。说明放不下时按 `FLOW_TRIM_ORDER` 省，只在领取说明里省；省了规范或技能就在 `more` 开头写 `flowReadFirst` 那句，建单时没固定进去的不算在内。用例：每一级刚好放下和多一个字节、全省掉时整包仍不超过 8192、照那句话真的读得到全部规范和技能、固定副本前后逐字节相同。
+- [ ] 4.6 说明里那一段、带领取编号读长文。说明放不下时省规范和技能，用 `add-conversation` 第 5 块在 `brief-layout.ts` 里做好的，不另写，不改那个文件；这里只管自己那一段：缺席的原因最先缩，谁缺席一定在。用例（design D9 的排版用例在那一块过）：开跑后规范变长，缺席原因先缩、再轮到技能和规范，说明不超过 8192 字节，照那句话读得到全部规范和技能。
 - [ ] 4.7 启动和 30 秒清扫时补一次；时限。
 - [ ] 4.8 用真实中枢经网络入口跑 design"验收对照"的第 1、2、3 条。
 - [ ] 4.9 停因清掉、运行结束时关掉对应的收件箱条目，清掉后再停是新的一条。收件箱条目开始产生后，从 `hub/src/ledger/unopened.ts` 删掉 `flow` 来源那一行，在 `hub/test/inbox-levels.test.ts` 把 `flow` 从 `NOT_OPEN` 移走，并在 `ROWS` 里加一行用例。
