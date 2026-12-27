@@ -486,8 +486,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         actor: e.actor,
         note:
           p.reason === 'superseded'
-            ? '“试一试”被重跑或随角色删除而结束，这条提醒自动关闭'
-            : '“试一试”已结束，这条提醒自动关闭',
+            ? '这次试一试被重跑或随角色删除而结束，这条提醒自动关闭'
+            : '这次试一试已结束，这条提醒自动关闭',
       }),
     )
   }
