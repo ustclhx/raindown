@@ -37,7 +37,9 @@ import {
   isTrialTask,
   mutedNote,
   nameOf,
+  onRunPage,
   RolesUnread,
+  RunPageNote,
   requiredFieldNames,
   roleHref,
   roleOptionLabel,
@@ -254,7 +256,8 @@ export const Blocked: FC<{ model: TaskPageModel }> = ({ model }) => {
               （<AbsoluteTime iso={due} />）
             </>
           ) : null}
-          之前没有交结果。请接管、转给别的角色或放回待领，也可以取消这张任务。
+          之前没有交结果。
+          {onRunPage(model.task) ? null : '请接管、转给别的角色或放回待领，也可以取消这张任务。'}
         </p>
         <Arrange model={model} open />
       </Section>
@@ -441,6 +444,7 @@ const HandoffForm: FC<{ model: TaskPageModel; h: HandoffModel }> = ({ model, h }
 export const Arrange: FC<{ model: TaskPageModel; open?: boolean }> = ({ model, open = false }) => {
   const { task, handoff } = model
   if (isTerminalStatus(task.status) || isTrialTask(task)) return null
+  if (onRunPage(task)) return <RunPageNote />
   const title = handoffTitle(task)
   // 换手没成功时，填的东西和出错原因要看得见。
   const failed = handoff !== null && (handoff.note !== '' || handoff.to !== '')
@@ -495,7 +499,7 @@ const PickupOverdue: FC<{ model: TaskPageModel }> = ({ model }) => {
           : '这个角色已经删除，不会再来领了，别的角色也领不到。'}
       </p>
       <p>
-        请把它转给别的角色，或者自己领取；不需要了也可以取消。
+        {onRunPage(model.task) ? null : '请把它转给别的角色，或者自己领取；不需要了也可以取消。'}
         {o.role_exists ? (
           <>
             想调整它怎么收通知、等多久，去{' '}
@@ -518,29 +522,36 @@ export const Unclaimed: FC<{ model: TaskPageModel }> = ({ model }) => {
       data-section={overdue ? 'pickup-overdue' : 'actions'}
     >
       <PickupOverdue model={model} />
-      <ActionButton
-        task={task}
-        action="claim"
-        variant={assigned && !overdue ? 'outline' : 'primary'}
-      >
-        由我本人领取
-      </ActionButton>
+      {onRunPage(task) ? null : (
+        <ActionButton
+          task={task}
+          action="claim"
+          variant={assigned && !overdue ? 'outline' : 'primary'}
+        >
+          由我本人领取
+        </ActionButton>
+      )}
       <Arrange model={model} open={overdue !== null || !assigned} />
     </Section>
   )
 }
 
 /** 角色自己报了失败。 */
-export const Retry: FC<{ model: TaskPageModel }> = ({ model }) => (
-  <Section title="重试" id="actions" data-section="actions">
-    <p data-retry-note>
-      它自己报了失败，通常表示它已经停下；但它如果其实还在运行，重试后可能和新的处理方同时改同一份内容。
-    </p>
-    <ActionButton task={model.task} action="retry" variant="primary">
-      重试（放回待领）
-    </ActionButton>
-  </Section>
-)
+export const Retry: FC<{ model: TaskPageModel }> = ({ model }) =>
+  onRunPage(model.task) ? (
+    <Section title="没做成" id="actions" data-section="actions">
+      <RunPageNote />
+    </Section>
+  ) : (
+    <Section title="重试" id="actions" data-section="actions">
+      <p data-retry-note>
+        它自己报了失败，通常表示它已经停下；但它如果其实还在运行，重试后可能和新的处理方同时改同一份内容。
+      </p>
+      <ActionButton task={model.task} action="retry" variant="primary">
+        重试（放回待领）
+      </ActionButton>
+    </Section>
+  )
 
 /** 本人领着、正在做。 */
 export const Submit: FC<{ model: TaskPageModel; form: SubmitFormModel }> = ({ model, form }) => (
@@ -628,11 +639,17 @@ export const AutoAccepted: FC<{ model: TaskPageModel }> = ({ model }) => {
           条要人核对，自动完成时没有人核对过，具体见下面的“规范与技能”。
         </p>
       ) : null}
-      <p data-return-note className="text-muted-foreground">
-        发现不对可以退回，任务会回到待领，{nextHolder(sub.submitted_by)}
-        。已经写进知识库的内容不会撤回，接着做的其他任务也不会停，需要你另外处理。
-      </p>
-      <ReturnForm model={model} submissionId={sub.submission_id} />
+      {onRunPage(model.task) ? (
+        <RunPageNote when="发现不对" />
+      ) : (
+        <>
+          <p data-return-note className="text-muted-foreground">
+            发现不对可以退回，任务会回到待领，{nextHolder(sub.submitted_by)}
+            。已经写进知识库的内容不会撤回，接着做的其他任务也不会停，需要你另外处理。
+          </p>
+          <ReturnForm model={model} submissionId={sub.submission_id} />
+        </>
+      )}
     </Section>
   )
 }

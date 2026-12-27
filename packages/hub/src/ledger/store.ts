@@ -112,6 +112,7 @@ import {
   RETIRED_TABLES,
 } from './schema.ts'
 import { knownSecretRedactor, scrubPayload } from './scrub.ts'
+import { isReservedIdempotencyKey, type TaskEntry, taskKeyPrefix } from './task-rules.ts'
 import { UNOPENED_HINT, unopenedIn, unopenedInLedger } from './unopened.ts'
 
 /**
@@ -1133,22 +1134,22 @@ const isDelegateCredential = (cred: Credential) =>
 const claimCredentialOf = (claim: { credential_json: string | null }): Credential | null =>
   claim.credential_json === null ? null : (JSON.parse(claim.credential_json) as Credential)
 
-/** 角色建任务时幂等键的外层前缀（add-role-claims D9）。 */
-const ROLE_KEY_PREFIX = 'role:'
-/** 请求原键的长度上限（存储时角色键另加 `role:<标识>:`，最多 230）。 */
+/** 请求原键的长度上限（存储时另加 `taskKeyPrefix`，最多 244）。 */
 const RAW_IDEMPOTENCY_KEY_MAX = 200
 
 /**
- * 建任务幂等键按建任务的身份隔离（D9）：角色带键落账时必须恰有一层与写入者相符的 `role:<标识>:`
- * 外层前缀，去掉这一层后按原键规则（1–200 个字符）校验；非角色不得用 `role:` 开头，原长度限制不变。
- * 写入与重建都核对。
+ * 建任务幂等键按建任务的身份和入口隔离（D9，`taskKeyPrefix`）：带键落账时必须恰有相符的那段前缀，去掉后按原键
+ * 规则（1–200 个字符）校验；没有前缀的（非角色的普通建单）不得用 `role:` 开头。写入与重建都核对。
  */
-function idempotencyKeyProblem(actor: string, key: string | undefined): Result<never> | null {
+function idempotencyKeyProblem(
+  actor: string,
+  entry: TaskEntry,
+  key: string | undefined,
+): Result<never> | null {
   if (key === undefined) return null
-  const roleId = parseRoleActor(actor)
-  const reserved = (k: string) => k.toLowerCase().startsWith(ROLE_KEY_PREFIX)
-  if (roleId === null) {
-    if (reserved(key)) {
+  const prefix = taskKeyPrefix(actor, entry)
+  if (prefix === '') {
+    if (isReservedIdempotencyKey(key)) {
       return fail(
         'failure',
         'reserved_idempotency_key',
@@ -1159,14 +1160,17 @@ function idempotencyKeyProblem(actor: string, key: string | undefined): Result<n
       ? null
       : invalidEvent(`幂等键不能超过 ${RAW_IDEMPOTENCY_KEY_MAX} 个字符`)
   }
-  const prefix = `${ROLE_KEY_PREFIX}${roleId}:`
   if (!key.startsWith(prefix)) {
-    return invalidEvent('角色建任务的幂等键必须带上与建任务角色相符的 role:<标识>: 前缀')
+    return invalidEvent(
+      entry === null
+        ? '角色建任务的幂等键必须带上与建任务角色相符的 role:<标识>: 前缀'
+        : `这个入口建任务的幂等键必须以 ${prefix} 开头（taskKeyPrefix）`,
+    )
   }
   const raw = key.slice(prefix.length)
-  if (raw.length < 1 || raw.length > RAW_IDEMPOTENCY_KEY_MAX || reserved(raw)) {
+  if (raw.length < 1 || raw.length > RAW_IDEMPOTENCY_KEY_MAX || isReservedIdempotencyKey(raw)) {
     return invalidEvent(
-      `角色建任务的原键要 1–${RAW_IDEMPOTENCY_KEY_MAX} 个字符，且只能有一层 role: 前缀`,
+      `去掉前缀后的原键要 1–${RAW_IDEMPOTENCY_KEY_MAX} 个字符，且不能再以 role: 开头`,
     )
   }
   return null
@@ -2410,7 +2414,11 @@ function createStore(
         }
         const pinned = validatePinnedDeliverable(draft)
         if (!pinned.ok) return pinned
-        const keyed = idempotencyKeyProblem(draft.actor, c.idempotency_key)
+        const keyed = idempotencyKeyProblem(
+          draft.actor,
+          draft.payload.basis?.kind ?? null,
+          c.idempotency_key,
+        )
         if (keyed !== null) return keyed
         if (c.parent !== undefined && deliveryMeta(c.parent)?.trial_run != null) {
           return invalidEvent('试单任务不能用作父任务')
@@ -2431,9 +2439,13 @@ function createStore(
             c.idempotency_key,
           )
           if (hit) {
-            return fail('failure', 'idempotency_conflict', `幂等键已被任务 ${hit.id} 使用`, {
-              task_id: hit.id,
-            })
+            // 不写是哪张：账本的错误会原样到交的人手里，它不一定看得到那张（add-task-sharing-rules D4）。
+            return fail(
+              'failure',
+              'idempotency_conflict',
+              '这个幂等键已经用过，不会再建。确实要另建一张，请换一个键',
+              { field: 'idempotency_key' },
+            )
           }
         }
         return ok(null)

@@ -265,7 +265,14 @@ export function readPrincipalsForAutomation(
  */
 export async function loadPrincipal(home: string, id: string): Promise<Result<Principal>> {
   // 等项目列表读完才取角色文件，避免等待期间权限变更后仍用旧文件。
-  const read = await readPrincipal(home, id, await workspaceRefs(home))
+  return loadedOf(id, await readPrincipal(home, id, await workspaceRefs(home)))
+}
+
+/** 与 `loadPrincipal` 相同的结果，同步读：等待都结束之后、写之前再核一次用（add-task-sharing-rules D8）。 */
+export const loadPrincipalSync = (home: string, id: string): Result<Principal> =>
+  loadedOf(id, readPrincipalSync(home, id, workspaceRefsSync(home)))
+
+function loadedOf(id: string, read: PrincipalRead): Result<Principal> {
   if (read.state === 'ok') return ok(read.principal)
   if (read.state === 'absent') {
     // 标识可能是请求里随手填的文字：错误说明按展示文本遮蔽（查询仍用原标识）。

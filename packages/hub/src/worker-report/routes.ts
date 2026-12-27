@@ -1,6 +1,6 @@
 import { canSeeTask, deliveryReportData, ENDPOINTS, taskNotFound } from '@raindown/core'
 import { Hono } from 'hono'
-import { actorPolicy, type DeliveryService } from '../delivery/service.ts'
+import { actorPolicy, type DeliveryService, REPORT_SCOPE_CHANGED } from '../delivery/service.ts'
 import { respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { callerFrom, confirmRoleRead, currentCaller } from '../principals/caller.ts'
@@ -52,8 +52,7 @@ export function createWorkerReportRoutes({ ledger, delivery }: WorkerReportRoute
         caller,
         ...(caller.kind === 'role'
           ? {
-              confirm: () =>
-                confirmRoleRead(c, caller.principal, '交结果期间角色权限变了，请重新提交'),
+              confirm: () => confirmRoleRead(c, caller.principal, REPORT_SCOPE_CHANGED),
             }
           : {}),
       }),

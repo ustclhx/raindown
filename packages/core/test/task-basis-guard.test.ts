@@ -28,6 +28,10 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     1,
     '取出来交给上一行',
   ],
+  'hub/src/delivery/service.ts: const prefix = taskKeyPrefix(roleActor(roleId), task.basis?.kind ?? null)':
+    [1, '幂等键按入口隔离，去前缀'],
+  'hub/src/ledger/store.ts: draft.payload.basis?.kind ?? null,': [1, '幂等键按入口隔离，核前缀'],
+  'hub/src/delivery/run-page.ts: basisRules(task.basis?.kind ?? null)': [1, '交给 basisRules'],
   "core/src/principals/role-events.ts: if (basisRules(created?.basis?.kind ?? null).past === 'all') return { events, facts }":
     [1, '交给 basisRules'],
   'hub/src/ledger/schema.ts: basis_kind       TEXT,': [1, '投影的列'],

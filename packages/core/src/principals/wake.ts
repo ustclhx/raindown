@@ -462,8 +462,8 @@ export interface WakePlan {
   pickup_minutes: number
 }
 
-/** 调用方类别，取自 `callerFrom` 的结果：本人、角色或其他。 */
-export type WakeCallerKind = Caller['kind']
+/** 谁写这条入队事件：取自 `callerFrom` 的结果（本人、角色或其他），或者中枢自己。 */
+export type WakeCallerKind = Caller['kind'] | 'hub'
 
 /** 计算叫醒计划与叫醒对象时用到的角色字段：此刻合法的角色文件。 */
 export type WakeRole = Pick<Principal, 'id' | 'workspaces' | 'wake'>
@@ -480,6 +480,10 @@ export interface WakeQueueDraft {
 export interface WakeQueueTask {
   assignee: string | null
   trial_part: string | null
+  /** 任务有来源（add-task-sharing-rules D7）：不是本人写的也带计划。 */
+  sourced?: boolean
+  /** bot 给自己起、同一批里就领走了：不用通知它。 */
+  taken?: boolean
 }
 
 const handoffMode = z.object({ mode: z.string() })
@@ -494,7 +498,7 @@ function isQueueDraft(draft: WakeQueueDraft): boolean {
 
 /**
  * 这条入队事件要不要带叫醒计划（D8）：同时满足才写——① 任务有指派；② 该角色此刻文件合法且登记了 `wake`
- * （`role` 为此刻读到的合法角色文件，读不到或不合法传 null）；③ 调用方经 `callerFrom` 判定是本人；
+ * （`role` 为此刻读到的合法角色文件，读不到或不合法传 null）；③ 调用方经 `callerFrom` 判定是本人，或任务有来源；
  * ④ 不是试单的对照任务。`pickup_minutes` 取此刻文件里的值。
  */
 export function planWake(
@@ -505,7 +509,8 @@ export function planWake(
 ): WakePlan | null {
   if (!isQueueDraft(draft)) return null
   if (task.assignee === null) return null
-  if (caller !== 'user') return null
+  if (caller !== 'user' && task.sourced !== true) return null
+  if (task.taken === true) return null
   if (task.trial_part === 'decoy') return null
   if (role === null || role.id !== task.assignee || role.wake === undefined) return null
   return { role: role.id, pickup_minutes: role.wake.pickup_minutes }

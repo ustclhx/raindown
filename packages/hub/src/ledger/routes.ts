@@ -211,7 +211,10 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
         return respond(c, taskNotFound(id), roleTaskShowData)
       }
       const query = c.req.query()
-      const shown = await tasks.roleShowTask(auth.principal, id, query)
+      let shownTo: string | undefined
+      const shown = await tasks.roleShowTask(auth.principal, id, query, (claimId) => {
+        shownTo = claimId
+      })
       // 说明里的知识目录、附录和历史要现读，读完再核一次权限：按旧权限取到的不给出。
       if (shown.ok) {
         const current = await confirmRoleRead(c, auth.principal)
@@ -224,6 +227,14 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
         if (!still || !canSeeTask(auth.principal, still.task)) {
           return respond(c, taskNotFound(id), roleTaskShowData)
         }
+      }
+      // 另加的一段只给那一次领取：读的时候领取变了，这份就不给，请它重读（add-task-sharing-rules D8）。
+      if (shown.ok && shownTo !== undefined && ledger.activeClaim(id)?.claim_id !== shownTo) {
+        return respond(
+          c,
+          fail('retryable', 'role_unavailable', '读取期间这张任务的领取变了，请重新读取'),
+          roleTaskShowData,
+        )
       }
       // 读主任务成功（任务说明、合同或历史）：记"读一条允许的"。
       if (shown.ok && reading) {

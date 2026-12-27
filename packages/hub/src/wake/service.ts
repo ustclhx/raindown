@@ -31,6 +31,7 @@ import {
   wakeTargets,
   workspaceRefsSync,
 } from '@raindown/core'
+import type { DeliveryHooks } from '../delivery/hooks.ts'
 import type { WaitedMs } from '../delivery/pickup-overdue.ts'
 import { createDeliveryQueue, type DeliveryQueue } from '../delivery/queue.ts'
 import type { LedgerStore, RoundEvent } from '../ledger/store.ts'
@@ -63,6 +64,8 @@ export interface WakeServiceOptions
   ledger: WakeLedger
   /** 数据目录：角色文件从 `config/principals/` 现读。 */
   dataHome: string
+  /** 此刻被挡住、领不到的不通知，也不算已经通知过（add-task-sharing-rules D8）；和交付服务用同一份。 */
+  refuse?: DeliveryHooks['refuse']
   /** 从密钥服务内存里取值（路径不带 `secret://`）；取不到返回 null。 */
   secret(path: string): string | null
   /** 读角色文件；缺省现读 `config/principals/<标识>.yaml`。测试注入以计数或制造失败。 */
@@ -92,13 +95,14 @@ export interface WakeService {
 const TRIGGER_TYPES = new Set<string>(WAKE_TRIGGER_EVENTS)
 
 /**
- * 这一轮是不是使用者或自动化安排给这个角色的（add-bot-connect D16）。看这一轮的来源，不看角色当时登没登记通知：
- * 先指派、之后才登记的也算；角色自己建的、没指派给它的都不算。
+ * 这一轮是不是有人安排给这个角色的（add-bot-connect D16）：使用者、自动化写的，或任务有来源（add-task-sharing-rules
+ * D7）。不看角色当时登没登记通知：先指派、之后才登记的也算；没有来源、由角色建的，和没指派给它的都不算。
  */
 function arrangedFor(role: string, task: TaskView, round: RoundEvent): boolean {
   const p = round.payload
   if ('await_pickup' in p && p.await_pickup !== undefined) return p.await_pickup.role === role
   if (task.contract.trial?.part === 'decoy' || taskAssignee(task) !== role) return false
+  if (task.basis !== undefined) return true
   const by =
     round.type === 'task.created' ? (round.payload.mandate?.created_by ?? round.actor) : round.actor
   return by === 'user' || by === 'hub'
@@ -125,7 +129,11 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     const read = readRole(id)
     return read.state === 'ok' ? read.principal : null
   }
-  const queue: DeliveryQueue = createDeliveryQueue({ ledger, principal: roleNow })
+  const queue: DeliveryQueue = createDeliveryQueue({
+    ledger,
+    principal: roleNow,
+    ...(o.refuse === undefined ? {} : { refuse: o.refuse }),
+  })
 
   const loadRole = async (id: string): Promise<Principal | null> => {
     try {
