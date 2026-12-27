@@ -75,9 +75,9 @@ import {
 } from './brief-data.ts'
 import {
   knownCheckParams,
+  pastFactsOf,
   type RoleEventView,
   type RolePastFacts,
-  reclaimedClaimIds,
 } from './role-events.ts'
 import { type Principal, roleActor } from './types.ts'
 
@@ -730,10 +730,10 @@ export function layoutTaskBrief(
   principal: Principal,
   options: BriefLayoutOptions = {},
 ): Result<TaskBrief> {
-  const selfClosing = isSelfClosing(task, events)
+  const facts = options.facts ?? pastFactsOf(events)
+  const selfClosing = facts.self_closing || isSelfClosing(task, events)
   const knowledge = task.contract.trial ? {} : (options.knowledge ?? {})
-  const reclaimed = options.facts?.reclaimed ?? reclaimedClaimIds(events)
-  const rawViews = roleVisibleEvents(task.id, events, reclaimed)
+  const rawViews = roleVisibleEvents(task.id, events, facts)
   const eventTexts: DataText[] = []
   const views = rawViews.map((v) => {
     const split = splitExternalView(v, principal.reads_external)
@@ -777,7 +777,7 @@ export function layoutTaskBrief(
           items: skillsPacked.items.map((it) => ({ ...it, description: '' })),
         }
 
-  const sources = pinnedSourcesOf(views, options.facts?.answers_to_hidden)
+  const sources = pinnedSourcesOf(views, facts.answers_to_hidden)
   const shellOf = (pinned: TaskBrief['pinned']) =>
     briefShell({
       head: {
@@ -790,7 +790,9 @@ export function layoutTaskBrief(
             ? null
             : {
                 // 接手得来的编号只在那次领取的返回里给（add-bot-connect D11）。
-                ...(reclaimed.has(task.claim.claim_id) ? {} : { claim_id: task.claim.claim_id }),
+                ...(facts.reclaimed.has(task.claim.claim_id)
+                  ? {}
+                  : { claim_id: task.claim.claim_id }),
                 claimant: task.claim.claimant,
                 mine: task.claim.claimant === roleActor(principal.id),
                 due_at: task.claim.due_at,

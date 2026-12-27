@@ -18,7 +18,8 @@ const MINUTE = 60_000
 const ADDRESS_TTL = 30 * MINUTE
 const REQUEST_TTL = 10 * MINUTE
 /** 授权码的有效期；换过的也记到这时，再用一次就让换出的凭据作废。 */
-const GRANT_TTL = MINUTE
+/** 回到本机的 1 分钟，回到别的网站、要人贴代码的 5 分钟。 */
+const grantTtl = (local: boolean) => (local ? 1 : 5) * MINUTE
 const ISSUER = 'http://127.0.0.1:8123'
 const OPEN_MAX = 20
 const REQUESTS_PER_ADDRESS = 5
@@ -324,7 +325,7 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
           client_name: r.client.name,
           code: r.code,
           role,
-          expires: r.mode === 'code' ? r.expires : now + GRANT_TTL,
+          expires: r.mode === 'code' ? r.expires : now + grantTtl(r.return_to?.local ?? true),
         })
         return ok({
           role,

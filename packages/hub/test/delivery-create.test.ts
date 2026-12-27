@@ -402,6 +402,11 @@ describe('约定（deliverable-spec）在建任务时', () => {
     const claimId = await e.claim(task.id)
     const r = await e.submit(task.id, claimId)
     expect(r.body.ok).toBe(true)
+    // 要本人点头的，回执照样写明在等谁、要看什么。
+    expect(r.body.data.submission).toMatchObject({
+      waiting: 'owner',
+      checks: [{ outcome: 'pass' }, { outcome: 'needs_human', prompt: '看一眼链接能不能打开' }],
+    })
     const [submitted, checked] = e.events(task.id).slice(-2)
     expect(submitted?.type).toBe('task.submitted')
     expect(checked?.type).toBe('task.checked')

@@ -839,9 +839,11 @@ describe('原任务页与审查任务页', () => {
     const c = await env.claim(r, REVIEWER)
     expect(c.body.data.brief.record.signed_by).toBe('交了就自动结束，无需签收')
     expect(signOffWordingProblems(JSON.stringify(c.body.data.brief))).toEqual([])
-    expect((await env.report(r, REVIEWER, reviewSheet(c.body.data.claim.claim_id))).status).toBe(
-      200,
-    )
+    const sent = await env.report(r, REVIEWER, reviewSheet(c.body.data.claim.claim_id))
+    expect(sent.status).toBe(200)
+    // 回执里不等人，也不列"要人看"的检查。
+    expect(sent.body.data.submission).toMatchObject({ state: 'auto_closed', waiting: null })
+    expect(JSON.stringify(sent.body)).not.toContain('needs_human')
     await noSignOff()
     // 手动用同一份约定建的普通任务：仍要使用者看。
     const manual = await env.create({ deliverable: 'review', owner_sign_off: false })

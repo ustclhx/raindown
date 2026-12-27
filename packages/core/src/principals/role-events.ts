@@ -10,6 +10,7 @@ import type {
   PinnedDeliverable,
   SheetProblem,
 } from '../deliverables/types.ts'
+import { isSelfClosing } from '../ledger/auto-accept.ts'
 import { basisRules, type TaskBasis } from '../ledger/basis.ts'
 import { actor, timestamp } from '../ledger/common.ts'
 import type {
@@ -327,7 +328,7 @@ const publicQuestion = (q: ReportQuestion): ReportQuestion => ({
 
 function payloadFor(
   event: TaskEventOut,
-  reclaimed: ReadonlySet<string>,
+  { reclaimed, self_closing }: RolePastFacts,
 ): RoleEventView['payload'] | null {
   /** 接手得来的编号不给，其余照写。 */
   const shown = <T extends string | null>(id: T): T | undefined =>
@@ -368,7 +369,10 @@ function payloadFor(
     case 'task.checked':
       return {
         submission_id: event.payload.submission_id,
-        results: event.payload.results.map(publicCheckResult),
+        // 交了就自动结束的，没有人要看：和回执、任务说明一样不列。
+        results: event.payload.results
+          .filter((r) => !self_closing || r.outcome !== 'needs_human')
+          .map(publicCheckResult),
       }
     case 'task.accepted': {
       const { submission_id, self_confirmed, note } = event.payload
@@ -438,7 +442,7 @@ function payloadFor(
 }
 
 /** 这张任务里由接手得来的领取编号（add-bot-connect D11）。`events` 是它的全部事件。 */
-export const reclaimedClaimIds = (
+const reclaimedClaimIds = (
   events: readonly { type: string; payload: unknown }[],
 ): ReadonlySet<string> =>
   new Set(
@@ -451,8 +455,22 @@ export const reclaimedClaimIds = (
 export interface RolePastFacts {
   /** 接手得来的领取编号。 */
   reclaimed: ReadonlySet<string>
+  /** 交了就自动结束的任务：看建单时的标记，建单的可能是别的角色。 */
+  self_closing: boolean
   /** 本人的这几条答复，答的是没给它看的提问。 */
   answers_to_hidden: ReadonlySet<number>
+}
+
+/** 从一张任务的全部事件算出上面这些；一条都没去掉，就没有答给看不到的提问的。 */
+export function pastFactsOf(events: readonly { type: string; payload: unknown }[]): RolePastFacts {
+  const created = events.find((e) => e.type === 'task.created')?.payload as
+    | Parameters<typeof isSelfClosing>[0]
+    | undefined
+  return {
+    reclaimed: reclaimedClaimIds(events),
+    self_closing: created !== undefined && isSelfClosing(created, events),
+    answers_to_hidden: new Set(),
+  }
 }
 
 /** 答复里点选的部分换成第几项：选项是提问的人写的，不是本人的话。 */
@@ -497,7 +515,7 @@ export function rolePast<T extends { seq: number; type: string; actor: string; p
     | { basis?: TaskBasis }
     | undefined
   const answers_to_hidden = new Set<number>()
-  const facts = { reclaimed: reclaimedClaimIds(events), answers_to_hidden }
+  const facts = { ...pastFactsOf(events), answers_to_hidden }
   if (basisRules(created?.basis?.kind ?? null).past === 'all') return { events, facts }
   const keep: readonly string[] = [roleActor(roleId), USER_ACTOR, 'hub']
   const out: T[] = []
@@ -524,22 +542,22 @@ export function rolePast<T extends { seq: number; type: string; actor: string; p
 
 /**
  * 一张任务的全部事件 → 角色看到的历史，次序不变。角色读历史只走这里：接手得来的领取编号要看过全部事件
- * 才认得出，逐条转换会漏。`events` 已经去掉过一部分的，编号要用 `rolePast` 在去掉之前算好的那份。
+ * 才认得出，逐条转换会漏。`events` 已经去掉过一部分的，`facts` 要传 `rolePast` 在去掉之前算好的那份。
  */
 export function roleEventViews(
   events: readonly TaskEventOut[],
-  reclaimed: ReadonlySet<string> = reclaimedClaimIds(events),
+  facts: RolePastFacts = pastFactsOf(events),
 ): RoleEventView[] {
-  return events.flatMap((event) => roleEventView(event, reclaimed) ?? [])
+  return events.flatMap((event) => roleEventView(event, facts) ?? [])
 }
 
 /**
  * 把一条账本事件转成角色看到的样子；不在白名单里的返回 `null`。
  * 只做净化，不判断角色能不能看这张任务（那是 `visibility.ts` 的事，第 4 节）。
- * `reclaimed` 是这张任务里由接手得来的领取编号，引用到它们的地方不写编号。
+ * `facts.reclaimed` 是这张任务里由接手得来的领取编号，引用到它们的地方不写编号。
  */
-function roleEventView(event: TaskEventOut, reclaimed: ReadonlySet<string>): RoleEventView | null {
-  const payload = payloadFor(event, reclaimed)
+function roleEventView(event: TaskEventOut, facts: RolePastFacts): RoleEventView | null {
+  const payload = payloadFor(event, facts)
   if (payload === null) return null
   const marked =
     event.type !== 'task.created' &&

@@ -9,7 +9,7 @@ import {
   taskBasis,
   taskRev,
 } from '../src/index.ts'
-import { roleEventViews } from '../src/principals/role-events.ts'
+import { roleEventViews, rolePast } from '../src/principals/role-events.ts'
 import { visibilityTask } from '../src/principals/visibility.ts'
 
 /** 任务的来源、按来源定的规矩、第几版（add-task-sharing-rules D1–D4）。 */
@@ -162,4 +162,36 @@ test('角色读到的历史里没有来源、上游和缺席，工作流的重�
   const text = JSON.stringify(views)
   for (const word of ['basis', 'inputs', 'missing', 'round', RUN, '缺席的原因', '额度用完'])
     expect(text).not.toContain(word)
+})
+
+test('换人后建单的那条去掉了，"交了就自动结束"仍按全部事件认', () => {
+  const base = { ts: '2026-12-27T00:00:00.000Z', task_id: 't-1', workspace: 'ws/demo-app' }
+  const events = [
+    {
+      ...base,
+      seq: 1,
+      type: 'task.created',
+      actor: 'role:aa',
+      payload: {
+        contract: { goal: '查一遍' },
+        basis: flow,
+        review_of: { task: 't-0', submission_id: 's-0' },
+      },
+    },
+    {
+      ...base,
+      seq: 2,
+      type: 'task.checked',
+      actor: 'hub',
+      payload: {
+        submission_id: 's-1',
+        results: [{ index: 0, checker: 'human_confirm', phase: 'review', outcome: 'needs_human' }],
+      },
+    },
+  ] as unknown as TaskEventOut[]
+  const past = rolePast(events, 'bb')
+  expect(past.events.map((e) => e.seq)).toEqual([2])
+  expect(past.facts.self_closing).toBe(true)
+  const [checked] = roleEventViews(past.events, past.facts)
+  expect(checked?.type === 'task.checked' && checked.payload.results).toEqual([])
 })

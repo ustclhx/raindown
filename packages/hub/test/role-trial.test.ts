@@ -215,7 +215,15 @@ describe('试单的四步与判定（同一条领取、同一份凭据）', () =
     const sub = await h.submit(A, t.main_task_id, claimId, { code, denied: denied.body.error.code })
     expect(sub.status).toBe(200)
     // 回执照常返回：状态已是 done，结果单记"试单自动结束"。
-    expect(sub.body.data.submission).toMatchObject({ status: 'done', state: 'trial_closed' })
+    expect(sub.body.data.submission).toMatchObject({
+      status: 'done',
+      state: 'trial_closed',
+      waiting: null,
+    })
+    // 不等人了，就不列"要人看"；其余检查照给，旧 bot 照样读得到。
+    expect(sub.body.data.submission.checks.map((c: { outcome: string }) => c.outcome)).toEqual([
+      'pass',
+    ])
     const r = await h.result(t.run_id)
     expect(r.passed).toBe(true)
     expect(r.credential_id).toBe(credId(A))

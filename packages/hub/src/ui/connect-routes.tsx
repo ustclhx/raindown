@@ -82,17 +82,34 @@ const APPROVE_FIELDS = new Set([
   'reads_external',
 ])
 
-/** 发给 bot 的那段话（spec"接入页"）：工具名字、地址、三步，以及不要加到哪、加不了怎么说。 */
-export const connectMessage = (url: string) => `请把 Raindown 接到你自己身上，以后我用它给你派任务。
+/**
+ * 发给 bot 的那段话（spec"接入页"）：工具名字、地址、三步，以及不要加到哪、加不了怎么说。
+ *
+ * 各工具的命令直接写出来，是因为真实平台上 bot 自己找，慢的要几分钟，还会猜错：Claude Code 的登录命令不在终端里会直接
+ * 退出，前面的 script 就是给它一个终端；Antigravity 只能由人在 /mcp 里登录；Orca 不让 bot 的工具和共用设置里的同名。
+ * 新加的工具多半要重开会话才看得到；共用设置里有同名的，不重开就调用，用的还是原来那个，连的是别的身份。
+ * 所以领取那一步只说"你这次新加的那个工具"，不写名字：Orca 里叫 raindown-bot，写 raindown 正好会调到共用的那个。
+ */
+export const connectMessage = (url: string) => {
+  const name = DEFAULT_AGENT_SERVICE
+  return `请把 Raindown 接到你自己身上，以后我用它给你派任务。
 
 1. 给你自己加一个工具（MCP，HTTP 方式）：
-   名字：${DEFAULT_AGENT_SERVICE}
+   名字：${name}
    地址：${url}
-   只加到你自己的设置里，不要加到这台电脑上所有程序共用的设置里。
+   只加到你自己的设置里，不要加到这台电脑上所有程序共用的设置里。已经有同名的：你自己设置里的换成这个地址，共用设置里的不要动。
 2. 连接时要登录，我来批准。浏览器会打开批准页；没有打开，就把批准链接发给我。你拿到的如果是核对码，就把核对码和输入它的网址发给我。
-3. 我批准以后，调用 task_claim（不传参数）领取“试一试”，照返回的说明做完。
+3. 我批准以后，先告诉我怎么重开会话。重开以后我会让你继续，那时再调用你这次新加的那个工具里的 task_claim（不传参数）领取“试一试”，照返回的说明做完。别的地方来的同名工具不要用，它连的不是这次接的身份。
+
+加工具和登录用这些命令，按你是哪一种选：
+- Orca 里的 bot：orca bot tools add ${url} --name ${name}-bot，再 orca bot tools connect ${name}-bot
+- Claude Code：claude mcp add --transport http ${name} ${url}，再 script -q /dev/null claude mcp login ${name}
+- Codex：codex mcp add ${name} --url ${url}，它会自己开始登录
+- Antigravity：agy mcp add --type http ${name} ${url}，再请我重开会话，输入 /mcp，选 ${name}，点 Authenticate，批准后五分钟内把网页上给的代码粘贴回来
+- 别的工具：用它自己加工具的办法
 
 加不了，或者卡在哪一步，直接告诉我是哪一步、看到了什么，不要换别的办法。`
+}
 
 /** 会话的明文只用来登录；交给登录后端的是它的摘要。 */
 export const connectSession = (cookie: string) => createHash('sha256').update(cookie).digest('hex')

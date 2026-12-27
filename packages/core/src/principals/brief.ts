@@ -484,10 +484,10 @@ export function roleEventText(v: RoleEventView, selfClosing = false): string {
 export function roleVisibleEvents(
   taskId: string,
   events: readonly TaskEventOut[],
-  reclaimed?: ReadonlySet<string>,
+  facts?: RolePastFacts,
 ): RoleEventView[] {
   const own = events.filter((e) => e.task_id === taskId)
-  return roleEventViews(own, reclaimed).sort((a, b) => a.seq - b.seq)
+  return roleEventViews(own, facts).sort((a, b) => a.seq - b.seq)
 }
 
 /** 观察一节的输入（中枢按任务取出，见 `hub/src/ledger/observation-brief.ts`）。 */
@@ -699,7 +699,7 @@ export function briefHistoryPage(
 ): Result<BriefHistoryPage> {
   const all: RoleEventView[] = []
   const dataOf = new Map<number, DataSlice[]>()
-  for (const raw of roleEventViews(events, options.facts?.reclaimed)) {
+  for (const raw of roleEventViews(events, options.facts)) {
     // 能读外部内容的角色：带标记记录的文字挪进 data 片（D12）；不能读的在出口处已换成固定提示。
     const split = splitExternalView(raw, options.readsExternal === true)
     all.push(split.view)
