@@ -250,7 +250,10 @@ export type NextMoves = (run: RunFacts, now: number) => Moves
 
 export interface FlowUnfit {
   code: 'flow_person_unfit' | 'model_mismatch' | 'flow_paused' | 'flow_full'
-  /** 会给到 bot 看：不写别的位置、别的编号、在等谁。 */
+  /**
+   * `act` 是 `assign` 时给使用者看，提到 bot 写 `flowPersonName` 给的名字；另两种给 bot 看，写标识，而且不写别的
+   * 位置、别的编号、在等谁。
+   */
   message: string
 }
 
@@ -272,7 +275,7 @@ export type SeatUnfit = (
   },
 ) => FlowUnfit | null
 
-/** 使用者的这个决定此刻行不行；不行的返回给他看的原因。页面上的按钮和中枢收下之前都问它。 */
+/** 使用者的这个决定此刻行不行；不行的返回给他看的原因，提到 bot 写 `flowPersonName` 给的名字。页面上的按钮和中枢收下之前都问它。 */
 export type DecisionProblem = (run: RunFacts, now: number, decision: FlowDecision) => string | null
 
 // ---------- 约定和说明 ----------
@@ -280,6 +283,7 @@ export type DecisionProblem = (run: RunFacts, now: number, decision: FlowDecisio
 /** 由 `gives` 生成约定（D2）：名字 `flow-<工作流>-<步骤>`，只有必填一条检查。 */
 export type StepDeliverable = (flowId: string, step: FlowWorkStep) => PinnedDeliverable
 
+/** 里面的 `who` 都是标识：写进给 bot 看的说明，bot 要拿去对编号。 */
 export interface FlowBriefInput {
   step: string
   round: number

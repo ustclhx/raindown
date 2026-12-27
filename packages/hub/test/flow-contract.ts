@@ -87,6 +87,13 @@ export const offersOf = (v: RunView): Placed[] => [
     ),
 ]
 
+/** 运行页上写给使用者看的句子：为什么停、为什么不能点、为什么不能换成他。 */
+export const sentencesOf = (v: RunView): string[] =>
+  [
+    ...v.pauses.map((p) => p.message),
+    ...offersOf(v).flatMap((o) => [o.blocked, ...(o.people ?? []).map((p) => p.blocked)]),
+  ].filter((s) => s !== null)
+
 /** 照页面给的把表单填好。 */
 export function decisionOf(o: Placed): FlowDecision {
   const at = { step: o.step as string, seat: o.seat as number }
@@ -433,6 +440,27 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
           ended_at,
         })
       })
+
+    test('给使用者看的句子写显示名，不写标识', async () => {
+      const w = await make()
+      const { people } = must(await w.service.people(w.workspace))
+      expect(new Set(people.map((p) => p.name)).size).toBe(people.length)
+      const def = must(await w.service.get(w.workspace, w.flow)).definition as FlowDefinition
+      const everyone = people.slice(0, 8).map((p) => p.id)
+      const places = Object.fromEntries(
+        Object.entries(def.places).map(([k, p]) => [k, { ...p, who: everyone }]),
+      )
+      const { problems } = must(await w.service.check(w.workspace, { ...def, places }))
+      const said = [
+        ...problems.map((p) => p.message),
+        ...people.flatMap((p) => p.blocked ?? []),
+        ...CONTRACT_RUNS.flatMap((run) => sentencesOf(must(w.service.run(w.runs[run])))),
+      ]
+      expect(said.filter((s) => people.some((p) => s.includes(p.name))).length).toBeGreaterThan(10)
+      for (const s of said)
+        for (const p of people)
+          if (p.name !== p.id) expect(s).not.toMatch(new RegExp(`(?<![\\w-])${p.id}(?![\\w-])`))
+    })
 
     test('页面要写出来的几样各在自己那一格', async () => {
       const w = await make()

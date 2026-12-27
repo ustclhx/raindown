@@ -374,7 +374,7 @@ export interface FlowProblem {
    */
   at: string
   code: FlowProblemCode
-  /** 给使用者看的：哪里不对、怎么改。 */
+  /** 给使用者看的：哪里不对、怎么改。提到 bot 写 `flowPersonName` 给的名字，页面原样显示。 */
   message: string
   /** 和哪几个 bot 有关；页面据此写在那个人旁边。 */
   who?: string[]

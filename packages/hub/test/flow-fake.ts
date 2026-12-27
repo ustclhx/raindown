@@ -14,6 +14,7 @@ import {
   type FlowWorkStep,
   fail,
   flowDecision,
+  flowPersonName,
   flowSeats,
   giveName,
   giveOptional,
@@ -285,6 +286,8 @@ export interface FlowFake {
   service: FlowService
   /** 页面"当场填模型"走改角色的入口；假实现里用它代替，返回之后 `people`、`check` 都按新的算。 */
   setModel(role: string, model: string | null): void
+  /** 改显示名；给 null 就是把这个角色删掉。 */
+  setName(role: string, name: string | null): void
   /** 这一格此刻的领取编号；没人领着是空文字。 */
   claimOf(run_id: string, step: string, seat: number): string
   /** 上次退回这一格的那份结果单；没有是空文字。 */
@@ -300,6 +303,7 @@ export interface FlowFake {
 export function createFlowFake(): FlowFake {
   const roles = structuredClone(ROLES)
   const role = (id: string) => roles.find((r) => r.id === id)
+  const called = (id: string) => flowPersonName(roles, id)
   const person = (id: string): RunPerson => ({ id, name: role(id)?.name ?? id })
   let ids = 100
   const nextId = (prefix: string) => `${prefix}-${hex(ids++)}`
@@ -340,7 +344,12 @@ export function createFlowFake(): FlowFake {
     const noModel = (at: string, ids: string[]) => {
       for (const id of ids)
         if (role(id)?.model === null)
-          out.push({ at, code: 'model_missing', message: `${id} 用的是什么模型？`, who: [id] })
+          out.push({
+            at,
+            code: 'model_missing',
+            message: `${called(id)} 用的是什么模型？`,
+            who: [id],
+          })
     }
     const sameModels = (at: string, pairs: [string, string][]) => {
       for (const [a, b] of pairs) {
@@ -349,7 +358,7 @@ export function createFlowFake(): FlowFake {
           out.push({
             at,
             code: 'model_same',
-            message: `${a} 和 ${b} 用的是同一个模型，换一个`,
+            message: `${called(a)} 和 ${called(b)} 用的是同一个模型，换一个`,
             who: [a, b],
           })
       }
@@ -360,12 +369,17 @@ export function createFlowFake(): FlowFake {
         for (const id of place[key] ?? []) {
           const r = role(id)
           if (r === undefined)
-            out.push({ at, code: 'person_missing', message: `${id} 不在了，换一个`, who: [id] })
+            out.push({
+              at,
+              code: 'person_missing',
+              message: `${called(id)} 不在了，换一个`,
+              who: [id],
+            })
           else if (r.dispatches)
             out.push({
               at,
               code: 'person_dispatches',
-              message: `${id} 能派活，不能接只读的活，换一个`,
+              message: `${called(id)} 能派活，不能接只读的活，换一个`,
               who: [id],
             })
         }
@@ -429,7 +443,7 @@ export function createFlowFake(): FlowFake {
             out.push({
               at,
               code: 'same_person',
-              message: `${same.join('、')} 做过前面那一步，不能自己核自己，换一个`,
+              message: `${same.map(called).join('、')} 做过前面那一步，不能自己核自己，换一个`,
               who: same,
             })
         }
@@ -529,28 +543,30 @@ export function createFlowFake(): FlowFake {
   /** 这个人能不能换到这个位置上。 */
   function swapBlock(run: Run, step: FlowWorkStep, seat: Seat, id: string): string | null {
     const r = role(id)
-    if (r === undefined) return `${id} 不在了`
+    if (r === undefined) return `${called(id)} 不在了`
     if (id === seat.who) return '现在就是它'
-    if (r.dispatches) return `${id} 能派活，不能接只读的活`
-    if (seat.external && !r.reads_external) return `${id} 不能读外部内容，这一份里有`
+    if (r.dispatches) return `${called(id)} 能派活，不能接只读的活`
+    if (seat.external && !r.reads_external) return `${called(id)} 不能读外部内容，这一份里有`
     const others = seatsOf(run, step.id).filter((s) => s.seat !== seat.seat)
-    if (others.some((s) => s.who === id || s.handled.includes(id))) return `${id} 已经经手过另一份`
+    if (others.some((s) => s.who === id || s.handled.includes(id)))
+      return `${called(id)} 已经经手过另一份`
     if (run.def.places[step.by]?.different_models) {
-      if (!r.model) return `${id} 还没填用的是什么模型`
+      if (!r.model) return `${called(id)} 还没填用的是什么模型`
       for (const s of others) {
         const used = s.model?.registered ?? role(s.who)?.model
-        if (used && sameModel(r.model, used)) return `${id} 和 ${s.who} 用的是同一个模型`
+        if (used && sameModel(r.model, used))
+          return `${called(id)} 和 ${called(s.who)} 用的是同一个模型`
       }
     }
     for (const before of step.not_by ?? [])
       if (seatsOf(run, before).some((s) => s.who === id || s.handled.includes(id)))
-        return `${id} 做过「${goalOf(stepOf(run, before))}」，不能自己核自己`
+        return `${called(id)} 做过「${goalOf(stepOf(run, before))}」，不能自己核自己`
     for (const before of step.other_model ?? [])
       for (const s of seatsOf(run, before)) {
         const used = s.model?.registered ?? role(s.who)?.model
-        if (!r.model || !used) return `${id} 还没填用的是什么模型`
+        if (!r.model || !used) return `${called(id)} 还没填用的是什么模型`
         if (sameModel(r.model, used))
-          return `${id} 和「${goalOf(stepOf(run, before))}」用的是同一个模型`
+          return `${called(id)} 和「${goalOf(stepOf(run, before))}」用的是同一个模型`
       }
     return null
   }
@@ -687,7 +703,7 @@ export function createFlowFake(): FlowFake {
         )
         return {
           pause,
-          message: `「${goalOf(step)}」要 ${needed(run, step)} 份，现在最多只能到 ${reachable(run, step)} 份。${lost.map(({ seat }) => `${seat.who} ${seat.why}`).join('；')}`,
+          message: `「${goalOf(step)}」要 ${needed(run, step)} 份，现在最多只能到 ${reachable(run, step)} 份。${lost.map(({ seat }) => `${called(seat.who)} ${seat.why}`).join('；')}`,
           offers: lost.map((l) => swap(l.step, l.seat)),
         }
       }
@@ -696,7 +712,7 @@ export function createFlowFake(): FlowFake {
         const max = step.back?.max ?? 0
         return {
           pause,
-          message: `已经退回改过 ${max} 次，${seatsOf(run, step.id)[0]?.who} 还是说要改：${opinionOf(run, step.id)}`,
+          message: `已经退回改过 ${max} 次，${called(seatsOf(run, step.id)[0]?.who ?? '')} 还是说要改：${opinionOf(run, step.id)}`,
           offers: [
             { op: 'once_more', step: step.id, blocked: null },
             { op: 'use_as_is', step: step.id, blocked: null },
@@ -718,7 +734,7 @@ export function createFlowFake(): FlowFake {
         const seat = seatOf(run, pause.step, pause.seat) as Seat
         return {
           pause,
-          message: `「${goalOf(step)}」没有合适的人：${seat.why ?? `${seat.who} 已经不能接了`}`,
+          message: `「${goalOf(step)}」没有合适的人：${called(seat.who)} 已经不在这个项目里了`,
           offers: [swap(step, seat)],
         }
       }
@@ -1037,6 +1053,11 @@ export function createFlowFake(): FlowFake {
       const r = role(id)
       if (r !== undefined) r.model = model
     },
+    setName(id, name) {
+      const at = roles.findIndex((r) => r.id === id)
+      if (name === null) roles.splice(at, 1)
+      else (roles[at] as Role).name = name
+    },
     claimOf: (id, step, seat) => runs.get(id)?.seats[step]?.[seat - 1]?.claim_id ?? '',
     opinionOf: (id, step, seat) => runs.get(id)?.seats[step]?.[seat - 1]?.back?.submission_id ?? '',
     askExternal: (id, step, seat) => {
@@ -1102,7 +1123,7 @@ export function createFlowFake(): FlowFake {
             id: r.id,
             name: r.name,
             model: r.model,
-            blocked: r.dispatches ? `${r.id} 能派活，不能接只读的活` : null,
+            blocked: r.dispatches ? `${called(r.id)} 能派活，不能接只读的活` : null,
           })),
           models: [...new Set(roles.flatMap((r) => (r.model === null ? [] : [r.model])))].sort(),
         })
@@ -1241,7 +1262,6 @@ export function createFlowFake(): FlowFake {
   drafts(unfit)
   open(unfit, 'merge')
   submit(unfit, 'merge', 1)
-  ;(seatOf(unfit, 'review', 1) as Seat).why = 'bb 已经不在这个项目里了'
   unfit.pauses = [{ reason: 'person_unfit', step: 'review', seat: 1 }]
   unfit.seq += 1
 

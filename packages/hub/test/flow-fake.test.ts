@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test'
 import type { Principal } from '@raindown/core'
 import type { RoleCaller } from '../src/delivery/hooks.ts'
-import { CONTRACT_RUNS, type ContractRun, flowServiceContract } from './flow-contract.ts'
+import {
+  CONTRACT_RUNS,
+  type ContractRun,
+  flowServiceContract,
+  sentencesOf,
+} from './flow-contract.ts'
 import { createFlowFake, FLOW_FAKE } from './flow-fake.ts'
 
 /** 假实现过同一组约定测试（add-flows 1.5）；真服务做好后在它自己的测试里再过一遍。 */
@@ -60,4 +65,21 @@ test('选了总入口：写明它能派活，换一个', async () => {
   const r = await service.people(FLOW_FAKE.workspace)
   const entry = r.ok ? r.data.people.find((p) => p.id === FLOW_FAKE.people.dispatches) : null
   expect(entry?.blocked).toContain('能派活')
+})
+
+test('句子里的名字跟着此刻的角色走：改名用新名，重名带标识，删掉的写标识', async () => {
+  const fake = createFlowFake()
+  const said = () => {
+    const r = fake.service.run(FLOW_FAKE.runs.not_enough)
+    return r.ok ? sentencesOf(r.data).join('\n') : r.error.code
+  }
+  expect(said()).toContain('示例乙 报失败')
+  fake.setName('bb', '示例改名')
+  expect(said()).toContain('示例改名 报失败')
+  fake.setName('bb', '示例丙')
+  expect(said()).toContain('示例丙（bb） 报失败')
+  expect(said()).toContain('示例丙（cc） 报失败')
+  fake.setName('bb', null)
+  expect(said()).toContain('bb 报失败')
+  expect(said()).toContain('示例丙 报失败')
 })

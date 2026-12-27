@@ -10,6 +10,7 @@ import {
   flowDefinition,
   flowPause,
   flowPauseShapes,
+  flowPersonName,
   flowSeats,
   giveName,
   giveOptional,
@@ -222,6 +223,20 @@ test('给第 2 块的用例：写法都对，问题只在引用上', () => {
     if (c.code !== undefined) expect(FLOW_PROBLEM_CODES).toContain(c.code)
     expect(c.at === null).toBe(c.code === undefined)
   }
+})
+
+test('给使用者看的名字：重名的都带标识，删掉的写标识', () => {
+  const roles = [
+    { id: 'aa', name: '示例甲' },
+    { id: 'bb', name: '示例乙' },
+    { id: 'cc', name: '示例乙' },
+  ]
+  expect(['aa', 'bb', 'cc', 'dd'].map((id) => flowPersonName(roles, id))).toEqual([
+    '示例甲',
+    '示例乙（bb）',
+    '示例乙（cc）',
+    'dd',
+  ])
 })
 
 describe('停因和决定', () => {

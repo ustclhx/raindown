@@ -106,7 +106,7 @@ export interface FlowPerson {
   id: string
   name: string
   model: string | null
-  /** 不能放进位置的原因，例如它能派活；能放是 null。 */
+  /** 不能放进位置的原因，例如它能派活；能放是 null。提到 bot 写 `flowPersonName` 给的名字。 */
   blocked: string | null
 }
 export interface FlowPeople {
@@ -139,7 +139,10 @@ export interface RunPerson {
   name: string
 }
 
-/** 一个能点的决定。`blocked` 不是 null 就不给点，写着为什么。 */
+/**
+ * 一个能点的决定。`blocked` 不是 null 就不给点，写着为什么。这里和停因里的句子，提到 bot 都写 `flowPersonName`
+ * 给的名字，页面原样显示。
+ */
 export interface RunOffer {
   op: FlowOp
   /** 换人：能换成谁；不能换的也在，写着为什么。别的决定没有这一项。 */
