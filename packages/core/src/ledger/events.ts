@@ -23,16 +23,20 @@ import {
 } from '../inbox/schema.ts'
 import { taskKnowledgeSchema } from '../kb/knowledge.ts'
 import { policyRuleHashSchema, policyVersionSchema } from '../policy/version.ts'
-import {
-  CLAIM_MINUTES_MAX,
-  PICKUP_MINUTES_MAX,
-  PICKUP_MINUTES_MIN,
-  principalId,
-} from '../principals/types.ts'
+import { CLAIM_MINUTES_MAX, principalId } from '../principals/types.ts'
 import type { WakePlan } from '../principals/wake.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
-import { flowInputs, flowMissing, flowRound, taskBasis } from './basis.ts'
+import {
+  APPROVALS_OPEN_MAX,
+  approvalDecision,
+  approvalId,
+  approvalRequest,
+  didList,
+  noteId,
+  noteText,
+} from './approval-notes.ts'
+import { chatMsgsShape, flowInputs, flowMissing, flowRound, taskBasis } from './basis.ts'
 import { CHAT_EVENT_PAYLOADS, CHAT_EVENT_SCOPES, isChatEventType } from './chat-events.ts'
 import { actor, taskId, timestamp } from './common.ts'
 import {
@@ -53,6 +57,7 @@ import {
   TRIAL_FINISH_REASONS,
   TRIAL_STEPS,
 } from './delivery.ts'
+import { reportKeySchema, sha256Hex, wakePlanSchema } from './event-parts.ts'
 import { FLOW_EVENT_PAYLOADS, FLOW_EVENT_SCOPES, isFlowEventType } from './flow-events.ts'
 import {
   isKnowledgeEventType,
@@ -93,6 +98,8 @@ import {
  * 与任务相关的事件（task.*）必须带 `task_id` 与 `workspace`。
  */
 
+export { type ReportKey, reportKeySchema, wakePlanSchema } from './event-parts.ts'
+
 // ---------------------------------------------------------------------------
 // 载荷
 // ---------------------------------------------------------------------------
@@ -101,8 +108,6 @@ import {
 export const chatDigestSchema = z.string().regex(/^[0-9a-f]{16}$/)
 export const chatDigest = (channel: string, chatId: number): string =>
   createHash('sha256').update(`${channel}-chat:${chatId}`).digest('hex').slice(0, 16)
-
-const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/, '应为 64 位小写十六进制 SHA-256')
 
 /**
  * 交结果的提交键（D5）：带幂等键时 `k:` + sha256(幂等键)，不带时 `d:` + 内容摘要。
@@ -113,25 +118,6 @@ export const submitKeySchema = z
   .string()
   .regex(SUBMIT_KEY_RE, '提交键应为 k: 或 d: 加 64 位小写十六进制')
   .meta({ description: '提交键：k: 幂等键摘要，d: 内容摘要' })
-
-/**
- * 入队事件上的叫醒计划（add-bot-access D8）：叫醒谁、等多久。由中枢在写入时按当时的角色文件计算，
- * 调用方不能提供（三个外部请求模式都不含它）。账本只核对可重放的历史事实，见 store 的校验。
- */
-export const wakePlanSchema = z
-  .strictObject({
-    role: principalId.meta({ description: '叫醒的角色：合同指派（放回待领时是原合同指派）' }),
-    pickup_minutes: z
-      .number()
-      .int()
-      .min(PICKUP_MINUTES_MIN)
-      .max(PICKUP_MINUTES_MAX)
-      .meta({ description: `通知后多久没来领就转给使用者（分钟），取入队时角色文件里的值` }),
-  })
-  .meta({
-    title: 'Wake plan',
-    description: '中枢在入队时计算的叫醒计划；调用方不能提供，旧事件没有这个字段',
-  }) satisfies z.ZodType<WakePlan>
 
 const wakePlanField = wakePlanSchema.optional()
 
@@ -154,20 +140,6 @@ export const awaitPickupSchema = z
 export type AwaitPickup = z.infer<typeof awaitPickupSchema>
 const awaitPickupField = awaitPickupSchema.optional()
 
-/**
- * 提问、报卡住、报失败时的重发号（add-bot-connect D14）。`key` 与结果单的提交键同一种写法，只存摘要；
- * `digest` 是这次内容（含状态）的摘要。只给使用者本人读，`toEventOut` 会去掉。
- */
-export const reportKeySchema = z
-  .strictObject({
-    key: z
-      .string()
-      .regex(/^k:[0-9a-f]{64}$/, '重发号应为 k: 加 64 位小写十六进制')
-      .meta({ description: '重发号的摘要：k: 加 sha256(idempotency_key)' }),
-    digest: sha256Hex.meta({ description: '这次上报内容的 SHA-256，含状态' }),
-  })
-  .meta({ description: '这次上报带的重发号；没带时没有这个字段' })
-export type ReportKey = z.infer<typeof reportKeySchema>
 const reportKeyField = reportKeySchema.optional()
 
 /** 重新排队的原因。从已完成出发的是 `owner_return`、`flow_rework`，从失败出发的是另两种（`checkTaskEvent` 核对）。 */
@@ -223,6 +195,10 @@ export const eventPayloads = {
       .meta({ description: '按固定副本字段顺序规范化的结果单字段，没填的不出现' }),
     deliverable_version: deliverableVersionSchema,
     knowledge: submissionKnowledge.optional(),
+    did: didList.optional(),
+    seen_note: noteId
+      .optional()
+      .meta({ description: '交的时候看到了哪一条补话；补过话才有，进内容摘要' }),
     model: submissionModel.optional(),
     ...PROVENANCE_EXTENSION,
   }),
@@ -339,6 +315,9 @@ export const eventPayloads = {
       description: '只在旧事件里有，一律为 false；现在不再写',
     }),
     ...blockedReportShape,
+    approval: approvalRequest.optional().meta({
+      description: 'reason 为 approval 时必有：这一次要做的是哪一件',
+    }),
     report: reportKeyField,
     ...PROVENANCE_EXTENSION,
   }),
@@ -350,7 +329,30 @@ export const eventPayloads = {
     resumed: z.literal(true).optional().meta({
       description: '交付任务的持有人没等到回答就接着做了：与它这次上报同批写入，不算使用者回答过',
     }),
+    approval: approvalDecision.optional().meta({
+      description: '使用者对等点头的那一件的决定；等点头的任务只能这样解除',
+    }),
     await_pickup: awaitPickupField,
+  }),
+  // 补话与点头（add-conversation D11、D13）。
+  'task.noted': z.strictObject({
+    note_id: noteId,
+    text: noteText,
+    basis: z
+      .strictObject(chatMsgsShape)
+      .optional()
+      .meta({ description: '总入口补进来的：依据哪个对话里的哪几句；使用者在卡片上写的没有' }),
+  }),
+  'task.approval_closed': z.strictObject({
+    approval_ids: z
+      .array(approvalId)
+      .min(1)
+      .max(APPROVALS_OPEN_MAX)
+      .refine((ids) => new Set(ids).size === ids.length, '同一件只能写一次')
+      .meta({
+        description:
+          'bot 的凭据断开时关闭的那几件：在等的，和同意了还没用的；关闭后不能再点，也不能再用',
+      }),
   }),
   'task.replied': z.strictObject({
     reply_id: replyId,
@@ -386,7 +388,13 @@ export const eventPayloads = {
       .meta({ description: 'reason 为 flow_rework 时：这一轮看上游哪几份' }),
     missing: flowMissing.optional().meta({ description: 'reason 为 flow_rework 时：上游缺哪几份' }),
   }),
-  'task.cancelled': z.strictObject({ reason: z.string().optional() }),
+  'task.cancelled': z.strictObject({
+    reason: z.string().optional(),
+    basis: z
+      .strictObject(chatMsgsShape)
+      .optional()
+      .meta({ description: '总入口停掉的：依据哪个对话里的哪几句；其他取消没有' }),
+  }),
   'hub.started': z.strictObject({
     version: z.string().min(1),
     policy_version: policyVersionSchema
@@ -570,6 +578,8 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'task.failed': 'task',
   'task.blocked': 'task',
   'task.unblocked': 'task',
+  'task.noted': 'task',
+  'task.approval_closed': 'task',
   'task.replied': 'task',
   'task.requeued': 'task',
   'task.cancelled': 'task',
@@ -736,6 +746,10 @@ export const TASK_EVENT_RULES: Readonly<
   'task.failed': { from: ['running', 'verifying', 'blocked'], to: 'failed' },
   'task.blocked': { from: ['running'], to: 'blocked' },
   'task.unblocked': { from: ['blocked'], to: 'running' },
+  // 补话：没交、没结束的都能补。断开时关闭点头：手上在等的，和同意了还没用的。
+  'task.noted': { from: ['queued', 'running', 'blocked'], to: 'unchanged' },
+  // 交上来以后，同意了还没用的那几件仍可能在：断开时一样要关。
+  'task.approval_closed': { from: ['running', 'blocked', 'verifying'], to: 'unchanged' },
   'task.replied': { from: ['blocked'], to: 'unchanged' },
   'task.requeued': { from: ['failed', 'done'], to: 'queued' },
   'task.cancelled': { from: ['queued', 'running', 'verifying', 'blocked'], to: 'cancelled' },
@@ -802,6 +816,11 @@ export function checkTaskEvent(
     if (p.reason === 'claim_expired') {
       return reject('卡住原因 claim_expired 只能由领取到期产生')
     }
+    // 等点头要写明是哪一件，并带重发号：同一个重发号是同一次请求（add-conversation D11）。
+    if ((p.reason === 'approval') !== (p.approval !== undefined)) {
+      return reject('卡住原因 approval 和要点头的那一件要一起写')
+    }
+    if (p.approval !== undefined && p.report === undefined) return reject('申请点头必须带重发号')
   }
   // 验收中回到运行只有两种原因：负责人退回了结果单，或使用者换手（D9；add-role-claims D17）。
   if (

@@ -8,20 +8,27 @@ import {
   EXTERNAL_TEXT_EVENT_TYPES,
   eventPayloads,
   evidenceOutcomeOf,
+  exitEvent,
+  exitTaskView,
   isProbeCode,
   ownerOnlyEvent,
   RECEIPT_FIELDS,
   reportShowOp,
   sourceProbeData,
+  type TaskEventOut,
+  type TaskView,
   TRUSTED_TEXT_EVENT_TYPES,
   taskEvidenceRecheckData,
   taskEvidenceView,
+  taskTitle,
+  toEventOut,
   writeResearch,
 } from '@raindown/core'
 import { z } from 'zod'
 import { toOutbound } from '../src/channels/render.ts'
 import { listOpenItems } from '../src/channels/telegram/commands.ts'
 import type { ConnectBackend } from '../src/connect/index.ts'
+import { FREE_TEXT_FIELDS } from '../src/ledger/scrub.ts'
 import { behindProxy, hubClient } from './connect-rig.ts'
 import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
@@ -232,6 +239,106 @@ describe('出口清单', () => {
       .map(([type]) => type)
       .sort()
     expect(marked).toEqual([...EXTERNAL_TEXT_EVENT_TYPES, ...TRUSTED_TEXT_EVENT_TYPES].sort())
+  })
+})
+
+// ---------- 事件载荷里的每一处自由文字 ----------
+
+/** 在载荷里按路径放一段文字；`*` 是列表的第一项。 */
+function put(target: Record<string, unknown>, path: readonly string[], text: string): void {
+  const [head = '', next, ...rest] = path
+  if (next === undefined) {
+    target[head] = text
+    return
+  }
+  if (next === '*') {
+    const list = (target[head] ?? [{}]) as Record<string, unknown>[]
+    target[head] = rest.length === 0 ? [text] : list
+    if (rest.length > 0) put(list[0] as Record<string, unknown>, rest, text)
+    return
+  }
+  const inner = (target[head] ?? {}) as Record<string, unknown>
+  target[head] = inner
+  put(inner, [next, ...rest], text)
+}
+
+/** 脱敏名单之外、同样是 bot 写的：标题。 */
+const MORE_TEXT: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  'task.created': [['contract', 'title']],
+}
+/** 载荷里换掉文字之前要有的外形。 */
+const SHELL: Readonly<Record<string, object>> = {
+  'task.created': { contract: { goal: '整理' } },
+  'task.submitted': { summary: 'x', fields: [{ name: 'output', type: 'text', text: 'x' }] },
+  'task.submitted fields.*.doc': {
+    summary: 'x',
+    fields: [{ name: 'plan', type: 'doc', doc: 'x' }],
+  },
+  'task.failed': { message: 'x' },
+  'inbox.item_created': { title: 'x' },
+}
+
+describe('带标记的事件：载荷里每一处自由文字都换掉', () => {
+  const provenance = { external: true, via: ['role:fr'] }
+  const eventOf = (type: string, payload: object) =>
+    ({
+      seq: 1,
+      ts: '2026-01-01T00:00:00.000Z',
+      type,
+      task_id: 't-1',
+      workspace: WS,
+      actor: 'role:fr',
+      payload: { ...payload, provenance },
+    }) as unknown as TaskEventOut
+  // 提问的几处是一个整体，由"有外部内容的提问"那几条真实用例看。
+  const paths = EXTERNAL_TEXT_EVENT_TYPES.flatMap((type) =>
+    [...(FREE_TEXT_FIELDS[type] ?? []), ...(MORE_TEXT[type] ?? [])]
+      .filter(([head]) => head !== 'question')
+      .map((path) => [type, path] as const),
+  )
+
+  test('脱敏名单里的每一处、标题、点头和做过的事的对象与细节', () => {
+    const named = paths.map(([type, path]) => `${type} ${path.join('.')}`)
+    for (const must of [
+      'task.created contract.title',
+      'task.blocked approval.target',
+      'task.blocked approval.detail',
+      'task.submitted did.*.target',
+      'task.submitted did.*.detail',
+      'task.submitted fields.*.doc',
+    ])
+      expect(named).toContain(must)
+    const leaks = paths.filter(([type, path]) => {
+      const payload = structuredClone(
+        SHELL[`${type} ${path.join('.')}`] ?? SHELL[type] ?? {},
+      ) as Record<string, unknown>
+      put(payload, path, MARK)
+      const event = eventOf(type, payload)
+      expect(JSON.stringify(event)).toContain(MARK)
+      return JSON.stringify(exitEvent({ kind: 'other' }, event)).includes(MARK)
+    })
+    // 有漏的：去 `provenance/views.ts` 的 `mapEventText` 把这一处也换掉。
+    expect(leaks).toEqual([])
+  })
+
+  test('有资格的看得到原文；换掉以后标题仍是合格的标题', () => {
+    const event = eventOf('task.created', { contract: { goal: '整理', title: MARK } })
+    expect(JSON.stringify(toEventOut(event, { kind: 'user' }))).toContain(MARK)
+    const out = toEventOut(event, { kind: 'other' })
+    const { contract } = (out as { payload: { contract: { title: string } } }).payload
+    expect(taskTitle.parse(contract.title)).toBe(EXTERNAL_PLACEHOLDER)
+  })
+
+  test('任务视图：标题、卡住说明一起换；不带外部内容的原样', () => {
+    const view = {
+      id: 't-1',
+      contract: { goal: '整理', title: MARK },
+      blocked: { reason: 'other', message: MARK, missing: MARK, tried: MARK },
+    } as unknown as TaskView
+    const mark = { external: true, via: ['role:fr'] } as const
+    expect(JSON.stringify(exitTaskView({ kind: 'other' }, view, mark as never))).not.toContain(MARK)
+    expect(exitTaskView({ kind: 'user' }, view, mark as never)).toEqual(view)
+    expect(exitTaskView({ kind: 'other' }, view, null)).toEqual(view)
   })
 })
 

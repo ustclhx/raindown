@@ -275,8 +275,11 @@ export interface DeliveryService {
   createTask(body: unknown, opts: CreateDeliveryOptions): Promise<Result<CreateTaskData>>
   /** 带编号领取。角色领自己名下的就是接手：旧领取作废、换新编号（add-bot-connect D11）；本人照旧返回现有领取。 */
   claimTask(id: string, body: unknown, opts: { caller: Caller }): Result<ClaimTaskData>
-  /** 角色领下一件（add-bot-connect D13）：选单、查名额、换编号在一段同步代码里做完。 */
-  claimNext(body: unknown, opts: { caller: Caller }): Result<ClaimNextOutcome>
+  /**
+   * 角色领下一件（add-bot-connect D13）：选单、查名额、换编号在一段同步代码里做完。`at` 是请求到达的时刻，
+   * 由路由截取，原样交给 `beforeTasks` 判对话到没到期；任务的领取时限仍从写下的那一刻算。
+   */
+  claimNext(body: unknown, opts: { caller: Caller; at: number }): Result<ClaimNextOutcome>
   /** 此刻还有几张能给这份凭据；领取和交结果的返回里带。不是角色为 0。 */
   remaining(caller: Caller): number
   /**
@@ -315,7 +318,7 @@ export interface DeliveryService {
 export type ClaimNextOutcome =
   | ({ kind: 'task' } & ClaimTaskData)
   /** 接入点先给了一轮对话；内容由对话那一路的路由备好。 */
-  | { kind: 'turn'; turn_id: string }
+  | { kind: 'turn'; turn_id: string; claim_id: string }
   | Extract<RoleClaimData, { kind: 'none' }>
 
 /** 中枢自己查的那一项此刻怎么样：通过了（或约定里没有）、还没查完、没通过。 */
@@ -1829,10 +1832,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const items = givable(caller, onlyTrial)
       // 试单排在最前，也不占名额；其余先看有没有空位。
       const next = items[0]
-      const at = now()
       // 试单之后、普通任务之前先问对话；没做通试单的凭据只给试单。
       if (hooks !== undefined && next?.kind !== 'trial' && !onlyTrial) {
-        const turn = hooks.beforeTasks(caller, at)
+        const turn = hooks.beforeTasks(caller, opts.at)
         if (turn !== null) return turn.ok ? ok({ kind: 'turn', ...turn.data }) : turn
       }
       const full = next !== undefined && next.kind !== 'trial' && isFull(caller)
@@ -1846,7 +1848,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const task = ledger.getTask(next.task_id)
       if (!task) return fail('failure', 'internal_error', '选中的任务读不到')
-      const taken = takeTask(caller, task, ledger.activeClaim(task.id), at)
+      const taken = takeTask(caller, task, ledger.activeClaim(task.id), now())
       return taken.ok ? ok({ kind: 'task', ...taken.data }) : taken
     },
 
@@ -2556,7 +2558,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     },
     claimNext(body, opts) {
       const caller = callerNow(opts.caller, '没有领到任务')
-      return caller.ok ? hide(service.claimNext(body, { caller: caller.data })) : caller
+      return caller.ok ? hide(service.claimNext(body, { ...opts, caller: caller.data })) : caller
     },
     remaining: (caller) => service.remaining(caller),
     mayKeep(caller, id, claimId) {

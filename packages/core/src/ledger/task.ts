@@ -4,7 +4,7 @@ import { SKILL_NAME_RE } from '../kb/paths.ts'
 import { SKILLS_PER_TASK_MAX } from '../kb/skills.ts'
 import { indexedPolicyRuleSchema } from '../policy/match.ts'
 import { policyVersionSchema } from '../policy/version.ts'
-import { principalId } from '../principals/types.ts'
+import { codePoints, principalId } from '../principals/types.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { taskBasis } from './basis.ts'
 import { actor, type TaskStatus, taskId, taskStatus, timestamp } from './common.ts'
@@ -29,13 +29,14 @@ export const isTerminalStatus = (s: TaskStatus): boolean =>
   (TERMINAL_STATUSES as readonly TaskStatus[]).includes(s)
 
 /**
- * 任务视图与收件箱用的卡住原因：`question`、`other` 由持有人上报，
+ * 任务视图与收件箱用的卡住原因：`question`、`other`、`approval` 由持有人上报，
  * `claim_expired` 只由 `task.claim_expired` 产生（add-role-claims D10）。
  */
-export const BLOCKED_REASONS = ['question', 'other', 'claim_expired'] as const
+export const BLOCKED_REASONS = ['question', 'other', 'claim_expired', 'approval'] as const
 export type BlockedReason = (typeof BLOCKED_REASONS)[number]
 export const blockedReason = z.enum(BLOCKED_REASONS).meta({
-  description: '卡住原因：question 提问、other 做不下去、claim_expired 领取到期',
+  description:
+    '卡住原因：question 提问、other 做不下去、claim_expired 领取到期、approval 等使用者点头',
 })
 
 // ---------------------------------------------------------------------------
@@ -134,6 +135,18 @@ export const deliveryContractShape = {
     }),
 }
 
+/** 任务标题最多几个字：从对话里起的任务才有，要求是原话，标题由 bot 写。 */
+export const TASK_TITLE_MAX = 30
+export const taskTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((s) => codePoints(s) <= TASK_TITLE_MAX, { message: `标题最多 ${TASK_TITLE_MAX} 个字` })
+  .meta({
+    description: '标题：一句话拆给几个 bot 时，靠它分得出谁做哪一部分',
+    maxLength: TASK_TITLE_MAX,
+  })
+
 /** 落账幂等键的长度上限：原键 200 加角色外层前缀（add-role-claims D9）。 */
 export const STORED_IDEMPOTENCY_KEY_MAX = 244
 
@@ -161,8 +174,8 @@ export type TrialMark = z.infer<typeof trialMark>
 
 /**
  * 交付合同（存储与视图用，strict）：由人或角色领取（D1）。
- * 落账模式比建任务请求多两个字段：`assignee`（指给的角色，第 5 节才在请求里开放）与
- * `trial`（试单标记，任何请求都不接受，add-role-claims D9、D13）。
+ * 落账模式比建任务请求多三个字段：`assignee`（指给的角色，第 5 节才在请求里开放）、
+ * `trial`（试单标记，任何请求都不接受，add-role-claims D9、D13）与 `title`（对话里起的任务才有）。
  */
 export const deliveryContract = z
   .strictObject({
@@ -179,6 +192,8 @@ export const deliveryContract = z
       .optional()
       .meta({ description: '指给的角色标识；指给它后其他角色不能领，你本人仍能领' }),
     trial: trialMark.optional(),
+    // 由中枢写（add-conversation D4、D8）：建任务的请求不收它。
+    title: taskTitle.optional(),
   })
   .meta({ title: 'Raindown delivery task contract', description: '交付任务的合同（人或角色领取）' })
 export type DeliveryContract = z.infer<typeof deliveryContract>

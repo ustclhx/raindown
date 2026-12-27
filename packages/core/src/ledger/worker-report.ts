@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { fail, ok, type Result } from '../result.ts'
 import { issueDetail } from '../validation-issue.ts'
+import { approvalReceipt, didList, importantThing, noteId, notesUnread } from './approval-notes.ts'
 import { taskId } from './common.ts'
 import {
   claimId,
@@ -142,6 +143,17 @@ const deliveryReportShape = {
     .optional()
     .meta({ description: '交付任务不接受，改用结果单字段 fields' }),
 }
+/** 打开之后任务上报多出来的（add-conversation D11–D13）；对外的格式由第 7 块换成 `openDeliveryReportRequest`。 */
+const openReportShape = {
+  ...deliveryReportShape,
+  status: z.enum([...reportStatus.options, 'approval']),
+  did: didList.optional().meta({
+    description:
+      'ready 时写明做了哪几件重要的事，点过头的写 approval_id；approval 时只写要做的那一件',
+  }),
+  seen_note: noteId.optional(),
+}
+type OpenReportShape = z.infer<z.ZodObject<typeof openReportShape>>
 type DeliveryReportShape = z.infer<z.ZodObject<typeof deliveryReportShape>>
 type DeliveryReportKey =
   | 'question'
@@ -186,6 +198,29 @@ export function deliveryReportKeys(status: unknown): string[] {
   return [...common, ...fields]
 }
 
+/** 只有打开之后才有、只给 `ready` 的字段；申请点头时能带的。 */
+const OPEN_ONLY_KEYS = ['did', 'seen_note'] as const
+const APPROVAL_KEYS = ['claim_id', 'status', 'summary', 'did', 'idempotency_key']
+
+function validateOpenReport(r: OpenReportShape, ctx: z.RefinementCtx) {
+  const wrong = (path: string, message: string) =>
+    ctx.addIssue({ code: 'custom', path: [path], message })
+  const { status } = r
+  if (status !== 'approval') {
+    for (const key of OPEN_ONLY_KEYS)
+      if (r[key] !== undefined && status !== 'ready') wrong(key, `${status} 不接受 ${key}`)
+    const { did: _did, seen_note: _seen, ...rest } = r
+    validateDeliveryReport({ ...rest, status }, ctx)
+    return
+  }
+  for (const [key, value] of Object.entries(r))
+    if (value !== undefined && !APPROVAL_KEYS.includes(key)) wrong(key, `approval 不接受 ${key}`)
+  if (r.idempotency_key === undefined)
+    wrong('idempotency_key', 'approval 必须带 idempotency_key：同一件重发用同一个，另一件换新的')
+  if (r.did?.length !== 1 || !importantThing.safeParse(r.did[0]).success)
+    wrong('did', 'approval 要在 did 里写一件：[{action, target, detail}]，几件分几次问')
+}
+
 function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {
   const { allowed, required } = DELIVERY_REPORT_FIELDS[r.status]
   for (const key of [
@@ -223,6 +258,12 @@ export const deliveryReportRequest = z
   .superRefine(validateDeliveryReport)
   .meta({ title: 'Delivery task report', description: '交付任务的结果单、提问、卡住与失败' })
 export type DeliveryReportRequest = z.infer<typeof deliveryReportRequest>
+
+/** 打开之后的任务上报：多一种 `approval`，交结果时多 `did`、`seen_note`。第 5 块照它做，第 7 块换到对外的接口上。 */
+export const openDeliveryReportRequest = z
+  .strictObject(openReportShape)
+  .superRefine(validateOpenReport)
+export type OpenDeliveryReportRequest = z.infer<typeof openDeliveryReportRequest>
 
 /**
  * 把交付上报的扁平提问（`question`、`options`、`recommended`）转成账本里的完整提问
@@ -302,3 +343,15 @@ export const deliveryReportData = z.union([
     .meta({ description: '提问、卡住或失败已入账' }),
 ])
 export type DeliveryReportData = z.infer<typeof deliveryReportData>
+
+const [submitted, resubmitted, noted] = deliveryReportData.options
+/**
+ * 打开之后的回执：多一种申请点头的；靠内容认出重发时，附上它还没看过的补话（D13），带上编号再交才是新的一次。
+ */
+export const openDeliveryReportData = z.union([
+  submitted,
+  resubmitted.extend({ notes_unread: notesUnread.optional() }),
+  approvalReceipt,
+  noted,
+])
+export type OpenDeliveryReportData = z.infer<typeof openDeliveryReportData>

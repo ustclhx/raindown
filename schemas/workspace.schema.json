@@ -20,6 +20,40 @@
           "minLength": 1,
           "description": "一句话说明"
         },
+        "entry": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "总入口是哪个角色"
+            },
+            "can_send_to": {
+              "description": "能派给哪些角色；不写就是这个项目里全部在用的",
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+              }
+            },
+            "deliverable": {
+              "description": "从对话起的、它派出的活用哪份交付约定；不写就是 general",
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,47}$"
+            },
+            "paused": {
+              "description": "暂停：不再派活，也不能建任务",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "role"
+          ],
+          "additionalProperties": false,
+          "description": "项目的总入口"
+        },
         "kind": {
           "type": "string",
           "const": "product",
@@ -61,6 +95,40 @@
           "type": "string",
           "minLength": 1,
           "description": "一句话说明"
+        },
+        "entry": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "总入口是哪个角色"
+            },
+            "can_send_to": {
+              "description": "能派给哪些角色；不写就是这个项目里全部在用的",
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+              }
+            },
+            "deliverable": {
+              "description": "从对话起的、它派出的活用哪份交付约定；不写就是 general",
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,47}$"
+            },
+            "paused": {
+              "description": "暂停：不再派活，也不能建任务",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "role"
+          ],
+          "additionalProperties": false,
+          "description": "项目的总入口"
         },
         "kind": {
           "type": "string",

@@ -8,6 +8,20 @@ import type { Database, EventType, LedgerEventDraft } from '@raindown/core'
 export const UNOPENED: readonly (readonly [event: EventType, path: string, value?: string])[] = [
   ['inbox.item_created', 'source', 'chat'],
   ['inbox.item_created', 'source', 'flow'],
+  // 对话、总入口、点头和补话（add-conversation）：第 2 块的投影和校验做好了，整段删掉。
+  ['chat.sent', 'chat_id'],
+  ['chat.claimed', 'chat_id'],
+  ['chat.ended', 'chat_id'],
+  ['chat.deleted', 'chat_id'],
+  ['task.noted', 'note_id'],
+  ['task.approval_closed', 'approval_ids'],
+  ['task.blocked', 'reason', 'approval'],
+  ['task.unblocked', 'approval'],
+  ['task.submitted', 'did'],
+  ['task.submitted', 'seen_note'],
+  ['task.cancelled', 'basis'],
+  ['task.created', 'contract.title'],
+  ['task.created', 'deliverable.spec.acts'],
   // 工作流（add-flows）：校验和投影是第 3 块，做好了一起删。放开时仍要核：`model` 只有工作流的任务能带，
   // 长文不超过 32768 字节。
   ['flow.started', 'run_id'],

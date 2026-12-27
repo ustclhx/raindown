@@ -1,6 +1,18 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { ROLE_CAPABILITY_TOOLS, ROLE_SESSION_TOOLS } from '@raindown/core'
+import {
+  flowReportToolInput,
+  flowShowToolFields,
+  OPEN_ROLE_TOOLS,
+  type OpenRoleTool,
+  operations,
+  ROLE_CAPABILITY_TOOLS,
+  ROLE_SESSION_TOOLS,
+  roleSessionToolDescriptions,
+  roleToolInput,
+} from '@raindown/core'
 import { ROLE_INSTRUCTIONS } from '@raindown/mcp'
+import type { z } from 'zod'
+import { toolInputSchema } from '../../mcp/src/server.ts'
 import {
   measureTask,
   measureTools,
@@ -110,6 +122,58 @@ for (const role of Object.keys(SIZE_ROLES) as SizeRole[]) {
     if (role === 'bot-min') expect(total).toBeLessThanOrEqual(HARD_MAX.list)
   })
 }
+
+/**
+ * 对话和工作流都打开之后的清单（add-conversation D16）：说明先写好、还没接上，按真的清单的拼法量。
+ * 两边的参数都真的拼进去：工作流多的三个只有名字，没有说明（add-flows D9）。
+ */
+const OPEN_MAX = { list: 3600, withCreate: 5000 }
+const FLOW_PARAMS: Record<string, z.ZodRawShape> = {
+  raindown_report: { model: flowReportToolInput.shape.model },
+  task_show: flowShowToolFields,
+}
+
+test('对话和工作流都打开之后的清单不超过上限', () => {
+  const measure = (can: string[]) => {
+    const open: Record<string, OpenRoleTool> = OPEN_ROLE_TOOLS
+    const tools = roleSessionToolDescriptions(
+      operations.filter((op) => !op.userOnly),
+      can,
+    ).map(({ op, name, description }) => {
+      const next = open[name]
+      const input = next?.input ?? roleToolInput(op)
+      const more = FLOW_PARAMS[name] ?? {}
+      const names = Object.fromEntries(Object.keys(more).map((key) => [key, '']))
+      return {
+        name,
+        description: next?.description ?? description,
+        inputSchema: toolInputSchema(
+          { input: input.extend(more) },
+          { ...(next?.params ?? op.roleParams), ...names },
+        ),
+      }
+    })
+    return LIST_SHELL + JSON.stringify(tools).length - 2
+  }
+  const [list, withCreate] = [measure([]), measure(['task_create'])]
+  if (list > OPEN_MAX.list || withCreate > OPEN_MAX.withCreate)
+    throw new Error(
+      `打开之后的清单有 ${list} 个字符（上限 ${OPEN_MAX.list}），加上 task_create 有 ${withCreate} 个（上限 ${OPEN_MAX.withCreate}）。请缩 packages/core/src/chat/tools.ts 里的说明和字段名，不调高上限。`,
+    )
+})
+
+test('上面的量法和真的清单一样', async () => {
+  const { total } = await measureTools(h, 'bot-min')
+  const now = roleSessionToolDescriptions(
+    operations.filter((op) => !op.userOnly),
+    [],
+  ).map(({ op, name, description }) => ({
+    name,
+    description,
+    inputSchema: toolInputSchema({ input: roleToolInput(op) }, op.roleParams),
+  }))
+  expect(LIST_SHELL + JSON.stringify(now).length - 2).toBe(total)
+})
 
 /** 服务说明的上限（add-bot-connect D18）：每次连上都读一遍，只放一句怎么用。 */
 const INSTRUCTIONS_MAX = 200

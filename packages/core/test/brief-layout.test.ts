@@ -2,17 +2,22 @@ import { describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { trustedEntryOf } from '../src/entries.ts'
 import {
+  type AskedApproval,
   BRIEF_MAX_BYTES,
   BRIEF_MORE_COMPLETE,
   BRIEF_PINNED_ITEM_MAX_BYTES,
+  type BriefApproval,
   type BriefObservationInput,
   type BriefTask,
+  briefApproval,
   briefHistoryPage,
   type DeliverableSpec,
   deliverableSpec,
   type HistoryCursor,
   type HistoryPiece,
   type LedgerEvent,
+  layoutBriefApproval,
+  leastBriefApproval,
   ledgerEvent,
   type Principal,
   type TaskBrief,
@@ -43,6 +48,7 @@ import {
   layoutTaskBrief,
   markedGaps,
 } from '../src/principals/brief-layout.ts'
+import { BRIEF_READ_FIRST_BYTES } from '../src/principals/brief-trim.ts'
 
 /**
  * 任务说明新布局（add-reviewed-knowledge 第 4 节，D10、D11）的纯函数测试。
@@ -1453,5 +1459,70 @@ describe('写进任务之前试排（briefExtraLeft）', () => {
     }
     // 多留的只有计数位数、数据一节的外壳和几行写法的差别：再多两百字节一定排不出来，没有多拦。
     expect(happened(goal, ws, full, LONG_ROLE)('x'.repeat(left + 200)).ok).toBe(false)
+  })
+
+  test.each(cases)(
+    '%s：规范和技能全让位、加上那句话之后，总放得下写到最长的一件点头',
+    (_, goal, ws, full) => {
+      const task = fixed(goal, ws, full)
+      const left = briefExtraLeft({ ...task, knowledge: {} }, { approval: leastBriefApproval([]) })
+      expect(left - BRIEF_READ_FIRST_BYTES).toBeGreaterThanOrEqual(0)
+    },
+  )
+
+  test('点头和补话一起算：没用完的五件、以前的五件、附的长话、没看过的补话，收下了就排得出来', () => {
+    const ask = (n: number, more: Partial<AskedApproval>): AskedApproval => ({
+      approval_id: `a-${String(n).padStart(16, '0')}`,
+      state: 'agreed',
+      action: 'pay',
+      target: '字'.repeat(100),
+      detail: '细'.repeat(500),
+      note: '附'.repeat(2000),
+      ...more,
+    })
+    const asked = [
+      ...[1, 2, 3, 4, 5].map((n) => ask(n, { state: 'void', why: 'returned' })),
+      ...[6, 7, 8, 9, 10].map((n) => ask(n, {})),
+    ]
+    const task = fixed(LONG_GOAL, WS, false)
+    const least = layoutBriefApproval(asked, 0) as BriefApproval
+    const left = briefExtraLeft(task, { approval: least, notes: { unread: [''] } })
+    expect(left).toBeGreaterThan(0)
+    // 不算点头那一段，会以为还能多写这么多，领取时才放不下。
+    expect(briefExtraLeft(task, { notes: { unread: [''] } })).toBeGreaterThan(left + 1000)
+    const notes = { unread: ['x'.repeat(left)] }
+    expect(briefExtraLeft(task, { approval: least, notes })).toBe(0)
+
+    const me = { ...principal('alpha', true), workspaces: [WS] }
+    const l = new Ledger(TASK, WS)
+    l.created({ workspace: WS, goal: LONG_GOAL })
+    l.claimed('alpha', 1)
+    l.question('alpha', `第一问${'问'.repeat(400)}`)
+    l.reply(1, `回答${'答'.repeat(400)}`)
+    l.submitted('alpha', 1, 1, '交了')
+    l.returned(1, `退回${'退'.repeat(400)}`)
+    const claimed = makeTask({
+      goal: LONG_GOAL,
+      workspace: WS,
+      claim: { claimant: 'role:alpha', claim: 1 },
+    })
+    for (const extraNotes of [notes, { unread: ['只看台湾'] }]) {
+      const r = layoutTaskBrief(claimed, l.events, me, {
+        extra: (room) => ({
+          approval: layoutBriefApproval(
+            asked,
+            room - bytes({ approval: 0, notes: extraNotes }),
+          ) as BriefApproval,
+          notes: extraNotes,
+        }),
+      })
+      if (!r.ok) throw new Error(r.error.message)
+      expect(bytes(r.data)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
+      const got = briefApproval.parse(r.data.approval)
+      const open = got.items.filter((a) => a.state === 'agreed')
+      expect(open.map((a) => a.approval_id)).toEqual(asked.slice(5).map((a) => a.approval_id))
+      expect(open.every((a) => a.target === '字'.repeat(100) && a.cut === true)).toBe(true)
+      expect(got.how).toContain('读全')
+    }
   })
 })

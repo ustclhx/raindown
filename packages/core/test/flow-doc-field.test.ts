@@ -111,6 +111,26 @@ describe('长文字段', () => {
     expect(deliverableVersion(oldSpec)).toBe('327cab138c8a161e')
   })
 
+  test('同一份内部格式认长文，也认会做哪几种重要动作；约定文件和角色读到的两样都不收', () => {
+    const plain = { title: '方案', fields: [], checks: [human], observation: null }
+    const doc = { name: 'draft', label: '正文', type: 'doc' }
+    const both = { ...plain, fields: [doc], acts: ['publish'] }
+    const pinned = (spec: object) => ({
+      name: 'plan',
+      version: deliverableVersion(spec as never),
+      spec,
+    })
+    const stored = pinnedDeliverable.parse(pinned(both))
+    expect(stored.spec.acts).toEqual(['publish'])
+    expect(stored.spec.fields[0]?.type).toBe('doc')
+    for (const spec of [{ ...plain, fields: [doc] }, { ...plain, acts: ['publish'] }, both]) {
+      expect(pinnedDeliverable.safeParse(pinned(spec)).success).toBe(true)
+      expect(deliverableSpec.safeParse(spec).success).toBe(false)
+      expect(rolePinnedDeliverable.safeParse(pinned(spec)).success).toBe(false)
+    }
+    expect(rolePinnedDeliverable.safeParse(pinned(plain)).success).toBe(true)
+  })
+
   test('写出来只有多少字，不带原文；一个表情算一个字', () => {
     expect(docWords('方案😀')).toBe('长文 3 字')
   })

@@ -692,6 +692,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             samples,
             catalogue,
             briefExtra: hooks.briefExtra,
+            now: () => clock.now(),
             ...(evidence ? { evidence } : {}),
           }),
         },

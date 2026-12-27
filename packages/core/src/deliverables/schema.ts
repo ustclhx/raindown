@@ -244,6 +244,14 @@ export const OBSERVATION_MEASURE_HINT = '要到期检查效果，请在决策里
 export const observationWords = (days: number): string =>
   `观察期 ${days} 天：只作记录，完成后不会自动检查。${OBSERVATION_MEASURE_HINT}`
 
+/** 重要动作只有这六种（add-conversation D11）：动手前要使用者点一次头。 */
+export const IMPORTANT_ACTS = ['publish', 'pay', 'message', 'delete', 'access', 'rules'] as const
+export const importantAct = z.enum(IMPORTANT_ACTS).meta({
+  description:
+    '重要动作：publish 发布上线、pay 花钱、message 对外发消息、delete 删数据、access 改权限或密钥、rules 改规范或技能',
+})
+export type ImportantAct = z.infer<typeof importantAct>
+
 const specOf = <F extends typeof deliverableFieldSpec | typeof pinnedFieldSpec>(field: F) =>
   z.strictObject({
     title: nonBlank(DELIVERABLE_TITLE_MAX).meta({ description: '约定标题，1–60 字' }),
@@ -298,8 +306,21 @@ function checkSpec(
 const SPEC_META = { description: '交付约定：交结果时要填什么、谁来验收' }
 /** 约定文件的全文（strict，未知键报错），也是角色读到的写法。 */
 export const deliverableSpec = specOf(deliverableFieldSpec).superRefine(checkSpec).meta(SPEC_META)
-/** 固定进任务的全文：比约定文件多认长文。没有长文的，解析结果和版本与 `deliverableSpec` 相同。 */
-export const pinnedSpec = specOf(pinnedFieldSpec).superRefine(checkSpec).meta(SPEC_META)
+/**
+ * 固定进任务的全文，账本、版本和中枢内部都用这一份：比约定文件多认长文（add-flows）和 `acts`
+ * （add-conversation，这类活会做哪几种重要动作）。两样都没有的，解析结果和版本与 `deliverableSpec` 相同。
+ */
+export const pinnedSpec = specOf(pinnedFieldSpec)
+  .extend({
+    acts: z
+      .array(importantAct)
+      .min(1)
+      .refine((acts) => new Set(acts).size === acts.length, { message: '同一种只能写一次' })
+      .optional()
+      .meta({ description: '这类活会做哪几种重要动作；写了就要在交结果时写明做了哪几件' }),
+  })
+  .superRefine(checkSpec)
+  .meta(SPEC_META)
 
 const PINNED_META = { description: '建任务时固定的交付约定副本' }
 /** 中枢固定进 `task.created` 的约定副本：名字、版本与补齐缺省值后的全文。 */
@@ -311,7 +332,7 @@ export const pinnedDeliverable = z
   })
   .meta(PINNED_META)
 /**
- * 角色现在读到的副本：格式里还没有长文，add-flows 第 6 块打开时换成 `pinnedDeliverable`。
+ * 角色现在读到的副本：格式里还没有长文和 `acts`，add-flows 第 6 块、add-conversation 第 7 块各自打开自己那一样。
  * 类型上按有长文的算，生成说明的代码不用写两套。
  */
 export const rolePinnedDeliverable = pinnedDeliverable
