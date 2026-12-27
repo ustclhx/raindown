@@ -733,10 +733,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const { hooks } = o
   /**
    * 等待都结束之后、写之前再读一次角色文件（add-task-sharing-rules D8）：异步读完到交回结果之间文件还可能变。
-   * 指派、转给的目标用它；没去读过的（null）不读。
+   * 指派、转给的目标用它；没去读过的（null）和本来就没读出来的，照原样用。
    */
-  const reread = (loaded: Result<Principal> | null, id: string | null | undefined) =>
-    loaded === null || id == null ? null : loadPrincipalSync(o.home, id)
+  const reread = <T extends Result<Principal> | null>(loaded: T) =>
+    loaded?.ok ? loadPrincipalSync(o.home, loaded.data.id) : loaded
   /**
    * 角色自己来做事，同步段里先认一次它此刻的样子：凭据仍有效，文件读得出，类别和能不能读外部内容没变
    * （与认证同一套条件）。之后的可见、能力、登记的模型都按返回的这一份判。`otherwise` 说这次没做成什么、怎么办。
@@ -1211,7 +1211,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     const roleId = parseRoleActor(seen.submitted_by)
     const early = roleId === null ? null : await principals(roleId)
     return ledger.withTaskSnapshot<DecideTaskData>(id, (snap, tx) => {
-      const loaded = reread(early, roleId)
+      const loaded = reread(early)
       const task = snap.task
       if (!task) return notFound(id)
       const target = reopenTarget(task, input.submission_id)
@@ -1577,7 +1577,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           contract.assignee,
           contract.workspace,
           caller.kind === 'user',
-          early.ok ? loadPrincipalSync(o.home, contract.assignee) : early,
+          reread(early),
         )
         if (!target.ok) return target
         assigned = target.data
@@ -2284,7 +2284,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const checked = decision(id, body, opts, returnTaskRequest, '退回结果单')
       if (!checked.ok) return checked
       const { task, pending, input } = checked.data
-      const holder = reread(early, roleId)
+      const holder = reread(early)
       const awaiting = holder?.ok && holderOf() === roleId ? awaitPickupOf(holder.data) : null
       const written = ledger.append(
         {
@@ -2403,8 +2403,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           : null
       return ledger.withTaskSnapshot<HandoffTaskData>(id, (snap, tx) => {
         const at = snap.now
-        const loadedTarget = reread(earlyTarget, input.to)
-        const loadedOriginal = reread(earlyOriginal, originalAssignee)
+        const loadedTarget = reread(earlyTarget)
+        const loadedOriginal = reread(earlyOriginal)
         const task = snap.task
         if (!task) return notFound(id)
         const managed = runPageOnly(task)
