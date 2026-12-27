@@ -152,6 +152,10 @@ describe('按意思找', () => {
     expect(mine.results.filter((r) => r.id.startsWith('internal/hidden-'))).toHaveLength(30)
     expect(mine.results.map((r) => r.id)).not.toContain('internal/old')
     expect(await all()).toEqual(before)
+    // 向量全部重算，这回和看不到的内容一起算：同一段文字的向量不受同一次算的别的内容影响。
+    rmSync(join(home, 'state/index.db'))
+    await search({ query: LEAVE, limit: 100 })
+    expect(await all()).toEqual(before)
 
     writeKbFile(home, 'norms/leave.md', normHeaderOf({ title: '离职规矩', workspace: 'ws/demo' }))
     writeKbFile(home, 'skills/tea/SKILL.md', skillHeaderOf('tea', { description: '泡茶' }))

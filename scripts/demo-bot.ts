@@ -741,10 +741,7 @@ export async function runAction(conn: Conn, action: BotAction): Promise<ActionRe
       const lines =
         note === undefined
           ? [`搜到 ${list}`]
-          : [
-              `没有搜到：${action.query}`,
-              ...(results.length > 0 ? [`只是意思相近的 ${list}`] : []),
-            ]
+          : [`没有搜到：${action.query}`, ...(results.length > 0 ? [`只是意思相近的 ${list}`] : [])]
       return { ok: true, success: true, lines }
     }
     if (action.kind === 'research') {
