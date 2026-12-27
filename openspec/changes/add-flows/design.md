@@ -16,9 +16,9 @@ places:
   reviewer: {who: [bb], backup: [cc]}
 limits: {hours: 24, parallel: 4}
 steps:
-  - {id: draft,  by: writer, goal: 独立写一份方案, separate: true, gives: {plan: doc, unsure: line}}
-  - {id: merge,  by: lead, after: [draft], at_least: 2, goal: 合成一稿并写明取舍, gives: {plan: doc, choices: list}}
-  - {id: review, by: reviewer, after: [merge], goal: 逐条写必须改和可以不改, not_by: [merge], other_model: [merge],
+  - {id: draft,  by: writer, goal: 独立写一份方案，写明没把握的地方, separate: true, gives: {plan: doc, unsure: line}}
+  - {id: merge,  by: lead, after: [draft], at_least: 2, goal: 把几份方案合成一稿，写明取了谁的、舍了什么、为什么, gives: {plan: doc, choices: list}}
+  - {id: review, by: reviewer, after: [merge], goal: 复核这一稿，有必须改的就退回，逐条写清要改什么, not_by: [merge], other_model: [merge],
      gives: {verdict: [ok, fix], "must?": list}, back: {when: {verdict: fix}, max: 2}}
   - {id: read,   by: owner, after: [review], shows: merge.plan}
 ```
@@ -64,6 +64,8 @@ steps:
 
 - 目标是步骤的 `goal`。使用者开跑时写的话放在说明里的 `flow.owner`，不拼进目标：两样都是使用者写的，分开放，下一步的人看得出哪句是这一步要做的。
 - `gives` 里的名字就是约定的字段名和显示名，去掉 `?`。`line` 生成 300 字的短文本，`list` 生成 2000 字的短文本，可选值生成 `choice`，`doc` 生成长文；没写 `?` 的进"必填"那条检查。
+- 怎么填也由定义自动生成，写在约定那一项的说明里，不给步骤另加字段，自己写的工作流一样有：`list` 写"一行一条"；有 `back` 的步骤，它看的那一项写"选 fix 会退回上一步重做，没有必须改的选 ok"，值取自定义。可选值多于两个（说不清哪个算通过），或者值太长、整句在说明里放不下时，只写前半句。所以步骤的 `goal` 只写做什么。
+- 这些说明只有 bot 看得到：领到的任务说明和约定里有，任务页、运行页都不显示。任务页上每一项的名字和选的结论写成中文，和运行页一样。
 - 约定由 `gives` 生成，名字 `flow-<工作流>-<步骤>`，检查只有"必填都填了"，所以交的那一刻就判完，要么收下并完成，要么退回让它补，**不会停在验收中**。任务里本来就固定了约定全文和版本（`task.created` 的副本，`ledger/store.ts` 按副本核版本），不需要对应的文件。
 - "我要亲自看"为否，交了就自动完成并推进。要使用者看的写成 `by: owner` 的步骤。
 
@@ -308,6 +310,8 @@ export interface Moves {
 ## D13 两个模板
 
 随代码发布，放 `packages/core/src/flows/templates/`，加的时候复制进项目配置。以后改模板不影响已经加的。模板里位置上的人是空的，选好人才存得了；每个模板带一段"Raindown 管不到什么"（D6 最后一条），和每个位置给人看的叫法、至少几个人。
+
+模板的名字、什么时候用、说明、位置的叫法和步骤的 `goal` 都会显示在页面上，写成使用者看得懂的话：不出现字段名、可选值、步骤和位置的标识，怎么填、怎么选由约定自动写给 bot（D2）。`core/test/flow-templates.test.ts` 逐个模板检查。页面上"加一步复核"加的那一步，和 `three-drafts` 的复核写得一样。
 
 - `three-drafts`：D1 那份。
 - `make-and-check`：`make`（一个人）→ `check`（另一个人，`not_by`，默认要求不同模型，可以关）→ 不过退回 `make`，最多 2 次 → `read` 使用者看。

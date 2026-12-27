@@ -18,7 +18,7 @@ definition:
   steps:
     - id: draft
       by: writer
-      goal: 独立写一份方案，没把握的地方写进 unsure
+      goal: 独立写一份方案，写明没把握的地方
       separate: true
       gives: { plan: doc, unsure: line }
     - id: merge
@@ -30,7 +30,7 @@ definition:
     - id: review
       by: reviewer
       after: [merge]
-      goal: 复核这一稿，有必须改的选 fix 并逐条写进 must，没有就选 ok
+      goal: 复核这一稿，有必须改的就退回，逐条写清要改什么
       not_by: [merge]
       other_model: [merge]
       gives: { verdict: [ok, fix], must?: list }

@@ -27,6 +27,7 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
+import { fieldText, fieldValue } from './flow-words.ts'
 import { kbEntryHref } from './page.tsx'
 import { textareaValue } from './render.ts'
 import { Concerns } from './task-actions-view.tsx'
@@ -159,6 +160,12 @@ const KnowledgeUsed: FC<{ k: SubmissionKnowledge; titles: ReadonlyMap<string, st
 /** 交了什么：结论和各项内容。来自外部的折起来，里面的网址不做成链接。 */
 export const Delivered: FC<{ model: TaskReviewModel; sub: SubmissionView }> = ({ model, sub }) => {
   const labels = new Map(model.task.deliverable?.spec.fields.map((f) => [f.name, f.label]))
+  // 工作流里的一步：每项的名字和选的结论，和运行页叫得一样。
+  const inRun = onRunPage(model.task)
+  const labelOf = (name: string) => {
+    const label = labels.get(name) ?? name
+    return inRun ? fieldText(label) : label
+  }
   return external(
     model.external,
     <Card>
@@ -168,9 +175,13 @@ export const Delivered: FC<{ model: TaskReviewModel; sub: SubmissionView }> = ({
           <dl className="flex flex-col gap-3">
             {sub.fields.map((f) => (
               <div key={f.name} className="flex flex-col gap-0.5">
-                <dt className="text-note text-muted-foreground">{labels.get(f.name) ?? f.name}</dt>
+                <dt className="text-note text-muted-foreground">{labelOf(f.name)}</dt>
                 <dd>
-                  <FieldValue field={f} plain={model.external} />
+                  {inRun && f.type === 'choice' ? (
+                    fieldValue(f.name, f.choice)
+                  ) : (
+                    <FieldValue field={f} plain={model.external} />
+                  )}
                 </dd>
               </div>
             ))}
