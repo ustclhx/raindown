@@ -793,11 +793,22 @@ describe('事件触发的状态转换', () => {
     const manual = { type: 'task.requeued', payload: { reason: 'manual' } } as never
     const returned = { type: 'task.requeued', payload: { reason: 'owner_return' } } as never
     expect(checkTaskEvent('failed', manual)).toEqual({ ok: true, data: 'queued' })
-    expect(checkTaskEvent('failed', returned).ok).toBe(false)
+    expect(checkTaskEvent('failed', returned)).toMatchObject({
+      error: { message: '任务状态为 failed，task.requeued 的 reason 应为 manual' },
+    })
     expect(checkTaskEvent('done', returned)).toEqual({ ok: true, data: 'queued' })
-    expect(checkTaskEvent('done', manual).ok).toBe(false)
+    expect(checkTaskEvent('done', manual)).toMatchObject({
+      error: { message: '任务状态为 done，task.requeued 的 reason 应为 owner_return' },
+    })
+    const rework = { type: 'task.requeued', payload: { reason: 'flow_rework' } } as never
+    const backup = { type: 'task.requeued', payload: { reason: 'flow_backup' } } as never
+    expect(checkTaskEvent('done', rework)).toEqual({ ok: true, data: 'queued' })
+    expect(checkTaskEvent('failed', backup)).toEqual({ ok: true, data: 'queued' })
+    expect(checkTaskEvent('failed', rework).ok).toBe(false)
+    expect(checkTaskEvent('done', backup).ok).toBe(false)
     for (const from of ['queued', 'running', 'verifying', 'blocked', 'cancelled'] as const)
-      for (const event of [manual, returned]) expect(checkTaskEvent(from, event).ok).toBe(false)
+      for (const event of [manual, returned, rework, backup])
+        expect(checkTaskEvent(from, event).ok).toBe(false)
   })
 
   test('非任务事件不涉及状态', () => {

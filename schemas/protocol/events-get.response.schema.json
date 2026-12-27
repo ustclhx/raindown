@@ -46,7 +46,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -1395,7 +1395,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -1535,7 +1535,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -1662,7 +1662,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -2075,7 +2075,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -2391,7 +2391,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -2544,7 +2544,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -2693,7 +2693,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -2760,7 +2760,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -2805,7 +2805,7 @@
                             {
                               "type": "string",
                               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                              "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                              "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                             },
                             {
                               "type": "null"
@@ -2844,7 +2844,7 @@
                                 "claimant": {
                                   "type": "string",
                                   "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                                  "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                                  "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                                 },
                                 "due_at": {
                                   "anyOf": [
@@ -2981,7 +2981,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -3049,7 +3049,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -3122,7 +3122,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -3197,7 +3197,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -3278,7 +3278,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -3388,7 +3388,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -3572,7 +3572,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -3662,7 +3662,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -3745,7 +3745,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -3947,7 +3947,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4003,7 +4003,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4094,7 +4094,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4160,7 +4160,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4240,7 +4240,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4305,7 +4305,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4480,7 +4480,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4581,7 +4581,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4687,7 +4687,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4788,7 +4788,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4869,7 +4869,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -4939,7 +4939,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -5127,7 +5127,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -5299,7 +5299,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -5370,7 +5370,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "oneOf": [
@@ -5946,7 +5946,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "oneOf": [
@@ -6333,7 +6333,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -6461,7 +6461,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -6522,7 +6522,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -6579,7 +6579,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -8035,7 +8035,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "oneOf": [
@@ -8142,7 +8142,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "oneOf": [
@@ -8312,7 +8312,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -8603,7 +8603,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -8731,7 +8731,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -8876,7 +8876,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -8950,7 +8950,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -9044,7 +9044,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -9115,7 +9115,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "type": "object",
@@ -9185,7 +9185,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "oneOf": [
@@ -9277,7 +9277,7 @@
                     "actor": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                     },
                     "payload": {
                       "oneOf": [
@@ -9382,7 +9382,7 @@
                 "actor": {
                   "type": "string",
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                  "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                  "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                 },
                 "payload": {
                   "type": "object",

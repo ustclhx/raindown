@@ -108,6 +108,7 @@ import {
   RETIRED_TABLES,
 } from './schema.ts'
 import { knownSecretRedactor, scrubPayload } from './scrub.ts'
+import { UNOPENED_HINT, unopenedIn, unopenedInLedger } from './unopened.ts'
 
 /**
  * 账本 store（design D1、D2；tasks.md 2.1、2.2）。
@@ -608,6 +609,10 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
     })
   // 建表、补列和投影升级在同一个事务里：中途失败时表结构、事件和投影都与打开前相同。
   try {
+    // 投影不用重建时不会重放，处理不了的内容在动任何东西之前先查一遍。
+    const unopened = exists('table', 'events') ? unopenedInLedger(db) : null
+    if (unopened !== null)
+      throw new Error(`账本第 ${unopened.seq} 条是 ${unopened.what}。${UNOPENED_HINT}`)
     return db.transaction(() => {
       db.exec(LEDGER_DDL)
       migrateColumns(db)
@@ -2295,6 +2300,11 @@ function createStore(
   }
 
   function validateAt(draft: LedgerEventDraft, ts: string, bound: number): Result<null> {
+    const unopened = unopenedIn(draft)
+    if (unopened !== null)
+      return invalidEvent(
+        replaying ? `${unopened}。${UNOPENED_HINT}` : `账本现在还不接受 ${unopened}`,
+      )
     const allowed = EVENT_ACTORS[draft.type]
     if (allowed && !allowed.includes(draft.actor)) {
       return fail(
@@ -2420,32 +2430,6 @@ function createStore(
      VALUES (?, ?, ?, ?, ?, ?) RETURNING seq`,
   )
 
-  /**
-   * 来源和它带来的新写法（add-task-sharing-rules 第 1 块）：投影和校验还不认得，写进去就会丢掉含义，
-   * 所以先整批拒绝，由第 2 块换成真正的校验。只管新写入，不影响重放。
-   */
-  function notOpenedYet(draft: LedgerEventDraft): Result<never> | null {
-    const what = (() => {
-      switch (draft.type) {
-        case 'task.created':
-          return draft.payload.basis === undefined ? null : 'basis'
-        case 'task.requeued': {
-          const { reason, round, inputs, missing } = draft.payload
-          if (reason === 'flow_rework' || reason === 'flow_backup') return reason
-          const field = Object.entries({ round, inputs, missing }).find(([, v]) => v !== undefined)
-          return field?.[0] ?? null
-        }
-        case 'inbox.item_created': {
-          const { source } = draft.payload
-          return source === 'chat' || source === 'flow' ? `来源 ${source}` : null
-        }
-        default:
-          return null
-      }
-    })()
-    return what === null ? null : invalidEvent(`账本现在还不接受 ${what}（${draft.type}）`)
-  }
-
   /** 事务内：校验 → 插入 → apply。不合法时抛出 Abort 让事务回滚。 */
   function writeOne(raw: unknown, ts: string): LedgerEvent {
     // 先脱敏再校验：脱敏后的载荷仍须符合 schema。
@@ -2463,8 +2447,6 @@ function createStore(
     )
     if (!parsed.ok) throw new Abort(parsed)
     const draft = parsed.data
-    const unopened = notOpenedYet(draft)
-    if (unopened !== null) throw new Abort(unopened)
     const valid = validate(draft, ts, nextSeq())
     if (!valid.ok) throw new Abort(valid)
     let event: LedgerEvent

@@ -207,9 +207,47 @@ describe('级别设置对每个来源都生效', () => {
     expect(INBOX_SOURCES.filter((s) => !covered.has(s))).toEqual([])
   })
 
-  test('还没打开的来源在 ROWS 里没有用例', () => {
-    const opened = NOT_OPEN.filter((s) => ROWS.some((r) => r.source === s))
+  test('还没打开的来源在 ROWS 里没有用例，账本也还不收', async () => {
+    const l = await tempLedger()
+    cleanups.push(l.cleanup)
+    const opened = NOT_OPEN.filter(
+      (source) =>
+        ROWS.some((r) => r.source === source) ||
+        l.store.append(
+          {
+            type: 'inbox.item_created',
+            workspace: 'ws/demo',
+            payload: {
+              item_id: `${source}.x1`,
+              level: 'interrupt',
+              source,
+              source_ref: 'x1',
+              title: '等你',
+            },
+          },
+          sys,
+        ).ok,
+    )
     if (opened.length > 0)
-      throw new Error(`${opened.join('、')} 在 ROWS 里已经有用例了，请把它从 NOT_OPEN 移走。`)
+      throw new Error(
+        `${opened.join('、')} 已经能产生条目了：把它从 NOT_OPEN 移走，并在 ROWS 里补一行分级用例。`,
+      )
+    // 正向对照：同样写法，已经打开的来源收得下，上面被拒不是因为别的。
+    must(
+      l.store.append(
+        {
+          type: 'inbox.item_created',
+          workspace: 'ws/demo',
+          payload: {
+            item_id: 'task.x1',
+            level: 'interrupt',
+            source: 'task',
+            source_ref: 'x1',
+            title: '等你',
+          },
+        },
+        sys,
+      ),
+    )
   })
 })

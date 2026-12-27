@@ -1,0 +1,62 @@
+import type { Database, EventType, LedgerEventDraft } from '@raindown/core'
+
+/**
+ * 认得格式、但这个版本还不能处理的写法（add-task-sharing-rules D10）：投影、校验和可见范围都没跟上，收下就会
+ * 丢掉含义，或让不该看的人看到。写入、重放、打开账本三处都只看这一份；哪一块做好了就删掉对应的行。
+ * 每行是事件、载荷里的位置、值；写了值的只拦这个值，没写的有这一项就拦。
+ */
+const SOURCE_KIND = 'basis.kind'
+export const UNOPENED: readonly (readonly [event: EventType, path: string, value?: string])[] = [
+  ['task.created', SOURCE_KIND, 'chat'],
+  ['task.created', SOURCE_KIND, 'relayed'],
+  ['task.created', SOURCE_KIND, 'flow'],
+  ['task.requeued', 'reason', 'flow_rework'],
+  ['task.requeued', 'reason', 'flow_backup'],
+  ['task.requeued', 'round'],
+  ['task.requeued', 'inputs'],
+  ['task.requeued', 'missing'],
+  ['inbox.item_created', 'source', 'chat'],
+  ['inbox.item_created', 'source', 'flow'],
+]
+
+const describe = ([event, path, value]: (typeof UNOPENED)[number]) =>
+  `${event} 的 ${path}${value === undefined ? '' : `: ${value}`}`
+
+const at = (payload: unknown, path: string): unknown =>
+  path
+    .split('.')
+    .reduce<unknown>((v, key) => (v as Record<string, unknown> | undefined)?.[key], payload)
+
+/** 这条事件用了哪种还不能处理的写法；没有返回 null。 */
+export function unopenedIn(draft: Pick<LedgerEventDraft, 'type' | 'payload'>): string | null {
+  const hit = UNOPENED.find(([event, path, value]) => {
+    if (event !== draft.type) return false
+    const actual = at(draft.payload, path)
+    return value === undefined ? actual !== undefined : actual === value
+  })
+  return hit === undefined ? null : describe(hit)
+}
+
+/** 重放和打开账本时遇到，都这样说。 */
+export const UNOPENED_HINT =
+  '这些内容是更新的版本写的，这个版本处理不了。账本和任务数据都没有改动，请换回写下它们的那个版本或更新的版本再启动'
+
+/** 已有账本里第一处还不能处理的写法。只读，不改任何东西。 */
+export function unopenedInLedger(db: Database): { seq: number; what: string } | null {
+  let first: { seq: number; what: string } | null = null
+  for (const u of UNOPENED) {
+    const [event, path, value] = u
+    const cond =
+      value === undefined
+        ? 'json_type(payload_json, ?) IS NOT NULL'
+        : 'json_extract(payload_json, ?) = ?'
+    const row = db
+      .prepare(`SELECT MIN(seq) AS seq FROM events WHERE type = ? AND ${cond}`)
+      .get(event, `$.${path}`, ...(value === undefined ? [] : [value])) as {
+      seq: number | null
+    }
+    if (row.seq !== null && (first === null || row.seq < first.seq))
+      first = { seq: row.seq, what: describe(u) }
+  }
+  return first
+}

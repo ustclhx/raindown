@@ -14,13 +14,13 @@ export const taskId = z
   .regex(LEDGER_ID_RE, '任务 id 只能包含字母、数字、`_`、`.`、`-`')
   .meta({ description: '任务 id，由中枢在创建时分配' })
 
-/** 与提案的 actor 格式一致：`user`、`agent:claude`、`hub`、`scheduler` 等。 */
+/** 与提案的 actor 格式一致：`user`、`role:demo-bot`、`hub`、`scheduler` 等。 */
 export const ACTOR_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$/
 
 export const actor = z
   .string()
   .regex(ACTOR_RE, '操作者标识格式不合法')
-  .meta({ description: '操作者标识，例如 user、agent:claude、hub、scheduler' })
+  .meta({ description: '操作者标识，例如 user、role:demo-bot、hub、scheduler' })
 
 // 保留身份放在这里而不是 protocol.ts：角色模式要引用它们，协议又依赖合同与事件，放在协议里会循环依赖。
 /**

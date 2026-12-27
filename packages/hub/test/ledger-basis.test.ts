@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { openDatabase, taskRev } from '@raindown/core'
 import { type EventInput, openLedger } from '../src/index.ts'
+import { RETIRED_TABLES } from '../src/ledger/schema.ts'
 import { scrubPayload } from '../src/ledger/scrub.ts'
+import { UNOPENED } from '../src/ledger/unopened.ts'
 import { WS as DELIVERY_WS, deliveryEnv, type Env } from './delivery-fixtures.ts'
 import {
   deliveryDrafts,
@@ -11,7 +16,7 @@ import {
   sys,
   tempLedger,
 } from './ledger-helpers.ts'
-import { createdDraft } from './wake-ledger-fixtures.ts'
+import { createdDraft, roleClaimDraft } from './wake-ledger-fixtures.ts'
 
 /** 任务的来源进账本（add-task-sharing-rules 第 1 块）：认得、先一律拒绝；没有来源的照旧。 */
 
@@ -39,38 +44,56 @@ const withBasis = (id: string, basis: unknown): EventInput => {
   return { ...draft, payload: { ...(draft.payload as object), basis } } as EventInput
 }
 
+const requeued = (id: string, payload: object): EventInput =>
+  ({ type: 'task.requeued', task_id: id, workspace: 'ws/demo', payload }) as EventInput
+const item = (source: string): EventInput =>
+  ({
+    type: 'inbox.item_created',
+    workspace: 'ws/demo',
+    payload: {
+      item_id: `${source}.x1`,
+      level: 'interrupt',
+      source,
+      source_ref: 'x1',
+      title: '等你',
+    },
+  }) as EventInput
+/** 现在还不收的写法，各带一个报错里要有的词。 */
+const UNSUPPORTED: [EventInput, string][] = [
+  ...BASES.map((b, i): [EventInput, string] => [withBasis(`t-b${i}`, b), b.kind]),
+  [requeued('t-1', { reason: 'flow_rework', assignee: 'aa', round: 2 }), 'flow_rework'],
+  [requeued('t-1', { reason: 'flow_backup', assignee: 'bb' }), 'flow_backup'],
+  [requeued('t-1', { reason: 'manual', round: 2 }), 'round'],
+  [requeued('t-1', { reason: 'manual', inputs: [] }), 'inputs'],
+  [requeued('t-1', { reason: 'manual', missing: [] }), 'missing'],
+  [item('chat'), 'chat'],
+  [item('flow'), 'flow'],
+]
+/** 直接放进事件表，当作更新的版本写下的。 */
+const putRaw = async (path: string, drafts: [EventInput, string][]) => {
+  const db = await openDatabase(path)
+  for (const [d, actor] of drafts)
+    db.prepare(
+      'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(
+      '2026-12-27T00:00:00.000Z',
+      d.type,
+      'ws/demo',
+      d.task_id ?? null,
+      actor,
+      JSON.stringify(d.payload),
+    )
+  db.close()
+}
+
 describe('账本先一律拒绝', () => {
   test('三种来源、两种新原因、三个新字段、两种收件箱来源：连同同批的都不写', async () => {
     const { store, cleanup } = await tempLedger()
     cleanups.push(cleanup)
     must(store.append(createdDraft('t-1', { assignee: 'aa' }), { actor: 'user' }))
     const before = store.snapshot()
-    const requeued = (payload: object): EventInput =>
-      ({ type: 'task.requeued', task_id: 't-1', workspace: 'ws/demo', payload }) as EventInput
-    const item = (source: string): EventInput =>
-      ({
-        type: 'inbox.item_created',
-        workspace: 'ws/demo',
-        payload: {
-          item_id: `${source}.x1`,
-          level: 'interrupt',
-          source,
-          source_ref: 'x1',
-          title: '等你',
-        },
-      }) as EventInput
-    const drafts: [EventInput, string][] = [
-      ...BASES.map((b, i): [EventInput, string] => [withBasis(`t-b${i}`, b), 'basis']),
-      [requeued({ reason: 'flow_rework', assignee: 'aa', round: 2 }), 'flow_rework'],
-      [requeued({ reason: 'flow_backup', assignee: 'bb' }), 'flow_backup'],
-      [requeued({ reason: 'manual', round: 2 }), 'round'],
-      [requeued({ reason: 'manual', inputs: [] }), 'inputs'],
-      [requeued({ reason: 'manual', missing: [] }), 'missing'],
-      [item('chat'), 'chat'],
-      [item('flow'), 'flow'],
-    ]
     const seq = store.latestEvent()?.seq
-    for (const [draft, what] of drafts) {
+    for (const [draft, what] of UNSUPPORTED) {
       const r = store.appendMany([createdDraft('t-same-batch'), draft], sys)
       expect(r).toMatchObject({ ok: false, error: { code: 'invalid_event' } })
       if (!r.ok) expect(r.error.message).toContain(what)
@@ -117,6 +140,72 @@ describe('账本先一律拒绝', () => {
       200,
     )
     expect(JSON.stringify(e.store.taskEvents(task.id))).not.toContain('"basis":{')
+  })
+
+  test('账本里已经有了：重建被拒，任务数据和账本都不变，说清该怎么办', async () => {
+    for (const [draft, what] of UNSUPPORTED) {
+      const { store, path, cleanup } = await tempLedger()
+      try {
+        must(store.append(createdDraft('t-1', { assignee: 'aa' }), { actor: 'user' }))
+        const before = store.snapshot()
+        await putRaw(path, [[draft, 'hub']])
+        const seq = store.latestEvent()?.seq
+        const r = store.rebuild()
+        expect([what, r.ok]).toEqual([what, false])
+        if (!r.ok) {
+          expect(r.error.code).toBe('ledger_inconsistent')
+          expect(r.error.message).toContain(what)
+          expect(r.error.message).toContain('请换回')
+        }
+        expect(store.snapshot()).toEqual(before)
+        expect(store.latestEvent()?.seq).toBe(seq)
+      } finally {
+        cleanup()
+      }
+    }
+  })
+
+  test('账本里已经有了：不用重建的、要重建的都打不开，文件逐字节不变', async () => {
+    for (const stale of [false, true])
+      for (const [draft, what] of UNSUPPORTED) {
+        const { store, dir, path, cleanup } = await tempLedger()
+        try {
+          must(store.append(createdDraft('t-1', { assignee: 'aa' }), { actor: 'user' }))
+          store.close()
+          await putRaw(path, [[draft, 'hub']])
+          if (stale) {
+            // 有不再用的旧表，打开时就要重建。
+            const db = await openDatabase(path)
+            db.exec(`CREATE TABLE ${RETIRED_TABLES[0]} (id TEXT)`)
+            db.close()
+          }
+          // `-shm` 是各进程共用的内存映像，不是账本内容，每次打开都会变。
+          const files = () =>
+            readdirSync(dir)
+              .filter((f) => !f.endsWith('-shm'))
+              .sort()
+              .map((f) => [
+                f,
+                createHash('sha256')
+                  .update(readFileSync(join(dir, f)))
+                  .digest('hex'),
+              ])
+          const before = files()
+          const opened = await openLedger(path).then(
+            (l) => {
+              l.close()
+              return '打开了'
+            },
+            (e: Error) => e.message,
+          )
+          expect(opened).toContain('账本第 2 条是')
+          expect(opened).toContain(what)
+          expect(opened).toContain('请换回')
+          expect(files()).toEqual(before)
+        } finally {
+          cleanup()
+        }
+      }
   })
 })
 
@@ -214,59 +303,41 @@ test('第几版：交、退回、再交并完成、退回已完成的、报失�
   expect([store.taskRev('t-1'), store.taskRev('t-2')]).toEqual([2, 2])
 })
 
-test('账本里真有来源时读得对：任务带此刻的来源和最近领取人，判定字段收窄；没有来源的一项不多', async () => {
-  const { store, path, cleanup } = await tempLedger()
+test('没有来源的任务，判定字段一项不多', async () => {
+  const { store, cleanup } = await tempLedger()
   cleanups.push(cleanup)
   must(store.append(createdDraft('t-old', { assignee: 'aa' }), { actor: 'user' }))
-  store.close()
-  // 现在写不进去，直接放进事件表，再重建投影。
-  const db = await openDatabase(path)
-  const put = (type: string, id: string, actor: string, payload: unknown) =>
-    db
-      .prepare(
-        'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
-      )
-      .run('2026-12-27T00:00:00.000Z', type, 'ws/demo', id, actor, JSON.stringify(payload))
-  for (const [i, basis] of BASES.entries())
-    put('task.created', `t-b${i}`, 'user', withBasis(`t-b${i}`, basis).payload)
-  const claimed = deliveryDrafts('t-b2')['task.claimed']
-  put('task.claimed', 't-b2', 'user', claimed.payload)
-  db.close()
-  const again = await openLedger(path)
-  try {
+  expect(store.getTask('t-old')).not.toHaveProperty('basis')
+  expect(store.getTask('t-old')).not.toHaveProperty('last_claimant')
+  expect(store.roleTaskLookup('t-old')?.task).not.toHaveProperty('audience')
+  expect(store.roleTaskLookup('t-old')?.task).not.toHaveProperty('last_claimant')
+})
+
+// 三种来源都从 UNOPENED 删掉以后自动启用（add-task-sharing-rules 第 2 块）。
+test.skipIf(UNOPENED.some(([event]) => event === 'task.created'))(
+  '账本里有来源时读得对：任务带此刻的来源和最近领取人，判定字段收窄',
+  async () => {
+    const { store, path, cleanup } = await tempLedger()
+    cleanups.push(cleanup)
+    store.close()
+    await putRaw(path, [
+      [withBasis('t-b0', BASES[0]), 'role:aa'],
+      [withBasis('t-b1', BASES[1]), 'role:demo-bot'],
+      [withBasis('t-b2', flow), 'hub'],
+      [roleClaimDraft('t-b2', 'aa', 1, Date.parse('2026-12-27T01:00:00.000Z')), 'role:aa'],
+    ])
+    const again = await openLedger(path)
+    cleanups.unshift(() => again.close())
     must(again.rebuild())
     const vis = (id: string) => again.roleTaskLookup(id)?.task
-    expect(again.getTask('t-old')).not.toHaveProperty('basis')
-    expect(vis('t-old')).not.toHaveProperty('audience')
     expect(again.getTask('t-b0')).toMatchObject({ basis: BASES[0], last_claimant: null })
     expect(vis('t-b0')).toMatchObject({ audience: 'holder', last_claimant: null })
     expect(again.getTask('t-b1')).toMatchObject({ basis: BASES[1], last_claimant: null })
     expect(vis('t-b1')).not.toHaveProperty('audience')
-    expect(again.getTask('t-b2')).toMatchObject({ basis: flow, last_claimant: 'user' })
-    expect(vis('t-b2')).toMatchObject({ audience: 'holder', last_claimant: 'user' })
-  } finally {
-    again.close()
-  }
-  // 重做过的读到最近一轮（只放进事件表，不重建）。
-  const raw = await openDatabase(path)
-  const rework = { reason: 'flow_rework', assignee: 'aa', round: 2, inputs: [], missing: [] }
-  raw
-    .prepare(
-      'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
-    )
-    .run(
-      '2026-12-27T00:01:00.000Z',
-      'task.requeued',
-      'ws/demo',
-      't-b2',
-      'hub',
-      JSON.stringify(rework),
-    )
-  raw.close()
-  const last = await openLedger(path)
-  cleanups.unshift(() => last.close())
-  expect(last.getTask('t-b2')?.basis).toEqual({ ...flow, round: 2, inputs: [] } as never)
-})
+    expect(again.getTask('t-b2')).toMatchObject({ basis: flow, last_claimant: 'role:aa' })
+    expect(vis('t-b2')).toMatchObject({ audience: 'holder', last_claimant: 'role:aa' })
+  },
+)
 
 test('缺席原因里的密钥入账前遮掉，两处都管', () => {
   const secret = ['ghp', 'a1B2'.repeat(9)].join('_')

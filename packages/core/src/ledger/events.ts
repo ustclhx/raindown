@@ -169,12 +169,8 @@ export const reportKeySchema = z
 export type ReportKey = z.infer<typeof reportKeySchema>
 const reportKeyField = reportKeySchema.optional()
 
-/** 重新排队的原因。从已完成出发的是 `owner_return`、`flow_rework`，从失败出发的是另两种。 */
+/** 重新排队的原因。从已完成出发的是 `owner_return`、`flow_rework`，从失败出发的是另两种（`checkTaskEvent` 核对）。 */
 export const REQUEUE_REASONS = ['manual', 'owner_return', 'flow_rework', 'flow_backup'] as const
-const REQUEUE_FROM = {
-  done: ['owner_return', 'flow_rework'],
-  failed: ['manual', 'flow_backup'],
-} as const satisfies Partial<Record<TaskStatus, readonly (typeof REQUEUE_REASONS)[number][]>>
 
 export const eventPayloads = {
   'task.created': z.strictObject({
@@ -816,9 +812,14 @@ export function checkTaskEvent(
   }
   if (event.type === 'task.requeued' && current !== null) {
     const reason = (event.payload as EventPayload<'task.requeued'>).reason
-    const expected: readonly string[] = REQUEUE_FROM[current === 'done' ? 'done' : 'failed']
-    if (!expected.includes(reason)) {
-      return reject(`task.requeued 的 reason 应为 ${expected.join(' 或 ')}`)
+    // 工作流的两种只由中枢写，单独核对：本人用的两种报错时不提它们。
+    if (reason === 'flow_rework' || reason === 'flow_backup') {
+      if ((reason === 'flow_rework') !== (current === 'done'))
+        return reject(`${reason} 只能用在${reason === 'flow_rework' ? '已完成' : '已失败'}的任务上`)
+    } else {
+      // done 只能因使用者退回自动完成、撤回平台签收（owner_return）；failed 只能手动重试。
+      const expected = current === 'done' ? 'owner_return' : 'manual'
+      if (reason !== expected) return reject(`task.requeued 的 reason 应为 ${expected}`)
     }
   }
   const to = next === 'unchanged' ? current : next
