@@ -3,12 +3,12 @@ import { jsonBytes } from '../kb/text.ts'
 /**
  * 必须给的内容让说明放不下时，规范和技能怎么让位（add-flows D9）：工作流的一段、点头和补话都用这一套。只在说明里
  * 省：任务固定的副本永远是全的，省掉的在 `task_show` 的 `section=contract` 里都有。这里定次序、那句话和要预留多少；
- * 排版在 `brief-layout.ts`，由 add-conversation 第 5 块做，工作流用现成的。
+ * 排版在 `brief-layout.ts`。
  */
 
 /** 省的次序，前一样省完还放不下才省下一样。使用者写的话不在里面：一字不缩。 */
 export const BRIEF_TRIM_ORDER = [
-  /** 缩短缺席的原因，谁缺席一定在；这一步是工作流专有的，对话那一路没有，从下一步开始。 */
+  /** 缩短缺席的原因，谁缺席一定在；这一步只有工作流的一段有。 */
   'missing_why',
   /** 技能只留名字和版本。 */
   'skill_descriptions',
