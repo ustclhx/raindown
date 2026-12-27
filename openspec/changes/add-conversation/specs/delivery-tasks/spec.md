@@ -24,15 +24,19 @@
 - **THEN** 返回里的键是 `k9`，看不到前缀
 
 ### Requirement: 给在做的任务补一句
-使用者 SHALL 能对没结束的任务补话，总入口 SHALL 能把这个对话里的原话补进它派出去的任务。补话每条最多 2000 字，没看过的最多 10 条。任务还没被领走时，补话 MUST 随领取的说明给出；正在做时随下一次上报的回执给出；交结果时还有没看过的，MUST 不收这份结果，返回 409 `notes_unread` 和补话全文，领取编号仍有效。看过之后再交照常。补话 MUST NOT 改任务的版本和要求。没有补话时，领取和回执一个字符也不多。
+使用者 SHALL 能对待领、在做、等回答和等点头的任务补话，总入口 SHALL 能把这个对话里的原话补进它派出去的任务。每张任务最多 10 条、合计 2000 字。领取时说明里 MUST 带上全部补话；交结果时有领取之后才写的，MUST 不收，返回 409 `notes_unread`、这几句全文和最后一条的编号，领取编号仍有效；再交时带上这个编号才算看过。已经交了在等使用者看的不收补话，页面写明要改请退回并写一句，或另派一张。补话 MUST NOT 改任务的版本和要求。没有补话时，领取和回执一个字符也不多。
 
 #### Scenario: 正在做的时候补一句
-- **WHEN** aa 正在做，使用者在卡上补"只看台湾"，aa 不知道，直接交结果；看到返回后改好再交
-- **THEN** 第一次返回 `notes_unread` 和那句话，任务仍在进行；第二次收下
+- **WHEN** aa 正在做，使用者在卡上补"只看台湾"，aa 不知道，直接交结果；原样再交一次；改好后带上返回的编号再交
+- **THEN** 前两次都返回 `notes_unread` 和那句话，任务仍在进行；第三次收下
 
-#### Scenario: 已经结束的
-- **WHEN** 使用者对一张已完成的任务补话
-- **THEN** 不收，写明任务已结束，可以退回或另说一句
+#### Scenario: 带着编号时又补了一句
+- **WHEN** aa 拿到 `notes_unread` 后，使用者又补了一句，aa 带着前一条的编号交
+- **THEN** 再次返回 `notes_unread` 和后一句
+
+#### Scenario: 已经交了的
+- **WHEN** 使用者对一张等他看的任务、一张已完成的任务补话
+- **THEN** 都不收，前一张写明要改请退回并写一句，或另派一张；后一张写明任务已结束
 
 ## MODIFIED Requirements
 
@@ -44,11 +48,11 @@
 - **THEN** 账本新增一条 `task.created`，合同种类为交付，固定了 `general` 约定及其版本，任务状态为 `queued`
 
 #### Scenario: agent 建任务
-- **WHEN** 以 `--actor claude` 启动的 MCP 会话调用 `task_create`
+- **WHEN** 以固定身份启动的普通绑定会话调用 `task_create`
 - **THEN** 工具在列表中可见，调用返回 `user_only`，账本不新增事件
 
 #### Scenario: 负责人不是本人
-- **WHEN** 建任务时负责人写成 `claude`
+- **WHEN** 建任务时负责人写成那个固定身份
 - **THEN** 返回 `owner_not_allowed`，不创建任务
 
 #### Scenario: 项目不存在
@@ -56,27 +60,27 @@
 - **THEN** 返回 `unknown_workspace`，账本不新增事件
 
 #### Scenario: 开了能力的角色建任务
-- **WHEN** 能力含建任务、是 `ws/demo` 总入口的角色 `planner` 在 `ws/demo` 建任务
-- **THEN** 任务为 `queued`、负责人为使用者本人、授权依据记 `role:planner`；返回给角色的内容和它之后读到的任务说明、合同里都没有授权依据，使用者的 `task show` 显示"由角色 planner 建"；没开这项能力的角色按名调用返回 `unknown_tool`，直接调接口返回 403 `forbidden`；开了能力但不是总入口的返回 403 `not_entry`
+- **WHEN** 能力含建任务、是 `ws/demo-app` 总入口的角色 `demo-bot` 在 `ws/demo-app` 建任务
+- **THEN** 任务为 `queued`、负责人为使用者本人、授权依据记 `role:demo-bot`；返回给角色的内容和它之后读到的任务说明、合同里都没有授权依据，使用者的 `task show` 显示"由角色 demo-bot 建"；没开这项能力的角色按名调用返回 `unknown_tool`，直接调接口返回 403 `forbidden`；开了能力但不是总入口的返回 403 `not_entry`
 
 #### Scenario: 指给角色
-- **WHEN** 使用者建任务时指给角色 `helper`，而 `helper` 的范围里没有这个项目；再把项目加进 `helper` 的范围后重试
-- **THEN** 第一次返回 `role_not_authorized`、不创建任务；第二次成功，合同只记 `assignee: helper`，不记它的类别，`helper` 还没有任何凭据也可以
+- **WHEN** 使用者建任务时指给角色 `aa`，而 `aa` 的范围里没有这个项目；再把项目加进 `aa` 的范围后重试
+- **THEN** 第一次返回 `role_not_authorized`、不创建任务；第二次成功，合同只记 `assignee: aa`，不记它的类别，`aa` 还没有任何凭据也可以
 
 #### Scenario: 本人建只读任务
-- **WHEN** 使用者执行 `raindown task new "调研竞品的公开定价" --workspace ws/demo --assignee feed-reader --readonly`，feed-reader 能读外部内容
-- **THEN** 任务带"只读"，feed-reader 能领取；不带 `--readonly` 再建一次，返回 403 `external_reader_limit`，说明"这个角色能读外部内容，只能接只读任务：加上只读再建，或换一个执行人"，不创建任务
+- **WHEN** 使用者执行 `raindown task new "调研竞品的公开定价" --workspace ws/demo-app --assignee bb --readonly`，bb 能读外部内容
+- **THEN** 任务带"只读"，bb 能领取；不带 `--readonly` 再建一次，返回 403 `external_reader_limit`，说明"这个角色能读外部内容，只能接只读任务：加上只读再建，或换一个执行人"，不创建任务
 
 #### Scenario: 角色建任务带只读
-- **WHEN** 总入口 planner 建任务时带 `readonly: true`
+- **WHEN** 总入口 demo-bot 建任务时带 `readonly: true`
 - **THEN** 返回 403 `user_only`，账本不新增事件；去掉后照常建出
 
 #### Scenario: 要亲自看
-- **WHEN** 使用者执行 `raindown task new "改首页文案" --workspace ws/demo --sign-off`，再不带 `--sign-off` 建一张
+- **WHEN** 使用者执行 `raindown task new "改首页文案" --workspace ws/demo-app --sign-off`，再不带 `--sign-off` 建一张
 - **THEN** 第一张合同 `owner_sign_off` 为 true，第二张为 false，`task show` 分别写明交了之后要不要你看、为什么
 
 #### Scenario: 角色只能要求更严
-- **WHEN** 总入口 planner 建任务时分别带 `owner_sign_off: true`、不带、带 `owner_sign_off: false`
+- **WHEN** 总入口 demo-bot 建任务时分别带 `owner_sign_off: true`、不带、带 `owner_sign_off: false`
 - **THEN** 前两次建成，合同分别为 true 和 false；第三次返回 403 `user_only`，账本不新增事件
 
 ### Requirement: 建任务防重区分种类
@@ -91,11 +95,11 @@
 - **THEN** 返回 `idempotency_conflict`，不返回交付任务，也不新建任务；反过来的顺序结果相同；托管任务的建法和取回规则与本变更之前相同
 
 #### Scenario: 角色用了本人用过的键
-- **WHEN** 使用者用键 `k1` 在 `ws/demo` 建了任务，总入口角色用 `k1` 在 `ws/demo` 或别的项目建任务
+- **WHEN** 使用者用键 `k1` 在 `ws/demo-app` 建了任务，总入口角色用 `k1` 在 `ws/demo-app` 或别的项目建任务
 - **THEN** 角色得到自己的新任务，回给它的键仍是 `k1`；使用者和角色各用 `k1` 再提交一次，都取回自己那张；删除投影重建后再各提交一次，结果相同；返回内容里都没有对方的任务
 
 #### Scenario: 使用者用角色前缀的键
-- **WHEN** 使用者经交付或托管入口用键 `role:planner:k1` 建任务，或测试夹具以 `user` 身份写一条键为 `role:planner:k1` 的 `task.created`
+- **WHEN** 使用者经交付或托管入口用键 `role:demo-bot:k1` 建任务，或测试夹具以 `user` 身份写一条键为 `role:demo-bot:k1` 的 `task.created`
 - **THEN** 请求返回 `reserved_idempotency_key`，写入被拒绝，没有任务被建
 
 #### Scenario: 角色键的长度与前缀
