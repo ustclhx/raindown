@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DECISION_TEXT_MAX, listDeliverables } from '@raindown/core'
+import { Hono } from 'hono'
+import { readLimitedForm } from '../src/ui/forms.ts'
+import { browserForms, encodeForm } from './browser-form.ts'
 import { WS } from './delivery-fixtures.ts'
 import { fieldHtml, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
@@ -384,4 +387,57 @@ test('显示给人看的文字：本人、证据种类用中文，错误码只�
   expect(banner.match(/至少要有 1 项/g)).toHaveLength(1)
   expect(banner).toContain('data-error-code="invalid_deliverable"')
   expect(banner).not.toContain('错误码')
+})
+
+describe('网页测试照浏览器的样子交表单（browser-form.ts）', () => {
+  test('一项内容都没有的普通表单正文是空的；这样的提交照空表单处理，不是出错', async () => {
+    expect(encodeForm([], false)).toMatchObject({ body: undefined })
+    const app = new Hono().post('/', async (c) => {
+      const r = await readLimitedForm(c, 1000)
+      return c.json(r.ok ? [...r.data] : r.error.code)
+    })
+    const send = async (type: string | null, body?: string) =>
+      (
+        await app.request('/', {
+          method: 'POST',
+          headers: type === null ? {} : { 'Content-Type': type },
+          ...(body === undefined ? {} : { body }),
+        })
+      ).json()
+    const plain = 'application/x-www-form-urlencoded'
+    expect(await send(plain)).toEqual([])
+    expect(await send(plain, '')).toEqual([])
+    expect(await send(plain, 'a=1')).toEqual([['a', ['1']]])
+    // 类型照查：没有正文也要写明是表单。
+    expect(await send(null)).toBe('invalid_arguments')
+    expect(await send('application/json')).toBe('invalid_arguments')
+  })
+
+  test('照页面上那张表单取编码、隐藏项和按下的按钮；页面上填不出来的不许交', async () => {
+    const forms = browserForms(async () => {})
+    forms.see(
+      '/ui/a',
+      '<form method="post" action="/ui/a/go"><input type="hidden" name="key" value="k1"/><input name="text"/><button name="do" value="save">存</button></form>',
+    )
+    expect((await forms.fill('/ui/a/go', { text: '字' })).body).toBe(
+      `${new URLSearchParams({ key: 'k1', text: '字', do: 'save' })}`,
+    )
+    await expect(forms.fill('/ui/a/go', { other: '1' })).rejects.toThrow('没有 other 这一项')
+    await expect(forms.fill('/ui/none')).rejects.toThrow('没有提交到 /ui/none 的表单')
+  })
+
+  test('别的测试和走查脚本都不自己拼 FormData', () => {
+    const root = join(import.meta.dir, '../../..')
+    const own = ['packages/hub/test/browser-form.ts', 'packages/hub/test/ui-forms.test.ts']
+    const bad = ['packages/hub/test', 'scripts'].flatMap((dir) =>
+      readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' })
+        .map((f) => `${dir}/${f}`)
+        .filter((f) => /\.tsx?$/.test(f) && !own.includes(f))
+        .filter((f) => readFileSync(join(root, f), 'utf8').includes('new FormData(')),
+    )
+    expect(
+      bad,
+      '交网页表单用 browser-form.ts 的 browserForms（或 uiEnv 的 post）：直接拼 FormData 和浏览器发的不一样，会漏掉点不通的按钮',
+    ).toEqual([])
+  })
 })

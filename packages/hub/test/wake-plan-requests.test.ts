@@ -101,7 +101,11 @@ describe('网页表单里夹带叫醒计划', () => {
     // 新建任务。
     const fields = { workspace: WS, goal: '整理反馈', deliverable: 'general' }
     let count = e.eventCount()
-    const bad = await e.post('/ui/tasks', { ...fields, wake_plan: JSON.stringify(PLAN) })
+    const bad = await e.post(
+      '/ui/tasks',
+      { ...fields, wake_plan: JSON.stringify(PLAN) },
+      { handmade: true },
+    )
     expect(bad.status).toBe(400)
     expect(e.eventCount()).toBe(count)
     const made = await e.post('/ui/tasks', fields)
@@ -111,11 +115,15 @@ describe('网页表单里夹带叫醒计划', () => {
     // 重试：指给 bot 的任务失败后，表单多带 wake_plan。
     const task = await e.create({ assignee: 'bot' })
     await failedByBot(e, task.id)
-    const retried = await e.post(`/ui/tasks/${task.id}/retry`, {
-      wake_plan: JSON.stringify(PLAN),
-      'wake_plan.role': 'bot',
-      'wake_plan.pickup_minutes': '5',
-    })
+    const retried = await e.post(
+      `/ui/tasks/${task.id}/retry`,
+      {
+        wake_plan: JSON.stringify(PLAN),
+        'wake_plan.role': 'bot',
+        'wake_plan.pickup_minutes': '5',
+      },
+      { handmade: true },
+    )
     expect(retried.status).toBe(303)
     expect(e.store.getTask(task.id)?.status).toBe('queued')
 
@@ -124,10 +132,14 @@ describe('网页表单里夹带叫醒计划', () => {
     const seen = again.body.data.claim.claim_id as string
     const release = { mode: 'release', seen_claim_id: seen, stop_confirmed: 'yes' }
     count = e.eventCount()
-    const badRelease = await e.post(`/ui/tasks/${task.id}/handoff`, {
-      ...release,
-      wake_plan: JSON.stringify(PLAN),
-    })
+    const badRelease = await e.post(
+      `/ui/tasks/${task.id}/handoff`,
+      {
+        ...release,
+        wake_plan: JSON.stringify(PLAN),
+      },
+      { handmade: true },
+    )
     expect(badRelease.status).toBe(400)
     expect(e.eventCount()).toBe(count)
     const released = await e.post(`/ui/tasks/${task.id}/handoff`, release)

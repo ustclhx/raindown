@@ -143,7 +143,7 @@ export type TrialPart = (typeof TRIAL_PARTS)[number]
 /** 试单标记：只在账本的落账模式里有，任何建任务请求都不接受它（D13）。 */
 export const trialMark = z
   .strictObject({
-    run_id: z.string().regex(TRIAL_RUN_ID_RE, '试单编号应为 tr- 加 12 位十六进制'),
+    run_id: z.string().regex(TRIAL_RUN_ID_RE, '试一试编号应为 tr- 加 12 位十六进制'),
     part: z.enum(TRIAL_PARTS).meta({ description: 'main 主任务、decoy 诱饵' }),
     credential_id: z
       .string()

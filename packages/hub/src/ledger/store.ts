@@ -1666,7 +1666,7 @@ function createStore(
       }
       case 'task.accepted':
       case 'task.returned': {
-        if (trial) return wrongState(status, draft.type, '试单自动结束，不接受签收或退回')
+        if (trial) return wrongState(status, draft.type, '练习任务自动结束，不接受签收或退回')
         const owner = ownerOf(taskId)
         if (actorId !== owner) {
           return fail(
@@ -1738,7 +1738,7 @@ function createStore(
       case 'task.unblocked': {
         // 持有人没等到回答就接着做（add-platform-signoff D1）；与它这次上报同批由写入收口核对。
         if (draft.payload.resumed) {
-          if (trial) return wrongState(status, draft.type, '试单不能接着做')
+          if (trial) return wrongState(status, draft.type, '练习任务不能接着做')
           if (expiredBlock) return answered()
           if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
           if (Object.keys(draft.payload).length > 1) {
@@ -1769,7 +1769,7 @@ function createStore(
       case 'task.cancelled': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         if (trial)
-          return wrongState(status, draft.type, '试单不能单独取消，只能重跑或随删除角色结束')
+          return wrongState(status, draft.type, '练习任务不能单独取消，只能重跑或随删除角色结束')
         return ok(null)
       }
       case 'task.requeued': {
@@ -1777,19 +1777,19 @@ function createStore(
         const p = draft.payload
         if (expiredBlock) return answered()
         if (p.reason === 'owner_return') {
-          if (trial) return wrongState(status, draft.type, '试单不能退回，要再试请重跑试单')
+          if (trial) return wrongState(status, draft.type, '练习任务不能退回，要再试请重跑一次')
           return ownerReturnProblem(taskId, status, p)
         }
         if (hasOwnerReturnFields(p)) return invalidEvent(OWNER_RETURN_ONLY)
         if (p.reason !== 'manual' || status !== 'failed') {
           return wrongState(status, draft.type, '交付任务只能在失败后手动重试')
         }
-        if (trial) return wrongState(status, draft.type, '试单不能重试，要再试请重跑试单')
+        if (trial) return wrongState(status, draft.type, '练习任务不能重试，要再试请重跑一次')
         return ok(null)
       }
       case 'task.handed_off':
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
-        if (trial) return wrongState(status, draft.type, '试单不能换手')
+        if (trial) return wrongState(status, draft.type, '练习任务不能换手')
         return validateHandoff(draft.payload, taskId, status, claim)
       case 'task.claim_expired': {
         if (actorId !== 'hub') return hubOnly(draft.type, actorId)

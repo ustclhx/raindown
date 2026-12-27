@@ -24,6 +24,7 @@ import {
   type RunningHub,
   runHub,
 } from '../src/index.ts'
+import { encodeForm } from './browser-form.ts'
 import { tidyHtml } from './tidy-html.ts'
 
 /**
@@ -306,33 +307,35 @@ async function browser() {
         .map((m) => attrs(m[0]).name)
         .filter((n): n is string => n !== undefined),
     )
-    const body = new FormData()
+    const items: [string, string][] = []
     for (const m of inner.matchAll(/<input\b[^>]*>/g)) {
       const a = attrs(m[0])
-      if (a.type === 'hidden' && a.name) body.append(a.name, a.value ?? '')
+      if (a.type === 'hidden' && a.name) items.push([a.name, a.value ?? ''])
     }
     for (const [k, v] of Object.entries(values)) {
       if (!names.has(k)) throw new Error(`表单 ${action} 里没有字段 ${k}`)
-      body.append(k, v)
+      items.push([k, v])
     }
     if (submitter) {
       const button = [...inner.matchAll(/<button\b[^>]*>/g)]
         .map((m) => attrs(m[0]))
         .find((a) => a.name === submitter.name && a.value === submitter.value)
       if (!button) throw new Error(`表单 ${action} 里没有按钮 ${submitter.name}=${submitter.value}`)
-      body.append(submitter.name, submitter.value)
+      items.push([submitter.name, submitter.value])
     }
     // 浏览器提交到表单的 action（片段不随请求发出）。
     const target = new URL(attrs(form[1] ?? '').action ?? '', page.url)
     target.hash = ''
+    const sent = encodeForm(items, attrs(form[1] ?? '').enctype === 'multipart/form-data')
     const res = await fetch(target, {
       method: 'POST',
       headers: {
+        ...sent.headers,
         Cookie: cookie,
         Origin: browserOrigin(page.url, target, page.policy),
         'Sec-Fetch-Site': 'same-origin',
       },
-      body,
+      body: sent.body,
       redirect: 'manual',
     })
     const location = res.headers.get('location')
@@ -785,12 +788,16 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
         [`/ui/tasks/${id}/accept`, { _submission: sid }],
         [`/ui/tasks/${id}/return`, { _submission: sid, _note: REASON }],
       ] as const) {
-        const form = new FormData()
-        for (const [k, v] of Object.entries(fields)) form.append(k, v)
+        const form = encodeForm(Object.entries(fields), true)
         const res = await fetch(new URL(path, hubUrl()), {
           method: 'POST',
-          headers: { ...headers, Origin: origin, 'Sec-Fetch-Site': 'same-origin' },
-          body: form,
+          headers: {
+            ...form.headers,
+            ...headers,
+            Origin: origin,
+            'Sec-Fetch-Site': 'same-origin',
+          },
+          body: form.body,
           redirect: 'manual',
         })
         const html = tidyHtml(await res.text())

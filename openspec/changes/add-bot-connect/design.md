@@ -300,6 +300,7 @@ wake:
 - **报错只说第几个请求头，不写名字**，也不写请求里别的键和值：填错位置的密钥可能正好写成了名字。请求头在解析之前先看原样的键，`__proto__` 这类存不住的名字明确拒绝，不会变成"清空"。管理请求和角色文件用同一个模式。
 - 网页上填的网址和密钥由中枢存进密钥库，**每填一个值就用一个新位置** `wake-secrets/<角色>/<8 位随机>`，角色文件只写位置，页面不回显。单独一个前缀：使用者自己可能已经把网址存在 `bots/<角色>`，那里再放不下下一层。在写锁里只新建、不覆盖，撞上已有的就换一个随机位置。旧的引用照用。
 - 次序：存新值、主动重新加载、确认这次新存的读得出来、保存角色文件。读不出来就不保存，告诉本人没换成；只确认这次新存的，手填的引用照旧允许先写后存。角色没保存成功，用的还是旧位置旧值，这次新建的随即删掉；没等到中枢明确结果时不删，免得删掉已经启用的。几个请求头不会互相盖掉。命令行和网页共用 `withWakeSecrets`。换下来的旧值留在密钥库里。
+- 存进密钥库的地址，保存角色时看不到内容，所以网页先按发送时的要求查写法（`https:` 或数字回环）。角色页写"已设置（主机名）"，主机名从密钥库里的值现取，取不到只写"已设置"；已经写成引用的照收，文件里已有的明文地址不动。命令行和接口照旧。
 - 叫醒密钥的诊断也要看请求头里的引用。
 - 不写任何平台专用的代码；各平台怎么填写在使用说明里。
 
@@ -397,13 +398,15 @@ interface ConnectService {
   address(code: string): ConnectAddressView | null
   pending(): ConnectPendingView[]
   request(id: string, sessionId: string): ConnectRequestView | null      // 核对码方式只认输对的那个会话
+  approved(id: string, sessionId: string): string | null                // 这个会话 10 分钟内批准过的：接的是哪个地址；授权码不再给第二遍
   enterCode(userCode: string, sessionId: string): Promise<Result<ConnectRequestView>>    // 排到时才核对有效期和会话
   approve(id: string, input: ApproveInput, sessionId: string): Promise<Result<ApproveOutcome>>
   deny(id: string, sessionId: string): Promise<Result<{ notify: { host: string; url: string } | null }>>   // 点了才过去
   disconnectAll(role: string): Promise<Result<DisconnectAllOutcome>>
   logins(role: string): LoginView[]
 }
-interface ConnectAddressView { code; url; state: 'open' | 'bound' | 'closed'; role: string | null; expires_at: string | null }
+// awaiting_login：批准了、还等得到它来换令牌（换到一半也算）。断开、过期、中枢重启之后为 false，页面据此写"现在没有连上"
+interface ConnectAddressView { code; url; state: 'open' | 'bound' | 'closed'; role: string | null; expires_at: string | null; awaiting_login: boolean }
 type ConnectPendingView =
   | { mode: 'browser'; id; client: { name; verified_host }; role: string | null; expires_at }
   | { mode: 'code'; expires_at }                          // 没有编号、没有核对码

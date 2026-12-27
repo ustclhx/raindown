@@ -203,7 +203,7 @@ describe('试一次叫醒：只回方式、结果码、用时和排查提示', (
     const second = await wakeTest('ff')
     expect(second.status).toBe(409)
     expect(second.body.error.code).toBe('wake_busy')
-    expect(second.body.error.message.includes('正在发送一次叫醒')).toBe(true)
+    expect(second.body.error.message.includes('正在发送一次通知')).toBe(true)
     expect(slow.received.length).toBe(1)
     releaseSlow?.()
     const done = await first

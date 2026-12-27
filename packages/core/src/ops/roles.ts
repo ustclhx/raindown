@@ -118,7 +118,7 @@ function describeRole(role: PrincipalView): string {
 
 /** 叫醒方式的一段文字（只给本人看）：调用哪个地址、带不带鉴权、另带的请求头和正文，或执行哪条命令；等多久转给你。 */
 export function describeWake(wake: RoleWakeView | null): string {
-  if (wake === null) return '叫醒方式：自己来（中枢不通知它，它自己按时来领）'
+  if (wake === null) return '通知方式：自己来（中枢不通知它，它自己按时来领）'
   const target =
     'url' in wake
       ? `${wakeSecretPath(wake.url) === null ? `调用地址 ${wake.url}` : `调用密钥库 ${wake.url} 里存的网址`}（${wake.authorization ? `鉴权 ${wake.authorization}` : '不带鉴权'}）`
@@ -133,7 +133,7 @@ export function describeWake(wake: RoleWakeView | null): string {
         ]
       : []
   return [
-    `叫醒方式：有活时${target}；有活后 ${wake.pickup_minutes} 分钟没来就转给你（手上满着的时间不算）`,
+    `通知方式：有活时${target}；有活后 ${wake.pickup_minutes} 分钟没来就转给你（手上满着的时间不算）`,
     ...extras,
   ].join('\n')
 }
@@ -212,7 +212,7 @@ const fields = {
 const wakeOptions = {
   wake_url: z.string().max(4096).optional().meta({
     description:
-      '有活时调用的地址。网址本身就能叫醒它时，先把整条网址存进密钥库，再写 --wake-url=secret://<路径>，不用写鉴权；普通地址写成 --wake-url=<地址>，必须同时写 --wake-auth=secret://<路径> 或 --wake-no-auth',
+      '有活时调用的地址。网址本身就能通知到它时，先把整条网址存进密钥库，再写 --wake-url=secret://<路径>，不用写鉴权；普通地址写成 --wake-url=<地址>，必须同时写 --wake-auth=secret://<路径> 或 --wake-no-auth',
   }),
   wake_auth: z.string().max(4096).optional().meta({
     description:
@@ -251,14 +251,14 @@ const wakeOptions = {
   wake_self: z
     .boolean()
     .optional()
-    .meta({ description: '改成自己来：不再通知它（不能和其他叫醒选项一起写）' }),
+    .meta({ description: '改成自己来：不再通知它（不能和其他通知选项一起写）' }),
   pickup_minutes: z
     .number({
       error: `等待时间请填 ${PICKUP_MINUTES_MIN} 到 ${PICKUP_MINUTES_MAX} 的整数，单位为分钟`,
     })
     .optional()
     .meta({
-      description: `有活后多久没来领、没来取就转给你（分钟，手上满着的时间不算），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}，缺省 15；只写它时保留原来的叫醒目标`,
+      description: `有活后多久没来领、没来取就转给你（分钟，手上满着的时间不算），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}，缺省 15；只写它时保留原来的通知目标`,
     }),
 }
 
@@ -448,7 +448,7 @@ export const roleShowOp = defineOperation({
       `凭据（有效 ${role.active_credentials} 份）：`,
       ...(credentials.length > 0 ? credentials.map(credentialLine) : ['  还没有签发过凭据']),
       ...(recent_wakes.length > 0
-        ? ['最近的叫醒（中枢重启后清空）：', ...recent_wakes.map(recentWakeLine)]
+        ? ['最近的通知（中枢重启后清空）：', ...recent_wakes.map(recentWakeLine)]
         : []),
     ]
       .filter(Boolean)
@@ -514,7 +514,7 @@ export const roleEditOp = defineOperation({
   name: 'role_edit',
   cli: 'role edit',
   summary:
-    '修改角色的名字、类别、项目、能力、领取时长、同时最多做几张或叫醒方式，下一次调用就生效（只限使用者本人；标识不能改）',
+    '修改角色的名字、类别、项目、能力、领取时长、同时最多做几张或通知方式，下一次调用就生效（只限使用者本人；标识不能改）',
   input: z.strictObject({
     id: roleId,
     name: fields.name.optional(),
@@ -689,7 +689,7 @@ export const roleWakeTestOp = defineOperation({
   name: 'role_wake_test',
   cli: 'role wake',
   summary:
-    '按角色登记的叫醒方式试一次叫醒，等结束后告诉你结果码、用时和排查提示（只限使用者本人；不显示命令输出和对方的响应）',
+    '按角色登记的通知方式试一次通知，等结束后告诉你结果码、用时和排查提示（只限使用者本人；不显示命令输出和对方的响应）',
   input: z.strictObject({ id: roleId }),
   positional: ['id'],
   userOnly: true,
@@ -705,7 +705,7 @@ export const roleWakeTestOp = defineOperation({
   },
   human: (r: RoleWakeTestData) =>
     [
-      `试了一次叫醒（${WAKE_METHOD_TEXT[r.method]}）：${r.result === 'ok' ? '成功' : `没成功，结果 ${r.result}`}，用时 ${r.duration_ms} 毫秒。`,
+      `试了一次通知（${WAKE_METHOD_TEXT[r.method]}）：${r.result === 'ok' ? '成功' : `没成功，结果 ${r.result}`}，用时 ${r.duration_ms} 毫秒。`,
       r.hint,
     ].join('\n'),
 })
@@ -714,7 +714,7 @@ export const roleTrialStartOp = defineOperation({
   name: 'role_trial_start',
   cli: 'role trial start',
   summary:
-    '给一个角色跑试单：建一张指给它的试单任务和一张它不该看到的对照任务，给出可复制给工具的提示词；上一轮没结束的试单一起结束（只限使用者本人）',
+    '让一个角色试一试：建一张指给它的练习任务和一张它不该看到的对照任务，给出可复制给工具的提示词；上一轮没结束的一起结束（只限使用者本人）',
   input: z.strictObject({ id: roleId }),
   positional: ['id'],
   userOnly: true,
@@ -725,8 +725,8 @@ export const roleTrialStartOp = defineOperation({
   },
   human: ({ role, run_id, main_task_id, prompt, superseded }) =>
     [
-      `已给角色 ${role} 建好试单 ${run_id}，试单任务是 ${main_task_id}。`,
-      superseded.length > 0 ? `上一轮没结束的试单已一起结束：${superseded.join('、')}。` : '',
+      `已给角色 ${role} 开了一轮试一试 ${run_id}，练习任务是 ${main_task_id}。`,
+      superseded.length > 0 ? `上一轮没结束的练习任务已一起结束：${superseded.join('、')}。` : '',
       '把下面这段话原样复制给接入的工具：',
       prompt,
       `做完后用 raindown role trial show ${role} ${run_id} 看结果。`,
@@ -764,30 +764,30 @@ const NOT_SENT_RESULTS = new Set(['secret_missing', 'skipped'])
 export function describeTrialWake(w: TrialWakeView): string[] {
   switch (w.state) {
     case 'not_applicable':
-      return ['叫醒：不适用（这个角色是自己来的，中枢不通知它）']
+      return ['通知：不适用（这个角色是自己来的，中枢不通知它）']
     case 'not_woken':
       return [
-        `叫醒：这次试单没有叫醒（试单开始时这个角色还是自己来的；现在登记的是${WAKE_METHOD_LABEL[w.method]}，下一轮试单才会叫醒）`,
+        `通知：这次试一试没有发通知（开始时这个角色还是自己来的；现在登记的是${WAKE_METHOD_LABEL[w.method]}，下一轮才会通知）`,
       ]
     case 'no_record':
       return [
-        '叫醒：没有这次的叫醒记录（之后又叫醒过很多次、改过叫醒设置，或中枢重启过）。想看叫醒能不能用，请再跑一轮试单，或用 raindown role wake 试一次',
+        '通知：没有这次的通知记录（之后又通知过很多次、改过通知设置，或中枢重启过）。想看通知能不能用，请再试一试，或用 raindown role wake 试一次',
       ]
     case 'in_progress':
-      return [`叫醒：还在进行（${WAKE_METHOD_LABEL[w.method]}，开始发送于 ${w.started_at}）`]
+      return [`通知：还在进行（${WAKE_METHOD_LABEL[w.method]}，开始发送于 ${w.started_at}）`]
     case 'failed':
       return [
-        `叫醒：没成功，结果 ${w.result}（${WAKE_METHOD_LABEL[w.method]}，${NOT_SENT_RESULTS.has(w.result) ? '开始尝试于' : '开始发送于'} ${w.started_at}，用时 ${w.duration_ms} 毫秒）。用 raindown role wake 试一次可以看到排查提示`,
+        `通知：没成功，结果 ${w.result}（${WAKE_METHOD_LABEL[w.method]}，${NOT_SENT_RESULTS.has(w.result) ? '开始尝试于' : '开始发送于'} ${w.started_at}，用时 ${w.duration_ms} 毫秒）。用 raindown role wake 试一次可以看到排查提示`,
       ]
     case 'succeeded':
       return [
-        `叫醒：成功（${WAKE_METHOD_LABEL[w.method]}，开始发送于 ${w.started_at}，用时 ${w.duration_ms} 毫秒）`,
+        `通知：成功（${WAKE_METHOD_LABEL[w.method]}，开始发送于 ${w.started_at}，用时 ${w.duration_ms} 毫秒）`,
         w.lit
-          ? `叫醒成功，领取晚于开始发送：是（领取于 ${w.claimed_at}）`
+          ? `通知成功，领取晚于开始发送：是（领取于 ${w.claimed_at}）`
           : w.claimed_at === null
-            ? '叫醒成功，领取晚于开始发送：还没有领取'
-            : `叫醒成功，领取晚于开始发送：否（领取于 ${w.claimed_at}，不晚于开始发送的时间）`,
-        '  这一项只比较开始发送叫醒的时间和领取时间：不说明对方已经读到通知，也不证明领取是通知引起的',
+            ? '通知成功，领取晚于开始发送：还没有领取'
+            : `通知成功，领取晚于开始发送：否（领取于 ${w.claimed_at}，不晚于开始发送的时间）`,
+        '  这一项只比较开始发送通知的时间和领取时间：不说明对方已经读到通知，也不证明领取是通知引起的',
       ]
   }
 }
@@ -795,23 +795,23 @@ export function describeTrialWake(w: TrialWakeView): string[] {
 function describeTrial(t: ShowRoleTrialData): string {
   const status = t.finished
     ? t.finished.reason === 'superseded'
-      ? '已被新一轮试单或删除角色取代'
+      ? '已被新的一轮或删除角色取代'
       : `已结束（${t.finished.passed ? '通过' : '没通过'}）`
     : t.status === 'failed'
       ? '角色报了失败'
       : '还在进行中'
   return [
-    `角色 ${t.role} 的试单 ${t.run_id}：${status}${t.passed ? '，四步全部通过' : ''}`,
-    `试单任务 ${t.main_task_id}，建于 ${t.created_at}`,
+    `角色 ${t.role} 的试一试 ${t.run_id}：${status}${t.passed ? '，四步全部通过' : ''}`,
+    `练习任务 ${t.main_task_id}，建于 ${t.created_at}`,
     ...(Object.keys(STEP_LABEL) as (keyof typeof STEP_LABEL)[]).map(
       (k) => `  ${STEP_LABEL[k]}：${t.steps[k].passed ? `通过（${t.steps[k].at}）` : '没通过'}`,
     ),
     t.credential_id ? `用的凭据：${t.credential_id}` : '还没有领取',
-    t.service_ms === null ? '' : `从建试单到交结果：${Math.round(t.service_ms / 1000)} 秒`,
+    t.service_ms === null ? '' : `从建练习任务到交结果：${Math.round(t.service_ms / 1000)} 秒`,
     '能力：',
     ...t.capabilities.map(
       (c) =>
-        `  ${CAPABILITY_LABEL[c.name]}：${c.state === 'passed' ? '已验证' : c.state === 'not_passed' ? '没通过' : '试单未覆盖'}`,
+        `  ${CAPABILITY_LABEL[c.name]}：${c.state === 'passed' ? '已验证' : c.state === 'not_passed' ? '没通过' : '试一试没覆盖'}`,
     ),
     ...describeTrialWake(t.wake),
   ]
@@ -823,10 +823,10 @@ export const roleTrialShowOp = defineOperation({
   name: 'role_trial_show',
   cli: 'role trial show',
   summary:
-    '看一次试单的结果：四步是否通过、用的哪份凭据、用了多久，只点亮实测通过的能力（只限使用者本人）',
+    '看一次试一试的结果：四步是否通过、用的哪份凭据、用了多久，只点亮实测通过的能力（只限使用者本人）',
   input: z.strictObject({
     id: roleId,
-    run: z.string().max(200).meta({ description: '试单编号（tr- 开头）' }),
+    run: z.string().max(200).meta({ description: '试一试编号（tr- 开头）' }),
   }),
   positional: ['id', 'run'],
   access: 'read',

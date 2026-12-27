@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { type BotRestoreFile, type BotRestorePlan, fail, ok } from '@raindown/core'
 import { botDetail, changed, commitOf, fakeBots, NOW, version } from './bot-fixtures.ts'
+import type { FillOptions } from './browser-form.ts'
 import { extraScripts, mainOf } from './shell-html.ts'
 import { type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
@@ -78,8 +79,8 @@ async function setup(files = FILES, over: Partial<BotRestorePlan> = {}) {
     ...e,
     f,
     open: async (path = URL_, status = 200) => checked(await e.get(path), status),
-    send: async (fields: Record<string, string | string[]>, status = 200) =>
-      checked(await e.post(URL_, { base: 'base-1', ...fields }), status),
+    send: async (fields: Record<string, string | string[]>, status = 200, o: FillOptions = {}) =>
+      checked(await e.post(URL_, { base: 'base-1', ...fields }, o), status),
   }
 }
 const card = (html: string, i: number) =>
@@ -153,6 +154,7 @@ describe('看和选', () => {
     })
     const e = await setup([...FILES, big])
     expect(card((await e.open()).html, 6)).toContain('value="expand:6"')
+    await e.send({ do: 'expand:6' })
     const { html } = await e.send({
       do: 'expand:3',
       seen: '6',
@@ -200,6 +202,7 @@ describe('看和选', () => {
     const none = await e.send(
       { do: 'write', 'mode.3': 'whole', 'mode.4': 'whole', line: '5:1' },
       400,
+      { handmade: true },
     )
     expect(none.text).toContain('还没有选要恢复的文件')
     const half = await e.send({ do: 'review', 'mode.1': 'lines', 'mode.2': 'whole' }, 400)
@@ -225,6 +228,7 @@ describe('确认和写', () => {
   test('确认页写明每个文件怎么换、请等 bot 停下；确认了才写，只写选中的', async () => {
     const e = await setup()
     const picked = { 'mode.1': 'whole', 'mode.2': 'whole', 'mode.3': 'whole', line: ['0:3', '0:9'] }
+    await e.send({ do: 'expand:3' })
     const { html, text } = await e.send({ do: 'review', seen: '3', ...picked })
     expect(text).toContain('确认恢复 4 个文件')
     expect(text).toContain('补上 2 行，现在的内容都留着')
@@ -241,6 +245,7 @@ describe('确认和写', () => {
     }
     const back = await e.send({ ...fields, do: 'edit' })
     expect(card(back.html, 0)).toMatch(/value="0:9" checked/)
+    await e.send({ do: 'review', seen: '3', ...picked })
     const done = await e.send({ ...fields, do: 'write' })
     expect(e.f.restores).toEqual([
       {
@@ -301,7 +306,9 @@ describe('确认和写', () => {
     expect(text).toContain('有文件的名字像是有密钥')
     expect(text).toContain('也不能恢复')
     expect(html).not.toMatch(/type="(checkbox|radio)"|value="(review|expand)/)
-    await e.send({ do: 'write', base: 'base-1', seen: '0', 'mode.0': 'whole' }, 400)
+    await e.send({ do: 'write', base: 'base-1', seen: '0', 'mode.0': 'whole' }, 400, {
+      handmade: true,
+    })
     expect(e.f.restores).toEqual([])
   })
 

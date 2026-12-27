@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { fail, ok, raindownPaths, runDoctor } from '@raindown/core'
+import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
 import { cleanRoots, principalPath } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
 import { finished, secretsHarness, startWakeHub, type WakeHub, WS } from './wake-hub-fixtures.ts'
@@ -77,16 +78,20 @@ async function browser(h: WakeHub) {
   const code = await h.call('POST', '/v1/ui/login-code', h.userToken, {})
   const login = await fetch(`${h.hub.url}${code.body.data.login_path}`, { redirect: 'manual' })
   const Cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
+  const get = async (path: string) => {
+    const html = await (await fetch(`${h.hub.url}${path}`, { headers: { Cookie } })).text()
+    forms.see(path, tidyHtml(html))
+    return html
+  }
+  const forms = browserForms(get)
   return {
-    get: async (path: string) =>
-      (await fetch(`${h.hub.url}${path}`, { headers: { Cookie } })).text(),
-    async post(path: string, fields: Record<string, string>) {
-      const body = new FormData()
-      for (const [k, v] of Object.entries(fields)) body.append(k, v)
+    get,
+    async post(path: string, fields: FormFields = {}, o: FillOptions = {}) {
+      const form = await forms.fill(path, fields, o)
       const res = await fetch(`${h.hub.url}${path}`, {
         method: 'POST',
-        headers: { Cookie, Origin: h.hub.url },
-        body,
+        headers: { ...form.headers, Cookie, Origin: h.hub.url },
+        body: form.body,
         redirect: 'manual',
       })
       return { status: res.status, html: tidyHtml(await res.text()) }
@@ -170,17 +175,7 @@ describe('整条网址当钥匙存', () => {
     const outputs: string[] = []
     outputs.push(JSON.stringify(await edit(h, 'aa', { wake_url: REF })))
 
-    const code = await h.call('POST', '/v1/ui/login-code', h.userToken, {})
-    const login = await fetch(`${h.hub.url}${code.body.data.login_path}`, { redirect: 'manual' })
-    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
-    const page = async (path: string, post = false) => {
-      const res = await fetch(`${h.hub.url}${path}`, {
-        headers: { Cookie: cookie, ...(post ? { Origin: h.hub.url } : {}) },
-        ...(post ? { method: 'POST', body: new FormData() } : {}),
-      })
-      expect(res.status).toBe(200)
-      return res.text()
-    }
+    const web = await browser(h)
 
     const cases: [string, string][] = [
       [good.url(`/${token}`), 'ok'],
@@ -195,14 +190,14 @@ describe('整条网址当钥匙存', () => {
       expect(await wakeOnce(h, 'aa')).toBe(result)
       const tried = await h.call('POST', '/v1/roles/aa/wake-test', h.userToken, {})
       expect(tried.body.data.result).toBe(result)
-      outputs.push(JSON.stringify(tried.body), await page('/ui/roles/aa/wake-test', true))
+      outputs.push(JSON.stringify(tried.body), (await web.post('/ui/roles/aa/wake-test')).html)
     }
     const shown = await h.call('GET', '/v1/roles/aa', h.userToken)
     expect([shown.body.data.wake.url === REF, shown.body.data.recent_wakes.length]).toEqual([
       true,
       15,
     ])
-    outputs.push(JSON.stringify(shown.body), await page('/ui/roles/aa'))
+    outputs.push(JSON.stringify(shown.body), await web.get('/ui/roles/aa'))
     const status = await h.cli.status()
     outputs.push(JSON.stringify(status))
     const report = await runDoctor(h.home, 'RAINDOWN_HOME', {
@@ -293,10 +288,9 @@ describe('整条网址当钥匙存', () => {
     expect(results).toEqual(Array(16).fill(['invalid_role', true, false]))
     const web = await browser(h)
     const page = await web.post('/ui/roles/aa', {
-      ...roleForm('aa'),
-      wake_mode: 'url',
-      wake_url: `https://Bot.example/hook/${token}`,
-      wake_auth_kind: 'none',
+      wake_mode: 'command',
+      wake_command: '/bin/echo',
+      wake_arg: `https://Bot.example/hook/${token}`,
     })
     expect([page.status, page.html.includes(token), page.html.includes('[secret:')]).toEqual([
       422,
@@ -325,7 +319,7 @@ describe('整条网址当钥匙存', () => {
     const url = { wake_mode: 'url' }
     const command = { wake_mode: 'command', wake_command: '/bin/echo' }
     const cases: Record<string, Record<string, string>> = {
-      没选鉴权的明文网址: { ...url, wake_url: secretUrl },
+      写法不对的网址: { ...url, wake_url: secretUrl.replace('https://', '') },
       引用里写了网址: { ...url, wake_url: `secret://${secretUrl}` },
       引用中间有空格: { ...url, wake_url: `secret:// ${secretUrl}` },
       引用前后有空格: { ...url, wake_url: ` secret://${secretUrl} ` },
@@ -348,12 +342,16 @@ describe('整条网址当钥匙存', () => {
     }
     const wrong: string[] = []
     for (const [name, fields] of Object.entries(cases)) {
-      const r = await web.post('/ui/roles/aa', { ...roleForm('aa'), ...fields })
+      const r = await web.post(
+        '/ui/roles/aa',
+        // 旧页面把两张表单的内容一起交上来，也不许回填。
+        { ...roleForm('aa'), ...fields },
+        { handmade: true },
+      )
       if (r.status !== 422 || r.html.includes(mark)) wrong.push(name)
     }
     expect(wrong).toEqual([])
     const kept = await web.post('/ui/roles/aa', {
-      ...roleForm('aa'),
       ...url,
       wake_url: REF,
       wake_auth_kind: 'secret',
@@ -384,8 +382,8 @@ describe('整条网址当钥匙存', () => {
       return {
         loaded: status.data.secrets?.loaded,
         missing: status.data.wake_secrets?.missing.map((m) => m.path),
-        doctor: JSON.stringify(report).includes('引用的位置都有值，能否发送请试一次叫醒'),
-        page: html.includes('引用的位置都有值，能否发送请试一次叫醒'),
+        doctor: JSON.stringify(report).includes('引用的位置都有值，能否发送请试一次通知'),
+        page: html.includes('引用的位置都有值，能否发送请试一次通知'),
         warned: ['url', 'authorization'].filter((f) =>
           html.includes(`data-wake-secret-field="${f}"`),
         ),

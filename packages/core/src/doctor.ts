@@ -304,7 +304,7 @@ async function principalChecks(
       id: `principal.${e.id}.wake_secret`,
       ok: false,
       severity: 'error',
-      message: `角色 config/principals/${e.file} 的叫醒方式：${wakeSecretMessage(rules)}`,
+      message: `角色 config/principals/${e.file} 的通知方式：${wakeSecretMessage(rules)}`,
       hint: '把密钥从文件里拿掉，整条网址存进密钥库、改写成 secret://<路径>，或改用 authorization 引用；已经写进文件或 config 仓库历史的密钥请到发放方作废重发',
     })
   }
@@ -418,8 +418,8 @@ function wakeSecretsCheck(status: HubStatusResult): DoctorCheck {
       severity: 'info',
       message:
         status.error.code === 'hub_unavailable'
-          ? '叫醒用的密钥：未知：中枢没有运行'
-          : `叫醒用的密钥：未知：读不到中枢状态（${status.error.code}）`,
+          ? '通知用的密钥：未知：中枢没有运行'
+          : `通知用的密钥：未知：读不到中枢状态（${status.error.code}）`,
       hint:
         status.error.code === 'unauthorized'
           ? WRONG_HOME_HINT
@@ -432,7 +432,7 @@ function wakeSecretsCheck(status: HubStatusResult): DoctorCheck {
       id,
       ok: false,
       severity: 'info',
-      message: '叫醒用的密钥：未知：只有你本人能查看这一项',
+      message: '通知用的密钥：未知：只有你本人能查看这一项',
       hint: '不要设置 RAINDOWN_ACTOR，以本人身份重新运行 raindown doctor',
     }
   }
@@ -444,7 +444,7 @@ function wakeSecretsCheck(status: HubStatusResult): DoctorCheck {
         id,
         ok: false,
         severity: 'warning',
-        message: `叫醒用的密钥：密钥库未初始化，角色引用的 ${missing} 取不到，这些角色的通知不会发出`,
+        message: `通知用的密钥：密钥库未初始化，角色引用的 ${missing} 取不到，这些角色的通知不会发出`,
         hint: `先运行 raindown secrets init，再用 raindown secrets set <路径> 写入；${reload}`,
       }
     }
@@ -455,7 +455,7 @@ function wakeSecretsCheck(status: HubStatusResult): DoctorCheck {
       id,
       ok: false,
       severity: 'warning',
-      message: `叫醒用的密钥：${failure}找不到密钥库文件。如有已加载的值，重启后将取不到。请检查并恢复密钥库${missing ? `；当前取不到的有 ${missing}` : ''}`,
+      message: `通知用的密钥：${failure}找不到密钥库文件。如有已加载的值，重启后将取不到。请检查并恢复密钥库${missing ? `；当前取不到的有 ${missing}` : ''}`,
       hint: `把 config/secrets.sops.yaml 恢复回来；${reload}`,
     }
   }
@@ -465,7 +465,7 @@ function wakeSecretsCheck(status: HubStatusResult): DoctorCheck {
       id,
       ok: false,
       severity: 'warning',
-      message: `叫醒用的密钥：上次解密失败。之前成功加载过的值仍可用${missing ? `；当前取不到的有 ${missing}` : ''}`,
+      message: `通知用的密钥：上次解密失败。之前成功加载过的值仍可用${missing ? `；当前取不到的有 ${missing}` : ''}`,
       hint: `检查 sops 与 age 私钥是否可用、密钥库文件是否完整；${reload}`,
     }
   }
@@ -474,11 +474,11 @@ function wakeSecretsCheck(status: HubStatusResult): DoctorCheck {
       id,
       ok: false,
       severity: 'warning',
-      message: `叫醒用的密钥：缺少 ${missing}，这些角色的通知不会发出`,
+      message: `通知用的密钥：缺少 ${missing}，这些角色的通知不会发出`,
       hint: `用 raindown secrets set <路径> 写入；${reload}`,
     }
   }
-  return { id, ok: true, message: `叫醒用的密钥：${WAKE_SECRETS_OK_TEXT}` }
+  return { id, ok: true, message: `通知用的密钥：${WAKE_SECRETS_OK_TEXT}` }
 }
 
 const fsReason = (error: unknown): string => {
@@ -875,7 +875,7 @@ async function configFileChecks(home: string, broken: BrokenRefs): Promise<Docto
     report(
       name.replace(/^\./, ''),
       what.replace('%', at),
-      `改好之前密钥用不了，叫醒 bot 时带的鉴权、Telegram 推送都会受影响。在数据目录的 config/ 里运行 git checkout -- ${name}，恢复成上次保存的样子`,
+      `改好之前密钥用不了，通知 bot 时带的鉴权、Telegram 推送都会受影响。在数据目录的 config/ 里运行 git checkout -- ${name}，恢复成上次保存的样子`,
     )
   }
   return checks

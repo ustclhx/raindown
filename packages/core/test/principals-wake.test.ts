@@ -278,7 +278,7 @@ describe('写入与读回（D7、role-identity）', () => {
     )
     expect(created.ok).toBe(false)
     expect(!created.ok && created.error.code).toBe('invalid_role')
-    expect(!created.ok && created.error.message).toContain('叫醒命令转义后太长')
+    expect(!created.ok && created.error.message).toContain('通知命令转义后太长')
     expect(await commits()).toBe(before)
     expect(() => readFileSync(file('aa'))).toThrow()
 
@@ -299,7 +299,7 @@ describe('写入与读回（D7、role-identity）', () => {
       noEvidence,
     )
     expect(!edited.ok && edited.error.code).toBe('invalid_role')
-    expect(!edited.ok && edited.error.message).toContain('叫醒命令转义后太长')
+    expect(!edited.ok && edited.error.message).toContain('通知命令转义后太长')
     expect(readFileSync(file('aa'), 'utf8')).toBe(text)
     expect(await commits()).toBe(mid)
     expect(PRINCIPAL_FILE_MAX_BYTES).toBe(16 * 1024)
@@ -332,7 +332,7 @@ describe('写入与读回（D7、role-identity）', () => {
     expect(fifteen.ok).toBe(true)
   })
 
-  test('改其他字段保留叫醒方式：改名字、项目、能力、领取时长后 wake 原样', async () => {
+  test('改其他字段保留通知方式：改名字、项目、能力、领取时长后 wake 原样', async () => {
     const command = maxPrintableCommand()
     await createPrincipal(
       home,
@@ -471,7 +471,7 @@ describe('叫醒引用的密钥：doctor 区分四种情况（D17）', () => {
       return fail('retryable', 'hub_unavailable', '没有运行')
     })
     expect(calls).toBe(1)
-    expect(check?.message).toBe('叫醒用的密钥：未知：中枢没有运行')
+    expect(check?.message).toBe('通知用的密钥：未知：中枢没有运行')
     expect(check?.severity).toBe('info')
     expect(check?.message.includes('缺少')).toBe(false)
   })

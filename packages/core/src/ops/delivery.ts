@@ -386,7 +386,7 @@ const SUBMISSION_STATE_LABEL: Record<SubmissionView['state'], string> = {
   accepted: '已签收',
   returned: '已退回',
   void: '已作废（任务已取消或换人接手）',
-  trial_closed: '试单自动结束，无需签收',
+  trial_closed: '试一试自动结束，无需签收',
   auto_closed: '审查交了就结束，无需签收',
   auto_accepted: AUTO_ACCEPTED_TEXT,
 }
@@ -401,7 +401,7 @@ const CLAIM_END_LABEL: Record<NonNullable<ClaimView['end_reason']>, string> = {
   cancelled: '任务取消',
   expired: '领取到期，交还给你安排',
   handed_off: '已换人接手',
-  trial_finished: '试单结束',
+  trial_finished: '试一试结束',
   auto_closed: '审查交了就结束',
   superseded: '原任务有了新的结果单，这份审查被取代',
   reclaimed: '同一个角色的另一个会话接手，换了新的领取编号',
@@ -743,7 +743,7 @@ function describeRecord(
 ): string[] {
   const { handled_by, handled_active, submitted, signed, auto_accepted } = record
   const noSign = submissions.some((s) => s.state === 'trial_closed')
-    ? '已交试单，自动结束，无需签收'
+    ? '已交练习任务，自动结束，无需签收'
     : '交过的结果单均已作废，无需签收'
   const auto = submissions.findLast((s) => s.state === 'auto_accepted')
   const accepted = submissions.findLast((s) => s.state === 'accepted')
@@ -803,7 +803,7 @@ function describeHandoff(delivery: TaskDeliveryDetail, task: TaskView): string[]
   const claimText = handoff?.latest_claim_id ?? '无（从没被领过，写 none）'
   if (handoff && (isTrial || ended)) {
     lines.push(`最近一次领取编号 ${handoff.latest_claim_id ?? '无'}`)
-    lines.push(isTrial ? '试单不能换手，需要再试请重跑试单' : '任务已经结束，不能换手')
+    lines.push(isTrial ? '练习任务不能换手，需要再试请重跑试一试' : '任务已经结束，不能换手')
   } else if (handoff) {
     lines.push(`换手用：最近一次领取编号 ${claimText}（raindown task handoff 的 --seen-claim）`)
     if (handoff.pending_submission_id)

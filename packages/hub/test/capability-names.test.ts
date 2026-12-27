@@ -37,6 +37,7 @@ describe('能力名只有一处', () => {
               can: [],
               claim_minutes: '',
               reads_external: false,
+              max_active: '',
             },
             projects: new ProjectNames(),
             error: null,

@@ -254,7 +254,7 @@ export function createObservationChecks(q: {
     const a = p.automation
     if (a !== undefined) {
       if (!p.readonly || c.owner !== USER_ACTOR || c.trial)
-        return invalid('自动化任务必须是本人负责的非试单只读任务')
+        return invalid('自动化任务必须是本人负责的只读任务，不能是练习任务')
       const expected =
         a.open === 'triage'
           ? triageGroup(a.role, a.rule, a.cond)
@@ -283,7 +283,7 @@ export function createObservationChecks(q: {
       )
         return invalid('同一份结果单的同一条规则不能重复建审查任务')
       if (target.payload.automation || target.payload.contract.trial)
-        return invalid('不能审查试单或自动化任务')
+        return invalid('不能审查练习任务或自动化任务')
       const latest = get<{ submission_id: string }>(
         'SELECT submission_id FROM task_submissions WHERE task_id=? ORDER BY submitted_seq DESC LIMIT 1',
         p.review_of.task,

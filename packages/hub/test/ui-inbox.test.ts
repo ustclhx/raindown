@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { formFields, formTo, HOST, ORIGIN, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
+import { formFields, formTo, HOST, type UiEnv, uiEnv, unescapeHtml } from './ui-fixtures.ts'
 import { remind } from './ui-pages-inbox.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -84,20 +84,8 @@ describe('没有脚本时', () => {
 test('一万多字的中文回复：按表单写明的编码交上去，收得下', async () => {
   const e = await setup()
   const id = remind(e, 'ask.long', { actions: ['reply'] })
-  const form = formTo((await e.get('/ui/inbox')).html, act(id)) ?? ''
   const words = '字'.repeat(11_000)
-  const body = /enctype="multipart\/form-data"/i.test(form)
-    ? Object.entries({ action: 'reply', text: words }).reduce((f, [k, v]) => {
-        f.append(k, v)
-        return f
-      }, new FormData())
-    : new URLSearchParams({ action: 'reply', text: words })
-  const res = await e.ui.request(act(id), {
-    method: 'POST',
-    headers: { Host: HOST, Origin: ORIGIN, Cookie: e.session },
-    body,
-  })
-  const html = await res.text()
+  const { html } = await e.post(act(id), { action: 'reply', text: words })
   // 这条提醒没有对应的任务，回复发不出去；要紧的是没有因为太长被拒，字也都还在。
   expect(text(html)).not.toContain('内容太长')
   expect(formFields(formTo(html, act(id)) ?? '').text).toBe(words)
@@ -173,8 +161,8 @@ describe('地址不存在、页面出错', () => {
     const pages = [
       await e.get('/ui/suggestions/nope'),
       await e.get('/ui/tasks/nope'),
-      await e.post('/ui/suggestions/nope/approve'),
-      await e.post('/ui/tasks/nope/cancel'),
+      await e.post('/ui/suggestions/nope/approve', {}, { handmade: true }),
+      await e.post('/ui/tasks/nope/cancel', {}, { handmade: true }),
     ]
     for (const p of pages) {
       expect(p.status).toBe(404)

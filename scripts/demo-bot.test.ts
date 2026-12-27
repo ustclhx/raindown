@@ -1272,9 +1272,9 @@ describe('命令入口：失败如实、忙时合并', () => {
   }, 30_000)
 })
 
-describe('docs/demo.md 的“网络入口与叫醒”', () => {
+describe('docs/demo.md 的“网络入口与通知”', () => {
   const md = readFileSync(new URL('../docs/demo.md', import.meta.url), 'utf8')
-  const section = md.split('## 网络入口与叫醒\n')[1] ?? ''
+  const section = md.split('## 网络入口与通知\n')[1] ?? ''
   const commands = [...section.matchAll(/^```bash\n([\s\S]*?)^```/gm)].flatMap(([, b]) =>
     (b as string).split('\n').filter(Boolean),
   )

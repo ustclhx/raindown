@@ -28,6 +28,7 @@ import {
   readRecords,
   redactSecrets,
   registerKnownSecrets,
+  type SecretsOptions,
   saveTelegramBinding,
   type TelegramChannelConfig,
   telegramChannelConfigSchema,
@@ -137,6 +138,8 @@ export interface RunHubOptions
   secrets?: Pick<HubSecretsOptions, 'load' | 'debounceMs' | 'onChange'> & {
     /** 是否监听 config/ 的变化，默认 true。 */
     watch?: boolean
+    /** 网页上填的通知地址和密钥存进去时用的私钥与 sops（测试用）；读取另由 `load` 给。 */
+    store?: SecretsOptions
   }
   /**
    * 叫醒的注入点（测试用，add-bot-access D10–D12）：命令方式的主目录与环境、超时、
@@ -231,6 +234,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       void inbox?.channels.refresh()
     },
   })
+  /** 密钥库里这个位置现在的值；没有就是 null。 */
+  const secretValue = (path: string) => {
+    const r = secrets.resolve(`secret://${path}`)
+    return r.missing.length === 0 ? r.value : null
+  }
   /** bot 存档（add-bot-archive D5）：定时、接口、网页与日报共用这一个。 */
   const botTrials = new AbortController()
   const bots = createBotArchiveService({
@@ -387,10 +395,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
         logger,
-        secret: (path) => {
-          const r = secrets.resolve(`secret://${path}`)
-          return r.missing.length === 0 ? r.value : null
-        },
+        secret: secretValue,
         ...(options.wake?.home === undefined ? {} : { home: options.wake.home }),
         ...(options.wake?.env === undefined ? {} : { env: options.wake.env }),
         ...(options.wake?.httpTimeoutMs === undefined
@@ -408,10 +413,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       probes = createProbeService({
         home: options.home,
         observations: () => observations ?? null,
-        secret: (path) => {
-          const r = secrets.resolve(`secret://${path}`)
-          return r.missing.length === 0 ? r.value : null
-        },
+        secret: secretValue,
         now: () => clock.now(),
         logger,
         judge: () => automation?.judge ?? null,
@@ -768,6 +770,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               ledger,
               wakeTest,
               wakeSecrets: (refs) => secrets.wakeSecrets(refs),
+              secret: secretValue,
+              ...(options.secrets?.store ? { secretsOptions: options.secrets.store } : {}),
             },
             connect: backend.service,
             // bot 的存档（add-bot-archive 2.1）：角色页下方一节与详情页，与 /v1/bots 同一个服务。

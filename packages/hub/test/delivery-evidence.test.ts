@@ -474,7 +474,7 @@ describe('任务页（task-board-web"自动检查没通过的签收"，网页入
         _submission: submissionId,
         _evidence_ack: 'yes',
         _evidence_attempt: '1',
-        ...(state ? { _evidence_outcome: state } : {}),
+        _evidence_outcome: state ?? null,
       })
     expect((await post()).status).toBe(400)
     expect((await post('invalid')).status).toBe(400)
@@ -511,13 +511,17 @@ describe('任务页（task-board-web"自动检查没通过的签收"，网页入
     expect(html.includes('提交时已安排检查')).toBe(false)
     // 通过时签收区没有确认勾选。
     expect(html.includes('我仍然签收')).toBe(false)
-    const stale = await e.post(`/ui/tasks/${task.id}/accept`, {
-      _submission: submissionId,
-      _note: '同意',
-      _evidence_ack: 'yes',
-      _evidence_attempt: '1',
-      _evidence_outcome: 'fail',
-    })
+    const stale = await e.post(
+      `/ui/tasks/${task.id}/accept`,
+      {
+        _submission: submissionId,
+        _note: '同意',
+        _evidence_ack: 'yes',
+        _evidence_attempt: '1',
+        _evidence_outcome: 'fail',
+      },
+      { handmade: true },
+    )
     expect(stale.status).toBe(400)
     expect(webWordingProblems(stale.html)).toEqual([])
     expect(stale.html.includes('自动检查已经通过')).toBe(true)

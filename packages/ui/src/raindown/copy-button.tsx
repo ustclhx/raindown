@@ -7,6 +7,8 @@ declare const window: { getSelection(): { selectAllChildren(node: unknown): void
 
 export interface CopyButtonProps {
   label: string
+  /** 复制就是这一页要做的事：用主按钮。 */
+  primary?: boolean
 }
 
 const SAID = {
@@ -16,7 +18,11 @@ const SAID = {
 } as const
 
 /** 浏览器里接管后才有的复制按钮；页面用 `CopyBlock`。 */
-export function CopyButton({ label, native }: CopyButtonProps & { native: NativeElement }) {
+export function CopyButton({
+  label,
+  primary = false,
+  native,
+}: CopyButtonProps & { native: NativeElement }) {
   const [state, setState] = useState<keyof typeof SAID>('idle')
   useEffect(() => {
     if (state !== 'done') return
@@ -40,7 +46,7 @@ export function CopyButton({ label, native }: CopyButtonProps & { native: Native
       <button
         type="button"
         data-slot="button"
-        className={buttonLook('outline', 'sm')}
+        className={primary ? buttonLook('primary', 'default') : buttonLook('outline', 'sm')}
         onClick={() => void copy()}
       >
         {label}

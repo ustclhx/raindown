@@ -6,6 +6,7 @@
  *   bun scripts/ui-walk.ts board task-review     只走这几页（名字见 packages/hub/test/ui-pages.ts）
  *   bun scripts/ui-walk.ts 知识                  只走导航里某一项的页面
  *   bun scripts/ui-walk.ts --serve               只起演示环境，自己打开看；一直开着，按 Ctrl+C 或结束进程才停
+ *   bun scripts/ui-walk.ts --connect             只起接入 bot 用的真后端和一个示例 bot（/walk），自己点着走；停法同上
  *   … --out <目录>                               截图放哪儿，缺省 /tmp/rd-ui-shots/walk
  *
  * 改了组件或样式先运行 `bun run ui:build`。需要本机装好 Ego Lite 并已打开；数据在临时目录里，跑完就删。
@@ -15,6 +16,7 @@ import { mkdirSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 import { PAGES, type PageWorld, pageWorld, type UiPage } from '../packages/hub/test/ui-pages.ts'
+import { connectWorld } from './ui-walk-connect.ts'
 
 const WIDTHS = [390, 768, 1440] as const
 const SCHEMES = ['light', 'dark'] as const
@@ -107,8 +109,9 @@ async function main() {
     outAt < 0 ? '/tmp/rd-ui-shots/walk' : (args[outAt + 1] ?? usage('--out 后面要写目录')),
   )
   if (outAt >= 0) args.splice(outAt, 2)
-  const serveOnly = args.includes('--serve')
-  const pages = choose(args.filter((a) => a !== '--serve'))
+  const connectOnly = args.includes('--connect')
+  const serveOnly = connectOnly || args.includes('--serve')
+  const pages = choose(args.filter((a) => a !== '--serve' && a !== '--connect'))
   // 先接住信号再起环境：起到一半被停，也会走到清理。
   const stopped = serveOnly
     ? new Promise<void>((done) => {
@@ -117,6 +120,13 @@ async function main() {
     : null
 
   const port = await freePort()
+  if (connectOnly) {
+    const world = await connectWorld(port)
+    console.log(`Raindown ${world.base}/ui/connect\n示例 bot ${world.base}/walk`)
+    await stopped
+    await world.stop()
+    return
+  }
   const world = await pageWorld(port)
   const kept = new Map<string, string>()
   const stops: Stop[] = []

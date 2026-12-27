@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HubClient, ok, openDatabase, type Result, raindownPaths } from '@raindown/core'
 import { type RunHubOptions, type RunningHub, runHub } from '../src/index.ts'
+import { type MemoryVault, memoryVault } from './memory-vault.ts'
 import {
   commitPrincipals,
   roleHome,
@@ -167,7 +168,11 @@ export interface WakeHub {
 export async function startWakeHub(
   roots: string[],
   roles: readonly WakeRoleSpec[],
-  opts: Partial<RunHubOptions> & { extraRecords?: Record<string, unknown>[] } = {},
+  opts: Partial<RunHubOptions> & {
+    extraRecords?: Record<string, unknown>[]
+    /** 网页上填的通知地址和密钥存进这里；不给就没有密钥库。 */
+    vault?: MemoryVault
+  } = {},
 ): Promise<WakeHub> {
   const home = await roleHome(roots, 'raindown-wake-on-')
   for (const r of roles) {
@@ -194,14 +199,15 @@ export async function startWakeHub(
     ...(opts.extraRecords ?? []),
   ])
   for (const r of roles) writeCredentialFile(home, r.n)
-  const { extraRecords: _extra, ...rest } = opts
+  const { extraRecords: _extra, vault, ...rest } = opts
+  vault?.install(home)
   const clock = (rest.clock as FakeClock | undefined) ?? new FakeClock(START)
   const boot = async () => {
     const started = await runHub({
       home,
       port: 0,
       logger: { info() {}, warn() {} },
-      secrets: { watch: false },
+      secrets: vault?.hub ?? { watch: false },
       inbox: { watch: false },
       ...rest,
       clock,
@@ -329,6 +335,8 @@ export function secretsHarness() {
       values = v
     },
     options: {
+      // 网页上填的值也写进内存，不去读本机的私钥。
+      store: memoryVault().store,
       load: async () => {
         loaded = generation
         return values

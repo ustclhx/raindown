@@ -238,3 +238,29 @@
   days.addEventListener('input', sync)
   sync()
 })()
+
+// 批准接入：点了以后要等一会儿才有回应。这段时间再点一次，浏览器会丢掉第一次的回应，bot 就接不上了，
+// 所以挡住再次提交，按钮写"正在批准"；这一页上的"拒绝"也一起挡住。从别的页退回来时恢复。
+;(() => {
+  const form = document.querySelector('form[data-busy-text]')
+  if (!form) return
+  const buttons = () => [...document.querySelectorAll('main button[type="submit"]')]
+  let sent = null
+  document.addEventListener('submit', (event) => {
+    if (sent) {
+      event.preventDefault()
+      return
+    }
+    if (event.target !== form) return
+    const main = buttons().find((b) => b.form === form)
+    sent = { main, label: main?.textContent ?? '' }
+    if (main) main.textContent = form.dataset.busyText
+    for (const b of buttons()) b.disabled = true
+  })
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted || !sent) return
+    if (sent.main) sent.main.textContent = sent.label
+    for (const b of buttons()) b.disabled = false
+    sent = null
+  })
+})()

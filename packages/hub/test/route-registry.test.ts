@@ -85,6 +85,17 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/roles/:id/trials',
   'POST /ui/roles/:id/wake-test',
   'GET /ui/roles/:id/trials/:run',
+  'POST /ui/roles/:id/disconnect',
+  // 登录接入的网页（add-bot-connect 第 6 块）；`problem` 那页不查会话，没登录也能看
+  'GET /ui/connect',
+  'POST /ui/connect',
+  'GET /ui/connect/code',
+  'POST /ui/connect/code',
+  'GET /ui/connect/:code',
+  'GET /ui/connect/requests/:id',
+  'POST /ui/connect/requests/:id/approve',
+  'POST /ui/connect/requests/:id/deny',
+  'GET /ui/connect/problem/:reason',
   // bot 的存档（add-bot-archive D10）
   'GET /ui/bots/:id',
   'GET /ui/bots/:id/versions/:commit',
