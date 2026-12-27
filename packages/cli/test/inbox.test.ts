@@ -88,7 +88,7 @@ test('raindown inbox 默认 list、CJK 表格、短 id act、CLI 固定渠道；
   try {
     const listed = await callJson(mcp, 'inbox_list', {})
     expect(listed.doc).toEqual(JSON.parse((await runCli(['inbox', '--json'], commands)).stdout))
-    const denied = await callJson(mcp, 'inbox_act', { id: items[0]?.id, action: 'approve' })
+    const denied = await callJson(mcp, 'inbox_act', { id: items[0]?.id, action: 'reply' })
     expect(denied.doc).toMatchObject({ error: { code: 'user_only' } })
     const dismissed = await runCli(
       ['inbox', 'act', items[0]?.short_id as string, 'dismiss', '--via', 'telegram', '--json'],

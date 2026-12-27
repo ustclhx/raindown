@@ -3,12 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import {
-  acquireLeaseData,
-  acquireLeaseRequest,
-  adapterCapabilities,
   CREDENTIAL_MISSING,
   cancelTaskRequest,
-  completeLeaseRequest,
   createTaskData,
   ENDPOINT_ROLE_ACCESS,
   ENDPOINTS,
@@ -22,52 +18,39 @@ import {
   ledgerEvent as ledgerEventSchema,
   listTasksQuery,
   loadHubConfig,
-  loadNodeConfig,
-  managedContract,
   matchPath,
-  NO_ADAPTER_CAPABILITIES,
   okBody,
   PROTOCOL_ERRORS,
-  registerNodeRequest,
-  renewLeaseData,
-  renewLeaseRequest,
   resolveHubUrl,
   routeKey,
+  taskContract,
   taskEventOut,
   toJsonDocument,
 } from '../src/index.ts'
-import { tempHome } from './helpers.ts'
+import { PINNED_GENERAL, tempHome } from './helpers.ts'
 
 const ts = '2026-10-24T08:00:00.000Z'
-const token = 'x'.repeat(24)
-const result = { summary: 's', executor: 'fake', node_id: 'n1' }
-const contract = managedContract.parse({
-  kind: 'managed',
+const contract = taskContract.parse({
+  kind: 'delivery',
   goal: 'g',
   workspace: 'ws/global',
-  role: 'r',
-  executor: 'fake',
+  owner: 'user',
+  deliverable: 'general',
 })
 const view = {
   id: 't_1',
   workspace: 'ws/global',
   status: 'queued',
   contract,
-  deliverable: null,
+  deliverable: PINNED_GENERAL,
   claim: null,
-  attempt: 0,
   created_at: ts,
   updated_at: ts,
   started_at: null,
   finished_at: null,
-  cancel_requested: false,
   blocked: null,
-  lease: null,
-  result: null,
   created_by: 'user',
   origin: null,
-  branch: null,
-  last_activity_at: null,
 }
 
 describe('请求体', () => {
@@ -84,103 +67,8 @@ describe('请求体', () => {
     ['cancel：未知字段', cancelTaskRequest, { force: true }, false],
     ['events：after 字符串', eventsQuery, { after: '10' }, true],
     ['events：after 为负', eventsQuery, { after: '-1' }, false],
-    [
-      'nodes register',
-      registerNodeRequest,
-      { node_id: 'n1', hostname: 'mac', version: '0', capabilities: ['executor:fake'] },
-      true,
-    ],
-    [
-      'nodes register：缺 hostname',
-      registerNodeRequest,
-      { node_id: 'n1', version: '0', capabilities: [] },
-      false,
-    ],
-    [
-      'leases acquire',
-      acquireLeaseRequest,
-      { node_id: 'n1', capabilities: ['executor:fake'], wait_s: 30 },
-      true,
-    ],
-    [
-      'leases acquire：wait_s 过大',
-      acquireLeaseRequest,
-      { node_id: 'n1', capabilities: [], wait_s: 3600 },
-      false,
-    ],
-    [
-      'leases renew（批量活动 + 进入验收）',
-      renewLeaseRequest,
-      { lease_token: token, activity: [{ ts, kind: 'output', text: 'x' }], phase: 'verifying' },
-      true,
-    ],
-    ['leases renew：缺令牌', renewLeaseRequest, { activity: [] }, false],
-    ['complete done', completeLeaseRequest, { lease_token: token, outcome: 'done', result }, true],
-    [
-      'complete failed',
-      completeLeaseRequest,
-      { lease_token: token, outcome: 'failed', result },
-      true,
-    ],
-    [
-      'complete blocked',
-      completeLeaseRequest,
-      { lease_token: token, outcome: 'blocked', blocked_reason: 'question', message: '?' },
-      true,
-    ],
-    [
-      'complete cancelled',
-      completeLeaseRequest,
-      { lease_token: token, outcome: 'cancelled' },
-      true,
-    ],
-    ['complete done 缺结果', completeLeaseRequest, { lease_token: token, outcome: 'done' }, false],
-    [
-      'complete blocked 缺说明',
-      completeLeaseRequest,
-      { lease_token: token, outcome: 'blocked', blocked_reason: 'question' },
-      false,
-    ],
-    [
-      'complete 未知 outcome',
-      completeLeaseRequest,
-      { lease_token: token, outcome: 'verifying' },
-      false,
-    ],
   ] as const)('%s', (_n, schema, body, valid) => {
     expect(schema.safeParse(body).success).toBe(valid)
-  })
-
-  test('acquire 的 wait_s 默认 30', () => {
-    expect(acquireLeaseRequest.parse({ node_id: 'n1', capabilities: [] }).wait_s).toBe(30)
-  })
-
-  test('旧节点省略适配器能力时保守缺省，不按类型推断', () => {
-    const request = registerNodeRequest.parse({
-      node_id: 'n1',
-      hostname: 'mac',
-      version: '0',
-      capabilities: ['executor:codex-orca'],
-      executors: [{ type: 'codex-orca', mode: 'interactive' }],
-    })
-    expect(request.executors[0]?.adapter_capabilities).toEqual(NO_ADAPTER_CAPABILITIES)
-  })
-
-  test('声明的适配器能力须完整且类型合法', () => {
-    expect(adapterCapabilities.safeParse({}).success).toBe(false)
-    expect(
-      adapterCapabilities.safeParse({ ...NO_ADAPTER_CAPABILITIES, approval_requests: 'auto' })
-        .success,
-    ).toBe(false)
-    expect(
-      adapterCapabilities.safeParse({ ...NO_ADAPTER_CAPABILITIES, resume_session: 'true' }).success,
-    ).toBe(false)
-  })
-
-  test('适配器注册能力剥离未来新增键，保留已知字段', () => {
-    expect(adapterCapabilities.parse({ ...NO_ADAPTER_CAPABILITIES, future_feature: true })).toEqual(
-      NO_ADAPTER_CAPABILITIES,
-    )
   })
 })
 
@@ -198,42 +86,6 @@ describe('响应体', () => {
       createTaskData.safeParse({ task: { ...view, status: 'new' }, created: true }).success,
     ).toBe(false)
   })
-  test('acquire：无任务时为 null；有任务时带租约', () => {
-    expect(acquireLeaseData.safeParse({ lease: null }).success).toBe(true)
-    const lease = {
-      lease_id: 'l1',
-      lease_token: token,
-      task_id: 't_1',
-      workspace: 'ws/global',
-      contract,
-      deliverable: null,
-      claim: null,
-      attempt: 1,
-      ttl_s: 60,
-      expires_at: ts,
-    }
-    expect(acquireLeaseData.safeParse({ lease }).success).toBe(true)
-    expect(acquireLeaseData.safeParse({ lease: { ...lease, attempt: 0 } }).success).toBe(false)
-    const recovery = { previous_end: { attempt: 1, reason: 'lease_expired' as const }, prs: [] }
-    expect(acquireLeaseData.parse({ lease: { ...lease, recovery } }).lease?.recovery).toEqual(
-      recovery,
-    )
-    // 恢复提示的未来字段或结束原因不能让已分配的租约在旧节点上解析失败。
-    for (const future of [
-      { ...recovery, future_field: true },
-      { ...recovery, previous_end: { attempt: 1, reason: 'future_end_reason' } },
-    ]) {
-      const parsed = acquireLeaseData.parse({ lease: { ...lease, recovery: future } }).lease
-      expect(parsed?.lease_id).toBe(lease.lease_id)
-      expect(parsed?.recovery).toBeUndefined()
-    }
-  })
-  test('renew', () => {
-    expect(
-      renewLeaseData.safeParse({ lease_id: 'l1', expires_at: ts, cancel_requested: true }).success,
-    ).toBe(true)
-    expect(renewLeaseData.safeParse({ lease_id: 'l1', expires_at: ts }).success).toBe(false)
-  })
   test('错误体与 toJsonDocument 的失败形态一致', () => {
     const doc = toJsonDocument(fail('failure', 'unauthorized', '缺少 token'))
     expect(errorBody.safeParse(doc).success).toBe(true)
@@ -244,7 +96,6 @@ describe('响应体', () => {
   test('错误码映射到 HTTP 状态', () => {
     expect(PROTOCOL_ERRORS.unauthorized.status).toBe(401)
     expect(PROTOCOL_ERRORS.invalid_transition.status).toBe(409)
-    expect(PROTOCOL_ERRORS.lease_expired.status).toBe(409)
   })
   test('角色领取的错误码（add-role-claims D17）：十一个登记了 HTTP 状态，credential_missing 只在本机产生', () => {
     const added = Object.fromEntries(
@@ -379,11 +230,9 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/tasks/:id/report',
       'GET /v1/inbox',
       'POST /v1/inbox/:id/act',
-      'POST /v1/policy/check',
       'GET /v1/health',
       'GET /v1/hub/status',
       'POST /v1/hub/rebuild',
-      'POST /v1/hub/tokens',
       'GET /v1/hub/tokens',
       'POST /v1/hub/tokens/:id/revoke',
       'POST /v1/workspaces',
@@ -415,17 +264,14 @@ describe('端点清单与 JSON Schema 导出', () => {
       'POST /v1/ui/login-code',
       'POST /v1/telegram/link-code',
       'POST /v1/telegram/unlink',
-      'POST /v1/tasks',
       'POST /v1/delivery-tasks',
       'GET /v1/tasks',
       'GET /v1/tasks/:id',
       'GET /v1/events/:id',
       'POST /v1/kb/search',
       'POST /v1/kb/get',
-      'POST /v1/kb/query',
       'POST /v1/kb/research',
       'POST /v1/tasks/:id/cancel',
-      'POST /v1/tasks/:id/unsubscribe',
       'POST /v1/tasks/:id/retry',
       'POST /v1/tasks/:id/reply',
       'POST /v1/tasks/:id/claim',
@@ -436,13 +282,6 @@ describe('端点清单与 JSON Schema 导出', () => {
       'GET /v1/events',
       'POST /v1/mcp',
       'GET /v1/mcp',
-      'POST /v1/nodes',
-      'GET /v1/nodes',
-      'POST /v1/nodes/:id/isolation-notices',
-      'POST /v1/leases',
-      'POST /v1/leases/:id/renew',
-      'POST /v1/leases/:id/complete',
-      'POST /v1/leases/:id/ack-reply',
       'POST /v1/data/:source',
       'GET /v1/data/:source',
       'GET /v1/sources',
@@ -500,14 +339,11 @@ describe('端点清单与 JSON Schema 导出', () => {
   test('schemas/ 下包含 tasks、events、protocol、config', () => {
     const files = Object.keys(jsonSchemas())
     for (const f of [
-      'tasks/contract.schema.json',
-      'tasks/result.schema.json',
+      'tasks/task.schema.json',
       'events/event.schema.json',
       'events/task.created.schema.json',
       'protocol/error.schema.json',
-      'protocol/leases-complete.request.schema.json',
       'config/hub.schema.json',
-      'config/node.schema.json',
       'config/principal.schema.json',
     ]) {
       expect(files).toContain(f)
@@ -526,9 +362,12 @@ describe('端点清单与 JSON Schema 导出', () => {
     }
   })
 
-  test('合同 schema 用输入形态：带默认值的字段不是必填', () => {
-    const s = jsonSchemas()['tasks/contract.schema.json'] as { required: string[] }
-    expect(s.required.sort()).toEqual(['executor', 'goal', 'role', 'workspace'])
+  test('任务视图里的合同只有真正必填的字段', () => {
+    const view = jsonSchemas()['tasks/task.schema.json'] as {
+      properties: { contract: { required: string[] } }
+    }
+    const s = view.properties.contract
+    expect(s.required.sort()).toEqual(['deliverable', 'goal', 'kind', 'owner', 'workspace'])
   })
 })
 
@@ -541,25 +380,15 @@ describe('守护进程配置', () => {
     return home
   }
 
-  test('文件不存在或为空时取默认值', async () => {
-    const home = setup({ 'node.yaml': '' })
+  test('文件不存在时取默认值', async () => {
+    const home = setup({})
     expect(await loadHubConfig(home)).toEqual({
       ok: true,
       data: {
         port: 7477,
         heartbeat_interval_s: 300,
-        lease_ttl_s: 60,
-        lease_wait_max_s: 30,
         backup_keep: 14,
         backup_at: '03:30',
-      },
-    })
-    expect(await loadNodeConfig(home)).toEqual({
-      ok: true,
-      data: {
-        capabilities: [],
-        concurrency: 1,
-        isolation: { enforce: false, extra_write: [], dissociate: false },
       },
     })
   })
@@ -567,29 +396,20 @@ describe('守护进程配置', () => {
   test('合法配置', async () => {
     const home = setup({
       'hub.yaml': 'port: 8000\nheartbeat_url: https://hc-ping.com/abc\nbackup_at: "23:05"\n',
-      'node.yaml':
-        'capabilities: [browser, "repo:/x/y"]\nconcurrency: 2\nhub_url: http://127.0.0.1:8000/\n',
     })
     const hub = await loadHubConfig(home)
-    const node = await loadNodeConfig(home)
     expect(hub.ok && hub.data.port).toBe(8000)
-    expect(node.ok && node.data.concurrency).toBe(2)
-    if (hub.ok && node.ok) {
-      expect(resolveHubUrl(hub.data, node.data)).toBe('http://127.0.0.1:8000')
-      expect(resolveHubUrl(hub.data)).toBe('http://127.0.0.1:8000')
-    }
+    expect(hub.ok && resolveHubUrl(hub.data)).toBe('http://127.0.0.1:8000')
   })
 
   test.each([
     ['hub.yaml', 'port: 70000\n', 'port'],
     ['hub.yaml', 'backup_at: "3:30"\n', 'backup_at'],
     ['hub.yaml', 'heartbeat_url: ftp://x\n', 'heartbeat_url'],
-    ['hub.yaml', 'lease_tll_s: 30\n', ''],
-    ['node.yaml', 'capabilities: [Browser]\n', 'capabilities.0'],
-    ['node.yaml', 'concurrency: 0\n', 'concurrency'],
+    ['hub.yaml', 'backup_kep: 3\n', ''],
   ])('非法 %s：%s 错误带字段路径', async (file, content, field) => {
     const home = setup({ [file]: content })
-    const r = file === 'hub.yaml' ? await loadHubConfig(home) : await loadNodeConfig(home)
+    const r = await loadHubConfig(home)
     expect(r.ok).toBe(false)
     if (!r.ok) {
       expect(r.error.code).toBe('invalid_config')
@@ -599,32 +419,18 @@ describe('守护进程配置', () => {
     }
   })
 
-  test('node.yaml 写了已删除的 reserved：报错写明文件、字段和怎么改', async () => {
-    const r = await loadNodeConfig(
-      setup({ 'node.yaml': 'reserved: { supervisor: 1, reply: 1 }\n' }),
-    )
-    expect(r.ok).toBe(false)
-    if (r.ok) return
-    expect(r.error.code).toBe('invalid_config')
-    expect(r.error.message).toContain('config/node.yaml')
-    expect(r.error.message).toContain('不认识的设置项 reserved，请删掉或改对名字')
-    expect(r.error.message).toContain('这里能写的设置项：')
-    for (const key of ['capabilities', 'concurrency', 'hub_url', 'isolation']) {
-      expect(r.error.message).toContain(key)
-    }
+  test('不认识的字段：报错写明是哪一个，列出能写的设置项', async () => {
+    const hub = await loadHubConfig(setup({ 'hub.yaml': 'backup_kep: 3\n' }))
+    if (hub.ok) throw new Error('应当报错')
+    expect(hub.error.message).toContain('不认识的设置项 backup_kep，请删掉或改对名字')
+    expect(hub.error.message).toContain('backup_keep')
   })
 
-  test('不认识的字段按所在层列出能写的设置项，照着写就行，字段名不重复；两份配置同一套说法', async () => {
-    const nested = await loadNodeConfig(setup({ 'node.yaml': 'isolation:\n  enforced: true\n' }))
-    if (nested.ok) throw new Error('应当报错')
-    expect(nested.error.message).toContain(
-      '字段 isolation：有不认识的设置项 enforced，请删掉或改对名字；这里能写的设置项：enforce、extra_write、dissociate',
+  test('以前给执行节点用的两项还写着：照常启动，读到了也不用', async () => {
+    const hub = await loadHubConfig(
+      setup({ 'hub.yaml': 'port: 8000\nlease_ttl_s: 60\nlease_wait_max_s: 30\n' }),
     )
-    expect(nested.error.message.match(/enforced/g)).toHaveLength(1)
-    const hub = await loadHubConfig(setup({ 'hub.yaml': 'lease_tll_s: 30\n' }))
-    if (hub.ok) throw new Error('应当报错')
-    expect(hub.error.message).toContain('不认识的设置项 lease_tll_s，请删掉或改对名字')
-    expect(hub.error.message).toContain('lease_ttl_s')
+    expect(hub.ok && hub.data.port).toBe(8000)
   })
 
   test('YAML 语法错误', async () => {

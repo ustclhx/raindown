@@ -715,12 +715,11 @@ describe('本人直接写（kb write / kb remove）', () => {
 // ---------- 只有本人能批 ----------
 
 describe('只有本人能批知识差异与技能', () => {
-  test('角色、人带的助手、能读外部内容的角色、开了全部能力的角色、派工令牌、降级身份、本机未绑定会话都被拒；本人用同一载荷成功', async () => {
+  test('角色、人带的助手、能读外部内容的角色、开了全部能力的角色、降级身份、本机未绑定会话都被拒；本人用同一载荷成功', async () => {
     const e = await setup()
     const { id, fp } = await existingNorm(e)
     const payload = { fingerprint: fp }
     const before = await brainState(e)
-    const lease = await e.managedLease()
     const got: Record<string, [number | string, string | undefined]> = {}
     for (const [name, n] of [
       ['角色', CURATOR],
@@ -733,8 +732,6 @@ describe('只有本人能批知识差异与技能', () => {
       const rj = await e.roleCall(n, 'POST', `/v1/suggestions/${id}/reject`, {})
       got[`${name}驳回`] = [rj.status, rj.body.error?.code]
     }
-    const task = await approveKb(e, id, payload, { Authorization: `Bearer ${lease.token}` })
-    got.派工令牌 = [task.status, task.body.error?.code]
     const degraded = await approveKb(e, id, payload, e.as('claude'))
     got.降级身份 = [degraded.status, degraded.body.error?.code]
     const local = await suggestionApproveOp.run(
@@ -756,7 +753,6 @@ describe('只有本人能批知识差异与技能', () => {
       能读外部内容的角色驳回: [403, 'forbidden'],
       两种能力都开的角色: [403, 'forbidden'],
       两种能力都开的角色驳回: [403, 'forbidden'],
-      派工令牌: [403, 'forbidden'],
       降级身份: [403, 'user_only'],
       本机未绑定会话: ['op', 'user_only'],
       本机命令行驳回: ['op', 'user_only'],

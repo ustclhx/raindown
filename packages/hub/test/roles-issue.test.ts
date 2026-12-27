@@ -631,23 +631,6 @@ describe('登记表与角色接口的自由文本（D3）', () => {
       expect(plain.error.message).not.toContain('已被遮蔽')
     }
   })
-
-  test('普通令牌（hub token issue）的备注同样处理', async () => {
-    withPlaceholder()
-    const home = await seeded()
-    const leaked = fakeRoleSecret()
-    const { tokens } = await service(home)
-    const a = must(await tokens.issue({ actor: 'node:mini', note: '周报工具标记' }))
-    const b = must(await tokens.issue({ actor: 'node:mini', note: leaked }))
-    const c = must(await tokens.issue({ actor: 'node:mini', note: '机房那台' }))
-    const expected = ['占位', '[REDACTED:raindown-role-credential]', '机房那台']
-    expect([a, b, c].map((x) => x.token.note)).toEqual(expected)
-    expect(registryRecords(home).map((r) => r.note)).toEqual(expected)
-    expect(tokens.list().map((x) => x.note)).toEqual(expected)
-    const { tokens: restarted } = await service(home)
-    expect(restarted.list().map((x) => x.note)).toEqual(expected)
-    expect(registryText(home)).not.toContain(leaked)
-  })
 })
 
 describe('签发与类别依据共用同一条写入队列（D2、D3）', () => {

@@ -153,12 +153,6 @@ describe('角色凭据认证（D4）', () => {
       403,
       'role_mismatch',
     ])
-    const issued = await call('/v1/hub/tokens', { body: { actor: 'node:n1' } })
-    const node = (issued.body.data as { secret: string }).secret
-    expect(code(await call('/v1/binding', { token: node, expect: 'helper' }))).toEqual([
-      403,
-      'role_mismatch',
-    ])
     // 身份头先于预期角色头。
     expect(
       code(await call('/v1/binding', { token: helper, actor: 'user', expect: 'bot' })),

@@ -13,7 +13,6 @@ const TODAY = '2026-12-23'
 const registry = (over: Partial<PatrolRegistry> = {}): PatrolRegistry => ({
   deliverables: new Set(['pull-request', 'article']),
   checkers: new Set(['commit_checks']),
-  policyActions: new Set(['kb.write']),
   today: TODAY,
   ...over,
 })
@@ -289,24 +288,21 @@ describe('八类各有只触发这一类的最小反例和合法对照', () => {
     expect(run(entry(['research/demo/r-0123456789ab']))).toEqual([])
   })
 
-  test('broken_link：规范里未登记的检查器、策略动作、交付约定各报一条；登记了的不报', () => {
+  test('broken_link：规范里未登记的检查器、交付约定各报一条；登记了的不报', () => {
     const out = run({
       'norms/a.md': doc(
         norm({ enforced_by: { checker: 'nope' }, deliverables: ['pull-request', 'ghost'] }),
       ),
-      'norms/b.md': doc(norm({ enforced_by: { policy: 'nope.act' } })),
     })
     expect(shape(out)).toEqual([
       ['broken_link', 'norms/a', 'checker:nope'],
       ['broken_link', 'norms/a', 'deliverable:ghost'],
-      ['broken_link', 'norms/b', 'policy:nope.act'],
     ])
     expect(
       run({
         'norms/a.md': doc(
           norm({ enforced_by: { checker: 'commit_checks' }, deliverables: ['pull-request'] }),
         ),
-        'norms/b.md': doc(norm({ enforced_by: { policy: 'kb.write' } })),
       }),
     ).toEqual([])
   })

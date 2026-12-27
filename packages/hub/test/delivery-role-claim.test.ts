@@ -6,9 +6,9 @@ import { deliveryEnv, type Env, LONG_ROLE, OTHER_WS, ROLES, WS } from './deliver
 import { writePrincipal } from './roles-fixtures.ts'
 
 /**
- * 角色领取、建任务与上报（add-role-claims 5.1–5.3、5.8）：delivery-tasks "建交付任务""建任务防重区分种类"
+ * 角色领取、建任务与上报（add-role-claims 5.1–5.3、5.8）：delivery-tasks "建交付任务""建任务防重"
  * "领取记录""上报必须指明领取""本人确认""签收与退回不给 agent""结果单记下谁交的"；worker-report 交付部分；
- * hub-daemon "只有用户能做的操作"。角色调用都经真实路由与角色凭据认证（凭据 1、4 是 helper，2 是 bot，3 是 bot2）。
+ * hub-daemon "只有本人能做的操作"。角色调用都经真实路由与角色凭据认证（凭据 1、4 是 helper，2 是 bot，3 是 bot2）。
  */
 
 const envs: Env[] = []
@@ -451,7 +451,7 @@ describe('上报与代交', () => {
     expect(e.store.seq()).toBe(seq)
   })
 
-  test('上报隐藏对照：看得到的成功；看不到的、托管的与不存在的经真实上报路由响应相同，账本不变', async () => {
+  test('上报隐藏对照：看得到的成功；看不到的与不存在的经真实上报路由响应相同，账本不变', async () => {
     const a = await setup()
     const b = await setup()
     const visible = await a.create()
@@ -459,16 +459,11 @@ describe('上报与代交', () => {
     expect((await report(a, 1, visible.id, sheet(c))).status).toBe(200)
     const hidden = await a.create({ workspace: OTHER_WS })
     const hc = await a.claim(hidden.id)
-    const managed = await a.managedLease()
     const seqs = [a.store.seq(), b.store.seq()]
     const inA = await report(a, 1, hidden.id, sheet(hc))
     const inB = await report(b, 1, hidden.id, sheet(hc))
     expect([inA.status, inA.body.error.code]).toEqual([404, 'not_found'])
     expect(inA.text).toBe(inB.text)
-    // 托管任务对角色同样是 not_found（与不存在同一个出口）。
-    const inManaged = await report(a, 1, managed.task.id, sheet(hc))
-    const inNone = await report(b, 1, managed.task.id, sheet(hc))
-    expect(inManaged.text).toBe(inNone.text)
     expect([a.store.seq(), b.store.seq()]).toEqual(seqs)
   })
 

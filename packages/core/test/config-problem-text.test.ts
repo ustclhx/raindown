@@ -9,9 +9,7 @@ import { NO_REGISTERED_SECRETS } from '../src/deliverables/secrets.ts'
 import { parseInboxConfig } from '../src/inbox/config.ts'
 import { parseOperationInput } from '../src/interface.ts'
 import { describeIssues } from '../src/ledger/issues.ts'
-import { loadPoliciesConfig } from '../src/policy/config.ts'
 import { checkPrincipalFile } from '../src/principals/load.ts'
-import { loadRoles } from '../src/roles.ts'
 import { checkSourceFile } from '../src/sources/load.ts'
 import {
   formatZodIssues,
@@ -20,8 +18,6 @@ import {
   problemsText,
   typeProblemText,
 } from '../src/validation-issue.ts'
-import { loadWorkspaces } from '../src/workspaces.ts'
-import { tempHome, writeText } from './helpers.ts'
 
 test('位置写成人话：序号从 1 数起，其余照原名', () => {
   expect(placeText('fields.0.type')).toBe('fields 第 1 项的 type')
@@ -54,7 +50,7 @@ describe('不认识的设置项：都列出这一层能写哪些，名单取自�
 
   test('inbox.yaml：顶层、嵌套、二选一的静默时段、分级规则', () => {
     expect(inbox('levls: []')).toBe(
-      '字段 levls：不认识的设置项，请删掉或改对名字；这里能写的设置项：levels、quiet_hours、decide、digest、snippet_max_chars',
+      '字段 levls：不认识的设置项，请删掉或改对名字；这里能写的设置项：levels、quiet_hours、decide、digest',
     )
     expect(inbox('digest: { tme: "08:30" }')).toContain('这里能写的设置项：time（使用默认值）')
     expect(inbox('quiet_hours: { strt: "03:00", end: "04:00" }')).toContain(
@@ -69,32 +65,6 @@ describe('不认识的设置项：都列出这一层能写哪些，名单取自�
     expect(inbox('digest: { time: "33:88" }')).toBe(
       '字段 digest.time：时间应写成 HH:MM，例如 08:30（使用默认值）',
     )
-  })
-
-  test('policies.yaml、执行配置、项目', async () => {
-    const home = tempHome('raindown-unknown-keys-')
-    writeText(
-      join(home, 'config/policies.yaml'),
-      '- { scope: "*", action: git.push, level: auto, scop: x }\n',
-    )
-    writeText(
-      join(home, 'config/roles/a.yaml'),
-      'name: a\nexecutor: fake\nprompt: 测试\npromt: x\n',
-    )
-    writeText(
-      join(home, 'config/workspaces/demo.yaml'),
-      'id: demo\nname: n\ndescription: d\nkind: function\ngithub: { wach: true }\n',
-    )
-    const policies = await loadPoliciesConfig(home)
-    const roles = await loadRoles(home)
-    const workspaces = await loadWorkspaces(home)
-    if (!policies.ok || !roles.ok || !workspaces.ok) throw new Error('应当能逐条报告')
-    const text = (issues: readonly Parameters<typeof issueText>[0][]) =>
-      issues.map(issueText).join('\n')
-    expect(text(policies.data.errors)).toMatch(/字段 scop：不认识.*能写的设置项：.*scope.*action/)
-    expect(roles.data.errors[0]?.code).toBe('invalid_field')
-    expect(text(roles.data.errors)).toMatch(/设置项 promt，.*能写的设置项：name、executor、kind/)
-    expect(text(workspaces.data.issues)).toMatch(/字段 github：.* wach，.*能写的设置项：watch/)
   })
 
   test('交付约定、角色（按规则种类）、数据源', () => {

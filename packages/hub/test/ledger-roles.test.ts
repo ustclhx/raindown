@@ -17,7 +17,6 @@ import {
   createDelivery,
   deliveryContractOf,
   deliveryDrafts,
-  drafts,
   must,
   pinnedGeneral,
   submissionIdOf,
@@ -106,9 +105,9 @@ function writes(store: LedgerStore, events: EventInput[], actors: string[], at?:
 
 /** 增量投影等于清空重建后的投影。 */
 function expectReplayEqual(store: LedgerStore) {
-  const incremental = store.snapshot({ includeSoft: false })
+  const incremental = store.snapshot()
   must(store.rebuild())
-  expect(store.snapshot({ includeSoft: false })).toEqual(incremental)
+  expect(store.snapshot()).toEqual(incremental)
 }
 
 /** 合法历史后直接置入一条事件（绕过写入校验）：重建必须失败，序号与原投影不变。 */
@@ -875,7 +874,7 @@ describe('换手（D11）', () => {
     )
   })
 
-  test('只有使用者能换手；已结束的任务不能换手；托管任务不收换手', async () => {
+  test('只有使用者能换手；已结束的任务不能换手', async () => {
     const { store } = await ledger()
     roleClaimed(store)
     rejects(store, [handedOff('t_d', fromRole())], [RA], 'actor_mismatch')
@@ -885,14 +884,6 @@ describe('换手（D11）', () => {
       [handedOff('t_d', fromRole({ from_claim_id: null }))],
       ['user'],
       'invalid_transition',
-    )
-    must(store.append(drafts('t_m')['task.created'], { actor: 'user' }))
-    rejects(store, [{ ...handedOff('t_m', fromRole()) }], ['user'], 'wrong_task_kind')
-    rejects(
-      store,
-      [ev('t_m', 'task.claim_expired', { claim_id: claimIdOf(1), due_at: DUE })],
-      ['hub'],
-      'wrong_task_kind',
     )
   })
 
@@ -1105,47 +1096,6 @@ describe('持有规则在应用之后核对（D17）', () => {
       { type: 'task.unblocked', actor: RA, payload: d['task.unblocked'].payload },
     )
   })
-})
-
-describe('托管合同不带 assignee 与 trial（D9、D13）', () => {
-  test('托管任务掉线前的卡住原因不能是领取到期', async () => {
-    const d = drafts('t_m')
-    const prepare = (s: LedgerStore) => {
-      writes(s, [d['task.created']], ['user'])
-      writes(s, [d['task.started'], d['lease.granted']], ['hub', 'hub'])
-    }
-    const { store } = await ledger()
-    prepare(store)
-    const payload = { reason: 'node_lost', prior_reason: 'claim_expired', message: '节点掉线' }
-    const bad = ev('t_m', 'task.blocked', payload)
-    rejects(store, [bad], ['hub'], 'invalid_transition')
-    await injectRejected(prepare, { type: bad.type, task_id: 't_m', actor: 'hub', payload })
-    writes(store, [ev('t_m', 'task.blocked', { ...payload, prior_reason: 'question' })], ['hub'])
-    expectReplayEqual(store)
-  })
-
-  const managedCreated = (extra: Record<string, unknown>) => {
-    const d = drafts('t_m')['task.created']
-    return {
-      ...d,
-      payload: { contract: { ...d.payload.contract, ...extra } },
-    } as EventInput
-  }
-  for (const [name, extra] of [
-    ['assignee', { assignee: ROLE }],
-    ['trial', { trial: { run_id: 'tr-0123456789ab', part: 'main' } }],
-  ] as const) {
-    test(`带 ${name}：写入被拒，重建同样拒绝且原投影保留`, async () => {
-      const { store } = await ledger()
-      rejects(store, [managedCreated(extra)], ['user'], 'invalid_event')
-      await injectRejected(() => {}, {
-        type: 'task.created',
-        task_id: 't_m',
-        actor: 'user',
-        payload: (managedCreated(extra) as { payload: unknown }).payload,
-      })
-    })
-  }
 })
 
 // ---------- 试单（D13） ----------
@@ -1534,17 +1484,18 @@ describe('试单（D13）', () => {
     expect(store.getTask(MAIN)?.status).toBe('verifying')
   })
 
-  test('试单结束丢弃待送达的回复，重建一致', async () => {
+  test('回复过的试单结束：回复照旧留着，重建一致', async () => {
     const { store } = await ledger()
     play(store, legalRound().slice(0, 2))
     writes(store, [deliveryDrafts(MAIN)['task.blocked:question']], [RA])
     writes(store, [deliveryDrafts(MAIN)['task.replied']], ['user'])
-    expect(store.pendingReply(MAIN)).not.toBeNull()
+    const replies = store.taskReplies(MAIN)
+    expect(replies).toHaveLength(1)
     play(store, [finished('main', false, 'superseded'), finished('decoy', false, 'superseded')])
     expect(store.getTask(MAIN)?.status).toBe('cancelled')
-    expect(store.pendingReply(MAIN)).toBeNull()
+    expect(store.taskReplies(MAIN)).toEqual(replies)
     expectReplayEqual(store)
-    expect(store.pendingReply(MAIN)).toBeNull()
+    expect(store.taskReplies(MAIN)).toEqual(replies)
   })
 
   test('观察：没有有效领取、已结束、普通任务上都被拒', async () => {

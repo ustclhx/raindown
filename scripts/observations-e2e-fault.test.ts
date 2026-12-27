@@ -198,7 +198,7 @@ describe('验收 2：同一故障 100 次 = 1 张，跨重启', () => {
       count(ev3, (e) => e.type === 'observation.crossed' && e.payload.outcome === 'attached'),
       new Set(ev3.filter((e) => e.type === 'observation.crossed').map((e) => e.payload.task)).size,
     ]).toEqual([1, 1, 1, 1])
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
     await waitFor('第二条规则也已叫醒', () => w.rx.count('triage-bot') >= 2 || undefined)
     await w.stop()
     expect(w.rx.count('triage-bot')).toBe(2)
@@ -326,7 +326,7 @@ describe('验收 3：伪造的内部来源改不了来源', () => {
     // 正向对照：外读角色 fr 领取成功。
     const claimed = await w.api('POST', `/v1/tasks/${taskId}/claim`, {}, fr.token)
     expect([claimed.status, claimed.body?.data?.claimed]).toEqual([200, true])
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
     await w.stop()
   }, 120_000)
 })

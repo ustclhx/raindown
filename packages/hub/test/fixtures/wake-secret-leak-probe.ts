@@ -48,8 +48,6 @@ try {
     })
     const report = await runDoctor(home, 'RAINDOWN_HOME', {
       launchAgentsDir: join(home, 'LaunchAgents'),
-      userHome: home,
-      inspectClaudeSdk: async () => null,
       hubStatus: () => client.status(),
     })
     const doctor = JSON.stringify(report)

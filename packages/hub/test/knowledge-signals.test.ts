@@ -6,9 +6,10 @@ import {
   KB_NOT_FOUND_NOTE,
   KB_SIMILAR_NOTE,
   KNOWLEDGE_SIGNALS_MAX,
+  kbReaderOfRole,
   knowledgeSnapshots,
   localDate,
-  policyVersion,
+  type Principal,
   raindownPaths,
 } from '@raindown/core'
 import { fixedOf, tallied } from '../../core/test/fixtures/outcome-events.ts'
@@ -101,8 +102,6 @@ async function setup(afterPrincipalRead?: () => Promise<void>) {
       ledger: e.store,
       evidence: () => ({ kind: 'automated', reads_external: false }),
       hasCredential: () => true,
-      policyVersion: () => policyVersion([]),
-      policyActions: () => new Set(),
       knowledge: knowledgeSnapshots(raindownPaths(e.home).brain),
       registeredSecrets: e.registeredSecrets,
       now: clock.peek,
@@ -313,15 +312,24 @@ describe('搜不到', () => {
   test('没有筛选又都没对上：不再看第二次；带筛选的、只对上日志的要再看一次', async () => {
     const e = await setup()
     const none = { results: [], note: KB_NOT_FOUND_NOTE }
+    const who: Principal = {
+      id: 'one',
+      name: '只进一个项目',
+      kind: 'automated',
+      owner: 'user',
+      workspaces: [WS],
+      can: [],
+      reads_external: false,
+      claim_minutes: 60,
+    }
     const missed = async (input: Record<string, unknown>, found: unknown = none) => {
       const before = e.of('kb.missed').length
       const query = `没人写过的事 ${JSON.stringify(input)}`
-      const who = { task: (await e.create()).id }
       const record = await missedOf(
         // 数据目录不存在：再看一次就会失败，记不下来。
         { home: join(e.home, 'gone'), ledger: e.store, at: T0 },
         who,
-        { kind: 'task', workspace: WS },
+        kbReaderOfRole(who),
         { query, limit: 5, includeJournal: true, ...input },
         found as never,
       )
@@ -344,27 +352,6 @@ describe('搜不到', () => {
     if (saved?.type !== 'kb.missed') throw new Error('没有记')
     expect(saved.payload.query).not.toContain(REGISTERED)
     expect([...saved.payload.query]).toHaveLength(200)
-  })
-
-  test('派工会话按绑定的任务记；规则主人自己建的任务上搜的，对它不是线索', async () => {
-    const e = await setup()
-    const { task, token } = await e.managedLease()
-    const r = await e.call(
-      'POST',
-      '/v1/kb/search',
-      { query: '派工时搜的' },
-      { Authorization: `Bearer ${token}` },
-    )
-    expect(r.status).toBe(200)
-    expect(e.of('kb.missed').map((x) => x.payload)).toEqual([
-      {
-        reader: `task:${task.id}`,
-        workspace: WS,
-        query: '派工时搜的',
-        day: localDate(new Date(T0)),
-      },
-    ])
-    expect((await e.fire())?.context).toEqual(['搜不到：「派工时搜的」'])
   })
 })
 

@@ -2,7 +2,6 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { reportOutcomeLine } from '../packages/core/src/reports/daily.ts'
 import {
   addRole,
-  controlDispatch,
   controlFakePrograms,
   inboxIdle,
   modelCounters,
@@ -110,7 +109,7 @@ describe('9.6 整天正常零打扰', () => {
       delivered: await deliveries(w),
       woken: w.rx.count('watcher'),
     }).toEqual({ tasks: 0, items: 0, pushed: 0, outcomes: 0, delivered: 0, woken: 0 })
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
 
     // O+1 08:30 那一批：只新增一份日报、一条计数、一条到期判定。
     const batchStart = await w.seq()
@@ -154,7 +153,7 @@ describe('9.6 整天正常零打扰', () => {
       delivered: await deliveries(w),
       woken: w.rx.count('watcher'),
     }).toEqual({ items: 0, delivered: 0, woken: 0 })
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
 
     // 正向对照：同一中枢、同一渠道、同一接收端——指给 watcher 的任务叫醒它一次；到时没人领，开一条条目、推送一次。
     const ctl = await w.seq()
@@ -180,10 +179,9 @@ describe('9.6 整天正常零打扰', () => {
     expect(
       (await w.events(ctl)).filter((e) => e.type === 'task.created').map((e) => e.task_id),
     ).toEqual([t.body.data.task.id])
-    // 两个假程序各被一张任务触发一次；派工一次。
+    // 两个假程序各被一张任务触发一次。
     await controlFakePrograms(w)
-    await controlDispatch(w)
-    expect(await modelCounters(w)).toEqual({ claude: 1, codex: 1, dispatch: 1 })
+    expect(modelCounters(w)).toEqual({ claude: 1, codex: 1 })
     await w.stop()
     await keepHome(w, {
       dir: '9.6-quiet',

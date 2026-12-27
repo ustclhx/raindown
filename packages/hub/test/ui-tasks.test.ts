@@ -9,24 +9,17 @@ import {
   deliveryQuestion,
   expectAnsweredVia,
   OTHER_WS,
+  QUESTION_OPTIONS,
   REGISTERED,
   WS,
 } from './delivery-fixtures.ts'
-import { drafts, must, sys } from './ledger-helpers.ts'
+import { must } from './ledger-helpers.ts'
 import { testToken } from './server-fixtures.ts'
-import {
-  boardCards,
-  fieldHtml,
-  formFields,
-  HOST,
-  ORIGIN,
-  type UiEnv,
-  uiEnv,
-} from './ui-fixtures.ts'
+import { boardCards, fieldHtml, HOST, ORIGIN, type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { visibleText } from './web-wording.ts'
 
 /**
- * 新建任务页、任务页与写入口（add-delivery-tasks 第 7B 节；task-board-web "新建任务页""任务页"
+ * 新建任务页、任务页与写入口（add-delivery-tasks 第 7B 节；task-board-web "新建任务页""任务详情页"
  * "交结果表单""网页上的签收与退回""网页的安全做法沿用现有规则"，delivery-tasks "换键原样再送审"的网页部分，
  * hub-daemon "冒用身份签收"的网页部分，deliverable-spec "带观察期的约定""首次初始化后直接建任务"，大小）。
  */
@@ -293,309 +286,57 @@ describe('任务页', () => {
       expect(a[1]).not.toContain('#')
   })
 
-  test('托管任务没卡住时任务页没有操作：显示合同、状态与派工；交付任务的写入口拒绝，回复说明没有卡住', async () => {
+  test('没有这张任务：404', async () => {
     const e = await setup()
-    const { task } = await e.managedLease()
-    const page = await e.get(`/ui/tasks/${task.id}`)
-    expect(page.status).toBe(200)
-    expect(page.html).toContain('data-kind="managed"')
-    expect(page.html).toContain('节点 n1')
-    expect(page.html).not.toContain('data-form=')
-    const before = e.eventCount()
-    for (const [action, code] of [
-      ['claim', 'wrong_task_kind'],
-      ['cancel', 'wrong_task_kind'],
-      ['reply', 'not_blocked'],
-      ['retry', 'lease_active'],
-    ] as const) {
-      const r = await e.post(`/ui/tasks/${task.id}/${action}`, { _text: '好' })
-      expect([action, r.status]).toEqual([action, 409])
-      expect(r.html).toContain(code)
-    }
-    expect(e.eventCount()).toBe(before)
     expect((await e.get('/ui/tasks/t-nope')).status).toBe(404)
   })
 
-  /** 一张卡住的托管任务；`ended` 表示执行器已退出、租约已释放。 */
-  async function managedBlocked(
-    reason: 'question' | 'awaiting_approval' | 'crashed' | 'other',
-    o: { ended?: boolean; question?: object } = {},
-  ) {
-    const e = await setup()
-    const { task, lease, nodes } = await e.managedLease()
-    const base = { lease_token: lease.lease_token }
-    const message = '节点报告：卡住了'
-    if (o.ended)
-      must(
-        nodes.complete(lease.lease_id, {
-          ...base,
-          outcome: 'blocked',
-          blocked_reason: reason,
-          tail: ['最后一行输出'],
-          message,
-        }),
-      )
-    else
-      must(
-        nodes.renew(lease.lease_id, {
-          ...base,
-          blocked: { reason, message, ...(o.question ? { question: o.question as never } : {}) },
-        }),
-      )
-    /** 看板上这张卡的分列，和"去处理"有没有落点。 */
-    const card = async () => {
-      const board = (await e.get('/ui/board')).html
-      const found = boardCards(board).find((c) => c.id === task.id)
-      return {
-        column: found?.column,
-        link: board.includes(`href="/ui/tasks/${task.id}#actions"`),
-        landing: (await e.get(`/ui/tasks/${task.id}`)).html.includes('id="actions"'),
-      }
-    }
-    return { e, task, lease, nodes, card }
-  }
-
-  test('托管任务执行器退出：看板归到等你，"去处理"落在回复与重试上；重试后重新派工、离开等你', async () => {
-    const { e, task, card } = await managedBlocked('crashed', { ended: true })
-    expect(await card()).toEqual({ column: 'waiting_you', link: true, landing: true })
-    const page = await e.get(`/ui/tasks/${task.id}`)
-    expect(page.html).toContain('最后一行输出')
-    expect(page.html).toContain('工具崩溃')
-    const stale = await e.post(`/ui/tasks/${task.id}/retry`, { _block: '0' })
-    expect(stale.status).toBe(409)
-    expect(e.store.getTask(task.id)?.status).toBe('blocked')
-    for (const form of ['reply', 'retry']) expect(page.html).toContain(`data-form="${form}"`)
-    expect(page.html).not.toContain('data-form="approve"')
-    expect(
-      (await e.post(`/ui/tasks/${task.id}/retry`, { _block: e.hidden(page.html, '_block') }))
-        .status,
-    ).toBe(303)
-    expect(e.store.getTask(task.id)?.status).toBe('queued')
-    expect(e.types(task.id)).toContain('task.requeued')
-    expect(await card()).toEqual({ column: 'todo', link: false, landing: false })
-  })
-
-  test('执行器还占着受阻的托管任务：能回复，不给会被拒的重试', async () => {
-    const { e, task, card } = await managedBlocked('other')
-    expect(await card()).toEqual({ column: 'waiting_you', link: true, landing: true })
-    const page = await e.get(`/ui/tasks/${task.id}`)
-    expect(page.html).toContain('data-form="reply"')
-    expect(page.html).not.toContain('data-form="retry"')
-    expect(page.html).not.toContain('回复或重试')
-    expect(
-      (await e.post(`/ui/tasks/${task.id}/retry`, { _block: e.hidden(page.html, '_block') })).html,
-    ).toContain('lease_active')
-    expect(
-      (
-        await e.post(`/ui/tasks/${task.id}/reply`, {
-          _block: e.hidden(page.html, '_block'),
-          _text: '继续',
-        })
-      ).status,
-    ).toBe(303)
-    expect(await card()).toMatchObject({ column: 'doing', landing: false })
-  })
-
-  test('托管任务提问：选项和自己写的回答都能提交；回复后离开等你，页面不再给操作', async () => {
-    const question = {
-      text: '用哪个分支？',
-      options: [
-        { label: '主分支', description: '直接改' },
-        { label: '新分支', description: '开新的' },
-      ],
-      recommended: '主分支',
-    }
-    const { e, task, card } = await managedBlocked('question', { question })
-    expect(await card()).toEqual({ column: 'waiting_you', link: true, landing: true })
-    const page = await e.get(`/ui/tasks/${task.id}`)
-    expect(page.html).toContain('value="新分支"')
-    // 执行器还占着这一轮：只能回复，不能重试。
-    expect(page.html).not.toContain('data-form="retry"')
-    expect(
-      (
-        await e.post(`/ui/tasks/${task.id}/reply`, {
-          _block: e.hidden(page.html, '_block'),
-          _option: '新分支',
-        })
-      ).status,
-    ).toBe(303)
-    expect(e.store.taskReplies(task.id)).toMatchObject([
-      { kind: 'text', text: '新分支', by: 'user' },
-    ])
-    expect(await card()).toEqual({ column: 'doing', link: false, landing: false })
-  })
-
-  test('托管任务等授权：能批准或驳回，各写一条本人的回复；别的写法不写事件', async () => {
-    for (const kind of ['approve', 'deny'] as const) {
-      const { e, task, card } = await managedBlocked('awaiting_approval')
-      expect(await card()).toEqual({ column: 'waiting_you', link: true, landing: true })
-      const page = await e.get(`/ui/tasks/${task.id}`)
-      for (const form of ['approve', 'deny']) expect(page.html).toContain(`data-form="${form}"`)
-      // 只有批准和驳回，没有第二个说"不"的地方。
-      expect(page.html).not.toContain('data-form="reply"')
-      const before = e.eventCount()
-      const wrong = await e.post(`/ui/tasks/${task.id}/reply`, {
-        _block: e.hidden(page.html, '_block'),
-        _kind: 'accept',
-      })
-      expect(wrong.status).toBeGreaterThanOrEqual(400)
-      expect(e.eventCount()).toBe(before)
-      expect(
-        (
-          await e.post(`/ui/tasks/${task.id}/reply`, {
-            _block: e.hidden(page.html, '_block'),
-            _kind: kind,
-          })
-        ).status,
-      ).toBe(303)
-      expect(e.store.taskReplies(task.id)).toMatchObject([{ kind, by: 'user' }])
-      expect(await card()).toMatchObject({ column: 'doing', landing: false })
-    }
-  })
-
-  test('托管任务等授权：任务页和全部提醒都能带理由驳回，理由可以不填；没交成的填回去', async () => {
-    for (const from of ['task', 'inbox'] as const)
-      for (const reason of ['先别动线上，换测试环境', '']) {
-        const { e, task } = await managedBlocked('awaiting_approval')
-        await e.reactor?.idle()
-        const item = e.store.listInboxItems({ state: 'open' }).find((i) => i.task_id === task.id)
-        const [page, action] =
-          from === 'task'
-            ? [`/ui/tasks/${task.id}`, `/ui/tasks/${task.id}/reply`]
-            : ['/ui/inbox', `/ui/items/${item?.id}/act`]
-        const { html } = await e.get(page)
-        const deny = /<form(?=[^>]*data-form="deny")[\s\S]*?<\/form>/.exec(html)?.[0] ?? ''
-        expect(deny).toContain(`action="${action}"`)
-        expect(deny).toContain('placeholder="驳回理由（可不填）"')
-        const fields = formFields(deny)
-        const name = from === 'task' ? '_text' : 'text'
-        expect(fields[name]).toBe('')
-        expect((await e.post(action, { ...fields, [name]: reason })).status).toBe(303)
-        const [reply, ...more] = e.store.taskReplies(task.id)
-        expect(more).toEqual([])
-        expect(reply).toMatchObject({ kind: 'deny', by: 'user' })
-        expect(reply?.text ?? '').toBe(reason)
-        if (from === 'inbox') expect((await e.get(page)).html).toContain('已驳回')
-        // 旧页面再交一次：不生效，写的理由还在。
-        const again = await e.post(action, { ...fields, [name]: '再说一句' })
-        expect(again.status).toBe(409)
-        expect(e.store.taskReplies(task.id)).toHaveLength(1)
-      }
-  })
-
-  test('任务已经取消或回复后，等节点确认期间日报不再算作等你，旧页面不能再批准', async () => {
+  test('任务取消或回复之后：日报不再算作等你，看板离开等你，旧页面不能再回复', async () => {
     for (const cancel of [true, false]) {
-      const { e, task, card } = await managedBlocked('awaiting_approval')
+      const e = await setup()
+      const { task } = await deliveryQuestion(e.e)
       const path = `/ui/tasks/${task.id}`
       const reports = createDailyReports({ ledger: e.store, clock: { now: Date.now } })
+      const column = async () =>
+        boardCards((await e.get('/ui/board')).html).find((c) => c.id === task.id)?.column
       const old = e.hidden((await e.get(path)).html, '_block')
-      expect((await reports.today()).waiting.questions).toBe(1)
-      if (cancel) must(e.tasks.cancelTask(task.id, { actor: 'user' }))
-      else
-        must(
-          e.tasks.replyTask(
-            task.id,
-            { block_seq: askedSeq(e.store.taskEvents(task.id)), kind: 'deny' },
-            { actor: 'user' },
-          ),
-        )
+      expect([await column(), (await reports.today()).waiting.questions]).toEqual([
+        'waiting_you',
+        1,
+      ])
+      if (cancel) must(e.tasks.cancelTask(task.id, { actor: 'user', caller: { kind: 'user' } }))
+      else expect((await e.post(`${path}/reply`, { _block: old, _text: '用 A' })).status).toBe(303)
       expect((await reports.today()).waiting.questions).toBe(0)
-      expect(await card()).toMatchObject({ column: 'doing', landing: false })
-      expect((await e.post(`${path}/reply`, { _block: old, _kind: 'approve' })).status).toBe(409)
-      expect(e.store.taskReplies(task.id).map((r) => r.kind)).toEqual(cancel ? [] : ['deny'])
+      expect(await column()).toBe(cancel ? 'done' : 'doing')
+      expect((await e.get(path)).html).not.toContain('data-form="reply"')
+      const before = e.eventCount()
+      expect((await e.post(`${path}/reply`, { _block: old, _text: '用 B' })).status).toBe(409)
+      expect(e.eventCount()).toBe(before)
     }
   })
-  test('执行器已退出时批准会带回复排队，原表单不能再次批准', async () => {
-    const { e, task } = await managedBlocked('awaiting_approval', { ended: true })
-    const path = `/ui/tasks/${task.id}`
-    const form = { _kind: 'approve', _block: e.hidden((await e.get(path)).html, '_block') }
-    expect((await e.post(`${path}/reply`, form)).status).toBe(303)
-    expect(e.store.getTask(task.id)?.status).toBe('queued')
-    expect(e.types(task.id)).toContain('task.requeued_with_reply')
-    await e.reactor?.idle()
-    const before = e.eventCount()
-    expect((await e.post(`${path}/reply`, form)).status).toBe(409)
-    expect(e.eventCount()).toBe(before)
-  })
 
-  test('旧窗口的批准不能用于下一次请求', async () => {
-    const { e, task, lease, nodes } = await managedBlocked('awaiting_approval')
-    const path = `/ui/tasks/${task.id}`
+  test('旧窗口的回答不能用于下一次提问', async () => {
+    const e = await setup()
+    const q = await deliveryQuestion(e.e)
+    const path = `/ui/tasks/${q.task.id}`
     const old = e.hidden((await e.get(path)).html, '_block')
-    must(
-      e.tasks.replyTask(
-        task.id,
-        { block_seq: askedSeq(e.store.taskEvents(task.id)), kind: 'deny' },
-        { actor: 'user' },
-      ),
-    )
-    const token = { lease_token: lease.lease_token }
-    const { reply } = must(nodes.renew(lease.lease_id, token))
-    if (!reply) throw new Error('没有收到驳回')
-    must(nodes.ackReply(lease.lease_id, { ...token, reply_id: reply.reply_id }))
-    must(
-      nodes.renew(lease.lease_id, {
-        ...token,
-        blocked: { reason: 'awaiting_approval', message: '另一项请求' },
-      }),
-    )
-    await e.reactor?.idle()
+    expect((await e.post(`${path}/reply`, { _block: old, _text: '用 A' })).status).toBe(303)
+    const again = await e.e.report(q.task.id, {
+      claim_id: q.claimId,
+      status: 'question',
+      summary: '还要定一件事',
+      question: '另一个问题？',
+      options: QUESTION_OPTIONS,
+      recommended: 'A',
+    })
+    expect(again.body.ok).toBe(true)
     const before = e.eventCount()
-    for (const form of [{ _kind: 'approve', _block: old }, { _kind: 'approve' }]) {
+    for (const form of [{ _text: '用 B', _block: old }, { _text: '用 B' }]) {
       const r = await e.post(`${path}/reply`, form)
       expect(r.status).toBe(409)
-      expect(r.html).toContain('另一项请求')
+      expect(r.html).toContain('另一个问题？')
     }
     expect(e.eventCount()).toBe(before)
-  })
-
-  test('托管审查任务页显示审查结论与对应提交，不提供合并操作', async () => {
-    const e = await setup()
-    const { task } = e.must(
-      await e.tasks.createTask(
-        {
-          goal: '审查',
-          workspace: WS,
-          role: 'pr-reviewer',
-          executor: 'claude-sdk',
-          inputs: { review: { pr: 'https://github.com/acme/demo/pull/7' } },
-        },
-        { actor: 'user' },
-      ),
-    )
-    const d = drafts(task.id, { ws: WS })
-    const sha = 'b'.repeat(40)
-    e.must(
-      e.store.appendMany(
-        [
-          d['task.started'],
-          d['lease.granted'],
-          {
-            ...d['task.done'],
-            payload: {
-              result: {
-                summary: '已完成',
-                executor: 'claude-sdk',
-                node_id: 'n1',
-                review: {
-                  verdict: 'approve',
-                  reviewed_sha: sha,
-                  blocking: [],
-                  notes: '留意 <说明>',
-                },
-              },
-            },
-          },
-        ],
-        sys,
-      ),
-    )
-    const page = await e.get(`/ui/tasks/${task.id}`)
-    expect(page.status).toBe(200)
-    expect(page.html).toContain('审查通过')
-    expect(page.html).toContain(sha)
-    expect(page.html).toContain('留意 &lt;说明&gt;')
-    expect(page.html).not.toContain('data-form=')
   })
 
   test('动态文字转义并先遮蔽登记值（含写入之后才登记的值）', async () => {

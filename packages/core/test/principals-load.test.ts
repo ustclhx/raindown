@@ -323,17 +323,9 @@ describe('写入（2.2）', () => {
 })
 
 describe('体检（2.8）', () => {
-  test('逐个加载角色文件报告问题；执行配置与角色同名不报冲突；执行配置名 role: 开头提示改名', async () => {
+  test('逐个加载角色文件报告问题', async () => {
     write('dev', stringify(VALID))
     write('broken', stringify({ ...VALID, extra: 1 }))
-    writeFileSync(
-      join(home, 'config', 'roles', 'dev.yaml'),
-      'name: dev\nexecutor: fake\nprompt: 测试\n',
-    )
-    writeFileSync(
-      join(home, 'config', 'roles', 'role:dev.yaml'),
-      'name: role:dev\nexecutor: fake\nprompt: 测试\n',
-    )
     const report = await runDoctor(home, 'RAINDOWN_HOME', doctorOptions(home))
     const checks = (report.ok ? report.data : (report.error.details as DoctorReport)).checks
     expect(checks.find((c) => c.id === 'principal.dev')).toMatchObject({ ok: true })
@@ -341,8 +333,6 @@ describe('体检（2.8）', () => {
     expect(broken).toMatchObject({ ok: false })
     expect(broken?.message).toContain('config/principals/broken.yaml')
     expect(broken?.message).toContain('extra')
-    expect(checks.some((c) => !c.ok && /冲突|同名/.test(c.message))).toBe(false)
-    expect(checks.some((c) => c.message.includes('执行配置名不能以 role: 开头，请改名'))).toBe(true)
   })
 })
 

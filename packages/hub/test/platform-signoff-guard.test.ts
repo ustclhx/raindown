@@ -84,7 +84,7 @@ describe('题面只在一处算', () => {
 
 describe('平台签收只有一个写入口', () => {
   test('源码里没有第二处', () => {
-    const found = ['core', 'hub', 'node', 'cli', 'mcp']
+    const found = ['core', 'hub', 'cli', 'mcp']
       .flatMap((p) =>
         readdirSync(join(ROOT, p, 'src'), { recursive: true, encoding: 'utf8' })
           .filter((f) => /\.tsx?$/.test(f))

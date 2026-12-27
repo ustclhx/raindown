@@ -263,7 +263,7 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
     }
     // 换库会移走备份之后的事件，先检查一次。
     expect(await noSecrets()).toBe(true)
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
     restoreBackup(w, backup.file)
     w.now += MIN
     await w.start({ backup: false })
@@ -329,7 +329,7 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
       (await create(old.token)).status,
       (await claim(w, openTask.id, old.token)).status,
     ]).toEqual([201, 401, 401])
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
     await w.stop()
     expect(await noSecrets()).toBe(true)
   }, 300_000)

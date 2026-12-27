@@ -100,7 +100,6 @@ describe('截止时间', () => {
     t.set('13:20')
     const answered = await t.e.post(`/v1/tasks/${id}/reply`, {
       block_seq: askedSeq(t.e.store.taskEvents(id)),
-      kind: 'text',
       text: 'A',
     })
     expect(answered.status).toBe(200)
@@ -141,7 +140,6 @@ describe('截止时间', () => {
       (
         await t.e.post(`/v1/tasks/${id}/reply`, {
           block_seq: askedSeq(t.e.store.taskEvents(id)),
-          kind: 'text',
           text: '在共享盘',
         })
       ).status,

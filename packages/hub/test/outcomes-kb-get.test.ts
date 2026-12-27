@@ -33,7 +33,6 @@ import { roleSecret } from './roles-fixtures.ts'
 const DECISION = 'internal/decisions/faster-home'
 const NOTE = 'internal/notes/cache-note'
 const TOKEN = roleSecret(2)
-const TASK = 'fls_outcomes-task'
 
 // 运行时拼出来的标记值：提交号（40 位十六进制）、旧标题。
 const COMMIT_MARK = ['feed', 'face'].join('').repeat(5)
@@ -90,12 +89,6 @@ function appFor(store: LedgerStore) {
       active: (id: string) => (id === roleIdentity.id ? roleIdentity : null),
     } as unknown as HubTokenStore,
     principals: async () => ok(principal()),
-    taskTokens: {
-      authenticate: (t: string) =>
-        t === TASK
-          ? { actor: 'dev', task_id: 't1', workspace: 'ws/demo', lease_id: 'l1', attempt: 1 }
-          : null,
-    },
     mount: [{ path: '/', app: createKbRoutes({ home, ledger: store }) }],
   })
 }
@@ -145,7 +138,7 @@ afterAll(() => {
 })
 
 describe('换了工具的会话读决策', () => {
-  test('角色与派工会话都看到成效：结论、判定日、那一句人话；没有提交号、序号、摘要和旧标题', async () => {
+  test('角色看到成效：结论、判定日、那一句人话；没有提交号、序号、摘要和旧标题', async () => {
     workspaces = ['ws/demo', 'ws/global']
     const store = await ledger()
     seedMissed(store)
@@ -158,33 +151,31 @@ describe('换了工具的会话读决策', () => {
     )
     // 阳性对照：模板本身就是规格里的那句话。
     expect(sentence).toBe('未达标：实测 3.0%（100 次里 3 次），目标不超过 2%。')
-    for (const token of [TOKEN, TASK]) {
-      const r = await getDecision(app, token)
-      expect(r.status).toBe(200)
-      const outcomes = dataOf(r.text).outcomes as Record<string, unknown>[]
-      expect(outcomes).toEqual([
-        {
-          id: 'oc-0123456789ab',
-          state: 'judged',
-          verdict: 'missed',
-          judge_on: '2026-12-23',
-          late: false,
-          sentence,
-        },
-      ])
-      const shown = JSON.stringify(outcomes)
-      for (const secret of [
-        COMMIT_MARK,
-        OLD_TITLE,
-        SOURCE_MARK,
-        measureDigest(FAIL_RATE, '2026-12-23'),
-        'c'.repeat(64),
-      ]) {
-        expect(shown).not.toContain(secret)
-      }
-      // 原来的条目内容原样还在。
-      expect(dataOf(r.text).id).toBe(DECISION)
+    const r = await getDecision(app, TOKEN)
+    expect(r.status).toBe(200)
+    const outcomes = dataOf(r.text).outcomes as Record<string, unknown>[]
+    expect(outcomes).toEqual([
+      {
+        id: 'oc-0123456789ab',
+        state: 'judged',
+        verdict: 'missed',
+        judge_on: '2026-12-23',
+        late: false,
+        sentence,
+      },
+    ])
+    const shown = JSON.stringify(outcomes)
+    for (const secret of [
+      COMMIT_MARK,
+      OLD_TITLE,
+      SOURCE_MARK,
+      measureDigest(FAIL_RATE, '2026-12-23'),
+      'c'.repeat(64),
+    ]) {
+      expect(shown).not.toContain(secret)
     }
+    // 原来的条目内容原样还在。
+    expect(dataOf(r.text).id).toBe(DECISION)
   })
 
   test('在测的一份排在前面，已判的只带最近 3 份（按判定先后）', async () => {
@@ -326,7 +317,7 @@ describe('谁能看', () => {
 })
 
 describe('只加在可信的决策上', () => {
-  test('不是决策的条目、外部调研、检索与字段查询都不带成效', async () => {
+  test('不是决策的条目、外部调研、检索都不带成效', async () => {
     workspaces = ['ws/demo', 'ws/global']
     const store = await ledger()
     seedMissed(store)
@@ -341,17 +332,12 @@ describe('只加在可信的决策上', () => {
     // 外部调研：没资格的角色得到与不存在相同的 404，也不带成效。
     const research = await getDecision(app, TOKEN, 'research/demo/r-0123456789ab')
     expect(research.text).not.toContain('outcomes')
-    // 检索与字段查询：阳性对照是这条决策能被找到。
-    for (const [path, body] of [
-      ['/v1/kb/search', { query: '首页加缓存' }],
-      ['/v1/kb/query', { filters: ['type=decision'] }],
-    ] as const) {
-      const r = await call(app, path, body, path === '/v1/kb/query' ? TASK : TOKEN)
-      expect(r.status).toBe(200)
-      expect(r.text).toContain(DECISION)
-      expect(r.text).not.toContain('outcomes')
-      expect(r.text).not.toContain('oc-0123456789ab')
-    }
+    // 检索：阳性对照是这条决策能被找到。
+    const r = await call(app, '/v1/kb/search', { query: '首页加缓存' })
+    expect(r.status).toBe(200)
+    expect(r.text).toContain(DECISION)
+    expect(r.text).not.toContain('outcomes')
+    expect(r.text).not.toContain('oc-0123456789ab')
   })
 
   test('外部调研的返回模式不接受 outcomes（结构上加不进去）；可信条目的模式接受', () => {

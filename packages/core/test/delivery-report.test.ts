@@ -20,12 +20,8 @@ import {
   requireUser,
   returnTaskRequest,
   showTaskData,
-  taskReportData,
-  taskReportRequest,
   toReportQuestion,
   withDeliverableDefaults,
-  workerReportData,
-  workerReportRequest,
 } from '../src/index.ts'
 
 const claim_id = 'c-0123456789abcdef'
@@ -55,7 +51,7 @@ const receipt: Record<string, unknown> = {
   waiting: 'owner',
 }
 
-/** 自相矛盾或混写的上报响应：托管与回执混写、空序号配新提交、正数序号配重复标记。 */
+/** 自相矛盾的上报响应：带认不出的字段、空序号配新提交、正数序号配重复标记。 */
 const mismatched: Record<string, unknown>[] = [
   { seq: 1, attempt: 1, submission: receipt },
   { seq: 1, attempt: 1, submission: null },
@@ -83,41 +79,18 @@ const deliveryBodies = {
 const ok = (schema: { safeParse(v: unknown): { success: boolean } }, value: unknown) =>
   schema.safeParse(value).success
 
-describe('托管上报格式保持严格（worker-report "托管任务带结果单字段"）', () => {
-  test('ready 只带 fields、fields 与 deliverables 都带、两者都没带，都被拒', () => {
-    const ready = { status: 'ready', summary: '已就绪' }
-    expect(ok(workerReportRequest, { ...ready, deliverables: [pr] })).toBe(true)
-    expect(ok(workerReportRequest, { ...ready, fields })).toBe(false)
-    expect(ok(workerReportRequest, { ...ready, deliverables: [pr], fields })).toBe(false)
-    expect(ok(workerReportRequest, ready)).toBe(false)
-  })
-
-  test('托管格式不认识领取编号与幂等键', () => {
-    const ready = { status: 'ready', summary: '已就绪', deliverables: [pr] }
-    expect(ok(workerReportRequest, { ...ready, claim_id })).toBe(false)
-    expect(ok(workerReportRequest, { ...ready, idempotency_key: 'k1' })).toBe(false)
-  })
-})
-
 describe('交付上报格式（D6）', () => {
   test.each(DELIVERY_REPORT_STATUSES)('%s：最小合法请求通过', (status) => {
     const r = deliveryReportRequest.safeParse(deliveryBodies[status])
     if (!r.success) throw new Error(r.error.message)
   })
 
-  test.each(DELIVERY_REPORT_STATUSES)(
-    '%s：拒收 deliverables 与 handback，提示改用结果单字段',
-    (status) => {
-      for (const extra of [
-        { deliverables: [pr] },
-        { handback: { pr_event_seq: 1, reason: '交回' } },
-      ]) {
-        const r = deliveryReportRequest.safeParse({ ...deliveryBodies[status], ...extra })
-        expect(r.success).toBe(false)
-        if (!r.success) expect(r.error.issues.map((i) => i.message).join('\n')).toContain('fields')
-      }
-    },
-  )
+  test.each(DELIVERY_REPORT_STATUSES)('%s：拒收 deliverables，提示改用结果单字段', (status) => {
+    const body = { ...deliveryBodies[status], deliverables: [pr] }
+    const r = deliveryReportRequest.safeParse(body)
+    expect(r.success).toBe(false)
+    if (!r.success) expect(r.error.issues.map((i) => i.message).join('\n')).toContain('fields')
+  })
 
   test.each(DELIVERY_REPORT_STATUSES)('%s：必须带领取编号', (status) => {
     const { claim_id: _, ...body } = deliveryBodies[status]
@@ -166,7 +139,7 @@ describe('交付上报格式（D6）', () => {
       '__proto__',
       'constructor',
     ])
-    expect(keysOf(taskReportRequest.safeParse(body))).toEqual([
+    expect(keysOf(ENDPOINTS['tasks-report'].request.safeParse(body))).toEqual([
       'output',
       '__proto__',
       'constructor',
@@ -217,11 +190,8 @@ describe('交付上报格式（D6）', () => {
 })
 
 describe('raindown_report 的合并输入', () => {
-  test('顶层是对象，两种格式的字段都能写', () => {
+  test('顶层是对象，不认识的字段拒收', () => {
     expect(raindownReportInput.shape).toBeDefined()
-    expect(
-      ok(raindownReportInput, { id: 't_1', status: 'ready', summary: 's', deliverables: [pr] }),
-    ).toBe(true)
     expect(
       ok(raindownReportInput, { id: 't_1', ...deliveryBodies.ready, idempotency_key: 'k' }),
     ).toBe(true)
@@ -230,35 +200,31 @@ describe('raindown_report 的合并输入', () => {
 })
 
 describe('tasks-report 的请求与响应（D6）', () => {
-  test('请求是托管、交付两种严格格式的联合', () => {
-    expect(ok(taskReportRequest, { status: 'ready', summary: 's', deliverables: [pr] })).toBe(true)
-    expect(ok(taskReportRequest, deliveryBodies.ready)).toBe(true)
-    // 两种格式混写：两边都不认。
-    expect(ok(taskReportRequest, { ...deliveryBodies.ready, deliverables: [pr] })).toBe(false)
-    expect(ok(taskReportRequest, { status: 'ready', summary: 's', fields })).toBe(false)
-    expect(ENDPOINTS['tasks-report'].request).toBe(taskReportRequest)
-    expect(ENDPOINTS['tasks-report'].response).toBe(taskReportData)
+  test('请求与响应都是交付格式；以前托管任务的写法拒收', () => {
+    expect(ENDPOINTS['tasks-report'].request).toBe(deliveryReportRequest)
+    expect(ENDPOINTS['tasks-report'].response).toBe(deliveryReportData)
+    expect(ok(deliveryReportRequest, { status: 'ready', summary: 's', deliverables: [pr] })).toBe(
+      false,
+    )
   })
 
-  test('响应：托管 { seq, attempt }、交付新提交、重复提交与其他状态各有合法样本', () => {
-    expect(taskReportData.parse({ seq: 3, attempt: 1 })).toEqual({ seq: 3, attempt: 1 })
-    expect(taskReportData.parse({ seq: 4, submission: receipt })).toEqual({
+  test('响应：新提交、重复提交与其他状态各有合法样本', () => {
+    expect(deliveryReportData.parse({ seq: 4, submission: receipt })).toEqual({
       seq: 4,
       submission: receipt,
     } as never)
     const duplicate = { ...receipt, duplicate: true }
-    expect(taskReportData.parse({ seq: null, submission: duplicate })).toEqual({
+    expect(deliveryReportData.parse({ seq: null, submission: duplicate })).toEqual({
       seq: null,
       submission: duplicate,
     } as never)
-    expect(taskReportData.parse({ seq: 5 })).toEqual({ seq: 5 })
-    // 托管格式仍拒绝空 seq；交付新提交的序号必须是正整数。
-    expect(ok(workerReportData, { seq: null, attempt: 1 })).toBe(false)
-    expect(ok(taskReportData, { seq: null, attempt: 1 })).toBe(false)
+    expect(deliveryReportData.parse({ seq: 5 })).toEqual({ seq: 5 })
+    // 新提交的序号必须是正整数。
+    expect(ok(deliveryReportData, { seq: 3, attempt: 1 })).toBe(false)
     expect(ok(deliveryReportData, { seq: 0, submission: receipt })).toBe(false)
     expect(ok(deliveryReportData, { seq: null })).toBe(false)
-    // 托管格式与回执混写不能被截成托管响应；序号与重复标记不能互相矛盾。
-    for (const bad of mismatched) expect([bad, ok(taskReportData, bad)]).toEqual([bad, false])
+    // 序号与重复标记不能互相矛盾，也不接受多余的字段。
+    for (const bad of mismatched) expect([bad, ok(deliveryReportData, bad)]).toEqual([bad, false])
     // 回执不带提交键与摘要。
     expect(
       ok(deliveryReportData, {
@@ -274,7 +240,6 @@ describe('tasks-report 的请求与响应（D6）', () => {
       await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
     })
     test.each([
-      { seq: 3, attempt: 1 },
       { seq: 4, submission: receipt },
       { seq: null, submission: { ...receipt, duplicate: true } },
       { seq: 5 },
@@ -369,7 +334,6 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       'tasks-handoff',
       'tasks-reply',
       'tasks-return',
-      'tasks-unsubscribe',
       'workspaces-create',
     ])
   })
@@ -397,7 +361,6 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       unknown_deliverable: 404,
       invalid_deliverable: 422,
       owner_not_allowed: 403,
-      wrong_task_kind: 409,
       not_claimable: 409,
       already_claimed: 409,
       claim_not_found: 404,
@@ -419,7 +382,7 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
     expect(errors.secret_suspected).toEqual({ status: 400, kind: 'usage' })
   })
 
-  test('任务详情带交付段，列表可按种类筛选', () => {
+  test('任务详情必带交付段，列表不按种类筛选', () => {
     const spec = withDeliverableDefaults({
       title: '通用交付',
       fields: [{ name: 'output', label: '产出在哪', type: 'text' }],
@@ -442,11 +405,11 @@ describe('交付任务的接口登记（D8、D12、D13）', () => {
       evidence: null,
     }
     const detail = showTaskData.shape.delivery
-    expect(ok(detail, null)).toBe(true)
+    expect(ok(detail, null)).toBe(false)
     expect(ok(detail, delivery)).toBe(true)
     expect(ok(detail, undefined)).toBe(false)
-    expect(listTasksQuery.parse({ kind: 'delivery' }).kind).toBe('delivery')
-    expect(ok(listTasksQuery, { kind: 'other' })).toBe(false)
+    // 任务只剩一种，列表不再按种类筛选。
+    expect(ok(listTasksQuery, { kind: 'delivery' })).toBe(false)
   })
 })
 

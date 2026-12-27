@@ -97,7 +97,7 @@ describe('账本核对', () => {
     const read = () => ({
       status: ['t1', 't2'].map((id) => store.getTask(id)?.status),
       decisions: ['t1', 't2'].map((id) => store.taskSubmissions(id)[0]?.decision),
-      projection: store.snapshot({ includeSoft: false }),
+      projection: store.snapshot(),
     })
     const before = read()
     expect(before.status).toEqual(['done', 'running'])

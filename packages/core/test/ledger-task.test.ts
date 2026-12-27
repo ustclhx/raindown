@@ -1,180 +1,41 @@
 import { describe, expect, test } from 'bun:test'
 import {
-  activity,
   BLOCKED_REASONS,
   canTransition,
-  capabilitiesSatisfy,
-  createTaskRequest,
-  fakeInputs,
   isTerminalStatus,
-  managedContract,
-  requiredCapabilities,
   TASK_STATUSES,
   type TaskStatus,
   taskContract,
-  taskResult,
   taskStatus,
   taskView,
 } from '../src/index.ts'
+import { PINNED_GENERAL } from './helpers.ts'
 
 const contract = {
-  kind: 'managed' as const,
+  kind: 'delivery' as const,
   goal: '修复登录页的 bug',
   workspace: 'ws/product-res',
-  role: 'developer',
-  executor: 'codex-orca',
+  owner: 'user',
+  deliverable: 'general',
 }
 
 const issuePaths = (r: { success: boolean; error?: { issues: { path: PropertyKey[] }[] } }) =>
   (r.error?.issues ?? []).map((i) => i.path.join('.'))
 
 describe('任务合同', () => {
-  test('最小合同补齐默认值', () => {
-    const c = managedContract.parse(contract)
-    expect(c.timeout_s).toBe(3600)
-    expect(c.requires).toEqual([])
-    expect(c.retry).toBeUndefined()
-  })
-
-  test('完整合同（含 verify、retry、fake inputs）合法', () => {
-    const c = managedContract.parse({
-      ...contract,
-      executor: 'fake',
-      requires: ['repo:/Users/hxlee/workspace/product-res', 'browser'],
-      cwd: '/Users/hxlee/workspace/product-res',
-      context: ['resources/services/web', 'docs/prd.md'],
-      verify: [{ cmd: ['bun', 'test'] }, { cmd: ['bun', 'run', 'lint'], cwd: '/tmp/x' }],
-      timeout_s: 600,
-      retry: { max_attempts: 3 },
-      parent: 't_parent1',
-      idempotency_key: 'nightly:2026-10-24:1',
-      inputs: {
-        fake: { outcome: 'blocked', blocked_reason: 'question', message: '要用哪个分支？' },
-      },
-    })
-    expect(c.inputs?.fake?.delay_ms).toBe(0)
-    expect(c.inputs?.fake?.activity).toEqual([])
-  })
-
   test('缺少 workspace：错误指出 workspace 字段', () => {
     const { workspace: _, ...rest } = contract
-    const r = taskContract.safeParse(rest)
-    expect(r.success).toBe(false)
-    expect(issuePaths(r)).toEqual(['workspace'])
+    expect(issuePaths(taskContract.safeParse(rest))).toEqual(['workspace'])
   })
 
   test.each([
     ['workspace 不是 ws/<id>', { workspace: 'product-res' }, 'workspace'],
     ['goal 为空', { goal: '  ' }, 'goal'],
-    ['executor 大写', { executor: 'Codex' }, 'executor'],
-    ['verify.cmd 是字符串（必须 argv 数组）', { verify: [{ cmd: 'bun test' }] }, 'verify.0.cmd'],
-    ['verify.cmd 空数组', { verify: [{ cmd: [] }] }, 'verify.0.cmd'],
-    ['timeout_s 非正', { timeout_s: 0 }, 'timeout_s'],
-    ['retry.max_attempts 为 0', { retry: { max_attempts: 0 } }, 'retry.max_attempts'],
-    ['能力格式不合法', { requires: ['Bad Cap'] }, 'requires.0'],
     ['未知字段', { prioritty: 1 }, ''],
-    ['inputs.fake 用于非 fake 执行器', { inputs: { fake: { outcome: 'done' } } }, 'inputs.fake'],
   ])('非法：%s', (_name, patch, path) => {
     const r = taskContract.safeParse({ ...contract, ...patch })
     expect(r.success).toBe(false)
     expect(issuePaths(r)).toContain(path)
-  })
-
-  test('inputs 只收有代码读的几项：没人读的字段按未知字段拒绝并写明名字', () => {
-    const inputs = {
-      repo: '/w/app',
-      scope: ['README.md'],
-      pr: 'https://github.com/acme/demo/pull/1',
-    }
-    expect(managedContract.parse({ ...contract, inputs }).inputs).toEqual(inputs)
-    for (const [key, value] of [
-      ['wake', { events: [] }],
-      ['merge', { pr: inputs.pr }],
-    ] as const) {
-      const r = taskContract.safeParse({ ...contract, inputs: { [key]: value } })
-      expect(issuePaths(r)).toEqual(['inputs'])
-      expect(JSON.stringify(r.error?.issues)).toContain(key)
-    }
-  })
-})
-
-describe('fake 执行器指令', () => {
-  test('合法', () => {
-    expect(fakeInputs.parse({})).toEqual({ outcome: 'done', delay_ms: 0, activity: [] })
-    expect(
-      fakeInputs.parse({ outcome: 'failed', delay_ms: 100, activity: ['a', 'b'], message: 'x' }),
-    ).toMatchObject({ outcome: 'failed' })
-  })
-  test.each([
-    ['blocked 缺少原因', { outcome: 'blocked' }, 'blocked_reason'],
-    ['done 带原因', { outcome: 'done', blocked_reason: 'question' }, 'blocked_reason'],
-    ['delay_ms 为负', { delay_ms: -1 }, 'delay_ms'],
-    ['未知 outcome', { outcome: 'hang' }, 'outcome'],
-    ['未知字段', { exec: 'rm -rf /' }, ''],
-  ])('非法：%s', (_n, input, path) => {
-    const r = fakeInputs.safeParse(input)
-    expect(r.success).toBe(false)
-    expect(issuePaths(r)).toContain(path)
-  })
-})
-
-describe('能力匹配', () => {
-  test('executor:<executor> 隐含必需', () => {
-    const c = managedContract.parse({ ...contract, requires: ['browser'] })
-    expect(requiredCapabilities(c)).toEqual(['browser', 'executor:codex-orca'])
-    expect(capabilitiesSatisfy(['browser', 'executor:codex-orca', 'x'], c)).toBe(true)
-    expect(capabilitiesSatisfy(['browser'], c)).toBe(false)
-    expect(capabilitiesSatisfy(['executor:fake', 'browser'], c)).toBe(false)
-  })
-})
-
-const result = {
-  summary: '已修复并提交 PR',
-  artifacts: [{ kind: 'pr', ref: 'https://github.com/x/y/pull/1' }],
-  verify: [{ cmd: ['bun', 'test'], exit_code: 0, duration_ms: 1200, output_tail: ['1 pass'] }],
-  executor: 'codex-orca',
-  node_id: 'node-mac-1',
-}
-
-describe('任务结果', () => {
-  test('合法；默认值补齐', () => {
-    const r = taskResult.parse(result)
-    expect(r.verify[0]?.timed_out).toBe(false)
-    expect(taskResult.parse({ ...result, artifacts: undefined, verify: undefined })).toMatchObject({
-      artifacts: [],
-      verify: [],
-    })
-    expect(
-      taskResult.parse({
-        ...result,
-        verify: [{ cmd: ['x'], exit_code: null, duration_ms: 1, timed_out: true }],
-      }).verify[0]?.exit_code,
-    ).toBeNull()
-  })
-  test.each([
-    ['缺少 summary', { summary: undefined }, 'summary'],
-    ['未知产物类型', { artifacts: [{ kind: 'docker', ref: 'x' }] }, 'artifacts.0.kind'],
-    [
-      'exit_code 非整数',
-      { verify: [{ cmd: ['x'], exit_code: 1.5, duration_ms: 1 }] },
-      'verify.0.exit_code',
-    ],
-    ['缺少 node_id', { node_id: undefined }, 'node_id'],
-  ])('非法：%s', (_n, patch, path) => {
-    const r = taskResult.safeParse({ ...result, ...patch })
-    expect(r.success).toBe(false)
-    expect(issuePaths(r)).toContain(path)
-  })
-})
-
-describe('活动', () => {
-  test('合法与非法', () => {
-    expect(
-      activity.safeParse({ ts: '2026-10-24T08:00:00.000Z', kind: 'output', text: 'hi' }).success,
-    ).toBe(true)
-    expect(activity.safeParse({ ts: '2026-10-24T08:00:00Z', kind: 'heartbeat' }).success).toBe(true)
-    expect(activity.safeParse({ ts: 'yesterday', kind: 'output' }).success).toBe(false)
-    expect(activity.safeParse({ ts: '2026-10-24T08:00:00Z', kind: 'tool' }).success).toBe(false)
   })
 })
 
@@ -182,20 +43,11 @@ describe('状态与状态机', () => {
   test('状态枚举', () => {
     expect(taskStatus.safeParse('queued').success).toBe(true)
     expect(taskStatus.safeParse('paused').success).toBe(false)
-    expect(BLOCKED_REASONS).toEqual([
-      'awaiting_approval',
-      'question',
-      'no_progress',
-      'crashed',
-      'workdir_missing',
-      'node_lost',
-      'other',
-      'claim_expired',
-    ])
+    expect(BLOCKED_REASONS).toEqual(['question', 'other', 'claim_expired'])
     expect(TASK_STATUSES.filter(isTerminalStatus)).toEqual(['done', 'failed', 'cancelled'])
   })
 
-  /** task-ledger spec 的转换表，外加"允许重试的租约过期 → queued"。 */
+  /** task-ledger spec 的转换表。 */
   const legal = new Set([
     'queued>running',
     'running>verifying',
@@ -203,9 +55,8 @@ describe('状态与状态机', () => {
     'running>failed',
     'running>blocked',
     'verifying>done',
-    // add-delivery-tasks D9：交付任务的结果单被退回后回到运行，只能由 task.returned 触发（见 ledger-events）。
+    // add-delivery-tasks D9：结果单被退回后回到运行，只能由 task.returned 触发（见 ledger-events）。
     'verifying>running',
-    // 托管任务验收中报失败照常保留（交付任务的拒绝在 store 按种类判断）。
     'verifying>failed',
     'verifying>blocked',
     'blocked>queued',
@@ -214,16 +65,14 @@ describe('状态与状态机', () => {
     'blocked>failed',
     'blocked>done',
     'queued>cancelled',
-    // worker-credential-isolation 6.1：中枢判定 isolation: required 不可满足时直接卡住（不带租约）。
-    'queued>blocked',
     'running>cancelled',
     'verifying>cancelled',
     'running>queued',
     'verifying>queued',
     'failed>queued',
-    // add-role-claims D11：交付任务换手可以 running → running（转给另一个角色）。
+    // add-role-claims D11：换手可以 running → running（转给另一个角色）。
     'running>running',
-    // harness-neutral 8.5：已完成的任务只能因名单内用户的 PR 评论恢复（task.requeued{reason: input}）。
+    // add-auto-accept D4：使用者退回自动完成的任务。
     'done>queued',
   ])
 
@@ -251,37 +100,20 @@ describe('任务视图', () => {
     id: 't_1',
     workspace: 'ws/product-res',
     status: 'blocked',
-    contract: managedContract.parse(contract),
-    deliverable: null,
+    contract: taskContract.parse(contract),
+    deliverable: PINNED_GENERAL,
     claim: null,
-    attempt: 1,
     created_at: '2026-10-24T08:00:00.000Z',
     updated_at: '2026-10-24T08:01:00.000Z',
     started_at: '2026-10-24T08:00:05.000Z',
     finished_at: null,
-    cancel_requested: false,
-    blocked: { reason: 'question', message: '用哪个分支？', lease_held: false },
-    lease: null,
-    result: null,
-    created_by: 'agent:codex',
+    blocked: { reason: 'question', message: '用哪个标题？' },
+    created_by: 'user',
     origin: null,
-    branch: null,
-    last_activity_at: null,
   }
   test('合法', () => expect(taskView.safeParse(view).success).toBe(true))
   test('非法：未知 blocked 原因', () => {
     const r = taskView.safeParse({ ...view, blocked: { reason: 'sleepy', message: 'x' } })
     expect(issuePaths(r)).toContain('blocked.reason')
   })
-})
-
-test('创建合同 cwd 只接受绝对路径或 ~/ 开头，保留路径供节点展开', () => {
-  // 建任务请求不带种类（中枢写入时补 kind）。
-  const { kind: _kind, ...request } = contract
-  for (const cwd of ['.', './repo', '../repo', 'repo', '~', '~other/repo']) {
-    expect(issuePaths(createTaskRequest.safeParse({ ...request, cwd }))).toEqual(['cwd'])
-  }
-  for (const cwd of ['/', '/tmp/repo', '~/repo']) {
-    expect(createTaskRequest.parse({ ...request, cwd }).cwd).toBe(cwd)
-  }
 })

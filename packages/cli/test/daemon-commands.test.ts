@@ -72,7 +72,6 @@ test('注册三个命令；安装解析当前 bun 和 CLI 入口，并以表格�
     '项目',
     '状态',
     'dev.raindown.hub',
-    'dev.raindown.node',
     'PID 749',
     '中枢版本',
     '0.1.0',
@@ -85,10 +84,10 @@ test('注册三个命令；安装解析当前 bun 和 CLI 入口，并以表格�
     expect(status.stdout).toContain(field)
   expect((await runCli(['daemon', 'uninstall'], injected)).exitCode).toBe(0)
   expect(calls.map((c) => c[0])).toEqual([
+    // 三个旧服务（含以前的节点服务）和中枢自己先停掉，再装中枢。
     'bootout',
     'bootout',
     'bootout',
-    'bootstrap',
     'bootout',
     'bootstrap',
     'print',
@@ -121,7 +120,7 @@ test('status 有问题时非零退出仍显示表格，JSON 的 details 保留�
     ok: false,
     error: {
       code: 'daemon_unhealthy',
-      details: { health: ok(health), services: [{ loaded: false }, { loaded: false }] },
+      details: { health: ok(health), services: [{ loaded: false }] },
     },
   })
 })
@@ -163,38 +162,32 @@ test('备份目录无法读取时保留诊断并非零退出', async () => {
   expect(status.stdout).toContain('ENOTDIR')
 })
 
-for (const service of ['hub', 'node']) {
-  test(`${service} start 轮转后让 launchd 重开标准流，避免继续写归档`, async () => {
-    const logs = join(options.home, 'state/logs')
-    await mkdir(logs, { recursive: true })
-    const path = join(logs, `${service}.log`)
-    await writeFile(path, '')
-    await truncate(path, 10 * 1024 * 1024 + 1)
-    // 只模拟 launchd 预先打开日志的行为，不调用 launchctl。
-    const fd = openSync(path, 'a')
-    const child = Bun.spawn(
-      [process.execPath, join(import.meta.dir, '../src/main.ts'), service, 'start'],
-      {
-        env: {
-          ...process.env,
-          RAINDOWN_HOME: options.home,
-          XPC_SERVICE_NAME: `dev.raindown.${service}`,
-        },
-        stdout: fd,
-        stderr: fd,
-      },
-    )
-    try {
-      expect(await child.exited).toBe(3)
-      expect(existsSync(`${path}.1`)).toBe(true)
-      expect(existsSync(path)).toBe(false)
-      // 下一次 launchd 启动会重新创建当前日志，归档因此不会持续增长。
-    } finally {
-      closeSync(fd)
-      if (child.exitCode === null) child.kill()
-    }
-  })
-}
+test('hub start 轮转后让 launchd 重开标准流，避免继续写归档', async () => {
+  const logs = join(options.home, 'state/logs')
+  await mkdir(logs, { recursive: true })
+  const path = join(logs, 'hub.log')
+  await writeFile(path, '')
+  await truncate(path, 10 * 1024 * 1024 + 1)
+  // 只模拟 launchd 预先打开日志的行为，不调用 launchctl。
+  const fd = openSync(path, 'a')
+  const child = Bun.spawn(
+    [process.execPath, join(import.meta.dir, '../src/main.ts'), 'hub', 'start'],
+    {
+      env: { ...process.env, RAINDOWN_HOME: options.home, XPC_SERVICE_NAME: 'dev.raindown.hub' },
+      stdout: fd,
+      stderr: fd,
+    },
+  )
+  try {
+    expect(await child.exited).toBe(3)
+    expect(existsSync(`${path}.1`)).toBe(true)
+    expect(existsSync(path)).toBe(false)
+    // 下一次 launchd 启动会重新创建当前日志，归档因此不会持续增长。
+  } finally {
+    closeSync(fd)
+    if (child.exitCode === null) child.kill()
+  }
+})
 
 test('安装先构建网页：构建不成就停下，不动正在运行的服务', async () => {
   const seen: string[] = []

@@ -4,17 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HubClient } from '../src/daemon/client.ts'
 import type { ShowTaskData } from '../src/ledger/protocol.ts'
-import { managedContract } from '../src/ledger/task.ts'
+import { taskContract } from '../src/ledger/task.ts'
+import { PINNED_GENERAL } from './helpers.ts'
 
 const keys = [
   'RAINDOWN_HUB_TOKEN',
   'FLOW_HUB_TOKEN',
   'RAINDOWN_HUB_TOKEN_FILE',
   'FLOW_HUB_TOKEN_FILE',
-  'RAINDOWN_LEASE_TOKEN_FILE',
-  'FLOW_LEASE_TOKEN_FILE',
-  'RAINDOWN_HUB_URL',
-  'FLOW_HUB_URL',
 ] as const
 const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
 const roots: string[] = []
@@ -26,7 +23,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-test('只查本目录的中枢时，不用终端里的派工地址和凭据', async () => {
+test('只查本目录的中枢时，不用终端里的凭据', async () => {
   const home = await mkdtemp(join(tmpdir(), 'raindown-client-'))
   roots.push(home)
   await mkdir(join(home, 'config'))
@@ -34,11 +31,7 @@ test('只查本目录的中枢时，不用终端里的派工地址和凭据', as
   await writeFile(join(home, 'config', 'hub.yaml'), 'port: 7499\n')
   await writeFile(join(home, 'state', 'hub.token'), 'own')
   for (const key of keys) delete process.env[key]
-  const lease = join(home, 'lease.token')
-  await writeFile(lease, 'lease')
-  process.env.RAINDOWN_LEASE_TOKEN_FILE = lease
   process.env.RAINDOWN_HUB_TOKEN = 'other'
-  process.env.RAINDOWN_HUB_URL = 'http://127.0.0.1:7498'
   const seen: string[] = []
   for (const localUser of [true, false])
     await new HubClient({
@@ -50,7 +43,7 @@ test('只查本目录的中枢时，不用终端里的派工地址和凭据', as
         return new Response('x')
       },
     }).request('hub-status')
-  expect(seen).toEqual(['7499 Bearer own', '7498 Bearer lease'])
+  expect(seen).toEqual(['7499 Bearer own', '7499 Bearer other'])
 })
 
 test('HubClient token 新名优先、空白回退旧名，只发送新身份头', async () => {
@@ -91,41 +84,41 @@ test('HubClient token 新名优先、空白回退旧名，只发送新身份头'
   })
 })
 
-test('派工 token 文件优先于 wake 与 user 凭证，丢失时不降级', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'raindown-client-lease-'))
+test('以前派工用的凭据和地址变量还留在环境里：不读，也不影响取别的凭据', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'raindown-client-old-env-'))
   roots.push(home)
   for (const key of keys) delete process.env[key]
-  const file = join(home, 'dispatch.token')
-  await writeFile(file, 'fls_fixture')
-  process.env.RAINDOWN_LEASE_TOKEN_FILE = file
-  process.env.RAINDOWN_HUB_TOKEN_FILE = join(home, 'wake.token')
+  const old = { RAINDOWN_LEASE_TOKEN_FILE: '/nonexistent', RAINDOWN_HUB_URL: 'http://127.0.0.1:1' }
+  const before = Object.keys(old).map((k) => [k, process.env[k]] as const)
+  Object.assign(process.env, old)
   process.env.RAINDOWN_HUB_TOKEN = 'user-fixture'
-  let calls = 0
-  const client = new HubClient({
-    home,
-    actor: 'developer',
-    fetch: async (req) => {
-      calls++
-      expect(req.headers.get('authorization')).toBe('Bearer fls_fixture')
-      return Response.json({ ok: true, data: { tasks: [] } })
-    },
-  })
-  expect((await client.listTasks()).ok).toBe(true)
-  await rm(file)
-  expect(await client.listTasks()).toMatchObject({
-    ok: false,
-    error: { code: 'token_file_missing' },
-  })
-  expect(calls).toBe(1)
+  try {
+    const seen: string[] = []
+    const client = new HubClient({
+      home,
+      actor: 'developer',
+      fetch: async (req) => {
+        seen.push(`${new URL(req.url).port} ${req.headers.get('authorization')}`)
+        return Response.json({ ok: true, data: { tasks: [] } })
+      },
+    })
+    expect((await client.listTasks()).ok).toBe(true)
+    expect(seen).toEqual(['7477 Bearer user-fixture'])
+  } finally {
+    for (const [k, v] of before) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
 })
 
 const timestamp = '2026-10-24T00:00:00.000Z'
-const contract = managedContract.parse({
-  kind: 'managed',
+const contract = taskContract.parse({
+  kind: 'delivery',
   goal: '读取任务',
   workspace: 'ws/demo',
-  role: 'developer',
-  executor: 'fake',
+  owner: 'user',
+  deliverable: 'general',
 })
 const known = {
   seq: 1,
@@ -153,25 +146,33 @@ async function taskClient(events: unknown[]) {
             workspace: 'ws/demo',
             status: 'queued',
             contract,
-            deliverable: null,
+            deliverable: PINNED_GENERAL,
             claim: null,
-            attempt: 0,
             created_at: timestamp,
             updated_at: timestamp,
             started_at: null,
             finished_at: null,
-            cancel_requested: false,
             blocked: null,
-            lease: null,
-            result: null,
             created_by: 'hub',
             origin: null,
-            branch: null,
-            last_activity_at: null,
           },
           events,
           replies: [],
-          delivery: null,
+          delivery: {
+            deliverable: PINNED_GENERAL,
+            claims: [],
+            submissions: [],
+            record: {
+              handled_by: null,
+              handled_active: false,
+              submitted: null,
+              signed: null,
+              auto_accepted: false,
+            },
+            handoff: null,
+            rejected: [],
+            evidence: null,
+          },
         },
       }),
   })

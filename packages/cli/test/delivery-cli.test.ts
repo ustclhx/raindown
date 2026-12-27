@@ -18,7 +18,7 @@ import { commands } from '../src/commands/index.ts'
 import { runCli } from '../src/run.ts'
 import { useIsolatedEnv } from './isolated-env.ts'
 
-// 清空并还原派工环境（身份、中枢地址、令牌），测试只用临时数据目录和临时中枢。
+// 清空并还原会改变请求去向的环境（身份、中枢地址、令牌），测试只用临时数据目录和临时中枢。
 useIsolatedEnv()
 
 /**
@@ -157,7 +157,7 @@ describe('建任务与领取', () => {
     const codex = await connect({ actor: 'codex', home })
     try {
       expect((await claude.listTools()).tools.map((t) => t.name)).toEqual(
-        expect.arrayContaining(['task_create', 'task_claim', 'task_create_managed']),
+        expect.arrayContaining(['task_create', 'task_claim']),
       )
       let seq = lastSeq()
       const made = await callJson(claude, 'task_create', { goal: 'agent 建的', workspace: WS })
@@ -406,7 +406,6 @@ describe('签收与退回', () => {
     ])
     const shown = (await human('task', 'show', id)).stdout
     for (const text of [
-      '种类：交付',
       '交付约定：通用交付（general，版本',
       `第 1 份 ${first}：已退回`,
       '退回：你本人',
@@ -421,8 +420,6 @@ describe('签收与退回', () => {
     ]) {
       expect(shown).toContain(text)
     }
-    // 交付任务没有派工：不显示空的派工表。
-    expect(shown).not.toContain('派工：')
   }, 30_000)
 
   test('退回不写原因、不带提交编号：用法错误退出码 2，任务仍 verifying，不写事件', async () => {
@@ -449,7 +446,7 @@ describe('签收与退回', () => {
 })
 
 describe('失败、重试与重新领取', () => {
-  test('交付任务没有派工：领、失败、重试、再领后 show 列出两条领取，没有派工表，attempt 不变', async () => {
+  test('领、失败、重试、再领后 show 列出两条领取', async () => {
     const id = await newTask()
     const firstClaim = await claim(id)
     const failed = await report({
@@ -476,8 +473,6 @@ describe('失败、重试与重新领取', () => {
     expect(lateText.stderr).toContain('结果单内容不用改')
 
     const json = await cli('task', 'show', id)
-    expect(json.doc.data.task.attempt).toBe(0)
-    expect(json.doc.data.attempts).toEqual([])
     expect(json.doc.data.delivery.claims).toMatchObject([
       { claim_id: firstClaim, state: 'ended', end_reason: 'failed' },
       { claim_id: secondClaim, state: 'active' },
@@ -486,7 +481,6 @@ describe('失败、重试与重新领取', () => {
     expect(shown).toContain(`${firstClaim}：你本人领于`)
     expect(shown).toContain('（任务失败）')
     expect(shown).toContain(`${secondClaim}：你本人领于`)
-    expect(shown).not.toContain('派工：')
   }, 30_000)
 })
 

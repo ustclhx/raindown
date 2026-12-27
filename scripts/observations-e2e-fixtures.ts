@@ -4,7 +4,7 @@
  * - 隔离：沿用 `bot-access-e2e-fixtures.ts` 的沙盒（`mkdtemp` 根目录、假主目录、显式环境、进程组清单与看门进程）。
  *   数据目录由真实的 `raindown init` 建，中枢由 `observations-e2e-hub.ts` 起（同一个 `runHub`，只多传假时钟）。
  * - 计数器：`PATH` 最前面放假的 `claude`、`codex`（被调用时往标记文件追加一行），只放进子进程的环境；
- *   叫醒接收端按路径计数；派工（`lease.granted`）读账本。
+ *   叫醒接收端按路径计数。
  * - 输出：子进程的输出只收在内存里，不打印；等待超时只报固定说明。断言只比较状态码、错误码、计数和布尔值。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -513,25 +513,22 @@ export async function deliveries(w: World) {
   return Number(line.split(' ').at(-1))
 }
 
-/** 模型调用与派工的计数器（读标记文件与账本）。 */
-export async function modelCounters(w: World, after = 0) {
-  const events = await w.events(after)
+/** 模型调用的计数器（读标记文件）。 */
+export function modelCounters(w: World) {
   const lines = (f: string) =>
     existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).length : 0
   return {
     claude: lines(w.markFile('claude')),
     codex: lines(w.markFile('codex')),
-    dispatch: events.filter((e) => e.type === 'lease.granted').length,
   }
 }
 
-/** 0 次模型调用：三个计数器都为 0，且两个标记文件都不存在。 */
-export async function noModelCalls(w: World, after = 0) {
-  const c = await modelCounters(w, after)
+/** 0 次模型调用：两个计数器都为 0，且两个标记文件都不存在。 */
+export function noModelCalls(w: World) {
+  const c = modelCounters(w)
   return (
     c.claude === 0 &&
     c.codex === 0 &&
-    c.dispatch === 0 &&
     !existsSync(w.markFile('claude')) &&
     !existsSync(w.markFile('codex'))
   )
@@ -588,46 +585,6 @@ export async function controlFakePrograms(w: World) {
     if (r.status !== 201 && r.status !== 200) throw new Error('建任务没有成功')
     await waitFor(`假的 ${name} 被调用`, () => (existsSync(w.markFile(name)) ? true : undefined))
   }
-}
-
-/** 建一张托管任务（假执行器），排着等节点来领。 */
-export async function queueManaged(w: World, workspace: string) {
-  const managed = await w.api('POST', '/v1/tasks', {
-    goal: '托管任务',
-    workspace,
-    role: 'dev',
-    executor: 'fake',
-    idempotency_key: `e2e-managed-${workspace}`,
-  })
-  if (managed.status !== 200 && managed.status !== 201) throw new Error('建托管任务没有成功')
-}
-
-/**
- * 以本机节点（假执行器）领一张排着的托管任务，返回租约随附的派工令牌。派工令牌只在中枢内存里，
- * 中枢重启后要重新领。
- */
-export async function leaseDispatch(w: World): Promise<string> {
-  const reg = await w.api('POST', '/v1/nodes', {
-    node_id: 'n-fake',
-    hostname: 'h',
-    version: '0',
-    capabilities: ['executor:fake'],
-  })
-  if (reg.status !== 200) throw new Error('登记节点没有成功')
-  const fake = await w.api('POST', '/v1/leases', {
-    node_id: 'n-fake',
-    capabilities: ['executor:fake'],
-    wait_s: 0,
-  })
-  const token = fake.body?.data?.lease?.dispatch_token
-  if (fake.status !== 200 || typeof token !== 'string') throw new Error('领派工没有拿到派工令牌')
-  return token
-}
-
-/** 派工的正向对照：建一张普通托管任务，再以本机节点领一次。不起节点进程，不会真的调用模型。 */
-export async function controlDispatch(w: World) {
-  await queueManaged(w, WS)
-  await leaseDispatch(w)
 }
 
 /** 等收件箱反应器处理到账本最新的一条（它把处理到哪写在 `state/inbox-reactor.json`）。 */

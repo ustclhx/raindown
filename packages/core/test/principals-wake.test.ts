@@ -710,7 +710,6 @@ describe('planWake：四个条件同时满足才写计划', () => {
     ['角色写入', [created, 'role', delivery, role('aa', W)], false],
     ['降级身份等其他调用方', [created, 'other', delivery, role('aa', W)], false],
     ['试单对照任务', [created, 'user', { ...delivery, trial_part: 'decoy' }, role('aa', W)], false],
-    ['托管任务', [created, 'user', { ...delivery, kind: 'managed' }, role('aa', W)], false],
     [
       '转给角色（reassign）',
       [{ type: 'task.handed_off', payload: { mode: 'reassign' } }, 'user', delivery, role('aa', W)],
@@ -734,7 +733,6 @@ describe('planWake：四个条件同时满足才写计划', () => {
 describe('wakeTargets：D8 的表逐行', () => {
   const vt = (over: Partial<VisibilityTask> = {}): VisibilityTask => ({
     id: 't-1',
-    kind: 'delivery',
     workspace: 'ws/demo',
     status: 'queued',
     assignee: 'aa',

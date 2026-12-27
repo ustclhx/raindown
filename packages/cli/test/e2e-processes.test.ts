@@ -6,15 +6,14 @@ import { join } from 'node:path'
 import { freePort } from '../../../scripts/free-port.ts'
 
 /**
- * add-m1-ledger-daemon 7.1：真实的中枢与节点进程，只经 CLI 交互（不在测试进程内 import 中枢或节点）。
- * 覆盖完成、卡住、取消、节点被杀后的 node_lost，以及中枢被杀后重启时账本完整。
+ * add-m1-ledger-daemon 7.1：真实的中枢进程，只经 CLI 交互（不在测试进程内 import 中枢）。
+ * 覆盖完成、提问、取消，以及中枢被杀后重启时账本完整。
  */
 
 const MAIN = join(import.meta.dir, '..', 'src', 'main.ts')
 const home = join(mkdtempSync(join(tmpdir(), 'raindown-e2e-proc-')), 'home')
 const env = { ...process.env, RAINDOWN_HOME: home }
 let hub: ChildProcess | undefined
-let node: ChildProcess | undefined
 
 function raindown(...args: string[]) {
   const r = spawnSync(process.execPath, [MAIN, ...args, '--json'], { env, encoding: 'utf8' })
@@ -24,16 +23,6 @@ function raindown(...args: string[]) {
 
 const start = (...args: string[]) =>
   spawn(process.execPath, [MAIN, ...args], { env, stdio: ['ignore', 'ignore', 'pipe'] })
-
-async function until<T>(fn: () => T | undefined, timeoutMs: number, what: string): Promise<T> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const v = fn()
-    if (v !== undefined) return v
-    if (Date.now() > deadline) throw new Error(`等待超时：${what}`)
-    await new Promise((r) => setTimeout(r, 200))
-  }
-}
 
 let port = 0
 const healthy = async () => {
@@ -52,28 +41,24 @@ async function startHub() {
   }
 }
 
-function createFake(goal: string, fake: Record<string, unknown>): string {
-  const file = join(home, `${goal}.json`)
-  writeFileSync(
-    file,
-    JSON.stringify({
-      goal,
-      workspace: 'ws/demo',
-      role: 'dev',
-      executor: 'fake',
-      cwd: home,
-      inputs: { fake },
-    }),
-  )
-  const r = raindown('task', 'create', '--file', file)
-  expect(r.code).toBe(0)
-  return r.body.data.task.id as string
+/** 建一张任务并领取，返回编号与领取编号。 */
+function claimed(goal: string) {
+  const made = raindown('task', 'new', goal, '--workspace', 'ws/demo', '--sign-off')
+  expect(made.code).toBe(0)
+  const id = made.body.data.task.id as string
+  const claim = raindown('task', 'claim', id)
+  expect(claim.code).toBe(0)
+  return { id, claim_id: claim.body.data.claim.claim_id as string }
 }
 
-const status = (id: string) =>
-  raindown('task', 'show', id).body?.data?.task?.status as string | undefined
-const waitStatus = (id: string, want: string, ms = 20_000) =>
-  until(() => (status(id) === want ? want : undefined), ms, `${id} 变为 ${want}`)
+function report(sheet: Record<string, unknown>) {
+  const file = join(home, 'sheet.json')
+  writeFileSync(file, JSON.stringify(sheet))
+  expect(raindown('report', '--file', file).code).toBe(0)
+}
+
+const shown = (id: string) => raindown('task', 'show', id).body.data
+const status = (id: string) => shown(id).task.status as string
 
 beforeAll(async () => {
   expect(raindown('init').code).toBe(0)
@@ -82,67 +67,48 @@ beforeAll(async () => {
     'id: demo\nkind: product\nname: Demo\ndescription: 端到端\nrepos: []\n',
   )
   port = await freePort()
-  // 最短的租约 TTL，让 node_lost 在十几秒内发生
-  writeFileSync(join(home, 'config', 'hub.yaml'), `port: ${port}\nlease_ttl_s: 5\n`)
+  writeFileSync(join(home, 'config', 'hub.yaml'), `port: ${port}\n`)
   await startHub()
-  node = start('node', 'start')
-  await until(
-    () => (raindown('node', 'list').body?.data?.nodes?.length ? true : undefined),
-    15_000,
-    '节点注册',
-  )
 }, 60_000)
 
 afterAll(() => {
-  node?.kill('SIGKILL')
   hub?.kill('SIGKILL')
 })
 
-test('node start 声明的执行器恰好是这四个', () => {
-  const [registered] = raindown('node', 'list').body.data.nodes
-  const names = ['claude-sdk', 'codex-exec', 'codex-orca', 'fake']
-  expect(registered.executors.map((e: { type: string }) => e.type).sort()).toEqual(names)
-  expect(registered.capabilities.filter((c: string) => c.startsWith('executor:')).sort()).toEqual(
-    names.map((n) => `executor:${n}`),
-  )
-})
+test('完成、提问、取消', () => {
+  const done = claimed('done')
+  report({ ...done, status: 'ready', summary: '做好了', fields: { output: 'docs/a.md' } })
+  expect(status(done.id)).toBe('verifying')
+  const submission = shown(done.id).delivery.submissions.at(-1).submission_id as string
+  expect(raindown('task', 'accept', done.id, '--submission-id', submission).code).toBe(0)
+  expect(status(done.id)).toBe('done')
 
-test('完成、卡住、取消', async () => {
-  const done = createFake('done', { outcome: 'done', delay_ms: 200 })
-  await waitStatus(done, 'done')
-
-  const blocked = createFake('blocked', {
-    outcome: 'blocked',
-    blocked_reason: 'question',
-    message: '用方案 A 还是 B？',
-    delay_ms: 200,
+  const asked = claimed('blocked')
+  report({
+    ...asked,
+    status: 'question',
+    summary: '拿不准',
+    question: '用方案 A 还是 B？',
+    options: [
+      { label: 'A', description: '甲' },
+      { label: 'B', description: '乙' },
+    ],
+    recommended: 'A',
   })
-  await waitStatus(blocked, 'blocked')
-  const shown = raindown('task', 'show', blocked).body.data.task
-  expect(shown.blocked?.reason).toBe('question')
+  const { task } = shown(asked.id)
+  expect([task.status, task.blocked?.reason]).toEqual(['blocked', 'question'])
 
-  const long = createFake('cancel', { outcome: 'done', delay_ms: 60_000 })
-  await waitStatus(long, 'running')
-  expect(raindown('task', 'cancel', long).code).toBe(0)
-  await waitStatus(long, 'cancelled')
-}, 60_000)
-
-test('节点被杀后任务变为 blocked(node_lost)', async () => {
-  const id = createFake('orphan', { outcome: 'done', delay_ms: 120_000 })
-  await waitStatus(id, 'running')
-  node?.kill('SIGKILL')
-  node = undefined
-  // TTL 5 秒 + 过期扫描周期 5 秒
-  await waitStatus(id, 'blocked', 30_000)
-  const shown = raindown('task', 'show', id).body.data.task
-  expect(shown.blocked?.reason).toBe('node_lost')
+  const long = claimed('cancel')
+  expect(status(long.id)).toBe('running')
+  expect(raindown('task', 'cancel', long.id).code).toBe(0)
+  expect(status(long.id)).toBe('cancelled')
 }, 60_000)
 
 test('中枢被 kill -9 后重启，账本完整', async () => {
   const before = raindown('task', 'list')
     .body.data.tasks.map((t: { id: string }) => t.id)
     .sort()
-  expect(before.length).toBeGreaterThanOrEqual(4)
+  expect(before.length).toBeGreaterThanOrEqual(3)
   hub?.kill('SIGKILL')
   for (const deadline = Date.now() + 10_000; await healthy(); ) {
     if (Date.now() > deadline) throw new Error('中枢没有退出')

@@ -37,7 +37,6 @@ const ctx = (over: Partial<NormTaskContext> = {}): NormTaskContext => ({
   deliverable: 'dev',
   today: '2026-12-23',
   checkersInUse: new Set(),
-  policyActions: new Set(),
   ...over,
 })
 
@@ -159,13 +158,6 @@ describe('检查方式', () => {
     expect(normCheck(hc.header, ctx({ checkersInUse: new Set(['required_fields']) }))).toEqual({
       kind: 'human',
     })
-    const pol = norm('c', 'c', { enforced_by: { policy: 'git.push' } })
-    expect(normCheck(pol.header, ctx())).toEqual({ kind: 'human' })
-    expect(normCheck(pol.header, ctx({ policyActions: new Set(['git.push']) }))).toEqual({
-      kind: 'policy',
-      action: 'git.push',
-      label: '策略动作 git.push',
-    })
   })
   test('签收区场景：三条规范的检查文字', () => {
     const list = [
@@ -183,7 +175,7 @@ describe('检查方式', () => {
     ])
   })
   test('固定的显示文字不按后来的登记表重算', () => {
-    const labels: NormLabels = { checker: () => '旧名字', policy: (a) => a }
+    const labels: NormLabels = { checker: () => '旧名字' }
     const n = norm('a', 'a', { enforced_by: { checker: 'required_fields' } })
     const [pin] = packNorms([n], ctx({ checkersInUse: new Set(['required_fields']), labels })).pins
     expect(pin && normBriefItem(pin).check).toBe('由程序检查：旧名字')
@@ -226,7 +218,6 @@ describe('写入时的预算', () => {
   test('按人工核对与已声明程序检查中较长的预留：约定后加检查器、改显示名，已批组合不溢出', () => {
     const labels: NormLabels = {
       checker: () => '一个很长很长很长很长的检查器显示名',
-      policy: (a) => a,
     }
     const decl = { enforced_by: { checker: 'required_fields' } }
     const a = norm('a', 'x'.repeat(1300), decl)

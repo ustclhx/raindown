@@ -17,9 +17,7 @@ import { useIsolatedEnv } from './isolated-env.ts'
 import {
   type Counter,
   counterHome,
-  dispatchToken,
   errorCode,
-  type HubCall,
   main,
   roleSession,
   type Session,
@@ -57,14 +55,6 @@ let counter: Counter
 const url = () => {
   if (!hub) throw new Error('中枢没在运行')
   return hub.url
-}
-const hubCall: HubCall = async (path, o = {}) => {
-  const r = await httpCall(url(), path, o.token ?? userToken, {
-    ...(o.method ? { method: o.method } : {}),
-    ...(o.body === undefined ? {} : { body: o.body }),
-    ...(o.headers ? { headers: o.headers } : {}),
-  })
-  return { status: r.status, body: r.body as never }
 }
 const seq = async () => (await httpCall(url(), '/v1/health', null)).body.data.ledger_seq as number
 
@@ -392,7 +382,7 @@ describe('12.2 第 3 步：旧领取迟到的写（先于撤权）', () => {
     kept.handed = { id, claimId }
   })
 
-  test('role-session「分页读历史」「不认识的 section」：首读后交单，按原上界逐页读完——每页上界不变、片号从 0 连续、不含新交的那条；按片原样拼回的文字与首读时本人那份经净化的事件逐字相同、片号与总片数和先后顺序都对；section=tail 被拒并写明两种合法读法', async () => {
+  test('role-session「分页读历史」「不认识的 section」：首读后交单，按原上界逐页读完——每页上界不变、片号从 0 连续、不含新交的那条；按片原样拼回的文字与首读时本人那份经净化的事件逐字相同、片号与总片数和先后顺序都对；section=events 被拒并写明两种合法读法', async () => {
     const goal = `"引号"\\反斜杠\n换行🙂${'周报'.repeat(1990)}`
     const context = Array.from({ length: 20 }, (_, i) => `第 ${i} 条上下文：${'资料'.repeat(200)}`)
     const id = await newTask(
@@ -453,16 +443,18 @@ describe('12.2 第 3 步：旧领取迟到的写（先于撤权）', () => {
     expect(fresh.doc.data.until_seq).toBeGreaterThan(upper)
 
     const before = await seq()
-    const tail = await s.call('task_show', { id, section: 'tail' })
-    expect([tail.isError, errorCode(tail)]).toEqual([true, 'invalid_arguments'])
-    expect(String(tail.doc.error?.message).includes('section=history')).toBe(true)
-    expect(String(tail.doc.error?.message).includes('section=contract')).toBe(true)
+    const other = await s.call('task_show', { id, section: 'events' })
+    expect([other.isError, errorCode(other)]).toEqual([true, 'invalid_arguments'])
+    expect(String(other.doc.error?.message).includes('section=history')).toBe(true)
+    expect(String(other.doc.error?.message).includes('section=contract')).toBe(true)
+    const unknown = await s.call('task_show', { id, section: 'tail' })
+    expect([unknown.isError, errorCode(unknown)]).toEqual([true, 'invalid_arguments'])
     expect(await seq()).toBe(before)
   }, 20_000)
 })
 
 describe('12.2 第 4 步：四种反例（撤权放最后）', () => {
-  test('role-session「继承了身份变量」「继承了失效的派工凭据」：外层环境带着身份变量（RAINDOWN_ACTOR、FLOW_ACTOR）、节点传给唤醒会话的项目与任务编号（两套前缀）、旧前缀的令牌文件变量、通用本人令牌变量和指向不存在文件的两个派工文件变量，按生成的配置起 bot-b：照常是角色会话，只发绑定和列表两次请求，都用角色凭据、不带身份头', async () => {
+  test('role-session「继承了身份变量」：外层环境带着身份变量（RAINDOWN_ACTOR、FLOW_ACTOR）、唤醒会话的项目与任务编号（两套前缀）、旧前缀的令牌文件变量和通用本人令牌变量，按生成的配置起 bot-b：照常是角色会话，只发绑定和列表两次请求，都用角色凭据、不带身份头', async () => {
     const dir = tempDirIn(track, 'raindown-roles-e2e-inherit-')
     const wakeTask = kept.handed?.id
     if (!wakeTask) throw new Error('第 3 步没留下任务')
@@ -477,8 +469,6 @@ describe('12.2 第 4 步：四种反例（撤权放最后）', () => {
       FLOW_ACTOR: 'codex',
       RAINDOWN_HUB_TOKEN: userToken,
       FLOW_HUB_TOKEN: userToken,
-      RAINDOWN_LEASE_TOKEN_FILE: join(dir, 'gone-lease.token'),
-      FLOW_LEASE_TOKEN_FILE: join(dir, 'gone-flow-lease.token'),
     })
     const listed = await good.call('task_list', {})
     expect(listed.isError).toBe(false)
@@ -501,7 +491,7 @@ describe('12.2 第 4 步：四种反例（撤权放最后）', () => {
     await good.client.close()
   }, 20_000)
 
-  test('role-session「什么凭据都没配」「误指到使用者令牌」「凭据文件为空」：同一条链路先有阳性对照；九种缺配（手边有能用的使用者令牌和派工令牌）各调六个工具都 credential_missing，计数器为零、账本不变', async () => {
+  test('role-session「什么凭据都没配」「误指到使用者令牌」「凭据文件为空」：同一条链路先有阳性对照；八种缺配（手边有能用的使用者令牌）各调六个工具都 credential_missing，计数器为零、账本不变', async () => {
     // 阳性对照：同一个计数器、同一份生成的启动参数，带签发的凭据文件能调通。
     counter.seen.length = 0
     const good = await startRole('bot-b')
@@ -517,20 +507,17 @@ describe('12.2 第 4 步：四种反例（撤权放最后）', () => {
     expect(plain.localKbCalls().length).toBeGreaterThan(0)
     await plain.client.close()
 
-    const lease = await dispatchToken(hubCall)
     const dir = tempDirIn(track, 'raindown-roles-e2e-creds-')
     const file = (name: string, content: string) => {
       const p = join(dir, name)
       writeFileSync(p, content, { mode: 0o600 })
       return p
     }
-    const leaseFile = file('lease.token', `${lease}\n`)
     const userFile = file('user.token', `${userToken}\n`)
-    // 手边都是能用的使用者令牌与派工令牌、继承的身份变量。
+    // 手边是能用的使用者令牌和继承的身份变量。
     const inherited = {
       RAINDOWN_HUB_TOKEN: userToken,
       FLOW_HUB_TOKEN_FILE: userFile,
-      RAINDOWN_LEASE_TOKEN_FILE: leaseFile,
       RAINDOWN_ACTOR: 'claude',
     }
     const cases: [string, string | undefined][] = [
@@ -542,7 +529,6 @@ describe('12.2 第 4 步：四种反例（撤权放最后）', () => {
       ['空文件', file('empty.token', '')],
       ['只有空白的文件', file('blank.token', '  \n')],
       ['使用者令牌文件', userFile],
-      ['派工令牌文件', leaseFile],
     ]
     const c = roles['bot-b']?.config as { args: string[]; env: Record<string, string> }
     const before = await seq()
@@ -584,7 +570,7 @@ describe('12.2 第 4 步：四种反例（撤权放最后）', () => {
         ]),
       ),
     )
-    expect(results.flat()).toHaveLength(54)
+    expect(results.flat()).toHaveLength(48)
     expect(counter.seen).toHaveLength(0)
     expect(await seq()).toBe(before)
   }, 40_000)

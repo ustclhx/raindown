@@ -96,7 +96,6 @@ const answer = async ({ e }: UiEnv, id: string) =>
     (
       await e.post(`/v1/tasks/${id}/reply`, {
         block_seq: askedSeq(e.store.taskEvents(id)),
-        kind: 'text',
         text: 'A',
       })
     ).status,
@@ -136,9 +135,9 @@ describe('没等回答又来上报', () => {
     expect(tail[0]?.payload).toEqual({ resumed: true })
     expect(r.seq).toBe(tail[1]?.seq)
     expect(e.store.taskReplies(t.id)).toEqual([])
-    const before = e.store.snapshot({ includeSoft: false })
+    const before = e.store.snapshot()
     must(e.store.rebuild())
-    expect(e.store.snapshot({ includeSoft: false })).toEqual(before)
+    expect(e.store.snapshot()).toEqual(before)
   })
 
   test('要本人签收的任务交了就等签收；报卡住之后交单同样', async () => {
@@ -326,7 +325,7 @@ describe('回答只算给看到的那一问', () => {
     }
     await unwritten(e, async () => {
       const acted = await e.e.post(`/v1/inbox/blk.${first}/act`, { action: 'reply', text })
-      const api = await e.e.post(path, { kind: 'text', text, block_seq: first })
+      const api = await e.e.post(path, { text, block_seq: first })
       for (const r of [acted, api]) {
         expect([r.status, r.body.error.code]).toEqual([409, 'stale_question'])
         expect(r.body.error.message).toContain('现在问的是：标题用哪个？')
@@ -334,7 +333,7 @@ describe('回答只算给看到的那一问', () => {
       }
       const run = await taskReplyOp.run({ id: t.id, text, block_seq: first }, cli)
       expect(run.ok ? null : run.error.code).toBe('stale_question')
-      expect((await e.e.post(path, { kind: 'text', text })).status).toBe(400)
+      expect((await e.e.post(path, { text })).status).toBe(400)
     })
     expect(cliShow(await e.show(t.id))).toContain(
       `raindown task reply ${t.id} <回答> --block-seq ${second}`,
@@ -347,7 +346,7 @@ describe('回答只算给看到的那一问', () => {
     const t = await held(e, { owner_sign_off: false, assignee: 'reader', readonly: true }, READER)
     const { seq } = await t.say(question())
     await t.say(question('外部原文？'))
-    const r = await e.e.post(`/v1/tasks/${t.id}/reply`, { kind: 'text', text: 'A', block_seq: seq })
+    const r = await e.e.post(`/v1/tasks/${t.id}/reply`, { text: 'A', block_seq: seq })
     expect(r.body.error.code).toBe('stale_question')
     expect(r.body.error.message).toContain('到任务页看')
     expect(JSON.stringify(r.body)).not.toContain('外部原文')

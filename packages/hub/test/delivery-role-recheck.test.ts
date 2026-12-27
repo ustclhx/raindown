@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { ok, policyVersion } from '@raindown/core'
 import { createPrincipalService } from '../src/index.ts'
 import { deliveryEnv, type Env, OTHER_WS, ROLES, WS } from './delivery-fixtures.ts'
 import { writePrincipal } from './roles-fixtures.ts'
@@ -181,15 +180,13 @@ describe('读请求体之前就拒绝的请求不读请求体', () => {
 })
 
 describe('本人建任务的指派目标', () => {
-  test('策略加载期间收回目标角色的项目：role_not_authorized，不建任务', async () => {
+  test('核对项目期间收回目标角色的项目：role_not_authorized，不建任务', async () => {
     let onLoad = () => {}
     const e = await setup({
       service: {
-        policy: {
-          load: async () => {
-            onLoad()
-            return ok({ rules: [], version: policyVersion([]), errors: [], warnings: [] })
-          },
+        workspaceExists: async (ws: string) => {
+          onLoad()
+          return ws === WS || ws === OTHER_WS
         },
       },
     })

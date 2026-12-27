@@ -4,7 +4,6 @@ import {
   createHubApp,
   createInboxReactor,
   createInboxRoutes,
-  createNodeProtocol,
   createTaskService,
   createUiApp,
   createUiLoginCodeRoutes,
@@ -15,7 +14,7 @@ import {
   uiSessionsPath,
 } from '../src/index.ts'
 import { assetHref } from '../src/ui/assets.ts'
-import { anyRole, contractInput, must, tempLedger } from './ledger-helpers.ts'
+import { createDelivery, must, startTask, tempLedger } from './ledger-helpers.ts'
 import { authHeaders, FakeClock } from './server-fixtures.ts'
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
@@ -27,7 +26,7 @@ const PORT = 47_123
 const HOST = `127.0.0.1:${PORT}`
 const ORIGIN = `http://${HOST}`
 
-/** 提醒上点了会提交什么：按钮带的 `action`（批准、驳回、忽略），或隐藏字段里的回复。 */
+/** 提醒上点了会提交什么：按钮带的 `action`（忽略），或隐藏字段里的回复。 */
 const hasAction = (html: string, action: string) =>
   [...html.matchAll(/<(?:button|input) [^>]*>/g)].some(
     ([tag]) => tag.includes('name="action"') && tag.includes(`value="${action}"`),
@@ -41,13 +40,7 @@ afterEach(() => {
 async function setup() {
   const clock = new FakeClock(Date.parse('2026-10-25T08:00:00Z'))
   const { store, dir, cleanup } = await tempLedger({ now: clock.now })
-  const tasks = createTaskService({
-    ledger: store,
-    workspaceExists: () => true,
-    roles: anyRole,
-    now: clock.now,
-  })
-  const protocol = createNodeProtocol({ ledger: store, clock, leaseTtlS: 60, leaseWaitMaxS: 30 })
+  const tasks = createTaskService({ ledger: store })
   const reactor = createInboxReactor({ ledger: store })
   reactor.start()
   const inbox = { ledger: store, tasks, home: dir }
@@ -71,7 +64,6 @@ async function setup() {
   })
   cleanups.push(() => {
     reactor.stop()
-    protocol.stop()
     cleanup()
   })
 
@@ -120,31 +112,30 @@ async function setup() {
       }),
     )
   }
-  const createBlocked = async (
-    reason: 'question' | 'awaiting_approval' = 'awaiting_approval',
-    extra: Record<string, unknown> = {},
-  ) => {
-    const task = must(await tasks.createTask(contractInput(), { actor: 'codex' })).task
+  /** 一张在问你的任务和它的提醒；`question` 换掉问题。 */
+  const createBlocked = async (question: { text?: string } = {}) => {
+    const id = `t-ask-${store.seq()}`
+    createDelivery(store, id, 'ws/demo')
+    const asked = startTask(store, id, { ws: 'ws/demo' })['task.blocked:question']
+    const text = question.text ?? asked.payload.question.text
     must(
-      protocol.service.registerNode(
-        { node_id: 'n1', hostname: 'test', version: '0.0.0', capabilities: ['executor:fake'] },
-        'user',
+      store.append(
+        {
+          ...asked,
+          payload: {
+            ...asked.payload,
+            message: text,
+            question: { ...asked.payload.question, text },
+          },
+        },
+        { actor: 'user' },
       ),
     )
-    const lease = must(
-      await protocol.service.acquire({ node_id: 'n1', capabilities: ['executor:fake'], wait_s: 0 }),
-    ).lease
-    if (!lease) throw new Error('没有租约')
-    must(
-      protocol.service.renew(lease.lease_id, {
-        lease_token: lease.lease_token,
-        blocked: { reason, message: '要执行 git push，请确认', ...extra },
-      }),
-    )
     await reactor.idle()
-    const item = store.listInboxItems({ task_id: task.id })[0]
-    if (!item) throw new Error('没有条目')
-    return { task, lease, item }
+    const item = store.listInboxItems({ task_id: id })[0]
+    const task = store.getTask(id)
+    if (!item || !task) throw new Error('没有条目')
+    return { task, item }
   }
   const createItem = (id: string, title: string, body = '', level = 'decide') =>
     must(
@@ -168,7 +159,6 @@ async function setup() {
     app,
     store,
     clock,
-    protocol,
     reactor,
     get,
     issueCode,
@@ -192,7 +182,7 @@ describe('直接访问页面', () => {
     expect(text).not.toContain(item.id)
     expect((await ctx.get('/ui/items')).status).toBe(401)
     const seq = ctx.store.seq()
-    const denied = await ctx.act(item.id, { action: 'approve' })
+    const denied = await ctx.act(item.id, { action: 'reply', text: '三家' })
     expect(denied.status).toBe(401)
     // 伪造的 cookie 同样无效。
     const forged = await ctx.get('/ui/inbox', { Cookie: `${SESSION_COOKIE}=${'A'.repeat(43)}` })
@@ -202,34 +192,26 @@ describe('直接访问页面', () => {
   })
 })
 
-describe('在页面上批准', () => {
+describe('在页面上回复', () => {
   test('结构化问题显示问题与推荐按钮，不写成推断，点选仍按原标签回复', async () => {
     const ctx = await setup()
-    const question = {
-      text: '标题用哪个？',
-      options: [
-        { label: 'A', description: '短标题' },
-        { label: 'B', description: '长标题' },
-      ],
-      recommended: 'A',
-    }
-    const { task, item } = await ctx.createBlocked('question', { basis: 'reported', question })
+    const { task, item } = await ctx.createBlocked({ text: '标题用哪个？' })
     const cookie = await ctx.login()
     const html = await (await ctx.get('/ui/inbox', { Cookie: cookie })).text()
     expect(html).not.toContain('不一定准')
     expect(html).toContain('标题用哪个？')
-    const option = /<button (?=[^>]*name="text")(?=[^>]*value="A")[^>]*>[\s\S]*?<\/button>/.exec(
+    const option = /<button (?=[^>]*name="text")(?=[^>]*value="三家")[^>]*>[\s\S]*?<\/button>/.exec(
       html,
     )
-    expect(visibleText(option?.[0] ?? '').replace(/\s/g, '')).toBe('A（推荐）')
-    const res = await ctx.act(item.id, { action: 'reply', text: 'A' }, { Cookie: cookie })
+    expect(visibleText(option?.[0] ?? '').replace(/\s/g, '')).toBe('三家（推荐）')
+    const res = await ctx.act(item.id, { action: 'reply', text: '三家' }, { Cookie: cookie })
     expect(res.status).toBe(200)
-    expect(ctx.store.taskReplies(task.id)[0]?.text).toBe('A')
+    expect(ctx.store.taskReplies(task.id)[0]?.text).toBe('三家')
   })
 
-  test('批准后任务收到回复；条目先移到"已提交"，节点送达后关闭（via web），从列表中移除', async () => {
+  test('回复后任务继续做；条目当场关闭（via web），从列表中移除', async () => {
     const ctx = await setup()
-    const { task, lease, item } = await ctx.createBlocked('awaiting_approval')
+    const { task, item } = await ctx.createBlocked()
     const cookie = await ctx.login()
     const page = await ctx.get('/ui/inbox', { Cookie: cookie })
     expect(page.status).toBe(200)
@@ -239,33 +221,13 @@ describe('在页面上批准', () => {
     expect(html).toContain(`>${item.title.slice('[ws/demo] '.length)}</h3>`)
     expect(html).toContain('>demo</span>')
     expect(html).toContain(`data-id="${item.id}"`)
-    expect(hasAction(html, 'approve')).toBe(true)
-    expect(hasAction(html, 'deny')).toBe(true)
-    expect(html).toContain('placeholder="驳回理由（可不填）"')
-    expect(hasAction(html, 'reply')).toBe(false)
+    expect(hasAction(html, 'reply')).toBe(true)
     expect(hasAction(html, 'dismiss')).toBe(true)
-    expect(hasAction(html, 'accept')).toBe(false)
+    for (const a of ['approve', 'deny', 'accept']) expect(hasAction(html, a)).toBe(false)
 
-    const res = await ctx.act(item.id, { action: 'approve' }, { Cookie: cookie })
+    const res = await ctx.act(item.id, { action: 'reply', text: '五家' }, { Cookie: cookie })
     expect(res.status).toBe(200)
-    expect(ctx.store.taskReplies(task.id)[0]).toMatchObject({ kind: 'approve', by: 'user' })
-
-    // 回复待送达：不再出现在待处理分组中，只在"已提交"一栏，没有操作按钮。
-    const pending = await (await ctx.get('/ui/items', { Cookie: cookie })).text()
-    expect(pending).toContain('data-state="waiting"')
-    expect(hasAction(pending, 'approve')).toBe(false)
-    expect(pending).toContain('已批准')
-
-    const reply = must(
-      ctx.protocol.service.renew(lease.lease_id, { lease_token: lease.lease_token }),
-    ).reply
-    if (!reply) throw new Error('没有回复')
-    must(
-      ctx.protocol.service.ackReply(lease.lease_id, {
-        lease_token: lease.lease_token,
-        reply_id: reply.reply_id,
-      }),
-    )
+    expect(ctx.store.taskReplies(task.id)[0]).toMatchObject({ text: '五家', by: 'user' })
     await ctx.reactor.idle()
     expect(ctx.store.getTask(task.id)?.status).toBe('running')
     // 渠道（Telegram）据此关闭事件回改消息：关闭原因、操作者与渠道都在条目上。
@@ -309,11 +271,10 @@ describe('在页面上批准', () => {
 
   test('回复与收起提醒：只显示条目支持的操作；身份固定为 user、渠道固定为 web', async () => {
     const ctx = await setup()
-    const { task, item } = await ctx.createBlocked('question')
+    const { task, item } = await ctx.createBlocked()
     const cookie = await ctx.login()
     const html = await (await ctx.get('/ui/inbox', { Cookie: cookie })).text()
     expect(hasAction(html, 'reply')).toBe(true)
-    expect(hasAction(html, 'approve')).toBe(false)
     expect(html).toContain('<textarea')
 
     // 页面不能自报渠道或身份。
@@ -346,31 +307,18 @@ describe('在页面上批准', () => {
     expect(await again.json()).toMatchObject({ error: { code: 'item_closed' } })
   })
 
-  test('按级别分组：Interrupt 在最前；输出片段可折叠并再次脱敏', async () => {
+  test('按级别分组：Interrupt 在最前；问题里像密钥的内容再次脱敏', async () => {
     const ctx = await setup()
-    const { task } = await ctx.createBlocked('awaiting_approval')
+    const secret = `ghp_${'a1B2'.repeat(9)}`
+    await ctx.createBlocked({ text: `用这个行吗：token=${secret}` })
     ctx.createItem('ask.dg', '昨天的摘要', '', 'digest')
     ctx.createItem('ask.dc', '选哪个方案', '', 'decide')
-    const secret = `ghp_${'a1B2'.repeat(9)}`
-    ctx.store.recordActivity(task.id, [
-      { ts: new Date(ctx.clock.now()).toISOString(), kind: 'output', text: `token=${secret}` },
-      {
-        ts: new Date(ctx.clock.now()).toISOString(),
-        kind: 'output',
-        text: '$ git push origin main',
-      },
-    ])
     const cookie = await ctx.login()
     const html = await (await ctx.get('/ui/inbox', { Cookie: cookie })).text()
     const at = (s: string) => html.indexOf(s)
     expect(at('id="lvl-interrupt"')).toBeGreaterThan(0)
     expect(at('id="lvl-interrupt"')).toBeLessThan(at('id="lvl-decide"'))
     expect(at('id="lvl-decide"')).toBeLessThan(at('id="lvl-digest"'))
-    const folded = html.slice(html.indexOf('最近的输出 · 2 行'), at('$ git push origin main'))
-    expect(html.slice(0, html.indexOf('最近的输出')).lastIndexOf('<details')).toBeGreaterThan(0)
-    expect(folded.length).toBeGreaterThan(0)
-    expect(folded).not.toContain('</details>')
-    expect(html).toContain('$ git push origin main')
     expect(html).not.toContain(secret)
     expect(html).toContain('[REDACTED')
   })
@@ -474,14 +422,18 @@ describe('访问限制与安全头', () => {
       { Origin: 'null' },
       { 'Sec-Fetch-Site': 'cross-site' },
     ]) {
-      const res = await ctx.act(item.id, { action: 'approve' }, { Cookie: cookie, ...headers })
+      const res = await ctx.act(
+        item.id,
+        { action: 'reply', text: '三家' },
+        { Cookie: cookie, ...headers },
+      )
       expect(res.status).toBe(403)
       expect(await res.json()).toMatchObject({ error: { code: 'origin_denied' } })
     }
     expect(ctx.store.seq()).toBe(seq)
     const local = await ctx.act(
       item.id,
-      { action: 'approve' },
+      { action: 'reply', text: '三家' },
       { Cookie: cookie, Origin: `http://localhost:${PORT}`, Host: `localhost:${PORT}` },
     )
     expect(local.status).toBe(200)
@@ -496,7 +448,7 @@ describe('访问限制与安全头', () => {
     const act = await ctx.app.request(`/v1/inbox/${item.id}/act`, {
       method: 'POST',
       headers: { Host: HOST, Origin: ORIGIN, Cookie: cookie, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'approve' }),
+      body: JSON.stringify({ action: 'reply', text: '三家' }),
     })
     expect(act.status).toBe(401)
     const code = await ctx.app.request('/v1/ui/login-code', {
@@ -669,41 +621,4 @@ describe('访问限制与安全头', () => {
       expect(html).toContain('&lt;img src=x onerror=alert(2)&gt; &amp;')
     }
   })
-})
-
-test('任务的批准还没送达时，同一任务交回的评论仍能查看和收起', async () => {
-  const ctx = await setup()
-  const { task, item } = await ctx.createBlocked()
-  const headers = { Cookie: await ctx.login() }
-  const id = `prc.1.${task.id}`
-  must(
-    ctx.store.append(
-      {
-        type: 'inbox.item_created',
-        workspace: task.workspace,
-        task_id: task.id,
-        payload: {
-          item_id: id,
-          source: 'pr_comment',
-          source_ref: task.id,
-          level: 'decide',
-          title: '合并请求 #40 的评论',
-          body: '处理办法\n\n评论内容：\n<b>确认</b>\n来源：PR 评论',
-          actions: [],
-        },
-      },
-      { actor: 'hub' },
-    ),
-  )
-  expect((await ctx.act(item.id, { action: 'approve' }, headers)).status).toBe(200)
-  const html = await (await ctx.get('/ui/items', headers)).text()
-  expect(
-    /<blockquote[^>]*>(?:<div[^>]*>)?评论内容：\n&lt;b&gt;确认&lt;\/b&gt;\n来源：PR 评论(?:<\/div>)?<\/blockquote>/.test(
-      html,
-    ),
-  ).toBe(true)
-  expect(hasAction(html, 'dismiss')).toBe(true)
-  expect((await ctx.act(id, { action: 'dismiss' }, headers)).status).toBe(200)
-  expect(ctx.store.getInboxItem(id)?.closed?.reason).toBe('dismissed')
-  expect(ctx.store.pendingReply(task.id)?.kind).toBe('approve')
 })

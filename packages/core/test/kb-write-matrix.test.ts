@@ -376,7 +376,6 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
     const writers = {
       user: { kind: 'user' as const },
       local: { kind: 'local' as const },
-      task: { kind: 'task' as const, workspace: 'ws/xuanxue-saas' },
       'role:ordinary': role({ reads_external: false }),
       'role:no-capability': role({ can: [] }),
       'role:qualified': role({}),
@@ -393,7 +392,6 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
     expect(written).toEqual({
       user: 'ok',
       local: 'unknown_workspace',
-      task: 'unknown_workspace',
       'role:ordinary': 'unknown_workspace',
       'role:no-capability': 'unknown_workspace',
       'role:qualified': 'ok',

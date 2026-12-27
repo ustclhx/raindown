@@ -8,7 +8,6 @@ import {
   type KnowledgeSnapshot,
   knowledgeSnapshots,
   normBudgetCheck,
-  policyActionsOf,
   SKILLS_UNAVAILABLE_MESSAGE,
   type TaskKnowledge,
   taskKnowledgeOf,
@@ -75,7 +74,6 @@ const input = (over: Partial<Parameters<typeof taskKnowledgeOf>[1]> = {}) => ({
   workspace: 'ws/demo',
   deliverable: DELIVERABLE,
   today: '2026-12-21',
-  policyActions: new Set<string>(),
   creator: { kind: 'user' as const },
   ...over,
 })
@@ -158,30 +156,20 @@ describe('构造 knowledge', () => {
     skills: new Map(skills.map(([n, ws]) => [n, { name: n, workspace: ws, pin: pin(n) }])),
   })
 
-  test('按当天、项目与约定判适用；检查方式按约定实际用的检查器与策略里有的动作', () => {
+  test('按当天、项目与约定判适用；检查方式按约定实际用的检查器', () => {
     const s = snap([
       record('norms/a'),
       record('norms/b', { effective_on: '2026-12-22' }),
       record('norms/c', { workspace: 'ws/other' }),
       record('norms/d', { deliverables: ['review'] }),
       record('norms/e', { enforced_by: { checker: 'required_fields' } }),
-      record('norms/f', { enforced_by: { policy: 'delivery.accept' } }),
       record('norms/g', { enforced_by: { checker: 'hub_probe' } }),
     ])
-    const r = taskKnowledgeOf(
-      s,
-      input({
-        policyActions: policyActionsOf([
-          { rule: { action: 'delivery.accept' } },
-          { rule: { action: 'kb.*' } },
-        ]),
-      }),
-    )
+    const r = taskKnowledgeOf(s, input())
     if (!r.ok) throw new Error(r.error.code)
     expect(r.data.norms.map((n) => [n.id, n.check.kind])).toEqual([
       ['norms/a', 'human'],
       ['norms/e', 'checker'],
-      ['norms/f', 'policy'],
       ['norms/g', 'human'],
     ])
     expect([r.data.state, r.data.commit, r.data.norms_omitted]).toEqual(['ok', 'c'.repeat(40), 0])
@@ -238,7 +226,7 @@ describe('写入收口', () => {
   const delivery = (over: Record<string, unknown> = {}) => ({
     contract: { kind: 'delivery', ...over },
   })
-  test('非试单交付任务必须带；试单、托管任务不能带；技能与合同一致、不超过 3 个；规范整节不超过 3072', () => {
+  test('非试单交付任务必须带；试单不能带；技能与合同一致、不超过 3 个；规范整节不超过 3072', () => {
     const problem = (p: Parameters<typeof taskKnowledgeWriteProblem>[0]) =>
       taskKnowledgeWriteProblem(p) === null ? 'ok' : 'problem'
     const skillPin = (n: string) => ({
@@ -267,8 +255,6 @@ describe('写入收口', () => {
       problem({ ...delivery(), knowledge: ok }),
       problem({ contract: { kind: 'delivery', trial: {} }, knowledge: ok }),
       problem({ contract: { kind: 'delivery', trial: {} } }),
-      problem({ contract: { kind: 'managed' }, knowledge: ok }),
-      problem({ contract: { kind: 'managed' } }),
       problem({ ...delivery({ skills: ['a'] }), knowledge: withSkills(['a']) }),
       problem({ ...delivery({ skills: ['a'] }), knowledge: withSkills(['b']) }),
       problem({ ...delivery(), knowledge: withSkills(['a']) }),
@@ -277,19 +263,7 @@ describe('写入收口', () => {
         knowledge: withSkills(['a', 'b', 'c', 'd']),
       }),
       problem({ ...delivery(), knowledge: { ...withSkills([]), norms: [bigNorm] } }),
-    ]).toEqual([
-      'problem',
-      'ok',
-      'problem',
-      'ok',
-      'problem',
-      'ok',
-      'ok',
-      'problem',
-      'problem',
-      'problem',
-      'problem',
-    ])
+    ]).toEqual(['problem', 'ok', 'problem', 'ok', 'ok', 'problem', 'problem', 'problem', 'problem'])
     expect(taskKnowledgeWriteProblem(delivery())).toContain('taskKnowledgeOf')
   })
 })

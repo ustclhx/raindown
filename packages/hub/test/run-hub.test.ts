@@ -5,7 +5,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -49,10 +48,10 @@ test('runHub：打开账本、挂载任务路由、写入 hub.started，认证�
 
   expect((await fetch(`${hub.url}/v1/tasks`)).status).toBe(401)
 
-  const created = await fetch(`${hub.url}/v1/tasks`, {
+  const created = await fetch(`${hub.url}/v1/delivery-tasks`, {
     method: 'POST',
     headers: { ...auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ goal: '端到端', workspace: 'ws/demo', role: 'dev', executor: 'fake' }),
+    body: JSON.stringify({ goal: '端到端', workspace: 'ws/demo' }),
   })
   expect(created.status).toBe(201)
   const { data } = (await created.json()) as { data: { task: { id: string; status: string } } }
@@ -89,66 +88,31 @@ test('runHub：停止后重启，账本保留并追加新的 hub.started', async
   expect(health.data.ledger_seq).toBe(2 + backupEvents(home))
 })
 
-test('runHub：停机超过一个 TTL 后重启，活动租约获得宽限，不会被立即判为 node_lost', async () => {
-  const { openLedger } = await import('../src/index.ts')
-  const { drafts, must, startTask, sys } = await import('./ledger-helpers.ts')
+test('早先版本留下的执行配置、节点配置与策略文件：中枢照常启动，不改不删，也不为它们报错', async () => {
   const home = await setupHome()
-  // 模拟 10 分钟前开始执行、之后中枢一直停机的任务
-  const past = Date.now() - 10 * 60_000
-  const old = await openLedger(raindownPaths(home).ledgerDb, { now: () => past })
-  must(old.append(drafts('t-grace')['task.created'], sys))
-  startTask(old, 't-grace')
-  const leaseId = old.activeLeases()[0]?.lease_id as string
-  // 租约原定在 9 分钟前到期，此后没有任何续约
-  old.renewLease(leaseId, new Date(past + 60_000).toISOString())
-  expect(old.activeLeases()[0]?.expires_at.localeCompare(new Date().toISOString())).toBe(-1)
-  old.close()
-
-  const restartedAt = new Date().toISOString()
-  const started = await runHub({ home, port: 0, logger: quiet as never })
+  const old: Record<string, string> = {
+    'roles/dev.yaml': 'name: dev\nexecutor: codex-orca\nprompt: 开发\n',
+    'node.yaml': 'concurrency: 2\nisolation:\n  enforce: true\n',
+    'policies.yaml': '- scope: dev\n  action: tool:mcp__flow__kb_search\n  level: notify\n',
+  }
+  mkdirSync(join(home, 'config', 'roles'), { recursive: true })
+  for (const [file, text] of Object.entries(old)) writeFileSync(join(home, 'config', file), text)
+  const warned: unknown[][] = []
+  const started = await runHub({
+    home,
+    port: 0,
+    logger: { ...quiet, warn: (...a: unknown[]) => warned.push(a) } as never,
+  })
   if (!started.ok) throw new Error(started.error.message)
   hub = started.data
   const token = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
-  const shown = (await (
-    await fetch(`${hub.url}/v1/tasks/t-grace`, { headers: { Authorization: `Bearer ${token}` } })
-  ).json()) as { data: { task: { status: string } } }
-  expect(shown.data.task.status).toBe('running')
-  await hub.stop()
-  hub = undefined
-
-  const after = await openLedger(raindownPaths(home).ledgerDb)
-  const lease = after.activeLeases()[0]
-  after.close()
-  expect(lease).toBeDefined()
-  expect((lease?.expires_at ?? '') > restartedAt).toBe(true)
-})
-
-test('hub status 将旧策略动作报告为迁移警告，不作为无效规则', async () => {
-  const home = await setupHome()
-  try {
-    writeFileSync(
-      join(home, 'config/policies.yaml'),
-      `- scope: dev
-  action: tool:mcp__flow__kb_search
-  level: notify
-`,
-    )
-    const started = await runHub({ home, port: 0, logger: quiet as never })
-    if (!started.ok) throw new Error(started.error.message)
-    hub = started.data
-    const token = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
-    const response = await fetch(`${hub.url}/v1/hub/status`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    const body = (await response.json()) as { data: unknown }
-    expect(hubStatusData.parse(body.data).policies).toMatchObject({
-      loaded: 1,
-      errors: [],
-      warnings: [{ file: 'config/policies.yaml', code: 'legacy_policy_action' }],
-    })
-  } finally {
-    await hub?.stop()
-    hub = undefined
-    rmSync(home, { recursive: true, force: true })
-  }
+  const response = await fetch(`${hub.url}/v1/hub/status`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  const body = (await response.json()) as { data: Record<string, unknown> }
+  expect(hubStatusData.safeParse(body.data).success).toBe(true)
+  expect(Object.keys(body.data)).not.toContain('policies')
+  expect(JSON.stringify(warned)).not.toMatch(/roles|node\.yaml|policies/)
+  for (const [file, text] of Object.entries(old))
+    expect(readFileSync(join(home, 'config', file), 'utf8')).toBe(text)
 })

@@ -7,7 +7,6 @@ import {
   KB_SIMILAR_NOTE,
   ok,
   type Principal,
-  queryIndex,
   searchIndex,
 } from '@raindown/core'
 import { internalHeaderOf, tempHome, writeKbFile, writeText } from '../../core/test/helpers.ts'
@@ -23,26 +22,56 @@ interface Doc {
 }
 
 /**
- * 任务绑定的 kb 读取路由（add-worker-credential-isolation 2.1、D3）：令牌种类、workspace 可见范围、
+ * 角色的 kb 读取路由（add-role-claims D6、4.5）：令牌种类、workspace 可见范围、
  * 参数校验。鉴权中间件的各类令牌用替身，路由本身用真实的 core 实现与临时 home。
  */
 
 const USER = 'user-fixture'
-const TASK = 'fls_fixture-task'
-const TASK_XUANXUE = 'fls_fixture-other-ws'
+/** 能进 `ws/product-res`、`ws/xuanxue-saas` 的两个角色（都带全局）。 */
+const ROLE = roleSecret(1)
+const ROLE_XUANXUE = roleSecret(3)
 const BOUND = 'fht_fixture'
 const NODE = 'fht_fixture-node'
 
 let home: string
 let app: ReturnType<typeof createHubApp>
 
-const taskCaller = (workspace: string) => ({
-  actor: 'dev',
-  task_id: 't1',
-  workspace,
-  lease_id: 'l1',
-  attempt: 1,
+const identity = (id: string, n: number) => ({
+  id: `tok_00000000000${n}`,
+  actor: `role:${id}`,
+  role: { id, kind: 'automated' as const, delegate: false },
 })
+const principal = (id: string, workspaces: string[]): Principal => ({
+  id,
+  name: '自动评审',
+  kind: 'automated',
+  owner: 'user',
+  workspaces,
+  can: [],
+  reads_external: false,
+  claim_minutes: 120,
+})
+/** 一个中枢应用：两个角色读这个数据目录里的知识。 */
+function appFor(dir: string) {
+  const roles: Record<string, ReturnType<typeof identity>> = {
+    [ROLE]: identity('res', 1),
+    [ROLE_XUANXUE]: identity('xuanxue', 3),
+  }
+  const others: Record<string, unknown> = {
+    [BOUND]: { id: 'tok_a', actor: 'codex' },
+    [NODE]: { id: 'tok_b', actor: 'node:n1' },
+  }
+  return createHubApp({
+    token: USER,
+    tokens: {
+      authenticate: (t: string) => roles[t] ?? others[t] ?? null,
+      active: (id: string) => Object.values(roles).find((x) => x.id === id) ?? null,
+    } as unknown as HubTokenStore,
+    principals: async (id) =>
+      ok(principal(id, [id === 'res' ? 'ws/product-res' : 'ws/xuanxue-saas', 'ws/global'])),
+    mount: [{ path: '/', app: createKbRoutes({ home: dir }) }],
+  })
+}
 
 const repo = (title: string, summary: string, workspace: string): Record<string, unknown> =>
   internalHeaderOf('resource', { resource_kind: 'repo', title, summary, workspace })
@@ -126,31 +155,12 @@ beforeAll(async () => {
     join(home, 'brain', 'journal', '2026-11-02.md'),
     '# 2026-11-02\n\n## 09:00:00 · codex · ws/xuanxue-saas\n\n只属于别的 workspace：干支日 秘密\n',
   )
-  app = createHubApp({
-    token: USER,
-    tokens: {
-      authenticate: (t: string) =>
-        t === BOUND
-          ? { id: 'tok_a', actor: 'codex' }
-          : t === NODE
-            ? { id: 'tok_b', actor: 'node:n1' }
-            : null,
-    } as unknown as HubTokenStore,
-    taskTokens: {
-      authenticate: (t) =>
-        t === TASK
-          ? taskCaller('ws/product-res')
-          : t === TASK_XUANXUE
-            ? taskCaller('ws/xuanxue-saas')
-            : null,
-    },
-    mount: [{ path: '/', app: createKbRoutes({ home }) }],
-  })
+  app = appFor(home)
 })
 
 afterAll(() => rmSync(dirname(home), { recursive: true, force: true }))
 
-async function call(path: string, body: unknown, token = TASK, actor?: string) {
+async function call(path: string, body: unknown, token = ROLE, actor?: string) {
   const res = await app.request(path, {
     method: 'POST',
     headers: {
@@ -172,13 +182,8 @@ describe('令牌种类', () => {
     ['绑定令牌', BOUND, undefined],
     ['节点令牌', NODE, undefined],
   ])('%s 被拒绝', async (_name, token, actor) => {
-    for (const path of ['/v1/kb/search', '/v1/kb/get', '/v1/kb/query']) {
-      const body =
-        path === '/v1/kb/search'
-          ? { query: '干支日' }
-          : path === '/v1/kb/get'
-            ? { id: 'internal/ganzhi' }
-            : { filters: ['type=note'] }
+    for (const path of ['/v1/kb/search', '/v1/kb/get']) {
+      const body = path === '/v1/kb/search' ? { query: '干支日' } : { id: 'internal/ganzhi' }
       const { status, doc } = await call(path, body, token, actor)
       expect(status).toBe(403)
       expect(doc).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
@@ -186,13 +191,13 @@ describe('令牌种类', () => {
   })
 
   test('不认识或已失效的令牌 401', async () => {
-    const { status, doc } = await call('/v1/kb/search', { query: '干支日' }, 'fls_unknown')
+    const { status, doc } = await call('/v1/kb/search', { query: '干支日' }, roleSecret(9))
     expect(status).toBe(401)
     expect(doc.error.code).toBe('unauthorized')
   })
 
-  test('任务令牌不能声明别的身份', async () => {
-    const { status, doc } = await call('/v1/kb/search', { query: '干支日' }, TASK, 'user')
+  test('角色凭据不能声明别的身份', async () => {
+    const { status, doc } = await call('/v1/kb/search', { query: '干支日' }, ROLE, 'user')
     expect(status).toBe(403)
     expect(doc.error.code).toBe('actor_mismatch')
   })
@@ -204,54 +209,35 @@ const VISIBLE = ['internal/ganzhi', 'internal/repos/res']
 const noScore = (results: readonly object[]) => results.map((r) => ({ ...r, score: undefined }))
 
 describe('可见范围', () => {
-  test('search：只返回本 workspace 与 global；结果与不过滤的同一实现在可见条目上一致', async () => {
+  test('search：只返回本 workspace 与 global，不命中日志；结果与不过滤的同一实现在可见条目上一致', async () => {
     const { status, doc } = await call('/v1/kb/search', { query: '干支日' })
     expect(status).toBe(200)
-    expect(ids(doc).sort()).toEqual(
-      ['internal/ganzhi', 'journal/2026-11-01', 'internal/repos/res'].sort(),
-    )
+    expect(ids(doc).sort()).toEqual(VISIBLE)
     const full = await searchIndex(home, { query: '干支日' })
     if (!full.ok) throw new Error(full.error.message)
     // 没有被过滤的条目与 CLI（同一实现、不带可见范围）相同，顺序也相同；分数只按各自看得到的内容算，不比。
-    const visible = new Set(['internal/ganzhi', 'internal/repos/res'])
+    const visible = new Set(VISIBLE)
     expect(noScore(doc.data.results.filter((r) => visible.has(r.id)))).toEqual(
       noScore(full.data.results.filter((r) => visible.has(r.id))),
     )
-    // 别的 workspace 的令牌看到另一半。
-    const other = await call('/v1/kb/search', { query: '干支日' }, TASK_XUANXUE)
-    expect(ids(other.doc).sort()).toEqual(
-      ['internal/ganzhi', 'journal/2026-11-02', 'internal/repos/xuanxue'].sort(),
-    )
+    // 别的 workspace 的角色看到另一半。
+    const other = await call('/v1/kb/search', { query: '干支日' }, ROLE_XUANXUE)
+    expect(ids(other.doc).sort()).toEqual(['internal/ganzhi', 'internal/repos/xuanxue'])
   })
 
-  test('search：journal 中别的 workspace 的记录不参与匹配，也不出现在片段中', async () => {
+  test('search：日志不参与匹配，也不出现在片段中', async () => {
     // 长短两种写法都一样：没有对上的，列出来的只是看得到的知识里意思相近的，没有那天的日志。
-    for (const query of ['机密排期', '机密']) {
+    for (const query of ['机密排期', '机密', '进展']) {
       const secret = await call('/v1/kb/search', { query })
       expect(ids(secret.doc).sort()).toEqual(VISIBLE)
       expect(secret.doc.data.note).toBe(KB_SIMILAR_NOTE)
-      expect(JSON.stringify(secret.doc)).not.toContain('机密')
+      expect(JSON.stringify(secret.doc)).not.toContain(query)
     }
-    const own = await call('/v1/kb/search', { query: '进展' })
-    expect(ids(own.doc).filter((id) => id.startsWith('journal/'))).toEqual(['journal/2026-11-01'])
-    expect(JSON.stringify(own.doc)).not.toContain('机密')
   })
 
   test('search：过滤后仍能取满 limit', async () => {
     const { doc } = await call('/v1/kb/search', { query: '干支日', limit: 2 })
     expect(doc.data.results).toHaveLength(2)
-  })
-
-  test('query：别的 workspace 的条目不返回', async () => {
-    const all = await call('/v1/kb/query', { filters: ['type=resource'] })
-    expect(ids(all.doc)).toEqual(['internal/repos/res'])
-    const other = await call('/v1/kb/query', { filters: ['workspace=ws/xuanxue-saas'] })
-    expect(ids(other.doc)).toEqual([])
-    const local = await queryIndex(home, ['type=resource', 'workspace=ws/product-res'])
-    const viaHub = await call('/v1/kb/query', {
-      filters: ['type=resource', 'workspace=ws/product-res'],
-    })
-    expect(viaHub.doc.data as unknown).toEqual(local.ok ? local.data : undefined)
   })
 
   test('get：别的 workspace 的条目与不存在的条目返回同样的 not_found', async () => {
@@ -274,20 +260,11 @@ describe('可见范围', () => {
     }
   })
 
-  test('get：journal 只保留可见记录', async () => {
-    const { doc } = await call('/v1/kb/get', { id: 'journal/2026-11-01' })
-    expect(doc.data.body).toContain('本 workspace 记录')
-    expect(doc.data.body).toContain('未标 workspace 的记录')
-    expect(doc.data.body).not.toContain('机密排期')
-  })
-
-  test('get：没有可见记录的 journal 与不存在的日期一样返回 not_found（M1）', async () => {
-    const hidden = await call('/v1/kb/get', { id: 'journal/2026-11-02' })
-    expect(hidden.status).toBe(404)
-    expect(hidden.doc.error.message).toBe('未找到条目：journal/2026-11-02')
-    const missing = await call('/v1/kb/get', { id: 'journal/2026-11-03' })
-    expect(missing.status).toBe(404)
-    expect(missing.doc.error.message).toBe('未找到条目：journal/2026-11-03')
+  test('get：日志一律与不存在的日期一样返回 not_found', async () => {
+    for (const day of ['2026-11-01', '2026-11-02', '2026-11-03']) {
+      const r = await call('/v1/kb/get', { id: `journal/${day}` })
+      expect([day, r.status, r.doc.error.message]).toEqual([day, 404, `未找到条目：journal/${day}`])
+    }
   })
 
   test('L1：缺少 owner 的资源条目与 owner 为空的条目不可见', async () => {
@@ -342,14 +319,9 @@ describe('检索在大量别的 workspace 条目时（M2）', () => {
     for (const h of [bulk, alone]) rmSync(dirname(h), { recursive: true, force: true })
   })
   const searchIn = async (h: string, body: object) => {
-    const res = await createHubApp({
-      taskTokens: {
-        authenticate: (t: string) => (t === TASK ? taskCaller('ws/product-res') : null),
-      },
-      mount: [{ path: '/', app: createKbRoutes({ home: h }) }],
-    }).request('/v1/kb/search', {
+    const res = await appFor(h).request('/v1/kb/search', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${TASK}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${ROLE}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
     return res.text()
@@ -383,21 +355,10 @@ describe('参数校验', () => {
     ['/v1/kb/get', { id: 'notes\\x' }],
     ['/v1/kb/get', { id: '.hidden/x' }],
     ['/v1/kb/get', { id: 'x'.repeat(513) }],
-    ['/v1/kb/query', { filters: Array.from({ length: 21 }, () => 'type=resource') }],
   ])('%s %j → 400', async (path, body) => {
     const { status, doc } = await call(path, body)
     expect(status).toBe(400)
     expect(doc.error.code).toBe('invalid_arguments')
-  })
-
-  test('L3：空条件与本地一致，返回 invalid_filter', async () => {
-    const local = await queryIndex(home, [])
-    expect(local.ok ? undefined : local.error.code).toBe('invalid_filter')
-    for (const filters of [[], ['type']]) {
-      const { status, doc } = await call('/v1/kb/query', { filters })
-      expect(status).toBe(400)
-      expect(doc.error.code).toBe('invalid_filter')
-    }
   })
 
   test('L4：过大的请求体被拒绝（Content-Length 声明超限、或实际字节超限）', async () => {
@@ -416,7 +377,7 @@ describe('参数校验', () => {
     const res = await app.request(
       new Request('http://localhost/v1/kb/search', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${TASK}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${ROLE}`, 'Content-Type': 'application/json' },
         body: stream,
         // 流式请求体需要 duplex: half
         duplex: 'half',
@@ -427,7 +388,7 @@ describe('参数校验', () => {
       const r = await app.request('/v1/kb/search', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${TASK}`,
+          Authorization: `Bearer ${ROLE}`,
           'Content-Type': 'application/json',
           'Content-Length': length,
         },
@@ -441,22 +402,8 @@ describe('参数校验', () => {
 describe('角色凭据（add-role-claims 4.5）', () => {
   const ROLE_TOKEN = roleSecret(2)
   let roleApp: ReturnType<typeof createHubApp>
-  const principal = (workspaces: string[]): Principal => ({
-    id: 'bot',
-    name: '自动评审',
-    kind: 'automated',
-    owner: 'user',
-    workspaces,
-    can: [],
-    reads_external: false,
-    claim_minutes: 120,
-  })
   let workspaces = ['ws/product-res', 'ws/global']
-  const roleIdentity = {
-    id: 'tok_000000000002',
-    actor: 'role:bot',
-    role: { id: 'bot', kind: 'automated' as const, delegate: false },
-  }
+  const roleIdentity = identity('bot', 2)
   beforeAll(() => {
     roleApp = createHubApp({
       token: USER,
@@ -464,17 +411,14 @@ describe('角色凭据（add-role-claims 4.5）', () => {
         authenticate: (t: string) => (t === ROLE_TOKEN ? roleIdentity : null),
         active: (id: string) => (id === roleIdentity.id ? roleIdentity : null),
       } as unknown as HubTokenStore,
-      principals: async () => ok(principal(workspaces)),
-      taskTokens: {
-        authenticate: (t: string) => (t === TASK ? taskCaller('ws/product-res') : null),
-      },
+      principals: async () => ok(principal('bot', workspaces)),
       mount: [{ path: '/', app: createKbRoutes({ home }) }],
     })
   })
-  const roleCall = async (path: string, body: unknown, token = ROLE_TOKEN) => {
+  const roleCall = async (path: string, body: unknown) => {
     const res = await roleApp.request(path, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${ROLE_TOKEN}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     })
     return {
@@ -498,9 +442,6 @@ describe('角色凭据（add-role-claims 4.5）', () => {
       const doc = JSON.parse(r.text) as Doc
       expect(ids(doc).sort()).toEqual(['internal/ganzhi', 'internal/repos/res'])
     }
-    // 同一组项目的派工令牌照旧命中日志。
-    const task = await roleCall('/v1/kb/search', { query: '干支日' }, TASK)
-    expect(ids(JSON.parse(task.text) as Doc)).toContain('journal/2026-11-01')
     // 日志专有的内容：角色一条也搜不到。
     const progress = await roleCall('/v1/kb/search', { query: '进展' })
     expect(ids(JSON.parse(progress.text) as Doc).sort()).toEqual(VISIBLE)
@@ -565,8 +506,6 @@ describe('角色凭据（add-role-claims 4.5）', () => {
         before.headers,
       ])
     }
-    // 派工令牌读本项目的日志照旧。
-    expect((await roleCall('/v1/kb/get', { id: 'journal/2026-11-05' }, TASK)).status).toBe(200)
   })
 
   test('角色没有 ws/global：global 条目看不到；按当前角色文件现读', async () => {

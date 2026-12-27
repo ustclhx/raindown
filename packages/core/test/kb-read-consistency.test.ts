@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import {
   getEntry,
   initRaindownHome,
+  type KbReader,
   loadSyncTargets,
   queryIndex,
   type Result,
@@ -38,7 +39,10 @@ test('检索、字段查询、按编号读取、简报、受管区块和索引�
     put('brain/internal/a.md', note)
     put('brain/internal/b.md', note)
     put('brain/internal/c.md', note.replace('ws/red', 'ws/blue'))
-    const who = { kind: 'task', workspace: 'ws/red' } as const
+    const who: KbReader = {
+      kind: 'role',
+      principal: { id: 'aa', workspaces: ['ws/red', 'ws/global'], reads_external: false, can: [] },
+    }
     async function outputs() {
       const scan = value(await scanHomeBrain(home))
       const target = value(await loadSyncTargets(home))

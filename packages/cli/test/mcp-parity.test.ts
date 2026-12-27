@@ -11,7 +11,7 @@ import { commandFromOperation } from '../src/from-operation.ts'
 import { runCli } from '../src/run.ts'
 import { useIsolatedEnv } from './isolated-env.ts'
 
-// 清空并还原派工环境（身份、中枢地址、令牌），测试只用临时数据目录和临时中枢。
+// 清空并还原会改变请求去向的环境（身份、中枢地址、令牌），测试只用临时数据目录和临时中枢。
 useIsolatedEnv()
 
 /**
@@ -29,25 +29,22 @@ type Json = Record<string, unknown>
  * kb_journal 给出样例是为了同时覆盖可选的 workspace 选项；capture 走自动构造。
  */
 const SAMPLE_INPUTS: Record<string, Json> = {
-  raindown_report: { id: 't-parity', status: 'progress', summary: '一致性上报' },
   inbox_act: { id: 'blk.42', action: 'dismiss' },
-  task_create_managed: {
-    goal: '一致性任务',
-    workspace: 'ws/product-res',
-    role: 'dev',
-    executor: 'fake',
-  },
   // 交付任务（D13）：任务 id、提交编号带正则，schema 采样器构造不出。中枢未运行，两端同为 hub_unavailable；
   // 签收与退回只给本人：命令行非本人 user_only，MCP 不提供。
   task_create: { goal: '一致性交付', workspace: 'ws/product-res' },
   task_claim: { id: 't-parity' },
+  raindown_report: {
+    id: 't-parity',
+    claim_id: 'c-0123456789abcdef',
+    status: 'progress',
+    summary: '在做',
+  },
   task_accept: { id: 't-parity', submission_id: 's-0123456789abcdef', note: '核对过' },
   task_handoff: { id: 't-parity', mode: 'takeover', seen_claim: 'c-0123456789abcdef' },
   task_return: { id: 't-parity', reason: '证据不全', submission_id: 's-0123456789abcdef' },
   // text / approve / deny 三选一，schema 采样器无法推断。
   task_reply: { id: 't-parity', text: '好的', block_seq: 1 },
-  // PR 链接带正则；只给本人：命令行非本人 user_only，MCP 不提供。
-  task_unsubscribe: { id: 't-parity', pr: 'https://github.com/acme/demo/pull/7' },
   kb_journal: { text: '一致性测试日志', workspace: 'ws/product-res' },
   // 凭据编号带正则，schema 采样器构造不出；只给本人：命令行非本人 user_only，MCP 不提供。
   role_credential_revoke: { id: 'tok_0123456789ab' },
@@ -122,6 +119,9 @@ function sampleInput(op: Operation<never, unknown>): Json {
 }
 
 const kebab = (key: string) => key.replace(/[A-Z_]/g, (c) => `-${c === '_' ? '' : c.toLowerCase()}`)
+
+/** 使用者自己的 MCP 会话不列出的操作：上报只属于角色会话，原始事件只在命令行里读。 */
+const CLI_ONLY = ['raindown_report', 'event_get']
 
 /** 按 CLI 的映射规则（位置参数 + kebab-case 选项）把输入对象还原成 argv。 */
 function toArgv(op: Operation<never, unknown>, input: Json): string[] {
@@ -235,12 +235,6 @@ describe('CLI 与 MCP 结果一致', () => {
       const client = await connect({
         actor: ACTOR,
         home: mcpHome,
-        // 上报工具只在任务绑定中列出；CLI 的 id 也只交给中枢核对。
-        ...(op.name === 'raindown_report'
-          ? { binding: { kind: 'task' as const, workspace: 'ws/product-res', task: 't-parity' } }
-          : op.name === 'event_get'
-            ? { binding: { workspace: 'ws/product-res', task: 't-parity' } }
-            : {}),
       })
       const { isError, doc: mcpDoc } = await callJson(client, op.name, input)
 
@@ -250,6 +244,13 @@ describe('CLI 与 MCP 结果一致', () => {
         expect(out.exitCode).toBe(1)
         expect(mcpDoc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
         expect(isError).toBe(true)
+        expect(snapshot(cliHome)).toEqual(cliBefore)
+        expect(snapshot(mcpHome)).toEqual(mcpBefore)
+        return
+      }
+      if (CLI_ONLY.includes(op.name)) {
+        expect(cliDoc).toMatchObject({ ok: false, error: { code: 'hub_unavailable' } })
+        expect([(mcpDoc.error as { code?: string }).code, isError]).toEqual(['unknown_tool', true])
         expect(snapshot(cliHome)).toEqual(cliBefore)
         expect(snapshot(mcpHome)).toEqual(mcpBefore)
         return
@@ -308,31 +309,20 @@ describe('CLI 与 MCP 结果一致', () => {
     expect(mcpDoc).toEqual(cliDoc)
   })
 
-  test('中枢未运行时建任务：task_create 与 task_create_managed 两端都 hub_unavailable 且可重试', async () => {
+  test('中枢未运行时建任务：task_create 两端都 hub_unavailable 且可重试', async () => {
     const home = await initTempHome('raindown-parity-nohub-')
     process.env.RAINDOWN_HOME = home
     const client = await connect({ actor: ACTOR, home })
-    // 托管那次用合法的托管角色，避免先被本地 unknown_role 拒绝。
-    const cases: Array<[string, Json]> = [
-      ['task_create', { goal: '中枢没开', workspace: 'ws/product-res' }],
-      [
-        'task_create_managed',
-        { goal: '中枢没开', workspace: 'ws/product-res', role: 'dev', executor: 'fake' },
-      ],
-    ]
-    for (const [name, input] of cases) {
-      const op = operations.find((o) => o.name === name) as Operation<never, unknown>
-      const out = await runCli(toArgv(op, input), commands)
-      expect(out.exitCode).toBe(3)
-      const cliDoc = JSON.parse(out.stdout)
-      expect(cliDoc).toMatchObject({
-        ok: false,
-        error: { code: 'hub_unavailable', retryable: true },
-      })
-      const { isError, doc } = await callJson(client, name, input)
-      expect(isError).toBe(true)
-      expect(doc).toEqual(cliDoc)
-    }
+    const name = 'task_create'
+    const input = { goal: '中枢没开', workspace: 'ws/product-res' }
+    const op = operations.find((o) => o.name === name) as Operation<never, unknown>
+    const out = await runCli(toArgv(op, input), commands)
+    expect(out.exitCode).toBe(3)
+    const cliDoc = JSON.parse(out.stdout)
+    expect(cliDoc).toMatchObject({ ok: false, error: { code: 'hub_unavailable', retryable: true } })
+    const { isError, doc } = await callJson(client, name, input)
+    expect(isError).toBe(true)
+    expect(doc).toEqual(cliDoc)
   })
 
   test('非法输入在两端得到同一个用法错误', async () => {

@@ -18,40 +18,31 @@ import {
   taskStageSchema,
   taskView,
 } from '../src/index.ts'
+import { PINNED_GENERAL } from './helpers.ts'
 
 const baseTask = taskView.parse({
   id: 't_stage',
   workspace: 'ws/product-res',
   status: 'running',
   contract: {
-    kind: 'managed',
+    kind: 'delivery',
     goal: '完成修改并交付审阅',
     workspace: 'ws/product-res',
-    role: 'developer',
-    executor: 'fake',
+    owner: 'user',
+    deliverable: 'general',
   },
-  deliverable: null,
+  deliverable: PINNED_GENERAL,
   claim: null,
-  attempt: 1,
   created_at: '2026-10-24T08:00:00.000Z',
   updated_at: '2026-10-24T08:00:00.000Z',
   started_at: '2026-10-24T08:00:01.000Z',
   finished_at: null,
-  cancel_requested: false,
   blocked: null,
-  lease: null,
-  result: null,
   created_by: 'user',
-  branch: null,
-  last_activity_at: null,
 })
 
 function task(overrides: Partial<TaskView> = {}): TaskView {
   return { ...baseTask, ...overrides }
-}
-
-function blockedTask(reason: NonNullable<TaskView['blocked']>['reason']): TaskView {
-  return task({ status: 'blocked', blocked: { reason, message: '等待处理', lease_held: true } })
 }
 
 function event(
@@ -72,27 +63,6 @@ function event(
   }) as LedgerEvent
 }
 
-const started = (seq = 1, attempt = 1) =>
-  event(seq, 'task.started', { attempt, node_id: 'n1', lease_id: `l${attempt}` })
-const ended = (seq = 3, attempt = 1) =>
-  event(seq, 'task.attempt_ended', { attempt, reason: 'blocked' })
-const blockedEvent = (seq = 2, reason = 'other') =>
-  event(seq, 'task.blocked', { reason, message: '等待处理' })
-const ready = (seq = 2, attempt = 1) =>
-  event(seq, 'task.reported', {
-    attempt,
-    lease_id: `l${attempt}`,
-    status: 'ready',
-    summary: '交付审阅',
-    deliverables: ['https://github.com/example/repo/pull/1'],
-  })
-const progress = (seq = 3, attempt = 1) =>
-  event(seq, 'task.reported', {
-    attempt,
-    lease_id: `l${attempt}`,
-    status: 'progress',
-    summary: '继续',
-  })
 const reply = (seq = 3, actor = 'user', via?: 'cli') =>
   event(seq, 'task.replied', { reply_id: `r-${seq}`, kind: 'text', text: '继续', via }, actor)
 
@@ -100,13 +70,9 @@ describe('任务阶段', () => {
   test('阶段 schema、中文名称与等人筛选共用同一组阶段', () => {
     expect(TASK_STAGE_LABELS).toEqual({
       'waiting-human-reassign': '等你安排',
-      'waiting-human-approval': '等人授权',
       'waiting-human-answer': '等人回答',
       'waiting-human-review': '等人审阅',
-      stalled: '受阻',
       unclaimed: '待领',
-      queued: '排队',
-      idle: '等合并请求的消息',
       working: '工作中',
     })
     expect(Object.keys(TASK_STAGE_LABELS)).toEqual(taskStageSchema.options)
@@ -118,10 +84,8 @@ describe('任务阶段', () => {
     expect(taskStageFilter.options).toEqual([...taskStageSchema.options, 'waiting-human'])
     expect(taskStageSchema.options.filter(isWaitingHumanStage)).toEqual([
       'waiting-human-reassign',
-      'waiting-human-approval',
       'waiting-human-answer',
       'waiting-human-review',
-      'stalled',
     ])
     expect(isWaitingHumanStage(null)).toBe(false)
   })
@@ -138,174 +102,7 @@ describe('任务阶段', () => {
   })
 
   test.each(['done', 'failed', 'cancelled'] as const)('终态 %s 没有阶段', (status) => {
-    expect(taskStage(task({ status }), { events: [started(), ready()] })).toBeNull()
-  })
-
-  test.each([
-    ['awaiting_approval', 'waiting-human-approval'],
-    ['question', 'waiting-human-answer'],
-    ['no_progress', 'stalled'],
-    ['crashed', 'stalled'],
-    ['workdir_missing', 'stalled'],
-    ['node_lost', 'stalled'],
-    ['other', 'stalled'],
-  ] as const)('单独卡住原因 %s 派生为 %s', (reason, stage) => {
-    expect(taskStage(blockedTask(reason), { events: [started(), blockedEvent(2, reason)] })).toBe(
-      stage,
-    )
-  })
-
-  test('授权与提问优先于待审交付物', () => {
-    const events = [started(), ready(3), blockedEvent(2)]
-    expect(taskStage(blockedTask('awaiting_approval'), { events })).toBe('waiting-human-approval')
-    expect(taskStage(blockedTask('question'), { events })).toBe('waiting-human-answer')
-  })
-
-  test('最新 ready 且有交付物时，优先于受阻及无派工排队', () => {
-    const events = [started(), ready(3), ended(4), blockedEvent(2)]
-    expect(taskStage(blockedTask('other'), { events })).toBe('waiting-human-review')
-    expect(taskStage(task(), { events })).toBe('waiting-human-review')
-    const withoutDeliverables = events.map((e) =>
-      e.type === 'task.reported' ? { ...e, payload: { ...e.payload, deliverables: undefined } } : e,
-    )
-    expect(taskStage(task(), { events: withoutDeliverables })).toBe('queued')
-  })
-
-  test('只看当前任务最新上报，排序不修改传入事件', () => {
-    const foreign = event(
-      6,
-      'task.reported',
-      {
-        attempt: 1,
-        lease_id: 'l1',
-        status: 'progress',
-        summary: '其他任务',
-      },
-      'worker',
-      't_other',
-    )
-    const events = [foreign, ready(4), progress(3), started()]
-    const original = [...events]
-    expect(taskStage(task(), { events })).toBe('waiting-human-review')
-    expect(events).toEqual(original)
-    expect(taskStage(task(), { events: [...events, progress(5)] })).toBe('working')
-  })
-
-  test('重排与新派工不沿用旧 ready，上报也必须属于最新派工', () => {
-    const events = [started(), ready(), ended(), event(4, 'task.requeued', { reason: 'manual' })]
-    expect(taskStage(task({ status: 'queued' }), { events })).toBe('queued')
-    events.push(started(5, 2))
-    expect(taskStage(task({ attempt: 2 }), { events })).toBe('working')
-    events.push(ready(6, 1))
-    expect(taskStage(task({ attempt: 2 }), { events })).toBe('working')
-    events.push(ready(7, 2))
-    expect(taskStage(task({ attempt: 2 }), { events })).toBe('waiting-human-review')
-  })
-
-  test.each([
-    ['user', undefined],
-    ['user', 'cli'],
-  ] as const)('其他卡住在 %s 回复后按派工继续派生', (actor, via) => {
-    expect(
-      taskStage(blockedTask('other'), {
-        events: [reply(3, actor, via), blockedEvent(), started()],
-      }),
-    ).toBe('working')
-  })
-
-  test('旧卡住前的回复、worker 回复与其他任务回复不解除当前受阻', () => {
-    const foreignReply = { ...reply(5), task_id: 't_other' }
-    const events = [started(), reply(2), blockedEvent(3), reply(4, 'worker'), foreignReply]
-    expect(taskStage(blockedTask('other'), { events })).toBe('stalled')
-    expect(
-      taskStage(blockedTask('other'), { events: [...events, reply(6), blockedEvent(7)] }),
-    ).toBe('stalled')
-  })
-
-  test('受阻优先于无活动派工的排队，回复后才排队', () => {
-    const events = [started(), blockedEvent(), ended()]
-    expect(taskStage(blockedTask('other'), { events })).toBe('stalled')
-    expect(taskStage(blockedTask('other'), { events: [...events, reply(4)] })).toBe('queued')
-  })
-
-  test('回复被节点拒收后又回到等人，再次回复后离开', () => {
-    const dropped = event(4, 'task.reply_dropped', {
-      reply_id: 'r-3',
-      reason: 'round_closed',
-      message: '没有送达',
-    })
-    for (const [reason, stage] of [
-      ['awaiting_approval', 'waiting-human-approval'],
-      ['question', 'waiting-human-answer'],
-      ['other', 'stalled'],
-    ] as const) {
-      const events = [started(), blockedEvent(2, reason), reply(3)]
-      expect(taskStage(blockedTask(reason), { events })).toBe('working')
-      expect(taskStage(blockedTask(reason), { events: [...events, dropped] })).toBe(stage)
-      expect(taskStage(blockedTask(reason), { events: [...events, dropped, reply(5)] })).toBe(
-        'working',
-      )
-    }
-  })
-
-  test('排队、订阅空闲与工作中的边界以派工事实区分', () => {
-    const cases: [TaskView, LedgerEvent[], boolean, TaskStage][] = [
-      [task(), [], false, 'queued'],
-      [task(), [], true, 'queued'],
-      [task(), [started(), ended()], false, 'queued'],
-      [task(), [started(), ended()], true, 'idle'],
-      [task({ status: 'queued' }), [started(), ended()], true, 'queued'],
-      [task({ status: 'queued' }), [started()], true, 'queued'],
-      [task(), [started()], true, 'working'],
-      [task({ status: 'verifying' }), [started()], false, 'working'],
-      [task(), [started(), ended(), started(4, 2)], true, 'working'],
-    ]
-    for (const [view, events, hasActiveSubscription, expected] of cases) {
-      expect(taskStage(view, { events, hasActiveSubscription })).toBe(expected)
-    }
-  })
-
-  test('已请求取消：不再等人回复或审阅，按派工派生为工作中或排队', () => {
-    const cancelling = (reason: NonNullable<TaskView['blocked']>['reason']) => ({
-      ...blockedTask(reason),
-      cancel_requested: true,
-    })
-    const active = [started(), blockedEvent(2, 'question')]
-    const endedEvents = [...active, ended()]
-    for (const reason of ['awaiting_approval', 'question', 'other'] as const) {
-      expect(taskStage(cancelling(reason), { events: active })).toBe('working')
-      expect(taskStage(cancelling(reason), { events: endedEvents })).toBe('queued')
-    }
-    const review = [started(), ready()]
-    expect(taskStage(task({ cancel_requested: true }), { events: review })).toBe('working')
-    expect(taskStage(task({ cancel_requested: true }), { events: [...review, ended()] })).toBe(
-      'queued',
-    )
-    // 排序上不再与等人的任务并列。
-    expect(isWaitingHumanStage(taskStage(cancelling('question'), { events: active }))).toBe(false)
-  })
-
-  test.each([
-    ['question', 'waiting-human-answer'],
-    ['awaiting_approval', 'waiting-human-approval'],
-  ] as const)('%s 已有用户回复（待送达或已取走）时不再等人', (reason, waiting) => {
-    const events = [started(), blockedEvent(2, reason)]
-    expect(taskStage(blockedTask(reason), { events })).toBe(waiting)
-    const replied = [...events, reply(3)]
-    expect(taskStage(blockedTask(reason), { events: replied })).toBe('working')
-    const fetched = [
-      ...replied,
-      event(4, 'task.reply_fetched', { reply_id: 'r-3', lease_id: 'l1' }),
-    ]
-    expect(taskStage(blockedTask(reason), { events: fetched })).toBe('working')
-    // 派工已结束（回复随重排送达）时排队。
-    expect(taskStage(blockedTask(reason), { events: [...replied, ended(5)] })).toBe('queued')
-    // 回复早于当前这次卡住时不算。
-    expect(
-      taskStage(blockedTask(reason), {
-        events: [started(), reply(2), blockedEvent(3, reason)],
-      }),
-    ).toBe(waiting)
+    expect(taskStage(task({ status }))).toBeNull()
   })
 
   describe('交付任务阶段与看板分列', () => {
@@ -392,7 +189,7 @@ describe('任务阶段', () => {
     const blockedBy = (reason: 'question' | 'claim_expired') =>
       deliveryTask({
         status: 'blocked',
-        blocked: { reason, message: '卡住', lease_held: false },
+        blocked: { reason, message: '卡住' },
       })
     const check = (
       t: TaskView,
@@ -535,8 +332,6 @@ describe('任务阶段', () => {
 
     test('没人领的交付任务是待领而不是排队', () => {
       check(deliveryTask({ status: 'queued' }), [], 'unclaimed', 'todo')
-      // 托管任务的排队保持原样，也在待领列。
-      check(task({ status: 'queued' }), [], 'queued', 'todo')
     })
 
     test('事件序列逐步断言阶段与列', () => {
@@ -556,11 +351,11 @@ describe('任务阶段', () => {
     })
 
     test('卡住的交付任务：提问与其他卡住都在等你，回答后进行中', () => {
-      for (const reason of ['question', 'other', 'crashed'] as const) {
+      for (const reason of ['question', 'other'] as const) {
         const events = [claimed(1), event(2, 'task.blocked', { reason, message: '卡住' })]
         const blocked = deliveryTask({
           status: 'blocked',
-          blocked: { reason, message: '卡住', lease_held: false },
+          blocked: { reason, message: '卡住' },
         })
         expect(taskStage(blocked, { events })).toBe('waiting-human-answer')
         check(blocked, events, 'waiting-human-answer', 'waiting_you')
@@ -574,33 +369,6 @@ describe('任务阶段', () => {
       check(deliveryTask({ status: 'running' }), first, 'working', 'doing')
       const second = [...first, submitted(5, sub2), checked(6, sub2, true)]
       check(deliveryTask({ status: 'verifying' }), second, 'waiting-human-review', 'waiting_you')
-    })
-
-    test('托管任务的分列：等人与受阻进等你，空闲与工作中进进行中', () => {
-      expect(boardColumn(blockedTask('question'), 'waiting-human-answer')).toBe('waiting_you')
-      expect(boardColumn(blockedTask('awaiting_approval'), 'waiting-human-approval')).toBe(
-        'waiting_you',
-      )
-      expect(boardColumn(task(), 'waiting-human-review')).toBe('waiting_you')
-      for (const reason of [
-        'crashed',
-        'no_progress',
-        'workdir_missing',
-        'node_lost',
-        'other',
-      ] as const) {
-        // 受阻：回复之后离开等你，请求取消的也不算。
-        const blocked = blockedTask(reason)
-        const events = [started(), blockedEvent(2, reason)]
-        check(blocked, events, 'stalled', 'waiting_you')
-        check(blocked, [...events, reply(3)], 'working', 'doing')
-        check(blocked, [...events, ended(3), reply(4)], 'queued', 'todo')
-        check({ ...blocked, cancel_requested: true }, events, 'working', 'doing')
-      }
-      for (const stage of ['idle', 'working'] as const) {
-        expect(boardColumn(task(), stage)).toBe('doing')
-      }
-      expect(boardColumn(task({ status: 'done' }), null)).toBe('done')
     })
   })
 })

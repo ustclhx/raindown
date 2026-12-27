@@ -8,14 +8,13 @@ import {
   PROJECTION_KEYS,
   PROJECTION_TABLES,
   type ProjectionSnapshot,
-  SOFT_COLUMNS,
 } from '../src/index.ts'
 
 /**
  * 旧账本（没有任何 `wake_plan`、没有 `pickup_overdue_seq` 列）照常打开、重放、重建（add-bot-access 1C.5；
  * task-ledger "旧账本"）。夹具 `fixtures/role-named-wake/ledger-v2.db` 是 07d9bbc（第 1B 节之前）真实建出的，
- * 投影由那一版的代码增量维护；新代码重建两次，每张投影表与升级前逐字段相同，只多一列恒为空的
- * `pickup_overdue_seq`。启动中枢并经接口重建的部分在 `role-named-wake.test.ts`。
+ * 投影由那一版的代码增量维护；新代码重建两次，每张投影表与升级前逐字段相同，只多几列空的
+ * （`pickup_overdue_seq` 等）、少了去掉的列（remove-managed-dispatch）。启动中枢并经接口重建的部分在 `role-named-wake.test.ts`。
  */
 
 const dirs: string[] = []
@@ -25,8 +24,24 @@ afterEach(() => {
 
 const FIXTURE = join(import.meta.dir, 'fixtures', 'role-named-wake', 'ledger-v2.db')
 
-const hard = (table: (typeof PROJECTION_TABLES)[number], row: Record<string, unknown>) =>
-  Object.fromEntries(Object.entries(row).filter(([k]) => !SOFT_COLUMNS[table].includes(k)))
+/** 自动派活一起去掉的列（remove-managed-dispatch）：旧库里有，升级后没有。 */
+const GONE: Partial<Record<(typeof PROJECTION_TABLES)[number], readonly string[]>> = {
+  tasks: [
+    'attempt',
+    'cancel_requested',
+    'result_json',
+    'last_activity_at',
+    'activity_json',
+    'resume_json',
+    'branch',
+    'worktree',
+    'repo_snapshot_json',
+    'origin',
+  ],
+  replies: ['fetched_at'],
+}
+const without = (table: (typeof PROJECTION_TABLES)[number], row: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(row).filter(([k]) => !GONE[table]?.includes(k)))
 
 test('升级前的账本：新代码打开并重建两次，投影与升级前逐字段相同，事件原样、不补叫醒计划', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'raindown-wake-legacy-'))
@@ -57,7 +72,7 @@ test('升级前的账本：新代码打开并重建两次，投影与升级前�
         string,
         unknown
       >[]
-    ).map((r) => hard(table, r))
+    ).map((r) => without(table, r))
   }
   const oldEvents = raw.prepare('SELECT * FROM events ORDER BY seq').all() as {
     seq: number
@@ -89,11 +104,11 @@ test('升级前的账本：新代码打开并重建两次，投影与升级前�
   ) as ProjectionSnapshot
   const store = await openLedger(path, { now: () => Date.parse('2026-12-21T02:00:00.000Z') })
   try {
-    expect(store.snapshot({ includeSoft: false })).toEqual(expected)
+    expect(store.snapshot()).toEqual(expected)
     for (let i = 0; i < 2; i++) {
       const r = store.rebuild()
       expect(r.ok).toBe(true)
-      expect(store.snapshot({ includeSoft: false })).toEqual(expected)
+      expect(store.snapshot()).toEqual(expected)
     }
     // 旧事件原样保留，不补字段。
     const after = store

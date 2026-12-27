@@ -706,7 +706,7 @@ export async function main(argv: string[], deps: DemoDeps = defaultDeps()): Prom
   }
   if (deps.provision && (sub === 'init' || (sub === 'reset' && rest.includes('--yes')))) {
     const inherited = Object.keys(process.env).find(
-      (k) => /^(RAINDOWN|FLOW)_(HUB_TOKEN(_FILE)?|LEASE_TOKEN_FILE)$/.test(k) && process.env[k],
+      (k) => /^(RAINDOWN|FLOW)_HUB_TOKEN(_FILE)?$/.test(k) && process.env[k],
     )
     if (inherited) {
       deps.err(`请在没有设置中枢凭据的终端初始化演示环境（先取消 ${inherited}）。`)

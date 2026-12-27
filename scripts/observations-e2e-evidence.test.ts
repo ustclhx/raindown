@@ -347,7 +347,7 @@ describe('补充 B：中枢取证', () => {
       (await w.sampleRows('SELECT id FROM samples')).length,
       (await w.events(seqStart)).filter((e) => e.type === 'observation.crossed').length,
     ]).toEqual([rowsStart + 1, 1])
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
     await w.stop()
   }, 120_000)
 })

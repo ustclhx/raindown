@@ -35,17 +35,15 @@ import { createKbRoutes } from '../src/kb/index.ts'
 import { catalogueReaderFromHome } from '../src/ledger/catalogue-brief.ts'
 import type { SampleAccess } from '../src/ledger/observation-brief.ts'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
-import { createNodeService } from '../src/nodes/service.ts'
 import { createProbeRoutes } from '../src/probe/routes.ts'
 import { createProbeService, type ProbeServiceOptions } from '../src/probe/service.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
 import { createReportRoutes } from '../src/reports/routes.ts'
 import { SecretRedactor } from '../src/secrets/redactor.ts'
-import { createTaskTokenAuthority } from '../src/server/lease-tokens.ts'
 import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
 import { createSuggestionService, type SuggestionServiceDeps } from '../src/suggestions/service.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
-import { anyRole, must, stepClock } from './ledger-helpers.ts'
+import { must, stepClock } from './ledger-helpers.ts'
 import {
   boundRecord,
   roleRecord,
@@ -78,8 +76,6 @@ export async function deliveryEnv(
   opts: {
     reactor?: boolean
     service?: Partial<DeliveryServiceOptions>
-    /** 任务服务的策略加载器（托管建任务与重试用）。 */
-    policy?: TaskServiceOptions['policy']
     /** 账本、交付服务与任务服务共用的时钟；缺省每次读前进一秒。截止时间测试注入步长为 0 的时钟。 */
     clock?: ReturnType<typeof stepClock>
     /** 写入 ROLES 里的角色文件与凭据登记（add-role-claims 第 5 节），角色凭据经 `roleCall` 调用。 */
@@ -133,16 +129,12 @@ export async function deliveryEnv(
   const registeredSecrets = knownSecretRedactor(redactor.redact)
   const tasks = createTaskService({
     ledger: store,
-    workspaceExists: workspaceCheckFromHome(home),
-    roles: anyRole,
     principals: (id: string) => loadPrincipal(home, id),
     ...(opts.samples ? { samples: opts.samples } : {}),
     catalogue: catalogueReaderFromHome(home),
     readableEntries: (p, ids) => readableEntryIds(home, ids, kbReaderOfRole(p)),
-    now: clock,
     rejections,
     ...(opts.signOffStatus ? { signOffStatus: opts.signOffStatus } : {}),
-    ...(opts.policy ? { policy: opts.policy } : {}),
   })
   const delivery = createDeliveryService({
     ledger: store,
@@ -154,7 +146,6 @@ export async function deliveryEnv(
     ...(tokenStore ? { credentials: tokenStore } : {}),
     ...opts.service,
   })
-  const taskTokens = createTaskTokenAuthority({ ledger: () => store })
   const observations = opts.probe ? await openObservations(observationsPath(home)) : undefined
   const probes =
     opts.probe && observations
@@ -197,7 +188,6 @@ export async function deliveryEnv(
   const app = createHubApp({
     token: testToken,
     ledger: store,
-    taskTokens,
     ...(tokenStore
       ? {
           tokens: tokenStore,
@@ -372,37 +362,7 @@ export async function deliveryEnv(
   const events = (id: string) => store.taskEvents(id)
   const types = (id: string) => store.taskEvents(id).map((e) => e.type)
 
-  /** 一张由 fake 节点领到的托管任务，以及它的真实派工令牌。 */
-  async function managedLease(executor = 'fake') {
-    const task = must(
-      await tasks.createTask(
-        { goal: '托管任务', workspace: WS, role: 'developer', executor },
-        { actor: 'user' },
-      ),
-    ).task
-    const nodes = createNodeService({ ledger: store, leaseTtlS: 600, leaseWaitMaxS: 0 })
-    closers.push(() => nodes.close())
-    must(
-      nodes.registerNode(
-        { node_id: 'n1', hostname: 'host', version: '1', capabilities: [`executor:${executor}`] },
-        'user',
-      ),
-    )
-    const lease = must(
-      await nodes.acquire(
-        { node_id: 'n1', capabilities: [`executor:${executor}`] },
-        { actor: 'user' },
-      ),
-    ).lease
-    if (lease?.task_id !== task.id) throw new Error('托管任务未派工')
-    const token = taskTokens.issue({ lease_id: lease.lease_id, task_id: lease.task_id })
-    if (!token) throw new Error('未签发派工令牌')
-    return { task, lease, token, nodes }
-  }
-  const closers: (() => void)[] = []
-
   const cleanup = () => {
-    for (const close of closers.splice(0)) close()
     evidence?.stop()
     probes?.stop()
     observations?.close()
@@ -430,7 +390,6 @@ export async function deliveryEnv(
     registeredSecrets,
     tasks,
     delivery,
-    taskTokens,
     reactor,
     inboxDeps,
     reports,
@@ -458,7 +417,6 @@ export async function deliveryEnv(
     show,
     events,
     types,
-    managedLease,
     cleanup,
     must,
   }

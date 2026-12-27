@@ -13,16 +13,12 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { parse } from 'yaml'
 import { loadDeliverable } from '../src/deliverables/load.ts'
 import { NO_REGISTERED_SECRETS } from '../src/deliverables/secrets.ts'
 import { findExecutable } from '../src/doctor.ts'
 import { git, gitCommit, raindownAuthor } from '../src/git.ts'
 import { resolveRaindownHome } from '../src/home.ts'
 import { formatInitReport, initRaindownHome } from '../src/init.ts'
-import { policyRuleSchema } from '../src/policy/config.ts'
-import { DEFAULT_REVIEWER_WRITABLE_PATHS } from '../src/role-templates.ts'
-import { loadRoles } from '../src/roles.ts'
 import { fakeStripeKey, snapshot, tempHome, writeText } from './helpers.ts'
 
 const init = async (home: string) => {
@@ -83,130 +79,28 @@ describe('raindown init', () => {
     for (const [file, v] of before) expect(after.get(file)).toEqual(v)
   })
 
-  test('新目录的 config/ 里没有主管与合并的任何配置（remove-supervisor 1）', async () => {
+  test('新目录的 config/ 里没有主管、合并、执行配置与策略文件', async () => {
     const home = tempHome('raindown-init-no-supervisor-')
     await init(home)
     const config = join(home, 'config')
     const files = (await git(config, ['ls-files'])).stdout.trim().split('\n')
-    expect(files).toContain('policies.yaml')
+    expect(files).toContain('deliverables/general.yaml')
+    expect(files.filter((f) => /^(roles\/|policies\.yaml|node\.yaml)/.test(f))).toEqual([])
     const hits = files.filter((f) =>
-      /supervisor|merger|pr-merge|主管|代答|代批|代回复|自动合并/i.test(
+      /supervisor|merger|pr-merge|主管|代答|代批|代回复|自动合并|执行器|托管任务/i.test(
         `${f}\n${readFileSync(join(config, f), 'utf8')}`,
       ),
     )
     expect(hits).toEqual([])
   })
 
-  test('策略示例逐条启用时仅限指定项目，保留仓库和分支限制', async () => {
-    const home = tempHome('raindown-init-policies-')
+  test('已有数据目录里的执行配置、节点与策略文件：再次初始化不删不改', async () => {
+    const home = tempHome('raindown-init-old-files-')
     await init(home)
-    const text = readFileSync(join(home, 'config/policies.yaml'), 'utf8')
-    const examples = text.match(/^# - scope: .*\n(?:# {3}.*\n)+/gm) ?? []
-    expect(examples).toHaveLength(15)
-    for (const example of examples) {
-      const enabled = example.replace(/^# /gm, '').replace('ws/<id>', 'ws/demo')
-      const rules = policyRuleSchema.array().parse(parse(text.replace(example, enabled)))
-      expect(rules).toHaveLength(1)
-      const [rule] = rules
-      expect(rule).toMatchObject({ scope: 'ws/demo', level: 'auto' })
-      if (rule?.action === 'git.push') expect(rule.when?.push_to).toBe('task_branch')
-      if (rule?.action === 'pr.create' || rule?.when?.command_prefix?.startsWith('gh ')) {
-        expect(rule.when?.gh_scope).toBe('workspace_repo')
-      }
-    }
-  })
-
-  test('旧 home 补齐四个默认角色及提示词，在 config 提交；已有角色和提示词不覆盖', async () => {
-    const home = tempHome('raindown-init-roles-')
-    await init(home)
-    const config = join(home, 'config')
-    await git(config, ['rm', '-r', 'roles'])
-    await gitCommit(config, {
-      message: '模拟旧 home',
-      author: raindownAuthor('test'),
-      noVerify: true,
-    })
-    const report = await init(home)
-    expect(report.committed).toEqual(['config'])
-    const expected = [
-      'dev.md',
-      'dev.yaml',
-      'pr-reviewer.md',
-      'pr-reviewer.yaml',
-      'reviewer.md',
-      'reviewer.yaml',
-      'triage.md',
-      'triage.yaml',
-    ]
-    expect(report.created.sort()).toEqual(expected.map((f) => `config/roles/${f}`))
-    expect(
-      (await git(config, ['show', '--name-only', '--format=', 'HEAD'])).stdout
-        .trim()
-        .split('\n')
-        .sort(),
-    ).toEqual(expected.map((f) => `roles/${f}`))
-    const loaded = await loadRoles(home)
-    if (!loaded.ok) throw new Error(loaded.error.message)
-    expect(loaded.data.errors).toEqual([])
-    expect(loaded.data.roles).toEqual([
-      expect.objectContaining({
-        name: 'dev',
-        executor: 'codex-orca',
-        model: 'gpt-6.1-sol',
-        effort: 'high',
-        permissions: { approval: 'never', sandbox: 'danger-full-access' },
-        creatable_by: [],
-      }),
-      expect.objectContaining({
-        name: 'pr-reviewer',
-        kind: 'read',
-        executor: 'claude-sdk',
-        creatable_by: [],
-        permissions: {
-          permissionMode: 'default',
-          setting_sources: [],
-          read_scope: 'cwd',
-          allowedTools: ['Read', 'Grep', 'Glob'],
-          disallowedTools: [
-            'Bash',
-            'Edit',
-            'Write',
-            'MultiEdit',
-            'NotebookEdit',
-            'WebFetch',
-            'WebSearch',
-          ],
-        },
-      }),
-      expect.objectContaining({
-        name: 'reviewer',
-        executor: 'claude-sdk',
-        model: 'claude-opus-5-5',
-        permissions: {
-          permissionMode: 'default',
-          setting_sources: [],
-          allowedTools: ['Read', 'Glob', 'Grep', 'Bash(gh pr comment:*)', 'Bash(gh pr review:*)'],
-          disallowedTools: ['NotebookEdit'],
-          writable_paths: [...DEFAULT_REVIEWER_WRITABLE_PATHS],
-        },
-      }),
-      expect.objectContaining({
-        name: 'triage',
-        executor: 'codex-exec',
-        permissions: { sandbox: 'read-only' },
-      }),
-    ])
-    for (const role of loaded.data.roles) {
-      expect(role.prompt).toMatch(/[\u4e00-\u9fff]/)
-      expect(role.prompt.trim().split('\n').length).toBeGreaterThanOrEqual(3)
-    }
-    writeFileSync(join(config, 'roles/dev.yaml'), '用户自定义配置\n')
-    writeFileSync(join(config, 'roles/dev.md'), '用户自定义提示词\n')
-    rmSync(join(config, 'roles/triage.yaml'))
-    const repaired = await init(home)
-    expect(repaired.created).toEqual(['config/roles/triage.yaml'])
-    expect(readFileSync(join(config, 'roles/dev.yaml'), 'utf8')).toBe('用户自定义配置\n')
-    expect(readFileSync(join(config, 'roles/dev.md'), 'utf8')).toBe('用户自定义提示词\n')
+    const old = ['roles/dev.yaml', 'roles/dev.md', 'node.yaml', 'policies.yaml']
+    for (const f of old) writeText(join(home, 'config', f), `旧的 ${f}\n`)
+    expect(await init(home)).toMatchObject({ complete: true, created: [] })
+    for (const f of old) expect(readFileSync(join(home, 'config', f), 'utf8')).toBe(`旧的 ${f}\n`)
   })
 
   test('用户修改 AGENTS.md 后再次初始化：保持不变；缺失项被补齐并报告', async () => {
@@ -311,12 +205,10 @@ describe('默认交付约定', () => {
     const dir = join(home, 'config/deliverables')
     writeFileSync(join(dir, 'mine.yaml'), '我自己的\n')
     rmSync(join(dir, 'general.yaml'))
-    const policies = readFileSync(join(home, 'config/policies.yaml'), 'utf8')
     const r = await init(home)
     expect(r.created).toEqual(['config/deliverables/general.yaml'])
     expect(formatInitReport(r)).toContain('+ config/deliverables/general.yaml')
     expect(readFileSync(join(dir, 'mine.yaml'), 'utf8')).toBe('我自己的\n')
-    expect(readFileSync(join(home, 'config/policies.yaml'), 'utf8')).toBe(policies)
     // 已有同名文件不覆盖。
     writeFileSync(join(dir, 'general.yaml'), '用户改过\n')
     const again = await init(home)
@@ -340,7 +232,7 @@ describe('默认交付约定', () => {
     expect(formatInitReport(r)).toContain(join(home, 'config/deliverables'))
     expect(r.complete).toBe(false)
     // 其余默认文件照常补齐，链接仍在。
-    expect(existsSync(join(home, 'config/policies.yaml'))).toBe(true)
+    expect(existsSync(join(home, 'config/.gitleaks.toml'))).toBe(true)
     expect(readdirSync(outside)).toEqual([])
   })
 

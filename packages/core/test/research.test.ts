@@ -130,7 +130,6 @@ describe('写外部调研', () => {
     expect(outside.ok ? '' : outside.error.code).toBe('unknown_workspace')
     for (const writer of [
       { kind: 'local' } as KbReader,
-      { kind: 'task', workspace: WS } as KbReader,
       role({ reads_external: false }),
       role({ can: [] }),
     ]) {
@@ -292,7 +291,6 @@ describe('检索与读取', () => {
     for (const reader of [
       undefined,
       { kind: 'local' } as KbReader,
-      { kind: 'task', workspace: WS } as KbReader,
       role({ reads_external: false }),
       role({ workspaces: ['ws/product-res'] }),
     ]) {

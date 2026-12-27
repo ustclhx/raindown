@@ -35,7 +35,7 @@ import {
 
 const NOW = new Date(2026, 11, 26, 12)
 const USER: KbReader = { kind: 'user' }
-const TASK: KbReader = { kind: 'task', workspace: 'ws/demo' }
+const LOCAL: KbReader = { kind: 'local' }
 const role = (workspaces: string[], reads_external = false): KbReader => ({
   kind: 'role',
   principal: { id: 'reader', workspaces, reads_external, can: [] },
@@ -202,8 +202,8 @@ describe('看不到的内容', () => {
         out.push(JSON.stringify(await searchIndex(home, i, reader, { now: NOW })))
       return out
     }
-    const before = { role: await all(DEMO), task: await all(TASK) }
-    expect(before.role[2]).toContain('internal/a')
+    const before = await all(DEMO)
+    expect(before[2]).toContain('internal/a')
 
     for (let i = 0; i < 50; i++)
       other(`hidden-${i}`, { title: '发布清单', aliases: ['火星基地'] }, '发布 kumi 单 检查')
@@ -216,8 +216,7 @@ describe('看不到的内容', () => {
     journal('2026-12-02', '# 2026-12-02\n\n## 09:00:00 · codex · ws/other\n\n发布 kumi 火星基地\n')
     research('demo', 2, '火星基地', '发布 kumi')
     research('other', 3, '火星基地', '发布 kumi')
-    expect(await all(DEMO)).toEqual(before.role)
-    expect(await all(TASK)).toEqual(before.task)
+    expect(await all(DEMO)).toEqual(before)
     // 正向对照：本人看得到它们。
     expect((await search({ query: '火星基地', limit: 100 })).results.length).toBe(52)
   }, 30_000)
@@ -251,7 +250,7 @@ describe('看不到的内容', () => {
 })
 
 describe('日志', () => {
-  test('先归并成天再截条数，取看得到的记录里最相关的；不规范的段只有本人和本机搜得到', async () => {
+  test('先归并成天再截条数，取记录里最相关的；不规范的段也搜得到', async () => {
     const lines = Array.from(
       { length: 8 },
       (_, i) => `## 09:00:0${i} · codex · ws/demo\n\n灯塔 灯塔 灯塔\n`,
@@ -259,101 +258,92 @@ describe('日志', () => {
     journal('2026-12-01', `# 2026-12-01\n\n${lines.join('\n')}`)
     journal(
       '2026-12-02',
-      '# 2026-12-02\n\n## 09:00:00 · codex · ws/demo\n\n今天修了灯塔的灯，还有很多别的事\n## 10:00:00 · codex · ws/other\n\n灯塔 机密\n##11:00 随手写\n灯塔 草稿\n',
+      '# 2026-12-02\n\n## 09:00:00 · codex · ws/demo\n\n今天修了灯塔的灯，还有很多别的事\n##11:00 随手写\n灯塔维护记录很长很长很长很长很长很长 草稿\n',
     )
-    const two = await search({ query: '灯塔', limit: 2 }, TASK)
+    const two = await search({ query: '灯塔', limit: 2 }, LOCAL)
     expect(two.results.map((r) => r.id)).toEqual(['journal/2026-12-01', 'journal/2026-12-02'])
     expect(two.results[1]?.snippet).toContain('修了灯塔的灯')
-    expect(await ids('机密', TASK)).toEqual([])
-    expect(await ids('草稿', TASK)).toEqual([])
     expect(await ids('草稿', { kind: 'local' })).toEqual(['journal/2026-12-02'])
     expect(await ids('草稿')).toEqual(['journal/2026-12-02'])
     expect(await ids('灯塔', role(['ws/demo', 'ws/global']))).toEqual([])
     // 知识在前，日志只用剩下的名额；按级过滤时没有日志。
     note('lamp', {}, '灯塔')
-    expect(await ids('灯塔', TASK, { limit: 1 })).toEqual(['internal/lamp'])
-    expect(await ids('灯塔', TASK, { limit: 2 })).toEqual(['internal/lamp', 'journal/2026-12-01'])
-    expect(await ids('灯塔', TASK, { tier: 'norm' })).toEqual([])
+    expect(await ids('灯塔', LOCAL, { limit: 1 })).toEqual(['internal/lamp'])
+    expect(await ids('灯塔', LOCAL, { limit: 2 })).toEqual(['internal/lamp', 'journal/2026-12-01'])
+    expect(await ids('灯塔', LOCAL, { tier: 'norm' })).toEqual([])
   })
 })
 
 describe('日志按日期与时间', () => {
   const DAY = '2026-12-27'
+  /** 不带 `# 日期` 标题行：标题行里就有日期，写上它，按日期找就总有命中的一行。 */
   const day = (date: string, ...records: [time: string, ws: string, text: string][]) =>
     journal(
       date,
-      `# ${date}\n\n${records.map(([t, ws, text]) => `## ${t} · codex · ${ws}\n\n${text}\n`).join('')}`,
+      `${records.map(([t, ws, text]) => `## ${t} · codex · ${ws}\n\n${text}\n`).join('')}`,
     )
 
   test('没有知识竞争时，按完整日期查得到当天；当天没写到日期就给最早一条，分数是 0', async () => {
-    day(
-      DAY,
-      ['10:00:00', 'ws/demo', '晚一点'],
-      ['09:00:00', 'ws/demo', '早起'],
-      ['08:00:00', 'ws/other', '别人的'],
-    )
+    day(DAY, ['10:00:00', 'ws/demo', '晚一点'], ['09:00:00', 'ws/demo', '早起'])
     for (const limit of [1, 5]) {
-      const { results } = await search({ query: DAY, limit }, TASK)
+      const { results } = await search({ query: DAY, limit }, LOCAL)
       expect(results.map((r) => [r.id, r.score])).toEqual([[`journal/${DAY}`, 0]])
       expect(results[0]?.snippet).toContain('早起')
     }
     expect((await ids(DAY))[0]).toBe(`journal/${DAY}`)
     expect(await ids(DAY, DEMO)).toEqual([])
     // 平常的词不会因为日期带出日志；按级、种类过滤或不要日志时也没有。
-    expect(await ids('2026 年计划', TASK)).toEqual([])
+    expect(await ids('2026 年计划', LOCAL)).toEqual([])
     for (const over of [{ tier: 'norm' }, { type: 'note' }, { includeJournal: false }] as const)
-      expect(await ids(DAY, TASK, over)).toEqual([])
+      expect(await ids(DAY, LOCAL, over)).toEqual([])
   })
 
   test('知识先占名额：精确命中的知识不被当天的日志挤掉', async () => {
     day(DAY, ['09:00:00', 'ws/demo', '早起'])
     note('n0', { title: DAY }, DAY)
-    for (const reader of [USER, TASK]) {
+    for (const reader of [USER, LOCAL]) {
       expect(await ids(DAY, reader, { limit: 1 })).toEqual(['internal/n0'])
       expect((await ids(DAY, reader)).slice(0, 2)).toEqual(['internal/n0', `journal/${DAY}`])
     }
     for (let i = 1; i < 5; i++) note(`n${i}`, { title: DAY }, DAY)
     const five = [0, 1, 2, 3, 4].map((i) => `internal/n${i}`)
-    for (const reader of [USER, TASK, DEMO]) expect(await ids(DAY, reader)).toEqual(five)
-    expect(await ids(DAY, TASK, { limit: 6 })).toEqual([...five, `journal/${DAY}`])
+    for (const reader of [USER, LOCAL, DEMO]) expect(await ids(DAY, reader)).toEqual(five)
+    expect(await ids(DAY, LOCAL, { limit: 6 })).toEqual([...five, `journal/${DAY}`])
   })
 
   test('当天有实际命中时，片段和分数都用命中的那条，不借别的记录、别的日期的', async () => {
     day(DAY, ['01:11:11', 'ws/demo', '早起'], ['23:55:55', 'ws/demo', `${DAY} ${DAY} 灯塔`])
-    const alone = (await search({ query: DAY }, TASK)).results[0]
+    const alone = (await search({ query: DAY }, LOCAL)).results[0]
     expect(alone?.snippet).toContain('灯塔')
     // 命中的分数就是同样的词换个写法（不当日期看）时那条记录的分数。
-    const plain = (await search({ query: `${DAY}，` }, TASK)).results[0]
+    const plain = (await search({ query: `${DAY}，` }, LOCAL)).results[0]
     expect(plain?.snippet).toContain('灯塔')
     expect(alone?.score).toBe(plain?.score as number)
 
     // 另一天得分更高：当天仍排在日志最前，两天各用各的分数。
     day('2026-12-28', ['09:00:00', 'ws/demo', `${DAY} `.repeat(10)])
-    const both = (await search({ query: DAY }, TASK)).results
-    const other = (await search({ query: `${DAY}，` }, TASK)).results
+    const both = (await search({ query: DAY }, LOCAL)).results
+    const other = (await search({ query: `${DAY}，` }, LOCAL)).results
     expect(both.map((r) => r.id)).toEqual([`journal/${DAY}`, 'journal/2026-12-28'])
     expect(other.map((r) => r.id)).toEqual(['journal/2026-12-28', `journal/${DAY}`])
     expect(both).toEqual([...other].reverse())
     expect(both[0]?.score).toBeLessThan(both[1]?.score as number)
     // 当天没有命中时，也不借另一天的分数。
     day(DAY, ['01:11:11', 'ws/demo', '早起'])
-    const [first, second] = (await search({ query: DAY }, TASK)).results
+    const [first, second] = (await search({ query: DAY }, LOCAL)).results
     expect([first?.id, first?.score]).toEqual([`journal/${DAY}`, 0])
     expect(second?.score).toBeGreaterThan(0)
   })
 
   test('那天只有看不到的记录时，和没有这一天逐字节相同', async () => {
     day('2026-12-26', ['09:00:00', 'ws/demo', '昨天的事'])
-    const both = async () => [
-      JSON.stringify(await search({ query: DAY }, TASK)),
-      JSON.stringify(await search({ query: DAY }, DEMO)),
-    ]
-    const none = await both()
+    const seen = async () => JSON.stringify(await search({ query: DAY }, DEMO))
+    const none = await seen()
     journal(
       DAY,
       `# ${DAY}\n\n## 09:00:00 · codex · ws/other\n\n别人的 ${DAY}\n## 9:30 不规范 ${DAY}\n`,
     )
-    expect(await both()).toEqual(none)
+    expect(await seen()).toBe(none)
   })
 
   test('同分按记录时间，时间也相同按原来的先后', async () => {
@@ -361,7 +351,7 @@ describe('日志按日期与时间', () => {
       '2026-12-27',
       '# 2026-12-27\n\n## 23:55:55 · codex · ws/demo\n\n灯塔 迟到\n## 01:11:11 · codex · ws/demo\n\n灯塔 早起\n## 01:11:11 · codex · ws/demo\n\n灯塔 又来\n',
     )
-    for (const reader of [TASK, USER])
+    for (const reader of [LOCAL, USER])
       expect((await search({ query: '灯塔' }, reader)).results[0]?.snippet).toContain('早起')
   })
 })
@@ -370,7 +360,7 @@ describe('被取代的', () => {
   test('检索和目录只有新的；按标识读得到旧的；字段查询标出来，不能按取代它的条目查', async () => {
     note('a', { title: '旧规矩', superseded_by: 'internal/b' }, '浏览器任务派给谁：甲')
     note('b', { title: '新规矩' }, '浏览器任务派给谁：乙')
-    for (const reader of [USER, DEMO, TASK])
+    for (const reader of [USER, DEMO, LOCAL])
       expect(await ids('浏览器任务派给谁', reader)).toEqual(['internal/b'])
     const { catalogue } = await search({}, DEMO)
     expect(catalogue).toEqual({ text: 'ws/demo\ninternal/b 新规矩', omitted: 0 })
@@ -416,8 +406,7 @@ test('按出处查询：指向取代目标的出处，只有看得到目标的�
 
   // 转走前：同项目的都查得到。
   note('new')
-  for (const reader of [USER, { kind: 'local' } as KbReader, TASK, DEMO, both])
-    expect(await bySource(reader)).toEqual(all)
+  for (const reader of [USER, LOCAL, DEMO, both]) expect(await bySource(reader)).toEqual(all)
   expect(await query(DEMO, 'sources=internal/new', 'sources=docs/a.md', 'type=resource')).toEqual(
     all,
   )
@@ -426,11 +415,11 @@ test('按出处查询：指向取代目标的出处，只有看得到目标的�
   // 转走后：本人和两个项目都能进的照旧；只能进原项目的查不到旧条，和目标被删时一样。
   other('new')
   for (const reader of [USER, both]) expect(await bySource(reader)).toEqual(all)
-  const moved = [await bySource(DEMO), await bySource(TASK)]
-  expect(moved).toEqual([['internal/live'], ['internal/live']])
+  const moved = await bySource(DEMO)
+  expect(moved).toEqual(['internal/live'])
   expect(await query(DEMO, 'sources=docs/a.md')).toEqual(all)
   rmSync(join(home, 'brain/internal/new.md'))
-  expect([await bySource(DEMO), await bySource(TASK)]).toEqual(moved)
+  expect(await bySource(DEMO)).toEqual(moved)
 })
 
 describe('目录与搜空', () => {
@@ -591,19 +580,18 @@ describe('读文件出错', () => {
       // 读得到日志的：照旧报错；路径只给本人看。
       const owner = await searchIndex(home, { query: '灯塔' }, USER)
       expect(owner.ok ? '' : owner.error.message).toContain(file)
-      for (const reader of [TASK, { kind: 'local' } as KbReader])
-        for (const r of [
-          await searchIndex(home, { query: '灯塔' }, reader),
-          await queryIndex(home, ['type=note'], reader),
-        ])
-          expect(r).toEqual({
-            ok: false,
-            error: {
-              kind: 'failure',
-              code: 'index_failed',
-              message: '同步检索索引失败，请让使用者检查知识库',
-            },
-          })
+      for (const r of [
+        await searchIndex(home, { query: '灯塔' }, LOCAL),
+        await queryIndex(home, ['type=note'], LOCAL),
+      ])
+        expect(r).toEqual({
+          ok: false,
+          error: {
+            kind: 'failure',
+            code: 'index_failed',
+            message: '同步检索索引失败，请让使用者检查知识库',
+          },
+        })
     } finally {
       chmodSync(file, 0o600)
     }

@@ -127,7 +127,7 @@ export function createItem(
   ledger: LedgerStore,
   id: string,
   level: InboxLevel,
-  o: { source?: 'task' | 'proposal' | 'policy'; actions?: InboxItemAction[] } = {},
+  o: { source?: 'task' | 'suggestion' | 'digest'; actions?: InboxItemAction[] } = {},
 ) {
   return must(
     ledger.append(

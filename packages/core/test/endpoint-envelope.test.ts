@@ -19,7 +19,7 @@ import { jsonSchemas } from '../src/schema/index.ts'
 
 const FIXTURE = {
   'tasks-list': ENDPOINTS['tasks-list'],
-  'tasks-create': ENDPOINTS['tasks-create'],
+  'tasks-report': ENDPOINTS['tasks-report'],
   events: ENDPOINTS.events,
   mcp: {
     method: 'POST',
@@ -44,7 +44,7 @@ type Equal<A, B> =
 
 type FixtureJson = JsonEndpointOf<typeof FIXTURE>
 // 夹具里的 JSON 接口恰好是这两个：事件流和两个 MCP 入口都被排除。
-export const fixtureExact: Equal<FixtureJson, 'tasks-list' | 'tasks-create'> = true
+export const fixtureExact: Equal<FixtureJson, 'tasks-list' | 'tasks-report'> = true
 export const plain: FixtureJson = 'tasks-list'
 // @ts-expect-error MCP 网络入口不在 JSON 接口类型里
 export const mcpPost: FixtureJson = 'mcp'
@@ -70,8 +70,8 @@ test('夹具 MCP 接口只导出一条指向规范的说明，不导出请求与
     'protocol/mcp.schema.json',
   ])
   // 正向对照：普通接口照旧有请求与响应，事件流只有响应。
-  expect(files).toContain('protocol/tasks-create.request.schema.json')
-  expect(files).toContain('protocol/tasks-create.response.schema.json')
+  expect(files).toContain('protocol/tasks-report.request.schema.json')
+  expect(files).toContain('protocol/tasks-report.response.schema.json')
   expect(files).toContain('protocol/events.response.schema.json')
   for (const file of ['protocol/mcp.schema.json', 'protocol/mcp-stream.schema.json']) {
     const json = z.toJSONSchema((entries[file] as { schema: z.ZodType }).schema) as Record<

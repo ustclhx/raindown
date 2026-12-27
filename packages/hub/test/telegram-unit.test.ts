@@ -45,10 +45,9 @@ function item(over: Partial<OutboundItem> = {}): OutboundItem {
     source: 'task',
     workspace: 'ws/demo',
     task_id: 't-1',
-    title: '需要授权',
-    text: '要执行 git push',
-    snippet: null,
-    actions: ['approve', 'deny'],
+    title: '用哪个方案',
+    text: '要选一个',
+    actions: ['reply'],
     state: 'open',
     closed: null,
     ...over,
@@ -76,14 +75,13 @@ describe('消息渲染', () => {
     expect(parseCallbackData('i:16:o8')).toBeNull()
   })
 
-  test('HTML 注入：标题、正文、片段里的 <b> 与 & 都被转义', () => {
+  test('HTML 注入：标题、正文里的 <b> 与 & 都被转义', () => {
     const r = renderTelegramMessage(
       {
         kind: 'item',
         item: item({
           title: '<b>粗体</b> & <a href="x">链接</a>',
-          text: '1 < 2 && 3 > 2',
-          snippet: '<script>alert(1)</script>',
+          text: '1 < 2 && 3 > 2 <script>alert(1)</script>',
         }),
       },
       id,
@@ -92,44 +90,30 @@ describe('消息渲染', () => {
       '&lt;b&gt;粗体&lt;/b&gt; &amp; &lt;a href=&quot;x&quot;&gt;链接&lt;/a&gt;',
     )
     expect(r.text).toContain('1 &lt; 2 &amp;&amp; 3 &gt; 2')
-    expect(r.text).toContain('<pre>&lt;script&gt;alert(1)&lt;/script&gt;</pre>')
+    expect(r.text).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
     expect(r.text).not.toContain('<script>')
     expect(r.text).not.toContain('<b>粗体')
     // 允许的标签只有渲染器自己加的
     const tags = new Set([...r.text.matchAll(/<\/?([a-z]+)/g)].map((m) => m[1]))
-    expect([...tags].every((t) => ['b', 'i', 'code', 'pre'].includes(t ?? ''))).toBe(true)
+    expect([...tags].every((t) => ['b', 'i', 'code'].includes(t ?? ''))).toBe(true)
   })
 
   test('内联按钮按可用操作生成，callback_data 为 i:<短 id>:<操作> 且不超过 64 字节', () => {
-    const approval = renderTelegramMessage({ kind: 'item', item: item() }, id)
-    expect(approval.reply_markup.inline_keyboard).toEqual([
-      [
-        { text: '批准', callback_data: 'i:16:approve' },
-        { text: '驳回', callback_data: 'i:16:deny' },
-        { text: '收起提醒', callback_data: 'i:16:dismiss' },
-      ],
-    ])
     // 只能文字答复的条目：没有答复按钮，提示直接回复
-    const question = renderTelegramMessage({ kind: 'item', item: item({ actions: ['reply'] }) }, id)
+    const question = renderTelegramMessage({ kind: 'item', item: item() }, id)
     expect(question.reply_markup.inline_keyboard).toEqual([
       [{ text: '收起提醒', callback_data: 'i:16:dismiss' }],
     ])
     expect(question.text).toContain('直接回复这条消息即可答复')
-    // 等批准的条目：写明文字回复等于不批准
-    const withReply = item({ actions: ['approve', 'deny', 'reply'] })
-    expect(renderTelegramMessage({ kind: 'item', item: withReply }, id).text).toContain(
-      '直接回复文字等于不批准',
-    )
     // 短 id 最长 11 位（base36 的安全整数）时也不超过 64 字节
     const longest = Number.MAX_SAFE_INTEGER.toString(36)
-    for (const a of ['approve', 'deny', 'dismiss'] as const) {
-      const data = callbackData(longest, a)
-      expect(Buffer.byteLength(data)).toBeLessThanOrEqual(CALLBACK_DATA_MAX)
-      expect(parseCallbackData(data)).toEqual({ short_id: longest, action: a })
-    }
-    for (const gone of ['reply', 'accept', 'reject'])
+    const data = callbackData(longest, 'dismiss')
+    expect(Buffer.byteLength(data)).toBeLessThanOrEqual(CALLBACK_DATA_MAX)
+    expect(parseCallbackData(data)).toEqual({ short_id: longest, action: 'dismiss' })
+    // 升级前发出去的消息上还留着"批准""驳回"按钮：认不出，提示按钮已失效。
+    for (const gone of ['reply', 'approve', 'deny', 'accept', 'reject'])
       expect(parseCallbackData(`i:16:${gone}`)).toBeNull()
-    expect(parseCallbackData('i:16:approve:x')).toBeNull()
+    expect(parseCallbackData('i:16:dismiss:x')).toBeNull()
     expect(parseCallbackData(`i:16:${'a'.repeat(80)}`)).toBeNull()
     expect(parseCallbackData(undefined)).toBeNull()
   })
@@ -150,10 +134,10 @@ describe('消息渲染', () => {
     expect(r.reply_markup.inline_keyboard).toEqual([])
   })
 
-  test('长度：正文与片段很长时消息可见文字不超过 4096', () => {
+  test('长度：正文很长时消息可见文字不超过 4096', () => {
     const long = 'x'.repeat(20_000)
     const single = renderTelegramMessage(
-      { kind: 'item', item: item({ title: long, text: long, snippet: long }) },
+      { kind: 'item', item: item({ title: long, text: long }) },
       id,
     )
     expect(visibleLength(single.text)).toBeLessThanOrEqual(TELEGRAM_TEXT_MAX)
@@ -170,7 +154,7 @@ describe('消息渲染', () => {
     const msg: ChannelMessage = {
       kind: 'batch',
       items: [
-        item({ id: 'prop.a', short_id: 'a1', level: 'decide', actions: ['approve', 'deny'] }),
+        item({ id: 'sug.a', short_id: 'a1', level: 'decide', actions: [] }),
         item({ id: 'sup.b', short_id: 'b2', level: 'decide', actions: ['reply'] }),
         item({
           id: 'sup.c',
@@ -188,11 +172,7 @@ describe('消息渲染', () => {
     expect(r.text).toContain('回复本消息并以 #b2 开头即可答复这一条')
     expect(r.text).toContain('✅ 已收起（来自 CLI）')
     expect(r.reply_markup.inline_keyboard).toEqual([
-      [
-        { text: '#a1 批准', callback_data: 'i:a1:approve' },
-        { text: '#a1 驳回', callback_data: 'i:a1:deny' },
-        { text: '#a1 收起提醒', callback_data: 'i:a1:dismiss' },
-      ],
+      [{ text: '#a1 收起提醒', callback_data: 'i:a1:dismiss' }],
       [{ text: '#b2 收起提醒', callback_data: 'i:b2:dismiss' }],
     ])
   })
@@ -409,25 +389,4 @@ describe('config/channels.yaml 与进度文件', () => {
 
 test('ChannelError 分类辅助', () => {
   expect(channelErrorKind(new ChannelError('x', 'permanent'))).toBe('permanent')
-})
-
-test('单条与合并的评论提醒都把原文单独引用，只有忽略按钮', () => {
-  const comment = item({
-    source: 'pr_comment',
-    level: 'decide',
-    actions: [],
-    text: '处理办法\n\n评论内容：\n<b>说明</b> https://example.org',
-  })
-  for (const message of [
-    { kind: 'item', item: comment },
-    { kind: 'batch', items: [comment] },
-  ] satisfies ChannelMessage[]) {
-    const rendered = renderTelegramMessage(message, id)
-    expect(rendered.text).toContain(
-      '<pre>评论内容：\n&lt;b&gt;说明&lt;/b&gt; https://example.org</pre>',
-    )
-    expect(rendered.reply_markup.inline_keyboard.flat().map((b) => b.callback_data)).toEqual([
-      'i:16:dismiss',
-    ])
-  }
 })

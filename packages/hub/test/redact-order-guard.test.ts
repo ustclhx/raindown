@@ -79,7 +79,7 @@ function scan(file: string, code: string) {
   return { clipped, unmasked }
 }
 
-const files = ['core', 'hub', 'node', 'cli', 'mcp'].flatMap((p) =>
+const files = ['core', 'hub', 'cli', 'mcp'].flatMap((p) =>
   readdirSync(join(ROOT, p, 'src'), { recursive: true, encoding: 'utf8' })
     .filter((f) => /\.tsx?$/.test(f))
     .map((f) => join(ROOT, p, 'src', f)),

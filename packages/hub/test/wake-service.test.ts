@@ -110,7 +110,6 @@ describe('补发前重核（D12）', () => {
       (
         await e.post(`/v1/tasks/${id}/reply`, {
           block_seq: askedSeq(e.store.taskEvents(id)),
-          kind: 'text',
           text: 'A',
         })
       ).status,

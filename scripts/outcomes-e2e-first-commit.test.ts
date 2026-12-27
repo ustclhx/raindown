@@ -167,7 +167,7 @@ describe('9.7 从空仓库交出首个提交能被验收', () => {
         second,
         first,
       ])
-      expect(await noModelCalls(w)).toBe(true)
+      expect(noModelCalls(w)).toBe(true)
       await w.stop()
     } finally {
       await w.close()

@@ -12,10 +12,8 @@ import {
 import {
   ChannelError,
   type ChannelMessage,
-  clipTailText,
   closedLabel,
   createHubSecrets,
-  type EventInput,
   type LedgerStore,
   openLedger,
   type RunningHub,
@@ -30,7 +28,7 @@ import {
   MemoryChannel,
   specOf,
 } from './channel-fixtures.ts'
-import { drafts, must, WS } from './ledger-helpers.ts'
+import { createDelivery, must, startTask } from './ledger-helpers.ts'
 
 /** 渠道接口与渠道管理器（add-m1-inbox 4.1；notify-channel spec 全部场景，用内存假渠道）。 */
 
@@ -54,20 +52,13 @@ const itemOf = (m: ChannelMessage | undefined) => {
 /** 不像真实密钥的占位 token（运行时拼出，测试源码中没有密钥形态的字面量）。 */
 const fakeToken = () => ['cfplaceholder', 'x'.repeat(24), 'end'].join('-')
 
-function blockWithTail(ledger: LedgerStore, id: string, tail: string[]) {
-  const d = drafts(id)
-  must(ledger.append(d['task.created'] as EventInput, { actor: 'user' }))
-  must(ledger.appendMany([d['task.started'], d['lease.granted']] as EventInput[], { actor: 'hub' }))
+/** 建一张任务、领下、报卡住。 */
+function blockWith(ledger: LedgerStore, id: string, message: string) {
+  createDelivery(ledger, id)
+  const d = startTask(ledger, id)['task.blocked:question']
+  const question = { ...d.payload.question, text: message }
   return must(
-    ledger.append(
-      {
-        task_id: id,
-        workspace: WS,
-        type: 'task.blocked',
-        payload: { reason: 'question', message: '部署时报错了', tail, lease_held: true },
-      },
-      { actor: 'node:n1' },
-    ),
+    ledger.append({ ...d, payload: { ...d.payload, message, question } }, { actor: 'user' }),
   )
 }
 
@@ -230,11 +221,9 @@ describe('单条消息的失败不卡住渠道', () => {
     await r.inbox.pusher.tick()
     expect(ch.sendCalls).toBe(6)
     // 重建后一致
-    const before = r.ledger.snapshot({ includeSoft: false })
+    const before = r.ledger.snapshot()
     must(r.ledger.rebuild())
-    expect(r.ledger.snapshot({ includeSoft: false }).channel_messages).toEqual(
-      before.channel_messages,
-    )
+    expect(r.ledger.snapshot().channel_messages).toEqual(before.channel_messages)
   })
 
   test('未分类的错误按传输层错误处理：整个渠道退避', async () => {
@@ -415,16 +404,12 @@ describe('推送与已处理同步', () => {
 })
 
 describe('外发内容脱敏', () => {
-  test('终端片段里有已知 token：推送的消息中该值被替换为脱敏标记', async () => {
+  test('卡住说明里有已知 token：推送的消息中该值被替换为脱敏标记', async () => {
     const ch = new MemoryChannel('telegram')
     const r = await rig([ch])
     const token = fakeToken()
     // 卡住事件入账时名单里还没有这个值（模拟密钥在事件入账之后才加入名单）：外发前仍要再脱敏一次。
-    const blocked = blockWithTail(r.ledger, 't-tok', [
-      '$ wrangler deploy',
-      `使用的凭据 ${token} 已过期`,
-      'Error: 403',
-    ])
+    const blocked = blockWith(r.ledger, 't-tok', `使用的凭据 ${token} 已过期`)
     expect(JSON.stringify(blocked.payload)).toContain(token)
     const redactor = new SecretRedactor()
     redactor.add('cloudflare/api-token', token)
@@ -436,38 +421,18 @@ describe('外发内容脱敏', () => {
     const sent = JSON.stringify(ch.sent)
     expect(sent).not.toContain(token)
     const item = itemOf(ch.sent[0]?.message)
-    expect(item.snippet).toContain('[secret:cloudflare/api-token]')
-    expect(item.text).toBe('部署时报错了\n（这是根据它最后的输出判断的，不一定准。）')
+    expect(item.text).toContain('[secret:cloudflare/api-token]')
   })
 
-  test('疑似密钥（正则兜底）也被替换；终端片段截断到末尾 1500 字符（可配置）', async () => {
+  test('疑似密钥（正则兜底）也被替换', async () => {
     const ch = new MemoryChannel()
     const r = await rig([ch])
-    const ghLike = `ghp_${'A1b2'.repeat(9)}`
-    const filler = Array.from({ length: 60 }, (_, i) => `line ${i} ${'.'.repeat(40)}`)
-    blockWithTail(r.ledger, 't-long', [...filler, `export GITHUB_TOKEN=${ghLike}`, '最后一行'])
+    const ghLike = ['gh', `p_${'A1b2'.repeat(9)}`].join('')
+    blockWith(r.ledger, 't-gh', `export GITHUB_TOKEN=${ghLike}`)
     await r.settle()
     await r.inbox.pusher.tick()
-    const item = itemOf(ch.sent[0]?.message)
     expect(JSON.stringify(ch.sent)).not.toContain(ghLike)
-    expect(item.snippet).toContain('[REDACTED:')
-    expect(item.snippet?.length).toBe(1500)
-    expect(item.snippet?.startsWith('…')).toBe(true)
-    expect(item.snippet?.endsWith('最后一行')).toBe(true)
-
-    mkdirSync(join(r.home, 'config'), { recursive: true })
-    writeFileSync(join(r.home, 'config', 'inbox.yaml'), 'snippet_max_chars: 0\n')
-    await r.inbox.reloadConfig()
-    blockWithTail(r.ledger, 't-none', ['$ ls'])
-    await r.settle()
-    await r.inbox.pusher.tick()
-    expect(itemOf(ch.sent[1]?.message).snippet).toBeNull()
-  })
-
-  test('clipTailText', () => {
-    expect(clipTailText('abcdef', 4)).toBe('…def')
-    expect(clipTailText('abc', 4)).toBe('abc')
-    expect(clipTailText('abc', 0)).toBe('')
+    expect(itemOf(ch.sent[0]?.message).text).toContain('[REDACTED:')
   })
 })
 
@@ -640,24 +605,11 @@ describe('runHub 端到端', () => {
 
   test('卡住的任务推送到渠道；在渠道里回复 → 以 user 身份 task_reply（via=telegram）→ 条目关闭、消息改为已处理', async () => {
     const h = await home()
-    // 中枢启动前账本里已有一个卡住（未持有租约）的任务
+    // 中枢启动前账本里已有一个停在提问的任务
     const ledger = await openLedger(raindownPaths(h).ledgerDb)
-    const d = drafts('t-e2e', { ws: 'ws/demo' })
-    must(ledger.append(d['task.created'] as EventInput, { actor: 'user' }))
-    must(
-      ledger.appendMany(
-        [
-          d['task.started'],
-          {
-            task_id: 't-e2e',
-            workspace: 'ws/demo',
-            type: 'task.blocked',
-            payload: { reason: 'question', message: '用哪个分支？', tail: ['$ git branch'] },
-          },
-        ] as EventInput[],
-        { actor: 'node:n1' },
-      ),
-    )
+    createDelivery(ledger, 't-e2e', 'ws/demo')
+    const d = startTask(ledger, 't-e2e', { ws: 'ws/demo' })
+    must(ledger.append(d['task.blocked:question'], { actor: 'user' }))
     ledger.close()
 
     const ch = new MemoryChannel('telegram', 'telegram')
@@ -673,7 +625,7 @@ describe('runHub 端到端', () => {
     await until(() => ch.sent.length === 1)
     const pushed = itemOf(ch.sent[0]?.message)
     expect(pushed.actions).toEqual(['reply'])
-    expect(pushed.snippet).toBe('$ git branch')
+    expect(pushed.text).toContain('要对比哪几家')
 
     const handler = ch.handler
     if (!handler) throw new Error('渠道未启动')
@@ -699,7 +651,6 @@ describe('runHub 端到端', () => {
     const after = await openLedger(raindownPaths(h).ledgerDb)
     cleanups.push(() => after.close())
     expect(after.taskReplies('t-e2e')[0]).toMatchObject({
-      kind: 'text',
       text: '用 main',
       by: 'user',
     })
@@ -713,22 +664,9 @@ describe('runHub 端到端', () => {
     const h = await home()
     // 中枢启动前账本里已有一个卡住的任务：启动后生成条目并推送到渠道。
     const ledger = await openLedger(raindownPaths(h).ledgerDb)
-    const d = drafts('t-web', { ws: 'ws/demo' })
-    must(ledger.append(d['task.created'] as EventInput, { actor: 'user' }))
-    must(
-      ledger.appendMany(
-        [
-          d['task.started'],
-          {
-            task_id: 't-web',
-            workspace: 'ws/demo',
-            type: 'task.blocked',
-            payload: { reason: 'question', message: '用哪个分支？', tail: [] },
-          },
-        ] as EventInput[],
-        { actor: 'node:n1' },
-      ),
-    )
+    createDelivery(ledger, 't-web', 'ws/demo')
+    const d = startTask(ledger, 't-web', { ws: 'ws/demo' })
+    must(ledger.append(d['task.blocked:question'], { actor: 'user' }))
     ledger.close()
     const ch = new MemoryChannel('telegram', 'telegram')
     hub = must(

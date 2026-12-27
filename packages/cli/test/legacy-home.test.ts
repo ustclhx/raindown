@@ -1,24 +1,8 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  computeIsolationSpec,
-  initRaindownHome,
-  ok,
-  operations,
-  raindownPaths,
-  renderSeatbeltProfile,
-} from '@raindown/core'
+import { initRaindownHome, ok, operations, raindownPaths } from '@raindown/core'
 import { runHub } from '@raindown/hub'
 import { createDaemonCommands } from '../src/commands/daemon.ts'
 import { commands } from '../src/commands/index.ts'
@@ -41,13 +25,10 @@ const NOT_WRITING_HOME = [
   'doctor',
   'hub rebuild',
   'hub status',
-  'hub token issue',
   'hub token list',
   'hub token revoke',
   'kb validate',
   'mcp',
-  'node list',
-  'policy check',
   'secrets get',
   'secrets list',
   'telegram link',
@@ -80,7 +61,6 @@ test('不在"不写数据目录"名单里的命令，在旧目录里都拒绝，
     'daemon install',
     'hub start',
     'init',
-    'node start',
     'secrets init',
     'secrets set',
   ])
@@ -193,7 +173,6 @@ test('终端用错了数据目录：未授权写明目录、来源和检查办�
       ['role', 'list'],
       ['ui', '--print'],
       ['hub', 'status'],
-      ['node', 'list'],
     ]) {
       const r = await runCli(argv, commands)
       expect(r.stderr).toContain('error[unauthorized]')
@@ -213,13 +192,6 @@ test('终端用错了数据目录：未授权写明目录、来源和检查办�
     const legacy = await runCli(['task', 'list'], commands)
     expect(legacy.stderr).toContain('来自环境变量 FLOW_HOME')
     expect(legacy.stderr).toContain('凭据来自环境变量 FLOW_HUB_TOKEN')
-    process.env.RAINDOWN_LEASE_TOKEN_FILE = raindownPaths(other).hubToken
-    expect((await runCli(['task', 'list'], commands)).stderr).toContain(
-      '凭据来自环境变量 RAINDOWN_LEASE_TOKEN_FILE',
-    )
-    expect((await runCli(['node', 'list'], commands)).stderr).toContain(
-      '凭据来自环境变量 FLOW_HUB_TOKEN',
-    )
     const page = await fetch(`${hub.data.url}/`, {
       headers: { Accept: 'text/html,application/xhtml+xml' },
       redirect: 'manual',
@@ -234,70 +206,3 @@ test('终端用错了数据目录：未授权写明目录、来源和检查办�
     await hub.data.stop()
   }
 }, 60_000)
-
-const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
-test.skipIf(process.platform !== 'darwin' || !existsSync(SANDBOX_EXEC))(
-  'macOS 实测：隔离里的 worker 用命令行做经中枢的写操作，不被目录检查拦住',
-  async () => {
-    const base = realpathSync(root)
-    const own = join(base, 'isolated')
-    const cwd = join(base, 'work')
-    mkdirSync(cwd)
-    expect((await initRaindownHome(own)).ok).toBe(true)
-    const hub = await runHub({ home: own, port: 0, secrets: { watch: false } })
-    if (!hub.ok) throw new Error(hub.error.message)
-    try {
-      const tokens = join(own, 'run/tasks/t-1/dispatch-tokens')
-      mkdirSync(tokens, { recursive: true })
-      const leaseTokenFile = join(tokens, 'l-1.token')
-      writeFileSync(leaseTokenFile, readFileSync(raindownPaths(own).hubToken))
-      const spec = await computeIsolationSpec({
-        home: own,
-        taskId: 't-1',
-        executor: 'codex-exec',
-        cwd,
-        access: 'write',
-        leaseTokenFile,
-        hubPort: hub.data.port,
-        userHome: join(base, 'user'),
-        env: {},
-      })
-      if (!spec.ok) throw new Error(spec.error.message)
-      const profile = renderSeatbeltProfile(spec.data)
-      if (!profile.ok) throw new Error(profile.error.message)
-      const profilePath = join(base, 'worker.sb')
-      writeFileSync(profilePath, profile.data)
-      const run = (argv: string[]) =>
-        Bun.spawn([SANDBOX_EXEC, '-f', profilePath, ...argv], {
-          cwd,
-          env: {
-            PATH: process.env.PATH ?? '',
-            HOME: join(base, 'user'),
-            RAINDOWN_HOME: own,
-            RAINDOWN_HUB_URL: hub.data.url,
-            RAINDOWN_LEASE_TOKEN_FILE: leaseTokenFile,
-          },
-          stdout: 'pipe',
-          stderr: 'pipe',
-        })
-      // 对照：沙箱里确实列不了 state/。
-      expect(await run(['/bin/ls', raindownPaths(own).state]).exited).not.toBe(0)
-      const main = join(import.meta.dir, '../src/main.ts')
-      const write = run([
-        process.execPath,
-        main,
-        'task',
-        'new',
-        '测试',
-        '--workspace',
-        'ws/global',
-        '--json',
-      ])
-      const out = await new Response(write.stdout).text()
-      expect(JSON.parse(out)).toMatchObject({ ok: true })
-    } finally {
-      await hub.data.stop()
-    }
-  },
-  60_000,
-)

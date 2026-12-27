@@ -268,7 +268,7 @@ describe('验收 5：外部阅读角色不能配写权限或密钥', () => {
       restored.text.includes(secret),
       restored.text.includes('bots/feed-reader'),
     ]).toEqual([200, false, false])
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
     await w.stop()
   }, 120_000)
 })
@@ -563,7 +563,7 @@ describe('补充 C：手建只读', () => {
       return r.body?.data?.finished ? r.body.data : undefined
     })
     expect([shown.passed, shown.finished.passed]).toEqual([true, true])
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
     await w.stop()
   }, 120_000)
 })

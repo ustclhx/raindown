@@ -397,16 +397,14 @@ describe('raindown bot', () => {
     ]).toEqual([1, true])
   }, 60_000)
 
-  test('环境里只有角色或任务凭据：每个命令都被拒绝，不退回本机的本人令牌，存档一次都没被调用', async () => {
+  test('环境里只有角色凭据：每个命令都被拒绝，不退回本机的本人令牌，存档一次都没被调用', async () => {
     const archive = fakeBots(demoBot())
     const home = await setup(archive)
     await cli('list')
     const dir = join(home, '..', 'creds')
     mkdirSync(dir)
     const role = join(dir, 'role.token')
-    const lease = join(dir, 'lease.token')
     writeFileSync(role, roleSecret(1))
-    writeFileSync(lease, `${'fl'}s_${'l'.repeat(43)}`)
     const lists = join(dir, 'lists.yaml')
     writeFileSync(lists, LISTS_YAML)
     const argv: Record<string, string[]> = {
@@ -427,11 +425,7 @@ describe('raindown bot', () => {
     const ops = operations.filter((o) => o.name.startsWith('bot_'))
     expect(ops.map((o) => o.name).sort()).toEqual(Object.keys(argv).sort())
     archive.calls.length = 0
-    for (const env of [
-      { RAINDOWN_HUB_TOKEN_FILE: role },
-      { RAINDOWN_HUB_TOKEN: roleSecret(1) },
-      { RAINDOWN_LEASE_TOKEN_FILE: lease },
-    ]) {
+    for (const env of [{ RAINDOWN_HUB_TOKEN_FILE: role }, { RAINDOWN_HUB_TOKEN: roleSecret(1) }]) {
       Object.assign(process.env, env)
       for (const [name, args] of [...Object.entries(argv), ['bot_sync', ['sync']] as const]) {
         const r = await cli(...args)
@@ -443,14 +437,10 @@ describe('raindown bot', () => {
     expect(archive.calls).toEqual([])
   }, 60_000)
 
-  test('MCP 工具清单里没有任何 bot_ 工具：未绑定、项目、派工与角色会话都没有', async () => {
+  test('MCP 工具清单里没有任何 bot_ 工具：未绑定、项目与角色会话都没有', async () => {
     const home = await initTempHome('raindown-bot-mcp-')
     homes.push(home)
-    for (const binding of [
-      undefined,
-      { workspace: 'ws/product-res' },
-      { kind: 'task' as const, workspace: 'ws/product-res', task: 't-1' },
-    ]) {
+    for (const binding of [undefined, { workspace: 'ws/product-res' }]) {
       const client = await connect({ actor: 'claude', home, ...(binding ? { binding } : {}) })
       const names = (await client.listTools()).tools.map((t) => t.name)
       await client.close()

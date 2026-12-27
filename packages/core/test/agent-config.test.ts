@@ -53,8 +53,6 @@ describe('renderAgentConfig', () => {
           env: {
             RAINDOWN_HOME: '/data/raindown home',
             RAINDOWN_HUB_TOKEN_FILE: '/data/raindown home/state/credentials/it\'s "q".token',
-            RAINDOWN_LEASE_TOKEN_FILE: '',
-            FLOW_LEASE_TOKEN_FILE: '',
           },
         },
       },
@@ -141,8 +139,6 @@ describe('renderAgentConfig', () => {
           env: {
             RAINDOWN_HOME: '/data/raindown home',
             RAINDOWN_HUB_TOKEN_FILE: '/data/raindown home/state/credentials/it\'s "q".token',
-            RAINDOWN_LEASE_TOKEN_FILE: '',
-            FLOW_LEASE_TOKEN_FILE: '',
           },
         },
       },

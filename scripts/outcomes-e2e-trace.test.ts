@@ -374,7 +374,7 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     const shownReport = await w.rd(['report', 'show', '--date', O], { json: false })
     expect(shownReport.code).toBe(0)
     expect(shownReport.out.includes(reportOutcomeLine(report.payload.outcomes[0]))).toBe(true)
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
   }, 300_000)
 })
 

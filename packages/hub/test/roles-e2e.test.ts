@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { ROLE_TOKEN_PREFIX, raindownPaths, redactSecrets } from '@raindown/core'
 import { writeKbFile } from '../../core/test/helpers.ts'
@@ -890,7 +898,6 @@ describe('12.1 第 6 步：到期', () => {
     ok(
       await asUser(`/v1/tasks/${id}/reply`, {
         block_seq: askedSeq((await show(id)).events),
-        kind: 'text',
         text: '用 A',
       }),
     )
@@ -942,7 +949,7 @@ describe('12.1 第 6 步：到期', () => {
     const e = expiring as NonNullable<typeof expiring>
     await rejected(() => asRole('helper-a', `/v1/tasks/${e.id}/claim`, {}), 409, 'not_claimable')
     await rejected(
-      () => asUser(`/v1/tasks/${e.id}/reply`, { block_seq: 1, kind: 'text', text: '继续' }),
+      () => asUser(`/v1/tasks/${e.id}/reply`, { block_seq: 1, text: '继续' }),
       409,
       'invalid_transition',
       ['只能换手或取消'],
@@ -1367,12 +1374,12 @@ describe('12.1 第 9 步：正常停启', () => {
   test('task-ledger「截止时间重放一致」：另起一次删投影重建，事件派生的投影逐表与增量一致（排除软状态列），任务详情不变', async () => {
     const ids = [kept.waiting?.id as string, (expiring as NonNullable<typeof expiring>).id]
     const shownBefore = await Promise.all(ids.map(async (id) => (await show(id)).task))
-    const projections = ledger().snapshot({ includeSoft: false })
+    const projections = ledger().snapshot()
     const before = await seq()
     const rebuilt = ok(await asUser('/v1/hub/rebuild', {}))
     expect(rebuilt.events_replayed).toBe(before)
     expect(typesAfter(before)).toEqual(['hub.rebuilt'])
-    expect(isDeepStrictEqual(ledger().snapshot({ includeSoft: false }), projections)).toBe(true)
+    expect(isDeepStrictEqual(ledger().snapshot(), projections)).toBe(true)
     const shownAfter = await Promise.all(ids.map(async (id) => (await show(id)).task))
     expect(isDeepStrictEqual(shownAfter, shownBefore)).toBe(true)
     // 重建不改内存里的状态：被拒计数仍是重启后数的那一次。
@@ -1393,7 +1400,7 @@ describe('12.1 收尾：明文与摘要不外漏', () => {
     return out
   }
 
-  test('role-identity「明文在日志和自由文本里被遮住」、policy-engine 判定留痕：先让中枢真的写出策略判定与一条重载失败日志，再用每次签发的实际明文、实际摘要与样本凭据扫数据目录全部文件、事件流、收件箱、角色与凭据列表、中枢日志——明文只在它自己的凭据文件里，摘要只在登记表里，样本哪里都没有', async () => {
+  test('role-identity「明文在日志和自由文本里被遮住」：用每次签发的实际明文、实际摘要与样本凭据扫数据目录全部文件、事件流、收件箱、角色与凭据列表、中枢日志——明文只在它自己的凭据文件里，摘要只在登记表里，样本哪里都没有', async () => {
     // 收集到的签发就是登记表里全部角色凭据（编号集合相等，一份不多一份不少）。
     const all = Object.values(creds).flat()
     const registryIds = (
@@ -1407,29 +1414,15 @@ describe('12.1 收尾：明文与摘要不外漏', () => {
       .sort()
     expect(registryIds).toEqual(all.map((c) => c.id).sort())
 
-    // 策略判定：只让中枢判定动作，不执行命令；判定写成 policy.decided。
-    const managed = ok(
-      await asUser('/v1/tasks', { goal: '判定样本', workspace: WS, role: 'dev', executor: 'fake' }),
-      201,
-    ).task
-    const beforeDecision = await seq()
-    const decision = await asUser('/v1/policy/check', {
-      task_id: managed.id,
-      tool: 'Bash',
-      command: 'raindown role credential issue helper-a',
-    })
-    expect(decision.status).toBe(200)
-    expect(typesAfter(beforeDecision, managed.id)).toContain('policy.decided')
-    // 中枢日志：把策略文件写坏，推进到下一次检查，中枢真的写出一条重载失败；随后改回原样。
-    const policyFile = raindownPaths(home).policiesConfig
-    const good = readFileSync(policyFile)
-    try {
-      writeFileSync(policyFile, '[\n')
-      await clock.advance(61_000)
-      expect(logs.some((line) => line.includes('策略重新加载失败'))).toBe(true)
-    } finally {
-      writeFileSync(policyFile, good)
-    }
+    // 中枢日志：放一份写坏的 bot 登记，推进到下一次定时存档，中枢真的写出一条日志；随后删掉。
+    const badBot = join(raindownPaths(home).config, 'bots', 'broken.yaml')
+    mkdirSync(dirname(badBot), { recursive: true })
+    writeFileSync(badBot, '[\n')
+    await clock.advance(16 * MINUTE)
+    const logged = () => logs.some((line) => line.includes('bot 存档的登记文件有问题'))
+    for (let i = 0; i < 100 && !logged(); i++) await Bun.sleep(20)
+    expect(logged()).toBe(true)
+    rmSync(badBot)
     const hubLogs = logs.join('\n')
     expect(hubLogs.length).toBeGreaterThan(0)
 
@@ -1481,7 +1474,7 @@ describe('12.1 收尾：明文与摘要不外漏', () => {
       if (id !== undefined && Number(id) >= last) break
     }
     await stream.cancel()
-    for (const type of ['task.claim_expired', 'task.handed_off', 'policy.decided']) {
+    for (const type of ['task.claim_expired', 'task.handed_off']) {
       expect([type, text.includes(type)]).toEqual([type, true])
     }
     // 换手留言里的样本：事件流里只有遮蔽标记。

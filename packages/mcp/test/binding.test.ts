@@ -7,7 +7,7 @@ import { createRaindownMcpServer, RaindownMcpConfigError, resolveMcpBinding } fr
 import { callJson, connect, initTempHome } from './helpers.ts'
 
 /**
- * add-m1-supervisor 4.1：`raindown mcp --workspace --task` 会话绑定（knowledge-access "MCP 会话按 workspace 绑定"）。
+ * `raindown mcp --workspace` 会话绑定（knowledge-access "MCP 会话按项目绑定"）。
  * 经中枢的请求发往一个本地的记录服务器（不是真实中枢），只检查 MCP 发出的请求体。
  */
 
@@ -53,43 +53,32 @@ async function recordingHub(h: string) {
   return requests
 }
 
-/** 第一个请求体中的 parent。 */
-const parentOf = (requests: { body: unknown }[]) =>
-  (requests[0]?.body as { parent?: string } | undefined)?.parent
-
 const contract = (over: Record<string, unknown> = {}) => ({
   goal: '做点事',
   workspace: 'ws/product-res',
-  role: 'reviewer',
-  executor: 'claude-sdk',
   ...over,
 })
 
 describe('绑定参数', () => {
-  test('规范化 workspace；--task 需要 --workspace；不合法的值是用法错误', () => {
+  test('规范化 workspace；不合法的值是用法错误', () => {
     expect(resolveMcpBinding(undefined)).toEqual({ ok: true, binding: undefined })
-    expect(resolveMcpBinding({ workspace: 'product-res', task: 't-1' })).toEqual({
+    expect(resolveMcpBinding({ workspace: 'product-res' })).toEqual({
       ok: true,
-      binding: { workspace: 'ws/product-res', task: 't-1' },
+      binding: { workspace: 'ws/product-res' },
     })
-    for (const bad of [
-      { task: 't-1' },
-      { workspace: 'ws/A B' },
-      { workspace: '../x' },
-      { workspace: 'ws/a', task: '../t' },
-    ]) {
+    for (const bad of [{ workspace: 'ws/A B' }, { workspace: '../x' }]) {
       const r = resolveMcpBinding(bad)
       expect(r.ok).toBe(false)
       if (!r.ok) expect(r.error).toMatchObject({ kind: 'usage', code: 'invalid_binding' })
     }
-    expect(() => createRaindownMcpServer({ actor: 'codex', binding: { task: 't-1' } })).toThrow(
-      RaindownMcpConfigError,
-    )
+    expect(() =>
+      createRaindownMcpServer({ actor: 'codex', binding: { workspace: '../x' } }),
+    ).toThrow(RaindownMcpConfigError)
   })
 })
 
 describe('按会话种类列工具（add-observations-and-triage 6.1，task-proposal）', () => {
-  const names = async (binding?: { kind?: 'task'; workspace: string; task?: string }) => {
+  const names = async (binding?: { workspace: string }) => {
     const client = await connect({
       actor: binding ? 'codex' : 'claude',
       home: await home(),
@@ -99,7 +88,7 @@ describe('按会话种类列工具（add-observations-and-triage 6.1，task-prop
   }
 
   test('绑定了项目的会话没有 task_propose，也没有数据源、采样与建议工具；按旧名调用是 unknown_tool', async () => {
-    const bound = await names({ workspace: 'ws/product-res', task: 't-1' })
+    const bound = await names({ workspace: 'ws/product-res' })
     for (const hidden of [
       'task_propose',
       'source_list',
@@ -115,7 +104,7 @@ describe('按会话种类列工具（add-observations-and-triage 6.1，task-prop
     const client = await connect({
       actor: 'codex',
       home: h,
-      binding: { workspace: 'ws/product-res', task: 't-1' },
+      binding: { workspace: 'ws/product-res' },
     })
     const { isError, doc } = await callJson(client, 'task_propose', {
       draft: contract(),
@@ -125,7 +114,7 @@ describe('按会话种类列工具（add-observations-and-triage 6.1，task-prop
     expect(requests).toHaveLength(0)
   })
 
-  test('使用者自己的会话照旧列出数据源与采样工具、列出看建议，不列只属于角色的 task_propose；worker 会话两样都没有', async () => {
+  test('使用者自己的会话照旧列出数据源与采样工具、列出看建议，不列只属于角色的 task_propose', async () => {
     const own = await names()
     for (const listed of [
       'source_list',
@@ -136,90 +125,6 @@ describe('按会话种类列工具（add-observations-and-triage 6.1，task-prop
     ])
       expect(`${listed} ${own.includes(listed)}`).toBe(`${listed} true`)
     expect(own.includes('task_propose')).toBe(false)
-    const worker = await names({ kind: 'task', workspace: 'ws/product-res', task: 't-1' })
-    expect(worker.includes('task_propose')).toBe(false)
-  })
-})
-
-describe('task_create_managed', () => {
-  test('绑定 --task t-1 的会话未写 parent：请求以 parent: t-1 发送', async () => {
-    const h = await home()
-    const requests = await recordingHub(h)
-    const client = await connect({
-      actor: 'codex',
-      home: h,
-      binding: { workspace: 'ws/product-res', task: 't-1' },
-    })
-    await callJson(client, 'task_create_managed', contract())
-    expect(requests).toHaveLength(1)
-    expect(requests[0]).toMatchObject({ method: 'POST', url: '/v1/tasks' })
-    expect(parentOf(requests)).toBe('t-1')
-  })
-
-  test('显式写了 parent 时原样发送（是否允许由中枢判定）', async () => {
-    const h = await home()
-    const requests = await recordingHub(h)
-    const client = await connect({
-      actor: 'codex',
-      home: h,
-      binding: { workspace: 'ws/product-res', task: 't-1' },
-    })
-    await callJson(client, 'task_create_managed', contract({ parent: 't-9' }))
-    expect(parentOf(requests)).toBe('t-9')
-  })
-
-  test('写别的 workspace：本地 workspace_mismatch，不发请求', async () => {
-    const h = await home()
-    const requests = await recordingHub(h)
-    const client = await connect({
-      actor: 'codex',
-      home: h,
-      binding: { workspace: 'ws/product-res', task: 't-1' },
-    })
-    const { isError, doc } = await callJson(
-      client,
-      'task_create_managed',
-      contract({ workspace: 'ws/xuanxue-saas' }),
-    )
-    expect(isError).toBe(true)
-    expect(doc).toMatchObject({ ok: false, error: { code: 'workspace_mismatch' } })
-    expect(requests).toHaveLength(0)
-  })
-
-  test('没有绑定时不填 parent', async () => {
-    const h = await home()
-    const requests = await recordingHub(h)
-    const client = await connect({ actor: 'reviewer', home: h })
-    await callJson(client, 'task_create_managed', contract())
-    expect(parentOf(requests)).toBeUndefined()
-  })
-
-  test('task_create 交给交付任务：旧的托管载荷发给它得 invalid_arguments，错误消息给出新托管名，不发请求（D0、D13）', async () => {
-    const h = await home()
-    const requests = await recordingHub(h)
-    const client = await connect({
-      actor: 'codex',
-      home: h,
-      binding: { workspace: 'ws/product-res', task: 't-1' },
-    })
-    const names = (await client.listTools()).tools.map((t) => t.name)
-    expect(names).toContain('task_create_managed')
-    expect(names).toContain('task_create')
-    const { isError, doc } = await callJson(client, 'task_create', contract())
-    expect(isError).toBe(true)
-    expect(doc).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
-    expect(JSON.stringify(doc.error)).toContain('task_create_managed')
-    // 只带 role 或只带 executor 也给出同样的提示。
-    for (const key of ['role', 'executor']) {
-      const { role: _r, executor: _e, ...rest } = contract()
-      const one = await callJson(client, 'task_create', { ...rest, [key]: 'dev' })
-      expect(JSON.stringify(one.doc.error)).toContain('task_create_managed')
-    }
-    // 合法的交付请求没有这句提示，照常发给中枢。
-    const { role: _r, executor: _e, ...delivery } = contract()
-    const sent = await callJson(client, 'task_create', delivery)
-    expect(JSON.stringify(sent.doc)).not.toContain('task_create_managed')
-    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual(['POST /v1/delivery-tasks'])
   })
 })
 
@@ -246,7 +151,7 @@ describe('kb_journal（本地执行，只有绑定这一层检查）', () => {
     const client = await connect({
       actor: 'codex',
       home: h,
-      binding: { workspace: 'ws/product-res', task: 't-1' },
+      binding: { workspace: 'ws/product-res' },
     })
     const other = await callJson(client, 'kb_journal', {
       text: '越界',
@@ -316,10 +221,10 @@ describe('RAINDOWN_HUB_TOKEN_FILE（add-m1-supervisor D6）', () => {
       process.env.RAINDOWN_HUB_TOKEN_FILE = file
       process.env.RAINDOWN_HUB_TOKEN = 'e'.repeat(43)
       const client = await connect({ actor: 'codex', home: h })
-      await callJson(client, 'task_create_managed', contract())
+      await callJson(client, 'task_create', contract())
       expect(requests.at(-1)?.auth).toBe(`Bearer ${'f'.repeat(43)}`)
       rmSync(file)
-      const { doc } = await callJson(client, 'task_create_managed', contract())
+      const { doc } = await callJson(client, 'task_create', contract())
       expect(doc).toMatchObject({ ok: false, error: { code: 'token_file_missing' } })
       expect(requests).toHaveLength(1)
     } finally {

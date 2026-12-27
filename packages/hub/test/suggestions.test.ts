@@ -610,7 +610,7 @@ test('提交期间凭据被撤销不入账', async () => {
   expect(e.store.countPendingSuggestions(WS, 'triage')).toBe(0)
 })
 
-test('本人批准和驳回使用与代交凭据被拒时相同的请求，旧条目和渠道动作不能处理建议', async () => {
+test('本人批准和驳回使用与代交凭据被拒时相同的请求，收件箱条目和渠道动作不能处理建议', async () => {
   const e = await setup()
   for (const action of ['approve', 'reject'] as const) {
     const id = await proposed(e, FR)
@@ -621,14 +621,14 @@ test('本人批准和驳回使用与代交凭据被拒时相同的请求，旧�
         : { reason: '先不改' }
     const before = seq(e)
     expect((await e.roleCall(HELPER, 'POST', path, req)).status).toBe(403)
-    const act = action === 'approve' ? 'approve' : 'deny'
     expect(
-      (await e.call('POST', `/v1/inbox/sug.${id}/act`, { action: act })).body.error?.code,
+      (await e.call('POST', `/v1/inbox/sug.${id}/act`, { action: 'reply', text: '好' })).body.error
+        ?.code,
     ).toBe('action_not_available')
     const channel = await actOnInbox(
       e.inboxDeps,
       `sug.${id}`,
-      { action: act, via: 'telegram' },
+      { action: 'reply', text: '好', via: 'telegram' },
       'user',
     )
     expect(channel.ok ? 'ok' : channel.error.code).toBe('action_not_available')

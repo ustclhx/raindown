@@ -241,13 +241,12 @@ describe('撤销：命令行三个入口结果相同（D3）', () => {
     expect(await status(2)).toBe(true)
   }, 30_000)
 
-  test('hub token issue 不能签发 role:* 身份', async () => {
+  test('没有 hub token issue：不能从那里签发 role:* 身份', async () => {
     const { home } = await setup()
     const before = registry(home).length
-    // 签发已不接受 --remote（add-bot-access D5），这里只验身份本身被拒。
     for (const actor of ['role:helper', 'ROLE:helper']) {
       const r = await cli('hub', 'token', 'issue', actor)
-      expect(r.doc).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
+      expect(r.doc).toMatchObject({ ok: false, error: { code: 'unknown_command' } })
     }
     expect(registry(home)).toHaveLength(before)
   }, 30_000)
@@ -322,7 +321,7 @@ describe('收回能力与输出（D2、D3）', () => {
     expect(json.doc.data.files_not_removed).toEqual([])
   }, 30_000)
 
-  test('hub token revoke 撤角色凭据时带 affected，撤普通令牌时输出不变', async () => {
+  test('hub token revoke 撤角色凭据时带 affected', async () => {
     await setup()
     const role = await cli('hub', 'token', 'revoke', credId(2))
     expect(role.doc.data.affected).toEqual([])
@@ -338,22 +337,18 @@ describe('收回能力与输出（D2、D3）', () => {
     })
     expect(text).toContain('指给它的待领（可以改派）')
     expect(text).toContain('t_asg 写周报')
-    const issued = await cli('hub', 'token', 'issue', 'node:n1')
-    const plain = await cli('hub', 'token', 'revoke', issued.doc.data.token.id)
-    expect(Object.keys(plain.doc.data)).toEqual(['token'])
   }, 30_000)
 })
 
 describe('命令清单', () => {
   // 第 6 节加了试单的两个命令；第 9B 节加了签发与生成配置；add-bot-access 3B-1 加了试一次叫醒。
-  test('角色与令牌相关的命令只有这十四个；签发角色凭据的只有 role credential issue，签发接入密钥的只有 source key issue', () => {
+  test('角色与令牌相关的命令只有这十三个；签发角色凭据的只有 role credential issue，签发接入密钥的只有 source key issue', () => {
     const names = commands
       .map((c) => c.name)
       .filter((n) => /^(role|hub token)\b/.test(n))
       .sort()
     expect(names).toEqual(
       [
-        'hub token issue',
         'hub token list',
         'hub token revoke',
         'role add',
@@ -374,7 +369,7 @@ describe('命令清单', () => {
         .map((c) => c.name)
         .filter((n) => /\bissue\b/.test(n))
         .sort(),
-    ).toEqual(['hub token issue', 'role credential issue', 'source key issue'])
+    ).toEqual(['role credential issue', 'source key issue'])
     // 全部命令里名字带 trial 的恰好是试单这两个，没有别的入口。
     expect(
       commands

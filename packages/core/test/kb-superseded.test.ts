@@ -159,7 +159,6 @@ describe('写时核对', () => {
       workspace: DEMO,
       deliverable: { name: 'any', spec: { checks: [] } } as never,
       today: '2026-12-26',
-      policyActions: new Set(),
       creator: { kind: 'user' },
       labels: DEFAULT_NORM_LABELS,
     })

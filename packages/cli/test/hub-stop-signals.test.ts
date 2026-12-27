@@ -20,8 +20,8 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-/** 建好数据目录，起一个命令（`hub start` 或 `node start`）；返回进程、数据目录和等它退出的办法。 */
-async function launch(name: string, command: 'hub' | 'node') {
+/** 建好数据目录，起 `hub start`；返回进程、数据目录和等它退出的办法。 */
+async function launch(name: string) {
   const home = join(root, name)
   // 显式环境：不继承会话里的 RAINDOWN_*、CLAUDE_* 变量。
   const env = {
@@ -32,10 +32,8 @@ async function launch(name: string, command: 'hub' | 'node') {
   const init = spawnSync(process.execPath, [MAIN, 'init', '--json'], { env, encoding: 'utf8' })
   const port = await freePort()
   if (init.status === 0) writeFileSync(join(home, 'config', 'hub.yaml'), `port: ${port}\n`)
-  // 节点启动要读使用者令牌；没有中枢在跑，它会一直重试注册。
-  if (command === 'node') writeFileSync(join(home, 'state', 'hub.token'), 'x'.repeat(43))
   const start = () => {
-    const child = spawn(process.execPath, [MAIN, command, 'start'], {
+    const child = spawn(process.execPath, [MAIN, 'hub', 'start'], {
       env,
       stdio: ['ignore', 'ignore', 'pipe'],
     })
@@ -84,7 +82,7 @@ for (const [first, second] of [
   ['SIGINT', 'SIGTERM'],
 ] as const) {
   test(`收到 ${first} 后停机期间不断再收到 ${second}：照常做完停机，退出码 0，进程号文件已删`, async () => {
-    const hub = await launch(`${first}-${second}`.toLowerCase(), 'hub')
+    const hub = await launch(`${first}-${second}`.toLowerCase())
     const pidFile = join(hub.home, 'state', 'hub.pid')
     expect([hub.prepared, await hub.ready, existsSync(pidFile)]).toEqual([true, true, true])
     // 停机只要几毫秒到几十毫秒：第一次之后每隔 1 毫秒再发一次，直到进程退出，保证有信号落在停机过程中。
@@ -119,7 +117,7 @@ for (const [name, what, reached] of [
   ['health', '健康检查刚通', (_home: string, port: number) => answers(port)],
 ] as const) {
   test(`中枢启动到${what}时收到停止信号：退出码 0、没有报错、端口与锁释放，马上能再启动`, async () => {
-    const hub = await launch(`early-${name}`, 'hub')
+    const hub = await launch(`early-${name}`)
     expect(hub.prepared).toBe(true)
     expect(await until(() => reached(hub.home, hub.port))).toBe(true)
     let gone = false
@@ -142,20 +140,3 @@ for (const [name, what, reached] of [
     expect(await within(again.exited, 20_000)).toBe(0)
   }, 60_000)
 }
-
-test('节点刚拿到锁、还在启动时反复收到 SIGTERM：退出码 0、没有报错', async () => {
-  const node = await launch('early-node', 'node')
-  expect(node.prepared).toBe(true)
-  expect(await until(() => existsSync(join(node.home, 'state', 'node.lock')))).toBe(true)
-  let gone = false
-  void node.exited.then(() => {
-    gone = true
-  })
-  node.child.kill('SIGTERM')
-  await until(() => {
-    if (!gone) node.child.kill('SIGTERM')
-    return gone
-  })
-  expect(await within(node.exited, 1000)).toBe(0)
-  expect(node.stderr()).not.toMatch(/closed database|Error/)
-}, 60_000)

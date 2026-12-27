@@ -36,7 +36,7 @@ import {
 /**
  * "接口 × 身份"守卫（add-role-claims 4.6；role-visibility "接口与身份的守卫""角色凭据默认拒绝"）。
  *
- * 在真实中枢（`runHub`）上，八种调用方各拿真实凭据，逐个请求每个接口，断言状态码与错误码。
+ * 在真实中枢（`runHub`）上，六种调用方各拿真实凭据，逐个请求每个接口，断言状态码与错误码。
  * 期望是共享的纯数据 `guard-table.ts`（也用来生成 `docs/hub-auth.md` 的表）；每格按接口的信封取机器码（`cellOf`）。
  * 表里标"基准"的格（tasks.md 第 4 节）在本节改行为之前先对原代码实跑，按实际结果写进来；之后任何改动都要改表。
  * 第 4 节验读取、默认拒绝和"看不到 = 不存在"；第 5 节放行角色的领取、上报、建任务（写成功与隐藏对照见
@@ -53,12 +53,12 @@ import {
 const SCOPED_CASES: Readonly<Record<string, string>> = {
   'session-binding': '角色读到自己的绑定（公开字段）；不按编号读任务，没有隐藏对象',
   'tasks-list':
-    '只列看得到的交付任务（精简项）；筛选在排序、计数、截页之前；托管、试单诱饵、别的项目都不出现',
+    '只列看得到的交付任务（精简项）；筛选在排序、计数、截页之前；试单诱饵、别的项目都不出现',
   'tasks-show': '看得到：任务说明 / 历史 / 合同；看不到与不存在逐字节相同、查询次数相同',
   'tasks-claim':
     '看得到的领取成功、返回任务说明；看不到与不存在逐字节相同、账本序号不变（delivery-role-claim.test.ts 隐藏对照）',
   'tasks-report':
-    '看得到的用自己的领取上报成功；看不到、托管与不存在逐字节相同（含格式错误的请求体）、账本序号不变',
+    '看得到的用自己的领取上报成功；看不到与不存在逐字节相同（含格式错误的请求体）、账本序号不变',
   'delivery-tasks-create':
     '开了能力的建任务成功、不含授权依据；没开能力 403 forbidden；父任务看不到与不存在都是 parent_not_found、查询次数相同、不写入',
   'kb-search': '只命中角色项目里的条目，不命中日志；看不到的条目不出现',
@@ -100,7 +100,7 @@ function guardProblems(
   for (const [name, def] of Object.entries(endpoints)) {
     if (!(name in table)) {
       problems.push(
-        `新接口 ${name} 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给八种调用方各写一格状态码与错误码`,
+        `新接口 ${name} 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给六种调用方各写一格状态码与错误码`,
       )
     }
     if (def.role === 'scoped' && !(name in cases)) problems.push(scopedHint(name))
@@ -129,14 +129,6 @@ const POSITIVE_ELSEWHERE: Readonly<Record<string, readonly [string, string]>> = 
   'role-trials-show': [
     'packages/hub/test/role-trial.test.ts',
     '真实中枢：本人经两个试单接口跑试单、看结果，角色凭据与降级身份被拒',
-  ],
-  'leases-renew': [
-    'packages/hub/test/actor-tokens.test.ts',
-    'node: 绑定 token 只能访问节点协议接口与自己持有租约的任务',
-  ],
-  'leases-complete': [
-    'packages/hub/test/actor-tokens.test.ts',
-    '托管任务不收卡住原因 claim_expired：建任务、续约、完成都 400，序号与租约不变',
   ],
 }
 
@@ -202,7 +194,7 @@ describe('守卫自检', () => {
       '新接口 tasks-export 按范围放行，请在可见范围用例表里加一条：角色看得到什么、看不到时与不存在是否相同',
     ])
     expect(guardProblems(fake, GUARD_TABLE, SCOPED_CASES)).toEqual([
-      '新接口 tasks-export 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给八种调用方各写一格状态码与错误码',
+      '新接口 tasks-export 没有写进接口 × 身份表：在 guard-table.ts 的 GUARD_TABLE 里给六种调用方各写一格状态码与错误码',
       scopedHint('tasks-export'),
     ])
     const { 'kb-get': _drop, ...fewer } = SCOPED_CASES
@@ -223,7 +215,7 @@ function fixedName(message: unknown): string {
   return code ? `认证 ${code}` : '其他'
 }
 
-describe('接口 × 身份（真实中枢，八种调用方）', () => {
+describe('接口 × 身份（真实中枢，六种调用方）', () => {
   let h: GuardHub
   let shared: Shared
   beforeAll(async () => {
@@ -394,7 +386,7 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
     expect(await entry('user', { body: call })).toBe('403 forbidden，读体 false，处理 0，内部 0')
   })
 
-  test('网络入口带 Origin：八种调用方（含不带令牌）一律 403 origin_not_allowed，不交给角色服务', async () => {
+  test('网络入口带 Origin：六种调用方（含不带令牌）一律 403 origin_not_allowed，不交给角色服务', async () => {
     const got: Record<string, string> = {}
     const before = h.mcpHandled()
     for (const name of ['mcp', 'mcp-stream'] as const) {
@@ -415,22 +407,15 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
 
   /**
    * 正例：表里这几格只验到了拒绝或输入错误（编号不存在、请求体不合法），这里用合法数据补上成功路径。
-   * 节点续约、读自己持有租约的任务的正例在 POSITIVE_ELSEWHERE 指向的测试里。
    */
-  test('正例：派工读本任务与本任务的事件、知识读命中（派工与角色）、本人增改角色', async () => {
-    // 派工令牌读本任务的详情与本任务的事件：200（表里 events-get 那格读的是别的任务的事件，404）。
-    const own = await h.user(`/v1/tasks/${h.dispatchTask}`)
-    const ownSeq = own.body.data.events[0].seq as number
-    expect((await h.call(`/v1/tasks/${h.dispatchTask}`, 'task')).status).toBe(200)
-    const ev = await h.call(`/v1/events/${ownSeq}`, 'task')
-    expect([ev.status, ev.body.data.event.task_id]).toEqual([200, h.dispatchTask])
-    // 知识读命中：ws/demo 的条目对派工（ws/demo 的任务）与角色（只有 ws/demo）都看得到。
+  test('正例：角色的知识读命中、本人增改角色', async () => {
+    // 知识读命中：ws/demo 的条目对角色（只有 ws/demo）看得到。
     mkdirSync(join(h.home, 'brain', 'internal'), { recursive: true })
     writeFileSync(
       join(h.home, 'brain', 'internal', 'guard-hit.md'),
       '---\ntype: note\ntitle: 守卫命中 周报模板\nsummary: 命中\nworkspace: ws/demo\n---\n正文\n',
     )
-    for (const caller of ['task', 'role'] as const) {
+    for (const caller of ['role'] as const) {
       const got = await h.call('/v1/kb/get', caller, {
         method: 'POST',
         body: { id: 'internal/guard-hit' },
@@ -445,12 +430,6 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
         ['internal/guard-hit'],
       ])
     }
-    const q = await h.call('/v1/kb/query', 'task', {
-      method: 'POST',
-      body: { filters: ['type=note'] },
-    })
-    expect(q.status).toBe(200)
-    expect(q.body.data.results.map((r: { id: string }) => r.id)).toContain('internal/guard-hit')
     // 本人增改角色：201 / 200；降级身份同样请求仍 user_only。
     const add = await h.call('/v1/roles', 'user', {
       method: 'POST',
@@ -532,13 +511,11 @@ describe('接口 × 身份（真实中枢，八种调用方）', () => {
 
   test('角色读到的是过滤后的内容：列表只有 ws/demo 的交付任务，详情是任务说明', async () => {
     const hidden = await h.newDelivery(OTHER_WS)
-    const managed = await h.newManaged()
     const list = await h.call('/v1/tasks?limit=50', 'role')
     expect(
       roleTaskListData.parse(list.body.data).tasks.every((t) => t.workspace === 'ws/demo'),
     ).toBe(true)
     expect(list.text).not.toContain(hidden)
-    expect(list.text).not.toContain(managed)
     const show = await h.call(`/v1/tasks/${shared.visible}`, 'role')
     expect(taskBriefSchema.parse(show.body.data).id).toBe(shared.visible)
     // 任务说明与历史都不带提交键与摘要。

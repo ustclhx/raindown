@@ -6,7 +6,6 @@ import {
   normalizeSheet,
   SUBMISSION_MAX_BYTES,
   sheetBytes,
-  taskReportData,
 } from '@raindown/core'
 import {
   actorPolicy,
@@ -14,7 +13,7 @@ import {
   createDeliveryService,
   type DeliveryLedger,
 } from '../src/delivery/service.ts'
-import { deliveryEnv, type Env, REGISTERED, WS } from './delivery-fixtures.ts'
+import { deliveryEnv, type Env, REGISTERED } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 
 /**
@@ -67,18 +66,17 @@ async function unchanged<T>(e: Env, id: string, run: () => Promise<T>): Promise<
 }
 
 describe('领取', () => {
-  test('使用者领取：task.claimed，任务 running，show 显示领取编号、领取人、本人凭据、领取有效；attempt 不变', async () => {
+  test('使用者领取：task.claimed，任务 running，show 显示领取编号、领取人、本人凭据、领取有效', async () => {
     const e = await setup()
     const task = await e.create()
     const r = await e.post(`/v1/tasks/${task.id}/claim`)
     expect(r.status).toBe(200)
-    expect(r.body.data).toMatchObject({ claimed: true, task: { status: 'running', attempt: 0 } })
+    expect(r.body.data).toMatchObject({ claimed: true, task: { status: 'running' } })
     const claimId = r.body.data.claim.claim_id
     expect(claimId).toMatch(/^c-[0-9a-f]{16}$/)
     expect(e.types(task.id)).toEqual(['task.created', 'task.claimed'])
     const shown = await e.show(task.id)
     expect(shown.task.started_at).not.toBeNull()
-    expect(shown.attempts).toEqual([])
     expect(shown.delivery.claims).toEqual([
       expect.objectContaining({
         claim_id: claimId,
@@ -129,18 +127,6 @@ describe('领取', () => {
     expect(r.status).toBe(403)
     expect(r.body.error.code).toBe('user_only')
     expect(e.store.getTask(task.id)?.status).toBe('queued')
-  })
-
-  test('托管任务不能领取：wrong_task_kind', async () => {
-    const e = await setup()
-    const managed = must(
-      await e.tasks.createTask(
-        { goal: '托管', workspace: WS, role: 'dev', executor: 'fake' },
-        { actor: 'user' },
-      ),
-    ).task
-    const r = await unchanged(e, managed.id, () => e.post(`/v1/tasks/${managed.id}/claim`))
-    expect(r.body.error.code).toBe('wrong_task_kind')
   })
 
   test('claimPolicy：别人持有返回 already_claimed', async () => {
@@ -348,8 +334,6 @@ describe('上报必须指明领取', () => {
       ['ended', 'failed'],
       ['active', null],
     ])
-    expect(shown.attempts).toEqual([])
-    expect(shown.task.attempt).toBe(0)
   })
 })
 
@@ -366,7 +350,6 @@ describe('交结果单', () => {
     }
     const client = e.client()
     const first = must(await client.request('tasks-report', body, task.id))
-    expect(taskReportData.safeParse(first).success).toBe(true)
     if (!('submission' in first)) throw new Error('应返回回执')
     expect(first.seq).toBeGreaterThan(0)
     expect(first.submission).toMatchObject({
@@ -384,22 +367,6 @@ describe('交结果单', () => {
     expect(second.seq).toBeNull()
     expect(second.submission).toEqual({ ...first.submission, duplicate: true })
     expect(e.types(task.id).filter((t) => t === 'task.submitted')).toHaveLength(1)
-    // 托管上报的成功响应同样被客户端接受（tasks-report 的两种格式）。
-    const managed = await e.managedLease()
-    const managedClient = new (client.constructor as typeof import('@raindown/core').HubClient)({
-      home: e.home,
-      actor: 'developer',
-      token: managed.token,
-      fetch: async (req) => e.app.fetch(req),
-    })
-    const progress = must(
-      await managedClient.request(
-        'tasks-report',
-        { status: 'progress', summary: '已完成数据层改动' },
-        managed.task.id,
-      ),
-    )
-    expect(progress).toEqual({ seq: expect.any(Number), attempt: 1 })
   })
 
   test('缺两项：一次列出 output 与 link 两条问题，任务仍 running，最大序号不变', async () => {
@@ -662,7 +629,6 @@ describe('提问、报卡住与报失败', () => {
       message: '需要选定标题',
       question: { text: '标题用哪个？', options, recommended: 'A' },
       basis: 'reported',
-      lease_held: false,
     })
     expect(e.store.getTask(task.id)?.status).toBe('blocked')
   })
@@ -710,7 +676,7 @@ describe('提问、报卡住与报失败', () => {
     expect(e.store.activeClaim(t2.id)).toBeNull()
   })
 
-  test('交付任务带网址交付物或交回：invalid_arguments，提示改用结果单字段，最大序号不变', async () => {
+  test('上报里带以前的网址交付物或交回：当成不认识的字段拒绝，说明列出能填的，最大序号不变', async () => {
     const e = await setup()
     const task = await e.create()
     const claimId = await e.claim(task.id)
@@ -722,47 +688,6 @@ describe('提问、报卡住与报失败', () => {
       expect(r.status).toBe(400)
       expect(r.body.error.code).toBe('invalid_arguments')
       expect(JSON.stringify(r.body.error)).toContain('fields')
-    }
-  })
-})
-
-describe('派工令牌与交付任务', () => {
-  test('用派工令牌上报交付任务：forbidden，账本不新增事件；为别的托管任务上报同样 forbidden', async () => {
-    const e = await setup()
-    const task = await e.create()
-    const claimId = await e.claim(task.id)
-    const managed = await e.managedLease()
-    const other = must(
-      await e.tasks.createTask(
-        { goal: '另一张托管', workspace: WS, role: 'developer', executor: 'fake' },
-        { actor: 'user' },
-      ),
-    ).task
-    for (const [id, body] of [
-      [task.id, { claim_id: claimId, status: 'ready', summary: '好了', fields: { output: 'x' } }],
-      [other.id, { status: 'progress', summary: '进展' }],
-    ] as const) {
-      const seq = e.store.seq()
-      const res = await e.app.request(`/v1/tasks/${id}/report`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${managed.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      expect(res.status).toBe(403)
-      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('forbidden')
-      expect(e.store.seq()).toBe(seq)
-    }
-    // 派工令牌也不能读交付任务的详情或领取它。
-    for (const [method, path] of [
-      ['GET', `/v1/tasks/${task.id}`],
-      ['POST', `/v1/tasks/${task.id}/claim`],
-    ] as const) {
-      const res = await e.app.request(path, {
-        method,
-        headers: { Authorization: `Bearer ${managed.token}`, 'Content-Type': 'application/json' },
-        ...(method === 'POST' ? { body: '{}' } : {}),
-      })
-      expect(res.status).toBe(403)
     }
   })
 })

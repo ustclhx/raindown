@@ -60,13 +60,11 @@ function client(
   auth: AuthInfo,
   recheck?: () => Result<RoleAuth>,
   now?: () => number,
-  taskValid = () => true,
 ) {
   const app = new Hono()
   app.use('*', async (c, next) => {
     c.set('auth', auth)
     if (auth.kind === 'user') c.set('actor', 'codex')
-    if (auth.kind === 'task') c.set('taskRecheck', taskValid)
     if (auth.kind === 'role') c.set('roleRecheck', async () => (recheck ? recheck() : ok(auth)))
     await next()
   })
@@ -90,7 +88,6 @@ test('相同请求在两份库的完整响应相同，标识变体、限量排�
     role(),
     role(false),
     role(true, ['ws/oak']),
-    { kind: 'task', task: { actor: 'worker', workspace, task_id: 't', lease_id: 'l', attempt: 1 } },
     { kind: 'bound', token_id: 's' },
     { kind: 'user' },
   ]
@@ -175,7 +172,7 @@ test('复核撤销、角色删除、权限变化及重读期间再次变化时�
   }
 })
 
-test('普通的检索、读取、字段查询：读的过程中撤了项目，返回里没有原来项目的内容', async () => {
+test('普通的检索、读取：读的过程中撤了项目，返回里没有原来项目的内容', async () => {
   const home = make(false)
   const moved = ok(role(false, ['ws/oak']))
   const requests: [string, unknown][] = [
@@ -183,12 +180,7 @@ test('普通的检索、读取、字段查询：读的过程中撤了项目，�
     ['search', { query }],
     ['search', {}],
     ['get', { id: 'internal/a' }],
-    ['query', { filters: ['type=note'] }],
   ]
-  const task: AuthInfo = {
-    kind: 'task',
-    task: { actor: 'worker', workspace, task_id: 't', lease_id: 'l', attempt: 1 },
-  }
   for (const [path, input] of requests) {
     // 对照：权限没变时读得到。
     const before = await client(home, role(false))(path, input)
@@ -196,10 +188,6 @@ test('普通的检索、读取、字段查询：读的过程中撤了项目，�
     const after = await client(home, role(false), () => moved)(path, input)
     expect(after).toBe(await client(home, role(false, ['ws/oak']))(path, input))
     expect(after.includes(`${query}a`)).toBe(false)
-    // 派工凭证失效：拒绝，不给已经读到的。
-    expect((await client(home, task)(path, input)).includes('internal/a')).toBe(true)
-    const ended = await client(home, task, undefined, undefined, () => false)(path, input)
-    expect([ended.startsWith('[401'), ended.includes('internal/a')]).toEqual([true, false])
   }
 }, 30_000)
 

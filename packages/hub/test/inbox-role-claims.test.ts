@@ -114,7 +114,6 @@ async function setup() {
   const answer = async (id: string, text: string) => {
     const r = await e.post(`/v1/tasks/${id}/reply`, {
       block_seq: askedSeq(e.store.taskEvents(id)),
-      kind: 'text',
       text,
     })
     if (r.status !== 200) throw new Error(JSON.stringify(r.body))

@@ -39,7 +39,6 @@ import { stringify } from 'yaml'
 import { commands } from '../../cli/src/commands/index.ts'
 import { runCli } from '../../cli/src/run.ts'
 import { internalHeaderOf, normHeaderOf, writeKbFile, writeText } from '../../core/test/helpers.ts'
-import { resolveContext } from '../../node/src/codex-orca/spec.ts'
 import { createHubApp } from '../src/app.ts'
 import type { DeliveryService } from '../src/delivery/service.ts'
 import { createKbRoutes } from '../src/kb/index.ts'
@@ -102,14 +101,13 @@ export function findMarks(files: readonly { path: string; text: string }[]): str
 
 // ---------- 身份 ----------
 
-/** 九种身份：本人、能读外部内容的角色、范围外的能读外部内容的角色、普通角色、派工、登记表里身份写成保留名的绑定、降级身份、本机未绑定会话。 */
-const IDENTITIES = ['user', 'fr', 'fx', 'aa', 'task', 'reserved', 'degraded', 'local'] as const
+/** 几种身份：本人、能读外部内容的角色、范围外的能读外部内容的角色、普通角色、登记表里身份写成保留名的绑定、降级身份、本机未绑定会话。 */
+const IDENTITIES = ['user', 'fr', 'fx', 'aa', 'reserved', 'degraded', 'local'] as const
 type Who = (typeof IDENTITIES)[number]
 /** 有资格看到目标外部调研（`ws/demo`）的身份。 */
 const QUALIFIED: readonly Who[] = ['user', 'fr']
 
 const USER_TOKEN = 'user-iso-fixture'
-const TASK_TOKEN = 'fls_iso-task'
 const RESERVED_TOKEN = 'fht_iso-reserved'
 const ROLES: Record<'fr' | 'fx' | 'aa', { n: number; principal: Principal }> = {
   fr: { n: 2, principal: principalOf('fr', [WS, 'ws/global'], true) },
@@ -166,12 +164,6 @@ function hubApp(
       },
     } as unknown as HubTokenStore,
     principals: async (id) => ok(principals(id)),
-    taskTokens: {
-      authenticate: (t) =>
-        t === TASK_TOKEN
-          ? { actor: 'dev', task_id: 't1', workspace: WS, lease_id: 'l1', attempt: 1 }
-          : null,
-    },
     mount: [{ path: '/', app: createKbRoutes({ home }) }, ...extra],
   })
 }
@@ -184,8 +176,6 @@ function hubCredentials(who: Who): { token: string; headers: Record<string, stri
     case 'fx':
     case 'aa':
       return { token: roleSecret(ROLES[who].n), headers: {} }
-    case 'task':
-      return { token: TASK_TOKEN, headers: {} }
     case 'reserved':
       return { token: RESERVED_TOKEN, headers: {} }
     case 'degraded':
@@ -422,14 +412,11 @@ isolationPath({
         hubCall(lib, who, '/v1/kb/get', { id: 'internal/domains/demo-com' })),
 })
 
-// 字段查询
+// 字段查询（本机读）
 isolationPath({
   name: '字段查询',
-  readers: IDENTITIES,
-  run: async (lib, who) => {
-    const input = { filters: [`workspace=${WS}`] }
-    return (await localRun(lib, who, kbQueryOp, input)) ?? hubCall(lib, who, '/v1/kb/query', input)
-  },
+  readers: ['user', 'local'],
+  run: (lib, who) => localRun(lib, who, kbQueryOp, { filters: [`workspace=${WS}`] }),
 })
 
 // ws_brief（本机读）
@@ -455,22 +442,6 @@ isolationPath({
     const targets = await loadSyncTargets(lib.home)
     if (!targets.ok || !targets.data.length) throw new Error('受管区块缺少可比内容')
     return targets.data.map((t) => renderManagedBlock(t.input)).join('\n')
-  },
-})
-
-// 托管任务的上下文（与身份无关）：外部调研、别的项目的条目、旧格式文件都按"没找到"
-isolationPath({
-  name: '托管上下文',
-  readers: ['local'],
-  run: async (lib, who) => {
-    if (who !== 'local') return null
-    const items = await resolveContext(
-      lib.home,
-      [TARGET_ID, 'internal/domains/demo-com', 'research/demo-other/r-0f0f0f0f0f0f', 'notes/old'],
-      WS,
-    )
-    // 渲染是纯函数（node 的 codex-orca-spec 测试另验两份库上的 spec.md 逐字节相同）。
-    return JSON.stringify(items)
   },
 })
 
@@ -517,7 +488,6 @@ isolationPath({
       workspace: WS,
       deliverable: pinned.data,
       today: '2026-12-21',
-      policyActions: new Set(),
       creator: { kind: 'user' },
     })
     if (!fixed.ok) throw new Error(fixed.error.code)
@@ -535,19 +505,12 @@ isolationPath({
       },
       deliverable: pinned.data,
       claim: null,
-      attempt: 0,
       created_at: '2026-12-21T00:00:00.000Z',
       updated_at: '2026-12-21T00:00:00.000Z',
       started_at: null,
       finished_at: null,
-      cancel_requested: false,
       blocked: null,
-      lease: null,
-      result: null,
       created_by: 'user',
-      origin: null,
-      branch: null,
-      last_activity_at: null,
     })
     const brief = layoutTaskBrief({ ...task, stage: null }, [], ROLES[who].principal, {
       knowledge: {
@@ -570,7 +533,7 @@ const isoDiffAfter = (workspace?: string) =>
   })}---\n正文\n`
 isolationPath({
   name: '差异引用检查',
-  readers: ['fr', 'fx', 'aa', 'task', 'reserved', 'degraded'],
+  readers: ['fr', 'fx', 'aa', 'reserved', 'degraded'],
   run: async (lib, who) => {
     const outs: (string | null)[] = []
     for (const [path, workspace] of [
@@ -594,7 +557,7 @@ isolationPath({
 const SEEDED_SUGGESTION = 'sg-0a0a0a0a0a0a'
 isolationPath({
   name: '建议详情',
-  readers: ['fr', 'fx', 'aa', 'task', 'reserved', 'degraded'],
+  readers: ['fr', 'fx', 'aa', 'reserved', 'degraded'],
   run: async (lib, who) => {
     const list = await suggestCall(lib.suggest, who, 'GET', '/v1/suggestions')
     const show = await suggestCall(lib.suggest, who, 'GET', `/v1/suggestions/${SEEDED_SUGGESTION}`)
@@ -1019,7 +982,6 @@ describe('出处里的外部调研', () => {
     )
     for (const reader of [
       { kind: 'local' as const },
-      { kind: 'task' as const, workspace: WS },
       { kind: 'role' as const, principal: { ...ROLES.fr.principal, can: [] } },
     ]) {
       const a = await getEntry(lib.home, 'internal/n-ext', reader)

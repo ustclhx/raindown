@@ -1,25 +1,21 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { openDatabase, UNAVAILABLE_KNOWLEDGE } from '@raindown/core'
+import { openDatabase } from '@raindown/core'
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import { SecretRedactor } from '../src/secrets/redactor.ts'
 import {
   claimIdOf,
-  contract,
   createDelivery,
   deliveryDrafts,
-  drafts,
   generalChecks,
   must,
   pinnedGeneral,
-  startTask,
   submissionIdOf,
-  sys,
   tempLedger,
   WS,
 } from './ledger-helpers.ts'
 
 /**
- * 交付任务的账本（add-delivery-tasks 第 2 节，design D4、D9、D10）：投影、先核种类再判状态、
+ * 交付任务的账本（add-delivery-tasks 第 2 节，design D4、D9、D10）：投影、
  * 身份与关联的校验、整批回滚、重放与脱敏。交付建任务入口在第 4 节，这里直接写合法事件。
  */
 
@@ -87,13 +83,12 @@ describe('建任务：固定的约定副本与负责人', () => {
       contract: { kind: 'delivery', owner: 'user', deliverable: 'general' },
       deliverable: pinnedGeneral,
       claim: null,
-      attempt: 0,
     })
     must(store.rebuild())
     expect(store.getTask('t_d')?.deliverable).toEqual(pinnedGeneral)
   })
 
-  test('交付任务不带副本、副本版本不符、名字不符、负责人不是本人，都被拒绝；托管任务不能带副本', async () => {
+  test('交付任务不带副本、副本版本不符、名字不符、负责人不是本人，都被拒绝', async () => {
     const { store } = await ledger()
     const created = deliveryDrafts('t_d')['task.created']
     const write = (payload: Record<string, unknown>) =>
@@ -118,82 +113,17 @@ describe('建任务：固定的约定副本与负责人', () => {
     expect(
       codeOf(write({ contract: { ...created.payload.contract, owner: 'agent:claude' } })),
     ).toBe('owner_not_allowed')
-    const managed = store.append(
-      {
-        ...drafts('t_m')['task.created'],
-        payload: {
-          contract: contract(),
-          deliverable: pinnedGeneral,
-          knowledge: UNAVAILABLE_KNOWLEDGE,
-        },
-      } as EventInput,
-      user,
-    )
-    expect(codeOf(managed)).toBe('invalid_event')
     expect(store.seq()).toBe(0)
   })
 })
 
-describe('先核种类、再判状态', () => {
-  test('交付任务不能被派工：queued 时写 task.started、lease.granted 都得 wrong_task_kind', async () => {
-    const { store } = await ledger()
-    createDelivery(store, 't_d')
-    const d = drafts('t_d')
-    expectRejected(store, 't_d', () => store.append(d['task.started'], sys), 'wrong_task_kind')
-    expectRejected(store, 't_d', () => store.append(d['lease.granted'], sys), 'wrong_task_kind')
-    // 节点派工的组合写法（started + lease.granted 同批）整批回滚。
-    expectRejected(
-      store,
-      't_d',
-      () => store.appendMany([d['task.started'], d['lease.granted']], sys),
-      'wrong_task_kind',
-    )
-    expect(store.activeLease('t_d')).toBeNull()
-    expect(store.taskEvents('t_d').map((e) => e.type)).toEqual(['task.created'])
-  })
-
-  test('交付任务不接受托管专用的其他事件（验收中、完成、策略变化、PR 订阅）', async () => {
-    const { store } = await ledger()
-    claimed(store)
-    const d = drafts('t_d')
-    for (const draft of [d['task.verifying'], d['task.done'], d['task.cancel_requested']]) {
-      expectRejected(store, 't_d', () => store.append(draft, sys), 'wrong_task_kind')
-    }
-    expectRejected(
-      store,
-      't_d',
-      () =>
-        store.append(
-          {
-            type: 'pr.subscribed',
-            task_id: 't_d',
-            workspace: WS,
-            payload: { pr: 'https://github.com/o/r/pull/1', role: 'author' },
-          } as EventInput,
-          hub,
-        ),
-      'wrong_task_kind',
-    )
-  })
-
-  test('托管任务不接受交付专用事件：不能被领取、不能被退回', async () => {
-    const { store } = await ledger()
-    must(store.append(drafts('t_m')['task.created'], user))
-    const dd = deliveryDrafts('t_m')
-    expectRejected(store, 't_m', () => store.append(dd['task.claimed'], user), 'wrong_task_kind')
-    startTask(store, 't_m')
-    must(store.append(drafts('t_m')['task.verifying'], { actor: 'node:n1' }))
-    expectRejected(store, 't_m', () => store.append(dd['task.returned'], user), 'wrong_task_kind')
-    expectRejected(store, 't_m', () => store.append(dd['task.accepted'], user), 'wrong_task_kind')
-  })
-
-  test('交付任务被领取：只有 task.claimed，没有 task.started；写开始时间、不增 attempt', async () => {
+describe('领取与收件箱', () => {
+  test('领取：只写一条 task.claimed，记下开始时间', async () => {
     const { store } = await ledger()
     claimed(store)
     const task = store.getTask('t_d')
     expect(task).toMatchObject({
       status: 'running',
-      attempt: 0,
       claim: {
         claim_id: claimIdOf(1),
         claimant: 'user',
@@ -207,7 +137,7 @@ describe('先核种类、再判状态', () => {
     expect(store.taskEvents('t_d').map((e) => e.type)).toEqual(['task.created', 'task.claimed'])
   })
 
-  test('等验收时报失败：交付任务被拒，托管任务照常成功', async () => {
+  test('等验收时报失败：被拒', async () => {
     const { store } = await ledger()
     verifying(store)
     expectRejected(
@@ -216,11 +146,6 @@ describe('先核种类、再判状态', () => {
       () => store.append(deliveryDrafts('t_d')['task.failed'], user),
       'invalid_transition',
     )
-    must(store.append(drafts('t_m')['task.created'], user))
-    startTask(store, 't_m')
-    must(store.append(drafts('t_m')['task.verifying'], { actor: 'node:n1' }))
-    must(store.append(drafts('t_m')['task.failed'], user))
-    expect(store.getTask('t_m')?.status).toBe('failed')
   })
 
   test('交付任务的收件箱条目照常开关：带任务编号的 created / closed 写入成功，重建成功', async () => {
@@ -258,21 +183,20 @@ describe('先核种类、再判状态', () => {
       ),
     )
     expect(store.getInboxItem('blk.1')?.state).toBe('closed')
-    const before = store.snapshot({ includeSoft: false })
+    const before = store.snapshot()
     must(store.rebuild())
-    expect(store.snapshot({ includeSoft: false })).toEqual(before)
+    expect(store.snapshot()).toEqual(before)
   })
 })
 
 describe('提问、回复与解除卡住', () => {
-  test('不带租约字段的提问与卡住被接受（解析后 lease_held: false）', async () => {
+  test('提问与卡住记下原因与依据', async () => {
     const { store } = await ledger()
     const d = claimed(store)
     must(store.append(d['task.blocked:question'], user))
     expect(store.getTask('t_d')?.blocked).toMatchObject({
       reason: 'question',
       basis: 'reported',
-      lease_held: false,
       question: { recommended: '三家' },
     })
     must(store.appendMany([d['task.replied'], d['task.unblocked']], user))
@@ -280,17 +204,16 @@ describe('提问、回复与解除卡住', () => {
     expect(store.getTask('t_d')?.blocked).toMatchObject({
       reason: 'other',
       missing: '去年的销量表',
-      lease_held: false,
     })
   })
 
-  test('带 lease_held: true、prior_reason 或其他节点字段的卡住被拒', async () => {
+  test('带以前托管任务字段的卡住被拒', async () => {
     const { store } = await ledger()
     const d = claimed(store)
     const q = d['task.blocked:question']
     for (const extra of [
       { lease_held: true },
-      { prior_reason: 'awaiting_approval' },
+      { prior_reason: 'question' },
       { node_id: 'n1' },
       { session: 'sess-1' },
       { tail: ['x'] },
@@ -541,7 +464,7 @@ describe('冒名与不合法的写入整批回滚', () => {
       store,
       inbox(2),
       'hub',
-      { ...q, payload: { ...q.payload, basis: 'inferred' } } as EventInput,
+      { ...q, payload: { ...q.payload, basis: 'inferred' } } as unknown as EventInput,
       'user',
       'invalid_event',
     )
@@ -582,17 +505,20 @@ describe('冒名与不合法的写入整批回滚', () => {
     expect(store.getTask('t_d')?.status).toBe('verifying')
   })
 
-  test('回复、取消、重试只能由本人作出；取消不带结果与节点', async () => {
+  test('回复、取消、重试只能由本人作出；取消不带别的字段', async () => {
     const { store } = await ledger()
     const d = claimed(store)
     must(store.append(d['task.blocked:question'], user))
     expectRejected(store, 't_d', () => store.append(d['task.replied'], { actor: 'codex' }))
     expectRejected(store, 't_d', () =>
-      store.append({ ...d['task.replied'], payload: { reply_id: 'r-x', kind: 'approve' } }, user),
+      store.append(
+        { ...d['task.replied'], payload: { reply_id: 'r-x', kind: 'approve' } } as never,
+        user,
+      ),
     )
     expectRejected(store, 't_d', () => store.append(d['task.cancelled'], hub))
     expectRejected(store, 't_d', () =>
-      store.append({ ...d['task.cancelled'], payload: { node_id: 'n1' } }, user),
+      store.append({ ...d['task.cancelled'], payload: { node_id: 'n1' } } as never, user),
     )
     must(store.append(d['task.cancelled'], user))
     expect(store.getTask('t_d')?.status).toBe('cancelled')
@@ -685,7 +611,7 @@ describe('完整流程的投影', () => {
     must(store.append(d['task.failed'], user))
     expect(store.taskClaims('t_d')).toMatchObject([{ state: 'ended', end_reason: 'failed' }])
     expectRejected(store, 't_d', () =>
-      store.append({ ...d['task.requeued'], payload: { reason: 'lease_expired' } }, user),
+      store.append({ ...d['task.requeued'], payload: { reason: 'lease_expired' } } as never, user),
     )
     expectRejected(store, 't_d', () => store.append(d['task.requeued'], { actor: 'codex' }))
     must(store.append(d['task.requeued'], user))
@@ -697,7 +623,6 @@ describe('完整流程的投影', () => {
       [claimIdOf(1), 'ended'],
       [claimIdOf(2), 'active'],
     ])
-    expect(store.getTask('t_d')?.attempt).toBe(0)
   })
 
   test('重建：完整流程的增量投影与重放结果一致', async () => {
@@ -714,29 +639,15 @@ describe('完整流程的投影', () => {
       }),
     )
     must(store.append(d2['task.accepted'], user))
-    const before = store.snapshot({ includeSoft: false })
+    const before = store.snapshot()
     must(store.rebuild())
-    expect(store.snapshot({ includeSoft: false })).toEqual(before)
+    expect(store.snapshot()).toEqual(before)
     expect(before.task_claims).toHaveLength(1)
     expect(before.task_submissions).toHaveLength(2)
   })
 })
 
 describe('读取', () => {
-  test('列表混合两种任务：按种类筛选在分页之前', async () => {
-    const { store } = await ledger()
-    must(store.append(drafts('t_m1')['task.created'], user))
-    createDelivery(store, 't_d1')
-    must(store.append(drafts('t_m2')['task.created'], user))
-    createDelivery(store, 't_d2')
-    expect(store.listTasks().map((t) => t.id)).toEqual(['t_d2', 't_m2', 't_d1', 't_m1'])
-    expect(store.listTasks({ kind: 'delivery' }).map((t) => t.id)).toEqual(['t_d2', 't_d1'])
-    expect(store.listTasks({ kind: 'managed', limit: 1 }).map((t) => t.id)).toEqual(['t_m2'])
-    expect(store.listTasks({ kind: 'delivery', limit: 1, offset: 1 }).map((t) => t.id)).toEqual([
-      't_d1',
-    ])
-  })
-
   test('完成列：按结束时间倒序，先按项目过滤再取 50 张', async () => {
     const { store } = await ledger()
     // ws/b 的 3 张先结束，ws/demo 的 55 张后结束：全局最近 50 张里没有 ws/b。
@@ -747,12 +658,10 @@ describe('读取', () => {
     }
     for (let i = 0; i < 55; i++) {
       const id = `a${i}`
-      must(store.append(drafts(id)['task.created'], user))
-      if (i % 2 === 0) must(store.append(drafts(id)['task.cancelled'], user))
-      else {
-        startTask(store, id)
-        must(store.append(drafts(id)['task.done'], { actor: 'node:n1' }))
-      }
+      if (i % 2 === 0) {
+        createDelivery(store, id)
+        must(store.append(deliveryDrafts(id)['task.cancelled'], user))
+      } else must(store.append(verifying(store, id, i + 1)['task.accepted'], user))
     }
     createDelivery(store, 'open1')
     const all = store.recentFinishedTasks()
@@ -951,9 +860,9 @@ describe('验收修正', () => {
       const replied = store.taskEvents(id).find((e) => e.type === 'task.replied')
       expect(replied?.type === 'task.replied' && replied.payload.via).toBe(via)
     }
-    const before = store.snapshot({ includeSoft: false })
+    const before = store.snapshot()
     must(store.rebuild())
-    expect(store.snapshot({ includeSoft: false })).toEqual(before)
+    expect(store.snapshot()).toEqual(before)
 
     const d = claimed(store, 't_forged', 9)
     must(store.append(d['task.blocked:question'], user))
@@ -1072,15 +981,6 @@ describe('验收修正', () => {
       })
     })
 
-    test('错种类：交付任务上的派工', async () => {
-      await injectAndRebuild((s) => createDelivery(s, 't_d'), {
-        type: 'task.started',
-        task_id: 't_d',
-        actor: 'hub',
-        payload: drafts('t_d')['task.started'].payload,
-      })
-    })
-
     test('冒名：非领取人的提交', async () => {
       await injectAndRebuild((s) => claimed(s), {
         type: 'task.submitted',
@@ -1089,38 +989,6 @@ describe('验收修正', () => {
         payload: d['task.submitted'].payload,
       })
     })
-  })
-
-  test('终态的交付任务收到 task.input_added：单写与批写都得 wrong_task_kind', async () => {
-    const { store } = await ledger()
-    const failed = claimed(store, 't_f')
-    must(store.append(failed['task.failed'], user))
-    const done = verifying(store, 't_ok', 2)
-    must(store.append(done['task.accepted'], user))
-    for (const id of ['t_f', 't_ok']) {
-      const input = {
-        type: 'task.input_added',
-        task_id: id,
-        workspace: WS,
-        payload: { source: 'pr', pr_event_seq: 1 },
-      } as const
-      expectUntouched(store, () => store.append(input, hub), 'wrong_task_kind')
-      const note = {
-        type: 'inbox.item_created',
-        task_id: id,
-        workspace: WS,
-        payload: {
-          item_id: `blk.${id}`,
-          level: 'digest',
-          source: 'task',
-          source_ref: id,
-          title: '记一笔',
-          body: '',
-          actions: [],
-        },
-      } as EventInput
-      expectUntouched(store, () => store.appendMany([note, input], hub), 'wrong_task_kind')
-    }
   })
 
   test('约定副本的人工确认参数类型不对：invalid_event，不抛异常、不回显值', async () => {
