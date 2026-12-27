@@ -575,27 +575,26 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
       if (sql === undefined) return true
       return 'gone' in t ? sql.includes(t.gone) : !sql.includes(t.marker)
     })
-  // 建表在一个事务中完成，升级中断后不会留下只建了一半的表。
-  const outdated = db.transaction(() => {
-    db.exec(LEDGER_DDL)
-    migrateColumns(db)
-    const old = needsUpgrade()
-    if (!old) db.exec(KB_MISSED_INDEX_DDL)
-    return old
-  })
-  const store = createStore(db, opts)
-  if (outdated) {
-    const upgraded = store[UPGRADE_CONSTRAINTS]()
-    if (!upgraded.ok) {
-      store.close()
-      throw new Error(`账本升级失败，已整体回滚、保留原数据：${upgraded.error.message}`)
-    }
+  // 建表、补列和投影升级在同一个事务里：中途失败时表结构、事件和投影都与打开前相同。
+  try {
+    return db.transaction(() => {
+      db.exec(LEDGER_DDL)
+      migrateColumns(db)
+      const store = createStore(db, opts)
+      if (needsUpgrade()) store[UPGRADE_PROJECTIONS]()
+      db.exec(KB_MISSED_INDEX_DDL)
+      return store
+    })
+  } catch (err) {
+    db.close()
+    if (err instanceof Abort)
+      throw new Error(`账本升级失败，已整体回滚、保留原数据：${err.message}`)
+    throw err
   }
-  return store
 }
 
 /** 只给 `openLedger` 用的内部入口：不在 `LedgerStore` 公开接口里。 */
-const UPGRADE_CONSTRAINTS = Symbol('upgradeConstraints')
+const UPGRADE_PROJECTIONS = Symbol('upgradeProjections')
 
 /** 给旧账本补上新增的投影列（见 `LEDGER_COLUMN_MIGRATIONS`）。 */
 function migrateColumns(db: Database) {
@@ -1168,7 +1167,7 @@ const invalidEvent = (message: string, details?: unknown) =>
 function createStore(
   db: Database,
   opts: OpenLedgerOptions,
-): LedgerStore & { [UPGRADE_CONSTRAINTS]: () => Result<null> } {
+): LedgerStore & { [UPGRADE_PROJECTIONS]: () => void } {
   const nowMs = opts.now ?? Date.now
   const iso = (ms?: number) => new Date(ms ?? nowMs()).toISOString()
   const redact = opts.redact
@@ -2538,23 +2537,20 @@ function createStore(
   }
 
   /**
-   * 约束升级（add-observations-and-triage 迁移计划）：一个事务里删掉约束或列改过的投影表和不再使用的
-   * 表与索引、按新定义重建、从账本重放全部投影，不写重建标记。失败整体回滚，旧表与旧投影不动。
+   * 投影升级（add-observations-and-triage 迁移计划）：删掉约束或列改过的投影表和不再使用的表与索引、
+   * 按新定义重建、从账本重放全部投影，不写重建标记。自己不开事务，由 `openLedger` 的事务包住；
+   * 失败时抛 `Abort`，让那个事务整体回滚。
    */
-  function upgradeConstraints(): Result<null> {
+  function upgradeProjections(): void {
     try {
-      db.transaction(() => {
-        for (const { table } of CONSTRAINT_UPGRADE_TABLES) run(`DROP TABLE ${table}`)
-        for (const table of RETIRED_TABLES) run(`DROP TABLE IF EXISTS ${table}`)
-        for (const index of RETIRED_INDEXES) run(`DROP INDEX IF EXISTS ${index}`)
-        db.exec(LEDGER_DDL)
-        db.exec(KB_MISSED_INDEX_DDL)
-        replayProjections()
-      })
-      return ok(null)
+      for (const { table } of CONSTRAINT_UPGRADE_TABLES) run(`DROP TABLE ${table}`)
+      for (const table of RETIRED_TABLES) run(`DROP TABLE IF EXISTS ${table}`)
+      for (const index of RETIRED_INDEXES) run(`DROP INDEX IF EXISTS ${index}`)
+      db.exec(LEDGER_DDL)
+      replayProjections()
     } catch (err) {
-      if (err instanceof Abort) return err.result
-      return fail('failure', 'internal_error', `升级失败：${(err as Error).message}`)
+      if (err instanceof Abort) throw err
+      throw new Abort(fail('failure', 'internal_error', (err as Error).message))
     }
   }
 
@@ -3372,7 +3368,7 @@ function createStore(
       listeners.clear()
       db.close()
     },
-    [UPGRADE_CONSTRAINTS]: upgradeConstraints,
+    [UPGRADE_PROJECTIONS]: upgradeProjections,
   }
 }
 

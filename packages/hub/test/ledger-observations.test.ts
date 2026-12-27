@@ -1142,17 +1142,15 @@ describe('旧数据目录升级', () => {
           due_at: null,
         }),
       )
-    const read = () => ({
-      ddl: raw
-        .prepare(
-          "SELECT sql FROM sqlite_master WHERE name IN ('task_claims', 'task_submissions') ORDER BY name",
-        )
-        .all(),
-      claims: raw.prepare('SELECT * FROM task_claims ORDER BY claim_id').all(),
-      subs: raw.prepare('SELECT * FROM task_submissions ORDER BY submission_id').all(),
-      tasks: raw.prepare('SELECT id, status FROM tasks ORDER BY id').all(),
+    // 整份表结构都比：先补上的空表、空列也算没有回滚干净。
+    const read = (db: typeof raw) => ({
+      ddl: db.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name').all(),
+      events: db.prepare('SELECT * FROM events ORDER BY seq').all(),
+      claims: db.prepare('SELECT * FROM task_claims ORDER BY claim_id').all(),
+      subs: db.prepare('SELECT * FROM task_submissions ORDER BY submission_id').all(),
+      tasks: db.prepare('SELECT * FROM tasks ORDER BY id').all(),
     })
-    const before = read()
+    const before = read(raw)
     raw.close()
     let threw = false
     try {
@@ -1163,16 +1161,7 @@ describe('旧数据目录升级', () => {
     }
     expect(threw).toBe(true)
     const again = await openDatabase(path)
-    const after = {
-      ddl: again
-        .prepare(
-          "SELECT sql FROM sqlite_master WHERE name IN ('task_claims', 'task_submissions') ORDER BY name",
-        )
-        .all(),
-      claims: again.prepare('SELECT * FROM task_claims ORDER BY claim_id').all(),
-      subs: again.prepare('SELECT * FROM task_submissions ORDER BY submission_id').all(),
-      tasks: again.prepare('SELECT id, status FROM tasks ORDER BY id').all(),
-    }
+    const after = read(again)
     again.close()
     expect(after).toEqual(before)
   })

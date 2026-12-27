@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { afterEach, describe, expect, test } from 'bun:test'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { initRaindownHome, openDatabase, raindownPaths } from '@raindown/core'
@@ -145,4 +145,60 @@ test('账本里有以前的节点登记：任务、收件箱、网页照常，�
   })
   expect(rebuilt.status).toBe(200)
   expect((await get('/v1/tasks/t-1')).status).toBe(200)
+})
+
+describe('带旧表的账本（上一版代码真实建出的夹具）', () => {
+  const FIXTURE = join(import.meta.dir, 'fixtures', 'role-named-wake', 'ledger-v2.db')
+  const copy = () => {
+    const root = mkdtempSync(join(tmpdir(), 'raindown-removed-tables-'))
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+    const path = join(root, 'ledger-v2.db')
+    copyFileSync(FIXTURE, path)
+    return path
+  }
+  const dump = async (path: string) => {
+    const db = await openDatabase(path)
+    const ddl = db
+      .prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name')
+      .all() as { type: string; name: string }[]
+    const rows = Object.fromEntries(
+      ddl
+        .filter((o) => o.type === 'table')
+        .map((o) => [o.name, db.prepare(`SELECT * FROM "${o.name}"`).all()]),
+    )
+    db.close()
+    return { ddl, rows }
+  }
+  const names = (d: Awaited<ReturnType<typeof dump>>) => d.ddl.map((o) => o.name)
+
+  test('升级去掉旧表，事件逐条不变；再打开一次什么都不变', async () => {
+    const path = copy()
+    const before = await dump(path)
+    expect(names(before)).toEqual(expect.arrayContaining(['nodes', 'leases']))
+    ;(await openLedger(path)).close()
+    const after = await dump(path)
+    for (const gone of ['nodes', 'leases']) expect(names(after)).not.toContain(gone)
+    expect(after.rows.events).toEqual(before.rows.events as unknown[])
+    ;(await openLedger(path)).close()
+    expect(await dump(path)).toEqual(after)
+  })
+
+  test('账本里有托管任务：打不开，表结构、事件和投影都与打开前相同', async () => {
+    const path = copy()
+    const db = await openDatabase(path)
+    db.prepare(
+      'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run(
+      '2026-12-23T00:00:00.000Z',
+      'task.created',
+      WS,
+      't-managed',
+      'user',
+      JSON.stringify({ contract: { kind: 'managed', goal: 'g', workspace: WS, role: 'dev' } }),
+    )
+    db.close()
+    const before = await dump(path)
+    await expect(openLedger(path)).rejects.toThrow('账本升级失败，已整体回滚、保留原数据')
+    expect(await dump(path)).toEqual(before)
+  })
 })
