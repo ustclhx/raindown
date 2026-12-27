@@ -209,7 +209,7 @@ export function createChatChecks(q: {
     const row = createdOf(one.task as string, bound)
     if (row === null || row.workspace !== t.workspace) return lie
     const { basis } = row
-    if (basis?.kind !== 'chat' || basis.chat_id !== t.chat_id) return lie
+    if (basis.chat_id !== t.chat_id) return lie
     // 使用者转成任务的，一张可以用上好几轮里的话；这一轮选中了哪几句要写全。
     if (how === 'tasked')
       return basis.via === 'owner' &&
@@ -227,6 +227,7 @@ export function createChatChecks(q: {
       ? null
       : lie
   }
+  /** 从对话起的那条建单；不是从对话来的为 null。 */
   function createdOf(task_id: string, bound: number) {
     const r = q.get<{ seq: number; actor: string; workspace: string; basis: string | null }>(
       `SELECT seq, actor, workspace, json_extract(payload_json, '$.basis') AS basis FROM events
@@ -234,9 +235,9 @@ export function createChatChecks(q: {
       task_id,
       bound,
     )
-    return r === undefined
-      ? null
-      : { ...r, basis: r.basis === null ? null : (JSON.parse(r.basis) as TaskBasis) }
+    if (r === undefined || r.basis === null) return null
+    const basis = JSON.parse(r.basis) as TaskBasis
+    return basis.kind === 'chat' ? { ...r, basis } : null
   }
 
   function ended(d: Draft<'chat.ended'>, ts: string, bound: number): Failure {
@@ -302,8 +303,7 @@ export function createChatChecks(q: {
     if (!within(basis.msgs, t.msgs)) return invalid('依据的话不在这一轮里')
     const task = createdOf(d.task_id as string, bound)
     if (
-      task?.basis?.kind !== 'chat' ||
-      task.basis.via !== 'entry' ||
+      task?.basis.via !== 'entry' ||
       task.basis.chat_id !== basis.chat_id ||
       task.actor !== d.actor
     )

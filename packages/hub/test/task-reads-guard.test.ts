@@ -258,7 +258,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskObservation: 1,
     },
   ],
-  'hub/src/ledger/apply.ts': ['账本自己的核对和投影，不对外', { SQL: 7 }],
+  'hub/src/ledger/apply.ts': ['账本自己的核对和投影，不对外', { SQL: 8 }],
   'hub/src/ledger/auto-apply.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
   'hub/src/ledger/basis-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
   'hub/src/ledger/chat.ts': ['账本自己的核对和投影，不对外', { SQL: 3 }],
