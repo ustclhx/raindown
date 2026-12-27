@@ -23,7 +23,7 @@ const started = await runHub({
   clock,
 })
 if (!started.ok) {
-  console.error(started.error.code)
+  console.error(`error: ${started.error.code} ${started.error.message}`)
   process.exit(1)
 }
 const hub = started.data
