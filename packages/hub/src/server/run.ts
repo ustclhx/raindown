@@ -69,6 +69,7 @@ import { createDataRoutes, writeSamples } from '../data/routes.ts'
 import { createSourceService, hubSampleAccess } from '../data/sources.ts'
 import { createEvidenceService, type EvidenceService } from '../delivery/evidence.ts'
 import { startClaimExpiry } from '../delivery/expiry.ts'
+import { joinDeliveryHooks } from '../delivery/hooks.ts'
 import { createDeliveryRoutes } from '../delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../delivery/service.ts'
 import {
@@ -337,6 +338,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const telegramLinks = createTelegramLinks({ now: () => clock.now() })
   let uiPort: number | undefined
   let connect: ConnectBackend | undefined
+  // 对话和工作流的接入点（add-task-sharing-rules D8）：领取、上报、重试、说明和通知用同一份。各路做好后在这里装上。
+  const hooks = joinDeliveryHooks()
   // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
   // 接口与网页角色页用同一个入口。
   const wakeTest: NonNullable<RunHubOptions['wakeTest']> =
@@ -391,6 +394,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const readPrincipal = options.wake?.principals
       wake = createWakeService({
         ledger,
+        refuse: hooks.refuse,
         dataHome: options.home,
         now: () => clock.now(),
         setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
@@ -517,6 +521,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const catalogue = catalogueReaderFromHome(options.home)
       const tasks = createTaskService({
         ledger,
+        hooks,
         rejections,
         principals: readPrincipalFrom(options),
         principalNow: principalNowFrom(options.home),
@@ -530,6 +535,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         stopping: () => stopping,
         ledger,
         home: options.home,
+        hooks,
         rejections,
         credentials: tokens,
         workspaceExists: workspaceCheckFromHome(options.home),
@@ -685,6 +691,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           app: createDeliveryRoutes(delivery, ledger, {
             samples,
             catalogue,
+            briefExtra: hooks.briefExtra,
             ...(evidence ? { evidence } : {}),
           }),
         },

@@ -63,6 +63,7 @@ import {
   type PermitTask,
   type PinnedDeliverable,
   type PlatformAnswer,
+  PROTOCOL_ERRORS,
   type Principal,
   type ProbeSnapshot,
   type Provenance,
@@ -112,12 +113,14 @@ import type { z } from 'zod'
 import type { Settlement } from '../ledger/observation-checks.ts'
 import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
-import { isReservedIdempotencyKey } from '../ledger/task-rules.ts'
+import { isReservedIdempotencyKey, taskKeyPrefix } from '../ledger/task-rules.ts'
 import { generateTaskId, type WorkspaceCheck } from '../ledger/tasks.ts'
 import { callerActor, credentialSnapshot, exitReaderOf } from '../principals/caller.ts'
 import type { BoundTokenLookup } from '../server/tokens.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
+import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
 import { createDeliveryQueue, type HeldItem, type WaitingItem } from './queue.ts'
+import { rulesOf, runPageOnly } from './run-page.ts'
 
 /**
  * 交付服务（add-delivery-tasks D4–D8、D13；add-role-claims D5、D9–D12）：建交付任务、领取、交结果单、
@@ -236,6 +239,8 @@ export interface DeliveryServiceOptions {
    * 缺省一律不能。
    */
   platformSignOff?: (q: Pick<SignOffQuestion, 'role' | 'submitted_at'>) => boolean
+  /** 对话和工作流的接入点（add-task-sharing-rules D8）；不给就是都没有。 */
+  hooks?: DeliveryHooks
   now?: () => number
   newTaskId?: (nowMs: number) => string
   newClaimId?: () => string
@@ -302,6 +307,8 @@ export interface DeliveryService {
 /** 领下一件的结果：领到的任务与领取（说明由路由生成），或为什么没给。 */
 export type ClaimNextOutcome =
   | ({ kind: 'task' } & ClaimTaskData)
+  /** 接入点先给了一轮对话；内容由对话那一路的路由备好。 */
+  | { kind: 'turn'; turn_id: string }
   | Extract<RoleClaimData, { kind: 'none' }>
 
 /** 中枢自己查的那一项此刻怎么样：通过了（或约定里没有）、还没查完、没通过。 */
@@ -376,14 +383,24 @@ export function claimPolicy(
 }
 
 /**
- * 建任务的幂等命中（两个入口共用，D13）：同种、同项目返回原任务；跨种类或跨项目返回
- * `idempotency_conflict`，且不返回原任务的任何内容。交付任务"要不要亲自看"不同时同样冲突。
+ * 建任务的幂等命中，各个建单入口都用它：先核调用方此刻看不看得到那张任务，看不到的一律是同一个冲突，不带任何
+ * 任务信息（add-task-sharing-rules D4）；看得到的再比，同项目返回原任务，跨项目返回 `idempotency_conflict`，
+ * 且不返回原任务的任何内容。交付任务"要不要亲自看"不同时同样冲突。查哪个键由 `taskKeyPrefix` 定。
  */
 export function idempotencyHit(
   hit: TaskView | null,
+  caller: Caller,
   want: { workspace: string; owner_sign_off?: boolean },
 ): Result<TaskView | null> {
   if (!hit) return ok(null)
+  if (caller.kind === 'role' && !canSeeTask(caller.principal, visibilityOfTask(hit))) {
+    return fail(
+      'failure',
+      'idempotency_conflict',
+      '这个幂等键已经用过，不会再建。确实要另建一张，请换一个键',
+      { field: 'idempotency_key' },
+    )
+  }
   if (hit.workspace === want.workspace) {
     // 同一个键、"要不要亲自看"却不同：不能悄悄返回另一种要求的任务（add-auto-accept D3）。旧任务没有这一项，不比。
     const had = hit.contract.owner_sign_off
@@ -402,13 +419,10 @@ export function idempotencyHit(
   })
 }
 
-/** 角色建任务时落账的幂等键：原键外加一层 `role:<标识>:`（D9）；省略键不加。 */
-export const roleIdempotencyKey = (roleId: string, key: string) => `${roleActor(roleId)}:${key}`
-
-/** 角色建的任务给它看的样子（D6、D9）：不含授权依据，幂等键去掉自己那一层前缀。 */
+/** 角色建的任务给它看的样子（D6、D9）：不含授权依据，幂等键去掉落账时加的前缀。 */
 export function roleCreatedTask(task: TaskView, roleId: string): RoleCreatedTask {
   const c = task.contract
-  const prefix = `${roleActor(roleId)}:`
+  const prefix = taskKeyPrefix(roleActor(roleId), task.basis?.kind ?? null)
   const key = c.idempotency_key
   return {
     id: task.id,
@@ -525,7 +539,6 @@ const reportDigest = (report: Record<string, unknown>): string => {
   return createHash('sha256').update(canonicalJson(content), 'utf8').digest('hex')
 }
 
-type RoleCaller = Extract<Caller, { kind: 'role' }>
 type DeliveryTaskView = TaskView & { contract: DeliveryContract; deliverable: PinnedDeliverable }
 
 const isTrial = (task: TaskView) => task.contract.trial !== undefined
@@ -546,6 +559,12 @@ export function claimInactive(claimId: string, reason: ClaimEndReason | null): R
             : `领取 ${claimId} 已经失效（${reason === 'failed' ? '任务失败' : reason === 'cancelled' ? '任务取消' : '领取已结束'}）；请用 task show 查看当前领取`
   return fail('failure', 'claim_inactive', message, { reason: reason ?? 'ended' })
 }
+
+/** 来源要求每次上报都带重发号、又没带。 */
+const NEED_RESEND_KEY = '这张任务的每次上报都要带 idempotency_key，重发时用同一个'
+/** 使用者回答之后还用原来的领取编号，而这种来源要重新领。 */
+const CLAIM_AGAIN =
+  '使用者已经回答，原来的领取编号不能再用。不带编号再领一次，拿到新的领取编号再接着做'
 
 type Issue = z.core.$ZodIssue
 
@@ -682,6 +701,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const principals = o.principals ?? ((id: string) => loadPrincipal(o.home, id))
   const knowledge = o.knowledge ?? knowledgeSnapshots(raindownPaths(o.home).brain)
   const rejections = o.rejections ?? createRejectionLog()
+  const { hooks } = o
   const invalidArguments = (
     what: string,
     issues: readonly Issue[],
@@ -765,11 +785,22 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     return code === null ? ok(null) : permitFailure(code)
   }
 
+  /** 接入点此刻让不让这个角色做这件事（add-task-sharing-rules D8）；都在领取规则通过之后问，被拒时不写账本。 */
+  const hookCheck = (task: TaskView, role: Principal, act: HookAct): Result<null> => {
+    const refusal = hooks?.refuse(task, role, act) ?? null
+    return refusal === null
+      ? ok(null)
+      : fail(PROTOCOL_ERRORS[refusal.code].kind, refusal.code, refusal.message)
+  }
+  const callerHookCheck = (task: TaskView, caller: Caller, act: HookAct): Result<null> =>
+    caller.kind === 'role' ? hookCheck(task, caller.principal, act) : ok(null)
+
   /** 名额和待办次序只问它（add-bot-connect D13）：角色按这次请求里刚认出来的那一份。 */
   const queueOf = (caller: RoleCaller) =>
     createDeliveryQueue({
       ledger,
       principal: (id) => (id === caller.principal.id ? caller.principal : null),
+      ...(hooks === undefined ? {} : { refuse: hooks.refuse }),
     })
 
   /** 登录签发的凭据（有绑定它的试单）做通试单之前，只给试单（add-bot-connect D17）；手动签发的不受限。 */
@@ -901,7 +932,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
    * 由角色交、题面里没有要遮的；否则是原因。试读、发题面、列题和写账本前的复核都用它。
    */
   function signOffQuestion(task: TaskView | null): SignOffQuestion | NoSignOffQuestion {
-    if (task?.contract.owner !== USER_ACTOR) {
+    if (task?.contract.owner !== USER_ACTOR || rulesOf(task).managed_by === 'run') {
       return 'not_waiting'
     }
     const pending = task.status === 'verifying' ? ledger.pendingSubmission(task.id) : null
@@ -962,6 +993,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     const found = deliveryTask(id, opts.caller)
     if (!found.ok) return found
     const task = found.data
+    const elsewhere = runPageOnly(task)
+    if (elsewhere) return elsewhere
     if (task.contract.owner !== USER_ACTOR) {
       return fail('failure', 'user_only', `只有负责人 ${task.contract.owner} 可以${what}`)
     }
@@ -1143,7 +1176,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ? 'self'
           : !loaded.ok || code === 'role_not_authorized'
             ? 'role_gone'
-            : code !== null
+            : code !== null || !hookCheck(task, loaded.data, 'assign').ok
               ? 'role_unfit'
               : null
       const assignee = unassigned === null ? roleId : null
@@ -1345,11 +1378,18 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     ]
   }
 
+  /** 这张收尾之后同一批还要写什么（add-task-sharing-rules D8）；紧接着就写，中间没有等待。 */
+  const settled = (
+    outcome: SettleOutcome,
+    settle: SettleFn | null,
+    at: number,
+  ): Result<EventInput[]> => (settle === null ? ok([]) : settle(outcome, at))
+
   const service: Omit<DeliveryService, 'report'> & {
     report(
       id: string,
       body: unknown,
-      opts: { caller: Caller; entries: ReadonlySet<string> },
+      opts: { caller: Caller; entries: ReadonlySet<string>; settle: SettleFn | null },
     ): Result<DeliveryReportData>
   } = {
     async createTask(body, opts) {
@@ -1428,16 +1468,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           { field: 'idempotency_key' },
         )
       }
-      // 幂等键按建任务的身份隔离（D9）：角色的键存成 `role:<标识>:` 加原键。查重、写前复查与写入用同一个存储键。
-      const key =
-        original !== undefined && caller.kind === 'role'
-          ? roleIdempotencyKey(caller.principal.id, original)
-          : original
+      // 幂等键按建任务的身份和入口隔离（D9）。查重、写前复查与写入用同一个存储键。
+      const key = original === undefined ? undefined : `${taskKeyPrefix(actor, null)}${original}`
       const stored: DeliveryContract =
         key === undefined ? contract : { ...contract, idempotency_key: key }
       // 创建防重：命中时不重读约定（约定被删后重试仍返回原任务）。
       const dedupe = () =>
-        idempotencyHit(key === undefined ? null : ledger.findTaskByIdempotencyKey(key), {
+        idempotencyHit(key === undefined ? null : ledger.findTaskByIdempotencyKey(key), caller, {
           workspace: contract.workspace,
           owner_sign_off: contract.owner_sign_off === true,
         })
@@ -1610,6 +1647,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 领取规则（D11）：看得到之后、任何领取判断之前；重复领取同样要过。
       const permitted = permitCheck(caller, permitTaskOf(task))
       if (!permitted.ok) return permitted
+      const allowed = callerHookCheck(task, caller, 'claim')
+      if (!allowed.ok) return allowed
       const active = ledger.activeClaim(id)
       if (caller.kind === 'role') {
         const decision = canClaimTask(
@@ -1677,6 +1716,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (occupies && !isTrial(task) && isFull(caller)) return claimLimit(caller)
         return takeTask(caller, task, existing, at)
       }
+      const elsewhere = runPageOnly(task)
+      if (elsewhere) return elsewhere
       const policy = claimPolicy(task, active)
       if (!policy.ok) return policy
       if (policy.data.existing) return ok({ task, claim: policy.data.existing, claimed: false })
@@ -1710,6 +1751,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const items = givable(caller, onlyTrial)
       // 试单排在最前，也不占名额；其余先看有没有空位。
       const next = items[0]
+      const at = now()
+      // 试单之后、普通任务之前先问对话；没做通试单的凭据只给试单。
+      if (hooks !== undefined && next?.kind !== 'trial' && !onlyTrial) {
+        const turn = hooks.beforeTasks(caller, at)
+        if (turn !== null) return turn.ok ? ok({ kind: 'turn', ...turn.data }) : turn
+      }
       const full = next !== undefined && next.kind !== 'trial' && isFull(caller)
       if (next === undefined || full) {
         const held = heldView(heldBy(caller))
@@ -1721,7 +1768,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const task = ledger.getTask(next.task_id)
       if (!task) return fail('failure', 'internal_error', '选中的任务读不到')
-      const taken = takeTask(caller, task, ledger.activeClaim(task.id), now())
+      const taken = takeTask(caller, task, ledger.activeClaim(task.id), at)
       return taken.ok ? ok({ kind: 'task', ...taken.data }) : taken
     },
 
@@ -1729,13 +1776,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
 
     mayKeep(caller, id) {
       const found = deliveryTask(id, caller)
-      return found.ok
-        ? permitCheck(caller, permitTaskOf(found.data))
-        : fail(
-            'failure',
-            'role_unavailable',
-            '领取期间角色权限变了，你不能再处理这张任务。请停手，由使用者安排',
-          )
+      if (!found.ok) {
+        return fail(
+          'failure',
+          'role_unavailable',
+          '领取期间角色权限变了，你不能再处理这张任务。请停手，由使用者安排',
+        )
+      }
+      const permitted = permitCheck(caller, permitTaskOf(found.data))
+      return permitted.ok ? callerHookCheck(found.data, caller, 'claim') : permitted
     },
 
     report(id, body, opts) {
@@ -1754,6 +1803,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const target = permitTaskOf(task)
       const permitted = permitCheck(caller, target)
       if (!permitted.ok) return permitted
+      const allowed = callerHookCheck(task, caller, 'report')
+      if (!allowed.ok) return allowed
       // 第 3 步：先只取领取编号（缺失或格式不对仍是 400），核对领取归属与是否失效之后才解析整份上报，
       // 让"该换领取"在任何字段问题之前被识别，也不对别人的或失效的领取透露字段要求。
       const rawClaim =
@@ -1837,8 +1888,19 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           `交付任务不接受 ${report.status}：做不下去请报 failed，不需要做了请让使用者取消任务`,
         )
       }
+      const rules = rulesOf(task)
+      if (rules.resend_key === 'required' && report.idempotency_key === undefined) {
+        return fail('usage', 'invalid_arguments', NEED_RESEND_KEY, [
+          { field: 'idempotency_key', code: 'missing_field', message: NEED_RESEND_KEY },
+        ])
+      }
+      // 新的上报（不是重发）要用还有效的领取；等它来取时旧号能不能接着用，按任务的来源定。
       const active = () => claim.state === 'active'
-      const inactive = () => claimInactive(claim.claim_id, claim.end_reason)
+      const stale = () => !rules.old_claim_continues && ledger.taskRound(id) !== null
+      const inactive = () =>
+        active()
+          ? fail('failure', 'claim_inactive', CLAIM_AGAIN)
+          : claimInactive(claim.claim_id, claim.end_reason)
       const notRunning = () =>
         fail('failure', 'not_running', `任务状态为 ${task.status}，只有进行中的任务可以这样上报`, {
           status: task.status,
@@ -1869,7 +1931,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           )
           if (sheet) return keyConflict({ submission_id: sheet.submission_id })
         }
-        if (!active()) return inactive()
+        if (!active() || stale()) return inactive()
         if (!canReport) return notRunning()
         let draft: EventInput
         const resend =
@@ -1929,8 +1991,28 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             ? sameBlockSeq(id, draft)
             : null
         if (repeated !== null) return ok({ seq: repeated })
-        const written = ledger.appendMany([...resume, draft], { actor, at })
-        return written.ok ? ok({ seq: (written.data.at(-1) as { seq: number }).seq }) : written
+        const next =
+          draft.type === 'task.failed'
+            ? settled(
+                {
+                  kind: 'failed',
+                  reason: draft.payload.message ?? '',
+                  external: draft.payload.provenance !== undefined,
+                },
+                opts.settle,
+                at,
+              )
+            : ok([])
+        if (!next.ok) return next
+        const own = [...resume, draft]
+        const written = ledger.appendMany([...own, ...next.data], {
+          actor,
+          actors: [...own.map(() => actor), ...next.data.map(() => 'hub')],
+          at,
+        })
+        return written.ok
+          ? ok({ seq: (written.data[resume.length] as { seq: number }).seq })
+          : written
       }
 
       // D17 第 4 步：规范化；有结构问题时禁止查键。
@@ -1968,7 +2050,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
 
       // D17 第 5 步：新提交。
-      if (!active()) return inactive()
+      if (!active() || stale()) return inactive()
       if (!canReport) return notRunning()
       const intake = runChecks('intake', spec, normalized.sheet, registry)
       const problems = [
@@ -2015,13 +2097,30 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         // 刚交上来时中枢取证总是"正在查"。
         evidence: { outcome: 'pending' },
       })
+      // 普通的活查过就完成（add-auto-accept D1）：不用亲自看、检查全过的同批写自动完成；
+      // 有中枢取证的先返回回执，查到通过再写（见 delivery/evidence.ts）。
+      const completes = !isTrial(task) && target.review_submitter == null && outcome === 'auto'
+      const next = completes
+        ? settled(
+            {
+              kind: 'done',
+              submission: {
+                submission_id: submissionId,
+                summary: normalized.sheet.summary,
+                fields: normalized.sheet.fields,
+                external: provenance !== undefined,
+              },
+            },
+            opts.settle,
+            at,
+          )
+        : ok([])
+      if (!next.ok) return next
       const drafts: EventInput[] = [
         ...resume,
         submitted,
         { ...base, type: 'task.checked', payload: { submission_id: submissionId, results } },
-        // 普通的活查过就完成（add-auto-accept D1）：不用亲自看、检查全过的同批写自动完成；
-        // 有中枢取证的先返回回执，查到通过再写（见 delivery/evidence.ts）。
-        ...(!isTrial(task) && target.review_submitter == null && outcome === 'auto'
+        ...(completes
           ? [
               {
                 ...base,
@@ -2032,6 +2131,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           : []),
         ...trialFinishDrafts(task, submitted, at),
         ...reviewCloseDrafts(task, submissionId, target.review_submitter != null),
+        ...next.data,
       ]
       const written = ledger.appendMany(drafts, {
         actor,
@@ -2131,6 +2231,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const id = question.task_id
       return ledger.withTaskSnapshot<PlatformSignOffOutcome>(id, (snap, tx) => {
         const task = snap.task
+        const elsewhere = task && runPageOnly(task)
+        if (elsewhere) return elsewhere
         const current = signOffQuestion(task)
         const pending = ledger.pendingSubmission(id)
         if (
@@ -2176,6 +2278,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     async handoff(id, body, opts) {
       const who = actorPolicy(opts.caller, '换手')
       if (!who.ok) return who
+      // 来源写下后不变，读角色文件之前核一次就够。
+      const seen = ledger.getTask(id)
+      const elsewhere = seen && runPageOnly(seen)
+      if (elsewhere) return elsewhere
       const parsed = handoffTaskRequest.safeParse(body)
       if (!parsed.success) {
         return invalidArguments('换手请求', parsed.error.issues, body, [
@@ -2260,6 +2366,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           // 换手转给也按领取规则检查（D11）：转给领不了的角色当场拒绝。
           const code = checkAssignee(permitRoleOf(target), permitTaskOf(task as DeliveryTaskView))
           if (code !== null) return assigneeFailure(code, target.id)
+          const allowed = hookCheck(task, target, 'assign')
+          if (!allowed.ok) return allowed
         }
         if (input.mode === 'takeover') {
           const permitted = permitCheck(opts.caller, permitTaskOf(task as DeliveryTaskView))
@@ -2330,6 +2438,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       })
     },
   }
+  /** 收尾要用的角色文件先异步读好；只为看得到这张任务、来交结果或报失败的人读。 */
+  const settleOf = async (id: string, body: unknown, caller: Caller): Promise<SettleFn | null> => {
+    const status = (body as { status?: unknown } | null)?.status
+    if (hooks === undefined || (status !== 'ready' && status !== 'failed')) return null
+    const task = deliveryTask(id, caller)
+    return task.ok ? hooks.prepareSettle(task.data) : null
+  }
   // 所有失败都经同一个出口：说明与详情里的登记值和疑似密钥换成标记后再返回。
   const hide = <T>(r: Result<T>) => hiddenFailure(r, registeredSecrets)
   return {
@@ -2348,14 +2463,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             ...(parsed.data.problems ?? []).flatMap((p) => (p.id === undefined ? [] : [p.id])),
           ]
       const entries = await readableEntryIds(o.home, ids, kbReaderOf(opts.caller))
+      const settle = await settleOf(id, body, opts.caller)
       let { caller } = opts
-      if (ids.length > 0 && opts.confirm) {
+      if ((ids.length > 0 || settle !== null) && opts.confirm) {
         const same = await opts.confirm()
         if (!same.ok) return same
         // 之后的判定和回执里的数量都按刚确认的身份。
         if (caller.kind === 'role') caller = { ...caller, principal: same.data }
       }
-      return hide(service.report(id, body, { caller, entries }))
+      return hide(service.report(id, body, { caller, entries, settle }))
     },
     acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
     returnTask: async (id, body, opts) => hide(await service.returnTask(id, body, opts)),

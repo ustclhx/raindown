@@ -1310,3 +1310,80 @@ describe('知识目录：只用剩下的空间（add-knowledge-finding D4）', (
     )
   })
 })
+
+describe('对话和工作流另加的一段（add-task-sharing-rules D8）', () => {
+  /** 目标、上下文、约定、历史都写满的一张：说明本来就顶到上限。 */
+  const crowded = () => {
+    const o = {
+      goal: '𠮷'.repeat(1000),
+      context: Array.from({ length: 8 }, (_, i) => `上下文第 ${i} 条`),
+    }
+    const b = new Ledger()
+    b.created(o)
+    b.claimed('alpha', 1)
+    for (let i = 1; i <= 6; i++) {
+      b.question('alpha', `第 ${i} 个问题：${'问'.repeat(300)}`)
+      b.reply(i, `第 ${i} 个回答：${'答'.repeat(300)}`)
+    }
+    return { task: makeTask(o), events: b.events }
+  }
+  const roomOf = ({ task, events }: ReturnType<typeof crowded>) => {
+    let room = -1
+    layout(task, events, ALPHA, {
+      extra: (r) => {
+        room = r
+        return null
+      },
+    })
+    return room
+  }
+
+  test('没有内容、没装：说明逐字节相同', () => {
+    const { task, events } = crowded()
+    const random = () => '0123456789abcdef'
+    const plain = JSON.stringify(layout(task, events, ALPHA, { random }))
+    expect(
+      JSON.stringify(layout(task, events, ALPHA, { random, extra: () => null })) === plain,
+    ).toBe(true)
+    expect(plain.includes('"flow"')).toBe(false)
+  })
+
+  // 四字节的字在 JSON 里仍是 4 字节；三种余数都卡一遍。
+  test.each([0, 1, 2, 3])(
+    '恰好用满剩下的字节（四字节的字，另补 %i 个单字节）：整包不超过上限，目标和约定一个字节不少',
+    (pad) => {
+      const c = crowded()
+      const room = roomOf(c)
+      const frame = bytes({ notes: [''] })
+      const wide = Math.floor((room - frame - pad) / 4)
+      const text = '𠮷'.repeat(wide) + 'x'.repeat(room - frame - wide * 4)
+      const extra = { notes: [text] }
+      expect(bytes(extra)).toBe(room)
+      const plain = layout(c.task, c.events, ALPHA)
+      const full = layout(c.task, c.events, ALPHA, { extra: () => extra })
+      expect(bytes(full) <= BRIEF_MAX_BYTES).toBe(true)
+      expect((full.notes as string[])[0] === text).toBe(true)
+      expect(full.goal === plain.goal).toBe(true)
+      expect(sameJson(full.context, plain.context)).toBe(true)
+      expect(sameJson(full.deliverable, plain.deliverable)).toBe(true)
+      expect(taskBriefSchema.safeParse(full).success).toBe(true)
+    },
+  )
+
+  test('必填的比剩下的多一个字节、多两千字节：照样全给，缩的是目标，整包不超过上限', () => {
+    const c = crowded()
+    const room = roomOf(c)
+    const plain = layout(c.task, c.events, ALPHA)
+    for (const over of [1, 2000]) {
+      const text = 'x'.repeat(room - bytes({ notes: [''] }) + over)
+      const full = layout(c.task, c.events, ALPHA, { extra: () => ({ notes: [text] }) })
+      expect(bytes(full) <= BRIEF_MAX_BYTES).toBe(true)
+      expect((full.notes as string[])[0] === text).toBe(true)
+      expect(bytes(full.goal) + bytes(full.deliverable ?? null)).toBeLessThan(
+        bytes(plain.goal) + bytes(plain.deliverable ?? null) + 1,
+      )
+      // 截断不切开四字节的字。
+      expect(/^𠮷*…?$/u.test(full.goal)).toBe(true)
+    }
+  })
+})

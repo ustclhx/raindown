@@ -1,4 +1,5 @@
 import { loadPrincipal } from '@raindown/core'
+import type { DeliveryHooks } from '../src/delivery/hooks.ts'
 import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
 import { createWakeService, type WakeService } from '../src/wake/service.ts'
 import { wakeStatePath } from '../src/wake/state.ts'
@@ -54,7 +55,12 @@ export async function roundRig(
   roots: string[],
   cleanups: (() => unknown)[],
   roles: Record<string, RoundRole>,
-  o: { before?: (r: Rig) => void; httpTimeoutMs?: number } = {},
+  o: {
+    before?: (r: Rig) => void
+    httpTimeoutMs?: number
+    /** 接入点此刻让不让这个角色领（和中枢里给叫醒接线的同一个）。 */
+    refuse?: DeliveryHooks['refuse']
+  } = {},
 ): Promise<Rig> {
   const home = await roleHome(roots, 'raindown-round-')
   const clock = new FakeClock(T0)
@@ -147,6 +153,7 @@ export async function roundRig(
       svc = createWakeService({
         ledger: l.store,
         dataHome: home,
+        ...(o.refuse === undefined ? {} : { refuse: o.refuse }),
         secret: () => null,
         principals: async (id) => {
           reading++

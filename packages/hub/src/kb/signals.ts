@@ -21,6 +21,7 @@ import {
   sourceLinks,
   type TrustedEntry,
   validateKbFile,
+  visibilityOfTask,
 } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 
@@ -221,6 +222,8 @@ export function knowledgeSignals(
   const counts = (taskId: string): boolean => {
     const task = ledger.getTask(taskId)
     if (!task || task.contract.trial !== undefined) return false
+    // 线索会写进同项目都看得到的任务：只给经手人看的不算（add-task-sharing-rules D4）。
+    if (visibilityOfTask(task).audience === 'holder') return false
     const created = ledger.latestTaskEvent(taskId, 'task.created')
     return (
       created?.type === 'task.created' &&

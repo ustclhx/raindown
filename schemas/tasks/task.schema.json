@@ -71,10 +71,10 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
         },
         "idempotency_key": {
-          "description": "幂等键：角色写入的键带 role:<标识>: 前缀",
+          "description": "幂等键：落账时按建任务的人和入口带 role: 开头的前缀",
           "type": "string",
           "minLength": 1,
-          "maxLength": 230
+          "maxLength": 244
         },
         "owner_sign_off": {
           "description": "要不要使用者亲自看过才算完成：true 要；false 或不写，交齐且检查都通过就自动完成。建任务时定下，之后不能改",

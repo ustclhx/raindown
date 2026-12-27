@@ -7,6 +7,7 @@ import {
   type SearchInput,
   type SearchOutput,
   searchIndex,
+  visibilityOfTask,
 } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 
@@ -15,13 +16,14 @@ import type { LedgerStore } from '../ledger/store.ts'
  * （只是意思相近的不算对上，add-knowledge-finding D6）。
  *
  * 只有定得准项目的才记：角色要只能进一个项目（全局不算）、不能读外部内容，手上没有
- * 进行中的试单和自动化任务（检索不带任务，分不清是为哪件事搜的），自己也没有知识线索的规则。
+ * 进行中的试单、自动化任务和只给经手人看的任务（检索不带任务，分不清是为哪件事搜的；记下的查询会进同项目
+ * 都看得到的线索），自己也没有知识线索的规则。
  * 同一读者同一查询一天一次由账本的唯一索引保证；记不下来不影响检索的结果。
  */
 
 export type MissedLedger = Pick<
   LedgerStore,
-  'append' | 'roleOpenTrialRuns' | 'roleHasAutomationTask'
+  'append' | 'roleOpenTrialRuns' | 'roleHasAutomationTask' | 'roleHeldTasks'
 >
 
 /** 这次搜空记到哪个项目、记成谁；不该记的为 null。 */
@@ -30,6 +32,9 @@ function placeOf(ledger: MissedLedger, p: Principal): { reader: string; workspac
   if (workspace === undefined || others.length > 0 || p.reads_external) return null
   if ((p.automation ?? []).some((r) => r.if.check === 'knowledge_signals')) return null
   if (ledger.roleOpenTrialRuns(p.id).length > 0 || ledger.roleHasAutomationTask(p.id)) return null
+  if (ledger.roleHeldTasks(p.id).some((h) => visibilityOfTask(h.task).audience === 'holder')) {
+    return null
+  }
   return { reader: roleActor(p.id), workspace }
 }
 

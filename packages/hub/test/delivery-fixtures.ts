@@ -12,6 +12,7 @@ import {
 import { initTempHome } from '../../core/test/helpers.ts'
 import { observationsPath, openObservations } from '../src/data/observations.ts'
 import { createEvidenceService, type EvidenceServiceOptions } from '../src/delivery/evidence.ts'
+import type { DeliveryHooks } from '../src/delivery/hooks.ts'
 import { createDeliveryRoutes } from '../src/delivery/routes.ts'
 import {
   createDeliveryService,
@@ -98,6 +99,10 @@ export async function deliveryEnv(
     samples?: SampleAccess
     /** 平台签收到哪一步了（add-platform-signoff D5）：任务详情接口与网页共用。 */
     signOffStatus?: TaskServiceOptions['signOffStatus']
+    /** 对话和工作流的接入点：交付服务、任务服务和交付路由用同一份。 */
+    hooks?: DeliveryHooks
+    /** 交付服务、任务服务和交付路由读的账本换一层（测试补上任务来源）。 */
+    servicesLedger?: (store: LedgerStore) => LedgerStore
     /** 建议服务的额外依赖（知识差异的中断替身、时钟等）。 */
     suggestionDeps?: Partial<SuggestionServiceDeps>
   } = {},
@@ -128,8 +133,11 @@ export async function deliveryEnv(
   /** 换手、到期后旧领取被拒的计数：交付服务记，任务详情读。 */
   const rejections = createRejectionLog()
   const registeredSecrets = knownSecretRedactor(redactor.redact)
+  const services = opts.servicesLedger?.(store) ?? store
+  const hooks = opts.hooks === undefined ? {} : { hooks: opts.hooks }
   const tasks = createTaskService({
-    ledger: store,
+    ledger: services,
+    ...hooks,
     principals: (id: string) => loadPrincipal(home, id),
     principalNow: principalNowFrom(home),
     ...(opts.samples ? { samples: opts.samples } : {}),
@@ -139,7 +147,8 @@ export async function deliveryEnv(
     ...(opts.signOffStatus ? { signOffStatus: opts.signOffStatus } : {}),
   })
   const delivery = createDeliveryService({
-    ledger: store,
+    ledger: services,
+    ...hooks,
     home,
     workspaceExists: workspaceCheckFromHome(home),
     registeredSecrets,
@@ -204,7 +213,8 @@ export async function deliveryEnv(
       { path: '/', app: createTaskRoutes({ ledger: store, tasks }) },
       {
         path: '/',
-        app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? store, {
+        app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? services, {
+          ...(opts.hooks === undefined ? {} : { briefExtra: opts.hooks.briefExtra }),
           ...(evidence ? { evidence } : {}),
           ...(opts.samples ? { samples: opts.samples } : {}),
           catalogue: catalogueReaderFromHome(home),

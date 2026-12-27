@@ -29,6 +29,7 @@ import {
   loadWorkspaces,
   ok,
   type PlatformSignOffStatus,
+  PROTOCOL_ERRORS,
   type Principal,
   packExperience,
   parseRoleActor,
@@ -45,6 +46,7 @@ import {
   redactSecrets,
   replyTaskRequest,
   retryTaskRequest,
+  roleActor,
   roleContractOf,
   roleListTasksQuery,
   rolePast,
@@ -64,6 +66,8 @@ import {
   type Workspace,
   workspaceRefsSync,
 } from '@raindown/core'
+import type { DeliveryHooks } from '../delivery/hooks.ts'
+import { runPageOnly } from '../delivery/run-page.ts'
 import {
   actorPolicy,
   assigneeFailure,
@@ -145,6 +149,8 @@ export interface TaskServiceOptions {
   catalogue?: CatalogueReader
   /** 这几条知识里角色此刻看得到哪些：历史一节按它给结果单的 `knowledge`（add-knowledge-evolution D1），不提供时不带。 */
   readableEntries?: (principal: Principal, ids: readonly string[]) => Promise<Set<string>>
+  /** 对话和工作流的接入点（add-task-sharing-rules D8），与交付服务同一份：重试时问能不能再指给原来那位，重读说明时加一段。 */
+  hooks?: DeliveryHooks
   /** 生成回复 id，默认 `generateReplyId`。 */
   newReplyId?: () => string
   /** 换手或到期后旧领取被拒的计数（与交付服务共用一份），只在本人读的详情里出现。 */
@@ -268,7 +274,11 @@ export async function roleBriefOf(
   >,
   principal: Principal,
   task: TaskView,
-  read: { samples?: SampleAccess | undefined; catalogue?: CatalogueReader | undefined } = {},
+  read: {
+    samples?: SampleAccess | undefined
+    catalogue?: CatalogueReader | undefined
+    briefExtra?: DeliveryHooks['briefExtra'] | undefined
+  } = {},
 ): Promise<Result<TaskBrief>> {
   const all = ledger.taskEvents(task.id)
   const { events, facts } = roleEventsOf(principal, all)
@@ -277,9 +287,15 @@ export async function roleBriefOf(
     : stageFromEvents(task, all, stageEvidence(ledger, task))
   const observation = await observationBriefInput(ledger, task.id, principal, read.samples)
   const catalogue = hasBriefKnowledge(task) ? await read.catalogue?.(principal, task.workspace) : []
+  // 另加的一段只给手上领着它的人。
+  const { claim } = task
+  const { briefExtra } = read
   return layoutTaskBrief({ ...task, stage }, events, principal, {
     facts,
     ...(observation === undefined ? {} : { observation }),
+    ...(briefExtra === undefined || claim?.claimant !== roleActor(principal.id)
+      ? {}
+      : { extra: (room: number) => briefExtra(task, claim, room) }),
     knowledge: { ...briefKnowledgeOf(ledger, principal, task, all), catalogue: catalogue ?? [] },
   })
 }
@@ -482,6 +498,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         `任务状态 ${t.status}${t.blocked ? `(${t.blocked.reason})` : ''} 不允许重试；只有失败的任务可以重试`,
         { from: t.status, type: 'task.requeued' },
       )
+    const elsewhere = runPageOnly(task)
+    if (elsewhere) return elsewhere
     if (task.status !== 'failed') return notFailed(task)
     // 叫醒计划（add-bot-access D8"先读后写"）：读文件前记下这次失败的事件序号，本人重试时异步读原合同
     // 指派的角色文件，读完在同一个写事务里重取任务、核对仍是同一次失败再写入。读文件期间被别人重试、
@@ -541,6 +559,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         const code = checkAssignee(permitRoleOf(loaded.data), permitTaskFrom(ledger, current))
         if (code !== null && code !== 'role_not_authorized') {
           return assigneeFailure(code, loaded.data.id)
+        }
+        const refusal = o.hooks?.refuse(current, loaded.data, 'assign') ?? null
+        if (refusal !== null) {
+          return fail(PROTOCOL_ERRORS[refusal.code].kind, refusal.code, refusal.message)
         }
       }
       const wakePlan = planWake(
@@ -711,7 +733,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           facts: past.facts,
         })
       }
-      return roleBriefOf(ledger, principal, task, o)
+      return roleBriefOf(ledger, principal, task, { ...o, briefExtra: o.hooks?.briefExtra })
     },
 
     getTask,
@@ -727,6 +749,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       // D7：只认本人；任何未结束的状态都直接取消。
       // 待验收的结果单随之作废、有效领取结束（投影），卡住条目由收件箱按 task.cancelled 关闭。
       if (!who.ok) return who
+      const elsewhere = runPageOnly(task)
+      if (elsewhere) return elsewhere
       if (isTerminal(task)) {
         return fail(
           'failure',

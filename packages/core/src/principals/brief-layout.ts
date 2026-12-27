@@ -40,6 +40,7 @@ import {
   BRIEF_OBSERVATIONS_MAX,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefDeliverable,
+  type BriefExtra,
   type BriefField,
   type BriefGap,
   type BriefHistoryItem,
@@ -573,6 +574,10 @@ const GAP_OF = {
   goal_truncated: 'contract',
   // 目录不是任务内容，没列全不算没放全；怎么看更多写在它自己那一节。
   knowledge: null,
+  // 另加的几段里没放全的，读法写在它们自己里面。
+  flow: null,
+  approval: null,
+  notes: null,
   experience: 'experience',
   observation: 'history',
   context: 'contract',
@@ -649,6 +654,8 @@ export interface BriefShellInput {
   head: Pick<TaskBrief, 'id' | 'workspace' | 'status' | 'stage' | 'claim' | 'record'>
   pinned: TaskBrief['pinned']
   readonly: boolean
+  /** 另加的一段：大小已定，先占位置。 */
+  extra?: BriefExtra | null
   /** 有观察一节时 `more` 按含观察读法的最长写法留位置。 */
   observation: { items: number; samples: number } | null
   context: number
@@ -681,6 +688,7 @@ export function briefShell(input: BriefShellInput): TaskBrief {
       input.observation !== null,
     ),
     ...(input.readonly ? { readonly: READONLY_TASK_NOTE } : {}),
+    ...(input.extra ?? {}),
     ...(input.norms === null ? {} : { norms: input.norms }),
     ...(input.skills === null ? {} : { skills: input.skills }),
     goal: '',
@@ -723,6 +731,8 @@ const tooLarge = (message: string) => fail('failure', 'validation_failed', messa
  * - 经验逐条试放：可信项与它的 `data` 片一起量，整节加片不超过 1024 字节且整体放得下才放，否则整条计入省略。
  * - 观察逐条放，放不下的计入省略，`more` 写明"全部记录和观察用 section=history"读。
  * - 知识目录最后放，只用剩下的空间：其他各节与没有目录时逐字节相同。
+ * - 另加的一段（`options.extra`）：先不带它排一遍，到约定为止放好后剩多少就问多少；给了内容再带着它重排，
+ *   它的字节先占住，挤的是数据原文、历史和知识目录；它要得更多时才轮到目标和约定。没有内容就是第一遍的结果。
  */
 export function layoutTaskBrief(
   task: BriefTask,
@@ -730,6 +740,22 @@ export function layoutTaskBrief(
   principal: Principal,
   options: BriefLayoutOptions = {},
 ): Result<TaskBrief> {
+  const plain = layoutWith(task, events, principal, options, null)
+  if (!plain.ok || options.extra === undefined) return plain.ok ? ok(plain.data.brief) : plain
+  // 多出的 1 个字节：并进来时去掉一对花括号、加一个逗号。
+  const extra = options.extra(plain.data.room + 1)
+  if (extra === null) return ok(plain.data.brief)
+  const full = layoutWith(task, events, principal, options, extra)
+  return full.ok ? ok(full.data.brief) : full
+}
+
+function layoutWith(
+  task: BriefTask,
+  events: readonly TaskEventOut[],
+  principal: Principal,
+  options: BriefLayoutOptions,
+  extra: BriefExtra | null,
+): Result<{ brief: TaskBrief; room: number }> {
   const facts = options.facts ?? pastFactsOf(events)
   const selfClosing = facts.self_closing || isSelfClosing(task, events)
   const knowledge = task.contract.trial ? {} : (options.knowledge ?? {})
@@ -801,6 +827,7 @@ export function layoutTaskBrief(
       },
       pinned,
       readonly,
+      extra,
       observation:
         observation === undefined
           ? null
@@ -915,6 +942,7 @@ export function layoutTaskBrief(
   const deliverable = deliverableOf(task, selfClosing)
   const placedDeliverable = deliverable?.find((d) => fits({ ...brief, deliverable: d }))
   if (placedDeliverable !== undefined) brief = { ...brief, deliverable: placedDeliverable }
+  const room = BRIEF_MAX_BYTES - jsonBytes(brief)
 
   // 数据原文：一般数据每片包住后逐片放在经验的片之后，放不下就停（预算含包裹）。
   let generalPlaced = 0
@@ -1025,7 +1053,7 @@ export function layoutTaskBrief(
     contract.goal,
     BRIEF_MAX_BYTES - jsonBytes(result),
   )
-  if (section === null) return ok(result)
+  if (section === null) return ok({ brief: result, room })
   // 位置在目标后面。
   const placed = Object.entries(result).flatMap(([key, value]) =>
     key === 'goal_truncated'
@@ -1035,5 +1063,5 @@ export function layoutTaskBrief(
         ]
       : [[key, value]],
   )
-  return ok(Object.fromEntries(placed) as TaskBrief)
+  return ok({ brief: Object.fromEntries(placed) as TaskBrief, room })
 }

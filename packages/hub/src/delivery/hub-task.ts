@@ -1,10 +1,13 @@
 import {
   type DeliveryContract,
   deriveProvenance,
+  type EventPayload,
   type PinnedDeliverable,
+  type Provenance,
   type ProvenanceInput,
   reviewGroup,
   scheduleGroup,
+  type TaskBasis,
   type TaskKnowledge,
   triageGroup,
   USER_ACTOR,
@@ -12,9 +15,10 @@ import {
 import type { EventInput } from '../ledger/store.ts'
 
 /**
- * 中枢建的交付任务（add-observations-and-triage D14）：分诊、定时、审查任务都由中枢写入（写入者 `hub`），
- * 只读、负责人是使用者本人、指给规则主人，带自动化来源；外部数据源引出的带来源标记，审查任务带 `review_of`。
- * 第 4 节（分诊、定时）、第 7 节（审查）开任务时用它生成 `task.created`。
+ * 中枢建的交付任务：都由中枢写入（写入者 `hub`），只读、负责人是使用者本人、指给一个角色。分两种：
+ * - 按规则开的 `hubTaskCreated`（add-observations-and-triage D14）：分诊、定时、审查，指给规则主人，必带自动化来源；
+ *   外部数据源引出的带来源标记，审查任务带 `review_of`。
+ * - 按来源开的 `basisTaskCreated`（add-task-sharing-rules D1）：工作流的步骤，带 `basis`。
  *
  * 只生成事件，不写账本：调用方用 `ledger.append(draft, { actor: 'hub' })` 写入，写入收口照常核对分组、
  * 指派、审查对象等约束（`hub/src/ledger/observation-checks.ts`）。
@@ -61,9 +65,27 @@ export function automationGroupOf(i: HubTaskInput): string {
   }
 }
 
-/** 中枢建任务的 `task.created` 草稿。 */
-export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
-  const provenance = deriveProvenance(i.mark)
+/** 两种开法共有的一半：写入者是中枢、负责人是使用者、只读、指给一个角色。 */
+type CommonInput = Pick<
+  HubTaskInput,
+  | 'workspace'
+  | 'goal'
+  | 'context'
+  | 'deliverable'
+  | 'role'
+  | 'policyVersion'
+  | 'knowledge'
+  | 'wakePlan'
+>
+
+function created(
+  id: string,
+  i: CommonInput,
+  own: Pick<
+    EventPayload<'task.created'>,
+    'automation' | 'basis' | 'review_of' | 'provenance' | 'probe_snapshot'
+  >,
+): EventInput {
   const contract: DeliveryContract = {
     kind: 'delivery',
     goal: i.goal,
@@ -71,7 +93,7 @@ export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
     owner: USER_ACTOR,
     deliverable: i.deliverable.name,
     assignee: i.role,
-    // 自动化开的任务不要求本人亲自看（add-auto-accept D3）：约定里有人工确认的仍然要。
+    // 中枢开的任务不要求本人亲自看（add-auto-accept D3）：约定里有人工确认的仍然要。
     owner_sign_off: false,
     ...(i.context === undefined ? {} : { context: [...i.context] }),
   }
@@ -85,18 +107,41 @@ export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
       deliverable: i.deliverable,
       knowledge: i.knowledge,
       readonly: true,
-      automation: {
-        role: i.role,
-        rule: i.rule,
-        open: i.open,
-        group: automationGroupOf(i),
-        cond: i.cond,
-        ...(i.signals === undefined ? {} : { signals: i.signals }),
-      },
-      ...(i.review_of === undefined ? {} : { review_of: i.review_of }),
-      ...(provenance === undefined ? {} : { provenance }),
-      ...(i.probeSnapshot === undefined ? {} : { probe_snapshot: i.probeSnapshot }),
+      ...own,
       ...(i.wakePlan === undefined ? {} : { wake_plan: i.wakePlan }),
     },
   } as EventInput
 }
+
+/** 按规则开的任务：分诊、定时、审查，必带自动化来源。 */
+export function hubTaskCreated(id: string, i: HubTaskInput): EventInput {
+  const provenance = deriveProvenance(i.mark)
+  return created(id, i, {
+    automation: {
+      role: i.role,
+      rule: i.rule,
+      open: i.open,
+      group: automationGroupOf(i),
+      cond: i.cond,
+      ...(i.signals === undefined ? {} : { signals: i.signals }),
+    },
+    ...(i.review_of === undefined ? {} : { review_of: i.review_of }),
+    ...(provenance === undefined ? {} : { provenance }),
+    ...(i.probeSnapshot === undefined ? {} : { probe_snapshot: i.probeSnapshot }),
+  })
+}
+
+/**
+ * 按来源开的任务（add-task-sharing-rules D1）：中枢只为工作流的步骤这样开，指给位置上的人，不带自动化来源。
+ * 上游带外部标记的，调用方把推出来的标记一起给。
+ */
+export interface BasisTaskInput extends CommonInput {
+  basis: Extract<TaskBasis, { kind: 'flow' }>
+  provenance?: Provenance
+}
+
+export const basisTaskCreated = (id: string, i: BasisTaskInput): EventInput =>
+  created(id, i, {
+    basis: i.basis,
+    ...(i.provenance === undefined ? {} : { provenance: i.provenance }),
+  })

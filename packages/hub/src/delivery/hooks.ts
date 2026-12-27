@@ -1,4 +1,5 @@
 import type {
+  BriefExtra,
   Caller,
   ClaimView,
   NormalizedField,
@@ -38,10 +39,12 @@ export interface DeliveryHooks {
    */
   refuse(task: TaskView, role: Principal, act: HookAct): HookRefusal | null
   /**
-   * 领到任务时，往说明里加的一段；没有就返回 null，一个字符也不多。同步，只读账本和已存的正文。
-   * `room` 是说明整包还剩多少字节：返回的对象按紧凑 JSON 算不能超过它，放不下由实现自己缩。
+   * 领到任务和之后重读说明时，往里加的一段；没有就返回 null，一个字符也不多。同步，只读账本和已存的正文。
+   * `room` 是目标、上下文和约定都放好以后，整包还剩多少字节：返回的对象按紧凑 JSON 算，先缩能缩的
+   * （摘要、字段内容），缩到不超过它。必填的（使用者的话、各份编号、缺谁和原因）缩完仍放不下时照样全给，
+   * 说明那边再缩目标和约定，给它腾地方。
    */
-  briefExtra(task: TaskView, claim: ClaimView, room: number): Record<string, unknown> | null
+  briefExtra(task: TaskView, claim: ClaimView, room: number): BriefExtra | null
   /** 交结果或报失败之前先异步读好角色文件；返回的函数在同步段里算同一批还要写什么。没有要写的返回 null。 */
   prepareSettle(task: TaskView): Promise<SettleFn | null>
 }

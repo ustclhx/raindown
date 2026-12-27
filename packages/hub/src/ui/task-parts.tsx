@@ -2,10 +2,12 @@ import {
   type DeliverableSpec,
   type SubmissionView,
   submissionStateText,
+  type TaskView,
   USER_ACTOR,
 } from '@raindown/core'
 import { cn, TextLink } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
+import { rulesOf } from '../delivery/run-page.ts'
 import { AbsoluteTime } from './page.tsx'
 import type { RoleNames } from './task-shared.tsx'
 import type { TaskPageModel } from './task-views.tsx'
@@ -63,6 +65,16 @@ export function requiredFieldNames(spec: DeliverableSpec): Set<string> {
   }
   return names
 }
+
+/** 工作流里的一步：领取、重试、换人、停掉、退回都在那次运行的页面上做（add-task-sharing-rules D2），这页不给按钮。 */
+export const onRunPage = (task: TaskView) => rulesOf(task).managed_by === 'run'
+
+/** 归运行页管的任务，原来放按钮的地方写这一句。 */
+export const RunPageNote: FC<{ when?: string }> = ({ when = '要重试、换人或停掉' }) => (
+  <p data-run-page className="text-muted-foreground">
+    这是工作流里的一步，{when}，请到那次运行的页面。
+  </p>
+)
 
 /** 只在等检查结果的那份不写"待验收"；作废的写明为什么。 */
 export const submissionState = (model: TaskPageModel, sub: SubmissionView): string =>

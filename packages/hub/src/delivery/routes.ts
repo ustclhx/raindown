@@ -24,7 +24,8 @@ import type { LedgerStore } from '../ledger/store.ts'
 import { roleBriefOf } from '../ledger/tasks.ts'
 import { callerFrom, confirmRoleRead, currentCaller, sameReadScope } from '../principals/caller.ts'
 import type { EvidenceService } from './evidence.ts'
-import { type DeliveryService, roleCreatedTask } from './service.ts'
+import type { DeliveryHooks } from './hooks.ts'
+import { type DeliveryService, idempotencyHit, roleCreatedTask } from './service.ts'
 
 /**
  * 交付任务的路由（add-delivery-tasks D13；add-role-claims D5、D9、D11）：建任务、领取、签收、退回、换手。
@@ -51,6 +52,7 @@ export function createDeliveryRoutes(
     | 'taskObservations'
     | 'taskObservation'
     | 'taskObservationCount'
+    | 'getTask'
     | 'roleExperienceRows'
   >,
   /**
@@ -61,6 +63,8 @@ export function createDeliveryRoutes(
     evidence?: Pick<EvidenceService, 'recheck'>
     samples?: SampleAccess
     catalogue?: CatalogueReader
+    /** 说明里另加的一段（add-task-sharing-rules D8），也与任务服务用同一个。 */
+    briefExtra?: DeliveryHooks['briefExtra']
   } = {},
 ): Hono {
   const app = new Hono()
@@ -94,9 +98,13 @@ export function createDeliveryRoutes(
       const status = r.ok && r.data.created ? 201 : 200
       // 角色看到的任务不含授权依据，幂等键是它给的原键（D6、D9）。
       if (caller.kind === 'role') {
-        const projected = r.ok
-          ? ok({ task: roleCreatedTask(r.data.task, caller.principal.id), created: r.data.created })
-          : r
+        if (!r.ok) return respond(c, r, roleCreateTaskData, status)
+        // 等结果这一下可能刚换了手：命中旧任务的再核一次，之后到返回没有等待。
+        const task = r.data.created ? r.data.task : (ledger.getTask(r.data.task.id) ?? r.data.task)
+        const seen = idempotencyHit(task, caller, { workspace: task.workspace })
+        const projected = seen.ok
+          ? ok({ task: roleCreatedTask(task, caller.principal.id), created: r.data.created })
+          : seen
         return respond(c, projected, roleCreateTaskData, status)
       }
       return respond(c, exitTaskResult(c, ledger, r), createTaskData, status)
@@ -162,7 +170,11 @@ export function createDeliveryRoutes(
     const caller = fresh.data
     const r = delivery.claimNext(body.data, { caller })
     if (!r.ok) return respond(c, r, roleClaimData)
-    if (r.data.kind === 'none' || caller.kind !== 'role') return respond(c, r, roleClaimData)
+    if (r.data.kind === 'none') return respond(c, ok(r.data), roleClaimData)
+    if (r.data.kind === 'turn' || caller.kind !== 'role') {
+      // 只有装了对话的接入点才会给出一轮，那一路在此接上自己的组包。
+      return respond(c, fail('failure', 'internal_error', '对话还不能从这里领'), roleClaimData)
+    }
     return claimedReply(c, caller, r.data)
   })
 

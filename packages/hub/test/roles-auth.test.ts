@@ -135,7 +135,9 @@ describe('中枢升级后还连着的旧会话（add-bot-connect）', () => {
         { claim_id: claimId, status: 'failed', summary: '做不了', reason: '缺权限' },
       ],
     ]
-    for (const protocol of [null, '1', '']) {
+    // 上一版的本机连接：升级后头一个会遇到的就是它。
+    const previous = String(Number(ROLE_CLIENT_PROTOCOL) - 1)
+    for (const protocol of [null, '1', '', previous]) {
       for (const [path, body] of requests) {
         const r = await call(path, { token: bot, expect: 'bot', protocol, body })
         expect([path, r.status, r.body]).toEqual([
