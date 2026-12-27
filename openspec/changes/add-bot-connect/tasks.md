@@ -76,13 +76,14 @@
 ```ts
 slots(role): { used: number; max: number | null }   // 角色文件读不出时 max 为 null
 waiting(role): WaitingItem[]          // 类型见 design，按 D13 的次序
+held(role): HeldItem[]                // 正在做、看得见的，不截取；slots.used 含看不见的，held 不含
 ```
 
-- [ ] 2.1 `task.reclaimed` 的校验和投影（D11）；`task_claims` 的约束升级标记改认 `'reclaimed'`。升级不另做备份：只重建能从事件推出来的表，事件不动，安装说明的升级步骤先复制整个数据目录。
-- [ ] 2.2 投影列 `tasks.await_pickup_seq`（D12）和表 `claim_reports`（D14）；旧账本启动时补建并重放。
-- [ ] 2.3 `await_pickup` 和带 `claim_id` 的 `task.pickup_overdue` 的校验（task-ledger"等它来取""没来取的提醒怎么核对"）；持有人用旧号上报时，同一批里先恢复计时再处理上报。带 `credential_id` 的试单只接受那份凭据的领取和接手。
-- [ ] 2.4 `queue.ts`：名额和待办次序只在这里算，权限过滤用现有的可见性函数，不另写一份；先筛再计数。
-- [ ] 2.5 属性测试加入接手、待取、旧号续报、重发号：随机序列删掉投影重建，逐行相同。
+- [x] 2.1 `task.reclaimed` 的校验和投影（D11）；`task_claims` 的约束升级标记改认 `'reclaimed'`。升级不另做备份：只重建能从事件推出来的表，事件不动，安装说明的升级步骤先复制整个数据目录。
+- [x] 2.2 投影列 `tasks.await_pickup_seq`（D12）和表 `claim_reports`（D14）；旧账本启动时补建并重放。
+- [x] 2.3 `await_pickup` 和带 `claim_id` 的 `task.pickup_overdue` 的校验（task-ledger"等它来取""没来取的提醒怎么核对"）；持有人用旧号上报时，同一批里先恢复计时再处理上报。带 `credential_id` 的试单只接受那份凭据的领取和接手。
+- [x] 2.4 `queue.ts`：名额和待办次序只在这里算，权限过滤用现有的可见性函数，不另写一份；先筛再计数。
+- [x] 2.5 属性测试加入接手、待取、旧号续报、重发号：随机序列删掉投影重建，逐行相同。
 
 验：task-ledger、task-handoff 的场景；用升级前的真实结构夹具启动，原有事件逐条不变、旧任务能接手，含"回答后剩余时间用完而到期"的旧账本重放成功、到期时间不变；`waiting` 的次序与名额各有一张逐行对照表。
 

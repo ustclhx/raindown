@@ -1,5 +1,6 @@
 import {
   type AutoApplyStatus,
+  type AwaitPickup,
   CHECKERS,
   type CheckResult,
   type ClaimView,
@@ -268,6 +269,14 @@ export interface SnapshotWriter {
   append(drafts: readonly EventInput[], opts: AppendOptions): LedgerEvent[]
 }
 
+/**
+ * 一张任务此刻的"一轮"（add-bot-connect D16）：待领的是最近一次入队事件，等角色来取的是带 `await_pickup`
+ * 的那条事件（本人回答、退回、转给角色）。
+ */
+export type RoundEvent =
+  | QueueEvent
+  | EventOf<'task.unblocked' | 'task.returned' | 'task.handed_off'>
+
 /** 每张投影表按主键排序后的行（JSON 字段保持原文）。 */
 export type ProjectionSnapshot = Record<ProjectionTable, Record<string, unknown>[]>
 
@@ -347,9 +356,16 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   pickupOverdueCandidates(): string[]
   /**
    * 投影 `tasks.pickup_overdue_seq`（add-bot-access D15，收件箱按轮次判断用）：给了任务编号时只看这一张，
-   * 否则列出全部记着没人来领的任务（即当前轮仍在待领的），按事件序号升序。
+   * 否则列出全部记着没人来领、没来取的任务（即当前轮仍在等的），按事件序号升序。
    */
   pickupOverdueRounds(taskId?: string): { task_id: string; seq: number }[]
+  /** 任务此刻在等谁来领或来取的那一轮（add-bot-connect D16）；不在等（含有人正在做）为 null。 */
+  taskRound(taskId: string): RoundEvent | null
+  /**
+   * 没来取的候选（add-bot-connect D16，按投影找）：正在等角色来取、这一轮还没记过的任务编号，按这一轮的先后。
+   * 是否真的到期由调用方经 `withTaskSnapshot` 在写事务里重新判断。
+   */
+  awaitPickupCandidates(): string[]
   findTaskByIdempotencyKey(key: string): TaskView | null
   /**
    * 看板完成列（add-delivery-tasks D11）：最近结束（done / failed / cancelled）的任务，
@@ -371,6 +387,11 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   taskSubmissions(taskId: string): SubmissionView[]
   /** 按 `(task_id, claim_id, submit_key)` 查已有的结果单（交结果查重用，带提交键与摘要）。 */
   submissionByKey(taskId: string, claimId: string, submitKey: string): SubmissionRecord | null
+  /** 按领取编号与重发号查提问、报卡住、报失败的旧记录（add-bot-connect D14）；交结果的用 `submissionByKey`。 */
+  claimReport(
+    claimId: string,
+    key: string,
+  ): { status: 'question' | 'blocked' | 'failed'; digest: string; seq: number } | null
   /** 任务当前待验收（pending）的结果单；没有时为 null。 */
   pendingSubmission(taskId: string): SubmissionView | null
   /**
@@ -524,6 +545,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   roleOpenTrialRuns(roleId: string): string[]
   /** 指给这个角色的最近一轮试单编号（含已结束的）；没跑过为 null。角色页显示"最近一次试单结果"用。 */
   roleLatestTrialRun(roleId: string): string | null
+  /** 有没有一轮通过的试单是用这份凭据交的（add-bot-connect D13）。 */
+  credentialPassedTrial(credentialId: string): boolean
   /**
    * 文本里是否含有已登记的密钥值（与账本写入时的名单替换用同一份名单，见 scrub.ts）。
    * 只回答是否命中，不暴露名单里的值；供交付约定加载与结果单检查注入（D2、D10）。
@@ -1372,6 +1395,17 @@ function createStore(
     const event = row ? rowToEvent(row) : null
     return event && isQueueEvent(event) ? (event as QueueEvent) : null
   }
+  /** 任务此刻的一轮：待领取最近一次入队，等角色来取取投影记下的那条事件；都不是为 null。 */
+  const taskRound = (taskId: string): RoundEvent | null => {
+    const t = get<{ status: TaskStatus; await_pickup_seq: number | null }>(
+      'SELECT status, await_pickup_seq FROM tasks WHERE id = ?',
+      taskId,
+    )
+    if (t?.status === 'queued') return lastQueueEvent(taskId, Number.MAX_SAFE_INTEGER)
+    if (t == null || t.await_pickup_seq === null) return null
+    const row = get<EventRow>('SELECT * FROM events WHERE seq = ?', t.await_pickup_seq)
+    return row ? (rowToEvent(row) as RoundEvent) : null
+  }
   /** 入队事件 `queuedSeq` 之后、上界之前，同一任务有没有过没人来领的事件（查重限本轮）。 */
   const overdueSince = (taskId: string, queuedSeq: number, bound: number) =>
     !!get(
@@ -1500,6 +1534,8 @@ function createStore(
         ) {
           return invalidEvent('试单只能由主任务指给的角色领取')
         }
+        const unbound = boundCredentialProblem(meta, p.credential)
+        if (unbound !== null) return unbound
         // 截止时间：本人领取为空；角色领取必填，试单不计时（D9、D13）。
         if (actorId === USER_ACTOR || trial) {
           if (p.due_at !== null) return invalidEvent('本人领取与试单领取不设截止时间')
@@ -1507,6 +1543,35 @@ function createStore(
           return invalidEvent('角色领取必须带截止时间')
         }
         if (claim) return invalidEvent(`任务已有有效领取 ${claim.claim_id}`)
+        if (get('SELECT 1 FROM task_claims WHERE claim_id = ?', p.claim_id)) {
+          return invalidEvent(`领取编号 ${p.claim_id} 已存在`)
+        }
+        return ok(null)
+      }
+      case 'task.reclaimed': {
+        // 同一个角色换了会话接着做（add-bot-connect D11）。状态机已核过任务在进行中。
+        const p = draft.payload
+        if (!claim || claim.claim_id !== p.from_claim_id) {
+          return invalidEvent('接手的必须是任务当前的有效领取')
+        }
+        if (actorId !== p.claimant || actorId !== claim.claimant) {
+          return notHolder(draft.type, actorId)
+        }
+        const cred = credentialProblem(actorId, p.credential)
+        if (cred !== null) return invalidEvent(cred)
+        const claimCred = claimCredentialOf(claim)
+        if (claimCred !== null && claimCred.kind !== p.credential.kind) {
+          return invalidEvent('接手凭据的类别必须与原领取凭据的类别相同')
+        }
+        if (trial) {
+          // 试单从领取到交都是同一份凭据（add-role-claims D13），接手也一样。
+          if (!isRoleCredential(claimCred) || claimCred.id !== p.credential.id) {
+            return invalidEvent('试单只能用领取时的那份凭据接手')
+          }
+          if (p.due_at !== null) return invalidEvent('试单的领取不设截止时间')
+        } else if (p.due_at === null) {
+          return invalidEvent('角色领取必须带截止时间')
+        }
         if (get('SELECT 1 FROM task_claims WHERE claim_id = ?', p.claim_id)) {
           return invalidEvent(`领取编号 ${p.claim_id} 已存在`)
         }
@@ -1556,7 +1621,7 @@ function createStore(
         ) {
           return invalidEvent('这次领取已经用过这个提交键')
         }
-        return ok(null)
+        return reportKeyProblem(p.claim_id, p.submit_key) ?? ok(null)
       }
       case 'task.checked': {
         if (actorId !== 'hub') {
@@ -1622,6 +1687,13 @@ function createStore(
         ) {
           return invalidEvent('self_confirmed 必须等于"提交人或代交对象就是签收人"')
         }
+        if (draft.type === 'task.returned') {
+          const awaiting = awaitPickupProblem(draft.payload.await_pickup, claim?.claimant, trial)
+          if (awaiting !== null) return awaiting
+          if (draft.payload.await_pickup && draft.payload.platform_answer) {
+            return invalidEvent('从平台读来的答复不用等角色来取：它在平台上已经看到了')
+          }
+        }
         return platformAnswerProblem(draft.payload, taskId, sub, ts, bound) ?? ok(null)
       }
       case 'task.blocked': {
@@ -1640,7 +1712,7 @@ function createStore(
         if (p.basis !== 'reported') {
           return invalidEvent('交付任务的卡住必须是领取人上报（basis: reported）')
         }
-        return ok(null)
+        return reportKeyProblem(claim.claim_id, p.report?.key) ?? ok(null)
       }
       case 'task.replied': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
@@ -1679,14 +1751,17 @@ function createStore(
         }
         // 持有者不变式：回到进行中必须仍有有效领取。
         if (!claim) return wrongState(status, draft.type, '交付任务没有有效领取，不能解除卡住')
-        return pendingReplyOf(draft)
+        return (
+          awaitPickupProblem(draft.payload.await_pickup, claim.claimant, trial) ??
+          pendingReplyOf(draft)
+        )
       }
       case 'task.failed': {
         if (status !== 'running') {
           return wrongState(status, draft.type, '交付任务只能在进行中报失败')
         }
         if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
-        return ok(null)
+        return reportKeyProblem(claim.claim_id, draft.payload.report?.key) ?? ok(null)
       }
       case 'task.cancelled': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
@@ -1723,6 +1798,10 @@ function createStore(
         if (claim.due_at === null || claim.due_at !== p.due_at) {
           return invalidEvent('到期事件的截止时间必须等于领取当前的截止时间')
         }
+        // 进行中而暂停着，就是在等角色来取（add-bot-connect D12）：不计时，不会到期。
+        if (claim.paused_at !== null) {
+          return wrongState(status, draft.type, '还在等角色来取，不能写到期')
+        }
         if (Date.parse(ts) < Date.parse(claim.due_at)) {
           return wrongState(status, draft.type, '还没到截止时间，不能写到期')
         }
@@ -1734,6 +1813,7 @@ function createStore(
         // 期限取入队事件上记的分钟数，用本条事件自己的时间判断。不读角色文件。
         if (trial) return invalidEvent('试单不计没人来领')
         const p = draft.payload
+        if (p.claim_id !== undefined) return awaitOverdueProblem(p, taskId, claim, ts, bound)
         const queued = lastQueueEvent(taskId, bound)
         if (!queued || queued.seq !== p.queued_seq) {
           return invalidEvent('queued_seq 必须是本条之前最近一次入队事件的序号')
@@ -1832,6 +1912,9 @@ function createStore(
       return invalidEvent('不在等验收时换手不能作废结果单')
     }
     const to = p.to_claim
+    if (p.mode !== 'reassign' && p.await_pickup !== undefined) {
+      return invalidEvent('只有转给角色才等它来取，接管和放回不带')
+    }
     if (p.mode === 'release') {
       return to === null ? ok(null) : invalidEvent('放回待领不能带新领取')
     }
@@ -1844,9 +1927,71 @@ function createStore(
         ? ok(null)
         : invalidEvent('本人接管的新领取属于使用者本人，不设截止时间')
     }
-    return parseRoleActor(to.claimant) !== null && to.due_at !== null
-      ? ok(null)
-      : invalidEvent('转给角色的新领取必须是某个角色，并带截止时间')
+    if (parseRoleActor(to.claimant) === null || to.due_at === null) {
+      return invalidEvent('转给角色的新领取必须是某个角色，并带截止时间')
+    }
+    return awaitPickupProblem(p.await_pickup, to.claimant, false) ?? ok(null)
+  }
+
+  /** 绑定了凭据的试单主任务（add-bot-connect D17）只能用那份凭据领；接手沿用原领取的凭据，不用另查。 */
+  function boundCredentialProblem(
+    meta: DeliveryMeta | undefined,
+    credential: Credential,
+  ): Result<never> | null {
+    if (meta?.trial_run == null) return null
+    const bound = (JSON.parse(meta.contract_json) as DeliveryContract).trial?.credential_id
+    if (bound === undefined || (isRoleCredential(credential) && credential.id === bound))
+      return null
+    return invalidEvent('这张试单绑定了另一份凭据，只有那份凭据能领')
+  }
+
+  /**
+   * 等它来取（add-bot-connect D12）：写入者是使用者本人（调用处已核），`holder` 是事件之后的有效领取人，
+   * 必须就是写明的那个角色；试单不带。分钟数的范围由事件模式核对。
+   */
+  function awaitPickupProblem(
+    p: AwaitPickup | undefined,
+    holder: string | undefined,
+    trial: boolean,
+  ): Result<never> | null {
+    if (p === undefined) return null
+    if (trial) return invalidEvent('试单不等角色来取')
+    return holder === roleActor(p.role)
+      ? null
+      : invalidEvent('等来取的角色必须是任务这时的持有角色')
+  }
+
+  /** 没来取（add-bot-connect D16）：只用账本里的值核对，期限取那条事件上记的分钟数；状态机已核过任务在进行中。 */
+  function awaitOverdueProblem(
+    p: EventPayload<'task.pickup_overdue'>,
+    taskId: string,
+    claim: ClaimRow | undefined,
+    ts: string,
+    bound: number,
+  ): Result<null> {
+    const round = taskRound(taskId)
+    if (round === null || round.seq !== p.queued_seq) {
+      return invalidEvent('queued_seq 必须是当前等它来取的那条事件的序号')
+    }
+    const awaiting = (round.payload as { await_pickup?: AwaitPickup }).await_pickup
+    if (awaiting === undefined || awaiting.role !== p.role) {
+      return invalidEvent('role 必须等于那条事件里等的角色')
+    }
+    if (claim?.claim_id !== p.claim_id) return invalidEvent('没来取的领取必须是当前有效领取')
+    if (overdueSince(taskId, round.seq, bound)) return invalidEvent('这一轮已经记过没来取')
+    if (Date.parse(ts) < Date.parse(round.ts) + awaiting.minutes * 60_000) {
+      return wrongState('running', 'task.pickup_overdue', '还没到等待期限，不能写没来取')
+    }
+    return ok(null)
+  }
+
+  /** 同一次领取里一个重发号只用一次，四种上报共用（add-bot-connect D14）；返回原结果由交付服务做。 */
+  function reportKeyProblem(claimId: string, key: string | undefined): Result<never> | null {
+    if (key === undefined) return null
+    const used =
+      get('SELECT 1 FROM claim_reports WHERE claim_id = ? AND key = ?', claimId, key) ??
+      get('SELECT 1 FROM task_submissions WHERE claim_id = ? AND submit_key = ?', claimId, key)
+    return used ? invalidEvent('这次领取已经用过这个重发号') : null
   }
 
   /**
@@ -2002,7 +2147,9 @@ function createStore(
         return invalidEvent('试单主任务必须指给一个角色，并在上下文里带暗号')
       }
       if (taken('decoy')) return invalidEvent(`试单 ${trial.run_id} 已经有诱饵`)
-      const { goal: _g, ...rest } = c
+      // 登录接入后自动跑的试单另带绑定的凭据编号（add-bot-connect D17），其余仍是固定模板。
+      const { credential_id: _bound, ...mark } = trial
+      const { goal: _g, ...rest } = { ...c, trial: mark }
       const { goal: _e, ...expected } = trialMainContract({
         workspace: c.workspace,
         roleId: c.assignee,
@@ -2205,35 +2352,6 @@ function createStore(
      VALUES (?, ?, ?, ?, ?, ?) RETURNING seq`,
   )
 
-  /**
-   * 登录接入带来的新事件和新字段（add-bot-connect 第 1 块）：投影还不认得它们，写进去就会丢掉含义，
-   * 所以先一律拒绝；由第 2 块换成真正的校验。只管新写入，不影响重放。
-   */
-  function notOpenedYet(draft: LedgerEventDraft): Result<never> | null {
-    const what = (() => {
-      switch (draft.type) {
-        case 'task.reclaimed':
-          return 'task.reclaimed'
-        case 'task.blocked':
-        case 'task.failed':
-          return draft.payload.report === undefined ? null : 'report'
-        case 'task.pickup_overdue':
-          return draft.payload.claim_id === undefined ? null : 'claim_id'
-        case 'task.unblocked':
-        case 'task.returned':
-        case 'task.handed_off':
-          return draft.payload.await_pickup === undefined ? null : 'await_pickup'
-        case 'task.created':
-          return draft.payload.contract.trial?.credential_id === undefined
-            ? null
-            : 'contract.trial.credential_id'
-        default:
-          return null
-      }
-    })()
-    return what === null ? null : invalidEvent(`账本现在还不接受 ${what}（${draft.type}）`)
-  }
-
   /** 事务内：校验 → 插入 → apply。不合法时抛出 Abort 让事务回滚。 */
   function writeOne(raw: unknown, ts: string): LedgerEvent {
     // 先脱敏再校验：脱敏后的载荷仍须符合 schema。
@@ -2251,8 +2369,6 @@ function createStore(
     )
     if (!parsed.ok) throw new Abort(parsed)
     const draft = parsed.data
-    const unopened = notOpenedYet(draft)
-    if (unopened !== null) throw new Abort(unopened)
     const valid = validate(draft, ts, nextSeq())
     if (!valid.ok) throw new Abort(valid)
     let event: LedgerEvent
@@ -2773,6 +2889,13 @@ function createStore(
            AND trial_run IS NULL AND pickup_overdue_seq IS NULL ORDER BY created_seq ASC`,
       ).map((r) => r.id)
     },
+    taskRound,
+    awaitPickupCandidates() {
+      return all<{ id: string }>(
+        `SELECT id FROM tasks WHERE await_pickup_seq IS NOT NULL AND pickup_overdue_seq IS NULL
+           ORDER BY await_pickup_seq ASC`,
+      ).map((r) => r.id)
+    },
     pickupOverdueRounds(taskId) {
       const where = taskId === undefined ? '' : ' AND id = ?'
       return all<{ task_id: string; seq: number }>(
@@ -3245,6 +3368,15 @@ function createStore(
       )
       return r?.run ?? null
     },
+    credentialPassedTrial(credentialId) {
+      // 通过的试单主任务以 `done` 结束，没通过或被取代的是 `cancelled`。
+      return !!get(
+        `SELECT 1 FROM task_submissions s JOIN tasks t ON t.id = s.task_id
+           WHERE t.trial_part = 'main' AND t.status = 'done' AND s.state = 'trial_closed'
+             AND json_extract(s.credential_json, '$.id') = ? LIMIT 1`,
+        credentialId,
+      )
+    },
     activeClaim(taskId) {
       const r = get<ClaimRow>(
         "SELECT * FROM task_claims WHERE task_id = ? AND state = 'active'",
@@ -3275,6 +3407,15 @@ function createStore(
         submitKey,
       )
       return r ? rowToSubmission(r) : null
+    },
+    claimReport(claimId, key) {
+      return (
+        get<{ status: 'question' | 'blocked' | 'failed'; digest: string; seq: number }>(
+          'SELECT status, digest, seq FROM claim_reports WHERE claim_id = ? AND key = ?',
+          claimId,
+          key,
+        ) ?? null
+      )
     },
     pendingSubmission(taskId) {
       const r = get<SubmissionRow>(

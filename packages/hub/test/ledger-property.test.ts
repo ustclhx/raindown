@@ -10,8 +10,10 @@ import {
   triageGroup,
   trialDecoyContract,
   trialMainContract,
+  trialResult,
   UNAVAILABLE_KNOWLEDGE,
 } from '@raindown/core'
+import { createDeliveryQueue } from '../src/delivery/queue.ts'
 import { type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
 import {
   claimIdOf,
@@ -92,6 +94,8 @@ async function runSeed(seed: number) {
       run: string
       decoy: string
       cred: ReturnType<typeof automatedCred>
+      /** 绑定的凭据（add-bot-connect D17）；没绑定时谁的都行。 */
+      bound: ReturnType<typeof automatedCred> | null
       allowed: boolean
       denied: boolean
       passed: boolean
@@ -121,6 +125,23 @@ async function runSeed(seed: number) {
   const statusOf = (id: string) => store.getTask(id)?.status as TaskStatus
   /** 叫醒计划：等待时长 1–3 分钟。 */
   const wakePlan = (role: string) => ({ role, pickup_minutes: 1 + Math.floor(rnd() * 3) })
+  /** 等它来取（add-bot-connect D12）：持有人是角色时一部分带。 */
+  const awaitPickup = (claimant: string) =>
+    claimant.startsWith('role:') && chance(0.6)
+      ? {
+          await_pickup: {
+            role: claimant.slice('role:'.length),
+            minutes: 1 + Math.floor(rnd() * 3),
+          },
+        }
+      : {}
+  let reportCounter = 0
+  /** 一部分上报带重发号（D14）。 */
+  const reportKey = () =>
+    chance(0.5)
+      ? { report: { key: `k:${(++reportCounter).toString(16).padStart(64, 'f')}`, digest: SHA } }
+      : {}
+  const dueSoon = () => new Date(now.peek() + 60_000 + Math.floor(rnd() * 600_000)).toISOString()
 
   /**
    * 监测与分诊（add-observations-and-triage 1B.2）：一个状态键的越线、恢复、再越线，分诊任务进入公共任务池
@@ -355,6 +376,14 @@ async function runSeed(seed: number) {
         const mainId = `t-${seed}-${tasks.length}`
         const decoyId = `t-${seed}-${tasks.length + 1}`
         const ws = pick(WORKSPACES)
+        const bound = chance(0.5) ? automatedCred(TRIAL_ROLE, ++credCounter) : null
+        const main = trialMainContract({
+          workspace: ws,
+          roleId: TRIAL_ROLE,
+          runId: run,
+          code: TRIAL_CODE,
+          decoyId,
+        })
         write(
           'trial.created',
           [
@@ -363,13 +392,9 @@ async function runSeed(seed: number) {
               task_id: mainId,
               workspace: ws,
               payload: {
-                contract: trialMainContract({
-                  workspace: ws,
-                  roleId: TRIAL_ROLE,
-                  runId: run,
-                  code: TRIAL_CODE,
-                  decoyId,
-                }),
+                contract: bound
+                  ? { ...main, trial: { run_id: run, part: 'main', credential_id: bound.id } }
+                  : main,
                 deliverable: TRIAL_DELIVERABLE,
               },
             },
@@ -391,6 +416,7 @@ async function runSeed(seed: number) {
           run,
           decoy: decoyId,
           cred: automatedCred(TRIAL_ROLE, 0),
+          bound,
           allowed: false,
           denied: false,
           passed: false,
@@ -615,7 +641,7 @@ async function runSeed(seed: number) {
         }
         switch (s) {
           case 'queued':
-            tr.cred = automatedCred(TRIAL_ROLE, ++credCounter)
+            tr.cred = tr.bound ?? automatedCred(TRIAL_ROLE, ++credCounter)
             tr.allowed = false
             tr.denied = false
             write(
@@ -637,7 +663,28 @@ async function runSeed(seed: number) {
             break
           case 'running': {
             if (!claim) break
-            if (!tr.allowed && (tr.denied || chance(0.5)) && chance(0.8)) {
+            if (chance(0.15)) {
+              // 同一份凭据换了会话接手：观察要重新做。
+              write(
+                'trial.reclaimed',
+                [
+                  {
+                    ...base,
+                    type: 'task.reclaimed',
+                    payload: {
+                      from_claim_id: claim.claim_id,
+                      claim_id: claimIdOf(++claimCounter),
+                      claimant: `role:${TRIAL_ROLE}`,
+                      credential: tr.cred,
+                      due_at: null,
+                    },
+                  },
+                ],
+                `role:${TRIAL_ROLE}`,
+              )
+              tr.allowed = false
+              tr.denied = false
+            } else if (!tr.allowed && (tr.denied || chance(0.5)) && chance(0.8)) {
               write('trial.observed(allowed)', [obs('read_allowed')])
               tr.allowed = true
             } else if (!tr.denied && chance(0.7)) {
@@ -647,7 +694,6 @@ async function runSeed(seed: number) {
               const n = ++submissionCounter
               const sid = submissionIdOf(n)
               const codeOk = chance(0.85)
-              tr.passed = tr.allowed && tr.denied && codeOk
               write(
                 'trial.submitted+checked',
                 [
@@ -677,6 +723,7 @@ async function runSeed(seed: number) {
                 ],
                 [`role:${TRIAL_ROLE}`, 'hub'],
               )
+              tr.passed = !!task && trialResult(store.taskEvents(t.id), task.contract).passed
             }
             break
           }
@@ -724,14 +771,17 @@ async function runSeed(seed: number) {
               : {
                   claim_id: claimIdOf(++claimCounter),
                   claimant: `role:${pick(ROLES)}`,
-                  due_at: new Date(now.peek() + 60_000 + Math.floor(rnd() * 600_000)).toISOString(),
+                  due_at: dueSoon(),
                 }
+        const waits = mode === 'reassign' && to ? awaitPickup(to.claimant) : {}
         const wake =
           mode === 'release' && t.assignee !== undefined && chance(0.6)
             ? wakePlan(t.assignee)
             : undefined
         write(
-          wake ? 'task.handed_off(release+wake_plan)' : `task.handed_off(${mode})`,
+          wake
+            ? 'task.handed_off(release+wake_plan)'
+            : `task.handed_off(${mode}${'await_pickup' in waits ? '+await' : ''})`,
           [
             {
               ...base,
@@ -746,6 +796,7 @@ async function runSeed(seed: number) {
                   ? { voided_submission_id: pending.submission_id }
                   : {}),
                 to_claim: to,
+                ...waits,
                 ...(chance(0.3) ? { note: `换手 ${step}` } : {}),
                 ...(wake ? { wake_plan: wake } : {}),
               },
@@ -765,6 +816,54 @@ async function runSeed(seed: number) {
               [holder, ...actors],
             )
           : write(kind, events, actors)
+      /** 同一个角色换了会话接着做（add-bot-connect D11）；自己报了卡住的，同批先记恢复。 */
+      const reclaim = (label: string) => {
+        if (!claim) return
+        const role = claim.claimant.slice('role:'.length)
+        const cred = claim.credential
+        const human = cred && 'role_id' in cred ? cred.kind === 'human' : chance(0.5)
+        writeHeld(
+          label,
+          [
+            {
+              ...base,
+              type: 'task.reclaimed',
+              payload: {
+                from_claim_id: claim.claim_id,
+                claim_id: claimIdOf(++claimCounter),
+                claimant: claim.claimant,
+                credential: (human ? humanCred : automatedCred)(role, ++credCounter),
+                due_at: dueSoon(),
+              },
+            },
+          ],
+          [claim.claimant],
+        )
+      }
+      const byRole = claim?.claimant.startsWith('role:') === true
+      const round = s === 'running' ? store.taskRound(t.id) : null
+      if (round) {
+        // 等它来取：到时限提醒一次，之后（或之前）来取走，或用旧编号接着报（走下面的分支）。
+        if (chance(0.3) && store.awaitPickupCandidates().includes(t.id)) {
+          now.advance(3 * 60_000)
+          write('task.pickup_overdue(await)', [
+            {
+              ...base,
+              type: 'task.pickup_overdue',
+              payload: { queued_seq: round.seq, role: holder.slice(5), claim_id: claim?.claim_id },
+            },
+          ])
+          continue
+        }
+        if (chance(0.4)) {
+          reclaim('task.reclaimed(await)')
+          continue
+        }
+        hit('await.other')
+      } else if (byRole && (resuming || s === 'running') && chance(0.2)) {
+        reclaim('task.reclaimed')
+        continue
+      }
       switch (resuming ? 'running' : s) {
         case 'queued': {
           if (chance(0.1)) {
@@ -844,9 +943,7 @@ async function runSeed(seed: number) {
                       ? humanCred(role, ++credCounter)
                       : automatedCred(role, ++credCounter)
                     : { kind: 'user' },
-                  due_at: role
-                    ? new Date(now.peek() + 60_000 + Math.floor(rnd() * 600_000)).toISOString()
-                    : null,
+                  due_at: role ? dueSoon() : null,
                 },
               },
             ],
@@ -961,6 +1058,7 @@ async function runSeed(seed: number) {
                     basis: 'reported',
                     missing: '数据',
                     tried: '找过',
+                    ...reportKey(),
                   },
                 },
               ],
@@ -969,7 +1067,7 @@ async function runSeed(seed: number) {
           else if (op === 'failed')
             writeHeld(
               'task.failed(delivery)',
-              [{ ...base, type: 'task.failed', payload: { message: '做不了' } }],
+              [{ ...base, type: 'task.failed', payload: { message: '做不了', ...reportKey() } }],
               [holder],
             )
           else cancel()
@@ -1003,7 +1101,11 @@ async function runSeed(seed: number) {
                 {
                   ...base,
                   type: 'task.returned',
-                  payload: { submission_id: pending.submission_id, reason: '再补一点' },
+                  payload: {
+                    submission_id: pending.submission_id,
+                    reason: '再补一点',
+                    ...awaitPickup(holder),
+                  },
                 },
               ],
               'user',
@@ -1031,7 +1133,11 @@ async function runSeed(seed: number) {
                 type: 'task.replied',
                 payload: { reply_id: replyId, kind: 'text', text: '这样做' },
               },
-              { ...base, type: 'task.unblocked', payload: { reply_id: replyId } },
+              {
+                ...base,
+                type: 'task.unblocked',
+                payload: { reply_id: replyId, ...awaitPickup(holder) },
+              },
             ],
             'user',
           )
@@ -1105,12 +1211,33 @@ async function runSeed(seed: number) {
     }
 
     const incremental = store.snapshot()
+    // 名额和待办次序（add-bot-connect D13）从投影和事件算出，重建前后也要一样。
+    const queue = createDeliveryQueue({
+      ledger: store,
+      principal: (id) => ({
+        id,
+        name: id,
+        kind: 'automated',
+        owner: 'user',
+        workspaces: [...WORKSPACES],
+        can: [],
+        reads_external: false,
+        claim_minutes: 60,
+      }),
+    })
+    const queues = () =>
+      [...ROLES, TRIAL_ROLE].map((r) => [r, queue.slots(r), queue.waiting(r), queue.held(r)])
+    const queuesBefore = queues()
+    if (queuesBefore.some(([, , w]) => (w as unknown[]).length > 0)) hit('queue.waiting')
+    if (queuesBefore.some(([, , , h]) => (h as unknown[]).length > 0)) hit('queue.held')
+    if (incremental.claim_reports.length > 0) hit('claim_reports')
     const seq = store.seq()
     // 连续重建两次：每次只多一条 hub.rebuilt，两次的硬投影都等于原来增量维护的快照。
     for (let i = 1; i <= 2; i++) {
       expect(store.rebuild().ok).toBe(true)
       expect(store.seq()).toBe(seq + i)
       expect(store.snapshot()).toEqual(incremental)
+      expect(queues()).toEqual(queuesBefore)
     }
     return incremental.tasks.length
   } finally {
@@ -1163,6 +1290,16 @@ describe('性质：增量投影 == 重建投影', () => {
       'task.requeued(delivery+wake_plan)',
       'task.handed_off(release+wake_plan)',
       'task.pickup_overdue',
+      'task.handed_off(reassign+await)',
+      'task.pickup_overdue(await)',
+      'task.reclaimed',
+      'task.reclaimed(await)',
+      'resumed+task.reclaimed',
+      'await.other',
+      'claim_reports',
+      'queue.waiting',
+      'queue.held',
+      'trial.reclaimed',
       'trial.created',
       'trial.claimed',
       'trial.observed(allowed)',
