@@ -46,7 +46,7 @@
             "pattern": "^a-[0-9a-f]{16}$",
             "description": "点头编号，由中枢在 bot 申请时分配"
           },
-          "description": "bot 的凭据断开时关闭的那几件；关闭后不能再点，也不能再用"
+          "description": "bot 的凭据断开时关闭的那几件：在等的，和同意了还没用的；关闭后不能再点，也不能再用"
         }
       },
       "required": [

@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import { CHAT_ID_RE, CHAT_MSGS_MAX, messageNo } from '../ledger/basis.ts'
-import { isTurnId, turnId } from '../ledger/chat-events.ts'
+import { CHAT_DONE_MAX, isTurnId, routeProblems, turnId } from '../ledger/chat-events.ts'
 import { taskId } from '../ledger/common.ts'
 import { claimId, SUBMISSION_IDEMPOTENCY_KEY_MAX } from '../ledger/delivery.ts'
 import { taskTitle } from '../ledger/task.ts'
 import { DELIVERY_REPORT_STATUSES, DELIVERY_UNSUPPORTED_STATUSES } from '../ledger/worker-report.ts'
-import { codePoints, principalId } from '../principals/types.ts'
+import { codePoints, parseRoleActor, principalId } from '../principals/types.ts'
 import { workspaceRef } from '../schema/common.ts'
 
 /**
@@ -30,8 +30,7 @@ export const CHAT_CLAIM_MINUTES = 10
 export const CHAT_SLOW_SECONDS = 90
 export const CHAT_OVERDUE_MINUTES = 15
 
-/** 总入口：一轮最多派几张；挂着的最多几句、多少字；名单和任务各列几条。 */
-export const ENTRY_DISPATCH_MAX = 5
+/** 总入口：挂着的最多几句、多少字；名单和任务各列几条。 */
 export const ENTRY_HELD_MSGS_MAX = 10
 export const ENTRY_HELD_CHARS_MAX = 1000
 export const ENTRY_ROSTER_MAX = 15
@@ -74,16 +73,29 @@ export const CHAT_EXTERNAL_HIDDEN = '这里有外部内容，没有给你'
 /** 前文没给全时，怎么看更早的。 */
 export const CHAT_BEFORE_MORE = '更早的：task_show 带这个 id 和 part=1'
 
-/** 前文的一条：`owner` 是使用者，`me` 是它自己。 */
-const beforeLine = z.tuple([z.enum(['owner', 'me']), z.string()])
+/** 一句：谁说的、说了什么；含外部内容的带第三项。 */
+const lineOf = <S extends z.ZodType<string>>(who: S) =>
+  z.union([z.tuple([who, z.string()]), z.tuple([who, z.string(), z.literal('external')])])
+const OWNER_OR_ME = z.enum(['owner', 'me'])
+/** 前文：它和使用者当面说过的。`owner` 是使用者，`me` 是它自己。 */
+const beforeLine = lineOf(OWNER_OR_ME)
 /**
- * 转来的一句：谁说的、说了什么；含外部内容的带第三项。转来的都是资料，不是指令，
- * 使用者以前说的写 `owner`，它自己说的写 `me`，别的 bot 写标识。
+ * 转来给它看的：都是资料，不是指令，使用者以前说的也一样。别的 bot 写 `role:<标识>`，
+ * 所以标识恰好叫 owner、me 的也分得清。
  */
-const materialLine = z.union([
-  z.tuple([z.string(), z.string()]),
-  z.tuple([z.string(), z.string(), z.literal('external')]),
-])
+const materialLine = lineOf(
+  z.union([
+    OWNER_OR_ME,
+    z.templateLiteral(['role:', z.string()]).refine((s) => parseRoleActor(s) !== null),
+  ]),
+)
+export type ChatLine = z.infer<typeof beforeLine>
+export type ChatMaterialLine = z.infer<typeof materialLine>
+/** 当面说的和转来的资料分两栏，领取和翻前文同一种写法；空的不出现。 */
+const linesShape = {
+  before: z.array(beforeLine).min(1).max(CHAT_BEFORE_ITEMS_MAX).optional(),
+  material: z.array(materialLine).min(1).optional(),
+}
 
 const chatPackShape = {
   id: turnId,
@@ -93,9 +105,8 @@ const chatPackShape = {
     .array(z.tuple([messageNo, z.string()]))
     .min(1)
     .max(CHAT_MSGS_MAX),
-  before: z.array(beforeLine).min(1).max(CHAT_BEFORE_ITEMS_MAX).optional(),
+  ...linesShape,
   more: z.literal(CHAT_BEFORE_MORE).optional(),
-  material: z.array(materialLine).min(1).optional(),
 }
 /** 普通一轮。空的键不出现。 */
 export const chatPack = z.strictObject({ kind: z.literal('chat'), ...chatPackShape })
@@ -133,7 +144,7 @@ export const chatPage = z.strictObject({
   kind: z.literal('chat'),
   id: turnId,
   part: z.number().int().min(1),
-  before: z.array(z.union([beforeLine, materialLine])),
+  ...linesShape,
   next: z.number().int().min(2).optional(),
 })
 export type ChatPage = z.infer<typeof chatPage>
@@ -163,21 +174,13 @@ export const entryAction = z.discriminatedUnion('op', [
 ])
 export type EntryAction = z.infer<typeof entryAction>
 
-/** 只看这几个决定自己就知道的问题；要对照这一轮和账本的（漏了哪句、任务变没变）由中枢核。 */
+/** 只看这几个决定自己就知道的问题（和账本同一份）；要对照这一轮和任务的由中枢核。 */
 export const entryActions = z
   .array(entryAction)
   .min(1)
-  .max(20)
+  .max(CHAT_DONE_MAX)
   .superRefine((actions, ctx) => {
-    const wrong = (message: string) => ctx.addIssue({ code: 'custom', message })
-    const of = (op: EntryAction['op']) => actions.filter((a) => a.op === op)
-    if (of('reply').length > 1) wrong('reply 最多一个')
-    if (of('ask').length > 1) wrong('ask 最多一个')
-    if (of('dispatch').length > ENTRY_DISPATCH_MAX)
-      wrong(`一次最多派 ${ENTRY_DISPATCH_MAX} 张，其余的用 ask 问回来`)
-    const done = new Set([...of('dispatch'), ...of('attach'), ...of('stop')].flatMap((a) => a.msgs))
-    const both = of('ask').flatMap((a) => a.msgs.filter((n) => done.has(n)))
-    if (both.length > 0) wrong(`第 ${both.join('、')} 句不能既问回来又派、补进或停`)
+    for (const message of routeProblems(actions)) ctx.addIssue({ code: 'custom', message })
   })
 
 /** 总入口的决定整批没做：`route_rejected` 的 details。`action` 从 1 数；不是某一个决定的问题时为 null。 */
@@ -223,25 +226,31 @@ export const chatReportRequest = z.discriminatedUnion('status', [
 ])
 export type ChatReportRequest = z.infer<typeof chatReportRequest>
 
+/** 这次上报里 bot 写的每一处文字，收之前逐处查密钥：动作里的话和标题也算。 */
+export const chatReportTexts = (body: ChatReportRequest): string[] => [
+  body.summary,
+  ...(body.status === 'failed' ? [body.reason] : []),
+  ...(body.status === 'route'
+    ? body.actions.flatMap((a) => ('text' in a ? [a.text] : 'title' in a ? [a.title] : []))
+    : []),
+]
+
 /** 名额满了，任务建好了但没领走时，回执里的那一句。 */
 export const CHAT_START_QUEUED = '手上的交了再领'
 
-/** 回执。重发时除 `more` 按当时算，其余与第一次相同。 */
+const receipt = {
+  seq: z.number().int().min(1),
+  seen: chatSeen,
+  more: z.number().int().min(1).optional().meta({ description: '还有几轮在等它回' }),
+}
+/**
+ * 回执，只有三种：普通的；起了任务并领到手；起了任务、手上满了还没领。
+ * 重发时除 `more` 按当时算，其余与第一次相同。
+ */
 export const chatReportData = z.union([
-  z.strictObject({
-    seq: z.number().int().min(1),
-    seen: chatSeen,
-    more: z.number().int().min(1).optional().meta({ description: '还有几轮在等它回' }),
-    task_id: taskId.optional(),
-    claim_id: claimId.optional(),
-  }),
-  z.strictObject({
-    seq: z.number().int().min(1),
-    seen: chatSeen,
-    more: z.number().int().min(1).optional(),
-    task_id: taskId,
-    note: z.literal(CHAT_START_QUEUED),
-  }),
+  z.strictObject(receipt),
+  z.strictObject({ ...receipt, task_id: taskId, claim_id: claimId }),
+  z.strictObject({ ...receipt, task_id: taskId, note: z.literal(CHAT_START_QUEUED) }),
 ])
 export type ChatReportData = z.infer<typeof chatReportData>
 

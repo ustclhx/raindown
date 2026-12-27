@@ -21,7 +21,7 @@ export const approvalId = z
   .regex(APPROVAL_ID_RE, '点头编号应为 a- 加 16 位小写十六进制')
   .meta({ description: '点头编号，由中枢在 bot 申请时分配' })
 
-/** 一张任务里，在等点头的加上同意了还没用的，最多几件；也是交结果时最多写几件。 */
+/** 一张任务里，在等点头的（同时最多一件）加上同意了还没用的，最多几件；也是交结果时最多写几件。 */
 export const APPROVALS_OPEN_MAX = 5
 export const APPROVAL_TARGET_MAX = 100
 export const APPROVAL_DETAIL_MAX = 500
@@ -60,8 +60,16 @@ export const approvalDecision = z.strictObject({
 })
 export type ApprovalDecision = z.infer<typeof approvalDecision>
 
+/** 写错了就把两种写法和六种动作都列出来：工具说明里放不下它们。 */
+export const DID_HINT = `每件写 {approval_id}，或写全 {action,target,detail}：action 只能是 ${Object.entries(
+  IMPORTANT_ACT_TEXT,
+)
+  .map(([act, what]) => `${act}（${what}）`)
+  .join('、')}；target 最多 ${APPROVAL_TARGET_MAX} 个字，detail 最多 ${APPROVAL_DETAIL_MAX} 个字`
 /** 交结果时写的一件：事先点过头的写编号，没点过的写做了什么。 */
-export const didItem = z.union([z.strictObject({ approval_id: approvalId }), importantThing])
+export const didItem = z.union([z.strictObject({ approval_id: approvalId }), importantThing], {
+  error: DID_HINT,
+})
 export type Did = z.infer<typeof didItem>
 export const didList = z
   .array(didItem)
@@ -115,11 +123,49 @@ export type ApprovalReceipt = z.infer<typeof approvalReceipt>
 
 /** 除了在等的和同意了还能用的，另给最近几条其他结论。 */
 export const BRIEF_APPROVAL_PAST_MAX = 5
-/** 任务说明里的 `approval` 一段：问过的几件，从旧到新；没有问过就没有这一段。 */
+/** 有标了 `cut` 的才写这一句。 */
+export const BRIEF_APPROVAL_CUT =
+  '标了 cut 的没给全：先用 task_show 的 section=history 读全那一件，再动手'
+
+/** 一件：编号、状态、作废原因、动作、对象总是全的；细节和附的话放不下时只有开头，并标 `cut`。 */
+export const briefApprovalItem = z
+  .strictObject({
+    ...approvalResult,
+    action: importantAct,
+    target: actShape.target,
+    detail: z.string().optional().meta({ description: '细节；标了 cut 时可能只有开头，或没有' }),
+    cut: z.literal(true).optional().meta({ description: '细节或附的话没给全' }),
+  })
+  .refine(voidHasWhy, WHY_WRONG)
+  .refine((a) => a.cut === true || a.detail !== undefined, '细节没给全时要标 cut')
+export type BriefApprovalItem = z.infer<typeof briefApprovalItem>
+
+const isOpen = (a: { state: string }) => a.state === 'waiting' || a.state === 'agreed'
+/**
+ * 任务说明里的 `approval` 一段：问过的几件，从旧到新；没有问过就没有这一段。最多一件在等，
+ * 在等的加上同意了还没用的最多 5 件，其他结论最多 5 件。怎么装进说明见 `layoutBriefApproval`。
+ */
 export const briefApproval = z
-  .array(z.strictObject({ ...actShape, ...approvalResult }).refine(voidHasWhy, WHY_WRONG))
-  .min(1)
-  .max(APPROVALS_OPEN_MAX + BRIEF_APPROVAL_PAST_MAX)
+  .strictObject({
+    items: z.array(briefApprovalItem).max(APPROVALS_OPEN_MAX + BRIEF_APPROVAL_PAST_MAX),
+    more: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .meta({ description: '更早的结论还有几件没列，去历史里翻；在等的和还能用的不会漏' }),
+    how: z.literal(BRIEF_APPROVAL_CUT).optional(),
+  })
+  .superRefine(({ items, more, how }, ctx) => {
+    const wrong = (message: string) => ctx.addIssue({ code: 'custom', message })
+    const open = items.filter(isOpen).length
+    if (items.length === 0 && more === undefined) wrong('没有问过就不给这一段')
+    if (items.filter((a) => a.state === 'waiting').length > 1) wrong('同时最多一件在等')
+    if (open > APPROVALS_OPEN_MAX) wrong(`没用完的最多 ${APPROVALS_OPEN_MAX} 件`)
+    if (items.length - open > BRIEF_APPROVAL_PAST_MAX)
+      wrong(`其他结论最多 ${BRIEF_APPROVAL_PAST_MAX} 件`)
+    if (items.some((a) => a.cut) !== (how !== undefined)) wrong('有没给全的才写怎么读全')
+  })
 export type BriefApproval = z.infer<typeof briefApproval>
 
 // ---------- 补话 ----------
@@ -134,6 +180,11 @@ export const noteId = z
 export const NOTES_UNREAD_MAX = 10
 export const NOTES_UNREAD_CHARS_MAX = 2000
 export const noteText = words(NOTES_UNREAD_CHARS_MAX, '补的话')
+/** 按条数和字数，再补一条还能写多少字；还要放得进任务说明，那一项另用 `briefExtraLeft` 核。 */
+export const noteCharsLeft = (unread: readonly string[]): number =>
+  unread.length >= NOTES_UNREAD_MAX
+    ? 0
+    : Math.max(0, NOTES_UNREAD_CHARS_MAX - unread.reduce((n, t) => n + codePoints(t), 0))
 
 /** 交结果时有没看过的补话：409 `notes_unread` 的 details，和认出重发时附上的那一段。 */
 export const notesUnread = z.strictObject({

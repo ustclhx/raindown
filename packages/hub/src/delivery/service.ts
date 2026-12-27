@@ -315,7 +315,7 @@ export interface DeliveryService {
 export type ClaimNextOutcome =
   | ({ kind: 'task' } & ClaimTaskData)
   /** 接入点先给了一轮对话；内容由对话那一路的路由备好。 */
-  | { kind: 'turn'; turn_id: string }
+  | { kind: 'turn'; turn_id: string; claim_id: string }
   | Extract<RoleClaimData, { kind: 'none' }>
 
 /** 中枢自己查的那一项此刻怎么样：通过了（或约定里没有）、还没查完、没通过。 */

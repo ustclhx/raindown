@@ -347,7 +347,10 @@ export const eventPayloads = {
       .min(1)
       .max(APPROVALS_OPEN_MAX)
       .refine((ids) => new Set(ids).size === ids.length, '同一件只能写一次')
-      .meta({ description: 'bot 的凭据断开时关闭的那几件；关闭后不能再点，也不能再用' }),
+      .meta({
+        description:
+          'bot 的凭据断开时关闭的那几件：在等的，和同意了还没用的；关闭后不能再点，也不能再用',
+      }),
   }),
   'task.replied': z.strictObject({
     reply_id: replyId,
@@ -743,7 +746,8 @@ export const TASK_EVENT_RULES: Readonly<
   'task.unblocked': { from: ['blocked'], to: 'running' },
   // 补话：没交、没结束的都能补。断开时关闭点头：手上在等的，和同意了还没用的。
   'task.noted': { from: ['queued', 'running', 'blocked'], to: 'unchanged' },
-  'task.approval_closed': { from: ['running', 'blocked'], to: 'unchanged' },
+  // 交上来以后，同意了还没用的那几件仍可能在：断开时一样要关。
+  'task.approval_closed': { from: ['running', 'blocked', 'verifying'], to: 'unchanged' },
   'task.replied': { from: ['blocked'], to: 'unchanged' },
   'task.requeued': { from: ['failed', 'done'], to: 'queued' },
   'task.cancelled': { from: ['queued', 'running', 'verifying', 'blocked'], to: 'cancelled' },

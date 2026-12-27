@@ -28,6 +28,15 @@ export const workspaceEntry = z
   .meta({ description: '项目的总入口' })
 export type WorkspaceEntry = z.infer<typeof workspaceEntry>
 
+/**
+ * 项目文件一直允许自己加项，`entry` 可能早就被用来写别的（例如入口文件）。不合总入口格式的当作没设，
+ * 整个项目照常读出来；保存总入口时会换掉它，换之前由中枢告诉使用者（`EntryService.leftover`）。
+ */
+const entryOrUnset = z.preprocess(
+  (v) => (workspaceEntry.safeParse(v).success ? v : undefined),
+  workspaceEntry.optional(),
+)
+
 const shared = {
   id: z
     .string()
@@ -35,7 +44,7 @@ const shared = {
     .meta({ description: 'workspace id，与文件名一致；标识写作 ws/<id>' }),
   name: z.string().min(1).meta({ description: '显示名称' }),
   description: z.string().min(1).meta({ description: '一句话说明' }),
-  entry: workspaceEntry.optional(),
+  entry: entryOrUnset.optional(),
 }
 
 export const productWorkspace = z

@@ -25,16 +25,16 @@ export const wakePlanSchema = z
     description: '中枢在入队时计算的叫醒计划；调用方不能提供，旧事件没有这个字段',
   }) satisfies z.ZodType<WakePlan>
 
+/** 重发号只存摘要：`k:` 加 64 位十六进制。里面放不进原文，删掉正文以后也不会留在事件里。 */
+export const keyDigest = z.string().regex(/^k:[0-9a-f]{64}$/, '重发号应为 k: 加 64 位小写十六进制')
+
 /**
  * 提问、报卡住、报失败时的重发号（add-bot-connect D14）。`key` 与结果单的提交键同一种写法，只存摘要；
  * `digest` 是这次内容（含状态）的摘要。只给使用者本人读，`toEventOut` 会去掉。
  */
 export const reportKeySchema = z
   .strictObject({
-    key: z
-      .string()
-      .regex(/^k:[0-9a-f]{64}$/, '重发号应为 k: 加 64 位小写十六进制')
-      .meta({ description: '重发号的摘要：k: 加 sha256(idempotency_key)' }),
+    key: keyDigest.meta({ description: '重发号的摘要：k: 加 sha256(idempotency_key)' }),
     digest: sha256Hex.meta({ description: '这次上报内容的 SHA-256，含状态' }),
   })
   .meta({ description: '这次上报带的重发号；没带时没有这个字段' })

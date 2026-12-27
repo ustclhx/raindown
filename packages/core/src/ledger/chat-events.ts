@@ -3,7 +3,7 @@ import { principalId } from '../principals/types.ts'
 import { CHAT_MSGS_MAX, chatId, messageNo } from './basis.ts'
 import { taskId, timestamp } from './common.ts'
 import { claimId, roleCredentialSnapshot } from './delivery.ts'
-import { reportKeySchema, wakePlanSchema } from './event-parts.ts'
+import { keyDigest, reportKeySchema, wakePlanSchema } from './event-parts.ts'
 
 /**
  * 对话的事件（add-conversation D1）。载荷和作用域都登记在这里，`events.ts` 已经接好，加事件不用再改它。
@@ -25,6 +25,22 @@ const uniqueMsgs = (what: string) =>
     .max(CHAT_MSGS_MAX)
     .refine((msgs) => new Set(msgs).size === msgs.length, '同一句只能写一次')
     .meta({ description: what })
+
+/** 几处的句子并成一轮：按编号从小到大，同一句只算一次。 */
+export const mergeMsgs = (...parts: readonly (readonly number[])[]): number[] =>
+  [...new Set(parts.flat())].sort((a, b) => a - b)
+
+/** 为什么重新排队：改发给别的 bot、转成任务之后剩下的、再问一次。 */
+export const CHAT_REQUEUE_WHYS = ['moved', 'rest', 'again'] as const
+/**
+ * 这几句是从哪一轮重新排过来的。每个来源各写一条 `chat.sent`，那条的 `msgs` 就是从它来的几句；
+ * 并进已有的一轮也一样，所以一轮有几个来源、各是哪几句，只看事件就知道。
+ */
+export const chatRequeue = z.strictObject({
+  turn_id: turnId.meta({ description: '从哪一轮来的；再问一次时就是没回成的那一轮' }),
+  why: z.enum(CHAT_REQUEUE_WHYS),
+})
+export type ChatRequeue = z.infer<typeof chatRequeue>
 
 /**
  * 一轮怎么结束的：前四种由 bot 写，`stopped`、`moved`、`tasked` 由使用者写，`expired` 由中枢写。
@@ -56,6 +72,30 @@ const DONE_OF: Partial<Record<ChatEnd, readonly ChatDoneOp[]>> = {
   tasked: ['task'],
 }
 
+/** 一轮最多几个动作；一个动作可以管好几句，几个动作也可以都依据同一句。 */
+export const CHAT_DONE_MAX = 20
+/** 总入口一轮最多派几张。 */
+export const ENTRY_DISPATCH_MAX = 5
+
+/**
+ * 总入口的一次决定，只看自己就知道的问题。上报（`entryActions`）和账本（`chat.ended`）用同一份；
+ * 要对照这一轮和任务的（漏了哪句、任务变没变）由中枢和账本另核。
+ */
+export function routeProblems(
+  actions: readonly { op: string; msgs: readonly number[] }[],
+): string[] {
+  const of = (...ops: ChatDoneOp[]) => actions.filter((a) => (ops as string[]).includes(a.op))
+  const problems: string[] = []
+  if (of('reply').length > 1) problems.push('reply 最多一个')
+  if (of('ask').length > 1) problems.push('ask 最多一个')
+  if (of('dispatch').length > ENTRY_DISPATCH_MAX)
+    problems.push(`一次最多派 ${ENTRY_DISPATCH_MAX} 张，其余的用 ask 问回来`)
+  const acted = new Set(of('dispatch', 'attach', 'stop').flatMap((a) => a.msgs))
+  const both = mergeMsgs(of('ask').flatMap((a) => a.msgs.filter((n) => acted.has(n))))
+  if (both.length > 0) problems.push(`第 ${both.join('、')} 句不能既问回来又派、补进或停`)
+  return problems
+}
+
 export const chatDone = z
   .strictObject({
     op: z.enum(CHAT_DONE_OPS),
@@ -71,19 +111,32 @@ export const chatDone = z
   })
 export type ChatDone = z.infer<typeof chatDone>
 
-/** 一轮最多几个动作；一个动作可以管好几句。 */
-export const CHAT_DONE_MAX = 20
-
 export const CHAT_EVENT_PAYLOADS = {
-  'chat.sent': z.strictObject({
-    chat_id: chatId,
-    turn_id: turnId.meta({ description: '进了哪一轮：没被取走之前连着说的都进同一轮' }),
-    to: principalId.meta({ description: '发给哪个 bot' }),
-    msgs: uniqueMsgs('这一次加进这一轮的是哪几句；总入口的，含上次问回来还挂着的').min(1),
-    refs: uniqueMsgs('转给它看的是哪几句；没有就是空的'),
-    key: z.string().min(1).max(200).meta({ description: '重发号：同一次提交重复送达只存一次' }),
-    wake_plan: wakePlanSchema.optional(),
-  }),
+  'chat.sent': z
+    .strictObject({
+      chat_id: chatId,
+      turn_id: turnId.meta({ description: '进了哪一轮：没被取走之前连着说的都进同一轮' }),
+      to: principalId.meta({ description: '发给哪个 bot' }),
+      msgs: uniqueMsgs('这一次加进这一轮的是哪几句；总入口的，含上次问回来还挂着的').min(1),
+      refs: uniqueMsgs(
+        '新写的那一句（msgs 里编号最大的）转给它看的是哪几句；重新排队的不写，照原来那句的',
+      ),
+      from: chatRequeue
+        .optional()
+        .meta({ description: '重新排队的才有：这几句从哪一轮来、为什么' }),
+      key: keyDigest.meta({
+        description:
+          '重发号的摘要：k: 加 sha256(<send、move、again 或 task>:<重发号>)。一次请求写出几条时都用同一个，按同一批认',
+      }),
+      wake_plan: wakePlanSchema.optional(),
+    })
+    .superRefine((e, ctx) => {
+      const wrong = (path: string, message: string) =>
+        ctx.addIssue({ code: 'custom', path: [path], message })
+      if (e.from === undefined) return
+      if (e.refs.length > 0) wrong('refs', '重新排队的不另写转了哪几句')
+      if (e.from.turn_id === e.turn_id) wrong('from', '不能从自己这一轮重新排过来')
+    }),
   'chat.claimed': z.strictObject({
     chat_id: chatId,
     turn_id: turnId,
@@ -125,6 +178,7 @@ export const CHAT_EVENT_PAYLOADS = {
         wrong('done', `${e.how} 只能写 ${ops.join('、')}`)
       if ((e.how === 'started' || e.how === 'tasked') && (e.done?.length ?? 1) !== 1)
         wrong('done', `${e.how} 只有一张任务`)
+      if (e.how === 'routed') for (const p of routeProblems(e.done ?? [])) wrong('done', p)
     }),
   'chat.deleted': z.strictObject({ chat_id: chatId }),
 } as const satisfies Record<`chat.${string}`, z.ZodType>

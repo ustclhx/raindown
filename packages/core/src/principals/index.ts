@@ -5,6 +5,7 @@
 
 export * from './agent-config.ts'
 export * from './brief.ts'
+export * from './brief-approval.ts'
 export * from './brief-layout.ts'
 export * from './file.ts'
 export * from './load.ts'

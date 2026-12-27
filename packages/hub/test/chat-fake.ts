@@ -1,7 +1,10 @@
 import {
   APPROVALS_OPEN_MAX,
   type ApprovalDecision,
+  type ApprovalVoid,
+  ASSIGNEE_FIX,
   approvalDecision,
+  briefExtraLeft,
   CHAT_BEFORE_CHARS_MAX,
   CHAT_BEFORE_ITEMS_MAX,
   CHAT_BEFORE_MORE,
@@ -9,19 +12,24 @@ import {
   CHAT_CLAIM_MINUTES,
   CHAT_EXTERNAL_HIDDEN,
   CHAT_MSGS_MAX,
-  CHAT_OPEN_BYTES_MAX,
-  CHAT_OPEN_CHARS_MAX,
   CHAT_OVERDUE_MINUTES,
   CHAT_SLOW_SECONDS,
+  type ChatClaimData,
   type ChatDone,
   type ChatEnd,
+  type ChatLine,
+  type ChatMaterialLine,
   type ChatPack,
-  type ChatPage,
   type ChatReportData,
   type ChatReportRequest,
+  type ChatRequeue,
   type ClaimView,
   chatReportRequest,
+  chatReportTexts,
+  chatRoom,
+  checkAssignee,
   codePoints,
+  type Did,
   ENTRY_DAILY_CHAT_MAX,
   ENTRY_DAILY_RELAYED_MAX,
   ENTRY_HELD_CHARS_MAX,
@@ -31,17 +39,24 @@ import {
   ENTRY_TITLE_MAX,
   type EntryAction,
   type EntryPack,
+  type EventPayload,
+  eventPayloads,
   fail,
   findHighConfidenceSecrets,
   type ImportantThing,
   isTerminalStatus,
-  NOTES_UNREAD_CHARS_MAX,
-  NOTES_UNREAD_MAX,
+  layoutBriefApproval,
+  mergeMsgs,
+  type NotesUnread,
+  noteCharsLeft,
   noteText,
   ok,
   type Principal,
   type ProtocolErrorCode,
+  type Provenance,
+  parseRoleActor,
   type Result,
+  type RoomLeft,
   type RouteRejected,
   reportStatusProblem,
   roleActor,
@@ -49,6 +64,8 @@ import {
   type TaskBasis,
   type TaskView,
   taskStage,
+  taskStageNote,
+  viaOf,
   type WakeResultCode,
   wakeResultPhrase,
 } from '@raindown/core'
@@ -63,9 +80,11 @@ import type {
   EntryService,
   EntrySetting,
   RouteOutcome,
+  TurnClaim,
 } from '../src/chat/types.ts'
 import type {
   ActsConcern,
+  ActsVerdict,
   Approval,
   ApprovalService,
   NoteService,
@@ -91,6 +110,8 @@ export const CHAT_FAKE = {
     plain: 'ws/demo-site',
     broken: 'ws/demo-docs',
     paused: 'ws/demo-shop',
+    /** 项目文件里的 `entry` 早就写着别的东西：按没设处理，保存总入口时会换掉它。 */
+    leftover: 'ws/demo-blog',
   },
   /** `cc` 要自己来取；`dd` 的通知发不出去；`bb` 能读外部内容。 */
   roles: { entry: 'demo-bot', aa: 'aa', bb: 'bb', pull: 'cc', unreachable: 'dd' },
@@ -128,6 +149,8 @@ export const CHAT_FAKE = {
     submitted: chatOf(17),
     /** 有外部内容的话，转给过别的 bot。 */
     external: chatOf(18),
+    /** 在等点头的时候 bot 断开了：卡片关了，给换人或停。 */
+    disconnected: chatOf(19),
   },
 } as const
 
@@ -144,9 +167,12 @@ interface FakeTurn extends ChatTurn {
   notice: WakeResultCode | null
   reason: string | null
   reply: number | null
-  from: ChatTurnView['from_turn']
+  from: ChatTurnView['from']
   done: ChatDone[]
-  refs: number[]
+  /** 每一句什么时候进这一轮的：一句话此刻在哪一轮，看最晚的那次。 */
+  joined: Map<number, number>
+  /** 领取它的是哪份凭据。 */
+  credential: string | null
   /** 回完的那次请求：同号同内容回原结果。 */
   answered: { key: string | null; body: string; data: ChatReportData } | null
 }
@@ -158,15 +184,20 @@ interface FakeChat {
   turns: FakeTurn[]
   /** 总入口问回来、还挂着的。 */
   held: number[]
+  /** 给过哪些 `seen`，各是给谁、哪份凭据的。 */
+  receipts: { seen: string; role: string; credential: string }[]
   last_to: string
   last_at: number
 }
 interface FakeTask {
   view: TaskView
+  /** 建它的那条事件：按真的格式核过，只读、来源标记都在这里。 */
+  created: EventPayload<'task.created'>
   chat: string | null
-  turn_id: string
-  msgs: number[]
-  approvals: Approval[]
+  from: ChatCard['from']
+  /** 第几版；`asked_in` 是每次申请在哪一版问的。 */
+  rev: number
+  approvals: (Approval & { key: string; asked_in: number })[]
   concerns: ActsConcern[]
   notes: (ChatCard['notes'][number] & { key: string })[]
   submission: ChatCard['submission']
@@ -214,8 +245,13 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     role('bb', '看反馈', { reads_external: true }),
     role('cc', '写文案', { notifiable: false }),
     role('dd', '改页面', { notice: 'http_404' }),
+    // 名字恰好叫 owner 的 bot：转它的话要和使用者自己的话分得清。
+    role('owner', '记账'),
   ])
   const settings = new Map<string, FakeSetting>()
+  const leftovers = new Map<string, string>([[W.leftover, 'index.ts']])
+  /** 断开了的 bot。 */
+  const offline = new Set<string>()
   const chats = new Map<string, FakeChat>()
   const tasks = new Map<string, FakeTask>()
   /** 重发号 → 第一次的结果。 */
@@ -246,16 +282,16 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   // ---------- 找东西 ----------
 
   /** 到期没回的先记成 `expired`：不管清扫跑没跑，读到的都一样。 */
-  const sweep = () => {
+  const sweep = (at = now) => {
     for (const chat of chats.values())
       for (const t of chat.turns)
-        if (t.state === 'claimed' && t.due_at !== null && Date.parse(t.due_at) <= now) {
+        if (t.state === 'claimed' && t.due_at !== null && Date.parse(t.due_at) <= at) {
           close(chat, t, 'expired')
           t.reason = `取走 ${CHAT_CLAIM_MINUTES} 分钟了还没回`
         }
   }
-  const findTurn = (turn_id: string): { chat: FakeChat; turn: FakeTurn } | null => {
-    sweep()
+  const findTurn = (turn_id: string, at = now): { chat: FakeChat; turn: FakeTurn } | null => {
+    sweep(at)
     for (const chat of chats.values()) {
       const turn = chat.turns.find((t) => t.turn_id === turn_id)
       if (turn) return { chat, turn }
@@ -264,6 +300,17 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   }
   const msg = (chat: FakeChat, n: number) => chat.messages[n - 1] as FakeMessage
   const textsOf = (chat: FakeChat, msgs: number[]) => msgs.map((n) => msg(chat, n).text)
+  /** 转来的资料跟着那句话走：这一轮有哪几句，就给那几句带的。 */
+  const refsOf = (chat: FakeChat, msgs: number[]) =>
+    mergeMsgs(...msgs.map((n) => msg(chat, n).refs))
+  /** 这句话此刻在哪一轮。 */
+  const latestTurn = (chat: FakeChat, n: number): FakeTurn | undefined =>
+    chat.turns
+      .filter((t) => t.joined.has(n))
+      .sort((a, b) => (a.joined.get(n) as number) - (b.joined.get(n) as number))
+      .at(-1)
+  const openTurns = (chat: FakeChat, role: string) =>
+    chat.turns.filter((t) => t.role === role && t.state !== 'ended')
   const tasksOf = (chat_id: string) => [...tasks.values()].filter((t) => t.chat === chat_id)
 
   // ---------- 轮次 ----------
@@ -273,66 +320,65 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     turn.how = how
     event(chat)
   }
-  /** 排成一轮，或并进还没被取走的那一轮。 */
+  /** 排成一轮，或并进还没被取走的那一轮；`from` 是从哪一轮重新排过来的。 */
   const enqueue = (
     chat: FakeChat,
     to: string,
     msgs: number[],
-    refs: number[],
-    from: FakeTurn['from'] = null,
+    from: ChatRequeue | null = null,
   ): FakeTurn => {
     const who = roles.get(to) as FakeRole
     const wait_seq = event(chat)
     chat.last_to = to
-    const open = chat.turns.find((t) => t.role === to && t.state === 'waiting')
-    if (open) {
-      open.msgs.push(...msgs)
-      open.refs.push(...refs)
-      return open
-    }
     const isEntry = usableEntry(chat.workspace)?.role === to
-    // 总入口还没回又说了话：并进同一轮，当前领取作废，算新的一次等待（D7）。
-    const busy = chat.turns.find((t) => t.role === to && t.state === 'claimed')
     const notice = who.notifiable ? who.notice : null
-    if (isEntry && busy) {
-      busy.msgs.push(...msgs)
-      busy.refs.push(...refs)
+    let turn = openTurns(chat, to).find((t) => t.state === 'waiting')
+    // 总入口还没回又说了话：并进同一轮，当前领取作废，算新的一次等待（D7）。
+    const busy = isEntry ? openTurns(chat, to).find((t) => t.state === 'claimed' && t.entry) : null
+    if (!turn && busy) {
       Object.assign(busy, {
         state: 'waiting',
         claim_id: null,
         claimed_seq: null,
         claimed_at: null,
         due_at: null,
+        credential: null,
         since: now,
         wait_seq,
         notice,
       })
-      return busy
+      turn = busy
     }
-    const turn: FakeTurn = {
-      turn_id: id('q'),
-      chat_id: chat.chat_id,
-      workspace: chat.workspace,
-      role: to,
-      state: 'waiting',
-      msgs: [...msgs],
-      refs: [...refs],
-      claim_id: null,
-      claimed_seq: null,
-      claimed_at: null,
-      due_at: null,
-      how: null,
-      wait_seq,
-      entry: isEntry,
-      since: now,
-      notice,
-      reason: null,
-      reply: null,
-      from,
-      done: [],
-      answered: null,
+    if (!turn) {
+      turn = {
+        turn_id: id('q'),
+        chat_id: chat.chat_id,
+        workspace: chat.workspace,
+        role: to,
+        state: 'waiting',
+        msgs: [],
+        claim_id: null,
+        claimed_seq: null,
+        claimed_at: null,
+        due_at: null,
+        credential: null,
+        how: null,
+        wait_seq,
+        entry: isEntry,
+        since: now,
+        notice,
+        reason: null,
+        reply: null,
+        from: [],
+        joined: new Map(),
+        done: [],
+        answered: null,
+      }
+      chat.turns.push(turn)
     }
-    chat.turns.push(turn)
+    turn.msgs = mergeMsgs(turn.msgs, msgs)
+    for (const n of msgs) turn.joined.set(n, wait_seq)
+    if (from !== null) turn.from.push({ ...from, msgs: mergeMsgs(msgs) })
     return turn
   }
   const say = (chat: FakeChat, m: Omit<FakeMessage, 'n' | 'at'>): number => {
@@ -340,24 +386,68 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     chat.messages.push({ n, at: iso(now), ...m })
     return n
   }
-  /** 这几句给这个 bot 装不装得下。 */
-  const room = (texts: string[]): Result<null> => {
-    const chars = texts.reduce((n, t) => n + codePoints(t), 0)
-    const bytes = new TextEncoder().encode(JSON.stringify(texts.map((t, i) => [i, t]))).length
-    if (texts.length > CHAT_MSGS_MAX)
-      return no('chat_full', `一次最多 ${CHAT_MSGS_MAX} 句，等它回了再接着说`, { chars_left: 0 })
-    if (chars <= CHAT_OPEN_CHARS_MAX && bytes <= CHAT_OPEN_BYTES_MAX) return ok(null)
-    const before = texts.slice(0, -1).reduce((n, t) => n + codePoints(t), 0)
-    const left = Math.max(0, CHAT_OPEN_CHARS_MAX - before)
-    return no('chat_full', `太长了，还能写 ${left} 个字`, { chars_left: left })
+  /**
+   * 再排进这几句，它没回的话合起来装不装得下：取走了没回的、等着的、总入口挂着的都算，用真的编号。
+   * 所有要排队的地方都先问它，放不下就什么都不改。`text` 是这次新写的一句。
+   */
+  const room = (
+    chat: FakeChat | undefined,
+    workspace: string,
+    to: string,
+    more: number[],
+    text?: string,
+  ): Result<null> => {
+    const held = usableEntry(workspace)?.role === to ? (chat?.held ?? []) : []
+    const msgs = chat
+      ? mergeMsgs(...openTurns(chat, to).map((t) => t.msgs), held, more)
+      : ([] as number[])
+    const said = msgs.map((n): [number, string] => [n, msg(chat as FakeChat, n).text])
+    if (text !== undefined) said.push([(chat?.messages.length ?? 0) + 1, text])
+    const r = chatRoom(said)
+    if (r.ok) return ok(null)
+    const why =
+      text === undefined
+        ? '它手上没回的话已经很多，放不下这几句，等它回了再来'
+        : said.length > CHAT_MSGS_MAX
+          ? `一次最多 ${CHAT_MSGS_MAX} 句，等它回了再接着说`
+          : `太长了，这句最多还能写 ${r.chars} 个字`
+    return no('chat_full', why, r.left)
   }
   const recipient = (workspace: string, to: string): Result<FakeRole> => {
     const r = roles.get(to)
     return r?.workspaces.includes(workspace) ? ok(r) : bad('它不能进这个项目，请换一个')
   }
+  /** 能不能把这样的任务交给它：和真的建单用同一个核对。 */
+  const assignable = (
+    workspace: string,
+    to: string,
+    task: { readonly?: boolean; external?: boolean } = {},
+  ): Result<null> => {
+    const r = roles.get(to) as FakeRole
+    const code = checkAssignee(
+      {
+        id: r.id,
+        kind: 'automated',
+        workspaces: r.workspaces,
+        can: r.can,
+        reads_external: r.reads_external,
+      },
+      { workspace, readonly: task.readonly === true, external: task.external === true },
+    )
+    return code === null ? ok(null) : no(code, ASSIGNEE_FIX[code])
+  }
 
   // ---------- 任务 ----------
 
+  /** 每句当时在哪一轮；几句来自不同的轮就有几条。 */
+  const sourcesOf = (chat: FakeChat, msgs: number[]): ChatCard['from'] => {
+    const by = new Map<string, number[]>()
+    for (const n of mergeMsgs(msgs)) {
+      const turn_id = (latestTurn(chat, n) as FakeTurn).turn_id
+      by.set(turn_id, [...(by.get(turn_id) ?? []), n])
+    }
+    return [...by].map(([turn_id, from]) => ({ turn_id, msgs: from }))
+  }
   const newTask = (i: {
     workspace: string
     goal: string
@@ -366,17 +456,14 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     by: string
     basis: TaskBasis
     chat: string | null
-    turn_id: string
-    msgs: number[]
+    msgs?: number[]
     readonly?: boolean
+    provenance?: Provenance
     sign_off?: boolean
     deliverable: string
   }): FakeTask => {
     const task_id = `t-${hex(++serial)}`
-    const view: TaskView = {
-      id: task_id,
-      workspace: i.workspace,
-      status: 'queued',
+    const created = eventPayloads['task.created'].parse({
       contract: {
         kind: 'delivery',
         goal: i.goal,
@@ -385,10 +472,19 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         deliverable: i.deliverable,
         assignee: i.assignee,
         ...(i.title === undefined ? {} : { title: i.title }),
-        ...(i.readonly ? { readonly: true } : {}),
         ...(i.sign_off ? { owner_sign_off: true } : {}),
-      } as TaskView['contract'],
-      deliverable: { ...PINNED_GENERAL, name: i.deliverable } as unknown as TaskView['deliverable'],
+      },
+      deliverable: { ...PINNED_GENERAL, name: i.deliverable },
+      basis: i.basis,
+      ...(i.readonly ? { readonly: true } : {}),
+      ...(i.provenance ? { provenance: i.provenance } : {}),
+    })
+    const view: TaskView = {
+      id: task_id,
+      workspace: i.workspace,
+      status: 'queued',
+      contract: created.contract,
+      deliverable: created.deliverable as TaskView['deliverable'],
       assignee: i.assignee,
       claim: null,
       created_at: iso(now),
@@ -400,11 +496,13 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       basis: i.basis,
       last_claimant: null,
     }
+    const chat = i.chat === null ? undefined : chats.get(i.chat)
     const task: FakeTask = {
       view,
+      created,
       chat: i.chat,
-      turn_id: i.turn_id,
-      msgs: i.msgs,
+      from: chat ? sourcesOf(chat, i.msgs ?? []) : [],
+      rev: 1,
       approvals: [],
       concerns: [],
       notes: [],
@@ -413,7 +511,6 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       changed: ++seq,
     }
     tasks.set(task_id, task)
-    const chat = i.chat === null ? undefined : chats.get(i.chat)
     if (chat) chat.seen = seq
     return task
   }
@@ -422,6 +519,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   }
   const startTask = (t: FakeTask, role: string): string => {
     const claim_id = id('c')
+    // 等点头时换会话：换新编号，任务仍在等。
+    const waits = t.view.status === 'blocked'
     const claim: ClaimView = {
       claim_id,
       task_id: t.view.id,
@@ -429,22 +528,30 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       credential: { id: 'tok_000000000001', role_id: role, kind: 'automated', delegate: false },
       assigned_by: null,
       due_at: iso(now + 60 * MINUTE),
-      paused_at: null,
+      paused_at: waits ? iso(now) : null,
       claimed_at: iso(now),
       state: 'active',
       ended_at: null,
       end_reason: null,
     }
     for (const n of t.notes) n.seen = true
-    touch(t, { status: 'running', claim, started_at: iso(now), last_claimant: claim.claimant })
+    touch(t, {
+      ...(waits ? {} : { status: 'running' }),
+      claim,
+      started_at: iso(now),
+      last_claimant: claim.claimant,
+    })
     return claim_id
+  }
+  const isOpen = (a: Approval) => a.state === 'waiting' || a.state === 'agreed'
+  /** 在等的和同意了还没用的从此不算：发生过就不再恢复。 */
+  const voidOpen = (t: FakeTask, why: ApprovalVoid) => {
+    for (const a of t.approvals) if (isOpen(a)) Object.assign(a, { state: 'void', why })
   }
   const endTask = (t: FakeTask, status: 'done' | 'failed' | 'cancelled') => {
     t.changed = ++seq
     t.block_seq = null
-    for (const a of t.approvals)
-      if (status !== 'done' && (a.state === 'waiting' || a.state === 'agreed'))
-        Object.assign(a, { state: 'void', why: status })
+    if (status !== 'done') voidOpen(t, status)
     touch(t, { status, claim: null, blocked: null, finished_at: iso(now) })
   }
   const heldBy = (role: string) =>
@@ -453,14 +560,64 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     ).length
 
   /** 补话先不收的原因；能收是 null。 */
-  const noteRefusal = (t: FakeTask): string | null => {
+  const noteRefusal = (t: Pick<FakeTask, 'notes'> & { view: Pick<TaskView, 'status'> }) => {
     if (isTerminalStatus(t.view.status)) return '已经结束了。要接着做请另派一张'
     if (t.view.status === 'verifying') return '已经交了。要改请退回并写一句，或另派一张'
-    const unread = t.notes.filter((n) => !n.seen)
-    const full =
-      unread.length >= NOTES_UNREAD_MAX ||
-      unread.reduce((n, x) => n + codePoints(x.text), 0) >= NOTES_UNREAD_CHARS_MAX
-    return full ? '它还没看到前面补的话，等它取走再补' : null
+    return noteCharsLeft(unreadOf(t.notes)) === 0 ? '它还没看到前面补的话，等它取走再补' : null
+  }
+  const unreadOf = (notes: FakeTask['notes']) => notes.filter((n) => !n.seen).map((n) => n.text)
+  /** 点头那一段最少要占的，连同没看过的补话，一起放进这张任务的说明还剩多少字节。 */
+  const briefLeft = (t: FakeTask, asked: readonly Approval[], unread: string[]): number => {
+    const approval = layoutBriefApproval(
+      asked.map((a) => ({
+        approval_id: a.approval_id,
+        state: a.state,
+        ...(a.state === 'void' ? { why: a.why } : {}),
+        action: a.action,
+        target: a.target,
+        detail: a.detail,
+        ...(a.note === null ? {} : { note: a.note }),
+      })),
+      0,
+    )
+    const read = t.notes.filter((n) => n.seen).length
+    const { goal, context } = t.created.contract
+    return briefExtraLeft(
+      {
+        id: t.view.id,
+        workspace: t.view.workspace,
+        contract: { goal, ...(context === undefined ? {} : { context }) },
+        readonly: t.created.readonly === true,
+        knowledge: {},
+      },
+      {
+        ...(approval === null ? {} : { approval }),
+        ...(unread.length + read === 0
+          ? {}
+          : { notes: { ...(unread.length > 0 ? { unread } : {}), ...(read > 0 ? { read } : {}) } }),
+      },
+    )
+  }
+  /** 再补这一句放不放得下：条数、字数和任务说明的字节，碰到哪个就按哪个写还能写多少。 */
+  const noteFits = (t: FakeTask, notes: FakeTask['notes'], text: string): Result<null> => {
+    const unread = unreadOf(notes)
+    // 补了话，同意了还没用的就不算了。
+    const asked = t.approvals.map((a) =>
+      a.state === 'agreed' ? ({ ...a, state: 'void', why: 'note' } as const) : a,
+    )
+    const left = (last: string) => briefLeft(t, asked, [...unread, last])
+    const chars = noteCharsLeft(unread)
+    const over = codePoints(text) > chars
+    const kept = over ? Array.from(text).slice(0, chars).join('') : text
+    if (chars === 0)
+      return no('note_refused', '它还没看到前面补的话，等它取走再补', { chars_left: 0 })
+    if (left(kept) < 0)
+      return no('note_refused', '太长了，任务说明里放不下，请写短一点', {
+        bytes_left: Math.max(0, left('')),
+      })
+    return over
+      ? no('note_refused', `太长了，还能写 ${chars} 个字`, { chars_left: chars })
+      : ok(null)
   }
   /** 补话之后，同意了还没用的不再算数（D11）。 */
   const addNote = (t: FakeTask, text: string, key: string, from: 'owner' | 'entry') => {
@@ -470,6 +627,34 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       if (a.state === 'agreed') Object.assign(a, { state: 'void', why: 'note' })
     touch(t, {})
     return note_id
+  }
+  /** 交结果时怎么对（D12 的表）；`acts` 只有约定写了才有，这里的约定都没写。 */
+  const verdictOf = (t: FakeTask, did: Did[] | undefined): ActsVerdict => {
+    if (did === undefined)
+      return t.approvals.some((a) => a.asked_in === t.rev)
+        ? { kind: 'invalid', message: '这一版问过点头：请写明做了哪几件，没做就交空列表' }
+        : { kind: 'none' }
+    const concerns: ActsConcern[] = []
+    const named = new Set<string>()
+    for (const d of did) {
+      if (!('approval_id' in d)) {
+        concerns.push({ why: 'unasked', thing: d })
+        continue
+      }
+      const a = t.approvals.find((x) => x.approval_id === d.approval_id)
+      if (!a || a.state === 'waiting') return { kind: 'invalid', message: '没有这个点头编号' }
+      named.add(a.approval_id)
+      const thing = { action: a.action, target: a.target, detail: a.detail }
+      if (a.state === 'declined') concerns.push({ why: 'declined', thing })
+      if (a.state === 'void') concerns.push({ why: 'void', thing, void: a.why })
+      // 用掉的只能是上一版交过、又被退回的。
+      if (a.state === 'used') concerns.push({ why: 'void', thing, void: 'returned' })
+    }
+    for (const { approval_id, state, action, target, detail } of t.approvals)
+      if (state === 'agreed' && !named.has(approval_id))
+        concerns.push({ why: 'unreported', thing: { action, target, detail } })
+    if (did.length === 0) concerns.push({ why: 'empty' })
+    return concerns.length > 0 ? { kind: 'owner', concerns } : { kind: 'clear' }
   }
 
   // ---------- 总入口 ----------
@@ -535,7 +720,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     if (s?.role !== who) return notEntry()
     const chat = chats.get(turn.chat_id) as FakeChat
     const problems: RouteRejected['problems'] = []
-    const wrong = (action: number | null, message: string) => problems.push({ action, message })
+    const wrong = (action: number | null, message: string, left?: RoomLeft) =>
+      problems.push({ action, message, ...(left === undefined ? {} : { left }) })
     const used = new Set(actions.flatMap((a) => a.msgs))
     const foreign = [...used].filter((n) => !turn.msgs.includes(n))
     if (foreign.length > 0) wrong(null, `第 ${foreign.join('、')} 句不在这一轮里`)
@@ -545,24 +731,46 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const mine = tasksOf(turn.chat_id).filter(
       (t) => t.view.basis?.kind === 'chat' && t.view.basis.via === 'entry',
     )
-    actions.forEach((a, i) => {
-      if (a.op === 'dispatch' && !names.includes(a.to)) wrong(i + 1, `不能派给 ${a.to}`)
-      if (a.op === 'attach' || a.op === 'stop') {
-        const t = mine.find((x) => x.view.id === a.task)
-        if (!t) wrong(i + 1, `${a.task} 不是你在这个对话里派出去的`)
-        else if (
-          t.changed > (turn.claimed_seq ?? 0) ||
-          isTerminalStatus(t.view.status) ||
-          t.view.status === 'verifying'
-        )
-          wrong(i + 1, `${a.task} 刚才变了，请带着编号重领一次再决定`)
-        else if (a.op === 'attach' && noteRefusal(t) !== null)
-          wrong(i + 1, noteRefusal(t) as string)
+    // 不在这一轮里的上面已经写明，往下只拿这一轮的话试。
+    const own = (a: EntryAction) => a.msgs.filter((n) => turn.msgs.includes(n))
+    /** 按次序试到这一步时，这几张任务是什么样。 */
+    const sim = new Map(
+      mine.map((t) => [t.view.id, { t, status: t.view.status, notes: [...t.notes] }]),
+    )
+    const tryAction = (a: EntryAction): Result<null> => {
+      if (a.op === 'dispatch')
+        return names.includes(a.to)
+          ? assignable(turn.workspace, a.to, { readonly: a.readonly === true })
+          : bad(`不能派给 ${a.to}`)
+      if (a.op !== 'attach' && a.op !== 'stop') return ok(null)
+      const now1 = sim.get(a.task)
+      if (!now1) return bad(`${a.task} 不是你在这个对话里派出去的`)
+      const { t } = now1
+      if (isTerminalStatus(now1.status) && !isTerminalStatus(t.view.status))
+        return bad(`${a.task} 前面已经写了停掉，不能再动它`)
+      if (
+        t.changed > (turn.claimed_seq ?? 0) ||
+        isTerminalStatus(now1.status) ||
+        now1.status === 'verifying'
+      )
+        return bad(`${a.task} 刚才变了，请带着编号重领一次再决定`)
+      if (a.op === 'stop') {
+        now1.status = 'cancelled'
+        return ok(null)
       }
+      const text = wholeText(chat, own(a))
+      const fits = noteFits(t, now1.notes, text)
+      if (fits.ok)
+        now1.notes.push({ note_id: '', text, at: '', from: 'entry', seen: false, key: '' })
+      return fits
+    }
+    actions.forEach((a, i) => {
+      const r = tryAction(a)
+      if (!r.ok) wrong(i + 1, r.error.message, r.error.details as RoomLeft | undefined)
     })
     const asked = actions.find((a) => a.op === 'ask')
     if (asked) {
-      const chars = textsOf(chat, asked.msgs).reduce((n, t) => n + codePoints(t), 0)
+      const chars = textsOf(chat, own(asked)).reduce((n, t) => n + codePoints(t), 0)
       if (asked.msgs.length > ENTRY_HELD_MSGS_MAX || chars > ENTRY_HELD_CHARS_MAX)
         wrong(actions.indexOf(asked) + 1, '问回来的太多了，请先把能处理的派掉或回掉')
     }
@@ -575,7 +783,10 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         { problems },
       )
     const dispatches = actions.filter((a) => a.op === 'dispatch')
-    if (today(turn.workspace).chat + dispatches.length > ENTRY_DAILY_CHAT_MAX)
+    if (
+      dispatches.length > 0 &&
+      today(turn.workspace).chat + dispatches.length > ENTRY_DAILY_CHAT_MAX
+    )
       return no('dispatch_limit', '今天派的已经到数了，请使用者直接派')
     return ok({
       events: [],
@@ -613,7 +824,6 @@ export function createChatFake(o: ChatFakeOptions = {}) {
                 by: roleActor(who),
                 basis: { kind: 'chat', ...basis, via: 'entry' },
                 chat: chat.chat_id,
-                turn_id: turn.turn_id,
                 msgs,
                 readonly: a.readonly === true,
                 sign_off: a.sign_off === true,
@@ -641,6 +851,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
 
   const entry: EntryService = {
     setting: async (workspace) => settingOf(workspace),
+    leftover: async (workspace) => leftovers.get(workspace) ?? null,
     async save(workspace, i) {
       if (i.role === null) {
         settings.delete(workspace)
@@ -658,6 +869,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       if (i.can_send_to?.some((r) => !roles.get(r)?.workspaces.includes(workspace)))
         return bad('名单里有不能进这个项目的 bot')
       settings.set(workspace, s)
+      leftovers.delete(workspace)
       return ok(settingOf(workspace))
     },
     async pack(turn, base) {
@@ -684,7 +896,9 @@ export function createChatFake(o: ChatFakeOptions = {}) {
                 t.view.id,
                 t.view.assignee as string,
                 stageWords(t),
-                [...(titleOf(t) ?? '')].slice(0, ENTRY_TITLE_MAX).join(''),
+                [...(t.created.provenance ? CHAT_EXTERNAL_HIDDEN : (titleOf(t) ?? ''))]
+                  .slice(0, ENTRY_TITLE_MAX)
+                  .join(''),
               ]),
             }
           : {}),
@@ -703,10 +917,13 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       if (s?.role !== caller.principal.id) return notEntry()
       if (!canSendTo(workspace, s).some((r) => r.id === assignee))
         return bad(`不能派给 ${assignee}`)
-      if (today(workspace).relayed >= ENTRY_DAILY_RELAYED_MAX)
-        return no('dispatch_limit', '今天在别处交代的已经到数了，请使用者直接派')
-      return ok({ deliverable: s.deliverable })
+      const fits = assignable(workspace, assignee)
+      return fits.ok ? ok({ deliverable: s.deliverable }) : fits
     },
+    quotaLeft: (workspace) =>
+      today(workspace).relayed >= ENTRY_DAILY_RELAYED_MAX
+        ? no('dispatch_limit', '今天在别处交代的已经到数了，请使用者直接派')
+        : ok(null),
   }
   const titleOf = (t: FakeTask) => (t.view.contract as { title?: string }).title
   const stageOf = (t: FakeTask) => taskStage(t.view, {})
@@ -719,83 +936,116 @@ export function createChatFake(o: ChatFakeOptions = {}) {
 
   /** 它看得到的：取走过的那几轮，里面它写的和转给它的（D5）。从旧到新，一轮一组。 */
   const linesOf = (chat: FakeChat, turn: FakeTurn, reads: boolean) => {
-    const shown = (m: FakeMessage) => (m.external && !reads ? CHAT_EXTERNAL_HIDDEN : m.text)
+    const line = <W extends string>(n: number, who: W): [W, string] | [W, string, 'external'] => {
+      const m = msg(chat, n)
+      if (!m.external) return [who, m.text]
+      return [who, reads ? m.text : CHAT_EXTERNAL_HIDDEN, 'external']
+    }
+    const answers = turn.done
+      .flatMap((d) => (d.reply === undefined ? [] : [d.reply]))
+      .concat(turn.reply === null ? [] : [turn.reply])
     return {
-      material: turn.refs.map((n): NonNullable<ChatPack['material']>[number] => {
-        const m = msg(chat, n)
-        const who = m.from === 'owner' ? 'owner' : m.from.role === turn.role ? 'me' : m.from.role
-        return m.external ? [who, shown(m), 'external'] : [who, shown(m)]
+      material: refsOf(chat, turn.msgs).map((n): ChatMaterialLine => {
+        const { from } = msg(chat, n)
+        if (from === 'owner') return line(n, 'owner')
+        return from.role === turn.role ? line(n, 'me') : line(n, `role:${from.role}` as const)
       }),
-      said: turn.msgs.map((n): [number, 'owner' | 'me', string] => [
-        n,
-        'owner',
-        shown(msg(chat, n)),
-      ]),
-      answers: turn.done
-        .flatMap((d) => (d.reply === undefined ? [] : [d.reply]))
-        .concat(turn.reply === null ? [] : [turn.reply])
-        .map((n): [number, 'owner' | 'me', string] => [n, 'me', shown(msg(chat, n))]),
+      before: [
+        ...turn.msgs.map((n): [number, ChatLine] => [n, line(n, 'owner')]),
+        ...answers.map((n): [number, ChatLine] => [n, line(n, 'me')]),
+      ],
     }
   }
   /** 这个 bot 取走过、已经结束的几轮，不含这一轮。 */
   const pastOf = (chat: FakeChat, turn: FakeTurn) =>
     chat.turns.filter((t) => t !== turn && t.role === turn.role && t.claimed_seq !== null)
 
-  const packOf = (chat: FakeChat, turn: FakeTurn, seen?: string): ChatPack => {
+  const packOf = (
+    chat: FakeChat,
+    turn: FakeTurn,
+    caller: RoleCaller,
+    claim_id: string,
+    seen: string | undefined,
+  ): ChatPack => {
     const reads = roles.get(turn.role)?.reads_external === true
-    const m = seen === undefined ? null : /^(h-[0-9a-f]{16}):(\d+)$/.exec(seen)
-    const known = m?.[1] === chat.chat_id ? Number(m[2]) : 0
+    // 给别的角色、别的凭据的不算数，照常给前文。
+    const mine = chat.receipts.some(
+      (r) => r.seen === seen && r.role === turn.role && r.credential === caller.credential.id,
+    )
+    const known = mine ? Number(seen?.split(':')[1]) : 0
     const past = pastOf(chat, turn)
     const items = past
       .slice(-CHAT_BEFORE_TURNS_MAX)
-      .flatMap((t) => {
-        const l = linesOf(chat, t, reads)
-        return [...l.said, ...l.answers]
-      })
+      .flatMap((t) => linesOf(chat, t, reads).before)
       .filter(([n]) => n > known && !turn.msgs.includes(n))
     const kept: typeof items = []
     let chars = 0
-    for (const line of items.toReversed()) {
-      chars += codePoints(line[2])
+    for (const item of items.toReversed()) {
+      chars += codePoints(item[1][1])
       if (kept.length === CHAT_BEFORE_ITEMS_MAX || chars > CHAT_BEFORE_CHARS_MAX) break
-      kept.unshift(line)
+      kept.unshift(item)
     }
     const more = kept.length < items.length || past.length > CHAT_BEFORE_TURNS_MAX
     const { material } = linesOf(chat, turn, reads)
     return {
       kind: 'chat',
       id: turn.turn_id,
-      claim_id: turn.claim_id as string,
+      claim_id,
       project: chat.workspace,
       owner: turn.msgs.map((n) => [n, msg(chat, n).text]),
-      ...(kept.length > 0 ? { before: kept.map(([, who, text]) => [who, text]) } : {}),
+      ...(kept.length > 0 ? { before: kept.map(([, line]) => line) } : {}),
       ...(more && known === 0 ? { more: CHAT_BEFORE_MORE } : {}),
       ...(material.length > 0 ? { material } : {}),
     }
   }
-  const take = (chat: FakeChat, turn: FakeTurn) => {
-    turn.claimed_seq = event(chat)
-    turn.state = 'claimed'
-    turn.claim_id = id('c')
-    turn.claimed_at = now
-    turn.due_at = iso(now + CHAT_CLAIM_MINUTES * MINUTE)
-    turn.entry = usableEntry(chat.workspace)?.role === turn.role
+  const take = (chat: FakeChat, turn: FakeTurn, caller: RoleCaller, at: number): TurnClaim => {
+    const claim_id = id('c')
+    Object.assign(turn, {
+      claimed_seq: event(chat),
+      state: 'claimed',
+      claim_id,
+      claimed_at: at,
+      due_at: iso(at + CHAT_CLAIM_MINUTES * MINUTE),
+      credential: caller.credential.id,
+      // 总入口暂停、不合格时，照普通的一轮给（D6）。
+      entry: usableEntry(chat.workspace)?.role === turn.role,
+    } satisfies Partial<FakeTurn>)
+    return { turn_id: turn.turn_id, claim_id }
   }
+  /** 正在回的那一轮：每个角色同时只回一轮，不管有几个对话（D2）。 */
+  const answering = (role: string) =>
+    [...chats.values()]
+      .flatMap((c) => c.turns)
+      .find((t) => t.role === role && t.state === 'claimed')
   const waitingFor = (role: string) =>
     [...chats.values()]
       .flatMap((c) => c.turns)
       .filter((t) => t.role === role && t.state === 'waiting')
       .sort((a, b) => a.wait_seq - b.wait_seq)
-  /** 总入口暂停、不合格时，那一轮照普通的给不出去：它领不到新的（D6）。 */
-  const givable = (role: string) =>
-    waitingFor(role).filter((t) => {
-      const s = settings.get(t.workspace)
-      return !(s?.role === role && s.paused)
-    })
-  const deliver = async (turn: FakeTurn, seen?: string) => {
-    const chat = chats.get(turn.chat_id) as FakeChat
-    const base = packOf(chat, turn, seen)
-    return turn.entry ? entry.pack(turn, base) : ok(base)
+  const packNow = async (
+    caller: RoleCaller,
+    i: TurnClaim & { seen?: string | undefined },
+  ): Promise<Result<ChatClaimData>> => {
+    /** 还是这一次、还是这份凭据领的，它也还能进这个项目。 */
+    const mine = (): Result<{ chat: FakeChat; turn: FakeTurn }> => {
+      const hit = findTurn(i.turn_id)
+      if (hit?.turn.role !== caller.principal.id) return gone()
+      const { chat, turn } = hit
+      return turn.state === 'claimed' &&
+        turn.claim_id === i.claim_id &&
+        turn.credential === caller.credential.id &&
+        !offline.has(turn.role) &&
+        roles.get(turn.role)?.workspaces.includes(chat.workspace)
+        ? ok(hit)
+        : inactive()
+    }
+    const before = mine()
+    if (!before.ok) return before
+    const { chat, turn } = before.data
+    const base = packOf(chat, turn, caller, i.claim_id, i.seen)
+    const pack = turn.entry ? await entry.pack(turn, base) : await Promise.resolve(ok(base))
+    const after = mine()
+    return after.ok ? pack : after
   }
 
   const answer = (
@@ -806,11 +1056,15 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   ): Result<Omit<ChatReportData, 'more'>> => {
     const me = turn.role
     const reads = roles.get(me)?.reads_external === true
-    const tainted = reads || [...turn.msgs, ...turn.refs].some((n) => msg(chat, n).external)
+    const outside = refsOf(chat, turn.msgs).filter((n) => msg(chat, n).external)
+    const tainted = reads || outside.length > 0
     const speak = (text: string) =>
       say(chat, { from: { role: me }, to: null, text, external: tainted, refs: [] })
-    const receipt = (more: object = {}) =>
-      ok({ seq: chat.seen, seen: `${chat.chat_id}:${chat.messages.length}`, ...more })
+    const receipt = (more: object = {}) => {
+      const seen = `${chat.chat_id}:${chat.messages.length}`
+      chat.receipts.push({ seen, role: me, credential: caller.credential.id })
+      return ok({ seq: chat.seen, seen, ...more })
+    }
     switch (body.status) {
       case 'reply':
         turn.reply = speak(body.summary)
@@ -822,8 +1076,16 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         close(chat, turn, 'failed')
         return receipt()
       case 'start': {
-        if (tainted && caller.principal.can.includes('task_create'))
-          return no('external_task', '这几句里有外部内容，你接不了。请使用者自己派')
+        const fits = assignable(chat.workspace, me, { readonly: tainted, external: tainted })
+        if (!fits.ok)
+          return no(
+            fits.error.code as ProtocolErrorCode,
+            '这几句里有外部内容，你接不了。请使用者自己派',
+          )
+        const from = outside.flatMap((n) => {
+          const who = msg(chat, n).from
+          return who === 'owner' ? [] : [who.role]
+        })
         const full = heldBy(me) >= (caller.principal.max_active ?? 1)
         const t = newTask({
           workspace: chat.workspace,
@@ -833,9 +1095,16 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           by: roleActor(me),
           basis: { kind: 'chat', chat_id: chat.chat_id, msgs: [...turn.msgs], via: 'self' },
           chat: chat.chat_id,
-          turn_id: turn.turn_id,
-          msgs: [...turn.msgs],
-          readonly: tainted,
+          msgs: turn.msgs,
+          ...(tainted
+            ? {
+                readonly: true,
+                provenance: {
+                  external: true,
+                  via: [...new Set([...(reads ? [me] : []), ...from])].map((r) => viaOf('role', r)),
+                },
+              }
+            : {}),
           deliverable: settings.get(chat.workspace)?.deliverable ?? 'general',
         })
         const claim_id = full ? null : startTask(t, me)
@@ -881,15 +1150,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           refs.some((n) => existing?.messages[n - 1]?.external === true)
         )
           return no('external_task', `这几句里有外部内容，${i.to} 不能读，请换一个`)
-        const isEntry = usableEntry(i.workspace)?.role === i.to
-        const open = existing?.turns.find(
-          (t) => t.role === i.to && (t.state === 'waiting' || (isEntry && t.state === 'claimed')),
-        )
-        const held = isEntry && existing ? existing.held.filter((n) => !open?.msgs.includes(n)) : []
-        const fits = room([
-          ...(existing ? textsOf(existing, [...(open?.msgs ?? []), ...held]) : []),
-          text,
-        ])
+        const fits = room(existing, i.workspace, i.to, [], text)
         if (!fits.ok) return fits
         const chat: FakeChat = existing ?? {
           chat_id: chatOf(nextChat++),
@@ -898,13 +1159,16 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           messages: [],
           turns: [],
           held: [],
+          receipts: [],
           last_to: i.to,
           last_at: now,
         }
         chats.set(chat.chat_id, chat)
         const n = say(chat, { from: 'owner', to: i.to, text, external: false, refs })
-        if (isEntry) chat.held = []
-        const turn = enqueue(chat, i.to, [...held, n], refs)
+        // 上次问回来还挂着的，和这一句一起给总入口。
+        const held = usableEntry(i.workspace)?.role === i.to ? chat.held : []
+        if (held.length > 0) chat.held = []
+        const turn = enqueue(chat, i.to, [...held, n])
         return ok({ chat_id: chat.chat_id, turn_id: turn.turn_id, n })
       })
     },
@@ -917,13 +1181,12 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         const to = recipient(chat.workspace, i.to)
         if (!to.ok) return to
         if (i.to === turn.role) return bad('本来就是发给它的')
-        if (!to.data.reads_external && turn.refs.some((n) => msg(chat, n).external))
+        if (!to.data.reads_external && refsOf(chat, turn.msgs).some((n) => msg(chat, n).external))
           return no('external_task', `转的话里有外部内容，${i.to} 不能读，请换一个`)
-        const open = chat.turns.find((t) => t.role === i.to && t.state === 'waiting')
-        const fits = room(textsOf(chat, [...(open?.msgs ?? []), ...turn.msgs]))
+        const fits = room(chat, chat.workspace, i.to, turn.msgs)
         if (!fits.ok) return fits
         close(chat, turn, 'moved')
-        const next = enqueue(chat, i.to, turn.msgs, turn.refs, {
+        const next = enqueue(chat, i.to, turn.msgs, {
           turn_id: turn.turn_id,
           why: 'moved',
         })
@@ -939,7 +1202,12 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         if (turn.how !== 'failed' && turn.how !== 'expired') return bad('这几句不用再问')
         const to = recipient(chat.workspace, turn.role)
         if (!to.ok) return to
-        const next = enqueue(chat, turn.role, turn.msgs, turn.refs, {
+        // 只问还停在这一轮的；已经重新问过、又没回成的，要在新的那一轮上点。
+        const msgs = turn.msgs.filter((n) => latestTurn(chat, n) === turn)
+        if (msgs.length === 0) return bad('这几句已经重新问过了，请看下面新的那一次')
+        const fits = room(chat, chat.workspace, turn.role, msgs)
+        if (!fits.ok) return fits
+        const next = enqueue(chat, turn.role, msgs, {
           turn_id: turn.turn_id,
           why: 'again',
         })
@@ -961,11 +1229,13 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         const chat = chats.get(i.chat_id)
         if (!chat) return gone()
         if (!checkSeen(chat, i.seen)) return stale()
-        const msgs = [...new Set(i.msgs)].sort((a, b) => a - b)
+        const msgs = mergeMsgs(i.msgs)
         if (msgs.length === 0 || msgs.some((n) => chat.messages[n - 1]?.from !== 'owner'))
           return bad('只能选你自己说的话')
         const to = recipient(chat.workspace, i.to)
         if (!to.ok) return to
+        const fits = assignable(chat.workspace, i.to)
+        if (!fits.ok) return fits
         const open = chat.turns.filter(
           (t) => t.state !== 'ended' && t.msgs.some((n) => msgs.includes(n)),
         )
@@ -976,25 +1246,25 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           by: 'user',
           basis: { kind: 'chat', chat_id: chat.chat_id, msgs, via: 'owner' },
           chat: chat.chat_id,
-          turn_id: chat.turns.findLast((x) => x.msgs.some((n) => msgs.includes(n)))
-            ?.turn_id as string,
           msgs,
           deliverable: settings.get(chat.workspace)?.deliverable ?? 'general',
         })
-        let rest: string | null = null
-        for (const turn of open) {
-          const picked = turn.msgs.filter((n) => msgs.includes(n))
-          const others = turn.msgs.filter((n) => !msgs.includes(n))
-          turn.done = [{ op: 'task', msgs: picked, task: t.view.id }]
+        // 剩下的本来就在它没回的那些话里，只会变少，一定装得下。
+        const left = open.map((turn) => {
+          turn.done = [
+            { op: 'task', msgs: turn.msgs.filter((n) => msgs.includes(n)), task: t.view.id },
+          ]
           close(chat, turn, 'tasked')
+          return { turn, others: turn.msgs.filter((n) => !msgs.includes(n)) }
+        })
+        const rest = new Set<string>()
+        for (const { turn, others } of left)
           if (others.length > 0)
-            rest = enqueue(chat, turn.role, others, turn.refs, {
-              turn_id: turn.turn_id,
-              why: 'rest',
-            }).turn_id
-        }
+            rest.add(
+              enqueue(chat, turn.role, others, { turn_id: turn.turn_id, why: 'rest' }).turn_id,
+            )
         chat.held = chat.held.filter((n) => !msgs.includes(n))
-        return ok({ task_id: t.view.id, rest })
+        return ok({ task_id: t.view.id, rest: [...rest] })
       })
     },
     remove(chat_id) {
@@ -1025,11 +1295,11 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const chat = chats.get(chat_id)
       if (!chat) return gone()
       const turnOf = (m: FakeMessage) =>
-        chat.turns.findLast((t) =>
-          m.from === 'owner'
-            ? t.msgs.includes(m.n)
-            : t.reply === m.n || t.done.some((d) => d.reply === m.n),
-        ) as FakeTurn
+        (m.from === 'owner'
+          ? latestTurn(chat, m.n)
+          : chat.turns.findLast(
+              (t) => t.reply === m.n || t.done.some((d) => d.reply === m.n),
+            )) as FakeTurn
       return ok({
         chat_id,
         workspace: chat.workspace,
@@ -1071,7 +1341,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
                   : { state: 'failed', result: t.notice, reason: wakeResultPhrase(t.notice) },
             reason: t.reason,
             reply: t.reply,
-            from_turn: t.from,
+            from: structuredClone(t.from),
             done: t.done,
           }
         }),
@@ -1082,6 +1352,12 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const chat = chat_id === undefined ? undefined : chats.get(chat_id)
       if (chat_id !== undefined && chat?.workspace !== workspace) return gone()
       const usable = usableEntry(workspace)
+      // 暂停、不合格的总入口不当默认：换成这个对话里上次用的别的 bot。
+      const stopped = usable === null ? settings.get(workspace)?.role : undefined
+      const last =
+        chat?.last_to !== stopped
+          ? chat?.last_to
+          : chat?.turns.findLast((t) => t.role !== stopped)?.role
       return ok({
         recipients: [...roles.values()]
           .filter((r) => r.workspaces.includes(workspace))
@@ -1092,39 +1368,32 @@ export function createChatFake(o: ChatFakeOptions = {}) {
             notifiable: r.notifiable,
             reads_external: r.reads_external,
           })),
-        default_to: chat?.last_to ?? usable?.role ?? null,
+        default_to: last ?? usable?.role ?? null,
         entry: settingOf(workspace),
       })
     },
-    claimNext(caller) {
-      sweep()
+    claimNext(caller, at) {
+      sweep(at)
       const me = caller.principal.id
-      // 每个角色同时只回一轮；正在回的那一轮不给第二份会话（D2）。
-      if (
-        [...chats.values()].some((c) => c.turns.some((t) => t.role === me && t.state === 'claimed'))
-      )
-        return null
-      const turn = givable(me)[0]
+      // 正在回的那一轮不给第二份会话（D2）。
+      if (offline.has(me) || answering(me)) return null
+      const turn = waitingFor(me)[0]
       if (!turn) return null
-      take(chats.get(turn.chat_id) as FakeChat, turn)
-      return ok({ turn_id: turn.turn_id })
+      return ok(take(chats.get(turn.chat_id) as FakeChat, turn, caller, at))
     },
-    async pack(caller, turn_id, seen) {
-      const hit = findTurn(turn_id)
-      if (hit?.turn.role !== caller.principal.id) return gone()
-      return hit.turn.state === 'claimed' ? deliver(hit.turn, seen) : inactive()
-    },
-    async claim(caller, turn_id, seen) {
-      const hit = findTurn(turn_id)
+    pack: packNow,
+    async claim(caller, { turn_id, at, seen }) {
+      const hit = findTurn(turn_id, at)
       if (hit?.turn.role !== caller.principal.id) return gone()
       const { chat, turn } = hit
-      if (turn.state === 'ended') return inactive()
-      if (turn.state === 'waiting' && !givable(turn.role).includes(turn)) return notEntry()
-      take(chat, turn)
-      return deliver(turn, seen)
+      if (turn.state === 'ended' || offline.has(turn.role)) return inactive()
+      const busy = answering(turn.role)
+      if (busy && busy !== turn)
+        return no('claim_limit', `你手上还有一轮没回，先回了再领：${busy.turn_id}`)
+      return packNow(caller, { ...take(chat, turn, caller, at), seen })
     },
-    async report(caller, turn_id, body) {
-      const hit = findTurn(turn_id)
+    async report(caller, { turn_id, at, body }) {
+      const hit = findTurn(turn_id, at)
       if (hit?.turn.role !== caller.principal.id) return gone()
       const { chat, turn } = hit
       const problem = reportStatusProblem(turn_id, (body as { status?: unknown } | null)?.status)
@@ -1132,9 +1401,9 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const parsed = chatReportRequest.safeParse(body)
       if (!parsed.success) return bad(parsed.error.issues.map((x) => x.message).join('；'))
       const { claim_id, idempotency_key: key = null } = parsed.data
-      if (turn.claim_id !== claim_id) return inactive()
+      if (turn.claim_id !== claim_id || offline.has(turn.role)) return inactive()
       const more = () => {
-        const n = givable(turn.role).length
+        const n = waitingFor(turn.role).length
         return n > 0 ? { more: n } : {}
       }
       const same = JSON.stringify(parsed.data)
@@ -1143,8 +1412,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
           ? ok({ ...turn.answered.data, ...more() } as ChatReportData)
           : no('submission_conflict', '这个重发号已经用过，内容不一样；换一个新的再交')
       if (turn.state !== 'claimed') return inactive()
-      const text = 'reason' in parsed.data ? parsed.data.reason : parsed.data.summary
-      if (findHighConfidenceSecrets(text).length > 0)
+      if (chatReportTexts(parsed.data).some((t) => findHighConfidenceSecrets(t).length > 0))
         return no('secret_detected', '内容里有密钥，没有收')
       const r = answer(chat, turn, caller, parsed.data)
       if (!r.ok) return r
@@ -1157,20 +1425,25 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       if (hit?.turn.role !== caller.principal.id) return gone()
       const { chat, turn } = hit
       const reads = roles.get(turn.role)?.reads_external === true
-      const lines = pastOf(chat, turn).flatMap((t): ChatPage['before'] => {
+      type Line = { before: ChatLine } | { material: ChatMaterialLine }
+      const lines = pastOf(chat, turn).flatMap((t): Line[] => {
         const l = linesOf(chat, t, reads)
         return [
-          ...l.material,
-          ...[...l.said, ...l.answers].map(([, w, x]): [typeof w, string] => [w, x]),
+          ...l.material.map((material) => ({ material })),
+          ...l.before.map(([, before]) => ({ before })),
         ]
       })
       const end = lines.length - (part - 1) * CHAT_BEFORE_ITEMS_MAX
       const from = Math.max(0, end - CHAT_BEFORE_ITEMS_MAX)
+      const shown = lines.slice(from, Math.max(0, end))
+      const before = shown.flatMap((l) => ('before' in l ? [l.before] : []))
+      const material = shown.flatMap((l) => ('material' in l ? [l.material] : []))
       return ok({
         kind: 'chat',
         id: turn_id,
         part,
-        before: lines.slice(from, Math.max(0, end)),
+        ...(before.length > 0 ? { before } : {}),
+        ...(material.length > 0 ? { material } : {}),
         ...(from > 0 ? { next: part + 1 } : {}),
       })
     },
@@ -1179,12 +1452,14 @@ export function createChatFake(o: ChatFakeOptions = {}) {
   const cardOf = (t: FakeTask): ChatCard => ({
     task: structuredClone(t.view),
     stage: stageOf(t),
-    stage_note: null,
-    turn_id: t.turn_id,
-    msgs: [...t.msgs],
+    stage_note:
+      t.view.blocked?.reason === 'approval' && t.block_seq === null
+        ? '它已经断开，这一次不用点了。可以换人或停'
+        : taskStageNote(t.view, stageOf(t)),
+    from: structuredClone(t.from),
     block_seq: t.block_seq,
     submission: t.submission,
-    approvals: structuredClone(t.approvals),
+    approvals: t.approvals.map(({ key: _key, asked_in: _rev, ...a }) => ({ ...a })),
     concerns: structuredClone(t.concerns),
     notes: t.notes.map(({ key: _key, ...n }) => ({ ...n })),
     note_refusal: noteRefusal(t),
@@ -1203,6 +1478,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       a.state = input.decision
       a.note = input.note ?? null
       t.block_seq = null
+      // 计时还停着，等它来取。
       touch(t, { status: 'running', blocked: null })
       return ok(null)
     },
@@ -1214,21 +1490,28 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const before = t.notes.find((n) => n.key === i.key)
       if (before) return ok({ note_id: before.note_id })
       const refused = noteRefusal(t)
-      if (refused !== null) return no('note_refused', refused)
-      const parsed = noteText.safeParse(i.text)
-      if (!parsed.success) return bad('补的话没有写，或者太长了')
-      const unread = t.notes.filter((n) => !n.seen).reduce((n, x) => n + codePoints(x.text), 0)
-      if (unread + codePoints(parsed.data) > NOTES_UNREAD_CHARS_MAX)
-        return no('note_refused', `太长了，还能写 ${NOTES_UNREAD_CHARS_MAX - unread} 个字`, {
-          chars_left: NOTES_UNREAD_CHARS_MAX - unread,
-        })
+      if (refused !== null)
+        return no(
+          'note_refused',
+          refused,
+          isTerminalStatus(t.view.status) || t.view.status === 'verifying'
+            ? undefined
+            : { chars_left: 0 },
+        )
+      const text = i.text.trim()
+      if (text !== '' && findHighConfidenceSecrets(text).length > 0)
+        return no('secret_detected', '这句话里有密钥，没有补进去。请删掉再写')
+      const fits = noteFits(t, t.notes, text)
+      if (!fits.ok) return fits
+      const parsed = noteText.safeParse(text)
+      if (!parsed.success) return bad('补的话还没有写')
       return ok({ note_id: addNote(t, parsed.data, i.key, 'owner') })
     },
   }
 
   // ---------- bot 那一头 ----------
 
-  const caller = (who: string): RoleCaller => {
+  const caller = (who: string, credential = 'tok_000000000001'): RoleCaller => {
     const r = roles.get(who) as FakeRole
     return {
       kind: 'role',
@@ -1242,7 +1525,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         reads_external: r.reads_external,
         claim_minutes: 60,
       },
-      credential: { id: 'tok_000000000001', kind: 'automated', delegate: false },
+      credential: { id: credential, kind: 'automated', delegate: false },
     }
   }
   const held = (task_id: string) => {
@@ -1250,42 +1533,99 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     if (!t) throw new Error(`没有任务 ${task_id}`)
     return t
   }
+  const holder = (t: FakeTask) => parseRoleActor(t.view.claim?.claimant ?? '')
+  /** 它此刻能不能替这张任务说话。 */
+  const holding = (t: FakeTask): Result<ClaimView> =>
+    t.view.claim === null || offline.has(holder(t) ?? '')
+      ? no('claim_inactive', '这次领取已经不算数了，请停手')
+      : ok(t.view.claim)
   const bot = {
     caller,
     /** 领下一轮，返回那一包；没有等着的返回 null。 */
     async next(who: string, seen?: string) {
-      const r = chatService.claimNext(caller(who), now)
-      return r === null ? null : r.ok ? chatService.pack(caller(who), r.data.turn_id, seen) : r
+      const me = caller(who)
+      const r = chatService.claimNext(me, now)
+      return r === null ? null : r.ok ? chatService.pack(me, { ...r.data, seen }) : r
     },
-    /** 领走一张派出去的任务。 */
-    startTask: (task_id: string) => startTask(held(task_id), held(task_id).view.assignee as string),
-    /** 申请点头。 */
-    ask(task_id: string, thing: ImportantThing): string {
+    /** 领走派给它的任务，或换一份会话接着做。 */
+    async startTask(task_id: string): Promise<Result<string>> {
       const t = held(task_id)
-      const open = t.approvals.filter((a) => a.state === 'waiting' || a.state === 'agreed')
-      if (open.length >= APPROVALS_OPEN_MAX) throw new Error('没用完的点头已经满了')
-      const approval_id = id('a')
-      t.block_seq = ++seq
-      t.approvals.push({
-        approval_id,
+      const who = t.view.assignee as string
+      if (offline.has(who)) return no('role_unavailable', '它断开了')
+      if (isTerminalStatus(t.view.status) || t.view.status === 'verifying')
+        return no('not_claimable', '这张任务现在不能领')
+      return ok(startTask(t, who))
+    },
+    /** 申请点头，返回点头编号；同一个重发号回原来的。 */
+    async ask(task_id: string, thing: ImportantThing, key: string): Promise<Result<string>> {
+      const t = held(task_id)
+      const claim = holding(t)
+      if (!claim.ok) return claim
+      const before = t.approvals.find((a) => a.key === key)
+      if (before) {
+        const same = (['action', 'target', 'detail'] as const).every((k) => before[k] === thing[k])
+        return same
+          ? ok(before.approval_id)
+          : no('submission_conflict', '这个重发号已经用过，内容不一样；换一个新的再问')
+      }
+      if (t.created.readonly) return no('readonly_task', '这张是只读的，不能做这些事')
+      if (t.view.status === 'blocked') return no('awaiting_approval', '还在等使用者点头')
+      if (t.view.status !== 'running') return inactive()
+      const asked: Approval & { key: string; asked_in: number } = {
+        approval_id: id('a'),
         ...thing,
         asked_at: iso(now),
-        asked_seq: seq,
+        asked_seq: seq + 1,
         note: null,
         state: 'waiting',
-      })
+        key,
+        asked_in: t.rev,
+      }
+      // 没用完的满了，或者连同补话写不进任务说明，都先不收：它再来领取时一件都不能漏。
+      if (
+        t.approvals.filter(isOpen).length >= APPROVALS_OPEN_MAX ||
+        briefLeft(t, [...t.approvals, asked], unreadOf(t.notes)) < 0
+      )
+        return no('approval_limit', '没用完的点头太多了：先交结果，或请使用者拆成几张')
+      t.block_seq = ++seq
+      t.approvals.push(asked)
       touch(t, {
         status: 'blocked',
         blocked: { reason: 'approval', message: `要${thing.target}，等你点头` },
+        claim: { ...claim.data, paused_at: iso(now) },
       })
-      return approval_id
+      return ok(asked.approval_id)
     },
-    /** 交结果。`concerns` 是核对之后要使用者看的原因；空的就看约定和"我要亲自看"。 */
-    submit(task_id: string, summary: string, concerns: ActsConcern[] = []) {
+    /** 交结果：先核做了哪几件，再看有没有没看过的补话。 */
+    async submit(
+      task_id: string,
+      i: { summary: string; did?: Did[]; seen_note?: string },
+    ): Promise<Result<null>> {
       const t = held(task_id)
-      const claim = t.view.claim as ClaimView
-      const waits = concerns.length > 0 || t.view.contract.owner_sign_off === true
-      t.concerns = concerns
+      const held1 = holding(t)
+      if (!held1.ok) return held1
+      if (t.view.blocked?.reason === 'approval')
+        return no('awaiting_approval', '还在等使用者点头，先不要交')
+      if (t.view.status !== 'running') return inactive()
+      const claim = held1.data
+      const verdict = verdictOf(t, i.did)
+      if (verdict.kind === 'invalid') return bad(verdict.message)
+      const unread = t.notes.filter((n) => !n.seen)
+      const last = unread.at(-1)
+      if (last && i.seen_note !== last.note_id)
+        return no('notes_unread', '使用者又补了话，看完再交，带上 seen_note', {
+          notes: unread.map((n) => n.text),
+          seen_note: last.note_id,
+        } satisfies NotesUnread)
+      for (const n of unread) n.seen = true
+      for (const d of i.did ?? []) {
+        const a = 'approval_id' in d && t.approvals.find((x) => x.approval_id === d.approval_id)
+        if (a && a.state === 'agreed') a.state = 'used'
+      }
+      t.concerns = verdict.kind === 'owner' ? verdict.concerns : []
+      const waits =
+        verdict.kind === 'owner' ||
+        (verdict.kind === 'none' && t.created.contract.owner_sign_off === true)
       t.submission = {
         submission_id: `s-${hex(++serial)}`,
         task_id,
@@ -1293,7 +1633,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         submitted_by: claim.claimant,
         credential: claim.credential as NonNullable<ClaimView['credential']>,
         on_behalf_of: null,
-        summary,
+        summary: i.summary,
         fields: [],
         deliverable_version: PINNED_GENERAL.version,
         submitted_at: iso(now),
@@ -1302,33 +1642,95 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         decision: null,
       }
       t.changed = ++seq
-      if (!waits) return endTask(t, 'done')
-      touch(t, { status: 'verifying', claim: { ...claim, paused_at: iso(now) } })
+      if (waits) touch(t, { status: 'verifying', claim: { ...claim, paused_at: iso(now) } })
+      else endTask(t, 'done')
+      return ok(null)
     },
-    /** 口头交代来的一张：来源 `relayed`，不在任何对话里。 */
-    relay(who: string, workspace: string, assignee: string, goal: string): Result<TaskView> {
-      const may = entry.mayCreate(caller(who), workspace, assignee)
+    /** 报失败：在做的、等点头的都能报。 */
+    async failTask(task_id: string): Promise<Result<null>> {
+      const t = held(task_id)
+      const claim = holding(t)
+      if (!claim.ok) return claim
+      if (t.view.status === 'verifying') return no('invalid_transition', '已经交了，不能再报失败')
+      endTask(t, 'failed')
+      return ok(null)
+    },
+    /** 口头交代来的一张：来源 `relayed`，不在任何对话里。先核能不能派，再认重发号，最后才看今天到没到数。 */
+    async relay(
+      who: string,
+      workspace: string,
+      i: { assignee: string; goal: string; key: string },
+    ): Promise<Result<TaskView>> {
+      const may = entry.mayCreate(caller(who), workspace, i.assignee)
       if (!may.ok) return may
+      const slot = `relay:${who}:${i.key}`
+      const before = keys.get(slot) as { body: string; task_id: string } | undefined
+      const body = JSON.stringify([workspace, i.assignee, i.goal])
+      if (before)
+        return before.body === body
+          ? ok(structuredClone(held(before.task_id).view))
+          : no('idempotency_conflict', '这个重发号已经用过，内容不一样；换一个新的再建')
+      const quota = entry.quotaLeft(workspace, now)
+      if (!quota.ok) return quota
       const t = newTask({
         workspace,
-        goal,
-        assignee,
+        goal: i.goal,
+        assignee: i.assignee,
         by: roleActor(who),
         basis: { kind: 'relayed', entry: who },
         chat: null,
-        turn_id: '',
-        msgs: [],
         deliverable: may.data.deliverable,
       })
+      keys.set(slot, { body, task_id: t.view.id })
       return ok(structuredClone(t.view))
     },
-    /** 断开：手上在等的和同意了还没用的都永久关闭。 */
-    disconnect(who: string) {
+    /** 断开：手上在等的和同意了还没用的都永久关闭，交上来还在等看的也一样；用掉的不动。 */
+    async disconnect(who: string): Promise<Result<null>> {
+      offline.add(who)
       for (const t of tasks.values())
-        if (t.view.claim?.claimant === roleActor(who))
-          for (const a of t.approvals)
-            if (a.state === 'waiting' || a.state === 'agreed')
-              Object.assign(a, { state: 'void', why: 'disconnected' })
+        if (holder(t) === who) {
+          voidOpen(t, 'disconnected')
+          if (t.view.blocked?.reason === 'approval') t.block_seq = null
+        }
+      return ok(null)
+    },
+    async reconnect(who: string): Promise<Result<null>> {
+      offline.delete(who)
+      return ok(null)
+    },
+  }
+  /** 使用者在任务页上做的，这几件由原来的服务管，这里只留要对着看的结果。 */
+  const owner = {
+    async giveBack(task_id: string): Promise<Result<null>> {
+      const t = held(task_id)
+      if (t.view.status !== 'verifying') return no('not_verifying', '现在没有结果要看')
+      voidOpen(t, 'returned')
+      t.rev++
+      t.changed = ++seq
+      t.submission = null
+      t.concerns = []
+      touch(t, { status: 'running' })
+      return ok(null)
+    },
+    async retry(task_id: string): Promise<Result<null>> {
+      const t = held(task_id)
+      if (t.view.status !== 'failed') return no('invalid_transition', '没有失败，不用重试')
+      t.changed = ++seq
+      touch(t, { status: 'queued', finished_at: null })
+      return ok(null)
+    },
+    /** 转给别人：对新的人，补过的话全部算没看过。 */
+    async handOff(task_id: string, to: string): Promise<Result<null>> {
+      const t = held(task_id)
+      if (isTerminalStatus(t.view.status)) return no('not_handoffable', '已经结束了')
+      const fits = assignable(t.view.workspace, to, { readonly: t.created.readonly === true })
+      if (!fits.ok) return fits
+      voidOpen(t, 'handed_off')
+      t.changed = ++seq
+      t.block_seq = null
+      for (const n of t.notes) n.seen = false
+      touch(t, { status: 'queued', assignee: to, claim: null, blocked: null })
+      return ok(null)
     },
   }
 
@@ -1338,6 +1740,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     approvals,
     notes,
     bot,
+    owner,
     /** 口头交代来的那张样例（`relayed`），任务页和项目页用。 */
     relayed: null as TaskView | null,
     now: () => now,
@@ -1380,7 +1783,13 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     }
     const next = async (who: string) => must(await bot.next(who))
     const report = async (who: string, pack: { id: string; claim_id: string }, body: object) =>
-      must(await chatService.report(caller(who), pack.id, { claim_id: pack.claim_id, ...body }))
+      must(
+        await chatService.report(caller(who), {
+          turn_id: pack.id,
+          at: now,
+          body: { claim_id: pack.claim_id, ...body },
+        }),
+      )
     const seen = (chat_id: string) => must(chatService.view(chat_id)).seen
     const cards = (chat_id: string) => must(chatService.view(chat_id)).cards
     const setting = (role: string, paused = false): FakeSetting => ({
@@ -1439,18 +1848,19 @@ export function createChatFake(o: ChatFakeOptions = {}) {
 
     const dispatch = async (
       chat_id: string,
-      items: [text: string, to: string, title: string][],
+      items: [text: string, to: string, title: string, more?: object][],
     ) => {
       for (const [text] of items) await send(chat_id, W.entry, 'demo-bot', text)
       const pack = await next('demo-bot')
       await report('demo-bot', pack, {
         status: 'route',
         summary: '派出去',
-        actions: items.map(([, to, title], i) => ({
+        actions: items.map(([, to, title, more], i) => ({
           op: 'dispatch',
           msgs: [pack.owner[i]?.[0]],
           to,
           title,
+          ...more,
         })),
       })
       return cards(chat_id).map((c) => c.task.id)
@@ -1458,12 +1868,12 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const [doing = '', , finished = ''] = await dispatch(C.dispatched, [
       ['核对昨天的退款', 'aa', '核对昨日退款'],
       ['改价格表', 'cc', '改价格表'],
-      ['整理本周反馈', 'bb', '整理本周反馈'],
+      ['整理本周反馈', 'bb', '整理本周反馈', { readonly: true }],
     ])
-    bot.startTask(doing)
+    must(await bot.startTask(doing))
     must(await notes.add(doing, { text: '顺便看看前天的', key: 'seed-note' }))
-    bot.startTask(finished)
-    bot.submit(finished, '整理好了，见共享文档')
+    must(await bot.startTask(finished))
+    must(await bot.submit(finished, { summary: '整理好了，见共享文档' }))
 
     const publish = (detail: string): ImportantThing => ({
       action: 'publish',
@@ -1471,41 +1881,58 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       detail,
     })
     const [asking = ''] = await dispatch(C.approval, [['把新首页发上线', 'aa', '发布新首页']])
-    bot.startTask(asking)
-    bot.ask(asking, publish('构建号 128'))
+    must(await bot.startTask(asking))
+    must(await bot.ask(asking, publish('构建号 128'), 'seed-ask'))
 
-    const reasons: ((thing: ImportantThing) => ActsConcern)[] = [
-      (thing) => ({ why: 'unasked', thing }),
-      (thing) => ({ why: 'declined', thing }),
-      (thing) => ({ why: 'void', thing, void: 'note' }),
-      (thing) => ({ why: 'unreported', thing }),
-      () => ({ why: 'empty' }),
-    ]
+    const [gone1 = ''] = await dispatch(C.disconnected, [['把活动页发上线', 'dd', '发布活动页']])
+    must(await bot.startTask(gone1))
+    must(await bot.ask(gone1, publish('构建号 129'), 'seed-gone'))
+    must(await bot.disconnect('dd'))
+    must(await bot.reconnect('dd'))
+
+    // 每种原因各走一遍真的步骤：问没问、同没同意、交的时候写了什么。
+    const whys = ['unasked', 'declined', 'void', 'unreported', 'empty'] as const
     const waiting = await dispatch(
       C.concerns,
-      reasons.map((_, i) => [`发布第 ${i + 1} 版`, 'aa', `发布第 ${i + 1} 版`]),
+      whys.map((_, i) => [`发布第 ${i + 1} 版`, 'aa', `发布第 ${i + 1} 版`]),
     )
-    for (const [i, task_id] of waiting.entries()) {
-      const concern = (reasons[i] as (typeof reasons)[number])(publish(`构建号 ${130 + i}`))
-      bot.startTask(task_id)
-      if (concern.why === 'declined' || concern.why === 'void' || concern.why === 'unreported') {
-        const approval_id = bot.ask(task_id, concern.thing)
-        const decision = concern.why === 'declined' ? 'declined' : 'agreed'
+    for (const [i, why] of whys.entries()) {
+      const task_id = waiting[i] as string
+      const ask = async (thing: ImportantThing, decision: 'agreed' | 'declined') => {
+        must(await bot.startTask(task_id))
+        const approval_id = must(await bot.ask(task_id, thing, `seed-${i}-${thing.detail}`))
         must(await approvals.decide(task_id, { approval_id, decision }))
-        if (concern.why === 'void') {
-          must(await notes.add(task_id, { text: '标题再改短一点', key: `seed-void-${i}` }))
-          bot.startTask(task_id)
-        }
+        return { approval_id }
       }
-      bot.submit(task_id, '发布好了', [concern])
+      const thing = publish(`构建号 ${130 + i}`)
+      let did: Did[] = []
+      if (why === 'unasked') did = [thing]
+      if (why === 'declined') did = [await ask(thing, 'declined')]
+      if (why === 'void') {
+        did = [await ask(thing, 'agreed')]
+        must(await notes.add(task_id, { text: '标题再改短一点', key: `seed-void-${i}` }))
+      }
+      if (why === 'unreported') {
+        await ask(thing, 'agreed')
+        did = [await ask(publish('只发预览'), 'agreed')]
+      }
+      must(await bot.startTask(task_id))
+      must(await bot.submit(task_id, { summary: '发布好了', did }))
     }
 
-    const [handed = ''] = await dispatch(C.submitted, [['写一段介绍', 'cc', '写介绍']])
-    held(handed).view.contract = { ...held(handed).view.contract, owner_sign_off: true }
-    bot.startTask(handed)
-    bot.submit(handed, '写好了')
+    const [handed = ''] = await dispatch(C.submitted, [
+      ['写一段介绍', 'cc', '写介绍', { sign_off: true }],
+    ])
+    must(await bot.startTask(handed))
+    must(await bot.submit(handed, { summary: '写好了' }))
 
-    f.relayed = must(bot.relay('demo-bot', W.entry, 'aa', '把上周的日报补上'))
+    f.relayed = must(
+      await bot.relay('demo-bot', W.entry, {
+        assignee: 'aa',
+        goal: '把上周的日报补上',
+        key: 'seed-relay',
+      }),
+    )
 
     // 取走了十分钟没回。
     await send(C.expired, W.plain, 'aa', '本月新增多少用户？')

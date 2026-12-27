@@ -3931,7 +3931,7 @@
                             "pattern": "^a-[0-9a-f]{16}$",
                             "description": "点头编号，由中枢在 bot 申请时分配"
                           },
-                          "description": "bot 的凭据断开时关闭的那几件；关闭后不能再点，也不能再用"
+                          "description": "bot 的凭据断开时关闭的那几件：在等的，和同意了还没用的；关闭后不能再点，也不能再用"
                         }
                       },
                       "required": [
@@ -9765,13 +9765,36 @@
                             "maximum": 9007199254740991,
                             "description": "话在这个对话里的编号，从 1 递增"
                           },
-                          "description": "转给它看的是哪几句；没有就是空的"
+                          "description": "新写的那一句（msgs 里编号最大的）转给它看的是哪几句；重新排队的不写，照原来那句的"
+                        },
+                        "from": {
+                          "description": "重新排队的才有：这几句从哪一轮来、为什么",
+                          "type": "object",
+                          "properties": {
+                            "turn_id": {
+                              "type": "string",
+                              "pattern": "^q-[0-9a-f]{16}$",
+                              "description": "从哪一轮来的；再问一次时就是没回成的那一轮"
+                            },
+                            "why": {
+                              "type": "string",
+                              "enum": [
+                                "moved",
+                                "rest",
+                                "again"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "turn_id",
+                            "why"
+                          ],
+                          "additionalProperties": false
                         },
                         "key": {
                           "type": "string",
-                          "minLength": 1,
-                          "maxLength": 200,
-                          "description": "重发号：同一次提交重复送达只存一次"
+                          "pattern": "^k:[0-9a-f]{64}$",
+                          "description": "重发号的摘要：k: 加 sha256(<send、move、again 或 task>:<重发号>)。一次请求写出几条时都用同一个，按同一批认"
                         },
                         "wake_plan": {
                           "type": "object",

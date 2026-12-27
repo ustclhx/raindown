@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { taskView } from '@raindown/core'
 import type { ChatView } from '../src/chat/types.ts'
 import { CHAT_FAKE, createChatFake } from './chat-fake.ts'
 
@@ -63,8 +64,12 @@ const ROWS: Record<string, () => unknown | Promise<unknown>> = {
       false,
     ]),
   改发或转成任务后剩下的话: () => {
-    expect(last(C.moved)).toMatchObject({ to: 'aa', from_turn: { why: 'moved' } })
-    expect(last(C.rest)).toMatchObject({ to: 'aa', msgs: [2], from_turn: { why: 'rest' } })
+    expect(last(C.moved)).toMatchObject({ to: 'aa', from: [{ why: 'moved', msgs: [1] }] })
+    expect(last(C.rest)).toMatchObject({
+      to: 'aa',
+      msgs: [2],
+      from: [{ why: 'rest', msgs: [2] }],
+    })
     expect(view(C.rest).cards).toHaveLength(1)
   },
   派出去了: () => {
@@ -76,6 +81,14 @@ const ROWS: Record<string, () => unknown | Promise<unknown>> = {
   等点头: () =>
     expect(view(C.approval).cards).toMatchObject([
       { approvals: [{ state: 'waiting', action: 'publish', detail: '构建号 128' }] },
+    ]),
+  等点头时断开了: () =>
+    expect(view(C.disconnected).cards).toMatchObject([
+      {
+        block_seq: null,
+        stage_note: '它已经断开，这一次不用点了。可以换人或停',
+        approvals: [{ state: 'void', why: 'disconnected' }],
+      },
     ]),
   '等你看，因为重要动作': () => {
     const { cards } = view(C.concerns)
@@ -109,9 +122,18 @@ const ROWS: Record<string, () => unknown | Promise<unknown>> = {
 
 for (const [row, check] of Object.entries(ROWS)) test(row, async () => void (await check()))
 
+test('现成的卡片都是真的任务格式', () => {
+  const cards = Object.values(C).flatMap((id) => view(id).cards)
+  expect(cards.length).toBeGreaterThan(10)
+  for (const c of cards)
+    expect([c.task.id, taskView.safeParse(c.task).success]).toEqual([c.task.id, true])
+})
+
 test('项目页的总入口：正常、不够格、暂停各一份', async () => {
   const W = CHAT_FAKE.workspaces
   expect(await fake.entry.setting(W.entry)).toMatchObject({ problem: null, today: { relayed: 1 } })
   expect((await fake.entry.setting(W.broken))?.problem?.code).toBe('no_task_create')
   expect(await fake.entry.setting(W.paused)).toMatchObject({ paused: true, problem: null })
+  expect(await fake.entry.setting(W.leftover)).toBeNull()
+  expect(await fake.entry.leftover(W.leftover)).toBe('index.ts')
 })

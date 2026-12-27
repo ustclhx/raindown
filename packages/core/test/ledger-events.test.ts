@@ -353,11 +353,11 @@ const samples: Record<
   'chat.sent': {
     valid: {
       workspace: 'ws/demo',
-      payload: { chat_id, turn_id, to: 'aa', msgs: [1], refs: [], key: 'k-1' },
+      payload: { chat_id, turn_id, to: 'aa', msgs: [1], refs: [], key: `k:${'a'.repeat(64)}` },
     },
     invalid: {
       workspace: 'ws/demo',
-      payload: { chat_id, turn_id, to: 'aa', msgs: [], refs: [], key: 'k-1' },
+      payload: { chat_id, turn_id, to: 'aa', msgs: [], refs: [], key: `k:${'a'.repeat(64)}` },
     },
   },
   'chat.claimed': {
@@ -707,6 +707,7 @@ describe('事件触发的状态转换', () => {
     'task.approval_closed': [
       ['running', 'running'],
       ['blocked', 'blocked'],
+      ['verifying', 'verifying'],
     ],
     // 监测与分诊（add-observations-and-triage D15、D22）：观察不改状态；交了就结束只在等验收时
     // （样例是 review_submitted），被取代从任何没结束的状态结束；取证记录不改状态。

@@ -1,11 +1,20 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parse } from 'yaml'
 import {
+  type AskedApproval,
+  BRIEF_APPROVAL_CUT,
   briefApproval,
   briefNotes,
   chatClaimData,
   chatClaimRequest,
+  chatPage,
   chatReportData,
   chatReportRequest,
+  chatReportTexts,
+  chatRoom,
   createDeliveryTaskRequest,
   deliverableSpec,
   deliverableVersion,
@@ -13,7 +22,10 @@ import {
   deliveryReportRequest,
   ENTRY_DISPATCH_MAX,
   entryActions,
+  layoutBriefApproval,
   ledgerEvent,
+  loadWorkspaces,
+  mergeMsgs,
   OPEN_ROLE_TOOLS,
   openDeliveryReportData,
   openDeliveryReportRequest,
@@ -22,6 +34,8 @@ import {
   roleReportInput,
   roomLeft,
   routeRejected,
+  TASK_EVENT_RULES,
+  workspaceEntry,
   workspaceSchema,
 } from '../src/index.ts'
 import { type TaskEventOut, toEventOut } from '../src/ledger/protocol.ts'
@@ -73,9 +87,12 @@ describe('事件', () => {
   })
 
   test('对话的事件里放不进正文；只给使用者本人', () => {
-    const sent = { chat_id, turn_id, to: 'aa', msgs: [1], refs: [], key: 'k' }
+    const sent = { chat_id, turn_id, to: 'aa', msgs: [1], refs: [], key: report.key }
     expect(parses('chat.sent', sent, {})).toBe(true)
     expect(parses('chat.sent', { ...sent, text: '原话' }, {})).toBe(false)
+    // 重发号由外面给，只收摘要：不然原话能从这里留下来，删了正文也还在。
+    for (const key of ['这是正文', 'k', `k:${'A'.repeat(64)}`])
+      expect([key, parses('chat.sent', { ...sent, key }, {})]).toEqual([key, false])
     const event = (type: string, payload: object) =>
       ({
         seq: 1,
@@ -99,6 +116,52 @@ describe('事件', () => {
           } as unknown as Parameters<typeof toEventOut>[1]),
         ).toBeNull()
     }
+  })
+
+  test('重新排队的写明从哪一轮来、为什么；不另写转了哪几句', () => {
+    const from = { turn_id: 'q-fedcba9876543210', why: 'rest' }
+    const sent = { chat_id, turn_id, to: 'aa', msgs: [1], refs: [], key: report.key }
+    for (const why of ['moved', 'rest', 'again'])
+      expect(parses('chat.sent', { ...sent, from: { ...from, why } }, {})).toBe(true)
+    for (const bad of [
+      { from: { ...from, why: 'later' } },
+      { from: { ...from, turn_id } },
+      { from, refs: [2] },
+    ])
+      expect([bad, parses('chat.sent', { ...sent, ...bad }, {})]).toEqual([bad, false])
+    expect(mergeMsgs([3], [1, 3], [2])).toEqual([1, 2, 3])
+  })
+
+  test('总入口的一次决定：账本和上报拦的一样，超张数、又问又派、答两次都不收', () => {
+    const send = (n: number) => ({ op: 'dispatch', msgs: [n] })
+    const say = (op: string, n: number) => ({ op, msgs: [n] })
+    for (const [actions, good] of [
+      [[1, 2, 3, 4, 5].map(send), true],
+      [[1, 2, 3, 4, 5, 6].map(send), false],
+      [[say('ask', 1), send(1)], false],
+      [[say('ask', 1), send(2)], true],
+      [[say('reply', 1), say('reply', 2)], false],
+      [[say('ask', 1), say('ask', 2)], false],
+    ] as const) {
+      const done = actions.map((a) => ({
+        ...a,
+        ...(a.op === 'dispatch' ? { task: 't_1' } : { reply: 9 }),
+      }))
+      const asked = actions.map((a) => ({
+        ...a,
+        ...(a.op === 'dispatch' ? { to: 'aa', title: '做事' } : { text: '好' }),
+      }))
+      expect([
+        actions,
+        ended({ how: 'routed', claim_id, done }),
+        entryActions.safeParse(asked).success,
+      ]).toEqual([actions, good, good])
+    }
+  })
+
+  test('断开时关点头：交了还在等看的也能关；别的结束了的不能', () => {
+    const { from } = TASK_EVENT_RULES['task.approval_closed']
+    expect([...from].sort()).toEqual(['blocked', 'running', 'verifying'])
   })
 
   test('点头：申请要写明哪一件；决定只有同意和不同意', () => {
@@ -132,6 +195,34 @@ describe('bot 那一头', () => {
       [{ status: 'ready', summary: '好' }, false],
     ] as const)
       expect([body, report1(body)]).toEqual([body, good])
+  })
+
+  test('bot 写的每一处文字都列得出来，收之前逐处查密钥', () => {
+    const texts = (body: object) => chatReportTexts(chatReportRequest.parse({ claim_id, ...body }))
+    expect(texts({ status: 'failed', summary: '甲', reason: '乙' })).toEqual(['甲', '乙'])
+    const actions = [
+      { op: 'reply', msgs: [1], text: '丙' },
+      { op: 'ask', msgs: [2], text: '丁' },
+      { op: 'dispatch', msgs: [3], to: 'aa', title: '戊' },
+      { op: 'ignore', msgs: [4] },
+    ]
+    expect(texts({ status: 'route', summary: '甲', actions })).toEqual(['甲', '丙', '丁', '戊'])
+  })
+
+  test('没回的话装不装得下：按碰到的那个限制写，正好放得下和多一个', () => {
+    const one = (text: string) => chatRoom([[1, text]])
+    expect(one('好'.repeat(2000))).toEqual({ ok: true })
+    expect(one('好'.repeat(2001))).toEqual({ ok: false, left: { chars_left: 2000 }, chars: 2000 })
+    const wide = one('🙂'.repeat(1650))
+    if (wide.ok || !('bytes_left' in wide.left)) throw new Error('应当是字节不够')
+    expect(one('🙂'.repeat(wide.chars))).toEqual({ ok: true })
+    expect(wide.chars).toBe(Math.floor(wide.left.bytes_left / 4))
+    const many = Array.from({ length: 21 }, (_, i) => [i + 1, '好'] as const)
+    expect(chatRoom(many.slice(1))).toEqual({ ok: true })
+    expect(chatRoom(many)).toEqual({ ok: false, left: { chars_left: 0 }, chars: 0 })
+    // 编号的位数也占地方：用真的编号算。
+    const at = (n: number) => chatRoom([[n, '🙂'.repeat(wide.chars)]]).ok
+    expect([at(1), at(10_000)]).toEqual([true, false])
   })
 
   test('用错状态：写明这个编号能用哪几种', () => {
@@ -180,6 +271,37 @@ describe('bot 那一头', () => {
     expect(chatClaimRequest.safeParse({ seen }).success).toBe(true)
     for (const bad of [chat_id, `${chat_id}:0`, '13'])
       expect(chatClaimRequest.safeParse({ seen: bad }).success).toBe(false)
+    // 当面说的只有两方；转来的写明是谁，角色带前缀，名字叫 owner 的也分得清。
+    const lines = (more: object) => [
+      chatClaimData.safeParse({ ...pack, ...more }).success,
+      chatPage.safeParse({ kind: 'chat', id: turn_id, part: 1, ...more }).success,
+    ]
+    for (const [more, good] of [
+      [
+        {
+          before: [
+            ['owner', '问'],
+            ['me', '答', 'external'],
+          ],
+        },
+        true,
+      ],
+      [
+        {
+          material: [
+            ['owner', '旧话'],
+            ['me', '答'],
+            ['role:owner', '话', 'external'],
+          ],
+        },
+        true,
+      ],
+      [{ before: [['role:aa', '话']] }, false],
+      [{ material: [['aa', '话']] }, false],
+      [{ material: [['role:', '话']] }, false],
+      [{ material: [] }, false],
+    ] as const)
+      expect([more, ...lines(more)]).toEqual([more, good, good])
     const receipt = { seq: 1, seen }
     const queued = { ...receipt, task_id: 't_1', note: '手上的交了再领' }
     for (const good of [
@@ -189,7 +311,13 @@ describe('bot 那一头', () => {
       queued,
     ])
       expect(chatReportData.safeParse(good).success).toBe(true)
-    expect(chatReportData.safeParse({ ...queued, claim_id }).success).toBe(false)
+    for (const bad of [
+      { ...queued, claim_id },
+      { ...receipt, claim_id },
+      { ...receipt, task_id: 't_1' },
+      { ...receipt, note: queued.note },
+    ])
+      expect([bad, chatReportData.safeParse(bad).success]).toEqual([bad, false])
   })
 })
 
@@ -210,6 +338,20 @@ describe('任务的上报', () => {
       { seen_note: note_id },
     ])
       expect([bad, open({ ...ask, ...bad })]).toEqual([bad, false])
+  })
+
+  test('动作写错：第一次出错就把六种动作和两种写法列全', () => {
+    const did = [{ ...thing, action: 'deploy' }]
+    const r = openDeliveryReportRequest.safeParse({
+      claim_id,
+      summary: '好',
+      status: 'approval',
+      did,
+      idempotency_key: 'k',
+    })
+    const said = r.success ? '' : r.error.issues.map((i) => i.message).join()
+    for (const word of ['publish', 'pay', 'message', 'delete', 'access', 'rules', 'approval_id'])
+      expect(said).toContain(word)
   })
 
   test('交结果：did 最多五件、同一编号一次；别的状态不收', () => {
@@ -260,10 +402,61 @@ describe('回执和任务说明里的两段', () => {
 
   test('没问过点头、没补过话，就没有那一段', () => {
     const asked = { approval_id, ...thing, state: 'waiting' }
-    expect(briefApproval.safeParse([asked]).success).toBe(true)
-    expect(briefApproval.safeParse([]).success).toBe(false)
+    expect(briefApproval.safeParse({ items: [asked] }).success).toBe(true)
+    expect(briefApproval.safeParse({ items: [] }).success).toBe(false)
     expect(briefNotes.safeParse({ unread: ['改短点'], read: 3 }).success).toBe(true)
     expect(briefNotes.safeParse({}).success).toBe(false)
+  })
+
+  const asked = (n: number, more: Partial<AskedApproval> = {}): AskedApproval => ({
+    approval_id: `a-${String(n).padStart(16, '0')}`,
+    state: 'agreed',
+    action: 'pay',
+    target: '字'.repeat(100),
+    detail: '细'.repeat(500),
+    ...more,
+  })
+  const good = (items: object[]) => briefApproval.safeParse({ items }).success
+
+  test('点头那一段：最多一件在等，没用完的五件，其他结论五件；没给全的要标出来', () => {
+    const some = (n: number, more: Partial<AskedApproval> = {}) =>
+      Array.from({ length: n }, (_, i) => asked(i, more))
+    expect(good(some(5))).toBe(true)
+    expect(good(some(6))).toBe(false)
+    expect(good([asked(1, { state: 'waiting' }), ...some(4)])).toBe(true)
+    expect(good(some(2, { state: 'waiting' }))).toBe(false)
+    expect(good(some(5, { state: 'declined' }))).toBe(true)
+    expect(good(some(6, { state: 'declined' }))).toBe(false)
+    const { detail: _detail, ...bare } = asked(1)
+    expect(good([bare])).toBe(false)
+    expect(good([{ ...bare, cut: true }])).toBe(false)
+    const cut = { items: [{ ...bare, cut: true }], how: BRIEF_APPROVAL_CUT }
+    expect(briefApproval.safeParse(cut).success).toBe(true)
+  })
+
+  test('装进多少字节都行：还能用的一件不漏、对象是全的，长的截短并写明先读全再动手', () => {
+    const note = '附'.repeat(2000)
+    const past = [1, 2, 3, 4, 5, 6].map((n) => asked(n, { state: 'void', why: 'note', note }))
+    const open = [7, 8, 9, 10, 11].map((n) => asked(n, { note }))
+    const all = [...past, ...open]
+    const size = (v: unknown) => Buffer.byteLength(JSON.stringify(v))
+    const least = size(layoutBriefApproval(all, 0))
+    for (const room of [0, least, 3000, 4226, 6000, 1_000_000]) {
+      const got = briefApproval.parse(layoutBriefApproval(all, room))
+      expect(size(got)).toBeLessThanOrEqual(Math.max(room, least))
+      const shown = got.items.filter((a) => a.state === 'agreed')
+      expect(shown.map((a) => a.approval_id)).toEqual(open.map((a) => a.approval_id))
+      for (const a of shown) {
+        expect(a.target).toBe('字'.repeat(100))
+        const whole = a.detail === open[0]?.detail && a.note === note
+        expect(a.cut === true).toBe(!whole)
+      }
+      expect(got.items.length + (got.more ?? 0)).toBe(all.length)
+      expect(got.how === undefined).toBe(got.items.every((a) => a.cut === undefined))
+    }
+    expect(layoutBriefApproval([], 1000)).toBeNull()
+    const short = asked(1, { target: 'demo-app', detail: '构建号 1' })
+    expect(layoutBriefApproval([short], 1000)).toEqual({ items: [short] })
   })
 })
 
@@ -323,7 +516,7 @@ describe('项目文件的 entry', () => {
     expect(JSON.stringify(workspaceSchema.parse(read))).toBe(JSON.stringify(read))
   })
 
-  test('写了的原样读出来，没写的项不补缺省值；写错的不收', () => {
+  test('写了的原样读出来，没写的项不补缺省值；写错的不算', () => {
     for (const entry of [
       { role: 'demo-bot' },
       { role: 'demo-bot', can_send_to: ['aa', 'bb'], deliverable: 'general', paused: true },
@@ -331,6 +524,43 @@ describe('项目文件的 entry', () => {
       expect(workspaceSchema.parse({ ...file, entry })).toMatchObject({ entry })
     expect(workspaceSchema.parse({ ...file, entry: { role: 'aa' } }).entry).toEqual({ role: 'aa' })
     for (const entry of [{}, { role: 'A' }, { role: 'aa', can_send_to: [] }, { role: 'aa', x: 1 }])
-      expect(workspaceSchema.safeParse({ ...file, entry }).success).toBe(false)
+      expect(workspaceEntry.safeParse(entry).success).toBe(false)
+  })
+
+  test('升级前自己加的 entry 不是这个意思：项目照常读出来，当作没设', async () => {
+    // 升级前存下的文件，一个字没改；`entry` 那时可以随便写。
+    const old = (entry: string) => `# 项目：任务、角色和数据源都归在某个项目下。改这个文件立即生效。
+id: demo-app
+kind: product
+name: 示例
+description: 示例项目
+repos:
+  - /tmp/demo-app
+${entry}
+tags: [web]
+`
+    for (const entry of [
+      '',
+      'entry: index.ts',
+      'entry: [a, b]',
+      'entry: { main: index.ts }',
+      'entry: 3',
+    ]) {
+      const home = mkdtempSync(join(tmpdir(), 'chat-entry-'))
+      try {
+        mkdirSync(join(home, 'config', 'workspaces'), { recursive: true })
+        writeFileSync(join(home, 'config', 'workspaces', 'demo-app.yaml'), old(entry))
+        const r = await loadWorkspaces(home)
+        if (!r.ok) throw new Error(r.error.message)
+        expect(r.data.issues).toEqual([])
+        expect(r.data.workspaces.find((w) => w.id === 'demo-app')).toMatchObject({
+          name: '示例',
+          repos: ['/tmp/demo-app'],
+        })
+        expect(workspaceSchema.parse(parse(old(entry))).entry).toBeUndefined()
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+      }
+    }
   })
 })

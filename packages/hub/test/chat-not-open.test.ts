@@ -43,7 +43,13 @@ const submitted = {
 }
 
 const WRITES: Record<string, EventInput> = {
-  'chat.sent 的 chat_id': chat('chat.sent', { ...turn, to: 'aa', msgs: [1], refs: [], key: 'k' }),
+  'chat.sent 的 chat_id': chat('chat.sent', {
+    ...turn,
+    to: 'aa',
+    msgs: [1],
+    refs: [],
+    key: report.key,
+  }),
   'chat.claimed 的 chat_id': chat('chat.claimed', {
     ...turn,
     claim_id: id('c'),

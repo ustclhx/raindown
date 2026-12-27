@@ -22,7 +22,12 @@ export type Approval = ImportantThing & {
   note: string | null
 } & ({ state: 'waiting' | 'agreed' | 'declined' | 'used' } | { state: 'void'; why: ApprovalVoid })
 
-/** `events` 是这一张任务的事件，按序号从旧到新；每一次申请一项，次序相同。 */
+/**
+ * `events` 是这一张任务的事件，按序号从旧到新；每一次申请一项，次序相同。任务页、对话页、说明里的那一段和
+ * 交结果时的核对都用它一份；任务视图的 `blocked` 里只有原因，不带是哪一件。
+ *
+ * 作废看这期间发生过的事件，不看此刻谁持有、第几版：所以重新接上、转回来、重试给它都不会活过来。
+ */
 export type ApprovalsOf = (events: readonly LedgerEvent[]) => Approval[]
 
 /** 要使用者看着原因签收的一条。`thing` 是说的哪一件；`empty` 是空列表，没有哪一件。 */
@@ -55,7 +60,11 @@ export interface ApprovalService {
   decide(task_id: string, input: ApprovalDecision): Promise<Result<null>>
 }
 
-/** 使用者在卡片上给在做的任务补一句（D13）；同一个 `key` 重复送达只记一条。放不进任务说明时 `note_refused` 带 `RoomLeft`。 */
+/**
+ * 使用者在卡片上给在做的任务补一句（D13）；同一个 `key` 重复送达只记一条。
+ * 收不下是 `note_refused`，带 `RoomLeft`：到了条数或字数给 `chars_left`（条数满了是 0），放不进任务说明给
+ * `bytes_left`，试排时连同点头那一段一起算（`briefExtraLeft`、`layoutBriefApproval`）。
+ */
 export interface NoteService {
   add(task_id: string, input: { text: string; key: string }): Promise<Result<{ note_id: string }>>
 }

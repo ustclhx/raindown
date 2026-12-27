@@ -117,7 +117,7 @@ describe('不带编号领取时先问有没有对话', () => {
     })
     const id = await t.auto()
     const seq = t.e.store.seq()
-    answer = ok({ turn_id: 'q-1' })
+    answer = ok({ turn_id: 'q-1', claim_id: 'c-1' })
     // 给出的一轮由对话那一路的路由备好；还没装时如实报错，不当成领到了任务。
     expect((await t.next()).body.error.code).toBe('internal_error')
     answer = fail('failure', 'not_claimable', '这一轮给不了')
