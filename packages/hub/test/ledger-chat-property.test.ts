@@ -30,7 +30,7 @@ import { roleClaimDraft, T0 } from './wake-ledger-fixtures.ts'
  */
 
 const SEEDS = 150
-const STEPS = 60
+const STEPS = 90
 const CHATS = [1, 2, 3]
 const BOTS = ['aa', 'bb', 'cc']
 /** 总入口在这两个之间换来换去；换的时候可以正有一轮在回。 */
@@ -91,6 +91,7 @@ async function runSeed(seed: number) {
     to: string
     claim: number | null
     ask: number | null
+    notes: number
   }[] = []
 
   const write = (what: string, batch: Batch, texts: ChatTextInput[] = []) => {
@@ -161,8 +162,9 @@ async function runSeed(seed: number) {
   }
 
   const say = () => {
-    const chat = pick(CHATS)
-    const to = pick(BOTS)
+    const chat = chance(0.5) ? 2 : pick(CHATS)
+    // 多和总入口说：它派过活以后再领到一轮，才有补和停。
+    const to = chance(0.4) ? entry : pick(BOTS)
     const n = next.get(chat) ?? 1
     const more = to === entry ? heldOf(chat, to) : []
     const msgs = [...more, n]
@@ -196,7 +198,7 @@ async function runSeed(seed: number) {
   const claim = () => {
     const waiting = turns.filter((t) => t.state === 'waiting')
     if (waiting.length === 0) return
-    const t = pick(waiting)
+    const t = (chance(0.5) && waiting.find((x) => x.role === entry)) || pick(waiting)
     const n = store.seq() + 1
     const due = m + 10
     const batch: Batch = [
@@ -217,15 +219,17 @@ async function runSeed(seed: number) {
     const fresh: typeof tasks = []
     for (const n of t.msgs) {
       const roll = rnd()
-      const mine = tasks.filter((x) => x.chat === t.chat && x.by === t.role && x.to !== '')
-      if (roll < 0.3 && fresh.length < 5) {
+      const mine = tasks.filter(
+        (x) => x.chat === t.chat && x.by === t.role && x.to !== '' && x.notes < 6,
+      )
+      if (roll < 0.4 && fresh.length < 5) {
         const to = pick(BOTS.filter((r) => r !== t.role))
         const id = `t-${seed}-${tasks.length + fresh.length}`
         made.push([me, chatTask(id, t.chat, [n], 'entry', to)])
         done.push({ op: 'dispatch', msgs: [n], task: id })
-        fresh.push({ id, chat: t.chat, by: t.role, to, claim: null, ask: null })
+        fresh.push({ id, chat: t.chat, by: t.role, to, claim: null, ask: null, notes: 0 })
       } else if (roll < 0.6 && asked.length + heldOf(t.chat, t.role).length < 10) asked.push(n)
-      else if (roll < 0.8 && mine.length > 0 && done.every((d) => d.op === 'dispatch')) {
+      else if (roll < 0.85 && mine.length > 0) {
         const x = pick(mine)
         const stop = chance(0.4)
         made.push([
@@ -236,6 +240,7 @@ async function runSeed(seed: number) {
         ])
         done.push({ op: stop ? 'stop' : 'attach', msgs: [n], task: x.id })
         if (stop) x.to = ''
+        else x.notes += 1
       } else done.push({ op: 'ignore', msgs: [n] })
     }
     if (asked.length > 0) done.push({ op: 'ask', msgs: asked, reply })
@@ -248,6 +253,47 @@ async function runSeed(seed: number) {
     const twice = done.find((d) => d.op === 'attach' || d.op === 'stop')
     if (twice !== undefined)
       reject('做一次报两次', '逐条对上', [...made, end([...done, twice])], words)
+    // 换领取、换轮次之前补过一次，之后又补一次，都报在后一次里。
+    const x = tasks.find((k) => k.chat === t.chat && k.by === t.role && k.to !== '')
+    const free = t.msgs.find((k) => !asked.includes(k))
+    if (x !== undefined && free !== undefined && done.length <= 18) {
+      const add = (k: number) =>
+        [me, noted(x.id, 1_000_000 + store.seq() * 2 + k, '补', [t.chat, [free]])] as const
+      const one: ChatDone = { op: 'attach', msgs: [free], task: x.id }
+      const again = 1_000_000 + store.seq()
+      const later = (no: number): Batch => [
+        [me, claimed(t.chat, no, again, t.role, m + 10, true)],
+        ...made,
+        add(1),
+        [me, ended(t.chat, no, 'routed', { claim: again, done: [one, ...done, one] })],
+      ]
+      const stop: ChatDone = { op: 'stop', msgs: [free], task: x.id }
+      reject(
+        '先补后停报成先停后补',
+        '逐条对上',
+        [...made, add(0), [me, cancelled(x.id, [t.chat, [free]])], end([...done, stop, one])],
+        words,
+      )
+      reject('换领取之前补的算到后面', '逐条对上', [add(0), ...later(t.no)], words)
+      const via = BOTS.find((r) => r !== t.role && open(t.chat, r).length === 0)
+      if (via !== undefined && open(t.chat, t.role).length === 1) {
+        const move = (from: number, to: string): Batch => [
+          ['user', ended(t.chat, from, 'moved')],
+          [
+            'user',
+            sent(t.chat, from === t.no ? count + 1 : count + 2, to, t.msgs, {
+              from: { turn_id: Q(from), why: 'moved' },
+            }),
+          ],
+        ]
+        reject(
+          '换轮次之前补的算到后面',
+          '逐条对上',
+          [add(0), ...move(t.no, via), ...move(count + 1, t.role), ...later(count + 2)],
+          words,
+        )
+      }
+    }
     const foreign = `t-${seed}-${t.chat}-${t.role}`
     reject(
       '停掉另一个项目的',
@@ -270,7 +316,7 @@ async function runSeed(seed: number) {
   const answer = () => {
     const live = turns.filter((t) => t.state === 'claimed')
     if (live.length === 0) return
-    const t = pick(live)
+    const t = (chance(0.5) && live.find((x) => x.entry)) || pick(live)
     const reply = next.get(t.chat) as number
     const how = chance(0.7) ? 'replied' : 'failed'
     const end = (n: number): Batch => [
@@ -431,7 +477,8 @@ async function runSeed(seed: number) {
     }
   }
   const remove = () => {
-    const chat = pick(CHATS)
+    // 第 2 个一直留着，好让总入口在里面多回几轮。
+    const chat = pick([1, 3])
     if (!next.has(chat) || gone.has(chat)) return
     write('删对话', [['user', deleted(chat)]])
     gone.add(chat)
@@ -450,7 +497,7 @@ async function runSeed(seed: number) {
           ]),
         )
     for (let step = 0; step < STEPS; step++) {
-      if (chance(0.05)) {
+      if (chance(0.03)) {
         entry = pick(ENTRIES)
         covered.set('换总入口', 1)
       }
@@ -539,6 +586,9 @@ test(`${SEEDS} 组随机序列：每一步都和模型一样，重建后不变`,
     '拒：多派一张没报',
     '拒：做一次报两次',
     '拒：停掉另一个项目的',
+    '拒：先补后停报成先停后补',
+    '拒：换领取之前补的算到后面',
+    '拒：换轮次之前补的算到后面',
     '拒：另一个项目里起任务',
     '拒：拿 bot 说的话转任务',
     '拒：转成任务漏了一轮',

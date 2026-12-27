@@ -362,31 +362,38 @@ export function createChatChecks(q: {
   const LEFT_BEHIND = '没处理的话要在同一批里重新排队，不能丢下'
 
   /** 做的一件事：操作、任务、哪几句。 */
-  const deed = (op: string, task: string | undefined, msgs: readonly number[]) =>
-    `${op} ${task} ${mergeMsgs(msgs).join(',')}`
+  type Deed = { task: string; what: string }
+  const deed = (op: string, task: string | undefined, msgs: readonly number[]): Deed => ({
+    task: task as string,
+    what: `${op} ${mergeMsgs(msgs).join(',')}`,
+  })
+  /** 按任务归在一起比；同一张任务上的先后不动，不同任务之间不管先后。 */
+  const byTask = (deeds: readonly Deed[]) =>
+    JSON.stringify([...deeds].sort((a, b) => (a.task < b.task ? -1 : a.task > b.task ? 1 : 0)))
   const DEED_OPS: readonly ChatDone['op'][] = ['start', 'dispatch', 'attach', 'stop']
   /** 角色从对话做的那件事；不是的为 null。编号对不上任何对话的建单不管。 */
-  function deedOf(e: LedgerEvent): { chat_id: string; what: string } | null {
+  function deedOf(e: LedgerEvent): { chat_id: string; did: Deed } | null {
     if (e.type === 'task.noted' || e.type === 'task.cancelled') {
       const { basis } = e.payload
       if (basis === undefined) return null
       const op = e.type === 'task.noted' ? 'attach' : 'stop'
-      return { chat_id: basis.chat_id, what: deed(op, e.task_id, basis.msgs) }
+      return { chat_id: basis.chat_id, did: deed(op, e.task_id, basis.msgs) }
     }
     if (e.type !== 'task.created') return null
     const basis = createdOf(e.task_id as string, e.seq + 1)?.basis
     if (basis === undefined || basis.via === 'owner' || last(basis.chat_id) === undefined)
       return null
     const op = basis.via === 'self' ? 'start' : 'dispatch'
-    return { chat_id: basis.chat_id, what: deed(op, e.task_id, basis.msgs) }
+    return { chat_id: basis.chat_id, did: deed(op, e.task_id, basis.msgs) }
   }
 
   /**
-   * 做的和报的逐条对上：一个角色在一个对话里同时只回一轮，所以它写的每件事都归它接下来结束的那一轮。
-   * 多做、少做、句子不同、没有结束，都对不上。
+   * 做的和报的逐条对上：一个角色同时只回一轮，所以它做的每件事都归当时那一次领取，要由那一次领取的结束
+   * 报出来；还没报就又领了（接手，或换了一轮），前面做的就没有着落。多做、少做、句子不同、同一张任务上
+   * 先后不同、没有结束，都对不上。
    */
   function deedsProblem(written: readonly LedgerEvent[]): Failure {
-    const undone = new Map<string, string[]>()
+    const undone = new Map<string, Deed[]>()
     const wrong = invalid(
       '总入口派的、补的、停的和 bot 自己起的，要和它那一轮的结束一起写，逐条对上',
     )
@@ -394,14 +401,15 @@ export function createChatChecks(q: {
       const one = deedOf(e)
       if (one !== null) {
         const at = `${e.actor} ${one.chat_id}`
-        undone.set(at, [...(undone.get(at) ?? []), one.what])
+        undone.set(at, [...(undone.get(at) ?? []), one.did])
+      } else if (e.type === 'chat.claimed') {
+        if (undone.has(`${e.actor} ${e.payload.chat_id}`)) return wrong
       } else if (e.type === 'chat.ended') {
         const at = `${e.actor} ${e.payload.chat_id}`
         const said = (e.payload.done ?? [])
           .filter((d) => DEED_OPS.includes(d.op))
           .map((d) => deed(d.op, d.task, d.msgs))
-        const did = undone.get(at) ?? []
-        if (JSON.stringify(did.sort()) !== JSON.stringify(said.sort())) return wrong
+        if (byTask(undone.get(at) ?? []) !== byTask(said)) return wrong
         undone.delete(at)
       }
     }

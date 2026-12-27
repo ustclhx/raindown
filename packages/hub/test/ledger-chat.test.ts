@@ -614,6 +614,58 @@ describe('总入口的一次决定', () => {
     rebuilt(store, [1])
   })
 
+  test('旧轮次、旧领取里补的，不能算到新的一次里；同一次里真补了两次的照收', async () => {
+    const add = (n: number) => ['role:cc', noted('t-1', n, '补', [1, [2]])] as const
+    const one: ChatDone = { op: 'attach', msgs: [2], task: 't-1' }
+    const end = (turnNo: number, claim: number, done: ChatDone[]) =>
+      ['role:cc', ended(1, turnNo, 'routed', { claim, done })] as const
+    const move = (from: number, to: number, role: string) =>
+      [
+        ['user', ended(1, from, 'moved')],
+        ['user', sent(1, to, role, [2], { from: { turn_id: Q(from), why: 'moved' } })],
+      ] as const
+    const store = await dispatched()
+    expect(
+      refused(store, 5, [
+        add(1),
+        ...move(2, 3, 'bb'),
+        ...move(3, 4, 'cc'),
+        ['role:cc', claimed(1, 4, 4, 'cc', 60, true)],
+        add(2),
+        end(4, 4, [one, one]),
+      ]),
+    ).toContain('逐条对上')
+    expect(
+      refused(store, 5, [
+        add(1),
+        ['role:cc', claimed(1, 2, 4, 'cc', 60, true)],
+        add(2),
+        end(2, 4, [one, one]),
+      ]),
+    ).toContain('逐条对上')
+    ok(store, 5, [add(1), add(2), end(2, 2, [one, one])])
+    rebuilt(store, [1])
+  })
+
+  test('同一张任务上，报的先后要和做的一样；不同任务之间不管', async () => {
+    const store = await dispatched()
+    say(store, 5, 1, 2, 'cc')
+    ok(store, 5, [['role:cc', claimed(1, 2, 3, 'cc', 60, true)]])
+    const did = [
+      ['role:cc', noted('t-1', 1, '补', [1, [2]])],
+      ['role:cc', chatTask('t-2', 1, [3], 'entry', 'aa')],
+      ['role:cc', cancelled('t-1', [1, [2]])],
+    ] as const
+    const add: ChatDone = { op: 'attach', msgs: [2], task: 't-1' }
+    const stop: ChatDone = { op: 'stop', msgs: [2], task: 't-1' }
+    const make: ChatDone = { op: 'dispatch', msgs: [3], task: 't-2' }
+    const end = (...done: ChatDone[]) =>
+      ['role:cc', ended(1, 2, 'routed', { claim: 3, done })] as const
+    expect(refused(store, 6, [...did, end(stop, add, make)])).toContain('逐条对上')
+    ok(store, 6, [...did, end(make, add, stop)])
+    rebuilt(store, [1])
+  })
+
   test('别人领了还能补，换了人就不能；到期以后也不能', async () => {
     const store = await dispatched()
     ok(store, 5, [['role:aa', roleClaimDraft('t-1', 'aa', 7, T0 + 3_600_000)]])
@@ -894,6 +946,9 @@ describe('正文', () => {
     ])
     expect(filesWith(dir, mark).length).toBeGreaterThan(0)
     other.exec('ROLLBACK')
+    // 只有删对话的那一批才当场清；别的写入不碰，不会每次都跟着等。
+    say(store, 2, 2, 2, 'aa')
+    expect(store.chats.pendingCleanup()).toBe(true)
     expect([store.chats.retryCleanup(), store.chats.pendingCleanup()]).toEqual([true, false])
     expect(filesWith(dir, mark)).toEqual([])
     expect(store.chats.retryCleanup()).toBe(true)

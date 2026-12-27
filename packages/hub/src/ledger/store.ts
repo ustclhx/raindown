@@ -2791,11 +2791,11 @@ function createStore(
     return result
   }
 
-  /** 提交之后：先通知订阅者；删过对话的再把预写日志收掉，收不掉不影响这次写入。 */
+  /** 提交之后：先通知订阅者；这一批删过对话的再把预写日志收掉，收不掉不影响这次写入，也不让别的写入跟着等。 */
   function committed(events: readonly LedgerEvent[]) {
-    chatTexts.committed(events)
+    const clean = chatTexts.committed(events)
     notify(events)
-    chatTexts.retry()
+    if (clean) chatTexts.retry()
   }
 
   function withTaskSnapshot<T>(

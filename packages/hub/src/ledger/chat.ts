@@ -299,7 +299,7 @@ export function createChatApplier(db: Database): (e: LedgerEvent) => void {
 const CLEANUP_BUSY_MS = 100
 
 /**
- * 正文的写和删。写入收口在事务里调用 `write`，提交之后调用 `committed`，通知发完再 `retry`。
+ * 正文的写和删。写入收口在事务里调用 `write`，提交之后调用 `committed`，它说要清的，通知发完再 `retry`。
  *
  * "删掉就真的没了"靠三样，少一样都会在库文件里留下原文：
  * 1. 连接打开时开 `secure_delete`（`openLedger`）：删掉的行、腾出来的页用零盖掉；
@@ -372,9 +372,11 @@ export function createChatTexts(db: Database, known: (text: string) => boolean) 
       return null
     },
 
-    /** 提交以后：这一批删过对话就记下要清，先不清。 */
-    committed(events: readonly LedgerEvent[]): void {
-      if (deletedIn(events).length > 0) pending = true
+    /** 提交以后：这一批删过对话就记下要清，先不清；返回要不要当场清一次。 */
+    committed(events: readonly LedgerEvent[]): boolean {
+      const deleted = deletedIn(events).length > 0
+      if (deleted) pending = true
+      return deleted
     },
     /** 打开账本以后：以前删过对话的清一次。 */
     recover(): void {
