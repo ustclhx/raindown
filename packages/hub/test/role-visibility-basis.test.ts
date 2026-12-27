@@ -10,6 +10,7 @@ import {
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import { roleExperienceOf } from '../src/ledger/tasks.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
+import { ensureRunsOf } from './flow-ledger-fixtures.ts'
 import {
   claimIdOf,
   deliveryContractOf,
@@ -41,6 +42,11 @@ const file = {
 const extraRoles = Object.fromEntries(
   Object.entries(CRED).map(([id, n]) => [id, { file: { ...file, name: id }, creds: [n] }]),
 )
+/** 工作流的任务只读，开了建任务的不能领：`aa` 要自己来领的那条用这一份。 */
+const aaCanClaim = {
+  ...extraRoles,
+  aa: { file: { ...file, name: 'aa', can: ['task_propose'] }, creds: [CRED.aa] },
+}
 const SOURCES = {
   对话: (n: number) => ({
     kind: 'chat',
@@ -65,18 +71,20 @@ let n = 0
 function put(store: LedgerStore, source: Source | null, assignee: Role) {
   const id = `t_${(++n).toString(16).padStart(12, '0')}`
   const draft = createdDraft(id, { ws: WS })
+  const made = {
+    ...draft,
+    payload: {
+      ...(draft.payload as object),
+      contract: deliveryContractOf({ workspace: WS, assignee, goal: `目标 ${id}` }),
+      ...(source ? { basis: SOURCES[source](n) } : {}),
+      ...(source === '工作流' ? { readonly: true } : {}),
+    },
+  } as EventInput
+  ensureRunsOf(store, made)
   must(
-    store.append(
-      {
-        ...draft,
-        payload: {
-          ...(draft.payload as object),
-          contract: deliveryContractOf({ workspace: WS, assignee, goal: `目标 ${id}` }),
-          ...(source ? { basis: SOURCES[source](n) } : {}),
-        },
-      } as EventInput,
-      { actor: source === '对话' ? 'role:demo-bot' : source === '工作流' ? 'hub' : 'user' },
-    ),
+    store.append(made, {
+      actor: source === '对话' ? 'role:demo-bot' : source === '工作流' ? 'hub' : 'user',
+    }),
   )
   return id
 }
@@ -127,6 +135,24 @@ function handoff(store: LedgerStore, id: string, to: Role | null) {
     ),
   )
   return claim_id
+}
+/** 回到待领，还是指给 `aa`：工作流的不能放回，走报失败、换人。 */
+function requeue(store: LedgerStore, source: Source, id: string, holder: Role) {
+  if (source !== '工作流') return void handoff(store, id, null)
+  must(
+    store.appendMany(
+      [
+        deliveryDrafts(id, { ws: WS })['task.failed'],
+        {
+          type: 'task.requeued',
+          task_id: id,
+          workspace: WS,
+          payload: { reason: 'flow_backup', assignee: 'aa' },
+        },
+      ] as EventInput[],
+      { actor: 'hub', actors: [roleActor(holder), 'hub'] },
+    ),
+  )
 }
 /** 交一份并由本人签收。 */
 function accept(store: LedgerStore, id: string, role: Role, summary = `结论 ${id}`) {
@@ -257,6 +283,8 @@ describe('经真实路由', () => {
   test.each(['对话', '工作流'] as const)(
     '%s的任务换手：转手后只有接手的看得到，做完也是；放回待领后又只有指派的看得到',
     async (source) => {
+      const e = await deliveryEnv({ roles: true, extraRoles: aaCanClaim })
+      cleanups.push(e.cleanup)
       const id = put(e.store, source, 'aa')
       const sees = async (role: Role) =>
         (await BY_ID.详情?.(e, role, id))?.status === 200 && (await list(e, role)).text.includes(id)
@@ -274,7 +302,7 @@ describe('经真实路由', () => {
       expect(await who()).toEqual(['bb'])
       const late = await e.roleCall(CRED.aa, 'POST', `/v1/tasks/${id}/report`, report(old))
       expect([late.status, late.body.error.code]).toEqual([404, 'not_found'])
-      handoff(e.store, id, null)
+      requeue(e.store, source, id, 'bb')
       expect(await who()).toEqual(['aa'])
       expect((await BY_ID.领取?.(e, 'aa', id))?.status).toBe(200)
       handoff(e.store, id, 'bb')
@@ -365,9 +393,9 @@ describe('经真实路由', () => {
   })
 })
 
-const cleanups: (() => void)[] = []
-afterEach(() => {
-  for (const c of cleanups.splice(0)) c()
+const cleanups: (() => unknown)[] = []
+afterEach(async () => {
+  for (const c of cleanups.splice(0)) await c()
 })
 
 test('经验：最近几条都归了别人，更早那 3 条不被挤掉', async () => {

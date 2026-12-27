@@ -57,7 +57,7 @@ async function raw(path: string) {
     return {
       events: all('SELECT * FROM events ORDER BY seq'),
       projections: Object.fromEntries(
-        PROJECTION_TABLES.filter((t) => t !== NEW_TABLE).map((t) => [
+        PROJECTION_TABLES.filter((t) => ![NEW_TABLE, 'flow_runs'].includes(t)).map((t) => [
           t,
           all(`SELECT * FROM ${t} ORDER BY ${PROJECTION_KEYS[t]}`).map(
             ({ await_pickup_seq: _new, basis_kind, flow_run, ...row }) => {

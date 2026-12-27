@@ -213,7 +213,7 @@ export interface NewStep {
   to: string
   inputs: FlowInput[]
   missing: FlowMissing[]
-  /** 上游有外部标记，这张也要带。 */
+  /** 上游有外部标记，这张也要带；缺席的那几份也算，它们的原因会写进说明。 */
   external: boolean
 }
 
@@ -222,8 +222,8 @@ export interface Moves {
   create: NewStep[]
   /**
    * 重做已经完成的那张：还是最后经手的那位；他已经不合适的，停下请使用者选人，选好的那位来重做。
-   * `inputs` 里另加提意见的那一份。上游的外部标记由账本按 `inputs` 回查并进来，这里不用给；
-   * 核这个人行不行时要算上。
+   * `inputs` 里另加提意见的那一份。上游的外部标记由账本按 `inputs`、`missing` 回查并进来，这里不用给；
+   * 核这个人行不行时要算上，缺席的那几份也算。
    */
   rework: {
     task_id: string

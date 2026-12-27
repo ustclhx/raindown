@@ -22,16 +22,6 @@ export const UNOPENED: readonly (readonly [event: EventType, path: string, value
   ['task.cancelled', 'basis'],
   ['task.created', 'contract.title'],
   ['task.created', 'deliverable.spec.acts'],
-  // 工作流（add-flows）：校验和投影是第 3 块，做好了一起删。放开时仍要核：`model` 只有工作流的任务能带，
-  // 长文不超过 32768 字节。
-  ['flow.started', 'run_id'],
-  ['flow.decided', 'run_id'],
-  ['flow.paused', 'run_id'],
-  ['flow.pause_cleared', 'run_id'],
-  ['flow.ended', 'run_id'],
-  ['task.submitted', 'model'],
-  ['task.created', 'deliverable.spec.fields.*.type', 'doc'],
-  ['task.submitted', 'fields.*.type', 'doc'],
 ]
 
 const describe = ([event, path, value]: (typeof UNOPENED)[number]) =>

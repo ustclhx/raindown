@@ -19,6 +19,7 @@ export const PROJECTION_TABLES = [
   'suggestions',
   'daily_reports',
   'outcomes',
+  'flow_runs',
 ] as const
 export type ProjectionTable = (typeof PROJECTION_TABLES)[number]
 
@@ -35,6 +36,7 @@ export const PROJECTION_KEYS: Readonly<Record<ProjectionTable, string>> = {
   suggestions: 'id',
   daily_reports: 'date',
   outcomes: 'record',
+  flow_runs: 'run_id',
 }
 
 /**
@@ -149,6 +151,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS events_kb_missed ON events
 /** 按运行找任务（add-task-sharing-rules D1）：列是后补的，旧库补完列、重建完表再建。 */
 export const FLOW_RUN_INDEX_DDL = `
 CREATE INDEX IF NOT EXISTS tasks_flow_run ON tasks (flow_run) WHERE flow_run IS NOT NULL;
+`
+
+/** 工作流五种事件的条件：和索引写成一样，查询才用得上它。 */
+export const FLOW_EVENTS_WHERE = "type >= 'flow.' AND type < 'flow/'"
+
+export const FLOW_RUNS_DDL = `
+-- 工作流的运行（add-flows 3.2）：由 flow.* 五种事件派生。走到哪了、停没停从任务的事件现算，不存在这里；
+-- pauses 是记过、还没清掉的停因，结束时清空。
+CREATE TABLE IF NOT EXISTS flow_runs (
+  run_id      TEXT PRIMARY KEY,
+  workspace   TEXT NOT NULL,
+  flow_id     TEXT NOT NULL,
+  state       TEXT NOT NULL CHECK (state IN ('running', 'done', 'stopped')),
+  started_seq INTEGER NOT NULL,
+  seats       INTEGER NOT NULL,
+  pauses      TEXT NOT NULL,
+  ended_seq   INTEGER
+);
+CREATE INDEX IF NOT EXISTS flow_runs_workspace ON flow_runs (workspace, started_seq);
+CREATE INDEX IF NOT EXISTS events_flow_run ON events (json_extract(payload_json, '$.run_id'), seq)
+  WHERE ${FLOW_EVENTS_WHERE};
 `
 
 /**
@@ -381,7 +404,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS outcomes_pending ON outcomes (workspace, decis
   WHERE state = 'pending';
 CREATE INDEX IF NOT EXISTS outcomes_state ON outcomes (workspace, state, judge_on);
 CREATE INDEX IF NOT EXISTS outcomes_decision ON outcomes (workspace, decision);
-`
+${FLOW_RUNS_DDL}`
 
 /**
  * 旧版本账本缺少的列（`CREATE TABLE IF NOT EXISTS` 不会补列）。打开账本时逐一补上；
