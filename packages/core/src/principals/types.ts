@@ -398,7 +398,27 @@ function wakeBodyProblems(body: string): string[] {
     }
   }
   visit(doc)
+  // 解析只留重名里的最后一个，发出去的却是原文：照解析结果查会漏掉前面的，所以直接不收。
+  if (hasRepeatedKey(body)) problems.add('正文样板里同一层有重名的字段，请只留一个')
   return [...problems]
+}
+
+/** 合法 JSON 的原文里，同一个对象有没有重名的字段；转义写法不同、解开后相同的也算。 */
+function hasRepeatedKey(json: string): boolean {
+  const open: Set<string>[] = []
+  let last = ''
+  for (const [token] of json.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:]/g)) {
+    if (token === '{' || token === '[') open.push(new Set())
+    else if (token === '}' || token === ']') open.pop()
+    else if (token !== ':') last = token
+    else {
+      const key = JSON.parse(last) as string
+      const keys = open.at(-1)
+      if (keys?.has(key)) return true
+      keys?.add(key)
+    }
+  }
+  return false
 }
 
 /**
@@ -503,7 +523,7 @@ export const principalWake = z
   })
   .meta({
     description:
-      '叫醒方式：不写表示自己来；写了就登记要调用的地址或要执行的命令，以及通知后等多久没人来领就转给你',
+      '通知方式：不写表示自己来；写了就登记要调用的地址或要执行的命令，以及有活后多久没来就转给你',
   })
 
 /** 合法的叫醒方式：调用地址（明文或 `secret://` 引用，可带鉴权引用、请求头和正文样板）或执行命令，加上等待时长。 */

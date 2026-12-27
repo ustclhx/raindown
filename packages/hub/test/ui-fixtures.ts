@@ -1,5 +1,4 @@
 import { expect } from 'bun:test'
-import { ok } from '@raindown/core'
 import {
   createHubApp,
   createPrincipalService,
@@ -11,6 +10,7 @@ import {
 } from '../src/index.ts'
 import { createTrialService } from '../src/principals/trial.ts'
 import { deliveryEnv, type Env } from './delivery-fixtures.ts'
+import { type MemoryVault, memoryVault } from './memory-vault.ts'
 import { commitPrincipals } from './roles-fixtures.ts'
 import { testToken } from './server-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
@@ -31,14 +31,14 @@ export async function uiEnv(
     /** 用已经建好的交付环境（例如决策成效的环境），不另建。 */
     base?: Env
     /** 网页应用的其他依赖（项目页、成效页等）。 */
-    ui?: (e: Env) => Partial<UiAppDeps>
+    ui?: (e: Env, vault: MemoryVault) => Partial<UiAppDeps>
     /** 真的在某个端口上监听时用（走查脚本）；缺省只在内存里收请求。 */
     port?: number
-    /** 只在内存里的密钥库：给了它，网页上填的地址和密钥就存进这里。 */
-    vault?: Map<string, string>
+    /** 网页上填的地址和密钥存进这里（只在内存里）；`null` 表示还没有建立密钥库。 */
+    vault?: Map<string, string> | null
   } = {},
 ) {
-  const { base, ui: extraUi, port = PORT, vault, ...envOpts } = opts
+  const { base, ui: extraUi, port = PORT, vault = new Map(), ...envOpts } = opts
   const HOST = `127.0.0.1:${port}`
   const ORIGIN = `http://${HOST}`
   const e: Env = base ?? (await deliveryEnv({ reactor: true, ...envOpts }))
@@ -50,7 +50,9 @@ export async function uiEnv(
         trials: ReturnType<typeof createTrialService>
       }
     | undefined
+  const memory = memoryVault(vault ?? new Map())
   if (e.tokens) {
+    if (vault) memory.install(e.home)
     commitPrincipals(e.home)
     roles = {
       principals: createPrincipalService({ home: e.home, tokens: e.tokens, ledger: e.store }),
@@ -89,19 +91,14 @@ export async function uiEnv(
                 roles: {
                   ...roles,
                   ledger: e.store,
-                  ...(vault
-                    ? {
-                        saveSecret: async (path: string, value: string) =>
-                          ok(vault.set(path, value)),
-                        secret: (path: string) => vault.get(path),
-                      }
-                    : {}),
+                  secretsOptions: memory.store,
+                  secret: (path: string) => memory.values.get(path),
                 },
               }
             : {}),
           suggestions: e.suggestions,
           knowledge: { stopping: () => stopping },
-          ...extraUi?.(e),
+          ...extraUi?.(e, memory),
         }),
       },
     ],

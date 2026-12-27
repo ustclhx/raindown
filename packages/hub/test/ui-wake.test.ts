@@ -13,6 +13,7 @@ import {
 import { assetHref } from '../src/ui/assets.ts'
 import { PRIVATE_NETWORK_DOC } from '../src/ui/role-views.tsx'
 import { webWording } from '../src/ui/wording.tsx'
+import { type MemoryVault, memoryVault } from './memory-vault.ts'
 import { cleanRoots, credId, principalPath, roleSecret } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
 import { cardHtml, keyValue, startTrial, unescapeHtml } from './ui-fixtures.ts'
@@ -139,6 +140,14 @@ const wakeOfFile = async (h: WakeHub, id: string) => {
   return r.data.wake
 }
 
+/** 同上，密钥库里的位置换回存着的值；先确认网页上填的地址在文件里只有位置。 */
+const wakeWithValue = async (h: WakeHub, id: string, vault: MemoryVault) => {
+  const wake = await wakeOfFile(h, id)
+  if (!wake || !('url' in wake)) return wake
+  expect(wake.url).toMatch(/^secret:\/\/wake-secrets\//)
+  return { ...wake, url: vault.values.get(wake.url.replace('secret://', '')) }
+}
+
 /** 页面里 `data-section="…"` 所在那一段（到下一个 `</section>` 为止）。 */
 const section = (html: string, name: string) => {
   const start = html.indexOf(`data-section="${name}"`)
@@ -176,6 +185,7 @@ async function hubWithReceiver(
 ) {
   const rx = startReceiver()
   cleanups.push(() => rx.stop())
+  const vault = memoryVault()
   const h = await startWakeHub(
     roots,
     [
@@ -185,15 +195,15 @@ async function hubWithReceiver(
       })(),
       { id: 'bb', n: 3, can: ['task_create'] },
     ],
-    extra,
+    { vault, ...extra },
   )
   cleanups.push(() => h.stop())
-  return { rx, h, web: await browser(h) }
+  return { rx, h, web: await browser(h), vault }
 }
 
 describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "选网络入口和叫醒方式"）', () => {
   test('选网络入口拿 Codex 配置，再登记调用地址、不带鉴权、等 5 分钟；保存时和点“试一次叫醒”各收到一次', async () => {
-    const { rx, h, web } = await hubWithReceiver({}, () => undefined)
+    const { rx, h, web, vault } = await hubWithReceiver({}, () => undefined)
     const port = new URL(h.hub.url).port
     const networkUrl = `http://127.0.0.1:${port}/v1/mcp`
 
@@ -255,7 +265,10 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
     })
     checks({ 保存后回到叫醒一节: saved.status === 303 && !!saved.location?.endsWith('#wake') })
     expect(
-      isDeepStrictEqual(await wakeOfFile(h, 'aa'), { url: rx.url('aa'), pickup_minutes: 5 }),
+      isDeepStrictEqual(await wakeWithValue(h, 'aa', vault), {
+        url: rx.url('aa'),
+        pickup_minutes: 5,
+      }),
     ).toBe(true)
     const after = await web.get(saved.location ?? '')
     checks({
@@ -374,7 +387,7 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
   })
 
   test('叫醒方式单独一张表单：只改叫醒，别处刚改的名字、能力都不动；没填对时也不动', async () => {
-    const { rx, h, web } = await hubWithReceiver({}, () => undefined)
+    const { rx, h, web, vault } = await hubWithReceiver({}, () => undefined)
     // 表单里只有叫醒方式的几项。
     const page = await web.get('/ui/roles/aa')
     const form = /<form[^>]*data-form="wake"[\s\S]*?<\/form>/.exec(page.html)?.[0] ?? ''
@@ -397,7 +410,11 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
       base('aa', { name: '新名字', can: 'kb_propose' }),
     )
     expect(renamed.status).toBe(303)
-    const bad = await web.post('/ui/roles/aa', { wake_mode: 'url', wake_url: rx.url('aa') })
+    const bad = await web.post('/ui/roles/aa', {
+      wake_mode: 'url',
+      wake_url: rx.url('aa'),
+      pickup_minutes: 'x',
+    })
     expect(bad.status).toBe(422)
     const saved = await web.post('/ui/roles/aa', {
       wake_mode: 'url',
@@ -407,7 +424,10 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     })
     expect(saved.status).toBe(303)
     expect(
-      isDeepStrictEqual(await wakeOfFile(h, 'aa'), { url: rx.url('aa'), pickup_minutes: 5 }),
+      isDeepStrictEqual(await wakeWithValue(h, 'aa', vault), {
+        url: rx.url('aa'),
+        pickup_minutes: 5,
+      }),
     ).toBe(true)
     const after = (await web.get('/ui/roles/aa')).html
     expect(after).toMatch(/<h1[^>]*>新名字<\/h1>/)
@@ -415,7 +435,7 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
   })
 
   test('改成自己来再改回调用地址；只改等待时长；自己来时只改时长被拒并说明', async () => {
-    const { rx, h, web } = await hubWithReceiver()
+    const { rx, h, web, vault } = await hubWithReceiver()
     expect((await web.post('/ui/roles/aa', { ...base('aa'), wake_mode: 'self' })).status).toBe(303)
     expect((await wakeOfFile(h, 'aa')) === undefined).toBe(true)
     const onlyMinutes = await web.post('/ui/roles/aa', {
@@ -437,7 +457,10 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     expect(back.status).toBe(303)
     // 没填等待时长：编辑函数写下缺省的 15 分钟。
     expect(
-      isDeepStrictEqual(await wakeOfFile(h, 'aa'), { url: rx.url('aa'), pickup_minutes: 15 }),
+      isDeepStrictEqual(await wakeWithValue(h, 'aa', vault), {
+        url: rx.url('aa'),
+        pickup_minutes: 15,
+      }),
     ).toBe(true)
     expect(
       (
@@ -449,26 +472,34 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
       ).status,
     ).toBe(303)
     expect(
-      isDeepStrictEqual(await wakeOfFile(h, 'aa'), { url: rx.url('aa'), pickup_minutes: 30 }),
+      isDeepStrictEqual(await wakeWithValue(h, 'aa', vault), {
+        url: rx.url('aa'),
+        pickup_minutes: 30,
+      }),
     ).toBe(true)
   })
 
-  test('地址里夹着像凭据的内容：被拒，页面上不回显，也不留在输入框里', async () => {
-    const { h, web } = await hubWithReceiver({}, () => undefined)
+  test('地址里夹着像凭据的内容：存进密钥库，角色文件和页面里都没有', async () => {
+    const { h, web, vault } = await hubWithReceiver({}, () => undefined)
     const sample = `${ROLE_TOKEN_PREFIX}${'x'.repeat(43)}`
-    const bad = await web.post('/ui/roles/aa', {
+    const saved = await web.post('/ui/roles/aa', {
       ...base('aa'),
       wake_mode: 'url',
       wake_url: `http://127.0.0.1:9/hook?token=${sample}`,
       wake_auth_kind: 'none',
     })
-    checks({ '422': bad.status === 422, 页面里没有样本: !bad.html.includes(sample) })
-    expect((await wakeOfFile(h, 'aa')) === undefined).toBe(true)
+    const page = await web.get(saved.location ?? '')
+    checks({
+      保存成功: saved.status === 303,
+      页面里没有样本: !page.html.includes(sample),
+      角色文件里没有样本: !readFileSync(principalPath(h.home, 'aa'), 'utf8').includes(sample),
+      存进了密钥库: [...vault.values.values()].some((v) => v.includes(sample)),
+    })
   })
 })
 
 describe('普通地址不进页面', () => {
-  test('只写已设置和域名，路径、参数、端口都没有；留空是不变，换地址要重新选密钥，没填对时提醒重填', async () => {
+  test('只写已设置和域名，路径、参数、端口都没有；留空是不变，没填对时提醒重填', async () => {
     const token = 'path-part-4c1d'
     const url = `https://hooks.example.com:8443/in/${token}?key=${token}`
     const { h, web } = await hubWithReceiver({}, () => ({
@@ -500,9 +531,13 @@ describe('普通地址不进页面', () => {
     expect(auth.status).toBe(303)
     const plain = { url, pickup_minutes: 12 }
     expect(isDeepStrictEqual(await wakeOfFile(h, 'aa'), plain)).toBe(true)
-    // 填了新的普通地址却没选密钥：不保存，不回填，提醒重填；这时留空交不会悄悄当成改好了。
+    // 填了新的地址、等待时长却没填对：不保存，不回填，提醒重填；这时留空交不会悄悄当成改好了。
     const typed = `https://hooks.example.com/new/${token}`
-    const bad = await web.post('/ui/roles/aa', { wake_mode: 'url', wake_url: typed })
+    const bad = await web.post('/ui/roles/aa', {
+      wake_mode: 'url',
+      wake_url: typed,
+      pickup_minutes: 'x',
+    })
     pages.push(bad.html, (await web.get(auth.location ?? '')).html)
     checks({
       没保存: bad.status === 422,
@@ -1032,13 +1067,12 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
       ...base('aa', { can: 'task_create' }),
       wake_mode: 'url',
       wake_url: rx.url('aa'),
+      pickup_minutes: 'x',
     })
     checks({
       '422': bad.status === 422,
       页顶说明: bad.html.includes('通知方式有一项没填对，还没有保存。'),
       链到叫醒一节: /<a href="#wake"[^>]*>[^<]*通知方式/.test(bad.html),
-      红字先说网址本身就是钥匙的:
-        /网址本身就能通知到 bot 时，先[^。]*。普通地址请选要不要带密钥/.test(bad.html),
     })
     expect(rx.count('aa')).toBe(0)
     void h

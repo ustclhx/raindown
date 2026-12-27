@@ -228,7 +228,7 @@ describe('9A.3 结果单按实际凭据显示（D12）', () => {
     expect(shown).not.toContain('还没有结果单')
   }, 60_000)
 
-  test('试单交单自动结束：摘要写"已交试单，自动结束，无需签收"', async () => {
+  test('试单交单自动结束：摘要写"已交练习任务，自动结束，无需签收"', async () => {
     const started = JSON.parse((await run('role', 'trial', 'start', 'bot', '--json')).stdout).data
     const main = started.main_task_id as string
     const claimId = await roleClaim(BOT, main)
@@ -245,7 +245,7 @@ describe('9A.3 结果单按实际凭据显示（D12）', () => {
     })
     expect(sent.ok).toBe(true)
     const shown = await text('task', 'show', main)
-    expect(summaryLine(shown, '谁交的')).toBe('谁交的：已交试单，自动结束，无需签收')
+    expect(summaryLine(shown, '谁交的')).toBe('谁交的：已交练习任务，自动结束，无需签收')
     expect(summaryLine(shown, '谁签收')).toBe('谁签收：交了就自动结束，无需签收')
     expect(shown).not.toContain('还没有结果单')
   }, 60_000)
@@ -323,7 +323,7 @@ describe('9A.3 换手提示指向上一位处理者；试单与已结束的任�
     expect(done).not.toContain('--confirm-stopped')
   }, 60_000)
 
-  test('进行中的试单：保留最近领取编号，写"试单不能换手，需要再试请重跑试单"，没有换手和停手指引', async () => {
+  test('进行中的试单：保留最近领取编号，写"练习任务不能换手，需要再试请重跑试一试"，没有换手和停手指引', async () => {
     const started = JSON.parse((await run('role', 'trial', 'start', 'bot', '--json')).stdout).data
     const main = started.main_task_id as string
     // 从没被领过的试单：只写"无"，不叫人写 none（它本来就不能换手）。
@@ -333,7 +333,7 @@ describe('9A.3 换手提示指向上一位处理者；试单与已结束的任�
     const claimId = await roleClaim(BOT, main)
     const shown = await text('task', 'show', main)
     expect(shown).toContain(`最近一次领取编号 ${claimId}`)
-    expect(shown).toContain('试单不能换手，需要再试请重跑试单')
+    expect(shown).toContain('练习任务不能换手，需要再试请重跑试一试')
     expect(shown).not.toContain('换手用')
     expect(shown).not.toContain('--confirm-stopped')
   }, 60_000)

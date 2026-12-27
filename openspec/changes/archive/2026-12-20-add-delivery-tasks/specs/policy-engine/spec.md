@@ -34,7 +34,7 @@
 - **THEN** 请求被识别为 `policy.edit`，交给用户
 
 #### Scenario: 合并永远不委托
-- **WHEN** 有一条 `scope: ws/product-res action: pr.merge level: supervisor` 规则，此时任务请求 `gh pr merge 29`
+- **WHEN** 有一条 `scope: ws/product-app action: pr.merge level: supervisor` 规则，此时任务请求 `gh pr merge 29`
 - **THEN** 判定为 `draft-approve`，交给用户
 
 ### Requirement: 项目改名期间的策略兼容

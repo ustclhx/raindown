@@ -781,7 +781,7 @@ export function reportTailLines(
     w.verifying > 0 ? `等你签收 ${w.verifying} 个` : '',
     w.questions > 0 ? `等你回答 ${w.questions} 个` : '',
     w.suggestions > 0 ? `待批的建议 ${w.suggestions} 条` : '',
-    w.unclaimed > 0 ? `通知后没人来领 ${w.unclaimed} 个` : '',
+    w.unclaimed > 0 ? `没人来领或没来取 ${w.unclaimed} 个` : '',
   ].filter(Boolean)
   // 前面几项数任务和建议，`decide_items` 数收件箱"等你决定"里开着的提醒：卡住的任务、待批的建议也会在那里各有一条，
   // 所以两个数不相加；只要有一处不为 0，就不能说没有在等你的事。
@@ -797,7 +797,7 @@ export function reportTailLines(
   lines.push(r.platform_progress ? `${line}${REPORT_PLATFORM_WAITING}` : line)
   const other = [
     x.quiet_blocked > 0 ? `只进日报的卡住任务 ${x.quiet_blocked} 个` : '',
-    x.quiet_pickups > 0 ? `只进日报的没人来领 ${x.quiet_pickups} 个` : '',
+    x.quiet_pickups > 0 ? `没人来领或没来取、只进日报的任务 ${x.quiet_pickups} 个` : '',
     (x.quiet_others ?? 0) > 0 ? `只进日报的其他提醒 ${x.quiet_others} 条` : '',
   ].filter(Boolean)
   if (other.length > 0) lines.push(`其他：${other.join('，')}。`)

@@ -8,6 +8,7 @@ import {
   raindownPaths,
 } from '@raindown/core'
 import { createHubApp, type HubDeps } from '../app.ts'
+import { type LoginStore, openLoginStore } from '../connect/index.ts'
 import type { LedgerMaintenance, LedgerReader } from '../ledger/port.ts'
 import { type RunningServer, type Runtime, serve } from '../serve.ts'
 import { type MountedRoute, mountedRoutes } from './auth.ts'
@@ -23,6 +24,7 @@ export interface HubRoutes {
   mount: NonNullable<HubDeps['mount']>
   revokeToken?: HubDeps['revokeToken']
   roleEvidence?: HubDeps['roleEvidence']
+  connect?: HubDeps['connect']
 }
 
 export interface StartHubOptions
@@ -39,7 +41,7 @@ export interface StartHubOptions
    * `tokens` 是登记表与它的写入队列（角色管理与撤销共用，add-role-claims D2、D3）；
    * 返回的 `revokeToken` 交给 `hub token revoke` 的路由，让它和角色凭据的撤销用同一段"撤销并分组"。
    */
-  routes?: (ledger: HubLedger, ctx: { tokens: HubTokenStore }) => HubRoutes
+  routes?: (ledger: HubLedger, ctx: { tokens: HubTokenStore; logins: LoginStore }) => HubRoutes
   /** 测试可用 0 申请随机端口；默认读取 hub.yaml。 */
   port?: number
   runtime?: Runtime
@@ -160,7 +162,17 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       await stop()
       return token
     }
-    const opened = await openTokenStore(options.home)
+    const clock = options.clock ?? systemClock
+    // 登录签发的凭据（add-bot-connect D7）：先读它，登记表据此知道哪些没有凭据文件。
+    const logins = await openLoginStore(options.home, {
+      now: () => clock.now(),
+      logger: options.logger ?? console,
+    })
+    if (!logins.ok) {
+      await stop()
+      return logins
+    }
+    const opened = await openTokenStore(options.home, { logins: logins.data })
     if (!opened.ok) {
       await stop()
       return opened
@@ -172,9 +184,10 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
     shutdown.signal.throwIfAborted()
     await options.onLedgerOpen?.()
     shutdown.signal.throwIfAborted()
-    const clock = options.clock ?? systemClock
     const routes: HubRoutes =
-      ledger && options.routes ? options.routes(ledger, { tokens }) : { mount: [] }
+      ledger && options.routes
+        ? options.routes(ledger, { tokens, logins: logins.data })
+        : { mount: [] }
     const app = createHubApp({
       home: options.home,
       ...(options.mcpEntry ? { mcpEntry: options.mcpEntry } : {}),
@@ -189,6 +202,7 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       ...(options.version ? { version: options.version } : {}),
       ...(routes.revokeToken ? { revokeToken: routes.revokeToken } : {}),
       ...(routes.roleEvidence ? { roleEvidence: routes.roleEvidence } : {}),
+      ...(routes.connect ? { connect: routes.connect } : {}),
       mount: [...(options.mount ?? []), ...routes.mount],
     })
     server = await serve(app.fetch, {

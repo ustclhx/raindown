@@ -27,7 +27,7 @@ import {
 } from '@raindown/ui'
 import type { FC } from 'react'
 import type { TaskOutcomeLine, TaskSuggestionLine } from './outcome-views.tsx'
-import { Time } from './page.tsx'
+import { AbsoluteTime, Time } from './page.tsx'
 import type { TaskProgress } from './progress-views.tsx'
 import { SitePage } from './shell.tsx'
 import {
@@ -134,7 +134,7 @@ export interface TaskPageModel {
   stage: TaskStage | null
   /** 阶段的补充说明（core 的 taskStageNote）；没有为 null。 */
   stage_note: string | null
-  /** 这一轮通知后没人来领（D13）：入队时记下的角色、起算时间和等待时长；不是这种情况为 null。 */
+  /** 这一轮没人来领（D13）或没来取（add-bot-connect D16）：记下的角色、起算时间和等待时长；都不是为 null。 */
   overdue: {
     role: string
     queued_at: string
@@ -324,7 +324,10 @@ const TaskStatusBadge: FC<{ model: TaskPageModel }> = ({ model }) => {
       }).reason.replace(/^等你/, ''),
     )
   if (stage === 'unclaimed') return badge('todo')
-  return badge('doing', task.status === 'verifying' ? AWAITING_EVIDENCE_TEXT : undefined)
+  return badge(
+    'doing',
+    task.status === 'verifying' ? AWAITING_EVIDENCE_TEXT : (model.stage_note ?? undefined),
+  )
 }
 
 /** 现在归谁：领着的人，其次指给的角色。 */
@@ -338,7 +341,7 @@ const holder = (model: TaskPageModel): string => {
 
 /** 标题下面的提示：发生过什么、要留意什么。一条也没有时不显示。 */
 const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
-  const { names, returned: r, resumed, review_task: review } = model
+  const { task, names, returned: r, resumed, review_task: review } = model
   return (
     <>
       {r ? (
@@ -371,6 +374,21 @@ const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
         <div data-holder-ineligible={model.holder_ineligible}>
           <Alert variant="waiting" title="当前角色已不能继续处理这张任务">
             请在下方接管或转给别的角色。
+          </Alert>
+        </div>
+      ) : null}
+      {model.overdue && task.status === 'running' ? (
+        <div data-section="await-overdue">
+          <Alert variant="waiting" title={model.stage_note ?? ''}>
+            <p>
+              {nameOf(`role:${model.overdue.role}`, names)} 从{' '}
+              <AbsoluteTime iso={model.overdue.queued_at} /> 起已经等了至少{' '}
+              {model.overdue.pickup_minutes} 分钟没来取这张任务。
+              {model.overdue.role_exists
+                ? '它要是已经在做，不用管，交了会自动关闭提醒。'
+                : '这个角色已经删除，不会再来了。'}
+            </p>
+            <p>不想等的话，可以在下面转给别的角色，或者自己接管。</p>
           </Alert>
         </div>
       ) : null}

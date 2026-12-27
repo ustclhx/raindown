@@ -21,18 +21,18 @@ import {
  */
 
 const TODAY = '2026-12-23'
-const RESEARCH = 'research/xuanxue-saas/r-0123456789ab.md'
+const RESEARCH = 'research/website-saas/r-0123456789ab.md'
 
 async function fixture(): Promise<string> {
   const home = tempHome('raindown-patrol-head-')
   const r = await initRaindownHome(home)
   if (!r.ok) throw new Error(r.error.message)
-  writeWorkspace(home, 'xuanxue-saas', {
-    id: 'xuanxue-saas',
+  writeWorkspace(home, 'website-saas', {
+    id: 'website-saas',
     kind: 'product',
-    name: 'Xuanxue SaaS',
-    description: '东方玄学站',
-    repos: ['~/workspace/xuanxue-saas'],
+    name: 'Website SaaS',
+    description: '北边的站',
+    repos: ['~/workspace/website-saas'],
   })
   return home
 }
@@ -63,7 +63,7 @@ function writeResearch(home: string, expiresOn: string): void {
     {
       title: `标题 ${marker(1)}`,
       summary: `摘要 ${marker(2)}`,
-      workspace: 'ws/xuanxue-saas',
+      workspace: 'ws/website-saas',
       sources: [`https://example.com/${marker(4)}`],
       written_by: 'user',
       written_at: '2026-12-01T00:00:00Z',
@@ -213,7 +213,7 @@ describe('对当前提交跑巡检（日报的知识一节）', () => {
     await commitAll(home)
     const r = await head(home)
     expect(r.issues.map((i) => [i.kind, i.id])).toEqual([
-      ['research_expired', 'research/xuanxue-saas/r-0123456789ab'],
+      ['research_expired', 'research/website-saas/r-0123456789ab'],
     ])
     const text = JSON.stringify(r)
     expect([1, 2, 3, 4].some((n) => text.includes(marker(n)))).toBe(false)

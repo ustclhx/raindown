@@ -536,7 +536,7 @@ describe('命令（telegram-channel "命令"）', () => {
     createItem(r.ledger, 'sup.1', 'interrupt')
     const inbox = r.fake.say('/inbox')
     const status = r.fake.say('/status@raindown_test_bot')
-    const capture = r.fake.say('/capture 东方站可以加日语')
+    const capture = r.fake.say('/capture 北边站可以加日语')
     const emptyCapture = r.fake.say('/capture')
     const before = r.ledger.seq()
     const ask = r.fake.say('/ask demo 看看昨天的部署')
@@ -553,7 +553,7 @@ describe('命令（telegram-channel "命令"）', () => {
     expect(replies[1]).not.toMatch(/节点|自动放行/)
     expect(replies[1]).toContain('telegram 正常')
     expect(replies[2]).toBe('已记下：raw/inbox/2026-10-26T100000-abc123.md')
-    expect(r.captures).toEqual(['东方站可以加日语'])
+    expect(r.captures).toEqual(['北边站可以加日语'])
     expect(replies[3]).toContain('用法：/capture')
     // /ask 与别的不认识的命令一样，只回帮助，帮助里也不提它。
     expect(replies[4]).toBe(replies[5] as string)

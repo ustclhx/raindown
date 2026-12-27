@@ -1,14 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import {
-  fail,
-  loadPrincipal,
-  ok,
-  type Result,
-  raindownPaths,
-  type WakeRecentRecord,
-} from '@raindown/core'
+import { loadPrincipal, raindownPaths, type WakeRecentRecord } from '@raindown/core'
 import { CONNECT_PROBLEMS } from '../src/connect/types.ts'
 import { createPrincipalService } from '../src/index.ts'
 import { createTrialService, type TrialService } from '../src/principals/trial.ts'
@@ -38,8 +31,7 @@ async function setup(
     recent?: WakeRecentRecord[]
     /** 试一次通知时收到的地址和请求头：密钥位置已换成存着的值。 */
     sent?: Record<string, string>[]
-    saveSecret?: (path: string, value: string) => Promise<Result<unknown>>
-    vault?: Map<string, string>
+    vault?: Map<string, string> | null
     trials?: (real: TrialService) => TrialService
   } = {},
 ) {
@@ -48,10 +40,11 @@ async function setup(
     roles: true,
     extraRoles: CONNECT_ROLES,
     clock: Object.assign(() => NOW, { peek: () => NOW, advance: () => {} }) as never,
-    ui: (env) => {
+    ...(o.vault === undefined ? {} : { vault: o.vault }),
+    ui: (env, { store, values }) => {
       const tokens = env.tokens as NonNullable<typeof env.tokens>
       const real = createTrialService({ home: env.home, tokens, ledger: env.store, now: () => NOW })
-      const { vault, sent } = o
+      const { sent } = o
       return {
         connect: connect.service,
         roles: {
@@ -63,20 +56,15 @@ async function setup(
           }),
           trials: o.trials?.(real) ?? real,
           ledger: env.store,
-          ...(o.saveSecret ? { saveSecret: o.saveSecret } : {}),
-          ...(vault && !o.saveSecret
-            ? {
-                saveSecret: async (path, value) => ok(vault.set(path, value)),
-                secret: (path) => vault.get(path),
-              }
-            : {}),
+          secretsOptions: store,
+          secret: (path) => values.get(path),
           ...(sent
             ? {
                 wakeTest: async (id) => {
                   const role = await loadPrincipal(env.home, id)
                   const wake = role.ok ? role.data.wake : undefined
                   if (!wake || !('url' in wake)) return { status: 'not_configured' as const }
-                  const read = (v: string) => vault?.get(v.replace(/^secret:\/\//, '')) ?? v
+                  const read = (v: string) => values.get(v.replace(/^secret:\/\//, '')) ?? v
                   sent.push(
                     Object.fromEntries(
                       Object.entries({
@@ -595,7 +583,7 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
     const wake = await wakeOf(e, roles.connected)
     const places = Object.values(wake?.headers ?? {})
     expect(new Set(places).size).toBe(2)
-    for (const p of places) expect(p).toMatch(/^secret:\/\/bots\/demo-bot\/wake-[0-9a-f]{8}$/)
+    for (const p of places) expect(p).toMatch(/^secret:\/\/wake-secrets\/demo-bot\/[0-9a-f]{8}$/)
     expect(wake?.body).toBe('{"text":"{{text}}"}')
     const after = await get(unescapeHtml(saved.location ?? ''))
     expect(after.text).toContain('试了一次通知（调用地址）：成功')
@@ -616,7 +604,7 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
     expect(saved.status).toBe(303)
     const wake = await wakeOf(e, roles.connected)
     expect(wake).toEqual({ url: expect.any(String) as never, pickup_minutes: 15 })
-    expect(wake?.url).toMatch(/^secret:\/\/bots\/demo-bot\/wake-[0-9a-f]{8}$/)
+    expect(wake?.url).toMatch(/^secret:\/\/wake-secrets\/demo-bot\/[0-9a-f]{8}$/)
     const place = wake?.url.replace('secret://', '') ?? ''
     expect(vault.get(place)).toBe(address)
     const after = await get(unescapeHtml(saved.location ?? ''))
@@ -737,14 +725,12 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
       for (const n of [3, 4, 5, 6]) expect(r.html).not.toContain(secret(n))
     }
     expect(readFileSync(principalPath(e.home, 'ee'), 'utf8')).toBe(file)
-    // 存过的新值都在新位置，旧位置没有被盖掉。
-    for (const p of vault.keys()) expect(p).toMatch(/^bots\/ee\/wake-/)
+    // 这次新存的没用上，已经删掉。
+    expect(vault.size).toBe(0)
   })
 
   test('密钥库没建立：没有保存，写明怎么建', async () => {
-    const { e, post } = await setup({
-      saveSecret: async () => fail('failure', 'secrets_not_initialized', '没有密钥库'),
-    })
+    const { e, post } = await setup({ vault: null })
     const r = await post(`/ui/roles/${roles.connected}`, {
       ...url,
       wake_auth_kind: 'secret',
@@ -777,7 +763,9 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
       return has[0]
     }
     expect(await shows('ok', 'http_404')).toBe(true)
-    expect(await shows('http_404', 'timeout')).toBe(true)
+    // 只看最近一次有结果的；没发出就跳过的不算。
+    expect(await shows('http_404', 'skipped')).toBe(true)
+    expect(await shows('http_404', 'timeout')).toBe(false)
     expect(await shows('secret_missing')).toBe(true)
     expect(await shows('redirect_refused')).toBe(true)
     expect(await shows('http_404', 'ok')).toBe(false)

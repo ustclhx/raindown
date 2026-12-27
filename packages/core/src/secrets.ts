@@ -179,43 +179,117 @@ export async function initSecrets(
   }
 }
 
-export async function setSecret(
+/** 找到（没有就建）最后一段所在的那一层；中途撞上一个值时返回 null。 */
+function parentOf(tree: SecretTree, path: string): { node: SecretTree; leaf: string } | null {
+  const parts = path.split('/')
+  const leaf = parts.pop() as string
+  let node = tree
+  for (const part of parts) {
+    if (!Object.hasOwn(node, part)) node[part] = {}
+    const next = node[part]
+    if (typeof next === 'string') return null
+    node = next as SecretTree
+  }
+  return { node, leaf }
+}
+
+const pathConflict = () => fail('failure', 'secret_path_conflict', '密钥路径与现有键冲突')
+
+/** 在写锁里解密、改、重新加密、提交；`change` 失败就什么都不写。 */
+async function updateSecrets<T>(
   home: string,
-  path: string,
-  value: string,
-  opts: SecretsOptions = {},
-): Promise<Result<{ path: string }>> {
+  opts: SecretsOptions,
+  change: (tree: SecretTree) => Result<T>,
+): Promise<Result<T>> {
   const writable = await checkWritableHome(home)
   if (!writable.ok) return writable
-  if (!secretPathSchema.safeParse(path).success)
-    return fail('usage', 'invalid_secret_path', '密钥路径应为 a/b-c 格式')
   try {
     return await withWriteLock(home, async () => {
       const tree = await readTree(home, opts)
       if (!tree.ok) return tree
-      const parts = path.split('/')
-      const leaf = parts.pop() as string
-      let node = tree.data
-      for (const part of parts) {
-        if (!Object.hasOwn(node, part)) node[part] = {}
-        const next = node[part]
-        if (typeof next === 'string')
-          return fail('failure', 'secret_path_conflict', '密钥路径与现有键冲突')
-        node = next as SecretTree
-      }
-      if (Object.hasOwn(node, leaf) && typeof node[leaf] !== 'string') {
-        return fail('failure', 'secret_path_conflict', '密钥路径与现有键冲突')
-      }
-      node[leaf] = value
+      const changed = change(tree.data)
+      if (!changed.ok) return changed
       const encrypted = await encrypt(home, tree.data, opts)
       if (!encrypted.ok) return encrypted
       const committed = await commitSecretFiles(
         home,
         new Map([['secrets.sops.yaml', encrypted.data]]),
       )
-      return committed.ok ? ok({ path }) : committed
+      return committed.ok ? changed : committed
     })
   } catch {
     return fail('failure', 'secrets_write_failed', '写入密钥失败')
   }
+}
+
+export async function setSecret(
+  home: string,
+  path: string,
+  value: string,
+  opts: SecretsOptions = {},
+): Promise<Result<{ path: string }>> {
+  if (!secretPathSchema.safeParse(path).success)
+    return fail('usage', 'invalid_secret_path', '密钥路径应为 a/b-c 格式')
+  return updateSecrets(home, opts, (tree) => {
+    const at = parentOf(tree, path)
+    if (at === null) return pathConflict()
+    if (Object.hasOwn(at.node, at.leaf) && typeof at.node[at.leaf] !== 'string') {
+      return pathConflict()
+    }
+    at.node[at.leaf] = value
+    return ok({ path })
+  })
+}
+
+/** 每个值最多换几次位置；位置是随机的，正常一次就成。 */
+const NEW_PATH_TRIES = 20
+
+/**
+ * 每个值各存到一个新位置，只新建、不覆盖：位置由 `newPath` 给，已经有东西就再要一个。一次提交，要么全存、
+ * 要么都不存；返回的位置与 `values` 一一对应。
+ */
+export async function addSecrets(
+  home: string,
+  values: readonly string[],
+  newPath: () => string,
+  opts: SecretsOptions = {},
+): Promise<Result<string[]>> {
+  return updateSecrets(home, opts, (tree) => {
+    const paths: string[] = []
+    for (const value of values) {
+      let placed = false
+      for (let i = 0; i < NEW_PATH_TRIES && !placed; i++) {
+        const path = newPath()
+        const at = secretPathSchema.safeParse(path).success ? parentOf(tree, path) : null
+        if (at === null || Object.hasOwn(at.node, at.leaf)) continue
+        at.node[at.leaf] = value
+        paths.push(path)
+        placed = true
+      }
+      if (!placed) return pathConflict()
+    }
+    return ok(paths)
+  })
+}
+
+/** 删掉这几个位置的值；已经不在的跳过，空下来的上一层一起去掉。 */
+export async function removeSecrets(
+  home: string,
+  paths: readonly string[],
+  opts: SecretsOptions = {},
+): Promise<Result<void>> {
+  const drop = (node: SecretTree, [head, ...rest]: string[]): void => {
+    if (head === undefined || !Object.hasOwn(node, head)) return
+    const next = node[head]
+    if (rest.length === 0) {
+      if (typeof next === 'string') delete node[head]
+    } else if (typeof next === 'object') {
+      drop(next, rest)
+      if (Object.keys(next).length === 0) delete node[head]
+    }
+  }
+  return updateSecrets(home, opts, (tree) => {
+    for (const path of paths) drop(tree, path.split('/'))
+    return ok(undefined)
+  })
 }

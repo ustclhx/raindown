@@ -39,6 +39,13 @@ import {
 const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   // 根地址：浏览器打开时转到 `/ui`
   'GET /',
+  // 登录接入（add-bot-connect D2）：在认证之前，靠本机 Host、授权码和 PKCE；六个就是全部
+  'GET /.well-known/oauth-protected-resource/v1/mcp/:code',
+  'GET /.well-known/oauth-authorization-server',
+  'POST /oauth/register',
+  'GET /oauth/authorize',
+  'POST /oauth/device_authorization',
+  'POST /oauth/token',
   // 静态资源（公开）
   'GET /ui/static/app.css',
   'GET /ui/static/app.js',
@@ -78,6 +85,17 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/roles/:id/trials',
   'POST /ui/roles/:id/wake-test',
   'GET /ui/roles/:id/trials/:run',
+  'POST /ui/roles/:id/disconnect',
+  // 登录接入的网页（add-bot-connect 第 6 块）；`problem` 那页不查会话，没登录也能看
+  'GET /ui/connect',
+  'POST /ui/connect',
+  'GET /ui/connect/code',
+  'POST /ui/connect/code',
+  'GET /ui/connect/:code',
+  'GET /ui/connect/requests/:id',
+  'POST /ui/connect/requests/:id/approve',
+  'POST /ui/connect/requests/:id/deny',
+  'GET /ui/connect/problem/:reason',
   // bot 的存档（add-bot-archive D10）
   'GET /ui/bots/:id',
   'GET /ui/bots/:id/versions/:commit',
@@ -206,7 +224,7 @@ describe('挂载守卫', () => {
   test('实际挂载的路由与 ENDPOINTS 加公开与网页路由表一一对应', async () => {
     const routes = await startedRoutes()
     expect(registryProblems(routes, ENDPOINTS, PUBLIC_AND_WEB_ROUTES)).toEqual([])
-    // 实际挂载里的 ALL 注册恰好是七条中间件（网络入口与专用地址的来源检查、认证、令牌管理守卫两条、网页守卫、网页的出错页），
+    // 实际挂载里的 ALL 注册恰好是这些中间件（网络入口与专用地址的来源检查、专用地址认不认得、登录接口的来路检查、认证、令牌管理守卫两条、网页守卫、网页的出错页），
     // 按处理器身份去掉，不按 ALL 整类忽略。来源检查在认证之前（add-bot-access D4）。
     // 第 2 节拦住角色读数据的七条已在第 4 节随真实过滤一起删掉（add-role-claims 4.1）。
     const all = routes.filter((r) => r.method === 'ALL')
@@ -214,6 +232,13 @@ describe('挂载守卫', () => {
       [
         'ALL /v1/mcp',
         'ALL /v1/mcp/:code',
+        'ALL /v1/mcp/:code',
+        'ALL /.well-known/oauth-protected-resource/v1/mcp/:code',
+        'ALL /.well-known/oauth-authorization-server',
+        'ALL /oauth/register',
+        'ALL /oauth/authorize',
+        'ALL /oauth/device_authorization',
+        'ALL /oauth/token',
         'ALL /v1/*',
         'ALL /v1/hub/tokens',
         'ALL /v1/hub/tokens/*',
@@ -221,7 +246,13 @@ describe('挂载守卫', () => {
         'ALL /ui/*',
       ].sort(),
     )
-    expect(all.slice(0, 3).map((r) => r.path)).toEqual(['/v1/mcp', '/v1/mcp/:code', '/v1/*'])
+    const v1 = all.filter((r) => r.path.startsWith('/v1/'))
+    expect(v1.slice(0, 4).map((r) => r.path)).toEqual([
+      '/v1/mcp',
+      '/v1/mcp/:code',
+      '/v1/mcp/:code',
+      '/v1/*',
+    ])
     expect(all.every((r) => r.middleware)).toBe(true)
     // 路由级的守卫（userOnly、endpointGuard）也是登记过的中间件，含设了 onError 的任务子应用；每个接口都另有业务处理。
     const replies = routes.filter((r) => r.method === 'POST' && r.path === '/v1/tasks/:id/reply')
@@ -241,6 +272,8 @@ describe('挂载守卫', () => {
     extra.get('/v1/nope', (c) => c.text('nope'))
     extra.get('/v1/tasks/export', (c) => c.text('export'))
     extra.get('/ui/extra-page', (c) => c.text('extra'))
+    // 登录接口也不按前缀放过：多挂一个就要登记。
+    extra.post('/oauth/revoke', (c) => c.text('extra'))
     const routes = await startedRoutes([{ path: '/', app: extra }])
     const problems = registryProblems(routes, ENDPOINTS, PUBLIC_AND_WEB_ROUTES)
     // 固定整句锁定提示。
@@ -252,6 +285,7 @@ describe('挂载守卫', () => {
       unclassified('GET /v1/nope'),
       unclassified('GET /v1/tasks/export'),
       unclassified('GET /ui/extra-page'),
+      unclassified('POST /oauth/revoke'),
     ])
   }, 30_000)
 

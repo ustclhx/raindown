@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HubClient, ok, openDatabase, type Result, raindownPaths } from '@raindown/core'
 import { type RunHubOptions, type RunningHub, runHub } from '../src/index.ts'
+import { type MemoryVault, memoryVault } from './memory-vault.ts'
 import {
   commitPrincipals,
   roleHome,
@@ -134,6 +135,8 @@ export interface WakeRoleSpec {
   /** 叫醒方式；不给就是自己来。 */
   wake?: Record<string, unknown>
   workspaces?: string[]
+  /** 同时最多做几张；不给就是 20：多数用例连着派好几张，测的不是名额。 */
+  max_active?: number
   /** 能读外部内容（角色文件与签发记录一致地写上）。 */
   reads_external?: boolean
 }
@@ -165,7 +168,11 @@ export interface WakeHub {
 export async function startWakeHub(
   roots: string[],
   roles: readonly WakeRoleSpec[],
-  opts: Partial<RunHubOptions> & { extraRecords?: Record<string, unknown>[] } = {},
+  opts: Partial<RunHubOptions> & {
+    extraRecords?: Record<string, unknown>[]
+    /** 网页上填的通知地址和密钥存进这里；不给就没有密钥库。 */
+    vault?: MemoryVault
+  } = {},
 ): Promise<WakeHub> {
   const home = await roleHome(roots, 'raindown-wake-on-')
   for (const r of roles) {
@@ -174,6 +181,7 @@ export async function startWakeHub(
       kind: r.kind ?? 'automated',
       workspaces: r.workspaces ?? [WS],
       can: r.can ?? [],
+      max_active: r.max_active ?? 20,
       ...(r.wake ? { wake: r.wake } : {}),
       ...(r.reads_external ? { reads_external: true } : {}),
     })
@@ -191,14 +199,15 @@ export async function startWakeHub(
     ...(opts.extraRecords ?? []),
   ])
   for (const r of roles) writeCredentialFile(home, r.n)
-  const { extraRecords: _extra, ...rest } = opts
+  const { extraRecords: _extra, vault, ...rest } = opts
+  vault?.install(home)
   const clock = (rest.clock as FakeClock | undefined) ?? new FakeClock(START)
   const boot = async () => {
     const started = await runHub({
       home,
       port: 0,
       logger: { info() {}, warn() {} },
-      secrets: { watch: false },
+      secrets: vault?.hub ?? { watch: false },
       inbox: { watch: false },
       ...rest,
       clock,
@@ -289,6 +298,7 @@ export function setWake(
     kind: role.kind ?? 'automated',
     workspaces: role.workspaces ?? [WS],
     can: role.can ?? [],
+    max_active: role.max_active ?? 20,
     ...(wake ? { wake } : {}),
   })
 }
@@ -325,6 +335,8 @@ export function secretsHarness() {
       values = v
     },
     options: {
+      // 网页上填的值也写进内存，不去读本机的私钥。
+      store: memoryVault().store,
       load: async () => {
         loaded = generation
         return values

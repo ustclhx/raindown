@@ -545,6 +545,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   roleOpenTrialRuns(roleId: string): string[]
   /** 指给这个角色的最近一轮试单编号（含已结束的）；没跑过为 null。角色页显示"最近一次试单结果"用。 */
   roleLatestTrialRun(roleId: string): string | null
+  /** 绑定这份凭据的最近一轮试单编号（add-bot-connect D17）；没有为 null。 */
+  credentialLatestTrialRun(credentialId: string): string | null
   /** 有没有一轮通过的试单是用这份凭据交的（add-bot-connect D13）。 */
   credentialPassedTrial(credentialId: string): boolean
   /**
@@ -3393,6 +3395,15 @@ function createStore(
         ...TERMINAL_STATUSES,
         ...TERMINAL_STATUSES,
       ).map((r) => r.run)
+    },
+    credentialLatestTrialRun(credentialId) {
+      const r = get<{ run: string }>(
+        `SELECT trial_run AS run FROM tasks
+           WHERE trial_part = 'main' AND json_extract(contract_json, '$.trial.credential_id') = ?
+           ORDER BY created_seq DESC LIMIT 1`,
+        credentialId,
+      )
+      return r?.run ?? null
     },
     roleLatestTrialRun(roleId) {
       const r = get<{ run: string }>(

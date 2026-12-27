@@ -556,11 +556,8 @@ const roleTodo = (r: RoleListItem): string[] => [
     : r.trial?.state === 'not_passed'
       ? ['最近一次试一试没通过']
       : []),
-  ...(r.address_problem === null ? [] : [addressProblemText(r.address_problem)]),
+  ...(r.address_problem === null ? [] : [r.address_problem]),
 ]
-
-/** 通知地址有问题：列表和角色页同一句。 */
-const addressProblemText = (result: string) => `通知地址有问题：${wakeResultPhrase(result)}`
 
 /** 手里有什么：每种状态几张，没有的不写。 */
 const Held: FC<{ held: HeldTask[] }> = ({ held }) =>
@@ -977,8 +974,6 @@ export interface WakeModel {
   recent: WakeRecentRecord[]
   /** 通知地址有问题时最近一次的结果码；没有问题为 null。 */
   address_problem: string | null
-  /** 密钥可以直接填，保存时自动存进密钥库；false 时只收存放的位置。 */
-  saves_secrets: boolean
   form: WakeFormValues
   /** 表单旁的问题（服务按字段报的，已换成表单上的叫法）。 */
   problems: string[]
@@ -1481,9 +1476,9 @@ const WAKE_METHOD_TEXT = { url: '调用地址', command: '运行本机命令' } 
 export const durationText = (ms: number) =>
   ms < 1000 ? `${ms} 毫秒` : `${(ms / 1000).toFixed(1)} 秒`
 
-/** 等待时长的说法统一为"从任务进入待领时起"。 */
+/** 等待时长的说法：手上满着的时间不算（add-bot-connect D16）。 */
 const pickupText = (minutes: number) =>
-  `从任务进入待领时起，${minutes} 分钟没人来领，就转给你安排。`
+  `有活后 ${minutes} 分钟没来领，就转给你安排；手上满着的时间不算。`
 
 /** 现在的叫醒设置（只读）。命令、存放位置只在这个本人看的页面上出现，密钥值和网址的全文从不出现。 */
 const WakeCurrent: FC<{ wake: ShownWake | null }> = ({ wake }) =>
@@ -1724,9 +1719,8 @@ const WakeForm: FC<{
   form: WakeFormValues
   problems: string[]
   now: ShownWake | null
-  savesSecrets: boolean
   step: WizardStep | null
-}> = ({ action, form, problems, now, savesSecrets, step }) => {
+}> = ({ action, form, problems, now, step }) => {
   const selfNow = now === null
   const nowUrl = now !== null && !('command' in now) ? now : null
   const urlNow = nowUrl !== null
@@ -1803,11 +1797,7 @@ const WakeForm: FC<{
         />
       </div>
       <div className="flex w-full flex-col gap-4 without-wake-url:hidden" data-wake-fields="url">
-        <Field
-          id="w-url"
-          label="地址"
-          help={savesSecrets ? '保存后只显示主机名，不再显示整条地址。' : undefined}
-        >
+        <Field id="w-url" label="地址" help="保存后只显示主机名，不再显示整条地址。">
           <Input
             name="wake_url"
             defaultValue={form.url}
@@ -1818,16 +1808,8 @@ const WakeForm: FC<{
         <div data-field="wake_auth">
           <RadioGroup
             name="wake_auth_kind"
-            legend={
-              savesSecrets
-                ? urlNow
-                  ? '密钥（地址留空时，不选就不变）'
-                  : '密钥'
-                : urlNow
-                  ? '密钥（地址留空时，不选就不变；填了 http 开头的地址，必选一项）'
-                  : '密钥（地址以 http 开头时必选一项）'
-            }
-            defaultValue={form.auth_kind || (savesSecrets && !urlNow ? 'none' : '')}
+            legend={urlNow ? '密钥（地址留空时，不选就不变）' : '密钥'}
+            defaultValue={form.auth_kind || (urlNow ? '' : 'none')}
             options={[
               { value: 'none', label: '不带密钥', id: 'w-auth-none' },
               { value: 'secret', label: '带密钥', id: 'w-auth-secret', mark: 'secret' },
@@ -1837,28 +1819,10 @@ const WakeForm: FC<{
         <div className="without-secret:hidden" data-wake-secret-field="">
           <Field
             id="w-auth"
-            label={savesSecrets ? '密钥' : '密钥存放的位置'}
-            help={
-              savesSecrets ? (
-                '会放进“Authorization”请求头，要写“Bearer ”的话连它一起填。保存后不再显示。地址要以 https:// 开头。'
-              ) : (
-                <>
-                  这里只填密钥存放的位置（secret:// 开头，例如
-                  secret://bots/hook），不填密钥本身：先在终端运行{' '}
-                  <code>raindown secrets set bots/hook</code>（换成你的位置，不带
-                  secret://）把值存好。带密钥时，地址必须是 https:// 开头；如果用 http://，必须是
-                  127.0.0.1 这样的本机数字地址（localhost 不行）。
-                </>
-              )
-            }
+            label="密钥"
+            help="只填密钥本身，发出时会自动加上“Bearer ”。对方要别的写法，就改填下面的请求头。保存后不再显示。"
           >
-            <Input
-              name="wake_auth"
-              defaultValue={form.auth}
-              {...(savesSecrets ? {} : { placeholder: 'secret://bots/hook' })}
-              autoComplete="off"
-              mono
-            />
+            <Input name="wake_auth" defaultValue={form.auth} autoComplete="off" mono />
           </Field>
         </div>
         <Disclosure
@@ -1885,9 +1849,7 @@ const WakeForm: FC<{
                 </Disclosure>
               </div>
               <p className={note}>
-                {savesSecrets
-                  ? '值会存进密钥库，保存后不再显示。'
-                  : '值是密钥时，先存进密钥库，这里填 secret:// 开头的位置。'}
+                值会存进密钥库，保存后不再显示。
                 {urlNow ? '名字和值都清空就是去掉。换了地址，原来的值不会带过去，要重新填。' : ''}
               </p>
             </Choices>
@@ -1944,7 +1906,7 @@ const WakeForm: FC<{
         <Field
           id="w-minutes"
           label="等多久转给你（分钟）"
-          help={`从任务进入待领时起，这么久没人来领，就转给你安排（任务仍在待领，它之后来领照样能领）。填 ${PICKUP_MINUTES_MIN} 到 ${PICKUP_MINUTES_MAX} 的整数；选“只改等待时长”时必填，改地址或命令时不填就沿用原来的，原来没有就是 ${PICKUP_MINUTES_DEFAULT} 分钟。新的时长只对之后进入待领的任务生效。`}
+          help={`有活后这么久没来领，就转给你安排，手上满着的时间不算（任务仍在待领，它之后来领照样能领）。填 ${PICKUP_MINUTES_MIN} 到 ${PICKUP_MINUTES_MAX} 的整数；选“只改等待时长”时必填，改地址或命令时不填就沿用原来的，原来没有就是 ${PICKUP_MINUTES_DEFAULT} 分钟。新的时长只对之后进入待领的任务生效。`}
         >
           <Input name="pickup_minutes" inputMode="numeric" defaultValue={form.pickup_minutes} />
         </Field>
@@ -1992,8 +1954,8 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
       <Card>
         <CardContent className="flex flex-col gap-4">
           {wake.address_problem === null ? null : (
-            <div data-address-problem={wake.address_problem}>
-              <Alert variant="danger" title={`${addressProblemText(wake.address_problem)}。`}>
+            <div data-address-problem="">
+              <Alert variant="danger" title={`${wake.address_problem}。`}>
                 有任务时它可能收不到通知。改好地址或密钥，再点“试一次通知”。
               </Alert>
             </div>
@@ -2030,7 +1992,6 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
                 form={wake.form}
                 problems={wake.problems}
                 now={wake.current}
-                savesSecrets={wake.saves_secrets}
                 step={model.step}
               />
             </div>

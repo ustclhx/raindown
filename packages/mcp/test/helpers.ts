@@ -14,7 +14,7 @@ import {
 
 /**
  * 新建并初始化一个临时 raindown-home（绝不触碰真实的 ~/raindown-home），
- * 并定义 `ws/product-res` 与 `ws/xuanxue-saas` 两个产品 workspace。
+ * 并定义 `ws/product-app` 与 `ws/website-saas` 两个产品 workspace。
  */
 export async function initTempHome(prefix = 'raindown-mcp-'): Promise<string> {
   const home = join(mkdtempSync(join(tmpdir(), prefix)), 'home')
@@ -22,7 +22,7 @@ export async function initTempHome(prefix = 'raindown-mcp-'): Promise<string> {
   if (!r.ok) throw new Error(r.error.message)
   const dir = join(home, 'config', 'workspaces')
   mkdirSync(dir, { recursive: true })
-  for (const id of ['product-res', 'xuanxue-saas']) {
+  for (const id of ['product-app', 'website-saas']) {
     const ws = { id, kind: 'product', name: id, description: `${id} workspace`, repos: [] }
     writeFileSync(join(dir, `${id}.yaml`), stringify(ws))
   }

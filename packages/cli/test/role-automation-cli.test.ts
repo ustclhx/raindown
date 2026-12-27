@@ -31,7 +31,7 @@ const cli = async (...argv: string[]) => {
   const r = await runCli([...argv, '--json'], commands)
   return { code: r.exitCode, doc: JSON.parse(r.stdout || r.stderr) }
 }
-const WS = 'ws/product-res'
+const WS = 'ws/product-app'
 const RULES = [
   {
     id: 'site-down',

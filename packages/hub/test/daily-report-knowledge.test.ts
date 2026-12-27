@@ -71,7 +71,7 @@ const noSource = (home: string, ok = false) =>
     'internal/res-a.md',
     internalHeaderOf('resource', {
       title: `${TITLE_MARK} 资源`,
-      sources: ok ? ['用户确认（2026-12-01）'] : ['research/xuanxue-saas/r-0123456789ab'],
+      sources: ok ? ['用户确认（2026-12-01）'] : ['research/website-saas/r-0123456789ab'],
     }),
   )
 

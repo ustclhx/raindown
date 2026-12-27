@@ -50,8 +50,8 @@ async function briefHome() {
   const h = await home()
   fixtureEntry(
     h,
-    'internal/xuanxue',
-    internalHeaderOf('project', { title: '玄学项目', summary: '两个站点' }),
+    'internal/website',
+    internalHeaderOf('project', { title: '旅行项目', summary: '两个站点' }),
     '正文第 1 行\n正文第 2 行\n正文第 3 行\n正文第 4 行\n正文第 5 行\n不应包含第 6 行\n',
   )
   fixtureEntry(h, 'internal/domains/stale', domain('过期域名', { verified_on: '2000-01-01' }))
@@ -59,20 +59,20 @@ async function briefHome() {
   fixtureEntry(
     h,
     'internal/domains/other',
-    domain('其他产品域名', { workspace: 'ws/product-res', verified_on: null }),
+    domain('其他产品域名', { workspace: 'ws/product-app', verified_on: null }),
   )
   fixtureEntry(
     h,
-    'internal/xuanxue-plan',
-    internalHeaderOf('plan', { title: '玄学计划', summary: 's', verified_on: null }),
+    'internal/website-plan',
+    internalHeaderOf('plan', { title: '旅行计划', summary: 's', verified_on: null }),
   )
   writeText(
     join(h, 'brain/journal/2026-10-23.md'),
-    '# 2026-10-23\n\n## 23:00:00 · claude · ws/xuanxue-saas\n\n昨天的相关日志\n',
+    '# 2026-10-23\n\n## 23:00:00 · claude · ws/website-saas\n\n昨天的相关日志\n',
   )
   writeText(
     join(h, 'brain/journal/2026-10-24.md'),
-    '# 2026-10-24\n\n## 09:00:00 · codex · ws/xuanxue-saas\n\n早上的相关日志\n\n## 10:00:00 · user · ws/product-res\n\n不属于本 workspace，正文提到 ws/xuanxue-saas\n\n## 11:00:00 · claude · ws/xuanxue-saas\n\n最新相关日志\n',
+    '# 2026-10-24\n\n## 09:00:00 · codex · ws/website-saas\n\n早上的相关日志\n\n## 10:00:00 · user · ws/product-app\n\n不属于本 workspace，正文提到 ws/website-saas\n\n## 11:00:00 · claude · ws/website-saas\n\n最新相关日志\n',
   )
   return h
 }
@@ -82,19 +82,19 @@ describe('workspace 操作', () => {
     const h = await home()
     expect(data(await wsListOp.run({}, ctx(h))).workspaces).toEqual([
       { ref: 'ws/global', kind: 'global', name: 'Global' },
-      { ref: 'ws/product-res', kind: 'product', name: 'product-res' },
-      { ref: 'ws/xuanxue-saas', kind: 'product', name: 'xuanxue-saas' },
+      { ref: 'ws/product-app', kind: 'product', name: 'product-app' },
+      { ref: 'ws/website-saas', kind: 'product', name: 'website-saas' },
     ])
   })
 
   test('列出某产品的域名：接受两种 workspace 写法，按类型和 id 排序', async () => {
     const h = await home()
-    for (const name of ['ganjiday.com', 'arcanumber.com'])
+    for (const name of ['forest.example', 'autumn.example'])
       fixtureEntry(h, `internal/domains/${name.replace('.', '-')}`, domain(name))
     fixtureEntry(
       h,
       'internal/domains/other-com',
-      domain('other.com', { workspace: 'ws/product-res' }),
+      domain('other.com', { workspace: 'ws/product-app' }),
     )
     fixtureEntry(
       h,
@@ -108,25 +108,25 @@ describe('workspace 操作', () => {
     )
     // 外部调研与旧格式文件不进资源登记。
     writeText(join(h, 'brain/resources/domains/legacy.com.md'), '---\ntype: domain\n---\n')
-    writeText(join(h, 'brain/research/xuanxue-saas/r-0123456789ab.md'), '坏的外部调研\n')
+    writeText(join(h, 'brain/research/website-saas/r-0123456789ab.md'), '坏的外部调研\n')
     const short = data(
-      await wsResourcesOp.run({ workspace: 'xuanxue-saas', type: 'domain' }, ctx(h)),
+      await wsResourcesOp.run({ workspace: 'website-saas', type: 'domain' }, ctx(h)),
     )
     expect(short).toEqual(
-      data(await wsResourcesOp.run({ workspace: 'ws/xuanxue-saas', type: 'domain' }, ctx(h))),
+      data(await wsResourcesOp.run({ workspace: 'ws/website-saas', type: 'domain' }, ctx(h))),
     )
     expect(short.resources.map((r) => r.id)).toEqual([
-      'internal/domains/arcanumber-com',
-      'internal/domains/ganjiday-com',
+      'internal/domains/autumn-example',
+      'internal/domains/forest-example',
     ])
     expect(short.resources[0]).toEqual({
-      id: 'internal/domains/arcanumber-com',
+      id: 'internal/domains/autumn-example',
       type: 'domain',
-      title: 'arcanumber.com',
-      summary: 'arcanumber.com 的域名',
+      title: 'autumn.example',
+      summary: 'autumn.example 的域名',
     })
     expect(
-      data(await wsResourcesOp.run({ workspace: 'xuanxue-saas' }, ctx(h))).resources.map(
+      data(await wsResourcesOp.run({ workspace: 'website-saas' }, ctx(h))).resources.map(
         (r) => r.type,
       ),
     ).toEqual(['account', 'domain', 'domain'])
@@ -140,32 +140,32 @@ describe('workspace 操作', () => {
       'internal/domains/old-com',
       domain('old.example', { superseded_by: 'internal/domains/new-com' }),
     )
-    const { resources } = data(await wsResourcesOp.run({ workspace: 'xuanxue-saas' }, ctx(h)))
+    const { resources } = data(await wsResourcesOp.run({ workspace: 'website-saas' }, ctx(h)))
     expect(resources.map((r) => r.id)).toEqual(['internal/domains/new-com'])
   })
 
   test('转移域名：同一锁内读写，owner-change 记录原项目与新项目，保留正文', async () => {
     const h = await home()
-    const id = 'internal/domains/ganjiday-com'
+    const id = 'internal/domains/forest-example'
     data(
       await writeEntry(
         h,
-        { id, frontmatter: domain('ganjiday.com'), body: '原正文\n' },
+        { id, frontmatter: domain('forest.example'), body: '原正文\n' },
         { actor: 'user' },
       ),
     )
     const before = readFileSync(join(h, 'brain/log.md'), 'utf8')
-    const r = data(await resourceTransferOp.run({ resource: id, workspace: 'product-res' }, ctx(h)))
+    const r = data(await resourceTransferOp.run({ resource: id, workspace: 'product-app' }, ctx(h)))
     expect(r).toMatchObject({
       resource: id,
-      previous_workspace: 'ws/xuanxue-saas',
-      workspace: 'ws/product-res',
+      previous_workspace: 'ws/website-saas',
+      workspace: 'ws/product-app',
     })
     const parsed = data(parseFrontmatter(readFileSync(join(h, 'brain', `${id}.md`), 'utf8')))
-    expect(parsed.data.workspace).toBe('ws/product-res')
+    expect(parsed.data.workspace).toBe('ws/product-app')
     expect(parsed.body).toBe('原正文\n')
     expect(readFileSync(join(h, 'brain/log.md'), 'utf8').slice(before.length)).toMatch(
-      /^\d{4}-\d{2}-\d{2} owner-change user internal\/domains\/ganjiday-com ws\/xuanxue-saas → ws\/product-res\n$/,
+      /^\d{4}-\d{2}-\d{2} owner-change user internal\/domains\/forest-example ws\/website-saas → ws\/product-app\n$/,
     )
   })
 
@@ -182,16 +182,16 @@ describe('workspace 操作', () => {
     fixtureEntry(h, 'internal/plan-a', internalHeaderOf('plan'))
     const before = snapshot(join(h, 'brain'))
     const ai = await resourceTransferOp.run(
-      { resource: 'internal/domains/a', workspace: 'product-res' },
+      { resource: 'internal/domains/a', workspace: 'product-app' },
       ctx(h, 'codex'),
     )
     expect(!ai.ok && ai.error.code).toBe('user_only')
     for (const [resource, workspace, code] of [
       ['internal/domains/a', 'unknown', 'unknown_workspace'],
       ['internal/domains/a', 'social', 'function_owner'],
-      ['internal/notes/a', 'product-res', 'not_resource'],
-      ['internal/plan-a', 'product-res', 'not_resource'],
-      ['resources/domains/a', 'product-res', 'invalid_path'],
+      ['internal/notes/a', 'product-app', 'not_resource'],
+      ['internal/plan-a', 'product-app', 'not_resource'],
+      ['resources/domains/a', 'product-app', 'invalid_path'],
     ]) {
       const r = await resourceTransferOp.run(
         { resource: resource as string, workspace: workspace as string },
@@ -204,21 +204,21 @@ describe('workspace 操作', () => {
 
   test('简报包含描述、项目说明前五行、资源、最近相关 journal 和本 workspace 的待核实事实', async () => {
     const h = await briefHome()
-    const out = data(await wsBriefOp.run({ workspace: 'xuanxue-saas' }, ctx(h)))
-    expect(out.workspace).toBe('ws/xuanxue-saas')
-    expect(out.text).toContain('xuanxue-saas workspace')
+    const out = data(await wsBriefOp.run({ workspace: 'website-saas' }, ctx(h)))
+    expect(out.workspace).toBe('ws/website-saas')
+    expect(out.text).toContain('website-saas workspace')
     expect(out.text).toContain('两个站点')
     expect(out.text).toContain('正文第 5 行')
     expect(out.text).not.toContain('不应包含第 6 行')
     expect(out.text).toContain('可能过时：internal/domains/stale')
     expect(out.text).toContain('从未核实：internal/domains/never')
-    expect(out.text).toContain('从未核实：internal/xuanxue-plan')
+    expect(out.text).toContain('从未核实：internal/website-plan')
     expect(out.text).not.toContain('domains/other')
     expect(out.text).not.toContain('不属于本 workspace')
     expect(out.text.indexOf('最新相关日志')).toBeLessThan(out.text.indexOf('早上的相关日志'))
     expect(out.text.indexOf('早上的相关日志')).toBeLessThan(out.text.indexOf('昨天的相关日志'))
     const labels = [
-      '# xuanxue-saas',
+      '# website-saas',
       '## 项目说明',
       '## 资源列表',
       '## 最近 journal',
@@ -228,18 +228,18 @@ describe('workspace 操作', () => {
     expect(indices).toEqual([...indices].sort((a, b) => a - b))
     expect(out.omitted).toEqual([])
     expect(wsBriefOp.human?.(out)).toBe(out.text)
-    const limited = data(await wsBriefOp.run({ workspace: 'xuanxue-saas', limit: 1 }, ctx(h)))
+    const limited = data(await wsBriefOp.run({ workspace: 'website-saas', limit: 1 }, ctx(h)))
     expect(limited.text).toContain('最新相关日志')
     expect(limited.text).not.toContain('早上的相关日志')
   })
 
   test('预算截断：各节分享预算、在行边界截断，放不下时从最低优先级整节省略，footer 包含在预算中', async () => {
     const h = await briefHome()
-    const full = data(await wsBriefOp.run({ workspace: 'xuanxue-saas', budget: 4000 }, ctx(h)))
+    const full = data(await wsBriefOp.run({ workspace: 'website-saas', budget: 4000 }, ctx(h)))
     expect(full.truncated).toEqual([])
     const reduced = data(
       await wsBriefOp.run(
-        { workspace: 'xuanxue-saas', budget: Math.floor(full.text.length * 0.8) },
+        { workspace: 'website-saas', budget: Math.floor(full.text.length * 0.8) },
         ctx(h),
       ),
     )
@@ -254,7 +254,7 @@ describe('workspace 操作', () => {
     expect(reduced.text).toContain('…（本节已截断）')
     expect(reduced.text).toContain('## 待核实事实')
     for (const budget of [64, 100, 150, 250]) {
-      const out = data(await wsBriefOp.run({ workspace: 'xuanxue-saas', budget }, ctx(h)))
+      const out = data(await wsBriefOp.run({ workspace: 'website-saas', budget }, ctx(h)))
       expect(out.text.length).toBeLessThanOrEqual(budget)
       expect(out.omitted.length).toBeGreaterThan(0)
       expect(out.text).toContain('已省略：')
@@ -270,17 +270,17 @@ describe('workspace 操作', () => {
       renderJournalRecord(
         `10:${String(i).padStart(2, '0')}:00`,
         'codex',
-        'ws/product-res',
+        'ws/product-app',
         `记录-${i}-结束`,
       ),
     )
     writeText(join(h, 'brain/journal/2026-10-24.md'), `# 2026-10-24\n${records.join('')}`)
-    const out = data(await wsBriefOp.run({ workspace: 'product-res' }, ctx(h)))
+    const out = data(await wsBriefOp.run({ workspace: 'product-app' }, ctx(h)))
     expect(out.text).not.toContain('记录-0-结束')
     expect(out.text).toContain('记录-1-结束')
     expect(out.text).toContain('记录-10-结束')
     expect(
-      data(await wsBriefOp.run({ workspace: 'product-res', limit: 0 }, ctx(h))).text,
+      data(await wsBriefOp.run({ workspace: 'product-app', limit: 0 }, ctx(h))).text,
     ).not.toContain('## 最近 journal')
   })
 })

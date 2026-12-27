@@ -1136,7 +1136,7 @@ describe('读不到、读不出时不写成"还没有"', () => {
       doc(internalHeaderOf('note', { title: '上线安排', workspace: WS }), '正文\n'),
     )
     put(e.e, 'internal/bad.md', '没有头部\n')
-    put(e.e, 'research/product-res/r-a1b2c3d4e5f6.md', '没有头部\n')
+    put(e.e, 'research/product-app/r-a1b2c3d4e5f6.md', '没有头部\n')
     await commitBrain(e.e)
     const PLAN = ['/ui/knowledge/entry/internal/plan', '上线安排']
     const NORM = ['/ui/knowledge/entry/norms/report-how-verified', '报告怎么核实']
@@ -1158,7 +1158,7 @@ describe('读不到、读不出时不写成"还没有"', () => {
     // 点过去能看到是哪几条。
     const patrol = await open(e, '/ui/knowledge/patrol')
     expect(patrol.text).toContain('internal/bad')
-    expect(patrol.text).toContain('research/product-res/r-a1b2c3d4e5f6')
+    expect(patrol.text).toContain('research/product-app/r-a1b2c3d4e5f6')
     // 没有坏的那一级不写。
     expect((await open(e, '/ui/knowledge/norms')).html).not.toContain('data-left-out')
   })

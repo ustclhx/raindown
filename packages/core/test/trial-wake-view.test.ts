@@ -150,14 +150,14 @@ describe('试单结果的叫醒情况：模式', () => {
 describe('试单结果的叫醒情况：命令行显示', () => {
   test('各分支的文字', () => {
     const lines = (k: string) => show(FIXTURES[k]).split('\n')
-    expect(lines('not_applicable')).toContain('叫醒：不适用（这个角色是自己来的，中枢不通知它）')
-    expect(lines('not_woken').some((l) => l.startsWith('叫醒：这次试单没有叫醒'))).toBe(true)
-    expect(lines('no_record').some((l) => l.startsWith('叫醒：没有这次的叫醒记录'))).toBe(true)
-    expect(lines('in_progress')).toContain(`叫醒：还在进行（运行本机命令，开始发送于 ${STARTED}）`)
-    const failed = lines('failed').find((l) => l.startsWith('叫醒：'))
+    expect(lines('not_applicable')).toContain('通知：不适用（这个角色是自己来的，中枢不通知它）')
+    expect(lines('not_woken').some((l) => l.startsWith('通知：这次试一试没有发通知'))).toBe(true)
+    expect(lines('no_record').some((l) => l.startsWith('通知：没有这次的通知记录'))).toBe(true)
+    expect(lines('in_progress')).toContain(`通知：还在进行（运行本机命令，开始发送于 ${STARTED}）`)
+    const failed = lines('failed').find((l) => l.startsWith('通知：'))
     expect(
       failed?.startsWith(
-        `叫醒：没成功，结果 http_500（调用地址，开始发送于 ${STARTED}，用时 37 毫秒）`,
+        `通知：没成功，结果 http_500（调用地址，开始发送于 ${STARTED}，用时 37 毫秒）`,
       ),
     ).toBe(true)
     // 取不到密钥、已无需通知时没有真的发出：写"开始尝试于"。
@@ -170,24 +170,24 @@ describe('试单结果的叫醒情况：命令行显示', () => {
 
   test('成功且点亮：写领取时间，并写明不证明领取由通知引起', () => {
     const lines = show(FIXTURES.lit).split('\n')
-    expect(lines).toContain(`叫醒：成功（调用地址，开始发送于 ${STARTED}，用时 12 毫秒）`)
-    expect(lines).toContain(`叫醒成功，领取晚于开始发送：是（领取于 ${LATER}）`)
+    expect(lines).toContain(`通知：成功（调用地址，开始发送于 ${STARTED}，用时 12 毫秒）`)
+    expect(lines).toContain(`通知成功，领取晚于开始发送：是（领取于 ${LATER}）`)
     expect(lines).toContain(
-      '  这一项只比较开始发送叫醒的时间和领取时间：不说明对方已经读到通知，也不证明领取是通知引起的',
+      '  这一项只比较开始发送通知的时间和领取时间：不说明对方已经读到通知，也不证明领取是通知引起的',
     )
   })
 
   test('成功但同一毫秒领取：不点亮', () => {
     const lines = show(FIXTURES.same_ms).split('\n')
     expect(lines).toContain(
-      `叫醒成功，领取晚于开始发送：否（领取于 ${STARTED}，不晚于开始发送的时间）`,
+      `通知成功，领取晚于开始发送：否（领取于 ${STARTED}，不晚于开始发送的时间）`,
     )
     expect(lines.some((l) => l.includes('领取晚于开始发送：是'))).toBe(false)
   })
 
   test('成功但还没有领取：不点亮', () => {
     const lines = show(FIXTURES.not_claimed).split('\n')
-    expect(lines).toContain('叫醒成功，领取晚于开始发送：还没有领取')
+    expect(lines).toContain('通知成功，领取晚于开始发送：还没有领取')
     expect(lines.some((l) => l.includes('领取晚于开始发送：是'))).toBe(false)
   })
 

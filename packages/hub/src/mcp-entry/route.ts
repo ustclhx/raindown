@@ -6,11 +6,11 @@ import {
   JSONRPCRequestSchema,
   ListToolsRequestSchema,
   PingRequestSchema,
-  SUPPORTED_PROTOCOL_VERSIONS,
 } from '@raindown/mcp'
 import { type Context, Hono } from 'hono'
 import { readLimitedBody } from '../server/body.ts'
-import { MCP_ENTRY_PATH } from './origin.ts'
+import { checkModern, RPC_VERSIONS, type RpcFailure, serveModern } from './modern.ts'
+import { MCP_CONNECT_PATH, MCP_ENTRY_PATH } from './origin.ts'
 import { entryAuthText } from './text.ts'
 import { type EntryErrorCode, type McpEntryDeps, TRACE_METHODS, type TraceMethod } from './types.ts'
 
@@ -38,7 +38,6 @@ const TEXT = {
   mediaType: '请求体要用 Content-Type: application/json',
   encoding: '请求体不支持压缩，请省略 Content-Encoding 或使用 identity',
   accept: '请求头 Accept 要同时包含 application/json 和 text/event-stream',
-  version: '不支持这个 MCP-Protocol-Version 版本',
   tooLarge: '请求体超过 2 MiB',
   badJson: '请求体不是合法的 JSON 对象',
   notMessage: '不是合法的 MCP 请求',
@@ -80,21 +79,30 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
   }
   const rpcError = (
     c: Context,
-    id: string | number,
-    error: typeof RPC_METHOD_NOT_FOUND | typeof RPC_INVALID_PARAMS,
+    id: string | number | undefined,
+    error: Omit<RpcFailure, 'status'> & { status?: RpcFailure['status'] },
   ) => {
     traceOf(c).code = error.code
-    return c.json({ jsonrpc: '2.0', id, error: { code: error.code, message: error.message } }, 200)
+    const { code, message, data } = error
+    return c.json(
+      {
+        jsonrpc: '2.0',
+        ...(id === undefined ? {} : { id }),
+        error: { code, message, ...(data === undefined ? {} : { data }) },
+      },
+      error.status ?? 200,
+    )
   }
 
   // 拉流（D1）：不开推送流。非角色按认证出的身份种类拒绝。
-  app.get(MCP_ENTRY_PATH, (c) => {
+  // 两个地址是同一个处理（add-bot-connect D1）：差别只在认证认的是哪种令牌。
+  app.on('GET', [MCP_ENTRY_PATH, MCP_CONNECT_PATH], (c) => {
     if (c.get('auth').kind !== 'role') return err(c, 'forbidden', TEXT.roleOnly)
     c.header('Allow', 'POST')
     return err(c, 'method_not_allowed', TEXT.getNotAllowed)
   })
 
-  app.post(MCP_ENTRY_PATH, async (c) => {
+  app.on('POST', [MCP_ENTRY_PATH, MCP_CONNECT_PATH], async (c) => {
     // ① 只认角色凭据：按认证出的身份种类判断，在读请求体之前。
     const auth = c.get('auth')
     if (auth.kind !== 'role') return err(c, 'forbidden', TEXT.roleOnly)
@@ -114,8 +122,8 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
         return err(c, 'not_acceptable', TEXT.accept)
       }
       const version = c.req.header('mcp-protocol-version')
-      if (version !== undefined && !SUPPORTED_PROTOCOL_VERSIONS.includes(version)) {
-        return err(c, 'invalid_arguments', TEXT.version)
+      if (version !== undefined && !RPC_VERSIONS.supported.includes(version)) {
+        return rpcError(c, undefined, RPC_VERSIONS.unsupported)
       }
       // 第 2 步：有界读取，只接受单个对象（不接受批量数组）。
       const read = await readLimitedBody(c, MCP_BODY_MAX)
@@ -133,11 +141,16 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
       // 第 3 步：信封。
       let ignore = false
       const request = JSONRPCRequestSchema.safeParse(body)
+      const modern = checkModern(c, body as Record<string, unknown>, !request.success)
       if (!request.success) {
         const notification = JSONRPCNotificationSchema.safeParse(body)
         if (!notification.success) return err(c, 'invalid_arguments', TEXT.notMessage)
+        if (modern?.ok === false) return rpcError(c, undefined, modern.error)
         // 不处理的通知照规范回 202 空体（仍要先过下面的角色复核）。
-        ignore = !HANDLED_NOTIFICATIONS.has(notification.data.method)
+        ignore = modern !== null || !HANDLED_NOTIFICATIONS.has(notification.data.method)
+      } else if (modern !== null) {
+        // 新版（add-bot-connect D10）：核对自己的那一套请求头、方法和参数。
+        if (!modern.ok) return rpcError(c, request.data.id, modern.error)
       } else {
         // 第 4 步：方法；第 5 步：方法参数。都由入口回固定文字，不交给开发包。
         const { id, method } = request.data
@@ -160,19 +173,24 @@ export function createMcpEntryRoutes(deps: McpEntryDeps): Hono {
       // 第 6 步：交给与本机会话同一个角色服务。通道只属于这一次外层请求。
       const bearer = /^Bearer (\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? ''
       const internalFetch = deps.internalFetch
-      const appFetch = async (r: Request) => deps.appFetch(r)
-      const response = await handle(c.req.raw, {
+      const appFetch = async (r: Request) => deps.appFetch(r, c.get('connectCode'))
+      const session = {
         role: current.data.principal.id,
         can: current.data.principal.can,
         home: deps.home,
         channel: {
           kind: 'network',
           bearer,
-          fetch: internalFetch ? (r) => internalFetch(r, appFetch) : appFetch,
+          fetch: internalFetch ? (r: Request) => internalFetch(r, appFetch) : appFetch,
         },
-        parsedBody: body,
-      })
-      return await settle(c, response)
+      } as const
+      if (modern?.ok && modern.call && request.success) {
+        const result = await serveModern(modern.call, session)
+        const names = (result as { tools?: { name: string }[] }).tools?.map((t) => t.name)
+        if (names) traceOf(c).tool_names = names
+        return c.json({ jsonrpc: '2.0', id: request.data.id, result }, 200)
+      }
+      return await settle(c, await handle(c.req.raw, { ...session, parsedBody: body }))
     } catch {
       // 映射 ③：开发包或入口自己抛错，不带底层文字。
       return err(c, 'internal_error', TEXT.internal)

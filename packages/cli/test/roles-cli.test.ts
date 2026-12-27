@@ -58,11 +58,11 @@ const cli = async (...argv: string[]) => {
 async function setup(o: { logs?: unknown[][] } = {}) {
   const home = await initTempHome('raindown-roles-cli-')
   homes.push(home)
-  writePrincipal(home, 'helper', { workspaces: ['ws/product-res'] })
+  writePrincipal(home, 'helper', { workspaces: ['ws/product-app'] })
   writePrincipal(home, 'bot', {
     name: '自动评审',
     kind: 'automated',
-    workspaces: ['ws/product-res'],
+    workspaces: ['ws/product-app'],
   })
   commitPrincipals(home)
   writeRegistry(home, [
@@ -104,16 +104,16 @@ describe('raindown role', () => {
       '--kind',
       'automated',
       '--workspace',
-      'ws/product-res',
+      'ws/product-app',
       '--workspace',
-      'ws/xuanxue-saas',
+      'ws/website-saas',
     )
     expect(added.code).toBe(0)
     expect(added.doc.data.role).toMatchObject({
       id: 'writer',
       kind: 'automated',
       owner: 'user',
-      workspaces: ['ws/product-res', 'ws/xuanxue-saas'],
+      workspaces: ['ws/product-app', 'ws/website-saas'],
     })
     expect(existsSync(principalPath(home, 'writer'))).toBe(true)
 
@@ -135,10 +135,10 @@ describe('raindown role', () => {
     ])
     expect(JSON.stringify(shown.doc)).not.toContain(roleSecret(1))
 
-    const edited = await cli('role', 'edit', 'writer', '--workspace', 'ws/product-res')
+    const edited = await cli('role', 'edit', 'writer', '--workspace', 'ws/product-app')
     expect(edited.code).toBe(0)
     expect(edited.doc.data).toMatchObject({
-      role: { workspaces: ['ws/product-res'] },
+      role: { workspaces: ['ws/product-app'] },
       affected: [],
     })
 
@@ -165,7 +165,7 @@ describe('raindown role', () => {
         '--kind',
         'human',
         '--workspace',
-        'ws/product-res',
+        'ws/product-app',
       )
       expect([id, r.code, r.doc.error?.code]).toEqual([id, 1, 'invalid_role'])
     }
@@ -278,7 +278,7 @@ describe('收回能力与输出（D2、D3）', () => {
       '--kind',
       'automated',
       '--workspace',
-      'ws/product-res',
+      'ws/product-app',
       '--reads-external',
     )
     expect([added.code, added.doc.data?.role?.reads_external]).toEqual([0, true])
@@ -482,7 +482,7 @@ describe('raindown role credential issue（D3）', () => {
     // 3) 用这份凭据干活、出错：领取一张任务、调一个不给角色的接口、声明别的身份。
     const task = await call('newTask', '/v1/delivery-tasks', user, {
       goal: '整理周报',
-      workspace: 'ws/product-res',
+      workspace: 'ws/product-app',
     })
     const taskId = task.data.task.id as string
     await call('claim', `/v1/tasks/${taskId}/claim`, secret, {})
@@ -563,7 +563,7 @@ describe('命令行解析（第 9B 节）', () => {
           '--kind',
           'human',
           '--workspace',
-          'ws/product-res',
+          'ws/product-app',
         )
         expect([id, add.code, add.doc.error?.code]).toEqual([id, 1, 'invalid_role'])
       }
@@ -609,9 +609,9 @@ describe('命令行解析（第 9B 节）', () => {
       '--kind',
       'human',
       '--workspace',
-      'ws/product-res',
+      'ws/product-app',
       '--workspace',
-      'ws/product-res',
+      'ws/product-app',
     )
     expect([dup.code, dup.doc.error?.code]).toEqual([1, 'invalid_role'])
     expect(JSON.stringify(dup.doc.error.details)).toContain('workspaces')
@@ -622,9 +622,9 @@ describe('命令行解析（第 9B 节）', () => {
       'edit',
       'helper',
       '--workspace',
-      'ws/xuanxue-saas',
+      'ws/website-saas',
       '--workspace',
-      'ws/xuanxue-saas',
+      'ws/website-saas',
     )
     expect([edit.code, edit.doc.error?.code]).toEqual([1, 'invalid_role'])
     expect(readFileSync(principalPath(home, 'helper'), 'utf8')).toBe(before)

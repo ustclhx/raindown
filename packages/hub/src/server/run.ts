@@ -9,6 +9,7 @@ import {
   type HubStatusData,
   inboxActRequest,
   inboxCadence,
+  isStoredWakeSecret,
   type KnowledgeSnapshots,
   kbReaderOfRole,
   knowledgeSnapshots,
@@ -27,10 +28,12 @@ import {
   readRecords,
   redactSecrets,
   registerKnownSecrets,
+  type SecretsOptions,
   saveTelegramBinding,
   type TelegramChannelConfig,
   telegramChannelConfigSchema,
   VERSION,
+  wakeSecretNotLoaded,
   wakeSecretRefs,
 } from '@raindown/core'
 import { Hono } from 'hono'
@@ -55,6 +58,12 @@ import {
 } from '../channels/telegram/plugin.ts'
 import { createTelegramRoutes } from '../channels/telegram/routes.ts'
 import type { ChannelSpec } from '../channels/types.ts'
+import {
+  type CimdOptions,
+  type ConnectBackend,
+  createCimd,
+  createConnect,
+} from '../connect/index.ts'
 import { type ObservationsStore, observationsPath, openObservations } from '../data/observations.ts'
 import { createDataRoutes, writeSamples } from '../data/routes.ts'
 import { createSourceService, hubSampleAccess } from '../data/sources.ts'
@@ -102,7 +111,7 @@ import { startSleepWatch } from '../scheduler/sleep.ts'
 import { type ConfigSync, createConfigSync } from '../scheduling/config-sync.ts'
 import { redactingLogger } from '../secrets/logger.ts'
 import { SecretRedactor } from '../secrets/redactor.ts'
-import { createHubSecrets, type HubSecretsOptions } from '../secrets/service.ts'
+import { collectSecretRefs, createHubSecrets, type HubSecretsOptions } from '../secrets/service.ts'
 import { currentRuntime } from '../serve.ts'
 import { createSuggestionRoutes } from '../suggestions/routes.ts'
 import { createSuggestionService, type SuggestionService } from '../suggestions/service.ts'
@@ -128,6 +137,8 @@ export interface RunHubOptions
   secrets?: Pick<HubSecretsOptions, 'load' | 'debounceMs' | 'onChange'> & {
     /** 是否监听 config/ 的变化，默认 true。 */
     watch?: boolean
+    /** 网页上填的通知地址和密钥存进去时用的私钥与 sops（测试用）；读取另由 `load` 给。 */
+    store?: SecretsOptions
   }
   /**
    * 叫醒的注入点（测试用，add-bot-access D10–D12）：命令方式的主目录与环境、超时、
@@ -164,6 +175,13 @@ export interface RunHubOptions
   botProgress?: Partial<Pick<BotProgressDeps, 'sources' | 'read'>> & {
     /** 建好之后交给测试，用来等一轮读完。 */
     onReady?: (s: { progress: HubBotProgress; signOff: HubPlatformSignOff }) => void
+  }
+  /**
+   * 登录接入的注入点（测试用，add-bot-connect）：取客户端文档时替换域名解析和发请求的那一步；
+   * 拿到登录后端，替使用者生成地址、点批准。生产不传。
+   */
+  connect?: Partial<Pick<CimdOptions, 'resolve' | 'request'>> & {
+    onReady?: (backend: ConnectBackend) => void
   }
   /** 收件箱的注入点（测试用）。 */
   inbox?: {
@@ -215,6 +233,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       void inbox?.channels.refresh()
     },
   })
+  /** 密钥库里这个位置现在的值；没有就是 null。 */
+  const secretValue = (path: string) => {
+    const r = secrets.resolve(`secret://${path}`)
+    return r.missing.length === 0 ? r.value : null
+  }
   /** bot 存档（add-bot-archive D5）：定时、接口、网页与日报共用这一个。 */
   const botTrials = new AbortController()
   const bots = createBotArchiveService({
@@ -312,6 +335,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   // Telegram 绑定码（5.1）：只在内存中，HTTP 路由申请、插件兑换。
   const telegramLinks = createTelegramLinks({ now: () => clock.now() })
   let uiPort: number | undefined
+  let connect: ConnectBackend | undefined
   // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
   // 接口与网页角色页用同一个入口。
   const wakeTest: NonNullable<RunHubOptions['wakeTest']> =
@@ -368,10 +392,9 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ledger,
         dataHome: options.home,
         now: () => clock.now(),
-        secret: (path) => {
-          const r = secrets.resolve(`secret://${path}`)
-          return r.missing.length === 0 ? r.value : null
-        },
+        setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
+        logger,
+        secret: secretValue,
         ...(options.wake?.home === undefined ? {} : { home: options.wake.home }),
         ...(options.wake?.env === undefined ? {} : { env: options.wake.env }),
         ...(options.wake?.httpTimeoutMs === undefined
@@ -389,10 +412,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       probes = createProbeService({
         home: options.home,
         observations: () => observations ?? null,
-        secret: (path) => {
-          const r = secrets.resolve(`secret://${path}`)
-          return r.missing.length === 0 ? r.value : null
-        },
+        secret: secretValue,
         now: () => clock.now(),
         logger,
         judge: () => automation?.judge ?? null,
@@ -418,7 +438,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       review.start()
       options.review?.onReady?.({ trigger: review })
     },
-    routes: (_ledger, { tokens }) => {
+    routes: (_ledger, { tokens, logins }) => {
       if (!ledger) return { mount: [] }
       const store = ledger
       progress = createBotProgressService({
@@ -437,7 +457,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
       const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
-      const principals = createPrincipalService({
+      const roleService = createPrincipalService({
         home: options.home,
         tokens,
         ledger,
@@ -446,8 +466,29 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         // 角色文件变了，定时规则立即核对（调度器还没建好时由启动时的那次核对补上）。
         onWritten: () => {
           configSync?.sync()
+          // 调高上限也算名额从满变成有空（add-bot-connect D16）。
+          wake?.refreshSlots()
         },
+        onRemoved: (id) => logins.roleRemoved(id),
       })
+      // 角色文件里新写了密钥引用：先重新加载密钥库再保存（add-bot-connect D15），刚存的新值马上能用，不等文件监听。
+      // 系统这次代存的（在代存前缀下、角色原来没用着）还要确认真的读得出来，读不出就不保存；手填的引用允许先写后存。
+      const loadSecretsFor = async (id: string, req: object) => {
+        const refs = collectSecretRefs(req)
+        if (refs.size === 0) return null
+        await secrets.reload()
+        const stored = [...refs].filter(isStoredWakeSecret)
+        if (stored.length === 0) return null
+        const before = await loadPrincipal(options.home, id)
+        const used = collectSecretRefs(before.ok ? before.data.wake : undefined)
+        const fresh = stored.filter((path) => !used.has(path)).map((path) => `secret://${path}`)
+        return secrets.resolve(fresh).missing.length > 0 ? wakeSecretNotLoaded() : null
+      }
+      const principals: typeof roleService = {
+        ...roleService,
+        add: async (req) => (await loadSecretsFor(req.id, req)) ?? roleService.add(req),
+        edit: async (id, req) => (await loadSecretsFor(id, req)) ?? roleService.edit(id, req),
+      }
       // 自动化规则（第 4 节）：首次签发的事实取自角色服务，凭据取自登记表，写账本与开任务都在中枢。
       automation = createAutomation({
         stopping: () => stopping,
@@ -563,6 +604,23 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         ...(wake ? { wakes: wake.sender } : {}),
       })
+      // 登录接入（add-bot-connect）：登录接口、专用地址和网页共用这一份。
+      const backend = createConnect({
+        home: options.home,
+        logins,
+        tokens,
+        cimd: createCimd({ now: () => clock.now(), ...options.connect }),
+        principals,
+        startTrial: trials.startBound,
+        latestTrial: (credentialId) => store.credentialLatestTrialRun(credentialId),
+        onRoleWritten: () => {
+          configSync?.sync()
+        },
+        port: () => uiPort,
+        logger,
+      })
+      connect = backend
+      options.connect?.onReady?.(backend)
       const sources = createSourceService({
         home: options.home,
         tokens,
@@ -710,7 +768,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               ledger,
               wakeTest,
               wakeSecrets: (refs) => secrets.wakeSecrets(refs),
+              secret: secretValue,
+              ...(options.secrets?.store ? { secretsOptions: options.secrets.store } : {}),
             },
+            connect: backend.service,
             // bot 的存档（add-bot-archive 2.1）：角色页下方一节与详情页，与 /v1/bots 同一个服务。
             bots,
             // 看板与任务页（add-platform-progress D6）：与 /v1 的平台进度接口同一个服务。
@@ -737,6 +798,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         revokeToken: (id: string) => principals.revokeToken(id),
         // 认证与角色管理用同一个证据入口（add-observations-and-triage D11）。
         roleEvidence: (id: string) => principals.evidence(id),
+        connect: backend,
       }
     },
     // 监听之后的启动步骤：每次等待之后看一眼是否收到了停止信号，收到就停在那里，由 startHub 收尾。
@@ -760,14 +822,17 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       )
       if (!marker.ok) return marker
       // 启动完成后立即检查一次角色领取是否到期（补上停机期间到期的），之后每 30 秒一次。
-      // 同一次清扫里接着检查没人来领（add-bot-access D13）。
+      // 同一次清扫里接着检查没人来领、没来取（add-bot-access D13、add-bot-connect D16）。
       stopClaimExpiry = startClaimExpiry({
         ledger,
         clock,
         logger,
         ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
+        slots: wake,
         configSync: () => configSync?.sync(),
       })
+      // 到期和没来取扫过之后，再给每个角色看一遍：停机期间没叫成的在这里补上（add-bot-connect D16）。
+      wake?.review()
       scheduler = createScheduler({
         ledger,
         clock,
@@ -780,6 +845,16 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         { id: 'data:purge', cron: '7 * * * *', onFire: () => purgeObservations() },
       ])
       if (!dataRules.ok) logger.warn('采样定时清除没有登记上', dataRules.error)
+      // 登录接入（add-bot-connect D7）：停在半路的、太久没用的登录，启动后收拾一次，之后每小时一次。
+      const login = connect
+      if (login) {
+        await login.sweep()
+        stop.throwIfAborted()
+        const rules = scheduler.setInternalRules('connect:', [
+          { id: 'connect:sweep', cron: '23 * * * *', onFire: () => login.sweep() },
+        ])
+        if (!rules.ok) logger.warn('登录接入的定时清理没有登记上', rules.error)
+      }
       // bot 存档（add-bot-archive D5）：每 15 分钟一轮，启动后补一轮；补的这一轮不等它做完。
       const botRules = scheduler.setInternalRules('bots:', bots.rules)
       if (!botRules.ok) logger.warn('bot 存档的定时核对没有登记上', botRules.error)

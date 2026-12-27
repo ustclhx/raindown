@@ -14,7 +14,7 @@ import { PINNED_GENERAL } from './helpers.ts'
 const contract = {
   kind: 'delivery' as const,
   goal: '修复登录页的 bug',
-  workspace: 'ws/product-res',
+  workspace: 'ws/product-app',
   owner: 'user',
   deliverable: 'general',
 }
@@ -29,7 +29,7 @@ describe('任务合同', () => {
   })
 
   test.each([
-    ['workspace 不是 ws/<id>', { workspace: 'product-res' }, 'workspace'],
+    ['workspace 不是 ws/<id>', { workspace: 'product-app' }, 'workspace'],
     ['goal 为空', { goal: '  ' }, 'goal'],
     ['未知字段', { prioritty: 1 }, ''],
   ])('非法：%s', (_name, patch, path) => {
@@ -98,7 +98,7 @@ describe('状态与状态机', () => {
 describe('任务视图', () => {
   const view = {
     id: 't_1',
-    workspace: 'ws/product-res',
+    workspace: 'ws/product-app',
     status: 'blocked',
     contract: taskContract.parse(contract),
     deliverable: PINNED_GENERAL,

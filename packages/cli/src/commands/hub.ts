@@ -141,7 +141,7 @@ export const hubStatusCommand = defineCommand({
             '（无）',
         ],
         ...(status.secrets?.error ? [['密钥解析错误', status.secrets.error]] : []),
-        ...(status.wake_secrets ? [['叫醒用的密钥', wakeSecretsSummary(status.wake_secrets)]] : []),
+        ...(status.wake_secrets ? [['通知用的密钥', wakeSecretsSummary(status.wake_secrets)]] : []),
         ['推送渠道', channelSummary(status.channels ?? [])],
       ],
       [

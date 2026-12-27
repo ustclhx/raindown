@@ -261,7 +261,7 @@ describe('提一份知识差异', () => {
   test('提差异写外部调研：invalid_path，账本没有新事件；旧格式与保留名同样', async () => {
     const e = await setup()
     const before = seq(e)
-    for (const path of ['research/product-res/r-0123456789ab', 'resources/domains/x', 'index']) {
+    for (const path of ['research/product-app/r-0123456789ab', 'resources/domains/x', 'index']) {
       const r = await proposeKb(e, CURATOR, path, normDoc(1))
       expect([path, ...err(r)]).toEqual([path, 400, 'invalid_path'])
     }
@@ -324,7 +324,7 @@ describe('外部调研的引用与来源标记', () => {
       e,
       CURATOR,
       RESOURCE,
-      withRef('research/product-res/r-ba9876543210'),
+      withRef('research/product-app/r-ba9876543210'),
     )
     expect(err(seen)).toEqual([400, 'validation_failed'])
     expect(seen.text).toBe(absent.text)

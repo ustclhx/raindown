@@ -63,12 +63,12 @@ export const PINNED_GENERAL = {
 export const fakeStripeKey = (): string =>
   ['sk', 'live', '51Hq8ZtLm3Xr7VbN2cKd9WfPy4Gs6Ja'].join('_')
 
-/** 新建并初始化一个临时 raindown-home，并定义 `ws/product-res` 与 `ws/xuanxue-saas` 两个产品 workspace。 */
+/** 新建并初始化一个临时 raindown-home，并定义 `ws/product-app` 与 `ws/website-saas` 两个产品 workspace。 */
 export async function initTempHome(prefix = 'raindown-write-'): Promise<string> {
   const home = tempHome(prefix)
   const r = await initRaindownHome(home)
   if (!r.ok) throw new Error(r.error.message)
-  for (const id of ['product-res', 'xuanxue-saas']) {
+  for (const id of ['product-app', 'website-saas']) {
     writeWorkspace(home, id, {
       id,
       kind: 'product',
@@ -139,7 +139,7 @@ export const internalHeaderOf = (
           type,
           title: `${type} 标题`,
           summary: `${type} 摘要`,
-          workspace: 'ws/xuanxue-saas',
+          workspace: 'ws/website-saas',
           sources: ['docs/readme.md'],
           verified_on: '2026-12-01',
         }

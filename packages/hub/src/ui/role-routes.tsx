@@ -48,17 +48,19 @@ import {
   ruleIfText,
   ruleThenText,
   ruleWhenText,
+  type SecretsOptions,
   type ShowRoleTrialData,
   trialPrompt,
   UNAVAILABLE_KNOWLEDGE,
   UNRECORDED_CHECK,
   WAKE_HEADERS_MAX,
   type WakeConfig,
-  type WakeRecentRecord,
   type WakeSecretsStatusData,
+  wakeAddressProblem,
   wakeSecretPath,
   wakeSecretRefs,
   wakeTestHint,
+  withWakeSecrets,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import type { WakeTestResult } from '../app.ts'
@@ -160,11 +162,8 @@ export interface RolePagesDeps {
   botsSection?: () => Promise<BotsSectionModel>
   /** 登录接入（add-bot-connect）：申请的入口、登录的连接、断开全部；不提供时不显示。 */
   connect?: ConnectService
-  /**
-   * 把网页上填的密钥存进密钥库的这个位置，并重新加载，回来时就能用（add-bot-connect D15）。
-   * 不提供时只收 secret:// 开头的位置。
-   */
-  saveSecret?: (path: string, value: string) => Promise<Result<unknown>>
+  /** 密钥库的注入点（测试用）：网页上填的地址和密钥由 `withWakeSecrets` 存进去（add-bot-connect D15）。 */
+  secretsOptions?: SecretsOptions
   /** 密钥库里这个位置现在的值，只用来取通知地址的主机名；不提供或取不到时只写“已设置”。 */
   secret?: (path: string) => string | null | undefined
 }
@@ -257,9 +256,14 @@ const wakeWords = (text: string) =>
     .replace(/\burl\b/g, '地址')
     .replace(/\bcommand\b/g, '命令')
 
-/** 编辑函数（applyWakeEdit）的用法错误写的是命令行选项；网页只会因为没选鉴权走到这里。 */
-const WAKE_USAGE_TEXT =
-  '网址本身就能通知到 bot 时，先把它存进密钥库，地址只填 secret:// 开头的位置，不用选密钥。普通地址请选要不要带密钥：不带密钥，或者带密钥并填 secret:// 开头的存放位置。'
+/** 填的值没存进密钥库：角色文件还没动。 */
+const STORE_FAILED_TEXT: Record<string, string> = {
+  secrets_not_initialized:
+    '填的内容没有存下来：密钥库还没有建立。请在终端运行 raindown secrets init，再回来保存。',
+  invalid_arguments: '密钥和请求头的值只能用英文字母、数字和符号，不能换行。请改好后再保存。',
+}
+const STORE_FAILED_OTHER =
+  '填的内容没有存下来，原来的设置没有变。请在终端运行 raindown doctor 查看原因，再回来保存。'
 
 /** 存进密钥库的地址，发送时只认 https 或本机数字地址。 */
 const STORED_URL_TEXT =
@@ -278,22 +282,6 @@ const ruleItemText = (path: string): string =>
 /** 预览里的样例任务目标。 */
 const SAMPLE_GOAL =
   '（样例）把上周收到的用户反馈整理成一页摘要，列出最常见的三个问题和建议的处理办法'
-
-/** 通知地址填错、换了位置或缺密钥：不会自己好，要本人去改（对方忙、连不上的不算）。 */
-const isAddressProblem = (result: string) =>
-  result === 'redirect_refused' ||
-  result === 'secret_missing' ||
-  (/^http_[34]\d\d$/.test(result) && result !== 'http_429')
-
-/** 最近一次说明地址有问题的结果；在它之后成功过就没有问题了。 */
-function addressProblem(recent: readonly WakeRecentRecord[]): string | null {
-  for (const r of [...recent].reverse()) {
-    if (r.method !== 'url' || r.result === null) continue
-    if (r.result === 'ok') return null
-    if (isAddressProblem(r.result)) return r.result
-  }
-  return null
-}
 
 type Stored =
   | {
@@ -589,7 +577,7 @@ export function mountRolePages(
             if (shown.mismatch) problems.push(KIND_MISMATCH_LIST_TEXT)
             const full = await deps.principals.show(r.id)
             return {
-              address_problem: full.ok ? addressProblem(full.data.recent_wakes) : null,
+              address_problem: full.ok ? wakeAddressProblem(full.data.recent_wakes) : null,
               id: r.id,
               name: r.role?.name ?? null,
               workspaces: r.role?.workspaces ?? [],
@@ -1105,8 +1093,7 @@ export function mountRolePages(
         ? {
             current: shownWake(currentWake),
             recent: hideAll(recent_wakes),
-            address_problem: addressProblem(recent_wakes),
-            saves_secrets: deps.saveSecret !== undefined,
+            address_problem: wakeAddressProblem(recent_wakes),
             secrets,
             secretsOk:
               secrets.length === 0 && !!deps.wakeSecrets && wakeSecretRefs(currentWake).length > 0,
@@ -1221,17 +1208,26 @@ export function mountRolePages(
   /**
    * 按所选方式取出要交给编辑函数的叫醒选项（D7）：只带所选方式明确填写的内容，没选（旧页面没有这些项）
    * 或选"保持不变"时一项都不带，叫醒方式保持原值。组装与规则都在 `applyWakeEdit`，这里只把表单换成选项；
-   * 必填的输入框空着时直接在页面上提示。填的是密钥本身的，换成一个新位置，由调用处先存好再保存角色
+   * 必填的输入框空着时直接在页面上提示。要存进密钥库的值列在 `values`，存好以后按次序把位置交给 `input`
    * （add-bot-connect D15）。
    */
   const wakeInputOf = (
-    id: string,
     w: WakeFormValues,
     now: WakeConfig | undefined,
   ):
-    | { ok: true; input: WakeInput; secrets: { path: string; value: string }[]; dropped: string[] }
+    | {
+        ok: true
+        values: string[]
+        input: (refs: readonly string[]) => WakeInput
+        dropped: string[]
+      }
     | { ok: false; problem: string } => {
-    const plain = (input: WakeInput) => ({ ok: true as const, input, secrets: [], dropped: [] })
+    const plain = (input: WakeInput) => ({
+      ok: true as const,
+      values: [],
+      input: () => input,
+      dropped: [],
+    })
     const mode = w.mode as WakeMode
     const minutesText = w.pickup_minutes
     const minutes =
@@ -1251,34 +1247,35 @@ export function mountRolePages(
         const kept = typed === '' && now && 'url' in now ? now : null
         if (typed === '' && kept === null) return { ok: false, problem: '请填要调用的地址。' }
         // 存进密钥库以后，保存角色时看不到网址本身，写法要在这里先查（发送时同一套要求）。
-        if (deps.saveSecret && typed !== '' && !isWakeSecretUrl(typed)) {
+        if (typed !== '' && !isWakeSecretUrl(typed)) {
+          if (!/^[\x21-\x7e]+$/.test(typed))
+            return { ok: false, problem: '地址：只能用英文字母、数字和符号，中间不能有空格。' }
           const parsed = parseWakeUrl(typed)
           if (!parsed.ok) return { ok: false, problem: `地址：${wakeWords(parsed.message)}` }
           if (parsed.url.protocol !== 'https:' && !isNumericLoopbackHost(parsed.url))
             return { ok: false, problem: STORED_URL_TEXT }
         }
-        const secrets: { path: string; value: string }[] = []
-        /** 填的是密钥本身就存到一个新位置；已经是位置的、没填的原样交给编辑函数。 */
-        const stored = (value: string): string => {
-          if (!deps.saveSecret || value === '' || isWakeSecretUrl(value)) return value
-          const path = `bots/${id}/wake-${randomBytes(4).toString('hex')}`
-          secrets.push({ path, value })
-          return `secret://${path}`
+        const values: string[] = []
+        /** 存好之后的位置要等存完才有；已经是位置的、没填的原样交给编辑函数。 */
+        type Later = (refs: readonly string[]) => string
+        const stored = (value: string): Later => {
+          if (value === '' || isWakeSecretUrl(value)) return () => value
+          const at = values.push(value) - 1
+          return (refs) => refs[at] as string
         }
-        const url = kept?.url ?? stored(typed)
+        const url = kept ? () => kept.url : stored(typed)
+        const typedAuth = w.auth_kind === 'secret' ? stored(w.auth.trim()) : null
         const auth =
           w.auth_kind === 'none'
             ? { wake_no_auth: true }
-            : w.auth_kind === 'secret'
-              ? { wake_auth: stored(w.auth.trim()) }
-              : kept === null
-                ? {}
-                : kept.authorization !== undefined
-                  ? { wake_auth: kept.authorization }
-                  : wakeSecretPath(kept.url) === null
-                    ? { wake_no_auth: true }
-                    : {}
-        const headers: [string, string][] = []
+            : typedAuth !== null || kept === null
+              ? {}
+              : kept.authorization !== undefined
+                ? { wake_auth: kept.authorization }
+                : wakeSecretPath(kept.url) === null
+                  ? { wake_no_auth: true }
+                  : {}
+        const headers: [string, Later][] = []
         const dropped: string[] = []
         for (const [i, row] of (w.headers ?? []).entries()) {
           if (row.name === '' && row.value === '') continue
@@ -1294,7 +1291,7 @@ export function mountRolePages(
           const old = now && 'url' in now ? now.headers?.[row.name] : undefined
           if (old === undefined) return { ok: false, problem: `${nth}没有填值。` }
           // 换了地址，旧的值不带过去，免得把密钥发给新地址。
-          if (kept) headers.push([row.name, old])
+          if (kept) headers.push([row.name, () => old])
           else dropped.push(row.name)
         }
         const oldBody = now && 'url' in now ? now.body : undefined
@@ -1307,21 +1304,22 @@ export function mountRolePages(
               : w.body
         return {
           ok: true,
-          secrets,
+          values,
           dropped,
-          input: {
-            wake_url: url,
+          input: (refs) => ({
+            wake_url: url(refs),
             ...auth,
+            ...(typedAuth ? { wake_auth: typedAuth(refs) } : {}),
             ...(w.headers === null
               ? kept?.headers
                 ? { wake_headers: kept.headers }
                 : {}
               : headers.length > 0 || kept
-                ? { wake_headers: Object.fromEntries(headers) }
+                ? { wake_headers: Object.fromEntries(headers.map(([n, at]) => [n, at(refs)])) }
                 : {}),
             ...(body === undefined ? {} : { wake_body: body }),
             ...pickup,
-          },
+          }),
         }
       }
       case 'command': {
@@ -1344,10 +1342,10 @@ export function mountRolePages(
   }
 
   /** 服务按字段报的叫醒问题，换成表单上的叫法放在叫醒表单旁。 */
-  const wakeProblemsOf = (error: Failure, { mode, headers }: WakeFormValues): string[] => {
+  const wakeProblemsOf = (error: Failure, { headers }: WakeFormValues): string[] => {
     // 说明里的第几个只数填了的，换成页面上的第几行。
     const rows = (headers ?? []).flatMap((r, i) => (r.name === '' ? [] : [i + 1]))
-    if (error.code === 'invalid_arguments' && mode === 'url') return [WAKE_USAGE_TEXT]
+    if (error.code === 'wake_secret_not_loaded') return [`${wakeWords(error.message)}。`]
     if (error.code === 'wake_not_configured') {
       return [
         '这个角色现在是“自己来”，没有原来的通知目标，不能只改等待时长。请选“收通知：调用一个地址”或“收通知：在这台电脑上运行一条命令”。',
@@ -1488,34 +1486,37 @@ export function mountRolePages(
           wakeForm: safeWakeForm(wakeForm),
           wakeProblems: [problem, ...lostUrl],
         })
-      const wake = wakeInputOf(id, wakeForm, oldWake)
+      const wake = wakeInputOf(wakeForm, oldWake)
       if (!wake.ok) return wakeRejected(wake.problem)
-      // 先存新值、重新加载，再保存角色：没保存成时用的还是旧位置旧值（D15）。
-      for (const { path, value } of wake.secrets) {
-        const saved = await deps.saveSecret?.(path, value)
-        if (saved && !saved.ok)
-          return wakeRejected(
-            saved.error.code === 'secrets_not_initialized'
-              ? '密钥没有存下来：密钥库还没有建立。请在终端运行 raindown secrets init，再回来保存。'
-              : '密钥没有存下来，原来的设置没有变。请在终端运行 raindown doctor 查看原因，再回来保存。',
-          )
-      }
-      // 与命令行、接口同一个修改入口：叫醒选项由服务里的 applyWakeEdit 组装（D7）。
-      const r = await deps.principals.edit(id, {
-        ...(wakeOnly || !minutes.ok || minutes.value === undefined
-          ? {}
-          : {
-              name: values.name,
-              kind: values.kind,
-              workspaces: values.workspaces,
-              can: values.can,
-              claim_minutes: minutes.value,
-              ...(active === null || active === (nowActive ?? MAX_ACTIVE_DEFAULT)
-                ? {}
-                : { max_active: active }),
-            }),
-        ...wake.input,
-      })
+      // 先存新值，再保存角色：没保存成时用的还是旧位置旧值（D15）。保存与命令行、接口同一个修改入口，
+      // 由它重新加载并核对新值读得出来；叫醒选项由服务里的 applyWakeEdit 组装（D7）。
+      let stored = false
+      const r = await withWakeSecrets(
+        deps.home,
+        id,
+        wake.values,
+        (refs) => {
+          stored = true
+          return deps.principals.edit(id, {
+            ...(wakeOnly || !minutes.ok || minutes.value === undefined
+              ? {}
+              : {
+                  name: values.name,
+                  kind: values.kind,
+                  workspaces: values.workspaces,
+                  can: values.can,
+                  claim_minutes: minutes.value,
+                  ...(active === null || active === (nowActive ?? MAX_ACTIVE_DEFAULT)
+                    ? {}
+                    : { max_active: active }),
+                }),
+            ...wake.input(refs),
+          })
+        },
+        deps.secretsOptions,
+      )
+      if (!r.ok && !stored)
+        return wakeRejected(STORE_FAILED_TEXT[r.error.code] ?? STORE_FAILED_OTHER)
       if (!r.ok) {
         if (r.error.code === 'role_not_found') return roleNotFound(c)
         const wakeProblems = wakeProblemsOf(r.error, wakeForm)

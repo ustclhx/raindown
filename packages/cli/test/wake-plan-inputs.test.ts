@@ -16,7 +16,7 @@ useIsolatedEnv()
  * 都由它生成）不认 `wake_plan`，命令行也没有这个选项。接口与网页的部分在 `hub/test/wake-plan-requests.test.ts`。
  */
 
-const WS = 'ws/product-res'
+const WS = 'ws/product-app'
 const PLAN = { role: 'bot', pickup_minutes: 5 }
 
 describe('操作输入', () => {

@@ -358,12 +358,49 @@ export const wakeNotification = z
     version: z.literal(WAKE_NOTIFICATION_VERSION),
     role: principalId,
   })
-  .meta({ title: '叫醒通知', description: '地址方式收到的请求体：只有"有活"和角色标识' })
+  .meta({ title: '通知', description: '地址方式收到的请求体：只有"有活"和角色标识' })
 export type WakeNotification = z.infer<typeof wakeNotification>
 
 /** 请求体的字节：恰好是 `{"type":"raindown.wake","version":1,"role":"<标识>"}`。 */
 export const wakeNotificationBody = (role: string): string =>
   JSON.stringify({ type: WAKE_NOTIFICATION_TYPE, version: WAKE_NOTIFICATION_VERSION, role })
+
+/** 正文样板里 `{{text}}` 填的话，固定不变（add-bot-connect D15）。 */
+export const WAKE_NOTIFICATION_TEXT = 'Raindown 有事要你处理，请调用 task_claim。'
+
+/** JSON 里的一个字符串（含两边的引号）。合法 JSON 里引号只用来写字符串，逐个取出不会错位。 */
+const JSON_STRING_RE = /"(?:[^"\\]|\\.)*"/g
+
+/**
+ * 这次通知的请求体（add-bot-connect D15）：没写正文样板时就是 `wakeNotificationBody`，逐字节不变；写了就先按
+ * JSON 核对，再逐个字符串解开、填占位、重新转义，所以填的内容改不了结构，数字和排版也保持原样。
+ * 占位只有三个、只在字符串值里，由文件校验保证。
+ */
+export function wakeRequestBody(wake: WakeConfig, role: string, id: string): string {
+  if (!('url' in wake) || wake.body === undefined) return wakeNotificationBody(role)
+  JSON.parse(wake.body)
+  const values: Record<string, string> = { role, text: WAKE_NOTIFICATION_TEXT, id }
+  return wake.body.replace(JSON_STRING_RE, (literal) => {
+    const text = JSON.parse(literal) as string
+    const filled = text.replace(
+      WAKE_BODY_PLACEHOLDER_RE,
+      (all, name: string) => values[name] ?? all,
+    )
+    return filled === text ? literal : JSON.stringify(filled)
+  })
+}
+
+/** 角色文件里另写的请求头（add-bot-connect D15）：写明文的带 `value`，写引用的带密钥库里的位置 `path`。 */
+export function wakeHeaderEntries(
+  wake: WakeConfig,
+): { name: string; value: string; path: string | null }[] {
+  if (!('url' in wake) || wake.headers === undefined) return []
+  return Object.entries(wake.headers).map(([name, value]) => ({
+    name,
+    value,
+    path: wakeSecretPath(value),
+  }))
+}
 
 /** 地址方式：连接加等响应头的总超时（D10）。 */
 export const WAKE_HTTP_TIMEOUT_MS = 10_000
@@ -374,7 +411,7 @@ export const WAKE_TEST_CLI_TIMEOUT_MS = 45_000
 /** 每个角色在内存里保留的最近记录条数（D12）。 */
 export const WAKE_RECENT_MAX = 20
 
-/** 地址方式由应用设置的请求头（小写）：只有这三个，`authorization` 只在登记了引用时出现（D9）。 */
+/** 地址方式由应用设置的固定请求头（小写）；`authorization` 只在登记了引用时出现（D9），另有 `wake.headers` 里写的。 */
 export const WAKE_APP_HEADERS = ['content-type', 'user-agent', 'authorization'] as const
 
 /**
@@ -403,6 +440,7 @@ export {
   type WakeTestDetail,
   type WakeTestSecretReason,
   type WakeTriggerEvent,
+  wakeAddressProblem,
   wakeRecentRecord,
   wakeResultCode,
   wakeResultPhrase,

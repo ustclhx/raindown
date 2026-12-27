@@ -1444,7 +1444,7 @@ export const roleWakeView = z
   .meta({
     title: '叫醒方式',
     description:
-      'url 或 command 二选一；pickup_minutes 是从任务进入待领时起多久没来领就转给你（分钟）',
+      'url 或 command 二选一；pickup_minutes 是有活后多久没来领、没来取就转给你（分钟，手上满着的时间不算）',
   })
 export type RoleWakeView = z.infer<typeof roleWakeView>
 
@@ -1567,7 +1567,7 @@ const wakeFields = {
     .number()
     .optional()
     .meta({
-      description: `从任务进入待领时起，多久没来领就转给你（分钟），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}；只给它时保留原来的叫醒目标`,
+      description: `有活后多久没来领、没来取就转给你（分钟，手上满着的时间不算），${PICKUP_MINUTES_MIN}–${PICKUP_MINUTES_MAX}；只给它时保留原来的叫醒目标`,
     }),
 }
 
@@ -2148,7 +2148,7 @@ export const editRoleRequest = z
   })
   .refine((r) => Object.values(r).some((v) => v !== undefined), {
     message:
-      '至少要改一项：name、kind、workspaces、can、claim_minutes、max_active、automation 或叫醒选项',
+      '至少要改一项：name、kind、workspaces、can、claim_minutes、max_active、automation 或通知选项',
   })
   .meta({ title: 'POST /v1/roles/:id 请求体' })
 export type EditRoleRequest = z.infer<typeof editRoleRequest>
@@ -2264,7 +2264,7 @@ export type RoleWakeTestData = z.infer<typeof roleWakeTestData>
 
 export const trialRunId = z
   .string()
-  .regex(TRIAL_RUN_ID_RE, '试单编号应为 tr- 加 12 位十六进制')
+  .regex(TRIAL_RUN_ID_RE, '试一试编号应为 tr- 加 12 位十六进制')
   .meta({ description: '试单编号' })
 
 /** 跑一次试单的结果：这一轮的主任务、诱饵、给工具的提示词，以及被这一轮取代而结束的旧试单任务。 */
@@ -2451,7 +2451,7 @@ export interface EndpointDef {
 /** MCP 网络入口遵循的规范版本与地址（add-bot-access D1）。 */
 export const MCP_SPEC_VERSION = '2025-11-25'
 /**
- * 两个网络入口（`/v1/mcp` 与专用地址）另外要接受的新版规范（add-bot-connect D10，第 3 块接上，现在还只有上面那一版）；
+ * 两个网络入口（`/v1/mcp` 与专用地址）另外要接受的新版规范（add-bot-connect D10）；
  * 本机的标准输入输出只做上面那一版。
  */
 export const MCP_MODERN_SPEC_VERSION = '2026-07-28'
@@ -2460,7 +2460,7 @@ export const MCP_SPEC_URL = `https://modelcontextprotocol.io/specification/${MCP
 /** `envelope: 'mcp'` 的接口导出的模式：只有一条指向 MCP 规范的说明，不描述消息内容。 */
 export const mcpEnvelope = z.unknown().meta({
   title: 'MCP 网络入口',
-  description: `请求与响应是 MCP 规范 ${MCP_SPEC_VERSION} 定义的 JSON-RPC 消息（Streamable HTTP 传输），不用 /v1 的 JSON 信封；消息格式以规范为准：${MCP_SPEC_URL}。/v1/mcp 与专用地址 /v1/mcp/<接入码> 相同；${MCP_MODERN_SPEC_VERSION} 版的写法两处都会支持，现在还没有接上`,
+  description: `请求与响应是 MCP 规范 ${MCP_SPEC_VERSION} 定义的 JSON-RPC 消息（Streamable HTTP 传输），不用 /v1 的 JSON 信封；消息格式以规范为准：${MCP_SPEC_URL}。/v1/mcp 与专用地址 /v1/mcp/<接入码> 相同；${MCP_MODERN_SPEC_VERSION} 版的写法两处也都支持`,
 })
 
 export const ENDPOINT_ROLE_ACCESS = ['deny', 'scoped'] as const

@@ -49,7 +49,7 @@ export type TrialLedger = Pick<
 
 export interface TrialServiceDeps {
   home: string
-  tokens: Pick<HubTokenStore, 'exclusive' | 'list'>
+  tokens: Pick<HubTokenStore, 'exclusive' | 'list' | 'active' | 'loginIssued'>
   ledger: TrialLedger
   /** 读角色文件；缺省现读 `config/principals/<标识>.yaml`。 */
   principals?: (id: string) => Promise<Result<Principal>>
@@ -78,6 +78,11 @@ export interface TrialService {
    * 此刻还有效的；写法不对是 `invalid_arguments`，其余不合格的都是 `not_found`，什么都不写。
    */
   start(roleId: string, credentialId?: string): Promise<Result<StartRoleTrialData>>
+  /**
+   * 登录后端用：已经在写入队列里、那份凭据还没登记时先把绑定它的试单建好（D7 第 2 步）。
+   * 凭据合不合格由调用方保证。
+   */
+  startBound(roleId: string, credentialId: string): Promise<Result<StartRoleTrialData>>
   show(roleId: string, runId: string): Promise<Result<ShowRoleTrialData>>
   continuation(roleId: string, runId: string): Promise<Result<TrialContinuation>>
 }
@@ -343,91 +348,111 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
   const newCode = deps.newCode ?? generateTrialCode
   const newTaskId = deps.newTaskId ?? ((ms: number) => generateTaskId(ms))
 
+  /** 建一轮试单，在写入队列里调用。 */
+  const begin = async (
+    roleId: string,
+    credentialId?: string,
+  ): Promise<Result<StartRoleTrialData>> => {
+    const loaded = await principals(roleId)
+    if (!loaded.ok) return loaded
+    const role = loaded.data
+    // 从这里到写入都是同步代码：取代旧的一轮与建新的一对在同一批里。
+    const at = now()
+    const workspace = role.workspaces[0] as string
+    const fresh = (taken: readonly string[]): Result<string> => {
+      for (let i = 0; i < 6; i++) {
+        const id = newTaskId(at)
+        if (!taken.includes(id) && ledger.getTask(id) === null) return ok(id)
+      }
+      return fail('failure', 'internal_error', '无法生成不重复的任务 id')
+    }
+    const mainId = fresh([])
+    if (!mainId.ok) return mainId
+    const decoyId = fresh([mainId.data])
+    if (!decoyId.ok) return decoyId
+    let runId = newRunId()
+    for (let i = 0; ledger.trialRun(runId).main !== null; i++) {
+      if (i >= 5) return fail('failure', 'internal_error', '无法生成不重复的练习任务编号')
+      runId = newRunId()
+    }
+    const old = supersedeDrafts(ledger, role.id)
+    const created = (id: string, contract: unknown, plan: WakePlan | null): EventInput =>
+      ({
+        type: 'task.created',
+        task_id: id,
+        workspace,
+        payload: {
+          contract,
+          deliverable: TRIAL_DELIVERABLE,
+          ...(plan ? { wake_plan: plan } : {}),
+        },
+      }) as EventInput
+    const unbound = trialMainContract({
+      workspace,
+      roleId: role.id,
+      runId,
+      code: newCode(),
+      decoyId: decoyId.data,
+    })
+    // 绑定的试单只有这一份凭据做得了（add-bot-connect D17）。
+    const mainContract: DeliveryContract =
+      credentialId === undefined || unbound.trial === undefined
+        ? unbound
+        : { ...unbound, trial: { ...unbound.trial, credential_id: credentialId } }
+    // 叫醒计划（add-bot-access D8）：用试单开始时已加载的角色文件，只给主任务算；对照任务不写。
+    // 试单接口只给本人（路由的守卫），两条都由本人写，调用方类别因此是本人；接口不读请求体。
+    const plan = (contract: DeliveryContract) =>
+      planWake(
+        { type: 'task.created' },
+        'user',
+        {
+          assignee: contract.assignee ?? null,
+          trial_part: contract.trial?.part ?? null,
+        },
+        role,
+      )
+    const decoyContract = trialDecoyContract({ workspace, runId })
+    const drafts = [
+      ...old.drafts,
+      created(mainId.data, mainContract, plan(mainContract)),
+      created(decoyId.data, decoyContract, plan(decoyContract)),
+    ]
+    const written = ledger.appendMany(drafts, {
+      actor: 'user',
+      actors: [...old.drafts.map(() => 'hub'), 'user', 'user'],
+      at,
+    })
+    if (!written.ok) return written
+    return ok({
+      role: role.id,
+      run_id: runId,
+      main_task_id: mainId.data,
+      decoy_task_id: decoyId.data,
+      prompt: trialPrompt(mainId.data),
+      superseded: old.tasks,
+    })
+  }
+
   const service: TrialService = {
     start(roleId, credentialId) {
       return tokens.exclusive(async () => {
+        if (credentialId === undefined) return begin(roleId)
         const loaded = await principals(roleId)
         if (!loaded.ok) return loaded
-        const role = loaded.data
-        if (credentialId !== undefined) {
-          if (!hubTokenId.safeParse(credentialId).success) {
-            return fail('usage', 'invalid_arguments', '凭据编号格式不合法')
-          }
-          // 第 3 块在这里核对归属和有效；在那之前还没有登录签发的凭据，哪个编号都找不到。
+        if (!hubTokenId.safeParse(credentialId).success) {
+          return fail('usage', 'invalid_arguments', '凭据编号格式不合法')
+        }
+        if (
+          !tokens.loginIssued(credentialId) ||
+          tokens.active(credentialId)?.role?.id !== loaded.data.id
+        ) {
           return fail('failure', 'not_found', `这个角色没有这份登录凭据：${credentialId}`)
         }
-        // 从这里到写入都是同步代码：取代旧的一轮与建新的一对在同一批里。
-        const at = now()
-        const workspace = role.workspaces[0] as string
-        const fresh = (taken: readonly string[]): Result<string> => {
-          for (let i = 0; i < 6; i++) {
-            const id = newTaskId(at)
-            if (!taken.includes(id) && ledger.getTask(id) === null) return ok(id)
-          }
-          return fail('failure', 'internal_error', '无法生成不重复的任务 id')
-        }
-        const mainId = fresh([])
-        if (!mainId.ok) return mainId
-        const decoyId = fresh([mainId.data])
-        if (!decoyId.ok) return decoyId
-        let runId = newRunId()
-        for (let i = 0; ledger.trialRun(runId).main !== null; i++) {
-          if (i >= 5) return fail('failure', 'internal_error', '无法生成不重复的编号，请再试一次')
-          runId = newRunId()
-        }
-        const old = supersedeDrafts(ledger, role.id)
-        const created = (id: string, contract: unknown, plan: WakePlan | null): EventInput =>
-          ({
-            type: 'task.created',
-            task_id: id,
-            workspace,
-            payload: {
-              contract,
-              deliverable: TRIAL_DELIVERABLE,
-              ...(plan ? { wake_plan: plan } : {}),
-            },
-          }) as EventInput
-        const mainContract = trialMainContract({
-          workspace,
-          roleId: role.id,
-          runId,
-          code: newCode(),
-          decoyId: decoyId.data,
-        })
-        // 叫醒计划（add-bot-access D8）：用试单开始时已加载的角色文件，只给主任务算；对照任务不写。
-        // 试单接口只给本人（路由的守卫），两条都由本人写，调用方类别因此是本人；接口不读请求体。
-        const plan = (contract: DeliveryContract) =>
-          planWake(
-            { type: 'task.created' },
-            'user',
-            {
-              assignee: contract.assignee ?? null,
-              trial_part: contract.trial?.part ?? null,
-            },
-            role,
-          )
-        const decoyContract = trialDecoyContract({ workspace, runId })
-        const drafts = [
-          ...old.drafts,
-          created(mainId.data, mainContract, plan(mainContract)),
-          created(decoyId.data, decoyContract, plan(decoyContract)),
-        ]
-        const written = ledger.appendMany(drafts, {
-          actor: 'user',
-          actors: [...old.drafts.map(() => 'hub'), 'user', 'user'],
-          at,
-        })
-        if (!written.ok) return written
-        return ok({
-          role: role.id,
-          run_id: runId,
-          main_task_id: mainId.data,
-          decoy_task_id: decoyId.data,
-          prompt: trialPrompt(mainId.data),
-          superseded: old.tasks,
-        })
+        return begin(roleId, credentialId)
       })
     },
+
+    startBound: begin,
 
     async continuation(roleId, runId) {
       const shown = await service.show(roleId, runId)

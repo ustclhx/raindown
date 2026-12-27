@@ -39,24 +39,11 @@ oh-my-pi 的用户级 MCP 配置（`~/.omp/agent/mcp.json`）：
 
 网络方式：
 
-- harness 不在这台电脑上起进程（常驻 bot、托管在别处的 agent）时，加 `--network` 生成经中枢网络入口（`/v1/mcp`）连接的配置，其他 bot 用 `--tool generic` 的通用说明。入口只在这台电脑上监听，别的电脑要连进来按 [private-network.md](private-network.md) 在私有网络里转发；有活时想让中枢通知它，见 [roles.md](roles.md) 的"叫醒方式"。
+- harness 不在这台电脑上起进程（常驻 bot、托管在别处的 agent）时，加 `--network` 生成经中枢网络入口（`/v1/mcp`）连接的配置，其他 bot 用 `--tool generic` 的通用说明。入口只在这台电脑上监听，别的电脑要连进来按 [private-network.md](private-network.md) 在私有网络里转发；有活时想让中枢通知它，见 [roles.md](roles.md) 的"通知方式"。
 
 两种方式都一样：一个 harness 同时接多个角色时，给每个角色用不同的服务名（`--service`）。要把两个 harness 隔开，就给它们各建一个角色（同一个角色的不同凭据共享领取）。
 
 完整步骤、权限和边界见 [roles.md](roles.md)，三种工具的实测写法见 [agent-access.md](agent-access.md)。
-
-## 验证（2026-10-24）
-
-每个 harness 以非交互模式调用一次 `ws_list`，都返回 `ws/global, ws/product-res, ws/xuanxue-saas`：
-
-```bash
-echo "Call the mcp__raindown__ws_list tool once ..." | claude -p --allowedTools mcp__raindown__ws_list
-codex exec --skip-git-repo-check "Call the ws_list tool from the MCP server named raindown ..."
-omp -p --no-session "Call ws_list from the raindown MCP server ..."
-pi -p --no-session --model gemini-2.5-flash "Using the raindown-kb skill: search 域名, append a journal entry ..."
-```
-
-pi 的默认模型（gemini-3.1-pro 免费档）当天额度已用尽，验证时改用 `gemini-2.5-flash`。
 
 ## 卸载
 

@@ -12,6 +12,7 @@
  */
 import * as http from 'node:http'
 import * as https from 'node:https'
+import type { LookupFunction } from 'node:net'
 
 export interface DirectRequest<T> {
   url: URL
@@ -21,8 +22,15 @@ export interface DirectRequest<T> {
   /** 请求体；`GET` 不带。 */
   body?: string
   timeoutMs: number
+  /** 自带的域名解析：连接时核对地址并固定用它返回的那个（add-bot-connect D4）；不给就用系统的。 */
+  lookup?: LookupFunction
   /** 中枢停止时取消在途请求。 */
   signal?: AbortSignal | undefined
+  /**
+   * 请求整个交出去了（`ClientRequest` 触发 `finish`）时调用一次。没调用过就出错，说明对方一定没收到完整的请求；
+   * 调用过之后出错、超时，对方可能已经收下（add-bot-connect D16）。
+   */
+  sent?(): void
   /** 超时的结果（到时才算，调用方可以在里面量用时）。 */
   timeout(): T
   /** 被 `signal` 取消的结果。 */
@@ -62,7 +70,12 @@ export function directRequest<T>(req: DirectRequest<T>): Promise<T> {
     try {
       outgoing = (secure ? https : http).request(
         req.url,
-        { method: req.method, agent, headers: req.headers },
+        {
+          method: req.method,
+          agent,
+          headers: req.headers,
+          ...(req.lookup === undefined ? {} : { lookup: req.lookup }),
+        },
         (res) => {
           incoming = res
           // 读响应体途中连接断了：按出错处理（已经给出结果的不受影响）。
@@ -73,6 +86,7 @@ export function directRequest<T>(req: DirectRequest<T>): Promise<T> {
     } catch (err) {
       return finish(req.error(err))
     }
+    outgoing.once('finish', () => req.sent?.())
     outgoing.on('error', (err) => finish(req.error(err)))
     outgoing.end(req.body)
   })

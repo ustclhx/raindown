@@ -19,11 +19,11 @@ import {
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import type { ConnectService } from './connect/types.ts'
+import { type ConnectBackend, createOauthRoutes, resourceMetadataUrl } from './connect/index.ts'
 import type { LedgerReader } from './ledger/port.ts'
 import { createMcpEntryRoutes, type McpEntryOptions, mcpOriginGuard } from './mcp-entry/index.ts'
-import { MCP_ENTRY_PATH } from './mcp-entry/origin.ts'
-import { type AuthInfo, asMiddleware, hubAuth, userOnly } from './server/auth.ts'
+import { MCP_CONNECT_PATH, MCP_ENTRY_PATH } from './mcp-entry/origin.ts'
+import { type AuthInfo, asMiddleware, connectEnv, hubAuth, userOnly } from './server/auth.ts'
 import type { HubClock } from './server/clock.ts'
 import { createEventsApp } from './server/events.ts'
 import { createTokenRoutes } from './server/token-routes.ts'
@@ -47,7 +47,7 @@ export type WakeTestResult =
       result: string
       duration_ms: number
       secret_reason?: 'missing' | 'invalid'
-      secret_ref?: 'url' | 'authorization'
+      secret_ref?: 'url' | 'authorization' | 'headers'
       url_stored?: boolean
     }
   | { status: 'busy' }
@@ -85,10 +85,10 @@ export interface HubDeps {
   /** 网络入口的测试与预探选项（诊断记录、包住内部请求）；生产启动不传。 */
   mcpEntry?: McpEntryOptions
   /**
-   * 登录接入（add-bot-connect）：登录接口和专用地址用它。第 3 块接上之前没有实现，专用地址一律
+   * 登录接入（add-bot-connect）：登录接口和专用地址用它。不提供时没有登录接口，专用地址一律
    * 404 `connect_address_invalid`。
    */
-  connect?: ConnectService
+  connect?: ConnectBackend
   /**
    * 试一次叫醒的发送入口（add-bot-access D12）：叫醒发送器的 `test`，与自动发送共用同一个占位。
    * 不写账本、不写叫醒计划。不提供时接口返回 `internal_error`。
@@ -125,7 +125,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
   const version = deps.version ?? VERSION
   const now = deps.now ?? deps.clock?.now.bind(deps.clock) ?? Date.now
   const startedAt = deps.startedAt ?? now()
-  const ledger = deps.ledger
+  const { ledger, connect } = deps
   const ledgerSeq = ledger ? () => ledger.seq() : (deps.ledgerSeq ?? (() => 0))
 
   const app = new Hono()
@@ -136,24 +136,34 @@ export function createHubApp(deps: HubDeps = {}): Hono {
       ...(deps.mcpEntry?.trace ? { trace: deps.mcpEntry.trace } : {}),
     })
     app.use(MCP_ENTRY_PATH, originGuard)
-    // 专用地址（add-bot-connect D1）：还签发不出任何一个，来者一律 404，不看带没带凭据、不读请求体。
-    // 第 3 块在这里换成"先认地址、再认令牌"。
-    const connectPath = ENDPOINTS['mcp-connect'].path
-    app.use(connectPath, originGuard)
-    app.on(
-      [ENDPOINTS['mcp-connect'].method, ENDPOINTS['mcp-connect-stream'].method],
-      connectPath,
-      (c) => {
-        // 记下码，来源检查层就不会把这句说明换成认证层的固定文字。
-        c.get('mcpTrace').code = 'connect_address_invalid'
-        return errorResponse(
-          c,
-          'connect_address_invalid',
-          '这个接入地址不能用了，请让使用者重新生成',
-        )
-      },
+    // 专用地址（add-bot-connect D1、D2）：先认地址，再认令牌。不能用的一律 404，不看带没带凭据、不读请求体；
+    // 能用而没认出人的，401 里写明去哪里看怎么登录。只有专用地址给登录提示，`/v1/mcp` 的 401 不变。
+    app.use(MCP_CONNECT_PATH, originGuard)
+    app.use(
+      MCP_CONNECT_PATH,
+      asMiddleware(async (c, next) => {
+        const code = c.req.param('code') ?? ''
+        if (connect === undefined || !connect.usable(code)) {
+          // 记下码，来源检查层就不会把这句说明换成认证层的固定文字。
+          c.get('mcpTrace').code = 'connect_address_invalid'
+          return errorResponse(
+            c,
+            'connect_address_invalid',
+            '这个接入地址不能用了，请让使用者重新生成',
+          )
+        }
+        c.set('connectCode', code)
+        await next()
+        if (c.res.status === 401) {
+          const where = `resource_metadata="${resourceMetadataUrl(connect.issuer(), code)}"`
+          const refused = c.req.header('authorization') !== undefined
+          c.header('WWW-Authenticate', `Bearer ${refused ? 'error="invalid_token", ' : ''}${where}`)
+        }
+      }),
     )
   }
+  // 登录接口在 `/v1/*` 之外，不经认证（add-bot-connect D2）。
+  if (connect) app.route('/', createOauthRoutes(connect))
   // 中间件按处理器身份登记（asMiddleware），挂载守卫与角色鉴权据此把它从路由里去掉。
   app.use(
     '/v1/*',
@@ -163,6 +173,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
         ...(deps.tokens ? { tokens: deps.tokens } : {}),
         ...(deps.principals ? { principals: deps.principals } : {}),
         ...(deps.roleEvidence ? { roleEvidence: deps.roleEvidence } : {}),
+        ...(connect ? { connect: connect.authenticate } : {}),
       }),
     ),
   )
@@ -196,7 +207,8 @@ export function createHubApp(deps: HubDeps = {}): Hono {
       createMcpEntryRoutes({
         ...deps.mcpEntry,
         home: deps.home,
-        appFetch: (request) => app.fetch(request),
+        appFetch: (request, code) =>
+          code === undefined ? app.fetch(request) : app.fetch(request, connectEnv(code)),
         errorResponse,
       }),
     )
@@ -205,7 +217,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
   if (deps.home !== undefined) {
     const home = deps.home
     const wakeTest = deps.wakeTest
-    app.post(ENDPOINTS['role-wake-test'].path, userOnly('试一次叫醒'), async (c) => {
+    app.post(ENDPOINTS['role-wake-test'].path, userOnly('试一次通知'), async (c) => {
       const id = c.req.param('id')
       const read = await readPrincipal(home, id)
       if (read.state === 'absent') {
@@ -222,18 +234,18 @@ export function createHubApp(deps: HubDeps = {}): Hono {
         errorResponse(
           c,
           'wake_not_configured',
-          `角色 ${id} 是自己来的，没有登记叫醒方式。网址本身就能叫醒它时，先把整条网址存进密钥库，登记时只写 --wake-url=secret://路径。普通地址请先用 raindown role edit ${id} --wake-url=地址 --wake-no-auth 登记。需要鉴权时把 --wake-no-auth 换成 --wake-auth=secret://路径。运行本机程序请用 --wake-command=程序的绝对路径`,
+          `角色 ${id} 是自己来的，没有登记通知方式。网址本身就能通知到它时，先把整条网址存进密钥库，登记时只写 --wake-url=secret://路径。普通地址请先用 raindown role edit ${id} --wake-url=地址 --wake-no-auth 登记。需要鉴权时把 --wake-no-auth 换成 --wake-auth=secret://路径。运行本机程序请用 --wake-command=程序的绝对路径`,
         )
       if (read.principal.wake === undefined) return notConfigured()
       if (!wakeTest) {
-        return errorResponse(c, 'internal_error', '中枢没有接上叫醒发送，这次没有试发')
+        return errorResponse(c, 'internal_error', '中枢发不了通知，这次没有试发')
       }
       const outcome = await wakeTest(id)
       if (outcome.status === 'busy') {
         return errorResponse(
           c,
           'wake_busy',
-          `角色 ${id} 正在发送一次叫醒（有活时的通知或另一次试发），这次没有试发；请等它结束后再试`,
+          `角色 ${id} 正在发送一次通知（有活时的通知或另一次试发），这次没有试发；请等它结束后再试`,
         )
       }
       if (outcome.status === 'not_configured') return notConfigured()

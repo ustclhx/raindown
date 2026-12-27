@@ -48,8 +48,8 @@ test('可关闭 WAL 并设置 busy_timeout=0；排他锁被占用时立即报 SQ
 test('FTS5 trigram 分词器可用（design D2 依赖）', async () => {
   const db = await openDatabase(':memory:')
   db.exec("CREATE VIRTUAL TABLE f USING fts5(body, tokenize='trigram')")
-  db.prepare('INSERT INTO f VALUES (?)').run('东方站品牌：干支日')
-  expect(db.prepare('SELECT body FROM f WHERE f MATCH \'"干支日"\'').all()).toHaveLength(1)
+  db.prepare('INSERT INTO f VALUES (?)').run('北边站品牌：发货单')
+  expect(db.prepare('SELECT body FROM f WHERE f MATCH \'"发货单"\'').all()).toHaveLength(1)
   db.close()
 })
 

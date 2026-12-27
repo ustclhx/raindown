@@ -37,7 +37,7 @@ import { useIsolatedEnv } from './isolated-env.ts'
 // 清空并还原会改变请求去向的环境（身份、中枢地址、令牌），测试只用临时数据目录和临时中枢。
 useIsolatedEnv()
 
-const contract = { goal: '验证任务操作', workspace: 'ws/product-res' }
+const contract = { goal: '验证任务操作', workspace: 'ws/product-app' }
 function data<T>(result: Result<T>): T {
   if (!result.ok) throw new Error(JSON.stringify(result.error))
   return result.data
@@ -187,7 +187,7 @@ describe('任务操作与真实中枢', () => {
         },
       },
     } as unknown as Parameters<NonNullable<typeof taskShowOp.human>>[0])
-    expect(trialShown).toContain('授权依据：不适用（试单任务由 Raindown 自动建立）')
+    expect(trialShown).toContain('授权依据：不适用（练习任务由 Raindown 自动建立）')
     expect(trialShown).not.toContain('未记录（旧任务）')
     const cancelled = data(
       await invokeOperation(taskCancelOp, { id: task.id, reason: '测试取消' }, owner()),
@@ -426,7 +426,7 @@ describe('HubClient 协议边界', () => {
         missing: [{ role: 'aa', path: 'bots/only-aa' }],
       },
     })
-    expect(missing).toContain('叫醒用的密钥')
+    expect(missing).toContain('通知用的密钥')
     expect(missing).toContain('密钥库未初始化')
     expect(missing).toContain('secret://bots/only-aa（角色 aa）')
     // 首次解密就失败：不说曾经成功，列出取不到的路径。
@@ -469,7 +469,7 @@ describe('HubClient 协议边界', () => {
       render({ wake_secrets: { library: 'initialized', last_load: 'ok', missing: [] } }),
     ).toContain('没有缺少的。角色用到密钥库时，能否发送请试一次通知')
     // 非本人的响应没有这一项：不显示这一行。
-    expect(render({}).includes('叫醒用的密钥')).toBe(false)
+    expect(render({}).includes('通知用的密钥')).toBe(false)
   })
 
   test('旧中枢缺少 status 路由时回退显示 health、pid、最新备份，rebuild 显示事件数和耗时', async () => {

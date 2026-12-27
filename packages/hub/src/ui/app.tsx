@@ -100,7 +100,7 @@ export interface UiAppDeps {
    */
   roles?: Pick<
     RolePagesDeps,
-    'principals' | 'trials' | 'ledger' | 'wakeTest' | 'wakeSecrets' | 'saveSecret' | 'secret'
+    'principals' | 'trials' | 'ledger' | 'wakeTest' | 'wakeSecrets' | 'secret' | 'secretsOptions'
   >
   /**
    * 项目列表、项目页、数据源页（add-observations-and-triage 第 9A 节）：与接口共用同一个数据源服务、采样文件、
@@ -192,7 +192,7 @@ function sameOrigin(c: Context, port: number): boolean {
   return site === undefined || site === 'same-origin'
 }
 
-/** 标题开头的 `[workspace] ` 与卡片上的 workspace 标签重复，页面上去掉（前面可能有"【试单】"这类标记，留着）。 */
+/** 标题开头的 `[workspace] ` 与卡片上的 workspace 标签重复，页面上去掉（前面可能有"【试一试】"这类标记，留着）。 */
 function withoutWorkspacePrefix(title: string, workspace: string | null): string {
   if (!workspace) return title
   const mark = /^【[^】]+】/.exec(title)?.[0] ?? ''
@@ -303,7 +303,7 @@ async function boardModel(
       entry.item = availableInboxActions(item)
       entry.body += '\n旧知识提案已停用，可以收起这条提醒。'
     }
-    // 没人来领（add-bot-access D15）：任务页、角色页的链接按账本里的事实生成（不取正文里的文字），
+    // 没人来领（add-bot-access D15）、没来取（add-bot-connect D16）：任务页、角色页的链接按账本里的事实生成（不取正文里的文字），
     // 角色已被删除时角色页打不开，只给任务页。
     if (item.source === 'pick' && item.task_id) {
       const seq = Number(item.id.slice('pick.'.length))
@@ -314,6 +314,7 @@ async function boardModel(
         entry.pick = {
           task_id: item.task_id,
           role,
+          awaiting: marked.payload.claim_id !== undefined,
           role_exists: read.state !== 'absent',
           role_name: read.state === 'ok' ? read.principal.name : role,
         }

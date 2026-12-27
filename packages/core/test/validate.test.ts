@@ -30,12 +30,12 @@ async function fixture(): Promise<string> {
   const home = tempHome('raindown-validate-')
   const r = await initRaindownHome(home)
   if (!r.ok) throw new Error(r.error.message)
-  writeWorkspace(home, 'xuanxue-saas', {
-    id: 'xuanxue-saas',
+  writeWorkspace(home, 'website-saas', {
+    id: 'website-saas',
     kind: 'product',
-    name: 'Xuanxue SaaS',
-    description: '东方玄学站',
-    repos: ['~/workspace/xuanxue-saas'],
+    name: 'Website SaaS',
+    description: '北边的站',
+    repos: ['~/workspace/website-saas'],
   })
   writeWorkspace(home, 'marketing', {
     id: 'marketing',
@@ -126,14 +126,14 @@ describe('kb validate 换成巡检', () => {
     const home = await fixture()
     writeText(join(home, 'brain/resources/domains/example.com.md'), '---\ntype: domain\n---\n')
     writeText(
-      join(home, 'brain/research/xuanxue-saas/r-0123456789ab.md'),
+      join(home, 'brain/research/website-saas/r-0123456789ab.md'),
       '---\ntitle: 外部标记串\nexpires_on: 2026-01-01\n---\n外部正文标记串\n',
     )
     const r = await validate(home)
     expect(kinds(r)).toContainEqual(['legacy', 'resources/domains/example.com.md', null])
     expect(kinds(r)).toContainEqual([
       'research_expired',
-      'research/xuanxue-saas/r-0123456789ab',
+      'research/website-saas/r-0123456789ab',
       null,
     ])
     const text = JSON.stringify(r) + formatValidationReport(r)

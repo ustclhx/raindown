@@ -27,9 +27,9 @@ interface Doc {
  */
 
 const USER = 'user-fixture'
-/** 能进 `ws/product-res`、`ws/xuanxue-saas` 的两个角色（都带全局）。 */
+/** 能进 `ws/product-app`、`ws/website-saas` 的两个角色（都带全局）。 */
 const ROLE = roleSecret(1)
-const ROLE_XUANXUE = roleSecret(3)
+const ROLE_WEBSITE = roleSecret(3)
 const BOUND = 'fht_fixture'
 const NODE = 'fht_fixture-node'
 
@@ -55,7 +55,7 @@ const principal = (id: string, workspaces: string[]): Principal => ({
 function appFor(dir: string) {
   const roles: Record<string, ReturnType<typeof identity>> = {
     [ROLE]: identity('res', 1),
-    [ROLE_XUANXUE]: identity('xuanxue', 3),
+    [ROLE_WEBSITE]: identity('website', 3),
   }
   const others: Record<string, unknown> = {
     [BOUND]: { id: 'tok_a', actor: 'codex' },
@@ -68,7 +68,7 @@ function appFor(dir: string) {
       active: (id: string) => Object.values(roles).find((x) => x.id === id) ?? null,
     } as unknown as HubTokenStore,
     principals: async (id) =>
-      ok(principal(id, [id === 'res' ? 'ws/product-res' : 'ws/xuanxue-saas', 'ws/global'])),
+      ok(principal(id, [id === 'res' ? 'ws/product-app' : 'ws/website-saas', 'ws/global'])),
     mount: [{ path: '/', app: createKbRoutes({ home: dir }) }],
   })
 }
@@ -82,27 +82,27 @@ beforeAll(async () => {
   if (!r.ok) throw new Error(r.error.message)
   writeKbFile(home, 'internal/ganzhi.md', {
     type: 'note',
-    title: '干支日 概念',
+    title: '发货单 概念',
     summary: '全局概念',
   })
   writeKbFile(
     home,
     'internal/repos/res.md',
-    repo('干支日 仓库甲', '本 workspace 的仓库', 'ws/product-res'),
+    repo('发货单 仓库甲', '本 workspace 的仓库', 'ws/product-app'),
   )
   writeKbFile(
     home,
-    'internal/repos/xuanxue.md',
-    repo('干支日 仓库乙', '别的 workspace 的仓库', 'ws/xuanxue-saas'),
+    'internal/repos/website.md',
+    repo('发货单 仓库乙', '别的 workspace 的仓库', 'ws/website-saas'),
   )
   // 格式不合法的条目一律不可见（归属是数组、对象、空、含换行，资源缺 workspace）。
   writeKbFile(home, 'internal/mixed.md', {
-    ...repo('干支日 产品', '归属不一致的条目按不可见处理', 'ws/product-res'),
-    workspace: ['ws/product-res', 'ws/xuanxue-saas'],
+    ...repo('发货单 产品', '归属不一致的条目按不可见处理', 'ws/product-app'),
+    workspace: ['ws/product-app', 'ws/website-saas'],
   })
   writeKbFile(home, 'internal/bad-owner.md', {
     type: 'note',
-    title: '干支日 坏归属',
+    title: '发货单 坏归属',
     summary: '归属不是字符串',
     workspace: { nested: true },
   })
@@ -118,30 +118,30 @@ beforeAll(async () => {
     type: 'note',
     title: '无归属 换行 workspace',
     summary: 'workspace 含换行',
-    workspace: 'ws/xuanxue-saas\nws/product-res',
+    workspace: 'ws/website-saas\nws/product-app',
   })
   // 旧格式与外部调研：不出现在任何读取里。
   writeKbFile(home, 'concepts/legacy.md', {
     type: 'concept',
-    title: '干支日 旧格式',
+    title: '发货单 旧格式',
     summary: '旧',
   })
-  writeKbFile(home, 'research/product-res/r-0123456789ab.md', {
+  writeKbFile(home, 'research/product-app/r-0123456789ab.md', {
     type: 'note',
-    title: '干支日 外部调研',
+    title: '发货单 外部调研',
     summary: '调研',
-    workspace: 'ws/product-res',
+    workspace: 'ws/product-app',
   })
   writeText(
     join(home, 'brain', 'journal', '2026-11-01.md'),
     [
       '# 2026-11-01',
       '',
-      '## 09:00:00 · codex · ws/product-res',
+      '## 09:00:00 · codex · ws/product-app',
       '',
-      '本 workspace 记录：干支日 进展',
+      '本 workspace 记录：发货单 进展',
       '',
-      '## 10:00:00 · codex · ws/xuanxue-saas',
+      '## 10:00:00 · codex · ws/website-saas',
       '',
       '别的 workspace 记录：机密排期',
       '',
@@ -153,7 +153,7 @@ beforeAll(async () => {
   )
   writeText(
     join(home, 'brain', 'journal', '2026-11-02.md'),
-    '# 2026-11-02\n\n## 09:00:00 · codex · ws/xuanxue-saas\n\n只属于别的 workspace：干支日 秘密\n',
+    '# 2026-11-02\n\n## 09:00:00 · codex · ws/website-saas\n\n只属于别的 workspace：发货单 秘密\n',
   )
   app = appFor(home)
 })
@@ -183,7 +183,7 @@ describe('令牌种类', () => {
     ['节点令牌', NODE, undefined],
   ])('%s 被拒绝', async (_name, token, actor) => {
     for (const path of ['/v1/kb/search', '/v1/kb/get']) {
-      const body = path === '/v1/kb/search' ? { query: '干支日' } : { id: 'internal/ganzhi' }
+      const body = path === '/v1/kb/search' ? { query: '发货单' } : { id: 'internal/ganzhi' }
       const { status, doc } = await call(path, body, token, actor)
       expect(status).toBe(403)
       expect(doc).toMatchObject({ ok: false, error: { code: 'scope_denied' } })
@@ -191,29 +191,29 @@ describe('令牌种类', () => {
   })
 
   test('不认识或已失效的令牌 401', async () => {
-    const { status, doc } = await call('/v1/kb/search', { query: '干支日' }, roleSecret(9))
+    const { status, doc } = await call('/v1/kb/search', { query: '发货单' }, roleSecret(9))
     expect(status).toBe(401)
     expect(doc.error.code).toBe('unauthorized')
   })
 
   test('角色凭据不能声明别的身份', async () => {
-    const { status, doc } = await call('/v1/kb/search', { query: '干支日' }, ROLE, 'user')
+    const { status, doc } = await call('/v1/kb/search', { query: '发货单' }, ROLE, 'user')
     expect(status).toBe(403)
     expect(doc.error.code).toBe('actor_mismatch')
   })
 })
 
-/** `ws/product-res` 看得到的知识（全局的一条、它自己的一条）。 */
+/** `ws/product-app` 看得到的知识（全局的一条、它自己的一条）。 */
 const VISIBLE = ['internal/ganzhi', 'internal/repos/res']
 
 const noScore = (results: readonly object[]) => results.map((r) => ({ ...r, score: undefined }))
 
 describe('可见范围', () => {
   test('search：只返回本 workspace 与 global，不命中日志；结果与不过滤的同一实现在可见条目上一致', async () => {
-    const { status, doc } = await call('/v1/kb/search', { query: '干支日' })
+    const { status, doc } = await call('/v1/kb/search', { query: '发货单' })
     expect(status).toBe(200)
     expect(ids(doc).sort()).toEqual(VISIBLE)
-    const full = await searchIndex(home, { query: '干支日' })
+    const full = await searchIndex(home, { query: '发货单' })
     if (!full.ok) throw new Error(full.error.message)
     // 没有被过滤的条目与 CLI（同一实现、不带可见范围）相同，顺序也相同；分数只按各自看得到的内容算，不比。
     const visible = new Set(VISIBLE)
@@ -221,8 +221,8 @@ describe('可见范围', () => {
       noScore(full.data.results.filter((r) => visible.has(r.id))),
     )
     // 别的 workspace 的角色看到另一半。
-    const other = await call('/v1/kb/search', { query: '干支日' }, ROLE_XUANXUE)
-    expect(ids(other.doc).sort()).toEqual(['internal/ganzhi', 'internal/repos/xuanxue'])
+    const other = await call('/v1/kb/search', { query: '发货单' }, ROLE_WEBSITE)
+    expect(ids(other.doc).sort()).toEqual(['internal/ganzhi', 'internal/repos/website'])
   })
 
   test('search：日志不参与匹配，也不出现在片段中', async () => {
@@ -236,7 +236,7 @@ describe('可见范围', () => {
   })
 
   test('search：过滤后仍能取满 limit', async () => {
-    const { doc } = await call('/v1/kb/search', { query: '干支日', limit: 2 })
+    const { doc } = await call('/v1/kb/search', { query: '发货单', limit: 2 })
     expect(doc.data.results).toHaveLength(2)
   })
 
@@ -250,7 +250,7 @@ describe('可见范围', () => {
     const owner = await getEntry(home, 'internal/repos/res', { kind: 'user' })
     const ownerHasRaw = owner.ok && 'raw_header' in owner.data
     expect(ownerHasRaw).toBe(true)
-    for (const id of ['internal/repos/xuanxue', 'internal/mixed', 'internal/bad-owner']) {
+    for (const id of ['internal/repos/website', 'internal/mixed', 'internal/bad-owner']) {
       const hidden = await call('/v1/kb/get', { id })
       expect(hidden.status).toBe(404)
       expect(hidden.doc.error).toMatchObject({ code: 'not_found', message: `未找到条目：${id}` })
@@ -294,7 +294,7 @@ describe('检索在大量别的 workspace 条目时（M2）', () => {
       writeKbFile(
         bulk,
         `internal/repos/other-${String(i).padStart(3, '0')}.md`,
-        repo(`批量词 别的仓库 ${i}`, '别的 workspace', 'ws/xuanxue-saas'),
+        repo(`批量词 别的仓库 ${i}`, '别的 workspace', 'ws/website-saas'),
       )
     }
     for (let i = 0; i < 30; i++) {
@@ -307,7 +307,7 @@ describe('检索在大量别的 workspace 条目时（M2）', () => {
     for (let d = 1; others && d <= 9; d++) {
       writeText(
         join(bulk, 'brain', 'journal', `2026-10-0${d}.md`),
-        `# 2026-10-0${d}\n\n## 09:00:00 · codex · ws/xuanxue-saas\n\n批量词 别人的日志\n`,
+        `# 2026-10-0${d}\n\n## 09:00:00 · codex · ws/website-saas\n\n批量词 别人的日志\n`,
       )
     }
     return bulk
@@ -346,7 +346,7 @@ describe('检索在大量别的 workspace 条目时（M2）', () => {
 describe('参数校验', () => {
   test.each([
     ['/v1/kb/search', { query: 'x'.repeat(501) }],
-    ['/v1/kb/search', { query: '干支日', limit: 101 }],
+    ['/v1/kb/search', { query: '发货单', limit: 101 }],
     ['/v1/kb/search', { query: '   ' }],
     ['/v1/kb/search', '不是 JSON'],
     ['/v1/kb/get', { id: '../config/hub' }],
@@ -362,11 +362,11 @@ describe('参数校验', () => {
   })
 
   test('L4：过大的请求体被拒绝（Content-Length 声明超限、或实际字节超限）', async () => {
-    const { status } = await call('/v1/kb/search', { query: '干支日', pad: 'x'.repeat(40_000) })
+    const { status } = await call('/v1/kb/search', { query: '发货单', pad: 'x'.repeat(40_000) })
     expect(status).toBe(400)
     // Content-Length 声明很小，但实际是超限的流式请求体：边读边计数仍然拒绝。
     const big = new TextEncoder().encode(
-      JSON.stringify({ query: '干支日', pad: '字'.repeat(20_000) }),
+      JSON.stringify({ query: '发货单', pad: '字'.repeat(20_000) }),
     )
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -392,7 +392,7 @@ describe('参数校验', () => {
           'Content-Type': 'application/json',
           'Content-Length': length,
         },
-        body: JSON.stringify({ query: '干支日' }),
+        body: JSON.stringify({ query: '发货单' }),
       })
       expect(r.status).toBe(400)
     }
@@ -402,7 +402,7 @@ describe('参数校验', () => {
 describe('角色凭据（add-role-claims 4.5）', () => {
   const ROLE_TOKEN = roleSecret(2)
   let roleApp: ReturnType<typeof createHubApp>
-  let workspaces = ['ws/product-res', 'ws/global']
+  let workspaces = ['ws/product-app', 'ws/global']
   const roleIdentity = identity('bot', 2)
   beforeAll(() => {
     roleApp = createHubApp({
@@ -431,11 +431,11 @@ describe('角色凭据（add-role-claims 4.5）', () => {
   }
 
   test('检索按角色的项目过滤、不命中日志；请求里带 source 被忽略', async () => {
-    workspaces = ['ws/product-res', 'ws/global']
+    workspaces = ['ws/product-app', 'ws/global']
     for (const body of [
-      { query: '干支日' },
-      { query: '干支日', source: 'task' },
-      { query: '干支日', source: 'task', workspaces: ['ws/xuanxue-saas'] },
+      { query: '发货单' },
+      { query: '发货单', source: 'task' },
+      { query: '发货单', source: 'task', workspaces: ['ws/website-saas'] },
     ]) {
       const r = await roleCall('/v1/kb/search', body)
       expect(r.status).toBe(200)
@@ -449,7 +449,7 @@ describe('角色凭据（add-role-claims 4.5）', () => {
   })
 
   test('直接读：同一个编号在写入前（不存在）与写入后（看不到）各读一次，状态、正文、响应头相同', async () => {
-    workspaces = ['ws/product-res', 'ws/global']
+    workspaces = ['ws/product-app', 'ws/global']
     // 看得到的条目照常读到，内容与本地实现相同。
     const own = await roleCall('/v1/kb/get', { id: 'internal/repos/res' })
     expect(own.status).toBe(200)
@@ -462,7 +462,7 @@ describe('角色凭据（add-role-claims 4.5）', () => {
           writeKbFile(
             home,
             'internal/repos/later-other.md',
-            repo('后写 别的项目仓库', '别的项目', 'ws/xuanxue-saas'),
+            repo('后写 别的项目仓库', '别的项目', 'ws/website-saas'),
           ),
       ],
       [
@@ -480,7 +480,7 @@ describe('角色凭据（add-role-claims 4.5）', () => {
         () =>
           writeText(
             join(home, 'brain', 'journal', '2026-11-05.md'),
-            '# 2026-11-05\n\n## 09:00:00 · codex · ws/product-res\n\n本项目的日志也读不到\n',
+            '# 2026-11-05\n\n## 09:00:00 · codex · ws/product-app\n\n本项目的日志也读不到\n',
           ),
       ],
       [
@@ -488,7 +488,7 @@ describe('角色凭据（add-role-claims 4.5）', () => {
         () =>
           writeText(
             join(home, 'brain', 'journal', '2026-11-06.md'),
-            '# 2026-11-06\n\n## 09:00:00 · codex · ws/xuanxue-saas\n\n别的项目的日志\n',
+            '# 2026-11-06\n\n## 09:00:00 · codex · ws/website-saas\n\n别的项目的日志\n',
           ),
       ],
     ]
@@ -509,15 +509,15 @@ describe('角色凭据（add-role-claims 4.5）', () => {
   })
 
   test('角色没有 ws/global：global 条目看不到；按当前角色文件现读', async () => {
-    workspaces = ['ws/product-res']
-    const r = await roleCall('/v1/kb/search', { query: '干支日' })
+    workspaces = ['ws/product-app']
+    const r = await roleCall('/v1/kb/search', { query: '发货单' })
     expect(ids(JSON.parse(r.text) as Doc)).toEqual(['internal/repos/res'])
     expect((await roleCall('/v1/kb/get', { id: 'internal/ganzhi' })).status).toBe(404)
-    workspaces = ['ws/xuanxue-saas', 'ws/global']
-    const other = await roleCall('/v1/kb/search', { query: '干支日' })
+    workspaces = ['ws/website-saas', 'ws/global']
+    const other = await roleCall('/v1/kb/search', { query: '发货单' })
     // 对上词的两条在前；后面可以有这个项目里意思相近的，不会有原来那个项目的。
     const found = ids(JSON.parse(other.text) as Doc)
-    expect(found.slice(0, 2).sort()).toEqual(['internal/ganzhi', 'internal/repos/xuanxue'])
+    expect(found.slice(0, 2).sort()).toEqual(['internal/ganzhi', 'internal/repos/website'])
     expect(found).not.toContain('internal/repos/res')
   })
 })

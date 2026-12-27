@@ -48,7 +48,7 @@ afterEach(async () => {
 async function setup(archive: FakeBots) {
   const home = await initTempHome('raindown-bot-cli-')
   homes.push(home)
-  writePrincipal(home, 'helper', { workspaces: ['ws/product-res'] })
+  writePrincipal(home, 'helper', { workspaces: ['ws/product-app'] })
   writeRegistry(home, [roleRecord(1, 'helper', 'human')])
   process.env.RAINDOWN_HOME = home
   const started = await runHub({
@@ -440,7 +440,7 @@ describe('raindown bot', () => {
   test('MCP 工具清单里没有任何 bot_ 工具：未绑定、项目与角色会话都没有', async () => {
     const home = await initTempHome('raindown-bot-mcp-')
     homes.push(home)
-    for (const binding of [undefined, { workspace: 'ws/product-res' }]) {
+    for (const binding of [undefined, { workspace: 'ws/product-app' }]) {
       const client = await connect({ actor: 'claude', home, ...(binding ? { binding } : {}) })
       const names = (await client.listTools()).tools.map((t) => t.name)
       await client.close()

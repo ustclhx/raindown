@@ -62,7 +62,7 @@ export const wakeRecentRecord = z
       .meta({ description: '用时（毫秒）；还在进行时为空' }),
     method: z.enum(WAKE_METHODS).meta({ description: 'url 调用地址，command 执行命令' }),
     result: wakeResultCode.nullable().meta({ description: '结果码；还在进行时为空' }),
-    trigger: z.enum(['auto', 'test']).meta({ description: 'auto 有活时自动发，test 试一次叫醒' }),
+    trigger: z.enum(['auto', 'test']).meta({ description: 'auto 有活时自动发，test 试一次通知' }),
     triggers: z
       .array(z.strictObject({ event: z.enum(WAKE_TRIGGER_EVENTS), task_id: taskId }))
       .max(WAKE_RECENT_TRIGGERS_MAX)
@@ -73,7 +73,7 @@ export const wakeRecentRecord = z
       .min(0)
       .meta({ description: `超出 ${WAKE_RECENT_TRIGGERS_MAX} 个的触发数量` }),
   })
-  .meta({ title: '最近的叫醒记录' })
+  .meta({ title: '最近的通知记录' })
 export type WakeRecentRecord = z.infer<typeof wakeRecentRecord>
 
 /** 试一次叫醒里 `secret_missing` 的原因（不含值）：取不到或为空、值不能用（不是合格网址或不能放进请求头）。 */
@@ -84,7 +84,7 @@ export interface WakeTestDetail {
   /** 只在 `secret_missing` 时有：为什么用不了。 */
   secret_reason?: WakeTestSecretReason
   /** 只在 `secret_missing` 时有：哪一个引用出了问题。 */
-  secret_ref?: 'url' | 'authorization'
+  secret_ref?: 'url' | 'authorization' | 'headers'
   /** 地址是从密钥库取的整条网址。 */
   url_stored?: boolean
 }
@@ -107,6 +107,11 @@ export function wakeTestHint(
     return detail.secret_reason === 'invalid'
       ? '密钥库里存的不是能用的网址，这次没有发送：请到平台上复制整条网址（https:// 开头，不带用户名、密码和 #），用 raindown secrets set 重新存一次'
       : '密钥库里取不到这个角色的网址，这次没有发送：请用 raindown secrets set 把整条网址存到登记的位置，再用 raindown hub status 确认没有缺失'
+  }
+  if (result === 'secret_missing' && detail.secret_ref === 'headers') {
+    return detail.secret_reason === 'invalid'
+      ? '请求头引用的密钥值含换行、首尾空白，或者英文字母、数字、常见符号以外的字符（比如中文），不能放进请求头，这次没有发送：请用 raindown secrets set 重新存一个干净的值'
+      : '有请求头引用的密钥取不到，这次没有发送：请用 raindown secrets set 存好这个位置的值，再用 raindown hub status 确认没有缺失'
   }
   if (result === 'secret_missing') {
     return detail.secret_reason === 'invalid'
@@ -183,4 +188,20 @@ export function wakeResultPhrase(result: string): string {
   if (exit) return `命令出错结束（退出码 ${exit[1]}）`
   if (/^signal_\w+$/.test(result)) return '命令被中止'
   return result
+}
+
+/**
+ * 通知地址有没有问题（add-bot-connect D16）：看最近一次有结果的通知（跳过没发出的 `skipped`）。对方回了 4xx、
+ * 要求跳转、或存的网址密钥用不了时，返回一句"通知地址有问题：…"；下一次成功后就没有了。429 会自动补发，不算。
+ * 角色列表、角色页和命令行共用。
+ */
+export function wakeAddressProblem(records: readonly WakeRecentRecord[]): string | null {
+  const last = records.findLast((r) => r.result !== null && r.result !== 'skipped')
+  if (last === undefined || last.method !== 'url' || last.result === null) return null
+  const http = /^http_(4\d\d)$/.exec(last.result)
+  if (http && http[1] !== '429') return `通知地址有问题：对方回 ${http[1]}`
+  if (last.result === 'redirect_refused' || last.result === 'secret_missing') {
+    return `通知地址有问题：${wakeResultPhrase(last.result)}`
+  }
+  return null
 }

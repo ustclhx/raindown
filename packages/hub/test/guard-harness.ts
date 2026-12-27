@@ -99,6 +99,9 @@ export interface GuardHub {
   outcome: string
 }
 
+/** 一个已经接上角色 bot 的专用地址（add-bot-connect D1）；没有人在它上面登录着。 */
+export const GUARD_CONNECT_CODE = 'demaaaaaaa'
+
 export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   const home = await roleHome(roots, 'raindown-guard-')
   // 项目登记一个仓库作为工作目录。
@@ -142,6 +145,24 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     kind: 'automated',
     wake: { command: ['/usr/bin/true'], pickup_minutes: 15 },
   })
+  writeFileSync(
+    join(home, 'state', 'role-logins.json'),
+    JSON.stringify({
+      version: 1,
+      addresses: [
+        {
+          code: GUARD_CONNECT_CODE,
+          state: 'bound',
+          role: GUARD_ROLE,
+          created_at: '2026-12-01T00:00:00.000Z',
+          expires_at: null,
+        },
+      ],
+      clients: [],
+      logins: [],
+      used_codes: [],
+    }),
+  )
   writeRegistry(home, [
     roleRecord(2, GUARD_ROLE, 'automated'),
     {

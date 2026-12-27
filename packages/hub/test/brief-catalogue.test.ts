@@ -61,7 +61,7 @@ async function setup(afterPrincipalRead?: () => Promise<void>) {
     internalHeaderOf('decision', { title: '驳回的决策', workspace: WS, status: 'rejected' }),
   )
   writeKbFile(e.home, 'norms/check.md', normHeaderOf({ workspace: WS }))
-  writeText(join(e.home, 'brain/research/product-res/r-0123456789ab.md'), '外部调研\n')
+  writeText(join(e.home, 'brain/research/product-app/r-0123456789ab.md'), '外部调研\n')
   writeText(join(e.home, 'brain/journal/2026-12-01.md'), '# 2026-12-01\n')
   return e
 }

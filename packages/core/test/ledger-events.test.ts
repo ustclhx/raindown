@@ -23,7 +23,7 @@ import { MISSING_FIELD, VALID_PAYLOADS } from './fixtures/observation-events.ts'
 import { fixedOf, tallied } from './fixtures/outcome-events.ts'
 
 const ts = '2026-10-24T08:00:00.000Z'
-const task = { workspace: 'ws/product-res', task_id: 't_1' }
+const task = { workspace: 'ws/product-app', task_id: 't_1' }
 const sha = 'a'.repeat(64)
 
 // 交付任务：固定副本、领取、结果单与检查结果（add-delivery-tasks D2、D4、D5）。
@@ -43,7 +43,7 @@ const pinned = { name: 'general', version: deliverableVersion(spec), spec }
 const deliveryContract = {
   kind: 'delivery',
   goal: '整理对比',
-  workspace: 'ws/product-res',
+  workspace: 'ws/product-app',
   owner: 'user',
   deliverable: 'general',
 }

@@ -81,7 +81,7 @@ describe('试单结果里的叫醒观察：五个分支', () => {
     const { run_id } = await startTrial(h)
     const { data, text } = await show(h, run_id)
     expect(data.wake).toEqual({ state: 'not_applicable' })
-    expect(text).toContain('叫醒：不适用')
+    expect(text).toContain('通知：不适用')
   })
 
   test('② 试单开始时还是自己来、之后登记了地址：这次试单没有叫醒', async () => {
@@ -91,7 +91,7 @@ describe('试单结果里的叫醒观察：五个分支', () => {
     setWake(h.home, aa, urlWake(rx))
     const { data, text } = await show(h, run_id)
     expect(data.wake).toEqual({ state: 'not_woken', method: 'url' })
-    expect(text).toContain('叫醒：这次试单没有叫醒')
+    expect(text).toContain('通知：这次试一试没有发通知')
     expect(rx.count('aa')).toBe(0)
   })
 
@@ -108,7 +108,7 @@ describe('试单结果里的叫醒观察：五个分支', () => {
     setWake(h.home, aa, urlWake(rx, 'b'))
     const { data, text } = await show(h, run_id)
     expect(data.wake).toEqual({ state: 'no_record', method: 'url' })
-    expect(text).toContain('叫醒：没有这次的叫醒记录')
+    expect(text).toContain('通知：没有这次的通知记录')
   })
 
   test('④ 还在进行、没成功：对方挂着时显示还在进行；对方回 500 时显示结果码', async () => {
@@ -121,7 +121,7 @@ describe('试单结果里的叫醒观察：五个分支', () => {
     const going = await show(h, first.run_id)
     expect(going.data.wake.state).toBe('in_progress')
     expect(going.data.wake.started_at).toBe(new Date(h.clock.now()).toISOString())
-    expect(going.text).toContain('叫醒：还在进行')
+    expect(going.text).toContain('通知：还在进行')
     release()
     await waitState(h, first.run_id, 'succeeded')
 
@@ -131,7 +131,7 @@ describe('试单结果里的叫醒观察：五个分支', () => {
     const failed = await waitState(h, second.run_id, 'failed')
     expect(failed.wake).toMatchObject({ state: 'failed', method: 'url', result: 'http_500' })
     const { text } = await show(h, second.run_id)
-    expect(text).toContain('叫醒：没成功，结果 http_500')
+    expect(text).toContain('通知：没成功，结果 http_500')
   })
 
   test('⑤ 成功：领取早于响应返回也点亮；同一毫秒不点亮；四步判定不变、账本里没有发送结果', async () => {
@@ -150,7 +150,7 @@ describe('试单结果里的叫醒观察：五个分支', () => {
     expect(earlyShown.wake.lit).toBe(true)
     expect(Date.parse(earlyShown.wake.claimed_at)).toBe(Date.parse(earlyShown.wake.started_at) + 1)
     const { text: litText } = await show(h, early.run_id)
-    expect(litText).toContain('叫醒成功，领取晚于开始发送：是')
+    expect(litText).toContain('通知成功，领取晚于开始发送：是')
     expect(litText).toContain('不证明领取是通知引起的')
 
     // 同一毫秒：时钟不走，领取时间等于叫醒开始时间，不点亮。
@@ -161,7 +161,7 @@ describe('试单结果里的叫醒观察：五个分支', () => {
     expect(sameShown.wake.claimed_at).toBe(sameShown.wake.started_at)
     expect(sameShown.wake.lit).toBe(false)
     const { text: sameText } = await show(h, same.run_id)
-    expect(sameText).toContain('叫醒成功，领取晚于开始发送：否')
+    expect(sameText).toContain('通知成功，领取晚于开始发送：否')
 
     // 四步判定不变：只领取了，四步里只有领取通过，整轮没通过；账本里没有任何叫醒相关的事件。
     expect(sameShown.passed).toBe(false)

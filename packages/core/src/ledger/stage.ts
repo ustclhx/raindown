@@ -5,7 +5,8 @@ import type { EvidenceStatus } from './observation-events.ts'
 import { isTerminalStatus, type TaskView } from './task.ts'
 
 export const taskStageSchema = z.enum([
-  // 等使用者换手或取消：角色的领取到期（add-role-claims D10），或通知后没人来领（add-bot-access D13）。
+  // 等使用者换手或取消：角色的领取到期（add-role-claims D10），或通知后没人来领（add-bot-access D13）、
+  // 回答、退回、转给之后没来取（add-bot-connect D16）。
   'waiting-human-reassign',
   'waiting-human-answer',
   'waiting-human-review',
@@ -58,17 +59,32 @@ export function boardColumn(task: TaskView, stage: TaskStage | null): BoardColum
   return 'doing'
 }
 
+/** 正在等持有的角色来取（add-bot-connect D12）：进行中而计时暂停着，只有这一种情形。 */
+const awaitingPickup = (task: Pick<TaskView, 'status' | 'claim'>): boolean =>
+  task.status === 'running' && task.claim != null && task.claim.paused_at !== null
+
+/** 只看得到事件的类型和载荷（接口返回的事件也能传）。 */
+type StageEvent = { type: string; payload: unknown }
+const awaitsPickup = (event: StageEvent): boolean =>
+  (event.payload as { await_pickup?: unknown }).await_pickup !== undefined
+
 /**
  * 待领的交付任务这一轮是否已记下没人来领（add-bot-access D13）：最近一次入队之后有 `task.pickup_overdue`。
  * 与投影 `tasks.pickup_overdue_seq` 一致：那一列在离开待领或再次入队时清空，而待领的任务回到待领只能经过入队。
+ * 等它来取的同样看这一轮：最近一次带 `await_pickup` 的事件之后有没有（add-bot-connect D16）。
  * `events` 是这张任务的事件，按序号升序。
  */
 export function pickupOverdueInRound(task: TaskView, events: readonly LedgerEvent[]): boolean {
-  if (task.status !== 'queued') return false
+  const awaiting = awaitingPickup(task)
+  if (task.status !== 'queued' && !awaiting) return false
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i] as LedgerEvent
     if (event.task_id !== task.id) continue
     if (event.type === 'task.pickup_overdue') return true
+    if (awaiting) {
+      if (awaitsPickup(event)) return false
+      continue
+    }
     // 入队事件（与 events.ts 的 isQueueEvent 相同；这里只引类型，避免 events → inbox → stage 的循环引用）。
     if (
       event.type === 'task.created' ||
@@ -84,14 +100,40 @@ export function pickupOverdueInRound(task: TaskView, events: readonly LedgerEven
 /** 没人来领时"等你安排"的说明（add-bot-access D13）：与领取到期同一阶段，说明不同。 */
 export const PICKUP_OVERDUE_STAGE_NOTE = '通知后没人来领'
 
+/** 等它来取、还没提醒使用者时"工作中"的说明（add-bot-connect D16）。 */
+export const AWAITING_PICKUP_STAGE_NOTE = '等它来取'
+
+/** 没来取的说法，按这一轮是怎么来的（add-bot-connect D16）：阶段说明、任务页和收件箱标题共用。 */
+export function awaitOverdueText(roundType: string | undefined): string {
+  switch (roundType) {
+    case 'task.unblocked':
+      return '回答后没见它来取'
+    case 'task.returned':
+      return '退回后没见它来取'
+    case 'task.handed_off':
+      return '转给它后没见它来取'
+    default:
+      return '没见它来取'
+  }
+}
+
 /**
- * 阶段的补充说明：目前只有待领且没人来领时有（"等你安排"之外的阶段、领取到期都没有），其余为 null。
- * 待领的任务处于"等你安排"只可能是没人来领，所以按状态和阶段即可判断，不需要事件。
+ * 阶段的补充说明，没有为 null（领取到期、其余阶段都没有）：
+ * - 待领且"等你安排"只可能是没人来领，按状态和阶段即可判断；
+ * - 等它来取（进行中而计时暂停着）：还没提醒时是"等它来取"，提醒之后按这一轮是回答、退回还是转给它来写。
+ *   这一项要 `events`（这张任务的事件，按序号升序）；列表里没有事件，写"没见它来取"。
  */
 export function taskStageNote(
-  task: Pick<TaskView, 'status'>,
+  task: Pick<TaskView, 'status' | 'claim'>,
   stage: TaskStage | null | undefined,
+  events: readonly StageEvent[] = [],
 ): string | null {
+  if (awaitingPickup(task)) {
+    if (stage === 'working') return AWAITING_PICKUP_STAGE_NOTE
+    return stage === 'waiting-human-reassign'
+      ? awaitOverdueText(events.findLast(awaitsPickup)?.type)
+      : null
+  }
   return stage === 'waiting-human-reassign' && task.status === 'queued'
     ? PICKUP_OVERDUE_STAGE_NOTE
     : null
@@ -102,7 +144,8 @@ export function taskStageNote(
  * 1. 领取到期（`blocked(claim_expired)`）是"等你安排"，放在第一条：到期前有没回答的提问也是它；
  * 2. 提问与其他卡住都由使用者解开，一律算等人回答；
  * 3. 待领且这一轮记下了没人来领，也是"等你安排"（说明写"通知后没人来领"）；其余待领是"待领"；
- * 4. 等验收一律等使用者，除非这张任务没要求亲自看、只在等中枢查完（`evidence` 是当前取证状态）。
+ * 4. 等它来取、已经提醒过使用者的，也是"等你安排"（说明按这一轮怎么来的写）；还没提醒的是"工作中"；
+ * 5. 等验收一律等使用者，除非这张任务没要求亲自看、只在等中枢查完（`evidence` 是当前取证状态）。
  */
 function deliveryStage(
   task: TaskView,
@@ -122,7 +165,7 @@ function deliveryStage(
       signOffReason(task.contract, task.deliverable) === null && evidence?.outcome === 'pending'
     return onlyEvidence ? 'working' : 'waiting-human-review'
   }
-  return 'working'
+  return pickupOverdueInRound(task, events) ? 'waiting-human-reassign' : 'working'
 }
 
 /**

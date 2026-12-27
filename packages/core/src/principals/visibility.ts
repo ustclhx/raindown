@@ -164,9 +164,9 @@ export const roleTaskContract = z
     goal: z.string(),
     context: z.array(z.string()),
     deliverable: pinnedDeliverable.nullable().meta({ description: '交付约定副本' }),
-    knowledge: publicTaskKnowledgeSchema
-      .nullable()
-      .meta({ description: '建任务时固定的规范与技能（不含提交号）；试单与规则变更前的任务为空' }),
+    knowledge: publicTaskKnowledgeSchema.nullable().meta({
+      description: '建任务时固定的规范与技能（不含提交号）；练习任务与规则变更前的任务为空',
+    }),
   })
   .meta({
     title: 'GET /v1/tasks/:id?section=contract（角色）',

@@ -32,7 +32,7 @@ const SAMPLE_INPUTS: Record<string, Json> = {
   inbox_act: { id: 'blk.42', action: 'dismiss' },
   // 交付任务（D13）：任务 id、提交编号带正则，schema 采样器构造不出。中枢未运行，两端同为 hub_unavailable；
   // 签收与退回只给本人：命令行非本人 user_only，MCP 不提供。
-  task_create: { goal: '一致性交付', workspace: 'ws/product-res' },
+  task_create: { goal: '一致性交付', workspace: 'ws/product-app' },
   task_claim: { id: 't-parity' },
   raindown_report: {
     id: 't-parity',
@@ -45,21 +45,21 @@ const SAMPLE_INPUTS: Record<string, Json> = {
   task_return: { id: 't-parity', reason: '证据不全', submission_id: 's-0123456789abcdef' },
   // text / approve / deny 三选一，schema 采样器无法推断。
   task_reply: { id: 't-parity', text: '好的', block_seq: 1 },
-  kb_journal: { text: '一致性测试日志', workspace: 'ws/product-res' },
+  kb_journal: { text: '一致性测试日志', workspace: 'ws/product-app' },
   // 凭据编号带正则，schema 采样器构造不出；只给本人：命令行非本人 user_only，MCP 不提供。
   role_credential_revoke: { id: 'tok_0123456789ab' },
   // 接入密钥编号同样带正则；只给本人。
   source_key_revoke: { key: ['tok', '0123456789ab'].join('_') },
   // 外部调研（add-reviewed-knowledge 第 7 节）：项目带正则。kb_research 只给角色，kb_research_add 只给本人。
   kb_research: {
-    workspace: 'ws/product-res',
+    workspace: 'ws/product-app',
     title: '一致性调研',
     summary: '一致性',
     body: '正文',
     sources: ['https://example.com/parity'],
   },
   kb_research_add: {
-    workspace: 'ws/product-res',
+    workspace: 'ws/product-app',
     title: '一致性调研',
     summary: '一致性',
     body: '正文',
@@ -278,21 +278,21 @@ describe('CLI 与 MCP 结果一致', () => {
     // 标题命中次数不同，排序有先后；不启动中枢，未绑定的 MCP 会话本地检索照常返回。
     writeKbFile(home, 'internal/ganzhi.md', {
       type: 'note',
-      title: '干支日 干支日 概念',
-      summary: '干支日 全局概念',
+      title: '发货单 发货单 概念',
+      summary: '发货单 全局概念',
     })
     writeKbFile(home, 'internal/calendar.md', {
       type: 'note',
-      title: '干支日 历法',
-      summary: '历法说明',
+      title: '发货单 说明',
+      summary: '说明说明',
     })
     writeKbFile(home, 'internal/misc.md', {
       type: 'note',
       title: '杂记',
-      summary: '提到 干支日 一次',
+      summary: '提到 发货单 一次',
     })
     process.env.RAINDOWN_HOME = home
-    const input = { query: '干支日' }
+    const input = { query: '发货单' }
     const out = await runCli(toArgv(op, input), commands)
     expect(out.exitCode).toBe(0)
     const cliDoc = JSON.parse(out.stdout)
@@ -314,7 +314,7 @@ describe('CLI 与 MCP 结果一致', () => {
     process.env.RAINDOWN_HOME = home
     const client = await connect({ actor: ACTOR, home })
     const name = 'task_create'
-    const input = { goal: '中枢没开', workspace: 'ws/product-res' }
+    const input = { goal: '中枢没开', workspace: 'ws/product-app' }
     const op = operations.find((o) => o.name === name) as Operation<never, unknown>
     const out = await runCli(toArgv(op, input), commands)
     expect(out.exitCode).toBe(3)
@@ -330,12 +330,12 @@ describe('CLI 与 MCP 结果一致', () => {
     const home = await initTempHome('raindown-parity-bad-')
     process.env.RAINDOWN_HOME = home
     const out = await runCli(
-      [...op.cli.split(' '), '--workspace', 'ws/product-res', '--json', '--actor', ACTOR],
+      [...op.cli.split(' '), '--workspace', 'ws/product-app', '--json', '--actor', ACTOR],
       commands,
     )
     expect(out.exitCode).toBe(2)
     const client = await connect({ actor: ACTOR, home })
-    const { isError, doc } = await callJson(client, op.name, { workspace: 'ws/product-res' })
+    const { isError, doc } = await callJson(client, op.name, { workspace: 'ws/product-app' })
     expect(isError).toBe(true)
     expect(doc).toEqual(JSON.parse(out.stdout))
   })

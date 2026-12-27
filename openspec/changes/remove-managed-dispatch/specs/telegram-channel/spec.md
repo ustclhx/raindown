@@ -7,7 +7,7 @@ bot SHALL 支持以下命令：
 - `/capture <内容>`：随手记，写入 `raw/inbox/`，来源为 `telegram`。
 
 #### Scenario: 手机上随手记
-- **WHEN** 用户发送 `/capture 东方站可以加日语`
+- **WHEN** 用户发送 `/capture 北边站可以加日语`
 - **THEN** `raw/inbox/` 新增一条来源为 `telegram` 的记录，bot 回复确认
 
 #### Scenario: 发送已删掉的命令

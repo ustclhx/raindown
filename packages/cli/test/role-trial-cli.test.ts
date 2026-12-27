@@ -16,7 +16,7 @@ useIsolatedEnv()
  * 普通的 `raindown task new` 不接受试单标记。
  */
 
-const WS = 'ws/product-res'
+const WS = 'ws/product-app'
 
 let home: string
 let hub: RunningHub | undefined
@@ -56,7 +56,7 @@ afterEach(async () => {
 const lastSeq = () => (ledger as LedgerStore).latestEvent()?.seq ?? 0
 
 describe('raindown role trial', () => {
-  test('start 建好一对试单并给出提示词；show 列出四步与"试单未覆盖"', async () => {
+  test('start 建好一对试单并给出提示词；show 列出四步与"试一试没覆盖"', async () => {
     const started = await runCli(['role', 'trial', 'start', 'bot', '--json'], commands)
     expect(started.exitCode).toBe(0)
     const data = JSON.parse(started.stdout).data
@@ -69,9 +69,9 @@ describe('raindown role trial', () => {
     expect(human.stdout).toContain(data.main_task_id)
     const shown = await runCli(['role', 'trial', 'show', 'bot', data.run_id], commands)
     expect(shown.exitCode).toBe(0)
-    expect(shown.stdout).toContain('已被新一轮试单或删除角色取代')
+    expect(shown.stdout).toContain('已被新的一轮或删除角色取代')
     expect(shown.stdout).toContain('1. 领取：没通过')
-    expect(shown.stdout).toContain('看不到别的项目：试单未覆盖')
+    expect(shown.stdout).toContain('看不到别的项目：试一试没覆盖')
     const json = await runCli(['role', 'trial', 'show', 'bot', data.run_id, '--json'], commands)
     expect(JSON.parse(json.stdout).data).toMatchObject({
       run_id: data.run_id,

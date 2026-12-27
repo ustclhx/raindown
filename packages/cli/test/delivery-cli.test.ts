@@ -27,7 +27,7 @@ useIsolatedEnv()
  * 中枢按身份拒绝（本期交付任务只有本人能建、领、交、签）。
  */
 
-const WS = 'ws/product-res'
+const WS = 'ws/product-app'
 
 /** 要求两项都填的约定，带观察期（本版本只记录、不生效）。 */
 const TWO_FIELDS_YAML = `title: 两项必填
@@ -821,8 +821,8 @@ describe('9A.4 帮助文字与工具说明', () => {
     expect(group).toContain('只有开通建任务能力的角色才能建任务')
     expect(group).toContain('签收、退回和换手只能你本人做')
     expect(group).toContain('task show 查看最近一次领取编号，再用 task handoff')
-    expect(group).toContain('只有你本人能用 task list --trial 单列试单')
-    expect(group).toContain('指给自己、仍在进行且项目仍获授权的试单主任务')
+    expect(group).toContain('只有你本人能用 task list --trial 单列“试一试”的练习任务')
+    expect(group).toContain('指给自己、仍在进行且项目仍获授权的练习任务')
     for (const stale of ['agent 还做不了', '命令行和网页都可以', '只有它能领']) {
       expect(group).not.toContain(stale)
     }
@@ -835,8 +835,8 @@ describe('9A.4 帮助文字与工具说明', () => {
     expect(created).toContain('其他角色不能领，你本人仍能领')
     expect(created).not.toContain('只有它能领')
     const listed = await helpOf('task', 'list')
-    expect(listed).toContain('只有你本人能用 --trial 单列试单')
-    expect(listed).toContain('指给自己、仍在进行且项目仍获授权的试单主任务')
+    expect(listed).toContain('只有你本人能用 --trial 单列“试一试”的练习任务')
+    expect(listed).toContain('指给自己、仍在进行且项目仍获授权的练习任务')
     expect(listed).not.toContain('缺省的列表不含试单')
     const shown = await helpOf('task', 'show')
     expect(shown).toContain('不加 section 时读任务说明')
@@ -855,7 +855,7 @@ describe('9A.4 帮助文字与工具说明', () => {
         ],
       )
     expect(field('task_create', 'assignee')).toContain('其他角色不能领，你本人仍能领')
-    expect(field('task_list', 'trial')).toContain('你本人不加它时不列试单')
+    expect(field('task_list', 'trial')).toContain('你本人不加它时不列')
     expect(field('task_list', 'mine')).toContain('角色用')
     await codex.close()
   })

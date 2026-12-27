@@ -16,7 +16,7 @@ export function testWakeSender(
       const p = await loadPrincipal(home, role)
       return p.ok ? (p.data.wake ?? null) : null
     },
-    recheck: () => true,
+    due: (_role, offered) => [...offered],
     secret: (path) => secrets[path],
     ...rest,
   })

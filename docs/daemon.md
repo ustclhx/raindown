@@ -44,15 +44,6 @@ plist 里写的是安装时 bun 与 `packages/cli/src/main.ts` 的绝对路径�
 
 **本版本起 CLI 必须与中枢同步升级（收件箱条目新增 `task_stage` 字段）**。中枢在读取收件箱时为关联任务的条目附加派生阶段 `task_stage`；旧 CLI 的收件箱条目是严格校验的，不认识该字段，对新中枢执行 `raindown inbox` 会解析失败。CLI 与中枢在同一台机器上使用同一份代码，升级时一起更新即可；协议形状不为旧 CLI 做兼容。`task_stage` 只在读取时派生，不写入账本，回滚中枢后不留痕迹。
 
-## 本机验收记录（2026-10-24，add-m1-ledger-daemon 7.2）
-
-环境：macOS 15.1（Darwin 24.1.0），bun 位于 `~/.bun/bin/bun`，`RAINDOWN_HOME=~/raindown-home`。
-
-1. `raindown daemon install`：返回 `ok`，中枢健康检查通过（`ledger_seq: 2`），安装前自动做了一次账本备份。
-2. `kill -9 <中枢 PID>`：1 秒内 launchd 拉起新进程（PID 78285 → 78730），`/v1/health` 恢复，`raindown daemon status` 退出码 0，账本序号连续。
-
-结论：中枢被强杀后能自动恢复，账本完整。
-
 ## 从 Flow 迁移
 
 Raindown 以前叫 Flow。停旧服务、旧目录怎么处理、重新安装，都照 [以前用过旧版](install.md#以前用过旧版) 做；这里只列改名带来的差别。
