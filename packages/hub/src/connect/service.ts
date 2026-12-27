@@ -24,6 +24,7 @@ import {
   OPEN_MAX,
   type PendingRequest,
   pick,
+  REMOTE_GRANT_TTL,
   REQUEST_TTL,
   REQUESTS_PER_ADDRESS,
   type StoredAddress,
@@ -375,7 +376,12 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
           client: { id: r.client.id, name: r.client.name },
           code: r.code,
           role: bound,
-          expires: r.device ? r.expires : at + GRANT_TTL,
+          expires: r.device
+            ? r.expires
+            : at +
+              (r.browser === null || returnTo(r.browser.redirect_uri).local
+                ? GRANT_TTL
+                : REMOTE_GRANT_TTL),
           browser: r.browser,
         }
         if (r.browser === null) {

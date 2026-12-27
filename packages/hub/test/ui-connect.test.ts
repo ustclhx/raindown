@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { loadPrincipal, raindownPaths, type WakeRecentRecord } from '@raindown/core'
+import {
+  loadPrincipal,
+  raindownPaths,
+  trialPrompt,
+  WAKE_BODY_DEFAULT,
+  type WakeRecentRecord,
+} from '@raindown/core'
 import { CONNECT_PROBLEMS } from '../src/connect/types.ts'
 import { createPrincipalService } from '../src/index.ts'
 import { createTrialService, type TrialService } from '../src/principals/trial.ts'
@@ -137,6 +143,13 @@ describe('接入页（bot-connect "接入页"）', () => {
       '直接告诉我是哪一步',
     ])
       expect(message).toContain(part)
+  })
+
+  test('叫 bot 用工具时不写死工具的名字：各处名字不同，共用设置里可能正好有个同名的，连的是别的身份', () => {
+    const url = 'http://127.0.0.1:7477/v1/mcp/abcdefghjk'
+    for (const text of [connectMessage(url), trialPrompt('t-20261228-000000-aaaaaa')])
+      expect(text).not.toMatch(/(调用|使用|用)\s*raindown|raindown(-bot)?\s*(的|里)/)
+    expect(connectMessage(url)).toContain('你这次新加的那个工具里的 task_claim')
   })
 
   test('重新生成只作废被替换的那一段；作废的写不能用了，从没有过的是另一页（专用地址"过期"）', async () => {
@@ -843,7 +856,7 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
     expect(sent).toEqual([{ url: url.wake_url }])
   })
 
-  test('换地址时正文没改：不带过去，提醒重填；改过的照新的存；地址没换的不动（换地址）', async () => {
+  test('换地址时自己写的正文没改：不带过去，提醒重填；改过的照新的存；地址没换的不动（换地址）', async () => {
     const { e, get, post } = await setup({ vault: new Map() })
     const body = (await wakeOf(e, 'ee'))?.body ?? ''
     expect(body).toContain('{{text}}')
@@ -865,6 +878,32 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
     })
     expect(own.text).not.toContain('没有带过去')
     expect((await wakeOf(e, 'ee'))?.body).toBe('{"other":"{{text}}"}')
+    // 自己清空的是不要正文，不用提醒。
+    const none = await save({ wake_url: 'https://hooks.example.test/fourth', wake_body: '' })
+    expect(none.text).not.toContain('没有带过去')
+    expect((await wakeOf(e, 'ee'))?.body).toBeUndefined()
+  })
+
+  test('换地址时正文还是 Raindown 给的默认样子：照旧用着，不提醒重填；加过东西的照样清掉（换地址）', async () => {
+    const { e, get, post } = await setup({ vault: new Map() })
+    const save = async (wake_url: string, wake_body: string) => {
+      const r = await post('/ui/roles/ee', {
+        wake_mode: 'url',
+        wake_auth_kind: '',
+        wake_url,
+        wake_body,
+      })
+      expect(r.status).toBe(303)
+      return get(unescapeHtml(r.location ?? ''))
+    }
+    await save('', WAKE_BODY_DEFAULT)
+    const moved = await save('https://hooks.example.test/next', WAKE_BODY_DEFAULT)
+    expect(moved.text).not.toContain('正文没有带过去')
+    expect((await wakeOf(e, 'ee'))?.body).toBe(WAKE_BODY_DEFAULT)
+    const mine = WAKE_BODY_DEFAULT.replace('"version":1', '"version":1,"team":"a"')
+    await save('', mine)
+    expect((await save('https://hooks.example.test/more', mine)).text).toContain('正文没有带过去')
+    expect((await wakeOf(e, 'ee'))?.body).toBeUndefined()
   })
 
   test('没保存成时文件不变，填的值和名字不带回页面，说清要重填（换地址没保存成、网页保存失败不带回钥匙）', async () => {
@@ -911,36 +950,32 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
     expect(await wakeOf(e, roles.connected)).toBeNull()
   })
 
-  test('地址有问题时角色列表和角色页都写明；之后成功过、或者只是对方忙，就不写（role-wake "确定没收到的补发"）', async () => {
-    const wake = (result: string, i: number): WakeRecentRecord => ({
-      started_at: new Date(NOW - 60_000 + i * 1000).toISOString(),
-      duration_ms: 5,
-      method: 'url',
-      result: result as WakeRecentRecord['result'],
-      trigger: 'auto',
-      triggers: [],
-      more_triggers: 0,
+  // 每组要起一个环境，分开写免得一条里起八次、电脑忙时超时。只看最近一次有结果的；没发出就跳过的不算。
+  for (const [results, bad] of [
+    [['ok', 'http_404'], true],
+    [['http_404', 'skipped'], true],
+    [['http_404', 'timeout'], false],
+    [['secret_missing'], true],
+    [['redirect_refused'], true],
+    [['http_404', 'ok'], false],
+    [['http_429'], false],
+    [['http_503'], false],
+  ] as const)
+    test(`通知结果先后是 ${results.join('、')}：角色列表和角色页都${bad ? '写明' : '不写'}地址有问题（role-wake "确定没收到的补发"）`, async () => {
+      const { get } = await setup({
+        recent: results.map((result, i) => ({
+          started_at: new Date(NOW - 60_000 + i * 1000).toISOString(),
+          duration_ms: 5,
+          method: 'url',
+          result: result as WakeRecentRecord['result'],
+          trigger: 'auto',
+          triggers: [],
+          more_triggers: 0,
+        })),
+      })
+      for (const p of ['/ui/roles', '/ui/roles/ee'])
+        expect((await get(p)).text.includes('通知地址有问题')).toBe(bad)
     })
-    const shows = async (...results: string[]) => {
-      const { get } = await setup({ recent: results.map(wake) })
-      const has = await Promise.all(
-        ['/ui/roles', '/ui/roles/ee'].map(async (p) =>
-          (await get(p)).text.includes('通知地址有问题'),
-        ),
-      )
-      expect(has[0]).toBe(has[1] as boolean)
-      return has[0]
-    }
-    expect(await shows('ok', 'http_404')).toBe(true)
-    // 只看最近一次有结果的；没发出就跳过的不算。
-    expect(await shows('http_404', 'skipped')).toBe(true)
-    expect(await shows('http_404', 'timeout')).toBe(false)
-    expect(await shows('secret_missing')).toBe(true)
-    expect(await shows('redirect_refused')).toBe(true)
-    expect(await shows('http_404', 'ok')).toBe(false)
-    expect(await shows('http_429')).toBe(false)
-    expect(await shows('http_503')).toBe(false)
-  })
 })
 
 test('页面上没有会话的内容', async () => {

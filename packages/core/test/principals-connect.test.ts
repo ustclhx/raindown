@@ -12,6 +12,7 @@ import {
   loadPrincipal,
   principalFile,
   registerKnownSecrets,
+  WAKE_BODY_DEFAULT,
   WAKE_BODY_MAX_BYTES,
   WAKE_FORBIDDEN_HEADERS,
   WAKE_HEADER_NAME_MAX,
@@ -381,6 +382,14 @@ describe('改叫醒方式（applyWakeEdit、wakeCleared）', () => {
     expect(edit(old, { ...next, wake_headers: { 'X-B': 'b' } })).toEqual({
       after: { url: 'https://new.example/', headers: { 'X-B': 'b' }, pickup_minutes: 7 },
       cleared: { headers: [], body: true },
+    })
+    // 正文和默认样子逐字相同就接着用，多一个空格就算改过；请求头照样清掉。
+    expect(edit({ ...old, body: WAKE_BODY_DEFAULT }, next)).toEqual({
+      after: { url: 'https://new.example/', body: WAKE_BODY_DEFAULT, pickup_minutes: 7 },
+      cleared: { headers: ['X-A'], body: false },
+    })
+    expect(edit({ ...old, body: `${WAKE_BODY_DEFAULT} ` }, next)).toMatchObject({
+      cleared: { body: true },
     })
     expect(edit(old, { ...next, wake_headers: {}, wake_body: '' })).toMatchObject({ cleared: null })
     expect(edit(old, { wake_self: true })).toEqual({

@@ -172,11 +172,15 @@
 - **THEN** 请求头和正文与升级前逐字节相同
 
 ### Requirement: 通知请求头里的密钥
-`wake.headers` 的值 SHALL 是明文或整个写成 `secret://<路径>`。名字不超过 200 个字符、值不超过 4096 个字符，角色文件和管理请求 MUST 相同。疑似密钥的明文、`__proto__` 这类存不住的名字、`Host`、`Content-Type`、`Content-Length`、`Connection`、`Transfer-Encoding`、`Cookie`、`User-Agent`、含换行的值、与 `authorization` 同时写的 `Authorization` MUST 被拒绝，原来的设置不变。用了引用时地址 MUST 是 https 或数字回环。取不到值时不发，记 `secret_missing`。密钥的值按现有规则不出现在任何输出里；改地址 MUST 清掉旧的请求头。
+`wake.headers` 的值 SHALL 是明文或整个写成 `secret://<路径>`。名字不超过 200 个字符、值不超过 4096 个字符，角色文件和管理请求 MUST 相同。疑似密钥的明文、`__proto__` 这类存不住的名字、`Host`、`Content-Type`、`Content-Length`、`Connection`、`Transfer-Encoding`、`Cookie`、`User-Agent`、含换行的值、与 `authorization` 同时写的 `Authorization` MUST 被拒绝，原来的设置不变。用了引用时地址 MUST 是 https 或数字回环。取不到值时不发，记 `secret_missing`。密钥的值按现有规则不出现在任何输出里；改地址 MUST 清掉旧的请求头和使用者改过的正文；正文和 Raindown 给的默认样子逐字相同时接着用，不提醒。
 
 #### Scenario: 换地址
 - **WHEN** aa 登记了带密钥请求头和正文的地址，使用者只改地址，请求头和正文照页面带出来的样子提交
 - **THEN** 旧的密钥、请求头和正文都不会发到新地址，页面提醒重填；正文改过的，照改过的存
+
+#### Scenario: 换地址时正文是默认样子
+- **WHEN** 正文和 Raindown 给的默认样子逐字相同，使用者只改地址；另一组在默认样子里加了一个字段
+- **THEN** 前一组新地址收到的仍带"Raindown 有事要你处理……"那句，不提醒重填正文；后一组正文清掉并提醒
 
 #### Scenario: 网页上填密钥
 - **WHEN** 使用者在角色页填网址和一段密钥并保存，再打开这一页，查看角色文件和 `config/` 的提交

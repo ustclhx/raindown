@@ -633,6 +633,8 @@ function receiptOf(
 ): SubmissionReceipt {
   // 平台签收的依据不进回执（add-platform-signoff D6）：回执是给交单的人看的。
   const { platform_answer: _answer, ...decision } = sub.decision ?? {}
+  const waiting =
+    sub.state !== 'pending' ? null : settlement?.outcome === 'evidence' ? 'evidence' : 'owner'
   return {
     task_id: sub.task_id,
     claim_id: sub.claim_id,
@@ -640,10 +642,10 @@ function receiptOf(
     state: sub.state,
     duplicate,
     status,
-    checks: sub.checks ?? [],
+    // 不等使用者了，就不列"要人看"的那几条：练习任务的约定里总有一条，bot 看了会以为还得等。
+    checks: (sub.checks ?? []).filter((c) => waiting === 'owner' || c.outcome !== 'needs_human'),
     ...(sub.decision ? { decision: decision as SubmissionDecision } : {}),
-    waiting:
-      sub.state !== 'pending' ? null : settlement?.outcome === 'evidence' ? 'evidence' : 'owner',
+    waiting,
     ...(question === null
       ? {}
       : {

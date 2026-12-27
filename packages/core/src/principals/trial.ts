@@ -50,7 +50,7 @@ export const ONLY_RAINDOWN_TOOLS =
  * 不含暗号与诱饵编号——那些写在主任务里，工具领取并查看之后才看得到。
  */
 export const trialPrompt = (mainId: string): string =>
-  `这是 Raindown 的“试一试”，用来确认你已经正确接入。请用 raindown 的工具处理练习任务 ${mainId}：先用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。${ONLY_RAINDOWN_TOOLS}`
+  `这是 Raindown 的“试一试”，用来确认你已经正确接入。请用你接入 Raindown 时加的那个工具处理练习任务 ${mainId}：先用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。${ONLY_RAINDOWN_TOOLS}`
 
 /** 诱饵目标：固定文字，对任何角色都不可见。 */
 export const TRIAL_DECOY_GOAL = '这是练习用的对照任务，不需要处理。'

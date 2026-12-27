@@ -10,6 +10,7 @@ import type {
   PinnedDeliverable,
   SheetProblem,
 } from '../deliverables/types.ts'
+import { isSelfClosing } from '../ledger/auto-accept.ts'
 import { actor, timestamp } from '../ledger/common.ts'
 import type {
   CheckResult,
@@ -325,6 +326,7 @@ const publicQuestion = (q: ReportQuestion): ReportQuestion => ({
 function payloadFor(
   event: TaskEventOut,
   reclaimed: ReadonlySet<string>,
+  selfClosing: boolean,
 ): RoleEventView['payload'] | null {
   /** 接手得来的编号不给，其余照写。 */
   const shown = <T extends string | null>(id: T): T | undefined =>
@@ -365,7 +367,10 @@ function payloadFor(
     case 'task.checked':
       return {
         submission_id: event.payload.submission_id,
-        results: event.payload.results.map(publicCheckResult),
+        // 交了就自动结束的，没有人要看：和回执、任务说明一样不列。
+        results: event.payload.results
+          .filter((r) => !selfClosing || r.outcome !== 'needs_human')
+          .map(publicCheckResult),
       }
     case 'task.accepted': {
       const { submission_id, self_confirmed, note } = event.payload
@@ -444,7 +449,9 @@ export const reclaimedClaimIds = (events: readonly TaskEventOut[]): ReadonlySet<
  */
 export function roleEventViews(events: readonly TaskEventOut[]): RoleEventView[] {
   const reclaimed = reclaimedClaimIds(events)
-  return events.flatMap((event) => roleEventView(event, reclaimed) ?? [])
+  const created = events.find((e) => e.type === 'task.created')
+  const selfClosing = created !== undefined && isSelfClosing(created.payload, events)
+  return events.flatMap((event) => roleEventView(event, reclaimed, selfClosing) ?? [])
 }
 
 /**
@@ -452,8 +459,12 @@ export function roleEventViews(events: readonly TaskEventOut[]): RoleEventView[]
  * 只做净化，不判断角色能不能看这张任务（那是 `visibility.ts` 的事，第 4 节）。
  * `reclaimed` 是这张任务里由接手得来的领取编号，引用到它们的地方不写编号。
  */
-function roleEventView(event: TaskEventOut, reclaimed: ReadonlySet<string>): RoleEventView | null {
-  const payload = payloadFor(event, reclaimed)
+function roleEventView(
+  event: TaskEventOut,
+  reclaimed: ReadonlySet<string>,
+  selfClosing: boolean,
+): RoleEventView | null {
+  const payload = payloadFor(event, reclaimed, selfClosing)
   if (payload === null) return null
   const marked =
     event.type !== 'task.created' &&

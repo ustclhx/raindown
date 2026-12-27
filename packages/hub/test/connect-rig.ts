@@ -132,9 +132,9 @@ export function connectClient(http: Http, backend: ConnectBackend, issuer: strin
     const r = await http(authorizeQuery(code, client_id, challenge, { redirect_uri }))
     const id = /^\/ui\/connect\/requests\/([\w-]+)$/.exec(r.headers.get('location') ?? '')?.[1]
     if (r.status !== 303 || id === undefined) throw new Error('没有开出申请')
-    return { id, client_id, code, verifier }
+    return { id, client_id, code, verifier, redirect_uri }
   }
-  type Asked = Awaited<ReturnType<typeof ask>>
+  type Asked = Omit<Awaited<ReturnType<typeof ask>>, 'redirect_uri'> & { redirect_uri?: string }
   /** 批准它，拿到回跳里的授权码。 */
   const approve = async (asked: { id: string }, input: ApproveInput = NEW) => {
     const r = must(await backend.service.approve(asked.id, input, SESSION))
@@ -147,7 +147,7 @@ export function connectClient(http: Http, backend: ConnectBackend, issuer: strin
       grant_type: 'authorization_code',
       code: grant,
       client_id: asked.client_id,
-      redirect_uri: REDIRECT,
+      redirect_uri: asked.redirect_uri ?? REDIRECT,
       resource: urlOf(asked.code),
       code_verifier: asked.verifier,
       ...over,

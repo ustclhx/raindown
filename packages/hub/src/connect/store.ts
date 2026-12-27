@@ -28,8 +28,10 @@ export const CLIENTS_MAX = 200
 const CLIENT_UNUSED_TTL = DAY
 export const REQUEST_TTL = 10 * MINUTE
 export const REQUESTS_PER_ADDRESS = 5
-/** 授权码的有效期；换过的也记到这时。 */
+/** 授权码的有效期；换过的也记到这时。回到本机的程序当场就来换。 */
 export const GRANT_TTL = MINUTE
+/** 回到别的网站的：那里只显示一串代码，要人复制、贴回工具里，一分钟来不及。 */
+export const REMOTE_GRANT_TTL = 5 * MINUTE
 /** 续期令牌多久没用就失效。 */
 export const REFRESH_IDLE = 90 * DAY
 

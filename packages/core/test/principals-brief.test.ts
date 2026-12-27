@@ -661,6 +661,32 @@ describe('角色看到的事件经过净化（D6）', () => {
     expect(JSON.stringify(views)).not.toContain(claimId(2))
   })
 
+  test('交了就自动结束的（自动开的审查），历史里不列"要人看"的检查；别的任务照列', () => {
+    const review_of = { task: 't_other', submission_id: subId(9) }
+    const outcomes = (over: object) => {
+      const l = new Ledger()
+      const created = l.created()
+      l.events[0] = { ...created, payload: { ...created.payload, ...over } } as never
+      l.push('task.checked', 'hub', {
+        submission_id: subId(1),
+        results: [
+          { index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' },
+          {
+            index: 1,
+            checker: 'human_confirm',
+            phase: 'review',
+            outcome: 'needs_human',
+            prompt: '看一眼',
+          },
+        ],
+      })
+      const v = roleEventViews(l.events).find((e) => e.type === 'task.checked')
+      return v?.type === 'task.checked' ? v.payload.results.map((r) => r.outcome) : null
+    }
+    expect(outcomes({})).toEqual(['pass', 'needs_human'])
+    expect(outcomes({ review_of })).toEqual(['pass'])
+  })
+
   test('建单的只读标记留给角色；没有它的旧事件视图不多出这个键', () => {
     const l = new Ledger()
     const plain = l.created()
