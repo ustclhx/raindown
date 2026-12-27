@@ -35,6 +35,7 @@ import { createKbRoutes } from '../src/kb/index.ts'
 import { catalogueReaderFromHome } from '../src/ledger/catalogue-brief.ts'
 import type { SampleAccess } from '../src/ledger/observation-brief.ts'
 import { knownSecretRedactor } from '../src/ledger/scrub.ts'
+import { principalNowFrom } from '../src/ledger/tasks.ts'
 import { createProbeRoutes } from '../src/probe/routes.ts'
 import { createProbeService, type ProbeServiceOptions } from '../src/probe/service.ts'
 import { createDailyReports } from '../src/reports/daily.ts'
@@ -130,6 +131,7 @@ export async function deliveryEnv(
   const tasks = createTaskService({
     ledger: store,
     principals: (id: string) => loadPrincipal(home, id),
+    principalNow: principalNowFrom(home),
     ...(opts.samples ? { samples: opts.samples } : {}),
     catalogue: catalogueReaderFromHome(home),
     readableEntries: (p, ids) => readableEntryIds(home, ids, kbReaderOfRole(p)),
@@ -437,7 +439,7 @@ export const LONG_ROLE = 'long-role-name-for-keys1'
  */
 export const ROLES = {
   helper: {
-    file: { name: '写作助手', kind: 'human', workspaces: [WS], claim_minutes: 60 },
+    file: { name: '写作助手', kind: 'human', workspaces: [WS], claim_minutes: 60, max_active: 20 },
     creds: [1, 4],
   },
   bot: {
@@ -447,15 +449,28 @@ export const ROLES = {
       workspaces: [WS, OTHER_WS],
       can: ['task_create'],
       claim_minutes: 60,
+      max_active: 20,
     },
     creds: [2],
   },
   bot2: {
-    file: { name: '整理机器人', kind: 'automated', workspaces: [WS], claim_minutes: 30 },
+    file: {
+      name: '整理机器人',
+      kind: 'automated',
+      workspaces: [WS],
+      claim_minutes: 30,
+      max_active: 20,
+    },
     creds: [3],
   },
   [LONG_ROLE]: {
-    file: { name: '长标识角色', kind: 'automated', workspaces: [WS], can: ['task_create'] },
+    file: {
+      name: '长标识角色',
+      kind: 'automated',
+      workspaces: [WS],
+      can: ['task_create'],
+      max_active: 20,
+    },
     creds: [5],
   },
 } as const

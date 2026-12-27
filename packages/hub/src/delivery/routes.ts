@@ -1,6 +1,7 @@
 import {
+  type Caller,
+  type ClaimTaskData,
   canSeeTask,
-  claimNextRequest,
   claimTaskData,
   createTaskData,
   decideTaskData,
@@ -8,10 +9,8 @@ import {
   fail,
   handoffTaskData,
   ok,
-  type Result,
-  type RoleClaimTaskData,
+  type RoleClaimData,
   roleClaimData,
-  roleClaimTaskData,
   roleCreateTaskData,
   taskEvidenceRecheckData,
   taskEvidenceRecheckRequest,
@@ -23,7 +22,7 @@ import type { SampleAccess } from '../ledger/observation-brief.ts'
 import { endpointGuard, exitTaskResult, jsonBody, respond } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { roleBriefOf } from '../ledger/tasks.ts'
-import { callerFrom, confirmRoleRead, currentCaller } from '../principals/caller.ts'
+import { callerFrom, confirmRoleRead, currentCaller, sameReadScope } from '../principals/caller.ts'
 import type { EvidenceService } from './evidence.ts'
 import { type DeliveryService, roleCreatedTask } from './service.ts'
 
@@ -104,25 +103,67 @@ export function createDeliveryRoutes(
     },
   )
 
-  // 领下一件（add-bot-connect D13）：第 4 块在这里换成真正的选单；在那之前如实说没有，工具也不指过来。
+  /**
+   * 角色领到了一张：按最新快照生成任务说明（add-role-claims D8），带编号、不带编号同一种返回。
+   * 说明生成失败时领取照样有效：如实告诉调用方是哪一张、怎么读，不当成没领到。
+   */
+  async function claimedReply(
+    c: Context,
+    caller: Extract<Caller, { kind: 'role' }>,
+    { task, claim }: ClaimTaskData,
+  ) {
+    let brief = await roleBriefOf(ledger, caller.principal, task, o)
+    // 生成说明要现读文件，读完按此刻的身份再核一次（说明没生成出来也核）：凭据没了、任务不再看得到或做得了，
+    // 直接返回那个错误，不带任务、领取编号和数量。之后到返回没有等待。
+    const fresh = await currentCaller(c)
+    if (!fresh.ok) return respond(c, fresh, roleClaimData)
+    const now = fresh.data
+    const kept = delivery.mayKeep(now, task.id)
+    if (!kept.ok) return respond(c, kept, roleClaimData)
+    // 任务还归它，只是读的范围变了：按旧权限取到的说明不给出。
+    if (now.kind !== 'role' || !sameReadScope(now.principal, caller.principal)) {
+      brief = fail('failure', 'role_unavailable', '读取期间角色权限变了，请重新读取')
+    }
+    const base = {
+      kind: 'task' as const,
+      claim: {
+        claim_id: claim.claim_id,
+        claimant: claim.claimant,
+        mine: true,
+        due_at: claim.due_at,
+      },
+      remaining: delivery.remaining(now),
+    }
+    let data: RoleClaimData
+    if (brief.ok) {
+      const { claim: _inOuterClaim, ...rest } = brief.data
+      data = { ...base, brief: rest }
+    } else {
+      data = {
+        ...base,
+        brief: null,
+        task_id: task.id,
+        brief_error: `领取已生效（领取编号 ${claim.claim_id}），但任务说明没生成出来（${brief.error.code}）。不要重新领取；请用 task_show 加 section=contract 读目标与约定`,
+      }
+    }
+    return respond(c, ok(data), roleClaimData)
+  }
+
+  // 领下一件（add-bot-connect D13）：只给角色。选哪一张、名额够不够都在交付服务里定。
   app.post(ENDPOINTS['tasks-claim-next'].path, endpointGuard('tasks-claim-next'), async (c) => {
     if (c.get('auth')?.kind !== 'role') {
       return respond(c, fail('failure', 'forbidden', '领下一件只给角色凭据'), roleClaimData)
     }
     const body = await jsonBody(c, true)
     if (!body.ok) return respond(c, body, roleClaimData)
-    if (!claimNextRequest.safeParse(body.data).success) {
-      return respond(
-        c,
-        fail('usage', 'invalid_arguments', '领下一件不收参数；要领指定的任务请带编号领取'),
-        roleClaimData,
-      )
-    }
-    return respond(
-      c,
-      fail('failure', 'not_claimable', '现在还不能不带编号领取：请先看清单，再带任务编号领'),
-      roleClaimData,
-    )
+    // 读完请求体之后重新认一次角色：项目、名额按此刻的角色文件，凭据此刻仍要有效。
+    const fresh = await currentCaller(c)
+    if (!fresh.ok) return respond(c, fresh, roleClaimData)
+    const caller = fresh.data
+    const r = delivery.claimNext(body.data, { caller })
+    if (!r.ok) return respond(c, r, roleClaimData)
+    if (r.data.kind === 'none' || caller.kind !== 'role') return respond(c, r, roleClaimData)
+    return claimedReply(c, caller, r.data)
   })
 
   app.post(ENDPOINTS['tasks-claim'].path, endpointGuard('tasks-claim'), async (c) => {
@@ -132,7 +173,7 @@ export function createDeliveryRoutes(
     if (auth?.kind === 'role') {
       const found = ledger.roleTaskLookup(id)
       if (!found || !canSeeTask(auth.principal, found.task)) {
-        return respond(c, taskNotFound(id), roleClaimTaskData)
+        return respond(c, taskNotFound(id), roleClaimData)
       }
     }
     const body = await jsonBody(c, true)
@@ -144,43 +185,15 @@ export function createDeliveryRoutes(
         claimTaskData,
       )
     }
-    if (!body.ok) return respond(c, body, roleClaimTaskData)
+    if (!body.ok) return respond(c, body, roleClaimData)
     // 读完请求体之后重新认一次角色：项目、领取时长按此刻的角色文件，凭据此刻仍要有效。
     const fresh = await currentCaller(c)
-    if (!fresh.ok) return respond(c, fresh, roleClaimTaskData)
+    if (!fresh.ok) return respond(c, fresh, roleClaimData)
     const caller = fresh.data
-    if (caller.kind !== 'role') return respond(c, taskNotFound(id), roleClaimTaskData)
+    if (caller.kind !== 'role') return respond(c, taskNotFound(id), roleClaimData)
     const r = delivery.claimTask(id, body.data, { caller })
-    if (!r.ok) return respond(c, r, roleClaimTaskData)
-    // 领取成功后按最新快照生成任务说明（D8）。说明生成失败时领取照样有效：如实告诉调用方，不当成没领到。
-    const { task, claim, claimed } = r.data
-    let brief = await roleBriefOf(ledger, caller.principal, task, o)
-    // 知识目录、附录要现读，读完再核一次权限：按旧权限取到的不给出。
-    if (brief.ok) {
-      const current = await confirmRoleRead(c, caller.principal)
-      if (!current.ok) brief = current
-    }
-    let briefData: RoleClaimTaskData['brief'] = null
-    if (brief.ok) {
-      const { claim: _inOuterClaim, ...rest } = brief.data
-      briefData = rest
-    }
-    const data: Result<RoleClaimTaskData> = ok({
-      claim: {
-        claim_id: claim.claim_id,
-        claimant: claim.claimant,
-        mine: true,
-        due_at: claim.due_at,
-      },
-      claimed,
-      brief: briefData,
-      ...(brief.ok
-        ? {}
-        : {
-            brief_error: `领取已生效（领取编号 ${claim.claim_id}），但任务说明没生成出来（${brief.error.code}）。不要重新领取；请用 task_show 加 section=contract 读目标与约定`,
-          }),
-    })
-    return respond(c, data, roleClaimTaskData)
+    if (!r.ok) return respond(c, r, roleClaimData)
+    return claimedReply(c, caller, r.data)
   })
 
   app.post(ENDPOINTS['tasks-accept'].path, endpointGuard('tasks-accept'), async (c) => {

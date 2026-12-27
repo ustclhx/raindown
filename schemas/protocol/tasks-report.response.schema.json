@@ -400,6 +400,12 @@
                 "waiting"
               ],
               "additionalProperties": false
+            },
+            "remaining": {
+              "description": "还有几张能给你；本人交的没有这一项",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -798,6 +804,12 @@
                 "waiting"
               ],
               "additionalProperties": false
+            },
+            "remaining": {
+              "description": "还有几张能给你；本人交的没有这一项",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -814,6 +826,11 @@
               "type": "integer",
               "exclusiveMinimum": 0,
               "maximum": 9007199254740991
+            },
+            "duplicate": {
+              "description": "用原来的重发号重发的：没有写事件，seq 是原来那次的",
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [

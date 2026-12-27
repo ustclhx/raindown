@@ -1,0 +1,51 @@
+import { expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { ENDPOINTS, jsonSchemas, ROLE_CLIENT_PROTOCOL } from '../src/index.ts'
+
+/**
+ * 角色收发的格式和约定版本一起变（`ROLE_CLIENT_PROTOCOL`）：中枢升级后，使用者的工具起的本机连接还是旧进程，
+ * 格式变了版本没变，它会把已经写成的领取、交付当成失败。这里记着这一版的格式摘要，格式变了测试就提醒。
+ */
+const RECORDED = { version: '2', digest: '36e4affd453073bf' }
+
+/** 这几个接口给角色的响应另有一份，在 `role/` 下。 */
+const OWN_RESPONSE = new Set(['tasks-list', 'tasks-show', 'tasks-claim', 'delivery-tasks-create'])
+
+/** 说明文字不影响收发，去掉再算。字段恰好叫 description、title 的是对象，留着。 */
+const shape = (v: unknown): unknown => {
+  if (Array.isArray(v)) return v.map(shape)
+  if (v === null || typeof v !== 'object') return v
+  return Object.fromEntries(
+    Object.entries(v)
+      .filter(([k, x]) => !(['$id', 'title', 'description'].includes(k) && typeof x === 'string'))
+      .map(([k, x]) => [k, shape(x)]),
+  )
+}
+
+test('角色收发的格式变了，约定版本要跟着加一', () => {
+  const all = jsonSchemas()
+  const names = Object.entries(ENDPOINTS).flatMap(([name, def]) =>
+    def.role === 'scoped' ? [name] : [],
+  )
+  const files = [
+    ...Object.keys(all).filter((f) => f.startsWith('role/')),
+    ...names.flatMap((n) => [
+      `protocol/${n}.request.schema.json`,
+      ...(OWN_RESPONSE.has(n) ? [] : [`protocol/${n}.response.schema.json`]),
+    ]),
+  ]
+    .filter((f) => all[f] !== undefined)
+    .sort()
+  // 正向对照：领取、上报都算在内。
+  expect(files).toContain('role/task-claim.schema.json')
+  expect(files).toContain('protocol/tasks-report.response.schema.json')
+  const digest = createHash('sha256')
+    .update(JSON.stringify(files.map((f) => [f, shape(all[f])])))
+    .digest('hex')
+    .slice(0, 16)
+  if (digest !== RECORDED.digest || ROLE_CLIENT_PROTOCOL !== RECORDED.version) {
+    throw new Error(
+      `角色收发的格式或版本变了（摘要 ${digest}，版本 ${ROLE_CLIENT_PROTOCOL}）。把 packages/core/src/ledger/protocol.ts 的 ROLE_CLIENT_PROTOCOL 加一，再把这里的 RECORDED 改成新的版本和摘要`,
+    )
+  }
+})

@@ -24,8 +24,8 @@ import {
 import {
   ROLE_VISIBLE_EVENT_TYPES,
   type RoleEventView,
-  roleEventView,
   roleEventViewSchema,
+  roleEventViews,
 } from './role-events.ts'
 
 /**
@@ -140,7 +140,9 @@ export const fitString = (text: string, maxBytes: number) =>
 
 export const briefClaim = z
   .strictObject({
-    claim_id: claimId,
+    claim_id: claimId.optional().meta({
+      description: '领取编号；由接手得来的不写，只在那次领取的返回里给一次',
+    }),
     claimant: actor,
     mine: z.boolean().meta({ description: '是不是你这个角色的领取' }),
     due_at: timestamp.nullable(),
@@ -429,6 +431,8 @@ export function roleEventText(v: RoleEventView, selfClosing = false): string {
       return '建了这张任务'
     case 'task.claimed':
       return `领取 ${v.payload.claim_id}${v.payload.due_at === null ? '' : `，截止 ${v.payload.due_at}`}`
+    case 'task.reclaimed':
+      return `${v.payload.claimant} 换了一个会话接着做`
     case 'task.submitted':
       return `交了结果单 ${v.payload.submission_id}。结论：${v.payload.summary}`
     case 'task.checked': {
@@ -467,7 +471,7 @@ export function roleEventText(v: RoleEventView, selfClosing = false): string {
       return `${head}${v.payload.note === undefined ? '' : `。留言：${v.payload.note}`}`
     }
     case 'task.claim_expired':
-      return `领取 ${v.payload.claim_id} 到了截止时间 ${v.payload.due_at}，交还使用者安排`
+      return `领取${v.payload.claim_id === undefined ? '' : ` ${v.payload.claim_id} `}到了截止时间 ${v.payload.due_at}，交还使用者安排`
     case 'task.observed':
       return v.payload.kind === 'crossed' ? '监测又一次越线，记到这张任务' : '监测已恢复正常'
   }
@@ -480,13 +484,7 @@ export function roleVisibleEvents(
   taskId: string,
   events: readonly TaskEventOut[],
 ): RoleEventView[] {
-  const views: RoleEventView[] = []
-  for (const event of events) {
-    if (event.task_id !== taskId) continue
-    const view = roleEventView(event)
-    if (view !== null) views.push(view)
-  }
-  return views.sort((a, b) => a.seq - b.seq)
+  return roleEventViews(events.filter((e) => e.task_id === taskId)).sort((a, b) => a.seq - b.seq)
 }
 
 /** 观察一节的输入（中枢按任务取出，见 `hub/src/ledger/observation-brief.ts`）。 */
@@ -693,9 +691,7 @@ export function briefHistoryPage(
 ): Result<BriefHistoryPage> {
   const all: RoleEventView[] = []
   const dataOf = new Map<number, DataSlice[]>()
-  for (const event of events) {
-    const raw = roleEventView(event)
-    if (raw === null) continue
+  for (const raw of roleEventViews(events)) {
     // 能读外部内容的角色：带标记记录的文字挪进 data 片（D12）；不能读的在出口处已换成固定提示。
     const split = splitExternalView(raw, options.readsExternal === true)
     all.push(split.view)

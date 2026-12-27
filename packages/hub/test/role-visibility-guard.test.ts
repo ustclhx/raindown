@@ -69,7 +69,7 @@ const SCOPED_CASES: Readonly<Record<string, string>> = {
   mcp: '网络入口本身不读写数据：工具调用用同一份凭据重走上面各接口，可见范围与直接调用相同（mcp-entry-parity.test.ts 逐字比较两个入口）',
   'mcp-stream': '不开推送流：角色得到 405，不返回任何数据',
   'tasks-claim-next':
-    '还没做出来：角色一律 409 not_claimable，不读账本、不写账本；做好后只给看得到的任务（第 4 块）',
+    '只给看得到、按规则能领的任务；看不见的占着名额时，返回里的编号和张数都不含它（delivery-claim-next.test.ts）',
   'mcp-connect':
     '只认在这个地址上登录签发的令牌，手填的角色凭据 401；放行之后与 mcp 是同一个处理（connect-hub.test.ts）；不能用的地址一律 404，不看凭据',
   'mcp-connect-stream': '同上，不返回任何数据',

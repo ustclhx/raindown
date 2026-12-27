@@ -153,6 +153,7 @@ const inbox = async (state: 'open' | 'closed') =>
   ok(await asUser(`/v1/inbox?state=${state}`)).items as {
     id: string
     task_id?: string
+    source: string
     reason?: string
     state: string
     title: string
@@ -255,7 +256,13 @@ afterAll(async () => {
 /** 建角色（本人经接口），签发一份凭据（第 9B 节的签发入口），核文件与登记表，返回明文。 */
 async function addRole(
   id: string,
-  body: { name: string; kind: string; workspaces: string[]; claim_minutes?: number },
+  body: {
+    name: string
+    kind: string
+    workspaces: string[]
+    claim_minutes?: number
+    max_active?: number
+  },
 ) {
   const added = ok(await asUser('/v1/roles', { id, ...body }), 201)
   expect(added.role).toMatchObject({ id, kind: body.kind, workspaces: body.workspaces })
@@ -288,14 +295,20 @@ test('夹具：测试时钟从当天本地 10 点起步，不随真实钟点变�
 
 describe('12.1 第 1 步：建三个角色，签发凭据', () => {
   test('role-identity「建一个人带 agent 的角色」「签发」「列表里没有明文」：helper-a（human，代交）、bot-b（automated）、other-c（human，ws/demo-other）；签发出的明文能认证为对应角色', async () => {
-    await addRole('helper-a', { name: '写作助手', kind: 'human', workspaces: [WS] })
+    await addRole('helper-a', { name: '写作助手', kind: 'human', workspaces: [WS], max_active: 20 })
     await addRole('bot-b', {
       name: '自动评审',
       kind: 'automated',
       workspaces: [WS],
       claim_minutes: 30,
+      max_active: 20,
     })
-    await addRole('other-c', { name: '另一个项目的助手', kind: 'human', workspaces: [OTHER_WS] })
+    await addRole('other-c', {
+      name: '另一个项目的助手',
+      kind: 'human',
+      workspaces: [OTHER_WS],
+      max_active: 20,
+    })
     for (const [role, kind, workspaces, minutes] of [
       ['helper-a', 'human', [WS], 120],
       ['bot-b', 'automated', [WS], 30],
@@ -628,7 +641,8 @@ describe('12.1 第 3 步：抢单', () => {
     expect(losers).toHaveLength(1)
     const [winner, wr] = winners[0] as [string, Reply]
     const [, lr] = losers[0] as [string, Reply]
-    expect(wr.body.data.claimed).toBe(true)
+    // 新领一张不带交接：只有接手才有。
+    expect(wr.body.data.handover).toBeUndefined()
     expect(wr.body.data.claim.claimant).toBe(`role:${winner}`)
     expect([lr.status, lr.body.error.code]).toEqual([409, 'already_claimed'])
     const d = (await show(id)).delivery
@@ -879,7 +893,7 @@ describe('12.1 交接：同类别重建接着交', () => {
 })
 
 describe('12.1 第 6 步：到期', () => {
-  test('task-handoff「领取时长」「等人的时间不算」：bot-b 领取（30 分钟），提问后等了 25 分钟才回答，截止时间顺延 25 分钟；等人期间清扫不写到期', async () => {
+  test('task-handoff「领取时长」「等人的时间不算」：bot-b 领取（30 分钟），提问后等了 25 分钟才回答，又过了 40 分钟才接着做，都不到期；接手时重新给足 30 分钟', async () => {
     const id = await newTask({ goal: '会到期的任务' })
     const claimed = ok(await asRole('bot-b', `/v1/tasks/${id}/claim`, {})).claim
     const due0 = Date.parse(claimed.due_at)
@@ -901,18 +915,22 @@ describe('12.1 第 6 步：到期', () => {
         text: '用 A',
       }),
     )
-    const after = await show(id)
-    const claim = after.delivery.claims[0]
-    expect(claim.paused_at).toBeNull()
-    // 顺延的正好是等人的时长：从提问（暂停）到回答解除卡住。
-    const unblocked = (after.events as { type: string; ts: string }[]).find(
-      (ev) => ev.type === 'task.unblocked',
+    // 答完还没人接着做：仍是暂停的，不计时、不到期（add-bot-connect D12）。
+    expect((await show(id)).delivery.claims[0].paused_at).not.toBeNull()
+    await clock.advance(40 * MINUTE)
+    expect(await typesOf(id)).not.toContain('task.claim_expired')
+    // bot-b 接着做：换新编号，从现在起重新给足 30 分钟，等人和待取的时间都不算。
+    const again = ok(await asRole('bot-b', `/v1/tasks/${id}/claim`, {})).claim
+    expect(again.claim_id).not.toBe(claimed.claim_id)
+    const { events, delivery } = await show(id)
+    expect(delivery.claims).toHaveLength(2)
+    expect(delivery.claims.at(-1)).toMatchObject({ paused_at: null, due_at: again.due_at })
+    const taken = (events as { type: string; ts: string }[]).find(
+      (ev) => ev.type === 'task.reclaimed',
     )?.ts as string
-    const waited = Date.parse(unblocked) - Date.parse(pausedAt)
-    expect(Date.parse(claim.due_at) - due0).toBe(waited)
-    expect(waited).toBeGreaterThanOrEqual(25 * MINUTE)
-    expect(waited).toBeLessThan(26 * MINUTE)
-    expiring = { id, claimId: claimed.claim_id, due: claim.due_at }
+    expect(Date.parse(again.due_at) - Date.parse(taken)).toBe(30 * MINUTE)
+    expect(Date.parse(again.due_at) - due0).toBeGreaterThanOrEqual(65 * MINUTE)
+    expiring = { id, claimId: again.claim_id, due: again.due_at }
   })
 
   test('task-handoff「关掉的工具」、task-stage「领取到期」、inbox「领取到期的条目」：推进时钟越过截止时间，清扫写一条到期，任务"等你安排"，收件箱一条到期提醒', async () => {
@@ -928,7 +946,7 @@ describe('12.1 第 6 步：到期', () => {
     const shown = await show(e.id)
     expect(shown.task.status).toBe('blocked')
     expect(shown.task.stage).toBe('waiting-human-reassign')
-    expect(shown.delivery.claims[0]).toMatchObject({ state: 'ended', end_reason: 'expired' })
+    expect(shown.delivery.claims.at(-1)).toMatchObject({ state: 'ended', end_reason: 'expired' })
     expect(shown.delivery.handoff).toEqual({
       latest_claim_id: e.claimId,
       pending_submission_id: null,
@@ -1032,15 +1050,18 @@ describe('12.1 第 7 步：换手', () => {
     const d = (await show(e.id)).delivery
     expect(d.claims.map((c: { claimant: string }) => c.claimant)).toEqual([
       'role:bot-b',
+      // 回答之后 bot-b 自己接手的那条。
+      'role:bot-b',
       'role:helper-a',
     ])
     expect((await typesOf(e.id)).filter((t) => t === 'task.handed_off')).toHaveLength(1)
     // inbox「换手关闭提问条目」：到期提醒随换手关闭。
     expect(await inboxOf(e.id, 'open')).toEqual([])
-    // helper-a 再领得到同一条领取（不新增）。
+    // helper-a 再领是接手：换新编号，还是只有这一条在手（换手转来的那条由它接着做）。
     const again = ok(await asRole('helper-a', `/v1/tasks/${e.id}/claim`, {}))
-    expect([again.claimed, again.claim.claim_id]).toEqual([false, done.claim.claim_id])
-    expiring = { ...e, helperClaim: done.claim.claim_id }
+    expect(again.claim.claim_id).not.toBe(done.claim.claim_id)
+    expect(again.claim).toMatchObject({ claimant: 'role:helper-a', mine: true })
+    expiring = { ...e, helperClaim: again.claim.claim_id }
   })
 
   test('task-handoff「旧工具还在动」、worker-report「到期后上报」：bot-b 旧领取的四类写（交、提问、报卡住、报失败）都 claim_inactive、要求停手，账本不变；本人看到计数，角色读不到', async () => {
@@ -1158,9 +1179,10 @@ describe('12.1 第 8 步：放回待领、接管、作废待验收结果单（PR
       assigned_by: 'user',
       state: 'active',
     })
-    // bot-b 再领得到这条领取。
+    // bot-b 再领是接手：换新编号，仍是它在做。
     const again = ok(await asRole('bot-b', `/v1/tasks/${id}/claim`, {}))
-    expect([again.claimed, again.claim.claim_id]).toEqual([false, d.claims[0].claim_id])
+    expect(again.claim.claim_id).not.toBe(d.claims[0].claim_id)
+    expect(again.claim).toMatchObject({ claimant: 'role:bot-b', mine: true })
   })
 
   test('task-handoff「接管后交给助手上报」「本人领取时助手直接交」、role-identity「明文在日志和自由文本里被遮住」：bot-b 报卡住 → 本人接管（确认）→ 助手直接交 not_claimant → 转给 helper-a（不需确认、留言里的凭据样本被遮住）→ helper-a 代交 → 本人签收：三行记录与两条换手', async () => {
@@ -1194,10 +1216,11 @@ describe('12.1 第 8 步：放回待领、接管、作废待验收结果单（PR
         note: `${lead}${SAMPLE}`,
       }),
     )
-    const helperClaim = gave.claim.claim_id as string
     const brief = ok(await asRole('helper-a', `/v1/tasks/${id}/claim`, {}))
     expect(brief.brief.pinned.last_handoff_note.text === `${lead}${MASK}`).toBe(true)
-    const s = await submitAs('helper-a', id, helperClaim)
+    // 领取换手转来的这张是接手，之后用返回里的新编号交。
+    expect(brief.claim.claim_id).not.toBe(gave.claim.claim_id)
+    const s = await submitAs('helper-a', id, brief.claim.claim_id)
     ok(await asUser(`/v1/tasks/${id}/accept`, { submission_id: s }))
     const d = (await show(id)).delivery
     expect(d.record).toEqual({
@@ -1276,9 +1299,13 @@ describe('12.1 第 9 步：正常停启', () => {
     kept.waiting = { id, claimId, item: items[0]?.id as string }
     const moved = expiring as NonNullable<typeof expiring>
     expect(await inboxOf(moved.id, 'open')).toEqual([])
-    // 关闭的条目：第 6 步回答过的提问、随换手关闭的到期提醒。
+    // 关闭的条目：第 6 步回答过的提问、回答 40 分钟后才来取的提醒（来取时关闭）、随换手关闭的到期提醒。
     const closed = await inboxOf(moved.id, 'closed')
-    expect(closed.map((i) => i.reason).sort()).toEqual(['claim_expired', 'question'])
+    expect(closed.map((i) => i.reason ?? i.source).sort()).toEqual([
+      'claim_expired',
+      'pick',
+      'question',
+    ])
     kept.movedItem = closed.find((i) => i.reason === 'claim_expired')?.id
     expect((await show(moved.id)).delivery.rejected[0].count).toBe(5)
     // 签发表单的一次性随机值只在内存里。
@@ -1351,7 +1378,8 @@ describe('12.1 第 9 步：正常停启', () => {
     }
     // 换手给 helper-a 的那张：它的领取跨重启仍有效。
     const again = ok(await asRole('helper-a', `/v1/tasks/${moved.id}/claim`, {}))
-    expect([again.claimed, again.claim.claim_id]).toEqual([false, moved.helperClaim])
+    expect(again.claim.claim_id).not.toBe(moved.helperClaim)
+    expect(again.claim).toMatchObject({ claimant: 'role:helper-a', mine: true })
   }, 20_000)
 
   test('task-board-web「签发结果页刷新」：停机前打开的签发表单，重启后提交报"已过期"（form_expired），不重签', async () => {

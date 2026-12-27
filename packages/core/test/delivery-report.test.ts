@@ -98,16 +98,18 @@ describe('交付上报格式（D6）', () => {
     expect(ok(deliveryReportRequest, { ...body, claim_id: 'c-1' })).toBe(false)
   })
 
-  test('fields 与 idempotency_key 只在 ready 可用', () => {
+  test('fields 只在 ready 可用；重发号四种上报都能带，progress 与 dropped 不能', () => {
     expect(ok(deliveryReportRequest, { ...deliveryBodies.ready, idempotency_key: 'k1' })).toBe(true)
     expect(
       ok(deliveryReportRequest, { ...deliveryBodies.ready, idempotency_key: 'x'.repeat(201) }),
     ).toBe(false)
     for (const status of DELIVERY_REPORT_STATUSES.filter((s) => s !== 'ready')) {
       expect(ok(deliveryReportRequest, { ...deliveryBodies[status], fields })).toBe(false)
-      expect(ok(deliveryReportRequest, { ...deliveryBodies[status], idempotency_key: 'k1' })).toBe(
-        false,
-      )
+      const keyed = { ...deliveryBodies[status], idempotency_key: 'k1' }
+      const allowed = status !== 'progress' && status !== 'dropped'
+      expect([status, ok(deliveryReportRequest, keyed)]).toEqual([status, allowed])
+      const long = { ...keyed, idempotency_key: 'x'.repeat(201) }
+      expect(ok(deliveryReportRequest, long)).toBe(false)
     }
     // ready 必须带结果单字段（可以是空对象，缺项由约定的检查判断）。
     const { fields: _, ...noFields } = deliveryBodies.ready

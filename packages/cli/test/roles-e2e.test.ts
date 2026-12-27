@@ -261,7 +261,7 @@ describe('12.2 第 2 步：两个角色进程', () => {
     const losers = Object.entries(replies).filter(([, r]) => r.isError === true)
     expect([winners.length, losers.length]).toEqual([1, 1])
     const [winner, wr] = winners[0] as [string, typeof a]
-    expect(wr.doc.data.claimed).toBe(true)
+    expect(wr.doc.data.kind).toBe('task')
     expect(errorCode(losers[0]?.[1] as typeof a)).toBe('already_claimed')
     expect(await claimEvents(id)).toHaveLength(1)
     const claimId = wr.doc.data.claim.claim_id as string
@@ -315,16 +315,11 @@ describe('12.2 第 2 步：两个角色进程', () => {
     const done = await cli(...args, '--confirm-stopped')
     expect(done.code).toBe(0)
     expect(done.doc.data.claim).toMatchObject({ claimant: 'role:helper-a', state: 'active' })
-    // helper-a 进程领到的就是换手产生的那条，接着交（代交）。
+    // helper-a 进程来取：换了新编号，接着交（代交）。
     const mine = await sess('helper-a').call('task_claim', { id })
-    expect([mine.doc.data.claimed, mine.doc.data.claim.claim_id]).toEqual([
-      false,
-      done.doc.data.claim.claim_id,
-    ])
-    const sent = await sess('helper-a').call(
-      'raindown_report',
-      sheet(id, done.doc.data.claim.claim_id),
-    )
+    const picked = mine.doc.data.claim.claim_id as string
+    expect(picked).not.toBe(done.doc.data.claim.claim_id)
+    const sent = await sess('helper-a').call('raindown_report', sheet(id, picked))
     expect(sent.isError).toBe(false)
     const record = (await showTask(id)).delivery.record
     expect(record.submitted).toMatchObject({

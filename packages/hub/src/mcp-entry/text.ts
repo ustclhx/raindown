@@ -13,6 +13,7 @@ export const ENTRY_AUTH_TEXT: Readonly<Record<string, string>> = {
   reserved_actor: '不能声明保留身份',
   role_unavailable: '这个角色已被删除或配置有误，请使用者在角色页检查',
   role_mismatch: '这份凭据不属于这个会话的角色',
+  client_outdated: '连的是旧程序，请重开这个会话再做一次',
   forbidden: '这份凭据不能使用网络入口',
   scope_denied: '这个身份不能使用网络入口',
   user_only: '只有使用者本人可以这样做',

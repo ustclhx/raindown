@@ -984,6 +984,9 @@ async function countingWorld(
   const delivery: DeliveryService = {
     createTask: async () => unreachable(),
     claimTask: unreachable,
+    claimNext: unreachable,
+    remaining: () => 0,
+    mayKeep: unreachable,
     report: async () => unreachable(),
     acceptTask: unreachable,
     returnTask: async () => unreachable(),

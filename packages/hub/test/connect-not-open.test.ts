@@ -29,8 +29,7 @@ import { cleanRoots, roleHome, writePrincipal } from './roles-fixtures.ts'
 import { T0 } from './wake-ledger-fixtures.ts'
 
 /**
- * 登录接入各处逐块打开（add-bot-connect 1.1、1.2）：账本、专用地址、绑定试单都已经是最终的样子，
- * 只剩领下一件说还不能用，第 4 块打开时改写。
+ * 登录接入各处已逐块打开（add-bot-connect 1.1、1.2）：账本、专用地址、领下一件、绑定试单都是最终的样子。
  */
 
 const roots: string[] = []
@@ -102,7 +101,7 @@ test('不存在的专用地址：带不带凭据、哪种方法都是同一句 4
   expect((await h.rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).status).toBe(200)
 })
 
-test('领下一件：角色得到 not_claimable，账本不变；多余的参数先报输入错误', async () => {
+test('领下一件：多余的参数先报输入错误、账本不变；没有参数或空请求体就领到一张', async () => {
   hub = await startEntryHub(roots)
   const h = hub
   await h.user('/v1/delivery-tasks', { goal: '整理周报', workspace: 'ws/demo' })
@@ -111,15 +110,17 @@ test('领下一件：角色得到 not_claimable，账本不变；多余的参数
     const res = await fetch(`${h.hub.url}/v1/tasks/claim-next`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${roleSecret(AA)}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     return [res.status, ((await res.json()) as RpcDoc).error?.code]
   }
-  expect(await call({})).toEqual([409, 'not_claimable'])
   for (const body of [{ id: 't_1' }, null, [], 'x']) {
     expect([body, await call(body)]).toEqual([body, [400, 'invalid_arguments']])
   }
   expect((await h.user('/v1/hub/status')).body.data.ledger_seq).toBe(before)
+  expect(await call(undefined)).toEqual([200, undefined])
+  expect((await h.user('/v1/hub/status')).body.data.ledger_seq).toBe(before + 1)
+  expect(await call({})).toEqual([200, undefined])
   expect(credId(AA)).toMatch(/^tok_/)
 })
 

@@ -80,7 +80,7 @@ test('读观察期间取消查询权：领取仍生效，领取回执和任务�
   const claim = await e.roleCall(FR, 'POST', `/v1/tasks/${id}/claim`, {})
   expect([
     claim.status,
-    claim.body.data?.claimed,
+    claim.body.data?.claim?.mine,
     claim.body.data?.brief === null,
     JSON.stringify(claim.body).includes(mark),
   ]).toEqual([200, true, true, false])

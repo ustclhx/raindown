@@ -415,7 +415,7 @@ describe('三行记录与每份结果单各写谁交的', () => {
     const ownPage = await page(e, own.id)
     expect(hasStopBox(ownPage)).toBe(false)
     expect(ownPage).not.toContain('data-handoff-promise')
-    expect(ownPage).toContain('同一个角色接了几个工具时，它们共用这次领取')
+    expect(ownPage).toContain('同一个角色开了几个会话时，后领的会接手，先领的那个就要停手')
   })
   test('任务已签收后旧领取又来写：被拒收的一行显示在领取记录里对应那条领取旁边、只出现一次；不登录的请求和角色凭据都读不到', async () => {
     const e = await setup()

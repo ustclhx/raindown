@@ -26,8 +26,8 @@ import {
   normalizeSheet,
   type Principal,
   ROLE_VISIBLE_EVENT_TYPES,
-  roleEventView,
   roleEventViewSchema,
+  roleEventViews,
   type TaskBrief,
   type TaskEventOut,
   taskBriefSchema,
@@ -39,6 +39,9 @@ import {
  * 全部是纯函数测试：事件夹具都先过账本的落账模式；字节数用 Buffer 另算，不借实现里的计量函数。
  * 标了"压力测试"的夹具超出合法结果单或约定的范围，只用来压纯函数。
  */
+
+/** 单条事件转成角色看到的样子：没有接手过的任务，一条一条转与整段转相同。 */
+const roleEventView = (event: TaskEventOut) => roleEventViews([event])[0] ?? null
 
 /** 最终紧凑 JSON 的 UTF-8 字节数（独立于实现计量）。 */
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8')
@@ -315,7 +318,7 @@ function checkBrief(b: TaskBrief, task: BriefTask, events: readonly TaskEventOut
     expect(item.truncated).toBe(item.text !== raw)
   })
   expect(bytes(b.context)).toBeLessThanOrEqual(BRIEF_CONTEXT_TOTAL_MAX_BYTES)
-  const visible = events.map(roleEventView).filter((v) => v !== null)
+  const visible = events.map((e) => roleEventView(e)).filter((v) => v !== null)
   expect(b.history_omitted).toBe(visible.length - b.history.length)
   // 新的在前、连续、最多三条：放进来的是最新的那几条；建任务与领取不列。
   const listable = visible.filter((v) => v.type !== 'task.created' && v.type !== 'task.claimed')
@@ -405,7 +408,7 @@ function readAll(
 const visibleTexts = (events: readonly TaskEventOut[], until = Number.POSITIVE_INFINITY) =>
   events
     .filter((e) => e.seq <= until)
-    .map(roleEventView)
+    .map((e) => roleEventView(e))
     .filter((v) => v !== null)
     .map((v) => JSON.stringify(v))
 
@@ -609,15 +612,53 @@ describe('角色看到的事件经过净化（D6）', () => {
       // 监测记到任务上：只留种类，不给序号与任务编号。
       ['task.observed', 'hub', { kind: 'crossed' }],
     ]
-    const views = l.events.map(roleEventView)
+    const views = l.events.map((e) => roleEventView(e))
     expect(views).toEqual(
       l.events.map((e, i) => {
         const [type, actor, payload] = expected[i] as [string, string, unknown]
         return { seq: e.seq, ts: e.ts, type, actor, payload } as never
       }),
     )
-    expect(new Set(views.map((v) => v?.type))).toEqual(new Set(ROLE_VISIBLE_EVENT_TYPES))
+    // 接手的事件要和别的事件一起净化，单独核对（见下一条）；其余每类都在上面。
+    expect(new Set([...views.map((v) => v?.type), 'task.reclaimed'])).toEqual(
+      new Set(ROLE_VISIBLE_EVENT_TYPES),
+    )
     for (const v of views) expect(roleEventViewSchema.parse(v)).toEqual(v as never)
+  })
+
+  test('接手：历史里只有谁接手、用哪份凭据、到什么时候；新编号在接手、交结果、到期、换手里都不写', () => {
+    const l = new Ledger()
+    l.created({ assignee: 'alpha' })
+    l.claimed('alpha', 1)
+    const due = '2026-12-03T00:00:00.000Z'
+    const claimed = l.events.at(-1)
+    if (claimed?.type !== 'task.claimed') throw new Error('没有领取事件')
+    const { credential, claimant } = claimed.payload
+    l.push('task.reclaimed', claimant, {
+      from_claim_id: claimId(1),
+      claim_id: claimId(2),
+      claimant,
+      credential,
+      due_at: due,
+    })
+    l.submitted('alpha', 2, 1, '做完了')
+    l.push('task.claim_expired', 'hub', { claim_id: claimId(2), due_at: due })
+    l.push('task.handed_off', 'user', {
+      mode: 'release',
+      from_claim_id: claimId(2),
+      previous_claim_id: claimId(2),
+      previous_claimant: claimant,
+      stop_confirmed_claim_id: claimId(2),
+      to_claim: null,
+    })
+    const views = roleEventViews(l.events)
+    const taken = views.find((v) => v.type === 'task.reclaimed')
+    expect(Object.keys(taken?.payload ?? {}).sort()).toEqual(['claimant', 'credential', 'due_at'])
+    expect(roleEventViewSchema.parse(taken)).toEqual(taken as never)
+    expect(views).toHaveLength(l.events.length)
+    // 没接手过的那个编号照旧写，说明不是整类都去掉了。
+    expect(JSON.stringify(views)).toContain(claimId(1))
+    expect(JSON.stringify(views)).not.toContain(claimId(2))
   })
 
   test('建单的只读标记留给角色；没有它的旧事件视图不多出这个键', () => {

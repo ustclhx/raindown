@@ -49,9 +49,9 @@
           "type": "object",
           "properties": {
             "claim_id": {
+              "description": "领取编号；由接手得来的不写，只在那次领取的返回里给一次",
               "type": "string",
-              "pattern": "^c-[0-9a-f]{16}$",
-              "description": "领取编号，由中枢在领取时生成"
+              "pattern": "^c-[0-9a-f]{16}$"
             },
             "claimant": {
               "type": "string",
@@ -77,7 +77,6 @@
             }
           },
           "required": [
-            "claim_id",
             "claimant",
             "mine",
             "due_at"
@@ -804,6 +803,7 @@
             "enum": [
               "task.created",
               "task.claimed",
+              "task.reclaimed",
               "task.submitted",
               "task.checked",
               "task.accepted",

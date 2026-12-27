@@ -171,6 +171,12 @@ describe('建任务与领取', () => {
       expect(status(id)).toBe('queued')
       expect(lastSeq()).toBe(seq)
 
+      // 使用者不写编号：用法错误，提示要写任务编号，账本不变。
+      const bare = await cli('task', 'claim')
+      expect([bare.exit, bare.doc.error?.code]).toEqual([2, 'invalid_arguments'])
+      expect(bare.doc.error?.message).toContain('任务编号')
+      expect(lastSeq()).toBe(seq)
+
       // 使用者领取。
       const claimed = await human('task', 'claim', id)
       expect(claimed.exitCode).toBe(0)

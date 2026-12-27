@@ -552,10 +552,14 @@ export async function addRole(
   w: World,
   id: string,
   args: string[],
-  o: { credential?: boolean } = {},
+  o: { credential?: boolean; maxActive?: number } = {},
 ): Promise<{ file: string; token: string }> {
   const add = await w.rd(['role', 'add', id, '--name', `角色 ${id}`, ...args])
   if (add.code !== 0) throw new Error(`新建角色 ${id} 没有成功：${add.json?.error?.code ?? ''}`)
+  if (o.maxActive !== undefined) {
+    const r = await w.api('POST', `/v1/roles/${id}`, { max_active: o.maxActive })
+    if (r.status !== 200) throw new Error(`改 ${id} 同时做几张没有成功：${r.status}`)
+  }
   if (o.credential === false) return { file: '', token: '' }
   const issued = await w.rd(['role', 'credential', 'issue', id, '--note', '端到端'])
   const file = String(issued.json?.data?.credential?.file ?? '')

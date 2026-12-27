@@ -6,6 +6,7 @@ import {
   HEADERS,
   historyCursorQuery,
   operations,
+  ROLE_CLIENT_PROTOCOL,
   ROLE_SESSION_TOOLS,
   raindownPaths,
   searchIndex,
@@ -508,7 +509,7 @@ describe('角色会话的读写（8.4a）', () => {
     expect(await env.ledgerSeq()).toBe(seqBefore)
   }, 30_000)
 
-  test('领取：首领与重复领取都返回 { claim, claimed, brief }，只写一次领取；说明没生成出来时原样返回 brief_error', async () => {
+  test('领取：首领、接手、不带编号领返回同一种结果；接手换新编号；说明没生成出来时原样返回 brief_error', async () => {
     const env = await setup()
     const home = await env.sessionHome()
     const s = await session(home, { env: { RAINDOWN_HUB_TOKEN_FILE: env.credFile(1) } })
@@ -516,13 +517,29 @@ describe('角色会话的读写（8.4a）', () => {
     const seqBefore = await env.ledgerSeq()
     const first = await s.call('task_claim', { id: taskId })
     expect(first.isError).toBe(false)
-    expect(Object.keys(first.doc.data).sort()).toEqual(['brief', 'claim', 'claimed'])
-    expect(first.doc.data.claimed).toBe(true)
+    expect(Object.keys(first.doc.data).sort()).toEqual(['brief', 'claim', 'kind', 'remaining'])
     expect(first.doc.data.brief).toMatchObject({ id: taskId, status: 'running' })
     const again = await s.call('task_claim', { id: taskId })
-    expect(again.doc.data.claimed).toBe(false)
-    expect(again.doc.data.claim.claim_id).toBe(first.doc.data.claim.claim_id)
-    expect(await env.ledgerSeq()).toBe(seqBefore + 1)
+    expect(again.doc.data.kind).toBe('task')
+    expect(again.doc.data.claim.claim_id).not.toBe(first.doc.data.claim.claim_id)
+    expect(await env.ledgerSeq()).toBe(seqBefore + 2)
+    const none = await s.call('task_claim', {})
+    expect(none.isError).toBe(false)
+    expect(none.doc.data).toMatchObject({
+      kind: 'none',
+      reason: 'empty',
+      held: [{ task_id: taskId }],
+    })
+    // 做完这一张，腾出名额。
+    const claim_id = again.doc.data.claim.claim_id
+    const sent = await s.call('raindown_report', {
+      id: taskId,
+      claim_id,
+      status: 'failed',
+      summary: '先不做了',
+      reason: '测试',
+    })
+    expect(sent.isError).toBe(false)
 
     // 领取已生效、说明没生成出来：中枢返回 brief 为 null 并带 brief_error，工具原样带给调用方。
     const second = await newTask(env)
@@ -530,11 +547,19 @@ describe('角色会话的读写（8.4a）', () => {
     env.setOverride((path, text) => {
       if (path !== `/v1/tasks/${second}/claim`) return undefined
       const parsed = JSON.parse(text)
-      return JSON.stringify({ ...parsed, data: { ...parsed.data, brief: null, brief_error: note } })
+      return JSON.stringify({
+        ...parsed,
+        data: { ...parsed.data, brief: null, brief_error: note, task_id: second },
+      })
     })
     const failedBrief = await s.call('task_claim', { id: second })
     expect(failedBrief.isError).toBe(false)
-    expect(failedBrief.doc.data).toMatchObject({ claimed: true, brief: null, brief_error: note })
+    expect(failedBrief.doc.data).toMatchObject({
+      kind: 'task',
+      brief: null,
+      brief_error: note,
+      task_id: second,
+    })
   }, 30_000)
 
   test('列表：空与非空都保留分页，未指定限额默认 20；中枢不收的参数保留中枢的错误', async () => {
@@ -629,7 +654,10 @@ describe('知识经中枢（knowledge-access "角色会话的知识经中枢读�
         await env.call(path, {
           token: roleSecret(1),
           body,
-          headers: { [HEADERS.expectRole]: 'helper' },
+          headers: {
+            [HEADERS.expectRole]: 'helper',
+            [HEADERS.roleProtocol]: ROLE_CLIENT_PROTOCOL,
+          },
         })
       ).body.data
     const search = await s.call('kb_search', { query: '发布清单' })

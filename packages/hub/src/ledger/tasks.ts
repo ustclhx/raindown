@@ -29,6 +29,7 @@ import {
   type PlatformSignOffStatus,
   type Principal,
   packExperience,
+  parseRoleActor,
   planWake,
   type ReplyTaskData,
   type ReplyTaskRequest,
@@ -37,6 +38,7 @@ import {
   ROLE_TASK_SECTIONS,
   type RoleTaskListData,
   type RoleTaskShowData,
+  readPrincipalSync,
   redactSecrets,
   replyTaskRequest,
   retryTaskRequest,
@@ -55,10 +57,12 @@ import {
   toEventsOut,
   USER_ACTOR,
   type Workspace,
+  workspaceRefsSync,
 } from '@raindown/core'
 import {
   actorPolicy,
   assigneeFailure,
+  awaitPickupOf,
   deliveryDetail,
   permitRoleOf,
   permitTaskFrom,
@@ -86,6 +90,14 @@ export function workspaceCheckFromHome(home: string): WorkspaceCheck {
     return loaded.ok && loaded.data.workspaces.some((w) => w.ref === ref)
   }
 }
+
+/** 同步现读角色文件；没有或不合法为 null（每次调用都重新读取）。 */
+export const principalNowFrom =
+  (home: string) =>
+  (id: string): Principal | null => {
+    const read = readPrincipalSync(home, id, workspaceRefsSync(home))
+    return read.state === 'ok' ? read.principal : null
+  }
 
 /** 项目信息：登记仓库。 */
 export type WorkspaceInfo = Pick<Workspace, 'ref' | 'repos'>
@@ -138,6 +150,11 @@ export interface TaskServiceOptions {
    * （add-bot-access D8）。中枢注入现读文件的实现；不提供时重试不写计划。
    */
   principals?: (id: string) => Promise<Result<Principal>>
+  /**
+   * 同步现读角色文件，没有或不合法为 null：本人回答时算"等它来取"的时长（add-bot-connect D12）。
+   * 回答在一段同步代码里核对并写入，所以不用上面那个。不提供时按旧规则当场恢复计时。
+   */
+  principalNow?: (id: string) => Principal | null
 }
 
 export interface CancelTaskOptions {
@@ -750,6 +767,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         choice >= 0 && ledger.taskObservation(id)?.external != null
           ? `我选择上一个问题的第 ${choice + 1} 项`
           : text
+      // 答完等它来取（add-bot-connect D12）：试单和本人自己领着的不算；角色文件读不出时照旧当场恢复计时。
+      const holder =
+        task.contract.trial === undefined ? parseRoleActor(task.claim?.claimant ?? '') : null
+      const role = holder === null ? null : (o.principalNow?.(holder) ?? null)
       // D7：同一批写回复与解除卡住，任务直接回到进行中，领取不变，不重新排队。
       const written = ledger.appendMany(
         [
@@ -758,7 +779,14 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
             type: 'task.replied',
             payload: { reply_id: replyId, kind: 'text', via: opts.via ?? 'cli', text: answer },
           },
-          { ...base, type: 'task.unblocked', payload: { reply_id: replyId } },
+          {
+            ...base,
+            type: 'task.unblocked',
+            payload: {
+              reply_id: replyId,
+              ...(role === null ? {} : { await_pickup: awaitPickupOf(role) }),
+            },
+          },
         ],
         { actor: opts.actor },
       )

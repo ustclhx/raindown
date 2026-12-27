@@ -99,9 +99,12 @@ test('升级前已有角色 wake：启动成功，角色、登记表和任务照
   expect(list.status).toBe(200)
   const seen = list.body.data.tasks.map((t: { id: string }) => t.id).sort()
   expect(seen).toEqual([ids.claimed, ids.queued].sort())
+  // 以前的角色文件没写同时做几张，按一张算：手上那张交之前不给新的；写成 2 张就领得到。
+  const full = await call(`/v1/tasks/${ids.queued}/claim`, credential, {})
+  expect([full.status, full.body.error.code]).toEqual([409, 'claim_limit'])
+  expect((await call('/v1/roles/wake', userToken, { max_active: 2 })).status).toBe(200)
   const claimed = await call(`/v1/tasks/${ids.queued}/claim`, credential, {})
-  expect(claimed.status).toBe(200)
-  expect(claimed.body.data.claimed).toBe(true)
+  expect([claimed.status, claimed.body.data.claim?.mine]).toEqual([200, true])
 
   // 上一版写下的领取在任务里照常可读。
   const old = await call(`/v1/tasks/${ids.claimed}`, userToken)

@@ -123,7 +123,7 @@
       "description": "ready 时可选：used 是用到的知识条目标识；problems 是知识里的问题，wrong、outdated 要写 id，missing 不写"
     },
     "idempotency_key": {
-      "description": "交结果的幂等键；同一领取下同键同内容返回原回执，同键不同内容报冲突",
+      "description": "重发号：交结果、提问、报卡住、报失败都可以带；同一领取下同号同内容返回原来的结果，同号换了内容或状态报冲突",
       "type": "string",
       "minLength": 1,
       "maxLength": 200

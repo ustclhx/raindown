@@ -117,6 +117,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     name: '自动评审',
     kind: 'automated',
     can: ['task_create', 'task_propose', 'data_put', 'data_query'],
+    max_active: 20,
   })
   // 接入密钥的数据源：角色 bot 在写入名单里。
   mkdirSync(join(home, 'config', 'sources'), { recursive: true })

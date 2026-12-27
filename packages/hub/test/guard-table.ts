@@ -114,8 +114,8 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'tasks-reply': row('200', UO, UO, F, F, U),
   // 角色：看得到的交付任务能领（第 5 节）。
   'tasks-claim': row('200', UO, UO, '200', F, U),
-  // 领下一件（add-bot-connect D13）：只给角色。第 4 块做出来之前角色也领不到；做好后这格是 200。
-  'tasks-claim-next': row(F, F, F, '409 not_claimable', F, U),
+  // 领下一件（add-bot-connect D13）：只给角色。
+  'tasks-claim-next': row(F, F, F, '200', F, U),
   // 换手只给本人（第 5 节）：角色凭据默认拒绝。
   'tasks-handoff': row('200', UO, UO, F, F, U),
   'tasks-accept': row('200', UO, UO, F, F, U),

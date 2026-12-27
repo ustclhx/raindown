@@ -115,10 +115,10 @@ export const ORDINARY_TASK = {
   context: ['反馈原文在 docs/feedback 目录，一周一个文件。', '摘要写给不懂技术的人看。'],
 }
 
-/** 照接入文案走一张普通任务：看清单、领、交。领取的返回里已经有任务说明，中间不用再读。 */
+/** 照接入文案走一张普通任务：不带编号领、交，一共两次调用。领取的返回里已经有任务说明，中间不用再读。 */
 export async function measureTask(h: EntryHub, role: SizeRole) {
   const created = await h.user('/v1/delivery-tasks', { ...ORDINARY_TASK, assignee: role })
-  const id = created.body.data.task.id as string
+  if (created.status !== 201) throw new Error('没建成普通任务')
   const steps: StepSize[] = []
   const call = async (step: string, name: string, args: Record<string, unknown>) => {
     const msg = callMsg(name, args)
@@ -128,11 +128,11 @@ export async function measureTask(h: EntryHub, role: SizeRole) {
     steps.push({ step, request: JSON.stringify(msg.params).length, response: res.text.length })
     return JSON.parse(doc.result.content[0].text).data as RpcDoc
   }
-  await call('看清单', 'task_list', { mine: true })
-  const claimed = await call('领', 'task_claim', { id })
+  const claimed = await call('领', 'task_claim', {})
   await call('交', 'raindown_report', {
-    id,
+    id: claimed.brief.id,
     claim_id: claimed.claim.claim_id,
+    idempotency_key: 'feedback-1',
     status: 'ready',
     summary: '反馈摘要写好了，最该先改的是导出、登录和提醒。',
     fields: { output: '摘要在 docs/feedback/summary.md，共归成 6 类。' },

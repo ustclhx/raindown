@@ -316,14 +316,14 @@ describe('两个入口逐字相同', () => {
       ).data.events as { type: string; actor: string }[]
       return {
         // isError 记原值：成功时两边都缺省（不是 false）。
-        claim: [String(claimed.result.isError), doc(claimed).data.claimed],
+        claim: [String(claimed.result.isError), doc(claimed).data.kind],
         report: [String(reported.result.isError), doc(reported).ok],
         events: events.map((e) => `${e.type} ${e.actor}`),
       }
     }
     const [a, b] = [await run(h1, viaLocal), await run(h2, viaNet)]
     expect(a).toEqual({
-      claim: ['undefined', true],
+      claim: ['undefined', 'task'],
       report: ['undefined', true],
       events: [
         'task.created user',
