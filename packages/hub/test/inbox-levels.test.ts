@@ -146,6 +146,12 @@ const ROWS: Row[] = [
 /** 不再产生新条目的来源，只为重放旧账本保留。 */
 const RETIRED: InboxSource[] = ['proposal', 'isolation']
 
+/**
+ * 已经定下、还没有地方会产生条目的来源（add-task-sharing-rules 1.2）。
+ * 对话（add-conversation 3.7）、工作流（add-flows 4.9）开始产生条目时，从这里移走，并在 ROWS 里加一行。
+ */
+const NOT_OPEN: InboxSource[] = ['chat', 'flow']
+
 const levelsOf = (store: LedgerStore, row: Pick<Row, 'source' | 'reason'>) =>
   store
     .listInboxItems({ source: row.source, limit: 100 })
@@ -192,7 +198,18 @@ describe('级别设置对每个来源都生效', () => {
   })
 
   test('每个来源都在表里：新增来源时在 ROWS 里加一行', () => {
-    const covered = new Set<string>([...ROWS.map((r) => r.source), ...RETIRED, 'digest'])
+    const covered = new Set<string>([
+      ...ROWS.map((r) => r.source),
+      ...RETIRED,
+      ...NOT_OPEN,
+      'digest',
+    ])
     expect(INBOX_SOURCES.filter((s) => !covered.has(s))).toEqual([])
+  })
+
+  test('还没打开的来源在 ROWS 里没有用例', () => {
+    const opened = NOT_OPEN.filter((s) => ROWS.some((r) => r.source === s))
+    if (opened.length > 0)
+      throw new Error(`${opened.join('、')} 在 ROWS 里已经有用例了，请把它从 NOT_OPEN 移走。`)
   })
 })
