@@ -251,7 +251,11 @@
 - **THEN** 前三个明文都是 `invalid_role`，说明让人先存进密钥库；引用和后两个明文都存得进去
 
 ### Requirement: 密钥填错位置也不带出来
-地址、鉴权引用、请求头、正文样板和命令参数 SHALL 用同一套判断找疑似密钥的明文，`Bearer`、`Basic`、赋值这几种写法也算；已登记的值和疑似密钥 MUST 在解开合法的百分号编码片段之后再查一遍，不合法的片段不影响其余部分。请求头被拒时说明 MUST 只写第几个，整个响应里 MUST NOT 有请求里的键和值，不论先因为哪一条被拒。
+地址、鉴权引用、请求头、正文样板和命令参数 SHALL 用同一套判断找疑似密钥的明文，`Bearer`、`Basic`、赋值这几种写法也算，赋值 MUST 按完整的名字认；已登记的值和疑似密钥 MUST 在解开合法的百分号编码片段之后再查一遍，不合法的片段不影响其余部分。请求头被拒时说明 MUST 只写第几个，整个响应里 MUST NOT 有请求里的键和值，不论先因为哪一条被拒。
+
+#### Scenario: 名字像但不是密钥
+- **WHEN** 旧角色文件的通知设置里分别有：地址带 `?tokenizer=sentencepiece`、地址带 `?token_count=1&lang=zh-Hans-CN`、命令带 `--tokenizer=sentencepiece`、普通请求头的值是 `tokenizer=sentencepiece`、正文是 `{"tokenizer":"sentencepiece"}`，使用者只改显示名
+- **THEN** 都能保存，通知设置不变
 
 #### Scenario: 密钥填错了位置
 - **WHEN** 使用者经接口改角色，把密钥分别：写成请求头的名字且值里有换行、写成 `Authorization: Bearer …` 或 `X-Api-Key` 的明文、放进普通请求头写成 `Bearer …`、部分百分号编码后另加一个单独的 `%`（请求头和正文各一次）、写在 `__proto__` 名下；对地址、鉴权引用、命令参数也各试一遍

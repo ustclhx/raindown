@@ -114,8 +114,9 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
   const logins = new Map<string, LoginView[]>()
   const wrong = new Map<string, number[]>()
   const locked = new Map<string, number>()
-  /** 批准了、还没换的；键是授权码或设备码。 */
-  const grants = new Map<string, FakeGrant>()
+  /** 批准了、还没换的：授权码和设备码各记各的，不能互相顶替。 */
+  const codeGrants = new Map<string, FakeGrant>()
+  const deviceGrants = new Map<string, FakeGrant>()
   /** 换成功过的授权码。 */
   const used = new Map<string, { credential_id: string; expires: number }>()
   const denied = new Set<string>()
@@ -138,7 +139,9 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
   /** 地址一有变化，它上面没走完的申请、授权码、核对码都不在了（D1）。 */
   const dropPending = (code: string) => {
     for (const r of [...requests.values()]) if (r.code === code) requests.delete(r.id)
-    for (const [key, g] of [...grants]) if (g.code === code) grants.delete(key)
+    for (const grants of [codeGrants, deviceGrants]) {
+      for (const [key, g] of [...grants]) if (g.code === code) grants.delete(key)
+    }
   }
   const close = (a: FakeAddress) => {
     a.state = 'closed'
@@ -297,6 +300,7 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
         dropPending(a.code)
         serial += 1
         const key = r.asked.device_code ?? `grant-${serial}`
+        const grants = r.asked.device_code === null ? codeGrants : deviceGrants
         grants.set(key, {
           client_id: r.asked.client_id,
           client_name: r.client.name,
@@ -418,6 +422,7 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
       const byDevice = authorizationCode === undefined
       const key = authorizationCode ?? asked.device_code
       if (key === null) return no('invalid_grant')
+      const grants = byDevice ? deviceGrants : codeGrants
       const grant = grants.get(key)
       const matches = (g: { client_id: string; code: string }) =>
         g.client_id === asked.client_id && g.code === asked.code

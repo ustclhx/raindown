@@ -33,6 +33,9 @@ interface Rule {
 /** 敏感的键名片段：`DB_PASSWORD`、`GITHUB_TOKEN`、`OPENAI_API_KEY`、`AWS_SECRET_ACCESS_KEY` 等都含有其一。 */
 const KEY_WORDS = 'api[_-]?key|secret|token|passw(?:or)?d|pwd|access[_-]?key|private[_-]?key'
 
+/** 名字的结尾是不是遮蔽规则 `assignment` 认的写法；通知设置在它的基础上再按完整的名字判断（`wake.ts`）。 */
+export const ASSIGNED_NAME_RE = new RegExp(`(?:${KEY_WORDS})[A-Za-z0-9_]{0,40}$`, 'i')
+
 /**
  * 规则按替换顺序排列。同一类凭证可能拆成 high / low 两条（例如 ghp_ 与 ghu_），标签相同。
  * 替换（redactSecrets）使用全部规则；拒绝（findHighConfidenceSecrets）只用 high。

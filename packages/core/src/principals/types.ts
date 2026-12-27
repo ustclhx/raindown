@@ -267,22 +267,29 @@ const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 /** 请求头的值：可打印的 ASCII，首尾不留空白（发送时会被去掉）。 */
 const HEADER_VALUE_RE = /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/
 
-/** 放密钥的名字里会出现的词；连写时前后还可以是这些不说明问题的词（`XApiKey`、`accesstoken`）。 */
+/** 放密钥的名字里会出现的词；连写的（`XApiKey`、`accesstoken`、`mytoken`）也认，`maxtokens` 这种数量不算。 */
 const SECRET_NAME_WORD_RE =
-  /^(?:x|api|app|access|auth|client|private|shared|user|web|hook)*(?:keys?|tokens?|secrets?|passwords?|passwd|passphrase|pwd|signatures?|sig|auth|authorization|authentication|credentials?|bearer|jwt)$/
+  /^(?:x|api|app|access|auth|client|private|secret|shared|user|web|hook)*(?:keys?|tokens?|secrets?|passwords?|passwd|passphrase|pwd|signatures?|sig|auth|authorization|authentication|credentials?|bearer|jwt)$|^(?!max|min|num|total)[a-z]*(?:tokens?|secrets?|passwords?|passwd)$/
+/** 说的是数量或放在哪个文件，不是密钥本身：`token_count`、`token_limit`、`token_file`，以及 `max_tokens`。 */
+const NOT_SECRET_LAST_RE = /^(?:counts?|limits?|max|min|total|size|length|budget|usage|file|path)$/
+const NOT_SECRET_FIRST_RE = /^(?:max|min|num|total)$/
 
 /**
  * 名字看着是放密钥的（D15）：`Authorization`、`Proxy-Authorization`、`X-Api-Key`、`X-Hub-Signature` 等。
- * 按词认、不分大小写：大小写交界、数字和符号都算断开，`X-Author`、`X-Monkey` 不算。
+ * 按词认、不分大小写：大小写交界、数字和符号都算断开，`X-Author`、`X-Monkey` 不算，`X-Max-Tokens`、`token_count` 这类说数量的也不算。
  */
 export function isSecretName(name: string): boolean {
   const split = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
-  return [name, split].some((n) =>
-    n
+  return [name, split].some((n) => {
+    const words = n
       .toLowerCase()
       .split(/[^a-z]+/)
-      .some((word) => SECRET_NAME_WORD_RE.test(word)),
-  )
+      .filter((word) => word !== '' && word !== 'x')
+    if (NOT_SECRET_FIRST_RE.test(words[0] ?? '') || NOT_SECRET_LAST_RE.test(words.at(-1) ?? '')) {
+      return false
+    }
+    return words.some((word) => SECRET_NAME_WORD_RE.test(word))
+  })
 }
 
 /** 这个名字放进普通对象再取出来还在不在（`__proto__` 会丢）；不在的，写进去的设置会悄悄消失。 */

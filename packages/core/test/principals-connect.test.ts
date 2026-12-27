@@ -130,6 +130,7 @@ describe('放密钥的请求头只收引用（D15）', () => {
       'Client-Secret',
       'X-Password',
       'X-Credentials',
+      'X-Slacktoken',
     ]
     for (const name of secret) {
       expect([name, isSecretName(name)]).toEqual([name, true])
@@ -142,6 +143,8 @@ describe('放密钥的请求头只收引用（D15）', () => {
       'X-Author',
       'X-Monkey',
       'X-Tokenizer',
+      'X-Token-Count',
+      'X-Max-Tokens',
       'X-Demo',
       'Accept-Language',
       'X-Design',
@@ -257,11 +260,43 @@ describe('密钥从哪个字段、换什么写法进来都认得（D15）', () =
       body_field: at({ body: JSON.stringify({ api_key: long() }) }),
       body_bearer: at({ body: JSON.stringify({ a: `Bearer ${long()}` }) }),
       command_joined: run('/bin/poke', `--token=${long()}`),
+      url_second: at({ url: `https://bot.example/hook?tokenizer=sentencepiece&token=${long()}` }),
+      header_second: at({ headers: { 'X-A': `tokenizer=sentencepiece&api_key=${long()}` } }),
+      header_ampersand: at({ headers: { 'X-A': `password=a&${long()}` } }),
+      client_secret: at({ headers: { 'X-A': `client_secret: ${long()}` } }),
+      env_name: run('/usr/bin/env', `DB_PASSWORD=${long()}`, '/bin/poke'),
+      joined_name: run('/bin/poke', `mytoken=${long()}`),
+      command_named: run('/bin/poke', '--access_token', long()),
+      command_client: run('/bin/poke', '--client-secret', long()),
       command_split: run('/bin/poke', '--token', long()),
       command_bearer: run('/bin/poke', '-H', `Authorization: Bearer ${long()}`),
     }
     for (const [where, w] of Object.entries(rules)) {
       expect([where, wakeSecretRules(w).length > 0]).toEqual([where, true])
+    }
+  })
+
+  /** 名字里带 token、其实不是密钥的五种写法。 */
+  const plain: Record<string, WakeConfig> = {
+    url: at({ url: 'https://bot.example/hook?tokenizer=sentencepiece' }),
+    url_params: at({ url: 'https://bot.example/hook?token_count=1&lang=zh-Hans-CN' }),
+    command: run('/bin/poke', '--tokenizer=sentencepiece'),
+    header: at({ headers: { 'X-Demo': 'tokenizer=sentencepiece' } }),
+    body: at({ body: '{"tokenizer":"sentencepiece"}' }),
+  }
+  test.each(Object.entries(plain))('名字像但不是密钥的放行：%s', (_where, w) => {
+    expect(wakeSecretRules(w)).toEqual([])
+  })
+
+  test('数量放行；网址参数的值只到下一个参数为止', () => {
+    for (const w of [
+      at({ url: 'https://bot.example/hook?token=1&lang=zh-Hans-CN' }),
+      at({ url: 'https://bot.example/hook?max_tokens=100000000&token_limit=100000000' }),
+      at({ body: '{"max_tokens":100000000,"tokenCount":"100000000"}' }),
+      run('/bin/poke', '--token_limit', '100000000', '--maxTokens=100000000'),
+      run('/bin/poke', '--token_file', '/etc/demo/token'),
+    ]) {
+      expect(wakeSecretRules(w)).toEqual([])
     }
   })
 
@@ -434,6 +469,22 @@ describe('读写文件', () => {
       const loaded = await loadPrincipal(home, 'demo-bot')
       expect(loaded.ok && [loaded.data.max_active, loaded.data.wake]).toEqual([3, set])
     }
+  })
+
+  test.each([
+    { url: 'https://bot.example/hook?tokenizer=sentencepiece' },
+    { url: 'https://bot.example/hook?token_count=1&lang=zh-Hans-CN' },
+    { command: ['/bin/poke', '--tokenizer=sentencepiece'] },
+    { url: URL_, headers: { 'X-Demo': 'tokenizer=sentencepiece' } },
+    { url: URL_, body: '{"tokenizer":"sentencepiece"}' },
+  ])('旧文件带着名字像密钥的普通参数：只改名能保存 %#', async (wake) => {
+    writeFileSync(file(), JSON.stringify({ ...BASE, wake: { ...wake, pickup_minutes: 7 } }))
+    expect((await edit({ name: '新名' })).ok).toBe(true)
+    const loaded = await loadPrincipal(home, 'demo-bot')
+    expect(loaded.ok && [loaded.data.name, loaded.data.wake]).toEqual([
+      '新名',
+      { ...wake, pickup_minutes: 7 } as WakeConfig,
+    ])
   })
 
   test('请求头或正文里像有密钥：不写文件、不提交、说明里没有这段内容', async () => {

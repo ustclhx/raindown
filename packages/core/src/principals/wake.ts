@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  ASSIGNED_NAME_RE,
   findHighConfidenceSecrets,
   findSuspectedSecrets,
   redactKnownSecrets,
@@ -7,6 +8,7 @@ import {
 import { fail, ok, type Result } from '../result.ts'
 import {
   type Caller,
+  isSecretName,
   isWakeSecretUrl,
   PICKUP_MINUTES_DEFAULT,
   type Principal,
@@ -174,6 +176,29 @@ export function wakeCleared(
 const withoutReferences = (text: string): string =>
   text.replaceAll('secret://', '\n').replace(WAKE_BODY_PLACEHOLDER_RE, '')
 
+/** `名字=值`、`名字: 值`：前瞻取值，后面紧跟的另一个名字照样看得到。 */
+const ASSIGNMENT_RE =
+  /([?&]?)([A-Za-z0-9_-]{1,128})["']?[ \t]{0,5}[:=][ \t]{0,5}["']?(?=([^\s"',;]{8,512}))/g
+
+/**
+ * 有没有给放密钥的名字写了值。遮蔽文字的 `assignment` 规则宁可多遮，这里命中就存不了，所以按完整的名字认：
+ * `access_token`、`api_key` 算，`tokenizer`、`token_count` 不算；网址参数的值只到下一个 `&` 为止。
+ */
+const assignsSecret = (text: string): boolean =>
+  [...text.matchAll(ASSIGNMENT_RE)].some(([, param, name = '', rest = '']) => {
+    const value = param === '' ? rest : (rest.split('&')[0] ?? '')
+    return value.length >= 8 && ASSIGNED_NAME_RE.test(name) && isSecretName(name)
+  })
+
+/** 命令的参数名和值分成两项写的，合成 `--名字=值`。 */
+const splitOptions = (command: readonly string[]): string[] =>
+  command.flatMap((arg, i) => {
+    const next = command[i + 1]
+    return /^--?[A-Za-z][\w-]*$/.test(arg) && next !== undefined && !next.startsWith('-')
+      ? [`${arg}=${next}`]
+      : []
+  })
+
 /**
  * 地址、鉴权引用、请求头、正文与命令里命中的疑似密钥规则，去重；不返回命中的值。比建任务时查得多：
  * Bearer、Basic、赋值这类按写法猜的也算（D15）。写入时命中就拒绝，`raindown doctor` 用它查手改的文件。
@@ -193,13 +218,15 @@ export function wakeSecretRules(wake: WakeConfig): string[] {
           ...bodyTexts(wake.body),
         ]
       : // 参数名和值可以分成两项写，连起来再看一遍。
-        [...wake.command, wake.command.join(' ')]
-  const rules = texts
-    .flatMap(textForms)
-    .flatMap((t) => [
+        [...wake.command, ...splitOptions(wake.command), wake.command.join(' ')]
+  const rules = texts.flatMap(textForms).flatMap((t) => {
+    const rest = withoutReferences(t)
+    return [
       ...findHighConfidenceSecrets(t),
-      ...findSuspectedSecrets(withoutReferences(t)),
-    ])
+      ...findSuspectedSecrets(rest).filter((rule) => rule !== 'assignment'),
+      ...(assignsSecret(rest) ? ['assignment'] : []),
+    ]
+  })
   return [...new Set(rules)]
 }
 

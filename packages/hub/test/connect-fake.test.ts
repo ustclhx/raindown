@@ -129,8 +129,14 @@ test('核对码只归输对的会话；不分大小写和短横线；批准前�
   // 别的客户端、别的地址来取都不行，也不影响原来的那个；取过一次就没有了。
   expect(got(await client.finish({ ...device, client_id: 'other' }))).toBe('invalid_grant')
   expect(got(await client.finish({ ...device, code: codes.waiting }))).toBe('invalid_grant')
+  // 设备码当授权码用也不行，用错了不耽误它照常来取。
+  const misused = () => client.finish(device, device.device_code as string)
+  expect(got(await misused())).toBe('invalid_grant')
   expect(got(await client.finish(device))).toBe('ok')
   expect(got(await client.finish(device))).toBe('invalid_grant')
+  expect(got(await misused())).toBe('invalid_grant')
+  const role = (done.ok && done.data.role) as string
+  expect(service.logins(role).map((l) => l.ended)).toEqual([null])
 
   expect((await service.deny(requests.code_entered, session)).ok).toBe(true)
   expect(got(await client.finish(client.seeded(requests.code_entered)))).toBe('access_denied')
