@@ -368,9 +368,11 @@ exec git "$@"
   test('放不回原处的手改：留在临时文件夹里，写明原来在哪', async () => {
     const w = await stored()
     const file = join(w.brain, 'bots/demo-bot/a.md')
+    // 手改要够大：挪开后核对它得花上几十毫秒，下面才一定赶得上。
+    const big = 64 * 1024 * 1024
     writeFileSync(
       join(w.brain, '.git/hooks/pre-commit'),
-      `#!/bin/sh\nprintf 手改 > '${file}'\nexit 1\n`,
+      `#!/bin/sh\nhead -c ${big} /dev/zero > '${file}'\nexit 1\n`,
     )
     w.put('a.md', '甲 第二版')
     // 撤回时把手改挪开核对的那一瞬间，原位置又有了新文件。
@@ -378,12 +380,9 @@ exec git "$@"
     let done = false
     const watch = () => {
       if (done) return
-      let text: string | null = null
-      try {
-        text = readFileSync(file, 'utf8')
-      } catch {}
-      if (text === '手改') edited = true
-      if (edited && text === null) {
+      const size = statSync(file, { throwIfNoEntry: false })?.size
+      if (size === big) edited = true
+      if (edited && size === undefined) {
         writeFileSync(file, '又写的')
         done = true
       } else setImmediate(watch)
@@ -398,7 +397,7 @@ exec git "$@"
     const [, name] = /^(old-\d+) 原来是 bots\/demo-bot\/a\.md\n$/.exec(
       readFileSync(join(dir, 'paths.txt'), 'utf8'),
     ) as RegExpExecArray
-    expect(readFileSync(join(dir, name as string), 'utf8')).toBe('手改')
+    expect(statSync(join(dir, name as string)).size).toBe(big)
   })
 
   test('没恢复干净的说明不叫人整个还原或直接删', () => {
