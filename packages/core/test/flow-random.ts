@@ -78,6 +78,9 @@ function guess(r: Rng): FlowDefinition {
   }
   const whenOf = (after: readonly string[]) => {
     const on = works().find((s) => after.includes(s.id) && Array.isArray(s.gives.kind))
+    const judge = works().find((s) => after.includes(s.id) && s.back)
+    if (judge && chance(r, 0.4))
+      return { when: { [`${judge.id}.verdict`]: chance(r, 0.8) ? 'ok' : 'fix' } }
     return on && chance(r, 0.6) ? { when: { [`${on.id}.kind`]: pick(r, ['x', 'y']) } } : {}
   }
   const lookAt = (id: string, after: string[]): FlowStep | null => {
@@ -106,7 +109,7 @@ function guess(r: Rng): FlowDefinition {
     places[id] = {
       who: people.slice(0, n),
       ...(backup.length > 0 ? { backup } : {}),
-      ...(n > 1 && chance(r, 0.3) ? { different_models: true as const } : {}),
+      ...(n > 1 && chance(r, 0.5) ? { different_models: true as const } : {}),
     }
     const up = after.length === 1 ? (after[0] as string) : null
     const most = up === null ? 0 : (seats.get(up) ?? 0)
@@ -154,7 +157,68 @@ const fill = (def: FlowDefinition, who: Record<string, string[]>): FlowDefinitio
   ),
 })
 
-/** 两个模板占三成，其余随机拼到过得了核对为止。 */
+/** 随便拼很少拼得出来的几种，人是随机的。 */
+const SHAPES: ((who: string[]) => Pick<FlowDefinition, 'places' | 'steps'>)[] = [
+  // 一支可能跳过，汇合的那一步要求和它不是同一个人、同一个模型。
+  ([a, b, c, spare]) => ({
+    places: placesOf({ sort: [a], long: [b], end: [c] }, { end: [spare] }),
+    steps: [
+      { id: 'sort', by: 'sort', goal: '分路', gives: { kind: ['x', 'y'] } },
+      {
+        id: 'long',
+        by: 'long',
+        goal: '走长的',
+        gives,
+        after: ['sort'],
+        when: { 'sort.kind': 'x' },
+      },
+      {
+        ...{ id: 'end', by: 'end', goal: '收尾', gives, after: ['sort', 'long'] },
+        ...{ not_by: ['long'], other_model: ['long'] },
+      },
+    ],
+  }),
+  // 复核通过才做下一步。
+  ([a, b, c, spare]) => ({
+    places: placesOf({ make: [a], check: [b], ship: [c] }, { check: [spare] }),
+    steps: [
+      { id: 'make', by: 'make', goal: '做出来', gives },
+      {
+        ...{ id: 'check', by: 'check', goal: '核一遍', after: ['make'], not_by: ['make'] },
+        ...{ gives: { verdict: ['ok', 'fix'] }, back: { when: { verdict: 'fix' }, max: 1 } },
+      },
+      {
+        ...{ id: 'ship', by: 'ship', goal: '发出去', gives, after: ['check'] },
+        when: { 'check.verdict': 'ok' },
+      },
+    ],
+  }),
+  // 独立的几份共用候补。
+  ([a, b, c, spare]) => ({
+    places: placesOf({ draft: [a, b], end: [c] }, { draft: [spare] }),
+    steps: [
+      { id: 'draft', by: 'draft', goal: '各写一份', gives, separate: true },
+      { id: 'end', by: 'end', goal: '合起来', gives, after: ['draft'] },
+    ],
+  }),
+]
+const gives = { text: 'doc' } as const
+const placesOf = (
+  who: Record<string, (string | undefined)[]>,
+  backup: Record<string, (string | undefined)[]>,
+): FlowDefinition['places'] =>
+  Object.fromEntries(
+    Object.entries(who).map(([key, ids]) => [
+      key,
+      { who: ids as string[], ...(backup[key] ? { backup: backup[key] as string[] } : {}) },
+    ]),
+  )
+const shaped = (r: Rng): FlowDefinition => ({
+  ...{ id: 'random', name: '随机', use_when: '测试', limits: { hours: 24, parallel: 2 } },
+  ...pick(r, SHAPES)(some(r, PLAIN, 4).map((x) => x.id)),
+})
+
+/** 两个模板占三成，上面三种占两成，其余随机拼到过得了核对为止。 */
 export function definitionOf(r: Rng, algo: Algo): FlowDefinition {
   const [drafts, check] = flowTemplates().map((t) => t.definition) as [
     FlowDefinition,
@@ -171,6 +235,7 @@ export function definitionOf(r: Rng, algo: Algo): FlowDefinition {
       ...check,
       places: { maker: { who: ['bot-0'], backup: ['bot-2'] }, checker: { who: ['bot-1'] } },
     }
+  if (kind < 5) return shaped(r)
   for (;;) {
     const def = guess(r)
     if (algo.checkFlow(def, { workspace: WS, roles: POOL }).length === 0) return def
@@ -315,22 +380,73 @@ const ACTS: [weight: number, act: Act][] = [
     },
   ],
   [
-    4,
+    6,
     (w, n) => {
-      // 角色变了：移出项目、换模型、能派活了、删掉；过一会儿也可能改回来。
-      const i = n % w.roles.length
-      const r = w.roles[i] as FlowRole
+      // 角色变了：移出项目、换模型、清掉模型、能不能读外部内容、能派活了、删掉；过一会儿也可能改回来。
+      // 多半是这次运行里的人：别人变了没有影响。
+      const mine = w.roles.filter((r) =>
+        Object.values(w.def.places).some((p) => p.who.includes(r.id) || p.backup?.includes(r.id)),
+      )
+      const from = n % 4 > 0 && mine.length > 0 ? mine : w.roles
+      const r = from[(n >>> 2) % from.length] as FlowRole
+      const i = w.roles.indexOf(r)
       const was = POOL.find((x) => x.id === r.id) ?? r
       const next: FlowRole[] = [
         [{ ...r, workspaces: [] }],
-        [{ ...r, model: `model-bot-${(n >>> 8) % 14}` }],
+        [{ ...r, workspaces: [WS] }],
+        [{ ...r, model: from[(n >>> 16) % from.length]?.model }],
+        [{ ...r, model: undefined }],
+        [{ ...r, reads_external: !r.reads_external }],
         [{ ...r, can: ['task_create'] }],
         [],
         [was],
         [was],
-      ][(n >>> 4) % 6] as FlowRole[]
+      ][(n >>> 12) % 9] as FlowRole[]
       w.roles = w.roles.toSpliced(i, 1, ...next)
       w.log.push(`角色 ${r.id} 变成 ${JSON.stringify(next[0] ?? null)}`)
+      w.settle()
+    },
+  ],
+  [
+    4,
+    (w, n) => {
+      // 专挑要紧的改登记：做到一半改成和旁边那份一样，跳过的那一步的人清掉登记。
+      const relabel = (id: string, model: string | undefined) => {
+        w.roles = w.roles.map((r) => (r.id === id ? { ...r, model } : r))
+        w.log.push(`角色 ${id} 的模型改成 ${model ?? '没登记'}`)
+        w.settle()
+      }
+      // 独立的两份都在做时：候补移出项目，两份都没成，再把他加回来。
+      const shared = w.def.steps.find((s) => !isOwnerStep(s) && s.separate)
+      const spare = shared && !isOwnerStep(shared) && w.def.places[shared.by]?.backup?.[0]
+      const busy = seatsNow(w).filter((s) => s.step === shared?.id && s.state === 'working')
+      if (spare && busy.length > 1) {
+        const move = (workspaces: string[]) => {
+          w.roles = w.roles.map((r) => (r.id === spare ? { ...r, workspaces } : r))
+          w.log.push(`角色 ${spare} ${workspaces.length > 0 ? '加回项目' : '移出项目'}`)
+          w.settle()
+        }
+        move([])
+        for (const s of busy.slice(0, 2)) w.fail(s.step, s.seat)
+        return move([WS])
+      }
+      const t = ofStatus(w, n, 'working')
+      const beside = t && w.latest(t.step, t.seat === 1 ? 2 : 1)
+      if (n % 2 === 0 && t && beside) return relabel(t.to, w.roleOf(beside.to)?.model)
+      const skipped = w.state().steps.filter((s) => s.state === 'skipped' && s.seats.length > 0)
+      const who = skipped[(n >>> 4) % skipped.length]?.seats[0]?.who
+      if (who) relabel(who, undefined)
+    },
+  ],
+  [
+    2,
+    (w, n) => {
+      // 删掉的又接回来。
+      const lost = POOL.filter((x) => !w.roles.some((r) => r.id === x.id))
+      const back = lost[n % lost.length]
+      if (!back) return
+      w.roles = [...w.roles, back]
+      w.log.push(`角色 ${back.id} 又接回来了`)
       w.settle()
     },
   ],

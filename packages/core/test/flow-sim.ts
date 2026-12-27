@@ -87,14 +87,16 @@ export const RULES = [
   '停因没有能解除它的动作',
   '没有事可做也没有停下',
   '都配合也走不完',
-  '独立的几份同一个人经手',
-  '自己核自己',
   '同一个模型',
   '重放不一样',
   '轮到使用者看却没有稿',
   '给了读不了外部内容的人',
   '超过同时在做的上限',
   '停着还放行',
+  '指给了不合适的人',
+  '没登记模型就收了稿',
+  '给 bot 的话带出别处的事',
+  '点来点去解不开',
 ] as const
 export type Rule = (typeof RULES)[number]
 
@@ -108,6 +110,8 @@ export class World {
   now = Date.parse('2026-12-28T00:00:00Z')
   started = this.now
   private ids = 0
+  /** 这一批里刚指给人的，写完一起核。 */
+  private given: SimTask[] = []
   /** 人看得懂的事件序列，失败时打印。 */
   log: string[] = []
 
@@ -206,8 +210,13 @@ export class World {
       if (t.status !== 'done' || this.latest(t.step, t.seat) !== t)
         no(`${t.step}.${t.seat} 不是交过的最新一张，不能重做`)
       round(t.step, t.seat, m.round)
-      if (m.inputs.some((i) => this.external.has(i.task_id))) this.external.add(t.id)
+      const from = [
+        ...m.inputs.map((i) => i.task_id),
+        ...m.missing.flatMap((x) => this.latest(x.step, x.seat)?.id ?? []),
+      ]
+      if (from.some((id) => this.external.has(id))) this.external.add(t.id)
       Object.assign(t, { status: 'queued', claim: null, ...m })
+      this.given.push(t)
       const { task_id, to, inputs, missing } = m
       this.write(
         { kind: 'reworked', task_id, to, round: m.round, inputs, missing },
@@ -220,6 +229,7 @@ export class World {
         no(`${t.step}.${t.seat} 没有报失败，不能换候补`)
       if (t.claims.at(-1)?.role === m.to) no('换人必须换成另一个角色')
       Object.assign(t, { status: 'queued', claim: null, to: m.to })
+      this.given.push(t)
       this.write({ kind: 'backup', ...m }, `${t.step}.${t.seat} 换成 ${m.to}`)
     }
     for (const m of moves.create) {
@@ -230,14 +240,16 @@ export class World {
       const { external, ...rest } = m
       const id = this.id('t')
       if (external) this.external.add(id)
-      this.tasks.set(id, {
+      const t: SimTask = {
         id,
         ...rest,
         status: 'queued',
         claim: null,
         claims: [],
         submissions: [],
-      })
+      }
+      this.tasks.set(id, t)
+      this.given.push(t)
       this.write(
         { kind: 'created', task_id: id, ...rest },
         `建 ${m.step}.${m.seat} 第 ${m.round} 轮，给 ${m.to}`,
@@ -248,17 +260,20 @@ export class World {
       this.ended = moves.finish
       this.write({ kind: 'ended', how: moves.finish }, `结束 ${moves.finish}`)
     }
+    for (const t of this.given.splice(0)) if (LIVE.includes(t.status)) checkGiven(this, t)
     return moves
   }
 
   // ---------- bot ----------
 
   roleOf = (id: string) => this.roles.find((r) => r.id === id)
-  private fit(t: SimTask, id: string, act: 'start' | 'continue', reported?: string) {
+  private fit(t: SimTask, id: string, act: 'start' | 'continue' | 'ask', reported?: string) {
     const found = this.roleOf(id)
     if (found === undefined) return 'not_found'
     const ask = { step: t.step, seat: t.seat, role: found, act, ...(reported ? { reported } : {}) }
-    return this.algo.seatUnfit(this.run(), this.now, ask)?.code ?? null
+    const unfit = this.algo.seatUnfit(this.run(), this.now, ask)
+    if (unfit) checkWords(this, t, found, unfit.message)
+    return unfit?.code ?? null
   }
 
   /** 领取：新领、换会话、回答后接着做。返回拒绝的码，收了是 null。 */
@@ -280,10 +295,15 @@ export class World {
     return null
   }
   /** 上报之前核：领取此刻有效，人此刻合适。 */
-  private report(t: SimTask, claim: string | undefined, reported?: string): string | null {
+  private report(
+    t: SimTask,
+    claim: string | undefined,
+    act: 'continue' | 'ask',
+    reported?: string,
+  ): string | null {
     if (this.ended !== null || t.claim === null || t.claim.id !== claim) return 'claim_inactive'
     if (t.status !== 'working' && t.status !== 'asking') return 'claim_inactive'
-    return this.fit(t, t.claim.role, 'continue', reported)
+    return this.fit(t, t.claim.role, act, reported)
   }
   submit(
     step: string,
@@ -296,7 +316,7 @@ export class World {
     } = {},
   ): string | null {
     const t = this.task(step, seat)
-    const refused = this.report(t, over.claim ?? t.claim?.id, over.reported)
+    const refused = this.report(t, over.claim ?? t.claim?.id, 'continue', over.reported)
     if (refused !== null) return refused
     const who = t.claim?.role as string
     if (t.status === 'asking')
@@ -324,7 +344,7 @@ export class World {
   }
   fail(step: string, seat = 1, reason = '额度用完'): string | null {
     const t = this.task(step, seat)
-    const refused = this.report(t, t.claim?.id)
+    const refused = this.report(t, t.claim?.id, 'ask')
     if (refused !== null) return refused
     const who = t.claim?.role as string
     t.status = 'failed'
@@ -339,7 +359,7 @@ export class World {
   ask(step: string, seat = 1, external = false): string | null {
     const t = this.task(step, seat)
     if (t.status !== 'working') return 'task_conflict'
-    const refused = this.report(t, t.claim?.id)
+    const refused = this.report(t, t.claim?.id, 'ask')
     if (refused !== null) return refused
     if (external) this.external.add(t.id)
     t.status = 'asking'
@@ -374,6 +394,7 @@ export class World {
     this.write({ kind: 'decided', decision: d }, `使用者 ${JSON.stringify(d)}`)
     if (held) {
       Object.assign(t, { status: 'queued', claim: null, to: d.to })
+      this.given.push(t)
       this.write({ kind: 'handed_off', task_id: t.id, to: d.to }, `${t.step}.${t.seat} 换手`)
     }
     this.settle()
@@ -390,12 +411,12 @@ export class World {
     this.settle()
   }
 
-  /** 能换到这个位置上的人；没有就照页面写的"去接一个"，新接一个进来。 */
-  someone(step: string, seat: number): string | null {
+  /** 能换到这个位置上的人，有几个时按 `n` 挑；没有就照页面写的"去接一个"，新接一个进来。 */
+  someone(step: string, seat: number, n = 0): string | null {
     const swap = (to: string): FlowDecision => ({ op: 'swap', step, seat, to })
     const ok = (id: string) => this.algo.decisionProblem(this.run(), this.now, swap(id)) === null
-    const found = this.roles.find((r) => ok(r.id))
-    if (found) return found.id
+    const found = this.roles.filter((r) => ok(r.id))
+    if (found.length > 0) return (found[n % found.length] as FlowRole).id
     for (const reads_external of [false, true]) {
       const fresh = role(`new-${this.roles.length}`, { reads_external })
       this.roles = [...this.roles, fresh]
@@ -404,6 +425,74 @@ export class World {
     }
     return null
   }
+}
+
+// ---------- 写下时查的 ----------
+
+const skippedIn = (w: World) =>
+  new Set(
+    w
+      .state()
+      .steps.filter((s) => s.state === 'skipped')
+      .map((s) => s.id),
+  )
+/** 和"不同模型"有关的步骤：自己写了要求，或者有步骤要求和它不同。 */
+const needsModel = (w: World, s: FlowWorkStep): boolean =>
+  placeOfStep(w.def, s)?.different_models === true ||
+  s.other_model !== undefined ||
+  w.def.steps.some((x) => !isOwnerStep(x) && x.other_model?.includes(s.id))
+const modelOf = (w: World, t: SimTask): string | undefined =>
+  t.status === 'done' ? t.submissions.at(-1)?.model : (w.roleOf(t.to)?.model ?? undefined)
+
+/** 指给谁的那一刻就核一遍，不等他来领：自己另算，不问算法。 */
+function checkGiven(w: World, t: SimTask): void {
+  const at = `${t.step}.${t.seat} 给了 ${t.to}`
+  const no = (why: string) => new Broken('指给了不合适的人', `${at}：${why}`)
+  const r = w.roleOf(t.to)
+  if (r === undefined) throw no('他已经不在了')
+  if (!r.workspaces.includes(WS)) throw no('他不在这个项目里')
+  if (r.can.length > 0) throw no('他能派活')
+  if (w.external.has(t.id) && !r.reads_external) throw new Broken('给了读不了外部内容的人', at)
+  const s = w.workStep(t.step)
+  const skipped = skippedIn(w)
+  const latest = (id: string) =>
+    [1, 2, 3, 4, 5, 6, 7, 8].flatMap((seat) => w.latest(id, seat) ?? [])
+  const beside = latest(s.id).filter(
+    (x) => x !== t && (LIVE.includes(x.status) || x.status === 'done'),
+  )
+  const didBy = (x: SimTask) => x.claims.some((c) => c.role === t.to)
+  if (s.separate) {
+    const others = [...w.tasks.values()].filter((x) => x.step === s.id && x.seat !== t.seat)
+    if (others.some(didBy) || beside.some((x) => LIVE.includes(x.status) && x.to === t.to))
+      throw no('另一份也是他的')
+  }
+  const before = (ids: readonly string[] | undefined) =>
+    (ids ?? []).filter((id) => !skipped.has(id))
+  for (const id of before(s.not_by))
+    if ([...w.tasks.values()].some((x) => x.step === id && didBy(x))) throw no(`他做过 ${id}`)
+  if (!needsModel(w, s)) return
+  if (!r.model) throw no('他没登记模型')
+  const rivals = [
+    ...(placeOfStep(w.def, s)?.different_models ? beside : []),
+    ...before(s.other_model).flatMap((id) => latest(id).filter((x) => x.status === 'done')),
+  ]
+  if (rivals.some((x) => modelOf(w, x) === r.model)) throw no(`${r.model} 已经有人用了`)
+}
+
+/** 给 bot 的话里不能有别的步骤、别的人、别的模型。 */
+function checkWords(w: World, t: SimTask, me: FlowRole, message: string): void {
+  const others = w.def.steps.filter((s) => s.id !== t.step)
+  const hidden = [
+    ...others.map((s) => s.id),
+    ...others.flatMap((s) => (isOwnerStep(s) ? [] : [s.goal])),
+    ...w.roles.filter((r) => r.id !== me.id).flatMap((r) => [r.id, r.model ?? r.id]),
+    ...[...w.tasks.values()].flatMap((x) => x.submissions.flatMap((y) => y.model ?? [])),
+  ].filter((x) => x !== me.model)
+  const word = (x: string) =>
+    new RegExp(`(?<![\\w-])${x.replace(/[^\w\s-]/g, '\\$&')}(?![\\w-])`).test(message)
+  const found = hidden.find(word)
+  if (found !== undefined || message.includes('另一份'))
+    throw new Broken('给 bot 的话带出别处的事', `${message}（${found ?? '另一份'}）`)
 }
 
 // ---------- 每一步都查的 ----------
@@ -486,6 +575,7 @@ export function checkWorld(w: World, before?: { json: string; state: string }): 
   )
     bad('没有事可做也没有停下', '既没结束，又没有谁能动')
   for (const pause of state.pauses) checkPause(w, pause)
+  if (state.pauses.length > 0) clickThrough(w)
 
   /** 看的就是上游此刻算数的那几份，缺的也是此刻缺的。 */
   function checkInputs(s: FlowWorkStep, at: string, t: SimTask) {
@@ -512,43 +602,27 @@ export function checkWorld(w: World, before?: { json: string; state: string }): 
   }
 
   function checkPeople(s: FlowWorkStep) {
-    const handled = (id: string) =>
-      [...w.tasks.values()]
-        .filter((t) => t.step === id)
-        .flatMap((t) => t.claims.map((c) => ({ t, c })))
-    if (s.separate) {
-      const seatOf = new Map<string, number>()
-      for (const { t, c } of handled(s.id)) {
-        if ((seatOf.get(c.role) ?? t.seat) !== t.seat)
-          bad('独立的几份同一个人经手', `${c.role} 经手过 ${s.id} 的两份`)
-        seatOf.set(c.role, t.seat)
-      }
-    }
     const good = (steps.get(s.id)?.seats ?? []).filter((x) => x.state === 'submitted')
     const by = (step: string, seat: number) => w.latest(step, seat)?.submissions.at(-1)
+    const ran = (id: string) => steps.get(id)?.state !== 'skipped'
     for (const seat of good) {
       const mine = by(s.id, seat.seat)
-      for (const id of s.not_by ?? [])
-        if (handled(id).some(({ c }) => c.role === mine?.role))
-          bad('自己核自己', `${mine?.role} 做过 ${id}，又交了 ${s.id}`)
+      if (needsModel(w, s) && mine?.model === undefined)
+        bad('没登记模型就收了稿', `${mine?.role} 交了 ${s.id}.${seat.seat}`)
       const rivals = [
         ...(placeOfStep(w.def, s)?.different_models
           ? good.filter((x) => x !== seat).map((x) => by(s.id, x.seat))
           : []),
-        ...(s.other_model ?? []).flatMap((id) =>
-          (steps.get(id)?.seats ?? [])
-            .filter((x) => x.state === 'submitted')
-            .map((x) => by(id, x.seat)),
-        ),
+        ...(s.other_model ?? [])
+          .filter(ran)
+          .flatMap((id) =>
+            (steps.get(id)?.seats ?? [])
+              .filter((x) => x.state === 'submitted')
+              .map((x) => by(id, x.seat)),
+          ),
       ]
       if (rivals.some((r) => r?.model === undefined || r.model === mine?.model))
         bad('同一个模型', `${s.id}.${seat.seat} 的 ${mine?.model}`)
-    }
-    for (const seat of steps.get(s.id)?.seats ?? []) {
-      const t = w.latest(s.id, seat.seat)
-      if (!t || !LIVE.includes(t.status) || !w.external.has(t.id)) continue
-      if (w.roleOf(t.to)?.reads_external === false)
-        bad('给了读不了外部内容的人', `${s.id}.${seat.seat} 给了 ${t.to}`)
     }
   }
 }
@@ -574,7 +648,12 @@ function checkDone(w: World, bad: (rule: Rule, message: string) => never): void 
     const ups = (s.after ?? []).filter((id) => !skipped.has(id))
     const [ref, value] = s.when ? (Object.entries(s.when)[0] as [string, string]) : ['', '']
     const [on, field] = ref.split('.') as [string, string]
-    const met = ref === '' || (!skipped.has(on) && lastSubmitted(on, 1)?.choices[field] === value)
+    const seen = skipped.has(on) ? undefined : lastSubmitted(on, 1)?.choices[field]
+    const judge = w.def.steps.find((x) => x.id === on)
+    const back = judge && !isOwnerStep(judge) ? judge.back?.when : undefined
+    // 走到了这里还说要改，就是使用者说了就用这一版：按通过算。
+    const passed = back !== undefined && seen !== undefined && back[field] === seen
+    const met = ref === '' || (passed ? value !== seen : seen === value)
     const total = ups.reduce((n, id) => n + seatsOf(id), 0)
     const got = ups
       .flatMap((id) => Array.from({ length: seatsOf(id) }, (_, k) => lastSubmitted(id, k + 1)))
@@ -662,6 +741,52 @@ function checkPause(w: World, pause: FlowPause): void {
       }
   }
   if (still()) throw none('点了也没有解除')
+}
+
+/**
+ * 一路点下去，直到不停为止：每次点第一个停因在页面上能点的一样。解除了的不会再回来，份数不够的每点一次少一个
+ * 没成的，所以不会绕圈。
+ */
+function clickThrough(from: World): void {
+  const w = from.clone()
+  const n = from.seq
+  const gone: FlowPause[] = []
+  const circle = (why: string) =>
+    new Broken('点来点去解不开', `${why}\n之后走了：\n${w.log.join('\n')}`)
+  for (;;) {
+    const { pauses, steps } = w.state()
+    const back = pauses.find((p) => gone.some((x) => samePause(p, x)))
+    if (back) throw circle(`解除过的又回来了 ${JSON.stringify(back)}`)
+    const [pause] = pauses
+    if (pause === undefined || w.ended !== null) return
+    const lostNow = () =>
+      w
+        .state()
+        .steps.flatMap((s) => s.seats.map((x) => ({ step: s.id, ...x })))
+        .filter((x) => x.state === 'failed')
+    const lost = lostNow()
+    const swap = (step: string, seat: number): FlowDecision => {
+      const to = w.someone(step, seat, n)
+      if (to === null) throw circle(`${step}.${seat} 没有人能换`)
+      return { op: 'swap', step, seat, to }
+    }
+    const pick = (): FlowDecision => {
+      if (pause.reason === 'deadline') return { op: 'more_time', hours: 24 }
+      if (pause.reason === 'back_exhausted')
+        return { op: n % 2 ? 'use_as_is' : 'once_more', step: pause.step }
+      if (pause.reason === 'person_unfit') return swap(pause.step, pause.seat)
+      const after = steps.find((s) => s.id === pause.step)
+      const ups = w.def.steps.find((s) => s.id === after?.id)?.after ?? []
+      const one = lost.find((x) => x.step === pause.step || ups.includes(x.step))
+      if (one === undefined) throw circle('份数不够，又没有能换的')
+      return swap(one.step, one.seat)
+    }
+    const refused = w.decide(pick())
+    if (refused !== null) throw circle(`点不了：${refused}`)
+    if (!w.state().pauses.some((p) => samePause(p, pause))) gone.push(pause)
+    else if (pause.reason !== 'not_enough' || lostNow().length >= lost.length)
+      throw circle(`点了也没有更近 ${JSON.stringify(pause)}`)
+  }
 }
 
 // ---------- 都配合 ----------

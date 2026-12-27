@@ -677,6 +677,24 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       expect(get()).toEqual(v)
     })
 
+    test('就用这一版：往下走，复核的结论照实写，另注明是使用者决定的；再退回就作废', async () => {
+      const w = await make()
+      const v = must(w.service.run(w.runs.back_exhausted))
+      const pause = v.pauses[0]?.pause
+      if (pause?.reason !== 'back_exhausted') throw new Error('该停在退回用完')
+      const { step } = pause
+      const at = (x: RunView) => x.rows.flat().find((s) => s.id === step)
+      expect(at(v)?.as_is).toBe(false)
+      const next = must(await w.service.decide(v.run_id, { op: 'use_as_is', step }, v.seq))
+      expect(next).toMatchObject({ status: 'your_turn', pauses: [] })
+      expect(at(next)?.as_is).toBe(true)
+      expect(at(next)?.seats[0]?.result).toEqual(at(v)?.seats[0]?.result as never)
+      const doc = next.turns[0]?.doc
+      if (!doc) throw new Error('该轮到使用者看')
+      const back = { op: 'rework', step: doc.step, seat: doc.seat, note: '还是改一下' } as const
+      expect(at(must(await w.service.decide(v.run_id, back, next.seq)))?.as_is).toBe(false)
+    })
+
     test('停因各解各的：延长只消掉时限，全消掉才接着跑', async () => {
       const w = await make()
       const v = must(w.service.run(w.runs.two_pauses))

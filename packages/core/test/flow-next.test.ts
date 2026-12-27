@@ -402,6 +402,41 @@ describe('退回', () => {
     checkWorld(w)
   })
 
+  test('就用这一版算通过：看这份结论的按通过判，结论照实留着；再重来就作废', () => {
+    const judged = (value: string) => {
+      const w = start(
+        flow(
+          { a: { who: ['aa'] }, b: { who: ['bb'] }, c: { who: ['cc'] } },
+          step('make', 'a'),
+          step('check', 'b', {
+            after: ['make'],
+            back: { when: { verdict: 'fix' }, max: 1 },
+            ...verdict,
+          }),
+          step('ship', 'c', { after: ['check'], when: { 'check.verdict': value } }),
+        ),
+      )
+      write(w, 'make')
+      write(w, 'check', 1, fix)
+      write(w, 'make')
+      write(w, 'check', 1, fix)
+      pass(w.decide({ op: 'use_as_is', step: 'check' }))
+      return w
+    }
+    const w = judged('ok')
+    expect(stepOf(w, 'ship')?.state).toBe('running')
+    expect(stepOf(w, 'check')?.as_is).toBe(true)
+    pass(w.decide({ op: 'rework', step: 'make', seat: 1, note: '还是改一下' }))
+    expect(stepOf(w, 'check')?.as_is).toBe(false)
+    write(w, 'make')
+    write(w, 'check', 1, fix)
+    expect(reasons(w)).toEqual(['back_exhausted'])
+    expect(stepOf(w, 'ship')?.state).toBe('waiting')
+    const other = judged('fix')
+    expect(stepOf(other, 'ship')?.state).toBe('skipped')
+    expect(other.ended).toBe('done')
+  })
+
   test('使用者退回不占复核的次数', () => {
     const w = toReview()
     pass(w.decide({ op: 'rework', step: 'merge', seat: 1, note: '再改改' }))
@@ -517,6 +552,80 @@ describe('换人', () => {
     expect(w.seat('review')).toMatchObject({ who: 'ff', state: 'open' })
   })
 
+  const shared = (backup: string[], different_models = false) => {
+    const place = { who: ['aa', 'bb'], backup, ...(different_models ? { different_models } : {}) }
+    const w = start(
+      flow(
+        { writer: place as FlowDefinition['places'][string], lead: { who: ['dd'] } },
+        step('draft', 'writer', { separate: true }),
+        step('merge', 'lead', { after: ['draft'] }),
+      ),
+    )
+    pass(w.claim('draft', 1))
+    pass(w.claim('draft', 2))
+    const away = w.roles
+    w.roles = w.roles.map((r) => (backup.includes(r.id) ? { ...r, workspaces: [] } : r))
+    pass(w.fail('draft', 1))
+    pass(w.fail('draft', 2))
+    w.roles = away
+    w.settle()
+    return w
+  }
+  test('两份共用一个候补：只有一份换成他，另一份仍算没成', () => {
+    for (const different of [false, true]) {
+      const w = shared(['ff'], different)
+      expect(w.seat('draft', 1)).toMatchObject({ who: 'ff', state: 'open' })
+      expect(w.seat('draft', 2)).toMatchObject({ who: 'bb', state: 'failed' })
+      expect(w.state().pauses).toEqual([{ reason: 'not_enough', step: 'merge' }])
+      pass(w.decide(swap('draft', 2, 'gg')))
+      expect(reasons(w)).toEqual([])
+    }
+  })
+  test('还有第二个候补：两份各换一个；第二个和第一个同模型就不换', () => {
+    const w = shared(['ff', 'gg'], true)
+    expect([w.seat('draft', 1).who, w.seat('draft', 2).who]).toEqual(['ff', 'gg'])
+    expect(reasons(w)).toEqual([])
+    const same = start()
+    same.def.places.writer = {
+      who: ['aa', 'bb', 'cc'],
+      backup: ['ff', 'gg'],
+      different_models: true,
+    }
+    for (const seat of [1, 2]) pass(same.claim('draft', seat))
+    const roles = same.roles.map((r) => (r.id === 'gg' ? { ...r, model: 'model-ff' } : r))
+    same.roles = roles.map((r) => (['ff', 'gg'].includes(r.id) ? { ...r, workspaces: [] } : r))
+    for (const seat of [1, 2]) pass(same.fail('draft', seat))
+    same.roles = roles
+    same.settle()
+    expect(same.seat('draft', 1).who).toBe('ff')
+    expect(same.seat('draft', 2)).toMatchObject({ who: 'bb', state: 'failed' })
+  })
+
+  test('带外部内容后一路换下去：只要求接手的能读，后面轮到时再停下选，走得完', () => {
+    const w = start(
+      flow(
+        { a: { who: ['aa'] }, b: { who: ['bb'] }, c: { who: ['cc'] } },
+        step('one', 'a'),
+        step('two', 'b', { after: ['one'] }),
+        step('three', 'c', { after: ['two'] }),
+      ),
+    )
+    // 还没带来之前照旧：后面的人不能读，就不能换成能读的。
+    pass(w.claim('one'))
+    update(w, 'dd', { reads_external: true })
+    expect(w.decide(swap('one', 1, 'dd'))).toContain('后面的人不能读')
+    update(w, 'aa', { reads_external: true })
+    pass(w.submit('one', 1, { external: true }))
+    update(w, 'aa', { reads_external: false })
+    for (const id of ['two', 'three']) {
+      expect(w.state().pauses).toEqual([{ reason: 'person_unfit', step: id, seat: 1 }])
+      expect(w.decide(swap(id, 1, 'ff'))).toContain('不能读外部内容')
+      pass(w.decide(swap(id, 1, 'dd')))
+      write(w, id)
+    }
+    expect(w.ended).toBe('done')
+  })
+
   test('提问时带来外部内容、还没交：不给读不了的人，候补也不换上；从头重算一样', () => {
     const def = drafts({ who: ['ee'], backup: ['ff'] })
     // 复核能读，合稿的也能读：不然退回的意见接不了，存的时候就过不去。
@@ -594,16 +703,52 @@ describe('不是同一个', () => {
     const w = toReview()
     update(w, 'dd', { model: 'model-new' })
     update(w, 'ee', { model: 'model-dd' })
-    const why = seatUnfit(w.run(), w.now, {
-      step: 'review',
-      seat: 1,
-      role: w.roleOf('ee') as FlowRole,
-      act: 'start',
-    })
-    expect(why?.code).toBe('flow_person_unfit')
-    expect(why?.message).toContain('用 model-dd 登记时交的')
+    const ask = { step: 'review', seat: 1, role: w.roleOf('ee') as FlowRole }
+    const detail = seatUnfit(w.run(), w.now, { ...ask, act: 'assign' })
+    expect(detail?.message).toContain('用 model-dd 登记时交的')
+    // 给 bot 的只说它自己。
+    for (const act of ['start', 'continue'] as const)
+      expect(seatUnfit(w.run(), w.now, { ...ask, act })).toEqual({
+        code: 'flow_person_unfit',
+        message: 'ee 现在不符合这一份对人选的要求，做不了。请使用者处理',
+      })
     update(w, 'ee', { model: 'model-new' })
     pass(w.claim('review'))
+  })
+
+  test('没登记模型就交：不收，能提问；补填以后原样再交就收', () => {
+    // merge 自己没写要求，是后面的 review 要求和它不同。
+    const w = toMerge()
+    pass(w.claim('merge'))
+    update(w, 'dd', { model: undefined })
+    expect(w.submit('merge')).toBe('flow_person_unfit')
+    const ask = { step: 'merge', seat: 1, role: w.roleOf('dd') as FlowRole }
+    const why = seatUnfit(w.run(), w.now, { ...ask, act: 'continue' })
+    expect(why?.message).toContain('请用 question 请使用者补填')
+    for (const act of ['assign', 'start'] as const)
+      expect(seatUnfit(w.run(), w.now, { ...ask, act })?.message).toContain('还没填用的是什么模型')
+    pass(w.ask('merge'))
+    update(w, 'dd', { model: 'model-dd' })
+    pass(w.submit('merge'))
+    expect(w.seat('review').state).toBe('open')
+  })
+
+  test('跳过的步骤不看：它的人被移走了，汇合处照样开始、也换得了人', () => {
+    const w = start(
+      flow(
+        { a: { who: ['aa'] }, b: { who: ['bb'] }, c: { who: ['cc'] } },
+        step('sort', 'a', { gives: { kind: ['yes', 'no'] } }),
+        step('extra', 'b', { after: ['sort'], when: { 'sort.kind': 'yes' } }),
+        step('end', 'c', { after: ['sort', 'extra'], other_model: ['extra'], not_by: ['extra'] }),
+      ),
+    )
+    w.roles = w.roles.filter((r) => r.id !== 'bb')
+    write(w, 'sort', 1, { kind: 'no' })
+    expect(states(w)).toMatchObject({ extra: 'skipped', end: 'running' })
+    expect(reasons(w)).toEqual([])
+    pass(w.decide(swap('end', 1, 'ff')))
+    write(w, 'end')
+    expect(w.ended).toBe('done')
   })
 
   test('自报的模型对不上不收，任务还在做；没报、没登记的不核', () => {

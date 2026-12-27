@@ -220,6 +220,10 @@ export interface RunStepView {
   state: FlowStepState
   /** 为什么跳过；没跳过是 null。 */
   skipped: string | null
+  /**
+   * 复核说要改、使用者决定就用这一版：格子里仍如实写复核选了什么，页面在旁边注明这个决定。新的一稿出来就作废。
+   */
+  as_is: boolean
   /** 做的时候少了谁的。 */
   missing: { who: RunPerson; why: string }[]
   seats: RunSeatView[]

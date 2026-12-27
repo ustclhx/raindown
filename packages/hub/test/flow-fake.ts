@@ -344,18 +344,23 @@ export function createFlowFake(): FlowFake {
     run.facts.push({ ...fact, seq: run.seq, at: fake.now } as FlowFact)
   }
 
+  const latestTask = (run: Run, step: string, seat: number): string | undefined =>
+    run.facts
+      .flatMap((f) => (f.kind === 'created' && f.step === step && f.seat === seat ? f.task_id : []))
+      .at(-1)
+
   /** 写下算法说的后续，次序和真服务一样：先取消、清停因、记停因，再重做、换候补、新建、结束。 */
   function settle(run: Run) {
     const moves = nextMoves(factsOf(run), fake.now)
-    const carry = (task_id: string, inputs: readonly FlowInput[]) => {
-      if (inputs.some((i) => run.external.includes(i.task_id))) run.external.push(task_id)
-    }
     for (const task_id of moves.cancel) write(run, { kind: 'cancelled', task_id })
     for (const pause of moves.clear) write(run, { kind: 'pause_cleared', pause })
     for (const pause of moves.pause) write(run, { kind: 'paused', pause })
     for (const m of moves.rework) {
       write(run, { kind: 'reworked', ...m })
-      carry(m.task_id, m.inputs)
+      const absent = m.missing.map((x) => latestTask(run, x.step, x.seat))
+      const from = [...m.inputs.map((i) => i.task_id), ...absent]
+      if (from.some((id) => id !== undefined && run.external.includes(id)))
+        run.external.push(m.task_id)
     }
     for (const m of moves.backup) write(run, { kind: 'backup', ...m })
     for (const { external, ...m } of moves.create) {
@@ -531,6 +536,7 @@ export function createFlowFake(): FlowFake {
       owner: isOwnerStep(step),
       state: at.state,
       skipped: at.state === 'skipped' ? '按前面的结果，这次用不着做这一步' : null,
+      as_is: at.as_is,
       missing: at.missing.map((m) => ({
         who: person(seatOf(state, m.step, m.seat)?.who ?? ''),
         why: m.why,

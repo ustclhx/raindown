@@ -4,11 +4,12 @@ import {
   FLOW_BRIEF_LIST_MAX,
   FLOW_BRIEF_SUMMARY_MAX,
   FLOW_DOC_PAGE_MAX_BYTES,
-  FLOW_LINE_MAX,
+  giveName,
 } from './schema.ts'
 import type {
   FlowBrief,
   FlowBriefInput,
+  FlowBriefReport,
   FlowBriefRequired,
   FlowBriefSection,
   FlowDocPart,
@@ -38,7 +39,11 @@ const cutWords = (text: string, max: number): string => {
 /** 一份写成一行：换行换成斜线。 */
 const oneLine = (text: string): string => text.trim().replace(/\s*\n\s*/g, ' / ')
 
-function fieldText(f: NormalizedField): string {
+const isList = (gives: FlowBriefReport['gives'], name: string): boolean =>
+  Object.entries(gives).some(([key, give]) => give === 'list' && giveName(key) === name)
+
+/** `list` 是一行一条的，只有它截短；一句话最多 300 字，整句给。 */
+function fieldText(f: NormalizedField, list = false): string {
   switch (f.type) {
     case 'doc':
       return docWords(f.doc)
@@ -49,17 +54,14 @@ function fieldText(f: NormalizedField): string {
     case 'evidence':
       return f.refs.map(formatEvidenceRef).join('、')
     case 'text':
-      // 一行一条的才缩；一句话最多 300 字，整句给。
-      return codePoints(f.text) <= FLOW_LINE_MAX && !f.text.includes('\n')
-        ? f.text
-        : cutWords(oneLine(f.text), FLOW_BRIEF_LIST_MAX)
+      return list ? cutWords(oneLine(f.text), FLOW_BRIEF_LIST_MAX) : oneLine(f.text)
   }
 }
 
-const contentOf = (of: { summary: string; fields: readonly NormalizedField[] }): string =>
+const contentOf = (of: FlowBriefReport): string =>
   [
     cutWords(oneLine(of.summary), FLOW_BRIEF_SUMMARY_MAX),
-    ...of.fields.map((f) => `${f.name}：${fieldText(f)}`),
+    ...of.fields.map((f) => `${f.name}：${fieldText(f, isList(of.gives, f.name))}`),
   ]
     .filter((s) => s !== '')
     .join('；')
@@ -69,7 +71,7 @@ function compose(input: FlowBriefInput, share: number, why: number): FlowBrief {
   const within = (max: number) => (s: string) => jsonBytes(s) - 2 <= max
   const line = (...parts: string[]) => parts.filter((s) => s !== '').join(' ')
   const { step, round, ask, from, missing, back, mine } = input
-  const report = (r: { who: string; submission_id: string } & Parameters<typeof contentOf>[0]) =>
+  const report = (r: FlowBriefReport) =>
     line(r.who, r.submission_id, share === 0 ? '' : cut(contentOf(r), within(share)))
   return {
     step,

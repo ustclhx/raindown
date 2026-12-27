@@ -64,9 +64,21 @@ const everyone = (place: FlowPlace | undefined): string[] => [
   ...new Set([...(place?.who ?? []), ...(place?.backup ?? [])]),
 ]
 
+/** 会退回的一步通过时，那一项一定是哪个值；可以不填、或者另外不止一个值的说不准。 */
+function passedBy(def: FlowDefinition, id: string): [ref: string, value: string] | null {
+  const step = def.steps.find((s) => s.id === id)
+  if (!step || isOwnerStep(step) || !step.back) return null
+  const [field, fix] = oneOf(step.back.when)
+  const found = giveOf(step, field)
+  if (!found || giveOptional(found.key) || !Array.isArray(found.give)) return null
+  const rest = found.give.filter((v) => v !== fix)
+  return rest.length === 1 ? [`${id}.${field}`, rest[0] as string] : null
+}
+
 /**
  * 使用者这一步轮到了，要看的那一步是不是一定跑过（`shows` 的判法，见 `CheckFlow`）。从"轮到了"出发，
  * 按跑了就一定满足的条件推到不能再推：推得出那一步跑了，或者同一个字段要等于两个值，就不会出现没稿子的情形。
+ * 会退回的一步，后面能往下走就是通过了（说了可以，或者使用者说就用这一版）：要退回的那个值不会成立。
  */
 function surelyRan(def: FlowDefinition, look: FlowStep, shown: string): boolean {
   const ran = new Set<string>([look.id])
@@ -80,10 +92,16 @@ function surelyRan(def: FlowDefinition, look: FlowStep, shown: string): boolean 
       if (after.length === 0 || (holds && after.some((id) => ran.has(id)))) ran.add(s.id)
       if (!ran.has(s.id)) continue
       if (after.length === 1) ran.add(after[0] as string)
-      if (ref === undefined || value === undefined) continue
-      ran.add(stepField(ref)[0])
-      if ((chosen.get(ref) ?? value) !== value) return true
-      chosen.set(ref, value)
+      const known: [ref: string, value: string][] = ref && value ? [[ref, value]] : []
+      if (ref !== undefined) ran.add(stepField(ref)[0])
+      for (const id of after) {
+        const passed = ran.has(id) && passedBy(def, id)
+        if (passed) known.push(passed)
+      }
+      for (const [on, is] of known) {
+        if ((chosen.get(on) ?? is) !== is) return true
+        chosen.set(on, is)
+      }
     }
   }
   return ran.has(shown)
@@ -294,6 +312,18 @@ export const checkFlow: CheckFlow = (def, { workspace, roles }) => {
       add(at, 'when', `${id} 有几个人各交各的，听谁的说不清；决定往哪走的那一步只能有一个人`)
     const problem = choiceProblem(seen, field, value)
     if (problem) add(at, problem[0] === 'kind' ? 'when' : problem[0], problem[1])
+    const options = giveOf(seen, field)?.give
+    if (
+      seen.back &&
+      oneOf(seen.back.when)[0] === field &&
+      Array.isArray(options) &&
+      options.length !== 2
+    )
+      add(
+        at,
+        'when',
+        `${id} 的 ${field} 决定要不要退回，后面又按它走，只能有两个可选值，一个退回、一个通过，现在有 ${options.length} 个。多出来的另写成一项，再改看那一项`,
+      )
   }
 
   function checkBack(s: FlowWorkStep, when: Record<string, string>) {

@@ -59,9 +59,15 @@ describe('约定', () => {
     const long = { ...step, id: 'x'.repeat(20), goal: '𠮷'.repeat(500) }
     const got = stepDeliverable('y'.repeat(20), long)
     expect(pinnedDeliverable.parse(got)).toEqual(got)
+    // 第一个字就叠得比标题还长：用步骤标识。
+    const stacked = stepDeliverable('a', { ...step, goal: `e${'\u0301'.repeat(200)}` })
+    expect(stacked.spec.title).toBe('review')
+    expect(pinnedDeliverable.parse(stacked)).toEqual(stacked)
   })
 })
 
+/** 交它的那一步的写法。 */
+const gives = { plan: 'doc', unsure: 'line', 'must?': 'list' } as const
 const input = (over: Partial<FlowBriefInput> = {}): FlowBriefInput => ({
   step: 'merge',
   round: 2,
@@ -72,8 +78,9 @@ const input = (over: Partial<FlowBriefInput> = {}): FlowBriefInput => ({
       submission_id: sid(1),
       summary: '先做最小的一版',
       fields: [doc('正文'.repeat(100)), text('unsure', '费用没核实')],
+      gives,
     },
-    { who: 'bb', submission_id: sid(2), summary: '分两步做', fields: [] },
+    { who: 'bb', submission_id: sid(2), summary: '分两步做', fields: [], gives },
   ],
   missing: [{ who: 'cc', why: '报失败：额度用完' }],
   back: null,
@@ -105,12 +112,28 @@ describe('说明里的一段', () => {
           submission_id: sid(1),
           summary: '摘'.repeat(FLOW_BRIEF_SUMMARY_MAX + 7),
           fields: [text('must', `${'条'.repeat(FLOW_BRIEF_LIST_MAX)}\n第二条`)],
+          gives,
         },
       ],
     })
     const [line] = flowBriefSection(long, 8000).from as [string]
     expect(line).toContain(`${'摘'.repeat(FLOW_BRIEF_SUMMARY_MAX)}（还有 7 字）`)
     expect(line).toMatch(/must：条{200}（还有 \d+ 字）$/)
+  })
+
+  test('哪一项是一行一条看定义：同样一段不换行的 250 字，清单截到 200，一句话整句给', () => {
+    const words = '条'.repeat(250)
+    const one = (name: string) =>
+      flowBriefSection(
+        input({
+          from: [
+            { who: 'aa', submission_id: sid(1), summary: '', fields: [text(name, words)], gives },
+          ],
+        }),
+        8000,
+      ).from?.[0]
+    expect(one('must')).toBe(`aa ${sid(1)} must：${'条'.repeat(FLOW_BRIEF_LIST_MAX)}（还有 50 字）`)
+    expect(one('unsure')).toBe(`aa ${sid(1)} unsure：${words}`)
   })
 
   test('结构最多 600 字符：八份、退回和自己上一版，标识都是最长的', () => {
@@ -124,9 +147,10 @@ describe('说明里的一段', () => {
         submission_id: sid(i),
         summary: '',
         fields: [],
+        gives,
       })),
       missing: [],
-      back: { by: 'role', who, submission_id: sid(8), summary: '', fields: [] },
+      back: { by: 'role', who, submission_id: sid(8), summary: '', fields: [], gives },
       mine: sid(9),
     })
     expect(JSON.stringify({ flow: worst }).length).toBeLessThanOrEqual(600)
@@ -138,6 +162,7 @@ describe('说明里的一段', () => {
       submission_id: sid(i),
       summary: '𠮷"'.repeat(120),
       fields: [text('unsure', '还没核实'.repeat(30))],
+      gives,
     })),
     missing: Array.from({ length: 4 }, (_, i) => ({
       who: `c${i}`,

@@ -225,6 +225,44 @@ describe('写法上的五条限制', () => {
     expect(got[0]?.message).toContain('决定往哪走的那一步只能有一个人')
   })
 
+  test('按会退回的那份结论走：那一项只能有两个可选值，写清怎么改', () => {
+    const def = (verdict: string[], ref = 'y.verdict') =>
+      flow(
+        { a: ['aa'], b: ['bb'], c: ['cc'] },
+        work('x', 'a'),
+        work('y', 'b', {
+          after: ['x'],
+          gives: { verdict, size: ['s', 'm', 'l'] },
+          back: { when: { verdict: 'fix' }, max: 2 },
+        }),
+        work('z', 'c', { after: ['y'], when: { [ref]: ref === 'y.size' ? 's' : 'ok' } }),
+      )
+    expect(codes(def(['ok', 'fix']))).toEqual([])
+    expect(codes(def(['ok', 'fix', 'drop'], 'y.size'))).toEqual([])
+    const got = check(def(['ok', 'fix', 'drop']))
+    expect(got.map((p) => `${p.at} ${p.code}`)).toEqual(['steps.z.when when'])
+    expect(got[0]?.message).toContain('只能有两个可选值')
+    expect(got[0]?.message).toContain('另写成一项')
+  })
+
+  test('会退回的一步往下走就是通过了：通过才做的那一步一定跑过，能给他看', () => {
+    const def = (verdict: string) =>
+      flow(
+        { a: ['aa'], b: ['bb'], c: ['cc'] },
+        work('x', 'a'),
+        work('y', 'b', {
+          after: ['x'],
+          gives: { [verdict]: ['ok', 'fix'] },
+          back: { when: { verdict: 'fix' }, max: 2 },
+        }),
+        work('z', 'c', { after: ['y'], when: { 'y.verdict': 'ok' } }),
+        { id: 'look', by: 'owner', after: ['y', 'z'], shows: 'z.text' },
+      )
+    expect(codes(def('verdict'))).toEqual([])
+    // 可以不填的，可能哪个都没选。
+    expect(codes(def('verdict?'))).toEqual(['steps.look.shows shows'])
+  })
+
   test('五、前面合计最多 8 份', () => {
     const def = (n: number) =>
       flow(

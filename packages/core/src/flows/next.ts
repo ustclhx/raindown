@@ -392,7 +392,8 @@ function survey(walk: Walk, now: number): Survey {
   const turn = new Set<Step>()
   const backup = new Map<Seat, string>()
   const s: Survey = { walk, now, skipped, turn, backup, pauses: [], done: false }
-  for (const step of walk.ended === null ? walk.steps : [])
+  /** 这一步没成的由谁顶上。一个一个选，选过的算进后面的判断：同一个人不会顶两份。 */
+  const fillIn = (step: Step) => {
     for (const seat of step.seats) {
       if (seat.state !== 'failed' || absent(step, seat)) continue
       const next = seat.chosen
@@ -401,6 +402,7 @@ function survey(walk: Walk, now: number): Survey {
       const to = next.find((id) => canTake(s, step, seat, id))
       if (to !== undefined) backup.set(seat, to)
     }
+  }
   const lost = (seat: Seat) => missed(seat) && !backup.has(seat)
   const settled = (step: Step) =>
     skipped.has(step) ||
@@ -408,7 +410,9 @@ function survey(walk: Walk, now: number): Survey {
       ? step.seen
       : !exhausted(step) && step.seats.every((x) => x.state === 'submitted' || lost(x)))
   const pauses: FlowPause[] = []
+  // 上游在前：选人时要知道前面哪些跳过了。
   for (const step of walk.steps) {
+    if (walk.ended === null) fillIn(step)
     const ups = step.ups.filter((up) => !skipped.has(up))
     const reachable = ups.flatMap((up) => up.seats).filter((x) => !lost(x)).length
     // 够不够先于跳过：不然看它结论的下一步会被当成条件不满足跳过去，没成的那一份就没人能救了。
@@ -444,12 +448,20 @@ function survey(walk: Walk, now: number): Survey {
   return s
 }
 
-/** 条件看的那一步交了那个值；它跳过了就不成立。 */
+/**
+ * 条件看的那一步交了那个值；它跳过了就不成立。使用者说了就用这一版的，那份结论按通过算：要退回的那个值不成立，
+ * 另一个值成立（保存时核过，有人看的结论只有两个可选值）。
+ */
 function holds(w: Walk, step: Step): boolean {
   if (!step.def.when) return true
   const [ref, value] = oneOf(step.def.when)
   const [id, field] = stepField(ref)
-  const choices = w.byId.get(id)?.seats[0]?.submission?.choices ?? {}
+  const on = w.byId.get(id)
+  if (on?.work?.back && on.accepted && wantsFix(on)) {
+    const [key, fix] = oneOf(on.work.back.when)
+    if (key === field) return value !== fix
+  }
+  const choices = on?.seats[0]?.submission?.choices ?? {}
   return Object.hasOwn(choices, field) && choices[field] === value
 }
 
@@ -480,79 +492,99 @@ function hasExternal(w: Walk, step: Step, seat: Seat): boolean {
   )
 }
 
+type Act = Parameters<SeatUnfit>[2]['act']
+interface Unfit {
+  /** 给使用者看的详细原因，不带主语，由调用的地方在前面写是谁。 */
+  why: string
+  /** 只关他自己的，才能对 bot 说；和别的步骤、别的稿子有关的没有这一项。 */
+  own?: string
+}
+const own = (why: string): Unfit => ({ why, own: why })
+
 /**
- * 做不了的原因，不带主语，由调用的地方在前面写是谁；能做是 null。`act` 是 `take` 时是给这个位置选一个新的人：
- * 多核一遍和别的位置上现在的人合不合得来，免得换上以后后面的人又不合适。
+ * 做不了的原因；能做是 null。`act` 是 `take` 时是给这个位置选一个新的人：多核一遍和别的位置上现在的人合不合得来，
+ * 免得换上以后后面的人又不合适。跳过的步骤没有人做、也没有稿，都不看。
  */
-function unfit(
-  { walk: w }: Survey,
-  step: Step,
-  seat: Seat,
-  role: FlowRole,
-  act: 'take' | 'assign' | 'start' | 'continue',
-): string | null {
+function unfit(s: Survey, step: Step, seat: Seat, role: FlowRole, act: 'take' | Act): Unfit | null {
+  const { walk: w } = s
   const { definition, workspace, roles } = w.run
   const work = step.work
-  if (work === null) return '这一步是使用者自己来看的'
+  if (work === null) return own('不用做，这一步是使用者自己来看的')
   const id = role.id
   const fresh = act === 'take'
-  if (!role.workspaces.includes(workspace)) return '不能进这个项目'
-  if (hasActCapability(role.can)) return '能派活，不能接只读的活'
-  if (!role.reads_external && hasExternal(w, step, seat)) return '不能读外部内容，这一份里有'
-  const on = (x: Seat) => x.who === id || x.chosen === id
-  const reads = (x: Step) => x.seats.some((y) => roles.find((r) => r.id === y.who)?.reads_external)
-  const blind = (x: Step) =>
-    x.seats.some((y) => roles.find((r) => r.id === y.who)?.reads_external === false)
-  if (fresh) {
+  if (!role.workspaces.includes(workspace)) return own('不能进这个项目')
+  if (hasActCapability(role.can)) return own('能派活，不能接只读的活')
+  const external = hasExternal(w, step, seat)
+  if (!role.reads_external && external) return own('不能读外部内容，这一份里有')
+
+  /** 这个位置上是谁，含这一次刚选上的候补。 */
+  const whoOf = (x: Seat) => s.backup.get(x) ?? x.who
+  const gone = (x: Seat) => missed(x) && !s.backup.has(x)
+  const on = (x: Seat) => whoOf(x) === id || x.chosen === id
+  const roleOf = (x: Seat) => roles.find((r) => r.id === whoOf(x))
+  const live = w.steps.filter((x) => x !== step && x.work !== null && !s.skipped.has(x))
+  if (fresh && !external) {
+    // 已经带了外部内容的只要能读；后面的人读不了，轮到时再停下选人。
     const gives = (from: string, to: string) => reach(from, (x) => givesTo(definition, x)).has(to)
-    const rest = w.steps.filter((x) => x !== step && x.work !== null)
-    if (!role.reads_external && rest.some((x) => gives(x.id, step.id) && reads(x)))
-      return '不能读外部内容，前面有能读的，接不了那边交的'
-    if (role.reads_external && rest.some((x) => gives(step.id, x.id) && blind(x)))
-      return '能读外部内容，后面的人不能读，接不了它交的'
+    const before = live.some(
+      (x) => gives(x.id, step.id) && x.seats.some((y) => roleOf(y)?.reads_external),
+    )
+    const after = live.some(
+      (x) => gives(step.id, x.id) && x.seats.some((y) => roleOf(y)?.reads_external === false),
+    )
+    // 两头都有的，换谁都对不上，不怪这一位：真带来外部内容时再停下选人。
+    if (before && !after && !role.reads_external)
+      return { why: '不能读外部内容，前面有能读的，接不了那边交的' }
+    if (after && !before && role.reads_external)
+      return { why: '能读外部内容，后面的人不能读，接不了它交的' }
   }
   const others = step.seats.filter((x) => x !== seat)
   if (work.separate && others.some((x) => x.handled.includes(id) || (fresh && on(x))))
-    return '已经经手过另一份，独立的几份不能是同一个 bot'
+    return { why: '已经经手过另一份，独立的几份不能是同一个 bot' }
 
   const stepsOf = (ids: readonly string[] | undefined) =>
-    (ids ?? []).flatMap((x) => w.byId.get(x) ?? [])
+    live.filter((x) => ids?.includes(x.id) === true)
   const goal = (x: Step) => `「${x.work?.goal ?? x.id}」`
+  const laterWith = (key: 'not_by' | 'other_model') =>
+    live.filter((x) => x.work?.[key]?.includes(step.id))
   for (const x of stepsOf(work.not_by))
     if (x.seats.some((y) => y.handled.includes(id) || (fresh && on(y))))
-      return `做过前面的${goal(x)}，不能自己核自己`
-  const laterWith = (key: 'not_by' | 'other_model') =>
-    fresh ? w.steps.filter((x) => x.work?.[key]?.includes(step.id)) : []
-  for (const x of laterWith('not_by'))
-    if (x.seats.some(on)) return `后面要做${goal(x)}，不能自己核自己`
+      return { why: `做过前面的${goal(x)}，不能自己核自己` }
+  if (fresh)
+    for (const x of laterWith('not_by'))
+      if (x.seats.some(on)) return { why: `后面要做${goal(x)}，不能自己核自己` }
 
-  // 交了的按当时登记的比，还没交的按现在登记的比。
-  const modelNow = (who: string) => roles.find((r) => r.id === who)?.model
-  const modelOf = (x: Seat) => (x.submission ? x.submission.model?.registered : modelNow(x.who))
   const apart = step.place?.different_models === true
   if (!apart && !work.other_model && laterWith('other_model').length === 0) return null
-  if (!role.model) return '还没填用的是什么模型'
+  // 提问和报失败不核：要靠提问请使用者补填。
+  if (!role.model) return act === 'ask' ? null : own('还没填用的是什么模型')
+  // 交了的按当时登记的比，还没交的按现在登记的比。
+  const modelOf = (x: Seat) => (x.submission ? x.submission.model?.registered : roleOf(x)?.model)
   const same = (x: Seat) => {
     const used = modelOf(x)
     return used !== undefined && sameModel(used, role.model as string)
   }
   if (apart) {
     // 交的时候只和已经交了的比：两份都在做，先交的算数。
-    const rivals = others.filter((x) => x.submission || (act !== 'continue' && !missed(x)))
-    if (rivals.some(same)) return '和同时做的另一份用的是同一个模型'
+    const pending = act === 'take' || act === 'assign' || act === 'start'
+    const rivals = others.filter((x) => x.submission || (pending && !gone(x)))
+    if (rivals.some(same)) return { why: '和同时做的另一份用的是同一个模型' }
   }
   for (const x of stepsOf(work.other_model))
-    for (const y of x.seats.filter((z) => !missed(z))) {
+    for (const y of x.seats.filter((z) => !gone(z))) {
       const used = modelOf(y)
-      if (used === undefined) return `没法和${goal(x)}核对：那一份没有登记用的是什么模型`
+      if (used === undefined) return { why: `没法和${goal(x)}核对：那一份没有登记用的是什么模型` }
       if (same(y))
-        return y.submission
-          ? `和前面的${goal(x)}用的是同一个模型：那一份是用 ${used} 登记时交的`
-          : `和前面的${goal(x)}用的是同一个模型`
+        return {
+          why: y.submission
+            ? `和前面的${goal(x)}用的是同一个模型：那一份是用 ${used} 登记时交的`
+            : `和前面的${goal(x)}用的是同一个模型`,
+        }
     }
-  for (const x of laterWith('other_model'))
-    if (x.seats.some((y) => same({ ...y, submission: null })))
-      return `和后面的${goal(x)}用的是同一个模型`
+  if (fresh)
+    for (const x of laterWith('other_model'))
+      if (x.seats.some((y) => same({ ...y, submission: null })))
+        return { why: `和后面的${goal(x)}用的是同一个模型` }
   return null
 }
 
@@ -605,6 +637,7 @@ export const readRun: ReadRun = (run, now) => {
         ...(reading ? upstream(step) : { inputs: [], missing: [] }),
         seats: step.seats.map((x) => seatOf(step, x)),
         backs: step.backs,
+        as_is: step.accepted,
       }
     }),
     pauses: s.pauses,
@@ -665,6 +698,14 @@ export const nextMoves: NextMoves = (run, now) => {
   return moves
 }
 
+/** 对 bot 说的：别的步骤、别的稿子、别人的模型、同时在做的另一份，一样也不提。 */
+function botWords(why: Unfit, role: FlowRole, act: Act): string {
+  if (why.own === undefined) return `${role.id} 现在不符合这一份对人选的要求，做不了。请使用者处理`
+  if (act === 'continue' && !role.model)
+    return `${role.id} 还没有登记用的是什么模型，登记了才能收。请用 question 请使用者补填，填好以后原样再交一次`
+  return `${role.id} ${why.own}。请使用者处理`
+}
+
 export const seatUnfit: SeatUnfit = (run, now, { step: id, seat: n, role, act, reported }) => {
   const s = look(run, now)
   const { walk: w } = s
@@ -674,9 +715,15 @@ export const seatUnfit: SeatUnfit = (run, now, { step: id, seat: n, role, act, r
     return { code: 'flow_person_unfit', message: '这次运行里没有这一份' }
   const fresh = act === 'assign' && (role.id !== seat.who || seat.state === 'failed')
   const why = unfit(s, step, seat, role, fresh ? 'take' : act)
-  // 指派是使用者在选，写显示名；领取和上报是给 bot 看的，写标识。
-  const name = act === 'assign' ? flowPersonName(run.roles, role.id) : role.id
-  if (why !== null) return { code: 'flow_person_unfit', message: `${name} ${why}` }
+  if (why !== null)
+    return {
+      code: 'flow_person_unfit',
+      // 指派是使用者在选，写显示名和详细原因；领取和上报是给 bot 看的，只说他自己的。
+      message:
+        act === 'assign'
+          ? `${flowPersonName(run.roles, role.id)} ${why.why}`
+          : botWords(why, role, act),
+    }
   if (reported !== undefined && role.model && !sameModel(reported, role.model))
     return {
       code: 'model_mismatch',
@@ -722,7 +769,7 @@ export const decisionProblem: DecisionProblem = (run, now, d) => {
   if (role === undefined) return `${name} 不在了，换一个`
   if (role.id === seat.who) return `现在就是 ${name}，换一个别的`
   const why = unfit(s, step, seat, role, 'take')
-  return why === null ? null : `${name} ${why}`
+  return why === null ? null : `${name} ${why.why}`
 }
 
 /** 只有写了最少几份、少了这一份还够的，才能不要。 */

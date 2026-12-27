@@ -21,7 +21,8 @@ export const stepDeliverable: StepDeliverable = (flowId, step) => {
     .filter((key) => !giveOptional(key))
     .map(giveName)
   const spec: DeliverableSpec = withDeliverableDefaults({
-    title: fitGraphemes(step.goal.trim(), (s) => s.length <= DELIVERABLE_TITLE_MAX).text,
+    // 第一个字就叠得放不下时一个字也留不下，用步骤标识。
+    title: fitGraphemes(step.goal.trim(), (s) => s.length <= DELIVERABLE_TITLE_MAX).text || step.id,
     description: '',
     fields: Object.entries(step.gives).map(([key, give]) => field(key, give)),
     checks: [{ checker: 'required_fields', params: { fields: required } }],

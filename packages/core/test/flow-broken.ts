@@ -92,25 +92,25 @@ const BREAKS: Break[] = [
     to: '',
   },
   {
-    rule: '独立的几份同一个人经手',
+    rule: '指给了不合适的人',
     what: '不查经手过另一份',
     from: 'if (work.separate && others',
     to: 'if (!work.separate && others',
   },
   {
-    rule: '自己核自己',
+    rule: '指给了不合适的人',
     what: '不查做过前面那一步',
     from: 'for (const x of stepsOf(work.not_by))',
     to: 'for (const x of stepsOf([]))',
   },
   {
-    rule: '同一个模型',
+    rule: '指给了不合适的人',
     what: '不查和前面那一步的模型',
-    from: 'if (same(y))\n        return y.submission',
-    to: 'if (false as boolean)\n        return y.submission',
+    from: 'if (same(y))\n        return {',
+    to: 'if (false as boolean)\n        return {',
   },
   {
-    rule: '同一个模型',
+    rule: '指给了不合适的人',
     what: '不查同时做的几份的模型',
     from: 'if (rivals.some(same))',
     to: 'if (rivals.every(() => false) && rivals.length > 99)',
@@ -131,7 +131,7 @@ const BREAKS: Break[] = [
   {
     rule: '给了读不了外部内容的人',
     what: '不查这一份带没带外部内容',
-    from: 'if (!role.reads_external && hasExternal(w, step, seat)) return',
+    from: 'if (!role.reads_external && external) return',
     to: 'if (!role.reads_external && w.steps.length > 99) return',
   },
   {
@@ -152,10 +152,78 @@ const BREAKS: Break[] = [
     from: 'if (w.ended !== null || w.stop || s.pauses.length > 0)',
     to: 'if (w.ended !== null || w.stop)',
   },
+  {
+    rule: '指给了不合适的人',
+    what: '选候补时不看这一批刚选了谁：同一个人顶两份',
+    from: 'const whoOf = (x: Seat) => s.backup.get(x) ?? x.who',
+    to: 'const whoOf = (x: Seat) => x.who',
+  },
+  {
+    rule: '同一个模型',
+    what: '做到一半把登记改成一样，交的时候不查已经交了的那份',
+    from: '(x) => x.submission || (pending && !gone(x))',
+    to: '(x) => pending && !gone(x)',
+  },
+  {
+    rule: '指给了不合适的人',
+    what: '不查在不在项目里',
+    from: "if (!role.workspaces.includes(workspace)) return own('不能进这个项目')",
+    to: '',
+  },
+  {
+    rule: '没登记模型就收了稿',
+    what: '没登记模型的照收',
+    from: "if (!role.model) return act === 'ask' ? null : own('还没填用的是什么模型')",
+    to: 'if (!role.model) return null',
+  },
+  {
+    rule: '停因没有能解除它的动作',
+    what: '已经带了外部内容，还因为后面的人不能读而拦',
+    from: 'if (fresh && !external) {',
+    to: 'if (fresh) {',
+  },
+  {
+    rule: '停因没有能解除它的动作',
+    what: '前面有能读的、后面有不能读的，两头一起拦',
+    from: 'if (before && !after && !role.reads_external)',
+    to: 'if (before && !role.reads_external)',
+  },
+  {
+    rule: '都配合也走不完',
+    what: '跳过的步骤也拿来核模型',
+    from: 'x.work !== null && !s.skipped.has(x))',
+    to: 'x.work !== null)',
+  },
+  {
+    rule: '给 bot 的话带出别处的事',
+    what: '对 bot 说了给使用者看的详细原因',
+    from: '现在不符合这一份对人选的要求，做不了。请使用者处理`',
+    to: '` + why.why',
+  },
+  {
+    rule: '没走完就结束',
+    what: '说了就用这一版，看它结论的下一步仍按要改算',
+    from: 'if (key === field) return value !== fix',
+    to: '',
+  },
+  {
+    rule: '点来点去解不开',
+    what: '给一格选好人，旁边选好的又变回原来那位',
+    from: "if (decision.op === 'swap' && seat.state === 'waiting') assign(seat, decision.to)",
+    to: "if (decision.op === 'swap' && seat.state === 'waiting') {\n    for (const x of step.seats) if (x.state === 'waiting') x.who = x.tried[0] as string\n    assign(seat, decision.to)\n  }",
+  },
 ]
-/** 上面那条"记在自己身上"还要改用的地方。 */
+/** 有几条要改两处才算弄坏。 */
 const ALSO: Record<string, [from: string, to: string]> = {
   '记在算法自己身上，不从事实里算': ['deadline: w.deadline,', 'deadline: w.deadline + calls++,'],
+  '已经带了外部内容，还因为后面的人不能读而拦': [
+    'if (after && !before && role.reads_external)',
+    'if (after && role.reads_external)',
+  ],
+  '前面有能读的、后面有不能读的，两头一起拦': [
+    'if (after && !before && role.reads_external)',
+    'if (after && role.reads_external)',
+  ],
 }
 
 const SRC = new URL('../src/flows/', import.meta.url)
@@ -187,7 +255,7 @@ async function broken(b: Break): Promise<Algo> {
 
 /** 从固定的种子起找，找到这一条报错为止。别的条先报错的不算，接着找。 */
 function find(rule: Rule, algo: Algo): Failure | null {
-  for (let seed = 1; seed <= 400; seed++) {
+  for (let seed = 1; seed <= 1200; seed++) {
     const failure = tryBroken(seed, algo, false)
     if (failure?.rule === rule) return failure
   }
