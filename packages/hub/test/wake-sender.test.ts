@@ -120,7 +120,7 @@ function make(
   let clock = Date.parse('2026-12-21T10:00:00.000Z')
   return createWakeSender({
     readWake: async (role) => commandFor(role),
-    recheck: () => true,
+    due: (_role, offered) => [...offered],
     secret: () => null,
     transport: t.transport,
     now: () => {
@@ -182,9 +182,9 @@ describe('同一角色同一时间只发一条（3A.3）', () => {
     const t = controlledTransport()
     const seen: WakeTrigger[] = []
     const s = make(t, {
-      recheck: (_role, trigger) => {
-        seen.push(trigger)
-        return true
+      due: (_role, offered) => {
+        seen.push(...offered)
+        return [...offered]
       },
     })
     s.enqueue('aa', queued(1))
@@ -203,8 +203,8 @@ describe('同一角色同一时间只发一条（3A.3）', () => {
     const t = controlledTransport()
     const invalid = new Set<string>()
     const s = make(t, {
-      recheck: (_role, trigger) =>
-        !invalid.has(trigger.kind === 'held' ? trigger.claim_id : `seq${trigger.seq}`),
+      due: (_role, offered) =>
+        offered.filter((t) => !invalid.has(t.kind === 'held' ? t.claim_id : `seq${t.seq}`)),
     })
     s.enqueue('aa', queued(1))
     await t.started(1)
@@ -255,9 +255,9 @@ describe('同一角色同一时间只发一条（3A.3）', () => {
     let throwSend = true
     const s = createWakeSender({
       readWake: async (role) => commandFor(role),
-      recheck: (_r, trigger) => {
-        if (trigger.seq === 2) throw new Error('recheck')
-        return true
+      due: (_r, offered) => {
+        if (offered.some((t) => t.seq === 2)) throw new Error('due')
+        return [...offered]
       },
       secret: () => null,
       transport: {
@@ -381,7 +381,7 @@ describe('停止顺序（D11）', () => {
       }
       const s = createWakeSender({
         readWake: async (role) => wakes[role] ?? null,
-        recheck: () => true,
+        due: (_role, offered) => [...offered],
         secret: () => null,
         transport,
       })
@@ -473,7 +473,7 @@ describe('试发与自动发送共用占位（3A.3）', () => {
           method === 'url'
             ? { url: 'http://127.0.0.1:9/hook', pickup_minutes: 15 }
             : { command: ['/bin/poke'], pickup_minutes: 15 },
-        recheck: () => true,
+        due: (_role, offered) => [...offered],
         secret: () => null,
         transport: {
           url: (req) => {
@@ -503,7 +503,7 @@ describe('试发与自动发送共用占位（3A.3）', () => {
         role === 'ur'
           ? { url: 'http://127.0.0.1:9/hook', pickup_minutes: 15 }
           : { command: ['/bin/poke'], pickup_minutes: 15 },
-      recheck: () => true,
+      due: (_role, offered) => [...offered],
       secret: () => null,
       transport: {
         url: async () => 'timeout',

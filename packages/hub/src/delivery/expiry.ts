@@ -2,7 +2,7 @@ import { type ClaimView, ok, type Result, type TaskView } from '@raindown/core'
 import type { LedgerStore } from '../ledger/store.ts'
 import { createEvery } from '../scheduling/every.ts'
 import type { HubClock } from '../server/clock.ts'
-import { sweepPickupOverdue } from './pickup-overdue.ts'
+import { type StartsAt, sweepAwaitPickup, sweepPickupOverdue } from './pickup-overdue.ts'
 
 /**
  * 角色领取的截止时间与到期（add-role-claims D10）。
@@ -68,15 +68,25 @@ export function sweepExpiredClaims(
 
 /**
  * 启动到期清扫：立即扫一次，之后每 30 秒一次。返回停止函数。
- * 同一次清扫里接着检查没人来领（add-bot-access D13），再做配置核对（add-observations-and-triage D8）。各项各自独立：一项抛出的非业务异常照常报告，
+ * 先看名额有没有空出；同一次清扫里接着检查没人来领（add-bot-access D13）、没来取（add-bot-connect D16），再做配置核对（add-observations-and-triage D8）。各项各自独立：一项抛出的非业务异常照常报告，
  * 不挡另一项，之后的清扫照常调度。
  */
 export function startClaimExpiry(o: {
-  ledger: Pick<LedgerStore, 'append' | 'listTasks' | 'pickupOverdueCandidates' | 'withTaskSnapshot'>
+  ledger: Pick<
+    LedgerStore,
+    | 'append'
+    | 'listTasks'
+    | 'pickupOverdueCandidates'
+    | 'awaitPickupCandidates'
+    | 'taskRound'
+    | 'withTaskSnapshot'
+  >
   clock: Pick<HubClock, 'now' | 'setTimeout'>
   logger?: { warn(message: string, detail?: unknown): void }
   /** 没人来领的检查；缺省为 `sweepPickupOverdue`（测试注入以计数或制造异常）。 */
   pickupOverdue?: typeof sweepPickupOverdue
+  /** 名额（add-bot-connect D16）：清扫前重看一遍，时限从名额空出时算起。不给就只按"有活了"的时间算。 */
+  slots?: { refreshSlots(): void; startsAt: StartsAt } | undefined
   /**
    * 配置核对（add-observations-and-triage D8）：同步读数据源与角色文件，定时设置变了才重新登记内部规则。
    * 调度器在清扫启动之后才建好，所以传函数，调用时再取。
@@ -86,7 +96,9 @@ export function startClaimExpiry(o: {
   const pickup = o.pickupOverdue ?? sweepPickupOverdue
   const steps: [string, () => unknown][] = [
     ['领取到期检查', () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger)],
-    ['没人来领的检查', () => pickup(o.ledger, o.logger)],
+    ...(o.slots ? [['名额核对', o.slots.refreshSlots] as [string, () => unknown]] : []),
+    ['没人来领的检查', () => pickup(o.ledger, o.logger, o.slots?.startsAt)],
+    ['没来取的检查', () => sweepAwaitPickup(o.ledger, o.logger, o.slots?.startsAt)],
     ...(o.configSync ? [['配置核对', o.configSync] as [string, () => unknown]] : []),
   ]
   const sweep = () => {

@@ -47,7 +47,7 @@ export type WakeTestResult =
       result: string
       duration_ms: number
       secret_reason?: 'missing' | 'invalid'
-      secret_ref?: 'url' | 'authorization'
+      secret_ref?: 'url' | 'authorization' | 'headers'
       url_stored?: boolean
     }
   | { status: 'busy' }

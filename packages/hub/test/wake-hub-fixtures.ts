@@ -134,6 +134,8 @@ export interface WakeRoleSpec {
   /** 叫醒方式；不给就是自己来。 */
   wake?: Record<string, unknown>
   workspaces?: string[]
+  /** 同时最多做几张；不给就是 20：多数用例连着派好几张，测的不是名额。 */
+  max_active?: number
   /** 能读外部内容（角色文件与签发记录一致地写上）。 */
   reads_external?: boolean
 }
@@ -174,6 +176,7 @@ export async function startWakeHub(
       kind: r.kind ?? 'automated',
       workspaces: r.workspaces ?? [WS],
       can: r.can ?? [],
+      max_active: r.max_active ?? 20,
       ...(r.wake ? { wake: r.wake } : {}),
       ...(r.reads_external ? { reads_external: true } : {}),
     })
@@ -289,6 +292,7 @@ export function setWake(
     kind: role.kind ?? 'automated',
     workspaces: role.workspaces ?? [WS],
     can: role.can ?? [],
+    max_active: role.max_active ?? 20,
     ...(wake ? { wake } : {}),
   })
 }

@@ -26,12 +26,12 @@ const client = (ctx: OpContext) => new HubClient(ctx)
 const taskSummary = (task: TaskView) =>
   `${task.id} — ${taskStatusText(task)}\n目标：${task.contract.goal}\n项目：${task.workspace}`
 
-/** 阶段的补充说明（例如"通知后没人来领"），没有时为空。 */
-const stageNoteSuffix = (task: {
-  status: TaskView['status']
-  stage?: TaskStage | null | undefined
-}) => {
-  const note = taskStageNote(task, task.stage)
+/** 阶段的补充说明（例如"通知后没人来领""等它来取"），没有时为空。 */
+const stageNoteSuffix = (
+  task: Pick<TaskView, 'status' | 'claim'> & { stage?: TaskStage | null | undefined },
+  events: ShowTaskData['events'] = [],
+) => {
+  const note = taskStageNote(task, task.stage, events)
   return note === null ? '' : `（${note}）`
 }
 
@@ -124,7 +124,7 @@ export const taskShowOp = defineOperation({
     const { task, events, replies, delivery } = data
     return [
       taskSummary(task),
-      `阶段：${task.stage ? TASK_STAGE_LABELS[task.stage] : '—'}${stageNoteSuffix(task)}`,
+      `阶段：${task.stage ? TASK_STAGE_LABELS[task.stage] : '—'}${stageNoteSuffix(task, events)}`,
       `合同：${JSON.stringify(task.contract, null, 2)}`,
       `授权依据：${task.mandate ? JSON.stringify(task.mandate, null, 2) : task.contract.trial ? '不适用（试单任务由 Raindown 自动建立）' : '未记录（旧任务）'}`,
       ...(task.blocked ? [`卡住原因：${task.blocked.message}`, ...replyHint(task, events)] : []),

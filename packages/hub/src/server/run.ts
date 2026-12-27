@@ -382,6 +382,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ledger,
         dataHome: options.home,
         now: () => clock.now(),
+        setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
+        logger,
         secret: (path) => {
           const r = secrets.resolve(`secret://${path}`)
           return r.missing.length === 0 ? r.value : null
@@ -451,7 +453,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
       const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
-      const principals = createPrincipalService({
+      const roleService = createPrincipalService({
         home: options.home,
         tokens,
         ledger,
@@ -460,9 +462,26 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         // 角色文件变了，定时规则立即核对（调度器还没建好时由启动时的那次核对补上）。
         onWritten: () => {
           configSync?.sync()
+          // 调高上限也算名额从满变成有空（add-bot-connect D16）。
+          wake?.refreshSlots()
         },
         onRemoved: (id) => logins.roleRemoved(id),
       })
+      // 角色文件里新写了密钥引用：先重新加载密钥库再保存（add-bot-connect D15），刚存的新值马上能用，不等文件监听。
+      const loadSecretsFor = async (req: object) => {
+        if (JSON.stringify(req).includes('secret://')) await secrets.reload()
+      }
+      const principals: typeof roleService = {
+        ...roleService,
+        add: async (req) => {
+          await loadSecretsFor(req)
+          return roleService.add(req)
+        },
+        edit: async (id, req) => {
+          await loadSecretsFor(req)
+          return roleService.edit(id, req)
+        },
+      }
       // 自动化规则（第 4 节）：首次签发的事实取自角色服务，凭据取自登记表，写账本与开任务都在中枢。
       automation = createAutomation({
         stopping: () => stopping,
@@ -794,14 +813,17 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       )
       if (!marker.ok) return marker
       // 启动完成后立即检查一次角色领取是否到期（补上停机期间到期的），之后每 30 秒一次。
-      // 同一次清扫里接着检查没人来领（add-bot-access D13）。
+      // 同一次清扫里接着检查没人来领、没来取（add-bot-access D13、add-bot-connect D16）。
       stopClaimExpiry = startClaimExpiry({
         ledger,
         clock,
         logger,
         ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
+        slots: wake,
         configSync: () => configSync?.sync(),
       })
+      // 到期和没来取扫过之后，再给每个角色看一遍：停机期间没叫成的在这里补上（add-bot-connect D16）。
+      wake?.review()
       scheduler = createScheduler({
         ledger,
         clock,

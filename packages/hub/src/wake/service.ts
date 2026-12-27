@@ -4,8 +4,9 @@
  * - 只在提交之后收到事件（账本的订阅本来就在提交之后通知）；重建只通知 `hub.rebuilt`，不触发叫醒。
  * - 回调里只算叫醒谁、把触发放进发送器（同步，不等发送）；需要看角色文件的三种持有触发
  *   （转手、本人回答、本人退回）先异步读这几个角色的文件，再按同一个纯函数算一次。
- * - 补发前的重核接上账本与可见性（同步）：入队触发在写事务快照里核对任务仍待领、最近一次入队仍是这条；
- *   持有触发核对这条领取仍有效、持有人仍是该角色。两种都要这一轮刚读的角色文件看得见任务。
+ * - 每次发之前同步算该为哪几轮叫（add-bot-connect D16）：在等它的、使用者或自动化安排给它的、还没叫过、也没
+ *   提醒过使用者的，按该给它的次序取到空名额那么多；叫过的记进 `state/wake-state.json`，重启后不再叫。
+ * - 没有新事也会再看一遍：名额从满变成有空 60 秒后仍有空，以及中枢启动后。
  * - 停止（D11）：先停订阅、不再放新的触发，再交给发送器丢弃待发、取消在途地址请求、整组结束在途命令；
  *   之后才由中枢关账本。
  *
@@ -16,21 +17,41 @@ import {
   type LedgerEvent,
   loadPrincipal,
   type Principal,
+  parseRoleActor,
   type Result,
+  readPrincipalSync,
   roleActor,
+  type TaskView,
+  taskAssignee,
   visibilityOfTask,
   WAKE_TRIGGER_EVENTS,
   type WakeConfig,
   type WakeRole,
   type WakeTrigger,
   wakeTargets,
+  workspaceRefsSync,
 } from '@raindown/core'
-import type { LedgerStore } from '../ledger/store.ts'
+import { createDeliveryQueue, type DeliveryQueue } from '../delivery/queue.ts'
+import type { LedgerStore, RoundEvent } from '../ledger/store.ts'
+import { type HubClock, systemClock } from '../server/clock.ts'
 import { createWakeSender, type WakeSender, type WakeSenderOptions } from './sender.ts'
+import { createWakeState, wakeStatePath } from './state.ts'
+
+/** 名额空出后隔多久再看一遍：做完的会话通常会接着领。 */
+export const WAKE_REVIEW_DELAY_MS = 60_000
 
 export type WakeLedger = Pick<
   LedgerStore,
-  'subscribe' | 'getTask' | 'activeClaim' | 'withTaskSnapshot'
+  | 'subscribe'
+  | 'getTask'
+  | 'activeClaim'
+  | 'listTasks'
+  | 'taskRound'
+  | 'taskClaims'
+  | 'taskObservation'
+  | 'reviewOf'
+  | 'pickupOverdueRounds'
+  | 'eventsAfter'
 >
 
 export interface WakeServiceOptions
@@ -45,17 +66,49 @@ export interface WakeServiceOptions
   secret(path: string): string | null
   /** 读角色文件；缺省现读 `config/principals/<标识>.yaml`。测试注入以计数或制造失败。 */
   principals?: (id: string) => Promise<Result<Principal>>
+  /** 补发与空位复查的定时；缺省用系统定时器。 */
+  setTimeout?: HubClock['setTimeout']
+  logger?: { warn(message: string, detail?: unknown): void }
 }
 
 export interface WakeService {
   readonly sender: WakeSender
   /** 开始订阅账本提交。重复调用无效。 */
   start(): void
+  /** 中枢启动、扫过到期和没来取之后：给每个有事在等的角色看一遍。 */
+  review(): void
+  /** 角色文件改了，或定时清扫之前：重新看每个角色的名额有没有从满变成有空（调高上限也算）。 */
+  refreshSlots(): void
+  /**
+   * 没来领、没来取从什么时候算起（毫秒）："有活了"和名额空出两者较晚的一刻；此刻满着返回 null（先不算）。
+   * 角色已删或读不出时不看名额。
+   */
+  startsAt(role: string, since: string): number | null
   /** 停止（D11 的 ①–④）：停订阅，丢弃待发，取消在途地址请求，整组结束在途命令。只做一次。 */
   stop(): Promise<void>
 }
 
 const TRIGGER_TYPES = new Set<string>(WAKE_TRIGGER_EVENTS)
+
+/**
+ * 这一轮是不是使用者或自动化安排给这个角色的（add-bot-connect D16）。看这一轮的来源，不看角色当时登没登记通知：
+ * 先指派、之后才登记的也算；角色自己建的、没指派给它的都不算。
+ */
+function arrangedFor(role: string, task: TaskView, round: RoundEvent): boolean {
+  const p = round.payload
+  if ('await_pickup' in p && p.await_pickup !== undefined) return p.await_pickup.role === role
+  if (task.contract.trial?.part === 'decoy' || taskAssignee(task) !== role) return false
+  const by =
+    round.type === 'task.created' ? (round.payload.mandate?.created_by ?? round.actor) : round.actor
+  return by === 'user' || by === 'hub'
+}
+
+const triggerOf = (task: TaskView, round: RoundEvent): WakeTrigger => {
+  const at = { seq: round.seq, task_id: task.id }
+  return task.claim === null
+    ? { kind: 'queued', event: round.type as 'task.created', ...at }
+    : { kind: 'held', event: round.type as 'task.returned', claim_id: task.claim.claim_id, ...at }
+}
 
 export function createWakeService(o: WakeServiceOptions): WakeService {
   const { ledger } = o
@@ -63,6 +116,16 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
   let unsubscribe: (() => void) | null = null
   let stopped = false
   let stopping: Promise<void> | null = null
+  const now = o.now ?? Date.now
+  const setTimer = o.setTimeout ?? systemClock.setTimeout
+  const state = createWakeState({ path: wakeStatePath(o.dataHome), ledger, logger: o.logger })
+  const queue: DeliveryQueue = createDeliveryQueue({
+    ledger,
+    principal(id) {
+      const read = readPrincipalSync(o.dataHome, id, workspaceRefsSync(o.dataHome))
+      return read.state === 'ok' ? read.principal : null
+    },
+  })
 
   const loadRole = async (id: string): Promise<Principal | null> => {
     try {
@@ -83,30 +146,90 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     return principal?.wake ?? null
   }
 
-  const recheck = (role: string, t: WakeTrigger): boolean => {
-    const principal = lastRead.get(role)
-    if (!principal) return false
-    if (t.kind === 'queued') {
-      // 只读的写事务快照：同一个事务里取任务状态与最近一次入队，不写任何事件。
-      const r = ledger.withTaskSnapshot(t.task_id, (snap) => ({
-        ok: true as const,
-        data:
-          snap.task !== null &&
-          snap.task.status === 'queued' &&
-          snap.last_queued?.seq === t.seq &&
-          canSeeTask(principal, visibilityOfTask(snap.task)),
-      }))
-      return r.ok && r.data
-    }
+  /**
+   * 不算"一轮"的回答、转手（试单里的提问被回答等，事件上没有 `await_pickup`）：只跟着那条事件叫一次，
+   * 领取仍有效、持有人仍是该角色、看得见才发。
+   */
+  const stillHeld = (role: string, principal: Principal, t: WakeTrigger): boolean => {
+    if (t.kind !== 'held' || ledger.taskRound(t.task_id) !== null) return false
+    const event = ledger.eventsAfter(t.seq - 1, {}, 1)[0]
+    if (event === undefined || 'await_pickup' in event.payload) return false
     const claim = ledger.activeClaim(t.task_id)
     if (!claim || claim.claim_id !== t.claim_id || claim.claimant !== roleActor(role)) return false
     const task = ledger.getTask(t.task_id)
-    return task ? canSeeTask(principal, visibilityOfTask(task)) : false
+    return task !== null && canSeeTask(principal, visibilityOfTask(task))
+  }
+
+  const due = (role: string, offered: readonly WakeTrigger[]): WakeTrigger[] => {
+    const principal = lastRead.get(role)
+    if (!principal) return []
+    const { used, max } = queue.slots(role)
+    let free = max === null ? 0 : max - used
+    const rounds = queue.waiting(role).flatMap((item): WakeTrigger[] => {
+      const task = ledger.getTask(item.task_id)
+      const round = ledger.taskRound(item.task_id)
+      if (task === null || round === null || state.called(round.seq)) return []
+      // 已经提醒过使用者的，由他决定，不再叫。
+      if (ledger.pickupOverdueRounds(task.id).length > 0) return []
+      if (!arrangedFor(role, task, round)) return []
+      // 试单不占名额。
+      if (item.kind !== 'trial' && free-- <= 0) return []
+      return [triggerOf(task, round)]
+    })
+    return [...rounds, ...offered.filter((t) => stillHeld(role, principal, t))]
+  }
+
+  // ---------- 名额 ----------
+
+  /** 名额空出后等着再看一遍的定时，每个角色一个。 */
+  const reviews = new Map<string, () => void>()
+  const cancelReview = (role: string) => {
+    reviews.get(role)?.()
+    reviews.delete(role)
+  }
+  /** 角色此刻满没满；角色已删或读不出时为 null。 */
+  const isFull = (role: string): boolean | null => {
+    const { used, max } = queue.slots(role)
+    return max === null ? null : used >= max
+  }
+
+  /** 记下名额变满、从满变成有空；变成有空时排 60 秒后的复查。 */
+  const refreshRole = (role: string) => {
+    const full = isFull(role)
+    if (full === null) return
+    if (full) {
+      cancelReview(role)
+      if (state.openedAt(role) !== null) state.setOpen(role, null)
+      return
+    }
+    if (state.openedAt(role) !== null) return
+    state.setOpen(role, now())
+    cancelReview(role)
+    reviews.set(
+      role,
+      setTimer(() => {
+        reviews.delete(role)
+        if (!stopped && isFull(role) === false) sender.review(role)
+      }, WAKE_REVIEW_DELAY_MS),
+    )
+  }
+
+  const refreshSlots = () => {
+    if (stopped) return
+    const roles = new Set(state.roles())
+    for (const task of ledger.listTasks({ status: 'running', limit: -1 })) {
+      const role = task.claim === null ? null : parseRoleActor(task.claim.claimant)
+      if (role !== null) roles.add(role)
+    }
+    for (const role of roles) refreshRole(role)
   }
 
   const sender = createWakeSender({
     readWake,
-    recheck,
+    due,
+    mark: (triggers) => state.mark(triggers.map((t) => t.seq)),
+    unmark: (triggers) => state.unmark(triggers.map((t) => t.seq)),
+    setTimeout: setTimer,
     secret: (path) => o.secret(path),
     ...(o.home === undefined ? {} : { home: o.home }),
     ...(o.env === undefined ? {} : { env: o.env }),
@@ -118,7 +241,12 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
   })
 
   const onEvent = (event: LedgerEvent) => {
-    if (stopped || !TRIGGER_TYPES.has(event.type) || event.task_id === undefined) return
+    if (stopped || event.task_id === undefined) return
+    for (const claimant of new Set(ledger.taskClaims(event.task_id).map((c) => c.claimant))) {
+      const role = parseRoleActor(claimant)
+      if (role !== null) refreshRole(role)
+    }
+    if (!TRIGGER_TYPES.has(event.type)) return
     const task = ledger.getTask(event.task_id)
     if (!task) return
     const claim = ledger.activeClaim(task.id)
@@ -149,7 +277,25 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     sender,
     start() {
       if (unsubscribe || stopped) return
+      refreshSlots()
       unsubscribe = ledger.subscribe(onEvent)
+    },
+    review() {
+      const roles = new Set<string>()
+      for (const task of ledger.listTasks({ open_only: true, limit: -1 })) {
+        const round = ledger.taskRound(task.id)
+        if (round === null) continue
+        const role = task.claim === null ? taskAssignee(task) : parseRoleActor(task.claim.claimant)
+        if (role !== null) roles.add(role)
+      }
+      for (const role of roles) sender.review(role)
+    },
+    refreshSlots,
+    startsAt(role, since) {
+      const at = Date.parse(since)
+      const full = isFull(role)
+      if (full === null) return at
+      return full ? null : Math.max(at, state.openedAt(role) ?? at)
     },
     stop() {
       stopping ??= (async () => {
@@ -157,6 +303,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
         stopped = true
         unsubscribe?.()
         unsubscribe = null
+        for (const role of [...reviews.keys()]) cancelReview(role)
         await sender.stop()
       })()
       return stopping

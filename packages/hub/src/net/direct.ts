@@ -26,6 +26,11 @@ export interface DirectRequest<T> {
   lookup?: LookupFunction
   /** 中枢停止时取消在途请求。 */
   signal?: AbortSignal | undefined
+  /**
+   * 请求整个交出去了（`ClientRequest` 触发 `finish`）时调用一次。没调用过就出错，说明对方一定没收到完整的请求；
+   * 调用过之后出错、超时，对方可能已经收下（add-bot-connect D16）。
+   */
+  sent?(): void
   /** 超时的结果（到时才算，调用方可以在里面量用时）。 */
   timeout(): T
   /** 被 `signal` 取消的结果。 */
@@ -81,6 +86,7 @@ export function directRequest<T>(req: DirectRequest<T>): Promise<T> {
     } catch (err) {
       return finish(req.error(err))
     }
+    outgoing.once('finish', () => req.sent?.())
     outgoing.on('error', (err) => finish(req.error(err)))
     outgoing.end(req.body)
   })

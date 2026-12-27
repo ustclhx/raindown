@@ -1,4 +1,9 @@
-import { agreedOnPlatform, type PlatformSignOffStatus, type TaskStage } from '@raindown/core'
+import {
+  agreedOnPlatform,
+  PICKUP_OVERDUE_STAGE_NOTE,
+  type PlatformSignOffStatus,
+  type TaskStage,
+} from '@raindown/core'
 
 /** 等你的一条要你做什么：`reason` 写在右边，`go` 是按钮上的字。 */
 export interface WaitingAsk {
@@ -9,7 +14,7 @@ export interface WaitingAsk {
 /** 算这句话要用到的几项；看板的卡片（`BoardCard`）直接能传。 */
 export interface WaitingFacts {
   stage: TaskStage | null
-  /** 通知后没人来领时有。 */
+  /** 阶段的补充说明（core 的 taskStageNote）：没人来领、没来取时有。 */
   note: string | null
   /** 卡住的原因；没卡住为 null。 */
   blocked_reason: string | null
@@ -34,7 +39,11 @@ export function waitingAsk(card: WaitingFacts): WaitingAsk {
         ? { reason: '在问你', go: '去回答' }
         : { reason: '卡住了', go: '去处理' }
     case 'waiting-human-reassign':
-      return { reason: card.note === null ? '领取到期了' : '没人来领', go: '去安排' }
+      if (card.note === null) return { reason: '领取到期了', go: '去安排' }
+      return {
+        reason: card.note === PICKUP_OVERDUE_STAGE_NOTE ? '没人来领' : card.note,
+        go: '去安排',
+      }
     default:
       return { reason: '卡住了', go: '去处理' }
   }

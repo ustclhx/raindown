@@ -35,7 +35,7 @@ if (isBun) {
       ...(input.secret === null ? {} : { authorization: 'secret://bots/hook' }),
       pickup_minutes: 15,
     }),
-    recheck: () => true,
+    due: (_role, offered) => [...offered],
     secret: () => input.secret,
     httpTimeoutMs: input.timeoutMs,
   })

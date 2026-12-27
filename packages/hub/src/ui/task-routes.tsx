@@ -570,20 +570,25 @@ export function mountTaskPages(
             to: extra.handoff?.to ?? '',
           }
         : null
-    // 通知后没人来领（D13、D15）：这一轮的没人来领事件与它所指的入队事件上记下的角色、时长和起算时间。
-    const note = taskStageNote(task, stage)
+    // 通知后没人来领（D13、D15）、回答等之后没来取（add-bot-connect D16）：这一轮的提醒事件与它所指的那条事件上
+    // 记下的角色、时长和起算时间。
+    const note = taskStageNote(task, stage, events)
     let overdue: TaskPageModel['overdue'] = null
-    if (note !== null) {
+    if (note !== null && stage === 'waiting-human-reassign') {
       const marked = events.findLast((e) => e.type === 'task.pickup_overdue')
       const queuedSeq = marked?.type === 'task.pickup_overdue' ? marked.payload.queued_seq : null
       const queued = events.find((e) => e.seq === queuedSeq)
       const plan = queued ? wakePlanOf(queued) : null
-      if (marked && queued && plan) {
+      const wait =
+        queued && 'await_pickup' in queued.payload ? queued.payload.await_pickup : undefined
+      const minutes = plan?.pickup_minutes ?? wait?.minutes
+      if (marked?.type === 'task.pickup_overdue' && queued && minutes !== undefined) {
+        const { role } = marked.payload
         overdue = {
-          role: plan.role,
+          role,
           queued_at: queued.ts,
-          pickup_minutes: plan.pickup_minutes,
-          role_exists: ctx.exists(plan.role),
+          pickup_minutes: minutes,
+          role_exists: ctx.exists(role),
         }
       }
     }
