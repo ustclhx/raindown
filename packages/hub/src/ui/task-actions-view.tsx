@@ -383,7 +383,7 @@ const HandoffForm: FC<{ model: TaskPageModel; h: HandoffModel }> = ({ model, h }
           <Field
             id="f-handoff-to"
             label={`${verb}哪个角色`}
-            help="同一个角色接了几个工具时，它们共用这次领取；要隔开，请给它们各建一个角色。"
+            help="同一个角色开了几个会话时，后领的会接手，先领的那个就要停手；要分开干，请给它们各建一个角色。"
           >
             <Select
               name="to"

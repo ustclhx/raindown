@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ENDPOINTS, fillPath, ok, type Principal, raindownPaths } from '@raindown/core'
+import {
+  ENDPOINTS,
+  fillPath,
+  HEADERS,
+  ok,
+  type Principal,
+  ROLE_CLIENT_PROTOCOL,
+  raindownPaths,
+} from '@raindown/core'
 import { Hono } from 'hono'
 import { createHubApp, openTokenStore, type RunningHub, runHub } from '../src/index.ts'
 import { asMiddleware, endpointIndex, roleRouteDecision } from '../src/server/auth.ts'
@@ -61,6 +69,8 @@ async function start(o: { records?: Record<string, unknown>[] } = {}) {
       token?: string | null
       actor?: string
       expect?: string
+      /** 随预期角色一起带的约定版本；缺省同我们自己的客户端，`null` 不带。 */
+      protocol?: string | null
       method?: string
       body?: unknown
     } = {},
@@ -74,6 +84,9 @@ async function start(o: { records?: Record<string, unknown>[] } = {}) {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(opts.actor === undefined ? {} : { 'X-Raindown-Actor': opts.actor }),
         ...(opts.expect === undefined ? {} : { 'X-Raindown-Expect-Role': opts.expect }),
+        ...((opts.expect === undefined && opts.protocol === undefined) || opts.protocol === null
+          ? {}
+          : { [HEADERS.roleProtocol]: opts.protocol ?? ROLE_CLIENT_PROTOCOL }),
         'Content-Type': 'application/json',
       },
       ...(method === 'POST' ? { body: JSON.stringify(opts.body ?? {}) } : {}),
@@ -100,6 +113,60 @@ async function start(o: { records?: Record<string, unknown>[] } = {}) {
 const helper = roleSecret(1)
 const bot = roleSecret(2)
 const code = (r: Reply) => [r.status, r.body.error?.code]
+
+describe('中枢升级后还连着的旧会话（add-bot-connect）', () => {
+  const OUTDATED = 'Raindown 已经升级，这个会话连的还是旧程序。请重开这个会话再做一次；任务没有动过'
+
+  test('带预期角色、没带约定版本或版本不对：读和写都在处理之前拒绝，说清楚要重开，账本不变', async () => {
+    const { call, seq, newTask } = await start()
+    const id = await newTask()
+    const claimed = await call(`/v1/tasks/${id}/claim`, { token: bot, expect: 'bot', body: {} })
+    const claimId = (claimed.body.data as { claim: { claim_id: string } }).claim.claim_id
+    await newTask()
+    const before = await seq()
+    const requests: [string, unknown?][] = [
+      ['/v1/tasks'],
+      [`/v1/tasks/${id}`],
+      ['/v1/kb/search', { query: '周报' }],
+      ['/v1/tasks/claim-next', {}],
+      [`/v1/tasks/${id}/claim`, {}],
+      [
+        `/v1/tasks/${id}/report`,
+        { claim_id: claimId, status: 'failed', summary: '做不了', reason: '缺权限' },
+      ],
+    ]
+    for (const protocol of [null, '1', '']) {
+      for (const [path, body] of requests) {
+        const r = await call(path, { token: bot, expect: 'bot', protocol, body })
+        expect([path, r.status, r.body]).toEqual([
+          path,
+          409,
+          {
+            ok: false,
+            error: {
+              kind: 'failure',
+              code: 'client_outdated',
+              message: OUTDATED,
+              retryable: false,
+            },
+          },
+        ] as never)
+      }
+    }
+    expect(await seq()).toBe(before)
+  })
+
+  test('不带预期角色的直接调用不看版本；凭据不属于这个角色时仍先说角色不对', async () => {
+    const { call, newTask } = await start()
+    const id = await newTask()
+    expect((await call('/v1/tasks', { token: bot })).status).toBe(200)
+    expect((await call('/v1/tasks', { token: bot, protocol: '1' })).status).toBe(200)
+    expect((await call(`/v1/tasks/${id}/claim`, { token: bot, body: {} })).status).toBe(200)
+    expect(
+      (await call('/v1/tasks', { token: bot, expect: 'helper', protocol: null })).body.error?.code,
+    ).toBe('role_mismatch')
+  })
+})
 
 describe('角色凭据认证（D4）', () => {
   test('路径里的百分号编码写坏了：角色凭据得到明确的拒绝，不写事件', async () => {
@@ -290,7 +357,8 @@ describe('角色凭据默认拒绝（D4）', () => {
     }
     // 领取与上报：第 5 节放行看得到的任务——领取成功（账本加一条领取）；上报缺领取编号是用法错误，不写入。
     const claimed = await call(`/v1/tasks/${mine}/claim`, { token: bot, body: {} })
-    expect([claimed.status, claimed.body.data?.claimed]).toEqual([200, true])
+    expect(claimed.status).toBe(200)
+    expect(claimed.body.data?.claim).toMatchObject({ mine: true })
     expect(
       code(await call(`/v1/tasks/${mine}/report`, { token: bot, body: { status: 'ready' } })),
     ).toEqual([400, 'invalid_arguments'])

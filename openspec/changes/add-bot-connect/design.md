@@ -387,7 +387,9 @@ roleClaimData = z.union([
   { kind: 'none', reason: 'empty' | 'at_limit' | 'trial', held?: { task_id, claimed_at }[] },
 ])                                   // 带编号领取也返回 kind: 'task'；claim.claim_id 一直必填
 // 新错误码：claim_limit 409、awaiting_owner 409、
-//          connect_address_invalid 404、connect_request_gone 410
+//          connect_address_invalid 404、connect_request_gone 410、client_outdated 409
+// 本机会话（raindown mcp --role）每次请求多带 X-Raindown-Role-Protocol：照哪一版约定收发，和中枢的 ROLE_CLIENT_PROTOCOL
+// 逐字相同才处理。带了 X-Raindown-Expect-Role 却没带它或对不上，处理之前就回 client_outdated，读和写都一样。
 
 // packages/hub/src/connect/types.ts
 interface ConnectService {

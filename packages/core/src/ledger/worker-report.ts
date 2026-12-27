@@ -131,7 +131,8 @@ const deliveryReportShape = {
   fields: deliveryFields.optional(),
   knowledge: knowledgeReport.optional(),
   idempotency_key: z.string().min(1).max(SUBMISSION_IDEMPOTENCY_KEY_MAX).optional().meta({
-    description: '交结果的幂等键；同一领取下同键同内容返回原回执，同键不同内容报冲突',
+    description:
+      '重发号：交结果、提问、报卡住、报失败都可以带；同一领取下同号同内容返回原来的结果，同号换了内容或状态报冲突',
   }),
   missing: text.optional(),
   tried: text.optional(),
@@ -160,12 +161,12 @@ const DELIVERY_REPORT_FIELDS: Record<
 > = {
   progress: { allowed: [], required: [] },
   question: {
-    allowed: ['question', 'options', 'recommended'],
+    allowed: ['question', 'options', 'recommended', 'idempotency_key'],
     required: ['question', 'options', 'recommended'],
   },
   ready: { allowed: ['fields', 'knowledge', 'idempotency_key'], required: ['fields'] },
-  blocked: { allowed: ['missing', 'tried'], required: ['missing', 'tried'] },
-  failed: { allowed: ['reason'], required: ['reason'] },
+  blocked: { allowed: ['missing', 'tried', 'idempotency_key'], required: ['missing', 'tried'] },
+  failed: { allowed: ['reason', 'idempotency_key'], required: ['reason'] },
   // 不要求原因：解析通过后由中枢返回 report_status_unsupported，让上报者看到真正的原因。
   dropped: { allowed: ['reason'], required: [] },
 }
@@ -215,7 +216,7 @@ function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {
 
 /**
  * 交付任务上报的 HTTP 请求体（D6）：任务由路径指明，请求体不含 id。
- * 所有状态必须带领取编号；所有状态都不接受网址交付物；结果单字段与幂等键只给 ready。
+ * 所有状态必须带领取编号；所有状态都不接受网址交付物；结果单字段只给 ready，重发号四种上报通用（add-bot-connect D14）。
  */
 export const deliveryReportRequest = z
   .strictObject(deliveryReportShape)
@@ -263,25 +264,41 @@ export const roleReportInput = raindownReportInput.extend({
   knowledge: z.looseObject({}).optional(),
 })
 
+/** 交结果时顺带告诉角色还有没有活（add-bot-connect D13），它就能接着领；本人交的没有。 */
+const remaining = z
+  .number()
+  .int()
+  .nonnegative()
+  .optional()
+  .meta({ description: '还有几张能给你；本人交的没有这一项' })
+
 /**
  * 交付上报的成功响应（D6）：新提交带正整数序号与 `duplicate: false` 的回执；重复提交序号为空、
- * 回执 `duplicate: true`；提问、卡住、失败只有序号。三条分支都 strict，序号与重复标记不能互相矛盾。
+ * 回执 `duplicate: true`；提问、卡住、失败只有序号，用原来的重发号重发的是原序号加 `duplicate: true`。
+ * 三条分支都 strict，序号与重复标记不能互相矛盾。
  */
 export const deliveryReportData = z.union([
   z
     .strictObject({
       seq: z.number().int().positive(),
       submission: submissionReceipt.extend({ duplicate: z.literal(false) }),
+      remaining,
     })
     .meta({ description: '新的结果单已入账' }),
   z
     .strictObject({
       seq: z.null(),
       submission: submissionReceipt.extend({ duplicate: z.literal(true) }),
+      remaining,
     })
     .meta({ description: '重复提交：没有写事件，返回原来那份结果单的回执' }),
   z
-    .strictObject({ seq: z.number().int().positive() })
+    .strictObject({
+      seq: z.number().int().positive(),
+      duplicate: z.literal(true).optional().meta({
+        description: '用原来的重发号重发的：没有写事件，seq 是原来那次的',
+      }),
+    })
     .meta({ description: '提问、卡住或失败已入账' }),
 ])
 export type DeliveryReportData = z.infer<typeof deliveryReportData>

@@ -67,17 +67,22 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
     )
     await w.start()
     const DAY_MINUTES = ['--claim-minutes', '1440']
-    const old = await addRole(w, 'worker', [
-      '--kind',
-      'automated',
-      '--workspace',
-      WS,
-      '--workspace',
-      KEEP,
-      '--can',
-      'task_create',
-      ...DAY_MINUTES,
-    ])
+    const old = await addRole(
+      w,
+      'worker',
+      [
+        '--kind',
+        'automated',
+        '--workspace',
+        WS,
+        '--workspace',
+        KEEP,
+        '--can',
+        'task_create',
+        ...DAY_MINUTES,
+      ],
+      { maxActive: 20 },
+    )
     const reader = await addRole(w, 'reader', [
       '--kind',
       'automated',

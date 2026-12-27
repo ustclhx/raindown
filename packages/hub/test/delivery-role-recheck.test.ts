@@ -104,7 +104,7 @@ describe('读请求体期间收回项目', () => {
     const r = await midBody(e, 1, `/v1/tasks/${task.id}/claim`, {}, () =>
       writePrincipal(e.home, 'helper', { ...ROLES.helper.file, name: '改过名的助手' }),
     )
-    expect([r.status, r.body.data.claimed]).toEqual([200, true])
+    expect([r.status, r.body.data.kind]).toEqual([200, 'task'])
   })
 })
 

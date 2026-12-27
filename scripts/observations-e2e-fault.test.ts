@@ -325,7 +325,7 @@ describe('验收 3：伪造的内部来源改不了来源', () => {
     ])
     // 正向对照：外读角色 fr 领取成功。
     const claimed = await w.api('POST', `/v1/tasks/${taskId}/claim`, {}, fr.token)
-    expect([claimed.status, claimed.body?.data?.claimed]).toEqual([200, true])
+    expect([claimed.status, claimed.body?.data?.claim?.mine]).toEqual([200, true])
     expect(noModelCalls(w)).toBe(true)
     await w.stop()
   }, 120_000)

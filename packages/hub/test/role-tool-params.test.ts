@@ -43,13 +43,20 @@ beforeAll(async () => {
   const fr = roleRecord(BB, 'bb', 'automated', { reads_external: true })
   h = await startEntryHub(roots, {
     principals: {
-      aa: { name: '普通', kind: 'automated', workspaces: [WS, 'ws/global'], can: PLAIN_CAN },
+      aa: {
+        name: '普通',
+        kind: 'automated',
+        workspaces: [WS, 'ws/global'],
+        can: PLAIN_CAN,
+        max_active: 20,
+      },
       bb: {
         name: '外部',
         kind: 'automated',
         workspaces: [WS],
         can: EXTERNAL_CAN,
         reads_external: true,
+        max_active: 20,
       },
     },
     registry: [roleRecord(AA, 'aa', 'automated'), fr],

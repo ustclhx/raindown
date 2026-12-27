@@ -6,7 +6,7 @@ import { inboxConfigSchema } from '../inbox/config.ts'
 import { inboxItemView } from '../inbox/schema.ts'
 import { kbJsonSchemas } from '../kb/schema.ts'
 import { ledgerSchemaEntries } from '../ledger/index.ts'
-import { roleClaimTaskData, roleCreateTaskData } from '../ledger/protocol.ts'
+import { roleClaimData, roleCreateTaskData } from '../ledger/protocol.ts'
 import { briefHistoryPageSchema, taskBriefSchema } from '../principals/brief.ts'
 import { principalFile } from '../principals/file.ts'
 import { roleTaskContract, roleTaskListData } from '../principals/visibility.ts'
@@ -62,7 +62,7 @@ export function jsonSchemas(): Record<string, JsonSchema> {
     'role/task-contract.schema.json': toJson(roleTaskContract, 'role/task-contract.schema.json'),
     // 角色建任务与领取的响应（add-role-claims D9、D16）。
     'role/task-create.schema.json': toJson(roleCreateTaskData, 'role/task-create.schema.json'),
-    'role/task-claim.schema.json': toJson(roleClaimTaskData, 'role/task-claim.schema.json'),
+    'role/task-claim.schema.json': toJson(roleClaimData, 'role/task-claim.schema.json'),
   }
   // 四级知识的头部模式（add-reviewed-knowledge D2），与 brain/AGENTS.md 的字段说明同源。
   for (const [file, schema] of Object.entries(kbJsonSchemas())) {

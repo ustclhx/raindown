@@ -30,7 +30,7 @@ import { cleanRoots, roleRecord } from './roles-fixtures.ts'
  */
 
 /**
- * 每个角色工具会请求哪些内部接口（按顺序）。新的角色工具要在这里登记，否则下面的运行测试失败。
+ * 每个角色工具会请求哪些内部接口（按顺序）。领取不带编号时是 `tasks-claim-next`，见 `CLAIM_NEXT_ROUTE`。新的角色工具要在这里登记，否则下面的运行测试失败。
  */
 export const ROUTES: Readonly<Record<string, readonly EndpointName[]>> = {
   task_list: ['tasks-list'],
@@ -46,6 +46,9 @@ export const ROUTES: Readonly<Record<string, readonly EndpointName[]>> = {
   kb_propose: ['suggestions-create'],
   kb_research: ['kb-research-write'],
 }
+
+/** 领取不带编号：同一个工具，换一个接口。 */
+const CLAIM_NEXT_ROUTE: readonly EndpointName[] = ['tasks-claim-next']
 
 /** 守卫的判定：角色会话会列出的每个工具（含全部能力开关对应的）都要在路由表里，表里也不能有多余的。 */
 export function routingProblems(
@@ -171,6 +174,12 @@ describe('按工具核对内部请求', () => {
       expect([name, doc.isError]).toEqual([name, name === 'kb_get'])
     }
     expect(got).toEqual(want)
+    const before = h.internal.length
+    const next = toolDoc((await h.rpc(callMsg('task_claim', {}))).json())
+    expect([next.isError, next.body.data.kind]).toEqual([false, 'task'])
+    expect(h.internal.slice(before).map((x) => endpointOf(x.method, x.path))).toEqual([
+      ...CLAIM_NEXT_ROUTE,
+    ])
   })
 
   test('能读外部内容、开了 kb_research 的角色调 kb_research：内部请求只有 kb-research-write 一次，凭据等于外层；回执只有编号、项目、到期日', async () => {

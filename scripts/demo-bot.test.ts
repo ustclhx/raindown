@@ -563,6 +563,7 @@ async function demoHub(
     writePrincipal(demo, id, {
       name: `角色 ${id}`,
       kind: 'automated',
+      max_active: 20,
       workspaces: ['ws/demo'],
       can: [],
       ...(wake ? { wake } : {}),

@@ -15,6 +15,7 @@ import type {
   CheckResult,
   Credential,
   NormalizedField,
+  RoleCredentialSnapshot,
   SubmissionKnowledge,
 } from '../ledger/delivery.ts'
 import { eventPayloads } from '../ledger/events.ts'
@@ -34,6 +35,7 @@ import type { ReportQuestion } from '../ledger/worker-report.ts'
 export const ROLE_VISIBLE_EVENT_TYPES = [
   'task.created',
   'task.claimed',
+  'task.reclaimed',
   'task.submitted',
   'task.checked',
   'task.accepted',
@@ -70,17 +72,25 @@ const roleEventPayloads = {
     credential: true,
     due_at: true,
   }),
-  // 不含提交键与内容摘要。
-  'task.submitted': eventPayloads['task.submitted'].pick({
-    submission_id: true,
-    claim_id: true,
+  // 接手得来的领取编号只在那次领取的返回里给一次（add-bot-connect D11）：这里不写，别的事件引用到它也不写。
+  'task.reclaimed': eventPayloads['task.reclaimed'].pick({
+    claimant: true,
     credential: true,
-    on_behalf_of: true,
-    summary: true,
-    fields: true,
-    deliverable_version: true,
-    knowledge: true,
+    due_at: true,
   }),
+  // 不含提交键与内容摘要。
+  'task.submitted': eventPayloads['task.submitted']
+    .pick({
+      submission_id: true,
+      claim_id: true,
+      credential: true,
+      on_behalf_of: true,
+      summary: true,
+      fields: true,
+      deliverable_version: true,
+      knowledge: true,
+    })
+    .partial({ claim_id: true }),
   'task.checked': eventPayloads['task.checked'].pick({ submission_id: true, results: true }),
   'task.accepted': eventPayloads['task.accepted'].pick({
     submission_id: true,
@@ -120,17 +130,21 @@ const roleEventPayloads = {
     submission_id: true,
     return_reason: true,
   }),
-  'task.handed_off': eventPayloads['task.handed_off'].pick({
-    mode: true,
-    from_claim_id: true,
-    previous_claim_id: true,
-    previous_claimant: true,
-    stop_confirmed_claim_id: true,
-    voided_submission_id: true,
-    to_claim: true,
-    note: true,
-  }),
-  'task.claim_expired': eventPayloads['task.claim_expired'].pick({ claim_id: true, due_at: true }),
+  'task.handed_off': eventPayloads['task.handed_off']
+    .pick({
+      mode: true,
+      from_claim_id: true,
+      previous_claim_id: true,
+      previous_claimant: true,
+      stop_confirmed_claim_id: true,
+      voided_submission_id: true,
+      to_claim: true,
+      note: true,
+    })
+    .partial({ from_claim_id: true, previous_claim_id: true, stop_confirmed_claim_id: true }),
+  'task.claim_expired': eventPayloads['task.claim_expired']
+    .pick({ claim_id: true, due_at: true })
+    .partial({ claim_id: true }),
   // 只留种类：状态键、规则、条件和观察事件的序号都不给角色。
   'task.observed': eventPayloads['task.observed'].pick({ kind: true }),
 } satisfies Record<RoleVisibleEventType, z.ZodType>
@@ -185,10 +199,14 @@ const defined = <T extends Record<string, unknown>>(value: T): T =>
 
 // ---------- 逐层重建：只挑公开字段 ----------
 
+const publicRoleCredential = (c: RoleCredentialSnapshot): RoleCredentialSnapshot => ({
+  id: c.id,
+  role_id: c.role_id,
+  kind: c.kind,
+  delegate: c.delegate,
+})
 const publicCredential = (c: Credential): Credential =>
-  c.kind === 'user'
-    ? { kind: 'user' }
-    : { id: c.id, role_id: c.role_id, kind: c.kind, delegate: c.delegate }
+  c.kind === 'user' ? { kind: 'user' } : publicRoleCredential(c)
 
 function publicFieldSpec(f: DeliverableFieldSpec): DeliverableFieldSpec {
   const base = { name: f.name, label: f.label, help: f.help }
@@ -296,7 +314,13 @@ const publicQuestion = (q: ReportQuestion): ReportQuestion => ({
   recommended: q.recommended,
 })
 
-function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
+function payloadFor(
+  event: TaskEventOut,
+  reclaimed: ReadonlySet<string>,
+): RoleEventView['payload'] | null {
+  /** 接手得来的编号不给，其余照写。 */
+  const shown = <T extends string | null>(id: T): T | undefined =>
+    id !== null && reclaimed.has(id) ? undefined : id
   switch (event.type) {
     case 'task.created': {
       const { contract, deliverable, readonly } = event.payload
@@ -313,18 +337,22 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
       const { claim_id, claimant, credential, due_at } = event.payload
       return { claim_id, claimant, credential: publicCredential(credential), due_at }
     }
+    case 'task.reclaimed': {
+      const { claimant, credential, due_at } = event.payload
+      return { claimant, credential: publicRoleCredential(credential), due_at }
+    }
     case 'task.submitted': {
       const p = event.payload
-      return {
+      return defined({
         submission_id: p.submission_id,
-        claim_id: p.claim_id,
+        claim_id: shown(p.claim_id),
         credential: publicCredential(p.credential),
         on_behalf_of: p.on_behalf_of,
         summary: p.summary,
         fields: p.fields.map(publicField),
         deliverable_version: p.deliverable_version,
         ...(p.knowledge === undefined ? {} : { knowledge: publicKnowledge(p.knowledge) }),
-      }
+      })
     }
     case 'task.checked':
       return {
@@ -372,10 +400,10 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
       const p = event.payload
       return defined({
         mode: p.mode,
-        from_claim_id: p.from_claim_id,
-        previous_claim_id: p.previous_claim_id,
+        from_claim_id: shown(p.from_claim_id),
+        previous_claim_id: shown(p.previous_claim_id),
         previous_claimant: p.previous_claimant,
-        stop_confirmed_claim_id: p.stop_confirmed_claim_id,
+        stop_confirmed_claim_id: shown(p.stop_confirmed_claim_id),
         voided_submission_id: p.voided_submission_id,
         to_claim:
           p.to_claim === null
@@ -389,7 +417,7 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
       })
     }
     case 'task.claim_expired':
-      return { claim_id: event.payload.claim_id, due_at: event.payload.due_at }
+      return defined({ claim_id: shown(event.payload.claim_id), due_at: event.payload.due_at })
     case 'task.observed':
       return { kind: event.payload.kind }
     default:
@@ -397,12 +425,26 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
   }
 }
 
+/** 这张任务里由接手得来的领取编号（add-bot-connect D11）。`events` 是它的全部事件。 */
+export const reclaimedClaimIds = (events: readonly TaskEventOut[]): ReadonlySet<string> =>
+  new Set(events.flatMap((e) => (e.type === 'task.reclaimed' ? [e.payload.claim_id] : [])))
+
+/**
+ * 一张任务的全部事件 → 角色看到的历史，次序不变。角色读历史只走这里：接手得来的领取编号要看过全部事件
+ * 才认得出，逐条转换会漏。
+ */
+export function roleEventViews(events: readonly TaskEventOut[]): RoleEventView[] {
+  const reclaimed = reclaimedClaimIds(events)
+  return events.flatMap((event) => roleEventView(event, reclaimed) ?? [])
+}
+
 /**
  * 把一条账本事件转成角色看到的样子；不在白名单里的返回 `null`。
  * 只做净化，不判断角色能不能看这张任务（那是 `visibility.ts` 的事，第 4 节）。
+ * `reclaimed` 是这张任务里由接手得来的领取编号，引用到它们的地方不写编号。
  */
-export function roleEventView(event: TaskEventOut): RoleEventView | null {
-  const payload = payloadFor(event)
+function roleEventView(event: TaskEventOut, reclaimed: ReadonlySet<string>): RoleEventView | null {
+  const payload = payloadFor(event, reclaimed)
   if (payload === null) return null
   const marked =
     event.type !== 'task.created' &&

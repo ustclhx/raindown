@@ -140,7 +140,7 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     s.triage = String(triage[0]?.task_id)
     // 2. 分诊角色领分诊任务、提一条建议（出自这张任务）：让 aa 按 demo-fix 修好站点。
     const tc = await w.api('POST', `/v1/tasks/${s.triage}/claim`, {}, triageBot.token)
-    expect([tc.status, tc.body?.data?.claimed]).toEqual([200, true])
+    expect([tc.status, tc.body?.data?.claim?.mine]).toEqual([200, true])
     const proposed = await w.api(
       'POST',
       '/v1/suggestions',
@@ -196,7 +196,7 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
     // 5. 修复任务的交付走"换工具接手"（9.2 的断言见下一个 describe）。
     // 工具 A：直接调接口领取、交第一版（靶子还是 503，取证不通过）。
     const a = await w.api('POST', `/v1/tasks/${fix}/claim`, {}, token)
-    expect([a.status, a.body?.data?.claimed]).toEqual([200, true])
+    expect([a.status, a.body?.data?.claim?.mine]).toEqual([200, true])
     s.claimId = String(a.body?.data?.claim?.claim_id)
     const v1 = await w.api(
       'POST',
@@ -231,10 +231,12 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
       returned.body?.data?.submission?.submission_id,
     ]).toEqual([200, 'returned', v1.body.data.submission.submission_id])
     expect((await taskOf(w, fix))?.task?.status).toBe('running')
-    // 关掉工具 A（之后不再用它）。工具 B：同一角色凭据经 MCP 领取 → 继续原领取，编号不变；说明里有退回理由。
+    // 关掉工具 A（之后不再用它）。工具 B：同一角色凭据经 MCP 领取 → 接手，换新领取编号；说明里有退回理由。
     const b = await tool(w, token, 'task_claim', { id: fix })
     s.b = b.doc
-    expect([b.ok, b.doc?.claimed, b.doc?.claim?.claim_id]).toEqual([true, false, s.claimId])
+    expect([b.ok, b.doc?.claim?.mine]).toEqual([true, true])
+    expect(b.doc.claim.claim_id).not.toBe(s.claimId)
+    s.claimId = String(b.doc.claim.claim_id)
     expect(JSON.stringify(b.doc).includes(RETURN_REASON)).toBe(true)
     // 工具 B 读决策：读到条目，这时还没有成效（没写度量）。
     const k0 = await tool(w, token, 'kb_get', { id: DECISION })
@@ -379,13 +381,13 @@ describe('9.1 交付合格但未达标（一路追到成效）', () => {
 })
 
 describe('9.2 换工具接手', () => {
-  test('9.1 的修复任务：工具 A（直接调接口）领取、交第一版被本人退回；关掉 A，工具 B（MCP）凭同一角色凭据继续原领取（领取编号不变），读到退回理由与决策；判定前读决策是"在测"，判定后读到"未达标"和那句人话', async () => {
+  test('9.1 的修复任务：工具 A（直接调接口）领取、交第一版被本人退回；关掉 A，工具 B（MCP）凭同一角色凭据接手（换新领取编号），读到退回理由与决策；判定前读决策是"在测"，判定后读到"未达标"和那句人话', async () => {
     const w = s.w as World
     const token = s.aa as string
     const o = s.outcome as OutcomeRecord
     const { J } = s
-    // 工具 B 接手：领取编号不变（claimed 为 false）、说明里有退回理由；读决策时还没有成效。
-    expect([s.b?.claimed, s.b?.claim?.claim_id]).toEqual([false, s.claimId])
+    // 工具 B 接手：换成新的领取编号、说明里有退回理由；读决策时还没有成效。
+    expect([s.b?.claim?.mine, s.b?.claim?.claim_id]).toEqual([true, s.claimId])
     expect(JSON.stringify(s.b).includes(RETURN_REASON)).toBe(true)
     expect([s.k0?.title ?? s.k0?.entry?.title, s.k0?.outcomes]).toEqual([TITLE, undefined])
     // 定下后、判定前：在测。

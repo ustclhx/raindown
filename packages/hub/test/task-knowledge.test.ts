@@ -103,6 +103,7 @@ function setRules(home: string, spec: WakeRoleSpec, rules: unknown[]) {
     kind: 'automated',
     workspaces: spec.workspaces ?? [WS],
     can: spec.can ?? [],
+    max_active: 20,
     automation: rules,
   })
 }
@@ -729,7 +730,7 @@ describe('角色经验（经领取接口）', () => {
 
   test('撤了项目：只算此刻能看到的项目；换了凭据照常有；换了项目不带', async () => {
     const h = await start()
-    const both = { name: '角色 bb', kind: 'automated', can: [] }
+    const both = { name: '角色 bb', kind: 'automated', can: [], max_active: 20 }
     writePrincipal(h.home, 'bb', { ...both, workspaces: [WS, 'ws/demo-other'] })
     const inDemo = await createTask(h, { goal: 'demo 的那张' })
     await accept(h, inDemo, (await deliver(h, inDemo, BB)).submission)

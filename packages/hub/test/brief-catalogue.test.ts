@@ -164,9 +164,11 @@ test('读的过程中撤了项目：任务说明、领取、自己提的知识�
     // 对照：不撤时读得到。
     expect((await e.roleCall(BOTH, 'GET', path)).status).toBe(200)
   }
-  // 领取在读完请求体之后再认一次角色，之后撤的：领取有效，说明不给。
+  // 领取在读完请求体之后再认一次角色，写成之后才撤的：返回之前再核一次，只给错误，不带任务和领取编号。
   const claimed = await during(2, 'POST', `/v1/tasks/${task.id}/claim`)
-  expect([claimed.status, claimed.body.data.brief]).toEqual([200, null])
-  expect(claimed.body.data.brief_error).toContain('role_unavailable')
+  expect([claimed.status, claimed.body.error?.code]).toEqual([403, 'role_unavailable'])
+  const claimId = e.store.activeClaim(task.id)?.claim_id as string
+  expect(claimId).toMatch(/^c-/)
+  for (const hidden of [task.id, claimId]) expect(claimed.text).not.toContain(hidden)
   expect(claimed.text).not.toContain('退款')
 }, 30_000)

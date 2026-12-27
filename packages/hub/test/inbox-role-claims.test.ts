@@ -357,8 +357,10 @@ describe('提问、回答、到期跨重启', () => {
       ['question', 'closed'],
     ])
 
-    // 截止时间 11:00 加上两次等人的 15 分钟：11:15 到期；另一张 10:30 到期。
-    t.set('11:20')
+    // bot 看到第二次回答后当场接着做：换新编号，从 10:30 重新给足 60 分钟，11:30 到期；另一张 10:30 到期。
+    const current = await t.claim(2, id)
+    expect(current).not.toBe(claimId)
+    t.set('11:30')
     expect(await t.sweep()).toBe(2)
     await t.restart()
     expect(t.items(id, 'open').map((i) => i.reason)).toEqual(['claim_expired'])
@@ -369,7 +371,7 @@ describe('提问、回答、到期跨重启', () => {
     await t.handoff(id, {
       mode: 'reassign',
       to: 'helper',
-      seen_claim_id: claimId,
+      seen_claim_id: current,
       stop_confirmed: true,
     })
     expect(t.items(id, 'open')).toEqual([])
@@ -403,7 +405,8 @@ describe('换手前没回答的提问跨重启', () => {
       stop_confirmed: true,
     })
     expect(t.e.store.getInboxItem(question[0]?.id ?? '')?.state).toBe('closed')
-    // bot2 时长 30 分钟：11:00 到期。
+    // bot2 当场来取，时长 30 分钟：11:00 到期。
+    await t.claim(3, id)
     t.set('11:01')
     expect(await t.sweep()).toBe(1)
     await t.restart()

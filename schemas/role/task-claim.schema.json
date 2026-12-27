@@ -1,55 +1,61 @@
 {
   "$id": "https://raindown.local/schemas/role/task-claim.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "type": "object",
-  "properties": {
-    "claim": {
+  "anyOf": [
+    {
       "type": "object",
       "properties": {
-        "claim_id": {
+        "kind": {
           "type": "string",
-          "pattern": "^c-[0-9a-f]{16}$",
-          "description": "领取编号，由中枢在领取时生成"
+          "const": "task",
+          "description": "领到了一张"
         },
-        "claimant": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
-        },
-        "mine": {
-          "type": "boolean",
-          "description": "是不是你这个角色的领取"
-        },
-        "due_at": {
-          "anyOf": [
-            {
+        "claim": {
+          "type": "object",
+          "properties": {
+            "claim_id": {
               "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+              "pattern": "^c-[0-9a-f]{16}$",
+              "description": "领取编号，由中枢在领取时生成"
             },
-            {
-              "type": "null"
+            "claimant": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+              "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+            },
+            "mine": {
+              "type": "boolean",
+              "description": "是不是你这个角色的领取"
+            },
+            "due_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
-          ]
-        }
-      },
-      "required": [
-        "claim_id",
-        "claimant",
-        "mine",
-        "due_at"
-      ],
-      "additionalProperties": false,
-      "description": "当前的有效领取"
-    },
-    "claimed": {
-      "type": "boolean",
-      "description": "false 表示你已经持有这张任务，返回的是现有领取，没有新领取"
-    },
-    "brief": {
-      "anyOf": [
-        {
+          },
+          "required": [
+            "claim_id",
+            "claimant",
+            "mine",
+            "due_at"
+          ],
+          "additionalProperties": false
+        },
+        "remaining": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "除了这张，还有几张能给你"
+        },
+        "brief": {
           "type": "object",
           "properties": {
             "id": {
@@ -806,6 +812,7 @@
                     "enum": [
                       "task.created",
                       "task.claimed",
+                      "task.reclaimed",
                       "task.submitted",
                       "task.checked",
                       "task.accepted",
@@ -872,22 +879,143 @@
             "history_omitted"
           ],
           "additionalProperties": false
-        },
-        {
-          "type": "null"
         }
-      ]
+      },
+      "required": [
+        "kind",
+        "claim",
+        "remaining",
+        "brief"
+      ],
+      "additionalProperties": false
     },
-    "brief_error": {
-      "description": "任务说明没生成出来的原因；领取仍然有效",
-      "type": "string"
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "task",
+          "description": "领到了一张"
+        },
+        "claim": {
+          "type": "object",
+          "properties": {
+            "claim_id": {
+              "type": "string",
+              "pattern": "^c-[0-9a-f]{16}$",
+              "description": "领取编号，由中枢在领取时生成"
+            },
+            "claimant": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+              "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+            },
+            "mine": {
+              "type": "boolean",
+              "description": "是不是你这个角色的领取"
+            },
+            "due_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "claim_id",
+            "claimant",
+            "mine",
+            "due_at"
+          ],
+          "additionalProperties": false
+        },
+        "remaining": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "除了这张，还有几张能给你"
+        },
+        "brief": {
+          "type": "null",
+          "description": "任务说明没生成出来；领取仍然有效"
+        },
+        "brief_error": {
+          "type": "string",
+          "description": "没生成出来的原因"
+        },
+        "task_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+          "description": "领到的是哪一张：带它用 task_show 读说明"
+        }
+      },
+      "required": [
+        "kind",
+        "claim",
+        "remaining",
+        "brief",
+        "brief_error",
+        "task_id"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "none",
+          "description": "这次没有给出任务"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "empty",
+            "at_limit",
+            "trial"
+          ],
+          "description": "empty 没有活；at_limit 同时在做的已到上限，先交了再领；trial 这份登录凭据还没做通试单"
+        },
+        "held": {
+          "description": "你名下正在做的，最多 5 张；要接手就带编号再领",
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "description": "任务 id，由中枢在创建时分配"
+              },
+              "claimed_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                "description": "这次领取的时间"
+              }
+            },
+            "required": [
+              "task_id",
+              "claimed_at"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": [
-    "claim",
-    "claimed",
-    "brief"
   ],
-  "additionalProperties": false,
-  "title": "POST /v1/tasks/:id/claim（角色）"
+  "title": "角色领取的响应（带编号、不带编号相同）"
 }
