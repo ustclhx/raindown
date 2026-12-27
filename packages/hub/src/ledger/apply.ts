@@ -1,8 +1,10 @@
 import type {
+  AwaitPickup,
   ClaimEndReason,
   Database,
   LedgerEvent,
   Provenance,
+  ReportKey,
   Statement,
   TaskStatus,
 } from '@raindown/core'
@@ -39,15 +41,21 @@ export function createApplier(db: Database): Applier {
     )
   }
   /**
-   * 改状态的事件一律清掉没人来领的记号（add-bot-access D13）：离开待领，或再次入队（重试、放回）。
-   * 待领期间不改状态的事件（`task.pickup_overdue` 自己等）不经过这里。
+   * 改状态的事件一律清掉没人来领、没来取的记号和待取（add-bot-access D13；add-bot-connect D12）：
+   * 离开待领、再次入队，或任务离开进行中、又有新的一轮。不改状态的事件（`task.pickup_overdue` 自己等）不经过这里。
    */
   const setStatus = (
     e: LedgerEvent,
     status: TaskStatus,
     extra = '',
     ...params: (string | number | null)[]
-  ) => touchTask(e, `, status = ?, pickup_overdue_seq = NULL${extra}`, status, ...params)
+  ) =>
+    touchTask(
+      e,
+      `, status = ?, pickup_overdue_seq = NULL, await_pickup_seq = NULL${extra}`,
+      status,
+      ...params,
+    )
 
   /** 交付任务进入终态时结束有效领取（D4）。 */
   const endClaim = (e: LedgerEvent, reason: ClaimEndReason) => {
@@ -81,6 +89,31 @@ export function createApplier(db: Database): Applier {
       due,
       c.claim_id,
     )
+  }
+
+  /**
+   * 本人回答、退回之后回到进行中：带了 `await_pickup` 的记下这一轮，领取保持暂停，等角色来取
+   * （add-bot-connect D12）；没带的（旧事件、平台上的答复）当场恢复计时。
+   */
+  const backToRunning = (e: LedgerEvent, await_pickup: AwaitPickup | undefined, extra = '') => {
+    if (await_pickup === undefined) resumeClaim(e)
+    setStatus(e, 'running', extra)
+    if (await_pickup !== undefined) markAwaitPickup(e)
+  }
+  const markAwaitPickup = (e: LedgerEvent) =>
+    stmt('UPDATE tasks SET await_pickup_seq = ? WHERE id = ?').run(e.seq, e.task_id ?? null)
+
+  /** 提问、报卡住、报失败带的重发号记到当时的有效领取上；要在领取结束之前调用。 */
+  const recordReport = (
+    e: LedgerEvent,
+    status: 'question' | 'blocked' | 'failed',
+    report: ReportKey | undefined,
+  ) => {
+    if (report === undefined) return
+    stmt(
+      `INSERT INTO claim_reports (claim_id, key, status, digest, seq)
+       SELECT claim_id, ?, ?, ?, ? FROM task_claims WHERE task_id = ? AND state = 'active'`,
+    ).run(report.key, status, report.digest, e.seq, e.task_id ?? null)
   }
 
   /** 对一份待定结果单作出决定（签收、退回、作废）。 */
@@ -194,6 +227,26 @@ export function createApplier(db: Database): Applier {
         setStatus(e, 'running', ', started_at = ?', e.ts)
         return
       }
+      case 'task.reclaimed': {
+        // 同一个角色换了会话接着做（add-bot-connect D11）：换领取，任务状态不变；待取的就算取走了。
+        const p = e.payload
+        endClaim(e, 'reclaimed')
+        stmt(
+          `INSERT INTO task_claims (claim_id, task_id, claimant, credential_json, due_at,
+             claimed_at, claimed_seq, state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
+        ).run(
+          p.claim_id,
+          e.task_id ?? null,
+          p.claimant,
+          JSON.stringify(p.credential),
+          p.due_at,
+          e.ts,
+          e.seq,
+        )
+        touchTask(e, ', pickup_overdue_seq = NULL, await_pickup_seq = NULL')
+        return
+      }
       case 'task.submitted': {
         const p = e.payload
         stmt(
@@ -216,6 +269,8 @@ export function createApplier(db: Database): Applier {
           e.ts,
           e.seq,
         )
+        // 待取时用旧编号直接交：先把等人的时长顺延掉，再从这一刻起等验收。
+        resumeClaim(e)
         pauseClaim(e)
         setStatus(e, 'verifying')
         addExternal(e, p.provenance)
@@ -259,8 +314,7 @@ export function createApplier(db: Database): Applier {
       case 'task.returned':
         decideSubmission(e, e.payload.submission_id, 'returned', null, e.payload.reason)
         // 退回后领取不变，等一份新的结果单；截止时间顺延等验收的时长。
-        resumeClaim(e)
-        setStatus(e, 'running')
+        backToRunning(e, e.payload.await_pickup)
         return
       case 'task.handed_off': {
         // 一次应用里完成全部变化（D11）：结束旧领取、作废结果单，再写新领取或回到待领，清卡住。
@@ -280,8 +334,8 @@ export function createApplier(db: Database): Applier {
         const takeover = p.mode === 'takeover'
         stmt(
           `INSERT INTO task_claims (claim_id, task_id, claimant, credential_json, assigned_by, due_at,
-             claimed_at, claimed_seq, state)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
+             paused_at, claimed_at, claimed_seq, state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
         ).run(
           p.to_claim.claim_id,
           e.task_id ?? null,
@@ -289,10 +343,13 @@ export function createApplier(db: Database): Applier {
           takeover ? JSON.stringify({ kind: 'user' }) : null,
           takeover ? null : 'user',
           p.to_claim.due_at,
+          // 等角色来取时新领取从这一刻起就暂停，不带走旧领取的暂停状态。
+          p.await_pickup === undefined ? null : e.ts,
           e.ts,
           e.seq,
         )
         setStatus(e, 'running', ', started_at = ?, blocked_json = NULL', e.ts)
+        if (p.await_pickup !== undefined) markAwaitPickup(e)
         return
       }
       case 'task.claim_expired':
@@ -308,7 +365,7 @@ export function createApplier(db: Database): Applier {
         )
         return
       case 'task.pickup_overdue':
-        // 任务仍是待领（D13），只记下这条事件的序号。
+        // 任务仍是待领（D13）或仍在等它来取（add-bot-connect D16），只记下这条事件的序号。
         touchTask(e, ', pickup_overdue_seq = ?', e.seq)
         return
       case 'task.trial_observed':
@@ -373,6 +430,8 @@ export function createApplier(db: Database): Applier {
         return
       }
       case 'task.failed':
+        recordReport(e, 'failed', e.payload.report)
+        resumeClaim(e)
         endClaim(e, 'failed')
         setStatus(e, 'failed', ', finished_at = ?, blocked_json = NULL', e.ts)
         addExternal(e, e.payload.provenance)
@@ -387,7 +446,9 @@ export function createApplier(db: Database): Applier {
           ...(p.tried ? { tried: p.tried } : {}),
           message: p.message,
         }
-        // 交付任务的提问、报卡住：领取暂停计时。
+        recordReport(e, p.reason === 'question' ? 'question' : 'blocked', p.report)
+        // 交付任务的提问、报卡住：领取暂停计时；待取时用旧编号来报的，先顺延等人的时长。
+        resumeClaim(e)
         pauseClaim(e)
         setStatus(e, 'blocked', ', blocked_json = ?', JSON.stringify(blocked))
         addExternal(e, p.provenance)
@@ -400,8 +461,7 @@ export function createApplier(db: Database): Applier {
             e.payload.reply_id,
           )
         }
-        resumeClaim(e)
-        setStatus(e, 'running', ', blocked_json = NULL')
+        backToRunning(e, e.payload.await_pickup, ', blocked_json = NULL')
         return
       case 'task.replied':
         stmt(

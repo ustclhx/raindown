@@ -14,6 +14,7 @@ export const PROJECTION_TABLES = [
   'channel_messages',
   'task_claims',
   'task_submissions',
+  'claim_reports',
   'monitor_states',
   'suggestions',
   'daily_reports',
@@ -29,6 +30,7 @@ export const PROJECTION_KEYS: Readonly<Record<ProjectionTable, string>> = {
   channel_messages: 'channel, ref, item_id',
   task_claims: 'claim_id',
   task_submissions: 'submission_id',
+  claim_reports: 'claim_id, key',
   monitor_states: 'role, rule, cond, subject_key',
   suggestions: 'id',
   daily_reports: 'date',
@@ -37,7 +39,8 @@ export const PROJECTION_KEYS: Readonly<Record<ProjectionTable, string>> = {
 
 /**
  * 领取与结果单两张投影表（add-delivery-tasks D4、D5）。add-observations-and-triage D15 给两处 `CHECK` 加了
- * 审查的结束原因：领取结束原因加 `auto_closed`、`superseded`，结果单状态加 `auto_closed`。
+ * 审查的结束原因：领取结束原因加 `auto_closed`、`superseded`，结果单状态加 `auto_closed`。add-bot-connect D11 又给领取
+ * 结束原因加了 `reclaimed`（同一个角色接手）。
  * `CREATE TABLE IF NOT EXISTS` 不会改旧表的约束，旧数据目录由 `openLedger` 在一个事务里删表、按这里重建、
  * 从账本重放（见 `CONSTRAINT_UPGRADE_TABLES`）。
  */
@@ -57,7 +60,7 @@ CREATE TABLE IF NOT EXISTS task_claims (
   ended_seq       INTEGER,
   end_reason      TEXT CHECK (end_reason IS NULL OR end_reason IN
     ('done', 'failed', 'cancelled', 'expired', 'handed_off', 'trial_finished',
-     'auto_closed', 'superseded')),
+     'auto_closed', 'superseded', 'reclaimed')),
   CHECK ((credential_json IS NULL) = (assigned_by IS NOT NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS task_claims_active ON task_claims (task_id) WHERE state = 'active';
@@ -91,6 +94,17 @@ CREATE TABLE IF NOT EXISTS task_submissions (
   UNIQUE (task_id, claim_id, submit_key)
 );
 CREATE INDEX IF NOT EXISTS task_submissions_task ON task_submissions (task_id, submitted_seq);
+
+-- 提问、报卡住、报失败用过的重发号（add-bot-connect D14；由 task.blocked / task.failed 的 report 派生）。
+-- 范围是同一次领取；交结果的键仍在 task_submissions，查键时两张表都看。
+CREATE TABLE IF NOT EXISTS claim_reports (
+  claim_id TEXT NOT NULL,
+  key      TEXT NOT NULL,
+  status   TEXT NOT NULL CHECK (status IN ('question', 'blocked', 'failed')),
+  digest   TEXT NOT NULL,
+  seq      INTEGER NOT NULL,
+  PRIMARY KEY (claim_id, key)
+);
 `
 
 export const SUGGESTIONS_DDL = `
@@ -139,7 +153,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS events_kb_missed ON events
 export const CONSTRAINT_UPGRADE_TABLES: ReadonlyArray<
   { table: ProjectionTable; marker: string } | { table: ProjectionTable; gone: string }
 > = [
-  { table: 'task_claims', marker: "'superseded'" },
+  { table: 'task_claims', marker: "'reclaimed'" },
   { table: 'task_submissions', marker: "'auto_accepted'" },
   { table: 'suggestions', marker: 'lane ' },
   { table: 'tasks', gone: 'activity_json' },
@@ -210,6 +224,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   trial_part       TEXT,
   mandate_json     TEXT,
   pickup_overdue_seq INTEGER,
+  await_pickup_seq INTEGER,
   readonly         INTEGER NOT NULL DEFAULT 0,
   automation_group TEXT,
   external         TEXT,
@@ -291,8 +306,8 @@ CREATE TABLE IF NOT EXISTS channel_messages (
 CREATE INDEX IF NOT EXISTS channel_messages_item ON channel_messages (item_id);
 CREATE INDEX IF NOT EXISTS channel_messages_sync ON channel_messages (channel, synced_at);
 
--- 交付任务的领取（add-delivery-tasks D4；add-role-claims D9–D12）：由 task.claimed 与
--- task.handed_off（转给角色、本人接管）派生；签收、失败、取消、到期、换手、试单结束时结束。
+-- 交付任务的领取（add-delivery-tasks D4；add-role-claims D9–D12）：由 task.claimed、task.reclaimed 与
+-- task.handed_off（转给角色、本人接管）派生；签收、失败、取消、到期、换手、被接手、试单结束时结束。
 -- 同一任务同时只有一条有效领取，由唯一部分索引保证。凭据只在使用者转给角色时为空。
 ${CLAIMS_AND_SUBMISSIONS_DDL}
 -- 看板完成列（D11）：按结束时间倒序取最近结束的任务。

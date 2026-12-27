@@ -202,12 +202,15 @@ describe('旧数据目录升级', () => {
     const db = await openDatabase(path)
     try {
       return Object.fromEntries(
-        PROJECTION_TABLES.map((t) => [
+        // 重发号的表那一版还没有，夹具里也没有带重发号的上报。
+        PROJECTION_TABLES.filter((t) => t !== 'claim_reports').map((t) => [
           t,
           (db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all() as Record<string, unknown>[]).map(
             (r) =>
               Object.fromEntries(
-                Object.entries(r).filter(([k]) => ![...NEW_COLUMNS, ...GONE_COLUMNS].includes(k)),
+                Object.entries(r).filter(
+                  ([k]) => ![...NEW_COLUMNS, 'await_pickup_seq', ...GONE_COLUMNS].includes(k),
+                ),
               ),
           ),
         ]),

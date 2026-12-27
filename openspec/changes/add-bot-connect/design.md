@@ -451,8 +451,11 @@ editRoleData 加 wake_cleared?: { headers: string[]; body: boolean }
 // packages/core/src/ledger/events.ts：report.key 是 'k:' 加 sha256(idempotency_key)，与结果单的提交键同一种写法
 
 // packages/hub/src/delivery/queue.ts —— 领取、叫醒、超时三处共用
-slots(role): { used: number; max: number | null }        // 角色文件读不出时 max 为 null，不拿名额挡提醒
+slots(role): { used: number; max: number | null }        // used 含看不见的任务；角色文件读不出时 max 为 null，不拿名额挡提醒
 waiting(role): WaitingItem[]                     // 按 D13 的次序，已按可见性筛过
+held(role): HeldItem[]                           // 正在做、此刻看得见的，按领走的先后，不截取；只给展示用
+// 两处用同一条"算不算在做"的判断，差别只在可见性：slots.used 含看不见的任务，held 不含。试单在 held 里，不占名额
+interface HeldItem { task_id: string; claimed_at: string; trial: boolean; credential_id: string | null }   // 试单绑定的凭据，只有它能接手
 interface WaitingItem { task_id; kind: 'trial' | 'answered' | 'returned' | 'handed' | 'assigned' | 'open'; round_seq; since: string; claim_id: string | null; credential_id: string | null; planned: boolean }
 ```
 

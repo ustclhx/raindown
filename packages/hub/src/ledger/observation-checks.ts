@@ -912,9 +912,10 @@ export function createObservationChecks(q: {
           next?.actor !== e.actor ||
           (next.type !== 'task.submitted' &&
             next.type !== 'task.blocked' &&
-            next.type !== 'task.failed')
+            next.type !== 'task.failed' &&
+            next.type !== 'task.reclaimed')
         ) {
-          return invalid('持有人接着做要与它这次上报同批写入，并紧接在上报之前')
+          return invalid('持有人接着做要与它这次上报或接手同批写入，并紧接在它之前')
         }
       }
       if (e.type === 'task.auto_accepted') {
