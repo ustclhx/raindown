@@ -242,19 +242,17 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     if (!parsed.success)
       return respond(c, usage('事件序号必须为正整数', parsed.error.issues), eventGetData)
     const { seq } = parsed.data
-    const event = ledger.eventsAfter(seq - 1, undefined, 1)[0]
-    if (event?.seq !== seq)
+    const found = ledger.eventsAfter(seq - 1, undefined, 1)[0]
+    const event =
+      found?.seq === seq
+        ? toEventOut(
+            { ...found, payload: redactDeep(found.payload, redactSecrets) } as LedgerEvent,
+            exitReaderFrom(c),
+          )
+        : null
+    if (event === null)
       return respond(c, fail('failure', 'not_found', '账本事件不存在'), eventGetData)
-    return respond(
-      c,
-      ok({
-        event: toEventOut(
-          { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
-          exitReaderFrom(c),
-        ),
-      }),
-      eventGetData,
-    )
+    return respond(c, ok({ event }), eventGetData)
   })
 
   app.post(ENDPOINTS['tasks-cancel'].path, async (c) => {

@@ -233,6 +233,9 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `POST /v1/ui/login-code`（`raindown ui` 申请 Web 登录码） | ✓ | 403 `user_only` |
 | `POST /v1/kb/search`、`/v1/kb/get` | 403 `scope_denied` | 403 `scope_denied` |
 
+任务详情和事件流返回的账本事件按读的人过滤：收件箱事件、决策成效、知识修改的全文等只给本人，AI 身份读不到；
+事件流跳过它们，后面的事件照常送达。
+
 `inbox_act` 先校验 action，再检查身份与条目的 `created_by`；拒绝时不调用底层操作、不产生事件。via 只接受 cli、web、telegram，
 省略时为 cli；CLI 固定传 cli。只有用户能做的接口使用 `userOnly`，在读取请求体、调用服务之前拒绝。所有权限拒绝均不产生事件。
 MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没有读取密钥的工具）保留，作为第一道防线。

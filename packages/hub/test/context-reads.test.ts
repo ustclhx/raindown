@@ -144,3 +144,35 @@ test('这张任务名下的收件箱事件对降级身份不出现，总数与�
   const last = await read('?section=events&offset=1&limit=1', 'claude')
   expect([types(last), last.data.total, last.data.has_more]).toEqual([['task.claimed'], 2, false])
 })
+
+test('event_get 读收件箱事件：降级身份与读不存在的编号回复相同，本人读得到', async () => {
+  const s = await setup()
+  const item = must(
+    s.store.append(
+      {
+        type: 'inbox.item_created',
+        workspace: WS,
+        payload: {
+          item_id: 'blk.1',
+          source: 'task',
+          source_ref: 'task-1',
+          level: 'decide',
+          title: '只给本人看的条目',
+          body: '',
+          actions: ['reply'],
+        },
+      } as unknown as EventInput,
+      { actor: 'hub' },
+    ),
+  )
+  const ai = async (seq: number) => {
+    const res = await s.app.request(`/v1/events/${seq}`, {
+      headers: { ...authHeaders, 'X-Raindown-Actor': 'claude' },
+    })
+    return [res.status, await res.text()]
+  }
+  expect(await ai(item.seq)).toEqual(await ai(9999))
+  expect(await (await s.read(`/v1/events/${item.seq}`)).json()).toMatchObject({
+    data: { event: { seq: item.seq, type: 'inbox.item_created' } },
+  })
+})

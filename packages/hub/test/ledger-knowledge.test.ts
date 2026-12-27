@@ -693,8 +693,15 @@ describe('已有事件的可选字段', () => {
     if (e?.type !== 'task.submitted') throw new Error('没有结果单')
     expect(e.payload.knowledge?.used).toEqual(knowledge.used)
     expect(e.payload.knowledge?.problems?.[0]?.note.includes(token)).toBe(false)
-    expect(Object.hasOwn(toEventOut(e, { kind: 'user' }).payload, 'knowledge')).toBe(true)
-    expect(Object.hasOwn(toEventOut(e, { kind: 'other' }).payload, 'knowledge')).toBe(false)
+    const shown = (kind: 'user' | 'other') => Object.keys(toEventOut(e, { kind })?.payload ?? {})
+    expect([shown('user').includes('knowledge'), shown('user').includes('summary')]).toEqual([
+      true,
+      true,
+    ])
+    expect([shown('other').includes('knowledge'), shown('other').includes('summary')]).toEqual([
+      false,
+      true,
+    ])
     rebuiltSame(store)
   })
 

@@ -1,11 +1,4 @@
-import {
-  ENDPOINTS,
-  eventsQuery,
-  HEADERS,
-  type LedgerEvent,
-  ownerOnlyEvent,
-  toEventOut,
-} from '@raindown/core'
+import { ENDPOINTS, eventsQuery, HEADERS, type LedgerEvent, toEventOut } from '@raindown/core'
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { errorResponse } from '../app.ts'
@@ -37,14 +30,11 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
       ...(task_id ? { task_id } : {}),
       ...(workspace ? { workspace } : {}),
     }
-    // 只给本人读的事件（知识差异）：别的读者在事件流里跳过。
-    const ownerOnlyHidden = c.get('actor') !== 'user'
-    const visible = (event: LedgerEvent) =>
-      !(ownerOnlyHidden && ownerOnlyEvent(event)) &&
+    const wanted = (event: LedgerEvent) =>
       (!filter.task_id || event.task_id === filter.task_id) &&
       (!filter.workspace || event.workspace === filter.workspace)
-    // 只有使用者本人收到结果单的提交键与摘要（add-role-claims D6）；带外部标记的文字按读者过出口
-    // （add-observations-and-triage D12），实时与补发都走 send。
+    // 这位读者读得到什么都由 toEventOut 决定（只给本人的事件、结果单的提交键与摘要、带外部标记的文字），
+    // 实时与补发都走 send。
     const reader = exitReaderFrom(c)
     return streamSSE(c, async (stream) => {
       let cursor = after
@@ -55,7 +45,7 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
       let cancelTimer = () => {}
       // 必须先订阅：补发中的写入即使不在当前查询批次中，也会进入 pending。
       const unsubscribe = ledger.subscribe((event) => {
-        if (event.seq > cursor && visible(event)) {
+        if (event.seq > cursor && wanted(event)) {
           pending.push(event)
           wakeUp?.()
         }
@@ -85,11 +75,15 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
       }
       const send = async (event: LedgerEvent) => {
         if (closed || event.seq <= cursor) return
-        await stream.writeSSE({
-          id: String(event.seq),
-          event: event.type,
-          data: JSON.stringify(toEventOut(event, reader)),
-        })
+        const out = toEventOut(event, reader)
+        // 读不到的不推，但游标照常越过，否则下一批查询会原地打转。
+        if (out !== null) {
+          await stream.writeSSE({
+            id: String(event.seq),
+            event: event.type,
+            data: JSON.stringify(out),
+          })
+        }
         cursor = event.seq
       }
       try {
@@ -98,11 +92,7 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
         while (!closed) {
           const batch = ledger.eventsAfter(cursor, filter, 500)
           if (!batch.length) break
-          for (const event of batch) {
-            if (visible(event)) await send(event)
-            // 不推的事件也要越过，否则下一批查询会原地打转。
-            else if (!closed && event.seq > cursor) cursor = event.seq
-          }
+          for (const event of batch) await send(event)
         }
         while (!closed) {
           const batch = pending.sort((a, b) => a.seq - b.seq)
