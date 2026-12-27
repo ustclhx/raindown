@@ -13,5 +13,5 @@ const wait = Number(startAt) - Date.now()
 if (wait > 0) await new Promise((r) => setTimeout(r, wait))
 // 较长的多行正文：如果两个写入者交错，内容会明显错乱。
 const text = Array.from({ length: Number(lines) }, (_, i) => `${actor} 第 ${i + 1} 行`).join('\n')
-const r = await appendJournal(home, { workspace: 'ws/product-res', text }, { actor })
+const r = await appendJournal(home, { workspace: 'ws/product-app', text }, { actor })
 console.log(JSON.stringify(r))

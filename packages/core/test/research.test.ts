@@ -24,7 +24,7 @@ async function home(): Promise<string> {
 }
 
 const mark = (n: number) => ['RDX', 'RESEARCH', String(n), 'Q7Z'].join('-')
-const WS = 'ws/xuanxue-saas'
+const WS = 'ws/website-saas'
 /** 本地时间（localDate 按本机时区取日期）。 */
 const local = (y: number, m: number, d: number, hh = 10, mm = 0) => new Date(y, m - 1, d, hh, mm)
 const NOW = local(2026, 12, 20)
@@ -62,7 +62,7 @@ describe('写外部调研', () => {
     const before = await commitCount(join(h, 'brain'))
     const r = await writeResearch(h, input(), { writer: USER, now: NOW })
     if (!r.ok) throw new Error(r.error.code)
-    expect(/^research\/xuanxue-saas\/r-[0-9a-f]{12}$/.test(r.data.id)).toBe(true)
+    expect(/^research\/website-saas\/r-[0-9a-f]{12}$/.test(r.data.id)).toBe(true)
     expect(r.data.expires_on).toBe('2027-03-20')
     expect(await commitCount(join(h, 'brain'))).toBe(before + 1)
     const file = brainText(h, `${r.data.id}.md`)
@@ -118,14 +118,14 @@ describe('写外部调研', () => {
 
   test('写到范围外、不存在的项目、没资格的写入者：都是 unknown_workspace，响应除项目名外相同', async () => {
     const h = await home()
-    const outside = await writeResearch(h, input({ workspace: 'ws/product-res' }), {
+    const outside = await writeResearch(h, input({ workspace: 'ws/product-app' }), {
       writer: role(),
     })
     const missing = await writeResearch(h, input({ workspace: 'ws/nope' }), { writer: role() })
     const strip = (r: typeof outside) =>
       r.ok
         ? 'ok'
-        : JSON.stringify(r.error).replaceAll('ws/product-res', 'X').replaceAll('ws/nope', 'X')
+        : JSON.stringify(r.error).replaceAll('ws/product-app', 'X').replaceAll('ws/nope', 'X')
     expect(strip(outside)).toBe(strip(missing))
     expect(outside.ok ? '' : outside.error.code).toBe('unknown_workspace')
     for (const writer of [
@@ -150,11 +150,11 @@ describe('写外部调研', () => {
 
   test('生成的标识撞上已有文件就重新生成', async () => {
     const h = await home()
-    const taken = 'research/xuanxue-saas/r-aaaaaaaaaaaa.md'
+    const taken = 'research/website-saas/r-aaaaaaaaaaaa.md'
     writeText(join(h, 'brain', taken), 'x')
     const seq = ['aaaaaaaaaaaa', 'bbbbbbbbbbbb']
     const r = await writeResearch(h, input(), { writer: USER, random: () => seq.shift() as string })
-    expect(r.ok ? r.data.id : '').toBe('research/xuanxue-saas/r-bbbbbbbbbbbb')
+    expect(r.ok ? r.data.id : '').toBe('research/website-saas/r-bbbbbbbbbbbb')
   })
 })
 
@@ -168,7 +168,7 @@ describe('每个项目未过期的最多 500 条（写锁内数）', () => {
     for (let i = 0; i < active + expired; i++) {
       const hex = i.toString(16).padStart(12, '0')
       writeText(
-        join(h, 'brain/research/xuanxue-saas', `r-${hex}.md`),
+        join(h, 'brain/research/website-saas', `r-${hex}.md`),
         `---\n${stringify({
           title: '旧',
           summary: '旧',
@@ -287,12 +287,12 @@ describe('检索与读取', () => {
     expect(fields).toEqual(['title', 'summary', 'body', 'source'])
     const text = JSON.stringify(got.data.data)
     expect([3, 4].every((n) => text.includes(mark(n)))).toBe(true)
-    const missingId = 'research/xuanxue-saas/r-000000000000'
+    const missingId = 'research/website-saas/r-000000000000'
     for (const reader of [
       undefined,
       { kind: 'local' } as KbReader,
       role({ reads_external: false }),
-      role({ workspaces: ['ws/product-res'] }),
+      role({ workspaces: ['ws/product-app'] }),
     ]) {
       const a = await getEntry(h, w.data.id, reader, { now: NOW })
       const b = await getEntry(h, missingId, reader, { now: NOW })
@@ -327,10 +327,10 @@ describe('检索与读取', () => {
     if (!w.ok) throw new Error(w.error.code)
     const before = await searchIndex(h, { query: '竞品定价' }, USER, { now: NOW })
     writeText(
-      join(h, 'brain/research/xuanxue-saas/r-bad000000000.md'),
+      join(h, 'brain/research/website-saas/r-bad000000000.md'),
       '---\n坏: [\n---\n竞品定价\n',
     )
-    writeText(join(h, 'brain/research/xuanxue-saas/notes.md'), '竞品定价')
+    writeText(join(h, 'brain/research/website-saas/notes.md'), '竞品定价')
     const after = await searchIndex(h, { query: '竞品定价' }, USER, { now: NOW })
     expect(JSON.stringify(after)).toBe(JSON.stringify(before))
     const r = await searchIndex(h, { query: '竞品定价', research: true }, USER, { now: NOW })

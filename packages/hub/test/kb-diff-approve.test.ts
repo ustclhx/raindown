@@ -685,7 +685,7 @@ describe('本人直接写（kb write / kb remove）', () => {
     const before = await brainState(e)
     const r = await writeKnowledge(
       e.home,
-      { id, content: doc(internalHeaderOf('resource', { workspace: 'ws/xuanxue-saas' })) },
+      { id, content: doc(internalHeaderOf('resource', { workspace: 'ws/website-saas' })) },
       { actor: 'user' },
     )
     expect([
@@ -705,7 +705,7 @@ describe('本人直接写（kb write / kb remove）', () => {
       'uncommitted_changes',
       normDoc(1, '手上的\n'),
     ])
-    for (const id of ['research/product-res/r-0123456789ab', 'resources/old']) {
+    for (const id of ['research/product-app/r-0123456789ab', 'resources/old']) {
       const bad = await writeKnowledge(e.home, { id, content: normDoc(1) }, { actor: 'user' })
       expect([id, bad.ok ? '' : bad.error.code]).toEqual([id, 'invalid_path'])
     }

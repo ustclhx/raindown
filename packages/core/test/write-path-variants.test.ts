@@ -36,7 +36,7 @@ test('保留文件与保留目录的大小写变体、不认识的目录：两�
     'agents.md',
     'Journal/2026-12-01.md',
     'briefs/demo.md',
-    'Briefs/product-res.md',
+    'Briefs/product-app.md',
   ]) {
     const r = await commitWrite(
       home,

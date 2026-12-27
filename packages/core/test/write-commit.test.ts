@@ -208,7 +208,7 @@ describe('统一写入', () => {
     const before = await commitCount(brain)
     const r = await appendJournal(
       home,
-      { workspace: 'ws/product-res', text: '修好了登录页\n顺手升级依赖' },
+      { workspace: 'ws/product-app', text: '修好了登录页\n顺手升级依赖' },
       { actor: 'codex', now: NOW },
     )
     if (!r.ok) throw new Error(r.error.message)
@@ -219,7 +219,7 @@ describe('统一写入', () => {
       [
         '# 2026-10-24',
         '',
-        '## 14:03:05 · codex · ws/product-res',
+        '## 14:03:05 · codex · ws/product-app',
         '',
         '修好了登录页',
         '顺手升级依赖',
@@ -232,9 +232,9 @@ describe('统一写入', () => {
     )
     expect(await commitCount(brain)).toBe(before + 2)
     const subjects = (await git(brain, ['log', '-2', '--format=%an|%s'])).stdout.trim().split('\n')
-    expect(subjects[1]).toBe('Raindown (codex)|journal(codex): ws/product-res 修好了登录页')
+    expect(subjects[1]).toBe('Raindown (codex)|journal(codex): ws/product-app 修好了登录页')
     const log = readFileSync(join(brain, 'log.md'), 'utf8')
-    expect(log).toContain('2026-10-24 journal codex ws/product-res 修好了登录页\n')
+    expect(log).toContain('2026-10-24 journal codex ws/product-app 修好了登录页\n')
     // journal 不是条目，不进入 index。
     expect(readFileSync(join(brain, 'index.md'), 'utf8')).toBe(BRAIN_INDEX_MD)
   })
@@ -256,7 +256,7 @@ describe('统一写入', () => {
     const rawCommits = await commitCount(raw)
     const r = await appendCapture(
       home,
-      { text: '考虑给东方站加日语', source: 'cli' },
+      { text: '考虑给北边站加日语', source: 'cli' },
       { actor: 'user', now: NOW },
     )
     if (!r.ok) throw new Error(r.error.message)
@@ -265,14 +265,14 @@ describe('统一写入', () => {
     expect(readFileSync(join(home, r.data.file), 'utf8')).toBe(
       renderEntry(
         { captured_at: localIsoTime(NOW), actor: 'user', source: 'cli' },
-        '考虑给东方站加日语\n',
+        '考虑给北边站加日语\n',
       ),
     )
     expect(snapshot(brain)).toEqual(brainBefore)
     expect(await commitCount(brain)).toBe(brainCommits)
     expect(await commitCount(raw)).toBe(rawCommits + 1)
     expect(await lastCommit(raw)).toBe(
-      'Raindown (user) <raindown@localhost>|capture(user): 考虑给东方站加日语',
+      'Raindown (user) <raindown@localhost>|capture(user): 考虑给北边站加日语',
     )
     expect(readdirSync(join(raw, 'inbox'))).toHaveLength(1)
   })
@@ -300,7 +300,7 @@ describe('统一写入', () => {
     const domain = internalHeaderOf('resource', { workspace: 'ws/nope' })
     const r = await writeEntry(
       home,
-      { id: 'internal/domains/arcanumber-com', frontmatter: domain },
+      { id: 'internal/domains/autumn-example', frontmatter: domain },
       { actor: 'user' },
     )
     expect(r.ok).toBe(false)
@@ -313,8 +313,8 @@ describe('统一写入', () => {
     const ok2 = await writeEntry(
       home,
       {
-        id: 'internal/domains/arcanumber-com',
-        frontmatter: { ...domain, workspace: 'ws/xuanxue-saas' },
+        id: 'internal/domains/autumn-example',
+        frontmatter: { ...domain, workspace: 'ws/website-saas' },
       },
       { actor: 'user' },
     )

@@ -55,16 +55,16 @@ async function recordingHub(h: string) {
 
 const contract = (over: Record<string, unknown> = {}) => ({
   goal: '做点事',
-  workspace: 'ws/product-res',
+  workspace: 'ws/product-app',
   ...over,
 })
 
 describe('绑定参数', () => {
   test('规范化 workspace；不合法的值是用法错误', () => {
     expect(resolveMcpBinding(undefined)).toEqual({ ok: true, binding: undefined })
-    expect(resolveMcpBinding({ workspace: 'product-res' })).toEqual({
+    expect(resolveMcpBinding({ workspace: 'product-app' })).toEqual({
       ok: true,
-      binding: { workspace: 'ws/product-res' },
+      binding: { workspace: 'ws/product-app' },
     })
     for (const bad of [{ workspace: 'ws/A B' }, { workspace: '../x' }]) {
       const r = resolveMcpBinding(bad)
@@ -88,7 +88,7 @@ describe('按会话种类列工具（add-observations-and-triage 6.1，task-prop
   }
 
   test('绑定了项目的会话没有 task_propose，也没有数据源、采样与建议工具；按旧名调用是 unknown_tool', async () => {
-    const bound = await names({ workspace: 'ws/product-res' })
+    const bound = await names({ workspace: 'ws/product-app' })
     for (const hidden of [
       'task_propose',
       'source_list',
@@ -104,7 +104,7 @@ describe('按会话种类列工具（add-observations-and-triage 6.1，task-prop
     const client = await connect({
       actor: 'codex',
       home: h,
-      binding: { workspace: 'ws/product-res' },
+      binding: { workspace: 'ws/product-app' },
     })
     const { isError, doc } = await callJson(client, 'task_propose', {
       draft: contract(),
@@ -131,7 +131,7 @@ describe('按会话种类列工具（add-observations-and-triage 6.1，task-prop
 test('绑定项目也不能在旧目录写入随手记和日志', async () => {
   const h = await home()
   writeFileSync(join(h, 'state', 'ledger.db'), '')
-  for (const binding of [{}, { binding: { workspace: 'ws/product-res' } }]) {
+  for (const binding of [{}, { binding: { workspace: 'ws/product-app' } }]) {
     const client = await connect({ actor: 'codex', home: h, ...binding })
     try {
       for (const tool of ['capture', 'kb_journal'])
@@ -151,11 +151,11 @@ describe('kb_journal（本地执行，只有绑定这一层检查）', () => {
     const client = await connect({
       actor: 'codex',
       home: h,
-      binding: { workspace: 'ws/product-res' },
+      binding: { workspace: 'ws/product-app' },
     })
     const other = await callJson(client, 'kb_journal', {
       text: '越界',
-      workspace: 'ws/xuanxue-saas',
+      workspace: 'ws/website-saas',
     })
     expect(other.doc).toMatchObject({ ok: false, error: { code: 'workspace_mismatch' } })
 
@@ -164,7 +164,7 @@ describe('kb_journal（本地执行，只有绑定这一层检查）', () => {
     const file = (plain.doc as unknown as { data: { file: string } }).data.file
     const text = readFileSync(join(h, file), 'utf8')
     expect(text).toContain('巡检完成')
-    expect(text).toContain('ws/product-res')
+    expect(text).toContain('ws/product-app')
     expect(text).not.toContain('越界')
   })
 })

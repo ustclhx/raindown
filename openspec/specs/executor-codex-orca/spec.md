@@ -8,9 +8,9 @@
 ### Requirement: 按任务创建 worktree
 执行 `codex-orca` 任务时，执行器 SHALL 在合同的仓库中，基于 `origin/<默认分支>` 创建一个以任务 id 命名的 Orca worktree，并在仓库定义了 setup 时等待它完成。仓库必须是某个已定义 workspace 的仓库，否则任务 MUST 以 `failed`（`repo_not_in_workspace`）结束。
 
-#### Scenario: 为 product-res 的任务创建 worktree
-- **WHEN** 一个 `ws/product-res` 的 dev 任务被本机节点领取
-- **THEN** Orca 中出现一个以该任务 id 命名的 product-res worktree，分支基于 origin/main
+#### Scenario: 为 product-app 的任务创建 worktree
+- **WHEN** 一个 `ws/product-app` 的 dev 任务被本机节点领取
+- **THEN** Orca 中出现一个以该任务 id 命名的 product-app worktree，分支基于 origin/main
 
 ### Requirement: 任务说明
 执行器 SHALL 把任务合同渲染成一份任务说明交给 Codex，包括：
@@ -23,8 +23,8 @@
 任务说明同时保存在 `state/tasks/<id>/spec.md`，便于事后回看。
 
 #### Scenario: 任务说明带上下文
-- **WHEN** 合同的 context 中包含 `projects/product-res`
-- **THEN** 任务说明中包含该项目卡片的摘要，以及 `raindown kb get projects/product-res`
+- **WHEN** 合同的 context 中包含 `projects/product-app`
+- **THEN** 任务说明中包含该项目卡片的摘要，以及 `raindown kb get projects/product-app`
 
 ### Requirement: 自动处理文件夹信任提示
 Codex 在新 worktree 中停在文件夹信任提示上时，如果该仓库属于已定义的 workspace，执行器 SHALL 自动确认，方法是只发送回车，然后继续监控；否则上报 `blocked(awaiting_approval)`。

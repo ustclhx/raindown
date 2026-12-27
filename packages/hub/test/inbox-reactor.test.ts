@@ -23,7 +23,7 @@ import { createDelivery, deliveryDrafts, must, startTask, tempLedger } from './l
  * 以及幂等、续跑、投影重建一致。
  */
 
-const WS = 'ws/product-res'
+const WS = 'ws/product-app'
 const cleanups: (() => void)[] = []
 afterEach(() => {
   for (const c of cleanups.splice(0)) c()
@@ -98,7 +98,7 @@ describe('条目来源', () => {
     expect(store.getInboxItem(`blk.${blocked.seq}`)?.options).toEqual(item?.options)
   })
 
-  test('ws/product-res 的任务 blocked(question)：新增一个 Interrupt 条目，关联任务，操作为回复', async () => {
+  test('ws/product-app 的任务 blocked(question)：新增一个 Interrupt 条目，关联任务，操作为回复', async () => {
     const { store, reactor } = await setup()
     running(store, 't1')
     const blocked = block(store, 't1', 'question')

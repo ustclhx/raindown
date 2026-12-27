@@ -27,7 +27,7 @@ import { visibleText, webWordingProblems } from './web-wording.ts'
  * `/ui` 应用、真实会话。每页都过可见文字守卫；断言比较状态码、链接和页面上固定的说法。
  */
 
-const PROJECT = '/ui/projects/product-res'
+const PROJECT = '/ui/projects/product-app'
 const TRIAGE = 6
 const AA = 8
 
@@ -227,7 +227,7 @@ describe('项目页顶部', () => {
     const inbox = await page(c, '/ui/inbox')
     expect(inbox.text).toContain('成效目标没能生效：没有数据源的决策')
     expect(inbox.html).toMatch(
-      /<a [^>]*href="\/ui\/projects\/product-res"[^>]*data-outcome-link="true"[^>]*>去项目页看<\/a>/,
+      /<a [^>]*href="\/ui\/projects\/product-app"[^>]*data-outcome-link="true"[^>]*>去项目页看<\/a>/,
     )
     expect(inbox.text).not.toContain('项目页：/ui/projects/')
     // 建好数据源（还没到下一次算日报，提醒仍开着）：页面按现在的决策算，改列"等待生效"。
@@ -492,7 +492,7 @@ describe('三种结论、补判、截断', () => {
     expect(o.text).not.toContain('没统计到')
     // 改后的目标另算一份：链到项目页的"成效"。
     expect(o.text).toContain('改后的目标另算一份，到 项目页的“成效” 里看。')
-    expect(o.html).toMatch(/<a href="\/ui\/projects\/product-res"[^>]*>项目页的“成效”<\/a>/)
+    expect(o.html).toMatch(/<a href="\/ui\/projects\/product-app"[^>]*>项目页的“成效”<\/a>/)
     // 大标题已是决策标题，目标一节那句不再重复标题。
     expect(o.text).toContain('目标 数据源 site 的失败比例不超过 2%')
   })

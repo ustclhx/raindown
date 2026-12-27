@@ -37,7 +37,7 @@ import { useIsolatedEnv } from './isolated-env.ts'
 // 清空并还原会改变请求去向的环境（身份、中枢地址、令牌），测试只用临时数据目录和临时中枢。
 useIsolatedEnv()
 
-const contract = { goal: '验证任务操作', workspace: 'ws/product-res' }
+const contract = { goal: '验证任务操作', workspace: 'ws/product-app' }
 function data<T>(result: Result<T>): T {
   if (!result.ok) throw new Error(JSON.stringify(result.error))
   return result.data

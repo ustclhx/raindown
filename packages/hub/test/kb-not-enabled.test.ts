@@ -57,37 +57,37 @@ async function freshHome(prefix: string): Promise<string> {
 
 /** 两份库共用的可信内容：一条全局规范、一条项目说明、两条笔记、一条资源。 */
 function seedTrusted(home: string): void {
-  writeWorkspace(home, 'xuanxue-saas', {
-    id: 'xuanxue-saas',
+  writeWorkspace(home, 'website-saas', {
+    id: 'website-saas',
     kind: 'product',
-    name: 'Xuanxue',
+    name: 'Website',
     description: '东西方双站',
-    repos: ['/tmp/repo-xuanxue'],
+    repos: ['/tmp/repo-website'],
   })
-  writeKbFile(home, 'norms/commit.md', normHeaderOf({ title: '干支日 提交规范' }))
+  writeKbFile(home, 'norms/commit.md', normHeaderOf({ title: '发货单 提交规范' }))
   writeKbFile(
     home,
-    'internal/xuanxue.md',
-    internalHeaderOf('project', { title: '干支日 项目', summary: '项目说明' }),
+    'internal/website.md',
+    internalHeaderOf('project', { title: '发货单 项目', summary: '项目说明' }),
   )
-  writeKbFile(home, 'internal/a.md', { type: 'note', title: '干支日 笔记甲', summary: '甲' })
-  writeKbFile(home, 'internal/b.md', { type: 'note', title: '干支日 笔记乙', summary: '乙' })
+  writeKbFile(home, 'internal/a.md', { type: 'note', title: '发货单 笔记甲', summary: '甲' })
+  writeKbFile(home, 'internal/b.md', { type: 'note', title: '发货单 笔记乙', summary: '乙' })
   writeKbFile(
     home,
-    'internal/domains/ganjiday-com.md',
-    internalHeaderOf('resource', { title: '干支日 域名', summary: '域名' }),
+    'internal/domains/forest-example.md',
+    internalHeaderOf('resource', { title: '发货单 域名', summary: '域名' }),
   )
 }
 
 /** 一条外部调研和一条坏的外部调研：都含查询词，坏的那条头部不是合法 YAML。 */
 function seedResearch(home: string): void {
   writeText(
-    join(home, 'brain/research/xuanxue-saas/r-0123456789ab.md'),
-    `---\n${stringify({ type: 'note', title: '干支日 外部调研', summary: '调研', workspace: 'ws/xuanxue-saas' })}---\n干支日 正文\n`,
+    join(home, 'brain/research/website-saas/r-0123456789ab.md'),
+    `---\n${stringify({ type: 'note', title: '发货单 外部调研', summary: '调研', workspace: 'ws/website-saas' })}---\n发货单 正文\n`,
   )
   writeText(
-    join(home, 'brain/research/xuanxue-saas/r-ba9876543210.md'),
-    '---\n坏: [\n---\n干支日\n',
+    join(home, 'brain/research/website-saas/r-ba9876543210.md'),
+    '---\n坏: [\n---\n发货单\n',
   )
 }
 
@@ -116,7 +116,7 @@ describe('1B 起：没有知识提案流程', () => {
         const r = await runCli([...argv, '--json'], commands)
         expect([argv.join(' '), r.exitCode]).toEqual([argv.join(' '), 2])
       }
-      const search = await runCli(['kb', 'search', '干支日', '--json'], commands)
+      const search = await runCli(['kb', 'search', '发货单', '--json'], commands)
       expect(search.exitCode).toBe(0)
     } finally {
       if (previous === undefined) delete process.env.RAINDOWN_HOME
@@ -140,7 +140,7 @@ describe('1B 起：没有知识提案流程', () => {
         'unknown_tool',
       ])
     }
-    const ok = await callJson(client, 'kb_search', { query: '干支日' })
+    const ok = await callJson(client, 'kb_search', { query: '发货单' })
     expect(ok.isError).toBe(false)
   })
 })
@@ -218,7 +218,7 @@ describe('1B 起：默认读取完全跳过 research/', () => {
             {
               op: 'create',
               path: 'internal/c.md',
-              content: `---\n${stringify({ type: 'note', title: '干支日 笔记丙', summary: '丙' })}---\n正文\n`,
+              content: `---\n${stringify({ type: 'note', title: '发货单 笔记丙', summary: '丙' })}---\n正文\n`,
             },
           ],
         },
@@ -228,21 +228,21 @@ describe('1B 起：默认读取完全跳过 research/', () => {
       const blocks = await loadSyncTargets(home)
       if (!blocks.ok) throw new Error(blocks.error.message)
       const brief = await wsBriefOp.run(
-        { workspace: 'ws/xuanxue-saas' },
+        { workspace: 'ws/website-saas' },
         { home, actor: 'user', via: 'cli' },
       )
       return {
-        search: await searchIndex(home, { query: '干支日', limit: 20 }),
-        searchOwner: await searchIndex(home, { query: '干支日' }, { kind: 'user' }),
-        page1: await searchIndex(home, { query: '干支日', limit: 1 }),
-        page2: await searchIndex(home, { query: '干支日', limit: 2 }),
+        search: await searchIndex(home, { query: '发货单', limit: 20 }),
+        searchOwner: await searchIndex(home, { query: '发货单' }, { kind: 'user' }),
+        page1: await searchIndex(home, { query: '发货单', limit: 1 }),
+        page2: await searchIndex(home, { query: '发货单', limit: 2 }),
         short: await searchIndex(home, { query: '干' }),
         empty: await searchIndex(home, { query: '火星基地' }),
         catalogue: await searchIndex(home, {}),
         query: await queryIndex(home, ['type=note']),
-        queryRole: await queryIndex(home, ['workspace=ws/xuanxue-saas'], {
+        queryRole: await queryIndex(home, ['workspace=ws/website-saas'], {
           kind: 'role',
-          principal: { id: 'aa', workspaces: ['ws/xuanxue-saas'], reads_external: false, can: [] },
+          principal: { id: 'aa', workspaces: ['ws/website-saas'], reads_external: false, can: [] },
         }),
         brief,
         blocks: blocks.data.map((t) => renderManagedBlock(t.input)).join('\n'),
@@ -259,8 +259,8 @@ describe('1B 起：默认读取完全跳过 research/', () => {
       'internal/a',
       'internal/b',
       'internal/c',
-      'internal/domains/ganjiday-com',
-      'internal/xuanxue',
+      'internal/domains/forest-example',
+      'internal/website',
       'norms/commit',
     ])
     const page = b.page2.ok ? b.page2.data.results.length : 0
@@ -271,10 +271,10 @@ describe('1B 起：默认读取完全跳过 research/', () => {
     }
     // 外部调研确实在磁盘上（不是没写进去）。
     const researchFile = readFileSync(
-      join(withResearch, 'brain/research/xuanxue-saas/r-0123456789ab.md'),
+      join(withResearch, 'brain/research/website-saas/r-0123456789ab.md'),
       'utf8',
     )
-    expect(researchFile.includes('干支日')).toBe(true)
+    expect(researchFile.includes('发货单')).toBe(true)
   })
 })
 
@@ -283,7 +283,7 @@ describe('1B 起：可信条目对非本人只给公开视图', () => {
     const home = await freshHome('raindown-not-enabled-view-')
     seedTrusted(home)
     const fields = async (reader: Parameters<typeof getEntry>[2]) => {
-      const r = await getEntry(home, 'internal/domains/ganjiday-com', reader)
+      const r = await getEntry(home, 'internal/domains/forest-example', reader)
       if (!r.ok) throw new Error(r.error.message)
       return ['raw_header', 'file', 'digest'].filter((k) => k in r.data)
     }
@@ -291,7 +291,7 @@ describe('1B 起：可信条目对非本人只给公开视图', () => {
     expect(
       await fields({
         kind: 'role',
-        principal: { id: 'aa', workspaces: ['ws/xuanxue-saas'], reads_external: false, can: [] },
+        principal: { id: 'aa', workspaces: ['ws/website-saas'], reads_external: false, can: [] },
       }),
     ).toEqual([])
     expect(await fields({ kind: 'local' })).toEqual([])
@@ -303,7 +303,7 @@ describe('1B 起：中枢在旧库上照常启动', () => {
     const home = await freshHome('raindown-not-enabled-legacy-')
     writeText(
       join(home, 'brain/products/east.md'),
-      '---\ntype: product\ntitle: 东方站\nscope: work\n---\n',
+      '---\ntype: product\ntitle: 北边站\nscope: work\n---\n',
     )
     writeText(join(home, 'brain/decisions/2026-01-01-old.md'), '---\ntype: decision\n---\n')
     writeText(
@@ -359,11 +359,11 @@ describe('2 起：外部调研只能由写入函数产生', () => {
   test('本人经普通写入口写 research/ 是 invalid_path，知识库没有新提交；正向对照：写入函数写成功', async () => {
     const home = await freshHome('raindown-not-enabled-research-write-')
     seedTrusted(home)
-    const path = 'brain/research/xuanxue-saas/r-0123456789ab.md'
+    const path = 'brain/research/website-saas/r-0123456789ab.md'
     const header = {
       title: '调研',
       summary: '调研',
-      workspace: 'ws/xuanxue-saas',
+      workspace: 'ws/website-saas',
       sources: ['https://example.com'],
       written_by: 'user',
       written_at: '2026-12-20T10:00:00+08:00',
@@ -387,7 +387,7 @@ describe('2 起：外部调研只能由写入函数产生', () => {
     )
     const viaEntry = await writeEntry(
       home,
-      { id: 'research/xuanxue-saas/r-0123456789ab', frontmatter: header },
+      { id: 'research/website-saas/r-0123456789ab', frontmatter: header },
       { actor: 'user' },
     )
     expect([
@@ -398,7 +398,7 @@ describe('2 起：外部调研只能由写入函数产生', () => {
     const written = await writeResearch(
       home,
       {
-        workspace: 'ws/xuanxue-saas',
+        workspace: 'ws/website-saas',
         title: '调研',
         summary: '调研',
         body: '正文',
@@ -443,7 +443,7 @@ describe('7 起：写外部调研的接口挂上（反转"2 起：写外部调�
         ['expires_on', 'id', 'workspace'],
       ])
       // 正向对照：知识读取路由照旧只给角色（本人令牌 403 scope_denied）。
-      const search = await post('/v1/kb/search', { query: '干支日' })
+      const search = await post('/v1/kb/search', { query: '发货单' })
       expect(search.status).toBe(403)
       const names = Object.values(ENDPOINTS).map((e) => `${e.method} ${e.path}`)
       expect([
@@ -463,8 +463,8 @@ describe('2 起：无资格身份的 research 节固定为空', () => {
     const w = await writeResearch(
       home,
       {
-        workspace: 'ws/xuanxue-saas',
-        title: '干支日 调研',
+        workspace: 'ws/website-saas',
+        title: '发货单 调研',
         summary: '调研',
         body: '正文',
         sources: ['https://example.com'],
@@ -480,15 +480,15 @@ describe('2 起：无资格身份的 research 节固定为空', () => {
         'role',
         {
           kind: 'role',
-          principal: { id: 'aa', workspaces: ['ws/xuanxue-saas'], reads_external: false, can: [] },
+          principal: { id: 'aa', workspaces: ['ws/website-saas'], reads_external: false, can: [] },
         },
       ],
     ] as const) {
-      const r = await searchIndex(home, { query: '干支日', research: true }, reader)
+      const r = await searchIndex(home, { query: '发货单', research: true }, reader)
       sections[name] = r.ok ? JSON.stringify(r.data.research) : r.error.code
     }
     expect(sections).toEqual({ local: fixed, role: fixed })
-    const owner = await searchIndex(home, { query: '干支日', research: true }, { kind: 'user' })
+    const owner = await searchIndex(home, { query: '发货单', research: true }, { kind: 'user' })
     expect(owner.ok ? owner.data.research?.items.map((i) => i.id) : []).toEqual([w.data.id])
   })
 })
@@ -510,14 +510,14 @@ describe('2 起：外部调研的读出口已登记', () => {
 describe('5 起：task.created 带 knowledge', () => {
   test('经真实建单接口建一张：事件里带 knowledge，固定了 brain 当前提交里那条适用的规范', async () => {
     const home = await freshHome('raindown-not-enabled-knowledge-')
-    writeWorkspace(home, 'xuanxue-saas', {
-      id: 'xuanxue-saas',
+    writeWorkspace(home, 'website-saas', {
+      id: 'website-saas',
       kind: 'product',
-      name: 'Xuanxue',
+      name: 'Website',
       description: '东西方双站',
       repos: [],
     })
-    writeKbFile(home, 'norms/commit.md', normHeaderOf({ title: '干支日 提交规范' }))
+    writeKbFile(home, 'norms/commit.md', normHeaderOf({ title: '发货单 提交规范' }))
     const brain = raindownPaths(home).brain
     for (const args of [
       ['add', '-A'],
@@ -541,7 +541,7 @@ describe('5 起：task.created 带 knowledge', () => {
       const res = await fetch(`http://127.0.0.1:${hub.port}/v1/delivery-tasks`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ goal: '整理', workspace: 'ws/xuanxue-saas' }),
+        body: JSON.stringify({ goal: '整理', workspace: 'ws/website-saas' }),
       })
       expect(res.status).toBe(201)
       taskId = ((await res.json()) as { data: { task: { id: string } } }).data.task.id

@@ -25,7 +25,7 @@ import { initTempHome } from './helpers.ts'
 
 /** 数据源文件模式、收数据请求、监测状态与身份快照（add-observations-and-triage 1A.1、1A.2）。 */
 
-const push = { name: '站点', workspace: 'ws/product-res', origin: 'internal' }
+const push = { name: '站点', workspace: 'ws/product-app', origin: 'internal' }
 const probe = (every: number, extra: Record<string, unknown> = {}) => ({
   ...push,
   probe: { url: 'https://example.com/health', every_minutes: every },
@@ -122,12 +122,12 @@ describe('读取数据源文件', () => {
 
   test('合法、不存在、不合法（报出文件与字段）、项目不存在、超过 16 KiB', async () => {
     home = await initTempHome('raindown-sources-')
-    write('site', 'name: 站点\nworkspace: ws/product-res\norigin: internal\n')
-    write('bad', 'name: 站点\nworkspace: ws/product-res\norigin: internal\nretention_days: 91\n')
+    write('site', 'name: 站点\nworkspace: ws/product-app\norigin: internal\n')
+    write('bad', 'name: 站点\nworkspace: ws/product-app\norigin: internal\nretention_days: 91\n')
     write('lost', 'name: 站点\nworkspace: ws/nowhere\norigin: internal\n')
     write(
       'big',
-      `name: 站点\nworkspace: ws/product-res\norigin: internal\n#${'x'.repeat(SOURCE_FILE_MAX_BYTES)}\n`,
+      `name: 站点\nworkspace: ws/product-app\norigin: internal\n#${'x'.repeat(SOURCE_FILE_MAX_BYTES)}\n`,
     )
     const site = await loadSource(home, 'site')
     expect(site.ok && site.data.id).toBe('site')

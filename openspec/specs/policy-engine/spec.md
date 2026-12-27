@@ -58,7 +58,7 @@
 没有任何规则匹配时，请求交给用户。判定结果 MUST 记入 `policy.decided` 事件，包括请求、命中的规则和结果。
 
 #### Scenario: 具体规则优先
-- **WHEN** 有两条规则 `scope: * action: git.push level: auto` 和 `scope: ws/xuanxue-saas action: git.push level: draft-approve`，此时 xuanxue-saas 的任务请求 `git push`
+- **WHEN** 有两条规则 `scope: * action: git.push level: auto` 和 `scope: ws/website-saas action: git.push level: draft-approve`，此时 website-saas 的任务请求 `git push`
 - **THEN** 判定为 `draft-approve`，生成收件箱条目等待用户
 
 ### Requirement: 项目改名期间的策略兼容

@@ -110,7 +110,7 @@ describe('本地校验错误不回显输入键', () => {
     try {
       const { isError, doc } = await callJson(client, 'task_create', {
         goal: '整理周报',
-        workspace: 'ws/product-res',
+        workspace: 'ws/product-app',
         [REGISTERED]: 1,
       })
       expect(isError).toBe(true)

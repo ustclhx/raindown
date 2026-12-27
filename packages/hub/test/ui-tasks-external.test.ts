@@ -244,7 +244,7 @@ describe('看板上的建议（add-observations-and-triage 6.6）', () => {
           },
           creds: [FR],
         },
-        pp: {
+        'plain-proposer': {
           file: { name: '提议者', kind: 'automated', workspaces: [WS], can: ['task_propose'] },
           creds: [7],
         },
@@ -255,7 +255,7 @@ describe('看板上的建议（add-observations-and-triage 6.6）', () => {
       e.roleCall(n, 'POST', '/v1/suggestions', {
         workspace: WS,
         kind: 'task',
-        task: { goal, assignee: 'pp' },
+        task: { goal, assignee: 'plain-proposer' },
         why: `理由 ${goal}`,
         touches: ['config'],
         target: goal,
@@ -272,7 +272,7 @@ describe('看板上的建议（add-observations-and-triage 6.6）', () => {
     expect([
       board.html.includes(MARK),
       card.includes('含外部内容的建议'),
-      card.includes('pp'),
+      card.includes('plain-proposer'),
     ]).toEqual([false, true, false])
     // 正向对照：不带标记的建议在看板上显示目标。
     const plainCard = itemHtml(board.html, `sug.${plain.body.data.suggestion.id}`)

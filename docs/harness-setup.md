@@ -45,19 +45,6 @@ oh-my-pi 的用户级 MCP 配置（`~/.omp/agent/mcp.json`）：
 
 完整步骤、权限和边界见 [roles.md](roles.md)，三种工具的实测写法见 [agent-access.md](agent-access.md)。
 
-## 验证（2026-10-24）
-
-每个 harness 以非交互模式调用一次 `ws_list`，都返回 `ws/global, ws/product-res, ws/xuanxue-saas`：
-
-```bash
-echo "Call the mcp__raindown__ws_list tool once ..." | claude -p --allowedTools mcp__raindown__ws_list
-codex exec --skip-git-repo-check "Call the ws_list tool from the MCP server named raindown ..."
-omp -p --no-session "Call ws_list from the raindown MCP server ..."
-pi -p --no-session --model gemini-2.5-flash "Using the raindown-kb skill: search 域名, append a journal entry ..."
-```
-
-pi 的默认模型（gemini-3.1-pro 免费档）当天额度已用尽，验证时改用 `gemini-2.5-flash`。
-
 ## 卸载
 
 ```bash

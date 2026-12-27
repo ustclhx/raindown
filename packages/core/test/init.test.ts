@@ -166,7 +166,7 @@ describe.skipIf(!findExecutable('gitleaks'))('提交前钩子（需要 gitleaks�
     const brain = join(home, 'brain')
     writeText(
       join(brain, 'resources', 'data-sources', 'stripe.md'),
-      '---\ntype: data-source\ncredential: secret://stripe/readonly\napi_token: secret://cloudflare/zone-ezarouter\n---\n',
+      '---\ntype: data-source\ncredential: secret://stripe/readonly\napi_token: secret://cloudflare/zone-shop\n---\n',
     )
     const r = await gitCommit(brain, {
       message: 'test',

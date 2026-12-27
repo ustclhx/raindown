@@ -43,8 +43,8 @@ Raindown 把用户的长期知识放在 raindown-home 里：`brain/` 分四级�
 | 命令 | MCP 工具 | 用途 |
 |---|---|---|
 | `raindown kb search <查询词> --json --actor pi` | `kb_search` | 全文检索 brain，按相关度返回条目 id、标题、摘要、片段；中文子串可直接搜 |
-| `raindown kb get <id> --json --actor pi` | `kb_get` | 读取一个条目（id 形如 `internal/domains/ganjiday-com`）；你读到的是标题、摘要和正文 |
-| `raindown kb query key=value... --json --actor pi` | `kb_query` | 按 frontmatter 字段过滤，例如 `type=resource workspace=ws/xuanxue-saas` |
+| `raindown kb get <id> --json --actor pi` | `kb_get` | 读取一个条目（id 形如 `internal/domains/forest-example`）；你读到的是标题、摘要和正文 |
+| `raindown kb query key=value... --json --actor pi` | `kb_query` | 按 frontmatter 字段过滤，例如 `type=resource workspace=ws/website-saas` |
 | `raindown ws list --json --actor pi` | `ws_list` | 列出全部 workspace |
 | `raindown ws resources <ws> [--type <类型>] --json --actor pi` | `ws_resources` | 某个 workspace 拥有的资源，可按类型过滤（如 `--type domain`） |
 | `raindown ws brief <ws> [--budget <字符数>] --json --actor pi` | `ws_brief` | workspace 简报：描述、项目说明、资源、最近 journal、可能过时的事实；超出预算会截断并注明省略了什么 |
@@ -68,13 +68,13 @@ Raindown 把用户的长期知识放在 raindown-home 里：`brain/` 分四级�
 ## 示例
 
 ```sh
-raindown kb search 干支日 --json --actor pi
-raindown kb get internal/domains/ganjiday-com --json --actor pi
-raindown kb query type=resource workspace=ws/xuanxue-saas --json --actor pi
-raindown ws brief ws/xuanxue-saas --budget 4000 --json --actor pi
-raindown kb journal "东方站日语版部署完成，CDN 缓存已刷新" --workspace ws/product-res --json --actor pi
-raindown capture "用户提到想给东方站加日语" --json --actor pi
-raindown capture "internal/domains/ganjiday-com 的注册商写的是旧的，whois 显示已转到新注册商" --json --actor pi
+raindown kb search 发货单 --json --actor pi
+raindown kb get internal/domains/forest-example --json --actor pi
+raindown kb query type=resource workspace=ws/website-saas --json --actor pi
+raindown ws brief ws/website-saas --budget 4000 --json --actor pi
+raindown kb journal "北边站日语版部署完成，CDN 缓存已刷新" --workspace ws/product-app --json --actor pi
+raindown capture "用户提到想给北边站加日语" --json --actor pi
+raindown capture "internal/domains/forest-example 的注册商写的是旧的，whois 显示已转到新注册商" --json --actor pi
 ```
 
 写锁超时时的输出（退出码 3，可重试）：

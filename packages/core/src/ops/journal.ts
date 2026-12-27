@@ -10,7 +10,7 @@ export const kbJournalOp = defineOperation({
   summary: '追加一条工作日志（任何操作者都可直接写入，无需确认）',
   input: z.object({
     text: z.string().describe('日志正文'),
-    workspace: z.string().optional().describe('关联的 workspace，例如 ws/product-res'),
+    workspace: z.string().optional().describe('关联的 workspace，例如 ws/product-app'),
   }),
   positional: ['text'],
   // 会话绑定（tasks 4.1；D6）：本地执行，只有这一层检查——只能写绑定 workspace 的 journal，

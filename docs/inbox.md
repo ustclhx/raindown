@@ -1,6 +1,6 @@
 # 收件箱与 Telegram 上线
 
-本文记录变更 ③（add-m1-inbox）在真实环境上线的步骤（任务 7.1）和端到端验证结果（任务 7.2）。
+收件箱怎么提醒你，以及接上 Telegram 的步骤。
 渠道的安全边界见 `docs/telegram.md`，密钥命令见 `docs/secrets.md`，身份与接口见 `docs/hub-auth.md`。
 
 ## 自动完成和等你签收的任务，这里没有提醒
@@ -86,15 +86,3 @@ levels:
 7. `raindown telegram link`，点它输出的链接，或把绑定码发给 bot。绑定后 `config/channels.yaml`
    记录 chat 与用户 id，并自动提交到 config 仓库。
 8. （可选）`raindown doctor`，确认全部检查通过。
-
-## 端到端验证记录（2026-10-25 / 26）
-
-环境：macOS，中枢由 launchd 常驻，sops 3.13.3、age 1.3.2。中枢经本机透明代理访问 Telegram。
-
-| 场景 | 做法 | 结果 |
-|---|---|---|
-| `/capture` | 直接给 bot 发 `/capture test` | 写入 `raw/inbox/<时间>-<id>.md`（`source: telegram`），raw 仓库自动提交，bot 回"已记下" |
-
-排查记录：第一次测试时 bot 没有任何回应，账本与 `state/telegram.json` 的 offset 也没有变化。
-原因是手机端消息没有发出去，不是中枢的问题。判断入站是否到达，可以看
-`state/telegram.json` 的 `offset` 是否前进、账本里是否出现对应事件。

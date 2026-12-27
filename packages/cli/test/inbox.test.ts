@@ -34,7 +34,7 @@ test('raindown inbox 默认 list、CJK 表格、短 id act、CLI 固定渠道；
         ledger.append(
           {
             type: 'inbox.item_created',
-            workspace: 'ws/product-res',
+            workspace: 'ws/product-app',
             payload: {
               item_id: `ask.${id}`,
               level,
@@ -76,7 +76,7 @@ test('raindown inbox 默认 list、CJK 表格、短 id act、CLI 固定渠道；
       item.short_id,
       item.level,
       item.source,
-      'ws/product-res',
+      'ws/product-app',
       item.title,
       item.created_at,
     ]) {

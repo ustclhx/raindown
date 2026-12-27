@@ -1,6 +1,6 @@
 # Telegram 渠道的安全边界
 
-（add-m1-inbox 5.1、5.2，design D4；telegram-channel spec。上线步骤见 7.1 补写的 `docs/inbox.md`。）
+上线步骤见 `docs/inbox.md`。
 
 Telegram 是手机上的提醒和回复入口：在这里回答 agent 的提问，等同于你本人回答。这里没有批准、签收这类按钮，要批的事到网页上批。本文写明它能防什么、不能防什么。
 

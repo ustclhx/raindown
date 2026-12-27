@@ -16,7 +16,7 @@ import { INBOX_LEVELS, type InboxLevel, type InboxSource, inboxSource } from './
  *   - reason: claim_expired        # 所有 workspace 的到期没交只进日报
  *     level: digest
  *   - source: task
- *     workspace: ws/product-res
+ *     workspace: ws/product-app
  *     reason: question
  *     level: decide
  * ```

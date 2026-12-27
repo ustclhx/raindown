@@ -10,7 +10,7 @@
 - **THEN** 收件箱出现"批准合并"条目，未批准前不创建 merger 任务
 
 #### Scenario: 开启自动合并
-- **WHEN** `ws/product-res` 配置 `supervisor.auto_merge: true`，instruction 唤醒中 supervisor 请求合并
+- **WHEN** `ws/product-app` 配置 `supervisor.auto_merge: true`，instruction 唤醒中 supervisor 请求合并
 - **THEN** 资格通过后直接创建 merger 任务
 
 #### Scenario: 自主唤醒不自动合并

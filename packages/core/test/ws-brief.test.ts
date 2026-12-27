@@ -18,7 +18,7 @@ import {
 
 /** 项目简报：近期决策怎么列、长日志不挤掉别的节、看不到外部调研、不请求中枢。 */
 
-const WS = 'ws/product-res'
+const WS = 'ws/product-app'
 const cleanups: (() => void)[] = []
 afterEach(() => {
   for (const c of cleanups.splice(0).reverse()) c()
@@ -44,7 +44,7 @@ async function setup() {
       },
     }
     const r = await wsBriefOp.run(
-      { workspace: 'product-res', ...(budget === undefined ? {} : { budget }) },
+      { workspace: 'product-app', ...(budget === undefined ? {} : { budget }) },
       ctx,
     )
     if (!r.ok) throw new Error(`${r.error.code}: ${r.error.message}`)
@@ -65,7 +65,7 @@ describe('近期决策', () => {
     s.decision('older', { decided_on: '2026-10-01', expected_outcome: '拼写错误归零' })
     s.decision('newer', { decided_on: '2026-10-09', expected_outcome: '命中率 90%' })
     s.decision('dropped', { decided_on: '2026-10-10', status: 'rejected' })
-    s.decision('foreign', { decided_on: '2026-10-11', workspace: 'ws/xuanxue-saas' })
+    s.decision('foreign', { decided_on: '2026-10-11', workspace: 'ws/website-saas' })
     writeText(
       join(s.home, 'brain/decisions/legacy.md'),
       `---\ntype: decision\ntitle: legacy\nworkspace: ${WS}\n---\n`,
@@ -159,7 +159,7 @@ test('外部调研不进简报：好的不出现，坏的不影响生成', async
   const s = await setup()
   const marker = '外部来源里的一句话'
   const file = (name: string, content: string) =>
-    writeText(join(s.home, 'brain/research/product-res', name), content)
+    writeText(join(s.home, 'brain/research/product-app', name), content)
   const saved = await writeResearch(
     s.home,
     {
@@ -177,7 +177,7 @@ test('外部调研不进简报：好的不出现，坏的不影响生成', async
   const { text } = userBrief
   expect(text).not.toContain(saved.data.id)
   expect(await s.brief(8000)).toEqual(userBrief)
-  expect(text).toContain('# product-res')
+  expect(text).toContain('# product-app')
   expect(text).not.toContain(marker)
   expect(text).not.toContain('research/')
 })
@@ -186,11 +186,11 @@ test('简报只读本机文件，不请求中枢', async () => {
   const s = await setup()
   // 没有任何执行配置，也照样生成。
   // 以前留下的 brain/briefs/ 也不读。
-  writeText(join(s.home, 'brain/briefs/product-res.md'), '以前的笔记\n')
+  writeText(join(s.home, 'brain/briefs/product-app.md'), '以前的笔记\n')
   const saved = await gitCommit(join(s.home, 'brain'), {
     message: '旧笔记',
     author: raindownAuthor('user'),
-    paths: ['briefs/product-res.md'],
+    paths: ['briefs/product-app.md'],
   })
   if (!saved.ok) throw new Error(saved.error.code)
   const out = await s.brief()
@@ -234,7 +234,7 @@ describe('现行的知识（add-knowledge-finding 3.2）', () => {
     })
     s.decision('kept', { title: '现在的决策' })
     s.decision('replaced', { title: '以前的决策', status: 'superseded' })
-    put('elsewhere', 'note', { title: '别的项目', workspace: 'ws/xuanxue-saas' })
+    put('elsewhere', 'note', { title: '别的项目', workspace: 'ws/website-saas' })
     writeKbFile(s.home, 'internal/everywhere.md', internalHeaderOf('note', { title: '全局的' }))
     writeKbFile(s.home, 'norms/check.md', normHeaderOf({ workspace: WS }))
     writeKbFile(

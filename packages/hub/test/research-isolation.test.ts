@@ -1109,8 +1109,8 @@ describe('磁盘上找不到', () => {
 describe('日报里外部调研只出现计数', () => {
   const PLANNED = new Date(2026, 11, 22, 8, 30).getTime()
   const DATE = '2026-12-21'
-  const RESEARCH = 'brain/research/xuanxue-saas/r-0123456789ab.md'
-  const BROKEN_RESEARCH = 'brain/research/xuanxue-saas/r-ba9876543210.md'
+  const RESEARCH = 'brain/research/website-saas/r-0123456789ab.md'
+  const BROKEN_RESEARCH = 'brain/research/website-saas/r-ba9876543210.md'
 
   /** 运行时拼出的标记串：标题、摘要、正文、出处各一个。 */
   const marks = [1, 2, 3, 4].map((n) => ['RD', 'RESEARCH', 'DAILY', String(n)].join('-'))
@@ -1122,7 +1122,7 @@ describe('日报里外部调研只出现计数', () => {
       {
         title: `标题 ${marks[0]}`,
         summary: `摘要 ${marks[1]}`,
-        workspace: 'ws/xuanxue-saas',
+        workspace: 'ws/website-saas',
         sources: [`https://example.com/${marks[3]}`],
         written_by: 'user',
         written_at: '2026-12-01T00:00:00Z',

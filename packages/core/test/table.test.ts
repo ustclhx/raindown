@@ -6,7 +6,7 @@ describe('renderTable', () => {
     const out = renderTable(
       [
         { a: 'ws/global', b: 'Global' },
-        { a: 'ws/x', b: '干支日' },
+        { a: 'ws/x', b: '发货单' },
       ],
       [
         { header: 'REF', value: (r) => r.a },
@@ -14,13 +14,13 @@ describe('renderTable', () => {
       ],
     )
     expect(out).toBe(
-      ['REF        NAME', '---------  ------', 'ws/global  Global', 'ws/x       干支日'].join('\n'),
+      ['REF        NAME', '---------  ------', 'ws/global  Global', 'ws/x       发货单'].join('\n'),
     )
   })
 
   test('空表返回占位文字；超长内容按列宽截断', () => {
     expect(renderTable([], [{ header: 'X', value: () => '' }], '没有')).toBe('没有')
-    expect(displayWidth('干支日a')).toBe(7)
-    expect(truncate('东方站品牌干支日', 7)).toBe('东方站…')
+    expect(displayWidth('发货单a')).toBe(7)
+    expect(truncate('北边站品牌发货单', 7)).toBe('北边站…')
   })
 })

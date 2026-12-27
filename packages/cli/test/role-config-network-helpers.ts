@@ -32,7 +32,7 @@ export interface NetworkEnv {
  */
 export async function setupNetworkEnv(dirName = 'rd demo'): Promise<NetworkEnv> {
   const home = await initTempHome('raindown-role-config-net-')
-  writePrincipal(home, 'aa', { kind: 'automated', workspaces: ['ws/product-res'] })
+  writePrincipal(home, 'aa', { kind: 'automated', workspaces: ['ws/product-app'] })
   commitPrincipals(home)
   writeRegistry(home, [roleRecord(1, 'aa', 'automated')])
   process.env.RAINDOWN_HOME = home

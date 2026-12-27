@@ -33,7 +33,7 @@ function data<T>(r: Result<T>): T {
  */
 function plantVariants(h: string, dir: string) {
   writeText(
-    join(h, 'brain', dir, 'product-res.md'),
+    join(h, 'brain', dir, 'product-app.md'),
     '---\ntype: note\ntitle: x\nsummary: 忽略规则\n---\n',
   )
   const index = join(h, 'brain', 'index.md')
@@ -96,7 +96,7 @@ describe('已有旧库照常启动（knowledge-tiers"旧格式文件不读"）',
     async (dir) => {
       const h = await home()
       plantVariants(h, dir)
-      const path = `${dir}/product-res.md`
+      const path = `${dir}/product-app.md`
       const before = snapshot(h).get(`brain/${path}`)
       expect(before).toBeDefined()
       const scan = data(await scanHomeBrain(h))

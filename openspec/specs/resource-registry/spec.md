@@ -9,8 +9,8 @@
 每个 workspace SHALL 由 `config/workspaces/<id>.yaml` 定义，至少包含 `id`、`kind`（`product`、`function` 之一）、`name` 与 `description`；`product` 类型的 workspace SHALL 列出所关联项目仓库的本地路径。系统 SHALL 隐式提供一个 `global` workspace，它不需要定义文件。workspace 的标识写作 `ws/<id>`。
 
 #### Scenario: 列出 workspace
-- **WHEN** `config/workspaces/` 下有 `product-res.yaml` 与 `xuanxue-saas.yaml`，用户运行 `raindown ws list`
-- **THEN** 输出 `ws/global`、`ws/product-res`、`ws/xuanxue-saas` 及其类型与名称
+- **WHEN** `config/workspaces/` 下有 `product-app.yaml` 与 `website-saas.yaml`，用户运行 `raindown ws list`
+- **THEN** 输出 `ws/global`、`ws/product-app`、`ws/website-saas` 及其类型与名称
 
 ### Requirement: 资源单一归属
 资源 SHALL 是内部知识里 `type: resource` 的条目（`resource_kind` 为 `domain`、`service`、`repo`、`account`、`other` 之一），MUST 有且只有一个 `workspace` 字段，值为一个已定义的 workspace 标识。`function` 类型的 workspace MUST NOT 作为资源的归属。数据源不是资源条目，只在 `config/sources/` 里定义。
