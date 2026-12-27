@@ -38,7 +38,7 @@ import type {
   RunView,
 } from '../flows/types.ts'
 import { CONNECT_HREF } from './connect-parts.tsx'
-import { KeptText } from './flow-form-views.tsx'
+import { KeptText, Noted } from './flow-form-views.tsx'
 import { fieldText, fieldValue, flowHref, headline, RUN_BADGE, runHref } from './flow-words.ts'
 import { KnowledgeBody } from './knowledge-body.tsx'
 import { AbsoluteTime, Time } from './page.tsx'
@@ -111,11 +111,12 @@ const DecideForm: FC<{
 
 /** 现在不能点的：按钮留着，旁边写为什么。 */
 const Blocked: FC<{ op: FlowOp; label: string; why: string }> = ({ op, label, why }) => (
-  <div className="flex flex-wrap items-center gap-2" data-blocked={op}>
-    <Button type="button" size="sm" disabled>
-      {label}
-    </Button>
-    <span className={cn(mutedNote, 'min-w-0')}>{why}</span>
+  <div data-blocked={op}>
+    <Noted note={why}>
+      <Button type="button" size="sm" disabled>
+        {label}
+      </Button>
+    </Noted>
   </div>
 )
 
@@ -170,7 +171,7 @@ const SwapFields: FC<{ at: At; offer: Placed; who: RunPerson }> = ({ at, offer, 
 }
 
 const NoOne: FC<{ why: string }> = ({ why }) => (
-  <div className="flex flex-wrap items-center gap-2" data-blocked="swap">
+  <div className="flex flex-col items-start gap-2" data-blocked="swap">
     <span className="min-w-0">{why}</span>
     <ButtonLink href={CONNECT_HREF} size="sm">
       接入 bot
@@ -280,10 +281,9 @@ const PauseOffer: FC<{ at: At; offer: Placed }> = ({ at, offer }) => {
   if (it === undefined) return null
   return blocked === null ? (
     <DecideForm at={at} op={op} step={step}>
-      <div className="flex flex-wrap items-center gap-2">
+      <Noted note={it.after}>
         <Button>{it.label}</Button>
-        <span className={cn(mutedNote, 'min-w-0')}>{it.after}</span>
-      </div>
+      </Noted>
     </DecideForm>
   ) : (
     <Blocked op={op} label={it.label} why={blocked} />
@@ -331,28 +331,93 @@ const Doc: FC<{ doc: RunDocView }> = ({ doc }) => (
   </Card>
 )
 
-const Turn: FC<{ run: RunView; turn: RunTurnView }> = ({ run, turn }) => (
-  <Section title="轮到你看" data-section="turn">
-    {run.pauses.length > 0 ? <p>先处理上面停下的原因，再来定这一稿行不行。</p> : null}
+const TURN_LABEL: Partial<Record<FlowOp, string>> = { seen: '可以', rework: '退回并写一句' }
+
+/** 这一稿此刻能点哪几个，写到哪；写过没交成的原样放回去。 */
+function turnWays({ run, tried }: At, turn: RunTurnView) {
+  const can = (op: FlowOp) => turn.offers.some((o) => o.op === op && o.blocked === null)
+  const { step, seat } = turn.doc
+  return {
+    seen: can('seen') ? decideHref(run, 'seen', { step: turn.step }) : null,
+    rework: can('rework') ? decideHref(run, 'rework', { step, seat }) : null,
+    mine: sameSpot(tried, { op: 'rework', step, seat }) ? tried : null,
+  }
+}
+
+const Turn: FC<{ at: At; turn: RunTurnView; title?: string }> = ({ at, turn, title }) => (
+  <Section title={title ?? '轮到你看'} data-section="turn">
+    {at.run.pauses.length > 0 ? <p>先处理上面停下的原因，再来定这一稿行不行。</p> : null}
     {turn.offers
       .filter((o) => o.blocked !== null)
       .map((o) => (
         <Blocked key={o.op} op={o.op} label={TURN_LABEL[o.op] ?? ''} why={o.blocked ?? ''} />
       ))}
     <Doc doc={turn.doc} />
+    {title === undefined || at.run.pauses.length > 0 ? null : <TurnForm at={at} turn={turn} />}
   </Section>
 )
 
-const TURN_LABEL: Partial<Record<FlowOp, string>> = { seen: '可以', rework: '退回并写一句' }
+/** 同时有几稿等他看时，按钮跟在各自那一稿下面，不会点错。 */
+const TurnForm: FC<{ at: At; turn: RunTurnView }> = ({ at, turn }) => {
+  const { seen, rework, mine } = turnWays(at, turn)
+  const main = seen ?? rework
+  if (main === null) return null
+  return (
+    <form
+      method="post"
+      action={main}
+      encType="multipart/form-data"
+      data-turn={turn.step}
+      className="flex min-w-0 flex-col gap-3"
+    >
+      <input type="hidden" name="seen" value={at.run.seq} />
+      {rework === null ? null : (
+        <Field
+          id={`turn-${turn.step}`}
+          label={`${REWORK_LABEL}（退回时要写）`}
+          limit={FLOW_NOTE_MAX}
+          error={mine?.noteError}
+        >
+          <Textarea name="_note" {...noteProps(mine)} />
+        </Field>
+      )}
+      <div className="flex gap-2">
+        {rework === null ? null : <Button formAction={rework}>{TURN_LABEL.rework}</Button>}
+        {seen === null ? null : <Button variant="primary">{TURN_LABEL.seen}</Button>}
+      </div>
+    </form>
+  )
+}
 
-/** 看稿的两个按钮吸在底部，长文翻到哪都点得到。一次只定一份。 */
+/** 轮到他看的，有几份列几份。 */
+const Turns: FC<{ at: At }> = ({ at }) => {
+  const { turns } = at.run
+  const [only] = turns
+  if (only === undefined) return null
+  if (turns.length === 1) return <Turn at={at} turn={only} />
+  return turns.map((t, i) => {
+    const next = turns[i + 1]
+    return (
+      <div key={t.step} id={turnId(t)} className="flex min-w-0 scroll-mt-12 flex-col gap-3">
+        <Turn at={at} turn={t} title={`轮到你看：第 ${i + 1} 份，共 ${turns.length} 份`} />
+        {next === undefined ? null : (
+          <p>
+            还有{turns.length - i - 1 === 1 ? '一' : ` ${turns.length - i - 1} `}份等你看，
+            <TextLink href={`#${turnId(next)}`}>看下一份</TextLink>
+          </p>
+        )}
+      </div>
+    )
+  })
+}
+const turnId = (t: RunTurnView) => `turn-doc-${t.step}`
+
+/** 只有一稿时，两个按钮吸在底部，长文翻到哪都点得到。 */
 function turnBar(at: At): ReactNode {
-  const { run, tried } = at
-  const turn = run.turns[0]
-  if (turn === undefined || run.pauses.length > 0) return undefined
-  const can = (op: FlowOp) => turn.offers.some((o) => o.op === op && o.blocked === null)
-  const { step, seat } = turn.doc
-  const mine = sameSpot(tried, { op: 'rework', step, seat }) ? tried : null
+  const { run } = at
+  const [turn] = run.turns
+  if (turn === undefined || run.turns.length > 1 || run.pauses.length > 0) return undefined
+  const { seen, rework, mine } = turnWays(at, turn)
   const rest = {
     submitLabel: '可以',
     returnLabel: '退回并写一句',
@@ -364,13 +429,9 @@ function turnBar(at: At): ReactNode {
       ...(mine?.noteError ? { error: mine.noteError } : {}),
     },
   }
-  const seen = decideHref(run, 'seen', { step: turn.step })
-  const rework = decideHref(run, 'rework', { step, seat })
-  if (can('seen'))
-    return (
-      <SignOffBar action={seen} {...(can('rework') ? { returnAction: rework } : {})} {...rest} />
-    )
-  return can('rework') ? <SignOffBar returnAction={rework} {...rest} /> : undefined
+  if (seen !== null)
+    return <SignOffBar action={seen} {...(rework ? { returnAction: rework } : {})} {...rest} />
+  return rework ? <SignOffBar returnAction={rework} {...rest} /> : undefined
 }
 
 // ---------- 每一步 ----------
@@ -598,8 +659,14 @@ const Asks: FC<{ run: RunView }> = ({ run }) =>
 /** 退回时写的字，这一页上还有没有地方放：没有就单独给回去。 */
 const notePlaced = ({ run, tried }: At): boolean => {
   if (tried === null || tried.note === '') return true
-  const doc = run.turns[0]?.doc
-  if (doc && run.pauses.length === 0 && sameSpot(tried, { op: 'rework', ...doc })) return true
+  if (
+    run.pauses.length === 0 &&
+    run.turns.some(
+      (t) =>
+        turnWays({ run, tried }, t).rework !== null && sameSpot(tried, { op: 'rework', ...t.doc }),
+    )
+  )
+    return true
   return run.rows
     .flat()
     .some((s) =>
@@ -617,12 +684,15 @@ export const RunPage: FC<{ model: RunPageModel }> = ({
   const at: At = { run, tried }
   const title = headline(run.ask)
   const stop = run.offers.find((o) => o.op === 'stop')
-  const doc = run.turns[0]?.doc
   const footer = turnBar(at)
   // 上面已经给了的，格子里不再写一遍。
   const hidden = new Set([
     ...run.pauses.flatMap((p) => p.offers.map(offerKey)),
-    ...(doc && footer ? [offerKey({ op: 'rework', step: doc.step, seat: doc.seat })] : []),
+    ...(run.pauses.length > 0
+      ? []
+      : run.turns
+          .filter((t) => turnWays(at, t).rework !== null)
+          .map(({ doc }) => offerKey({ op: 'rework', step: doc.step, seat: doc.seat }))),
   ])
   const live = run.ended_at === null
   let n = 0
@@ -673,7 +743,7 @@ export const RunPage: FC<{ model: RunPageModel }> = ({
         {tried && !notePlaced(at) ? <KeptText title="你刚才写的字">{tried.note}</KeptText> : null}
         <Pauses at={at} />
         <Asks run={run} />
-        {run.turns[0] ? <Turn run={run} turn={run.turns[0]} /> : null}
+        <Turns at={at} />
         {run.final ? (
           <Section title="最后一稿" data-section="final">
             <Doc doc={run.final} />

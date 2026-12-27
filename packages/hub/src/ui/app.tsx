@@ -146,7 +146,7 @@ export interface UiAppDeps {
    * 工作流的几页（add-flows D12）：选模板、选人、运行页，和项目页、任务页、看板上通往它们的链接。需要同时提供
    * `delivery`；未提供时页面不挂载，也没有任何入口。
    */
-  flows?: Pick<FlowPagesDeps, 'flows' | 'setModel'>
+  flows?: Pick<FlowPagesDeps, 'flows' | 'fillModel'>
 }
 
 const uiActRequest = z.strictObject({

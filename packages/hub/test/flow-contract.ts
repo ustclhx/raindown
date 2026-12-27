@@ -331,6 +331,7 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       const input = { workspace: w.workspace, flow: w.flow, version, ask: '写一份', key: 'k-1' }
       const { run_id } = must(await w.service.start(input))
       expect(must(await w.service.start(input))).toEqual({ run_id })
+      expect(must(await w.service.start({ ...input, ask: ' 写一份\n' }))).toEqual({ run_id })
       const v = must(w.service.run(run_id))
       expect(v).toMatchObject({ status: 'running', ask: '写一份', pauses: [], turns: [] })
       expect(v.rows[0]?.flatMap((s) => s.seats).map((s) => [s.state, s.round])).toEqual(
@@ -339,6 +340,32 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       for (const s of v.rows.slice(1).flat()) expect(s.state).toBe('waiting')
       expect(w.service.runs(w.workspace, 1)[0]?.run_id).toBe(run_id)
       expect(w.service.runs(w.workspace, 50).filter((r) => r.run_id === run_id)).toHaveLength(1)
+    })
+
+    test('重发号一样、内容变了：不开，说出原来是哪一次；换个号就能开', async () => {
+      const w = await make()
+      const { version, definition } = must(await w.service.get(w.workspace, w.flow))
+      const input = { workspace: w.workspace, flow: w.flow, version, ask: '第一条', key: 'k-3' }
+      const { run_id } = must(await w.service.start(input))
+      const changed = must(
+        await w.service.save(w.workspace, { ...definition, name: '改了名字' }, version),
+      )
+      for (const over of [
+        { ask: '第二条' },
+        { version: changed.version },
+        { flow: w.stale },
+        { ask: '第二条', flow: 'nowhere' },
+      ]) {
+        const r = await w.service.start({ ...input, ...over })
+        expect(r.ok ? r.data : [r.error.code, r.error.details]).toEqual([
+          'idempotency_conflict',
+          { run_id },
+        ])
+      }
+      // 后来改过工作流的，原样重发还是原来那次。
+      expect(must(await w.service.start(input))).toEqual({ run_id })
+      expect(w.service.runs(w.workspace, 50).filter((r) => r.ask === '第二条')).toHaveLength(0)
+      must(await w.service.start({ ...input, version: changed.version, ask: '第二条', key: 'k-4' }))
     })
 
     test('旧版本、有问题的、写坏的、话不对的、到了上限的都不开', async () => {

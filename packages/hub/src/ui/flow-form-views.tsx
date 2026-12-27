@@ -2,6 +2,7 @@ import {
   FLOW_ASK_MAX,
   FLOW_NAME_MAX,
   type FlowDefinition,
+  type FlowStep,
   type FlowTemplate,
   type FlowWorkStep,
   flowPersonName,
@@ -18,6 +19,7 @@ import {
   CardContent,
   CardHeader,
   Checkbox,
+  cn,
   Disclosure,
   EmptyState,
   Field,
@@ -40,16 +42,23 @@ import {
   canAdd,
   canDrop,
   DO,
+  DROPPED,
+  type Droppable,
+  droppable,
+  type FlowForm,
   type FlowFormProblems,
   lacking,
   modelField,
+  othersOf,
   placeRuleField,
   readAddable,
   reviewable,
   type SeatKind,
   seatField,
+  shownPlaces,
   stepRuleField,
   stepsOfPlace,
+  wasFields,
   workSteps,
 } from './flow-form.ts'
 import { fieldText, flowHref, flowNewHref, headline, RUN_BADGE, runHref } from './flow-words.ts'
@@ -207,15 +216,13 @@ const stepLine = (t: FlowTemplate, s: FlowWorkStep): string => {
 
 // ---------- 选人 ----------
 
-export interface FlowFormModel {
-  def: FlowDefinition
+export interface FlowFormModel extends Pick<FlowForm, 'def' | 'stored' | 'added' | 'dropped'> {
   people: FlowPeople
   problems: FlowFormProblems
   /** 位置给人看的叫法；没有的写它要做的事。 */
   labels: Record<string, string>
   /** 当场填的模型，没存进去的原样留着；为什么没存进去。 */
   models: { typed: Map<string, string>; errors: Map<string, string> }
-  added: { review: boolean; read: boolean }
 }
 
 const placeLabel = (model: FlowFormModel, place: string): string =>
@@ -325,7 +332,7 @@ const Rules: FC<{ def: FlowDefinition; place: string }> = ({ def, place }) => {
         />
       ) : null}
       {stepsOfPlace(def, place).map((s) => {
-        const others = workSteps(def).filter((x) => s.not_by?.includes(x.id))
+        const others = othersOf(def, s)
         return others.length === 0 ? null : (
           <Checkbox
             key={s.id}
@@ -340,25 +347,41 @@ const Rules: FC<{ def: FlowDefinition; place: string }> = ({ def, place }) => {
   )
 }
 
+/** 按钮和它的说明：说明一律放在按钮下面，手机和电脑一样。 */
+export const Noted: FC<{ note: ReactNode; children: ReactNode }> = ({ note, children }) => (
+  <div className="flex min-w-0 flex-col items-start gap-1">
+    {children}
+    {note === null ? null : <span className={cn(mutedNote, 'min-w-0')}>{note}</span>}
+  </div>
+)
+
+const dropLabel = (step: FlowStep, all: Droppable[]): string => {
+  if (isOwnerStep(step)) return '去掉“我来看”'
+  return all.filter((d) => !isOwnerStep(d.step)).length > 1 ? `去掉“${step.goal}”` : '去掉复核'
+}
+
 const seatsShort = (n: number) => `还缺 ${n} 个能选的 bot`
 
 /** 选人表单里面的内容；外面的 `form` 和保存按钮由各页放。 */
 const FlowFields: FC<{ model: FlowFormModel }> = ({ model }) => {
-  const { def, people, problems, added } = model
+  const { def, stored, people, problems, added, dropped } = model
   const short = lacking(def, people)
   const blocked = people.people.filter((p) => p.blocked !== null)
-  const order = [...new Set(workSteps(def).map((s) => s.by))].filter((p) =>
-    Object.hasOwn(def.places, p),
-  )
   const review = reviewable(def)
   const read = readAddable(def)
+  const drops = droppable(def, added)
   return (
     <>
       {/* 在输入框里按回车算"保存"，不算后面那些按钮。 */}
       <Button name="do" value={DO.save} className="hidden">
         保存
       </Button>
-      <input type="hidden" name="rules" value="shown" />
+      {wasFields(model).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
+      {dropped.map((id) => (
+        <input key={id} type="hidden" name={DROPPED} value={id} />
+      ))}
       {added.review ? <input type="hidden" name="with-review" value="yes" /> : null}
       {added.read ? <input type="hidden" name="with-read" value="yes" /> : null}
       {problems.rest.length > 0 ? (
@@ -388,8 +411,10 @@ const FlowFields: FC<{ model: FlowFormModel }> = ({ model }) => {
           </Alert>
         </div>
       ) : null}
-      {order.map((place) => {
+      {shownPlaces(def).map((place) => {
         const { who, backup = [] } = def.places[place] ?? { who: [] }
+        // 选了"不要候补"、还没存的，那一格还在，好让他改回来。
+        const spare = stored.places[place]?.backup ?? []
         const goals = stepsOfPlace(def, place)
           .map((s) => s.goal)
           .join('；')
@@ -405,8 +430,15 @@ const FlowFields: FC<{ model: FlowFormModel }> = ({ model }) => {
               {who.map((now, i) => (
                 <Seat key={i} model={model} kind="who" place={place} n={i + 1} now={now} />
               ))}
-              {backup.map((now, i) => (
-                <Seat key={i} model={model} kind="backup" place={place} n={i + 1} now={now} />
+              {Array.from({ length: Math.max(spare.length, backup.length) }, (_, i) => (
+                <Seat
+                  key={i}
+                  model={model}
+                  kind="backup"
+                  place={place}
+                  n={i + 1}
+                  now={backup[i] ?? ''}
+                />
               ))}
               {canAdd(def, place) ? (
                 <Button name="do" value={DO.add(place)} size="sm" className="w-fit">
@@ -435,14 +467,20 @@ const FlowFields: FC<{ model: FlowFormModel }> = ({ model }) => {
         { at: read, value: DO.addRead, label: '加一步“我来看”' },
       ].map(({ at, value, label }) =>
         at === null ? null : (
-          <div key={value} className="flex flex-wrap items-center gap-2">
+          <Noted key={value} note={at.ok ? null : at.why}>
             <Button name="do" value={value} size="sm" disabled={!at.ok}>
               {label}
             </Button>
-            {at.ok ? null : <span className={mutedNote}>{at.why}</span>}
-          </div>
+          </Noted>
         ),
       )}
+      {drops.map(({ step, why }) => (
+        <Noted key={step.id} note={why}>
+          <Button name="do" value={DO.dropStep(step.id)} size="sm" disabled={why !== null}>
+            {dropLabel(step, drops)}
+          </Button>
+        </Noted>
+      ))}
     </>
   )
 }
@@ -455,12 +493,14 @@ export interface NewFlowModel {
   template: Pick<FlowTemplate, 'id' | 'use_when' | 'note'>
   form: FlowFormModel
   error: PageError | null
+  /** 这张表单刚才已经存成的那个工作流，和现在填的不一样；没有是 null。 */
+  existing: string | null
 }
 
 const FORM_ID = 'flow-form'
 
 export const NewFlowPage: FC<{ model: NewFlowModel }> = ({
-  model: { project, template, form, error },
+  model: { project, template, form, error, existing },
 }) => (
   <SitePage
     current="projects"
@@ -483,6 +523,16 @@ export const NewFlowPage: FC<{ model: NewFlowModel }> = ({
     <PageBody width="form">
       <PageHeader title="每件事交给谁" meta={<MetaLine more={[template.use_when]} />} />
       <ErrorBanner error={error} />
+      {existing === null ? null : (
+        <Already
+          code="flow_changed"
+          title="没有保存：刚才已经存成了一个工作流"
+          href={existing}
+          go="看存好的那个"
+        >
+          现在选的和存好的不一样，那个没有动。要改它，去它那一页改；要再建一个，就再点一次“保存”。
+        </Already>
+      )}
       <form
         id={FORM_ID}
         method="post"
@@ -491,6 +541,7 @@ export const NewFlowPage: FC<{ model: NewFlowModel }> = ({
         data-form="flow-new"
         className="flex flex-col gap-4"
       >
+        <input type="hidden" name="id" value={form.def.id} />
         <FlowFields model={form} />
         <Field id="f-name" label="给它起个名字" limit={FLOW_NAME_MAX}>
           <Input name="name" defaultValue={form.def.name} />
@@ -499,6 +550,29 @@ export const NewFlowPage: FC<{ model: NewFlowModel }> = ({
       <NoteBox note={template.note} />
     </PageBody>
   </SitePage>
+)
+
+/** 同一张表单上一次已经做成了，这次的内容不一样：写明，给链接，再点一次才算新的。 */
+const Already: FC<{
+  code: string
+  title: string
+  href: string
+  go: string
+  children: ReactNode
+}> = ({ code, title, href, go, children }) => (
+  <div data-error-code={code} data-already="">
+    <Alert
+      variant="waiting"
+      title={title}
+      action={
+        <ButtonLink href={href} size="sm">
+          {go}
+        </ButtonLink>
+      }
+    >
+      {children}
+    </Alert>
+  </div>
 )
 
 /** Raindown 管不到什么：选人时和开跑前都写。 */
@@ -511,6 +585,8 @@ export interface StartValues {
   key: string
   /** 写在输入框下面的错误。 */
   error?: string | undefined
+  /** 同一张表单上一次开的那次运行，要求和这次写的不一样。 */
+  earlier?: string | undefined
 }
 
 export interface FlowPageModel {
@@ -626,6 +702,16 @@ export const FlowPage: FC<{ model: FlowPageModel }> = ({
       <PageBody width="form">
         <PageHeader title={flow.name} meta={<MetaLine more={[flow.use_when]} />} />
         <ErrorBanner error={error} />
+        {start.earlier === undefined ? null : (
+          <Already
+            code="idempotency_conflict"
+            title="这次没有开跑：上一次已经开跑了"
+            href={start.earlier}
+            go="看上一次"
+          >
+            你后来改过的要求还在下面。要照它再跑一次，就再点一次“开跑”。
+          </Already>
+        )}
         {saved ? (
           <div role="status">
             <Alert variant="done" title="存好了，写好要它们做什么就能开跑" />
@@ -695,7 +781,9 @@ export const BrokenFlowPage: FC<{
   project: ProjectRef
   flow: FlowView
   error: PageError | null
-}> = ({ project, flow, error }) => (
+  /** 正要开跑时写的话。 */
+  ask: string
+}> = ({ project, flow, error, ask }) => (
   <SitePage
     current="projects"
     title={flow.name}
@@ -705,9 +793,8 @@ export const BrokenFlowPage: FC<{
   >
     <PageBody width="form">
       <PageHeader title={flow.name} />
-      <ErrorBanner error={error} />
-      <div data-flow-broken="">
-        <Alert variant="danger" title="这个工作流的文件写坏了，现在不能用">
+      <div data-flow-broken="" data-error-code={error?.code}>
+        <Alert variant="danger" title={error?.message ?? '这个工作流的文件写坏了，现在不能用'}>
           {flow.problems.map((p) => (
             <p key={`${p.at} ${p.message}`}>{p.message}</p>
           ))}
@@ -718,6 +805,14 @@ export const BrokenFlowPage: FC<{
           <p>请让改过它的人改回来。不要了就删掉，再从模板加一个。</p>
         </Alert>
       </div>
+      {ask.trim() === '' ? null : (
+        <>
+          <KeptText title="你刚才写的话还在这里">{ask}</KeptText>
+          <Noted note="把上面的话复制过去，换一个工作流再开。">
+            <ButtonLink href={projectHref(project.ref)}>看这个项目有哪些工作流</ButtonLink>
+          </Noted>
+        </>
+      )}
       <RemoveFlow project={project} flow={flow} />
     </PageBody>
   </SitePage>

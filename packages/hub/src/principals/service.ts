@@ -30,6 +30,7 @@ import {
   redactSecrets,
   removePrincipalFile,
   type ShowRoleData,
+  sameModel,
   type WakeConfig,
   type WakeEditInput,
   type WakeRecentRecord,
@@ -70,6 +71,11 @@ export interface PrincipalService {
   show(id: string): Promise<Result<ShowRoleData>>
   add(req: AddRoleRequest): Promise<Result<AddRoleData>>
   edit(id: string, req: EditRoleRequest): Promise<Result<EditRoleData>>
+  /**
+   * 给还没填过模型的角色填上（add-flows D12，选人时当场填）。写之前现读角色文件：已经有了、和要填的不一样的，
+   * 不写，返回 `model_taken`，`details.model` 是现在登记的；一样的算填好了。
+   */
+  fillModel(id: string, model: string): Promise<Result<null>>
   remove(id: string): Promise<Result<RemoveRoleData>>
   /**
    * 签发一份角色凭据（D3）：角色记录唯一的产生途径。在写入队列里先现读角色文件、按 D2 的依据核对类别
@@ -359,6 +365,21 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
       })
     },
 
+    fillModel(id, model) {
+      return tokens.exclusive(async () => {
+        const current = await readPrincipal(home, id)
+        const now = current.state === 'ok' ? current.principal.model : undefined
+        if (now !== undefined)
+          return sameModel(now, model)
+            ? ok(null)
+            : fail('failure', 'model_taken', `${id} 的模型已经登记成 ${now} 了，没有改`, {
+                model: now,
+              })
+        const edited = await editPrincipal(home, id, { model }, evidence)
+        return edited.ok ? ok(null) : edited
+      })
+    },
+
     remove(id) {
       return tokens.exclusive(async (tx) => {
         if ((await readPrincipal(home, id)).state === 'absent') return notFound(id)
@@ -487,6 +508,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
     ...service,
     add: (req) => notify(service.add(req)),
     edit: (id, req) => notify(service.edit(id, req)),
+    fillModel: (id, model) => notify(service.fillModel(id, model)),
     remove: (id) => notify(service.remove(id)),
   }
 }

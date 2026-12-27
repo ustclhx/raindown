@@ -265,8 +265,8 @@
   })
 })()
 
-// 工作流的运行页：没跑完时每 15 秒刷新整页，浏览器会停在原来的位置。正在填、填过还没交、开着弹窗、
-// 展开着在看的时候不刷。没有脚本时自己刷新。
+// 工作流的运行页：没跑完时每 15 秒刷新整页，浏览器会停在原来的位置。正在填、填过还没交、选着字、开着弹窗、
+// 展开着在看、刚交了在等回应的时候不刷；从别的页退回来时恢复。没有脚本时自己刷新。
 ;(() => {
   if (!document.querySelector('[data-refresh]')) return
   const REFRESH_MS = 15_000
@@ -278,7 +278,16 @@
     const first = [...el.options].findIndex((o) => o.defaultSelected)
     return el.selectedIndex !== Math.max(0, first)
   }
+  let sent = false
+  document.addEventListener('submit', (event) => {
+    if (!event.defaultPrevented) sent = true
+  })
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) sent = false
+  })
   const busy = () =>
+    sent ||
+    window.getSelection()?.isCollapsed === false ||
     Boolean(document.activeElement?.matches('input, textarea, select')) ||
     document.querySelector('[role="alertdialog"], [role="listbox"]') !== null ||
     [...document.querySelectorAll('main details[open]')].some((d) => folded.has(d)) ||

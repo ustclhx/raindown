@@ -4,7 +4,8 @@ import { projectHref } from './project-names.ts'
 
 /** 工作流几页共用的地址和叫法（add-flows D12）。 */
 
-export const flowNewHref = (workspace: string) => `${projectHref(workspace)}/flows/new`
+/** 新建页不放在标识那一段：工作流的标识可以就叫 `new`。 */
+export const flowNewHref = (workspace: string) => `${projectHref(workspace)}/new-flow`
 export const flowHref = (workspace: string, id: string) =>
   `${projectHref(workspace)}/flows/${encodeURIComponent(id)}`
 export const runHref = (runId: string) => `/ui/runs/${encodeURIComponent(runId)}`

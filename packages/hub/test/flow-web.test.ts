@@ -67,7 +67,7 @@ async function setup({ open = true, projects = false } = {}) {
 }
 
 const APP = '/ui/projects/demo-app'
-const NEW = `${APP}/flows/new?template=three-drafts`
+const NEW = `${APP}/new-flow?template=three-drafts`
 const READY = `${APP}/flows/${FLOW_FAKE.flows.ready}`
 const PEOPLE = {
   'who.writer.1': 'aa',
@@ -84,10 +84,10 @@ test('从空项目开始：选模板、选人、写一段话开跑，全程不�
   const { u, service } = await setup({ projects: true })
   const empty = await u.get('/ui/projects/demo-empty')
   expect(visibleText(empty.html)).toContain('几个 bot 一起做一件事，先选一个模板。')
-  expect(empty.html).toContain('href="/ui/projects/demo-empty/flows/new"')
-  const choose = await u.get('/ui/projects/demo-empty/flows/new')
+  expect(empty.html).toContain('href="/ui/projects/demo-empty/new-flow"')
+  const choose = await u.get('/ui/projects/demo-empty/new-flow')
   expect(choose.html).toContain('template=three-drafts')
-  const url = '/ui/projects/demo-empty/flows/new?template=three-drafts'
+  const url = '/ui/projects/demo-empty/new-flow?template=three-drafts'
   const page = await u.get(url)
   expect(visibleText(page.html)).toContain('一次有 5 份活')
   const saved = await u.post(url, { do: DO.save, ...PEOPLE })

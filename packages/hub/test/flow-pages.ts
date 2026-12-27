@@ -1,6 +1,6 @@
-import { fail, ok, type Result } from '@raindown/core'
+import { fail, ok, type Result, sameModel } from '@raindown/core'
 import { writeWorkspace } from '../../core/test/helpers.ts'
-import type { FlowService } from '../src/flows/types.ts'
+import type { FlowService, RunView } from '../src/flows/types.ts'
 import { DO } from '../src/ui/flow-form.ts'
 import type { FormFields } from './browser-form.ts'
 import { FLOW_FAKE, type FlowFake } from './flow-fake.ts'
@@ -10,7 +10,7 @@ import type { UiPage } from './ui-pages.ts'
 
 const id = (workspace: string) => workspace.slice('ws/'.length)
 const APP = `/ui/projects/${id(FLOW_FAKE.workspace)}`
-const NEW = `${APP}/flows/new`
+const NEW = `${APP}/new-flow`
 const flow = (name: string) => `${APP}/flows/${name}`
 const runUrl = (run: string) => `/ui/runs/${run}`
 
@@ -63,7 +63,22 @@ function shifted<T>(value: T, by: number): T {
   return value
 }
 
-/** 网页要的那两样。改模型在真的里走改角色的入口，太长、像密钥的都会被它拦下。 */
+/** 两条并行的分支各有一步他来看：假服务里没有这样的运行，照“轮到你看”的那次改出来。 */
+export const TWO_TURNS = 'r-two-turns'
+const twoTurns = (run: RunView): RunView => ({
+  ...run,
+  run_id: TWO_TURNS,
+  turns: run.turns.flatMap((t) => [
+    t,
+    {
+      ...t,
+      step: 'read-2',
+      doc: { ...t.doc, step: 'merge-2', text: '# 第二份稿子\n\n换一条思路：先问清楚再动手。' },
+    },
+  ]),
+})
+
+/** 网页要的那两样。填模型在真的里写进角色文件：已经有了的不覆盖，太长、像密钥的都会被它拦下。 */
 export function flowDeps(fake: FlowFake, now = fake.now) {
   const by = now - fake.now
   const service: FlowService = {
@@ -74,9 +89,16 @@ export function flowDeps(fake: FlowFake, now = fake.now) {
       return !r.ok && r.error.code === 'unknown_workspace' ? ok([]) : r
     },
     runs: (ws, limit) => shifted(fake.service.runs(ws, limit), by),
-    run: (run) => shifted(fake.service.run(run), by),
+    run: (id) => {
+      const r = fake.service.run(id === TWO_TURNS ? FLOW_FAKE.runs.your_turn : id)
+      return shifted(r.ok && id === TWO_TURNS ? ok(twoTurns(r.data)) : r, by)
+    },
   }
-  const setModel = async (role: string, model: string): Promise<Result<unknown>> => {
+  const fillModel = async (role: string, model: string): Promise<Result<unknown>> => {
+    const people = await fake.service.people(FLOW_FAKE.workspace)
+    const now = people.ok ? people.data.people.find((p) => p.id === role)?.model : null
+    if (now)
+      return sameModel(now, model) ? ok(null) : fail('failure', 'model_taken', '', { model: now })
     if ([...model].length > 60)
       return fail('usage', 'invalid_role', '角色没有保存', {
         problems: [{ path: 'model', message: '模型要写 1–60 个字' }],
@@ -84,7 +106,7 @@ export function flowDeps(fake: FlowFake, now = fake.now) {
     fake.setModel(role, model.trim() === '' ? null : model.trim())
     return ok(null)
   }
-  return { flows: service, setModel }
+  return { flows: service, fillModel }
 }
 
 const get =
@@ -99,8 +121,8 @@ const send =
     return { status, html, url: null }
   }
 
-const GET_NEW = 'GET /ui/projects/:id/flows/new'
-const POST_NEW = 'POST /ui/projects/:id/flows/new'
+const GET_NEW = 'GET /ui/projects/:id/new-flow'
+const POST_NEW = 'POST /ui/projects/:id/new-flow'
 const GET_FLOW = 'GET /ui/projects/:id/flows/:flow'
 const POST_FLOW = 'POST /ui/projects/:id/flows/:flow'
 const GET_RUN = 'GET /ui/runs/:run'
@@ -113,7 +135,10 @@ const picked = {
   'who.lead.1': 'demo-bot',
   // 打开时就勾着的，浏览器会带上。
   'differ.place.writer': 'yes',
+  'differ.step.review': 'yes',
 }
+
+const full = { ...picked, 'who.writer.3': 'cc', 'who.reviewer.1': 'bb' }
 
 export const FLOW_PAGES: [name: string, route: string, open: UiPage['open']][] = [
   ['project-flows', 'GET /ui/projects/:id', get(APP)],
@@ -132,6 +157,23 @@ export const FLOW_PAGES: [name: string, route: string, open: UiPage['open']][] =
     'flow-new-same-rejected',
     POST_NEW,
     send(three, { ...picked, 'who.writer.3': 'aa', 'who.reviewer.1': 'demo-bot' }),
+  ],
+  [
+    'flow-new-model-taken-rejected',
+    POST_NEW,
+    send(
+      three,
+      {
+        ...full,
+        'model.aa': 'model-z',
+        'was.who.writer': ',,',
+        'was.who.lead': '',
+        'was.who.reviewer': '',
+        'was.differ.place.writer': 'yes',
+        'was.differ.step.review': 'yes',
+      },
+      true,
+    ),
   ],
   ['flow', GET_FLOW, get(ready)],
   ['flow-saved', GET_FLOW, get(`${flow(FLOW_FAKE.flows.ready_small)}?saved=1`)],
@@ -163,12 +205,22 @@ export const FLOW_PAGES: [name: string, route: string, open: UiPage['open']][] =
     `${POST_FLOW}/start`,
     send(`${flow('nope')}/start`, { ask: '给首页写三种改版的思路。' }, true),
   ],
+  [
+    'flow-start-broken-rejected',
+    `${POST_FLOW}/start`,
+    send(
+      `${flow(FLOW_FAKE.flows.broken)}/start`,
+      { ask: '给首页写三种改版的思路，各说清楚代价。' },
+      true,
+    ),
+  ],
   ['flow-remove-rejected', `${POST_FLOW}/remove`, send(`${ready}/remove`, { version: 'old' })],
   ...Object.entries(FLOW_FAKE.runs).map(([name, run]): [string, string, UiPage['open']] => [
     `run-${name.replaceAll('_', '-')}`,
     GET_RUN,
     get(runUrl(run)),
   ]),
+  ['run-two-turns', GET_RUN, get(runUrl(TWO_TURNS))],
   ['run-unknown-missing', GET_RUN, get(runUrl('r-0000000000000000'))],
   [
     'run-decide-rejected',
@@ -192,6 +244,30 @@ export const FLOW_PAGES: [name: string, route: string, open: UiPage['open']][] =
         { seen, _note: '' },
         true,
       )(w)
+    },
+  ],
+  // 这两页会多出一个工作流、一次运行，排在最后，不影响前面几页。
+  [
+    'flow-new-again-rejected',
+    POST_NEW,
+    async (w) => {
+      const url = `/ui/projects/${id(FLOW_FAKE.full)}/new-flow?template=make-and-check`
+      const pair = { do: DO.save, 'who.maker.1': 'aa', 'who.checker.1': 'bb', id: 'pair' }
+      await w.u.get(url)
+      await w.u.post(url, pair)
+      return send(url, { ...pair, 'who.checker.1': 'cc' })(w)
+    },
+  ],
+  [
+    'flow-start-again-rejected',
+    `${POST_FLOW}/start`,
+    async (w) => {
+      const _key = w.u.hidden((await w.u.get(ready)).html, '_key')
+      await w.u.post(`${ready}/start`, { ask: '给首页写三种改版的思路。', _key })
+      return send(`${ready}/start`, {
+        ask: '给首页写三种改版的思路，各说清楚代价。',
+        _key,
+      })(w)
     },
   ],
 ]

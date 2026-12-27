@@ -27,6 +27,7 @@ import type { RoleCaller } from '../delivery/hooks.ts'
  * | `invalid_flow` | 存或开跑时核对不过，什么都没写；`details.problems` 是全部问题（`FlowProblem[]`） |
  * | `flow_changed` | 存、删、开跑带的版本不是现在的：别处改过，或者新建时已经有同名的；带了版本而文件不在的，一律当看过之后被删了。只凭文件分不出"删了"和"从来没有过"，不为它另存记录 |
  * | `flow_limit` | 同时跑的次数或今天的位置数到了上限 |
+ * | `idempotency_conflict` | 开跑用的重发号已经开过一次，这次的内容不一样；什么都没写，`details.run_id` 是原来那次 |
  * | `flow_run_changed` | 决定带的序号不是这次运行最新的一条；什么都没写，页面重新取一次给他看，写好的字留着 |
  * | `flow_not_allowed` | 序号是新的，但这个决定此刻不成立，例如少了这一份就不够了、换上的人不合适 |
  * | `stop_unconfirmed` | 换人时没确认原来那位停手，或者确认的不是他现在的那条领取 |
@@ -52,7 +53,10 @@ export interface FlowService {
   templates(): FlowTemplate[]
   /** 能放进位置的人，和已经用过的模型写法。填模型走改角色的那个入口，不在这里。 */
   people(workspace: string): Promise<Result<FlowPeople>>
-  /** 同一个 `key` 再来一次，返回原来那次的编号，不再开。 */
+  /**
+   * 按整个请求认 `key`：要求（去掉首尾空白）、工作流、版本都和原来那次一样的，返回原来那次的编号，不再开；有一样
+   * 不同就不开，返回 `idempotency_conflict`，`details.run_id` 是原来那次。先认重发，再核版本、问题和上限。
+   */
   start(input: {
     workspace: string
     flow: string

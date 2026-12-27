@@ -2,6 +2,7 @@ import {
   FLOW_RUN_SEATS_MAX,
   FLOW_SEATS_MAX,
   type FlowDefinition,
+  type FlowPlace,
   type FlowProblem,
   type FlowStep,
   type FlowWorkStep,
@@ -25,6 +26,7 @@ export const DO = {
   drop: (place: string, n: number) => `drop:${place}:${n}`,
   addReview: 'add-review',
   addRead: 'add-read',
+  dropStep: (step: string) => `drop-step:${step}`,
 } as const
 
 export type SeatKind = 'who' | 'backup'
@@ -32,6 +34,14 @@ export const seatField = (kind: SeatKind, place: string, n: number) => `${kind}.
 export const modelField = (person: string) => `model.${person}`
 export const placeRuleField = (place: string) => `differ.place.${place}`
 export const stepRuleField = (step: string) => `differ.step.${step}`
+/** 已经点了去掉、还没存的步骤。 */
+export const DROPPED = 'without'
+/**
+ * 这一页给他看的时候，存着的是什么：每一项各带一份（`was.` 加那一项的名字），交上来时才分得出是他改的，
+ * 还是别处改的。没带的就是这一页没给他看过。
+ */
+const wasField = (field: string) => `was.${field}`
+const listField = (kind: SeatKind, place: string) => `${kind}.${place}`
 
 export const workSteps = (def: FlowDefinition): FlowWorkStep[] =>
   def.steps.filter((s): s is FlowWorkStep => !isOwnerStep(s))
@@ -133,59 +143,197 @@ export function withRead(def: FlowDefinition): FlowDefinition {
   return { ...def, steps: [...def.steps, { id, by: 'owner', after: [last.id], shows }] }
 }
 
+/** 能在页面上去掉的：复核（会退回的那一步）和“我来看”。`why` 是现在不能去掉的原因。 */
+export interface Droppable {
+  step: FlowStep
+  why: string | null
+}
+export function droppable(def: FlowDefinition, added?: FlowForm['added']): Droppable[] {
+  // 刚加、还没存的：去掉就是不加了，接在它后面的照原样接回去。
+  const free = (s: FlowStep) => (isOwnerStep(s) ? added?.read : added?.review)
+  return def.steps
+    .filter((s) => isOwnerStep(s) || s.back !== undefined)
+    .map((step) => {
+      if (free(step)) return { step, why: null }
+      const next = def.steps.find(
+        (s) =>
+          s.after?.includes(step.id) ||
+          (isOwnerStep(s)
+            ? s.shows.split('.')[0] === step.id
+            : s.not_by?.includes(step.id) || s.other_model?.includes(step.id)),
+      )
+      if (next === undefined) return { step, why: null }
+      if (isOwnerStep(next)) return { step, why: '后面的“我来看”还接着它，先去掉“我来看”。' }
+      return { step, why: `后面的“${next.goal}”还接着它，不能去掉。` }
+    })
+}
+function withoutStep(def: FlowDefinition, id: string): FlowDefinition {
+  const found = droppable(def).find((d) => d.step.id === id)
+  if (found === undefined || found.why !== null) return def
+  const steps = def.steps.filter((s) => s.id !== id)
+  const places = { ...def.places }
+  const { by } = found.step
+  if (!steps.some((s) => s.by === by)) delete places[by]
+  return { ...def, steps, places }
+}
+
 // ---------- 表单 → 定义 ----------
 
 export interface FlowForm {
   /** 还没选的位置是空文字。 */
   def: FlowDefinition
+  /** 现在存着的那一版，加上、去掉这张表单里还没存的步骤：页面照它写每一项原来是什么。 */
+  stored: FlowDefinition
   /** 当场填的模型：标识 → 写的字，空的不算。 */
   models: Map<string, string>
-  /** 这张表单里新加、还没存的步骤：随表单带着，下次提交再加一遍。 */
+  /** 这张表单里加了、去掉了、还没存的步骤：随表单带着，下次提交再做一遍。 */
   added: { review: boolean; read: boolean }
+  dropped: string[]
 }
 
-/** 表单里的一组选择；一个都没带（别处新加的位置）时照现在存着的。 */
-function picked(form: FormValues, kind: SeatKind, place: string, now: readonly string[]): string[] {
+/** 还没动过的表单：就是现在存着的（或者模板）。 */
+export const freshForm = (def: FlowDefinition): FlowForm => ({
+  def,
+  stored: def,
+  models: new Map(),
+  added: { review: false, read: false },
+  dropped: [],
+})
+
+/** 表单上有的位置：至少有一步用它，按步骤的次序。 */
+export const shownPlaces = (def: FlowDefinition): string[] =>
+  [...new Set(workSteps(def).map((s) => s.by))].filter((p) => Object.hasOwn(def.places, p))
+/** 这一步要和哪几步的不是同一个：有才显示“要用不同的模型”。 */
+export const othersOf = (def: FlowDefinition, step: FlowWorkStep): FlowWorkStep[] =>
+  workSteps(def).filter((x) => step.not_by?.includes(x.id))
+
+/** 表单要带着的“原来是什么”，和 `readFlowForm` 读的是同一份。 */
+export function wasFields({ def, stored }: Pick<FlowForm, 'def' | 'stored'>): [string, string][] {
+  const out: [string, string][] = []
+  for (const key of shownPlaces(stored)) {
+    const place = stored.places[key] as FlowPlace
+    out.push([wasField(listField('who', key)), place.who.join()])
+    if (place.backup !== undefined)
+      out.push([wasField(listField('backup', key)), place.backup.join()])
+    // 开关没给他看的不带。
+    if ((def.places[key]?.who.length ?? 0) > 1)
+      out.push([wasField(placeRuleField(key)), place.different_models === true ? 'yes' : ''])
+  }
+  for (const step of workSteps(stored))
+    if (othersOf(stored, step).length > 0)
+      out.push([wasField(stepRuleField(step.id)), step.other_model === undefined ? '' : 'yes'])
+  return out
+}
+
+/** 表单里的一组选择。 */
+function picked(form: FormValues, kind: SeatKind, place: string): string[] {
   const got: string[] = []
   for (let n = 1; n <= FLOW_SEATS_MAX; n++) {
     const v = formValue(form, seatField(kind, place, n))
     if (v === undefined) break
     got.push(v.trim())
   }
-  return got.length > 0 ? got : [...now]
+  return got
 }
 
-/** 把表单里选的盖到 `base` 上，再做按钮说的那件事。`base` 是模板或现在存着的那一版。 */
+const same = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((x, i) => x === b[i])
+/** `from` 里去掉 `take` 里有的，重复的一个抵一个。 */
+const minus = (from: readonly string[], take: readonly string[]) => {
+  const left = [...take]
+  return from.filter((x) => {
+    const at = left.indexOf(x)
+    if (at >= 0) left.splice(at, 1)
+    return at < 0
+  })
+}
+
+/**
+ * 同一组人，他改了、别处也改了：把别处的改动做到他选的上面。别处换掉的那位他没动过，就跟着换；
+ * 他也动过，留着他的。别处多加的接在后面，别处去掉的跟着去掉。
+ */
+function mergePeople(was: string[], now: string[], mine: string[]): string[] {
+  if (same(was, now)) return mine
+  if (same(was, mine)) return now
+  const out = [...mine]
+  const gone = minus(was, now)
+  const came = minus(now, was)
+  gone.forEach((old, i) => {
+    const at = out.indexOf(old)
+    const next = came[i]
+    if (at < 0) return
+    if (next === undefined || out.includes(next)) out.splice(at, 1)
+    else out[at] = next
+  })
+  for (const id of came.slice(gone.length)) if (!out.includes(id)) out.push(id)
+  return out
+}
+
+/**
+ * 把表单里选的盖到 `base` 上，再做按钮说的那件事。`base` 是模板或现在存着的那一版。只盖他在这一页上改过的：
+ * 每一项和 `was.` 比，没动过的、没给他看过的都照 `base`，所以旧页面存一次不会弄丢别处新加的。
+ */
 export function readFlowForm(base: FlowDefinition, form: FormValues): FlowForm {
   const action = formValue(form, 'do') ?? DO.save
-  let def = structuredClone(base)
+  const [verb = '', target = '', at] = action.split(':')
+  const pressed = verb === 'drop-step' ? target : null
+  let dropped = [...(form.get(DROPPED) ?? [])]
+  let wantReview = form.has('with-review')
+  let wantRead = form.has('with-read')
+  const less = () => dropped.reduce(withoutStep, structuredClone(base))
+  if (pressed !== null) {
+    // 刚加、还没存的，去掉就是不加了；存过的才记下来。
+    const before = less()
+    const review = wantReview ? withReview(before) : before
+    const has = (def: FlowDefinition) => stepById(def, pressed) !== undefined
+    if (has(before)) dropped.push(pressed)
+    else if (has(review)) wantReview = false
+    else wantRead = false
+  }
+  let def = less()
+  // 去不掉的（别处又接了一步）不再带着，页面上照现在的样子重新点。
+  dropped = dropped.filter((id) => stepById(base, id) && !stepById(def, id))
   const steps = def.steps.length
-  if (action === DO.addReview || form.has('with-review')) def = withReview(def)
+  if (action === DO.addReview || wantReview) def = withReview(def)
   const review = def.steps.length > steps
-  if (action === DO.addRead || form.has('with-read')) def = withRead(def)
+  if (action === DO.addRead || wantRead) def = withRead(def)
   const read = def.steps.length > steps + (review ? 1 : 0)
+  const stored = structuredClone(def)
   const name = formValue(form, 'name')
   if (name !== undefined) def.name = name.trim()
-  const [verb, target = '', at] = action.split(':')
+  const wasList = (kind: SeatKind, place: string) => {
+    const was = formValue(form, wasField(listField(kind, place)))
+    return was === undefined ? null : was.split(',')
+  }
+  /** 开关：他改过的照他的，不然照现在存着的。 */
+  const flip = (field: string, now: boolean) => {
+    const was = formValue(form, wasField(field))
+    const mine = form.has(field)
+    return was === undefined || mine === (was === 'yes') ? now : mine
+  }
   for (const [key, place] of Object.entries(def.places)) {
-    place.who = picked(form, 'who', key, place.who)
-    if (place.backup !== undefined) {
-      const backup = picked(form, 'backup', key, place.backup).filter((id) => id !== '')
+    const was = wasList('who', key)
+    const now = place.who
+    const chosen = picked(form, 'who', key)
+    const seen = was !== null && chosen.length > 0
+    place.who = seen ? chosen : [...now]
+    if (target === key && verb === 'add' && canAdd(def, key)) place.who.push('')
+    if (target === key && verb === 'drop' && canDrop(def, key)) place.who.splice(Number(at) - 1, 1)
+    if (seen) place.who = mergePeople(was, now, place.who)
+    const wasBackup = wasList('backup', key)
+    if (wasBackup !== null) {
+      const mine = picked(form, 'backup', key).filter((id) => id !== '')
+      const backup = mergePeople(wasBackup, place.backup ?? [], mine)
       if (backup.length > 0) place.backup = backup
       else delete place.backup
     }
-    if (target === key && verb === 'add' && canAdd(def, key)) place.who.push('')
-    if (target === key && verb === 'drop' && canDrop(def, key)) place.who.splice(Number(at) - 1, 1)
-    if (form.has('rules') && place.who.length > 1) {
-      if (form.has(placeRuleField(key))) place.different_models = true
-      else delete place.different_models
-    }
+    if (flip(placeRuleField(key), place.different_models === true)) place.different_models = true
+    else delete place.different_models
   }
   for (const step of workSteps(def)) {
-    // 刚加的复核，页面上还没有它的勾选框：照缺省的来，不当成没勾。
-    const fresh = action === DO.addReview && stepById(base, step.id) === undefined
-    if (form.has('rules') && step.not_by !== undefined && !fresh) {
-      if (form.has(stepRuleField(step.id))) step.other_model = step.other_model ?? step.not_by
+    if (step.not_by !== undefined) {
+      if (flip(stepRuleField(step.id), step.other_model !== undefined))
+        step.other_model = step.other_model ?? step.not_by
       else delete step.other_model
     }
     // 去掉几份以后，"最少要到几份"不能比份数还多。
@@ -199,7 +347,7 @@ export function readFlowForm(base: FlowDefinition, form: FormValues): FlowForm {
   for (const [key, [value = '']] of form)
     if (key.startsWith('model.') && value.trim() !== '')
       models.set(key.slice('model.'.length), value.trim())
-  return { def, models, added: { review, read } }
+  return { def, stored, models, added: { review, read }, dropped }
 }
 
 // ---------- 问题写在哪 ----------
@@ -284,23 +432,13 @@ export const problemCount = (p: FlowFormProblems) =>
   [...p.seats.values()].flat().length + p.askModel.size + p.rest.length
 
 /**
- * 能选的 bot 不够时，哪个位置还缺几个：同一个位置的几个人不能重复，做的和核的不能是同一个。
- * 只数人头；模型合不合由服务核。
+ * 能选的 bot 肯定不够的位置还缺几个：只看一个位置自己，同一个位置的几个人不能重复。几步之间能不能是同一个，
+ * 由服务核，这里不猜。
  */
 export function lacking(def: FlowDefinition, people: FlowPeople): Map<string, number> {
   const usable = people.people.filter((p) => p.blocked === null).length
   const out = new Map<string, number>()
-  for (const step of workSteps(def)) {
-    const others = new Set((step.not_by ?? []).filter((id) => id !== step.id))
-    const need = [...others].reduce(
-      (n, id) => {
-        const s = stepById(def, id)
-        return n + (s === undefined || isOwnerStep(s) ? 0 : seatsAt(def, s))
-      },
-      seatsAt(def, step),
-    )
-    const short = Math.min(seatsAt(def, step), need - usable)
-    if (short > 0) out.set(step.by, Math.max(short, out.get(step.by) ?? 0))
-  }
+  for (const [place, { who }] of Object.entries(def.places))
+    if (who.length > usable) out.set(place, who.length - usable)
   return out
 }

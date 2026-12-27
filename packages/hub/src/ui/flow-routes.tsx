@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import {
   FLOW_HOURS_MAX,
   FLOW_NOTE_MAX,
@@ -5,8 +6,10 @@ import {
   type FlowTemplate,
   flowDecision,
   hideSecrets,
+  parseFlow,
   type RegisteredSecrets,
   type Result,
+  sameModel,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import type { FlowPeople, FlowService, FlowView } from '../flows/types.ts'
@@ -17,11 +20,13 @@ import {
   DO,
   type FlowForm,
   type FlowFormProblems,
+  freshForm,
   noProblems,
   pickProblems,
   placeProblems,
   problemCount,
   readFlowForm,
+  seatField,
 } from './flow-form.ts'
 import {
   BrokenFlowPage,
@@ -31,6 +36,7 @@ import {
   FlowPage,
   NewFlowPage,
   type ProjectRef,
+  type StartValues,
 } from './flow-form-views.tsx'
 import { flowHref, runHref } from './flow-words.ts'
 import {
@@ -53,13 +59,13 @@ import { MessagePage, type PageError } from './task-shared.tsx'
  *
  * - 每个路由自己查会话；每个 `POST` 先查同源，再查会话，最后读表单；
  * - 对不对、能不能开跑、能不能点全部问 `FlowService`；没成时重出整页，写过、选过的都留着；
- * - 填模型走改角色的那个入口，填好就记在那个角色上，工作流存没存成都留着。
+ * - 填模型只给此刻缺它的那几个人写，写进角色文件时那一项还得是空的；填好就记在那个角色上。
  */
 
 export interface FlowPagesDeps {
   flows: FlowService
-  /** 改角色的入口（`PrincipalService.edit` 的 `model`）。 */
-  setModel: (role: string, model: string) => Promise<Result<unknown>>
+  /** 给没填过的角色填上模型（`PrincipalService.fillModel`）：已经有了的不覆盖，返回 `model_taken`。 */
+  fillModel: (role: string, model: string) => Promise<Result<unknown>>
   home: string
   registeredSecrets: RegisteredSecrets
   settle?: () => Promise<void>
@@ -71,8 +77,8 @@ type Failure = Extract<Result<unknown>, { ok: false }>['error']
 /** 工作流页上列最近几次运行，和往前找多少次。 */
 const RUNS_SHOWN = 5
 const RUNS_LOOKED = 50
-/** 选人表单最多多少项：20 个位置，加上候补、开关和当场填的模型。 */
-const FLOW_FORM_PARTS_MAX = 128
+/** 选人表单最多多少项：20 个位置，加上候补、开关、当场填的模型，和每一项原来是什么。 */
+const FLOW_FORM_PARTS_MAX = 256
 
 export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): void {
   const { flows } = deps
@@ -121,14 +127,16 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
   // ---------- 选人表单 ----------
 
   const formModel = (
-    f: Pick<FlowForm, 'def' | 'added'>,
+    f: FlowForm,
     people: FlowPeople,
     labels: Record<string, string>,
     problems: FlowFormProblems = noProblems(),
     models: FlowFormModel['models'] = { typed: new Map(), errors: new Map() },
   ): FlowFormModel => ({
     def: hideAll(f.def),
+    stored: f.stored,
     added: f.added,
+    dropped: f.dropped,
     people: hideAll(people),
     problems: {
       seats: new Map([...problems.seats].map(([k, v]) => [k, v.map(hide)])),
@@ -145,40 +153,80 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
   const problemsIn = (error: Failure): FlowProblem[] =>
     (error.details as { problems?: FlowProblem[] } | undefined)?.problems ?? []
 
+  const wrongIn = (error: Failure): string => {
+    const [first] =
+      (error.details as { problems?: { message: string }[] } | undefined)?.problems ?? []
+    return hide(first?.message ?? friendlyMessage(error) ?? error.message)
+  }
+  const taken = (model: string) =>
+    hide(
+      `没有用你写的：别处刚填过，现在登记的是“${model}”。就用它，把这一格清空再存；要改，去“bot 和角色”里它那一页改。`,
+    )
+
   /**
-   * 交上来的选人表单：先存当场填的模型，再核。加减人、加一步只重出表单，不核。
+   * 当场填的模型：只写给表单里选了、此刻正缺它的人，写不进去的说明为什么。还没写进去的留在 `typed`，
+   * 用不上的（换掉了这个人、不要求不同模型了）不写也不留。
+   */
+  const fillModels = async (workspace: string, f: FlowForm, unpicked: boolean) => {
+    const typed = new Map(f.models)
+    const errors = new Map<string, string>()
+    if (typed.size === 0) return { typed, errors }
+    const checked = unpicked ? null : await flows.check(workspace, f.def)
+    const lack = new Set(
+      (checked?.ok ? checked.data.problems : []).flatMap((p) =>
+        p.code === 'model_missing' ? (p.who ?? []) : [],
+      ),
+    )
+    const people = await flows.people(workspace)
+    const chosen = new Set(
+      Object.values(f.def.places).flatMap((p) => [...p.who, ...(p.backup ?? [])]),
+    )
+    for (const [id, model] of f.models) {
+      const person = people.ok ? people.data.people.find((p) => p.id === id) : undefined
+      if (person === undefined || !chosen.has(id)) typed.delete(id)
+      else if (person.model !== null) {
+        if (sameModel(person.model, model)) typed.delete(id)
+        else errors.set(id, taken(person.model))
+      } else if (unpicked) continue
+      else if (!lack.has(id)) typed.delete(id)
+      else {
+        const r = await deps.fillModel(id, model)
+        if (r.ok) typed.delete(id)
+        else if (r.error.code === 'model_taken')
+          errors.set(id, taken((r.error.details as { model: string }).model))
+        else errors.set(id, wrongIn(r.error))
+      }
+    }
+    return { typed, errors }
+  }
+
+  /**
+   * 交上来的选人表单：先填当场写的模型，再核。加减人、加减一步只重出表单，不核。
    * 都没有问题时 `ready` 为真，调用方去存。
    */
   const handle = async (workspace: string, f: FlowForm, action: string) => {
-    const errors = new Map<string, string>()
-    const typed = new Map<string, string>()
-    if (action === DO.save)
-      for (const [id, model] of f.models) {
-        const r = await deps.setModel(id, model)
-        if (r.ok) continue
-        typed.set(id, model)
-        const [why] = (r.error.details as { problems?: { message: string }[] } | undefined)
-          ?.problems ?? [{ message: friendlyMessage(r.error) ?? r.error.message }]
-        errors.set(id, hide(why?.message ?? r.error.message))
-      }
-    else for (const [id, model] of f.models) typed.set(id, model)
-    const models = { typed, errors }
+    const picks = pickProblems(f.def)
+    const unpicked = problemCount(picks) > 0
+    const models =
+      action === DO.save
+        ? await fillModels(workspace, f, unpicked)
+        : { typed: f.models, errors: new Map<string, string>() }
     /** 填了还没存的，输入框留着，再加一份也不丢。 */
     const keepAsking = (p: FlowFormProblems) => {
-      for (const id of typed.keys()) {
-        if (p.askModel.has(id)) continue
-        for (const [place, { who }] of Object.entries(f.def.places)) {
-          const at = who.indexOf(id)
-          if (at >= 0 && !p.askModel.has(id)) p.askModel.set(id, `who.${place}.${at + 1}`)
-        }
-      }
+      for (const id of models.typed.keys())
+        for (const [place, { who, backup = [] }] of Object.entries(f.def.places))
+          for (const [kind, list] of [
+            ['who', who],
+            ['backup', backup],
+          ] as const) {
+            const at = list.indexOf(id)
+            if (at >= 0 && !p.askModel.has(id)) p.askModel.set(id, seatField(kind, place, at + 1))
+          }
       return p
     }
     if (action !== DO.save)
       return { ready: false, problems: keepAsking(noProblems()), models } as const
-    const picks = pickProblems(f.def)
-    if (problemCount(picks) > 0)
-      return { ready: false, problems: keepAsking(picks), models } as const
+    if (unpicked) return { ready: false, problems: keepAsking(picks), models } as const
     const checked = await flows.check(workspace, f.def)
     if (!checked.ok) return { ready: false, problems: keepAsking(picks), models } as const
     const found = keepAsking(placeProblems(f.def, checked.data.problems))
@@ -188,8 +236,9 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
   // ---------- 加一个 ----------
 
   /** 模板里的位置是空的：照至少几个人摆好空位。 */
-  const blankOf = (t: FlowTemplate, name: string) => ({
+  const blankOf = (t: FlowTemplate, name: string, id: string) => ({
     ...t.definition,
+    id,
     name,
     places: Object.fromEntries(
       Object.entries(t.definition.places).map(([key, place]) => [
@@ -204,8 +253,13 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     if (!taken.has(base)) return base
     for (let n = 2; ; n++) if (!taken.has(`${base}${join}${n}`)) return `${base}${join}${n}`
   }
+  /** 还没用过的文件名：使用者看不到，第一次给他看表单时就定下，之后一路带着，同一张交几次都只有一个。 */
+  const freeId = async (workspace: string, t: FlowTemplate) => {
+    const listed = await flows.list(workspace)
+    return numbered(new Set(listed.ok ? listed.data.map((f) => f.id) : []), t.id, '-')
+  }
 
-  app.get('/projects/:id/flows/new', async (c) => {
+  app.get('/projects/:id/new-flow', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
     const project = await projectOf(c)
     if (project === null) return noProject(c)
@@ -216,49 +270,50 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     const [people, listed] = await Promise.all([flows.people(project.ref), flows.list(project.ref)])
     if (!people.ok) return unread(c, people.error)
     const names = new Set(listed.ok ? listed.data.map((f) => f.name) : [])
-    const def = blankOf(template, numbered(names, template.name, ' '))
+    const id = await freeId(project.ref, template)
+    const def = blankOf(template, numbered(names, template.name, ' '), id)
     return gate.page(
       c,
       <NewFlowPage
         model={{
           project,
           template,
-          form: formModel(
-            { def, added: { review: false, read: false } },
-            people.data,
-            labelsOf(template),
-          ),
+          form: formModel(freshForm(def), people.data, labelsOf(template)),
           error: null,
+          existing: null,
         }}
       />,
     )
   })
 
-  write('/projects/:id/flows/new', async (c, form) => {
+  write('/projects/:id/new-flow', async (c, form) => {
     const project = await projectOf(c)
     if (project === null) return noProject(c)
     const template = flows.templates().find((t) => t.id === c.req.query('template'))
     if (template === undefined) return c.redirect(c.req.path, 303)
     const action = formValue(form, 'do') ?? DO.save
-    const f = readFlowForm(blankOf(template, template.name), form)
+    const id = formValue(form, 'id') || (await freeId(project.ref, template))
+    const f = readFlowForm(blankOf(template, template.name, id), form)
     const done = await handle(project.ref, f, action)
     let { problems } = done
     let error: PageError | null = null
+    let existing: string | null = null
     if (done.ready) {
-      // 文件名使用者看不到，重名就往后数一个；刚好被别处占了再数一次。
-      for (let again = 0; again < 3; again++) {
-        const listed = await flows.list(project.ref)
-        const ids = new Set(listed.ok ? listed.data.map((x) => x.id) : [])
-        const id = numbered(ids, template.id, '-')
-        const saved = await flows.save(project.ref, { ...f.def, id }, null)
-        if (saved.ok) {
-          await deps.settle?.()
-          return c.redirect(`${flowHref(project.ref, id)}?saved=1`, 303)
-        }
-        error = pageError(saved.error)
-        if (saved.error.code === 'invalid_flow')
-          problems = placeProblems(f.def, problemsIn(saved.error))
-        if (saved.error.code !== 'flow_changed') break
+      const saved = await flows.save(project.ref, f.def, null)
+      const got = saved.ok ? null : await flows.get(project.ref, id)
+      const twice = got?.ok && sameFlow(got.data.definition, f.def)
+      if (saved.ok || twice) {
+        await deps.settle?.()
+        return c.redirect(`${flowHref(project.ref, id)}?saved=1`, 303)
+      }
+      error = pageError(saved.error)
+      if (saved.error.code === 'invalid_flow')
+        problems = placeProblems(f.def, problemsIn(saved.error))
+      if (saved.error.code === 'flow_changed') {
+        // 这张表单已经存成过一个，或者名额刚被别处用掉：不覆盖它，换一个标识，由他决定要不要再建一个。
+        existing = flowHref(project.ref, id)
+        error = null
+        f.def.id = await freeId(project.ref, template)
       }
     }
     const people = await flows.people(project.ref)
@@ -272,9 +327,10 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
           template,
           form: formModel(f, people.data, labelsOf(template), problems, done.models),
           error: error ?? (action === DO.save && count > 0 ? notSaved(count) : null),
+          existing,
         }}
       />,
-      action === DO.save ? 422 : 200,
+      existing ? 409 : action === DO.save ? 422 : 200,
     )
   })
 
@@ -283,7 +339,7 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
   interface FlowExtra {
     status?: number
     error?: PageError | null
-    start?: { ask: string; key: string; error?: string }
+    start?: StartValues
     /** 改了一半的表单。 */
     edit?: { form: FlowForm; problems: FlowFormProblems; models: FlowFormModel['models'] }
     saved?: boolean
@@ -294,7 +350,12 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     if (view.definition === null)
       return gate.page(
         c,
-        <BrokenFlowPage project={project} flow={hideAll(view)} error={x.error ?? null} />,
+        <BrokenFlowPage
+          project={project}
+          flow={hideAll(view)}
+          error={x.error ?? null}
+          ask={hide(x.start?.ask ?? '')}
+        />,
         status,
       )
     const people = await flows.people(project.ref)
@@ -302,10 +363,7 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     const definition = view.definition
     const templates = flows.templates()
     const template = templates.find((t) => t.id === view.id) ?? templates[0]
-    const shown: Pick<FlowForm, 'def' | 'added'> = x.edit?.form ?? {
-      def: definition,
-      added: { review: false, read: false },
-    }
+    const shown = x.edit?.form ?? freshForm(definition)
     const problems = x.edit?.problems ?? placeProblems(definition, view.problems)
     return gate.page(
       c,
@@ -315,9 +373,9 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
           flow: { ...hideAll(view), definition: hideAll(definition) },
           note: template?.note ?? '',
           start: {
+            ...x.start,
             ask: hide(x.start?.ask ?? ''),
             key: x.start?.key ?? newFormKey(),
-            error: x.start?.error,
           },
           form: formModel(shown, people.data, {}, problems, x.edit?.models),
           editing: x.edit !== undefined || view.problems.length > 0,
@@ -336,15 +394,14 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     )
   }
 
-  /** 地址里的工作流；没有时出对应的页面，`ask` 是正要开跑时写的话。 */
-  const opened = async (c: Context, ask?: string) => {
+  /** 地址里的工作流；没有时出对应的页面。 */
+  const opened = async (c: Context) => {
     const project = await projectOf(c)
     if (project === null) return { page: await noProject(c) }
     const got = await flows.get(project.ref, c.req.param('flow') ?? '')
     if (got.ok) return { project, view: got.data }
     if (got.error.code !== 'flow_not_found') return { page: await unread(c, got.error) }
-    const gone = <FlowGonePage project={project} {...(ask ? { ask: hide(ask) } : {})} />
-    return { page: await gate.page(c, gone, 404) }
+    return { page: await gate.page(c, <FlowGonePage project={project} />, 404) }
   }
 
   app.get('/projects/:id/flows/:flow', async (c) => {
@@ -358,7 +415,8 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     const at = await opened(c)
     if ('page' in at) return at.page
     const { project, view } = at
-    if (view.definition === null) return flowPage(c, project, view, { status: 409 })
+    if (view.definition === null)
+      return flowPage(c, project, view, { status: 409, error: brokenNow('没有保存') })
     const action = formValue(form, 'do') ?? DO.save
     const f = readFlowForm(view.definition, form)
     const seen = formValue(form, 'version') ?? ''
@@ -378,13 +436,21 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
       error = saved.error.code === 'flow_changed' ? CHANGED : pageError(saved.error)
     }
     // 存的时候才发现变了的，按最新的那一版重出。
-    const fresh = error === CHANGED ? await flows.get(project.ref, view.id) : null
+    const got = error === CHANGED && !changed ? await flows.get(project.ref, view.id) : null
+    if (got?.ok === false) return gate.page(c, <FlowGonePage project={project} />, 404)
+    const now = got?.data ?? view
+    if (now.definition === null)
+      return flowPage(c, project, now, { status: 409, error: brokenNow('没有保存') })
     const count = problemCount(problems)
     const saving = action === DO.save
-    return flowPage(c, project, fresh?.ok ? fresh.data : view, {
+    return flowPage(c, project, now, {
       status: error ? 409 : saving ? 422 : 200,
       error: error ?? (saving && count > 0 ? notSaved(count) : null),
-      edit: { form: f, problems, models: done.models },
+      edit: {
+        form: got === null ? f : readFlowForm(now.definition, form),
+        problems,
+        models: done.models,
+      },
     })
   })
 
@@ -410,13 +476,13 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
 
   write('/projects/:id/flows/:flow/start', async (c, form) => {
     const ask = formValue(form, 'ask') ?? ''
-    const at = await opened(c, ask)
-    if ('page' in at) return at.page
-    const { project, view } = at
+    const project = await projectOf(c)
+    if (project === null) return noProject(c)
+    const flow = c.req.param('flow') ?? ''
     const key = formValue(form, '_key') ?? ''
     const r = await flows.start({
       workspace: project.ref,
-      flow: view.id,
+      flow,
       version: formValue(form, 'version') ?? '',
       ask,
       key,
@@ -425,8 +491,24 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
       await deps.settle?.()
       return c.redirect(runHref(r.data.run_id), 303)
     }
-    const fresh = await flows.get(project.ref, view.id)
+    const fresh = await flows.get(project.ref, flow)
     if (!fresh.ok) return gate.page(c, <FlowGonePage project={project} ask={hide(ask)} />, 404)
+    if (fresh.data.definition === null)
+      return flowPage(c, project, fresh.data, {
+        status: 409,
+        start: { ask, key },
+        error: brokenNow('没有开跑'),
+      })
+    // 返回去改了要求再点的：上一次已经开跑了。换一个重发号，他再点一次就是新的一次。
+    if (r.error.code === 'idempotency_conflict')
+      return flowPage(c, project, fresh.data, {
+        status: 409,
+        start: {
+          ask,
+          key: newFormKey(),
+          earlier: runHref((r.error.details as { run_id: string }).run_id),
+        },
+      })
     // 重发号坏了的（旧页面、改过的表单）换一个，不然怎么点都不行。
     const words = ask.trim() === '' ? '还没写要它们做什么' : null
     const tooLong = problemsIn(r.error).find((p) => p.at === 'ask')?.message
@@ -562,14 +644,26 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
   })
 }
 
+/** 两份定义是不是一样：都照文件的写法读一遍再比。 */
+const sameFlow = (a: unknown, b: unknown): boolean => {
+  const [x, y] = [parseFlow(a), parseFlow(b)]
+  return x.ok && y.ok && isDeepStrictEqual(x.definition, y.definition)
+}
+
 const originDenied: Failure = { kind: 'failure', code: 'origin_denied', message: '' }
 
 const CHANGED: PageError = {
   code: 'flow_changed',
   message:
-    '没有保存：这个工作流刚刚在别处改过。“怎么做”里是别处改过的样子，你选的还留着；要照你选的来，再点一次“保存改动”。',
+    '没有保存：这个工作流刚刚在别处改过。“怎么做”里是别处改过的样子。下面两边的都在：别处新改的已经带上，你改过的照你的。看一遍，没问题就再点一次“保存改动”。',
   problems: [],
 }
+/** 文件写坏了，为什么、怎么办那一页自己写着。 */
+const brokenNow = (what: string): PageError => ({
+  code: 'invalid_flow',
+  message: `${what}：这个工作流的文件写坏了，现在不能用`,
+  problems: [],
+})
 const notSaved = (n: number): PageError => ({
   code: 'invalid_flow',
   message: `还没有保存，有 ${n} 处要改，已经在下面标出来了。`,

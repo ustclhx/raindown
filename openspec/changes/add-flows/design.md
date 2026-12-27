@@ -265,8 +265,8 @@ export interface Moves {
 | 地址 | 要做成什么 |
 |---|---|
 | `/ui/projects/:id` 加一节 | 看有哪些工作流、最近几次运行；加一个；开跑 |
-| `/ui/projects/:id/flows/new` | 选模板、给每个位置选人、保存 |
-| `/ui/projects/:id/flows/:flow` | 看步骤、换人、加减一个人、加一步复核、加一步"我来看"、删；写一句话开跑 |
+| `/ui/projects/:id/new-flow` | 选模板、给每个位置选人、保存。不放在标识那一段：工作流的标识可以就叫 `new`，不设保留字 |
+| `/ui/projects/:id/flows/:flow` | 看步骤、换人、加减一个人、加上或去掉一步复核、加上或去掉一步"我来看"、删；写一句话开跑 |
 | `/ui/runs/:run` | 看走到哪、谁在做、要不要我点；退回、换人、停 |
 
 | 状态 | 写什么 |
@@ -274,20 +274,28 @@ export interface Moves {
 | 项目里没有工作流 | "几个 bot 一起做一件事，先选一个模板。" |
 | 有人没填模型 | 在那个人旁边直接填："aa 用的是什么模型？" |
 | 选了总入口或开了建任务的 | "aa 能派活，不能接只读的活，换一个" |
-| 保存前 | "一次有 5 份活"，缺人的位置标出来 |
+| 保存前 | "一次有 5 份活"，缺人的位置标出来。只有一个位置要的人比能选的还多，才禁用保存；几步之间能不能是同一个，交给服务核，说明原样显示 |
 | 在跑 | 从上到下的步骤，同时做的并排，手机上叠起来；每格写谁、模型（自报的才写）、到哪一步、摘要 |
 | 退回过 | "第 2 轮"，和上次的意见 |
 | 换过人 | "cc 接替 bb" |
 | 缺一份 | "少了 cc 这一份：报失败，额度用完" |
 | 停下了 | 原因放最上面，有几个就写几个，下面就是能点的几个按钮 |
-| 轮到我看 | 放最上面，直接显示那份长文，"可以""退回并写一句" |
+| 轮到我看 | 放最上面，直接显示那份长文，"可以""退回并写一句"。同时有几稿时全部列出，写"还有一份等你看"，各自的按钮跟在那一稿下面 |
 | 跑完 | 最后一稿放最上面 |
 
 写给使用者看的句子（核对出来的问题、为什么停、为什么不能点、为什么不能选他）提到 bot 一律写此刻的显示名，同一批角色里重名的后面带标识，角色已经删了的写标识。名字由 `flowPersonName`（`core/src/flows/person-name.ts`）一处给，算法、真服务、假服务都用它；页面原样显示，不替换。上表里的 aa、bb、cc 都指显示名。给 bot 看的说明（`flow` 一段的 `from`、`missing`、`back`，领取和上报被拒的原因）仍写标识，它们要拿去对编号。
 
 定义文件写坏了的也列出来，写着哪里坏、文件在哪，只能删。每个停因下面能点的、每一格上能点的，都由服务算好给页面（`RunOffer`），不能点的写着为什么，页面不自己判。
 
-在跑时整页每 15 秒刷新一次，有正在写的字就不刷；不开脚本时手动刷新。
+在跑时整页每 15 秒刷新一次，有正在写的字、选着字、刚点了在等回应时都不刷，从缓存返回时恢复；不开脚本时手动刷新。按钮的说明一律放在按钮下面。
+
+打开以后别处变了、同一张表单交了两次，都照下面做：
+
+- **改工作流**：表单给每一项（谁来做、候补、要不要用不同的模型）带上这一页给他看时存着的是什么。交上来先和它比：他动过的照他的，没动过的、没给他看过的照现在存着的；同一个位置两边都改了人，别处换掉的那位他没动就跟着换，别处多加、去掉的也跟着。版本不对时不存，照合好的重出，他再点一次才存。
+- **去掉一步**：没有步骤接着它的复核和"我来看"能去掉，还有步骤接着的写明先去掉哪一步或为什么不能。刚加、还没存的直接去掉。和加一样，点"保存"才存。
+- **当场填模型**：只写给表单里选了、此刻核出来正缺模型的人，走 `PrincipalService.fillModel`：写之前再读一次角色文件，已经登记了别的就不写，返回 `model_taken`，页面留着他写的字，写明现在登记的是什么。
+- **新建**：第一次给他看表单时就定好标识，加减人、填模型一路带着。同一份再交回到已经建好的那个；内容不一样的不存、不动已有的，写明刚才已经存成了一个并给链接，他再点一次才另建。
+- **开跑**：重发号按整个请求认，见"接口"。返回去改了要求再点的，写明"上一次已经开跑了"并给链接，新写的字留着，换一个新号，他再点一次才开。文件刚好被删、刚好写坏的，写的话都原样给回去。
 
 ## D13 两个模板
 
@@ -317,7 +325,7 @@ export interface FlowService {
   remove(workspace: string, id: string, seen_version: string): Promise<Result<null>>
   templates(): FlowTemplate[]
   people(workspace: string): Promise<Result<FlowPeople>>                  // 能放进位置的人、已用过的模型写法
-  start(i: { workspace: string; flow: string; version: string; ask: string; key: string }): Promise<Result<{ run_id: string }>>
+  start(i: { workspace: string; flow: string; version: string; ask: string; key: string }): Promise<Result<{ run_id: string }>>   // 要求（去掉首尾空白）、工作流、版本都一样才算重发
   runs(workspace: string, limit: number): RunSummary[]
   run(run_id: string): Result<RunView>
   decide(run_id: string, d: FlowDecision, seen: number): Promise<Result<RunView>>   // 换人时 d 带停手确认的领取编号
@@ -325,7 +333,7 @@ export interface FlowService {
 }
 ```
 
-错误码：没有项目 `unknown_workspace`；看的时候没有这个工作流 `flow_not_found`，没有这次运行 `flow_run_not_found`；核对不过 `invalid_flow`（`details.problems` 是全部问题）；版本不是现在的 `flow_changed`，带着版本来存、删、开跑而文件不在的也是它：只凭文件分不出删了还是从来没有过，不为此另存记录；开跑的话、重发号、决定的写法不对 `invalid_arguments`；到了上限 `flow_limit`；旧页面上点的 `flow_run_changed`；此刻不成立的决定 `flow_not_allowed`；没确认停手 `stop_unconfirmed`。给 bot 的有 `flow_paused`、`flow_full`、`flow_person_unfit`、`model_mismatch`，都是 409。
+错误码：没有项目 `unknown_workspace`；看的时候没有这个工作流 `flow_not_found`，没有这次运行 `flow_run_not_found`；核对不过 `invalid_flow`（`details.problems` 是全部问题）；版本不是现在的 `flow_changed`，带着版本来存、删、开跑而文件不在的也是它：只凭文件分不出删了还是从来没有过，不为此另存记录；开跑的话、重发号、决定的写法不对 `invalid_arguments`；到了上限 `flow_limit`；开跑的重发号已经用过、这次的要求、工作流或版本不一样 `idempotency_conflict`（什么都没写，`details.run_id` 是原来那次；先认重发，再核版本、问题和上限）；旧页面上点的 `flow_run_changed`；此刻不成立的决定 `flow_not_allowed`；没确认停手 `stop_unconfirmed`。给 bot 的有 `flow_paused`、`flow_full`、`flow_person_unfit`、`model_mismatch`，都是 409。
 
 假实现 `hub/test/flow-fake.ts` 和真服务过同一组约定测试 `hub/test/flow-contract.ts`。假实现的写法检查用真的 `parseFlow`、`flowDecision`；整份定义、人选和决定先只核页面要用的几种，第 2 块合入后换成真的 `checkFlow`、`seatUnfit`、`decisionProblem`。
 

@@ -1449,7 +1449,12 @@ export function mountRolePages(
       // 类别已锁定时页面上的单选框是禁用的（禁用的不会随表单提交）：整个字段没带才沿用原来的类别。
       const locked = deps.principals.kindEvidence(id)
       if (locked !== null && !form.has('kind')) values.kind = locked
-      const allowed = new Set([...ROLE_FORM_FIELDS, ...WAKE_FORM_FIELDS].filter((k) => k !== 'id'))
+      // "用的模型"等工作流接上才有（add-flows D14）：没接上时和不认识的项一样拒绝。
+      const allowed = new Set(
+        [...ROLE_FORM_FIELDS, ...WAKE_FORM_FIELDS].filter(
+          (k) => k !== 'id' && (k !== 'model' || deps.flows),
+        ),
+      )
       const wakeForm = wakeFormOf(form)
       if (unknownFields(form, allowed).length > 0 || wakeForm === null) {
         return detail(c, id, 400, { error: badForm(), values })
