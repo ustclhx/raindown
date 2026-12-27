@@ -12,6 +12,7 @@ import {
 import {
   briefNormsBytes,
   NORMS_SECTION_MAX_BYTES,
+  type NormBriefItem,
   type NormPack,
   normBriefItem,
 } from '../kb/norms.ts'
@@ -75,6 +76,7 @@ import {
   sliceDataTexts,
   splitExternalView,
 } from './brief-data.ts'
+import { briefReadFirst } from './brief-trim.ts'
 import {
   knownCheckParams,
   pastFactsOf,
@@ -133,7 +135,7 @@ type LayoutObservation = NonNullable<TaskBrief['observation']>
 function briefNormsOf(pack: NormPack): BriefNorms {
   const all = pack.pins.map(normBriefItem)
   const total = pack.omitted + all.length
-  const items: BriefNorms['items'] = []
+  const items: NormBriefItem[] = []
   for (const item of all) {
     if (briefNormsBytes([...items, item], total - items.length - 1) <= NORMS_SECTION_MAX_BYTES)
       items.push(item)
@@ -697,6 +699,8 @@ export interface BriefShellInput {
   experience: number | null
   norms: BriefNorms | null
   skills: BriefSkills | null
+  /** 省了规范或技能时 `more` 开头的那一句（`briefReadFirst`）。 */
+  readFirst?: string | null
 }
 
 /**
@@ -707,7 +711,7 @@ export function briefShell(input: BriefShellInput): TaskBrief {
   return {
     ...input.head,
     pinned: input.pinned,
-    more: briefMore(
+    more: `${input.readFirst ?? ''}${briefMore(
       new Set<BriefGap>([
         'contract',
         'history',
@@ -717,7 +721,7 @@ export function briefShell(input: BriefShellInput): TaskBrief {
         ...(input.experience === null ? [] : (['experience'] as const)),
       ]),
       input.observation !== null,
-    ),
+    )}`,
     ...(input.readonly ? { readonly: READONLY_TASK_NOTE } : {}),
     ...(input.extra ?? {}),
     ...(input.norms === null ? {} : { norms: input.norms }),
@@ -774,6 +778,87 @@ function fixedKnowledge(knowledge: Pick<BriefKnowledgeInput, 'norms' | 'skills'>
   return { norms, skillsPacked, skillsRequired }
 }
 
+// ---------- 另加的一段放不下时，规范和技能让位 ----------
+
+/** 让位到哪一步：规范、技能两节此刻的样子，和 `more` 开头的那一句。 */
+interface KnowledgeStep {
+  norms: BriefNorms | null
+  skills: BriefSkills | null
+  readFirst: string | null
+}
+
+/**
+ * 按 `BRIEF_TRIM_ORDER` 一步省一条，从什么都没省到全省掉；调用处取第一个放得下的。技能的描述本来就按余量截短，
+ * 这里从"只留名字"开始。同一样里从最后一条省起：规范按适用的先后排好，前面的更要紧。
+ *
+ * 只动说明里的两节，`knowledge` 是任务的固定副本，不改。建单时就没固定进去的规范不算"没列全"，
+ * 仍记在 `omitted`，由 `more` 里"读不到"那一句说。
+ */
+function* knowledgeSteps(
+  knowledge: Pick<BriefKnowledgeInput, 'norms' | 'skills'>,
+  { norms, skillsRequired: skills }: ReturnType<typeof fixedKnowledge>,
+): Generator<KnowledgeStep> {
+  yield { norms, skills, readFirst: null }
+  const pinned = knowledge.norms?.pins.length ?? 0
+  const step = (names: number, texts: number, ids: number): KnowledgeStep => ({
+    norms:
+      norms === null || (ids === 0 && names === 0)
+        ? null
+        : {
+            items: norms.items
+              .slice(0, ids)
+              .map((n, i) => (i < texts ? n : { id: n.id, version: n.version })),
+            omitted: norms.omitted + norms.items.length - ids,
+          },
+    skills:
+      skills === null || names === 0
+        ? null
+        : {
+            ...skills,
+            items: skills.items.slice(0, names),
+            omitted: skills.omitted + skills.items.length - names,
+          },
+    readFirst: briefReadFirst({
+      norms: pinned - texts,
+      skills: (knowledge.skills?.length ?? 0) - names,
+    }),
+  })
+  const [n, k] = [norms?.items.length ?? 0, skills?.items.length ?? 0]
+  for (let names = k - 1; names >= 0; names--) yield step(names, n, n)
+  for (let texts = n - 1; texts >= 0; texts--) yield step(0, texts, n)
+  for (let ids = n - 1; ids >= 0; ids--) yield step(0, 0, ids)
+}
+
+/**
+ * 最先让位的一样：工作流写明缺谁的几行（`flow.missing`，"谁 原因"），原因各缩到同样长，刚好放得下为止；
+ * 是谁一定在。没有这一段，或者放得下，原样返回。
+ */
+function shortenMissing(extra: BriefExtra, fits: (extra: BriefExtra) => boolean): BriefExtra {
+  const flow = extra.flow
+  if (flow === undefined || Array.isArray(flow) || !Array.isArray(flow.missing) || fits(extra))
+    return extra
+  const lines = flow.missing.map(String)
+  const at = (max: number): BriefExtra => ({
+    ...extra,
+    flow: {
+      ...flow,
+      missing: lines.map((line) => {
+        const gap = line.indexOf(' ')
+        if (gap === -1) return line
+        const why = fitString(line.slice(gap + 1), max).text
+        return why === '' ? line.slice(0, gap) : `${line.slice(0, gap)} ${why}`
+      }),
+    },
+  })
+  let [low, high] = [0, Math.max(...lines.map(jsonBytes))]
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (fits(at(mid))) low = mid
+    else high = mid - 1
+  }
+  return at(low)
+}
+
 // ---------- 写进任务之前试排 ----------
 
 /** 试排时还不知道的计数（历史、观察、经验、数据片）按九位数留位置。 */
@@ -794,21 +879,19 @@ const trialPinned = (): BriefPinnedItem => {
  * 另加的一段（`BriefExtra`）写进任务之前试排：这张任务的说明带上它，最坏时还剩多少字节；负数是超了多少。
  * 建单、补话之前两路都用它（add-task-sharing-rules D8），放不下就先不写，不等领取时才报错。
  *
- * - 与 `layoutTaskBrief` 同一个骨架、同一份规范和技能、同一条目标预留。以后才会有的都当已经有：有人领着，四条置顶
- *   都在、各占满 400 字节，观察、经验、数据三节都在，记录三行取最长的写法。所以剩余不小于 0 的，之后怎么问答、
- *   退回、换手都放得下。
+ * - 与 `layoutTaskBrief` 同一个骨架、同一条目标预留，规范和技能按全让位算（所以和它们多长无关）。让位以后要写
+ *   `briefReadFirst` 那一句，由调用处比：**剩下的不到 `BRIEF_READ_FIRST_BYTES` 就是放不下**。
+ * - 以后才会有的都当已经有：有人领着，四条置顶都在、各占满 400 字节，观察、经验、数据三节都在，记录三行取最长的
+ *   写法。所以按上一条核过的，之后怎么问答、退回、换手、规范怎么变长都放得下。
  * - `extra` 给整段（含外壳）。想知道一段文字还能写多少，就把它留空传进来：返回的就是它编码后能占的字节数。
  */
 export function briefExtraLeft(
   task: Pick<BriefTask, 'id' | 'workspace'> & {
     contract: Pick<BriefTask['contract'], 'goal' | 'context'>
     readonly: boolean
-    /** 建任务时固定的规范和技能。 */
-    knowledge: Pick<BriefKnowledgeInput, 'norms' | 'skills'>
   },
   extra: BriefExtra,
 ): number {
-  const { norms, skillsRequired } = fixedKnowledge(task.knowledge)
   const me = { id: TRIAL_ROLE }
   const shell = briefShell({
     head: {
@@ -841,8 +924,8 @@ export function briefExtraLeft(
     history: TRIAL_COUNT,
     data: TRIAL_COUNT,
     experience: TRIAL_COUNT,
-    norms,
-    skills: skillsRequired,
+    norms: null,
+    skills: null,
   })
   return BRIEF_MAX_BYTES - requiredBytes(shell, task.contract.goal)
 }
@@ -860,6 +943,8 @@ const tooLarge = (message: string) => fail('failure', 'validation_failed', messa
  * - 知识目录最后放，只用剩下的空间：其他各节与没有目录时逐字节相同。
  * - 另加的一段（`options.extra`）：先不带它排一遍，到约定为止放好后剩多少就问多少；给了内容再带着它重排，
  *   它的字节先占住，挤的是数据原文、历史和知识目录；它要得更多时才轮到目标和约定。没有内容就是第一遍的结果。
+ * - 带着它连必需空间都不够时，规范和技能按 `BRIEF_TRIM_ORDER` 让位（`shortenMissing`、`knowledgeSteps`），
+ *   `more` 开头写明还有几条没列全、去哪里读。没有另加的一段就不会让位。
  */
 export function layoutTaskBrief(
   task: BriefTask,
@@ -918,10 +1003,15 @@ function layoutWith(
   const fits = (b: TaskBrief) => jsonBytes(b) <= BRIEF_MAX_BYTES
 
   // 技能：先按 512 字节装好（名字与版本必送，描述按余量），必需空间只算名字与版本。
-  const { norms, skillsPacked, skillsRequired } = fixedKnowledge(knowledge)
+  const fixed = fixedKnowledge(knowledge)
+  const { skillsPacked } = fixed
 
   const sources = pinnedSourcesOf(views, facts.answers_to_hidden)
-  const shellOf = (pinned: TaskBrief['pinned']) =>
+  const shellOf = (
+    pinned: TaskBrief['pinned'],
+    { norms, skills, readFirst }: KnowledgeStep,
+    more: BriefExtra | null,
+  ) =>
     briefShell({
       head: {
         id: task.id,
@@ -944,7 +1034,7 @@ function layoutWith(
       },
       pinned,
       readonly,
-      extra,
+      extra: more,
       observation:
         observation === undefined
           ? null
@@ -955,7 +1045,8 @@ function layoutWith(
       data: slices.length > 0 ? slices.length : null,
       experience: experienceTotal > 0 ? experienceTotal : null,
       norms,
-      skills: skillsRequired,
+      skills,
+      readFirst,
     })
   // 必需空间：骨架 + 规范 + 技能的名字与版本 + 目标预留。
   const fitsWithReserve = (b: TaskBrief) => requiredBytes(b, task.contract.goal) <= BRIEF_MAX_BYTES
@@ -966,10 +1057,28 @@ function layoutWith(
       `置顶记录的固定内容超过 ${BRIEF_PINNED_ITEM_MAX_BYTES} 字节，无法生成任务说明。请让使用者查看任务详情并核对记录的时间与身份标识。`,
     )
   }
-  let brief = shellOf(pinnedFull)
+  let step: KnowledgeStep = {
+    norms: fixed.norms,
+    skills: fixed.skillsRequired,
+    readFirst: null,
+  }
+  const kept =
+    extra === null
+      ? null
+      : shortenMissing(extra, (e) =>
+          fitsWithReserve(shellOf(pinnedFull, { ...step, skills: skillsPacked }, e)),
+        )
+  let brief = shellOf(pinnedFull, step, kept)
   if (!fitsWithReserve(brief)) {
     const squeezed = pinnedAt(sources, BRIEF_PINNED_ITEM_SQUEEZED_BYTES)
-    brief = squeezed === null ? brief : shellOf(squeezed)
+    if (squeezed !== null) {
+      brief = shellOf(squeezed, step, kept)
+      if (extra !== null && !fitsWithReserve(brief))
+        for (step of knowledgeSteps(knowledge, fixed)) {
+          brief = shellOf(squeezed, step, kept)
+          if (fitsWithReserve(brief)) break
+        }
+    }
     if (squeezed === null || !fitsWithReserve(brief)) {
       return tooLarge(
         '这张任务说明里必须放的内容（任务标识、项目、时间、置顶记录、规范、技能名字与目标）装不进 8192 字节的上限，没法生成给角色看的版本。请让使用者查看任务详情，核对项目标识和记录时间。',
@@ -978,7 +1087,8 @@ function layoutWith(
   }
 
   // 技能描述：用 512 字节内装好的描述；整体（连同目标预留）放不下时再按顺序截短，名字与版本不动。
-  if (brief.skills !== undefined && skillsPacked !== null) {
+  // 已经省到名字的不再补描述。
+  if (brief.skills !== undefined && skillsPacked !== null && step.readFirst === null) {
     let section = brief.skills
     skillsPacked.items.forEach((skill, i) => {
       const withText = (s: string): BriefSkills => ({
@@ -1125,7 +1235,8 @@ function layoutWith(
         : {
             norms: {
               ...result.norms,
-              omitted: result.norms.omitted - (knowledge.norms?.omitted ?? 0),
+              // 让位的已经写在 `more` 的第一句里，这里也不算。
+              omitted: step.readFirst ? 0 : result.norms.omitted - (knowledge.norms?.omitted ?? 0),
             },
           }),
       // 观察读历史，采样与它的原文查数据源。
@@ -1162,7 +1273,7 @@ function layoutWith(
     (!principal.reads_external && rawViews.some((v) => v.external === true))
   )
     gaps.add('lost')
-  result.more = briefMore(gaps, observationsOmitted > 0)
+  result.more = `${step.readFirst ?? ''}${briefMore(gaps, observationsOmitted > 0)}`
 
   const section = briefKnowledgeOf(
     knowledge.catalogue ?? [],

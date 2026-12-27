@@ -303,15 +303,20 @@ export const briefObservation = z
 
 // ---------- 规范、技能、经验三节（add-reviewed-knowledge D10、D11） ----------
 
-const briefNormItem = z
-  .strictObject({
-    id: z.string(),
-    version: z.number().int().min(1),
-    effective_on: z.string(),
-    text: z.string(),
-    check: z.string().meta({ description: `"${HUMAN_CHECK_TEXT}"或"由程序检查：<中文名>"` }),
-  })
-  .meta({ description: '一条规范：完整正文，不截短' })
+const briefNormItem = z.union([
+  z
+    .strictObject({
+      id: z.string(),
+      version: z.number().int().min(1),
+      effective_on: z.string(),
+      text: z.string(),
+      check: z.string().meta({ description: `"${HUMAN_CHECK_TEXT}"或"由程序检查：<中文名>"` }),
+    })
+    .meta({ description: '一条规范：完整正文，不截短' }),
+  z
+    .strictObject({ id: z.string(), version: z.number().int().min(1) })
+    .meta({ description: '说明放不下时只留标识和版本，正文在 section=contract 里' }),
+])
 
 export const briefNorms = z
   .strictObject({
