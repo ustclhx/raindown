@@ -23,6 +23,7 @@ const CHANGES = new Set(
 /** `文件: 函数` → 为什么不用问。 */
 const EXEMPT: Readonly<Record<string, string>> = {
   'ledger/tasks.ts: replyTask': '回答 bot 的提问，工作流的任务照样在这里回答',
+  'ledger/store.ts: rowToEvent（认不出写的是哪种事件）': '从库里读出一条事件，不写',
   'principals/trial.ts: finishDraft': '试单没有来源',
   'delivery/evidence.ts: ensure': '中枢查完了自动完成',
   'delivery/expiry.ts: writeClaimExpiry': '中枢写的到期',
@@ -47,11 +48,36 @@ const nameOf = (f: Fn): string | null => {
     : null
 }
 
-/** 写状态事件、又没问过的函数。工厂函数（`create…`）只是装东西的壳，不算。 */
+/** 写状态事件、又没问过的函数；事件类型认不出的也列出来，要人登记。工厂函数（`create…`）只是装东西的壳，不算。 */
 function unasked(text: string, file = 'x.ts'): string[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
   const calls = new Map<string, Set<string>>()
   const writers = new Set<string>()
+  const unclear = new Set<string>()
+  /** 同一个文件里 `const 名字 = …` 的值；同名的都算上。 */
+  const consts = new Map<string, ts.Expression[]>()
+  const collect = (n: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.initializer !== undefined &&
+      (ts.getCombinedNodeFlags(n) & ts.NodeFlags.Const) !== 0
+    )
+      consts.set(n.name.text, [...(consts.get(n.name.text) ?? []), n.initializer])
+    ts.forEachChild(n, collect)
+  }
+  collect(source)
+  /** 可能是哪几种字面值；算不出来的是 null。 */
+  const literalsOf = (e: ts.Node, seen: readonly string[] = []): (string | null)[] => {
+    if (ts.isStringLiteralLike(e)) return [e.text]
+    if (ts.isAsExpression(e) || ts.isParenthesizedExpression(e) || ts.isSatisfiesExpression(e))
+      return literalsOf(e.expression, seen)
+    if (ts.isConditionalExpression(e))
+      return [...literalsOf(e.whenTrue, seen), ...literalsOf(e.whenFalse, seen)]
+    if (ts.isIdentifier(e) && !seen.includes(e.text) && consts.has(e.text))
+      return (consts.get(e.text) ?? []).flatMap((v) => literalsOf(v, [...seen, e.text]))
+    return [null]
+  }
   /** 最外面那个有名字、不是工厂的函数。 */
   const owner = (n: ts.Node): string | null => {
     let found: string | null = null
@@ -75,20 +101,20 @@ function unasked(text: string, file = 'x.ts'): string[] {
       n.properties.some((p) => p.name?.getText(source) === 'payload')
     ) {
       const type = n.properties.find((p) => p.name?.getText(source) === 'type')
-      const literals = (e: ts.Node): string[] =>
-        ts.isStringLiteralLike(e)
-          ? [e.text]
-          : ts.isAsExpression(e) || ts.isParenthesizedExpression(e)
-            ? literals(e.expression)
-            : ts.isConditionalExpression(e)
-              ? [...literals(e.whenTrue), ...literals(e.whenFalse)]
-              : []
-      if (
-        type !== undefined &&
-        ts.isPropertyAssignment(type) &&
-        literals(type.initializer).some((t) => CHANGES.has(t))
-      )
-        writers.add(owner(n) ?? '（文件顶层）')
+      const value =
+        type === undefined
+          ? undefined
+          : ts.isPropertyAssignment(type)
+            ? type.initializer
+            : ts.isShorthandPropertyAssignment(type)
+              ? type.name
+              : undefined
+      if (value !== undefined) {
+        const types = literalsOf(value)
+        const by = owner(n) ?? '（文件顶层）'
+        if (types.some((t) => t !== null && CHANGES.has(t))) writers.add(by)
+        else if (types.includes(null)) unclear.add(`${by}（认不出写的是哪种事件）`)
+      }
     }
     ts.forEachChild(n, visit)
   }
@@ -99,7 +125,7 @@ function unasked(text: string, file = 'x.ts'): string[] {
     const called = calls.get(fn) ?? new Set()
     return called.has('runPageOnly') || [...called].some((c) => asks(c, seen))
   }
-  return [...writers].filter((w) => !asks(w)).sort()
+  return [...[...writers].filter((w) => !asks(w)), ...unclear].sort()
 }
 
 test('改任务状态的每个入口都先问归不归运行页管，或者登记了不用问的原因', () => {
@@ -122,6 +148,10 @@ test.each([
   [`function a() { return runPageOnly(t) }\nfunction b() { ${write} }`, ['b']],
   ["function s() { return { type: ok ? 'task.returned' : 'task.accepted', payload } }", ['s']],
   ["function s() { return { type: 'task.checked', payload } }", []],
+  ["function s() { const type = 'task.cancelled' as const; add({ type, payload }) }", ['s']],
+  ["const T = 'task.failed'\nfunction s() { add({ type: T, payload }) }", ['s']],
+  ["const type = 'task.checked'\nfunction s() { add({ type, payload }) }", []],
+  ['function s(type) { add({ type, payload }) }', ['s（认不出写的是哪种事件）']],
   ["function s() { return planWake({ type: 'task.requeued' }, a) }", []],
 ] as const)('认得出：%s', (text, names) => {
   expect(unasked(text)).toEqual([...names])

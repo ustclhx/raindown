@@ -2439,9 +2439,13 @@ function createStore(
             c.idempotency_key,
           )
           if (hit) {
-            return fail('failure', 'idempotency_conflict', `幂等键已被任务 ${hit.id} 使用`, {
-              task_id: hit.id,
-            })
+            // 不写是哪张：账本的错误会原样到交的人手里，它不一定看得到那张（add-task-sharing-rules D4）。
+            return fail(
+              'failure',
+              'idempotency_conflict',
+              '这个幂等键已经用过，不会再建。确实要另建一张，请换一个键',
+              { field: 'idempotency_key' },
+            )
           }
         }
         return ok(null)

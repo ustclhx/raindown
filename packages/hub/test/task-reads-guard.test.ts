@@ -182,7 +182,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/delivery/service.ts': [
     '领取、上报、父任务先过 canSeeTask；重发号命中的先过 canSeeTask（idempotencyHit）；其余只给使用者',
     {
-      activeClaim: 4,
+      activeClaim: 5,
       claimReport: 1,
       evidenceAttempts: 2,
       findTaskByIdempotencyKey: 1,
@@ -197,8 +197,8 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       roleTaskLookup: 1,
       submissionByKey: 2,
       submissionSettlement: 1,
-      taskClaims: 8,
-      taskEvents: 3,
+      taskClaims: 9,
+      taskEvents: 4,
       taskObservation: 4,
       taskRound: 2,
       taskSubmissions: 5,
@@ -268,7 +268,14 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/ledger/outcome-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 1 }],
   'hub/src/ledger/routes.ts': [
     '角色读详情先过 canSeeTask，读完再过一次，列表走 roleListTasks；没有绑定角色的由任务服务按 canUnboundSeeTask 挡',
-    { eventsAfter: 1, getTask: 1, listTasks: 1, roleTaskLookup: 2, taskObservation: 2 },
+    {
+      activeClaim: 1,
+      eventsAfter: 1,
+      getTask: 1,
+      listTasks: 1,
+      roleTaskLookup: 2,
+      taskObservation: 2,
+    },
   ],
   'hub/src/ledger/task-stage.ts': [
     '只算阶段，任务由调用方判过',

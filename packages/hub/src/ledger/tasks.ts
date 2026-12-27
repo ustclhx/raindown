@@ -67,10 +67,11 @@ import {
   workspaceRefsSync,
 } from '@raindown/core'
 import type { DeliveryHooks } from '../delivery/hooks.ts'
-import { runPageOnly } from '../delivery/run-page.ts'
+import { rulesOf, runPageOnly } from '../delivery/run-page.ts'
 import {
   actorPolicy,
   assigneeFailure,
+  awaitPickupFallback,
   awaitPickupOf,
   deliveryDetail,
   permitRoleOf,
@@ -212,7 +213,13 @@ export interface TaskService {
    * `contract` 是目标、上下文与约定副本。调用方先按编号判可见，看不到与不存在走同一个出口。
    */
   /** 调用方已判定这张任务看得到（D6）；这里先校验查询参数，再读一次完整任务。 */
-  roleShowTask(principal: Principal, id: string, query: unknown): Promise<Result<RoleTaskShowData>>
+  /** `onExtra`：说明里真的加了只给某次领取看的一段时调用，路由返回前据此再核一次。 */
+  roleShowTask(
+    principal: Principal,
+    id: string,
+    query: unknown,
+    onExtra?: (claimId: string) => void,
+  ): Promise<Result<RoleTaskShowData>>
   getTask(id: string): Result<ShowTaskData>
   getTask(id: string, query: ShowTaskQuery, opts?: GetTaskOptions): Result<TaskShowResponse>
   cancelTask(id: string, opts: CancelTaskOptions): Result<CancelTaskData>
@@ -278,6 +285,8 @@ export async function roleBriefOf(
     samples?: SampleAccess | undefined
     catalogue?: CatalogueReader | undefined
     briefExtra?: DeliveryHooks['briefExtra'] | undefined
+    /** 真的加了一段时告诉调用方是给哪次领取的：之后又等待过的，返回前核它还是不是这一次。 */
+    onExtra?: ((claimId: string) => void) | undefined
   } = {},
 ): Promise<Result<TaskBrief>> {
   const all = ledger.taskEvents(task.id)
@@ -295,7 +304,13 @@ export async function roleBriefOf(
     ...(observation === undefined ? {} : { observation }),
     ...(briefExtra === undefined || claim?.claimant !== roleActor(principal.id)
       ? {}
-      : { extra: (room: number) => briefExtra(task, claim, room) }),
+      : {
+          extra: (room: number) => {
+            const extra = briefExtra(task, claim, room)
+            if (extra !== null) read.onExtra?.(claim.claim_id)
+            return extra
+          },
+        }),
     knowledge: { ...briefKnowledgeOf(ledger, principal, task, all), catalogue: catalogue ?? [] },
   })
 }
@@ -683,7 +698,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       })
     },
 
-    async roleShowTask(principal, id, query) {
+    async roleShowTask(principal, id, query, onExtra) {
       const raw = (query ?? {}) as Record<string, unknown>
       const parsed = showTaskQuery.safeParse(raw)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, raw)
@@ -733,7 +748,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           facts: past.facts,
         })
       }
-      return roleBriefOf(ledger, principal, task, { ...o, briefExtra: o.hooks?.briefExtra })
+      return roleBriefOf(ledger, principal, task, {
+        ...o,
+        briefExtra: o.hooks?.briefExtra,
+        onExtra,
+      })
     },
 
     getTask,
@@ -827,6 +846,13 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const holder =
         task.contract.trial === undefined ? parseRoleActor(task.claim?.claimant ?? '') : null
       const role = holder === null ? null : (o.principalNow?.(holder) ?? null)
+      // 回答后要重新领的（工作流），读不出时长也要写下等它来领，用缺省时长；别的照旧当场恢复计时。
+      const waits =
+        role !== null
+          ? awaitPickupOf(role)
+          : holder !== null && !rulesOf(task).old_claim_continues
+            ? awaitPickupFallback(holder)
+            : null
       // D7：同一批写回复与解除卡住，任务直接回到进行中，领取不变，不重新排队。
       const written = ledger.appendMany(
         [
@@ -840,7 +866,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
             type: 'task.unblocked',
             payload: {
               reply_id: replyId,
-              ...(role === null ? {} : { await_pickup: awaitPickupOf(role) }),
+              ...(waits === null ? {} : { await_pickup: waits }),
             },
           },
         ],

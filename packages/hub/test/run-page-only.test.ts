@@ -161,12 +161,12 @@ describe('归运行页管的任务只能在运行页处理', () => {
     }
   })
 
-  test('不是本人的照旧先说不是本人，不透露它归哪儿管', async () => {
+  test('没有绑定角色、也不是本人的：和不存在一样，不透露它归哪儿管', async () => {
     const t = await setup()
     const { id } = await t.e.create({ assignee: 'bot' })
     t.basis.set(id, flowBasis())
     const caller = { kind: 'other', actor: 'worker:x' } as const
     const cancelled = t.e.tasks.cancelTask(id, { actor: caller.actor, caller })
-    expect(cancelled.ok ? 'ok' : cancelled.error.code).toBe('user_only')
+    expect(cancelled.ok ? 'ok' : cancelled.error.code).toBe('not_found')
   })
 })

@@ -746,7 +746,10 @@ export function layoutTaskBrief(
   const extra = options.extra(plain.data.room + 1)
   if (extra === null) return ok(plain.data.brief)
   const full = layoutWith(task, events, principal, options, extra)
-  return full.ok ? ok(full.data.brief) : full
+  // 不带它放得下、带上才放不下：写明是它，领取的回复要换一种说法（合同里没有这一段）。
+  return full.ok
+    ? ok(full.data.brief)
+    : fail(full.error.kind, full.error.code, full.error.message, { extra: true })
 }
 
 function layoutWith(

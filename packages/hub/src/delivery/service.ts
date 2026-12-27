@@ -8,6 +8,7 @@ import {
   type CheckerRegistry,
   type CheckResult,
   CLAIM_HELD_MAX,
+  CLAIM_MINUTES_DEFAULT,
   type ClaimEndReason,
   type ClaimTaskData,
   type ClaimView,
@@ -276,7 +277,7 @@ export interface DeliveryService {
    * 领取写成之后、返回之前再问一次：按此刻的身份还能不能拿这张任务。不能就给出原因，
    * 说明里没有任务和领取编号。
    */
-  mayKeep(caller: Caller, id: string): Result<null>
+  mayKeep(caller: Caller, id: string, claimId?: string): Result<null>
   /** `confirm`：读完结果单写到的知识条目、写入之前，再核一次交的人权限没变；不通过就不收。 */
   report(
     id: string,
@@ -532,6 +533,23 @@ export const awaitPickupOf = (role: Principal): AwaitPickup => ({
   role: role.id,
   minutes: role.wake?.pickup_minutes ?? role.claim_minutes,
 })
+
+/** 读不出角色文件、又必须写下"等它来取"时：时长用角色文件的缺省值。 */
+export const awaitPickupFallback = (roleId: string): AwaitPickup => ({
+  role: roleId,
+  minutes: CLAIM_MINUTES_DEFAULT,
+})
+
+/** 使用者有没有在这次领取之后回答过。 */
+const answeredSince = (events: readonly LedgerEvent[], claimId: string): boolean => {
+  const got = events.findLastIndex(
+    (e) =>
+      ((e.type === 'task.claimed' || e.type === 'task.reclaimed') &&
+        e.payload.claim_id === claimId) ||
+      (e.type === 'task.handed_off' && e.payload.to_claim?.claim_id === claimId),
+  )
+  return events.slice(got + 1).some((e) => e.type === 'task.replied')
+}
 
 /** 提问、报卡住、报失败的内容摘要（add-bot-connect D14）：含状态，不含领取编号和重发号本身。 */
 const reportDigest = (report: Record<string, unknown>): string => {
@@ -1385,6 +1403,19 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     at: number,
   ): Result<EventInput[]> => (settle === null ? ok([]) : settle(outcome, at))
 
+  /**
+   * 整批没写成时回给交的人的话。带着接着写的事件时，账本的原话可能说到它看不到的任务（D4），只留错误码：
+   * 它自己那部分写之前都核过，出错的是后面那些。
+   */
+  const unwritten = (r: Result<never>, more: readonly EventInput[]): Result<never> =>
+    r.ok || more.length === 0
+      ? r
+      : fail(
+          r.error.kind,
+          r.error.code,
+          '接在后面的任务没能一起写下，这次没有收，领取还在。请用同一个重发号原样再交一次；还是不行就停手，告诉使用者',
+        )
+
   const service: Omit<DeliveryService, 'report'> & {
     report(
       id: string,
@@ -1774,7 +1805,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
 
     remaining,
 
-    mayKeep(caller, id) {
+    mayKeep(caller, id, claimId) {
       const found = deliveryTask(id, caller)
       if (!found.ok) {
         return fail(
@@ -1782,6 +1813,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           'role_unavailable',
           '领取期间角色权限变了，你不能再处理这张任务。请停手，由使用者安排',
         )
+      }
+      // 说明里有只给这次领取看的内容：领取已经换了，就叫它停手。
+      if (claimId !== undefined && ledger.activeClaim(id)?.claim_id !== claimId) {
+        const ended = ledger.taskClaims(id).find((c) => c.claim_id === claimId)
+        return claimInactive(claimId, ended?.end_reason ?? null)
       }
       const permitted = permitCheck(caller, permitTaskOf(found.data))
       return permitted.ok ? callerHookCheck(found.data, caller, 'claim') : permitted
@@ -1896,7 +1932,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       // 新的上报（不是重发）要用还有效的领取；等它来取时旧号能不能接着用，按任务的来源定。
       const active = () => claim.state === 'active'
-      const stale = () => !rules.old_claim_continues && ledger.taskRound(id) !== null
+      // 不只看"等它来取"的记录：使用者在这次领取之后回答过，旧号就不能用（worker-report）。
+      const stale = () =>
+        !rules.old_claim_continues &&
+        (ledger.taskRound(id) !== null || answeredSince(ledger.taskEvents(id), claimId))
       const inactive = () =>
         active()
           ? fail('failure', 'claim_inactive', CLAIM_AGAIN)
@@ -2012,7 +2051,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         })
         return written.ok
           ? ok({ seq: (written.data[resume.length] as { seq: number }).seq })
-          : written
+          : unwritten(written, next.data)
       }
 
       // D17 第 4 步：规范化；有结构问题时禁止查键。
@@ -2138,7 +2177,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         actors: drafts.map((_, i) => (i <= resume.length ? actor : 'hub')),
         at,
       })
-      if (!written.ok) return written
+      if (!written.ok) return unwritten(written, next.data)
       const after = ledger.getTask(id)
       const sub = ledger.taskSubmissions(id).find((s) => s.submission_id === submissionId)
       if (!after || !sub) return fail('failure', 'internal_error', '结果单写入后不可见')
@@ -2278,7 +2317,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     async handoff(id, body, opts) {
       const who = actorPolicy(opts.caller, '换手')
       if (!who.ok) return who
-      // 来源写下后不变，读角色文件之前核一次就够。
       const seen = ledger.getTask(id)
       const elsewhere = seen && runPageOnly(seen)
       if (elsewhere) return elsewhere
@@ -2293,6 +2331,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           'note',
         ])
       }
+      // 此刻没有这张就到此为止：等待期间才建成的，不是请求的人看到的那张。
+      if (!seen) return notFound(id)
       const input = parsed.data
       // 目标角色现读（异步）；之后到写入都是同步代码，按最新任务、领取与结果单裁决。
       // 读不到目标的结论留到所见编号核对之后再返回：旧页面先得到"请刷新"。
@@ -2315,6 +2355,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         const at = snap.now
         const task = snap.task
         if (!task) return notFound(id)
+        const managed = runPageOnly(task)
+        if (managed) return managed
         const notHandoffable = (why: string) =>
           fail('failure', 'not_handoffable', `任务 ${id} ${why}，不能换手`, { status: task.status })
         if (isTrial(task)) return notHandoffable('是练习任务（要再试请重跑一次）')
@@ -2438,12 +2480,19 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       })
     },
   }
-  /** 收尾要用的角色文件先异步读好；只为看得到这张任务、来交结果或报失败的人读。 */
-  const settleOf = async (id: string, body: unknown, caller: Caller): Promise<SettleFn | null> => {
+  /**
+   * 收尾要用的角色文件先异步读好；只为看得到这张任务、来交结果或报失败的人读。没去读返回 undefined；
+   * 读了、没有要接着写的是 null，读过就等待过，写之前同样要再核一次交的人。
+   */
+  const settleOf = async (
+    id: string,
+    body: unknown,
+    caller: Caller,
+  ): Promise<SettleFn | null | undefined> => {
     const status = (body as { status?: unknown } | null)?.status
-    if (hooks === undefined || (status !== 'ready' && status !== 'failed')) return null
+    if (hooks === undefined || (status !== 'ready' && status !== 'failed')) return undefined
     const task = deliveryTask(id, caller)
-    return task.ok ? hooks.prepareSettle(task.data) : null
+    return task.ok ? hooks.prepareSettle(task.data) : undefined
   }
   // 所有失败都经同一个出口：说明与详情里的登记值和疑似密钥换成标记后再返回。
   const hide = <T>(r: Result<T>) => hiddenFailure(r, registeredSecrets)
@@ -2452,7 +2501,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     claimTask: (id, body, opts) => hide(service.claimTask(id, body, opts)),
     claimNext: (body, opts) => hide(service.claimNext(body, opts)),
     remaining: (caller) => service.remaining(caller),
-    mayKeep: (caller, id) => hide(service.mayKeep(caller, id)),
+    mayKeep: (caller, id, claimId) => hide(service.mayKeep(caller, id, claimId)),
     async report(id, body, opts) {
       // 结果单写到的知识条目，交的人此刻看得到哪几条：先读完再进同步段，核对和写入之间没有等待。
       const parsed = knowledgeReport.safeParse((body as { knowledge?: unknown } | null)?.knowledge)
@@ -2465,13 +2514,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const entries = await readableEntryIds(o.home, ids, kbReaderOf(opts.caller))
       const settle = await settleOf(id, body, opts.caller)
       let { caller } = opts
-      if ((ids.length > 0 || settle !== null) && opts.confirm) {
+      if ((ids.length > 0 || settle !== undefined) && opts.confirm) {
         const same = await opts.confirm()
         if (!same.ok) return same
         // 之后的判定和回执里的数量都按刚确认的身份。
         if (caller.kind === 'role') caller = { ...caller, principal: same.data }
       }
-      return hide(service.report(id, body, { caller, entries, settle }))
+      return hide(service.report(id, body, { caller, entries, settle: settle ?? null }))
     },
     acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
     returnTask: async (id, body, opts) => hide(await service.returnTask(id, body, opts)),

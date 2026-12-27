@@ -36,6 +36,10 @@ import { type DeliveryService, idempotencyHit, roleCreatedTask } from './service
  * 读完请求体之后按可信的 `Caller` 和最新账本再裁决一次。
  */
 
+/** 说明放不下，是因为另加的那一段（`layoutTaskBrief`）。 */
+const extraTooLarge = (details: unknown): boolean =>
+  typeof details === 'object' && details !== null && 'extra' in details
+
 /** 未经主应用认证（单独挂载的测试）时记为非本人。 */
 const callerOf = (c: Context) => {
   const auth = c.get('auth')
@@ -120,13 +124,19 @@ export function createDeliveryRoutes(
     caller: Extract<Caller, { kind: 'role' }>,
     { task, claim }: ClaimTaskData,
   ) {
-    let brief = await roleBriefOf(ledger, caller.principal, task, o)
+    let shownTo: string | undefined
+    let brief = await roleBriefOf(ledger, caller.principal, task, {
+      ...o,
+      onExtra: (claimId) => {
+        shownTo = claimId
+      },
+    })
     // 生成说明要现读文件，读完按此刻的身份再核一次（说明没生成出来也核）：凭据没了、任务不再看得到或做得了，
     // 直接返回那个错误，不带任务、领取编号和数量。之后到返回没有等待。
     const fresh = await currentCaller(c)
     if (!fresh.ok) return respond(c, fresh, roleClaimData)
     const now = fresh.data
-    const kept = delivery.mayKeep(now, task.id)
+    const kept = delivery.mayKeep(now, task.id, shownTo)
     if (!kept.ok) return respond(c, kept, roleClaimData)
     // 任务还归它，只是读的范围变了：按旧权限取到的说明不给出。
     if (now.kind !== 'role' || !sameReadScope(now.principal, caller.principal)) {
@@ -151,7 +161,11 @@ export function createDeliveryRoutes(
         ...base,
         brief: null,
         task_id: task.id,
-        brief_error: `领取已生效（领取编号 ${claim.claim_id}），但任务说明没生成出来（${brief.error.code}）。不要重新领取；请用 task_show 加 section=contract 读目标与约定`,
+        brief_error: `领取已生效（领取编号 ${claim.claim_id}），但任务说明没生成出来（${brief.error.code}）。不要重新领取；${
+          extraTooLarge(brief.error.details)
+            ? '使用者的话或各份的情况太长，放不下，在合同里也读不到。请停手，告诉使用者这张任务写得太长'
+            : '请用 task_show 加 section=contract 读目标与约定'
+        }`,
       }
     }
     return respond(c, ok(data), roleClaimData)
