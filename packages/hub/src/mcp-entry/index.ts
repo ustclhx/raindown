@@ -1,4 +1,4 @@
-export { MCP_ENTRY_PATH, mcpOriginGuard } from './origin.ts'
+export { MCP_CONNECT_PATH, MCP_ENTRY_PATH, mcpOriginGuard } from './origin.ts'
 export {
   createMcpEntryRoutes,
   MCP_BODY_MAX,

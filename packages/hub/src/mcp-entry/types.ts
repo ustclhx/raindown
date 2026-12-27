@@ -23,6 +23,7 @@ export type EntryErrorCode =
 /** 诊断记录里的方法名：只记这几个固定值，其他方法记 `other`，读不到方法记 `none`，不记原文。 */
 export const TRACE_METHODS = [
   'initialize',
+  'server/discover',
   'ping',
   'tools/list',
   'tools/call',
@@ -72,8 +73,11 @@ export interface McpEntryOptions {
 export interface McpEntryDeps extends McpEntryOptions {
   /** raindown-home：只交给操作的上下文；网络通道下 `HubClient` 不按它读任何文件。 */
   home: string
-  /** 中枢应用自己的 `fetch`：内部请求不出进程，但完整经过认证、路由与服务。 */
-  appFetch: (request: Request) => Response | Promise<Response>
+  /**
+   * 中枢应用自己的 `fetch`：内部请求不出进程，但完整经过认证、路由与服务。
+   * `code` 是这次请求来自的专用地址，登录签发的令牌靠它认（add-bot-connect D7）。
+   */
+  appFetch: (request: Request, code?: string) => Response | Promise<Response>
   /** `/v1` 信封的错误响应（`app.ts` 的 `errorResponse`）。 */
   errorResponse: (c: Context, code: EntryErrorCode, message: string) => Response
 }

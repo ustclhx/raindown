@@ -147,6 +147,8 @@ const credentialLine = (c: RoleCredentialView) =>
     c.revoked_at ? `已撤销 ${c.revoked_at}` : '有效',
     `签发 ${c.issued_at}`,
     c.last_used_at ? `最近使用 ${c.last_used_at}` : '从未使用',
+    // 登录签发的没有文件，靠备注认是哪个工具登录的。
+    c.note ?? '',
     c.file ? `文件 ${c.file}` : '',
   ]
     .filter(Boolean)

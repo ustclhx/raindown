@@ -29,8 +29,8 @@ import { cleanRoots, roleHome, writePrincipal } from './roles-fixtures.ts'
 import { T0 } from './wake-ledger-fixtures.ts'
 
 /**
- * 登录接入还没接上时如实拒绝（add-bot-connect 1.1、1.2）：专用地址谁来都是 404，
- * 领下一件说还不能用。账本已由第 2 块打开；第 3、4 块各自打开时，改写这里对应的一条。
+ * 登录接入各处逐块打开（add-bot-connect 1.1、1.2）：账本、专用地址、绑定试单都已经是最终的样子，
+ * 只剩领下一件说还不能用，第 4 块打开时改写。
  */
 
 const roots: string[] = []
@@ -67,7 +67,7 @@ test('账本：新事件和新字段照规则收下，跟着的投影也对（�
   expect(store.snapshot().claim_reports.map((r) => r.status)).toEqual(['question', 'failed'])
 })
 
-test('专用地址：带不带凭据、哪种方法都是同一句 404，不提示登录、不交给角色服务；带 Origin 是 403', async () => {
+test('不存在的专用地址：带不带凭据、哪种方法都是同一句 404，不提示登录、不交给角色服务；带 Origin 是 403', async () => {
   hub = await startEntryHub(roots)
   const h = hub
   const url = `${h.hub.url}/v1/mcp/demaaaaaaa`
@@ -140,6 +140,29 @@ test('试单：给了凭据编号时，写法不对和找不到分开说，什�
   expect(await codeOf('tok_0123456789ab')).toBe('not_found')
   expect(l.store.seq()).toBe(before)
   expect((await trials.start('demo-bot')).ok).toBe(true)
+})
+
+test('按凭据查最近一轮试单：各看各的，重跑后换成新的，不绑定的不算', async () => {
+  const home = await roleHome(roots)
+  writePrincipal(home, 'demo-bot', { kind: 'automated', workspaces: [WS] })
+  const tokens = must(await openTokenStore(home))
+  cleanups.push(() => void tokens.close())
+  const l = await tempLedger()
+  cleanups.push(l.cleanup)
+  const trials = createTrialService({ home, tokens, ledger: l.store })
+  const [a, b] = ['tok_00000000000a', 'tok_00000000000b']
+  const latest = () => [a, b].map((id) => l.store.credentialLatestTrialRun(id))
+  const run = async (id: string) => must(await trials.startBound('demo-bot', id)).run_id
+  expect(latest()).toEqual([null, null])
+  const first = await run(a)
+  expect(latest()).toEqual([first, null])
+  const other = await run(b)
+  expect(latest()).toEqual([first, other])
+  const again = await run(a)
+  expect(again).not.toBe(first)
+  expect(latest()).toEqual([again, other])
+  must(await trials.start('demo-bot'))
+  expect(latest()).toEqual([again, other])
 })
 
 test('改角色：三个新字段写得进、读得出，角色自己读不到；换地址时返回里写明清掉了什么', async () => {

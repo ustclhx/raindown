@@ -31,7 +31,10 @@ import { z } from 'zod'
  * 身份是 `role:<角色>`；接入密钥只有 `source`（签发时的数据源快照），身份是 `key:<编号>`。
  *
  * - 登记表只存编号、身份、类别、代交标记、时间、摘要与备注，不存明文；备注是自由文本，写进去之前遮蔽疑似密钥；普通令牌（以前给节点签发的）不再签发，旧记录照读，能列出、能撤销；
- *   角色凭据的明文另存在数据目录 `state/credentials/<编号>.token` 里，供本机工具配置引用；
+ *   角色凭据的明文另存在数据目录 `state/credentials/<编号>.token` 里，供本机工具配置引用；登录签发的（add-bot-connect
+ *   D7）没有明文：记录上标着 `login`，这里只登记"这份还在不在"，摘要是丢弃了的随机数的，令牌在 `connect/store.ts`
+ *   那份文件里；
+ * - 一份凭据此刻有没有效只有一个判断（`invalidSince`）：列表、有效数、认证、撤销都按它算出来的 `revoked_at` 走；
  * - 校验时对**每一条**记录做常数时间比较，不提前退出；
  * - 写登记表、角色文件与凭据文件的操作都排在同一条写入队列里串行执行（`exclusive`），定时刷新最近使用时间
  *   也走这条队列，不会把已撤销的记录写回成有效；
@@ -54,6 +57,8 @@ const recordSchema = z.strictObject({
   revoked_at: timestamp.nullable(),
   role: tokenRoleRef.optional(),
   source: tokenSourceRef.optional(),
+  /** 登录签发的角色凭据（add-bot-connect D7）；没有这一项就是手填的。 */
+  login: z.literal(true).optional(),
 })
 type TokenRecord = z.infer<typeof recordSchema>
 
@@ -64,6 +69,7 @@ type TokenRecord = z.infer<typeof recordSchema>
  */
 function recordProblem(r: TokenRecord): string | null {
   if (r.role && r.source) return `${r.id} 同时是角色凭据和接入密钥，身份前缀与种类不一致`
+  if (r.login && !r.role) return `${r.id} 标着登录签发，却不是角色凭据`
   if (r.role) {
     if (r.actor !== roleActor(r.role.id)) return `${r.id} 的身份与所属角色不一致`
     if (r.role.delegate !== (r.role.kind === 'human')) return `${r.id} 的代交标记与类别不一致`
@@ -90,8 +96,11 @@ export interface BoundIdentity {
 
 /** 鉴权中间件需要的最小接口。 */
 export interface BoundTokenLookup {
-  /** 未撤销且摘要匹配时返回绑定身份；否则 null（撤销与不存在不区分）。 */
-  authenticate(presented: string): BoundIdentity | null
+  /**
+   * 未撤销且摘要匹配时返回绑定身份；否则 null（撤销与不存在不区分）。`accepts` 说这里不收，也返回 null，
+   * 并且不算来过（不更新最近使用时间）。
+   */
+  authenticate(presented: string, accepts?: (who: BoundIdentity) => boolean): BoundIdentity | null
   /**
    * 按编号取一份仍有效的记录（角色写请求读完请求体后重新认证用，add-role-claims D5）：
    * 已撤销或不存在返回 null。不更新最近使用时间。
@@ -102,7 +111,19 @@ export interface BoundTokenLookup {
 /** 撤销的结果：记录与（角色凭据的）凭据文件删没删掉。 */
 export interface RevokeOutcome {
   token: HubTokenView
-  credential_file?: { path: string; removed: boolean }
+  /** 登录签发的没有文件，`path` 为 null。 */
+  credential_file?: { path: string | null; removed: boolean }
+}
+
+/** 登录签发的凭据，令牌记在另一份文件里（add-bot-connect D7）。 */
+export interface LoginRecords {
+  /** 这份登录还能用返回 null；断开了、太久没用、那边没有记录的，返回从什么时候起（说不清时为 null）。 */
+  stopped(id: string): { since: string | null } | null
+  /**
+   * 这几份刚断开：清掉它们的地址上没走完的登录，不管从哪条路断开、登记表写没写成；`saved` 时才清令牌。
+   * 在写入队列里调用。
+   */
+  revoked(ids: readonly string[], saved: boolean): Promise<void>
 }
 
 /** 队列内的操作：只能在 `exclusive` 的回调里用，自身不再排队。 */
@@ -130,6 +151,20 @@ export interface TokenTx {
    * `stopIfUnsaved` 时登记表落盘失败就不删凭据文件（删除角色按 D2 的次序停止）。
    */
   revoke(ids: readonly string[], opts?: { stopIfUnsaved?: boolean }): Promise<RevokeBatch>
+  /** 登录后端用：登记表里没有的新编号，令牌表要先用它落盘。 */
+  freshId(): string
+  /**
+   * 登录后端用（add-bot-connect D7 第 3 步）：加上一份登录签发的凭据，同时撤销同一地址旧的那几份，登记表只写一次。
+   * 写不成返回 false，登记表和内存都不变。
+   */
+  swapLogin(req: {
+    id: string
+    role: string
+    kind: PrincipalKind
+    reads_external: boolean
+    note: string
+    revoke: readonly string[]
+  }): Promise<boolean>
 }
 
 /** 签发成功的结果：公开视图、凭据文件位置与仅这一次的明文。 */
@@ -158,8 +193,14 @@ export interface HubTokenStore extends BoundTokenLookup {
    * 缺字段按否。从没签发过为 null。D2 的类别依据与 add-observations-and-triage D12 的外读依据之一。
    */
   issuedEvidence(roleId: string): { kind: PrincipalKind; reads_external: boolean } | null
-  /** 角色凭据文件的位置。 */
+  /** 角色凭据文件的位置；登录签发的没有文件，先用 `loginIssued` 问。 */
   credentialPath(id: string): string
+  /** 这份是不是登录签发的（add-bot-connect D7）。 */
+  loginIssued(id: string): boolean
+  /** 登录签发的里，已经不能用、登记表却还没写撤销的：太久没用的，和令牌表里没有的。 */
+  stoppedLogins(): string[]
+  /** 登录令牌对上之后，按编号取仍有效的记录，并记一次使用；撤销了或没有返回 null。 */
+  use(id: string): BoundIdentity | null
   /** 在同一条写入队列里执行（D2、D3）：角色文件的增删改与凭据的撤销都在这里串行。 */
   exclusive<T>(fn: (tx: TokenTx) => Promise<T>): Promise<T>
   /** 把最近使用时间写盘并停止定时器。 */
@@ -172,6 +213,8 @@ export interface TokenStoreOptions {
   flushMs?: number
   /** 写登记表与凭据文件用的文件操作；测试替身用它让某一步失败或停在某一步（模拟停机）。 */
   fs?: Partial<TokenFs>
+  /** 登录签发的令牌；不提供就是一份都没有。 */
+  logins?: LoginRecords
 }
 
 /** 登记表与凭据文件的写入用到的文件操作。 */
@@ -185,13 +228,13 @@ export interface TokenFs {
 
 export const sha256Hex = (value: string) => createHash('sha256').update(value).digest('hex')
 
-const view = (r: TokenRecord): HubTokenView => ({
+const viewOf = (r: TokenRecord, revoked_at: string | null): HubTokenView => ({
   id: r.id,
   actor: r.actor,
   issued_at: r.issued_at,
   ...(r.note === undefined ? {} : { note: r.note }),
   last_used_at: r.last_used_at,
-  revoked_at: r.revoked_at,
+  revoked_at,
   ...(r.role === undefined ? {} : { role: { ...r.role } }),
   ...(r.source === undefined ? {} : { source: { ...r.source } }),
 })
@@ -210,7 +253,11 @@ const REAL_FS: TokenFs = { writeFile, open, rename, chmod, unlink }
  * 先写 0600 临时文件再原子改名，最后再 chmod 一次（防止既有文件权限过宽）。改名成功就算落盘：
  * 之后的 chmod 失败不报错（新文件本来就按 0600 创建），否则调用方会把已落盘的内容当成没写进去。
  */
-async function writeAtomic(fs: TokenFs, path: string, content: string): Promise<void> {
+export async function writeAtomic(
+  fs: Pick<TokenFs, 'writeFile' | 'rename' | 'chmod' | 'unlink'>,
+  path: string,
+  content: string,
+): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
   const tmp = `${path}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
   try {
@@ -341,6 +388,14 @@ export async function openTokenStore(
   if (!read.ok) return read
   const records0 = read.data
   let records: TokenRecord[] = records0 ?? []
+  const loginIssued = (id: string) => records.find((r) => r.id === id)?.login === true
+  /** 从什么时候起无效；此刻有效为 null。有效与否只在这里判断。 */
+  const invalidSince = (r: TokenRecord): string | null => {
+    if (r.revoked_at !== null || !r.login) return r.revoked_at
+    const stopped = opts.logins ? opts.logins.stopped(r.id) : { since: null }
+    return stopped === null ? null : (stopped.since ?? r.last_used_at ?? r.issued_at)
+  }
+  const view = (r: TokenRecord) => viewOf(r, invalidSince(r))
   // 校验通过之后才收紧权限：拒绝启动时登记表的内容和权限都不变。
   if (records0 !== null) {
     try {
@@ -400,6 +455,10 @@ export async function openTokenStore(
         outcomes.push({ token: view(r) })
         continue
       }
+      if (r.login) {
+        outcomes.push({ token: view(r), credential_file: { path: null, removed: true } })
+        continue
+      }
       const file = credentialFilePath(home, r.id)
       let removed = true
       try {
@@ -409,6 +468,8 @@ export async function openTokenStore(
       }
       outcomes.push({ token: view(r), credential_file: { path: file, removed } })
     }
+    const logins = found.filter((r) => r.login).map((r) => r.id)
+    if (logins.length > 0) await opts.logins?.revoked(logins, saved)
     return { saved, outcomes }
   }
 
@@ -527,6 +588,46 @@ export async function openTokenStore(
       markRevoked(found)
       return finishRevoke(found, o.stopIfUnsaved === true)
     },
+
+    freshId,
+
+    async swapLogin(req) {
+      const at = iso()
+      const old = new Set(req.revoke)
+      const next: TokenRecord[] = [
+        ...records.map((r) =>
+          old.has(r.id) && r.revoked_at === null ? { ...r, revoked_at: at } : r,
+        ),
+        {
+          id: req.id,
+          actor: roleActor(req.role),
+          // 生成后即丢弃：这份登记自己不能拿来认证。
+          sha256: sha256Hex(randomBytes(32).toString('hex')),
+          issued_at: at,
+          ...cleanNote(req.note),
+          last_used_at: null,
+          revoked_at: null,
+          role: {
+            id: req.role,
+            kind: req.kind,
+            delegate: req.kind === 'human',
+            ...(req.reads_external ? { reads_external: true } : {}),
+          },
+          login: true,
+        },
+      ]
+      try {
+        await writeNow(next)
+      } catch {
+        return false
+      }
+      // 写的时候别处可能撤销了某一份：那是改在原对象上的，换过去时带上。
+      records = next.map((r) => {
+        const live = records.find((x) => x.id === r.id)
+        return live && live.revoked_at !== null ? live : r
+      })
+      return true
+    },
   }
 
   const identity = (r: TokenRecord): BoundIdentity => ({
@@ -539,10 +640,25 @@ export async function openTokenStore(
   return ok({
     active(id) {
       const r = records.find((x) => x.id === id)
-      return r && r.revoked_at === null ? identity(r) : null
+      return r && invalidSince(r) === null ? identity(r) : null
     },
 
-    authenticate(presented) {
+    loginIssued,
+
+    stoppedLogins: () =>
+      records
+        .filter((r) => r.login && r.revoked_at === null && invalidSince(r) !== null)
+        .map((r) => r.id),
+
+    use(id) {
+      const r = records.find((x) => x.id === id)
+      if (!r || invalidSince(r) !== null) return null
+      r.last_used_at = iso()
+      scheduleFlush()
+      return identity(r)
+    },
+
+    authenticate(presented, accepts) {
       const digest = createHash('sha256').update(presented).digest()
       let found: TokenRecord | null = null
       for (const r of records) {
@@ -550,10 +666,12 @@ export async function openTokenStore(
         const equal = timingSafeEqual(Buffer.from(r.sha256, 'hex'), digest)
         if (equal && found === null) found = r
       }
-      if (!found || found.revoked_at !== null) return null
+      if (!found || invalidSince(found) !== null) return null
+      const who = identity(found)
+      if (accepts?.(who) === false) return null
       found.last_used_at = iso()
       scheduleFlush()
-      return identity(found)
+      return who
     },
 
     list: () => records.map(view),

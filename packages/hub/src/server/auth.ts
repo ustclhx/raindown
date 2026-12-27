@@ -22,7 +22,7 @@ import type { Context, MiddlewareHandler } from 'hono'
 import { matchedRoutes } from 'hono/route'
 import { COMPOSED_HANDLER } from 'hono/utils/constants'
 import { errorResponse } from '../app.ts'
-import type { BoundTokenLookup } from './tokens.ts'
+import type { BoundIdentity, BoundTokenLookup } from './tokens.ts'
 
 /**
  * 请求的认证方式：user token（`state/hub.token`）、绑定 token（以前签发的普通令牌），
@@ -46,6 +46,8 @@ declare module 'hono' {
     auth: AuthInfo
     /** 角色凭据才有：按认证认定的凭据编号重新读角色文件、查登记表（见下文 `recheck`）。 */
     roleRecheck: () => Promise<Result<RoleAuth>>
+    /** 请求来自哪个专用地址（add-bot-connect D1）；由地址检查那一层写，只在专用地址上有。 */
+    connectCode: string
   }
 }
 
@@ -56,6 +58,15 @@ declare module 'hono' {
  * 没登记的 `use` 会作为一条没归类的路由被守卫拦下。
  */
 const MIDDLEWARE = new WeakSet<object>()
+
+/**
+ * 专用地址收到的工具调用在进程内重走 `/v1` 时，由谁来的靠 `app.fetch` 的第二个参数带过去（add-bot-connect D7）。
+ * 键是这个模块里的符号，外面的请求造不出来；登录签发的令牌因此只能经专用地址用，直接拿去请求 `/v1` 是 401。
+ */
+const CONNECT_CODE = Symbol('connect-code')
+export const connectEnv = (code: string): object => ({ [CONNECT_CODE]: code })
+const connectCodeOf = (c: Context): string | undefined =>
+  c.get('connectCode') ?? (c.env as { [CONNECT_CODE]?: string } | undefined)?.[CONNECT_CODE]
 
 /** 登记一个中间件并原样返回：`app.use(path, asMiddleware(handler))`。 */
 export function asMiddleware<T extends MiddlewareHandler>(handler: T): T {
@@ -188,6 +199,8 @@ export interface HubAuthOptions {
    * 不提供时按这份凭据签发时记下的值核对。
    */
   roleEvidence?: (id: string) => { reads_external: boolean } | null
+  /** 登录签发的令牌在这个专用地址上有没有效（add-bot-connect D7）。 */
+  connect?: (code: string, presented: string) => BoundIdentity | null
 }
 
 /**
@@ -214,6 +227,9 @@ export interface HubAuthOptions {
  * | 接入密钥               | 其余                             | key:<编号>（AuthInfo key） |
  * | 非角色凭据             | 带了预期角色头                    | 403 role_mismatch       |
  *
+ * 专用地址 `/v1/mcp/<码>`（add-bot-connect）上，角色凭据只认在这个地址上登录签发的令牌，手填的一律 401；
+ * 登录签发的令牌在别处一律 401。其余身份的判定不变。
+ *
  * 摘要用常数时间比较；错误响应不包含凭证或账本信息。健康检查不鉴权，身份记为 `unknown`。
  */
 export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
@@ -232,7 +248,11 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
     const isUser =
       timingSafeEqual(digest(presented), expected) && token !== undefined && token !== ''
     // 各种 token 都检查，避免按 token 种类出现时间差。
-    const bound = tokens?.authenticate(presented) ?? null
+    const code = connectCodeOf(c)
+    // 专用地址上的角色只有登录签发的这一种；手填的角色凭据在这里等于不认识，也不算来过。
+    const known =
+      tokens?.authenticate(presented, (who) => code === undefined || who.role === undefined) ?? null
+    const bound = code === undefined ? known : (options.connect?.(code, presented) ?? known)
     if (!isUser && !bound) return errorResponse(c, 'unauthorized', '未授权')
 
     const currentActor = c.req.header(HEADERS.actor)?.trim()

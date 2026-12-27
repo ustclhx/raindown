@@ -127,11 +127,10 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   // 角色那格另断言工具清单非空且正确、带回请求 id（role-visibility-guard.test.ts）。带 Origin 的一组另测。
   mcp: row(F, F, F, '200', F, U),
   'mcp-stream': row(F, F, F, '405 method_not_allowed', F, U),
-  // 登录接入的专用地址（add-bot-connect D1）：现在签发不出任何地址，谁来都是不能用。第 3 块接上之后，
-  // 对着真实存在的地址：本人、降级、绑定、接入密钥 403 forbidden，手填的角色凭据和无令牌 401 unauthorized
-  // （带登录提示）；在这个地址上登录换来的令牌才放行，另测。
-  'mcp-connect': row(...Array<Cell>(6).fill('404 connect_address_invalid')),
-  'mcp-connect-stream': row(...Array<Cell>(6).fill('404 connect_address_invalid')),
+  // 登录接入的专用地址（add-bot-connect D1）：对着真实存在的地址。手填的角色凭据在这里不认，和无令牌一样是 401
+  // （带登录提示）；在这个地址上登录换来的令牌才放行，见 connect-hub.test.ts。不能用的地址一律 404，另测。
+  'mcp-connect': row(F, F, F, U, F, U),
+  'mcp-connect-stream': row(F, F, F, U, F, U),
   // 接入密钥只在路径与自己的数据源快照一致时 200，其他数据源 403、快照失配 401（另测）。
   'data-put': row('200', F, F, '200', '200', U),
   'data-query': row('200', F, F, '200', F, U),

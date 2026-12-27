@@ -2,6 +2,7 @@ import type { EndpointName } from '@raindown/core'
 import { askedSeq } from './asked-seq.ts'
 import {
   type CallerName,
+  GUARD_CONNECT_CODE,
   GUARD_PROBE_DELIVERABLE,
   GUARD_PROBE_SOURCE,
   GUARD_WAKE_ROLE,
@@ -182,10 +183,17 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   }),
   'mcp-stream': async () => ({ path: '/v1/mcp', headers: MCP_ACCEPT }),
   'mcp-connect': async () => ({
-    ...post('/v1/mcp/demaaaaaaa', { jsonrpc: '2.0', id: MCP_LIST_ID, method: 'tools/list' }),
+    ...post(`/v1/mcp/${GUARD_CONNECT_CODE}`, {
+      jsonrpc: '2.0',
+      id: MCP_LIST_ID,
+      method: 'tools/list',
+    }),
     headers: MCP_ACCEPT,
   }),
-  'mcp-connect-stream': async () => ({ path: '/v1/mcp/demaaaaaaa', headers: MCP_ACCEPT }),
+  'mcp-connect-stream': async () => ({
+    path: `/v1/mcp/${GUARD_CONNECT_CODE}`,
+    headers: MCP_ACCEPT,
+  }),
   // 数据源与采样（add-observations-and-triage 第 2 节）：本人、角色、接入密钥都用数据源 site。
   'data-put': async () => post('/v1/data/site', { samples: [{ subject: 'home', status: 'ok' }] }),
   'data-query': async () => ({ path: '/v1/data/site' }),

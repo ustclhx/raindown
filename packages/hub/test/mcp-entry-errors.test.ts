@@ -68,7 +68,8 @@ test('三种信封各自的出错格式、固定文字、不带标记凭据摘�
     // 信封层：/v1 信封，没有可信的 id。
     ['bad-json', 400, 'invalid_arguments', null, false, clean],
     ['params-array', 400, 'invalid_arguments', null, false, clean],
-    ['version-header', 400, 'invalid_arguments', null, false, clean],
+    // 版本不认识（add-bot-connect D10）：规范给了专门的码，附上支持哪些；同样没有可信的 id。
+    ['version-header', 400, -32022, null, true, clean],
     // JSON-RPC 层：200、数字码、带回 id。
     ['unknown-method', 200, -32601, 'req-1', false, clean],
     ['cursor-number', 200, -32602, 'req-1', false, clean],

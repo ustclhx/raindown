@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { ROLE_CAPABILITY_TOOLS, ROLE_SESSION_TOOLS } from '@raindown/core'
+import { ROLE_INSTRUCTIONS } from '@raindown/mcp'
 import {
   measureTask,
   measureTools,
@@ -103,6 +104,16 @@ for (const role of Object.keys(SIZE_ROLES) as SizeRole[]) {
     if (problem !== null) throw new Error(problem)
   })
 }
+
+/** 服务说明的上限（add-bot-connect D18）：每次连上都读一遍，只放一句怎么用。 */
+const INSTRUCTIONS_MAX = 200
+
+test('服务说明不超过上限，提到的工具人人都有', () => {
+  expect(ROLE_INSTRUCTIONS.length).toBeLessThanOrEqual(INSTRUCTIONS_MAX)
+  const named = ROLE_INSTRUCTIONS.match(/[a-z]+(?:_[a-z]+)+/g) ?? []
+  expect(named).toEqual(['task_claim', 'raindown_report'])
+  for (const name of named) expect(ROLE_SESSION_TOOLS as readonly string[]).toContain(name)
+})
 
 test('每个角色工具都记了实测值', () => {
   expect(Object.keys(TOOL_SIZES).sort()).toEqual(

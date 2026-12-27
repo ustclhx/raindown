@@ -21,10 +21,12 @@ import {
 import { z } from 'zod'
 import { toOutbound } from '../src/channels/render.ts'
 import { listOpenItems } from '../src/channels/telegram/commands.ts'
+import type { ConnectBackend } from '../src/connect/index.ts'
+import { behindProxy, hubClient } from './connect-rig.ts'
 import { dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
 import { INBOX_EVENT } from './guard-harness.ts'
-import { callMsg, startEntryHub, toolDoc } from './mcp-entry-fixtures.ts'
+import { ACCEPT, callMsg, startEntryHub, toolDoc } from './mcp-entry-fixtures.ts'
 import { boundSecret, cleanRoots, roleRecord, roleSecret } from './roles-fixtures.ts'
 import { sseReader, testToken } from './server-fixtures.ts'
 
@@ -66,9 +68,9 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'telegram-unlink': userOnly,
   mcp: { exit: '网络入口复用角色接口，验证外层与诊断记录' },
   'mcp-stream': { no_external_text: '不支持订阅' },
-  // 登录接入还没接上（add-bot-connect）：三条都只回固定说明；第 3、4 块接上时按实际改成 exit。
-  'mcp-connect': { no_external_text: '还没有任何专用地址，只回固定说明' },
+  'mcp-connect': { exit: '与 mcp 是同一个处理' },
   'mcp-connect-stream': { no_external_text: '不支持订阅' },
+  // 领下一件还没接上（add-bot-connect）：只回固定说明；第 4 块接上时按实际改成 exit。
   'tasks-claim-next': { no_external_text: '还没做出来，只回固定说明' },
   'hub-status': config,
   'hub-tokens-list': config,
@@ -876,14 +878,23 @@ describe('错误细节与回执', () => {
 })
 
 exitTest(
-  ['mcp'],
-  '网络入口外层、失败说明和诊断记录不带外部原文，外读者能在包裹里看到失败原因',
+  ['mcp', 'mcp-connect'],
+  '网络入口与专用地址外层、失败说明和诊断记录不带外部原文，外读者能在包裹里看到失败原因',
   async () => {
     const roots: string[] = []
     const logs: string[] = []
     const log = (...args: unknown[]) => logs.push(JSON.stringify(args))
+    let backend: ConnectBackend | undefined
     const h = await startEntryHub(roots, {
-      hub: { logger: { info: log, warn: log } },
+      hub: {
+        logger: { info: log, warn: log },
+        connect: {
+          resolve: behindProxy,
+          onReady: (b) => {
+            backend = b
+          },
+        },
+      },
       principals: {
         aa: { name: '普通', kind: 'automated', can: ['task_create'] },
         fr: { name: '外读', kind: 'automated', reads_external: true },
@@ -910,6 +921,9 @@ exitTest(
       const id = created.body.data.task.id
       const fr = { token: roleSecret(FR) }
       const claim = toolDoc((await h.rpc(callMsg('task_claim', { id }), fr)).json())
+      // 同一个普通角色从专用地址登录进来，看到的也一样。
+      const login = hubClient(h.hub.url, backend as ConnectBackend)
+      const viaLogin = await login.signIn(await login.address({ role: 'aa' }))
       const sent = await h.rpc(
         callMsg('raindown_report', {
           id,
@@ -927,6 +941,20 @@ exitTest(
           toolDoc(r.json()).isError,
           r.text.includes(MARK),
           r.text.includes(EXTERNAL_PLACEHOLDER),
+        ]).toEqual([false, false, true])
+        const same = await login.http(`/v1/mcp/${viaLogin.code}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${viaLogin.access}`,
+            'Content-Type': 'application/json',
+            Accept: ACCEPT,
+          },
+          body: JSON.stringify(callMsg('task_show', args)),
+        })
+        expect([
+          toolDoc(same.body).isError,
+          same.text.includes(MARK),
+          same.text.includes(EXTERNAL_PLACEHOLDER),
         ]).toEqual([false, false, true])
         const ok = await h.rpc(callMsg('task_show', args), fr)
         expect([ok.text.includes(MARK), outsideFences(ok.text).includes(MARK)]).toEqual([
