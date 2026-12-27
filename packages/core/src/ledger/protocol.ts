@@ -255,6 +255,8 @@ export const PROTOCOL_ERRORS = {
   /** 任务指给了别的角色（D9）。 */
   assigned_elsewhere: { status: 409, kind: 'failure' },
   not_handoffable: { status: 409, kind: 'failure' },
+  /** 工作流的任务不能在这里处理，要去那次运行（add-task-sharing-rules D2）；details.run_id 是哪次。 */
+  use_run_page: { status: 409, kind: 'failure' },
   /** 换手需要先确认上一位已经停手（D11）。 */
   stop_unconfirmed: { status: 409, kind: 'failure' },
   /** 换手依据的领取或结果单已不是最新的（D11）。 */

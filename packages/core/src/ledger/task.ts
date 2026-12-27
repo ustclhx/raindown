@@ -6,6 +6,7 @@ import { indexedPolicyRuleSchema } from '../policy/match.ts'
 import { policyVersionSchema } from '../policy/version.ts'
 import { principalId } from '../principals/types.ts'
 import { workspaceRef } from '../schema/common.ts'
+import { taskBasis } from './basis.ts'
 import { actor, type TaskStatus, taskId, taskStatus, timestamp } from './common.ts'
 import { CREDENTIAL_ID_RE, claimView } from './delivery.ts'
 import { PROTOCOL_MESSAGE_MAX } from './redact.ts'
@@ -22,7 +23,7 @@ import { reportQuestion } from './worker-report.ts'
 // 状态定义在 common.ts（delivery.ts 与本文件都要用，放在这里会形成循环引用）。
 export { TASK_STATUSES, type TaskStatus, taskStatus } from './common.ts'
 
-/** 终态：failed 仅允许通过手动重试重新排队。 */
+/** 终态；哪些还能重新排队见 `TASK_TRANSITIONS`。 */
 export const TERMINAL_STATUSES = ['done', 'failed', 'cancelled'] as const satisfies TaskStatus[]
 export const isTerminalStatus = (s: TaskStatus): boolean =>
   (TERMINAL_STATUSES as readonly TaskStatus[]).includes(s)
@@ -47,8 +48,9 @@ export const blockedReason = z.enum(BLOCKED_REASONS).meta({
  * - running → verifying | failed | blocked | queued（放回待领）；running → running 只由换手产生
  * - verifying → done | running（退回、换手）| failed | blocked | queued（放回待领）
  * - blocked → queued | running
- * - failed → queued：只允许手动重试
- * - done → queued：只允许使用者退回自动完成、撤回平台签收（`task.requeued{reason: owner_return}`）
+ * - failed → queued：只允许手动重试，工作流的任务另允许中枢换人（`flow_backup`）
+ * - done → queued：只允许使用者退回自动完成、撤回平台签收（`task.requeued{reason: owner_return}`），
+ *   工作流的任务另允许中枢让它重做（`flow_rework`）
  * - 任何非终态 → cancelled、done（试单结束）
  */
 export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
@@ -245,6 +247,12 @@ export const taskView = z
       .nullable()
       .optional()
       .meta({ description: '创建时固化的授权依据；旧任务可缺省' }),
+    basis: taskBasis.optional().meta({
+      description: '此刻的来源；工作流重做过的是最近一轮。没有来源的任务没有这一项',
+    }),
+    last_claimant: actor.nullable().optional().meta({
+      description: '最近一次领取的人（含已结束的），从没被领过为 null；只有带来源的任务有这一项',
+    }),
   })
   .meta({ title: 'Raindown task', description: '任务的当前状态（由事件投影得到）' })
 export type TaskView = z.infer<typeof taskView>

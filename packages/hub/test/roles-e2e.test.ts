@@ -671,6 +671,8 @@ describe('12.1 第 3 步：抢单', () => {
       ])
       const r = await settled(id, a, b, before)
       tally[r.winner]++
+      // 赢来的一直占着名额，一方赢得多时后面的步骤就领不了：核对完就停掉。
+      ok(await asUser(`/v1/tasks/${id}/cancel`, { reason: '抢单核对完毕' }))
     }
     expect(tally['helper-a'] + tally['bot-b']).toBe(20)
   }, 30_000)

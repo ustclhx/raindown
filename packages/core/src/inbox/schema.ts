@@ -44,6 +44,9 @@ export const INBOX_SOURCES = [
   'automation',
   // add-decision-outcomes D8：成效未达标、到期证据不足（`oc.`），度量没能生效（`ocx.`）。只给本人看。
   'outcome',
+  // 对话没人来取（add-conversation D14）；工作流停下来或轮到使用者看（add-flows D11）。
+  'chat',
+  'flow',
 ] as const
 export type InboxSource = (typeof INBOX_SOURCES)[number]
 export const inboxSource = z.enum(INBOX_SOURCES).meta({ description: '条目来源' })

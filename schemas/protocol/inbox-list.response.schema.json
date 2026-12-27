@@ -43,7 +43,9 @@
                   "pick",
                   "suggestion",
                   "automation",
-                  "outcome"
+                  "outcome",
+                  "chat",
+                  "flow"
                 ],
                 "description": "条目来源"
               },
@@ -125,7 +127,7 @@
               "created_by": {
                 "type": "string",
                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
               },
               "updated_at": {
                 "type": "string",
@@ -291,14 +293,14 @@
                       "by": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                        "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                       },
                       "cause_actor": {
                         "anyOf": [
                           {
                             "type": "string",
                             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                            "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                            "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
                           },
                           {
                             "type": "null"

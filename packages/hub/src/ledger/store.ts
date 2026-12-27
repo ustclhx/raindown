@@ -7,6 +7,7 @@ import {
   type Credential,
   canonicalJson,
   checkTaskEvent,
+  currentBasis,
   type DailyReport,
   type Database,
   type DeliverableSpec,
@@ -35,6 +36,7 @@ import {
   type LedgerEventDraft,
   type ListTasksQuery,
   type MisconfiguredCode,
+  NEW_REV_REQUEUES,
   type NormalizedField,
   type OutcomeFixed,
   type OutcomeJudged,
@@ -74,7 +76,7 @@ import {
   trialMainGoal,
   trialResult,
   USER_ACTOR,
-  type VisibilityTask,
+  type VisibilitySource,
   visibilityTask,
   type WakePlan,
   wakePlanOf,
@@ -83,6 +85,8 @@ import {
 import type { z } from 'zod'
 import { type Applier, createApplier } from './apply.ts'
 import { createAutoApplyReader } from './auto-apply.ts'
+import { createChatChecks } from './chat-checks.ts'
+import { createFlowChecks } from './flow-checks.ts'
 import { createKnowledgeChecks } from './knowledge-checks.ts'
 import { createObservationChecks, type Settlement } from './observation-checks.ts'
 import {
@@ -104,6 +108,7 @@ import {
   RETIRED_TABLES,
 } from './schema.ts'
 import { knownSecretRedactor, scrubPayload } from './scrub.ts'
+import { UNOPENED_HINT, unopenedIn, unopenedInLedger } from './unopened.ts'
 
 /**
  * 账本 store（design D1、D2；tasks.md 2.1、2.2）。
@@ -556,6 +561,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   containsKnownSecret(text: string): boolean
   /** 某任务的全部事件（按 seq）。 */
   taskEvents(taskId: string): LedgerEvent[]
+  /** 任务是第几版（add-task-sharing-rules D3），与 core 的 `taskRev` 相同，只数不读载荷。 */
+  taskRev(taskId: string): number
   /** 本任务某类事件在 beforeSeq（不含）之前的最近一条。 */
   latestTaskEvent(taskId: string, type: EventType, beforeSeq?: number): LedgerEvent | null
   /** 回复只绑定到 task.replied 之前最近一次卡住。 */
@@ -602,6 +609,10 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
     })
   // 建表、补列和投影升级在同一个事务里：中途失败时表结构、事件和投影都与打开前相同。
   try {
+    // 投影不用重建时不会重放，处理不了的内容在动任何东西之前先查一遍。
+    const unopened = exists('table', 'events') ? unopenedInLedger(db) : null
+    if (unopened !== null)
+      throw new Error(`账本第 ${unopened.seq} 条是 ${unopened.what}。${UNOPENED_HINT}`)
     return db.transaction(() => {
       db.exec(LEDGER_DDL)
       migrateColumns(db)
@@ -668,6 +679,10 @@ interface TaskRow {
   claim_due_at: string | null
   claim_paused_at: string | null
   claim_claimed_at: string | null
+  /** 建单事件里的来源、最近一次 `flow_rework` 的载荷：从事件现取，不占投影的列。 */
+  basis_json: string | null
+  rework_json: string | null
+  last_claimant: string | null
 }
 
 interface ClaimRow {
@@ -914,9 +929,17 @@ function taskListWhere(filter: TaskListFilter): { clause: string; params: SqlVal
   return { clause: where.length === 0 ? '' : `WHERE ${where.join(' AND ')}`, params }
 }
 
+/** 最近一次领取的人，含已结束的。 */
+const LAST_CLAIMANT = `(SELECT l.claimant FROM task_claims l WHERE l.task_id = t.id
+     ORDER BY l.claimed_seq DESC LIMIT 1)`
+
 const TASK_SELECT = `SELECT t.*, c.claim_id AS claim_id, c.claimant AS claim_claimant, c.credential_json AS claim_credential_json,
   c.assigned_by AS claim_assigned_by, c.due_at AS claim_due_at, c.paused_at AS claim_paused_at,
-  c.claimed_at AS claim_claimed_at
+  c.claimed_at AS claim_claimed_at,
+  (SELECT json_extract(e.payload_json, '$.basis') FROM events e WHERE e.seq = t.created_seq) AS basis_json,
+  (SELECT e.payload_json FROM events e WHERE e.task_id = t.id AND e.type = 'task.requeued'
+     AND json_extract(e.payload_json, '$.reason') = 'flow_rework' ORDER BY e.seq DESC LIMIT 1) AS rework_json,
+  ${LAST_CLAIMANT} AS last_claimant
   FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id AND c.state = 'active'`
 
 // 在 invalid_sources 加入前，账本已能写 report.daily。只给旧行补缺省值，不放宽新写入校验。
@@ -1006,6 +1029,15 @@ function rowToTask(r: TaskRow): TaskView {
     created_by: r.created_by,
     assignee: r.assignee,
     ...(r.mandate_json ? { mandate: JSON.parse(r.mandate_json) } : {}),
+    ...(r.basis_json === null
+      ? {}
+      : {
+          basis: currentBasis(
+            JSON.parse(r.basis_json),
+            r.rework_json === null ? null : JSON.parse(r.rework_json),
+          ),
+          last_claimant: r.last_claimant,
+        }),
   }
 }
 
@@ -2147,6 +2179,8 @@ function createStore(
   })
   const outcomeChecks = createOutcomeChecks({ get, all })
   const knowledgeChecks = createKnowledgeChecks({ get })
+  const chatChecks = createChatChecks({ get, all })
+  const flowChecks = createFlowChecks({ get, all })
   const autoApply = createAutoApplyReader(get)
   /** 这一批的成效上下文（写入时取自 `AppendOptions.outcomes`）。 */
   let outcomeBatch: OutcomeBatch | undefined
@@ -2266,6 +2300,11 @@ function createStore(
   }
 
   function validateAt(draft: LedgerEventDraft, ts: string, bound: number): Result<null> {
+    const unopened = unopenedIn(draft)
+    if (unopened !== null)
+      return invalidEvent(
+        replaying ? `${unopened}。${UNOPENED_HINT}` : `账本现在还不接受 ${unopened}`,
+      )
     const allowed = EVENT_ACTORS[draft.type]
     if (allowed && !allowed.includes(draft.actor)) {
       return fail(
@@ -2292,6 +2331,8 @@ function createStore(
       knowledgeChecks.structure(draft, bound) ??
       (replaying ? null : knowledgeChecks.gate(draft, ts, bound, obsBatch ?? []))
     if (knowledge !== null) return knowledge
+    const routed = chatChecks.structure(draft, ts, bound) ?? flowChecks.structure(draft, ts, bound)
+    if (routed !== null) return routed
     // 已有任务上的任务事件走任务校验；收件箱等作用域为 none 的事件照常走下面的通用校验。
     if (task !== undefined && draft.task_id !== undefined && EVENT_SCOPES[draft.type] === 'task') {
       // 持有规则（有效领取的条数）在应用之后由 holderProblem 核对（add-role-claims D17）。
@@ -2855,6 +2896,15 @@ function createStore(
         : null
     },
     rebuild,
+    taskRev: (taskId) =>
+      1 +
+      (get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM events WHERE task_id = ? AND (type = 'task.returned'
+           OR (type = 'task.requeued' AND json_extract(payload_json, '$.reason')
+                 IN (${NEW_REV_REQUEUES.map(() => '?').join(', ')})))`,
+        taskId,
+        ...NEW_REV_REQUEUES,
+      )?.n ?? 0),
 
     getTask(id) {
       const r = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ?`, id)
@@ -2882,23 +2932,25 @@ function createStore(
       // 一条语句（D6）：只取判定字段，加上诱饵所在一轮主任务的有效领取、凭据编号与观察；
       // 不读合同正文、约定、领取与结果，完整任务等判为看得到之后再读。
       const r = get<
-        VisibilityTask & {
+        VisibilitySource & {
           decoy_main_id: string | null
           decoy_main_claim: string | null
           decoy_main_credential: string | null
           decoy_observed: string | null
         }
       >(
-        `SELECT q.id, q.workspace, q.status, q.assignee, q.trial_run, q.trial_part,
+        `SELECT t.id, t.workspace, t.status, t.assignee, t.trial_run, t.trial_part,
+           (SELECT json_extract(e.payload_json, '$.basis.kind') FROM events e WHERE e.seq = t.created_seq) AS basis_kind,
+           ${LAST_CLAIMANT} AS last_claimant,
            m.id AS decoy_main_id, mc.claim_id AS decoy_main_claim,
            json_extract(mc.credential_json, '$.id') AS decoy_main_credential,
            (SELECT json_group_array(json_extract(o.payload_json, '$.step')) FROM events o
               WHERE o.task_id = m.id AND o.type = 'task.trial_observed'
                 AND json_extract(o.payload_json, '$.claim_id') = mc.claim_id) AS decoy_observed
-         FROM tasks q
-         LEFT JOIN tasks m ON q.trial_part = 'decoy' AND m.trial_run = q.trial_run AND m.trial_part = 'main'
+         FROM tasks t
+         LEFT JOIN tasks m ON t.trial_part = 'decoy' AND m.trial_run = t.trial_run AND m.trial_part = 'main'
          LEFT JOIN task_claims mc ON mc.task_id = m.id AND mc.state = 'active'
-         WHERE q.id = ?`,
+         WHERE t.id = ?`,
         id,
       )
       if (!r) return null

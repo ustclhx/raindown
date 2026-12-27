@@ -20,10 +20,12 @@ export const taskBasis = z.discriminatedUnion('kind', [
 ])
 ```
 
-- `flowInputs` 是 `{ step, seat, task_id, submission_id }[]`，`flowMissing` 是 `{ step, seat, why }[]`。写进账本是为了**固定这一步看的是哪一版**，给说明和读长文用；一份结果还算不算数只看事件先后（`add-flows` D3），不比这两项。
+- `flowInputs` 是 `{ step, seat, task_id, submission_id }[]`，最多 9 份：上游最多 8 份，重做时再加提意见的那一份。`flowMissing` 是 `{ step, seat, why }[]`，最多 8 份；`why` 最多 200 字，会原样进下一步的说明，和别的自由文本一样在入账前遮掉疑似密钥。写进账本是为了**固定这一步看的是哪一版**，给说明和读长文用；一份结果还算不算数只看事件先后（`add-flows` D3），不比这两项。
 - 和已有的字段：`mandate.origin` 写的是"谁写的这条事件"，每张任务都有；`automation` 写的是"哪条规则开的"。`basis` 与 `automation`、试单标记、`review_of` 互斥，一张任务只有一个由头。
 - 只由中枢填。建任务的请求本来就是严格模式，夹带会被拒。
-- 标识：对话 `h-`、工作流运行 `r-` 加 16 位十六进制，和领取编号同一种写法。
+- 标识：对话 `h-`、工作流运行 `r-` 加 16 位十六进制，和领取编号同一种写法。工作流和步骤的标识（`flowKey`）、位置（`flowSeat`）也在 `basis.ts`，`add-flows` 的事件用同一份。
+- 依据哪几句话写成 `{ chat_id, msgs }`（`chatMsgsShape`），总入口停任务（`task.cancelled.basis`）和补话（`task.noted.basis`）用同一份，同一句不能写两次。
+- 任务视图带上 `basis`（此刻的：重做过的是最近一轮的轮次和上游）和 `last_claimant`（最近一次领取的人，含已结束的）。没有来源的任务两项都没有，返回不变。接入点、可见判定和两路的核对都从这里读，不各自翻事件。
 
 投影 `tasks` 加两列：`basis_kind`（列表按它收窄）和 `flow_run`（推进时找同一次运行的任务）。旧任务都为空，和重放的结果相同，用 `LEDGER_COLUMN_MIGRATIONS` 补列即可。对话起了哪些任务，由对话自己的投影记，不在这里加列。
 
@@ -64,7 +66,7 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 
 ## D4 谁看得到
 
-`VisibilityTask` 加 `audience` 和 `last_claimant`。`audience` 为 `holder` 时，在原有的项目范围之外再要求是"现在经手的角色"：
+`VisibilityTask` 加 `audience` 和 `last_claimant`，只有只给经手人看的才带，别的任务的判定字段不变；取字段时来源种类和最近领取人必填（`VisibilitySource`），漏给过不了类型检查。`audience` 为 `holder` 时，在原有的项目范围之外再要求是"现在经手的角色"：
 
 - 状态是 `queued`：现在指给的角色（`taskAssignee`）。
 - 其他状态：最近一次领取的人。
@@ -80,6 +82,8 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 | 自动知识线索（`hub/src/kb/signals.ts`、`missed.ts`） | 从最近的任务里找 | 排除只给经手人看的任务 |
 
 `past` 为 `own` 时，历史、合同和说明里，别的角色写的提问、结果单、失败原因都不给，只给它自己写的、使用者写的和中枢写的。过滤放在 `core/src/principals/role-events.ts` 一处，现在它默认带结果单的全部字段。
+
+`flow_rework`、`flow_backup` 两种重新排队不进角色读的历史：第几轮、看哪几份、谁的意见由说明里 `flow` 那一段给。历史的格式因此不变，已经连着的本机会话不用重开。
 
 建单的人看不到自己派出去的对话任务。总入口要知道进度，由它领取时的那一包给，不开例外。
 
@@ -106,7 +110,7 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 - `flow_rework`：`done → queued`。带新的 `round`、`assignee`、`inputs`、`missing`。那份结果单记为退回。算新的一版。
 - `flow_backup`：`failed → queued`。自动换候补和使用者给没成的位置换人都用它。带 `assignee`，必须和原来的不同；轮次不变。不算新的一版。
 
-都能带 `wake_plan`。
+都能带 `wake_plan`。只有这两种原因的 `task.requeued` 能带 `round`、`inputs`、`missing`（`flow_backup` 一项也不带）。
 
 **不重复靠账本写入时查历史**：同一次运行、同一步、同一个位置，凡是用过的轮次都查得到（`task.created` 的 `basis.round` 和 `flow_rework` 的 `round`）。新建和重做的轮次必须恰好是出现过的最大轮次加一，第一次是 1。不用投影上的唯一索引：重做会把那一行的轮次改掉，旧轮次就空出来，又能插进第二张。
 
@@ -114,7 +118,7 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 
 使用者在运行页给没结束的任务换人，用现有的 `task.handed_off`（`reassign`），以使用者的身份写，照现有规矩带对最近那条领取的停手确认。
 
-没做完就因上游重做而停掉的，用现有的取消；轮到它时新建一张，轮次接着加。已经失败的同样新建。取消是终态，不给它开回头路。
+没做完就因上游重做而停掉的，用现有的取消。这时写入者是中枢，而账本现在只收使用者的取消，所以放开一种：写入者是中枢、任务带工作流来源。轮到它时新建一张，轮次接着加。已经失败的同样新建。取消是终态，不给它开回头路。
 
 ## D7 通知
 
@@ -154,8 +158,9 @@ export interface DeliveryHooks {
    * 不行就给错误码和给人看的原因。排队时被挡住的当作此刻没有这张。
    */
   refuse(task: TaskView, role: Principal, act: 'assign' | 'claim' | 'report'): HookRefusal | null
-  /** 领到任务时，往说明里加的一段。没有就返回 null，一个字符也不多。同步，只读账本和已存的正文。 */
-  briefExtra(task: TaskView, claim: ClaimView): Record<string, unknown> | null
+  /** 领到任务时，往说明里加的一段。没有就返回 null，一个字符也不多。同步，只读账本和已存的正文。
+   * room 是整包还剩多少字节，返回的对象按紧凑 JSON 算不能超过它，放不下由实现自己缩。 */
+  briefExtra(task: TaskView, claim: ClaimView, room: number): Record<string, unknown> | null
   /** 交结果或报失败之前先异步读好角色文件；返回的函数在同步段里算同一批还要写什么。 */
   prepareSettle(task: TaskView): Promise<SettleFn | null>
 }
@@ -165,8 +170,11 @@ export type SettleOutcome =
   | { kind: 'failed'; reason: string; external: boolean }
 ```
 
-- 各由一路实现，在 `hub/src/server/run.ts` 里装上。没装时四个都返回空。两路都装时逐个问，第一个有结果的算；来源不同，不会同时有结果。
+- 各由一路实现，在 `hub/src/server/run.ts` 里用 `joinDeliveryHooks` 装上。没装时四个都返回空。`HookRefusal` 是 `{ code, message }`，错误码只能用 `PROTOCOL_ERRORS` 里有的。两路都装时逐个问，第一个有结果的算；来源不同，不会同时有结果。
 - **结算只接两处**：交结果自动完成、报失败，都在 `report()` 里。用得到它的只有工作流，而工作流的任务不能取消、签收，也没有要等中枢查的检查（`add-flows` D2），不会在别处完成。平台签收那条路不用接结算，只要加 D2 的拒绝。
+- 新领还是接着做看 `task.claim`：没有领取是新领；使用者转给它、它还没来取过的，领取上没有凭据，也算新领。
+- `SettleFn` 给的事件都以中枢的身份写。返回失败时这次上报整批不写，原因交给 bot；模型不符走这条。
+- 说明的格式是严格的（`taskBriefSchema`），两路要加的键由第 3 块先在那里开口。角色收发的格式变了，`ROLE_CLIENT_PROTOCOL` 同时加一。
 - **同步段**：`SettleFn` 自己从账本读此刻的事实，加上这次还没写下的结果，算完紧接着 `appendMany`，中间没有等待。中枢是单线程，两份同时交时，后一份一定看得到前一份。
 - 备料之后角色变了：在同步段里用同步读法（`readPrincipalSync`）再核一次。变的是**接手的人**，按"没有合适的人"停下，结果照收；变的是**交结果的人自己**（登记的模型、能不能接），这次先不写，用新读到的重新核一遍再决定收不收。**账本不读当前配置**，重放才有一样的结果。
 - 重发命中原来那次时，在结算之前就返回了，不会再算一遍。
@@ -185,9 +193,17 @@ export type SettleOutcome =
 
 ## D10 什么时候打开
 
-照第 1 期的做法：第 1 块先把类型和字段加上，账本收到就整批拒绝；第 2、3 块打开。工作流来源、两种新原因的账本校验也在这里做完，`add-flows` 只管算和发。
+第 1 块先把类型和字段加上，还处理不了的写法列在 `hub/src/ledger/unopened.ts` 一处；第 2、3 块和两路各自做好后，从里面删掉自己的行就是打开，没有别的开关。写入、重放、打开账本都照这一份核：
 
-两路的事件各放自己的文件（`core/src/ledger/chat-events.ts`、`flow-events.ts`），账本校验也是（`hub/src/ledger/chat-checks.ts`、`flow-checks.ts`），照 `observation-events.ts` 的写法在 `events.ts`、`store.ts` 各接一行。这两行由本变更先接好，两路之间就没有先后。
+- 写入：整批拒绝。
+- 重放：和写入走同一个校验，遇到就停，原来的投影和账本不动。
+- 打开账本：投影不用重建时不会重放，所以在动任何东西之前先查一遍，有就不启动。这种账本是更新的版本写的，旧版本照普通任务给权限会让不该看的人看到。报错写明是第几条、什么写法，请使用者换回写它的版本或更新的。
+
+工作流来源、两种新原因的账本校验也在这里做完，`add-flows` 只管算和发。
+
+两路的事件各放自己的文件（`core/src/ledger/chat-events.ts`、`flow-events.ts`），账本校验也是（`hub/src/ledger/chat-checks.ts`、`flow-checks.ts`），照 `observation-events.ts` 的写法在 `events.ts`、`store.ts` 各接一行。这两行由本变更先接好，两路之间就没有先后。校验的入口只有 `structure(draft, ts, bound)` 一个，写入和重放共用。
+
+收件箱的 `chat`、`flow` 两种来源默认都是要使用者马上处理的一级，和没人来领一样；事情了结时的关闭原因用现有的 `resolved`。
 
 ## 给第 3 期留的位置
 

@@ -32,7 +32,7 @@
     "actor": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
     },
     "payload": {
       "type": "object",
@@ -41,9 +41,11 @@
           "type": "string",
           "enum": [
             "manual",
-            "owner_return"
+            "owner_return",
+            "flow_rework",
+            "flow_backup"
           ],
-          "description": "manual：本人重新排队；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务"
+          "description": "manual：本人重新排队；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务；flow_rework：工作流让这一步重做；flow_backup：工作流里这一份没成，换别的角色做。后两种只由中枢写"
         },
         "requested_by": {
           "type": "string",
@@ -92,7 +94,7 @@
           "maxLength": 2000
         },
         "assignee": {
-          "description": "reason 为 owner_return 时：重新指给的角色（只能是交这一版的角色）；空表示不指给任何人",
+          "description": "重新指给的角色。owner_return 时只能是交这一版的角色，空表示不指给任何人；flow_rework、flow_backup 时必填",
           "anyOf": [
             {
               "type": "string",
@@ -103,6 +105,83 @@
               "type": "null"
             }
           ]
+        },
+        "round": {
+          "description": "reason 为 flow_rework 时：新的轮次",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "inputs": {
+          "description": "reason 为 flow_rework 时：这一轮看上游哪几份",
+          "maxItems": 9,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "step": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                "description": "工作流或步骤的标识"
+              },
+              "seat": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8,
+                "description": "这一步的第几个位置，从 1 数"
+              },
+              "task_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "description": "任务 id，由中枢在创建时分配"
+              },
+              "submission_id": {
+                "type": "string",
+                "pattern": "^s-[0-9a-f]{16}$",
+                "description": "结果单的提交编号，由中枢在交结果时生成"
+              }
+            },
+            "required": [
+              "step",
+              "seat",
+              "task_id",
+              "submission_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "missing": {
+          "description": "reason 为 flow_rework 时：上游缺哪几份",
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "step": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,19}$",
+                "description": "工作流或步骤的标识"
+              },
+              "seat": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 8,
+                "description": "这一步的第几个位置，从 1 数"
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1,
+                "description": "为什么缺这一份",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "step",
+              "seat",
+              "why"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [
