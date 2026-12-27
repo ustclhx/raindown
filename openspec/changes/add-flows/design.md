@@ -291,10 +291,11 @@ export interface Moves {
 
 打开以后别处变了、同一张表单交了两次，都照下面做：
 
-- **改工作流**：表单给每一项（谁来做、候补、要不要用不同的模型）带上这一页给他看时存着的是什么。交上来先和它比：他动过的照他的，没动过的、没给他看过的照现在存着的；同一个位置两边都改了人，别处换掉的那位他没动就跟着换，别处多加、去掉的也跟着。版本不对时不存，照合好的重出，他再点一次才存。
+- **改工作流**：表单带着版本、这一页是照哪一份定义摆的、页面上有哪几栏。版本没变就照表单存，上面写什么就是什么，不再合。版本变了，这次不存，把他改过的和最新的合成一张重新打开的页面：带最新的版本，每个位置、每格候补、每条规则都列出来，空着的也列；他改过的填他的，没改过的填最新的；同一个位置两边都改了人，别处换掉的那位他没动就跟着换，别处多加、去掉的也跟着。合起来人不够时摆空格，写明还差几个，不替他填。他照它再点一次就按那张存，只有版本又变了才重新合。
+- **交上来的要是完整的一页**：少了一栏或多了一栏（例如没请他补的模型）整张不收，请他重新打开，不当成没改，也不当成清空。
 - **去掉一步**：没有步骤接着它的复核和"我来看"能去掉，还有步骤接着的写明先去掉哪一步或为什么不能。刚加、还没存的直接去掉。和加一样，点"保存"才存。
-- **当场填模型**：只写给表单里选了、此刻核出来正缺模型的人，走 `PrincipalService.fillModel`：写之前再读一次角色文件，已经登记了别的就不写，返回 `model_taken`，页面留着他写的字，写明现在登记的是什么。
-- **新建**：第一次给他看表单时就定好标识，加减人、填模型一路带着。同一份再交回到已经建好的那个；内容不一样的不存、不动已有的，写明刚才已经存成了一个并给链接，他再点一次才另建。
+- **当场填模型**：只写给表单里选了、此刻核出来正缺模型的人，走 `PrincipalService.fillModels`，一次给全。最后才写：标识、版本、人选、模型都核过能存了，才写角色文件，再存工作流；没成的提交，角色和工作流都不变。写之前再读一次角色文件，有一个已经登记了别的或写不进去，就一个都不写，返回 `models_refused` 和每个人的原因；页面留着他写的字，写明现在登记的是什么。两种文件做不到同一次写入：核过之后、存工作流那一刻恰好又被别处改了，模型会留下，工作流没存，页面照“别处改过”处理。
+- **新建**：第一次给他看表单时就定好标识，加减人、填模型一路带着。同一份再交回到已经建好的那个；先比对再做别的：内容不一样的不存、不动已有的，填的模型也不写，写明刚才已经存成了一个并给链接，他再点一次才另建。
 - **开跑**：重发号按整个请求认，见"接口"。返回去改了要求再点的，写明"上一次已经开跑了"并给链接，新写的字留着，换一个新号，他再点一次才开。文件刚好被删、刚好写坏的，写的话都原样给回去。
 
 ## D13 两个模板
@@ -321,7 +322,7 @@ export interface FlowService {
   list(workspace: string): Promise<Result<FlowSummary[]>>
   get(workspace: string, id: string): Promise<Result<FlowView>>          // 含此刻的问题
   save(workspace: string, def: unknown, seen_version: string | null): Promise<Result<FlowView>>
-  check(workspace: string, def: unknown): Promise<Result<{ problems: FlowProblem[]; seats: number }>>   // 存之前先核，不写
+  check(workspace: string, def: unknown, models?: Record<string, string>): Promise<Result<{ problems: FlowProblem[]; seats: number }>>   // 存之前先核，不写；models 是假定还没填模型的人填了什么，已经登记的不看它
   remove(workspace: string, id: string, seen_version: string): Promise<Result<null>>
   templates(): FlowTemplate[]
   people(workspace: string): Promise<Result<FlowPeople>>                  // 能放进位置的人、已用过的模型写法

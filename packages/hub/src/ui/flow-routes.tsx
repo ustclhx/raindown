@@ -4,6 +4,7 @@ import {
   FLOW_NOTE_MAX,
   type FlowProblem,
   type FlowTemplate,
+  fail,
   flowDecision,
   hideSecrets,
   parseFlow,
@@ -14,6 +15,7 @@ import {
 import type { Context, Hono } from 'hono'
 import type { FlowPeople, FlowService, FlowView } from '../flows/types.ts'
 import { statusOf } from '../ledger/routes.ts'
+import type { ModelsRefused } from '../principals/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { friendlyMessage } from './error-text.ts'
 import {
@@ -21,11 +23,13 @@ import {
   type FlowForm,
   type FlowFormProblems,
   freshForm,
+  isWhole,
   noProblems,
   pickProblems,
   placeProblems,
   problemCount,
   readFlowForm,
+  SEEN_DEF,
   seatField,
 } from './flow-form.ts'
 import {
@@ -59,13 +63,13 @@ import { MessagePage, type PageError } from './task-shared.tsx'
  *
  * - 每个路由自己查会话；每个 `POST` 先查同源，再查会话，最后读表单；
  * - 对不对、能不能开跑、能不能点全部问 `FlowService`；没成时重出整页，写过、选过的都留着；
- * - 填模型只给此刻缺它的那几个人写，写进角色文件时那一项还得是空的；填好就记在那个角色上。
+ * - 当场填的模型最后才写：版本、标识、人选、模型都核过能存了，才写进角色文件，再存工作流。没成的提交什么都不写。
  */
 
 export interface FlowPagesDeps {
   flows: FlowService
-  /** 给没填过的角色填上模型（`PrincipalService.fillModel`）：已经有了的不覆盖，返回 `model_taken`。 */
-  fillModel: (role: string, model: string) => Promise<Result<unknown>>
+  /** 给几个没填过的角色填上模型（`PrincipalService.fillModels`）：有一个填不了就一个都不写，返回 `models_refused`。 */
+  fillModels: (models: Readonly<Record<string, string>>) => Promise<Result<unknown>>
   home: string
   registeredSecrets: RegisteredSecrets
   settle?: () => Promise<void>
@@ -77,7 +81,7 @@ type Failure = Extract<Result<unknown>, { ok: false }>['error']
 /** 工作流页上列最近几次运行，和往前找多少次。 */
 const RUNS_SHOWN = 5
 const RUNS_LOOKED = 50
-/** 选人表单最多多少项：20 个位置，加上候补、开关、当场填的模型，和每一项原来是什么。 */
+/** 选人表单最多多少项：20 个位置，加上候补、开关和当场填的模型。 */
 const FLOW_FORM_PARTS_MAX = 256
 
 export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): void {
@@ -134,7 +138,9 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     models: FlowFormModel['models'] = { typed: new Map(), errors: new Map() },
   ): FlowFormModel => ({
     def: hideAll(f.def),
-    stored: f.stored,
+    base: hideAll(f.base),
+    spare: f.spare,
+    gaps: f.gaps,
     added: f.added,
     dropped: f.dropped,
     people: hideAll(people),
@@ -153,84 +159,107 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
   const problemsIn = (error: Failure): FlowProblem[] =>
     (error.details as { problems?: FlowProblem[] } | undefined)?.problems ?? []
 
-  const wrongIn = (error: Failure): string => {
-    const [first] =
-      (error.details as { problems?: { message: string }[] } | undefined)?.problems ?? []
-    return hide(first?.message ?? friendlyMessage(error) ?? error.message)
-  }
   const taken = (model: string) =>
     hide(
       `没有用你写的：别处刚填过，现在登记的是“${model}”。就用它，把这一格清空再存；要改，去“bot 和角色”里它那一页改。`,
     )
+  /** 交上来的不是这一页完整的一张：整张不收，请他重新打开。 */
+  const notWhole = (c: Context) =>
+    gate.page(
+      c,
+      <MessagePage current="projects" title="没有保存" error={NOT_WHOLE} data="unchanged" />,
+      400,
+    )
+
+  /** 填了还没存的，输入框留着，再加一份、别处改过也不丢。 */
+  const keepAsking = (
+    def: FlowForm['def'],
+    typed: ReadonlyMap<string, string>,
+    p: FlowFormProblems,
+  ): FlowFormProblems => {
+    for (const [place, { who, backup = [] }] of Object.entries(def.places))
+      for (const [kind, list] of [
+        ['who', who],
+        ['backup', backup],
+      ] as const)
+        list.forEach((id, i) => {
+          if (typed.has(id) && !p.askModel.has(id))
+            p.askModel.set(id, seatField(kind, place, i + 1))
+        })
+    return p
+  }
 
   /**
-   * 当场填的模型：只写给表单里选了、此刻正缺它的人，写不进去的说明为什么。还没写进去的留在 `typed`，
-   * 用不上的（换掉了这个人、不要求不同模型了）不写也不留。
+   * 核交上来的选人表单，什么都不写。加减人、加减一步只重出表单，不核。都没有问题时 `ready` 是要写进角色文件的模型，
+   * 调用方去存（`store`）；不然是 null。模型只收表单里选了、此刻正缺它的人的；填不了的说明为什么，字都留着。
    */
-  const fillModels = async (workspace: string, f: FlowForm, unpicked: boolean) => {
+  const handle = async (workspace: string, f: FlowForm, action: string) => {
     const typed = new Map(f.models)
     const errors = new Map<string, string>()
-    if (typed.size === 0) return { typed, errors }
-    const checked = unpicked ? null : await flows.check(workspace, f.def)
-    const lack = new Set(
-      (checked?.ok ? checked.data.problems : []).flatMap((p) =>
-        p.code === 'model_missing' ? (p.who ?? []) : [],
-      ),
-    )
+    const models = { typed, errors }
+    const out = (p: FlowFormProblems, ready: Record<string, string> | null = null) => ({
+      problems: keepAsking(f.def, typed, p),
+      models,
+      ready,
+    })
+    if (action !== DO.save) return out(noProblems())
     const people = await flows.people(workspace)
+    const now = new Map(people.ok ? people.data.people.map((p) => [p.id, p.model]) : [])
     const chosen = new Set(
       Object.values(f.def.places).flatMap((p) => [...p.who, ...(p.backup ?? [])]),
     )
     for (const [id, model] of f.models) {
-      const person = people.ok ? people.data.people.find((p) => p.id === id) : undefined
-      if (person === undefined || !chosen.has(id)) typed.delete(id)
-      else if (person.model !== null) {
-        if (sameModel(person.model, model)) typed.delete(id)
-        else errors.set(id, taken(person.model))
-      } else if (unpicked) continue
-      else if (!lack.has(id)) typed.delete(id)
-      else {
-        const r = await deps.fillModel(id, model)
-        if (r.ok) typed.delete(id)
-        else if (r.error.code === 'model_taken')
-          errors.set(id, taken((r.error.details as { model: string }).model))
-        else errors.set(id, wrongIn(r.error))
+      const has = now.get(id)
+      if (has === undefined || !chosen.has(id)) typed.delete(id)
+      else if (has !== null) {
+        if (sameModel(has, model)) typed.delete(id)
+        else errors.set(id, taken(has))
       }
     }
-    return { typed, errors }
+    const picks = pickProblems(f.def)
+    if (problemCount(picks) > 0) return out(picks)
+    const bare = await flows.check(workspace, f.def)
+    if (!bare.ok) return out({ ...noProblems(), rest: [pageError(bare.error).message] })
+    const lack = new Set(
+      bare.data.problems.flatMap((p) => (p.code === 'model_missing' ? (p.who ?? []) : [])),
+    )
+    // 不要求不同模型了的，用不上，不写也不留。
+    for (const id of typed.keys()) if (!errors.has(id) && !lack.has(id)) typed.delete(id)
+    const fill = Object.fromEntries([...typed].filter(([id]) => !errors.has(id)))
+    const checked = await flows.check(workspace, f.def, fill)
+    if (!checked.ok) return out({ ...noProblems(), rest: [pageError(checked.error).message] })
+    const found = placeProblems(f.def, checked.data.problems)
+    return problemCount(found) > 0 || errors.size > 0 ? out(found) : out(noProblems(), fill)
   }
+  type Handled = Awaited<ReturnType<typeof handle>>
 
   /**
-   * 交上来的选人表单：先填当场写的模型，再核。加减人、加减一步只重出表单，不核。
-   * 都没有问题时 `ready` 为真，调用方去存。
+   * 都核过了才走到这里：再看一眼版本，写模型，存。模型填不了的记到 `done` 上，和没核过一样重出表单，返回 null。
    */
-  const handle = async (workspace: string, f: FlowForm, action: string) => {
-    const picks = pickProblems(f.def)
-    const unpicked = problemCount(picks) > 0
-    const models =
-      action === DO.save
-        ? await fillModels(workspace, f, unpicked)
-        : { typed: f.models, errors: new Map<string, string>() }
-    /** 填了还没存的，输入框留着，再加一份也不丢。 */
-    const keepAsking = (p: FlowFormProblems) => {
-      for (const id of models.typed.keys())
-        for (const [place, { who, backup = [] }] of Object.entries(f.def.places))
-          for (const [kind, list] of [
-            ['who', who],
-            ['backup', backup],
-          ] as const) {
-            const at = list.indexOf(id)
-            if (at >= 0 && !p.askModel.has(id)) p.askModel.set(id, seatField(kind, place, at + 1))
-          }
-      return p
+  const store = async (
+    workspace: string,
+    def: FlowForm['def'],
+    seen: string | null,
+    done: Handled,
+  ): Promise<Result<FlowView> | null> => {
+    const { typed, errors } = done.models
+    const latest = await flows.get(workspace, def.id)
+    if (!latest.ok && latest.error.code !== 'flow_not_found') return latest
+    if ((latest.ok ? latest.data.version : null) !== seen)
+      return fail('failure', 'flow_changed', CHANGED.message)
+    const fill = done.ready ?? {}
+    if (Object.keys(fill).length > 0) {
+      const filled = await deps.fillModels(fill)
+      if (!filled.ok && filled.error.code !== 'models_refused') return filled
+      if (!filled.ok) {
+        for (const [id, { now, message }] of Object.entries(filled.error.details as ModelsRefused))
+          errors.set(id, now === undefined ? hide(message) : taken(now))
+        return null
+      }
+      typed.clear()
+      done.problems.askModel.clear()
     }
-    if (action !== DO.save)
-      return { ready: false, problems: keepAsking(noProblems()), models } as const
-    if (unpicked) return { ready: false, problems: keepAsking(picks), models } as const
-    const checked = await flows.check(workspace, f.def)
-    if (!checked.ok) return { ready: false, problems: keepAsking(picks), models } as const
-    const found = keepAsking(placeProblems(f.def, checked.data.problems))
-    return { ready: problemCount(found) === 0, problems: found, models } as const
+    return flows.save(workspace, def, seen)
   }
 
   // ---------- 加一个 ----------
@@ -292,28 +321,40 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     const template = flows.templates().find((t) => t.id === c.req.query('template'))
     if (template === undefined) return c.redirect(c.req.path, 303)
     const action = formValue(form, 'do') ?? DO.save
-    const id = formValue(form, 'id') || (await freeId(project.ref, template))
-    const f = readFlowForm(blankOf(template, template.name, id), form)
-    const done = await handle(project.ref, f, action)
-    let { problems } = done
+    const id = formValue(form, 'id') ?? ''
+    const blank = blankOf(template, template.name, id)
+    if (id === '' || !isWhole(blank, form)) return notWhole(c)
+    const f = readFlowForm(blank, form)
     let error: PageError | null = null
     let existing: string | null = null
-    if (done.ready) {
-      const saved = await flows.save(project.ref, f.def, null)
-      const got = saved.ok ? null : await flows.get(project.ref, id)
-      const twice = got?.ok && sameFlow(got.data.definition, f.def)
-      if (saved.ok || twice) {
+    // 这张表单已经存成过一个，或者这个标识刚被别处用掉：一样的就回到那个；不一样的什么都不写，换一个标识，由他决定
+    // 要不要再建一个。
+    const twice = async () => {
+      const got = await flows.get(project.ref, id)
+      if (!got.ok) return null
+      if (sameFlow(got.data.definition, f.def))
+        return c.redirect(`${flowHref(project.ref, id)}?saved=1`, 303)
+      existing = flowHref(project.ref, id)
+      f.def.id = await freeId(project.ref, template)
+      return null
+    }
+    const before = action === DO.save ? await twice() : null
+    if (before !== null) return before
+    const done = await handle(project.ref, f, existing === null ? action : DO.addReview)
+    let { problems } = done
+    if (done.ready !== null) {
+      const saved = await store(project.ref, f.def, null, done)
+      if (saved?.ok) {
         await deps.settle?.()
         return c.redirect(`${flowHref(project.ref, id)}?saved=1`, 303)
       }
-      error = pageError(saved.error)
-      if (saved.error.code === 'invalid_flow')
-        problems = placeProblems(f.def, problemsIn(saved.error))
-      if (saved.error.code === 'flow_changed') {
-        // 这张表单已经存成过一个，或者名额刚被别处用掉：不覆盖它，换一个标识，由他决定要不要再建一个。
-        existing = flowHref(project.ref, id)
-        error = null
-        f.def.id = await freeId(project.ref, template)
+      if (saved?.error.code === 'flow_changed') {
+        const again = await twice()
+        if (again !== null) return again
+      } else if (saved !== null) {
+        error = pageError(saved.error)
+        if (saved.error.code === 'invalid_flow')
+          problems = placeProblems(f.def, problemsIn(saved.error))
       }
     }
     const people = await flows.people(project.ref)
@@ -418,39 +459,53 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     if (view.definition === null)
       return flowPage(c, project, view, { status: 409, error: brokenNow('没有保存') })
     const action = formValue(form, 'do') ?? DO.save
-    const f = readFlowForm(view.definition, form)
     const seen = formValue(form, 'version') ?? ''
-    // 打开以后别处改过：选好的留着，写明现在存着的已经变了，再点一次才存。
+    // 打开以后别处改过：两边的合在一起重出一张，照最新的版本摆，再点一次就照那张存。
     const changed = seen !== view.version
-    const done = await handle(project.ref, f, changed ? DO.addReview : action)
+    const was = changed ? seenDef(form) : view.definition
+    if (was === null || !isWhole(was, form)) return notWhole(c)
+    const merged = (now: FlowView, definition: FlowForm['def']) => {
+      const f = readFlowForm(definition, form, was)
+      return flowPage(c, project, now, {
+        status: 409,
+        error: CHANGED,
+        edit: {
+          form: f,
+          problems: keepAsking(f.def, f.models, pickProblems(f.def)),
+          models: { typed: f.models, errors: new Map() },
+        },
+      })
+    }
+    if (changed) return merged(view, view.definition)
+    const f = readFlowForm(view.definition, form)
+    const done = await handle(project.ref, f, action)
     let { problems } = done
-    let error: PageError | null = changed ? CHANGED : null
-    if (done.ready) {
-      const saved = await flows.save(project.ref, f.def, seen)
-      if (saved.ok) {
+    let error: PageError | null = null
+    if (done.ready !== null) {
+      const saved = await store(project.ref, f.def, seen, done)
+      if (saved?.ok) {
         await deps.settle?.()
         return c.redirect(`${flowHref(project.ref, view.id)}?saved=1`, 303)
       }
-      if (saved.error.code === 'invalid_flow')
-        problems = placeProblems(f.def, problemsIn(saved.error))
-      error = saved.error.code === 'flow_changed' ? CHANGED : pageError(saved.error)
+      if (saved?.error.code === 'flow_changed') {
+        const now = await flows.get(project.ref, view.id)
+        if (!now.ok) return gate.page(c, <FlowGonePage project={project} />, 404)
+        return now.data.definition === null
+          ? flowPage(c, project, now.data, { status: 409, error: brokenNow('没有保存') })
+          : merged(now.data, now.data.definition)
+      }
+      if (saved !== null) {
+        error = pageError(saved.error)
+        if (saved.error.code === 'invalid_flow')
+          problems = placeProblems(f.def, problemsIn(saved.error))
+      }
     }
-    // 存的时候才发现变了的，按最新的那一版重出。
-    const got = error === CHANGED && !changed ? await flows.get(project.ref, view.id) : null
-    if (got?.ok === false) return gate.page(c, <FlowGonePage project={project} />, 404)
-    const now = got?.data ?? view
-    if (now.definition === null)
-      return flowPage(c, project, now, { status: 409, error: brokenNow('没有保存') })
     const count = problemCount(problems)
     const saving = action === DO.save
-    return flowPage(c, project, now, {
+    return flowPage(c, project, view, {
       status: error ? 409 : saving ? 422 : 200,
       error: error ?? (saving && count > 0 ? notSaved(count) : null),
-      edit: {
-        form: got === null ? f : readFlowForm(now.definition, form),
-        problems,
-        models: done.models,
-      },
+      edit: { form: f, problems, models: done.models },
     })
   })
 
@@ -644,12 +699,27 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
   })
 }
 
+/** 表单里带着的、他当时看到的那一版；读不出来是 null。 */
+const seenDef = (form: FormValues): FlowForm['def'] | null => {
+  try {
+    const got = parseFlow(JSON.parse(formValue(form, SEEN_DEF) ?? ''))
+    return got.ok ? got.definition : null
+  } catch {
+    return null
+  }
+}
+
 /** 两份定义是不是一样：都照文件的写法读一遍再比。 */
 const sameFlow = (a: unknown, b: unknown): boolean => {
   const [x, y] = [parseFlow(a), parseFlow(b)]
   return x.ok && y.ok && isDeepStrictEqual(x.definition, y.definition)
 }
 
+const NOT_WHOLE: PageError = {
+  code: 'invalid_arguments',
+  message: '没有保存：交上来的不是完整的一页，请重新打开这个工作流再改',
+  problems: [],
+}
 const originDenied: Failure = { kind: 'failure', code: 'origin_denied', message: '' }
 
 const CHANGED: PageError = {

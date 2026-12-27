@@ -304,6 +304,27 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       expect(said.find((p) => p.at === 'every')?.message).toContain('还不支持')
     })
 
+    test('先核一遍时可以假定没填模型的填了什么；已经登记的不看它，什么都不写', async () => {
+      const w = await make()
+      const { people } = must(await w.service.people(w.workspace))
+      const ready = people.filter((p) => p.blocked === null)
+      const bare = ready.find((p) => p.model === null)?.id as string
+      const known = ready.find((p) => p.model !== null)
+      const other = known?.id as string
+      const t = w.service.templates().find((x) => x.id === 'make-and-check')
+      const def = {
+        ...t?.definition,
+        places: { maker: { who: [other] }, checker: { who: [bare] } },
+      }
+      const codes = async (models?: Record<string, string>) =>
+        must(await w.service.check(w.workspace, def, models)).problems.map((p) => p.code)
+      expect(await codes()).toEqual(['model_missing'])
+      expect(await codes({ [bare]: 'model-new' })).toEqual([])
+      expect(await codes({ [bare]: known?.model as string })).toEqual(['model_same'])
+      expect(await codes({ [bare]: 'model-new', [other]: 'model-new' })).toEqual([])
+      expect(must(await w.service.people(w.workspace)).people).toEqual(people)
+    })
+
     test('两个模板：没填人时存不了，填好就能存', async () => {
       const w = await make()
       const templates = w.service.templates()

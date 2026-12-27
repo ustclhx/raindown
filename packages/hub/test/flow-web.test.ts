@@ -130,24 +130,29 @@ test('没选全存不了，错写在那一格旁边，选好的留着；加人�
   expect(r.html).toMatch(/<option[^>]*value="aa"[^>]*selected/)
   const more = await u.post(NEW, { do: DO.add('writer'), ...PEOPLE })
   expect([more.status, more.html.includes('name="who.writer.4"')]).toEqual([200, true])
+  await u.get(NEW)
   const less = await u.post(NEW, { do: DO.drop('writer', 1), ...PEOPLE })
   expect(less.html).not.toContain('name="who.writer.3"')
   expect(less.html).toMatch(/name="who.writer.1"[\s\S]*?value="bb"[^>]*selected/)
   expect(await service.list(FLOW_FAKE.workspace)).toEqual(before)
 })
 
-test('没填模型的当场问，填好就记在那个角色上；工作流没存成也留着', async () => {
+test('没填模型的当场问，和工作流一起存下才记在那个角色上；没存成的不写，字留着', async () => {
   const { u, service } = await setup()
   const who = { ...PEOPLE, 'who.writer.3': 'dd' }
   const asked = await u.post(NEW, { do: DO.save, ...who })
   expect(asked.status).toBe(422)
   expect(asked.html).toContain('name="model.dd"')
-  // 填成和别人一样的：模型存下，工作流没存。
+  // 填成和别人一样的：都不存，写明和谁一样，他填的还在。
   const same = await u.post(NEW, { do: DO.save, ...who, 'model.dd': 'model-a' })
   expect(same.status).toBe(422)
   expect(visibleText(same.html)).toContain('用的是同一个模型')
   const people = await service.people(FLOW_FAKE.workspace)
-  expect(people.ok && people.data.people.find((p) => p.id === 'dd')?.model).toBe('model-a')
+  expect(people.ok && people.data.people.find((p) => p.id === 'dd')?.model).toBeNull()
+  expect(same.html).toMatch(/<input[^>]*name="model.dd"[^>]*value="model-a"/)
+  expect((await u.post(NEW, { do: DO.save, ...who, 'model.dd': 'model-e' })).status).toBe(303)
+  const after = await service.people(FLOW_FAKE.workspace)
+  expect(after.ok && after.data.people.find((p) => p.id === 'dd')?.model).toBe('model-e')
 })
 
 test('像密钥的模型不写回页面', async () => {
@@ -213,9 +218,13 @@ test('加一步复核、加一步“我来看”：先出来再选人，复核�
   const { u, fake, service } = await setup()
   await plainFlow(fake.service)
   const plain = `${APP}/flows/one-draft`
-  const added = await u.post(plain, { do: DO.addReview })
+  const added = await u.post(plain, { do: DO.addReview, 'who.writer.1': 'aa' })
   expect(added.html).toMatch(/<input[^>]*name="differ.step.review"[^>]*checked/)
-  const both = await u.post(plain, { do: DO.addRead, 'who.reviewer.1': 'bb' })
+  const both = await u.post(plain, {
+    do: DO.addRead,
+    'who.writer.1': 'aa',
+    'who.reviewer.1': 'bb',
+  })
   expect(both.html).not.toContain(`value="${DO.addRead}"`)
   const r = await u.post(plain, {
     do: DO.save,

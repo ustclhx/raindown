@@ -1,9 +1,11 @@
 import { fail, ok, type Result, sameModel } from '@raindown/core'
 import { writeWorkspace } from '../../core/test/helpers.ts'
 import type { FlowService, RunView } from '../src/flows/types.ts'
+import type { ModelsRefused } from '../src/principals/service.ts'
 import { DO } from '../src/ui/flow-form.ts'
 import type { FormFields } from './browser-form.ts'
 import { FLOW_FAKE, type FlowFake } from './flow-fake.ts'
+import { type Filled, shown } from './flow-form-dom.ts'
 import type { UiPage } from './ui-pages.ts'
 
 /** 工作流各页的演示内容（add-flows 5.1–5.5，检查 5、6 用）：`flow-fake.ts` 的每种状态各一页，和各处没存成、没开跑的样子。 */
@@ -94,19 +96,19 @@ export function flowDeps(fake: FlowFake, now = fake.now) {
       return shifted(r.ok && id === TWO_TURNS ? ok(twoTurns(r.data)) : r, by)
     },
   }
-  const fillModel = async (role: string, model: string): Promise<Result<unknown>> => {
+  const fillModels = async (models: Readonly<Record<string, string>>): Promise<Result<unknown>> => {
     const people = await fake.service.people(FLOW_FAKE.workspace)
-    const now = people.ok ? people.data.people.find((p) => p.id === role)?.model : null
-    if (now)
-      return sameModel(now, model) ? ok(null) : fail('failure', 'model_taken', '', { model: now })
-    if ([...model].length > 60)
-      return fail('usage', 'invalid_role', '角色没有保存', {
-        problems: [{ path: 'model', message: '模型要写 1–60 个字' }],
-      })
-    fake.setModel(role, model.trim() === '' ? null : model.trim())
+    const refused: ModelsRefused = {}
+    for (const [id, model] of Object.entries(models)) {
+      const now = people.ok ? people.data.people.find((p) => p.id === id)?.model : null
+      if (now && !sameModel(now, model)) refused[id] = { now, message: '' }
+      if ([...model].length > 60) refused[id] = { message: '模型要写 1–60 个字' }
+    }
+    if (Object.keys(refused).length > 0) return fail('failure', 'models_refused', '', refused)
+    for (const [id, model] of Object.entries(models)) fake.setModel(id, model.trim())
     return ok(null)
   }
-  return { flows: service, fillModel }
+  return { flows: service, fillModels }
 }
 
 const get =
@@ -129,16 +131,20 @@ const GET_RUN = 'GET /ui/runs/:run'
 const three = `${NEW}?template=three-drafts`
 const ready = flow(FLOW_FAKE.flows.ready)
 const picked = {
-  do: 'save',
+  do: DO.save,
   'who.writer.1': 'aa',
   'who.writer.2': 'bb',
   'who.lead.1': 'demo-bot',
-  // 打开时就勾着的，浏览器会带上。
-  'differ.place.writer': 'yes',
-  'differ.step.review': 'yes',
 }
-
 const full = { ...picked, 'who.writer.3': 'cc', 'who.reviewer.1': 'bb' }
+
+/** 打开选人表单，照页面上的整张交，只改 `over` 里的几栏。 */
+const fill =
+  (path: string, over: FormFields & Filled, form = 'flow-new'): UiPage['open'] =>
+  async (w) =>
+    send(path, { ...shown((await w.u.get(path)).html, form), ...over }, true)(w)
+/** 交的是 `shown` 取下来的那张，不去找最近打开的那一页。 */
+const HAND = { handmade: true }
 
 export const FLOW_PAGES: [name: string, route: string, open: UiPage['open']][] = [
   ['project-flows', 'GET /ui/projects/:id', get(APP)],
@@ -146,47 +152,35 @@ export const FLOW_PAGES: [name: string, route: string, open: UiPage['open']][] =
   ['flow-choose', GET_NEW, get(NEW)],
   ['flow-new', GET_NEW, get(three)],
   ['flow-new-small', GET_NEW, get(`${NEW}?template=make-and-check`)],
-  ['flow-new-more', POST_NEW, send(three, { ...picked, do: 'add:writer' })],
-  ['flow-new-empty-rejected', POST_NEW, send(three, { do: 'save' })],
+  ['flow-new-more', POST_NEW, fill(three, { ...picked, do: 'add:writer' })],
+  ['flow-new-empty-rejected', POST_NEW, fill(three, { do: 'save' })],
   [
     'flow-new-model-rejected',
     POST_NEW,
-    send(three, { ...picked, 'who.writer.3': 'dd', 'who.reviewer.1': 'bb' }),
+    fill(three, { ...picked, 'who.writer.3': 'dd', 'who.reviewer.1': 'bb' }),
   ],
   [
     'flow-new-same-rejected',
     POST_NEW,
-    send(three, { ...picked, 'who.writer.3': 'aa', 'who.reviewer.1': 'demo-bot' }),
+    fill(three, { ...picked, 'who.writer.3': 'aa', 'who.reviewer.1': 'demo-bot' }),
   ],
   [
     'flow-new-model-taken-rejected',
     POST_NEW,
-    send(
-      three,
-      {
-        ...full,
-        'model.aa': 'model-z',
-        'was.who.writer': ',,',
-        'was.who.lead': '',
-        'was.who.reviewer': '',
-        'was.differ.place.writer': 'yes',
-        'was.differ.step.review': 'yes',
-      },
-      true,
-    ),
+    async (w) => {
+      // 打开时还缺，他填的时候别处先登记了。
+      const { fields } = shown((await w.u.get(three)).html, 'flow-new')
+      return fill(three, { ...full, fields: `model.aa,${fields}`, 'model.aa': 'model-z' })(w)
+    },
   ],
   ['flow', GET_FLOW, get(ready)],
   ['flow-saved', GET_FLOW, get(`${flow(FLOW_FAKE.flows.ready_small)}?saved=1`)],
   ['flow-stale', GET_FLOW, get(flow(FLOW_FAKE.flows.stale))],
   ['flow-broken', GET_FLOW, get(flow(FLOW_FAKE.flows.broken))],
   ['flow-missing', GET_FLOW, get(flow('nope'))],
-  [
-    'flow-changed-rejected',
-    POST_FLOW,
-    send(ready, { ...picked, 'who.writer.3': 'cc', 'who.reviewer.1': 'bb', version: 'old' }),
-  ],
+  ['flow-changed-rejected', POST_FLOW, fill(ready, { ...full, version: 'old' }, 'flow-edit')],
   ['flow-plain', GET_FLOW, get(flow(PLAIN))],
-  ['flow-plain-more', POST_FLOW, send(flow(PLAIN), { do: DO.addReview })],
+  ['flow-plain-more', POST_FLOW, fill(flow(PLAIN), { do: DO.addReview }, 'flow-edit')],
   ['flow-start-empty-rejected', `${POST_FLOW}/start`, send(`${ready}/start`, { ask: ' ' })],
   [
     'flow-start-changed-rejected',
@@ -252,10 +246,35 @@ export const FLOW_PAGES: [name: string, route: string, open: UiPage['open']][] =
     POST_NEW,
     async (w) => {
       const url = `/ui/projects/${id(FLOW_FAKE.full)}/new-flow?template=make-and-check`
-      const pair = { do: DO.save, 'who.maker.1': 'aa', 'who.checker.1': 'bb', id: 'pair' }
-      await w.u.get(url)
-      await w.u.post(url, pair)
-      return send(url, { ...pair, 'who.checker.1': 'cc' })(w)
+      const pair = {
+        ...shown((await w.u.get(url)).html, 'flow-new'),
+        do: DO.save,
+        'who.maker.1': 'aa',
+        'who.checker.1': 'bb',
+      }
+      await w.u.post(url, pair, HAND)
+      return send(url, { ...pair, 'who.checker.1': 'cc' }, true)(w)
+    },
+  ],
+  [
+    'flow-changed-short-rejected',
+    POST_FLOW,
+    async (w) => {
+      // 四个人写，他去掉两个、别处去掉另外两个。
+      const pick = { ...full, 'who.writer.4': 'demo-bot', 'who.lead.1': 'aa' }
+      const blank = shown((await w.u.get(three)).html, 'flow-new')
+      const more = await w.u.post(three, { ...blank, do: DO.add('writer') }, HAND)
+      const made = await w.u.post(three, { ...shown(more.html, 'flow-new'), ...pick }, HAND)
+      const url = (made.location ?? '').replace(/\?.*$/, '')
+      const less = async (html: string, n: number) => {
+        const form = shown(html, 'flow-edit')
+        return (await w.u.post(url, { ...form, do: DO.drop('writer', n) }, HAND)).html
+      }
+      const { html } = await w.u.get(url)
+      const mine = shown(await less(await less(html, 1), 1), 'flow-edit')
+      const theirs = shown(await less(await less(html, 4), 3), 'flow-edit')
+      await w.u.post(url, { ...theirs, do: DO.save }, HAND)
+      return send(url, { ...mine, do: DO.save }, true)(w)
     },
   ],
   [

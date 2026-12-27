@@ -36,12 +36,10 @@ export const placeRuleField = (place: string) => `differ.place.${place}`
 export const stepRuleField = (step: string) => `differ.step.${step}`
 /** 已经点了去掉、还没存的步骤。 */
 export const DROPPED = 'without'
-/**
- * 这一页给他看的时候，存着的是什么：每一项各带一份（`was.` 加那一项的名字），交上来时才分得出是他改的，
- * 还是别处改的。没带的就是这一页没给他看过。
- */
-const wasField = (field: string) => `was.${field}`
-const listField = (kind: SeatKind, place: string) => `${kind}.${place}`
+/** 这张表单上有哪几栏（逗号隔开）：交上来少了或多了，都不是从这一页点出来的。 */
+export const FIELDS = 'fields'
+/** 这张表单是照哪一版摆出来的，全文：交上来时版本变了，靠它分出哪些是他改的。 */
+export const SEEN_DEF = 'seen-def'
 
 export const workSteps = (def: FlowDefinition): FlowWorkStep[] =>
   def.steps.filter((s): s is FlowWorkStep => !isOwnerStep(s))
@@ -182,23 +180,31 @@ function withoutStep(def: FlowDefinition, id: string): FlowDefinition {
 export interface FlowForm {
   /** 还没选的位置是空文字。 */
   def: FlowDefinition
-  /** 现在存着的那一版，加上、去掉这张表单里还没存的步骤：页面照它写每一项原来是什么。 */
-  stored: FlowDefinition
+  /** 照哪一版摆出来的：现在存着的，或者模板。随表单带着。 */
+  base: FlowDefinition
+  /** 每个位置有几格候补；空着的也摆出来。 */
+  spare: Map<string, number>
   /** 当场填的模型：标识 → 写的字，空的不算。 */
   models: Map<string, string>
   /** 这张表单里加了、去掉了、还没存的步骤：随表单带着，下次提交再做一遍。 */
   added: { review: boolean; read: boolean }
   dropped: string[]
+  /** 两边改的合起来，人不够的位置还差几个。 */
+  gaps: Map<string, number>
 }
 
 /** 还没动过的表单：就是现在存着的（或者模板）。 */
 export const freshForm = (def: FlowDefinition): FlowForm => ({
   def,
-  stored: def,
+  base: def,
+  spare: spareOf(def),
   models: new Map(),
   added: { review: false, read: false },
   dropped: [],
+  gaps: new Map(),
 })
+const spareOf = (def: FlowDefinition) =>
+  new Map(Object.entries(def.places).map(([key, p]) => [key, p.backup?.length ?? 0]))
 
 /** 表单上有的位置：至少有一步用它，按步骤的次序。 */
 export const shownPlaces = (def: FlowDefinition): string[] =>
@@ -207,33 +213,59 @@ export const shownPlaces = (def: FlowDefinition): string[] =>
 export const othersOf = (def: FlowDefinition, step: FlowWorkStep): FlowWorkStep[] =>
   workSteps(def).filter((x) => step.not_by?.includes(x.id))
 
-/** 表单要带着的“原来是什么”，和 `readFlowForm` 读的是同一份。 */
-export function wasFields({ def, stored }: Pick<FlowForm, 'def' | 'stored'>): [string, string][] {
-  const out: [string, string][] = []
-  for (const key of shownPlaces(stored)) {
-    const place = stored.places[key] as FlowPlace
-    out.push([wasField(listField('who', key)), place.who.join()])
-    if (place.backup !== undefined)
-      out.push([wasField(listField('backup', key)), place.backup.join()])
-    // 开关没给他看的不带。
-    if ((def.places[key]?.who.length ?? 0) > 1)
-      out.push([wasField(placeRuleField(key)), place.different_models === true ? 'yes' : ''])
+/** 这一页上摆出来的每一栏。 */
+export function shownFields(
+  { def, spare }: Pick<FlowForm, 'def' | 'spare'>,
+  asked: Iterable<string>,
+): string[] {
+  const out = [...asked].map(modelField)
+  for (const place of shownPlaces(def)) {
+    const { who } = def.places[place] as FlowPlace
+    who.forEach((_, i) => {
+      out.push(seatField('who', place, i + 1))
+    })
+    for (let n = 1; n <= (spare.get(place) ?? 0); n++) out.push(seatField('backup', place, n))
+    if (who.length > 1) out.push(placeRuleField(place))
   }
-  for (const step of workSteps(stored))
-    if (othersOf(stored, step).length > 0)
-      out.push([wasField(stepRuleField(step.id)), step.other_model === undefined ? '' : 'yes'])
+  for (const step of workSteps(def))
+    if (othersOf(def, step).length > 0) out.push(stepRuleField(step.id))
   return out
 }
 
-/** 表单里的一组选择。 */
-function picked(form: FormValues, kind: SeatKind, place: string): string[] {
-  const got: string[] = []
-  for (let n = 1; n <= FLOW_SEATS_MAX; n++) {
-    const v = formValue(form, seatField(kind, place, n))
-    if (v === undefined) break
-    got.push(v.trim())
+const isField = (name: string) => /^(who|backup|differ|model)\./.test(name)
+const isTick = (name: string) => name.startsWith('differ.')
+const fieldsOf = (form: FormValues) =>
+  new Set((formValue(form, FIELDS) ?? '').split(',').filter((x) => x !== ''))
+
+/**
+ * 交上来的是不是这一页完整的一张：页面上的每一栏都在（勾选框没勾时浏览器不带，所以另有名单），该有的位置、候补和
+ * 规则都在名单里，也没有多出来的。不完整就整张不收，不当成没改，也不当成清空。
+ */
+export function isWhole(base: FlowDefinition, form: FormValues): boolean {
+  const fields = fieldsOf(form)
+  for (const name of form.keys()) if (isField(name) && !fields.has(name)) return false
+  for (const name of fields) if (!isTick(name) && !form.has(name)) return false
+  const { def } = withSteps(base, form, null)
+  const count = (kind: SeatKind, place: string) => {
+    let n = 0
+    while (fields.has(seatField(kind, place, n + 1))) n++
+    return n
   }
-  return got
+  const places = shownPlaces(def)
+  const need = new Set<string>()
+  for (const place of places) {
+    const [who, spare] = [count('who', place), count('backup', place)]
+    if (who === 0 || spare < (def.places[place]?.backup?.length ?? 0)) return false
+    for (let n = 1; n <= who; n++) need.add(seatField('who', place, n))
+    for (let n = 1; n <= spare; n++) need.add(seatField('backup', place, n))
+    if (who > 1) need.add(placeRuleField(place))
+  }
+  for (const step of workSteps(def))
+    if (othersOf(def, step).length > 0) need.add(stepRuleField(step.id))
+  return (
+    [...need].every((name) => fields.has(name)) &&
+    [...fields].every((name) => need.has(name) || name.startsWith('model.'))
+  )
 }
 
 const same = (a: readonly string[], b: readonly string[]) =>
@@ -269,13 +301,9 @@ function mergePeople(was: string[], now: string[], mine: string[]): string[] {
   return out
 }
 
-/**
- * 把表单里选的盖到 `base` 上，再做按钮说的那件事。`base` 是模板或现在存着的那一版。只盖他在这一页上改过的：
- * 每一项和 `was.` 比，没动过的、没给他看过的都照 `base`，所以旧页面存一次不会弄丢别处新加的。
- */
-export function readFlowForm(base: FlowDefinition, form: FormValues): FlowForm {
-  const action = formValue(form, 'do') ?? DO.save
-  const [verb = '', target = '', at] = action.split(':')
+/** 把表单里带着的加一步、去掉一步做到 `base` 上，再做按钮说的那一步。 */
+function withSteps(base: FlowDefinition, form: FormValues, action: string | null) {
+  const [verb, target = ''] = (action ?? '').split(':')
   const pressed = verb === 'drop-step' ? target : null
   let dropped = [...(form.get(DROPPED) ?? [])]
   let wantReview = form.has('with-review')
@@ -298,56 +326,153 @@ export function readFlowForm(base: FlowDefinition, form: FormValues): FlowForm {
   const review = def.steps.length > steps
   if (action === DO.addRead || wantRead) def = withRead(def)
   const read = def.steps.length > steps + (review ? 1 : 0)
-  const stored = structuredClone(def)
-  const name = formValue(form, 'name')
-  if (name !== undefined) def.name = name.trim()
-  const wasList = (kind: SeatKind, place: string) => {
-    const was = formValue(form, wasField(listField(kind, place)))
-    return was === undefined ? null : was.split(',')
-  }
-  /** 开关：他改过的照他的，不然照现在存着的。 */
-  const flip = (field: string, now: boolean) => {
-    const was = formValue(form, wasField(field))
-    const mine = form.has(field)
-    return was === undefined || mine === (was === 'yes') ? now : mine
+  // `withReview`、`withRead` 会沿用原来的对象，后面要改它，先复制。
+  return { def: structuredClone(def), added: { review, read }, dropped }
+}
+
+const setBackup = (place: FlowPlace, backup: string[]) => {
+  if (backup.length > 0) place.backup = backup
+  else delete place.backup
+}
+const setDiffer = (place: FlowPlace, on: boolean) => {
+  if (on) place.different_models = true
+  else delete place.different_models
+}
+const setOther = (step: FlowWorkStep, on: boolean) => {
+  const from = step.other_model ?? step.not_by
+  if (on && from !== undefined) step.other_model = from
+  else delete step.other_model
+}
+
+/** 表单上写的是什么就是什么：每一栏照填，按钮说的加减人也做掉。返回每个位置有几格候补。 */
+function fillIn(def: FlowDefinition, form: FormValues, action: string): Map<string, number> {
+  const [verb, target, at] = action.split(':')
+  const fields = fieldsOf(form)
+  const spare = spareOf(def)
+  const picked = (kind: SeatKind, place: string): string[] => {
+    const got: string[] = []
+    for (let n = 1; fields.has(seatField(kind, place, n)); n++)
+      got.push((formValue(form, seatField(kind, place, n)) ?? '').trim())
+    return got
   }
   for (const [key, place] of Object.entries(def.places)) {
-    const was = wasList('who', key)
-    const now = place.who
-    const chosen = picked(form, 'who', key)
-    const seen = was !== null && chosen.length > 0
-    place.who = seen ? chosen : [...now]
+    const who = picked('who', key)
+    if (who.length > 0) place.who = who
     if (target === key && verb === 'add' && canAdd(def, key)) place.who.push('')
     if (target === key && verb === 'drop' && canDrop(def, key)) place.who.splice(Number(at) - 1, 1)
-    if (seen) place.who = mergePeople(was, now, place.who)
-    const wasBackup = wasList('backup', key)
-    if (wasBackup !== null) {
-      const mine = picked(form, 'backup', key).filter((id) => id !== '')
-      const backup = mergePeople(wasBackup, place.backup ?? [], mine)
-      if (backup.length > 0) place.backup = backup
-      else delete place.backup
+    const backup = picked('backup', key)
+    if (backup.length > 0) {
+      spare.set(key, backup.length)
+      setBackup(
+        place,
+        backup.filter((id) => id !== ''),
+      )
     }
-    if (flip(placeRuleField(key), place.different_models === true)) place.different_models = true
-    else delete place.different_models
+    if (fields.has(placeRuleField(key))) setDiffer(place, form.has(placeRuleField(key)))
   }
+  for (const step of workSteps(def))
+    if (fields.has(stepRuleField(step.id))) setOther(step, form.has(stepRuleField(step.id)))
+  return spare
+}
+
+/** 去掉几份以后，"最少要到几份"不能比份数还多。 */
+function fitLeast(def: FlowDefinition): void {
   for (const step of workSteps(def)) {
-    if (step.not_by !== undefined) {
-      if (flip(stepRuleField(step.id), step.other_model !== undefined))
-        step.other_model = step.other_model ?? step.not_by
-      else delete step.other_model
-    }
-    // 去掉几份以后，"最少要到几份"不能比份数还多。
     const upstream = (step.after ?? []).reduce((n, id) => {
       const before = stepById(def, id)
       return n + (before === undefined || isOwnerStep(before) ? 0 : seatsAt(def, before))
     }, 0)
     if (step.at_least !== undefined) step.at_least = Math.max(1, Math.min(step.at_least, upstream))
   }
+}
+
+/** 他改过的照他的，没改过的照最新的。 */
+const newer = <T>(was: T, now: T, mine: T): T => (mine === was ? now : mine)
+
+/**
+ * 打开以后别处存过新的一版：`was` 是他看到的，`now` 是最新的，`mine` 是他填的。把他的改动做到 `now` 上，返回人不够的
+ * 位置还差几个；缺的摆成空格，不替他填。
+ */
+function mergeInto(now: FlowDefinition, was: FlowDefinition, mine: FlowDefinition) {
+  const gaps = new Map<string, number>()
+  for (const [key, place] of Object.entries(now.places)) {
+    const [old, his] = [was.places[key], mine.places[key]]
+    if (old === undefined || his === undefined) continue
+    const latest = place.who.length
+    place.who = mergePeople(old.who, place.who, his.who)
+    setBackup(place, mergePeople(old.backup ?? [], place.backup ?? [], his.backup ?? []))
+    setDiffer(
+      place,
+      newer(
+        old.different_models === true,
+        place.different_models === true,
+        his.different_models === true,
+      ),
+    )
+    const makes = stepsOfPlace(now, key)
+    const least = workSteps(now)
+      .filter((s) => s.after?.length === 1 && makes.some((m) => s.after?.includes(m.id)))
+      .map((s) => s.at_least ?? 1)
+    const need = Math.max(
+      makes.some((s) => s.separate) ? 2 : 1,
+      Math.min(Math.max(1, ...least), latest, his.who.length),
+    )
+    const gap = need - place.who.length
+    if (gap > 0) {
+      gaps.set(key, gap)
+      place.who.push(...Array.from({ length: gap }, () => ''))
+    }
+  }
+  for (const step of workSteps(now)) {
+    const [old, his] = [stepById(was, step.id), stepById(mine, step.id)]
+    if (old === undefined || his === undefined || isOwnerStep(old) || isOwnerStep(his)) continue
+    setOther(
+      step,
+      newer(
+        old.other_model !== undefined,
+        step.other_model !== undefined,
+        his.other_model !== undefined,
+      ),
+    )
+  }
+  return gaps
+}
+
+/**
+ * 交上来的表单。`base` 是模板或现在存着的那一版，表单就是照它摆的：上面写什么就是什么。`seen` 不是 null 时，表单是照
+ * 更早的一版摆的，把他改过的做到 `base` 上；重出的那张照 `base` 摆，再交上来就不用再合。
+ */
+export function readFlowForm(
+  base: FlowDefinition,
+  form: FormValues,
+  seen: FlowDefinition | null = null,
+): FlowForm {
+  const action = formValue(form, 'do') ?? DO.save
+  const { def, added, dropped } = withSteps(base, form, action)
+  let spare: Map<string, number>
+  let gaps = new Map<string, number>()
+  if (seen === null) spare = fillIn(def, form, action)
+  else {
+    const was = withSteps(seen, form, action).def
+    const mine = structuredClone(was)
+    const his = fillIn(mine, form, action)
+    gaps = mergeInto(def, was, mine)
+    const [now, merged] = [spareOf(base), spareOf(def)]
+    spare = new Map(
+      Object.keys(def.places).map((key) => [
+        key,
+        Math.max(...[his, now, merged].map((m) => m.get(key) ?? 0)),
+      ]),
+    )
+  }
+  const name = formValue(form, 'name')
+  if (name !== undefined) def.name = name.trim()
+  fitLeast(def)
   const models = new Map<string, string>()
   for (const [key, [value = '']] of form)
     if (key.startsWith('model.') && value.trim() !== '')
       models.set(key.slice('model.'.length), value.trim())
-  return { def, stored, models, added: { review, read }, dropped }
+  return { def, base, spare, models, added, dropped, gaps }
 }
 
 // ---------- 问题写在哪 ----------

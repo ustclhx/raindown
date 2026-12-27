@@ -465,6 +465,8 @@ export async function editPrincipal(
   id: string,
   input: PrincipalInput,
   evidence: RoleEvidence,
+  /** 只核能不能改，什么都不写：几个角色要一起改时先全部核过。 */
+  checkOnly = false,
 ): Promise<Result<{ before: Principal | null; after: Principal }>> {
   const dir = dirReady(home)
   if (!dir.ok) return dir
@@ -487,6 +489,7 @@ export async function editPrincipal(
     if (isDeepStrictEqual(result.before, result.after)) return ok(result)
     const rendered = renderChecked(id, prepared.data)
     if (!rendered.ok) return rendered
+    if (checkOnly) return ok(result)
     const text = rendered.data
     // 区分"要不要写文件"和"要不要提交"：工作区和 HEAD 都已是目标内容时什么都不做；
     // 目标等于 HEAD、工作区被手改过时写回文件，不提交（没有可提交的变化）。

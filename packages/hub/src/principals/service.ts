@@ -66,16 +66,19 @@ export interface PrincipalServiceDeps {
   onRemoved?: (id: string) => Promise<void>
 }
 
+/** 哪几个填不了：`now` 是别处已经登记的那个，没有就是写法不对，看 `message`。 */
+export type ModelsRefused = Record<string, { now?: string; message: string }>
+
 export interface PrincipalService {
   list(): Promise<Result<ListRolesData>>
   show(id: string): Promise<Result<ShowRoleData>>
   add(req: AddRoleRequest): Promise<Result<AddRoleData>>
   edit(id: string, req: EditRoleRequest): Promise<Result<EditRoleData>>
   /**
-   * 给还没填过模型的角色填上（add-flows D12，选人时当场填）。写之前现读角色文件：已经有了、和要填的不一样的，
-   * 不写，返回 `model_taken`，`details.model` 是现在登记的；一样的算填好了。
+   * 给还没填过模型的几个角色填上（add-flows D12，选人时当场填）。先现读每个角色文件全部核一遍，有一个填不了就一个都
+   * 不写，返回 `models_refused`（`ModelsRefused`）；已经登记成一样的算填好了。
    */
-  fillModel(id: string, model: string): Promise<Result<null>>
+  fillModels(models: Readonly<Record<string, string>>): Promise<Result<null>>
   remove(id: string): Promise<Result<RemoveRoleData>>
   /**
    * 签发一份角色凭据（D3）：角色记录唯一的产生途径。在写入队列里先现读角色文件、按 D2 的依据核对类别
@@ -365,18 +368,34 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
       })
     },
 
-    fillModel(id, model) {
+    fillModels(models) {
       return tokens.exclusive(async () => {
-        const current = await readPrincipal(home, id)
-        const now = current.state === 'ok' ? current.principal.model : undefined
-        if (now !== undefined)
-          return sameModel(now, model)
-            ? ok(null)
-            : fail('failure', 'model_taken', `${id} 的模型已经登记成 ${now} 了，没有改`, {
-                model: now,
-              })
-        const edited = await editPrincipal(home, id, { model }, evidence)
-        return edited.ok ? ok(null) : edited
+        const refused: ModelsRefused = {}
+        const todo: [string, string][] = []
+        for (const [id, model] of Object.entries(models)) {
+          const current = await readPrincipal(home, id)
+          const now = current.state === 'ok' ? current.principal.model : undefined
+          if (now !== undefined) {
+            if (!sameModel(now, model))
+              refused[id] = { now, message: `${id} 的模型已经登记成 ${now} 了` }
+            continue
+          }
+          const checked = await editPrincipal(home, id, { model }, evidence, true)
+          if (checked.ok) todo.push([id, model])
+          else {
+            const [first] =
+              (checked.error.details as { problems?: { message: string }[] } | undefined)
+                ?.problems ?? []
+            refused[id] = { message: first?.message ?? checked.error.message }
+          }
+        }
+        if (Object.keys(refused).length > 0)
+          return fail('failure', 'models_refused', '有模型填不了，一个都没有写', refused)
+        for (const [id, model] of todo) {
+          const edited = await editPrincipal(home, id, { model }, evidence)
+          if (!edited.ok) return edited
+        }
+        return ok(null)
       })
     },
 
@@ -508,7 +527,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
     ...service,
     add: (req) => notify(service.add(req)),
     edit: (id, req) => notify(service.edit(id, req)),
-    fillModel: (id, model) => notify(service.fillModel(id, model)),
+    fillModels: (models) => notify(service.fillModels(models)),
     remove: (id) => notify(service.remove(id)),
   }
 }

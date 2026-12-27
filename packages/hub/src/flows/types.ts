@@ -42,10 +42,14 @@ export interface FlowService {
    * 新建给 `seen_version: null`；改给看到的那一版。有问题就不存，一次列出全部。`def.id` 就是文件名，不能改名。
    */
   save(workspace: string, def: unknown, seen_version: string | null): Promise<Result<FlowView>>
-  /** 没存之前先核一遍，给选人页用；不写任何东西。写法不对也从 `problems` 给。 */
+  /**
+   * 没存之前先核一遍，给选人页用；不写任何东西。写法不对也从 `problems` 给。`models` 是假定几个还没填的人填了什么：
+   * 先核过能存，才真的写进角色文件；已经登记了的不看它。
+   */
   check(
     workspace: string,
     def: unknown,
+    models?: Readonly<Record<string, string>>,
   ): Promise<Result<{ problems: FlowProblem[]; seats: number }>>
   /** 只影响之后的运行，正在跑的照原来的走完。 */
   remove(workspace: string, id: string, seen_version: string): Promise<Result<null>>

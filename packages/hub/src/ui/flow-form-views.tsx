@@ -45,6 +45,7 @@ import {
   DROPPED,
   type Droppable,
   droppable,
+  FIELDS,
   type FlowForm,
   type FlowFormProblems,
   lacking,
@@ -53,12 +54,13 @@ import {
   placeRuleField,
   readAddable,
   reviewable,
+  SEEN_DEF,
   type SeatKind,
   seatField,
+  shownFields,
   shownPlaces,
   stepRuleField,
   stepsOfPlace,
-  wasFields,
   workSteps,
 } from './flow-form.ts'
 import { fieldText, flowHref, flowNewHref, headline, RUN_BADGE, runHref } from './flow-words.ts'
@@ -216,7 +218,8 @@ const stepLine = (t: FlowTemplate, s: FlowWorkStep): string => {
 
 // ---------- 选人 ----------
 
-export interface FlowFormModel extends Pick<FlowForm, 'def' | 'stored' | 'added' | 'dropped'> {
+export interface FlowFormModel
+  extends Pick<FlowForm, 'def' | 'base' | 'spare' | 'added' | 'dropped' | 'gaps'> {
   people: FlowPeople
   problems: FlowFormProblems
   /** 位置给人看的叫法；没有的写它要做的事。 */
@@ -364,7 +367,7 @@ const seatsShort = (n: number) => `还缺 ${n} 个能选的 bot`
 
 /** 选人表单里面的内容；外面的 `form` 和保存按钮由各页放。 */
 const FlowFields: FC<{ model: FlowFormModel }> = ({ model }) => {
-  const { def, stored, people, problems, added, dropped } = model
+  const { def, base, spare, people, problems, added, dropped, gaps } = model
   const short = lacking(def, people)
   const blocked = people.people.filter((p) => p.blocked !== null)
   const review = reviewable(def)
@@ -376,9 +379,12 @@ const FlowFields: FC<{ model: FlowFormModel }> = ({ model }) => {
       <Button name="do" value={DO.save} className="hidden">
         保存
       </Button>
-      {wasFields(model).map(([name, value]) => (
-        <input key={name} type="hidden" name={name} value={value} />
-      ))}
+      <input type="hidden" name={SEEN_DEF} value={JSON.stringify(base)} />
+      <input
+        type="hidden"
+        name={FIELDS}
+        value={shownFields(model, problems.askModel.keys()).join()}
+      />
       {dropped.map((id) => (
         <input key={id} type="hidden" name={DROPPED} value={id} />
       ))}
@@ -413,13 +419,12 @@ const FlowFields: FC<{ model: FlowFormModel }> = ({ model }) => {
       ) : null}
       {shownPlaces(def).map((place) => {
         const { who, backup = [] } = def.places[place] ?? { who: [] }
-        // 选了"不要候补"、还没存的，那一格还在，好让他改回来。
-        const spare = stored.places[place]?.backup ?? []
         const goals = stepsOfPlace(def, place)
           .map((s) => s.goal)
           .join('；')
         const label = placeLabel(model, place)
         const missing = short.get(place)
+        const gap = gaps.get(place)
         return (
           <Card key={place}>
             <CardHeader title={label} {...(goals === label ? {} : { description: goals })} />
@@ -427,10 +432,15 @@ const FlowFields: FC<{ model: FlowFormModel }> = ({ model }) => {
               {missing === undefined ? null : (
                 <p className="text-waiting-text">{seatsShort(missing)}</p>
               )}
+              {gap === undefined ? null : (
+                <p className="text-waiting-text">
+                  你和别处都去掉过人，合起来还差 {gap} 个，请在空着的格子里选。
+                </p>
+              )}
               {who.map((now, i) => (
                 <Seat key={i} model={model} kind="who" place={place} n={i + 1} now={now} />
               ))}
-              {Array.from({ length: Math.max(spare.length, backup.length) }, (_, i) => (
+              {Array.from({ length: spare.get(place) ?? 0 }, (_, i) => (
                 <Seat
                   key={i}
                   model={model}

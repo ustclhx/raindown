@@ -1,10 +1,13 @@
 import { afterEach, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { type FlowDefinition, type FlowStep, ok, readPrincipal } from '@raindown/core'
 // @ts-expect-error 这个包没有类型
 import { JSDOM } from 'jsdom'
 import type { FlowView } from '../src/flows/types.ts'
 import { DO } from '../src/ui/flow-form.ts'
 import { createFlowFake, FLOW_FAKE } from './flow-fake.ts'
+import { type Filled, shown } from './flow-form-dom.ts'
 import { flowDeps, flowProjects, plainFlow, TWO_TURNS } from './flow-pages.ts'
 import { type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { visibleText } from './web-wording.ts'
@@ -37,21 +40,6 @@ const PLAIN = `${APP}/flows/one-draft`
 const READY = `${APP}/flows/${FLOW_FAKE.flows.ready}`
 const ASK = '给首页写三种改版的思路，各说清楚代价。'
 
-/** 这一页上那张表单此刻会交上去的全部内容。 */
-type Filled = Record<string, string | string[]>
-function shown(html: string, form: string): Filled {
-  const { window } = new JSDOM(html)
-  windows.push(window)
-  const found = window.document.querySelector(`form[data-form="${form}"]`)
-  if (found === null) throw new Error(`页面上没有 ${form} 这张表单`)
-  const data = new window.FormData(found)
-  return Object.fromEntries(
-    [...new Set<string>(data.keys())].map((k) => {
-      const all: string[] = data.getAll(k)
-      return [k, all.length > 1 ? all : (all[0] ?? '')]
-    }),
-  )
-}
 const saveOf = (html: string, over: Filled = {}, form = 'flow-edit') => ({
   ...shown(html, form),
   ...over,
@@ -131,26 +119,78 @@ test('旧页面上看过的规则别处才勾上：他没动过就照新的；�
   expect(def.places.writer?.different_models).toBeUndefined()
 })
 
-test('别处加了一个人、减了一个人、换了一个人：和他改的合在一起', async () => {
-  const cases: [string[], Record<string, string>, string[]][] = [
-    [['aa', 'bb', 'cc', 'demo-bot'], { 'who.writer.2': 'dd' }, ['aa', 'dd', 'cc', 'demo-bot']],
-    [['aa', 'bb'], { 'who.writer.1': 'demo-bot' }, ['demo-bot', 'bb']],
-    [['aa', 'bb', 'dd'], { 'who.writer.1': 'demo-bot' }, ['demo-bot', 'bb', 'dd']],
-    [['aa', 'bb', 'dd'], { 'who.writer.3': 'demo-bot' }, ['aa', 'bb', 'demo-bot']],
-  ]
-  for (const [now, mine, want] of cases) {
-    const e = await setup()
-    await elsewhere(e, 'three-drafts', (def) => {
-      def.places.writer = { who: ['aa', 'bb', 'cc'] }
-      def.places.lead = { who: ['aa'] }
-    })
-    const { html } = await e.u.get(READY)
-    await elsewhere(e, 'three-drafts', (def) => {
-      def.places.writer = { who: now }
-    })
-    await saveTwice(e, READY, saveOf(html, mine))
-    expect((await read(e, 'three-drafts')).def.places.writer?.who).toEqual(want)
+test.each<[string, string[], Record<string, string>, string[]]>([
+  [
+    '加了一个',
+    ['aa', 'bb', 'cc', 'demo-bot'],
+    { 'who.writer.2': 'dd' },
+    ['aa', 'dd', 'cc', 'demo-bot'],
+  ],
+  ['减了一个', ['aa', 'bb'], { 'who.writer.1': 'demo-bot' }, ['demo-bot', 'bb']],
+  ['换了他没动的', ['aa', 'bb', 'dd'], { 'who.writer.1': 'demo-bot' }, ['demo-bot', 'bb', 'dd']],
+  ['换了他也动过的', ['aa', 'bb', 'dd'], { 'who.writer.3': 'demo-bot' }, ['aa', 'bb', 'demo-bot']],
+])('别处%s人：和他改的合在一起', async (_, now, mine, want) => {
+  const e = await setup()
+  await elsewhere(e, 'three-drafts', (def) => {
+    def.places.writer = { who: ['aa', 'bb', 'cc'] }
+    def.places.lead = { who: ['aa'] }
+  })
+  const { html } = await e.u.get(READY)
+  await elsewhere(e, 'three-drafts', (def) => {
+    def.places.writer = { who: now }
+  })
+  await saveTwice(e, READY, saveOf(html, mine))
+  expect((await read(e, 'three-drafts')).def.places.writer?.who).toEqual(want)
+})
+
+test('别处去掉了候补，他换了一个：重出的页面上选着他的，照它再存就是他的', async () => {
+  const e = await setup()
+  await elsewhere(e, 'three-drafts', (def) => {
+    def.places.lead = { who: ['demo-bot'], backup: ['aa'] }
+  })
+  const { html } = await e.u.get(READY)
+  await elsewhere(e, 'three-drafts', (def) => {
+    def.places.lead = { who: ['demo-bot'] }
+  })
+  const late = await saveTwice(e, READY, saveOf(html, { 'backup.lead.1': 'cc' }))
+  expect(shown(late.html, 'flow-edit')['backup.lead.1']).toBe('cc')
+  expect((await read(e, 'three-drafts')).def.places.lead).toEqual({
+    who: ['demo-bot'],
+    backup: ['cc'],
+  })
+})
+
+test('两个人各去掉两位，合起来没人了：空着的格子看得见，写明还差几个，不替他填', async () => {
+  const e = await setup()
+  await elsewhere(e, 'three-drafts', (def) => {
+    def.places.writer = { who: ['aa', 'bb', 'cc', 'dd'] }
+  })
+  let { html } = await e.u.get(READY)
+  for (let i = 0; i < 2; i++) {
+    const less = await e.u.post(READY, { ...saveOf(html), do: DO.drop('writer', 1) })
+    expect(less.status).toBe(200)
+    html = less.html
   }
+  await elsewhere(e, 'three-drafts', (def) => {
+    def.places.writer = { who: ['aa', 'bb'] }
+  })
+  const late = await e.u.post(READY, saveOf(html))
+  expect(late.status).toBe(409)
+  expect(visibleText(late.html)).toContain(
+    '你和别处都去掉过人，合起来还差 2 个，请在空着的格子里选。',
+  )
+  const page = shown(late.html, 'flow-edit')
+  expect([page['who.writer.1'], page['who.writer.2']]).toEqual(['', ''])
+  const { version } = await read(e, 'three-drafts')
+  const bare = await e.u.post(READY, saveOf(late.html))
+  expect([bare.status, (await read(e, 'three-drafts')).version]).toEqual([422, version])
+  expect(visibleText(bare.html)).toContain('还没选人')
+  const done = await e.u.post(
+    READY,
+    saveOf(bare.html, { 'who.writer.1': 'cc', 'who.writer.2': 'aa' }),
+  )
+  expect(done.status).toBe(303)
+  expect((await read(e, 'three-drafts')).def.places.writer?.who).toEqual(['cc', 'aa'])
 })
 
 test('选了“不要候补”再加一个人：存下来还是不要候补', async () => {
@@ -218,26 +258,33 @@ test('补模型：只收正在请他补的那个人，别的一概不写', async
   }
 })
 
-test('给角色填模型：空着才写，已经登记了别的就不动文件，说出现在是什么', async () => {
+test('给角色填模型：空着才写；有一个填不了，几个角色文件都逐字节不变', async () => {
   const { u } = await setup()
   const { principals } = u
   if (!principals) throw new Error('没有角色服务')
-  const now = async () => {
-    const r = await readPrincipal(u.home, 'bot')
-    return r.state === 'ok' ? r.principal.model : r.state
-  }
+  const files = () =>
+    ['bot', 'bot2'].map((id) =>
+      readFileSync(join(u.home, 'config/principals', `${id}.yaml`), 'utf8'),
+    )
+  const before = files()
+  const long = await principals.fillModels({ bot: 'model-a', bot2: '长'.repeat(61) })
+  const gone = await principals.fillModels({ bot: 'model-a', nobody: 'model-a' })
+  expect([long.ok, gone.ok]).toEqual([false, false])
+  expect(files()).toEqual(before)
   // 两处同时填：只有一处写得进去。
-  const both = await Promise.all(['model-a', 'model-b'].map((m) => principals.fillModel('bot', m)))
+  const both = await Promise.all(
+    ['model-a', 'model-b'].map((bot) => principals.fillModels({ bot })),
+  )
   expect(both.map((r) => r.ok)).toEqual([true, false])
-  expect(await now()).toBe('model-a')
   const [, late] = both
-  expect(late?.ok ? null : [late?.error.code, late?.error.details]).toEqual([
-    'model_taken',
-    { model: 'model-a' },
-  ])
-  expect((await principals.fillModel('bot', ' Model-A ')).ok).toBe(true)
-  expect(await now()).toBe('model-a')
-  expect((await principals.fillModel('nobody', 'model-a')).ok).toBe(false)
+  expect(late?.ok ? null : late?.error).toMatchObject({
+    code: 'models_refused',
+    details: { bot: { now: 'model-a' } },
+  })
+  const filled = files()
+  expect((await principals.fillModels({ bot: ' Model-A ' })).ok).toBe(true)
+  expect((await principals.fillModels({ bot2: 'model-c', bot: 'model-b' })).ok).toBe(false)
+  expect(files()).toEqual(filled)
 })
 
 test('没接上工作流时，角色修改里带“用的模型”和不认识的项一样拒绝，文件不变', async () => {
@@ -352,6 +399,31 @@ test('同一张新建表单交两次：回到已经建好的那个；中间加�
   expect([late.status, await count()]).toEqual([409, before + 1])
   expect(late.html).toContain(`href="${one.location?.replace('?saved=1', '')}"`)
   expect(shown(late.html, 'flow-new')['who.lead.1']).toBe('cc')
+})
+
+test('新建过一个再返回去换人、补模型：他确认另建之前，角色的模型不写', async () => {
+  const e = await setup()
+  const url = `${APP}/new-flow?template=make-and-check`
+  const { html } = await e.u.get(url)
+  const first = saveOf(html, { 'who.maker.1': 'aa', 'who.checker.1': 'bb' }, 'flow-new')
+  const pair = (await e.u.post(url, first)).location?.match(/flows\/([^?]+)/)?.[1] ?? ''
+  const model = async () => {
+    const r = await e.service.people(WS)
+    return r.ok ? r.data.people.find((p) => p.id === 'dd')?.model : undefined
+  }
+  const other = await e.u.post(url, { ...first, 'who.checker.1': 'dd' })
+  expect([other.status, await model()]).toEqual([409, null])
+  const again = await e.u.post(url, saveOf(other.html, {}, 'flow-new'))
+  expect([again.status, await model()]).toEqual([422, null])
+  const filled = saveOf(again.html, { 'model.dd': 'second-model' }, 'flow-new')
+  // 这个标识在他填的时候又被别处用掉。
+  const id = String(shown(again.html, 'flow-new').id)
+  const { def } = await read(e, pair)
+  expect((await e.service.save(WS, { ...def, id }, null)).ok).toBe(true)
+  const late = await e.u.post(url, filled)
+  expect([late.status, await model()]).toEqual([409, null])
+  expect((await e.u.post(url, saveOf(late.html, {}, 'flow-new'))).status).toBe(303)
+  expect(await model()).toBe('second-model')
 })
 
 test('标识叫 new 的工作流点得开，也存得了、删得了', async () => {
