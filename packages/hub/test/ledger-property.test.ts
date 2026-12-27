@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   BLOCKED_REASONS,
+  canSeeTask,
   ok,
   subjectKey,
   type TaskStatus,
@@ -31,7 +32,7 @@ import {
  */
 
 const SEEDS = 520
-const STEPS = 60
+const STEPS = 72
 
 function mulberry32(seed: number) {
   let a = seed >>> 0
@@ -85,7 +86,22 @@ async function runSeed(seed: number) {
     assignee?: string
     /** 没要求亲自看、约定只查必填：交齐就自动完成（add-auto-accept）。 */
     plain?: boolean
+    /** 工作流里的位置（add-task-sharing-rules D6）；重做、换人、新建都在 `flowMove` 里走。 */
+    place?: FlowPlace
   }[] = []
+  /** 工作流的一个位置：建过的任务（新的在后）和用过的最大轮次，不从账本读，拿来和账本的核对互证。 */
+  type FlowPlace = { run_id: string; step: string; seat: number; ids: string[]; round: number }
+  const places: FlowPlace[] = [
+    ['a', 1],
+    ['a', 2],
+    ['b', 1],
+  ].map(([step, seat]) => ({
+    run_id: `r-${seed.toString(16).padStart(16, '0')}`,
+    step: step as string,
+    seat: seat as number,
+    ids: [],
+    round: 0,
+  }))
   /** 试单主任务 → 这一轮的状态（add-role-claims D13）。 */
   const trials = new Map<
     string,
@@ -366,14 +382,163 @@ async function runSeed(seed: number) {
     ])
   }
 
+  /** 不合规的写法：被拒，账本一条不多。 */
+  const refuse = (label: string, event: EventInput, actor: string) => {
+    const before = store.seq()
+    const r = store.append(event, { actor })
+    if (r.ok) throw new Error(`seed ${seed}：${label} 应当被拒`)
+    expect(store.seq()).toBe(before)
+    hit(label)
+  }
+  const sourced = (id: string, assignee: string, basis: object, extra: object = {}) =>
+    ({
+      type: 'task.created',
+      task_id: id,
+      workspace: 'ws/a',
+      payload: {
+        contract: deliveryContractOf({ workspace: 'ws/a', assignee, owner_sign_off: false }),
+        deliverable: pinnedPlain,
+        knowledge: UNAVAILABLE_KNOWLEDGE,
+        basis,
+        ...extra,
+      },
+    }) as EventInput
+  const flowTask = (at: FlowPlace, id: string, round: number, assignee: string) =>
+    sourced(
+      id,
+      assignee,
+      {
+        kind: 'flow',
+        run_id: at.run_id,
+        step: at.step,
+        seat: at.seat,
+        round,
+        inputs: [],
+        missing: [],
+      },
+      chance(0.6) ? { wake_plan: wakePlan(assignee) } : {},
+    )
+  /** 一个位置往下走一步（add-task-sharing-rules D6），顺带写几条不合规的。 */
+  const flowMove = (at: FlowPlace) => {
+    const latest = at.ids.at(-1)
+    const t = tasks.find((x) => x.id === latest)
+    const status = latest === undefined ? null : statusOf(latest)
+    const requeue = (id: string, payload: object) =>
+      ({ type: 'task.requeued', task_id: id, workspace: 'ws/a', payload }) as EventInput
+    const rework = (id: string, round: number) =>
+      requeue(id, { reason: 'flow_rework', assignee: 'dev', round, inputs: [], missing: [] })
+    // 用过的轮次不管重做还是新建都不能再用；跳一轮也不行；上一张没结束不能新建。
+    const probe = `t-${seed}-x${tasks.length}`
+    if (at.round > 0) refuse('flow.rejected(轮次用过)', flowTask(at, probe, at.round, 'dev'), 'hub')
+    refuse('flow.rejected(跳了一轮)', flowTask(at, probe, at.round + 2, 'dev'), 'hub')
+    if (status !== null && status !== 'cancelled' && status !== 'failed')
+      refuse('flow.rejected(上一张没结束)', flowTask(at, probe, at.round + 1, 'dev'), 'hub')
+    const old = at.ids.at(-2)
+    if (old !== undefined && statusOf(old) === 'failed') {
+      const backup = requeue(old, { reason: 'flow_backup', assignee: 'spare' })
+      refuse('flow.rejected(不是最新的一张)', backup, 'hub')
+    }
+    if (status === 'done' && latest !== undefined && t !== undefined) {
+      refuse('flow.rejected(重做轮次没变)', rework(latest, at.round), 'hub')
+      const assignee = pick(ROLES)
+      const event = rework(latest, at.round + 1)
+      const plan = chance(0.6) ? { wake_plan: wakePlan(assignee) } : {}
+      write('task.requeued(flow_rework)', [
+        { ...event, payload: { ...(event.payload as object), assignee, ...plan } } as EventInput,
+      ])
+      at.round++
+      t.assignee = assignee
+      return
+    }
+    if (status === 'failed' && latest !== undefined && t !== undefined && chance(0.5)) {
+      const last = store.taskClaims(latest).at(-1)?.claimant.slice('role:'.length)
+      const assignee = ROLES.find((r) => r !== last) as string
+      refuse(
+        'flow.rejected(换成原来的)',
+        requeue(latest, { reason: 'flow_backup', assignee: last }),
+        'hub',
+      )
+      write('task.requeued(flow_backup)', [
+        requeue(latest, {
+          reason: 'flow_backup',
+          assignee,
+          ...(chance(0.6) ? { wake_plan: wakePlan(assignee) } : {}),
+        }),
+      ])
+      t.assignee = assignee
+      return
+    }
+    if (status === null || status === 'cancelled' || status === 'failed') {
+      const id = `t-${seed}-${tasks.length}`
+      const assignee = pick(ROLES)
+      write(`task.created(flow${status === null ? '' : `,${status} 之后`})`, [
+        flowTask(at, id, at.round + 1, assignee),
+      ])
+      at.round++
+      at.ids.push(id)
+      tasks.push({ id, ws: 'ws/a', assignee, plain: true, place: at })
+      return
+    }
+    // 上游要重做：没做完的由中枢停掉。
+    if (latest !== undefined && chance(0.3))
+      write('task.cancelled(flow)', [
+        { type: 'task.cancelled', task_id: latest, workspace: 'ws/a', payload: {} },
+      ])
+  }
+  const basisStep = () => {
+    if (chance(0.6)) return flowMove(pick(places))
+    const id = `t-${seed}-${tasks.length}`
+    const kind = pick(['self', 'entry', 'owner', 'relayed'] as const)
+    const assignee = pick(ROLES)
+    const other = ROLES.find((r) => r !== assignee) as string
+    const writer = { self: `role:${assignee}`, entry: `role:${other}`, owner: 'user' }
+    const actor = kind === 'relayed' ? 'role:demo-bot' : writer[kind]
+    const basis =
+      kind === 'relayed'
+        ? { kind: 'relayed', entry: 'demo-bot' }
+        : { kind: 'chat', chat_id: `h-${'0'.repeat(16)}`, msgs: [tasks.length + 1], via: kind }
+    const taken = kind === 'self' && chance(0.5)
+    const extra = {
+      ...(kind !== 'relayed' && chance(0.3) ? { readonly: true } : {}),
+      ...(!taken && chance(0.6) ? { wake_plan: wakePlan(assignee) } : {}),
+    }
+    write(
+      `task.created(${kind}${taken ? '+claimed' : ''})`,
+      [
+        sourced(id, assignee, basis, extra),
+        ...(taken
+          ? [
+              {
+                type: 'task.claimed',
+                task_id: id,
+                workspace: 'ws/a',
+                payload: {
+                  claim_id: claimIdOf(++claimCounter),
+                  claimant: actor,
+                  credential: automatedCred(assignee, ++credCounter),
+                  due_at: dueSoon(),
+                },
+              } as EventInput,
+            ]
+          : []),
+      ],
+      actor,
+    )
+    tasks.push({ id, ws: 'ws/a', assignee, plain: true })
+  }
+
   try {
     for (let step = 0; step < STEPS; step++) {
+      if (chance(0.15)) {
+        basisStep()
+        continue
+      }
       if (tasks.length > 0 && chance(0.06)) {
         monitorStep()
         continue
       }
       const roll = rnd()
-      if (tasks.length > 0 && roll < 0.015) {
+      if (tasks.length > 0 && roll < 0.03) {
         // 试单（D13）：同一批先主任务、后诱饵，由使用者建；重跑时开新的一轮。
         const run = `tr-${(seed * 1000 + ++runCounter).toString(16).padStart(12, '0')}`
         const mainId = `t-${seed}-${tasks.length}`
@@ -595,6 +760,10 @@ async function runSeed(seed: number) {
       const base = { task_id: t.id, workspace: t.ws }
       const s = statusOf(t.id)
       const task = store.getTask(t.id)
+      if (t.place && ['done', 'failed', 'cancelled'].includes(s)) {
+        flowMove(t.place)
+        continue
+      }
 
       if (t.trial === 'decoy') {
         // 负样本：诱饵只随主任务结束，不能普通取消。
@@ -811,7 +980,15 @@ async function runSeed(seed: number) {
           'user',
         )
       }
-      const anyHandoff = () => handoff(pick(['takeover', 'reassign', 'release'] as const))
+      // 工作流的任务只能由角色领，本人接管不了。
+      const anyHandoff = () =>
+        handoff(
+          pick(
+            t.place
+              ? (['reassign', 'release'] as const)
+              : (['takeover', 'reassign', 'release'] as const),
+          ),
+        )
       // 提问或卡住之后持有人没等回答就接着上报（add-platform-signoff D1）：同批先写恢复。
       const resuming = s === 'blocked' && task?.blocked?.reason !== 'claim_expired' && chance(0.3)
       const writeHeld = (kind: string, events: EventInput[], actors: string[]) =>
@@ -851,8 +1028,9 @@ async function runSeed(seed: number) {
       // 到了截止时间就只能先记到期（走 `expire`）；卡住的同批先恢复，截止会顺延。
       const due =
         claim?.due_at != null &&
-        claim.paused_at === null &&
-        now.peek() + 5000 >= Date.parse(claim.due_at)
+        // 卡住之前就过了截止的，恢复后也还是过了。
+        (claim.paused_at === null ? now.peek() + 5000 : Date.parse(claim.paused_at)) >=
+          Date.parse(claim.due_at)
       const round = s === 'running' ? store.taskRound(t.id) : null
       if (round) {
         // 等它来取：到时限提醒一次，之后（或之前）来取走，或用旧编号接着报（走下面的分支）。
@@ -946,7 +1124,7 @@ async function runSeed(seed: number) {
             }
           }
           // 本人领取，或某个角色用自己的凭据领取（带截止时间）。
-          const role = chance(0.5) ? pick(ROLES) : null
+          const role = t.place || chance(0.5) ? pick(ROLES) : null
           const kind = chance(0.5) ? 'human' : 'automated'
           write(
             role ? 'task.claimed(role)' : 'task.claimed',
@@ -1257,6 +1435,19 @@ async function runSeed(seed: number) {
         claim_minutes: 60,
       }),
     })
+    // 每张任务对每个角色：列表和按编号的判定要一致，重建前后也一样（add-task-sharing-rules D4）。
+    const sights = () =>
+      [...ROLES, 'spare'].map((id) => {
+        const who = { id, workspaces: [...WORKSPACES] }
+        const listed = store.listTasks({ role: who, limit: -1 }).map((x) => x.id)
+        const seen = tasks.filter((x) => {
+          const found = store.roleTaskLookup(x.id)
+          return found !== null && canSeeTask(who, found.task)
+        })
+        expect(listed.sort()).toEqual(seen.map((x) => x.id).sort())
+        return listed
+      })
+    const sightsBefore = sights()
     const queues = () =>
       [...ROLES, TRIAL_ROLE].map((r) => [r, queue.slots(r), queue.waiting(r), queue.held(r)])
     const queuesBefore = queues()
@@ -1270,6 +1461,7 @@ async function runSeed(seed: number) {
       expect(store.seq()).toBe(seq + i)
       expect(store.snapshot()).toEqual(incremental)
       expect(queues()).toEqual(queuesBefore)
+      expect(sights()).toEqual(sightsBefore)
     }
     return incremental.tasks.length
   } finally {
@@ -1280,7 +1472,13 @@ async function runSeed(seed: number) {
 describe('性质：增量投影 == 重建投影', () => {
   test(`${SEEDS} 组随机合法事件序列`, async () => {
     let totalTasks = 0
-    for (let seed = 1; seed <= SEEDS; seed++) totalTasks += await runSeed(seed)
+    for (let seed = 1; seed <= SEEDS; seed++)
+      totalTasks += await runSeed(seed).catch((err: Error) => {
+        // 断言失败也带上种子，照着能重放。
+        throw err.message.startsWith('seed ')
+          ? err
+          : new Error(`seed ${seed}：${err.message}`, { cause: err })
+      })
     expect(totalTasks).toBeGreaterThan(SEEDS)
     // 覆盖：每一类事件都要真的出现过
     const kinds = [
@@ -1357,6 +1555,23 @@ describe('性质：增量投影 == 重建投影', () => {
       'suggestion.rejected',
       'automation.fired',
       'report.daily',
+      'task.created(self)',
+      'task.created(self+claimed)',
+      'task.created(entry)',
+      'task.created(owner)',
+      'task.created(relayed)',
+      'task.created(flow)',
+      'task.created(flow,cancelled 之后)',
+      'task.created(flow,failed 之后)',
+      'task.requeued(flow_rework)',
+      'task.requeued(flow_backup)',
+      'task.cancelled(flow)',
+      'flow.rejected(轮次用过)',
+      'flow.rejected(跳了一轮)',
+      'flow.rejected(上一张没结束)',
+      'flow.rejected(不是最新的一张)',
+      'flow.rejected(重做轮次没变)',
+      'flow.rejected(换成原来的)',
     ]
     expect(kinds.filter((k) => (coverage.get(k) ?? 0) === 0)).toEqual([])
   }, 120_000)

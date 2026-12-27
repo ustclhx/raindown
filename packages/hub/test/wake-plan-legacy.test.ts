@@ -97,6 +97,8 @@ test('升级前的账本：新代码打开并重建两次，投影与升级前�
       automation_group: null,
       external: null,
       evidence: null,
+      basis_kind: null,
+      flow_run: null,
     },
     inbox_items: { provenance_json: null },
   }

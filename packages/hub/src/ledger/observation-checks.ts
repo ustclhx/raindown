@@ -235,11 +235,13 @@ export function createObservationChecks(q: {
   function createdProblem(draft: TaskCreatedDraft, bound: number): Result<never> | null {
     const p = draft.payload
     const actor = draft.actor
-    if (p.readonly !== undefined && actor !== 'hub' && actor !== USER_ACTOR) {
+    // 对话来源的只读和外部标记由中枢填，写入者却是角色或本人（add-task-sharing-rules D9）。
+    const fromChat = p.basis?.kind === 'chat'
+    if (p.readonly !== undefined && actor !== 'hub' && actor !== USER_ACTOR && !fromChat) {
       return actorMismatch('只读任务', actor, 'hub 或使用者本人')
     }
     for (const field of ['automation', 'review_of', 'provenance'] as const) {
-      if (p[field] !== undefined && actor !== 'hub') {
+      if (p[field] !== undefined && actor !== 'hub' && !(field === 'provenance' && fromChat)) {
         return actorMismatch(`task.created 的 ${field}`, actor, 'hub')
       }
     }

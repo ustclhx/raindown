@@ -10,6 +10,7 @@ import type {
   PinnedDeliverable,
   SheetProblem,
 } from '../deliverables/types.ts'
+import { basisRules, type TaskBasis } from '../ledger/basis.ts'
 import { actor, timestamp } from '../ledger/common.ts'
 import type {
   CheckResult,
@@ -22,6 +23,8 @@ import { eventPayloads } from '../ledger/events.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
 import { deliveryContractShape, replyId, replyKind } from '../ledger/task.ts'
 import type { ReportQuestion } from '../ledger/worker-report.ts'
+import { USER_ACTOR } from '../write/policy.ts'
+import { roleActor } from './types.ts'
 
 /**
  * 角色看到的事件（add-role-claims D6）：任务说明的历史与 `section=history` 共用。
@@ -437,6 +440,22 @@ function payloadFor(
 /** 这张任务里由接手得来的领取编号（add-bot-connect D11）。`events` 是它的全部事件。 */
 export const reclaimedClaimIds = (events: readonly TaskEventOut[]): ReadonlySet<string> =>
   new Set(events.flatMap((e) => (e.type === 'task.reclaimed' ? [e.payload.claim_id] : [])))
+
+/**
+ * 来源要求换人后看不到前一个人的时（add-task-sharing-rules D4），去掉别的角色写的：提问、结果单、失败原因都在内，
+ * 只留它自己、使用者和中枢写的。`events` 是这张任务的全部事件；没有这项要求的原样返回。
+ */
+export function ownPastOnly<T extends { type: string; actor: string; payload: unknown }>(
+  events: readonly T[],
+  roleId: string,
+): readonly T[] {
+  const created = events.find((e) => e.type === 'task.created')?.payload as
+    | { basis?: TaskBasis }
+    | undefined
+  if (basisRules(created?.basis?.kind ?? null).past === 'all') return events
+  const keep: readonly string[] = [roleActor(roleId), USER_ACTOR, 'hub']
+  return events.filter((e) => keep.includes(e.actor))
+}
 
 /**
  * 一张任务的全部事件 → 角色看到的历史，次序不变。角色读历史只走这里：接手得来的领取编号要看过全部事件

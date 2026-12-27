@@ -53,13 +53,13 @@
 
 改：`hub/src/ledger/{schema,apply,store,observation-checks,tasks}.ts`、`core/src/principals/{visibility,role-events}.ts`、`hub/test/role-visibility-guard.test.ts`、属性测试的生成器。
 
-- [ ] 2.1 投影加两列；重建后相同。
-- [ ] 2.2 `basis` 的校验：互斥、写入者、轮次恰好接着最大的、只能接在最新一张后面、两种新原因的前后状态和写入者、中枢取消工作流的任务、工作流的领取人是角色；对话来源放开 `readonly` 和 `provenance`。
-- [ ] 2.3 叫醒计划的校验按 D7 放宽。
-- [ ] 2.4 `canSeeTask`、列表查询、经验（截取之前）按 D4 改；历史按 `past` 过滤；守卫测试加上来源和最近领取人两个维度，另加"读任务的地方"清单。
-- [ ] 2.5 属性测试的随机事件里加上三种来源、重做、换人、取消后新建。
-- [ ] 2.6 打开来源：校验和可见范围都好了以后，从 `hub/src/ledger/unopened.ts` 的 `UNOPENED` 删掉对应的行，写入、重放、打开账本三处一起放开。`hub/test/ledger-basis.test.ts` 里读来源的正例随之自动启用，`UNSUPPORTED` 里同样删掉这几行。`hub/test/wake-plan-legacy.test.ts` 的 `added` 期望值可以多出 `basis_kind`、`flow_run` 两列，这个文件只许改这一处。
-- [ ] 2.7 读任务时，没有来源的不再查建单事件、最近重做和最近领取人：按 `basis_kind` 用条件表达式跳过，只有工作流的查重做；权限查询直接读 `basis_kind`。
+- [x] 2.1 投影加两列；重建后相同。
+- [x] 2.2 `basis` 的校验：互斥、写入者、轮次恰好接着最大的、只能接在最新一张后面、两种新原因的前后状态和写入者、中枢取消工作流的任务、工作流的领取人是角色；对话来源放开 `readonly` 和 `provenance`。
+- [x] 2.3 叫醒计划的校验按 D7 放宽。
+- [x] 2.4 `canSeeTask`、列表查询、经验（截取之前）按 D4 改；历史按 `past` 过滤；守卫测试加上来源和最近领取人两个维度，另加"读任务的地方"清单。
+- [x] 2.5 属性测试的随机事件里加上三种来源、重做、换人、取消后新建。
+- [x] 2.6 打开来源：校验和可见范围都好了以后，从 `hub/src/ledger/unopened.ts` 的 `UNOPENED` 删掉对应的行，写入、重放、打开账本三处一起放开。`hub/test/ledger-basis.test.ts` 里读来源的正例随之自动启用，`UNSUPPORTED` 里同样删掉这几行。`hub/test/wake-plan-legacy.test.ts` 的 `added` 期望值可以多出 `basis_kind`、`flow_run` 两列，这个文件只许改这一处。`hub/test/ledger-connect-upgrade.test.ts` 同样逐列比对投影，只在它忽略新列的那一处加上这两列，并断言旧任务上都是空。
+- [x] 2.7 读任务时，没有来源的不再查建单事件、最近重做和最近领取人：按 `basis_kind` 用条件表达式跳过，只有工作流的查重做；权限查询直接读 `basis_kind`。
 
 验：同项目第三人对对话和工作流的任务，在列表、计数、详情、历史、领取、上报、经验、父任务八处各试 100 次，看到 0 次；重做到第 2 轮后再插第 1 轮、取消后新建重复的轮次、上一张没结束就新建、对旧的一张换人都被拒，重放后仍被拒。
 

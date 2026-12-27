@@ -5,16 +5,7 @@ import type { Database, EventType, LedgerEventDraft } from '@raindown/core'
  * 丢掉含义，或让不该看的人看到。写入、重放、打开账本三处都只看这一份；哪一块做好了就删掉对应的行。
  * 每行是事件、载荷里的位置、值；写了值的只拦这个值，没写的有这一项就拦。
  */
-const SOURCE_KIND = 'basis.kind'
 export const UNOPENED: readonly (readonly [event: EventType, path: string, value?: string])[] = [
-  ['task.created', SOURCE_KIND, 'chat'],
-  ['task.created', SOURCE_KIND, 'relayed'],
-  ['task.created', SOURCE_KIND, 'flow'],
-  ['task.requeued', 'reason', 'flow_rework'],
-  ['task.requeued', 'reason', 'flow_backup'],
-  ['task.requeued', 'round'],
-  ['task.requeued', 'inputs'],
-  ['task.requeued', 'missing'],
   ['inbox.item_created', 'source', 'chat'],
   ['inbox.item_created', 'source', 'flow'],
 ]

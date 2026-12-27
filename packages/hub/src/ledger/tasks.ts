@@ -26,6 +26,7 @@ import {
   listTasksQuery,
   loadWorkspaces,
   ok,
+  ownPastOnly,
   type PlatformSignOffStatus,
   type Principal,
   packExperience,
@@ -221,6 +222,7 @@ const roleReader = (principal: Principal): ExitReader => ({
 /**
  * 角色看到的这张任务的事件（D6、D8）：只取这一张任务的事件，去掉提交键与摘要、遮蔽疑似密钥，
  * 带外部标记的文字过出口（add-observations-and-triage D12），再交给净化。调用方已判定这张任务对角色可见。
+ * 工作流的任务换人后，前一个角色写的不给（add-task-sharing-rules D4）。
  * `entries` 是角色此刻看得到的知识条目，只有历史一节传：结果单的 `knowledge` 按它给（add-knowledge-evolution D1）。
  */
 function roleEventsOf(
@@ -229,7 +231,7 @@ function roleEventsOf(
   entries?: ReadonlySet<string>,
 ): TaskEventOut[] {
   return toEventsOut(
-    events.map(
+    ownPastOnly(events, principal.id).map(
       (event) => ({ ...event, payload: redactDeep(event.payload, redactSecrets) }) as LedgerEvent,
     ),
     roleReader(principal),
