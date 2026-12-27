@@ -77,6 +77,13 @@ function world(...ids: string[]) {
   }
 }
 
+/** 等到这几份真的开始读：一轮先从磁盘读状态文件，固定等几毫秒在忙的机器上不够。 */
+async function started(w: ReturnType<typeof world>, count: number) {
+  const end = Date.now() + 10_000
+  while (w.platform.calls.length < count && Date.now() < end) await Bun.sleep(1)
+  expect(w.platform.calls).toHaveLength(count)
+}
+
 describe('读一轮', () => {
   test('最多同时读 3 个；上一轮没完不叠加，做完才另起', async () => {
     const w = world('a', 'b', 'c', 'd', 'e')
@@ -88,6 +95,7 @@ describe('读一轮', () => {
       })
     }
     const rounds = [w.progress.readAll(), w.progress.readAll()]
+    await started(w, 3)
     await Bun.sleep(10)
     expect(w.platform.calls).toEqual(['a', 'b', 'c'])
     g.open()
@@ -203,7 +211,7 @@ describe('读一轮', () => {
       })
     }
     const round = w.progress.readAll()
-    await Bun.sleep(5)
+    await started(w, 3)
     await w.progress.stop()
     await round
     await w.progress.readAll()
