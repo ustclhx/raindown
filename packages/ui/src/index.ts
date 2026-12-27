@@ -20,6 +20,7 @@ export {
   TableRow,
 } from './components/table.tsx'
 export { Textarea } from './components/textarea.tsx'
+export { DRAFTS_FIELD } from './drafts.ts'
 export * from './icons.tsx'
 export type { Mark, Marked } from './marks.ts'
 export {
@@ -40,7 +41,15 @@ export { CopyBlock } from './raindown/copy-block.tsx'
 export { type DiffRow, DiffView } from './raindown/diff-view.tsx'
 export { AlertDialog, Select } from './raindown/interactive.tsx'
 export { ItemRow, ItemRows } from './raindown/item-rows.tsx'
-export { LiveItem, LiveList, LiveMark, LiveNow, OnceKey, VersionLink } from './raindown/live.tsx'
+export {
+  DraftScope,
+  LiveItem,
+  LiveList,
+  LiveMark,
+  LiveNow,
+  OnceKey,
+  VersionLink,
+} from './raindown/live.tsx'
 export {
   EmptyState,
   KeyValue,

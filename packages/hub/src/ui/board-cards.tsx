@@ -34,7 +34,7 @@ import {
 } from './progress-board.ts'
 import { goText, STATE_TEXT, whereText, who as whoOnPlatform } from './progress-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
-import { LastRead, relayedText, taskHref } from './task-shared.tsx'
+import { external, LastRead, relayedText, taskHref } from './task-shared.tsx'
 import { SUGGESTION_ASK, type WaitingAsk, waitingAsk } from './waiting-ask.ts'
 
 /**
@@ -45,6 +45,8 @@ import { SUGGESTION_ASK, type WaitingAsk, waitingAsk } from './waiting-ask.ts'
 export interface BoardCard extends LinkedProgress {
   id: string
   goal: string
+  /** 从对话里起、带外部内容的：`goal` 是固定说法，原来的标题在这里，折起来。 */
+  folded?: string
   workspace: string
   /** 项目名称。 */
   project: string
@@ -359,6 +361,11 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
     more: [note, c.column === 'doing' ? c.note : null].filter((x) => x !== null),
     problem: problemOf(c),
     extra: [
+      c.folded === undefined ? null : (
+        <div key="title" className="w-full">
+          {external(true, <p>{c.folded}</p>)}
+        </div>
+      ),
       c.relayed_by === undefined ? null : (
         <p key="relayed" data-relayed className="w-full text-muted-foreground">
           {relayedText(c.relayed_by)}

@@ -90,6 +90,9 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
   }
   const titles = deliverableLabels(model.deliverables)
   const action = `${projectHref(model.ref)}/entry`
+  /** 原来选的已经没有了：空着，要他重新选，不替他换成别的。 */
+  const noRole = v.role !== '' && !roles.some((r) => r.id === v.role)
+  const noDeliverable = !model.deliverables.some((d) => d.name === v.deliverable)
   return (
     <form
       method="post"
@@ -103,12 +106,16 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
         id="entry-role"
         label="谁当总入口"
         help="你在对话里说的话默认先给它，由它回答或派给别的 bot。"
-        error={draft?.message}
+        error={
+          [draft?.message, noRole ? '原来选的已经不在这个项目里，请重新选。' : null]
+            .filter(Boolean)
+            .join('') || undefined
+        }
       >
         <Select
           name="role"
           placeholder="请选一个 bot"
-          defaultValue={v.role}
+          defaultValue={noRole ? '' : v.role}
           options={roles.map((r) => {
             const why = unfit(r)
             return {
@@ -141,10 +148,17 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
           />
         ))}
       </fieldset>
-      <Field id="entry-deliverable" label="派出去的任务用哪份交付约定">
+      <Field
+        id="entry-deliverable"
+        label="派出去的任务用哪份交付约定"
+        error={
+          noDeliverable && v.deliverable !== '' ? '原来选的约定已经没有了，请重新选。' : undefined
+        }
+      >
         <Select
           name="deliverable"
-          defaultValue={v.deliverable}
+          defaultValue={noDeliverable ? '' : v.deliverable}
+          {...(noDeliverable ? { placeholder: '请选一份约定' } : {})}
           options={model.deliverables.map((d) => ({
             value: d.name,
             label: titles.get(d.name) ?? d.title,

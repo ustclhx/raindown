@@ -2,8 +2,9 @@ import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { UiProvider } from './components/provider.tsx'
-import { followSelects, openDisclosures } from './depends.ts'
+import { followSelects, openDisclosures, switchOptions } from './depends.ts'
 import type { NativeElement } from './dom.ts'
+import { keepDrafts } from './drafts.ts'
 import { type LiveElement, startLive } from './live.ts'
 import { type EnhancedPart, ISLANDS, type IslandProps } from './registry.ts'
 
@@ -56,7 +57,9 @@ function releaseIn(within: Within) {
 }
 
 followSelects()
+switchOptions()
 openDisclosures()
+keepDrafts()
 // 先记下服务端给的样子，再接管。
 startLive({
   enhance: (el: LiveElement) => enhanceIn(el as unknown as Within),

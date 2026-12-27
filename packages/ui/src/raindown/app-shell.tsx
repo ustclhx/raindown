@@ -54,7 +54,7 @@ export interface AppShellProps {
   /** 等你的数量；读不到时为 null，不显示。 */
   waiting: number | null
   /** 导航里有没有“对话”；对话的页面接上时去掉这一项，一直都有（add-conversation 7.1）。 */
-  chats?: boolean
+  withChats?: boolean
   /** 侧栏列出的项目。`current` 是正文说的那个项目。 */
   projects: { href: string; label: string; current?: boolean }[]
   children: ReactNode
@@ -102,7 +102,7 @@ export function AppShell({
   views,
   actions,
   waiting,
-  chats = false,
+  withChats = false,
   projects,
   children,
 }: AppShellProps) {
@@ -138,7 +138,7 @@ export function AppShell({
         <nav aria-label="页面" className="flex min-h-0 flex-1 flex-col">
           <div className="border-b border-border px-2 py-3">
             {item('board', <Waiting count={waiting} className="ml-auto" />)}
-            {chats ? item('chats') : null}
+            {withChats ? item('chats') : null}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-3">
             <NavGroup
@@ -195,10 +195,10 @@ export function AppShell({
         aria-label="页面"
         className={cn(
           'tabbar fixed inset-x-0 bottom-0 z-20 grid border-t border-border bg-background md:hidden',
-          chats ? 'grid-cols-5' : 'grid-cols-4',
+          withChats ? 'grid-cols-5' : 'grid-cols-4',
         )}
       >
-        {TABS.filter((section) => chats || section !== 'chats').map((section) => {
+        {TABS.filter((section) => withChats || section !== 'chats').map((section) => {
           const { href, label, Icon } = SECTIONS[section]
           return (
             <a

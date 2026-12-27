@@ -65,6 +65,8 @@ export interface ComposerBarProps {
   action: string
   /** 隐藏字段。 */
   hidden?: ReactNode
+  /** 这张表单叫什么（见 `DraftScope`）；写了没交的字按它带回来。 */
+  keep?: string
   /** 输入框上面的提醒；没有时不占地方。 */
   notice?: ReactNode
   to: { name: string; options: SelectOption[]; defaultValue: string }
@@ -74,12 +76,21 @@ export interface ComposerBarProps {
 }
 
 /** 对话的输入框，放进 `PageBody` 的 `footer`：桌面吸底，手机在底部栏上方。上面始终写着发给谁。 */
-export const ComposerBar = ({ action, hidden, notice, to, text, error }: ComposerBarProps) => (
+export const ComposerBar = ({
+  action,
+  hidden,
+  keep,
+  notice,
+  to,
+  text,
+  error,
+}: ComposerBarProps) => (
   <form
     method="post"
     action={action}
     encType="multipart/form-data"
     data-form="send"
+    data-keep={keep}
     className="above-tabbar sticky z-10 border-t border-border bg-background"
   >
     {hidden}

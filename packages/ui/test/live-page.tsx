@@ -16,9 +16,17 @@ for (const key of Object.getOwnPropertyNames(w))
 w.scrollTo = () => {}
 
 const { renderToStaticMarkup } = await import('react-dom/server')
-const { LiveItem, LiveList, LiveMark, LiveNow, OnceKey, VersionLink } = await import(
-  '../src/index.ts'
-)
+const {
+  Checkbox,
+  DraftScope,
+  LiveItem,
+  LiveList,
+  LiveMark,
+  LiveNow,
+  OnceKey,
+  Select,
+  VersionLink,
+} = await import('../src/index.ts')
 
 interface Row {
   id: string
@@ -63,7 +71,42 @@ document.body.innerHTML = `${html(
     { id: 'b', text: '二' },
   ],
   true,
-)}<textarea id="composer"></textarea>`
+)}<textarea id="composer"></textarea>${renderToStaticMarkup(
+  <>
+    <DraftScope within="/chats/x" />
+    <form id="一" action="/chats/x/one" data-keep="one">
+      <textarea name="_text" />
+    </form>
+    <form id="二" action="/chats/x/two" data-keep="two">
+      <textarea name="_text" />
+      <Select
+        name="_to"
+        options={[
+          { value: 'aa', label: '甲' },
+          { value: 'bb', label: '乙' },
+        ]}
+      />
+    </form>
+    <form id="空的" action="/chats/x/three" data-keep="three">
+      <textarea name="_text" />
+    </form>
+    <form id="别处的" action="/logout" />
+    <pre data-undelivered="">上次的</pre>
+    <form id="选人">
+      <Checkbox name="m" label="自己的" />
+      <Checkbox name="m" label="外部的" mark="external" />
+      <Select
+        name="who"
+        placeholder="请选"
+        defaultValue="aa"
+        options={[
+          { value: 'aa', label: '不能读', offWith: 'external' },
+          { value: 'bb', label: '能读' },
+        ]}
+      />
+    </form>
+  </>,
+)}`
 
 let answer: () => Response = () => new Response('')
 let asked = 0
@@ -170,6 +213,35 @@ out.填回来的 = [back.value, ...texts()]
 back.value = ''
 await give([{ id: 'e', text: '一改' }], true)
 out.处理完就换 = texts()
+// 交一张表单时，别的表单里写了的一起带上；自己的、空着的不带，交到别处的一项不多。
+const form = (id: string) => document.getElementById(id)
+form('一').querySelector('textarea').value = '第一份'
+form('二').querySelector('textarea').value = '第二份\n两行'
+form('二').querySelector('select').value = 'bb'
+const sent = (id: string) => {
+  const data = new w.FormData(form(id))
+  // 浏览器提交时会发这个事件，模拟的没有发就补上。
+  if (!data.has('_drafts')) {
+    const e = new w.Event('formdata', { bubbles: true })
+    Object.defineProperty(e, 'formData', { value: data })
+    form(id).dispatchEvent(e)
+  }
+  return data.has('_drafts') ? JSON.parse(data.get('_drafts')) : null
+}
+out.带上草稿 = [sent('一'), sent('二').map((d: { form: string }) => d.form), sent('别处的')]
+
+// 勾上外部的，读不了的就选不了，正选着的空出来；取消了又能选，不替人选回去。
+const who = form('选人').querySelector('select')
+const mark = form('选人').querySelector('[data-mark]')
+const state = () => [who.value, who.querySelector('[value=aa]').disabled]
+const steps = [state()]
+for (const _ of [1, 2]) {
+  mark.click()
+  await new Promise((d) => real(d, 20))
+  steps.push(state())
+}
+out.跟着勾选 = steps
+
 // 要重新登录、对话删了：停下来，原来的内容还在。
 answer = () => new Response('', { status: 401 })
 await new Promise((d) => real(d, 80))

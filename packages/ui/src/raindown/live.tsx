@@ -71,3 +71,9 @@ export const LiveNow = ({ href, children }: { href: string; children: ReactNode 
     </ButtonLink>
   </div>
 )
+
+/**
+ * 这一页的表单交到 `within` 下面时，把别的表单里写了没交的字一起带上（脚本在 `drafts.ts`）。要带的表单写
+ * `data-keep`，是它的名字；没送达、留着给复制的那几份也带。
+ */
+export const DraftScope = ({ within }: { within: string }) => <div hidden data-carry={within} />

@@ -8,7 +8,9 @@ import {
   type RegisteredSecrets,
   type Result,
 } from '@raindown/core'
+import { DRAFTS_FIELD } from '@raindown/ui'
 import type { Context, Hono } from 'hono'
+import { z } from 'zod'
 import type { ChatCard, ChatService, ChatView, EntryService } from '../chat/types.ts'
 import type { ApprovalService, NoteService } from '../delivery/approval.ts'
 import type { DeliveryService } from '../delivery/service.ts'
@@ -23,7 +25,9 @@ import {
   ChatPage,
   type ChatPageModel,
   ChatsPage,
+  cardOfForm,
   PickPage,
+  SEND_FORM,
   sendTarget,
   stillOpen,
 } from './chat-views.tsx'
@@ -40,7 +44,7 @@ import {
   formValue,
   newFormKey,
   readLimitedForm,
-  SMALL_FORM_MAX_BYTES,
+  SUBMIT_FORM_MAX_BYTES,
 } from './forms.ts'
 import { chatHref } from './page.tsx'
 import { GLOBAL_REF, type ProjectNames, projectHref } from './project-names.ts'
@@ -113,6 +117,26 @@ const sentence = (text: string) => (/[。！？]$/.test(text) ? text : `${text}�
 const numbers = (list: string[] | undefined): number[] =>
   (list ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0)
 
+/** 别的表单里写了没交的，由页面脚本一起带上（`packages/ui/src/drafts.ts`）。 */
+const carriedSchema = z
+  .array(z.object({ form: z.string(), fields: z.record(z.string(), z.string()) }))
+  .max(200)
+interface Carried {
+  /** 输入框里的。 */
+  send: { to: string; text: string } | null
+  cards: CardDraft[]
+  /** 上次就没送达、还没处理的。 */
+  lost: string[]
+}
+/** 卡片上每种表单，写的字在哪一项。 */
+const DRAFT_FIELD: Readonly<Record<CardDraft['kind'], string>> = {
+  approval: '_note',
+  note: '_text',
+  reply: '_text',
+  review: '_note',
+  handoff: '_to',
+}
+
 export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
   const { chat, entry } = deps
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
@@ -137,7 +161,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     title: string,
     code: string,
     text: string,
-    undelivered = '',
+    undelivered: string[] = [],
   ) =>
     gate.page(
       c,
@@ -147,25 +171,50 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
         error={{ code, message: text, problems: [] }}
         data="unchanged"
       >
-        {undelivered === '' ? null : <Undelivered text={hide(undelivered)} />}
+        {undelivered.map((text) => (
+          <Undelivered key={text} text={hide(text)} />
+        ))}
       </MessagePage>,
       status,
     )
   /** `text` 是没送达的字：对话没了，也留给他复制。 */
-  const missing = (c: Context, text = '') =>
-    message(
-      c,
-      404,
-      'chats',
-      '找不到这个对话',
-      'not_found',
-      '没有这个对话，可能已经删掉了。',
-      safe(text),
-    )
+  const missing = (c: Context, texts: string[] = []) =>
+    message(c, 404, 'chats', '找不到这个对话', 'not_found', '没有这个对话，可能已经删掉了。', [
+      ...new Set(texts.map(safe).filter((t) => t !== '')),
+    ])
   /** 没送达、要写回页面的字：像密钥的不留。 */
   function safe(text: string): string {
     return findHighConfidenceSecrets(text).length > 0 ? '' : text
   }
+
+  /** 一起带来的草稿；读不懂的当没带，不挡这次提交。 */
+  function carriedOf(form: FormValues): Carried {
+    const out: Carried = { send: null, cards: [], lost: [] }
+    let raw: unknown
+    try {
+      raw = JSON.parse(formValue(form, DRAFTS_FIELD) ?? '[]')
+    } catch {
+      return out
+    }
+    const list = carriedSchema.safeParse(raw)
+    for (const { form: name, fields } of list.success ? list.data : []) {
+      if (name === SEND_FORM) out.send = { to: fields._to ?? '', text: safe(fields._text ?? '') }
+      else if (name === 'lost') out.lost.push(safe(fields.text ?? ''))
+      const card = cardOfForm(name)
+      if (card) {
+        const text = safe(fields[DRAFT_FIELD[card.kind]] ?? '')
+        if (text !== '') out.cards.push({ ...card, text, message: '' })
+      }
+    }
+    return out
+  }
+  /** 带来的里面真的写了字的；改派只是选了谁，不算。 */
+  const written = (d: Carried): string[] =>
+    [
+      d.send?.text ?? '',
+      ...d.cards.filter((x) => x.kind !== 'handoff').map((x) => x.text),
+      ...d.lost,
+    ].filter((text) => text !== '')
 
   /** 提交：先核来源、登录、大小，和别的页面一样。 */
   const post = (
@@ -184,12 +233,11 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
           '这次提交不是从 Raindown 的网页发出的，没有处理。',
         )
       if (!gate.authed(c)) return gate.login(c)
-      const form = await readLimitedForm(c, SMALL_FORM_MAX_BYTES)
+      const form = await readLimitedForm(c, SUBMIT_FORM_MAX_BYTES)
       if (!form.ok)
         return message(c, 413, current, '没有提交', form.error.code, explain(form.error))
       return run(c, form.data)
     })
-  const go = (c: Context, chat_id: string) => c.redirect(`${chatHref(chat_id)}#end`, 303)
 
   // ---------- 找一个对话，或开新的 ----------
 
@@ -212,14 +260,30 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     )
     const list = open.flat()
     const known = (ref: string | null | undefined) => list.some((p) => p.ref === ref)
-    const workspace = [asked, chats[0]?.workspace].find(known) ?? list[0]?.ref ?? ''
+    // 点名要的那个用不了时空着，不替他换成别的项目。
+    const workspace =
+      asked === null
+        ? ([chats[0]?.workspace].find(known) ?? list[0]?.ref ?? '')
+        : known(asked)
+          ? asked
+          : ''
+    const prefix = sendTarget(workspace, '')
+    const wanted = more.draft?.to.startsWith(prefix) ? more.draft.to.slice(prefix.length) : ''
+    const here = list.find((p) => p.ref === workspace)?.compose.recipients
     return gate.page(
       c,
       <ChatsPage
         model={{
           projects: list,
           workspace,
-          chats: chats.map((x) => {
+          unavailable: {
+            project: asked !== null && asked !== '' && workspace === '' ? projects.of(asked) : null,
+            to:
+              here === undefined || wanted === '' || here.some((r) => r.id === wanted)
+                ? null
+                : nameOf(`role:${wanted}`, names),
+          },
+          rows: chats.map((x) => {
             return {
               ...x,
               excerpt: x.last_external ? null : hide(x.excerpt),
@@ -252,10 +316,12 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     const prefix = sendTarget(workspace, '')
     const to = target.startsWith(prefix) ? target.slice(prefix.length) : ''
     const r =
-      to === ''
-        ? fail('usage', 'invalid_arguments', '请在选好的项目里选一个 bot，这次没有发出去')
-        : await chat.send({ workspace, to, text, key })
-    if (r.ok) return go(c, r.data.chat_id)
+      workspace === ''
+        ? fail('usage', 'invalid_arguments', '请先选一个项目，这次没有发出去')
+        : to === ''
+          ? fail('usage', 'invalid_arguments', '请在选好的项目里选一个 bot，这次没有发出去')
+          : await chat.send({ workspace, to, text, key })
+    if (r.ok) return go(c, r.data.chat_id, form)
     return chatsPage(c, workspace, {
       draft: { to: target, text: safe(text) },
       error: r.error,
@@ -270,6 +336,10 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     card?: CardDraft
     /** 没送达、这一页上也没有地方填回去的字。 */
     undelivered?: string
+    /** 这一页别的表单里写了没交的。 */
+    carried?: Carried
+    /** 这次送到了的，不再说它没送达。 */
+    sent?: string | undefined
     error?: Failure
     /** 选的那个 bot。 */
     who?: string
@@ -289,11 +359,24 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       secrets: deps.registeredSecrets,
     })
     // 那张表单还在才填回去；换了一张的不套上去，留着给他复制。改派只是选了谁，不用留。
-    const { card } = more
-    const at = view.cards.find((x) => x.task.id === card?.task)
-    const back = card !== undefined && at !== undefined && stillOpen(at, card)
-    const undelivered =
-      more.undelivered ?? (card && !back && card.kind !== 'handoff' ? card.text : '')
+    const { card, carried } = more
+    const same = (a: CardDraft, b: CardDraft) => a.task === b.task && a.kind === b.kind
+    const drafts = [
+      ...(card ? [card] : []),
+      ...(carried?.cards ?? []).filter((x) => !card || !same(x, card)),
+    ]
+    const fits = (d: CardDraft) => {
+      const at = view.cards.find((x) => x.task.id === d.task)
+      return at !== undefined && stillOpen(at, d)
+    }
+    const cards = drafts.filter(fits)
+    const draft = more.draft ?? (carried?.send ? { ...carried.send, message: '' } : null)
+    const live = new Set([more.sent, draft?.text, ...cards.map((x) => x.text)])
+    const undelivered = [
+      more.undelivered ?? '',
+      ...drafts.filter((d) => !fits(d) && d.kind !== 'handoff').map((d) => d.text),
+      ...(carried?.lost ?? []),
+    ].filter((text) => text !== '' && !live.has(text))
     const [names, projects, bots, compose] = await Promise.all([
       deps.names(),
       deps.projects(),
@@ -309,9 +392,15 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       bots: hideDeep(bots),
       readonly,
       handoff,
-      draft: more.draft ? hideDeep(more.draft) : null,
-      card: back ? hideDeep(card) : null,
-      undelivered: undelivered === '' ? null : hide(undelivered),
+      // 没提交成、又不知道他在输入框里选了谁时，默认的要还是原来那个，不然空着。
+      to:
+        draft?.to ??
+        (more.status === undefined || compose.data.default_to === view.last_to
+          ? (compose.data.default_to ?? '')
+          : ''),
+      draft: draft ? hideDeep(draft) : null,
+      cards: hideDeep(cards),
+      undelivered: [...new Set(undelivered)].map(hide),
       backup_days: deps.backupDays(),
       error: more.error
         ? { code: more.error.code, message: explain(more.error, more.who), problems: [] }
@@ -320,17 +409,31 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       now: deps.now(),
     }
   }
+  /** 没地方填回去时，全部没送达的字。 */
+  const unsent = (more: More) => [
+    more.undelivered ?? '',
+    more.draft?.text ?? '',
+    more.card && more.card.kind !== 'handoff' ? more.card.text : '',
+    ...(more.carried ? written(more.carried) : []),
+  ]
   const chatPage = async (c: Context, chat_id: string, more: More = {}) => {
     const view = chat.view(chat_id)
     const model = view.ok ? await modelOf(view.data, more) : null
-    if (!model) return missing(c, more.undelivered ?? more.draft?.text ?? more.card?.text)
+    if (!model) return missing(c, unsent(more))
     return gate.page(c, <ChatPage model={model} />, more.status ?? 200)
   }
   /** 没做成：按最新的样子重新出这一页，上面写原因。 */
   const refused = (c: Context, chat_id: string, e: Failure, more: More = {}) =>
     e.code === 'not_found' && !chat.view(chat_id).ok
-      ? missing(c, more.undelivered ?? more.card?.text)
+      ? missing(c, unsent(more))
       : chatPage(c, chat_id, { ...more, error: e, status: failStatus(e) })
+  /** 做成了：回到对话。别的表单里还有写了没交的，就直接出这一页，把它们带回来。 */
+  async function go(c: Context, chat_id: string, form: FormValues, sent?: string) {
+    const carried = carriedOf(form)
+    return written(carried).length > 0
+      ? chatPage(c, chat_id, { carried, sent })
+      : c.redirect(`${chatHref(chat_id)}#end`, 303)
+  }
   const idOf = (c: Context) => c.req.param('id') ?? ''
 
   app.get('/chats/:id', (c) => (gate.authed(c) ? chatPage(c, idOf(c)) : gate.login(c)))
@@ -348,7 +451,8 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     const view = chat.view(chat_id)
     const to = formValue(form, '_to') ?? ''
     const text = formValue(form, '_text') ?? ''
-    if (!view.ok) return missing(c, text)
+    const carried = carriedOf(form)
+    if (!view.ok) return missing(c, [text, ...written(carried)])
     const r =
       to === ''
         ? fail('usage', 'invalid_arguments', '请先选发给谁')
@@ -359,10 +463,11 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
             text,
             key: formValue(form, '_key') ?? newFormKey(),
           })
-    if (r.ok) return go(c, chat_id)
+    if (r.ok) return go(c, chat_id, form, text)
     // 原因写在输入框下面，那里一直看得见。
     return chatPage(c, chat_id, {
       status: failStatus(r.error),
+      carried,
       draft: { to, text: safe(text), message: explain(r.error, await named(to)) },
     })
   })
@@ -377,11 +482,13 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     post(`/chats/:id/turns/:turn/${action}`, 'chats', async (c, form) => {
       const view = chat.view(idOf(c))
       const turn_id = c.req.param('turn') ?? ''
-      if (!view.ok || !view.data.turns.some((t) => t.turn_id === turn_id)) return missing(c)
+      const carried = carriedOf(form)
+      if (!view.ok || !view.data.turns.some((t) => t.turn_id === turn_id))
+        return missing(c, written(carried))
       const r = await run(form, turn_id)
       return r.ok
-        ? go(c, idOf(c))
-        : refused(c, idOf(c), r.error, { who: await named(formValue(form, '_to')) })
+        ? go(c, idOf(c), form)
+        : refused(c, idOf(c), r.error, { carried, who: await named(formValue(form, '_to')) })
     })
   onTurn('move', (form, turn_id) => {
     const to = formValue(form, '_to') ?? ''
@@ -399,9 +506,9 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
   )
   onTurn('stop', (form, turn_id) => chat.stop(turn_id, seenOf(form)))
 
-  post('/chats/:id/remove', 'chats', async (c) => {
+  post('/chats/:id/remove', 'chats', async (c, form) => {
     const r = chat.remove(idOf(c))
-    if (!r.ok) return refused(c, idOf(c), r.error)
+    if (!r.ok) return refused(c, idOf(c), r.error, { carried: carriedOf(form) })
     return c.redirect(r.data.cleaned ? '/ui/chats' : '/ui/chats?removed=cleaning', 303)
   })
 
@@ -413,7 +520,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     o: { picked: number[]; seen: number; to?: string; text?: string; error?: Failure },
   ) => {
     const view = chat.view(idOf(c))
-    if (!view.ok) return missing(c, o.text)
+    if (!view.ok) return missing(c, [o.text ?? ''])
     // 从旧页面点过来的：那几句可能已经派出去了，先给他看最新的对话和已有的任务。
     if (view.data.seen !== o.seen)
       return refused(
@@ -429,7 +536,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       deps.candidates(view.data.workspace),
       chat.compose({ workspace: view.data.workspace, chat_id: view.data.chat_id }),
     ])
-    if (!compose.ok) return missing(c, o.text)
+    if (!compose.ok) return missing(c, [o.text ?? ''])
     return gate.page(
       c,
       <PickPage
@@ -469,7 +576,10 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       const msgs = numbers(form.get('_msgs'))
       const to = formValue(form, '_to') ?? ''
       const text = formValue(form, '_text') ?? ''
-      if (!view.ok) return missing(c, text)
+      if (!view.ok) return missing(c, [text])
+      // 没有脚本时改了勾选，按新选的再出一次名单，什么都没做。
+      if (form.has('_refresh'))
+        return pickPage(c, kind, { picked: msgs, seen: seenOf(form), to, text })
       const key = formValue(form, '_key') ?? newFormKey()
       const r =
         msgs.length === 0
@@ -486,7 +596,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
                   refs: msgs,
                   key,
                 })
-      if (r.ok) return go(c, chat_id)
+      if (r.ok) return go(c, chat_id, form)
       return pickPage(c, kind, { picked: msgs, seen: seenOf(form), to, text, error: r.error })
     })
   }
@@ -500,7 +610,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
    */
   const onCard = (
     action: string,
-    draft: { kind: CardDraft['kind']; field: string; on?: string } | null,
+    draft: { kind: CardDraft['kind']; on?: string } | null,
     run: (
       form: FormValues,
       task_id: string,
@@ -512,13 +622,15 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       const view = chat.view(chat_id)
       const task = c.req.param('task') ?? ''
       const card = view.ok ? view.data.cards.find((x) => x.task.id === task) : undefined
-      const text = draft === null ? '' : (formValue(form, draft.field) ?? '')
-      if (!card) return missing(c, draft?.kind === 'handoff' ? '' : text)
+      const text = draft === null ? '' : (formValue(form, DRAFT_FIELD[draft.kind]) ?? '')
+      const carried = carriedOf(form)
+      if (!card) return missing(c, [draft?.kind === 'handoff' ? '' : text, ...written(carried)])
       const r = await run(form, task, card)
-      if (r.ok) return go(c, chat_id)
+      if (r.ok) return go(c, chat_id, form, text)
       const who = await named(formValue(form, '_to'))
       return refused(c, chat_id, r.error, {
         who,
+        carried,
         ...(draft === null
           ? {}
           : {
@@ -533,7 +645,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       })
     })
 
-  onCard('approval', { kind: 'approval', field: '_note', on: '_approval' }, (form, id) => {
+  onCard('approval', { kind: 'approval', on: '_approval' }, (form, id) => {
     const decision = formValue(form, '_decision')
     const note = formValue(form, '_note')?.trim() ?? ''
     if (decision !== 'agreed' && decision !== 'declined')
@@ -544,13 +656,13 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       ...(note === '' ? {} : { note }),
     })
   })
-  onCard('notes', { kind: 'note', field: '_text' }, (form, id) =>
+  onCard('notes', { kind: 'note' }, (form, id) =>
     deps.notes.add(id, {
       text: formValue(form, '_text') ?? '',
       key: formValue(form, '_key') ?? newFormKey(),
     }),
   )
-  onCard('reply', { kind: 'reply', field: '_text', on: '_block' }, (form, id, card) => {
+  onCard('reply', { kind: 'reply', on: '_block' }, (form, id, card) => {
     const option = Number(formValue(form, '_option') ?? 0)
     const text =
       option > 0
@@ -563,7 +675,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       WEB,
     )
   })
-  onCard('accept', { kind: 'review', field: '_note', on: '_submission' }, (form, id) => {
+  onCard('accept', { kind: 'review', on: '_submission' }, (form, id) => {
     const note = formValue(form, '_note')?.trim() ?? ''
     const r = deps.delivery.acceptTask(
       id,
@@ -578,7 +690,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
         )
       : r
   })
-  onCard('return', { kind: 'review', field: '_note', on: '_submission' }, (form, id) => {
+  onCard('return', { kind: 'review', on: '_submission' }, (form, id) => {
     const reason = formValue(form, '_note')?.trim() ?? ''
     return reason === ''
       ? fail('usage', 'invalid_arguments', '退回要写一句原因，它才知道改什么')
@@ -588,7 +700,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
           WEB,
         )
   })
-  onCard('handoff', { kind: 'handoff', field: '_to' }, (form, id) => {
+  onCard('handoff', { kind: 'handoff' }, (form, id) => {
     const to = formValue(form, '_to') ?? ''
     const submission = formValue(form, '_submission') ?? ''
     return to === ''
@@ -621,7 +733,8 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       deps.candidates(ref),
       deps.names(),
     ])
-    const gone = (setting?.can_send_to ?? []).filter((id) => !roles.some((r) => r.id === id))
+    const left = (ids: readonly string[]) => ids.filter((id) => !roles.some((r) => r.id === id))
+    const gone = left(setting?.can_send_to ?? [])
     const { role, can_send_to, deliverable, paused } = setting ?? {}
     const version = createHash('sha256')
       .update(JSON.stringify([role, can_send_to, deliverable, paused, leftover, gone]))
@@ -633,7 +746,11 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       setting,
       leftover,
       roles,
-      gone: gone.map((id) => ({ id, name: nameOf(`role:${id}`, names) })),
+      // 这次刚勾上、保存时已经走了的也写出来。
+      gone: [...new Set([...gone, ...left(more.draft?.send_to ?? [])])].map((id) => ({
+        id,
+        name: nameOf(`role:${id}`, names),
+      })),
       version,
       deliverables: deps.deliverables(),
       draft: more.draft ?? null,
@@ -688,12 +805,14 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
                 'invalid_arguments',
                 '只派给选中的 bot，可是一个都没选。请选几个，或者改成都能派，这次没有保存',
               )
-            : await entry.save(ref, {
-                role,
-                can_send_to: scope === 'all' ? null : others,
-                deliverable: deliverable === '' ? null : deliverable,
-                paused,
-              })
+            : formValue(form, 'deliverable') === ''
+              ? fail('usage', 'invalid_arguments', '请先选用哪份交付约定，这次没有保存')
+              : await entry.save(ref, {
+                  role,
+                  can_send_to: scope === 'all' ? null : others,
+                  deliverable: deliverable === '' ? null : deliverable,
+                  paused,
+                })
     if (r.ok) return c.redirect(`${projectHref(ref)}#entry`, 303)
     const draft = { role, scope, send_to, deliverable, paused, message: explain(r.error) }
     return gate.page(c, <EntryPage model={await entryModel(ref, { draft })} />, failStatus(r.error))

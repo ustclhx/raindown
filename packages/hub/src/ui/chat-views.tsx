@@ -27,6 +27,7 @@ import {
   ComposerBar,
   cn,
   Disclosure,
+  DraftScope,
   EmptyState,
   Field,
   ItemRow,
@@ -58,7 +59,7 @@ import type {
   ChatSummary,
   ChatTurnView,
 } from '../chat/types.ts'
-import type { ShownCard, ShownChat, ShownTurn } from './chat-shown.ts'
+import { EXTERNAL_TASK, type ShownCard, type ShownChat, type ShownTurn } from './chat-shown.ts'
 import type { EntryCandidate } from './entry-views.tsx'
 import { chatHref, Time } from './page.tsx'
 import { projectHref } from './project-names.ts'
@@ -95,7 +96,16 @@ const bot = (id: string, names: RoleNames) => nameOf(`role:${id}`, names)
 /** 选 bot 的下拉：谁是总入口、谁不会收到通知，选之前就看得到。`unfit` 写接不了的原因，有原因的选不了。 */
 const recipientOptions = (
   list: readonly ChatRecipient[],
-  { value = (id: string) => id, unfit = (_: ChatRecipient): string | null => null } = {},
+  {
+    value = (id: string) => id,
+    unfit = (_: ChatRecipient): string | null => null,
+    /** 接不了是因为勾着外部内容：跟着勾选变，`now` 是此刻勾没勾着。 */
+    external,
+  }: {
+    value?: (id: string) => string
+    unfit?: (r: ChatRecipient) => string | null
+    external?: { now: boolean }
+  } = {},
 ): SelectOption[] =>
   [...list]
     .sort((a, b) => Number(b.is_entry) - Number(a.is_entry))
@@ -108,12 +118,26 @@ const recipientOptions = (
       return {
         value: value(r.id),
         label: `${roleOptionLabel(r, list)}${notes.map((n) => (n === null ? '' : `（${n}）`)).join('')}`,
-        ...(why === null ? {} : { disabled: true }),
+        ...(why === null
+          ? {}
+          : external
+            ? { disabled: external.now, offWith: 'external' as const }
+            : { disabled: true }),
       }
     })
 /** 填回去的收件人；选不了的不填。 */
 const usable = (options: SelectOption[], value: string) =>
   options.some((o) => o.value === value && !o.disabled) ? value : ''
+/** 原来选的那个现在选不了、空出来了：写明，要他重新选。`said` 里已经提到它的不再写一遍。 */
+const pickAgain = (
+  options: SelectOption[],
+  value: string,
+  names: RoleNames,
+  said = '',
+): string | undefined =>
+  value === '' || usable(options, value) !== '' || said.includes(bot(value, names))
+    ? undefined
+    : `原来选的 ${bot(value, names)} 现在选不了，请重新选。`
 
 const cannotRead = (r: ChatRecipient) => (r.reads_external ? null : '不能读外部内容')
 
@@ -155,9 +179,11 @@ export interface ChatRow extends Omit<ChatSummary, 'excerpt'> {
 }
 export interface ChatsModel {
   projects: ChatProject[]
-  /** 先选中哪个项目。 */
+  /** 先选中哪个项目；空的是要他自己选。 */
   workspace: string
-  chats: ChatRow[]
+  /** 原来选的现在用不了，空着等他重新选：写叫什么。 */
+  unavailable: { project: string | null; to: string | null }
+  rows: ChatRow[]
   names: RoleNames
   key: string
   draft: { to: string; text: string } | null
@@ -178,9 +204,19 @@ const entryMark = (c: ChatCompose): Mark | undefined =>
       : undefined
 
 const NewChat: FC<{ model: ChatsModel }> = ({ model }) => {
-  const { projects, draft } = model
-  const chosen = projects.find((p) => p.ref === model.workspace) ?? projects[0]
-  const to = draft?.to ?? (chosen ? sendTarget(chosen.ref, chosen.compose.default_to ?? '') : '')
+  const { projects, draft, unavailable } = model
+  const chosen = projects.find((p) => p.ref === model.workspace)
+  /** 只留在选中的项目里真能选的；用不了的空着，不替他换人、换项目。 */
+  const kept = (p: ChatProject) =>
+    p.compose.recipients.some((r) => sendTarget(p.ref, r.id) === draft?.to)
+  const to =
+    chosen === undefined
+      ? ''
+      : draft === null
+        ? sendTarget(chosen.ref, chosen.compose.default_to ?? '')
+        : kept(chosen)
+          ? draft.to
+          : sendTarget(chosen.ref, '')
   return (
     <form
       method="post"
@@ -190,9 +226,18 @@ const NewChat: FC<{ model: ChatsModel }> = ({ model }) => {
       data-form="new-chat"
     >
       <input type="hidden" name="_key" value={model.key} />
-      <Field id="chat-project" label="哪个项目">
+      <Field
+        id="chat-project"
+        label="哪个项目"
+        error={
+          unavailable.project === null
+            ? undefined
+            : `原来选的“${unavailable.project}”现在没有能收的 bot，请重新选一个项目。`
+        }
+      >
         <Select
           name="workspace"
+          {...(chosen === undefined ? { placeholder: '请选一个项目' } : {})}
           defaultValue={chosen?.ref ?? ''}
           options={projects.map((p) => ({
             value: p.ref,
@@ -202,9 +247,18 @@ const NewChat: FC<{ model: ChatsModel }> = ({ model }) => {
         />
       </Field>
       <div className="flex flex-col gap-1.5">
-        <Field id="chat-to" label="发给谁">
+        <Field
+          id="chat-to"
+          label="发给谁"
+          error={
+            unavailable.to === null
+              ? undefined
+              : `原来选的 ${unavailable.to} 现在选不了，请重新选。`
+          }
+        >
           <Select
             name="_to"
+            {...(chosen === undefined ? { placeholder: '请选一个 bot' } : {})}
             dependsOn="workspace"
             defaultValue={to}
             options={projects.map((p) => ({
@@ -212,7 +266,7 @@ const NewChat: FC<{ model: ChatsModel }> = ({ model }) => {
               when: p.ref,
               options: [
                 // 没有默认的，要自己选一个。
-                ...(p.compose.default_to === null
+                ...(p.compose.default_to === null || (p === chosen && to === sendTarget(p.ref, ''))
                   ? [{ value: sendTarget(p.ref, ''), label: '请选一个 bot' }]
                   : []),
                 ...recipientOptions(p.compose.recipients, { value: (id) => sendTarget(p.ref, id) }),
@@ -248,6 +302,10 @@ export const ChatsPage: FC<{ model: ChatsModel }> = ({ model }) => (
   <SitePage current="chats" title="对话">
     <PageBody>
       <ErrorBanner error={model.error} />
+      {/* 一个能收的项目都没有，没有表单可填回去。 */}
+      {model.projects.length === 0 && model.draft?.text ? (
+        <Undelivered text={model.draft.text} />
+      ) : null}
       {model.cleaning ? (
         <div data-cleaning>
           <Alert title="对话已经删了">旧的副本还在清理，会自己清完，你不用做什么。</Alert>
@@ -266,10 +324,10 @@ export const ChatsPage: FC<{ model: ChatsModel }> = ({ model }) => (
           <NewChat model={model} />
         )}
       </Section>
-      {model.chats.length === 0 ? null : (
-        <Section title="说过的" count={model.chats.length} data-section="chats">
+      {model.rows.length === 0 ? null : (
+        <Section title="说过的" count={model.rows.length} data-section="chats">
           <ItemRows>
-            {model.chats.map((c) => (
+            {model.rows.map((c) => (
               <ItemRow
                 key={c.chat_id}
                 data-chat={c.chat_id}
@@ -310,6 +368,18 @@ export interface CardDraft {
   message: string
 }
 
+/** 页面脚本带草稿时，每张表单叫什么（见 `packages/ui/src/drafts.ts`）。 */
+export const SEND_FORM = 'send'
+const CARD_FORMS: readonly string[] = ['approval', 'note', 'reply', 'review', 'handoff']
+type CardForm = Pick<CardDraft, 'task' | 'kind' | 'on'>
+const cardForm = ({ kind, task, on }: CardForm) => `${kind} ${task} ${on}`
+export function cardOfForm(name: string): CardForm | null {
+  const [kind = '', task = '', on = ''] = name.split(' ')
+  return CARD_FORMS.includes(kind) && task !== ''
+    ? { kind: kind as CardDraft['kind'], task, on }
+    : null
+}
+
 export interface ChatPageModel {
   view: ShownChat
   /** 项目名称。 */
@@ -322,10 +392,13 @@ export interface ChatPageModel {
   readonly: ReadonlySet<string>
   /** 还没结束的任务换人时要带回去的。 */
   handoff: ReadonlyMap<string, HandoffBasis>
+  /** 输入框里先选着发给谁。 */
+  to: string
   draft: { to: string; text: string; message: string } | null
-  card: CardDraft | null
+  /** 这次没提交成的，和一起带来的别的表单里的；带来的没有原因。 */
+  cards: CardDraft[]
   /** 没送达、又没有地方填回去的字。 */
-  undelivered: string | null
+  undelivered: string[]
   /** 每日备份留多少天。 */
   backup_days: number
   error: PageError | null
@@ -614,7 +687,7 @@ const cardAction = (model: ChatPageModel, card: ChatCard, action: string) =>
   `${chatHref(model.view.chat_id)}/cards/${encodeURIComponent(card.task.id)}/${action}`
 /** 这张卡上没提交成的那一种。 */
 const draftOf = ({ model, card }: CardProps, kind: CardDraft['kind']) =>
-  model.card?.task === card.task.id && model.card.kind === kind ? model.card : null
+  model.cards.find((d) => d.task === card.task.id && d.kind === kind) ?? null
 
 /** 它在问你，或做不下去了：选一个，或者写回复。 */
 const CardQuestion: FC<CardProps> = ({ model, card }) => {
@@ -664,6 +737,11 @@ const CardQuestion: FC<CardProps> = ({ model, card }) => {
         className="flex flex-col gap-3"
         data-form="reply"
         data-draft={draft === null ? undefined : ''}
+        data-keep={cardForm({
+          kind: 'reply',
+          task: card.task.id,
+          on: String(card.block_seq ?? ''),
+        })}
       >
         {seq}
         <Field
@@ -698,6 +776,7 @@ const CardReview: FC<CardProps> = ({ model, card }) => {
         className="flex flex-col gap-3"
         data-form="review"
         data-draft={draft === null ? undefined : ''}
+        data-keep={cardForm({ kind: 'review', task: card.task.id, on: sub.submission_id })}
       >
         <input type="hidden" name="_submission" value={sub.submission_id} />
         <Field
@@ -741,11 +820,19 @@ const Reassign: FC<CardProps & { open: boolean }> = ({ model, card, open }) => {
         className="flex flex-col gap-3"
         data-form="handoff"
         data-draft={draft === null ? undefined : ''}
+        data-keep={cardForm({ kind: 'handoff', task: task.id, on: '' })}
       >
         <input type="hidden" name="_claim" value={h.latest_claim_id ?? ''} />
         <input type="hidden" name="_submission" value={h.pending_submission_id ?? ''} />
         {h.pending_submission_id ? <p>改派会作废它刚交的结果。</p> : null}
-        <Field id={`f-handoff-${card.task.id}`} label="改派给谁" error={draft?.message}>
+        <Field
+          id={`f-handoff-${card.task.id}`}
+          label="改派给谁"
+          error={
+            `${draft?.message ?? ''}${pickAgain(options, draft?.text ?? '', model.names, draft?.message) ?? ''}` ||
+            undefined
+          }
+        >
           <Select
             name="_to"
             placeholder="请选一个 bot"
@@ -779,6 +866,7 @@ const cardBody = ({ model, card }: CardProps): ReactElement | null => {
         approval={asked}
         external={card.external}
         note={draftOf({ model, card }, 'approval')?.text ?? ''}
+        keep={cardForm({ kind: 'approval', task: task.id, on: asked.approval_id })}
       />
     ) : (
       <p data-approval-closed>{APPROVAL_CLOSED}</p>
@@ -839,7 +927,7 @@ const TaskChatCard: FC<CardProps> = ({ model, card }) => {
           level={2}
           title={
             <TextLink href={taskHref(task.id)}>
-              {card.external ? '带外部内容的任务' : cardTitle(task)}
+              {card.external ? EXTERNAL_TASK : cardTitle(task)}
             </TextLink>
           }
           action={<CardStatus card={card} />}
@@ -867,6 +955,7 @@ const TaskChatCard: FC<CardProps> = ({ model, card }) => {
               once={model.key()}
               refusal={card.note_refusal}
               draft={draft ? { text: draft.text, error: draft.message } : null}
+              keep={cardForm({ kind: 'note', task: task.id, on: '' })}
             />
             {/* 小按钮比旁边两个入口高（触屏上矮），错开这一点才在一条线上。 */}
             <div className="-my-1.5 touch:my-1.5">
@@ -978,6 +1067,10 @@ export const ChatPage: FC<{ model: ChatPageModel }> = ({ model }) => {
   const { view, compose, draft } = model
   const l = chatLists(model)
   const title = chatTitle(view)
+  const recipients = recipientOptions(compose.recipients)
+  /** 没有脚本时，再提交别的带不走上面没送达的，先写明。 */
+  const above = model.undelivered.length > 0 || model.cards.some((d) => d.kind !== 'handoff')
+  const below = (draft?.text ?? '') !== ''
   return (
     <SitePage
       current="chats"
@@ -990,11 +1083,23 @@ export const ChatPage: FC<{ model: ChatPageModel }> = ({ model }) => {
           <ComposerBar
             action={`${chatHref(view.chat_id)}/messages`}
             hidden={<OnceKey name="_key" value={model.key()} />}
-            notice={l.notice}
+            keep={SEND_FORM}
+            notice={
+              <>
+                {l.notice}
+                {above || below ? (
+                  <noscript>
+                    <p className="text-note text-waiting-text" data-copy-first>
+                      {above ? '上面' : '下面'}那一份请先复制：再提交别的，它就不在了。
+                    </p>
+                  </noscript>
+                ) : null}
+              </>
+            }
             to={{
               name: '_to',
-              options: recipientOptions(compose.recipients),
-              defaultValue: draft?.to ?? compose.default_to ?? '',
+              options: recipients,
+              defaultValue: usable(recipients, model.to),
             }}
             text={{
               name: '_text',
@@ -1002,13 +1107,19 @@ export const ChatPage: FC<{ model: ChatPageModel }> = ({ model }) => {
               defaultValue: textareaValue(draft?.text ?? ''),
               placeholder: '接着说',
             }}
-            error={draft?.message}
+            error={
+              `${draft?.message ?? ''}${pickAgain(recipients, model.to, model.names, draft?.message) ?? ''}` ||
+              undefined
+            }
           />
         }
       >
         <ErrorBanner error={model.error} />
         {/* 不在会自己换的几块里：看完、复制走之前一直在。 */}
-        {model.undelivered === null ? null : <Undelivered text={model.undelivered} />}
+        {model.undelivered.map((text) => (
+          <Undelivered key={text} text={text} />
+        ))}
+        <DraftScope within={chatHref(view.chat_id)} />
         <PageHeader
           title={title}
           meta={
@@ -1075,14 +1186,17 @@ export const PickPage: FC<{ model: PickModel }> = ({ model }) => {
   const words = PICK[kind]
   const base = chatHref(view.chat_id)
   const list = view.messages.filter((m) => kind === 'forward' || m.from === 'owner')
-  /** 选中的里有外部内容，读不了的就不能选；还没选到的只写明。 */
-  const outside = list.some((m) => m.external && model.picked.has(m.n))
+  /** 选中的里有外部内容，读不了的就不能选；跟着勾选变。 */
+  const outside = list.some((m) => m.external)
   const options = recipientOptions(
     model.compose.recipients,
     kind === 'task'
       ? { unfit: cannotTake(model.bots, { readonly: false, external: false }) }
       : outside
-        ? { unfit: cannotRead }
+        ? {
+            unfit: cannotRead,
+            external: { now: list.some((m) => m.external && model.picked.has(m.n)) },
+          }
         : {},
   )
   return (
@@ -1112,6 +1226,7 @@ export const PickPage: FC<{ model: PickModel }> = ({ model }) => {
                   name="_msgs"
                   value={String(m.n)}
                   defaultChecked={model.picked.has(m.n)}
+                  {...(m.external ? { mark: 'external' as const } : {})}
                   label={
                     <span className="line-clamp-3 wrap-anywhere">
                       {m.external ? '来自外部的内容，只能转给能读它的 bot' : m.text}
@@ -1129,7 +1244,11 @@ export const PickPage: FC<{ model: PickModel }> = ({ model }) => {
               </div>
             ))}
           </fieldset>
-          <Field id="pick-to" label={words.to}>
+          <Field
+            id="pick-to"
+            label={words.to}
+            error={pickAgain(options, model.to, names, model.problem ?? '')}
+          >
             <Select
               name="_to"
               placeholder="请选一个 bot"
@@ -1150,6 +1269,13 @@ export const PickPage: FC<{ model: PickModel }> = ({ model }) => {
           <div className="flex gap-2">
             <Button variant="primary">{words.button}</Button>
             <ButtonLink href={`${base}#end`}>返回</ButtonLink>
+            {outside ? (
+              <noscript>
+                <Button name="_refresh" value="yes">
+                  按选的句子更新名单
+                </Button>
+              </noscript>
+            ) : null}
           </div>
         </form>
       </PageBody>

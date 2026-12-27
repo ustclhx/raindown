@@ -16,6 +16,7 @@ import type { ChatCard, ChatService, ChatView } from '../src/chat/types.ts'
 import { SESSION_COOKIE, UI_SECURITY_HEADERS } from '../src/ui/app.tsx'
 import { ICON_SVG, uiAssets } from '../src/ui/assets.ts'
 import { type ChatPagesDeps, mountChatPages } from '../src/ui/chat-routes.tsx'
+import { foldTask, showChat } from '../src/ui/chat-shown.ts'
 import { newFormKey } from '../src/ui/forms.ts'
 import { LoginPage } from '../src/ui/login-view.tsx'
 import { ProjectNames } from '../src/ui/project-names.ts'
@@ -140,15 +141,17 @@ export async function chatWorld(o: { port?: number } = {}) {
     backupDays: () => setup.backup_keep,
     projects: async () => projects,
     names: async () => names,
-    candidates: async () =>
-      roles
+    candidates: async (workspace) => {
+      const r = await fake.chat.compose({ workspace })
+      return (r.ok ? r.data.recipients : [])
         .filter((r) => !left.has(r.id))
         .map((r) => ({
           id: r.id,
           name: r.name,
           can_create: r.id === CHAT_FAKE.roles.entry,
           reads_external: r.reads_external,
-        })),
+        }))
+    },
     deliverables: () => deliverables,
     registeredSecrets: NO_REGISTERED_SECRETS,
     now: fake.now,
@@ -168,7 +171,7 @@ export async function chatWorld(o: { port?: number } = {}) {
         withShell(node, {
           waiting: 3,
           projects: projects.refs.map((ref) => ({ ref, label: projects.of(ref) })),
-          chats: true,
+          withChats: true,
         }),
       ),
       status as ContentfulStatusCode,
@@ -189,10 +192,24 @@ export async function chatWorld(o: { port?: number } = {}) {
   })
 
   const taskModel = (id: string): TaskPageModel => {
-    const card = cardOf(id)
-    const task = card?.task ?? (fake.relayed?.id === id ? fake.relayed : undefined)
+    const view = chat.list().flatMap((c) => {
+      const r = chat.view(c.chat_id)
+      return r.ok && r.data.cards.some((x) => x.task.id === id) ? [r.data] : []
+    })[0]
+    const { external } = deps.marks(id)
+    const secrets = NO_REGISTERED_SECRETS
+    // 真的任务页把它写的都清洗过；这里从同一个出口取。标题那一处传原样的，由 `foldTask` 处理。
+    const card = view
+      ? showChat(view, { external: () => external, secrets }).cards.find((x) => x.task.id === id)
+      : undefined
+    const task = cardOf(id)?.task ?? (fake.relayed?.id === id ? fake.relayed : undefined)
     if (!task) throw new Error(`没有任务 ${id}`)
-    return taskPageOf(task, card, { names, projects, handoff, now: fake.now() })
+    return {
+      ...taskPageOf(task, card, { names, projects, handoff, now: fake.now() }),
+      claims: fake.owner.claims(id),
+      external,
+      folded: foldTask(task, { external, secrets }),
+    }
   }
   app.get('/tasks/:id', (c) => show(c, <TaskPage model={taskModel(c.req.param('id'))} />))
   app.get('/projects/:id', async (c) => {
@@ -205,6 +222,7 @@ export async function chatWorld(o: { port?: number } = {}) {
           name: projects.of(ref),
           entry: await mounted.entryModel(ref),
           tasks: { waiting: [], doing: [] },
+          flows: null,
           sources: [],
           broken: [],
           suggestions: [],
@@ -308,6 +326,7 @@ export async function chatWorld(o: { port?: number } = {}) {
     outside,
     readonly,
     left,
+    deliverables,
     setup,
     reject,
     taskModel,
@@ -369,6 +388,7 @@ function taskPageOf(
 ): TaskPageModel {
   const h = o.handoff(task.id)
   const by = holderOf(task, () => task.last_claimant)
+  const blocked = card ? card.task.blocked : task.blocked
   return {
     task,
     project: o.projects.of(task.workspace),
@@ -377,7 +397,7 @@ function taskPageOf(
     overdue: null,
     role_created: null,
     returned: null,
-    claims: task.claim ? [task.claim] : [],
+    claims: [],
     submissions: card?.submission ? [card.submission] : [],
     record: {
       handled_by: by,
@@ -404,14 +424,14 @@ function taskPageOf(
     names: o.names,
     external: false,
     holder_ineligible: null,
-    blocked: task.blocked
+    blocked: blocked
       ? {
           seq: card?.block_seq ?? 1,
-          reason: task.blocked.reason,
-          message: task.blocked.message,
-          question: task.blocked.question ?? null,
-          missing: task.blocked.missing ?? null,
-          tried: task.blocked.tried ?? null,
+          reason: blocked.reason,
+          message: blocked.message,
+          question: blocked.question ?? null,
+          missing: blocked.missing ?? null,
+          tried: blocked.tried ?? null,
         }
       : null,
     ...(card
@@ -426,6 +446,7 @@ function taskPageOf(
           },
         }
       : {}),
+    run: null,
     resumed: null,
     reply_draft: '',
     submit: null,
@@ -612,6 +633,35 @@ export const CHAT_PAGES: ChatPageStop[] = [
     },
   },
   {
+    name: 'chats-gone',
+    section: '对话',
+    open: async (w) => {
+      const { status, html } = await w.get('/ui/chats?workspace=ws%2Fdemo-closed')
+      return { status, html, url: null }
+    },
+  },
+  {
+    // 上一份补话没收下，又在输入框里写了一段更长的。
+    name: 'chat-two-drafts',
+    section: '对话',
+    open: async (w) => {
+      await w.get(chatAt(C.dispatched))
+      const id = first(w, C.dispatched)
+      return sent(
+        `/ui/chats/${C.dispatched}/messages`,
+        {
+          _to: 'cc',
+          _text: ' ',
+          _drafts: JSON.stringify([
+            { form: `note ${id} `, fields: { _text: '标题再短一点，先别动首页' } },
+            { form: 'lost', fields: { text: '晚上八点以后再发' } },
+          ]),
+        },
+        { handmade: true },
+      )(w)
+    },
+  },
+  {
     name: 'chat-external-failed',
     section: '对话',
     open: async (w) => {
@@ -623,6 +673,17 @@ export const CHAT_PAGES: ChatPageStop[] = [
   { name: 'chat-task-disconnected', section: '看板', open: at(taskOf(C.disconnected)) },
   { name: 'chat-task-concerns', section: '看板', open: at(taskOf(C.concerns)) },
   { name: 'chat-task-doing', section: '看板', open: at(taskOf(C.dispatched)) },
+  {
+    name: 'chat-task-external',
+    section: '看板',
+    open: async (w) => {
+      const id = first(w, C.dispatched)
+      w.outside.add(id)
+      const { status, html } = await w.get(`/ui/tasks/${id}`)
+      w.outside.delete(id)
+      return { status, html, url: null }
+    },
+  },
   {
     name: 'chat-task-relayed',
     section: '看板',

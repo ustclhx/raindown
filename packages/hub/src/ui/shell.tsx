@@ -12,7 +12,7 @@ export interface ShellData {
   /** 侧栏列出的项目；读不到为空。 */
   projects: { ref: string; label: string }[]
   /** 导航里有没有“对话”（add-conversation 7.1 接上时去掉）。 */
-  chats?: boolean
+  withChats?: boolean
 }
 
 const ShellContext = createContext<ShellData | null>(null)
@@ -96,7 +96,7 @@ export function SitePage({ title, tabTitle = title, project, children, ...shell 
         {...shell}
         title={title}
         waiting={data.waiting}
-        chats={data.chats ?? false}
+        withChats={data.withChats ?? false}
         projects={data.projects.map((p) => ({
           href: projectHref(p.ref),
           label: p.label,

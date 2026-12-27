@@ -267,7 +267,9 @@ export const ApprovalForm: FC<{
   external: boolean
   /** 上次没提交成时写着的。 */
   note?: string
-}> = ({ action, approval, external: folded, note = '' }) => (
+  /** 这张表单叫什么：写了没交的字按它带回来（见 `DraftScope`）。 */
+  keep?: string
+}> = ({ action, approval, external: folded, note = '', keep }) => (
   <form
     method="post"
     action={action}
@@ -275,6 +277,7 @@ export const ApprovalForm: FC<{
     className={formLook}
     data-form="approval"
     data-draft={note === '' ? undefined : ''}
+    data-keep={keep}
     data-approval={approval.approval_id}
   >
     <input type="hidden" name="_approval" value={approval.approval_id} />
@@ -424,7 +427,9 @@ export const NoteForm: FC<{
   once: string
   refusal: string | null
   draft?: { text: string; error: string } | null
-}> = ({ action, id, once, refusal, draft = null }) =>
+  /** 同 `ApprovalForm`。 */
+  keep?: string
+}> = ({ action, id, once, refusal, draft = null, keep }) =>
   refusal !== null ? (
     <p className="text-muted-foreground" data-note-refused>
       {refusal}
@@ -438,6 +443,7 @@ export const NoteForm: FC<{
         className={formLook}
         data-form="note"
         data-draft={draft === null ? undefined : ''}
+        data-keep={keep}
       >
         <OnceKey name="_key" value={once} />
         <Field

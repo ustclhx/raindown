@@ -44,8 +44,8 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
-import { ProjectFlows, type ProjectFlowsModel } from './flow-form-views.tsx'
 import { type EntryModel, EntrySection } from './entry-views.tsx'
+import { ProjectFlows, type ProjectFlowsModel } from './flow-form-views.tsx'
 import { ProjectOutcomes, type ProjectOutcomesModel } from './outcome-views.tsx'
 import { AbsoluteTime, Time } from './page.tsx'
 import { GLOBAL_REF, projectHref, projectId } from './project-names.ts'

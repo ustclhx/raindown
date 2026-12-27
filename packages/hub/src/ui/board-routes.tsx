@@ -6,6 +6,7 @@ import { redactDeep } from '../secrets/redactor.ts'
 import { type BoardCard, type BoardItem, boardHref, itemId, itemsIn } from './board-cards.tsx'
 import type { PaneItem, TaskDetail } from './board-pane.tsx'
 import { BoardPage, isWorkColumn } from './board-views.tsx'
+import { EXTERNAL_TASK, foldTask } from './chat-shown.ts'
 import { runOfTask } from './flow-words.ts'
 import { BOARD_LAYOUT_COOKIE, type BoardLayout, resolveBoardLayout } from './forms.ts'
 import { mergeProgress } from './progress-board.ts'
@@ -72,10 +73,12 @@ export function createBoard(deps: BoardDeps) {
     const holder = holderOf(task, () => ledger.taskClaims(task.id).at(-1)?.claimant)
     const who = holder === null ? '没指定' : nameOf(holder, names)
     const external = marks?.external != null
+    const folded = foldTask(task, { external, secrets: deps.registeredSecrets })
     const blocked = task.status === 'blocked' ? task.blocked : null
     return {
       id: task.id,
-      goal: c.title ?? c.goal,
+      goal: folded ? EXTERNAL_TASK : (c.title ?? c.goal),
+      ...(folded ? { folded: folded.title ?? folded.goal } : {}),
       workspace: task.workspace,
       project: projects.of(task.workspace),
       status: task.status,

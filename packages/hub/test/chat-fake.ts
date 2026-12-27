@@ -217,6 +217,8 @@ interface FakeTask {
   block_seq: number | null
   /** 最近一次领取，结束了的也算；`stop`：换手前要先确认它停下。 */
   latest: { claim_id: string; stop: boolean } | null
+  /** 全部领取，从旧到新。 */
+  claims: ClaimView[]
   /** 最近一次换人、退回、结束的序号：总入口那一包之后变过就不能补、不能停。 */
   changed: number
 }
@@ -564,6 +566,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       submission: null,
       block_seq: null,
       latest: null,
+      claims: [],
       changed: ++seq,
     }
     tasks.set(task_id, task)
@@ -590,6 +593,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       ...more,
     }
     t.latest = { claim_id: claim.claim_id, stop: parseRoleActor(claimant) !== null }
+    t.claims.push(claim)
     return claim
   }
   const startTask = (t: FakeTask, role: string): string => {
@@ -1828,6 +1832,11 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         }
       return ok(null)
     },
+    /** 离开一个项目；不写就是全部。 */
+    leave(who: string, workspace?: string): void {
+      const r = roles.get(who)
+      if (r) r.workspaces = r.workspaces.filter((x) => workspace !== undefined && x !== workspace)
+    },
     async reconnect(who: string): Promise<Result<null>> {
       offline.delete(who)
       return ok(null)
@@ -1852,6 +1861,14 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       t.changed = ++seq
       touch(t, { status: 'queued', finished_at: null })
       return ok(null)
+    },
+    /** 全部领取，从旧到新：和任务页取的（`deliveryDetail(…).claims`）一样，结束了的也在。 */
+    claims(task_id: string): ClaimView[] {
+      const t = held(task_id)
+      const now1 = t.view.claim?.claim_id
+      return structuredClone(t.claims).map((c) =>
+        c.claim_id === now1 ? c : { ...c, state: 'ended', ended_at: c.claimed_at },
+      )
     },
     /** 换手时要带回去的几个编号，和 `deliveryDetail` 给网页的是同一份。 */
     handoffBasis(task_id: string): HandoffBasis {

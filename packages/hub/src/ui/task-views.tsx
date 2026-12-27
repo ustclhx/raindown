@@ -26,8 +26,9 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC } from 'react'
-import type { TaskRun } from './flow-words.ts'
 import type { ChatCard } from '../chat/types.ts'
+import { EXTERNAL_TASK, type FoldedTask } from './chat-shown.ts'
+import type { TaskRun } from './flow-words.ts'
 import type { TaskOutcomeLine, TaskSuggestionLine } from './outcome-views.tsx'
 import { AbsoluteTime, Time } from './page.tsx'
 import type { TaskProgress } from './progress-views.tsx'
@@ -201,6 +202,8 @@ export interface TaskPageModel {
   names: RoleNames
   /** 这张任务带外部内容（D12）：角色写来的文字折叠起来、标明来自外部。 */
   external: boolean
+  /** 从对话里起、带外部内容的：标题写固定说法，原来的标题和要求折起来；别的没有。 */
+  folded?: FoldedTask | null
   /** 现在的持有人（领取人，或待领时指给的角色）按领取规则已不能继续时的角色标识（D11）；其余为 null。 */
   holder_ineligible: string | null
   blocked: BlockedInfo | null
@@ -532,8 +535,9 @@ const Now: FC<{ model: TaskPageModel; shown: SubmissionView | null }> = ({ model
  */
 export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
   const { task, now } = model
+  const folded = model.folded ?? null
   const goal = task.contract.goal
-  const title = task.contract.title ?? headline(goal)
+  const title = folded ? EXTERNAL_TASK : (task.contract.title ?? headline(goal))
   const short = [...title].length > 40 ? `${[...title].slice(0, 40).join('')}…` : title
   const shown = shownSubmission(model)
   // 待领、领取到期、等点头时断开的，换手和取消就在要你做的事里面。
@@ -574,6 +578,15 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               />
             }
           />
+          {folded
+            ? external(
+                true,
+                <>
+                  {folded.title === null ? null : <p>{folded.title}</p>}
+                  <p className="whitespace-pre-wrap">{folded.goal}</p>
+                </>,
+              )
+            : null}
           <RunOf run={model.run} />
           <Notices model={model} />
           <Now model={model} shown={shown} />
@@ -587,7 +600,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               <TaskOutcomes list={model.links.outcomes} />
             </>
           ) : null}
-          <About model={model} goal={title === goal.trim() ? null : goal} />
+          <About model={model} goal={folded || title === goal.trim() ? null : goal} />
           {arranged ? null : <Arrange model={model} />}
           {model.knowledge ? <TaskKnowledge k={model.knowledge} /> : null}
           <History model={model} shown={shown} />

@@ -519,6 +519,8 @@ describe('换过手的，写的都是实际在做的那个', () => {
     expect(textOf(html)).toContain(`我已确认 ${HANDED} 停下了`)
     expect(offers(html)).toContain('aa')
     expect(offers(html)).not.toContain('cc')
+    // 任务页从全部领取里找最后一次，说的是同一个。
+    expect(await page(`/ui/tasks/${id}`)).toContain(`（${HANDED} 还没看到）`)
   })
   test('你自己接管了：写你本人，不用确认谁停下，不写谁没看到', async () => {
     const id = task(C.dispatched)
@@ -625,6 +627,315 @@ describe('没送达的字不丢', () => {
     expect(r.html).toMatch(/data-form="note" data-draft=""/)
     expect((await w.get(`/ui/chats/${C.dispatched}`)).html).not.toContain('data-draft')
   })
+})
+
+describe('别的表单里没处理的草稿', () => {
+  const lostOf = (html: string) =>
+    [...html.matchAll(/data-undelivered[^>]*>([\s\S]*?)<\/pre>/g)].map((m) => m[1])
+  const formOf = (html: string, kind: string, nth = 0) =>
+    [...html.matchAll(new RegExp(`<form[^>]*data-form="${kind}"[\\s\\S]*?</form>`, 'g'))][
+      nth
+    ]?.[0] ?? ''
+  /** 页面脚本会带上的：写了字的、选了人的别的表单，和页首没送达的（`packages/ui/src/drafts.ts`）。 */
+  const carry = (html: string, but: string, typed: Record<string, string> = {}) =>
+    JSON.stringify([
+      ...[...html.matchAll(/<form\b[^>]*data-keep="([^"]*)"[^>]*>([\s\S]*?)<\/form>/g)].flatMap(
+        ([, name = '', body = '']) => {
+          const text = typed[name] ?? /<textarea[^>]*>([\s\S]*?)<\/textarea>/.exec(body)?.[1] ?? ''
+          const field = /<textarea[^>]*name="([^"]+)"/.exec(body)?.[1] ?? '_text'
+          return name === but || text === '' ? [] : [{ form: name, fields: { [field]: text } }]
+        },
+      ),
+      ...lostOf(html).map((text) => ({ form: 'lost', fields: { text } })),
+    ])
+  const send = (_drafts: string, _text: string, to = 'cc') =>
+    w.post(
+      `/ui/chats/${C.dispatched}/messages`,
+      { _to: to, _text, _drafts, _key: `k-${_text.length}` },
+      { handmade: true },
+    )
+
+  test('补话被拒以后，底部发的又被拒：两份都在，补话还在它自己的卡上', async () => {
+    const note = '补'.repeat(2001)
+    const one = await act(C.dispatched, card(C.dispatched, 'notes'), { _text: note })
+    expect(formOf(one.html, 'note')).toContain(note)
+    const two = await send(carry(one.html, 'send'), ' ')
+    expect(two.status).toBe(400)
+    expect(formOf(two.html, 'note')).toContain(note)
+    expect(formOf(two.html, 'note')).toContain('data-draft')
+    // 只在原来那张卡上，别的卡没有套上去。
+    expect(two.html.split(note)).toHaveLength(2)
+    // 反过来：在卡片上点，输入框里打着的也在，选的人也在。
+    const name = `note ${task(C.dispatched)} `
+    const three = await w.post(
+      card(C.dispatched, 'handoff'),
+      {
+        _to: '',
+        _drafts: JSON.stringify([
+          { form: 'send', fields: { _to: 'dd', _text: '底部打到一半' } },
+          { form: name, fields: { _text: '补到一半' } },
+        ]),
+      },
+      { handmade: true },
+    )
+    expect(formOf(three.html, 'send')).toContain('底部打到一半</textarea>')
+    expect(selects(three.html)['send _to']).toBe('dd')
+    expect(formOf(three.html, 'note')).toContain('补到一半</textarea>')
+  })
+  test('做成了也带回来；已经送到的不说没送达；没有草稿照常跳回对话', async () => {
+    const { html } = await w.get(`/ui/chats/${C.dispatched}`)
+    const name = /data-keep="(note [^"]*)"/.exec(html)?.[1] as string
+    const ok = await send(carry(html, 'send', { [name]: '还没补上' }), '先发这句')
+    expect([ok.status, ok.location]).toEqual([200, null])
+    expect(formOf(ok.html, 'note')).toContain('还没补上</textarea>')
+    expect(textOf(ok.html)).toContain('先发这句')
+    const sent = await send(
+      JSON.stringify([{ form: 'lost', fields: { text: '再发一句' } }]),
+      '再发一句',
+    )
+    expect(lostOf(sent.html)).toEqual([])
+    expect((await send('[]', '第三次')).status).toBe(303)
+  })
+  test('原来那张表单没了的放到页首；上次就没送达的接着留，几份都在', async () => {
+    const id = task(C.dispatched)
+    for (let i = 0; i < 9; i++) await w.fake.notes.add(id, { text: `第 ${i}`, key: `n-${i}` })
+    const r = await send(
+      JSON.stringify([
+        { form: `note ${id} `, fields: { _text: '标题要改短' } },
+        { form: `approval ${id} a-old`, fields: { _note: '晚上再发' } },
+        { form: 'lost', fields: { text: '更早的一份' } },
+      ]),
+      ' ',
+    )
+    expect(lostOf(r.html).toSorted()).toEqual(['晚上再发', '更早的一份', '标题要改短'].toSorted())
+    // 对话已经删了，也都还能复制。
+    w.fake.chat.remove(C.dispatched)
+    expect(lostOf((await send(carry(r.html, 'send'), '最后一句')).html)).toHaveLength(4)
+  })
+  test('像密钥的一处不留；带来的写法不对也不挡这次提交', async () => {
+    const secret = ['sk', 'ant', 'api03', 'Ab1'.repeat(20)].join('-')
+    const id = task(C.dispatched)
+    const r = await send(
+      JSON.stringify([
+        { form: `note ${id} `, fields: { _text: secret } },
+        { form: 'lost', fields: { text: secret } },
+      ]),
+      ' ',
+    )
+    expect(r.html).not.toContain(secret)
+    for (const bad of ['{', '{"a":1}', '[{"form":1}]'])
+      expect((await send(bad, `照发 ${bad}`)).status).toBe(303)
+  })
+  test('没有脚本带不了：被拒的页面写明先复制', async () => {
+    const says = (html: string) => /<noscript>([\s\S]*?)<\/noscript>/.exec(html)?.[1] ?? ''
+    const a = await act(C.dispatched, card(C.dispatched, 'notes'), { _text: '补'.repeat(2001) })
+    expect(says(a.html)).toContain('上面那一份请先复制')
+    const b = await send('[]', '长'.repeat(2001))
+    expect(says(b.html)).toContain('下面那一份请先复制')
+    expect(says((await w.get(`/ui/chats/${C.dispatched}`)).html)).toBe('')
+  })
+})
+
+/** 每个下拉现在选着什么，和浏览器算的一样；`dependsOn` 的照脚本再算一遍。 */
+function selects(html: string, script = true): Record<string, string> {
+  const out: Record<string, string> = {}
+  let nth = 0
+  for (const [, attrs = '', body = ''] of html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/g)) {
+    const form = /data-form="([^"]*)"/.exec(attrs)?.[1]
+    for (const [, own = '', inner = ''] of body.matchAll(
+      /<select\b([^>]*)>([\s\S]*?)<\/select>/g,
+    )) {
+      const name = /\bname="([^"]*)"/.exec(own)?.[1]
+      const depends = /data-depends-on="([^"]*)"/.exec(own)?.[1]
+      let group: string | undefined
+      const options = [...inner.matchAll(/<(optgroup|option)\b([^>]*)>|<\/optgroup>/g)].flatMap(
+        ([all, tag, a = '']) => {
+          if (tag !== 'option') {
+            group = all.startsWith('</') ? undefined : /data-when="([^"]*)"/.exec(a)?.[1]
+            return []
+          }
+          return [
+            {
+              value: /\bvalue="([^"]*)"/.exec(a)?.[1] ?? '',
+              off: a.includes('disabled=""'),
+              selected: a.includes('selected=""'),
+              group,
+            },
+          ]
+        },
+      )
+      let now = options.findLast((o) => o.selected) ?? options.find((o) => !o.off)
+      if (script && depends !== undefined) {
+        const listed = options.filter(
+          (o) => o.group === undefined || o.group === out[`${form} ${depends}`],
+        )
+        if (now && !listed.includes(now)) now = listed.find((o) => !o.off)
+      }
+      // 每张卡上都有的，按次序分开。
+      const key = `${form} ${name}`
+      out[key in out ? `${key} ${++nth}` : key] = now?.value ?? ''
+    }
+  }
+  return out
+}
+
+describe('不替他换人、换项目', () => {
+  const site = '/ui/projects/demo-blog'
+  const leave = (who: string, ws?: string) => () => w.fake.bot.leave(who, ws)
+  const everyone = ['aa', 'bb', 'cc', 'dd', 'owner', R.entry]
+  const empty = (ws?: string) => () => {
+    for (const r of everyone) w.fake.bot.leave(r, ws)
+  }
+  /** 打开哪一页、填什么、交之前什么变得用不了了。 */
+  const CASES: Record<
+    string,
+    { open: () => string; post: () => string; fields: Record<string, string>; gone: () => void }
+  > = {
+    '新对话：收件的走了': {
+      open: () => `/ui/chats?workspace=${W.plain}`,
+      post: () => '/ui/chats',
+      fields: { workspace: W.plain, _to: `${W.plain}:aa`, _text: '仅本站的退款清单' },
+      gone: leave('aa'),
+    },
+    '新对话：整个项目没人能收了': {
+      open: () => `/ui/chats?workspace=${W.plain}`,
+      post: () => '/ui/chats',
+      fields: { workspace: W.plain, _to: `${W.plain}:aa`, _text: '仅本站的退款清单' },
+      gone: empty(W.plain),
+    },
+    '新对话：选的不是这个项目里的': {
+      open: () => `/ui/chats?workspace=${W.plain}`,
+      post: () => '/ui/chats',
+      fields: { workspace: W.plain, _to: `${W.entry}:aa`, _text: '仅本站的退款清单' },
+      gone: () => {},
+    },
+    '接着说：收件的走了': {
+      open: () => `/ui/chats/${C.replied}`,
+      post: () => `/ui/chats/${C.replied}/messages`,
+      fields: { _to: 'cc', _text: '接着说' },
+      gone: leave('cc'),
+    },
+    转给: {
+      open: () => pickAt(w, C.replied, 'forward', 2),
+      post: () => `/ui/chats/${C.replied}/forward`,
+      fields: { _msgs: '2', _to: 'cc', _text: '照这个写' },
+      gone: leave('cc'),
+    },
+    转成任务: {
+      open: () => pickAt(w, C.waiting, 'task', 1),
+      post: () => `/ui/chats/${C.waiting}/task`,
+      fields: { _msgs: '1', _to: 'cc' },
+      gone: leave('cc'),
+    },
+    改派: {
+      open: () => `/ui/chats/${C.dispatched}`,
+      post: () => card(C.dispatched, 'handoff'),
+      fields: { _to: 'dd', _stopped: 'yes' },
+      gone: leave('dd'),
+    },
+    改发: {
+      open: () => `/ui/chats/${C.waiting}`,
+      post: () => `/ui/chats/${C.waiting}/turns/${turnOf(C.waiting)}/move`,
+      fields: { _to: 'cc' },
+      gone: leave('cc'),
+    },
+    '补话：输入框里原来那个走了': {
+      open: () => `/ui/chats/${C.dispatched}`,
+      post: () => card(C.dispatched, 'notes'),
+      fields: { _text: ' ' },
+      gone: leave(R.entry),
+    },
+    '总入口：选的走了': {
+      open: () => site,
+      post: () => `${site}/entry`,
+      fields: { role: 'dd', scope: 'all', deliverable: 'general' },
+      gone: leave('dd'),
+    },
+    '总入口：约定没有了': {
+      open: () => site,
+      post: () => `${site}/entry`,
+      fields: { role: '', scope: 'all', deliverable: 'release' },
+      gone: () => void w.deliverables.splice(1, 1),
+    },
+  }
+  for (const [name, c] of Object.entries(CASES))
+    test(`${name}：每个选择框是他原来选的，或者空着`, async () => {
+      const at = c.post()
+      const opened = (await w.get(c.open())).html
+      c.gone()
+      const r = await w.post(at, c.fields)
+      expect(r.status).toBeGreaterThanOrEqual(400)
+      for (const script of [true, false]) {
+        const before = selects(opened, script)
+        const now = selects(r.html, script)
+        expect(Object.keys(now).length).toBeGreaterThan(0)
+        const swapped = Object.entries(now).filter(([key, value]) => {
+          const mine = c.fields[key.split(' ')[1] as string]
+          return value !== '' && !value.endsWith(':') && value !== before[key] && value !== mine
+        })
+        expect(swapped).toEqual([])
+      }
+    })
+
+  test('新对话：写明为什么空着；原样再交一次也发不出去', async () => {
+    const c = CASES['新对话：整个项目没人能收了'] as (typeof CASES)[string]
+    await w.get(c.open())
+    c.gone()
+    const before = w.chat.list().length
+    const r = await w.post(c.post(), c.fields)
+    expect(textOf(r.html)).toContain('原来选的“演示网站”现在没有能收的 bot，请重新选一个项目')
+    expect(r.html).toContain('仅本站的退款清单</textarea>')
+    const now = selects(r.html)
+    const again = await w.post('/ui/chats', {
+      workspace: now['new-chat workspace'] ?? '',
+      _to: now['new-chat _to'] ?? '',
+      _text: '仅本站的退款清单',
+    })
+    expect(again.status).toBe(400)
+    expect(w.chat.list()).toHaveLength(before)
+  })
+  test('新对话：收件的走了，写名字请他重新选；所有项目都没人能收，原文在页首能复制', async () => {
+    const { fields } = CASES['新对话：收件的走了'] as (typeof CASES)[string]
+    await w.get(`/ui/chats?workspace=${W.plain}`)
+    w.fake.bot.leave('aa')
+    expect(textOf((await w.post('/ui/chats', fields)).html)).toContain(
+      '原来选的 查订单 现在选不了，请重新选',
+    )
+    empty()()
+    const r = await w.post('/ui/chats', fields, { handmade: true })
+    expect(r.html).not.toContain('data-form="new-chat"')
+    expect(/data-undelivered[^>]*>([\s\S]*?)<\/pre>/.exec(r.html)?.[1]).toBe('仅本站的退款清单')
+  })
+  test('点名打开一个没人能收的项目：空着，不换成别的', async () => {
+    empty(W.plain)()
+    expect(selects((await w.get(`/ui/chats?workspace=${W.plain}`)).html)).toMatchObject({
+      'new-chat workspace': '',
+      'new-chat _to': '',
+    })
+  })
+})
+
+test('转给：能选的人跟着勾选变；没有脚本时按新选的更新名单', async () => {
+  const path = `/ui/chats/${C.external}/forward`
+  // 从自己那句进来：都能选，读不了的写明，并且标着勾上外部内容就选不了。
+  const own = (await w.get(pickAt(w, C.external, 'forward', 1))).html
+  expect(disabled(own)).toEqual([])
+  expect(own.match(/data-off-with="external"/g)).toHaveLength(5)
+  expect(own).toMatch(/<input[^>]*data-mark="external"[^>]*value="2"/)
+  expect(/<noscript>([\s\S]*?)<\/noscript>/.exec(own)?.[1]).toContain('按选的句子更新名单')
+  // 改勾外部那句，点更新：什么都没发，写的字还在，读不了的选不了，原来选的空出来。
+  const before = w.chat.view(C.external)
+  const r = await w.post(path, { _msgs: '2', _to: 'aa', _text: '核一下', _refresh: 'yes' })
+  expect(r.status).toBe(200)
+  expect(w.chat.view(C.external)).toEqual(before)
+  expect(disabled(r.html)).toEqual(expect.arrayContaining(['aa', 'cc', 'dd']))
+  expect(selects(r.html)['forward _to']).toBe('')
+  expect(textOf(r.html)).toContain('原来选的 查订单 现在选不了')
+  expect(r.html).toContain('核一下</textarea>')
+  // 再改回自己那句：又能选了。
+  expect(
+    disabled((await w.post(path, { _msgs: '1', _to: '', _text: '', _refresh: 'yes' })).html),
+  ).toEqual([])
 })
 
 describe('删除对话', () => {
