@@ -62,7 +62,7 @@ export interface TrialServiceDeps {
 }
 
 /**
- * 一轮还没结束的试单能不能接着做（只读，不写账本）：四步要同一份凭据走完，领取时那份凭据已撤销、
+ * 一轮还没结束的试单能不能接着做（只读，不写账本）：四步要同一份凭据走完，绑定的（没绑定就是领取时的）那份凭据已撤销、
  * 主任务的项目已不在角色范围里、或角色文件读不出来时，这一轮接不下去，只能重跑。
  */
 export type TrialContinuation =
@@ -473,8 +473,10 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
       if (!main || !loaded.data.workspaces.includes(main.workspace)) {
         return ok({ continuable: false, reason: 'workspace_removed' })
       }
-      if (trial.credential_id !== null) {
-        const record = records.find((t) => t.id === trial.credential_id)
+      // 绑定了凭据的只有那一份做得了，还没人领时也看它；没绑定的看实际领取用的那份。
+      const credentialId = main.contract.trial?.credential_id ?? trial.credential_id
+      if (credentialId !== null) {
+        const record = records.find((t) => t.id === credentialId)
         if (!record || record.revoked_at !== null) {
           return ok({ continuable: false, reason: 'credential_revoked' })
         }

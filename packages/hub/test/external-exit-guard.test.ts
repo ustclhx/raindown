@@ -70,8 +70,6 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'mcp-stream': { no_external_text: '不支持订阅' },
   'mcp-connect': { exit: '与 mcp 是同一个处理' },
   'mcp-connect-stream': { no_external_text: '不支持订阅' },
-  // 领下一件还没接上（add-bot-connect）：只回固定说明；第 4 块接上时按实际改成 exit。
-  'tasks-claim-next': { no_external_text: '还没做出来，只回固定说明' },
   'hub-status': config,
   'hub-tokens-list': config,
   'hub-tokens-revoke': config,
@@ -119,6 +117,7 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'tasks-cancel': { exit: '返回的任务视图过 exitTaskResult（源码核对）' },
   'tasks-retry': { exit: '返回的任务视图过 exitTaskResult（源码核对）' },
   'tasks-reply': userOnly,
+  'tasks-claim-next': { exit: '领到的任务说明走 data，与带编号领取是同一段代码' },
   'tasks-claim': { exit: '本人以外的领取过 exitTaskResult；角色领取的说明走 data' },
   'tasks-handoff': userOnly,
   'tasks-accept': userOnly,
@@ -828,6 +827,25 @@ describe('错误细节与回执', () => {
     const bad = await e.roleCall(FR, 'GET', `/v1/tasks/${task.id}?section=history&until_seq=1`)
     expect([bad.status, bad.text.includes(MARK)]).toEqual([400, false])
   })
+
+  exitTest(
+    ['tasks-claim-next'],
+    '领下一件：外读角色拿到的原文只在包裹里；普通角色拿不到这张，返回里没有原文',
+    async () => {
+      const e = await setup()
+      const { task, claimId } = await externalQuestion(e)
+      const back = { mode: 'release', seen_claim_id: claimId, stop_confirmed: true }
+      expect((await e.post(`/v1/tasks/${task.id}/handoff`, back)).status).toBe(200)
+      const none = await e.roleCall(BOT2, 'POST', '/v1/tasks/claim-next')
+      expect([none.body.data?.kind, none.text.includes(MARK)]).toEqual(['none', false])
+      const got = await e.roleCall(FR, 'POST', '/v1/tasks/claim-next')
+      expect([got.body.data?.kind, got.body.data?.brief?.id]).toEqual(['task', task.id])
+      expect([got.text.includes(MARK), outsideFences(got.text).includes(MARK)]).toEqual([
+        true,
+        false,
+      ])
+    },
+  )
 
   exitTest(
     ['tasks-report'],

@@ -636,7 +636,9 @@ describe('在演示目录用假时钟跑：扮演 triage-bot 提建议', () => {
     expect((await d.cli('suggestion', 'list')).doc.data?.suggestions ?? []).toHaveLength(0)
     const done = await run('triage-bot')
     expect(done.code).toBe(BOT_EXIT.ok)
-    expect((await run('triage-bot')).code).toBe(BOT_EXIT.ok)
+    // 再跑一次：结果在等本人验收，不能再领，也不会多提一条建议。
+    const again = await run('triage-bot')
+    expect([again.code, again.text.includes('awaiting_owner')]).toEqual([BOT_EXIT.failure, true])
     const suggestions = ((await d.cli('suggestion', 'list')).doc.data?.suggestions ?? []) as Json[]
     expect(suggestions).toHaveLength(1)
     expect(JSON.stringify(suggestions[0]).includes('triage-bot')).toBe(true)

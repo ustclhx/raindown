@@ -384,9 +384,14 @@ describe('验收 3：外部调研', () => {
     expect([claimed?.status, claimed?.body?.data?.brief?.norms?.items?.[0]?.version]).toEqual([
       200, 1,
     ])
+    // 接手每次给一个随机的新领取编号：两边确实各有一个，比之前换成同一个占位；别的字节都不许不同。
+    const claimIds = pairs.at(-1)?.map((r) => String(r.body?.data?.claim?.claim_id)) ?? []
+    expect(claimIds.map((id) => /^c-[0-9a-f]+$/.test(id))).toEqual([true, true])
+    const masked = (r: Awaited<ReturnType<typeof shot>>) =>
+      claimIds.reduce((text, id) => text.replaceAll(id, 'c-x'), r.bytes.toString('latin1'))
     const same = pairs.map(
       ([x, y], i) =>
-        `${requests[i]?.[0]} ${x.status === y.status && JSON.stringify(x.headers) === JSON.stringify(y.headers) && x.bytes.equals(y.bytes)}`,
+        `${requests[i]?.[0]} ${x.status === y.status && JSON.stringify(x.headers) === JSON.stringify(y.headers) && masked(x) === masked(y)}`,
     )
     expect(same).toEqual(requests.map(([path]) => `${path} true`))
     // 两份库的响应里都没有标记串。

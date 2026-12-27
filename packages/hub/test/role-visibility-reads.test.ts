@@ -94,6 +94,9 @@ function deliveryStub(hits: string[]): DeliveryService {
   return {
     createTask: async () => reached('createTask'),
     claimTask: () => reached('claimTask'),
+    claimNext: () => reached('claimNext'),
+    remaining: () => 0,
+    mayKeep: () => reached('mayKeep'),
     report: async () => reached('report'),
     acceptTask: () => reached('acceptTask'),
     returnTask: async () => reached('returnTask'),

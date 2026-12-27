@@ -95,7 +95,7 @@ export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
   task_list:
     '列出你看得到的任务，含进行中的“试一试”，缺省 20 条；mine=true 只列你能领的和你持有的。has_more 为真时把 next_offset 填到 offset 续读',
   task_claim:
-    '领取一张任务，返回领取编号 claim.claim_id（上报都要带）和任务说明 brief；没放全的内容按 brief.more 去读',
+    '领任务。不带 id 领下一件；带 id 领指定的，或接手你名下的（换新编号，旧的作废）。返回 claim.claim_id（上报都要带）和说明 brief，没放全的按 brief.more 读；none 是没给，held 是你正在做的',
   kb_search:
     '检索你能看的规范、内部知识和技能（不含工作日志），要全文再用 kb_get。结果答不上问题就是没有记录，如实说',
   // 能力对应工具的说明只写在能力表里一处（principals/types.ts 的 CAPABILITY_TOOLS）。
@@ -106,7 +106,7 @@ export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
   data_put: CAPABILITY_TOOLS.data_put.description,
   data_query: CAPABILITY_TOOLS.data_query.description,
   task_show:
-    '重读任务说明，例如提问得到回答之后。没放全的内容按说明里的 more 去读：section=contract 读完整的目标、上下文和交付约定；section=history 读历史，首页不带游标，续页把上一页的 until_seq、next.seq、next.part 填到 until_seq、seq、part',
+    '重读任务说明。没放全的内容按说明里的 more 去读：section=contract 读完整的目标、上下文和交付约定；section=history 读历史，首页不带游标，续页把上一页的 until_seq、next.seq、next.part 填到 until_seq、seq、part',
   raindown_report:
     '上报你领取的任务，claim_id 填领取时拿到的，summary 写一句结论。status：ready 交结果单，fields 按说明里的交付约定填；question 问使用者，带 question、options、recommended（填推荐项的 label）；blocked 卡住，带 missing（缺什么）、tried（试过什么）；failed 做不成，带 reason。返回说请停手就停手',
 }

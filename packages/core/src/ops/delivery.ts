@@ -41,7 +41,7 @@ import {
   type CreateTaskData,
   createDeliveryTaskRequest,
   type HandoffTaskRequest,
-  type RoleClaimTaskData,
+  type RoleClaimData,
   type RoleCreateTaskData,
   type ShowTaskData,
   type TaskDeliveryDetail,
@@ -49,7 +49,7 @@ import {
 import type { TaskStage } from '../ledger/stage.ts'
 import { isTerminalStatus, type TaskView } from '../ledger/task.ts'
 import { principalId } from '../principals/types.ts'
-import type { Result } from '../result.ts'
+import { fail, type Result } from '../result.ts'
 import { roleSessionOf } from './binding.ts'
 import { defineOperation, type OpContext, requireUser } from './operation.ts'
 
@@ -154,15 +154,25 @@ export const taskClaimOp = defineOperation({
   opaqueInput: true,
   cli: 'task claim',
   summary: '领取一张待领的交付任务；领取后交结果单时要写上领取编号',
-  input: z.strictObject({ id: taskId }),
+  input: z.strictObject({
+    id: taskId.optional().meta({ description: '任务编号；只有角色会话可以不写，表示领下一件' }),
+  }),
   roleParams: { id: '任务编号' },
   positional: ['id'],
-  // 角色会话返回领取、是否新领取与任务说明（D16）。说明没生成出来时 brief 为 null、带 brief_error：
-  // 领取已经生效，这句话原样交给调用方，不改写。
-  run: (input: { id: string }, ctx): Promise<Result<ClaimTaskData | RoleClaimTaskData>> =>
-    roleSessionOf(ctx.binding)
-      ? client(ctx).claimRoleTask(input.id)
-      : client(ctx).request('tasks-claim', {}, input.id),
+  // 角色会话不写编号是领下一件，写了是领指定的或接手自己名下的（add-bot-connect D13）。说明没生成出来时
+  // brief 为 null、带 task_id 与 brief_error：领取已经生效，这句话原样交给调用方，不改写。
+  run: async (input: { id?: string }, ctx): Promise<Result<ClaimTaskData | RoleClaimData>> => {
+    if (roleSessionOf(ctx.binding)) return client(ctx).claimRoleTask(input.id)
+    if (input.id === undefined) {
+      return fail(
+        'usage',
+        'invalid_arguments',
+        '领取要写任务编号：先用 raindown task list 找到它，再运行 raindown task claim <任务编号>',
+        [{ field: 'id', code: 'missing_field', message: '要写任务编号' }],
+      )
+    }
+    return client(ctx).request('tasks-claim', {}, input.id)
+  },
   human: (data) => {
     if (!('task' in data)) return JSON.stringify(data, null, 2)
     const { task, claim, claimed } = data

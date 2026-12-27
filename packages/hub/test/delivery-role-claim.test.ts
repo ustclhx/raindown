@@ -78,28 +78,26 @@ const counted = (e: Env) => {
 }
 
 describe('抢单', () => {
-  test('20 轮两个角色同时领新任务：每轮恰一个新领取、一条事件，另一方 already_claimed；赢家再领返回原编号', async () => {
+  test('20 轮两个角色同时领新任务：每轮恰一个新领取、一条事件，另一方 already_claimed；赢家再领是接手，换新编号', async () => {
     const e = await setup()
     for (let round = 0; round < 20; round++) {
       const task = await e.create()
       const [a, b] = await Promise.all([claim(e, 2, task.id), claim(e, 3, task.id)])
       const results = [a, b]
-      const won = results.filter((r) => r.status === 200 && r.body.data.claimed === true)
+      const won = results.filter((r) => r.status === 200 && r.body.data.kind === 'task')
       const lost = results.filter((r) => r.body.error?.code === 'already_claimed')
       expect([won.length, lost.length]).toEqual([1, 1])
       expect(e.types(task.id).filter((t) => t === 'task.claimed')).toHaveLength(1)
       const winner = won[0] === a ? 2 : 3
       const again = await claim(e, winner, task.id)
-      expect([again.body.data.claimed, again.body.data.claim.claim_id]).toEqual([
-        false,
-        won[0]?.body.data.claim.claim_id,
-      ])
+      expect(again.body.data.claim.claim_id).not.toBe(won[0]?.body.data.claim.claim_id)
+      expect(e.types(task.id).slice(-1)).toEqual(['task.reclaimed'])
     }
   })
 })
 
 describe('领取', () => {
-  test('角色领取：凭据快照来自认证、截止时间按角色当时的领取时长；返回 {claim, claimed, brief}', async () => {
+  test('角色领取：凭据快照来自认证、截止时间按角色当时的领取时长；返回 {kind, claim, brief, remaining}', async () => {
     const e = await setup()
     // 领取前改了时长：按领取当时的文件算。
     writePrincipal(e.home, 'bot2', { ...ROLES.bot2.file, claim_minutes: 90 })
@@ -107,7 +105,7 @@ describe('领取', () => {
     const t0 = e.clock.peek()
     const r = await claim(e, 3, task.id)
     expect(r.status).toBe(200)
-    expect(Object.keys(r.body.data).sort()).toEqual(['brief', 'claim', 'claimed'])
+    expect(Object.keys(r.body.data).sort()).toEqual(['brief', 'claim', 'kind', 'remaining'])
     expect(r.body.data.claim.mine).toBe(true)
     expect(r.body.data.brief.id).toBe(task.id)
     const stored = e.store.activeClaim(task.id)
@@ -128,15 +126,15 @@ describe('领取', () => {
     const task = await e.create({ assignee: 'bot' })
     expect(task.contract).toMatchObject({ assignee: 'bot' })
     expect((await claim(e, 3, task.id)).body.error.code).toBe('assigned_elsewhere')
-    expect((await claim(e, 2, task.id)).body.data.claimed).toBe(true)
-    // 领到之后，原领取不受指派与凭据更换影响：helper 用另一份凭据重复领取仍得到原领取。
+    expect((await claim(e, 2, task.id)).body.data.kind).toBe('task')
+    // 普通任务换一份凭据也能接手（换凭据是常有的事）；旧编号随即作废。
     const h = await e.create()
     const first = await claim(e, 1, h.id)
     const again = await claim(e, 4, h.id)
-    expect([again.body.data.claimed, again.body.data.claim.claim_id]).toEqual([
-      false,
-      first.body.data.claim.claim_id,
-    ])
+    expect(again.body.data.claim.claim_id).not.toBe(first.body.data.claim.claim_id)
+    const stopped = await report(e, 1, h.id, sheet(first.body.data.claim.claim_id))
+    expect(stopped.body.error.code).toBe('claim_inactive')
+    expect(stopped.body.error.details.reason).toBe('reclaimed')
     const seq = e.store.seq()
     for (const [assignee, workspace] of [
       ['nobody', WS],
@@ -173,7 +171,7 @@ describe('领取', () => {
     expect([a.store.seq(), b.store.seq()]).toEqual([seqA, seqB])
   })
 
-  test('建任务与领取的角色返回值从客户端解析：新建、命中、首领、重复领取', async () => {
+  test('建任务与领取的角色返回值从客户端解析：新建、命中、首领、接手、领下一件', async () => {
     const e = await setup()
     const client = e.roleClient(2)
     const body = { goal: '整理反馈', workspace: WS, idempotency_key: 'weekly' }
@@ -186,17 +184,22 @@ describe('领取', () => {
     expect([hit.data.created, hit.data.task.id]).toEqual([false, created.data.task.id])
     const first = await client.claimRoleTask(created.data.task.id)
     if (!first.ok) throw new Error(first.error.message)
-    expect(first.data.claimed).toBe(true)
+    if (first.data.kind !== 'task') throw new Error('没有领到')
     expect(first.data.brief?.id).toBe(created.data.task.id)
     const repeat = await client.claimRoleTask(created.data.task.id)
     if (!repeat.ok) throw new Error(repeat.error.message)
-    expect([repeat.data.claimed, repeat.data.claim.claim_id]).toEqual([
-      false,
-      first.data.claim.claim_id,
-    ])
+    if (repeat.data.kind !== 'task') throw new Error('没有接手')
+    expect(repeat.data.claim.claim_id).not.toBe(first.data.claim.claim_id)
+    const next = await client.claimRoleTask()
+    if (!next.ok) throw new Error(next.error.message)
+    expect(next.data).toMatchObject({
+      kind: 'none',
+      reason: 'empty',
+      held: [{ task_id: created.data.task.id }],
+    })
   })
 
-  test('领取已写入但任务说明生成失败：返回领取、写明领取已生效不要重领；重复领取返回同一条', async () => {
+  test('领取已写入但任务说明生成失败：返回领取、写明是哪一张、领取已生效不要重领', async () => {
     // 路由读到的历史里混进一条外壳超长的退回记录：置顶项放不下，说明生成失败。
     const e = await deliveryEnv({
       roles: true,
@@ -226,13 +229,11 @@ describe('领取', () => {
     envs.push(e)
     const task = await e.create()
     const r = await claim(e, 2, task.id)
-    expect([r.status, r.body.data.claimed, r.body.data.brief]).toEqual([200, true, null])
+    expect([r.status, r.body.data.task_id, r.body.data.brief]).toEqual([200, task.id, null])
     const claimId = r.body.data.claim.claim_id
     expect(r.body.data.brief_error).toContain(`领取已生效（领取编号 ${claimId}）`)
     expect(r.body.data.brief_error).toContain('不要重新领取')
     expect(e.store.activeClaim(task.id)?.claim_id).toBe(claimId)
-    const again = await claim(e, 2, task.id)
-    expect([again.body.data.claimed, again.body.data.claim.claim_id]).toEqual([false, claimId])
   })
 })
 

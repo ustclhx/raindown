@@ -819,6 +819,7 @@
                         "enum": [
                           "task.created",
                           "task.claimed",
+                          "task.reclaimed",
                           "task.submitted",
                           "task.checked",
                           "task.accepted",
@@ -1023,7 +1024,7 @@
           "additionalProperties": false
         }
       ],
-      "title": "POST /v1/tasks/claim-next 响应"
+      "title": "角色领取的响应（带编号、不带编号相同）"
     }
   },
   "required": [

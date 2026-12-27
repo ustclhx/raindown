@@ -22,9 +22,10 @@ import {
   okBody,
   type ReplyTaskRequest,
   type RetryTaskRequest,
-  type RoleClaimTaskData,
+  ROLE_CLIENT_PROTOCOL,
+  type RoleClaimData,
   type RoleCreateTaskData,
-  roleClaimTaskData,
+  roleClaimData,
   roleCreateTaskData,
   type roleListTasksQuery,
   type ShowTaskData,
@@ -212,6 +213,7 @@ export class HubClient {
         {
           [HEADERS.authorization]: `Bearer ${binding.channel.bearer}`,
           [HEADERS.expectRole]: binding.role,
+          [HEADERS.roleProtocol]: ROLE_CLIENT_PROTOCOL,
         },
         binding.channel,
       )
@@ -253,7 +255,7 @@ export class HubClient {
 
   /**
    * 角色会话发请求（D7）：先取角色凭据（缺了不发请求），中枢地址只取 `config/hub.yaml`，
-   * 只带预期角色头、不带声明身份的头。
+   * 只带预期角色与约定版本两个头、不带声明身份的头。
    */
   private async sendAsRole<T>(
     role: string,
@@ -269,6 +271,7 @@ export class HubClient {
     return this.exchange(endpoint, input, pathParams, schema, resolveHubUrl(config.data), {
       [HEADERS.authorization]: `Bearer ${token.data}`,
       [HEADERS.expectRole]: role,
+      [HEADERS.roleProtocol]: ROLE_CLIENT_PROTOCOL,
     })
   }
 
@@ -383,9 +386,14 @@ export class HubClient {
   createRoleDeliveryTask(input: CreateDeliveryTaskRequest): Promise<Result<RoleCreateTaskData>> {
     return this.send('delivery-tasks-create', input, undefined, roleCreateTaskData)
   }
-  /** 角色领取（D16）：领取、是否新领取与任务说明。本人用 `request('tasks-claim', …)`。 */
-  claimRoleTask(id: string): Promise<Result<RoleClaimTaskData>> {
-    return this.send('tasks-claim', {}, id, roleClaimTaskData)
+  /**
+   * 角色领取（add-bot-connect D13）：带编号领指定的或接手自己名下的，不带是领下一件，返回同一种结果。
+   * 本人用 `request('tasks-claim', …)`。
+   */
+  claimRoleTask(id?: string): Promise<Result<RoleClaimData>> {
+    return id === undefined
+      ? this.request('tasks-claim-next', {})
+      : this.send('tasks-claim', {}, id, roleClaimData)
   }
   getEvent(seq: number) {
     return this.request('events-get', undefined, String(seq))

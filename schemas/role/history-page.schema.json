@@ -541,6 +541,112 @@
                       },
                       "type": {
                         "type": "string",
+                        "const": "task.reclaimed"
+                      },
+                      "actor": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+                      },
+                      "payload": {
+                        "type": "object",
+                        "properties": {
+                          "claimant": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                            "description": "与原领取人相同，也是这条事件的写入者"
+                          },
+                          "credential": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^tok_[0-9a-f]{12}$"
+                              },
+                              "role_id": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{1,23}$",
+                                "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "human",
+                                  "automated"
+                                ],
+                                "description": "签发时角色的类别"
+                              },
+                              "delegate": {
+                                "type": "boolean",
+                                "description": "是否代交凭据（人参与的角色才是）"
+                              },
+                              "reads_external": {
+                                "description": "签发时这份凭据能不能读外部内容（add-observations-and-triage D11）；旧快照没有这个字段，按不能算",
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "role_id",
+                              "kind",
+                              "delegate"
+                            ],
+                            "additionalProperties": false,
+                            "description": "接手用的角色凭据快照"
+                          },
+                          "due_at": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                                "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "截止时间：从接手时按角色当时的时长重算；试单为空"
+                          }
+                        },
+                        "required": [
+                          "claimant",
+                          "credential",
+                          "due_at"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "external": {
+                        "description": "这条记录带外部内容：不能读外部内容的角色看到固定提示，能读的在 data 里看原文",
+                        "type": "boolean",
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "ts",
+                      "type",
+                      "actor",
+                      "payload"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "ts": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+                        "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+                      },
+                      "type": {
+                        "type": "string",
                         "const": "task.submitted"
                       },
                       "actor": {
@@ -868,7 +974,6 @@
                         },
                         "required": [
                           "submission_id",
-                          "claim_id",
                           "credential",
                           "on_behalf_of",
                           "summary",
@@ -1931,10 +2036,7 @@
                         },
                         "required": [
                           "mode",
-                          "from_claim_id",
-                          "previous_claim_id",
                           "previous_claimant",
-                          "stop_confirmed_claim_id",
                           "to_claim"
                         ],
                         "additionalProperties": false
@@ -1993,7 +2095,6 @@
                           }
                         },
                         "required": [
-                          "claim_id",
                           "due_at"
                         ],
                         "additionalProperties": false

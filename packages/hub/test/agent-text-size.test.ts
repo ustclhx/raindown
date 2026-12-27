@@ -22,9 +22,9 @@ const MARGIN = 1.05
 /** 每个工具在清单里占的字符数。 */
 const TOOL_SIZES: Record<string, number> = {
   task_list: 426,
-  task_claim: 215,
-  task_show: 442,
-  raindown_report: 1327,
+  task_claim: 225,
+  task_show: 431,
+  raindown_report: 1324,
   kb_search: 505,
   kb_get: 244,
   task_create: 835,
@@ -40,12 +40,17 @@ const LIST_SHELL = 46
 const ASK_OWNER_SIZE = 165
 /** 走一张普通任务，每一步请求加返回的字符数。 */
 const STEP_SIZES: Record<string, number> = {
-  看清单: 468,
-  领: 1407,
-  交: 645,
+  领: 1393,
+  交: 692,
 }
 /** 同一张任务，知识库里有三十条笔记时领取的字符数：目录一节只多在这一步。 */
-const CLAIM_WITH_KNOWLEDGE = 2341
+const CLAIM_WITH_KNOWLEDGE = 2327
+
+/**
+ * 不能超过的总数（role-session "bot 要读的东西有上限"）：六个基本工具的清单、走完一张普通任务、
+ * 知识库里有三十条笔记时走完一张。先删话，不提这几个数。
+ */
+const HARD_MAX = { list: 3300, task: 2150, taskWithKnowledge: 3100 }
 
 const HOW =
   '先删说明里从名字和结构就看得出的话；参数说明写在操作定义的 roleParams，工具说明写在 ROLE_SESSION_SUMMARIES 或 CAPABILITY_TOOLS，长内容改成要用时再带参数取。' +
@@ -102,6 +107,7 @@ for (const role of Object.keys(SIZE_ROLES) as SizeRole[]) {
     const { total, tools } = await measureTools(h, role)
     const problem = listProblem(role, total, tools)
     if (problem !== null) throw new Error(problem)
+    if (role === 'bot-min') expect(total).toBeLessThanOrEqual(HARD_MAX.list)
   })
 }
 
@@ -129,6 +135,7 @@ test('走完一张普通任务不超过上限，领取的返回就够交结果',
     STEP_SIZES,
   )
   if (problem !== null) throw new Error(problem)
+  expect(task.total).toBeLessThanOrEqual(HARD_MAX.task)
   expect(Object.keys(STEP_SIZES)).toEqual(task.steps.map((s) => s.step))
   expect(task.brief.more).toContain('不用再读')
   expect(task.brief.deliverable.fields[0]).toMatchObject({ name: 'output', required: true })
@@ -148,6 +155,7 @@ test('知识库里有东西：只有领取多一节目录，不超过上限，�
       { ...STEP_SIZES, 领: CLAIM_WITH_KNOWLEDGE },
     )
     if (problem !== null) throw new Error(problem)
+    expect(task.total).toBeLessThanOrEqual(HARD_MAX.taskWithKnowledge)
     expect(task.brief.knowledge.omitted).toBeGreaterThan(0)
     expect(task.brief.more).toContain('不用再读')
   } finally {

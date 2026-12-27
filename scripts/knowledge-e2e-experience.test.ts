@@ -31,16 +31,13 @@ describe('验收 4：经验', () => {
   test('换了凭据和工具照常有，恰好那两张且目标与结论只在 data 里；普通角色的经验不包；换项目为空；撤掉项目时不出现在别处，加回后又有', async () => {
     w = await kbWorld(T0)
     await w.start()
-    const aa1 = await addRole(w, 'aa', [
-      '--kind',
-      'automated',
-      '--workspace',
-      WS,
-      '--workspace',
-      OTHER,
-      '--reads-external',
-    ])
-    const bb = await addRole(w, 'bb', ['--kind', 'automated', '--workspace', WS])
+    const aa1 = await addRole(
+      w,
+      'aa',
+      ['--kind', 'automated', '--workspace', WS, '--workspace', OTHER, '--reads-external'],
+      { maxActive: 20 },
+    )
+    const bb = await addRole(w, 'bb', ['--kind', 'automated', '--workspace', WS], { maxActive: 20 })
     const goalMark = marker('goal')
     const resultMark = marker('result')
     const readonlyTask = async (goal: string, workspace = WS, assignee = 'aa') => {

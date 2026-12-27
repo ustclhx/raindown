@@ -171,8 +171,17 @@ export const HEADERS = {
    * 中枢都返回 403 `role_mismatch`。
    */
   expectRole: 'X-Raindown-Expect-Role',
+  /** 与 `expectRole` 一起带：这个客户端照哪一版约定收发，见 `ROLE_CLIENT_PROTOCOL`。 */
+  roleProtocol: 'X-Raindown-Role-Protocol',
   lastEventId: 'Last-Event-ID',
 } as const
+
+/**
+ * 角色客户端与中枢约定的版本。本机连接（`raindown mcp --role`）是使用者的工具起的进程，中枢升级后它还连着：
+ * 收发的格式变了，旧进程会把已经写成的领取、交付当成失败。所以版本对不上时中枢在处理之前就拒绝
+ * （`client_outdated`），什么都不写。角色收发的格式一变就加一，由 `core/test/role-protocol.test.ts` 检查。
+ */
+export const ROLE_CLIENT_PROTOCOL = '2'
 
 /** 协议错误码及其 HTTP 状态与错误类别。各组实现必须使用这里的码，不要另起。 */
 export const PROTOCOL_ERRORS = {
@@ -223,6 +232,8 @@ export const PROTOCOL_ERRORS = {
   role_unavailable: { status: 403, kind: 'failure' },
   /** 凭据不属于请求声明的预期角色，或普通凭据带了预期角色头（D4）。 */
   role_mismatch: { status: 403, kind: 'failure' },
+  /** 角色客户端照的是另一版约定（中枢升级后还没重开的会话）：处理之前就拒绝，什么都不写。 */
+  client_outdated: { status: 409, kind: 'failure' },
   role_not_found: { status: 404, kind: 'failure' },
   role_exists: { status: 409, kind: 'failure' },
   /** 角色文件或请求不合法；details.problems 逐条列出（D2）。 */
@@ -740,27 +751,6 @@ export const claimTaskData = z
   .meta({ title: 'POST /v1/tasks/:id/claim 响应' })
 export type ClaimTaskData = z.infer<typeof claimTaskData>
 
-/**
- * 角色领取的响应（add-role-claims D8、D16）：领取、是否新领取，以及按最新快照生成的任务说明。
- * 领取已经写进账本而说明生成失败时 `brief` 为空、`brief_error` 写明原因：领取照样有效，
- * 改用 task_show 读说明，不要为此重新领取。
- */
-export const roleClaimTaskData = z
-  .strictObject({
-    claim: briefClaim,
-    claimed: z
-      .boolean()
-      .meta({ description: 'false 表示你已经持有这张任务，返回的是现有领取，没有新领取' }),
-    // 领取只在上面写一次，说明里不再重复（slim-agent-text D3）。
-    brief: taskBriefSchema.omit({ claim: true }).nullable(),
-    brief_error: z
-      .string()
-      .optional()
-      .meta({ description: '任务说明没生成出来的原因；领取仍然有效' }),
-  })
-  .meta({ title: 'POST /v1/tasks/:id/claim（角色）' })
-export type RoleClaimTaskData = z.infer<typeof roleClaimTaskData>
-
 /** `POST /v1/tasks/claim-next`（add-bot-connect D13）：领下一件，没有参数，领取人取自凭据。 */
 export const claimNextRequest = z.strictObject({}).meta({ title: 'POST /v1/tasks/claim-next' })
 export type ClaimNextRequest = z.infer<typeof claimNextRequest>
@@ -812,7 +802,7 @@ export const roleClaimData = z
         }),
     }),
   ])
-  .meta({ title: 'POST /v1/tasks/claim-next 响应' })
+  .meta({ title: '角色领取的响应（带编号、不带编号相同）' })
 export type RoleClaimData = z.infer<typeof roleClaimData>
 
 // ---------------------------------------------------------------------------
@@ -2900,7 +2890,7 @@ export const ENDPOINTS = {
     request: claimTaskRequest,
     response: claimTaskData,
   },
-  // 领下一件（add-bot-connect D13）：只给角色；第 4 块做出来之前一律 not_claimable。
+  // 领下一件（add-bot-connect D13）：只给角色。
   'tasks-claim-next': {
     method: 'POST',
     path: '/v1/tasks/claim-next',

@@ -66,8 +66,8 @@ export async function startEntryHub(
   o.beforeStart?.(home)
   for (const [id, over] of Object.entries(
     o.principals ?? {
-      aa: { name: '网络入口', kind: 'automated', workspaces: ['ws/demo'] },
-      bb: { name: '另一个', kind: 'automated', workspaces: ['ws/demo'] },
+      aa: { name: '网络入口', kind: 'automated', workspaces: ['ws/demo'], max_active: 20 },
+      bb: { name: '另一个', kind: 'automated', workspaces: ['ws/demo'], max_active: 20 },
     },
   )) {
     writePrincipal(home, id, over)

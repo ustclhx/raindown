@@ -88,6 +88,7 @@ import { type LedgerStore, openLedger } from '../ledger/store.ts'
 import {
   createTaskService,
   type PlatformSignOffReader,
+  principalNowFrom,
   workspaceCheckFromHome,
 } from '../ledger/tasks.ts'
 import { sourceNamesOf } from '../outcomes/present.ts'
@@ -518,6 +519,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ledger,
         rejections,
         principals: readPrincipalFrom(options),
+        principalNow: principalNowFrom(options.home),
         samples,
         catalogue,
         readableEntries: (p, ids) => readableEntryIds(options.home, ids, kbReaderOfRole(p)),

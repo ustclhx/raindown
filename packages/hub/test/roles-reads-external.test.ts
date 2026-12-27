@@ -55,7 +55,7 @@ const FR = 2
  */
 async function seeded() {
   const home = await roleHome(roots, 'raindown-reads-external-')
-  writePrincipal(home, 'aa', { name: '普通', kind: 'automated' })
+  writePrincipal(home, 'aa', { name: '普通', kind: 'automated', max_active: 20 })
   writePrincipal(home, 'fr', { name: '读外部', kind: 'automated', reads_external: true })
   writePrincipal(home, 'bb', { name: '新角色', kind: 'automated' })
   writeRegistry(home, [

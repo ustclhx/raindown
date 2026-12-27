@@ -64,7 +64,7 @@ describe('验收 1：新规范批准后新任务带新版本、旧任务仍显�
       '--can',
       'kb_propose',
     ])
-    const bb = await addRole(w, 'bb', ['--kind', 'automated', '--workspace', WS])
+    const bb = await addRole(w, 'bb', ['--kind', 'automated', '--workspace', WS], { maxActive: 20 })
     const A = await newTask(w, { goal: '任务甲', assignee: 'bb' })
     // aa 提 v2，本人看过后批准。
     const p = await propose(w, aa.token, NORM, normDoc(2, '第二版：写明怎么核实、核实了几处'))

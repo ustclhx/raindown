@@ -798,6 +798,8 @@ const NOT_DONE_REASON: Record<string, string> = {
   not_claimable:
     '这张任务现在领不了：可能已经有人领了、指给了别的角色，或者已经结束（not_claimable）',
   already_claimed: '这张任务已经被别人领走了（already_claimed）',
+  awaiting_owner: '这张任务在等使用者回答或验收，现在不用做（awaiting_owner）',
+  claim_limit: '这个角色手上的任务已到上限，先交了再领（claim_limit）',
   forbidden: '这个角色没有权限做这件事（forbidden）',
   external_task: '这张任务带外部内容，这个角色不能读外部内容，所以不能领（external_task）',
   claim_inactive: '这个角色对这张任务的领取已经失效（claim_inactive）',

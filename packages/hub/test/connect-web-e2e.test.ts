@@ -121,8 +121,10 @@ async function setup() {
     const run = login?.trial_run_id as string
     const trial = await h.user(`/v1/roles/${role}/trials/${run}`)
     const id = trial.body.data.main_task_id as string
-    const claimed = await tool(token, code, 'task_claim', { id })
+    // 不带编号领：凭这份登录，先给的就是它自己的练习任务。
+    const claimed = await tool(token, code, 'task_claim', {})
     expect(claimed.isError).toBe(false)
+    expect(claimed.text).toContain(id)
     const shown = await tool(token, code, 'task_show', { id })
     const secret = /暗号：([A-Za-z0-9]{6})/.exec(shown.text)?.[1] ?? ''
     const decoy = trial.body.data.decoy_task_id as string
@@ -144,7 +146,7 @@ async function setup() {
     return run
   }
   const roles = () => readdirSync(dirname(principalPath(h.home, 'aa'))).sort()
-  return { h, backend, client, vault, signIn, get, post, message, grantOf, practise, roles }
+  return { h, backend, client, vault, signIn, get, post, message, grantOf, tool, practise, roles }
 }
 
 test('生成一段话、登录、批准、自动试一试、填通知地址、重跑、断开、重接（从头接一个、自动试通、填通知网址、断开、重新登录）', async () => {
@@ -171,6 +173,17 @@ test('生成一段话、登录、批准、自动试一试、填通知地址、�
   const failed = await s.get(at)
   expect(failed.text).toContain('接上了，但没有全部通过')
 
+  // 派一张真实任务：没做通之前领不到。
+  const made = await s.h.user('/v1/delivery-tasks', {
+    goal: '真实任务',
+    workspace: NEW.workspaces,
+    assignee: role,
+  })
+  const real = made.body.data.task.id as string
+  const early = await s.tool(access, code, 'task_claim', {})
+  expect(early.text).toContain('"trial"')
+  expect(early.text).not.toContain(real)
+
   // 重跑一次：开出来的是绑定同一份凭据的新一轮；做对了才写接好了。
   const rolePage = `/ui/roles/${role}`
   const form = formTo(failed.html, `${rolePage}/trials`) ?? ''
@@ -179,6 +192,10 @@ test('生成一段话、登录、批准、自动试一试、填通知地址、�
   expect([rerun.status, rerun.location]).toEqual([303, at])
   expect(await s.practise(access, code, role)).not.toBe(first)
   expect((await s.get(at)).text).toContain('接好了，可以派任务了')
+
+  // 做通以后，再来领给的就是真实任务。
+  expect((await s.tool(access, code, 'task_claim', {})).text).toContain(real)
+  expect((await s.h.user(`/v1/tasks/${real}/cancel`, {})).status).toBe(200)
 
   // 填通知地址和一个请求头：马上收到一次，文件里只有位置，页面只写主机名。
   const key = ['demo', 'value', 'x'.repeat(12)].join('-')

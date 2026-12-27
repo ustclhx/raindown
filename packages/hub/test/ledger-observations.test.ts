@@ -1406,7 +1406,9 @@ test('取代不改旧领取的到期、换手原因，已完结不能再取代',
         )
         expect(result).toMatchObject({
           ok: false,
-          error: { code: 'claim_inactive', details: { reason: 'superseded' } },
+          // 先看资格、再看领取怎么结束的（add-bot-connect D14）：被审的就是本人交的，先说不能由他来审；
+          // 审查人自己拿旧领取来写得到 superseded，见 post-delivery-review。
+          error: { code: 'review_conflict' },
         })
       }
     }

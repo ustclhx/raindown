@@ -80,6 +80,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | 角色凭据 | 与 `role:<标识>` 不一致（包括 `user`） | 403 `actor_mismatch` |
 | 角色凭据 | 不带或一致，但角色文件不在、不合法或类别与签发时不同 | 403 `role_unavailable` |
 | 角色凭据 | 带 `X-Raindown-Expect-Role` 且不是这个角色 | 403 `role_mismatch` |
+| 角色凭据 | 带 `X-Raindown-Expect-Role`，但 `X-Raindown-Role-Protocol` 没带或不是中枢现在这一版（升级后还没重开的会话） | 409 `client_outdated`，处理之前就拒绝 |
 | 角色凭据 | 本次请求命中的接口不是唯一一个、或没有声明为按范围放行 | 403 `forbidden`（在读请求体之前） |
 | 角色凭据 | 其余 | `role:<标识>` |
 | 接入密钥 | 与 `key:<编号>` 不一致（包括 `user`） | 403 `actor_mismatch` |
@@ -99,8 +100,8 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 写外部调研（还要角色开了写外部调研的能力、能读外部内容），
 写数据、查数据、列数据源（见 [data-sources.md](data-sources.md)），提建议（还要角色开了提建议的能力）、
 列建议、看建议（只看自己提的，见 [suggestions.md](suggestions.md)），以及网络入口的 `POST /v1/mcp` 与
-`GET /v1/mcp`（见下文"网络入口"）。领下一件（`POST /v1/tasks/claim-next`）和登录接入的专用地址
-（`/v1/mcp/<码>`）也按范围放行，但功能还没开放：前者一律 409 `not_claimable`，后者一律 404 `connect_address_invalid`。
+`GET /v1/mcp`（见下文"网络入口"）。登录接入的专用地址（`/v1/mcp/<码>`）也按范围放行，但功能还没开放，
+一律 404 `connect_address_invalid`。领取分两个接口：带编号的领指定的，领下一件（`POST /v1/tasks/claim-next`）只给角色。
 放行之后，任务和知识再按角色自己的项目范围过滤：角色看不到的任务、知识条目，与根本不存在的返回逐字节相同，
 不会泄露它存在；角色读不到工作日志。每次认证都现读角色文件，改了文件下一次调用就生效。
 角色凭据对其余所有接口（包括换手、签收、退回、取消、回复、角色管理；不需要凭据的健康检查除外）一律返回 403 `forbidden`。
@@ -127,7 +128,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
   因为测试里的角色开了 `task_propose`（提知识修改走同一个接口，要开 `kb_propose`）；建议只能由角色提，本人和其他调用方都是 403 `forbidden`。批准、驳回建议
   只给本人。写外部调研那一格是 `403 forbidden`，因为测试里的角色没开写外部调研的能力；开了、又能读外部内容的角色才放行。
 - 专用地址那两行现在六种调用方都是 `404 connect_address_invalid`：还签发不出任何地址，在认证之前就回，不看带的是什么凭据。
-  这里的 404 不表示已经放行。领下一件只给角色，现在角色那一格是 `409 not_claimable`。
+  这里的 404 不表示已经放行。领下一件只给角色，本人和其他调用方是 `403 forbidden`。
 - 接入密钥这一列：只能往签发时那个数据源写数据（写数据那一格 200）；路径换成别的数据源是 403 `forbidden`，
   数据源文件的项目或来源和签发时不一样了是 401 `unauthorized`。其余接口除健康检查和专用地址外一律 403 `forbidden`，
   被拒时账本不变。
@@ -187,7 +188,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | `tasks-retry`<br>`POST /v1/tasks/:id/retry` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-reply`<br>`POST /v1/tasks/:id/reply` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-claim`<br>`POST /v1/tasks/:id/claim` | `200` | `403 user_only` | `403 user_only` | `200` | `403 forbidden` | `401 unauthorized` |
-| `tasks-claim-next`<br>`POST /v1/tasks/claim-next` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `409 not_claimable` | `403 forbidden` | `401 unauthorized` |
+| `tasks-claim-next`<br>`POST /v1/tasks/claim-next` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
 | `tasks-handoff`<br>`POST /v1/tasks/:id/handoff` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `tasks-accept`<br>`POST /v1/tasks/:id/accept` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 | `task-evidence-recheck`<br>`POST /v1/tasks/:id/evidence` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
@@ -295,7 +296,7 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 |---|---|---|
 | 凭据 | `state/hub.token`（降级声明身份） | 只读 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件 |
 | 中枢地址 | 取数据目录 `config/hub.yaml` | 取数据目录 `config/hub.yaml`；环境里的身份、令牌变量一律不起作用 |
-| 每个请求带的身份头 | `X-Raindown-Actor` | 只带 `X-Raindown-Expect-Role: <标识>`（中枢核对凭据确实属于这个角色，不符 403 `role_mismatch`），不带声明身份 |
+| 每个请求带的身份头 | `X-Raindown-Actor` | 带 `X-Raindown-Expect-Role: <标识>`（中枢核对凭据确实属于这个角色，不符 403 `role_mismatch`）和 `X-Raindown-Role-Protocol`（照哪一版约定收发，对不上 409 `client_outdated`），不带声明身份 |
 | 能用的工具 | 知识、任务、收件箱等全部工具 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了哪项能力就多一个同名工具（`task_create`、`task_propose`、`data_put`、`data_query`、`kb_propose`、`kb_research`）。没有换手、签收、退回等工具 |
 
 - **凭据缺失不会改用本人的权限**：没配 `RAINDOWN_HUB_TOKEN_FILE`、文件读不到或内容不是角色凭据时，会话照常启动，

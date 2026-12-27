@@ -265,7 +265,7 @@ describe('停手确认与陈旧请求', () => {
     expect(e.store.seq()).toBe(after)
   })
 
-  test('到期后再给原来的角色：不确认 stop_unconfirmed；确认后得到新领取，确认记在到期的那条上；旧编号交 claim_inactive、新编号成功', async () => {
+  test('到期后再给原来的角色：不确认 stop_unconfirmed；确认后得到新领取，确认记在到期的那条上；旧编号交 claim_inactive，来取之后用取到的编号交成功', async () => {
     const clock = stepClock(Date.parse('2026-12-20T10:00:00.000Z'), 0)
     const e = await setup(clock)
     const { id, claimId } = await botClaimed(e)
@@ -285,18 +285,16 @@ describe('停手确认与陈旧请求', () => {
       previous_claim_id: claimId,
       stop_confirmed_claim_id: claimId,
     })
-    // 同角色再领取返回这条新领取；旧编号交 claim_inactive，新编号交成功。
+    // 同角色来取：换新编号；到期那条的编号交 claim_inactive，取到的编号交成功。
     const again = await claim(e, 2, id)
-    expect([again.body.data.claimed, again.body.data.claim.claim_id]).toEqual([
-      false,
-      fresh.claim_id,
-    ])
+    const picked = again.body.data.claim.claim_id
+    expect(picked).not.toBe(fresh.claim_id)
     const before = e.store.seq()
     expect((await report(e, 2, id, sheet(claimId))).body.error.code).toBe('claim_inactive')
     // 指回之后重放没确认的那次请求：所见编号已不是最近一次领取，handoff_stale，账本不变。
     expect((await handoff(e, id, body)).body.error.code).toBe('handoff_stale')
     expect(e.store.seq()).toBe(before)
-    expect((await report(e, 2, id, sheet(fresh.claim_id))).status).toBe(200)
+    expect((await report(e, 2, id, sheet(picked))).status).toBe(200)
   })
 
   test('一个窗口放回待领、另一个窗口用同一最近编号转给 bot2：成功且不再要求确认；带错编号 handoff_stale', async () => {
@@ -566,10 +564,10 @@ describe('人领走卡住的任务后让 agent 上报（PRD §7）', () => {
     const note = '内容已改好，请按约定交结果'
     const gave = await handoff(e, id, { mode: 'reassign', to: 'helper', seen_claim_id: mine, note })
     expect(gave.status).toBe(200)
-    const helperClaim = gave.body.data.claim.claim_id
     // 助手的任务说明里能看到留言。
     const brief = await claim(e, 1, id)
-    expect([brief.body.data.claimed, brief.body.data.claim.claim_id]).toEqual([false, helperClaim])
+    const helperClaim = brief.body.data.claim.claim_id
+    expect(helperClaim).not.toBe(gave.body.data.claim.claim_id)
     expect(brief.body.data.brief.pinned.last_handoff_note.text).toBe(note)
     const s = await submit(e, 1, id, helperClaim)
     const accepted = await e.post(`/v1/tasks/${id}/accept`, { submission_id: s })
@@ -608,7 +606,7 @@ describe('失败重试、取消与指派', () => {
     expect(failed.status).toBe(200)
     expect((await e.post(`/v1/tasks/${id}/retry`, {})).status).toBe(200)
     expect(e.store.getTask(id)?.status).toBe('queued')
-    expect((await claim(e, 3, id)).body.data.claimed).toBe(true)
+    expect((await claim(e, 3, id)).body.data.kind).toBe('task')
     // 最近一次领取是 bot2 刚领的：要换手才需要确认；失败的那条不再要求。
     expect((await e.show(id)).delivery.handoff.stop_required).toBe(true)
   })
@@ -621,7 +619,7 @@ describe('失败重试、取消与指派', () => {
     expect(e.store.getTask(id)?.status).toBe('cancelled')
   })
 
-  test('指给 bot 的任务转给 bot2：bot2 再领得到已有领取；放回后 bot2 assigned_elsewhere、bot 能领', async () => {
+  test('指给 bot 的任务转给 bot2：bot2 来取换新编号；放回后 bot2 assigned_elsewhere、bot 能领', async () => {
     const e = await setup()
     const task = await e.create({ assignee: 'bot' })
     const r = await handoff(e, task.id, { mode: 'reassign', to: 'bot2', seen_claim_id: null })
@@ -630,13 +628,14 @@ describe('失败重试、取消与指派', () => {
     const listed = await e.roleCall(3, 'GET', '/v1/tasks?mine=true')
     expect(listed.text).toContain(task.id)
     const again = await claim(e, 3, task.id)
-    expect([again.body.data.claimed, again.body.data.claim.claim_id]).toEqual([false, given])
+    const picked = again.body.data.claim.claim_id
+    expect(picked).not.toBe(given)
     expect(
-      (await handoff(e, task.id, { mode: 'release', seen_claim_id: given, stop_confirmed: true }))
+      (await handoff(e, task.id, { mode: 'release', seen_claim_id: picked, stop_confirmed: true }))
         .status,
     ).toBe(200)
     expect((await claim(e, 3, task.id)).body.error.code).toBe('assigned_elsewhere')
-    expect((await claim(e, 2, task.id)).body.data.claimed).toBe(true)
+    expect((await claim(e, 2, task.id)).body.data.kind).toBe('task')
   })
 
   test('转给角色按它当时的领取时长起算截止时间，凭据为空、记为使用者指派；角色改了文件之后仍持有', async () => {

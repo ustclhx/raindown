@@ -13,6 +13,7 @@ import {
   type Principal,
   type ProtocolErrorCode,
   type Result,
+  ROLE_CLIENT_PROTOCOL,
   type RoleCredential,
   routeKey,
   type TokenSourceRef,
@@ -322,6 +323,14 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
           c,
           'role_mismatch',
           '这份凭据不属于这个会话的角色，请换回这个角色自己的凭据文件',
+        )
+      }
+      // 带预期角色头的只有我们自己的客户端：中枢升级后还连着的旧进程收不懂新格式，在处理之前就说清楚。
+      if (expectRole !== undefined && c.req.header(HEADERS.roleProtocol) !== ROLE_CLIENT_PROTOCOL) {
+        return errorResponse(
+          c,
+          'client_outdated',
+          'Raindown 已经升级，这个会话连的还是旧程序。请重开这个会话再做一次；任务没有动过',
         )
       }
       if (roleRouteDecision(c) === null) {

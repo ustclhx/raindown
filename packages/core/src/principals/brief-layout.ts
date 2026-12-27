@@ -73,7 +73,7 @@ import {
   sliceDataTexts,
   splitExternalView,
 } from './brief-data.ts'
-import { knownCheckParams, type RoleEventView } from './role-events.ts'
+import { knownCheckParams, type RoleEventView, reclaimedClaimIds } from './role-events.ts'
 import { type Principal, roleActor } from './types.ts'
 
 /**
@@ -587,9 +587,9 @@ export const markedGaps = (brief: Partial<TaskBrief>): BriefGap[] =>
     .filter(([key, value]) => hasOpenMarker(key, value))
     .flatMap(([key]) => GAP_OF[key] ?? [])
 
-/** 历史里只有这两类略过不算没放全：建任务与领取，说明里别处都写了。 */
+/** 历史里只有这几类略过不算没放全：建任务、领取与接手，说明里别处都写了。 */
 const listable = (v: RoleEventView): boolean =>
-  v.type !== 'task.created' && v.type !== 'task.claimed'
+  v.type !== 'task.created' && v.type !== 'task.claimed' && v.type !== 'task.reclaimed'
 
 /** 这条记录的一句摘要有没有略去正文里的内容；略去的要读历史。 */
 function summaryDropsContent(v: RoleEventView): boolean {
@@ -608,6 +608,7 @@ function summaryDropsContent(v: RoleEventView): boolean {
       return v.payload.retry_reason !== undefined || v.payload.note !== undefined
     case 'task.created':
     case 'task.claimed':
+    case 'task.reclaimed':
     case 'task.accepted':
     case 'task.returned':
     case 'task.auto_accepted':
@@ -720,6 +721,7 @@ export function layoutTaskBrief(
   const selfClosing = isSelfClosing(task, events)
   const knowledge = task.contract.trial ? {} : (options.knowledge ?? {})
   const rawViews = roleVisibleEvents(task.id, events)
+  const reclaimed = reclaimedClaimIds(events)
   const eventTexts: DataText[] = []
   const views = rawViews.map((v) => {
     const split = splitExternalView(v, principal.reads_external)
@@ -775,7 +777,8 @@ export function layoutTaskBrief(
           task.claim === null
             ? null
             : {
-                claim_id: task.claim.claim_id,
+                // 接手得来的编号只在那次领取的返回里给（add-bot-connect D11）。
+                ...(reclaimed.has(task.claim.claim_id) ? {} : { claim_id: task.claim.claim_id }),
                 claimant: task.claim.claimant,
                 mine: task.claim.claimant === roleActor(principal.id),
                 due_at: task.claim.due_at,

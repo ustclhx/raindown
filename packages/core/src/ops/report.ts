@@ -26,7 +26,7 @@ export const raindownReportOp = defineOperation({
     fields: '键是约定里的字段名',
     knowledge:
       'ready 可选：{used:[知识标识],problems:[{kind,id,note}]}，kind 填 wrong、outdated 或 missing（缺一条，不写 id）',
-    idempotency_key: '同一领取原样重发用原键，不会重复入账；改稿换新键',
+    idempotency_key: '每次上报都带，重发用同一个；内容变了换新的',
   },
   positional: ['status', 'summary'],
   fileInput: true,
