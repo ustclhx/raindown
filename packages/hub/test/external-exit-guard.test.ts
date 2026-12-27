@@ -64,6 +64,10 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'telegram-unlink': userOnly,
   mcp: { exit: '网络入口复用角色接口，验证外层与诊断记录' },
   'mcp-stream': { no_external_text: '不支持订阅' },
+  // 登录接入还没接上（add-bot-connect）：三条都只回固定说明；第 3、4 块接上时按实际改成 exit。
+  'mcp-connect': { no_external_text: '还没有任何专用地址，只回固定说明' },
+  'mcp-connect-stream': { no_external_text: '不支持订阅' },
+  'tasks-claim-next': { no_external_text: '还没做出来，只回固定说明' },
   'hub-status': config,
   'hub-tokens-list': config,
   'hub-tokens-revoke': config,

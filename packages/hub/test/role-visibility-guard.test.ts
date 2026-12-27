@@ -67,6 +67,11 @@ const SCOPED_CASES: Readonly<Record<string, string>> = {
     '开了 kb_research、能读外部内容、项目在范围内的角色写成功（只回编号、项目、到期日）；范围外与不存在的项目逐字节相同（422 unknown_workspace），被拒时知识库没有新提交（kb-research-write.test.ts）',
   mcp: '网络入口本身不读写数据：工具调用用同一份凭据重走上面各接口，可见范围与直接调用相同（mcp-entry-parity.test.ts 逐字比较两个入口）',
   'mcp-stream': '不开推送流：角色得到 405，不返回任何数据',
+  'tasks-claim-next':
+    '还没做出来：角色一律 409 not_claimable，不读账本、不写账本；做好后只给看得到的任务（第 4 块）',
+  'mcp-connect':
+    '现在没有任何专用地址，一律 404，不看凭据；做好后与 mcp 相同，只认在这个地址上登录的令牌（第 3 块）',
+  'mcp-connect-stream': '同上，不返回任何数据',
   'data-put':
     '列在写入名单、开了 data_put、来源与能否读外部内容相符的角色写成功；看不到的数据源与不存在逐字节相同（404）、看得到不能写 403 source_not_writable，行数不变（data-put.test.ts）',
   'data-query':
@@ -389,7 +394,8 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
   test('网络入口带 Origin：六种调用方（含不带令牌）一律 403 origin_not_allowed，不交给角色服务', async () => {
     const got: Record<string, string> = {}
     const before = h.mcpHandled()
-    for (const name of ['mcp', 'mcp-stream'] as const) {
+    const names = ['mcp', 'mcp-stream', 'mcp-connect', 'mcp-connect-stream'] as const
+    for (const name of names) {
       for (const caller of CALLERS) {
         const req = await CELL_REQUESTS[name](h, caller, shared)
         const r = await h.call(req.path, caller, {
@@ -400,7 +406,7 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
         got[`${name} ${caller}`] = cellOf(ENDPOINTS[name], r)
       }
     }
-    expect(Object.keys(got).length).toBe(CALLERS.length * 2)
+    expect(Object.keys(got).length).toBe(CALLERS.length * names.length)
     expect(new Set(Object.values(got))).toEqual(new Set(['403 origin_not_allowed']))
     expect(h.mcpHandled()).toBe(before)
   })

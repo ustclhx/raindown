@@ -200,7 +200,7 @@ export const hubTokenRevokeCommand = defineCommand({
   human: ({ token, credential_file, affected }) =>
     [
       `已撤销 ${token.id}（身份 ${token.actor}）`,
-      credential_file && !credential_file.removed
+      credential_file && !credential_file.removed && credential_file.path !== null
         ? `凭据文件没删掉：${credential_file.path}。本机会话还能读到旧值，但中枢会拒绝它；请手动删除这个文件。`
         : '',
       describeAffected(affected ?? []),

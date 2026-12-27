@@ -1,5 +1,6 @@
 import {
   canSeeTask,
+  claimNextRequest,
   claimTaskData,
   createTaskData,
   decideTaskData,
@@ -9,6 +10,7 @@ import {
   ok,
   type Result,
   type RoleClaimTaskData,
+  roleClaimData,
   roleClaimTaskData,
   roleCreateTaskData,
   taskEvidenceRecheckData,
@@ -101,6 +103,27 @@ export function createDeliveryRoutes(
       return respond(c, exitTaskResult(c, ledger, r), createTaskData, status)
     },
   )
+
+  // 领下一件（add-bot-connect D13）：第 4 块在这里换成真正的选单；在那之前如实说没有，工具也不指过来。
+  app.post(ENDPOINTS['tasks-claim-next'].path, endpointGuard('tasks-claim-next'), async (c) => {
+    if (c.get('auth')?.kind !== 'role') {
+      return respond(c, fail('failure', 'forbidden', '领下一件只给角色凭据'), roleClaimData)
+    }
+    const body = await jsonBody(c, true)
+    if (!body.ok) return respond(c, body, roleClaimData)
+    if (!claimNextRequest.safeParse(body.data ?? {}).success) {
+      return respond(
+        c,
+        fail('usage', 'invalid_arguments', '领下一件不收参数；要领指定的任务请带编号领取'),
+        roleClaimData,
+      )
+    }
+    return respond(
+      c,
+      fail('failure', 'not_claimable', '现在还不能不带编号领取：请先看清单，再带任务编号领'),
+      roleClaimData,
+    )
+  })
 
   app.post(ENDPOINTS['tasks-claim'].path, endpointGuard('tasks-claim'), async (c) => {
     const auth = c.get('auth')

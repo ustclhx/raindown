@@ -52,10 +52,10 @@ export const mcpPost: FixtureJson = 'mcp'
 export const mcpGet: FixtureJson = 'mcp-stream'
 // @ts-expect-error 事件流不在 JSON 接口类型里
 export const stream: FixtureJson = 'events'
-// 真实接口表：排除规则没有多排除或少排除任何现有接口（事件流与两个 MCP 入口，第 2 节挂上）。
+// 真实接口表：排除规则没有多排除或少排除任何现有接口（事件流、两个 MCP 入口与两个专用地址）。
 export const realExact: Equal<
   JsonEndpoint,
-  Exclude<EndpointName, 'events' | 'mcp' | 'mcp-stream'>
+  Exclude<EndpointName, 'events' | 'mcp' | 'mcp-stream' | 'mcp-connect' | 'mcp-connect-stream'>
 > = true
 // @ts-expect-error 真实的 MCP 网络入口不在 JSON 接口类型里
 export const realMcp: JsonEndpoint = 'mcp'
@@ -89,10 +89,12 @@ test('真实导出：envelope 为 mcp 的接口只有指向规范的说明，其
   const files = new Set(Object.keys(jsonSchemas()))
   const defs = Object.entries(ENDPOINTS as Record<string, EndpointDef>)
   expect(defs.length).toBeGreaterThan(0)
-  // 真实接口表里恰好这两个是 MCP 信封。
+  // 真实接口表里恰好这四个是 MCP 信封。
   expect(defs.filter(([, d]) => d.envelope === 'mcp').map(([n]) => n)).toEqual([
     'mcp',
     'mcp-stream',
+    'mcp-connect',
+    'mcp-connect-stream',
   ])
   for (const [name, def] of defs) {
     const shape = [

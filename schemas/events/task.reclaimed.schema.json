@@ -1,0 +1,129 @@
+{
+  "$id": "https://raindown.local/schemas/events/task.reclaimed.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "账本序号，单调递增"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+    },
+    "type": {
+      "type": "string",
+      "const": "task.reclaimed"
+    },
+    "workspace": {
+      "type": "string",
+      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+      "description": "workspace 标识，形如 ws/<id>"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+      "description": "任务 id，由中枢在创建时分配"
+    },
+    "actor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "from_claim_id": {
+          "type": "string",
+          "pattern": "^c-[0-9a-f]{16}$",
+          "description": "被接手的领取，必须是当前有效领取"
+        },
+        "claim_id": {
+          "type": "string",
+          "pattern": "^c-[0-9a-f]{16}$",
+          "description": "接手得到的新领取编号"
+        },
+        "claimant": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+          "description": "与原领取人相同，也是这条事件的写入者"
+        },
+        "credential": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^tok_[0-9a-f]{12}$"
+            },
+            "role_id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "角色标识，也是文件名 config/principals/<标识>.yaml"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "human",
+                "automated"
+              ],
+              "description": "签发时角色的类别"
+            },
+            "delegate": {
+              "type": "boolean",
+              "description": "是否代交凭据（人参与的角色才是）"
+            },
+            "reads_external": {
+              "description": "签发时这份凭据能不能读外部内容（add-observations-and-triage D11）；旧快照没有这个字段，按不能算",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "role_id",
+            "kind",
+            "delegate"
+          ],
+          "additionalProperties": false,
+          "description": "接手用的角色凭据快照"
+        },
+        "due_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "截止时间：从接手时按角色当时的时长重算；试单为空"
+        }
+      },
+      "required": [
+        "from_claim_id",
+        "claim_id",
+        "claimant",
+        "credential",
+        "due_at"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "seq",
+    "ts",
+    "type",
+    "workspace",
+    "task_id",
+    "actor",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "title": "task.reclaimed"
+}

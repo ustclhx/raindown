@@ -41,12 +41,17 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9007199254740991,
-          "description": "这次计时所依据的入队事件：本条之前最近一次入队事件的序号，且带叫醒计划"
+          "description": "这次计时所依据的事件：没人来领时是最近一次入队事件（带叫醒计划）；没来取时是带 await_pickup 的那条事件"
         },
         "role": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]{1,23}$",
-          "description": "被叫醒却没来领的角色，等于那条入队事件的叫醒计划"
+          "description": "没来领或没来取的角色，等于那条事件的叫醒计划或 await_pickup 里的角色"
+        },
+        "claim_id": {
+          "description": "没来取时才有：任务当时的有效领取；没有就是没人来领",
+          "type": "string",
+          "pattern": "^c-[0-9a-f]{16}$"
         }
       },
       "required": [

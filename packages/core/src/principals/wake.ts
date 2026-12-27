@@ -28,6 +28,10 @@ export interface WakeEditInput {
   wake_url?: string | undefined
   wake_auth?: string | undefined
   wake_no_auth?: boolean | undefined
+  /** 整组替换；空对象清除（add-bot-connect D15）。 */
+  wake_headers?: Record<string, string> | undefined
+  /** 正文样板；空串清除，改回只发三个字段。 */
+  wake_body?: string | undefined
   wake_command?: string | undefined
   wake_arg?: readonly string[] | undefined
   wake_self?: boolean | undefined
@@ -49,6 +53,8 @@ const usage = (message: string): Result<never> => fail('usage', 'invalid_argumen
  * - 给了地址或命令：整体替换目标，没给时长时沿用原时长（原来没有则 15）；
  * - 给明文地址时 `wake_auth` 与 `wake_no_auth` 恰好一个；地址是 `secret://` 引用时可以都不给（不带鉴权头），
  *   但不能都给；地址变了绝不沿用旧的 `authorization`；
+ * - 只给 `wake_headers`、`wake_body`：保留原地址，只换给了的那一项；原来是运行命令的不能带它们；
+ * - 给了地址就不沿用旧的请求头和正文，同一次也给了新的才写新的；清掉了什么由 `wakeCleared` 算；
  * - 孤立或混用的选项一律用法错误。
  */
 export function applyWakeEdit(
@@ -62,11 +68,13 @@ export function applyWakeEdit(
   const args = (input.wake_arg ?? []).length > 0
   const self = input.wake_self === true
   const minutes = input.pickup_minutes !== undefined
+  const extras = input.wake_headers !== undefined || input.wake_body !== undefined
 
-  if (self && (url || auth || noAuth || command || args || minutes)) {
+  if (self && (url || auth || noAuth || command || args || minutes || extras)) {
     return usage('--wake-self（自己来）不能和其他叫醒选项一起用')
   }
   if (url && command) return usage('--wake-url 和 --wake-command 只能选一个')
+  if (command && extras) return usage('请求头和正文只用于调用地址，不能和 --wake-command 一起用')
   if (args && !command) return usage('--wake-arg 要和 --wake-command 一起用')
   if ((auth || noAuth) && !url) return usage('--wake-auth 和 --wake-no-auth 要和 --wake-url 一起用')
   if (auth && noAuth) return usage('--wake-auth 和 --wake-no-auth 只能选一个')
@@ -82,6 +90,7 @@ export function applyWakeEdit(
     return ok({
       url: input.wake_url as string,
       ...(auth ? { authorization: input.wake_auth as string } : {}),
+      ...wakeExtras(input, undefined),
       pickup_minutes: pickup,
     })
   }
@@ -91,17 +100,67 @@ export function applyWakeEdit(
       pickup_minutes: pickup,
     })
   }
-  if (minutes) {
+  if (minutes || extras) {
     if (!old) {
       return fail(
         'failure',
         'wake_not_configured',
-        '这个角色是自己来的，没有叫醒方式，不能只改等待时长；请先登记地址或命令',
+        extras
+          ? '这个角色是自己来的，没有通知地址，不能只写请求头或正文；请同时填地址'
+          : '这个角色是自己来的，没有叫醒方式，不能只改等待时长；请先登记地址或命令',
       )
     }
-    return ok({ ...structuredClone(old), pickup_minutes: input.pickup_minutes as number })
+    if (!('url' in old)) {
+      if (extras) return usage('请求头和正文只用于调用地址；这个角色现在是运行本机命令')
+      return ok({ ...structuredClone(old), pickup_minutes: pickup })
+    }
+    return ok({
+      url: old.url,
+      ...(old.authorization === undefined ? {} : { authorization: old.authorization }),
+      ...wakeExtras(input, old),
+      pickup_minutes: pickup,
+    })
   }
   return ok(undefined)
+}
+
+type WakeExtras = Pick<Extract<WakeConfig, { url: string }>, 'headers' | 'body'>
+
+/** 请求头与正文样板的新值：给了就用给的（空的表示清除），没给沿用 `old`。 */
+function wakeExtras(input: WakeEditInput, old: WakeExtras | undefined): WakeExtras {
+  const headers = input.wake_headers ?? old?.headers
+  const body = input.wake_body ?? old?.body
+  return {
+    ...(headers === undefined || Object.keys(headers).length === 0
+      ? {}
+      : { headers: { ...headers } }),
+    ...(body === undefined || body === '' ? {} : { body }),
+  }
+}
+
+/** 换掉叫醒目标时一起清掉、使用者又没有给新值的请求头（只有名字）与正文样板。 */
+export interface WakeCleared {
+  headers: string[]
+  body: boolean
+}
+
+/**
+ * 这次修改顺带清掉了什么（add-bot-connect D15）：换地址、换成命令或自己来时，旧的请求头和正文不会带过去，
+ * 要告诉本人重填。使用者这次自己给了那一项（包括给空的来清除）就不算。什么都没清掉时为 null。
+ */
+export function wakeCleared(
+  before: WakeConfig | undefined,
+  after: WakeConfig | undefined,
+  input: WakeEditInput,
+): WakeCleared | null {
+  if (before === undefined || !('url' in before)) return null
+  const now: WakeExtras = after !== undefined && 'url' in after ? after : {}
+  const headers =
+    input.wake_headers === undefined && now.headers === undefined
+      ? Object.keys(before.headers ?? {})
+      : []
+  const body = input.wake_body === undefined && before.body !== undefined && now.body === undefined
+  return headers.length > 0 || body ? { headers, body } : null
 }
 
 // ---------- 写入时查密钥（D7） ----------
@@ -111,20 +170,56 @@ export function applyWakeEdit(
  * 写入时命中就拒绝，`raindown doctor` 用它查手改的文件。
  */
 export function wakeSecretRules(wake: WakeConfig): string[] {
-  const texts = 'url' in wake ? [wake.url] : wake.command
+  const texts =
+    'url' in wake ? [wake.url, ...headerLines(wake.headers), ...bodyTexts(wake.body)] : wake.command
   return [...new Set(texts.flatMap((t) => findHighConfidenceSecrets(t)))]
+}
+
+/** 请求头逐条写成"名字: 值"：有些规则要看名字才认得出值是密钥。 */
+const headerLines = (headers: Readonly<Record<string, string>> | undefined): string[] =>
+  Object.entries(headers ?? {}).flatMap(([name, value]) => [value, `${name}: ${value}`])
+
+/** 正文样板的原文，加上解开 JSON 转义后的样子：换个写法存下来的仍是同一把钥匙。 */
+function bodyTexts(body: string | undefined): string[] {
+  if (body === undefined) return []
+  try {
+    const texts = [body]
+    const visit = (value: unknown): void => {
+      if (typeof value === 'string') texts.push(value)
+      else if (Array.isArray(value)) value.forEach(visit)
+      else if (value !== null && typeof value === 'object') {
+        for (const [key, item] of Object.entries(value)) {
+          texts.push(key)
+          if (typeof item === 'string') texts.push(`${key}: ${item}`)
+          visit(item)
+        }
+      }
+    }
+    visit(JSON.parse(body))
+    return texts
+  } catch {
+    return [body]
+  }
 }
 
 /** 命中疑似密钥时的说明（不含命中的值）。 */
 export const wakeSecretMessage = (rules: readonly string[]) =>
-  `地址或命令里像是有密钥（${rules.join('、')}）。请把整条网址存进密钥库、地址改写成 secret://<路径>，或改用 authorization 引用，或让你信任的脚本从安全的位置读取密钥`
+  `地址、请求头、正文或命令里像是有密钥（${rules.join('、')}）。请把整条网址存进密钥库、地址改写成 secret://<路径>，或改用 authorization 引用，请求头的值也可以整个写成 secret://<路径>，或让你信任的脚本从安全的位置读取密钥`
 
 /**
- * 地址、鉴权引用或命令里是不是含有已登记的密钥值（中枢进程内的名单，密钥库读不了时名单为空、不拦）。
+ * 地址、鉴权引用、请求头、正文样板或命令里是不是含有已登记的密钥值（中枢进程内的名单，密钥库读不了时名单为空、不拦）。
  * 原文、网址的规范写法和解开百分号编码后的样子都查：换个写法存下来的仍是同一把钥匙。
  */
 export function wakeHasKnownSecret(wake: WakeConfig): boolean {
-  const texts = 'url' in wake ? [wake.url, wake.authorization ?? ''] : wake.command
+  const texts =
+    'url' in wake
+      ? [
+          wake.url,
+          wake.authorization ?? '',
+          ...Object.entries(wake.headers ?? {}).flat(),
+          ...bodyTexts(wake.body),
+        ]
+      : wake.command
   return texts.some((text) => {
     const forms = URL.canParse(text) ? [text, new URL(text).href] : [text]
     return [...forms, ...forms.map(percentDecoded)].some((t) => redactKnownSecrets(t) !== t)
@@ -141,32 +236,44 @@ const percentDecoded = (text: string): string => {
 
 /** 含有已登记的密钥值时的说明（不含值，也不说是哪一条）。 */
 export const WAKE_KNOWN_SECRET_MESSAGE =
-  '地址或命令里有密钥库里已经存着的内容，不能直接写。地址请填它在密钥库里的位置（secret://<路径>）；命令请让脚本自己从安全的位置读取'
+  '地址、请求头、正文或命令里有密钥库里已经存着的内容，不能直接写。地址和请求头请填它在密钥库里的位置（secret://<路径>）；命令请让脚本自己从安全的位置读取'
 
 /** 引用都有值时的说法（doctor、角色页共用；中枢状态分不出有没有引用，另写）：只查有没有值，合不合格要试发才知道。 */
 export const WAKE_SECRETS_OK_TEXT = '引用的位置都有值，能否发送请试一次叫醒'
 
 /** 叫醒方式里的一条密钥引用：来自哪个字段、密钥库里的路径。 */
 export interface WakeSecretRef {
-  field: 'url' | 'authorization'
+  field: 'url' | 'authorization' | 'headers'
   path: string
 }
 
 /**
- * 叫醒方式引用的全部密钥（`url` 与 `authorization`，同一路径只列一次）。诊断（中枢状态、doctor、角色页）都用它；
+ * 叫醒方式引用的全部密钥（`url`、`authorization` 与 `headers` 各项的值，同一路径只列一次）。诊断（中枢状态、doctor、角色页）都用它；
  * 命令参数里像引用的文字不算。
  */
 export function wakeSecretRefs(
   wake:
-    | { url: string; authorization?: string | undefined }
+    | {
+        url: string
+        authorization?: string | undefined
+        headers?: Readonly<Record<string, string>> | undefined
+      }
     | { command: string[] }
     | null
     | undefined,
 ): WakeSecretRef[] {
   if (!wake || !('url' in wake)) return []
   const refs: WakeSecretRef[] = []
-  for (const field of ['url', 'authorization'] as const) {
-    const path = wakeSecretPath(wake[field] ?? '')
+  const values: [WakeSecretRef['field'], string][] = [
+    ['url', wake.url],
+    ['authorization', wake.authorization ?? ''],
+    ...Object.values(wake.headers ?? {}).map((v): [WakeSecretRef['field'], string] => [
+      'headers',
+      v,
+    ]),
+  ]
+  for (const [field, value] of values) {
+    const path = wakeSecretPath(value)
     if (path !== null && !refs.some((r) => r.path === path)) refs.push({ field, path })
   }
   return refs

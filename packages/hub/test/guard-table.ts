@@ -114,6 +114,8 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'tasks-reply': row('200', UO, UO, F, F, U),
   // 角色：看得到的交付任务能领（第 5 节）。
   'tasks-claim': row('200', UO, UO, '200', F, U),
+  // 领下一件（add-bot-connect D13）：只给角色。第 4 块做出来之前角色也领不到；做好后这格是 200。
+  'tasks-claim-next': row(F, F, F, '409 not_claimable', F, U),
   // 换手只给本人（第 5 节）：角色凭据默认拒绝。
   'tasks-handoff': row('200', UO, UO, F, F, U),
   'tasks-accept': row('200', UO, UO, F, F, U),
@@ -125,6 +127,11 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   // 角色那格另断言工具清单非空且正确、带回请求 id（role-visibility-guard.test.ts）。带 Origin 的一组另测。
   mcp: row(F, F, F, '200', F, U),
   'mcp-stream': row(F, F, F, '405 method_not_allowed', F, U),
+  // 登录接入的专用地址（add-bot-connect D1）：现在签发不出任何地址，谁来都是不能用。第 3 块接上之后，
+  // 对着真实存在的地址：本人、降级、绑定、接入密钥 403 forbidden，手填的角色凭据和无令牌 401 unauthorized
+  // （带登录提示）；在这个地址上登录换来的令牌才放行，另测。
+  'mcp-connect': row(...Array<Cell>(6).fill('404 connect_address_invalid')),
+  'mcp-connect-stream': row(...Array<Cell>(6).fill('404 connect_address_invalid')),
   // 接入密钥只在路径与自己的数据源快照一致时 200，其他数据源 403、快照失配 401（另测）。
   'data-put': row('200', F, F, '200', '200', U),
   'data-query': row('200', F, F, '200', F, U),

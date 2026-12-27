@@ -502,7 +502,8 @@ export const roleCredentialRevokeOp = defineOperation({
   human: ({ credential, role, credential_file, affected }) =>
     [
       `已撤销角色 ${role} 的凭据 ${credential.id}。`,
-      credential_file.removed
+      // 登录签发的没有文件，没什么要手动删的（add-bot-connect）。
+      credential_file.removed || credential_file.path === null
         ? ''
         : `凭据文件没删掉：${credential_file.path}。本机会话还能读到旧值，但中枢会拒绝它；请手动删除这个文件。`,
       describeAffected(affected),

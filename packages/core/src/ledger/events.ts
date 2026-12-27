@@ -23,7 +23,12 @@ import {
 } from '../inbox/schema.ts'
 import { taskKnowledgeSchema } from '../kb/knowledge.ts'
 import { policyRuleHashSchema, policyVersionSchema } from '../policy/version.ts'
-import { PICKUP_MINUTES_MAX, PICKUP_MINUTES_MIN, principalId } from '../principals/types.ts'
+import {
+  CLAIM_MINUTES_MAX,
+  PICKUP_MINUTES_MAX,
+  PICKUP_MINUTES_MIN,
+  principalId,
+} from '../principals/types.ts'
 import type { WakePlan } from '../principals/wake.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
@@ -38,6 +43,7 @@ import {
   normalizedField,
   onBehalfOf,
   platformAnswer,
+  roleCredentialSnapshot,
   SUBMISSION_SUMMARY_MAX,
   submissionId,
   submissionKnowledge,
@@ -125,6 +131,41 @@ export const wakePlanSchema = z
 
 const wakePlanField = wakePlanSchema.optional()
 
+/**
+ * 等角色来取（add-bot-connect D12）：本人回答、退回、转给角色之后，由中枢在写入时计算，请求里不能带。
+ * 旧事件没有这个字段，照旧规则重放。
+ */
+export const awaitPickupSchema = z
+  .strictObject({
+    role: principalId.meta({ description: '有效领取的持有角色' }),
+    minutes: z.number().int().min(1).max(CLAIM_MINUTES_MAX).meta({
+      description:
+        '多久没来取就提醒使用者（分钟）：收通知的角色取 pickup_minutes，自己来的取领取时长',
+    }),
+  })
+  .meta({
+    title: 'Await pickup',
+    description: '本人做完了、等这个角色来取；中枢计算，调用方不能提供，旧事件没有这个字段',
+  })
+export type AwaitPickup = z.infer<typeof awaitPickupSchema>
+const awaitPickupField = awaitPickupSchema.optional()
+
+/**
+ * 提问、报卡住、报失败时的重发号（add-bot-connect D14）。`key` 与结果单的提交键同一种写法，只存摘要；
+ * `digest` 是这次内容（含状态）的摘要。只给使用者本人读，`toEventOut` 会去掉。
+ */
+export const reportKeySchema = z
+  .strictObject({
+    key: z
+      .string()
+      .regex(/^k:[0-9a-f]{64}$/, '重发号应为 k: 加 64 位小写十六进制')
+      .meta({ description: '重发号的摘要：k: 加 sha256(idempotency_key)' }),
+    digest: sha256Hex.meta({ description: '这次上报内容的 SHA-256，含状态' }),
+  })
+  .meta({ description: '这次上报带的重发号；没带时没有这个字段' })
+export type ReportKey = z.infer<typeof reportKeySchema>
+const reportKeyField = reportKeySchema.optional()
+
 export const eventPayloads = {
   'task.created': z.strictObject({
     contract: taskContract,
@@ -150,6 +191,16 @@ export const eventPayloads = {
     due_at: timestamp
       .nullable()
       .meta({ description: '截止时间：角色领取必填（试单为空），本人领取为空' }),
+  }),
+  // 同一个角色换了会话接着做（add-bot-connect D11）：旧编号作废，任务仍在进行中。
+  'task.reclaimed': z.strictObject({
+    from_claim_id: claimId.meta({ description: '被接手的领取，必须是当前有效领取' }),
+    claim_id: claimId.meta({ description: '接手得到的新领取编号' }),
+    claimant: actor.meta({ description: '与原领取人相同，也是这条事件的写入者' }),
+    credential: roleCredentialSnapshot.meta({ description: '接手用的角色凭据快照' }),
+    due_at: timestamp
+      .nullable()
+      .meta({ description: '截止时间：从接手时按角色当时的时长重算；试单为空' }),
   }),
   'task.submitted': z.strictObject({
     submission_id: submissionId,
@@ -187,6 +238,7 @@ export const eventPayloads = {
     submission_id: submissionId,
     reason: z.string().min(1).max(DECISION_TEXT_MAX).meta({ description: '退回原因' }),
     platform_answer: platformAnswer.optional(),
+    await_pickup: awaitPickupField,
   }),
   // 查过就完成（add-auto-accept D1、D5）：只引用结果单与取证的第几次，不重复存检查结果。
   'task.auto_accepted': z.strictObject({
@@ -232,17 +284,24 @@ export const eventPayloads = {
       .optional()
       .meta({ description: '换手留言', maxLength: HANDOFF_NOTE_MAX }),
     wake_plan: wakePlanField.meta({ description: '只在放回待领（release）时可能有' }),
+    await_pickup: awaitPickupField.meta({ description: '只在转给角色（reassign）时可能有' }),
   }),
   'task.claim_expired': z.strictObject({
     claim_id: claimId.meta({ description: '到期的领取，必须是当前有效领取' }),
     due_at: timestamp.meta({ description: '截止时间，必须等于投影里的值' }),
   }),
-  // ---- 没人来领（add-bot-access D13） ----
+  // ---- 没人来领（add-bot-access D13）；带 claim_id 的是等它来取却没来（add-bot-connect D16） ----
   'task.pickup_overdue': z.strictObject({
     queued_seq: z.number().int().min(1).meta({
-      description: '这次计时所依据的入队事件：本条之前最近一次入队事件的序号，且带叫醒计划',
+      description:
+        '这次计时所依据的事件：没人来领时是最近一次入队事件（带叫醒计划）；没来取时是带 await_pickup 的那条事件',
     }),
-    role: principalId.meta({ description: '被叫醒却没来领的角色，等于那条入队事件的叫醒计划' }),
+    role: principalId.meta({
+      description: '没来领或没来取的角色，等于那条事件的叫醒计划或 await_pickup 里的角色',
+    }),
+    claim_id: claimId
+      .optional()
+      .meta({ description: '没来取时才有：任务当时的有效领取；没有就是没人来领' }),
   }),
   'task.trial_observed': z.strictObject({
     run_id: z.string().regex(TRIAL_RUN_ID_RE),
@@ -261,6 +320,7 @@ export const eventPayloads = {
   }),
   'task.failed': z.strictObject({
     message: z.string().min(1).meta({ description: '放弃时的说明' }),
+    report: reportKeyField,
     ...PROVENANCE_EXTENSION,
   }),
   'task.blocked': z.strictObject({
@@ -270,6 +330,7 @@ export const eventPayloads = {
       description: '只在旧事件里有，一律为 false；现在不再写',
     }),
     ...blockedReportShape,
+    report: reportKeyField,
     ...PROVENANCE_EXTENSION,
   }),
   'task.unblocked': z.strictObject({
@@ -280,6 +341,7 @@ export const eventPayloads = {
     resumed: z.literal(true).optional().meta({
       description: '交付任务的持有人没等到回答就接着做了：与它这次上报同批写入，不算使用者回答过',
     }),
+    await_pickup: awaitPickupField,
   }),
   'task.replied': z.strictObject({
     reply_id: replyId,
@@ -478,6 +540,7 @@ type Scope = 'task' | 'workspace' | 'none'
 export const EVENT_SCOPES: Record<EventType, Scope> = {
   'task.created': 'task',
   'task.claimed': 'task',
+  'task.reclaimed': 'task',
   'task.submitted': 'task',
   'task.checked': 'task',
   'task.accepted': 'task',
@@ -632,6 +695,8 @@ export const TASK_EVENT_RULES: Readonly<
   'task.created': { from: [null], to: 'queued' },
   // 交付任务（D9）：领取、交结果、检查、签收、退回；verifying → running 只能由 task.returned 触发。
   'task.claimed': { from: ['queued'], to: 'running' },
+  // 接手（add-bot-connect D11）：只换领取编号，任务仍在进行中。
+  'task.reclaimed': { from: ['running'], to: 'unchanged' },
   'task.submitted': { from: ['running'], to: 'verifying' },
   'task.checked': { from: ['verifying'], to: 'unchanged' },
   'task.accepted': { from: ['verifying'], to: 'done' },
@@ -640,8 +705,8 @@ export const TASK_EVENT_RULES: Readonly<
   // 换手与试单结束的去向由载荷算出（见 `nextStatusOf`）；这里的 to 只是占位。
   'task.handed_off': { from: ['queued', 'running', 'blocked', 'verifying'], to: 'running' },
   'task.claim_expired': { from: ['running'], to: 'blocked' },
-  // 没人来领（add-bot-access D13）：任务仍是待领，只记一笔。
-  'task.pickup_overdue': { from: ['queued'], to: 'unchanged' },
+  // 没人来领、没来取：只记一笔，不改状态；哪一种只能出现在哪个状态见 `checkTaskEvent`。
+  'task.pickup_overdue': { from: ['queued', 'running'], to: 'unchanged' },
   'task.trial_observed': { from: ['running', 'blocked', 'verifying'], to: 'unchanged' },
   'task.trial_finished': { from: ['queued', 'running', 'blocked', 'verifying'], to: 'cancelled' },
   'task.failed': { from: ['running', 'verifying', 'blocked'], to: 'failed' },
@@ -687,6 +752,13 @@ export function checkTaskEvent(
     const mode = (event.payload as EventPayload<'task.handed_off'>).mode
     // 只有转给角色能从待领出发；接管与放回要求有人在做或在等（D11）。
     if (current === 'queued' && mode !== 'reassign') return reject(`不能 ${mode}`)
+  }
+  if (event.type === 'task.pickup_overdue') {
+    // 带 claim_id 的是没来取，只在进行中；不带的是没人来领，只在待领（add-bot-connect D16）。
+    const waiting = (event.payload as EventPayload<'task.pickup_overdue'>).claim_id !== undefined
+    if ((current === 'running') !== waiting) {
+      return reject(waiting ? '没来取只能记在进行中的任务上' : '没人来领只能记在待领的任务上')
+    }
   }
   if (event.type === 'task.trial_finished') {
     const part = (event.payload as EventPayload<'task.trial_finished'>).part

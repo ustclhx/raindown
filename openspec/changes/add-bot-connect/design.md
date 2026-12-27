@@ -406,6 +406,18 @@ type ApproveInput =
 type ApproveOutcome = { role: string | null; next: { kind: 'redirect'; url: string } | { kind: 'wait' } }
 interface LoginView { credential_id; client_name; code; connected_at; last_used_at; ended: 'reused' | 'expired' | null }
 
+// 出错约定：核对码不对、被锁住都是 connect_request_gone，被锁住时 details.retry_at 是解锁时间；
+//   replaces 不能替换是 connect_address_invalid；角色不在是 role_not_found；
+//   ApproveInput.kind 与申请不符是 invalid_arguments；建不成角色沿用 invalid_role、unknown_workspace，申请还在
+// 登录开不了头时的出错页：后端跳到 /ui/connect/problem/<原因>，不带请求内容；页面按原因写固定文字
+CONNECT_PROBLEMS = {
+  'address-unavailable'     // 接入地址不能用了 → 重新生成一段话
+  'identity-unreachable'    // 没能核对工具的身份 → 重试，仍然失败手动填写
+  'identity-rejected'       // 工具给出的身份不合格 → 手动填写
+  'return-address'          // 回跳地址不对 → 手动填写
+  'request-incomplete'      // 请求不完整或写法不支持 → 重试，仍然失败手动填写
+}
+
 // packages/core/src/ledger/protocol.ts：凭据视图和撤销返回里的文件位置可以为空，为空就是登录签发的
 // packages/core/src/ledger/task.ts：trialMark.credential_id?: string
 // packages/core/src/ledger/events.ts：task.unblocked、task.returned、task.handed_off 的 await_pickup（D12）
@@ -413,6 +425,15 @@ interface LoginView { credential_id; client_name; code; connected_at; last_used_
 // packages/core/src/principals/types.ts
 max_active?: number                              // 1–20，缺省 1
 wake.headers?: Record<string, string>; wake.body?: string
+
+// packages/core/src/ledger/protocol.ts：本人管理角色的请求和返回
+addRoleRequest、editRoleRequest 加 max_active?、wake_headers?: Record<string, string>、wake_body?: string
+principalView 加 max_active?；叫醒方式的 url 一种加 headers?、body?（只给本人；只会是普通值或 secret:// 位置）
+editRoleData 加 wake_cleared?: { headers: string[]; body: boolean }
+// 只给请求头或正文：保留原地址，只换那一项；空对象、空串清除。给了新地址：旧的请求头和正文清掉，
+// 同一次也给了新的才写新的；清掉而没重填的写进 wake_cleared（请求头只有名字），页面和命令行据此提醒重填
+
+// packages/core/src/ledger/events.ts：report.key 是 'k:' 加 sha256(idempotency_key)，与结果单的提交键同一种写法
 
 // packages/hub/src/delivery/queue.ts —— 领取、叫醒、超时三处共用
 slots(role): { used: number; max: number | null }        // 角色文件读不出时 max 为 null，不拿名额挡提醒

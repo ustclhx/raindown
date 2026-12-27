@@ -57,6 +57,12 @@
       "minimum": 5,
       "maximum": 10080
     },
+    "max_active": {
+      "description": "同时最多做几张任务，1–20，不写就是 1",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20
+    },
     "reads_external": {
       "default": false,
       "description": "能不能读外部内容：只能在建角色时选，从第一次签发凭据起固定；能读外部内容的角色不能有动手类能力、只能领只读任务",
@@ -71,6 +77,20 @@
         },
         "authorization": {
           "description": "可选，只能和 url 一起写：secret://<路径> 引用，发送时放进 Authorization: Bearer <值>；写了它时地址须是 https 或数字回环地址",
+          "type": "string"
+        },
+        "headers": {
+          "description": "可选，只能和 url 一起写：通知另带的请求头，最多 8 个；值写明文或整个写成 secret://<路径>，用了引用时地址须是 https 或数字回环地址；不能设 host、content-type、content-length、connection、transfer-encoding、cookie、user-agent",
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "body": {
+          "description": "可选，只能和 url 一起写：通知的正文样板，不超过 4096 字节的 JSON；字符串值里可以写 {{role}}、{{text}}、{{id}}；不写就发 type、version、role 三个字段",
           "type": "string"
         },
         "command": {

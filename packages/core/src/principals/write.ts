@@ -65,6 +65,8 @@ export interface PrincipalInput {
   workspaces?: string[] | undefined
   can?: string[] | undefined
   claim_minutes?: number | undefined
+  /** 同时最多做几张（add-bot-connect D13）；不给就保持文件里的样子，没写的不补写。 */
+  max_active?: number | undefined
   /**
    * 能不能读外部内容（add-observations-and-triage D11）：只在新建时定下；修改时给出与文件不同的值一律
    * `invalid_role`（要换就新建一个角色）。
@@ -119,6 +121,8 @@ const renderWake = (wake: WakeConfig) =>
     ? {
         url: wake.url,
         ...(wake.authorization === undefined ? {} : { authorization: wake.authorization }),
+        ...(wake.headers === undefined ? {} : { headers: wake.headers }),
+        ...(wake.body === undefined ? {} : { body: wake.body }),
         pickup_minutes: wake.pickup_minutes,
       }
     : { command: wake.command, pickup_minutes: wake.pickup_minutes }
@@ -134,6 +138,7 @@ function render(principal: Principal): string {
       workspaces: principal.workspaces,
       can: principal.can,
       claim_minutes: principal.claim_minutes,
+      ...(principal.max_active === undefined ? {} : { max_active: principal.max_active }),
       ...(principal.reads_external ? { reads_external: true } : {}),
       ...(principal.wake === undefined ? {} : { wake: renderWake(principal.wake) }),
       ...(principal.automation === undefined || principal.automation.length === 0

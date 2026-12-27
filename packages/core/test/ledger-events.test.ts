@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  CLAIM_END_REASONS,
   canTransition,
   checkTaskEvent,
   deliverableVersion,
@@ -14,6 +15,7 @@ import {
   TASK_STATUSES,
   type TaskStatus,
   TERMINAL_STATUSES,
+  trialMark,
   UNAVAILABLE_KNOWLEDGE,
   withDeliverableDefaults,
 } from '../src/index.ts'
@@ -87,6 +89,14 @@ const kbEffect = {
   after_digest: hex,
 }
 
+const reclaimed = {
+  from_claim_id: claim_id,
+  claim_id: 'c-fedcba9876543210',
+  claimant: 'role:demo-bot',
+  credential: { id: 'tok_0123456789ab', role_id: 'demo-bot', kind: 'automated', delegate: false },
+  due_at: ts,
+}
+
 /** 每种事件一个合法样例（只写 type 之外的信封字段与载荷）与一个非法样例。 */
 const samples: Record<
   EventType,
@@ -115,6 +125,10 @@ const samples: Record<
       ...task,
       payload: { claim_id: 'c-1', claimant: 'user', credential: { kind: 'user' }, due_at: null },
     },
+  },
+  'task.reclaimed': {
+    valid: { ...task, actor: 'role:demo-bot', payload: reclaimed },
+    invalid: { ...task, payload: { ...reclaimed, credential: { kind: 'user' } } },
   },
   'task.submitted': {
     valid: { ...task, payload: submitted },
@@ -536,6 +550,50 @@ describe('事件 schema', () => {
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.code).toBe('invalid_event')
   })
+
+  test('接入与领取的新字段都是可选的：带上合法的能读，不合法的被拒（add-bot-connect D11–D17）', () => {
+    const parses = (type: EventType, extra: Record<string, unknown>) =>
+      ledgerEvent.safeParse(
+        envelope(type, {
+          ...samples[type].valid,
+          payload: { ...(samples[type].valid.payload as object), ...extra },
+        }),
+      ).success
+    const report = { key: `k:${hex}`, digest: hex }
+    const pickup = { role: 'demo-bot', minutes: 30 }
+    for (const type of ['task.blocked', 'task.failed'] as const) {
+      expect([type, parses(type, {}), parses(type, { report })]).toEqual([type, true, true])
+      // 明文键、缺摘要、多余字段都不收。
+      expect(parses(type, { report: { ...report, key: 'retry-1' } })).toBe(false)
+      expect(parses(type, { report: { key: report.key } })).toBe(false)
+      expect(parses(type, { report: { ...report, at: ts } })).toBe(false)
+    }
+    for (const type of ['task.unblocked', 'task.returned', 'task.handed_off'] as const) {
+      expect([type, parses(type, {}), parses(type, { await_pickup: pickup })]).toEqual([
+        type,
+        true,
+        true,
+      ])
+      for (const bad of [
+        { ...pickup, minutes: 0 },
+        { ...pickup, minutes: 1.5 },
+        { ...pickup, minutes: 10_081 },
+        { ...pickup, role: 'Bad Name' },
+        { role: 'demo-bot' },
+      ]) {
+        expect(parses(type, { await_pickup: bad })).toBe(false)
+      }
+    }
+    expect(parses('task.pickup_overdue', { claim_id })).toBe(true)
+    expect(parses('task.pickup_overdue', { claim_id: 'c-1' })).toBe(false)
+    expect(parses('task.reclaimed', { due_at: null })).toBe(true)
+    expect(parses('task.reclaimed', { from_claim_id: undefined })).toBe(false)
+    expect(CLAIM_END_REASONS).toContain('reclaimed')
+    const mark = { run_id: 'tr-0123456789ab', part: 'main' }
+    expect(trialMark.safeParse({ ...mark }).success).toBe(true)
+    expect(trialMark.safeParse({ ...mark, credential_id: 'tok_0123456789ab' }).success).toBe(true)
+    expect(trialMark.safeParse({ ...mark, credential_id: 'demo' }).success).toBe(false)
+  })
 })
 
 describe('事件触发的状态转换', () => {
@@ -544,6 +602,7 @@ describe('事件触发的状态转换', () => {
     'task.created': [[null, 'queued']],
     // 交付任务（add-delivery-tasks D9）。
     'task.claimed': [['queued', 'running']],
+    'task.reclaimed': [['running', 'running']],
     'task.submitted': [['running', 'verifying']],
     'task.checked': [['verifying', 'verifying']],
     'task.accepted': [['verifying', 'done']],
@@ -625,6 +684,16 @@ describe('事件触发的状态转换', () => {
     } else {
       expect(r.ok).toBe(false)
       if (!r.ok) expect(r.error.code).toBe('invalid_transition')
+    }
+  })
+
+  test('没人来领只在待领，没来取只在进行中（add-bot-connect D16）', () => {
+    const waiting = { queued_seq: 3, role: 'aa', claim_id }
+    for (const from of TASK_STATUSES) {
+      const r = checkTaskEvent(from, { type: 'task.pickup_overdue', payload: waiting } as never)
+      if (from === 'running') expect(r).toEqual({ ok: true, data: 'running' })
+      else if (!r.ok) expect(r.error.code).toBe('invalid_transition')
+      else throw new Error(`${from} 不该收下没来取`)
     }
   })
 

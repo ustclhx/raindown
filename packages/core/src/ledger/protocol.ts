@@ -38,6 +38,9 @@ import { researchWriteInput } from '../kb/research-input.ts'
 import { LOCAL_COMMAND_ARGS_MAX } from '../local-command/limits.ts'
 import { briefClaim, taskBriefSchema } from '../principals/brief.ts'
 import {
+  MAX_ACTIVE_DEFAULT,
+  MAX_ACTIVE_MAX,
+  MAX_ACTIVE_MIN,
   PICKUP_MINUTES_MAX,
   PICKUP_MINUTES_MIN,
   PRINCIPAL_CAPABILITIES,
@@ -45,6 +48,8 @@ import {
   PRINCIPAL_KINDS,
   principalId,
   quotedCapability,
+  WAKE_BODY_MAX_BYTES,
+  WAKE_HEADERS_MAX,
 } from '../principals/types.ts'
 import { WAKE_METHODS, wakeRecentRecord, wakeResultCode } from '../principals/wake-result.ts'
 import type { ExitReader } from '../provenance/exit.ts'
@@ -329,6 +334,15 @@ export const PROTOCOL_ERRORS = {
   archive_modified: { status: 409, kind: 'failure' },
   write_failed: { status: 500, kind: 'failure' },
   restore_failed: { status: 500, kind: 'failure' },
+  // 接入与领取（add-bot-connect）。
+  /** 同时在做的已到角色的上限（D13）：先交了再领；details 列出占着名额、此刻看得见的任务。 */
+  claim_limit: { status: 409, kind: 'failure' },
+  /** 任务在等使用者回答，还不能接手（D11）。 */
+  awaiting_owner: { status: 409, kind: 'failure' },
+  /** 专用接入地址不存在、已作废或已经换掉（D1）：请使用者重新生成。 */
+  connect_address_invalid: { status: 404, kind: 'failure' },
+  /** 登录申请已经处理过、过期、核对码不对或输错太多次（D6、D8）；被锁住时 details.retry_at 是解锁时间。 */
+  connect_request_gone: { status: 410, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
 
@@ -576,7 +590,10 @@ export type ListTokensData = z.infer<typeof listTokensData>
 /** 撤销角色凭据时凭据文件的处理结果（add-role-claims D3 第 3 步）。 */
 export const credentialFileOutcome = z
   .object({
-    path: z.string().meta({ description: '凭据文件的位置' }),
+    path: z
+      .string()
+      .nullable()
+      .meta({ description: '凭据文件的位置；为空表示这份凭据是登录签发的，没有文件' }),
     removed: z.boolean().meta({
       description:
         'false：文件没删掉，本机会话还能读到旧值，但直接请求中枢一律被拒；需要手动删除这个文件',
@@ -741,6 +758,53 @@ export const roleClaimTaskData = z
   })
   .meta({ title: 'POST /v1/tasks/:id/claim（角色）' })
 export type RoleClaimTaskData = z.infer<typeof roleClaimTaskData>
+
+/** `POST /v1/tasks/claim-next`（add-bot-connect D13）：领下一件，没有参数，领取人取自凭据。 */
+export const claimNextRequest = z.strictObject({}).meta({ title: 'POST /v1/tasks/claim-next' })
+export type ClaimNextRequest = z.infer<typeof claimNextRequest>
+
+/** 没给出任务时，`held` 最多列几张正在做的。 */
+export const CLAIM_HELD_MAX = 5
+
+/**
+ * 角色领取的结果（add-bot-connect D13）：不带编号领下一件、带编号领指定的或接手，都是这一种。
+ * `held`、`remaining` 先按此刻看得见的筛过，再计数、再截取。
+ */
+export const roleClaimData = z
+  .discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('task').meta({ description: '领到了一张' }),
+      claim: briefClaim,
+      // 领取只在上面写一次，说明里不再重复（slim-agent-text D3）。
+      brief: taskBriefSchema.omit({ claim: true }).nullable(),
+      brief_error: z
+        .string()
+        .optional()
+        .meta({ description: '任务说明没生成出来的原因；领取仍然有效' }),
+      remaining: z.number().int().nonnegative().meta({ description: '除了这张，还有几张能给你' }),
+    }),
+    z.strictObject({
+      kind: z.literal('none').meta({ description: '这次没有给出任务' }),
+      reason: z.enum(['empty', 'at_limit', 'trial']).meta({
+        description:
+          'empty 没有活；at_limit 同时在做的已到上限，先交了再领；trial 这份登录凭据还没做通试单',
+      }),
+      held: z
+        .array(
+          z.strictObject({
+            task_id: taskId,
+            claimed_at: timestamp.meta({ description: '这次领取的时间' }),
+          }),
+        )
+        .max(CLAIM_HELD_MAX)
+        .optional()
+        .meta({
+          description: `你名下正在做的，最多 ${CLAIM_HELD_MAX} 张；要接手就带编号再领`,
+        }),
+    }),
+  ])
+  .meta({ title: 'POST /v1/tasks/claim-next 响应' })
+export type RoleClaimData = z.infer<typeof roleClaimData>
 
 // ---------------------------------------------------------------------------
 // 换手（add-role-claims D11）
@@ -946,7 +1010,8 @@ const readEventUnion = z
 export const taskEventOut = readEventUnion as unknown as z.ZodType<TaskEventOut, TaskEventOut>
 
 /**
- * 事件 → 读出形态：只有使用者本人读到结果单的提交键与摘要，其余身份去掉这两项（add-role-claims D6）；
+ * 事件 → 读出形态：只有使用者本人读到结果单的提交键与摘要、提问与报失败的重发号，其余身份去掉
+ * （add-role-claims D6、add-bot-connect D14）；
  * 带外部标记的自由文字按读者过出口（add-observations-and-triage D12）。
  * 详情、分页、单条事件、事件流与角色历史共用；读者是必填参数，调用处写不出"不过出口"的读法。
  * `entries` 是这位读者此刻看得到的知识条目（`readableEntryIds`），结果单的 `knowledge` 按它给；不传就不带。
@@ -970,6 +1035,11 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
   // 平台签收的依据写着 bot、平台和记录编号，只给本人（add-platform-signoff D6）。
   if (exited.type === 'task.accepted' || exited.type === 'task.returned') {
     const { platform_answer: _answer, ...payload } = exited.payload
+    return { ...exited, payload } as TaskEventOut
+  }
+  // 重发号和摘要只给本人（add-bot-connect D14），与结果单的提交键一样。
+  if (exited.type === 'task.blocked' || exited.type === 'task.failed') {
+    const { report: _report, ...payload } = exited.payload
     return { ...exited, payload } as TaskEventOut
   }
   if (exited.type !== 'task.submitted') return exited
@@ -1285,6 +1355,11 @@ export const principalView = z
       description: '能不能读外部内容：建角色时定下，从第一次签发凭据起固定',
     }),
     claim_minutes: z.number().int(),
+    max_active: z
+      .number()
+      .int()
+      .optional()
+      .meta({ description: `同时最多做几张；角色文件里没写时不带，按 ${MAX_ACTIVE_DEFAULT} 算` }),
     automation: z.array(automationRule).optional().meta({
       description: '自动化规则；没写时不带',
     }),
@@ -1305,7 +1380,10 @@ export const roleCredentialView = z
     note: z.string().optional(),
     last_used_at: timestamp.nullable(),
     revoked_at: timestamp.nullable(),
-    file: z.string().nullable().meta({ description: '凭据文件的位置；已撤销的为 null' }),
+    file: z
+      .string()
+      .nullable()
+      .meta({ description: '凭据文件的位置；已撤销的和登录签发的（没有文件）为 null' }),
   })
   .meta({ title: '角色凭据' })
 export type RoleCredentialView = z.infer<typeof roleCredentialView>
@@ -1341,6 +1419,10 @@ export const roleWakeView = z
         .string()
         .optional()
         .meta({ description: '鉴权引用（secret://<路径>）；不写表示不带鉴权' }),
+      headers: z.record(z.string(), z.string()).optional().meta({
+        description: '另带的请求头：普通值或 secret://<路径>；没设置时不带',
+      }),
+      body: z.string().optional().meta({ description: '正文样板；没设置时不带' }),
       pickup_minutes: z.number().int(),
     }),
     z.strictObject({
@@ -1413,6 +1495,9 @@ const roleFields = {
     description: PRINCIPAL_CAPABILITIES_DESCRIPTION,
   }),
   claim_minutes: z.number().meta({ description: '领取时长（分钟），5–10080，缺省 120' }),
+  max_active: z.number().meta({
+    description: `同时最多做几张，${MAX_ACTIVE_MIN}–${MAX_ACTIVE_MAX}，缺省 ${MAX_ACTIVE_DEFAULT}`,
+  }),
   reads_external: z.boolean().meta({
     description:
       '能不能读外部内容：只能在建角色时选，之后不能改；能读外部内容的角色只能读、记录、提建议，只能领只读任务',
@@ -1441,6 +1526,19 @@ const wakeFields = {
     .boolean()
     .optional()
     .meta({ description: '调用地址时不带鉴权（只能和 wake_url 一起给）' }),
+  wake_headers: z
+    .record(z.string().max(200), z.string().max(4096))
+    .optional()
+    .meta({
+      description: `调用地址时另带的请求头，整组替换，最多 ${WAKE_HEADERS_MAX} 个；空对象清除。值写普通文字或 secret://<路径>，不能直接写密钥。只给它时保留原地址`,
+    }),
+  wake_body: z
+    .string()
+    .max(65536)
+    .optional()
+    .meta({
+      description: `调用地址时的正文样板，不超过 ${WAKE_BODY_MAX_BYTES} 字节的 JSON，字符串里可以写 {{role}}、{{text}}、{{id}}；空串清除，改回三个固定字段。只给它时保留原地址`,
+    }),
   wake_command: z
     .string()
     .max(4096)
@@ -1473,6 +1571,7 @@ export const addRoleRequest = z
     workspaces: roleFields.workspaces,
     can: roleFields.can.optional(),
     claim_minutes: roleFields.claim_minutes.optional(),
+    max_active: roleFields.max_active.optional(),
     reads_external: roleFields.reads_external.optional(),
     automation: roleFields.automation.optional(),
     ...wakeFields,
@@ -2032,6 +2131,7 @@ export const editRoleRequest = z
     workspaces: roleFields.workspaces.optional(),
     can: roleFields.can.optional(),
     claim_minutes: roleFields.claim_minutes.optional(),
+    max_active: roleFields.max_active.optional(),
     reads_external: roleFields.reads_external.optional().meta({
       description: '只能保持原值：能不能读外部内容在建角色时定下，改它返回 invalid_role',
     }),
@@ -2039,7 +2139,8 @@ export const editRoleRequest = z
     ...wakeFields,
   })
   .refine((r) => Object.values(r).some((v) => v !== undefined), {
-    message: '至少要改一项：name、kind、workspaces、can、claim_minutes、automation 或叫醒选项',
+    message:
+      '至少要改一项：name、kind、workspaces、can、claim_minutes、max_active、automation 或叫醒选项',
   })
   .meta({ title: 'POST /v1/roles/:id 请求体' })
 export type EditRoleRequest = z.infer<typeof editRoleRequest>
@@ -2047,6 +2148,16 @@ export const editRoleData = z
   .object({
     role: principalView,
     wake: savedWake,
+    wake_cleared: z
+      .strictObject({
+        headers: z.array(z.string()).meta({ description: '清掉的请求头，只有名字' }),
+        body: z.boolean().meta({ description: 'true：清掉了正文样板' }),
+      })
+      .optional()
+      .meta({
+        description:
+          '换掉叫醒目标时一起清掉、这次又没给新值的请求头和正文样板，需要的话请重填；没有清掉什么时不带',
+      }),
     affected: affectedTasksView.meta({
       description: '去掉的项目里它手里的任务（没有去掉项目时为空）',
     }),
@@ -2331,12 +2442,14 @@ export interface EndpointDef {
 
 /** MCP 网络入口遵循的规范版本与地址（add-bot-access D1）。 */
 export const MCP_SPEC_VERSION = '2025-11-25'
+/** 专用地址另外接受的新版规范（add-bot-connect D10）；`/v1/mcp` 与本机连接仍按上面那一版。 */
+export const MCP_MODERN_SPEC_VERSION = '2026-07-28'
 export const MCP_SPEC_URL = `https://modelcontextprotocol.io/specification/${MCP_SPEC_VERSION}`
 
 /** `envelope: 'mcp'` 的接口导出的模式：只有一条指向 MCP 规范的说明，不描述消息内容。 */
 export const mcpEnvelope = z.unknown().meta({
   title: 'MCP 网络入口',
-  description: `请求与响应是 MCP 规范 ${MCP_SPEC_VERSION} 定义的 JSON-RPC 消息（Streamable HTTP 传输），不用 /v1 的 JSON 信封；消息格式以规范为准：${MCP_SPEC_URL}`,
+  description: `请求与响应是 MCP 规范 ${MCP_SPEC_VERSION} 定义的 JSON-RPC 消息（Streamable HTTP 传输），不用 /v1 的 JSON 信封；消息格式以规范为准：${MCP_SPEC_URL}。专用地址 /v1/mcp/<接入码> 另外接受 ${MCP_MODERN_SPEC_VERSION} 版的写法`,
 })
 
 export const ENDPOINT_ROLE_ACCESS = ['deny', 'scoped'] as const
@@ -2348,7 +2461,7 @@ export const sessionBindingData = z.discriminatedUnion('kind', [
   // 角色凭据（add-role-claims D4）：显式映射成公开字段，不返回内部角色对象。
   z.object({
     kind: z.literal('role'),
-    role: principalView.omit({ owner: true }),
+    role: principalView.omit({ owner: true, max_active: true }),
     credential: z.object({ id: hubTokenId, delegate: z.boolean() }),
   }),
   z.object({ kind: z.literal('none') }),
@@ -2776,6 +2889,15 @@ export const ENDPOINTS = {
     request: claimTaskRequest,
     response: claimTaskData,
   },
+  // 领下一件（add-bot-connect D13）：只给角色；第 4 块做出来之前一律 not_claimable。
+  'tasks-claim-next': {
+    method: 'POST',
+    path: '/v1/tasks/claim-next',
+    auth: true,
+    role: 'scoped',
+    request: claimNextRequest,
+    response: roleClaimData,
+  },
   'tasks-handoff': {
     method: 'POST',
     path: '/v1/tasks/:id/handoff',
@@ -2834,6 +2956,23 @@ export const ENDPOINTS = {
   'mcp-stream': {
     method: 'GET',
     path: '/v1/mcp',
+    auth: true,
+    role: 'scoped',
+    envelope: 'mcp',
+    response: mcpEnvelope,
+  },
+  // 登录接入的专用地址（add-bot-connect D1）：只认在这个地址上登录换来的令牌。
+  'mcp-connect': {
+    method: 'POST',
+    path: '/v1/mcp/:code',
+    auth: true,
+    role: 'scoped',
+    envelope: 'mcp',
+    response: mcpEnvelope,
+  },
+  'mcp-connect-stream': {
+    method: 'GET',
+    path: '/v1/mcp/:code',
     auth: true,
     role: 'scoped',
     envelope: 'mcp',

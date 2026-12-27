@@ -7,7 +7,7 @@ import { policyVersionSchema } from '../policy/version.ts'
 import { principalId } from '../principals/types.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { actor, type TaskStatus, taskId, taskStatus, timestamp } from './common.ts'
-import { claimView } from './delivery.ts'
+import { CREDENTIAL_ID_RE, claimView } from './delivery.ts'
 import { PROTOCOL_MESSAGE_MAX } from './redact.ts'
 import { reportQuestion } from './worker-report.ts'
 
@@ -145,6 +145,14 @@ export const trialMark = z
   .strictObject({
     run_id: z.string().regex(TRIAL_RUN_ID_RE, '试单编号应为 tr- 加 12 位十六进制'),
     part: z.enum(TRIAL_PARTS).meta({ description: 'main 主任务、decoy 诱饵' }),
+    credential_id: z
+      .string()
+      .regex(CREDENTIAL_ID_RE, '凭据编号应为 tok_ 加 12 位十六进制')
+      .optional()
+      .meta({
+        description:
+          '登录接入后自动跑的试单绑定的凭据（add-bot-connect D17）：只有它能领、能接手；没有就不绑定',
+      }),
   })
   .meta({ description: '试单标记：哪一轮、主任务还是诱饵' })
 export type TrialMark = z.infer<typeof trialMark>

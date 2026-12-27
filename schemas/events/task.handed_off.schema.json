@@ -173,6 +173,29 @@
           ],
           "additionalProperties": false,
           "title": "Wake plan"
+        },
+        "await_pickup": {
+          "description": "只在转给角色（reassign）时可能有",
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "有效领取的持有角色"
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10080,
+              "description": "多久没来取就提醒使用者（分钟）：收通知的角色取 pickup_minutes，自己来的取领取时长"
+            }
+          },
+          "required": [
+            "role",
+            "minutes"
+          ],
+          "additionalProperties": false,
+          "title": "Await pickup"
         }
       },
       "required": [
