@@ -7,6 +7,7 @@ import {
   decideTaskData,
   ENDPOINTS,
   fail,
+  flowClaimData,
   handoffTaskData,
   ok,
   type RoleClaimData,
@@ -17,6 +18,7 @@ import {
   taskNotFound,
 } from '@raindown/core'
 import { type Context, Hono } from 'hono'
+import { flowBasisOf } from '../flows/basis.ts'
 import type { CatalogueReader } from '../ledger/catalogue-brief.ts'
 import type { SampleAccess } from '../ledger/observation-brief.ts'
 import { endpointGuard, exitTaskResult, jsonBody, respond } from '../ledger/routes.ts'
@@ -171,7 +173,8 @@ export function createDeliveryRoutes(
         }`,
       }
     }
-    return respond(c, ok(data), roleClaimData)
+    // 工作流的约定里有长文，说明用认得它的格式。
+    return respond(c, ok(data), flowBasisOf(task) !== null ? flowClaimData : roleClaimData)
   }
 
   // 领下一件（add-bot-connect D13）：只给角色。选哪一张、名额够不够都在交付服务里定。

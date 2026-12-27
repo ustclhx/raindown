@@ -1,0 +1,572 @@
+import { randomBytes } from 'node:crypto'
+import {
+  type ClaimView,
+  checkFlow,
+  decisionProblem,
+  type EventOf,
+  FLOW_EVENT_PAYLOADS,
+  FLOW_RUNS_PER_WORKSPACE,
+  FLOW_SEATS_PER_DAY,
+  type FlowDecision,
+  type FlowDefinition,
+  type FlowPause,
+  type FlowProblem,
+  fail,
+  flowDecision,
+  flowPersonName,
+  flowSeats,
+  flowTemplates,
+  hasActCapability,
+  isOwnerStep,
+  type KnowledgeSnapshots,
+  knowledgeSnapshots,
+  type Moves,
+  nextMoves,
+  ok,
+  type Principal,
+  type Provenance,
+  parseFlow,
+  parseRoleActor,
+  policiesAtCreate,
+  type Result,
+  type RunFacts,
+  raindownPaths,
+  readPrincipalsForAutomation,
+  readRun,
+  redactSecrets,
+  roleActor,
+  type SeatState,
+  samePause,
+  seatUnfit,
+  type TaskView,
+  USER_ACTOR,
+  workspaceRefsSync,
+} from '@raindown/core'
+import { z } from 'zod'
+import type { DeliveryHooks, HookRefusal, SettleFn } from '../delivery/hooks.ts'
+import { startOfLocalDay } from '../inbox/cadence.ts'
+import type { FlowPending } from '../ledger/flow.ts'
+import type { EventInput, LedgerStore } from '../ledger/store.ts'
+import { type FlowMaterials, flowDrafts, swapDraft } from './apply-moves.ts'
+import { flowBasisOf } from './basis.ts'
+import { askProblems, flowExtra, noteProblem, readFlowDoc } from './doc.ts'
+import { createFlowFiles, FLOW_CHANGED, FLOW_GONE, type FlowFile, flowFilePath } from './files.ts'
+import type { FlowRunRow, FlowService, FlowView, RunView } from './types.ts'
+import { runReader } from './view.ts'
+
+/**
+ * 工作流的真服务（add-flows 第 4 块）。走到哪了、下一步是什么、谁能做、能不能点，全部问 core 的算法；这里只管取事实、
+ * 把算出来的写进账本。凡是要写的，角色文件和账本都在写之前的同一段同步代码里读：交结果、点决定和它带出来的下一步
+ * 是同一次写入，有一条写不进去就一条也不写。
+ */
+
+export interface FlowServiceOptions {
+  ledger: LedgerStore
+  /** 数据目录：定义、角色、策略每次现读。 */
+  home: string
+  /** 知识库快照：每一步建单时固定规范；缺省按数据目录下的 `brain/` 现取。 */
+  knowledge?: KnowledgeSnapshots
+  /** 已登记密钥值的替换函数，和账本写入用的相同。 */
+  registeredSecrets?: (text: string) => string
+  now?: () => number
+  logger?: { warn(message: string, detail?: unknown): void }
+}
+
+/** 收件箱里现在该有的一条：停下了，或者轮到使用者看。 */
+export interface FlowInboxItem {
+  item_id: string
+  /** 引起它的那条事件。 */
+  source_seq: number
+  title: string
+  body: string
+  provenance?: Provenance
+}
+
+/** 除了页面用的服务，中枢别处要接上的几样。 */
+export interface FlowRuntime {
+  service: FlowService
+  hooks: DeliveryHooks
+  /** 角色按页读长文；`service.readDoc` 就是它。 */
+  readDoc(
+    principal: Principal,
+    task_id: string,
+    claim_id: string,
+    submission_id: string,
+    part: number,
+  ): ReturnType<FlowService['readDoc']>
+  /** 启动时和定时清扫时补一次：到了时限的、角色改过之后能接着走的。 */
+  sweep(): Promise<void>
+  /** 这次运行此刻该有的收件箱条目；结束了是空的。 */
+  inbox(run_id: string): FlowInboxItem[]
+}
+
+/** 和 `flow.started` 核的一样。 */
+const { ask, key } = FLOW_EVENT_PAYLOADS['flow.started'].shape
+const startWords = z.object({ ask, key })
+const badInput = (error: z.ZodError): Result<never> =>
+  fail('usage', 'invalid_arguments', error.issues[0]?.message ?? '')
+
+const nothing = (m: Moves): boolean =>
+  m.finish === null &&
+  [m.create, m.rework, m.backup, m.cancel, m.clear, m.pause].every((x) => x.length === 0)
+
+export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
+  const { ledger, home } = o
+  const now = o.now ?? Date.now
+  const files = createFlowFiles(home)
+  const knowledge = o.knowledge ?? knowledgeSnapshots(raindownPaths(home).brain)
+  const clean = (text: string) => redactSecrets(o.registeredSecrets?.(text) ?? text)
+
+  // ---------- 此刻的事实 ----------
+
+  /** 此刻全部读得出的角色；同步读，之后到写入没有等待。 */
+  const rolesNow = (): Principal[] =>
+    readPrincipalsForAutomation(home, workspaceRefsSync(home)).flatMap((r) =>
+      r.ok ? [r.principal] : [],
+    )
+  const factsOf = (
+    run_id: string,
+    roles: readonly Principal[] = rolesNow(),
+    pending?: FlowPending,
+  ): RunFacts | null => {
+    const facts = ledger.flowFacts(run_id, pending)
+    return facts === null ? null : { ...facts, roles }
+  }
+  const startedOf = (row: FlowRunRow) =>
+    ledger.eventsAfter(row.started_seq - 1, {}, 1)[0] as EventOf<'flow.started'>
+  /** 建单要用的，写之前异步读好。 */
+  const materials = async (): Promise<FlowMaterials> => ({
+    knowledge: await knowledge.take(),
+    policyVersion: policiesAtCreate(home).version,
+  })
+  const runGone = () => fail('failure', 'flow_run_not_found', '没有这次运行')
+
+  // ---------- 定义 ----------
+
+  /** 目标会原样写进任务，和建任务时一样不收密钥。 */
+  const secretProblems = (def: FlowDefinition): FlowProblem[] =>
+    def.steps.flatMap((step) =>
+      !isOwnerStep(step) && clean(step.goal) !== step.goal
+        ? [
+            {
+              at: `steps.${step.id}`,
+              code: 'format' as const,
+              message: `「${clean(step.goal)}」里像是有密钥，去掉再存`,
+            },
+          ]
+        : [],
+    )
+  /** `models` 是假定还没登记模型的人填了什么。 */
+  const problemsOf = (
+    workspace: string,
+    def: FlowDefinition,
+    models: Readonly<Record<string, string>> = {},
+  ): FlowProblem[] => [
+    ...checkFlow(def, {
+      workspace,
+      roles: rolesNow().map((r) =>
+        r.model === undefined && Object.hasOwn(models, r.id) ? { ...r, model: models[r.id] } : r,
+      ),
+    }),
+    ...secretProblems(def),
+  ]
+  function viewOf(workspace: string, file: FlowFile): FlowView {
+    const { id, version, definition } = file
+    const base = { id, workspace, version, file: flowFilePath(workspace, id), definition }
+    return definition === null
+      ? { ...base, name: id, use_when: '', seats: 0, broken: true, problems: file.problems }
+      : {
+          ...base,
+          name: definition.name,
+          use_when: definition.use_when,
+          seats: flowSeats(definition),
+          broken: false,
+          problems: problemsOf(workspace, definition),
+        }
+  }
+
+  // ---------- 运行 ----------
+
+  const newRunId = (): string => {
+    const id = `r-${randomBytes(8).toString('hex')}`
+    return ledger.flowRun(id) === null ? id : newRunId()
+  }
+
+  /** 这次运行此刻的样子；`rows` 之外的几处也用它算出来的状态。 */
+  function reader(run_id: string, roles?: readonly Principal[]) {
+    const row = ledger.flowRun(run_id)
+    const facts = row === null ? null : factsOf(run_id, roles)
+    if (row === null || facts === null) return null
+    const ended = row.ended_seq === null ? null : ledger.eventsAfter(row.ended_seq - 1, {}, 1)[0]
+    return runReader({
+      ledger,
+      facts,
+      ask: startedOf(row).payload.ask,
+      ended_at: ended?.ts ?? null,
+      now: now(),
+    })
+  }
+  const viewRun = (run_id: string): Result<RunView> => {
+    const r = reader(run_id)
+    return r === null ? runGone() : ok(r.view())
+  }
+
+  /** 算出接下来该写的；没有可写的是空的。 */
+  function draftsNow(
+    facts: RunFacts,
+    roles: readonly Principal[],
+    made: FlowMaterials,
+    at: number,
+  ): Result<EventInput[]> {
+    const moves = nextMoves(facts, at)
+    return nothing(moves) ? ok([]) : flowDrafts(facts, moves, made, roles, at)
+  }
+
+  const start: FlowService['start'] = async (input) => {
+    const { workspace, flow, version } = input
+    const words = startWords.safeParse({ ask: clean(input.ask.trim()), key: input.key })
+    if (!words.success) return badInput(words.error)
+    if (!workspaceRefsSync(home).includes(workspace))
+      return fail('failure', 'unknown_workspace', `没有项目 ${workspace}`)
+    /** 同一个重发号：整个请求都一样才是同一次，不然报错并说出原来是哪一次。 */
+    const again = (): Result<{ run_id: string }> | null => {
+      const prior = ledger
+        .eventsByPayload('flow.started', 'key', words.data.key)
+        .find((e): e is EventOf<'flow.started'> => e.workspace === workspace)?.payload
+      if (prior === undefined) return null
+      const { run_id } = prior
+      return prior.flow_id === flow && prior.version === version && prior.ask === words.data.ask
+        ? ok({ run_id })
+        : fail(
+            'failure',
+            'idempotency_conflict',
+            '这个重发号已经开过一次了，这次的内容不一样，没有开',
+            { run_id },
+          )
+    }
+    const early = again()
+    if (early !== null) return early
+    const made = await materials()
+    // 等的时候可能同一个请求又来了一次、文件和角色也可能改了：全部在写之前这一段里核。
+    const run_id = newRunId()
+    return ledger.withTaskSnapshot<{ run_id: string }>(run_id, (snap, tx) => {
+      const late = again()
+      if (late !== null) return late
+      const file = files.read(workspace, flow)
+      if (!file.ok) return file
+      if (file.data === null) return fail('failure', 'flow_changed', FLOW_GONE)
+      if (file.data.version !== version) return fail('failure', 'flow_changed', FLOW_CHANGED)
+      const { definition } = file.data
+      const { problems } = viewOf(workspace, file.data)
+      if (definition !== null && problems.length === 0)
+        problems.push(...askProblems(definition, workspace, words.data.ask))
+      if (definition === null || problems.length > 0)
+        return fail('failure', 'invalid_flow', '这个工作流有要先处理的地方，没有开跑', { problems })
+      if (ledger.flowRuns({ workspace, state: 'running' }).length >= FLOW_RUNS_PER_WORKSPACE)
+        return fail(
+          'failure',
+          'flow_limit',
+          `这个项目已经有 ${FLOW_RUNS_PER_WORKSPACE} 次在跑，等一次结束再开`,
+        )
+      const at = snap.now
+      const day = (n: number) => new Date(startOfLocalDay(at, n)).toISOString()
+      const used = ledger.flowSeatsBetween(workspace, day(0), day(1))
+      const seats = flowSeats(definition)
+      if (used + seats > FLOW_SEATS_PER_DAY)
+        return fail(
+          'failure',
+          'flow_limit',
+          `这个项目今天已经开了 ${used} 份活，这次要 ${seats} 份，超过一天 ${FLOW_SEATS_PER_DAY} 份了，明天再开`,
+        )
+      tx.append(
+        [
+          {
+            type: 'flow.started',
+            workspace,
+            payload: { run_id, flow_id: flow, version, definition, ...words.data },
+          },
+        ],
+        { actor: USER_ACTOR, at },
+      )
+      const roles = rolesNow()
+      const next = draftsNow(factsOf(run_id, roles) as RunFacts, roles, made, at)
+      if (!next.ok) return next
+      tx.append(next.data, { actor: 'hub', at })
+      return ok({ run_id })
+    })
+  }
+
+  // ---------- 使用者的决定 ----------
+
+  const decide: FlowService['decide'] = async (run_id, raw, seen) => {
+    if (ledger.flowRun(run_id) === null) return runGone()
+    const parsed = flowDecision.safeParse(raw)
+    if (!parsed.success) return badInput(parsed.error)
+    const d: FlowDecision = parsed.data
+    const made = await materials()
+    const written = ledger.withTaskSnapshot<null>(run_id, (snap, tx) => {
+      const at = snap.now
+      const row = ledger.flowRun(run_id) as FlowRunRow
+      const roles = rolesNow()
+      const facts = factsOf(run_id, roles) as RunFacts
+      if (seen !== facts.seq)
+        return fail('failure', 'flow_run_changed', '刚刚又有了新的进展，请看过现在的样子再点')
+      const problem = decisionProblem(facts, at, d)
+      if (problem !== null) return fail('failure', 'flow_not_allowed', problem)
+      if (d.op === 'rework') {
+        const { definition, workspace } = facts
+        const long = noteProblem(definition, workspace, startedOf(row).payload.ask, d.step, d.note)
+        if (long !== null) return fail('failure', 'flow_not_allowed', long)
+      }
+      const user: EventInput[] = [
+        {
+          type: 'flow.decided',
+          workspace: facts.workspace,
+          payload: { run_id, seen, ...d },
+        } as EventInput,
+      ]
+      if (d.op === 'swap') {
+        const seat = readRun(facts, at)
+          .steps.find((s) => s.id === d.step)
+          ?.seats.at(d.seat - 1) as SeatState
+        // 确认的要是他现在的那条领取，没人领着的不用确认。
+        if ((seat.claim_id ?? undefined) !== d.stopped_claim)
+          return fail('failure', 'stop_unconfirmed', '请先确认原来那位已经停手')
+        const to = roles.find((r) => r.id === d.to) as Principal
+        if (seat.task_id !== null && seat.state !== 'failed')
+          user.push(swapDraft(ledger, facts.workspace, seat.task_id, to, at))
+      }
+      tx.append(user, { actor: USER_ACTOR, at })
+      const next = draftsNow(factsOf(run_id, roles) as RunFacts, roles, made, at)
+      if (!next.ok) return next
+      if (next.data.length > 0) tx.append(next.data, { actor: 'hub', at })
+      return ok(null)
+    })
+    return written.ok ? viewRun(run_id) : written
+  }
+
+  // ---------- 接入点 ----------
+
+  const refusalOf = (u: ReturnType<typeof seatUnfit>): HookRefusal | null =>
+    u === null ? null : { code: u.code, message: u.message }
+
+  /** 以这次请求刚认出来的那一份为准，其余的现读。 */
+  const rolesWith = (role: Principal) => [...rolesNow().filter((r) => r.id !== role.id), role]
+
+  const hooks: DeliveryHooks = {
+    beforeTasks: () => null,
+
+    refuse(task, role, act) {
+      const at = flowBasisOf(task)
+      if (at === null) return null
+      const { claim } = task
+      const mine = claim !== null && parseRoleActor(claim.claimant) === role.id
+      // 手上没有领取的来报，照没有工作流时处理：重发给回执，被换掉的说领取已经失效。
+      if (act === 'report' && !mine) return null
+      const facts = factsOf(at.run_id, rolesWith(role))
+      if (facts === null) return null
+      const { step, seat } = at
+      return refusalOf(
+        seatUnfit(facts, now(), {
+          step,
+          seat,
+          role,
+          act:
+            act === 'assign'
+              ? 'assign'
+              : act === 'report'
+                ? // 模型在结算那里连同自报的一起核：提问、报失败不要求登记过。
+                  'ask'
+                : mine && claim.credential !== null
+                  ? 'continue'
+                  : 'start',
+        }),
+      )
+    },
+
+    briefExtra(task: TaskView, claim: ClaimView, room: number) {
+      const at = flowBasisOf(task)
+      const row = at === null ? null : ledger.flowRun(at.run_id)
+      const facts = row === null ? null : factsOf(row.run_id)
+      if (row === null || facts === null) return null
+      return flowExtra(ledger, facts, startedOf(row).payload.ask, task, claim, room)
+    },
+
+    async prepareSettle(task): Promise<SettleFn | null> {
+      const at = flowBasisOf(task)
+      if (at === null) return null
+      const made = await materials()
+      const { run_id, step, seat } = at
+      return (outcome, when) => {
+        const roles = rolesNow()
+        const role = roles.find(
+          (r) => roleActor(r.id) === ledger.activeClaim(task.id)?.claimant,
+        ) as Principal
+        if (outcome.kind === 'done') {
+          const reported = outcome.submission.model?.reported
+          const unfit = seatUnfit(factsOf(run_id, roles) as RunFacts, when, {
+            step,
+            seat,
+            role,
+            act: 'continue',
+            ...(reported === undefined ? {} : { reported }),
+          })
+          if (unfit !== null) return fail('failure', unfit.code, unfit.message)
+        }
+        const pending: FlowPending = { kind: 'report', task_id: task.id, outcome, at: when }
+        return draftsNow(factsOf(run_id, roles, pending) as RunFacts, roles, made, when)
+      }
+    },
+  }
+
+  const readDoc: FlowRuntime['readDoc'] = (principal, task_id, claim_id, submission_id, part) =>
+    readFlowDoc(ledger, (id) => factsOf(id, rolesWith(principal)), principal, {
+      task_id,
+      claim_id,
+      submission_id,
+      part,
+    })
+
+  // ---------- 清扫 ----------
+
+  async function sweep(): Promise<void> {
+    const waiting = (run_id: string) => !nothing(nextMoves(factsOf(run_id) as RunFacts, now()))
+    for (const { run_id } of ledger.flowRuns({ state: 'running' })) {
+      try {
+        if (!waiting(run_id)) continue
+        const made = await materials()
+        const r = ledger.withTaskSnapshot<null>(run_id, (snap, tx) => {
+          const roles = rolesNow()
+          const next = draftsNow(factsOf(run_id, roles) as RunFacts, roles, made, snap.now)
+          if (!next.ok) return next
+          if (next.data.length > 0) tx.append(next.data, { actor: 'hub', at: snap.now })
+          return ok(null)
+        })
+        if (!r.ok) o.logger?.warn('工作流没能推进', { run_id, code: r.error.code })
+      } catch (err) {
+        o.logger?.warn('工作流没能推进', { run_id, error: String(err) })
+      }
+    }
+  }
+
+  // ---------- 收件箱 ----------
+
+  function inbox(run_id: string): FlowInboxItem[] {
+    const row = ledger.flowRun(run_id)
+    const facts = row === null ? null : factsOf(run_id)
+    const r = row?.state === 'running' ? reader(run_id) : null
+    if (row === null || facts === null || r === null) return []
+    // 话里可能引了带外部标记的内容，整条跟着带标记。
+    const marked = facts.external[0]
+    const mark = marked === undefined ? undefined : ledger.taskObservation(marked)?.external
+    const item = (id: string, source_seq: number, what: string, message: string) => ({
+      item_id: `flow.${id}`,
+      source_seq,
+      title: `[${row.workspace}] ${what}：${facts.definition.name}`,
+      body: ['来源：工作流', message, `去处理：/ui/runs/${run_id}`].join('\n'),
+      ...(mark ? { provenance: mark } : {}),
+    })
+    const notedAt = (pause: FlowPause) =>
+      facts.facts.findLast((f) => f.kind === 'paused' && samePause(f.pause, pause))?.seq as number
+    return [
+      // 记下的停因，不是此刻算出来的：点了决定还没清掉的，条目还在。
+      ...row.pauses.map((pause) => {
+        const seq = notedAt(pause)
+        return item(String(seq), seq, '工作流停下了', r.pauseMessage(pause))
+      }),
+      ...r.turns().map(({ step }) => {
+        // 前面任何一份重交过，或者前面那一步又看过一次，就是新的一次看稿。
+        const inputs = r.state.steps.find((s) => s.id === step)?.inputs ?? []
+        const after = facts.definition.steps.find((s) => s.id === step)?.after ?? []
+        const seq = Math.max(
+          ...facts.facts.flatMap((f) =>
+            (f.kind === 'submitted' && inputs.some((i) => i.submission_id === f.submission_id)) ||
+            (f.kind === 'decided' && f.decision.op === 'seen' && after.includes(f.decision.step))
+              ? [f.seq]
+              : [],
+          ),
+        )
+        return item(`${seq}.${step}`, seq, '轮到你看', '稿子好了，看过说可以，或者退回让它再改。')
+      }),
+    ]
+  }
+
+  // ---------- 对外 ----------
+
+  const service: FlowService = {
+    list: async (workspace) => {
+      const all = files.list(workspace)
+      if (!all.ok) return all
+      return ok(
+        all.data
+          .map((file) => {
+            const { definition: _d, file: _f, workspace: _w, ...view } = viewOf(workspace, file)
+            return { ...view, problems: view.problems.length }
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, 'zh')),
+      )
+    },
+    get: async (workspace, id) => {
+      const file = files.read(workspace, id)
+      if (!file.ok) return file
+      return file.data === null
+        ? fail('failure', 'flow_not_found', '没有这个工作流，可能已经删了')
+        : ok(viewOf(workspace, file.data))
+    },
+    check: async (workspace, raw, models) => {
+      const known = files.list(workspace)
+      if (!known.ok) return known
+      const parsed = parseFlow(raw)
+      if (!parsed.ok) return ok({ problems: parsed.problems, seats: 0 })
+      const { definition } = parsed
+      return ok({
+        problems: problemsOf(workspace, definition, models),
+        seats: flowSeats(definition),
+      })
+    },
+    save: async (workspace, raw, seen) => {
+      const known = files.list(workspace)
+      if (!known.ok) return known
+      const parsed = parseFlow(raw)
+      const problems = parsed.ok ? problemsOf(workspace, parsed.definition) : parsed.problems
+      if (!parsed.ok || problems.length > 0)
+        return fail('failure', 'invalid_flow', '这个工作流还有要改的地方，没有保存', { problems })
+      const saved = await files.save(workspace, parsed.definition, seen)
+      return saved.ok ? ok(viewOf(workspace, saved.data)) : saved
+    },
+    remove: (workspace, id, seen) => files.remove(workspace, id, seen),
+    templates: flowTemplates,
+    people: async (workspace) => {
+      if (!workspaceRefsSync(home).includes(workspace))
+        return fail('failure', 'unknown_workspace', `没有项目 ${workspace}`)
+      const roles = rolesNow()
+      const blocked = (r: Principal) => {
+        const name = flowPersonName(roles, r.id)
+        if (hasActCapability(r.can)) return `${name} 能派活，不能接只读的活`
+        return r.workspaces.includes(workspace) ? null : `${name} 不能进这个项目`
+      }
+      return ok({
+        people: roles.map((r) => ({
+          id: r.id,
+          name: r.name,
+          model: r.model ?? null,
+          blocked: blocked(r),
+        })),
+        models: [...new Set(roles.flatMap((r) => r.model ?? []))].sort(),
+      })
+    },
+    start,
+    runs: (workspace, limit) => {
+      const roles = rolesNow()
+      return ledger.flowRuns({ workspace, limit }).flatMap((r) => {
+        const read = reader(r.run_id, roles)
+        return read === null ? [] : [read.summary()]
+      })
+    },
+    run: viewRun,
+    decide,
+    readDoc: (caller, ...rest) => readDoc(caller.principal, ...rest),
+  }
+
+  return { service, hooks, readDoc, sweep, inbox }
+}

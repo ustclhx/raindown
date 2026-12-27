@@ -18,6 +18,7 @@ import {
   generalChecks,
   must,
   pinnedGeneral,
+  pinnedPlain,
   submissionIdOf,
   tempLedger,
 } from './ledger-helpers.ts'
@@ -66,18 +67,32 @@ const SOURCES = {
 } as const
 type Source = keyof typeof SOURCES
 
+/** 交齐、检查都过，不用谁签收：工作流的一份交了就完成。 */
+const allPassed = [{ index: 0, checker: 'required_fields', phase: 'intake', outcome: 'pass' }]
+
 let n = 0
 /** 直接写账本：建一张指给 `assignee` 的任务，来源的写入者照规矩。 */
-function put(store: LedgerStore, source: Source | null, assignee: Role) {
+function put(
+  store: LedgerStore,
+  source: Source | null,
+  assignee: Role,
+  over: { deliverable?: object } = {},
+) {
   const id = `t_${(++n).toString(16).padStart(12, '0')}`
   const draft = createdDraft(id, { ws: WS })
   const made = {
     ...draft,
     payload: {
       ...(draft.payload as object),
-      contract: deliveryContractOf({ workspace: WS, assignee, goal: `目标 ${id}` }),
+      contract: deliveryContractOf({
+        workspace: WS,
+        assignee,
+        goal: `目标 ${id}`,
+        ...(over.deliverable ? { owner_sign_off: false } : {}),
+      }),
       ...(source ? { basis: SOURCES[source](n) } : {}),
       ...(source === '工作流' ? { readonly: true } : {}),
+      ...over,
     },
   } as EventInput
   ensureRunsOf(store, made)
@@ -332,7 +347,9 @@ describe('经真实路由', () => {
   test('换人后：工作流的说明、历史、合同里没有前一个人写的；对话的照旧有', async () => {
     const said = ['问的是甲还是乙', '缺去年的数据', '头一版的结论', '实在做不下去']
     for (const source of ['工作流', '对话'] as const) {
-      const id = put(e.store, source, 'aa')
+      // 工作流的一份交齐就完成，不用谁签收。
+      const deliverable = source === '工作流' ? pinnedPlain : pinnedGeneral
+      const id = put(e.store, source, 'aa', { deliverable })
       const c = claim(e.store, id, 'aa')
       const d = deliveryDrafts(id, { ws: WS, claim: c, submission: submissionIdOf(++n) })
       const as = (draft: object, actor: string, over: object = {}) => {
@@ -348,7 +365,12 @@ describe('经真实路由', () => {
       as(d['task.replied'], 'user', { text: '选甲' })
       as(d['task.unblocked'], 'user')
       as(d['task.blocked:other'], 'role:aa', { message: said[1], missing: said[1] })
-      const sheet = { ...d['task.submitted'].payload, credential: cred('aa'), summary: said[2] }
+      const sheet = {
+        ...d['task.submitted'].payload,
+        credential: cred('aa'),
+        summary: said[2],
+        deliverable_version: deliverable.version,
+      }
       must(
         e.store.appendMany(
           [
@@ -358,8 +380,21 @@ describe('经真实路由', () => {
           { actor: 'role:aa' },
         ),
       )
-      as(d['task.checked'], 'hub')
-      as(d['task.returned'], 'user', { reason: '再补一点' })
+      if (source === '工作流') {
+        // 交齐就完成；要重做由中枢写，使用者不能照普通任务那样退回（下一条）。
+        const { submission_id } = d['task.submitted'].payload
+        const done = [
+          { ...d['task.checked'], payload: { submission_id, results: allPassed } },
+          { ...d['task.checked'], type: 'task.auto_accepted', payload: { submission_id } },
+        ]
+        must(e.store.appendMany(done as EventInput[], { actor: 'hub' }))
+        const again = { reason: 'flow_rework', assignee: 'aa', round: 2, inputs: [], missing: [] }
+        as({ ...d['task.requeued'], payload: {} }, 'hub', again)
+        claim(e.store, id, 'aa')
+      } else {
+        as(d['task.checked'], 'hub')
+        as(d['task.returned'], 'user', { reason: '再补一点' })
+      }
       as(d['task.failed'], 'role:aa', { message: said[3] })
       if (source === '工作流')
         must(
@@ -387,8 +422,29 @@ describe('经真实路由', () => {
       const found = said.filter((s) => text.includes(s))
       expect([source, found]).toEqual([source, source === '工作流' ? [] : said])
       // 使用者和中枢写的都在：回答、退回的原因、建单。
-      for (const s of ['选甲', '再补一点', `目标 ${id}`]) expect(text).toContain(s)
+      for (const s of ['选甲', ...(source === '对话' ? ['再补一点'] : []), `目标 ${id}`])
+        expect(text).toContain(s)
       expect(history.items.length).toBeGreaterThan(3)
+    }
+  })
+
+  test('工作流的任务不收普通的退回，对话的照旧收', () => {
+    for (const source of ['工作流', '对话'] as const) {
+      const id = put(e.store, source, 'aa')
+      const c = claim(e.store, id, 'aa')
+      const d = deliveryDrafts(id, { ws: WS, claim: c, submission: submissionIdOf(++n) })
+      const sheet = { ...d['task.submitted'].payload, credential: cred('aa') }
+      must(
+        e.store.append({ ...d['task.submitted'], payload: sheet } as EventInput, {
+          actor: 'role:aa',
+        }),
+      )
+      must(e.store.append(d['task.checked'] as EventInput, { actor: 'hub' }))
+      const r = e.store.append(d['task.returned'] as EventInput, { actor: 'user' })
+      expect(r.ok ? 'ok' : `${r.error.code} ${r.error.message}`).toBe(
+        source === '工作流' ? 'invalid_event 工作流的任务只能在运行页退回' : 'ok',
+      )
+      expect(e.store.getTask(id)?.status).toBe(source === '工作流' ? 'verifying' : 'running')
     }
   })
 })

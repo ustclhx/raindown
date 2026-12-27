@@ -86,12 +86,16 @@ export const doc = (header: Record<string, unknown>, body = '正文\n') =>
 export const normDoc = (version: number, body = '正文\n', over: Record<string, unknown> = {}) =>
   doc(normHeaderOf({ title: '报告怎么核实', summary: '报告写明怎么核实', version, ...over }), body)
 
-export const brainOf = (e: Env) => join(e.home, 'brain')
+export const brainOf = (e: Pick<Env, 'home'>) => join(e.home, 'brain')
 
 const GIT_ID = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
 
 /** 本人在 brain 里手工提交（全部改动，或只提交给出的路径）。 */
-export async function commitBrain(e: Env, message = '本人手改', paths: string[] = []) {
+export async function commitBrain(
+  e: Pick<Env, 'home'>,
+  message = '本人手改',
+  paths: string[] = [],
+) {
   const dir = brainOf(e)
   const add = await git(dir, ['add', '-A', '--', ...(paths.length ? paths : ['.'])])
   if (add.code !== 0) throw new Error('git add 失败')

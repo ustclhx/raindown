@@ -32,6 +32,8 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'delivery/service.ts: reopenDone': '只由退回调用，退回已经问过',
   'delivery/service.ts: reviewCloseDrafts': '审查任务交了自动结束，它没有来源',
   'delivery/service.ts: trialFinishDrafts': '试单没有来源',
+  'flows/apply-moves.ts: flowDrafts（认不出写的是哪种事件）': '中枢照算法推进工作流',
+  'flows/apply-moves.ts: swapDraft': '就是运行页上的换人',
 }
 
 type Fn = ts.FunctionDeclaration | ts.MethodDeclaration | ts.ArrowFunction | ts.FunctionExpression

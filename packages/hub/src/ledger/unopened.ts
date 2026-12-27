@@ -7,7 +7,6 @@ import type { Database, EventType, LedgerEventDraft } from '@raindown/core'
  */
 export const UNOPENED: readonly (readonly [event: EventType, path: string, value?: string])[] = [
   ['inbox.item_created', 'source', 'chat'],
-  ['inbox.item_created', 'source', 'flow'],
 ]
 
 const describe = ([event, path, value]: (typeof UNOPENED)[number]) =>

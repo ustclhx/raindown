@@ -26,13 +26,17 @@ export function unboundInboxItem<T extends InboxItemView>(
   ledger: UnboundLedger,
   item: T,
 ): T | null {
+  if (item.source === 'flow') return null
   if (item.task_id !== null && hiddenFromUnbound(ledger, item.task_id)) return null
   if (item.source !== 'digest') {
     return mentionsHidden(ledger, [item.title, item.body, item.source_ref]) ? null : item
   }
-  const titles = ledger
-    .listInboxItems({ limit: -1 })
-    .flatMap((i) => (i.task_id !== null && hiddenFromUnbound(ledger, i.task_id) ? [i.title] : []))
+  const titles = ledger.listInboxItems({ limit: -1 }).flatMap((i) =>
+    // 工作流的条目不带任务编号，整种都不给它看。
+    i.source === 'flow' || (i.task_id !== null && hiddenFromUnbound(ledger, i.task_id))
+      ? [i.title]
+      : [],
+  )
   const hidden = (line: string) => {
     if (mentionsHidden(ledger, line)) return true
     if (!line.startsWith('- ')) return false

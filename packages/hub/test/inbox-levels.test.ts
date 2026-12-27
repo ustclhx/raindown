@@ -16,6 +16,7 @@ import {
 } from '../src/index.ts'
 import { autoEnv, ROLE, triageRule } from './automation-fixtures.ts'
 import { WS as DELIVERY_WS, deliveryEnv } from './delivery-fixtures.ts'
+import { flowHome, openFlowHub, threeDrafts } from './flow-hub-fixtures.ts'
 import { createDelivery, must, startTask, sys, tempLedger } from './ledger-helpers.ts'
 import { dec, outcomeEnv } from './outcomes-fixtures.ts'
 import { cleanRoots, roleHome } from './roles-fixtures.ts'
@@ -141,6 +142,20 @@ const ROWS: Row[] = [
       return e.store
     },
   },
+  {
+    name: '工作流停下了',
+    source: 'flow',
+    level: 'interrupt',
+    make: async (levels) => {
+      const h = await openFlowHub(await flowHome(['ws/demo-app']), { inbox: true })
+      cleanups.push(h.drop)
+      bind(h.store, levels)
+      const run = await h.start('ws/demo-app', threeDrafts())
+      for (const n of [1, 2]) await h.lose(run, 'draft', n, '额度用完')
+      await h.reactor?.idle()
+      return h.store
+    },
+  },
 ]
 
 /** 不再产生新条目的来源，只为重放旧账本保留。 */
@@ -148,9 +163,9 @@ const RETIRED: InboxSource[] = ['proposal', 'isolation']
 
 /**
  * 已经定下、还没有地方会产生条目的来源（add-task-sharing-rules 1.2）。
- * 对话（add-conversation 3.7）、工作流（add-flows 4.9）开始产生条目时，从这里移走，并在 ROWS 里加一行。
+ * 对话（add-conversation 3.7）开始产生条目时，从这里移走，并在 ROWS 里加一行。
  */
-const NOT_OPEN: InboxSource[] = ['chat', 'flow']
+const NOT_OPEN: InboxSource[] = ['chat']
 
 const levelsOf = (store: LedgerStore, row: Pick<Row, 'source' | 'reason'>) =>
   store

@@ -33,10 +33,16 @@ export function withoutHiddenParent<T extends TaskView>(ledger: Lookup, task: T)
   return parent !== undefined && hiddenFromUnbound(ledger, parent) ? { ...task, contract } : task
 }
 
+/** 说的是工作流的收件箱条目：建、改、关、推送都带条目编号，编号以 `flow.` 开头。 */
+function aboutFlowItem(payload: object): boolean {
+  const { item_id, item_ids } = payload as { item_id?: unknown; item_ids?: unknown }
+  return [item_id, item_ids].flat().some((id) => typeof id === 'string' && id.startsWith('flow.'))
+}
+
 /** 一条事件给它看的样子：任务看不到的、不属于哪张任务却提到这种任务的、工作流运行的，都是 null。 */
 export function unboundEvent(ledger: Lookup, event: LedgerEvent): LedgerEvent | null {
   // 工作流的事不带任务编号，但里面有使用者的话和谁做哪一份。
-  if (isFlowEventType(event.type)) return null
+  if (isFlowEventType(event.type) || aboutFlowItem(event.payload)) return null
   if (event.task_id === undefined) return mentionsHidden(ledger, event.payload) ? null : event
   if (hiddenFromUnbound(ledger, event.task_id)) return null
   if (event.type !== 'task.created') return event

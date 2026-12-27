@@ -82,6 +82,8 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     '从对话里起、带外部内容的，标题写固定说法',
   ],
   "hub/src/ui/task-about-view.tsx: if (basis?.kind === 'chat')": [1, '任务页给出原对话的链接'],
+  "hub/src/flows/basis.ts: ): Extract<TaskBasis, { kind: 'flow' }> | null => (task?.basis?.kind === 'flow' ? task.basis : null)":
+    [1, '收发格式、推进、收件箱、通知要认工作流的任务，都从这里取'],
 }
 
 /** 名字就写明是来源的：`basis`、`flowBasis`、`basis_json`。 */

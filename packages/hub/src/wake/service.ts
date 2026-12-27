@@ -14,6 +14,7 @@
  */
 import {
   canSeeTask,
+  isFlowEventType,
   type LedgerEvent,
   loadPrincipal,
   type Principal,
@@ -34,6 +35,7 @@ import {
 import type { DeliveryHooks } from '../delivery/hooks.ts'
 import type { WaitedMs } from '../delivery/pickup-overdue.ts'
 import { createDeliveryQueue, type DeliveryQueue } from '../delivery/queue.ts'
+import { flowBasisOf } from '../flows/basis.ts'
 import type { LedgerStore, RoundEvent } from '../ledger/store.ts'
 import { type HubClock, systemClock } from '../server/clock.ts'
 import { createWakeSender, type WakeSender, type WakeSenderOptions } from './sender.ts'
@@ -201,6 +203,30 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     return max === null ? null : used >= max
   }
 
+  /** 被接入点挡着的每一轮，和最近一次看到它被挡着的时刻：挡着的时候不算它在等，放开以后从头数。 */
+  const heldBack = new Map<number, { role: string; task_id: string; at: number }>()
+  /**
+   * 此刻被接入点挡住（工作流停下、同时在做的满了）：不催它；通知过的也不算数，放开以后再叫一次，它来领被拒时就是这么
+   * 告诉它的。
+   */
+  const isHeldBack = (role: string, round: { task_id: string; seq: number }, at: number) => {
+    const { task_id, seq } = round
+    const principal = o.refuse === undefined ? null : roleNow(role)
+    const task = principal === null ? null : ledger.getTask(task_id)
+    if (principal === null || task === null) return false
+    if (o.refuse?.(task, principal, 'claim') == null) return false
+    heldBack.set(seq, { role, task_id, at })
+    if (state.called(seq)) state.unmark([seq])
+    return true
+  }
+  /** 没有事件也能放开的（例如角色的登记改对了）：定时看一遍，放开了就叫。 */
+  const reviewHeldBack = () => {
+    for (const [seq, { role, task_id }] of heldBack) {
+      if (ledger.taskRound(task_id)?.seq !== seq) heldBack.delete(seq)
+      else if (!isHeldBack(role, { task_id, seq }, now()) && !state.called(seq)) sender.review(role)
+    }
+  }
+
   /** 这一轮在名额有空时等了多久，算到 `at`；`openedAt` 是这次空出的时间，没满过就从"有活了"算。 */
   const waitedOpen = (role: string, round: { seq: number; ts: string }, at: number): number => {
     const since = Date.parse(round.ts)
@@ -253,6 +279,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       if (role !== null) roles.add(role)
     }
     for (const role of roles) refreshRole(role)
+    reviewHeldBack()
   }
 
   /** 名额刚空出、60 秒后的复查还没到，而这一轮还没叫过、到时可能会叫：先叫，再谈没来。 */
@@ -279,8 +306,30 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     ...(o.transport === undefined ? {} : { transport: o.transport }),
   })
 
+  /**
+   * 一次运行有了动静（add-flows D10）：交、失败、提问、到期、取消、换人会空出名额，停因清掉会放开等着的，所以给这次
+   * 运行里每个在等的再看一遍；此刻仍领不到的不叫。
+   */
+  const reviewRun = (event: LedgerEvent) => {
+    const run_id = isFlowEventType(event.type)
+      ? (event.payload as { run_id: string }).run_id
+      : flowBasisOf(event.task_id === undefined ? null : ledger.getTask(event.task_id))?.run_id
+    if (run_id === undefined) return
+    const roles = new Set<string>()
+    for (const status of ['queued', 'running'] as const)
+      for (const task of ledger.listTasks({ status, limit: -1 })) {
+        const round = flowBasisOf(task)?.run_id === run_id ? ledger.taskRound(task.id) : null
+        const role = task.claim === null ? taskAssignee(task) : parseRoleActor(task.claim.claimant)
+        if (round === null || role === null) continue
+        if (!isHeldBack(role, { task_id: task.id, seq: round.seq }, now())) roles.add(role)
+      }
+    for (const role of roles) sender.review(role)
+  }
+
   const onEvent = (event: LedgerEvent) => {
-    if (stopped || event.task_id === undefined) return
+    if (stopped) return
+    reviewRun(event)
+    if (event.task_id === undefined) return
     for (const claimant of new Set(ledger.taskClaims(event.task_id).map((c) => c.claimant))) {
       const role = parseRoleActor(claimant)
       if (role !== null) refreshRole(role)
@@ -331,12 +380,13 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     },
     refreshSlots,
     waited(role, round, at) {
+      if (isHeldBack(role, round, at)) return null
       if (sender.settling(role, round.seq) || awaitsReview(role, round)) return null
-      const total = at - Date.parse(round.ts)
+      const total = at - Math.max(Date.parse(round.ts), heldBack.get(round.seq)?.at ?? 0)
       const full = isFull(role)
       if (full === null) return total
       const before = state.waited(round.seq)
-      return full ? before : Math.min(total, before + waitedOpen(role, round, at))
+      return Math.min(total, full ? before : before + waitedOpen(role, round, at))
     },
     stop() {
       stopping ??= (async () => {

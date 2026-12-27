@@ -37,7 +37,9 @@ import {
   evidenceStatusOf,
   evidenceStatusText,
   exitReceipt,
+  type FlowReportRequest,
   fail,
+  flowReportRequest,
   type HandoffBasis,
   type HandoffTaskData,
   HUB_PROBE_CHECKER,
@@ -58,6 +60,7 @@ import {
   loadPrincipalSync,
   localDate,
   matchPolicyRules,
+  type NormalizedSheet,
   normalizeSheet,
   ok,
   type PermitCode,
@@ -112,6 +115,7 @@ import {
   workspaceProblemText,
 } from '@raindown/core'
 import type { z } from 'zod'
+import { flowBasisOf } from '../flows/basis.ts'
 import type { Settlement } from '../ledger/observation-checks.ts'
 import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
@@ -568,8 +572,12 @@ const answeredSince = (events: readonly LedgerEvent[], claimId: string): boolean
 /** 提问、报卡住、报失败的内容摘要（add-bot-connect D14）：含状态，不含领取编号和重发号本身。 */
 const reportDigest = (report: Record<string, unknown>): string => {
   const { claim_id: _claim, idempotency_key: _key, ...content } = report
-  return createHash('sha256').update(canonicalJson(content), 'utf8').digest('hex')
+  return sha256Of(canonicalJson(content))
 }
+const sha256Of = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+/** 一份结果单的内容摘要；工作流的带着自报的模型，换了模型再交就不是同一次。没带的和原来一样。 */
+const sheetDigestWith = (sheet: NormalizedSheet, model: string | undefined) =>
+  model === undefined ? sheetDigest(sheet) : sha256Of(`${sheetDigest(sheet)}\n${model}`)
 
 type DeliveryTaskView = TaskView & { contract: DeliveryContract; deliverable: PinnedDeliverable }
 
@@ -1930,10 +1938,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           `领取 ${claim.claim_id} 不是用这份凭据领的；练习任务要用领取时的那份凭据交`,
         )
       }
+      // 只有工作流的任务收 `model`；别的照旧，带了就是不认识的键。
+      const ofFlow = flowBasisOf(task) !== null
+      const request = ofFlow ? flowReportRequest : deliveryReportRequest
       // 结束了的领取（签收完成与审查交了就结束除外）在查找提交之前拒绝；换手、到期、被接手后还来写的记次数（D11）。
       // 因报失败结束的，只放行报失败时那个重发号、同样的内容，返回原结果（add-bot-connect D14）。
       if (claim.state === 'ended' && claim.end_reason === 'failed') {
-        const again = deliveryReportRequest.safeParse(body)
+        const again = request.safeParse(body)
         if (again.success && again.data.status === 'failed') {
           const prior = priorReport(claim.claim_id, again.data)
           if (prior?.same) return ok({ seq: prior.seq, duplicate: true })
@@ -1961,12 +1972,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         rejections.record(claim.claim_id, 'expired', at)
         return claimInactive(claim.claim_id, 'expired')
       }
-      const parsed = deliveryReportRequest.safeParse(body)
+      const parsed = request.safeParse(body)
       if (!parsed.success) {
         const status = (body as Record<string, unknown>).status
         return invalidArguments('交付上报', parsed.error.issues, body, deliveryReportKeys(status))
       }
-      const report = parsed.data
+      const report: FlowReportRequest = parsed.data
 
       if (isUnsupportedDeliveryStatus(report.status)) {
         return fail(
@@ -2120,7 +2131,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       let digest: string | undefined
       let key: string | undefined
       if (normalized.valid) {
-        digest = sheetDigest(normalized.sheet)
+        digest = sheetDigestWith(normalized.sheet, report.model)
         key = submitKey({ idempotencyKey: report.idempotency_key, digest })
         const hit = ledger.submissionByKey(id, claim.claim_id, key)
         if (hit) {
@@ -2162,6 +2173,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ? USER_ACTOR
           : null
       const provenance = reportProvenance(caller, { id, external: target.external }, 'submitted')
+      // 工作流的任务记下登记的和自报的模型（add-flows D5）；对不对得上由结算那里核。
+      const registered = caller.kind === 'role' ? caller.principal.model : undefined
+      const model: { registered?: string; reported?: string } = {
+        ...(registered === undefined ? {} : { registered }),
+        ...(report.model === undefined ? {} : { reported: report.model }),
+      }
+      const used = ofFlow && Object.keys(model).length > 0 ? { model } : {}
       const submitted: EventInput = {
         ...base,
         type: 'task.submitted',
@@ -2178,6 +2196,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             ? {}
             : { knowledge: normalized.sheet.knowledge }),
           deliverable_version: task.deliverable.version,
+          ...used,
           ...(provenance === undefined ? {} : { provenance }),
         },
       }
@@ -2198,6 +2217,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
                 submission_id: submissionId,
                 summary: normalized.sheet.summary,
                 fields: normalized.sheet.fields,
+                ...used,
                 external: provenance !== undefined,
               },
             },

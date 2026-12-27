@@ -198,6 +198,9 @@ export function createFlowChecks(q: {
         return draft.payload.mode === 'release' && flowRunOf(draft.task_id) !== null
           ? invalid('工作流的任务只能转给另一个角色，不能放回待领')
           : null
+      // 使用者只在运行页退回，走重做；按任务退回的不会让后面的作废。
+      case 'task.returned':
+        return flowRunOf(draft.task_id) === null ? null : invalid('工作流的任务只能在运行页退回')
       case 'task.submitted': {
         const p = draft.payload
         if (p.model !== undefined && flowRunOf(draft.task_id) === null)
