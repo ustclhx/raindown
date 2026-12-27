@@ -1,12 +1,19 @@
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
-import { createRoot } from 'react-dom/client'
+import { createRoot, type Root } from 'react-dom/client'
 import { UiProvider } from './components/provider.tsx'
-import { followSelects, openDisclosures } from './depends.ts'
+import { followSelects, openDisclosures, switchOptions } from './depends.ts'
 import type { NativeElement } from './dom.ts'
+import { keepDrafts } from './drafts.ts'
+import { type LiveElement, startLive } from './live.ts'
 import { type EnhancedPart, ISLANDS, type IslandProps } from './registry.ts'
 
-declare const document: { querySelectorAll(selector: string): Iterable<NativeElement> }
+interface Within {
+  querySelectorAll(selector: string): Iterable<NativeElement>
+}
+declare const document: Within
+
+const roots = new Map<NativeElement, Root>()
 
 /** 接管一个部件。挂上之后才藏原生的；一开始就失败或后来出错，都退回原生的。 */
 function enhance(host: NativeElement, index: number) {
@@ -24,21 +31,38 @@ function enhance(host: NativeElement, index: number) {
       console.error(error)
     },
   })
+  roots.set(host, root)
   const props = { ...JSON.parse(host.dataset.props ?? '{}'), native }
   flushSync(() => root.render(createElement(UiProvider, null, createElement(part, props))))
   if (target.childElementCount > 0) host.setAttribute('data-enhanced', '')
 }
 
-followSelects()
-openDisclosures()
-
-/** 浏览器里的入口：接管页面上每个标了 `data-island` 的部件；一个失败不影响别的。 */
+/** 接管这里面每个标了 `data-island` 的部件；一个失败不影响别的。 */
 let index = 0
-for (const host of document.querySelectorAll('[data-island]')) {
-  try {
-    enhance(host, index++)
-  } catch (error) {
-    host.removeAttribute('data-enhanced')
-    console.error(error)
+function enhanceIn(within: Within) {
+  for (const host of within.querySelectorAll('[data-island]')) {
+    try {
+      enhance(host, index++)
+    } catch (error) {
+      host.removeAttribute('data-enhanced')
+      console.error(error)
+    }
   }
 }
+function releaseIn(within: Within) {
+  for (const host of within.querySelectorAll('[data-island]')) {
+    roots.get(host)?.unmount()
+    roots.delete(host)
+  }
+}
+
+followSelects()
+switchOptions()
+openDisclosures()
+keepDrafts()
+// 先记下服务端给的样子，再接管。
+startLive({
+  enhance: (el: LiveElement) => enhanceIn(el as unknown as Within),
+  release: (el: LiveElement) => releaseIn(el as unknown as Within),
+})
+enhanceIn(document)

@@ -44,6 +44,7 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
+import { type EntryModel, EntrySection } from './entry-views.tsx'
 import { ProjectFlows, type ProjectFlowsModel } from './flow-form-views.tsx'
 import { ProjectOutcomes, type ProjectOutcomesModel } from './outcome-views.tsx'
 import { AbsoluteTime, Time } from './page.tsx'
@@ -421,6 +422,8 @@ export interface DoingTask {
 }
 
 export interface ProjectModel {
+  /** 总入口一节；没接上时没有。 */
+  entry?: EntryModel
   ref: string
   name: string
   /** 等你的和进行中的任务；没接上任务时为 null。 */
@@ -620,6 +623,8 @@ export const ProjectPage: FC<{ model: ProjectModel }> = ({ model }) => {
         {model.flows ? (
           <ProjectFlows project={model.ref} model={model.flows} now={model.now} />
         ) : null}
+
+        {model.entry ? <EntrySection model={model.entry} /> : null}
 
         {model.outcomes ? <ProjectOutcomes model={model.outcomes} /> : null}
 

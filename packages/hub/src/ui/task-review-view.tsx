@@ -29,6 +29,7 @@ import {
 import type { FC, ReactNode } from 'react'
 import { kbEntryHref } from './page.tsx'
 import { textareaValue } from './render.ts'
+import { Concerns } from './task-actions-view.tsx'
 import { onRunPage } from './task-parts.tsx'
 import { EVIDENCE_KIND_LABEL, external, LastRead, taskHref } from './task-shared.tsx'
 import type { EvidenceModel, TaskPageModel } from './task-views.tsx'
@@ -53,6 +54,7 @@ export type TaskReviewModel = Pick<
   | 'review_task'
   | 'sign_off'
   | 'decision'
+  | 'talk'
 >
 
 /** 当前待签收的那份；没有时是最近一份，一份都没交过为 undefined。 */
@@ -348,7 +350,7 @@ export const Checks: FC<{
 }
 
 /**
- * 一份结果单的"交了什么"和"检查"两块；没有检查结果时没有后一块。`level` 按它在页面里的层次写，
+ * 一份结果单的"交了什么"和"检查"两块；没有检查结果时没有后一块。要你看是因为重要动作的，最上面先写明。`level` 按它在页面里的层次写，
  * `fields` 是"再查一次"另外带上的隐藏字段。
  */
 export const TaskReview: FC<{
@@ -358,6 +360,9 @@ export const TaskReview: FC<{
   fields?: Record<string, string>
 }> = ({ model, sub, level = 2, fields }) => (
   <>
+    {model.talk && model.pending === sub.submission_id ? (
+      <Concerns list={model.talk.concerns} external={model.external} />
+    ) : null}
     <Section
       title="交了什么"
       level={level}

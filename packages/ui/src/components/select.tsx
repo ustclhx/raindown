@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '../cn.ts'
 import type { NativeElement, NativeSelectElement } from '../dom.ts'
 import { CheckIcon, SelectIcon } from '../icons.tsx'
-import { type Marked, markAttribute } from '../marks.ts'
+import { type Mark, type Marked, markAttribute } from '../marks.ts'
 import type { useControl } from './field.tsx'
 import { controlLook } from './input.tsx'
 
@@ -12,6 +12,11 @@ export interface SelectOption extends Marked {
   value: string
   label: string
   disabled?: boolean
+  /**
+   * 同一张表单里勾着带这个记号的（`Checkbox` 的 `mark`）时选不了，跟着勾选变；要另给 `placeholder`。
+   * 没有脚本时不会变，刚打开时选不选得了由 `disabled` 写。
+   */
+  offWith?: Mark | undefined
 }
 
 export interface SelectGroup {
@@ -26,7 +31,13 @@ const look = cn(controlLook, 'h-control cursor-pointer text-left touch:h-touch')
 
 const isGroup = (o: SelectOption | SelectGroup): o is SelectGroup => 'options' in o
 const option = (o: SelectOption) => (
-  <option key={o.value} value={o.value} disabled={o.disabled} {...markAttribute(o.mark)}>
+  <option
+    key={o.value}
+    value={o.value}
+    disabled={o.disabled}
+    data-off-with={o.offWith}
+    {...markAttribute(o.mark)}
+  >
     {o.label}
   </option>
 )

@@ -130,13 +130,15 @@
 
 ## 6. 页面
 
-新建：`hub/src/ui/{chat-routes,chat-views,entry-views}.tsx`。改：`hub/src/ui/{task-views,task-actions-view}.tsx`；需要的组件加进 `packages/ui`。
+新建：`hub/src/ui/{chat-routes,chat-views,entry-views}.tsx`、`hub/src/ui/chat-shown.ts`。改：`hub/src/ui/{task-views,task-actions-view,task-review-view,task-parts,board-routes}.tsx`；需要的组件加进 `packages/ui`。
 
-- [ ] 6.1 对着假实现做完 D15 表里每种状态。等点头时断开了的卡片写"它已经断开，这一次不用点了"，给换人或停。
-- [ ] 6.2 任务卡上的改派、补一句、停、同意、不同意；任务页同样有。
-- [ ] 6.3 项目页的总入口一节；`leftover` 有内容时，保存按钮旁写明会换掉原来那一项。
-- [ ] 6.4 导航的第五项和手机底栏先在测试页里做好，第 7 块接上。
-- [ ] 6.5 文字先写一版，再请文案顾问改，对照功能核实后采纳。
+- [x] 6.1 对着假实现做完 D15 表里每种状态。等点头时断开了的卡片写"它已经断开，这一次不用点了"，给换人或停。
+- [x] 6.2 任务卡上的改派、补一句、停、同意、不同意；任务页同样有。
+- [x] 6.3 项目页的总入口一节；`leftover` 有内容时，保存按钮旁写明会换掉原来那一项。
+- [x] 6.4 导航的第五项和手机底栏先在测试页里做好，第 7 块接上。
+- [x] 6.5 文字先写一版，再请文案顾问改，对照功能核实后采纳。
+- [x] 6.6 旧页面、没送达的字、外部内容、谁在做、删除说明、名单的规矩（D15 表下面几条）；`external` 只有 `showChat` 一个出口，由 `hub/test/chat-external-guard.test.ts` 守着。
+- [x] 6.7 不替使用者换收件的 bot 和项目；同一页别的没送的字一起留住；外部标题在看板、清单和任务页也折着；转给的名单跟着勾选变。
 
 验：`bun scripts/ui-walk.ts` 走查每页的手机、桌面、深浅色并看截图；不开脚本能发、能同意、能看新回复；页面上没有"叫醒""试单"；等回话时打了一半的字不丢；线上的导航还没有变。
 

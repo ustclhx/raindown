@@ -98,7 +98,7 @@ try {
       maxTouchPoints: 1,
     })
     for (const stop of input.stops) {
-      await page.goto(input.base + stop.url)
+      await page.goto(stop.url)
       /** 问题 → 在哪几种配色下出现。 */
       const seen = new Map()
       for (const scheme of input.schemes) {

@@ -37,6 +37,9 @@ export const stateText = (t: {
 
 export const taskHref = (id: string) => `/ui/tasks/${encodeURIComponent(id)}`
 
+/** 总入口口头转来的（add-conversation D9）：看板、任务页、对话都这样写。 */
+export const relayedText = (entry: string) => `${entry} 说是你在别处交代的`
+
 /** 页面出错时的提示：错误码、说明与逐条问题。 */
 export interface PageError {
   code: string
@@ -128,7 +131,9 @@ export const MessagePage: FC<{
   data: DataEffect
   /** 只有排查问题的人才看得懂的原话，收起来。 */
   detail?: string
-}> = ({ current, title, error, data, detail }) => {
+  /** 接在说明后面的，如没送达的那段字。 */
+  children?: ReactNode
+}> = ({ current, title, error, data, detail, children }) => {
   const back = sectionCrumb(current)
   return (
     <SitePage current={current} title={title}>
@@ -150,6 +155,7 @@ export const MessagePage: FC<{
               <p className="wrap-anywhere">{detail}</p>
             </Disclosure>
           ) : null}
+          {children}
         </EmptyState>
       </PageBody>
     </SitePage>

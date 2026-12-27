@@ -59,6 +59,7 @@ import { redactDeep } from '../secrets/redactor.ts'
 import { boardHref } from './board-cards.tsx'
 import type { TaskDetail } from './board-pane.tsx'
 import type { Board } from './board-routes.tsx'
+import { foldTask } from './chat-shown.ts'
 import { friendlyMessage, issueReason } from './error-text.ts'
 import { runOfTask } from './flow-words.ts'
 import {
@@ -728,6 +729,7 @@ export function mountTaskPages(
       handoff,
       rejected: detail.rejected,
       external: permitTask.external,
+      folded: foldTask(task, { external: permitTask.external, secrets: deps.registeredSecrets }),
       holder_ineligible: holderIneligible,
       blocked: clean(blocked),
       resumed: clean(resumed),

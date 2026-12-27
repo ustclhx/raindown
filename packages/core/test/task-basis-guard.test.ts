@@ -71,6 +71,17 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     1,
     '取出来交给 visibilityTask',
   ],
+  "hub/src/ui/board-routes.tsx: ...(task.basis?.kind === 'relayed'": [1, '看板卡片写明是谁转述的'],
+  "hub/src/ui/task-views.tsx: {task.basis?.kind === 'relayed' ? (": [1, '任务页写明是谁转述的'],
+  "hub/src/ui/chat-views.tsx: {task.basis?.kind === 'relayed' ? (": [
+    1,
+    '对话里的卡片写明是谁转述的',
+  ],
+  "hub/src/ui/chat-shown.ts: if (!o.external || task.basis?.kind !== 'chat') return null": [
+    1,
+    '从对话里起、带外部内容的，标题写固定说法',
+  ],
+  "hub/src/ui/task-about-view.tsx: if (basis?.kind === 'chat')": [1, '任务页给出原对话的链接'],
 }
 
 /** 名字就写明是来源的：`basis`、`flowBasis`、`basis_json`。 */
