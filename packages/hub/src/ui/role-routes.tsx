@@ -10,7 +10,6 @@ import {
   DEFAULT_AGENT_SERVICE,
   type EditRoleRequest,
   hideSecrets,
-  isSecretName,
   isTerminalStatus,
   jsonBytes,
   LOCAL_COMMAND_ARGS_MAX,
@@ -1268,7 +1267,8 @@ export function mountRolePages(
           if (headers.some(([name]) => name === row.name))
             return { ok: false, problem: `${nth}和前面的重名。` }
           if (row.value !== '') {
-            headers.push([row.name, isSecretName(row.name) ? stored(row.value) : row.value])
+            // 分不出哪个值是密钥，网页上填的都存（add-bot-connect D15）。
+            headers.push([row.name, stored(row.value)])
             continue
           }
           const old = now && 'url' in now ? now.headers?.[row.name] : undefined

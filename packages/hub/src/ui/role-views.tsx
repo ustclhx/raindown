@@ -1813,15 +1813,13 @@ const WakeForm: FC<{
           id="w-url"
           label="地址"
           help={
-            savesSecrets ? undefined : (
-              <>
-                有的平台给 bot 一条专用网址，谁拿到都能叫醒它。这种网址不要直接填：先在终端运行{' '}
-                <code>raindown secrets set bots/demo</code>（名字换成你的）粘贴保存，这里填{' '}
-                <code>secret://bots/demo</code>，下面的密钥不用选。第一次用密钥库，要先运行{' '}
-                <code>raindown secrets init</code>
-                ，并把生成的恢复钥匙单独保存好，丢了里面的密钥就打不开了。
-              </>
-            )
+            <>
+              有的平台给 bot 一条专用网址，谁拿到都能叫醒它。这种网址不要直接填：先在终端运行{' '}
+              <code>raindown secrets set bots/demo</code>（名字换成你的）粘贴保存，这里填{' '}
+              <code>secret://bots/demo</code>，下面的密钥不用选。第一次用密钥库，要先运行{' '}
+              <code>raindown secrets init</code>
+              ，并把生成的恢复钥匙单独保存好，丢了里面的密钥就打不开了。
+            </>
           }
         >
           <Input
@@ -1898,7 +1896,7 @@ const WakeForm: FC<{
               </div>
               <p className={note}>
                 {savesSecrets
-                  ? '值是密钥时会自动存好，保存后不再显示。'
+                  ? '值会存进密钥库，保存后不再显示。'
                   : '值是密钥时，先存进密钥库，这里填 secret:// 开头的位置。'}
                 {urlNow ? '名字和值都清空就是去掉。换了地址，原来的值不会带过去，要重新填。' : ''}
               </p>
@@ -1908,7 +1906,7 @@ const WakeForm: FC<{
               label="正文"
               help={
                 nowUrl?.body_masked
-                  ? '原来的正文里有像密钥的内容，没有显示。留空表示不变，要改就整段重填。'
+                  ? '原来的正文里有像密钥的内容，没有显示。不换地址时留空表示不变；换了地址或者要改，就整段重填。'
                   : '按对方要求的格式写。{{role}} 会换成它的标识，{{text}} 会换成给它看的那句话。留空就发默认内容。'
               }
             >
@@ -1976,7 +1974,7 @@ const ClearedNotice: FC<{ cleared: { headers: string[]; body: boolean } }> = ({ 
         ...(cleared.body ? ['正文'] : []),
       ].join('和')}没有带过去。`}
     >
-      新地址也要用的话，请在“修改叫醒方式”里重新填。
+      新地址也要用的话，请打开“修改叫醒方式”里的“请求头和正文”重新填。
     </Alert>
   </div>
 )
@@ -2322,7 +2320,9 @@ const LoginsSection: FC<{ model: RoleDetailModel; logins: LoginRow[] }> = ({ mod
           </Alert>
         </div>
       ) : null}
-      {logins.length === 0 ? null : (
+      {logins.length === 0 ? (
+        <p className={note}>现在没有连接。</p>
+      ) : (
         <ItemRows>
           {logins.map((l) => (
             <ItemRow
@@ -2353,7 +2353,7 @@ const LoginsSection: FC<{ model: RoleDetailModel; logins: LoginRow[] }> = ({ mod
               ) : null}
               <div className="pt-3" data-form="revoke">
                 <AlertDialog
-                  trigger={l.ended === null ? '断开这一个' : '去掉这一条'}
+                  trigger={l.ended === null ? '断开这个连接' : '去掉这一条'}
                   triggerSize="sm"
                   title={l.ended === null ? '断开这个连接？' : '去掉这一条？'}
                   description={
@@ -2635,10 +2635,10 @@ const Notices: FC<{ model: RoleDetailModel }> = ({ model }) => (
             title={
               model.result.count > 0
                 ? `已断开 ${model.result.count} 个连接，它现在不能领任务、交结果了。`
-                : '已断开，没做完的接入申请也作废了。'
+                : '原本就没有能用的连接，没做完的接入申请已经作废。'
             }
           >
-            任务记录都在。要再用它，请重新接入。
+            它的设置和任务记录都在。要再用它，请重新接入。
           </Alert>
         </Told>
         <LeftFiles files={model.result.files} />

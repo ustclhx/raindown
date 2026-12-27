@@ -105,7 +105,7 @@ export const ConnectPage: FC<{
       <PageHeader title="接入 bot" />
       <PendingRequests items={pending} now={now} />
       <div className="flex flex-col items-start gap-4 text-body">
-        <p>生成一段话发给你的 bot，它会照着接进来，再请你批准。</p>
+        <p>生成一段话发给你的 bot，它会照着申请接入，等你批准。</p>
         <CreateForm label="生成一段话" primary={pending.length === 0} />
         <ul className={cn(list, 'text-muted-foreground')}>
           <li>一段话只能接一个 bot，30 分钟内有效。</li>
@@ -221,7 +221,7 @@ const Trying: FC<{
         meta={
           <p className="text-body text-muted-foreground">
             {ended
-              ? '下面没通过的那一步它没做成。重跑一次，再把新的话发给它。'
+              ? '标着“没通过”的步骤它没做成。点“重跑一次”，再把新出现的话发给它。'
               : `“${role.name}”正在做一张测试任务，四步都通过才算接好。不会动你真正的任务。`}
           </p>
         }
@@ -234,7 +234,7 @@ const Trying: FC<{
         </Alert>
       )}
       {prompt ? (
-        <CopyBlock title="一直没动静，就把这句话发给它：" copy="复制这句话" data-nudge="">
+        <CopyBlock title="没动静，或者刚重跑过，就把这句话发给它：" copy="复制这句话" data-nudge="">
           {prompt}
         </CopyBlock>
       ) : null}
@@ -307,7 +307,7 @@ export const AddressPage: FC<{ model: AddressModel }> = ({ model }) => {
             />
             {role ? (
               <p className="text-body">
-                不想接了，或者想换一段话：
+                不想接了，或者要重新接入：
                 <TextLink href={roleHref(role.id)}>打开“{role.name}”</TextLink>
               </p>
             ) : null}
@@ -359,7 +359,13 @@ export const CodePage: FC<{ error: ReactNode }> = ({ error }) => (
         className="flex flex-col items-start gap-4"
         data-form="connect-code"
       >
-        <Field id="user-code" label="核对码" help="六个字母，大小写都行。" error={error} required>
+        <Field
+          id="user-code"
+          label="核对码"
+          help="六个字母，大小写都行，短横线可以不输。"
+          error={error}
+          required
+        >
           <Input name="user_code" autoComplete="off" maxLength={16} mono />
         </Field>
         <Button variant="primary">下一步</Button>
@@ -583,7 +589,7 @@ const GonePage: FC<{ title: string; code: string; children: ReactNode }> = ({
 /** 申请不在了：处理过、过期、不归这次登录。几种情形写法一样，不透露是哪一种。 */
 export const RequestGonePage: FC = () => (
   <GonePage title="这个申请不在了" code="connect_request_gone">
-    它可能已经处理过，或者过了时间。还没接上的话，让 bot 再登录一次；它给的是核对码，就重新输一次。
+    它可能已经处理过，或者过了时间。还没接上的话，让 bot 重新登录；它给了新的核对码，再去输入。
   </GonePage>
 )
 
@@ -600,8 +606,8 @@ const RETRY = '回到 bot 那里再试一次。仍然失败，可以手动填写
 /** 不读登录状态、不带请求里的任何内容，只有固定的话。 */
 const PROBLEM_TEXT: Record<ConnectProblem, { title: string; next: string }> = {
   'address-unavailable': {
-    title: '这个接入地址不能用了',
-    next: '重新生成一段话，发给 bot。',
+    title: '这段话不能用了',
+    next: '重新生成一段，发给 bot 就行。',
   },
   'identity-unreachable': {
     title: '没能核对这个工具的身份',
@@ -612,7 +618,7 @@ const PROBLEM_TEXT: Record<ConnectProblem, { title: string; next: string }> = {
     next: '为了安全，没有让它接入。可以手动填写。',
   },
   'return-address': {
-    title: '批准后要回到的地址不对',
+    title: '这个工具给的返回地址不对',
     next: '为了安全，没有让它接入。可以手动填写。',
   },
   'request-incomplete': { title: '这个工具发来的申请不完整', next: RETRY },

@@ -581,12 +581,13 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
     const saved = await post(path, {
       ...url,
       wake_auth_kind: 'none',
-      wake_header_name: ['X-Api-Key', 'X-Token', ''],
+      // 名字看不出是密钥的也一样存。
+      wake_header_name: ['X-Api-Key', 'X-Demo', ''],
       wake_header_value: [secret(1), secret(2), ''],
       wake_body: '{"text":"{{text}}"}',
     })
     expect(saved.status).toBe(303)
-    expect(sent).toEqual([{ 'X-Api-Key': secret(1), 'X-Token': secret(2) }])
+    expect(sent).toEqual([{ 'X-Api-Key': secret(1), 'X-Demo': secret(2) }])
     const wake = await wakeOf(e, roles.connected)
     const places = Object.values(wake?.headers ?? {})
     expect(new Set(places).size).toBe(2)
