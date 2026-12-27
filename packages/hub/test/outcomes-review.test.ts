@@ -3,7 +3,12 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initRaindownHome, ownerOnlyEvent, REPORT_OUTCOMES_HEADING } from '@raindown/core'
+import {
+  initRaindownHome,
+  ownerOnlyEvent,
+  REPORT_OUTCOMES_HEADING,
+  toEventOut,
+} from '@raindown/core'
 import { openObservations } from '../src/data/observations.ts'
 import { stripOwnerOnly } from '../src/inbox/reactor.ts'
 import { openLedger } from '../src/ledger/store.ts'
@@ -83,18 +88,21 @@ measure: {metric: fail_rate, source: ${id}, baseline: 8, target: 2, observe_days
     rmSync(home, { recursive: true, force: true })
   }
 })
-test('更新事件没有来源字段，按条目编号识别成效，普通正文提到同名标题时保留', () => {
-  for (const item_id of ['oc.oc-0123456789ab', 'ocx.0123456789ab']) {
-    expect(
-      ownerOnlyEvent({ type: 'inbox.item_updated', payload: { item_id, title: '标题' } }),
-    ).toBe(true)
+test('收件箱事件不论种类与来源都只给本人；普通正文提到成效标题时保留', () => {
+  for (const type of [
+    'inbox.item_created',
+    'inbox.item_updated',
+    'inbox.item_closed',
+    'inbox.pushed',
+  ]) {
+    expect([type, ownerOnlyEvent({ type, payload: { item_id: 'blk.9' } })]).toEqual([type, true])
+    expect(toEventOut({ type, payload: { item_id: 'blk.9' } } as never, { kind: 'other' })).toBe(
+      null,
+    )
   }
   const text = `请核对${REPORT_OUTCOMES_HEADING}这一行`
   expect(stripOwnerOnly(text, true)).toBe(text)
   const section = `\n\n${REPORT_OUTCOMES_HEADING}\n- 私有结论`
   expect(stripOwnerOnly(text + section, false)).toBe(text + section)
   expect(stripOwnerOnly(text + section, true)).toBe(text)
-  expect(
-    ownerOnlyEvent({ type: 'inbox.item_updated', payload: { item_id: 'blk.9', body: text } }),
-  ).toBe(false)
 })

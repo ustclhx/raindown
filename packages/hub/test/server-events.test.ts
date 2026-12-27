@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import type { LedgerEvent } from '@raindown/core'
 import { createHubApp } from '../src/index.ts'
 import {
   authHeaders,
@@ -103,6 +104,54 @@ describe('SSE 断点续传', () => {
       expect((await stream.next()).split('\n')).toContain('id: 4')
     } finally {
       await stream.cancel()
+    }
+  })
+
+  test('降级身份：收件箱事件在补发、实时、按任务筛选时都不推，后面的事件不漏、不卡；本人照收', async () => {
+    const { ledger, app } = setup()
+    const inbox = (seq: number) =>
+      ({
+        ...event(seq, { task_id: 'task-a' }),
+        type: seq % 2 ? 'inbox.item_created' : 'inbox.item_closed',
+      }) as LedgerEvent
+    const ai = { ...authHeaders, 'X-Raindown-Actor': 'claude' }
+    const ids = async (stream: ReturnType<typeof sseReader>, n: number) => {
+      const got: number[] = []
+      while (got.length < n) got.push(Number(/^id: (\d+)$/m.exec(await stream.next())?.[1]))
+      return got
+    }
+    ledger.append(event(1, { task_id: 'task-a' }))
+    // 连着超过一批（500 条）都读不到，后面的那条仍要补发到。
+    for (let seq = 2; seq <= 503; seq++) ledger.append(inbox(seq))
+    ledger.append(event(504, { task_id: 'task-a' }))
+    ledger.append(inbox(505))
+    for (const query of ['after=0', 'after=0&task_id=task-a']) {
+      const stream = sseReader(await app.request(`/v1/events?${query}`, { headers: ai }))
+      try {
+        expect(await ids(stream, 2)).toEqual([1, 504])
+        const seq = ledger.seq()
+        ledger.append(inbox(seq + 1))
+        ledger.append(event(seq + 2, { task_id: 'task-a' }))
+        expect(await ids(stream, 1)).toEqual([seq + 2])
+      } finally {
+        await stream.cancel()
+      }
+      ledger.events.splice(505)
+    }
+    // 用最后收到的序号重连：中间隔着读不到的，接着的那条照样收到，只收一次。
+    ledger.append(event(506))
+    const resumed = sseReader(
+      await app.request('/v1/events', { headers: { ...ai, 'Last-Event-ID': '504' } }),
+    )
+    const own = sseReader(await app.request('/v1/events?after=501', { headers: authHeaders }))
+    try {
+      expect(await ids(resumed, 1)).toEqual([506])
+      ledger.append(event(507))
+      expect(await ids(resumed, 1)).toEqual([507])
+      expect(await ids(own, 6)).toEqual([502, 503, 504, 505, 506, 507])
+    } finally {
+      await resumed.cancel()
+      await own.cancel()
     }
   })
 

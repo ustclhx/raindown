@@ -49,7 +49,6 @@ import {
 import { WAKE_METHODS, wakeRecentRecord, wakeResultCode } from '../principals/wake-result.ts'
 import type { ExitReader } from '../provenance/exit.ts'
 import { exitEvent } from '../provenance/views.ts'
-import { hasReportOutcomes } from '../reports/daily.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { kbGetOutput, kbGetRequest, kbSearchOutput, kbSearchRequest } from '../schema/search.ts'
@@ -949,13 +948,16 @@ export const taskEventOut = readEventUnion as unknown as z.ZodType<TaskEventOut,
  * 事件 → 读出形态：只有使用者本人读到结果单的提交键与摘要，其余身份去掉这两项（add-role-claims D6）；
  * 带外部标记的自由文字按读者过出口（add-observations-and-triage D12）。
  * 详情、分页、单条事件、事件流与角色历史共用；读者是必填参数，调用处写不出"不过出口"的读法。
+ * 只给本人的事件（`ownerOnlyEvent`）对别的读者返回 null，调用处按没有这条处理：单条按不存在，事件流跳过；
+ * 成批的用 `toEventsOut`。
  * `entries` 是这位读者此刻看得到的知识条目（`readableEntryIds`），结果单的 `knowledge` 按它给；不传就不带。
  */
 export function toEventOut<E extends LedgerEvent | TaskEventOut>(
   event: E,
   reader: ExitReader,
   entries?: ReadonlySet<string>,
-): TaskEventOut {
+): TaskEventOut | null {
+  if (reader.kind !== 'user' && ownerOnlyEvent(event)) return null
   const exited = exitEvent(reader, event as TaskEventOut)
   if (reader.kind === 'user') return exited
   // 建任务时固定的知识：提交号、树编号、正文摘要只给本人（add-reviewed-knowledge D7、D15）。
@@ -982,9 +984,18 @@ export function toEventOut<E extends LedgerEvent | TaskEventOut>(
   } as TaskEventOut
 }
 
+/** 一批事件 → 这位读者读得到的那些；总数与分页都按返回的这些算。 */
+export function toEventsOut(
+  events: readonly (LedgerEvent | TaskEventOut)[],
+  reader: ExitReader,
+  entries?: ReadonlySet<string>,
+): TaskEventOut[] {
+  return events.flatMap((event) => toEventOut(event, reader, entries) ?? [])
+}
+
 /**
  * 只给本人读的事件（add-reviewed-knowledge D5、D7）：知识差异的建议与批准带着全文、基线摘要、指纹和提交号，
- * 本人以外的读者（降级身份……）读单条事件按不存在处理，事件流里跳过。
+ * 本人以外的读者（降级身份……）在任务详情、分页、历史、单条事件和事件流里都读不到。只由 `toEventOut` 调用。
  */
 export function ownerOnlyEvent(event: { type: string; payload: unknown }): boolean {
   // 成效快照含提交号和配置，日报可能汇集多个项目；只给本人读原始事件。
@@ -1004,18 +1015,8 @@ export function ownerOnlyEvent(event: { type: string; payload: unknown }): boole
       p?.progress !== undefined
     )
   }
-  // 成效的收件箱条目（`oc.`、`ocx.`）与正文带成效一段的日报条目，原始事件也只给本人（第 5 节）。
-  if (event.type === 'inbox.item_created' || event.type === 'inbox.item_updated') {
-    const item = event.payload as { item_id?: string; source?: unknown; body?: unknown } | undefined
-    if (item?.item_id?.startsWith('oc.') || item?.item_id?.startsWith('ocx.')) return true
-    if (item?.source === 'outcome') return true
-    if (
-      item?.item_id?.startsWith('rpt.') &&
-      typeof item.body === 'string' &&
-      hasReportOutcomes(item.body)
-    )
-      return true
-  }
+  // 收件箱条目是写给使用者看的：建立、更新、关闭、推送都只给本人。
+  if (event.type.startsWith('inbox.')) return true
   const p = event.payload as { kind?: unknown; effect?: { kind?: unknown } } | undefined
   if (event.type === 'suggestion.created') return p?.kind === 'kb_diff'
   if (event.type === 'suggestion.approved') return p?.effect?.kind === 'kb_diff'

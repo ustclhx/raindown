@@ -52,7 +52,7 @@ import {
   type TaskShowResponse,
   type TaskView,
   taskAssignee,
-  toEventOut,
+  toEventsOut,
   USER_ACTOR,
   type Workspace,
 } from '@raindown/core'
@@ -211,12 +211,12 @@ function roleEventsOf(
   events: readonly LedgerEvent[],
   entries?: ReadonlySet<string>,
 ): TaskEventOut[] {
-  return events.map((event) =>
-    toEventOut(
-      { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
-      roleReader(principal),
-      entries,
+  return toEventsOut(
+    events.map(
+      (event) => ({ ...event, payload: redactDeep(event.payload, redactSecrets) }) as LedgerEvent,
     ),
+    roleReader(principal),
+    entries,
   )
 }
 
@@ -354,9 +354,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     const task = exitTaskView(reader, rawTask, external)
     if (section === 'summary') return ok({ task, section })
     const all = ledger.taskEvents(id)
-    // 收件箱条目是写给使用者看的：别的身份读任务时看不到，总数与分页也不算它们。
-    const events = all.filter(
-      (event) => isKnownEventType(event.type) && (keys || !event.type.startsWith('inbox.')),
+    // 先过出口再截页：只给本人的事件（收件箱条目……）对别的身份不出现，总数与分页也不算它们。
+    const events = toEventsOut(
+      all.filter((event) => isKnownEventType(event.type)),
+      reader,
     )
     if (section === undefined) {
       const delivery = deliveryDetail(ledger, task, {
@@ -372,7 +373,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           stage: stageFromEvents(task, all, stageEvidence(ledger, task)),
           ...autoAcceptedMark(ledger, task),
         },
-        events: events.map((event) => toEventOut(event, reader)),
+        events,
         replies: ledger.taskReplies(id),
         // 换手依据与旧领取被拒的计数只给本人（D11），与提交键同一个判定。
         delivery: {
@@ -400,11 +401,9 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           section,
           events: events
             .slice(offset, offset + limit)
-            .map((event) =>
-              toEventOut(
-                { ...event, payload: redactDeep(event.payload, redactSecrets) } as LedgerEvent,
-                reader,
-              ),
+            .map(
+              (event) =>
+                ({ ...event, payload: redactDeep(event.payload, redactSecrets) }) as TaskEventOut,
             ),
         })
       case 'replies': {

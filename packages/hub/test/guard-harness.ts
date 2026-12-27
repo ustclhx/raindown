@@ -35,6 +35,9 @@ import {
 
 export { CALLERS, type CallerName } from './guard-table.ts'
 
+/** 响应里有收件箱事件：只给本人（event-exit-guard.test.ts 与逐格守卫共用）；包在 MCP 文字里的也认。 */
+export const INBOX_EVENT = /\\*"type\\*":\s*\\*"inbox\.[a-z_]+/
+
 export interface Reply {
   status: number
   // biome-ignore lint/suspicious/noExplicitAny: 测试里读任意响应
