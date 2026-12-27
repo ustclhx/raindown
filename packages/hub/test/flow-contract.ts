@@ -58,6 +58,8 @@ export interface FlowWorld {
   askExternal(): { step: string; seat: number }
   /** 给这次运行多记一条不改状态的事件，例如检查结果。 */
   touch(run: ContractRun): void
+  /** 改一个角色的显示名。 */
+  rename(role: string, name: string): void
   /** `round2` 里提意见的那份结果单的编号：它的说明里有，页面上看不到。 */
   opinion(): string
   /** `round2`、`missing` 里第二步此刻的领取编号。 */
@@ -510,6 +512,29 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
           if (p.name !== p.id) expect(s).not.toMatch(new RegExp(`(?<![\\w-])${p.id}(?![\\w-])`))
     })
 
+    test('两个 bot 重名：格子里、谁接替谁、能换成谁都带上标识，分得清', async () => {
+      const w = await make()
+      const get = () => must(w.service.run(w.runs.swapped))
+      const seatIn = (v: RunView) =>
+        v.rows.flat().flatMap((s) => s.seats.filter((x) => x.instead_of !== null))[0]
+      const before = seatIn(get())
+      const [now, old] = [before?.who, before?.instead_of]
+      if (!now || !old) throw new Error('这次运行该换过人')
+      expect(now.name).not.toContain(now.id)
+      w.rename(old.id, now.name)
+      const v = get()
+      expect(seatIn(v)).toMatchObject({
+        who: { id: now.id, name: `${now.name}（${now.id}）` },
+        instead_of: { id: old.id, name: `${now.name}（${old.id}）` },
+      })
+      for (const { people, confirm_stopped } of offersOf(v)) {
+        const names = (people ?? []).map((p) => p.name)
+        expect(new Set(names).size).toBe(names.length)
+        if (confirm_stopped?.who.id === now.id)
+          expect(confirm_stopped.who.name).toBe(`${now.name}（${now.id}）`)
+      }
+    })
+
     test('页面要写出来的几样各在自己那一格', async () => {
       const w = await make()
       const v = (run: ContractRun) => must(w.service.run(w.runs[run]))
@@ -698,6 +723,24 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       const d = { ...good, ...(claim ? { stopped_claim: claim } : {}) }
       expect(code(await w.service.decide(v.run_id, d, v.seq))).toBe('flow_not_allowed')
       expect(get()).toEqual(v)
+    })
+
+    test('就用这一版：往下走，复核的结论照实写，另注明是使用者决定的；再退回就作废', async () => {
+      const w = await make()
+      const v = must(w.service.run(w.runs.back_exhausted))
+      const pause = v.pauses[0]?.pause
+      if (pause?.reason !== 'back_exhausted') throw new Error('该停在退回用完')
+      const { step } = pause
+      const at = (x: RunView) => x.rows.flat().find((s) => s.id === step)
+      expect(at(v)?.as_is).toBe(false)
+      const next = must(await w.service.decide(v.run_id, { op: 'use_as_is', step }, v.seq))
+      expect(next).toMatchObject({ status: 'your_turn', pauses: [] })
+      expect(at(next)?.as_is).toBe(true)
+      expect(at(next)?.seats[0]?.result).toEqual(at(v)?.seats[0]?.result as never)
+      const doc = next.turns[0]?.doc
+      if (!doc) throw new Error('该轮到使用者看')
+      const back = { op: 'rework', step: doc.step, seat: doc.seat, note: '还是改一下' } as const
+      expect(at(must(await w.service.decide(v.run_id, back, next.seq)))?.as_is).toBe(false)
     })
 
     test('停因各解各的：延长只消掉时限，全消掉才接着跑', async () => {
