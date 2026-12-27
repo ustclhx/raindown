@@ -1241,7 +1241,7 @@ rd task show <给 bot 的活>
 
 ```bash
 rd task new 演示：没指派的活 --workspace=ws/demo
-rd task list --kind=delivery
+rd task list
 ```
 
 记下任务编号 `<没指派>`。**预期**：终端 3 没有新的输出（没指派的任务不通知任何角色）；列表里这张是“排队中”“待领”。即使 bot 之后因为别的通知醒来，它也不会领这张。
@@ -1305,7 +1305,7 @@ rd task new 演示：命令方式叫醒 --workspace=ws/demo --assignee=bot-n
 
 ```bash
 rd role show bot-n
-rd task list --kind=delivery
+rd task list
 ```
 
 **预期**：`role show` 的“最近的叫醒”最后一条是“有活时自动发  执行命令  结果 ok”和这张任务的编号；列表里“演示：命令方式叫醒”已是“自动完成，没有经过你确认”。第 6 步那张 `<没人来领>` 也一起自动完成了：它仍指给 bot-n、仍待领，bot 这次醒来时把它也领走做完了。

@@ -1,13 +1,13 @@
 # 中枢鉴权与操作者身份
 
-（add-m1-inbox design D9；hub-daemon spec "Token 认证""只有用户能做的操作"）
+（add-m1-inbox design D9；hub-daemon spec "Token 认证""只有本人能做的操作"）
 
 ## 令牌和角色凭据
 
 | token | 位置 | 身份 |
 |---|---|---|
 | user token | `state/hub.token`（0600，首次启动生成） | `user`；可用 `X-Raindown-Actor` 降级为 AI 身份 |
-| 绑定 token | `raindown hub token issue <actor>` 签发，`fht_` 前缀 | 固定为签发时绑定的 actor |
+| 绑定 token | 以前签发的，`fht_` 前缀；现在不再签发 | 固定为签发时绑定的 actor |
 | 角色凭据 | 为角色（能领任务的身份，`config/principals/<标识>.yaml`）签发，`fhr_` 前缀 | 固定为 `role:<标识>` |
 | 接入密钥 | 为一个数据源签发给外部系统推数据用，`fhk_` 前缀（用 `raindown source key issue` 签发，见 [data-sources.md](data-sources.md)） | 固定为 `key:<编号>`，只能往签发时的那个数据源写数据 |
 
@@ -16,19 +16,19 @@
 `last_used_at`、`revoked_at`，角色凭据另有 `role`（角色标识、签发时的类别、代交标记，以及签发时固定的
 "能读外部内容"，没写按否），接入密钥另有 `source`（签发时数据源的标识、项目与来源）。一条记录只能是这三种之一。
 接入密钥的明文和角色凭据一样，另存在 `state/credentials/<编号>.token`。
-登记表不存 token 明文；普通 token 的明文只在签发时输出一次。
+登记表不存 token 明文。
 角色凭据的明文也只在签发时由中枢返回一次，并保存在数据目录的凭据文件 `state/credentials/<编号>.token`（文件 0600、目录 0700）里；命令行只显示编号和路径。本机角色会话只配这个文件的路径。网络方式每次请求都在 `Authorization: Bearer …` 里带凭据：Claude Code 和 Codex 的两条命令（“先试一单”和“平时干活”）从凭据文件读入环境变量，其他工具按各自的说明配置；把凭据填进配置文件后，那个文件里就有明文，不要提交。别的电脑上的 bot 请用平台的密钥栏，平台、有权限的程序和解密转发的一方都可能接触到凭据。
 
 - 文件损坏时中枢拒绝启动（`invalid_hub_tokens`），不会静默清空记录。下面几种记录也按损坏处理：
   角色凭据的身份与所属角色不一致、代交标记与类别不一致；**没有角色字段、身份却是 `role:…`
   的普通记录**（以前能签发，现在不允许）；接入密钥的身份不是 `key:<它自己的编号>`、普通记录的身份却是 `key:…`、
   一条记录同时是角色凭据和接入密钥（说明里写"身份前缀与种类不一致"和这条记录的编号）。遇到这种情况，从 `state/hub-tokens.json` 里删掉这几条记录
-  （或移走整个文件，之后重新签发需要的 token）再启动中枢。
+  （或移走整个文件，之后重新签发需要的角色凭据和接入密钥）再启动中枢。
 - **远程令牌已移除**：以前能签发带远程标注的令牌，现在不再支持。登记表里还留着这样的记录时（不论标注的值、
   是否已撤销），中枢拒绝启动（`invalid_hub_tokens`），说明里列出这几条记录的编号，登记表原样保留、不会被改动。
   无论标注的值和撤销状态，都请先备份 `state/hub-tokens.json`，再把说明里列出的这几条记录**整条移除**后启动。
   原来标注为 true 且未撤销的记录，如果只去掉标注，旧值就能以普通绑定身份使用；整条移除之后，旧值请求一律 401。
-  确实还需要的，按现在的规则重新签发。
+  确实还需要的，改签角色凭据。
 - 写登记表、角色文件与凭据文件的操作在同一条写入队列里依次执行，定时刷新最近使用时间也走这条队列。
 - 签发只有写盘成功才生效（才能用来认证）；写盘失败时这一条不存在。
 - 撤销（`raindown hub token revoke`、`raindown role credential revoke`、删除角色都走同一个撤销过程）：
@@ -50,12 +50,8 @@
 
 ### 能签发什么
 
-普通的 `raindown hub token issue` 命令现在只签发 `node:<id>`（本机以外的节点）；角色凭据另用
-`raindown role credential issue`（或网页角色页）签发。签发不再接受 `--remote`，带它是用法错误（退出码 2），
-登记表不变。
-
-保留身份不能签发，比较时不区分大小写：`user`、`hub`、`scheduler`、`policy`、`unknown`（`User`、`HUB`
-等变体同样拒绝）；`node:` 前缀必须小写并后接合法的节点 id。
+只能签发两种：角色凭据用 `raindown role credential issue`（或网页角色页），接入密钥用 `raindown source key issue`。
+普通绑定 token 不再签发。以前签发给别的电脑上的节点的（`node:<id>`）还留在登记表里，列得出、能撤销，但所有需要凭据的接口一律返回 403 `scope_denied`。
 
 ## 保留身份
 
@@ -64,7 +60,7 @@
 | `user` | 只有 user token（不声明或声明恰好为 `user`） |
 | `hub`、`scheduler`、`policy` | 只由中枢内部写事件时使用 |
 | `unknown` | 历史占位，任何人都不能声明 |
-| `node:*` | 中枢在节点注册与租约流程中按 `node_id` 设置，或签发给 `node:<id>` 的绑定 token |
+| `node:*` | 以前的节点用的身份，现在什么也做不了 |
 | `role:*` | 只由中枢按角色凭据认定；不能声明，也不能签发或绑定到普通 token |
 | `key:*` | 只由中枢按接入密钥认定；不能声明，也不能签发或绑定到普通 token，不能写任何账本事件 |
 
@@ -81,7 +77,8 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | user token | 保留身份（不分大小写）、`node:*` 或 `role:*` | 403 `reserved_actor` |
 | user token | 其他合法身份 | 该 AI 身份（只能降级） |
 | 绑定 token | 与绑定身份不一致（包括 `user`） | 403 `actor_mismatch` |
-| 绑定 token（`node:<id>`） | 不带或一致 | `node:<id>`，限节点权限范围 |
+| 绑定 token（`node:<id>`） | 不带或一致 | 403 `scope_denied` |
+| 其他绑定 token | 不带或一致 | 绑定的身份 |
 | 角色凭据 | 与 `role:<标识>` 不一致（包括 `user`） | 403 `actor_mismatch` |
 | 角色凭据 | 不带或一致，但角色文件不在、不合法或类别与签发时不同 | 403 `role_unavailable` |
 | 角色凭据 | 带 `X-Raindown-Expect-Role` 且不是这个角色 | 403 `role_mismatch` |
@@ -91,7 +88,7 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 | 接入密钥 | 带了 `X-Raindown-Expect-Role` | 403 `role_mismatch` |
 | 接入密钥 | 本次请求命中的接口不是唯一一个写数据接口，或路径里的数据源不是签发时那个 | 403 `forbidden`（在读请求体之前） |
 | 接入密钥 | 其余 | `key:<编号>` |
-| 其他 token（user、绑定、派工） | 带了 `X-Raindown-Expect-Role` | 403 `role_mismatch` |
+| 其他 token（user、绑定） | 带了 `X-Raindown-Expect-Role` | 403 `role_mismatch` |
 
 摘要比较为常数时间：user token 与每一条绑定记录都比较，不提前退出。
 
@@ -112,17 +109,16 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 ## 身份 × 接口
 
 下面这张表由守卫表的共享数据 `hub/test/guard-table.ts` 生成（`bun run schemas:gen`），守卫测试
-`hub/test/role-visibility-guard.test.ts` 在真实中枢上逐格核对：八种调用方各拿真实凭据请求每个接口（与 `ENDPOINTS`
-一一对应），断言返回的状态码和错误码。每个接口的第一列同时写了名称和路由。八种调用方依次是：本人
+`hub/test/role-visibility-guard.test.ts` 在真实中枢上逐格核对：六种调用方各拿真实凭据请求每个接口（与 `ENDPOINTS`
+一一对应），断言返回的状态码和错误码。每个接口的第一列同时写了名称和路由。六种调用方依次是：本人
 （`state/hub.token`、不声明身份）、降级（user token 声明成 AI 身份）、绑定（普通绑定 token，现在不能再签发，
-测试用登记表里的历史记录）、节点（`node:<id>` 绑定 token）、派工（派工令牌）、
+测试用登记表里的历史记录）、
 角色（角色凭据）、接入密钥（测试用登记表里的记录）、无令牌。
 
 读表时注意：
 
 - `200`、`201` 是成功；`400`、`404` 的格表示这个身份**已经被放行**，只是测试发出的请求不完整或目标不存在
   （成功路径由别处的测试覆盖），不是被拒绝。
-- 少数格带条件：派工令牌读别的任务的事件得 `not_found`，读本任务自己的事件才是 200。
 - 角色这一列：能用的只有会话绑定、任务列表与详情、领取、上报、建交付任务、知识检索与知识读取这八个接口，
   写数据、查数据、列数据源这三个数据接口，提建议、列建议、看建议这三个建议接口，写外部调研这一个接口，外加网络入口（`POST /v1/mcp` 成功；`GET /v1/mcp` 是 405，因为不开推送流）。网络入口那两行发的是合法的
   `tools/list`，只有角色凭据能用；任何调用方带了 `Origin` 请求头都是 403 `origin_not_allowed`（表里没有单列，见下文）。
@@ -137,143 +133,128 @@ user token 降级时不能声明上述任何一个（不区分大小写，包括
 - 健康检查不需要凭据，所以所有格都是 200。
 
 <!-- 下面这张表由 bun run schemas:gen 从 packages/hub/test/guard-table.ts 生成，不要手改 -->
-共 88 个接口，其中 17 个按范围放行，守卫逐一核对 704 格。
+共 76 个接口，其中 17 个按范围放行，守卫逐一核对 456 格。
 
-| 接口 | 本人 | 降级 | 绑定 | 节点 | 派工 | 角色 | 接入密钥 | 无令牌 |
-|---|---|---|---|---|---|---|---|---|
-| `session-binding`<br>`GET /v1/binding` | `200` | `200` | `200` | `403 scope_denied` | `200` | `200` | `403 forbidden` | `401 unauthorized` |
-| `tasks-report`<br>`POST /v1/tasks/:id/report` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
-| `inbox-list`<br>`GET /v1/inbox` | `200` | `200` | `200` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `inbox-act`<br>`POST /v1/inbox/:id/act` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `policy-check`<br>`POST /v1/policy/check` | `400 invalid_arguments` | `403 scope_denied` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `health`<br>`GET /v1/health` | `200` | `200` | `200` | `200` | `200` | `200` | `200` | `200` |
-| `hub-status`<br>`GET /v1/hub/status` | `200` | `200` | `200` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `hub-rebuild`<br>`POST /v1/hub/rebuild` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `hub-tokens-issue`<br>`POST /v1/hub/tokens` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `hub-tokens-list`<br>`GET /v1/hub/tokens` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `hub-tokens-revoke`<br>`POST /v1/hub/tokens/:id/revoke` | `404 not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `workspaces-create`<br>`POST /v1/workspaces` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `roles-list`<br>`GET /v1/roles` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `roles-show`<br>`GET /v1/roles/:id` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `roles-add`<br>`POST /v1/roles` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `roles-edit`<br>`POST /v1/roles/:id` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `roles-remove`<br>`POST /v1/roles/:id/remove` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bot-progress`<br>`GET /v1/bot-progress` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-list`<br>`GET /v1/bots` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-show`<br>`GET /v1/bots/:id` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-add`<br>`POST /v1/bots` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-edit`<br>`POST /v1/bots/:id` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-lists-try`<br>`POST /v1/bots/lists/try` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-remove`<br>`POST /v1/bots/:id/remove` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-sync`<br>`POST /v1/bots/:id/sync` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-versions`<br>`GET /v1/bots/:id/versions` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-version-show`<br>`GET /v1/bots/:id/versions/:commit` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-export`<br>`POST /v1/bots/:id/export` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-restore-plan`<br>`GET /v1/bots/:id/versions/:commit/restore` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-restore`<br>`POST /v1/bots/:id/restore` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `bots-check-answers`<br>`POST /v1/bots/:id/check-answers` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `role-credentials-issue`<br>`POST /v1/roles/:id/credentials` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `role-credentials-revoke`<br>`POST /v1/role-credentials/:id/revoke` | `404 not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `role-trials-create`<br>`POST /v1/roles/:id/trials` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `role-trials-show`<br>`GET /v1/roles/:id/trials/:run` | `404 not_found` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `role-wake-test`<br>`POST /v1/roles/:id/wake-test` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `sources-probe`<br>`POST /v1/sources/:id/probe` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `ui-login-code`<br>`POST /v1/ui/login-code` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `telegram-link-code`<br>`POST /v1/telegram/link-code` | `500 channel_unavailable` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `telegram-unlink`<br>`POST /v1/telegram/unlink` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `tasks-create`<br>`POST /v1/tasks` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `delivery-tasks-create`<br>`POST /v1/delivery-tasks` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `201` | `403 forbidden` | `401 unauthorized` |
-| `tasks-list`<br>`GET /v1/tasks` | `200` | `200` | `200` | `403 scope_denied` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
-| `tasks-show`<br>`GET /v1/tasks/:id` | `200` | `200` | `200` | `403 scope_denied` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
-| `events-get`<br>`GET /v1/events/:id` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `404 not_found` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `kb-search`<br>`POST /v1/kb/search` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `200` | `200` | `403 forbidden` | `401 unauthorized` |
-| `kb-get`<br>`POST /v1/kb/get` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `404 not_found` | `404 not_found` | `403 forbidden` | `401 unauthorized` |
-| `kb-query`<br>`POST /v1/kb/query` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `400 invalid_filter` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `kb-research-write`<br>`POST /v1/kb/research` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `tasks-cancel`<br>`POST /v1/tasks/:id/cancel` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `tasks-unsubscribe`<br>`POST /v1/tasks/:id/unsubscribe` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `tasks-retry`<br>`POST /v1/tasks/:id/retry` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `tasks-reply`<br>`POST /v1/tasks/:id/reply` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `tasks-claim`<br>`POST /v1/tasks/:id/claim` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
-| `tasks-handoff`<br>`POST /v1/tasks/:id/handoff` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `tasks-accept`<br>`POST /v1/tasks/:id/accept` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `task-evidence-recheck`<br>`POST /v1/tasks/:id/evidence` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `tasks-return`<br>`POST /v1/tasks/:id/return` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `events`<br>`GET /v1/events` | `200` | `200` | `200` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `mcp`<br>`POST /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
-| `mcp-stream`<br>`GET /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `405 method_not_allowed` | `403 forbidden` | `401 unauthorized` |
-| `nodes-register`<br>`POST /v1/nodes` | `200` | `403 scope_denied` | `403 scope_denied` | `200` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `nodes-list`<br>`GET /v1/nodes` | `200` | `200` | `200` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `nodes-isolation-notice`<br>`POST /v1/nodes/:id/isolation-notices` | `400 invalid_arguments` | `403 scope_denied` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `leases-acquire`<br>`POST /v1/leases` | `200` | `403 scope_denied` | `403 scope_denied` | `200` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `leases-renew`<br>`POST /v1/leases/:id/renew` | `400 invalid_arguments` | `403 scope_denied` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `leases-complete`<br>`POST /v1/leases/:id/complete` | `400 invalid_arguments` | `403 scope_denied` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `leases-ack-reply`<br>`POST /v1/leases/:id/ack-reply` | `400 invalid_arguments` | `403 scope_denied` | `403 scope_denied` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `data-put`<br>`POST /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `200` | `200` | `401 unauthorized` |
-| `data-query`<br>`GET /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
-| `sources-list`<br>`GET /v1/sources` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
-| `sources-show`<br>`GET /v1/sources/:id` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `sources-add`<br>`POST /v1/sources` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `sources-edit`<br>`POST /v1/sources/:id` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `sources-remove`<br>`POST /v1/sources/:id/remove` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `source-keys-issue`<br>`POST /v1/sources/:id/keys` | `201` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `source-keys-revoke`<br>`POST /v1/source-keys/:key/revoke` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `suggestions-create`<br>`POST /v1/suggestions` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `201` | `403 forbidden` | `401 unauthorized` |
-| `suggestions-list`<br>`GET /v1/suggestions` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
-| `suggestions-show`<br>`GET /v1/suggestions/:id` | `200` | `403 forbidden` | `403 forbidden` | `403 scope_denied` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
-| `suggestions-approve`<br>`POST /v1/suggestions/:id/approve` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `suggestions-reject`<br>`POST /v1/suggestions/:id/reject` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `suggestions-revert`<br>`POST /v1/suggestions/:id/revert` | `409 conflict` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `auto-apply-show`<br>`GET /v1/knowledge/auto-apply` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `auto-apply-set`<br>`POST /v1/knowledge/auto-apply` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `reports-daily`<br>`GET /v1/reports/daily` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `outcomes-list`<br>`GET /v1/outcomes` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
-| `outcomes-show`<br>`GET /v1/outcomes/:id` | `200` | `403 user_only` | `403 user_only` | `403 scope_denied` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| 接口 | 本人 | 降级 | 绑定 | 角色 | 接入密钥 | 无令牌 |
+|---|---|---|---|---|---|---|
+| `session-binding`<br>`GET /v1/binding` | `200` | `200` | `200` | `200` | `403 forbidden` | `401 unauthorized` |
+| `tasks-report`<br>`POST /v1/tasks/:id/report` | `200` | `403 user_only` | `403 user_only` | `200` | `403 forbidden` | `401 unauthorized` |
+| `inbox-list`<br>`GET /v1/inbox` | `200` | `200` | `200` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `inbox-act`<br>`POST /v1/inbox/:id/act` | `400 invalid_arguments` | `400 invalid_arguments` | `400 invalid_arguments` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `health`<br>`GET /v1/health` | `200` | `200` | `200` | `200` | `200` | `200` |
+| `hub-status`<br>`GET /v1/hub/status` | `200` | `200` | `200` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `hub-rebuild`<br>`POST /v1/hub/rebuild` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `hub-tokens-list`<br>`GET /v1/hub/tokens` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `hub-tokens-revoke`<br>`POST /v1/hub/tokens/:id/revoke` | `404 not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `workspaces-create`<br>`POST /v1/workspaces` | `201` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `roles-list`<br>`GET /v1/roles` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `roles-show`<br>`GET /v1/roles/:id` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `roles-add`<br>`POST /v1/roles` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `roles-edit`<br>`POST /v1/roles/:id` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `roles-remove`<br>`POST /v1/roles/:id/remove` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bot-progress`<br>`GET /v1/bot-progress` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-list`<br>`GET /v1/bots` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-show`<br>`GET /v1/bots/:id` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-add`<br>`POST /v1/bots` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-edit`<br>`POST /v1/bots/:id` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-lists-try`<br>`POST /v1/bots/lists/try` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-remove`<br>`POST /v1/bots/:id/remove` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-sync`<br>`POST /v1/bots/:id/sync` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-versions`<br>`GET /v1/bots/:id/versions` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-version-show`<br>`GET /v1/bots/:id/versions/:commit` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-export`<br>`POST /v1/bots/:id/export` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-restore-plan`<br>`GET /v1/bots/:id/versions/:commit/restore` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-restore`<br>`POST /v1/bots/:id/restore` | `400 invalid_arguments` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `bots-check-answers`<br>`POST /v1/bots/:id/check-answers` | `404 bot_not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `role-credentials-issue`<br>`POST /v1/roles/:id/credentials` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `role-credentials-revoke`<br>`POST /v1/role-credentials/:id/revoke` | `404 not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `role-trials-create`<br>`POST /v1/roles/:id/trials` | `404 role_not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `role-trials-show`<br>`GET /v1/roles/:id/trials/:run` | `404 not_found` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `role-wake-test`<br>`POST /v1/roles/:id/wake-test` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `sources-probe`<br>`POST /v1/sources/:id/probe` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `ui-login-code`<br>`POST /v1/ui/login-code` | `201` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `telegram-link-code`<br>`POST /v1/telegram/link-code` | `500 channel_unavailable` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `telegram-unlink`<br>`POST /v1/telegram/unlink` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `delivery-tasks-create`<br>`POST /v1/delivery-tasks` | `201` | `403 user_only` | `403 user_only` | `201` | `403 forbidden` | `401 unauthorized` |
+| `tasks-list`<br>`GET /v1/tasks` | `200` | `200` | `200` | `200` | `403 forbidden` | `401 unauthorized` |
+| `tasks-show`<br>`GET /v1/tasks/:id` | `200` | `200` | `200` | `200` | `403 forbidden` | `401 unauthorized` |
+| `events-get`<br>`GET /v1/events/:id` | `200` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `kb-search`<br>`POST /v1/kb/search` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `200` | `403 forbidden` | `401 unauthorized` |
+| `kb-get`<br>`POST /v1/kb/get` | `403 scope_denied` | `403 scope_denied` | `403 scope_denied` | `404 not_found` | `403 forbidden` | `401 unauthorized` |
+| `kb-research-write`<br>`POST /v1/kb/research` | `200` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `tasks-cancel`<br>`POST /v1/tasks/:id/cancel` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `tasks-retry`<br>`POST /v1/tasks/:id/retry` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `tasks-reply`<br>`POST /v1/tasks/:id/reply` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `tasks-claim`<br>`POST /v1/tasks/:id/claim` | `200` | `403 user_only` | `403 user_only` | `200` | `403 forbidden` | `401 unauthorized` |
+| `tasks-handoff`<br>`POST /v1/tasks/:id/handoff` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `tasks-accept`<br>`POST /v1/tasks/:id/accept` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `task-evidence-recheck`<br>`POST /v1/tasks/:id/evidence` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `tasks-return`<br>`POST /v1/tasks/:id/return` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `events`<br>`GET /v1/events` | `200` | `200` | `200` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `mcp`<br>`POST /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
+| `mcp-stream`<br>`GET /v1/mcp` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `405 method_not_allowed` | `403 forbidden` | `401 unauthorized` |
+| `data-put`<br>`POST /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `200` | `200` | `401 unauthorized` |
+| `data-query`<br>`GET /v1/data/:source` | `200` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
+| `sources-list`<br>`GET /v1/sources` | `200` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
+| `sources-show`<br>`GET /v1/sources/:id` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `sources-add`<br>`POST /v1/sources` | `201` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `sources-edit`<br>`POST /v1/sources/:id` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `sources-remove`<br>`POST /v1/sources/:id/remove` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `source-keys-issue`<br>`POST /v1/sources/:id/keys` | `201` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `source-keys-revoke`<br>`POST /v1/source-keys/:key/revoke` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-create`<br>`POST /v1/suggestions` | `403 forbidden` | `403 forbidden` | `403 forbidden` | `201` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-list`<br>`GET /v1/suggestions` | `200` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-show`<br>`GET /v1/suggestions/:id` | `200` | `403 forbidden` | `403 forbidden` | `200` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-approve`<br>`POST /v1/suggestions/:id/approve` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-reject`<br>`POST /v1/suggestions/:id/reject` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `suggestions-revert`<br>`POST /v1/suggestions/:id/revert` | `409 conflict` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `auto-apply-show`<br>`GET /v1/knowledge/auto-apply` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `auto-apply-set`<br>`POST /v1/knowledge/auto-apply` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `reports-daily`<br>`GET /v1/reports/daily` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `outcomes-list`<br>`GET /v1/outcomes` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
+| `outcomes-show`<br>`GET /v1/outcomes/:id` | `200` | `403 user_only` | `403 user_only` | `403 forbidden` | `403 forbidden` | `401 unauthorized` |
 <!-- 生成的表到此为止 -->
 
 ### 各身份的附加条件
 
-下面这张表补充降级的 AI 身份与节点各自的附加条件（上面的表只给状态码）；两张表不一致时以上面的为准。
+下面这张表补充降级的 AI 身份的附加条件（上面的表只给状态码）；两张表不一致时以上面的为准。
 
-| 接口 | user | AI（user token 降级） | `node:<id>`（绑定 token） |
-|---|---|---|---|
-| `GET /v1/health` | ✓（不鉴权） | ✓ | ✓ |
-| `POST /v1/nodes`（注册）、`POST /v1/leases`（领取） | ✓（本机节点） | 403 `scope_denied` | 仅 `node_id` 为自己 |
-| `POST /v1/leases/:id/renew`、`complete`、`ack-reply` | ✓（本机节点） | 403 `scope_denied` | ✓（凭 lease_token） |
-| `POST /v1/nodes/:id/isolation-notices`（mds 重置，worker-credential-isolation 4.5） | ✓（本机节点） | 403 `scope_denied` | ✓（`:id` 必须是本身份，且只给本节点领取过租约的任务） |
-| `GET /v1/tasks/:id` | ✓ | ✓ | 仅自己持有活动租约的任务 |
-| `POST /v1/policy/check` | ✓（人工调试） | 403 `scope_denied` | 仅自己持有未过期活动租约的任务 |
-| `POST /v1/tasks`（创建任务） | ✓（任意执行配置） | 仅 `creatable_by` 匹配的执行配置，否则 403 `role_not_allowed` | 403 `scope_denied` |
-| `GET /v1/tasks`、`GET /v1/events`、`GET /v1/nodes`、`GET /v1/hub/status` | ✓ | ✓ | 403 `scope_denied` |
-| `GET /v1/inbox` | ✓ | ✓ | 403 `scope_denied` |
-| `POST /v1/inbox/:id/act` | 全部操作 | 仅 dismiss 且条目 `created_by` 为自己；其余 403 `user_only` | 403 `scope_denied` |
-| `POST /v1/tasks/:id/cancel` | ✓ | 仅托管任务，交付任务 403 `user_only` | 403 `scope_denied` |
-| `POST /v1/tasks/:id/reply`、`retry`、`unsubscribe` | ✓ | 403 `user_only` | 403 `scope_denied` |
-| `POST /v1/hub/rebuild` | ✓ | 403 `user_only` | 403 `scope_denied` |
-| `/v1/hub/tokens`（签发、列出、撤销） | ✓ | 403 `user_only` | 403 `scope_denied` |
-| `/v1/roles`、`/v1/roles/:id`、`/v1/roles/:id/remove`、`/v1/role-credentials/:id/revoke`（角色管理） | ✓ | 403 `user_only` | 403 `scope_denied` |
-| `/v1/bots` 及它下面的全部接口（bot 存档的登记、核对、历史、取出与恢复） | ✓ | 403 `user_only` | 403 `scope_denied` |
-| `GET /v1/bot-progress`（bot 在各自平台上的事项） | ✓ | 403 `user_only` | 403 `scope_denied` |
-| `POST /v1/ui/login-code`（`raindown ui` 申请 Web 登录码） | ✓ | 403 `user_only` | 403 `scope_denied` |
-| `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query`（任务绑定的 `kb_search`、`kb_get`、`kb_query`） | 403 `scope_denied` | 403 `scope_denied` | 403 `scope_denied` |
+| 接口 | user | AI（user token 降级） |
+|---|---|---|
+| `GET /v1/health` | ✓（不鉴权） | ✓ |
+| `GET /v1/tasks`、`GET /v1/tasks/:id`、`GET /v1/events`、`GET /v1/hub/status`、`GET /v1/inbox` | ✓ | ✓ |
+| `POST /v1/inbox/:id/act` | 全部操作 | 仅 dismiss 且条目 `created_by` 为自己；其余 403 `user_only` |
+| 任务的建、领、交、签收、退回、换手、取消、回复、重试 | ✓ | 403 `user_only` |
+| `POST /v1/hub/rebuild` | ✓ | 403 `user_only` |
+| `/v1/hub/tokens`（列出、撤销） | ✓ | 403 `user_only` |
+| `/v1/roles`、`/v1/roles/:id`、`/v1/roles/:id/remove`、`/v1/role-credentials/:id/revoke`（角色管理） | ✓ | 403 `user_only` |
+| `/v1/bots` 及它下面的全部接口（bot 存档的登记、核对、历史、取出与恢复） | ✓ | 403 `user_only` |
+| `GET /v1/bot-progress`（bot 在各自平台上的事项） | ✓ | 403 `user_only` |
+| `POST /v1/ui/login-code`（`raindown ui` 申请 Web 登录码） | ✓ | 403 `user_only` |
+| `POST /v1/kb/search`、`/v1/kb/get` | 403 `scope_denied` | 403 `scope_denied` |
 
-知识读取接口 `POST /v1/kb/search|get|query`：派工凭据（`fls_`）可检索、读取和查询，可见范围按令牌绑定任务的 workspace 计算，见下文"worker 派工绑定凭证"；角色凭据可检索、读取，不能查询，也读不到工作日志；其余身份一律 403。
-
-**节点接口的身份要求**：节点协议的写接口（注册、领取、续约、完成、ack-reply）只接受 `user`（本机节点用
-`state/hub.token`、不声明身份）与 `node:*`。user token 降级的 AI 身份、绑定给 AI 的 token 一律
-403 `scope_denied`：领取租约会拿到任务合同、租约令牌和派工绑定 token。派工绑定 token
-也只在调用方是 `user` 或 `node:<请求体中的 node_id>` 时随租约下发。`inbox_act` 先校验 action，再检查身份与条目的
-`created_by`；拒绝时不调用底层操作、不产生事件。via 只接受 cli、web、telegram，省略时为 cli；
-CLI 固定传 cli。读取密钥等只有用户能做的接口使用 `userOnly`，在读取请求体、调用服务之前拒绝；
-策略检查的节点 scope 需要读取请求体中的 `task_id`，加载策略后在入账前再次校验租约。
-策略检查的 `dry_run` 默认 false；user 可传 true 只判定不入账。节点只能省略或传 false，
-传 true 返回 400 `invalid_arguments`，不产生事件。CLI 默认 dry run，只有 `--record` 才入账。
-所有权限拒绝均不产生事件。任务不存在时，策略检查返回 404 `not_found`。
-策略检查中节点上报的环境字段（`push_env_ok`、`gh_env_ok`、`command_cwd`，D15）只在
-调用方确为该任务的租约持有者时采信：`node:<id>` 身份持有未过期的活动租约，或请求带的 `lease_token`
-与该任务未过期的活动租约匹配（本机节点用 user token 调用，租约令牌只在节点进程内存中）。否则这些字段
-视为缺失、不入账，`push_to` / `gh_scope` 条件随之不满足；`lease_token` 本身从不入账。
+`inbox_act` 先校验 action，再检查身份与条目的 `created_by`；拒绝时不调用底层操作、不产生事件。via 只接受 cli、web、telegram，
+省略时为 cli；CLI 固定传 cli。只有用户能做的接口使用 `userOnly`，在读取请求体、调用服务之前拒绝。所有权限拒绝均不产生事件。
 MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没有读取密钥的工具）保留，作为第一道防线。
+
+### 角色经中枢读知识
+
+`POST /v1/kb/search`、`/v1/kb/get` 只接受角色凭据；本人和降级身份的会话在本机直接读，不走这里。两个接口与 CLI 的
+`raindown kb search|get` 使用同一个 core 实现，输出结构相同。
+
+| 接口 | 请求体 |
+|---|---|
+| `POST /v1/kb/search` | `{query, limit?, type?, …}`：`query` 最长 500 字，`limit` 1–100（默认 20），`type` 最长 64 字 |
+| `POST /v1/kb/get` | `{id, …}`：相对 `brain/` 的条目标识，最长 512 字，不能以 `/` 开头，不能含以 `.` 开头的段（含 `.`、`..`）、反斜杠或控制字符 |
+
+- **可见范围**按角色文件里现在的项目计算，加 `ws/global`，请求中不能声明。归属不在范围内、格式不合法的条目都不可见。
+  工作日志读不到，要求包含日志也不会返回。
+- 外部调研默认不出现：只有能读外部内容、项目范围包含它的角色在检索时带 `research: true`（或按标识 `kb/get`）才看得到，
+  原文放在包住的 `data` 里、标着未核实；其他角色得到固定的空节。
+- 读到的是公开视图：标题、摘要和正文，不含原始头部和文件路径。
+- `kb/get` 对不可见的条目返回与不存在相同的 404 `not_found`，不泄露存在性。
+- 读完、返回之前按原凭据再核一次：读的过程中角色的权限变了，就按此刻的重读。
+- 参数不合法 400 `invalid_arguments`；请求体先看 Content-Length，再边读边按字节计数，最大 32 KiB。
 
 ## 网络入口（`POST /v1/mcp`）
 
@@ -284,7 +265,7 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 `raindown role config <标识> --tool claude|codex|agy|generic --network --credential-file <凭据文件路径>` 生成。
 
 - **只接受角色凭据**：`Authorization: Bearer <角色凭据>`，和其他 `/v1` 接口同一个认证。使用者令牌（含降级）、
-  普通绑定、派工令牌 403 `forbidden`，节点令牌 403 `scope_denied`，没带或已撤销 401；身份检查未通过时不读请求体、
+  普通绑定 403 `forbidden`，以前的节点令牌 403 `scope_denied`，没带或已撤销 401；身份检查未通过时不读请求体、
   不执行任何工具。认证层的错误从这里出去时说明换成固定文字（码不变），不回显请求里的身份。查询参数、Cookie、请求体里的凭据都不认。
 - **工具和本机角色会话完全相同**：清单由同一个函数按这次请求读到的最新能力生成；每次工具调用都带着同一份凭据
   在中枢内部重新请求上面对应的 `/v1` 接口，认证、可见范围、能力和撤销都由那些接口判，入口自己不做第二套判断。
@@ -303,12 +284,12 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 
 给本机 agent 工具接成某个角色用的启动方式（`add-role-claims` D7）。它和 `raindown mcp --actor <名字>` 是两种不同的会话：
 
-| | `--actor <名字>`（未绑定或派工会话） | `--role <标识>`（角色会话） |
+| | `--actor <名字>`（未绑定会话） | `--role <标识>`（角色会话） |
 |---|---|---|
-| 凭据 | `state/hub.token`（降级声明身份），或派工令牌文件 | 只读 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件 |
-| 中枢地址 | 仅派工配置了令牌文件时采用环境里的中枢地址，其余默认取数据目录配置 | 只取数据目录 `config/hub.yaml`，环境里的地址、身份、令牌、派工变量一律不起作用 |
+| 凭据 | `state/hub.token`（降级声明身份） | 只读 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件 |
+| 中枢地址 | 取数据目录 `config/hub.yaml` | 取数据目录 `config/hub.yaml`；环境里的身份、令牌变量一律不起作用 |
 | 每个请求带的身份头 | `X-Raindown-Actor` | 只带 `X-Raindown-Expect-Role: <标识>`（中枢核对凭据确实属于这个角色，不符 403 `role_mismatch`），不带声明身份 |
-| 能用的工具 | 按会话绑定列出 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了哪项能力就多一个同名工具（`task_create`、`task_propose`、`data_put`、`data_query`、`kb_propose`、`kb_research`）。没有换手、签收、退回等工具 |
+| 能用的工具 | 知识、任务、收件箱等全部工具 | 固定六个：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；角色开了哪项能力就多一个同名工具（`task_create`、`task_propose`、`data_put`、`data_query`、`kb_propose`、`kb_research`）。没有换手、签收、退回等工具 |
 
 - **凭据缺失不会改用本人的权限**：没配 `RAINDOWN_HUB_TOKEN_FILE`、文件读不到或内容不是角色凭据时，会话照常启动，
   但每次调用都在本机直接返回 `credential_missing`（不发请求）。角色文件被移走返回 `role_unavailable`，登记不存在或
@@ -324,171 +305,14 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
   网络入口则是 401、不执行任何工具，前者的那句说明不会出现在网络入口上。
 - 不要把角色会话的配置写进任何工具的全局配置：全局配置会让这个工具在所有项目里都带着这个角色的凭据。
 
-## worker 派工绑定凭证（add-harness-neutral-coordination D2）
-
-普通任务领取租约时，中枢另外签发 `fls_` 前缀的 `dispatch_token`。它与节点续约、完成租约使用的
-`lease_token` 独立。中枢只保存摘要，绑定合同中的执行配置、任务、
-workspace、lease 与 attempt；`--actor`、`--task` 和环境变量都不能声明或改写这个绑定。
-
-每次 HTTP 请求重新检查当前活动租约、有效期、任务终态与当前 attempt；`task.attempt_ended`、重新派工、
-租约释放、清扫器确认过期或任务结束后凭证立即失效。时间暂时超过 expires_at 但租约仍为 active 时，
-凭证继续遵循租约状态，允许休眠/卡顿后的续约恢复。中枢重启使先前凭证失效；有效租约下一次续约时，
-节点在续约中带 `dispatch_token_sha256`（当前已写入凭证的 SHA-256 前 16 位）。中枢没有该租约的凭证记录，
-或指纹与当前记录不一致时，通过 dispatch_token 补发新凭证，节点更新同一 0600 文件后才确认新指纹。
-补发响应丢失时，下次续约仍带旧指纹，因而会再次补发；旧凭证仍不可用。明文凭证不写入续约请求。
-续约不带指纹（旧节点，或凭证文件尚未写好）而中枢已有该租约的当前凭证时**不轮换**：轮换会让 worker 进行中的 MCP 调用拿到 401。
-
-任务凭证只允许读取本任务详情、向本任务的 `POST /v1/tasks/:id/report` 上报、
-`GET /v1/binding` 查询可信绑定（`{kind: "task", task: {actor, task_id, workspace, lease_id, attempt}}`），
-本任务允许读取的事件和直接送达本任务的合并请求事件，以及经 `POST /v1/kb/search`、`/v1/kb/get`、`/v1/kb/query` 读取知识；读其他任务的事件为 404 `not_found`。任务凭据经文件传入，不放进环境变量。
-绑定查询沿用标准的 `{ok: true, data: ...}` 响应封装。
-任务凭证读取其他任务的详情、向其他任务上报，或调用建任务、收件箱操作等接口，返回 403 `forbidden`。
-
-### 知识读取经中枢（add-worker-credential-isolation D3）
-
-任务绑定 MCP 的 `kb_search`、`kb_get`、`kb_query` 经中枢执行，worker 侧进程不读取 raindown-home 的 `brain/`、`state/` 与 `config/`
-（隔离落地后它们对 worker 不可读）。路由与 CLI 的 `raindown kb search|get|query` 使用同一个 core 实现与同一份输入 schema，
-输出结构相同，校验与错误码也相同：
-
-| 接口 | 请求体 | 响应 data |
-|---|---|---|
-| `POST /v1/kb/search` | `{query, limit?, type?, includeJournal?}`：`query` 最长 500 字，`limit` 1–100（默认 20），`type` 最长 64 字 | 同 `kb_search` |
-| `POST /v1/kb/get` | `{id}`：相对 `brain/` 的条目标识，最长 512 字，不能以 `/` 开头，不能含以 `.` 开头的段（含 `.`、`..`）、反斜杠或控制字符 | 同 `kb_get` |
-| `POST /v1/kb/query` | `{filters}`：最多 20 条 `key=value`，每条最长 500 字；空条件或格式错误为 `invalid_filter`（与本地一致） | 同 `kb_query` |
-
-这些上限同样出现在 CLI 与 MCP 工具的输入 schema 中（`schemas/operations/kb-*.input.schema.json`）。
-**CLI 行为变化**：`raindown kb search --limit` 超过 100，以及 `raindown kb get` 的标识以 `/` 开头、含 `.`/`..` 段、以 `.md` 结尾或含反斜杠时，改为用法错误（退出码 2），此前分别是照常执行与 `not_found`。
-
-- **只接受任务绑定令牌和角色凭据**（角色只能检索和读取，不能查询或读工作日志。以角色当前获准的项目为准，公共项目也需明确授权）：user 令牌（含降级为 AI 身份）、绑定令牌（含 `node:*`）一律 403 `scope_denied`。
-  未绑定任务的 MCP 会话仍在本地读取。下文的租约、项目范围和日志分段规则只适用于派工凭据。令牌每次请求按账本重核，任务结束、租约失效或中枢重启后 401 `unauthorized`。
-- **可见范围**由中枢按令牌绑定任务的 workspace 计算，请求中不能声明：本 workspace 加 `ws/global`。
-  - 只认规范、内部知识和技能三级里格式合法的条目；旧格式文件一律不可见。外部调研默认不出现：只有能读外部内容、
-    项目范围包含它的角色在检索时带 `research: true`（或按标识 `kb/get`）才看得到，原文放在包住的 `data` 里、标着未核实；
-    派工凭据和其他角色得到固定的空节，`kb/get` 与不存在相同。检索、读取、字段查询都一样：中枢读完、返回之前按原凭据再核一次，读的过程中角色的权限变了就按此刻的重读，派工凭据失效了就是 401。条目归属取 frontmatter 的 `workspace`，
-    没写的属于 global（规范都属于 global）。
-  - 取严：归属不在范围内即不可见；格式不合法的条目（例如项目、计划、资源、决策缺少 `workspace`）同样不可见。
-  - 派工凭据读到的是公开视图：标题、摘要和正文，不含原始头部和文件路径。
-  - 检索索引以 JSON 数组保存归属，检索与字段查询在 SQL 中按可见的编码过滤；`kb/get` 用同一判定。
-  - `kb/get` 对不可见的条目返回与不存在相同的 404 `not_found`，不泄露存在性。
-  - journal 按记录**正向选择**：任何 `##` 加空白开头的行都开始一段，只保留首行严格匹配 `## HH:MM:SS · 操作者[ · ws/<id>]`
-    且未标 workspace 或标了本 workspace 的段；不规范的段整段丢弃，文件头只保留 `# YYYY-MM-DD`。没有可见记录的 journal
-    在检索中不返回，`kb/get` 返回 not_found。切段取严：行首（可有缩进）是 `#` 的任何行都开始新段，不规范或缩进的标题不会并入上一条可见记录。
-    `kb_journal` 写入时转义正文行首的 `#`，正文无法伪造记录标题；本变更之前写入、正文含类似标题行的旧记录不受转义保护，
-    按上述规则切段后至多丢掉其中的内容，不会把它并入别的记录。
-  - 检索分批读取（每批至少 50 行、最多 10 批），过滤后取满 `limit`；排序与 CLI 相同。
-  - 这比本地读取更严：可见条目的结果、字段与顺序与 CLI 相同，只是少了不可见的条目与记录。
-- 参数不合法 400 `invalid_arguments`；请求体先看 Content-Length，再边读边按字节计数，最大 32 KiB。
-- MCP 只用派工令牌文件（`RAINDOWN_LEASE_TOKEN_FILE`）访问中枢；没有该文件时返回 `lease_token_required`，不改用其他中枢凭证。
-  中枢地址由节点随派工令牌经 `RAINDOWN_HUB_URL` 交给受管 MCP（地址不是凭证；节点自身环境中的同名变量不被子进程继承），
-  任务绑定会话因此不读 `config/hub.yaml`；旧节点没有传地址时仍按 `config/hub.yaml` 解析。
-  中枢没有该路由（旧中枢对派工令牌访问未知接口返回 403 `forbidden`）时返回 `hub_kb_unsupported`，**不回退到本地读取**
-  （回退会让 worker 重新需要读取 raindown-home，隔离失效）。因此升级顺序是**先升级中枢，再升级节点与 CLI**。
-
-节点把 `dispatch_token` 写入 `run/tasks/<task>/dispatch-tokens/<lease>.token`（目录 0700、文件 0600；位于 `state/` 之外，见 `docs/executors.md` 的「`run/` 目录」），
-仅通过 `ExecutorContext.leaseTokenFile` 向适配器交付路径，供后续受管 MCP 配置使用；明文不放进 argv、env 或活动日志。
-MCP 通过 `RAINDOWN_LEASE_TOKEN_FILE` 读取凭证；节点通用子进程环境移除此变量，适配器仅为受管 MCP 显式设置它。
-任务结束、取消或放弃租约后删除文件；持有节点单实例锁的启动清理只删除受管目录内的 token 文件，保留任务产物且不跟随目录符号链接。
-codex-orca、codex-exec（含只读执行配置）与 claude-sdk 均注入任务绑定 MCP。
-codex-orca 与 codex-exec 的 Codex 进程环境带有 `RAINDOWN_LEASE_TOKEN_FILE`（MCP `env_vars` 透传需要）；模型执行的 shell 命令依赖
-Codex 默认 `shell_environment_policy` 排除 `*TOKEN*` 而看不到它，适配器在执行配置之后的 `-c` 层固定该排除项，
-执行配置不能重新暴露（见 [executors.md](executors.md#适配器契约)）。claude-sdk 只在 MCP 子进程环境中设置该路径。
-日志与账本脱敏识别 `fls_` 前缀。
-
-MCP 启动时以该文件访问绑定查询；显式的 task/workspace 只用于核对，不一致时拒绝启动。任务绑定只列出
-`raindown_report`、`task_show`、`event_get`、`kb_search`、`kb_get`、`kb_query`；`task_show` 与 `event_get` 限本任务（`event_get` 另可读取直通给本任务的 PR 事件，即送达输入里的读取指针）。
-未绑定会话沿用原工具清单，不列出 worker 的 raindown_report。
-
-### 上报与节点消费
-
-`raindown_report` 使用共享 `defineOperation` 定义，经中枢验证当前派工身份后写入 `task.reported`。
-输入按状态校验：question 必须有一个问题、2–8 个不同标签的选项及对应推荐标签；ready 必须有交付物地址，
-当前支持核实 GitHub PR：仓库必须与任务的 repo_snapshot 一致，head 分支必须与 task.branch 一致，且不能是 fork。
-任务分支尚未报告时返回 `branch_unknown`；PR 其余核对通过、只有 head 与登记分支不一致时返回 `deliverable_branch_mismatch`（提示中给出登记分支）。两者都提示 worker 不要反复提交 ready、改用 blocked 说明情况；只有创建并拥有任务分支的适配器才报告分支，见 [适配器契约](executors.md#适配器契约)。
-交付物最多 5 个，查询失败只返回通用错误，不向 worker 返回 gh 的 stderr 或私有仓库信息，也不写上报事件。
-blocked 必须说明 missing/tried，failed/dropped 必须说明 reason。handback 只接受本任务收到过的、名单内人类的 PR 评论（否则 `handback_invalid`），通过后同一事务写一条来源 `pr_comment` 的收件箱条目给使用者，附评论原文、链接与理由；同一任务重复交回同一条评论不再新增（当前共享 GitHub 身份下不会通过）。
-每个租约同时只处理一个上报，超出时返回可重试的 report_busy；请求体最多 32 KiB，每分钟最多 10 次、
-每次派工最多 200 次，超额返回可重试的 report_rate_limited。成功次数从账本恢复，失败尝试同样消耗额度，
-但失败额度只保留在本次中枢进程内。上报、消费水位和派工有效性均通过索引查询。
-
-报告本身不改变任务状态。续约响应的可选 `report` 返回本派工最近一次未消费的报告（包括 progress），
-含 `seq`、`attempt` 与报告字段；续约请求带 `report_seq` 确认消费，写入 `task.report_consumed`，重复确认幂等。
-节点停下时合并上报与适配器推断，再以 renew.blocked 或 complete 提交状态；complete 可引用同派工的 `report_seq`，
-中枢从账本取回实际内容，拒绝不匹配的 outcome。dropped 引用以 done 结束并标记 `result.dropped`，不进入收件箱；
-failed 引用走 task.failed。报告的自由文本原因保留在 `result.reported_reason`，不改变机器码 `result.reason` 的契约。
-报告中的交付物合入节点结果，保留节点已记录的产物。
-
-旧节点没有 basis 的卡住视为 inferred。上报的和推断的卡住都由本人回复。
-收件箱保存完整选项标签；Telegram 每选项独占一行，按钮保留短 id 与推荐标记后将标签尾部截成 `…`，总长不超过 60 个 UTF-16 字符。
-回调只携带选项索引，从 options_json 取完整标签回复；显示截断不会改变答复。
-
 ## 建任务的中枢校验
 
-除下文的 `creatable_by` 外，中枢对所有建任务请求还做以下检查（全部在幂等键查找之前，拒绝时不产生事件）：
+中枢对建任务的请求还做以下检查，拒绝时不产生事件：
 
-- **parent**：合同带 `parent` 时，任务必须存在（否则 422 `parent_not_found`）且与新任务同一 workspace（否则 403 `workspace_mismatch`），
-  所有身份（包括 user 与 hub）都检查。
-- **保留幂等键**：`role:` 前缀（不分大小写）只用于角色建的任务（中枢存键时自动加上 `role:<标识>:`），其他身份 403 `reserved_idempotency_key`。
-- **hub**：显式跳过 `creatable_by`（执行配置仍须已定义）。
-- **审查目标**（D10）：带 `inputs.review` 且执行配置是只读审查配置的任务（条件见 [executors.md](executors.md) 的审查准备），调用方写的 `goal` 被丢弃，
-  改为中枢固定模板加 `focus`（模板写明 focus 不改变判定标准）。
-- **验收命令**（D5）：非 user 身份（包括 user token 降级的 AI 身份）建任务时，合同 `verify` 的每条命令在创建时经策略判定：
-  动作为 `tool:Verify` 加命令识别出的动作，scope 为新任务的 workspace 与执行配置，前缀严格匹配。只有 `auto` / `auto-report` 放行，
-  否则 403 `verify_not_allowed`，错误中列出未通过的命令。命令的每个词都必须在白名单内：普通词（含 `--name=` 的值）先按 `,`、`=` 切段，
-  每段是可带 `./` 开头的相对路径（各段以字母数字或 `_` 开头和结尾，不含 `..`）；选项只能是 `-x`、`--name`、`--name.sub` 或
-  `--name=<普通词>`，单独的 `--` 作分隔符。因此 `-r/tmp/x.js`、`--require=a,/tmp/x.js`、`file:`、`@`、`~`、`%`、glob、空格与绝对路径
-  都不放行；选项与值分开写时两个词分别校验。白名单只校验形态、不校验选项含义（见 policies.yaml 模板注释）。
-  仓库内指向仓库外的符号链接、以及用仓库内相对路径加载代码，无法在词法上拦截（已接受的风险，见 design D15）。`tool:Verify` 是受保护的工具，`* * auto` 这类通配规则不能放行。
-  `policies.yaml` 模板中有注释掉的 `tool:Verify` 白名单；不启用时，非 user 身份建的任务不能带 verify。
-- **链深度**：user、hub 之外的身份建任务时，新任务的 `parent` 链深度超过 8（固定，不可配置）→ 429 `limit_exceeded`。
-
-**已接受的风险**：
-
-- 能读到 `state/hub.token` 的 worker（例如沙箱外运行的 Codex）以 user 身份访问中枢，也就能做只有本人能做的事
-  （回复、批准、签收、用任意执行配置建任务）。把 `hub.token` 从执行器可读范围移走要靠凭证隔离，见下文。
-
-## 执行配置创建权限（`creatable_by`）
-
-任务合同的 `role` 决定节点用哪个执行配置执行（`config/roles/<role>.yaml`）。dev 默认跳过 Codex 审批和沙箱，
-如果只读的 reviewer / triage 能创建 `role: dev` 的任务，就等于借 dev 提权。所以中枢在**创建任务时**按身份校验执行配置：
-
-- `user` 永远可以创建任何执行配置的任务，`creatable_by` 不影响 user；中枢也沿用原来的做法，不替 user 校验执行配置是否存在
-  （`raindown task create` 与 MCP 的 `task_create_managed` 在本机先查执行配置，未定义时返回 `unknown_role`）。
-- 其他身份（实际能到达这个接口的是 user token 降级的 AI 身份）：执行配置必须已定义且加载成功，否则 422 `unknown_role`
-  （语法或字段有错、未能加载的执行配置文件同样视为未定义，`raindown doctor` 会报出错误）；身份必须匹配该执行配置的 `creatable_by`，
-  否则 403 `role_not_allowed`，信息中写明执行配置与身份，`details` 为 `{ field: "role", role, actor }`。拒绝时不产生事件。
-- `creatable_by` 缺省或为 `[]`：只有 user 可以创建（默认拒绝 AI 与节点）。
-- 本人批准 AI 运行一条建任务的命令，不能覆盖 `creatable_by`；身份不匹配时，中枢仍返回 `role_not_allowed`。
-- 模式：精确值（`reviewer`、`agent:claude`、`remote:grok`、`node:n-abc`，区分大小写），`<前缀>:*`（`node:*`、`remote:*`，
-  匹配以 `<前缀>:` 开头且后面非空的身份），以及 `*`（任意身份）。写在列表中的 `user` 没有额外作用。
-- 校验在幂等键查找之前：被拒绝的身份不能凭幂等键拿到已有任务。
-- 生效时机：中枢在每次创建请求时用 core 的 `loadRoles` 重新读取 `config/roles/`（与 workspace 检查一样），
-  改完执行配置文件后下一次请求即生效，不需要重启中枢。
-
-默认模板中 dev 不写（只有 user），只读的 reviewer、triage 为 `["*"]`。
-
-**本机 AI 的实际身份**：claude-sdk、codex-exec 与 codex-orca 执行器均为新启动的 AI 子进程设置
-`RAINDOWN_ACTOR=<执行配置名>`；claude-sdk 另注入 `raindown mcp --actor <执行配置名>`。所以 reviewer 会话经 MCP 或 Bash 中的 CLI
-访问中枢时，身份都是 `reviewer`（triage 等其他执行配置同理用各自名字），不能通过 CLI 的 `--actor user` 覆盖。
-执行器内进程若 unset `RAINDOWN_ACTOR` 或将它改写为 `user`，CLI 会回到 user 身份；这是默认身份，不是强制隔离，见下文“信任边界”。
-执行配置名必须是合法且可声明的 AI 身份；`user` 等保留身份在执行配置加载时拒绝，doctor 报 error，执行器也会在启动前校验，不会静默替换名字。
-codex-orca 通过 Raindown 生成的 Orca 终端启动命令设置环境变量；升级前已启动并被复用的会话需要重新启动才会获得它。
-它们**不匹配** `node:*`。只想放开特定身份时写精确名字，例如只允许 reviewer 执行器拆出分诊任务：
-
-```yaml
-# config/roles/triage.yaml
-creatable_by:
-  - reviewer
-```
-
-注意：
-
-- `*` 只覆盖能到达本机端口 `/v1/tasks` 的非 user 身份，即 user token 降级的本机 AI 身份。节点 token（`node:<id>`）
-  属于可信计算基，只能走节点协议，创建任务一律 403 `scope_denied`。角色凭据不能创建托管任务（403 `forbidden`），
-  也不因为执行配置写了 `*` 就能创建。`node:*`、`remote:*` 这类前缀模式只是按身份名匹配的写法。
-- `raindown init` 不覆盖已有文件，**已存在的执行配置文件不会自动获得 `creatable_by`**，升级后这些执行配置只有 user 能创建；
-  这是默认的安全设置，`raindown doctor` 不报提示。需要时手动加上，例如 `creatable_by: ["*"]` 或 `["reviewer"]`。
-- 中枢自己不创建托管任务。角色的自动化规则（含定时）只开交付任务，不经过这项校验，见 [roles.md](roles.md)。
-- 和其他检查一样，这只约束经中枢创建的任务；能读 `state/hub.token` 的本机同用户进程仍可以 user 身份创建任何执行配置（见"信任边界"）。
+- **谁能建**：本人，以及开了"建任务"能力的角色。角色只能在自己的项目里建；看不到的上级任务和不存在的一样，返回 `parent_not_found`。
+- **上级任务**：带 `parent` 时，它必须存在，且与新任务在同一个项目。
+- **保留幂等键**：`role:` 前缀（不分大小写）只用于角色建的任务（中枢存键时自动加上 `role:<标识>:`），其他人写了返回 403 `reserved_idempotency_key`。
+- **疑似密钥**：合同里有高置信度的疑似密钥时拒绝，见 [secrets.md](secrets.md)。
 
 ## Web 页面（`/ui`）
 
@@ -536,26 +360,19 @@ Path=/ui/login、1 小时，登录成功后清除）：打开页面时是它自�
 ## 命令
 
 ```sh
-raindown hub token issue node:mac-mini --note "书房的 Mac mini"   # 只输出一次 token
-raindown hub token list                                           # id、身份、状态、签发时间、最近使用、备注
-raindown hub token revoke tok_0123456789ab                        # 立即生效
+raindown hub token list                      # id、身份、状态、签发时间、最近使用、备注
+raindown hub token revoke tok_0123456789ab   # 立即生效
 ```
 
-三个命令都经中枢 HTTP 接口执行（中枢需在运行），并且只能由 user 执行。
+两个命令都经中枢 HTTP 接口执行（中枢需在运行），并且只能由 user 执行。
 
 ## 各进程怎么带身份
 
 - **CLI**：读 `state/hub.token`，默认身份 `user`。环境变量 `RAINDOWN_ACTOR` 声明了非 user 身份时，
   **所有命令**（包括走 HubClient 访问中枢的命令）都以该身份执行，`--actor user` 或其他 `--actor`
   不能覆盖它。这只是第一道防线：同一用户的进程可以清掉这个环境变量，信任边界不变（见下文）。
-- **本机节点**：读 `state/hub.token`，**不声明身份**；中枢在注册与租约流程中按 `node_id` 记为 `node:<id>`。
 - **本机 MCP**：`raindown mcp --actor <name>` 用 `state/hub.token` 并声明该 AI 身份（降级）。
-- **用绑定 token 的进程**：设置环境变量 `RAINDOWN_HUB_TOKEN=<token>`；`HubClient` 与节点都会优先用它。
-  节点此时声明 `node:<id>`，必须与绑定身份一致。
-- **执行器与 worker 子进程**：节点 spawn 执行器、worker 与验收命令时，环境变量一律经
-  `executorEnv()`（`packages/node/src/env.ts`，执行器从 `ExecutorContext.env` 拿到同一份），
-  其中去掉了 `RAINDOWN_HUB_TOKEN`，任务里运行的代码拿不到节点的凭证。执行器再通过 `executorRoleEnv()`
-  校验执行配置身份并设置 `RAINDOWN_ACTOR`，验收命令也使用合同的执行配置身份；codex-orca 在终端启动命令中设置它，同时移除 `RAINDOWN_HUB_TOKEN`。
+- **用别的凭据的进程**：设置环境变量 `RAINDOWN_HUB_TOKEN_FILE`（文件路径）或 `RAINDOWN_HUB_TOKEN`，`HubClient` 优先用它。
 - **中枢内部渠道**（Telegram、Web）：运行在中枢进程内，不经过 `/v1` 的 HTTP 鉴权，直接以 user 写事件并附 `via`。
   Web 页面先经过自己的会话与 Origin 校验（见上文"Web 页面"）。
 
@@ -564,51 +381,14 @@ raindown hub token revoke tok_0123456789ab                        # 立即生效
 **本机上以同一系统用户运行、能读取 `state/hub.token` 的任何进程，都可以获得 `user` 身份。**
 例如，直接读取 `hub.token` 并用 curl 携带该 token、且不声明 AI 身份的进程仍是 `user`。
 这一点是有意保留的：CLI 本身就靠读这个文件工作。0600 只隔离不同系统用户，不能隔离同一用户的任务。
-因此 worker 能否拿到 user 身份，取决于凭证隔离（add-worker-credential-isolation）是否施加在它身上。
-
-### 隔离前（`isolation.enforce` 关闭，缺省）
-
-worker 与节点以同一 Unix 用户运行。dev 等不开 harness 沙箱的执行配置（`danger-full-access`）能直接读写 Raindown 的全部状态：
-`state/hub.token`（user 令牌）、其他任务的派工令牌、账本数据库、`config/`（含 `policies.yaml`），
-以及密钥私钥 `~/.config/sops/age/keys.txt`（能解密 `config/secrets.sops.yaml`），还能操作 Orca 的其他终端。
-开了 Codex 沙箱（workspace-write / read-only）的执行配置同样能**读**这些文件：Codex 沙箱缺省只限制写。
-任务绑定令牌（只能访问本任务、只列六个 MCP 工具）此时只是纵深防御，不是硬边界：被提示注入的 worker 可以绕过 Raindown 的全部授权。
-
-### 隔离后（`isolation.enforce: true`，仅 macOS）
-
-worker 只持有本次派工的令牌（`run/tasks/<任务>/dispatch-tokens/<租约>.token`，经 `RAINDOWN_LEASE_TOKEN_FILE` 交给受管 MCP），
-经任务绑定的 MCP 访问中枢；知识读取（`kb_search`、`kb_get`、`kb_query`）也经中枢执行（见上文「知识读取经中枢」），worker 进程无需读取 raindown-home。
-节点凭证不经环境变量传给 worker。施加层按 执行器 × 沙箱设置 决定（[executors.md「凭证隔离声明」](executors.md#凭证隔离声明)），
-只有 `raindown doctor` 显示“已施加 … 通过”的组合才算已隔离：
-
-| 施加层 | 用于 | 保护什么 | 不保护什么 |
-| --- | --- | --- | --- |
-| 外层 seatbelt | Codex `danger-full-access`（codex-orca、codex-exec）；claude-sdk（bash 沙箱关闭） | harness 进程及其全部子进程（含 Read 等进程内工具）：拒绝读写 raindown-home 的 `state/`、`config/`、其他任务目录与令牌，密钥私钥目录、`~/Library/LaunchAgents`、Orca 运行时目录、Orca 的 unix 套接字与 Orca 本机端口（其他本机端口不拒绝）；拒绝调试同用户进程；写入为白名单（写类任务在独立 clone 中工作，登记仓库 `.git`、shell 启动文件、`~/.gitconfig`、PATH 目录等不可写） | 网络与白名单之外的读取；harness 的登录凭证（可读，可被替换）与本任务的会话记录（可读可写）；见下文“仍然存在的边界” |
-| native（Codex permissions profile） | Codex `workspace-write`、`read-only`（codex-orca、codex-exec） | 沙箱内执行的命令：raindown-home 整体、私钥目录、用户 `~/.codex`、执行器的 CODEX_HOME 等拒绝读取，只放行本任务派工令牌；写入沿用 Codex 沙箱（`.git` hooks、config 收回只读） | Codex 进程本身及其内置工具、MCP 服务器；经审批越出沙箱的命令（批准即解除该命令的隔离，这类授权一律交给用户） |
-| none | claude-sdk bash 沙箱开启 | — | 同“隔离前” |
-
-细节见 [executors.md「外层 seatbelt 施加」](executors.md#外层-seatbelt-施加worker-credential-isolation-4144) 与其中的「`native`」。
-执行配置可用 `isolation: required` 要求隔离，不满足时不启动 harness；升级与回滚见 [executors.md「升级到隔离」](executors.md#升级到隔离worker-credential-isolation-62)
-与 [「回滚隔离」](executors.md#回滚隔离worker-credential-isolation-62)。
-
-### 隔离后仍然存在的边界
-
-逐项见 executors.md 外层 seatbelt 的「已知边界」与「写白名单」的残留风险、`native` 的已知边界，以及 design 的 Risks。要点：
-
-- **同用户进程**：环境变量可读（`ps eww`）、可以互相发信号，seatbelt 拦不住；节点凭证因此不放进环境变量，信号只能让任务失败。
-- **harness 凭证**：`~/.codex/auth.json`（经链接）与登录钥匙串（claude-sdk）可以被 worker 读取、替换或损坏。
-- **mds**：`<DARWIN_USER_CACHE_DIR>/mds/` 中的普通文件在 harness 运行期间可被改写；节点在 harness 前后校验并重置。
-- **偏好设置**：经 cfprefsd 的偏好设置写入拦不住。
-- **native**：Codex 进程本身、MCP 服务器与经审批越出沙箱的命令不受 profile 约束；授权弹窗一律交给用户审批。
-
-它**不防**已经拿到内核或用户凭证（登录密码、sudo）的攻击者，也不限制 worker 的外网访问与 GitHub 身份（与用户共用）。
+所以角色凭据挡得住误操作和被外部内容带偏的 agent，挡不住本机上存心要绕过它的程序。
 
 ### 鉴权本身防什么
 
-无论隔离与否，本设计防的是：
+本设计防的是：
 
-- 别的机器上的节点只能拿到绑定 token：`node:` token 只能走节点协议；
-- 绑定 token 泄露后，持有者只能在绑定身份的权限范围内操作，且可以随时撤销；
+- 角色凭据只能走声明为按范围放行的接口，接入密钥只能往一个数据源写；
+- 凭据泄露后，持有者只能在它的身份范围内操作，且可以随时撤销；
 - 本机 AI 进程误把自己声明成 user 或中枢内部身份（MCP 层与中枢都会拒绝）。
 
-它**不防**本机同一用户下、未被隔离的恶意进程（例如用户自己运行的其他程序）。
+它**不防**本机同一用户下的恶意进程（例如用户自己运行的其他程序）。
