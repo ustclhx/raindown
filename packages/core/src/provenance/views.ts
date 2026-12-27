@@ -85,11 +85,10 @@ function mapKnowledge(k: SubmissionKnowledge, f: TextMapper): SubmissionKnowledg
   }
 }
 
-/** 卡住说明（事件载荷与任务视图共用）：说明、终端末尾、缺什么、试过什么、提问。 */
+/** 卡住说明（事件载荷与任务视图共用）：说明、缺什么、试过什么、提问。 */
 function mapBlocked<T extends Obj>(p: T, f: TextMapper): T {
   const out: Obj = { ...p }
   if (typeof p.message === 'string') out.message = f(p.message, 'message')
-  if (Array.isArray(p.tail)) out.tail = (p.tail as string[]).map((t, i) => f(t, `tail.${i}`))
   if (typeof p.missing === 'string') out.missing = f(p.missing, 'missing')
   if (typeof p.tried === 'string') out.tried = f(p.tried, 'tried')
   if (p.question !== undefined && p.question !== null)
@@ -112,14 +111,8 @@ export function mapEventText<P>(type: string, payload: P, f: TextMapper): P {
       } as P
     case 'task.blocked':
       return mapBlocked(p, f) as P
-    case 'task.failed': {
-      const out: Obj = { ...p }
-      if (typeof p.message === 'string') out.message = f(p.message, 'message')
-      const result = p.result as Obj | undefined
-      if (result !== undefined)
-        out.result = { ...result, summary: f(result.summary as string, 'result.summary') }
-      return out as P
-    }
+    case 'task.failed':
+      return { ...p, message: f(p.message as string, 'message') } as P
     case 'suggestion.created': {
       if (p.kind === 'kb_diff') {
         // 知识差异（add-reviewed-knowledge D5）：理由与新全文是外部文字；路径是校验过的标识。
