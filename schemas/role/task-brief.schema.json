@@ -328,36 +328,59 @@
         "items": {
           "type": "array",
           "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "effective_on": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "check": {
+                    "type": "string",
+                    "description": "\"需要人核对\"或\"由程序检查：<中文名>\""
+                  }
+                },
+                "required": [
+                  "id",
+                  "version",
+                  "effective_on",
+                  "text",
+                  "check"
+                ],
+                "additionalProperties": false,
+                "description": "一条规范：完整正文，不截短"
               },
-              "version": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 9007199254740991
-              },
-              "effective_on": {
-                "type": "string"
-              },
-              "text": {
-                "type": "string"
-              },
-              "check": {
-                "type": "string",
-                "description": "\"需要人核对\"或\"由程序检查：<中文名>\""
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "id",
+                  "version"
+                ],
+                "additionalProperties": false,
+                "description": "说明放不下时只留标识和版本，正文在 section=contract 里"
               }
-            },
-            "required": [
-              "id",
-              "version",
-              "effective_on",
-              "text",
-              "check"
-            ],
-            "additionalProperties": false,
-            "description": "一条规范：完整正文，不截短"
+            ]
           }
         },
         "omitted": {

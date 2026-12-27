@@ -473,7 +473,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const left = (text: string) =>
       -BRIEF_READ_FIRST_BYTES +
       briefExtraLeft(
-        { id: `t-${hex(0)}`, workspace, contract: { goal: text }, readonly, knowledge: {} },
+        { id: `t-${hex(0)}`, workspace, contract: { goal: text }, readonly },
         readonly ? {} : { approval: leastBriefApproval([]) },
       )
     return left(goal) >= 0
@@ -634,7 +634,6 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         workspace: t.view.workspace,
         contract: { goal, ...(context === undefined ? {} : { context }) },
         readonly: t.created.readonly === true,
-        knowledge: {},
       },
       {
         ...(t.created.readonly === true ? {} : { approval }),
