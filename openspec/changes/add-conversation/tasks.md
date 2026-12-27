@@ -112,15 +112,15 @@
 改：`hub/src/delivery/{service,evidence}.ts`、`hub/src/worker-report/routes.ts`、`hub/src/ledger/{store,observation-checks}.ts`、`core/src/deliverables/sheet.ts`、`core/src/ledger/{auto-accept,stage}.ts`、`core/src/principals/{brief,brief-layout,role-events}.ts`、`hub/src/ui/task-routes.tsx` 的提交处理、`hub/src/inbox/reactor.ts`、`hub/src/principals/service.ts`。新建：`hub/src/delivery/{approval,notes}.ts`。
 
 - [ ] 5.1 `approval` 上报、使用者的决定、说明里带上结论；等点头时只收 `failed` 和原样重发，答完到重新领之前只收 `failed`；重发号按任务、角色、号认；同时一件在等、最多 5 件没用完的，写不进说明的也先不收（试排用 `leastBriefApproval`，说明用 `approvalLimit`）；说明里那一段用 `layoutBriefApproval`；取消、转手、断开后旧卡永久关闭。
-- [ ] 5.1b 说明放不下时规范和技能让位（D11），在 `brief-layout.ts` 里按 `brief-trim.ts` 的次序省，省了就在 `more` 开头写 `briefReadFirst` 那一句；次序、那句话和预留都用 `brief-trim.ts` 现成的，不另写一份；第一步"缩短缺席的原因"只有工作流的一段有，也在这里做好。`briefExtraLeft` 改成按全省掉算，剩下的不到 `BRIEF_READ_FIRST_BYTES` 就是放不下，由调用处比。`acts` 排进说明后在 `SPEC_COVERED` 登记。**工作流推进那一块（`add-flows` 第 4 块）用它**，要先合并，不另写。用例（含 `add-flows` design D9 列的排版用例，全部在这里过）：
+- [x] 5.1b （已单独合并，不等本块其余的）说明放不下时规范和技能让位（D11），在 `brief-layout.ts` 里按 `brief-trim.ts` 的次序省，省了就在 `more` 开头写 `briefReadFirst` 那一句；次序、那句话和预留都用 `brief-trim.ts` 现成的，不另写一份；第一步"缩短缺席的原因"只有工作流的一段有，也在这里做好。`briefExtraLeft` 改成按全省掉算，剩下的不到 `BRIEF_READ_FIRST_BYTES` 就是放不下，由调用处比；它不再收规范和技能。**工作流推进那一块（`add-flows` 第 4 块）用它**，不另写。用例（含 `add-flows` design D9 列的排版用例，全部在这里过）：
   - 每一步恰好放得下和多一个字节，前一样没省完不省下一样；
   - 规范、技能占满加目标 4000 字，最长的一件点头照样放得下，那句话计入 8192 字节；
   - 照那句话用 `task_show` 的 `section=contract` 读得到全部规范，用 `kb_get` 带任务编号读得到技能；
   - 建单时就没固定进去的不算在"没列全"里，仍照现有说法写读不到；
   - 任务的固定副本省之前和省之后逐字节相同；什么都没省时，说明逐字节不变；
   - 点头、补话和工作流的一段各跑一遍。
-- [ ] 5.2 `did` 的格式、摘要、`actsVerdict`，接到四处完成；等你看的原因逐种写明；这类不给平台签收。
-- [ ] 5.2b 使用者的话（派单、补话）写进任务之前，先用 `briefExtraLeft`（core，与说明的排版同一个骨架）按这张任务的项目、目标、固定的规范和技能试排：它把以后可能多出来的四条置顶记录和 `notes` 自己的外壳都算上，返回还剩多少字节。没有通用的额度，不写死数字，不按字数算。传进去的是整段 `notes`（已经存着的话加上这一句），连同点头那一段最少要占的（`leastBriefApproval`，没有还能用的也留出最长的一件）；申请点头之前也这样试。不到 `BRIEF_READ_FIRST_BYTES` 就先不收，写还能写多少（把这一句留空再问一次，得到的就是它编码后能占的字节），不等领取时才报错。用例：四条置顶都在、规范占满、四字节的字、正好和多一个字节。
+- [ ] 5.2 约定的 `acts` 排进说明，并在 `brief-layout.ts` 的 `SPEC_COVERED` 登记；`did` 的格式、摘要、`actsVerdict`，接到四处完成；等你看的原因逐种写明；这类不给平台签收。
+- [ ] 5.2b 使用者的话（派单、补话）写进任务之前，先用 `briefExtraLeft`（core，与说明的排版同一个骨架）按这张任务的项目和目标试排（规范和技能按全让位算）：它把以后可能多出来的四条置顶记录和 `notes` 自己的外壳都算上，返回还剩多少字节。没有通用的额度，不写死数字，不按字数算。传进去的是整段 `notes`（已经存着的话加上这一句），连同点头那一段最少要占的（`leastBriefApproval`，没有还能用的也留出最长的一件）；申请点头之前也这样试。不到 `BRIEF_READ_FIRST_BYTES` 就先不收，写还能写多少（把这一句留空再问一次，得到的就是它编码后能占的字节），不等领取时才报错。用例：四条置顶都在、规范占满、四字节的字、正好和多一个字节。
 - [ ] 5.3 补话的写入、只带没看过的、`notes_unread` 和 `seen_note`（进内容摘要；老办法认重发时附上没看过的）。
 
 - [ ] 5.4 `core/src/principals/role-events.ts` 现在把等点头的卡住整条略过，换成给它看：说明里标了 `cut` 的，在 `task_show` 的历史里要读得到动作、对象、细节和附的话的全文，附的话写满也一个字不少。

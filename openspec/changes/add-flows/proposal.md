@@ -59,4 +59,4 @@
 
 ## Impact
 
-依赖 `add-task-sharing-rules` 全部合并，和 `add-conversation` 两边同时做；只有第 4 块要等它的第 5 块：说明放不下时省规范和技能的排版由那边做，这边用现成的。新增 `packages/core/src/flows/`、`packages/hub/src/flows/`。
+依赖 `add-task-sharing-rules` 全部合并，和 `add-conversation` 两边同时做；说明放不下时省规范和技能的排版（它的 5.1b）已单独合并，这边用现成的。新增 `packages/core/src/flows/`、`packages/hub/src/flows/`。

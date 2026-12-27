@@ -3,8 +3,10 @@ import { z } from 'zod'
 import { trustedEntryOf } from '../src/entries.ts'
 import {
   type AskedApproval,
+  BRIEF_GAP_TEXT,
   BRIEF_MAX_BYTES,
   BRIEF_MORE_COMPLETE,
+  BRIEF_MORE_RECORDS,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefApproval,
   type BriefObservationInput,
@@ -48,7 +50,7 @@ import {
   layoutTaskBrief,
   markedGaps,
 } from '../src/principals/brief-layout.ts'
-import { BRIEF_READ_FIRST_BYTES } from '../src/principals/brief-trim.ts'
+import { BRIEF_READ_FIRST_BYTES, briefReadFirst } from '../src/principals/brief-trim.ts'
 
 /**
  * 任务说明新布局（add-reviewed-knowledge 第 4 节，D10、D11）的纯函数测试。
@@ -315,6 +317,8 @@ function checkLayout(b: TaskBrief) {
   expect(bytes(b) <= BRIEF_MAX_BYTES).toBe(true)
   const parsed = taskBriefSchema.safeParse(JSON.parse(JSON.stringify(b)))
   expect(parsed.success && sameJson(parsed.data, b)).toBe(true)
+  // 让位之后规范和技能没列全，同一段里不能又说不用再读。
+  if (b.more.includes('读全再动手')) expect(b.more).not.toContain(BRIEF_MORE_COMPLETE)
 }
 
 /** 一条规范（事件里的固定形态），正文用指定字符串。 */
@@ -525,7 +529,7 @@ describe('规范整节', () => {
     expect(sameJson(b.norms, { items: [briefNorm(first), briefNorm(short)], omitted: 3 })).toBe(
       true,
     )
-    expect(b.norms?.items[1]?.check).toBe('由程序检查：必填项')
+    expect(b.norms?.items[1]).toHaveProperty('check', '由程序检查：必填项')
   })
 
   test('只有建单时省略的条数：仍有规范一节，写明省略了几条', () => {
@@ -1442,12 +1446,16 @@ describe('写进任务之前试排（briefExtraLeft）', () => {
     ),
   )
   test.each(cases)('%s：正好放得下的，四条置顶都出现之后真的排得出来', (_, goal, ws, full) => {
+    // 规范和技能按全让位算，另要留出"没列全"那一句。
     const left = briefExtraLeft(fixed(goal, ws, full), EMPTY)
-    expect(left).toBeGreaterThan(0)
+    const room = left - BRIEF_READ_FIRST_BYTES
+    expect(room).toBeGreaterThan(0)
     for (const unit of ['x', '字', '𠮷']) {
-      const text = textOf(unit, left)
-      expect(briefExtraLeft(fixed(goal, ws, full), { notes: [text] })).toBe(0)
-      expect(briefExtraLeft(fixed(goal, ws, full), { notes: [`${text}x`] })).toBe(-1)
+      const text = textOf(unit, room)
+      expect(briefExtraLeft(fixed(goal, ws, full), { notes: [text] })).toBe(BRIEF_READ_FIRST_BYTES)
+      expect(briefExtraLeft(fixed(goal, ws, full), { notes: [`${text}x`] })).toBe(
+        BRIEF_READ_FIRST_BYTES - 1,
+      )
       for (const role of ['alpha', LONG_ROLE]) {
         const r = happened(goal, ws, full, role)(text)
         expect(r.ok).toBe(true)
@@ -1461,14 +1469,17 @@ describe('写进任务之前试排（briefExtraLeft）', () => {
     expect(happened(goal, ws, full, LONG_ROLE)('x'.repeat(left + 200)).ok).toBe(false)
   })
 
-  test.each(cases)(
-    '%s：规范和技能全让位、加上那句话之后，总放得下写到最长的一件点头',
-    (_, goal, ws, full) => {
-      const task = fixed(goal, ws, full)
-      const left = briefExtraLeft({ ...task, knowledge: {} }, { approval: leastBriefApproval([]) })
-      expect(left - BRIEF_READ_FIRST_BYTES).toBeGreaterThanOrEqual(0)
-    },
-  )
+  test.each(cases)('%s：总放得下写到最长的一件点头，规范和技能再长也一样', (_, goal, ws, full) => {
+    const task = fixed(goal, ws, full)
+    const extra = { approval: leastBriefApproval([]) }
+    expect(briefExtraLeft(task, extra)).toBeGreaterThanOrEqual(BRIEF_READ_FIRST_BYTES)
+    // 没有人领过、什么都没发生时也一样排得出来。
+    const r = layoutTaskBrief(makeTask({ goal, workspace: ws }), [], ALPHA, {
+      knowledge: task.knowledge,
+      extra: () => extra,
+    })
+    expect(r.ok && sameJson(r.data.approval, extra.approval)).toBe(true)
+  })
 
   test('点头和补话一起算：没用完的五件、以前的五件、附的长话、没看过的补话，收下了就排得出来', () => {
     const ask = (n: number, more: Partial<AskedApproval>): AskedApproval => ({
@@ -1524,5 +1535,238 @@ describe('写进任务之前试排（briefExtraLeft）', () => {
       expect(open.every((a) => a.target === '字'.repeat(100) && a.cut === true)).toBe(true)
       expect(got.how).toContain('读全')
     }
+  })
+})
+
+describe('另加的一段放不下时，规范和技能让位（add-conversation D11、add-flows D9）', () => {
+  /** 四条规范合计占满、三个最长的技能、四条置顶、4000 字的目标；另有 2 条规范建单时就没固定进去。 */
+  const NORMS: NormPack = (() => {
+    const pins = [1, 2, 3, 4].map((n) => norm(n, `第 ${n} 条：${'𠮷'.repeat(110)}`))
+    const spare =
+      NORMS_SECTION_MAX_BYTES - fieldCost('norms', { items: pins.map(briefNorm), omitted: 2 })
+    pins[3] = norm(4, `${pins[3]?.text}${'x'.repeat(spare)}`)
+    return { pins, omitted: 2 }
+  })()
+  const knowledge = { norms: NORMS, skills: longSkills() }
+  const task = makeTask({ goal: LONG_GOAL, claim: { claimant: 'role:alpha', claim: 2 } })
+  const { events } = pinnedLedger()
+  const wide = (size: number) => '𠮷'.repeat(Math.floor(size / 4)) + 'x'.repeat(size % 4)
+
+  /** 三段各一种样子，`size` 是其中使用者写的那句编码后的字节。 */
+  const SECTIONS = {
+    补话: (size: number) => ({ notes: { unread: [wide(size)] } }),
+    点头: (size: number) => ({
+      approval: layoutBriefApproval(
+        [
+          {
+            approval_id: `a-${'1'.repeat(16)}`,
+            state: 'agreed',
+            action: 'pay',
+            target: '𠮷'.repeat(100),
+            detail: '细',
+            note: wide(size),
+          },
+        ],
+        100_000,
+      ) as BriefApproval,
+    }),
+    工作流: (size: number) => ({
+      flow: { step: 'merge', round: 2, owner: wide(size), from: [`aa ${subId(1)}`] },
+    }),
+  }
+  const run = (extra: Record<string, unknown>, o: BriefLayoutOptions = {}) =>
+    layoutTaskBrief(task, events, ALPHA, { knowledge, extra: () => extra, ...o })
+  const must = (extra: Record<string, unknown>, o?: BriefLayoutOptions): TaskBrief => {
+    const r = run(extra, o)
+    if (!r.ok) throw new Error(r.error.message)
+    checkLayout(r.data)
+    return r.data
+  }
+  /** 省到哪了：[技能描述的字节, 几个技能名字, 几条规范正文, 几条规范标识]。 */
+  const shown = (b: TaskBrief) => {
+    const [skills, norms] = [b.skills?.items ?? [], b.norms?.items ?? []]
+    return [
+      skills.reduce((n, k) => n + bytes(k.description) - 2, 0),
+      skills.length,
+      norms.filter((n) => 'text' in n).length,
+      norms.length,
+    ] as const
+  }
+
+  test.each(Object.entries(SECTIONS))(
+    '%s：每一步都是恰好放得下就不省，多一个字节才省下一样，前一样没省完不碰后一样',
+    (_, make) => {
+      const at = (size: number) => shown(must(make(size))).join()
+      // 从最短写到放不下为止，找出每一次变化发生在哪个字节。
+      let [low, high] = [1, BRIEF_MAX_BYTES]
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2)
+        if (run(make(mid)).ok) low = mid
+        else high = mid - 1
+      }
+      const most = low
+      const seen: string[] = [at(1)]
+      for (let from = 1; at(from) !== at(most); ) {
+        const now = at(from)
+        let [a, z] = [from, most]
+        while (z - a > 1) {
+          const mid = Math.floor((a + z) / 2)
+          // 技能描述是一点点短的，每个长度都算同一步。
+          if (at(mid) === now) a = mid
+          else z = mid
+        }
+        seen.push(at(z))
+        from = z
+      }
+      const steps = seen.map((x) => x.split(',').map(Number) as [number, number, number, number])
+      expect(steps[0]?.slice(1)).toEqual([3, 4, 4])
+      expect(steps.at(-1)).toEqual([0, 0, 0, 0])
+      for (const [i, step] of steps.entries()) {
+        const before = steps[i - 1]
+        if (before !== undefined) expect(step.every((n, k) => n <= (before[k] ?? 0))).toBe(true)
+        const [words, names, texts, ids] = step
+        if (names < 3) expect(words).toBe(0)
+        if (texts < 4) expect(names).toBe(0)
+        if (ids < 4) expect(texts).toBe(0)
+      }
+      // 两样规范都真的走到过：正文省了标识还在。
+      expect(steps.some(([, , texts, ids]) => texts < 4 && ids === 4)).toBe(true)
+      // 使用者写的那句一字不缩；再多一个字节就连全省掉也放不下，如实报错。
+      const full = must(make(most))
+      expect(JSON.stringify(full).includes(wide(most))).toBe(true)
+      expect(run(make(most + 1))).toMatchObject({ ok: false, error: { details: { extra: true } } })
+    },
+  )
+
+  test('每一步都写清还差几条、去哪里读；建单时没固定进去的不算在内，仍说读不到', () => {
+    const said = new Set<string | null>()
+    for (let size = 1; ; size += 97) {
+      const r = run(SECTIONS.补话(size))
+      if (!r.ok) break
+      const b = r.data
+      const [, names, texts, ids] = shown(b)
+      const sentence = briefReadFirst({ norms: 4 - texts, skills: 3 - names })
+      said.add(sentence)
+      if (sentence === null) expect(b.more).not.toContain('没列全')
+      else expect(b.more.startsWith(sentence)).toBe(true)
+      expect(b.more).toContain(BRIEF_GAP_TEXT.lost)
+      if (b.norms !== undefined) expect(b.norms.omitted).toBe(2 + 4 - ids)
+      if (b.skills !== undefined) expect(b.skills.omitted).toBe(3 - names)
+      // 只留标识的那几条带着版本，对得上合同里的哪一条。
+      for (const [i, n] of (b.norms?.items ?? []).entries())
+        if (!('text' in n)) expect(n).toEqual({ id: `norms/rule-${i + 1}`, version: i + 1 })
+    }
+    expect(said.size).toBeGreaterThan(3)
+  })
+
+  test('缺席的原因最先缩，谁缺席一定在；缩完了才轮到技能和规范', () => {
+    const why = '额度用完'.repeat(60)
+    const make = (size: number) => ({
+      flow: { step: 'merge', round: 2, owner: wide(size), missing: [`bb ${why}`, `cc ${why}`] },
+    })
+    const linesOf = (b: TaskBrief) => (b.flow as { missing: string[] }).missing
+    const spare = must(
+      { flow: { step: 'merge', round: 2, owner: '', missing: ['bb 忙'] } },
+      {
+        knowledge: {},
+      },
+    )
+    expect(linesOf(spare)).toEqual(['bb 忙'])
+    let cut = 0
+    for (let size = 1; ; size += 61) {
+      const r = run(make(size))
+      if (!r.ok) break
+      const lines = linesOf(r.data)
+      expect(lines.map((l) => l.split(' ')[0])).toEqual(['bb', 'cc'])
+      const whole = lines.every((l) => l.endsWith(why))
+      const gone = lines.every((l) => l.length === 2)
+      if (!whole) cut += 1
+      // 两个人的原因缩到一样长。
+      expect((lines[0] as string).slice(2)).toBe((lines[1] as string).slice(2))
+      const [words, names, texts] = shown(r.data)
+      const all = longSkills().length
+      if (names < all || texts < 4) expect(gone).toBe(true)
+      if (!gone) expect(words).toBe(shown(must({ notes: [''] }, { knowledge }))[0])
+    }
+    expect(cut).toBeGreaterThan(2)
+  })
+
+  test('让位只动说明：固定的规范和技能前后逐字节相同', () => {
+    const before = JSON.stringify(knowledge)
+    const extra = { approval: leastBriefApproval([]), notes: { unread: [wide(1500)] } }
+    const kept = JSON.stringify(extra)
+    const b = must(extra)
+    expect(b.more).toContain('没列全')
+    expect(JSON.stringify(knowledge)).toBe(before)
+    expect(JSON.stringify(extra)).toBe(kept)
+  })
+
+  test('只有技能或只有规范、名字很短：全让位也按那句话的实际长度算，放得下的都排得出来', () => {
+    const short = [{ id: 'skills/a', tree: 'e'.repeat(40), version: null, description: '' }]
+    for (const own of [
+      { skills: short },
+      { skills: short, norms: { pins: [], omitted: 999 } },
+      { norms: { pins: [norm(1, '短')], omitted: 0 } },
+      { norms: { pins: [], omitted: 999 } },
+    ]) {
+      const left = briefExtraLeft(
+        { id: TASK, workspace: WS, contract: { goal: LONG_GOAL }, readonly: false },
+        { notes: { unread: [''] } },
+      )
+      must(SECTIONS.补话(left - BRIEF_READ_FIRST_BYTES), { knowledge: own })
+    }
+  })
+
+  test('其余内容都放全了，只有规范和技能让位：只说先去读全，不说不用再读', () => {
+    const short = { goal: '处理' }
+    const l = new Ledger()
+    l.created(short)
+    l.claimed('alpha', 1)
+    const pins = [1, 2, 3].map((n) => norm(n, '𠮷'.repeat(180)))
+    const extra = { approval: leastBriefApproval([]), notes: { unread: ['𠮷'.repeat(970)] } }
+    const r = layoutTaskBrief(
+      makeTask({ ...short, claim: { claimant: 'role:alpha', claim: 1 } }),
+      l.events,
+      ALPHA,
+      { knowledge: { norms: { pins, omitted: 0 }, skills: longSkills() }, extra: () => extra },
+    )
+    if (!r.ok) throw new Error(r.error.message)
+    checkLayout(r.data)
+    const left = briefReadFirst({ norms: 1, skills: 3 })
+    expect(r.data.more).toBe(`${left}${BRIEF_MORE_RECORDS}`)
+  })
+
+  test('没有要让位的内容：说明逐字节不变', () => {
+    const o = { random: () => '0123456789abcdef' }
+    const readonly = new Ledger()
+    readonly.created({ readonly: true })
+    const rich = {
+      ...o,
+      knowledge: { ...knowledge, experience: pack([experience(1), experience(2, true)]) },
+      observation: observationInput(10),
+    }
+    const samples = [
+      layout(makeTask(), [], ALPHA, o),
+      layout(makeTask(), readonly.events, ALPHA, o),
+      layout(task, events, ALPHA, rich),
+      layout(makeTask(), [], ALPHA, { ...rich, extra: () => ({ notes: { unread: ['短'] } }) }),
+      layout(makeTask({ goal: LONG_GOAL, context: FULL_CONTEXT }), [], ALPHA, {
+        ...o,
+        knowledge: { skills: longSkills() },
+        extra: () => ({ approval: leastBriefApproval([]) }),
+      }),
+    ]
+    // 这几个号是有让位之前（main 的 dbc27293）算出来的。
+    expect(
+      samples.map((b) =>
+        new Bun.CryptoHasher('sha256').update(JSON.stringify(b)).digest('hex').slice(0, 16),
+      ),
+    ).toEqual([
+      '2dae7d07aaee8cf5',
+      '7fd76643421c1259',
+      '3dc1fe48d965ac72',
+      'fa88eb5124f2b3a2',
+      '53fe9bf6a5ebcac2',
+    ])
   })
 })
