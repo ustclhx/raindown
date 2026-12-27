@@ -37,6 +37,9 @@ export const stateText = (t: {
 
 export const taskHref = (id: string) => `/ui/tasks/${encodeURIComponent(id)}`
 
+/** 总入口口头转来的（add-conversation D9）：看板、任务页、对话都这样写。 */
+export const relayedText = (entry: string) => `${entry} 说是你在别处交代的`
+
 /** 页面出错时的提示：错误码、说明与逐条问题。 */
 export interface PageError {
   code: string

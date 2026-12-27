@@ -160,6 +160,8 @@
 @custom-variant touch (@media (pointer: coarse));
 /* 一组链接里当前的那一个。 */
 @custom-variant current (&[aria-current="page"]);
+/* 脚本正在定时看有没有新的（见 live.ts）。 */
+@custom-variant polling (:root[data-live-polling] &);
 /* 浏览器接管成功后，原生的那一份怎么变（见 island.tsx）。 */
 @custom-variant enhanced ([data-enhanced] > &);
 
@@ -447,6 +449,34 @@
 @custom-variant without-lines {
   @supports selector(:has(*)) {
     &:is([data-file]:not(:has(:checked[data-mark~="lines"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-no-entry {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="no-entry"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-no-entry {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="no-entry"])) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant with-entry-off {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="entry-off"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-entry-off {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="entry-off"])) *) {
       @slot;
     }
   }

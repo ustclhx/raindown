@@ -29,10 +29,18 @@ export {
   type SiteSection,
   sectionCrumb,
 } from './raindown/app-shell.tsx'
+export {
+  ChatBubble,
+  type ChatBubbleProps,
+  ChatState,
+  type ChatStateProps,
+  ComposerBar,
+} from './raindown/chat.tsx'
 export { CopyBlock } from './raindown/copy-block.tsx'
 export { type DiffRow, DiffView } from './raindown/diff-view.tsx'
 export { AlertDialog, Select } from './raindown/interactive.tsx'
 export { ItemRow, ItemRows } from './raindown/item-rows.tsx'
+export { LiveItem, LiveList, LiveMark, LiveNow, OnceKey } from './raindown/live.tsx'
 export {
   EmptyState,
   KeyValue,

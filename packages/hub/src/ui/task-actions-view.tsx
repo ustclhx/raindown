@@ -1,9 +1,13 @@
 import {
+  type ApprovalVoid,
   CHECKERS,
   DECISION_TEXT_MAX,
   type DeliverableFieldSpec,
   HANDOFF_NOTE_MAX,
+  IMPORTANT_ACT_TEXT,
+  type ImportantThing,
   isTerminalStatus,
+  NOTES_UNREAD_CHARS_MAX,
   passedCheckLabels,
   type ReportQuestion,
   type TaskDeliveryDetail,
@@ -13,6 +17,7 @@ import {
   WITHDRAW_LIMITS_TEXT,
 } from '@raindown/core'
 import {
+  Alert,
   AlertDialog,
   Button,
   type ButtonVariant,
@@ -21,6 +26,8 @@ import {
   Disclosure,
   Field,
   Input,
+  KeyValue,
+  OnceKey,
   RadioGroup,
   Section,
   Select,
@@ -28,6 +35,8 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
+import type { ChatCard } from '../chat/types.ts'
+import type { ActsConcern, Approval } from '../delivery/approval.ts'
 import { FIELD_PREFIX } from './forms.ts'
 import { AbsoluteTime, REASON_LABEL, Time } from './page.tsx'
 import { textareaValue } from './render.ts'
@@ -236,6 +245,230 @@ const ReplyForm: FC<{ model: TaskPageModel }> = ({ model }) => {
   )
 }
 
+// ---------- 点头 ----------
+
+/** 要点头的那一件：做什么、对哪里、细节。 */
+const Thing: FC<{ thing: ImportantThing }> = ({ thing }) => (
+  <KeyValue
+    items={[
+      { label: '要做什么', value: IMPORTANT_ACT_TEXT[thing.action] },
+      { label: '对什么做', value: thing.target },
+      { label: '细节', value: <span className="whitespace-pre-wrap">{thing.detail}</span> },
+    ]}
+  />
+)
+
+/** 点头的卡片，任务页和对话里共用。`action` 是提交到哪。 */
+export const ApprovalForm: FC<{
+  action: string
+  approval: Approval
+  external: boolean
+  /** 上次没提交成时写着的。 */
+  note?: string
+}> = ({ action, approval, external: folded, note = '' }) => (
+  <form
+    method="post"
+    action={action}
+    encType="multipart/form-data"
+    className={formLook}
+    data-form="approval"
+    data-approval={approval.approval_id}
+  >
+    <input type="hidden" name="_approval" value={approval.approval_id} />
+    {external(folded, <Thing thing={approval} />)}
+    <Field
+      id={`f-${approval.approval_id}`}
+      label="附一句（可不填）"
+      help="它再来取的时候会看到。"
+      limit={DECISION_TEXT_MAX}
+    >
+      <Textarea name="_note" rows={2} defaultValue={textareaValue(note)} />
+    </Field>
+    <div className="flex flex-wrap gap-2">
+      <Button variant="primary" name="_decision" value="agreed">
+        同意
+      </Button>
+      <Button name="_decision" value="declined">
+        不同意
+      </Button>
+    </div>
+  </form>
+)
+
+/** 在等点头，可是没有能点的了：它断开了。 */
+export const approvalClosed = (
+  blocked: { reason: string } | null | undefined,
+  approvals: readonly { state: string }[] = [],
+): boolean => blocked?.reason === 'approval' && !approvals.some((a) => a.state === 'waiting')
+export const APPROVAL_CLOSED = '它已经断开，这一次不用点了。可以换人或停。'
+
+/** 那一次点头为什么作废。可能没等到你点就作废了，所以不写"你同意之后"，只有补话例外。 */
+const VOID_TEXT: Record<ApprovalVoid, string> = {
+  note: '你同意之后又补了话',
+  returned: '结果被你退回过',
+  failed: '它报过没做成',
+  cancelled: '任务停了',
+  handed_off: '任务换过人',
+  released: '任务放回去重新等人领了',
+  disconnected: '它断开过',
+}
+const thingText = (t: ImportantThing) =>
+  `${IMPORTANT_ACT_TEXT[t.action]}，${t.target}（${t.detail}）`
+
+const concernText = (c: ActsConcern): { why: string; thing: ImportantThing | null } => {
+  switch (c.why) {
+    case 'unasked':
+      return { why: '没有事先点头，它就做了', thing: c.thing }
+    case 'declined':
+      return { why: '你没有同意，它还是做了', thing: c.thing }
+    case 'void':
+      return { why: `那次点头已经作废（${VOID_TEXT[c.void]}），它还是做了`, thing: c.thing }
+    case 'unreported':
+      return { why: '你同意过这一件，它没说做没做', thing: c.thing }
+    case 'empty':
+      return { why: '它说没有做要你点头的事', thing: null }
+  }
+}
+
+/** 为什么要你看：重要动作对不上。 */
+export const Concerns: FC<{ list: ActsConcern[]; external: boolean }> = ({
+  list,
+  external: folded,
+}) =>
+  list.length === 0 ? null : (
+    <div data-section="concerns">
+      <Alert variant="waiting" title="有重要的事要你看过再签">
+        <ul className="flex flex-col gap-2">
+          {list.map((c, i) => {
+            const { why, thing } = concernText(c)
+            return (
+              <li key={`${c.why}-${i}`} data-concern={c.why}>
+                <p className="text-foreground">{why}</p>
+                {thing ? external(folded, <p>{thingText(thing)}</p>) : null}
+              </li>
+            )
+          })}
+        </ul>
+      </Alert>
+    </div>
+  )
+
+const STATE_TEXT = { agreed: '已同意', used: '已同意', declined: '没同意' } as const
+
+/** 点过的那几件，收起来。 */
+export const Decided: FC<{ approvals: Approval[]; external: boolean }> = ({
+  approvals,
+  external: folded,
+}) => {
+  const past = approvals.filter((a) => a.state !== 'waiting')
+  if (past.length === 0) return null
+  return (
+    <Disclosure summary={`点过头的事（${past.length} 件）`}>
+      {external(
+        folded,
+        <ul className="flex flex-col gap-2" data-section="decided">
+          {past.map((a) => (
+            <li key={a.approval_id} className="wrap-anywhere" data-approval-state={a.state}>
+              <p>
+                {a.state === 'void'
+                  ? `已作废（${VOID_TEXT[a.why]}）`
+                  : a.state === 'waiting'
+                    ? null
+                    : STATE_TEXT[a.state]}
+                ：{thingText(a)}
+              </p>
+              {a.note ? <p className="text-muted-foreground">你附的话：{a.note}</p> : null}
+            </li>
+          ))}
+        </ul>,
+      )}
+    </Disclosure>
+  )
+}
+
+// ---------- 补一句 ----------
+
+/** 补过的话。 */
+export const NoteList: FC<{ notes: ChatCard['notes']; who: string; entry: string }> = ({
+  notes,
+  who,
+  entry,
+}) =>
+  notes.length === 0 ? null : (
+    <ul className="flex flex-col gap-1" data-section="notes">
+      {notes.map((n) => (
+        <li key={n.note_id} className="wrap-anywhere">
+          {n.from === 'owner' ? '你补的' : `${entry} 替你补的`}：{n.text}
+          <span className="text-muted-foreground">{n.seen ? '' : `（${who} 还没看到）`}</span>
+        </li>
+      ))}
+    </ul>
+  )
+
+/** 给在做的任务补一句；收不下时写为什么。 */
+export const NoteForm: FC<{
+  action: string
+  id: string
+  once: string
+  refusal: string | null
+  draft?: { text: string; error: string } | null
+}> = ({ action, id, once, refusal, draft = null }) =>
+  refusal !== null ? (
+    <p className="text-muted-foreground" data-note-refused>
+      {refusal}
+    </p>
+  ) : (
+    <Disclosure summary="补一句" open={draft !== null}>
+      <form
+        method="post"
+        action={action}
+        encType="multipart/form-data"
+        className={formLook}
+        data-form="note"
+      >
+        <OnceKey name="_key" value={once} />
+        <Field
+          id={id}
+          label="要补的话"
+          help="它交之前会看到。同意过、还没做的事，要重新问你。"
+          limit={NOTES_UNREAD_CHARS_MAX}
+          error={draft?.error}
+        >
+          <Textarea name="_text" rows={2} defaultValue={textareaValue(draft?.text ?? '')} />
+        </Field>
+        <Button className="self-start">补上</Button>
+      </form>
+    </Disclosure>
+  )
+
+/** 任务页上点过的头和补的话；不能补的老任务没有这一块。 */
+export const TalkSection: FC<{ model: TaskPageModel }> = ({ model }) => {
+  const { talk, task, names } = model
+  if (!talk) return null
+  const over = isTerminalStatus(task.status)
+  const past = talk.approvals.some((a) => a.state !== 'waiting')
+  if (over && !past && talk.notes.length === 0) return null
+  return (
+    <Section title="补充和点头" data-section="talk">
+      <NoteList
+        notes={talk.notes}
+        who={nameOf(`role:${taskAssignee(task) ?? ''}`, names)}
+        entry={talk.entry}
+      />
+      {over ? null : (
+        <NoteForm
+          action={`${taskHref(task.id)}/notes`}
+          id="f-task-note"
+          once={talk.key}
+          refusal={talk.note_refusal}
+          draft={talk.draft ?? null}
+        />
+      )}
+      <Decided approvals={talk.approvals} external={model.external} />
+    </Section>
+  )
+}
+
 /** 停下来等你的：问的是什么、缺什么、试过什么，下面接着能做的。 */
 export const Blocked: FC<{ model: TaskPageModel }> = ({ model }) => {
   const info = model.blocked
@@ -260,6 +493,27 @@ export const Blocked: FC<{ model: TaskPageModel }> = ({ model }) => {
           {onRunPage(model.task) ? null : '请接管、转给别的角色或放回待领，也可以取消这张任务。'}
         </p>
         <Arrange model={model} open />
+      </Section>
+    )
+  }
+  if (info.reason === 'approval') {
+    // 打字回复不算点头，这里没有回复框。
+    const asked = model.talk?.approvals.find((a) => a.state === 'waiting')
+    return (
+      <Section title="等你点头" id="actions" data-section="blocked">
+        {asked ? (
+          <ApprovalForm
+            action={`${taskHref(model.task.id)}/approval`}
+            approval={asked}
+            external={model.external}
+            note={model.talk?.approval_note ?? ''}
+          />
+        ) : (
+          <>
+            <p data-approval-closed>{APPROVAL_CLOSED}</p>
+            <Arrange model={model} open />
+          </>
+        )}
       </Section>
     )
   }

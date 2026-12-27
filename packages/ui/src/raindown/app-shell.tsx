@@ -5,6 +5,7 @@ import {
   BackIcon,
   BoardIcon,
   BotIcon,
+  ChatIcon,
   ExpandIcon,
   KnowledgeIcon,
   LogOutIcon,
@@ -12,16 +13,20 @@ import {
   ReportIcon,
 } from '../icons.tsx'
 
-/** 导航里的五项。 */
-export type SiteSection = 'board' | 'projects' | 'knowledge' | 'reports' | 'roles'
+/** 导航里的几项。 */
+export type SiteSection = 'board' | 'chats' | 'projects' | 'knowledge' | 'reports' | 'roles'
 
 const SECTIONS = {
   board: { href: '/ui/board', label: '看板', Icon: BoardIcon },
+  chats: { href: '/ui/chats', label: '对话', Icon: ChatIcon },
   projects: { href: '/ui/projects', label: '项目', Icon: ProjectIcon },
   knowledge: { href: '/ui/knowledge', label: '知识', Icon: KnowledgeIcon },
   reports: { href: '/ui/reports', label: '日报', Icon: ReportIcon },
   roles: { href: '/ui/roles', label: 'bot 和角色', Icon: BotIcon },
 } as const
+
+/** 手机底部栏；日报从看板进。 */
+const TABS = ['board', 'chats', 'projects', 'knowledge', 'roles'] as const
 
 /** 面包屑的上级；当前页不写，由 `title` 补上。 */
 export interface Crumb {
@@ -48,6 +53,8 @@ export interface AppShellProps {
   actions?: ReactNode
   /** 等你的数量；读不到时为 null，不显示。 */
   waiting: number | null
+  /** 导航里有没有“对话”；对话的页面接上时去掉这一项，一直都有（add-conversation 7.1）。 */
+  chats?: boolean
   /** 侧栏列出的项目。`current` 是正文说的那个项目。 */
   projects: { href: string; label: string; current?: boolean }[]
   children: ReactNode
@@ -95,6 +102,7 @@ export function AppShell({
   views,
   actions,
   waiting,
+  chats = false,
   projects,
   children,
 }: AppShellProps) {
@@ -130,6 +138,7 @@ export function AppShell({
         <nav aria-label="页面" className="flex min-h-0 flex-1 flex-col">
           <div className="border-b border-border px-2 py-3">
             {item('board', <Waiting count={waiting} className="ml-auto" />)}
+            {chats ? item('chats') : null}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-3">
             <NavGroup
@@ -184,9 +193,12 @@ export function AppShell({
 
       <nav
         aria-label="页面"
-        className="tabbar fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-border bg-background md:hidden"
+        className={cn(
+          'tabbar fixed inset-x-0 bottom-0 z-20 grid border-t border-border bg-background md:hidden',
+          chats ? 'grid-cols-5' : 'grid-cols-4',
+        )}
       >
-        {(['board', 'projects', 'knowledge', 'roles'] as const).map((section) => {
+        {TABS.filter((section) => chats || section !== 'chats').map((section) => {
           const { href, label, Icon } = SECTIONS[section]
           return (
             <a

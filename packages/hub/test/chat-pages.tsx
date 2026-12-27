@@ -1,0 +1,492 @@
+import {
+  type HandoffBasis,
+  NO_REGISTERED_SECRETS,
+  ok,
+  type Result,
+  type TaskView,
+  taskAssignee,
+} from '@raindown/core'
+import { Hono } from 'hono'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import type { ReactNode } from 'react'
+import type { ChatCard, ChatService } from '../src/chat/types.ts'
+import { SESSION_COOKIE, UI_SECURITY_HEADERS } from '../src/ui/app.tsx'
+import { ICON_SVG, uiAssets } from '../src/ui/assets.ts'
+import { type ChatPagesDeps, mountChatPages } from '../src/ui/chat-routes.tsx'
+import { newFormKey } from '../src/ui/forms.ts'
+import { LoginPage } from '../src/ui/login-view.tsx'
+import { ProjectNames } from '../src/ui/project-names.ts'
+import { page } from '../src/ui/render.ts'
+import { withShell } from '../src/ui/shell.tsx'
+import { ProjectPage } from '../src/ui/source-views.tsx'
+import { TaskPage, type TaskPageModel } from '../src/ui/task-views.tsx'
+import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
+import { CHAT_FAKE, createChatFake } from './chat-fake.ts'
+
+/**
+ * 对话几页的测试环境（add-conversation 第 6 块）：页面是真的，服务是 `createChatFake()`。还没接进网页应用，
+ * 所以在这里自己装一个：导航里有“对话”，另带这些任务的任务页和这些项目的项目页。页面测试和走查共用。
+ */
+
+const PORT = 47_322
+const { workspaces: W, chats: C } = CHAT_FAKE
+
+/** 假实现里走不出来的几种样子，直接改卡片。 */
+type Patch = (card: ChatCard) => ChatCard
+export type ChatWorld = Awaited<ReturnType<typeof chatWorld>>
+
+export async function chatWorld(o: { port?: number } = {}) {
+  const port = o.port ?? PORT
+  const fake = await createChatFake().ready
+  const patches = new Map<string, Patch>()
+  /** 带外面来的内容的任务。 */
+  const outside = new Set<string>()
+  /** 交给任务服务的每一次，假实现里没有对应动作的只记下来。 */
+  const calls: { what: string; id: string; body?: unknown }[] = []
+  const told = (what: string, id: string, body?: unknown) => {
+    calls.push({ what, id, ...(body === undefined ? {} : { body }) })
+    return ok({}) as Result<never>
+  }
+
+  /** 列表里先当一个对话也没有。 */
+  const view = { nothing: false }
+  const chat: ChatService = {
+    ...fake.chat,
+    list: (filter) => (view.nothing ? [] : fake.chat.list(filter)),
+    view(id, after) {
+      const r = fake.chat.view(id, after)
+      return r.ok
+        ? ok({ ...r.data, cards: r.data.cards.map((c) => patches.get(c.task.id)?.(c) ?? c) })
+        : r
+    },
+  }
+  const cardsOf = (chat_id: string): ChatCard[] => {
+    const r = chat.view(chat_id)
+    return r.ok ? r.data.cards : []
+  }
+  const cardOf = (id: string) =>
+    chat
+      .list()
+      .flatMap((c) => cardsOf(c.chat_id))
+      .find((c) => c.task.id === id)
+  const projects = new ProjectNames([
+    { ref: W.entry, name: '演示项目' },
+    { ref: W.plain, name: '演示网站' },
+    { ref: W.broken, name: '演示文档' },
+    { ref: W.paused, name: '演示商店' },
+    { ref: W.leftover, name: '演示博客' },
+  ])
+  const people = await fake.chat.compose({ workspace: W.entry })
+  const roles = people.ok ? people.data.recipients : []
+  const names = new Map(roles.map((r) => [r.id, r.name]))
+  const deliverables = [
+    { name: 'general', title: '一般结果' },
+    { name: 'release', title: '发布结果' },
+  ]
+
+  const handoff = (id: string): HandoffBasis | null => {
+    const card = cardOf(id)
+    return card
+      ? {
+          latest_claim_id: card.task.claim?.claim_id ?? null,
+          pending_submission_id: card.submission?.submission_id ?? null,
+          stop_required: card.task.claim !== null,
+        }
+      : null
+  }
+  const deps: ChatPagesDeps = {
+    chat,
+    entry: fake.entry,
+    approvals: fake.approvals,
+    notes: fake.notes,
+    delivery: {
+      async handoff(id, body) {
+        calls.push({ what: 'handoff', id, body })
+        return (await fake.owner.handOff(id, (body as { to: string }).to)) as Result<never>
+      },
+      acceptTask: (id, body) => told('accept', id, body),
+      async returnTask(id, body) {
+        calls.push({ what: 'return', id, body })
+        return (await fake.owner.giveBack(id)) as Result<never>
+      },
+    },
+    tasks: {
+      replyTask: (id, body) => told('reply', id, body),
+      cancelTask: (id) => told('cancel', id),
+    },
+    handoff,
+    external: (id) => outside.has(id),
+    projects: async () => projects,
+    names: async () => names,
+    candidates: async () =>
+      roles.map((r) => ({
+        id: r.id,
+        name: r.name,
+        can_create: r.id === CHAT_FAKE.roles.entry,
+        reads_external: r.reads_external,
+      })),
+    deliverables: () => deliverables,
+    registeredSecrets: NO_REGISTERED_SECRETS,
+    now: fake.now,
+  }
+
+  const session = 'chat-pages'
+  const origin = `http://127.0.0.1:${port}`
+  const app = new Hono().basePath('/ui')
+  app.use('*', async (c, next) => {
+    await next()
+    for (const [k, v] of Object.entries(UI_SECURITY_HEADERS)) c.res.headers.set(k, v)
+    c.res.headers.set('Cache-Control', 'no-store')
+  })
+  const show = async (c: { html: Hono['request'] | unknown }, node: ReactNode, status = 200) =>
+    (c as { html(h: string, s: ContentfulStatusCode): Response }).html(
+      page(
+        withShell(node, {
+          waiting: 3,
+          projects: projects.refs.map((ref) => ({ ref, label: projects.of(ref) })),
+          chats: true,
+        }),
+      ),
+      status as ContentfulStatusCode,
+    )
+  for (const [name, type] of [
+    ['app.css', 'text/css'],
+    ['app.js', 'text/javascript'],
+  ] as const)
+    app.get(`/static/${name}`, (c) =>
+      c.body(uiAssets().files[name], 200, { 'Content-Type': `${type}; charset=utf-8` }),
+    )
+  app.get('/static/icon.svg', (c) => c.body(ICON_SVG, 200, { 'Content-Type': 'image/svg+xml' }))
+  const mounted = mountChatPages(app, deps, {
+    authed: (c) => c.req.header('cookie')?.includes(`${SESSION_COOKIE}=${session}`) === true,
+    sameOrigin: (c) => c.req.header('origin') === origin,
+    login: (c) => c.html(page(<LoginPage reason="missing" />), 401),
+    page: show,
+  })
+
+  app.get('/tasks/:id', (c) => {
+    const id = c.req.param('id')
+    const card = cardOf(id)
+    const task = card?.task ?? (fake.relayed?.id === id ? fake.relayed : undefined)
+    return task
+      ? show(
+          c,
+          <TaskPage
+            model={taskPageOf(task, card, { names, projects, handoff, now: fake.now() })}
+          />,
+        )
+      : c.notFound()
+  })
+  app.get('/projects/:id', async (c) => {
+    const ref = `ws/${c.req.param('id')}`
+    return show(
+      c,
+      <ProjectPage
+        model={{
+          ref,
+          name: projects.of(ref),
+          entry: await mounted.entryModel(ref),
+          tasks: { waiting: [], doing: [] },
+          sources: [],
+          broken: [],
+          suggestions: [],
+          outcomes: null,
+          reports: null,
+          reportTime: '08:30',
+          notice: null,
+          now: fake.now(),
+        }}
+      />,
+    )
+  })
+
+  const call = async (path: string, init: RequestInit = {}, cookie = true) => {
+    const res = await app.request(path.replace(/#.*$/, ''), {
+      ...init,
+      headers: {
+        ...(init.headers as Record<string, string> | undefined),
+        ...(cookie ? { Cookie: `${SESSION_COOKIE}=${session}` } : {}),
+      },
+    })
+    const html = await res.text()
+    forms.see(path, html)
+    return { status: res.status, html, location: res.headers.get('location'), res }
+  }
+  const get = (path: string, cookie = true) => call(path, {}, cookie)
+  const forms = browserForms(get)
+  /** 从打开过的页面上点出来的提交，和浏览器发的一样；不用脚本。 */
+  const post = async (
+    path: string,
+    fields: FormFields = {},
+    p: FillOptions & { origin?: string | null } = {},
+  ) => {
+    const { origin: from = origin, ...fill } = p
+    const form = await forms.fill(path, fields, fill)
+    return call(path, {
+      method: 'POST',
+      headers: { ...form.headers, ...(from === null ? {} : { Origin: from }) },
+      ...(form.body === undefined ? {} : { body: form.body }),
+    })
+  }
+  /** 让一个 bot 取走等着它的那一轮，回一句。 */
+  const reply = async (who: string, text: string) => {
+    const pack = await fake.bot.next(who)
+    if (pack === null || !pack.ok) throw new Error(`${who} 没有要回的`)
+    const turn = chat
+      .list()
+      .flatMap((c) => {
+        const r = chat.view(c.chat_id)
+        return r.ok ? r.data.turns.map((t) => ({ ...t, messages: r.data.messages })) : []
+      })
+      .find((t) => t.turn_id === pack.data.id)
+    const msgs = (turn?.messages ?? [])
+      .filter((m) => m.turn_id === pack.data.id && m.from === 'owner')
+      .map((m) => m.n)
+    const r = await fake.chat.report(fake.bot.caller(who), {
+      turn_id: pack.data.id,
+      at: fake.now(),
+      body: {
+        claim_id: pack.data.claim_id,
+        ...(who === CHAT_FAKE.roles.entry
+          ? { status: 'route', summary: text, actions: [{ op: 'reply', msgs, text }] }
+          : { status: 'reply', summary: text }),
+      },
+    })
+    if (!r.ok) throw new Error(r.error.message)
+  }
+  return {
+    reply,
+    fake,
+    app,
+    cookie: `${SESSION_COOKIE}=${session}`,
+    get,
+    post,
+    calls,
+    patches,
+    outside,
+    cardsOf,
+    chat,
+    view,
+  }
+}
+
+/** 只有这张任务自己的几样；页面上别的块都空着。 */
+function taskPageOf(
+  task: TaskView,
+  card: ChatCard | undefined,
+  o: {
+    names: Map<string, string>
+    projects: ProjectNames
+    handoff: (id: string) => HandoffBasis | null
+    now: number
+  },
+): TaskPageModel {
+  const h = o.handoff(task.id)
+  const by = taskAssignee(task)
+  return {
+    task,
+    project: o.projects.of(task.workspace),
+    stage: card?.stage ?? 'unclaimed',
+    stage_note: card?.stage_note ?? null,
+    overdue: null,
+    role_created: null,
+    returned: null,
+    claims: task.claim ? [task.claim] : [],
+    submissions: card?.submission ? [card.submission] : [],
+    record: {
+      handled_by: by === null ? null : `role:${by}`,
+      handled_active: task.claim !== null,
+      submitted: null,
+      signed: null,
+      auto_accepted: false,
+    } as TaskPageModel['record'],
+    voided_by_handoff: [],
+    voided_now: null,
+    handoff: h
+      ? {
+          modes: task.status === 'queued' ? ['reassign'] : ['takeover', 'reassign', 'release'],
+          ...h,
+          roles: [...o.names].map(([id, name]) => ({ id, name })),
+          roles_unread: false,
+          previous: null,
+          rejected: [],
+          note: '',
+          to: '',
+        }
+      : null,
+    rejected: [],
+    names: o.names,
+    external: false,
+    holder_ineligible: null,
+    blocked: task.blocked
+      ? {
+          seq: card?.block_seq ?? 1,
+          reason: task.blocked.reason,
+          message: task.blocked.message,
+          question: task.blocked.question ?? null,
+          missing: task.blocked.missing ?? null,
+          tried: task.blocked.tried ?? null,
+        }
+      : null,
+    ...(card
+      ? {
+          talk: {
+            approvals: card.approvals,
+            concerns: card.concerns,
+            notes: card.notes,
+            note_refusal: card.note_refusal,
+            entry: '总管',
+            key: newFormKey(),
+          },
+        }
+      : {}),
+    resumed: null,
+    reply_draft: '',
+    submit: null,
+    pending: card?.submission?.submission_id ?? null,
+    auto_accepted: null,
+    withdrawable: null,
+    sign_off: null,
+    withdrawn: new Map(),
+    decision: null,
+    evidence: null,
+    evidence_acks: new Map(),
+    reviews: null,
+    review_task: null,
+    readonly: false,
+    automation: null,
+    from_suggestion: null,
+    context: [],
+    parent: null,
+    source_names: new Map(),
+    observations: [],
+    knowledge: null,
+    entry_titles: new Map(),
+    links: null,
+    now: o.now,
+  }
+}
+
+// ---------- 每一页 ----------
+
+export interface ChatPageStop {
+  name: string
+  section: '对话' | '项目' | '看板'
+  open: (w: ChatWorld) => Promise<{ status: number; html: string; url: string | null }>
+}
+const at =
+  (path: string | ((w: ChatWorld) => string)): ChatPageStop['open'] =>
+  async (w) => {
+    const url = typeof path === 'string' ? path : path(w)
+    const { status, html } = await w.get(url)
+    return { status, html, url }
+  }
+const sent =
+  (path: string, fields: FormFields, o: FillOptions = {}): ChatPageStop['open'] =>
+  async (w) => {
+    const { status, html } = await w.post(path, fields, o)
+    return { status, html, url: null }
+  }
+const chatAt = (id: string) => `/ui/chats/${id}#end`
+const first = (w: ChatWorld, id: string) => w.cardsOf(id)[0]?.task.id as string
+const taskOf = (id: string) => (w: ChatWorld) => `/ui/tasks/${first(w, id)}`
+
+/** 在问你的、到时间没交的、停掉的：借现成的卡片改出来，只影响这几页。 */
+export const QUESTION: Patch = (card) => ({
+  ...card,
+  stage: 'waiting-human-answer',
+  block_seq: 7,
+  task: {
+    ...card.task,
+    status: 'blocked',
+    blocked: {
+      reason: 'question',
+      message: '两张表的退款数对不上',
+      question: {
+        text: '以哪张表为准？',
+        options: [
+          { label: '订单表', description: '数更全，晚一天' },
+          { label: '支付表', description: '当天就有' },
+        ],
+        recommended: '订单表',
+      },
+    },
+  },
+})
+export const STOPPED: Patch = (card) => ({
+  ...card,
+  stage: null,
+  stage_note: null,
+  block_seq: null,
+  task: { ...card.task, status: 'cancelled', blocked: null, claim: null },
+})
+const patched =
+  (chat_id: string, nth: number, patch: Patch): ChatPageStop['open'] =>
+  async (w) => {
+    const id = w.cardsOf(chat_id)[nth]?.task.id as string
+    w.patches.set(id, patch)
+    const { status, html } = await w.get(chatAt(chat_id))
+    w.patches.delete(id)
+    return { status, html, url: null }
+  }
+
+export const CHAT_PAGES: ChatPageStop[] = [
+  { name: 'chats', section: '对话', open: at('/ui/chats') },
+  {
+    name: 'chats-empty',
+    section: '对话',
+    open: async (w) => {
+      w.view.nothing = true
+      const { status, html } = await w.get('/ui/chats')
+      w.view.nothing = false
+      return { status, html, url: null }
+    },
+  },
+  { name: 'chats-no-entry', section: '对话', open: at(`/ui/chats?workspace=${W.plain}`) },
+  { name: 'chats-entry-paused', section: '对话', open: at(`/ui/chats?workspace=${W.paused}`) },
+  {
+    name: 'chats-rejected',
+    section: '对话',
+    open: sent('/ui/chats', { workspace: W.plain, _to: `${W.plain}:`, _text: '帮我看看' }),
+  },
+  ...Object.entries(C).map(
+    ([name, id]): ChatPageStop => ({
+      name: `chat-${name.replaceAll('_', '-')}`,
+      section: '对话',
+      open: at(chatAt(id)),
+    }),
+  ),
+  { name: 'chat-question', section: '对话', open: patched(C.dispatched, 0, QUESTION) },
+  { name: 'chat-card-stopped', section: '对话', open: patched(C.dispatched, 0, STOPPED) },
+  { name: 'chat-missing', section: '对话', open: at('/ui/chats/h-ffffffffffffffff') },
+  {
+    name: 'chat-send-rejected',
+    section: '对话',
+    open: sent(`/ui/chats/${C.replied}/messages`, { _to: 'aa', _text: ' ' }),
+  },
+  { name: 'chat-pick-task', section: '对话', open: at(`/ui/chats/${C.routed}/task?n=1`) },
+  { name: 'chat-pick-forward', section: '对话', open: at(`/ui/chats/${C.external}/forward?n=2`) },
+  {
+    name: 'chat-pick-rejected',
+    section: '对话',
+    open: sent(`/ui/chats/${C.external}/forward`, { _msgs: '2', _to: 'aa', _text: '核一下' }),
+  },
+  { name: 'chat-task-approval', section: '看板', open: at(taskOf(C.approval)) },
+  { name: 'chat-task-disconnected', section: '看板', open: at(taskOf(C.disconnected)) },
+  { name: 'chat-task-concerns', section: '看板', open: at(taskOf(C.concerns)) },
+  { name: 'chat-task-doing', section: '看板', open: at(taskOf(C.dispatched)) },
+  {
+    name: 'chat-task-relayed',
+    section: '看板',
+    open: at((w) => `/ui/tasks/${w.fake.relayed?.id}`),
+  },
+  { name: 'entry-set', section: '项目', open: at('/ui/projects/demo-app#entry') },
+  { name: 'entry-none', section: '项目', open: at('/ui/projects/demo-site#entry') },
+  { name: 'entry-broken', section: '项目', open: at('/ui/projects/demo-docs#entry') },
+  { name: 'entry-leftover', section: '项目', open: at('/ui/projects/demo-blog#entry') },
+  {
+    name: 'entry-rejected',
+    section: '项目',
+    open: sent('/ui/projects/demo-blog/entry', { role: '' }),
+  },
+]

@@ -25,6 +25,9 @@ export const MARKS = [
   'secret',
   // 退回文件：只补缺的行（只看同一个 `data-file` 里选的）
   'lines',
+  // 新对话选的项目：没有总入口、有但现在不能用
+  'no-entry',
+  'entry-off',
 ] as const
 export type Mark = (typeof MARKS)[number]
 

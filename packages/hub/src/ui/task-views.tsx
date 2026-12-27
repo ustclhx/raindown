@@ -27,6 +27,7 @@ import {
 } from '@raindown/ui'
 import type { FC } from 'react'
 import type { TaskRun } from './flow-words.ts'
+import type { ChatCard } from '../chat/types.ts'
 import type { TaskOutcomeLine, TaskSuggestionLine } from './outcome-views.tsx'
 import { AbsoluteTime, Time } from './page.tsx'
 import type { TaskProgress } from './progress-views.tsx'
@@ -43,10 +44,13 @@ import {
 import {
   Arrange,
   AutoAccepted,
+  approvalClosed,
   Blocked,
+  Concerns,
   PlatformAccepted,
   Retry,
   Submit,
+  TalkSection,
   Unclaimed,
 } from './task-actions-view.tsx'
 import { TaskOutcomes, TaskProgressSection, TaskSuggestions } from './task-links-view.tsx'
@@ -62,7 +66,14 @@ import {
 } from './task-parts.tsx'
 import { Observations, Reviews } from './task-record-view.tsx'
 import { currentSubmission, TaskReview, taskSignOff } from './task-review-view.tsx'
-import { ErrorBanner, external, type PageError, type RoleNames, taskHref } from './task-shared.tsx'
+import {
+  ErrorBanner,
+  external,
+  type PageError,
+  type RoleNames,
+  relayedText,
+  taskHref,
+} from './task-shared.tsx'
 import { waitingAsk } from './waiting-ask.ts'
 
 /** 任务页（`/ui/tasks/:id`）要用的数据，和各块的次序；每一块在 `task-*-view.tsx` 里。 */
@@ -137,6 +148,19 @@ export interface EvidenceModel {
   text: string
 }
 
+/** 点头和补话（add-conversation D11–D13），和对话里的卡片是同一份。 */
+export interface TaskTalk
+  extends Pick<ChatCard, 'approvals' | 'concerns' | 'notes' | 'note_refusal'> {
+  /** 这个项目的总入口叫什么：它替你补的话写它的名字。 */
+  entry: string
+  /** 补话的重发号。 */
+  key: string
+  /** 没补上时写着的和原因。 */
+  draft?: { text: string; error: string } | null
+  /** 没点成时附的话。 */
+  approval_note?: string
+}
+
 export interface TaskPageModel {
   task: TaskView
   /** 项目名称。 */
@@ -180,6 +204,8 @@ export interface TaskPageModel {
   /** 现在的持有人（领取人，或待领时指给的角色）按领取规则已不能继续时的角色标识（D11）；其余为 null。 */
   holder_ineligible: string | null
   blocked: BlockedInfo | null
+  /** 点头和补话；没接上时没有。 */
+  talk?: TaskTalk
   /** 没等到你回答就接着做了的最后一问（或卡住说明）和一共几次；没有为 null。 */
   resumed: { text: string; actor: string; count: number } | null
   /** 回答没发出去时写着的文字；没有为空。 */
@@ -310,7 +336,7 @@ export interface ReviewTaskInfo {
 
 /** 标题太长时只写开头，全文放在"目标与约定"里。 */
 const TITLE_MAX = 80
-const headline = (goal: string): string => {
+export const headline = (goal: string): string => {
   const line = goal.trim().split('\n')[0] ?? ''
   return [...line].length > TITLE_MAX ? `${[...line].slice(0, TITLE_MAX).join('')}…` : line
 }
@@ -324,6 +350,8 @@ const TaskStatusBadge: FC<{ model: TaskPageModel }> = ({ model }) => {
   if (task.status === 'done')
     return badge('done', model.auto_accepted === null ? undefined : '自动完成')
   if (task.status === 'failed' || task.status === 'cancelled') return badge(task.status)
+  // 等点头时断开了：没有可点的了，和对话里的卡片同一个说法。
+  if (approvalClosed(model.blocked, model.talk?.approvals)) return badge('waiting', '换人或停')
   if (isWaitingHumanStage(stage))
     return badge(
       'waiting',
@@ -419,6 +447,13 @@ const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
           </Alert>
         </div>
       ) : null}
+      {task.basis?.kind === 'relayed' ? (
+        <div data-relayed={task.basis.entry}>
+          <Alert title={relayedText(nameOf(`role:${task.basis.entry}`, names))}>
+            不对的话，可以在下面换人或取消。
+          </Alert>
+        </div>
+      ) : null}
       {review ? (
         <div data-review-task={review.closed ?? 'open'}>
           <Alert
@@ -465,6 +500,9 @@ const Now: FC<{ model: TaskPageModel; shown: SubmissionView | null }> = ({ model
   if (shown)
     return (
       <div id="actions" className="flex flex-col gap-6" data-section="submissions">
+        {model.talk && model.pending === shown.submission_id ? (
+          <Concerns list={model.talk.concerns} external={model.external} />
+        ) : null}
         <TaskReview model={model} sub={shown} />
         <div className="flex flex-col gap-1 wrap-anywhere">
           <Decision model={model} sub={shown} />
@@ -497,7 +535,7 @@ const Now: FC<{ model: TaskPageModel; shown: SubmissionView | null }> = ({ model
 export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
   const { task, now } = model
   const goal = task.contract.goal
-  const title = headline(goal)
+  const title = task.contract.title ?? headline(goal)
   const short = [...title].length > 40 ? `${[...title].slice(0, 40).join('')}…` : title
   const shown = shownSubmission(model)
   // 待领、领取到期时，换手和取消就在要你做的事里面。
@@ -538,6 +576,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           <RunOf run={model.run} />
           <Notices model={model} />
           <Now model={model} shown={shown} />
+          <TalkSection model={model} />
           <Reviews model={model} />
           {model.progress ? <TaskProgressSection progress={model.progress} now={now} /> : null}
           <Observations model={model} />

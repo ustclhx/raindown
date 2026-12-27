@@ -34,7 +34,7 @@ import {
 } from './progress-board.ts'
 import { goText, STATE_TEXT, whereText, who as whoOnPlatform } from './progress-views.tsx'
 import { suggestionHref } from './suggestion-views.tsx'
-import { LastRead, taskHref } from './task-shared.tsx'
+import { LastRead, relayedText, taskHref } from './task-shared.tsx'
 import { SUGGESTION_ASK, type WaitingAsk, waitingAsk } from './waiting-ask.ts'
 
 /**
@@ -72,6 +72,8 @@ export interface BoardCard extends LinkedProgress {
   platform_decision: { kind: 'accepted' | 'returned'; platform: string; at: string } | null
   /** 属于哪个工作流的哪一步（add-flows D12）；普通任务为 null。 */
   run: TaskRun | null
+  /** 总入口口头转来的：它叫什么（add-conversation D9）。 */
+  relayed_by?: string
   updated_at: string
 }
 
@@ -357,6 +359,11 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
     more: [note, c.column === 'doing' ? c.note : null].filter((x) => x !== null),
     problem: problemOf(c),
     extra: [
+      c.relayed_by === undefined ? null : (
+        <p key="relayed" data-relayed className="w-full text-muted-foreground">
+          {relayedText(c.relayed_by)}
+        </p>
+      ),
       marked ? <CardBadges key="badges" card={c} /> : null,
       c.run ? <CardRun key="run" run={c.run} /> : null,
       c.platform_decision ? (

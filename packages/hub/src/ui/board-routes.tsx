@@ -85,7 +85,7 @@ export function createBoard(deps: BoardDeps) {
     const blocked = task.status === 'blocked' ? task.blocked : null
     return {
       id: task.id,
-      goal: c.goal,
+      goal: c.title ?? c.goal,
       workspace: task.workspace,
       project: projects.of(task.workspace),
       status: task.status,
@@ -103,6 +103,9 @@ export function createBoard(deps: BoardDeps) {
       readonly: marks?.readonly === true,
       evidence_failed: marks?.evidence?.outcome === 'fail',
       run: runOfTask(deps.flows, task, runs),
+      ...(task.basis?.kind === 'relayed'
+        ? { relayed_by: nameOf(`role:${task.basis.entry}`, names) }
+        : {}),
       updated_at: task.updated_at,
     }
   }

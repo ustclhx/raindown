@@ -12,6 +12,7 @@ import CircleCheck from 'lucide-react/icons/circle-check'
 import Info from 'lucide-react/icons/info'
 import Link from 'lucide-react/icons/link'
 import LogOut from 'lucide-react/icons/log-out'
+import MessageSquare from 'lucide-react/icons/message-square'
 import Plus from 'lucide-react/icons/plus'
 import Kanban from 'lucide-react/icons/square-kanban'
 import { cn } from './cn.ts'
@@ -39,6 +40,7 @@ export const AlertIcon = icon(CircleAlert)
 export const BackIcon = icon(ChevronLeft)
 export const BoardIcon = icon(Kanban)
 export const BotIcon = icon(Bot)
+export const ChatIcon = icon(MessageSquare)
 export const CheckIcon = icon(Check)
 export const DoneIcon = icon(CircleCheck)
 export const ExpandIcon = icon(ChevronRight)
