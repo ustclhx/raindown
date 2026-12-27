@@ -69,9 +69,12 @@ export function createDeliveryRoutes(
     catalogue?: CatalogueReader
     /** 说明里另加的一段（add-task-sharing-rules D8），也与任务服务用同一个。 */
     briefExtra?: DeliveryHooks['briefExtra']
+    /** 中枢的时钟，与交付服务用同一个；默认系统时钟。 */
+    now?: () => number
   } = {},
 ): Hono {
   const app = new Hono()
+  const now = o.now ?? Date.now
 
   app.post(
     ENDPOINTS['delivery-tasks-create'].path,
@@ -173,6 +176,8 @@ export function createDeliveryRoutes(
 
   // 领下一件（add-bot-connect D13）：只给角色。选哪一张、名额够不够都在交付服务里定。
   app.post(ENDPOINTS['tasks-claim-next'].path, endpointGuard('tasks-claim-next'), async (c) => {
+    // 请求到达的时刻只在这里取一次：读请求体、认角色的时候跨过了到期那一刻，也不改判。
+    const at = now()
     if (c.get('auth')?.kind !== 'role') {
       return respond(c, fail('failure', 'forbidden', '领下一件只给角色凭据'), roleClaimData)
     }
@@ -182,7 +187,7 @@ export function createDeliveryRoutes(
     const fresh = await currentCaller(c)
     if (!fresh.ok) return respond(c, fresh, roleClaimData)
     const caller = fresh.data
-    const r = delivery.claimNext(body.data, { caller })
+    const r = delivery.claimNext(body.data, { caller, at })
     if (!r.ok) return respond(c, r, roleClaimData)
     if (r.data.kind === 'none') return respond(c, ok(r.data), roleClaimData)
     if (r.data.kind === 'turn' || caller.kind !== 'role') {

@@ -23,7 +23,7 @@ test('一个都没装：四处都当没有', async () => {
 test('装了几路：逐个问，第一个有结果的算，后面的不再问', async () => {
   const settle = () => ok([])
   const answers = {
-    beforeTasks: ok({ turn_id: 'q-1' }),
+    beforeTasks: ok({ turn_id: 'q-1', claim_id: 'c-1' }),
     refuse: { code: 'not_claimable', message: '同时在做的名额满了' },
     briefExtra: { flow: { round: 2 } },
   } as const

@@ -24,6 +24,7 @@ describe('默认分级', () => {
     const expected: Record<string, string> = {
       question: 'interrupt',
       claim_expired: 'interrupt',
+      approval: 'interrupt',
       other: 'decide',
     }
     for (const reason of BLOCKED_REASONS) {

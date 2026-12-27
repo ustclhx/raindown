@@ -277,7 +277,7 @@ export interface LevelQuery {
 
 /**
  * 默认级别（inbox spec "默认分级"）：
- * - question、claim_expired、没人来领、对话没人来取、工作流等使用者：Interrupt；
+ * - question、claim_expired、approval、没人来领、对话没人来取、工作流等使用者：Interrupt；
  * - other、建议、自动化受阻、决策成效：Decide；
  * - 每日完成情况：Digest。
  */

@@ -553,6 +553,8 @@ const CONTRACT_COVERED = {
   skills: true,
   owner_sign_off: true,
   trial: true,
+  // 标题只给使用者在卡片上看，要求以原话为准（add-conversation D4、D8）。
+  title: true,
   // 内部登记用，读合同也不给角色（add-role-claims D6）。
   owner: true,
   parent: true,
@@ -565,7 +567,8 @@ const SPEC_COVERED = {
   fields: true,
   checks: true,
   observation: true,
-} as const satisfies Record<keyof DeliverableSpec, true>
+  // `acts` 说明里还没有交代，写了的按没放全算；add-conversation 第 5 块排进说明以后登记。
+} as const satisfies Record<Exclude<keyof DeliverableSpec, 'acts'>, true>
 const FIELD_COVERED = {
   name: true,
   label: true,

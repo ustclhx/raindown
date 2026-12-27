@@ -10,6 +10,7 @@ export const BLOCKED_LABEL: Readonly<Record<BlockedReason, string>> = {
   question: '提问',
   other: '卡住',
   claim_expired: '领取到期',
+  approval: '等你点头',
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0')

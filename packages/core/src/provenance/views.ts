@@ -1,7 +1,12 @@
 import type { NormalizedField, SubmissionKnowledge, SubmissionView } from '../ledger/delivery.ts'
 import type { TaskView } from '../ledger/task.ts'
 import type { ReportQuestion } from '../ledger/worker-report.ts'
-import { type ExitReader, exitQualified, externalPlaceholder } from './exit.ts'
+import {
+  EXTERNAL_PLACEHOLDER,
+  type ExitReader,
+  exitQualified,
+  externalPlaceholder,
+} from './exit.ts'
 import type { Provenance } from './types.ts'
 
 /**
@@ -16,8 +21,12 @@ import type { Provenance } from './types.ts'
  * 本人，标记只说明出处）；`hub/test/external-exit-guard.test.ts` 核对两张表覆盖全部带标记的事件。
  */
 
-/** 载荷里会有外部自由文字的事件类型。 */
+/**
+ * 载荷里会有外部自由文字的事件类型。`task.created` 的目标、上下文由规则或本人写，对象名只有摘要
+ * （D12"对象名只存摘要"），都不换；bot 起任务时写的标题、上一步没做成的原因是看过外部内容以后写的，要换。
+ */
 export const EXTERNAL_TEXT_EVENT_TYPES = [
+  'task.created',
   'task.submitted',
   'task.blocked',
   'task.failed',
@@ -26,11 +35,8 @@ export const EXTERNAL_TEXT_EVENT_TYPES = [
 ] as const
 export type ExternalTextEventType = (typeof EXTERNAL_TEXT_EVENT_TYPES)[number]
 
-/**
- * 带标记、但文字都是可信内容的事件类型：`task.created` 的目标、上下文由规则或本人写，
- * 对象名只有摘要（D12"对象名只存摘要"）。
- */
-export const TRUSTED_TEXT_EVENT_TYPES = ['task.created'] as const
+/** 带标记、但文字都是可信内容的事件类型。现在没有。 */
+export const TRUSTED_TEXT_EVENT_TYPES = [] as const satisfies readonly string[]
 
 export const isExternalTextEventType = (type: string): type is ExternalTextEventType =>
   (EXTERNAL_TEXT_EVENT_TYPES as readonly string[]).includes(type)
@@ -87,7 +93,31 @@ function mapKnowledge(k: SubmissionKnowledge, f: TextMapper): SubmissionKnowledg
   }
 }
 
-/** 卡住说明（事件载荷与任务视图共用）：说明、缺什么、试过什么、提问。 */
+/** 一件重要的事（点头的申请、交结果时写的）：对象和细节。只写了点头编号的没有文字。 */
+function mapThing(thing: Obj, f: TextMapper, at: string): Obj {
+  const out: Obj = { ...thing }
+  for (const key of ['target', 'detail'])
+    if (typeof thing[key] === 'string') out[key] = f(thing[key] as string, `${at}.${key}`)
+  return out
+}
+
+/** 合同里 bot 写的只有标题。 */
+const mapContract = <T extends { title?: string | undefined }>(contract: T, f: TextMapper): T =>
+  contract.title === undefined
+    ? contract
+    : { ...contract, title: f(contract.title, 'contract.title') }
+
+/** 来源里引自别的 bot 的文字：上一步没做成的原因。 */
+function mapBasis(basis: Obj, f: TextMapper): Obj {
+  if (!Array.isArray(basis.missing)) return basis
+  const missing = (basis.missing as Obj[]).map((m, i) => ({
+    ...m,
+    why: f(m.why as string, `basis.missing.${i}.why`),
+  }))
+  return { ...basis, missing }
+}
+
+/** 卡住说明（事件载荷与任务视图共用）：说明、缺什么、试过什么、提问，和要点头的那一件。 */
 function mapBlocked<T extends Obj>(p: T, f: TextMapper): T {
   const out: Obj = { ...p }
   if (typeof p.message === 'string') out.message = f(p.message, 'message')
@@ -95,6 +125,7 @@ function mapBlocked<T extends Obj>(p: T, f: TextMapper): T {
   if (typeof p.tried === 'string') out.tried = f(p.tried, 'tried')
   if (p.question !== undefined && p.question !== null)
     out.question = mapQuestion(p.question as ReportQuestion, f, 'question')
+  if (p.approval !== undefined) out.approval = mapThing(p.approval as Obj, f, 'approval')
   return out as T
 }
 
@@ -102,6 +133,12 @@ function mapBlocked<T extends Obj>(p: T, f: TextMapper): T {
 export function mapEventText<P>(type: string, payload: P, f: TextMapper): P {
   const p = payload as Obj
   switch (type) {
+    case 'task.created':
+      return {
+        ...p,
+        contract: mapContract(p.contract as Obj, f),
+        ...(p.basis === undefined ? {} : { basis: mapBasis(p.basis as Obj, f) }),
+      } as P
     case 'task.submitted':
       return {
         ...p,
@@ -110,6 +147,9 @@ export function mapEventText<P>(type: string, payload: P, f: TextMapper): P {
         ...(p.knowledge === undefined
           ? {}
           : { knowledge: mapKnowledge(p.knowledge as SubmissionKnowledge, f) }),
+        ...(p.did === undefined
+          ? {}
+          : { did: (p.did as Obj[]).map((d, i) => mapThing(d, f, `did.${i}`)) }),
       } as P
     case 'task.blocked':
       return mapBlocked(p, f) as P
@@ -151,6 +191,8 @@ export function mapEventText<P>(type: string, payload: P, f: TextMapper): P {
 export function placeholderMapper(object: string): TextMapper {
   const text = externalPlaceholder(object)
   return (_text, field) => {
+    // 标题最多 30 个字，接不下对象编号。
+    if (field === 'contract.title') return EXTERNAL_PLACEHOLDER
     const option = /(?:^|\.)options\.(\d+)(?:\.label)?$/.exec(field)
     return option ? `${text}·${Number(option[1]) + 1}` : text
   }
@@ -178,7 +220,7 @@ export function exitEvent<
 
 /**
  * 任务视图的出口：任务带外部内容（`tasks.external`）、读者无资格时，换掉由上报派生的文字
- * （卡住说明与提问）。合同目标、上下文是可信内容，不换。
+ * （卡住说明与提问）和 bot 写的标题、来源里引用的原因。合同目标、上下文是可信内容，不换。
  */
 export function exitTaskView<T extends TaskView>(
   reader: ExitReader,
@@ -189,6 +231,8 @@ export function exitTaskView<T extends TaskView>(
   const f = placeholderMapper(task.id)
   return {
     ...task,
+    contract: mapContract(task.contract, f),
+    ...(task.basis === undefined ? {} : { basis: mapBasis(task.basis, f) as T['basis'] }),
     blocked: task.blocked === null ? null : mapBlocked(task.blocked, f),
   }
 }

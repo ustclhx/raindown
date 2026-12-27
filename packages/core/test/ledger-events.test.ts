@@ -104,6 +104,9 @@ const kbEffect = {
   after_digest: hex,
 }
 
+const chat_id = 'h-0123456789abcdef'
+const turn_id = 'q-0123456789abcdef'
+
 const reclaimed = {
   from_claim_id: claim_id,
   claim_id: 'c-fedcba9876543210',
@@ -224,6 +227,15 @@ const samples: Record<
   'task.unblocked': {
     valid: { ...task, payload: { resumed: true } },
     invalid: { ...task, payload: { resumed: false } },
+  },
+  // 补话，与断开时关闭点头（add-conversation D11、D13）。
+  'task.noted': {
+    valid: { ...task, payload: { note_id: 'n-0123456789abcdef', text: '顺便把标题也改了' } },
+    invalid: { ...task, payload: { note_id: 'n-0123456789abcdef', text: ' ' } },
+  },
+  'task.approval_closed': {
+    valid: { ...task, payload: { approval_ids: ['a-0123456789abcdef'] } },
+    invalid: { ...task, payload: { approval_ids: [] } },
   },
   'task.replied': {
     valid: { ...task, payload: { reply_id: 'r-1', kind: 'text', text: '用 main' } },
@@ -351,6 +363,46 @@ const samples: Record<
   'knowledge.auto_apply': {
     valid: { payload: { state: 'on', by: 'user' } },
     invalid: { payload: { state: 'on', by: 'hub' } },
+  },
+  // 对话的事件：带项目、不带任务编号，没有正文（add-conversation D1）。
+  'chat.sent': {
+    valid: {
+      workspace: 'ws/demo',
+      payload: { chat_id, turn_id, to: 'aa', msgs: [1], refs: [], key: `k:${'a'.repeat(64)}` },
+    },
+    invalid: {
+      workspace: 'ws/demo',
+      payload: { chat_id, turn_id, to: 'aa', msgs: [], refs: [], key: `k:${'a'.repeat(64)}` },
+    },
+  },
+  'chat.claimed': {
+    valid: {
+      workspace: 'ws/demo',
+      payload: {
+        chat_id,
+        turn_id,
+        claim_id,
+        role: 'aa',
+        credential: reclaimed.credential,
+        due_at: ts,
+        entry: false,
+      },
+    },
+    invalid: {
+      workspace: 'ws/demo',
+      payload: { chat_id, turn_id, claim_id, role: 'aa', due_at: ts, entry: false },
+    },
+  },
+  'chat.ended': {
+    valid: {
+      workspace: 'ws/demo',
+      payload: { chat_id, turn_id, how: 'replied', claim_id, reply: 2 },
+    },
+    invalid: { workspace: 'ws/demo', payload: { chat_id, turn_id, how: 'replied', claim_id } },
+  },
+  'chat.deleted': {
+    valid: { workspace: 'ws/demo', payload: { chat_id } },
+    invalid: { workspace: 'ws/demo', task_id: 't_1', payload: { chat_id } },
   },
   // 工作流的 5 种事件（add-flows 1.2）：项目作用域，信封不带任务编号。
   'flow.started': {
@@ -698,6 +750,17 @@ describe('事件触发的状态转换', () => {
       ['blocked', 'cancelled'],
     ],
     'task.pickup_overdue': [['queued', 'queued']],
+    // 补话在没交、没结束时；断开时关闭手上在等的和同意了还没用的点头（add-conversation D11、D13）。
+    'task.noted': [
+      ['queued', 'queued'],
+      ['running', 'running'],
+      ['blocked', 'blocked'],
+    ],
+    'task.approval_closed': [
+      ['running', 'running'],
+      ['blocked', 'blocked'],
+      ['verifying', 'verifying'],
+    ],
     // 监测与分诊（add-observations-and-triage D15、D22）：观察不改状态；交了就结束只在等验收时
     // （样例是 review_submitted），被取代从任何没结束的状态结束；取证记录不改状态。
     'task.observed': [

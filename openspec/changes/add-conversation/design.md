@@ -7,15 +7,21 @@
 一个对话属于一个项目，里面可以有几个 bot。一句话只有一个收件人。使用者对同一个 bot 连着说的话合成**一轮**，被取走之前都往这一轮里加。
 
 ```
-chat.sent    { chat_id, turn_id, to, msgs:[n…], refs:[n…], key, wake_plan? }   写入者 user
+chat.sent    { chat_id, turn_id, to, msgs:[n…], refs:[n…], from?, key, wake_plan? }   写入者 user
 chat.claimed { chat_id, turn_id, claim_id, role, credential, due_at, entry }   写入者 role
-chat.ended   { chat_id, turn_id, how, reply?, done?, report? }                写入者 role | user | hub
+chat.ended   { chat_id, turn_id, how, claim_id?, reply?, done?, report? }     写入者 role | user | hub
 chat.deleted { chat_id }                                                       写入者 user
 ```
 
-- `how`：`replied`、`started`、`routed`、`asked`、`failed`（bot 写），`stopped`、`moved`、`tasked`（使用者写），`expired`（中枢写）。
-- 投影 `chat_turns`：`turn_id, chat_id, workspace, role, state(waiting|claimed|ended), msgs, claim_id, claimed_seq, due_at, how, wait_seq`。同一个对话、同一个 bot 最多一轮在回、一轮在等。`wait_seq` 是"让它开始等的那条事件"，通知用它当编号（D14）。
-- 四种事件都带项目、不带任务编号。事件里只有编号、谁发给谁、时间，没有正文。`report` 只记重发号和内容摘要。`done` 是 `{ op, msgs, task? }[]`，每个动作各对应哪几句、哪张任务；重建后才知道哪句挂着、哪句没有处理。
+- `how`：`replied`、`started`、`routed`、`failed`（bot 写，必带 `claim_id`），`stopped`、`moved`、`tasked`（使用者写），`expired`（中枢写）。
+- 投影 `chat_turns`：`turn_id, chat_id, workspace, role, state(waiting|claimed|ended), msgs, claim_id, claimed_seq, due_at, how, wait_seq, entry`。同一个对话、同一个 bot 最多一轮在回、一轮在等。`wait_seq` 是"让它开始等的那条事件"，通知用它当编号（D14）。
+- 四种事件都带项目、不带任务编号。事件里只有编号、谁发给谁、时间，没有正文。`report` 只记重发号和内容摘要。`done` 是 `{ op, msgs, task?, reply? }[]`，每个动作各对应哪几句、哪张任务、说的是第几句；重建后才知道哪句挂着、哪句没有处理。总入口的一次决定都是 `routed`，问回来的看 `done` 里的 `ask`，不另设一种 `how`；bot 自己起的写 `start`，转成任务的写 `task`。
+- `reply` 是话的编号，`replied` 和 `failed` 才有；没回成的原因也是正文，存在 `chat_texts`。
+- 给总入口的 `chat.sent`，`msgs` 含上次问回来还挂着的几句。
+- `refs` 只属于这次新写的那一句，也就是 `msgs` 里编号最大的。一轮的资料 = 这一轮里各句带的资料合起来，所以一句话被转走以后，跟着它的资料也走，不会留给剩下的那一轮。
+- **重新排队**（改发、转成任务后剩下的、再问一次）：每个来源各写一条 `chat.sent`，带 `from: { turn_id, why: moved | rest | again }`，那条的 `msgs` 就是从它来的几句，`refs` 是空的。并进已有的一轮时，这一轮的句子按编号去重、从小到大。一轮有几个来源、各是哪几句，只看事件就能重建，不用读已经删掉的正文。
+- `key` 只存摘要：`k:` 加 `sha256(<send、move、again 或 task>:<重发号>)`，和任务上报的重发号同一种写法，里面放不进原文。一次请求写出几条 `chat.sent` 时都用同一个，按同一批认。
+- 一次结束最多 20 个动作（`CHAT_DONE_MAX`）：几个动作可以依据同一句，和"一轮最多 20 句""最多派 5 张"各算各的。答、问各最多一个、不能又问又派、最多派 5 张，上报和账本用同一个 `routeProblems` 核。
 
 正文在 `chat_texts(chat_id, n, from, to, text, external, at)`，与账本同一个库文件，和事件同一个写事务写入。它**不是投影**，重建时不清；删对话时真的删行。事件表有触发器禁止改删（`hub/src/ledger/schema.ts`），所以正文不能放进事件。
 
@@ -23,7 +29,14 @@ chat.deleted { chat_id }                                                       �
 - 写入前按现有的高置信规则和登记名单查密钥，查到就不收，告诉使用者。
 - 任务的要求里有原话的副本，删对话不影响已经起的任务。删除前写明这一点。
 
-**一轮能装多少**：没得到回话的最多 20 句、合计 2000 字，并且按返回里的写法序列化后不超过 6600 字节。到了任何一条，页面先不收并写还能写多少。这样一轮总放得进一个包，任务要求（上限 4000 字，`ledger/task.ts`）也总放得下，不用做"取一半再翻页"。2000 个汉字分 20 句实测约 6400 字节。
+**一轮能装多少**：同一个对话里、同一个 bot 没得到回话的（取走了还没回的、等着的、总入口挂着的合起来）最多 20 句、合计 2000 字，并且按返回里的写法序列化后不超过 6600 字节。到了任何一条，页面先不收并写还能写多少。这样一轮总放得进一个包，任务要求（上限 4000 字，`ledger/task.ts`）也总放得下，不用做"取一半再翻页"。2000 个汉字分 20 句实测约 6400 字节。发话、改发、再问、转成任务都先用 `chatRoom` 按真的编号试算，放不下就什么都不改；写还能写多少时，碰到字数写字数，碰到字节写字节，满 20 句写 0。
+
+**从几轮里选出来的**：转成任务、转给别的 bot 可以跨几轮选，每一轮都没超，合起来可能超，所以按去重以后真正要用的那些句子再核一次，核完才动手，不行就整批不动：
+
+- 写进一张任务的（转成任务、`start`、派活、口头建单）最多 20 句；拼好以后（含分隔）不超过 4000 字；再用这张任务的真实格式试排（见下一段），连同要留给点头的地方。超了是 `task_too_long`，写还能写多少，条数超了写 0。
+- 转给别的 bot 看的最多 20 句，超了是 `chat_full`、还能写 0。它们只当资料，长了在领取时截短、可以翻看，不另限字数。
+
+**写进任务放不放得进**：话要写进任务要求或补话的，能写多少随这张任务的说明而变，没有通用的字节数。由 `add-task-sharing-rules` 第 3 块按实际内容试排的 `briefExtraLeft` 算，这里不另写算法，也不自己定数。放不进时不收，写还能写多少：对话装不下 `chat_full`，转成任务和 `start` 是 `task_too_long`，补话是 `note_refused`，三个的 details 都是 `RoomLeft`：试排得到的是 `{ bytes_left }`，碰到字数上限的是 `{ chars_left }`，条数满了是 0；总入口的决定是 `route_rejected`，写在对应那一项的 `left` 里。
 
 ## D2 领取
 
@@ -32,7 +45,10 @@ chat.deleted { chat_id }                                                       �
 - **对话在任务前面**，不轮流。使用者正在等回话，一轮只占一个问答名额，一个人打字也排不满它。凭据的试一试没过之前，对话不给它。
 - 对话不占任务名额。每个角色同时只回一轮，不管有几个对话。第二份会话来领时，正在回的那一轮不给，照常给任务。
 - 领取有效 10 分钟，按收到请求的时刻判：过了 10 分钟就算清扫还没跑到，也当作失效。到期由现有的 30 秒清扫写 `expired`，页面给"再问一次"，那是新的一轮、同样几句。
-- 带编号 `q-…` 再领是接手：换新领取编号，旧的作废，和任务一致。
+- 带编号 `q-…` 再领是接手：换新领取编号，旧的作废，和任务一致。手上另有一轮没回时是 `claim_limit`，不会同时回两轮。
+- 从领到、组包到返回，一路带着这一次的 `claim_id`。组包前后各核一次：还是这个编号、还是这份凭据领的、权限还在。中间被另一份会话接手了，只回 `claim_inactive`，不给后来那次的编号。
+- 请求到达的时刻由路由在最早那一处截取（认角色、读请求体之前），作为 `at` 传进上报和两种领取：带编号的，和不带编号的 `claimNext`（经 `delivery/service.ts` 一路到 `beforeTasks`）。中间不再自己取时间：备料的时候跨过到期那一刻，结论也不变。
+- `at` **只用来判断到没到期**。账本里这一轮已经结束了（清扫先写了 `expired`，或使用者停了、改发了）就是结束了，不因为请求早到而挽回，也不为此加锁。任务自己的领取时限不变，仍从写入那一刻算。
 
 返回：
 
@@ -40,12 +56,18 @@ chat.deleted { chat_id }                                                       �
 {"kind":"chat","id":"q-…","claim_id":"c-…","project":"ws/demo-app",
  "owner":[[11,"昨天退款多少？"]],
  "before":[["owner","…"],["me","…"]],
- "material":[["bb","…","external"]]}
+ "material":[["role:bb","…","external"]]}
 ```
 
 - 每句是一个短数组，不写字段名：按现在的测量方法，前文放满时比写字段名省两百多个字符。空的键不出现。
-- `before` 是它在这个对话里**取走过的**最近 3 轮，最多 6 条（同一方连着的几句合成一条）、合计最多 1500 字。被改走、停掉、没取过的话不进来。整包超过 8192 字节时先缩它，再缩 `material`，使用者的话一个字不缩。更早的用 `task_show` 带 `q-…` 编号和 `part` 翻，同样只有它取走过的。现在的入口先按任务查编号（`hub/src/ledger/routes.ts` 的 `tasks-show`），`q-` 会先得到 `not_found`，所以要在查任务之前分流，返回的格式（`visibility.ts` 的 `roleTaskShowData`）也要加这一种。
-- `seen`：回执里给 `h-…:13`，领取时原样带上。对话、角色、凭据都对得上，才省掉那之前的前文；对不上照常给，不报错。
+- **给它做的和给它看的分两栏**，领取和翻前文同一种写法。`owner`、`before` 是当面对它说的，`before` 里只有 `owner`（使用者）和 `me`（它自己）。`material` 是转来的资料，不是指令：使用者以前说的写 `owner`，它自己说过的写 `me`，别的 bot 写 `role:<标识>`，所以名字恰好叫 owner 的 bot 也分得清。含外部内容的，两栏都带第三项 `external`。
+- `before` 是它在这个对话里**取走过的**最近 3 轮，最多 6 条（同一方连着的几句合成一条）、合计最多 1500 字。被改走、停掉、没取过的话不进来。更早的用 `task_show` 带 `q-…` 编号和 `part` 翻，同样只有它取走过的。现在的入口先按任务查编号（`hub/src/ledger/routes.ts` 的 `tasks-show`），`q-` 会先得到 `not_found`，所以要在查任务之前分流，返回的格式（`visibility.ts` 的 `roleTaskShowData`）也要加这一种。
+- **整包不超过 8192 字节**，按最终编码后的字节量，普通的一轮和总入口的一轮都由 `layoutChatPack` 收，不另写。`owner` 一字不缩：发的时候 6600 字节那一条已经保证它连同最小的外壳放得下。放不下时依次：
+  1. 前文从最早的一句去掉；
+  2. 总入口的名单只留标识和张数，再去任务标题，再从最早的去掉任务（记进 `tasks_more`）；
+  3. 资料平均分剩下的地方、各留开头，一句也放不下的不列。这时另带 `material_more`："资料没给全：先用 task_show 带这个 id 读 part=1 到 3，读全再回"。
+- **翻看**（`layoutChatPage`）：先是这一轮的资料，从头到尾、全文；再是以前几轮的，近的在前。所以 `more` 写的页数从资料后面算起："更早的：task_show 带这个 id 和 part=4"。每页同样不超过 8192 字节、最多 6 条；一句自己就超过一页的切成几段，各占一页，带 `piece:[第几段,共几段]`，按次序拼起来是全文。
+- `seen`：回执里给 `h-…:13`，领取时原样带上。对话、角色、凭据都对得上（就是给这份凭据的那张回执），才省掉那之前的前文；对不上照常给，不报错。
 
 ## D3 回话
 
@@ -58,7 +80,15 @@ chat.deleted { chat_id }                                                       �
 | `start` | 任何 bot | `summary` 当标题（≤30 字） |
 | `route` | 这一轮是总入口 | `actions` |
 
-回执 `{ seq, seen }`，`start` 另带 `task_id` 和 `claim_id`；还有别的在等时带 `more`。重发的规矩和任务上报相同：先看领取是谁的、有没有失效，再认重发号；这一轮由它自己回完的，同号同内容回原结果，同号异文是 `submission_conflict`。`more` 按重发那一刻算，其余字段和第一次相同。`question`、`ready`、`blocked`、`approval` 用在对话上，或 `reply`、`start`、`route` 用在任务上，返回 400 并写明这个编号能用哪几种。
+回执只有三种：`{ seq, seen }`；起了任务并领到手的另带 `task_id` 和 `claim_id`；名额满了还没领的另带 `task_id` 和 `note`。还有别的在等时带 `more`。`seq` 是 `chat.ended` 的序号。`failed` 和任务报失败一样，给使用者看的是 `reason`。上报按这个次序核，真假服务和约定测试都一样：
+
+1. 状态和写法对不对；
+2. 是不是这一次领取，是不是领走它的那份凭据。不是就只回 `claim_inactive`，不带任何编号，重发号也不认：另一份凭据拿到了重发号，也问不出这一轮起了哪张任务；
+3. 认重发号：由它自己回完的，同号同内容回原结果，同号异文是 `submission_conflict`；
+4. 这一轮在账本里是不是已经结束，按 `at` 到没到期，是就 `claim_inactive`；
+5. 查密钥、做事。
+
+`more` 按重发那一刻算，其余字段和第一次相同。`question`、`ready`、`blocked`、`approval` 用在对话上，或 `reply`、`start`、`route` 用在任务上，返回 400 并写明这个编号能用哪几种。
 
 ## D4 自己起任务
 
@@ -76,9 +106,10 @@ chat.deleted { chat_id }                                                       �
 
 - **转给**：使用者选几句，选 bot，写一句话。写一条 `chat.sent`，`refs` 是那几句。新 bot 在 `material` 里看到它们并写明是谁说的，只有使用者新写的那句在 `owner` 里。它看不到对话里别的话的内容。
 - **改发给**：还没回的一轮换收件人。同一次写入里旧轮写 `moved`、新轮带同样几句。
-- **转成任务**：只能选使用者自己说的话；要拿别人说的话去派活，用"转给"。选中的话还在一轮里没回的，**那一整轮结束**（`tasked`），没选中的句子在同一次写入里排成给同一个 bot 的新一轮。
-- **旧页面**：改发、停、转成任务都带页面上看到的这个对话最新一条事件的序号，对不上就不做，请他看过再点。否则 bot 刚用这句话起了任务，旧页面又会拿同一句再起一张。看过之后仍想另起一张的，可以。
+- **转成任务**：只能选使用者自己说的话；要拿别人说的话去派活，用"转给"。选中的话还在一轮里没回的，**那一整轮结束**（`tasked`），没选中的句子在同一次写入里排成给同一个 bot 的新一轮。一次从几轮里各选几句的，剩下的各排各的，全部返回；卡片写明每句当时在哪一轮。选的 bot 接不接得了，和派单用同一个核对（`checkAssignee`）：能读外部内容的只能接只读任务，这里不收。
+- **旧页面**：改发、停、转成任务都带页面上看到的这个对话最新的序号（对话的事件和从它起的任务的 `task.created` 都算），对不上是 `chat_changed`，不做，请他看过再点。否则 bot 刚用这句话起了任务，旧页面又会拿同一句再起一张。看过之后仍想另起一张的，可以。
 - **停止等待**：写 `stopped`，等着的补话一起撤掉。
+- **再问一次**：没回成或到期的那几句，排成给同一个 bot 的新一轮，也带页面看到的序号。又没回成时要在新的那一轮上点；已经重新问过的旧一轮不能再点，`from` 里写着问的是哪一次没回成的。
 - 结束后旧的领取编号作废。晚到的一方只得到 `claim_inactive`，不告诉它话去了哪、任务是哪张。
 - bot 看得到的话 = 它写的、它取走过的、转给它的。
 
@@ -100,7 +131,8 @@ entry:
 - 约定放在这里的理由：派活时中枢要替总入口选约定，全用 `general` 的话，使用者没法让一个项目的活都要点头。
 - 设的时候核对：角色能进这个项目、开了建任务能力、不能读外部内容。之后哪一条不再满足，按没有总入口处理并在项目页写明。
 - 项目文件现在只能新建（`core/src/workspaces-write.ts`），要加一个改 `entry` 的写法：保留文件里其他内容原样，排进现有的写入队列，提交到配置仓库。
-- 暂停后：它领不到新的总入口轮次，已取走的也不能再派，不能建单；对话页改为默认选上次用的 bot；已经派出去的不受影响。
+- 暂停或不合格时：它不当默认收件人，对话页改为默认选这个对话里上次用的别的 bot，没有就不选。使用者手动发给它的照普通 bot 处理：给普通的一轮，能回话，不能派。已取走的那一包也不能再派，不能建单；已经派出去的不受影响。
+- 项目文件一直允许自己加项，`entry` 可能早就写着别的（例如 `index.ts`）。不合这个格式的当作没设，项目照常读出来；设总入口时页面写明原来那一项会被换掉（`EntryService.leftover`）。
 
 ## D7 总入口看到什么
 
@@ -112,7 +144,7 @@ entry:
 ```
 
 - 名单最多 15 人，写标识、手上几张和上限、一句话说明（截到 20 字）。"手上几张"照真实数目给，包括它看不到的任务，只是一个数。任务是它在这个对话里派出去的、还没结束或 24 小时内结束的，最多 15 张，标题截到 15 字；多了写 `tasks_more`。
-- 整包不超过 8192 字节。放不下时依次去掉：前文、名单里的说明、任务标题、最早的几张任务（记进 `tasks_more`）。使用者的话和名单里的标识不缩。实测使用者的话放满、15 人只留标识时约 6900 字节，15 张任务不写标题约 900 字节，装得下。
+- 整包不超过 8192 字节，由 D2 的 `layoutChatPack` 收：前文、名单里的说明、任务标题、最早的几张任务、资料。使用者的话和名单里的标识不缩。实测使用者的话放满、15 人只留标识时约 6900 字节，15 张任务不写标题约 900 字节，装得下。
 - 不给任务全文、过程、结果正文。它对这些任务也没有别的查看办法（`add-task-sharing-rules` D4），超过 15 张的，请使用者在卡片上操作。
 - 使用者在它回之前又说了话：**并进同一轮**，当前领取作废、重新等它来取（算新的一次通知），它再领一次拿到全部。否则"发公告""先别发"会只看到前一句。普通 bot 不这样，补的话进下一轮。
 
@@ -128,14 +160,16 @@ entry:
 |---|---|---|
 | `reply` | `text` | 最多一个 |
 | `ask` | `text` | 最多一个。这几句先挂着，使用者在这个对话里对它说下一句时一起给它，由它自己判断是不是一回事。挂着的合计最多 10 句、1000 字 |
-| `dispatch` | `to`、`title`（≤30 字）；可带 `readonly: true`、`sign_off: true` | 在名单里、不是它自己、对方此刻能接 |
+| `dispatch` | `to`、`title`（≤30 字）；可带 `readonly: true`、`sign_off: true` | 在名单里、不是它自己、对方此刻能接（`checkAssignee`；能读外部内容的要写 `readonly`） |
 | `attach` | `task` | 它在这个对话派出去的、还没交也没结束，而且那一包给出之后没变过 |
 | `stop` | `task` | 同上 |
 | `ignore` | — | 页面在这句话旁写"没有处理" |
 
-- 每个动作都带 `msgs`。这一轮的每一句 MUST 至少被一个动作引用，漏了退回并列出漏了哪几句。同一句可以派给几个 bot，但不能既 `ask` 又 `dispatch`、`attach` 或 `stop`。
+- 每个动作都带 `msgs`。这一轮的每一句 MUST 至少被一个动作引用，漏了退回并列出漏了哪几句。同一句可以派给几个 bot，但问回的句子不可再派、补、停（不能既 `ask` 又 `dispatch`、`attach` 或 `stop`）。
 - 会让挂着的超过 10 句或 1000 字时整批退回，请它先把能处理的派掉或回掉。这样使用者的下一句总还有地方：一轮的上限是 20 句、2000 字，挂着的也算在里面。
 - "没变过"不用它带版本：中枢记得这一包是什么时候给的（`chat.claimed` 的序号），那之后任务换过人、退回过、结束了，就整批拒绝，写明是哪一张，让它带编号重领一次再决定。
+- 按次序一项项试：前面停掉的，后面不能再补；前面补进的话算进后面还能补多少。
+- 每一处文字都查密钥：结论、答的、问的和标题（`chatReportTexts`）。
 - 全部生效或全部不生效。最多派 5 张。它自己能做的用 `start`，不和 `route` 混用。
 - 任务要求 = `msgs` 指的那几句整句原话。它不能改字、不能选约定、不能写"不用亲自看"。
 - `stop` 用现有的 `task.cancelled`，写入者是总入口，带可选的 `basis: { chat_id, msgs }` 指出是哪几句；账本核对它停的是同一个对话派出去的任务。角色现在不能取消任务，只为这一种放开。卡片写明"已停。它在自己平台上可能还在跑"。
@@ -147,7 +181,7 @@ entry:
 
 总入口用 `task_create` 建。来源 `relayed`，带叫醒计划，照样通知对方。卡片写"demo-bot 说是你在别处交代的"。
 
-- 必须带重发号；同号时按整个请求比（现在只比项目和要不要亲自看，`service.ts` 的 `idempotencyHit`），不同就是 `idempotency_conflict`。
+- 必须带重发号；同号时按整个请求比（现在只比项目和要不要亲自看，`service.ts` 的 `idempotencyHit`），不同就是 `idempotency_conflict`。次序是先核能不能派、再认重发号、真要新建了才看今天到没到数，所以到数以后原样重发仍拿得回原来那张。
 - 必须写 `assignee`，在名单里。约定由中枢按项目设置填，请求里带 `deliverable` 被拒。
 - 每个项目每天最多 10 张；对话里派的每天最多 30 张。超过的拒绝，写"请使用者直接派"。计数从账本数当天的事件。
 - 不要求使用者放行的理由：它在自己平台上本来就能直接指挥别的 bot，在这里多点一次挡不住什么。中枢核实不了是不是使用者说的，也看不出里面有没有外部内容。靠三样兜住：每天限额、随时能暂停、重要动作一律另要点头。
@@ -173,16 +207,34 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 - `action` 只有六种：`publish`、`pay`、`message`、`delete`、`access`、`rules`。`target` ≤100 字，`detail` ≤500 字，写构建号、金额、收件人这类会变的东西，成品的链接也写在这里。
 - **只有使用者在网页上对这一张卡的决定能解除**。现在 `blocked` 之后再上报会自动写 `resumed`（`hub/src/delivery/service.ts`），等点头时不走这一段：这时 bot 只能报 `failed`，其他上报返回 409 `awaiting_approval`（原样重发同一次申请的除外，先认重发号）；普通答复、平台上的签收和回复也不能解除。账本同样核对，并为这一种放开 `blocked → failed`：现在报失败之前要先写一条 `resumed`，这里不能写。只对持有人、原因为 `approval` 的放开，普通卡住和到期不变。
 - 任务取消、转手、接管、放回之后，旧卡关闭，点它没有用。
-- 凭据断开：撤凭据的同一次处理里写 `task.approval_closed { approval_ids }`，写入者 `hub`，把这个角色手上在等的和同意了还没用的都关掉。只看凭据此刻有没有效不行，重新接上以后旧卡会活过来。卡片写"它已经断开，这一次不用点了"，给换人或停。
-- bot 拿到确认链接，指向任务页的卡片。链接本身不放行，要使用者登录后点。
+- 凭据断开：撤凭据的同一次处理里写 `task.approval_closed { approval_ids }`，写入者 `hub`，把这个角色手上在等的和同意了还没用的都关掉。交上来还在等使用者看的任务也一样，只关还没用的，随结果用掉的不动。只看凭据此刻有没有效不行，重新接上以后旧卡会活过来。卡片写"它已经断开，这一次不用点了"，给换人或停。
+- 回执是 `{ seq, approval_id, state, why?, note?, url }`。bot 拿到确认链接，指向任务页的卡片。链接本身不放行，要使用者登录后点。
 - 只读任务申请点头直接拒绝，返回 `readonly_task`：它本来就不能做这些事。工作流的任务全是只读的，所以那边没有点头。
 
 **一次请求一个编号**：必须带重发号。同一个重发号是同一次请求，返回原来的 `approval_id` 和此刻的结论，不写账本、不打扰使用者；换一个重发号就是新的一张卡，两笔同额的付款因此分得开。
 
-- 重发号在这张任务里、按角色认，不按哪一次领取认：换了会话再问同一件，还是原来那张卡。同号换了内容是 `submission_conflict`。
-- **最多 5 件**：在等点头的，加上同意了还没用的，一张任务最多 5 件。第 6 件拒绝，返回 409 `approval_limit`，写"先交结果，或请使用者拆成几张"。被拒绝的、已经作废的不占。所以交结果时 5 项一定写得下。
+- 按任务、角色、重发号三样认，不按哪一次领取认：同一个角色换了会话再问同一件，还是原来那张卡；任务换了人，新的人用了同一个号，是他自己的新申请，不会拿到上一个人的编号和结论。同号换了内容是 `submission_conflict`。
+- **使用者答完以后要重新领**：结论在说明里，旧的领取没看到。所以从答完到 bot 重新领之前，旧领取号只能报 `failed`；别的上报都不收，原样重发那次申请也不收，返回 409 `awaiting_approval`，写"使用者已经答了：先重新领取，看过结论再接着做"。重新领到之后，原样重发才返回原来的编号和结论。连着问几件，也是每件都答完、重新领了再问下一件。
+- **同时最多一件在等**：在等的时候任务是停着的，不能再问第二件。
+- **最多 5 件**：在等点头的，加上同意了还没用的，一张任务最多 5 件。第 6 件拒绝，返回 409 `approval_limit`。被拒绝的、已经作废的不占。所以交结果时 5 项一定写得下。
 
-**知道结果**：再领取时说明里多一段 `approval`：在等的和同意了还能用的全给，另给最近 5 条其他结论，换了会话也看得到。更早的在历史里按现有的翻页看。
+**知道结果**：再领取时说明里多一段 `approval`，换了会话也看得到：`{ items, more?, how? }`。
+
+- 在等的和同意了还没用的一件不漏，另给最近 5 条其他结论，放不下时先少给它们，`more` 写还有几件。
+- 每件的编号、状态、作废原因、动作、对象总是全的。细节和附的话放不下时只给开头，那一件标 `cut`，`how` 写"标了 cut 的没给全：先用 task_show 的 section=history 读全那一件，再动手"。更早的也在历史里按现有的翻页看。
+- 怎么装由 `layoutBriefApproval`（`core/src/principals/brief-approval.ts`）一处算。最少要占多少由 `leastBriefApproval` 给：有还能用的，就是它们给 0 个字节时的样子；没有时留出写到最长的一件（对象 100 个字、每个编码后 6 字节，整段约 807 字节）。建单、申请点头、补话之前都拿它和没看过的补话一起，用 `briefExtraLeft` 试排，放不下就先不收（建单是 `task_too_long`，申请是 `approval_limit`，补话是 `note_refused`），不等领取时才报错。只读任务不能申请点头，不留。
+- **不能卡死**：不管规范、技能多长，说明里总放得下至少一件写到最长的点头，否则它一件都问不了，又不能自己动手。办法是让规范和技能让位，任务的固定副本不动，只在说明里省：
+  - 次序：技能只留名字和版本 → 技能的名字也省 → 规范只留标识和版本 → 规范的标识也省。前一样省完还放不下才省下一样。
+  - 省了规范或技能的任何一条，`more` 开头必有一句（`briefReadFirst`）：还有几条规范、几项技能没列全，先用 `task_show` 的 `section=contract` 看完整清单和规范，再用 `kb_get` 带本任务编号读要用的技能，读全再动手，读不到就提问。这一句计入 8192 字节，试排时按 `BRIEF_READ_FIRST_BYTES` 预留：`briefExtraLeft` 按规范和技能全省掉算，剩下的不到它就是放不下，几处调用和工作流都这样比。
+  - `add-flows` 的说明用同一套，它最前面多一步"缩短缺席的原因"。次序、那句话和预留在 `core/src/principals/brief-trim.ts`，两边同一份；排版在 `brief-layout.ts`，由第 5 块实现，工作流推进那一块用现成的。
+  - 实测（目标写满 4000 字）：规范和技能占满又不让位时，差 220 到 276 字节，一件也问不了；全让位并加上那句话之后，留出最长的一件还剩 3154 字节以上。
+- `approval_limit` 分清是哪一种（`approvalLimit`），两种都写明"没得到同意不能做，没做完不能报完成"：
+  - 件数满了：先把同意了的做完交结果，或请使用者拆成几张。
+  - 说明里放不下：把 `target` 写短，仍要看得出是哪一个，细节放进 `detail`；还放不下就先把同意了的做完交结果。
+
+**一份结论，三处用**：任务页、对话页、说明里的那一段都从 `ApprovalsOf`（按任务事件算）取。任务视图的 `blocked` 里只有原因和一句话，不带是哪一件。
+
+卡片的状态是在等、同意、不同意、用掉了、不算了五种；不算了的写明原因（补了话、退回、失败、取消、转手、放回、断开）。
 
 **同意什么时候还算**：同一张任务、同一版、同一个经手的角色，还没用过，而且同意之后没有新的补话（使用者写的和总入口补进的都算）。这期间报失败、取消、转手、接管、放回、断开发生过任何一次，就**永久**不算，之后重试给它、转一圈又回到它手上都不恢复。同一个角色换会话（接手）不影响。不再算的要用新的重发号重新问。除了断开，都从任务事件算，不另写事件。不比文字。
 
@@ -217,9 +269,9 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 
 ## D13 补话
 
-事件 `task.noted { note_id, text, basis?: { chat_id, msgs } }`，写入者是使用者（卡片上写的）或总入口（`attach`，要求 `basis` 指出是哪几句，正文是原话）。
+事件 `task.noted { note_id, text, basis?: { chat_id, msgs } }`，`note_id` 由重发号算出，同一次提交重复送达是同一条。写入者是使用者（卡片上写的）或总入口（`attach`，要求 `basis` 指出是哪几句，正文是原话）。
 
-- **没看过的**最多 10 条、合计 2000 字，并按实际字节核；到了就先不收，写明等它取走再补。看过之后可以接着补。
+- **没看过的**最多 10 条、合计 2000 字，并按实际字节核，核的时候连同点头那一段一起算；碰到哪个限制就按哪个写还能写多少（没有规范和技能的普通任务，留出一件点头之后约剩 4200 字节，全写汉字约 1400 个）。到了就先不收，写明等它取走再补。看过之后可以接着补。
 - 什么算看过，从账本算：这个角色某一次领取之前写的，那次领取时已经给过它。转给别的角色后，对新的人全部算没看过。
 - 领取时：说明里给没看过的全文，看过的只写"以前给过 3 条，换了会话先看一眼"，在历史里按现有的翻页看。换人后没看过的超过 2000 字时，先给最近的，写明还有几条要翻。
 - 交结果时：最近一次领取之后写的，就是它没看过的。有就不收，返回 409 `notes_unread`、这几句的全文和最后一条的编号，领取编号不变，不写账本。看完再交时带 `seen_note: <编号>` 才收；没带，或带的不是最后一条，再退一次。
@@ -243,7 +295,7 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 |---|---|
 | `/ui/chats` | 找到一个对话，或者开一个新的 |
 | `/ui/chats/:id` | 说一句话，看到它去了哪、谁在做、要不要我点 |
-| `/ui/projects/:id` 加一节 | 设总入口、能派给谁、用哪份约定、暂停；今天派了几张 |
+| `/ui/projects/:id` 加一节 | 设总入口、能派给谁、用哪份约定、暂停；今天派了几张。原来的 `entry` 写着别的，保存按钮旁写明会换掉它 |
 
 对话页的状态和主要文字：
 
@@ -263,6 +315,7 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 | 改发或转成任务后剩下的话 | "其余几句已重新发给 aa" |
 | 派出去了 | 一组卡片：谁、做什么、到哪一步；卡上有"改派""补一句""停" |
 | 等点头 | 卡片写动作、对象、细节，"同意""不同意"，可以附一句 |
+| 等点头时断开了 | "它已经断开，这一次不用点了。可以换人或停"，没有"同意""不同意" |
 | 等你看，因为重要动作 | 写明是哪一件、为什么（D12 的表） |
 | 已经交了还想补话 | "已经交了。要改请退回并写一句，或另派一张" |
 | 有卡片在等点头 | 输入框上写"要同意请点上面的卡片，打字不算" |
@@ -288,11 +341,12 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 
 - 本变更的 300 分给：四种状态 35、`did` 120、`actions` 70、`seen_note` 40、`seen` 35。`did` 的说明写不下时去掉各项的字段声明，写法放到出错时的说明里。`approval` 不另加字段：要做的那一件就写在 `did` 里，只能有一项。
 - 超了先缩说明和字段名，**不调高上限**。第 1 块就把完整清单拼出来量。
-- 2026-12-27 两路一起拼出来量过：直接加是 3681，照下面缩完是 3586，加 `task_create` 是 4624。
+- 第 1 块写好说明、和 `add-flows` 的三个参数（实测多 79）真的拼在一起量：六个工具 3593，加 `task_create` 4672，由 `agent-text-size.test.ts` 守着。
   - `did`、`actions` 每项只列成对象，写法放在说明里。
-  - `task_show` 的说明改成"重读任务说明，没放全的按说明里的 more 读：section=contract 是完整的要求和约定；history 是历史，续页填上一页的 until_seq、next.seq、next.part"。
-  - `raindown_report` 的说明去掉"claim_id 填领取时拿到的"，这句挪去换掉参数说明"领取编号"。
-  - `did` 的说明是"重要动作：先报 approval 问，做了随 ready 写。[{action,target,detail}] 或 [{approval_id}]"。
+  - `task_claim` 写明任务读 `brief`，对话只照 `owner` 做，`material` 是资料。
+  - `task_show` 的说明改成"重读任务说明。section=contract 是完整要求和约定；history 是历史，续页填上一页的 until_seq、next.seq、next.part"。
+  - 编号、领取编号、`fields` 的参数说明去掉（名字和工具说明里看得出），省下的写对话怎么回："reply 的 summary 原样给人看；要动手先 start，summary 写标题，领到任务再做"。`seen` 写"上次回执里的"。
+  - `did` 的说明是"重要动作先报 approval，一次一件 {action,target,detail}，重新领取看到 agreed 再做。ready 时做过的逐件写 {approval_id}，没问过的写全；约定要求报或问过却没做的写 []，其余不写"。普通的活什么重要动作都没做，就不带 `did`。六种动作的名字写不下，写错时第一次出错就全部列出来（`DID_HINT`）。
 - 列出的每个入口都登记：领取（普通、前文放满、总入口、带 `seen`）、`reply`、`start`、`route`、`approval`、`ready` 带 `did`、`notes_unread`、翻前文、`task_create`。
 - 第 1 期的普通任务上限 2150 不变：没有补话、没有点头时，领取和回执一个字符也不多。
 
@@ -302,40 +356,34 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 
 ## 接口（第 1 块定死）
 
-```ts
-// packages/hub/src/chat/types.ts
-export interface ChatService {
-  send(i: { workspace: string; chat_id?: string; to: string; text: string; refs?: number[]; key: string }): Promise<Result<{ chat_id: string; turn_id: string; n: number }>>
-  move(i: { turn_id: string; to: string; seen: number; key: string }): Promise<Result<{ turn_id: string }>>
-  stop(turn_id: string, seen: number): Result<null>
-  toTask(i: { chat_id: string; msgs: number[]; to: string; seen: number; key: string }): Promise<Result<{ task_id: string }>>
-  remove(chat_id: string): Result<null>
-  list(filter?: { workspace?: string }): ChatSummary[]
-  view(chat_id: string, after?: number): Result<ChatView>
-  // 给 bot 用
-  claimNext(caller: RoleCaller, at: number): Result<{ turn_id: string }> | null   // 同步，接在 beforeTasks 上
-  pack(caller: RoleCaller, turn_id: string, seen?: string): Promise<Result<RoleClaimData>>   // 组好后再核一次权限
-  claim(caller: RoleCaller, turn_id: string, seen?: string): Promise<Result<RoleClaimData>>
-  report(caller: RoleCaller, turn_id: string, body: unknown): Promise<Result<ChatReportData>>
-  page(caller: RoleCaller, turn_id: string, part: number): Result<ChatPage>
-}
-// packages/hub/src/chat/entry.ts
-export interface EntryService {
-  setting(workspace: string): Promise<EntrySetting | null>     // 不合格的按没有，带原因
-  save(workspace: string, i: EntryInput): Promise<Result<EntrySetting>>
-  pack(turn: ChatTurn): Promise<EntryExtra>
-  route(caller: RoleCaller, turn: ChatTurn, actions: EntryAction[]): Promise<Result<EventInput[]>>
-  mayCreate(caller: RoleCaller, workspace: string): Result<null>
-}
-// packages/hub/src/delivery/approval.ts
-export function approvalsOf(events: LedgerEvent[]): Approval[]   // 每一次请求：编号、内容、waiting|agreed|declined|void 和原因
-export function actsVerdict(events: LedgerEvent[], contract: Contract, did: Did[] | undefined): ActsVerdict
-```
+以代码为准，这里只写哪个文件里有什么：
+
+| 文件 | 内容 |
+|---|---|
+| `core/src/ledger/chat-events.ts`、`approval-notes.ts` | 事件的载荷；点头、`did`、补话、`notes_unread` 的写法和上限 |
+| `core/src/chat/schema.ts` | 领取的两种包、翻前文、回话和回执、总入口的六种决定、各项上限；`RoomLeft`、`RouteRejected` 两种出错时的 details；要查密钥的每一处文字 |
+| `core/src/chat/room.ts` | `chatRoom`：没回的话装不装得下、还能写多少 |
+| `core/src/chat/layout.ts` | `layoutChatPack`、`layoutChatPage`：领取的整包和翻看的一页怎么装，普通和总入口、真的和假的同一份 |
+| `core/src/chat/tools.ts` | 打开之后四个工具的说明和参数，第 7 块换到操作定义上后删掉 |
+| `core/src/ledger/approval-notes.ts` 的 `briefApproval`、`briefNotes` | 任务说明里 `approval`、`notes` 两段的写法；`approval` 怎么装、最少占多少（`leastBriefApproval`）、能不能再问（`approvalLimit`）在 `core/src/principals/brief-approval.ts` |
+| `core/src/principals/brief-trim.ts` | 说明放不下时规范和技能让位的次序、必有的那句话、预留的字节；和 `add-flows` 同一份 |
+| `core/src/ledger/worker-report.ts` 的 `openDeliveryReportRequest`、`openDeliveryReportData` | 打开之后的任务上报和回执 |
+| `hub/src/chat/types.ts` | `ChatService`、`EntryService` 和页面要的全部形状，错误码列在文件开头 |
+| `hub/src/delivery/approval.ts` | `ApprovalsOf`、`ActsVerdictOf` 两个函数的签名；页面用的 `ApprovalService`、`NoteService` |
+| `hub/test/chat-fake.ts`、`chat-contract.test.ts` | 有状态的假实现；真假共用的约定测试，真的服务在 `subjects` 里加一行 |
+
+- `ChatService` 比最初多两样：`again`（再问一次）、`compose`（输入框要的：能发给谁、收不收得到通知、默认发给谁）。`toTask` 另返回剩下的话排成的几轮。
+- `beforeTasks`、`claimNext` 返回轮次编号和这一次的领取编号，`pack` 收这两个。
+- `pack`、`claim` 返回 `ChatClaimData`，由第 7 块并进 `RoleClaimData`。
+- `EntryService.route` 先异步读文件，返回一个同步函数，在写入那一段里再核一遍才算出事件，和 `prepareSettle` 同一种写法。总入口说的话由对话服务编号。
+- `EntryService.pack` 拿普通那一包当底，返回整包，由它用 `layoutChatPack` 收到 8192 字节以内；底不能先缩过，否则前文和资料会缩两遍。`mayCreate` 同步，通过时给出要用的约定；今天到没到数另由 `quotaLeft` 答。
+- `actsVerdict` 不收合同：约定、是不是只读、是不是工作流或试一试都在这张任务的 `task.created` 里。传的是这次提交之前的事件。
 
 网页直接调服务，和现在的任务页一样。对话不加 `/v1` 接口和命令行：没有人要用，少一处要守的入口。
 
 ## 安全
 
+- 带外部标记的任务，bot 起的标题、交结果时写的对象和细节、点头的对象和细节、引用的没做成的原因，都和结论一样过 `provenance/views.ts` 那一个出口；`external-exit-guard` 按脱敏名单逐处核，加了新的自由文字没过出口就失败。
 - 谁说的只看登录和凭据。bot 写的正文自称是使用者，没有用。
 - 别的 bot 的话只在 `material` 里；转述、转发的旧话都算资料。
 - 只有使用者在网页里新写的那句算他的指令。
@@ -355,4 +403,4 @@ export function actsVerdict(events: LedgerEvent[], contract: Contract, did: Did[
 - 总入口判错多少没有数据。第 7 块用 20 句真话测，超过 2 句错就先改说明再上线。
 - 两跳的等待推测 1 到 1.5 分钟，上线后量。
 - `notes_unread` 会让 bot 多交一次，再交时要带编号。推测它们都能照着返回的话做，第 7 块用至少两个平台实测。
-- 清单离 3600 只剩十来个字符，第 1 块先量，量不进就先缩现有说明。
+- 清单离 3600 只剩 7 个字符：两边谁要多一个字段或一句说明，都得先缩别处。
