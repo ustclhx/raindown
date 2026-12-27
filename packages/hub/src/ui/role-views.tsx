@@ -787,6 +787,8 @@ export type RoleResult =
   | {
       kind: 'revoked'
       credential: string
+      /** 登录接入的连接：断开了，还是只把已经断开的那条去掉；手动填写的为 null。 */
+      login: 'cut' | 'removed' | null
       file: { path: string | null; removed: boolean }
       affected: AffectedTasksView
     }
@@ -1663,8 +1665,7 @@ const WakeTestResultNotice: FC<{ r: Extract<RoleResult, { kind: 'wake_test' }> }
           variant="done"
           title={`试了一次通知（${method}）：成功，${what}，用时 ${durationText(r.duration_ms)}。`}
         >
-          这只说明{what}，不说明 bot
-          已经读到通知、会来领任务。要确认它真的会来，请用下面的“试一试”。
+          这只说明{what}，不说明 bot 已经读到通知、会来领任务。要确认它真的会来，再跑一次“试一试”。
         </Alert>
       </Told>
     )
@@ -2368,9 +2369,9 @@ const AccessSections: FC<{ model: RoleDetailModel }> = ({ model }) => {
   )
 }
 
-/** 登录接入的连接各看各的结果；手动填写的才在角色页上跑试单。 */
+/** 登录接入的连接各看各的结果；手动填写的、还能用的才在角色页上跑试单。 */
 const showTrials = (model: RoleDetailModel): boolean =>
-  model.connect === null || manualCredentials(model).length > 0
+  model.connect === null || manualCredentials(model).some((c) => c.revoked_at === null)
 
 /** 没有能用的凭据时，跑试单的位置换成这一条：先去签发。 */
 const NeedCredential: FC<{ id: string }> = ({ id }) => (
@@ -2563,7 +2564,13 @@ const Notices: FC<{ model: RoleDetailModel }> = ({ model }) => (
         <Told data-revoked={model.result.credential}>
           <Alert
             variant="done"
-            title={`凭据 ${model.result.credential} 已撤销，用它的工具下一次调用就会被拒绝。`}
+            title={
+              model.result.login === null
+                ? `凭据 ${model.result.credential} 已撤销，用它的工具下一次调用就会被拒绝。`
+                : model.result.login === 'cut'
+                  ? '已断开这个连接，那个 bot 现在不能领任务、交结果了。'
+                  : '已去掉这一条。'
+            }
           />
         </Told>
       ) : (

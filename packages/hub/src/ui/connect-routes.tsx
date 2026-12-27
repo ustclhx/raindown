@@ -26,6 +26,7 @@ import {
   AddressPage,
   type AddressStage,
   AgainPage,
+  AlreadyApprovedPage,
   ApprovedPage,
   type ApproveValues,
   CodePage,
@@ -150,6 +151,13 @@ export function mountConnectPages(
       listed.ok ? listed.data.roles.map((r) => [r.id, hide(r.role?.name ?? r.id)] as const) : [],
     )
   }
+  /** 角色确实已经删掉；读不出来的不算。 */
+  const roleGone = async (id: string) => {
+    const shown = await deps.principals.show(id)
+    return !shown.ok && shown.error.code === 'role_not_found'
+  }
+  const liveLogin = (role: string, code: string) =>
+    connect.logins(role).some((l) => l.code === code && l.ended === null)
   // ---------- 生成一段话 ----------
 
   const connectPage = async (c: Context, status = 200, error: PageError | null = null) =>
@@ -208,9 +216,11 @@ export function mountConnectPages(
         message: connectMessage(address.url),
         expires_at: address.expires_at ?? new Date(deps.now()).toISOString(),
       }
+    // 等不等得到由登录后端说：没有还能换的授权码，就不是"刚批准"，而是断开了、过期了或重启过。
+    if (address.awaiting_login) return { kind: 'approved' }
     const role = address.role ?? ''
     const login = connect.logins(role).find((l) => l.code === code)
-    if (!login) return { kind: 'approved' }
+    if (!login) return { kind: 'disconnected' }
     if (login.ended !== null) return { kind: 'ended', reason: login.ended }
     const shown = login.trial_run_id ? await deps.trials.show(role, login.trial_run_id) : null
     const trial = shown?.ok ? shown.data : null
@@ -245,7 +255,9 @@ export function mountConnectPages(
     const stage = await stageOf(code)
     if (stage === null) return gate.page(c, <NoAddressPage />, 404)
     const names = await roleNames()
-    const role = connect.address(code)?.role ?? null
+    const bound = connect.address(code)?.role ?? null
+    // 角色已经删掉：这一页上再生成的，就是给新接入的。
+    const role = bound !== null && (await roleGone(bound)) ? null : bound
     return gate.page(
       c,
       <AddressPage
@@ -262,8 +274,42 @@ export function mountConnectPages(
 
   // ---------- 批准与拒绝 ----------
 
-  const gone = (c: Context) =>
-    gate.page(c, <RequestGonePage />, statusOf('connect_request_gone', 'failure'))
+  /** 申请不在了。是这次登录自己刚批准的（连点两下、退回去再点），就写明已经批准过。 */
+  const gone = async (c: Context, denying = false) => {
+    const code = connect.approved(c.req.param('id') ?? '', sessionId(c))
+    const status = statusOf('connect_request_gone', 'failure')
+    if (code === null) return gate.page(c, <RequestGonePage />, status)
+    const role = connect.address(code)?.role ?? null
+    const name = role === null ? null : ((await roleNames()).get(role) ?? role)
+    return gate.page(
+      c,
+      <AlreadyApprovedPage
+        code={code}
+        denying={denying}
+        role={role === null || name === null ? null : { id: role, name }}
+      />,
+      denying ? status : 200,
+    )
+  }
+
+  /** 接到已有的角色：批准之后它现在的连接会怎样，只看还能用的。 */
+  const existingOf = async (role: string, code: string) => {
+    const shown = await deps.principals.show(role)
+    const replaces = liveLogin(role, code)
+    const others =
+      shown.ok &&
+      shown.data.credentials.some(
+        (k) =>
+          k.revoked_at === null &&
+          !connect
+            .logins(role)
+            .some((l) => l.credential_id === k.id && (l.code === code || l.ended)),
+      )
+    return {
+      name: hide((shown.ok ? shown.data.role.role?.name : null) ?? role),
+      effect: replaces ? ('relogin' as const) : others ? ('switch' as const) : ('again' as const),
+    }
+  }
 
   const requestPage = async (
     c: Context,
@@ -273,7 +319,7 @@ export function mountConnectPages(
   ) => {
     const projects = await loadProjectNames(deps.home, hide)
     const own = projects.refs.filter((ref) => ref !== GLOBAL_REF)
-    const names = request.role === null ? null : await roleNames()
+    const existing = request.role === null ? null : await existingOf(request.role, request.code)
     return gate.page(
       c,
       <RequestPage
@@ -282,13 +328,7 @@ export function mountConnectPages(
             ...request,
             client: { ...request.client, name: clientName(request.client.name, hide) },
           },
-          existing:
-            request.role === null
-              ? null
-              : {
-                  name: names?.get(request.role) ?? request.role,
-                  replaces: connect.address(request.code)?.state === 'bound',
-                },
+          existing,
           values: failed?.values ?? {
             name: '',
             // 只有一个项目时没得选，先勾上；有几个就由使用者自己定。
@@ -382,7 +422,7 @@ export function mountConnectPages(
     const r = await connect.deny(c.req.param('id') ?? '', sessionId(c))
     if (r.ok) return gate.page(c, <DeniedPage notify={r.data.notify} />)
     return r.error.code === 'connect_request_gone'
-      ? gone(c)
+      ? gone(c, true)
       : messagePage(c, statusOf(r.error.code, r.error.kind), '没有处理', pageError(r.error))
   })
 

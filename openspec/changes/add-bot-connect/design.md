@@ -398,13 +398,15 @@ interface ConnectService {
   address(code: string): ConnectAddressView | null
   pending(): ConnectPendingView[]
   request(id: string, sessionId: string): ConnectRequestView | null      // 核对码方式只认输对的那个会话
+  approved(id: string, sessionId: string): string | null                // 这个会话 10 分钟内批准过的：接的是哪个地址；授权码不再给第二遍
   enterCode(userCode: string, sessionId: string): Promise<Result<ConnectRequestView>>    // 排到时才核对有效期和会话
   approve(id: string, input: ApproveInput, sessionId: string): Promise<Result<ApproveOutcome>>
   deny(id: string, sessionId: string): Promise<Result<{ notify: { host: string; url: string } | null }>>   // 点了才过去
   disconnectAll(role: string): Promise<Result<DisconnectAllOutcome>>
   logins(role: string): LoginView[]
 }
-interface ConnectAddressView { code; url; state: 'open' | 'bound' | 'closed'; role: string | null; expires_at: string | null }
+// awaiting_login：批准了、还等得到它来换令牌（换到一半也算）。断开、过期、中枢重启之后为 false，页面据此写"现在没有连上"
+interface ConnectAddressView { code; url; state: 'open' | 'bound' | 'closed'; role: string | null; expires_at: string | null; awaiting_login: boolean }
 type ConnectPendingView =
   | { mode: 'browser'; id; client: { name; verified_host }; role: string | null; expires_at }
   | { mode: 'code'; expires_at }                          // 没有编号、没有核对码

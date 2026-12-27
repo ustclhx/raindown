@@ -557,7 +557,9 @@ const posted =
 const rejected =
   (path: string | ((ids: Ids) => string), fields: Record<string, string> = {}): UiPage['open'] =>
   async (w) => {
-    const { status, html } = await w.u.post(typeof path === 'string' ? path : path(w.ids), fields)
+    const { status, html } = await w.u.post(typeof path === 'string' ? path : path(w.ids), fields, {
+      handmade: true,
+    })
     if (status < 400) throw new Error(`${path} 应当被拒，实际是 ${status}`)
     return { status, html, url: null }
   }

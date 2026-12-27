@@ -23,6 +23,7 @@ import {
   CODE_HREF,
   CONNECT_HREF,
   CreateForm,
+  connectHref,
   ENDED_TEXT,
   MANUAL_HREF,
   type PendingItem,
@@ -125,8 +126,10 @@ export const ConnectPage: FC<{
 export type AddressStage =
   | { kind: 'waiting'; message: string; expires_at: string }
   | { kind: 'closed' }
-  /** 批准了，bot 还没连上来。 */
+  /** 刚批准，等 bot 连上来。 */
   | { kind: 'approved' }
+  /** 接过，但现在没有连着的，也没有在等的：断开了，或者批准后它没来。 */
+  | { kind: 'disconnected' }
   | { kind: 'ended'; reason: 'reused' | 'expired' }
   | {
       kind: 'trying'
@@ -241,6 +244,7 @@ const TAB_TITLE: Record<AddressStage['kind'], string> = {
   waiting: '发给 bot 的话',
   closed: '这段话不能用了',
   approved: '等它连上来',
+  disconnected: '没有连上',
   ended: '已断开',
   trying: '试一试',
 }
@@ -305,6 +309,20 @@ export const AddressPage: FC<{ model: AddressModel }> = ({ model }) => {
                 <TextLink href={roleHref(role.id)}>打开“{role.name}”</TextLink>
               </p>
             ) : null}
+          </>
+        )
+      case 'disconnected':
+        return (
+          <>
+            <PageHeader
+              title="现在没有连上"
+              meta={
+                <p className="text-body text-muted-foreground">
+                  连接断开了，或者批准以后它没有及时来连。要用它，就重新接入。
+                </p>
+              }
+            />
+            <CreateForm label="重新接入" role={role?.id ?? null} primary />
           </>
         )
       case 'ended':
@@ -380,8 +398,11 @@ export interface ApproveValues {
 
 export interface RequestModel {
   request: ConnectRequestView
-  /** 接到已有的角色：它叫什么；`replaces` 表示批准后它现在的连接会断开。 */
-  existing: { name: string; replaces: boolean } | null
+  /**
+   * 接到已有的角色：它叫什么，批准之后怎样。`relogin` 这个地址上现在的连接会断开，`switch` 别的连接照常、
+   * 多一个，`again` 现在一个都没连着。
+   */
+  existing: { name: string; effect: keyof typeof EXISTING_TEXT } | null
   values: ApproveValues
   projects: ProjectNames
   problems: FieldProblems
@@ -392,6 +413,13 @@ export interface RequestModel {
 const KIND_CHOICE: Record<PrincipalKind, string> = {
   automated: '算它自己交的，等你签收',
   human: '算你交的，它只是帮你做',
+}
+
+const EXISTING_TEXT = {
+  relogin: (name: string) =>
+    `这个地址已经接了“${name}”。批准后“${name}”换到这个连接，原来的会断开。`,
+  switch: (name: string) => `批准后，“${name}”多一个连接，原来的照常能用。`,
+  again: (name: string) => `“${name}”现在没有连上，批准后重新接上。`,
 }
 
 const REQUEST_FORM = 'connect-approve'
@@ -454,13 +482,12 @@ export const RequestPage: FC<{ model: RequestModel }> = ({ model }) => {
           className="flex flex-col gap-6"
           id={REQUEST_FORM}
           data-form="connect-approve"
+          data-busy-text="正在批准"
         >
           <input type="hidden" name="kind" value={existing ? 'existing' : 'new'} />
           {existing ? (
-            <p className="text-body" data-existing={existing.replaces ? 'relogin' : 'switch'}>
-              {existing.replaces
-                ? `这个地址已经接了“${existing.name}”。批准后“${existing.name}”换到这个连接，原来的会断开。`
-                : `批准后，“${existing.name}”多一个连接，原来的照常能用。`}
+            <p className="text-body" data-existing={existing.effect}>
+              {EXISTING_TEXT[existing.effect](existing.name)}
               它能做的事和手里的任务都不变。
             </p>
           ) : (
@@ -539,6 +566,36 @@ export const ApprovedPage: FC<{ host: string | null; url: string }> = ({ host, u
     </SitePage>
   )
 }
+
+/** 这次登录自己刚批准过的：又点了一次批准，或者退回去点了拒绝。 */
+export const AlreadyApprovedPage: FC<{
+  code: string
+  /** 点的是拒绝：写明没有拒绝成、去哪断开。 */
+  denying: boolean
+  role: { id: string; name: string } | null
+}> = ({ code, denying, role }) => (
+  <SitePage current="roles" title="已经批准过了" crumbs={connectCrumbs}>
+    <PageBody width="form">
+      <div className="flex flex-col items-start gap-4" data-already-approved="">
+        <PageHeader
+          title="已经批准过了"
+          meta={
+            <p className="text-body text-muted-foreground">
+              {denying ? '所以这次没有拒绝。不想让它接进来，就把它断开。' : '不用再批准一次。'}
+            </p>
+          }
+        />
+        {denying && role ? (
+          <ButtonLink href={roleHref(role.id)}>打开“{role.name}”去断开</ButtonLink>
+        ) : (
+          <ButtonLink href={connectHref(code)} variant="primary">
+            看它接好没有
+          </ButtonLink>
+        )}
+      </div>
+    </PageBody>
+  </SitePage>
+)
 
 export const DeniedPage: FC<{ notify: { host: string; url: string } | null }> = ({ notify }) => (
   <SitePage current="roles" title="已拒绝" crumbs={connectCrumbs}>

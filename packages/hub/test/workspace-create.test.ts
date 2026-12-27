@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { raindownPaths } from '@raindown/core'
+import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
 import { type DataHub, dataHome, ROLE_TOKENS, startDataHub } from './data-fixtures.ts'
 import { cleanRoots } from './roles-fixtures.ts'
 import { crumbsOf, mainOf } from './shell-html.ts'
@@ -43,21 +44,27 @@ async function browser(h: DataHub) {
     expect(webWordingProblems(html).map((p) => p.problem)).toEqual([])
     return { status: res.status, html, location: res.headers.get('location') }
   }
+  const get = async (path: string) => {
+    const page = await read(
+      await fetch(`${url}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' }),
+    )
+    forms.see(path, page.html)
+    return page
+  }
+  const forms = browserForms(get)
   return {
-    get: async (path: string) =>
-      read(await fetch(`${url}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })),
+    get,
     post: async (
       path: string,
-      fields: Record<string, string>,
-      o: { origin?: string; cookie?: string } = {},
+      fields: FormFields,
+      o: FillOptions & { origin?: string; cookie?: string } = {},
     ) => {
-      const form = new FormData()
-      for (const [k, v] of Object.entries(fields)) form.append(k, v)
+      const form = await forms.fill(path, fields, o)
       return read(
         await fetch(`${url}${path}`, {
           method: 'POST',
-          headers: { Cookie: o.cookie ?? cookie, Origin: o.origin ?? url },
-          body: form,
+          headers: { ...form.headers, Cookie: o.cookie ?? cookie, Origin: o.origin ?? url },
+          body: form.body,
           redirect: 'manual',
         }),
       )

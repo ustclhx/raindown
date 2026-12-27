@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
 import { DEVICE } from './connect-rig.ts'
 import { startConnectHub } from './connect-start.ts'
 import { callMsg, type EntryHub, type RpcDoc, toolDoc } from './mcp-entry-fixtures.ts'
@@ -58,32 +59,43 @@ async function setup() {
       text: visibleText(html).replace(/\s+/g, ' '),
     }
   }
+  const forms = browserForms((page) => get(page))
+  const seen = (path: string, page: Awaited<ReturnType<typeof read>>) => {
+    forms.see(path, page.html)
+    return page
+  }
   const get = async (path: string, cookie: string | null = session) =>
-    read(
-      await fetch(`${h.hub.url}${path}`, {
-        redirect: 'manual',
-        headers: cookie === null ? {} : { Cookie: cookie },
-      }),
+    seen(
+      path,
+      await read(
+        await fetch(`${h.hub.url}${path}`, {
+          redirect: 'manual',
+          headers: cookie === null ? {} : { Cookie: cookie },
+        }),
+      ),
     )
   const post = async (
     path: string,
-    fields: Record<string, string> = {},
-    o: { origin?: string | null; cookie?: string | null } = {},
+    fields: FormFields = {},
+    o: FillOptions & { origin?: string | null; cookie?: string | null } = {},
   ) => {
-    const body = new FormData()
-    for (const [k, v] of Object.entries(fields)) body.append(k, v)
+    const form = await forms.fill(path, fields, o)
     const origin = o.origin === undefined ? h.hub.url : o.origin
     const cookie = o.cookie === undefined ? session : o.cookie
-    return read(
-      await fetch(`${h.hub.url}${path}`, {
-        method: 'POST',
-        redirect: 'manual',
-        body,
-        headers: {
-          ...(origin === null ? {} : { Origin: origin }),
-          ...(cookie === null ? {} : { Cookie: cookie }),
-        },
-      }),
+    return seen(
+      path,
+      await read(
+        await fetch(`${h.hub.url}${path}`, {
+          method: 'POST',
+          redirect: 'manual',
+          body: form.body,
+          headers: {
+            ...form.headers,
+            ...(origin === null ? {} : { Origin: origin }),
+            ...(cookie === null ? {} : { Cookie: cookie }),
+          },
+        }),
+      ),
     )
   }
   /** 点“生成一段话”，从那段话里读出地址的码，和 bot 收到的一样。 */
@@ -220,6 +232,9 @@ test('生成一段话、登录、批准、自动试一试、填通知地址、�
   const cut = await s.post(`${rolePage}/disconnect`)
   expect((await s.get(cut.location)).text).toContain('要再用它，请重新接入')
   expect(await s.client.call(access, code)).toBe(401)
+  const lost = await s.get(at)
+  expect(lost.text).toContain('现在没有连上')
+  expect(lost.html).not.toContain('http-equiv="refresh"')
   expect(existsSync(principalPath(s.h.home, role))).toBe(true)
 
   // 重接：从角色页生成，只能确认接到它上面，没有多出角色。
@@ -227,10 +242,25 @@ test('生成一段话、登录、批准、自动试一试、填通知地址、�
   const next = await s.message(role)
   const again = await s.client.ask(next)
   const confirm = `/ui/connect/requests/${again.id}`
-  expect((await s.get(confirm)).html).not.toMatch(/name="(?:name|workspaces|can)"/)
+  const confirming = await s.get(confirm)
+  expect(confirming.html).not.toMatch(/name="(?:name|workspaces|can)"/)
+  expect(confirming.text).toContain('现在没有连上，批准后重新接上')
   const back = await s.post(`${confirm}/approve`, { kind: 'existing' })
   const renewed = await s.client.redeem(again, s.grantOf(back.html))
   expect(await s.client.call(renewed.body.access_token, next)).toBe(200)
+  // 批准过的再点一次：写已经批准过，没有第二份授权码。
+  const twice = await s.post(`${confirm}/approve`, { kind: 'existing' })
+  expect(twice.text).toContain('已经批准过了')
+  expect(twice.html).not.toContain('callback')
+  // 只断开这一个连接，它的接入页也写没有连上。
+  const [login] = s.backend.service.logins(role)
+  await s.get(rolePage)
+  const one = await s.post(`${rolePage}/credentials/${login?.credential_id}/revoke`)
+  const left = await s.get(one.location)
+  expect(left.text).toContain('已断开这个连接，那个 bot 现在不能领任务、交结果了')
+  expect(left.html).not.toContain('回第 3 步')
+  expect(await s.client.call(renewed.body.access_token, next)).toBe(401)
+  expect((await s.get(`/ui/connect/${next}`)).text).toContain('现在没有连上')
   expect(s.roles()).toEqual(before)
 })
 

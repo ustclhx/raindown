@@ -88,8 +88,9 @@ export async function readLimitedForm(
   if (!/^(multipart\/form-data|application\/x-www-form-urlencoded)\b/i.test(type)) return badForm()
   const length = c.req.header('content-length')
   if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > max)) return tooLarge(max)
+  // 一项内容都没有的表单（只有一个按钮），浏览器交上来没有正文：就是一张空表单。
   const reader = c.req.raw.body?.getReader()
-  if (!reader) return badForm()
+  if (!reader) return ok(new Map())
   const chunks: Uint8Array[] = []
   let size = 0
   try {

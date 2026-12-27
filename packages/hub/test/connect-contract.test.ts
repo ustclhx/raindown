@@ -160,6 +160,7 @@ for (const [name, open] of Object.entries(subjects)) {
         state: 'open',
         role: null,
         expires_at: new Date(s.now() + 30 * MINUTE).toISOString(),
+        awaiting_login: false,
       })
       expect(r.data.code).toMatch(/^[2-9a-hjkmnp-z]{10}$/)
       expect(r.data.url).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:\\d+/v1/mcp/${r.data.code}$`))
@@ -355,6 +356,73 @@ for (const [name, open] of Object.entries(subjects)) {
         trial_run_id: expect.stringMatching(/^tr-[0-9a-f]{12}$/) as never,
         ended: null,
       })
+    })
+
+    test('批准以后：地址写明在不在等它来连；只有批准的那次登录看得到已经批准过，10 分钟内有效', async () => {
+      const s = await open()
+      const { service } = s
+      const code = await made(s)
+      const waiting = () => service.address(code)?.awaiting_login
+      const web = await s.ask(code)
+      const second = await s.ask(code)
+      expect([waiting(), service.approved(web.id, SESSION)]).toEqual([false, null])
+      const { role, grant } = await approved(s, web.id)
+      expect(waiting()).toBe(true)
+      expect(service.approved(web.id, SESSION)).toBe(code)
+      expect(service.approved(web.id, OTHER)).toBeNull()
+      expect(service.approved(second.id, SESSION)).toBeNull()
+      // 连上了就不用再等；断开之后也没有在等的。
+      expect(await web.finish(grant)).toBe('ok')
+      expect(waiting()).toBe(false)
+      await service.disconnectAll(role)
+      expect(waiting()).toBe(false)
+
+      // 批准以后它一直没来：授权码 1 分钟过期，核对码到它自己的时间。
+      const late = await s.ask(code)
+      await approved(s, late.id, EXISTING as never)
+      expect(waiting()).toBe(true)
+      s.advance(MINUTE)
+      expect(waiting()).toBe(false)
+      const device = await s.ask(code, { device: true })
+      await service.enterCode(device.user_code as string, SESSION)
+      expect(codeOf(await service.approve(device.id, EXISTING as never, SESSION))).toBe('ok')
+      expect([waiting(), service.approved(device.id, SESSION)]).toEqual([true, code])
+      // 批准了又断开：不再等。
+      await service.disconnectAll(role)
+      expect(waiting()).toBe(false)
+
+      const denied = await s.ask(code)
+      await service.deny(denied.id, SESSION)
+      expect(service.approved(denied.id, SESSION)).toBeNull()
+      s.advance(10 * MINUTE)
+      expect(service.approved(device.id, SESSION)).toBeNull()
+    })
+
+    test('换令牌的过程里：从批准到连上，随时看都是在等或者已经连上，没有中间那一下“没连上”', async () => {
+      const s = await open()
+      const code = await made(s)
+      for (const device of [false, true]) {
+        const client = await s.ask(code, { device })
+        if (device) await s.service.enterCode(client.user_code as string, SESSION)
+        const input = device ? EXISTING : NEW
+        const r = await s.service.approve(client.id, input as never, SESSION)
+        if (!r.ok) throw new Error(r.error.message)
+        const { role, next } = r.data
+        const grant =
+          next.kind === 'redirect' ? new URL(next.url).searchParams.get('code') : undefined
+        const seen: string[] = []
+        const going = client.finish(grant as never).then((x) => seen.push(x))
+        const gaps: number[] = []
+        for (let i = 0; seen.length === 0; i++) {
+          const here = s.service.logins(role as string).some((l) => l.code === code)
+          if (!here && !s.service.address(code)?.awaiting_login) gaps.push(i)
+          await new Promise((resolve) => setImmediate(resolve))
+        }
+        await going
+        expect({ seen, gaps }).toEqual({ seen: ['ok'], gaps: [] })
+        // 第二轮从头来，旧的登录不能顶着。
+        await s.service.disconnectAll(role as string)
+      }
     })
 
     test('同时批准同一地址的两张申请，20 轮：每轮恰好一个成功', async () => {

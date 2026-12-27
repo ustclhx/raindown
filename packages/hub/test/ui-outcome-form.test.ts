@@ -218,6 +218,7 @@ describe('决策表单的成效目标', () => {
 
   test('填错：选了"越过某个数的比例"却没填越线条件，保存失败，越线条件处写明要填什么，其他项保留', async () => {
     const e = await setup()
+    await open(e, NEW)
     const r = await e.post('/ui/knowledge/new', decisionForm({ m_metric: 'over_threshold' }))
     expect(r.status).toBe(400)
     expect(existsSync(join(e.home, 'brain', FILE))).toBe(false)
@@ -248,6 +249,7 @@ describe('决策表单的成效目标', () => {
 
   test('写对保存：成效目标与判定日一起写进文件；探测的数据源不带对象；条目页把成效目标写成一句', async () => {
     const e = await setup()
+    await open(e, NEW)
     const r = await e.post('/ui/knowledge/new', decisionForm({ m_subject: 'home' }))
     expect(r.status).toBe(303)
     const saved = readBrain(e.e, FILE)
@@ -465,6 +467,7 @@ test('坏目标必须重新选择，不能因只改正文而静默清除', async
 
 test('本人跨站提交被拒，百分数超精度时保留原值并在目标处说明', async () => {
   const e = await setup()
+  await open(e, NEW)
   expect(
     (await e.post('/ui/knowledge/new', decisionForm(), { origin: 'https://example.invalid' }))
       .status,

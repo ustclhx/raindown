@@ -175,8 +175,8 @@
 `wake.headers` 的值 SHALL 是明文或整个写成 `secret://<路径>`。名字不超过 200 个字符、值不超过 4096 个字符，角色文件和管理请求 MUST 相同。疑似密钥的明文、`__proto__` 这类存不住的名字、`Host`、`Content-Type`、`Content-Length`、`Connection`、`Transfer-Encoding`、`Cookie`、`User-Agent`、含换行的值、与 `authorization` 同时写的 `Authorization` MUST 被拒绝，原来的设置不变。用了引用时地址 MUST 是 https 或数字回环。取不到值时不发，记 `secret_missing`。密钥的值按现有规则不出现在任何输出里；改地址 MUST 清掉旧的请求头。
 
 #### Scenario: 换地址
-- **WHEN** aa 登记了带密钥请求头的地址，使用者只改地址
-- **THEN** 旧的请求头不会发到新地址
+- **WHEN** aa 登记了带密钥请求头和正文的地址，使用者只改地址，请求头和正文照页面带出来的样子提交
+- **THEN** 旧的密钥、请求头和正文都不会发到新地址，页面提醒重填；正文改过的，照改过的存
 
 #### Scenario: 网页上填密钥
 - **WHEN** 使用者在角色页填网址和一段密钥并保存，再打开这一页，查看角色文件和 `config/` 的提交

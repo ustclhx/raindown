@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
+import { browserForms, type FormFields } from '../packages/hub/test/browser-form.ts'
 import { type ProbeTarget, startTarget } from '../packages/hub/test/probe-target.ts'
 import { tidyHtml } from '../packages/hub/test/tidy-html.ts'
 import {
@@ -141,7 +142,7 @@ export interface World {
   }): Promise<HubProc>
   /** 停中枢（SIGTERM），断言正常退出。 */
   stop(): Promise<void>
-  /** 推进假时钟 `ms`，等清空。 */
+  /** 等在途的通知都有了结果，再推进假时钟 `ms`，等清空。 */
   advance(ms: number): Promise<void>
   /** 逐步推进 `n` 步，每步等 `perStep` 条采样写完。 */
   steps(stepMs: number, n: number, perStep: number): Promise<void>
@@ -392,6 +393,15 @@ async function setupWorld(sb: Sandbox, clockStart: number, o: WorldOptions): Pro
     async advance(ms) {
       const tag = `a${Math.random().toString(36).slice(2, 8)}`
       if (!world.hub) throw new Error('中枢未启动')
+      // 中枢还在等对方回话时，没人来领的检查会先跳过；这时一次拨过去，时间停住后就再也等不到提醒。
+      await waitFor('在途的通知都有了结果', async () => {
+        const roles = (await world.api('GET', '/v1/roles')).body?.data?.roles ?? []
+        const details = await Promise.all(
+          roles.map((r: { id: string }) => world.api('GET', `/v1/roles/${r.id}`)),
+        )
+        const wakes = details.flatMap((d) => d.body?.data?.recent_wakes ?? [])
+        return wakes.every((r: { result: string | null }) => r.result !== null) || undefined
+      })
       await world.hub.command(`advance ${ms} ${tag}`, 'advanced')
       world.now += ms
     },
@@ -699,21 +709,22 @@ export async function webSession(w: World) {
   const value = /raindown_ui_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1]
   if (!value) throw new Error('没有拿到网页会话')
   const cookie = `raindown_ui_session=${value}`
+  const get = async (path: string) => {
+    const res = await fetch(`${base}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
+    const html = tidyHtml(await res.text())
+    forms.see(path, html)
+    return { status: res.status, html }
+  }
+  const forms = browserForms(get)
   return {
-    async get(path: string) {
-      const res = await fetch(`${base}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
-      return { status: res.status, html: tidyHtml(await res.text()) }
-    },
+    get,
     /** 字段可以是对象，也可以是 `pageForm` 取出的有序列表（同名多项照原样提交）。 */
-    async post(path: string, fields: Record<string, string> | [string, string][]) {
-      const form = new FormData()
-      for (const [k, v] of Array.isArray(fields) ? fields : Object.entries(fields)) {
-        form.append(k, v)
-      }
+    async post(path: string, fields: FormFields) {
+      const form = await forms.fill(path, fields)
       const res = await fetch(`${base}${path}`, {
         method: 'POST',
-        headers: { Cookie: cookie, Origin: base },
-        body: form,
+        headers: { ...form.headers, Cookie: cookie, Origin: base },
+        body: form.body,
         redirect: 'manual',
       })
       return {

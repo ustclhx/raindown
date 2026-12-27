@@ -403,7 +403,6 @@ describe('接不下去的试单', () => {
     expect((await e.roleCall(2, 'POST', `/v1/tasks/${main}/claim`, {})).status).toBe(200)
     const edited = await e.post('/ui/roles/bot', {
       name: '自动评审',
-      kind: 'automated',
       workspaces: ['ws/website-saas'],
       can: 'task_create',
       claim_minutes: '60',

@@ -81,7 +81,9 @@ async function setup() {
     const line: string[] = []
     for (const [path, how] of Object.entries(picks)) {
       const { index } = card(html, path)
-      fields[`mode.${index}`] = how === 'whole' ? 'whole' : 'lines'
+      // 只能补行的没有“怎么处理”这一项，勾了行就算选了。
+      if (html.includes(`name="mode.${index}"`))
+        fields[`mode.${index}`] = how === 'whole' ? 'whole' : 'lines'
       if (how !== 'whole') line.push(...how.map((n) => `${index}:${n}`))
     }
     const confirm = seen(await e.post(url(commit), { ...fields, line, do: 'review' }))

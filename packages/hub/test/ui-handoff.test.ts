@@ -468,15 +468,19 @@ describe('任务页的其他变化', () => {
     const e = await setup()
     const form = await e.get('/ui/tasks/new')
     const seq = e.store.seq()
-    const r = await e.post('/ui/tasks', {
-      _key: e.hidden(form.html, '_key'),
-      workspace: WS,
-      goal: '想混进试单',
-      deliverable: 'general',
-      context: '',
-      parent: '',
-      trial: 'tr-0123456789ab',
-    })
+    const r = await e.post(
+      '/ui/tasks',
+      {
+        _key: e.hidden(form.html, '_key'),
+        workspace: WS,
+        goal: '想混进试单',
+        deliverable: 'general',
+        context: '',
+        parent: '',
+        trial: 'tr-0123456789ab',
+      },
+      { handmade: true },
+    )
     expect(r.status).toBe(400)
     expect(r.html).toContain('表单里有 1 项不认识的内容，任务没有创建')
     expect(e.store.seq()).toBe(seq)
@@ -633,12 +637,16 @@ describe('换手与重试入口的安全做法', () => {
     const html = await page(e, task.id)
     const seenClaim = /name="seen_claim_id" value="([^"]*)"/.exec(html)?.[1] ?? ''
     const seq = e.store.seq()
-    const r = await e.post(`/ui/tasks/${task.id}/handoff`, {
-      seen_claim_id: seenClaim,
-      mode: 'takeover',
-      stop_confirmed: 'yes',
-      force: '1',
-    })
+    const r = await e.post(
+      `/ui/tasks/${task.id}/handoff`,
+      {
+        seen_claim_id: seenClaim,
+        mode: 'takeover',
+        stop_confirmed: 'yes',
+        force: '1',
+      },
+      { handmade: true },
+    )
     expect(r.status).toBe(400)
     expect(e.store.seq()).toBe(seq)
   })
@@ -739,6 +747,7 @@ describe('换手区的选择与说明', () => {
 
   test('换手下拉框里的角色名与任务页别处同一种写法：只写名字', async () => {
     const e = await setup()
+    await e.get('/ui/roles/new/start')
     const made = await e.post('/ui/roles', {
       id: 'same',
       name: 'same',

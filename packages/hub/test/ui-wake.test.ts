@@ -13,6 +13,7 @@ import {
 import { assetHref } from '../src/ui/assets.ts'
 import { PRIVATE_NETWORK_DOC } from '../src/ui/role-views.tsx'
 import { webWording } from '../src/ui/wording.tsx'
+import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
 import { type MemoryVault, memoryVault } from './memory-vault.ts'
 import { cleanRoots, credId, principalPath, roleSecret } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
@@ -89,37 +90,42 @@ async function browser(h: WakeHub) {
   const value = /raindown_ui_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1]
   if (!value) throw new Error('没有会话 cookie')
   const session = `raindown_ui_session=${value}`
+  const get = async (path: string): Promise<Page> => {
+    const res = await fetch(`${h.hub.url}${path}`, {
+      headers: { Cookie: session },
+      redirect: 'manual',
+    })
+    const html = tidyHtml(await res.text())
+    guardWording('GET', path, res, html)
+    forms.see(path, html)
+    return { status: res.status, html, location: res.headers.get('location') }
+  }
+  const forms = browserForms(get)
   return {
-    async get(path: string): Promise<Page> {
-      const res = await fetch(`${h.hub.url}${path}`, {
-        headers: { Cookie: session },
-        redirect: 'manual',
-      })
-      const html = tidyHtml(await res.text())
-      guardWording('GET', path, res, html)
-      return { status: res.status, html, location: res.headers.get('location') }
-    },
+    get,
     async post(
       path: string,
-      fields: Record<string, string | string[]> = {},
-      o: { origin?: string | null; cookie?: boolean; headers?: Record<string, string> } = {},
+      fields: FormFields = {},
+      o: FillOptions & {
+        origin?: string | null
+        cookie?: boolean
+        headers?: Record<string, string>
+      } = {},
     ): Promise<Page> {
-      const form = new FormData()
-      for (const [k, v] of Object.entries(fields)) {
-        for (const one of Array.isArray(v) ? v : [v]) form.append(k, one)
-      }
-      const headers: Record<string, string> = { ...o.headers }
+      const form = await forms.fill(path, fields, o)
+      const headers: Record<string, string> = { ...form.headers, ...o.headers }
       const origin = o.origin === undefined ? h.hub.url : o.origin
       if (origin !== null) headers.Origin = origin
       if (o.cookie !== false) headers.Cookie = session
       const res = await fetch(`${h.hub.url}${path}`, {
         method: 'POST',
         headers,
-        body: form,
+        body: form.body,
         redirect: 'manual',
       })
       const html = tidyHtml(await res.text())
       guardWording('POST', path, res, html)
+      forms.see(path, html)
       return { status: res.status, html, location: res.headers.get('location') }
     },
   }
@@ -128,7 +134,6 @@ async function browser(h: WakeHub) {
 /** 基本设置表单的四项（与角色文件一致）；改叫醒时一起提交。 */
 const base = (id: string, over: Record<string, string | string[]> = {}) => ({
   name: `角色 ${id}`,
-  kind: 'automated',
   workspaces: WS,
   claim_minutes: '60',
   ...over,
@@ -257,7 +262,6 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
     })
 
     const saved = await web.post('/ui/roles/aa', {
-      ...base('aa'),
       wake_mode: 'url',
       wake_url: rx.url('aa'),
       wake_auth_kind: 'none',
@@ -293,7 +297,7 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
       写明方式: !!notice?.includes('调用地址'),
       写明用时: !!notice && /用时 [0-9.]+ ?(毫秒|秒)/.test(notice),
       不说已送达: !result.html.includes('已送达'),
-      说明要跑试单才算: !!notice?.includes('要确认它真的会来，请用下面的“试一试”'),
+      说明要跑试单才算: !!notice?.includes('要确认它真的会来，再跑一次“试一试”'),
       最近记录里有这次试一次叫醒: section(result.html, 'wake').includes('data-trigger="test"'),
     })
     expect(rx.count('aa')).toBe(2)
@@ -344,34 +348,41 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     const noWake = await web.post('/ui/roles/aa', base('aa', { name: '改个名字' }))
     expect(noWake.status).toBe(303)
     expect(isDeepStrictEqual(await wakeOfFile(h, 'aa'), before)).toBe(true)
-    const stale = await web.post('/ui/roles/aa', {
-      ...base('aa'),
-      wake_mode: 'keep',
-      wake_url: `${rx.url('aa')}-old`,
-      wake_command: '/bin/echo',
-      pickup_minutes: '9',
-    })
+    const stale = await web.post(
+      '/ui/roles/aa',
+      {
+        ...base('aa'),
+        wake_mode: 'keep',
+        wake_url: `${rx.url('aa')}-old`,
+        wake_command: '/bin/echo',
+        pickup_minutes: '9',
+      },
+      { handmade: true },
+    )
     expect(stale.status).toBe(303)
     expect(isDeepStrictEqual(await wakeOfFile(h, 'aa'), before)).toBe(true)
     // 第一个页面打开表单；第二个页面把命令改成 B；回到第一个页面只改显示名提交：命令仍是 B。
     const first = await web.get('/ui/roles/aa')
     checks({ 第一个页面打开了: first.status === 200 })
     const b = await web.post('/ui/roles/aa', {
-      ...base('aa'),
       wake_mode: 'command',
       wake_command: '/bin/echo',
       wake_arg: 'B',
     })
     expect(b.status).toBe(303)
     const commandB = await wakeOfFile(h, 'aa')
-    const late = await web.post('/ui/roles/aa', {
-      ...base('aa', { name: '只改显示名' }),
-      wake_mode: 'keep',
-      wake_url: '',
-      wake_command: '',
-      wake_arg: Array.from({ length: 15 }, () => ''),
-      pickup_minutes: '',
-    })
+    const late = await web.post(
+      '/ui/roles/aa',
+      {
+        ...base('aa', { name: '只改显示名' }),
+        wake_mode: 'keep',
+        wake_url: '',
+        wake_command: '',
+        wake_arg: Array.from({ length: 15 }, () => ''),
+        pickup_minutes: '',
+      },
+      { handmade: true },
+    )
     expect(late.status).toBe(303)
     expect(isDeepStrictEqual(await wakeOfFile(h, 'aa'), commandB)).toBe(true)
     expect(isDeepStrictEqual(commandB, { command: ['/bin/echo', 'B'], pickup_minutes: 1 })).toBe(
@@ -436,10 +447,9 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
 
   test('改成自己来再改回调用地址；只改等待时长；自己来时只改时长被拒并说明', async () => {
     const { rx, h, web, vault } = await hubWithReceiver()
-    expect((await web.post('/ui/roles/aa', { ...base('aa'), wake_mode: 'self' })).status).toBe(303)
+    expect((await web.post('/ui/roles/aa', { wake_mode: 'self' })).status).toBe(303)
     expect((await wakeOfFile(h, 'aa')) === undefined).toBe(true)
     const onlyMinutes = await web.post('/ui/roles/aa', {
-      ...base('aa'),
       wake_mode: 'minutes',
       pickup_minutes: '20',
     })
@@ -449,7 +459,6 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     })
     expect((await wakeOfFile(h, 'aa')) === undefined).toBe(true)
     const back = await web.post('/ui/roles/aa', {
-      ...base('aa'),
       wake_mode: 'url',
       wake_url: rx.url('aa'),
       wake_auth_kind: 'none',
@@ -465,7 +474,6 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     expect(
       (
         await web.post('/ui/roles/aa', {
-          ...base('aa'),
           wake_mode: 'minutes',
           pickup_minutes: '30',
         })
@@ -483,7 +491,6 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
     const { h, web, vault } = await hubWithReceiver({}, () => undefined)
     const sample = `${ROLE_TOKEN_PREFIX}${'x'.repeat(43)}`
     const saved = await web.post('/ui/roles/aa', {
-      ...base('aa'),
       wake_mode: 'url',
       wake_url: `http://127.0.0.1:9/hook?token=${sample}`,
       wake_auth_kind: 'none',
@@ -561,7 +568,6 @@ describe('整条网址存在密钥库里（add-secret-wake-url）', () => {
   test('地址填 secret:// 位置、不选带不带密钥就能保存；两处都取不到时各提示一条；填错时保留填的位置', async () => {
     const { h, web } = await hubWithReceiver({}, () => undefined)
     const saved = await web.post('/ui/roles/aa', {
-      ...base('aa', { can: 'task_create' }),
       wake_mode: 'url',
       wake_url: 'secret://bots/demo',
     })
@@ -581,7 +587,6 @@ describe('整条网址存在密钥库里（add-secret-wake-url）', () => {
       写的是网址的位置: plain(one.html).includes('网址存放的位置 secret://bots/demo 现在取不到值'),
     })
     const both = await web.post('/ui/roles/aa', {
-      ...base('aa', { can: 'task_create' }),
       wake_mode: 'url',
       wake_url: 'secret://bots/demo',
       wake_auth_kind: 'secret',
@@ -599,7 +604,6 @@ describe('整条网址存在密钥库里（add-secret-wake-url）', () => {
 
     // 等待时长填错：两处填的位置都留在输入框里；位置写错时说明怎么写，不回显。
     const minutes = await web.post('/ui/roles/aa', {
-      ...base('aa', { can: 'task_create' }),
       wake_mode: 'url',
       wake_url: 'secret://bots/demo',
       wake_auth_kind: 'secret',
@@ -607,7 +611,6 @@ describe('整条网址存在密钥库里（add-secret-wake-url）', () => {
       pickup_minutes: 'x',
     })
     const typo = await web.post('/ui/roles/aa', {
-      ...base('aa', { can: 'task_create' }),
       wake_mode: 'url',
       wake_url: 'secret://https://bot.example/hook/abcdef',
     })
@@ -634,13 +637,17 @@ describe('项目多、参数多的一次提交', () => {
       refs.push(`ws/${id}`)
     }
     const args = Array.from({ length: 15 }, (_, i) => `a${i + 1}`)
-    const ok = await web.post('/ui/roles/aa', {
-      ...base('aa', { workspaces: refs, can: 'task_create' }),
-      wake_mode: 'command',
-      wake_command: '/bin/echo',
-      wake_arg: args,
-      pickup_minutes: '10',
-    })
+    const ok = await web.post(
+      '/ui/roles/aa',
+      {
+        ...base('aa', { workspaces: refs, can: 'task_create' }),
+        wake_mode: 'command',
+        wake_command: '/bin/echo',
+        wake_arg: args,
+        pickup_minutes: '10',
+      },
+      { handmade: true },
+    )
     expect(ok.status).toBe(303)
     expect(
       isDeepStrictEqual(await wakeOfFile(h, 'aa'), {
@@ -651,12 +658,16 @@ describe('项目多、参数多的一次提交', () => {
     const saved = readFileSync(principalPath(h.home, 'aa'), 'utf8')
     const commits = configCommits(h)
 
-    const tooMany = await web.post('/ui/roles/aa', {
-      ...base('aa', { workspaces: refs, can: 'task_create' }),
-      wake_mode: 'command',
-      wake_command: '/bin/echo',
-      wake_arg: [...args, 'a16'],
-    })
+    const tooMany = await web.post(
+      '/ui/roles/aa',
+      {
+        ...base('aa', { workspaces: refs, can: 'task_create' }),
+        wake_mode: 'command',
+        wake_command: '/bin/echo',
+        wake_arg: [...args, 'a16'],
+      },
+      { handmade: true },
+    )
     checks({
       '422': tooMany.status === 422,
       写明最多15个参数: tooMany.html.includes('命令最多 15 个参数'),
@@ -673,7 +684,6 @@ describe('跨站与没登录的提交被拒（6.6）', () => {
     mkdirSync(dir, { recursive: true })
     const mark = join(dir, 'ran')
     const fields = {
-      ...base('aa', { can: 'task_create' }),
       wake_mode: 'command',
       wake_command: '/usr/bin/touch',
       wake_arg: mark,
@@ -723,7 +733,7 @@ describe('试一次叫醒：忙、没登记、正在停止、对方失败', () =
     const { rx, web } = await hubWithReceiver({
       wakeTest: async () => ({ status: next }),
     })
-    const self = await web.post('/ui/roles/bb/wake-test')
+    const self = await web.post('/ui/roles/bb/wake-test', {}, { handmade: true })
     checks({
       自己来409: self.status === 409,
       说明先选方式: self.html.includes('还没有收通知的设置，所以没有试'),
@@ -1000,7 +1010,6 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     expect(
       (
         await web.post('/ui/roles/bb', {
-          ...base('bb', { can: 'task_create' }),
           wake_mode: 'url',
           wake_url: rx.url('bb'),
           wake_auth_kind: 'none',
@@ -1017,7 +1026,6 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
     // 运行本机命令：正常结束与出错结束。
     const command = async (program: string) => {
       const saved = await web.post('/ui/roles/aa', {
-        ...base('aa', { can: 'task_create' }),
         wake_mode: 'command',
         wake_command: program,
       })
@@ -1041,7 +1049,6 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
 
     // 带密钥但密钥库里没有：没有发出，角色页提示怎么存。
     const secretSaved = await web.post('/ui/roles/aa', {
-      ...base('aa', { can: 'task_create' }),
       wake_mode: 'url',
       wake_url: rx.url('aa'),
       wake_auth_kind: 'secret',
@@ -1064,7 +1071,6 @@ describe('网页说法与各状态（第 6 节文案定稿）', () => {
 
     // 叫醒表单没填对：页顶写明去哪里看，并链到叫醒一节。
     const bad = await web.post('/ui/roles/aa', {
-      ...base('aa', { can: 'task_create' }),
       wake_mode: 'url',
       wake_url: rx.url('aa'),
       pickup_minutes: 'x',
@@ -1126,11 +1132,10 @@ test('重复的单值字段不作决定，试一次不收表单项', async () =>
   const before = configCommits(h)
   const events = (await h.events()).length
   const edit = await web.post('/ui/roles/aa', {
-    ...base('aa'),
     wake_mode: 'minutes',
     pickup_minutes: ['2', '3'],
   })
-  const trial = await web.post('/ui/roles/aa/wake-test', { extra: '多余' })
+  const trial = await web.post('/ui/roles/aa/wake-test', { extra: '多余' }, { handmade: true })
   const task = await web.post('/ui/tasks', {
     workspace: WS,
     goal: '核对',

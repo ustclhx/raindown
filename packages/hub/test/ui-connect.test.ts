@@ -135,6 +135,7 @@ describe('接入页（bot-connect "接入页"）', () => {
 
   test('重新生成只作废被替换的那一段；作废的写不能用了，从没有过的是另一页（专用地址"过期"）', async () => {
     const { get, post, connect } = await setup()
+    await get(`/ui/connect/${codes.waiting}`)
     const next = await post('/ui/connect', { replaces: codes.waiting })
     expect(next.status).toBe(303)
     expect(connect.service.address(codes.waiting)?.state).toBe('closed')
@@ -147,7 +148,7 @@ describe('接入页（bot-connect "接入页"）', () => {
     }
     expect((await get('/ui/connect/nope')).status).toBe(404)
     // 已经接上的不能换掉：回到它那一页。
-    const bound = await post('/ui/connect', { replaces: codes.connected })
+    const bound = await post('/ui/connect', { replaces: codes.connected }, { handmade: true })
     expect(bound.location).toBe(`/ui/connect/${codes.connected}`)
   })
 
@@ -155,12 +156,51 @@ describe('接入页（bot-connect "接入页"）', () => {
     const { get, post, connect } = await setup()
     const page = await get(`/ui/connect/${codes.switching}`)
     expect(page.text).toContain('把这段话发给要接“翻译”的 bot')
-    const other = await post('/ui/connect', { replaces: codes.switching, role: roles.relogin })
+    const other = await post(
+      '/ui/connect',
+      { replaces: codes.switching, role: roles.relogin },
+      { handmade: true },
+    )
     expect(other.status).toBeGreaterThanOrEqual(400)
     expect(connect.service.address(codes.switching)?.state).toBe('open')
+    await get(`/ui/connect/${codes.switching}`)
     const next = await post('/ui/connect', { replaces: codes.switching })
     const code = (next.location ?? '').split('/').at(-1) ?? ''
     expect(connect.service.address(code)?.role).toBe(roles.switching)
+  })
+
+  test('接过又断开、批准后没来连：写现在没有连上、可以重新接入，不再自动刷新；刚批准的照旧等（断开后再看、批准后没来）', async () => {
+    const { get, post, connect } = await setup()
+    const at = `/ui/connect/${codes.switching}`
+    const lost = async (path: string, role: string) => {
+      const p = await get(path)
+      expect(p.text).toContain('现在没有连上')
+      expect(p.text).not.toContain('等它连上来')
+      expect(p.html).not.toContain('http-equiv="refresh"')
+      expect(formTo(p.html, '/ui/connect')).toContain(`name="role" value="${role}"`)
+      expect(formTo(p.html, '/ui/connect')).toContain('重新接入')
+    }
+    await post(request(requests.switching, '/approve'))
+    const fresh = await get(at)
+    expect(fresh.text).toContain('已批准，等它连上来')
+    expect(fresh.html).toContain('http-equiv="refresh"')
+    connect.fake.advance(60_000)
+    await lost(at, roles.switching)
+    await post(`/ui/roles/${roles.relogin}/disconnect`)
+    await lost(`/ui/connect/${codes.relogin}`, roles.relogin)
+  })
+
+  test('角色已经删掉：旧的那一页还能重新生成，生成的是给新接入的（删掉角色）', async () => {
+    const { e, get, post, connect } = await setup()
+    await e.principals?.remove(roles.switching)
+    await connect.fake.removeRole(roles.switching)
+    const old = await get(`/ui/connect/${codes.switching}`)
+    expect(old.text).toContain('这段话不能用了')
+    expect(formTo(old.html, '/ui/connect')).not.toContain('name="role"')
+    const next = await post('/ui/connect')
+    expect(next.status).toBe(303)
+    const code = (next.location ?? '').split('/').at(-1) ?? ''
+    expect(connect.service.address(code)).toMatchObject({ state: 'open', role: null })
   })
 
   test('平台没弹出网页：接入页和角色列表都有同一张批准页的入口（平台没弹出网页）', async () => {
@@ -321,19 +361,82 @@ describe('批准页（bot-connect "批准页"）', () => {
     expect(connect.service.logins(roles.connected)).toHaveLength(2)
   })
 
-  test('两个窗口先后点批准和拒绝：先到的算，后到的看到不在了（同时点两次、同一地址两张申请）', async () => {
-    const { post, connect } = await setup()
+  test('连点两下批准、退回去再点：写已经批准过了、去哪看，不再给一遍授权码；另一张申请不在了（连点两下、同时点两次、同一地址两张申请）', async () => {
+    const { e, get, post, connect } = await setup()
     connect.fake.client.ask(codes.browser, { id: 'req-second' })
-    expect((await post(request(requests.browser, '/approve'), values)).status).toBe(200)
-    for (const path of [
-      request(requests.browser, '/deny'),
-      request(requests.browser, '/approve'),
-      request('req-second', '/approve'),
-    ]) {
-      const late = await post(path, values)
-      expect(late.status).toBeGreaterThanOrEqual(400)
-      expect(late.text).toContain('这个申请不在了')
+    await get(request('req-second'))
+    const page = request(requests.browser)
+    expect((await post(`${page}/approve`, values)).status).toBe(200)
+    const count = await roleCount(e)
+    const again = await post(`${page}/approve`, values)
+    const denied = await post(`${page}/deny`)
+    const reopened = await get(page)
+    expect([again.status, denied.status, reopened.status]).toEqual([200, 410, 200])
+    for (const late of [again, denied, reopened]) {
+      expect(late.text).toContain('已经批准过了')
       expect(late.html).not.toContain('http-equiv="refresh"')
+      expect(late.html).not.toContain('callback')
+    }
+    for (const late of [again, reopened])
+      expect(late.html).toMatch(new RegExp(`href="/ui/connect/${codes.browser}"[^>]*>看它接好没有`))
+    const role = connect.service.address(codes.browser)?.role
+    expect(denied.text).toContain('所以这次没有拒绝')
+    expect(denied.html).toMatch(new RegExp(`href="/ui/roles/${role}"[^>]*>打开“[^”]+”去断开`))
+    const other = await post(request('req-second', '/approve'), values)
+    expect(other.status).toBe(410)
+    expect(other.text).toContain('这个申请不在了')
+    expect(await roleCount(e)).toBe(count)
+  })
+
+  test('有脚本时点了批准，按钮写正在批准、不能再点', async () => {
+    const { get } = await setup()
+    const { html } = await get(request(requests.browser))
+    expect(html).toMatch(/<form[^>]*data-form="connect-approve"[^>]*data-busy-text="正在批准"/)
+  })
+
+  test('批准后回到哪里，批准页和批准后的一页都写返回地址的主机，不是核对过的身份那个（批准、冒充的名字）', async () => {
+    const { get, post, connect } = await setup()
+    connect.fake.client.ask(codes.waiting, {
+      id: 'req-host',
+      verified_host: 'identity.example',
+      return_to: { host: 'return.example', local: false },
+    })
+    const page = await get(request('req-host'))
+    expect(page.text).toContain('已核对，来自 identity.example')
+    expect(page.text).toContain('批准后回到 return.example')
+    const done = await post(request('req-host', '/approve'), values)
+    expect(done.text).toContain('已批准，正在回到 return.example')
+    expect(done.text).not.toContain('identity.example')
+  })
+
+  test('多带了不认识的一项：400，没有批准，没有建角色', async () => {
+    const { e, post, connect } = await setup()
+    const count = await roleCount(e)
+    const r = await post(
+      request(requests.browser, '/approve'),
+      { ...values, extra: '1' },
+      { handmade: true },
+    )
+    expect(r.status).toBe(400)
+    expect(await roleCount(e)).toBe(count)
+    expect(connect.service.address(codes.browser)?.state).toBe('open')
+    expect(connect.service.request(requests.browser, '')).not.toBeNull()
+  })
+
+  test('断开以后重新接入：批准页写现在没有连上，不说原来的会断开、也不说照常能用（断开后重新接入）', async () => {
+    const { get, post, connect, ready } = await setup()
+    await ready()
+    await post(`/ui/roles/${roles.relogin}/disconnect`)
+    const made = await connect.service.createAddress({ role: roles.relogin })
+    if (!made.ok) throw new Error('没有生成地址')
+    for (const [id, code] of [
+      ['req-same', codes.relogin],
+      ['req-next', made.data.code],
+    ] as const) {
+      connect.fake.client.ask(code, { id })
+      const { text } = await get(request(id))
+      expect(text).toContain('“审稿人”现在没有连上，批准后重新接上')
+      expect(text).not.toMatch(/原来的(?:会断开|照常能用)/)
     }
   })
 
@@ -389,7 +492,11 @@ describe('核对码（bot-connect "核对码"）', () => {
     const { get, post } = await setup()
     const page = await get(request(requests.code_entered))
     expect(page.text).toContain('这个申请不在了')
-    const sent = await post(request(requests.code_entered, '/approve'), { kind: 'new' })
+    const sent = await post(
+      request(requests.code_entered, '/approve'),
+      { kind: 'new' },
+      { handmade: true },
+    )
     expect(sent.text).toContain('这个申请不在了')
     expect((await enter(post, user_codes.entered)).status).not.toBe(303)
   })
@@ -458,6 +565,30 @@ describe('试一试（role-onboarding "接上后自动试一试"、"换会话后
     expect(started).toEqual([credId(42)])
   })
 
+  test('一个角色页面上的重跑，拿到别的角色那里交：不受理，没有开出新的一轮', async () => {
+    const started: string[] = []
+    const { e, get, post, ready } = await setup({
+      trials: (real) => ({
+        ...real,
+        start: (id) => {
+          started.push(id)
+          return real.start(id)
+        },
+      }),
+    })
+    await ready()
+    started.length = 0
+    const page = await get(`/ui/connect/${codes.connected_second}`)
+    const own = `/ui/roles/${roles.connected}/trials`
+    const _once = e.hidden(formTo(page.html, own) ?? '', '_once')
+    const r = await post(`/ui/roles/${roles.relogin}/trials`, { _once }, { handmade: true })
+    expect(r.status).toBe(409)
+    expect(started).toEqual([])
+    // 在自己那里照样能用。
+    expect((await post(own, { _once })).status).toBe(303)
+    expect(started).toEqual([roles.connected])
+  })
+
   test('断开的写原因和重新接入（截走的授权码、续期令牌被偷用）', async () => {
     const { get } = await setup()
     for (const [code, text] of [
@@ -511,7 +642,7 @@ describe('角色页的连接（role-identity "登录签发的凭据在同一处�
     expect(after.text).toContain('还没连上')
     for (const n of [41, 42, 43])
       expect((await e.roleCall(n, 'GET', '/v1/binding')).status).toBe(401)
-    expect((await post('/ui/roles/nope/disconnect')).status).toBe(404)
+    expect((await post('/ui/roles/nope/disconnect', {}, { handmade: true })).status).toBe(404)
   })
 
   test('没接登录时，角色页和原来一样：没有连接一节，也没有断开全部', async () => {
@@ -519,7 +650,7 @@ describe('角色页的连接（role-identity "登录签发的凭据在同一处�
     cleanups.push(() => e.cleanup())
     const { html } = await e.get('/ui/roles/bot')
     expect(html).not.toContain('data-section="logins"')
-    expect((await e.post('/ui/roles/bot/disconnect')).status).toBe(404)
+    expect((await e.post('/ui/roles/bot/disconnect', {}, { handmade: true })).status).toBe(404)
     expect((await e.get('/ui/connect')).status).toBe(404)
   })
 })
@@ -528,7 +659,6 @@ describe('同时做几张（role-identity "改上限"、"升级前的角色"）'
   const file = (e: UiEnv, id: string) => readFileSync(principalPath(e.home, id), 'utf8')
   const base = {
     name: '设计师',
-    kind: 'automated',
     workspaces: WS,
     claim_minutes: '60',
   }
@@ -696,6 +826,39 @@ describe('通知地址的密钥、请求头和正文（role-wake "通知请求�
     expect(wake?.authorization).toBeUndefined()
     const after = await get(unescapeHtml(r.location ?? ''))
     expect(after.text).toContain('换了地址，原来的请求头（X-Demo-Event、X-Demo-Key）')
+  })
+
+  test('换地址时密钥那一格选着“保持不变”：新地址收不到旧密钥，设置里也没有留下（换地址）', async () => {
+    const sent: Record<string, string>[] = []
+    const { e, post } = await setup({ vault: new Map(), sent })
+    const r = await post('/ui/roles/ee', { ...url, wake_auth_kind: '' })
+    expect(r.status).toBe(303)
+    expect((await wakeOf(e, 'ee'))?.authorization).toBeUndefined()
+    expect(sent).toEqual([{ url: url.wake_url }])
+  })
+
+  test('换地址时正文没改：不带过去，提醒重填；改过的照新的存；地址没换的不动（换地址）', async () => {
+    const { e, get, post } = await setup({ vault: new Map() })
+    const body = (await wakeOf(e, 'ee'))?.body ?? ''
+    expect(body).toContain('{{text}}')
+    const save = async (fields: Record<string, string>) => {
+      const r = await post('/ui/roles/ee', { wake_mode: 'url', wake_auth_kind: '', ...fields })
+      expect(r.status).toBe(303)
+      return get(unescapeHtml(r.location ?? ''))
+    }
+    // 只换别的：正文照旧。
+    const same = await save({ wake_url: '', wake_body: body, pickup_minutes: '30' })
+    expect(same.text).not.toContain('没有带过去')
+    expect((await wakeOf(e, 'ee'))?.body).toBe(body)
+    const moved = await save({ ...url, wake_body: body })
+    expect(moved.text).toContain('正文没有带过去')
+    expect((await wakeOf(e, 'ee'))?.body).toBeUndefined()
+    const own = await save({
+      wake_url: 'https://hooks.example.test/third',
+      wake_body: '{"other":"{{text}}"}',
+    })
+    expect(own.text).not.toContain('没有带过去')
+    expect((await wakeOf(e, 'ee'))?.body).toBe('{"other":"{{text}}"}')
   })
 
   test('没保存成时文件不变，填的值和名字不带回页面，说清要重填（换地址没保存成、网页保存失败不带回钥匙）', async () => {

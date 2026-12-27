@@ -28,9 +28,11 @@ oh-my-pi 的用户级 MCP 配置（`~/.omp/agent/mcp.json`）：
 
 ## 接成角色（领任务、交结果）
 
-上面的 `--actor` 方式是未绑定会话：用你本人的令牌、降级成一个 AI 身份，做知识库读写，也能列任务、看收件箱等（完整工具以 `mcp/src/server.ts` 里注册的为准）。要让 harness 像一个有名有姓的同事那样**领任务、交结果**，改用角色会话：
+上面的 `--actor` 方式是未绑定会话：用你本人的令牌、降级成一个 AI 身份，做知识库读写，也能列任务、看收件箱等（完整工具以 `mcp/src/server.ts` 里注册的为准）。要让 harness 像一个有名有姓的同事那样**领任务、交结果**，改用角色会话。
 
-以下为本机方式：
+先用登录接入，不用复制凭据，步骤见[接入 bot](agent-access.md)。登录不了时再手动填写，有本机和网络两种方式。
+
+本机方式：
 
 - 启动方式 `raindown mcp --role <标识>`，凭据只从环境变量 `RAINDOWN_HUB_TOKEN_FILE` 指向的角色凭据文件读取；缺了不会改用你本人的令牌，每次调用都会说明没有配置凭据。不能和 `--actor`、`--workspace` 一起用。
 - 中枢地址只取数据目录的 `config/hub.yaml`，继承来的身份和令牌变量都不起作用。
@@ -41,7 +43,7 @@ oh-my-pi 的用户级 MCP 配置（`~/.omp/agent/mcp.json`）：
 
 - harness 不在这台电脑上起进程（常驻 bot、托管在别处的 agent）时，加 `--network` 生成经中枢网络入口（`/v1/mcp`）连接的配置，其他 bot 用 `--tool generic` 的通用说明。入口只在这台电脑上监听，别的电脑要连进来按 [private-network.md](private-network.md) 在私有网络里转发；有活时想让中枢通知它，见 [roles.md](roles.md) 的"通知方式"。
 
-两种方式都一样：一个 harness 同时接多个角色时，给每个角色用不同的服务名（`--service`）。要把两个 harness 隔开，就给它们各建一个角色（同一个角色的不同凭据共享领取）。
+两种方式都一样：一个 harness 同时接多个角色时，给每个角色用不同的服务名（`--service`）。要把两个 harness 隔开，就给它们各建一个角色（同一个角色的几个连接看到的是同一批任务，一个带编号再领就会把另一个正在做的接过去）。
 
 完整步骤、权限和边界见 [roles.md](roles.md)，三种工具的实测写法见 [agent-access.md](agent-access.md)。
 

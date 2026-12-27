@@ -1,4 +1,5 @@
 import type { ConnectService, LoginView } from '../src/connect/types.ts'
+import type { FillOptions } from './browser-form.ts'
 import { CONNECT_FAKE, createConnectFake } from './connect-fake.ts'
 import { WS } from './delivery-fixtures.ts'
 import { credId } from './roles-fixtures.ts'
@@ -125,14 +126,9 @@ const get =
     return { status, html, url: path }
   }
 const post =
-  (
-    path: string,
-    fields: Record<string, string> = {},
-    before?: (w: PageWorld) => Promise<unknown>,
-  ) =>
+  (path: string, fields: Record<string, string> = {}, o: FillOptions = {}) =>
   async (w: PageWorld) => {
-    await before?.(w)
-    const { status, html } = await w.u.post(path, fields)
+    const { status, html } = await w.u.post(path, fields, o)
     return { status, html: still(html), url: null }
   }
 /** 先输对核对码，这份申请才归这次登录。 */
@@ -144,7 +140,11 @@ type Row = [name: string, route: string | null, open: UiPage['open']]
 
 export const CONNECT_PAGES: Row[] = [
   ['connect', 'GET /ui/connect', get('/ui/connect')],
-  ['connect-create-rejected', 'POST /ui/connect', post('/ui/connect', { role: 'nope' })],
+  [
+    'connect-create-rejected',
+    'POST /ui/connect',
+    post('/ui/connect', { role: 'nope' }, { handmade: true }),
+  ],
   ['connect-waiting', 'GET /ui/connect/:code', get(`/ui/connect/${codes.waiting}`)],
   ['connect-switching', 'GET /ui/connect/:code', get(`/ui/connect/${codes.switching}`)],
   ['connect-closed', 'GET /ui/connect/:code', get(`/ui/connect/${codes.expired}`)],
@@ -231,6 +231,34 @@ export const CONNECT_DONE_PAGES: Row[] = [
     },
   ],
   [
+    'connect-already-approved',
+    'POST /ui/connect/requests/:id/approve',
+    async (w) => {
+      await asked(w, 'req-twice', LEAVING)
+      await w.u.post(`${REQUEST}/req-twice/approve`, { kind: 'existing' })
+      return post(`${REQUEST}/req-twice/approve`, { kind: 'existing' })(w)
+    },
+  ],
+  [
+    'connect-denied-late-rejected',
+    'POST /ui/connect/requests/:id/deny',
+    async (w) => {
+      await asked(w, 'req-late', LEAVING)
+      await w.u.post(`${REQUEST}/req-late/approve`, { kind: 'existing' })
+      return post(`${REQUEST}/req-late/deny`)(w)
+    },
+  ],
+  [
+    'connect-disconnected',
+    'GET /ui/connect/:code',
+    async (w) => {
+      const { code } = await asked(w, 'req-lost', LEAVING)
+      await w.u.post(`${REQUEST}/req-lost/approve`, { kind: 'existing' })
+      await w.connect.service.disconnectAll(LEAVING)
+      return get(`/ui/connect/${code}`)(w)
+    },
+  ],
+  [
     'connect-denied',
     'POST /ui/connect/requests/:id/deny',
     async (w) => {
@@ -238,7 +266,11 @@ export const CONNECT_DONE_PAGES: Row[] = [
       return post(`${REQUEST}/req-deny/deny`)(w)
     },
   ],
-  ['role-disconnect-rejected', 'POST /ui/roles/:id/disconnect', post('/ui/roles/nope/disconnect')],
+  [
+    'role-disconnect-rejected',
+    'POST /ui/roles/:id/disconnect',
+    post('/ui/roles/nope/disconnect', {}, { handmade: true }),
+  ],
   [
     'role-disconnected',
     'GET /ui/roles/:id',

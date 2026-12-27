@@ -29,6 +29,11 @@ export interface ConnectService {
   pending(): ConnectPendingView[]
   /** 不在了，或者是核对码方式而不是输对的那个会话，都返回 null。 */
   request(id: string, sessionId: string): ConnectRequestView | null
+  /**
+   * 这个会话刚批准过的申请（10 分钟内）：接的是哪个专用地址。别的会话批准的、没批准过的都是 null。
+   * 连点两下、退回去再点时，好说明已经批准过了；授权码不再给第二遍。
+   */
+  approved(id: string, sessionId: string): string | null
   /** 不分大小写、忽略短横线和空格。同一会话 10 分钟内输错 5 次，锁 10 分钟；同一会话再输一次对的返回同一张。 */
   enterCode(userCode: string, sessionId: string): Promise<Result<ConnectRequestView>>
   approve(id: string, input: ApproveInput, sessionId: string): Promise<Result<ApproveOutcome>>
@@ -56,6 +61,8 @@ export interface ConnectAddressView {
   role: string | null
   /** 只有 `open` 有。 */
   expires_at: string | null
+  /** 批准了、授权码或核对码还没过期，等客户端来换令牌；换到一半也算。中枢重启、断开之后就没有了。 */
+  awaiting_login: boolean
 }
 
 export type ConnectPendingView =

@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { fail, ok, raindownPaths, runDoctor } from '@raindown/core'
+import { browserForms, type FormFields } from './browser-form.ts'
 import { cleanRoots, principalPath } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
 import { finished, secretsHarness, startWakeHub, type WakeHub, WS } from './wake-hub-fixtures.ts'
@@ -77,16 +78,20 @@ async function browser(h: WakeHub) {
   const code = await h.call('POST', '/v1/ui/login-code', h.userToken, {})
   const login = await fetch(`${h.hub.url}${code.body.data.login_path}`, { redirect: 'manual' })
   const Cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
+  const get = async (path: string) => {
+    const html = await (await fetch(`${h.hub.url}${path}`, { headers: { Cookie } })).text()
+    forms.see(path, tidyHtml(html))
+    return html
+  }
+  const forms = browserForms(get)
   return {
-    get: async (path: string) =>
-      (await fetch(`${h.hub.url}${path}`, { headers: { Cookie } })).text(),
-    async post(path: string, fields: Record<string, string>) {
-      const body = new FormData()
-      for (const [k, v] of Object.entries(fields)) body.append(k, v)
+    get,
+    async post(path: string, fields: FormFields = {}) {
+      const form = await forms.fill(path, fields)
       const res = await fetch(`${h.hub.url}${path}`, {
         method: 'POST',
-        headers: { Cookie, Origin: h.hub.url },
-        body,
+        headers: { ...form.headers, Cookie, Origin: h.hub.url },
+        body: form.body,
         redirect: 'manual',
       })
       return { status: res.status, html: tidyHtml(await res.text()) }
@@ -170,17 +175,7 @@ describe('整条网址当钥匙存', () => {
     const outputs: string[] = []
     outputs.push(JSON.stringify(await edit(h, 'aa', { wake_url: REF })))
 
-    const code = await h.call('POST', '/v1/ui/login-code', h.userToken, {})
-    const login = await fetch(`${h.hub.url}${code.body.data.login_path}`, { redirect: 'manual' })
-    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? ''
-    const page = async (path: string, post = false) => {
-      const res = await fetch(`${h.hub.url}${path}`, {
-        headers: { Cookie: cookie, ...(post ? { Origin: h.hub.url } : {}) },
-        ...(post ? { method: 'POST', body: new FormData() } : {}),
-      })
-      expect(res.status).toBe(200)
-      return res.text()
-    }
+    const web = await browser(h)
 
     const cases: [string, string][] = [
       [good.url(`/${token}`), 'ok'],
@@ -195,14 +190,14 @@ describe('整条网址当钥匙存', () => {
       expect(await wakeOnce(h, 'aa')).toBe(result)
       const tried = await h.call('POST', '/v1/roles/aa/wake-test', h.userToken, {})
       expect(tried.body.data.result).toBe(result)
-      outputs.push(JSON.stringify(tried.body), await page('/ui/roles/aa/wake-test', true))
+      outputs.push(JSON.stringify(tried.body), (await web.post('/ui/roles/aa/wake-test')).html)
     }
     const shown = await h.call('GET', '/v1/roles/aa', h.userToken)
     expect([shown.body.data.wake.url === REF, shown.body.data.recent_wakes.length]).toEqual([
       true,
       15,
     ])
-    outputs.push(JSON.stringify(shown.body), await page('/ui/roles/aa'))
+    outputs.push(JSON.stringify(shown.body), await web.get('/ui/roles/aa'))
     const status = await h.cli.status()
     outputs.push(JSON.stringify(status))
     const report = await runDoctor(h.home, 'RAINDOWN_HOME', {

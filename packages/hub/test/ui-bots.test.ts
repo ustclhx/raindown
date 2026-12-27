@@ -320,6 +320,7 @@ describe('详情页', () => {
     const f = fakeBots([botDetail('demo-bot', { status: { failure: 'emptied' } })])
     const e = await setup(f)
     f.next = { commit: commitOf(8) }
+    await e.open('/ui/bots/demo-bot')
     f.service.show = async () => fail('failure', 'git_failed', '读不出存档')
     const r = await e.post('/ui/bots/demo-bot/accept-empty')
     expect([r.status, f.syncs]).toEqual([500, []])
@@ -363,8 +364,8 @@ describe('详情页', () => {
   test('现在存档：有改动、没改动、没成功各自看得出来；确认清空只在还是清空时才生效', async () => {
     const f = fakeBots([botDetail('demo-bot')])
     const e = await setup(f)
-    const press = async (action: string) => {
-      const r = await e.post(`/ui/bots/demo-bot/${action}`)
+    const press = async (action: string, handmade = false) => {
+      const r = await e.post(`/ui/bots/demo-bot/${action}`, {}, { handmade })
       expect(r.status).toBe(303)
       return (await e.open(r.location ?? '')).text
     }
@@ -374,7 +375,7 @@ describe('详情页', () => {
     expect(await press('sync')).toContain('没有新的改动')
     // 旧页面上的确认按钮：现在不是清空，不能带着确认去核对。
     f.syncs = []
-    await press('accept-empty')
+    await press('accept-empty', true)
     expect(f.syncs).toEqual([])
     f.next = { failure: 'emptied' }
     const emptied = await press('sync')

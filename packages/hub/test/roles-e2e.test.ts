@@ -22,6 +22,7 @@ import {
   redactingLogger,
 } from '../src/index.ts'
 import { askedSeq } from './asked-seq.ts'
+import { browserForms, type FormFields } from './browser-form.ts'
 import {
   collectingLogger,
   E2eClock,
@@ -175,21 +176,24 @@ async function browser() {
   const value = /raindown_ui_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1]
   if (!value) throw new Error('没有会话 cookie')
   const cookie = `raindown_ui_session=${value}`
+  const get = async (path: string) => {
+    const res = await fetch(`${url()}${path}`, {
+      headers: { Cookie: cookie },
+      redirect: 'manual',
+    })
+    const html = tidyHtml(await res.text())
+    forms.see(path, html)
+    return { status: res.status, html }
+  }
+  const forms = browserForms(get)
   return {
-    async get(path: string) {
-      const res = await fetch(`${url()}${path}`, {
-        headers: { Cookie: cookie },
-        redirect: 'manual',
-      })
-      return { status: res.status, html: tidyHtml(await res.text()) }
-    },
-    async post(path: string, fields: Record<string, string>) {
-      const form = new FormData()
-      for (const [k, v] of Object.entries(fields)) form.append(k, v)
+    get,
+    async post(path: string, fields: FormFields) {
+      const form = await forms.fill(path, fields)
       const res = await fetch(`${url()}${path}`, {
         method: 'POST',
-        headers: { Cookie: cookie, Origin: url() },
-        body: form,
+        headers: { ...form.headers, Cookie: cookie, Origin: url() },
+        body: form.body,
         redirect: 'manual',
       })
       return {

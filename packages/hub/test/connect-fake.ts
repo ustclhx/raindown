@@ -122,6 +122,7 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
   /** 换成功过的授权码。 */
   const used = new Map<string, { credential_id: string; expires: number }>()
   const denied = new Set<string>()
+  const approvals = new Map<string, { session: string; code: string; expires: number }>()
   /** 手填的凭据：不在 `logins` 里，断开全部时一起撤销。 */
   const manual = new Map<string, string[]>()
   const tasks = new Map<string, AffectedTasksView>()
@@ -173,6 +174,11 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
     state: stateOf(a),
     role: a.role,
     expires_at: stateOf(a) === 'open' ? iso(a.created + ADDRESS_TTL) : null,
+    awaiting_login:
+      stateOf(a) === 'bound' &&
+      [...codeGrants.values(), ...deviceGrants.values()].some(
+        (g) => g.code === a.code && g.expires > now,
+      ),
   })
   const requestView = (r: FakeRequest): ConnectRequestView => ({
     id: r.id,
@@ -250,6 +256,11 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
       return r === null ? null : requestView(r)
     },
 
+    approved(id, sessionId) {
+      const a = approvals.get(id)
+      return a?.session === sessionId && a.expires > now ? a.code : null
+    },
+
     enterCode: (userCode, sessionId) =>
       exclusive(() => {
         const until = locked.get(sessionId) ?? 0
@@ -304,6 +315,7 @@ export function createConnectFake(o: ConnectFakeOptions = {}) {
         a.role = role
         a.state = 'bound'
         dropPending(a.code)
+        approvals.set(id, { session: sessionId, code: a.code, expires: now + REQUEST_TTL })
         serial += 1
         const key = r.asked.device_code ?? `grant-${serial}`
         const grants = r.asked.device_code === null ? codeGrants : deviceGrants

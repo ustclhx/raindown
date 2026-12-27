@@ -1296,8 +1296,11 @@ export function mountRolePages(
         }
         const oldBody = now && 'url' in now ? now.body : undefined
         const masked = oldBody !== undefined && hide(oldBody) !== oldBody
+        const same = (a: string, b: string) => a.replace(/\r\n?/g, '\n').trim() === b.trim()
+        // 换了地址、正文还是页面带出来的那份：和请求头一样不带过去，提醒重填。
+        const untouched = !kept && w.body !== null && oldBody !== undefined && same(oldBody, w.body)
         const body =
-          w.body === null || (w.body.trim() === '' && (!kept || masked))
+          w.body === null || untouched || (w.body.trim() === '' && (!kept || masked))
             ? kept?.body
             : w.body.trim() === ''
               ? ''
@@ -1773,6 +1776,7 @@ export function mountRolePages(
         },
       })
     }
+    const login = deps.connect?.logins(id).find((l) => l.credential_id === cid)
     const r = await deps.principals.revokeCredential(cid)
     if (!r.ok) {
       // 已在本次运行中失效、但没写进登记表：给出这一份的凭据文件与"重试保存撤销"（同一个撤销入口）。
@@ -1804,6 +1808,7 @@ export function mountRolePages(
       result: {
         kind: 'revoked',
         credential: r.data.credential.id,
+        login: login ? (login.ended === null ? 'cut' : 'removed') : null,
         file: r.data.credential_file,
         affected: retried ? deps.principals.affectedWithoutCredentials(id) : r.data.affected,
       },
