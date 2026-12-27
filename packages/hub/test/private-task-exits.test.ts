@@ -13,6 +13,7 @@ import {
 } from '@raindown/core'
 import type { EventInput } from '../src/index.ts'
 import { deliveryEnv, type Env, type ResponseJson, WS } from './delivery-fixtures.ts'
+import { ensureRunsOf } from './flow-ledger-fixtures.ts'
 import { claimIdOf, deliveryContractOf, deliveryDrafts, must } from './ledger-helpers.ts'
 import { credId } from './roles-fixtures.ts'
 import { sseReader, testToken } from './server-fixtures.ts'
@@ -62,24 +63,24 @@ const newId = () => `t-20261228-000000-${(++n).toString(16).padStart(6, '0')}`
 function put(e: Env, source: Source | null, over: { contract?: object; payload?: object } = {}) {
   const id = newId()
   const draft = createdDraft(id, { ws: WS })
-  must(
-    e.store.append(
-      {
-        ...draft,
-        payload: {
-          ...(draft.payload as object),
-          ...over.payload,
-          contract: {
-            ...deliveryContractOf({ workspace: WS, assignee: 'aa', goal: `目标 ${id}` }),
-            ...over.contract,
-          },
-          ...(source ? { basis: SOURCES[source]() } : {}),
-        },
-      } as EventInput,
-      {
-        actor: source === '工作流' ? 'hub' : source === '别处交代' ? 'role:demo-bot' : 'user',
+  const made = {
+    ...draft,
+    payload: {
+      ...(draft.payload as object),
+      ...over.payload,
+      contract: {
+        ...deliveryContractOf({ workspace: WS, assignee: 'aa', goal: `目标 ${id}` }),
+        ...over.contract,
       },
-    ),
+      ...(source ? { basis: SOURCES[source]() } : {}),
+      ...(source === '工作流' ? { readonly: true } : {}),
+    },
+  } as EventInput
+  ensureRunsOf(e.store, made)
+  must(
+    e.store.append(made, {
+      actor: source === '工作流' ? 'hub' : source === '别处交代' ? 'role:demo-bot' : 'user',
+    }),
   )
   return id
 }

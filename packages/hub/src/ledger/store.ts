@@ -85,10 +85,12 @@ import {
   withDeliverableDefaults,
 } from '@raindown/core'
 import type { z } from 'zod'
+import type { FlowRunRow } from '../flows/types.ts'
 import { type Applier, createApplier } from './apply.ts'
 import { createAutoApplyReader } from './auto-apply.ts'
 import { createBasisChecks } from './basis-checks.ts'
 import { createChatChecks } from './chat-checks.ts'
+import { createFlowReads, type FlowPending, type LedgerRunFacts } from './flow.ts'
 import { createFlowChecks } from './flow-checks.ts'
 import { createKnowledgeChecks } from './knowledge-checks.ts'
 import { createObservationChecks, type Settlement } from './observation-checks.ts'
@@ -592,6 +594,22 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 反应器按 seq 顺序处理，写出某个源事件的条目时，更早的事件都已处理过。
    */
   inboxCursor(): number
+
+  /** 工作流的一次运行（add-flows 3.2）；没有返回 null。下面四个只给中枢推进和使用者的页面，不直接给角色。 */
+  flowRun(run_id: string): FlowRunRow | null
+  /** 新开的在前。 */
+  flowRuns(filter?: {
+    workspace?: string
+    state?: FlowRunRow['state']
+    limit?: number
+  }): FlowRunRow[]
+  /** 这段时间里开跑的一共占了几个位置（起含、止不含）。 */
+  flowSeatsBetween(workspace: string, fromIso: string, toIso: string): number
+  /**
+   * 一次运行此刻的全部事实，角色由调用方另放进去；没有这次运行返回 null。`pending` 是马上要写、排在这一批
+   * 最前面的那一次决定或上报，算进事实，`seq` 也含它们。
+   */
+  flowFacts(run_id: string, pending?: FlowPending): LedgerRunFacts | null
 
   /** 投影表快照（性质测试与诊断用）。 */
   snapshot(): ProjectionSnapshot
@@ -2245,6 +2263,12 @@ function createStore(
   const knowledgeChecks = createKnowledgeChecks({ get })
   const chatChecks = createChatChecks({ get, all })
   const flowChecks = createFlowChecks({ get, all })
+  const flowReads = createFlowReads({
+    get,
+    all,
+    events: (sql, ...params) => all<EventRow>(sql, ...params).map(rowToEvent),
+    nextSeq: () => nextSeq(),
+  })
   const basisChecks = createBasisChecks({ get, all })
   const autoApply = createAutoApplyReader(get)
   /** 这一批的成效上下文（写入时取自 `AppendOptions.outcomes`）。 */
@@ -2972,6 +2996,7 @@ function createStore(
         : null
     },
     rebuild,
+    ...flowReads,
     taskRev: (taskId) =>
       1 +
       (get<{ n: number }>(

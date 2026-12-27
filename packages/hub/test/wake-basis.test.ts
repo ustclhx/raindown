@@ -10,6 +10,7 @@ import { basisTaskCreated } from '../src/delivery/hub-task.ts'
 import type { EventInput } from '../src/index.ts'
 import { chatBasis, flowBasis, flowTask, relayedBasis } from './basis-fixtures.ts'
 import { failDraft, submitDrafts, tryWrite, write } from './connect-ledger-fixtures.ts'
+import { ensureRunsOf } from './flow-ledger-fixtures.ts'
 import { must, pinnedGeneral, WS } from './ledger-helpers.ts'
 import { cleanRoots } from './roles-fixtures.ts'
 import { createdDraft, minutes, roleClaimDraft, T0 } from './wake-ledger-fixtures.ts'
@@ -33,6 +34,7 @@ const rig = (
 
 const now = (r: Rig) => (r.clock.now() - T0) / minutes(1)
 const put = async (r: Rig, drafts: EventInput | EventInput[], actor: string) => {
+  ensureRunsOf(r.store, drafts)
   must(tryWrite(r.store, now(r), [drafts].flat(), { actor }))
 }
 const ROLE_AA = {

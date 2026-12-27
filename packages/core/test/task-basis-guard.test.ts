@@ -42,9 +42,15 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
   ],
   'hub/src/ledger/apply.ts: automation_group, external, basis_kind, flow_run)': [1, '写投影'],
   'hub/src/ledger/apply.ts: e.payload.basis?.kind ?? null,': [1, '写投影'],
+  "hub/src/ledger/apply.ts: if (e.payload.basis?.kind === 'flow')": [1, '并进上游的外部标记'],
   "hub/src/ledger/observation-checks.ts: const fromChat = p.basis?.kind === 'chat'": [
     1,
     '对话来源的只读和外部标记，角色和本人也能写',
+  ],
+  "hub/src/ledger/flow.ts: if (basis?.kind !== 'flow') break": [1, '工作流的任务才算进运行的事实'],
+  "hub/src/ledger/flow-checks.ts: if (basis?.kind !== 'flow') return null": [
+    1,
+    '工作流的任务才核运行、步骤和上游',
   ],
   'hub/src/ledger/basis-checks.ts: switch (basis.kind) {': [1, '哪种来源该由谁写入'],
   'hub/src/ledger/store.ts: const LAST_CLAIMANT_IF_BASIS = `CASE WHEN t.basis_kind IS NULL THEN NULL ELSE ${LAST_CLAIMANT} END`':

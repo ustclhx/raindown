@@ -6,8 +6,8 @@ import { SUBMISSION_IDEMPOTENCY_KEY_MAX } from './delivery.ts'
 
 /**
  * 工作流运行的事件（add-flows）。载荷和作用域都登记在这里，`events.ts` 已经接好，加事件不用再改它。
- * 都带项目、不带任务编号，信封和重放按严格的写法。账本现在一律拒绝（`hub/src/ledger/unopened.ts`），
- * 第 3 块加上校验和投影后放开。
+ * 都带项目、不带任务编号，信封和重放按严格的写法。账本按历史事实核
+ * （`hub/src/ledger/flow-checks.ts`），投影在 `hub/src/ledger/flow.ts`。
  */
 
 /** 工作流一版的编号：定义文件原文的 SHA-256 前 16 位。 */
