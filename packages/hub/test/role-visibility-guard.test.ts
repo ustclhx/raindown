@@ -7,7 +7,9 @@ import {
   ENDPOINTS,
   type EndpointDef,
   type EndpointName,
+  openDatabase,
   roleTaskListData,
+  TERMINAL_STATUSES,
   taskBriefSchema,
 } from '@raindown/core'
 import { Hono } from 'hono'
@@ -25,6 +27,7 @@ import {
   startGuardHub,
 } from './guard-harness.ts'
 import { CALLERS, type Cell, GUARD_TABLE, type GuardRow, row } from './guard-table.ts'
+import { deliveryContractOf, tempLedger } from './ledger-helpers.ts'
 import {
   cleanRoots,
   roleHome,
@@ -604,6 +607,111 @@ describe('表外挂了一个读接口（真实挂载的应用，两种注册顺�
         await hub?.stop()
       }
     }, 30_000)
+  }
+})
+
+// ---------- 来源 × 状态 × 指给谁 × 最近是谁领的 ----------
+
+/**
+ * 按编号的判定（`canSeeTask`）和列表的 SQL 是同一条规则的两份写法（add-task-sharing-rules D4）。每种组合各放一张
+ * 任务，两边都和这里写明的期望比。行直接放进表里：有些组合正常走不到，规则也不能放过。
+ */
+test('来源、最近领取人两个维度：按编号判、列表、计数三处一致，只有现在经手的看得到', async () => {
+  const { store, path, cleanup } = await tempLedger()
+  const db = await openDatabase(path)
+  try {
+    const BASES = {
+      没有: null,
+      别处交代: { kind: 'relayed', entry: 'demo-bot' },
+      对话: { kind: 'chat', chat_id: `h-${'0'.repeat(16)}`, msgs: [1], via: 'entry' },
+      工作流: {
+        kind: 'flow',
+        run_id: `r-${'0'.repeat(16)}`,
+        step: 'draft',
+        seat: 1,
+        round: 1,
+        inputs: [],
+        missing: [],
+      },
+    }
+    const HOLDER: readonly string[] = ['对话', '工作流']
+    const PEOPLE = [null, 'aa', 'bb'] as const
+    const at = '2026-12-27T00:00:00.000Z'
+    const want = new Map<string, string[]>()
+    let n = 0
+    for (const [name, basis] of Object.entries(BASES))
+      for (const status of ['queued', 'running', 'blocked', 'verifying', ...TERMINAL_STATUSES])
+        for (const assignee of PEOPLE)
+          for (const last of [...PEOPLE, 'user'] as const)
+            for (const workspace of ['ws/demo-app', 'ws/other']) {
+              const id = `t-${++n}`
+              const contract = deliveryContractOf({ workspace, ...(assignee ? { assignee } : {}) })
+              const { seq } = db
+                .prepare(
+                  `INSERT INTO events (ts, type, workspace, task_id, actor, payload_json)
+                   VALUES (?, 'task.created', ?, ?, 'hub', ?) RETURNING seq`,
+                )
+                .get(
+                  at,
+                  workspace,
+                  id,
+                  JSON.stringify({ contract, ...(basis ? { basis } : {}) }),
+                ) as { seq: number }
+              db.prepare(
+                `INSERT INTO tasks (id, workspace, status, kind, contract_json, created_seq, last_seq,
+                   created_at, updated_at, created_by, assignee, basis_kind, flow_run, deliverable_json)
+                 VALUES (?, ?, ?, 'delivery', ?, ?, ?, ?, ?, 'hub', ?, ?, ?, 'null')`,
+              ).run(
+                id,
+                workspace,
+                status,
+                JSON.stringify(contract),
+                seq,
+                seq,
+                at,
+                at,
+                assignee,
+                basis?.kind ?? null,
+                name === '工作流' ? `r-${'0'.repeat(16)}` : null,
+              )
+              // 更早的一次总是 bb 领的：只该看最近一次。
+              const claims =
+                last === null ? [] : ['role:bb', last === 'user' ? last : `role:${last}`]
+              for (const [i, claimant] of claims.entries())
+                db.prepare(
+                  `INSERT INTO task_claims (claim_id, task_id, claimant, credential_json, claimed_at,
+                     claimed_seq, state, ended_at, end_reason)
+                   VALUES (?, ?, ?, '{"kind":"user"}', ?, ?, 'ended', ?, 'handed_off')`,
+                ).run(`c-${n}-${i}`, id, claimant, at, i + 1, at)
+              const mine = (role: string) =>
+                workspace === 'ws/demo-app' &&
+                (!HOLDER.includes(name) ||
+                  (status === 'queued' ? assignee === role : last === role))
+              want.set(
+                id,
+                ['aa', 'bb', 'cc'].filter((r) => mine(r)),
+              )
+            }
+    for (const role of ['aa', 'bb', 'cc']) {
+      const who = { id: role, workspaces: ['ws/demo-app'] }
+      const expected = [...want].filter(([, seers]) => seers.includes(role)).map(([id]) => id)
+      const byId = [...want.keys()].filter((id) => {
+        const found = store.roleTaskLookup(id)
+        return found !== null && core.canSeeTask(who, found.task)
+      })
+      const listed = store.listTasks({ role: who, limit: -1 })
+      expect([role, byId]).toEqual([role, expected])
+      expect([role, listed.map((t) => t.id).sort()]).toEqual([role, [...expected].sort()])
+      expect(store.countTasks({ role: who })).toBe(expected.length)
+      // 完整任务算出的判定字段，和只取判定列的相同。
+      for (const t of listed)
+        expect(core.visibilityOfTask(t)).toEqual(
+          store.roleTaskLookup(t.id)?.task as core.VisibilityTask,
+        )
+    }
+  } finally {
+    db.close()
+    cleanup()
   }
 })
 

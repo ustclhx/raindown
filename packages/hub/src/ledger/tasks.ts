@@ -6,7 +6,9 @@ import {
   briefListItem,
   type Caller,
   type CancelTaskData,
+  canUnboundSeeTask,
   checkAssignee,
+  chosenOptionText,
   EXPERIENCE_MAX_ITEMS,
   type ExitReader,
   type ExperiencePack,
@@ -36,6 +38,7 @@ import {
   type Result,
   type RetryTaskData,
   ROLE_TASK_SECTIONS,
+  type RolePastFacts,
   type RoleTaskListData,
   type RoleTaskShowData,
   readPrincipalSync,
@@ -44,6 +47,7 @@ import {
   retryTaskRequest,
   roleContractOf,
   roleListTasksQuery,
+  rolePast,
   type ShowTaskData,
   type ShowTaskQuery,
   selectExperience,
@@ -56,6 +60,7 @@ import {
   taskAssignee,
   toEventsOut,
   USER_ACTOR,
+  visibilityOfTask,
   type Workspace,
   workspaceRefsSync,
 } from '@raindown/core'
@@ -74,6 +79,7 @@ import { observationBriefInput, type SampleAccess } from './observation-brief.ts
 import type { LedgerStore, TaskListFilter } from './store.ts'
 import { isTerminal } from './task-rules.ts'
 import { autoAcceptedMark, readTaskStage, stageEvidence, stageFromEvents } from './task-stage.ts'
+import { hiddenFromUnbound, unboundEvent, withoutHiddenParent } from './unbound.ts'
 
 /**
  * 任务服务（tasks.md 2.3；task-ledger spec "建任务的合同""幂等创建"）。
@@ -188,8 +194,11 @@ export interface GetTaskOptions {
 }
 
 export interface TaskService {
-  /** 任务列表（本人与非角色身份）。缺省不含试单，带 `trial` 只列试单；`mine` 只给角色。 */
-  listTasks(filter?: unknown): Result<ListTasksData>
+  /**
+   * 任务列表（本人与非角色身份）。缺省不含试单，带 `trial` 只列试单；`mine` 只给角色。
+   * 不是本人的，只给经手人看的在分页之前排除（add-task-sharing-rules D4）。
+   */
+  listTasks(filter?: unknown, opts?: GetTaskOptions): Result<ListTasksData>
   /** 角色的任务列表（D6、D8）：只列看得到的交付任务，筛选全在排序、计数、截页之前，返回精简列表项。 */
   roleListTasks(principal: Principal, filter?: unknown): Result<RoleTaskListData>
   /**
@@ -221,20 +230,25 @@ const roleReader = (principal: Principal): ExitReader => ({
 /**
  * 角色看到的这张任务的事件（D6、D8）：只取这一张任务的事件，去掉提交键与摘要、遮蔽疑似密钥，
  * 带外部标记的文字过出口（add-observations-and-triage D12），再交给净化。调用方已判定这张任务对角色可见。
+ * 工作流的任务换人后，前一个角色写的不给（add-task-sharing-rules D4）；`facts` 在去掉之前算好，跟着传给说明和历史。
  * `entries` 是角色此刻看得到的知识条目，只有历史一节传：结果单的 `knowledge` 按它给（add-knowledge-evolution D1）。
  */
 function roleEventsOf(
   principal: Principal,
   events: readonly LedgerEvent[],
   entries?: ReadonlySet<string>,
-): TaskEventOut[] {
-  return toEventsOut(
-    events.map(
-      (event) => ({ ...event, payload: redactDeep(event.payload, redactSecrets) }) as LedgerEvent,
+): { events: TaskEventOut[]; facts: RolePastFacts } {
+  const past = rolePast(events, principal.id)
+  return {
+    events: toEventsOut(
+      past.events.map(
+        (event) => ({ ...event, payload: redactDeep(event.payload, redactSecrets) }) as LedgerEvent,
+      ),
+      roleReader(principal),
+      entries,
     ),
-    roleReader(principal),
-    entries,
-  )
+    facts: past.facts,
+  }
 }
 
 /**
@@ -257,13 +271,14 @@ export async function roleBriefOf(
   read: { samples?: SampleAccess | undefined; catalogue?: CatalogueReader | undefined } = {},
 ): Promise<Result<TaskBrief>> {
   const all = ledger.taskEvents(task.id)
-  const events = roleEventsOf(principal, all)
+  const { events, facts } = roleEventsOf(principal, all)
   const stage = isTerminalStatus(task.status)
     ? null
     : stageFromEvents(task, all, stageEvidence(ledger, task))
   const observation = await observationBriefInput(ledger, task.id, principal, read.samples)
   const catalogue = hasBriefKnowledge(task) ? await read.catalogue?.(principal, task.workspace) : []
   return layoutTaskBrief({ ...task, stage }, events, principal, {
+    facts,
     ...(observation === undefined ? {} : { observation }),
     knowledge: { ...briefKnowledgeOf(ledger, principal, task, all), catalogue: catalogue ?? [] },
   })
@@ -362,10 +377,13 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         'section=history、section=contract 与 until_seq、seq、part 只给角色读任务时用；请改用 section=events 等分段',
       )
     }
-    const rawTask = ledger.getTask(id)
-    if (!rawTask) return notFound(id)
+    const found = ledger.getTask(id)
+    if (!found) return notFound(id)
     const reader: ExitReader = opts.reader ?? { kind: 'other' }
     const keys = reader.kind === 'user'
+    // 不是本人的：只给经手人看的任务，各分段都按不存在处理（add-task-sharing-rules D4）。
+    if (!keys && !canUnboundSeeTask(visibilityOfTask(found))) return notFound(id)
+    const rawTask = keys ? found : withoutHiddenParent(ledger, found)
     // 出口（D12）：任务带外部内容时，无资格读者看到的卡住说明与结果单都换成固定提示。
     const external = ledger.taskObservation(id)?.external ?? null
     const task = exitTaskView(reader, rawTask, external)
@@ -373,7 +391,9 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     const all = ledger.taskEvents(id)
     // 先过出口再截页：只给本人的事件（收件箱条目……）对别的身份不出现，总数与分页也不算它们。
     const events = toEventsOut(
-      all.filter((event) => isKnownEventType(event.type)),
+      all.flatMap((event) =>
+        isKnownEventType(event.type) ? ((keys ? event : unboundEvent(ledger, event)) ?? []) : [],
+      ),
       reader,
     )
     if (section === undefined) {
@@ -554,7 +574,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
   }
 
   return {
-    listTasks(filter = {}) {
+    listTasks(filter = {}, opts = {}) {
       const parsed = listTasksQuery.safeParse(filter)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, filter)
       const { stage, limit, offset = 0, trial, mine, ...query } = parsed.data
@@ -562,7 +582,17 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         return fail('usage', 'invalid_arguments', 'mine 只给角色用；本人请按 status 或 stage 筛选')
       }
       // 缺省不含试单，带 trial 只列试单（D6），与其余筛选一样在排序、分页之前。
-      const filters: TaskListFilter = { ...query, trial: trial === true ? 'only' : 'exclude' }
+      const own = opts.reader?.kind === 'user'
+      if (!own && query.parent !== undefined && hiddenFromUnbound(ledger, query.parent)) {
+        return ok({ tasks: [] })
+      }
+      const filters: TaskListFilter = {
+        ...query,
+        trial: trial === true ? 'only' : 'exclude',
+        ...(own ? {} : { unbound: true }),
+      }
+      const shown = <T extends TaskView>(tasks: T[]) =>
+        own ? tasks : tasks.map((task) => withoutHiddenParent(ledger, task))
       // 未结束的候选：每个任务只读一次事件派生阶段；终态任务没有阶段，不读事件。
       const open = ledger
         .listTasks({ ...filters, open_only: true, limit: -1 })
@@ -574,7 +604,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
             stage === 'waiting-human' ? isWaitingHumanStage(task.stage) : task.stage === stage,
           )
           .slice(offset, offset + limit)
-        return ok({ tasks })
+        return ok({ tasks: shown(tasks) })
       }
       // 默认顺序：全部等人的任务（按创建倒序）在前，其余按 SQL 原顺序接在后面，再整体分页；
       // 等人的任务不会因为有更多较新的任务而被挤出第一页，翻页保持确定。
@@ -599,8 +629,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
                   : readTaskStage(ledger, task),
                 ...autoAcceptedMark(ledger, task),
               }))
-      const tasks = [...head, ...rest]
-      return ok({ tasks })
+      return ok({ tasks: shown([...head, ...rest]) })
     },
 
     roleListTasks(principal, filter = {}) {
@@ -676,8 +705,10 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           e.type === 'task.submitted' ? knowledgeEntryIds(e.payload.knowledge) : [],
         )
         const entries = await o.readableEntries?.(principal, ids)
-        return briefHistoryPage(roleEventsOf(principal, events, entries), cursor.data, {
+        const past = roleEventsOf(principal, events, entries)
+        return briefHistoryPage(past.events, cursor.data, {
           readsExternal: principal.reads_external,
+          facts: past.facts,
         })
       }
       return roleBriefOf(ledger, principal, task, o)
@@ -688,12 +719,13 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
 
     cancelTask(id, opts) {
       const task = ledger.getTask(id)
-      if (!task) return notFound(id)
+      // 不是本人的一律取消不了；看不到的那些和不存在的回同一句（add-task-sharing-rules D4）。
+      const who = actorPolicy(deliveryCaller(opts), '取消任务')
+      if (!task || (!who.ok && !canUnboundSeeTask(visibilityOfTask(task)))) return notFound(id)
       const reason = opts.reason === undefined ? {} : { reason: opts.reason }
       const base = { task_id: id, workspace: task.workspace }
       // D7：只认本人；任何未结束的状态都直接取消。
       // 待验收的结果单随之作废、有效领取结束（投影），卡住条目由收件箱按 task.cancelled 关闭。
-      const who = actorPolicy(deliveryCaller(opts), '取消任务')
       if (!who.ok) return who
       if (isTerminal(task)) {
         return fail(
@@ -765,7 +797,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const choice = task.blocked?.question?.options.findIndex((o) => o.label === text) ?? -1
       const answer =
         choice >= 0 && ledger.taskObservation(id)?.external != null
-          ? `我选择上一个问题的第 ${choice + 1} 项`
+          ? chosenOptionText(choice + 1)
           : text
       // 答完等它来取（add-bot-connect D12）：试单和本人自己领着的不算；角色文件读不出时照旧当场恢复计时。
       const holder =

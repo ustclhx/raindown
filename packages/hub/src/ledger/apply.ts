@@ -181,8 +181,8 @@ export function createApplier(db: Database): Applier {
           `INSERT INTO tasks (id, workspace, status, kind, contract_json, deliverable_json,
              idempotency_key, parent, created_seq, last_seq, created_at, updated_at,
              created_by, mandate_json, assignee, trial_run, trial_part, readonly,
-             automation_group, external)
-           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             automation_group, external, basis_kind, flow_run)
+           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           e.task_id ?? null,
           e.workspace ?? null,
@@ -205,6 +205,11 @@ export function createApplier(db: Database): Applier {
           e.payload.readonly === true ? 1 : 0,
           e.payload.automation?.group ?? null,
           e.payload.provenance === undefined ? null : JSON.stringify(e.payload.provenance),
+          // add-task-sharing-rules D1：来源种类和工作流运行。
+          e.payload.basis?.kind ?? null,
+          e.payload.basis !== undefined && 'run_id' in e.payload.basis
+            ? e.payload.basis.run_id
+            : null,
         )
         return
       }
@@ -488,6 +493,22 @@ export function createApplier(db: Database): Applier {
             null,
             e.payload.return_reason ?? null,
           )
+          setStatus(
+            e,
+            'queued',
+            ', blocked_json = NULL, finished_at = NULL, assignee = ?',
+            e.payload.assignee ?? null,
+          )
+          return
+        }
+        if (e.payload.reason === 'flow_rework' || e.payload.reason === 'flow_backup') {
+          // 工作流的重做、换人（add-task-sharing-rules D6）：都改指派；重做的那份结果单记为退回。
+          if (e.payload.reason === 'flow_rework') {
+            const latest = stmt(
+              'SELECT submission_id FROM task_submissions WHERE task_id = ? ORDER BY submitted_seq DESC LIMIT 1',
+            ).get(e.task_id ?? null) as { submission_id: string }
+            decideSubmission(e, latest.submission_id, 'returned', null, null)
+          }
           setStatus(
             e,
             'queued',

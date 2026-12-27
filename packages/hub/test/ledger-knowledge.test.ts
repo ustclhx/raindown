@@ -206,12 +206,15 @@ describe('旧数据目录升级', () => {
         PROJECTION_TABLES.filter((t) => t !== 'claim_reports').map((t) => [
           t,
           (db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all() as Record<string, unknown>[]).map(
-            (r) =>
-              Object.fromEntries(
+            ({ basis_kind = null, flow_run = null, ...r }) => {
+              // 来源两列（add-task-sharing-rules D1）：旧任务都没有来源。
+              expect([basis_kind, flow_run]).toEqual([null, null])
+              return Object.fromEntries(
                 Object.entries(r).filter(
                   ([k]) => ![...NEW_COLUMNS, 'await_pickup_seq', ...GONE_COLUMNS].includes(k),
                 ),
-              ),
+              )
+            },
           ),
         ]),
       )

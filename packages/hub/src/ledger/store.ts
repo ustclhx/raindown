@@ -1,6 +1,7 @@
 import {
   type AutoApplyStatus,
   type AwaitPickup,
+  basisRules,
   CHECKERS,
   type CheckResult,
   type ClaimView,
@@ -69,6 +70,7 @@ import {
   TERMINAL_STATUSES,
   TRIAL_DELIVERABLE,
   type TrialStep,
+  taskBasis,
   taskKnowledgeWriteProblem,
   trialCodeOf,
   trialDecoyContract,
@@ -85,6 +87,7 @@ import {
 import type { z } from 'zod'
 import { type Applier, createApplier } from './apply.ts'
 import { createAutoApplyReader } from './auto-apply.ts'
+import { createBasisChecks } from './basis-checks.ts'
 import { createChatChecks } from './chat-checks.ts'
 import { createFlowChecks } from './flow-checks.ts'
 import { createKnowledgeChecks } from './knowledge-checks.ts'
@@ -98,6 +101,7 @@ import {
 import type { EventFilter, LedgerMaintenance, LedgerReader } from './port.ts'
 import {
   CONSTRAINT_UPGRADE_TABLES,
+  FLOW_RUN_INDEX_DDL,
   KB_MISSED_INDEX_DDL,
   LEDGER_COLUMN_MIGRATIONS,
   LEDGER_DDL,
@@ -439,8 +443,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   taskObservationCount(taskId: string): number
   /**
    * 角色经验的候选（add-reviewed-knowledge D11）：一次投影查询，取这个角色自己交、本人签收、任务已完成、
-   * 同一个项目的交付任务（不含试单与审查任务），按签收序号倒序最多 `limit` 张。可见性与最终筛选由调用方按
-   * 现行规则做（`selectExperience`）。
+   * 同一个项目的交付任务（不含试单与审查任务，也不含换手后归了别人、它已看不到的），按签收序号倒序最多
+   * `limit` 张。项目范围与最终筛选由调用方按现行规则做（`selectExperience`）。
    */
   roleExperienceRows(roleId: string, workspace: string, limit: number): ExperienceRow[]
   /** 收件箱条目的来源标记（D12：派生的条目记下来源标记，出口据此处理）；没有为 null。 */
@@ -619,6 +623,7 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
       const store = createStore(db, opts)
       if (needsUpgrade()) store[UPGRADE_PROJECTIONS]()
       db.exec(KB_MISSED_INDEX_DDL)
+      db.exec(FLOW_RUN_INDEX_DDL)
       return store
     })
   } catch (err) {
@@ -670,8 +675,6 @@ interface TaskRow {
   created_by: string
   mandate_json: string | null
   assignee: string | null
-  trial_run: string | null
-  trial_part: string | null
   claim_id: string | null
   claim_claimant: string | null
   claim_credential_json: string | null
@@ -878,6 +881,7 @@ const LEVEL_ORDER = `CASE level ${Object.entries(INBOX_LEVEL_RANK)
  *   `limit: -1` 不截取；
  * - `trial`：`exclude` 不含试单（本人缺省的列表与看板），`only` 只列试单（add-role-claims D6）；
  * - `role`：只留这个角色看得到的（D6：范围内项目的交付任务；试单只留指给它、还没结束的主任务）；
+ * - `unbound`：给没有绑定角色的会话看的，去掉只给经手人看的（add-task-sharing-rules D4）；
  * - `mine`：只留这个角色能领的（待领、没指派或指派给它）与它持有的（有效领取的领取人是它）。
  */
 export type TaskListFilter = Partial<Omit<ListTasksQuery, 'trial' | 'mine'>> & {
@@ -885,6 +889,7 @@ export type TaskListFilter = Partial<Omit<ListTasksQuery, 'trial' | 'mine'>> & {
   exclude_ids?: readonly string[]
   trial?: 'exclude' | 'only'
   role?: { id: string; workspaces: readonly string[] }
+  unbound?: true
   mine?: string
 }
 
@@ -909,15 +914,22 @@ function taskListWhere(filter: TaskListFilter): { clause: string; params: SqlVal
   }
   if (filter.trial === 'exclude') where.push('t.trial_run IS NULL')
   if (filter.trial === 'only') where.push('t.trial_run IS NOT NULL')
+  if (filter.unbound === true) where.push(`(${NOT_HOLDER_ONLY})`)
   if (filter.role !== undefined) {
     // 与 core 的 canSeeTask 同一规则（守卫测试逐条核对两边一致）。
     where.push(
       `t.workspace IN (SELECT value FROM json_each(?))
        AND ((t.trial_run IS NULL AND t.trial_part IS NULL)
          OR (t.trial_run IS NOT NULL AND t.trial_part = 'main' AND t.assignee = ?
-             AND t.status NOT IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})))`,
+             AND t.status NOT IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})))
+       AND ${HOLDER_CAN_SEE}`,
     )
-    params.push(JSON.stringify(filter.role.workspaces), filter.role.id, ...TERMINAL_STATUSES)
+    params.push(
+      JSON.stringify(filter.role.workspaces),
+      filter.role.id,
+      ...TERMINAL_STATUSES,
+      ...holderParams(filter.role.id),
+    )
   }
   if (filter.mine !== undefined) {
     where.push(
@@ -932,14 +944,35 @@ function taskListWhere(filter: TaskListFilter): { clause: string; params: SqlVal
 /** 最近一次领取的人，含已结束的。 */
 const LAST_CLAIMANT = `(SELECT l.claimant FROM task_claims l WHERE l.task_id = t.id
      ORDER BY l.claimed_seq DESC LIMIT 1)`
+/** 只有来源会用到它，没有来源的任务不查。 */
+const LAST_CLAIMANT_IF_BASIS = `CASE WHEN t.basis_kind IS NULL THEN NULL ELSE ${LAST_CLAIMANT} END`
 
-const TASK_SELECT = `SELECT t.*, c.claim_id AS claim_id, c.claimant AS claim_claimant, c.credential_json AS claim_credential_json,
+/** 只给经手人看的来源，按 `basisRules` 算出来。 */
+const HOLDER_KINDS = taskBasis.options
+  .map((o) => o.shape.kind.value)
+  .filter((k) => basisRules(k).audience === 'holder')
+/** 不是只给经手人看的；`canUnboundSeeTask` 的 SQL。 */
+const NOT_HOLDER_ONLY = `t.basis_kind IS NULL OR t.basis_kind NOT IN (${HOLDER_KINDS.map((k) => `'${k}'`).join(', ')})`
+/**
+ * `canSeeTask` 里"只给现在经手的角色看"那一条的 SQL（add-task-sharing-rules D4）：列表与经验都用它，
+ * 参数由 `holderParams` 给。没有来源的任务在第一个条件就结束。
+ */
+const HOLDER_CAN_SEE = `(${NOT_HOLDER_ONLY}
+   OR CASE WHEN t.status = 'queued' THEN t.assignee = ? ELSE ${LAST_CLAIMANT} = ? END)`
+const holderParams = (roleId: string): SqlValue[] => [roleId, roleActor(roleId)]
+
+/** 只取 `TaskRow` 用得到的列：列表每次读上百行，多带一列都要付出时间。 */
+const TASK_SELECT = `SELECT t.id, t.workspace, t.status, t.contract_json, t.deliverable_json, t.created_at, t.updated_at,
+  t.started_at, t.finished_at, t.blocked_json, t.created_by, t.mandate_json, t.assignee,
+  c.claim_id AS claim_id, c.claimant AS claim_claimant, c.credential_json AS claim_credential_json,
   c.assigned_by AS claim_assigned_by, c.due_at AS claim_due_at, c.paused_at AS claim_paused_at,
   c.claimed_at AS claim_claimed_at,
-  (SELECT json_extract(e.payload_json, '$.basis') FROM events e WHERE e.seq = t.created_seq) AS basis_json,
-  (SELECT e.payload_json FROM events e WHERE e.task_id = t.id AND e.type = 'task.requeued'
-     AND json_extract(e.payload_json, '$.reason') = 'flow_rework' ORDER BY e.seq DESC LIMIT 1) AS rework_json,
-  ${LAST_CLAIMANT} AS last_claimant
+  CASE WHEN t.basis_kind IS NULL THEN NULL ELSE
+    (SELECT json_extract(e.payload_json, '$.basis') FROM events e WHERE e.seq = t.created_seq) END AS basis_json,
+  CASE WHEN t.flow_run IS NULL THEN NULL ELSE
+    (SELECT e.payload_json FROM events e WHERE e.task_id = t.id AND e.type = 'task.requeued'
+       AND json_extract(e.payload_json, '$.reason') = 'flow_rework' ORDER BY e.seq DESC LIMIT 1) END AS rework_json,
+  ${LAST_CLAIMANT_IF_BASIS} AS last_claimant
   FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id AND c.state = 'active'`
 
 // 在 invalid_sources 加入前，账本已能写 report.daily。只给旧行补缺省值，不放宽新写入校验。
@@ -1455,7 +1488,7 @@ function createStore(
 
   /**
    * 叫醒计划的账本核对（add-bot-access D8"夹带与校验"）：只核对可重放的历史事实——
-   * `role` 等于任务此刻的指派（退回自动完成时是这次重新指给的角色）、写入者是使用者本人、不是试单对照任务、
+   * `role` 等于任务此刻的指派（重新指了人时是这次指给的角色）、写入者对得上、不是试单对照任务、
    * 换手只有放回能带；分钟数的范围与整数由事件模式核对。没有这个字段的事件（含旧事件）不受影响。
    */
   function wakePlanProblem(draft: LedgerEventDraft): Result<never> | null {
@@ -1479,23 +1512,28 @@ function createStore(
       trialPart = c.trial?.part ?? null
     } else {
       const meta = draft.task_id === undefined ? undefined : deliveryMeta(draft.task_id)
-      // 退回自动完成的任务时按这次重新指给的角色核对（add-auto-accept D4），其余按现在的指派。
+      // 这次重新指了人的按新指的核对（add-auto-accept D4；add-task-sharing-rules D6），其余按现在的指派。
       assignee =
-        draft.type === 'task.requeued' && draft.payload.reason === 'owner_return'
+        draft.type === 'task.requeued' && draft.payload.reason !== 'manual'
           ? (draft.payload.assignee ?? null)
           : (meta?.assignee ?? null)
       trialPart = meta?.trial_part ?? null
     }
-    // 自动化开的任务由中枢写入，也可以带叫醒计划（add-observations-and-triage D14）。
-    const automated =
-      draft.type === 'task.created' &&
-      draft.actor === 'hub' &&
-      draft.payload.automation !== undefined
-    if (draft.actor !== USER_ACTOR && !automated) {
+    // 自动化开的任务由中枢写入，也可以带叫醒计划（add-observations-and-triage D14）。有来源的，建单的写入者已由
+    // `basisChecks.created` 按来源核过；工作流的重做和换人只有中枢能写（add-task-sharing-rules D7）。
+    const arranged =
+      draft.type === 'task.created'
+        ? draft.payload.basis !== undefined ||
+          (draft.actor === 'hub' && draft.payload.automation !== undefined)
+        : draft.type === 'task.requeued' &&
+          draft.actor === 'hub' &&
+          draft.task_id !== undefined &&
+          basisChecks.isFlowTask(draft.task_id)
+    if (draft.actor !== USER_ACTOR && !arranged) {
       return fail(
         'failure',
         'actor_mismatch',
-        `叫醒计划只能出现在使用者本人写入或自动化建单的入队事件上（实际为 ${draft.actor}）`,
+        `叫醒计划只能出现在使用者本人、自动化建单或与来源相符的写入者写入的入队事件上（实际为 ${draft.actor}）`,
         { type: draft.type, actor: draft.actor },
       )
     }
@@ -1556,6 +1594,21 @@ function createStore(
             type: draft.type,
             actor: actorId,
           })
+        }
+        const byOwner = basisChecks.claimant(taskId, actorId)
+        if (byOwner !== null) return byOwner
+        // bot 自己起的、当场就领走的不带叫醒计划（add-task-sharing-rules D7）；别的来源照 D7 的表，不受这一条管。
+        if (
+          obsBatch?.some(
+            (e) =>
+              e.type === 'task.created' &&
+              e.task_id === taskId &&
+              e.payload.basis?.kind === 'chat' &&
+              e.payload.basis.via === 'self' &&
+              e.payload.wake_plan !== undefined,
+          )
+        ) {
+          return invalidEvent('bot 给自己起、同一批就领走的任务不能带叫醒计划')
         }
         const cred = credentialProblem(actorId, p.credential)
         if (cred !== null) return invalidEvent(cred)
@@ -1799,14 +1852,19 @@ function createStore(
         return reportKeyProblem(taskId, claim.claim_id, draft.payload.report?.key) ?? ok(null)
       }
       case 'task.cancelled': {
-        if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
+        // 上游要重做而这一张没做完时由中枢停掉（add-task-sharing-rules D6）；别的任务只有本人能取消。
+        const stoppedByFlow = actorId === 'hub' && basisChecks.isFlowTask(taskId)
+        if (actorId !== DELIVERY_OWNER && !stoppedByFlow) return notUser(draft.type, actorId)
         if (trial)
           return wrongState(status, draft.type, '练习任务不能单独取消，只能重跑或随删除角色结束')
         return ok(null)
       }
       case 'task.requeued': {
-        if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         const p = draft.payload
+        const flow = basisChecks.requeued(taskId, p, actorId, bound)
+        if (flow !== null) return flow
+        if (p.reason === 'flow_rework' || p.reason === 'flow_backup') return ok(null)
+        if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         if (expiredBlock) return answered()
         if (p.reason === 'owner_return') {
           if (trial) return wrongState(status, draft.type, '练习任务不能退回，要再试请重跑一次')
@@ -1957,6 +2015,8 @@ function createStore(
     if (get('SELECT 1 FROM task_claims WHERE claim_id = ?', to.claim_id)) {
       return invalidEvent(`领取编号 ${to.claim_id} 已存在`)
     }
+    const byOwner = basisChecks.claimant(taskId, to.claimant)
+    if (byOwner !== null) return byOwner
     if (p.mode === 'takeover') {
       return to.claimant === USER_ACTOR && to.due_at === null
         ? ok(null)
@@ -2181,6 +2241,7 @@ function createStore(
   const knowledgeChecks = createKnowledgeChecks({ get })
   const chatChecks = createChatChecks({ get, all })
   const flowChecks = createFlowChecks({ get, all })
+  const basisChecks = createBasisChecks({ get, all })
   const autoApply = createAutoApplyReader(get)
   /** 这一批的成效上下文（写入时取自 `AppendOptions.outcomes`）。 */
   let outcomeBatch: OutcomeBatch | undefined
@@ -2320,6 +2381,9 @@ function createStore(
     if (task !== undefined && draft.workspace !== task.workspace) {
       return invalidEvent(`事件的 workspace ${draft.workspace} 与任务的 ${task.workspace} 不一致`)
     }
+    // 来源和写入者先对上，叫醒计划再据此认写入者。
+    const sourced = draft.type === 'task.created' ? basisChecks.created(draft, bound) : null
+    if (sourced !== null) return sourced
     const planned = wakePlanProblem(draft)
     if (planned !== null) return planned
     const observed = observation.validate(draft, bound, obsBatch)
@@ -2940,8 +3004,7 @@ function createStore(
         }
       >(
         `SELECT t.id, t.workspace, t.status, t.assignee, t.trial_run, t.trial_part,
-           (SELECT json_extract(e.payload_json, '$.basis.kind') FROM events e WHERE e.seq = t.created_seq) AS basis_kind,
-           ${LAST_CLAIMANT} AS last_claimant,
+           t.basis_kind, ${LAST_CLAIMANT_IF_BASIS} AS last_claimant,
            m.id AS decoy_main_id, mc.claim_id AS decoy_main_claim,
            json_extract(mc.credential_json, '$.id') AS decoy_main_credential,
            (SELECT json_group_array(json_extract(o.payload_json, '$.step')) FROM events o
@@ -3067,9 +3130,11 @@ function createStore(
             AND t.trial_run IS NULL AND t.trial_part IS NULL
             AND (t.automation_group IS NULL OR t.automation_group NOT LIKE 'review:%')
             AND s.submitted_by = ? AND s.state = 'accepted' AND s.decided_seq IS NOT NULL
+            AND ${HOLDER_CAN_SEE}
           ORDER BY s.decided_seq DESC LIMIT ?`,
         workspace,
         roleActor(roleId),
+        ...holderParams(roleId),
         limit,
       ).map((r) => ({
         task_id: r.id,
@@ -3080,7 +3145,7 @@ function createStore(
         goal: (JSON.parse(r.contract_json) as { goal: string }).goal,
         // 任务或这份结果单任一带外部标记（交的人能读外部内容）就按外部处理。
         external: r.external === 1,
-        // 可见性由调用方按角色此刻的项目范围现判。
+        // 只给经手人看的已在截取之前滤掉；项目范围由调用方按角色此刻的现判。
         visible: false,
         submission: {
           submitted_by: r.submitted_by,

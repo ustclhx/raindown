@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { errorResponse } from '../app.ts'
 import type { EventFilter, LedgerReader } from '../ledger/port.ts'
+import { unboundEvent } from '../ledger/unbound.ts'
 import { exitReaderFrom } from '../principals/caller.ts'
 import { type HubClock, systemClock } from './clock.ts'
 
@@ -33,8 +34,8 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
     const wanted = (event: LedgerEvent) =>
       (!filter.task_id || event.task_id === filter.task_id) &&
       (!filter.workspace || event.workspace === filter.workspace)
-    // 这位读者读得到什么都由 toEventOut 决定（只给本人的事件、结果单的提交键与摘要、带外部标记的文字），
-    // 实时与补发都走 send。
+    // 这位读者读得到什么：先去掉只给经手人看的任务（unboundEvent，角色在入口就拒绝了），再由 toEventOut 决定
+    // （只给本人的事件、结果单的提交键与摘要、带外部标记的文字）。实时与补发都走 send。
     const reader = exitReaderFrom(c)
     return streamSSE(c, async (stream) => {
       let cursor = after
@@ -75,7 +76,8 @@ export function createEventsApp(ledger: LedgerReader, options: EventStreamOption
       }
       const send = async (event: LedgerEvent) => {
         if (closed || event.seq <= cursor) return
-        const out = toEventOut(event, reader)
+        const seen = reader.kind === 'user' ? event : unboundEvent(ledger, event)
+        const out = seen === null ? null : toEventOut(seen, reader)
         // 读不到的不推，但游标照常越过，否则下一批查询会原地打转。
         if (out !== null) {
           await stream.writeSSE({

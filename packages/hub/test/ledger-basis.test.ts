@@ -44,8 +44,6 @@ const withBasis = (id: string, basis: unknown): EventInput => {
   return { ...draft, payload: { ...(draft.payload as object), basis } } as EventInput
 }
 
-const requeued = (id: string, payload: object): EventInput =>
-  ({ type: 'task.requeued', task_id: id, workspace: 'ws/demo', payload }) as EventInput
 const item = (source: string): EventInput =>
   ({
     type: 'inbox.item_created',
@@ -60,12 +58,6 @@ const item = (source: string): EventInput =>
   }) as EventInput
 /** 现在还不收的写法，各带一个报错里要有的词。 */
 const UNSUPPORTED: [EventInput, string][] = [
-  ...BASES.map((b, i): [EventInput, string] => [withBasis(`t-b${i}`, b), b.kind]),
-  [requeued('t-1', { reason: 'flow_rework', assignee: 'aa', round: 2 }), 'flow_rework'],
-  [requeued('t-1', { reason: 'flow_backup', assignee: 'bb' }), 'flow_backup'],
-  [requeued('t-1', { reason: 'manual', round: 2 }), 'round'],
-  [requeued('t-1', { reason: 'manual', inputs: [] }), 'inputs'],
-  [requeued('t-1', { reason: 'manual', missing: [] }), 'missing'],
   [item('chat'), 'chat'],
   [item('flow'), 'flow'],
 ]
@@ -87,7 +79,7 @@ const putRaw = async (path: string, drafts: [EventInput, string][]) => {
 }
 
 describe('账本先一律拒绝', () => {
-  test('三种来源、两种新原因、三个新字段、两种收件箱来源：连同同批的都不写', async () => {
+  test('两种收件箱来源：连同同批的都不写', async () => {
     const { store, cleanup } = await tempLedger()
     cleanups.push(cleanup)
     must(store.append(createdDraft('t-1', { assignee: 'aa' }), { actor: 'user' }))

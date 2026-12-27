@@ -20,6 +20,7 @@ import { type Principal, roleActor } from './types.ts'
  * 角色的可见范围（add-role-claims D6、D9）：纯函数，中枢的读接口、领取、上报和建任务共用。
  *
  * 看得到 = 交付任务，项目在角色范围内，且不是试单；或者是指给这个角色、还没结束的试单主任务。
+ * 来源是对话或工作流的，另外只给现在经手的角色看；没有绑定角色的会话看不到（`canUnboundSeeTask`）。
  * 诱饵对任何角色都不可见。看不到的与不存在的走同一个出口
  * （`not_found`、HTTP 404、同一句"没有任务 <编号>"、没有附加详情）。
  */
@@ -83,11 +84,24 @@ export function visibilityOfTask(task: TaskView): VisibilityTask {
 
 export function canSeeTask(p: Pick<Principal, 'id' | 'workspaces'>, task: VisibilityTask): boolean {
   if (!p.workspaces.includes(task.workspace)) return false
+  // 只给现在经手的角色看（add-task-sharing-rules D4）：待领时看指给谁，其他时候看最近是谁领的。
+  if (task.audience === 'holder') {
+    const mine =
+      task.status === 'queued' ? task.assignee === p.id : task.last_claimant === roleActor(p.id)
+    if (!mine) return false
+  }
   if (task.trial_run === null && task.trial_part === null) return true
   // 试单标记不齐（只有编号或只有部位）不当普通任务：一律看不到。
   if (task.trial_run === null || task.trial_part === null) return false
   return task.trial_part === 'main' && task.assignee === p.id && !isTerminalStatus(task.status)
 }
+
+/**
+ * 没有绑定角色、也不是本人的会话看不看得到（add-task-sharing-rules D4）：它不是经手人，只给经手人看的一律看不到，
+ * 其余照旧。列表的 SQL 另写了一份，两边由守卫测试对照。
+ */
+export const canUnboundSeeTask = (task: Pick<VisibilityTask, 'audience'>): boolean =>
+  task.audience !== 'holder'
 
 /**
  * 看不到与不存在共用的出口（D6）：`not_found`、HTTP 404、同一句"没有任务 <编号>"（编号取自请求）、没有附加详情。

@@ -146,6 +146,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS events_kb_missed ON events
   WHERE type = 'kb.missed';
 `
 
+/** 按运行找任务（add-task-sharing-rules D1）：列是后补的，旧库补完列、重建完表再建。 */
+export const FLOW_RUN_INDEX_DDL = `
+CREATE INDEX IF NOT EXISTS tasks_flow_run ON tasks (flow_run) WHERE flow_run IS NOT NULL;
+`
+
 /**
  * 约束或列改过的投影表：打开账本时，表定义里找不到 `marker`（新定义里才有的写法）、或者还有 `gone`
  * （新定义里去掉的列），就按新定义重建并重放（迁移计划）。
@@ -228,7 +233,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   readonly         INTEGER NOT NULL DEFAULT 0,
   automation_group TEXT,
   external         TEXT,
-  evidence         TEXT
+  evidence         TEXT,
+  basis_kind       TEXT,
+  flow_run         TEXT
 );
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status, created_seq);
 CREATE INDEX IF NOT EXISTS tasks_workspace ON tasks (workspace, created_seq);
@@ -397,5 +404,16 @@ export const LEDGER_COLUMN_MIGRATIONS: ReadonlyArray<{
     table: 'inbox_items',
     column: 'provenance_json',
     ddl: 'ALTER TABLE inbox_items ADD COLUMN provenance_json TEXT',
+  },
+  // add-task-sharing-rules D1：任务的来源种类、工作流运行。旧任务都没有来源，补出来的空值就是重放的结果。
+  {
+    table: 'tasks',
+    column: 'basis_kind',
+    ddl: 'ALTER TABLE tasks ADD COLUMN basis_kind TEXT',
+  },
+  {
+    table: 'tasks',
+    column: 'flow_run',
+    ddl: 'ALTER TABLE tasks ADD COLUMN flow_run TEXT',
   },
 ]

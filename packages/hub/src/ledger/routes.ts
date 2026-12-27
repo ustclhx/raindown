@@ -180,9 +180,9 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
         listTasksData,
       )
     }
-    const listed = tasks.listTasks(query)
     // 带外部内容的任务：无资格读者看到的卡住说明与结果摘要换成固定提示（add-observations-and-triage D12）。
     const reader = exitReaderFrom(c)
+    const listed = tasks.listTasks(query, { reader })
     return respond(
       c,
       listed.ok
@@ -216,6 +216,14 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       if (shown.ok) {
         const current = await confirmRoleRead(c, auth.principal)
         if (!current.ok) return respond(c, current, roleTaskShowData)
+      }
+      // 只给经手人看的，最后一次等待结束后再核一次此刻看不看得到：读到一半被转给别人的，按不存在返回
+      // （add-task-sharing-rules D4）。别的任务换手不影响谁看得到，不用再查。
+      if (found.task.audience === 'holder') {
+        const still = ledger.roleTaskLookup(id)
+        if (!still || !canSeeTask(auth.principal, still.task)) {
+          return respond(c, taskNotFound(id), roleTaskShowData)
+        }
       }
       // 读主任务成功（任务说明、合同或历史）：记"读一条允许的"。
       if (shown.ok && reading) {
