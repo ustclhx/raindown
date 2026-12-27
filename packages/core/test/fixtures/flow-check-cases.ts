@@ -107,6 +107,37 @@ export const FLOW_CHECK_CASES: FlowCheckCase[] = [
     at: null,
   },
   {
+    name: '条件分支里的终稿：选了 long 才轮到他，那时润色稿一定有',
+    def: flow(
+      sort,
+      long,
+      work('polish', 'c', { after: ['long'] }),
+      look(['sort', 'polish'], 'polish.plan', { when: { 'sort.kind': 'long' } }),
+    ),
+    at: null,
+  },
+  {
+    name: '和上一例只差条件看的是另一个值：轮到他时偏偏没有润色稿',
+    def: flow(
+      sort,
+      long,
+      work('polish', 'c', { after: ['long'] }),
+      look(['sort', 'polish'], 'polish.plan', { when: { 'sort.kind': 'short' } }),
+    ),
+    ...bad,
+  },
+  {
+    name: '润色前面有两条路：从另一条路也能走到他，要看的那一步不一定跑过',
+    def: flow(
+      work('sort', 'a', { gives: { kind: ['long', 'short'], size: ['big', 'small'] } }),
+      long,
+      work('extra', 'b', { after: ['sort'], when: { 'sort.size': 'big' } }),
+      work('polish', 'c', { after: ['long', 'extra'] }),
+      look(['sort', 'polish'], 'long.plan', { when: { 'sort.size': 'big' } }),
+    ),
+    ...bad,
+  },
+  {
     name: '看的那一项可以不填：轮到他看时可能是空的',
     def: flow(
       work('draft', 'a', { gives: { plan: 'doc', 'risk?': 'line' } }),

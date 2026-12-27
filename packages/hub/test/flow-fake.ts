@@ -98,6 +98,7 @@ interface Role {
   name: string
   model: string | null
   dispatches?: boolean
+  reads_external?: boolean
 }
 const ROLES: Role[] = [
   { id: 'aa', name: '示例甲', model: 'model-a' },
@@ -219,6 +220,8 @@ interface Seat {
   mine: { submission_id: string; fields: NormalizedField[] } | null
   why: string | null
   question: string | null
+  /** 这张任务带外部标记；换了人也还在。 */
+  external: boolean
 }
 interface Run {
   run_id: string
@@ -286,6 +289,8 @@ export interface FlowFake {
   claimOf(run_id: string, step: string, seat: number): string
   /** 上次退回这一格的那份结果单；没有是空文字。 */
   opinionOf(run_id: string, step: string, seat: number): string
+  /** 这一格提问，并带来外部内容。 */
+  askExternal(run_id: string, step: string, seat: number): void
   /** 多一条不改状态的事件，例如检查结果；只有序号往后走。 */
   touch(run_id: string): void
   /** 现在的时刻（毫秒），延长时限从它算。 */
@@ -326,7 +331,7 @@ export function createFlowFake(): FlowFake {
   put(FLOW_FAKE.full, FLOW_FAKE.flows.ready, threeDrafts(FULL))
 
   /**
-   * 只核页面要写出来的几种：引用不到、互相等、缺人、没填模型、模型相同、能派活、自己核自己。候补一起核。
+   * 只核页面要写出来的几种：引用不到、互相等、缺人、没填模型、模型相同、能派活、自己核自己、凑不够份数。候补一起核。
    * 不是全部规则：第 2 块合入后换成真的 `checkFlow`。
    */
   function problemsOf(def: FlowDefinition): FlowProblem[] {
@@ -384,6 +389,23 @@ export function createFlowFake(): FlowFake {
       for (const id of s.after ?? []) if (!stepAt(id)) missing('after', `${id} 这一步`)
       if (isOwnerStep(s)) continue
       if (!placeOfStep(def, s)) missing('by', `${s.by} 这个位置`)
+      if (s.separate && (placeOfStep(def, s)?.who.length ?? 2) < 2)
+        out.push({
+          at: `steps.${s.id}.separate`,
+          code: 'separate',
+          message: '互相看不到的一步至少要两个人，再加一个',
+        })
+      const ups = (s.after ?? []).map((id) => {
+        const up = stepAt(id)
+        return up && !isOwnerStep(up) ? placeOfStep(def, up)?.who.length : undefined
+      })
+      const most = ups.every((n) => n !== undefined) ? ups.reduce((a, n) => a + n, 0) : null
+      if (s.at_least !== undefined && most !== null && s.at_least > most)
+        out.push({
+          at: `steps.${s.id}.at_least`,
+          code: 'at_least',
+          message: `前面一共只有 ${most} 份，最少份数不能写 ${s.at_least}`,
+        })
       const mine = all(placeOfStep(def, s))
       for (const key of ['not_by', 'other_model'] as const)
         for (const other of s[key] ?? []) {
@@ -510,6 +532,7 @@ export function createFlowFake(): FlowFake {
     if (r === undefined) return `${id} 不在了`
     if (id === seat.who) return '现在就是它'
     if (r.dispatches) return `${id} 能派活，不能接只读的活`
+    if (seat.external && !r.reads_external) return `${id} 不能读外部内容，这一份里有`
     const others = seatsOf(run, step.id).filter((s) => s.seat !== seat.seat)
     if (others.some((s) => s.who === id || s.handled.includes(id))) return `${id} 已经经手过另一份`
     if (run.def.places[step.by]?.different_models) {
@@ -772,6 +795,7 @@ export function createFlowFake(): FlowFake {
     mine: null,
     why: null,
     question: null,
+    external: false,
   })
   function newRun(run_id: string, workspace: string, def: FlowDefinition, ask: string): Run {
     const seats = Object.fromEntries(
@@ -1015,6 +1039,14 @@ export function createFlowFake(): FlowFake {
     },
     claimOf: (id, step, seat) => runs.get(id)?.seats[step]?.[seat - 1]?.claim_id ?? '',
     opinionOf: (id, step, seat) => runs.get(id)?.seats[step]?.[seat - 1]?.back?.submission_id ?? '',
+    askExternal: (id, step, seat) => {
+      const run = runs.get(id) as Run
+      const s = seatOf(run, step, seat) as Seat
+      s.state = 'asking'
+      s.question = '网上查到两种说法，用哪一种？'
+      s.external = true
+      run.seq += 1
+    },
     touch: (id) => {
       const run = runs.get(id)
       if (run !== undefined) run.seq += 1

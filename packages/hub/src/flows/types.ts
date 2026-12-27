@@ -249,7 +249,7 @@ export interface FlowRunRow {
   run_id: string
   workspace: string
   flow_id: string
-  /** 停下不是一种状态：停因消失时没有事件。 */
+  /** 停下不是一种状态：有没有停因看 `pauses`。 */
   state: 'running' | 'done' | 'stopped'
   started_seq: number
   /** 占了几个位置，算当天的合计用。 */

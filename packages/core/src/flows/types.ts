@@ -22,9 +22,12 @@ export type FlowRole = Pick<
  * 保存、开跑时核整份定义（D1 的表），一次列出全部问题；没有问题是空数组。
  *
  * `shows`：轮到使用者看时稿子一定要在。指的那一步只能有一个位置、那一项必填；这一步可能被跳过、而使用者
- * 这一步仍会轮到的，不收。判法：假定它跳过了，往后推谁也跟着跳过（上游全跳过的、`when` 看的那一步跳过了的、
- * `when` 和它写得一样的），推不出使用者这一步也跳过，就是会轮到。要通过、要拒绝的例子在
- * `core/test/fixtures/flow-check-cases.ts`。
+ * 这一步仍会轮到的，不收。判法：假定使用者这一步轮到了、而要看的那一步跳过了，按跑了就一定满足的条件两头推：
+ *
+ * - 跑了的步骤，它的 `when` 成立，被它看的那一步跑了；只有一个上游的，那个上游也跑了；
+ * - 第一批一定跑；条件成立（没写 `when` 的算成立）、而且有上游跑了的，就会跑。
+ *
+ * 推出矛盾就放行，推不出就拒。要通过、要拒绝的例子在 `core/test/fixtures/flow-check-cases.ts`。
  */
 export type CheckFlow = (
   def: FlowDefinition,
@@ -62,7 +65,8 @@ export type FlowFact =
   | TaskFact<'claimed', { role: string; claim_id: string }>
   /**
    * `task.submitted`；`choices` 只有可选值字段，`model` 是交的时候记下的。`external` 是交的那一刻这张任务累计的
-   * 标记，不只是这条事件带的：提问时、重做的上游带来的都在内。
+   * 标记，不只是这条事件带的：提问时、重做的上游带来的都在内。给下游用；核这张任务自己换给谁，看
+   * `RunFacts.external`。
    */
   | TaskFact<
       'submitted',
@@ -75,7 +79,7 @@ export type FlowFact =
       }
     >
   /** `task.failed`。 */
-  | TaskFact<'failed', { role: string; reason: string; external: boolean }>
+  | TaskFact<'failed', { role: string; reason: string }>
   /** `task.blocked` 的提问。 */
   | TaskFact<'asked'>
   /** `task.replied`。 */
@@ -107,6 +111,11 @@ export interface RunFacts {
    * 检查结果、自动完成这些不在里面。
    */
   seq: number
+  /**
+   * 此刻带外部标记的任务的编号，由账本从投影取，含同一批里还没写下的。标记只增不减，提问时带来、还没交的也在内：
+   * 换人、换候补、接着做都要核接手的人能不能读，等交了再看就晚了。
+   */
+  external: readonly string[]
   /** 开跑的时刻（毫秒）；时限从它算，`more_time` 从点的那一刻重新算。 */
   started_at: number
   facts: readonly FlowFact[]
@@ -246,7 +255,8 @@ export interface FlowUnfit {
 }
 
 /**
- * 这个人此刻能不能做这个位置：不是同一个、不同模型、没经手过独立的另一份、能进项目、能接只读。
+ * 这个人此刻能不能做这个位置：不是同一个、不同模型、没经手过独立的另一份、能进项目、能接只读；这张任务带外部标记
+ * （`RunFacts.external`），或者要看的几份里有带的，还要能读外部内容。
  * 指派、换人、候补、领取、上报都用它。`act` 是 `start`（第一次取这一张）时另查停下和名额；
  * `reported` 是上报时自报的模型。能就返回 null。
  */

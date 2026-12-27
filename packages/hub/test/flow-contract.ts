@@ -54,6 +54,8 @@ export interface FlowWorld {
   runs: Record<ContractRun, string>
   /** 用角色凭据读长文的那个人。 */
   caller(role: string): RoleCaller
+  /** `running` 里正在做、还没交的一格提问，带来外部内容；返回是哪一格。项目里没有能读外部内容的人。 */
+  askExternal(): { step: string; seat: number }
   /** 给这次运行多记一条不改状态的事件，例如检查结果。 */
   touch(run: ContractRun): void
   /** `round2` 里提意见的那份结果单的编号：它的说明里有，页面上看不到。 */
@@ -175,7 +177,7 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       expect(code(await w.service.start(start))).toBe('flow_changed')
     })
 
-    test('互相等着、引用不到、候补不合适、模型相同、同一个人：都报在那一处，存不进', async () => {
+    test('互相等着、引用不到、候补不合适、同一个人、凑不够份数：都报在那一处，存不进', async () => {
       const w = await make()
       const { definition, version } = must(await w.service.get(w.workspace, w.flow))
       const people = must(await w.service.people(w.workspace)).people
@@ -230,6 +232,25 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
           }),
           `steps.${review.id}.not_by`,
           'same_person',
+        ],
+        [
+          edit((d) => {
+            place(d, draft).who.length = 1
+          }),
+          `steps.${draft.id}.separate`,
+          'separate',
+        ],
+        [
+          edit((_, [, b]) => {
+            if (b)
+              b.at_least =
+                place(
+                  edit(() => {}),
+                  draft,
+                ).who.length + 1
+          }),
+          `steps.${merge.id}.at_least`,
+          'at_least',
         ],
       ]
       for (const [d, at, code] of cases) {
@@ -583,6 +604,24 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
       const failed = must(w.service.run(w.runs.not_enough))
       const offer = failed.pauses[0]?.offers.find((o) => o.op === 'swap')
       expect(offer).not.toHaveProperty('confirm_stopped')
+    })
+
+    test('换人：提问时带来了外部内容、还没交，不能换给读不了的人', async () => {
+      const w = await make()
+      const get = () => must(w.service.run(w.runs.running))
+      const { step, seat } = w.askExternal()
+      const offer = (v: RunView) =>
+        offersOf(v).find((o) => o.op === 'swap' && o.step === step && o.seat === seat) as Placed
+      const v = get()
+      // 换成同一次运行里别的格子也能选的人：不带外部内容时他是能接的。
+      const clean = must((await make()).service.run(w.runs.running))
+      const good = decisionOf(offer(clean)) as Extract<FlowDecision, { op: 'swap' }>
+      const why = offer(v).people?.find((p) => p.id === good.to)?.blocked
+      expect(why).toContain('外部内容')
+      const claim = offer(v).confirm_stopped?.claim_id
+      const d = { ...good, ...(claim ? { stopped_claim: claim } : {}) }
+      expect(code(await w.service.decide(v.run_id, d, v.seq))).toBe('flow_not_allowed')
+      expect(get()).toEqual(v)
     })
 
     test('停因各解各的：延长只消掉时限，全消掉才接着跑', async () => {

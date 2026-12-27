@@ -263,6 +263,9 @@ describe('重做时的外部标记', () => {
     )
     // 提问时带来的已经算在复核这张任务上，它之后交的就带着。
     expect(markOf(store, 't-review')).toEqual(external('role:bb'))
+    // 还没交就在：换人要看它，重建后也一样。
+    replays(store)
+    expect(markOf(store, 't-review')).toEqual(external('role:bb'))
     const submission_id = submit(store, 't-review', 'bb', claim_id, undefined, true)
     rework(store, 't-merge', 'aa', 2, [input('review', 't-review', submission_id)])
     expect(markOf(store, 't-merge')).toEqual(external('task:t-review'))

@@ -26,6 +26,10 @@ flowServiceContract('假实现', async () => {
     stale: FLOW_FAKE.flows.stale,
     runs: FLOW_FAKE.runs,
     caller,
+    askExternal: () => {
+      fake.askExternal(FLOW_FAKE.runs.running, 'draft', 2)
+      return { step: 'draft', seat: 2 }
+    },
     touch: (run: ContractRun) => fake.touch(FLOW_FAKE.runs[run]),
     opinion: () => fake.opinionOf(FLOW_FAKE.runs.round2, 'merge', 1),
     claimOf: (run: ContractRun) => fake.claimOf(FLOW_FAKE.runs[run], 'merge', 1),
