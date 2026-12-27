@@ -60,37 +60,19 @@
       "description": "只适用于这些交付约定（1–20 个）；不写表示所有约定"
     },
     "enforced_by": {
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "checker": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,63}$",
-              "description": "检查器登记名"
-            }
-          },
-          "required": [
-            "checker"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "policy": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
-              "description": "策略动作"
-            }
-          },
-          "required": [
-            "policy"
-          ],
-          "additionalProperties": false
+      "type": "object",
+      "properties": {
+        "checker": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "description": "检查器登记名"
         }
+      },
+      "required": [
+        "checker"
       ],
-      "description": "由谁拦住：{checker: <检查器登记名>} 或 {policy: <策略动作>} 二选一；不写表示需要人核对"
+      "additionalProperties": false,
+      "description": "由哪个检查器拦住：{checker: <检查器登记名>}；不写表示需要人核对"
     }
   },
   "required": [

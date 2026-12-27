@@ -25,13 +25,9 @@
       "type": "string",
       "enum": [
         "waiting-human-reassign",
-        "waiting-human-approval",
         "waiting-human-answer",
         "waiting-human-review",
-        "stalled",
         "unclaimed",
-        "queued",
-        "idle",
         "working",
         "waiting-human"
       ]
@@ -40,20 +36,6 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
       "description": "任务 id，由中枢在创建时分配"
-    },
-    "pr": {
-      "type": "string",
-      "maxLength": 512,
-      "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
-      "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
-    },
-    "kind": {
-      "type": "string",
-      "enum": [
-        "managed",
-        "delivery"
-      ],
-      "description": "任务种类：托管 managed、交付 delivery"
     },
     "trial": {
       "description": "只列试单（本人用）；缺省的列表不含试单（add-role-claims D6）",
@@ -99,5 +81,5 @@
   },
   "additionalProperties": false,
   "title": "GET /v1/tasks 查询参数",
-  "description": "等人的任务优先，同组按创建时间倒序。角色凭据只能带 workspace、status、kind、mine、offset、limit，缺省 20、最多 50 项"
+  "description": "等人的任务优先，同组按创建时间倒序。角色凭据只能带 workspace、status、mine、offset、limit，缺省 20、最多 50 项"
 }

@@ -15,14 +15,9 @@
             "type": "string",
             "enum": [
               "task",
-              "task_retry",
-              "out_of_band",
-              "reply_delivery",
               "proposal",
-              "policy",
-              "digest",
-              "pr_comment",
               "isolation",
+              "digest",
               "pick",
               "suggestion",
               "automation",
@@ -44,18 +39,12 @@
             ]
           },
           "reason": {
-            "description": "只匹配该卡住原因或重试发起者（user）；缺省匹配所有原因",
+            "description": "只匹配该卡住原因；缺省匹配所有原因",
             "type": "string",
             "enum": [
-              "awaiting_approval",
               "question",
-              "no_progress",
-              "crashed",
-              "workdir_missing",
-              "node_lost",
               "other",
-              "claim_expired",
-              "user"
+              "claim_expired"
             ]
           },
           "level": {
@@ -142,12 +131,6 @@
       },
       "additionalProperties": false,
       "description": "日报"
-    },
-    "snippet_max_chars": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 4000,
-      "description": "外发的终端输出片段保留末尾的字符数，默认 1500；0 表示不发送片段"
     }
   },
   "additionalProperties": false,

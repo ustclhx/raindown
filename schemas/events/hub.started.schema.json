@@ -32,7 +32,7 @@
     "actor": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
     },
     "payload": {
       "type": "object",
@@ -42,10 +42,12 @@
           "minLength": 1
         },
         "policy_version": {
+          "description": "只在旧事件里有，现在不再写",
           "type": "string",
           "pattern": "^[0-9a-f]{12}$"
         },
         "policy_rules": {
+          "description": "只在旧事件里有，现在不再写",
           "type": "array",
           "items": {
             "type": "string",

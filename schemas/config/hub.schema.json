@@ -23,18 +23,10 @@
       "maximum": 9007199254740991
     },
     "lease_ttl_s": {
-      "default": 60,
-      "description": "租约有效期秒数，默认 60",
-      "type": "integer",
-      "minimum": 5,
-      "maximum": 3600
+      "description": "不再使用，写了没有作用"
     },
     "lease_wait_max_s": {
-      "default": 30,
-      "description": "领取租约 long-poll 的最长等待秒数，默认 30",
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 300
+      "description": "不再使用，写了没有作用"
     },
     "backup_keep": {
       "default": 14,

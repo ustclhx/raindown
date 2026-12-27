@@ -8,8 +8,6 @@
       "enum": [
         "summary",
         "events",
-        "tail",
-        "attempts",
         "replies",
         "history",
         "contract"
