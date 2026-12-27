@@ -141,7 +141,7 @@ export interface World {
   }): Promise<HubProc>
   /** 停中枢（SIGTERM），断言正常退出。 */
   stop(): Promise<void>
-  /** 推进假时钟 `ms`，等清空。 */
+  /** 等在途的通知都有了结果，再推进假时钟 `ms`，等清空。 */
   advance(ms: number): Promise<void>
   /** 逐步推进 `n` 步，每步等 `perStep` 条采样写完。 */
   steps(stepMs: number, n: number, perStep: number): Promise<void>
@@ -392,6 +392,15 @@ async function setupWorld(sb: Sandbox, clockStart: number, o: WorldOptions): Pro
     async advance(ms) {
       const tag = `a${Math.random().toString(36).slice(2, 8)}`
       if (!world.hub) throw new Error('中枢未启动')
+      // 中枢还在等对方回话时，没人来领的检查会先跳过；这时一次拨过去，时间停住后就再也等不到提醒。
+      await waitFor('在途的通知都有了结果', async () => {
+        const roles = (await world.api('GET', '/v1/roles')).body?.data?.roles ?? []
+        const details = await Promise.all(
+          roles.map((r: { id: string }) => world.api('GET', `/v1/roles/${r.id}`)),
+        )
+        const wakes = details.flatMap((d) => d.body?.data?.recent_wakes ?? [])
+        return wakes.every((r: { result: string | null }) => r.result !== null) || undefined
+      })
       await world.hub.command(`advance ${ms} ${tag}`, 'advanced')
       world.now += ms
     },
