@@ -121,7 +121,6 @@ describe('接入向导', () => {
 
     const edited = await e.post('/ui/roles/new', {
       name: '新工具（改）',
-      kind: 'automated',
       workspaces: [WS, OTHER_WS],
       claim_minutes: '90',
     })
@@ -355,8 +354,8 @@ describe('接入向导', () => {
     // 早先打开的页面不知道已经有这一轮：不开新的，也不动这一轮。过期、别的角色的随机值也一样。
     const before = e.store.seq()
     const other = { _once: await trialOnce(e, 'bot2') }
-    for (const fields of [stale, other, { _once: 'f'.repeat(32) }, {}]) {
-      const r = await e.post('/ui/roles/bot/trials', fields as Record<string, string>)
+    for (const fields of [stale, other, { _once: 'f'.repeat(32) }, { _once: null }]) {
+      const r = await e.post('/ui/roles/bot/trials', fields)
       expect([r.status, r.html.includes('data-error-code="form_expired"')]).toEqual([409, true])
     }
     expect([e.store.seq(), e.store.roleLatestTrialRun('bot')]).toEqual([before, run])
@@ -371,6 +370,7 @@ describe('接入向导', () => {
   test('出错保留已填内容：领取时长填 0，重渲染写明范围，名字与项目保留，没有建角色', async () => {
     const e = await setup()
     const seq = e.store.seq()
+    await e.get('/ui/roles/new/start')
     const r = await e.post('/ui/roles', {
       id: 'writer',
       name: '写作工具',
@@ -518,8 +518,9 @@ describe('签发凭据', () => {
       (await e.get(`/ui/tasks/${task.id}`)).html,
       (await e.post('/ui/roles/helper/credentials', { _once: once })).html,
       (await e.post('/ui/roles', { id: 'x1', name: 'x', kind: 'human', claim_minutes: '0' })).html,
-      (await e.post('/ui/roles/helper', { name: '', kind: 'human', claim_minutes: '60' })).html,
-      (await e.post('/ui/roles/helper/credentials/tok_ffffffffffff/revoke')).html,
+      (await e.post('/ui/roles/helper', { name: '', claim_minutes: '60' })).html,
+      (await e.post('/ui/roles/helper/credentials/tok_ffffffffffff/revoke', {}, { handmade: true }))
+        .html,
     ]
     for (const tool of ['claude', 'codex', 'agy']) {
       pages.push((await e.get(`/ui/roles/helper?tool=${tool}&credential=${credential}`)).html)
@@ -543,7 +544,6 @@ describe('撤销与删除', () => {
     expect((await e.roleCall(2, 'POST', `/v1/tasks/${task.id}/claim`, {})).status).toBe(200)
     const r = await e.post('/ui/roles/bot', {
       name: '自动评审二号',
-      kind: 'automated',
       workspaces: [WS, OTHER_WS],
       can: 'task_create',
       claim_minutes: '60',
@@ -730,7 +730,6 @@ describe('撤销与删除', () => {
     expect((await e.roleCall(1, 'GET', `/v1/tasks/${inOther.id}`)).status).toBe(404)
     const r = await e.post('/ui/roles/helper', {
       name: '写作助手',
-      kind: 'human',
       workspaces: [OTHER_WS],
       claim_minutes: '60',
     })
@@ -889,13 +888,17 @@ describe('写入口的安全做法', () => {
 
   test('表单里带不认识的项：不建角色', async () => {
     const e = await setup()
-    const r = await e.post('/ui/roles', {
-      id: 'extra',
-      name: '多一项',
-      kind: 'human',
-      workspaces: [WS],
-      trial: '1',
-    })
+    const r = await e.post(
+      '/ui/roles',
+      {
+        id: 'extra',
+        name: '多一项',
+        kind: 'human',
+        workspaces: [WS],
+        trial: '1',
+      },
+      { handmade: true },
+    )
     expect(r.status).toBe(400)
     expect(existsSync(principalPath(e.home, 'extra'))).toBe(false)
   })
@@ -1135,7 +1138,11 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
       html.slice(html.indexOf('data-field="kind"'), html.indexOf('data-field="workspaces"'))
     const common = { name: '写作助手', workspaces: WS, claim_minutes: '60' }
     // helper 是"人带着"并已有凭据；旧页面还以为类别可改，提交了另一个合法类别。
-    const rejected = await e.post('/ui/roles/helper', { ...common, kind: 'automated' })
+    const rejected = await e.post(
+      '/ui/roles/helper',
+      { ...common, kind: 'automated' },
+      { handmade: true },
+    )
     expect(rejected.status).toBe(422)
     expect(rejected.html).toContain('data-error-code="role_kind_immutable"')
     const field = radios(rejected.html)
@@ -1148,7 +1155,7 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     const shown = await e.principals?.show('helper')
     expect(shown?.ok ? shown.data.role.role?.kind : '').toBe('human')
     // 显式送了空串不算"没带"：由服务按表单值判断，仍然拒绝。
-    const blank = await e.post('/ui/roles/helper', { ...common, kind: '' })
+    const blank = await e.post('/ui/roles/helper', { ...common, kind: '' }, { handmade: true })
     expect(blank.status).toBe(422)
     expect(blank.html).toContain('请在两种类别里选一种。')
     expect(blank.html).not.toContain('只能是')

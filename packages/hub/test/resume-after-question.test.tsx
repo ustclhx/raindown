@@ -293,9 +293,9 @@ describe('回答只算给看到的那一问', () => {
     for (const form of [
       { _block, _text: '就用短的那个' },
       { _block, _option: 'A', _text: '就用短的那个' },
-      { _text: '就用短的那个' },
+      { _text: '就用短的那个', _block: null },
     ]) {
-      const r = await unwritten(e, () => e.post(path, form))
+      const r = await unwritten(e, () => e.post(path, form, { handmade: '_option' in form }))
       expect(r.status).toBe(409)
       const text = visibleText(unescapeHtml(r.html))
       for (const s of [STALE, '配图用哪张？']) expect(text).toContain(s)

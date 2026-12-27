@@ -130,8 +130,8 @@ export function browserForms(open: (page: string) => Promise<unknown>) {
       await open(page)
       page = page.slice(0, page.lastIndexOf('/'))
     }
-    // 新建的表单在 `…/new` 上，交到列表的地址。
-    if (!seen.has(path)) await open(`${at}/new`)
+    // 新建的表单在 `…/new` 或 `…/new/start` 上，交到列表的地址。
+    for (const page of ['new', 'new/start']) if (!seen.has(path)) await open(`${at}/${page}`)
   }
   return {
     see(page: string, html: string): void {

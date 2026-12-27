@@ -280,7 +280,11 @@ describe('审知识修改的状态', () => {
     await withNorm(e)
     const id = await proposedKb(e.e, CURATOR, NORM, norm(2, V2))
     const fingerprint = e.hidden((await e.get(`/ui/suggestions/${id}`)).html, 'fingerprint')
-    const r = await e.post(`/ui/suggestions/${id}/approve`, { fingerprint, after: norm(3) })
+    const r = await e.post(
+      `/ui/suggestions/${id}/approve`,
+      { fingerprint, after: norm(3) },
+      { handmade: true },
+    )
     checks({
       被拒: r.status === 400,
       仍待批: e.store.getSuggestion(id)?.state === 'pending',
@@ -498,6 +502,7 @@ describe('同源检查与停止时不写', () => {
       403,
       false,
     ])
+    await e.get('/ui/knowledge/new?tier=norm')
     const created = await e.post('/ui/knowledge/new', fields)
     expect([created.status, created.location]).toEqual([
       303,
@@ -513,7 +518,7 @@ describe('同源检查与停止时不写', () => {
       version: '2',
       _base: base,
     }
-    const { tier: _t, ...editFields } = change
+    const { tier: _t, name: _n, workspace: _w, ...editFields } = change
     const editDenied = await e.post(`/ui/knowledge/entry/${NORM}/edit`, editFields, cross)
     expect([editDenied.status, readBrain(e.e, NORM_FILE) === norm(1, V1)]).toEqual([403, true])
     const edited = await e.post(`/ui/knowledge/entry/${NORM}/edit`, editFields)
@@ -544,6 +549,7 @@ describe('同源检查与停止时不写', () => {
       body: '周会记录。\n',
       workspace: '',
     }
+    await e.get('/ui/knowledge/new?tier=internal&type=note')
     e.setStopping(true)
     const busy = await e.post('/ui/knowledge/new', fields)
     const text = visibleText(unescapeHtml(busy.html))
@@ -888,6 +894,7 @@ describe('知识页的"全局"只有一个（add-project-names）', () => {
   })
   test('项目已移除时，笔记出错回填保留标识值，只显示短标识', async () => {
     const e = await setup()
+    await e.get('/ui/knowledge/new?tier=internal&type=note')
     const r = await e.post('/ui/knowledge/new', {
       tier: 'internal',
       type: 'note',
@@ -1022,6 +1029,7 @@ describe('搜索和筛选', () => {
 
 describe('正文套得很深、标题写在引用和列表里：保存以后条目页照样打得开', () => {
   const save = async (e: UiEnv, name: string, body: string) => {
+    await e.get('/ui/knowledge/new?tier=internal&type=note')
     const r = await e.post('/ui/knowledge/new', {
       tier: 'internal',
       type: 'note',

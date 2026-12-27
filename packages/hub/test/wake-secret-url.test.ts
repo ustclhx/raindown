@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { fail, ok, raindownPaths, runDoctor } from '@raindown/core'
-import { browserForms, type FormFields } from './browser-form.ts'
+import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
 import { cleanRoots, principalPath } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
 import { finished, secretsHarness, startWakeHub, type WakeHub, WS } from './wake-hub-fixtures.ts'
@@ -86,8 +86,8 @@ async function browser(h: WakeHub) {
   const forms = browserForms(get)
   return {
     get,
-    async post(path: string, fields: FormFields = {}) {
-      const form = await forms.fill(path, fields)
+    async post(path: string, fields: FormFields = {}, o: FillOptions = {}) {
+      const form = await forms.fill(path, fields, o)
       const res = await fetch(`${h.hub.url}${path}`, {
         method: 'POST',
         headers: { ...form.headers, Cookie, Origin: h.hub.url },
@@ -288,7 +288,6 @@ describe('整条网址当钥匙存', () => {
     expect(results).toEqual(Array(16).fill(['invalid_role', true, false]))
     const web = await browser(h)
     const page = await web.post('/ui/roles/aa', {
-      ...roleForm('aa'),
       wake_mode: 'command',
       wake_command: '/bin/echo',
       wake_arg: `https://Bot.example/hook/${token}`,
@@ -343,12 +342,16 @@ describe('整条网址当钥匙存', () => {
     }
     const wrong: string[] = []
     for (const [name, fields] of Object.entries(cases)) {
-      const r = await web.post('/ui/roles/aa', { ...roleForm('aa'), ...fields })
+      const r = await web.post(
+        '/ui/roles/aa',
+        // 旧页面把两张表单的内容一起交上来，也不许回填。
+        { ...roleForm('aa'), ...fields },
+        { handmade: true },
+      )
       if (r.status !== 422 || r.html.includes(mark)) wrong.push(name)
     }
     expect(wrong).toEqual([])
     const kept = await web.post('/ui/roles/aa', {
-      ...roleForm('aa'),
       ...url,
       wake_url: REF,
       wake_auth_kind: 'secret',

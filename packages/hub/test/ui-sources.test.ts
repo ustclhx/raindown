@@ -517,7 +517,10 @@ describe('数据源页的写入口', () => {
         .status,
     ).toBe(401)
     // 别的数据源的密钥编号：不属于这个数据源，404。
-    expect((await b.post('/ui/sources/feed/keys/tok_000000000000/revoke', {})).status).toBe(404)
+    expect(
+      (await b.post('/ui/sources/feed/keys/tok_000000000000/revoke', {}, { handmade: true }))
+        .status,
+    ).toBe(404)
   })
 
   test('上传：每行一条，整批收下；同一张表单再交不重复收；有一行不对整批不收、保留内容并写明第几行', async () => {
@@ -603,7 +606,7 @@ describe('数据源页的写入口', () => {
     const push = await b.get('/ui/sources/feed')
     expect(push.html).not.toContain('data-form="probe"')
     const pushOnce = onceOf(push.html, 'upload')
-    const refused = await b.post('/ui/sources/feed/probe', { _once: pushOnce })
+    const refused = await b.post('/ui/sources/feed/probe', { _once: pushOnce }, { handmade: true })
     expect(refused.status).toBe(409)
   })
 
