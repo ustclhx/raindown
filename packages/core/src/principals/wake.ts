@@ -7,7 +7,6 @@ import {
 import { fail, ok, type Result } from '../result.ts'
 import {
   type Caller,
-  isSecretName,
   isWakeSecretUrl,
   PICKUP_MINUTES_DEFAULT,
   type Principal,
@@ -175,11 +174,6 @@ export function wakeCleared(
 const withoutReferences = (text: string): string =>
   text.replaceAll('secret://', '\n').replace(WAKE_BODY_PLACEHOLDER_RE, '')
 
-/** 地址里名字像放密钥、又带着值的参数：`?key=…`、`?sig=…`。 */
-const hasSecretParam = (url: string): boolean =>
-  URL.canParse(url) &&
-  [...new URL(url).searchParams].some(([name, value]) => isSecretName(name) && value.length >= 8)
-
 /**
  * 地址、鉴权引用、请求头、正文与命令里命中的疑似密钥规则，去重；不返回命中的值。比建任务时查得多：
  * Bearer、Basic、赋值这类按写法猜的也算（D15）。写入时命中就拒绝，`raindown doctor` 用它查手改的文件。
@@ -206,7 +200,6 @@ export function wakeSecretRules(wake: WakeConfig): string[] {
       ...findHighConfidenceSecrets(t),
       ...findSuspectedSecrets(withoutReferences(t)),
     ])
-  if ('url' in wake && hasSecretParam(wake.url)) rules.push('assignment')
   return [...new Set(rules)]
 }
 

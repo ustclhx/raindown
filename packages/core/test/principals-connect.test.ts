@@ -247,7 +247,6 @@ describe('密钥从哪个字段、换什么写法进来都认得（D15）', () =
     const basic = `Basic ${btoa(`demo:${long()}`)}`
     const rules = {
       url_param: at({ url: `https://bot.example/hook?access_token=${long()}` }),
-      url_key: at({ url: `https://bot.example/hook?key=${long()}` }),
       url_encoded: at({ url: `https://bot.example/${encodeURIComponent(`token=${long()}`)}` }),
       authorization: at({ authorization: `secret://${token()}` }),
       bearer_header: at({ headers: { 'X-A': `Bearer ${long()}` } }),
@@ -269,7 +268,7 @@ describe('密钥从哪个字段、换什么写法进来都认得（D15）', () =
   test('引用、占位和普通内容不误报', () => {
     for (const w of [
       at({ url: 'secret://bots/token/demo', authorization: 'secret://bots/secret-token' }),
-      at({ url: 'https://bot.example/hook?channel=weekly-report&key=a' }),
+      at({ url: 'https://bot.example/hook?channel=weekly-report&key=path-part-4c1d' }),
       at({
         headers: { 'X-Api-Key': 'secret://bots/demo-bot/wake-key', 'X-Tokenizer': 'cl100k_base' },
       }),
