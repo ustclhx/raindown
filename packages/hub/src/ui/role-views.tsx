@@ -552,9 +552,9 @@ export type HeldStatus = (typeof HELD_STATUSES)[number]
 const roleTodo = (r: RoleListItem): string[] => [
   ...(r.active_credentials === 0 ? ['没有有效凭据'] : []),
   ...(r.trial === 'unreadable'
-    ? ['最近一次试单没有读出来']
+    ? ['最近一次试一试的结果没有读出来']
     : r.trial?.state === 'not_passed'
-      ? ['最近一次试单没通过']
+      ? ['最近一次试一试没通过']
       : []),
   ...(r.address_problem === null ? [] : [addressProblemText(r.address_problem)]),
 ]
@@ -680,13 +680,13 @@ const STEPS = [
     after: '工具重新打开后，就能以这个角色连上来。',
   },
   {
-    name: '叫醒方式',
+    name: '通知方式',
     now: '选有任务时要不要通知它。会自己来查任务的，不用改，直接下一步。',
-    after: '接着跑一次试单，看它是不是真的接好了。',
+    after: '接着试一试，看它是不是真的接好了。',
   },
   {
-    name: '跑试单',
-    now: '给它一张专门用来测试的任务，看它能不能领取、查看、交结果。',
+    name: '试一试',
+    now: '发一张练习任务，看它能不能领到、看到、交回，不会碰你的真实任务。',
     after: '它做完后，这里会写哪几步通过了。',
   },
   { name: '看结果', now: '看哪几步通过了。', after: '都通过，就可以给它派任务了。' },
@@ -954,16 +954,17 @@ export interface WakeFormValues {
   pickup_minutes: string
 }
 
-/** 现在的叫醒设置给页面看的样子：普通网址只有域名（读不出为空串），路径和参数不进页面。 */
+/** 现在的叫醒设置给页面看的样子：网址只有主机名（读不出为空串），路径和参数不进页面，存在密钥库里的也一样。 */
 export type ShownWake =
-  | (({ host: string } | { place: string }) & {
+  | {
+      host: string
       authorization: string | null
       headers: ({ name: string } & ({ value: string } | { place: string }))[]
       /** 正文样板；没写为 null。`body_masked`：里面有内容被遮住了，不能拿来修改。 */
       body: string | null
       body_masked: boolean
       pickup_minutes: number
-    })
+    }
   | Extract<RoleWakeView, { command: string[] }>
 
 export interface WakeModel {
@@ -1071,7 +1072,7 @@ const CAPABILITY_LABEL: Record<TrialCapability, string> = {
 const CAPABILITY_STATE: Record<ShowRoleTrialData['capabilities'][number]['state'], string> = {
   passed: '实测通过',
   not_passed: '没通过',
-  not_covered: '这次试单没测到',
+  not_covered: '这次没试到',
 }
 
 /** 这一轮已经有结论（自动结束，或它报了失败）；没有结论时还没走到的步骤不算"没通过"。 */
@@ -1143,7 +1144,7 @@ export const TrialResult: FC<{
                 value:
                   trial.service_ms === null ? null : (
                     <span data-service-ms={String(trial.service_ms)}>
-                      从建试单到交结果，用了 {minutesText(trial.service_ms)}。
+                      从发出练习任务到交回结果，用了 {minutesText(trial.service_ms)}。
                     </span>
                   ),
               },
@@ -1186,21 +1187,21 @@ const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; roleLink: string | n
       case 'not_woken':
         return (
           <p>
-            这次试单没有叫醒：试单开始时这个角色还是“自己来”。你现在已经改成收通知（
-            {TRIAL_WAKE_METHOD[wake.method]}），下一轮试单才会通知它。
+            这次没有通知它：开始试的时候，这个角色还是“自己来”。你现在已经改成收通知（
+            {TRIAL_WAKE_METHOD[wake.method]}），再试一次就会通知它。
           </p>
         )
       case 'no_record':
         return (
           <p>
-            没有这次的叫醒记录（之后又叫醒过很多次、改过叫醒设置，或者 Raindown
-            重启过）。想看叫醒能不能用，请在{rolePage}点“试一次叫醒”，或者重跑试单。
+            没有这次的通知记录（之后又通知过很多次、改过通知方式，或者 Raindown
+            重启过）。想看通知能不能用，请在{rolePage}点“试一次通知”，或者重跑一次。
           </p>
         )
       case 'in_progress':
         return (
           <p>
-            叫醒还在进行（{TRIAL_WAKE_METHOD[wake.method]}，开始发送于{' '}
+            还在通知它（{TRIAL_WAKE_METHOD[wake.method]}，开始发送于{' '}
             <AbsoluteTime iso={wake.started_at} />
             ）。
           </p>
@@ -1208,19 +1209,19 @@ const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; roleLink: string | n
       case 'failed':
         return (
           <p>
-            叫醒没成功：{wakeResultPhrase(wake.result)}（{TRIAL_WAKE_METHOD[wake.method]}，
+            通知没成功：{wakeResultPhrase(wake.result)}（{TRIAL_WAKE_METHOD[wake.method]}，
             {NOT_SENT.has(wake.result) ? '开始尝试于' : '开始发送于'}{' '}
             <AbsoluteTime iso={wake.started_at} />
-            ，用时 {durationText(wake.duration_ms)}）。到{rolePage}点“试一次叫醒”可以看到排查提示。
+            ，用时 {durationText(wake.duration_ms)}）。到{rolePage}点“试一次通知”可以看到排查提示。
           </p>
         )
       case 'succeeded': {
         const returned = Date.parse(wake.started_at) + wake.duration_ms
         // 四个时刻按先后排：试单开始、开始发送叫醒、叫醒的结果返回、它来领取（还没领就没有这一项）。
         const order = [
-          { at: Date.parse(trialAt), text: '试单开始' },
-          { at: Date.parse(wake.started_at), text: '开始发送叫醒' },
-          { at: returned, text: '叫醒的结果返回' },
+          { at: Date.parse(trialAt), text: '发出练习任务' },
+          { at: Date.parse(wake.started_at), text: '开始发送通知' },
+          { at: returned, text: '通知的结果返回' },
           ...(wake.claimed_at ? [{ at: Date.parse(wake.claimed_at), text: '它来领取' }] : []),
         ]
           .map((x, i) => ({ ...x, i }))
@@ -1228,7 +1229,7 @@ const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; roleLink: string | n
         return (
           <>
             <p>
-              叫醒成功（{TRIAL_WAKE_METHOD[wake.method]}，开始发送于{' '}
+              通知成功（{TRIAL_WAKE_METHOD[wake.method]}，开始发送于{' '}
               <AbsoluteTime iso={wake.started_at} seconds />
               ，用时 {durationText(wake.duration_ms)}）。
             </p>
@@ -1261,7 +1262,7 @@ const TrialWake: FC<{ wake: TrialWakeView; trialAt: string; roleLink: string | n
   })()
   return (
     <div className="flex flex-col gap-1" data-trial-wake={wake.state}>
-      <p className="font-medium">叫醒情况</p>
+      <p className="font-medium">通知情况</p>
       <div className="text-muted-foreground">{body}</div>
     </div>
   )
@@ -1483,7 +1484,7 @@ export const durationText = (ms: number) =>
 const pickupText = (minutes: number) =>
   `从任务进入待领时起，${minutes} 分钟没人来领，就转给你安排。`
 
-/** 现在的叫醒设置（只读）。命令、存放位置只在这个本人看的页面上出现，密钥值和普通网址的全文从不出现。 */
+/** 现在的叫醒设置（只读）。命令、存放位置只在这个本人看的页面上出现，密钥值和网址的全文从不出现。 */
 const WakeCurrent: FC<{ wake: ShownWake | null }> = ({ wake }) =>
   wake === null ? (
     <p data-wake-current="self">
@@ -1496,16 +1497,7 @@ const WakeCurrent: FC<{ wake: ShownWake | null }> = ({ wake }) =>
           { label: '方式', value: '收通知：有活时 Raindown 调用这个地址' },
           {
             label: '地址',
-            value:
-              'place' in wake ? (
-                <>
-                  <code>{wake.place}</code> 里存的网址
-                </>
-              ) : wake.host === '' ? (
-                '已设置'
-              ) : (
-                `已设置（${wake.host}）`
-              ),
+            value: wake.host === '' ? '已设置' : `已设置（${wake.host}）`,
           },
           {
             label: '密钥',
@@ -1628,9 +1620,9 @@ const resultText = (r: string | null) =>
 /** 最近的叫醒（最新的在上面）。只有方式、结果码、用时和触发它的任务，没有对方的响应。 */
 const WakeRecent: FC<{ recent: WakeRecentRecord[]; now: number }> = ({ recent, now }) =>
   recent.length === 0 ? (
-    <p className={note}>还没有叫醒记录。</p>
+    <p className={note}>还没有通知记录。</p>
   ) : (
-    <Disclosure summary={`最近的叫醒 · ${recent.length} 次`}>
+    <Disclosure summary={`最近的通知 · ${recent.length} 次`}>
       <ul className="flex flex-col gap-2 text-note">
         {[...recent].reverse().map((r) => (
           <li
@@ -1673,9 +1665,10 @@ const WakeTestResultNotice: FC<{ r: Extract<RoleResult, { kind: 'wake_test' }> }
       <Told data-wake-test="ok" data-result="ok">
         <Alert
           variant="done"
-          title={`试了一次叫醒（${method}）：成功，${what}，用时 ${durationText(r.duration_ms)}。`}
+          title={`试了一次通知（${method}）：成功，${what}，用时 ${durationText(r.duration_ms)}。`}
         >
-          这只说明{what}，不说明 bot 已经读到通知、会来领任务。要确认它真的会来，请跑一次试单。
+          这只说明{what}，不说明 bot
+          已经读到通知、会来领任务。要确认它真的会来，请用下面的“试一试”。
         </Alert>
       </Told>
     )
@@ -1686,8 +1679,8 @@ const WakeTestResultNotice: FC<{ r: Extract<RoleResult, { kind: 'wake_test' }> }
         variant="danger"
         title={
           NOT_SENT.has(r.result)
-            ? `试了一次叫醒（${method}）：没有发出${r.result === 'skipped' ? '，已无需通知' : ''}。`
-            : `试了一次叫醒（${method}）：没成功，${wakeResultPhrase(r.result)}，用时 ${durationText(r.duration_ms)}。`
+            ? `试了一次通知（${method}）：没有发出${r.result === 'skipped' ? '，已无需通知' : ''}。`
+            : `试了一次通知（${method}）：没成功，${wakeResultPhrase(r.result)}，用时 ${durationText(r.duration_ms)}。`
         }
       >
         {r.hint}。
@@ -1786,7 +1779,7 @@ const WakeForm: FC<{
     >
       {problems.length > 0 ? (
         <div data-wake-problems="" className="w-full">
-          <Alert variant="danger" title="叫醒方式还没有保存">
+          <Alert variant="danger" title="通知方式还没有保存">
             <ul className={list}>
               {problems.map((p) => (
                 <li key={p}>{p}</li>
@@ -1812,15 +1805,7 @@ const WakeForm: FC<{
         <Field
           id="w-url"
           label="地址"
-          help={
-            <>
-              有的平台给 bot 一条专用网址，谁拿到都能叫醒它。这种网址不要直接填：先在终端运行{' '}
-              <code>raindown secrets set bots/demo</code>（名字换成你的）粘贴保存，这里填{' '}
-              <code>secret://bots/demo</code>，下面的密钥不用选。第一次用密钥库，要先运行{' '}
-              <code>raindown secrets init</code>
-              ，并把生成的恢复钥匙单独保存好，丢了里面的密钥就打不开了。
-            </>
-          }
+          help={savesSecrets ? '保存后只显示主机名，不再显示整条地址。' : undefined}
         >
           <Input
             name="wake_url"
@@ -1833,11 +1818,15 @@ const WakeForm: FC<{
           <RadioGroup
             name="wake_auth_kind"
             legend={
-              urlNow
-                ? '密钥（地址留空时，不选就不变；填了 http 开头的地址，必选一项）'
-                : '密钥（地址以 http 开头时必选一项）'
+              savesSecrets
+                ? urlNow
+                  ? '密钥（地址留空时，不选就不变）'
+                  : '密钥'
+                : urlNow
+                  ? '密钥（地址留空时，不选就不变；填了 http 开头的地址，必选一项）'
+                  : '密钥（地址以 http 开头时必选一项）'
             }
-            defaultValue={form.auth_kind}
+            defaultValue={form.auth_kind || (savesSecrets && !urlNow ? 'none' : '')}
             options={[
               { value: 'none', label: '不带密钥', id: 'w-auth-none' },
               { value: 'secret', label: '带密钥', id: 'w-auth-secret', mark: 'secret' },
@@ -1959,7 +1948,7 @@ const WakeForm: FC<{
           <Input name="pickup_minutes" inputMode="numeric" defaultValue={form.pickup_minutes} />
         </Field>
       </div>
-      {step === null ? <Button>保存叫醒方式</Button> : null}
+      {step === null ? <Button>保存通知方式</Button> : null}
     </form>
   )
 }
@@ -1974,7 +1963,7 @@ const ClearedNotice: FC<{ cleared: { headers: string[]; body: boolean } }> = ({ 
         ...(cleared.body ? ['正文'] : []),
       ].join('和')}没有带过去。`}
     >
-      新地址也要用的话，请打开“修改叫醒方式”里的“请求头和正文”重新填。
+      新地址也要用的话，请打开“修改通知方式”里的“请求头和正文”重新填。
     </Alert>
   </div>
 )
@@ -1985,13 +1974,13 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
   return (
     <Section
       level={3}
-      title={model.step === null ? '叫醒方式' : '现在的设置'}
+      title={model.step === null ? '通知方式' : '现在的设置'}
       id="wake"
       data-section="wake"
     >
       {edited ? (
         <Told data-wake-saved="">
-          <Alert variant="done" title="叫醒方式已保存。">
+          <Alert variant="done" title="通知方式已保存。">
             之后发通知时使用新设置，已在等待的任务不重新计时。
           </Alert>
         </Told>
@@ -2004,7 +1993,7 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
           {wake.address_problem === null ? null : (
             <div data-address-problem={wake.address_problem}>
               <Alert variant="danger" title={`${addressProblemText(wake.address_problem)}。`}>
-                有任务时它可能收不到通知。改好地址或密钥，再试一次叫醒。
+                有任务时它可能收不到通知。改好地址或密钥，再点“试一次通知”。
               </Alert>
             </div>
           )}
@@ -2025,12 +2014,12 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
               className="flex flex-col items-start gap-1.5"
               data-form="wake-test"
             >
-              <Button size="sm">试一次叫醒</Button>
+              <Button size="sm">试一次通知</Button>
               <p className={note}>马上发一次测试通知，不会建任务。</p>
             </form>
           ) : null}
           <WakeRecent recent={wake.recent} now={model.now} />
-          <Disclosure summary="修改叫醒方式" open={model.step !== null || wake.problems.length > 0}>
+          <Disclosure summary="修改通知方式" open={model.step !== null || wake.problems.length > 0}>
             <div className="flex flex-col gap-4">
               <p className="text-body text-muted-foreground">
                 它不在这台电脑上，或者不会自己来查任务，就选“收通知”；会自己来查的，选“自己来”。只有你本人操作时才通知它：把任务指给它（新建、重试或放回），把任务转给它，回答它的提问，退回它的结果单。指给它的任务从这时开始计时，到时间没人领就转给你。角色建的任务，在你本人重试或放回之前不通知，也不会到时转给你。
@@ -2424,7 +2413,7 @@ const showTrials = (model: RoleDetailModel): boolean =>
 /** 没有能用的凭据时，跑试单的位置换成这一条：先去签发。 */
 const NeedCredential: FC<{ id: string }> = ({ id }) => (
   <div data-need-credential="">
-    <Alert variant="waiting" title="还没有能用的凭据，它现在接不了试单。">
+    <Alert variant="waiting" title="还没有能用的凭据，它现在领不了练习任务。">
       请先回
       <TextLink href={roleHref(id, 3)}>第 3 步</TextLink>
       签发一份，并把配置复制到工具里。
@@ -2442,8 +2431,8 @@ const TrialForm: FC<{ model: RoleDetailModel }> = ({ model }) => {
     return (
       <div data-form="trial">
         <AlertDialog
-          trigger="重跑试单"
-          title="重跑试单？"
+          trigger="重跑一次"
+          title="重跑一次？"
           description={`${unreadable ? '最近一轮没有读出来，可能还没做完。重跑会马上结束它' : '这一轮还没做完，重跑会马上结束它'}：做到一半的会作废，它在这一轮里问你的问题也会关闭。之后要把新的一段话发给工具。`}
           action={action}
           fields={{ _once: model.trialOnce }}
@@ -2455,7 +2444,7 @@ const TrialForm: FC<{ model: RoleDetailModel }> = ({ model }) => {
   return (
     <form method="post" action={action} encType="multipart/form-data" data-form="trial">
       <input type="hidden" name="_once" value={model.trialOnce} />
-      <Button variant={variant}>{latest ? '重跑试单' : '跑试单'}</Button>
+      <Button variant={variant}>{latest ? '重跑一次' : '试一试'}</Button>
     </form>
   )
 }
@@ -2483,9 +2472,9 @@ const TrialGuide: FC<{ prompt: string | null; stopped: string | null }> = ({ pro
 const TrialsSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
   const latest = model.trial.latest
   return (
-    <Section level={3} title="试单" data-section="trials">
+    <Section level={3} title="试一试" data-section="trials">
       <p className="text-body text-muted-foreground">
-        试单会建两张任务：一张指给它，一张故意不让它看。看它能不能领取、查看、被拒绝、交结果；领取和交结果要用同一份凭据。只有实测通过的能力，才会写“实测通过”。
+        发一张练习任务，看它能不能领到、看到、交回，不会碰你的真实任务。
       </p>
       {hasCredential(model) || model.problems.length > 0 ? null : <NeedCredential id={model.id} />}
       {latest ? (
@@ -2494,13 +2483,13 @@ const TrialsSection: FC<{ model: RoleDetailModel }> = ({ model }) => {
           <TrialResult trial={latest} now={model.now} />
           <p className="text-body">
             <TextLink href={trialHref(model.id, latest.run_id, model.step)}>
-              {trialEnded(latest) ? '单独打开这一轮的结果页' : '打开试单页，查看进度'}
+              {trialEnded(latest) ? '单独打开这一轮的结果页' : '打开结果页，查看进度'}
             </TextLink>
           </p>
         </>
       ) : (
         <p className={note}>
-          {model.trial.unreadable ? '最近一次试单没有读出来，请刷新再试。' : '还没跑过试单。'}
+          {model.trial.unreadable ? '最近一次的结果没有读出来，请刷新再试。' : '还没试过。'}
         </p>
       )}
       <TrialForm model={model} />
@@ -2561,9 +2550,9 @@ const Notices: FC<{ model: RoleDetailModel }> = ({ model }) => (
     {model.error && !model.revokeRetry && (model.wake?.problems.length ?? 0) > 0 ? (
       // 叫醒表单被拒：页顶只说去哪儿看，具体的红字在"叫醒方式"里。
       <div data-error-code={model.error.code}>
-        <Alert variant="danger" title="叫醒方式有一项没填对，还没有保存。">
+        <Alert variant="danger" title="通知方式有一项没填对，还没有保存。">
           请到
-          <TextLink href="#wake">“叫醒方式”</TextLink>
+          <TextLink href="#wake">“通知方式”</TextLink>
           看红字提示。
         </Alert>
       </div>
@@ -2646,10 +2635,10 @@ const Notices: FC<{ model: RoleDetailModel }> = ({ model }) => (
     ) : null}
     {model.result?.kind === 'edited' && model.step === 5 ? (
       <Told data-wake-saved="">
-        <Alert variant="done" title="叫醒方式已保存。">
+        <Alert variant="done" title="通知方式已保存。">
           想先确认它收得到通知，可以回
           <TextLink href={roleHref(model.id, 4)}>上一步</TextLink>
-          点“试一次叫醒”。
+          点“试一次通知”。
         </Alert>
       </Told>
     ) : model.result?.kind === 'edited' ? (
@@ -2727,10 +2716,10 @@ const WizardStepPage: FC<{ model: RoleDetailModel; step: WizardStep }> = ({ mode
             <StepNav back={at(3)}>
               {model.wake ? (
                 <Button variant="primary" form={WAKE_FORM}>
-                  下一步：跑试单
+                  下一步：试一试
                 </Button>
               ) : (
-                next('下一步：跑试单')
+                next('下一步：试一试')
               )}
             </StepNav>
           </>
@@ -2898,7 +2887,7 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
               <AlertDialog
                 trigger="删除这个角色"
                 title="删除这个角色？"
-                description="删除后不能恢复，它的全部凭据会立刻失效，没做完的试单也会结束。它手里的任务不会丢，删除后会列出来请你安排。"
+                description="删除后不能恢复，它的全部凭据会立刻失效，没做完的练习任务也会结束。它手里的任务不会丢，删除后会列出来请你安排。"
                 action={actionHref(model.id, '/remove', null)}
                 confirm="确认删除这个角色"
               />
@@ -2938,7 +2927,7 @@ export const RemovedPage: FC<{
                 {revoked.length > 0
                   ? `它的 ${revoked.length} 份凭据都已失效。`
                   : '它没有有效的凭据。'}
-                它没做完的试单已经结束。
+                它没做完的练习任务已经结束。
               </p>
             )
           }
@@ -3051,12 +3040,12 @@ export const TrialPage: FC<{
   const home = roleFound ? roleHref(id) : '/ui/roles'
   const homeText = roleFound ? '回到角色页' : '回到 bot 和角色'
   const refresh = trialHref(id, trial.run_id, step)
-  const title = `${name ?? id}的试单`
+  const title = `“${name ?? id}”试一试的结果`
   const back = ended || mustRerun
   return (
     <SitePage
       current="roles"
-      title="试单"
+      title="试一试"
       crumbs={[
         sectionCrumb('roles'),
         ...(roleFound ? [{ label: name ?? id, href: roleHref(id) }] : []),

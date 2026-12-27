@@ -1047,8 +1047,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     })
   /** 试单不能用作父任务（D13）：在父任务看得到、同项目之后才判断，看不到的仍是 parent_not_found。 */
   const trialParent = () =>
-    fail('usage', 'invalid_arguments', '试单不能用作父任务，请选择普通任务', [
-      { field: 'parent', code: 'invalid_field', message: '试单不能用作父任务，请选择普通任务' },
+    fail('usage', 'invalid_arguments', '练习任务不能用作父任务，请选择普通任务', [
+      { field: 'parent', code: 'invalid_field', message: '练习任务不能用作父任务，请选择普通任务' },
     ])
   const parentMismatch = (parent: string, parentWs: string, ws: string) =>
     fail(
@@ -1557,7 +1557,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         return fail(
           'failure',
           'not_claimant',
-          `领取 ${claim.claim_id} 不是用这份凭据领的；试单要用领取时的那份凭据交`,
+          `领取 ${claim.claim_id} 不是用这份凭据领的；练习任务要用领取时的那份凭据交`,
         )
       }
       // 结束了的领取（签收完成与审查交了就结束除外）在查找提交之前拒绝；换手、到期后还来写的记次数（D11）。
@@ -1934,7 +1934,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (!task) return notFound(id)
         const notHandoffable = (why: string) =>
           fail('failure', 'not_handoffable', `任务 ${id} ${why}，不能换手`, { status: task.status })
-        if (isTrial(task)) return notHandoffable('是试单（要再试请重跑试单）')
+        if (isTrial(task)) return notHandoffable('是练习任务（要再试请重跑一次）')
         // 陈旧请求（D11）先于状态、动作与目标的判断：所见最近领取编号、等验收时所见待验收结果单编号
         // 都要与此刻一致；不在等验收时不许带结果单编号。编号一致但动作做不了的才是 not_handoffable。
         const claims = ledger.taskClaims(id)

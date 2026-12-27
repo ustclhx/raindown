@@ -134,7 +134,7 @@ export function closeRoleTrials(
     const written = ledger.appendMany(drafts, { actor: 'hub', actors: drafts.map(() => 'hub') })
     return written.ok ? ok({ closed: tasks }) : written
   } catch {
-    return fail('failure', 'internal_error', '没能结束角色的试单，请重试删除')
+    return fail('failure', 'internal_error', '没能结束角色的练习任务，请重试删除')
   }
 }
 
@@ -151,7 +151,7 @@ function recordObservation(
   try {
     write()
   } catch {
-    logger?.warn('试单观察没能记下（账本写入出错），这次读取照常返回', { task_id: taskId })
+    logger?.warn('练习任务的观察没能记下（账本写入出错），这次读取照常返回', { task_id: taskId })
   }
 }
 
@@ -237,7 +237,7 @@ export function observeDecoyRead(
 }
 
 const trialNotFound = (roleId: string, runId: string) =>
-  fail('failure', 'not_found', `角色 ${redactSecrets(roleId)} 没有试单 ${redactSecrets(runId)}`)
+  fail('failure', 'not_found', `角色 ${redactSecrets(roleId)} 没有这一轮试一试 ${redactSecrets(runId)}`)
 
 /** 试单结果（D13）：四步各自是否通过及时间、所用凭据、服务用时，只点亮实测通过的能力。叫醒情况由 `show` 另算。 */
 export function trialView(
@@ -368,7 +368,7 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
         if (!decoyId.ok) return decoyId
         let runId = newRunId()
         for (let i = 0; ledger.trialRun(runId).main !== null; i++) {
-          if (i >= 5) return fail('failure', 'internal_error', '无法生成不重复的试单编号')
+          if (i >= 5) return fail('failure', 'internal_error', '无法生成不重复的编号，请再试一次')
           runId = newRunId()
         }
         const old = supersedeDrafts(ledger, role.id)
@@ -455,7 +455,7 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
 
     async show(roleId, runId) {
       if (!trialRunId.safeParse(runId).success) {
-        return fail('usage', 'invalid_arguments', '试单编号应为 tr- 加 12 位十六进制')
+        return fail('usage', 'invalid_arguments', '试一试的编号应为 tr- 加 12 位十六进制')
       }
       const before = ledger.trialRun(runId).main
       if (before?.contract.assignee !== roleId) {

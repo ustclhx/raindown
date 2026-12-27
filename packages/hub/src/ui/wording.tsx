@@ -6,8 +6,8 @@ import type { FC } from 'react'
  */
 const REPLACEMENTS: readonly [string | RegExp, string][] = [
   [
-    /先在网页的角色页点“跑试单”，或运行 `raindown role trial start [^`]+`，/g,
-    '先在角色页的“试单”一节（接入向导里是第 5 步）点“跑试单”，',
+    /先在网页的角色页点“试一试”，或运行 `raindown role trial start [^`]+`，/g,
+    '先在角色页的“试一试”一节（手动填写时是第 5 步）点“试一试”，',
   ],
   ['看 `--tool generic` 的通用说明', '请把上面“接哪个工具”切换到“其他”'],
   [/`raindown role credential issue [^`]+` 写出的凭据文件/g, '上面签发后保存的凭据文件'],

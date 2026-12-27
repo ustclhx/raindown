@@ -582,7 +582,7 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 }
 ```
 
-先试一单：在放有 `.mcp.json` 的项目里运行，只额外放行 Raindown 的工具：
+先试一试：在放有 `.mcp.json` 的项目里运行，只额外放行 Raindown 的工具：
 
 ```sh
 claude -p --mcp-config .mcp.json --strict-mcp-config \
@@ -598,7 +598,7 @@ claude -p --mcp-config .mcp.json --strict-mcp-config \
   -- '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
 ```
 
-- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一试”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
 - “平时干活”多放行 `Read(./**)` 和 `Edit(./**)`，可以读、改和新建当前文件夹里的文件。两条命令都保留你已有的权限设置，默认允许的查看操作也能用。这里没有额外放行运行命令。要跑测试，先确认项目的测试脚本可信，再在 `--allowedTools` 的引号末尾加 `,Bash(npm test)`。脚本可能改动项目外的文件。不要只写 `Bash`，那会放行全部命令。
 - `.mcp.json` 里写着这台电脑上的路径和凭据文件的位置，不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.mcp.json`。这个文件以前提交过的话，加了这一行也不起作用，提交时请自己留意。
 - 两条命令都带 `-p`，只跑这一次提示词。项目还没被信任时，它们不会弹出信任提示，也不会把项目记成已信任。此时 Claude Code 会忽略 `.claude/settings.json` 里的放行，请保留命令里的 `--allowedTools`。
@@ -614,7 +614,7 @@ claude -p --mcp-config .mcp.json --strict-mcp-config \
 
 <!-- generated:role-config:codex -->
 
-先试一单：配置全写在命令里，跳过个人配置文件：
+先试一试：配置全写在命令里，跳过个人配置文件：
 
 ```sh
 codex exec --ephemeral --ignore-user-config \
@@ -661,7 +661,7 @@ tools.kb_search.approval_mode = "approve"
 tools.kb_get.approval_mode = "approve"
 ```
 
-- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一试”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
 - 试单默认只能读文件，也能运行只读命令。“平时干活”多了 `--sandbox workspace-write`，能改当前文件夹和系统临时文件夹里的普通文件，也能运行命令，默认不能联网。Git 的 `.git` 目录通常只读，暂存或提交可能失败。遇到这种情况，请检查改动后自己提交。
 - `.codex/config.toml` 里写着这台电脑上的路径和凭据文件的位置，不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.codex/config.toml`。这个文件以前提交过的话，加了这一行也不起作用，提交时请自己留意。
 - 两条命令都不需要配置文件。平时直接打开 Codex 用，才把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。
@@ -710,7 +710,7 @@ tools.kb_get.approval_mode = "approve"
 
 ### 网络方式可粘贴的配置
 
-下面四段由 `raindown role config <角色标识> --tool claude|codex|agy|generic --network --credential-file <凭据文件>` 生成：工具经中枢的网络入口连接，命令会填好这台电脑上的入口地址和这个角色实际会列出的工具。网络入口只在这台电脑上监听；bot 在别的电脑上时，按 [private-network.md](private-network.md) 只在你自己的私有网络里转发 `/v1/mcp`，不要发布到公网。实测范围见上文"网络方式（Streamable HTTP）"。这里用占位符，按没开额外能力的角色（六个工具）生成。以下示例里没有真实凭据。Claude Code、Codex 的“先试一单”和“平时干活”命令以及通用自检在运行时才从文件里读凭据。Antigravity 的工作区示例里只有占位符，填入真值之后那个文件里就有凭据了，不要提交它。
+下面四段由 `raindown role config <角色标识> --tool claude|codex|agy|generic --network --credential-file <凭据文件>` 生成：工具经中枢的网络入口连接，命令会填好这台电脑上的入口地址和这个角色实际会列出的工具。网络入口只在这台电脑上监听；bot 在别的电脑上时，按 [private-network.md](private-network.md) 只在你自己的私有网络里转发 `/v1/mcp`，不要发布到公网。实测范围见上文"网络方式（Streamable HTTP）"。这里用占位符，按没开额外能力的角色（六个工具）生成。以下示例里没有真实凭据。Claude Code、Codex 的“先试一试”和“平时干活”命令以及通用自检在运行时才从文件里读凭据。Antigravity 的工作区示例里只有占位符，填入真值之后那个文件里就有凭据了，不要提交它。
 
 **Claude Code**
 
@@ -749,7 +749,7 @@ tools.kb_get.approval_mode = "approve"
 }
 ```
 
-先试一单：在放有 `.mcp.json` 的项目里运行，先从凭据文件读出凭据，只额外放行 Raindown 的工具：
+先试一试：在放有 `.mcp.json` 的项目里运行，先从凭据文件读出凭据，只额外放行 Raindown 的工具：
 
 ```sh
 (
@@ -783,7 +783,7 @@ tools.kb_get.approval_mode = "approve"
 )
 ```
 
-- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一试”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
 - “平时干活”多放行 `Read(./**)` 和 `Edit(./**)`，可以读、改和新建当前文件夹里的文件。两条命令都保留你已有的权限设置，默认允许的查看操作也能用。这里没有额外放行运行命令。要跑测试，先确认项目的测试脚本可信，再在 `--allowedTools` 的引号末尾加 `,Bash(npm test)`。脚本可能改动项目外的文件。不要只写 `Bash`，那会放行全部命令。
 - `.mcp.json` 里写的是这台电脑上的入口地址，别人拿去用不了，建议不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.mcp.json`。
 - `.mcp.json` 里的 `${RAINDOWN_ROLE_TOKEN}` 由 Claude Code 在启动时换成环境变量的值，文件里没有凭据。
@@ -801,7 +801,7 @@ tools.kb_get.approval_mode = "approve"
 
 <!-- generated:role-config-network:codex -->
 
-先试一单：先从凭据文件读出凭据，配置全写在命令里，跳过个人配置文件：
+先试一试：先从凭据文件读出凭据，配置全写在命令里，跳过个人配置文件：
 
 ```sh
 (
@@ -863,7 +863,7 @@ tools.kb_search.approval_mode = "approve"
 tools.kb_get.approval_mode = "approve"
 ```
 
-- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
+- 先在网页的角色页点“跑试单”，或运行 `raindown role trial start <角色标识>`，再用“先试一试”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
 - 试单默认只能读文件，也能运行只读命令。“平时干活”多了 `--sandbox workspace-write`，能改当前文件夹和系统临时文件夹里的普通文件，也能运行命令，默认不能联网。Git 的 `.git` 目录通常只读，暂存或提交可能失败。遇到这种情况，请检查改动后自己提交。
 - `.codex/config.toml` 里写的是这台电脑上的入口地址，别人拿去用不了，建议不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.codex/config.toml`。
 - Codex 连接时从环境变量 `RAINDOWN_ROLE_TOKEN` 取凭据。用片段时，也要像上面两条命令开头那样先从凭据文件读出凭据，再在同一个窗口里启动 Codex。
@@ -974,7 +974,7 @@ bot 不在这台电脑上时：
   - 工具调用失败（例如凭据文件不存在、令牌不对）：直连时 MCP 以 `isError` 返回 `token_file_missing`、`unauthorized` 这样的原因；本轮在三家里看到的工具调用失败也都是原文转给模型。
   - 服务起不来（例如命令路径不对）：Claude Code 只告诉模型"连接失败"，Codex 里这个服务的工具数是 0 且没有任何提示，Antigravity 会在调用时把原因转给模型。所以向导要自己提供一个接入后的检查步骤，不能指望使用者从模型那里看到原因。
 - **按角色发凭据**：角色会话（`raindown mcp --role`）明确绑定一份凭据，凭据缺失或读不到时每次调用都返回 `credential_missing`，**不退回使用者令牌**。2026-12-20 在 Claude Code 和 Codex 里实测：数据目录里留着有效的本人令牌，去掉凭据变量后调用全部被拒，中枢没有收到请求（见"接成角色的实测"）。上面"直接对话的对照"里"不设任何凭据变量也能调通"是 2026-12-19 未绑定会话的行为。
-- 网络方式下三家都在请求头里带令牌，写法各不相同；生成的写法见"网络方式可粘贴的配置"，2026-12-22 的实测见"网络方式（Streamable HTTP）"一节（Antigravity 只测了 ACP 写法）。网络方式每次请求都带凭据：Claude Code、Codex 的“先试一单”和“平时干活”两条命令启动时把凭据文件的内容读进 `RAINDOWN_ROLE_TOKEN` 交给工具（Raindown 自己不读这个变量）；Antigravity 的配置只给占位符，要按它自己的说明填；其他工具也按各自的说明配置。把凭据填进配置文件后，那个文件里就有明文，不要提交。撤销后网络入口直接回 401。
+- 网络方式下三家都在请求头里带令牌，写法各不相同；生成的写法见"网络方式可粘贴的配置"，2026-12-22 的实测见"网络方式（Streamable HTTP）"一节（Antigravity 只测了 ACP 写法）。网络方式每次请求都带凭据：Claude Code、Codex 的“先试一试”和“平时干活”两条命令启动时把凭据文件的内容读进 `RAINDOWN_ROLE_TOKEN` 交给工具（Raindown 自己不读这个变量）；Antigravity 的配置只给占位符，要按它自己的说明填；其他工具也按各自的说明配置。把凭据填进配置文件后，那个文件里就有明文，不要提交。撤销后网络入口直接回 401。
 
 ## 第一轮测试越过全局配置边界
 

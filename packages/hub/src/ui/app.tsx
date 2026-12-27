@@ -100,7 +100,7 @@ export interface UiAppDeps {
    */
   roles?: Pick<
     RolePagesDeps,
-    'principals' | 'trials' | 'ledger' | 'wakeTest' | 'wakeSecrets' | 'saveSecret'
+    'principals' | 'trials' | 'ledger' | 'wakeTest' | 'wakeSecrets' | 'saveSecret' | 'secret'
   >
   /**
    * 项目列表、项目页、数据源页（add-observations-and-triage 第 9A 节）：与接口共用同一个数据源服务、采样文件、

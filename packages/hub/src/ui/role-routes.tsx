@@ -10,7 +10,9 @@ import {
   DEFAULT_AGENT_SERVICE,
   type EditRoleRequest,
   hideSecrets,
+  isNumericLoopbackHost,
   isTerminalStatus,
+  isWakeSecretUrl,
   jsonBytes,
   LOCAL_COMMAND_ARGS_MAX,
   listDeliverables,
@@ -28,6 +30,7 @@ import {
   PICKUP_MINUTES_MIN,
   PRINCIPAL_WORKSPACES_MAX,
   type Principal,
+  parseWakeUrl,
   policyVersion,
   READS_EXTERNAL_ACT_MESSAGE,
   type RegisteredSecrets,
@@ -162,6 +165,8 @@ export interface RolePagesDeps {
    * 不提供时只收 secret:// 开头的位置。
    */
   saveSecret?: (path: string, value: string) => Promise<Result<unknown>>
+  /** 密钥库里这个位置现在的值，只用来取通知地址的主机名；不提供或取不到时只写“已设置”。 */
+  secret?: (path: string) => string | null | undefined
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
@@ -254,7 +259,11 @@ const wakeWords = (text: string) =>
 
 /** 编辑函数（applyWakeEdit）的用法错误写的是命令行选项；网页只会因为没选鉴权走到这里。 */
 const WAKE_USAGE_TEXT =
-  '网址本身就能叫醒 bot 时，先把它存进密钥库，地址只填 secret:// 开头的位置，不用选密钥。普通地址请选要不要带密钥：不带密钥，或者带密钥并填 secret:// 开头的存放位置。'
+  '网址本身就能通知到 bot 时，先把它存进密钥库，地址只填 secret:// 开头的位置，不用选密钥。普通地址请选要不要带密钥：不带密钥，或者带密钥并填 secret:// 开头的存放位置。'
+
+/** 存进密钥库的地址，发送时只认 https 或本机数字地址。 */
+const STORED_URL_TEXT =
+  '地址要以 https:// 开头；接收的程序就在这台电脑上时，可以用 http://127.0.0.1 开头的地址。'
 
 /** 规则问题的路径（`automation.0.when.source`）→ 页面上的哪一项。 */
 const RULE_ITEM_TEXT = new Map([
@@ -313,9 +322,14 @@ export function mountRolePages(
   }
 
   /**
-   * 叫醒方式给页面看的样子：普通网址本身可能就能叫醒 bot，路径和参数不进页面，只给域名；
-   * 存在密钥库里的写存放位置。"secret://<路径>" 整串会被疑似密钥的规则当成赋值换掉，所以按路径单独过一遍。
+   * 叫醒方式给页面看的样子：网址本身可能就能叫醒 bot，路径和参数不进页面，只给域名，存在密钥库里的也一样。
+   * "secret://<路径>" 整串会被疑似密钥的规则当成赋值换掉，所以按路径单独过一遍。
    */
+  const urlHost = (url: string): string => {
+    const path = wakeSecretPath(url)
+    const value = path === null ? url : (deps.secret?.(path) ?? '')
+    return URL.canParse(value) ? hide(new URL(value).hostname) : ''
+  }
   const shownWake = (wake: ShowRoleWake): ShownWake | null => {
     if (wake === null) return null
     if (!('url' in wake)) return hideAll(wake)
@@ -330,9 +344,7 @@ export function mountRolePages(
       })),
       body,
       body_masked: body !== null && body !== wake.body,
-      ...(wakeSecretPath(wake.url) === null
-        ? { host: URL.canParse(wake.url) ? hide(new URL(wake.url).hostname) : '' }
-        : { place: shownSecretRef(wake.url) }),
+      host: urlHost(wake.url),
       authorization: wake.authorization === undefined ? null : shownSecretRef(wake.authorization),
       pickup_minutes: wake.pickup_minutes,
     }
@@ -877,14 +889,14 @@ export function mountRolePages(
     reason: Exclude<TrialContinuation, { continuable: true }>['reason'],
     place: 'role' | 'trial',
   ): string | null => {
-    const rerun = place === 'role' ? '点下面的“重跑试单”' : '回到角色页点“重跑试单”'
+    const rerun = place === 'role' ? '点下面的“重跑一次”' : '回到角色页点“重跑一次”'
     switch (reason) {
       case 'finished':
         return null
       case 'credential_revoked':
-        return `这一轮领取时用的那份凭据已经撤销，这一轮接不下去了（试单要同一份凭据走完全程）。请给工具配好一份有效的凭据，再${rerun}开新的一轮。`
+        return `这一轮领取时用的那份凭据已经撤销，这一轮接不下去了（从头到尾要用同一份凭据）。请给工具配好一份有效的凭据，再${rerun}开新的一轮。`
       case 'workspace_removed':
-        return `这一轮试单所在的项目已经不在它的范围里，暂时接不下去。请先在角色页“能进哪些项目”里把它重新勾上，再刷新查看能否继续；不打算恢复的话，${rerun}开新的一轮。`
+        return `这一轮练习任务所在的项目已经不在它的范围里，暂时接不下去。请先在角色页“能进哪些项目”里把它重新勾上，再刷新查看能否继续；不打算恢复的话，${rerun}开新的一轮。`
       case 'role_unavailable':
         return '角色文件现在有问题（读不出来，或类别和已签发的凭据对不上），暂时接不下去。请先修好角色文件，再刷新查看能否继续。'
     }
@@ -1238,14 +1250,22 @@ export function mountRolePages(
         // 页面不带出原来的地址：留空就是不变，密钥也没选时一起不变。
         const kept = typed === '' && now && 'url' in now ? now : null
         if (typed === '' && kept === null) return { ok: false, problem: '请填要调用的地址。' }
+        // 存进密钥库以后，保存角色时看不到网址本身，写法要在这里先查（发送时同一套要求）。
+        if (deps.saveSecret && typed !== '' && !isWakeSecretUrl(typed)) {
+          const parsed = parseWakeUrl(typed)
+          if (!parsed.ok) return { ok: false, problem: `地址：${wakeWords(parsed.message)}` }
+          if (parsed.url.protocol !== 'https:' && !isNumericLoopbackHost(parsed.url))
+            return { ok: false, problem: STORED_URL_TEXT }
+        }
         const secrets: { path: string; value: string }[] = []
         /** 填的是密钥本身就存到一个新位置；已经是位置的、没填的原样交给编辑函数。 */
         const stored = (value: string): string => {
-          if (!deps.saveSecret || value === '' || /^secret:/i.test(value)) return value
+          if (!deps.saveSecret || value === '' || isWakeSecretUrl(value)) return value
           const path = `bots/${id}/wake-${randomBytes(4).toString('hex')}`
           secrets.push({ path, value })
           return `secret://${path}`
         }
+        const url = kept?.url ?? stored(typed)
         const auth =
           w.auth_kind === 'none'
             ? { wake_no_auth: true }
@@ -1290,7 +1310,7 @@ export function mountRolePages(
           secrets,
           dropped,
           input: {
-            wake_url: kept?.url ?? typed,
+            wake_url: url,
             ...auth,
             ...(w.headers === null
               ? kept?.headers
@@ -1461,7 +1481,7 @@ export function mountRolePages(
         detail(c, id, 422, {
           error: {
             code: 'invalid_role',
-            message: '叫醒方式有一项没填对，还没有保存。',
+            message: '通知方式有一项没填对，还没有保存。',
             problems: [],
           },
           ...(wakeOnly ? {} : { values }),
@@ -1502,7 +1522,7 @@ export function mountRolePages(
         return detail(c, id, 422, {
           error:
             wakeProblems.length > 0 && r.error.code !== 'invalid_role'
-              ? { code: r.error.code, message: '叫醒方式有一项没填对，还没有保存。', problems: [] }
+              ? { code: r.error.code, message: '通知方式有一项没填对，还没有保存。', problems: [] }
               : pageError(r.error),
           ...(wakeOnly ? {} : { values, problems: fieldProblems(r.error) }),
           wakeForm: safeWakeForm(wakeForm),
@@ -1557,7 +1577,7 @@ export function mountRolePages(
       fail(
         409,
         'wake_not_configured',
-        '这个角色现在是“自己来”，还没有收通知的设置，所以没有试。请先在“叫醒方式”里选“收通知：调用一个地址”或“收通知：在这台电脑上运行一条命令”并保存，再试一次。',
+        '这个角色现在是“自己来”，还没有收通知的设置，所以没有试。请先在“通知方式”里选“收通知：调用一个地址”或“收通知：在这台电脑上运行一条命令”并保存，再试一次。',
       )
     if (read.state === 'invalid') {
       return fail(
@@ -1579,7 +1599,7 @@ export function mountRolePages(
       return fail(
         409,
         'wake_busy',
-        '正在通知这个角色（有活时的通知，或者上一次“试一次叫醒”还没结束），这次没有再发。请等一会儿再点“试一次叫醒”。',
+        '正在通知这个角色（有活时的通知，或者上一次“试一次通知”还没结束），这次没有再发。请等一会儿再点“试一次通知”。',
       )
     }
     if (outcome.status === 'not_configured') return notConfigured()
@@ -1587,7 +1607,7 @@ export function mountRolePages(
       return fail(
         503,
         'hub_busy',
-        'Raindown 正在停止，没能确认这次“试一次叫醒”的结果：对方可能已经收到，也可能没收到。请到接收通知的一方，或者你登记的那条命令那边确认。',
+        'Raindown 正在停止，没能确认这次“试一次通知”的结果：对方可能已经收到，也可能没收到。请到接收通知的一方，或者你登记的那条命令那边确认。',
       )
     }
     const ticket = keep({
@@ -1825,7 +1845,7 @@ export function mountRolePages(
     if (!once || once.role !== id) {
       return refuse(
         'form_expired',
-        '这张试单表单已经过期，这次没有开新的一轮。请先看最近一次试单，再决定要不要重跑。',
+        '这一页已经过期，这次没有开新的一轮。请先看最近一次的结果，再决定要不要重跑。',
       )
     }
     if (once.started === null) {
@@ -1835,7 +1855,7 @@ export function mountRolePages(
         if (!shown.ok || !trialEnded(shown.data)) {
           return refuse(
             'form_expired',
-            '打开页面之后，又开了一轮试单，还没做完，所以这次没有重跑。请先看最近一次试单，再决定要不要重跑。',
+            '打开页面之后，又开了一轮试一试，还没做完，所以这次没有重跑。请先看最近一次的结果，再决定要不要重跑。',
           )
         }
       }
@@ -1864,9 +1884,9 @@ export function mountRolePages(
     const run = c.req.param('run') ?? ''
     const shown = await deps.trials.show(id, run)
     if (!shown.ok) {
-      return messagePage(c, 404, '找不到这一轮试单', {
+      return messagePage(c, 404, '找不到这一轮试一试', {
         code: 'not_found',
-        message: '试单编号可能有误，或者它不属于这个角色。请回到角色页重新打开。',
+        message: '编号可能有误，或者它不属于这个角色。请回到角色页重新打开。',
         problems: [],
       })
     }

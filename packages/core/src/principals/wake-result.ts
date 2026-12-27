@@ -126,7 +126,7 @@ export function wakeTestHint(
   if (result === 'timeout') {
     return method === 'url'
       ? '地址 10 秒内没有回应：请确认接收的一方能很快回应（收到就回，再在后台干活）'
-      : '命令 30 秒内没有结束，已被中枢结束：叫醒命令应当很快返回，请把耗时的工作放到后台'
+      : '命令 30 秒内没有结束，已被中枢结束：这条命令应当很快返回，请把耗时的工作放到后台'
   }
   if (result === 'spawn_failed') {
     return '命令起不来：请确认程序的路径存在、可以执行'
@@ -149,7 +149,7 @@ export function wakeTestHint(
   if (signal) {
     return `命令被信号 ${signal[1]} 结束：请在本机终端直接运行这条命令，看它为什么被结束`
   }
-  return '这次叫醒没有成功'
+  return '这次通知没有成功'
 }
 
 /**

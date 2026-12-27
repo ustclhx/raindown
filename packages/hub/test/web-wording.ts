@@ -12,6 +12,12 @@
 
 const PROJECT_REF = /\bws\/[a-z0-9]/
 
+/** 通知和试一试只用这一种叫法；页面与源码两道检查共用这两句。 */
+export const NOTICE_WORDS = {
+  叫醒: '写成“通知”：通知方式、试一次通知、最近的通知',
+  试单: '这件事写成“试一试”（再做一轮写“重跑一次”），发给 bot 的那张任务写成“练习任务”',
+} as const
+
 /** 禁用的写法 → 网页上该怎么写。报错原样给出这句，照着改即可。 */
 export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
   [PROJECT_REF, '项目写名称：用 ui/project-names.ts 的 ProjectNames（of、list、inText）'],
@@ -19,7 +25,10 @@ export const FORBIDDEN_WEB_WORDS: readonly [RegExp, string][] = [
   [/密钥引用/, '写成“密钥位置”或“密钥存放的位置”'],
   [/监听/, '写成“启动好”或“只能从这台电脑访问”'],
   [/入队/, '写成“进入待领”'],
-  [/试发/, '写成“试一次叫醒”'],
+  [/试发/, '写成“试一次通知”'],
+  // 同一件事一个叫法（add-bot-connect 6）：源码里的字由 `notice-wording.test.ts` 检查。
+  [/叫醒/, NOTICE_WORDS.叫醒],
+  [/试单/, NOTICE_WORDS.试单],
   [/中枢/, '写成“Raindown”；core 的说明文字用 webWording／WebText 换掉'],
   [/绝对路径/, '写成“以 / 开头的完整路径”'],
   [/取证/, '写成“自动检查”（看板小标写“自动检查没通过”）'],

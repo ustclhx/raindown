@@ -136,7 +136,7 @@ credential_file=$(ls -t "${RAINDOWN_HOME:-$HOME/raindown-home}"/state/credential
 raindown role config shop-helper --tool claude --credential-file "$credential_file"
 ```
 
-两种方式都会给出两条命令：“先试一单”和“平时干活”，留着后面用。Raindown 不会替你改任何文件，所以还差一步：
+两种方式都会给出两条命令：“先试一试”和“平时干活”，留着后面用。Raindown 不会替你改任何文件，所以还差一步：
 
 - **Codex**：不用放文件，直接到第 8 步。
 - **Claude Code**：先在项目文件夹里运行下面这条，让 git 不要提交这个文件；再把给出的第一段内容存成项目文件夹里的 `.mcp.json`。
@@ -159,7 +159,7 @@ raindown role config shop-helper --tool claude --credential-file "$credential_fi
 raindown role trial start shop-helper
 ```
 
-然后在项目文件夹里，原样运行第 7 步给出的**“先试一单”**命令。
+然后在项目文件夹里，原样运行第 7 步给出的**“先试一试”**命令。
 
 - **做完会看到**：角色页的试单结果里四步都通过。用命令行的，运行上一条命令最后一行给出的查看命令。
 - **不对时**：工具说看不到 Raindown 的工具，先看服务是否在运行（第 4 步）；用 Claude Code 的，再看 `.mcp.json` 在不在你运行命令的文件夹里。改好后从本步开头重来。

@@ -10,13 +10,15 @@ export interface CopyBlockProps extends DataAttributes {
   title?: ReactNode
   /** 按钮上的字，写清复制什么，如"复制命令"。 */
   copy: string
+  /** 复制就是这一页要做的事：用主按钮。一页最多一个。 */
+  primary?: boolean
 }
 
 /**
  * 要原样复制的一段文字，下面带复制按钮。没有脚本时没有按钮，点一下文字就全部选中，自己复制。
  * 按钮从页面上取字，这段文字不会另存一份。
  */
-export function CopyBlock({ children, title, copy, ...data }: CopyBlockProps) {
+export function CopyBlock({ children, title, copy, primary = false, ...data }: CopyBlockProps) {
   return (
     <div data-slot="copy-block" className="flex min-w-0 flex-col gap-2">
       {title ? <p className="text-body font-medium text-foreground">{title}</p> : null}
@@ -28,7 +30,7 @@ export function CopyBlock({ children, title, copy, ...data }: CopyBlockProps) {
       >
         {children}
       </pre>
-      <Island name="copy" props={{ label: copy }} native="hidden">
+      <Island name="copy" props={{ label: copy, primary }} native="hidden">
         {null}
       </Island>
     </div>

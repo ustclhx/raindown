@@ -106,7 +106,7 @@ export const ConnectPage: FC<{
       <PendingRequests items={pending} now={now} />
       <div className="flex flex-col items-start gap-4 text-body">
         <p>生成一段话发给你的 bot，它会照着申请接入，等你批准。</p>
-        <CreateForm label="生成一段话" primary={pending.length === 0} />
+        <CreateForm label="生成一段话" primary />
         <ul className={cn(list, 'text-muted-foreground')}>
           <li>一段话只能接一个 bot，30 分钟内有效。</li>
           <li>你批准之前，它什么都看不到。</li>
@@ -222,7 +222,7 @@ const Trying: FC<{
           <p className="text-body text-muted-foreground">
             {ended
               ? '标着“没通过”的步骤它没做成。点“重跑一次”，再把新出现的话发给它。'
-              : `“${role.name}”正在做一张测试任务，四步都通过才算接好。不会动你真正的任务。`}
+              : `“${role.name}”正在做一张练习任务，四步都通过才算接好。不会动你真正的任务。`}
           </p>
         }
       />
@@ -272,7 +272,7 @@ export const AddressPage: FC<{ model: AddressModel }> = ({ model }) => {
                 </p>
               }
             />
-            <CopyBlock copy="复制这段话" data-connect-message="">
+            <CopyBlock primary copy="复制这段话" data-connect-message="">
               {stage.message}
             </CopyBlock>
             <p className="text-body">

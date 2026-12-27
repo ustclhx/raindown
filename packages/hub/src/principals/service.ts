@@ -383,7 +383,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
           return fail(
             closed.error.kind,
             closed.error.code,
-            `角色 ${id} 没有删除：它的凭据已经全部撤销，但没能结束它还没结束的试单；角色文件还在，请重试删除${leftNotice(left)}`,
+            `角色 ${id} 没有删除：它的凭据已经全部撤销，但没能结束它还没做完的练习任务；角色文件还在，请重试删除${leftNotice(left)}`,
             { revoked: active, files_not_removed: left },
           )
         }

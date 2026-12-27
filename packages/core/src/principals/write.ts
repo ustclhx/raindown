@@ -162,9 +162,9 @@ function renderChecked(id: string, principal: Principal): Result<string> {
     {
       path: command && !rules ? 'wake.command' : '',
       message: rules
-        ? `写出的角色文件有 ${bytes} 字节，超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB（${PRINCIPAL_FILE_MAX_BYTES} 字节）：请缩短规则的目标文字、减少规则，或缩短叫醒命令（控制字符写进文件时会被转义成好几倍长）`
+        ? `写出的角色文件有 ${bytes} 字节，超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB（${PRINCIPAL_FILE_MAX_BYTES} 字节）：请缩短规则的目标文字、减少规则，或缩短通知命令（控制字符写进文件时会被转义成好几倍长）`
         : command
-          ? `叫醒命令转义后太长：写出的角色文件有 ${bytes} 字节，会超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB，请缩短命令参数（控制字符写进文件时会被转义成好几倍长）`
+          ? `通知命令转义后太长：写出的角色文件有 ${bytes} 字节，会超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB，请缩短命令参数（控制字符写进文件时会被转义成好几倍长）`
           : `写出的角色文件有 ${bytes} 字节，会超过 ${PRINCIPAL_FILE_MAX_BYTES / 1024} KiB`,
     },
   ])

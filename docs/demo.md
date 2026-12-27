@@ -153,7 +153,7 @@ CRED_A=<helper-a 的凭据文件>   CRED_B=<bot-b 的凭据文件>   CRED_C=<oth
 rd role config helper-a --tool claude --credential-file $CRED_A
 ```
 
-生成配置不会写文件。按[安装说明第 7 步](install.md#7-接一个工具)放好项目配置，只用这里的 `rd` 和演示凭据。先别运行“先试一单”。工具接好后会列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；`bot-b` 开了建任务的能力，会多一个 `task_create`。
+生成配置不会写文件。按[安装说明第 7 步](install.md#7-接一个工具)放好项目配置，只用这里的 `rd` 和演示凭据。先别运行“先试一试”。工具接好后会列出六个工具：`task_list`、`task_claim`、`task_show`、`raindown_report`、`kb_search`、`kb_get`；`bot-b` 开了建任务的能力，会多一个 `task_create`。
 
 再给角色建一张试单：
 
@@ -161,7 +161,7 @@ rd role config helper-a --tool claude --credential-file $CRED_A
 rd role trial start helper-a
 ```
 
-输出里有一段"原样复制给工具"的话和试单编号。在项目目录运行刚生成的“先试一单”命令，或把这段话交给接好的工具。它会领取、查看、被拒绝一次、交结果。工具做完之后，再看结果：
+输出里有一段"原样复制给工具"的话和试单编号。在项目目录运行刚生成的“先试一试”命令，或把这段话交给接好的工具。它会领取、查看、被拒绝一次、交结果。工具做完之后，再看结果：
 
 ```bash
 rd role trial show helper-a <试单编号>

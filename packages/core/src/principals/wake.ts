@@ -78,7 +78,7 @@ export function applyWakeEdit(
   const extras = input.wake_headers !== undefined || input.wake_body !== undefined
 
   if (self && (url || auth || noAuth || command || args || minutes || extras)) {
-    return usage('--wake-self（自己来）不能和其他叫醒选项一起用')
+    return usage('--wake-self（自己来）不能和其他通知选项一起用')
   }
   if (url && command) return usage('--wake-url 和 --wake-command 只能选一个')
   if (command && extras) return usage('请求头和正文只用于调用地址，不能和 --wake-command 一起用')
@@ -87,7 +87,7 @@ export function applyWakeEdit(
   if (auth && noAuth) return usage('--wake-auth 和 --wake-no-auth 只能选一个')
   if (url && !auth && !noAuth && !isWakeSecretUrl(input.wake_url as string)) {
     return usage(
-      '网址本身就能叫醒 bot 时，先存进密钥库，这里只填位置：--wake-url=secret://<路径>。普通地址要写明鉴权：--wake-auth=secret://<路径> 或 --wake-no-auth，二者选一个',
+      '网址本身就能通知到 bot 时，先存进密钥库，这里只填位置：--wake-url=secret://<路径>。普通地址要写明鉴权：--wake-auth=secret://<路径> 或 --wake-no-auth，二者选一个',
     )
   }
 
@@ -114,7 +114,7 @@ export function applyWakeEdit(
         'wake_not_configured',
         extras
           ? '这个角色是自己来的，没有通知地址，不能只写请求头或正文；请同时填地址'
-          : '这个角色是自己来的，没有叫醒方式，不能只改等待时长；请先登记地址或命令',
+          : '这个角色是自己来的，没有通知方式，不能只改等待时长；请先登记地址或命令',
       )
     }
     if (!('url' in old)) {
@@ -306,7 +306,7 @@ export const WAKE_KNOWN_SECRET_MESSAGE =
   '地址、请求头、正文或命令里有密钥库里已经存着的内容，不能直接写。地址和请求头请填它在密钥库里的位置（secret://<路径>）；命令请让脚本自己从安全的位置读取'
 
 /** 引用都有值时的说法（doctor、角色页共用；中枢状态分不出有没有引用，另写）：只查有没有值，合不合格要试发才知道。 */
-export const WAKE_SECRETS_OK_TEXT = '引用的位置都有值，能否发送请试一次叫醒'
+export const WAKE_SECRETS_OK_TEXT = '引用的位置都有值，能否发送请试一次通知'
 
 /** 叫醒方式里的一条密钥引用：来自哪个字段、密钥库里的路径。 */
 export interface WakeSecretRef {
