@@ -20,26 +20,16 @@ const must = <T>(r: { ok: true; data: T } | { ok: false; error: { message: strin
 }
 
 describe('默认分级', () => {
-  test('任务重试进入摘要', () => {
-    expect(defaultInboxLevel({ source: 'task_retry', reason: 'user' })).toBe('digest')
-  })
-
-  test('卡住原因、提案、策略记录、摘要', () => {
+  test('卡住原因、提案、摘要', () => {
     const expected: Record<string, string> = {
-      awaiting_approval: 'interrupt',
       question: 'interrupt',
-      crashed: 'interrupt',
-      workdir_missing: 'interrupt',
-      node_lost: 'interrupt',
       claim_expired: 'interrupt',
-      no_progress: 'decide',
       other: 'decide',
     }
     for (const reason of BLOCKED_REASONS) {
       expect(defaultInboxLevel({ source: 'task', reason })).toBe(expected[reason] as never)
     }
     expect(defaultInboxLevel({ source: 'proposal' })).toBe('decide')
-    expect(defaultInboxLevel({ source: 'policy' })).toBe('digest')
     expect(defaultInboxLevel({ source: 'digest' })).toBe('digest')
   })
 })
@@ -48,15 +38,12 @@ describe('分级覆盖', () => {
   test('来源允许自身原因、无来源的全局原因规则和无原因的来源规则', () => {
     const levels = [
       ...BLOCKED_REASONS.map((reason) => ({ source: 'task', reason, level: 'digest' })),
-      { source: 'task_retry', reason: 'user', level: 'decide' },
-      ...[...BLOCKED_REASONS, 'user'].map((reason) => ({ reason, level: 'digest' })),
+      ...BLOCKED_REASONS.map((reason) => ({ reason, level: 'digest' })),
       ...INBOX_SOURCES.map((source) => ({ source, level: 'interrupt' })),
     ]
     const c = must(parseInboxConfig({ levels }))
     expect(c.errors).toEqual([])
     expect(c.levels).toHaveLength(levels.length)
-    const global = must(parseInboxConfig({ levels: [{ reason: 'user', level: 'decide' }] }))
-    expect(resolveInboxLevel(global, { source: 'task_retry', reason: 'user' })).toBe('decide')
   })
 
   test('来源与原因不兼容时只排除该规则，并报告原始索引的 reason 字段', () => {
@@ -64,58 +51,73 @@ describe('分级覆盖', () => {
       parseInboxConfig({
         levels: [
           { source: 'task', reason: 'user', level: 'digest' },
-          { source: 'task_retry', reason: 'supervisor', level: 'digest' },
-          { source: 'task_retry', reason: 'question', level: 'digest' },
           { source: 'proposal', reason: 'question', level: 'digest' },
-          { source: 'task_retry', reason: 'user', level: 'decide' },
+          { source: 'task', reason: 'question', level: 'decide' },
         ],
       }),
     )
-    expect(c.levels.map((r) => r.rule_index)).toEqual([4])
+    expect(c.levels.map((r) => r.rule_index)).toEqual([2])
     expect(
       c.errors.map(({ file, field, rule_index, code }) => ({ file, field, rule_index, code })),
     ).toEqual(
-      [0, 1, 2, 3].map((rule_index) => ({
+      [0, 1].map((rule_index) => ({
         file: 'config/inbox.yaml',
         field: `levels.${rule_index}.reason`,
         rule_index,
         code: 'invalid_field',
       })),
     )
-    expect(c.errors[0]?.message).toContain('task 的 reason 必须是卡住原因')
-    expect(c.errors[2]?.message).toContain('task_retry 的 reason 必须是 user')
-    expect(c.errors[3]?.message).toContain('proposal 不支持 reason 条件')
-    expect(resolveInboxLevel(c, { source: 'task_retry', reason: 'user' })).toBe('decide')
+    expect(c.errors[1]?.message).toContain('proposal 不支持 reason 条件')
+    expect(resolveInboxLevel(c, { source: 'task', reason: 'question' })).toBe('decide')
   })
 
-  test('重试支持来源、发起者和 workspace 多级覆盖，严格拒绝拼写错误', () => {
+  test('来源、原因和 workspace 多级覆盖，严格拒绝拼写错误', () => {
     const c = must(
       parseInboxConfig({
         levels: [
-          { source: 'task_retry', level: 'decide' },
-          { source: 'task_retry', reason: 'user', level: 'interrupt' },
-          { source: 'task_retry', reason: 'user', workspace: 'ws/a', level: 'digest' },
-          { source: 'task_retry', reason: 'user', workspace: 'ws/a', level: 'decide' },
-          { source: 'task_rety', level: 'interrupt' },
-          { source: 'task_retry', reason: 'usr', level: 'interrupt' },
+          { source: 'task', level: 'decide' },
+          { source: 'task', reason: 'question', level: 'interrupt' },
+          { source: 'task', reason: 'question', workspace: 'ws/a', level: 'digest' },
+          { source: 'task', reason: 'question', workspace: 'ws/a', level: 'decide' },
+          { source: 'tsk', level: 'interrupt' },
+          { source: 'task', reason: 'quest', level: 'interrupt' },
         ],
       }),
     )
     expect(c.levels.map((r) => r.rule_index)).toEqual([0, 1, 2, 3])
     expect(c.errors.map((e) => e.field)).toEqual(['levels.4.source', 'levels.5.reason'])
-    expect(resolveInboxLevel(c, { source: 'task_retry', reason: 'user' })).toBe('interrupt')
-    expect(resolveInboxLevel(c, { source: 'task_retry', reason: 'user', workspace: 'ws/a' })).toBe(
+    expect(resolveInboxLevel(c, { source: 'task', reason: 'question' })).toBe('interrupt')
+    expect(resolveInboxLevel(c, { source: 'task', reason: 'question', workspace: 'ws/a' })).toBe(
       'decide',
     )
-    expect(resolveInboxLevel(c, { source: 'task_retry' })).toBe('decide')
+    expect(resolveInboxLevel(c, { source: 'task' })).toBe('decide')
   })
 
-  test('把 no_progress 设为 Digest（首字母大写也可）', () => {
-    const c = must(parseInboxConfig({ levels: [{ reason: 'no_progress', level: 'Digest' }] }))
-    expect(c.errors).toEqual([])
-    expect(resolveInboxLevel(c, { source: 'task', reason: 'no_progress', workspace: 'ws/a' })).toBe(
-      'digest',
+  test('以前给托管任务用的来源与原因：只排除那几条并说明，其他规则照常生效', () => {
+    const c = must(
+      parseInboxConfig({
+        levels: [
+          { source: 'task_retry', level: 'digest' },
+          { source: 'policy', level: 'digest' },
+          { reason: 'crashed', level: 'digest' },
+          { reason: 'claim_expired', level: 'digest' },
+        ],
+      }),
     )
+    expect(c.levels.map((r) => r.rule_index)).toEqual([3])
+    expect(c.errors.map((e) => e.field)).toEqual([
+      'levels.0.source',
+      'levels.1.source',
+      'levels.2.reason',
+    ])
+  })
+
+  test('把 claim_expired 设为 Digest（首字母大写也可）', () => {
+    const c = must(parseInboxConfig({ levels: [{ reason: 'claim_expired', level: 'Digest' }] }))
+    expect(c.errors).toEqual([])
+    expect(
+      resolveInboxLevel(c, { source: 'task', reason: 'claim_expired', workspace: 'ws/a' }),
+    ).toBe('digest')
     expect(resolveInboxLevel(c, { source: 'task', reason: 'question' })).toBe('interrupt')
   })
 
@@ -140,17 +142,16 @@ describe('分级覆盖', () => {
     )
     // workspace: '*' 等同不写
     expect(resolveInboxLevel(c, { source: 'proposal' })).toBe('digest')
-    expect(resolveInboxLevel(c, { source: 'policy' })).toBe('digest')
   })
 
   test('一条规则写错：只排除该条，报告规则序号与字段，其他规则照常生效', () => {
     const c = must(
       parseInboxConfig({
         levels: [
-          { reason: 'no_progres', level: 'digest' },
-          { reason: 'no_progress', level: 'urgent' },
-          { reason: 'no_progress', levl: 'digest' },
-          { reason: 'crashed', level: 'decide' },
+          { reason: 'claim_expird', level: 'digest' },
+          { reason: 'claim_expired', level: 'urgent' },
+          { reason: 'claim_expired', levl: 'digest' },
+          { reason: 'question', level: 'decide' },
         ],
         quiet: true,
       }),
@@ -161,8 +162,8 @@ describe('分级覆盖', () => {
     ])
     expect(c.errors.find((e) => e.field === 'quiet')?.code).toBe('unknown_field')
     expect(c.errors.find((e) => e.rule_index === 2 && e.field === 'levels.2.levl')).toBeDefined()
-    expect(resolveInboxLevel(c, { source: 'task', reason: 'crashed' })).toBe('decide')
-    expect(resolveInboxLevel(c, { source: 'task', reason: 'no_progress' })).toBe('decide')
+    expect(resolveInboxLevel(c, { source: 'task', reason: 'question' })).toBe('decide')
+    expect(resolveInboxLevel(c, { source: 'task', reason: 'claim_expired' })).toBe('interrupt')
   })
 
   test('文件级错误返回失败；文件不存在等同空配置', async () => {
@@ -187,13 +188,7 @@ describe('分级覆盖', () => {
   test('导出 JSON Schema', () => {
     const all = jsonSchemas()
     const schema = all['config/inbox.schema.json'] as { properties: Record<string, unknown> }
-    expect(Object.keys(schema.properties)).toEqual([
-      'levels',
-      'quiet_hours',
-      'decide',
-      'digest',
-      'snippet_max_chars',
-    ])
+    expect(Object.keys(schema.properties)).toEqual(['levels', 'quiet_hours', 'decide', 'digest'])
     expect(all['inbox/item.schema.json']).toBeDefined()
     expect(all['events/inbox.item_created.schema.json']).toBeDefined()
     expect(all['events/inbox.pushed.schema.json']).toBeDefined()

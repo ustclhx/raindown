@@ -259,7 +259,6 @@ describe('start', () => {
     const h = harness({
       RAINDOWN_HUB_TOKEN: 'secret-token',
       RAINDOWN_HUB_TOKEN_FILE: '/tmp/x',
-      RAINDOWN_LEASE_TOKEN_FILE: '/tmp/y',
       RAINDOWN_HOME: '/somewhere/else',
       FLOW_HUB_TOKEN: 'old-token',
       FLOW_HOME: '/old/home',

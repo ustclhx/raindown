@@ -4,9 +4,7 @@ import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { type DoctorReport, runDoctor } from '../src/doctor.ts'
 import { initRaindownHome } from '../src/init.ts'
-import { taskCreateOp } from '../src/ops/tasks.ts'
 import { createPrincipal } from '../src/principals/write.ts'
-import { loadRoles, unusableRoleText } from '../src/roles.ts'
 import { createSource } from '../src/sources/write.ts'
 import { validateBrain } from '../src/validate.ts'
 import { unusableWorkspaceText, workspaceProblemText } from '../src/workspaces.ts'
@@ -147,42 +145,6 @@ test('新建角色、数据源时项目写坏了：说改哪个文件，不让�
   expect(unusableWorkspaceText(home, ['ws/gone'])).toContain('项目不存在：ws/gone')
   // 别的身份看不到项目文件写坏了。
   expect(workspaceProblemText(home, 'ws/demo', false)).toContain('项目不存在：ws/demo')
-})
-
-test('命令行和 MCP 的非本人身份都看不到执行配置文件的错误', async () => {
-  const input = taskCreateOp.input.parse({
-    role: 'mine',
-    workspace: 'ws/demo',
-    executor: 'fake',
-    goal: '测试',
-    cwd: home,
-  })
-  for (const via of ['cli', 'mcp'] as const) {
-    const ask = () =>
-      taskCreateOp.run(input as Parameters<typeof taskCreateOp.run>[0], {
-        via,
-        actor: 'codex',
-        home,
-      })
-    const absent = await ask()
-    expect(absent.ok ? '' : absent.error.code).toBe('unknown_role')
-    write('roles/mine.yaml', 'name: mine')
-    expect(await ask()).toEqual(absent)
-    rmSync(join(home, 'config/roles/mine.yaml'))
-  }
-})
-
-test('执行配置写坏：说改哪个文件；真的没有才说没有', async () => {
-  write('roles/dev.yaml', 'name: dev\nprompt: x\n')
-  const loaded = await loadRoles(home)
-  if (!loaded.ok) throw new Error(loaded.error.message)
-  expect(loaded.data.errors).toContainEqual(
-    expect.objectContaining({ field: 'executor', code: 'missing_field' }),
-  )
-  const text = unusableRoleText('dev', loaded.data.errors)
-  expect(text).toContain('执行配置 dev 的设置文件写坏了，改好 config/roles/dev.yaml 就能用')
-  expect(text).toContain('缺少必填字段 executor')
-  expect(unusableRoleText('nope', loaded.data.errors)).toContain('没有执行配置 nope')
 })
 
 test('交付约定写坏不算知识断链；真的没有才算', async () => {

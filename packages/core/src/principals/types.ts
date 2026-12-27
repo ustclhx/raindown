@@ -379,7 +379,7 @@ export interface RoleCredential {
  * 交付服务看到的调用者（D5），由 `callerFrom(auth, actor)` 从认证结果推导：
  * - `user`：真正的本人，使用者令牌且没有降级，或已认证的网页会话；
  * - `role`：角色凭据认证出的角色与凭据；
- * - `other`：降级的身份、唤醒、派工、节点。
+ * - `other`：降级的身份、唤醒。
  */
 export type Caller =
   | { kind: 'user' }

@@ -9,7 +9,7 @@ import { credId, roleSecret } from './roles-fixtures.ts'
 import { boardCards, cardHtml, type UiEnv, uiEnv } from './ui-fixtures.ts'
 
 /**
- * 任务页的换手区、到期、三行记录与重试取消的说明（add-role-claims 第 10A 节；task-board-web "任务页"的
+ * 任务页的换手区、到期、三行记录与重试取消的说明（add-role-claims 第 10A 节；task-board-web "任务详情页"的
  * Scenario，task-handoff 的网页部分）。角色经真实路由与凭据调用：凭据 1、4 是 helper（代交），2 是 bot，
  * 3 是 bot2。
  */
@@ -483,7 +483,7 @@ describe('任务页的其他变化', () => {
     expect(e.store.listTasks({ limit: -1 })).toHaveLength(0)
   })
 
-  test('领取记录显示截止时间与是否由你指派；托管任务页写"执行配置与工具"', async () => {
+  test('领取记录显示截止时间与是否由你指派', async () => {
     const e = await setup()
     const task = await e.create()
     await roleClaim(e, 2, task.id)
@@ -496,10 +496,6 @@ describe('任务页的其他变化', () => {
     })
     expect(moved.status).toBe(303)
     expect(await page(e, task.id)).toContain('（由你指派）')
-    const { task: managed } = await e.managedLease()
-    const m = await page(e, managed.id)
-    expect(m).toContain('执行配置与工具')
-    expect(m).not.toContain('角色与执行器')
   })
 
   test('有角色读不出来：换手和新建任务都写明，不说还没有能进这个项目的角色', async () => {

@@ -1,14 +1,14 @@
 import type { HubClock } from '../server/clock.ts'
 
 /**
- * 中枢的共用定时调度（add-role-claims D10）：按可注入的时钟每隔一段时间执行一次，租约清扫和角色领取的
+ * 中枢的共用定时调度（add-role-claims D10）：按可注入的时钟每隔一段时间执行一次，睡眠检测和角色领取的
  * 到期清扫都用它。每次执行完才排下一次（不叠加）；执行抛错只记日志，不打断后面的执行。
  */
 /**
  * `every()` 的调用方登记名单（add-observations-and-triage tasks 3.6）：按 `what` 认。新的周期性工作
  * 优先放进调度器的内部规则或现有的 30 秒清扫；确实要新开重复计时，先把名字加进这里。
  */
-export const EVERY_CALLERS = ['租约过期扫描', '睡眠检测', '到期清扫'] as const
+export const EVERY_CALLERS = ['睡眠检测', '到期清扫'] as const
 
 export interface Every {
   /** 每隔 `ms` 执行一次 `fn`（第一次在 `ms` 之后）；`what` 用于日志。 */

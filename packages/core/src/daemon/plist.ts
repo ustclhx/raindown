@@ -3,8 +3,10 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 
-export const DAEMON_LABELS = ['dev.raindown.hub', 'dev.raindown.node'] as const
-export const LEGACY_DAEMON_LABELS = ['dev.flow.hub', 'dev.flow.node'] as const
+/** 只有中枢一个常驻服务。 */
+export const DAEMON_LABELS = ['dev.raindown.hub'] as const
+/** 以前装过、现在不用的常驻服务：安装和卸载时停掉并删除它们的启动项。 */
+export const LEGACY_DAEMON_LABELS = ['dev.flow.hub', 'dev.flow.node', 'dev.raindown.node'] as const
 export const launchAgentsDirectory = () => join(homedir(), 'Library', 'LaunchAgents')
 
 export interface PlistOptions {
@@ -24,8 +26,6 @@ const escapeXml = (value: string): string =>
 
 /**
  * 纯函数：所有字符串（包括 PATH 与命令参数）都经过 XML 转义。
- * `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0` 关闭节点进程的 bun 转译缓存（缺省写在共享的 `~/Library/Caches`，
- * add-worker-credential-isolation 审查第一轮 M2）；已安装的服务需重新运行 `raindown daemon install` 才生效。
  * `ProcessType` 写 `Interactive`：不写时系统会给后台服务限速（launchd.plist(5)），电脑忙时起一个子进程要半秒以上，
  * 命令与 bot 的请求会等到超时。
  */
@@ -55,8 +55,6 @@ ${[options.bunPath, options.cliPath, ...options.command].map((arg) => `    ${str
     ${string(options.home)}
     <key>PATH</key>
     ${string(options.path)}
-    <key>BUN_RUNTIME_TRANSPILER_CACHE_PATH</key>
-    ${string('0')}
   </dict>
   <key>StandardOutPath</key>
   ${string(options.logPath)}
@@ -92,14 +90,8 @@ const decodeXmlText = (text: string): string =>
     return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[key] ?? entity
   })
 
-/**
- * 提取 plist `EnvironmentVariables` 中的 PATH：launchd 服务（以及它 spawn 的执行器）只能在这个 PATH 里找外部命令，
- * 它取自 `raindown daemon install` 时的环境，与运行 doctor 的 shell 可能不同。没有该项或无法解析时返回 null。
- */
-export const parsePlistEnvPath = (xml: string): string | null => parsePlistEnv(xml, 'PATH')
-
 /** 提取 plist `EnvironmentVariables` 中的一项；没有或无法解析时返回 null。 */
-function parsePlistEnv(xml: string, name: 'PATH' | 'RAINDOWN_HOME'): string | null {
+function parsePlistEnv(xml: string, name: 'RAINDOWN_HOME'): string | null {
   const vars = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(xml)?.[1]
   const value = vars
     ? new RegExp(`<key>${name}</key>\\s*<string>([^<]*)</string>`).exec(vars)?.[1]
@@ -115,8 +107,6 @@ export interface PlistCheck {
   cliPath: string | null
   bunExists: boolean
   cliExists: boolean
-  /** plist 中服务的 PATH；未安装、无法解析或没有设置时为 null。 */
-  envPath: string | null
   /** plist 中服务用的数据目录；未安装、无法解析或没有设置时为 null。 */
   home: string | null
   error?: string
@@ -145,7 +135,6 @@ export function checkDaemonPlists(
       cliPath: null,
       bunExists: false,
       cliExists: false,
-      envPath: null,
       home: null,
     }
     if (!check.installed) return check
@@ -157,7 +146,6 @@ export function checkDaemonPlists(
       return {
         ...check,
         ...paths,
-        envPath: parsePlistEnvPath(xml),
         bunExists: isFile(paths.bunPath),
         cliExists: isFile(paths.cliPath),
       }

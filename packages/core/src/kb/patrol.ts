@@ -77,8 +77,6 @@ export interface PatrolRegistry {
   deliverables: ReadonlySet<string>
   /** 检查器登记名。 */
   checkers: ReadonlySet<string>
-  /** 策略里确有的动作。 */
-  policyActions: ReadonlySet<string>
   /** 当天，`YYYY-MM-DD`（调用方按中枢本地日算好）。 */
   today: string
   /** 过期天数，缺省 90。 */
@@ -270,7 +268,7 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
     for (const l of links) if (l.entry !== null && l.entry.id !== from) inbound.add(l.entry.id)
   }
 
-  // 断链：目标条目不在快照里、raw 文件不存在、规范里的检查器/策略/交付约定没登记。
+  // 断链：目标条目不在快照里、raw 文件不存在、规范里的检查器/交付约定没登记。
   for (const e of entries) {
     if (!reportable(e)) continue
     for (const l of linksOf.get(e.id) ?? []) {
@@ -298,15 +296,8 @@ export function patrolBrain(snapshot: PatrolSnapshot, registry: PatrolRegistry):
     }
     if (e.tier === 'norm' && e.valid) {
       const h = e.header as unknown as NormHeader
-      if (h.enforced_by !== undefined && 'checker' in h.enforced_by) {
-        if (!registry.checkers.has(h.enforced_by.checker)) {
-          issues.push(issueAt('broken_link', e.id, `checker:${h.enforced_by.checker}`))
-        }
-      }
-      if (h.enforced_by !== undefined && 'policy' in h.enforced_by) {
-        if (!registry.policyActions.has(h.enforced_by.policy)) {
-          issues.push(issueAt('broken_link', e.id, `policy:${h.enforced_by.policy}`))
-        }
+      if (h.enforced_by !== undefined && !registry.checkers.has(h.enforced_by.checker)) {
+        issues.push(issueAt('broken_link', e.id, `checker:${h.enforced_by.checker}`))
       }
       for (const d of h.deliverables ?? []) {
         if (!registry.deliverables.has(d))

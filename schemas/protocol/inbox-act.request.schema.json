@@ -6,8 +6,6 @@
     "action": {
       "type": "string",
       "enum": [
-        "approve",
-        "deny",
         "reply",
         "dismiss"
       ]

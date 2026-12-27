@@ -718,8 +718,7 @@ export function layoutTaskBrief(
   options: BriefLayoutOptions = {},
 ): Result<TaskBrief> {
   const selfClosing = isSelfClosing(task, events)
-  const knowledge =
-    task.contract.kind === 'delivery' && !task.contract.trial ? (options.knowledge ?? {}) : {}
+  const knowledge = task.contract.trial ? {} : (options.knowledge ?? {})
   const rawViews = roleVisibleEvents(task.id, events)
   const eventTexts: DataText[] = []
   const views = rawViews.map((v) => {
@@ -745,7 +744,7 @@ export function layoutTaskBrief(
     experiencePack === undefined ? 0 : experiences.length + experiencePack.section.omitted
   const allSlices = [...experiences.flatMap((e) => e.slices), ...slices]
   const tag = allSlices.length > 0 ? responseFenceTag(allSlices, options.random) : ''
-  const contextAll = task.contract.kind === 'delivery' ? (task.contract.context ?? []) : []
+  const contextAll = task.contract.context ?? []
   const fits = (b: TaskBrief) => jsonBytes(b) <= BRIEF_MAX_BYTES
 
   const norms =
@@ -983,9 +982,9 @@ export function layoutTaskBrief(
     }),
   )
   if (
-    (contract.kind === 'delivery' &&
-      // 试单的第 2 步就是再读一次。
-      (contract.trial !== undefined || uncovered(contract, CONTRACT_COVERED))) ||
+    // 试单的第 2 步就是再读一次。
+    contract.trial !== undefined ||
+    uncovered(contract, CONTRACT_COVERED) ||
     (spec !== undefined &&
       (uncovered(spec, SPEC_COVERED) || spec.fields.some((f) => uncovered(f, FIELD_COVERED))))
   )

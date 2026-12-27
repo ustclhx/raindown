@@ -72,12 +72,6 @@ export function reviewReads(
   return hits
 }
 
-/**
- * 与审查无关、恰好同名的已有用法（只许删、不许加）：GitHub 检查结果自带的 `conclusion` 字段。
- * 每条都必须仍然命中，改掉了就从表里删。
- */
-const CHECK_RUN = "const conclusion = (c.conclusion ?? 'unknown').toLowerCase()"
-
 test('中枢里审查约定的字段名与结论选项不能用来做决定', async () => {
   const vocab = await reviewVocabulary()
   // 期望值非空：约定里确有这些字段与选项。
@@ -86,14 +80,9 @@ test('中枢里审查约定的字段名与结论选项不能用来做决定', as
   const files = walk(HUB_SRC, ['.ts', '.tsx'])
   expect(files.length).toBeGreaterThan(50)
   const problems: string[] = []
-  let used = false
   for (const file of files) {
     const rel = relative(HUB_SRC, file)
-    let source = readFileSync(file, 'utf8')
-    if (rel === 'pr/watcher.ts' && source.includes(CHECK_RUN)) {
-      used = true
-      source = source.replace(CHECK_RUN, '')
-    }
+    const source = readFileSync(file, 'utf8')
     for (const word of reviewReads(source, vocab)) {
       problems.push(
         `${rel} 按名字读了审查约定的"${word}"：审查意见只是参考，中枢不能据它做任何动作（签收、退回、批准、重试……）。请按约定通用地显示字段，不要读取具体结论`,
@@ -101,7 +90,6 @@ test('中枢里审查约定的字段名与结论选项不能用来做决定', as
     }
   }
   expect(problems).toEqual([])
-  expect(used).toBe(true)
 })
 
 test('守卫本身：一段"按审查结论签收"的源码会被认出来；不相干的文字不会', async () => {
@@ -122,7 +110,7 @@ const ACCEPTANCE_WORDS = ['签收审查', '审查通过即可', '审查通过后
 test('界面、文档与代码里没有把审查说成验收的说法', () => {
   const files = [
     ...walk(join(ROOT, 'docs'), ['.md']),
-    ...['core', 'hub', 'cli', 'mcp', 'node'].flatMap((p) => {
+    ...['core', 'hub', 'cli', 'mcp'].flatMap((p) => {
       const dir = join(ROOT, 'packages', p, 'src')
       return walk(dir, ['.ts', '.tsx', '.md', '.yaml'])
     }),

@@ -3,7 +3,7 @@ import type { CheckResult } from './delivery.ts'
 import type { EventOf } from './events.ts'
 import { type EvidenceStatus, HUB_PROBE_CHECKER } from './observation-events.ts'
 import type { TaskStage } from './stage.ts'
-import { isTerminalStatus, type TaskContract, type TaskView } from './task.ts'
+import { isTerminalStatus, type TaskView } from './task.ts'
 
 /**
  * 普通的活查过就完成（add-auto-accept D1、D2、D5）：要不要使用者亲自看、能不能自动完成、怎么说，
@@ -60,7 +60,6 @@ export function isSelfClosing(
   task: Pick<TaskView, 'contract'>,
   events: readonly { type: string; payload: unknown }[],
 ): boolean {
-  if (task.contract.kind !== 'delivery') return false
   if (task.contract.trial !== undefined) return true
   const created = events.find((e) => e.type === 'task.created')
   return (created?.payload as { review_of?: unknown } | undefined)?.review_of !== undefined
@@ -68,13 +67,13 @@ export function isSelfClosing(
 
 /**
  * 这张交付任务交了之后要不要使用者亲自看：要看时返回原因，不用看返回 null。
- * 合同里没有 `owner_sign_off` 的是旧任务，一律要看（D3）；托管任务与缺约定副本的按要看处理。
+ * 合同里没有 `owner_sign_off` 的是旧任务，一律要看（D3）；缺约定副本的按要看处理。
  */
 export function signOffReason(
-  contract: Pick<TaskContract, 'kind'> & { owner_sign_off?: boolean | undefined },
+  contract: { owner_sign_off?: boolean | undefined },
   deliverable: { spec: { checks: readonly { checker: string }[] } } | null | undefined,
 ): SignOffReason | null {
-  if (contract.kind !== 'delivery' || deliverable == null) return 'legacy'
+  if (deliverable == null) return 'legacy'
   if (contract.owner_sign_off === undefined) return 'legacy'
   if (contract.owner_sign_off) return 'owner_sign_off'
   return deliverable.spec.checks.some((c) => c.checker === HUMAN_CONFIRM_CHECKER)
@@ -128,7 +127,6 @@ export function expectsOwner(
  * 合同本身不变，读"指给谁"一律用它，不读 `contract.assignee`。
  */
 export function taskAssignee(task: Pick<TaskView, 'contract' | 'assignee'>): string | null {
-  if (task.contract.kind !== 'delivery') return null
   return task.assignee === undefined ? (task.contract.assignee ?? null) : task.assignee
 }
 

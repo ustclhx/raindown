@@ -135,7 +135,7 @@ describe('配置核对', () => {
     const timers = createEvery({ setTimeout: () => () => {} })
     for (const name of EVERY_CALLERS) expect(() => timers.every(1000, name, () => {})).not.toThrow()
     expect(() => timers.every(1000, '探测', () => {})).toThrow('EVERY_CALLERS')
-    expect([...EVERY_CALLERS]).toEqual(['租约过期扫描', '睡眠检测', '到期清扫'])
+    expect([...EVERY_CALLERS]).toEqual(['睡眠检测', '到期清扫'])
   })
 })
 

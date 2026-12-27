@@ -79,6 +79,8 @@ internal/demo-deploy — 演示站部署流程：演示站每次发布前先跑�
 
 凭据文件的说明：当时测试的版本还没有角色凭据，普通签发也没有能让这些工具读任务的方式：节点令牌只能用节点接口；当时另有一种标注为远程的令牌，标注为 true 的在本机端口被拒。远程令牌现在已经移除，登记表里还有这类记录时中枢拒绝启动，见 [hub-auth.md](hub-auth.md)"令牌和角色凭据"。所以本轮没有"角色令牌"可用，凭据文件里放的是使用者令牌。三家均在配置 0600 文件路径后调通了 `task_list`。文件优先级与缺失时报错另由直连对照验证。未在每家分别排除默认回退，也未测角色隔离。
 
+下面的记录里还会看到"派工凭据"（`RAINDOWN_LEASE_TOKEN_FILE`）。那是当时 Raindown 自己启动 agent 时用的，这套做法已经删除，这个变量现在不起作用，记录按当时的结果原样保留。
+
 每个工具登记的条目：
 
 | 条目 | `RAINDOWN_HOME` 与其他变量 | 用途 |
@@ -459,7 +461,7 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
 RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEASE_TOKEN_FILE=""              → 成功
 ```
 
-原因在代码里：`readRaindownEnv` 把空串当成没设置，再去读同后缀的 `FLOW_*`（`packages/core/src/env.ts`）；派工凭据优先于 `RAINDOWN_HUB_TOKEN_FILE`（`packages/core/src/daemon/client.ts`）；设置了派工凭据时，MCP 启动前要先向中枢核定派工绑定，失败就不启动（`packages/mcp/src/server.ts` 的 `resolveLeaseMcpOptions`）。另外 `RAINDOWN_HUB_URL` 只在设置了派工凭据时生效（`leaseHubUrl`），把两个派工变量写成空串也就挡住了继承来的中枢地址；这一点是读代码得出的，没有单独测。
+原因是当时的代码把空串当成没设置，再去读同后缀的 `FLOW_*`；派工凭据又优先于 `RAINDOWN_HUB_TOKEN_FILE`，核定不过就不启动。
 
 ## 三家对照
 
@@ -556,9 +558,7 @@ RAINDOWN_HUB_TOKEN_FILE=<0600 文件> + RAINDOWN_LEASE_TOKEN_FILE="" + FLOW_LEAS
       ],
       "env": {
         "RAINDOWN_HOME": "<数据目录>",
-        "RAINDOWN_HUB_TOKEN_FILE": "<凭据文件>",
-        "RAINDOWN_LEASE_TOKEN_FILE": "",
-        "FLOW_LEASE_TOKEN_FILE": ""
+        "RAINDOWN_HUB_TOKEN_FILE": "<凭据文件>"
       }
     }
   }
@@ -605,11 +605,10 @@ claude -p --mcp-config .mcp.json --strict-mcp-config \
 - 不带 `-p` 第一次在未信任的文件夹里打开交互模式时，Claude Code 会先问是否信任这个文件夹。选择信任会记进 Claude Code 的配置，并加载项目里的 `.mcp.json` 和 `.claude/settings.json`。
 - Raindown 的工具只放行上面列出的 6 个，不要只写 `mcp__raindown`（那等于放行整个服务）。
 - `--allowedTools` 后面可以跟多个值，所以提示词前面的 `--` 不能省。
-- `env` 里两个写成空串的变量用来挡住从外层继承来的派工凭据，请保留。
 
 <!-- /generated:role-config:claude -->
 
-若只登记到项目，也可以用 `claude mcp add -s project raindown -e RAINDOWN_HOME="<数据目录>" -e RAINDOWN_HUB_TOKEN_FILE="<凭据文件>" -e RAINDOWN_LEASE_TOKEN_FILE= -e FLOW_LEASE_TOKEN_FILE= -- bun "<安装目录>/packages/cli/src/main.ts" mcp --role "<角色标识>"`。使用者范围的登记本轮未测。
+若只登记到项目，也可以用 `claude mcp add -s project raindown -e RAINDOWN_HOME="<数据目录>" -e RAINDOWN_HUB_TOKEN_FILE="<凭据文件>" -- bun "<安装目录>/packages/cli/src/main.ts" mcp --role "<角色标识>"`。使用者范围的登记本轮未测。
 
 **Codex**（键名与本轮 `-c` 实测一致；写进项目级配置文件的效果本轮没测）
 
@@ -667,7 +666,6 @@ tools.kb_get.approval_mode = "approve"
 - `.codex/config.toml` 里写着这台电脑上的路径和凭据文件的位置，不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.codex/config.toml`。这个文件以前提交过的话，加了这一行也不起作用，提交时请自己留意。
 - 两条命令都不需要配置文件。平时直接打开 Codex 用，才把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。
 - 每个工具单独一行 `approval_mode`；不要用 `default_tools_approval_mode`，它会放行这个服务下的全部工具，包括以后新增的。
-- 这条配置没有把派工凭据传给 Raindown。
 
 <!-- /generated:role-config:codex -->
 
@@ -692,9 +690,7 @@ tools.kb_get.approval_mode = "approve"
       ],
       "env": {
         "RAINDOWN_HOME": "<数据目录>",
-        "RAINDOWN_HUB_TOKEN_FILE": "<凭据文件>",
-        "RAINDOWN_LEASE_TOKEN_FILE": "",
-        "FLOW_LEASE_TOKEN_FILE": ""
+        "RAINDOWN_HUB_TOKEN_FILE": "<凭据文件>"
       }
     }
   }
@@ -706,7 +702,7 @@ tools.kb_get.approval_mode = "approve"
 - `.agents/mcp_config.json` 里写着这台电脑上的路径和凭据文件的位置，不要提交到 Git。在项目的 `.gitignore` 里加这一行：`/.agents/mcp_config.json`。这个文件以前提交过的话，加了这一行也不起作用，提交时请自己留意。
 - 第一次调用时 Antigravity 会逐个问是否允许，只允许这 6 个工具：task_list、task_claim、task_show、raindown_report、kb_search、kb_get。
 - ACP（`agy acp`）的做法见 `docs/agent-access.md` 的 Antigravity 一节。
-- 只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。`env` 里两个写成空串的变量用来挡住继承来的派工凭据，请保留。
+- 只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。
 
 <!-- /generated:role-config:agy -->
 
@@ -974,10 +970,9 @@ bot 不在这台电脑上时：
 ### 凭据
 
 - **建议**：凭据放在权限 0600 的文件里，配置的 `env` 里用字面值写这个文件的路径（`RAINDOWN_HUB_TOKEN_FILE=<凭据文件>`）。本轮三家都用这种写法经中枢调通了 `task_list`。它不依赖 `${VAR}` 展开（只有 Claude Code 展开），也不依赖外层环境（Codex 不继承），令牌本身也不进配置文件。
-- **要同时挡住继承来的派工凭据**：Claude Code 和 Antigravity 会把外层环境原样传给 MCP 进程。如果使用者是在一个派工会话里打开它们的，外层的 `RAINDOWN_LEASE_TOKEN_FILE`（或旧名 `FLOW_LEASE_TOKEN_FILE`）会优先于配置里的凭据文件，派工结束后服务直接起不来；本轮两家都实测到了。在 `env` 里把这两个变量都写成空串可以挡住（只写新名不够，会退到旧名）。
 - **分清两类失败**：
   - 工具调用失败（例如凭据文件不存在、令牌不对）：直连时 MCP 以 `isError` 返回 `token_file_missing`、`unauthorized` 这样的原因；本轮在三家里看到的工具调用失败也都是原文转给模型。
-  - 服务起不来（例如派工凭据失效）：Claude Code 只告诉模型"连接失败"，Codex 里这个服务的工具数是 0 且没有任何提示，Antigravity 会在调用时把原因转给模型。所以向导要自己提供一个接入后的检查步骤，不能指望使用者从模型那里看到原因。
+  - 服务起不来（例如命令路径不对）：Claude Code 只告诉模型"连接失败"，Codex 里这个服务的工具数是 0 且没有任何提示，Antigravity 会在调用时把原因转给模型。所以向导要自己提供一个接入后的检查步骤，不能指望使用者从模型那里看到原因。
 - **按角色发凭据**：角色会话（`raindown mcp --role`）明确绑定一份凭据，凭据缺失或读不到时每次调用都返回 `credential_missing`，**不退回使用者令牌**。2026-12-20 在 Claude Code 和 Codex 里实测：数据目录里留着有效的本人令牌，去掉凭据变量后调用全部被拒，中枢没有收到请求（见"接成角色的实测"）。上面"直接对话的对照"里"不设任何凭据变量也能调通"是 2026-12-19 未绑定会话的行为。
 - 网络方式下三家都在请求头里带令牌，写法各不相同；生成的写法见"网络方式可粘贴的配置"，2026-12-22 的实测见"网络方式（Streamable HTTP）"一节（Antigravity 只测了 ACP 写法）。网络方式每次请求都带凭据：Claude Code、Codex 的“先试一单”和“平时干活”两条命令启动时把凭据文件的内容读进 `RAINDOWN_ROLE_TOKEN` 交给工具（Raindown 自己不读这个变量）；Antigravity 的配置只给占位符，要按它自己的说明填；其他工具也按各自的说明配置。把凭据填进配置文件后，那个文件里就有明文，不要提交。撤销后网络入口直接回 401。
 

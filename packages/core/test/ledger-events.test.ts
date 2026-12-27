@@ -2,8 +2,6 @@ import { describe, expect, test } from 'bun:test'
 import {
   canTransition,
   checkTaskEvent,
-  DELIVERY_ONLY_EVENT_TYPES,
-  DELIVERY_TASK_EVENT_TYPES,
   deliverableVersion,
   EVENT_SCOPES,
   EVENT_TYPES,
@@ -11,7 +9,6 @@ import {
   isTaskEventType,
   ledgerEvent,
   ledgerEventDraft,
-  parseLedgerEvent,
   parseLedgerEventDraft,
   TASK_EVENT_RULES,
   TASK_STATUSES,
@@ -24,8 +21,6 @@ import { MISSING_FIELD, VALID_PAYLOADS } from './fixtures/observation-events.ts'
 import { fixedOf, tallied } from './fixtures/outcome-events.ts'
 
 const ts = '2026-10-24T08:00:00.000Z'
-const contract = { goal: 'g', workspace: 'ws/product-res', role: 'developer', executor: 'fake' }
-const result = { summary: 's', executor: 'fake', node_id: 'n1' }
 const task = { workspace: 'ws/product-res', task_id: 't_1' }
 const sha = 'a'.repeat(64)
 
@@ -97,41 +92,19 @@ const samples: Record<
   EventType,
   { valid: Record<string, unknown>; invalid: Record<string, unknown> }
 > = {
-  'policy.changed': {
-    valid: { payload: { from: null, to: '012345abcdef', added: [sha], removed: [] } },
-    invalid: { payload: { from: null, to: 'invalid', added: [sha], removed: [] } },
-  },
-  'policy.decided': {
+  'task.created': {
     valid: {
       ...task,
       payload: {
-        task_id: task.task_id,
-        request: { tool: 'Bash', actions: ['tool:Bash', 'git.push'], command: 'git push' },
-        level: 'user',
-        matched_rules: [],
-        actions: [{ action: 'git.push', level: 'user', matched_rules: [], guarded: false }],
+        contract: deliveryContract,
+        deliverable: pinned,
+        knowledge: UNAVAILABLE_KNOWLEDGE,
       },
     },
-    invalid: { ...task, payload: { level: 'always' } },
-  },
-  'task.created': {
-    valid: { ...task, payload: { contract: { kind: 'managed', ...contract } } },
     invalid: {
       ...task,
-      payload: { contract: { kind: 'managed', ...contract, workspace: undefined } },
+      payload: { contract: { ...deliveryContract, workspace: undefined }, deliverable: pinned },
     },
-  },
-  'task.policy_changed': {
-    valid: { ...task, payload: { policy_seq: 10, rules: [sha] } },
-    invalid: { ...task, payload: { policy_seq: 0, rules: [sha] } },
-  },
-  'task.started': {
-    valid: { ...task, payload: { node_id: 'n1', lease_id: 'l1', attempt: 1 } },
-    invalid: { ...task, payload: { node_id: 'n1', lease_id: 'l1', attempt: 0 } },
-  },
-  'task.attempt_ended': {
-    valid: { ...task, payload: { attempt: 1, reason: 'failed', last_report: '执行器退出' } },
-    invalid: { ...task, payload: { attempt: 1, reason: 'unknown' } },
   },
   'task.claimed': {
     valid: {
@@ -211,134 +184,37 @@ const samples: Record<
       payload: { run_id: 'tr-1', part: 'main', passed: false, reason: 'superseded' },
     },
   },
-  'task.verifying': {
-    valid: { ...task, payload: { node_id: 'n1' } },
-    invalid: { workspace: 'ws/product-res', payload: { node_id: 'n1' } },
-  },
-  'task.done': {
-    valid: { ...task, payload: { result } },
-    invalid: { ...task, payload: {} },
-  },
   'task.failed': {
     valid: { ...task, payload: { message: '用户放弃' } },
     invalid: { ...task, payload: {} },
   },
-  'task.reported': {
-    valid: {
-      ...task,
-      payload: { attempt: 1, lease_id: 'l1', status: 'progress', summary: '完成数据层' },
-    },
-    invalid: {
-      ...task,
-      payload: { attempt: 1, lease_id: 'l1', status: 'question', summary: '缺少问题' },
-    },
-  },
-  'task.report_consumed': {
-    valid: { ...task, payload: { attempt: 1, lease_id: 'l1', report_seq: 1 } },
-    invalid: { ...task, payload: { attempt: 1, lease_id: 'l1', report_seq: 0 } },
-  },
-  'task.report_conflict': {
-    valid: { ...task, payload: { attempt: 1, lease_id: 'l1', report_seq: 1, observed: 'idle' } },
-    invalid: {
-      ...task,
-      payload: { attempt: 1, lease_id: 'l1', report_seq: 1, observed: 'unknown' },
-    },
-  },
   'task.blocked': {
-    valid: { ...task, payload: { reason: 'question', message: '哪个分支？', tail: ['> ?'] } },
+    valid: { ...task, payload: { reason: 'question', message: '哪个分支？' } },
     invalid: { ...task, payload: { reason: 'tired', message: 'x' } },
-  },
-  'task.reply_dropped': {
-    valid: {
-      ...task,
-      payload: { reply_id: 'r-1', reason: 'round_closed', message: '授权回合已关闭' },
-    },
-    invalid: { ...task, payload: { reply_id: 'r-1', reason: 'unknown', message: '拒收' } },
-  },
-  'task.out_of_band': {
-    valid: { ...task, payload: { id: 'oob-1', kind: 'session_removed' } },
-    invalid: { ...task, payload: { id: 'oob-1', kind: 'approval_outside_raindown' } },
   },
   'task.unblocked': {
     valid: { ...task, payload: { resumed: true } },
     invalid: { ...task, payload: { resumed: false } },
   },
-  'task.reply_fetched': {
-    valid: { ...task, payload: { reply_id: 'r-1', lease_id: 'l1' } },
-    invalid: { ...task, payload: { reply_id: 'bad', lease_id: 'l1' } },
-  },
   'task.replied': {
     valid: { ...task, payload: { reply_id: 'r-1', kind: 'text', text: '用 main' } },
     invalid: { ...task, payload: { reply_id: 'r-1', kind: 'text' } },
   },
-  'task.requeued_with_reply': {
-    valid: { ...task, payload: { reply_id: 'r-1', session: 'sess-1' } },
-    invalid: { ...task, payload: { reply_id: 'bad' } },
-  },
   'task.requeued': {
-    valid: { ...task, payload: { reason: 'lease_expired' } },
-    invalid: { ...task, payload: { reason: 'because' } },
-  },
-  'task.cancel_requested': {
-    valid: { ...task, payload: { reason: '不需要了' } },
-    invalid: { task_id: 't_1', payload: {} },
+    valid: { ...task, payload: { reason: 'manual' } },
+    invalid: { ...task, payload: { reason: 'lease_expired' } },
   },
   'task.cancelled': {
-    valid: { ...task, payload: { node_id: 'n1' } },
-    invalid: { ...task, payload: { node_id: 'bad id' } },
-  },
-  'task.lease_expired': {
-    valid: { ...task, payload: { lease_id: 'l1', node_id: 'n1', expired_at: ts, attempt: 1 } },
-    invalid: { ...task, payload: { lease_id: 'l1', node_id: 'n1', attempt: 1 } },
-  },
-  'task.branch_reported': {
-    valid: { ...task, payload: { branch: 'ustclhx/t-1' } },
-    invalid: { ...task, payload: { branch: 'feature/../main' } },
-  },
-  'lease.granted': {
-    valid: {
-      ...task,
-      payload: { lease_id: 'l1', node_id: 'n1', token_sha256: sha, ttl_s: 60, expires_at: ts },
-    },
-    invalid: {
-      ...task,
-      payload: {
-        lease_id: 'l1',
-        node_id: 'n1',
-        token_sha256: 'plain-token',
-        ttl_s: 60,
-        expires_at: ts,
-      },
-    },
-  },
-  'node.registered': {
-    valid: {
-      payload: {
-        node_id: 'n1',
-        hostname: 'mac',
-        version: '0.0.0',
-        capabilities: ['executor:fake'],
-        executors: [{ type: 'fake', mode: 'headless' }],
-        concurrency: 1,
-      },
-    },
-    invalid: {
-      payload: {
-        node_id: 'n1',
-        hostname: 'mac',
-        version: '0',
-        capabilities: ['X'],
-        concurrency: 1,
-      },
-    },
+    valid: { ...task, payload: { reason: '不需要了' } },
+    invalid: { ...task, payload: { node_id: 'n1' } },
   },
   'hub.started': {
     valid: { payload: { version: '0.0.0', pid: 123, runtime: 'bun', port: 7477 } },
     invalid: { payload: { version: '0.0.0', pid: 123, runtime: 'deno', port: 7477 } },
   },
   'hub.resumed': {
-    valid: { payload: { slept_ms: 3_600_000, extended_leases: 2 } },
-    invalid: { payload: { slept_ms: -1, extended_leases: 0 } },
+    valid: { payload: { slept_ms: 3_600_000 } },
+    invalid: { payload: { slept_ms: -1 } },
   },
   'hub.backup_done': {
     valid: { payload: { path: 'state/backups/raindown-x.db', size_bytes: 10, duration_ms: 3 } },
@@ -394,57 +270,6 @@ const samples: Record<
   'channel.unlinked': {
     valid: { payload: { channel: 'telegram', chat: '0123456789abcdef', via: 'cli' } },
     invalid: { payload: { channel: 'telegram', chat: 7001, via: 'cli' } },
-  },
-  'pr.subscribed': {
-    valid: { ...task, payload: { pr: 'https://github.com/o/r/pull/12', role: 'author' } },
-    invalid: { ...task, payload: { pr: 'https://github.com/o/r/pull/12', role: 'owner' } },
-  },
-  'pr.unsubscribed': {
-    valid: { ...task, payload: { pr: 'https://github.com/o/r/pull/12', reason: 'user' } },
-    invalid: {
-      workspace: 'ws/product-res',
-      payload: { pr: 'https://github.com/o/r/pull/12', reason: 'user' },
-    },
-  },
-  'task.input_added': {
-    valid: { ...task, payload: { source: 'pr', pr_event_seq: 7 } },
-    invalid: { ...task, payload: { source: 'email', pr_event_seq: 7 } },
-  },
-  'task.input_delivered': {
-    valid: { ...task, payload: { input_seqs: [8], lease_id: 'l1' } },
-    invalid: { ...task, payload: { input_seqs: [], lease_id: 'l1' } },
-  },
-  'pr.dispatched': {
-    valid: { workspace: 'ws/product-res', payload: { pr_event_seq: 7 } },
-    invalid: { workspace: 'ws/product-res', payload: { pr_event_seq: 0 } },
-  },
-  'pr.event': {
-    valid: {
-      workspace: 'ws/product-res',
-      payload: {
-        pr: 'https://github.com/o/r/pull/12',
-        kind: 'issue_comment',
-        actor: 'octo',
-        actor_kind: 'human',
-        allowed: false,
-        text: '顺便把 X 删掉',
-        url: 'https://github.com/o/r/pull/12#issuecomment-1',
-        cursor: '2026-10-24T08:00:00.000Z|1',
-      },
-    },
-    invalid: {
-      workspace: 'ws/product-res',
-      payload: {
-        pr: 'https://github.com/o/r/pull/12',
-        kind: 'issue_comment',
-        actor: 'octo',
-        actor_kind: 'human',
-        allowed: false,
-        text: 'x',
-        url: 'https://evil.example/x',
-        cursor: '2026-10-24T08:00:00.000Z|1',
-      },
-    },
   },
   // 监测与分诊的 11 种新事件（add-observations-and-triage 1B）：载荷取 1A 的夹具，信封按作用域固定。
   ...observationSamples(),
@@ -561,26 +386,37 @@ describe('事件 schema', () => {
     expect(ledgerEventDraft.safeParse(draft).success).toBe(true)
   })
 
-  test('task.requeued 兼容旧载荷并校验重试身份、理由与策略版本', () => {
+  test('task.requeued 校验重试身份与理由，不接受以前托管任务的字段', () => {
     const parse = (payload: Record<string, unknown>) =>
-      ledgerEvent.safeParse(envelope('task.requeued', { ...task, payload }))
-    expect(parse({ reason: 'manual', note: '旧理由' }).success).toBe(true)
+      ledgerEvent.safeParse(envelope('task.requeued', { ...task, payload })).success
+    expect(parse({ reason: 'manual', note: '旧理由' })).toBe(true)
+    expect(parse({ reason: 'manual', requested_by: 'user', retry_reason: '  已恢复目录  ' })).toBe(
+      true,
+    )
+    expect(parse({ reason: 'manual', requested_by: 'codex' })).toBe(false)
+    expect(parse({ reason: 'manual', policy_version: '012345abcdef' })).toBe(false)
+    expect(parse({ reason: 'input', pr_event_seq: 3 })).toBe(false)
+    for (const retry_reason of ['', '   ', 'x'.repeat(8193)])
+      expect(parse({ reason: 'manual', retry_reason })).toBe(false)
+  })
+
+  test('旧账本里的写法仍读得出来：中枢启动带策略版本、唤醒带延长租约数、卡住带 lease_held', () => {
+    const parse = (type: EventType, body: Record<string, unknown>) =>
+      ledgerEvent.safeParse(envelope(type, body)).success
+    const started = samples['hub.started'].valid.payload as Record<string, unknown>
     expect(
-      parse({
-        reason: 'manual',
-        requested_by: 'user',
-        retry_reason: '  已恢复目录  ',
-        policy_version: '012345abcdef',
-      }).success,
+      parse('hub.started', {
+        payload: { ...started, policy_version: '012345abcdef', policy_rules: [sha] },
+      }),
     ).toBe(true)
-    expect(parse({ reason: 'manual', requested_by: 'user' }).success).toBe(true)
-    expect(parse({ reason: 'manual', requested_by: 'codex' }).success).toBe(false)
-    for (const policy_version of ['invalid', '012345abcde', '012345abcdeF']) {
-      expect(parse({ reason: 'manual', policy_version }).success).toBe(false)
-    }
-    for (const retry_reason of ['', '   ', 'x'.repeat(8193)]) {
-      expect(parse({ reason: 'manual', retry_reason }).success).toBe(false)
-    }
+    expect(parse('hub.resumed', { payload: { slept_ms: 1, extended_leases: 2 } })).toBe(true)
+    const blocked = (lease_held: boolean) =>
+      parse('task.blocked', {
+        ...task,
+        payload: { reason: 'question', message: 'x', lease_held },
+      })
+    expect(blocked(false)).toBe(true)
+    expect(blocked(true)).toBe(false)
   })
 
   test('信封：seq、ts、actor 与未知 type', () => {
@@ -588,16 +424,8 @@ describe('事件 schema', () => {
     expect(ledgerEvent.safeParse({ ...good, seq: 0 }).success).toBe(false)
     expect(ledgerEvent.safeParse({ ...good, ts: '昨天' }).success).toBe(false)
     expect(ledgerEvent.safeParse({ ...good, actor: '' }).success).toBe(false)
-    expect(ledgerEvent.safeParse({ ...good, type: 'lease.renewed' }).success).toBe(false)
+    expect(ledgerEvent.safeParse({ ...good, type: 'node.registered' }).success).toBe(false)
     expect(ledgerEvent.safeParse({ ...good, extra: 1 }).success).toBe(false)
-  })
-
-  test('task.created 的合同补齐默认值', () => {
-    const r = parseLedgerEvent(envelope('task.created', samples['task.created'].valid))
-    expect(r.ok).toBe(true)
-    if (r.ok && r.data.type === 'task.created' && r.data.payload.contract.kind === 'managed')
-      expect(r.data.payload.contract.timeout_s).toBe(3600)
-    expect(r.ok && r.data.type === 'task.created' && r.data.payload.contract.kind).toBe('managed')
   })
 
   test('task.created 可带固定的约定副本', () => {
@@ -703,52 +531,8 @@ describe('事件 schema', () => {
     expect(parse('task.returned', { submission_id, reason: 'x'.repeat(2001) }).success).toBe(false)
   })
 
-  test('交付任务允许的事件名单只含作用域为 task 的事件', () => {
-    expect([...DELIVERY_ONLY_EVENT_TYPES]).toEqual([
-      'task.claimed',
-      'task.submitted',
-      'task.checked',
-      'task.accepted',
-      'task.returned',
-      'task.auto_accepted',
-      'task.handed_off',
-      'task.claim_expired',
-      'task.pickup_overdue',
-      'task.trial_observed',
-      'task.trial_finished',
-      'task.observed',
-      'task.auto_closed',
-      'task.evidence_checked',
-    ])
-    expect([...DELIVERY_TASK_EVENT_TYPES].sort() as string[]).toEqual(
-      [
-        ...DELIVERY_ONLY_EVENT_TYPES,
-        'task.blocked',
-        'task.replied',
-        'task.unblocked',
-        'task.failed',
-        'task.cancelled',
-        'task.requeued',
-      ].sort(),
-    )
-    for (const type of DELIVERY_TASK_EVENT_TYPES) expect(EVENT_SCOPES[type]).toBe('task')
-    // 带任务编号但作用域为 none 的收件箱事件不在名单里，store 不按种类拦它们。
-    expect(EVENT_SCOPES['inbox.item_created']).toBe('none')
-    expect(EVENT_SCOPES['inbox.item_closed']).toBe('none')
-    expect(DELIVERY_TASK_EVENT_TYPES as readonly string[]).not.toContain('inbox.item_created')
-    // 托管派工专用的事件不在名单里。
-    for (const type of [
-      'task.started',
-      'lease.granted',
-      'task.verifying',
-      'task.done',
-      'task.reported',
-    ])
-      expect(DELIVERY_TASK_EVENT_TYPES as readonly string[]).not.toContain(type)
-  })
-
   test('parse 辅助函数返回 invalid_event', () => {
-    const r = parseLedgerEventDraft({ type: 'task.done', actor: 'hub', payload: {} })
+    const r = parseLedgerEventDraft({ type: 'task.failed', actor: 'hub', payload: {} })
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.code).toBe('invalid_event')
   })
@@ -757,16 +541,7 @@ describe('事件 schema', () => {
 describe('事件触发的状态转换', () => {
   /** 期望表：事件 → 允许的当前状态（null=任务不存在）→ 之后的状态。独立于实现手写。 */
   const expected: Record<string, [TaskStatus | null, TaskStatus][]> = {
-    'policy.decided': TASK_STATUSES.map((status) => [status, status]),
     'task.created': [[null, 'queued']],
-    'task.policy_changed': [
-      ['running', 'running'],
-      ['verifying', 'verifying'],
-      ['blocked', 'blocked'],
-    ],
-    'task.started': [['queued', 'running']],
-    'task.attempt_ended': TASK_STATUSES.map((status) => [status, status]),
-    'lease.granted': [['running', 'running']],
     // 交付任务（add-delivery-tasks D9）。
     'task.claimed': [['queued', 'running']],
     'task.submitted': [['running', 'verifying']],
@@ -793,80 +568,23 @@ describe('事件触发的状态转换', () => {
       ['blocked', 'cancelled'],
       ['verifying', 'cancelled'],
     ],
-    'task.reported': [['running', 'running']],
-    'task.report_consumed': [
-      ['running', 'running'],
-      ['verifying', 'verifying'],
-      ['blocked', 'blocked'],
-    ],
-    'task.report_conflict': [
-      ['running', 'running'],
-      ['verifying', 'verifying'],
-      ['blocked', 'blocked'],
-    ],
-    'task.verifying': [['running', 'verifying']],
-    'task.done': [
-      ['running', 'done'],
-      ['verifying', 'done'],
-    ],
     'task.failed': [
       ['running', 'failed'],
       ['verifying', 'failed'],
       ['blocked', 'failed'],
     ],
-    'task.blocked': [
-      // 仅中枢的 isolation_unavailable（store 另行校验身份与消息，worker-credential-isolation 6.1）。
-      ['queued', 'blocked'],
-      ['running', 'blocked'],
-      ['verifying', 'blocked'],
-      ['blocked', 'blocked'],
-    ],
-    'task.out_of_band': TASK_STATUSES.map((status) => [status, status]),
-    'task.reply_dropped': TASK_STATUSES.map((status) => [status, status]),
+    'task.blocked': [['running', 'blocked']],
     'task.unblocked': [['blocked', 'running']],
     'task.replied': [['blocked', 'blocked']],
-    'task.reply_fetched': [['blocked', 'blocked']],
-    'task.requeued_with_reply': [['blocked', 'queued']],
     'task.requeued': [
-      ['blocked', 'queued'],
-      ['running', 'queued'],
-      ['verifying', 'queued'],
       ['failed', 'queued'],
       ['done', 'queued'],
-    ],
-    'task.input_added': [
-      ['queued', 'queued'],
-      ['running', 'running'],
-      ['verifying', 'verifying'],
-      ['blocked', 'blocked'],
-      ['done', 'done'],
-      ['failed', 'failed'],
-    ],
-    'task.input_delivered': [
-      ['running', 'running'],
-      ['verifying', 'verifying'],
-      ['blocked', 'blocked'],
-    ],
-    'task.cancel_requested': [
-      ['running', 'running'],
-      ['verifying', 'verifying'],
-      ['blocked', 'blocked'],
     ],
     'task.cancelled': [
       ['queued', 'cancelled'],
       ['running', 'cancelled'],
       ['verifying', 'cancelled'],
       ['blocked', 'cancelled'],
-    ],
-    'task.lease_expired': [
-      ['running', 'running'],
-      ['verifying', 'verifying'],
-      ['blocked', 'blocked'],
-    ],
-    'task.branch_reported': [
-      ['running', 'running'],
-      ['verifying', 'verifying'],
-      ['blocked', 'blocked'],
     ],
     'task.pickup_overdue': [['queued', 'queued']],
     // 监测与分诊（add-observations-and-triage D15、D22）：观察不改状态；交了就结束只在等验收时
@@ -894,15 +612,7 @@ describe('事件触发的状态转换', () => {
   )
 
   const payloadFor = (type: EventType, from: TaskStatus | null) => {
-    if (type === 'task.requeued')
-      return {
-        reason:
-          from === 'done'
-            ? 'input'
-            : from === 'blocked' || from === 'failed'
-              ? 'manual'
-              : 'lease_expired',
-      }
+    if (type === 'task.requeued') return { reason: from === 'done' ? 'owner_return' : 'manual' }
     return samples[type].valid.payload
   }
 
@@ -932,7 +642,7 @@ describe('事件触发的状态转换', () => {
         payload: { submission_id, reason: '缺少价格一栏' },
       }),
     ).toEqual({ ok: true, data: 'running' })
-    // 托管任务验收中报失败照常（交付任务的拒绝在 store 按种类判断）。
+    // 状态机允许验收中失败；等本人验收时不许改报失败由 store 另行拦。
     expect(
       checkTaskEvent('verifying', { type: 'task.failed', payload: { message: '放弃' } } as never),
     ).toEqual({ ok: true, data: 'failed' })
@@ -996,43 +706,29 @@ describe('事件触发的状态转换', () => {
 
   test('已完成的任务不能再运行（task-ledger 场景）', () => {
     const r = checkTaskEvent('done', {
-      type: 'task.started',
-      payload: samples['task.started'].valid.payload,
+      type: 'task.claimed',
+      payload: samples['task.claimed'].valid.payload,
     } as never)
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.code).toBe('invalid_transition')
   })
 
-  test('blocked → blocked 只接受 lease_held=false（本轮结束）', () => {
-    const held = {
-      type: 'task.blocked',
-      payload: { reason: 'question', message: 'x', lease_held: true },
-    } as never
-    const ended = {
-      type: 'task.blocked',
-      payload: { reason: 'crashed', message: 'x', lease_held: false },
-    } as never
-    expect(checkTaskEvent('blocked', held).ok).toBe(false)
-    expect(checkTaskEvent('blocked', ended)).toEqual({ ok: true, data: 'blocked' })
-    expect(checkTaskEvent('running', held)).toEqual({ ok: true, data: 'blocked' })
+  test('卡住只从执行中进入，不能在卡住时再卡一次', () => {
+    const blocked = { type: 'task.blocked', payload: { reason: 'question', message: 'x' } } as never
+    expect(checkTaskEvent('running', blocked)).toEqual({ ok: true, data: 'blocked' })
+    for (const from of ['queued', 'verifying', 'blocked'] as const)
+      expect(checkTaskEvent(from, blocked).ok).toBe(false)
   })
 
   test('task.requeued 的 reason 必须与来源状态匹配', () => {
     const manual = { type: 'task.requeued', payload: { reason: 'manual' } } as never
-    const expired = { type: 'task.requeued', payload: { reason: 'lease_expired' } } as never
-    expect(checkTaskEvent('running', manual).ok).toBe(false)
-    expect(checkTaskEvent('blocked', expired).ok).toBe(false)
-    expect(checkTaskEvent('failed', expired).ok).toBe(false)
+    const returned = { type: 'task.requeued', payload: { reason: 'owner_return' } } as never
     expect(checkTaskEvent('failed', manual)).toEqual({ ok: true, data: 'queued' })
+    expect(checkTaskEvent('failed', returned).ok).toBe(false)
+    expect(checkTaskEvent('done', returned)).toEqual({ ok: true, data: 'queued' })
     expect(checkTaskEvent('done', manual).ok).toBe(false)
-    expect(checkTaskEvent('cancelled', manual).ok).toBe(false)
-    // 因 PR 评论恢复（input）只用于已结束的 done / failed。
-    const input = { type: 'task.requeued', payload: { reason: 'input', pr_event_seq: 3 } } as never
-    expect(checkTaskEvent('done', input)).toEqual({ ok: true, data: 'queued' })
-    expect(checkTaskEvent('failed', input)).toEqual({ ok: true, data: 'queued' })
-    expect(checkTaskEvent('blocked', input).ok).toBe(false)
-    expect(checkTaskEvent('running', input).ok).toBe(false)
-    expect(checkTaskEvent('cancelled', input).ok).toBe(false)
+    for (const from of ['queued', 'running', 'verifying', 'blocked', 'cancelled'] as const)
+      for (const event of [manual, returned]) expect(checkTaskEvent(from, event).ok).toBe(false)
   })
 
   test('非任务事件不涉及状态', () => {

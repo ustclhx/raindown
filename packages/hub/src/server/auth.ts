@@ -3,7 +3,6 @@ import {
   ACTOR_RE,
   ENDPOINTS,
   type EndpointDef,
-  type EndpointName,
   fail,
   fillPath,
   HEADERS,
@@ -11,7 +10,6 @@ import {
   isNodeActor,
   matchPath,
   ok,
-  type PathMatch,
   type Principal,
   type ProtocolErrorCode,
   type Result,
@@ -24,11 +22,10 @@ import type { Context, MiddlewareHandler } from 'hono'
 import { matchedRoutes } from 'hono/route'
 import { COMPOSED_HANDLER } from 'hono/utils/constants'
 import { errorResponse } from '../app.ts'
-import type { TaskCaller, TaskTokenAuthority } from './lease-tokens.ts'
 import type { BoundTokenLookup } from './tokens.ts'
 
 /**
- * 请求的认证方式：user token（`state/hub.token`）、绑定 token、派工凭证，
+ * 请求的认证方式：user token（`state/hub.token`）、绑定 token（以前签发的普通令牌），
  * 角色凭据（add-role-claims D4：认出带 `role` 的登记记录后，现读角色文件得到的角色与凭据），
  * 以及接入密钥（add-observations-and-triage D4：认出带 `source` 的登记记录，只能往自己的数据源写数据）。
  */
@@ -40,7 +37,6 @@ export type AuthInfo =
   | { kind: 'bound'; token_id: string }
   | RoleAuth
   | { kind: 'key'; token_id: string; source: TokenSourceRef }
-  | { kind: 'task'; task: TaskCaller }
   | { kind: 'none' }
 
 // 子应用无需额外的 Hono 泛型即可读取已校验的审计身份。
@@ -50,8 +46,6 @@ declare module 'hono' {
     auth: AuthInfo
     /** 角色凭据才有：按认证认定的凭据编号重新读角色文件、查登记表（见下文 `recheck`）。 */
     roleRecheck: () => Promise<Result<RoleAuth>>
-    /** 派工凭证才有：这份凭证此刻还有没有效（任务结束、租约失效后没有）。 */
-    taskRecheck: () => boolean
   }
 }
 
@@ -71,7 +65,7 @@ export function asMiddleware<T extends MiddlewareHandler>(handler: T): T {
 
 /**
  * 子应用设了 `onError` 时，Hono 挂载它的路由会把处理器包一层，原处理器放在 `COMPOSED_HANDLER` 上
- * （任务、节点路由都是这样），所以先取出原处理器再判定。
+ * （任务路由就是这样），所以先取出原处理器再判定。
  */
 export function isMiddleware(handler: unknown): boolean {
   if (typeof handler !== 'function') return false
@@ -183,10 +177,6 @@ export interface HubAuthOptions {
   /** user token（`state/hub.token`）。 */
   token?: string
   tokens?: BoundTokenLookup
-  /** 当前派工绑定的 worker 凭证。 */
-  taskTokens?: Pick<TaskTokenAuthority, 'authenticate'>
-  /** 某任务未过期的活动租约所属节点 id；用于任务详情与策略检查的 scope 校验。 */
-  leaseHolders?: (taskId: string) => readonly string[]
   /**
    * 现读一个角色的文件（add-role-claims D2：每次用角色凭据认证都读，不缓存）。
    * 不提供时角色凭据一律 403 `role_unavailable`。
@@ -200,88 +190,6 @@ export interface HubAuthOptions {
   roleEvidence?: (id: string) => { reads_external: boolean } | null
 }
 
-/** node:* 身份可以访问的接口；任务详情与策略检查还要校验任务级 scope。 */
-const NODE_ENDPOINTS: readonly EndpointName[] = [
-  'policy-check',
-  'nodes-register',
-  'nodes-isolation-notice',
-  'leases-acquire',
-  'leases-renew',
-  'leases-complete',
-  'leases-ack-reply',
-]
-
-/** 接口的路径匹配（共用的多参数匹配，参数值已解码）。 */
-const matcher = (name: EndpointName) => {
-  const { method, path } = ENDPOINTS[name]
-  return (c: Context): PathMatch | null =>
-    c.req.method === method ? matchPath(path, c.req.path) : null
-}
-const nodeMatchers = NODE_ENDPOINTS.map((n) => ({ name: n, match: matcher(n) }))
-const taskShow = matcher('tasks-show')
-const taskReport = matcher('tasks-report')
-const eventGet = matcher('events-get')
-const policyCheck = matcher('policy-check')
-/** 任务绑定的知识读取（add-worker-credential-isolation D3）：范围由路由按凭证的 workspace 计算。 */
-const kbReads = (['kb-search', 'kb-get', 'kb-query'] as const).map(matcher)
-
-/** 任务级 scope：user 可调试任意任务；节点只能操作自己持有未过期活动租约的任务。 */
-export function checkTaskScope(
-  c: Context,
-  taskId: string,
-  leaseHolders: HubAuthOptions['leaseHolders'],
-): Response | null {
-  const actor = c.get('actor')
-  if (actor === USER_ACTOR) return null
-  if (isNodeActor(actor) && leaseHolders?.(taskId).includes(actor.slice('node:'.length)))
-    return null
-  return errorResponse(c, 'scope_denied', `身份 ${actor} 不能访问该任务`)
-}
-
-/**
- * node:* 身份的权限范围：节点协议接口，以及自己持有活动租约任务的详情和策略检查。
- * 策略检查需要先校验请求并查到任务，再在路由中调用 checkTaskScope。
- * 注册与领取时，请求体中的 node_id 必须与身份一致。
- */
-async function checkNodeScope(
-  c: Context,
-  actor: string,
-  leaseHolders: HubAuthOptions['leaseHolders'],
-): Promise<Response | null> {
-  const nodeId = actor.slice('node:'.length)
-  const denied = () => errorResponse(c, 'scope_denied', `节点身份 ${actor} 不能访问该接口`)
-  const hit = nodeMatchers.find((m) => m.match(c))
-  if (hit) {
-    if (hit.name === 'nodes-register' || hit.name === 'leases-acquire') {
-      let bodyNode: unknown
-      try {
-        // Hono 缓存请求体，后续路由仍可再次读取。
-        bodyNode = (JSON.parse(await c.req.text()) as { node_id?: unknown } | null)?.node_id
-      } catch {
-        bodyNode = undefined
-      }
-      if (bodyNode !== undefined && bodyNode !== nodeId) {
-        return errorResponse(c, 'scope_denied', `节点身份 ${actor} 不能代表 ${String(bodyNode)}`)
-      }
-    }
-    // 隔离事实上报：路径中的节点必须是本身份。
-    if (hit.name === 'nodes-isolation-notice') {
-      const m = hit.match(c)
-      // 不合法的百分号编码：按身份不符拒绝（审查第二轮：不能是 500）。
-      const pathNode = m?.ok ? m.params.id : undefined
-      if (pathNode !== nodeId)
-        return errorResponse(c, 'scope_denied', `节点身份 ${actor} 只能以自己的节点 id 上报`)
-    }
-    return null
-  }
-  const show = taskShow(c)
-  if (show) {
-    if (!show.ok) return errorResponse(c, 'invalid_arguments', '任务路径编码不合法')
-    return checkTaskScope(c, show.params.id as string, leaseHolders)
-  }
-  return denied()
-}
-
 /**
  * 鉴权中间件（hub-daemon "Token 认证"、design D9）。判定表见 `docs/hub-auth.md`：
  *
@@ -293,7 +201,8 @@ async function checkNodeScope(
  * | user token             | 保留身份（不分大小写）或 node:*  | 403 reserved_actor      |
  * | user token             | 其他合法身份                     | 该身份（只能降级）        |
  * | 绑定 token             | 与绑定身份不一致（含 user）       | 403 actor_mismatch      |
- * | 绑定 token（node:<id>） | 缺省或一致                       | node:<id>，限节点协议    |
+ * | 绑定 token（node:<id>） | 任意                            | 403 scope_denied        |
+ * | 绑定 token             | 缺省或一致                       | 绑定的身份               |
  * | 角色凭据               | 与 role:<标识> 不一致（含 user）  | 403 actor_mismatch      |
  * | 角色凭据               | 缺省或一致，但角色文件不在、不合法、类别或 reads_external 与依据不符 | 403 role_unavailable |
  * | 角色凭据               | 预期角色头不是这个角色            | 403 role_mismatch       |
@@ -308,7 +217,7 @@ async function checkNodeScope(
  * 摘要用常数时间比较；错误响应不包含凭证或账本信息。健康检查不鉴权，身份记为 `unknown`。
  */
 export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
-  const { token, tokens, taskTokens, leaseHolders, principals, roleEvidence } = options
+  const { token, tokens, principals, roleEvidence } = options
   const expected = digest(token ?? '')
   return async (c, next) => {
     if (c.req.method === ENDPOINTS.health.method && c.req.path === ENDPOINTS.health.path) {
@@ -324,8 +233,7 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       timingSafeEqual(digest(presented), expected) && token !== undefined && token !== ''
     // 各种 token 都检查，避免按 token 种类出现时间差。
     const bound = tokens?.authenticate(presented) ?? null
-    const task = taskTokens?.authenticate(presented) ?? null
-    if (!isUser && !bound && !task) return errorResponse(c, 'unauthorized', '未授权')
+    if (!isUser && !bound) return errorResponse(c, 'unauthorized', '未授权')
 
     const currentActor = c.req.header(HEADERS.actor)?.trim()
     const legacyActor = c.req.header('X-Flow-Actor')?.trim()
@@ -440,6 +348,10 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       actor = declared === '' ? USER_ACTOR : declared
       c.set('auth', { kind: 'user' })
     } else if (bound) {
+      // 以前给运行任务的电脑签发的令牌：登记记录照读，能列出、能撤销，但不能再调用任何接口。
+      if (isNodeActor(bound.actor)) {
+        return errorResponse(c, 'scope_denied', '这份令牌是以前给节点用的，已经停用，请撤销它')
+      }
       if (declared !== '' && declared !== bound.actor) {
         return errorResponse(
           c,
@@ -449,54 +361,14 @@ export function hubAuth(options: HubAuthOptions = {}): MiddlewareHandler {
       }
       actor = bound.actor
       c.set('auth', { kind: 'bound', token_id: bound.id })
-    } else if (task) {
-      if (declared !== '' && declared !== task.actor) {
-        return errorResponse(c, 'actor_mismatch', `该 token 绑定的身份为 ${task.actor}`)
-      }
-      actor = task.actor
-      c.set('auth', { kind: 'task', task })
-      c.set('taskRecheck', () => taskTokens?.authenticate(presented) != null)
     } else return errorResponse(c, 'unauthorized', '未授权')
     c.set('actor', actor)
-    if (c.get('auth').kind === 'task') {
-      // 身份与 scope 来自凭证，任何自报 task id 或 actor 都不能扩权。默认拒绝未来新增接口。
-      const target = taskShow(c) ?? taskReport(c)
-      // 事件范围由路由读取事件后按凭证的任务与 workspace 校验。
-      // 知识读取的可见范围由路由按凭证绑定的 workspace 过滤。
-      if (
-        eventGet(c) ||
-        kbReads.some((m) => m(c)) ||
-        (c.req.method === 'GET' && c.req.path === '/v1/binding')
-      ) {
-        await next()
-        return
-      }
-      if (target && !target.ok) return errorResponse(c, 'invalid_arguments', '任务路径编码不合法')
-      const decoded = target?.ok ? target.params.id : undefined
-      if (!decoded || decoded !== task?.task_id) {
-        return errorResponse(c, 'forbidden', '派工凭证只能读取与上报当前任务')
-      }
-      await next()
-      return
-    }
-    if (policyCheck(c) && actor !== USER_ACTOR && !isNodeActor(actor)) {
-      return errorResponse(c, 'scope_denied', '策略检查只允许 user 或持有活动租约的节点调用')
-    }
-    if (isNodeActor(actor)) {
-      const denied = await checkNodeScope(c, actor, leaseHolders)
-      if (denied) return denied
-    }
-    // 节点协议的写接口（注册、领取、续约、完成、ack-reply）只允许 user（本机节点用 user token）与 node:*。
-    // 其他身份（user token 降级的 AI、绑定 AI token）一律拒绝：领取租约会拿到任务合同与租约令牌。
-    if (actor !== USER_ACTOR && !isNodeActor(actor) && nodeMatchers.some((m) => m.match(c))) {
-      return errorResponse(c, 'scope_denied', `身份 ${actor} 不能访问节点协议接口`)
-    }
     await next()
   }
 }
 
 /**
- * 只有用户能做的操作（hub-daemon "只有用户能做的操作"）：身份不是 user 时返回 403 `user_only`，
+ * 只有用户能做的操作（hub-daemon "只有本人能做的操作"）：身份不是 user 时返回 403 `user_only`，
  * 在读取请求体和调用服务之前拒绝，因此不会产生任何事件。
  */
 export function userOnly(what: string): MiddlewareHandler {

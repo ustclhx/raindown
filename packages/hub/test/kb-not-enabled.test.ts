@@ -240,9 +240,9 @@ describe('1B 起：默认读取完全跳过 research/', () => {
         empty: await searchIndex(home, { query: '火星基地' }),
         catalogue: await searchIndex(home, {}),
         query: await queryIndex(home, ['type=note']),
-        queryTask: await queryIndex(home, ['workspace=ws/xuanxue-saas'], {
-          kind: 'task',
-          workspace: 'ws/xuanxue-saas',
+        queryRole: await queryIndex(home, ['workspace=ws/xuanxue-saas'], {
+          kind: 'role',
+          principal: { id: 'aa', workspaces: ['ws/xuanxue-saas'], reads_external: false, can: [] },
         }),
         brief,
         blocks: blocks.data.map((t) => renderManagedBlock(t.input)).join('\n'),
@@ -279,7 +279,7 @@ describe('1B 起：默认读取完全跳过 research/', () => {
 })
 
 describe('1B 起：可信条目对非本人只给公开视图', () => {
-  test('派工、角色、本机读到标题、摘要和正文，没有原始头部、文件路径和摘要值；本人读到完整记录', async () => {
+  test('角色、本机读到标题、摘要和正文，没有原始头部、文件路径和摘要值；本人读到完整记录', async () => {
     const home = await freshHome('raindown-not-enabled-view-')
     seedTrusted(home)
     const fields = async (reader: Parameters<typeof getEntry>[2]) => {
@@ -288,7 +288,6 @@ describe('1B 起：可信条目对非本人只给公开视图', () => {
       return ['raw_header', 'file', 'digest'].filter((k) => k in r.data)
     }
     expect(await fields({ kind: 'user' })).toEqual(['raw_header', 'file', 'digest'])
-    expect(await fields({ kind: 'task', workspace: 'ws/xuanxue-saas' })).toEqual([])
     expect(
       await fields({
         kind: 'role',
@@ -443,7 +442,7 @@ describe('7 起：写外部调研的接口挂上（反转"2 起：写外部调�
         200,
         ['expires_on', 'id', 'workspace'],
       ])
-      // 正向对照：知识读取路由照旧只给派工与角色（本人令牌 403 scope_denied）。
+      // 正向对照：知识读取路由照旧只给角色（本人令牌 403 scope_denied）。
       const search = await post('/v1/kb/search', { query: '干支日' })
       expect(search.status).toBe(403)
       const names = Object.values(ENDPOINTS).map((e) => `${e.method} ${e.path}`)
@@ -458,7 +457,7 @@ describe('7 起：写外部调研的接口挂上（反转"2 起：写外部调�
 })
 
 describe('2 起：无资格身份的 research 节固定为空', () => {
-  test('本机、派工、只读内部内容的角色带 research: true 得到固定空节；正向对照：本人看得到', async () => {
+  test('本机、只读内部内容的角色带 research: true 得到固定空节；正向对照：本人看得到', async () => {
     const home = await freshHome('raindown-not-enabled-research-search-')
     seedTrusted(home)
     const w = await writeResearch(
@@ -477,7 +476,6 @@ describe('2 起：无资格身份的 research 节固定为空', () => {
     const sections: Record<string, string> = {}
     for (const [name, reader] of [
       ['local', { kind: 'local' }],
-      ['task', { kind: 'task', workspace: 'ws/xuanxue-saas' }],
       [
         'role',
         {
@@ -489,7 +487,7 @@ describe('2 起：无资格身份的 research 节固定为空', () => {
       const r = await searchIndex(home, { query: '干支日', research: true }, reader)
       sections[name] = r.ok ? JSON.stringify(r.data.research) : r.error.code
     }
-    expect(sections).toEqual({ local: fixed, task: fixed, role: fixed })
+    expect(sections).toEqual({ local: fixed, role: fixed })
     const owner = await searchIndex(home, { query: '干支日', research: true }, { kind: 'user' })
     expect(owner.ok ? owner.data.research?.items.map((i) => i.id) : []).toEqual([w.data.id])
   })

@@ -48,13 +48,6 @@ describe('错误响应不回显请求里的值', () => {
         expect(JSON.stringify(r.body)).not.toContain(sample)
       }
     }
-    // 协议里另有含义的字段仍点名（交付任务带执行器）。
-    const executor = await e.post('/v1/delivery-tasks', {
-      goal: 'x',
-      workspace: WS,
-      executor: 'fake',
-    })
-    expect(executor.body.error.message).toContain('executor')
   })
 
   test('可选字段拼错：提示附上这个操作（或这个上报状态）可以填写的字段名，整个响应不含写错的键名，无写入', async () => {

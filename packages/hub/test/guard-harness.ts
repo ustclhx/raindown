@@ -25,11 +25,9 @@ import {
 } from './roles-fixtures.ts'
 
 /**
- * "接口 × 身份"守卫（add-role-claims 4.6）用的真实中枢：八种调用方（`guard-table.ts` 的 `CALLERS`）各一份真实凭据。
+ * "接口 × 身份"守卫（add-role-claims 4.6）用的真实中枢：六种调用方（`guard-table.ts` 的 `CALLERS`）各一份真实凭据。
  * - 本人、降级：使用者令牌（降级带 `X-Raindown-Actor: claude`）；
  * - 绑定：普通本机绑定令牌，现在的签发不能生成，用登记表里的既有记录夹具；
- * - 节点：经令牌签发接口真实签发；
- * - 派工：节点真实领到的托管任务的凭据；
  * - 角色：登记表夹具；第 9B 节另用真实签发出的凭据换掉它再跑一遍角色那一列（`tokens.role` 可替换）；
  * - 接入密钥：登记表夹具（数据源 `site`，add-observations-and-triage D4）；签发接口在第 2 节；
  * - 无令牌。
@@ -81,7 +79,6 @@ export interface GuardHub {
   user(path: string, body?: unknown): Promise<Reply>
   seq(): Promise<number>
   newDelivery(ws?: string, deliverable?: string): Promise<string>
-  newManaged(ws?: string): Promise<string>
   /** 本人领取，返回领取编号。 */
   claim(id: string): Promise<string>
   /** 角色 bot 用 `tokens.role` 当前那份凭据领取，返回领取编号。 */
@@ -95,7 +92,6 @@ export interface GuardHub {
   evidenceIdle(): Promise<void>
   /** 角色 bot 提一条新建议（第 6 节），返回编号。 */
   suggested(): Promise<string>
-  dispatchTask: string
   /** 启动前写进账本的一份已判成效（成效接口的本人那格要 200）。 */
   outcome: string
 }
@@ -108,10 +104,6 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   writeFileSync(
     join(home, 'config', 'workspaces', 'demo.yaml'),
     `id: demo\nkind: product\nname: demo\ndescription: 测试\nrepos: [${JSON.stringify(repo)}]\n`,
-  )
-  writeFileSync(
-    join(home, 'config', 'roles', 'dev.yaml'),
-    'name: dev\nexecutor: fake\nprompt: 测试\n',
   )
   // 角色开了建任务、提建议、往数据源写数据、查数据的能力：守卫表里这几格验角色成功（add-role-claims 第 5 节、
   // add-observations-and-triage 第 2、6 节）。
@@ -258,19 +250,6 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     if (!status.includes(got.status)) throw new Error(`${got.status} ${got.text}`)
     return got.body.data
   }
-  const nodeToken = (await must(user('/v1/hub/tokens', { actor: 'node:n-guard' }))).secret as string
-  const newManaged = async (ws = GUARD_WS) =>
-    (
-      await must(
-        user('/v1/tasks', {
-          goal: '托管任务',
-          workspace: ws,
-          role: 'dev',
-          executor: 'fake',
-          idempotency_key: `m-${Math.random()}`,
-        }),
-      )
-    ).task.id as string
   const newDelivery = async (ws = GUARD_WS, deliverable?: string) =>
     (
       await must(
@@ -283,26 +262,10 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
         }),
       )
     ).task.id as string
-  // 派工令牌：节点领到的托管任务。
-  const dispatchTask = await newManaged()
-  await must(
-    user('/v1/nodes', {
-      node_id: 'n-fake',
-      hostname: 'h',
-      version: '0',
-      capabilities: ['executor:fake'],
-    }),
-  )
-  const fake = await must(
-    user('/v1/leases', { node_id: 'n-fake', capabilities: ['executor:fake'], wait_s: 0 }),
-  )
-  const dispatch = fake.lease.dispatch_token as string
   const tokens: Record<CallerName, string | null> = {
     user: userToken,
     downgraded: userToken,
     bound: boundSecret,
-    node: nodeToken,
-    task: dispatch,
     role: roleSecret(2),
     key: keySecret,
     none: null,
@@ -338,7 +301,6 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     user,
     seq: async () => (await raw('/v1/health', null)).body.data.ledger_seq as number,
     newDelivery,
-    newManaged,
     claim,
     roleClaim,
     submitted,
@@ -360,7 +322,6 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
         )
       ).suggestion.id as string,
     outcome,
-    dispatchTask,
   }
 }
 

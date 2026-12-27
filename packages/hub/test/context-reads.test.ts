@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { HubClient, type LedgerEvent, okBody, showTaskData, taskSectionData } from '@raindown/core'
-import { createHubApp, createTaskRoutes, createTaskService } from '../src/index.ts'
-import { anyRole, drafts, must, startTask, sys, tempLedger, WS } from './ledger-helpers.ts'
+import { createHubApp, createTaskRoutes, createTaskService, type EventInput } from '../src/index.ts'
+import { createDelivery, must, startTask, sys, tempLedger, WS } from './ledger-helpers.ts'
 import { authHeaders, testToken } from './server-fixtures.ts'
 
 const cleanups: Array<() => void> = []
@@ -12,25 +12,13 @@ afterEach(() => {
 async function setup() {
   const l = await tempLedger()
   cleanups.push(l.cleanup)
-  const tasks = createTaskService({ ledger: l.store, workspaceExists: () => true, roles: anyRole })
+  const tasks = createTaskService({ ledger: l.store })
   const global = must(
     l.store.append({ type: 'hub.rebuilt', payload: { events_replayed: 0, duration_ms: 0 } }, sys),
   )
   const ledger = { ...l.store }
   const app = createHubApp({
     token: testToken,
-    taskTokens: {
-      authenticate: (token) =>
-        token === 'worker-token'
-          ? {
-              actor: 'dev',
-              task_id: 'own',
-              workspace: WS,
-              lease_id: 'lease-worker',
-              attempt: 1,
-            }
-          : null,
-    },
     mount: [{ path: '/', app: createTaskRoutes({ ledger, tasks }) }],
   })
   const read = (path: string) => app.request(path, { headers: authHeaders })
@@ -39,8 +27,8 @@ async function setup() {
 
 test('event_get 按精确seq读取：user可跨workspace，降级身份一律不能按编号读', async () => {
   const s = await setup()
-  const own = must(s.store.append(drafts('own')['task.created'], sys))
-  const other = must(s.store.append(drafts('other', { ws: 'ws/other' })['task.created'], sys))
+  const own = createDelivery(s.store, 'own')
+  const other = createDelivery(s.store, 'other', 'ws/other')
   for (const seq of [own.seq, other.seq, s.global.seq]) {
     expect((await s.read(`/v1/events/${seq}`)).status).toBe(200)
     const ai = await s.app.request(`/v1/events/${seq}`, {
@@ -77,76 +65,82 @@ test('event_get 保留未知事件，遮蔽历史内容中的疑似密钥；读�
   expect(result.event.payload).toEqual({ nested: { text: '旧记录 Bearer [REDACTED:bearer]' } })
 })
 
-test('task_show 默认保持完整；分段分页可追回全部终端片段并列出关联事件、派工、回复', async () => {
+test('task_show 默认保持完整；分段分页列出事件与回复，每段都是说好的那一段', async () => {
   const s = await setup()
-  must(s.store.append(drafts('task-1')['task.created'], sys))
+  createDelivery(s.store, 'task-1')
   const d = startTask(s.store, 'task-1')
-  const text = '终端完整片段'.repeat(70)
-  must(
-    s.store.append(
-      { ...d['task.blocked'], payload: { ...d['task.blocked'].payload, tail: [text] } },
-      sys,
-    ),
-  )
+  must(s.store.append(d['task.blocked:question'], { actor: 'user' }))
   const full = okBody(showTaskData).parse(await (await s.read('/v1/tasks/task-1')).json())
-  expect(full.data.events.length).toBe(4)
-  expect(full.data.attempts).toHaveLength(1)
-  expect(full.data.task.blocked?.tail).toEqual([text])
-  let reconstructed = ''
-  let offset = 0
-  do {
-    const query = new URLSearchParams({ section: 'tail', offset: String(offset), limit: '100' })
-    const { data } = okBody(taskSectionData).parse(
-      await (await s.read(`/v1/tasks/task-1?${query}`)).json(),
-    )
-    if (data.section !== 'tail') throw new Error('应返回终端片段')
-    expect(data.task.blocked?.tail).toBeUndefined()
-    expect(data.total).toBe(text.length)
-    reconstructed += data.tail
-    offset = data.next_offset ?? text.length
-  } while (offset < text.length)
-  expect(reconstructed).toBe(text)
+  expect(full.data.events.length).toBe(3)
   const page = okBody(taskSectionData).parse(
-    await (await s.read('/v1/tasks/task-1?section=events&offset=1&limit=2')).json(),
+    await (await s.read('/v1/tasks/task-1?section=events&offset=1&limit=1')).json(),
   )
   if (page.data.section !== 'events') throw new Error('应返回事件分页')
-  expect(page.data.events.map((event) => event.type)).toEqual(['task.started', 'lease.granted'])
-  expect(page.data).toMatchObject({ total: 4, has_more: true, next_offset: 3 })
-  for (const section of ['summary', 'attempts', 'replies'] as const) {
+  expect(page.data.events.map((event) => event.type)).toEqual(['task.claimed'])
+  expect(page.data).toMatchObject({ total: 3, has_more: true, next_offset: 2 })
+  for (const section of ['summary', 'replies'] as const) {
     expect(
       okBody(taskSectionData).parse(
         await (await s.read(`/v1/tasks/task-1?section=${section}`)).json(),
       ).data.section,
     ).toBe(section)
   }
-  expect((await s.read('/v1/tasks/task-1?section=tail&offset=-1')).status).toBe(400)
+  expect((await s.read('/v1/tasks/task-1?section=events&offset=-1')).status).toBe(400)
+  // 早先给执行过程用的两段已经没有。
+  for (const section of ['tail', 'attempts'])
+    expect((await s.read(`/v1/tasks/task-1?section=${section}`)).status).toBe(400)
 })
 
-test('任务绑定event_get只读取同任务同workspace事件；越界与不存在响应一致', async () => {
+test('这张任务名下的收件箱事件对降级身份不出现，总数与分页也不算；本人照常看到', async () => {
   const s = await setup()
-  const own = must(s.store.append(drafts('own')['task.created'], sys))
-  const sameWorkspace = must(s.store.append(drafts('another')['task.created'], sys))
-  const otherWorkspace = must(
-    s.store.append(drafts('other', { ws: 'ws/other' })['task.created'], sys),
-  )
-  const read = (seq: number) =>
-    s.app.request(`/v1/events/${seq}`, {
-      headers: { Authorization: 'Bearer worker-token' },
+  createDelivery(s.store, 'task-1')
+  const add = (event: Record<string, unknown>) =>
+    must(s.store.append(event as unknown as EventInput, { actor: 'hub' }))
+  add({
+    type: 'inbox.item_created',
+    task_id: 'task-1',
+    workspace: WS,
+    payload: {
+      item_id: 'blk.1',
+      source: 'task',
+      source_ref: 'task-1',
+      level: 'decide',
+      title: '只给本人看的条目',
+      body: '',
+      actions: ['reply'],
+    },
+  })
+  add({
+    type: 'inbox.item_updated',
+    task_id: 'task-1',
+    workspace: WS,
+    payload: { item_id: 'blk.1', body: '只给本人看的更新' },
+  })
+  // 排在收件箱事件后面的一条，分页时不能因为滤掉前面的而漏掉或错位。
+  startTask(s.store, 'task-1')
+  const read = async (query: string, actor?: string) => {
+    const res = await s.app.request(`/v1/tasks/task-1${query}`, {
+      headers: { ...authHeaders, ...(actor ? { 'X-Raindown-Actor': actor } : {}) },
     })
-  const response = await read(own.seq)
-  expect(response.status).toBe(200)
-  expect(await response.json()).toMatchObject({ ok: true, data: { event: { task_id: 'own' } } })
-  const missing = await read(9999)
-  expect(missing.status).toBe(404)
-  const absent = await missing.json()
-  for (const seq of [sameWorkspace.seq, otherWorkspace.seq, s.global.seq]) {
-    const denied = await read(seq)
-    expect(denied.status).toBe(missing.status)
-    expect(await denied.json()).toEqual(absent)
+    expect(res.status).toBe(200)
+    return (await res.json()) as {
+      data: { events: { type: string }[]; total?: number; has_more?: boolean }
+    }
   }
-  // 即使事件 task_id 相同，也不能读取与凭证 workspace 不一致的历史记录。
-  s.ledger.eventsAfter = () => [{ ...own, workspace: 'ws/other' }]
-  const wrongWorkspace = await read(own.seq)
-  expect(wrongWorkspace.status).toBe(404)
-  expect(await wrongWorkspace.json()).toEqual(absent)
+  const types = (r: Awaited<ReturnType<typeof read>>) => r.data.events.map((e) => e.type)
+  for (const query of ['', '?section=events&limit=500']) {
+    const ai = await read(query, 'claude')
+    expect(types(ai)).toEqual(['task.created', 'task.claimed'])
+    expect(JSON.stringify(ai)).not.toContain('只给本人看的')
+    const own = await read(query)
+    expect(types(own)).toEqual([
+      'task.created',
+      'inbox.item_created',
+      'inbox.item_updated',
+      'task.claimed',
+    ])
+    expect(JSON.stringify(own)).toContain('只给本人看的更新')
+  }
+  const last = await read('?section=events&offset=1&limit=1', 'claude')
+  expect([types(last), last.data.total, last.data.has_more]).toEqual([['task.claimed'], 2, false])
 })

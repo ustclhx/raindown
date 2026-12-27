@@ -6,7 +6,6 @@ import {
   createBotArchive,
   EMPTY_INBOX_CONFIG,
   fail,
-  type HubConfig,
   type HubStatusData,
   inboxActRequest,
   inboxCadence,
@@ -16,14 +15,11 @@ import {
   listPrincipals,
   listSources,
   loadChannelsConfig,
-  loadHubConfig,
   loadInboxConfig,
   loadPrincipal,
   ok,
   onMeaningProblem,
   type PrincipalKind,
-  policyActionsOf,
-  policyRuleHash,
   type Result,
   raindownPaths,
   readableEntryIds,
@@ -83,13 +79,8 @@ import { type LedgerStore, openLedger } from '../ledger/store.ts'
 import {
   createTaskService,
   type PlatformSignOffReader,
-  roleLookupFromHome,
   workspaceCheckFromHome,
-  workspaceLookupFromHome,
 } from '../ledger/tasks.ts'
-import { createExistingPrReactor, type ExistingPrLookup } from '../nodes/existing-pr.ts'
-import { createNodeProtocol, type NodeProtocol } from '../nodes/protocol.ts'
-import { roleIsolationFromHome } from '../nodes/role-isolation.ts'
 import { sourceNamesOf } from '../outcomes/present.ts'
 import { createOutcomePreview } from '../outcomes/preview.ts'
 import { createOutcomeRoutes } from '../outcomes/routes.ts'
@@ -98,13 +89,6 @@ import {
   enabledFor,
   type HubPlatformSignOff,
 } from '../platform-signoff/service.ts'
-import { createPolicyRoutes } from '../policy/routes.ts'
-import { createPolicyService, type PolicyService } from '../policy/service.ts'
-import { verifyPolicyFromHome } from '../policy/verify.ts'
-import { createGhApi, type GhApi, type RepoOriginLookup } from '../pr/github.ts'
-import { createPrPassthrough } from '../pr/passthrough.ts'
-import { createPrSubscriptionReactor } from '../pr/subscriptions.ts'
-import { createPrWatcher, type PrWatcher } from '../pr/watcher.ts'
 import { callerFrom } from '../principals/caller.ts'
 import { createPrincipalRoutes } from '../principals/routes.ts'
 import { createPrincipalService } from '../principals/service.ts'
@@ -114,6 +98,7 @@ import { createProbeService, type ProbeService } from '../probe/service.ts'
 import { createDailyReports, type DailyReports } from '../reports/daily.ts'
 import { createReportRoutes } from '../reports/routes.ts'
 import { createScheduler, type Scheduler } from '../scheduler/index.ts'
+import { startSleepWatch } from '../scheduler/sleep.ts'
 import { type ConfigSync, createConfigSync } from '../scheduling/config-sync.ts'
 import { redactingLogger } from '../secrets/logger.ts'
 import { SecretRedactor } from '../secrets/redactor.ts'
@@ -128,7 +113,6 @@ import { createWakeService, type WakeService } from '../wake/service.ts'
 import { createWorkerReportRoutes } from '../worker-report/routes.ts'
 import { createWorkspaceRoutes, workspaceCreator } from '../workspaces/index.ts'
 import { systemClock } from './clock.ts'
-import { createTaskTokenAuthority } from './lease-tokens.ts'
 import { consoleLogger } from './maintenance.ts'
 import { type RunningHub, type StartHubOptions, startHub } from './start.ts'
 import { ensureHubToken } from './token.ts'
@@ -136,14 +120,10 @@ import { ensureHubToken } from './token.ts'
 export interface RunHubOptions
   extends Omit<
     StartHubOptions,
-    'ledger' | 'openLedger' | 'onLedgerOpen' | 'onListening' | 'routes' | 'onStop' | 'leaseHolders'
+    'ledger' | 'openLedger' | 'onLedgerOpen' | 'onListening' | 'routes' | 'onStop'
   > {
   /** 网页构建结果的目录（测试用）。 */
   uiDist?: string
-  /** 已有 PR 判定的只读查询注入点（测试用）。 */
-  existingPrQuery?: ExistingPrLookup
-  /** PR 订阅采集的注入点（测试用）：假的 gh 查询、登记仓库 origin 与轮询间隔。 */
-  prWatch?: { gh?: GhApi; origin?: RepoOriginLookup; tickMs?: number }
   /** 密钥解析的注入点（测试用）；默认用 sops 解密 `config/secrets.sops.yaml`。 */
   secrets?: Pick<HubSecretsOptions, 'load' | 'debounceMs' | 'onChange'> & {
     /** 是否监听 config/ 的变化，默认 true。 */
@@ -203,10 +183,10 @@ export interface RunHubOptions
 }
 
 /**
- * 生产用的中枢组合：取得锁后打开 `state/ledger-v2.db`，挂载任务路由与节点协议路由，
- * 启动租约过期扫描、睡眠检测与定时调度，把每日备份写成 `hub.backup_done`，启动成功后写入 `hub.started`，
+ * 生产用的中枢组合：取得锁后打开 `state/ledger-v2.db`，挂载任务路由，
+ * 启动睡眠检测与定时调度，把每日备份写成 `hub.backup_done`，启动成功后写入 `hub.started`，
  * 然后启动收件箱（反应器、提案目录监听、推送节奏与渠道管理器）。
- * 注入的 clock 同时用于账本的事件时间戳，保证租约到期时间与扫描用同一个时钟。
+ * 注入的 clock 同时用于账本的事件时间戳，保证领取到期时间与清扫用同一个时钟。
  */
 export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> {
   // 没有网页的样式和脚本就不启动，此时还没动任何数据。
@@ -286,7 +266,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const digestTime = () => inboxCadence(inbox?.config() ?? EMPTY_INBOX_CONFIG).digest_time
   /** 收件箱操作的依赖：HTTP 路由与中枢内渠道共用同一个实现（actOnInbox）。 */
   let inboxActions: InboxActionDeps | undefined
-  let policiesService: PolicyService | undefined
   let ledger: LedgerStore | undefined
   /** 采样数据文件（add-observations-and-triage D5）：监听之前打开并清除一次，停机时最后关。 */
   let observations: ObservationsStore | undefined
@@ -318,13 +297,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       logger.warn('采样数据文件正被占用，这次没有清除，下次清除时再试')
     } else if (!r.truncated) logger.warn('采样数据文件清除后没能截断预写日志，下次清除时再试')
   }
-  let config: HubConfig | undefined
-  let protocol: NodeProtocol | undefined
-  let existingPr: ReturnType<typeof createExistingPrReactor> | undefined
-  /** PR 自动订阅与采集（harness-neutral 8.1、8.3）：只对 github.watch 的 workspace 生效。 */
-  let prSubscriptions: ReturnType<typeof createPrSubscriptionReactor> | undefined
-  let prWatcher: PrWatcher | undefined
-  let prPassthrough: ReturnType<typeof createPrPassthrough> | undefined
+  /** 睡眠检测：醒来后让定时规则补发错过的那一次。 */
+  let stopSleepWatch: (() => void) | undefined
   // Web 页面（6.1）：会话在打开账本时从状态文件读回；Host 校验需要实际监听的端口，启动成功后才填入。
   const uiSessions = createUiSessions({
     path: uiSessionsPath(options.home),
@@ -338,11 +312,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   // Telegram 绑定码（5.1）：只在内存中，HTTP 路由申请、插件兑换。
   const telegramLinks = createTelegramLinks({ now: () => clock.now() })
   let uiPort: number | undefined
-  const leaseHolders = (taskId: string) => {
-    const lease = ledger?.activeLease(taskId)
-    return lease && Date.parse(lease.expires_at) > clock.now() ? [lease.node_id] : []
-  }
-  const taskTokens = createTaskTokenAuthority({ ledger: () => ledger, now: () => clock.now() })
   // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
   // 接口与网页角色页用同一个入口。
   const wakeTest: NonNullable<RunHubOptions['wakeTest']> =
@@ -351,13 +320,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const started = await startHub({
     ...options,
     wakeTest,
-    leaseHolders,
-    taskTokens,
     openLedger: async (stop) => {
-      // startHub 在打开账本之前已校验过 hub.yaml，这里再读一次取租约参数。
-      const loaded = await loadHubConfig(options.home)
-      if (!loaded.ok) throw new Error(loaded.error.message)
-      config = loaded.data
       const token = await ensureHubToken(options.home)
       if (token.ok) redactor.add('state/hub.token', token.data)
       await secrets.reload()
@@ -374,7 +337,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         redact: redactor.redact,
       })
-      // 接请求之前就按本人的设置分级：收件箱要等监听之后才启动，节点注册、上报可能先到（之后由 startInbox 接着热加载）。
+      // 接请求之前就按本人的设置分级：收件箱要等监听之后才启动，上报可能先到（之后由 startInbox 接着热加载）。
       const levels = await loadInboxConfig(options.home)
       if (levels.ok) bindInboxLevels(ledger, () => levels.data)
       const lastEvent = ledger.latestEvent()
@@ -382,8 +345,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       return ledger
     },
     onLedgerOpen: async () => {
-      if (!ledger || !config) return
-      policiesService = createPolicyService({ home: options.home, ledger, clock, logger })
+      if (!ledger) return
       reports = createDailyReports({
         ledger,
         clock,
@@ -400,15 +362,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         held: (itemId) => suggestions?.held(itemId) === true,
         logger,
       })
-      // 策略文件错误由 status 报告；后续判定继续失败关闭，定期检查会重试。
-      const initialPolicies = await policiesService.load()
-      if (!initialPolicies.ok) logger.warn('策略加载失败', initialPolicies.error)
-      // 中枢停机期间节点无法续约：重启后给每个活动租约至少一个 TTL 的宽限，
-      // 让仍在运行的节点有机会续上，而不是在第一次扫描时被误判为 node_lost（hub-daemon "崩溃后自动恢复"）。
-      const graceUntil = new Date(clock.now() + config.lease_ttl_s * 1000).toISOString()
-      for (const lease of ledger.activeLeases()) {
-        if (lease.expires_at < graceUntil) ledger.renewLease(lease.lease_id, graceUntil)
-      }
       // 叫醒：账本打开后立即订阅提交，接口开始接请求之前就位，不漏掉任何一张本人建的任务。
       const readPrincipal = options.wake?.principals
       wake = createWakeService({
@@ -466,8 +419,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       options.review?.onReady?.({ trigger: review })
     },
     routes: (_ledger, { tokens }) => {
-      if (!ledger || !config || !policiesService) return { mount: [] }
-      const policy = policiesService
+      if (!ledger) return { mount: [] }
       const store = ledger
       progress = createBotProgressService({
         sources: options.botProgress?.sources ?? (() => progressSources(options.home)),
@@ -503,8 +455,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ledger,
         evidence: (id) => principals.evidence(id),
         hasCredential: (id) => tokens.roleCredentials(id).some((c) => c.revoked_at === null),
-        policyVersion: () => policy.version(),
-        policyActions: () => policyActionsOf(policy.current()?.rules ?? []),
         knowledge,
         registeredSecrets: knownSecretRedactor(redactor.redact),
         now: () => clock.now(),
@@ -525,24 +475,18 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const catalogue = catalogueReaderFromHome(options.home)
       const tasks = createTaskService({
         ledger,
-        policy,
         rejections,
-        workspaceExists: workspaceCheckFromHome(options.home),
-        verifyPolicy: verifyPolicyFromHome(options.home, policy),
-        roles: roleLookupFromHome(options.home),
         principals: readPrincipalFrom(options),
         samples,
         catalogue,
         readableEntries: (p, ids) => readableEntryIds(options.home, ids, kbReaderOfRole(p)),
         signOffStatus,
-        now: () => clock.now(),
       })
       // 交付服务（add-delivery-tasks D4–D8）：约定加载与结果单的登记值名单与账本写入用的相同。
       const delivery = createDeliveryService({
         stopping: () => stopping,
         ledger,
         home: options.home,
-        policy,
         rejections,
         credentials: tokens,
         workspaceExists: workspaceCheckFromHome(options.home),
@@ -571,17 +515,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         logger,
       })
       options.botProgress?.onReady?.({ progress, signOff })
-      protocol = createNodeProtocol({
-        ledger,
-        clock,
-        leaseTtlS: config.lease_ttl_s,
-        leaseWaitMaxS: config.lease_wait_max_s,
-        issueTaskToken: (grant) => taskTokens.issue(grant),
-        renewTaskToken: (grant) => taskTokens.ensure(grant),
-        onResume: () => scheduler?.resume(),
-        roleIsolation: roleIsolationFromHome(options.home, { now: () => clock.now() }),
-        ...(options.logger ? { logger: options.logger } : {}),
-      })
       // HTTP 路由、/ui 与中枢内渠道共用同一个收件箱操作实现（actOnInbox）。
       const inboxDeps: InboxActionDeps = {
         ledger,
@@ -591,7 +524,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       inboxActions = inboxDeps
       const status = new Hono()
       status.get('/v1/hub/status', async (c) => {
-        const policies = await policy.load()
         // 叫醒引用的密钥诊断只给本人（add-bot-access D17）：按 callerFrom 同时看认证种类和实际身份，
         // 只在本人分支里读角色文件、组装；其他调用方的响应与原来完全相同。
         const auth = c.get('auth')
@@ -618,31 +550,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           secrets: secrets.status(),
           ...(wakeSecrets ? { wake_secrets: wakeSecrets } : {}),
           ...(roleConflicts ? { role_conflicts: roleConflicts } : {}),
-          policies: policies.ok
-            ? {
-                loaded: policies.data.rules.length,
-                version: policies.data.version,
-                errors: policies.data.errors,
-                ...(policies.data.warnings.length ? { warnings: policies.data.warnings } : {}),
-              }
-            : {
-                loaded: 0,
-                errors: [
-                  {
-                    file: 'config/policies.yaml',
-                    code: policies.error.code,
-                    message: redactSecrets(policies.error.message),
-                  },
-                ],
-              },
           channels: inbox?.channels.status() ?? [],
-          pr_watch: prWatcher?.status() ?? {
-            watched: 0,
-            errors: [],
-            identity: null,
-            shared: [],
-            warnings: [],
-          },
         }
         return c.json({ ok: true as const, data })
       })
@@ -729,10 +637,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         {
           path: '/',
-          app: createWorkerReportRoutes({ ledger, delivery, now: () => clock.now() }),
+          app: createWorkerReportRoutes({ ledger, delivery }),
         },
         { path: '/', app: createInboxRoutes(inboxDeps) },
-        // 任务绑定的知识读取（add-worker-credential-isolation D3）：只接受派工令牌。
+        // 角色的知识读取（add-role-claims D6）：只接受角色凭据。
         { path: '/', app: createKbRoutes({ home: options.home, now: () => clock.now(), ledger }) },
         // 写外部调研（add-reviewed-knowledge 第 7 节）：本人与开了"写外部调研"的角色；写锁与批准知识差异同一把。
         {
@@ -809,10 +717,9 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             progress,
             // 建议页（add-observations-and-triage 第 9B 节）：与 /v1/suggestions 同一个建议服务。
             suggestions,
-            // 知识页（add-reviewed-knowledge 8B）：停机时不写；规范"怎么检查"的选项与建任务用同一份策略。
+            // 知识页（add-reviewed-knowledge 8B）：停机时不写。
             knowledge: {
               stopping: () => stopping,
-              policyActions: () => policyActionsOf(policy.current()?.rules ?? []),
               reportTime: digestTime,
             },
             // 决策成效（add-decision-outcomes 第 7 节）：与日报同一个账本、知识库与数据源目录；钟点取日报的摘要时间。
@@ -823,17 +730,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             },
           }),
         },
-        {
-          path: '/',
-          app: createPolicyRoutes({
-            home: options.home,
-            ledger,
-            policy,
-            leaseHolders,
-            now: () => clock.now(),
-          }),
-        },
-        { path: '/', app: protocol.routes },
       ]
       // hub token revoke 与 role credential revoke 用同一段"撤销并分组"（add-role-claims D3）。
       return {
@@ -845,9 +741,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     },
     // 监听之后的启动步骤：每次等待之后看一眼是否收到了停止信号，收到就停在那里，由 startHub 收尾。
     onListening: async (port, stop) => {
-      if (!ledger || !policiesService) throw new Error('账本尚未打开')
+      if (!ledger) throw new Error('账本尚未打开')
       uiPort = port
-      const baseline = await policiesService.load()
+      // 让一轮事件循环：开始监听前后收到的停止信号先处理，没走完启动的不留下启动记录。
+      await new Promise<void>((resolve) => setImmediate(resolve))
       stop.throwIfAborted()
       const marker = ledger.append(
         {
@@ -857,18 +754,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             pid: process.pid,
             runtime: options.runtime ?? currentRuntime(),
             port,
-            ...(baseline.ok
-              ? {
-                  policy_version: baseline.data.version,
-                  policy_rules: baseline.data.rules.map(policyRuleHash),
-                }
-              : {}),
           },
         },
         { actor: 'hub' },
       )
       if (!marker.ok) return marker
-      policiesService.start()
       // 启动完成后立即检查一次角色领取是否到期（补上停机期间到期的），之后每 30 秒一次。
       // 同一次清扫里接着检查没人来领（add-bot-access D13）。
       stopClaimExpiry = startClaimExpiry({
@@ -960,41 +850,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(options.inbox?.watch !== undefined ? { watch: options.inbox.watch } : {}),
       })
       stop.throwIfAborted()
-      existingPr = createExistingPrReactor({
+      const activeScheduler = scheduler
+      stopSleepWatch = startSleepWatch({
         ledger,
         clock,
-        roles: roleLookupFromHome(options.home),
-        workspaces: workspaceLookupFromHome(options.home),
         logger,
-        ...(options.existingPrQuery ? { query: options.existingPrQuery } : {}),
+        onResume: () => activeScheduler.resume(),
       })
-      existingPr.start()
-      prSubscriptions = createPrSubscriptionReactor({
-        ledger,
-        workspaces: workspaceLookupFromHome(options.home),
-        logger,
-      })
-      prSubscriptions.start(clock.now())
-      // 直通先于采集启动：pr-watcher 写下的事件都能被分发（harness-neutral 8.4–8.6）。
-      prPassthrough = createPrPassthrough({
-        ledger,
-        workspaces: workspaceLookupFromHome(options.home),
-        roles: roleLookupFromHome(options.home),
-        logger,
-        now: () => clock.now(),
-      })
-      prPassthrough.start()
-      prWatcher = createPrWatcher({
-        ledger,
-        workspaces: workspaceLookupFromHome(options.home),
-        gh: options.prWatch?.gh ?? createGhApi(),
-        ...(options.prWatch?.origin ? { origin: options.prWatch.origin } : {}),
-        ...(options.prWatch?.tickMs !== undefined ? { tickMs: options.prWatch.tickMs } : {}),
-        clock,
-        logger,
-      })
-      prWatcher.start()
-      protocol?.start()
       if (options.secrets?.watch !== false) stopWatch = secrets.watch()
       return ok(null)
     },
@@ -1016,16 +878,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       await stoppingBots
       await stoppingProgress
       await stoppingSignOff
-      await policiesService?.stop()
-      await existingPr?.stop()
-      await prWatcher?.stop()
-      await prPassthrough?.stop()
-      await prSubscriptions?.stop()
       await inbox?.stop()
       await reports?.drain()
       scheduler?.stop()
       stopClaimExpiry?.()
-      protocol?.stop()
+      stopSleepWatch?.()
       stopWatch?.()
       observations?.close()
       observations = undefined

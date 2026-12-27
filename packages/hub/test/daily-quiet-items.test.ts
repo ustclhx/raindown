@@ -34,9 +34,8 @@ function put(
   source: InboxSource,
   level: InboxLevel,
   title: string,
-  reason?: string,
 ) {
-  const payload = { item_id, source, level, title, source_ref: 'x', ...(reason ? { reason } : {}) }
+  const payload = { item_id, source, level, title, source_ref: 'x' }
   must(e.store.append({ type: 'inbox.item_created', workspace: WS, payload }, { actor: 'hub' }))
 }
 
@@ -52,70 +51,45 @@ const stateOf = (e: OutcomeEnv, id: string) => {
   return i?.closed?.reason ?? i?.state
 }
 
-describe('策略条目', () => {
-  test('只列、只关 Digest 级的自动放行记录；调高的记录和"策略变了"留给本人', async () => {
-    const e = await env()
-    put(e, 'pol.1', 'policy', 'digest', '放行甲')
-    put(e, 'pol.2', 'policy', 'interrupt', '放行乙')
-    put(e, 'policychg.3', 'policy', 'decide', '策略变了丙', 'policy_changed')
-    put(e, 'policychg.4', 'policy', 'digest', '策略变了丁', 'policy_changed')
-    put(e, 'retry.5', 'task_retry', 'digest', '重试戊', 'user')
-    put(e, 'retry.6', 'task_retry', 'interrupt', '重试己', 'user')
-    const { report, body } = await fire(e, 21)
-    expect(report.other).toMatchObject({ policy: 1, retries: 1, quiet_others: 1 })
-    expect(body).toContain('策略自动放行记录 1 条：\n- 放行甲')
-    expect(body).toContain('只进日报的其他提醒 1 条：\n- 策略变了丁')
-    for (const absent of ['放行乙', '策略变了丙', '重试己']) expect(body).not.toContain(absent)
-    expect(
-      ['pol.1', 'pol.2', 'policychg.3', 'policychg.4', 'retry.5', 'retry.6'].map((id) =>
-        stateOf(e, id),
-      ),
-    ).toEqual(['digested', 'open', 'open', 'open', 'digested', 'open'])
-  })
-})
-
 describe('调成只进日报的其他来源', () => {
   test('列出标题、保持打开，只在新出现的那份日报里提醒一次；之后有别的事时仍列出', async () => {
     const e = await env()
     const items = [
-      ['prc.1', 'pr_comment', '评论甲'],
-      ['sug.s-1', 'suggestion', '建议乙'],
-      ['oob.1', 'out_of_band', '带外丙'],
-      ['iso.1', 'isolation', '隔离丁'],
-      ['reply.r-1', 'reply_delivery', '没送达戊'],
-      ['auto.a.b.1', 'automation', '受阻己'],
+      ['sug.s-1', 'suggestion', '建议甲'],
+      ['iso.1', 'isolation', '旧提醒乙'],
+      ['auto.a.b.1', 'automation', '受阻丙'],
     ] as const
     for (const [id, source, title] of items) put(e, id, source, 'digest', title)
     const first = await fire(e, 21)
     expect(first.report.attention_reasons).toEqual(['digest_items'])
-    expect(first.body).toContain('只进日报的其他提醒 6 条：')
+    expect(first.body).toContain('只进日报的其他提醒 3 条：')
     for (const [id, , title] of items) {
       expect(first.body).toContain(`- ${title}`)
       expect(stateOf(e, id)).toBe('open')
     }
     // 账本里的日报只有条数，没有标题。
-    expect(JSON.stringify(first.report)).not.toContain('评论甲')
+    expect(JSON.stringify(first.report)).not.toContain('建议甲')
 
     const second = await fire(e, 22)
     expect([second.report.attention, second.body]).toEqual([false, null])
-    expect(second.report.other.quiet_others).toBe(6)
-    expect(renderDailyReport(second.report)).toContain('只进日报的其他提醒 6 条')
+    expect(second.report.other.quiet_others).toBe(3)
+    expect(renderDailyReport(second.report)).toContain('只进日报的其他提醒 3 条')
     expect(renderDailyReport(second.report)).not.toContain('一切正常')
 
-    put(e, 'prc.2', 'pr_comment', 'digest', '评论庚')
+    put(e, 'sug.s-2', 'suggestion', 'digest', '建议丁')
     const third = await fire(e, 23)
     expect(third.report.attention_reasons).toEqual(['digest_items'])
-    expect(third.body).toContain('只进日报的其他提醒 7 条：\n- 评论庚')
-    expect(third.body).toContain('- 评论甲')
+    expect(third.body).toContain('只进日报的其他提醒 4 条：\n- 建议丁')
+    expect(third.body).toContain('- 建议甲')
   })
 
   test('超过 10 条时收住，新出现的排在前面，不会被旧的挤掉', async () => {
     const e = await env()
-    for (let i = 1; i <= 12; i++) put(e, `prc.${i}`, 'pr_comment', 'digest', `旧评论${i}号`)
+    for (let i = 1; i <= 12; i++) put(e, `sug.${i}`, 'suggestion', 'digest', `旧建议${i}号`)
     expect((await fire(e, 21)).body).toContain('- ……另有 2 项')
-    put(e, 'prc.99', 'pr_comment', 'digest', '新评论')
+    put(e, 'sug.99', 'suggestion', 'digest', '新建议')
     const { body } = await fire(e, 22)
-    expect(body).toContain('只进日报的其他提醒 13 条：\n- 新评论')
+    expect(body).toContain('只进日报的其他提醒 13 条：\n- 新建议')
     expect(body).toContain('- ……另有 3 项')
   })
 })
@@ -154,15 +128,13 @@ describe('调成只进日报的成效提醒', () => {
   })
 })
 
-test('各段合计太长，后面的重试仍有标题，省略数与实际展示一致，表情完整', async () => {
+test('各段合计太长，省略数与实际展示一致，表情完整', async () => {
   const e = await env()
   for (let i = 0; i < 10; i++)
     put(e, `task.${i}`, 'task', 'digest', `卡住${'甲'.repeat(i === 0 ? 196 : 197)}`)
   for (let i = 0; i < 12; i++) put(e, `sug.${i}`, 'suggestion', 'digest', `建议${'😀'.repeat(99)}`)
-  put(e, 'retry.1', 'task_retry', 'digest', '最后重试', 'user')
   const body = (await fire(e, 21)).body ?? ''
   expect(body.length).toBeLessThanOrEqual(4000)
-  expect(body).toContain('- 最后重试')
   const shown = body.split('\n').filter((l) => l.startsWith('- 建议'))
   expect(shown.length).toBeGreaterThan(0)
   expect(shown.every((l) => l === `- 建议${'😀'.repeat(99)}`)).toBe(true)

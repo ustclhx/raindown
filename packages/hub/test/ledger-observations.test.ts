@@ -693,9 +693,9 @@ describe('中枢取证', () => {
     expect(rejected(store, () => store.append(finished('t_e', sub, 2, 'pass', 'ok'), hub))).toBe(
       'invalid_event',
     )
-    const before = store.snapshot({ includeSoft: false })
+    const before = store.snapshot()
     must(store.rebuild())
-    expect(store.snapshot({ includeSoft: false })).toEqual(before)
+    expect(store.snapshot()).toEqual(before)
     // 作废之后可以再查一次。
     must(store.append(started('t_e', sub, 3), hub))
     must(store.append(finished('t_e', sub, 3, 'unknown', 'source_changed'), hub))
@@ -976,7 +976,7 @@ describe('重建与重放', () => {
       '1001 observation.crossed',
     ])
     expect(store.seq() > 1000).toBe(true)
-    const before = store.snapshot({ includeSoft: false })
+    const before = store.snapshot()
     for (const table of ['monitor_states', 'suggestions', 'daily_reports'] as const) {
       expect([table, (before[table] ?? []).length > 0]).toEqual([table, true])
     }
@@ -985,7 +985,7 @@ describe('重建与重放', () => {
       for (const zone of ['Pacific/Kiritimati', 'America/Adak']) {
         process.env.TZ = zone
         must(store.rebuild())
-        expect(store.snapshot({ includeSoft: false })).toEqual(before)
+        expect(store.snapshot()).toEqual(before)
       }
     } finally {
       if (tz === undefined) delete process.env.TZ
@@ -1107,15 +1107,15 @@ describe('旧数据目录升级', () => {
       claims.find((c) => c.claim_id === claimIdOf(103))?.end_reason,
     ]).toEqual(['auto_closed', 'auto_closed', 'superseded'])
     const seq = store.seq()
-    const baseline = store.snapshot({ includeSoft: false })
+    const baseline = store.snapshot()
     store.close()
     // 重启一次（不再升级），再重建一次：全部投影逐行相同。
     store = await openLedger(path, { now: stepClock(Date.parse('2026-12-21T01:00:00.000Z')) })
     cleanups.push(() => store.close())
     expect(store.seq()).toBe(seq)
-    expect(store.snapshot({ includeSoft: false })).toEqual(baseline)
+    expect(store.snapshot()).toEqual(baseline)
     must(store.rebuild())
-    expect(store.snapshot({ includeSoft: false })).toEqual(baseline)
+    expect(store.snapshot()).toEqual(baseline)
   })
 
   test('升级时重放失败：整体回滚，两张表保持旧定义、数据不变，打开账本报错（中枢不启动）', async () => {
@@ -1142,17 +1142,15 @@ describe('旧数据目录升级', () => {
           due_at: null,
         }),
       )
-    const read = () => ({
-      ddl: raw
-        .prepare(
-          "SELECT sql FROM sqlite_master WHERE name IN ('task_claims', 'task_submissions') ORDER BY name",
-        )
-        .all(),
-      claims: raw.prepare('SELECT * FROM task_claims ORDER BY claim_id').all(),
-      subs: raw.prepare('SELECT * FROM task_submissions ORDER BY submission_id').all(),
-      tasks: raw.prepare('SELECT id, status FROM tasks ORDER BY id').all(),
+    // 整份表结构都比：先补上的空表、空列也算没有回滚干净。
+    const read = (db: typeof raw) => ({
+      ddl: db.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name').all(),
+      events: db.prepare('SELECT * FROM events ORDER BY seq').all(),
+      claims: db.prepare('SELECT * FROM task_claims ORDER BY claim_id').all(),
+      subs: db.prepare('SELECT * FROM task_submissions ORDER BY submission_id').all(),
+      tasks: db.prepare('SELECT * FROM tasks ORDER BY id').all(),
     })
-    const before = read()
+    const before = read(raw)
     raw.close()
     let threw = false
     try {
@@ -1163,16 +1161,7 @@ describe('旧数据目录升级', () => {
     }
     expect(threw).toBe(true)
     const again = await openDatabase(path)
-    const after = {
-      ddl: again
-        .prepare(
-          "SELECT sql FROM sqlite_master WHERE name IN ('task_claims', 'task_submissions') ORDER BY name",
-        )
-        .all(),
-      claims: again.prepare('SELECT * FROM task_claims ORDER BY claim_id').all(),
-      subs: again.prepare('SELECT * FROM task_submissions ORDER BY submission_id').all(),
-      tasks: again.prepare('SELECT id, status FROM tasks ORDER BY id').all(),
-    }
+    const after = read(again)
     again.close()
     expect(after).toEqual(before)
   })

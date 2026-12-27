@@ -1,6 +1,4 @@
 import {
-  ACTIVITY_TEXT_MAX,
-  type Activity,
   type AutoApplyStatus,
   CHECKERS,
   type CheckResult,
@@ -10,10 +8,8 @@ import {
   checkTaskEvent,
   type DailyReport,
   type Database,
-  DELIVERY_ONLY_EVENT_TYPES,
   type DeliverableSpec,
   type DeliveryContract,
-  type DeliveryTaskEventType,
   deliverableVersion,
   EVENT_SCOPES,
   type EventOf,
@@ -31,21 +27,14 @@ import {
   type InboxLevel,
   type InboxSource,
   inboxShortId,
-  isAllowedHumanPrEvent,
-  isDeliveryTaskEventType,
-  isIsolationUnavailable,
-  isManagedTask,
   isQueueEvent,
   isRoleCredential,
   isStrictScopeType,
   type LedgerEvent,
   type LedgerEventDraft,
   type ListTasksQuery,
-  type ManagedTaskView,
   type MisconfiguredCode,
-  type NodeView,
   type NormalizedField,
-  normalizePrUrl,
   type OutcomeFixed,
   type OutcomeJudged,
   type OutcomeTallied,
@@ -53,7 +42,6 @@ import {
   openDatabase,
   type PinnedDeliverable,
   type Provenance,
-  type PrSubscriptionView,
   parseLedgerEventDraft,
   parseRoleActor,
   type QueueEvent,
@@ -65,8 +53,6 @@ import {
   type ReportKnowledge,
   type Result,
   type RoleTaskLookup,
-  readExecutorInfo,
-  readIsolationProbeReport,
   reportPatrolOf,
   roleActor,
   type SqlValue,
@@ -74,10 +60,7 @@ import {
   type SuggestionCreated,
   type SuggestionEffect,
   type SuggestionVerdict,
-  sanitizeText,
   signOffInOrder,
-  type TaskKind,
-  type TaskResume,
   type TaskStatus,
   type TaskView,
   TERMINAL_STATUSES,
@@ -97,7 +80,6 @@ import {
   withDeliverableDefaults,
 } from '@raindown/core'
 import type { z } from 'zod'
-import { redactDeep } from '../secrets/redactor.ts'
 import { type Applier, createApplier } from './apply.ts'
 import { createAutoApplyReader } from './auto-apply.ts'
 import { createKnowledgeChecks } from './knowledge-checks.ts'
@@ -109,9 +91,7 @@ import {
   type OutcomeBatch,
 } from './outcome-checks.ts'
 import type { EventFilter, LedgerMaintenance, LedgerReader } from './port.ts'
-import { indexTaskPrs } from './pr-index.ts'
 import {
-  CLAIMS_AND_SUBMISSIONS_DDL,
   CONSTRAINT_UPGRADE_TABLES,
   KB_MISSED_INDEX_DDL,
   LEDGER_COLUMN_MIGRATIONS,
@@ -119,8 +99,8 @@ import {
   PROJECTION_KEYS,
   PROJECTION_TABLES,
   type ProjectionTable,
-  SOFT_COLUMNS,
-  SUGGESTIONS_DDL,
+  RETIRED_INDEXES,
+  RETIRED_TABLES,
 } from './schema.ts'
 import { knownSecretRedactor, scrubPayload } from './scrub.ts'
 
@@ -231,32 +211,15 @@ export interface OutcomeRecord {
 }
 
 export interface RebuildOptions {
-  /** 活动租约重置后的有效期秒数；缺省用各租约 `lease.granted` 时的 ttl_s（D2）。 */
-  leaseTtlS?: number
   /** 写入 `hub.rebuilt` 的操作者，默认 `hub`。 */
   actor?: string
 }
 
-export interface LeaseRecord {
-  lease_id: string
-  task_id: string
-  node_id: string
-  attempt: number
-  token_sha256: string
-  ttl_s: number
-  granted_at: string
-  expires_at: string
-  state: 'active' | 'released' | 'expired'
-  ended_at: string | null
-}
-
 export interface OpenLedgerOptions {
-  /** 毫秒时钟，默认 `Date.now`；事件 ts 与软状态时间都取自它。测试可注入。 */
+  /** 毫秒时钟，默认 `Date.now`；事件 ts 取自它。测试可注入。 */
   now?: () => number
-  /** 每个任务保留的最近活动条数，默认 50。 */
-  activityKeep?: number
   /**
-   * 写入前对事件载荷与活动片段中所有字符串做的替换（secret-hygiene "已知密钥值的脱敏"）。
+   * 写入前对事件载荷中所有字符串做的替换（secret-hygiene "已知密钥值写出前遮掉"）。
    * 中枢传入脱敏名单；重建只重放已写入（已脱敏）的事件，不再替换。
    */
   redact?: (text: string) => string
@@ -323,14 +286,11 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
     taskId: string,
     fn: (snap: TaskSnapshot, tx: SnapshotWriter) => Result<T>,
   ): Result<T>
-  /** 清空投影并按 seq 重放全部事件，软状态按 D2 重置，最后写入 `hub.rebuilt`。 */
+  /** 清空投影并按 seq 重放全部事件，最后写入 `hub.rebuilt`。 */
   rebuild(opts?: RebuildOptions): Result<RebuildData>
 
   /** 最近一条事件；beforeSeq 用于取得本次 hub.started 之前的恢复边界。 */
   latestEvent(beforeSeq?: number, type?: EventType): LedgerEvent | null
-  /** 某时刻（含）之后策略自动放行（auto、auto-report）的次数（Telegram `/status`）。 */
-  countAutoDecisions(sinceIso: string): number
-  /** 某类型在时间窗 [fromIso, toIso) 内的事件，按 seq 升序，最多 limit 条（日报等）。 */
   /** 某类型、`ts` 在 [fromIso, toIso) 内、seq > afterSeq（缺省 0）的事件，按 seq 升序，最多 limit 条。 */
   eventsBetween(
     type: EventType,
@@ -368,8 +328,6 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
     detail_code: string | null
   }[]
   evidenceAttempts(taskId: string): EvidenceAttemptFact[]
-  /** 托管任务；不存在或是交付任务时为 null。读执行器、角色等托管专有字段的路径用它。 */
-  getManagedTask(id: string): ManagedTaskView | null
   /**
    * `open_only`：只取未结束（非 done / failed / cancelled）的任务；`exclude_ids`：排除这些任务；
    * `limit: -1` 不截取。
@@ -382,34 +340,6 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 有效领取编号、那条领取的凭据编号与它已有的观察。不存在时为 null。普通任务与缺失都只查这一次。
    */
   roleTaskLookup(id: string): RoleTaskLookup | null
-  /** 从可重放的 PR 索引读取，按创建时间倒序分页，包含历史派工产物。 */
-  tasksForPr(workspace: string, pr: string, limit?: number, offset?: number): TaskView[]
-  taskPrs(taskId: string): string[]
-  /** 任务的 PR 订阅（含已结束的），按订阅先后。 */
-  prSubscriptions(taskId: string): PrSubscriptionView[]
-  /** 有效订阅（可按 workspace 过滤），按订阅先后；pr-watcher 据此决定轮询哪些 PR。 */
-  activePrSubscriptions(workspace?: string): (PrSubscriptionView & { workspace: string })[]
-  /** 某 workspace、PR 各种类已入账的最大游标（kind → cursor）。 */
-  prCursors(workspace: string, pr: string): Record<string, string>
-  /** 某 workspace、PR、种类中游标不早于 since 的已入账游标（同一秒竞态去重用）。 */
-  prEventCursorsSince(workspace: string, pr: string, kind: string, sinceIso: string): string[]
-  /** 一条 pr.event（不存在或不是 pr.event 时为 null）。 */
-  prEvent(seq: number): EventOf<'pr.event'> | null
-  /** ts 不早于 since 的 pr.event，按 seq 升序（中枢启动时补处理直通）。 */
-  recentPrEvents(sinceIso: string): EventOf<'pr.event'>[]
-  /** 直通已处理到的最后一条 pr.event 的 seq（持久化检查点；没有时为 0）。 */
-  prDispatchedUpTo(): number
-  /** 这条 pr.event 是否已有直通检查点。 */
-  prIsDispatched(prEventSeq: number): boolean
-  /** seq 大于 after 的 pr.event，按 seq 升序。 */
-  prEventsAfter(after: number, limit: number): EventOf<'pr.event'>[]
-  /** 任务尚未送达的输入，按 seq 升序。 */
-  pendingTaskInputs(taskId: string, limit?: number): { seq: number; pr_event_seq: number }[]
-  /** 任务是否收到过这条 PR 事件（task.input_added）。 */
-  taskHasPrInput(taskId: string, prEventSeq: number): boolean
-  prTasksSummary(workspace: string, pr: string): { count: number; chars: number }
-  /** 全部 queued 托管任务，按创建先后（created_seq 升序），供租约分配使用；交付任务不派工。 */
-  queuedManagedTasks(): ManagedTaskView[]
   /**
    * 没人来领的候选（add-bot-access D13，按投影找）：待领、指派了角色、不是试单、本轮还没记过的交付任务编号，
    * 按建任务先后。是否真的到期由调用方经 `withTaskSnapshot` 在写事务里按最近入队重新判断。
@@ -428,7 +358,7 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   recentFinishedTasks(opts?: { workspace?: string; limit?: number; trial?: 'exclude' }): TaskView[]
 
   // ---- 交付任务的领取与结果单（add-delivery-tasks D4、D5） ----
-  /** 任务当前的有效领取；没有（含托管任务）时为 null。 */
+  /** 任务当前的有效领取；没有时为 null。 */
   activeClaim(taskId: string): ClaimView | null
   /** 任务的全部领取（含已结束的），按领取先后。 */
   taskClaims(taskId: string): ClaimView[]
@@ -604,49 +534,10 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   /** 本任务某类事件在 beforeSeq（不含）之前的最近一条。 */
   latestTaskEvent(taskId: string, type: EventType, beforeSeq?: number): LedgerEvent | null
   /** 回复只绑定到 task.replied 之前最近一次卡住。 */
-  replyBlock(
-    taskId: string,
-    replyId: string,
-  ): { block_seq: number; approval_fingerprint?: string } | undefined
-  /** 本次派工是否已明确结束。 */
-  attemptEnded(taskId: string, attempt: number): boolean
-  /** 按派工与账本序号定位上报。 */
-  workerReport(
-    taskId: string,
-    leaseId: string,
-    attempt: number,
-    seq: number,
-  ): EventOf<'task.reported'> | null
-  /** 本次派工的指定上报是否已记录观察矛盾。 */
-  workerReportConflict(taskId: string, leaseId: string, attempt: number, seq: number): boolean
-  /** 本次派工最近一次上报。 */
-  latestWorkerReport(
-    taskId: string,
-    leaseId: string,
-    attempt: number,
-  ): EventOf<'task.reported'> | null
-  /** 本次派工已消费的最大上报序号，没有消费时为 0。 */
-  workerReportWatermark(taskId: string, leaseId: string, attempt: number): number
-  /** 本次派工的上报总数及指定时间（含）之后的上报数。 */
-  workerReportUsage(
-    taskId: string,
-    leaseId: string,
-    attempt: number,
-    sinceIso: string,
-  ): { total: number; recent: number }
-  getNode(nodeId: string): NodeView | null
-  listNodes(): NodeView[]
-  getLease(leaseId: string): LeaseRecord | null
-  /** 任务当前的活动租约。 */
-  activeLease(taskId: string): LeaseRecord | null
-  activeLeases(): LeaseRecord[]
-  /** 某任务最早一条待送达的回复。 */
-  pendingReply(taskId: string): ReplyView | null
+  replyBlock(taskId: string, replyId: string): { block_seq: number } | undefined
   getReply(replyId: string): ReplyView | null
   /** 某任务的全部回复（按收到先后）。 */
   taskReplies(taskId: string): ReplyView[]
-  /** 任务带着回复重新排队后，下一次执行要带上的恢复信息。 */
-  taskResume(taskId: string): TaskResume | null
 
   getInboxItem(itemId: string): InboxItemView | null
   /** 按短 id（创建事件 seq 的 base36）找条目，渠道按钮用。 */
@@ -665,69 +556,45 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    */
   inboxCursor(): number
 
-  // ---- 软状态（不入账本，D2） ----
-  /** 刷新节点最近活动时间；节点不存在时返回 false。 */
-  touchNode(nodeId: string, at?: string): boolean
-  /** 续约：只更新活动租约的到期时间；租约不存在或已结束时返回 false。 */
-  renewLease(leaseId: string, expiresAt: string): boolean
-  /** 把全部活动租约的到期时间顺延 ms 毫秒（睡眠恢复，D5），返回受影响的租约数。 */
-  extendActiveLeases(ms: number): number
-  /** 记录任务活动：保留最近 N 条，更新 last_activity_at。任务不存在时返回 false。 */
-  recordActivity(taskId: string, activities: readonly Activity[]): boolean
-  taskActivity(taskId: string): Activity[]
-
-  /** 投影表快照；`includeSoft: false` 时去掉软状态列（性质测试与诊断用）。 */
-  snapshot(opts?: { includeSoft?: boolean }): ProjectionSnapshot
+  /** 投影表快照（性质测试与诊断用）。 */
+  snapshot(): ProjectionSnapshot
 }
 
 /** 打开（必要时创建）账本数据库并建表。 */
 export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Promise<LedgerStore> {
   const db = await openDatabase(path)
-  const hadPrIndex = db
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_prs'")
-    .get()
-  // 约束改过的投影表（add-observations-and-triage 迁移计划）：旧库里表定义找不到新约束才重建。
+  const exists = (type: 'table' | 'index', name: string) =>
+    db.prepare('SELECT sql FROM sqlite_master WHERE type = ? AND name = ?').get(type, name) as
+      | { sql: string }
+      | undefined
+  // 约束或列改过的投影表（add-observations-and-triage 迁移计划），以及不再使用的表：旧库里还是旧样子才重建。
   const needsUpgrade = () =>
-    CONSTRAINT_UPGRADE_TABLES.some(({ table, marker }) => {
-      const row = db
-        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
-        .get(table) as { sql: string } | undefined
-      return !row?.sql.includes(marker)
+    RETIRED_TABLES.some((name) => exists('table', name)) ||
+    CONSTRAINT_UPGRADE_TABLES.some((t) => {
+      const sql = exists('table', t.table)?.sql
+      if (sql === undefined) return true
+      return 'gone' in t ? sql.includes(t.gone) : !sql.includes(t.marker)
     })
-  // 建表与回填在一个事务中完成，升级中断后不会留下貌似已初始化的空索引。
-  const outdated = db.transaction(() => {
-    db.exec(LEDGER_DDL)
-    migrateColumns(db)
-    if (!hadPrIndex) {
-      let after = 0
-      for (;;) {
-        const rows = db
-          .prepare(
-            "SELECT * FROM events WHERE seq > ? AND type IN ('task.created', 'task.done', 'task.failed', 'task.cancelled') ORDER BY seq LIMIT 500",
-          )
-          .all(after) as EventRow[]
-        if (!rows.length) break
-        for (const row of rows) indexTaskPrs(db, rowToEvent(row))
-        after = rows.at(-1)?.seq ?? after
-      }
-    }
-    const old = needsUpgrade()
-    if (!old) db.exec(KB_MISSED_INDEX_DDL)
-    return old
-  })
-  const store = createStore(db, opts)
-  if (outdated) {
-    const upgraded = store[UPGRADE_CONSTRAINTS]()
-    if (!upgraded.ok) {
-      store.close()
-      throw new Error(`账本升级失败，已整体回滚、保留原数据：${upgraded.error.message}`)
-    }
+  // 建表、补列和投影升级在同一个事务里：中途失败时表结构、事件和投影都与打开前相同。
+  try {
+    return db.transaction(() => {
+      db.exec(LEDGER_DDL)
+      migrateColumns(db)
+      const store = createStore(db, opts)
+      if (needsUpgrade()) store[UPGRADE_PROJECTIONS]()
+      db.exec(KB_MISSED_INDEX_DDL)
+      return store
+    })
+  } catch (err) {
+    db.close()
+    if (err instanceof Abort)
+      throw new Error(`账本升级失败，已整体回滚、保留原数据：${err.message}`)
+    throw err
   }
-  return store
 }
 
 /** 只给 `openLedger` 用的内部入口：不在 `LedgerStore` 公开接口里。 */
-const UPGRADE_CONSTRAINTS = Symbol('upgradeConstraints')
+const UPGRADE_PROJECTIONS = Symbol('upgradeProjections')
 
 /** 给旧账本补上新增的投影列（见 `LEDGER_COLUMN_MIGRATIONS`）。 */
 function migrateColumns(db: Database) {
@@ -757,26 +624,15 @@ interface TaskRow {
   id: string
   workspace: string
   status: TaskStatus
-  kind: TaskKind
   contract_json: string
-  deliverable_json: string | null
-  attempt: number
+  deliverable_json: string
   created_at: string
   updated_at: string
   started_at: string | null
   finished_at: string | null
-  cancel_requested: number
   blocked_json: string | null
-  result_json: string | null
   created_by: string
   mandate_json: string | null
-  branch: string | null
-  worktree: string | null
-  repo_snapshot_json: string | null
-  last_activity_at: string | null
-  lease_id: string | null
-  lease_node_id: string | null
-  lease_expires_at: string | null
   assignee: string | null
   trial_run: string | null
   trial_part: string | null
@@ -891,12 +747,11 @@ interface ReplyRow {
   id: string
   task_id: string
   kind: ReplyView['kind']
-  text: string | null
+  text: string
   by: string
   created_at: string
   state: ReplyView['state']
-  fetched_at: string | null
-  delivered_at: string | null
+  delivered_at: string
 }
 
 const rowToReply = (r: ReplyRow): ReplyView => ({
@@ -907,45 +762,8 @@ const rowToReply = (r: ReplyRow): ReplyView => ({
   by: r.by,
   created_at: r.created_at,
   state: r.state,
-  ...(r.fetched_at == null ? {} : { fetched_at: r.fetched_at }),
   delivered_at: r.delivered_at,
 })
-
-interface PrSubscriptionRow {
-  subscribed_seq: number
-  task_id: string
-  workspace: string
-  pr: string
-  role: PrSubscriptionView['role']
-  subscribed_at: string
-  state: 'active' | 'ended'
-  ended_at: string | null
-  reason: PrSubscriptionView['reason']
-}
-
-const rowToSubscription = (r: PrSubscriptionRow): PrSubscriptionView => ({
-  task_id: r.task_id,
-  pr: r.pr,
-  role: r.role,
-  subscribed_at: r.subscribed_at,
-  subscribed_seq: r.subscribed_seq,
-  active: r.state === 'active',
-  ended_at: r.ended_at,
-  reason: r.reason,
-})
-
-interface NodeRow {
-  node_id: string
-  hostname: string
-  version: string
-  capabilities_json: string
-  executors_json: string
-  concurrency: number
-  registered_at: string
-  last_seen_at: string | null
-  active_leases: number
-  isolation_probe_json: string | null
-}
 
 interface InboxRow {
   id: string
@@ -1033,20 +851,12 @@ export type TaskListFilter = Partial<Omit<ListTasksQuery, 'trial' | 'mine'>> & {
 function taskListWhere(filter: TaskListFilter): { clause: string; params: SqlValue[] } {
   const where: string[] = []
   const params: SqlValue[] = []
-  // 种类筛选与其余等值条件一样在排序、分页之前生效（add-delivery-tasks 1C.3）。
-  for (const key of ['workspace', 'status', 'parent', 'kind'] as const) {
+  for (const key of ['workspace', 'status', 'parent'] as const) {
     const v = filter[key]
     if (v !== undefined) {
       where.push(`t.${key} = ?`)
       params.push(v)
     }
-  }
-  if (filter.pr !== undefined) {
-    where.push(
-      `t.id IN (SELECT task_id FROM task_prs WHERE pr = ?${filter.workspace === undefined ? '' : ' AND workspace = ?'})`,
-    )
-    params.push(normalizePrUrl(filter.pr) ?? '')
-    if (filter.workspace !== undefined) params.push(filter.workspace)
   }
   if (filter.open_only) {
     where.push(`t.status NOT IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})`)
@@ -1062,7 +872,7 @@ function taskListWhere(filter: TaskListFilter): { clause: string; params: SqlVal
   if (filter.role !== undefined) {
     // 与 core 的 canSeeTask 同一规则（守卫测试逐条核对两边一致）。
     where.push(
-      `t.kind = 'delivery' AND t.workspace IN (SELECT value FROM json_each(?))
+      `t.workspace IN (SELECT value FROM json_each(?))
        AND ((t.trial_run IS NULL AND t.trial_part IS NULL)
          OR (t.trial_run IS NOT NULL AND t.trial_part = 'main' AND t.assignee = ?
              AND t.status NOT IN (${TERMINAL_STATUSES.map(() => '?').join(', ')})))`,
@@ -1079,16 +889,10 @@ function taskListWhere(filter: TaskListFilter): { clause: string; params: SqlVal
   return { clause: where.length === 0 ? '' : `WHERE ${where.join(' AND ')}`, params }
 }
 
-const TASK_SELECT = `SELECT t.*, l.lease_id AS lease_id, l.node_id AS lease_node_id,
-  l.expires_at AS lease_expires_at,
-  c.claim_id AS claim_id, c.claimant AS claim_claimant, c.credential_json AS claim_credential_json,
+const TASK_SELECT = `SELECT t.*, c.claim_id AS claim_id, c.claimant AS claim_claimant, c.credential_json AS claim_credential_json,
   c.assigned_by AS claim_assigned_by, c.due_at AS claim_due_at, c.paused_at AS claim_paused_at,
   c.claimed_at AS claim_claimed_at
-  FROM tasks t LEFT JOIN leases l ON l.task_id = t.id AND l.state = 'active'
-  LEFT JOIN task_claims c ON c.task_id = t.id AND c.state = 'active'`
-
-const NODE_SELECT = `SELECT n.*, (SELECT COUNT(*) FROM leases l
-  WHERE l.node_id = n.node_id AND l.state = 'active') AS active_leases FROM nodes n`
+  FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id AND c.state = 'active'`
 
 // 在 invalid_sources 加入前，账本已能写 report.daily。只给旧行补缺省值，不放宽新写入校验。
 function storedReport(json: string): DailyReport {
@@ -1149,8 +953,8 @@ function rowToTask(r: TaskRow): TaskView {
     workspace: r.workspace,
     status: r.status,
     contract: JSON.parse(r.contract_json),
-    deliverable: r.deliverable_json === null ? null : JSON.parse(r.deliverable_json),
-    // 有效领取由领取投影给出（D4）；托管任务恒为 null。是否有效只看领取记录，不看凭据是否为空：
+    deliverable: JSON.parse(r.deliverable_json),
+    // 有效领取由领取投影给出（D4）。是否有效只看领取记录，不看凭据是否为空：
     // 使用者转给角色的领取凭据为空，仍算持有（add-role-claims D9）。
     claim:
       r.claim_id === null || r.claim_claimant === null || r.claim_claimed_at === null
@@ -1169,75 +973,25 @@ function rowToTask(r: TaskRow): TaskView {
             ended_at: null,
             end_reason: null,
           },
-    attempt: r.attempt,
     created_at: r.created_at,
     updated_at: r.updated_at,
     started_at: r.started_at,
     finished_at: r.finished_at,
-    cancel_requested: r.cancel_requested === 1,
-    // lease_held 不单独存储：blocked 期间仍有活动租约即为持有（D7a）。
-    blocked:
-      r.blocked_json === null
-        ? null
-        : { ...JSON.parse(r.blocked_json), lease_held: r.lease_id !== null },
-    lease:
-      r.lease_id === null || r.lease_node_id === null || r.lease_expires_at === null
-        ? null
-        : { lease_id: r.lease_id, node_id: r.lease_node_id, expires_at: r.lease_expires_at },
-    result: r.result_json === null ? null : JSON.parse(r.result_json),
+    blocked: r.blocked_json === null ? null : JSON.parse(r.blocked_json),
     created_by: r.created_by,
     assignee: r.assignee,
     ...(r.mandate_json ? { mandate: JSON.parse(r.mandate_json) } : {}),
-    branch: r.branch ?? null,
-    worktree: r.worktree ?? null,
-    repo_snapshot: r.repo_snapshot_json ? JSON.parse(r.repo_snapshot_json) : null,
-    last_activity_at: r.last_activity_at,
-  }
-}
-
-function rowToNode(r: NodeRow): NodeView {
-  return {
-    node_id: r.node_id,
-    hostname: r.hostname,
-    version: r.version,
-    capabilities: JSON.parse(r.capabilities_json),
-    executors: readExecutorInfo.array().parse(JSON.parse(r.executors_json)),
-    concurrency: r.concurrency,
-    registered_at: r.registered_at,
-    last_seen_at: r.last_seen_at,
-    active_leases: r.active_leases,
-    isolation_probe: readIsolationProbeReport.parse(
-      r.isolation_probe_json ? safeJson(r.isolation_probe_json) : null,
-    ),
-  }
-}
-
-const safeJson = (text: string): unknown => {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return null
   }
 }
 
 /**
  * 新事件的写入身份白名单（store 层兜底；路由层另有 user-only 等检查）：
  * - 用户的决定（回复）只接受 user；
- * - 中枢内部的事件（策略变化、PR 事件等）只接受 hub。
+ * - 中枢内部的事件（到期、没人来领等）只接受 hub。
  */
 const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>> = {
-  'policy.changed': ['hub'],
-  'task.policy_changed': ['hub'],
-  'task.reply_fetched': ['hub'],
   // 回复只有用户本人能写。
   'task.replied': ['user'],
-  // PR 订阅与事件（harness-neutral D11）：只由中枢写入；用户只能取消订阅。
-  'pr.subscribed': ['hub'],
-  'pr.unsubscribed': ['hub', 'user'],
-  'pr.event': ['hub'],
-  'task.input_added': ['hub'],
-  'task.input_delivered': ['hub'],
-  'pr.dispatched': ['hub'],
   // 角色领取（add-role-claims D10、D11、D13）：换手只给本人；到期、试单观察与结束只由中枢写入。
   'task.handed_off': ['user'],
   'task.claim_expired': ['hub'],
@@ -1258,13 +1012,6 @@ const EVENT_ACTORS: Partial<Record<LedgerEventDraft['type'], readonly string[]>>
   'suggestion.reverted': ['user'],
   'suggestion.restored': ['hub'],
 }
-
-/**
- * 自己创建专用分支与 worktree、因而拥有任务分支的执行器（D15；docs/executors.md 适配器契约）。
- * claude-sdk、codex-exec 在给定 cwd 中运行，当前分支通常是 main 或用户的检出，不在此列；
- * 新适配器只有在自己创建分支时才能加入。
- */
-const BRANCH_OWNING_EXECUTORS: ReadonlySet<string> = new Set(['codex-orca'])
 
 /** 交付任务本期的负责人、领取人与回复、取消、重试的身份都固定为使用者本人（D4）。 */
 const DELIVERY_OWNER = USER_ACTOR
@@ -1343,18 +1090,6 @@ interface DeliveryMeta {
 }
 
 type EventDraftOf<T extends EventType> = Extract<LedgerEventDraft, { type: T }>
-type DeliveryDraft = EventDraftOf<DeliveryTaskEventType>
-
-/** 只有节点派工才会带的卡住字段；交付任务的卡住来自领取人上报，一律不能带（D9）。 */
-const NODE_BLOCKED_FIELDS = [
-  'prior_reason',
-  'node_id',
-  'session',
-  'tail',
-  'request_id',
-  'approval_fingerprint',
-  'diff_stat',
-] as const
 
 /**
  * `task.submitted.fields` 与固定副本是否对得上：字段名都在副本里、类型相同、按副本顺序且不重复。
@@ -1432,12 +1167,11 @@ const invalidEvent = (message: string, details?: unknown) =>
 function createStore(
   db: Database,
   opts: OpenLedgerOptions,
-): LedgerStore & { [UPGRADE_CONSTRAINTS]: () => Result<null> } {
+): LedgerStore & { [UPGRADE_PROJECTIONS]: () => void } {
   const nowMs = opts.now ?? Date.now
   const iso = (ms?: number) => new Date(ms ?? nowMs()).toISOString()
-  const activityKeep = opts.activityKeep ?? 50
   const redact = opts.redact
-  /** 活动 data 等结构化字段只做名单替换（见 scrub.ts）。 */
+  /** 只做名单替换（见 scrub.ts）。 */
   const knownOnly = knownSecretRedactor(redact)
   const apply: Applier = createApplier(db)
   const listeners = new Set<(event: LedgerEvent) => void>()
@@ -1448,24 +1182,15 @@ function createStore(
   const run = (sql: string, ...params: SqlValue[]) => db.prepare(sql).run(...params)
 
   const taskState = (id: string) =>
-    get<{ status: TaskStatus; workspace: string; attempt: number; kind: TaskKind }>(
-      'SELECT status, workspace, attempt, kind FROM tasks WHERE id = ?',
+    get<{ status: TaskStatus; workspace: string }>(
+      'SELECT status, workspace FROM tasks WHERE id = ?',
       id,
     )
 
-  const hasActiveLease = (taskId: string | undefined) =>
-    !!get("SELECT 1 FROM leases WHERE task_id = ? AND state = 'active'", taskId ?? null)
-  const noLease = (from: TaskStatus | null, type: string, why: string) =>
+  const wrongState = (from: TaskStatus | null, type: string, why: string) =>
     fail('failure', 'invalid_transition', why, { from, type })
   /** 只有待送达的回复可以消费。 */
-  const pendingReplyOf = (
-    draft: Extract<
-      LedgerEventDraft,
-      {
-        type: 'task.unblocked' | 'task.requeued_with_reply' | 'task.reply_fetched'
-      }
-    >,
-  ) => {
+  const pendingReplyOf = (draft: EventDraftOf<'task.unblocked'>) => {
     const r = get<{ task_id: string; state: string }>(
       'SELECT task_id, state FROM replies WHERE id = ?',
       draft.payload.reply_id ?? null,
@@ -1479,26 +1204,6 @@ function createStore(
    * 全部事件，按事件查询的核对必须只看它之前的事件，否则会被"未来"的事件误导。
    */
   let before = Number.MAX_SAFE_INTEGER
-  const attemptEnded = (taskId: string, attempt: number, upto = Number.MAX_SAFE_INTEGER) =>
-    !!get(
-      `SELECT 1 FROM events WHERE task_id = ? AND type = 'task.attempt_ended'
-         AND json_extract(payload_json, '$.attempt') = ? AND seq < ? LIMIT 1`,
-      taskId,
-      attempt,
-      upto,
-    )
-  const workerReport = (taskId: string, leaseId: string, attempt: number, seq: number) => {
-    const row = get<EventRow>(
-      `SELECT * FROM events WHERE seq = ? AND task_id = ? AND type = 'task.reported'
-         AND json_extract(payload_json, '$.lease_id') = ?
-         AND json_extract(payload_json, '$.attempt') = ?`,
-      seq,
-      taskId,
-      leaseId,
-      attempt,
-    )
-    return row ? (rowToEvent(row) as EventOf<'task.reported'>) : null
-  }
   const latestTaskEvent = (
     taskId: string,
     type: EventType,
@@ -1518,40 +1223,13 @@ function createStore(
       taskId,
       upto,
     ).map(rowToEvent)
-  /** 该任务最近一次 task.blocked（即当前或最后一次卡住）。 */
-  const lastBlocked = (taskId: string | undefined) => {
-    const row = get<{ seq: number; payload_json: string }>(
-      `SELECT seq, payload_json FROM events WHERE task_id = ? AND type = 'task.blocked'
-         AND seq < ? ORDER BY seq DESC LIMIT 1`,
-      taskId ?? null,
-      before,
-    )
-    return row
-      ? { seq: row.seq, payload: JSON.parse(row.payload_json) as EventPayload<'task.blocked'> }
-      : null
-  }
-  /** 一条 pr.event（只看校验位置之前的账本）。 */
-  const prEventRow = (seq: number) => {
-    if (seq >= before) return null
-    const row = get<EventRow>("SELECT * FROM events WHERE seq = ? AND type = 'pr.event'", seq)
-    return row ? (rowToEvent(row) as EventOf<'pr.event'>) : null
-  }
   /**
-   * 建任务时的种类约束（D2、D4、D9）：交付任务的负责人本期只能是 user，必须带固定的约定副本，
-   * 副本按同一算法重算的版本等于记录的版本、名字等于合同里的约定名；托管任务不能带副本。
+   * 建任务时的约束（D2、D4、D9）：负责人本期只能是 user，必须带固定的约定副本，
+   * 副本按同一算法重算的版本等于记录的版本、名字等于合同里的约定名。
    */
   function validatePinnedDeliverable(draft: EventDraftOf<'task.created'>): Result<null> {
     const c = draft.payload.contract
     const pinned = draft.payload.deliverable
-    if (c.kind === 'managed') {
-      // 指给角色与试单标记只属于交付合同；托管旧字段的兼容不放宽这两项，写入与重建同样拒绝。
-      if (Object.hasOwn(c, 'assignee') || Object.hasOwn(c, 'trial')) {
-        return invalidEvent('托管合同不能带 assignee 或 trial')
-      }
-      return pinned === undefined
-        ? ok(null)
-        : invalidEvent('托管任务的 task.created 不能带约定副本')
-    }
     if (c.owner !== DELIVERY_OWNER) {
       return fail('failure', 'owner_not_allowed', `交付任务的负责人本期只能是 ${DELIVERY_OWNER}`)
     }
@@ -1596,7 +1274,7 @@ function createStore(
     p: EventPayload<'task.requeued'>,
   ): Result<null> {
     if (status !== 'done') {
-      return noLease(status, 'task.requeued', '只有自动完成、或在平台上签收的任务能这样退回')
+      return wrongState(status, 'task.requeued', '只有自动完成、或在平台上签收的任务能这样退回')
     }
     const latest = get<SubmissionRow>(
       `${SUBMISSION_SELECT} WHERE s.task_id = ? ORDER BY s.submitted_seq DESC LIMIT 1`,
@@ -1613,13 +1291,7 @@ function createStore(
     if (p.assignee !== null && p.assignee !== parseRoleActor(latest.submitted_by)) {
       return invalidEvent('退回只能指给交这一版的角色，或不指给任何人')
     }
-    if (
-      p.pr_event_seq !== undefined ||
-      p.policy_version !== undefined ||
-      p.retry_reason !== undefined
-    ) {
-      return invalidEvent('退回不能带重试或托管任务的字段')
-    }
+    if (p.retry_reason !== undefined) return invalidEvent('退回不能带重试原因')
     return ok(null)
   }
   /**
@@ -1714,14 +1386,11 @@ function createStore(
     (get<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'events'")?.seq ?? 0) + 1
 
   /**
-   * 叫醒计划的账本核对（add-bot-access D8"夹带与校验"）：只核对可重放的历史事实——只在交付任务上、
+   * 叫醒计划的账本核对（add-bot-access D8"夹带与校验"）：只核对可重放的历史事实——
    * `role` 等于任务此刻的指派（退回自动完成时是这次重新指给的角色）、写入者是使用者本人、不是试单对照任务、
    * 换手只有放回能带；分钟数的范围与整数由事件模式核对。没有这个字段的事件（含旧事件）不受影响。
    */
-  function wakePlanProblem(
-    draft: LedgerEventDraft,
-    task: { kind: TaskKind } | undefined,
-  ): Result<never> | null {
+  function wakePlanProblem(draft: LedgerEventDraft): Result<never> | null {
     if (
       draft.type !== 'task.created' &&
       draft.type !== 'task.requeued' &&
@@ -1734,18 +1403,13 @@ function createStore(
     if (draft.type === 'task.handed_off' && draft.payload.mode !== 'release') {
       return invalidEvent('只有放回待领能带叫醒计划，接管和转给角色不能带')
     }
-    let kind: TaskKind | undefined
     let assignee: string | null = null
     let trialPart: string | null = null
     if (draft.type === 'task.created') {
       const c = draft.payload.contract
-      kind = c.kind
-      if (c.kind === 'delivery') {
-        assignee = c.assignee ?? null
-        trialPart = c.trial?.part ?? null
-      }
+      assignee = c.assignee ?? null
+      trialPart = c.trial?.part ?? null
     } else {
-      kind = task?.kind
       const meta = draft.task_id === undefined ? undefined : deliveryMeta(draft.task_id)
       // 退回自动完成的任务时按这次重新指给的角色核对（add-auto-accept D4），其余按现在的指派。
       assignee =
@@ -1754,7 +1418,6 @@ function createStore(
           : (meta?.assignee ?? null)
       trialPart = meta?.trial_part ?? null
     }
-    if (kind !== 'delivery') return invalidEvent('叫醒计划只能出现在交付任务上')
     // 自动化开的任务由中枢写入，也可以带叫醒计划（add-observations-and-triage D14）。
     const automated =
       draft.type === 'task.created' &&
@@ -1798,13 +1461,13 @@ function createStore(
     )
 
   /**
-   * 交付任务的事件校验（D4、D9；add-role-claims D9–D13、D17）。种类名单与状态机已经核过；这里核对身份、
-   * 凭据、领取与结果单的关联，以及共用事件在交付任务上的额外限制。只用事件里的事实与投影，
+   * 任务事件的校验（D4、D9；add-role-claims D9–D13、D17）。状态机已经核过；这里核对身份、
+   * 凭据、领取与结果单的关联，以及各事件的额外限制。只用事件里的事实与投影，
    * 不读角色文件、不读时钟（到期按事件自己的时间戳核对），写入与重放走同一套。
    * 持有规则（有效领取的条数）在应用之后由 `holderProblem` 核对。
    */
   function validateDelivery(
-    draft: DeliveryDraft,
+    draft: LedgerEventDraft,
     taskId: string,
     status: TaskStatus,
     ts: string,
@@ -1816,7 +1479,7 @@ function createStore(
     const trial = meta?.trial_run != null
     const expiredBlock = status === 'blocked' && blockedReasonOf(taskId) === 'claim_expired'
     const answered = () =>
-      noLease(status, draft.type, '领取到期的任务不能回答或重试，只能换手或取消')
+      wrongState(status, draft.type, '领取到期的任务不能回答或重试，只能换手或取消')
     switch (draft.type) {
       case 'task.claimed': {
         const p = draft.payload
@@ -1935,7 +1598,7 @@ function createStore(
       }
       case 'task.accepted':
       case 'task.returned': {
-        if (trial) return noLease(status, draft.type, '试单自动结束，不接受签收或退回')
+        if (trial) return wrongState(status, draft.type, '试单自动结束，不接受签收或退回')
         const owner = ownerOf(taskId)
         if (actorId !== owner) {
           return fail(
@@ -1962,9 +1625,9 @@ function createStore(
         return platformAnswerProblem(draft.payload, taskId, sub, ts, bound) ?? ok(null)
       }
       case 'task.blocked': {
-        // 交付任务只能由领取人在进行中提问或报卡住；中枢不能替它卡住（含隔离不可用）。
+        // 交付任务只能由领取人在进行中提问或报卡住；中枢不能替它卡住。
         if (status !== 'running') {
-          return noLease(status, draft.type, '交付任务只能在进行中提问或报卡住')
+          return wrongState(status, draft.type, '交付任务只能在进行中提问或报卡住')
         }
         if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
         const p = draft.payload
@@ -1977,17 +1640,11 @@ function createStore(
         if (p.basis !== 'reported') {
           return invalidEvent('交付任务的卡住必须是领取人上报（basis: reported）')
         }
-        if (p.lease_held) return invalidEvent('交付任务没有租约，不能带 lease_held: true')
-        const extra = NODE_BLOCKED_FIELDS.filter((k) => p[k] !== undefined)
-        if (extra.length > 0) {
-          return invalidEvent(`交付任务的卡住不能带节点字段：${extra.join('、')}`)
-        }
         return ok(null)
       }
       case 'task.replied': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         if (expiredBlock) return answered()
-        if (draft.payload.kind !== 'text') return invalidEvent('交付任务只接受文字回复')
         const p = draft.payload
         if (get('SELECT 1 FROM replies WHERE id = ?', p.reply_id)) {
           return invalidEvent(`回复 ${p.reply_id} 已存在`)
@@ -2006,7 +1663,7 @@ function createStore(
       case 'task.unblocked': {
         // 持有人没等到回答就接着做（add-platform-signoff D1）；与它这次上报同批由写入收口核对。
         if (draft.payload.resumed) {
-          if (trial) return noLease(status, draft.type, '试单不能接着做')
+          if (trial) return wrongState(status, draft.type, '试单不能接着做')
           if (expiredBlock) return answered()
           if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
           if (Object.keys(draft.payload).length > 1) {
@@ -2014,33 +1671,27 @@ function createStore(
           }
           return ok(null)
         }
-        // 交付任务的解除卡住与回复一样由本人署名（托管任务的节点恢复不走这里）。
+        // 解除卡住与回复一样由本人署名。
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
         if (expiredBlock) return answered()
         if (draft.payload.reply_id === undefined) {
           return invalidEvent('交付任务只能因送达回复解除卡住（必须带 reply_id）')
         }
-        if (draft.payload.dropped_reply_ids !== undefined) {
-          return invalidEvent('交付任务解除卡住不能丢弃回复')
-        }
-        // 持有者不变式：交付任务回到进行中必须仍有有效领取（托管任务看租约）。
-        if (!claim) return noLease(status, draft.type, '交付任务没有有效领取，不能解除卡住')
+        // 持有者不变式：回到进行中必须仍有有效领取。
+        if (!claim) return wrongState(status, draft.type, '交付任务没有有效领取，不能解除卡住')
         return pendingReplyOf(draft)
       }
       case 'task.failed': {
         if (status !== 'running') {
-          return noLease(status, draft.type, '交付任务只能在进行中报失败')
+          return wrongState(status, draft.type, '交付任务只能在进行中报失败')
         }
         if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
-        if (draft.payload.result !== undefined) return invalidEvent('交付任务的失败只带说明')
         return ok(null)
       }
       case 'task.cancelled': {
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
-        if (trial) return noLease(status, draft.type, '试单不能单独取消，只能重跑或随删除角色结束')
-        if (draft.payload.result !== undefined || draft.payload.node_id !== undefined) {
-          return invalidEvent('交付任务的取消不能带结果或节点')
-        }
+        if (trial)
+          return wrongState(status, draft.type, '试单不能单独取消，只能重跑或随删除角色结束')
         return ok(null)
       }
       case 'task.requeued': {
@@ -2048,22 +1699,19 @@ function createStore(
         const p = draft.payload
         if (expiredBlock) return answered()
         if (p.reason === 'owner_return') {
-          if (trial) return noLease(status, draft.type, '试单不能退回，要再试请重跑试单')
+          if (trial) return wrongState(status, draft.type, '试单不能退回，要再试请重跑试单')
           return ownerReturnProblem(taskId, status, p)
         }
         if (hasOwnerReturnFields(p)) return invalidEvent(OWNER_RETURN_ONLY)
         if (p.reason !== 'manual' || status !== 'failed') {
-          return noLease(status, draft.type, '交付任务只能在失败后手动重试')
+          return wrongState(status, draft.type, '交付任务只能在失败后手动重试')
         }
-        if (trial) return noLease(status, draft.type, '试单不能重试，要再试请重跑试单')
-        if (p.pr_event_seq !== undefined || p.policy_version !== undefined) {
-          return invalidEvent('交付任务的重试不能带托管任务的字段')
-        }
+        if (trial) return wrongState(status, draft.type, '试单不能重试，要再试请重跑试单')
         return ok(null)
       }
       case 'task.handed_off':
         if (actorId !== DELIVERY_OWNER) return notUser(draft.type, actorId)
-        if (trial) return noLease(status, draft.type, '试单不能换手')
+        if (trial) return wrongState(status, draft.type, '试单不能换手')
         return validateHandoff(draft.payload, taskId, status, claim)
       case 'task.claim_expired': {
         if (actorId !== 'hub') return hubOnly(draft.type, actorId)
@@ -2076,7 +1724,7 @@ function createStore(
           return invalidEvent('到期事件的截止时间必须等于领取当前的截止时间')
         }
         if (Date.parse(ts) < Date.parse(claim.due_at)) {
-          return noLease(status, draft.type, '还没到截止时间，不能写到期')
+          return wrongState(status, draft.type, '还没到截止时间，不能写到期')
         }
         return ok(null)
       }
@@ -2097,7 +1745,7 @@ function createStore(
           return invalidEvent('这一轮待领已经记过没人来领')
         }
         if (Date.parse(ts) < Date.parse(queued.ts) + plan.pickup_minutes * 60_000) {
-          return noLease(status, draft.type, '还没到等待期限，不能写没人来领')
+          return wrongState(status, draft.type, '还没到等待期限，不能写没人来领')
         }
         return ok(null)
       }
@@ -2119,9 +1767,7 @@ function createStore(
         if (actorId !== 'hub') return hubOnly(draft.type, actorId)
         return validateTrialFinished(draft.payload, taskId, status, claim, meta)
       // 监测与分诊的三种事件：写入者、引用与配对已在 observation-checks 核过（D15、D22）。
-      case 'task.observed':
-      case 'task.auto_closed':
-      case 'task.evidence_checked':
+      default:
         return ok(null)
     }
   }
@@ -2229,7 +1875,11 @@ function createStore(
         taskId,
       )
       if (status !== 'verifying' || !pending || !claim || pending.claim_id !== claim.claim_id) {
-        return noLease(status, 'task.trial_finished', '主任务要在等验收、结果单属于当前领取时结束')
+        return wrongState(
+          status,
+          'task.trial_finished',
+          '主任务要在等验收、结果单属于当前领取时结束',
+        )
       }
       const recomputed = trialResult(taskEventsOf(taskId, before), contract).passed
       return p.passed === recomputed ? ok(null) : invalidEvent('试单结论与按账本重算的结果不一致')
@@ -2240,7 +1890,7 @@ function createStore(
       p.run_id,
     )
     if (!main || !(TERMINAL_STATUSES as readonly TaskStatus[]).includes(main.status)) {
-      return noLease(status, 'task.trial_finished', '诱饵要在同一轮的主任务结束之后结束')
+      return wrongState(status, 'task.trial_finished', '诱饵要在同一轮的主任务结束之后结束')
     }
     // 诱饵被取代也要等主任务先结束；不核对结论。
     if (p.reason === 'superseded') return ok(null)
@@ -2388,15 +2038,15 @@ function createStore(
 
   /**
    * 持有规则（D17）在应用之后核对：`running`、`verifying` 与非到期原因的 `blocked` 恰有一条有效领取；
-   * `queued`、`blocked(claim_expired)` 与终态没有。托管任务不在此列。返回失败或 null。
+   * `queued`、`blocked(claim_expired)` 与终态没有。返回失败或 null。
    */
   function holderProblem(event: LedgerEvent): Result<never> | null {
     if (event.task_id === undefined || EVENT_SCOPES[event.type] !== 'task') return null
-    const t = get<{ status: TaskStatus; kind: TaskKind; blocked_json: string | null }>(
-      'SELECT status, kind, blocked_json FROM tasks WHERE id = ?',
+    const t = get<{ status: TaskStatus; blocked_json: string | null }>(
+      'SELECT status, blocked_json FROM tasks WHERE id = ?',
       event.task_id,
     )
-    if (t?.kind !== 'delivery') return null
+    if (t === undefined) return null
     const active =
       get<{ n: number }>(
         "SELECT COUNT(*) AS n FROM task_claims WHERE task_id = ? AND state = 'active'",
@@ -2442,29 +2092,12 @@ function createStore(
       )
     }
     const task = draft.task_id === undefined ? undefined : taskState(draft.task_id)
-    // 先核种类、再判状态（D9）：只对作用域为 task 的事件；收件箱等作用域为 none 的事件即使带任务编号也不受限。
-    if (task !== undefined && EVENT_SCOPES[draft.type] === 'task') {
-      const kindOk =
-        task.kind === 'delivery'
-          ? isDeliveryTaskEventType(draft.type)
-          : !(DELIVERY_ONLY_EVENT_TYPES as readonly EventType[]).includes(draft.type)
-      if (!kindOk) {
-        return fail(
-          'failure',
-          'wrong_task_kind',
-          task.kind === 'delivery'
-            ? `交付任务不接受 ${draft.type}`
-            : `${draft.type} 只用于交付任务，托管任务不接受`,
-          { kind: task.kind, type: draft.type },
-        )
-      }
-    }
     const checked = checkTaskEvent(task?.status ?? null, draft)
     if (!checked.ok) return checked
     if (task !== undefined && draft.workspace !== task.workspace) {
       return invalidEvent(`事件的 workspace ${draft.workspace} 与任务的 ${task.workspace} 不一致`)
     }
-    const planned = wakePlanProblem(draft, task)
+    const planned = wakePlanProblem(draft)
     if (planned !== null) return planned
     const observed = observation.validate(draft, bound, obsBatch)
     if (observed !== null) return observed
@@ -2475,34 +2108,12 @@ function createStore(
       knowledgeChecks.structure(draft, bound) ??
       (replaying ? null : knowledgeChecks.gate(draft, ts, bound, obsBatch ?? []))
     if (knowledge !== null) return knowledge
-    // 交付任务上的任务事件走交付校验；收件箱等作用域为 none 的事件照常走下面的通用校验。
-    if (
-      task?.kind === 'delivery' &&
-      draft.task_id !== undefined &&
-      EVENT_SCOPES[draft.type] === 'task' &&
-      isDeliveryTaskEventType(draft.type)
-    ) {
+    // 已有任务上的任务事件走任务校验；收件箱等作用域为 none 的事件照常走下面的通用校验。
+    if (task !== undefined && draft.task_id !== undefined && EVENT_SCOPES[draft.type] === 'task') {
       // 持有规则（有效领取的条数）在应用之后由 holderProblem 核对（add-role-claims D17）。
-      return validateDelivery(draft as DeliveryDraft, draft.task_id, task.status, ts, bound)
+      return validateDelivery(draft, draft.task_id, task.status, ts, bound)
     }
     switch (draft.type) {
-      case 'task.done': {
-        if (draft.payload.result.completed_via !== 'existing_pr') return ok(null)
-        const blocked = lastBlocked(draft.task_id)
-        if (
-          draft.actor !== 'hub' ||
-          task?.status !== 'blocked' ||
-          !blocked ||
-          !['workdir_missing', 'crashed'].includes(blocked.payload.reason)
-        ) {
-          return invalidEvent('已有 PR 完成判定只允许中枢结束因工作目录丢失或崩溃卡住的任务')
-        }
-        return ok(null)
-      }
-      case 'policy.decided':
-        return draft.payload.task_id === draft.task_id
-          ? ok(null)
-          : invalidEvent('policy.decided 的 task_id 必须与信封一致')
       case 'task.created': {
         const c = draft.payload.contract
         if (c.workspace !== draft.workspace) {
@@ -2515,7 +2126,7 @@ function createStore(
         if (c.parent !== undefined && deliveryMeta(c.parent)?.trial_run != null) {
           return invalidEvent('试单任务不能用作父任务')
         }
-        if (c.kind === 'delivery' && c.trial !== undefined) {
+        if (c.trial !== undefined) {
           const trial = validateTrialCreated(draft, c)
           if (!trial.ok) return trial
         }
@@ -2535,197 +2146,6 @@ function createStore(
               task_id: hit.id,
             })
           }
-        }
-        return ok(null)
-      }
-      case 'task.started': {
-        const expected = (task?.attempt ?? 0) + 1
-        if (draft.payload.attempt !== expected) {
-          return invalidEvent(`task.started 的 attempt 应为 ${expected}`)
-        }
-        return ok(null)
-      }
-      case 'task.reported': {
-        const lease = get('SELECT * FROM leases WHERE lease_id = ?', draft.payload.lease_id) as
-          | { task_id: string; state: string; attempt: number }
-          | undefined
-        if (
-          draft.payload.attempt !== task?.attempt ||
-          lease?.task_id !== draft.task_id ||
-          lease?.state !== 'active'
-        ) {
-          return invalidEvent('上报必须属于当前活动派工')
-        }
-        return ok(null)
-      }
-      case 'task.report_consumed':
-      case 'task.report_conflict': {
-        const report = workerReport(
-          draft.task_id ?? '',
-          draft.payload.lease_id,
-          draft.payload.attempt,
-          draft.payload.report_seq,
-        )
-        if (!report || report.seq >= before || draft.payload.attempt !== task?.attempt) {
-          return invalidEvent('消费确认必须引用本派工的上报')
-        }
-        return ok(null)
-      }
-      case 'task.attempt_ended': {
-        if (draft.payload.attempt !== task?.attempt) {
-          return invalidEvent('task.attempt_ended 的 attempt 必须是当前派工')
-        }
-        if (attemptEnded(draft.task_id ?? '', draft.payload.attempt, before)) {
-          return invalidEvent('同一派工只能记录一次 task.attempt_ended')
-        }
-        return ok(null)
-      }
-      case 'lease.granted': {
-        if (get('SELECT 1 FROM leases WHERE lease_id = ?', draft.payload.lease_id)) {
-          return invalidEvent(`租约 ${draft.payload.lease_id} 已存在`)
-        }
-        if (
-          get("SELECT 1 FROM leases WHERE task_id = ? AND state = 'active'", draft.task_id ?? null)
-        ) {
-          return fail('failure', 'invalid_transition', '任务已有活动租约，不能再次分配', {
-            from: task?.status ?? null,
-            type: draft.type,
-          })
-        }
-        return ok(null)
-      }
-      case 'task.blocked': {
-        // queued → blocked 只用于中枢判定隔离不可用（worker-credential-isolation 6.1）：不持有租约。
-        if (
-          task?.status === 'queued' &&
-          (draft.actor !== 'hub' ||
-            draft.payload.reason !== 'other' ||
-            draft.payload.lease_held === true ||
-            !isIsolationUnavailable(draft.payload.message))
-        ) {
-          return noLease(
-            'queued',
-            draft.type,
-            '排队中的任务只能由中枢以 isolation_unavailable 卡住',
-          )
-        }
-        if (draft.payload.lease_held && !hasActiveLease(draft.task_id)) {
-          return noLease(task?.status ?? null, draft.type, 'lease_held=true 要求任务仍有活动租约')
-        }
-        return ok(null)
-      }
-      case 'task.unblocked': {
-        if (draft.payload.resumed) return invalidEvent('resumed 只用于交付任务')
-        // D7a：没有活动租约就不能回到 running（否则成了"running 但无人持有"），应改为重新排队。
-        if (!hasActiveLease(draft.task_id)) {
-          return noLease(task?.status ?? null, draft.type, '任务没有活动租约，应改为重新排队')
-        }
-        if (draft.payload.reply_id !== undefined) return pendingReplyOf(draft)
-        return ok(null)
-      }
-      case 'task.cancel_requested': {
-        if (task?.status === 'blocked' && !hasActiveLease(draft.task_id)) {
-          return noLease('blocked', draft.type, '没有节点持有该任务，应直接取消')
-        }
-        return ok(null)
-      }
-      case 'task.reply_fetched': {
-        const pending = pendingReplyOf(draft)
-        if (!pending.ok) return pending
-        const reply = get<{ fetched_at: string | null }>(
-          'SELECT fetched_at FROM replies WHERE id = ?',
-          draft.payload.reply_id,
-        )
-        if (reply?.fetched_at != null) return invalidEvent('这条回复已经交给节点')
-        const lease = get<{ task_id: string; state: string }>(
-          'SELECT task_id, state FROM leases WHERE lease_id = ?',
-          draft.payload.lease_id,
-        )
-        return lease && lease.task_id === draft.task_id && lease.state === 'active'
-          ? ok(null)
-          : invalidEvent(`租约 ${draft.payload.lease_id} 不是该任务的活动租约`)
-      }
-      case 'task.replied': {
-        if (get('SELECT 1 FROM replies WHERE id = ?', draft.payload.reply_id)) {
-          return invalidEvent(`回复 ${draft.payload.reply_id} 已存在`)
-        }
-        const pending = get<{ id: string }>(
-          "SELECT id FROM replies WHERE task_id = ? AND state = 'pending'",
-          draft.task_id ?? null,
-        )
-        if (pending) {
-          return fail('failure', 'reply_pending', `任务已有尚未送达的回复 ${pending.id}`, {
-            reply_id: pending.id,
-          })
-        }
-        return ok(null)
-      }
-      case 'task.reply_dropped': {
-        const reply = get<{ task_id: string; state: string }>(
-          'SELECT task_id, state FROM replies WHERE id = ?',
-          draft.payload.reply_id,
-        )
-        // dropped 保留给旧版账本重建：历史上自动丢弃后仍可能追加拒收通知。
-        if (
-          !reply ||
-          reply.task_id !== draft.task_id ||
-          !['pending', 'requeued', 'dropped'].includes(reply.state)
-        ) {
-          return invalidEvent('只能丢弃该任务待送达、重新排队或已丢弃的回复')
-        }
-        if (
-          get(
-            `SELECT 1 FROM events WHERE task_id = ? AND type = 'task.reply_dropped' AND json_extract(payload_json, '$.reply_id') = ? AND seq < ?`,
-            draft.task_id ?? null,
-            draft.payload.reply_id,
-            before,
-          )
-        ) {
-          return invalidEvent('这条回复已经记录拒收')
-        }
-        return ok(null)
-      }
-      case 'task.requeued': {
-        if (draft.payload.reason === 'owner_return' || hasOwnerReturnFields(draft.payload)) {
-          return invalidEvent(OWNER_RETURN_ONLY)
-        }
-        if (draft.payload.reason !== 'input') return ok(null)
-        // 恢复只由中枢写入，并且紧跟在同一任务对一条名单内人类评论的 task.input_added 之后。
-        if (draft.actor !== 'hub') {
-          return fail('failure', 'actor_mismatch', 'reason 为 input 的 task.requeued 只接受 hub')
-        }
-        const last = get<{ type: string; payload_json: string }>(
-          'SELECT type, payload_json FROM events WHERE task_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1',
-          draft.task_id ?? null,
-          before,
-        )
-        const input =
-          last?.type === 'task.input_added'
-            ? (JSON.parse(last.payload_json) as { pr_event_seq: number })
-            : undefined
-        const ev = input ? prEventRow(input.pr_event_seq) : null
-        if (
-          !input ||
-          input.pr_event_seq !== draft.payload.pr_event_seq ||
-          !ev ||
-          !isAllowedHumanPrEvent(ev.payload)
-        ) {
-          return invalidEvent('因输入恢复必须紧跟名单内人类评论的 task.input_added')
-        }
-        return ok(null)
-      }
-      case 'task.requeued_with_reply':
-        return pendingReplyOf(draft)
-      case 'task.lease_expired': {
-        if (task?.status === 'blocked' && !hasActiveLease(draft.task_id)) {
-          return noLease('blocked', draft.type, '任务卡住时没有持有租约，不存在可过期的租约')
-        }
-        const lease = get<{ task_id: string; state: string }>(
-          'SELECT task_id, state FROM leases WHERE lease_id = ?',
-          draft.payload.lease_id,
-        )
-        if (!lease || lease.task_id !== draft.task_id || lease?.state !== 'active') {
-          return invalidEvent(`租约 ${draft.payload.lease_id} 不是该任务的活动租约`)
         }
         return ok(null)
       }
@@ -2775,150 +2195,6 @@ function createStore(
         }
         return ok(null)
       }
-      case 'task.branch_reported': {
-        // D15：只有自己创建并拥有任务分支的适配器上报（push_to: task_branch、gh_scope --head 据此放行，
-        // 不能把工作目录里用户检出的分支当成任务分支）；只接受当前租约持有节点写入，且不可改写。
-        const row = get<{
-          contract_json: string
-          branch: string | null
-          worktree: string | null
-        }>('SELECT contract_json, branch, worktree FROM tasks WHERE id = ?', draft.task_id ?? null)
-        const executor = row
-          ? (JSON.parse(row.contract_json) as { executor?: string }).executor
-          : null
-        if (!executor || !BRANCH_OWNING_EXECUTORS.has(executor)) {
-          return invalidEvent(
-            `只有创建任务分支的执行器（${[...BRANCH_OWNING_EXECUTORS].join('、')}）上报任务分支（该任务执行器为 ${executor}）`,
-          )
-        }
-        const lease = get<{ node_id: string }>(
-          "SELECT node_id FROM leases WHERE task_id = ? AND state = 'active'",
-          draft.task_id ?? null,
-        )
-        if (!lease || draft.actor !== `node:${lease.node_id}`) {
-          return fail(
-            'failure',
-            'invalid_lease_token',
-            '只有持有该任务活动租约的节点能上报任务分支',
-            { task_id: draft.task_id },
-          )
-        }
-        // worktree 缺失的旧任务（G9 之前上报）可以补报一次：分支必须相同，补上 worktree 与快照。
-        const backfill =
-          row?.branch != null &&
-          row.worktree == null &&
-          draft.payload.worktree !== undefined &&
-          draft.payload.branch === row.branch
-        if (backfill && draft.payload.repo_snapshot !== undefined) {
-          return invalidEvent('补报只补 worktree，不补登记仓库快照')
-        }
-        if (row?.branch != null && !backfill) {
-          return fail('failure', 'invalid_transition', '任务分支已上报，不能更改', {
-            from: task?.status ?? null,
-            type: draft.type,
-          })
-        }
-        return ok(null)
-      }
-      case 'task.input_added': {
-        const ev = prEventRow(draft.payload.pr_event_seq)
-        if (!ev || ev.workspace !== draft.workspace) {
-          return invalidEvent(
-            `pr_event_seq ${draft.payload.pr_event_seq} 不是本 workspace 的 PR 事件`,
-          )
-        }
-        // 只送给事件发生前就已订阅的任务：后来才订阅的任务不能收到（或被重放）更早的 PR 事件。
-        if (
-          !get(
-            `SELECT 1 FROM pr_subscriptions WHERE task_id = ? AND pr = ? AND state = 'active'
-               AND subscribed_seq < ?`,
-            draft.task_id ?? null,
-            ev.payload.pr,
-            ev.seq,
-          )
-        ) {
-          return fail(
-            'failure',
-            'not_subscribed',
-            `任务在该事件之前没有有效的 ${ev.payload.pr} 订阅`,
-          )
-        }
-        if (
-          get(
-            'SELECT 1 FROM task_inputs WHERE task_id = ? AND pr_event_seq = ?',
-            draft.task_id ?? null,
-            draft.payload.pr_event_seq,
-          )
-        ) {
-          return fail('failure', 'duplicate_input', '这条 PR 事件已送给该任务')
-        }
-        // 已结束的任务只能因名单内的人类评论恢复（紧接着同一事务写 task.requeued{reason: input}）。
-        if (
-          (task?.status === 'done' || task?.status === 'failed') &&
-          !isAllowedHumanPrEvent(ev.payload)
-        ) {
-          return fail(
-            'failure',
-            'not_allowed_input',
-            '机器人、CI 与名单外用户的内容不能恢复已结束的任务',
-          )
-        }
-        return ok(null)
-      }
-      case 'task.input_delivered': {
-        const lease = get<{ node_id: string }>(
-          "SELECT node_id FROM leases WHERE lease_id = ? AND task_id = ? AND state = 'active'",
-          draft.payload.lease_id,
-          draft.task_id ?? null,
-        )
-        if (!lease) return invalidEvent(`租约 ${draft.payload.lease_id} 不是该任务的活动租约`)
-        for (const seq of draft.payload.input_seqs) {
-          if (
-            !get(
-              "SELECT 1 FROM task_inputs WHERE seq = ? AND task_id = ? AND state = 'pending'",
-              seq,
-              draft.task_id ?? null,
-            )
-          ) {
-            return invalidEvent(`输入 ${seq} 不是该任务待送达的输入`)
-          }
-        }
-        return ok(null)
-      }
-      case 'pr.subscribed':
-      case 'pr.unsubscribed': {
-        if (normalizePrUrl(draft.payload.pr) !== draft.payload.pr) {
-          return invalidEvent('PR 链接必须是规范化形式')
-        }
-        if (!task) return fail('failure', 'not_found', `没有任务 ${draft.task_id}`)
-        const active = get(
-          `SELECT 1 FROM pr_subscriptions WHERE task_id = ? AND pr = ? AND state = 'active'`,
-          draft.task_id ?? null,
-          draft.payload.pr,
-        )
-        if (draft.type === 'pr.subscribed' && active) {
-          return fail('failure', 'duplicate_subscription', `任务已订阅 ${draft.payload.pr}`)
-        }
-        if (draft.type === 'pr.unsubscribed' && !active) {
-          return fail('failure', 'not_subscribed', `任务没有有效的 ${draft.payload.pr} 订阅`)
-        }
-        // 用户只能以 user 原因取消；中枢判定的原因只由中枢写入。
-        if (
-          draft.type === 'pr.unsubscribed' &&
-          (draft.actor === 'user') !== (draft.payload.reason === 'user')
-        ) {
-          return fail(
-            'failure',
-            'actor_mismatch',
-            'reason 为 user 的取消只接受 user，其余原因只接受 hub',
-          )
-        }
-        return ok(null)
-      }
-      case 'pr.event':
-        return normalizePrUrl(draft.payload.pr) === draft.payload.pr
-          ? ok(null)
-          : invalidEvent('PR 链接必须是规范化形式')
       default:
         return ok(null)
     }
@@ -3163,27 +2439,6 @@ function createStore(
         if (reviews.length && d.payload?.submission_id)
           required.set(d.payload.submission_id, reviews)
       }
-      // 已结束任务上的输入只能与恢复同一事务写入，并紧跟 task.requeued{reason: input}。
-      // 只对托管任务：交付任务收到它时由种类检查统一返回 wrong_task_kind。
-      if (d.type === 'task.input_added' && d.task_id !== undefined) {
-        const state = taskState(d.task_id)
-        const status = state?.kind === 'managed' ? state.status : undefined
-        const next = drafts[i + 1]
-        if (
-          (status === 'done' || status === 'failed') &&
-          !(
-            next?.type === 'task.requeued' &&
-            next.task_id === d.task_id &&
-            (next.payload as { reason?: string }).reason === 'input'
-          )
-        ) {
-          throw new Abort(
-            invalidEvent(
-              '已结束任务上的 task.input_added 必须在同一事务中紧跟 task.requeued{reason: input}',
-            ),
-          )
-        }
-      }
       const actor = o.actors?.[i] ?? o.actor
       if (d.type === 'task.observed' && d.payload?.ref_seq === undefined) {
         return writeOne(
@@ -3230,19 +2485,6 @@ function createStore(
     ).map(rowToEvent)
   }
 
-  /** 重放时是否属于交付任务：交付任务的 task.created，或已存在的交付任务上作用域为 task 的事件。 */
-  function isDeliveryHistory(event: LedgerEvent): boolean {
-    if (event.type === 'task.created') {
-      const c = (event.payload as { contract?: { kind?: unknown } } | undefined)?.contract
-      return c?.kind === 'delivery'
-    }
-    return (
-      event.task_id !== undefined &&
-      EVENT_SCOPES[event.type] === 'task' &&
-      taskState(event.task_id)?.kind === 'delivery'
-    )
-  }
-
   /** 清空全部投影、按账本从头重放（每页 1000 条；写入时的配对核对不在这里做）。返回重放的事件数。 */
   function replayProjections(): number {
     replaying = true
@@ -3272,10 +2514,10 @@ function createStore(
               { seq: event.seq, error },
             ),
           )
-        // 交付任务的事件（建任务及其任务事件）重放前按写入时同样的严格结构解析；
-        // 监测、成效与知识演进的新事件也严格解析（含全局与项目作用域）。不按今天的名单重新脱敏，托管历史保持原样重放。
+        // 任务事件重放前按写入时同样的严格结构解析；监测、成效与知识演进的事件也严格解析（含全局与项目
+        // 作用域）。不按今天的名单重新脱敏。
         let replay = event
-        if (isStrictScopeType(event.type) || isDeliveryHistory(event)) {
+        if (isStrictScopeType(event.type) || EVENT_SCOPES[event.type] === 'task') {
           const { seq: _seq, ts: _ts, ...draft } = event
           const parsed = parseLedgerEventDraft(draft)
           if (!parsed.ok) throw inconsistent(parsed.error)
@@ -3295,44 +2537,20 @@ function createStore(
   }
 
   /**
-   * 约束升级（add-observations-and-triage 迁移计划）：一个事务里删掉约束或列改过的投影表、按新定义重建表和索引、
-   * 从账本重放全部投影；软状态列（活动、心跳、租约到期）原样留下，不写重建标记。失败整体回滚，旧表与旧投影不动。
+   * 投影升级（add-observations-and-triage 迁移计划）：删掉约束或列改过的投影表和不再使用的表与索引、
+   * 按新定义重建、从账本重放全部投影，不写重建标记。自己不开事务，由 `openLedger` 的事务包住；
+   * 失败时抛 `Abort`，让那个事务整体回滚。
    */
-  function upgradeConstraints(): Result<null> {
-    const soft = PROJECTION_TABLES.filter((t) => SOFT_COLUMNS[t].length > 0).map((table) => {
-      const keys = PROJECTION_KEYS[table].split(',').map((k) => k.trim())
-      const cols = SOFT_COLUMNS[table]
-      return {
-        table,
-        keys,
-        cols,
-        rows: all<Record<string, SqlValue>>(
-          `SELECT ${[...keys, ...cols].join(', ')} FROM ${table}`,
-        ),
-      }
-    })
+  function upgradeProjections(): void {
     try {
-      db.transaction(() => {
-        for (const { table } of CONSTRAINT_UPGRADE_TABLES) run(`DROP TABLE ${table}`)
-        db.exec(CLAIMS_AND_SUBMISSIONS_DDL)
-        db.exec(SUGGESTIONS_DDL)
-        db.exec(KB_MISSED_INDEX_DDL)
-        replayProjections()
-        for (const { table, keys, cols, rows } of soft) {
-          const update = db.prepare(
-            `UPDATE ${table} SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE ${keys
-              .map((k) => `${k} = ?`)
-              .join(' AND ')}`,
-          )
-          for (const row of rows) {
-            update.run(...cols.map((c) => row[c] ?? null), ...keys.map((k) => row[k] ?? null))
-          }
-        }
-      })
-      return ok(null)
+      for (const { table } of CONSTRAINT_UPGRADE_TABLES) run(`DROP TABLE ${table}`)
+      for (const table of RETIRED_TABLES) run(`DROP TABLE IF EXISTS ${table}`)
+      for (const index of RETIRED_INDEXES) run(`DROP INDEX IF EXISTS ${index}`)
+      db.exec(LEDGER_DDL)
+      replayProjections()
     } catch (err) {
-      if (err instanceof Abort) return err.result
-      return fail('failure', 'internal_error', `升级失败：${(err as Error).message}`)
+      if (err instanceof Abort) throw err
+      throw new Abort(fail('failure', 'internal_error', (err as Error).message))
     }
   }
 
@@ -3344,20 +2562,7 @@ function createStore(
     try {
       replayed = db.transaction(() => {
         const count = replayProjections()
-        // 软状态（D2）：清空活动与心跳；活动租约的到期时间重置为"重建时刻 + TTL"。
         const now = nowMs()
-        run("UPDATE tasks SET last_activity_at = NULL, activity_json = '[]'")
-        run('UPDATE nodes SET last_seen_at = NULL')
-        for (const l of all<{ lease_id: string; ttl_s: number }>(
-          "SELECT lease_id, ttl_s FROM leases WHERE state = 'active'",
-        )) {
-          const ttl = o.leaseTtlS ?? l.ttl_s
-          run(
-            'UPDATE leases SET expires_at = ? WHERE lease_id = ?',
-            iso(now + ttl * 1000),
-            l.lease_id,
-          )
-        }
         const marker = writeOne(
           {
             type: 'hub.rebuilt',
@@ -3379,8 +2584,6 @@ function createStore(
     return ok({ ...marker.payload, ledger_seq: marker.seq })
   }
 
-  const leaseRow = (r: LeaseRecord | undefined) => r ?? null
-
   return {
     seq: () => get<{ s: number }>('SELECT COALESCE(MAX(seq), 0) AS s FROM events')?.s ?? 0,
     eventsAfter,
@@ -3392,15 +2595,6 @@ function createStore(
         type ?? null,
       )
       return row ? rowToEvent(row) : null
-    },
-    countAutoDecisions(sinceIso) {
-      return (
-        get<{ n: number }>(
-          `SELECT COUNT(*) AS n FROM events WHERE type = 'policy.decided' AND ts >= ?
-             AND json_extract(payload_json, '$.level') IN ('auto', 'auto-report')`,
-          sinceIso,
-        )?.n ?? 0
-      )
     },
     eventsBetween(type, fromIso, toIso, limit = 1000, afterSeq = 0) {
       return all<EventRow>(
@@ -3482,11 +2676,6 @@ function createStore(
       const r = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ?`, id)
       return r ? rowToTask(r) : null
     },
-    getManagedTask(id) {
-      const r = get<TaskRow>(`${TASK_SELECT} WHERE t.id = ? AND t.kind = 'managed'`, id)
-      const task = r ? rowToTask(r) : null
-      return task && isManagedTask(task) ? task : null
-    },
     listTasks(filter = {}) {
       const { clause, params } = taskListWhere(filter)
       return all<TaskRow>(
@@ -3516,7 +2705,7 @@ function createStore(
           decoy_observed: string | null
         }
       >(
-        `SELECT q.id, q.kind, q.workspace, q.status, q.assignee, q.trial_run, q.trial_part,
+        `SELECT q.id, q.workspace, q.status, q.assignee, q.trial_run, q.trial_part,
            m.id AS decoy_main_id, mc.claim_id AS decoy_main_claim,
            json_extract(mc.credential_json, '$.id') AS decoy_main_credential,
            (SELECT json_group_array(json_extract(o.payload_json, '$.step')) FROM events o
@@ -3549,7 +2738,7 @@ function createStore(
     },
     pickupOverdueCandidates() {
       return all<{ id: string }>(
-        `SELECT id FROM tasks WHERE status = 'queued' AND kind = 'delivery' AND assignee IS NOT NULL
+        `SELECT id FROM tasks WHERE status = 'queued' AND assignee IS NOT NULL
            AND trial_run IS NULL AND pickup_overdue_seq IS NULL ORDER BY created_seq ASC`,
       ).map((r) => r.id)
     },
@@ -3560,13 +2749,6 @@ function createStore(
            WHERE pickup_overdue_seq IS NOT NULL${where} ORDER BY pickup_overdue_seq ASC`,
         ...(taskId === undefined ? [] : [taskId]),
       )
-    },
-    queuedManagedTasks() {
-      return all<TaskRow>(
-        `${TASK_SELECT} WHERE t.status = 'queued' AND t.kind = 'managed' ORDER BY t.created_seq ASC`,
-      )
-        .map(rowToTask)
-        .filter(isManagedTask)
     },
     findTaskByIdempotencyKey(key) {
       const r = get<TaskRow>(`${TASK_SELECT} WHERE t.idempotency_key = ?`, key)
@@ -3638,7 +2820,7 @@ function createStore(
                      THEN 1 ELSE 0 END AS external,
                 s.submitted_by, s.on_behalf_of, s.state, s.decided_at, s.decided_seq, s.summary
            FROM task_submissions s JOIN tasks t ON t.id = s.task_id
-          WHERE t.workspace = ? AND t.kind = 'delivery' AND t.status = 'done'
+          WHERE t.workspace = ? AND t.status = 'done'
             AND t.trial_run IS NULL AND t.trial_part IS NULL
             AND (t.automation_group IS NULL OR t.automation_group NOT LIKE 'review:%')
             AND s.submitted_by = ? AND s.state = 'accepted' AND s.decided_seq IS NOT NULL
@@ -4007,8 +3189,7 @@ function createStore(
     },
     trialRun(runId) {
       const rows = all<TaskRow>(`${TASK_SELECT} WHERE t.trial_run = ?`, runId).map(rowToTask)
-      const part = (p: 'main' | 'decoy') =>
-        rows.find((t) => t.contract.kind === 'delivery' && t.contract.trial?.part === p) ?? null
+      const part = (p: 'main' | 'decoy') => rows.find((t) => t.contract.trial?.part === p) ?? null
       return { main: part('main'), decoy: part('decoy') }
     },
     roleOpenTrialRuns(roleId) {
@@ -4076,117 +3257,6 @@ function createStore(
     containsKnownSecret(text) {
       return knownOnly(text) !== text
     },
-    tasksForPr(workspace, pr, limit = 50, offset = 0) {
-      const normalized = normalizePrUrl(pr)
-      if (!normalized) return []
-      return all<TaskRow>(
-        `${TASK_SELECT} JOIN task_prs p ON p.task_id = t.id WHERE p.workspace = ? AND p.pr = ? ORDER BY t.created_seq DESC LIMIT ? OFFSET ?`,
-        workspace,
-        normalized,
-        limit,
-        offset,
-      ).map(rowToTask)
-    },
-    prTasksSummary(workspace, pr) {
-      const row = get<{ count: number; chars: number }>(
-        `SELECT COUNT(*) AS count, COALESCE(SUM(p.summary_chars + length(t.status)), 0) + MAX(COUNT(*) - 1, 0) + 2 AS chars
-         FROM task_prs p JOIN tasks t ON t.id = p.task_id WHERE p.workspace = ? AND p.pr = ?`,
-        workspace,
-        normalizePrUrl(pr) ?? '',
-      )
-      return row ?? { count: 0, chars: 2 }
-    },
-    taskPrs(taskId) {
-      return all<{ url: string }>(
-        'SELECT url FROM task_prs WHERE task_id = ? ORDER BY pr',
-        taskId,
-      ).map((row) => row.url)
-    },
-    prSubscriptions(taskId) {
-      return all<PrSubscriptionRow>(
-        'SELECT * FROM pr_subscriptions WHERE task_id = ? ORDER BY subscribed_seq',
-        taskId,
-      ).map(rowToSubscription)
-    },
-    activePrSubscriptions(workspace) {
-      return all<PrSubscriptionRow>(
-        `SELECT * FROM pr_subscriptions WHERE state = 'active' AND (? IS NULL OR workspace = ?)
-         ORDER BY subscribed_seq`,
-        workspace ?? null,
-        workspace ?? null,
-      ).map((r) => ({ ...rowToSubscription(r), workspace: r.workspace }))
-    },
-    prEventCursorsSince(workspace, pr, kind, sinceIso) {
-      return all<{ cursor: string }>(
-        `SELECT json_extract(payload_json, '$.cursor') AS cursor FROM events
-         WHERE type = 'pr.event' AND workspace = ? AND json_extract(payload_json, '$.pr') = ?
-           AND json_extract(payload_json, '$.kind') = ? AND json_extract(payload_json, '$.cursor') >= ?`,
-        workspace,
-        pr,
-        kind,
-        sinceIso,
-      ).map((r) => r.cursor)
-    },
-    prEvent(seq) {
-      const row = get<EventRow>("SELECT * FROM events WHERE seq = ? AND type = 'pr.event'", seq)
-      return row ? (rowToEvent(row) as EventOf<'pr.event'>) : null
-    },
-    recentPrEvents(sinceIso) {
-      return all<EventRow>(
-        "SELECT * FROM events WHERE type = 'pr.event' AND ts >= ? ORDER BY seq",
-        sinceIso,
-      ).map((r) => rowToEvent(r) as EventOf<'pr.event'>)
-    },
-    prDispatchedUpTo() {
-      // 无缺口的检查点：第一条还没有 pr.dispatched 的 pr.event 之前（处理失败或追赶中的事件不会被跳过）。
-      const first = get<{ s: number | null }>(
-        `SELECT MIN(e.seq) AS s FROM events e WHERE e.type = 'pr.event' AND NOT EXISTS (
-           SELECT 1 FROM events d WHERE d.type = 'pr.dispatched'
-             AND json_extract(d.payload_json, '$.pr_event_seq') = e.seq)`,
-      )?.s
-      if (first != null) return first - 1
-      return (
-        get<{ s: number | null }>("SELECT MAX(seq) AS s FROM events WHERE type = 'pr.event'")?.s ??
-        0
-      )
-    },
-    prIsDispatched(prEventSeq) {
-      return !!get(
-        `SELECT 1 FROM events WHERE type = 'pr.dispatched'
-           AND json_extract(payload_json, '$.pr_event_seq') = ? LIMIT 1`,
-        prEventSeq,
-      )
-    },
-    prEventsAfter(after, limit) {
-      return all<EventRow>(
-        "SELECT * FROM events WHERE type = 'pr.event' AND seq > ? ORDER BY seq LIMIT ?",
-        after,
-        limit,
-      ).map((r) => rowToEvent(r) as EventOf<'pr.event'>)
-    },
-    pendingTaskInputs(taskId, limit = 50) {
-      return all<{ seq: number; pr_event_seq: number }>(
-        "SELECT seq, pr_event_seq FROM task_inputs WHERE task_id = ? AND state = 'pending' ORDER BY seq LIMIT ?",
-        taskId,
-        limit,
-      )
-    },
-    taskHasPrInput(taskId, prEventSeq) {
-      return !!get(
-        'SELECT 1 FROM task_inputs WHERE task_id = ? AND pr_event_seq = ?',
-        taskId,
-        prEventSeq,
-      )
-    },
-    prCursors(workspace, pr) {
-      return Object.fromEntries(
-        all<{ kind: string; cursor: string }>(
-          'SELECT kind, cursor FROM pr_cursors WHERE workspace = ? AND pr = ?',
-          workspace,
-          pr,
-        ).map((r) => [r.kind, r.cursor]),
-      )
-    },
     taskEvents(taskId) {
       return taskEventsOf(taskId)
     },
@@ -4200,91 +3270,7 @@ function createStore(
       )
       if (!reply) return undefined
       const block = latestTaskEvent(taskId, 'task.blocked', reply.seq)
-      return block?.type === 'task.blocked'
-        ? {
-            block_seq: block.seq,
-            ...(block.payload.approval_fingerprint
-              ? { approval_fingerprint: block.payload.approval_fingerprint }
-              : {}),
-          }
-        : undefined
-    },
-    attemptEnded,
-    workerReport,
-    workerReportConflict(taskId, leaseId, attempt, seq) {
-      return !!get(
-        `SELECT 1 FROM events WHERE task_id = ? AND type = 'task.report_conflict'
-           AND json_extract(payload_json, '$.lease_id') = ?
-           AND json_extract(payload_json, '$.attempt') = ?
-           AND json_extract(payload_json, '$.report_seq') = ? LIMIT 1`,
-        taskId,
-        leaseId,
-        attempt,
-        seq,
-      )
-    },
-    latestWorkerReport(taskId, leaseId, attempt) {
-      const row = get<EventRow>(
-        `SELECT * FROM events WHERE task_id = ? AND type = 'task.reported'
-           AND json_extract(payload_json, '$.lease_id') = ?
-           AND json_extract(payload_json, '$.attempt') = ? ORDER BY seq DESC LIMIT 1`,
-        taskId,
-        leaseId,
-        attempt,
-      )
-      return row ? (rowToEvent(row) as EventOf<'task.reported'>) : null
-    },
-    workerReportWatermark(taskId, leaseId, attempt) {
-      return (
-        get<{ watermark: number }>(
-          `SELECT COALESCE(MAX(json_extract(payload_json, '$.report_seq')), 0) AS watermark
-         FROM events WHERE task_id = ? AND type = 'task.report_consumed'
-           AND json_extract(payload_json, '$.lease_id') = ?
-           AND json_extract(payload_json, '$.attempt') = ?`,
-          taskId,
-          leaseId,
-          attempt,
-        )?.watermark ?? 0
-      )
-    },
-    workerReportUsage(taskId, leaseId, attempt, sinceIso) {
-      return (
-        get<{ total: number; recent: number }>(
-          `SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN ts >= ? THEN 1 ELSE 0 END), 0) AS recent
-         FROM events WHERE task_id = ? AND type = 'task.reported'
-           AND json_extract(payload_json, '$.lease_id') = ?
-           AND json_extract(payload_json, '$.attempt') = ?`,
-          sinceIso,
-          taskId,
-          leaseId,
-          attempt,
-        ) ?? { total: 0, recent: 0 }
-      )
-    },
-    getNode(nodeId) {
-      const r = get<NodeRow>(`${NODE_SELECT} WHERE n.node_id = ?`, nodeId)
-      return r ? rowToNode(r) : null
-    },
-    listNodes() {
-      return all<NodeRow>(`${NODE_SELECT} ORDER BY n.node_id`).map(rowToNode)
-    },
-    getLease(leaseId) {
-      return leaseRow(get<LeaseRecord>('SELECT * FROM leases WHERE lease_id = ?', leaseId))
-    },
-    activeLease(taskId) {
-      return leaseRow(
-        get<LeaseRecord>("SELECT * FROM leases WHERE task_id = ? AND state = 'active'", taskId),
-      )
-    },
-    activeLeases() {
-      return all<LeaseRecord>("SELECT * FROM leases WHERE state = 'active' ORDER BY expires_at")
-    },
-    pendingReply(taskId) {
-      const r = get<ReplyRow>(
-        "SELECT * FROM replies WHERE task_id = ? AND state = 'pending' ORDER BY created_seq LIMIT 1",
-        taskId,
-      )
-      return r ? rowToReply(r) : null
+      return block ? { block_seq: block.seq } : undefined
     },
     getReply(replyId) {
       const r = get<ReplyRow>('SELECT * FROM replies WHERE id = ?', replyId)
@@ -4296,14 +3282,6 @@ function createStore(
         taskId,
       ).map(rowToReply)
     },
-    taskResume(taskId) {
-      const r = get<{ resume_json: string | null }>(
-        'SELECT resume_json FROM tasks WHERE id = ?',
-        taskId,
-      )
-      return r?.resume_json ? (JSON.parse(r.resume_json) as TaskResume) : null
-    },
-
     getInboxItem(itemId) {
       const r = /^[0-9a-z]{1,11}$/.test(itemId)
         ? get<InboxRow>(
@@ -4373,80 +3351,12 @@ function createStore(
       )
     },
 
-    touchNode(nodeId, at = iso()) {
-      if (!get('SELECT 1 FROM nodes WHERE node_id = ?', nodeId)) return false
-      run('UPDATE nodes SET last_seen_at = ? WHERE node_id = ?', at, nodeId)
-      return true
-    },
-    renewLease(leaseId, expiresAt) {
-      if (!get("SELECT 1 FROM leases WHERE lease_id = ? AND state = 'active'", leaseId))
-        return false
-      run('UPDATE leases SET expires_at = ? WHERE lease_id = ?', expiresAt, leaseId)
-      return true
-    },
-    extendActiveLeases(ms) {
-      return db.transaction(() => {
-        const active = all<{ lease_id: string; expires_at: string }>(
-          "SELECT lease_id, expires_at FROM leases WHERE state = 'active'",
-        )
-        for (const l of active) {
-          run(
-            'UPDATE leases SET expires_at = ? WHERE lease_id = ?',
-            iso(Date.parse(l.expires_at) + ms),
-            l.lease_id,
-          )
-        }
-        return active.length
-      })
-    },
-    recordActivity(taskId, activities) {
-      const row = get<{ activity_json: string }>(
-        'SELECT activity_json FROM tasks WHERE id = ?',
-        taskId,
-      )
-      if (!row) return false
-      if (activities.length === 0) return true
-      // 活动文本是自由文本：限长并脱敏（sanitizeText：名单 → 截断 → 正则）；data 只做名单替换。
-      const incoming = activities.map((a) => ({
-        ...redactDeep(a, knownOnly),
-        ...(a.text === undefined
-          ? {}
-          : { text: sanitizeText(redact ? redact(a.text) : a.text, ACTIVITY_TEXT_MAX) }),
-      }))
-      const kept = [...(JSON.parse(row.activity_json) as Activity[]), ...incoming].slice(
-        -activityKeep,
-      )
-      let last = activities[0]?.ts ?? iso()
-      for (const a of activities) if (a.ts > last) last = a.ts
-      run(
-        'UPDATE tasks SET activity_json = ?, last_activity_at = ? WHERE id = ?',
-        JSON.stringify(kept),
-        last,
-        taskId,
-      )
-      return true
-    },
-    taskActivity(taskId) {
-      const row = get<{ activity_json: string }>(
-        'SELECT activity_json FROM tasks WHERE id = ?',
-        taskId,
-      )
-      return row ? (JSON.parse(row.activity_json) as Activity[]) : []
-    },
-
-    snapshot({ includeSoft = true } = {}) {
+    snapshot() {
       const out = {} as ProjectionSnapshot
       for (const table of PROJECTION_TABLES) {
-        const rows = all<Record<string, unknown>>(
+        out[table] = all<Record<string, unknown>>(
           `SELECT * FROM ${table} ORDER BY ${PROJECTION_KEYS[table]}`,
         )
-        out[table] = includeSoft
-          ? rows
-          : rows.map((r) =>
-              Object.fromEntries(
-                Object.entries(r).filter(([k]) => !SOFT_COLUMNS[table].includes(k)),
-              ),
-            )
       }
       return out
     },
@@ -4458,7 +3368,7 @@ function createStore(
       listeners.clear()
       db.close()
     },
-    [UPGRADE_CONSTRAINTS]: upgradeConstraints,
+    [UPGRADE_PROJECTIONS]: upgradeProjections,
   }
 }
 

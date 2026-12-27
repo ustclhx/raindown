@@ -15,7 +15,7 @@ import { boardCards, cardHtml, type UiEnv, uiEnv, unescapeHtml } from './ui-fixt
 import { visibleText, webWordingProblems } from './web-wording.ts'
 
 /**
- * 普通任务自动完成的网页部分（add-auto-accept D2–D6；task-board-web "新建任务页""任务页""网页上的签收与退回"，
+ * 普通任务自动完成的网页部分（add-auto-accept D2–D6；task-board-web "新建任务页""任务详情页""网页上的签收与退回"，
  * suggestions 的预览，daily-report 的一行）：要不要亲自看写在建任务处，自动完成不写成签收，不对能退回。
  */
 

@@ -2,7 +2,7 @@
 
 （add-m1-inbox 5.1、5.2，design D4；telegram-channel spec。上线步骤见 7.1 补写的 `docs/inbox.md`。）
 
-Telegram 是手机上的审批入口：在这里点"批准"，等同于用户本人批准。本文写明它能防什么、不能防什么。
+Telegram 是手机上的提醒和回复入口：在这里回答 agent 的提问，等同于你本人回答。这里没有批准、签收这类按钮，要批的事到网页上批。本文写明它能防什么、不能防什么。
 
 ## 配置：`config/channels.yaml`
 
@@ -34,7 +34,7 @@ telegram:
 ### 已知边界：本机进程都能申请改绑码
 
 `/v1/telegram/link-code` 与 `/v1/telegram/unlink` 只接受 user 身份，用 user token 降级声明的 AI 身份
-（`X-Raindown-Actor`）返回 `user_only`。但本机上能读 `state/hub.token` 的进程（包括 worker）都能以 user 身份
+（`X-Raindown-Actor`）返回 `user_only`。但本机上能读 `state/hub.token` 的进程都能以 user 身份
 申请改绑码（见 `docs/hub-auth.md` 的信任边界）。所以改绑**一定**先通知原 chat：收到不是自己发起的改绑通知时，
 立即运行 `raindown telegram unlink`，并按下一节处理。
 

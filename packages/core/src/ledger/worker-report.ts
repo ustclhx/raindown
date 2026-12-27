@@ -32,88 +32,9 @@ export const reportQuestion = z
   })
 export type ReportQuestion = z.infer<typeof reportQuestion>
 
-const reportShape = {
-  status: z.enum(['progress', 'question', 'ready', 'blocked', 'failed', 'dropped']),
-  summary: text,
-  question: text.optional(),
-  options: z.array(reportOption).min(2).max(8).optional(),
-  recommended: z.string().trim().min(1).max(100).optional(),
-  deliverables: z.array(z.string().url().max(2048)).min(1).max(5).optional(),
-  missing: text.optional(),
-  tried: text.optional(),
-  reason: text.optional(),
-  handback: z.strictObject({ pr_event_seq: z.number().int().positive(), reason: text }).optional(),
-}
-
-function validateReport(r: z.infer<z.ZodObject<typeof reportShape>>, ctx: z.RefinementCtx) {
-  const fields = {
-    progress: [],
-    question: ['question', 'options', 'recommended'],
-    ready: ['deliverables'],
-    blocked: ['missing', 'tried'],
-    failed: ['reason'],
-    dropped: ['reason'],
-  } as const
-  // 按状态收敛输入，避免借非 ready 状态保存未核实的交付物。
-  for (const key of [
-    'question',
-    'options',
-    'recommended',
-    'deliverables',
-    'missing',
-    'tried',
-    'reason',
-  ] as const) {
-    if (r[key] !== undefined && !(fields[r.status] as readonly string[]).includes(key))
-      ctx.addIssue({ code: 'custom', path: [key], message: `${r.status} 不接受 ${key}` })
-  }
-  const required = (
-    key: 'question' | 'options' | 'recommended' | 'deliverables' | 'missing' | 'tried' | 'reason',
-  ) => {
-    if (r[key] === undefined)
-      ctx.addIssue({ code: 'custom', path: [key], message: `${r.status} 必须提供 ${key}` })
-  }
-  if (r.status === 'question') {
-    required('question')
-    required('options')
-    required('recommended')
-  }
-  if (r.options && new Set(r.options.map((o) => o.label)).size !== r.options.length)
-    ctx.addIssue({ code: 'custom', path: ['options'], message: '选项标签不能重复' })
-  if (r.recommended !== undefined && !r.options?.some((o) => o.label === r.recommended))
-    ctx.addIssue({ code: 'custom', path: ['recommended'], message: '推荐项必须是选项标签' })
-  if (r.status === 'ready') required('deliverables')
-  if (r.status === 'blocked') {
-    required('missing')
-    required('tried')
-  }
-  if (r.status === 'failed' || r.status === 'dropped') required('reason')
-}
-
-/** worker 调用输入：id 只用于核对，调用者身份始终取自派工令牌。 */
-export const workerReportInput = z
-  .strictObject({ id: taskId.optional(), ...reportShape })
-  .superRefine(validateReport)
-/** HTTP 请求由路径指明任务，拒绝在请求体另传身份或任务 id。 */
-export const workerReportRequest = z.strictObject(reportShape).superRefine(validateReport)
-export type WorkerReportInput = z.infer<typeof workerReportInput>
-export type WorkerReport = z.infer<typeof workerReportRequest>
-export const workerReportData = z.object({
-  seq: z.number().int().positive(),
-  attempt: z.number().int().positive(),
-})
-export const pendingWorkerReport = z.object({
-  seq: z.number().int().positive(),
-  attempt: z.number().int().positive(),
-  ...reportShape,
-})
-
-// ---------------------------------------------------------------------------
-// 交付任务的上报（add-delivery-tasks D5、D6）
-// ---------------------------------------------------------------------------
-
+const reportStatus = z.enum(['progress', 'question', 'ready', 'blocked', 'failed', 'dropped'])
 /** 交付任务上报的状态；`DELIVERY_UNSUPPORTED_STATUSES` 能解析，但中枢返回 `report_status_unsupported`。 */
-export const DELIVERY_REPORT_STATUSES = reportShape.status.options
+export const DELIVERY_REPORT_STATUSES = reportStatus.options
 export const DELIVERY_UNSUPPORTED_STATUSES = ['progress', 'dropped'] as const
 export const isUnsupportedDeliveryStatus = (
   status: string,
@@ -200,15 +121,9 @@ export const knowledgeReport = z
   })
 export type KnowledgeReport = z.infer<typeof knowledgeReport>
 
-const noUrlDeliverables = (key: string) =>
-  z
-    .never({ error: `交付任务不接受 ${key}，请把产出写进结果单字段 fields` })
-    .optional()
-    .meta({ description: '交付任务不接受，改用结果单字段 fields' })
-
 const deliveryReportShape = {
   claim_id: claimId,
-  status: reportShape.status,
+  status: reportStatus,
   summary: deliverySummary.meta({ description: 'ready 时是结论；其他状态是一句话说明' }),
   question: text.optional(),
   options: z.array(reportOption).min(2).max(8).optional(),
@@ -221,12 +136,11 @@ const deliveryReportShape = {
   missing: text.optional(),
   tried: text.optional(),
   reason: text.optional(),
-  deliverables: noUrlDeliverables('deliverables'),
-  handback: noUrlDeliverables('handback'),
+  deliverables: z
+    .never({ error: '交付任务不接受 deliverables，请把产出写进结果单字段 fields' })
+    .optional()
+    .meta({ description: '交付任务不接受，改用结果单字段 fields' }),
 }
-/** 交付上报一律拒收的键（托管任务的网址交付物与 PR 交回）。 */
-const DELIVERY_REJECTED_KEYS: readonly string[] = ['deliverables', 'handback']
-
 type DeliveryReportShape = z.infer<z.ZodObject<typeof deliveryReportShape>>
 type DeliveryReportKey =
   | 'question'
@@ -263,7 +177,7 @@ const DELIVERY_REPORT_FIELDS: Record<
 export function deliveryReportKeys(status: unknown): string[] {
   const perStatus = new Set<string>(Object.values(DELIVERY_REPORT_FIELDS).flatMap((f) => f.allowed))
   const common = Object.keys(deliveryReportShape).filter(
-    (key) => !perStatus.has(key) && !DELIVERY_REJECTED_KEYS.includes(key),
+    (key) => !perStatus.has(key) && key !== 'deliverables',
   )
   const fields = Object.hasOwn(DELIVERY_REPORT_FIELDS, String(status))
     ? DELIVERY_REPORT_FIELDS[status as DeliveryReportShape['status']].allowed
@@ -301,7 +215,7 @@ function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {
 
 /**
  * 交付任务上报的 HTTP 请求体（D6）：任务由路径指明，请求体不含 id。
- * 所有状态必须带领取编号；所有状态都不接受网址交付物与 PR 交回；结果单字段与幂等键只给 ready。
+ * 所有状态必须带领取编号；所有状态都不接受网址交付物；结果单字段与幂等键只给 ready。
  */
 export const deliveryReportRequest = z
   .strictObject(deliveryReportShape)
@@ -336,30 +250,18 @@ export function toReportQuestion(input: {
   )
 }
 
-/**
- * `raindown_report` 操作的合并输入（D6）：顶层仍是对象，取托管、交付两种格式字段的并集，
- * 只校验各字段本身的类型。中枢认证后按可信的任务种类选 `workerReportRequest` 或
- * `deliveryReportRequest` 严格解析；`id` 由操作放进路径，不进请求体。
- */
-export const raindownReportInput = z.strictObject({
-  id: taskId.optional(),
-  ...reportShape,
-  claim_id: claimId.optional().meta({ description: '交付任务必填：领取编号' }),
-  fields: deliveryFields.optional().meta({ description: '交付任务 ready 时的结果单字段' }),
-  knowledge: knowledgeReport.optional(),
-  idempotency_key: deliveryReportShape.idempotency_key,
-})
+/** `raindown_report` 操作的输入：交付上报的请求体加任务编号；`id` 由操作放进路径，不进请求体。 */
+export const raindownReportInput = z
+  .strictObject({ id: taskId, ...deliveryReportShape })
+  .omit({ deliverables: true })
 export type RaindownReportInput = z.infer<typeof raindownReportInput>
 
-/** 角色会话里 `raindown_report` 列出的参数：交付上报的请求格式加任务编号，去掉一律拒收的键与状态。 */
-export const roleReportInput = z
-  .strictObject({ id: taskId, ...deliveryReportShape })
-  .omit({ deliverables: true, handback: true })
-  .extend({
-    status: reportShape.status.exclude(DELIVERY_UNSUPPORTED_STATUSES),
-    // 清单里只列成对象，形状写在 `roleParams` 那一句里（每个会话都要读，逐层列出来太长）；中枢照样严格核对。
-    knowledge: z.looseObject({}).optional(),
-  })
+/** 角色会话里 `raindown_report` 列出的参数：去掉一律拒收的状态。 */
+export const roleReportInput = raindownReportInput.extend({
+  status: reportStatus.exclude(DELIVERY_UNSUPPORTED_STATUSES),
+  // 清单里只列成对象，形状写在 `roleParams` 那一句里（每个会话都要读，逐层列出来太长）；中枢照样严格核对。
+  knowledge: z.looseObject({}).optional(),
+})
 
 /**
  * 交付上报的成功响应（D6）：新提交带正整数序号与 `duplicate: false` 的回执；重复提交序号为空、

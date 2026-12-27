@@ -6,7 +6,6 @@ import {
   hideSecrets,
   INBOX_ACTIONS,
   INBOX_LEVELS,
-  type InboxItemView,
   inboxActData,
   listPrincipals,
   NO_REGISTERED_SECRETS,
@@ -63,8 +62,6 @@ import { MessagePage } from './task-shared.tsx'
  */
 
 export const SESSION_COOKIE = 'raindown_ui_session'
-/** 输出片段的长度上限（字符），与渠道默认的截断长度一致（notify-channel spec）。 */
-export const SNIPPET_MAX = 1500
 
 /** `/ui` 下所有响应都带的安全头。 */
 export const UI_SECURITY_HEADERS: Readonly<Record<string, string>> = {
@@ -121,10 +118,10 @@ export interface UiAppDeps {
    */
   suggestions?: SuggestionService
   /**
-   * 知识页（add-reviewed-knowledge 第 8B 节）：Raindown 在停时不写；策略里的动作给规范"怎么检查"做选项。
+   * 知识页（add-reviewed-knowledge 第 8B 节）：Raindown 在停时不写。
    * 需要同时提供 `delivery`；未提供时知识页不挂载。
    */
-  knowledge?: Pick<KnowledgePagesDeps, 'stopping' | 'policyActions' | 'reportTime'>
+  knowledge?: Pick<KnowledgePagesDeps, 'stopping' | 'reportTime'>
   /**
    * 决策成效（add-decision-outcomes 第 7 节）：成效页、项目页顶部、任务页两节、日报页一节。按当前决策现算的部分
    * 与每天算日报的钟点由中枢给；需要同时提供 `delivery`；未提供时成效页不挂载，其他页不显示成效。
@@ -188,25 +185,6 @@ function sameOrigin(c: Context, port: number): boolean {
   return site === undefined || site === 'same-origin'
 }
 
-/** 输出片段：任务最近的 output 活动，取末尾不超过上限的整行，再脱敏。 */
-function snippetOf(deps: InboxActionDeps, item: InboxItemView): string | null {
-  if (item.source !== 'task' || !item.task_id) return null
-  const text = deps.ledger
-    .taskActivity(item.task_id)
-    .filter((a) => a.kind === 'output' && a.text)
-    .map((a) => a.text)
-    .join('\n')
-    .trimEnd()
-  if (!text) return null
-  let tail = text.length > SNIPPET_MAX ? text.slice(-SNIPPET_MAX) : text
-  if (tail.length < text.length) {
-    const cut = tail.indexOf('\n')
-    if (cut >= 0 && cut < tail.length - 1) tail = tail.slice(cut + 1)
-    tail = `…\n${tail}`
-  }
-  return redactSecrets(tail)
-}
-
 /** 标题开头的 `[workspace] ` 与卡片上的 workspace 标签重复，页面上去掉（前面可能有"【试单】"这类标记，留着）。 */
 function withoutWorkspacePrefix(title: string, workspace: string | null): string {
   if (!workspace) return title
@@ -234,7 +212,6 @@ async function boardModel(
     (typeof INBOX_LEVELS)[number],
     UiItem[]
   >
-  const waiting: UiItem[] = []
   // 建议条目写提议的角色名字（只读一次角色文件）。
   let names: Map<string, string> | undefined
   const roleNames = async () => {
@@ -249,8 +226,7 @@ async function boardModel(
     // 带外部内容的任务条目与建议条目（add-observations-and-triage 6.6）：看板只给固定说明，不显示目标、
     // 执行对象与自由文字；建议的全文在建议详情里看（建议页由 9B 排版）。
     const folded =
-      (item.task_id && (item.source === 'task' || item.source === 'task_retry')) ||
-      item.source === 'suggestion'
+      (item.task_id && item.source === 'task') || item.source === 'suggestion'
         ? deps.ledger.inboxItemProvenance(item.id)
         : undefined
     const suggested =
@@ -274,14 +250,10 @@ async function boardModel(
         item: { ...item, options: [], actions: [] },
         title: item.source === 'suggestion' ? EXTERNAL_SUGGESTION : '含外部内容',
         body: by ? byText(by, await roleNames()) : '',
-        pending: null,
-        snippet: null,
         external: true,
       })
       continue
     }
-    const pending =
-      item.source === 'task' && item.task_id ? deps.ledger.pendingReply(item.task_id) : null
     // 账本写入前已脱敏；渲染前再过一遍，作为纵深防御。
     const shownTitle = withoutWorkspacePrefix(item.title, item.workspace)
     let body =
@@ -312,16 +284,6 @@ async function boardModel(
             : shownTitle,
       ),
       body: redactSecrets(body),
-      snippet: snippetOf(deps, item),
-      pending: pending ? { kind: pending.kind } : null,
-    }
-    if (item.source === 'task' && item.task_id) {
-      const task = deps.ledger.getTask(item.task_id)
-      entry.canRetry =
-        task?.contract.kind === 'managed' &&
-        task.status === 'blocked' &&
-        !task.cancel_requested &&
-        !deps.ledger.activeLease(task.id)
     }
     if (item.source === 'task' && item.reason === 'question' && item.task_id) {
       const seq = Number(item.id.slice('blk.'.length))
@@ -350,10 +312,9 @@ async function boardModel(
         }
       }
     }
-    if (pending) waiting.push(entry)
-    else levels[item.level].push(entry)
+    levels[item.level].push(entry)
   }
-  return { levels, waiting, now }
+  return { levels, now }
 }
 
 export function createUiApp(deps: UiAppDeps): Hono {
@@ -638,7 +599,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
         gate,
       )
     }
-    // 知识页在导航里，总是挂上；没给停止与策略时按"没在停"、策略里没有动作处理。
+    // 知识页在导航里，总是挂上；没给停止时按"没在停"处理。
     mountKnowledgePages(
       app,
       {

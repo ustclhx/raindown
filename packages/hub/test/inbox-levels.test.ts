@@ -1,21 +1,22 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import {
-  ENDPOINTS,
-  type EventOf,
   INBOX_SOURCES,
   type InboxLevel,
   type InboxSource,
-  PROBE_REQUIRED_DENY_ITEMS,
   parseInboxConfig,
   raindownPaths,
 } from '@raindown/core'
-import { bindInboxLevels, createInboxReactor, type LedgerStore, runHub } from '../src/index.ts'
-import { createNodeService } from '../src/nodes/service.ts'
-import { prCommentItem } from '../src/pr/comment-item.ts'
+import {
+  bindInboxLevels,
+  createInboxReactor,
+  type LedgerStore,
+  openLedger,
+  runHub,
+} from '../src/index.ts'
 import { autoEnv, ROLE, triageRule } from './automation-fixtures.ts'
 import { WS as DELIVERY_WS, deliveryEnv } from './delivery-fixtures.ts'
-import { drafts, must, startTask, sys, tempLedger, WS } from './ledger-helpers.ts'
+import { createDelivery, must, startTask, sys, tempLedger } from './ledger-helpers.ts'
 import { dec, outcomeEnv } from './outcomes-fixtures.ts'
 import { cleanRoots, roleHome } from './roles-fixtures.ts'
 import { createdDraft, minutes, overdueDraft } from './wake-ledger-fixtures.ts'
@@ -41,7 +42,7 @@ const bind = (ledger: LedgerStore, levels: Rules) => {
 
 /** 只靠账本事件就能触发的来源共用一个临时账本、反应器和一张进行中的任务 `t`。 */
 const byLedger =
-  (fire: (store: LedgerStore, on: { task_id: string; workspace: string }) => void) =>
+  (fire: (store: LedgerStore, d: ReturnType<typeof startTask>) => void) =>
   async (levels: Rules) => {
     const l = await tempLedger()
     cleanups.push(l.cleanup)
@@ -49,50 +50,11 @@ const byLedger =
     const reactor = createInboxReactor({ ledger: l.store })
     cleanups.push(() => reactor.stop())
     reactor.start()
-    must(l.store.append(drafts('t')['task.created'], { actor: 'user' }))
-    startTask(l.store, 't')
-    fire(l.store, { task_id: 't', workspace: WS })
+    createDelivery(l.store, 't')
+    fire(l.store, startTask(l.store, 't'))
     await reactor.idle()
     return l.store
   }
-
-const retry = byLedger((store, on) => {
-  must(store.append({ ...on, type: 'task.failed', payload: { message: '放弃' } }, sys))
-  must(
-    store.append(
-      {
-        ...on,
-        type: 'task.requeued',
-        payload: { reason: 'manual', requested_by: 'user', retry_reason: '再试一次' },
-      },
-      { actor: 'user' },
-    ),
-  )
-})
-
-const outOfBand = (payload: Extract<EventOf<'task.out_of_band'>['payload'], unknown>) =>
-  byLedger((store, on) => {
-    must(store.append({ ...on, type: 'task.out_of_band', payload }, { actor: 'node:n1' }))
-  })
-
-const PROBE_NODE = { node_id: 'n-probe', hostname: 'host', version: '0', capabilities: [] }
-const probeReport = (passed: boolean) => ({
-  ran_at: passed ? '2026-11-09T00:00:00.000Z' : '2026-11-09T06:00:00.000Z',
-  macos_version: '15.1',
-  runs: [
-    {
-      executor: 'codex-exec',
-      setting: 'danger-full-access',
-      declared_layer: 'seatbelt',
-      applied_layer: 'seatbelt',
-      passed,
-      items: PROBE_REQUIRED_DENY_ITEMS.map((item) => {
-        const ok = passed || item !== 'read.hub_token'
-        return { item, expected: 'deny', actual: ok ? 'deny' : 'allow', ok }
-      }),
-    },
-  ],
-})
 
 interface Row {
   name: string
@@ -111,104 +73,8 @@ const ROWS: Row[] = [
     source: 'task',
     reason: 'question',
     level: 'interrupt',
-    make: byLedger((store) => {
-      must(store.append(drafts('t')['task.blocked'], { actor: 'node:n1' }))
-    }),
-  },
-  { name: '本人重试', source: 'task_retry', reason: 'user', level: 'digest', make: retry },
-  {
-    name: '在外面批准了授权',
-    source: 'out_of_band',
-    level: 'interrupt',
-    make: outOfBand({ id: 'a-1', kind: 'approval_outside_raindown', command: 'git push' }),
-  },
-  {
-    name: '重置了 mds',
-    source: 'isolation',
-    reason: 'mds_reset',
-    level: 'digest',
-    make: outOfBand({ id: 'm-1', kind: 'mds_reset', files: ['mdsDirectory.db'] }),
-  },
-  {
-    name: '隔离自检转为不通过',
-    source: 'isolation',
-    reason: 'probe_failed',
-    level: 'digest',
-    make: byLedger((ledger) => {
-      const service = createNodeService({ ledger, leaseTtlS: 60, leaseWaitMaxS: 0 })
-      cleanups.push(() => service.close())
-      for (const passed of [true, false]) {
-        must(
-          service.registerNode({ ...PROBE_NODE, isolation_probe: probeReport(passed) }, 'unknown'),
-        )
-      }
-    }),
-  },
-  {
-    name: '回复没送达',
-    source: 'reply_delivery',
-    level: 'interrupt',
-    make: byLedger((store, on) => {
-      must(store.append(drafts('t')['task.blocked'], { actor: 'node:n1' }))
-      const reply = { reply_id: 'r-1', kind: 'text' as const, text: '继续' }
-      must(store.append({ ...on, type: 'task.replied', payload: reply }, { actor: 'user' }))
-      const dropped = { reply_id: 'r-1', reason: 'round_closed' as const, message: '回合已关闭' }
-      must(store.append({ ...on, type: 'task.reply_dropped', payload: dropped }, sys))
-    }),
-  },
-  {
-    name: '策略自动放行记录',
-    source: 'policy',
-    level: 'digest',
-    make: byLedger((store, on) => {
-      const level = 'auto-report' as const
-      must(
-        store.append(
-          {
-            ...on,
-            type: 'policy.decided',
-            payload: {
-              task_id: on.task_id,
-              request: { tool: 'Bash', actions: ['git.push'], command: 'git push' },
-              level,
-              matched_rules: [],
-              actions: [{ action: 'git.push', level, matched_rules: [], guarded: false }],
-            },
-          },
-          { actor: 'policy' },
-        ),
-      )
-    }),
-  },
-  {
-    name: '任务依赖的策略变了',
-    source: 'policy',
-    reason: 'policy_changed',
-    level: 'decide',
-    make: byLedger((store, on) => {
-      const payload = { policy_seq: 1, rules: [] }
-      must(store.append({ ...on, type: 'task.policy_changed', payload }, sys))
-    }),
-  },
-  {
-    name: '没有任务接手的评论',
-    source: 'pr_comment',
-    level: 'decide',
-    make: byLedger((store) => {
-      const pr = 'https://github.com/acme/demo/pull/40'
-      const payload = {
-        pr,
-        kind: 'issue_comment' as const,
-        actor: 'acme',
-        actor_kind: 'human' as const,
-        allowed: true,
-        text: '请改一下',
-        url: `${pr}#issuecomment-1`,
-        cursor: '2026-10-24T00:10:00.000Z|1',
-      }
-      const e = must(store.append({ type: 'pr.event', workspace: WS, payload }, sys))
-      const event = e as EventOf<'pr.event'>
-      must(store.append(prCommentItem(store, event, WS, { kind: 'no_subscriber' }), sys))
+    make: byLedger((store, d) => {
+      must(store.append(d['task.blocked:question'], { actor: 'user' }))
     }),
   },
   {
@@ -278,7 +144,7 @@ const ROWS: Row[] = [
 ]
 
 /** 不再产生新条目的来源，只为重放旧账本保留。 */
-const RETIRED: InboxSource[] = ['proposal']
+const RETIRED: InboxSource[] = ['proposal', 'isolation']
 
 const levelsOf = (store: LedgerStore, row: Pick<Row, 'source' | 'reason'>) =>
   store
@@ -303,30 +169,23 @@ describe('级别设置对每个来源都生效', () => {
     expect(levelsOf(e.store, { source: 'digest' })).toEqual(['digest'])
   })
 
-  test('正式启动的中枢：config/inbox.yaml 的设置对节点注册写的条目生效', async () => {
+  test('正式启动的中枢：config/inbox.yaml 的设置对任务提问生效', async () => {
     const home = await roleHome(roots, 'raindown-levels-')
-    writeFileSync(
-      raindownPaths(home).inboxConfig,
-      'levels:\n  - source: isolation\n    level: decide\n',
-    )
+    writeFileSync(raindownPaths(home).inboxConfig, 'levels:\n  - source: task\n    level: decide\n')
+    // 启动前账本里就有一张停在提问的任务：中枢启动时的核对会照当时的设置补开条目。
+    const seed = await openLedger(raindownPaths(home).ledgerDb)
+    createDelivery(seed, 't')
+    must(seed.append(startTask(seed, 't')['task.blocked:question'], { actor: 'user' }))
+    seed.close()
     const quiet = { info() {}, warn() {}, error() {} }
     const hub = must(await runHub({ home, port: 0, logger: quiet as never }))
     try {
       const token = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
-      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-      for (const passed of [true, false]) {
-        const r = await fetch(`${hub.url}${ENDPOINTS['nodes-register'].path}`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ ...PROBE_NODE, isolation_probe: probeReport(passed) }),
-        })
-        expect(r.ok).toBe(true)
-      }
-      const r = await fetch(`${hub.url}/v1/inbox`, { headers })
+      const r = await fetch(`${hub.url}/v1/inbox`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
       const { data } = (await r.json()) as { data: { items: { source: string; level: string }[] } }
-      expect(data.items.filter((i) => i.source === 'isolation').map((i) => i.level)).toEqual([
-        'decide',
-      ])
+      expect(data.items.map((i) => [i.source, i.level])).toEqual([['task', 'decide']])
     } finally {
       await hub.stop()
     }

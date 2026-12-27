@@ -29,7 +29,6 @@ import {
 import {
   baseEnv,
   counterHome,
-  dispatchToken as dispatchTokenVia,
   errorCode,
   main,
   roleSession,
@@ -199,16 +198,12 @@ async function newTask(env: Env, body: Record<string, unknown> = {}) {
   return (r.body.data as { task: { id: string } }).task.id
 }
 
-/** 真实的派工令牌（托管任务派给节点时发给 worker 的那份）。 */
-const dispatchToken = (env: Env) => dispatchTokenVia(env.call)
-
 describe('启动（role-session "角色会话的启动"）', () => {
-  test('参数冲突：--role 与命令行上显式写的 --actor、--workspace、--task 一起用是用法错误，退出码 2', async () => {
+  test('参数冲突：--role 与命令行上显式写的 --actor、--workspace 一起用是用法错误，退出码 2', async () => {
     const home = join(tempDir('raindown-mcp-role-args-'), 'home')
     for (const extra of [
       ['--actor', 'claude'],
       ['--workspace', 'ws/demo'],
-      ['--task', 't-1'],
     ]) {
       const r = spawnSync(process.execPath, [main, 'mcp', '--role', 'helper', ...extra], {
         env: { ...baseEnv(), RAINDOWN_HOME: home },
@@ -237,19 +232,16 @@ describe('启动（role-session "角色会话的启动"）', () => {
     expect(asActor.stderr).toContain('raindown mcp --role <标识>')
   })
 
-  test('继承了身份、派工（含失效的）、唤醒变量：照常以角色身份工作，没有派工核定，请求只带预期角色头', async () => {
+  test('继承了身份和别的凭据变量：照常以角色身份工作，请求只带预期角色头', async () => {
     const env = await setup()
     const home = await env.sessionHome()
     const userTokenFile = env.credFile(`${env.userToken}\n`)
-    const missing = join(tempDir('raindown-mcp-role-gone-'), 'gone.token')
     const s = await session(home, {
       env: {
         RAINDOWN_HUB_TOKEN_FILE: env.credFile(1),
         // 两个不同的非 user 身份：普通会话在这里就会因 actor_conflict 起不来。
         RAINDOWN_ACTOR: 'claude',
         FLOW_ACTOR: 'codex',
-        RAINDOWN_LEASE_TOKEN_FILE: missing,
-        FLOW_LEASE_TOKEN_FILE: missing,
         FLOW_HUB_TOKEN_FILE: userTokenFile,
         RAINDOWN_HUB_TOKEN: env.userToken,
         RAINDOWN_HUB_URL: 'http://127.0.0.1:9',
@@ -291,12 +283,10 @@ describe('启动（role-session "角色会话的启动"）', () => {
   }, 30_000)
 })
 
-describe('凭据只来自指定文件（role-session "凭据只来自指定文件，缺了不退回"）', () => {
-  test('什么凭据都没配：使用者令牌、派工令牌和继承的身份都在手边，六个工具都 credential_missing，计数器为零，本地知识库没打开，账本不变', async () => {
+describe('凭据只来自指定文件（role-session "凭据只从指定文件读，缺了不退回"）', () => {
+  test('什么凭据都没配：使用者令牌和继承的身份都在手边，六个工具都 credential_missing，计数器为零，本地知识库没打开，账本不变', async () => {
     const env = await setup()
-    const lease = await dispatchToken(env)
     const home = await env.sessionHome({ brain: true })
-    const leaseFile = env.credFile(lease)
     const userTokenFile = env.credFile(`${env.userToken}\n`)
 
     // 同一条链路先证明计数器数得到：有凭据的会话成功调用一次。
@@ -312,7 +302,6 @@ describe('凭据只来自指定文件（role-session "凭据只来自指定文�
       env: {
         RAINDOWN_HUB_TOKEN: env.userToken,
         FLOW_HUB_TOKEN_FILE: userTokenFile,
-        RAINDOWN_LEASE_TOKEN_FILE: leaseFile,
         RAINDOWN_ACTOR: 'claude',
       },
     })
@@ -327,13 +316,11 @@ describe('凭据只来自指定文件（role-session "凭据只来自指定文�
     expect(await env.ledgerSeq()).toBe(seqBefore)
   }, 30_000)
 
-  test('误指到使用者令牌、派工令牌、空文件、读不出的路径：都 credential_missing，计数器为零', async () => {
+  test('误指到使用者令牌、空文件、读不出的路径：都 credential_missing，计数器为零', async () => {
     const env = await setup()
-    const lease = await dispatchToken(env)
     const home = await env.sessionHome()
     const cases: [string, string][] = [
       ['使用者令牌', raindownPaths(home).hubToken],
-      ['派工令牌', env.credFile(lease)],
       ['空文件', env.credFile('')],
       ['只有空白', env.credFile('  \n')],
       ['不存在', join(tempDir('raindown-mcp-role-none-'), 'none.token')],
@@ -629,7 +616,7 @@ describe('角色会话的读写（8.4a）', () => {
   }, 30_000)
 })
 
-describe('知识经中枢（knowledge-access "角色会话经中枢读知识"）', () => {
+describe('知识经中枢（knowledge-access "角色会话的知识经中枢读取"）', () => {
   test('本地知识库函数被替身成一调用就失败：两个知识工具照常返回中枢按范围过滤的那份；停掉中枢后报连不上，仍不读本地', async () => {
     const env = await setup()
     const home = await env.sessionHome({ brain: true })

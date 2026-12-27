@@ -20,8 +20,8 @@ import {
   type TelegramLinkCodeData,
   type TelegramUnlinkData,
 } from '@raindown/core'
-import { type EventInput, openLedger, type RunningHub, runHub } from '../src/index.ts'
-import { drafts, must } from './ledger-helpers.ts'
+import { openLedger, type RunningHub, runHub } from '../src/index.ts'
+import { createDelivery, must, startTask } from './ledger-helpers.ts'
 import { FakeTelegram, fakeBotToken, STRANGER_ID, USER_ID } from './telegram-fixtures.ts'
 
 /**
@@ -155,22 +155,9 @@ describe('绑定与白名单（telegram-channel "绑定用户本人"）', () => 
     const h = await makeHome()
     // 中枢启动前已有一个卡住的任务：未绑定时推不出去，保持 pending
     const ledger = await openLedger(raindownPaths(h).ledgerDb)
-    const d = drafts('t-wait', { ws: WS })
-    must(ledger.append(d['task.created'] as EventInput, { actor: 'user' }))
-    must(
-      ledger.appendMany(
-        [
-          d['task.started'],
-          {
-            task_id: 't-wait',
-            workspace: WS,
-            type: 'task.blocked',
-            payload: { reason: 'question', message: '用哪个分支？' },
-          },
-        ] as EventInput[],
-        { actor: 'node:n1' },
-      ),
-    )
+    createDelivery(ledger, 't-wait', WS)
+    const d = startTask(ledger, 't-wait', { ws: WS })
+    must(ledger.append(d['task.blocked:question'], { actor: 'user' }))
     ledger.close()
     const { logs, api } = await startHub(h, fake)
     await until(() => fake.offsets.length > 0, '开始长轮询')
@@ -202,7 +189,7 @@ describe('绑定与白名单（telegram-channel "绑定用户本人"）', () => 
     }).toString()
     expect(log.trim()).toBe('Raindown (user)|channels: 绑定 Telegram chat')
     // 绑定后立即补推 pending 的条目
-    await until(() => fake.to(USER_ID).some((m) => m.text.includes('用哪个分支')), '补推条目')
+    await until(() => fake.to(USER_ID).some((m) => m.text.includes('要对比哪几家')), '补推条目')
 
     // 同一个码不能再用：陌生人拿去也绑不走
     const reuse = fake.say(`/link ${code}`, { chat: STRANGER_ID })
@@ -224,44 +211,20 @@ describe('交互与命令（telegram-channel "条目消息与交互"、"命令"�
     cleanups.push(() => fake.close())
     const h = await makeHome({ bound: true })
     const ledger = await openLedger(raindownPaths(h).ledgerDb)
-    for (const [id, reason, message] of [
-      ['t-appr', 'awaiting_approval', '要执行 git push origin main'],
-      ['t-q', 'question', '用方案 A 还是 B？'],
+    for (const [id, text] of [
+      ['t-opt', '要不要推送 <tag> & more'],
+      ['t-q', '用方案 A 还是 B？'],
     ] as const) {
-      const d = drafts(id, { ws: WS })
-      must(ledger.append(d['task.created'] as EventInput, { actor: 'user' }))
+      createDelivery(ledger, id, WS)
+      const asked = startTask(ledger, id, { ws: WS })['task.blocked:question']
+      const question = { ...asked.payload.question, text }
       must(
-        ledger.appendMany(
-          [
-            d['task.started'],
-            {
-              task_id: id,
-              workspace: WS,
-              type: 'task.blocked',
-              payload: { reason, message, tail: ['$ 最后一行 <tag> & more'] },
-            },
-          ] as EventInput[],
-          { actor: 'node:n1' },
+        ledger.append(
+          { ...asked, payload: { ...asked.payload, message: text, question } },
+          { actor: 'user' },
         ),
       )
     }
-    must(
-      ledger.append(
-        {
-          task_id: 't-appr',
-          workspace: WS,
-          type: 'policy.decided',
-          payload: {
-            task_id: 't-appr',
-            request: { tool: 'Bash', actions: ['git.push'], command: 'git push' },
-            level: 'auto',
-            matched_rules: [],
-            actions: [{ action: 'git.push', level: 'auto', matched_rules: [], guarded: false }],
-          },
-        },
-        { actor: 'node:n1' },
-      ),
-    )
     // HTML 注入：标题里有 <b> 与 &
     must(
       ledger.append(
@@ -291,15 +254,15 @@ describe('交互与命令（telegram-channel "条目消息与交互"、"命令"�
     return { fake, h, ...started, find }
   }
 
-  test('按钮批准 → 任务收到批准 → 消息改为已处理；直接回复 → 任务收到回复 → "已回复"；HTML 被转义', async () => {
+  test('点选项按钮 → 任务收到答复 → 消息改为已处理；直接回复 → 任务收到回复 → "已回复"；HTML 被转义', async () => {
     const { fake, h, logs, api, find } = await seeded()
 
-    const approval = find('git push origin main')
-    expect(approval.parse_mode).toBe('HTML')
-    expect(approval.text).toContain('<code>ws/demo</code>')
-    expect(approval.text).toContain('&lt;tag&gt; &amp; more')
-    const buttons = approval.reply_markup?.inline_keyboard.flat() ?? []
-    expect(buttons.map((b) => b.text)).toEqual(['批准', '驳回', '收起提醒'])
+    const asked = find('要不要推送')
+    expect(asked.parse_mode).toBe('HTML')
+    expect(asked.text).toContain('<code>ws/demo</code>')
+    expect(asked.text).toContain('&lt;tag&gt; &amp; more')
+    const buttons = asked.reply_markup?.inline_keyboard.flat() ?? []
+    expect(buttons.map((b) => b.text)).toEqual(['★ 推荐 三家', '五家', '收起提醒'])
     for (const b of buttons) expect(Buffer.byteLength(b.callback_data)).toBeLessThanOrEqual(64)
 
     const injected = find('伪造的粗体')
@@ -307,25 +270,25 @@ describe('交互与命令（telegram-channel "条目消息与交互"、"命令"�
     expect(injected.text).toContain('a &lt; b &amp;&amp; c &gt; d')
     expect(injected.text).not.toContain('<b>伪造')
 
-    // 点击"批准"
-    const approve = buttons.find((b) => b.text === '批准')
-    fake.press(approval.message_id, approve?.callback_data ?? '')
-    await until(() => fake.answers.some((a) => a.text === '已批准'), '按钮应答')
-    const shown = await api('/v1/tasks/t-appr')
+    // 点第二个选项
+    const second = buttons.find((b) => b.text === '五家')
+    fake.press(asked.message_id, second?.callback_data ?? '')
+    await until(() => fake.answers.some((a) => a.text === '已回复'), '按钮应答')
+    const shown = await api('/v1/tasks/t-opt')
     expect(shown.body.data.replies).toEqual([
-      expect.objectContaining({ kind: 'approve', by: 'user' }),
+      expect.objectContaining({ kind: 'text', text: '五家', by: 'user' }),
     ])
     await until(
-      () => (fake.messages.get(`${USER_ID}:${approval.message_id}`)?.text ?? '').includes('已处理'),
+      () => (fake.messages.get(`${USER_ID}:${asked.message_id}`)?.text ?? '').includes('已处理'),
       '消息改为已处理',
     )
-    const edited = fake.messages.get(`${USER_ID}:${approval.message_id}`)
+    const edited = fake.messages.get(`${USER_ID}:${asked.message_id}`)
     expect(edited?.text).toContain('已处理（来自 Telegram）')
     expect(edited?.reply_markup?.inline_keyboard).toEqual([])
 
-    // 直接回复卡住的 Codex
+    // 直接回复这条消息
     const question = find('用方案 A 还是 B')
-    expect(question.text).toContain('直接回复这条消息即可答复')
+    expect(question.text).toContain('或直接回复这条消息答复')
     fake.say('用方案 A', { replyTo: question.message_id })
     await until(() => fake.to(USER_ID).some((m) => m.text === '已回复'), '"已回复"')
     const q = await api('/v1/tasks/t-q')
@@ -339,7 +302,7 @@ describe('交互与命令（telegram-channel "条目消息与交互"、"命令"�
     await expectNoToken(h, fake.token, [logs, fake.sent])
   })
 
-  test('/capture 写入 raw/inbox（来源 telegram）；/inbox、/status（含 24 小时自动放行次数）', async () => {
+  test('/capture 写入 raw/inbox（来源 telegram）；/inbox、/status', async () => {
     const { fake, h, logs } = await seeded()
     fake.say('/capture 东方站可以加日语')
     await until(() => fake.to(USER_ID).some((m) => m.text.startsWith('已记下')), '随手记确认')
@@ -358,7 +321,6 @@ describe('交互与命令（telegram-channel "条目消息与交互"、"命令"�
     fake.say('/status')
     await until(() => fake.to(USER_ID).some((m) => m.text.startsWith('中枢：运行中')), '/status')
     const status = fake.to(USER_ID).find((m) => m.text.startsWith('中枢：运行中'))?.text ?? ''
-    expect(status).toContain('过去 24 小时自动放行：1 次')
     expect(status).toContain('卡住 2')
     expect(status).toContain('telegram 正常')
 

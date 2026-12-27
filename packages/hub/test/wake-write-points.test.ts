@@ -257,7 +257,7 @@ describe('建单', () => {
     expect([rx.count('aa'), rx.count('bb')]).toEqual([1, 2])
   })
 
-  test('降级身份、派工令牌建单指给收通知的 aa：都被拒、账本序号不变、零请求；本人建单是 aa 的第一次', async () => {
+  test('降级身份、旧绑定令牌建单指给收通知的 aa：都被拒、账本序号不变、零请求；本人建单是 aa 的第一次', async () => {
     const rx = startReceiver()
     cleanups.push(() => rx.stop())
     const g = await startGuardHub(roots)
@@ -269,13 +269,11 @@ describe('建单', () => {
       wake: wakeOf(rx, 'aa'),
     })
     const before = await g.seq()
-    for (const caller of ['downgraded', 'task'] as const) {
+    for (const caller of ['downgraded', 'bound'] as const) {
       const r = await g.call('/v1/delivery-tasks', caller, {
         body: { workspace: WS, goal: '指给 aa', assignee: 'aa' },
       })
-      // 派工令牌在接口层就按默认拒绝（forbidden），降级身份到服务层按"只有本人"拒绝。
-      const code = caller === 'task' ? 'forbidden' : 'user_only'
-      expect([caller, r.status, r.body.error?.code]).toEqual([caller, 403, code])
+      expect([caller, r.status, r.body.error?.code]).toEqual([caller, 403, 'user_only'])
     }
     expect(await g.seq()).toBe(before)
     const made = await g.user('/v1/delivery-tasks', {
@@ -740,7 +738,6 @@ describe('什么算有活', () => {
     expect(asked.status).toBe(200)
     const replied = await h.call('POST', `/v1/tasks/${id}/reply`, h.userToken, {
       block_seq: askedSeq((await h.call('GET', `/v1/tasks/${id}`, h.userToken)).body.data.events),
-      kind: 'text',
       text: 'A',
     })
     expect(replied.status).toBe(200)

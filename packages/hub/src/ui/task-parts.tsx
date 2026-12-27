@@ -4,7 +4,7 @@ import {
   submissionStateText,
   USER_ACTOR,
 } from '@raindown/core'
-import { cn, Disclosure, TextLink } from '@raindown/ui'
+import { cn, TextLink } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { AbsoluteTime } from './page.tsx'
 import type { RoleNames } from './task-shared.tsx'
@@ -44,8 +44,7 @@ export const roleOptionLabel = (
 
 export const roleHref = (id: string) => `/ui/roles/${encodeURIComponent(id)}`
 
-export const isTrialTask = ({ contract }: TaskPageModel['task']) =>
-  contract.kind === 'delivery' && contract.trial !== undefined
+export const isTrialTask = ({ contract }: TaskPageModel['task']) => contract.trial !== undefined
 
 /** 交了就自动结束的：试单，或自动开的审查（按建单标记，见 `reviewTaskInfo`）。 */
 export const selfClosing = (model: TaskPageModel) =>
@@ -72,19 +71,6 @@ export const submissionState = (model: TaskPageModel, sub: SubmissionView): stri
       ? '已作废（换手）'
       : '已作废（任务取消）'
     : submissionStateText(sub.state, { status: model.task.status, stage: model.stage })
-
-/** 命令输出、终端内容：太宽时只让它自己横向滚动。 */
-export const Output: FC<{ text: string }> = ({ text }) => (
-  <Disclosure summary={`输出片段 · ${text.split('\n').length} 行`}>
-    <pre
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: 能滚动的框要能用键盘滚
-      tabIndex={0}
-      className="overflow-x-auto rounded-control bg-muted p-3 font-mono text-note focus-ring"
-    >
-      {text}
-    </pre>
-  </Disclosure>
-)
 
 /** 签收、退回后面补一句：哪个时候、在哪个平台上作的决定。 */
 export const OnPlatform: FC<{ platform: string; at: string }> = ({ platform, at }) => (

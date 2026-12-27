@@ -134,9 +134,9 @@ describe('普通任务交齐即完成', () => {
     await again.idle()
     again.stop()
     expect(inboxEvents(e.store, task.id)).toEqual([])
-    const before = e.store.snapshot({ includeSoft: false })
+    const before = e.store.snapshot()
     must(e.store.rebuild())
-    expect(e.store.snapshot({ includeSoft: false })).toEqual(before)
+    expect(e.store.snapshot()).toEqual(before)
   })
 
   test('本人自己领、自己交的普通任务同样自动完成', async () => {
@@ -612,7 +612,7 @@ describe('账本自己核验自动完成', () => {
       )
       if (id === 't_old') must(l.store.append(d['task.accepted'], { actor: 'user' }))
     }
-    const rows = l.store.snapshot({ includeSoft: false }).task_submissions
+    const rows = l.store.snapshot().task_submissions
     l.store.close()
     const raw = await openDatabase(l.path)
     const ddl = () =>
@@ -631,18 +631,18 @@ describe('账本自己核验自动完成', () => {
     raw.close()
 
     let store = await openLedger(l.path, { now: stepClock(Date.parse('2026-12-21T00:00:00.000Z')) })
-    expect(store.snapshot({ includeSoft: false }).task_submissions).toEqual(rows)
+    expect(store.snapshot().task_submissions).toEqual(rows)
     // 旧任务没有这一项：升级后仍等本人，不会被悄悄完成。
     expect(store.getTask('t_wait')?.status).toBe('verifying')
     const t = ledgerTask(store, 't_new', 9, { owner_sign_off: false })
     must(t.put([t.submitted, t.checked, t.auto], ['user', 'hub', 'hub']))
-    const baseline = store.snapshot({ includeSoft: false })
+    const baseline = store.snapshot()
     store.close()
     store = await openLedger(l.path, { now: stepClock(Date.parse('2026-12-21T01:00:00.000Z')) })
     cleanups.push(() => store.close())
-    expect(store.snapshot({ includeSoft: false })).toEqual(baseline)
+    expect(store.snapshot()).toEqual(baseline)
     must(store.rebuild())
-    expect(store.snapshot({ includeSoft: false })).toEqual(baseline)
+    expect(store.snapshot()).toEqual(baseline)
   })
 })
 
@@ -689,9 +689,9 @@ describe('退回自动完成的任务', () => {
     expect(
       (await e.show(task.id)).delivery.submissions.map((s: { state: string }) => s.state),
     ).toEqual(['returned', 'auto_accepted'])
-    const before = e.store.snapshot({ includeSoft: false })
+    const before = e.store.snapshot()
     must(e.store.rebuild())
-    expect(e.store.snapshot({ includeSoft: false })).toEqual(before)
+    expect(e.store.snapshot()).toEqual(before)
   })
 
   test('没指给谁、由 bot2 领走交的：退回指给 bot2，不看建任务时写了谁', async () => {

@@ -69,7 +69,7 @@ test('知识读取显式传身份，换名字或转导出也要检查', () => {
             if (name === fixture) examples++
             else
               problems.push(
-                `${relative(root, name)}:${location(n)} 请把当前 KbReader 直接写在第三个参数，派工和角色用认证所得的身份，本机其他调用用 LOCAL_READER`,
+                `${relative(root, name)}:${location(n)} 请把当前 KbReader 直接写在第三个参数，角色用认证所得的身份，本机其他调用用 LOCAL_READER`,
               )
           }
         }

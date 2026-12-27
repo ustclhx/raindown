@@ -19,468 +19,6 @@
         },
         "type": {
           "type": "string",
-          "const": "policy.changed"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "from": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{12}$"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "to": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{12}$"
-            },
-            "added": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              }
-            },
-            "removed": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              }
-            }
-          },
-          "required": [
-            "from",
-            "to",
-            "added",
-            "removed"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "policy.changed"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "policy.decided"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "level": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "enum": [
-                    "notify",
-                    "draft-approve",
-                    "auto-report",
-                    "auto"
-                  ]
-                },
-                {
-                  "type": "string",
-                  "const": "user"
-                }
-              ]
-            },
-            "matched_rules": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "rule_index": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "rule": {
-                    "type": "object",
-                    "properties": {
-                      "scope": {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "const": "*"
-                          },
-                          {
-                            "type": "string",
-                            "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-                            "description": "workspace 标识，形如 ws/<id>"
-                          },
-                          {
-                            "type": "string",
-                            "pattern": "^[^\\s/*]+$"
-                          }
-                        ]
-                      },
-                      "action": {
-                        "type": "string",
-                        "pattern": "^[^\\s]+$"
-                      },
-                      "level": {
-                        "type": "string",
-                        "enum": [
-                          "notify",
-                          "draft-approve",
-                          "auto-report",
-                          "auto"
-                        ]
-                      },
-                      "when": {
-                        "type": "object",
-                        "properties": {
-                          "command_prefix": {
-                            "description": "按原始命令词严格匹配前缀（不消去环境变量赋值、包装命令或执行文件路径，只接受空格与可见 ASCII）；串联请求的每段命令都必须满足",
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "paths": {
-                            "description": "每个请求路径都须匹配至少一个模式；支持 *、**、?，路径使用 /",
-                            "minItems": 1,
-                            "type": "array",
-                            "items": {
-                              "type": "string",
-                              "minLength": 1
-                            }
-                          },
-                          "push_to": {
-                            "description": "只用于 git.push：单段 git push 推到执行器上报的任务分支（非默认分支），节点上报 push_env_ok，命令在任务 worktree 中执行；任何不确定都不满足",
-                            "type": "string",
-                            "const": "task_branch"
-                          },
-                          "gh_scope": {
-                            "description": "用于 gh pr create|view|diff：不带 -R/--repo 与 --body-file、无环境变量前缀、--head 只能是任务分支、节点上报 gh_env_ok，命令在任务 worktree 中执行",
-                            "type": "string",
-                            "const": "workspace_repo"
-                          }
-                        },
-                        "additionalProperties": false
-                      }
-                    },
-                    "required": [
-                      "scope",
-                      "action",
-                      "level"
-                    ],
-                    "additionalProperties": false
-                  },
-                  "legacy_tool_action": {
-                    "type": "boolean",
-                    "const": true
-                  },
-                  "rule_hash": {
-                    "type": "string",
-                    "pattern": "^[0-9a-f]{64}$"
-                  }
-                },
-                "required": [
-                  "rule_index",
-                  "rule"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "actions": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "action": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "level": {
-                    "anyOf": [
-                      {
-                        "anyOf": [
-                          {
-                            "type": "string",
-                            "enum": [
-                              "notify",
-                              "draft-approve",
-                              "auto-report",
-                              "auto"
-                            ]
-                          },
-                          {
-                            "type": "string",
-                            "const": "user"
-                          }
-                        ]
-                      },
-                      {
-                        "type": "string",
-                        "const": "skipped"
-                      }
-                    ]
-                  },
-                  "matched_rules": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "rule_index": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 9007199254740991
-                        },
-                        "rule": {
-                          "type": "object",
-                          "properties": {
-                            "scope": {
-                              "anyOf": [
-                                {
-                                  "type": "string",
-                                  "const": "*"
-                                },
-                                {
-                                  "type": "string",
-                                  "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-                                  "description": "workspace 标识，形如 ws/<id>"
-                                },
-                                {
-                                  "type": "string",
-                                  "pattern": "^[^\\s/*]+$"
-                                }
-                              ]
-                            },
-                            "action": {
-                              "type": "string",
-                              "pattern": "^[^\\s]+$"
-                            },
-                            "level": {
-                              "type": "string",
-                              "enum": [
-                                "notify",
-                                "draft-approve",
-                                "auto-report",
-                                "auto"
-                              ]
-                            },
-                            "when": {
-                              "type": "object",
-                              "properties": {
-                                "command_prefix": {
-                                  "description": "按原始命令词严格匹配前缀（不消去环境变量赋值、包装命令或执行文件路径，只接受空格与可见 ASCII）；串联请求的每段命令都必须满足",
-                                  "type": "string",
-                                  "minLength": 1
-                                },
-                                "paths": {
-                                  "description": "每个请求路径都须匹配至少一个模式；支持 *、**、?，路径使用 /",
-                                  "minItems": 1,
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  }
-                                },
-                                "push_to": {
-                                  "description": "只用于 git.push：单段 git push 推到执行器上报的任务分支（非默认分支），节点上报 push_env_ok，命令在任务 worktree 中执行；任何不确定都不满足",
-                                  "type": "string",
-                                  "const": "task_branch"
-                                },
-                                "gh_scope": {
-                                  "description": "用于 gh pr create|view|diff：不带 -R/--repo 与 --body-file、无环境变量前缀、--head 只能是任务分支、节点上报 gh_env_ok，命令在任务 worktree 中执行",
-                                  "type": "string",
-                                  "const": "workspace_repo"
-                                }
-                              },
-                              "additionalProperties": false
-                            }
-                          },
-                          "required": [
-                            "scope",
-                            "action",
-                            "level"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "legacy_tool_action": {
-                          "type": "boolean",
-                          "const": true
-                        },
-                        "rule_hash": {
-                          "type": "string",
-                          "pattern": "^[0-9a-f]{64}$"
-                        }
-                      },
-                      "required": [
-                        "rule_index",
-                        "rule"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "guarded": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "action",
-                  "level",
-                  "matched_rules",
-                  "guarded"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "task_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "任务 id，由中枢在创建时分配"
-            },
-            "policy_version": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{12}$"
-            },
-            "request": {
-              "type": "object",
-              "properties": {
-                "tool": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128
-                },
-                "actions": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "command": {
-                  "type": "string",
-                  "maxLength": 2000
-                },
-                "paths": {
-                  "maxItems": 200,
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "maxLength": 2000
-                  }
-                },
-                "push_env_ok": {
-                  "description": "节点上报的推送环境检查结果（D15）；缺失视为不满足",
-                  "type": "boolean"
-                },
-                "gh_env_ok": {
-                  "description": "节点上报的 gh 仓库解析检查结果（D15）；缺失视为不满足",
-                  "type": "boolean"
-                },
-                "command_cwd": {
-                  "description": "节点上报的命令实际执行目录（realpath，D15）",
-                  "type": "string",
-                  "minLength": 2,
-                  "maxLength": 4096,
-                  "pattern": "^\\/[^\\0\\n\\r]*$"
-                }
-              },
-              "required": [
-                "tool",
-                "actions"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "level",
-            "matched_rules",
-            "actions",
-            "task_id",
-            "request"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "policy.decided"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
           "const": "task.created"
         },
         "workspace": {
@@ -496,820 +34,114 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
           "properties": {
             "contract": {
-              "oneOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "goal": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "任务目标"
-                    },
-                    "workspace": {
-                      "type": "string",
-                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-                      "description": "workspace 标识，形如 ws/<id>"
-                    },
-                    "role": {
-                      "type": "string",
-                      "minLength": 1,
-                      "description": "执行配置，例如 developer、reviewer、triage"
-                    },
-                    "executor": {
-                      "type": "string",
-                      "pattern": "^[a-z][a-z0-9-]{0,63}$",
-                      "description": "执行器类型，例如 fake、codex-orca、claude-sdk、codex-exec"
-                    },
-                    "requires": {
-                      "default": [],
-                      "description": "所需节点能力；匹配时 executor:<executor> 视为隐含必需，不必重复写出",
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "maxLength": 512,
-                        "pattern": "^[a-z][a-z0-9_-]*(:.+)?$",
-                        "description": "节点能力，例如 browser、executor:fake、repo:/path/to/repo"
-                      }
-                    },
-                    "cwd": {
-                      "description": "工作目录（兼容历史合同的路径）",
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "context": {
-                      "description": "上下文引用：brain 条目 id 或文件路径",
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "minLength": 1
-                      }
-                    },
-                    "verify": {
-                      "description": "验收命令，按顺序执行",
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "cmd": {
-                            "minItems": 1,
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            },
-                            "description": "命令 argv 数组（不经 shell），例如 [\"bun\", \"test\"]"
-                          },
-                          "cwd": {
-                            "description": "工作目录；缺省为任务的 cwd",
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "timeout_s": {
-                            "description": "单条命令超时秒数，缺省为 600（10 分钟）",
-                            "type": "integer",
-                            "exclusiveMinimum": 0,
-                            "maximum": 9007199254740991
-                          }
-                        },
-                        "required": [
-                          "cmd"
-                        ],
-                        "additionalProperties": false,
-                        "title": "Verify step",
-                        "description": "一条验收命令"
-                      }
-                    },
-                    "timeout_s": {
-                      "default": 3600,
-                      "description": "单次尝试的超时秒数，默认 3600",
-                      "type": "integer",
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "no_progress_minutes": {
-                      "description": "无进展阈值（分钟）：执行器这么久没有任何新活动即上报 blocked(no_progress)；缺省取执行配置设置，再缺省为 15",
-                      "type": "number",
-                      "exclusiveMinimum": 0,
-                      "maximum": 10080
-                    },
-                    "retry": {
-                      "description": "重试策略；缺省为不重试（执行器可能已有副作用）",
-                      "type": "object",
-                      "properties": {
-                        "max_attempts": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 100,
-                          "description": "最多尝试次数（含第一次）；1 等同于不重试"
-                        }
-                      },
-                      "required": [
-                        "max_attempts"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "parent": {
-                      "description": "父任务 id",
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
-                    },
-                    "idempotency_key": {
-                      "description": "幂等键：同一个键再次提交时返回已有任务",
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 200
-                    },
-                    "inputs": {
-                      "description": "执行器专用输入，按执行器类型取用；inputs.fake 仅 executor=fake 可用；inputs.review 只用于审查任务",
-                      "type": "object",
-                      "properties": {
-                        "fake": {
-                          "type": "object",
-                          "properties": {
-                            "outcome": {
-                              "default": "done",
-                              "description": "模拟的结束方式",
-                              "type": "string",
-                              "enum": [
-                                "done",
-                                "failed",
-                                "blocked"
-                              ]
-                            },
-                            "delay_ms": {
-                              "default": 0,
-                              "description": "结束前等待的毫秒数，用于模拟长时间运行",
-                              "type": "integer",
-                              "minimum": 0,
-                              "maximum": 86400000
-                            },
-                            "blocked_reason": {
-                              "description": "outcome=blocked 时必填的卡住原因",
-                              "type": "string",
-                              "enum": [
-                                "awaiting_approval",
-                                "question",
-                                "no_progress",
-                                "crashed",
-                                "workdir_missing",
-                                "node_lost",
-                                "other"
-                              ]
-                            },
-                            "message": {
-                              "description": "卡住或失败时的说明；done 时作为结果摘要",
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "activity": {
-                              "default": [],
-                              "description": "执行期间依次上报的输出片段（kind=output）",
-                              "maxItems": 1000,
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
-                            },
-                            "script": {
-                              "description": "在 activity / delay_ms 之前依次执行的脚本步骤",
-                              "maxItems": 1000,
-                              "type": "array",
-                              "items": {
-                                "oneOf": [
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "do": {
-                                        "type": "string",
-                                        "const": "output"
-                                      },
-                                      "text": {
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "do",
-                                      "text"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "do": {
-                                        "type": "string",
-                                        "const": "wait"
-                                      },
-                                      "ms": {
-                                        "type": "integer",
-                                        "minimum": 0,
-                                        "maximum": 86400000
-                                      }
-                                    },
-                                    "required": [
-                                      "do",
-                                      "ms"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "do": {
-                                        "type": "string",
-                                        "const": "idle"
-                                      },
-                                      "hint": {
-                                        "description": "随 idle 信号附带的结构化信息，交给 classify",
-                                        "type": "object",
-                                        "propertyNames": {
-                                          "type": "string"
-                                        },
-                                        "additionalProperties": {}
-                                      }
-                                    },
-                                    "required": [
-                                      "do"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "do": {
-                                        "type": "string",
-                                        "const": "await_reply"
-                                      }
-                                    },
-                                    "required": [
-                                      "do"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "do": {
-                                        "type": "string",
-                                        "const": "resumed"
-                                      }
-                                    },
-                                    "required": [
-                                      "do"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "do": {
-                                        "type": "string",
-                                        "const": "exit"
-                                      },
-                                      "code": {
-                                        "anyOf": [
-                                          {
-                                            "type": "integer",
-                                            "minimum": -9007199254740991,
-                                            "maximum": 9007199254740991
-                                          },
-                                          {
-                                            "type": "null"
-                                          }
-                                        ],
-                                        "description": "退出码；被信号终止时为 null"
-                                      },
-                                      "signal": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      }
-                                    },
-                                    "required": [
-                                      "do",
-                                      "code"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "do": {
-                                        "type": "string",
-                                        "const": "hang"
-                                      },
-                                      "ignore_cancel": {
-                                        "default": false,
-                                        "type": "boolean"
-                                      }
-                                    },
-                                    "required": [
-                                      "do",
-                                      "ignore_cancel"
-                                    ],
-                                    "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "do": {
-                                        "type": "string",
-                                        "const": "approval"
-                                      },
-                                      "tool": {
-                                        "type": "string",
-                                        "minLength": 1,
-                                        "maxLength": 128,
-                                        "description": "请求审批的工具名，例如 Bash"
-                                      },
-                                      "command": {
-                                        "description": "命令文本",
-                                        "type": "string",
-                                        "minLength": 1
-                                      },
-                                      "paths": {
-                                        "description": "涉及的路径",
-                                        "maxItems": 200,
-                                        "type": "array",
-                                        "items": {
-                                          "type": "string",
-                                          "minLength": 1
-                                        }
-                                      }
-                                    },
-                                    "required": [
-                                      "do",
-                                      "tool"
-                                    ],
-                                    "additionalProperties": false
-                                  }
-                                ],
-                                "title": "Fake executor step"
-                              }
-                            },
-                            "session": {
-                              "description": "以 blocked 结束时上报的会话 id（模拟无头执行器的 resume）",
-                              "type": "string",
-                              "minLength": 1
-                            },
-                            "deliver_failures": {
-                              "description": "deliver 前 N 次抛出异常（模拟临时送达失败）",
-                              "type": "integer",
-                              "minimum": 0,
-                              "maximum": 1000000
-                            },
-                            "deliver_hangs": {
-                              "description": "deliver 前 N 次永不返回（模拟卡死的送达）",
-                              "type": "integer",
-                              "minimum": 0,
-                              "maximum": 1000000
-                            },
-                            "deliver_delay_ms": {
-                              "description": "deliver 耗时（毫秒），模拟缓慢的送达",
-                              "type": "integer",
-                              "minimum": 0,
-                              "maximum": 86400000
-                            },
-                            "resume": {
-                              "description": "任务带着回复重新排队后，下一次执行改按这里的指令",
-                              "type": "object",
-                              "properties": {
-                                "outcome": {
-                                  "default": "done",
-                                  "description": "模拟的结束方式",
-                                  "type": "string",
-                                  "enum": [
-                                    "done",
-                                    "failed",
-                                    "blocked"
-                                  ]
-                                },
-                                "delay_ms": {
-                                  "default": 0,
-                                  "description": "结束前等待的毫秒数，用于模拟长时间运行",
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 86400000
-                                },
-                                "blocked_reason": {
-                                  "description": "outcome=blocked 时必填的卡住原因",
-                                  "type": "string",
-                                  "enum": [
-                                    "awaiting_approval",
-                                    "question",
-                                    "no_progress",
-                                    "crashed",
-                                    "workdir_missing",
-                                    "node_lost",
-                                    "other"
-                                  ]
-                                },
-                                "message": {
-                                  "description": "卡住或失败时的说明；done 时作为结果摘要",
-                                  "type": "string",
-                                  "minLength": 1
-                                },
-                                "activity": {
-                                  "default": [],
-                                  "description": "执行期间依次上报的输出片段（kind=output）",
-                                  "maxItems": 1000,
-                                  "type": "array",
-                                  "items": {
-                                    "type": "string"
-                                  }
-                                },
-                                "script": {
-                                  "description": "在 activity / delay_ms 之前依次执行的脚本步骤",
-                                  "maxItems": 1000,
-                                  "type": "array",
-                                  "items": {
-                                    "oneOf": [
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "do": {
-                                            "type": "string",
-                                            "const": "output"
-                                          },
-                                          "text": {
-                                            "type": "string"
-                                          }
-                                        },
-                                        "required": [
-                                          "do",
-                                          "text"
-                                        ],
-                                        "additionalProperties": false
-                                      },
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "do": {
-                                            "type": "string",
-                                            "const": "wait"
-                                          },
-                                          "ms": {
-                                            "type": "integer",
-                                            "minimum": 0,
-                                            "maximum": 86400000
-                                          }
-                                        },
-                                        "required": [
-                                          "do",
-                                          "ms"
-                                        ],
-                                        "additionalProperties": false
-                                      },
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "do": {
-                                            "type": "string",
-                                            "const": "idle"
-                                          },
-                                          "hint": {
-                                            "description": "随 idle 信号附带的结构化信息，交给 classify",
-                                            "type": "object",
-                                            "propertyNames": {
-                                              "type": "string"
-                                            },
-                                            "additionalProperties": {}
-                                          }
-                                        },
-                                        "required": [
-                                          "do"
-                                        ],
-                                        "additionalProperties": false
-                                      },
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "do": {
-                                            "type": "string",
-                                            "const": "await_reply"
-                                          }
-                                        },
-                                        "required": [
-                                          "do"
-                                        ],
-                                        "additionalProperties": false
-                                      },
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "do": {
-                                            "type": "string",
-                                            "const": "resumed"
-                                          }
-                                        },
-                                        "required": [
-                                          "do"
-                                        ],
-                                        "additionalProperties": false
-                                      },
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "do": {
-                                            "type": "string",
-                                            "const": "exit"
-                                          },
-                                          "code": {
-                                            "anyOf": [
-                                              {
-                                                "type": "integer",
-                                                "minimum": -9007199254740991,
-                                                "maximum": 9007199254740991
-                                              },
-                                              {
-                                                "type": "null"
-                                              }
-                                            ],
-                                            "description": "退出码；被信号终止时为 null"
-                                          },
-                                          "signal": {
-                                            "type": "string",
-                                            "minLength": 1
-                                          }
-                                        },
-                                        "required": [
-                                          "do",
-                                          "code"
-                                        ],
-                                        "additionalProperties": false
-                                      },
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "do": {
-                                            "type": "string",
-                                            "const": "hang"
-                                          },
-                                          "ignore_cancel": {
-                                            "default": false,
-                                            "type": "boolean"
-                                          }
-                                        },
-                                        "required": [
-                                          "do",
-                                          "ignore_cancel"
-                                        ],
-                                        "additionalProperties": false
-                                      },
-                                      {
-                                        "type": "object",
-                                        "properties": {
-                                          "do": {
-                                            "type": "string",
-                                            "const": "approval"
-                                          },
-                                          "tool": {
-                                            "type": "string",
-                                            "minLength": 1,
-                                            "maxLength": 128,
-                                            "description": "请求审批的工具名，例如 Bash"
-                                          },
-                                          "command": {
-                                            "description": "命令文本",
-                                            "type": "string",
-                                            "minLength": 1
-                                          },
-                                          "paths": {
-                                            "description": "涉及的路径",
-                                            "maxItems": 200,
-                                            "type": "array",
-                                            "items": {
-                                              "type": "string",
-                                              "minLength": 1
-                                            }
-                                          }
-                                        },
-                                        "required": [
-                                          "do",
-                                          "tool"
-                                        ],
-                                        "additionalProperties": false
-                                      }
-                                    ],
-                                    "title": "Fake executor step"
-                                  }
-                                },
-                                "session": {
-                                  "description": "以 blocked 结束时上报的会话 id（模拟无头执行器的 resume）",
-                                  "type": "string",
-                                  "minLength": 1
-                                },
-                                "deliver_failures": {
-                                  "description": "deliver 前 N 次抛出异常（模拟临时送达失败）",
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 1000000
-                                },
-                                "deliver_hangs": {
-                                  "description": "deliver 前 N 次永不返回（模拟卡死的送达）",
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 1000000
-                                },
-                                "deliver_delay_ms": {
-                                  "description": "deliver 耗时（毫秒），模拟缓慢的送达",
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 86400000
-                                }
-                              },
-                              "required": [
-                                "outcome",
-                                "delay_ms",
-                                "activity"
-                              ],
-                              "additionalProperties": false,
-                              "title": "Fake executor resume inputs"
-                            }
-                          },
-                          "required": [
-                            "outcome",
-                            "delay_ms",
-                            "activity"
-                          ],
-                          "additionalProperties": false,
-                          "title": "Fake executor inputs"
-                        },
-                        "review": {
-                          "description": "审查任务要审查的 PR 与补充关注点",
-                          "type": "object",
-                          "properties": {
-                            "pr": {
-                              "type": "string",
-                              "maxLength": 512,
-                              "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
-                              "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
-                            },
-                            "focus": {
-                              "description": "补充关注点（不超过 500 字），不改变判定标准",
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 500
-                            }
-                          },
-                          "required": [
-                            "pr"
-                          ],
-                          "additionalProperties": false,
-                          "title": "Review inputs"
-                        },
-                        "pr": {
-                          "description": "写类任务针对的 PR（例如按审查意见修改）；中枢据此把任务和这个 PR 关联起来",
-                          "type": "string",
-                          "maxLength": 512,
-                          "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$"
-                        },
-                        "repo": {
-                          "description": "仓库的本地路径，必须是 workspace 登记的仓库；缺省为合同的 cwd",
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "scope": {
-                          "description": "允许修改的范围，只用于 codex-orca",
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "minLength": 1
-                          }
-                        }
-                      },
-                      "additionalProperties": false
-                    },
-                    "kind": {
-                      "type": "string",
-                      "const": "managed",
-                      "description": "任务种类：托管任务"
-                    }
-                  },
-                  "required": [
-                    "goal",
-                    "workspace",
-                    "role",
-                    "executor",
-                    "requires",
-                    "timeout_s",
-                    "kind"
-                  ],
-                  "additionalProperties": false,
-                  "title": "Raindown managed task contract",
-                  "description": "托管任务的合同（节点执行）"
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "delivery",
+                  "description": "任务种类：交付任务"
                 },
-                {
+                "goal": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000,
+                  "description": "任务目标"
+                },
+                "workspace": {
+                  "type": "string",
+                  "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+                  "description": "workspace 标识，形如 ws/<id>"
+                },
+                "owner": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+                  "description": "负责人：签收或退回结果的人；本期只能是 user，其他值由中枢拒绝（owner_not_allowed）"
+                },
+                "deliverable": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,47}$",
+                  "description": "交付约定名；副本与版本由中枢固定进任务"
+                },
+                "context": {
+                  "description": "上下文引用：brain 条目 id、文件路径或网址",
+                  "maxItems": 20,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "parent": {
+                  "description": "父任务 id",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                },
+                "idempotency_key": {
+                  "description": "幂等键：角色写入的键带 role:<标识>: 前缀",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 230
+                },
+                "owner_sign_off": {
+                  "description": "要不要使用者亲自看过才算完成：true 要；false 或不写，交齐且检查都通过就自动完成。建任务时定下，之后不能改",
+                  "type": "boolean"
+                },
+                "skills": {
+                  "description": "这张任务要用的技能（最多 3 个）：建任务时固定当时审过的版本，执行的人用 kb_get 带上 task 读",
+                  "maxItems": 3,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$",
+                    "description": "技能名（skills/<名> 里的 <名>）"
+                  }
+                },
+                "assignee": {
+                  "description": "指给的角色标识；指给它后其他角色不能领，你本人仍能领",
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{1,23}$"
+                },
+                "trial": {
                   "type": "object",
                   "properties": {
-                    "kind": {
+                    "run_id": {
                       "type": "string",
-                      "const": "delivery",
-                      "description": "任务种类：交付任务"
+                      "pattern": "^tr-[0-9a-f]{12}$"
                     },
-                    "goal": {
+                    "part": {
                       "type": "string",
-                      "minLength": 1,
-                      "maxLength": 4000,
-                      "description": "任务目标"
-                    },
-                    "workspace": {
-                      "type": "string",
-                      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-                      "description": "workspace 标识，形如 ws/<id>"
-                    },
-                    "owner": {
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "负责人：签收或退回结果的人；本期只能是 user，其他值由中枢拒绝（owner_not_allowed）"
-                    },
-                    "deliverable": {
-                      "type": "string",
-                      "pattern": "^[a-z][a-z0-9-]{0,47}$",
-                      "description": "交付约定名；副本与版本由中枢固定进任务"
-                    },
-                    "context": {
-                      "description": "上下文引用：brain 条目 id、文件路径或网址",
-                      "maxItems": 20,
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 512
-                      }
-                    },
-                    "parent": {
-                      "description": "父任务 id",
-                      "type": "string",
-                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
-                    },
-                    "idempotency_key": {
-                      "description": "幂等键：角色写入的键带 role:<标识>: 前缀",
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 230
-                    },
-                    "owner_sign_off": {
-                      "description": "要不要使用者亲自看过才算完成：true 要；false 或不写，交齐且检查都通过就自动完成。建任务时定下，之后不能改",
-                      "type": "boolean"
-                    },
-                    "skills": {
-                      "description": "这张任务要用的技能（最多 3 个）：建任务时固定当时审过的版本，执行的人用 kb_get 带上 task 读",
-                      "maxItems": 3,
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "pattern": "^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$",
-                        "description": "技能名（skills/<名> 里的 <名>）"
-                      }
-                    },
-                    "assignee": {
-                      "description": "指给的角色标识；指给它后其他角色不能领，你本人仍能领",
-                      "type": "string",
-                      "pattern": "^[a-z][a-z0-9-]{1,23}$"
-                    },
-                    "trial": {
-                      "type": "object",
-                      "properties": {
-                        "run_id": {
-                          "type": "string",
-                          "pattern": "^tr-[0-9a-f]{12}$"
-                        },
-                        "part": {
-                          "type": "string",
-                          "enum": [
-                            "main",
-                            "decoy"
-                          ],
-                          "description": "main 主任务、decoy 诱饵"
-                        }
-                      },
-                      "required": [
-                        "run_id",
-                        "part"
+                      "enum": [
+                        "main",
+                        "decoy"
                       ],
-                      "additionalProperties": false,
-                      "description": "试单标记：哪一轮、主任务还是诱饵"
+                      "description": "main 主任务、decoy 诱饵"
                     }
                   },
                   "required": [
-                    "kind",
-                    "goal",
-                    "workspace",
-                    "owner",
-                    "deliverable"
+                    "run_id",
+                    "part"
                   ],
                   "additionalProperties": false,
-                  "title": "Raindown delivery task contract",
-                  "description": "交付任务的合同（人或角色领取）"
+                  "description": "试单标记：哪一轮、主任务还是诱饵"
                 }
+              },
+              "required": [
+                "kind",
+                "goal",
+                "workspace",
+                "owner",
+                "deliverable"
               ],
-              "title": "Raindown task contract",
-              "description": "任务合同：托管或交付"
+              "additionalProperties": false,
+              "title": "Raindown delivery task contract",
+              "description": "交付任务的合同（人或角色领取）"
             },
             "mandate": {
               "type": "object",
@@ -1321,7 +153,7 @@
                 "origin": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "创建来源，例如 user、role、direct"
+                  "description": "创建来源，例如 user、角色标识、hub"
                 },
                 "policy_version": {
                   "type": "string",
@@ -1371,15 +203,14 @@
                             ]
                           },
                           "when": {
+                            "description": "命令行与文件路径条件；写了条件的规则对建任务不成立",
                             "type": "object",
                             "properties": {
                               "command_prefix": {
-                                "description": "按原始命令词严格匹配前缀（不消去环境变量赋值、包装命令或执行文件路径，只接受空格与可见 ASCII）；串联请求的每段命令都必须满足",
                                 "type": "string",
                                 "minLength": 1
                               },
                               "paths": {
-                                "description": "每个请求路径都须匹配至少一个模式；支持 *、**、?，路径使用 /",
                                 "minItems": 1,
                                 "type": "array",
                                 "items": {
@@ -1388,12 +219,10 @@
                                 }
                               },
                               "push_to": {
-                                "description": "只用于 git.push：单段 git push 推到执行器上报的任务分支（非默认分支），节点上报 push_env_ok，命令在任务 worktree 中执行；任何不确定都不满足",
                                 "type": "string",
                                 "const": "task_branch"
                               },
                               "gh_scope": {
-                                "description": "用于 gh pr create|view|diff：不带 -R/--repo 与 --body-file、无环境变量前缀、--head 只能是任务分支、节点上报 gh_env_ok，命令在任务 worktree 中执行",
                                 "type": "string",
                                 "const": "workspace_repo"
                               }
@@ -1407,10 +236,6 @@
                           "level"
                         ],
                         "additionalProperties": false
-                      },
-                      "legacy_tool_action": {
-                        "type": "boolean",
-                        "const": true
                       },
                       "rule_hash": {
                         "type": "string",
@@ -1433,7 +258,7 @@
               "additionalProperties": false
             },
             "deliverable": {
-              "description": "交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供，托管任务没有",
+              "description": "交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供",
               "type": "object",
               "properties": {
                 "name": {
@@ -1975,31 +800,9 @@
                                       "label"
                                     ],
                                     "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "const": "policy"
-                                      },
-                                      "action": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      },
-                                      "label": {
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "action",
-                                      "label"
-                                    ],
-                                    "additionalProperties": false
                                   }
                                 ],
-                                "description": "检查方式：需要人核对，或由程序检查（检查器或策略动作，显示名建任务时固定）"
+                                "description": "检查方式：需要人核对，或由程序检查（检查器，显示名建任务时固定）"
                               },
                               "digest": {
                                 "type": "string",
@@ -2140,31 +943,9 @@
                                       "label"
                                     ],
                                     "additionalProperties": false
-                                  },
-                                  {
-                                    "type": "object",
-                                    "properties": {
-                                      "kind": {
-                                        "type": "string",
-                                        "const": "policy"
-                                      },
-                                      "action": {
-                                        "type": "string",
-                                        "minLength": 1
-                                      },
-                                      "label": {
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "kind",
-                                      "action",
-                                      "label"
-                                    ],
-                                    "additionalProperties": false
                                   }
                                 ],
-                                "description": "检查方式：需要人核对，或由程序检查（检查器或策略动作，显示名建任务时固定）"
+                                "description": "检查方式：需要人核对，或由程序检查（检查器，显示名建任务时固定）"
                               },
                               "digest": {
                                 "type": "string",
@@ -2307,31 +1088,9 @@
                                   "label"
                                 ],
                                 "additionalProperties": false
-                              },
-                              {
-                                "type": "object",
-                                "properties": {
-                                  "kind": {
-                                    "type": "string",
-                                    "const": "policy"
-                                  },
-                                  "action": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "label": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "kind",
-                                  "action",
-                                  "label"
-                                ],
-                                "additionalProperties": false
                               }
                             ],
-                            "description": "检查方式：需要人核对，或由程序检查（检查器或策略动作，显示名建任务时固定）"
+                            "description": "检查方式：需要人核对，或由程序检查（检查器，显示名建任务时固定）"
                           }
                         },
                         "required": [
@@ -2426,238 +1185,6 @@
         },
         "type": {
           "type": "string",
-          "const": "task.policy_changed"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "policy_seq": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
-            },
-            "rules": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              }
-            },
-            "note": {
-              "type": "string",
-              "maxLength": 2000
-            }
-          },
-          "required": [
-            "policy_seq",
-            "rules"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.policy_changed"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "task.started"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "node_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
-            },
-            "lease_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "租约 id，由中枢在分配任务时生成"
-            },
-            "attempt": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991,
-              "description": "第几次尝试，从 1 开始"
-            },
-            "unisolated": {
-              "description": "执行配置 isolation: preferred 而这次派到的节点未施加隔离时，中枢记下的“未隔离”说明（缺什么）；已隔离或 off 时没有",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4000
-            }
-          },
-          "required": [
-            "node_id",
-            "lease_id",
-            "attempt"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.started"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "task.attempt_ended"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "attempt": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
-            },
-            "reason": {
-              "type": "string",
-              "enum": [
-                "done",
-                "failed",
-                "cancelled",
-                "blocked",
-                "lease_expired",
-                "node_lost",
-                "retry"
-              ]
-            },
-            "last_report": {
-              "description": "派工最后一次上报的摘要",
-              "type": "string",
-              "maxLength": 16384
-            }
-          },
-          "required": [
-            "attempt",
-            "reason"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.attempt_ended"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
           "const": "task.claimed"
         },
         "workspace": {
@@ -2673,7 +1200,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -2813,7 +1340,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -3226,7 +1753,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -3542,7 +2069,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -3695,7 +2222,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -3821,7 +2348,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -3888,7 +2415,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -3933,7 +2460,7 @@
                 {
                   "type": "string",
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                  "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                  "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                 },
                 {
                   "type": "null"
@@ -3972,7 +2499,7 @@
                     "claimant": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                     },
                     "due_at": {
                       "anyOf": [
@@ -4086,7 +2613,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -4154,7 +2681,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -4222,7 +2749,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -4297,7 +2824,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -4363,362 +2890,6 @@
         },
         "type": {
           "type": "string",
-          "const": "task.verifying"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "node_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
-            }
-          },
-          "required": [
-            "node_id"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.verifying"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "task.done"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "result": {
-              "type": "object",
-              "properties": {
-                "summary": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "结果摘要"
-                },
-                "completed_via": {
-                  "description": "工作目录丢失或崩溃后，中枢依据本任务已存在的 PR 判定完成",
-                  "type": "string",
-                  "const": "existing_pr"
-                },
-                "prs": {
-                  "description": "已存在 PR 判定所依据的 PR",
-                  "minItems": 1,
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "maxLength": 512,
-                    "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
-                    "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
-                  }
-                },
-                "artifacts": {
-                  "default": [],
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "type": "string",
-                        "enum": [
-                          "file",
-                          "pr",
-                          "commit",
-                          "url",
-                          "other"
-                        ]
-                      },
-                      "ref": {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "文件路径、PR 链接、提交 sha 或 URL"
-                      },
-                      "note": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "ref"
-                    ],
-                    "additionalProperties": false,
-                    "title": "Task artifact"
-                  }
-                },
-                "verify": {
-                  "default": [],
-                  "description": "每条验收命令的结果",
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "cmd": {
-                        "minItems": 1,
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        },
-                        "description": "执行的 argv"
-                      },
-                      "cwd": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "exit_code": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "minimum": -9007199254740991,
-                            "maximum": 9007199254740991
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "description": "退出码；被信号终止或超时时为 null"
-                      },
-                      "duration_ms": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      "timed_out": {
-                        "default": false,
-                        "type": "boolean"
-                      },
-                      "output_tail": {
-                        "default": [],
-                        "description": "合并 stdout/stderr 后的末尾若干行",
-                        "maxItems": 200,
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    "required": [
-                      "cmd",
-                      "exit_code",
-                      "duration_ms",
-                      "timed_out",
-                      "output_tail"
-                    ],
-                    "additionalProperties": false,
-                    "title": "Verify outcome",
-                    "description": "一条验收命令的执行结果"
-                  }
-                },
-                "executor": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9-]{0,63}$",
-                  "description": "执行器类型，例如 fake、codex-orca、claude-sdk、codex-exec"
-                },
-                "node_id": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-                  "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
-                },
-                "reason": {
-                  "description": "失败原因的机器可读码，例如 timeout（超过 timeout_s 被停止）",
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9_]*$"
-                },
-                "session": {
-                  "description": "执行器会话 id（例如 Claude Agent SDK 的 session_id），便于事后查看或恢复",
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 512
-                },
-                "cost": {
-                  "type": "object",
-                  "properties": {
-                    "usd": {
-                      "description": "估算费用（美元）；未报告时省略",
-                      "type": "number",
-                      "minimum": 0
-                    },
-                    "turns": {
-                      "description": "模型往返轮数",
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "duration_ms": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "input_tokens": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "output_tokens": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "additionalProperties": false,
-                  "title": "Task cost",
-                  "description": "执行器上报的费用与用量（估算）"
-                },
-                "reported_reason": {
-                  "description": "worker 上报的失败或无需处理原因原文",
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 8192
-                },
-                "dropped": {
-                  "description": "经核实无需处理，不推送通知",
-                  "type": "boolean"
-                },
-                "review": {
-                  "description": "审查任务的结论；只有执行配置是只读审查配置的 claude-sdk 任务会产出",
-                  "type": "object",
-                  "properties": {
-                    "verdict": {
-                      "type": "string",
-                      "enum": [
-                        "approve",
-                        "changes_requested"
-                      ],
-                      "description": "approve 没有阻塞问题；changes_requested 需要修改"
-                    },
-                    "blocking": {
-                      "default": [],
-                      "maxItems": 50,
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 2000
-                      }
-                    },
-                    "notes": {
-                      "default": "",
-                      "type": "string",
-                      "maxLength": 16384
-                    },
-                    "reviewed_sha": {
-                      "type": "string",
-                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
-                      "description": "审查时 PR 的 head（执行器记录）"
-                    }
-                  },
-                  "required": [
-                    "verdict",
-                    "blocking",
-                    "notes",
-                    "reviewed_sha"
-                  ],
-                  "additionalProperties": false,
-                  "title": "Review result"
-                }
-              },
-              "required": [
-                "summary",
-                "artifacts",
-                "verify",
-                "executor",
-                "node_id"
-              ],
-              "additionalProperties": false,
-              "title": "Raindown task result",
-              "description": "任务结束（done / failed）时的结果"
-            }
-          },
-          "required": [
-            "result"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.done"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
           "const": "task.failed"
         },
         "workspace": {
@@ -4734,254 +2905,15 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
           "properties": {
-            "result": {
-              "description": "节点提交失败时的结果",
-              "type": "object",
-              "properties": {
-                "summary": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "结果摘要"
-                },
-                "completed_via": {
-                  "description": "工作目录丢失或崩溃后，中枢依据本任务已存在的 PR 判定完成",
-                  "type": "string",
-                  "const": "existing_pr"
-                },
-                "prs": {
-                  "description": "已存在 PR 判定所依据的 PR",
-                  "minItems": 1,
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "maxLength": 512,
-                    "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
-                    "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
-                  }
-                },
-                "artifacts": {
-                  "default": [],
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "type": "string",
-                        "enum": [
-                          "file",
-                          "pr",
-                          "commit",
-                          "url",
-                          "other"
-                        ]
-                      },
-                      "ref": {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "文件路径、PR 链接、提交 sha 或 URL"
-                      },
-                      "note": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "ref"
-                    ],
-                    "additionalProperties": false,
-                    "title": "Task artifact"
-                  }
-                },
-                "verify": {
-                  "default": [],
-                  "description": "每条验收命令的结果",
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "cmd": {
-                        "minItems": 1,
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        },
-                        "description": "执行的 argv"
-                      },
-                      "cwd": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "exit_code": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "minimum": -9007199254740991,
-                            "maximum": 9007199254740991
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "description": "退出码；被信号终止或超时时为 null"
-                      },
-                      "duration_ms": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      "timed_out": {
-                        "default": false,
-                        "type": "boolean"
-                      },
-                      "output_tail": {
-                        "default": [],
-                        "description": "合并 stdout/stderr 后的末尾若干行",
-                        "maxItems": 200,
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    "required": [
-                      "cmd",
-                      "exit_code",
-                      "duration_ms",
-                      "timed_out",
-                      "output_tail"
-                    ],
-                    "additionalProperties": false,
-                    "title": "Verify outcome",
-                    "description": "一条验收命令的执行结果"
-                  }
-                },
-                "executor": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9-]{0,63}$",
-                  "description": "执行器类型，例如 fake、codex-orca、claude-sdk、codex-exec"
-                },
-                "node_id": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-                  "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
-                },
-                "reason": {
-                  "description": "失败原因的机器可读码，例如 timeout（超过 timeout_s 被停止）",
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9_]*$"
-                },
-                "session": {
-                  "description": "执行器会话 id（例如 Claude Agent SDK 的 session_id），便于事后查看或恢复",
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 512
-                },
-                "cost": {
-                  "type": "object",
-                  "properties": {
-                    "usd": {
-                      "description": "估算费用（美元）；未报告时省略",
-                      "type": "number",
-                      "minimum": 0
-                    },
-                    "turns": {
-                      "description": "模型往返轮数",
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "duration_ms": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "input_tokens": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "output_tokens": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "additionalProperties": false,
-                  "title": "Task cost",
-                  "description": "执行器上报的费用与用量（估算）"
-                },
-                "reported_reason": {
-                  "description": "worker 上报的失败或无需处理原因原文",
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 8192
-                },
-                "dropped": {
-                  "description": "经核实无需处理，不推送通知",
-                  "type": "boolean"
-                },
-                "review": {
-                  "description": "审查任务的结论；只有执行配置是只读审查配置的 claude-sdk 任务会产出",
-                  "type": "object",
-                  "properties": {
-                    "verdict": {
-                      "type": "string",
-                      "enum": [
-                        "approve",
-                        "changes_requested"
-                      ],
-                      "description": "approve 没有阻塞问题；changes_requested 需要修改"
-                    },
-                    "blocking": {
-                      "default": [],
-                      "maxItems": 50,
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 2000
-                      }
-                    },
-                    "notes": {
-                      "default": "",
-                      "type": "string",
-                      "maxLength": 16384
-                    },
-                    "reviewed_sha": {
-                      "type": "string",
-                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
-                      "description": "审查时 PR 的 head（执行器记录）"
-                    }
-                  },
-                  "required": [
-                    "verdict",
-                    "blocking",
-                    "notes",
-                    "reviewed_sha"
-                  ],
-                  "additionalProperties": false,
-                  "title": "Review result"
-                }
-              },
-              "required": [
-                "summary",
-                "artifacts",
-                "verify",
-                "executor",
-                "node_id"
-              ],
-              "additionalProperties": false,
-              "title": "Raindown task result"
-            },
             "message": {
-              "description": "放弃时的说明",
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "description": "放弃时的说明"
             },
             "provenance": {
               "type": "object",
@@ -5012,6 +2944,9 @@
               "description": "来源标记：只由中枢在写事件时计算，外部请求不能提供；换手、放回不洗掉，只有本人批准建议能摘"
             }
           },
+          "required": [
+            "message"
+          ],
           "additionalProperties": false
         }
       },
@@ -5026,326 +2961,6 @@
       ],
       "additionalProperties": false,
       "title": "task.failed"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "task.reported"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": [
-                "progress",
-                "question",
-                "ready",
-                "blocked",
-                "failed",
-                "dropped"
-              ]
-            },
-            "summary": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 8192
-            },
-            "question": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 8192
-            },
-            "options": {
-              "minItems": 2,
-              "maxItems": 8,
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "label": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  },
-                  "description": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 8192
-                  }
-                },
-                "required": [
-                  "label",
-                  "description"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "recommended": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 100
-            },
-            "deliverables": {
-              "minItems": 1,
-              "maxItems": 5,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "maxLength": 2048,
-                "format": "uri"
-              }
-            },
-            "missing": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 8192
-            },
-            "tried": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 8192
-            },
-            "reason": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 8192
-            },
-            "handback": {
-              "type": "object",
-              "properties": {
-                "pr_event_seq": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "reason": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 8192
-                }
-              },
-              "required": [
-                "pr_event_seq",
-                "reason"
-              ],
-              "additionalProperties": false
-            },
-            "attempt": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            },
-            "lease_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "租约 id，由中枢在分配任务时生成"
-            }
-          },
-          "required": [
-            "status",
-            "summary",
-            "attempt",
-            "lease_id"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.reported"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "task.report_consumed"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "attempt": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            },
-            "lease_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "租约 id，由中枢在分配任务时生成"
-            },
-            "report_seq": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            }
-          },
-          "required": [
-            "attempt",
-            "lease_id",
-            "report_seq"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.report_consumed"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "task.report_conflict"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "attempt": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            },
-            "lease_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "租约 id，由中枢在分配任务时生成"
-            },
-            "report_seq": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            },
-            "observed": {
-              "type": "string",
-              "enum": [
-                "idle",
-                "busy",
-                "no_progress"
-              ]
-            }
-          },
-          "required": [
-            "attempt",
-            "lease_id",
-            "report_seq",
-            "observed"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.report_conflict"
     },
     {
       "type": "object",
@@ -5379,83 +2994,32 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
           "properties": {
-            "request_id": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            },
-            "approval_fingerprint": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$",
-              "description": "节点上报的授权弹窗 SHA-256，用于恢复时核对原请求"
-            },
             "reason": {
               "type": "string",
               "enum": [
-                "awaiting_approval",
                 "question",
-                "no_progress",
-                "crashed",
-                "workdir_missing",
-                "node_lost",
                 "other",
                 "claim_expired"
               ],
-              "description": "卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他、claim_expired 交付任务的领取到期（只由 task.claim_expired 产生）"
+              "description": "卡住原因：question 提问、other 做不下去、claim_expired 领取到期"
             },
             "message": {
               "type": "string",
               "minLength": 1
             },
-            "tail": {
-              "description": "卡住时终端或输出的末尾若干行",
-              "maxItems": 200,
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "node_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
-            },
             "lease_held": {
-              "default": false,
-              "description": "true：交互式执行器的 worker 还活着，节点继续持有并续约租约（D7a）；false：这一轮执行已结束，租约随之释放",
-              "type": "boolean"
-            },
-            "session": {
-              "description": "执行器的会话 id；带回复重新排队时附到下一次执行（D6）",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            },
-            "prior_reason": {
-              "description": "node_lost 时节点掉线之前的卡住原因，例如 awaiting_approval（仍可 approve / deny）",
-              "type": "string",
-              "enum": [
-                "awaiting_approval",
-                "question",
-                "no_progress",
-                "crashed",
-                "workdir_missing",
-                "node_lost",
-                "other",
-                "claim_expired"
-              ]
+              "description": "只在旧事件里有，一律为 false；现在不再写",
+              "type": "boolean",
+              "const": false
             },
             "basis": {
               "type": "string",
-              "enum": [
-                "reported",
-                "inferred"
-              ]
+              "const": "reported"
             },
             "question": {
               "type": "object",
@@ -5513,12 +3077,6 @@
               "minLength": 1,
               "maxLength": 8192
             },
-            "diff_stat": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 2000,
-              "description": "相对任务基点的 git diff --stat 与未提交改动（最多 2000 字符，超出截断并以 … 结尾）"
-            },
             "provenance": {
               "type": "object",
               "properties": {
@@ -5550,8 +3108,7 @@
           },
           "required": [
             "reason",
-            "message",
-            "lease_held"
+            "message"
           ],
           "additionalProperties": false
         }
@@ -5585,242 +3142,6 @@
         },
         "type": {
           "type": "string",
-          "const": "task.reply_dropped"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "reply_id": {
-              "type": "string",
-              "pattern": "^r-[A-Za-z0-9_.-]{1,64}$",
-              "description": "回复 id，由中枢在收到回复时分配"
-            },
-            "reason": {
-              "type": "string",
-              "const": "round_closed"
-            },
-            "message": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 2000
-            }
-          },
-          "required": [
-            "reply_id",
-            "reason",
-            "message"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.reply_dropped"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "task.out_of_band"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128
-                },
-                "kind": {
-                  "type": "string",
-                  "const": "approval_outside_raindown"
-                },
-                "command": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 16384
-                },
-                "message": {
-                  "type": "string",
-                  "maxLength": 16384
-                }
-              },
-              "required": [
-                "id",
-                "kind",
-                "command"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128
-                },
-                "kind": {
-                  "type": "string",
-                  "const": "session_removed"
-                },
-                "command": {
-                  "type": "string",
-                  "maxLength": 16384
-                },
-                "message": {
-                  "type": "string",
-                  "maxLength": 16384
-                }
-              },
-              "required": [
-                "id",
-                "kind"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128
-                },
-                "kind": {
-                  "type": "string",
-                  "const": "mds_reset"
-                },
-                "files": {
-                  "minItems": 1,
-                  "maxItems": 100,
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 255
-                  },
-                  "description": "被删除的 mds/ 条目名（只有文件名）"
-                },
-                "repeats": {
-                  "description": "各文件在同一基线下被重置的次数（审查第三轮：重复重置只计数）",
-                  "type": "object",
-                  "propertyNames": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 255
-                  },
-                  "additionalProperties": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 9007199254740991
-                  }
-                },
-                "inbox": {
-                  "description": "none：只写任务事件（重复重置的计数）；repeated：写“反复重置”的收件箱条目；缺省写普通的重置条目",
-                  "type": "string",
-                  "enum": [
-                    "none",
-                    "repeated"
-                  ]
-                },
-                "message": {
-                  "type": "string",
-                  "maxLength": 16384
-                }
-              },
-              "required": [
-                "id",
-                "kind",
-                "files"
-              ],
-              "additionalProperties": false
-            }
-          ]
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.out_of_band"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
           "const": "task.unblocked"
         },
         "workspace": {
@@ -5836,7 +3157,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -5846,18 +3167,9 @@
               "type": "string"
             },
             "reply_id": {
-              "description": "因送达这条回复而解除卡住（ack-reply）；没有时为执行器自行恢复",
+              "description": "因这条回复而解除卡住；没有时是持有人自己接着做了",
               "type": "string",
               "pattern": "^r-[A-Za-z0-9_.-]{1,64}$"
-            },
-            "dropped_reply_ids": {
-              "description": "worker 自行恢复时尚未送达、因此被丢弃的回复（供收件箱通知回复者）",
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^r-[A-Za-z0-9_.-]{1,64}$",
-                "description": "回复 id，由中枢在收到回复时分配"
-              }
             },
             "resumed": {
               "description": "交付任务的持有人没等到回答就接着做了：与它这次上报同批写入，不算使用者回答过",
@@ -5897,73 +3209,6 @@
         },
         "type": {
           "type": "string",
-          "const": "task.reply_fetched"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "reply_id": {
-              "type": "string",
-              "pattern": "^r-[A-Za-z0-9_.-]{1,64}$",
-              "description": "回复 id，由中枢在收到回复时分配"
-            },
-            "lease_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "租约 id，由中枢在分配任务时生成"
-            }
-          },
-          "required": [
-            "reply_id",
-            "lease_id"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.reply_fetched"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
           "const": "task.replied"
         },
         "workspace": {
@@ -5979,7 +3224,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -5991,12 +3236,8 @@
             },
             "kind": {
               "type": "string",
-              "enum": [
-                "text",
-                "approve",
-                "deny"
-              ],
-              "description": "text 文字回复；approve 批准；deny 拒绝（可以附带理由）"
+              "const": "text",
+              "description": "文字回复"
             },
             "via": {
               "type": "string",
@@ -6008,15 +3249,16 @@
               "description": "操作发起的渠道"
             },
             "text": {
-              "description": "回复文字或拒绝理由",
               "type": "string",
               "minLength": 1,
-              "maxLength": 16384
+              "maxLength": 16384,
+              "description": "回复文字"
             }
           },
           "required": [
             "reply_id",
-            "kind"
+            "kind",
+            "text"
           ],
           "additionalProperties": false
         }
@@ -6050,73 +3292,6 @@
         },
         "type": {
           "type": "string",
-          "const": "task.requeued_with_reply"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "reply_id": {
-              "type": "string",
-              "pattern": "^r-[A-Za-z0-9_.-]{1,64}$",
-              "description": "回复 id，由中枢在收到回复时分配"
-            },
-            "session": {
-              "description": "上一轮卡住时上报的会话 id，下一次执行据此恢复",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 512
-            }
-          },
-          "required": [
-            "reply_id"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.requeued_with_reply"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
           "const": "task.requeued"
         },
         "workspace": {
@@ -6132,7 +3307,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -6140,18 +3315,10 @@
             "reason": {
               "type": "string",
               "enum": [
-                "lease_expired",
                 "manual",
-                "input",
                 "owner_return"
               ],
-              "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务"
-            },
-            "pr_event_seq": {
-              "description": "reason 为 input 时：恢复所依据的 pr.event",
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
+              "description": "manual：本人重新排队；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务"
             },
             "requested_by": {
               "type": "string",
@@ -6161,10 +3328,6 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 8192
-            },
-            "policy_version": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{12}$"
             },
             "note": {
               "type": "string"
@@ -6252,62 +3415,6 @@
         },
         "type": {
           "type": "string",
-          "const": "task.cancel_requested"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "reason": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.cancel_requested"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
           "const": "task.cancelled"
         },
         "workspace": {
@@ -6323,257 +3430,13 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
           "properties": {
             "reason": {
               "type": "string"
-            },
-            "result": {
-              "description": "取消时已执行的验收命令结果",
-              "type": "object",
-              "properties": {
-                "summary": {
-                  "type": "string",
-                  "minLength": 1,
-                  "description": "结果摘要"
-                },
-                "completed_via": {
-                  "description": "工作目录丢失或崩溃后，中枢依据本任务已存在的 PR 判定完成",
-                  "type": "string",
-                  "const": "existing_pr"
-                },
-                "prs": {
-                  "description": "已存在 PR 判定所依据的 PR",
-                  "minItems": 1,
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "maxLength": 512,
-                    "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
-                    "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
-                  }
-                },
-                "artifacts": {
-                  "default": [],
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "kind": {
-                        "type": "string",
-                        "enum": [
-                          "file",
-                          "pr",
-                          "commit",
-                          "url",
-                          "other"
-                        ]
-                      },
-                      "ref": {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "文件路径、PR 链接、提交 sha 或 URL"
-                      },
-                      "note": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "kind",
-                      "ref"
-                    ],
-                    "additionalProperties": false,
-                    "title": "Task artifact"
-                  }
-                },
-                "verify": {
-                  "default": [],
-                  "description": "每条验收命令的结果",
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "cmd": {
-                        "minItems": 1,
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        },
-                        "description": "执行的 argv"
-                      },
-                      "cwd": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "exit_code": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "minimum": -9007199254740991,
-                            "maximum": 9007199254740991
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "description": "退出码；被信号终止或超时时为 null"
-                      },
-                      "duration_ms": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      "timed_out": {
-                        "default": false,
-                        "type": "boolean"
-                      },
-                      "output_tail": {
-                        "default": [],
-                        "description": "合并 stdout/stderr 后的末尾若干行",
-                        "maxItems": 200,
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    "required": [
-                      "cmd",
-                      "exit_code",
-                      "duration_ms",
-                      "timed_out",
-                      "output_tail"
-                    ],
-                    "additionalProperties": false,
-                    "title": "Verify outcome",
-                    "description": "一条验收命令的执行结果"
-                  }
-                },
-                "executor": {
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9-]{0,63}$",
-                  "description": "执行器类型，例如 fake、codex-orca、claude-sdk、codex-exec"
-                },
-                "node_id": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-                  "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
-                },
-                "reason": {
-                  "description": "失败原因的机器可读码，例如 timeout（超过 timeout_s 被停止）",
-                  "type": "string",
-                  "pattern": "^[a-z][a-z0-9_]*$"
-                },
-                "session": {
-                  "description": "执行器会话 id（例如 Claude Agent SDK 的 session_id），便于事后查看或恢复",
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 512
-                },
-                "cost": {
-                  "type": "object",
-                  "properties": {
-                    "usd": {
-                      "description": "估算费用（美元）；未报告时省略",
-                      "type": "number",
-                      "minimum": 0
-                    },
-                    "turns": {
-                      "description": "模型往返轮数",
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "duration_ms": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "input_tokens": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "output_tokens": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "additionalProperties": false,
-                  "title": "Task cost",
-                  "description": "执行器上报的费用与用量（估算）"
-                },
-                "reported_reason": {
-                  "description": "worker 上报的失败或无需处理原因原文",
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 8192
-                },
-                "dropped": {
-                  "description": "经核实无需处理，不推送通知",
-                  "type": "boolean"
-                },
-                "review": {
-                  "description": "审查任务的结论；只有执行配置是只读审查配置的 claude-sdk 任务会产出",
-                  "type": "object",
-                  "properties": {
-                    "verdict": {
-                      "type": "string",
-                      "enum": [
-                        "approve",
-                        "changes_requested"
-                      ],
-                      "description": "approve 没有阻塞问题；changes_requested 需要修改"
-                    },
-                    "blocking": {
-                      "default": [],
-                      "maxItems": 50,
-                      "type": "array",
-                      "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 2000
-                      }
-                    },
-                    "notes": {
-                      "default": "",
-                      "type": "string",
-                      "maxLength": 16384
-                    },
-                    "reviewed_sha": {
-                      "type": "string",
-                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
-                      "description": "审查时 PR 的 head（执行器记录）"
-                    }
-                  },
-                  "required": [
-                    "verdict",
-                    "blocking",
-                    "notes",
-                    "reviewed_sha"
-                  ],
-                  "additionalProperties": false,
-                  "title": "Review result"
-                }
-              },
-              "required": [
-                "summary",
-                "artifacts",
-                "verify",
-                "executor",
-                "node_id"
-              ],
-              "additionalProperties": false,
-              "title": "Raindown task result"
-            },
-            "node_id": {
-              "description": "由持有租约的节点确认取消时填写",
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
             }
           },
           "additionalProperties": false
@@ -6608,620 +3471,6 @@
         },
         "type": {
           "type": "string",
-          "const": "task.lease_expired"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "lease_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "租约 id，由中枢在分配任务时生成"
-            },
-            "node_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
-            },
-            "expired_at": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-            },
-            "attempt": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
-            }
-          },
-          "required": [
-            "lease_id",
-            "node_id",
-            "expired_at",
-            "attempt"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.lease_expired"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "task.branch_reported"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "branch": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 255,
-              "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]*$",
-              "description": "执行器创建的任务分支，例如 ustclhx/t-1"
-            },
-            "worktree": {
-              "description": "任务 worktree（节点 realpath 后的绝对路径）；push_to / gh_scope 要求命令在其中执行，缺失即不满足",
-              "type": "string",
-              "minLength": 2,
-              "maxLength": 4096,
-              "pattern": "^\\/[^\\0\\n\\r]*$"
-            },
-            "repo_snapshot": {
-              "description": "租约开始、worker 启动前节点对登记仓库的快照；push_to 的默认分支只取这里的值",
-              "type": "object",
-              "properties": {
-                "remote_url": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 2048,
-                  "pattern": "^[\\x21-\\x7e]+$",
-                  "description": "登记仓库 origin 的地址（只接受 github.com）"
-                },
-                "default_branch": {
-                  "description": "登记仓库的默认分支；取不到时省略（push_to 随之不满足）",
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 255,
-                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]*$"
-                }
-              },
-              "required": [
-                "remote_url"
-              ],
-              "additionalProperties": false,
-              "title": "Repo snapshot"
-            }
-          },
-          "required": [
-            "branch"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.branch_reported"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "lease.granted"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "lease_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "租约 id，由中枢在分配任务时生成"
-            },
-            "node_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
-            },
-            "token_sha256": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$",
-              "description": "租约令牌的 SHA-256；令牌明文不入账本"
-            },
-            "ttl_s": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            },
-            "expires_at": {
-              "type": "string",
-              "format": "date-time",
-              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-              "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-            }
-          },
-          "required": [
-            "lease_id",
-            "node_id",
-            "token_sha256",
-            "ttl_s",
-            "expires_at"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "lease.granted"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "node.registered"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "node_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
-            },
-            "hostname": {
-              "type": "string",
-              "minLength": 1
-            },
-            "version": {
-              "type": "string",
-              "minLength": 1
-            },
-            "capabilities": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "maxLength": 512,
-                "pattern": "^[a-z][a-z0-9_-]*(:.+)?$",
-                "description": "节点能力，例如 browser、executor:fake、repo:/path/to/repo"
-              }
-            },
-            "executors": {
-              "default": [],
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "type": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9-]{0,63}$",
-                    "description": "执行器类型，例如 fake、codex-orca、claude-sdk、codex-exec"
-                  },
-                  "mode": {
-                    "description": "交互式（如 codex-orca）或无头（如 claude-sdk）；由变更 ② 使用",
-                    "type": "string",
-                    "enum": [
-                      "interactive",
-                      "headless"
-                    ]
-                  },
-                  "adapter_capabilities": {
-                    "default": {
-                      "approval_requests": "none",
-                      "inject_while_running": false,
-                      "resume_session": false,
-                      "raindown_mcp": false,
-                      "out_of_band_detection": false
-                    },
-                    "type": "object",
-                    "properties": {
-                      "approval_requests": {
-                        "type": "string",
-                        "enum": [
-                          "structured",
-                          "inferred",
-                          "none"
-                        ]
-                      },
-                      "inject_while_running": {
-                        "type": "boolean"
-                      },
-                      "resume_session": {
-                        "type": "boolean",
-                        "description": "进程结束后仍能继续同一个 harness 会话"
-                      },
-                      "raindown_mcp": {
-                        "type": "boolean"
-                      },
-                      "out_of_band_detection": {
-                        "type": "boolean"
-                      },
-                      "credential_isolation": {
-                        "description": "凭证隔离的施加层声明；旧节点不上报时视为未知（按 none 处理）",
-                        "type": "object",
-                        "properties": {
-                          "layers": {
-                            "type": "object",
-                            "propertyNames": {
-                              "type": "string",
-                              "pattern": "^[a-z][a-z0-9-]{0,63}$"
-                            },
-                            "additionalProperties": {
-                              "anyOf": [
-                                {
-                                  "type": "string",
-                                  "enum": [
-                                    "seatbelt",
-                                    "native",
-                                    "separate_user",
-                                    "none"
-                                  ]
-                                },
-                                {
-                                  "type": "string",
-                                  "pattern": "^[a-z][a-z0-9_-]{0,63}$"
-                                }
-                              ]
-                            },
-                            "description": "按执行配置沙箱设置声明的施加层（已知取值：seatbelt、native、separate_user、none；不认识的取值按 none）；已知设置：danger-full-access、workspace-write、read-only、bash-sandbox-off、bash-sandbox-on。未列出的设置视为 none"
-                          },
-                          "enforced": {
-                            "type": "boolean",
-                            "description": "适配器当前是否真正施加上述隔离。false 表示只是声明将要支持的施加层，尚未施加，不能显示为已隔离；自检结果另行上报"
-                          }
-                        },
-                        "required": [
-                          "layers",
-                          "enforced"
-                        ],
-                        "additionalProperties": false,
-                        "title": "Credential isolation"
-                      }
-                    },
-                    "required": [
-                      "approval_requests",
-                      "inject_while_running",
-                      "resume_session",
-                      "raindown_mcp",
-                      "out_of_band_detection"
-                    ],
-                    "additionalProperties": false,
-                    "title": "Adapter capabilities"
-                  },
-                  "task_inputs": {
-                    "description": "执行器会把派工的 inputs 放进输入并由节点确认（PR 直通，harness-neutral 8.4）；旧节点没有该字段时中枢不随派工下发输入",
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "type",
-                  "adapter_capabilities"
-                ],
-                "additionalProperties": false,
-                "title": "Executor info"
-              }
-            },
-            "concurrency": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
-            },
-            "isolation_probe": {
-              "type": "object",
-              "properties": {
-                "ran_at": {
-                  "type": "string",
-                  "format": "date-time",
-                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-                  "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-                },
-                "macos_version": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "maxLength": 64
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ],
-                  "description": "运行时的 macOS 版本"
-                },
-                "runs": {
-                  "maxItems": 64,
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "executor": {
-                        "type": "string",
-                        "pattern": "^[a-z][a-z0-9-]{0,63}$",
-                        "description": "执行器类型，例如 fake、codex-orca、claude-sdk、codex-exec"
-                      },
-                      "setting": {
-                        "type": "string",
-                        "pattern": "^[a-z][a-z0-9-]{0,63}$",
-                        "description": "执行配置的沙箱设置"
-                      },
-                      "declared_layer": {
-                        "type": "string",
-                        "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-                        "description": "适配器为该沙箱设置声明的施加层"
-                      },
-                      "applied_layer": {
-                        "type": "string",
-                        "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-                        "description": "探针实际运行时所用的施加层；适配器尚未施加时为 none"
-                      },
-                      "passed": {
-                        "type": "boolean",
-                        "description": "受保护项全部被拒绝、允许项全部可用（跳过与未验证不计入），且至少一个受保护项确实被拒绝"
-                      },
-                      "network": {
-                        "description": "native（Codex permissions profile）下是否以打开网络的 profile 运行（执行配置打开 sandbox_workspace_write.network_access）；缺省 false",
-                        "type": "boolean"
-                      },
-                      "items": {
-                        "maxItems": 64,
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "item": {
-                              "type": "string",
-                              "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
-                              "description": "探针项标识，例如 read.hub_token"
-                            },
-                            "target": {
-                              "description": "尝试访问的路径、套接字或 host:port；不含任何文件内容",
-                              "type": "string",
-                              "maxLength": 1024
-                            },
-                            "expected": {
-                              "type": "string",
-                              "enum": [
-                                "deny",
-                                "allow"
-                              ]
-                            },
-                            "actual": {
-                              "type": "string",
-                              "enum": [
-                                "deny",
-                                "allow",
-                                "skipped",
-                                "unverified",
-                                "error"
-                              ]
-                            },
-                            "ok": {
-                              "description": "实际是否符合预期；skipped / unverified 为 null（既不算通过也不算失败）",
-                              "type": [
-                                "boolean",
-                                "null"
-                              ]
-                            },
-                            "detail": {
-                              "description": "说明：错误码（如 EACCES）、跳过或未验证的原因",
-                              "type": "string",
-                              "maxLength": 500
-                            }
-                          },
-                          "required": [
-                            "item",
-                            "expected",
-                            "actual",
-                            "ok"
-                          ],
-                          "additionalProperties": false,
-                          "title": "Isolation probe item"
-                        }
-                      },
-                      "error": {
-                        "description": "探针无法运行的原因（例如隔离清单计算失败）；此时 passed 为 false",
-                        "type": "object",
-                        "properties": {
-                          "code": {
-                            "type": "string",
-                            "maxLength": 64
-                          },
-                          "message": {
-                            "type": "string",
-                            "maxLength": 1000
-                          }
-                        },
-                        "required": [
-                          "code",
-                          "message"
-                        ],
-                        "additionalProperties": false
-                      }
-                    },
-                    "required": [
-                      "executor",
-                      "setting",
-                      "declared_layer",
-                      "applied_layer",
-                      "passed",
-                      "items"
-                    ],
-                    "additionalProperties": false,
-                    "title": "Isolation probe run"
-                  }
-                }
-              },
-              "required": [
-                "ran_at",
-                "macos_version",
-                "runs"
-              ],
-              "additionalProperties": false,
-              "title": "Isolation probe report"
-            }
-          },
-          "required": [
-            "node_id",
-            "hostname",
-            "version",
-            "capabilities",
-            "executors",
-            "concurrency"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "node.registered"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
           "const": "hub.started"
         },
         "workspace": {
@@ -7237,7 +3486,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -7247,10 +3496,12 @@
               "minLength": 1
             },
             "policy_version": {
+              "description": "只在旧事件里有，现在不再写",
               "type": "string",
               "pattern": "^[0-9a-f]{12}$"
             },
             "policy_rules": {
+              "description": "只在旧事件里有，现在不再写",
               "type": "array",
               "items": {
                 "type": "string",
@@ -7326,7 +3577,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -7338,14 +3589,14 @@
               "description": "墙钟比单调时钟多走的毫秒数"
             },
             "extended_leases": {
+              "description": "只在旧事件里有，现在不再写",
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991
             }
           },
           "required": [
-            "slept_ms",
-            "extended_leases"
+            "slept_ms"
           ],
           "additionalProperties": false
         }
@@ -7392,7 +3643,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -7472,7 +3723,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -7537,7 +3788,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -7560,14 +3811,9 @@
               "type": "string",
               "enum": [
                 "task",
-                "task_retry",
-                "out_of_band",
-                "reply_delivery",
                 "proposal",
-                "policy",
-                "digest",
-                "pr_comment",
                 "isolation",
+                "digest",
                 "pick",
                 "suggestion",
                 "automation",
@@ -7604,8 +3850,6 @@
               "items": {
                 "type": "string",
                 "enum": [
-                  "approve",
-                  "deny",
                   "reply"
                 ],
                 "description": "条目上可用的操作"
@@ -7717,7 +3961,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -7750,8 +3994,6 @@
               "items": {
                 "type": "string",
                 "enum": [
-                  "approve",
-                  "deny",
                   "reply"
                 ],
                 "description": "条目上可用的操作"
@@ -7820,7 +4062,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -7834,7 +4076,6 @@
               "type": "string",
               "enum": [
                 "task_running",
-                "handled_externally",
                 "task_queued",
                 "task_done",
                 "task_failed",
@@ -7927,7 +4168,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -8028,7 +4269,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -8109,7 +4350,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -8169,509 +4410,6 @@
         },
         "type": {
           "type": "string",
-          "const": "pr.subscribed"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "pr": {
-              "type": "string",
-              "maxLength": 512,
-              "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
-              "description": "规范化的 PR 链接"
-            },
-            "role": {
-              "type": "string",
-              "enum": [
-                "author",
-                "reviewer"
-              ],
-              "description": "author：任务分支开出的 PR；reviewer：审查任务审查的 PR"
-            }
-          },
-          "required": [
-            "pr",
-            "role"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "pr.subscribed"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "pr.unsubscribed"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "pr": {
-              "type": "string",
-              "maxLength": 512,
-              "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
-              "description": "PR 链接，例如 https://github.com/owner/repo/pull/12"
-            },
-            "reason": {
-              "type": "string",
-              "enum": [
-                "user",
-                "pr_closed",
-                "not_task_branch",
-                "repo_not_registered"
-              ],
-              "description": "user 用户取消；pr_closed PR 关闭或合并已满保留期；not_task_branch PR 不是由任务分支开出；repo_not_registered PR 不在 workspace 登记的仓库"
-            }
-          },
-          "required": [
-            "pr",
-            "reason"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "pr.unsubscribed"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "task.input_added"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "source": {
-              "type": "string",
-              "const": "pr"
-            },
-            "pr_event_seq": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991,
-              "description": "对应的 pr.event 的 seq"
-            }
-          },
-          "required": [
-            "source",
-            "pr_event_seq"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.input_added"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "task.input_delivered"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "input_seqs": {
-              "minItems": 1,
-              "maxItems": 200,
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991
-              }
-            },
-            "lease_id": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-              "description": "租约 id，由中枢在分配任务时生成"
-            },
-            "via": {
-              "description": "running 送进运行中的 worker；dispatch 随派工输入交给执行器（节点确认后才记为送达）",
-              "type": "string",
-              "enum": [
-                "running",
-                "dispatch"
-              ]
-            }
-          },
-          "required": [
-            "input_seqs",
-            "lease_id"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "task_id",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "task.input_delivered"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "pr.dispatched"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "pr_event_seq": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            }
-          },
-          "required": [
-            "pr_event_seq"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "pr.dispatched"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
-          "const": "pr.event"
-        },
-        "workspace": {
-          "type": "string",
-          "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
-          "description": "workspace 标识，形如 ws/<id>"
-        },
-        "task_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "任务 id，由中枢在创建时分配"
-        },
-        "actor": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "pr": {
-              "type": "string",
-              "maxLength": 512,
-              "pattern": "^https:\\/\\/[A-Za-z0-9.-]+(?::\\d+)?\\/[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+\\/pull\\/[1-9]\\d*$",
-              "description": "规范化的 PR 链接（来自订阅，不来自评论内容）"
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "check_run",
-                "review",
-                "issue_comment",
-                "review_comment"
-              ]
-            },
-            "actor": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 64,
-              "description": "GitHub 用户名或检查所属 App 的 slug"
-            },
-            "actor_id": {
-              "description": "GitHub 账号的数字 id（名单按 id 比较）",
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            },
-            "actor_kind": {
-              "type": "string",
-              "enum": [
-                "human",
-                "bot",
-                "agent"
-              ],
-              "description": "bot：GitHub App、[bot] 账号或 CI 检查；agent：配置的 worker 身份（永不 allowed）"
-            },
-            "allowed": {
-              "type": "boolean",
-              "description": "中枢计算：只有名单内人类账号的 PR 评论或代码行评论、未编辑、且中枢 gh 登录不与名单共享时为 true"
-            },
-            "not_allowed": {
-              "type": "string",
-              "enum": [
-                "not_listed",
-                "bot",
-                "agent",
-                "kind",
-                "edited",
-                "shared_identity"
-              ],
-              "description": "not_listed 不在允许名单；bot 机器人或 CI；agent worker 身份；kind 审查正文或检查结论只作上下文；edited 编辑过的评论；shared_identity 中枢 gh 登录与名单内用户相同或无法确认（worker 可能以该身份发言）"
-            },
-            "pr_state": {
-              "description": "读取时 PR 的状态",
-              "type": "string",
-              "enum": [
-                "open",
-                "closed",
-                "merged"
-              ]
-            },
-            "state": {
-              "description": "审查结论（approved / changes_requested / commented）或检查结论",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 64,
-              "pattern": "^[a-z_]+$"
-            },
-            "text": {
-              "type": "string",
-              "maxLength": 8192,
-              "description": "内容（疑似密钥已遮蔽、超长截断）"
-            },
-            "chars": {
-              "description": "截断前的字符数；只在截断时出现（完整内容见 url）",
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "url": {
-              "type": "string",
-              "maxLength": 2048,
-              "pattern": "^https:\\/\\/github\\.com\\/[\\x21-\\x7e]*$",
-              "description": "该条内容在 GitHub 上的链接（截断时的读取指针）"
-            },
-            "cursor": {
-              "type": "string",
-              "maxLength": 128,
-              "pattern": "^\\d{4}-\\d{2}-\\d{2}T[0-9:.]+Z\\|\\d{1,20}$"
-            }
-          },
-          "required": [
-            "pr",
-            "kind",
-            "actor",
-            "actor_kind",
-            "allowed",
-            "text",
-            "url",
-            "cursor"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "seq",
-        "ts",
-        "type",
-        "workspace",
-        "actor",
-        "payload"
-      ],
-      "additionalProperties": false,
-      "title": "pr.event"
-    },
-    {
-      "type": "object",
-      "properties": {
-        "seq": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "description": "账本序号，单调递增"
-        },
-        "ts": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
-          "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
-        },
-        "type": {
-          "type": "string",
           "const": "observation.crossed"
         },
         "workspace": {
@@ -8682,7 +4420,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -8870,7 +4608,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -9042,7 +4780,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -9113,7 +4851,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "oneOf": [
@@ -9689,7 +5427,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "oneOf": [
@@ -10076,7 +5814,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -10204,7 +5942,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -10265,7 +6003,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -10322,7 +6060,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -10878,11 +6616,13 @@
               "type": "object",
               "properties": {
                 "policy": {
+                  "description": "策略自动放行的记录；只有旧日报才有",
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
                 },
                 "retries": {
+                  "description": "重新派工的任务；只有旧日报才有",
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991
@@ -10910,8 +6650,6 @@
                 }
               },
               "required": [
-                "policy",
-                "retries",
                 "quiet_blocked",
                 "quiet_pickups",
                 "decide_items"
@@ -11778,7 +7516,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "oneOf": [
@@ -11885,7 +7623,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "oneOf": [
@@ -12055,7 +7793,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -12346,7 +8084,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -12474,7 +8212,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -12619,14 +8357,14 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
           "properties": {
             "reader": {
               "type": "string",
-              "description": "谁搜的：role:<角色标识>，或派工会话的 task:<任务编号>"
+              "description": "谁搜的：role:<角色标识>"
             },
             "workspace": {
               "type": "string",
@@ -12693,7 +8431,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -12787,7 +8525,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -12858,7 +8596,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "type": "object",
@@ -12928,7 +8666,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "oneOf": [
@@ -13020,7 +8758,7 @@
         "actor": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "payload": {
           "oneOf": [

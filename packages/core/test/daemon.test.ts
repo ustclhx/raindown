@@ -77,20 +77,18 @@ const installedReport = (removedLegacyLabels: string[] = []): Result<DaemonInsta
 afterEach(() => rm(root, { recursive: true, force: true }))
 
 describe('plist', () => {
-  test('两个服务的 plist 快照包含启动、重启、环境和日志设置', () => {
-    for (const service of ['hub', 'node']) {
-      expect(
-        generatePlist({
-          label: `dev.raindown.${service}`,
-          bunPath: '/opt/bun',
-          cliPath: '/src/main.ts',
-          command: [service, 'start'],
-          home: '/raindown',
-          logPath: `/raindown/state/logs/${service}.log`,
-          path: '/opt:/usr/bin',
-        }),
-      ).toMatchSnapshot(service)
-    }
+  test('中枢的 plist 快照包含启动、重启、环境和日志设置', () => {
+    expect(
+      generatePlist({
+        label: 'dev.raindown.hub',
+        bunPath: '/opt/bun',
+        cliPath: '/src/main.ts',
+        command: ['hub', 'start'],
+        home: '/raindown',
+        logPath: '/raindown/state/logs/hub.log',
+        path: '/opt:/usr/bin',
+      }),
+    ).toMatchSnapshot('hub')
   })
 
   test('XML 特殊字符在所有字符串中转义，路径解析仅解码一次', () => {
@@ -147,7 +145,7 @@ describe('launchd 托管', () => {
       await writeFile(join(directory, `${label}.plist`), 'legacy')
     const result = await installDaemons(options)
     expect(result).toEqual(installedReport([...LEGACY_DAEMON_LABELS]))
-    expect(calls.slice(0, 2)).toEqual(
+    expect(calls.slice(0, LEGACY_DAEMON_LABELS.length)).toEqual(
       LEGACY_DAEMON_LABELS.map((label) => ['bootout', `gui/123/${label}`]),
     )
     for (const label of LEGACY_DAEMON_LABELS)
@@ -179,7 +177,7 @@ describe('launchd 托管', () => {
       },
     })
     expect(result).toEqual(installedReport(['dev.flow.hub']))
-    expect(calls.slice(0, 2)).toEqual(
+    expect(calls.slice(0, LEGACY_DAEMON_LABELS.length)).toEqual(
       LEGACY_DAEMON_LABELS.map((label) => ['bootout', `gui/123/${label}`]),
     )
     for (const label of LEGACY_DAEMON_LABELS)
@@ -219,7 +217,7 @@ describe('launchd 托管', () => {
         },
       })
       expect(result).toMatchObject({ ok: false, error: { code: 'launchctl_failed' } })
-      expect(calls).toHaveLength(command === 'bootout' ? 1 : 4)
+      expect(calls).toHaveLength(command === 'bootout' ? 1 : LEGACY_DAEMON_LABELS.length + 2)
       // 只有安装前那一次。
       expect(healthCalls).toBe(1)
     })
@@ -360,13 +358,12 @@ describe('launchd 托管', () => {
       expect((await installDaemons({ ...options, home: other })).ok).toBe(true)
       expect(checkDaemonPlists(options.launchAgentsDir as string).map((c) => c.home)).toEqual([
         other,
-        other,
       ])
     })
 
     test('启动项读不懂：看不出指向哪里，也不覆盖', async () => {
       await mkdir(options.launchAgentsDir as string)
-      await writeFile(join(options.launchAgentsDir as string, 'dev.raindown.node.plist'), 'broken')
+      await writeFile(join(options.launchAgentsDir as string, 'dev.raindown.hub.plist'), 'broken')
       expect(await refused('daemon_home_mismatch')).toContain('看不出来')
     })
 
@@ -384,10 +381,12 @@ describe('launchd 托管', () => {
 
     test('常驻服务自己在运行：照常重装', async () => {
       expect((await installDaemons(options)).ok).toBe(true)
-      // 模拟的系统命令报告进程号 749；只有新服务在跑，改名前的旧服务不在。
+      // 模拟的系统命令报告进程号 749；只有中枢在跑，以前的旧服务不在。
       await writeFile(raindownPaths(options.home).hubPid, '{"pid":749,"token":"x"}')
       const launchctl = async (args: string[]) =>
-        args[1]?.includes('dev.flow') ? missing : { ...success, stdout: printed }
+        args[1]?.includes('dev.flow') || args[1]?.endsWith('.node')
+          ? missing
+          : { ...success, stdout: printed }
       expect(await installDaemons({ ...options, launchctl })).toEqual(installedReport())
       await refused('hub_already_running', { launchctl, servingPid: async () => ok(750) })
       await refused('hub_already_running', {
@@ -444,7 +443,7 @@ describe('launchd 托管', () => {
     expect(failed.error.message).not.toContain('安装已完成')
   })
 
-  test('卸载两个服务并移除 plist，可重复执行，state 文件内容不变', async () => {
+  test('卸载服务并移除 plist，可重复执行，state 文件内容不变', async () => {
     await installDaemons(options)
     const paths = raindownPaths(options.home)
     await writeFile(paths.ledgerDb, 'ledger remains')
@@ -462,7 +461,7 @@ describe('launchd 托管', () => {
     expect((await uninstallDaemons(options)).ok).toBe(true)
   })
 
-  test('卸载失败保留对应 plist，仍尝试停止另一服务', async () => {
+  test('卸载失败保留对应 plist，仍尝试停止其余服务', async () => {
     await installDaemons(options)
     calls = []
     const result = await uninstallDaemons({
@@ -478,7 +477,6 @@ describe('launchd 托管', () => {
     expect(calls).toHaveLength(4)
     expect(checkDaemonPlists(options.launchAgentsDir as string).map((c) => c.installed)).toEqual([
       true,
-      false,
     ])
   })
 
@@ -539,10 +537,7 @@ describe('launchd 托管', () => {
     })
     if (result.ok) throw new Error('应该失败')
     expect(result.error.details).toMatchObject({
-      services: [
-        { loaded: false, bunExists: false, cliExists: false },
-        { loaded: false, bunExists: false, cliExists: false },
-      ],
+      services: [{ loaded: false, bunExists: false, cliExists: false }],
     })
   })
 })

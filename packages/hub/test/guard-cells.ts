@@ -66,11 +66,9 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   },
   'inbox-list': async () => ({ path: '/v1/inbox' }),
   'inbox-act': async () => post('/v1/inbox/i-none/act', { action: 'dismiss' }),
-  'policy-check': async () => post('/v1/policy/check'),
   health: async () => ({ path: '/v1/health' }),
   'hub-status': async () => ({ path: '/v1/hub/status' }),
   'hub-rebuild': async () => post('/v1/hub/rebuild'),
-  'hub-tokens-issue': async () => post('/v1/hub/tokens'),
   'hub-tokens-list': async () => ({ path: '/v1/hub/tokens' }),
   'hub-tokens-revoke': async () => post('/v1/hub/tokens/tok_ffffffffffff/revoke'),
   'workspaces-create': async (_h, caller) =>
@@ -108,7 +106,6 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'ui-login-code': async () => post('/v1/ui/login-code'),
   'telegram-link-code': async () => post('/v1/telegram/link-code'),
   'telegram-unlink': async () => post('/v1/telegram/unlink'),
-  'tasks-create': async () => post('/v1/tasks'),
   'delivery-tasks-create': async () =>
     post('/v1/delivery-tasks', { goal: '整理周报', workspace: 'ws/demo' }),
   'tasks-list': async () => ({ path: '/v1/tasks' }),
@@ -116,7 +113,6 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'events-get': async (_h, _c, s) => ({ path: `/v1/events/${s.visibleSeq}` }),
   'kb-search': async () => post('/v1/kb/search', { query: '周报' }),
   'kb-get': async () => post('/v1/kb/get', { id: 'internal/none' }),
-  'kb-query': async () => post('/v1/kb/query', { filters: [] }),
   'kb-research-write': async () =>
     post('/v1/kb/research', {
       workspace: 'ws/demo',
@@ -126,7 +122,6 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
       sources: ['https://example.com/guard'],
     }),
   'tasks-cancel': async (h) => post(`/v1/tasks/${await h.newDelivery()}/cancel`),
-  'tasks-unsubscribe': async (_h, _c, s) => post(`/v1/tasks/${s.visible}/unsubscribe`),
   'tasks-retry': async (h) => {
     const id = await h.newDelivery()
     const claim = await h.claim(id)
@@ -155,7 +150,6 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
     const { events } = (await h.user(`/v1/tasks/${id}`)).body.data
     return post(`/v1/tasks/${id}/reply`, {
       block_seq: askedSeq(events),
-      kind: 'text',
       text: '用 A',
     })
   },
@@ -181,20 +175,6 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
     return post(`/v1/tasks/${s.id}/return`, { submission_id: s.submission, reason: '再改改' })
   },
   events: async () => ({ path: '/v1/events?after=0' }),
-  'nodes-register': async () =>
-    post('/v1/nodes', {
-      node_id: 'n-guard',
-      hostname: 'h',
-      version: '0',
-      capabilities: ['executor:none'],
-    }),
-  'nodes-list': async () => ({ path: '/v1/nodes' }),
-  'nodes-isolation-notice': async () => post('/v1/nodes/n-guard/isolation-notices'),
-  'leases-acquire': async () =>
-    post('/v1/leases', { node_id: 'n-guard', capabilities: ['executor:none'], wait_s: 0 }),
-  'leases-renew': async () => post('/v1/leases/l-none/renew'),
-  'leases-complete': async () => post('/v1/leases/l-none/complete'),
-  'leases-ack-reply': async () => post('/v1/leases/l-none/ack-reply'),
   mcp: async () => ({
     ...post('/v1/mcp', { jsonrpc: '2.0', id: MCP_LIST_ID, method: 'tools/list' }),
     headers: MCP_ACCEPT,

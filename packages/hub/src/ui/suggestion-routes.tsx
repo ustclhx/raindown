@@ -617,7 +617,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
           sign_off: !cand.owner_sign_off
             ? signOffText(
                 signOffReason(
-                  { kind: 'delivery', owner_sign_off: false },
+                  { owner_sign_off: false },
                   valid.find((v) => v.name === cand?.deliverable.name),
                 ),
               )

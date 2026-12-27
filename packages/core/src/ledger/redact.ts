@@ -4,10 +4,10 @@ import { fail, type Result } from '../result.ts'
 /**
  * 写入账本前的轻量脱敏与限长（PR #16 审查第 7 条、复核第 1、3 条）。
  *
- * 末尾输出（`task.blocked` 的 tail）来自 worker 的终端，可能夹带令牌或密钥。M0 的
+ * 提问、说明与回复是自由文本，可能夹带令牌或密钥。M0 的
  * `scanForSecrets` 依赖外部 gitleaks 进程且是异步的，不适合放在中枢同步的写事务里，
  * 所以这里用一组常见模式（参照 gitleaks 默认规则中最常见的几类）做替换：
- * 命中的部分换成 `[REDACTED:<规则>]`，其余文本保留，便于人判断 worker 卡在哪里。
+ * 命中的部分换成 `[REDACTED:<规则>]`，其余文本保留。
  * 这是尽力而为的兜底，不是完整的密钥扫描。
  *
  * **性能约束**：这些正则在中枢的同步写事务里执行，必须对任意输入都是近似线性的：
@@ -67,10 +67,8 @@ const RULES: readonly Rule[] = [
   },
   { id: 'google-api-key', confidence: 'low', re: /\bAIza[0-9A-Za-z_-]{35}/g },
   { id: 'npm-token', confidence: 'high', re: /\bnpm_[A-Za-z0-9]{30,255}/g },
-  // `raindown hub token issue` 签发的绑定 token（明文只输出一次，登记表只存摘要等不含明文的记录，无法入名单）。
+  // 以前签发给执行节点的绑定令牌：已经不再签发，也不能用，旧文字里可能还有。
   { id: 'raindown-hub-token', confidence: 'high', re: /\bfht_[A-Za-z0-9_-]{43}/g },
-  // 与 worker 当前派工绑定的受限凭证。
-  { id: 'raindown-lease-token', confidence: 'high', re: /\bfls_[A-Za-z0-9_-]{43}/g },
   // 角色凭据（add-role-claims D3）：明文只在签发时返回一次，另存在本机凭据文件里。
   { id: 'raindown-role-credential', confidence: 'high', re: /\bfhr_[A-Za-z0-9_-]{43}/g },
   // 数据源的接入密钥（add-observations-and-triage D4）：明文只在签发时返回一次，另存在本机凭据文件里。
@@ -195,11 +193,11 @@ function redactKeyBodies(text: string): string {
 }
 
 /**
- * 已知密钥值的脱敏名单（secret-hygiene "已知密钥值的脱敏"、design D7）。
+ * 已知密钥值的脱敏名单（secret-hygiene "已知密钥值写出前遮掉"、design D7）。
  *
  * 名单只在中枢进程内存中：中枢启动后注册自己的替换函数，停止时注销。`redactSecrets`
  * 先套用全部已注册的名单（值 → `[secret:<路径>]`），再跑下面的正则兜底，保证名单优先：
- * 正则只替换一部分时，密钥剩余部分可能就认不出来了。节点进程不持有密钥，不注册任何名单。
+ * 正则只替换一部分时，密钥剩余部分可能就认不出来了。
  */
 const knownSecretRedactors = new Set<(text: string) => string>()
 
@@ -252,13 +250,7 @@ export function redactSecrets(text: string): string {
 const SECRET_LABEL_RE = /\[secret:[A-Za-z0-9_./-]{1,256}\]/g
 const PLACEHOLDER_RE = /\uE000(\d{1,6})\uE001/g
 
-/** 末尾输出的单行长度上限（字符），协议 schema 也按它拒绝超长行。 */
-export const TAIL_LINE_MAX = 2000
-/** 末尾输出的总量上限（UTF-8 字节）。 */
-export const TAIL_TOTAL_MAX_BYTES = 16 * 1024
-/** 卡住说明入账时的长度上限（字符）。 */
-export const BLOCKED_MESSAGE_MAX = 2000
-/** 协议中卡住说明的长度上限（字符）：超过时请求直接被拒绝。 */
+/** 协议中提问、说明这类文字的长度上限（字符）：超过时请求直接被拒绝。 */
 export const PROTOCOL_MESSAGE_MAX = 8192
 
 /** 截断到 max 个字符，超出时以 `…` 结尾（结果最多 max 个字符）。 */
@@ -283,50 +275,6 @@ export const shownLine = (
 ): string =>
   // 合行前后各遮一次：私钥块要靠换行认，跨行的值要合行后才认得出。
   clipText(hide(hide(sanitizeExternal(text)).replace(/\s+/g, ' ').trim()), max)
-
-/** 只截断不脱敏：节点上报前用，保证不超过协议上限。 */
-export function clipTail(lines: readonly string[]): string[] {
-  const kept: string[] = []
-  let bytes = 0
-  for (let i = lines.length - 1; i >= 0 && kept.length < 200; i--) {
-    const line = clipText(lines[i] ?? '', TAIL_LINE_MAX)
-    const size = Buffer.byteLength(line, 'utf8') + 1
-    if (bytes + size > TAIL_TOTAL_MAX_BYTES) break
-    bytes += size
-    kept.push(line)
-  }
-  return kept.reverse()
-}
-
-/**
- * 末尾输出入账前的处理：逐行脱敏后截断（单行 2000 字符、从末尾往前保留不超过 16KB、最多 200 行），
- * 再把保留下来的部分整体脱敏一次（跨行的私钥块也能识别）。
- */
-export function sanitizeTail(lines: readonly string[]): string[] {
-  // 先逐行遮蔽再截断：截断可能把一个密钥切成两半，剩下的前缀就认不出来了。
-  const kept = clipTail(lines.slice(-200).map((l) => redactThenClip(l, TAIL_LINE_MAX)))
-  if (kept.length === 0) return []
-  return redactSecrets(kept.join('\n'))
-    .split('\n')
-    .map((l) => clipText(l, TAIL_LINE_MAX))
-}
-
-/**
- * 逐行脱敏并截断（每行 2000 字符）后再整体脱敏一次，返回脱敏后的行。节点先对完整的输出缓冲调用它，
- * 再截取末尾若干行，避免截取窗口切断私钥块（第三轮复核第 1 条）。
- */
-export function redactLines(lines: readonly string[]): string[] {
-  if (lines.length === 0) return []
-  return redactSecrets(lines.map((l) => redactThenClip(l, TAIL_LINE_MAX)).join('\n')).split('\n')
-}
-
-/** 卡住说明入账前的处理。 */
-export function sanitizeMessage(message: string): string {
-  return redactThenClip(message, BLOCKED_MESSAGE_MAX)
-}
-
-/** 账本中每条活动文本的长度上限（字符）。 */
-export const ACTIVITY_TEXT_MAX = 4096
 
 /** 任意文本入账前的处理：脱敏后不超过 max。 */
 export function sanitizeText(text: string, max: number): string {

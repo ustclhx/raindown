@@ -4,7 +4,6 @@ import {
   type InboxLevel,
   type InboxSource,
   REPORT_KNOWLEDGE_PATROL_TEXT,
-  RETRYABLE_BLOCKED_REASONS,
 } from '@raindown/core'
 import {
   Alert,
@@ -26,7 +25,6 @@ import {
   TextLink,
 } from '@raindown/ui'
 import { type FC, Fragment, type ReactNode } from 'react'
-import { ApprovalForm } from './approval-form.tsx'
 import { KB_PATROL, REASON_LABEL, Time } from './page.tsx'
 import { SitePage } from './shell.tsx'
 
@@ -36,19 +34,14 @@ import { SitePage } from './shell.tsx'
  * 每个操作都是普通表单，没有脚本也能用；`app.js` 接过去原地提交并局部刷新，靠 `data-*` 找元素。
  */
 
-/** 页面上的一个条目：正文与输出片段已在路由中脱敏。 */
+/** 页面上的一个条目：正文已在路由中脱敏。 */
 export interface UiItem {
   /** 来自哪个项目（名称）；不属于某个项目的为 null。 */
   project: string | null
   external?: boolean
-  canRetry?: boolean
   item: InboxItemView
   title: string
   body: string
-  /** 任务最近的输出（末尾若干字符）；非任务条目或没有输出时为 null。 */
-  snippet: string | null
-  /** 已提交、等待送达执行器的回复；有值时条目放进"已提交"一栏。 */
-  pending: { kind: string } | null
   /** 上报的推荐选项标签；回复仍使用原标签。 */
   recommended?: string
   /** 没人来领条目：任务编号、指给的角色，以及角色此刻还在不在（不在时角色页打不开）。 */
@@ -57,7 +50,6 @@ export interface UiItem {
 
 export interface BoardModel {
   levels: Record<InboxLevel, UiItem[]>
-  waiting: UiItem[]
   now: number
   /** 没有脚本时，上一次操作没成：哪一条、为什么，没发出去的回复填回去。 */
   failed?: { id: string; message: string; text?: string }
@@ -69,29 +61,16 @@ const LEVEL_TITLE: Record<InboxLevel, string> = {
   digest: '只是告诉你',
 }
 
-const WAITING_TITLE = '已提交'
-
 /** 来源的叫法：按收件箱来源逐个写全，新加来源漏写这里就编译不过。 */
 const SOURCE_LABEL: Record<InboxSource, string> = {
   task: '任务',
-  task_retry: '任务重试',
-  out_of_band: '外部改动',
-  reply_delivery: '回复送达',
   proposal: '修改提案',
-  policy: '自动放行记录',
   digest: '日报',
-  pr_comment: '合并请求评论',
   isolation: '安全限制',
   pick: '没人来领',
   suggestion: '建议',
   automation: '自动化规则',
   outcome: '成效',
-}
-
-const PENDING_LABEL: Record<string, string> = {
-  approve: '已批准',
-  deny: '已驳回',
-  text: '已回复',
 }
 
 /** 卡片上的标签：任务来的按原因，其余按来源。 */
@@ -172,7 +151,7 @@ function linkInBody(item: InboxItemView, body: string): { body: string; go: Go }
 }
 
 /** 要到别的页面处理或看后续的。 */
-function goOf({ item, external, canRetry, pick }: UiItem): Go | null {
+function goOf({ item, external, pick }: UiItem): Go | null {
   if (item.source === 'suggestion' && item.source_ref)
     return {
       href: `/ui/suggestions/${encodeURIComponent(item.source_ref)}`,
@@ -192,19 +171,7 @@ function goOf({ item, external, canRetry, pick }: UiItem): Go | null {
     }
   if (item.source === 'task' && item.reason === 'claim_expired')
     return { href: taskHref(item.task_id, '#handoff'), label: '去任务页换手' }
-  const mark = { 'data-task-link': true }
-  if (
-    item.source === 'task_retry' ||
-    item.source === 'reply_delivery' ||
-    (item.source === 'isolation' && item.reason === 'mds_reset_repeated')
-  )
-    return { href: taskHref(item.task_id), label: '去任务页看', mark }
-  // 能重试的卡住（崩溃、掉线等）：处理和后续都在任务页。
-  return canRetry &&
-    item.source === 'task' &&
-    (RETRYABLE_BLOCKED_REASONS as readonly string[]).includes(item.reason ?? '')
-    ? { href: taskHref(item.task_id, '#actions'), label: '去任务页处理', mark }
-    : null
+  return null
 }
 
 /** 日报条目正文开头的地址一行（命令和 `/ui/reports/…`）：网页上换成按钮，推送和接口照旧。 */
@@ -302,16 +269,6 @@ const Text: FC<{ text: string; line?: (text: string) => ReactNode }> = ({
 
 const Body: FC<{ entry: UiItem; text: string }> = ({ entry, text }) => {
   if (!text) return null
-  const quote = entry.item.source === 'pr_comment' ? text.indexOf('\n\n') : -1
-  if (quote >= 0)
-    return (
-      <>
-        <Text text={text.slice(0, quote)} />
-        <blockquote className="border-l border-border-strong pl-3 text-muted-foreground">
-          <Text text={text.slice(quote + 2)} />
-        </blockquote>
-      </>
-    )
   if (entry.pick) return <Text text={text} line={pickLine(entry.pick)} />
   return entry.item.source === 'digest' ? (
     <Text text={text} line={reportLine} />
@@ -320,29 +277,11 @@ const Body: FC<{ entry: UiItem; text: string }> = ({ entry, text }) => {
   )
 }
 
-/** 任务最近的输出，可能很宽：只让它自己滚动。 */
-const Output: FC<{ text: string }> = ({ text }) => (
-  <Disclosure summary={`最近的输出 · ${text.split('\n').length} 行`}>
-    <pre className="overflow-x-auto rounded-control bg-muted p-3 font-mono text-note">{text}</pre>
-  </Disclosure>
-)
-
 const actHref = (id: string) => `/ui/items/${encodeURIComponent(id)}/act`
 
 /** 有选项的先点选项，也可以自己写。 */
 const Reply: FC<{ entry: UiItem; draft: string | undefined }> = ({ entry, draft }) => {
   const { item } = entry
-  // 等批准时，文字回复等于不批准：只给批准和驳回，要说的话写在驳回理由里。
-  if (item.actions.includes('approve'))
-    return (
-      <ApprovalForm
-        id={`reply-${item.id}`}
-        action={actHref(item.id)}
-        kindName="action"
-        textName="text"
-        draft={draft}
-      />
-    )
   return (
     <>
       {item.options?.length ? (
@@ -387,7 +326,7 @@ const Reply: FC<{ entry: UiItem; draft: string | undefined }> = ({ entry, draft 
 
 const Item: FC<{ entry: UiItem; model: BoardModel }> = ({ entry, model }) => {
   const { item } = entry
-  const full = item.source === 'pr_comment' ? entry.body : webBody(entry.body, tagOf(item))
+  const full = webBody(entry.body, tagOf(item))
   const found = entry.external ? null : linkInBody(item, full)
   const next = found?.go ?? goOf(entry)
   const failed = model.failed?.id === item.id ? model.failed : undefined
@@ -407,7 +346,6 @@ const Item: FC<{ entry: UiItem; model: BoardModel }> = ({ entry, model }) => {
           <Meta entry={entry} now={model.now} />
         </div>
         <Body entry={entry} text={found?.body ?? full} />
-        {entry.snippet ? <Output text={entry.snippet} /> : null}
         <div className="flex flex-col gap-3 group-data-done:hidden">
           <Reply entry={entry} draft={failed?.text} />
           <form method="post" action={actHref(item.id)} className="flex flex-wrap gap-2">
@@ -432,21 +370,9 @@ const Item: FC<{ entry: UiItem; model: BoardModel }> = ({ entry, model }) => {
   )
 }
 
-const Waiting: FC<{ entry: UiItem; now: number }> = ({ entry, now }) => (
-  <article data-id={entry.item.id} data-updated={entry.item.updated_at} data-state="waiting">
-    <Card className="gap-1 p-4">
-      <h3 className="font-medium wrap-anywhere">{entry.title}</h3>
-      <Meta entry={entry} now={now} />
-      <p className="text-note text-muted-foreground">
-        {`${PENDING_LABEL[entry.pending?.kind ?? ''] ?? '已提交'}，正在送达`}
-      </p>
-    </Card>
-  </article>
-)
-
 /** 局部刷新的片段：`/ui/inbox` 与 `/ui/items` 共用。`data-urgent` 给浏览器标题里的计数用。 */
 export const Board: FC<{ model: BoardModel }> = ({ model }) => {
-  const { levels, waiting } = model
+  const { levels } = model
   const jumpTo = (level: InboxLevel) => ({
     id: `lvl-${level}`,
     title: LEVEL_TITLE[level],
@@ -466,12 +392,10 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
       </Section>
     )
   // 只有一组时没有可跳的。
-  const jumps = [
-    ...(['interrupt', 'decide'] as const).map(jumpTo),
-    { id: 'waiting', title: WAITING_TITLE, count: waiting.length },
-    jumpTo('digest'),
-  ].filter((j) => j.count > 0)
-  const mine = levels.interrupt.length + levels.decide.length + waiting.length
+  const jumps = [...(['interrupt', 'decide'] as const).map(jumpTo), jumpTo('digest')].filter(
+    (j) => j.count > 0,
+  )
+  const mine = levels.interrupt.length + levels.decide.length
   return (
     <div className="flex flex-col gap-8" data-urgent={levels.interrupt.length}>
       {jumps.length > 1 ? (
@@ -483,20 +407,13 @@ export const Board: FC<{ model: BoardModel }> = ({ model }) => {
           ))}
         </nav>
       ) : null}
-      {waiting.length === 0 && INBOX_LEVELS.every((l) => levels[l].length === 0) ? (
+      {INBOX_LEVELS.every((l) => levels[l].length === 0) ? (
         <EmptyState kind="empty" title="没有提醒">
           有新提醒时会自动出现在这里。等你签收的任务在看板上。
         </EmptyState>
       ) : null}
       {group('interrupt')}
       {group('decide')}
-      {waiting.length === 0 ? null : (
-        <Section title={WAITING_TITLE} id="waiting" count={waiting.length}>
-          {waiting.map((entry) => (
-            <Waiting key={entry.item.id} entry={entry} now={model.now} />
-          ))}
-        </Section>
-      )}
       {levels.digest.length > 0 && mine > 0 ? (
         <div className="border-t border-border pt-8">{group('digest')}</div>
       ) : (

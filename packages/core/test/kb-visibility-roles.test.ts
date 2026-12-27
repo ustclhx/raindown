@@ -8,15 +8,14 @@ import { tempHome } from './helpers.ts'
 import {
   ENTRY_IDS,
   JOURNALS,
-  oldTaskVisible,
   runKbVisibilityCases,
   seedKbHome,
   TWENTY,
 } from './kb-visibility-cases.ts'
 
 /**
- * 知识可见范围按来源与项目集合（add-role-claims 4.5，knowledge-access"角色会话经中枢读知识""角色读不到日志"）：
- * 派工令牌的结果与改动前逐条相同；角色按项目集合过滤、不读日志；检索、字段查询、直接读三处结论一致；
+ * 知识可见范围按来源与项目集合（add-role-claims 4.5，knowledge-access"角色会话的知识经中枢读取""角色读不到日志"）：
+ * 角色按项目集合过滤、不读日志；检索、字段查询、直接读三处结论一致；
  * Node 运行方式（node:sqlite）与 Bun 结果相同。
  */
 
@@ -32,39 +31,25 @@ afterAll(() => rmSync(dirname(home), { recursive: true, force: true }))
 
 const notFound = (id: string) => `not_found:未找到条目：${id}`
 
-test('派工令牌：检索、字段查询、直接读的条目与改动前的规则逐条相同；日志照旧按段可读', () => {
-  for (const ws of ['ws/demo', 'ws/other', 'ws/global']) {
-    const c = result.cases[`task ${ws}`]
-    if (!c) throw new Error(ws)
-    const expected = ENTRY_IDS.filter((id) => oldTaskVisible(result.scopes[id] ?? ['?'], ws))
-    expect([ws, c.search.filter((id) => !id.startsWith('journal/'))]).toEqual([ws, expected])
-    expect([ws, c.query]).toEqual([ws, expected])
-    for (const id of ENTRY_IDS) {
-      expect([ws, id, c.get[id]]).toEqual([ws, id, expected.includes(id) ? 'ok' : notFound(id)])
-    }
-  }
-  // 参照覆盖到每一类归属：全局、单项目、显式 global、不是可信条目。
+test('参照覆盖到每一类归属：全局、单项目、显式 global、不是可信条目', () => {
   expect(result.scopes['internal/notes/none']).toEqual([])
   expect(result.scopes['internal/notes/demo']).toEqual(['ws/demo'])
   expect(result.scopes['internal/notes/global']).toEqual(['ws/global'])
   expect(result.scopes['internal/notes/bad']).toEqual(['?'])
-  const demo = result.cases['task ws/demo']
-  expect(demo?.search).toContain('journal/2026-11-01')
-  expect(demo?.journalBodies['journal/2026-11-01']).toContain('ws/demo 的发布清单')
-  expect(demo?.journalBodies['journal/2026-11-01']).toContain('全局的发布清单')
-  expect(demo?.get['journal/2026-11-02']).toBe(notFound('journal/2026-11-02'))
 })
 
-test('同一组项目 [ws/demo, ws/global]：派工读得到日志，角色检索不命中、直接读与不存在相同；条目两者相同', () => {
-  const task = result.cases['task ws/demo']
+test('角色 [ws/demo, ws/global]：检索不命中日志、直接读日志与不存在相同；条目三处结论一致', () => {
   const role = result.cases['role [ws/demo, ws/global]']
-  if (!task || !role) throw new Error('缺少用例')
-  expect(role.search.filter((id) => id.startsWith('journal/'))).toEqual([])
+  if (!role) throw new Error('缺少用例')
   for (const id of JOURNALS) expect(role.get[id]).toBe(notFound(id))
   expect(role.journalBodies).toEqual({})
-  expect(task.search.filter((id) => id.startsWith('journal/'))).toEqual(['journal/2026-11-01'])
-  expect(role.search).toEqual(task.search.filter((id) => !id.startsWith('journal/')))
-  expect(role.query).toEqual(task.query)
+  const visible = ENTRY_IDS.filter((id) =>
+    (result.scopes[id] ?? ['?']).every((ws) => ['ws/demo', 'ws/global'].includes(ws)),
+  )
+  expect(role.search).toEqual(visible)
+  expect(role.query).toEqual(visible)
+  for (const id of ENTRY_IDS)
+    expect([id, role.get[id]]).toEqual([id, visible.includes(id) ? 'ok' : notFound(id)])
 })
 
 test('global 条目只在集合里有 ws/global 时可见；20 个项目的角色三处结论一致', () => {

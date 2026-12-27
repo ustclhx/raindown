@@ -57,7 +57,7 @@ export interface KbFormValues {
   /** 空串表示所有项目（规范）或全局（笔记、技能）。 */
   workspace: string
   deliverables: string[]
-  /** `human`、`checker:<登记名>` 或 `policy:<策略动作>`。 */
+  /** `human` 或 `checker:<登记名>`。 */
   check: string
   type: InternalTypeName | ''
   /** 每行一条出处。 */
@@ -198,8 +198,8 @@ export function kbFormOf(
     v.effective_on = today
     v.workspace = str(header.workspace)
     v.deliverables = Array.isArray(header.deliverables) ? header.deliverables.map(str) : []
-    const by = header.enforced_by as { checker?: string; policy?: string } | undefined
-    v.check = by?.checker ? `checker:${by.checker}` : by?.policy ? `policy:${by.policy}` : 'human'
+    const by = header.enforced_by as { checker?: string } | undefined
+    v.check = by?.checker ? `checker:${by.checker}` : 'human'
   } else if (tier === 'internal') {
     v.type = Object.hasOwn(INTERNAL_TYPE_TEXT, str(header.type))
       ? (str(header.type) as InternalTypeName)
@@ -419,12 +419,7 @@ export function kbFileOf(
       owner: 'user',
       workspace: opt(v.workspace),
       deliverables: v.deliverables.length > 0 ? v.deliverables : undefined,
-      enforced_by:
-        kind === 'checker' && target
-          ? { checker: target }
-          : kind === 'policy' && target
-            ? { policy: target }
-            : undefined,
+      enforced_by: kind === 'checker' && target ? { checker: target } : undefined,
     }
   } else if (tier === 'internal') {
     const type = v.type || str(current?.type)

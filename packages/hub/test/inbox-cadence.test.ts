@@ -1,22 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  DEFAULT_INBOX_CADENCE,
-  type InboxItemView,
-  parseInboxConfig,
-  resolveInboxLevel,
-} from '@raindown/core'
-import {
-  type EventInput,
-  isQuiet,
-  type LedgerStore,
-  lastTimePoint,
-  planPushes,
-  quietEnd,
-} from '../src/index.ts'
+import { DEFAULT_INBOX_CADENCE, type InboxItemView, parseInboxConfig } from '@raindown/core'
+import { isQuiet, type LedgerStore, lastTimePoint, planPushes, quietEnd } from '../src/index.ts'
 import { createItem, inboxRig, local, MemoryChannel, specOf } from './channel-fixtures.ts'
-import { drafts, must, WS } from './ledger-helpers.ts'
+import { createDelivery, must, startTask } from './ledger-helpers.ts'
 
 /**
  * 推送节奏（add-m1-inbox 3.3；inbox spec "推送节奏"）：注入时钟，时间按系统本地时区。
@@ -34,26 +22,11 @@ async function rig(start: number, channels = [new MemoryChannel()]) {
   return { ...r, channel: channels[0] as MemoryChannel, channels }
 }
 
-/** 建任务、开始执行、卡住；反应器据此开出 Interrupt 条目。 */
-function blockTask(
-  ledger: LedgerStore,
-  id: string,
-  reason: 'question' | 'no_progress' = 'question',
-) {
-  const d = drafts(id)
-  must(ledger.append(d['task.created'] as EventInput, { actor: 'user' }))
-  must(ledger.appendMany([d['task.started'], d['lease.granted']] as EventInput[], { actor: 'hub' }))
-  return must(
-    ledger.append(
-      {
-        task_id: id,
-        workspace: WS,
-        type: 'task.blocked',
-        payload: { reason, message: '用哪个分支？', tail: ['$ git status'], lease_held: true },
-      },
-      { actor: 'node:n1' },
-    ),
-  )
+/** 建任务、领下、停下来；反应器据此开出条目。 */
+function blockTask(ledger: LedgerStore, id: string, reason: 'question' | 'other' = 'question') {
+  createDelivery(ledger, id)
+  const d = startTask(ledger, id)
+  return must(ledger.append(d[`task.blocked:${reason}`], { actor: 'user' }))
 }
 
 describe('纯函数', () => {
@@ -118,7 +91,7 @@ describe('纯函数', () => {
         },
       ],
     })
-    const digest = item({ id: 'pol.3', short_id: '3', level: 'digest', source: 'policy' })
+    const digest = item({ id: 'sug.3', short_id: '3', level: 'digest', source: 'suggestion' })
     const plan = planPushes([item({}), pushed, digest], 'a', local(26, 10, 5), {
       ...DEFAULT_INBOX_CADENCE,
     })
@@ -140,7 +113,6 @@ describe('配置', () => {
       quiet_hours: { start: '22:30', end: '07:00' },
       decide: { times: ['18:00', '12:00'], threshold: 3 },
       digest: { time: '07:45' },
-      snippet_max_chars: 300,
     })
     if (!custom.ok) throw new Error('parse')
     expect(custom.data.errors).toEqual([])
@@ -149,7 +121,6 @@ describe('配置', () => {
       decide_times: ['12:00', '18:00'],
       decide_threshold: 3,
       digest_time: '07:45',
-      snippet_max_chars: 300,
     })
 
     const off = parseInboxConfig({ quiet_hours: false })
@@ -157,7 +128,7 @@ describe('配置', () => {
     expect(off.data.cadence?.quiet).toBeNull()
 
     const bad = parseInboxConfig({
-      levels: [{ reason: 'no_progress', level: 'digest' }],
+      levels: [{ reason: 'other', level: 'digest' }],
       quiet_hours: { start: '25:00', end: '08:00' },
       decide: { threshold: 0 },
     })
@@ -276,26 +247,21 @@ describe('Decide', () => {
 })
 
 describe('日报（取代每日摘要）', () => {
-  test('08:30 算前一天的日报：有失败的任务和策略记录时生成 rpt.<日报日期> 并推送；正常的一天不进收件箱；有事的下一天取代前一份', async () => {
+  test('08:30 算前一天的日报：有失败的任务和只进日报的提醒时生成 rpt.<日报日期> 并推送；正常的一天不进收件箱；有事的下一天取代前一份', async () => {
     const r = await rig(local(25, 15))
     // 昨天（25 日）完成一个、失败一个
-    const done = drafts('t-done')
-    must(r.ledger.append(done['task.created'] as EventInput, { actor: 'user' }))
+    createDelivery(r.ledger, 't-done')
+    const done = startTask(r.ledger, 't-done')
     must(
-      r.ledger.appendMany([done['task.started'], done['lease.granted']] as EventInput[], {
-        actor: 'hub',
+      r.ledger.appendMany([done['task.submitted'], done['task.checked']], {
+        actor: 'user',
+        actors: ['user', 'hub'],
       }),
     )
-    must(r.ledger.append(done['task.done'] as EventInput, { actor: 'node:n1' }))
-    const failed = drafts('t-failed')
-    must(r.ledger.append(failed['task.created'] as EventInput, { actor: 'user' }))
-    must(
-      r.ledger.appendMany([failed['task.started'], failed['lease.granted']] as EventInput[], {
-        actor: 'hub',
-      }),
-    )
-    must(r.ledger.append(failed['task.failed'] as EventInput, { actor: 'node:n1' }))
-    createItem(r.ledger, 'pol.1', 'digest', { source: 'policy' })
+    must(r.ledger.append(done['task.accepted'], { actor: 'user' }))
+    createDelivery(r.ledger, 't-failed')
+    must(r.ledger.append(startTask(r.ledger, 't-failed')['task.failed'], { actor: 'user' }))
+    createItem(r.ledger, 'sug.1', 'digest', { source: 'suggestion' })
     createItem(r.ledger, 'sup.d1', 'decide')
     await r.settle()
 
@@ -315,13 +281,13 @@ describe('日报（取代每日摘要）', () => {
     expect(item).not.toBeNull()
     expect([item.level, item.source, item.source_ref]).toEqual(['digest', 'digest', '2026-10-25'])
     expect(item.body).toContain('任务：新建 2 个，完成 1 个，失败 1 个（t-failed）。')
-    expect(item.body).toContain('策略自动放行记录 1 条')
+    expect(item.body).toContain('只进日报的其他提醒 1 条')
     expect(item.body).toContain('现在在等你：1 条提醒要你决定。')
     expect(item.body).toContain('raindown report show --date 2026-10-25')
     // 可能过时的知识条目是 0 时不写（只写有的事）。
     expect(item.body.includes('可能过时的知识条目')).toBe(false)
-    // 策略记录写进日报后关闭
-    expect(r.ledger.getInboxItem('pol.1')?.closed?.reason).toBe('digested')
+    // 只进日报的提醒写进日报后仍开着，等本人处理
+    expect(r.ledger.getInboxItem('sug.1')?.state).toBe('open')
     // 日报条目单独推送；Decide 在 18:00 前的时间点之前生成，也随之合并推送（09:00 之前不推）
     expect(r.channel.sentIds()).toContainEqual(['rpt.2026-10-25'])
     expect(r.channel.sentIds()).toContainEqual(['sup.d1'])
@@ -335,8 +301,8 @@ describe('日报（取代每日摘要）', () => {
     expect(r.ledger.getInboxItem('rpt.2026-10-25')?.state).toBe('open')
     expect(r.channel.sentIds()).toHaveLength(sent)
 
-    // 27 日又有一条策略记录：28 日的日报条目取代前一份。
-    createItem(r.ledger, 'pol.2', 'digest', { source: 'policy' })
+    // 27 日又有一条只进日报的提醒：28 日的日报条目取代前一份。
+    createItem(r.ledger, 'sug.2', 'digest', { source: 'suggestion' })
     await r.clock.advance(local(28, 8, 30) - r.clock.now())
     await r.settle()
     expect(r.ledger.getInboxItem('rpt.2026-10-25')?.closed?.reason).toBe('superseded')
@@ -356,15 +322,15 @@ describe('日报（取代每日摘要）', () => {
     expect(r.ledger.listInboxItems({ source: 'digest', limit: 100 })).toHaveLength(2)
   })
 
-  test('用户把 no_progress 调为 Digest：不单独推送，只出现在日报里；仍卡住的任务条目不被日报关掉', async () => {
+  test('用户把 other 调为 Digest：不单独推送，只出现在日报里；仍卡住的任务条目不被日报关掉', async () => {
     const r = await rig(local(26, 10))
     mkdirSync(join(r.home, 'config'), { recursive: true })
     writeFileSync(
       join(r.home, 'config', 'inbox.yaml'),
-      'levels:\n  - reason: no_progress\n    level: digest\n',
+      'levels:\n  - reason: other\n    level: digest\n',
     )
     await r.inbox.reloadConfig()
-    const blocked = blockTask(r.ledger, 't-slow', 'no_progress')
+    const blocked = blockTask(r.ledger, 't-slow', 'other')
     await r.settle()
     await r.inbox.pusher.tick()
     const id = `blk.${blocked.seq}`
@@ -388,7 +354,7 @@ describe('日报（取代每日摘要）', () => {
 
   test('升级当天：旧版已生成今天的 dig.<今天> 摘要条目，新版仍算出日报，rpt.<日报日期> 不与它重号，旧条目被取代、不重推', async () => {
     const r = await rig(local(26, 7))
-    createItem(r.ledger, 'pol.1', 'digest', { source: 'policy' })
+    createItem(r.ledger, 'sug.1', 'digest', { source: 'suggestion' })
     // 旧版在 26 日 08:30 生成的每日摘要条目（来源"每日摘要"，编号按生成日）。
     must(
       r.ledger.append(
@@ -447,7 +413,7 @@ describe('日报（取代每日摘要）', () => {
     expect(r.ledger.dailyReport('2026-10-25')?.attention_reasons).toEqual(['digest_items'])
     expect(r.ledger.getInboxItem('rpt.2026-10-25')?.state).toBe('open')
     expect(r.ledger.getInboxItem('dig.2026-10-26')?.closed?.reason).toBe('superseded')
-    expect(r.ledger.getInboxItem('pol.1')?.closed?.reason).toBe('digested')
+    expect(r.ledger.getInboxItem('sug.1')?.state).toBe('open')
     expect(channel.sentIds()).toEqual([['rpt.2026-10-25']])
   })
 
@@ -493,82 +459,6 @@ describe('日报（取代每日摘要）', () => {
     const second = await restart(local(26, 11))
     cleanups.unshift(second.stop)
     expect(reports()).toHaveLength(1)
-  })
-})
-
-describe('重试通知的推送与日报', () => {
-  const retryBody =
-    '重试派工：已排队，等待下一次派工。\n发起者：user\n上次结局：failed\n理由：修复权限后重试'
-
-  function retryItem(ledger: LedgerStore, id: string, config = must(parseInboxConfig({}))) {
-    must(
-      ledger.append(
-        {
-          type: 'inbox.item_created',
-          workspace: WS,
-          payload: {
-            item_id: id,
-            source: 'task_retry',
-            source_ref: id,
-            reason: 'user',
-            level: resolveInboxLevel(config, {
-              source: 'task_retry',
-              workspace: WS,
-              reason: 'user',
-            }),
-            title: `任务重新排队 ${id}`,
-            body: retryBody,
-          },
-        },
-        { actor: 'hub' },
-      ),
-    )
-  }
-
-  test('默认不立即推送，日报条目包含重试全文并关闭', async () => {
-    const r = await rig(local(26, 10))
-    mkdirSync(join(r.home, 'config'), { recursive: true })
-    writeFileSync(join(r.home, 'config', 'inbox.yaml'), 'quiet_hours: false\n')
-    await r.inbox.reloadConfig()
-    retryItem(r.ledger, 'retry.user')
-    await r.settle()
-    await r.inbox.pusher.tick()
-    expect(r.channel.sentIds()).toEqual([])
-
-    await r.clock.advance(local(27, 8, 30) - r.clock.now())
-    await r.settle()
-    const digest = r.ledger.getInboxItem('rpt.2026-10-26') as InboxItemView
-    expect(digest.body).toContain('任务重新排队 retry.user')
-    expect(digest.body).toContain(retryBody)
-    expect(r.ledger.getInboxItem('retry.user')?.closed?.reason).toBe('digested')
-    await r.inbox.pusher.fireReport()
-    expect(r.ledger.getInboxItem('rpt.2026-10-26')?.body).toBe(digest.body)
-    expect(r.channel.sentIds()).toEqual([['rpt.2026-10-26']])
-    expect(
-      r.ledger
-        .eventsAfter(0)
-        .filter((e) => e.type === 'inbox.item_closed' && e.payload.item_id === 'retry.user'),
-    ).toHaveLength(1)
-  })
-
-  test('分级覆盖可以把某个项目的重试通知改成立即推送，立即推送的不被日报消费', async () => {
-    const r = await rig(local(26, 10))
-    const config = must(
-      parseInboxConfig({
-        levels: [{ source: 'task_retry', reason: 'user', workspace: WS, level: 'interrupt' }],
-      }),
-    )
-    retryItem(r.ledger, 'retry.promoted', config)
-    retryItem(r.ledger, 'retry.demoted')
-    await r.settle()
-    await r.inbox.pusher.tick()
-    expect(r.channel.sentIds()).toEqual([['retry.promoted']])
-    await r.inbox.pusher.fireReport()
-    const digest = r.ledger.getInboxItem('rpt.2026-10-25') as InboxItemView
-    expect(digest.body).toContain('任务重新排队 retry.demoted')
-    expect(digest.body).toContain(retryBody)
-    expect(r.ledger.getInboxItem('retry.demoted')?.closed?.reason).toBe('digested')
-    expect(r.ledger.getInboxItem('retry.promoted')?.state).toBe('open')
   })
 })
 
@@ -689,10 +579,10 @@ describe('可重建', () => {
     await r.settle()
     await r.inbox.pusher.tick()
     expect(r.channel.updates).toHaveLength(1)
-    const before = r.ledger.snapshot({ includeSoft: false })
+    const before = r.ledger.snapshot()
     expect(before.channel_messages).toHaveLength(6)
     must(r.ledger.rebuild())
-    const after = r.ledger.snapshot({ includeSoft: false })
+    const after = r.ledger.snapshot()
     expect(after.inbox_items).toEqual(before.inbox_items)
     expect(after.channel_messages).toEqual(before.channel_messages)
     expect(r.ledger.getInboxItem('sup.b2')?.channels[0]?.synced_at).not.toBeNull()
@@ -759,9 +649,9 @@ describe('推送记录（直接写事件）', () => {
       { actor: 'hub' },
     )
     expect(bad.ok).toBe(false)
-    const before = r.ledger.snapshot({ includeSoft: false })
+    const before = r.ledger.snapshot()
     must(r.ledger.rebuild())
-    const after = r.ledger.snapshot({ includeSoft: false })
+    const after = r.ledger.snapshot()
     expect(after.inbox_items).toEqual(before.inbox_items)
     expect(after.channel_messages).toEqual(before.channel_messages)
   })
@@ -769,14 +659,11 @@ describe('推送记录（直接写事件）', () => {
 
 test('昨天失败的任务今天重试，不会抹掉昨天的失败和日报提醒', async () => {
   const r = await rig(local(25, 15))
-  const f = drafts('t-retry')
-  must(r.ledger.append(f['task.created'] as EventInput, { actor: 'user' }))
-  must(
-    r.ledger.appendMany([f['task.started'], f['lease.granted']] as EventInput[], { actor: 'hub' }),
-  )
-  must(r.ledger.append(f['task.failed'] as EventInput, { actor: 'node:n1' }))
+  createDelivery(r.ledger, 't-retry')
+  const f = startTask(r.ledger, 't-retry')
+  must(r.ledger.append(f['task.failed'], { actor: 'user' }))
   await r.clock.advance(local(26, 7) - r.clock.now())
-  must(r.ledger.append(f['task.requeued:manual'] as EventInput, { actor: 'hub' }))
+  must(r.ledger.append(f['task.requeued'], { actor: 'user' }))
   await r.clock.advance(local(26, 8, 30) - r.clock.now())
   await r.settle()
   expect(r.ledger.dailyReport('2026-10-25')?.tasks.failed).toEqual(['t-retry'])

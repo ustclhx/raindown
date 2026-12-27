@@ -1,6 +1,6 @@
 /**
  * 知识可见范围的对照用例（add-role-claims 4.5；add-reviewed-knowledge 1B 换成四级格式与读取上下文）：
- * 同一批条目分别按派工与角色身份检索、按字段查询、直接读，
+ * 同一批条目按不同项目范围的角色检索、按字段查询、直接读，
  * 把三处结果整理成可比较的 JSON。Bun 测试与 Node 子进程都执行这里的 `runKbVisibilityCases`，结果必须相同。
  *
  * 本文件不引用 bun:test，Node 可以直接加载。
@@ -72,11 +72,8 @@ const role = (workspaces: string[]): KbReader => ({
   principal: { id: 'reader', workspaces, reads_external: false, can: [] },
 })
 
-/** 读取上下文（D7）：派工令牌带任务的项目，角色带自己的项目集合。 */
+/** 读取上下文（D7）：角色带自己的项目集合。 */
 export const READERS: Record<string, KbReader> = {
-  'task ws/demo': { kind: 'task', workspace: 'ws/demo' },
-  'task ws/other': { kind: 'task', workspace: 'ws/other' },
-  'task ws/global': { kind: 'task', workspace: GLOBAL_WORKSPACE_REF },
   'role [ws/demo, ws/global]': role(['ws/demo', GLOBAL_WORKSPACE_REF]),
   'role [ws/demo]': role(['ws/demo']),
   'role 20 个项目': role(TWENTY),
@@ -110,7 +107,6 @@ export async function runKbVisibilityCases(home: string) {
       journalBodies,
     }
   }
-  // 改动前的规则（visibleScopeEncodings 时期）：每个归属都是任务项目或 global，空列表可见。
   // 归属从可信枚举里取，不是可信条目的记为 ['?']（任何读者都不可见）。
   const scan = await scanHomeBrain(home)
   if (!scan.ok) throw new Error(scan.error.message)
@@ -119,13 +115,4 @@ export async function runKbVisibilityCases(home: string) {
     scopes[id] = scan.data.entries.find((e) => e.id === id)?.workspaces ?? ['?']
   }
   return { cases: out, scopes }
-}
-
-/** 改动前派工令牌的判定（复制自旧 `visibleScopeEncodings` 的语义，作参照）。 */
-export function oldTaskVisible(scopes: readonly string[], workspace: string): boolean {
-  const set = [...new Set([workspace, GLOBAL_WORKSPACE_REF])]
-  const subsets: string[][] = [[]]
-  for (const ws of set) for (const s of [...subsets]) subsets.push([...s, ws])
-  const encode = (xs: readonly string[]) => JSON.stringify([...new Set(xs)].sort())
-  return new Set(subsets.map(encode)).has(encode(scopes))
 }

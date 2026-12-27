@@ -1,7 +1,7 @@
 # context-pointers Specification
 
 ## Purpose
-把注入给 worker 的上下文当作缓存：马上要用的内容直接给出，其余只给 id、摘要与读取指针；每个对象都带相关对象的 id，使每次全新启动的 worker 能沿 id 追溯早期工作。
+把给领取人的任务说明当作缓存：马上要用的内容直接给出，其余只给 id、摘要与读取指针；每个对象都带相关对象的 id，使每次全新启动的会话能沿 id 追溯早期工作。
 
 ## Requirements
 

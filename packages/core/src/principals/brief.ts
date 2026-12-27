@@ -416,8 +416,7 @@ export type ViewOf<T extends RoleEventView['type']> = Extract<RoleEventView, { t
 
 export const questionText = (v: ViewOf<'task.blocked'>) =>
   v.payload.question?.text ?? v.payload.message
-export const answerText = (v: ViewOf<'task.replied'>) =>
-  v.payload.text ?? (v.payload.kind === 'approve' ? '同意' : '不同意')
+export const answerText = (v: ViewOf<'task.replied'>) => v.payload.text
 
 // ---------- 历史摘要 ----------
 

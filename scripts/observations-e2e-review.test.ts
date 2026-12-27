@@ -187,7 +187,7 @@ describe('验收 4：审查意见不是验收也不是合并的批准', () => {
     // 正向对照 2：r2 对一份普通 review 约定任务的结果单会开审查。
     const T2 = await delivered(w, s.aa, 'review', REVIEW_OK)
     expect(T2.reviews.map((e) => e.payload.automation?.role)).toEqual(['r2'])
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
     await w.stop()
   }, 120_000)
 })
@@ -246,7 +246,6 @@ describe('补充 A：审查任务的其他结局', () => {
       expect(items.some((i: { task_id?: string }) => i.task_id === R)).toBe(true)
       const replied = await w.api('POST', `/v1/tasks/${R}/reply`, {
         block_seq: askedSeq((await w.api('GET', `/v1/tasks/${R}`)).body?.data?.events ?? []),
-        kind: 'text',
         text: '看最新一版',
       })
       expect(replied.status).toBe(200)
@@ -352,7 +351,7 @@ describe('补充 A：审查任务的其他结局', () => {
       )
       expect(closed.map((e) => e.payload.reason)).toEqual(['review_submitted'])
     }
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
     await w.stop()
   }, 120_000)
 })

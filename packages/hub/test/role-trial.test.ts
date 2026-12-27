@@ -22,7 +22,7 @@ import type { EventInput, LedgerStore } from '../src/ledger/store.ts'
 import { createTaskService } from '../src/ledger/tasks.ts'
 import { createTrialService } from '../src/principals/trial.ts'
 import type { HubTokenStore } from '../src/server/tokens.ts'
-import { anyRole, claimIdOf, createDelivery, must, tempLedger } from './ledger-helpers.ts'
+import { claimIdOf, createDelivery, must, tempLedger } from './ledger-helpers.ts'
 import {
   cleanRoots,
   commitPrincipals,
@@ -725,23 +725,15 @@ describe('重跑与删除角色', () => {
 })
 
 describe('普通入口不接受试单标记', () => {
-  test('交付建任务（本人、开了能力的角色）与托管建任务带 trial 都是未知字段，不建任务、序号不变', async () => {
+  test('建任务（本人、开了能力的角色）带 trial 是未知字段，不建任务、序号不变', async () => {
     const h = await trialHub()
     const trial = { run_id: 'tr-0123456789ab', part: 'main' }
     const before = await h.seq()
     const delivery = await h.user('/v1/delivery-tasks', { goal: '整理', workspace: WS, trial })
     expect([delivery.status, delivery.body.error.code]).toEqual([400, 'invalid_arguments'])
-    expect(delivery.body.error.message).toContain('不认识的字段')
+    expect(delivery.body.error.message).toContain('trial 不是这里的字段')
     const byRole = await h.role(MAKER, '/v1/delivery-tasks', { goal: '整理', workspace: WS, trial })
     expect([byRole.status, byRole.body.error.code]).toEqual([400, 'invalid_arguments'])
-    const managed = await h.user('/v1/tasks', {
-      goal: '整理',
-      workspace: WS,
-      role: 'dev',
-      executor: 'fake',
-      trial,
-    })
-    expect([managed.status, managed.body.error.code]).toEqual([400, 'invalid_arguments'])
     expect(await h.seq()).toBe(before)
   }, 30_000)
 })
@@ -1017,7 +1009,7 @@ async function countingWorld(
         path: '/',
         app: createTaskRoutes({
           ledger: proxy,
-          tasks: createTaskService({ ledger: proxy, workspaceExists: () => true, roles: anyRole }),
+          tasks: createTaskService({ ledger: proxy }),
           logger: { warn: (...args: unknown[]) => void warnings.push(args) },
         }),
       },

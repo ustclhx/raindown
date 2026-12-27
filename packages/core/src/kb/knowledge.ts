@@ -30,7 +30,7 @@ import { pinSkill, SKILLS_PER_TASK_MAX, type SkillPin } from './skills.ts'
  * 规范与技能随任务固定（add-reviewed-knowledge design D8、D9、D15）。
  *
  * - **快照**：中枢在建任务的同步写段之前 `await` 一份按 `brain` 当前提交解析好的快照（规范集合、技能记录）。
- *   只缓存解析结果、按提交号缓存；生效日期、是否适用、检查器与策略是否登记每次建任务时现判。
+ *   只缓存解析结果、按提交号缓存；生效日期、是否适用、检查器是否登记每次建任务时现判。
  * - **固定**：同步段里用 `taskKnowledgeOf` 从快照构造 `task.created.knowledge`，以取快照那一刻的提交为准，
  *   不重取、不循环核对。快照只固定知识内容，不固定调用方资格与任务状态：等待之后照常按现状复核。
  * - **出口**：提交号、树编号、正文摘要只给本人；给别的读者一律用 `publicTaskKnowledge`。
@@ -45,10 +45,9 @@ const normCheckSchema = z
   .discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('human') }),
     z.strictObject({ kind: z.literal('checker'), id: z.string().min(1), label: z.string() }),
-    z.strictObject({ kind: z.literal('policy'), action: z.string().min(1), label: z.string() }),
   ])
   .meta({
-    description: '检查方式：需要人核对，或由程序检查（检查器或策略动作，显示名建任务时固定）',
+    description: '检查方式：需要人核对，或由程序检查（检查器，显示名建任务时固定）',
   })
 
 const normPinShape = {
@@ -146,7 +145,7 @@ export const UNAVAILABLE_KNOWLEDGE: TaskKnowledge = {
 
 /**
  * 写入收口（D15）：非试单的交付任务新写入的 `task.created` 必须带 `knowledge`，规范整节按最终编码不超过
- * 3072 字节、技能不超过 3 个、技能与合同里写的一致；试单与托管任务不带。重放不调用它。返回问题说明，合法时为 null。
+ * 3072 字节、技能不超过 3 个、技能与合同里写的一致；试单不带。重放不调用它。返回问题说明，合法时为 null。
  */
 export function taskKnowledgeWriteProblem(payload: {
   contract: { kind: string; trial?: unknown; skills?: readonly string[] | undefined }
@@ -154,8 +153,8 @@ export function taskKnowledgeWriteProblem(payload: {
 }): string | null {
   const c = payload.contract
   const k = payload.knowledge
-  if (c.kind !== 'delivery' || c.trial !== undefined) {
-    return k === undefined ? null : '试单与托管任务的 task.created 不带 knowledge'
+  if (c.trial !== undefined) {
+    return k === undefined ? null : '试单的 task.created 不带 knowledge'
   }
   if (k === undefined) {
     return '交付任务的 task.created 必须带中枢算好的 knowledge：建单入口要在同步写段之前 await 知识快照（KnowledgeSnapshots.take），再用 taskKnowledgeOf 构造'
@@ -319,8 +318,6 @@ export interface TaskKnowledgeInput {
   deliverable: Pick<PinnedDeliverable, 'name' | 'spec'>
   /** 中枢本地当天，`YYYY-MM-DD`。 */
   today: string
-  /** 策略里确实有的动作。 */
-  policyActions: ReadonlySet<string>
   /** 合同里指定的技能名（0–3 个）。 */
   skills?: readonly string[]
   creator: KnowledgeCreator
@@ -376,7 +373,6 @@ export function taskKnowledgeOf(
     deliverable: input.deliverable.name,
     today: input.today,
     checkersInUse: new Set(input.deliverable.spec.checks.map((c) => c.checker)),
-    policyActions: input.policyActions,
     ...(input.labels ? { labels: input.labels } : {}),
   })
   return ok({
@@ -386,11 +382,6 @@ export function taskKnowledgeOf(
     norms_omitted: pack.omitted,
     skills,
   })
-}
-
-/** 策略配置里写到的动作（不含通配）：规范的 `enforced_by: {policy}` 只有在这里面才算"由程序检查"。 */
-export function policyActionsOf(rules: readonly { rule: { action: string } }[]): Set<string> {
-  return new Set(rules.map((r) => r.rule.action).filter((a) => !a.includes('*')))
 }
 
 // ---------- 写入时的预算（D8；第 6 节挂到批准与本人写入上） ----------

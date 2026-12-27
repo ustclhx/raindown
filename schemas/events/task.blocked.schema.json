@@ -32,83 +32,32 @@
     "actor": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
     },
     "payload": {
       "type": "object",
       "properties": {
-        "request_id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512
-        },
-        "approval_fingerprint": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$",
-          "description": "节点上报的授权弹窗 SHA-256，用于恢复时核对原请求"
-        },
         "reason": {
           "type": "string",
           "enum": [
-            "awaiting_approval",
             "question",
-            "no_progress",
-            "crashed",
-            "workdir_missing",
-            "node_lost",
             "other",
             "claim_expired"
           ],
-          "description": "卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他、claim_expired 交付任务的领取到期（只由 task.claim_expired 产生）"
+          "description": "卡住原因：question 提问、other 做不下去、claim_expired 领取到期"
         },
         "message": {
           "type": "string",
           "minLength": 1
         },
-        "tail": {
-          "description": "卡住时终端或输出的末尾若干行",
-          "maxItems": 200,
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "node_id": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-          "description": "节点 id，节点首次启动时生成并保存在 state/node-id"
-        },
         "lease_held": {
-          "default": false,
-          "description": "true：交互式执行器的 worker 还活着，节点继续持有并续约租约（D7a）；false：这一轮执行已结束，租约随之释放",
-          "type": "boolean"
-        },
-        "session": {
-          "description": "执行器的会话 id；带回复重新排队时附到下一次执行（D6）",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512
-        },
-        "prior_reason": {
-          "description": "node_lost 时节点掉线之前的卡住原因，例如 awaiting_approval（仍可 approve / deny）",
-          "type": "string",
-          "enum": [
-            "awaiting_approval",
-            "question",
-            "no_progress",
-            "crashed",
-            "workdir_missing",
-            "node_lost",
-            "other",
-            "claim_expired"
-          ]
+          "description": "只在旧事件里有，一律为 false；现在不再写",
+          "type": "boolean",
+          "const": false
         },
         "basis": {
           "type": "string",
-          "enum": [
-            "reported",
-            "inferred"
-          ]
+          "const": "reported"
         },
         "question": {
           "type": "object",
@@ -166,12 +115,6 @@
           "minLength": 1,
           "maxLength": 8192
         },
-        "diff_stat": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 2000,
-          "description": "相对任务基点的 git diff --stat 与未提交改动（最多 2000 字符，超出截断并以 … 结尾）"
-        },
         "provenance": {
           "type": "object",
           "properties": {
@@ -203,8 +146,7 @@
       },
       "required": [
         "reason",
-        "message",
-        "lease_held"
+        "message"
       ],
       "additionalProperties": false
     }

@@ -566,11 +566,13 @@
                   "type": "object",
                   "properties": {
                     "policy": {
+                      "description": "策略自动放行的记录；只有旧日报才有",
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 9007199254740991
                     },
                     "retries": {
+                      "description": "重新派工的任务；只有旧日报才有",
                       "type": "integer",
                       "minimum": 0,
                       "maximum": 9007199254740991
@@ -598,8 +600,6 @@
                     }
                   },
                   "required": [
-                    "policy",
-                    "retries",
                     "quiet_blocked",
                     "quiet_pickups",
                     "decide_items"

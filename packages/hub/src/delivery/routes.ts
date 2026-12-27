@@ -27,7 +27,7 @@ import { type DeliveryService, roleCreatedTask } from './service.ts'
 
 /**
  * 交付任务的路由（add-delivery-tasks D13；add-role-claims D5、D9、D11）：建任务、领取、签收、退回、换手。
- * 交结果单、提问、卡住与失败走共用的上报路由（`worker-report/routes.ts` 按可信的任务种类分流到交付服务）。
+ * 交结果单、提问、卡住与失败走共用的上报路由（`worker-report/routes.ts`）。
  * 认证由主应用负责；`ENDPOINTS` 上带 `userOnly` 的接口在读取请求体之前统一按身份拒绝。
  *
  * 角色的请求：读请求体之前先判可见（看不到与不存在同一个出口，D6）；这只是挡在门口，写入许可由交付服务

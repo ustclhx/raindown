@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
-  ACTIVITY_TEXT_MAX,
   execCommand,
   HubClient,
   initRaindownHome,
@@ -13,8 +12,6 @@ import {
   readRaindownEnv,
   redactSecrets,
   registerKnownSecrets,
-  sanitizeMessage,
-  sanitizeTail,
   setSecret,
 } from '@raindown/core'
 import {
@@ -103,10 +100,6 @@ describe('脱敏名单', () => {
     const unregister = registerKnownSecrets(r.redact)
     try {
       expect(redactSecrets(line)).toBe(`TELEGRAM_BOT_TOKEN=${LABEL}`)
-      // 截断之前就替换：密钥恰好跨过 2000 字符的截断点时也不留下前缀。
-      const long = `${'x'.repeat(1990)}${value}`
-      expect(sanitizeMessage(long)).not.toContain(value.slice(0, 10))
-      expect(sanitizeTail([long])[0]).not.toContain(value.slice(0, 10))
     } finally {
       unregister()
     }
@@ -239,7 +232,7 @@ describe('中枢集成', () => {
     expect(tasks.ok).toBe(true)
   })
 
-  test('worker 把 token 打印到终端：账本中的卡住输出与活动片段都替换为 [secret:telegram/bot-token]', async () => {
+  test('目标、卡住说明、回复里带了 token：账本里都替换为 [secret:telegram/bot-token]', async () => {
     const home = await setupHome()
     fakeEncrypted(home)
     channels(home)
@@ -254,7 +247,6 @@ describe('中枢集成', () => {
     if (!started.ok) throw new Error(started.error.message)
     hub = started.data
     const token = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
-    // 本机节点：user token、不声明身份。
     const call = async (path: string, body?: unknown, actor = '') => {
       const res = await fetch(`${hub?.url}${path}`, {
         method: body === undefined ? 'GET' : 'POST',
@@ -274,60 +266,35 @@ describe('中枢集成', () => {
     // 合同中出现高置信度的疑似密钥：拒绝创建（secret_suspected），不悄悄改写，信息里不带值。
     for (const leaked of [ghToken, raindownToken]) {
       const rejected = await call(
-        '/v1/tasks',
-        { goal: `推送 ${leaked}`, workspace: 'ws/demo', role: 'dev', executor: 'fake' },
+        '/v1/delivery-tasks',
+        { goal: `推送 ${leaked}`, workspace: 'ws/demo' },
         'user',
       )
       expect(rejected).toMatchObject({ ok: false, error: { code: 'secret_suspected' } })
       expect(JSON.stringify(rejected)).not.toContain(leaked)
     }
     const created = await call(
-      '/v1/tasks',
-      {
-        goal: `目标里也有 ${value} tokenizer: bert-base-uncased`,
-        workspace: 'ws/demo',
-        role: 'dev',
-        executor: 'fake',
-      },
+      '/v1/delivery-tasks',
+      { goal: `目标里也有 ${value} tokenizer: bert-base-uncased`, workspace: 'ws/demo' },
       'user',
     )
     expect(created.ok).toBe(true)
-    await call('/v1/nodes', {
-      node_id: 'n1',
-      hostname: 'h',
-      version: '0',
-      capabilities: ['executor:fake'],
-    })
-    const lease = (await call('/v1/leases', {
-      node_id: 'n1',
-      capabilities: ['executor:fake'],
-      wait_s: 0,
-    })) as unknown as { data: { lease: { lease_id: string; lease_token: string } } }
-    const { lease_id, lease_token } = lease.data.lease
-    const ts = new Date().toISOString()
-    const renewed = await call(`/v1/leases/${lease_id}/renew`, {
-      lease_token,
-      activity: [
-        { ts, kind: 'output', text: `bot token: ${value}` },
-        { ts, kind: 'output', text: `push with ${ghToken} and ${raindownToken}` },
-        { ts, kind: 'output', text: `${'y'.repeat(10_000)}${ghToken}` },
-      ],
-    })
-    expect(renewed.ok).toBe(true)
-    const done = await call(`/v1/leases/${lease_id}/complete`, {
-      lease_token,
-      outcome: 'blocked',
-      blocked_reason: 'question',
-      message: `卡住了 ${value}`,
-      tail: ['启动中', value, `TELEGRAM_BOT_TOKEN=${value}`],
-    })
-    expect(done.ok).toBe(true)
     const taskId = (created.data as unknown as { task: { id: string } }).task.id
+    const claimed = (await call(`/v1/tasks/${taskId}/claim`, {})) as unknown as {
+      data: { claim: { claim_id: string } }
+    }
+    const stuck = await call(`/v1/tasks/${taskId}/report`, {
+      claim_id: claimed.data.claim.claim_id,
+      status: 'blocked',
+      summary: `卡住了 ${value}`,
+      missing: `TELEGRAM_BOT_TOKEN=${value}`,
+      tried: `push with ${ghToken} and ${raindownToken}`,
+    })
+    expect(stuck.ok).toBe(true)
     const replied = await call(
       `/v1/tasks/${taskId}/reply`,
       {
         block_seq: askedSeq((await call(`/v1/tasks/${taskId}`)).data.events as never),
-        kind: 'text',
         text: `用这个 ${ghToken} 推送`,
       },
       'user',
@@ -346,7 +313,8 @@ describe('中枢集成', () => {
       const blocked = events.find((e) => e.type === 'task.blocked')
       expect(blocked?.payload).toMatchObject({
         message: `卡住了 ${LABEL}`,
-        tail: ['启动中', LABEL, `TELEGRAM_BOT_TOKEN=${LABEL}`],
+        missing: `TELEGRAM_BOT_TOKEN=${LABEL}`,
+        tried: 'push with [REDACTED:github-token] and [REDACTED:raindown-hub-token]',
       })
       const task = events.find((e) => e.type === 'task.created')
       // 合同只做名单替换：已知值被替换，低置信度规则会误伤的写法原样保留。
@@ -358,14 +326,6 @@ describe('中枢集成', () => {
       expect(events.find((e) => e.type === 'task.replied')?.payload).toMatchObject({
         text: '用这个 [REDACTED:github-token] 推送',
       })
-      const activity = ledger.taskActivity(task?.task_id as string)
-      expect(activity.map((a) => a.text).slice(0, 2)).toEqual([
-        `bot token: ${LABEL}`,
-        'push with [REDACTED:github-token] and [REDACTED:raindown-hub-token]',
-      ])
-      // 活动文本限长到 ACTIVITY_TEXT_MAX，截断后的部分不会入账。
-      expect(activity[2]?.text?.length).toBe(ACTIVITY_TEXT_MAX)
-      expect(JSON.stringify(activity)).not.toContain(ghToken)
     } finally {
       ledger.close()
     }

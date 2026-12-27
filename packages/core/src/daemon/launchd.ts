@@ -39,7 +39,7 @@ export interface InstallDaemonOptions extends DaemonOptions {
 
 function context(options: DaemonOptions) {
   if (process.platform !== 'darwin' && !options.launchctl) {
-    return fail('failure', 'unsupported_platform', 'launchd 托管仅支持 macOS')
+    return fail('failure', 'unsupported_platform', '常驻服务只支持 macOS')
   }
   return ok({
     directory: options.launchAgentsDir ?? launchAgentsDirectory(),
@@ -241,16 +241,15 @@ export async function installDaemons(
     await mkdir(directory, { recursive: true })
     await mkdir(paths.logs, { recursive: true })
     for (const label of DAEMON_LABELS) {
-      const service = label === 'dev.raindown.hub' ? 'hub' : 'node'
       await writeFile(
         join(directory, `${label}.plist`),
         generatePlist({
           label,
           bunPath: resolve(options.bunPath),
           cliPath,
-          command: [service, 'start'],
+          command: ['hub', 'start'],
           home: paths.home,
-          logPath: join(paths.logs, `${service}.log`),
+          logPath: hubLog,
           path: [
             dirname(resolve(options.bunPath)),
             options.path ?? process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin',

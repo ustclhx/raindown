@@ -15,7 +15,7 @@ import {
   taskAssignee,
 } from '@raindown/core'
 import { Badge, Disclosure, KeyValue, type KeyValueProps, Section, TextLink } from '@raindown/ui'
-import { type FC, Fragment, type ReactNode } from 'react'
+import type { FC, ReactNode } from 'react'
 import { OUTCOMES_DOC } from './outcome-views.tsx'
 import { AbsoluteTime, kbEntryHref, Time } from './page.tsx'
 import { RejectedLine } from './task-actions-view.tsx'
@@ -28,7 +28,7 @@ import {
   submissionState,
 } from './task-parts.tsx'
 import { Checks, Delivered } from './task-review-view.tsx'
-import { confirmationLabel, KIND_LABEL } from './task-shared.tsx'
+import { confirmationLabel } from './task-shared.tsx'
 import type { ContextRef, PinnedNormView, TaskKnowledgeView, TaskPageModel } from './task-views.tsx'
 
 /** 任务页下半部分（redesign-web-ui D6）：目标与约定、经过和以前的结果、编号。只读，没有操作。 */
@@ -134,7 +134,7 @@ export const About: FC<{ model: TaskPageModel; goal: string | null }> = ({ model
   const spec = task.deliverable?.spec
   const due = task.claim?.due_at ?? null
   const assignee = taskAssignee(task)
-  const open = c.kind === 'delivery' && !isTerminalStatus(task.status)
+  const open = !isTerminalStatus(task.status)
   const items: KeyValueProps['items'] = [
     { label: '目标', value: goal === null ? null : <p className="whitespace-pre-wrap">{goal}</p> },
     {
@@ -159,7 +159,7 @@ export const About: FC<{ model: TaskPageModel; goal: string | null }> = ({ model
     },
     {
       label: '负责人',
-      value: c.kind === 'delivery' && c.owner !== task.created_by ? nameOf(c.owner, names) : null,
+      value: c.owner !== task.created_by ? nameOf(c.owner, names) : null,
     },
     {
       label: '指给',
@@ -188,7 +188,7 @@ export const About: FC<{ model: TaskPageModel; goal: string | null }> = ({ model
     },
   ]
   return (
-    <Section title={c.kind === 'delivery' ? '目标与约定' : '基本信息'} data-section="contract">
+    <Section title="目标与约定" data-section="contract">
       <KeyValue items={items} />
     </Section>
   )
@@ -483,13 +483,12 @@ const Code: FC<{ children: ReactNode }> = ({ children }) => (
   <code className="font-mono text-note">{children}</code>
 )
 
-/** 排查问题时才用得上的：各种编号；托管任务另有执行配置、每次在哪台电脑上跑，以及没开始时的原始说明。 */
+/** 排查问题时才用得上的各种编号。 */
 export const Details: FC<{ model: TaskPageModel }> = ({ model }) => {
   const { task } = model
-  const c = task.contract
   const items: KeyValueProps['items'] = [
     { label: '任务编号', value: <Code>{task.id}</Code> },
-    { label: '类型', value: KIND_LABEL[c.kind] },
+    { label: '类型', value: '交付任务' },
     {
       label: '交付约定的版本',
       value: task.deliverable ? <Code>{task.deliverable.version}</Code> : null,
@@ -511,35 +510,10 @@ export const Details: FC<{ model: TaskPageModel }> = ({ model }) => {
     ...(model.review_task
       ? [{ label: '审的结果单', value: <Code>{model.review_task.submission_id}</Code> }]
       : []),
-    ...(c.kind === 'managed'
-      ? [
-          { label: '执行配置与工具', value: `${c.role} · ${c.executor}` },
-          ...model.attempts.map((a) => ({
-            label: `第 ${a.attempt} 次`,
-            value: (
-              <Fragment>
-                节点 {a.node_id} · <AbsoluteTime iso={a.started_at} />
-                {a.ended_at ? (
-                  <>
-                    {' '}
-                    到 <AbsoluteTime iso={a.ended_at} />
-                  </>
-                ) : (
-                  ' 起，还没结束'
-                )}
-              </Fragment>
-            ),
-          })),
-          {
-            label: '没有开始的原因',
-            value: model.run_note ? <p className="whitespace-pre-wrap">{model.run_note}</p> : null,
-          },
-        ]
-      : []),
   ]
   return (
     <div data-section="run-details">
-      <Disclosure summary={c.kind === 'managed' ? '排查用的信息' : '编号'}>
+      <Disclosure summary="编号">
         <KeyValue items={items} />
       </Disclosure>
     </div>

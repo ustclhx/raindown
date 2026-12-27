@@ -32,7 +32,7 @@
     "actor": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
     },
     "payload": {
       "type": "object",
@@ -44,14 +44,14 @@
           "description": "墙钟比单调时钟多走的毫秒数"
         },
         "extended_leases": {
+          "description": "只在旧事件里有，现在不再写",
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
         }
       },
       "required": [
-        "slept_ms",
-        "extended_leases"
+        "slept_ms"
       ],
       "additionalProperties": false
     }

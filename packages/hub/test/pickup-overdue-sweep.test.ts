@@ -111,30 +111,11 @@ describe('通知了没人来领', () => {
     expect(r.warnings).toEqual([])
   })
 
-  test('托管任务、已领走的任务都不在检查之内', async () => {
+  test('已领走的任务不在检查之内', async () => {
     const r = await rig()
-    r.append(
-      {
-        type: 'task.created',
-        task_id: 't-m',
-        workspace: WS,
-        payload: {
-          contract: {
-            kind: 'managed',
-            goal: '托管',
-            workspace: WS,
-            role: 'developer',
-            executor: 'fake',
-          },
-        },
-      } as EventInput,
-      'user',
-      T0,
-    )
     r.append(createdDraft('t-run', { assignee: 'aa', plan: PLAN }), 'user', T0)
     r.append(roleClaimDraft('t-run', 'aa', 1, T0 + minutes(90)), 'role:aa', T0 + minutes(0.5))
     expect(r.sweep(T0 + minutes(10))).toBe(0)
-    expect(r.overdue('t-m')).toEqual([])
     expect(r.overdue('t-run')).toEqual([])
   })
 })

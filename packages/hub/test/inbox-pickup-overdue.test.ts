@@ -166,7 +166,7 @@ async function rig(
         payload: {
           item_id: `oob.${created.seq}`,
           level: 'interrupt',
-          source: 'out_of_band',
+          source: 'isolation',
           source_ref: id,
           source_seq: created.seq,
           title: '[ws/demo] 工作目录或会话被删除',
@@ -719,8 +719,8 @@ describe('配置成只进日报', () => {
   test('别的段落把日报条目撑到长度上限时，没人来领仍然列得出来（第二轮复核）', async () => {
     const config = must(parseInboxConfig({ levels: [{ source: 'pick', level: 'digest' }] }))
     const r = await rig({ config })
-    // 五条只进日报的重试提醒，每条正文 900 多字：光这一段就超过条目正文的长度上限。
-    for (let i = 0; i < 5; i++) {
+    // 二十五条只进日报的提醒，每条标题 200 多字：光这一段就超过条目正文的长度上限。
+    for (let i = 0; i < 25; i++) {
       const created = await r.append(createdDraft(`t-r${i}`, { assignee: 'aa' }), 'user', T0)
       await r.append(
         {
@@ -728,13 +728,13 @@ describe('配置成只进日报', () => {
           task_id: `t-r${i}`,
           workspace: WS,
           payload: {
-            item_id: `retry.${created.seq}`,
+            item_id: `sug.${created.seq}`,
             level: 'digest',
-            source: 'task_retry',
+            source: 'suggestion',
             source_ref: `t-r${i}`,
             source_seq: created.seq,
-            title: `重试 ${i}`,
-            body: `重试理由：${'长'.repeat(900)}`,
+            title: `建议 ${i} ${'长'.repeat(230)}`,
+            body: '理由',
           },
         },
         'hub',
@@ -750,9 +750,9 @@ describe('配置成只进日报', () => {
     const digest = r.store
       .listInboxItems({ state: 'open', limit: -1 })
       .find((i) => i.id.startsWith('rpt.'))
-    // 正向对照：条目确实被撑到了上限，重试那一段确实在里面。
-    expect(digest?.body.length).toBe(INBOX_BODY_MAX)
-    expect(digest?.body.includes('重试过的任务 5 条：')).toBe(true)
+    // 正向对照：那一段确实在里面，而且列不全了。
+    expect(digest?.body.length ?? 0).toBeLessThanOrEqual(INBOX_BODY_MAX)
+    expect(digest?.body).toMatch(/只进日报的其他提醒 25 条：[\s\S]*……另有 \d+ 项/)
     expect(digest?.body.includes('通知后没人来领、只进日报的任务 1 个：')).toBe(true)
     expect(digest?.body.includes('- 没人来领：整理甲')).toBe(true)
     expect(r.summary('t-a')).toEqual([[`pick.${a.overdue}`, 'open', null]])

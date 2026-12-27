@@ -2,8 +2,6 @@ export { createHubApp, errorResponse, type HubDeps } from './app.ts'
 export * from './channels/index.ts'
 export * from './inbox/index.ts'
 export * from './ledger/index.ts'
-export * from './nodes/index.ts'
-export { verifyPolicyFromHome } from './policy/verify.ts'
 export { callerFrom } from './principals/caller.ts'
 export {
   createPrincipalService,
@@ -25,12 +23,6 @@ export {
 export { type AuthInfo, hubAuth, userOnly } from './server/auth.ts'
 export { type HubClock, systemClock } from './server/clock.ts'
 export { createEventsApp, type EventStreamOptions } from './server/events.ts'
-export {
-  createTaskTokenAuthority,
-  TASK_TOKEN_PREFIX,
-  type TaskCaller,
-  type TaskTokenAuthority,
-} from './server/lease-tokens.ts'
 export { acquireHubLock, type HubLock } from './server/lock.ts'
 export {
   type BackupInfo,
@@ -49,7 +41,6 @@ export {
 export { ensureHubToken } from './server/token.ts'
 export { createTokenRoutes } from './server/token-routes.ts'
 export {
-  BOUND_TOKEN_PREFIX,
   type BoundIdentity,
   type BoundTokenLookup,
   credentialFilePath,

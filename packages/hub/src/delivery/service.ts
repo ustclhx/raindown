@@ -24,7 +24,6 @@ import {
   type DeliveryContract,
   type DeliveryRecord,
   type DeliveryReportData,
-  decide,
   deliveryReportKeys,
   deliveryReportRequest,
   deriveProvenance,
@@ -53,6 +52,7 @@ import {
   loadDeliverable,
   loadPrincipal,
   localDate,
+  matchPolicyRules,
   normalizeSheet,
   ok,
   type PermitCode,
@@ -60,15 +60,13 @@ import {
   type PermitTask,
   type PinnedDeliverable,
   type PlatformAnswer,
-  type PolicyConfig,
   type Principal,
   type ProbeSnapshot,
   type Provenance,
   parseRoleActor,
   permits,
   planWake,
-  policyActionsOf,
-  policyVersion,
+  policiesAtCreate,
   probeCriteriaDigest,
   quotedCapability,
   type RegisteredSecrets,
@@ -112,7 +110,6 @@ import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
 import { isReservedIdempotencyKey } from '../ledger/task-rules.ts'
 import { generateTaskId, type WorkspaceCheck } from '../ledger/tasks.ts'
-import { auditRules } from '../policy/service.ts'
 import { callerActor, credentialSnapshot, exitReaderOf } from '../principals/caller.ts'
 import type { BoundTokenLookup } from '../server/tokens.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
@@ -211,8 +208,6 @@ export interface DeliveryServiceOptions {
   registeredSecrets?: RegisteredSecrets
   /** 检查器登记表，缺省为 `CHECKERS`（测试注入）。 */
   registry?: CheckerRegistry
-  /** 建任务时固化策略版本；生产环境注入共享策略加载器。 */
-  policy?: { load(): Promise<Result<PolicyConfig>>; current?(): PolicyConfig | undefined }
   /** 读角色文件（指派与转交的目标）；缺省现读 `config/principals/<标识>.yaml`。 */
   principals?: (id: string) => Promise<Result<Principal>>
   /**
@@ -308,7 +303,7 @@ export const generateSubmissionId = () => `s-${randomBytes(8).toString('hex')}`
 /**
  * 谁能对交付任务做事（add-role-claims D5）：建任务 = 本人，或开了 `task_create` 的角色；
  * 领、交、提问、卡住、失败 = 本人或角色；签收、退回、回复、取消、重试、换手 = 本人。
- * 其他身份（降级、绑定、派工、节点）一律 `user_only`。托管服务的取消与重试也调用它。
+ * 其他身份（降级、绑定）一律 `user_only`。取消与重试的服务也调用它。
  * 角色走到只给本人的动作时（接口按默认拒绝已挡在前面）同样拒绝，不写事件。
  */
 export function actorPolicy(
@@ -362,12 +357,12 @@ export function claimPolicy(
  */
 export function idempotencyHit(
   hit: TaskView | null,
-  want: { kind: 'managed' | 'delivery'; workspace: string; owner_sign_off?: boolean },
+  want: { workspace: string; owner_sign_off?: boolean },
 ): Result<TaskView | null> {
   if (!hit) return ok(null)
-  if (hit.contract.kind === want.kind && hit.workspace === want.workspace) {
+  if (hit.workspace === want.workspace) {
     // 同一个键、"要不要亲自看"却不同：不能悄悄返回另一种要求的任务（add-auto-accept D3）。旧任务没有这一项，不比。
-    const had = hit.contract.kind === 'delivery' ? hit.contract.owner_sign_off : undefined
+    const had = hit.contract.owner_sign_off
     if (had !== undefined && want.owner_sign_off !== undefined && had !== want.owner_sign_off) {
       return fail(
         'failure',
@@ -378,12 +373,9 @@ export function idempotencyHit(
     }
     return ok(hit)
   }
-  return fail(
-    'failure',
-    'idempotency_conflict',
-    '这个幂等键已被另一种任务或另一个项目的任务用过，请换一个键',
-    { field: 'idempotency_key' },
-  )
+  return fail('failure', 'idempotency_conflict', '这个幂等键已被另一个项目的任务用过，请换一个键', {
+    field: 'idempotency_key',
+  })
 }
 
 /** 角色建任务时落账的幂等键：原键外加一层 `role:<标识>:`（D9）；省略键不加。 */
@@ -393,13 +385,13 @@ export const roleIdempotencyKey = (roleId: string, key: string) => `${roleActor(
 export function roleCreatedTask(task: TaskView, roleId: string): RoleCreatedTask {
   const c = task.contract
   const prefix = `${roleActor(roleId)}:`
-  const key = c.kind === 'delivery' ? c.idempotency_key : undefined
+  const key = c.idempotency_key
   return {
     id: task.id,
     workspace: task.workspace,
     status: task.status,
     goal: c.goal,
-    context: c.kind === 'delivery' ? [...(c.context ?? [])] : [],
+    context: [...(c.context ?? [])],
     deliverable: task.deliverable
       ? { name: task.deliverable.name, version: task.deliverable.version }
       : null,
@@ -443,7 +435,7 @@ export function deliveryRecord(
 }
 
 /**
- * `task show` 的交付段：固定副本、全部领取与全部结果单、三行记录；托管任务为 null。
+ * `task show` 的交付段：固定副本、全部领取与全部结果单、三行记录。
  * 换手依据与旧领取被拒的计数只给本人（`forUser`），其他身份分别为 null 与空数组。
  */
 export function deliveryDetail(
@@ -453,8 +445,7 @@ export function deliveryDetail(
   >,
   task: TaskView,
   opts: { forUser?: boolean; rejections?: RejectionLog } = {},
-): TaskDeliveryDetail | null {
-  if (task.contract.kind !== 'delivery' || !task.deliverable) return null
+): TaskDeliveryDetail {
   const claims = ledger.taskClaims(task.id)
   const submissions = ledger.taskSubmissions(task.id)
   const latest = latestOf(claims)
@@ -497,12 +488,9 @@ function evidenceDetail(
 
 type DeliveryTaskView = TaskView & { contract: DeliveryContract; deliverable: PinnedDeliverable }
 
-const isTrial = (task: TaskView) =>
-  task.contract.kind === 'delivery' && task.contract.trial !== undefined
+const isTrial = (task: TaskView) => task.contract.trial !== undefined
 
 const notFound = (id: string) => fail('failure', 'not_found', `没有任务 ${id}`)
-const wrongKind = (id: string) =>
-  fail('failure', 'wrong_task_kind', `任务 ${id} 是托管任务，不能这样操作；这个操作只用于交付任务`)
 
 /** 领取结束后的写一律 `claim_inactive`（D11、D17）：说明按结束原因区分，`details.reason` 写原因。 */
 export function claimInactive(claimId: string, reason: ClaimEndReason | null): Result<never> {
@@ -541,7 +529,7 @@ export function permitTaskFrom(
     workspace: task.workspace,
     readonly: marks?.readonly ?? false,
     external: marks?.external != null,
-    trial: task.contract.kind === 'delivery' ? (task.contract.trial?.part ?? null) : null,
+    trial: task.contract.trial?.part ?? null,
     review_submitter: ledger.reviewOf(task.id)?.submitted_by ?? null,
   }
 }
@@ -663,8 +651,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     })
 
   /**
-   * 交付任务（存在且是交付种类，并且对调用者可见）。角色看不到的、托管的与不存在的走同一个出口（D6）；
-   * 本人与其他身份：不存在 `not_found`，托管 `wrong_task_kind`。
+   * 存在、并且对调用者可见的任务。角色看不到的与不存在的走同一个出口（D6）；本人与其他身份：不存在 `not_found`。
    */
   const deliveryTask = (id: string, caller: Caller): Result<DeliveryTaskView> => {
     const task = ledger.getTask(id)
@@ -672,7 +659,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!task || !canSeeTask(caller.principal, visibilityOfTask(task))) return taskNotFound(id)
     }
     if (!task) return notFound(id)
-    if (task.contract.kind !== 'delivery') return wrongKind(id)
     if (!task.deliverable) return fail('failure', 'internal_error', '交付任务缺少固定的约定副本')
     return ok(task as DeliveryTaskView)
   }
@@ -748,7 +734,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
    * 由角色交、题面里没有要遮的；否则是原因。试读、发题面、列题和写账本前的复核都用它。
    */
   function signOffQuestion(task: TaskView | null): SignOffQuestion | NoSignOffQuestion {
-    if (task?.contract.kind !== 'delivery' || task.contract.owner !== USER_ACTOR) {
+    if (task?.contract.owner !== USER_ACTOR) {
       return 'not_waiting'
     }
     const pending = task.status === 'verifying' ? ledger.pendingSubmission(task.id) : null
@@ -997,7 +983,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const wakePlan = planWake(
         { type: 'task.requeued' },
         caller.kind,
-        { kind: 'delivery', assignee, trial_part: null },
+        { assignee, trial_part: null },
         loaded?.ok ? loaded.data : null,
       )
       tx.append(
@@ -1285,7 +1271,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 创建防重：命中时不重读约定（约定被删后重试仍返回原任务）。
       const dedupe = () =>
         idempotencyHit(key === undefined ? null : ledger.findTaskByIdempotencyKey(key), {
-          kind: 'delivery',
           workspace: contract.workspace,
           owner_sign_off: contract.owner_sign_off === true,
         })
@@ -1298,13 +1283,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!(await o.workspaceExists(contract.workspace))) {
         return unknownWorkspace(contract.workspace, caller.kind === 'user')
       }
-      // 授权依据：与托管入口共用策略加载与版本，策略损坏时记最近成功的快照或空规则。
-      const loadedPolicy = o.policy
-        ? await o.policy.load()
-        : ok({ rules: [], version: policyVersion([]) })
-      const policy = loadedPolicy.ok
-        ? loadedPolicy.data
-        : (o.policy?.current?.() ?? { rules: [], version: policyVersion([]) })
+      // 授权依据：命中的策略规则与版本固定进任务。
+      const policy = policiesAtCreate(o.home)
       // 中枢取证（add-observations-and-triage D22）：约定里有 hub_probe 时现读它所指的数据源，核对后固定快照。
       const probeSnapshot = await hubProbeSnapshot(contract.deliverable, contract.workspace)
       if (!probeSnapshot.ok) return probeSnapshot
@@ -1376,7 +1356,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         workspace: contract.workspace,
         deliverable: pinned.data,
         today: localDate(new Date(now())),
-        policyActions: policyActionsOf(policy.rules),
         ...(contract.skills ? { skills: contract.skills } : {}),
         creator:
           caller.kind === 'role'
@@ -1390,15 +1369,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (i >= 5) return fail('failure', 'internal_error', '无法生成不重复的任务 id')
         id = newTaskId(now())
       }
-      const decided = decide(policy.rules, {
-        scope: { workspace: contract.workspace, role: actor },
-        actions: ['delivery.create'],
-      })
       // 叫醒计划（D8）：只有本人建、指派给登记了叫醒方式的角色时才写；调用方类别取自 callerFrom。
       const wakePlan = planWake(
         { type: 'task.created' },
         caller.kind,
-        { kind: 'delivery', assignee: contract.assignee ?? null, trial_part: null },
+        { assignee: contract.assignee ?? null, trial_part: null },
         assigned,
       )
       const approval = opts.suggestion
@@ -1417,7 +1392,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             created_by: actor,
             origin: actor,
             policy_version: policy.version,
-            matched_rules: auditRules(decided.matched_rules),
+            matched_rules: matchPolicyRules(policy.rules, {
+              workspace: contract.workspace,
+              role: actor,
+              action: 'delivery.create',
+            }),
           },
           deliverable: pinned.data,
           knowledge: fixed.data,
@@ -1537,7 +1516,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // D17 第 1 步：身份先于一切；无权身份对任何请求得到同一个回复。
       const who = actorPolicy(caller, '为交付任务上报', { role: 'any' })
       if (!who.ok) return who
-      // 第 2 步：看得到吗（角色看不到、托管与不存在同一个出口）；同时一次取时钟，后面的判定都用它。
+      // 第 2 步：看得到吗（角色看不到与不存在同一个出口）；同时一次取时钟，后面的判定都用它。
       const at = now()
       const found = deliveryTask(id, caller)
       if (!found.ok) return found
@@ -1955,7 +1934,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (!task) return notFound(id)
         const notHandoffable = (why: string) =>
           fail('failure', 'not_handoffable', `任务 ${id} ${why}，不能换手`, { status: task.status })
-        if (task.contract.kind !== 'delivery') return notHandoffable('是托管任务')
         if (isTrial(task)) return notHandoffable('是试单（要再试请重跑试单）')
         // 陈旧请求（D11）先于状态、动作与目标的判断：所见最近领取编号、等验收时所见待验收结果单编号
         // 都要与此刻一致；不在等验收时不许带结果单编号。编号一致但动作做不了的才是 not_handoffable。
@@ -2037,7 +2015,6 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
                 { type: 'task.handed_off', payload: { mode: 'release' } },
                 opts.caller.kind,
                 {
-                  kind: task.contract.kind,
                   assignee: taskAssignee(task),
                   trial_part: task.contract.trial?.part ?? null,
                 },

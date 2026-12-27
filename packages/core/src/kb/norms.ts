@@ -15,26 +15,21 @@ import { jsonBytes } from './text.ts'
 export const NORMS_SECTION_MAX_BYTES = 3072
 
 /** 一条规范的检查方式（事件里的固定形态）：显示文字在建任务时固定，之后不按登记表重算。 */
-export type NormCheck =
-  | { kind: 'human' }
-  | { kind: 'checker'; id: string; label: string }
-  | { kind: 'policy'; action: string; label: string }
+export type NormCheck = { kind: 'human' } | { kind: 'checker'; id: string; label: string }
 
 export const HUMAN_CHECK_TEXT = '需要人核对'
 /** 任务说明里的检查文字："需要人核对"或"由程序检查：<中文名>"。 */
 export const checkText = (check: NormCheck): string =>
   check.kind === 'human' ? HUMAN_CHECK_TEXT : `由程序检查：${check.label}`
 
-/** 检查器与策略动作的显示名。 */
+/** 检查器的显示名。 */
 export interface NormLabels {
   checker: (id: string) => string
-  policy: (action: string) => string
 }
 
-/** 缺省显示名：检查器用登记表里的中文名（没登记的用登记名），策略动作写成"策略动作 <名>"。 */
+/** 缺省显示名：检查器用登记表里的中文名（没登记的用登记名）。 */
 export const DEFAULT_NORM_LABELS: NormLabels = {
   checker: (id) => (Object.hasOwn(CHECKERS, id) ? CHECKERS[id as keyof typeof CHECKERS].label : id),
-  policy: (action) => `策略动作 ${action}`,
 }
 
 /** 一条已提交、格式合法的规范（中枢按提交解析好）。`text` 是去掉首尾空白的正文。 */
@@ -54,8 +49,6 @@ export interface NormTaskContext {
   today: string
   /** 这张任务的交付约定实际用了的检查器登记名。 */
   checkersInUse: ReadonlySet<string>
-  /** 策略里确实有的动作。 */
-  policyActions: ReadonlySet<string>
   labels?: NormLabels
 }
 
@@ -107,15 +100,12 @@ export function sortNorms<T extends { id: string; header: Pick<NormHeader, 'work
   })
 }
 
-/** 检查方式：写了 `enforced_by`，且约定确实用了那个检查器（或策略里确有那个动作），才是程序检查。 */
+/** 检查方式：写了 `enforced_by`，且约定确实用了那个检查器，才是程序检查。 */
 export function normCheck(h: NormHeader, ctx: NormTaskContext): NormCheck {
   const labels = ctx.labels ?? DEFAULT_NORM_LABELS
   const e = h.enforced_by
-  if (e !== undefined && 'checker' in e && ctx.checkersInUse.has(e.checker)) {
+  if (e !== undefined && ctx.checkersInUse.has(e.checker)) {
     return { kind: 'checker', id: e.checker, label: labels.checker(e.checker) }
-  }
-  if (e !== undefined && 'policy' in e && ctx.policyActions.has(e.policy)) {
-    return { kind: 'policy', action: e.policy, label: labels.policy(e.policy) }
   }
   return { kind: 'human' }
 }
@@ -127,9 +117,7 @@ export function declaredCheck(
 ): NormCheck | null {
   const e = h.enforced_by
   if (e === undefined) return null
-  return 'checker' in e
-    ? { kind: 'checker', id: e.checker, label: labels.checker(e.checker) }
-    : { kind: 'policy', action: e.policy, label: labels.policy(e.policy) }
+  return { kind: 'checker', id: e.checker, label: labels.checker(e.checker) }
 }
 
 const pinOf = (n: NormRecord, check: NormCheck): NormPin => ({

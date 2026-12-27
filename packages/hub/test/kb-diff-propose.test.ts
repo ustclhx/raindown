@@ -443,19 +443,17 @@ describe('审阅只读：本人看完整差异，提议的角色看按当前范�
     ]).toEqual([false, false, 'kb_diff'])
   })
 
-  test('知识修改的事件只给本人：派工凭证读 suggestion.created 与不存在的序号同一回复', async () => {
+  test('知识修改的事件只给本人：角色读 suggestion.created 与不存在的序号同一回复', async () => {
     const e = await setup()
     const id = await proposedKb(e, CURATOR, RESOURCE, resourceDoc())
     const created = e.store
       .eventsAfter(0, {}, 100_000)
       .find((ev) => ev.type === 'suggestion.created' && (ev.payload as { id: string }).id === id)
-    const lease = await e.managedLease()
-    const read = (s: number) =>
-      e.call('GET', `/v1/events/${s}`, undefined, { Authorization: `Bearer ${lease.token}` })
+    const read = (s: number) => e.roleCall(CURATOR, 'GET', `/v1/events/${s}`)
     const hidden = await read(created?.seq ?? 0)
     const missing = await read(999_999)
     expect([hidden.status, JSON.stringify(hidden.body) === JSON.stringify(missing.body)]).toEqual([
-      404,
+      403,
       true,
     ])
     // 本人能读。
@@ -467,9 +465,13 @@ describe('收件箱：只有"打开"与"忽略"', () => {
   test('条目没有批准、驳回的动作；忽略只关条目，建议仍待批、本人仍能批准', async () => {
     const e = await setup()
     const id = await proposedKb(e, CURATOR, RESOURCE, resourceDoc())
-    for (const action of ['approve', 'deny']) {
-      const r = await e.call('POST', `/v1/inbox/sug.${id}/act`, { action })
-      expect([action, r.body.error?.code]).toEqual([action, 'action_not_available'])
+    for (const [body, code] of [
+      [{ action: 'approve' }, 'invalid_arguments'],
+      [{ action: 'deny' }, 'invalid_arguments'],
+      [{ action: 'reply', text: '同意' }, 'action_not_available'],
+    ] as const) {
+      const r = await e.call('POST', `/v1/inbox/sug.${id}/act`, body)
+      expect([body.action, r.body.error?.code]).toEqual([body.action, code])
     }
     const dismissed = await actOnInbox(e.inboxDeps, `sug.${id}`, { action: 'dismiss' }, 'user')
     expect(dismissed.ok).toBe(true)

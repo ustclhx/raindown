@@ -4,7 +4,7 @@ import type { PageWorld, UiPage } from './ui-pages.ts'
 
 /** 全部提醒、建议页的各种状态、登录页和地址不存在的演示内容。第一次打开其中一页时才放进去。 */
 
-/** 放一条提醒；`task` 给了就是这张任务卡住、等回复的。 */
+/** 放一条提醒。 */
 export function remind(e: UiEnv, id: string, over: Record<string, unknown> = {}) {
   e.must(
     e.store.append(
@@ -63,7 +63,7 @@ const LONG_BODY = [
   '日志：https://example.test/builds/2026/12/22/9f3a7c1e5b2d8f6a4c0e7b9d1f3a5c7e/logs?step=3&view=full&sort=newest',
 ].join('\n')
 
-async function prepare({ o, u, ids }: PageWorld): Promise<Ready> {
+async function prepare({ o, u }: PageWorld): Promise<Ready> {
   // 一条提醒都没有时的样子。
   const list = o.store.listInboxItems
   o.store.listInboxItems = () => []
@@ -84,34 +84,13 @@ async function prepare({ o, u, ids }: PageWorld): Promise<Ready> {
         { actor: 'hub' },
       ),
     )
-  o.store.recordActivity(
-    ids.managed,
-    [
-      '$ bun run release --channel stable --notes "修好登录页在手机上换行太早的问题，并补上说明"',
-      '等待确认：发布到正式环境？',
-    ].map((text) => ({ ts: new Date(o.now()).toISOString(), kind: 'output' as const, text })),
-  )
-  const task = { task_id: ids.managed }
-  o.must(
-    o.store.append(
-      {
-        type: 'inbox.item_created',
-        workspace: WS,
-        ...task,
-        payload: {
-          item_id: 'demo.approve',
-          source: 'task',
-          source_ref: ids.managed,
-          reason: 'awaiting_approval',
-          level: 'interrupt',
-          title: `[${WS}] 要发布到正式环境，等你批准`,
-          body: '发布后使用者会马上看到新的登录页。',
-          actions: ['approve', 'deny', 'reply'],
-        },
-      } as Parameters<typeof o.store.append>[0],
-      { actor: 'hub' },
-    ),
-  )
+  // 以前的隔离检查留下的提醒：只能看、能收起。
+  remind('demo.isolation', {
+    source: 'isolation',
+    level: 'interrupt',
+    title: '电脑 mini 上的隔离没有生效',
+    body: '先别让它干活。',
+  })
   remind('demo.question', {
     reason: 'question',
     level: 'interrupt',
@@ -121,7 +100,7 @@ async function prepare({ o, u, ids }: PageWorld): Promise<Ready> {
     actions: ['reply'],
   })
   remind('demo.long', {
-    source: 'out_of_band',
+    source: 'automation',
     level: 'decide',
     title: '构建没有通过',
     body: LONG_BODY,

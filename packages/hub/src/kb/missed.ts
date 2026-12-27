@@ -14,39 +14,18 @@ import type { LedgerStore } from '../ledger/store.ts'
  * 搜不到的记录（add-knowledge-evolution D2）：检索在读者看得到的范围里没有任何知识按词对上时记一条 `kb.missed`
  * （只是意思相近的不算对上，add-knowledge-finding D6）。
  *
- * 只有定得准项目的才记：派工会话按它绑定的任务；角色要只能进一个项目（全局不算）、不能读外部内容，手上没有
+ * 只有定得准项目的才记：角色要只能进一个项目（全局不算）、不能读外部内容，手上没有
  * 进行中的试单和自动化任务（检索不带任务，分不清是为哪件事搜的），自己也没有知识线索的规则。
  * 同一读者同一查询一天一次由账本的唯一索引保证；记不下来不影响检索的结果。
  */
 
 export type MissedLedger = Pick<
   LedgerStore,
-  | 'append'
-  | 'getTask'
-  | 'latestTaskEvent'
-  | 'taskObservation'
-  | 'roleOpenTrialRuns'
-  | 'roleHasAutomationTask'
+  'append' | 'roleOpenTrialRuns' | 'roleHasAutomationTask'
 >
 
-/** 谁在搜：派工会话给任务编号，角色给认证出的角色。 */
-export type MissedReader = { task: string } | { role: Principal }
-
 /** 这次搜空记到哪个项目、记成谁；不该记的为 null。 */
-function placeOf(
-  ledger: MissedLedger,
-  who: MissedReader,
-): { reader: string; workspace: string } | null {
-  if ('task' in who) {
-    const task = ledger.getTask(who.task)
-    if (!task || (task.contract.kind === 'delivery' && task.contract.trial !== undefined))
-      return null
-    const created = ledger.latestTaskEvent(task.id, 'task.created')
-    if (created?.type !== 'task.created' || created.payload.automation !== undefined) return null
-    if (ledger.taskObservation(task.id)?.external != null) return null
-    return { reader: `task:${task.id}`, workspace: task.workspace }
-  }
-  const p = who.role
+function placeOf(ledger: MissedLedger, p: Principal): { reader: string; workspace: string } | null {
   const [workspace, ...others] = p.workspaces.filter((w) => w !== GLOBAL_WORKSPACE_REF)
   if (workspace === undefined || others.length > 0 || p.reads_external) return null
   if ((p.automation ?? []).some((r) => r.if.check === 'knowledge_signals')) return null
@@ -62,11 +41,11 @@ function placeOf(
  */
 export async function missedOf(
   o: { home: string; ledger: MissedLedger; at: number },
-  who: MissedReader,
+  who: Principal,
   reader: KbReader,
   input: SearchInput,
   found: SearchOutput,
-): Promise<((confirmed: MissedReader) => void) | null> {
+): Promise<((confirmed: Principal) => void) | null> {
   const query = input.query?.trim() ?? ''
   // 目录请求不是检索；点名要外部调研的，查询可能抄自外部内容，不进账本。
   if (query === '' || input.research === true) return null

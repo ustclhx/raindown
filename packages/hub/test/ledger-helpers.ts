@@ -3,15 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   type CheckResult,
-  type CreateTaskRequest,
   deliverableVersion,
   deliveryContract,
-  isManagedTask,
-  type ManagedTaskView,
-  managedContract,
-  ok,
   type PlatformAnswer,
-  type TaskView,
   UNAVAILABLE_KNOWLEDGE,
   withDeliverableDefaults,
 } from '@raindown/core'
@@ -20,26 +14,9 @@ import {
   type LedgerStore,
   type OpenLedgerOptions,
   openLedger,
-  type RoleLookup,
 } from '../src/index.ts'
 
 export const WS = 'ws/demo'
-
-/** 与角色权限无关的测试用：任何角色都存在，且任何身份都可以创建。 */
-export const anyRole: RoleLookup = async (name) => ok({ name, creatable_by: ['*'] })
-/** 不像密钥的 SHA-256 占位值。 */
-export const SHA = 'ab'.repeat(32)
-
-/** 托管建任务请求（不带种类）。 */
-export function contractInput(over: Partial<CreateTaskRequest> = {}): CreateTaskRequest {
-  return { goal: '写一个测试', workspace: WS, role: 'developer', executor: 'fake', ...over }
-}
-
-/** 入账的托管合同（`task.created` 载荷用，带 `kind: 'managed'`）。 */
-export const contract = (over: Partial<CreateTaskRequest> = {}) =>
-  managedContract.parse({ kind: 'managed', ...contractInput(over) })
-
-export const result = (node = 'n1') => ({ summary: '完成', executor: 'fake', node_id: node })
 
 /** 可控时钟：每次读取前进 step 毫秒。 */
 export function stepClock(start = Date.parse('2026-10-24T00:00:00.000Z'), step = 1000) {
@@ -75,88 +52,12 @@ export async function tempLedger(opts: OpenLedgerOptions = {}) {
   }
 }
 
-/** 某任务各类事件的合法草稿（结构上合法；状态是否允许由账本判断）。 */
-export function drafts(
-  id: string,
-  o: { attempt?: number; leaseId?: string; node?: string; ws?: string } = {},
-) {
-  const ws = o.ws ?? WS
-  const node = o.node ?? 'n1'
-  const attempt = o.attempt ?? 1
-  const leaseId = o.leaseId ?? `l-${id}-${attempt}`
-  const base = { task_id: id, workspace: ws }
-  return {
-    'task.created': {
-      ...base,
-      type: 'task.created',
-      payload: { contract: contract({ workspace: ws }) },
-    },
-    'task.started': {
-      ...base,
-      type: 'task.started',
-      payload: { node_id: node, lease_id: leaseId, attempt },
-    },
-    'lease.granted': {
-      ...base,
-      type: 'lease.granted',
-      payload: {
-        lease_id: leaseId,
-        node_id: node,
-        token_sha256: SHA,
-        ttl_s: 60,
-        expires_at: '2026-10-24T01:00:00.000Z',
-      },
-    },
-    'task.verifying': { ...base, type: 'task.verifying', payload: { node_id: node } },
-    'task.done': { ...base, type: 'task.done', payload: { result: result(node) } },
-    'task.failed': { ...base, type: 'task.failed', payload: { message: '放弃' } },
-    'task.blocked': {
-      ...base,
-      type: 'task.blocked',
-      payload: { reason: 'question', message: '需要确认', tail: ['最后一行'] },
-    },
-    'task.unblocked': { ...base, type: 'task.unblocked', payload: { note: '已答复' } },
-    'task.requeued:manual': { ...base, type: 'task.requeued', payload: { reason: 'manual' } },
-    'task.requeued:lease_expired': {
-      ...base,
-      type: 'task.requeued',
-      payload: { reason: 'lease_expired' },
-    },
-    'task.cancel_requested': { ...base, type: 'task.cancel_requested', payload: {} },
-    'task.cancelled': { ...base, type: 'task.cancelled', payload: { reason: '不需要了' } },
-    'task.lease_expired': {
-      ...base,
-      type: 'task.lease_expired',
-      payload: {
-        lease_id: leaseId,
-        node_id: node,
-        expired_at: '2026-10-24T01:00:00.000Z',
-        attempt,
-      },
-    },
-  } satisfies Record<string, EventInput>
-}
-export type DraftKey = keyof ReturnType<typeof drafts>
-
 export const sys = { actor: 'hub' }
 
 /** 断言成功并返回数据。 */
 export function must<T>(r: { ok: true; data: T } | { ok: false; error: { message: string } }): T {
   if (!r.ok) throw new Error(`期望成功：${r.error.message}`)
   return r.data
-}
-
-/** 建一个任务并开始执行（started + lease.granted 同事务）。 */
-export function startTask(store: LedgerStore, id: string, attempt = 1) {
-  const d = drafts(id, { attempt })
-  must(store.appendMany([d['task.started'], d['lease.granted']], sys))
-  return d
-}
-
-/** 测试里读托管专有字段前收窄：不是托管任务就直接失败。 */
-export function asManaged(task: TaskView): ManagedTaskView {
-  if (!isManagedTask(task)) throw new Error(`任务 ${task.id} 不是托管任务`)
-  return task
 }
 
 // ---------- 交付任务（add-delivery-tasks） ----------
@@ -317,6 +218,22 @@ export function deliveryDrafts(
     'task.cancelled': { ...base, type: 'task.cancelled', payload: { reason: '不需要了' } },
     'task.requeued': { ...base, type: 'task.requeued', payload: { reason: 'manual' } },
   } satisfies Record<string, EventInput>
+}
+
+/** 每个账本里已经用掉的领取编号个数：同一账本里连着领几张时编号不撞。 */
+const claimsUsed = new WeakMap<LedgerStore, number>()
+
+/** 本人领下一张待领的任务，返回它各类事件的草稿（没给编号时按账本依次取）。 */
+export function startTask(
+  store: LedgerStore,
+  id: string,
+  o: Parameters<typeof deliveryDrafts>[1] = {},
+) {
+  const n = (claimsUsed.get(store) ?? 0) + 1
+  claimsUsed.set(store, n)
+  const d = deliveryDrafts(id, { claim: claimIdOf(n), submission: submissionIdOf(n), ...o })
+  must(store.append(d['task.claimed'], { actor: 'user' }))
+  return d
 }
 
 /** 直接写一个排队中的交付任务（交付建任务入口在第 4 节）。 */

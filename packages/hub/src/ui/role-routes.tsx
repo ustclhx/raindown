@@ -411,14 +411,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         return {
           id: task.id,
           goal: task.contract.goal,
-          status:
-            stage === 'stalled'
-              ? 'stuck'
-              : column === 'waiting_you'
-                ? 'waiting'
-                : column === 'todo'
-                  ? 'todo'
-                  : 'doing',
+          status: column === 'waiting_you' ? 'waiting' : column === 'todo' ? 'todo' : 'doing',
           workspace: task.workspace,
           due_at,
         }

@@ -1,22 +1,16 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import {
-  BLOCKED_MESSAGE_MAX,
   checkContractSecrets,
   findHighConfidenceSecrets,
   HIGH_CONFIDENCE_RULES,
   LOW_CONFIDENCE_RULES,
-  redactLines,
   redactSecrets,
   redactThenClip,
   registerKnownSecrets,
   sanitizeAndSlice,
-  sanitizeMessage,
-  sanitizeTail,
   sanitizeText,
   shownLine,
-  TAIL_LINE_MAX,
-  TAIL_TOTAL_MAX_BYTES,
 } from '../src/index.ts'
 
 describe('高 / 低置信度规则与合同检查', () => {
@@ -214,9 +208,8 @@ describe('私钥块被截取窗口切断（第三轮复核第 1 条）', () => {
     const window = lines.slice(-40)
     expect(window.some((l) => l.includes('BEGIN'))).toBe(false)
     expect(leaked(redactSecrets(window.join('\n')).split('\n'))).toEqual([])
-    expect(leaked(sanitizeTail(window))).toEqual([])
-    // 节点的做法：先对完整缓冲脱敏，再取末尾 40 行。
-    const redacted = redactLines(lines).slice(-40)
+    // 先对完整文字脱敏，再取末尾 40 行。
+    const redacted = redactSecrets(lines.join('\n')).split('\n').slice(-40)
     expect(leaked(redacted)).toEqual([])
     expect(redacted).toContain('要继续吗？')
   })
@@ -227,27 +220,6 @@ describe('私钥块被截取窗口切断（第三轮复核第 1 条）', () => {
     expect(out).toBe('普通输出\n[REDACTED:private-key]')
     const many = [...Array.from({ length: 300 }, () => 'B'.repeat(64)), `-----END ${label}-----`]
     expect(redactSecrets(many.join('\n')).split('\n')).toHaveLength(101)
-  })
-})
-
-describe('sanitizeTail / sanitizeMessage', () => {
-  test('单行截断到 2000 字符', () => {
-    const [line] = sanitizeTail(['z'.repeat(TAIL_LINE_MAX + 500)])
-    expect(line).toHaveLength(TAIL_LINE_MAX)
-    expect(line?.endsWith('…')).toBe(true)
-  })
-
-  test('总量不超过 16KB，保留最近的行', () => {
-    const lines = Array.from({ length: 200 }, (_, i) => `${i}`.padEnd(500, '.'))
-    const kept = sanitizeTail(lines)
-    expect(Buffer.byteLength(kept.join('\n'), 'utf8')).toBeLessThanOrEqual(TAIL_TOTAL_MAX_BYTES)
-    expect(kept.at(-1)).toBe(lines.at(-1))
-    expect(kept.length).toBeLessThan(lines.length)
-  })
-
-  test('说明也会脱敏', () => {
-    const secret = j('gh', 'o_', 'b'.repeat(36))
-    expect(sanitizeMessage(`用 ${secret}？`)).toBe('用 [REDACTED:github-token]？')
   })
 })
 
@@ -281,13 +253,9 @@ describe('性能：病态输入不造成回溯爆炸（复核第 1 条）', () =
    */
   const HANG_GUARD_MS = 1000
 
-  test.each(patterns)('1MB 的 %p 重复：sanitizeTail / sanitizeMessage 不挂死', (p) => {
+  test.each(patterns)('1MB 的 %p 重复：清洗后截断不挂死', (p) => {
     const big = p.repeat(Math.ceil(MB / p.length))
-    // 拆分本身不计入耗时。
-    const chunks = big.match(/.{1,1000}/g) ?? []
-    expect(timed(() => sanitizeTail([big]))).toBeLessThan(HANG_GUARD_MS)
-    expect(timed(() => sanitizeTail(chunks))).toBeLessThan(HANG_GUARD_MS)
-    expect(timed(() => sanitizeMessage(big))).toBeLessThan(HANG_GUARD_MS)
+    expect(timed(() => sanitizeText(big, 8192))).toBeLessThan(HANG_GUARD_MS)
   })
 
   /** 批量测量进程 CPU 时间，排除被其他进程抢占的墙钟时间并摊薄计时分辨率误差。 */
@@ -303,9 +271,10 @@ describe('性能：病态输入不造成回溯爆炸（复核第 1 条）', () =
     return min
   }
 
+  const TEXT_BYTES = 16 * 1024
   test.each(patterns)('16KB 的 %p 重复直接脱敏也是线性的', (p) => {
-    const small = p.repeat(Math.ceil(TAIL_TOTAL_MAX_BYTES / 4 / p.length))
-    const text = p.repeat(Math.ceil(TAIL_TOTAL_MAX_BYTES / p.length))
+    const small = p.repeat(Math.ceil(TEXT_BYTES / 4 / p.length))
+    const text = p.repeat(Math.ceil(TEXT_BYTES / p.length))
     expect(timed(() => redactSecrets(text))).toBeLessThan(HANG_GUARD_MS)
     // 两种长度都先预热，避免 JIT 只影响其中一组。
     redactSecrets(small)
@@ -332,9 +301,6 @@ describe('先遮蔽再截断、清洗后再遮蔽', () => {
         redactThenClip(text, 200),
         sanitizeText(text, 200),
         shownLine(text, 200),
-        sanitizeMessage(`${'x '.repeat(BLOCKED_MESSAGE_MAX / 2 - 5)}${value}`),
-        sanitizeTail([`${'x '.repeat(TAIL_LINE_MAX / 2 - 5)}${value}`]).join(''),
-        redactLines([`${'x '.repeat(TAIL_LINE_MAX / 2 - 5)}${value}`]).join(''),
       ]) {
         expect(out).not.toContain(value.slice(0, 6))
       }

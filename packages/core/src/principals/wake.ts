@@ -259,7 +259,6 @@ export interface WakeQueueDraft {
  * 入队时的任务事实：种类、现在指给的角色（退回自动完成时是重新指给的角色）与试单部位。新建任务时取自要写入的合同。
  */
 export interface WakeQueueTask {
-  kind: string
   assignee: string | null
   trial_part: string | null
 }
@@ -277,7 +276,7 @@ function isQueueDraft(draft: WakeQueueDraft): boolean {
 /**
  * 这条入队事件要不要带叫醒计划（D8）：同时满足才写——① 任务有指派；② 该角色此刻文件合法且登记了 `wake`
  * （`role` 为此刻读到的合法角色文件，读不到或不合法传 null）；③ 调用方经 `callerFrom` 判定是本人；
- * ④ 不是试单的对照任务。只算交付任务。`pickup_minutes` 取此刻文件里的值。
+ * ④ 不是试单的对照任务。`pickup_minutes` 取此刻文件里的值。
  */
 export function planWake(
   draft: WakeQueueDraft,
@@ -286,7 +285,7 @@ export function planWake(
   role: WakeRole | null,
 ): WakePlan | null {
   if (!isQueueDraft(draft)) return null
-  if (task.kind !== 'delivery' || task.assignee === null) return null
+  if (task.assignee === null) return null
   if (caller !== 'user') return null
   if (task.trial_part === 'decoy') return null
   if (role === null || role.id !== task.assignee || role.wake === undefined) return null

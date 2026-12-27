@@ -66,6 +66,6 @@
 ## Impact
 
 - 代码：`packages/hub`（新目录 `connect/`；登录表、网络入口、领取与上报、叫醒、网页）、`packages/core`（协议、事件、角色文件、操作）、`packages/mcp`（服务说明）。不加依赖。
-- 数据：角色文件多三个可选字段；账本多一种事件、几个可选字段、一张投影表和一列；`state/` 多两个文件。旧账本照旧规则重放，已有的到期时间不变。升级自动完成。**退回旧版**：用过新字段的角色在旧版不生效，账本要用升级前的备份。
+- 数据：角色文件多三个可选字段；账本多一种事件、几个可选字段、一张投影表和一列；`state/` 多两个文件。旧账本照旧规则重放，已有的到期时间不变。升级自动完成。**退回旧版**：用过新字段的角色在旧版不生效，账本要用升级步骤先复制的那份数据目录。
 - 前提：`remove-managed-dispatch` 先合并，本变更不引用它删掉的任何东西。
 - 文档：`docs/agent-access.md`、`docs/hub-auth.md`、`docs/roles.md`、`docs/delivery-tasks.md`、`docs/private-network.md`、`docs/prd.md`。

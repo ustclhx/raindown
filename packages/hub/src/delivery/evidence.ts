@@ -198,7 +198,7 @@ export function createEvidenceService(o: EvidenceServiceOptions): EvidenceServic
         return fail('failure', 'user_only', '只有使用者本人可以让中枢再查一次')
       }
       const task = ledger.getTask(taskId)
-      if (task?.contract.kind !== 'delivery') return taskNotFound(taskId)
+      if (!task) return taskNotFound(taskId)
       const snap = snapshotOf(taskId)
       if (!snap) {
         return fail(

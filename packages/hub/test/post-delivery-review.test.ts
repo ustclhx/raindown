@@ -367,7 +367,6 @@ describe('审查任务交了就结束', () => {
     const item = opened[0]?.payload.item_id as string
     const reply = await env.user('POST', `/v1/tasks/${r}/reply`, {
       block_seq: askedSeq((await env.events()).filter((e) => e.task_id === r)),
-      kind: 'text',
       text: '第三节',
     })
     expect(reply.status).toBe(200)

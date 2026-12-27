@@ -6,7 +6,6 @@ import {
   knowledgeSnapshots,
   MISSED_NEXT_TEXT,
   NO_OUTCOMES_TEXT,
-  policyVersion,
   raindownPaths,
   subjectKey,
 } from '@raindown/core'
@@ -620,8 +619,6 @@ describe('从故障一路点到成效', () => {
       ledger: o.store,
       evidence: () => ({ kind: 'automated', reads_external: false }),
       hasCredential: () => true,
-      policyVersion: () => policyVersion([]),
-      policyActions: () => new Set(),
       knowledge: knowledgeSnapshots(raindownPaths(o.home).brain),
       registeredSecrets: o.registeredSecrets,
       now: () => o.now(),

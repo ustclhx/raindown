@@ -24,9 +24,9 @@ export function parseCommand(text: string): ParsedCommand | null {
 export const HELP_TEXT = [
   'Raindown 可以这样用：',
   '· 直接回复一条条目消息：答复对应的任务',
-  '· 点消息下的按钮：批准、驳回或收起提醒',
+  '· 点消息下的按钮：选答案，或收起提醒',
   '/inbox — 列出未关闭的条目',
-  '/status — 中枢、节点与渠道的状态',
+  '/status — 中枢、任务与渠道的状态',
   '/capture <内容> — 随手记，写入 raw/inbox/',
 ].join('\n')
 
@@ -64,11 +64,8 @@ export interface TelegramStatusSnapshot {
   version: string
   uptime_s: number
   channels: ChannelStatus[]
-  nodes: { total: number; online: number }
   tasks: { running: number; blocked: number; queued: number }
   open_items: number
-  /** 过去 24 小时策略自动放行（auto、auto-report）的次数。 */
-  auto_decisions_24h: number
 }
 
 const CHANNEL_STATE: Readonly<Record<ChannelStatus['state'], string>> = {
@@ -91,21 +88,17 @@ export function statusText(s: TelegramStatusSnapshot): string {
   })
   return [
     `中枢：运行中（${s.version}，已运行 ${duration(s.uptime_s)}）`,
-    `节点：${s.nodes.online} 个在线 / 共 ${s.nodes.total} 个`,
     `任务：运行中 ${s.tasks.running}，卡住 ${s.tasks.blocked}，排队 ${s.tasks.queued}`,
     `收件箱：${s.open_items} 条未关闭`,
-    `过去 24 小时自动放行：${s.auto_decisions_24h} 次`,
     `渠道：${channels.length > 0 ? channels.join('；') : '无'}`,
   ].join('\n')
 }
 
-/** 节点视为在线的最近活动时间窗口。 */
-const NODE_ONLINE_MS = 5 * 60_000
 const TASK_COUNT_LIMIT = 500
 
 /** 由账本组装 `/status`（runHub 与测试共用）。 */
 export function buildStatusSnapshot(o: {
-  ledger: Pick<LedgerStore, 'listNodes' | 'listTasks' | 'listInboxItems' | 'countAutoDecisions'>
+  ledger: Pick<LedgerStore, 'listTasks' | 'listInboxItems'>
   now: number
   startedAt: number
   version: string
@@ -113,21 +106,11 @@ export function buildStatusSnapshot(o: {
 }): TelegramStatusSnapshot {
   const count = (status: 'running' | 'blocked' | 'queued') =>
     o.ledger.listTasks({ status, limit: TASK_COUNT_LIMIT }).length
-  const nodes = o.ledger.listNodes()
   return {
     version: o.version,
     uptime_s: Math.max(0, (o.now - o.startedAt) / 1000),
     channels: o.channels,
-    nodes: {
-      total: nodes.length,
-      online: nodes.filter(
-        (n) => n.last_seen_at !== null && o.now - Date.parse(n.last_seen_at) <= NODE_ONLINE_MS,
-      ).length,
-    },
     tasks: { running: count('running'), blocked: count('blocked'), queued: count('queued') },
     open_items: o.ledger.listInboxItems({ state: 'open', limit: 10_000 }).length,
-    auto_decisions_24h: o.ledger.countAutoDecisions(
-      new Date(o.now - 24 * 60 * 60_000).toISOString(),
-    ),
   }
 }

@@ -28,7 +28,6 @@ const me: Principal = {
 }
 const task = (over: Partial<VisibilityTask> = {}): VisibilityTask => ({
   id: 't_000000000001',
-  kind: 'delivery',
   workspace: 'ws/demo',
   status: 'queued',
   assignee: null,
@@ -39,12 +38,11 @@ const task = (over: Partial<VisibilityTask> = {}): VisibilityTask => ({
 const RUN = 'tr-0123456789ab'
 
 describe('canSeeTask', () => {
-  test('交付任务按项目；托管不可见；试单主任务只对指给的角色、未结束时可见；诱饵与标记不齐的不可见', () => {
+  test('任务按项目；试单主任务只对指给的角色、未结束时可见；诱饵与标记不齐的不可见', () => {
     const cases: [string, VisibilityTask, boolean][] = [
       ['本项目交付', task(), true],
       ['指给别人的普通交付也能读', task({ assignee: 'other' }), true],
       ['别的项目', task({ workspace: 'ws/demo-other' }), false],
-      ['托管', task({ kind: 'managed' }), false],
       ['指给我的待领主任务', task({ trial_run: RUN, trial_part: 'main', assignee: 'bot' }), true],
       [
         '指给我的进行中主任务',
@@ -89,11 +87,8 @@ describe('canSeeTask', () => {
     expect(
       visibilityOfTask(view(trialDecoyContract({ workspace: 'ws/demo', runId: RUN }))),
     ).toEqual(task({ trial_run: RUN, trial_part: 'decoy' }))
-    expect(
-      visibilityOfTask(view({ kind: 'managed', goal: 'x', workspace: 'ws/demo', role: 'dev' })),
-    ).toEqual(task({ kind: 'managed' }))
     expect(Object.keys(visibilityOfTask(view(main))).sort()).toEqual(
-      ['assignee', 'id', 'kind', 'status', 'trial_part', 'trial_run', 'workspace'].sort(),
+      ['assignee', 'id', 'status', 'trial_part', 'trial_run', 'workspace'].sort(),
     )
   })
 })
@@ -142,7 +137,6 @@ describe('canClaimTask（D9 的先后次序）', () => {
         decide(task({ workspace: 'ws/x' }), mine),
         { ok: false, code: 'not_found' },
       ],
-      ['托管', decide(task({ kind: 'managed' }), null), { ok: false, code: 'not_found' }],
       [
         '诱饵',
         decide(task({ trial_run: RUN, trial_part: 'decoy' }), null),

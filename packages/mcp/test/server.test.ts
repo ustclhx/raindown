@@ -72,6 +72,24 @@ describe('actor 规则', () => {
 })
 
 describe('工具清单', () => {
+  test('知识工具的参数带着与中枢相同的上限，超限在本地就以用法错误拒绝', async () => {
+    const client = await connect({ actor: 'claude', home: await initTempHome('raindown-mcp-') })
+    const { tools } = await client.listTools()
+    const schemaOf = (name: string) =>
+      tools.find((t) => t.name === name)?.inputSchema.properties as Record<
+        string,
+        Record<string, unknown>
+      >
+    expect(schemaOf('kb_search').limit?.maximum).toBe(100)
+    expect(schemaOf('kb_search').query?.maxLength).toBe(500)
+    expect(schemaOf('kb_query').filters?.maxItems).toBe(20)
+    expect(schemaOf('kb_get').id?.maxLength).toBe(512)
+    expect((await callJson(client, 'kb_search', { query: '发布', limit: 101 })).doc).toMatchObject({
+      ok: false,
+      error: { kind: 'usage' },
+    })
+  })
+
   test('每个操作一个工具：名称、描述与 inputSchema 来自操作定义', async () => {
     const client = await connect({ actor: 'claude' })
     const { tools } = await client.listTools()
@@ -91,6 +109,28 @@ describe('工具清单', () => {
       expect(tool?.description).toBe(op.summary)
       expect(tool?.inputSchema).toEqual(toolInputSchema(op) as never)
       expect(tool?.inputSchema.type).toBe('object')
+    }
+  })
+
+  test('只给本人的操作、只属于角色的工具、上报与原始事件：普通会话和绑定了项目的会话按名调用都是 unknown_tool', async () => {
+    const hidden = operations.filter(
+      (op) =>
+        op.userOnly ||
+        ['raindown_report', 'event_get', 'task_propose', 'kb_propose', 'kb_research'].includes(
+          op.name,
+        ),
+    )
+    expect(hidden.map((op) => op.name)).toContain('task_reply')
+    for (const binding of [undefined, { workspace: 'ws/product-res' }]) {
+      const client = await connect({ actor: 'claude', ...(binding ? { binding } : {}) })
+      for (const op of hidden) {
+        const { isError, doc } = await callJson(client, op.name, {})
+        expect([op.name, isError, (doc.error as { code: string }).code]).toEqual([
+          op.name,
+          true,
+          'unknown_tool',
+        ])
+      }
     }
   })
 

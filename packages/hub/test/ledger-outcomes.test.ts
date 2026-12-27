@@ -667,11 +667,11 @@ describe('读函数与投影', () => {
         D23,
       ),
     )
-    const before = store.snapshot({ includeSoft: false })
+    const before = store.snapshot()
     expect(before.outcomes?.length).toBe(3)
     expect(before.outcomes?.every((r) => r.state === 'judged')).toBe(true)
     expect(store.rebuild().ok).toBe(true)
-    expect(store.snapshot({ includeSoft: false })).toEqual(before)
+    expect(store.snapshot()).toEqual(before)
   })
 })
 

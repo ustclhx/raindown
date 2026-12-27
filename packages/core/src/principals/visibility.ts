@@ -19,17 +19,16 @@ import { type Principal, roleActor } from './types.ts'
  * 角色的可见范围（add-role-claims D6、D9）：纯函数，中枢的读接口、领取、上报和建任务共用。
  *
  * 看得到 = 交付任务，项目在角色范围内，且不是试单；或者是指给这个角色、还没结束的试单主任务。
- * 诱饵对任何角色都不可见，托管任务对角色一律不可见。看不到的与不存在的走同一个出口
+ * 诱饵对任何角色都不可见。看不到的与不存在的走同一个出口
  * （`not_found`、HTTP 404、同一句"没有任务 <编号>"、没有附加详情）。
  */
 
 /**
- * 判定要用到的任务字段（D6）：只有编号、种类、项目、状态、指派与试单标记，不含合同正文、约定、领取与结果。
+ * 判定要用到的任务字段（D6）：只有编号、项目、状态、指派与试单标记，不含合同正文、约定、领取与结果。
  * 中枢按编号读判定信息时只取这几列（`roleTaskLookup`），完整任务等判为看得到之后再读。
  */
 export interface VisibilityTask {
   id: string
-  kind: string
   workspace: string
   status: TaskStatus
   assignee: string | null
@@ -41,7 +40,6 @@ export interface VisibilityTask {
 export function visibilityTask(src: VisibilityTask): VisibilityTask {
   return {
     id: src.id,
-    kind: src.kind,
     workspace: src.workspace,
     status: src.status,
     assignee: src.assignee,
@@ -55,17 +53,15 @@ export function visibilityOfTask(task: TaskView): VisibilityTask {
   const c = task.contract
   return visibilityTask({
     id: task.id,
-    kind: c.kind,
     workspace: task.workspace,
     status: task.status,
     assignee: taskAssignee(task),
-    trial_run: c.kind === 'delivery' ? (c.trial?.run_id ?? null) : null,
-    trial_part: c.kind === 'delivery' ? (c.trial?.part ?? null) : null,
+    trial_run: c.trial?.run_id ?? null,
+    trial_part: c.trial?.part ?? null,
   })
 }
 
 export function canSeeTask(p: Pick<Principal, 'id' | 'workspaces'>, task: VisibilityTask): boolean {
-  if (task.kind !== 'delivery') return false
   if (!p.workspaces.includes(task.workspace)) return false
   if (task.trial_run === null && task.trial_part === null) return true
   // 试单标记不齐（只有编号或只有部位）不当普通任务：一律看不到。
@@ -189,7 +185,7 @@ export function roleContractOf(
     workspace: task.workspace,
     section: 'contract',
     goal: c.goal,
-    context: c.kind === 'delivery' ? [...(c.context ?? [])] : [],
+    context: [...(c.context ?? [])],
     deliverable: task.deliverable,
     knowledge: knowledge === undefined ? null : publicTaskKnowledge(knowledge),
   }

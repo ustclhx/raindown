@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { raindownPaths } from '../packages/core/src/index.ts'
 import {
   addRole,
-  controlDispatch,
   controlFakePrograms,
   createWorld,
   DAY,
@@ -133,7 +132,7 @@ describe('验收 1：纯探测的正常一天', () => {
     // 整段（含前一天与 D+1 早上）新任务、观察、自动化、收件箱新条目、推送、模型调用、叫醒都是 0。
     expect(disturbances(after)).toEqual(ZERO)
     expect(await deliveries(w)).toBe(0)
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
     expect(w.rx.count('triage-bot')).toBe(0)
     // D 日账本里只有前一天的日报与每日备份（逐类列出）。
     const inD = all.filter((e) => Date.parse(e.ts) >= D && Date.parse(e.ts) < D + DAY)
@@ -185,14 +184,10 @@ describe('验收 1：纯探测的正常一天', () => {
     )
     const alerts = disturbances(await w.events(before))
     expect([alerts.items, alerts.pushed, await deliveries(w)]).toEqual([1, 1, 1])
-    // 计数器的正向对照：两个假程序各被一张任务触发一次；派工一次。
-    // 先只派工，避免假程序的标记掩盖派工漏计。
-    await controlDispatch(w)
-    expect(await modelCounters(w)).toEqual({ claude: 0, codex: 0, dispatch: 1 })
-    expect(await noModelCalls(w)).toBe(false)
+    // 计数器的正向对照：两个假程序各被一张任务触发一次。
     await controlFakePrograms(w)
-    expect(await modelCounters(w)).toEqual({ claude: 1, codex: 1, dispatch: 1 })
-    expect(await noModelCalls(w)).toBe(false)
+    expect(modelCounters(w)).toEqual({ claude: 1, codex: 1 })
+    expect(noModelCalls(w)).toBe(false)
     await w.stop()
   }, 120_000)
 })
@@ -396,7 +391,7 @@ describe('验收 7：监测中断不开"对方挂了"的任务', () => {
       count(quiet, (e) => e.type === 'automation.fired'),
       w.rx.count('triage-bot'),
     ]).toEqual([0, 0, 0, 0])
-    expect(await noModelCalls(w)).toBe(true)
+    expect(noModelCalls(w)).toBe(true)
 
     // X 日的日报：要看一眼；推送组写真实空档"几点到几点没有数据"；密钥缺失组只列没测成的次数和原因、没有空档。
     const dayReports = await reportOf(localDate(at(0, 0)))

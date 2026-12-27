@@ -14,7 +14,7 @@
         "claimant": {
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
         },
         "mine": {
           "type": "boolean",
@@ -81,13 +81,9 @@
                   "type": "string",
                   "enum": [
                     "waiting-human-reassign",
-                    "waiting-human-approval",
                     "waiting-human-answer",
                     "waiting-human-review",
-                    "stalled",
                     "unclaimed",
-                    "queued",
-                    "idle",
                     "working"
                   ]
                 },
@@ -141,7 +137,7 @@
                     "by": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                     },
                     "text": {
                       "type": "string"
@@ -177,7 +173,7 @@
                     "by": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                     },
                     "text": {
                       "type": "string"
@@ -213,7 +209,7 @@
                     "by": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                     },
                     "text": {
                       "type": "string"
@@ -249,7 +245,7 @@
                     "by": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                     },
                     "text": {
                       "type": "string"
@@ -829,7 +825,7 @@
                   "by": {
                     "type": "string",
                     "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                    "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                    "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                   },
                   "text": {
                     "type": "string"

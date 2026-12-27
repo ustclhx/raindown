@@ -8,13 +8,11 @@ export {
   PROJECTION_KEYS,
   PROJECTION_TABLES,
   type ProjectionTable,
-  SOFT_COLUMNS,
 } from './schema.ts'
 export {
   type AppendOptions,
   type EventInput,
   type InboxItemFilter,
-  type LeaseRecord,
   type LedgerStore,
   type OpenLedgerOptions,
   type OutcomeRecord,
@@ -24,22 +22,17 @@ export {
   type SnapshotWriter,
   type TaskSnapshot,
 } from './store.ts'
-export { isReservedIdempotencyKey, taskKind } from './task-rules.ts'
+export { isReservedIdempotencyKey } from './task-rules.ts'
 export {
-  acceptedReplyKinds,
   type CancelTaskOptions,
-  type CreateTaskOptions,
   createTaskService,
   fieldIssues,
   generateReplyId,
   generateTaskId,
   type ReplyTaskOptions,
   type RetryTaskOptions,
-  type RoleLookup,
-  roleLookupFromHome,
   type TaskService,
   type TaskServiceOptions,
-  type VerifyPolicyCheck,
   type WorkspaceCheck,
   type WorkspaceInfo,
   type WorkspaceLookup,

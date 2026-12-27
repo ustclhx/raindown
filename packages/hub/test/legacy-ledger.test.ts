@@ -227,7 +227,7 @@ test('数据目录里还没有 state/：文件名检查返回空列表，不建�
   expect(existsSync(dir)).toBe(false)
 })
 
-test('空数据目录：正常启动并建出 ledger-v2.db，新建任务为托管任务，重启成功', async () => {
+test('空数据目录：正常启动并建出 ledger-v2.db，新建任务，重启成功', async () => {
   const home = await setupHome()
   const paths = raindownPaths(home)
   expect(paths.ledgerDb).toBe(join(paths.state, 'ledger-v2.db'))
@@ -238,19 +238,14 @@ test('空数据目录：正常启动并建出 ledger-v2.db，新建任务为托�
   hub = first.data
   expect(existsSync(paths.ledgerDb)).toBe(true)
   const token = readFileSync(paths.hubToken, 'utf8').trim()
-  const created = await fetch(`${hub.url}/v1/tasks`, {
+  const created = await fetch(`${hub.url}/v1/delivery-tasks`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      goal: '本版本任务',
-      workspace: 'ws/global',
-      role: 'dev',
-      executor: 'fake',
-    }),
+    body: JSON.stringify({ goal: '本版本任务', workspace: 'ws/global' }),
   })
   const body = (await created.json()) as { ok: boolean; data?: { task: { contract: unknown } } }
   expect(body.ok).toBe(true)
-  expect(body.data?.task.contract).toMatchObject({ kind: 'managed', executor: 'fake' })
+  expect(body.data?.task.contract).toMatchObject({ kind: 'delivery', goal: '本版本任务' })
   await hub.stop()
   hub = undefined
   expect(await findLegacyLedgerFiles(paths.state)).toEqual([])

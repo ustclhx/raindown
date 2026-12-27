@@ -21,10 +21,10 @@ import { defineOperation, requireUser } from './operation.ts'
  * - `kb_propose`：只给开了"提知识修改"的角色（`roleOnly`，命令行不生成命令），经中枢 `POST /v1/suggestions`
  *   提一份 `kind: kb_diff` 的建议，等本人在建议页或 `raindown suggestion show/approve` 里看、批，按规则可以自动生效的由中枢写入；
  * - `kb_write`、`kb_remove`：只给本人（`userOnly`），在本机直接写或删一个规范、内部知识或技能里的文件，
- *   与批准同一把写锁、同一套检查；策略动作 `kb.write`。
+ *   与批准同一把写锁、同一套检查。
  * - `kb_research`：只给开了"写外部调研"的角色（`roleOnly`），经中枢 `POST /v1/kb/research` 写一条外部调研；
  * - `kb_research_add`、`kb_research_remove`：只给本人（`userOnly`，命令行 `raindown kb research add|remove`），
- *   在本机经同一个写入函数写或删；策略动作 `kb.write`。
+ *   在本机经同一个写入函数写或删。
  */
 
 type CreateData = z.infer<typeof suggestionsCreateData>

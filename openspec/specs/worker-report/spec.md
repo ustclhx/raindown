@@ -1,7 +1,7 @@
 # worker-report Specification
 
 ## Purpose
-让 worker 通过 Raindown 自己的 MCP 工具结构化地说明当前状态和需要人决定的问题，不再只能由适配器从 harness 的输出里推断；并规定上报与推断结果如何合并。
+让领取人通过 Raindown 自己的工具结构化地交结果、提问、报卡住和报失败，使任务状态与要人决定的问题都来自它写明的字段，不靠猜。
 
 ## Requirements
 

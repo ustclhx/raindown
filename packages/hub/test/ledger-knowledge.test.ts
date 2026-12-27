@@ -51,6 +51,18 @@ afterEach(() => {
 
 const FIXTURE = join(import.meta.dir, 'fixtures', 'suggestions-v1')
 const NEW_COLUMNS = ['lane', 'counted', 'verdict', 'reverted', 'restored']
+/** 任务表里跟着托管任务一起去掉的列（remove-managed-dispatch）。 */
+const GONE_COLUMNS = [
+  'attempt',
+  'cancel_requested',
+  'result_json',
+  'last_activity_at',
+  'activity_json',
+  'resume_json',
+  'branch',
+  'worktree',
+  'repo_snapshot_json',
+]
 const BY = 'curator'
 const role = { actor: `role:${BY}` }
 const user = { actor: 'user' }
@@ -145,9 +157,9 @@ function refused(
 }
 
 const rebuiltSame = (store: LedgerStore) => {
-  const before = store.snapshot({ includeSoft: false })
+  const before = store.snapshot()
   must(store.rebuild())
-  expect(store.snapshot({ includeSoft: false })).toEqual(before)
+  expect(store.snapshot()).toEqual(before)
 }
 
 const reportBase = VALID_PAYLOADS.find((f) => f.type === 'report.daily')?.payload
@@ -185,7 +197,7 @@ const TRIAL = {
 }
 
 describe('旧数据目录升级', () => {
-  /** 全部投影的行（按主键排），不含新加的列。 */
+  /** 全部投影的行（按主键排），不含新加的和去掉的列。 */
   async function oldRows(path: string) {
     const db = await openDatabase(path)
     try {
@@ -193,7 +205,10 @@ describe('旧数据目录升级', () => {
         PROJECTION_TABLES.map((t) => [
           t,
           (db.prepare(`SELECT * FROM ${t} ORDER BY 1`).all() as Record<string, unknown>[]).map(
-            (r) => Object.fromEntries(Object.entries(r).filter(([k]) => !NEW_COLUMNS.includes(k))),
+            (r) =>
+              Object.fromEntries(
+                Object.entries(r).filter(([k]) => ![...NEW_COLUMNS, ...GONE_COLUMNS].includes(k)),
+              ),
           ),
         ]),
       )
@@ -338,7 +353,7 @@ describe('旧数据目录升级', () => {
       db.close()
     }
     await sql(
-      "CREATE TRIGGER stop_replay BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT, '中断'); END",
+      "CREATE TRIGGER stop_replay BEFORE INSERT ON daily_reports BEGIN SELECT RAISE(ABORT, '中断'); END",
     )
     const before = [await definitions(path), await oldRows(path)]
     await expect(openLedger(path)).rejects.toThrow('账本升级失败')
@@ -623,16 +638,9 @@ describe('搜不到', () => {
     rebuiltSame(store)
   })
 
-  test('派工会话的任务要在这个项目里', async () => {
+  test('读者只有角色；项目要对得上', async () => {
     const { store } = await ledger()
-    createDelivery(store, 't_1')
-    must(store.append(missed({ reader: 'task:t_1' }), hub))
-    expect(refused(store, [missed({ reader: 'task:t_none' })], hub)).toBe('invalid_event')
-    const other = {
-      ...missed({ reader: 'task:t_1', workspace: 'ws/other' }),
-      workspace: 'ws/other',
-    }
-    expect(refused(store, [other as EventInput], hub)).toBe('invalid_event')
+    expect(refused(store, [missed({ reader: 'task:t_1' })], hub)).toBe('invalid_event')
     expect(refused(store, [missed({ workspace: 'ws/other' })], hub)).toBe('invalid_event')
   })
 

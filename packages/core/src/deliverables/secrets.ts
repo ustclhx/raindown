@@ -13,7 +13,7 @@ import type { SpecProblem } from './types.ts'
 /** 已登记密钥值的替换函数：把文本中的登记值换成标记，其余不变。 */
 export type RegisteredSecrets = (text: string) => string
 
-/** 没有登记值时的名单（例如节点或命令行在本地体检时）。 */
+/** 没有登记值时的名单（例如命令行在本地体检时）。 */
 export const NO_REGISTERED_SECRETS: RegisteredSecrets = (text) => text
 
 const hasRegistered = (text: string, registered: RegisteredSecrets): boolean =>

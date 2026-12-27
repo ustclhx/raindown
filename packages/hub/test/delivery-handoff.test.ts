@@ -152,15 +152,12 @@ describe('换手：三种模式 × 四种起始状态', () => {
     }
   }
 
-  test('托管、已结束的任务 not_handoffable；转给不存在或进不了项目的角色 role_not_authorized；都不写', async () => {
+  test('已结束的任务 not_handoffable；转给不存在或进不了项目的角色 role_not_authorized；都不写', async () => {
     const e = await setup()
-    const managed = await e.managedLease()
     const cancelled = await e.create()
     await e.post(`/v1/tasks/${cancelled.id}/cancel`, {})
     const other = await e.create({ workspace: OTHER_WS })
     const seq = e.store.seq()
-    const r1 = await handoff(e, managed.task.id, { mode: 'takeover', seen_claim_id: null })
-    expect(r1.body.error.code).toBe('not_handoffable')
     const r2 = await handoff(e, cancelled.id, { mode: 'release', seen_claim_id: null })
     expect(r2.body.error.code).toBe('not_handoffable')
     const r3 = await handoff(e, other.id, { mode: 'reassign', to: 'nobody', seen_claim_id: null })

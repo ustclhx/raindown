@@ -29,14 +29,13 @@ import { tidyHtml } from './tidy-html.ts'
 /**
  * 交付任务的端到端测试（add-delivery-tasks 第 8 节）：每个用例一个经 `raindown init` 建的临时数据目录，
  * 起真实中枢（`runHub`，真实端口），命令行走真实入口 `runCli`，网页按浏览器的方式取页面、读表单、带 cookie 提交，
- * 节点用 HTTP 协议模拟（不起执行器、不调用任何模型）。账本只经第二个只读用途的连接查看，不往里写。
+ * 不调用任何模型。账本只经第二个只读用途的连接查看，不往里写。
  *
- * 覆盖 delivery-tasks 主流程、task-ledger「混合账本重建」「用旧数据目录启动」、node-protocol「队列里只有交付任务」
- * 「两种任务混在队列里」、knowledge-access「命令行由本人调用」，以及非本人身份在三种入口都不能签收、退回，
+ * 覆盖 delivery-tasks 主流程、task-ledger「重启与重建后不变」「用旧数据目录启动」、knowledge-access「命令行由本人调用」，以及非本人身份在三种入口都不能签收、退回，
  * 带尖括号、引号、& 的文字在页面上按文字显示。
  */
 
-// 清空并还原派工环境（身份、中枢地址、令牌）与数据目录变量；每个用例自己设临时目录。
+// 清空并还原身份、中枢地址、令牌与数据目录变量；每个用例自己设临时目录。
 useIsolatedEnv({ home: true })
 
 const WS = 'ws/global'
@@ -199,44 +198,6 @@ const ready = (id: string, claimId: string, fields: Json, summary = '整理好�
   summary,
   fields,
 })
-
-// ---------- 模拟节点（HTTP 节点协议，user token，与 hub/test/nodes.test.ts 的领取—完成步骤相同） ----------
-
-function simNode(nodeId: string, capabilities: string[]) {
-  const client = new HubClient({ home, actor: 'user' })
-  return {
-    async register() {
-      const r = await client.request('nodes-register', {
-        node_id: nodeId,
-        hostname: 'e2e',
-        version: '0.0.0',
-        capabilities,
-      })
-      expect(r.ok).toBe(true)
-    },
-    async acquire(waitS = 0): Promise<Json | null> {
-      const r = await client.request('leases-acquire', {
-        node_id: nodeId,
-        capabilities,
-        wait_s: waitS,
-      })
-      if (!r.ok) throw new Error(r.error.message)
-      return r.data.lease as Json | null
-    },
-    async done(lease: Json) {
-      const r = await client.request(
-        'leases-complete',
-        {
-          lease_token: lease.lease_token,
-          outcome: 'done',
-          result: { summary: '跑完了', executor: 'fake', node_id: nodeId },
-        },
-        lease.lease_id,
-      )
-      if (!r.ok) throw new Error(r.error.message)
-    },
-  }
-}
 
 // ---------- 浏览器 ----------
 
@@ -511,7 +472,7 @@ async function deliveryFlow(id: string, web: Awaited<ReturnType<typeof browser>>
 
 // ---------- 8.1 ----------
 
-describe('8.1 无节点全流程', () => {
+describe('8.1 全流程', () => {
   test('init → 起中枢 → 命令行建、领、问答、交、退、重交、网页签收 → done、本人确认', async () => {
     await freshHome()
     await startHub()
@@ -519,15 +480,11 @@ describe('8.1 无节点全流程', () => {
     const web = await browser()
     const { s1, s2 } = await deliveryFlow(id, web)
     const json = (await cli('task', 'show', id)).doc.data
-    expect(json.task).toMatchObject({ status: 'done', attempt: 0 })
-    expect(json.attempts).toEqual([])
+    expect(json.task).toMatchObject({ status: 'done' })
     expect(json.delivery.submissions).toMatchObject([
       { submission_id: s1, state: 'returned', decision: { by: 'user', text: REASON } },
       { submission_id: s2, state: 'accepted', decision: { by: 'user', self_confirmed: true } },
     ])
-    // 全程没有派工。
-    expect(types(id)).not.toContain('task.started')
-    expect(types(id)).not.toContain('lease.granted')
   }, 30_000)
 })
 
@@ -575,7 +532,7 @@ describe('8.2 约定改动只影响之后建的任务', () => {
 
 // ---------- 8.3 ----------
 
-/** 两种任务的 show、领取与回执（结果单）：重启、重建前后逐项比较。 */
+/** 各任务的 show、领取与回执（结果单）：重启、重建前后逐项比较。 */
 async function record(ids: string[]) {
   const out: Json = {}
   for (const id of ids) {
@@ -634,28 +591,13 @@ async function resubmitted(
   return out
 }
 
-describe('8.3 混合账本、重启与重建', () => {
-  test('交付任务与 fake 托管任务同在一个中枢：节点只跑托管；重启、在线重建后两种任务不变，建任务重试返回原任务', async () => {
+describe('8.3 重启与重建', () => {
+  test('命令行、网页各建一张：重启、在线重建后都不变，两个入口的建任务重试都返回原任务', async () => {
     await freshHome()
     const first = await startHub()
     const port = first.port
 
-    // 先排交付任务，后排托管任务（两个入口都带幂等键）。
     const delivery = await newTask(GOAL, '--idempotency-key', 'e2e-delivery')
-    const managedFile = tempFile(
-      'managed.json',
-      JSON.stringify({
-        goal: '托管：fake 跑一遍',
-        workspace: WS,
-        role: 'dev',
-        executor: 'fake',
-        idempotency_key: 'e2e-managed',
-      }),
-    )
-    const madeManaged = await cli('task', 'create', '--file', managedFile)
-    expect(madeManaged.exit).toBe(0)
-    const managed: string = madeManaged.doc.data.task.id
-
     // 网页建一张交付任务（记下表单里的幂等键，之后重试）。
     const web = await browser()
     const newPage = await web.open('/ui/tasks/new')
@@ -665,43 +607,28 @@ describe('8.3 混合账本、重启与重建', () => {
     const webTask = webMade.url.pathname.split('/').at(-1) as string
     expect(store().getTask(webTask)?.contract.kind).toBe('delivery')
 
-    // 模拟节点只领到托管任务并跑到 done；交付任务始终 queued、没有 task.started。
-    const node = simNode('n-e2e', ['executor:fake'])
-    await node.register()
-    const lease = await node.acquire()
-    expect(lease?.task_id).toBe(managed)
-    expect(status(managed)).toBe('running')
-    await node.done(lease as Json)
-    expect(status(managed)).toBe('done')
-    expect(await node.acquire(1)).toBeNull()
-    for (const id of [delivery, webTask]) {
-      expect(status(id)).toBe('queued')
-      expect(types(id)).not.toContain('task.started')
-      expect(store().activeLease(id)).toBeNull()
-    }
-
     // 同一个账本里走完交付主流程；签收后原样重交两份文件取回执作基线。
     const flow = await deliveryFlow(delivery, web)
     const receipts = await resubmitted(delivery, flow)
 
-    const ids = [delivery, managed, webTask]
+    const ids = [delivery, webTask]
     const before = await record(ids)
     expect(before[delivery].claims).toHaveLength(1)
     expect(before[delivery].submissions).toHaveLength(2)
 
-    // 停止中枢 → 用同一目录重启：两种任务的 show、领取与回执不变。
+    // 停止中枢 → 用同一目录重启：任务的 show、领取与回执不变。
     await stopHub()
     await startHub(port)
     expect(await record(ids)).toEqual(before)
     expect(await resubmitted(delivery, flow)).toEqual(receipts)
 
-    // 在线重建：事件派生的列逐表一致（软状态列除外），show 也不变。
-    const projections = store().snapshot({ includeSoft: false })
+    // 在线重建：事件派生的列逐表一致，show 也不变。
+    const projections = store().snapshot()
     const seq = lastSeq()
     const rebuilt = await cli('hub', 'rebuild')
     expect(rebuilt.exit).toBe(0)
     expect(rebuilt.doc.data.events_replayed).toBeGreaterThanOrEqual(seq)
-    expect(store().snapshot({ includeSoft: false })).toEqual(projections)
+    expect(store().snapshot()).toEqual(projections)
     expect(await record(ids)).toEqual(before)
     expect(await resubmitted(delivery, flow)).toEqual(receipts)
 
@@ -719,44 +646,12 @@ describe('8.3 混合账本、重启与重建', () => {
     )
     expect(retryCli.exit).toBe(0)
     expect(retryCli.doc.data).toMatchObject({ created: false, task: { id: delivery } })
-    const retryManaged = await cli('task', 'create', '--file', managedFile)
-    expect(retryManaged.exit).toBe(0)
-    expect(retryManaged.doc.data.task.id).toBe(managed)
     // 网页登录跨重启有效：不重新登录，把重启前那张新建表单（同一个幂等键）再提交一次。
     const retryWeb = await web.submit(newPage, '/ui/tasks', webValues)
     expect(retryWeb.posted).toBe(303)
     expect(retryWeb.url.pathname).toBe(`/ui/tasks/${webTask}`)
     expect(store().listTasks({ limit: -1 })).toHaveLength(count)
   }, 60_000)
-})
-
-// ---------- 8.4 ----------
-
-describe('8.4 节点只领托管任务', () => {
-  test('队列里只有交付任务：节点等待后领到空，无租约、无 task.started', async () => {
-    await freshHome()
-    await startHub()
-    const id = await newTask('只有交付任务')
-    const node = simNode('n-full', [
-      'executor:fake',
-      'executor:claude-sdk',
-      'executor:codex-exec',
-      'executor:codex-orca',
-    ])
-    await node.register()
-    const seq = lastSeq()
-    const started = Date.now()
-    expect(await node.acquire(1)).toBeNull()
-    expect(Date.now() - started).toBeGreaterThanOrEqual(900)
-    expect(status(id)).toBe('queued')
-    expect(types(id)).not.toContain('task.started')
-    expect(store().activeLease(id)).toBeNull()
-    const written = store()
-      .eventsAfter(seq, {}, 1_000)
-      .map((e) => e.type)
-    expect(written).not.toContain('lease.granted')
-    expect(written).not.toContain('task.started')
-  }, 30_000)
 })
 
 // ---------- 8.5 ----------
@@ -814,7 +709,7 @@ describe('8.5 命令行与网页签收等价', () => {
 // ---------- 非本人身份 ----------
 
 describe('非本人身份在三种入口都不能签收、退回', () => {
-  test('派工令牌、降级的身份：命令行、接口、网页都被拒，没有写入；本人随后照常签收', async () => {
+  test('降级的身份：命令行、接口、网页都被拒，没有写入；本人随后照常签收', async () => {
     await freshHome()
     await startHub()
     const id = await newTask(GOAL)
@@ -823,16 +718,6 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
     expect(sub.exit).toBe(0)
     const sid: string = sub.doc.data.submission.submission_id
 
-    // 派工令牌：fake 节点领到的托管任务。
-    const managedFile = tempFile(
-      'managed.json',
-      JSON.stringify({ goal: '托管', workspace: WS, role: 'dev', executor: 'fake' }),
-    )
-    expect((await cli('task', 'create', '--file', managedFile)).exit).toBe(0)
-    const fake = simNode('n-fake', ['executor:fake'])
-    await fake.register()
-    const dispatch: string = (await fake.acquire())?.dispatch_token
-    expect(dispatch).toBeString()
     const userToken = readFileSync(raindownPaths(home).hubToken, 'utf8').trim()
 
     const seq = lastSeq()
@@ -845,17 +730,10 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
       ['task', 'return', id, REASON, '--submission-id', sid],
     ]
 
-    // 命令行：降级身份（环境变量、--actor）、派工令牌文件。
-    const dispatchFile = tempFile('dispatch.token', dispatch)
+    // 命令行：降级身份（环境变量、--actor）。
     const cliCases: [string, Record<string, string>, string[], string][] = [
       ['RAINDOWN_ACTOR=claude', { RAINDOWN_ACTOR: 'claude' }, [], 'user_only'],
       ['--actor codex', {}, ['--actor', 'codex'], 'user_only'],
-      [
-        '派工令牌',
-        { RAINDOWN_LEASE_TOKEN_FILE: dispatchFile, RAINDOWN_HUB_URL: hubUrl() },
-        [],
-        'actor_mismatch',
-      ],
     ]
     for (const [name, env, extra, code] of cliCases) {
       for (const args of decide) {
@@ -870,14 +748,13 @@ describe('非本人身份在三种入口都不能签收、退回', () => {
       }
     }
 
-    // 接口：user token 带降级的身份头、派工令牌。
+    // 接口：user token 带降级的身份头。
     const apiCases: [string, Record<string, string>, string][] = [
       [
         '身份头',
         { Authorization: `Bearer ${userToken}`, 'X-Raindown-Actor': 'claude' },
         'user_only',
       ],
-      ['派工令牌', { Authorization: `Bearer ${dispatch}` }, 'forbidden'],
     ]
     for (const [name, headers, code] of apiCases) {
       for (const [path, body] of [
@@ -1045,14 +922,13 @@ function allDeps(pkg: string, seen = new Set<string>()): string[] {
 }
 
 describe('8.7 内核不依赖模型', () => {
-  test('core、hub、mcp 及它们依赖的本仓库包里没有模型开发包', () => {
-    for (const pkg of ['core', 'hub', 'mcp']) {
+  test('整个仓库每个包、连同根目录，都没有模型开发包', () => {
+    for (const pkg of readdirSync(PACKAGES)) {
       const deps = allDeps(pkg)
-      expect(deps.length).toBeGreaterThan(0)
       expect({ pkg, model: deps.filter((d) => MODEL_SDK.test(d)) }).toEqual({ pkg, model: [] })
-      expect(deps).not.toContain('@raindown/node')
     }
-    // 对照：执行器所在的 node 包确实依赖模型开发包，说明上面的识别有效。
-    expect(allDeps('node').some((d) => MODEL_SDK.test(d))).toBe(true)
+    expect(allDeps('..').filter((d) => MODEL_SDK.test(d))).toEqual([])
+    // 对照：上面的识别认得出模型开发包。
+    expect(['@anthropic-ai/claude-agent-sdk', 'openai'].every((d) => MODEL_SDK.test(d))).toBe(true)
   })
 })

@@ -10,12 +10,12 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deliverableVersion, withDeliverableDefaults } from '@raindown/core'
+import { deliverableVersion, policiesAtCreate, withDeliverableDefaults } from '@raindown/core'
 import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 
 /**
- * 建交付任务（add-delivery-tasks 第 4 节）：delivery-tasks "建交付任务""建任务防重区分种类"，
+ * 建交付任务（add-delivery-tasks 第 4 节）：delivery-tasks "建交付任务""建任务防重"，
  * deliverable-spec 建任务层面的场景，task-ledger 交付入口的场景。全部经真实路由。
  */
 
@@ -124,11 +124,19 @@ describe('建交付任务', () => {
     expect(r.body.error.code).toBe('user_only')
   })
 
-  test('交付任务带执行器：请求被拒并指出 executor；真实账本追加带 executor 的交付 task.created 也被拒', async () => {
+  test('agent 用本人已经用过的防重键建任务：照样 user_only，拿不到那张任务', async () => {
+    const e = await setup()
+    const task = await e.create({ idempotency_key: 'k-shared' })
+    const r = await rejectedCreate(e, { idempotency_key: 'k-shared' }, 'claude')
+    expect([r.status, r.body.error.code]).toEqual([403, 'user_only'])
+    expect(JSON.stringify(r.body)).not.toContain(task.id)
+  })
+
+  test('请求里有不认识的字段（例如以前的 executor）：拒绝，不写事件；直接往账本写也被拒', async () => {
     const e = await setup()
     const r = await rejectedCreate(e, { executor: 'fake' })
     expect(r.body.error.code).toBe('invalid_arguments')
-    expect(JSON.stringify(r.body.error)).toContain('executor')
+    expect(r.body.error.message).toContain('1 个不认识的字段')
     const task = await e.create()
     const seq = e.store.seq()
     const forged = e.store.append(
@@ -144,7 +152,6 @@ describe('建交付任务', () => {
       { actor: 'user' },
     )
     expect(forged.ok).toBe(false)
-    if (!forged.ok) expect(JSON.stringify(forged.error)).toContain('executor')
     expect(e.store.seq()).toBe(seq)
   })
 
@@ -198,7 +205,7 @@ describe('建交付任务', () => {
   })
 })
 
-describe('建任务防重区分种类', () => {
+describe('建任务防重', () => {
   test('重复建交付任务：约定文件删掉后重试仍返回原任务，task.created 只有一条', async () => {
     const e = await setup()
     const first = await e.post('/v1/delivery-tasks', {
@@ -225,75 +232,9 @@ describe('建任务防重区分种类', () => {
     )
   })
 
-  test('跨种类重复：两个方向都 idempotency_conflict，不返回原任务、不新建', async () => {
+  test('跨 workspace 重复：换项目用同一键得 idempotency_conflict，不带原任务内容、不新建', async () => {
     const e = await setup()
-    const delivery = await e.create({ idempotency_key: 'k1', goal: '交付目标甲' })
-    const seq = e.store.seq()
-    const managed = await e.post('/v1/tasks', {
-      goal: '托管目标',
-      workspace: WS,
-      role: 'dev',
-      executor: 'fake',
-      idempotency_key: 'k1',
-    })
-    expect(managed.status).toBe(409)
-    expect(managed.body.error.code).toBe('idempotency_conflict')
-    expect(JSON.stringify(managed.body)).not.toContain(delivery.id)
-    expect(JSON.stringify(managed.body)).not.toContain('交付目标甲')
-    expect(e.store.seq()).toBe(seq)
-
-    const m = await e.post('/v1/tasks', {
-      goal: '托管目标乙',
-      workspace: WS,
-      role: 'dev',
-      executor: 'fake',
-      idempotency_key: 'k2',
-    })
-    expect(m.status).toBe(201)
-    const seq2 = e.store.seq()
-    const d = await e.post('/v1/delivery-tasks', {
-      goal: '交付',
-      workspace: WS,
-      idempotency_key: 'k2',
-    })
-    expect(d.status).toBe(409)
-    expect(d.body.error.code).toBe('idempotency_conflict')
-    expect(JSON.stringify(d.body)).not.toContain(m.body.data.task.id)
-    expect(JSON.stringify(d.body)).not.toContain('托管目标乙')
-    expect(e.store.seq()).toBe(seq2)
-  })
-
-  test('两个入口用同一键并发争抢：只建出一张，另一个冲突且不带原任务内容', async () => {
-    for (const order of ['delivery-first', 'managed-first'] as const) {
-      const e = await setup()
-      const delivery = () =>
-        e.post('/v1/delivery-tasks', { goal: '交付并发', workspace: WS, idempotency_key: 'race' })
-      const managed = () =>
-        e.post('/v1/tasks', {
-          goal: '托管并发',
-          workspace: WS,
-          role: 'dev',
-          executor: 'fake',
-          idempotency_key: 'race',
-        })
-      const results = await Promise.all(
-        order === 'delivery-first' ? [delivery(), managed()] : [managed(), delivery()],
-      )
-      const created = results.filter((r) => r.status === 201)
-      const conflicts = results.filter((r) => r.body.error?.code === 'idempotency_conflict')
-      expect(created).toHaveLength(1)
-      expect(conflicts).toHaveLength(1)
-      expect(conflicts[0]?.body.data).toBeUndefined()
-      expect(JSON.stringify(conflicts[0]?.body)).not.toContain(created[0]?.body.data.task.id)
-      expect(
-        e.store.listTasks({ limit: -1 }).filter((t) => t.contract.idempotency_key === 'race'),
-      ).toHaveLength(1)
-    }
-  })
-
-  test('跨 workspace 重复：同种任务换项目用同一键得 idempotency_conflict（交付与托管都是）', async () => {
-    const e = await setup()
-    await e.create({ idempotency_key: 'k-ws' })
+    const first = await e.create({ idempotency_key: 'k-ws', goal: '交付目标甲' })
     const seq = e.store.seq()
     const r = await e.post('/v1/delivery-tasks', {
       goal: '整理反馈',
@@ -301,47 +242,54 @@ describe('建任务防重区分种类', () => {
       idempotency_key: 'k-ws',
     })
     expect(r.body.error.code).toBe('idempotency_conflict')
-    const base = { goal: '托管', role: 'dev', executor: 'fake', idempotency_key: 'k-ws-m' }
-    expect((await e.post('/v1/tasks', { ...base, workspace: WS })).status).toBe(201)
-    const m = await e.post('/v1/tasks', { ...base, workspace: OTHER_WS })
-    expect(m.body.error.code).toBe('idempotency_conflict')
-    expect(e.store.seq()).toBe(seq + 1)
+    expect(r.status).toBe(409)
+    expect(JSON.stringify(r.body)).not.toContain(first.id)
+    expect(JSON.stringify(r.body)).not.toContain('交付目标甲')
+    expect(e.store.seq()).toBe(seq)
   })
 
-  test('托管入口同键同项目照旧返回原任务（重复提交）', async () => {
+  test('同一键并发争抢：只建出一张，另一次返回同一张', async () => {
     const e = await setup()
-    const base = {
-      goal: '托管',
-      workspace: WS,
-      role: 'dev',
-      executor: 'fake',
-      idempotency_key: 'm1',
-    }
-    const a = await e.post('/v1/tasks', base)
-    const b = await e.post('/v1/tasks', base)
-    expect(b.status).toBe(200)
-    expect(b.body.data).toMatchObject({ created: false, task: { id: a.body.data.task.id } })
+    const post = () =>
+      e.post('/v1/delivery-tasks', { goal: '交付并发', workspace: WS, idempotency_key: 'race' })
+    const results = await Promise.all([post(), post()])
+    expect(results.map((r) => r.body.data.created).sort()).toEqual([false, true])
+    expect(new Set(results.map((r) => r.body.data.task.id)).size).toBe(1)
+    expect(e.store.listTasks({ limit: -1 })).toHaveLength(1)
   })
 })
 
-describe('两种任务同一账本', () => {
-  test('列表标明种类；按种类过滤只列出对应的一张', async () => {
+describe('建任务时记下授权依据', () => {
+  const policies = (home: string) => join(home, 'config', 'policies.yaml')
+  const RULE = '- scope: user\n  action: delivery.create\n  level: auto\n'
+
+  test('记下谁建的、策略版本与命中的规则；重建投影后相同；幂等命中不改原来的依据', async () => {
     const e = await setup()
-    const managed = must(
-      await e.client().createTask({ goal: '托管', workspace: WS, role: 'dev', executor: 'fake' }),
-    ).task
-    const delivery = await e.create()
-    const all = must(await e.client().listTasks({}))
-    expect(new Map(all.tasks.map((t) => [t.id, t.contract.kind]))).toEqual(
-      new Map([
-        [managed.id, 'managed'],
-        [delivery.id, 'delivery'],
-      ]),
-    )
-    const onlyDelivery = must(await e.client().listTasks({ kind: 'delivery' }))
-    expect(onlyDelivery.tasks.map((t) => t.id)).toEqual([delivery.id])
-    const onlyManaged = must(await e.client().listTasks({ kind: 'managed' }))
-    expect(onlyManaged.tasks.map((t) => t.id)).toEqual([managed.id])
+    writeFileSync(policies(e.home), RULE)
+    const task = await e.create({ idempotency_key: 'k-m' })
+    expect(task.mandate).toMatchObject({
+      created_by: 'user',
+      policy_version: policiesAtCreate(e.home).version,
+      matched_rules: [{ rule: { scope: 'user', action: 'delivery.create', level: 'auto' } }],
+    })
+    expect(task.mandate?.matched_rules?.[0]?.rule_hash).toMatch(/^[0-9a-f]{64}$/)
+    must(e.store.rebuild())
+    expect(e.store.getTask(task.id)?.mandate).toEqual(task.mandate)
+    writeFileSync(policies(e.home), RULE.replace('auto', 'notify'))
+    const again = await e.create({ idempotency_key: 'k-m' })
+    expect(again.id).toBe(task.id)
+    expect(again.mandate).toEqual(task.mandate)
+  })
+
+  test('没有策略文件、策略文件损坏都不挡建任务，依据里没有规则；请求里不能夹带依据', async () => {
+    const e = await setup()
+    rmSync(policies(e.home), { force: true })
+    expect((await e.create()).mandate).toMatchObject({ created_by: 'user', matched_rules: [] })
+    writeFileSync(policies(e.home), '[invalid yaml')
+    const task = await e.create()
+    expect(task.mandate).toMatchObject({ created_by: 'user', matched_rules: [] })
+    const r = await rejectedCreate(e, { mandate: task.mandate })
+    expect([r.status, r.body.error.code]).toEqual([400, 'invalid_arguments'])
   })
 })
 

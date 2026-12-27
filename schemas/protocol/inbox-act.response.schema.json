@@ -35,14 +35,9 @@
               "type": "string",
               "enum": [
                 "task",
-                "task_retry",
-                "out_of_band",
-                "reply_delivery",
                 "proposal",
-                "policy",
-                "digest",
-                "pr_comment",
                 "isolation",
+                "digest",
                 "pick",
                 "suggestion",
                 "automation",
@@ -96,8 +91,6 @@
               "items": {
                 "type": "string",
                 "enum": [
-                  "approve",
-                  "deny",
                   "reply"
                 ],
                 "description": "条目上可用的操作"
@@ -130,7 +123,7 @@
             "created_by": {
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-              "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+              "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
             },
             "updated_at": {
               "type": "string",
@@ -263,7 +256,6 @@
                       "type": "string",
                       "enum": [
                         "task_running",
-                        "handled_externally",
                         "task_queued",
                         "task_done",
                         "task_failed",
@@ -297,14 +289,14 @@
                     "by": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                      "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                      "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                     },
                     "cause_actor": {
                       "anyOf": [
                         {
                           "type": "string",
                           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                          "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                          "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                         },
                         {
                           "type": "null"
@@ -350,13 +342,9 @@
                   "type": "string",
                   "enum": [
                     "waiting-human-reassign",
-                    "waiting-human-approval",
                     "waiting-human-answer",
                     "waiting-human-review",
-                    "stalled",
                     "unclaimed",
-                    "queued",
-                    "idle",
                     "working"
                   ]
                 },

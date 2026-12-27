@@ -6,7 +6,6 @@ import {
   fail,
   type HubTokenView,
   hubTokenId,
-  type IssueTokenRequest,
   isKeyActorName,
   isRoleActorName,
   keyActor,
@@ -31,7 +30,7 @@ import { z } from 'zod'
  * `state/hub-tokens.json`，权限 0600。三种记录互斥：普通令牌没有 `role` 与 `source`；角色凭据只有 `role`，
  * 身份是 `role:<角色>`；接入密钥只有 `source`（签发时的数据源快照），身份是 `key:<编号>`。
  *
- * - 登记表只存编号、身份、类别、代交标记、时间、摘要与备注，不存明文；备注是自由文本，写进去之前遮蔽疑似密钥；普通绑定 token 的明文只在签发时返回一次，
+ * - 登记表只存编号、身份、类别、代交标记、时间、摘要与备注，不存明文；备注是自由文本，写进去之前遮蔽疑似密钥；普通令牌（以前给节点签发的）不再签发，旧记录照读，能列出、能撤销；
  *   角色凭据的明文另存在数据目录 `state/credentials/<编号>.token` 里，供本机工具配置引用；
  * - 校验时对**每一条**记录做常数时间比较，不提前退出；
  * - 写登记表、角色文件与凭据文件的操作都排在同一条写入队列里串行执行（`exclusive`），定时刷新最近使用时间
@@ -42,7 +41,6 @@ import { z } from 'zod'
  * - 启动时只删凭据目录里名字严格符合本功能格式、且登记表里没有对应有效记录的文件。
  */
 
-export const BOUND_TOKEN_PREFIX = 'fht_'
 /** 备注的长度上限（与协议的请求体一致）。 */
 const NOTE_MAX = 200
 
@@ -148,7 +146,6 @@ export interface RevokeBatch {
 }
 
 export interface HubTokenStore extends BoundTokenLookup {
-  issue(req: IssueTokenRequest): Promise<Result<{ token: HubTokenView; secret: string }>>
   list(): HubTokenView[]
   /** 撤销一条记录（普通令牌或角色凭据），所有撤销入口共用（D3）。 */
   revoke(id: string): Promise<Result<RevokeOutcome>>
@@ -557,30 +554,6 @@ export async function openTokenStore(
       found.last_used_at = iso()
       scheduleFlush()
       return identity(found)
-    },
-
-    issue(req) {
-      return enqueue(async () => {
-        const secret = `${BOUND_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
-        const id = freshId()
-        const record: TokenRecord = {
-          id,
-          actor: req.actor,
-          sha256: sha256Hex(secret),
-          issued_at: iso(),
-          ...cleanNote(req.note),
-          last_used_at: null,
-          revoked_at: null,
-        }
-        // 落盘成功后才加入可认证集合（D3）。
-        try {
-          await writeNow([...records, record])
-        } catch {
-          return fail('failure', 'hub_tokens_write_failed', '无法写入 token 文件，未签发')
-        }
-        records = [...records, record]
-        return ok({ token: view(record), secret })
-      })
     },
 
     list: () => records.map(view),

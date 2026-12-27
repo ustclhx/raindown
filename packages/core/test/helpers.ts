@@ -48,6 +48,17 @@ export function snapshot(dir: string): Map<string, { content: string; mtimeMs: n
   return out
 }
 
+/** 一份能通过校验的固定副本：交付任务的视图都要带。 */
+export const PINNED_GENERAL = {
+  name: 'general',
+  version: '0123456789abcdef',
+  spec: {
+    title: '通用结果单',
+    fields: [{ name: 'summary', label: '说明', type: 'text' }],
+    checks: [{ checker: 'required_fields', params: { fields: ['summary'] } }],
+  },
+}
+
 /** 由片段拼出一个假 Stripe 密钥，避免源码本身被扫描器当作泄漏。 */
 export const fakeStripeKey = (): string =>
   ['sk', 'live', '51Hq8ZtLm3Xr7VbN2cKd9WfPy4Gs6Ja'].join('_')

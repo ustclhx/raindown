@@ -288,8 +288,9 @@ describe('格式规则', () => {
       ),
     ).toBe(false)
   })
-  test('enforced_by 二选一', () => {
-    expect(okFile('norms/x.md', file(norm({ enforced_by: { policy: 'git.push' } })))).toBe(true)
+  test('enforced_by 只能写检查器', () => {
+    expect(okFile('norms/x.md', file(norm({ enforced_by: { checker: 'a' } })))).toBe(true)
+    expect(okFile('norms/x.md', file(norm({ enforced_by: { policy: 'git.push' } })))).toBe(false)
     expect(okFile('norms/x.md', file(norm({ enforced_by: { checker: 'a', policy: 'b' } })))).toBe(
       false,
     )

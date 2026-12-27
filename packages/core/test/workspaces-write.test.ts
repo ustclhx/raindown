@@ -232,7 +232,7 @@ describe('手写的项目文件写错时', () => {
       empty: '',
       types: 'id: types\nkind: product\nname: 1\ndescription: ""\nrepos: x\n',
       yaml: 'id: [\n x: : y',
-      keys: 'id: keys\nkind: product\nname: a\ndescription: b\nrepos: [""]\ngithub: {wach: true, 中文: true}\n',
+      keys: 'id: keys\nkind: product\nname: a\ndescription: b\nrepos: [""]\n',
     }
     for (const [n, text] of Object.entries(files)) writeFileSync(join(dir, `${n}.yaml`), text)
     const ctx = { home: e.home, actor: 'user', via: 'cli' as const }
@@ -250,7 +250,6 @@ describe('手写的项目文件写错时', () => {
       expect(text).not.toMatch(english)
       expect(text).toContain('种类只能写 product（产品）或 function（职能）')
       expect(text).toContain('不是合法的 YAML（第 2 行')
-      expect(text).toContain('有不认识的设置项 wach、中文')
     }
     for (const n of Object.keys(files)) expect(human).toContain(`config/workspaces/${n}.yaml`)
     const other = await wsListOp.run({}, { ...ctx, actor: 'codex' })

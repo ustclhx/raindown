@@ -1,25 +1,15 @@
 import type { z } from 'zod'
-import { hubConfigSchema, nodeConfigSchema } from '../daemon/config.ts'
+import { hubConfigSchema } from '../daemon/config.ts'
 import { EVENT_TYPES, eventSchemas, ledgerEvent } from './events.ts'
-import {
-  createTaskRequest,
-  ENDPOINTS,
-  type EndpointDef,
-  errorBody,
-  mcpEnvelope,
-  okBody,
-} from './protocol.ts'
-import { activity, reviewOutput, taskResult, taskStatus, taskView } from './task.ts'
+import { ENDPOINTS, type EndpointDef, errorBody, mcpEnvelope, okBody } from './protocol.ts'
+import { taskStatus, taskView } from './task.ts'
 
-export * from './adapter.ts'
-export * from './attempts.ts'
 export * from './auto-accept.ts'
 export * from './common.ts'
 export * from './compat.ts'
 export * from './delivery.ts'
 export * from './events.ts'
 export * from './evidence.ts'
-export * from './isolation-probe.ts'
 export * from './issues.ts'
 export * from './knowledge-events.ts'
 export * from './observation-events.ts'
@@ -27,15 +17,10 @@ export * from './observation-protocol.ts'
 export * from './outcome-events.ts'
 export * from './outcome-protocol.ts'
 export * from './platform-signoff.ts'
-export * from './pr-input.ts'
-export * from './pr-subscription.ts'
 export * from './protocol.ts'
-export * from './recovery.ts'
 export * from './redact.ts'
-export * from './review.ts'
 export * from './stage.ts'
 export * from './task.ts'
-export * from './worker-input.ts'
 export * from './worker-report.ts'
 
 type SchemaEntry = { schema: z.ZodType; io: 'input' | 'output' }
@@ -47,17 +32,11 @@ type SchemaEntry = { schema: z.ZodType; io: 'input' | 'output' }
  */
 export function ledgerSchemaEntries(): Record<string, SchemaEntry> {
   const out: Record<string, SchemaEntry> = {
-    'tasks/contract.schema.json': { schema: createTaskRequest, io: 'input' },
-    'tasks/result.schema.json': { schema: taskResult, io: 'input' },
     'tasks/task.schema.json': { schema: taskView, io: 'output' },
     'tasks/status.schema.json': { schema: taskStatus, io: 'output' },
-    'tasks/activity.schema.json': { schema: activity, io: 'input' },
-    // 审查会话的结构化输出（SDK outputFormat: json_schema，add-m1-supervisor D10）。
-    'tasks/review-output.schema.json': { schema: reviewOutput, io: 'input' },
     'events/event.schema.json': { schema: ledgerEvent, io: 'output' },
     'protocol/error.schema.json': { schema: errorBody, io: 'output' },
     'config/hub.schema.json': { schema: hubConfigSchema, io: 'input' },
-    'config/node.schema.json': { schema: nodeConfigSchema, io: 'input' },
   }
   for (const type of EVENT_TYPES) {
     out[`events/${type}.schema.json`] = { schema: eventSchemas[type], io: 'output' }

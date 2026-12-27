@@ -433,18 +433,15 @@ const fiveTextFields = () =>
   Array.from({ length: 5 }, (_, i) => ({ name: `t_${i}`, type: 'text', text: FULL_TEXT }))
 
 describe('角色看到的事件经过净化（D6）', () => {
-  test('白名单之外的事件全部滤掉：收件箱、策略、试单、托管执行', () => {
+  test('白名单之外的事件全部滤掉：收件箱、试单', () => {
     const hidden = EVENT_TYPES.filter(
       (t) => !(ROLE_VISIBLE_EVENT_TYPES as readonly string[]).includes(t),
     )
     for (const name of [
       'inbox.item_created',
       'inbox.item_closed',
-      'policy.decided',
       'task.trial_observed',
       'task.trial_finished',
-      'task.reported',
-      'task.reply_fetched',
     ]) {
       expect(hidden).toContain(name as never)
     }
@@ -477,14 +474,13 @@ describe('角色看到的事件经过净化（D6）', () => {
     l.push('task.requeued', 'user', {
       reason: 'manual',
       requested_by: 'user',
-      policy_version: POLICY,
     })
     l.handoff('beta', 1, 2, '接着做')
     l.push('task.claim_expired', 'hub', {
       claim_id: claimId(2),
       due_at: '2026-12-03T00:00:00.000Z',
     })
-    l.push('task.cancelled', 'user', { reason: '不做了', node_id: 'n1' })
+    l.push('task.cancelled', 'user', { reason: '不做了' })
     l.push('task.observed', 'hub', { task: TASK, kind: 'crossed', ref_seq: 3 })
 
     const roleCred = { id: tokId(1), role_id: 'alpha', kind: 'automated', delegate: false }
@@ -1425,11 +1421,10 @@ describe('历史分页能读完（D8）', () => {
   test('非法游标一律返回 invalid_arguments，不抛异常、不跳过事件', () => {
     const l = new Ledger()
     l.created()
-    l.push('task.reported', 'node', {
-      status: 'progress',
-      summary: 'x',
-      attempt: 1,
-      lease_id: 'l1',
+    l.push('task.trial_observed', 'hub', {
+      run_id: 'tr-0123456789ab',
+      step: 'read_allowed',
+      claim_id: claimId(1),
     })
     l.push(
       'inbox.item_created',

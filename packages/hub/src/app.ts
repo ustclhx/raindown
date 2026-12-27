@@ -25,7 +25,6 @@ import { MCP_ENTRY_PATH } from './mcp-entry/origin.ts'
 import { type AuthInfo, asMiddleware, hubAuth, userOnly } from './server/auth.ts'
 import type { HubClock } from './server/clock.ts'
 import { createEventsApp } from './server/events.ts'
-import type { TaskTokenAuthority } from './server/lease-tokens.ts'
 import { createTokenRoutes } from './server/token-routes.ts'
 import type { HubTokenStore } from './server/tokens.ts'
 
@@ -33,7 +32,7 @@ import type { HubTokenStore } from './server/tokens.ts'
  * 中枢的 HTTP 应用（design D3）。这里只定义路由，不感知运行时；
  * 启动与监听在 `serve.ts`。
  *
- * 认证和 actor 先于所有 /v1 路由；账本与节点的子应用由 mount 组合。
+ * 认证和 actor 先于所有 /v1 路由；账本等子应用由 mount 组合。
  */
 
 /**
@@ -61,9 +60,6 @@ export interface HubDeps {
   token?: string
   /** 绑定 token 的存储；提供时启用绑定 token 鉴权并挂载 token 管理路由。 */
   tokens?: HubTokenStore
-  taskTokens?: Pick<TaskTokenAuthority, 'authenticate'>
-  /** 某任务活动租约所属的节点 id；node:* 身份据此只读自己持有租约的任务。 */
-  leaseHolders?: (taskId: string) => readonly string[]
   /** 撤销登记记录（含角色凭据的受影响任务，add-role-claims D3）；不提供时直接撤销记录。 */
   revokeToken?: (id: string) => Promise<Result<RevokeTokenData>>
   /** 现读角色文件（add-role-claims D2）；不提供时角色凭据一律 403 role_unavailable。 */
@@ -144,8 +140,6 @@ export function createHubApp(deps: HubDeps = {}): Hono {
       hubAuth({
         ...(deps.token === undefined ? {} : { token: deps.token }),
         ...(deps.tokens ? { tokens: deps.tokens } : {}),
-        ...(deps.taskTokens ? { taskTokens: deps.taskTokens } : {}),
-        ...(deps.leaseHolders ? { leaseHolders: deps.leaseHolders } : {}),
         ...(deps.principals ? { principals: deps.principals } : {}),
         ...(deps.roleEvidence ? { roleEvidence: deps.roleEvidence } : {}),
       }),

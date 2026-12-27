@@ -111,16 +111,12 @@ describe('本地校验错误不回显输入键', () => {
       const { isError, doc } = await callJson(client, 'task_create', {
         goal: '整理周报',
         workspace: 'ws/product-res',
-        role: 'dev',
-        executor: 'fake',
         [REGISTERED]: 1,
       })
       expect(isError).toBe(true)
       expect(doc).toMatchObject({ ok: false, error: { code: 'invalid_arguments' } })
       const whole = JSON.stringify(doc)
       expect(whole).not.toContain(REGISTERED)
-      expect(whole).toContain('task_create_managed')
-      expect(whole).toContain('role、executor 不是这里的字段')
       expect(whole).toContain('另有 1 个不认识的字段')
     } finally {
       await client.close()

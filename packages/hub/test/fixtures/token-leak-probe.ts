@@ -8,12 +8,12 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { initRaindownHome } from '@raindown/core'
-import { BOUND_TOKEN_PREFIX, hubTokensPath, runHub, sha256Hex } from '../../src/index.ts'
+import { hubTokensPath, runHub, sha256Hex } from '../../src/index.ts'
 import { writeRegistry } from '../roles-fixtures.ts'
 
 const marker = process.env.RAINDOWN_LEAK_PROBE_MARKER ?? ''
 if (marker === '') throw new Error('缺少标记')
-const secret = `${BOUND_TOKEN_PREFIX}${marker}${'x'.repeat(43 - marker.length)}`
+const secret = `${'fh'}t_${marker}${'x'.repeat(43 - marker.length)}`
 const root = mkdtempSync(join(tmpdir(), 'raindown-leak-probe-'))
 try {
   const home = join(root, 'home')

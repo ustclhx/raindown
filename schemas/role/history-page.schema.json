@@ -53,7 +53,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -415,7 +415,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -546,7 +546,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -913,7 +913,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1220,7 +1220,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1283,7 +1283,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1342,7 +1342,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1400,7 +1400,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1408,16 +1408,11 @@
                           "reason": {
                             "type": "string",
                             "enum": [
-                              "awaiting_approval",
                               "question",
-                              "no_progress",
-                              "crashed",
-                              "workdir_missing",
-                              "node_lost",
                               "other",
                               "claim_expired"
                             ],
-                            "description": "卡住原因：awaiting_approval 等审批、question 提问、no_progress 无进展、crashed 崩溃、workdir_missing 工作目录或会话丢失、node_lost 节点掉线（租约过期）、other 其他、claim_expired 交付任务的领取到期（只由 task.claim_expired 产生）"
+                            "description": "卡住原因：question 提问、other 做不下去、claim_expired 领取到期"
                           },
                           "message": {
                             "type": "string",
@@ -1522,7 +1517,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1534,12 +1529,8 @@
                           },
                           "kind": {
                             "type": "string",
-                            "enum": [
-                              "text",
-                              "approve",
-                              "deny"
-                            ],
-                            "description": "text 文字回复；approve 批准；deny 拒绝（可以附带理由）"
+                            "const": "text",
+                            "description": "文字回复"
                           },
                           "text": {
                             "type": "string"
@@ -1547,7 +1538,8 @@
                         },
                         "required": [
                           "reply_id",
-                          "kind"
+                          "kind",
+                          "text"
                         ],
                         "additionalProperties": false
                       },
@@ -1587,7 +1579,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1597,7 +1589,7 @@
                             "type": "string"
                           },
                           "reply_id": {
-                            "description": "因送达这条回复而解除卡住（ack-reply）；没有时为执行器自行恢复",
+                            "description": "因这条回复而解除卡住；没有时是持有人自己接着做了",
                             "type": "string",
                             "pattern": "^r-[A-Za-z0-9_.-]{1,64}$"
                           },
@@ -1645,7 +1637,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1692,7 +1684,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1739,7 +1731,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1747,12 +1739,10 @@
                           "reason": {
                             "type": "string",
                             "enum": [
-                              "lease_expired",
                               "manual",
-                              "input",
                               "owner_return"
                             ],
-                            "description": "lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务"
+                            "description": "manual：本人重新排队；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务"
                           },
                           "requested_by": {
                             "type": "string",
@@ -1819,7 +1809,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -1864,7 +1854,7 @@
                               {
                                 "type": "string",
                                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                                "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                                "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                               },
                               {
                                 "type": "null"
@@ -1903,7 +1893,7 @@
                                   "claimant": {
                                     "type": "string",
                                     "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                                    "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                                    "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                                   },
                                   "due_at": {
                                     "anyOf": [
@@ -1985,7 +1975,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",
@@ -2044,7 +2034,7 @@
                       "actor": {
                         "type": "string",
                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
-                        "description": "操作者标识，例如 user、agent:claude、node:<id>、hub、scheduler"
+                        "description": "操作者标识，例如 user、agent:claude、hub、scheduler"
                       },
                       "payload": {
                         "type": "object",

@@ -207,9 +207,6 @@ describe('整条网址当钥匙存', () => {
     outputs.push(JSON.stringify(status))
     const report = await runDoctor(h.home, 'RAINDOWN_HOME', {
       launchAgentsDir: join(h.home, 'LaunchAgents'),
-      userHome: h.home,
-      isolationNodes: async () => fail('retryable', 'hub_unavailable', '测试不读节点'),
-      inspectClaudeSdk: async () => null,
       hubStatus: () => h.cli.status(),
     })
     outputs.push(JSON.stringify(report))
@@ -381,9 +378,6 @@ describe('整条网址当钥匙存', () => {
       if (!status.ok) throw new Error(status.error.code)
       const report = await runDoctor(h.home, 'RAINDOWN_HOME', {
         launchAgentsDir: join(h.home, 'LaunchAgents'),
-        userHome: h.home,
-        isolationNodes: async () => fail('retryable', 'hub_unavailable', '测试不读节点'),
-        inspectClaudeSdk: async () => null,
         hubStatus: () => h.cli.status(),
       })
       const html = await web.get('/ui/roles/aa')

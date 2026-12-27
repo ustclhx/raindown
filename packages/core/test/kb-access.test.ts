@@ -34,7 +34,7 @@ const principal = (over: Partial<Principal> = {}): Principal => ({
 })
 const credential = { id: 'c1', kind: 'automated' as const, delegate: false }
 
-/** design D7 的八种身份：经上一步的调用方描述（`Caller`）或显式构造得到的读取上下文。 */
+/** design D7 的七种身份：经上一步的调用方描述（`Caller`）或显式构造得到的读取上下文。 */
 const IDENTITIES: [string, KbReader, boolean][] = [
   ['本人', kbReaderOf({ kind: 'user' }), true],
   [
@@ -43,14 +43,13 @@ const IDENTITIES: [string, KbReader, boolean][] = [
     true,
   ],
   ['普通角色', kbReaderOf({ kind: 'role', principal: principal(), credential }), false],
-  ['派工令牌', { kind: 'task', workspace: 'ws/demo' }, false],
   ['唤醒令牌', kbReaderOf({ kind: 'other', actor: 'wake:aa' } as Caller), false],
   ['其他本机身份', kbReaderOf({ kind: 'other', actor: 'codex' } as Caller), false],
   ['降级身份', kbReaderOf({ kind: 'other', actor: 'user-downgraded' } as Caller), false],
   ['本机未绑定会话', kbReaderOf(undefined), false],
 ]
 
-describe('P11：外部调研只对本人与有资格的角色存在（逐行覆盖八种身份）', () => {
+describe('P11：外部调研只对本人与有资格的角色存在（逐行覆盖七种身份）', () => {
   for (const [name, reader, visible] of IDENTITIES) {
     test(name, () => {
       expect(researchVisible(reader, 'ws/demo')).toBe(visible)

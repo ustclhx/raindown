@@ -34,7 +34,6 @@ export const stateText = (t: {
   stage: TaskStage | null
   auto_accepted: boolean
 }): string => autoProgressText(t) ?? (t.stage ? TASK_STAGE_LABELS[t.stage] : STATUS_LABEL[t.status])
-export const KIND_LABEL = { delivery: '交付任务', managed: '托管任务' } as const
 
 export const taskHref = (id: string) => `/ui/tasks/${encodeURIComponent(id)}`
 

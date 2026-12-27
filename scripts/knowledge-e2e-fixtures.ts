@@ -12,15 +12,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join } from 'node:path'
 import { git, raindownPaths } from '../packages/core/src/index.ts'
 import { BUN } from './bot-access-e2e-fixtures.ts'
-import {
-  createWorld,
-  type Json,
-  leaseDispatch,
-  queueManaged,
-  tempFile,
-  type World,
-  WS,
-} from './observations-e2e-fixtures.ts'
+import { createWorld, type Json, tempFile, type World, WS } from './observations-e2e-fixtures.ts'
 
 export const KB_LAUNCHER = join(import.meta.dir, 'knowledge-e2e-hub.ts')
 export const GLOBAL = 'ws/global'
@@ -240,7 +232,7 @@ export function copyHome(from: World, to: World) {
 /** 某个文件是否存在于数据目录里（相对数据目录）。 */
 export const homeHas = (w: World, rel: string) => existsSync(join(w.home, rel))
 
-export { leaseDispatch, queueManaged, WS }
+export { WS }
 
 /** 直接请求 `/v1`，可加请求头（降级身份：本人凭据声明成本机 AI 身份）。返回状态码、解析后的响应与原文。 */
 export async function call(
@@ -266,10 +258,4 @@ export async function call(
   } catch {}
   const headers = [...res.headers.entries()]
   return { status: res.status, body, text, headers, bytes }
-}
-
-/** 派工令牌：在 `workspace` 建一张托管任务（假执行器，不会真的执行），以本机节点领到它，取租约随附的派工令牌。 */
-export async function dispatchToken(w: World, workspace: string): Promise<string> {
-  await queueManaged(w, workspace)
-  return leaseDispatch(w)
 }

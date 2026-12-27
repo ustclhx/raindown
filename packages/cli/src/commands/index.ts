@@ -8,15 +8,12 @@ import {
   hubRebuildCommand,
   hubStartCommand,
   hubStatusCommand,
-  hubTokenIssueCommand,
   hubTokenListCommand,
   hubTokenRevokeCommand,
 } from './hub.ts'
 import { initCommand } from './init.ts'
 import { kbValidateCommand } from './kb-validate.ts'
 import { mcpCommand } from './mcp.ts'
-import { nodeListCommand, nodeStartCommand } from './node.ts'
-import { policyCheckCommand } from './policy.ts'
 import { secretsCommands } from './secrets.ts'
 import { telegramLinkCommand, telegramUnlinkCommand } from './telegram.ts'
 import { uiCommand } from './ui.ts'
@@ -32,16 +29,12 @@ export const commands = [
   hubStartCommand,
   hubStatusCommand,
   hubRebuildCommand,
-  hubTokenIssueCommand,
   hubTokenListCommand,
   hubTokenRevokeCommand,
   kbValidateCommand,
   doctorCommand,
   agentsSync,
   mcpCommand,
-  nodeStartCommand,
-  nodeListCommand,
-  policyCheckCommand,
   uiCommand,
   telegramLinkCommand,
   telegramUnlinkCommand,

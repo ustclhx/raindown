@@ -4,7 +4,7 @@ import type { InlineButton, ReplyMarkup } from './api.ts'
 
 /**
  * Telegram 消息的渲染（add-m1-inbox 5.2；telegram-channel "条目消息与交互"）：
- * - `parse_mode=HTML`：**所有动态文本**（标题、正文、片段、workspace、关闭说明）都先截断再 HTML 转义，
+ * - `parse_mode=HTML`：**所有动态文本**（标题、正文、workspace、关闭说明）都先截断再 HTML 转义，
  *   条目里的 `<b>`、`&` 原样显示，不会变成格式或破坏消息；
  * - 消息正文（解析后的可见文字）不超过 4096 字符：按预算截断各段，超出时缩小预算重来；
  * - 内联按钮按条目可用的操作生成，`callback_data` 为 `i:<短 id>:<操作>`，不超过 64 字节；
@@ -40,7 +40,6 @@ export function visibleLength(html: string): number {
 
 /** 截断位置若落在代理对中间，退到完整字符边界（不留半个字符）。 */
 const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff
-const isLow = (code: number) => code >= 0xdc00 && code <= 0xdfff
 const clip = (s: string, max: number) => {
   if (max <= 0) return ''
   if (s.length <= max) return s
@@ -48,14 +47,6 @@ const clip = (s: string, max: number) => {
   if (end > 0 && isHigh(s.charCodeAt(end - 1))) end--
   return `${s.slice(0, end)}…`
 }
-const clipTail = (s: string, max: number) => {
-  if (max <= 0) return ''
-  if (s.length <= max) return s
-  let start = s.length - (max - 1)
-  if (start < s.length && isLow(s.charCodeAt(start))) start++
-  return `…${s.slice(start)}`
-}
-
 const LEVEL: Readonly<Record<InboxLevel, string>> = {
   interrupt: '🔴 需要你处理',
   decide: '🟡 待你决定',
@@ -63,20 +54,16 @@ const LEVEL: Readonly<Record<InboxLevel, string>> = {
 }
 
 /** 按钮上的操作（reply 不是按钮：直接回复消息即可）。 */
-export const BUTTON_ACTIONS = ['approve', 'deny', 'dismiss'] as const
+export const BUTTON_ACTIONS = ['dismiss'] as const
 export type ButtonAction = (typeof BUTTON_ACTIONS)[number]
 
 export const ACTION_LABEL: Readonly<Record<InboxAction, string>> = {
-  approve: '批准',
-  deny: '驳回',
   reply: '回复',
   dismiss: '收起提醒',
 }
 
 /** 按钮操作完成后给用户的提示（answerCallbackQuery）。 */
 export const ACTION_DONE: Readonly<Record<InboxAction, string>> = {
-  approve: '已批准',
-  deny: '已驳回',
   reply: '已回复',
   dismiss: '已收起',
 }
@@ -90,7 +77,7 @@ export function optionCallbackData(shortId: string, index: number): string {
   return `i:${shortId}:o${index}`
 }
 
-const CALLBACK_RE = /^i:([0-9a-z]{1,11}):(approve|deny|dismiss|o[0-7])$/
+const CALLBACK_RE = /^i:([0-9a-z]{1,11}):(dismiss|o[0-7])$/
 
 export function parseCallbackData(data: string | undefined):
   | {
@@ -112,14 +99,9 @@ export function parseCallbackData(data: string | undefined):
   return { short_id: m[1], action: m[2] as ButtonAction }
 }
 
-/** 条目当前可用的按钮操作：条目上的操作（reply 除外）加上忽略。 */
-export function buttonActions(item: OutboundItem): ButtonAction[] {
-  if (item.state !== 'open') return []
-  const out: ButtonAction[] = []
-  for (const a of item.actions) if (a !== 'reply' && !out.includes(a)) out.push(a)
-  out.push('dismiss')
-  return out
-}
+/** 条目当前可用的按钮操作：没关闭的都能收起；答复用选项按钮或直接回复消息。 */
+export const buttonActions = (item: OutboundItem): ButtonAction[] =>
+  item.state === 'open' ? ['dismiss'] : []
 
 /** 最多八个选项；按钮保留短 id 与推荐标记，再把标签截到总长 60 字符。
  * callback 仅存索引，点选从条目的 options_json 读取完整标签，截断不会改变回复。
@@ -148,14 +130,6 @@ export interface RenderedTelegram {
 
 type Redact = (s: string) => string
 
-// 评论和任务的说明按引用展示，避免其中的网址和命令混入通知正文。
-function messageBody(item: OutboundItem, text: string): string {
-  const quote = item.source === 'pr_comment' ? text.indexOf('\n\n') : -1
-  return quote < 0
-    ? escapeHtml(text)
-    : `${escapeHtml(text.slice(0, quote))}\n<pre>${escapeHtml(text.slice(quote + 2))}</pre>`
-}
-
 function renderItem(item: OutboundItem, scale: number, r: Redact): string {
   const top = [`<b>${escapeHtml(LEVEL[item.level])}</b>`]
   if (item.workspace) top.push(`<code>${escapeHtml(r(item.workspace))}</code>`)
@@ -164,18 +138,12 @@ function renderItem(item: OutboundItem, scale: number, r: Redact): string {
   if (item.closed) lines.push(`✅ <b>${escapeHtml(r(item.closed.label))}</b>`)
   lines.push(`<b>${escapeHtml(clip(r(item.title), 200))}</b>`)
   const text = clip(r(item.text), Math.floor(TELEGRAM_ITEM_TEXT_MAX * scale))
-  if (text.trim()) lines.push(messageBody(item, text))
-  if (item.state === 'open' && item.snippet) {
-    const snippet = clipTail(r(item.snippet), Math.floor(1500 * scale))
-    if (snippet) lines.push(`<pre>${escapeHtml(snippet)}</pre>`)
-  }
+  if (text.trim()) lines.push(escapeHtml(text))
   if (item.state === 'open' && item.actions.includes('reply')) {
     lines.push(
-      item.actions.includes('approve')
-        ? '<i>同意请点“批准”。直接回复文字等于不批准，这句话会转给它</i>'
-        : item.options
-          ? '<i>点选项按钮，或直接回复这条消息答复</i>'
-          : '<i>直接回复这条消息即可答复</i>',
+      item.options
+        ? '<i>点选项按钮，或直接回复这条消息答复</i>'
+        : '<i>直接回复这条消息即可答复</i>',
     )
   }
   return lines.join('\n\n')
@@ -199,7 +167,7 @@ function renderBatch(items: OutboundItem[], scale: number, r: Redact): string {
       parts.push(`✅ ${escapeHtml(r(item.closed.label))}`)
     } else {
       const text = clip(r(item.text), per)
-      if (text.trim()) parts.push(messageBody(item, text))
+      if (text.trim()) parts.push(escapeHtml(text))
       if (item.actions.includes('reply')) {
         parts.push(`<i>回复本消息并以 #${escapeHtml(item.short_id)} 开头即可答复这一条</i>`)
       }

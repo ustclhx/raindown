@@ -135,9 +135,6 @@ async function start(o: StartOptions = {}) {
     })
     const report = await runDoctor(home, 'RAINDOWN_HOME', {
       launchAgentsDir: join(home, 'LaunchAgents'),
-      userHome: home,
-      isolationNodes: async () => fail('retryable', 'hub_unavailable', '测试不读节点'),
-      inspectClaudeSdk: async () => null,
       hubStatus: () => client.status(),
     })
     return report.ok ? report.data : (report.error.details as DoctorReport)

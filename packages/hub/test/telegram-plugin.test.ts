@@ -69,10 +69,8 @@ const snapshot: TelegramStatusSnapshot = {
       last_rebound_at: null,
     },
   ],
-  nodes: { total: 2, online: 1 },
   tasks: { running: 3, blocked: 1, queued: 0 },
   open_items: 4,
-  auto_decisions_24h: 5,
 }
 
 interface RigOptions {
@@ -185,7 +183,6 @@ const itemMessage = (ledger: LedgerStore, id: string): ChannelMessage => {
       task_id: view.task_id,
       title: view.title,
       text: view.body,
-      snippet: null,
       actions: [...view.actions],
       state: view.state,
       closed: null,
@@ -197,7 +194,7 @@ const itemMessage = (ledger: LedgerStore, id: string): ChannelMessage => {
 async function pushItem(
   r: Awaited<ReturnType<typeof rig>>,
   id: string,
-  actions: InboxItemAction[] = ['approve', 'deny'],
+  actions: InboxItemAction[] = ['reply'],
 ) {
   createItem(r.ledger, id, 'interrupt', { actions })
   const ref = await r.plugin.send(itemMessage(r.ledger, id), {
@@ -248,8 +245,8 @@ describe('chat 白名单（telegram-channel "绑定用户本人"）', () => {
     const r = await rig()
     const { messageId, view } = await pushItem(r, 'sup.1')
     const ids = [
-      r.fake.press(messageId, `i:${view?.short_id}:approve`, { chat: STRANGER_ID }),
-      r.fake.press(messageId, `i:${view?.short_id}:approve`, { chat: USER_ID, from: STRANGER_ID }),
+      r.fake.press(messageId, `i:${view?.short_id}:dismiss`, { chat: STRANGER_ID }),
+      r.fake.press(messageId, `i:${view?.short_id}:dismiss`, { chat: USER_ID, from: STRANGER_ID }),
       r.fake.say('用方案 A', { chat: STRANGER_ID, replyTo: messageId }),
     ]
     await r.processed(ids.at(-1) ?? 0)
@@ -368,18 +365,16 @@ describe('条目消息与交互（telegram-channel "条目消息与交互"）', 
     const sent = r.fake.sent[0]
     expect(sent?.parse_mode).toBe('HTML')
     expect(sent?.reply_markup?.inline_keyboard[0]?.map((b) => b.callback_data)).toEqual([
-      `i:${view?.short_id}:approve`,
-      `i:${view?.short_id}:deny`,
       `i:${view?.short_id}:dismiss`,
     ])
-    await r.processed(r.fake.press(messageId, `i:${view?.short_id}:approve`))
-    expect(r.actions).toEqual([{ item: 'sup.1', action: 'approve' }])
-    expect(r.fake.answers.at(-1)?.text).toBe('已批准')
+    await r.processed(r.fake.press(messageId, `i:${view?.short_id}:dismiss`))
+    expect(r.actions).toEqual([{ item: 'sup.1', action: 'dismiss' }])
+    expect(r.fake.answers.at(-1)?.text).toBe('已收起')
 
     // 另一个条目的短 id 放在这条消息的按钮里（伪造）：拒绝
-    createItem(r.ledger, 'sup.2', 'interrupt', { actions: ['approve'] })
+    createItem(r.ledger, 'sup.2', 'interrupt', { actions: ['reply'] })
     const other = r.ledger.getInboxItem('sup.2')
-    await r.processed(r.fake.press(messageId, `i:${other?.short_id}:approve`))
+    await r.processed(r.fake.press(messageId, `i:${other?.short_id}:dismiss`))
     await r.processed(r.fake.press(messageId, 'garbage'))
     expect(r.actions).toHaveLength(1)
     expect(r.fake.answers.slice(-2).map((a) => a.text)).toEqual(['按钮已失效', '按钮已失效'])
@@ -438,15 +433,16 @@ describe('条目消息与交互（telegram-channel "条目消息与交互"）', 
   })
 
   test('操作失败时应答失败原因；条目已关闭时提示已处理', async () => {
+    let first = 0
     const r = await rig({
-      act: (req) =>
-        req.action === 'approve'
+      act: () =>
+        first++ === 0
           ? fail('failure', 'item_closed', '收件箱条目已关闭')
           : fail('failure', 'action_not_available', '条目不支持该操作'),
     })
     const { messageId, view } = await pushItem(r, 'sup.1')
-    await r.processed(r.fake.press(messageId, `i:${view?.short_id}:approve`))
-    await r.processed(r.fake.press(messageId, `i:${view?.short_id}:deny`))
+    await r.processed(r.fake.press(messageId, `i:${view?.short_id}:dismiss`))
+    await r.processed(r.fake.press(messageId, `i:${view?.short_id}:dismiss`))
     expect(r.fake.answers.map((a) => a.text)).toEqual([
       '这个条目已经处理过了',
       '没有完成：条目不支持该操作',
@@ -553,9 +549,8 @@ describe('命令（telegram-channel "命令"）', () => {
     expect(replies).toHaveLength(7)
     expect(replies[0]).toContain('未关闭的条目（1 条）')
     expect(replies[0]).toContain(`#${r.ledger.getInboxItem('sup.1')?.short_id} [紧急]`)
-    expect(replies[1]).toContain('过去 24 小时自动放行：5 次')
     expect(replies[1]).toContain('任务：运行中 3，卡住 1，排队 0')
-    expect(replies[1]).toContain('节点：1 个在线 / 共 2 个')
+    expect(replies[1]).not.toMatch(/节点|自动放行/)
     expect(replies[1]).toContain('telegram 正常')
     expect(replies[2]).toBe('已记下：raw/inbox/2026-10-26T100000-abc123.md')
     expect(r.captures).toEqual(['东方站可以加日语'])
@@ -834,7 +829,7 @@ describe('交付任务的提问（add-delivery-tasks 第 4 节）', () => {
         return done.ok ? ok({ item_id: item.id }) : done
       },
     })
-    const out = toOutbound(q.item, { ledger: e.store, snippetMax: 0 })
+    const out = toOutbound(q.item, { ledger: e.store })
     const ref = await r.plugin.send(
       { kind: 'item', item: out },
       { signal: new AbortController().signal },

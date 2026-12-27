@@ -159,12 +159,6 @@ function renderLocal(
     ['RAINDOWN_HOME', input.home],
     ['RAINDOWN_HUB_TOKEN_FILE', input.credentialFile],
   ]
-  // 两个派工变量写成空串：挡住从外层继承来的派工凭据（只写新名不够，会退到旧名）。
-  const blankedEnv: [string, string][] = [
-    ...baseEnv,
-    ['RAINDOWN_LEASE_TOKEN_FILE', ''],
-    ['FLOW_LEASE_TOKEN_FILE', ''],
-  ]
   const json = (v: unknown) => JSON.stringify(v, null, 2)
   const base = { tool: input.tool, service, role: input.role, tools }
 
@@ -190,7 +184,7 @@ function renderLocal(
                   type: 'stdio',
                   command: input.launch.command,
                   args,
-                  env: Object.fromEntries(blankedEnv),
+                  env: Object.fromEntries(baseEnv),
                 },
               },
             }),
@@ -219,7 +213,6 @@ function renderLocal(
           '不带 `-p` 第一次在未信任的文件夹里打开交互模式时，Claude Code 会先问是否信任这个文件夹。选择信任会记进 Claude Code 的配置，并加载项目里的 `.mcp.json` 和 `.claude/settings.json`。',
           `Raindown 的工具只放行上面列出的 ${allowed.length} 个，不要只写 \`mcp__${service}\`（那等于放行整个服务）。`,
           '`--allowedTools` 后面可以跟多个值，所以提示词前面的 `--` 不能省。',
-          '`env` 里两个写成空串的变量用来挡住从外层继承来的派工凭据，请保留。',
         ],
       })
     }
@@ -271,7 +264,6 @@ function renderLocal(
           ignoreNote('.codex/config.toml'),
           '两条命令都不需要配置文件。平时直接打开 Codex 用，才把片段写进项目的 `.codex/config.toml`：Codex 只在这个项目被信任之后才读它。不要写进 `~/.codex/config.toml`。',
           '每个工具单独一行 `approval_mode`；不要用 `default_tools_approval_mode`，它会放行这个服务下的全部工具，包括以后新增的。',
-          '这条配置没有把派工凭据传给 Raindown。',
         ],
       })
     }
@@ -288,7 +280,7 @@ function renderLocal(
                 [service]: {
                   command: input.launch.command,
                   args,
-                  env: Object.fromEntries(blankedEnv),
+                  env: Object.fromEntries(baseEnv),
                 },
               },
             }),
@@ -299,7 +291,7 @@ function renderLocal(
           ignoreNote('.agents/mcp_config.json'),
           `第一次调用时 Antigravity 会逐个问是否允许，只允许这 ${tools.length} 个工具：${tools.join('、')}。`,
           'ACP（`agy acp`）的做法见 `docs/agent-access.md` 的 Antigravity 一节。',
-          '只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。`env` 里两个写成空串的变量用来挡住继承来的派工凭据，请保留。',
+          '只写工作区的文件，不要写进 `~/.gemini` 下的全局配置。',
         ],
       })
   }

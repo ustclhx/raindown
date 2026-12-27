@@ -8,7 +8,7 @@ import {
   trialMainContract,
 } from '@raindown/core'
 import type { AppendOptions, EventInput, LedgerStore, SnapshotWriter } from '../src/ledger/store.ts'
-import { claimIdOf, contract, must, tempLedger, WS } from './ledger-helpers.ts'
+import { claimIdOf, must, tempLedger, WS } from './ledger-helpers.ts'
 import {
   createdDraft,
   minutes,
@@ -67,7 +67,7 @@ describe('入队事件的叫醒计划：账本校验（D8"夹带与校验"）', 
         actor: 'user',
       }),
     )
-    // 不带计划的旧形态：指派、没指派、托管任务都照常。
+    // 不带计划的旧形态：指派、没指派都照常。
     must(store.append(createdDraft('t-c', { assignee: 'aa' }), { actor: 'user' }))
     must(store.append(createdDraft('t-d'), { actor: 'user' }))
 
@@ -194,26 +194,6 @@ describe('入队事件的叫醒计划：账本校验（D8"夹带与校验"）', 
         rejected(store, [createdDraft('t-1', { assignee: 'aa', plan: plan('aa', m) })], user),
       ).toBe('invalid_event')
     }
-    // 托管任务建单时带它。
-    const managed = {
-      type: 'task.created',
-      task_id: 't-m',
-      workspace: WS,
-      payload: { contract: contract(), wake_plan: plan('aa') },
-    } as EventInput
-    expect(rejected(store, [managed], user)).toBe('invalid_event')
-    must(
-      store.append(
-        { type: 'task.created', task_id: 't-m', workspace: WS, payload: { contract: contract() } },
-        { actor: 'user' },
-      ),
-    )
-    must(
-      store.append(
-        { type: 'task.cancelled', task_id: 't-m', workspace: WS, payload: {} },
-        { actor: 'user' },
-      ),
-    )
 
     // 接管、转给角色带它（任务指给 aa、正被 aa 领着）。
     claimedByAa(store, 't-h', 1)
@@ -312,7 +292,7 @@ describe('没人来领的事件（D13）', () => {
     )
   })
 
-  test('没有叫醒计划的入队、试单主任务、托管任务都不能写', async () => {
+  test('没有叫醒计划的入队、试单主任务都不能写', async () => {
     const { store } = await ledger()
     const hub = { actor: 'hub', at: T0 + minutes(2000) }
     const a = must(
@@ -356,14 +336,6 @@ describe('没人来领的事件（D13）', () => {
       ),
     ) as [LedgerEvent, LedgerEvent]
     expect(rejected(store, [overdueDraft('t-main', main.seq, 'aa')], hub)).toBe('invalid_event')
-
-    const m = must(
-      store.append(
-        { type: 'task.created', task_id: 't-m', workspace: WS, payload: { contract: contract() } },
-        { actor: 'user', at: T0 },
-      ),
-    )
-    expect(rejected(store, [overdueDraft('t-m', m.seq, 'aa')], hub)).toBe('wrong_task_kind')
   })
 
   test('两次入队：第二次重新计时，第一次的不再写；再次入队清空记号；两次重建与运行中的投影相同', async () => {
@@ -411,11 +383,11 @@ describe('没人来领的事件（D13）', () => {
     )
     expect(projectionSeq(store, 't-2')).toBeNull()
 
-    const running = store.snapshot({ includeSoft: false })
+    const running = store.snapshot()
     expect(running.tasks.some((r) => r.pickup_overdue_seq === second.seq)).toBe(true)
     for (let i = 0; i < 2; i++) {
       expect(store.rebuild().ok).toBe(true)
-      expect(store.snapshot({ includeSoft: false })).toEqual(running)
+      expect(store.snapshot()).toEqual(running)
     }
   })
 })
@@ -434,12 +406,6 @@ describe('没人来领的候选（按投影找）', () => {
       store.append({ type: 'task.cancelled', task_id: 't-gone', workspace: WS, payload: {} }, at),
     )
     claimedByAa(store, 't-held', 1)
-    must(
-      store.append(
-        { type: 'task.created', task_id: 't-m', workspace: WS, payload: { contract: contract() } },
-        at,
-      ),
-    )
     // 没带计划的指派任务也是候选：是否有计划由写事务里的最近入队决定。
     expect(store.pickupOverdueCandidates()).toEqual(['t-due', 't-plain'])
     must(store.append(overdueDraft('t-due', q, 'aa'), { actor: 'hub', at: T0 + minutes(1) }))

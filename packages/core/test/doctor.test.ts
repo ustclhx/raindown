@@ -24,9 +24,6 @@ import {
 } from '../src/doctor.ts'
 import { git } from '../src/git.ts'
 import { initRaindownHome } from '../src/init.ts'
-import { loadPoliciesConfig } from '../src/policy/config.ts'
-import { policyVersion } from '../src/policy/version.ts'
-import { fail } from '../src/result.ts'
 import { doctorOptions } from './doctor-helpers.ts'
 import { snapshot, tempHome, writeText } from './helpers.ts'
 
@@ -49,52 +46,6 @@ const runDoctor = (home: string, source: DoctorReport['homeSource'], options: Do
   actualDoctor(home, source, doctorOptions(home, options))
 
 describe('raindown doctor', () => {
-  test('显示从当前有效规则计算的策略版本', async () => {
-    const home = tempHome('raindown-doctor-policy-version-')
-    writeText(
-      join(home, 'config/policies.yaml'),
-      '- scope: "*"\n  action: shell.exec\n  level: notify\n',
-    )
-    const loaded = await loadPoliciesConfig(home)
-    if (!loaded.ok) throw new Error(loaded.error.message)
-    const version = policyVersion(loaded.data.rules)
-    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
-    expect(report.checks.find((check) => check.id === 'policies.version')).toMatchObject({
-      ok: true,
-      message: `当前策略版本：${version}`,
-    })
-    expect(formatDoctorReport(report)).toContain(`当前策略版本：${version}`)
-  })
-
-  test('执行器未知：报告角色文件和 executor，已知执行器全部通过；配置错误带字段', async () => {
-    const home = tempHome('raindown-doctor-roles-')
-    await initRaindownHome(home)
-    writeText(join(home, 'config/roles/fake.yaml'), 'name: fake\nexecutor: fake\nprompt: 测试\n')
-    writeText(
-      join(home, 'config/roles/custom.yaml'),
-      'name: custom\nexecutor: gpt-cli\nprompt: 测试\n',
-    )
-    writeText(join(home, 'config/roles/broken.yaml'), 'name: broken\nprompt: 测试\n')
-    const result = await runDoctor(home, 'RAINDOWN_HOME')
-    expect(result.ok).toBe(false)
-    const report = reportOf(result)
-    const unknown = report.checks.find((c) => c.id === 'role.custom.executor')
-    expect(unknown).toMatchObject({ ok: false })
-    expect(unknown?.message).toContain('config/roles/custom.yaml：executor gpt-cli 不存在')
-    expect(
-      report.checks.filter((c) => /^role\.(dev|reviewer|triage|fake)\.executor$/.test(c.id)),
-    ).toEqual(
-      expect.arrayContaining(
-        ['dev', 'reviewer', 'triage', 'fake'].map((name) =>
-          expect.objectContaining({ id: `role.${name}.executor`, ok: true }),
-        ),
-      ),
-    )
-    expect(
-      report.checks.find((c) => c.id === 'roles.config.config/roles/broken.yaml.executor'),
-    ).toMatchObject({ ok: false, message: expect.stringContaining('executor') })
-  })
-
   test('刚装好的目录：没用到的能力不写成出错，整份报告没有“修复”“不通过”“缺省或为空”', async () => {
     const home = tempHome('raindown-doctor-fresh-')
     await initRaindownHome(home)
@@ -103,88 +54,6 @@ describe('raindown doctor', () => {
     const text = formatDoctorReport(report)
     for (const word of ['修复', '不通过', '缺省或为空', '[fail]', '[warn]'])
       expect(text).not.toContain(word)
-    expect(report.checks.filter((c) => c.id.startsWith('isolation.'))).toEqual([
-      expect.objectContaining({ id: 'isolation.unused', severity: 'info' }),
-    ])
-  })
-
-  test('无法确定沙箱设置的角色给出 info 提示（凭证隔离按 none）；默认模板不提示', async () => {
-    const home = tempHome('raindown-doctor-sandbox-')
-    await initRaindownHome(home)
-    writeText(
-      join(home, 'config/roles/profiled.yaml'),
-      'name: profiled\nexecutor: codex-orca\nprompt: 测试\npermissions:\n  config:\n    profile: dev\n',
-    )
-    writeText(
-      join(home, 'config/roles/quoted.yaml'),
-      'name: quoted\nexecutor: codex-orca\nprompt: 测试\npermissions:\n  config:\n    sandbox_mode: \'"danger-full-access"\'\n',
-    )
-    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
-    const hints = report.checks.filter((c) => c.id.endsWith('.sandbox'))
-    expect(hints).toEqual([
-      expect.objectContaining({
-        id: 'role.profiled.sandbox',
-        severity: 'info',
-        message: expect.stringContaining('config.profile'),
-      }),
-    ])
-    expect(report.ok).toBe(true)
-  })
-
-  test('显示每个角色的有效类别；声明放宽时给出警告', async () => {
-    const home = tempHome('raindown-doctor-kind-')
-    await initRaindownHome(home)
-    writeText(
-      join(home, 'config/roles/loose.yaml'),
-      'name: loose\nexecutor: codex-orca\nkind: read\nprompt: 测试\n',
-    )
-    const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
-    const kinds = Object.fromEntries(
-      report.checks.filter((c) => c.id.endsWith('.kind')).map((c) => [c.id, c]),
-    )
-    expect(Object.keys(kinds).sort()).toEqual(
-      ['dev', 'loose', 'pr-reviewer', 'reviewer', 'triage'].map((n) => `role.${n}.kind`),
-    )
-    expect(kinds['role.reviewer.kind']).toMatchObject({
-      ok: true,
-      message: 'config/roles/reviewer.yaml：有效类别 write（推断 write）',
-    })
-    expect(kinds['role.triage.kind']?.message).toContain('有效类别 read')
-    expect(kinds['role.loose.kind']).toMatchObject({ ok: false, severity: 'warning' })
-    expect(kinds['role.loose.kind']?.message).toContain('声明 kind: read 比按配置推断的 write 宽松')
-    expect(failed(report)).toContain('role.loose.kind')
-    expect(formatDoctorReport(report)).toContain('[warn] config/roles/loose.yaml：声明 kind: read')
-  })
-
-  test('claude-sdk 角色声明 read 但推断为 write：警告并附只读片段', async () => {
-    const home = tempHome('raindown-doctor-kind-')
-    await initRaindownHome(home)
-    writeText(
-      join(home, 'config/roles/looker.yaml'),
-      'name: looker\nkind: read\nexecutor: claude-sdk\nprompt: 测试\n',
-    )
-    const check = reportOf(await runDoctor(home, 'RAINDOWN_HOME')).checks.find(
-      (c) => c.id === 'role.looker.kind',
-    )
-    expect(check).toMatchObject({ ok: false, severity: 'warning' })
-    expect(check?.hint).toContain(
-      'permissions:\n  setting_sources: []\n  disallowedTools:\n    - Bash\n    - Edit\n    - Write\n    - MultiEdit\n    - NotebookEdit',
-    )
-  })
-
-  test('codex-exec 角色声明 read 但推断为 write：提示 sandbox 与 config 白名单', async () => {
-    const home = tempHome('raindown-doctor-kind-')
-    await initRaindownHome(home)
-    writeText(
-      join(home, 'config/roles/scan.yaml'),
-      'name: scan\nkind: read\nexecutor: codex-exec\nprompt: 测试\npermissions:\n  sandbox: workspace-write\n  config:\n    notify: say\n',
-    )
-    const check = reportOf(await runDoctor(home, 'RAINDOWN_HOME')).checks.find(
-      (c) => c.id === 'role.scan.kind',
-    )
-    expect(check).toMatchObject({ ok: false, severity: 'warning' })
-    expect(check?.hint).toContain('sandbox: read-only')
-    expect(check?.hint).toContain('config 只允许 model、model_reasoning_effort')
   })
 
   test('已安装 plist 的 bun 或入口失效时报错并提示重新安装；有效路径通过', async () => {
@@ -217,62 +86,27 @@ describe('raindown doctor', () => {
     ).toBe(true)
   })
 
-  test('节点 plist 的 PATH 中缺少执行器依赖的 gh 时报错，按 plist 而不是当前 shell 的 PATH 查找', async () => {
-    const home = tempHome('raindown-doctor-node-path-')
+  test('数据目录里留着以前的执行配置、节点与策略文件：不读，也不为它们报错', async () => {
+    const home = tempHome('raindown-doctor-old-files-')
     await initRaindownHome(home)
-    const directory = join(home, 'LaunchAgents')
-    mkdirSync(directory)
-    const bin = join(home, 'bin & <tools>')
-    mkdirSync(bin)
-    const touchExecutable = (name: string) => {
-      writeFileSync(join(bin, name), '#!/bin/sh\n')
-      chmodSync(join(bin, name), 0o755)
-    }
-    // 改过的执行配置才算在用；没改过的默认模板不要求装这些命令。
-    appendFileSync(join(home, 'config/roles/dev.yaml'), '# 在用\n')
-    touchExecutable('git')
-    writeFileSync(join(home, 'main.ts'), '')
-    writeFileSync(
-      join(directory, 'dev.raindown.node.plist'),
-      generatePlist({
-        label: 'dev.raindown.node',
-        bunPath: process.execPath,
-        cliPath: join(home, 'main.ts'),
-        command: ['node', 'start'],
-        home,
-        logPath: join(home, 'node.log'),
-        path: bin,
-      }),
-    )
-    const pathChecks = async () =>
-      reportOf(await runDoctor(home, 'RAINDOWN_HOME')).checks.filter((c) =>
-        c.id.startsWith('daemon.dev.raindown.node.path.'),
-      )
-
-    const before = await pathChecks()
-    expect(before.find((c) => c.id.endsWith('.git'))?.ok).toBe(true)
-    const gh = before.find((c) => c.id === 'daemon.dev.raindown.node.path.gh')
-    expect(gh).toMatchObject({ ok: false, severity: 'error' })
-    expect(gh?.message).toContain('执行配置：dev')
-    expect(gh?.hint).toContain('raindown daemon install')
-
-    touchExecutable('gh')
-    const after = await pathChecks()
-    expect(after.find((c) => c.id === 'daemon.dev.raindown.node.path.gh')).toMatchObject({
-      ok: true,
-      message: expect.stringContaining(join(bin, 'gh')),
-    })
+    const before = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    writeText(join(home, 'config/roles/dev.yaml'), 'name: dev\nexecutor: 不认识的\n')
+    writeText(join(home, 'config/node.yaml'), 'isolation: [\n')
+    writeText(join(home, 'config/policies.yaml'), '- scope: "*"\n  level: always\n')
+    const after = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
+    expect(after.ok).toBe(true)
+    expect(after.checks.map((c) => [c.id, c.ok])).toEqual(before.checks.map((c) => [c.id, c.ok]))
   })
 
   test('损坏的 plist 不会静默跳过，未安装的服务不要求安装', async () => {
     const home = tempHome('raindown-doctor-')
     mkdirSync(join(home, 'LaunchAgents'), { recursive: true })
-    writeFileSync(join(home, 'LaunchAgents', 'dev.raindown.node.plist'), 'broken plist')
+    writeFileSync(join(home, 'LaunchAgents', 'dev.raindown.hub.plist'), 'broken plist')
     const checks = reportOf(await runDoctor(home, 'RAINDOWN_HOME')).checks.filter((c) =>
       c.id.startsWith('daemon.'),
     )
     expect(checks).toHaveLength(1)
-    expect(checks[0]).toMatchObject({ id: 'daemon.dev.raindown.node', ok: false })
+    expect(checks[0]).toMatchObject({ id: 'daemon.dev.raindown.hub', ok: false })
     expect(checks[0]?.hint).toContain('raindown daemon install')
   })
 
@@ -379,74 +213,30 @@ test('compareVersions', () => {
   expect(compareVersions('2.28', '2.28.0')).toBe(0)
 })
 
-test('非法角色身份在配置阶段报 error，不作为可执行角色加载', async () => {
-  const home = tempHome('raindown-doctor-role-actors-')
-  await initRaindownHome(home)
-  for (const name of ['user', 'POLICY', 'node:n1', 'bad name']) {
-    writeText(
-      join(home, 'config/roles', `${name}.yaml`),
-      JSON.stringify({ name, executor: 'fake', prompt: '测试' }),
-    )
-  }
-  const report = reportOf(await runDoctor(home, 'RAINDOWN_HOME'))
-  expect(report.ok).toBe(false)
-  for (const name of ['user', 'POLICY', 'node:n1', 'bad name']) {
-    expect(report.checks).toContainEqual(
-      expect.objectContaining({
-        id: `roles.config.config/roles/${name}.yaml.name`,
-        ok: false,
-        severity: 'error',
-        message: expect.stringContaining('执行配置名必须是合法且可声明的 AI 身份'),
-      }),
-    )
-    expect(report.checks.some((c) => c.id === `role.${name}.executor`)).toBe(false)
-  }
-})
-
-test('策略档位写错：doctor 报错并说清第几条、现在按要本人批处理', async () => {
-  const home = tempHome('raindown-doctor-policy-level-')
-  await initRaindownHome(home)
-  writeText(
-    join(home, 'config/policies.yaml'),
-    '- scope: "*"\n  action: git.push\n  level: auto\n- scope: dev\n  action: git.push\n  level: always\n',
-  )
-  const check = reportOf(await runDoctor(home, 'RAINDOWN_HOME')).checks.find(
-    (c) => c.id === 'policies.config.1.level',
-  )
-  expect(check).toMatchObject({ ok: false, severity: 'error' })
-  expect(check?.message).toContain('config/policies.yaml：第 2 条规则（范围 dev，动作 git.push）')
-  expect(check?.message).toContain('按要你本人批准（draft-approve）处理')
-})
-
-test('旧目录、旧策略与旧 launchd 只给迁移警告，并显示四种目录来源', async () => {
+test('旧目录与以前装的服务只给迁移警告，并显示四种目录来源', async () => {
   const home = tempHome('raindown-doctor-legacy-')
   await initRaindownHome(home)
-  writeText(
-    join(home, 'config/policies.yaml'),
-    '- scope: "*"\n  action: flow.admin\n  level: auto\n',
-  )
-  writeText(
-    join(home, 'LaunchAgents/dev.flow.hub.plist'),
-    generatePlist({
-      label: 'dev.flow.hub',
-      bunPath: process.execPath,
-      cliPath: join(home, 'old-entry.ts'),
-      command: ['hub', 'start'],
-      home,
-      logPath: join(home, 'hub.log'),
-      path: '/usr/bin',
-    }),
-  )
+  for (const label of ['dev.flow.hub', 'dev.raindown.node'])
+    writeText(
+      join(home, `LaunchAgents/${label}.plist`),
+      generatePlist({
+        label,
+        bunPath: process.execPath,
+        cliPath: join(home, 'old-entry.ts'),
+        command: ['hub', 'start'],
+        home,
+        logPath: join(home, 'hub.log'),
+        path: '/usr/bin',
+      }),
+    )
   const report = reportOf(await runDoctor(home, 'FLOW_HOME'))
   expect(report.checks.find((check) => check.id === 'home.legacy')).toMatchObject({
     severity: 'warning',
   })
-  expect(report.checks.find((check) => check.id.startsWith('policies.config.'))).toMatchObject({
-    severity: 'warning',
-  })
-  expect(report.checks.find((check) => check.id === 'daemon.legacy.dev.flow.hub')).toMatchObject({
-    severity: 'warning',
-  })
+  for (const label of ['dev.flow.hub', 'dev.raindown.node'])
+    expect(report.checks.find((c) => c.id === `daemon.legacy.${label}`)).toMatchObject({
+      severity: 'warning',
+    })
   expect(report.checks.filter((check) => check.severity === 'error' && !check.ok)).toEqual([])
   for (const [homeSource, source] of [
     ['RAINDOWN_HOME', 'RAINDOWN_HOME'],
@@ -645,7 +435,6 @@ describe('配置文件写错时报出文件、字段和怎么改（remove-superv
 
   test('都写对时一条也不报', async () => {
     const r = await report({
-      'config/node.yaml': 'concurrency: 2\n',
       'config/hub.yaml': 'port: 8123\n',
       'config/inbox.yaml': 'levels:\n  - source: task\n    level: digest\n',
     })
@@ -654,10 +443,7 @@ describe('配置文件写错时报出文件、字段和怎么改（remove-superv
   })
 
   test.each([
-    ['node.yaml', 'reserved: { reply: 1 }\n', 'config.node.yaml', ['reserved', 'concurrency']],
-    ['node.yaml', 'concurrency: 0\n', 'config.node.yaml', ['concurrency']],
-    ['node.yaml', 'isolation: [\n', 'config.node.yaml', ['config/node.yaml']],
-    ['hub.yaml', 'lease_tll_s: 30\n', 'config.hub.yaml', ['lease_tll_s', 'lease_ttl_s']],
+    ['hub.yaml', 'backup_kep: 3\n', 'config.hub.yaml', ['backup_kep', 'backup_keep']],
     ['inbox.yaml', 'levls: []\n', 'config.inbox.yaml', ['levls']],
     ['inbox.yaml', 'levels: [\n', 'config.inbox.yaml', ['config/inbox.yaml']],
     [
@@ -690,45 +476,5 @@ describe('配置文件写错时报出文件、字段和怎么改（remove-superv
     }
     for (const word of words) expect(bad.map((c) => c.message).join('\n')).toContain(word)
     expect(r.ok).toBe(false)
-  })
-
-  test.each([
-    [
-      'kind: merge',
-      'executor: codex-exec',
-      'roles.config.config/roles/old.yaml.kind',
-      ['kind', '"read"', '"write"'],
-    ],
-    [
-      'kind: supervisor',
-      'executor: claude-sdk',
-      'roles.config.config/roles/old.yaml.kind',
-      ['kind', '"read"', '"write"'],
-    ],
-    ['kind: write', 'executor: pr-merge', 'role.old.executor', ['executor pr-merge']],
-  ])(
-    '执行配置写着 %s、%s：报出文件和字段，别的执行配置照常可用',
-    async (kind, executor, id, words) => {
-      const r = await report({
-        'config/roles/old.yaml': `name: old\n${kind}\n${executor}\nprompt: old.md\n`,
-        'config/roles/old.md': '旧\n',
-      })
-      const bad = r.checks.find((c) => c.id === id)
-      expect(bad).toMatchObject({ ok: false, severity: 'error' })
-      for (const word of ['config/roles/old.yaml', ...words]) expect(bad?.message).toContain(word)
-      expect(r.checks.find((c) => c.id === 'role.dev.executor')?.ok).toBe(true)
-    },
-  )
-
-  test('hub.yaml 或 node.yaml 写错时，不再建议启动中枢与节点后重新运行', async () => {
-    const isolationNodes = async () => fail('retryable', 'hub_unavailable', '连不上中枢')
-    const suggests = (r: DoctorReport) => r.checks.some((c) => c.id === 'isolation.probe' && !c.ok)
-    // 自己加了执行配置，隔离自检才和使用者有关。
-    const used = { 'config/roles/mine.yaml': 'name: mine\nexecutor: codex-exec\nprompt: 测试\n' }
-    expect(suggests(await report(used, { isolationNodes }))).toBe(true)
-    for (const file of ['hub.yaml', 'node.yaml'])
-      expect(
-        suggests(await report({ ...used, [`config/${file}`]: 'wrong: 1\n' }, { isolationNodes })),
-      ).toBe(false)
   })
 })

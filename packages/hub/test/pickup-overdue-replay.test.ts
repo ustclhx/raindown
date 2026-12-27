@@ -79,7 +79,7 @@ test('同一任务两轮超时、中间领取放回；删掉角色文件后重�
     const event = must(store.append(draft, { actor, at }))
     const copy = join(copies, `${steps.length}.db`)
     store.backupTo(copy)
-    steps.push({ label, snapshot: store.snapshot({ includeSoft: false }), copy })
+    steps.push({ label, snapshot: store.snapshot(), copy })
     return event.seq
   }
   const plan = { role: 'aa', pickup_minutes: 1 }
@@ -89,7 +89,7 @@ test('同一任务两轮超时、中间领取放回；删掉角色文件后重�
   const q2 = step('放回', releaseDraft(id, 'aa', 1, plan), 'user', T0 + minutes(3))
   step('再超时', overdueDraft(id, q2, 'aa'), 'hub', T0 + minutes(4))
   step('再领取', roleClaimDraft(id, 'aa', 2, T0 + minutes(90)), 'role:aa', T0 + minutes(5))
-  const final = store.snapshot({ includeSoft: false })
+  const final = store.snapshot()
   const types = store.taskEvents(id).map((e) => e.type)
   expect(types).toEqual([
     'task.created',
@@ -151,7 +151,7 @@ test('同一任务两轮超时、中间领取放回；删掉角色文件后重�
     for (let i = 0; i < 2; i++) {
       const r = replayed.rebuild()
       expect([s.label, r.ok]).toEqual([s.label, true])
-      expect(replayed.snapshot({ includeSoft: false })).toEqual(s.snapshot)
+      expect(replayed.snapshot()).toEqual(s.snapshot)
     }
     replayed.close()
   }
@@ -198,7 +198,7 @@ test('同一任务两轮超时、中间领取放回；删掉角色文件后重�
 
   // 中枢重建后的投影（任务与领取）与运行时最终的相同。
   const after = await openLedger(paths.ledgerDb, { now: () => T0 + minutes(10) })
-  const snap = after.snapshot({ includeSoft: false })
+  const snap = after.snapshot()
   after.close()
   expect(snap.tasks).toEqual(final.tasks)
   expect(snap.task_claims).toEqual(final.task_claims)

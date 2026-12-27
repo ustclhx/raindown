@@ -94,9 +94,6 @@ const missing = (raw: unknown, key: string): boolean => {
   return value === undefined || (typeof value === 'string' && value.trim() === '')
 }
 
-/** 托管合同才有的字段：旧的托管载荷发给 `task_create` 时据此提示改用新名字。 */
-const MANAGED_ONLY_KEYS = ['role', 'executor'] as const
-
 const taskCreateInput = createDeliveryTaskRequest.extend({
   assignee: principalId.optional().meta({
     description: '指给的角色标识：指给它后其他角色不能领，你本人仍能领；要能进这个项目',
@@ -108,7 +105,7 @@ export const taskCreateDeliveryOp = defineOperation({
   opaqueInput: true,
   cli: 'task new',
   summary:
-    '建一张交付任务：写清要做成什么，由人或角色领取、交结果单，检查都通过就自动完成；想亲自看过才算完成的加 --sign-off（字段 owner_sign_off）。用 assignee 指给某个角色后，其他角色不能领，你本人仍能领。交给执行配置自动执行的任务另用 task_create_managed（命令行 task create）',
+    '建一张交付任务：写清要做成什么，由人或角色领取、交结果单，检查都通过就自动完成；想亲自看过才算完成的加 --sign-off（字段 owner_sign_off）。用 assignee 指给某个角色后，其他角色不能领，你本人仍能领。',
   input: taskCreateInput,
   positional: ['goal'],
   // 指定技能：`--skill <名>`，可写多次（最多 3 个）。
@@ -129,12 +126,6 @@ export const taskCreateDeliveryOp = defineOperation({
     skills: '',
     assignee: '指给哪个角色（角色标识）；其他角色就不能领',
   },
-  inputHint: (raw) =>
-    raw !== null &&
-    typeof raw === 'object' &&
-    MANAGED_ONLY_KEYS.some((key) => Object.hasOwn(raw, key))
-      ? '带 role、executor 的是交给执行配置自动执行的任务，请改用 task_create_managed（命令行 raindown task create --file）'
-      : undefined,
   // 角色会话按角色的响应模式解码（不含授权依据，幂等键是原键，add-role-claims D6、D9）。
   run: (
     input: CreateDeliveryTaskRequest,
@@ -730,8 +721,7 @@ export function describeDelivery(
   ]
 }
 
-const isTrialTask = (task: TaskView) =>
-  task.contract.kind === 'delivery' && task.contract.trial !== undefined
+const isTrialTask = (task: TaskView) => task.contract.trial !== undefined
 
 /** 谁处理、谁交的、谁签收（D12）。有过提交但摘要为空，说明那些结果单都不用签收了。 */
 function describeRecord(

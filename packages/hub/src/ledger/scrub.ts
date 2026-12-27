@@ -1,8 +1,6 @@
 import {
   AUTO_APPLY_REASON_MAX,
-  clipText,
   DECISION_TEXT_MAX,
-  DIFF_STAT_MAX,
   type EventType,
   HANDOFF_NOTE_MAX,
   INBOX_BODY_MAX,
@@ -22,13 +20,13 @@ import {
 import { redactDeep } from '../secrets/redactor.ts'
 
 /**
- * 账本写入前的脱敏（secret-hygiene "已知密钥值的脱敏"）分两档：
+ * 账本写入前的脱敏（secret-hygiene "已知密钥值写出前遮掉"）分两档：
  *
  * - **名单替换**（已知密钥值 → `[secret:<路径>]`）作用于载荷中的**所有**字符串：精确匹配，不会误伤；
  * - **正则兜底**（疑似密钥 → `[REDACTED:<规则>]`）只作用于下面列出的**自由文本**字段：
- *   活动、末尾输出、说明、结果摘要、验收输出、回复文字等。
+ *   说明、结论、回复文字等。
  *
- * 合同（task.created 的 contract）、验收命令的 argv、会话 id、schedule 载荷等结构化、
+ * 合同（task.created 的 contract）等结构化、
  * 会被执行或被程序读取的字段只做名单替换，不跑正则：正则的误报会悄悄改掉它们
  * （例如 `tokenizer: bert-base-uncased`、`--token=localtest123`）。合同里的高置信度疑似密钥
  * 在创建任务时直接拒绝（`checkContractSecrets`）。
@@ -37,43 +35,9 @@ import { redactDeep } from '../secrets/redactor.ts'
 /** 路径中的 `*` 表示数组的每一项。 */
 type FieldPath = readonly string[]
 
-const RESULT_TEXT: readonly FieldPath[] = [
-  ['result', 'summary'],
-  ['result', 'reported_reason'],
-  ['result', 'verify', '*', 'output_tail', '*'],
-]
-
 export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> = {
-  'policy.decided': [
-    ['request', 'command'],
-    ['request', 'paths', '*'],
-    ['matched_rules', '*', 'rule', 'when', 'command_prefix'],
-    ['matched_rules', '*', 'rule', 'when', 'paths', '*'],
-    ['actions', '*', 'matched_rules', '*', 'rule', 'when', 'command_prefix'],
-    ['actions', '*', 'matched_rules', '*', 'rule', 'when', 'paths', '*'],
-  ],
-  'task.attempt_ended': [['last_report']],
-  // PR 上的评论与 CI 输出是外部输入：入账前按自由文本遮蔽疑似密钥（pr-watcher 写入前也先遮蔽一次）。
-  'pr.event': [['text']],
-  'task.policy_changed': [['note']],
-  'task.created': [
-    ['mandate', 'matched_rules', '*', 'rule', 'when', 'command_prefix'],
-    ['mandate', 'matched_rules', '*', 'rule', 'when', 'paths', '*'],
-  ],
-  'task.done': RESULT_TEXT,
-  'task.failed': [...RESULT_TEXT, ['message']],
-  'task.cancelled': [...RESULT_TEXT, ['reason']],
-  'task.reported': [
-    ['summary'],
-    ['question'],
-    ['options', '*', 'label'],
-    ['options', '*', 'description'],
-    ['recommended'],
-    ['missing'],
-    ['tried'],
-    ['reason'],
-    ['handback', 'reason'],
-  ],
+  'task.failed': [['message']],
+  'task.cancelled': [['reason']],
   'task.blocked': [
     ['missing'],
     ['tried'],
@@ -82,15 +46,10 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
     ['question', 'options', '*', 'description'],
     ['question', 'recommended'],
     ['message'],
-    ['tail', '*'],
-    ['diff_stat'],
   ],
   'task.unblocked': [['note']],
-  'task.reply_dropped': [['message']],
-  'task.out_of_band': [['command'], ['message']],
   'task.replied': [['text']],
   'task.requeued': [['note'], ['retry_reason'], ['return_reason']],
-  'task.cancel_requested': [['reason']],
   // 收件箱条目的文字会外发到渠道（notify-channel "外发内容脱敏"），入账前就按自由文本处理。
   'inbox.item_created': [['title'], ['body'], ['options', '*']],
   'inbox.item_updated': [['title'], ['body']],
@@ -114,22 +73,6 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
  * 保证脱敏后的载荷仍不超过 schema 的上限。未列出的字段由各自的协议 / 写入方限长。
  */
 export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string, number>>>> = {
-  'task.done': { 'result.reported_reason': PROTOCOL_MESSAGE_MAX },
-  'task.failed': { 'result.reported_reason': PROTOCOL_MESSAGE_MAX },
-  'task.cancelled': { 'result.reported_reason': PROTOCOL_MESSAGE_MAX },
-  'task.attempt_ended': { last_report: 16_384 },
-  'task.policy_changed': { note: 2000 },
-  'task.reported': {
-    summary: PROTOCOL_MESSAGE_MAX,
-    question: PROTOCOL_MESSAGE_MAX,
-    'options.*.label': 100,
-    'options.*.description': PROTOCOL_MESSAGE_MAX,
-    recommended: 100,
-    missing: PROTOCOL_MESSAGE_MAX,
-    tried: PROTOCOL_MESSAGE_MAX,
-    reason: PROTOCOL_MESSAGE_MAX,
-    'handback.reason': PROTOCOL_MESSAGE_MAX,
-  },
   'task.blocked': {
     missing: PROTOCOL_MESSAGE_MAX,
     tried: PROTOCOL_MESSAGE_MAX,
@@ -137,7 +80,6 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
     'question.options.*.label': 100,
     'question.options.*.description': PROTOCOL_MESSAGE_MAX,
     'question.recommended': 100,
-    diff_stat: DIFF_STAT_MAX,
   },
   'task.requeued': { retry_reason: PROTOCOL_MESSAGE_MAX, return_reason: DECISION_TEXT_MAX },
   'inbox.item_created': { title: INBOX_TITLE_MAX, body: INBOX_BODY_MAX },
@@ -223,14 +165,11 @@ export function scrubPayload(
     out = mapPath(
       out,
       path,
-      // 策略命令先在协议上限内脱敏，再裁剪审计文本，避免 2000 字符边界切断 token。
-      type === 'policy.decided'
-        ? (s) => redactThenClip(s, 2000)
-        : max === undefined
-          ? redactSecrets
-          : CODE_POINT_LIMITED.has(type)
-            ? (s) => redactThenClip(s, max, clipCodePoints)
-            : (s) => redactThenClip(s, max),
+      max === undefined
+        ? redactSecrets
+        : CODE_POINT_LIMITED.has(type)
+          ? (s) => redactThenClip(s, max, clipCodePoints)
+          : (s) => redactThenClip(s, max),
     )
   }
   return out

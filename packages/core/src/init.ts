@@ -14,14 +14,12 @@ import {
 import { GIT_REPOS, type RepoName, raindownPaths } from './home.ts'
 import { checkWritableHome } from './ledger/compat.ts'
 import { fail, ok, type Result } from './result.ts'
-import { DEFAULT_ROLE_FILES } from './role-templates.ts'
 import {
   BRAIN_INDEX_MD,
   BRAIN_LOG_MD,
   brainAgentsMd,
   CONFIG_GITLEAKS_TOML,
   GITLEAKS_TOML,
-  POLICIES_YAML,
   PRE_COMMIT_HOOK,
 } from './templates.ts'
 
@@ -135,14 +133,9 @@ observation: null
 const REPO_FILES: Record<RepoName, RepoFile[]> = {
   config: [
     { path: '.gitleaks.toml', content: () => CONFIG_GITLEAKS_TOML },
-    { path: 'policies.yaml', content: () => POLICIES_YAML },
     { path: 'deliverables/general.yaml', content: () => GENERAL_DELIVERABLE_YAML },
     { path: 'deliverables/triage.yaml', content: () => TRIAGE_DELIVERABLE_YAML },
     { path: 'deliverables/review.yaml', content: () => REVIEW_DELIVERABLE_YAML },
-    ...Object.entries(DEFAULT_ROLE_FILES).map(([name, content]) => ({
-      path: `roles/${name}`,
-      content: () => content,
-    })),
   ],
   brain: [
     { path: '.gitleaks.toml', content: () => GITLEAKS_TOML },

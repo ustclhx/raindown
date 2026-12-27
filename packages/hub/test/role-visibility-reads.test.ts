@@ -30,12 +30,10 @@ import { createTaskService, type TaskService } from '../src/ledger/tasks.ts'
 import type { HubTokenStore } from '../src/server/tokens.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
 import {
-  anyRole,
   claimIdOf,
   createDelivery,
   deliveryContractOf,
   deliveryDrafts,
-  drafts,
   generalChecks,
   must,
   pinnedGeneral,
@@ -46,7 +44,7 @@ import { roleSecret } from './roles-fixtures.ts'
 import { sseReader, testToken } from './server-fixtures.ts'
 
 /**
- * 角色的读路由（add-role-claims 4.1–4.4；role-visibility "角色只看得到被授权项目的交付任务"
+ * 角色的读路由（add-role-claims 4.1–4.4；role-visibility "角色只看得到被授权项目的任务"
  * "角色看到的历史经过净化""非本人读到的原始事件不带提交键""降级身份按项目读详情与事件流"）。
  *
  * 路由用真实实现，账本用临时库；账本外面套一层计数，"看不到 = 不存在"同时比较响应字节与账本读取次数。
@@ -111,9 +109,7 @@ async function world(o: { principal?: Principal; tasks?: (s: LedgerStore) => Tas
   const l = await tempLedger()
   cleanups.push(l.cleanup)
   const { proxy, calls } = counted(l.store)
-  const tasks =
-    o.tasks?.(proxy) ??
-    createTaskService({ ledger: proxy, workspaceExists: () => true, roles: anyRole })
+  const tasks = o.tasks?.(proxy) ?? createTaskService({ ledger: proxy })
   const hits: string[] = []
   const delivery = deliveryStub(hits)
   const roleIdentity = {
@@ -227,7 +223,6 @@ const user = { actor: 'user' }
 const ID = 't_0000000000x1'
 const HIDDEN: Record<string, (s: LedgerStore) => void> = {
   别的项目的交付任务: (s) => createDelivery(s, ID, 'ws/demo-other'),
-  托管任务: (s) => must(s.append(drafts(ID)['task.created'], { actor: 'user' })),
   试单诱饵: (s) =>
     must(s.appendMany(trialPair('t_main', ID), { actor: 'user', actors: ['user', 'user'] })),
   // 第 6 节：诱饵对另一个角色、对指给的角色（已用这份凭据领取主任务、还没读主任务）都与不存在相同。
@@ -438,7 +433,6 @@ describe('看不到 = 不存在：同一个编号在两套数据里各请求一�
     expect(found).toEqual({
       task: {
         id: ID,
-        kind: 'delivery',
         workspace: 'ws/demo',
         status: 'running',
         assignee: null,
@@ -555,7 +549,7 @@ describe('角色读详情', () => {
     const broken = () => fail('failure', 'validation_failed', '装不下')
     const w = await world({
       tasks: (s) => {
-        const real = createTaskService({ ledger: s, workspaceExists: () => true, roles: anyRole })
+        const real = createTaskService({ ledger: s })
         return { ...real, roleShowTask: async () => broken(), roleListTasks: broken }
       },
     })
@@ -602,11 +596,10 @@ describe('角色的列表', () => {
     expect(data.next_offset).toBeUndefined()
   })
 
-  test('带别的项目、kind=managed 返回空列表；托管、诱饵、别的角色的试单不出现；截页与总数只数看得到的', async () => {
+  test('带别的项目返回空列表；诱饵、别的角色的试单不出现；截页与总数只数看得到的', async () => {
     const w = await world()
     for (let i = 0; i < 25; i++) createDelivery(w.store, `t_mine0${String(i).padStart(7, '0')}`)
     createDelivery(w.store, 't_other0000001', 'ws/demo-other')
-    must(w.store.append(drafts('t_managed00001')['task.created'], user))
     must(
       w.store.appendMany(trialPair('t_mainA0000001', 't_decoyA000001', 'other'), {
         actor: 'user',
@@ -626,10 +619,9 @@ describe('角色的列表', () => {
     expect([page2.tasks.length, page2.has_more]).toEqual([5, false])
     const all = [...page1.tasks, ...page2.tasks].map((t) => t.id)
     expect(new Set(all).size).toBe(25)
-    for (const q of ['workspace=ws/demo-other', 'kind=managed']) {
-      const d = roleTaskListData.parse(JSON.parse((await w.call(`/v1/tasks?${q}`)).text).data)
-      expect([q, d.tasks, d.total]).toEqual([q, [], 0])
-    }
+    const other = await w.call('/v1/tasks?workspace=ws/demo-other')
+    const none = roleTaskListData.parse(JSON.parse(other.text).data)
+    expect([none.tasks, none.total]).toEqual([[], 0])
     for (const q of [
       'limit=51',
       'trial=true',

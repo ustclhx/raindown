@@ -11,11 +11,9 @@ import {
   GLOBAL,
   kbWorld,
   kbWrite,
-  leaseDispatch,
   NORM,
   normDoc,
   propose,
-  queueManaged,
   WS,
 } from './knowledge-e2e-fixtures.ts'
 import {
@@ -192,9 +190,6 @@ describe('验收 3：外部调研', () => {
     // 一张固定了规范、指给 aa 的任务，在写调研之前建好并领取。
     const task = await newTask(a, { goal: `看一下${QUERY}`, assignee: 'aa' })
     expect((await a.api('POST', `/v1/tasks/${task.id}/claim`, {}, aa.token)).status).toBe(200)
-    // 一张 ws/demo 的托管任务排着：两边中枢起来后各由节点领一次，拿派工令牌做字段查询（角色不能字段查询）。
-    await queueManaged(a, WS)
-
     // researcher 经接口写一条：成功，只回编号、项目、到期日。
     const written = await a.api(
       'POST',
@@ -336,53 +331,29 @@ describe('验收 3：外部调研', () => {
       no.status,
       no.body?.error?.code,
     ]).toEqual([200, true, 404, 'not_found'])
-    const dispatch = { a: await leaseDispatch(a), b: await leaseDispatch(b) }
 
-    // 同一批请求：普通角色 aa 的 kb_get、kb_search（默认与 research: true）、字段查询、可信条目读取、任务说明与合同；
+    // 同一批请求：普通角色 aa 的 kb_get、kb_search（默认与 research: true）、可信条目读取、任务说明与合同；
     // 失去资格的 fr 看建议列表与详情。
     const requests: [string, string, unknown?][] = [
       ['/v1/kb/get', aa.token, { id: R }],
       ['/v1/kb/search', aa.token, { query: QUERY }],
       ['/v1/kb/search', aa.token, { query: QUERY, research: true }],
       ['/v1/kb/search', aa.token, { query: MARKS.title, research: true }],
-      ['/v1/kb/query', aa.token, { filters: [`workspace=${WS}`] }],
       ['/v1/kb/get', aa.token, { id: 'internal/pricing' }],
       [`/v1/tasks/${task.id}`, aa.token],
       [`/v1/tasks/${task.id}?section=contract`, aa.token],
       ['/v1/suggestions', fr.token],
       [`/v1/suggestions/${diff.id}`, fr.token],
-    ]
-    // 派工令牌各是各的（只在中枢内存里），请求相同。
-    const DISPATCH = 'dispatch'
-    requests.push(
-      ['/v1/kb/query', DISPATCH, { filters: [`workspace=${WS}`] }],
-      ['/v1/kb/search', DISPATCH, { query: QUERY, research: true }],
-      ['/v1/kb/get', DISPATCH, { id: R }],
       [`/v1/tasks/${task.id}/claim`, aa.token, {}],
-    )
+    ]
     const pairs: [Awaited<ReturnType<typeof shot>>, Awaited<ReturnType<typeof shot>>][] = []
     for (const [path, token, body] of requests) {
-      const as = (w: 'a' | 'b') => (token === DISPATCH ? dispatch[w] : token)
-      pairs.push([await shot(a, path, as('a'), body), await shot(b, path, as('b'), body)])
+      pairs.push([await shot(a, path, token, body), await shot(b, path, token, body)])
     }
     // 先断言两边都有内容，再断言其中一边是预期的样子，最后逐字节比。
     expect(pairs.every(([x, y]) => x.text.length > 0 && y.text.length > 0)).toBe(true)
-    const [
-      getR,
-      search,
-      searchR,
-      searchMark,
-      roleQuery,
-      trusted,
-      brief,
-      contract,
-      list,
-      show,
-      query,
-      dispatchSearch,
-      dispatchGet,
-      claimed,
-    ] = pairs.map(([x]) => x)
+    const [getR, search, searchR, searchMark, trusted, brief, contract, list, show, claimed] =
+      pairs.map(([x]) => x)
     expect([
       getR?.status,
       getR?.body?.error?.code,
@@ -390,16 +361,12 @@ describe('验收 3：外部调研', () => {
       search?.body?.data?.results?.some((r: Json) => r.id === 'internal/pricing'),
       searchR?.body?.data?.research?.items,
       searchMark?.body?.data?.research?.items,
-      roleQuery?.status,
       trusted?.status,
       trusted?.body?.data?.fields?.sources,
       brief?.status,
       contract?.body?.data?.knowledge?.norms?.[0]?.version,
       list?.body?.data?.suggestions?.map((s: Json) => s.id),
       show?.status,
-      query?.body?.data?.results?.some((r: Json) => r.id === 'internal/pricing'),
-      dispatchSearch?.body?.data?.research?.items,
-      dispatchGet?.body?.error?.code,
     ]).toEqual([
       404,
       'not_found',
@@ -407,16 +374,12 @@ describe('验收 3：外部调研', () => {
       true,
       [],
       [],
-      403,
       200,
       ['用户确认（2031-01-06）'],
       200,
       1,
       [diff.id],
       200,
-      true,
-      [],
-      'not_found',
     ])
     expect([claimed?.status, claimed?.body?.data?.brief?.norms?.items?.[0]?.version]).toEqual([
       200, 1,

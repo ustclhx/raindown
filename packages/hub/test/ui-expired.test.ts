@@ -123,21 +123,3 @@ test('自动刷新时登录失效：写着回复就留在这一页，什么都�
   await idle.tick()
   expect(idle.reloads()).toBe(1)
 })
-
-test('驳回：理由随驳回一起交，不填也能驳回；登录失效时写的理由还在', async () => {
-  const p = await open(['approve', 'deny', 'reply'])
-  p.$('textarea').value = '先别动线上'
-  await p.send()
-  expect(p.$('#expired').hidden).toBe(false)
-  expect(p.$('textarea').value).toBe('先别动线上')
-
-  p.login()
-  await p.send()
-  expect(p.sent).toEqual(Array(2).fill({ action: 'deny', text: '先别动线上' }))
-  expect(p.$('[data-progress]').textContent).toBe('已驳回')
-
-  const plain = await open(['approve', 'deny', 'reply'])
-  plain.login()
-  await plain.send()
-  expect(plain.sent).toEqual([{ action: 'deny' }])
-})

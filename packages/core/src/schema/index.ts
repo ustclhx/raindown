@@ -7,17 +7,14 @@ import { inboxItemView } from '../inbox/schema.ts'
 import { kbJsonSchemas } from '../kb/schema.ts'
 import { ledgerSchemaEntries } from '../ledger/index.ts'
 import { roleClaimTaskData, roleCreateTaskData } from '../ledger/protocol.ts'
-import { policiesConfigSchema } from '../policy/config.ts'
 import { briefHistoryPageSchema, taskBriefSchema } from '../principals/brief.ts'
 import { principalFile } from '../principals/file.ts'
 import { roleTaskContract, roleTaskListData } from '../principals/visibility.ts'
-import { roleSchema } from '../roles.ts'
 import { kbValidateOutput } from '../validate.ts'
 import { searchSchemas } from './search.ts'
 import { workspaceSchema } from './workspace.ts'
 
 export * from './common.ts'
-export * from './github.ts'
 export * from './search.ts'
 export * from './workspace.ts'
 
@@ -38,12 +35,6 @@ export function jsonSchemas(): Record<string, JsonSchema> {
   const out: Record<string, JsonSchema> = {
     // 用户编写的配置文件：input 形态，带默认值的字段可省略。
     'workspace.schema.json': toJson(workspaceSchema, 'workspace.schema.json', 'input'),
-    'config/role.schema.json': toJson(roleSchema, 'config/role.schema.json', 'input'),
-    'config/policies.schema.json': toJson(
-      policiesConfigSchema,
-      'config/policies.schema.json',
-      'input',
-    ),
     'config/inbox.schema.json': toJson(inboxConfigSchema, 'config/inbox.schema.json', 'input'),
     'config/channels.schema.json': toJson(
       channelsConfigSchema,

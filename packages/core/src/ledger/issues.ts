@@ -1,12 +1,12 @@
 import type { z } from 'zod'
 import { fail, type Result } from '../result.ts'
 import { typeProblemText } from '../validation-issue.ts'
-import { managedContractBase } from './task.ts'
+import { deliveryContract } from './task.ts'
 
 /**
  * 交付相关请求的校验失败说明（add-delivery-tasks D10、D13）：中枢交付服务与本地操作出口共用这一份。
  * 不回显请求里的键和值：
- * - 不认识的键只报个数，不写键名原文；只点名协议里另有含义的字段（托管合同的字段名，固定词表）；
+ * - 不认识的键只报个数，不写键名原文；只点名协议里另有含义的字段（任务合同的字段名，固定词表）；
  *   顶层写错时附上这个操作可以填写的字段名（来自 schema 的固定键）；
  * - 类型错误只写期望的类型，不写收到的值；schema 自定义的说明保留；
  * - 路径的每一段与说明都先经 `hide` 处理（中枢传入写账同一份登记值的替换函数）；
@@ -31,8 +31,8 @@ export interface DescribeIssuesOptions {
   segment?: (path: readonly PropertyKey[], index: number, data: unknown) => string | undefined
 }
 
-/** 不认识的键里可以点名的：托管任务合同的字段名（固定词表，不是请求里的原文）。 */
-const PROTOCOL_FIELDS: ReadonlySet<string> = new Set(Object.keys(managedContractBase.shape))
+/** 不认识的键里可以点名的：任务合同的字段名（固定词表，不是请求里的原文）。 */
+const PROTOCOL_FIELDS: ReadonlySet<string> = new Set(Object.keys(deliveryContract.shape))
 
 export function valueAt(data: unknown, path: readonly PropertyKey[]): unknown {
   let node = data

@@ -14,7 +14,7 @@
 
 1 合并后，2、3、6 同时开；2 合并后，4、5 同时开。合并次序：1 → 2 → 3 → 4 → 5 → 6 → 7。**1 到 7 之间不部署**：中间版本里角色能拿到新领取号，但通知和页面还没跟上。
 
-开工前（第 1 块的人做一次）：在合并了 `remove-managed-dispatch` 的主分支上，把本变更里每条 MODIFIED 与 `openspec/specs/` 的现文重新对齐，再跑 `openspec validate add-bot-connect --strict`。有 MODIFIED 的能力是：delivery-tasks、hub-daemon、inbox、role-identity、role-network-entry、role-onboarding、role-session、role-visibility、role-wake、task-handoff、task-ledger、task-stage、worker-report。原文里已删掉的句子不要跟着旧文抄回来。`add-platform-signoff` 还没归档，它改的"提问、报卡住与报失败"和"什么算有活"两条，本变更没有动，只另加新条目；它先归档时再核一次有没有说法冲突。
+开工前（第 1 块的人做一次）：本变更的 MODIFIED 已按 `remove-managed-dispatch` 归档之后的文字对齐过。它合并、归档后，在主分支上把每条 MODIFIED 与 `openspec/specs/` 的现文再核一次，再跑 `openspec validate add-bot-connect --strict`。有 MODIFIED 的能力是：delivery-tasks、hub-daemon、inbox、role-identity、role-network-entry、role-onboarding、role-session、role-visibility、role-wake、task-handoff、task-ledger、task-stage。原文里已删掉的句子不要跟着旧文抄回来。`add-platform-signoff` 还没归档，它改的"提问、报卡住与报失败"和"什么算有活"两条，本变更没有动，只另加新条目；它先归档时再核一次有没有说法冲突。
 
 ### 每块合并的条件
 
@@ -73,13 +73,13 @@ slots(role): { used: number; max: number | null }   // 角色文件读不出时 
 waiting(role): WaitingItem[]          // 类型见 design，按 D13 的次序
 ```
 
-- [ ] 2.1 `task.reclaimed` 的校验和投影（D11）；`task_claims` 的约束升级标记改认 `'reclaimed'`，升级前照旧自动备份。
+- [ ] 2.1 `task.reclaimed` 的校验和投影（D11）；`task_claims` 的约束升级标记改认 `'reclaimed'`。升级不另做备份：只重建能从事件推出来的表，事件不动，安装说明的升级步骤先复制整个数据目录。
 - [ ] 2.2 投影列 `tasks.await_pickup_seq`（D12）和表 `claim_reports`（D14）；旧账本启动时补建并重放。
 - [ ] 2.3 `await_pickup` 和带 `claim_id` 的 `task.pickup_overdue` 的校验（task-ledger"等它来取""没来取的提醒怎么核对"）；持有人用旧号上报时，同一批里先恢复计时再处理上报。带 `credential_id` 的试单只接受那份凭据的领取和接手。
 - [ ] 2.4 `queue.ts`：名额和待办次序只在这里算，权限过滤用现有的可见性函数，不另写一份；先筛再计数。
 - [ ] 2.5 属性测试加入接手、待取、旧号续报、重发号：随机序列删掉投影重建，逐行相同。
 
-验：task-ledger、task-handoff 的场景；用升级前的真实结构夹具启动，备份在、旧任务能接手，含"回答后剩余时间用完而到期"的旧账本重放成功、到期时间不变；`waiting` 的次序与名额各有一张逐行对照表。
+验：task-ledger、task-handoff 的场景；用升级前的真实结构夹具启动，原有事件逐条不变、旧任务能接手，含"回答后剩余时间用完而到期"的旧账本重放成功、到期时间不变；`waiting` 的次序与名额各有一张逐行对照表。
 
 ## 3. 登录后端
 
@@ -169,7 +169,7 @@ waiting(role): WaitingItem[]          // 类型见 design，按 D13 的次序
 
 ## 7. 收口与验收
 
-- [ ] 7.1 文档：`docs/agent-access.md`（接入先讲登录，手填放后面；各平台通知怎么填）、`docs/hub-auth.md`、`docs/roles.md`、`docs/delivery-tasks.md`、`docs/private-network.md`、`docs/prd.md`。按改动前的说法全仓搜一遍："重复领取返回原编号""它们共用这次领取""恰好三个字段""不补发""没有登录""凭据都有文件""没人来领"（要不要带上没来取）等旧说法都改掉。写明本机登录地址不是 https 这项例外（D2）。写明挡不住什么（D9 末尾）和退回旧版要用升级前的备份。
+- [ ] 7.1 文档：`docs/agent-access.md`（接入先讲登录，手填放后面；各平台通知怎么填）、`docs/hub-auth.md`、`docs/roles.md`、`docs/delivery-tasks.md`、`docs/private-network.md`、`docs/prd.md`。按改动前的说法全仓搜一遍："重复领取返回原编号""它们共用这次领取""恰好三个字段""不补发""没有登录""凭据都有文件""没人来领"（要不要带上没来取）等旧说法都改掉。写明本机登录地址不是 https 这项例外（D2）。写明挡不住什么（D9 末尾）和退回旧版要用升级步骤先复制的那份数据目录。
 - [ ] 7.2 不开模型的端到端测试 `scripts/bot-connect-e2e.test.ts`：生成地址 → 登录 → 批准 → 自动试单 → 收到通知 → 不带编号领 → 提问 → 回答 → 再领得到新号 → 交结果 → 撤销后被拒；中途重启一次中枢。同一个脚本里再走两段：
   - **换平台时旧连接还在**：旧连接在用、名额已满、还有两张真实任务在等，角色接到新平台。旧连接不带编号领、带试单编号领，都得不到新连接的试单；新连接第一次就得到，做通之前没有拿到真实任务，做通之后才拿到。
   - **旧 bot 照常**：用手填的凭据和旧的调用方式（先看清单、带编号领、不带重发号、看到回答后不重新领取）走完一张任务，期间提醒出现过也会自动关闭。

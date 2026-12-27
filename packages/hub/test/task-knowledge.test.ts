@@ -166,7 +166,7 @@ const reviewRule = {
 }
 
 describe('建任务时固定规范', () => {
-  test('六条建单路径（本人、角色、批准建议、数据、定时、审查）带的规范相同；托管任务不带', async () => {
+  test('六条建单路径（本人、角色、批准建议、数据、定时、审查）带的规范相同', async () => {
     const h = await start()
     writeNorm(h.home, 1, '结果单里写明你怎么核对的')
     const commit = await commitBrain(h.home)

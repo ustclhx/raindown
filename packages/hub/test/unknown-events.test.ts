@@ -11,7 +11,7 @@ import {
   runHub,
 } from '../src/index.ts'
 import { createApplier } from '../src/ledger/apply.ts'
-import { drafts, must, startTask, sys, WS } from './ledger-helpers.ts'
+import { createDelivery, must, startTask, sys, WS } from './ledger-helpers.ts'
 
 let home: string
 let previousHome: string | undefined
@@ -55,32 +55,13 @@ async function insertUnknown(path: string) {
 test('未知事件可读取且不改变任何投影，重建继续处理后续事件；写入仍严格拒绝', async () => {
   const path = raindownPaths(home).ledgerDb
   store = await openLedger(path)
-  must(store.append(drafts('t1')['task.created'], sys))
-  startTask(store, 't1')
+  createDelivery(store, 't1')
+  const d = startTask(store, 't1')
   must(
     store.appendMany(
       [
-        {
-          ...drafts('t1')['task.blocked'],
-          payload: { reason: 'question', message: '确认', lease_held: true },
-        },
-        {
-          type: 'task.replied',
-          task_id: 't1',
-          workspace: WS,
-          payload: { reply_id: 'r-one', kind: 'text', text: '继续' },
-        },
-        {
-          type: 'node.registered',
-          payload: {
-            node_id: 'n1',
-            hostname: 'test',
-            version: '0.1.0',
-            capabilities: [],
-            executors: [],
-            concurrency: 1,
-          },
-        },
+        d['task.blocked:question'],
+        d['task.replied'],
         {
           type: 'inbox.item_created',
           task_id: 't1',
@@ -99,7 +80,7 @@ test('未知事件可读取且不改变任何投影，重建继续处理后续�
           payload: { channel: 'test', item_ids: ['blk.4'], ref: 'message1' },
         },
       ],
-      { actor: 'hub', actors: [undefined, 'user', undefined, undefined, undefined] },
+      { actor: 'hub', actors: ['user', 'user', undefined, undefined] },
     ),
   )
   const unknownSeq = store.seq() + 1
@@ -114,24 +95,24 @@ test('未知事件可读取且不改变任何投影，重建继续处理后续�
   })
   expect(store.latestEvent()).toEqual(unknown)
   expect(store.taskEvents('t1').at(-1)).toEqual(unknown)
-  const before = store.snapshot({ includeSoft: false })
+  const before = store.snapshot()
   const db = await openDatabase(path)
   try {
     createApplier(db)(unknown)
   } finally {
     db.close()
   }
-  expect(store.snapshot({ includeSoft: false })).toEqual(before)
+  expect(store.snapshot()).toEqual(before)
   const rejected = store.append(
     { type: 'task.future_event', payload: {} } as unknown as EventInput,
     sys,
   )
   expect(rejected).toMatchObject({ ok: false, error: { code: 'invalid_event' } })
   expect(store.seq()).toBe(unknownSeq)
-  must(store.append(drafts('t2')['task.created'], sys))
-  const expected = store.snapshot({ includeSoft: false })
+  createDelivery(store, 't2')
+  const expected = store.snapshot()
   expect(must(store.rebuild()).events_replayed).toBe(unknownSeq + 1)
-  expect(store.snapshot({ includeSoft: false })).toEqual(expected)
+  expect(store.snapshot()).toEqual(expected)
   expect(store.eventsAfter(unknownSeq - 1, {}, 1)[0]).toEqual(unknown)
 })
 
@@ -170,7 +151,7 @@ test('中枢启动重放未知事件时收件箱正常启动，不产生任务�
 test('任务详情跳过未知事件，账本读取仍保留原文', async () => {
   const paths = raindownPaths(home)
   store = await openLedger(paths.ledgerDb)
-  must(store.append(drafts('t1')['task.created'], sys))
+  createDelivery(store, 't1')
   const known = store.taskEvents('t1')
   await insertUnknown(paths.ledgerDb)
   const unknown = store.taskEvents('t1').at(-1)

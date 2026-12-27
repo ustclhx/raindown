@@ -24,6 +24,7 @@ import {
   type PinnedDeliverable,
   type PrincipalAutomationEntry,
   type PrincipalKind,
+  policiesAtCreate,
   probeCriteriaDigest,
   type RegisteredSecrets,
   type Result,
@@ -121,10 +122,6 @@ export interface AutomationDeps {
   evidence(id: string): { kind: PrincipalKind; reads_external: boolean } | null
   /** 这个角色此刻有没有有效凭据。 */
   hasCredential(id: string): boolean
-  /** 当前策略版本（写进建单事件的 mandate）。 */
-  policyVersion(): string
-  /** 当前策略里写到的动作（规范的检查方式按它判，add-reviewed-knowledge D8）。 */
-  policyActions(): ReadonlySet<string>
   /** 知识库快照（D15）：开单前取好，开的任务固定这一刻的规范。与交付服务共用一份。 */
   knowledge: KnowledgeSnapshots
   registeredSecrets: RegisteredSecrets
@@ -295,7 +292,6 @@ export function createAutomation(d: AutomationDeps): Automation {
       workspace,
       deliverable,
       today: localDate(new Date(at)),
-      policyActions: d.policyActions(),
       creator: { kind: 'hub' },
     })
     return r.ok ? r.data : UNAVAILABLE_KNOWLEDGE
@@ -630,7 +626,7 @@ export function createAutomation(d: AutomationDeps): Automation {
             open: 'triage',
             cond,
             mark: { target: 'triage_task', source: { id: src.id, origin: src.origin } },
-            policyVersion: d.policyVersion(),
+            policyVersion: policiesAtCreate(d.home).version,
             knowledge: hubKnowledge(batch.knowledge, src.workspace, ready.deliverable, at),
             ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
             ...(ready.probeSnapshot ? { probeSnapshot: ready.probeSnapshot } : {}),
@@ -789,7 +785,7 @@ export function createAutomation(d: AutomationDeps): Automation {
           open: 'task',
           cond: conditionDigest(rule),
           mark: { target: 'schedule_task' },
-          policyVersion: d.policyVersion(),
+          policyVersion: policiesAtCreate(d.home).version,
           knowledge: hubKnowledge(knowledge, workspace, ready.deliverable, at),
           ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
           ...(ready.probeSnapshot ? { probeSnapshot: ready.probeSnapshot } : {}),
@@ -816,7 +812,7 @@ export function createAutomation(d: AutomationDeps): Automation {
     knowledge: KnowledgeSnapshot,
   ): Result<{ written: number }> {
     const task = d.ledger.getTask(taskId)
-    if (task?.contract.kind !== 'delivery' || task.contract.trial) return ok({ written: 0 })
+    if (!task || task.contract.trial) return ok({ written: 0 })
     const created = d.ledger.latestTaskEvent(taskId, 'task.created')
     if (created?.type !== 'task.created' || created.payload.automation !== undefined) {
       return ok({ written: 0 })
@@ -904,7 +900,7 @@ export function createAutomation(d: AutomationDeps): Automation {
               submission_external: submissionExternal,
             },
           },
-          policyVersion: d.policyVersion(),
+          policyVersion: policiesAtCreate(d.home).version,
           knowledge: hubKnowledge(knowledge, task.workspace, ready.deliverable, at),
           ...(ready.wakePlan ? { wakePlan: ready.wakePlan } : {}),
         }),

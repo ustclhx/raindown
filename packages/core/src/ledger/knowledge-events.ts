@@ -9,7 +9,6 @@ import {
   suggestionRestoredPayload,
   suggestionRevertedPayload,
 } from '../suggestions/schema.ts'
-import { LEDGER_ID_RE } from './common.ts'
 import { KNOWLEDGE_PROBLEMS_MAX } from './delivery.ts'
 
 /**
@@ -27,17 +26,13 @@ const count = z.number().int().min(0)
 /** `kb.missed` 里的查询最多几个字；写入时先脱敏再截。 */
 export const KB_MISSED_QUERY_MAX = 200
 
-/** 谁搜的：角色 `role:<标识>`，或派工会话绑定的任务 `task:<任务编号>`。 */
+/** 谁搜的：角色 `role:<标识>`。 */
 export const kbMissedReader = z
   .string()
-  .refine(
-    (r) =>
-      r.startsWith('role:')
-        ? principalId.safeParse(r.slice(5)).success
-        : r.startsWith('task:') && LEDGER_ID_RE.test(r.slice(5)),
-    { message: '应为 role:<角色标识> 或 task:<任务编号>' },
-  )
-  .meta({ description: '谁搜的：role:<角色标识>，或派工会话的 task:<任务编号>' })
+  .refine((r) => r.startsWith('role:') && principalId.safeParse(r.slice(5)).success, {
+    message: '应为 role:<角色标识>',
+  })
+  .meta({ description: '谁搜的：role:<角色标识>' })
 
 export const kbMissedPayload = z
   .strictObject({

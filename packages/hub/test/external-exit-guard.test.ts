@@ -51,7 +51,6 @@ type Declaration = { exit: string } | { no_external_text: string }
 
 const userOnly = { no_external_text: '只给本人（本人看原文）' }
 const config = { no_external_text: '本人管理的配置、凭据与状态：文字由本人或中枢写' }
-const managed = { no_external_text: '托管执行（节点、派工）：带标记的上报只出现在交付任务上' }
 
 /** 每个返回自由文字的接口：走哪个出口，或为什么不含外部自由文字。 */
 export const DECLARED: Readonly<Record<string, Declaration>> = {
@@ -59,17 +58,13 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'tasks-report': { exit: '交结果回执过 exitReceipt（字段白名单，见"重复提交的原回执"）' },
   'inbox-list': { exit: '条目标题、正文、选项过 exitInboxItem' },
   'inbox-act': { exit: '返回的条目过 exitInboxItem' },
-  'policy-check': { no_external_text: '策略判定：规则写的说明' },
   health: config,
   'hub-rebuild': userOnly,
   'role-trials-show': userOnly,
   'telegram-unlink': userOnly,
-  'tasks-unsubscribe': managed,
-  'nodes-isolation-notice': managed,
   mcp: { exit: '网络入口复用角色接口，验证外层与诊断记录' },
   'mcp-stream': { no_external_text: '不支持订阅' },
   'hub-status': config,
-  'hub-tokens-issue': config,
   'hub-tokens-list': config,
   'hub-tokens-revoke': config,
   'workspaces-create': config,
@@ -98,7 +93,6 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'role-wake-test': config,
   'ui-login-code': config,
   'telegram-link-code': config,
-  'tasks-create': { exit: '返回的任务视图过 exitTaskResult（源码核对）' },
   'delivery-tasks-create': { exit: '返回的任务视图过 exitTaskResult（源码核对）' },
   'tasks-list': { exit: '任务视图过 exitTaskView' },
   'tasks-show': { exit: '详情、分段过 exitTaskView 与 toEventOut；角色的说明与历史走 data' },
@@ -110,7 +104,6 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'kb-get': {
     exit: '外部调研分支的正文与出处清洗后包住进 data，只给本人与有资格的角色；其余与不存在相同',
   },
-  'kb-query': { no_external_text: '知识库：本变更不给知识标记' },
   'kb-research-write': {
     no_external_text:
       '回执只有中枢生成的编号、请求里的项目与中枢算的到期日，不回写入的标题、摘要、正文与出处',
@@ -122,11 +115,6 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   'tasks-handoff': userOnly,
   'tasks-accept': userOnly,
   'tasks-return': userOnly,
-  'nodes-register': managed,
-  'nodes-list': managed,
-  'leases-acquire': managed,
-  'leases-renew': managed,
-  'leases-complete': managed,
   'data-put': { no_external_text: '收数据回执：编号、条数与中枢写的固定说明，不回显采样' },
   'data-query': { exit: '采样原文清洗后包住进 data；外部数据源只给能读外部内容的角色（P5）' },
   'sources-list': config,
@@ -143,7 +131,6 @@ export const DECLARED: Readonly<Record<string, Declaration>> = {
   },
   'source-keys-issue': config,
   'source-keys-revoke': config,
-  'leases-ack-reply': managed,
   // 建议（第 6 节）：提、列、看的自由文字过 externalExit；批准、驳回只给本人，返回编号与效果。
   // 知识差异（add-reviewed-knowledge 第 6 节）：标题是固定的"知识修改：<路径>"；理由与全文过 externalExit，
   // 全文再按提议角色此刻的可见范围构造；基线、摘要、指纹、审阅与提交号只给本人。
@@ -485,7 +472,7 @@ describe('收件箱条目、选项与推送', () => {
       // 推送：渠道按无资格读者处理。
       const item = e.store.listInboxItems({ task_id: task.id, state: 'open' })[0]
       if (!item) throw new Error('没有条目')
-      const push = toOutbound(item, { ledger: e.store, snippetMax: 500 })
+      const push = toOutbound(item, { ledger: e.store })
       expect([
         push.options === undefined,
         push.text.includes('任务页'),
@@ -524,7 +511,7 @@ describe('日报（第 8 节，daily-report "外部内容不进日报"）', () =
         .eventsAfter(0, undefined, 10_000)
         .find((x) => x.type === 'inbox.item_created' && x.task_id === task.id)
       if (asked?.type !== 'inbox.item_created') throw new Error('没有带标记的条目')
-      // 同一份带标记的内容再记成一条只进日报的重试条目（正文会被日报附带列出）。
+      // 同一份带标记的内容再记成一条只进日报的条目（标题会被日报附带列出）。
       e.store.appendMany(
         [
           {
@@ -533,10 +520,10 @@ describe('日报（第 8 节，daily-report "外部内容不进日报"）', () =
             workspace: WS,
             payload: {
               ...asked.payload,
-              item_id: 'retry.exit-guard',
+              item_id: 'sug.exit-guard',
               level: 'digest',
-              source: 'task_retry',
-              title: `重试 ${MARK}`,
+              source: 'suggestion',
+              title: `建议 ${MARK}`,
               body: `正文 ${MARK}`,
               actions: [],
             },
@@ -550,7 +537,7 @@ describe('日报（第 8 节，daily-report "外部内容不进日报"）', () =
       const report = events.find((x) => x.type === 'report.daily')
       const item = e.store.listInboxItems({ state: 'open' }).find((i) => i.id.startsWith('rpt.'))
       if (!report || !item) throw new Error('没有日报或日报条目')
-      const push = JSON.stringify(toOutbound(item, { ledger: e.store, snippetMax: 4000 }))
+      const push = JSON.stringify(toOutbound(item, { ledger: e.store }))
       const date = (report.payload as { date: string }).date
       const api = await raw(e, `/v1/reports/daily?date=${date}`, {})
       const today = await raw(e, '/v1/reports/daily?today=true', {})
@@ -603,9 +590,7 @@ describe('日报（第 8 节，daily-report "外部内容不进日报"）', () =
       expect(JSON.stringify(next)).toContain(plain.id)
       expect(JSON.stringify(next)).not.toContain(MARK)
       for (const i of e2.store.listInboxItems({}).filter((x) => x.id.startsWith('rpt.'))) {
-        expect(
-          JSON.stringify([i, toOutbound(i, { ledger: e2.store, snippetMax: 4000 })]),
-        ).not.toContain(MARK)
+        expect(JSON.stringify([i, toOutbound(i, { ledger: e2.store })])).not.toContain(MARK)
       }
       for (const headers of Object.values(readers())) {
         const other = await raw(e2, '/v1/reports/daily?today=true', headers)
@@ -682,7 +667,7 @@ describe('建议（第 6 节，suggestions "外部内容只经出口"）', () =>
       expect((await raw(e, `/v1/suggestions/${triId}`, {})).text.includes(MARK)).toBe(true)
       const item = e.store.getInboxItem(`sug.${id}`)
       if (!item) throw new Error('没有建议条目')
-      const out = JSON.stringify(toOutbound(item, { ledger: e.store, snippetMax: 500 }))
+      const out = JSON.stringify(toOutbound(item, { ledger: e.store }))
       expect([out.includes(MARK), out.includes(EXTERNAL_PLACEHOLDER)]).toEqual([false, true])
       expect(listOpenItems(e.store).includes(MARK)).toBe(false)
     },
@@ -729,7 +714,7 @@ describe('知识修改（add-reviewed-knowledge 第 6 节，kb_diff 分支）', 
       ])
       const item = e.store.getInboxItem(`sug.${id}`)
       if (!item) throw new Error('没有知识修改条目')
-      const out = JSON.stringify(toOutbound(item, { ledger: e.store, snippetMax: 500 }))
+      const out = JSON.stringify(toOutbound(item, { ledger: e.store }))
       expect([out.includes(MARK), item.title.includes(MARK)]).toEqual([false, false])
       expect(listOpenItems(e.store).includes(MARK)).toBe(false)
       // 事件只给本人：降级身份读 suggestion.created 与不存在的序号同一回复。
@@ -864,14 +849,7 @@ describe('错误细节与回执', () => {
   )
 
   exitTest(
-    [
-      'tasks-create',
-      'delivery-tasks-create',
-      'tasks-cancel',
-      'tasks-retry',
-      'tasks-claim',
-      'inbox-act',
-    ],
+    ['delivery-tasks-create', 'tasks-cancel', 'tasks-retry', 'tasks-claim', 'inbox-act'],
     '源码核对：没有原文可注入的出口调用一处都不少',
     () => {
       const src = (p: string) => readFileSync(join(import.meta.dir, '..', 'src', p), 'utf8')
@@ -881,7 +859,7 @@ describe('错误细节与回执', () => {
         deliveryRoutes: count(src('delivery/routes.ts'), 'exitTaskResult(c, ledger,'),
         receipts: count(src('delivery/service.ts'), 'exitReceipt(exitReaderOf(caller),'),
         inboxRoutes: count(src('inbox/routes.ts'), 'exit(c, '),
-      }).toEqual({ ledgerRoutes: 3, deliveryRoutes: 2, receipts: 2, inboxRoutes: 2 })
+      }).toEqual({ ledgerRoutes: 2, deliveryRoutes: 2, receipts: 2, inboxRoutes: 2 })
     },
   )
 })

@@ -23,7 +23,7 @@ export function sweepPickupOverdue(
     const r = ledger.withTaskSnapshot(id, (snap, tx) => {
       const task = snap.task
       if (task === null || task.status !== 'queued') return ok(false)
-      if (task.contract.kind !== 'delivery' || task.contract.trial !== undefined) return ok(false)
+      if (task.contract.trial !== undefined) return ok(false)
       if (snap.pickup_overdue_seq !== null) return ok(false)
       const queued = snap.last_queued
       const plan = queued === null ? null : wakePlanOf(queued)

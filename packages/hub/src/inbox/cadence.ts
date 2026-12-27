@@ -10,7 +10,7 @@ import type { InboxCadence, InboxItemView } from '@raindown/core'
  * - **日报条目**（来源 digest）：生成后推送，同样遵守 `deferred_until`；
  * - **Decide**：最近一个 Decide 时间点之前生成、还没推送到该渠道的条目，合并成一条消息推送；
  *   未推送的 Decide 条目达到阈值时提前推送；
- * - 其他 Digest 级条目（策略记录、调低到 Digest 的卡住任务）不单独推送，只进日报。
+ * - 其他 Digest 级条目（例如调低到 Digest 的卡住任务）不单独推送，只进日报。
  */
 
 /** `HH:MM` → 当天的分钟数。 */

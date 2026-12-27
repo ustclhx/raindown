@@ -10,7 +10,6 @@ import {
   matchPath,
   type Operation,
   operations,
-  RAINDOWN_TOOL_ACTIONS,
   raindownPaths,
   type WorkspaceBinding,
 } from '@raindown/core'
@@ -23,22 +22,10 @@ import { useIsolatedEnv } from './isolated-env.ts'
  * "只给使用者本人"的守卫（add-delivery-tasks D12，tasks 5A.4）。不靠两张人工名单互相核对：
  * - 用合法的本人命令行输入逐个运行带 `userOnly` 的操作，由记录请求的临时中枢得到实际命中的接口，
  *   核对命中的接口都带 `userOnly`，且带标记的接口全部被命中；
- * - 另从 `RAINDOWN_TOOL_ACTIONS` 独立核对替人做决定的工具都是本人专用操作；
- * - 非本人的命令行与三类 MCP 会话都被拒绝，且不发请求、不写文件。
+ * - 非本人的命令行与两类 MCP 会话都被拒绝，且不发请求、不写文件。
  */
 
 const FIX = '新增只给本人的操作，在定义里加 `userOnly: true`'
-
-/** 替人做决定的策略动作：映射到它们的工具必须只给本人（D12）。 */
-const DECISION_ACTIONS = new Set([
-  'task.reply',
-  'resource.transfer',
-  'delivery.decide',
-  'delivery.handoff',
-  'suggestion.decide',
-  // 本人直接写可信知识（add-reviewed-knowledge D3）。
-  'kb.write',
-])
 
 /** `bot try-lists` 先读这个文件再发请求，要真的有。 */
 const listsDir = mkdtempSync(join(tmpdir(), 'raindown-guard-lists-'))
@@ -55,7 +42,6 @@ const SAMPLES: Record<string, Record<string, string>> = {
   task_return: { id: 't-guard', reason: '证据不全', submission_id: 's-0123456789abcdef' },
   task_reply: { id: 't-guard', text: '好的', block_seq: '1' },
   task_handoff: { id: 't-guard', mode: 'takeover', seen_claim: 'c-0123456789abcdef' },
-  task_unsubscribe: { id: 't-guard', pr: 'https://github.com/acme/demo/pull/7' },
   resource_transfer: { resource: 'domains/a', workspace: 'product-res' },
   kb_write: { id: 'norms/guard', file: '/tmp/raindown-guard-missing.md' },
   kb_remove: { id: 'norms/guard' },
@@ -235,15 +221,15 @@ function guardProblems(
   ops: readonly { name: string; userOnly?: true }[],
   endpoints: Readonly<Record<string, EndpointDef>>,
   hits: Record<string, readonly string[]>,
-  toolActions: Readonly<Record<string, string>>,
 ): string[] {
   const problems: string[] = []
   const userOnly = new Set(ops.filter((op) => op.userOnly).map((op) => op.name))
-  const registered = new Set(ops.map((op) => op.name))
   const hit = new Set<string>()
   for (const [op, names] of Object.entries(hits)) {
     if (!userOnly.has(op)) {
       // 调用只给本人的接口的操作自己也必须只给本人（如 role_config 只读 roles-show，再在本地生成配置）。
+      // 不经中枢的（写可信知识、改项目归属等）没有接口可对，只靠操作自己的标记。
+      if (names.length === 0) problems.push(`操作 ${op} 只在本机执行，却没有 userOnly；${FIX}`)
       for (const name of names) {
         if (endpoints[name]?.userOnly)
           problems.push(`操作 ${op} 调用了只给本人的接口 ${name}，但自己没有 userOnly；${FIX}`)
@@ -259,13 +245,6 @@ function guardProblems(
   for (const name of flagged(endpoints)) {
     if (!hit.has(name) && !WITHOUT_COMMAND.includes(name))
       problems.push(`接口 ${name} 只给本人，但没有本人专用操作调用它；${FIX}`)
-  }
-  for (const [tool, action] of Object.entries(toolActions)) {
-    if (!DECISION_ACTIONS.has(action)) continue
-    if (!registered.has(tool))
-      problems.push(`工具 ${tool} 替人做决定（${action}），但没有注册为操作`)
-    else if (!userOnly.has(tool))
-      problems.push(`工具 ${tool} 替人做决定（${action}），但不是本人专用操作；${FIX}`)
   }
   return problems
 }
@@ -305,18 +284,17 @@ async function collectHits(): Promise<Record<string, string[]>> {
 }
 
 describe('本人专用守卫', () => {
-  test('本人命令行实际命中的接口都带 userOnly，带标记的接口都被命中；决定类工具都是本人专用', async () => {
+  test('本人命令行实际命中的接口都带 userOnly，带标记的接口都被命中', async () => {
     const hits = await collectHits()
     // 先报守卫发现的问题（带修改方法），再核对具体命中。
-    expect(guardProblems(operations, ENDPOINTS, hits, RAINDOWN_TOOL_ACTIONS)).toEqual([])
-    // 签收、退回、回复、取消订阅四个接口都被实际命中；本地操作不发请求。
+    expect(guardProblems(operations, ENDPOINTS, hits)).toEqual([])
+    // 签收、退回、回复三个接口都被实际命中；本地操作不发请求。
     expect(hits).toEqual({
       task_accept: ['tasks-accept'],
       task_return: ['tasks-return'],
       task_reply: ['tasks-reply'],
       // 换手（add-role-claims 第 5 节）。
       task_handoff: ['tasks-handoff'],
-      task_unsubscribe: ['tasks-unsubscribe'],
       resource_transfer: [],
       // 本人直接写、删可信知识（add-reviewed-knowledge 第 6 节）：在本机写，不经中枢。
       kb_write: [],
@@ -386,7 +364,6 @@ describe('本人专用守卫', () => {
         'tasks-handoff',
         'tasks-reply',
         'tasks-return',
-        'tasks-unsubscribe',
         'workspaces-create',
         'roles-list',
         'roles-show',
@@ -431,20 +408,13 @@ describe('本人专用守卫', () => {
       ].sort(),
     )
     expect(flagged(ENDPOINTS).filter((name) => !hit.has(name))).toEqual(WITHOUT_COMMAND)
-    // 决定类映射里的新工具（签收、退回、换手）也已注册为本人专用操作。
-    for (const tool of ['task_accept', 'task_return']) {
-      expect(RAINDOWN_TOOL_ACTIONS[tool]).toBe('delivery.decide')
-      expect(operations.find((op) => op.name === tool)?.userOnly).toBe(true)
-    }
-    expect(RAINDOWN_TOOL_ACTIONS.task_handoff).toBe('delivery.handoff')
-    expect(operations.find((op) => op.name === 'task_handoff')?.userOnly).toBe(true)
   }, 30_000)
 
   test('删掉任一操作（含 task_accept、task_return）或接口上的 userOnly，守卫都会失败，并写明怎么改', async () => {
     const hits = await collectHits()
     for (const op of userOnlyOps()) {
       const ops = operations.map((o) => (o.name === op.name ? { name: o.name } : o))
-      const problems = guardProblems(ops, ENDPOINTS, hits, RAINDOWN_TOOL_ACTIONS)
+      const problems = guardProblems(ops, ENDPOINTS, hits)
       expect(problems.length).toBeGreaterThan(0)
       // 定向提示：点名丢了标记的操作，并写明怎么改。
       expect(problems.find((p) => p.includes(op.name) && p.includes(FIX))).toBeDefined()
@@ -454,16 +424,11 @@ describe('本人专用守卫', () => {
       expect([name, operations.find((o) => o.name === name)?.userOnly]).toEqual([name, true])
     }
     expect(userOnlyOps().map((op) => op.name)).toEqual(
-      expect.arrayContaining(['task_accept', 'task_return']),
+      expect.arrayContaining(['task_accept', 'task_return', 'task_handoff']),
     )
     for (const name of new Set(Object.values(hits).flat())) {
       const { userOnly: _drop, ...rest }: EndpointDef = ENDPOINTS[name as EndpointName]
-      const problems = guardProblems(
-        operations,
-        { ...ENDPOINTS, [name]: rest },
-        hits,
-        RAINDOWN_TOOL_ACTIONS,
-      )
+      const problems = guardProblems(operations, { ...ENDPOINTS, [name]: rest }, hits)
       expect(problems.join('\n')).toContain(FIX)
     }
   }, 30_000)
@@ -504,15 +469,14 @@ describe('本人专用守卫', () => {
     }
   }, 30_000)
 
-  const SESSIONS: Array<[string, WorkspaceBinding | undefined, 'listed' | 'hidden']> = [
-    ['未绑定', undefined, 'listed'],
-    ['只绑定项目', { workspace: 'ws/product-res', task: 't-1' }, 'listed'],
-    ['派工绑定', { kind: 'task', workspace: 'ws/product-res', task: 't-work' }, 'hidden'],
+  const SESSIONS: Array<[string, WorkspaceBinding | undefined]> = [
+    ['未绑定', undefined],
+    ['只绑定项目', { workspace: 'ws/product-res' }],
   ]
 
   test.each(SESSIONS)(
     'MCP 会话（%s）：不列出本人专用操作，按名调用 unknown_tool，不发请求、不写文件',
-    async (_name, binding, inbox) => {
+    async (_name, binding) => {
       const { home, requests } = await setup()
       const client = await connect({ actor: 'claude', home, ...(binding ? { binding } : {}) })
       try {
@@ -525,16 +489,10 @@ describe('本人专用守卫', () => {
             doc: { ok: false, error: { code: 'unknown_tool' } },
           })
         }
-        // inbox_act 不是本人专用：未绑定与只绑定项目的会话照常列出；派工绑定不列出。
-        const act = await callJson(client, 'inbox_act', { id: 'blk.42', action: 'dismiss' })
-        if (inbox === 'hidden') {
-          expect(names).not.toContain('inbox_act')
-          expect(act.doc).toMatchObject({ ok: false, error: { code: 'unknown_tool' } })
-        } else {
-          expect(names).toContain('inbox_act')
-        }
-        if (inbox !== 'listed') expect(requests).toEqual([])
-        else expect(requests.map(endpointOf)).toEqual(['inbox-act'])
+        // inbox_act 不是本人专用：未绑定与只绑定项目的会话照常列出。
+        await callJson(client, 'inbox_act', { id: 'blk.42', action: 'dismiss' })
+        expect(names).toContain('inbox_act')
+        expect(requests.map(endpointOf)).toEqual(['inbox-act'])
         expect(snapshot(home)).toEqual(before)
       } finally {
         await client.close()

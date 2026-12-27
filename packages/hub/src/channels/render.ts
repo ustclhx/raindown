@@ -17,20 +17,17 @@ import type { ChannelMessage, OutboundItem } from './types.ts'
 /**
  * 外发内容的生成（notify-channel "外发内容脱敏"）：
  * - 所有文字先经过 `redact`（默认 core 的 `redactSecrets`：已注册的名单替换 + 疑似密钥正则）；
- * - 任务卡住的条目，正文取卡住说明，终端片段取源事件的末尾输出，**先脱敏再截断**到末尾
- *   `snippetMax` 个字符（截断可能切开密钥，切开后的半截就认不出来了）；
+ * - 任务卡住的条目，正文取卡住说明；
  * - 关闭的条目附上给用户看的说明，例如"已处理（来自 CLI）"。
  * - 带外部标记的条目与卡住说明过出口（add-observations-and-triage D12）：推送经第三方渠道送出，
- *   按无资格读者处理，标题、正文、选项、终端片段都换成固定提示加编号，原文在网页上看。
+ *   按无资格读者处理，标题、正文、选项都换成固定提示加编号，原文在网页上看。
  */
 
 /** 推送渠道作为出口读者：不是本人在中枢上读，一律按无资格处理。 */
 export const PUSH_READER: ExitReader = Object.freeze({ kind: 'other' }) as ExitReader
 
 export interface RenderOptions {
-  ledger: Pick<LedgerStore, 'eventsAfter' | 'getTask' | 'inboxItemProvenance'>
-  /** 终端片段保留的末尾字符数；0 表示不发片段。 */
-  snippetMax: number
+  ledger: Pick<LedgerStore, 'eventsAfter' | 'inboxItemProvenance'>
   redact?: (text: string) => string
 }
 
@@ -42,7 +39,6 @@ const VIA_LABEL: Readonly<Record<InboxVia, string>> = {
 
 const REASON_LABEL: Readonly<Record<InboxCloseReason, string>> = {
   task_running: '已处理（任务已恢复）',
-  handled_externally: '已在外部处理',
   task_queued: '已处理（任务已重新排队）',
   task_done: '已处理（任务已完成）',
   task_failed: '已处理（任务已失败）',
@@ -70,12 +66,6 @@ export function closedLabel(closed: NonNullable<InboxItemView['closed']>): strin
   return REASON_LABEL[closed.reason]
 }
 
-/** 保留末尾 max 个字符，超出时以 `…` 开头。 */
-export function clipTailText(s: string, max: number): string {
-  if (max <= 0) return ''
-  return s.length > max ? `…${s.slice(s.length - (max - 1))}` : s
-}
-
 /** 任务卡住条目的源事件（`blk.<seq>` 的 task.blocked）。 */
 function blockedSource(item: InboxItemView, ledger: RenderOptions['ledger']) {
   if (item.source !== 'task' || !item.id.startsWith('blk.') || item.task_id === null) return null
@@ -91,18 +81,7 @@ export function toOutbound(stored: InboxItemView, o: RenderOptions): OutboundIte
   const item = availableInboxActions(exitInboxItem(PUSH_READER, stored, provenance))
   const blocked = provenance ? null : blockedSource(item, o.ledger)
   const source = blocked === null ? null : exitEvent(PUSH_READER, blocked)
-  let text = item.body
-  let snippet: string | null = null
-  if (source) {
-    const contract = o.ledger.getTask(source.task_id ?? '')?.contract
-    text = blockedText(
-      source.payload,
-      contract?.kind,
-      contract?.kind === 'managed' ? contract.executor : undefined,
-    )
-    const tail = (source.payload.tail ?? []).join('\n')
-    if (tail.length > 0 && o.snippetMax > 0) snippet = clipTailText(redact(tail), o.snippetMax)
-  }
+  const text = source ? blockedText(source.payload) : item.body
   return {
     id: item.id,
     short_id: item.short_id,
@@ -115,7 +94,6 @@ export function toOutbound(stored: InboxItemView, o: RenderOptions): OutboundIte
       redact(provenance ? '请在电脑上打开 Raindown，按编号到任务页查看。' : text),
       INBOX_BODY_MAX,
     ),
-    snippet,
     actions: item.state === 'open' ? [...item.actions] : [],
     ...(!provenance && item.state === 'open' && item.options
       ? { options: item.options.map(redact) }

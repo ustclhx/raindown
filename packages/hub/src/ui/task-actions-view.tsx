@@ -28,7 +28,6 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
-import { ApprovalForm } from './approval-form.tsx'
 import { FIELD_PREFIX } from './forms.ts'
 import { AbsoluteTime, REASON_LABEL, Time } from './page.tsx'
 import { textareaValue } from './render.ts'
@@ -38,7 +37,6 @@ import {
   isTrialTask,
   mutedNote,
   nameOf,
-  Output,
   RolesUnread,
   requiredFieldNames,
   roleHref,
@@ -48,7 +46,7 @@ import { external, Problems, taskHref } from './task-shared.tsx'
 import type { HandoffModel, SubmitFormModel, TaskPageModel } from './task-views.tsx'
 
 /**
- * 任务页上要本人做的事（redesign-web-ui D6）：回答、批准、领取、交结果、退回、重试、换手、取消。
+ * 任务页上要本人做的事（redesign-web-ui D6）：回答、领取、交结果、退回、重试、换手、取消。
  * 签收和退回待签收的那份在 `task-review-view.tsx` 的签收条里。看板"去处理"落在 `#actions`。
  */
 
@@ -213,7 +211,7 @@ const Options: FC<{ model: TaskPageModel; question: ReportQuestion }> = ({ model
   </form>
 )
 
-const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, second = false }) => {
+const ReplyForm: FC<{ model: TaskPageModel }> = ({ model }) => {
   const choices = (model.blocked?.question?.options.length ?? 0) > 0
   return (
     <form
@@ -224,57 +222,13 @@ const ReplyForm: FC<{ model: TaskPageModel; second?: boolean }> = ({ model, seco
       data-form="reply"
     >
       <input type="hidden" name="_block" value={model.blocked?.seq} />
-      <Field
-        id="f-reply"
-        label={
-          choices ? '或者写别的回复' : second ? '或者写几句回复，让它带着你的话接着做' : '你的回复'
-        }
-      >
+      <Field id="f-reply" label={choices ? '或者写别的回复' : '你的回复'}>
         <Textarea name="_text" maxLength={16384} defaultValue={textareaValue(model.reply_draft)} />
       </Field>
-      <Button variant={second || choices ? 'outline' : 'primary'} className="self-start">
+      <Button variant={choices ? 'outline' : 'primary'} className="self-start">
         发送回复
       </Button>
     </form>
-  )
-}
-
-const RETRY_FIRST: ReadonlySet<string> = new Set(['crashed', 'node_lost', 'workdir_missing'])
-
-/** 托管任务卡住时能做的：批准或驳回、重试、回复。 */
-const ManagedActions: FC<{ model: TaskPageModel; seq: number }> = ({ model, seq }) => {
-  const m = model.managed
-  if (!m) return null
-  // 工具已经不在了：先给重试，回复放后面，免得以为非得写点什么才能继续。
-  const retryFirst = m.retry && RETRY_FIRST.has(model.blocked?.reason ?? '')
-  const retry = m.retry ? (
-    <ActionButton
-      task={model.task}
-      action="retry"
-      variant={retryFirst ? 'primary' : 'outline'}
-      fields={{ _block: seq }}
-    >
-      重试（重新做一次）
-    </ActionButton>
-  ) : null
-  return (
-    <>
-      {retryFirst ? retry : null}
-      {/* 等批准时，文字回复等于不批准：只给批准和驳回，要说的话写在驳回理由里。 */}
-      {m.approval ? (
-        <ApprovalForm
-          id="f-reply"
-          action={`${taskHref(model.task.id)}/reply`}
-          kindName="_kind"
-          textName="_text"
-          fields={{ _block: seq }}
-          draft={model.reply_draft}
-        />
-      ) : (
-        <ReplyForm model={model} second={retryFirst} />
-      )}
-      {retryFirst ? null : retry}
-    </>
   )
 }
 
@@ -304,25 +258,7 @@ export const Blocked: FC<{ model: TaskPageModel }> = ({ model }) => {
       </Section>
     )
   }
-  const managed = model.task.contract.kind === 'managed'
-  const actionable = managed ? model.managed !== null : !isTrialTask(model.task)
-  // 原来的请求和你的回复都在"经过"里，这里只写现在到哪一步。
-  if (!actionable && managed) {
-    const cancelling = model.task.cancel_requested
-    return (
-      <Section
-        title={cancelling ? '正在取消' : '已经回复'}
-        data-section="blocked"
-        data-progress={cancelling ? 'cancelling' : 'replied'}
-      >
-        <p>
-          {cancelling
-            ? '你已经要求取消，等它停下就结束，现在不用操作。'
-            : '你的回复正在送过去，它收到后会接着做，现在不用操作。'}
-        </p>
-      </Section>
-    )
-  }
+  const actionable = !isTrialTask(model.task)
   const q = info.question
   return (
     <Section
@@ -337,24 +273,17 @@ export const Blocked: FC<{ model: TaskPageModel }> = ({ model }) => {
           {q ? <p className="text-muted-foreground">{info.message}</p> : null}
           {info.missing ? <p>缺什么：{info.missing}</p> : null}
           {info.tried ? <p>试过什么：{info.tried}</p> : null}
-          {info.tail.length > 0 ? <Output text={info.tail.join('\n')} /> : null}
           {q && actionable ? <Options model={model} question={q} /> : null}
         </div>,
       )}
       {actionable ? (
         <div className={formLook} data-section="actions">
-          {managed ? (
-            <ManagedActions model={model} seq={info.seq} />
-          ) : (
-            <>
-              <ReplyForm model={model} />
-              {model.submit ? (
-                <Section title="或者不等回答，直接交结果" level={3}>
-                  <SubmitForm task={model.task} form={model.submit} />
-                </Section>
-              ) : null}
-            </>
-          )}
+          <ReplyForm model={model} />
+          {model.submit ? (
+            <Section title="或者不等回答，直接交结果" level={3}>
+              <SubmitForm task={model.task} form={model.submit} />
+            </Section>
+          ) : null}
         </div>
       ) : null}
     </Section>
@@ -509,8 +438,7 @@ const HandoffForm: FC<{ model: TaskPageModel; h: HandoffModel }> = ({ model, h }
 /** 换人做、取消。`open`：现在就等你安排，直接摊开；其余时候换手收起来。 */
 export const Arrange: FC<{ model: TaskPageModel; open?: boolean }> = ({ model, open = false }) => {
   const { task, handoff } = model
-  if (task.contract.kind !== 'delivery' || isTerminalStatus(task.status) || isTrialTask(task))
-    return null
+  if (isTerminalStatus(task.status) || isTrialTask(task)) return null
   const title = handoffTitle(task)
   // 换手没成功时，填的东西和出错原因要看得见。
   const failed = handoff !== null && (handoff.note !== '' || handoff.to !== '')

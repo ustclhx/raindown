@@ -687,7 +687,7 @@ describe('bot 接入：不开模型的端到端', () => {
       edit.json?.data?.wake?.authorization === 'secret://bots/demo',
     ]).toEqual([0, 1, true, true])
     // 演示目录里没有指给 aa、还在待领的任务（固定时钟的中枢启动时不会有别的任务被判没人来领）。
-    const list = await api('GET', `/v1/tasks?workspace=${encodeURIComponent(WS)}&kind=delivery`)
+    const list = await api('GET', `/v1/tasks?workspace=${encodeURIComponent(WS)}`)
     expect(list.status).toBe(200)
     const waiting = (list.body.data.tasks as Json[]).filter(
       (t) => t.status === 'queued' && t.contract?.assignee === 'aa',

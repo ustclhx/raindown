@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { knowledgeSnapshots, policyVersion, raindownPaths } from '@raindown/core'
+import { knowledgeSnapshots, raindownPaths } from '@raindown/core'
 import { createAutomation } from '../src/automation/index.ts'
 import { OTHER_WS, WS } from './delivery-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
@@ -743,8 +743,6 @@ test('自动化按本地日算已开和未开成，调高上限后不把旧的�
     ledger: e.store,
     evidence: () => ({ kind: 'automated', reads_external: false }),
     hasCredential: () => ready,
-    policyVersion: () => policyVersion([]),
-    policyActions: () => new Set(),
     knowledge: knowledgeSnapshots(raindownPaths(e.home).brain),
     registeredSecrets: e.registeredSecrets,
     now: clock,

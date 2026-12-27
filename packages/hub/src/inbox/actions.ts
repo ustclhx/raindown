@@ -61,19 +61,13 @@ export async function actOnInbox(
     }
     switch (item.source) {
       case 'task': {
-        if (
-          item.task_id === null ||
-          (action !== 'approve' && action !== 'deny' && action !== 'reply')
-        ) {
+        if (item.task_id === null) {
           return fail('failure', 'action_not_available', '条目未关联可回复的任务')
         }
+        if (!text) return fail('usage', 'invalid_arguments', '回复要写内容')
         const result = tasks.replyTask(
           item.task_id,
-          {
-            kind: action === 'reply' ? 'text' : action,
-            block_seq: holdSourceSeq(item.id),
-            ...(text ? { text } : {}),
-          },
+          { block_seq: holdSourceSeq(item.id), text },
           { actor, via },
         )
         if (!result.ok) return result

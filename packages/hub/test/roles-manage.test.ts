@@ -47,6 +47,8 @@ import {
   WS,
 } from './ledger-helpers.ts'
 import {
+  boundId,
+  boundRecord,
   cleanRoots,
   commitPrincipals,
   credId,
@@ -62,7 +64,7 @@ import {
 
 /**
  * 角色管理与撤销（add-role-claims 2.2–2.4、2.7、2.8；D2、D3、D5、D16）：建改删、撤销的三个入口、
- * 撤销与删除的失败次序、类别依据、受影响任务的分组、普通签发不产生角色记录、与执行配置同名并存。
+ * 撤销与删除的失败次序、类别依据、受影响任务的分组、普通令牌不算角色记录。
  * 角色记录由夹具写进登记表（签发入口在 9B）。
  */
 
@@ -102,6 +104,15 @@ async function seeded() {
   for (const n of [1, 2, 3]) writeCredentialFile(home, n)
   commitPrincipals(home)
   return home
+}
+
+/** 登记表里留着的一份旧普通令牌（以前的节点用的；现在没有地方再签发）。 */
+const PLAIN_ID = boundId(9)
+function addPlain(home: string) {
+  const path = hubTokensPath(home)
+  const doc = JSON.parse(readFileSync(path, 'utf8')) as { tokens: unknown[] }
+  doc.tokens.push(boundRecord(9, 'node:n1'))
+  writeFileSync(path, JSON.stringify(doc))
 }
 
 async function startHub(home: string) {
@@ -196,6 +207,7 @@ describe('撤销：三个非网页入口结果相同（D3）', () => {
 
   test('中枢上 hub token revoke 走同一段撤销并分组：角色凭据带 affected，普通令牌的响应不变', async () => {
     const home = await seeded()
+    addPlain(home)
     const { call } = await startHub(home)
     const role = await call(`/v1/hub/tokens/${credId(2)}/revoke`, { body: {} })
     expect(role.status).toBe(200)
@@ -205,19 +217,16 @@ describe('撤销：三个非网页入口结果相同（D3）', () => {
       'token',
     ])
     expect(role.body.data?.affected).toEqual([])
-    const issued = await call('/v1/hub/tokens', { body: { actor: 'node:n1' } })
-    const nodeId = (issued.body.data as { token: { id: string } }).token.id
-    const plain = await call(`/v1/hub/tokens/${nodeId}/revoke`, { body: {} })
+    const plain = await call(`/v1/hub/tokens/${PLAIN_ID}/revoke`, { body: {} })
     expect(plain.status).toBe(200)
     expect(Object.keys(plain.body.data ?? {})).toEqual(['token'])
   })
 
   test('撤销角色凭据的入口只认角色凭据：普通令牌编号 not_found，编号不合法 400', async () => {
     const home = await seeded()
+    addPlain(home)
     const { call } = await startHub(home)
-    const issued = await call('/v1/hub/tokens', { body: { actor: 'node:n1' } })
-    const nodeId = (issued.body.data as { token: { id: string } }).token.id
-    const r = await call(`/v1/role-credentials/${nodeId}/revoke`, { body: {} })
+    const r = await call(`/v1/role-credentials/${PLAIN_ID}/revoke`, { body: {} })
     expect([r.status, r.body.error?.code]).toEqual([404, 'not_found'])
     const bad = await call('/v1/role-credentials/nope/revoke', { body: {} })
     expect([bad.status, bad.body.error?.code]).toEqual([400, 'invalid_arguments'])
@@ -817,7 +826,7 @@ describe('受影响任务按组列出（D2、D16）', () => {
     expect([must(a).affected?.length ?? 0, must(b).affected.length]).toEqual([0, 5])
   })
 
-  test('两个入口撤最后一份时结果一致；普通令牌的撤销结果没有受影响任务', async () => {
+  test('两个入口撤最后一份时结果一致；旧的普通令牌的撤销结果没有受影响任务', async () => {
     const a = await held([1])
     const b = await held([1])
     const viaRole = must(await a.svc.revokeCredential(credId(1)))
@@ -827,8 +836,11 @@ describe('受影响任务按组列出（D2、D16）', () => {
       path: credentialFilePath(b.home, credId(1)),
       removed: true,
     })
-    const issued = must(await b.tokens.issue({ actor: 'node:n1' }))
-    const plain = must(await b.svc.revokeToken(issued.token.id))
+    // 旧的普通令牌（登记表里留下来的）还能撤。
+    const home = await roleHome(roots)
+    writeRegistry(home, [boundRecord(2, 'node:n1')])
+    const old = await service(home)
+    const plain = must(await old.svc.revokeToken(boundId(2)))
     expect(Object.keys(plain).sort()).toEqual(['token'])
   })
 
@@ -842,15 +854,15 @@ describe('受影响任务按组列出（D2、D16）', () => {
 })
 
 describe('只有角色的签发入口能产生角色记录（第 9B 节起；第 2 节的保证改为"只有这一条入口"）', () => {
-  /** 响应里带明文凭据的接口：普通令牌、角色凭据与接入密钥的签发。 */
+  /** 响应里带明文凭据的接口：角色凭据与接入密钥的签发。 */
   const issuing = Object.entries(ENDPOINTS)
     .filter(([, d]) =>
       /"secret":/.test(JSON.stringify(z.toJSONSchema(d.response, { unrepresentable: 'any' }))),
     )
     .map(([name]) => name)
 
-  test('遍历接口与操作：会返回明文凭据的只有三个接口，签发角色凭据的操作只有 role_credential_issue', () => {
-    expect(issuing).toEqual(['hub-tokens-issue', 'role-credentials-issue', 'source-keys-issue'])
+  test('遍历接口与操作：会返回明文凭据的只有两个接口，签发角色凭据的操作只有 role_credential_issue', () => {
+    expect(issuing).toEqual(['role-credentials-issue', 'source-keys-issue'])
     // 接入密钥的签发（add-observations-and-triage D4）只产生绑定数据源的记录，请求体只收备注，不能带角色。
     expect(operations.filter((op) => /\bissue\b/.test(op.cli)).map((op) => op.name)).toEqual([
       'role_credential_issue',
@@ -862,29 +874,12 @@ describe('只有角色的签发入口能产生角色记录（第 9B 节起；第
     expect(ENDPOINTS['role-credentials-issue']).toMatchObject({ role: 'deny', userOnly: true })
   })
 
-  test('实际调用签发入口与角色管理接口：普通签发对 role: 身份、带 role 字段都拒绝；角色签发不收类别等字段；重启后角色记录只有角色签发出的那一条', async () => {
+  test('实际调用签发入口与角色管理接口：角色签发不收类别等字段；重启后角色记录只有角色签发出的那一条', async () => {
     const home = await roleHome(roots)
     writePrincipal(home, 'helper')
     commitPrincipals(home)
     const { call } = await startHub(home)
     const role = { id: 'helper', kind: 'human', delegate: true }
-    const plain = issuing.filter(
-      (name) => name !== 'role-credentials-issue' && name !== 'source-keys-issue',
-    )
-    expect(plain).toEqual(['hub-tokens-issue'])
-    for (const name of plain) {
-      const def = ENDPOINTS[name as keyof typeof ENDPOINTS]
-      for (const body of [
-        { actor: 'role:helper' },
-        { actor: 'ROLE:helper', remote: true },
-        { actor: 'role:helper', role },
-        { actor: 'node:n1', role },
-        { actor: 'grok', remote: true, role },
-      ]) {
-        const r = await call(def.path, { body })
-        expect([name, r.status, r.body.error?.code]).toEqual([name, 400, 'invalid_arguments'])
-      }
-    }
     // 角色管理接口也不收凭据字段。
     for (const body of [
       { id: 'helper', name: '助手', kind: 'human', workspaces: ['ws/demo'], credential: role },
@@ -910,8 +905,6 @@ describe('只有角色的签发入口能产生角色记录（第 9B 节起；第
     }
     expect(existsSync(credentialsDir(home))).toBe(false)
     // 正常签发照旧；角色签发按角色文件的类别出代交凭据。
-    const ok = await call('/v1/hub/tokens', { body: { actor: 'node:n1' } })
-    expect(ok.status).toBe(201)
     const issued = await call('/v1/roles/helper/credentials', { body: { note: '给 claude 用' } })
     expect(issued.status).toBe(201)
     const cred = (issued.body.data as { credential: { id: string } }).credential.id
@@ -926,70 +919,6 @@ describe('只有角色的签发入口能产生角色记录（第 9B 节起；第
         .map((t) => [t.id, t.actor, t.role]),
     ).toEqual([[cred, 'role:helper', { id: 'helper', kind: 'human', delegate: true }]])
     expect(readdirSync(credentialsDir(home))).toEqual([`${cred}.token`])
-  })
-})
-
-describe('与执行配置同名并存（D2）', () => {
-  test('执行配置 dev 与角色 dev 同时存在：托管任务从建到节点跑完，结果与没有角色文件时相同', async () => {
-    const home = await roleHome(roots)
-    const { call } = await startHub(home)
-    const contract = { goal: '测试', workspace: 'ws/demo', role: 'dev', executor: 'fake' }
-    const reg = await call('/v1/nodes', {
-      body: { node_id: 'n1', hostname: 'h', version: '0', capabilities: ['executor:fake'] },
-    })
-    expect(reg.status).toBe(200)
-    /** 建一张托管任务，由节点领取并跑完；返回去掉编号、时间后的任务与租约。 */
-    const run = async (key: string) => {
-      const created = await call('/v1/tasks', { body: { ...contract, idempotency_key: key } })
-      expect(created.status).toBe(201)
-      const id = (created.body.data as { task: { id: string } }).task.id
-      const leased = await call('/v1/leases', {
-        body: { node_id: 'n1', capabilities: ['executor:fake'], wait_s: 0 },
-      })
-      const lease = (leased.body.data as { lease: Record<string, unknown> }).lease
-      expect(lease.task_id).toBe(id)
-      const done = await call(`/v1/leases/${lease.lease_id}/complete`, {
-        body: {
-          lease_token: lease.lease_token,
-          outcome: 'done',
-          result: { summary: '完成', executor: 'fake', node_id: 'n1' },
-        },
-      })
-      expect(done.status).toBe(200)
-      const task = (await call(`/v1/tasks/${id}`)).body.data as {
-        task: Record<string, unknown>
-        events: { type: string; actor: string }[]
-      }
-      const strip = (o: Record<string, unknown>) =>
-        Object.fromEntries(
-          Object.entries(o).filter(
-            ([k]) =>
-              !/(^id$|_at$|^seq$|^lease_id$|^lease_token$|^dispatch_token$|^task_id$|_seq$)/.test(
-                k,
-              ),
-          ),
-        )
-      const { idempotency_key: _k, ...c } = task.task.contract as Record<string, unknown>
-      return {
-        task: { ...strip(task.task), contract: c },
-        lease: { ...strip(lease), contract: undefined },
-        // 事件类型与身份的序列（建、领、开始、完成……）。
-        events: task.events.map((e) => `${e.type} ${e.actor}`),
-      }
-    }
-    const without = await run('a')
-    writePrincipal(home, 'dev', { kind: 'automated' })
-    const withRole = await run('b')
-    expect(withRole).toEqual(without)
-    expect((without.task as Record<string, unknown>).status).toBe('done')
-    expect(without.events.length).toBeGreaterThan(2)
-    expect(without.events[0]).toBe('task.created user')
-    expect(without.events).toContain('task.attempt_ended node:n1')
-    // 两边的文件都在：执行配置 config/roles/dev.yaml 与角色 config/principals/dev.yaml。
-    expect(existsSync(principalPath(home, 'dev'))).toBe(true)
-    expect(
-      readdirSync(join(raindownPaths(home).config, 'roles')).filter((f) => f === 'dev.yaml'),
-    ).toEqual(['dev.yaml'])
   })
 })
 

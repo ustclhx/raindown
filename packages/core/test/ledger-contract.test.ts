@@ -1,67 +1,22 @@
 import { describe, expect, test } from 'bun:test'
 import {
   createDeliveryTaskRequest,
-  createTaskRequest,
   DEFAULT_DELIVERABLE_NAME,
   deliveryContract,
-  isManagedTask,
-  leaseGrant,
-  managedContract,
   type TaskView,
   taskContract,
   taskView,
 } from '../src/index.ts'
+import { PINNED_GENERAL } from './helpers.ts'
 
-/**
- * 合同拆成托管与交付两种（add-delivery-tasks D1）：存储合同、托管建任务请求、
- * 交付建任务请求与节点领取各自的接受范围。
- */
+/** 交付任务的合同：建任务请求与存储合同各自的接受范围（add-delivery-tasks D1）。 */
 
-const managedRequest = {
-  goal: '修复登录页',
-  workspace: 'ws/demo',
-  role: 'developer',
-  executor: 'codex-orca',
-}
-const stored = { kind: 'managed' as const, ...managedRequest }
 const deliveryRequest = { goal: '整理一份竞品对比', workspace: 'ws/demo' }
 
 const issues = (r: {
   success: boolean
   error?: { issues: { path: PropertyKey[]; message: string }[] }
 }) => (r.error?.issues ?? []).map((i) => `${i.path.join('.')}|${i.message}`).join('\n')
-
-describe('托管：存储合同与建任务请求的接受范围与改前一致', () => {
-  test('相对 cwd：存储合同接受（兼容历史合同），建任务请求拒绝', () => {
-    expect(managedContract.safeParse({ ...stored, cwd: './legacy' }).success).toBe(true)
-    expect(taskContract.safeParse({ ...stored, cwd: './legacy' }).success).toBe(true)
-    const r = createTaskRequest.safeParse({ ...managedRequest, cwd: './legacy' })
-    expect(r.success).toBe(false)
-    expect(issues(r)).toContain('cwd|')
-    for (const cwd of ['/abs/repo', '~/repo'])
-      expect(createTaskRequest.safeParse({ ...managedRequest, cwd }).success).toBe(true)
-  })
-
-  test('种类：存储合同必须带 kind，请求不带', () => {
-    expect(taskContract.safeParse(managedRequest).success).toBe(false)
-    expect(managedContract.safeParse(managedRequest).success).toBe(false)
-    expect(createTaskRequest.safeParse(stored).success).toBe(false)
-    expect(createTaskRequest.safeParse(managedRequest).success).toBe(true)
-  })
-
-  test('inputs.fake 只给 fake 执行器：两个 schema 都保留这条校验', () => {
-    const fake = { inputs: { fake: { outcome: 'done' } } }
-    for (const [schema, base] of [
-      [managedContract, stored],
-      [createTaskRequest, managedRequest],
-    ] as const) {
-      const r = schema.safeParse({ ...base, ...fake })
-      expect(r.success).toBe(false)
-      expect(issues(r)).toContain('inputs.fake|')
-      expect(schema.safeParse({ ...base, ...fake, executor: 'fake' }).success).toBe(true)
-    }
-  })
-})
 
 describe('交付：建任务请求与存储合同', () => {
   test('缺省负责人为 user、约定名为 general，目标去掉首尾空白', () => {
@@ -93,7 +48,7 @@ describe('交付：建任务请求与存储合同', () => {
     }
   })
 
-  test('请求拒收托管字段、种类与约定副本', () => {
+  test('请求拒收执行器一类的字段、种类与约定副本', () => {
     for (const extra of [
       { role: 'developer' },
       { verify: [{ cmd: ['true'] }] },
@@ -127,7 +82,7 @@ describe('交付：建任务请求与存储合同', () => {
     )
   })
 
-  test('联合合同按 kind 选分支', () => {
+  test('存储合同必须写明 kind: delivery', () => {
     const d = taskContract.parse({
       kind: 'delivery',
       ...deliveryRequest,
@@ -135,68 +90,42 @@ describe('交付：建任务请求与存储合同', () => {
       deliverable: 'general',
     })
     expect(d.kind).toBe('delivery')
-    expect(taskContract.parse(stored).kind).toBe('managed')
-    expect(taskContract.safeParse({ ...stored, kind: 'other' }).success).toBe(false)
+    const { kind: _kind, ...rest } = d
+    expect(taskContract.safeParse(rest).success).toBe(false)
+    // 以前由中枢自己执行的任务种类已经没有了。
+    for (const kind of ['managed', 'other'])
+      expect(taskContract.safeParse({ ...d, kind }).success).toBe(false)
   })
 })
 
-describe('读取与节点领取', () => {
+describe('读取', () => {
   const view = (contract: unknown) =>
     taskView.parse({
       id: 't_1',
       workspace: 'ws/demo',
       status: 'queued',
       contract,
-      deliverable: null,
+      deliverable: PINNED_GENERAL,
       claim: null,
-      attempt: 0,
       created_at: '2026-10-24T08:00:00.000Z',
       updated_at: '2026-10-24T08:00:00.000Z',
       started_at: null,
       finished_at: null,
-      cancel_requested: false,
       blocked: null,
-      lease: null,
-      result: null,
       created_by: 'user',
       origin: null,
-      branch: null,
-      last_activity_at: null,
     }) as TaskView
 
-  test('isManagedTask 按合同种类收窄', () => {
-    expect(isManagedTask(view(stored))).toBe(true)
-    expect(
-      isManagedTask(
-        view({ kind: 'delivery', ...deliveryRequest, owner: 'user', deliverable: 'general' }),
-      ),
-    ).toBe(false)
-  })
-
   test('任务视图带固定副本与有效领取两个字段', () => {
-    const v = view(stored)
-    expect(v.deliverable).toBeNull()
+    const v = view({
+      kind: 'delivery',
+      ...deliveryRequest,
+      owner: 'user',
+      deliverable: 'general',
+    })
+    expect(v.deliverable).toMatchObject({ name: 'general' })
     expect(v.claim).toBeNull()
     const { deliverable: _d, ...missing } = v
     expect(taskView.safeParse(missing).success).toBe(false)
-  })
-
-  test('leaseGrant.contract 只收托管合同', () => {
-    const grant = {
-      lease_id: 'l_1',
-      lease_token: 'x'.repeat(16),
-      task_id: 't_1',
-      workspace: 'ws/demo',
-      attempt: 1,
-      ttl_s: 60,
-      expires_at: '2026-10-24T08:00:00.000Z',
-    }
-    expect(leaseGrant.safeParse({ ...grant, contract: stored }).success).toBe(true)
-    const r = leaseGrant.safeParse({
-      ...grant,
-      contract: { kind: 'delivery', ...deliveryRequest, owner: 'user', deliverable: 'general' },
-    })
-    expect(r.success).toBe(false)
-    expect(issues(r)).toContain('contract.kind')
   })
 })
