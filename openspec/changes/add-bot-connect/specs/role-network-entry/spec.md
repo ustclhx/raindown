@@ -59,6 +59,36 @@
 - **WHEN** 请求一个不存在的、过期的或重新生成后作废的专用地址
 - **THEN** 都返回相同的 404 `connect_address_invalid`，说明写"这个接入地址不能用了，请让使用者重新生成"
 
+### Requirement: 出错格式与不回显
+出错分三种信封：入口与认证的 HTTP 错误用 `/v1` 的信封，机器码在 `error.code`，只有协议版本和新版请求头的错误例外，正文是 JSON-RPC 的 `error` 对象（见"网络入口自己检查请求格式""新版协议"）；旧版协议的方法与方法参数错误是 HTTP 200 的 JSON-RPC `error` 对象，数字码、固定文字、带回 `id`；操作参数错误、未知工具、正常的业务拒绝是 `isError: true` 的工具结果，机器码在结果文档的 `error.code`。内部请求抛错或超过 5 秒 SHALL 变成工具结果 `hub_unavailable`，内部请求回 500 SHALL 变成工具结果 `internal_error`，二者都用固定文字、不转交内部说明；开发包或入口自己抛错 SHALL 返回 HTTP 500 `internal_error` 的 `/v1` 信封；开发包接住处理器内部的异常后会回一个正常的 200 JSON-RPC 错误并带回原始文字，入口 MUST 在传输返回后把不是自己生成的顶层 JSON-RPC 错误统一换成 HTTP 500 `internal_error` 固定文字，不透传 `message` 和 `data`（202 空体和工具结果照常放行）。
+
+#### Scenario: 请求里带标记串
+- **WHEN** 分别发未知工具名、参数错误的 `task_claim`，工具名和参数里都放同一个随机标记串，`id` 为 `"req-1"`
+- **THEN** 两个都是 `isError: true` 的工具结果，带回 `id: "req-1"`，机器码分别为 `unknown_tool` 与参数错误码，说明里没有标记串；捕获的中枢日志里"含标记串"为假
+
+#### Scenario: 内部出错
+- **WHEN** 测试分三次让异常带上标记串和凭据：中枢内部处理抛出（内部请求回 500）；角色服务里 `tools/list` 的处理器抛出（开发包会接住它）；传输的 `handleRequest` 本身抛出
+- **THEN** 第一次是工具结果 `internal_error`；后两次都是 HTTP 500 `internal_error` 的 `/v1` 信封，第二次不是 200；说明都是固定文字，没有 `data`；响应和捕获的日志里"含标记串""含凭据明文""含凭据摘要"都为假
+
+#### Scenario: 业务说明里的编号
+- **WHEN** 角色经网络入口和本机会话分别读一个合法但不存在的任务编号
+- **THEN** 两边都是 `not_found`，正文逐字相同；说明里可以有这个已校验的任务编号，没有其他请求内容
+
+#### Scenario: 内部处理挂住
+- **WHEN** 测试让一次 `task_list` 的内部处理挂住，10 秒后再放行
+- **THEN** 外层在 5 秒左右收到一次工具结果 `hub_unavailable`；内部请求只发过一次；放行之后外层没有收到第二个响应
+
+### Requirement: 网络入口拒绝浏览器来的请求
+网络入口 SHALL 在认证之前拒绝任何带 `Origin` 请求头（含空值）的请求，返回 403 `origin_not_allowed`，不回任何 `Access-Control-*` 响应头。这条检查只作用于 `/v1/mcp` 和专用地址。网络入口不检查 `Host`。
+
+#### Scenario: 带来源头的请求
+- **WHEN** 带有效角色凭据，分别带 `Origin: http://evil.example`、`Origin: null`、空的 `Origin`、`Origin: http://127.0.0.1:<端口>` 请求 `POST /v1/mcp`；测试推进时钟后再看凭据的最近使用时间
+- **THEN** 都返回 403 `origin_not_allowed`，没有 `Access-Control-*` 头；凭据的最近使用时间不变；同样的请求发到 `/v1/tasks` 行为与改动前相同
+
+#### Scenario: 网页会话不能当凭据
+- **WHEN** 带有效的网页登录 Cookie、不带 `Authorization` 请求 `POST /v1/mcp`；再带同样的 Cookie 加有效角色凭据、不带 `Origin` 请求
+- **THEN** 第一次 401 `unauthorized`；第二次 200（正向对照）
+
 ## ADDED Requirements
 
 ### Requirement: 旧版协议的方法与参数
@@ -76,11 +106,11 @@
 - **THEN** 两个地址的结果相同：413、400、400，没有执行任何工具
 
 ### Requirement: 新版协议
-请求正文的 `_meta` 写明版本 `2026-07-28` 时，网络入口 SHALL 按该版处理：接受 `server/discover`、`tools/list`、`tools/call`，返回带 `resultType: "complete"` 和服务名称版本；`server/discover` 给出支持的版本、能力和服务说明；前两个带 `ttlMs: 0`、`cacheScope: "private"`。请求头的版本、`Mcp-Method`、`Mcp-Name` 与正文不一致 MUST 返回 400、-32020；其他方法 MUST 返回 404、-32601。工具清单与工具结果 MUST 与旧版逐字节相同。没有这个标记的请求按旧版处理。说明都是固定文字，不带回请求内容。
+请求正文的 `_meta` 写明版本 `2026-07-28` 时，网络入口 SHALL 按该版处理：接受 `server/discover`、`tools/list`、`tools/call`，返回带 `resultType: "complete"` 和服务名称版本；`server/discover` 给出支持的版本、能力和服务说明；前两个带 `ttlMs: 0`、`cacheScope: "private"`。请求头的版本、`Mcp-Method`、`Mcp-Name` 与正文不一致 MUST 返回 400、-32020；其他方法 MUST 返回 404、-32601。工具清单、读取的结果和固定的错误 MUST 与旧版逐字节相同；写入在相同的初始数据上各做一次，MUST 得到同样的裁决和字段，领取编号等随机值另外核对。没有这个标记的请求按旧版处理。说明都是固定文字，不带回请求内容。
 
 #### Scenario: 两版同一套工具
-- **WHEN** 同一个角色分别用新旧两版拉清单、领一张任务、发一次参数错误的上报
-- **THEN** 清单里的工具、工具结果的正文与是否出错逐字节相同
+- **WHEN** 同一个角色分别用新旧两版拉清单、读一张任务、发一次参数错误的上报；再在两份相同的数据上各领一张任务、各交一次结果
+- **THEN** 清单、读取和错误的正文与是否出错逐字节相同；领取和交结果换掉编号与时间后相同，两边的编号都是新的、格式合法
 
 #### Scenario: 头和正文对不上
 - **WHEN** 新版请求的 `Mcp-Name` 写 `task_list`、正文调 `task_claim`；另发一个 `ping`
@@ -89,3 +119,10 @@
 #### Scenario: 真实客户端
 - **WHEN** Claude Code 用专用地址登录后连上
 - **THEN** 它先发 `server/discover` 得到新版结果，之后一直用新版，能列出工具
+
+### Requirement: 出错说明不带请求内容
+错误说明和日志 MUST 不含凭据、自由输入的请求内容、未知工具名和底层异常文字；原有业务错误说明里已经校验过格式的关联编号（任务编号、父任务编号、领取编号）照旧保留，与本机会话逐字相同；未知工具的错误文字是固定的"没有这个工具"（本机会话同样）。超时之后内部处理稍后完成，MUST 不产生第二个响应、不重发内部请求。
+
+#### Scenario: 新版请求里带标记串
+- **WHEN** 新版请求分别用不支持的版本、对不上的 `Mcp-Name`、不存在的方法名，各带一个随机标记串
+- **THEN** 三次的返回和中枢日志里都没有标记串
