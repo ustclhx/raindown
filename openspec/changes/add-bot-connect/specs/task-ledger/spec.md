@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 没人来领的事件
-账本 SHALL 有事件 `task.pickup_overdue{ queued_seq, role, claim_id? }`，写入者只能是中枢；带 `claim_id` 的是等它来取的任务，按"等它来取"校验，本条以下规则只管不带的。账本 MUST 只按账本里的值校验：任务是交付任务、不是试单、当前 `queued`；`queued_seq` 是当前事件之前最近一次入队事件的序号，那条事件带 `wake_plan` 且 `role` 等于 `wake_plan.role`；这次入队之后还没有过这种事件。校验函数 MUST 收到一个序号上界（写入时是即将分配的序号，重放时是这条事件自己的序号），"最近一次入队"和"之后有没有过"都只看上界之前的事件，重建时也不看之后已经在表里的事件；事件时间不早于入队事件时间加 `wake_plan.pickup_minutes` 分钟。它不改变任务状态；投影 `tasks.pickup_overdue_seq`（可为空的列，经现有补列清单加到已有账本）记下它的序号，任务离开待领或再次入队时清空。
+账本 SHALL 有事件 `task.pickup_overdue{ queued_seq, role, claim_id? }`，写入者只能是中枢；带 `claim_id` 的是等它来取的任务，按"等它来取"校验，本条以下规则只管不带的。账本 MUST 只按账本里的值校验：任务不是试单、当前 `queued`；`queued_seq` 是当前事件之前最近一次入队事件的序号，那条事件带 `wake_plan` 且 `role` 等于 `wake_plan.role`；这次入队之后还没有过这种事件。校验函数 MUST 收到一个序号上界（写入时是即将分配的序号，重放时是这条事件自己的序号），"最近一次入队"和"之后有没有过"都只看上界之前的事件，重建时也不看之后已经在表里的事件；事件时间不早于入队事件时间加 `wake_plan.pickup_minutes` 分钟。它不改变任务状态；投影 `tasks.pickup_overdue_seq`（可为空的列，经现有补列清单加到已有账本）记下它的序号，任务离开待领或再次入队时清空。
 
 #### Scenario: 通知了没人来领
 - **WHEN** 收通知角色 aa 的 `pickup_minutes` 为 1，使用者建一张指给 aa 的任务，aa 一直不来
@@ -59,7 +59,7 @@
 - **THEN** 从改上限那一刻起算 15 分钟后提醒，重启没有重新计时；撤销 aa 的凭据、删除 aa 时也照常提醒
 
 ### Requirement: 接手的事件
-账本 SHALL 有事件 `task.reclaimed{ from_claim_id, claim_id, claimant, credential, due_at }`。写入时 MUST 核对：任务是交付任务且为 `running`；`from_claim_id` 是当前有效领取；写入者、`claimant`、原领取人是同一个角色；凭据快照属于这个角色，原领取有凭据时类别相同；`due_at` 只有试单为空；新编号没用过。应用后旧领取以 `reclaimed` 结束，新领取有效，任务状态不变。带 `credential_id` 的试单主任务，领取和接手的凭据编号 MUST 等于它。任一项不符整批拒绝。
+账本 SHALL 有事件 `task.reclaimed{ from_claim_id, claim_id, claimant, credential, due_at }`。写入时 MUST 核对：任务为 `running`；`from_claim_id` 是当前有效领取；写入者、`claimant`、原领取人是同一个角色；凭据快照属于这个角色，原领取有凭据时类别相同；`due_at` 只有试单为空；新编号没用过。应用后旧领取以 `reclaimed` 结束，新领取有效，任务状态不变。带 `credential_id` 的试单主任务，领取和接手的凭据编号 MUST 等于它。任一项不符整批拒绝。
 
 #### Scenario: 不合规的接手
 - **WHEN** 分别写入：旧编号不是当前有效的、写入者是别的角色或使用者、凭据类别不同、任务在等回答、任务待领
@@ -67,10 +67,10 @@
 
 #### Scenario: 旧库升级
 - **WHEN** 用上一版的账本启动新版，再接手一张升级前领走的任务；之后删掉投影重建
-- **THEN** 启动前有自动备份；接手成功；重建结果与运行中的投影逐行相同
+- **THEN** 启动成功，原有事件逐条不变；接手成功；重建结果与运行中的投影逐行相同
 
 ### Requirement: 等它来取
-使用者回答提问、退回结果、把任务转给角色时，中枢 SHALL 在 `task.unblocked`、`task.returned`、`task.handed_off` 上带 `await_pickup{ role, minutes }`：`role` 是有效领取的持有角色，`minutes` 对收通知的角色是 `pickup_minutes`、对自己来的角色是领取时长。请求里 MUST NOT 能带；从平台读来的答复、使用者自己持有的任务不带。账本 MUST 核对写入者是使用者、是交付任务、角色与事件之后的有效领取一致、转给角色之外的换手不带。投影 `tasks.await_pickup_seq` 记下这条事件的序号，领取保持暂停；领取编号换了、持有人用原编号上报（同一次写入里先恢复计时）、任务离开 `running` 或又有新的一轮时清空。没有这个字段的旧事件 MUST 照旧规则重放。
+使用者回答提问、退回结果、把任务转给角色时，中枢 SHALL 在 `task.unblocked`、`task.returned`、`task.handed_off` 上带 `await_pickup{ role, minutes }`：`role` 是有效领取的持有角色，`minutes` 对收通知的角色是 `pickup_minutes`、对自己来的角色是领取时长。请求里 MUST NOT 能带；从平台读来的答复、使用者自己持有的任务不带。账本 MUST 核对写入者是使用者、角色与事件之后的有效领取一致、转给角色之外的换手不带。投影 `tasks.await_pickup_seq` 记下这条事件的序号，领取保持暂停；领取编号换了、持有人用原编号上报（同一次写入里先恢复计时）、任务离开 `running` 或又有新的一轮时清空。没有这个字段的旧事件 MUST 照旧规则重放。
 
 #### Scenario: 回答后没来
 - **WHEN** 收通知的 aa 提问，使用者回答，aa 一直没来；另一组 aa 是自己来的角色，领取时长 60 分钟

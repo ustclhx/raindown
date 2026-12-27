@@ -40,7 +40,7 @@
 - `blocked → queued | running | cancelled | failed | done`
 - `done | failed → queued`
 
-其中 `done`、`failed`、`cancelled` 是终态。`running → running` 只由换手产生；`done → queued` 只由使用者退回自动完成产生；试单任务不能 `failed → queued`。转换只能由"交付任务的状态转换"所规定的事件触发。不合法的转换 MUST 被拒绝，并且不写入事件。
+其中 `done`、`failed`、`cancelled` 是终态。`running → running` 只由换手产生；`done → queued` 只由使用者退回自动完成、撤回平台上的签收产生；试单任务不能 `failed → queued`。转换只能由"交付任务的状态转换"所规定的事件触发。不合法的转换 MUST 被拒绝，并且不写入事件。
 
 #### Scenario: 已完成的任务不能再运行
 - **WHEN** 对一个 `done` 状态的任务写入 `task.claimed`
@@ -62,15 +62,19 @@
 - **THEN** 输出写"自动完成，没有经过你确认"、列出通过了哪几项检查，没有签收人
 
 ### Requirement: 停用的事件照常读过
-账本里已有的停用事件（以前节点启动时写的 `node.registered`）SHALL 原样留在账本里，读事件、按编号看事件都能看到；升级和重建投影遇到它 MUST 照常读过，不报错、不影响任何投影。停用的事件类型 MUST NOT 再写入，写入时返回 `invalid_event`。升级时去掉只给它们用的投影表，与按事件重建全部投影在同一个事务里完成；中途失败整体回滚，账本保持升级前的样子。
+账本里已有的停用事件（以前节点启动时写的 `node.registered`）SHALL 原样留在账本里，读事件、按编号看事件都能看到；升级和重建投影遇到它 MUST 照常读过，不报错、不影响任何投影。停用的事件类型 MUST NOT 再写入，写入时返回 `invalid_event`。升级时的建表、补列、去掉只给它们用的投影表和按事件重建全部投影 MUST 在同一个事务里完成；中途失败整体回滚，表结构、事件和投影都保持升级前的样子。
 
 #### Scenario: 升级带着节点登记的账本
 - **WHEN** 一份账本里有几十条 `node.registered`、各种交付任务和建议、日报的事件，用新版本启动中枢，之后再运行 `raindown hub rebuild`
-- **THEN** 两次都成功，任务、建议、日报与升级前逐项相同；账本事件条数不变；升级前的备份在 `state/backups/`
+- **THEN** 两次都成功，任务、建议、日报与升级前逐项相同；原有事件逐条不变，只在后面多出中枢启动和重建的记录
 
 #### Scenario: 不再接受
 - **WHEN** 测试写入一条 `node.registered`
 - **THEN** 返回 `invalid_event`，账本序号不变
+
+#### Scenario: 升级中途失败
+- **WHEN** 一份带旧表的账本里有一条托管任务的 `task.created`，用新版本打开
+- **THEN** 打不开，说明写账本升级失败、已整体回滚；表结构、事件和投影都与打开前相同
 
 ## MODIFIED Requirements
 

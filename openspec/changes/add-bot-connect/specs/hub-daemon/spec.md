@@ -30,12 +30,16 @@
 - **THEN** 三组都拒绝启动，错误码 `invalid_hub_tokens`，说明列出那条记录的编号并写明备份后删掉整条记录；登记表文件逐字节不变
 
 #### Scenario: 照说明恢复后旧凭据仍无效
-- **WHEN** 登记表里有一条原先因 `remote: true` 在本机端口被拒、未撤销的有效记录，和一条无关的节点令牌记录；启动被拒后，使用者照说明备份并删掉前者整条记录，再启动
-- **THEN** 启动成功；前者原来的值请求 `GET /v1/tasks` 仍是 401 `unauthorized`；节点令牌照常可用
+- **WHEN** 登记表里有一条原先因 `remote: true` 在本机端口被拒、未撤销的有效记录，和一条无关的角色凭据记录；启动被拒后，使用者照说明备份并删掉前者整条记录，再启动
+- **THEN** 启动成功；前者原来的值请求 `GET /v1/tasks` 仍是 401 `unauthorized`；角色凭据照常可用
 
 #### Scenario: 不能再签远程令牌
-- **WHEN** 执行 `raindown hub token issue node:mac2 --remote`
-- **THEN** 用法错误，退出码 2，登记表不变
+- **WHEN** 执行 `raindown hub token issue node:mac2`，带或不带 `--remote`，再用使用者令牌请求 `POST /v1/hub/tokens`
+- **THEN** 前者是未知命令、退出码 2，后者 404；登记表不变
+
+#### Scenario: 以前的节点令牌
+- **WHEN** 登记表里有一条以前签给 `node:mac1` 的有效记录，用它请求任务列表；使用者随后撤销它再请求一次
+- **THEN** 第一次返回 403 `scope_denied`，说明写明这份令牌已经停用、请撤销；撤销后返回 401 `unauthorized`
 
 #### Scenario: 撤销后失效
 - **WHEN** 用户运行 `raindown hub token revoke <id>` 之后，再用该 token 请求 `GET /v1/tasks`
@@ -69,10 +73,10 @@
 ### Requirement: 本机令牌与绑定令牌的身份
 这两种令牌的身份 SHALL 固定：
 - `state/hub.token`（首次启动时生成，权限 0600）是 `user` 的 token；持有者可以用 `X-Raindown-Actor` 声明一个非 `user` 的身份，不声明时身份为 `user`；
-- `raindown hub token issue <actor>` 签发的 token 绑定一个非 `user` 的操作者（现行只能签发节点令牌），中枢只保存其摘要；使用这类 token 时身份固定为绑定的操作者，`X-Raindown-Actor` 与之不一致时 MUST 返回 403，错误码为 `actor_mismatch`
+- 没有签发普通令牌的命令和接口；登记表里以前签的普通令牌仍绑定一个非 `user` 的操作者，中枢只保存其摘要，使用时身份固定为绑定的操作者，`X-Raindown-Actor` 与之不一致时 MUST 返回 403，错误码为 `actor_mismatch`；以前签给节点（`node:<标识>`）的令牌调用任何需认证接口 MUST 返回 403 `scope_denied`，仍能列出和撤销
 
 #### Scenario: 各自的身份
-- **WHEN** 分别用 `state/hub.token`、节点令牌请求任务列表，都声明 `X-Raindown-Actor: demo`
+- **WHEN** 分别用 `state/hub.token`、登记表里以前签的一份普通令牌请求任务列表，都声明 `X-Raindown-Actor: demo`
 - **THEN** 第一个按 `demo` 的身份处理；第二个返回 403 `actor_mismatch`
 
 ### Requirement: 手动签发的角色凭据的身份
@@ -83,7 +87,7 @@
 - **THEN** 登记表里先标为已撤销，请求返回 401 `unauthorized`
 
 ### Requirement: 不再有远程令牌
-系统 MUST NOT 再有远程令牌：签发不接受 `--remote`；令牌登记表的严格校验不再认识 `remote` 字段，带它的记录（不论值和是否已撤销）使校验失败、中枢拒绝启动，失败说明按问题位置指出这几条记录的编号，并要求先备份登记表、再把这几条记录整条删掉（确实还需要的按现行规则重新签发），MUST 不建议只删掉字段——那会让原来在本机端口被拒的旧凭据变成可用；中枢不自动改写登记表；
+系统 MUST NOT 再有远程令牌：令牌登记表的严格校验不再认识 `remote` 字段，带它的记录（不论值和是否已撤销）使校验失败、中枢拒绝启动，失败说明按问题位置指出这几条记录的编号，并要求先备份登记表、再把这几条记录整条删掉，MUST 不建议只删掉字段——那会让原来在本机端口被拒的旧凭据变成可用；中枢不自动改写登记表；
 
 #### Scenario: 旧登记表带 remote
 - **WHEN** 登记表里有一条带 `remote` 的记录，启动中枢
