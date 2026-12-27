@@ -383,6 +383,15 @@ describe.concurrent('接入与领取：不开模型的端到端', () => {
       await arrival(rx.received, 2)
       expect(JSON.stringify(await old('task_show', { id }))).toContain('乙')
 
+      // 等中枢记下两次通知的结果再拨时间：还在等对方回话时，没来取的检查会先跳过。
+      await waitFor('两次通知都有了结果', async () => {
+        const { recent_wakes } = await t.user('/v1/roles/demo-bot')
+        const done = recent_wakes.filter(
+          (r: Json) => r.result && r.triggers.some((x: Json) => x.task_id === id),
+        )
+        return done.length === 2 ? true : undefined
+      })
+
       // 过了时限没见它来取：提醒一次，任务还在它名下。
       // 一次推 30 秒：到时先再看一遍要不要通知，做完了才提醒，这一步要读文件，不能一口气推过去。
       await t.inHub('advance', 30_000)
