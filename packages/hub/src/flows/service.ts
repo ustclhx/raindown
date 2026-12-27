@@ -49,7 +49,7 @@ import type { FlowPending } from '../ledger/flow.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { type FlowMaterials, flowDrafts, swapDraft } from './apply-moves.ts'
 import { flowBasisOf } from './basis.ts'
-import { askProblems, flowExtra, noteProblem, readFlowDoc } from './doc.ts'
+import { askProblems, flowExtra, noteProblem, readFlowDoc, shownFact } from './doc.ts'
 import { createFlowFiles, FLOW_CHANGED, FLOW_GONE, type FlowFile, flowFilePath } from './files.ts'
 import type { FlowRunRow, FlowService, FlowView, RunView } from './types.ts'
 import { runReader } from './view.ts'
@@ -130,7 +130,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     pending?: FlowPending,
   ): RunFacts | null => {
     const facts = ledger.flowFacts(run_id, pending)
-    return facts === null ? null : { ...facts, roles }
+    return facts === null ? null : { ...facts, facts: facts.facts.map(shownFact), roles }
   }
   const startedOf = (row: FlowRunRow) =>
     ledger.eventsAfter(row.started_seq - 1, {}, 1)[0] as EventOf<'flow.started'>

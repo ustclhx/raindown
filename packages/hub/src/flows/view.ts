@@ -19,7 +19,7 @@ import {
 } from '@raindown/core'
 import { blockedText } from '../inbox/blocked.ts'
 import type { LedgerStore } from '../ledger/store.ts'
-import { contentOf, noteBetween, opinionIn, roundOf, type Sheet, sheetsOf } from './doc.ts'
+import { contentOf, noteBetween, opinionIn, roundOf, type Sheet, sheetsOf, shown } from './doc.ts'
 import type {
   RunDocView,
   RunOffer,
@@ -105,7 +105,7 @@ export function runReader(v: ViewInput) {
   function questionOf(seat: SeatState): string | null {
     if (seat.state !== 'asking' || seat.task_id === null) return null
     const e = ledger.latestTaskEvent(seat.task_id, 'task.blocked')
-    return e?.type === 'task.blocked' ? blockedText(e.payload) : null
+    return e?.type === 'task.blocked' ? shown(true)(blockedText(e.payload)) : null
   }
 
   function swapOffer(step: string, seat: SeatState): RunOffer {

@@ -168,6 +168,43 @@ test('提问时带来外部内容：换不了读不了的，重启以后也换�
   expect(back.seatOf(run, 'make').who.id).toBe('out-2')
 })
 
+test('外部内容里拆开写的密钥：摘要、长文、提问、缺席的原因给出去时都遮住', async () => {
+  const h = await fresh({ inbox: true })
+  const def = flowOf({ make: ['out-1', 'out-2'], end: ['out-3'] }, [
+    { id: 'make', by: 'make', goal: '写一份', gives },
+    { id: 'end', by: 'end', goal: '收尾', gives, after: ['make'], at_least: 1 },
+  ])
+  const key = ['AKIA', '0123456789ABCDEF'].join('')
+  const split = `${key.slice(0, 8)}\u200b${key.slice(8)}`
+  // 截断处正好落在密钥中间，也不能露出前半截。
+  const reason = `${'长'.repeat(55)}原因 ${split}`
+  const run = await h.start(APP, def)
+  await h.lose(run, 'make', 1, reason)
+  await h.submit(run, 'make', 2, { summary: `摘要 ${split}`, fields: { text: `长文 ${split}` } })
+  const { task, claim, data } = await h.claim(run, 'end')
+  const sheet = JSON.stringify(data.brief.flow).match(/s-[0-9a-f]{16}/)?.[0]
+  const doc = await h.as('out-3', 'GET', `/v1/tasks/${task}?doc=${sheet}&claim_id=${claim}&part=1`)
+  expect(doc.text).toContain('长文')
+  await h.good(h.report('out-3', task, { ...h.question, question: `问一句 ${split}` }))
+  const asking = JSON.stringify(h.view(run))
+  expect(asking).toContain('问一句')
+  await h.good(
+    h.report('out-3', task, { status: 'failed', summary: '不成', reason: `停下 ${split}` }),
+  )
+  await h.reactor?.idle()
+  const inbox = await h.user('GET', '/v1/inbox')
+  for (const [where, said] of Object.entries({
+    brief: JSON.stringify(data),
+    doc: doc.text,
+    asking,
+    view: JSON.stringify(h.view(run)),
+    inbox: inbox.text,
+  })) {
+    const text = said.replaceAll('\\u200b', '').replaceAll('\u200b', '')
+    expect([where, text.match(/AKIA\w*/g)]).toEqual([where, null])
+  }
+})
+
 test('开跑后写稿的改成能读外部内容：后面两步轮到谁就停下换谁，走得完', async () => {
   const h = await fresh()
   const def = flowOf({ make: ['out-1'], mid: ['out-2'], end: ['out-3'] }, [
