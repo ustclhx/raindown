@@ -23,9 +23,9 @@ import { scanBrain, type TrustedEntry } from '../src/entries.ts'
 const EVALS = join(import.meta.dir, '../../../evals/knowledge')
 const BRAIN = join(EVALS, 'brain')
 const TIMEOUT = 60_000
-/** 60 道里实测命中的道数：只许涨，涨了就改高。 */
-const TOP5_MIN = 50
-const FIRST_MIN = 44
+/** 60 道里实测命中 55 与 46 道。不同电脑算出的向量有极小差别，第一条留一道的余地；只许涨，涨了就改高。 */
+const TOP5_MIN = 55
+const FIRST_MIN = 45
 
 describe('知识检索的练习题', () => {
   let questions: Question[] = []

@@ -17,6 +17,10 @@
 | gitleaks | 8.19.0 或更高 | 必须。保存之前检查有没有误写进密钥 |
 | sops、age | — | 要存密钥时才装：叫醒 bot 要带鉴权、或平台给的网址本身就是钥匙，或者用 Telegram 推送。见 [密钥](secrets.md) |
 
+另外要留约 1 GB 硬盘，放代码和它用到的组件。其中检索"按意思找"用的小模型和运行它的组件约占 320 MB，随第 2 步一起装好，不用另外装或下载。
+
+检索"按意思找"要苹果芯片的 Mac 或 Linux 电脑（常见的发行版）。Intel 芯片的 Mac 上检索只按词找，其他功能都一样，`raindown doctor` 会写明。
+
 ```sh
 brew install oven-sh/bun/bun git gitleaks
 ```

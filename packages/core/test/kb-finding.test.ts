@@ -11,6 +11,7 @@ import type { Result } from '../src/result.ts'
 import {
   KB_CATALOGUE_MAX_BYTES,
   KB_NOT_FOUND_NOTE,
+  KB_SIMILAR_NOTE,
   kbGetOutput,
   kbQueryOutput,
   kbSearchOutput,
@@ -19,7 +20,7 @@ import {
 } from '../src/schema/search.ts'
 import { getEntry, queryIndex, searchIndex } from '../src/search/index-db.ts'
 import { rankDocs } from '../src/search/rank.ts'
-import { snippetOf } from '../src/search/stored.ts'
+import { rankStored, snippetOf } from '../src/search/stored.ts'
 import * as sqlite from '../src/sqlite.ts'
 import {
   internalHeaderOf,
@@ -97,7 +98,10 @@ describe('按词匹配', () => {
     expect((await ids('退款多久到账'))[0]).toBe('internal/refund')
     // 默认最多 5 条。
     expect(await ids('域名')).toHaveLength(5)
-    expect(await ids('域名', USER, { limit: 20 })).toHaveLength(7)
+    // 含这个词的七条都在，只是意思相近的排在它们后面。
+    const all = await ids('域名', USER, { limit: 20 })
+    expect(all.indexOf('internal/refund')).toBe(7)
+    expect(all).toHaveLength(8)
   })
 
   test('从词表取行的分数和 rankDocs 逐位一致；技能的名字和描述不重复算', async () => {
@@ -110,11 +114,17 @@ describe('按词匹配', () => {
       id: e.id,
       fields: rankFieldsOf(e),
     }))
-    for (const query of ['发布 checklist', '发布前怎么上线', 'ship', 'roll', '布']) {
-      const want = rankDocs(query, docs).map((h) => [h.id, h.score])
-      const got = (await search({ query, limit: 100 })).results.map((r) => [r.id, r.score])
-      expect(want.length).toBeGreaterThan(0)
-      expect(got as unknown).toEqual(want)
+    await search({ query: '发布' })
+    const db = await sqlite.openDatabase(join(home, 'state/index.db'))
+    try {
+      for (const query of ['发布 checklist', '发布前怎么上线', 'ship', 'roll', '布']) {
+        const want = rankDocs(query, docs).map((h) => [h.id, h.score])
+        const got = rankStored(db, query, { docs: 'docs', terms: 'terms', where: '1', params: [] })
+        expect(want.length).toBeGreaterThan(0)
+        expect(got.hits.map((h) => [h.id, h.score])).toEqual(want)
+      }
+    } finally {
+      db.close()
     }
   })
 
@@ -431,10 +441,16 @@ describe('目录与搜空', () => {
     journal('2026-12-01', '# 2026-12-01\n\n## 09:00:00 · user\n\n随便\n')
     research('demo', 1, '外部标题', '火星基地')
     const text = 'ws/demo\nnorms/rule 规矩\ninternal/mine 自己的 笔记'
-    expect(await search({ query: '火星基地' }, DEMO)).toEqual({
+    const { results, ...rest } = await search({ query: '火星基地' }, DEMO)
+    expect(rest).toEqual({ note: KB_SIMILAR_NOTE, catalogue: { text, omitted: 0 } })
+    // 只是意思相近的也只有自己看得到的。
+    expect(results.map((r) => r.id).sort()).toEqual(['internal/mine', 'norms/rule'])
+    // 这一级、这一种里一条都没有：没有上面几条可说。
+    const none = await search({ query: '火星基地', tier: 'skill' }, DEMO)
+    expect(none).toEqual({
       results: [],
       note: KB_NOT_FOUND_NOTE,
-      catalogue: { text, omitted: 0 },
+      catalogue: { text: '', omitted: 0 },
     })
     expect(await search({}, DEMO)).toEqual({ results: [], catalogue: { text, omitted: 0 } })
     for (const filter of [{ tier: 'internal' }, { type: 'note' }] as const)
@@ -448,11 +464,7 @@ describe('目录与搜空', () => {
     // 只有外部调研对得上：可信部分照样写没有找到；不写词时外部调研是固定的空节。
     const reader = role(['ws/demo'], true)
     const only = await search({ query: '火星基地', research: true }, reader)
-    expect([only.results.length, only.note, only.catalogue?.text]).toEqual([
-      0,
-      KB_NOT_FOUND_NOTE,
-      text,
-    ])
+    expect([only.note, only.catalogue?.text]).toEqual([KB_SIMILAR_NOTE, text])
     expect(only.research?.items).toHaveLength(1)
     expect(await search({ research: true }, reader)).toEqual({
       results: [],
@@ -460,7 +472,7 @@ describe('目录与搜空', () => {
       research: { hint: RESEARCH_DATA_HINT, items: [] },
     })
     const human = kbSearchOp.human?.(only) ?? ''
-    expect(human).toContain(KB_NOT_FOUND_NOTE)
+    expect(human).toContain(KB_SIMILAR_NOTE)
     expect(human).toContain('internal/mine 自己的 笔记')
     expect(human).toContain('外部调研（未核实）')
   })
@@ -539,7 +551,7 @@ describe('同一次读取只看一个版本', () => {
       () => search({ query: '灯塔' }, DEMO),
     )
     expect(r.before).toContain('internal/a')
-    expect(r.after).toContain(KB_NOT_FOUND_NOTE)
+    expect(r.after).toContain(KB_SIMILAR_NOTE)
     expect(r.after).not.toContain('internal/a')
   })
 })
@@ -624,10 +636,12 @@ describe('目录的上限只看现行的', () => {
   ] as const)('99 条变 100 条，多的那条是%s：不带词和搜空都逐字节相同', async (_name, extra) => {
     for (let i = 100; i <= 198; i++)
       note(`n${i}`, { title: i === 144 ? `${'风'.repeat(30)}a` : '风'.repeat(55) })
-    const both = async () => [
-      JSON.stringify(await search({}, DEMO)),
-      JSON.stringify(await search({ query: '火星基地' }, DEMO)),
-    ]
+    // 驳回的决策照样搜得到，可以出现在意思相近的里面；目录和说明不变。
+    const both = async () => {
+      const { results, ...rest } = await search({ query: '火星基地' }, DEMO)
+      if (extra.type === 'note') expect(results.map((r) => r.id)).not.toContain('internal/zz')
+      return [JSON.stringify(await search({}, DEMO)), JSON.stringify(rest)]
+    }
     const before = await both()
     const size = Buffer.byteLength(JSON.stringify((await search({}, DEMO)).catalogue))
     expect(size).toBeLessThanOrEqual(KB_CATALOGUE_MAX_BYTES)

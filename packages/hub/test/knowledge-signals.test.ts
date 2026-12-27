@@ -3,6 +3,8 @@ import { renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   git,
+  KB_NOT_FOUND_NOTE,
+  KB_SIMILAR_NOTE,
   KNOWLEDGE_SIGNALS_MAX,
   knowledgeSnapshots,
   localDate,
@@ -277,9 +279,22 @@ describe('搜不到', () => {
     expect(await search('第四句', role('只改名字', [WS, GLOBAL]))).toBe(1)
   })
 
-  test('没有筛选又一条结果都没有：不再看第二次；带筛选的要再看一次', async () => {
+  test('库里有别的条目、只搜到意思相近的：照样记；按词对上了就不记', async () => {
     const e = await setup()
-    const missed = async (input: Record<string, unknown>) => {
+    put(e, 'internal/leave.md', note('员工离职当天停用账号'))
+    await commitBrain(e)
+    const near = (await e.search(ONE, '有人不干了，权限怎么收回')).body.data
+    expect(near.results.map((r: { id: string }) => r.id)).toContain('internal/leave')
+    expect(near.note).toBeDefined()
+    expect(e.of('kb.missed')).toHaveLength(1)
+    await e.search(ONE, '离职')
+    expect(e.of('kb.missed')).toHaveLength(1)
+  })
+
+  test('没有筛选又都没对上：不再看第二次；带筛选的、只对上日志的要再看一次', async () => {
+    const e = await setup()
+    const none = { results: [], note: KB_NOT_FOUND_NOTE }
+    const missed = async (input: Record<string, unknown>, found: unknown = none) => {
       const before = e.of('kb.missed').length
       const query = `没人写过的事 ${JSON.stringify(input)}`
       const who = { task: (await e.create()).id }
@@ -289,13 +304,17 @@ describe('搜不到', () => {
         who,
         { kind: 'task', workspace: WS },
         { query, limit: 5, includeJournal: true, ...input },
-        { results: [] } as never,
+        found as never,
       )
       return e.of('kb.missed').length - before
     }
     expect(await missed({})).toBe(1)
     expect(await missed({ tier: 'norm' })).toBe(0)
     expect(await missed({ type: 'note' })).toBe(0)
+    const near = { results: [{ tier: 'internal' }], note: KB_SIMILAR_NOTE }
+    expect(await missed({ a: 1 }, near)).toBe(1)
+    expect(await missed({ a: 2 }, { results: [{ tier: 'internal' }] })).toBe(0)
+    expect(await missed({ a: 3 }, { results: [{ tier: 'journal' }] })).toBe(0)
   })
 
   test('查询里的密钥先换掉再截到 200 字', async () => {

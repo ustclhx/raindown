@@ -87,6 +87,7 @@ describe('能恢复', () => {
     expect(s.auto).toBe(true)
     const [count, applyCommit] = [await commits(e), await head(e)]
     const hit = await searchIndex(e.home, { query: '后来补的一句' }, { kind: 'user' })
+    expect(hit.ok && hit.data.note).toBeUndefined()
     expect(hit.ok && hit.data.results.map((x) => x.id)).toContain(ID)
     const r = await revert(e, s.id, { kind: 'wrong', note: '和实际不符' })
     expect(r.status).toBe(200)
@@ -112,7 +113,8 @@ describe('能恢复', () => {
     expect((await status(e)).recent).toEqual({ applied: 1, wrong: 1 })
     const found = await searchIndex(e.home, { query: '后来补的一句' }, { kind: 'user' })
     if (!found.ok) throw new Error(found.error.code)
-    expect(found.data.results.map((x) => x.id)).not.toContain(ID)
+    expect(found.data.note).toBeDefined()
+    expect(JSON.stringify(found.data)).not.toContain('后来补的一句')
     // 提的角色看到判断和理由，看不到提交号。
     const mine = await e.roleCall(CURATOR, 'GET', `/v1/suggestions/${s.id}`)
     expect(mine.body.data.suggestion.reverted).toBe(true)

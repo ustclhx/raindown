@@ -735,16 +735,17 @@ export async function runAction(conn: Conn, action: BotAction): Promise<ActionRe
     if (action.kind === 'search') {
       const doc = await callTool(client, 'kb_search', { query: action.query })
       if (!doc.ok) return { ok: true, success: false, lines: [failedLine('搜知识', doc)] }
-      const found = (doc.data as { results: { id: string }[] }).results
-      return {
-        ok: true,
-        success: true,
-        lines: [
-          found.length === 0
-            ? `没有搜到：${action.query}`
-            : `搜到 ${found.length} 条：${found.map((r) => r.id).join('、')}`,
-        ],
-      }
+      const { results, note } = doc.data as { results: { id: string }[]; note?: string }
+      const list = `${results.length} 条：${results.map((r) => r.id).join('、')}`
+      // 有 `note` 就是按词没有对上，列出来的只是意思相近。
+      const lines =
+        note === undefined
+          ? [`搜到 ${list}`]
+          : [
+              `没有搜到：${action.query}`,
+              ...(results.length > 0 ? [`只是意思相近的 ${list}`] : []),
+            ]
+      return { ok: true, success: true, lines }
     }
     if (action.kind === 'research') {
       const doc = await callTool(client, 'kb_research', {

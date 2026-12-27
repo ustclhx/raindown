@@ -82,7 +82,8 @@ describe('检索操作的 CLI 等价性', () => {
     const help = await runCli(['kb', 'search', '--help'], commands)
     expect(help.stdout).toContain('kb search [query]')
     const missing = await runCli(['kb', 'search', '火星基地'], commands)
-    expect(missing.stdout).toContain('可信的知识里没有找到')
+    expect(missing.stdout).toContain('上面几条只是意思相近')
+    expect(missing.stdout).toContain('就如实说没有找到')
   })
 
   test('缺失条目退出 1，非法过滤条件和输入退出 2', async () => {

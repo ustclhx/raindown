@@ -122,13 +122,39 @@ describe('搜索', () => {
     const id = await research(e.e, 'a1b2c3d4e5f6')
     expect(rows((await open(e, '/ui/knowledge?q=renew-dom')).html)[0]).toBe(RENEW)
     const both = await open(e, `/ui/knowledge?q=${encodeURIComponent('竞品')}`)
-    expect(rows(both.html)).toEqual([id])
+    expect(rows(both.html).filter((r) => r?.startsWith('research/'))).toEqual([id])
     expect(both.html).toContain('data-section="found-research"')
-    expect(both.html).not.toContain('data-section="found"')
+    // 已确认的知识里没有写着这个词的：列出来的几条写明只是意思相近。
+    expect(both.html).toContain('data-similar=""')
     const all = await open(e, `/ui/knowledge?q=${Q}`)
     expect(rows(all.html).every((r) => /^(internal|norms|skills|research)\//.test(r ?? ''))).toBe(
       true,
     )
+  })
+
+  test('换个说法、没有共用的字也找得到，写明只是意思相近；按词对上的不写这句；最多补几条', async () => {
+    const e = await setup({
+      'internal/leave': note('员工离职当天停用账号'),
+      'internal/elsewhere': note('离职的人要交还电脑', { workspace: GLOBAL }),
+      ...Object.fromEntries(
+        Array.from({ length: 8 }, (_, i) => [`internal/tea${i}`, note(`第 ${i} 款茶杯的尺寸`)]),
+      ),
+    })
+    const q = encodeURIComponent('有人不干了，权限怎么收回')
+    const scoped = `/ui/knowledge/internal?workspace=${encodeURIComponent(WS)}&q=`
+    for (const path of [`/ui/knowledge?q=${q}`, `${scoped}${q}`]) {
+      const page = await open(e, path)
+      expect(rows(page.html)).toContain('internal/leave')
+      expect(rows(page.html)).toHaveLength(5)
+      expect(page.text).toContain('下面这些只是意思相近')
+      expect(page.html).not.toContain('data-more')
+    }
+    expect(rows((await open(e, `${scoped}${q}`)).html)).not.toContain('internal/elsewhere')
+    const exact = await open(e, `/ui/knowledge?q=${encodeURIComponent('停用账号')}`)
+    expect(rows(exact.html)[0]).toBe('internal/leave')
+    expect(exact.html).not.toContain('data-similar')
+    // 对得上标识也算找到了。
+    expect((await open(e, '/ui/knowledge?q=tea3')).html).not.toContain('data-similar')
   })
 
   test('只列最相关的 20 条，写明还有几条', async () => {
@@ -221,9 +247,9 @@ describe('取代它的那条没了，照提示恢复', () => {
     expect((await open(e, '/ui/knowledge/entry/internal/lost')).text).toContain('决策的状态')
     expect((await open(e, '/ui/knowledge/entry/internal/note')).text).not.toContain('决策的状态')
     expect((await edit(e, 'internal/lost', { superseded_by: '' })).status).toBe(303)
-    expect(await find()).toEqual([])
+    expect(await find()).not.toContain('internal/lost')
     expect((await edit(e, 'internal/lost', { status: 'approved' })).status).toBe(303)
-    expect(await find()).toEqual(['internal/lost'])
+    expect((await find())[0]).toBe('internal/lost')
   }, 30_000)
 })
 

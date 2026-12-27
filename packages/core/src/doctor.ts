@@ -51,6 +51,7 @@ import {
   roleIsolationOf,
 } from './roles.ts'
 import type { GithubConfig } from './schema/github.ts'
+import { type MeaningProblem, meaningProblem } from './search/meaning.ts'
 import { listSources } from './sources/load.ts'
 import { brainAgentsMd } from './templates.ts'
 import { issueText, problemsText } from './validation-issue.ts'
@@ -103,6 +104,8 @@ export interface DoctorOptions {
   findExecutable?: typeof findExecutable
   /** 测试注入模拟 SDK，绝不加载或运行真实 Claude。 */
   inspectClaudeSdk?: () => Promise<DoctorSdk | null>
+  /** 按意思找用的小模型能不能用；缺省真的加载一次，测试注入。 */
+  meaningProblem?: () => Promise<MeaningProblem | null>
   /** 凭证只检查文件是否存在；测试必须注入临时用户目录。 */
   userHome?: string
   platform?: NodeJS.Platform
@@ -890,6 +893,19 @@ export async function runDoctor(
   checks.push(...deliverableChecks(home, opts.registeredSecrets ?? NO_REGISTERED_SECRETS, broken))
   checks.push(...(await principalChecks(home, opts, broken)))
   if (legacyLedger.length === 0) checks.push(ledger.check)
+
+  const meaning = await (opts.meaningProblem ?? meaningProblem)()
+  checks.push(
+    meaning === null
+      ? { id: 'search.meaning', ok: true, message: '检索能按词找，也能按意思找' }
+      : {
+          id: 'search.meaning',
+          ok: false,
+          severity: 'warning',
+          message: `检索现在只按词找：${meaning.reason}`,
+          hint: meaning.hint,
+        },
+  )
 
   for (const repo of GIT_REPOS) {
     const dir = paths[repo]

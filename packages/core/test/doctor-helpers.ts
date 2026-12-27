@@ -35,6 +35,7 @@ export function doctorOptions(home: string, overrides: DoctorOptions = {}) {
       expectedVersion: '0.3.310',
       cliPath: '/fake/sdk/claude',
     }),
+    meaningProblem: async () => null,
     ...overrides,
     env: { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: 'fixture', ...overrides.env },
   } satisfies DoctorOptions

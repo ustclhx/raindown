@@ -11,7 +11,8 @@ import {
 import type { LedgerStore } from '../ledger/store.ts'
 
 /**
- * 搜不到的记录（add-knowledge-evolution D2）：检索在读者看得到的范围里没有任何知识命中时记一条 `kb.missed`。
+ * 搜不到的记录（add-knowledge-evolution D2）：检索在读者看得到的范围里没有任何知识按词对上时记一条 `kb.missed`
+ * （只是意思相近的不算对上，add-knowledge-finding D6）。
  *
  * 只有定得准项目的才记：派工会话按它绑定的任务；角色要只能进一个项目（全局不算）、不能读外部内容，手上没有
  * 进行中的试单和自动化任务（检索不带任务，分不清是为哪件事搜的），自己也没有知识线索的规则。
@@ -67,17 +68,18 @@ export async function recordMissed(
   found: SearchOutput,
 ): Promise<void> {
   const query = input.query?.trim() ?? ''
-  // 目录请求不是检索；点名要外部调研的，查询可能抄自外部内容，不进账本。日志不是知识，只命中日志也算搜空。
-  if (query === '' || input.research === true || found.results.some((r) => r.tier !== 'journal'))
-    return
+  // 目录请求不是检索；点名要外部调研的，查询可能抄自外部内容，不进账本。
+  if (query === '' || input.research === true) return
+  // 有 `note` 就是按词都没对上。没有 `note` 又没有日志：对上的是知识。日志不是知识，只对上日志也算搜空。
+  if (found.note === undefined && !found.results.some((r) => r.tier === 'journal')) return
   if (placeOf(o.ledger, who) === null) return
-  // 没有筛选又一条结果都没有：就是搜不到。只搜了某一级、某一种，或者名额可能被日志占满的，不带这些再看一次。
-  const settled = found.results.length === 0 && input.tier === undefined && input.type === undefined
+  // 没有筛选又都没对上：就是搜不到。只搜了某一级、某一种，或者结果里有日志的，不带这些再看一次。
+  const settled = found.note !== undefined && input.tier === undefined && input.type === undefined
   if (!settled) {
     const all = await searchIndex(o.home, { query, limit: 1, includeJournal: false }, reader, {
       now: new Date(o.at),
     })
-    if (!all.ok || all.data.results.length > 0) return
+    if (!all.ok || all.data.note === undefined) return
   }
   // 从这里到写入没有等待。
   const now = await o.recheck()

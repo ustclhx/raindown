@@ -72,7 +72,8 @@ export const kbSearchOp = defineOperation({
   name: 'kb_search',
   access: 'read',
   cli: 'kb search',
-  summary: '按词检索规范、内部知识、技能和工作日志，可另查未核实的外部调研；不写词就列出知识目录',
+  summary:
+    '按词和意思检索规范、内部知识、技能，按词检索工作日志，可另查未核实的外部调研；不写词就列出知识目录',
   input: kbSearchInput,
   // 角色读不到工作日志（中枢按角色范围判），不列这个开关。
   roleInput: kbSearchInput.omit({ includeJournal: true }),

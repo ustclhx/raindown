@@ -163,6 +163,8 @@ export interface KbFound {
   rows: KbListRow[]
   /** 没列出来的条数。 */
   more: number
+  /** 没有一条对得上搜的词，列出来的都只是意思相近。 */
+  similar: boolean
 }
 
 /** `tier` 为真时写出是哪一级（各级混在一起的搜索结果）。 */
@@ -232,6 +234,11 @@ const LeftOut: FC<{ name: string; n: number }> = ({ name, n }) =>
 
 const FoundRows: FC<{ found: KbFound; tier?: boolean }> = ({ found, tier = false }) => (
   <>
+    {found.similar ? (
+      <p className="text-muted-foreground" data-similar="">
+        没有哪条写着你搜的词。下面这些只是意思相近，点进去看看是不是你要的。
+      </p>
+    ) : null}
     <ItemRows>
       {found.rows.map((row) => (
         <EntryRow key={row.id} row={row} tier={tier} />
@@ -497,6 +504,8 @@ export interface KbListModel {
   rows: KbListRow[] | null
   /** 搜索时没列出来的条数。 */
   more: number
+  /** 搜到的都只是意思相近。 */
+  similar: boolean
   /** 外部调研里过了保质期的（另列）。 */
   expired: KbListRow[]
   /** 这一级里格式不对、列不出来的条数。 */
@@ -571,7 +580,7 @@ export const KbListPage: FC<{ model: KbListModel }> = ({ model }) => {
             </SearchForm>
             <LeftOut name={name} n={model.broken} />
             {rows.length > 0 ? (
-              <FoundRows found={{ rows, more: model.more }} />
+              <FoundRows found={{ rows, more: model.more, similar: model.similar }} />
             ) : expired.length === 0 ? (
               <NoResults title={`没有符合条件的${name}`} clear={kbTierHref(slug)} />
             ) : null}
