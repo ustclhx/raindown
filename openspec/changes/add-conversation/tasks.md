@@ -36,11 +36,13 @@
 | `hub/src/ledger/{chat,chat-checks}.ts`、`hub/src/ledger/{schema,apply}.ts` | 2 独占 | 在 `flow.ts`、`flow-checks.ts`；`schema.ts`、`apply.ts` 各加一行 |
 | `hub/src/ledger/{store,observation-checks}.ts` | 2（点头、补话的校验）→ 5（完成时用 `actsVerdict`） | 不碰 |
 | `core/src/deliverables/sheet.ts` | 5 改摘要 | 改字段检查，不同函数 |
-| `hub/src/delivery/service.ts` | 5（上报、补话、点头）→ 4（建单核总入口） | 不碰 |
+| `hub/src/delivery/service.ts` | 5（上报、补话、点头）→ 4（建单核总入口） | 只加把模型写进提交事件的一行 |
 | `hub/src/delivery/evidence.ts` | 5 独占 | 不碰 |
 | `hub/src/delivery/routes.ts` | 3：`claimedReply` 之外另加对话的组包，`claim-next` 和 `claim` 两处都按编号分流 | 不碰 |
 | `hub/src/worker-report/routes.ts` | 3（按编号分流）→ 5（新状态） | 不碰 |
-| `hub/src/ledger/tasks.ts` | 3：`task_show` 认 `q-` 编号 | 加读长文 |
+| `hub/src/ledger/{tasks,routes}.ts` | 3：`tasks-show` 查任务之前先按 `q-` 分流，凭据传下去 | 加读长文 |
+| `core/src/principals/visibility.ts` 的 `roleTaskShowData` | 3 加前文页这一种返回 | 加长文页 |
+| `hub/src/principals/service.ts` | 5：撤凭据的同一次处理里关闭点头 | 不碰 |
 | `hub/src/wake/{service,state}.ts` | 3 独占 | 加一种重新通知 |
 | `core/src/schema/workspace.ts`、`core/src/workspaces-write.ts` | 1 加字段 → 4 加写法 | 不碰 |
 | `core/src/ops/roles.ts` | 4：查看角色时写明是哪些项目的总入口 | 加模型 |
@@ -53,7 +55,7 @@
 
 改：`core/src/ledger/{chat-events,events,task,protocol,worker-report}.ts`、`core/src/schema/workspace.ts`、`hub/src/ledger/chat-checks.ts`（只加拒绝）。新建：`core/src/chat/{index,schema}.ts`、`hub/src/chat/types.ts`、`hub/src/delivery/approval.ts`（签名）、`hub/test/chat-fake.ts`。
 
-- [ ] 1.1 四种 `chat.*` 事件、`task.noted`、`task.cancelled` 的 `basis`、`task.blocked` 和 `task.unblocked` 的 `approval`、`task.submitted` 的 `did` 和 `seen_note`、合同的 `title`、约定的 `acts`。账本先整批拒绝。
+- [ ] 1.1 四种 `chat.*` 事件、`task.noted`、`task.approval_closed`、`task.cancelled` 的 `basis`、`task.blocked` 和 `task.unblocked` 的 `approval`、`task.submitted` 的 `did` 和 `seen_note`、合同的 `title`、约定的 `acts`。账本先整批拒绝。
 - [ ] 1.2 对话的上报、领取、翻前文的格式；四种状态和 `did`、`actions`、`seen_note`、`seen`。对外的格式先不接。
 - [ ] 1.3 项目文件的 `entry`，旧文件读写前后逐字节相同。
 - [ ] 1.4 按 D8、D16 写好打开之后的工具说明，连同 `add-flows` 预留的 85 个字符一起拼出来量：六个工具不超过 3600，加 `task_create` 不超过 5000。
@@ -74,12 +76,12 @@
 
 ## 3. 对话后端
 
-新建：`hub/src/chat/{service,claim,report,expiry}.ts`。改：`hub/src/worker-report/routes.ts`、`hub/src/delivery/{routes,expiry}.ts`、`hub/src/ledger/tasks.ts`、`hub/src/wake/{service,state}.ts`、`hub/src/inbox/reactor.ts`。
+新建：`hub/src/chat/{service,claim,report,expiry}.ts`。改：`hub/src/worker-report/routes.ts`、`hub/src/delivery/{routes,expiry}.ts`、`hub/src/ledger/{tasks,routes}.ts`、`core/src/principals/visibility.ts`、`hub/src/wake/{service,state}.ts`、`hub/src/inbox/reactor.ts`。
 
 - [ ] 3.1 发送、连发合并、20 句、2000 字和 6600 字节、查密钥、重发键。
 - [ ] 3.2 领取（经 `beforeTasks`，排在试一试之后）、接手、按请求时刻判到期、前文和 `seen`、翻页。
 - [ ] 3.3 `reply`、`failed`、`start`，都带重发号；`start` 一次写入里建单并领走，满员时带叫醒计划。
-- [ ] 3.4 转给、改发、停止、转成任务（没选中的排成新的一轮）、删除。
+- [ ] 3.4 转给、改发、停止、转成任务（没选中的排成新的一轮）、删除；旧页面上点的不做。
 - [ ] 3.5 通知编号、回完还有在等的再通知、15 分钟没来取。
 - [ ] 3.6 外部内容：标记跟着话走，不给不能读的 bot；`start` 出来的只读。
 
@@ -90,7 +92,7 @@
 新建：`hub/src/chat/{entry,route-actions}.ts`。改：`core/src/{workspaces-write,ops/roles}.ts`、`hub/src/delivery/service.ts`（建单）。
 
 - [ ] 4.1 设置的读、核对、改、暂停。
-- [ ] 4.2 那一包：名单、任务、8192 字节的装法；补话并进同一轮；挂着的几句和下一句一起给。
+- [ ] 4.2 那一包：名单、任务、8192 字节的装法；补话并进同一轮；挂着的几句和下一句一起给，最多挂 10 句、1000 字；重建后每句的去向不变。
 - [ ] 4.3 六种决定，一次写入；每句都有去向，不能既问又派；那一包之后任务变过就拒绝；每轮 5 张、每天 30 张。
 - [ ] 4.4 口头建单：来源、通知、按整个请求比、每天 10 张、约定由中枢填。
 - [ ] 4.5 收权：`not_entry`，角色页提示可以关掉这项能力。先只在测试里装上。
@@ -99,13 +101,13 @@
 
 ## 5. 点头与补话
 
-改：`hub/src/delivery/{service,evidence}.ts`、`hub/src/worker-report/routes.ts`、`hub/src/ledger/{store,observation-checks}.ts`、`core/src/deliverables/sheet.ts`、`core/src/ledger/{auto-accept,stage}.ts`、`core/src/principals/{brief,brief-layout,role-events}.ts`、`hub/src/ui/task-routes.tsx` 的提交处理、`hub/src/inbox/reactor.ts`。新建：`hub/src/delivery/{approval,notes}.ts`。
+改：`hub/src/delivery/{service,evidence}.ts`、`hub/src/worker-report/routes.ts`、`hub/src/ledger/{store,observation-checks}.ts`、`core/src/deliverables/sheet.ts`、`core/src/ledger/{auto-accept,stage}.ts`、`core/src/principals/{brief,brief-layout,role-events}.ts`、`hub/src/ui/task-routes.tsx` 的提交处理、`hub/src/inbox/reactor.ts`、`hub/src/principals/service.ts`。新建：`hub/src/delivery/{approval,notes}.ts`。
 
-- [ ] 5.1 `approval` 上报、使用者的决定、说明里带上结论；等点头时只收 `failed`；取消、转手、断开后旧卡关闭。
+- [ ] 5.1 `approval` 上报、使用者的决定、说明里带上结论；等点头时只收 `failed` 和原样重发；最多 5 件没用完的；取消、转手、断开后旧卡永久关闭。
 - [ ] 5.2 `did` 的格式、摘要、`actsVerdict`，接到四处完成；等你看的原因逐种写明；这类不给平台签收。
-- [ ] 5.3 补话的写入、随说明带出、`notes_unread` 和 `seen_note`。
+- [ ] 5.3 补话的写入、只带没看过的、`notes_unread` 和 `seen_note`（进内容摘要；老办法认重发时附上没看过的）。
 
-验：D12 表的每一行，在当场完成和等中枢查完再完成两条路上各跑一遍，删投影重放后结论相同；`resumed`、普通答复、平台签收、角色凭据、打字"同意"各 100 次 0 放行；两笔同额付款各点一次、各有编号；同意之后补话、退回、转手，都不再算；没有补话和点头时，普通任务的领取、回执和内容摘要逐字节不变。
+验：D12 表的每一行，在当场完成和等中枢查完再完成两条路上各跑一遍，删投影重放后结论相同；`resumed`、普通答复、平台签收、角色凭据、打字"同意"各 100 次 0 放行；两笔同额付款各点一次、各有编号；同意之后补话、退回、转一圈回来、失败后重试给它、断开重连，都不再算，换会话仍算；第 6 件被拒；连续拒绝 100 次后，领取说明仍在 8192 字节以内；工作流、试一试、自动审查带 `did` 都是 400；没有补话和点头时，普通任务的领取、回执和内容摘要逐字节不变。
 
 ## 6. 页面
 

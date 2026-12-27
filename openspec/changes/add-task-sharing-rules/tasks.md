@@ -51,19 +51,19 @@
 改：`hub/src/ledger/{schema,apply,store,observation-checks,tasks}.ts`、`core/src/principals/{visibility,role-events}.ts`、`hub/test/role-visibility-guard.test.ts`、属性测试的生成器。
 
 - [ ] 2.1 投影加两列；重建后相同。
-- [ ] 2.2 `basis` 的校验：互斥、写入者、轮次恰好接着最大的、两种新原因的前后状态和写入者；对话来源放开 `readonly` 和 `provenance`。
+- [ ] 2.2 `basis` 的校验：互斥、写入者、轮次恰好接着最大的、只能接在最新一张后面、两种新原因的前后状态和写入者、工作流的领取人是角色；对话来源放开 `readonly` 和 `provenance`。
 - [ ] 2.3 叫醒计划的校验按 D7 放宽。
 - [ ] 2.4 `canSeeTask`、列表查询、经验（截取之前）按 D4 改；历史按 `past` 过滤；守卫测试加上来源和最近领取人两个维度，另加"读任务的地方"清单。
 - [ ] 2.5 属性测试的随机事件里加上三种来源、重做、换人、取消后新建。
 
-验：同项目第三人对对话和工作流的任务，在列表、计数、详情、历史、领取、上报、经验、父任务八处各试 100 次，看到 0 次；重做到第 2 轮后再插第 1 轮、取消后新建重复的轮次都被拒，重放后仍被拒。
+验：同项目第三人对对话和工作流的任务，在列表、计数、详情、历史、领取、上报、经验、父任务八处各试 100 次，看到 0 次；重做到第 2 轮后再插第 1 轮、取消后新建重复的轮次、上一张没结束就新建、对旧的一张换人都被拒，重放后仍被拒。
 
 ## 3. 上报、结算与通知
 
 改：`hub/src/delivery/{service,routes,queue,hub-task}.ts`、`hub/src/ledger/tasks.ts`、`hub/src/wake/service.ts`、`hub/src/automation/index.ts`、`hub/src/kb/{signals,missed}.ts`、`hub/src/server/run.ts`、`core/src/principals/wake.ts`、`hub/src/ui/{task-views,task-actions-view}.tsx`。
 
 - [ ] 3.1 上报时按 `basisRules` 要求重发号、拒绝待取时的旧领取号。
-- [ ] 3.2 归运行页管的任务，取消、重试、换手、接管、放回、签收、退回、平台签收八个入口都返回 `use_run_page`。
+- [ ] 3.2 归运行页管的任务，本人直接领、取消、重试、换手、接管、放回、签收、退回、平台签收九个入口都返回 `use_run_page`。
 - [ ] 3.3 接上四个接入点；排队和通知选单都问 `refuse`。
 - [ ] 3.4 `planWake`、`arrangedFor` 按 D7 改；中枢重新排队时也能带计划。
 - [ ] 3.5 只给经手人看的任务不触发审查规则、不进知识线索。

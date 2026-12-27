@@ -20,7 +20,7 @@ export const taskBasis = z.discriminatedUnion('kind', [
 ])
 ```
 
-- `flowInputs` 是 `{ step, seat, task_id, submission_id }[]`，`flowMissing` 是 `{ step, seat, why }[]`。写进账本是为了**固定这一步看的是哪一版**，也用来判断它过没过时。
+- `flowInputs` 是 `{ step, seat, task_id, submission_id }[]`，`flowMissing` 是 `{ step, seat, why }[]`。写进账本是为了**固定这一步看的是哪一版**，给说明和读长文用；一份结果还算不算数只看事件先后（`add-flows` D3），不比这两项。
 - 和已有的字段：`mandate.origin` 写的是"谁写的这条事件"，每张任务都有；`automation` 写的是"哪条规则开的"。`basis` 与 `automation`、试单标记、`review_of` 互斥，一张任务只有一个由头。
 - 只由中枢填。建任务的请求本来就是严格模式，夹带会被拒。
 - 标识：对话 `h-`、工作流运行 `r-` 加 16 位十六进制，和领取编号同一种写法。
@@ -35,7 +35,7 @@ export interface BasisRules {
   past: 'all' | 'own'                     // 换人之后，看不看得到前一个人交的和说的
   resend_key: 'optional' | 'required'
   old_claim_continues: boolean            // 等它来取时，旧领取号能不能接着用
-  managed_by: 'task' | 'run'              // 取消、重试、换手、接管、放回、签收、退回在哪里办
+  managed_by: 'task' | 'run'              // 本人直接领、取消、重试、换手、接管、放回、签收、退回在哪里办
 }
 export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 ```
@@ -47,7 +47,7 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 | 工作流 | 经手的人 | 看不到 | 必带 | 不能用 | 只在运行页 |
 
 - 工作流更严的依据：一次上报会同时建出后面的任务，回包丢了又没带重发号，就分不清是重发还是又交了一份；旧会话接着用旧号，可能把已经换过上游的结果写进来；绕过运行页取消或重试一张，推进就断了。
-- `managed_by` 是 `run` 时，`hub/src/ledger/tasks.ts` 的 `cancelTask`、`retryTask` 和 `hub/src/delivery/service.ts` 的换手（含接管、放回）、签收、退回、平台签收一律返回 409 `use_run_page`。只藏页面上的按钮挡不住接口和命令行。工作流自己要写这些事件时直接写账本，不经过这几个函数。
+- `managed_by` 是 `run` 时，`hub/src/ledger/tasks.ts` 的 `cancelTask`、`retryTask` 和 `hub/src/delivery/service.ts` 的换手（含接管、放回）、签收、退回、平台签收，以及**本人按编号直接领**，一共九处，一律返回 409 `use_run_page`。本人直接领不挡的话，会绕过同时在做的上限和分工；要自己看的写成 `by: owner` 的步骤。账本也核：工作流任务的领取人必须是角色。平台签收的写入入口（`applyPlatformSignOff`）同样要加这一处判断。只藏页面上的按钮挡不住接口和命令行。工作流自己要写这些事件时直接写账本，不经过这几个函数。
 - 对话不跟着变严：它和普通任务一样只影响自己这一张。
 - 别处交代的仍对同项目可见：它就是现在角色建单的样子，收窄会让正在用的 bot 看不到自己派出去的活。
 
@@ -104,11 +104,15 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 `task.requeued` 的原因加两种，写入者只能是中枢，任务必须带工作流来源：
 
 - `flow_rework`：`done → queued`。带新的 `round`、`assignee`、`inputs`、`missing`。那份结果单记为退回。算新的一版。
-- `flow_backup`：`failed → queued`。带 `assignee`，必须和原来的不同；轮次不变。不算新的一版。
+- `flow_backup`：`failed → queued`。自动换候补和使用者给没成的位置换人都用它。带 `assignee`，必须和原来的不同；轮次不变。不算新的一版。
 
 都能带 `wake_plan`。
 
 **不重复靠账本写入时查历史**：同一次运行、同一步、同一个位置，凡是用过的轮次都查得到（`task.created` 的 `basis.round` 和 `flow_rework` 的 `round`）。新建和重做的轮次必须恰好是出现过的最大轮次加一，第一次是 1。不用投影上的唯一索引：重做会把那一行的轮次改掉，旧轮次就空出来，又能插进第二张。
+
+**只能接在最新一张后面**：重做和 `flow_backup` 只许作用在这个位置最新的一张上；新建只许在没有上一张、或最新一张已经取消或失败时。只核轮次挡不住"第一张还在做，又建了轮次正好加一的第二张"。同一批里排在前面的事件也算数。
+
+使用者在运行页给没结束的任务换人，用现有的 `task.handed_off`（`reassign`），以使用者的身份写，照现有规矩带对最近那条领取的停手确认。
 
 没做完就因上游重做而停掉的，用现有的取消；轮到它时新建一张，轮次接着加。已经失败的同样新建。取消是终态，不给它开回头路。
 
@@ -157,14 +161,14 @@ export interface DeliveryHooks {
 }
 export type SettleFn = (outcome: SettleOutcome, at: number) => Result<EventInput[]>
 export type SettleOutcome =
-  | { kind: 'done'; submission: { submission_id: string; summary: string; fields: NormalizedField[]; model?: string; external: boolean } }
+  | { kind: 'done'; submission: { submission_id: string; summary: string; fields: NormalizedField[]; model?: { registered?: string; reported?: string }; external: boolean } }
   | { kind: 'failed'; reason: string; external: boolean }
 ```
 
 - 各由一路实现，在 `hub/src/server/run.ts` 里装上。没装时四个都返回空。两路都装时逐个问，第一个有结果的算；来源不同，不会同时有结果。
-- **结算只接两处**：交结果自动完成、报失败，都在 `report()` 里。用得到它的只有工作流，而工作流的任务不能取消、签收，也没有要等中枢查的检查（`add-flows` D2），不会在别处完成。平台签收那条路是同步的，不用改。
+- **结算只接两处**：交结果自动完成、报失败，都在 `report()` 里。用得到它的只有工作流，而工作流的任务不能取消、签收，也没有要等中枢查的检查（`add-flows` D2），不会在别处完成。平台签收那条路不用接结算，只要加 D2 的拒绝。
 - **同步段**：`SettleFn` 自己从账本读此刻的事实，加上这次还没写下的结果，算完紧接着 `appendMany`，中间没有等待。中枢是单线程，两份同时交时，后一份一定看得到前一份。
-- 备料之后角色变了：在同步段里用同步读法（`readPrincipalSync`）再核一次，对不上就按"没有合适的人"停下，结果照收。**账本不读当前配置**，重放才有一样的结果。
+- 备料之后角色变了：在同步段里用同步读法（`readPrincipalSync`）再核一次。变的是**接手的人**，按"没有合适的人"停下，结果照收；变的是**交结果的人自己**（登记的模型、能不能接），这次先不写，用新读到的重新核一遍再决定收不收。**账本不读当前配置**，重放才有一样的结果。
 - 重发命中原来那次时，在结算之前就返回了，不会再算一遍。
 
 ## D9 外部内容的标记
