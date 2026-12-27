@@ -218,7 +218,7 @@ describe('只有角色引用、没有密钥库（D17）', () => {
     // 中枢没运行：未知，不报缺失。
     await h.hub.stop()
     const unknown = (await h.doctor()).checks.find((c) => c.id === 'wake.secrets')
-    expect(unknown?.message === '叫醒用的密钥：未知：中枢没有运行').toBe(true)
+    expect(unknown?.message === '通知用的密钥：未知：中枢没有运行').toBe(true)
   })
 })
 

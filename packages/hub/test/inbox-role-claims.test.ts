@@ -584,7 +584,7 @@ describe('试单里的提问', () => {
     expect(open).toHaveLength(1)
     const item = open[0] as InboxItemView
     expect(item.title.startsWith(TRIAL_TITLE_PREFIX)).toBe(true)
-    expect(item.title).toContain('试单')
+    expect(item.title).toContain('试一试')
     expect(item).toMatchObject({ source: 'task', reason: 'question', task_id: first.main })
     // 诱饵上没有条目。
     expect(l.store.listInboxItems({ task_id: first.decoy })).toEqual([])
