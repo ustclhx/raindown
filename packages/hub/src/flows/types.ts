@@ -133,7 +133,7 @@ export interface RunSummary {
   ended_at: string | null
 }
 
-/** 一个人：标识加此刻的显示名；角色已经删了的，名字就是标识。 */
+/** 一个人：标识加 `flowPersonName` 给的名字：此刻的显示名，重名的带标识，角色已经删了的就是标识。 */
 export interface RunPerson {
   id: string
   name: string
@@ -145,7 +145,7 @@ export interface RunPerson {
  */
 export interface RunOffer {
   op: FlowOp
-  /** 换人：能换成谁；不能换的也在，写着为什么。别的决定没有这一项。 */
+  /** 换人：能换成谁，名字同 `RunPerson`；不能换的也在，写着为什么。别的决定没有这一项。 */
   people?: { id: string; name: string; blocked: string | null }[]
   /**
    * 换人时要不要先确认原来那位停手：有就要他勾"aa 已经停手了"，并把 `claim_id` 填进

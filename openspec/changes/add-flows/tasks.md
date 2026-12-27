@@ -57,20 +57,20 @@
 
 ## 2. 算法
 
-新建：`core/src/flows/{check,next,brief,deliverable}.ts`、`core/src/flows/templates/*.yaml`、对应测试；`core/src/flows/index.ts` 加导出；2.6 改 `hub/test/flow-fake.ts`。不碰别的文件。签名照 `core/src/flows/types.ts`。
+新建：`core/src/flows/{check,next,brief,deliverable,templates}.ts`、`core/src/flows/templates/*.yaml`、对应测试；`core/src/flows/index.ts` 加导出；2.6 改 `hub/test/flow-fake.ts`，`RunPerson.name` 改用 `flowPersonName`（`hub/src/flows/types.ts` 的注释、`hub/test/flow-contract.ts` 加一例）。不碰别的文件。签名照 `core/src/flows/types.ts`。
 
-- [ ] 2.1 `checkFlow` 按 D1 的表，每一行至少一例通过、一例不通过，一次列出全部问题，给使用者看的句子用 `flowPersonName` 写名字，2.2 的 `seatUnfit`（`assign`）、`decisionProblem` 同样；`shows` 的几条照 `core/test/fixtures/flow-check-cases.ts` 逐条过。
-- [ ] 2.2 `nextMoves` 按 D3、D4、D5、D11；停因先清后记，写下后再算一次是空的，清掉后再出现会再记一次；带外部标记的任务（提问时带来、还没交的也算）换人、换候补都不给读不了的人；选好的人在还有别的停因时只记下，上游重做后仍算数，各一例；D3 那张表每一格一例，"一步什么时候开始"的次序每一条一例。生成缺席原因时先按编码后的字节数缩短，再入账：谁缺席和原因要点一定留下，不切断一个字；用例含四字节的字正好卡在边界上。
-- [ ] 2.3 `gives` 生成约定；说明里那一段的装法，先缩摘要。
-- [ ] 2.4 随机测试：两个模板和随机生成的、能过核对的定义；随机发生领取、交、失败、提问、回答、到期、换人、不要、退回、用旧领取再交、旧页面点击、角色变得不合适、时限到、延长、重启重放。每一步查：
+- [x] 2.1 `checkFlow` 按 D1 的表，每一行至少一例通过、一例不通过，一次列出全部问题，给使用者看的句子用 `flowPersonName` 写名字，2.2 的 `seatUnfit`（`assign`）、`decisionProblem` 同样；`shows` 的几条照 `core/test/fixtures/flow-check-cases.ts` 逐条过。
+- [x] 2.2 `nextMoves` 按 D3、D4、D5、D11；停因先清后记，写下后再算一次是空的，清掉后再出现会再记一次；带外部标记的任务（提问时带来、还没交的也算）换人、换候补都不给读不了的人；选好的人在还有别的停因时只记下，上游重做后仍算数，各一例；D3 那张表每一格一例，"一步什么时候开始"的次序每一条一例。生成缺席原因时先按编码后的字节数缩短，再入账：谁缺席和原因要点一定留下，不切断一个字；用例含四字节的字正好卡在边界上。
+- [x] 2.3 `gives` 生成约定；说明里那一段的装法，先缩摘要。
+- [x] 2.4 随机测试：两个模板和随机生成的、能过核对的定义；随机发生领取、交、失败、提问、回答、到期、换人、不要、退回、用旧领取再交、旧页面点击、角色变得不合适、时限到、延长、重启重放。每一步查：
   - 同一位置最多一张没结束的，没有孤立的；
   - 每一份还算数的结果和在做的任务，用的都是上游此刻的那几份；没走完就不会结束；
   - 每个停因都有"停"以外能解除它的动作；没有既没 bot 可做、又没有使用者能点的状态；
   - 从随机抽到的状态起，bot 和使用者都配合，一定走得完；
   - 独立的几份没有一个人经手过两份；作废的领取、旧页面写不进去；
   - 从头重放和一路累加的结果相同，重启后不会多推进一次。
-- [ ] 2.5 两个模板过核对；D1 的五条限制各有一例被拒。
-- [ ] 2.6 `hub/test/flow-fake.ts` 换用真的 `checkFlow`、`seatUnfit`、`decisionProblem`，删掉里面代替它们的几段；`hub/test/flow-contract.ts` 照旧全过。
+- [x] 2.5 两个模板过核对；D1 的五条限制各有一例被拒。
+- [x] 2.6 `hub/test/flow-fake.ts` 换用真的 `checkFlow`、`seatUnfit`、`decisionProblem`，删掉里面代替它们的几段；`hub/test/flow-contract.ts` 照旧全过。
 
 验：随机测试在云端跑至少 2000 组，固定种子，拆开并行；另跑一遍故意去掉界线规则的，必须报错，证明检查有用。
 

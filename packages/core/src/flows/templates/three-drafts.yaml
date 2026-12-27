@@ -1,0 +1,38 @@
+# 模板：位置上的人由使用者选。改这里不影响已经加进项目的。
+id: three-drafts
+name: 多方独立出方案
+use_when: 大方案，要比较几种思路
+note: >-
+  独立的几份互相看不到，Raindown 只管得到经过它的内容。同一台电脑上的文件、平台自己的共享记忆、
+  同一个会话里前面做过的事，它都拦不住。每一份最好各开一个新会话来写。用的是什么模型以你填的为准，Raindown 核实不了。
+places:
+  writer: { label: 各写一份, need: 3 }
+  lead: { label: 合成一稿, need: 1 }
+  reviewer: { label: 复核, need: 1 }
+definition:
+  places:
+    writer: { who: [], different_models: true }
+    lead: { who: [] }
+    reviewer: { who: [] }
+  limits: { hours: 24, parallel: 4 }
+  steps:
+    - id: draft
+      by: writer
+      goal: 独立写一份方案，没把握的地方写进 unsure
+      separate: true
+      gives: { plan: doc, unsure: line }
+    - id: merge
+      by: lead
+      after: [draft]
+      at_least: 2
+      goal: 把几份方案合成一稿，写明取了谁的、舍了什么、为什么
+      gives: { plan: doc, choices: list }
+    - id: review
+      by: reviewer
+      after: [merge]
+      goal: 复核这一稿，有必须改的选 fix 并逐条写进 must，没有就选 ok
+      not_by: [merge]
+      other_model: [merge]
+      gives: { verdict: [ok, fix], must?: list }
+      back: { when: { verdict: fix }, max: 2 }
+    - { id: read, by: owner, after: [review], shows: merge.plan }
