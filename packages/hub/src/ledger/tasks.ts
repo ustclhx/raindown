@@ -524,7 +524,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     const failureSeq = () =>
       ledger.taskEvents(task.id).findLast((e) => e.type === 'task.failed')?.seq
     const seenFailure = failureSeq()
-    const loaded =
+    const early =
       caller.kind === 'user' && assignee !== null && o.principals
         ? await o.principals(assignee)
         : null
@@ -532,6 +532,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const current = snap.task
       if (!current) return notFound(task.id)
       if (current.status !== 'failed') return notFailed(current)
+      // 读完到这里文件还可能变：写之前再同步读一次（add-task-sharing-rules D8）。
+      const role = !early?.ok ? null : o.principalNow ? o.principalNow(early.data.id) : early.data
       if (failureSeq() !== seenFailure) {
         return fail(
           'failure',
@@ -570,12 +572,12 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
       // 重试的原指派也按领取规则检查（add-observations-and-triage D11）：原指派的角色领不了这张任务时
       // 当场拒绝，说明怎么改派。角色已不在或不能进项目时照旧重试（不改指派，任务页提示改派）。
-      if (loaded?.ok) {
-        const code = checkAssignee(permitRoleOf(loaded.data), permitTaskFrom(ledger, current))
+      if (role !== null) {
+        const code = checkAssignee(permitRoleOf(role), permitTaskFrom(ledger, current))
         if (code !== null && code !== 'role_not_authorized') {
-          return assigneeFailure(code, loaded.data.id)
+          return assigneeFailure(code, role.id)
         }
-        const refusal = o.hooks?.refuse(current, loaded.data, 'assign') ?? null
+        const refusal = o.hooks?.refuse(current, role, 'assign') ?? null
         if (refusal !== null) {
           return fail(PROTOCOL_ERRORS[refusal.code].kind, refusal.code, refusal.message)
         }
@@ -587,7 +589,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           assignee,
           trial_part: task.contract.trial?.part ?? null,
         },
-        loaded?.ok ? loaded.data : null,
+        role,
       )
       tx.append(
         [

@@ -55,6 +55,7 @@ import {
   type LedgerEvent,
   loadDeliverable,
   loadPrincipal,
+  loadPrincipalSync,
   localDate,
   matchPolicyRules,
   normalizeSheet,
@@ -116,7 +117,12 @@ import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
 import { isReservedIdempotencyKey, taskKeyPrefix } from '../ledger/task-rules.ts'
 import { generateTaskId, type WorkspaceCheck } from '../ledger/tasks.ts'
-import { callerActor, credentialSnapshot, exitReaderOf } from '../principals/caller.ts'
+import {
+  callerActor,
+  credentialSnapshot,
+  exitReaderOf,
+  sameReadScope,
+} from '../principals/caller.ts'
 import type { BoundTokenLookup } from '../server/tokens.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
@@ -275,9 +281,9 @@ export interface DeliveryService {
   remaining(caller: Caller): number
   /**
    * 领取写成之后、返回之前再问一次：按此刻的身份还能不能拿这张任务。不能就给出原因，
-   * 说明里没有任务和领取编号。
+   * 说明里没有任务和领取编号。能就给出此刻的身份，返回里的说明和数量都按它。
    */
-  mayKeep(caller: Caller, id: string, claimId?: string): Result<null>
+  mayKeep(caller: Caller, id: string, claimId?: string): Result<Caller>
   /** `confirm`：读完结果单写到的知识条目、写入之前，再核一次交的人权限没变；不通过就不收。 */
   report(
     id: string,
@@ -326,6 +332,11 @@ export type PlatformSignOffOutcome =
 
 /** 回执里告诉 bot 怎么问（D3）。 */
 const ASK_OWNER_HOW = '在你的平台上照原文单独问主人'
+
+/** 交结果期间能读的范围变了。 */
+export const REPORT_SCOPE_CHANGED = '交结果期间角色权限变了，请重新提交'
+/** 交的时候读不出角色文件：什么都没写，重交不会算成两次。 */
+const RESEND_LATER = '这次没有收下，任务没有动；角色配置好之后，用同一个重发号原样重交'
 
 /** 领取编号：`c-` + 16 位十六进制。 */
 export const generateClaimId = () => `c-${randomBytes(8).toString('hex')}`
@@ -720,6 +731,36 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const knowledge = o.knowledge ?? knowledgeSnapshots(raindownPaths(o.home).brain)
   const rejections = o.rejections ?? createRejectionLog()
   const { hooks } = o
+  /**
+   * 等待都结束之后、写之前再读一次角色文件（add-task-sharing-rules D8）：异步读完到交回结果之间文件还可能变。
+   * 指派、转给的目标用它；没去读过的（null）不读。
+   */
+  const reread = (loaded: Result<Principal> | null, id: string | null | undefined) =>
+    loaded === null || id == null ? null : loadPrincipalSync(o.home, id)
+  /**
+   * 角色自己来做事，同步段里先认一次它此刻的样子：凭据仍有效，文件读得出，类别和能不能读外部内容没变
+   * （与认证同一套条件）。之后的可见、能力、登记的模型都按返回的这一份判。`otherwise` 说这次没做成什么、怎么办。
+   */
+  const callerNow = <C extends Caller>(caller: C, otherwise: string): Result<C> => {
+    if (caller.kind !== 'role') return ok(caller)
+    const { principal, credential } = caller
+    if (o.credentials && o.credentials.active(credential.id)?.role?.id !== principal.id) {
+      return fail('failure', 'unauthorized', '未授权')
+    }
+    const read = loadPrincipalSync(o.home, principal.id)
+    if (
+      !read.ok ||
+      read.data.kind !== principal.kind ||
+      read.data.reads_external !== principal.reads_external
+    ) {
+      return fail(
+        'failure',
+        'role_unavailable',
+        `这个角色已被删除或配置有误，请使用者在角色页检查。${otherwise}`,
+      )
+    }
+    return ok({ ...caller, principal: read.data })
+  }
   const invalidArguments = (
     what: string,
     issues: readonly Issue[],
@@ -1168,8 +1209,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     caller: Caller,
   ): Promise<Result<DecideTaskData>> {
     const roleId = parseRoleActor(seen.submitted_by)
-    const loaded = roleId === null ? null : await principals(roleId)
+    const early = roleId === null ? null : await principals(roleId)
     return ledger.withTaskSnapshot<DecideTaskData>(id, (snap, tx) => {
+      const loaded = reread(early, roleId)
       const task = snap.task
       if (!task) return notFound(id)
       const target = reopenTarget(task, input.submission_id)
@@ -1294,12 +1336,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           { field, role: roleId },
         )
       : null
-  async function targetRole(
+  function targetRole(
     roleId: string,
     workspace: string,
     owner: boolean,
-  ): Promise<Result<Principal>> {
-    const loaded = await principals(roleId)
+    loaded: Result<Principal>,
+  ): Result<Principal> {
     const broken = owner ? brokenRole(roleId, 'role', loaded) : null
     if (broken) return broken
     if (!loaded.ok || !loaded.data.workspaces.includes(workspace)) {
@@ -1424,7 +1466,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     ): Result<DeliveryReportData>
   } = {
     async createTask(body, opts) {
-      const { caller } = opts
+      let { caller } = opts
       const parsed = createDeliveryTaskRequest.safeParse(body)
       if (!parsed.success) {
         return invalidArguments(
@@ -1527,13 +1569,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         const current = await opts.recheck()
         if (!current.ok) return current
       }
-      // 取快照后再读指派目标：读到的就是写入前的角色文件，叫醒计划也按它算（add-bot-access D8）。
+      // 取快照后再读指派目标；之后都是同步代码，读完再同步读一次，叫醒计划也按它算（add-bot-access D8）。
       let assigned: Principal | null = null
       if (contract.assignee !== undefined) {
-        const target = await targetRole(
+        const early = await principals(contract.assignee)
+        const target = targetRole(
           contract.assignee,
           contract.workspace,
           caller.kind === 'user',
+          early.ok ? loadPrincipalSync(o.home, contract.assignee) : early,
         )
         if (!target.ok) return target
         assigned = target.data
@@ -1557,7 +1601,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (!current?.role || current.role.id !== caller.principal.id) {
           return fail('failure', 'unauthorized', '未授权')
         }
-        const scope = roleCreateScope(caller, contract)
+        const fresh = callerNow(caller, '任务没有建')
+        if (!fresh.ok) return fresh
+        caller = fresh.data
+        const scope = roleCreateScope(fresh.data, contract)
         if (!scope.ok) return scope
       }
       const late = dedupe()
@@ -1820,7 +1867,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         return claimInactive(claimId, ended?.end_reason ?? null)
       }
       const permitted = permitCheck(caller, permitTaskOf(found.data))
-      return permitted.ok ? callerHookCheck(found.data, caller, 'claim') : permitted
+      if (!permitted.ok) return permitted
+      const allowed = callerHookCheck(found.data, caller, 'claim')
+      return allowed.ok ? ok(caller) : allowed
     },
 
     report(id, body, opts) {
@@ -2231,10 +2280,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 等它来取的时长要读持有角色的文件：先异步读，读完按最新状态再核一遍，核对和写入之间不等待。
       const holderOf = () => parseRoleActor(ledger.activeClaim(id)?.claimant ?? '')
       const roleId = isTrial(seen.data.task) ? null : holderOf()
-      const holder = roleId === null ? null : await principals(roleId)
+      const early = roleId === null ? null : await principals(roleId)
       const checked = decision(id, body, opts, returnTaskRequest, '退回结果单')
       if (!checked.ok) return checked
       const { task, pending, input } = checked.data
+      const holder = reread(early, roleId)
       const awaiting = holder?.ok && holderOf() === roleId ? awaitPickupOf(holder.data) : null
       const written = ledger.append(
         {
@@ -2336,7 +2386,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const input = parsed.data
       // 目标角色现读（异步）；之后到写入都是同步代码，按最新任务、领取与结果单裁决。
       // 读不到目标的结论留到所见编号核对之后再返回：旧页面先得到"请刷新"。
-      const loadedTarget =
+      const earlyTarget =
         input.mode === 'reassign' && input.to !== undefined ? await principals(input.to) : null
       // 放回待领的叫醒计划（add-bot-access D8"先读后写"）：读文件前记下这张任务最近一次状态事件的序号，
       // 再异步读原合同指派的角色文件（合同不变，指派可以先读），读完在同一个写事务里按最新任务、领取与
@@ -2347,12 +2397,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const stateSeq = () =>
         ledger.taskEvents(id).findLast((e) => RELEASE_STATE_EVENTS.has(e.type))?.seq
       const seenState = input.mode === 'release' ? stateSeq() : undefined
-      const loadedOriginal =
+      const earlyOriginal =
         originalAssignee !== null && opts.caller.kind === 'user'
           ? await principals(originalAssignee)
           : null
       return ledger.withTaskSnapshot<HandoffTaskData>(id, (snap, tx) => {
         const at = snap.now
+        const loadedTarget = reread(earlyTarget, input.to)
+        const loadedOriginal = reread(earlyOriginal, originalAssignee)
         const task = snap.task
         if (!task) return notFound(id)
         const managed = runPageOnly(task)
@@ -2498,10 +2550,19 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const hide = <T>(r: Result<T>) => hiddenFailure(r, registeredSecrets)
   return {
     createTask: async (body, opts) => hide(await service.createTask(body, opts)),
-    claimTask: (id, body, opts) => hide(service.claimTask(id, body, opts)),
-    claimNext: (body, opts) => hide(service.claimNext(body, opts)),
+    claimTask(id, body, opts) {
+      const caller = callerNow(opts.caller, '没有领到任务')
+      return caller.ok ? hide(service.claimTask(id, body, { caller: caller.data })) : caller
+    },
+    claimNext(body, opts) {
+      const caller = callerNow(opts.caller, '没有领到任务')
+      return caller.ok ? hide(service.claimNext(body, { caller: caller.data })) : caller
+    },
     remaining: (caller) => service.remaining(caller),
-    mayKeep: (caller, id, claimId) => hide(service.mayKeep(caller, id, claimId)),
+    mayKeep(caller, id, claimId) {
+      const now = callerNow(caller, '你不能再处理这张任务，请停手')
+      return now.ok ? hide(service.mayKeep(now.data, id, claimId)) : now
+    },
     async report(id, body, opts) {
       // 结果单写到的知识条目，交的人此刻看得到哪几条：先读完再进同步段，核对和写入之间没有等待。
       const parsed = knowledgeReport.safeParse((body as { knowledge?: unknown } | null)?.knowledge)
@@ -2513,12 +2574,26 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ]
       const entries = await readableEntryIds(o.home, ids, kbReaderOf(opts.caller))
       const settle = await settleOf(id, body, opts.caller)
-      let { caller } = opts
       if ((ids.length > 0 || settle !== undefined) && opts.confirm) {
         const same = await opts.confirm()
-        if (!same.ok) return same
-        // 之后的判定和回执里的数量都按刚确认的身份。
-        if (caller.kind === 'role') caller = { ...caller, principal: same.data }
+        if (!same.ok) {
+          // 读不出角色文件的，说法与下面同步段里的一样：写明可以原样重交。
+          const now = callerNow(opts.caller, RESEND_LATER)
+          return now.ok ? same : now
+        }
+      }
+      // 从这里到写入没有等待。之后的判定、结算和回执里的数量都按此刻的身份。
+      const fresh = callerNow(opts.caller, RESEND_LATER)
+      if (!fresh.ok) return fresh
+      const caller = fresh.data
+      // 条目是按之前的权限读的，权限变了就不能拿来核对。
+      if (
+        ids.length > 0 &&
+        caller.kind === 'role' &&
+        opts.caller.kind === 'role' &&
+        !sameReadScope(caller.principal, opts.caller.principal)
+      ) {
+        return fail('failure', 'role_unavailable', REPORT_SCOPE_CHANGED)
       }
       return hide(service.report(id, body, { caller, entries, settle: settle ?? null }))
     },

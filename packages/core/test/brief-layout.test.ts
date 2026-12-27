@@ -39,6 +39,7 @@ import {
   BRIEF_GOAL_RESERVE_BYTES,
   BRIEF_PINNED_ITEM_SQUEEZED_BYTES,
   type BriefLayoutOptions,
+  briefExtraLeft,
   layoutTaskBrief,
   markedGaps,
 } from '../src/principals/brief-layout.ts'
@@ -1385,5 +1386,72 @@ describe('对话和工作流另加的一段（add-task-sharing-rules D8）', () 
       // 截断不切开四字节的字。
       expect(/^𠮷*…?$/u.test(full.goal)).toBe(true)
     }
+  })
+})
+
+describe('写进任务之前试排（briefExtraLeft）', () => {
+  const LONG_ROLE = `r${'o'.repeat(23)}`
+  const WIDE_WS = `ws/${'w'.repeat(60)}`
+  const fixed = (goal: string, workspace: string, full: boolean) => ({
+    id: TASK,
+    workspace,
+    contract: { goal },
+    readonly: false,
+    knowledge: full ? { norms: fullNorms(0), skills: longSkills() } : {},
+  })
+  const EMPTY = { notes: [''] }
+  /** 编码后恰好占 `size` 字节的文字：先用给定的字填，零头补单字节。 */
+  const textOf = (unit: string, size: number) => {
+    const wide = Math.floor(size / Buffer.byteLength(unit))
+    return unit.repeat(wide) + 'x'.repeat(size - wide * Buffer.byteLength(unit))
+  }
+
+  /** 之后真的都发生了：四条置顶都在且都要截，有人领着，有经验、观察和外部数据。 */
+  function happened(goal: string, workspace: string, full: boolean, role: string) {
+    const me = { ...principal(role, true), workspaces: [workspace] }
+    const l = new Ledger(TASK, workspace)
+    l.created({ workspace, goal })
+    l.claimed(role, 1)
+    l.question(role, `第一问${'问'.repeat(400)}`)
+    l.reply(1, `回答${'答'.repeat(400)}`)
+    l.submitted(role, 1, 1, '交了')
+    l.returned(1, `退回${'退'.repeat(400)}`)
+    l.handoff(role, 1, 2, `留言${'留'.repeat(400)}`)
+    l.question(role, `第二问${'问'.repeat(400)}`)
+    const { knowledge } = fixed(goal, workspace, full)
+    const task = makeTask({ goal, workspace, claim: { claimant: `role:${role}`, claim: 2 } })
+    return (text: string) =>
+      layoutTaskBrief(task, l.events, me, {
+        knowledge: { ...knowledge, experience: pack([1, 2, 3].map((n) => experience(n))) },
+        observation: observationInput(10),
+        extra: () => ({ notes: [text] }),
+      })
+  }
+
+  const cases = [true, false].flatMap((full) =>
+    [LONG_GOAL, '短目标'].flatMap((goal) =>
+      [WS, WIDE_WS].map(
+        (ws) => [full ? '规范和技能占满' : '没有规范和技能', goal, ws, full] as const,
+      ),
+    ),
+  )
+  test.each(cases)('%s：正好放得下的，四条置顶都出现之后真的排得出来', (_, goal, ws, full) => {
+    const left = briefExtraLeft(fixed(goal, ws, full), EMPTY)
+    expect(left).toBeGreaterThan(0)
+    for (const unit of ['x', '字', '𠮷']) {
+      const text = textOf(unit, left)
+      expect(briefExtraLeft(fixed(goal, ws, full), { notes: [text] })).toBe(0)
+      expect(briefExtraLeft(fixed(goal, ws, full), { notes: [`${text}x`] })).toBe(-1)
+      for (const role of ['alpha', LONG_ROLE]) {
+        const r = happened(goal, ws, full, role)(text)
+        expect(r.ok).toBe(true)
+        if (!r.ok) continue
+        expect(Object.keys(r.data.pinned)).toHaveLength(4)
+        expect((r.data.notes as string[])[0] === text).toBe(true)
+        expect(bytes(r.data) <= BRIEF_MAX_BYTES).toBe(true)
+      }
+    }
+    // 多留的只有计数位数、数据一节的外壳和几行写法的差别：再多两百字节一定排不出来，没有多拦。
+    expect(happened(goal, ws, full, LONG_ROLE)('x'.repeat(left + 200)).ok).toBe(false)
   })
 })

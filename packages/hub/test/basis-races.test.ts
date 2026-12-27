@@ -5,6 +5,7 @@ import { loadPrincipal, ok, type TaskBasis } from '@raindown/core'
 import { type DeliveryHooks, joinDeliveryHooks } from '../src/delivery/hooks.ts'
 import type { EventInput } from '../src/index.ts'
 import { taskKeyPrefix } from '../src/ledger/task-rules.ts'
+import { createTaskService, principalNowFrom } from '../src/ledger/tasks.ts'
 import { chatBasis, flowBasis, flowDraft, taskFrom } from './basis-fixtures.ts'
 import { deliveryEnv, type Env, OTHER_WS, ROLES, WS } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
@@ -361,5 +362,237 @@ describe('等待之后再核一遍', () => {
       expect(t.e.store.getTask(id)).toBeNull()
       build = null
     }
+  })
+})
+
+describe('最后一次等待之后，写之前再同步读一次角色文件', () => {
+  /** 文件已经读完、结果还没交回来的那一刻改掉：之后没有别的等待，只有写之前的同步读看得到。 */
+  const moved = { ...ROLES.bot2.file, workspaces: [OTHER_WS] }
+  const broken = { ...ROLES.bot2.file, claim_minutes: -1 }
+
+  const settles: [string, Partial<DeliveryHooks>['prepareSettle']][] = [
+    ['备料返回空值', async () => null],
+    ['备料返回函数', async () => () => ok([])],
+  ]
+  const bodies: [string, typeof ready | typeof failed][] = [
+    ['交结果', ready],
+    ['报失败', failed],
+  ]
+  const four = settles.flatMap(([a, settle]) =>
+    bodies.map(([b, body]) => [`${b}，${a}`, settle, body] as const),
+  )
+
+  test.each(four)(
+    '%s：这时撤掉项目或写坏角色文件都不收，账本不动，恢复后原样重交成功',
+    async (_, settle, body) => {
+      const at = atRead('bot2')
+      const t = await setup(
+        { prepareSettle: settle as DeliveryHooks['prepareSettle'] },
+        { afterPrincipalRead: at.afterPrincipalRead },
+      )
+      for (const [file, status, code] of [
+        [moved, 404, 'not_found'],
+        [broken, 403, 'role_unavailable'],
+      ] as const) {
+        const id = t.put(flowOf())
+        const claim = await t.claimed(BOT2, id)
+        const seq = t.e.store.seq()
+        // 上报读三次：认证、读完请求体、备料之后。
+        at.during(() => writePrincipal(t.e.home, 'bot2', file), 3)
+        const r = await t.report(BOT2, id, body(claim))
+        expect(at.done()).toBe(true)
+        expect([r.body.error?.code, t.e.store.seq()]).toEqual([code, seq])
+        expect(r.status).toBe(status)
+        if (code === 'role_unavailable') expect(r.body.error.message).toContain('原样重交')
+        writePrincipal(t.e.home, 'bot2', ROLES.bot2.file)
+        expect((await t.report(BOT2, id, body(claim))).status).toBe(200)
+      }
+    },
+  )
+
+  test('备料期间文件就写坏了：同样写明可以原样重交', async () => {
+    let change = () => {}
+    const t = await setup({
+      prepareSettle: async () => {
+        change()
+        return null
+      },
+    })
+    const id = t.put(flowOf())
+    const claim = await t.claimed(BOT2, id)
+    const seq = t.e.store.seq()
+    change = () => writePrincipal(t.e.home, 'bot2', broken)
+    const r = await t.report(BOT2, id, ready(claim))
+    expect([r.body.error?.code, t.e.store.seq()]).toEqual(['role_unavailable', seq])
+    expect(r.body.error.message).toContain('原样重交')
+  })
+
+  test.each(bodies)('%s：没有来源的普通任务走同一处', async (_, body) => {
+    const at = atRead('bot2')
+    const t = await setup({}, { afterPrincipalRead: at.afterPrincipalRead })
+    for (const [file, code] of [
+      [moved, 'not_found'],
+      [broken, 'role_unavailable'],
+    ] as const) {
+      const id = t.put(undefined)
+      const claim = await t.claimed(BOT2, id)
+      const seq = t.e.store.seq()
+      at.during(() => writePrincipal(t.e.home, 'bot2', file), 3)
+      let r = await t.report(BOT2, id, body(claim))
+      if (!at.done()) throw new Error('没有读到第三次')
+      expect([r.body.error?.code, t.e.store.seq()]).toEqual([code, seq])
+      writePrincipal(t.e.home, 'bot2', ROLES.bot2.file)
+      r = await t.report(BOT2, id, body(claim))
+      expect(r.status).toBe(200)
+    }
+  })
+
+  test('能力、登记的内容变了：都按新读到的判，不收，账本不动', async () => {
+    const at = atRead('bot2')
+    // 工作流那一路在这里核登记的模型；现在的角色文件还没有这一项，用领取时长代替。
+    const t = await setup(
+      {
+        prepareSettle: async () => null,
+        refuse: (_task, role, act) =>
+          act === 'report' && role.claim_minutes === 45
+            ? { code: 'role_not_authorized', message: '登记的内容和开跑时不一样' }
+            : null,
+      },
+      { afterPrincipalRead: at.afterPrincipalRead },
+    )
+    for (const [change, code] of [
+      [{ can: ['task_create'] }, 'readonly_task'],
+      [{ claim_minutes: 45 }, 'role_not_authorized'],
+    ] as const) {
+      for (const body of [ready, failed]) {
+        const id = t.put(flowOf())
+        const claim = await t.claimed(BOT2, id)
+        const seq = t.e.store.seq()
+        at.during(() => writePrincipal(t.e.home, 'bot2', { ...ROLES.bot2.file, ...change }), 3)
+        const r = await t.report(BOT2, id, body(claim))
+        expect([at.done(), r.body.error?.code]).toEqual([true, code])
+        expect(t.e.store.seq()).toBe(seq)
+        writePrincipal(t.e.home, 'bot2', ROLES.bot2.file)
+      }
+    }
+  })
+
+  test('领取、领下一件：这时撤掉项目或写坏角色文件，不写领取', async () => {
+    const at = atRead('bot2')
+    const t = await setup({}, { afterPrincipalRead: at.afterPrincipalRead })
+    for (const file of [moved, broken]) {
+      for (const next of [false, true]) {
+        const id = t.put(undefined)
+        const seq = t.e.store.seq()
+        at.during(() => writePrincipal(t.e.home, 'bot2', file))
+        const path = next ? '/v1/tasks/claim-next' : `/v1/tasks/${id}/claim`
+        const r = await t.e.roleCall(BOT2, 'POST', path, {})
+        expect([at.done(), t.e.store.seq(), t.e.store.activeClaim(id)]).toEqual([true, seq, null])
+        expect(r.text).not.toContain('"claim_id"')
+        writePrincipal(t.e.home, 'bot2', ROLES.bot2.file)
+      }
+    }
+  })
+
+  test('领到之后、返回说明之前撤掉项目：不给说明', async () => {
+    const at = atRead('bot2')
+    const t = await setup(noted, { afterPrincipalRead: at.afterPrincipalRead })
+    const id = t.put(chatBasis)
+    at.during(() => writePrincipal(t.e.home, 'bot2', moved), 3)
+    const r = await t.e.roleCall(BOT2, 'POST', `/v1/tasks/${id}/claim`, {})
+    expect([at.done(), r.body.ok, r.body.error?.code]).toEqual([true, false, 'role_unavailable'])
+    expect(r.text).not.toContain(MARK)
+  })
+
+  /** 交付服务自己读的角色文件（转给、退回、指派的目标）：读完、交回之前改掉。 */
+  const lateRead = () => {
+    let swap: (() => void) | null = null
+    let home = ''
+    return {
+      at: (dir: string, fn: () => void) => {
+        home = dir
+        swap = fn
+      },
+      service: {
+        principals: async (id: string) => {
+          const loaded = await loadPrincipal(home, id)
+          swap?.()
+          swap = null
+          return loaded
+        },
+      },
+    }
+  }
+
+  test('转给：读完目标之后它没了这个项目或文件写坏，不转', async () => {
+    const late = lateRead()
+    const t = await setup({}, { service: late.service })
+    for (const file of [moved, broken]) {
+      const id = t.put(undefined, 'helper')
+      const seq = t.e.store.seq()
+      late.at(t.e.home, () => writePrincipal(t.e.home, 'bot2', file))
+      const r = await t.e.post(`/v1/tasks/${id}/handoff`, {
+        mode: 'reassign',
+        to: 'bot2',
+        seen_claim_id: null,
+      })
+      expect([r.body.error?.code, t.e.store.seq()]).toEqual(['role_not_authorized', seq])
+      writePrincipal(t.e.home, 'bot2', ROLES.bot2.file)
+    }
+  })
+
+  test('退回自动完成的：读完交结果的角色之后它没了这个项目，不再指回给它', async () => {
+    const late = lateRead()
+    const t = await setup({}, { service: late.service })
+    const id = t.put(undefined)
+    const claim = await t.claimed(BOT2, id)
+    const done = await t.report(BOT2, id, ready(claim))
+    expect(t.e.store.getTask(id)?.status).toBe('done')
+    late.at(t.e.home, () => writePrincipal(t.e.home, 'bot2', moved))
+    const r = await t.e.post(`/v1/tasks/${id}/return`, {
+      submission_id: done.body.data.submission.submission_id,
+      reason: '标题太长',
+    })
+    expect([r.status, r.body.data?.unassigned]).toEqual([200, 'role_gone'])
+  })
+
+  test('重试：读完原来指派的角色之后它变得接不了了，不重试', async () => {
+    const hooks: DeliveryHooks = {
+      ...joinDeliveryHooks(),
+      refuse: (_task, role, act) =>
+        act === 'assign' && role.claim_minutes === 45
+          ? { code: 'role_not_authorized', message: '它现在接不了' }
+          : null,
+    }
+    const late = lateRead()
+    const t = await setup()
+    const tasks = createTaskService({
+      ledger: t.e.store,
+      hooks,
+      ...late.service,
+      principalNow: principalNowFrom(t.e.home),
+    })
+    const id = t.put(undefined)
+    expect((await t.report(BOT2, id, failed(await t.claimed(BOT2, id)))).status).toBe(200)
+    const seq = t.e.store.seq()
+    late.at(t.e.home, () =>
+      writePrincipal(t.e.home, 'bot2', { ...ROLES.bot2.file, claim_minutes: 45 }),
+    )
+    const r = await tasks.retryTask(id, { actor: 'user', caller: { kind: 'user' } })
+    expect([r.ok ? null : r.error.code, t.e.store.seq()]).toEqual(['role_not_authorized', seq])
+  })
+
+  test('建任务：读完指派的角色之后它没了这个项目，不建', async () => {
+    const late = lateRead()
+    const t = await setup({}, { service: late.service })
+    const seq = t.e.store.seq()
+    late.at(t.e.home, () => writePrincipal(t.e.home, 'bot2', moved))
+    const r = await t.e.post('/v1/delivery-tasks', {
+      goal: '写一段介绍',
+      workspace: WS,
+      deliverable: t.deliverable.name,
+      assignee: 'bot2',
+    })
+    expect([r.body.error?.code, t.e.store.seq()]).toEqual(['role_not_authorized', seq])
   })
 })

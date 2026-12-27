@@ -135,9 +135,9 @@ export function createDeliveryRoutes(
     // 直接返回那个错误，不带任务、领取编号和数量。之后到返回没有等待。
     const fresh = await currentCaller(c)
     if (!fresh.ok) return respond(c, fresh, roleClaimData)
-    const now = fresh.data
-    const kept = delivery.mayKeep(now, task.id, shownTo)
+    const kept = delivery.mayKeep(fresh.data, task.id, shownTo)
     if (!kept.ok) return respond(c, kept, roleClaimData)
+    const now = kept.data
     // 任务还归它，只是读的范围变了：按旧权限取到的说明不给出。
     if (now.kind !== 'role' || !sameReadScope(now.principal, caller.principal)) {
       brief = fail('failure', 'role_unavailable', '读取期间角色权限变了，请重新读取')

@@ -443,15 +443,21 @@ describe('建任务的键按身份隔离（D9）', () => {
     const key = `role:${longRole}:${raw}`
     expect(key.length).toBe(230)
     writes(store, [created('t_k', key)], [longActor])
-    const again = store.append(created('t_k2', key), { actor: longActor })
-    expect(codeOf(again)).toBe('idempotency_conflict')
-    expect(!again.ok && again.error.details).toEqual({ field: 'idempotency_key' })
+    /** 撞的就是原来那张（只在内部查得到），对外的错误里不带它的编号。 */
+    const collides = (id: string) => {
+      const r = store.append(created(id, key), { actor: longActor })
+      expect(codeOf(r)).toBe('idempotency_conflict')
+      expect(!r.ok && r.error.details).toEqual({ field: 'idempotency_key' })
+      expect(JSON.stringify(r)).not.toContain('t_k')
+      expect(store.findTaskByIdempotencyKey(key)?.id).toBe('t_k')
+      expect(store.getTask(id)).toBeNull()
+    }
+    collides('t_n2')
     // 同一个原键，使用者本人和另一个角色各有自己的命名空间。
     writes(store, [created('t_u', raw)], ['user'])
     writes(store, [created('t_o', `role:${OTHER}:${raw}`)], [`role:${OTHER}`])
     must(store.rebuild())
-    const retry = store.append(created('t_k3', key), { actor: longActor })
-    expect(!retry.ok && retry.error.details).toEqual({ field: 'idempotency_key' })
+    collides('t_n3')
     expect(store.getTask('t_k')?.contract.idempotency_key).toBe(key)
     // 省略键不加前缀。
     writes(store, [created('t_none', undefined)], [longActor])
