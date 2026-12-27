@@ -40,7 +40,7 @@ export { CopyBlock } from './raindown/copy-block.tsx'
 export { type DiffRow, DiffView } from './raindown/diff-view.tsx'
 export { AlertDialog, Select } from './raindown/interactive.tsx'
 export { ItemRow, ItemRows } from './raindown/item-rows.tsx'
-export { LiveItem, LiveList, LiveMark, LiveNow, OnceKey } from './raindown/live.tsx'
+export { LiveItem, LiveList, LiveMark, LiveNow, OnceKey, VersionLink } from './raindown/live.tsx'
 export {
   EmptyState,
   KeyValue,

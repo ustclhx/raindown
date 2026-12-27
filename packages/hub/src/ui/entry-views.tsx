@@ -9,6 +9,7 @@ import {
   KeyValue,
   PageBody,
   PageHeader,
+  RadioGroup,
   Section,
   Select,
   sectionCrumb,
@@ -39,12 +40,22 @@ export interface EntryModel {
   leftover: string | null
   /** 能进这个项目的 bot。 */
   roles: EntryCandidate[]
+  /** 名单里已经不在这个项目的；不为空就要使用者重新看一遍名单。 */
+  gone: { id: string; name: string }[]
+  /** 这一页是照哪一版设置出的，保存和取消都带回去；变了就不照做。 */
+  version: string
+  /** 这次没有照做的原因；填的已经换成最新的设置。 */
+  problem: string | null
   deliverables: { name: string; title: string }[]
   /** 没保存成时填着的和原因。 */
   draft: EntryDraft | null
 }
+/** 全部在用的，或只派给选中的几个：一个都没选时，两种意思不一样，所以分开交。 */
+export type EntryScope = 'all' | 'some'
 export interface EntryDraft {
   role: string
+  /** 派给全部，还是只派给选中的；还没选是空的。 */
+  scope: EntryScope | ''
   send_to: string[]
   deliverable: string
   paused: boolean
@@ -59,10 +70,20 @@ const unfit = (r: EntryCandidate): string | null =>
       ? null
       : `还没有开${quotedCapability('task_create')}`
 
+/** 名单里有人离开了项目：写明是谁，请使用者看过名单再保存。 */
+const Gone: FC<{ gone: EntryModel['gone'] }> = ({ gone }) =>
+  gone.length === 0 ? null : (
+    <p className="wrap-anywhere text-waiting-text" data-gone>
+      名单里的 {gone.map((r) => r.name).join('、')}{' '}
+      已经不在这个项目里，不会再派给它。请重新选好再保存。
+    </p>
+  )
+
 const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
   const { setting, draft, roles, leftover } = model
   const v = draft ?? {
     role: setting?.role ?? '',
+    scope: setting?.can_send_to ? 'some' : 'all',
     send_to: setting?.can_send_to ?? [],
     deliverable: setting?.deliverable ?? 'general',
     paused: setting?.paused ?? false,
@@ -77,6 +98,7 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
       className="flex flex-col gap-4"
       data-form="entry"
     >
+      <input type="hidden" name="version" value={model.version} />
       <Field
         id="entry-role"
         label="谁当总入口"
@@ -97,17 +119,24 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
           })}
         />
       </Field>
-      <fieldset className="flex min-w-0 flex-col gap-2 touch:gap-0">
-        <legend className="mb-1.5 font-medium">能派给谁</legend>
-        <p className="text-note text-muted-foreground">
-          一个都不选，就是这个项目里在用的 bot 都能派。
-        </p>
+      <RadioGroup
+        name="scope"
+        legend="能派给谁"
+        defaultValue={v.scope}
+        options={[
+          { value: 'all', label: '这个项目里在用的 bot 都能派' },
+          { value: 'some', label: '只派给选中的', mark: 'some-bots' },
+        ]}
+      />
+      <Gone gone={model.gone} />
+      <fieldset className="flex min-w-0 flex-col gap-2 pl-6 without-some-bots:hidden touch:gap-0">
+        <legend className="sr-only">只派给哪几个</legend>
         {roles.map((r) => (
           <Checkbox
             key={r.id}
             name="send_to"
             value={r.id}
-            label={roleOptionLabel(r, roles)}
+            label={`${roleOptionLabel(r, roles)}${r.id === v.role ? '（总入口自己不用选）' : ''}`}
             defaultChecked={v.send_to.includes(r.id)}
           />
         ))}
@@ -144,9 +173,18 @@ const EntryForm: FC<{ model: EntryModel }> = ({ model }) => {
 export const EntrySection: FC<{ model: EntryModel }> = ({ model }) => {
   const { setting, roles, draft } = model
   const titles = deliverableLabels(model.deliverables)
-  const names = new Map(roles.map((r) => [r.id, roleOptionLabel(r, roles)]))
+  const { gone, problem } = model
+  const names = new Map([
+    ...gone.map((r) => [r.id, `${r.name}（已经不在这个项目里）`] as const),
+    ...roles.map((r) => [r.id, roleOptionLabel(r, roles)] as const),
+  ])
   return (
     <Section title="总入口" id="entry" data-section="entry">
+      {problem === null ? null : (
+        <div data-entry-changed>
+          <Alert variant="danger" title={problem} />
+        </div>
+      )}
       {setting === null ? (
         <p className="text-muted-foreground">
           还没有设。设了以后，你在对话里只管说，由它回答或派给合适的 bot。
@@ -166,7 +204,7 @@ export const EntrySection: FC<{ model: EntryModel }> = ({ model }) => {
                 value:
                   setting.can_send_to === null
                     ? '这个项目里在用的 bot'
-                    : setting.can_send_to.map((r) => names.get(r) ?? r).join('、'),
+                    : setting.can_send_to.map((r) => names.get(r) ?? r).join('、') || '一个都没有',
               },
               { label: '交付约定', value: titles.get(setting.deliverable) ?? setting.deliverable },
               {
@@ -177,7 +215,10 @@ export const EntrySection: FC<{ model: EntryModel }> = ({ model }) => {
           />
         </>
       )}
-      <Disclosure summary={setting === null ? '设一个' : '修改'} open={draft !== null}>
+      <Disclosure
+        summary={setting === null ? '设一个' : '修改'}
+        open={draft !== null || problem !== null || gone.length > 0}
+      >
         <div className="flex max-w-form flex-col gap-6">
           <EntryForm model={model} />
           {setting === null ? null : (
@@ -187,6 +228,7 @@ export const EntrySection: FC<{ model: EntryModel }> = ({ model }) => {
               description="以后要自己选发给谁。已经派出去的任务照常做。"
               confirm="取消总入口"
               action={`${projectHref(model.ref)}/entry/remove`}
+              fields={{ version: model.version }}
             />
           )}
         </div>

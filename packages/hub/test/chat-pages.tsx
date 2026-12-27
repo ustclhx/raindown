@@ -1,15 +1,18 @@
 import {
+  fail,
   type HandoffBasis,
+  type HandoffTaskRequest,
+  type ImportantThing,
   NO_REGISTERED_SECRETS,
   ok,
+  type ProtocolErrorCode,
   type Result,
   type TaskView,
-  taskAssignee,
 } from '@raindown/core'
 import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { ReactNode } from 'react'
-import type { ChatCard, ChatService } from '../src/chat/types.ts'
+import type { ChatCard, ChatService, ChatView } from '../src/chat/types.ts'
 import { SESSION_COOKIE, UI_SECURITY_HEADERS } from '../src/ui/app.tsx'
 import { ICON_SVG, uiAssets } from '../src/ui/assets.ts'
 import { type ChatPagesDeps, mountChatPages } from '../src/ui/chat-routes.tsx'
@@ -19,6 +22,7 @@ import { ProjectNames } from '../src/ui/project-names.ts'
 import { page } from '../src/ui/render.ts'
 import { withShell } from '../src/ui/shell.tsx'
 import { ProjectPage } from '../src/ui/source-views.tsx'
+import { holderOf } from '../src/ui/task-parts.tsx'
 import { TaskPage, type TaskPageModel } from '../src/ui/task-views.tsx'
 import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
 import { CHAT_FAKE, createChatFake } from './chat-fake.ts'
@@ -41,6 +45,12 @@ export async function chatWorld(o: { port?: number } = {}) {
   const patches = new Map<string, Patch>()
   /** 带外面来的内容的任务。 */
   const outside = new Set<string>()
+  /** 只看不改的任务。 */
+  const readonly = new Set<string>()
+  /** 任务服务下一次按这个码拒绝。 */
+  const reject = { next: null as ProtocolErrorCode | null }
+  /** 中枢设置里的。 */
+  const setup = { backup_keep: 14 }
   /** 交给任务服务的每一次，假实现里没有对应动作的只记下来。 */
   const calls: { what: string; id: string; body?: unknown }[] = []
   const told = (what: string, id: string, body?: unknown) => {
@@ -50,14 +60,26 @@ export async function chatWorld(o: { port?: number } = {}) {
 
   /** 列表里先当一个对话也没有。 */
   const view = { nothing: false }
+  /** 写上时，bot 写的每一处都换成这段外面来的字，任务也都算带外部内容的。 */
+  const taint = { text: null as string | null }
   const chat: ChatService = {
     ...fake.chat,
-    list: (filter) => (view.nothing ? [] : fake.chat.list(filter)),
+    list: (filter) =>
+      view.nothing
+        ? []
+        : fake.chat
+            .list(filter)
+            .map((c) =>
+              taint.text === null ? c : { ...c, excerpt: taint.text, last_external: true },
+            ),
     view(id, after) {
       const r = fake.chat.view(id, after)
-      return r.ok
-        ? ok({ ...r.data, cards: r.data.cards.map((c) => patches.get(c.task.id)?.(c) ?? c) })
-        : r
+      if (!r.ok) return r
+      const patched = {
+        ...r.data,
+        cards: r.data.cards.map((c) => patches.get(c.task.id)?.(c) ?? c),
+      }
+      return ok(taint.text === null ? patched : tainted(patched, taint.text))
     },
   }
   const cardsOf = (chat_id: string): ChatCard[] => {
@@ -84,16 +106,10 @@ export async function chatWorld(o: { port?: number } = {}) {
     { name: 'release', title: '发布结果' },
   ]
 
-  const handoff = (id: string): HandoffBasis | null => {
-    const card = cardOf(id)
-    return card
-      ? {
-          latest_claim_id: card.task.claim?.claim_id ?? null,
-          pending_submission_id: card.submission?.submission_id ?? null,
-          stop_required: card.task.claim !== null,
-        }
-      : null
-  }
+  const handoff = (id: string): HandoffBasis | null =>
+    cardOf(id) ? fake.owner.handoffBasis(id) : null
+  /** 已经不在项目里的。 */
+  const left = new Set<string>()
   const deps: ChatPagesDeps = {
     chat,
     entry: fake.entry,
@@ -102,10 +118,12 @@ export async function chatWorld(o: { port?: number } = {}) {
     delivery: {
       async handoff(id, body) {
         calls.push({ what: 'handoff', id, body })
-        return (await fake.owner.handOff(id, (body as { to: string }).to)) as Result<never>
+        return (await fake.owner.handoff(id, body as HandoffTaskRequest)) as Result<never>
       },
       acceptTask: (id, body) => told('accept', id, body),
       async returnTask(id, body) {
+        if (reject.next !== null)
+          return fail('failure', reject.next, '这份结果已经不是等你看的那一份了')
         calls.push({ what: 'return', id, body })
         return (await fake.owner.giveBack(id)) as Result<never>
       },
@@ -115,16 +133,22 @@ export async function chatWorld(o: { port?: number } = {}) {
       cancelTask: (id) => told('cancel', id),
     },
     handoff,
-    external: (id) => outside.has(id),
+    marks: (id) => ({
+      external: taint.text !== null || outside.has(id),
+      readonly: readonly.has(id),
+    }),
+    backupDays: () => setup.backup_keep,
     projects: async () => projects,
     names: async () => names,
     candidates: async () =>
-      roles.map((r) => ({
-        id: r.id,
-        name: r.name,
-        can_create: r.id === CHAT_FAKE.roles.entry,
-        reads_external: r.reads_external,
-      })),
+      roles
+        .filter((r) => !left.has(r.id))
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          can_create: r.id === CHAT_FAKE.roles.entry,
+          reads_external: r.reads_external,
+        })),
     deliverables: () => deliverables,
     registeredSecrets: NO_REGISTERED_SECRETS,
     now: fake.now,
@@ -164,19 +188,13 @@ export async function chatWorld(o: { port?: number } = {}) {
     page: show,
   })
 
-  app.get('/tasks/:id', (c) => {
-    const id = c.req.param('id')
+  const taskModel = (id: string): TaskPageModel => {
     const card = cardOf(id)
     const task = card?.task ?? (fake.relayed?.id === id ? fake.relayed : undefined)
-    return task
-      ? show(
-          c,
-          <TaskPage
-            model={taskPageOf(task, card, { names, projects, handoff, now: fake.now() })}
-          />,
-        )
-      : c.notFound()
-  })
+    if (!task) throw new Error(`没有任务 ${id}`)
+    return taskPageOf(task, card, { names, projects, handoff, now: fake.now() })
+  }
+  app.get('/tasks/:id', (c) => show(c, <TaskPage model={taskModel(c.req.param('id'))} />))
   app.get('/projects/:id', async (c) => {
     const ref = `ws/${c.req.param('id')}`
     return show(
@@ -254,8 +272,32 @@ export async function chatWorld(o: { port?: number } = {}) {
     })
     if (!r.ok) throw new Error(r.error.message)
   }
+  /** 这个对话最后一轮的 bot 接着回：说没做成。 */
+  const failTurn = async (chat_id: string, reason: string) => {
+    const r = fake.chat.view(chat_id)
+    const turn = r.ok ? r.data.turns.at(-1) : undefined
+    if (!turn) throw new Error(`${chat_id} 没有要回的`)
+    const me = fake.bot.caller(turn.to)
+    const pack = await fake.chat.claim(me, { turn_id: turn.turn_id, at: fake.now() })
+    if (!pack.ok) throw new Error(pack.error.message)
+    const done = await fake.chat.report(me, {
+      turn_id: turn.turn_id,
+      at: fake.now(),
+      body: { claim_id: pack.data.claim_id, status: 'failed', summary: '没做成', reason },
+    })
+    if (!done.ok) throw new Error(done.error.message)
+  }
+  /** 使用者在任务页上接管。 */
+  const takeover = (id: string) =>
+    fake.owner.handoff(id, {
+      mode: 'takeover',
+      seen_claim_id: fake.owner.handoffBasis(id).latest_claim_id,
+      stop_confirmed: true,
+    })
   return {
     reply,
+    fail: failTurn,
+    takeover,
     fake,
     app,
     cookie: `${SESSION_COOKIE}=${session}`,
@@ -264,10 +306,54 @@ export async function chatWorld(o: { port?: number } = {}) {
     calls,
     patches,
     outside,
+    readonly,
+    left,
+    setup,
+    reject,
+    taskModel,
+    taint,
     cardsOf,
     chat,
     view,
   }
+}
+
+/** bot 写的每一处都换掉；使用者自己的话、编号不动。 */
+function tainted(view: ChatView, text: string): ChatView {
+  const thing = <T extends ImportantThing>(t: T): T => ({ ...t, target: text, detail: text })
+  return {
+    ...view,
+    messages: view.messages.map((m) => (m.from === 'owner' ? m : { ...m, text, external: true })),
+    turns: view.turns.map((t) => (t.how === 'failed' ? { ...t, reason: text } : t)),
+    cards: view.cards.map((c) => ({
+      ...c,
+      task: {
+        ...c.task,
+        contract: { ...c.task.contract, goal: text, title: text },
+        blocked: c.task.blocked && {
+          ...c.task.blocked,
+          message: text,
+          missing: text,
+          tried: text,
+          ...(c.task.blocked.question
+            ? {
+                question: {
+                  text,
+                  options: c.task.blocked.question.options.map(() => ({
+                    label: text,
+                    description: text,
+                  })),
+                  recommended: text,
+                },
+              }
+            : {}),
+        },
+      },
+      approvals: c.approvals.map(thing),
+      concerns: c.concerns.map((x) => (x.why === 'empty' ? x : { ...x, thing: thing(x.thing) })),
+      submission: c.submission && { ...c.submission, summary: text },
+    })),
+  } as ChatView
 }
 
 /** 只有这张任务自己的几样；页面上别的块都空着。 */
@@ -282,7 +368,7 @@ function taskPageOf(
   },
 ): TaskPageModel {
   const h = o.handoff(task.id)
-  const by = taskAssignee(task)
+  const by = holderOf(task, () => task.last_claimant)
   return {
     task,
     project: o.projects.of(task.workspace),
@@ -294,7 +380,7 @@ function taskPageOf(
     claims: task.claim ? [task.claim] : [],
     submissions: card?.submission ? [card.submission] : [],
     record: {
-      handled_by: by === null ? null : `role:${by}`,
+      handled_by: by,
       handled_active: task.claim !== null,
       submitted: null,
       signed: null,
@@ -343,7 +429,7 @@ function taskPageOf(
     resumed: null,
     reply_draft: '',
     submit: null,
-    pending: card?.submission?.submission_id ?? null,
+    pending: task.status === 'verifying' ? (card?.submission?.submission_id ?? null) : null,
     auto_accepted: null,
     withdrawable: null,
     sign_off: null,
@@ -386,6 +472,22 @@ const sent =
   async (w) => {
     const { status, html } = await w.post(path, fields, o)
     return { status, html, url: null }
+  }
+/** 选几句的那一页：从对话里点过去，带着那时的版本。 */
+export const pickAt = (w: ChatWorld, id: string, kind: 'task' | 'forward', n?: number) => {
+  const r = w.chat.view(id)
+  const seen = r.ok ? r.data.seen : 0
+  return `/ui/chats/${id}/${kind}?seen=${seen}${n === undefined ? '' : `&n=${n}`}`
+}
+/** 先走几步，再看这段对话。 */
+const after =
+  (id: string, run: (w: ChatWorld, task: string) => Promise<unknown>): ChatPageStop['open'] =>
+  async (w) => {
+    await run(w, first(w, id))
+    // 改的是第一张卡片，停在开头才看得到它。
+    const url = `/ui/chats/${id}`
+    const { status, html } = await w.get(url)
+    return { status, html, url }
   }
 const chatAt = (id: string) => `/ui/chats/${id}#end`
 const first = (w: ChatWorld, id: string) => w.cardsOf(id)[0]?.task.id as string
@@ -464,12 +566,58 @@ export const CHAT_PAGES: ChatPageStop[] = [
     section: '对话',
     open: sent(`/ui/chats/${C.replied}/messages`, { _to: 'aa', _text: ' ' }),
   },
-  { name: 'chat-pick-task', section: '对话', open: at(`/ui/chats/${C.routed}/task?n=1`) },
-  { name: 'chat-pick-forward', section: '对话', open: at(`/ui/chats/${C.external}/forward?n=2`) },
+  { name: 'chat-pick-task', section: '对话', open: at((w) => pickAt(w, C.routed, 'task', 1)) },
+  {
+    name: 'chat-pick-forward',
+    section: '对话',
+    open: at((w) => pickAt(w, C.external, 'forward', 2)),
+  },
   {
     name: 'chat-pick-rejected',
     section: '对话',
-    open: sent(`/ui/chats/${C.external}/forward`, { _msgs: '2', _to: 'aa', _text: '核一下' }),
+    open: async (w) => {
+      await w.get(pickAt(w, C.external, 'forward'))
+      return sent(`/ui/chats/${C.external}/forward`, {
+        _msgs: '2',
+        _to: 'aa',
+        _text: '核一下',
+      })(w)
+    },
+  },
+  {
+    name: 'chat-pick-changed',
+    section: '对话',
+    open: async (w) => {
+      const { status, html } = await w.get(`/ui/chats/${C.rest}/task?n=1&seen=1`)
+      return { status, html, url: null }
+    },
+  },
+  {
+    name: 'chats-cleaning',
+    section: '对话',
+    open: at('/ui/chats?removed=cleaning'),
+  },
+  {
+    name: 'chat-undelivered',
+    section: '对话',
+    open: async (w) => {
+      await w.get(chatAt(C.disconnected))
+      const id = first(w, C.disconnected)
+      const asked = w.cardsOf(C.disconnected)[0]?.approvals[0]?.approval_id as string
+      return sent(
+        `/ui/chats/${C.disconnected}/cards/${id}/approval`,
+        { _approval: asked, _decision: 'agreed', _note: '晚上八点以后再发，先别动首页' },
+        { handmade: true },
+      )(w)
+    },
+  },
+  {
+    name: 'chat-external-failed',
+    section: '对话',
+    open: async (w) => {
+      await w.fail(C.claimed, '那个网站打不开，页面上写着“请先登录”')
+      return at(chatAt(C.claimed))(w)
+    },
   },
   { name: 'chat-task-approval', section: '看板', open: at(taskOf(C.approval)) },
   { name: 'chat-task-disconnected', section: '看板', open: at(taskOf(C.disconnected)) },
@@ -484,6 +632,39 @@ export const CHAT_PAGES: ChatPageStop[] = [
   { name: 'entry-none', section: '项目', open: at('/ui/projects/demo-site#entry') },
   { name: 'entry-broken', section: '项目', open: at('/ui/projects/demo-docs#entry') },
   { name: 'entry-leftover', section: '项目', open: at('/ui/projects/demo-blog#entry') },
+  {
+    name: 'entry-gone',
+    section: '项目',
+    open: async (w) => {
+      await w.fake.entry.save(W.plain, {
+        role: 'demo-bot',
+        can_send_to: ['aa', 'cc'],
+        deliverable: 'general',
+        paused: false,
+      })
+      w.left.add('cc')
+      const page = await at('/ui/projects/demo-site#entry')(w)
+      return page
+    },
+  },
+  {
+    name: 'chat-card-handed',
+    section: '对话',
+    open: after(C.dispatched, (w, id) => w.fake.owner.handOff(id, 'cc')),
+  },
+  {
+    name: 'chat-card-mine',
+    section: '对话',
+    open: after(C.dispatched, (w, id) => w.takeover(id)),
+  },
+  {
+    name: 'chat-card-expired',
+    section: '对话',
+    open: after(C.dispatched, async (w, id) => {
+      await w.fake.owner.handOff(id, 'cc')
+      await w.fake.bot.expire(id)
+    }),
+  },
   {
     name: 'entry-rejected',
     section: '项目',

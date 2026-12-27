@@ -30,6 +30,8 @@ export interface LiveElement extends Node {
   matches(selector: string): boolean
   querySelector(selector: string): LiveElement | null
   querySelectorAll(selector: string): Iterable<LiveElement>
+  getAttribute(name: string): string | null
+  setAttribute(name: string, value: string): void
   removeAttribute(name: string): void
   toggleAttribute(name: string, on: boolean): void
   hasAttribute(name: string): boolean
@@ -79,7 +81,10 @@ function record(el: LiveElement): LiveElement {
 function filled(el: LiveElement): boolean {
   for (const field of el.querySelectorAll('textarea, input, select')) {
     const f = field as unknown as Control
-    if (field.matches('select')) {
+    // 没送达、由服务端填回来的，和刚打的一样：清空或交掉之前都留着。
+    if (field.matches('[data-draft] :is(textarea, select)')) {
+      if (f.value !== '') return true
+    } else if (field.matches('select')) {
       const first = [...f.options].findIndex((o) => o.defaultSelected)
       if (f.selectedIndex !== Math.max(0, first)) return true
     } else if (field.matches('[type=checkbox], [type=radio]')) {
@@ -119,6 +124,19 @@ function carry(from: LiveElement, was: LiveElement, to: LiveElement): (() => voi
   return () => [...to.querySelectorAll('a, button, summary')][same]?.focus()
 }
 
+/** 没换掉的那几项里，带着页面版本的链接跟到最新：看到的已经是最新的了。 */
+function follow(page: Page, next: Page) {
+  const links = (from: Page) => {
+    const all = [...from.querySelectorAll('[data-live-item] a[data-once]')]
+    return new Map(all.map((a) => [a.getAttribute('data-once'), a]))
+  }
+  const fresh = links(next)
+  for (const [id, a] of links(page)) {
+    const href = fresh.get(id)?.getAttribute('href')
+    if (href) a.setAttribute('href', href)
+  }
+}
+
 export function startLive({ enhance, release }: LiveOptions) {
   const root = document.querySelector('[data-live]')
   if (!root) return
@@ -127,6 +145,8 @@ export function startLive({ enhance, release }: LiveOptions) {
   for (const item of document.querySelectorAll('[data-live-item]')) seen.set(item, record(item))
   let timer: ReturnType<typeof setTimeout> | undefined
   let asking = false
+  /** 取不到了（要重新登录、对话删了）：链接照平常那样打开，才看得到原因。 */
+  let lost = false
 
   /** 把一组对成新的，返回有没有变、有没有先留着没换的。 */
   const merge = (list: LiveElement, fresh: LiveElement) => {
@@ -197,20 +217,24 @@ export function startLive({ enhance, release }: LiveOptions) {
       const marker = next.querySelector('[data-live]')
       // 要重新登录、对话删了：不再自己看，露出链接，点了就看得到原因。
       if (!res.ok || !marker) {
+        lost = true
         later(false)
         return
       }
       const { scrollHeight, scrollTop, clientHeight } = document.documentElement
       const atEnd = scrollHeight - scrollTop - clientHeight < NEAR_END
       let changed = false
+      let held = false
       on = marker.hasAttribute('data-live-on')
       for (const list of document.querySelectorAll('[data-live-list]')) {
         const fresh = next.querySelector(`[data-live-list="${list.dataset.liveList}"]`)
         if (!fresh) continue
         const r = merge(list, fresh)
         changed ||= r.changed
-        on ||= r.held
+        held ||= r.held
       }
+      on ||= held
+      if (!held) follow(document, next)
       if (changed && atEnd) window.scrollTo(0, document.documentElement.scrollHeight)
       later(on)
     } catch (error) {
@@ -223,7 +247,7 @@ export function startLive({ enhance, release }: LiveOptions) {
   }
 
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('[data-live-now]')) return
+    if (lost || !e.target.closest('[data-live-now]')) return
     e.preventDefault()
     look()
   })

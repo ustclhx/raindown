@@ -481,3 +481,17 @@
     }
   }
 }
+@custom-variant with-some-bots {
+  @supports selector(:has(*)) {
+    &:is(form:has(:checked[data-mark~="some-bots"]) *) {
+      @slot;
+    }
+  }
+}
+@custom-variant without-some-bots {
+  @supports selector(:has(*)) {
+    &:is(form:not(:has(:checked[data-mark~="some-bots"])) *) {
+      @slot;
+    }
+  }
+}

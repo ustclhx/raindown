@@ -16,11 +16,15 @@ for (const key of Object.getOwnPropertyNames(w))
 w.scrollTo = () => {}
 
 const { renderToStaticMarkup } = await import('react-dom/server')
-const { LiveItem, LiveList, LiveMark, LiveNow, OnceKey } = await import('../src/index.ts')
+const { LiveItem, LiveList, LiveMark, LiveNow, OnceKey, VersionLink } = await import(
+  '../src/index.ts'
+)
 
 interface Row {
   id: string
   text: string
+  /** 没送达、由服务端填回来的。 */
+  draft?: string
 }
 let serial = 0
 /** 服务端出的那一段；每次出的重发号都不一样。 */
@@ -38,6 +42,14 @@ const part = (rows: Row[], on: boolean) => (
             <OnceKey name="_key" value={`k${serial++}`} />
             <textarea name="t" />
           </form>
+          <VersionLink id={r.id} href={`/pick?seen=${serial}`}>
+            转成任务
+          </VersionLink>
+          {r.draft === undefined ? null : (
+            <form data-draft="">
+              <textarea name="d" defaultValue={r.draft} />
+            </form>
+          )}
         </LiveItem>
       ))}
     </LiveList>
@@ -81,6 +93,9 @@ const give = async (next: Row[], on: boolean) => {
   await new Promise((d) => real(d, 20))
 }
 const out: Record<string, unknown> = {}
+const version = (id: string) =>
+  Number(/seen=(\d+)/.exec(item(id)?.querySelector('a[data-once]').getAttribute('href'))?.[1])
+const first = version('a')
 
 const composer = document.getElementById('composer')
 composer.value = '打到一半'
@@ -103,6 +118,7 @@ out.打字 = [
   document.activeElement === composer,
 ]
 out.没变的不碰 = item('a') === a
+out.版本跟到最新 = version('a') > first
 out.新的 = texts()
 out.展开的还展开 = item('b')?.querySelector('details').open
 
@@ -117,6 +133,17 @@ await give(
   ],
   false,
 )
+const held = version('b')
+await give(
+  [
+    { id: 'a', text: '一改' },
+    { id: 'b', text: '二改' },
+    { id: 'c', text: '三' },
+  ],
+  false,
+)
+// 有一项还没换给他看，别处的链接也不能说看过最新的。
+out.留着时版本不动 = version('b') === held
 out.填着的不换 = [texts()[0], item('a')?.querySelector('textarea').value]
 out.留着就接着看 = polling()
 field.value = ''
@@ -135,10 +162,22 @@ answer = () => new Response(html([{ id: 'c', text: '三改' }], true))
 document.querySelector('[data-live-now] a').click()
 await new Promise((d) => real(d, 20))
 out.点了就看 = [texts(), polling()]
+// 服务端填回来的字没有人动过，也留着；清空了才换。
+await give([{ id: 'e', text: '一', draft: '长长的一段' }], true)
+await give([{ id: 'e', text: '一改' }], true)
+const back = item('e').querySelector('[data-draft] textarea')
+out.填回来的 = [back.value, ...texts()]
+back.value = ''
+await give([{ id: 'e', text: '一改' }], true)
+out.处理完就换 = texts()
 // 要重新登录、对话删了：停下来，原来的内容还在。
 answer = () => new Response('', { status: 401 })
 await new Promise((d) => real(d, 80))
 out.看不了就停 = [texts(), polling()]
+// 这时点“看看有没有新回复”照平常打开，才看得到要登录还是已经删了。
+const go = new w.MouseEvent('click', { bubbles: true, cancelable: true })
+document.querySelector('[data-live-now] a').dispatchEvent(go)
+out.看不了时照常打开 = !go.defaultPrevented
 out.隔多久 = [...new Set(waits)]
 
 process.stdout.write(JSON.stringify(out))

@@ -22,6 +22,7 @@ import {
   Button,
   type ButtonVariant,
   Checkbox,
+  CopyBlock,
   cn,
   Disclosure,
   Field,
@@ -43,6 +44,7 @@ import { textareaValue } from './render.ts'
 import {
   expiredBlock,
   fieldError,
+  holderOf,
   isTrialTask,
   mutedNote,
   nameOf,
@@ -272,6 +274,7 @@ export const ApprovalForm: FC<{
     encType="multipart/form-data"
     className={formLook}
     data-form="approval"
+    data-draft={note === '' ? undefined : ''}
     data-approval={approval.approval_id}
   >
     <input type="hidden" name="_approval" value={approval.approval_id} />
@@ -353,7 +356,7 @@ export const Concerns: FC<{ list: ActsConcern[]; external: boolean }> = ({
     </div>
   )
 
-const STATE_TEXT = { agreed: '已同意', used: '已同意', declined: '没同意' } as const
+const STATE_TEXT = { agreed: '已同意，还没用', used: '已使用', declined: '没同意' } as const
 
 /** 点过的那几件，收起来。 */
 export const Decided: FC<{ approvals: Approval[]; external: boolean }> = ({
@@ -388,8 +391,15 @@ export const Decided: FC<{ approvals: Approval[]; external: boolean }> = ({
 
 // ---------- 补一句 ----------
 
-/** 补过的话。 */
-export const NoteList: FC<{ notes: ChatCard['notes']; who: string; entry: string }> = ({
+/** 没送达、原来那张表单又没了的字：留一份能复制的，不填进别的表单。 */
+export const Undelivered: FC<{ text: string }> = ({ text }) => (
+  <CopyBlock title="你写的这段没有送达，要用请先复制" copy="复制" data-undelivered="">
+    {text}
+  </CopyBlock>
+)
+
+/** 补过的话。`who` 是现在谁在做；你自己在做的是 null，不写看没看到。 */
+export const NoteList: FC<{ notes: ChatCard['notes']; who: string | null; entry: string }> = ({
   notes,
   who,
   entry,
@@ -399,7 +409,9 @@ export const NoteList: FC<{ notes: ChatCard['notes']; who: string; entry: string
       {notes.map((n) => (
         <li key={n.note_id} className="wrap-anywhere">
           {n.from === 'owner' ? '你补的' : `${entry} 替你补的`}：{n.text}
-          <span className="text-muted-foreground">{n.seen ? '' : `（${who} 还没看到）`}</span>
+          <span className="text-muted-foreground">
+            {n.seen || who === null ? '' : `（${who} 还没看到）`}
+          </span>
         </li>
       ))}
     </ul>
@@ -425,6 +437,7 @@ export const NoteForm: FC<{
         encType="multipart/form-data"
         className={formLook}
         data-form="note"
+        data-draft={draft === null ? undefined : ''}
       >
         <OnceKey name="_key" value={once} />
         <Field
@@ -441,18 +454,32 @@ export const NoteForm: FC<{
     </Disclosure>
   )
 
+/** 任务页上现在谁在做，和看板、对话同一处算。 */
+export const talkHolder = (model: Pick<TaskPageModel, 'task' | 'claims'>) =>
+  holderOf(model.task, () => model.claims.at(-1)?.claimant)
+
 /** 任务页上点过的头和补的话；不能补的老任务没有这一块。 */
 export const TalkSection: FC<{ model: TaskPageModel }> = ({ model }) => {
   const { talk, task, names } = model
   if (!talk) return null
   const over = isTerminalStatus(task.status)
   const past = talk.approvals.some((a) => a.state !== 'waiting')
-  if (over && !past && talk.notes.length === 0) return null
+  const asked = talk.approvals.find((a) => a.state === 'waiting')
+  const closed = over || talk.note_refusal !== null
+  const lost = [
+    closed ? (talk.draft?.text ?? '') : '',
+    talk.approval_note?.approval_id === asked?.approval_id ? '' : (talk.approval_note?.text ?? ''),
+  ].filter((text) => text !== '')
+  if (over && !past && talk.notes.length === 0 && lost.length === 0) return null
+  const who = talkHolder(model)
   return (
     <Section title="补充和点头" data-section="talk">
+      {lost.map((text) => (
+        <Undelivered key={text} text={text} />
+      ))}
       <NoteList
         notes={talk.notes}
-        who={nameOf(`role:${taskAssignee(task) ?? ''}`, names)}
+        who={who === USER_ACTOR ? null : nameOf(who ?? '', names)}
         entry={talk.entry}
       />
       {over ? null : (
@@ -506,7 +533,11 @@ export const Blocked: FC<{ model: TaskPageModel }> = ({ model }) => {
             action={`${taskHref(model.task.id)}/approval`}
             approval={asked}
             external={model.external}
-            note={model.talk?.approval_note ?? ''}
+            note={
+              model.talk?.approval_note?.approval_id === asked.approval_id
+                ? model.talk.approval_note.text
+                : ''
+            }
           />
         ) : (
           <>

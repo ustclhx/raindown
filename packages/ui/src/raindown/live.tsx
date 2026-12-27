@@ -46,6 +46,23 @@ export const OnceKey = ({ name, value }: { name: string; value: string }) => (
   <input type="hidden" name={name} value={value} data-once="" />
 )
 
+/**
+ * 带着页面版本的链接：地址每次都换，不算有变化；看到的是最新的时，脚本把它也跟到最新。`id` 在一页里不重复。
+ */
+export const VersionLink = ({
+  id,
+  href,
+  children,
+}: {
+  id: string
+  href: string
+  children: ReactNode
+}) => (
+  <ButtonLink href={href} size="sm" variant="ghost" data-once={id}>
+    {children}
+  </ButtonLink>
+)
+
 /** 自己看有没有新的；脚本正在定时看时收起。`href` 每次要不一样，不然浏览器不会重新打开。 */
 export const LiveNow = ({ href, children }: { href: string; children: ReactNode }) => (
   <div className="polling:hidden" data-live-now="">

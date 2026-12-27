@@ -131,7 +131,9 @@ export const MessagePage: FC<{
   data: DataEffect
   /** 只有排查问题的人才看得懂的原话，收起来。 */
   detail?: string
-}> = ({ current, title, error, data, detail }) => {
+  /** 接在说明后面的，如没送达的那段字。 */
+  children?: ReactNode
+}> = ({ current, title, error, data, detail, children }) => {
   const back = sectionCrumb(current)
   return (
     <SitePage current={current} title={title}>
@@ -153,6 +155,7 @@ export const MessagePage: FC<{
               <p className="wrap-anywhere">{detail}</p>
             </Disclosure>
           ) : null}
+          {children}
         </EmptyState>
       </PageBody>
     </SitePage>

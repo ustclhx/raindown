@@ -1,14 +1,17 @@
 import {
   CHAT_MSGS_MAX,
   CHAT_TEXT_MAX,
+  checkAssignee,
   DECISION_TEXT_MAX,
   type HandoffBasis,
   isTerminalStatus,
   isWaitingHumanStage,
+  parseRoleActor,
   type TaskView,
-  taskAssignee,
+  USER_ACTOR,
 } from '@raindown/core'
 import {
+  Alert,
   AlertDialog,
   Badge,
   Button,
@@ -44,6 +47,7 @@ import {
   sectionCrumb,
   Textarea,
   TextLink,
+  VersionLink,
 } from '@raindown/ui'
 import type { FC, ReactElement, ReactNode } from 'react'
 import type {
@@ -53,8 +57,9 @@ import type {
   ChatRecipient,
   ChatSummary,
   ChatTurnView,
-  ChatView,
 } from '../chat/types.ts'
+import type { ShownCard, ShownChat, ShownTurn } from './chat-shown.ts'
+import type { EntryCandidate } from './entry-views.tsx'
 import { chatHref, Time } from './page.tsx'
 import { projectHref } from './project-names.ts'
 import { textareaValue } from './render.ts'
@@ -66,8 +71,9 @@ import {
   Decided,
   NoteForm,
   NoteList,
+  Undelivered,
 } from './task-actions-view.tsx'
-import { nameOf, roleOptionLabel } from './task-parts.tsx'
+import { holderOf, nameOf, roleOptionLabel } from './task-parts.tsx'
 import {
   ErrorBanner,
   external,
@@ -86,17 +92,52 @@ import { waitingAsk } from './waiting-ask.ts'
 
 const bot = (id: string, names: RoleNames) => nameOf(`role:${id}`, names)
 
-/** 选 bot 的下拉：谁是总入口、谁不会收到通知，选之前就看得到。 */
+/** 选 bot 的下拉：谁是总入口、谁不会收到通知，选之前就看得到。`unfit` 写接不了的原因，有原因的选不了。 */
 const recipientOptions = (
   list: readonly ChatRecipient[],
-  value = (id: string) => id,
+  { value = (id: string) => id, unfit = (_: ChatRecipient): string | null => null } = {},
 ): SelectOption[] =>
   [...list]
     .sort((a, b) => Number(b.is_entry) - Number(a.is_entry))
-    .map((r) => ({
-      value: value(r.id),
-      label: `${roleOptionLabel(r, list)}${r.is_entry ? '（总入口）' : ''}${r.notifiable ? '' : '（要自己来取，不会收到通知）'}`,
-    }))
+    .map((r) => {
+      const why = unfit(r)
+      const notes = [
+        r.is_entry ? '总入口' : null,
+        why ?? (r.notifiable ? null : '要自己来取，不会收到通知'),
+      ]
+      return {
+        value: value(r.id),
+        label: `${roleOptionLabel(r, list)}${notes.map((n) => (n === null ? '' : `（${n}）`)).join('')}`,
+        ...(why === null ? {} : { disabled: true }),
+      }
+    })
+/** 填回去的收件人；选不了的不填。 */
+const usable = (options: SelectOption[], value: string) =>
+  options.some((o) => o.value === value && !o.disabled) ? value : ''
+
+const cannotRead = (r: ChatRecipient) => (r.reads_external ? null : '不能读外部内容')
+
+/** 接不了这样的任务的原因，和真的派任务同一个核对；没列出能力的不猜。 */
+const cannotTake =
+  (bots: readonly EntryCandidate[], task: { readonly: boolean; external: boolean }) =>
+  (r: ChatRecipient): string | null => {
+    const known = bots.find((b) => b.id === r.id)
+    if (!known) return null
+    const here = 'ws/here'
+    const code = checkAssignee(
+      {
+        id: r.id,
+        kind: 'automated',
+        workspaces: [here],
+        can: known.can_create ? ['task_create'] : [],
+        reads_external: known.reads_external,
+      },
+      { workspace: here, ...task },
+    )
+    if (code === 'external_task') return '不能读外部内容'
+    if (code === 'external_reader_limit') return '能读外部内容，只能接只看不改的任务'
+    return code === null ? null : '能建任务，接不了只看不改的任务'
+  }
 
 const formLook = cn('flex flex-col gap-4')
 
@@ -121,6 +162,8 @@ export interface ChatsModel {
   key: string
   draft: { to: string; text: string } | null
   error: PageError | null
+  /** 刚删的那个对话，磁盘上的旧副本还没清完。 */
+  cleaning: boolean
   now: number
 }
 
@@ -172,7 +215,7 @@ const NewChat: FC<{ model: ChatsModel }> = ({ model }) => {
                 ...(p.compose.default_to === null
                   ? [{ value: sendTarget(p.ref, ''), label: '请选一个 bot' }]
                   : []),
-                ...recipientOptions(p.compose.recipients, (id) => sendTarget(p.ref, id)),
+                ...recipientOptions(p.compose.recipients, { value: (id) => sendTarget(p.ref, id) }),
               ],
             }))}
           />
@@ -205,6 +248,11 @@ export const ChatsPage: FC<{ model: ChatsModel }> = ({ model }) => (
   <SitePage current="chats" title="对话">
     <PageBody>
       <ErrorBanner error={model.error} />
+      {model.cleaning ? (
+        <div data-cleaning>
+          <Alert title="对话已经删了">旧的副本还在清理，会自己清完，你不用做什么。</Alert>
+        </div>
+      ) : null}
       <Section title="新对话" data-section="new-chat">
         {model.projects.length === 0 ? (
           <EmptyState
@@ -252,26 +300,34 @@ export const ChatsPage: FC<{ model: ChatsModel }> = ({ model }) => (
 
 // ---------- 对话 ----------
 
-/** 卡片上没提交成的：填回去。 */
+/** 卡片上没提交成的：同一张表单还在就填回去。 */
 export interface CardDraft {
   task: string
   kind: 'approval' | 'note' | 'reply' | 'review' | 'handoff'
+  /** 当时那张表单是对着哪一次的：点头编号、提问序号、结果编号；补话、改派不分。 */
+  on: string
   text: string
   message: string
 }
 
 export interface ChatPageModel {
-  view: ChatView
+  view: ShownChat
   /** 项目名称。 */
   project: string
   compose: ChatCompose
   names: RoleNames
-  /** 带外面来的内容的任务。 */
-  external: ReadonlySet<string>
+  /** 能进这个项目的 bot 各会什么，用来先标出接不了的。 */
+  bots: readonly EntryCandidate[]
+  /** 只看不改的任务。 */
+  readonly: ReadonlySet<string>
   /** 还没结束的任务换人时要带回去的。 */
   handoff: ReadonlyMap<string, HandoffBasis>
   draft: { to: string; text: string; message: string } | null
   card: CardDraft | null
+  /** 没送达、又没有地方填回去的字。 */
+  undelivered: string | null
+  /** 每日备份留多少天。 */
+  backup_days: number
   error: PageError | null
   /** 每次要一个新的重发号。 */
   key: () => string
@@ -279,7 +335,7 @@ export interface ChatPageModel {
 }
 
 /** 对话叫什么：第一句的开头。 */
-export const chatTitle = (view: ChatView): string => {
+export const chatTitle = (view: ShownChat): string => {
   const first = view.messages[0]?.text ?? ''
   const line = headline(first)
   return [...line].length > 40 ? `${[...line].slice(0, 40).join('')}…` : line
@@ -296,12 +352,12 @@ const undelivered = ({ result, reason }: { result: string; reason: string }): st
   return /^(exit|signal)_/.test(result) ? '用来通知它的命令出错了' : reason
 }
 
-/** 一轮到哪了，写给使用者看。已经答了、改走了的不写。 */
-export function turnText(
-  t: ChatTurnView,
+/** 一轮到哪了，写给使用者看。已经答了、改走了的不写。`outside` 是要折起来的那一段。 */
+function turnText(
+  t: ShownTurn,
   who: string,
   now: number,
-): { tone: NonNullable<ChatStateProps['tone']>; text: string } | null {
+): { tone: NonNullable<ChatStateProps['tone']>; text: string; outside?: string } | null {
   if (t.state === 'claimed') return { tone: 'quiet', text: `${who} 取走了，正在回` }
   if (t.state === 'waiting') {
     const late = `${minutes(t.since, now)} 分钟了，${who} 还没来取`
@@ -321,7 +377,9 @@ export function turnText(
       : { tone: 'quiet', text: `已发出，等 ${who} 来取` }
   }
   if (t.how === 'failed' || t.how === 'expired')
-    return { tone: 'danger', text: `这次没回成：${t.reason ?? '没有写原因'}` }
+    return t.reason !== null && t.reason_external
+      ? { tone: 'danger', text: '这次没回成。它写的原因：', outside: t.reason }
+      : { tone: 'danger', text: `这次没回成：${t.reason ?? '没有写原因'}` }
   if (t.how === 'stopped')
     return {
       tone: 'quiet',
@@ -338,6 +396,11 @@ const MoveForm: FC<{ model: ChatPageModel; turn: ChatTurnView; open: boolean }> 
 }) => {
   const others = model.compose.recipients.filter((r) => r.id !== turn.to)
   if (others.length === 0) return null
+  const { messages } = model.view
+  /** 跟着这几句一起走的资料里有外部内容。 */
+  const outside = messages.some(
+    (m) => turn.msgs.includes(m.n) && m.refs.some((n) => messages[n - 1]?.external),
+  )
   return (
     <Disclosure summary="改发给…" open={open} className="max-w-full">
       <form
@@ -353,7 +416,7 @@ const MoveForm: FC<{ model: ChatPageModel; turn: ChatTurnView; open: boolean }> 
           aria-label="改发给谁"
           placeholder="请选一个 bot"
           defaultValue=""
-          options={recipientOptions(others)}
+          options={recipientOptions(others, outside ? { unfit: cannotRead } : {})}
           className="w-sidebar max-w-full"
         />
         <Button>改发</Button>
@@ -380,7 +443,7 @@ const TurnButton: FC<{
 )
 
 /** 从别的轮重新排过来的几句。 */
-const requeued = (t: ChatTurnView, view: ChatView, names: RoleNames): string[] =>
+const requeued = (t: ChatTurnView, view: ShownChat, names: RoleNames): string[] =>
   t.from.flatMap((f) => {
     if (f.why === 'rest') return [`其余几句已重新发给 ${bot(t.to, names)}`]
     if (f.why === 'moved') {
@@ -391,16 +454,16 @@ const requeued = (t: ChatTurnView, view: ChatView, names: RoleNames): string[] =
   })
 
 /** 总入口补进、停掉了哪张任务。 */
-const handled = (t: ChatTurnView, view: ChatView): string[] =>
+const handled = (t: ChatTurnView, view: ShownChat): string[] =>
   t.done.flatMap((d) => {
     if (d.op !== 'attach' && d.op !== 'stop') return []
     const card = view.cards.find((c) => c.task.id === d.task)
-    const title = card ? `“${cardTitle(card.task)}”` : '那张任务'
+    const title = card && !card.external ? `“${cardTitle(card.task)}”` : '那张任务'
     return [d.op === 'attach' ? `已补进${title}` : `已停掉${title}`]
   })
 
 /** 没有要写的时是 null，那一项就不出。 */
-const turnState = (model: ChatPageModel, turn: ChatTurnView): ReactElement | null => {
+const turnState = (model: ChatPageModel, turn: ShownTurn): ReactElement | null => {
   const { view, names, now } = model
   const state = turnText(turn, bot(turn.to, names), now)
   const open = turn.state !== 'ended'
@@ -420,6 +483,11 @@ const turnState = (model: ChatPageModel, turn: ChatTurnView): ReactElement | nul
             </p>
           ))}
           {state ? <p>{state.text}</p> : null}
+          {state?.outside === undefined ? null : (
+            <div className="text-left text-foreground">
+              {external(true, <p className="whitespace-pre-wrap">{state.outside}</p>)}
+            </div>
+          )}
         </>
       }
     >
@@ -463,13 +531,13 @@ const Message: FC<{ model: ChatPageModel; m: ChatMessage }> = ({ model, m }) => 
       actions={
         <>
           {mine ? (
-            <ButtonLink href={`${base}/task?n=${m.n}`} size="sm" variant="ghost">
+            <VersionLink id={`task-${m.n}`} href={`${base}/task?n=${m.n}&seen=${view.seen}`}>
               转成任务
-            </ButtonLink>
+            </VersionLink>
           ) : null}
-          <ButtonLink href={`${base}/forward?n=${m.n}`} size="sm" variant="ghost">
+          <VersionLink id={`forward-${m.n}`} href={`${base}/forward?n=${m.n}&seen=${view.seen}`}>
             转给
-          </ButtonLink>
+          </VersionLink>
         </>
       }
     >
@@ -488,6 +556,32 @@ const askedOf = (card: ChatCard) =>
     ? card.approvals.find((a) => a.state === 'waiting')
     : undefined
 const awaitsApproval = (card: ChatCard) => askedOf(card) !== undefined
+/** 在等一句回答。 */
+const awaitsReply = ({ task, block_seq }: ChatCard) =>
+  task.blocked !== null &&
+  task.blocked.reason !== 'approval' &&
+  task.blocked.reason !== 'claim_expired' &&
+  block_seq !== null
+
+/** 没提交成的那张表单还在不在：换了一次点头、一次提问、一份结果，就不是同一张了。 */
+export function stillOpen(card: ChatCard, { kind, on }: Pick<CardDraft, 'kind' | 'on'>): boolean {
+  if (isTerminalStatus(card.task.status)) return false
+  switch (kind) {
+    case 'approval':
+      return askedOf(card)?.approval_id === on
+    case 'reply':
+      return awaitsReply(card) && String(card.block_seq) === on
+    case 'review':
+      return card.task.status === 'verifying' && card.submission?.submission_id === on
+    case 'note':
+      return card.note_refusal === null
+    case 'handoff':
+      return true
+  }
+}
+
+/** 现在谁在做，和看板同一处算。 */
+const cardHolder = (task: TaskView) => holderOf(task, () => task.last_claimant)
 
 /** 到哪一步了，和看板、任务页同一套说法。 */
 const CardStatus: FC<{ card: ChatCard }> = ({ card }) => {
@@ -514,7 +608,7 @@ const CardStatus: FC<{ card: ChatCard }> = ({ card }) => {
 
 interface CardProps {
   model: ChatPageModel
-  card: ChatCard
+  card: ShownCard
 }
 const cardAction = (model: ChatPageModel, card: ChatCard, action: string) =>
   `${chatHref(model.view.chat_id)}/cards/${encodeURIComponent(card.task.id)}/${action}`
@@ -526,7 +620,6 @@ const draftOf = ({ model, card }: CardProps, kind: CardDraft['kind']) =>
 const CardQuestion: FC<CardProps> = ({ model, card }) => {
   const { blocked } = card.task
   if (!blocked) return null
-  const folded = model.external.has(card.task.id)
   const q = blocked.question
   const action = cardAction(model, card, 'reply')
   const draft = draftOf({ model, card }, 'reply')
@@ -534,7 +627,7 @@ const CardQuestion: FC<CardProps> = ({ model, card }) => {
   return (
     <div className="flex flex-col gap-3">
       {external(
-        folded,
+        card.external,
         <div className="flex flex-col gap-2 whitespace-pre-wrap wrap-anywhere">
           {q ? <p className="font-medium">{q.text}</p> : null}
           <p className={cn(q && 'text-muted-foreground')}>{blocked.message}</p>
@@ -570,6 +663,7 @@ const CardQuestion: FC<CardProps> = ({ model, card }) => {
         encType="multipart/form-data"
         className="flex flex-col gap-3"
         data-form="reply"
+        data-draft={draft === null ? undefined : ''}
       >
         {seq}
         <Field
@@ -589,12 +683,11 @@ const CardQuestion: FC<CardProps> = ({ model, card }) => {
 const CardReview: FC<CardProps> = ({ model, card }) => {
   const sub = card.submission
   if (!sub) return null
-  const folded = model.external.has(card.task.id)
   const draft = draftOf({ model, card }, 'review')
   return (
     <div className="flex flex-col gap-3">
-      <Concerns list={card.concerns} external={folded} />
-      {external(folded, <p className="whitespace-pre-wrap wrap-anywhere">{sub.summary}</p>)}
+      <Concerns list={card.concerns} external={card.external} />
+      {external(card.external, <p className="whitespace-pre-wrap wrap-anywhere">{sub.summary}</p>)}
       <p>
         <TextLink href={`${taskHref(card.task.id)}#actions`}>看整份结果</TextLink>
       </p>
@@ -604,6 +697,7 @@ const CardReview: FC<CardProps> = ({ model, card }) => {
         encType="multipart/form-data"
         className="flex flex-col gap-3"
         data-form="review"
+        data-draft={draft === null ? undefined : ''}
       >
         <input type="hidden" name="_submission" value={sub.submission_id} />
         <Field
@@ -625,11 +719,20 @@ const CardReview: FC<CardProps> = ({ model, card }) => {
 
 /** 换一个 bot 做。 */
 const Reassign: FC<CardProps & { open: boolean }> = ({ model, card, open }) => {
-  const h = model.handoff.get(card.task.id)
-  const now = taskAssignee(card.task)
+  const { task } = card
+  const h = model.handoff.get(task.id)
+  const now = parseRoleActor(cardHolder(task) ?? '')
   const others = model.compose.recipients.filter((r) => r.id !== now)
   if (!h || others.length === 0) return null
   const draft = draftOf({ model, card }, 'handoff')
+  /** 要停下的是最近领它的那个：和一起带回去的领取编号是同一次。 */
+  const last = nameOf(task.claim?.claimant ?? task.last_claimant ?? '', model.names)
+  const options = recipientOptions(others, {
+    unfit: cannotTake(model.bots, {
+      readonly: model.readonly.has(task.id),
+      external: card.external,
+    }),
+  })
   return (
     <Disclosure summary="改派" open={open || draft !== null}>
       <form
@@ -637,6 +740,7 @@ const Reassign: FC<CardProps & { open: boolean }> = ({ model, card, open }) => {
         action={cardAction(model, card, 'handoff')}
         className="flex flex-col gap-3"
         data-form="handoff"
+        data-draft={draft === null ? undefined : ''}
       >
         <input type="hidden" name="_claim" value={h.latest_claim_id ?? ''} />
         <input type="hidden" name="_submission" value={h.pending_submission_id ?? ''} />
@@ -645,15 +749,15 @@ const Reassign: FC<CardProps & { open: boolean }> = ({ model, card, open }) => {
           <Select
             name="_to"
             placeholder="请选一个 bot"
-            defaultValue={draft?.text ?? ''}
-            options={recipientOptions(others)}
+            defaultValue={usable(options, draft?.text ?? '')}
+            options={options}
           />
         </Field>
         {h.stop_required ? (
           <Checkbox
             name="_stopped"
             value="yes"
-            label={`我已确认 ${bot(now ?? '', model.names)} 停下了`}
+            label={`我已确认 ${last} 停下了`}
             help="改派不会停掉它在自己平台上正在做的事，请先去那边停掉。"
           />
         ) : null}
@@ -665,8 +769,7 @@ const Reassign: FC<CardProps & { open: boolean }> = ({ model, card, open }) => {
 
 /** 现在要你做的，或它到哪了。 */
 const cardBody = ({ model, card }: CardProps): ReactElement | null => {
-  const { task, block_seq } = card
-  const folded = model.external.has(task.id)
+  const { task } = card
   const reason = task.blocked?.reason
   if (reason === 'approval') {
     const asked = askedOf(card)
@@ -674,7 +777,7 @@ const cardBody = ({ model, card }: CardProps): ReactElement | null => {
       <ApprovalForm
         action={cardAction(model, card, 'approval')}
         approval={asked}
-        external={folded}
+        external={card.external}
         note={draftOf({ model, card }, 'approval')?.text ?? ''}
       />
     ) : (
@@ -682,7 +785,7 @@ const cardBody = ({ model, card }: CardProps): ReactElement | null => {
     )
   }
   if (reason === 'claim_expired') return <p>到时间了还没交，可以换人或停。</p>
-  if (reason !== undefined && block_seq !== null) return <CardQuestion model={model} card={card} />
+  if (awaitsReply(card)) return <CardQuestion model={model} card={card} />
   if (task.status === 'verifying')
     return card.submission ? (
       <CardReview model={model} card={card} />
@@ -701,8 +804,19 @@ const cardBody = ({ model, card }: CardProps): ReactElement | null => {
         它说没做成，<TextLink href={`${taskHref(task.id)}#actions`}>看原因、重试</TextLink>
       </p>
     )
+  const mine = cardHolder(task) === USER_ACTOR
   if (task.status === 'cancelled')
-    return <p data-stopped>已停。{task.started_at === null ? '' : '它在自己平台上可能还在跑。'}</p>
+    return (
+      <p data-stopped>
+        已停。{task.started_at === null || mine ? '' : '它在自己平台上可能还在跑。'}
+      </p>
+    )
+  if (mine)
+    return (
+      <p>
+        你接手了，做完<TextLink href={`${taskHref(task.id)}#actions`}>去交结果</TextLink>。
+      </p>
+    )
   return null
 }
 
@@ -710,7 +824,9 @@ const TaskChatCard: FC<CardProps> = ({ model, card }) => {
   const { task, notes, approvals } = card
   const { names, now } = model
   const over = isTerminalStatus(task.status)
-  const who = bot(taskAssignee(task) ?? '', names)
+  const holder = cardHolder(task)
+  const mine = holder === USER_ACTOR
+  const who = nameOf(holder ?? '', names)
   const stuck =
     task.blocked?.reason === 'claim_expired' ||
     (task.blocked?.reason === 'approval' && !awaitsApproval(card))
@@ -721,7 +837,11 @@ const TaskChatCard: FC<CardProps> = ({ model, card }) => {
       <Card>
         <CardHeader
           level={2}
-          title={<TextLink href={taskHref(task.id)}>{cardTitle(task)}</TextLink>}
+          title={
+            <TextLink href={taskHref(task.id)}>
+              {card.external ? '带外部内容的任务' : cardTitle(task)}
+            </TextLink>
+          }
           action={<CardStatus card={card} />}
         />
         <CardContent className="flex flex-col gap-3">
@@ -729,9 +849,14 @@ const TaskChatCard: FC<CardProps> = ({ model, card }) => {
           {task.basis?.kind === 'relayed' ? (
             <p data-relayed>{relayedText(bot(task.basis.entry, names))}</p>
           ) : null}
+          {card.external ? external(true, <p>要做的事：{cardTitle(task)}</p>) : null}
           {cardBody({ model, card })}
-          <NoteList notes={notes} who={who} entry={model.compose.entry?.name ?? '总入口'} />
-          {past ? <Decided approvals={approvals} external={model.external.has(task.id)} /> : null}
+          <NoteList
+            notes={notes}
+            who={mine ? null : who}
+            entry={model.compose.entry?.name ?? '总入口'}
+          />
+          {past ? <Decided approvals={approvals} external={card.external} /> : null}
         </CardContent>
         {over ? null : (
           <CardFooter className="items-start gap-4">
@@ -749,7 +874,7 @@ const TaskChatCard: FC<CardProps> = ({ model, card }) => {
                 trigger="停"
                 triggerSize="sm"
                 title="停掉这张任务？"
-                description="停了就结束了，不能恢复。它在自己平台上可能还在跑，要到那边去停。"
+                description={`停了就结束了，不能恢复。${mine ? '' : '它在自己平台上可能还在跑，要到那边去停。'}`}
                 confirm="停掉"
                 action={cardAction(model, card, 'cancel')}
               />
@@ -845,6 +970,10 @@ export const ChatLive: FC<{ model: ChatPageModel }> = ({ model }) => {
   )
 }
 
+/** 删除前要知道的：什么没了，什么还在，在哪。 */
+const removeText = (days: number) =>
+  `说过的话会从这里删掉，找不回来，还在等的回话也不等了。已经建的任务和补过的话会保留，里面有你的原话。删除前的每日备份约 ${days} 天后才换完，升级时另存的备份要自己删。bot 在自己平台上可能还在跑。`
+
 export const ChatPage: FC<{ model: ChatPageModel }> = ({ model }) => {
   const { view, compose, draft } = model
   const l = chatLists(model)
@@ -878,6 +1007,8 @@ export const ChatPage: FC<{ model: ChatPageModel }> = ({ model }) => {
         }
       >
         <ErrorBanner error={model.error} />
+        {/* 不在会自己换的几块里：看完、复制走之前一直在。 */}
+        {model.undelivered === null ? null : <Undelivered text={model.undelivered} />}
         <PageHeader
           title={title}
           meta={
@@ -890,7 +1021,7 @@ export const ChatPage: FC<{ model: ChatPageModel }> = ({ model }) => {
               trigger="删除对话"
               triggerSize="sm"
               title="删除这个对话？"
-              description="说过的话会真的删掉，找不回来；还在等的回话也不等了，bot 在自己平台上可能还在跑。从这里起的任务会保留，任务要求里你说过的原话也还在。"
+              description={removeText(model.backup_days)}
               confirm="删除"
               action={`${chatHref(view.chat_id)}/remove`}
             />
@@ -909,8 +1040,9 @@ export const ChatPage: FC<{ model: ChatPageModel }> = ({ model }) => {
 
 export interface PickModel {
   kind: 'task' | 'forward'
-  view: ChatView
+  view: ShownChat
   compose: ChatCompose
+  bots: readonly EntryCandidate[]
   names: RoleNames
   picked: ReadonlySet<number>
   to: string
@@ -943,6 +1075,16 @@ export const PickPage: FC<{ model: PickModel }> = ({ model }) => {
   const words = PICK[kind]
   const base = chatHref(view.chat_id)
   const list = view.messages.filter((m) => kind === 'forward' || m.from === 'owner')
+  /** 选中的里有外部内容，读不了的就不能选；还没选到的只写明。 */
+  const outside = list.some((m) => m.external && model.picked.has(m.n))
+  const options = recipientOptions(
+    model.compose.recipients,
+    kind === 'task'
+      ? { unfit: cannotTake(model.bots, { readonly: false, external: false }) }
+      : outside
+        ? { unfit: cannotRead }
+        : {},
+  )
   return (
     <SitePage
       current="chats"
@@ -991,8 +1133,8 @@ export const PickPage: FC<{ model: PickModel }> = ({ model }) => {
             <Select
               name="_to"
               placeholder="请选一个 bot"
-              defaultValue={model.to}
-              options={recipientOptions(model.compose.recipients)}
+              defaultValue={usable(options, model.to)}
+              options={options}
             />
           </Field>
           {kind === 'forward' ? (

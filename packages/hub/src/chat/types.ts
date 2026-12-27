@@ -21,7 +21,7 @@ import type { EventInput } from '../ledger/store.ts'
 /**
  * 对话与总入口：账本、后端、点头、页面之间的接口（add-conversation"接口"一节）。
  *
- * 出错统一用这几个码，说明写给不懂技术的人，页面直接显示：
+ * 出错统一用这几个码，说明写给不懂技术的人，页面直接显示；说到 bot 时写显示的名字，标识只放在单独的字段里：
  *
  * | 码 | 什么时候 |
  * |---|---|
@@ -30,9 +30,13 @@ import type { EventInput } from '../ledger/store.ts'
  * | `chat_full` | 没回的话满了；`details` 是 `RoomLeft`，还能写多少（按 `chatRoom` 算）；改发、再问放不下、一次转了超过 20 句给它看，也是它 |
  * | `task_too_long` | 这几句写不进一张任务：超过 20 句、拼起来太长、任务说明放不下（转成任务、bot 自己起、口头建单）；`details` 同上 |
  * | `secret_detected` | 话里有密钥 |
+ * | `idempotency_conflict` | 这个 `key` 已经用过，这次的内容不一样：上一次已经做了，这次什么都没做 |
  * | `invalid_arguments` | 句子编号不对、超长、收件人不能进这个项目 |
  * | `external_task` | 转的话里有外部内容，收件人不能读 |
  * | `external_reader_limit`、`readonly_task` | 转成任务时，选的 bot 接不了这样的任务（`checkAssignee`） |
+ *
+ * 带 `key` 的每个动作都一样：先认重发号，同号同内容返回第一次的结果，同号不同内容是 `idempotency_conflict`，
+ * 然后才核 `seen` 和别的。`seen` 不算内容。
  *
  * 请求到达的时刻由路由在最早那一处截取，作为 `at` 传进来，只用来判断到没到期，服务里不再自己取时间：
  * 备料、等写入的时候跨过到期那一刻，不改判。但账本里这一轮已经结束了就是结束了（清扫、使用者先写下了），
@@ -72,7 +76,11 @@ export interface ChatService {
     seen: number
     key: string
   }): Promise<Result<{ task_id: string; rest: string[] }>>
-  remove(chat_id: string): Result<null>
+  /**
+   * `cleaned: false`：已经删了、读不到了，磁盘上的旧副本还没清完；中枢自己接着清，使用者不用做什么。
+   * 从来没有过这个对话才是 `not_found`。
+   */
+  remove(chat_id: string): Result<{ cleaned: boolean }>
   /** 最近有动静的在前。 */
   list(filter?: { workspace?: string }): ChatSummary[]
   /** `after` 只影响 `messages`：只给编号比它大的；轮次和卡片总是全的，状态会变。 */
@@ -164,6 +172,8 @@ export interface ChatSummary {
   workspace: string
   /** 最近一句的开头，去掉换行；最多 60 个字。 */
   excerpt: string
+  /** 最近一句带外部内容：列表里不露出来。 */
+  last_external: boolean
   last_at: string
   /** 这个对话里说过话或收过话的 bot。 */
   roles: string[]

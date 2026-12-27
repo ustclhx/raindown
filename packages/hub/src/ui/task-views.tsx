@@ -46,11 +46,11 @@ import {
   AutoAccepted,
   approvalClosed,
   Blocked,
-  Concerns,
   PlatformAccepted,
   Retry,
   Submit,
   TalkSection,
+  talkHolder,
   Unclaimed,
 } from './task-actions-view.tsx'
 import { TaskOutcomes, TaskProgressSection, TaskSuggestions } from './task-links-view.tsx'
@@ -157,8 +157,8 @@ export interface TaskTalk
   key: string
   /** 没补上时写着的和原因。 */
   draft?: { text: string; error: string } | null
-  /** 没点成时附的话。 */
-  approval_note?: string
+  /** 没点成时附的话，和当时那张卡：换了一张就不填进去，只留着给复制。 */
+  approval_note?: { approval_id: string; text: string }
 }
 
 export interface TaskPageModel {
@@ -373,6 +373,7 @@ const TaskStatusBadge: FC<{ model: TaskPageModel }> = ({ model }) => {
 /** 现在归谁：领着的人，其次指给的角色。 */
 const holder = (model: TaskPageModel): string => {
   const { task, record, names } = model
+  if (model.talk) return nameOf(talkHolder(model) ?? '', names) || '没指定'
   const assignee = taskAssignee(task)
   if (record.handled_by && (record.handled_active || isTerminalStatus(task.status)))
     return nameOf(record.handled_by, names)
@@ -500,9 +501,6 @@ const Now: FC<{ model: TaskPageModel; shown: SubmissionView | null }> = ({ model
   if (shown)
     return (
       <div id="actions" className="flex flex-col gap-6" data-section="submissions">
-        {model.talk && model.pending === shown.submission_id ? (
-          <Concerns list={model.talk.concerns} external={model.external} />
-        ) : null}
         <TaskReview model={model} sub={shown} />
         <div className="flex flex-col gap-1 wrap-anywhere">
           <Decision model={model} sub={shown} />
@@ -538,8 +536,11 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
   const title = task.contract.title ?? headline(goal)
   const short = [...title].length > 40 ? `${[...title].slice(0, 40).join('')}…` : title
   const shown = shownSubmission(model)
-  // 待领、领取到期时，换手和取消就在要你做的事里面。
-  const arranged = task.status === 'queued' || expiredBlock(model)
+  // 待领、领取到期、等点头时断开的，换手和取消就在要你做的事里面。
+  const arranged =
+    task.status === 'queued' ||
+    expiredBlock(model) ||
+    approvalClosed(model.blocked, model.talk?.approvals)
   return (
     <SitePage
       current="board"
