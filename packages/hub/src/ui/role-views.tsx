@@ -2864,7 +2864,11 @@ export const RoleDetailPage: FC<{ model: RoleDetailModel }> = ({ model }) => {
           <Group title="设置" data-section="scope">
             <KeyValue items={[{ label: '角色标识', value: <code>{model.id}</code> }]} />
             <Disclosure
-              summary="改名称、项目和能做什么"
+              summary={
+                model.models === null
+                  ? '改名称、项目和能做什么'
+                  : '改名称、项目、能做什么和用的模型'
+              }
               open={model.problems.length > 0 || model.editProblems.size > 0}
             >
               <Card>

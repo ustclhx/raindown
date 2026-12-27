@@ -407,7 +407,8 @@ test('角色页填用的模型：记进文件，留空就清掉，旧页面没�
     return r.state === 'ok' ? r.principal.model : r.state
   }
   const page = await u.get(at)
-  expect(visibleText(page.html)).toContain('用的模型')
+  // 这一项收在折叠里，折叠的标题要写出来，不展开也知道在哪填。
+  expect(visibleText(page.html)).toContain('改名称、项目、能做什么和用的模型')
   const current = await readPrincipal(u.home, 'bot')
   if (current.state !== 'ok') throw new Error('读不到角色')
   const p = current.principal
