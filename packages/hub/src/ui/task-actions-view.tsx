@@ -444,7 +444,7 @@ const HandoffForm: FC<{ model: TaskPageModel; h: HandoffModel }> = ({ model, h }
 export const Arrange: FC<{ model: TaskPageModel; open?: boolean }> = ({ model, open = false }) => {
   const { task, handoff } = model
   if (isTerminalStatus(task.status) || isTrialTask(task)) return null
-  if (onRunPage(task)) return <RunPageNote />
+  if (onRunPage(task)) return <RunPageNote run={model.run} />
   const title = handoffTitle(task)
   // 换手没成功时，填的东西和出错原因要看得见。
   const failed = handoff !== null && (handoff.note !== '' || handoff.to !== '')
@@ -540,7 +540,7 @@ export const Unclaimed: FC<{ model: TaskPageModel }> = ({ model }) => {
 export const Retry: FC<{ model: TaskPageModel }> = ({ model }) =>
   onRunPage(model.task) ? (
     <Section title="没做成" id="actions" data-section="actions">
-      <RunPageNote />
+      <RunPageNote run={model.run} />
     </Section>
   ) : (
     <Section title="重试" id="actions" data-section="actions">
@@ -640,7 +640,7 @@ export const AutoAccepted: FC<{ model: TaskPageModel }> = ({ model }) => {
         </p>
       ) : null}
       {onRunPage(model.task) ? (
-        <RunPageNote when="发现不对" />
+        <RunPageNote run={model.run} when="发现不对" />
       ) : (
         <>
           <p data-return-note className="text-muted-foreground">

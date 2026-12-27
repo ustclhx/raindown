@@ -33,6 +33,7 @@ import { createBotPages } from './bot-routes.tsx'
 import { mountConnectPages } from './connect-routes.tsx'
 import { friendlyMessage } from './error-text.ts'
 import { errorPages } from './error-views.tsx'
+import { type FlowPagesDeps, mountFlowPages } from './flow-routes.tsx'
 import { formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
 import { Board, type BoardModel, InboxPage, type UiItem } from './inbox-views.tsx'
 import { type KnowledgePagesDeps, mountKnowledgePages } from './knowledge-routes.tsx'
@@ -141,6 +142,11 @@ export interface UiAppDeps {
   connect?: ConnectService
   /** bot 平台上的进度（add-platform-progress D6）：看板与任务页，与接口同一个服务。需要同时提供 `delivery`。 */
   progress?: ProgressReader
+  /**
+   * 工作流的几页（add-flows D12）：选模板、选人、运行页，和项目页、任务页、看板上通往它们的链接。需要同时提供
+   * `delivery`；未提供时页面不挂载，也没有任何入口。
+   */
+  flows?: Pick<FlowPagesDeps, 'flows' | 'setModel'>
 }
 
 const uiActRequest = z.strictObject({
@@ -339,6 +345,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
     ? createBoard({
         ...deps.delivery,
         ...(deps.progress ? { progress: deps.progress } : {}),
+        ...(deps.flows ? { flows: deps.flows.flows } : {}),
         ledger: deps.inbox.ledger,
         home: deps.inbox.home,
         now,
@@ -566,6 +573,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
         ...(board ? { board } : {}),
         ...(outcomes ? { outcomes } : {}),
         ...(deps.progress ? { progress: deps.progress } : {}),
+        ...(deps.flows ? { flows: deps.flows.flows } : {}),
         ledger: deps.inbox.ledger,
         tasks: deps.inbox.tasks,
         home: deps.inbox.home,
@@ -583,11 +591,25 @@ export function createUiApp(deps: UiAppDeps): Hono {
           ...deps.sources,
           ...(outcomes ? { outcomes } : {}),
           ...(board ? { board: board.read } : {}),
+          ...(deps.flows ? { flows: deps.flows.flows } : {}),
           ...(deps.knowledge?.reportTime ? { reportTime: deps.knowledge.reportTime } : {}),
           home: deps.inbox.home,
           ledger: deps.inbox.ledger,
           ...(deps.roles ? { principals: deps.roles.principals } : {}),
           registeredSecrets: deps.delivery.registeredSecrets,
+          now,
+        },
+        gate,
+      )
+    }
+    if (deps.flows) {
+      mountFlowPages(
+        app,
+        {
+          ...deps.flows,
+          home: deps.inbox.home,
+          registeredSecrets: deps.delivery.registeredSecrets,
+          ...(deps.settle ? { settle: deps.settle } : {}),
           now,
         },
         gate,

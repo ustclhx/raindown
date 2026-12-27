@@ -8,6 +8,7 @@ import {
 import { cn, TextLink } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { rulesOf } from '../delivery/run-page.ts'
+import type { TaskRun } from './flow-words.ts'
 import { AbsoluteTime } from './page.tsx'
 import type { RoleNames } from './task-shared.tsx'
 import type { TaskPageModel } from './task-views.tsx'
@@ -70,11 +71,27 @@ export function requiredFieldNames(spec: DeliverableSpec): Set<string> {
 export const onRunPage = (task: TaskView) => rulesOf(task).managed_by === 'run'
 
 /** 归运行页管的任务，原来放按钮的地方写这一句。 */
-export const RunPageNote: FC<{ when?: string }> = ({ when = '要重试、换人或停掉' }) => (
+export const RunPageNote: FC<{ run: TaskRun | null; when?: string }> = ({
+  run,
+  when = '要换人、退回或停掉',
+}) => (
   <p data-run-page className="text-muted-foreground">
-    这是工作流里的一步，{when}，请到那次运行的页面。
+    这是工作流里的一步，{when}，请到
+    <RunLink run={run} />。
   </p>
 )
+
+/** 那次运行的页面；工作流没接上时只有字。 */
+export const RunLink: FC<{ run: TaskRun | null }> = ({ run }) =>
+  run ? <TextLink href={run.href}>那次运行的页面</TextLink> : '那次运行的页面'
+
+/** 标题下面：属于哪个工作流的哪一步。 */
+export const RunOf: FC<{ run: TaskRun | null }> = ({ run }) =>
+  run?.about ? (
+    <p data-task-run className="wrap-anywhere">
+      工作流<TextLink href={run.href}>{run.about.name}</TextLink>里的一步：{run.about.step}
+    </p>
+  ) : null
 
 /** 只在等检查结果的那份不写"待验收"；作废的写明为什么。 */
 export const submissionState = (model: TaskPageModel, sub: SubmissionView): string =>

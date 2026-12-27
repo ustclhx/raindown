@@ -13,6 +13,7 @@ import { redactDeep } from '../secrets/redactor.ts'
 import { type BoardCard, type BoardItem, boardHref, itemId, itemsIn } from './board-cards.tsx'
 import type { PaneItem, TaskDetail } from './board-pane.tsx'
 import { BoardPage, isWorkColumn } from './board-views.tsx'
+import { runOfTask } from './flow-words.ts'
 import { BOARD_LAYOUT_COOKIE, type BoardLayout, resolveBoardLayout } from './forms.ts'
 import { mergeProgress } from './progress-board.ts'
 import { loadProjectNames, type ProjectNames } from './project-names.ts'
@@ -44,8 +45,11 @@ const firstLine = (text: string): string | null => {
 
 export type BoardDeps = Pick<
   TaskPagesDeps,
-  'ledger' | 'home' | 'registeredSecrets' | 'progress' | 'signOffStatus' | 'now'
+  'ledger' | 'home' | 'registeredSecrets' | 'progress' | 'flows' | 'signOffStatus' | 'now'
 >
+
+/** 一次取数里读过的运行，同一次运行的几张任务只读一遍。 */
+type RunsRead = NonNullable<Parameters<typeof runOfTask>[2]>
 
 /** 看板（`/ui/board`）的取数和路由；侧栏上"等你"的数量也从这里数，和看板总是同一个数。 */
 export function createBoard(deps: BoardDeps) {
@@ -62,7 +66,12 @@ export function createBoard(deps: BoardDeps) {
     return { kind: sub.state, platform: answer.platform, at: answer.answered_at }
   }
 
-  const card = (task: TaskView, names: RoleNames, projects: ProjectNames): BoardCard => {
+  const card = (
+    task: TaskView,
+    names: RoleNames,
+    projects: ProjectNames,
+    runs?: RunsRead,
+  ): BoardCard => {
     const stage = readTaskStage(ledger, task)
     const marks = ledger.taskObservation(task.id)
     const c = task.contract
@@ -93,6 +102,7 @@ export function createBoard(deps: BoardDeps) {
       external,
       readonly: marks?.readonly === true,
       evidence_failed: marks?.evidence?.outcome === 'fail',
+      run: runOfTask(deps.flows, task, runs),
       updated_at: task.updated_at,
     }
   }
@@ -109,9 +119,10 @@ export function createBoard(deps: BoardDeps) {
     const names = roleNames(await readRoles(deps.home), hide)
     const projects = await loadProjectNames(deps.home, hide)
     const view = (await deps.progress?.view()) ?? NO_PROGRESS
+    const runs: RunsRead = new Map()
     // 合并在筛选和截断之后：只有真的显示出来的卡片才收起平台上的那一行。
     const { cards, progress } = mergeProgress(
-      hideDeep([...open, ...done].map((t) => card(t, names, projects))),
+      hideDeep([...open, ...done].map((t) => card(t, names, projects, runs))),
       hideDeep(view),
       BOARD_DONE_LIMIT,
     )

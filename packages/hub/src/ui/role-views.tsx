@@ -15,6 +15,7 @@ import {
   PICKUP_MINUTES_MIN,
   PRINCIPAL_CAPABILITIES,
   PRINCIPAL_CAPABILITY_TEXT,
+  PRINCIPAL_MODEL_MAX,
   type PrincipalCapability,
   type PrincipalKind,
   quotedCapability,
@@ -163,6 +164,8 @@ export interface RoleFormValues {
   reads_external: boolean
   /** 同时最多做几张：只在修改时填。 */
   max_active: string
+  /** 用的模型：只在修改时填，没填是空的。 */
+  model?: string
 }
 
 /** 字段旁的问题：键是表单项（id、name、kind、workspaces、can、claim_minutes），其余放在表单顶部。 */
@@ -332,7 +335,9 @@ const RoleFields: FC<{
   withId: boolean
   /** 已经签发过凭据或用凭据做过任务：类别不能再改。 */
   kindLocked?: boolean
-}> = ({ values, projects, problems, withId, kindLocked = false }) => {
+  /** 别的角色填过的模型。 */
+  models?: readonly string[]
+}> = ({ values, projects, problems, withId, kindLocked = false, models = [] }) => {
   const problem = (field: string) => errorOf(problems.get(field))
   const general = problem('')
   return (
@@ -422,6 +427,23 @@ const RoleFields: FC<{
               step="1"
               defaultValue={values.max_active}
             />
+          </Field>
+        </div>
+      )}
+      {withId ? null : (
+        <div data-field="model">
+          <Field
+            id="r-model"
+            label="用的模型"
+            limit={PRINCIPAL_MODEL_MAX}
+            help={`可以不填。工作流要求几个 bot 用不同的模型时，按这里写的名字来分，Raindown 不核实。${
+              models.length > 0
+                ? `同一个模型，名字要写得一样，别的角色写过：${models.join('、')}。`
+                : ''
+            }`}
+            error={problem('model')}
+          >
+            <Input name="model" defaultValue={values.model} autoComplete="off" />
           </Field>
         </div>
       )}
@@ -884,6 +906,8 @@ export interface RoleDetailModel {
   /** 手里没结束的任务，按状态排好。 */
   held: HeldTask[]
   projects: ProjectNames
+  /** 别的角色填过的模型。 */
+  models: string[]
   error: PageError | null
   editProblems: FieldProblems
   credentials: RoleCredentialView[]
@@ -2635,6 +2659,7 @@ const EditForm: FC<{ model: RoleDetailModel }> = ({ model }) => (
       problems={model.editProblems}
       withId={false}
       kindLocked={model.kindLocked}
+      models={model.models}
     />
     <Button variant={model.step === null ? 'outline' : 'primary'} className="w-full sm:w-fit">
       {model.step === null ? '保存角色设置' : '保存，下一步预览'}

@@ -48,6 +48,7 @@ import {
   permitTaskFrom,
   type RejectionLog,
 } from '../delivery/service.ts'
+import type { FlowService } from '../flows/types.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { autoAcceptedMark, stageEvidence, stageFromEvents } from '../ledger/task-stage.ts'
@@ -59,6 +60,7 @@ import { boardHref } from './board-cards.tsx'
 import type { TaskDetail } from './board-pane.tsx'
 import type { Board } from './board-routes.tsx'
 import { friendlyMessage, issueReason } from './error-text.ts'
+import { runOfTask } from './flow-words.ts'
 import {
   FIELD_PREFIX,
   type FormValues,
@@ -136,6 +138,8 @@ export interface TaskPagesDeps {
   outcomes?: Pick<OutcomePages, 'task'>
   /** bot 平台上的进度（add-platform-progress D6）；没接上或没有登记时看板与任务页不变。 */
   progress?: ProgressReader
+  /** 工作流里的一步链接到那次运行（add-flows D12）；没接上时不给链接。 */
+  flows?: Pick<FlowService, 'run'>
   /** 等本人签收的任务，平台那边到哪一步了（add-platform-signoff D5）；没接上或没启用时不显示。 */
   signOffStatus?: PlatformSignOffReader
   /** 看板：从清单里签收、退回后回到清单（redesign-web-ui D5）。 */
@@ -772,6 +776,7 @@ export function mountTaskPages(
           subject: subject_key === WHOLE_SOURCE_KEY ? null : subjectLabel(subject_key),
         })),
       links,
+      run: runOfTask(deps.flows, task),
       error: extra.error ?? null,
       now: deps.now(),
     })

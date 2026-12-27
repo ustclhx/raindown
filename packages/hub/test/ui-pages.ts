@@ -15,6 +15,8 @@ import {
   demoConnect,
 } from './connect-pages.ts'
 import { QUESTION_OPTIONS } from './delivery-fixtures.ts'
+import { createFlowFake } from './flow-fake.ts'
+import { FLOW_PAGES, flowDeps, flowProjects, plainFlow } from './flow-pages.ts'
 import { ev, judged, rights } from './kb-auto-fixtures.ts'
 import {
   CURATOR,
@@ -290,6 +292,9 @@ export async function pageWorld(port?: number) {
   const bots = demoBots()
   // 申请和地址的有效时间从演示环境最后停在的那一刻算起。
   const connect = demoConnect(at(22, 10))
+  flowProjects(o.home)
+  const flows = flowDeps(createFlowFake(), at(22, 10))
+  await plainFlow(flows.flows)
   const u: UiEnv = await uiEnv({
     base: o,
     vault: new Map([['bots/demo-url', 'https://hooks.example.test/wake']]),
@@ -298,6 +303,7 @@ export async function pageWorld(port?: number) {
       now: () => o.now(),
       bots: bots.service,
       connect: connect.service,
+      flows,
       progress: {
         view: async ({ task } = {}) => (task === undefined ? PROGRESS : { ...PROGRESS, items: [] }),
       },
@@ -720,6 +726,7 @@ export const PAGES: UiPage[] = [
       })),
     ],
   ]),
+  ...pages('项目', FLOW_PAGES),
   ...pages('日报', [
     ['report', 'GET /ui/reports/:date', page(`/ui/reports/${dec(21)}`)],
     ['report-empty', 'GET /ui/reports/:date', page(`/ui/reports/${dec(10)}`)],

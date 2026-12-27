@@ -18,9 +18,11 @@ import {
   StatusBadge,
   TaskCard,
   TaskRow,
+  TextLink,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { BLOCKED_LABEL } from '../inbox/words.ts'
+import type { TaskRun } from './flow-words.ts'
 import type { BoardLayout } from './forms.ts'
 import { Time } from './page.tsx'
 import {
@@ -68,6 +70,8 @@ export interface BoardCard extends LinkedProgress {
   sign_off: PlatformSignOffStatus | null
   /** 当前这一版是你在 bot 的平台上签收或退回的；在 Raindown 里做的为 null。 */
   platform_decision: { kind: 'accepted' | 'returned'; platform: string; at: string } | null
+  /** 属于哪个工作流的哪一步（add-flows D12）；普通任务为 null。 */
+  run: TaskRun | null
   updated_at: string
 }
 
@@ -213,6 +217,15 @@ export const ExternalBadge = () => (
   </span>
 )
 
+/** 属于哪次运行：点了去那次运行的页面。 */
+export const CardRun: FC<{ run: TaskRun }> = ({ run }) => (
+  <p className={cn(line, 'text-muted-foreground')} data-task-run>
+    <TextLink href={run.href}>
+      {run.about ? `${run.about.name} · ${run.about.step}` : '工作流里的一步'}
+    </TextLink>
+  </p>
+)
+
 /** 你在平台上做的决定。 */
 export const PlatformDecision: FC<{
   decision: NonNullable<BoardCard['platform_decision']>
@@ -345,6 +358,7 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
     problem: problemOf(c),
     extra: [
       marked ? <CardBadges key="badges" card={c} /> : null,
+      c.run ? <CardRun key="run" run={c.run} /> : null,
       c.platform_decision ? (
         <PlatformDecision key="decision" decision={c.platform_decision} now={now} />
       ) : null,
