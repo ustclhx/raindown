@@ -44,6 +44,11 @@
       "type": "number",
       "description": "同时最多做几张，1–20，缺省 1"
     },
+    "model": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "用的是什么模型，1–60 字；修改时给空文字就是清除"
+    },
     "reads_external": {
       "type": "boolean",
       "description": "能不能读外部内容：只能在建角色时选，之后不能改；能读外部内容的角色只能读、记录、提建议，只能领只读任务"

@@ -14,6 +14,7 @@ import {
   PRINCIPAL_KINDS,
   PRINCIPAL_NAME_MAX,
   PRINCIPAL_WORKSPACES_MAX,
+  principalModel,
   principalReadsExternal,
   principalWake,
   uniqueItems,
@@ -78,6 +79,8 @@ export const principalFile = z
       .meta({
         description: `同时最多做几张任务，${MAX_ACTIVE_MIN}–${MAX_ACTIVE_MAX}，不写就是 ${MAX_ACTIVE_DEFAULT}`,
       }),
+    // 不设缺省值：没写的不补写进文件（add-flows D7）。
+    model: principalModel.optional(),
     reads_external: principalReadsExternal,
     wake: principalWake.optional(),
     automation: automationRules.optional(),

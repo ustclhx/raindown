@@ -413,6 +413,8 @@ function deliverableOf(task: BriefTask, selfClosing: boolean): BriefDeliverable[
           ...(f.max === undefined ? {} : { max: f.max }),
           integer: f.integer,
         }
+      case 'doc':
+        return base
       default:
         return { ...base, max_items: f.max_items }
     }

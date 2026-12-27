@@ -49,6 +49,7 @@ import {
   SUBMISSION_SUMMARY_MAX,
   submissionId,
   submissionKnowledge,
+  submissionModel,
   TRIAL_FINISH_REASONS,
   TRIAL_STEPS,
 } from './delivery.ts'
@@ -222,6 +223,7 @@ export const eventPayloads = {
       .meta({ description: '按固定副本字段顺序规范化的结果单字段，没填的不出现' }),
     deliverable_version: deliverableVersionSchema,
     knowledge: submissionKnowledge.optional(),
+    model: submissionModel.optional(),
     ...PROVENANCE_EXTENSION,
   }),
   'task.checked': z.strictObject({

@@ -35,6 +35,7 @@ import {
   PICKUP_MINUTES_MAX,
   PICKUP_MINUTES_MIN,
   PRINCIPAL_CAPABILITIES_DESCRIPTION,
+  PRINCIPAL_MODEL_MAX,
   quotedCapability,
   WAKE_HEADERS_MAX,
   wakeSecretPath,
@@ -107,6 +108,7 @@ function describeRole(role: PrincipalView): string {
       : []),
     `领取时长：${role.claim_minutes} 分钟`,
     `同时最多做：${role.max_active ?? MAX_ACTIVE_DEFAULT} 张`,
+    ...(role.model === undefined ? [] : [`用的模型：${role.model}`]),
     ...(role.automation && role.automation.length > 0
       ? [
           `自动化规则（${RULE_FIXED_LIMITS}）`,
@@ -201,6 +203,12 @@ const fields = {
   max_active: z.number().meta({
     description: `同时最多做几张，1–${MAX_ACTIVE_MAX}，缺省 ${MAX_ACTIVE_DEFAULT}；提问、卡住、等签收和等它来取的不算`,
   }),
+  model: z
+    .string()
+    .max(200)
+    .meta({
+      description: `用的是什么模型，1–${PRINCIPAL_MODEL_MAX} 字；只用来核对工作流里要求的不同模型`,
+    }),
 }
 
 /**
@@ -468,6 +476,7 @@ export const roleAddOp = defineOperation({
     can: fields.can.optional(),
     claim_minutes: fields.claim_minutes.optional(),
     max_active: fields.max_active.optional(),
+    model: fields.model.optional(),
     reads_external: z
       .boolean()
       .optional()
@@ -488,6 +497,7 @@ export const roleAddOp = defineOperation({
       can?: string[]
       claim_minutes?: number
       max_active?: number
+      model?: string
       reads_external?: boolean
       automation_file?: string
     } & WakeCliInput,
@@ -514,7 +524,7 @@ export const roleEditOp = defineOperation({
   name: 'role_edit',
   cli: 'role edit',
   summary:
-    '修改角色的名字、类别、项目、能力、领取时长、同时最多做几张或通知方式，下一次调用就生效（只限使用者本人；标识不能改）',
+    '修改角色的名字、类别、项目、能力、领取时长、同时最多做几张、用的模型或通知方式，下一次调用就生效（只限使用者本人；标识不能改）',
   input: z.strictObject({
     id: roleId,
     name: fields.name.optional(),
@@ -526,6 +536,9 @@ export const roleEditOp = defineOperation({
     }),
     claim_minutes: fields.claim_minutes.optional(),
     max_active: fields.max_active.optional(),
+    model: fields.model.optional().meta({
+      description: `用的是什么模型，1–${PRINCIPAL_MODEL_MAX} 字；写成 --model= 就是清除`,
+    }),
     reads_external: z
       .union([z.boolean(), z.enum(['true', 'false'])])
       .optional()
@@ -551,6 +564,7 @@ export const roleEditOp = defineOperation({
       clear_can?: boolean
       claim_minutes?: number
       max_active?: number
+      model?: string
       reads_external?: boolean | 'true' | 'false'
       automation_file?: string
       automation_clear?: boolean

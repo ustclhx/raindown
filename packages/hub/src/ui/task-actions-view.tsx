@@ -129,6 +129,8 @@ const FieldInput: FC<{
               maxLength={field.max_length}
               defaultValue={textareaValue(value)}
             />
+          ) : field.type === 'doc' ? (
+            <Textarea name={name} rows={12} defaultValue={textareaValue(value)} />
           ) : (
             <Textarea
               name={name}

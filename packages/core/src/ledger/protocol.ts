@@ -46,6 +46,7 @@ import {
   PRINCIPAL_CAPABILITIES,
   PRINCIPAL_CAPABILITIES_DESCRIPTION,
   PRINCIPAL_KINDS,
+  PRINCIPAL_MODEL_MAX,
   principalId,
   quotedCapability,
   WAKE_BODY_MAX_BYTES,
@@ -257,6 +258,23 @@ export const PROTOCOL_ERRORS = {
   not_handoffable: { status: 409, kind: 'failure' },
   /** 工作流的任务不能在这里处理，要去那次运行（add-task-sharing-rules D2）；details.run_id 是哪次。 */
   use_run_page: { status: 409, kind: 'failure' },
+  // 工作流（add-flows）。查不到定义、查不到运行。
+  flow_not_found: { status: 404, kind: 'failure' },
+  flow_run_not_found: { status: 404, kind: 'failure' },
+  // 定义有问题，存不了、开不了：`details.problems` 是全部问题。
+  invalid_flow: { status: 422, kind: 'failure' },
+  // 看到的版本不是现在的（在别处改过、删过）；看到的那条事件之后又有了新的。
+  flow_changed: { status: 409, kind: 'failure' },
+  flow_run_changed: { status: 409, kind: 'failure' },
+  // 同时跑的次数或今天的位置数到了上限，不开。
+  flow_limit: { status: 409, kind: 'failure' },
+  // 使用者的这个决定此刻不成立，说明里写为什么。
+  flow_not_allowed: { status: 409, kind: 'failure' },
+  // 给 bot 的：运行停下了、同时在做的满了、这一份不能由它来做、自报的模型和登记的不同。
+  flow_paused: { status: 409, kind: 'failure' },
+  flow_full: { status: 409, kind: 'failure' },
+  flow_person_unfit: { status: 409, kind: 'failure' },
+  model_mismatch: { status: 409, kind: 'failure' },
   /** 换手需要先确认上一位已经停手（D11）。 */
   stop_unconfirmed: { status: 409, kind: 'failure' },
   /** 换手依据的领取或结果单已不是最新的（D11）。 */
@@ -1363,6 +1381,10 @@ export const principalView = z
       .int()
       .optional()
       .meta({ description: `同时最多做几张；角色文件里没写时不带，按 ${MAX_ACTIVE_DEFAULT} 算` }),
+    model: z
+      .string()
+      .optional()
+      .meta({ description: '使用者填的：用的是什么模型；角色文件里没写时不带。只给本人看' }),
     automation: z.array(automationRule).optional().meta({
       description: '自动化规则；没写时不带',
     }),
@@ -1501,6 +1523,12 @@ const roleFields = {
   max_active: z.number().meta({
     description: `同时最多做几张，${MAX_ACTIVE_MIN}–${MAX_ACTIVE_MAX}，缺省 ${MAX_ACTIVE_DEFAULT}`,
   }),
+  model: z
+    .string()
+    .max(200)
+    .meta({
+      description: `用的是什么模型，1–${PRINCIPAL_MODEL_MAX} 字；修改时给空文字就是清除`,
+    }),
   reads_external: z.boolean().meta({
     description:
       '能不能读外部内容：只能在建角色时选，之后不能改；能读外部内容的角色只能读、记录、提建议，只能领只读任务',
@@ -1572,6 +1600,7 @@ export const addRoleRequest = z
     can: roleFields.can.optional(),
     claim_minutes: roleFields.claim_minutes.optional(),
     max_active: roleFields.max_active.optional(),
+    model: roleFields.model.optional(),
     reads_external: roleFields.reads_external.optional(),
     automation: roleFields.automation.optional(),
     ...wakeFields,
@@ -2132,6 +2161,7 @@ export const editRoleRequest = z
     can: roleFields.can.optional(),
     claim_minutes: roleFields.claim_minutes.optional(),
     max_active: roleFields.max_active.optional(),
+    model: roleFields.model.optional(),
     reads_external: roleFields.reads_external.optional().meta({
       description: '只能保持原值：能不能读外部内容在建角色时定下，改它返回 invalid_role',
     }),
@@ -2140,7 +2170,7 @@ export const editRoleRequest = z
   })
   .refine((r) => Object.values(r).some((v) => v !== undefined), {
     message:
-      '至少要改一项：name、kind、workspaces、can、claim_minutes、max_active、automation 或通知选项',
+      '至少要改一项：name、kind、workspaces、can、claim_minutes、max_active、model、automation 或通知选项',
   })
   .meta({ title: 'POST /v1/roles/:id 请求体' })
 export type EditRoleRequest = z.infer<typeof editRoleRequest>
@@ -2464,7 +2494,7 @@ export const sessionBindingData = z.discriminatedUnion('kind', [
   // 角色凭据（add-role-claims D4）：显式映射成公开字段，不返回内部角色对象。
   z.object({
     kind: z.literal('role'),
-    role: principalView.omit({ owner: true, max_active: true }),
+    role: principalView.omit({ owner: true, max_active: true, model: true }),
     credential: z.object({ id: hubTokenId, delegate: z.boolean() }),
   }),
   z.object({ kind: z.literal('none') }),

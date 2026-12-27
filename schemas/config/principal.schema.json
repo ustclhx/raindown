@@ -63,6 +63,12 @@
       "minimum": 1,
       "maximum": 20
     },
+    "model": {
+      "type": "string",
+      "description": "用的是什么模型，1–60 个字；只用来核对工作流里要求的不同模型",
+      "minLength": 1,
+      "maxLength": 60
+    },
     "reads_external": {
       "default": false,
       "description": "能不能读外部内容：只能在建角色时选，从第一次签发凭据起固定；能读外部内容的角色不能有动手类能力、只能领只读任务",
