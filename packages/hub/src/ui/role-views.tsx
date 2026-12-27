@@ -23,6 +23,7 @@ import {
   type ShowRoleTrialData,
   type TrialCapability,
   type TrialWakeView,
+  WAKE_BODY_DEFAULT,
   WAKE_HEADERS_MAX,
   WAKE_SECRETS_OK_TEXT,
   type WakeRecentRecord,
@@ -1710,10 +1711,6 @@ const WAKE_FORM = 'wake-form'
 /** 请求头默认显示前几行，其余收起。 */
 const WAKE_HEADERS_SHOWN = 2
 
-/** 还没有通知地址时先填上的正文：和不写正文时发的一样，多了一句给 bot 看的话。 */
-export const WAKE_BODY_SAMPLE =
-  '{"type":"raindown.wake","version":1,"role":"{{role}}","text":"{{text}}"}'
-
 /** 改叫醒方式的表单：只交叫醒方式这几项，角色的其他设置不动。 */
 const WakeForm: FC<{
   action: string
@@ -1750,7 +1747,7 @@ const WakeForm: FC<{
     </div>
   )
   const body =
-    form.body ?? (nowUrl ? (nowUrl.body_masked ? '' : (nowUrl.body ?? '')) : WAKE_BODY_SAMPLE)
+    form.body ?? (nowUrl ? (nowUrl.body_masked ? '' : (nowUrl.body ?? '')) : WAKE_BODY_DEFAULT)
   const args = Array.from({ length: LOCAL_COMMAND_ARGS_MAX }, (_, i) => form.args[i] ?? '')
   const argInput = (a: string, i: number) => (
     <Input

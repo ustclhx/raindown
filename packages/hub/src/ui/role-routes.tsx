@@ -53,6 +53,7 @@ import {
   trialPrompt,
   UNAVAILABLE_KNOWLEDGE,
   UNRECORDED_CHECK,
+  WAKE_BODY_DEFAULT,
   WAKE_HEADERS_MAX,
   type WakeConfig,
   type WakeSecretsStatusData,
@@ -109,7 +110,6 @@ import {
   type TrialSummary,
   trialEnded,
   trialHref,
-  WAKE_BODY_SAMPLE,
   type WakeFormValues,
   type WakeModel,
   type WakeSecretState,
@@ -1297,10 +1297,12 @@ export function mountRolePages(
         const oldBody = now && 'url' in now ? now.body : undefined
         const masked = oldBody !== undefined && hide(oldBody) !== oldBody
         const same = (a: string, b: string) => a.replace(/\r\n?/g, '\n').trim() === b.trim()
-        // 换了地址、正文还是页面带出来的那份：和请求头一样不带过去，提醒重填。
+        // 换了地址、正文还是页面带出来的那份：当作没给，带不带过去由 `applyWakeEdit` 定。
         const untouched = !kept && w.body !== null && oldBody !== undefined && same(oldBody, w.body)
         const body =
-          w.body === null || untouched || (w.body.trim() === '' && (!kept || masked))
+          w.body === null ||
+          untouched ||
+          (w.body.trim() === '' && (masked || oldBody === undefined))
             ? kept?.body
             : w.body.trim() === ''
               ? ''
@@ -1475,7 +1477,7 @@ export function mountRolePages(
           ) ||
           (wakeForm.body !== null &&
             wakeForm.body !== storedBody &&
-            wakeForm.body !== WAKE_BODY_SAMPLE))
+            wakeForm.body !== WAKE_BODY_DEFAULT))
       )
         lostUrl.push('刚才填的密钥、请求头和正文也不会显示在页面上，请重新填一遍。')
       const wakeRejected = (problem: string) =>

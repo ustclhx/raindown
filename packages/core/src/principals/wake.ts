@@ -61,7 +61,8 @@ const usage = (message: string): Result<never> => fail('usage', 'invalid_argumen
  * - 给明文地址时 `wake_auth` 与 `wake_no_auth` 恰好一个；地址是 `secret://` 引用时可以都不给（不带鉴权头），
  *   但不能都给；地址变了绝不沿用旧的 `authorization`；
  * - 只给 `wake_headers`、`wake_body`：保留原地址，只换给了的那一项；原来是运行命令的不能带它们；
- * - 给了地址就不沿用旧的请求头和正文，同一次也给了新的才写新的；清掉了什么由 `wakeCleared` 算；
+ * - 给了地址就不沿用旧的请求头和正文，同一次也给了新的才写新的；清掉了什么由 `wakeCleared` 算。
+ *   正文和 `WAKE_BODY_DEFAULT` 逐字相同的除外，照旧沿用；
  * - 孤立或混用的选项一律用法错误。
  */
 export function applyWakeEdit(
@@ -94,10 +95,12 @@ export function applyWakeEdit(
   if (self) return ok(null)
   const pickup = input.pickup_minutes ?? old?.pickup_minutes ?? PICKUP_MINUTES_DEFAULT
   if (url) {
+    // 默认正文没有使用者自己写的东西，换了地址照样能用；别的都不带过去。
+    const kept = old !== undefined && 'url' in old && old.body === WAKE_BODY_DEFAULT
     return ok({
       url: input.wake_url as string,
       ...(auth ? { authorization: input.wake_auth as string } : {}),
-      ...wakeExtras(input, undefined),
+      ...wakeExtras(input, kept ? { body: WAKE_BODY_DEFAULT } : undefined),
       pickup_minutes: pickup,
     })
   }
@@ -131,6 +134,10 @@ export function applyWakeEdit(
   return ok(undefined)
 }
 
+/** 网页上还没有通知地址时先填上的正文：和不写正文时发的一样，多了一句给 bot 看的话。 */
+export const WAKE_BODY_DEFAULT =
+  '{"type":"raindown.wake","version":1,"role":"{{role}}","text":"{{text}}"}'
+
 type WakeExtras = Pick<Extract<WakeConfig, { url: string }>, 'headers' | 'body'>
 
 /** 请求头与正文样板的新值：给了就用给的（空的表示清除），没给沿用 `old`。 */
@@ -152,7 +159,7 @@ export interface WakeCleared {
 }
 
 /**
- * 这次修改顺带清掉了什么（add-bot-connect D15）：换地址、换成命令或自己来时，旧的请求头和正文不会带过去，
+ * 这次修改顺带清掉了什么（add-bot-connect D15）：换地址、换成命令或自己来时，旧的请求头和改过的正文不会带过去，
  * 要告诉本人重填。使用者这次自己给了那一项（包括给空的来清除）就不算。什么都没清掉时为 null。
  */
 export function wakeCleared(

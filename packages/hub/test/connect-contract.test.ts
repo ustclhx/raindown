@@ -29,7 +29,7 @@ interface Client {
 }
 interface Subject {
   service: ConnectService
-  ask(code: string, o?: { name?: string; device?: boolean }): Promise<Client>
+  ask(code: string, o?: { name?: string; device?: boolean; redirect_uri?: string }): Promise<Client>
   /** 带着这个回跳地址来登录，收不收。 */
   accepts(code: string, redirect_uri: string): Promise<boolean>
   removeRole(id: string): Promise<unknown>
@@ -48,6 +48,7 @@ const subjects: Record<string, () => Promise<Subject>> = {
         const user_code = o.device ? `BDF-KM${'PQRSTVWXZ'[n++ % 9]}` : null
         const asked = fake.client.ask(code, {
           ...(o.name === undefined ? {} : { name: o.name }),
+          ...(o.redirect_uri === undefined ? {} : { redirect_uri: o.redirect_uri }),
           ...(user_code === null ? {} : { user_code }),
         })
         return {
@@ -396,6 +397,30 @@ for (const [name, open] of Object.entries(subjects)) {
       expect(service.approved(denied.id, SESSION)).toBeNull()
       s.advance(10 * MINUTE)
       expect(service.approved(device.id, SESSION)).toBeNull()
+    })
+
+    test('授权码多久过期：回到本机的 1 分钟，回到别的网站、要人贴代码的 5 分钟；接入页等多久跟着它', async () => {
+      for (const [redirect_uri, minutes] of [
+        ['http://127.0.0.1:51945/callback', 1],
+        ['http://localhost:51945/callback', 1],
+        ['https://paste.example/oauth-callback', 5],
+      ] as const) {
+        const s = await open()
+        const waiting = (code: string) => s.service.address(code)?.awaiting_login
+        const code = await made(s)
+        const late = await s.ask(code, { redirect_uri })
+        const { grant } = await approved(s, late.id)
+        s.advance(minutes * MINUTE - 1)
+        expect(waiting(code)).toBe(true)
+        s.advance(1)
+        expect(waiting(code)).toBe(false)
+        expect(await late.finish(grant)).toBe('invalid_grant')
+
+        const intime = await s.ask(code, { redirect_uri })
+        const again = await approved(s, intime.id, EXISTING as never)
+        s.advance(minutes * MINUTE - 1)
+        expect(await intime.finish(again.grant)).toBe('ok')
+      }
     })
 
     test('换令牌的过程里：从批准到连上，随时看都是在等或者已经连上，没有中间那一下“没连上”', async () => {
