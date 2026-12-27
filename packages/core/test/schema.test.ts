@@ -13,7 +13,7 @@ test('日期：只接受真实存在的 YYYY-MM-DD 字符串', () => {
 
 describe('workspace 定义', () => {
   test('product 必须有 repos；function 不需要', () => {
-    const ws = { id: 'product-res', name: 'Product Res', description: 'd' }
+    const ws = { id: 'product-app', name: 'Product Res', description: 'd' }
     expect(workspaceSchema.safeParse({ ...ws, kind: 'product', repos: ['~/w/p'] }).success).toBe(
       true,
     )

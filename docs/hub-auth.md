@@ -1,7 +1,5 @@
 # 中枢鉴权与操作者身份
 
-（add-m1-inbox design D9；hub-daemon spec "Token 认证""只有本人能做的操作"）
-
 ## 令牌和角色凭据
 
 | token | 位置 | 身份 |
@@ -325,7 +323,7 @@ MCP 层的限制（`raindown mcp` 的 actor 不能是 user 或保留身份、没
 
 ## Web 页面（`/ui`）
 
-（add-m1-inbox 6.1，design D5；inbox-web spec）`/ui` 是与 `/v1` 完全分开的一条鉴权路径：页面用会话 cookie，
+`/ui` 是与 `/v1` 完全分开的一条鉴权路径：页面用会话 cookie，
 `/v1` 只认 `Authorization: Bearer`，**不读 cookie**，所以会话 cookie 拿不到任何 `/v1` 接口。
 
 登录流程：

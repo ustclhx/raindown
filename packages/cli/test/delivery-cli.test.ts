@@ -27,7 +27,7 @@ useIsolatedEnv()
  * 中枢按身份拒绝（本期交付任务只有本人能建、领、交、签）。
  */
 
-const WS = 'ws/product-res'
+const WS = 'ws/product-app'
 
 /** 要求两项都填的约定，带观察期（本版本只记录、不生效）。 */
 const TWO_FIELDS_YAML = `title: 两项必填

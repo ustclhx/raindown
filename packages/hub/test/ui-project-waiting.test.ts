@@ -13,7 +13,7 @@ afterEach(() => {
   for (const e of envs.splice(0)) e.cleanup()
 })
 
-const PROJECT = '/ui/projects/product-res'
+const PROJECT = '/ui/projects/product-app'
 
 async function setup() {
   const asked: string[] = []
@@ -96,7 +96,7 @@ test('只是平台上在问的去任务页开头，等签收的去操作区', as
 test('建议写角色的名字，不写标识', async () => {
   const e = await setup()
   const made = await e.roleCall(7, 'POST', '/v1/suggestions', {
-    workspace: 'ws/product-res',
+    workspace: 'ws/product-app',
     kind: 'task',
     task: { goal: '调长超时', assignee: 'bot' },
     why: '最近常超时',

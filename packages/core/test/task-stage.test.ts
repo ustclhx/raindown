@@ -22,12 +22,12 @@ import { PINNED_GENERAL } from './helpers.ts'
 
 const baseTask = taskView.parse({
   id: 't_stage',
-  workspace: 'ws/product-res',
+  workspace: 'ws/product-app',
   status: 'running',
   contract: {
     kind: 'delivery',
     goal: '完成修改并交付审阅',
-    workspace: 'ws/product-res',
+    workspace: 'ws/product-app',
     owner: 'user',
     deliverable: 'general',
   },
@@ -115,7 +115,7 @@ describe('任务阶段', () => {
         contract: {
           kind: 'delivery',
           goal: '整理对比表',
-          workspace: 'ws/product-res',
+          workspace: 'ws/product-app',
           owner: 'user',
           deliverable: 'general',
         },
@@ -380,7 +380,7 @@ describe('通知后没人来领（add-bot-access D17 第 3 条）', () => {
       contract: {
         kind: 'delivery',
         goal: '整理对比表',
-        workspace: 'ws/product-res',
+        workspace: 'ws/product-app',
         owner: 'user',
         deliverable: 'general',
         assignee: 'aa',

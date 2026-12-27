@@ -77,7 +77,7 @@ describe('生效', () => {
     expect(items[0]?.body).toContain(
       '最早从生效后的第二天开始观察（下一次算日报时生效）；请把判定日改到 12 月 24 日或以后',
     )
-    expect(items[0]?.body).toContain('/ui/projects/product-res')
+    expect(items[0]?.body).toContain('/ui/projects/product-app')
   })
 
   test('探测次数注定不够：每 15 分钟、1 天最多 96 次，凑不够 100 次', async () => {
@@ -268,7 +268,7 @@ describe('计划探测次数（纽约时区的夏令时两天）', () => {
     await e.fire(7, { month: 3 })
     e.probe('site', at(7, 23, 0, 3), at(9, 1, 0, 3), 5)
     await e.fire(9, { month: 3 })
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect(e.tallies(p?.record ?? '').map((t) => [t.date, t.complete, t.counted, t.gaps])).toEqual([
       ['2026-03-08', true, 276, []],
     ])
@@ -302,7 +302,7 @@ describe('每天记下计数与到期判定', () => {
       )
     }
     await e.fire(23)
-    const pending = e.store.outcomesByWorkspace('ws/product-res', { state: 'judged' })
+    const pending = e.store.outcomesByWorkspace('ws/product-app', { state: 'judged' })
     const byDecision = Object.fromEntries(
       pending.map((p) => [p.decision.split('/').at(-1), p.judged?.verdict]),
     )
@@ -364,7 +364,7 @@ describe('每天记下计数与到期判定', () => {
       .filter((r) => r.probe?.manual === true)
     expect(manual).toHaveLength(50)
     await e.fire(23)
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect(
       e.tallies(p?.record ?? '').map((t) => [t.complete, t.counted, t.bad, t.unknown]),
     ).toEqual([[true, 288, 3, 0]])
@@ -381,7 +381,7 @@ describe('每天记下计数与到期判定', () => {
     e.probeSource('site', 5, 'http://127.0.0.1:2/health')
     e.probe('site', at(22, 12), at(23, 1), 5)
     await e.fire(23)
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect(e.tallies(p?.record ?? '').map((t) => t.reasons)).toEqual([['source_changed']])
     expect(p?.judged?.verdict).toBe('insufficient')
     expect(e.outcomeItems()[0]?.body).toContain('数据源的采集方式、探测地址或探测条件改过')
@@ -426,7 +426,7 @@ describe('每天记下计数与到期判定', () => {
     e.push('site', at(26, 10), at(27, 0, 30), 10 * MIN)
     await e.fire(23, { clock: at(23, 8, 30) })
     await e.fire(28, { clock: at(28, 9) })
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect(e.tallies(p?.record ?? '').map((t) => [t.date, t.complete])).toEqual([
       [dec(22), true],
       [dec(23), false],
@@ -448,7 +448,7 @@ describe('每天记下计数与到期判定', () => {
     await e.fire(21)
     pushDays(e, 22, 22)
     await e.fire(23, { clock: at(23, 10) })
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect([p?.judged?.verdict, p?.judged?.judged_on]).toEqual(['met', dec(23)])
     expect(outcomeView(p?.fixed as never, e.tallies(p?.record ?? ''), p?.judged ?? null).late).toBe(
       false,
@@ -464,7 +464,7 @@ describe('每天记下计数与到期判定', () => {
     expect(await e.fire(22, { clock: at(23, 7) })).toBe(true)
     // 日报日期仍是计划时刻的前一天。
     expect(e.store.dailyReport(dec(21))?.outcomes?.map((r) => r.verdict)).toEqual(['met'])
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect(p?.judged?.judged_on).toBe(dec(23))
   })
 
@@ -475,7 +475,7 @@ describe('每天记下计数与到期判定', () => {
     await e.fire(21)
     pushDays(e, 22, 22)
     expect(await e.fire(23)).toBe(true)
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect(judgedOf(e, p?.record ?? '')).toHaveLength(1)
     const before = e.tallies(p?.record ?? '')
     // 同一次重复触发、新的日报对象（重启）补发同一次：不写。
@@ -537,7 +537,7 @@ describe('每天记下计数：经日报那一批的读取', () => {
     await e.fire(21)
     probes(e, at(21, 23), at(23, 1), (t) => t > at(22, 14) && t < at(22, 16))
     await e.fire(23)
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect(e.tallies(p?.record ?? '').map((t) => [t.complete, t.reasons, t.gaps])).toEqual([
       [false, ['gap'], [{ from: iso(at(22, 14)), to: iso(at(22, 16)) }]],
     ])
@@ -554,7 +554,7 @@ describe('每天记下计数：经日报那一批的读取', () => {
     await e.fire(21)
     probes(e, at(21, 23), at(24, 1), (t) => t === at(22, 23, 55) || t === at(23))
     await e.fire(24)
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect(e.tallies(p?.record ?? '').map((t) => [t.date, t.reasons, t.gaps])).toEqual([
       [dec(22), ['gap'], [{ from: iso(at(22, 23, 50)), to: iso(at(23)) }]],
       [dec(23), ['gap'], [{ from: iso(at(23)), to: iso(at(23, 0, 5)) }]],
@@ -566,7 +566,7 @@ describe('每天记下计数：经日报那一批的读取', () => {
     await f.fire(21)
     probes(f, at(21, 20), at(23, 1), (t) => t > at(21, 23) && t < at(22, 0, 10))
     await f.fire(23)
-    const [q] = f.store.outcomesByWorkspace('ws/product-res')
+    const [q] = f.store.outcomesByWorkspace('ws/product-app')
     expect(f.tallies(q?.record ?? '').map((t) => [t.reasons, t.gaps])).toEqual([
       [['gap'], [{ from: iso(at(22)), to: iso(at(22, 0, 10)) }]],
     ])
@@ -584,7 +584,7 @@ describe('每天记下计数：经日报那一批的读取', () => {
       e.push('site', t, t + 1, MIN)
     }
     await e.fire(25)
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect(e.tallies(p?.record ?? '').map((t) => [t.date, t.complete, t.reasons])).toEqual([
       [dec(22), true, []],
       [dec(23), false, ['no_samples']],
@@ -610,7 +610,7 @@ describe('观察期里改口径就截断', () => {
       measure: failRate({ observe_days: 3, target: 5 }),
     })
     await e.fire(24)
-    const [old] = e.store.outcomesByWorkspace('ws/product-res', { state: 'judged' })
+    const [old] = e.store.outcomesByWorkspace('ws/product-app', { state: 'judged' })
     expect([old?.judged?.verdict, old?.judged?.cut, old?.fixed.measure.target]).toEqual([
       'insufficient',
       'measure_changed',
@@ -645,7 +645,7 @@ describe('观察期里改口径就截断', () => {
       measure: failRate({ observe_days: 7 }),
     })
     await e.fire(22)
-    const all = e.store.outcomesByWorkspace('ws/product-res')
+    const all = e.store.outcomesByWorkspace('ws/product-app')
     expect(all.map((o) => [o.state, o.judged?.cut ?? null, o.fixed.measure.observe_days])).toEqual([
       ['pending', null, 7],
       ['judged', 'measure_changed', 8],
@@ -671,7 +671,7 @@ describe('观察期里改口径就截断', () => {
     await e.fire(22)
     const cut = Object.fromEntries(
       e.store
-        .outcomesByWorkspace('ws/product-res', { state: 'judged' })
+        .outcomesByWorkspace('ws/product-app', { state: 'judged' })
         .map((o) => [o.decision, o.judged?.cut]),
     )
     expect(cut).toEqual({
@@ -694,7 +694,7 @@ describe('观察期里改口径就截断', () => {
       measure: failRate({ target: 5 }),
     })
     await e.fire(23)
-    const [p] = e.store.outcomesByWorkspace('ws/product-res')
+    const [p] = e.store.outcomesByWorkspace('ws/product-app')
     expect([p?.judged?.verdict, p?.judged?.cut]).toEqual(['missed', undefined])
   })
 
@@ -742,7 +742,7 @@ describe('日报里的成效', () => {
     pushDays(f, 22, 22)
     f.breakSource()
     await f.fire(23)
-    const [p] = f.store.outcomesByWorkspace('ws/product-res')
+    const [p] = f.store.outcomesByWorkspace('ws/product-app')
     const body = f.store.getInboxItem(`rpt.${dec(22)}`)?.body ?? ''
     expect(body).toContain('\n\n成效判定：\n- 决策 internal/decisions/a：达标：')
     expect(body).toContain(`/ui/outcomes/${p?.record}`)

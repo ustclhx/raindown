@@ -113,7 +113,7 @@ describe('raindown hub token', () => {
         'new',
         '经 RAINDOWN_ACTOR',
         '--workspace',
-        'ws/product-res',
+        'ws/product-app',
         '--actor',
         'user',
       )
@@ -128,7 +128,7 @@ describe('raindown hub token', () => {
 
   test('task new：合同含高置信度疑似密钥时拒绝（secret_suspected，退出码 2）', async () => {
     const leaked = `ghp_${'Zz9'.repeat(12)}`
-    const r = await cli('task', 'new', `推送 ${leaked}`, '--workspace', 'ws/product-res')
+    const r = await cli('task', 'new', `推送 ${leaked}`, '--workspace', 'ws/product-app')
     expect(r.code).toBe(2)
     expect(r.doc).toMatchObject({ ok: false, error: { code: 'secret_suspected' } })
     expect(JSON.stringify(r.doc)).not.toContain(leaked)

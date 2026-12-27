@@ -154,7 +154,7 @@ describe('用 edits 提修改', () => {
       'secret_detected',
       false,
     ])
-    const bad = await edit(e, CURATOR, 'research/product-res/r-0123456789ab', [
+    const bad = await edit(e, CURATOR, 'research/product-app/r-0123456789ab', [
       { find: '甲', replace: '乙' },
     ])
     expect(bad.body.error?.code).toBe('invalid_path')

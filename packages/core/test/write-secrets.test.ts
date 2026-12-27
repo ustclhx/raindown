@@ -15,7 +15,7 @@ import {
 
 const dataSource = internalHeaderOf('resource', {
   title: 'Stripe',
-  summary: '东方站的 Stripe 数据',
+  summary: '北边站的 Stripe 数据',
   resource_kind: 'account',
   provider: 'stripe',
   credential: 'secret://stripe/readonly',
@@ -41,7 +41,7 @@ describe('scanForSecrets', () => {
 
   test('使用仓库的 .gitleaks.toml', async () => {
     const home = await initTempHome()
-    const r = await scanForSecrets('credential: secret://cloudflare/zone-ezarouter\n', {
+    const r = await scanForSecrets('credential: secret://cloudflare/zone-shop\n', {
       configPath: join(home, 'brain', '.gitleaks.toml'),
     })
     expect(r.ok && r.data.findings).toEqual([])
@@ -63,7 +63,7 @@ describe('Raindown 写入前扫描', () => {
     const key = fakeStripeKey()
     const r = await appendJournal(
       home,
-      { workspace: 'ws/product-res', text: `调试支付\n用的 key 是 ${key}` },
+      { workspace: 'ws/product-app', text: `调试支付\n用的 key 是 ${key}` },
       { actor: 'codex' },
     )
     expect(r.ok).toBe(false)

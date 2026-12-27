@@ -72,7 +72,7 @@ describe('列什么、怎么排', () => {
       cat('internal/d3.md', decision('proposed')),
     ]
     expect(buildCatalogue(entries, { maxBytes: 8192 }).text).toBe(
-      'ws/global\ninternal/new 新的\nws/xuanxue-saas\ninternal/d3 proposed',
+      'ws/global\ninternal/new 新的\nws/website-saas\ninternal/d3 proposed',
     )
     expect(buildCatalogue(entries, { maxBytes: 0 })).toEqual({ text: '', omitted: 2 })
   })

@@ -41,7 +41,7 @@ const role = (workspaces: string[], reads_external = false): KbReader => ({
   principal: { id: 'reader', workspaces, reads_external, can: [] },
 })
 const DEMO = role(['ws/demo'])
-const DEMO_ALL = role(['ws/demo', 'ws/xuanxue-saas'])
+const DEMO_ALL = role(['ws/demo', 'ws/website-saas'])
 
 function value<T>(r: Result<T>): T {
   if (!r.ok) throw new Error(JSON.stringify(r.error))

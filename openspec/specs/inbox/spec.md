@@ -16,7 +16,7 @@
 来源 `proposal`（旧的知识修改提案）只为重放历史保留，MUST NOT 再产生新条目。每个条目记录：来源、所属 workspace、级别、标题、正文、可用的操作，以及关联对象（任务 id 或建议 id）。
 
 #### Scenario: 任务卡住生成条目
-- **WHEN** 一个 `ws/product-res` 的任务变为 `blocked(question)`，且没有策略可以处理
+- **WHEN** 一个 `ws/product-app` 的任务变为 `blocked(question)`，且没有策略可以处理
 - **THEN** 收件箱新增一个 Interrupt 条目，关联该任务，可用的操作为"回复"
 
 #### Scenario: 建议生成条目

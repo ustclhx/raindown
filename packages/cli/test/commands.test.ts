@@ -61,28 +61,28 @@ describe('raindown kb validate', () => {
   beforeEach(async () => {
     await run('init')
     write(
-      'config/workspaces/xuanxue-saas.yaml',
-      'id: xuanxue-saas\nkind: product\nname: Xuanxue\ndescription: d\nrepos: [~/workspace/xuanxue-saas]\n',
+      'config/workspaces/website-saas.yaml',
+      'id: website-saas\nkind: product\nname: Website\ndescription: d\nrepos: [~/workspace/website-saas]\n',
     )
   })
 
   const project = (over: string[] = []) =>
     entry([
       'type: project',
-      'title: Xuanxue',
+      'title: Website',
       'summary: s',
-      'workspace: ws/xuanxue-saas',
+      'workspace: ws/website-saas',
       'sources: [docs/readme.md]',
       ...(over.some((l) => l.startsWith('verified_on:')) ? [] : ['verified_on: 2026-12-01']),
       ...over,
     ])
 
   test('只有非格式问题时退出码为 0，--json 符合导出的模式，另报有未提交的改动', async () => {
-    write('brain/internal/xuanxue.md', project(['verified_on: 2000-01-01']))
+    write('brain/internal/website.md', project(['verified_on: 2000-01-01']))
     const out = await run('kb', 'validate')
     expect(out.exitCode).toBe(0)
     expect(out.stdout).toContain('有未提交的改动')
-    expect(out.stdout).toContain('internal/xuanxue')
+    expect(out.stdout).toContain('internal/website')
     const raw = await run('kb', 'validate', '--json')
     expect(raw.exitCode).toBe(0)
     const json = JSON.parse(raw.stdout)
@@ -97,7 +97,7 @@ describe('raindown kb validate', () => {
     const secretish = ['tok', 'en=', 'abc123'].join('')
     write(
       'brain/internal/broken.md',
-      entry(['type: project', `title: ${secretish}`, 'workspace: ws/xuanxue-saas']),
+      entry(['type: project', `title: ${secretish}`, 'workspace: ws/website-saas']),
     )
     const human = await run('kb', 'validate')
     expect(human.exitCode).toBe(1)
@@ -115,19 +115,19 @@ describe('raindown kb validate', () => {
 
   test('外部调研只写标识，不读内容', async () => {
     const marker = ['调研', '正文标记'].join('')
-    write('brain/research/xuanxue/r-0123456789ab.md', `---\nbad: [\n---\n${marker}\n`)
+    write('brain/research/website/r-0123456789ab.md', `---\nbad: [\n---\n${marker}\n`)
     const out = await run('kb', 'validate', '--json')
     const leaked = out.stdout.includes(marker)
     expect(leaked).toBe(false)
   })
 
   test('--stale-days 控制过期判断；非法值为用法错误', async () => {
-    write('brain/internal/arcanumber.md', project(['verified_on: 2000-01-01']))
+    write('brain/internal/autumn.md', project(['verified_on: 2000-01-01']))
     const stale = JSON.parse((await run('kb', 'validate', '--json')).stdout)
     const staleIds = stale.data.issues
       .filter((i: { kind: string }) => i.kind === 'stale')
       .map((i: { id: string }) => i.id)
-    expect(staleIds).toEqual(['internal/arcanumber'])
+    expect(staleIds).toEqual(['internal/autumn'])
     expect(stale.data.stale_days).toBe(90)
     const wide = JSON.parse(
       (await run('kb', 'validate', '--json', '--stale-days', '1000000')).stdout,

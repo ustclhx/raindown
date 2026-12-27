@@ -38,16 +38,16 @@ describe('检索、读取与结构化查询', () => {
       home,
       'internal/east',
       internalHeaderOf('project', {
-        title: '东方站',
-        summary: '干支日产品与域名',
+        title: '北边站',
+        summary: '发货单产品与域名',
         sources: ['docs/east.md', 'docs/east-zh.md'],
       }),
-      '东方站提供干支日查询。\n',
+      '北边站提供发货单查询。\n',
     )
     for (const [id, owner] of [
-      ['a', 'xuanxue-saas'],
-      ['b', 'product-res'],
-      ['c', 'xuanxue-saas'],
+      ['a', 'website-saas'],
+      ['b', 'product-app'],
+      ['c', 'website-saas'],
     ]) {
       writeEntry(
         home,
@@ -70,15 +70,15 @@ describe('检索、读取与结构化查询', () => {
   })
 
   test('中文检索：三个字与两个字都返回完整摘要和匹配片段', async () => {
-    for (const term of ['干支日', '域名']) {
+    for (const term of ['发货单', '域名']) {
       const results = await search(term)
       expect(await matched(term)).toBe(true)
       expect(results[0]).toMatchObject({ id: 'internal/east' })
       expect(results[0]).toMatchObject({
         tier: 'internal',
         type: 'project',
-        title: '东方站',
-        summary: '干支日产品与域名',
+        title: '北边站',
+        summary: '发货单产品与域名',
       })
       expect(results[0]?.snippet).toContain(term)
       expect(kbSearchOutput.safeParse({ results }).success).toBe(true)
@@ -92,18 +92,18 @@ describe('检索、读取与结构化查询', () => {
       internalHeaderOf('resource', {
         title: '字段测试',
         summary: '无关',
-        alias: '干支日',
+        alias: '发货单',
         tags: ['域名'],
       }),
       '正文没有关键词',
     )
-    for (const term of ['干支日', '域名']) {
+    for (const term of ['发货单', '域名']) {
       expect((await search(term)).map((r) => r.id)).toContain('internal/fields')
     }
   })
 
   test('按字段查询：多条件 AND、数组包含、重复字段、标量值和稳定 id 顺序', async () => {
-    const results = await query('type=resource', 'workspace=ws/xuanxue-saas')
+    const results = await query('type=resource', 'workspace=ws/website-saas')
     expect(results.map((r) => r.id)).toEqual(['internal/sources/a', 'internal/sources/c'])
     expect(kbQueryOutput.safeParse({ results }).success).toBe(true)
     expect(
@@ -144,12 +144,12 @@ describe('检索、读取与结构化查询', () => {
       id: 'internal/east',
       tier: 'internal',
       type: 'project',
-      title: '东方站',
-      summary: '干支日产品与域名',
-      body: '东方站提供干支日查询。\n',
+      title: '北边站',
+      summary: '发货单产品与域名',
+      body: '北边站提供发货单查询。\n',
       fields: {
         type: 'project',
-        workspace: 'ws/xuanxue-saas',
+        workspace: 'ws/website-saas',
         sources: ['docs/east.md', 'docs/east-zh.md'],
         verified_on: '2026-12-01',
       },
@@ -181,7 +181,7 @@ describe('检索、读取与结构化查询', () => {
   })
 
   test('增量同步检测相同 mtime 的内容修改，并清除旧的全文和字段值', async () => {
-    expect(await matched('干支日')).toBe(true)
+    expect(await matched('发货单')).toBe(true)
     const file = join(home, 'brain/internal/east.md')
     const before = statSync(file)
     writeEntry(
@@ -189,25 +189,25 @@ describe('检索、读取与结构化查询', () => {
       'internal/east',
       internalHeaderOf('project', {
         title: '新品牌',
-        summary: '新历法',
-        workspace: 'ws/product-res',
+        summary: '新说明',
+        workspace: 'ws/product-app',
       }),
-      '新历法查询',
+      '新说明查询',
     )
     utimesSync(file, before.atime, before.mtime)
-    expect(await matched('新历法')).toBe(true)
-    expect((await search('新历法'))[0]?.id).toBe('internal/east')
-    expect(await matched('干支日')).toBe(false)
-    expect(JSON.stringify(await search('干支日'))).not.toContain('干支日')
+    expect(await matched('新说明')).toBe(true)
+    expect((await search('新说明'))[0]?.id).toBe('internal/east')
+    expect(await matched('发货单')).toBe(false)
+    expect(JSON.stringify(await search('发货单'))).not.toContain('发货单')
     expect(await query('sources=docs/east-zh.md')).toEqual([])
-    expect((await query('workspace=ws/product-res')).map((r) => r.id)).toEqual([
+    expect((await query('workspace=ws/product-app')).map((r) => r.id)).toEqual([
       'internal/east',
       'internal/sources/b',
     ])
   })
 
   test('增量同步发现新增和删除，且每次结构化查询也先同步', async () => {
-    await search('干支日')
+    await search('发货单')
     writeEntry(home, 'internal/new', note({ title: '新增内容', summary: '新标签' }))
     expect((await query('type=note')).map((r) => r.id)).toEqual(['internal/new'])
     expect((await search('新增内容'))[0]?.id).toBe('internal/new')
@@ -218,33 +218,33 @@ describe('检索、读取与结构化查询', () => {
   })
 
   test('删除 index.db 后自动重建，版本不匹配时也整体重建', async () => {
-    const expected = await search('干支日')
+    const expected = await search('发货单')
     const file = join(home, 'state/index.db')
     unlinkSync(file)
-    expect(await search('干支日')).toEqual(expected)
+    expect(await search('发货单')).toEqual(expected)
     const db = await openDatabase(file)
     db.exec("UPDATE entries SET title = '错误缓存'; PRAGMA user_version = 0")
     db.close()
-    expect(await search('干支日')).toEqual(expected)
+    expect(await search('发货单')).toEqual(expected)
   })
 
   test('journal 可检索、读取、过滤，默认排在普通条目之后，删除后也同步移除', async () => {
-    writeText(join(home, 'brain/journal/2026-10-24.md'), '# 日志\n\n干支日部署完成\n')
-    const both = (await search('干支日')).map((r) => r.id)
+    writeText(join(home, 'brain/journal/2026-10-24.md'), '# 日志\n\n发货单部署完成\n')
+    const both = (await search('发货单')).map((r) => r.id)
     expect([both[0], both.at(-1)]).toEqual(['internal/east', 'journal/2026-10-24'])
     const without = data(
-      await kbSearchOp.run({ query: '干支日', includeJournal: false }, context()),
+      await kbSearchOp.run({ query: '发货单', includeJournal: false }, context()),
     )
     expect(without.results[0]?.id).toBe('internal/east')
     expect(without.results.some((r) => r.tier === 'journal')).toBe(false)
     const internalOnly = data(
-      await kbSearchOp.run({ query: '干支日', tier: 'internal' }, context()),
+      await kbSearchOp.run({ query: '发货单', tier: 'internal' }, context()),
     )
     expect(internalOnly.results[0]?.id).toBe('internal/east')
     expect(internalOnly.results.every((r) => r.tier === 'internal')).toBe(true)
     expect(data(await kbGetOp.run({ id: 'journal/2026-10-24' }, context()))).toMatchObject({
       tier: 'journal',
-      body: '# 日志\n\n干支日部署完成\n',
+      body: '# 日志\n\n发货单部署完成\n',
     })
     unlinkSync(join(home, 'brain/journal/2026-10-24.md'))
     expect(await matched('部署完成')).toBe(false)
@@ -256,15 +256,15 @@ describe('检索、读取与结构化查询', () => {
       home,
       'internal/literal',
       note({ title: '字面值', summary: '字面' }),
-      'a"b 星号* 保留OR 单独% 下划_ 路径\\ 干支日 OR 不存在',
+      'a"b 星号* 保留OR 单独% 下划_ 路径\\ 发货单 OR 不存在',
     )
-    for (const term of ['"', '*', 'OR', 'a"b', '%', '_', '\\', '干支日 OR 不存在']) {
+    for (const term of ['"', '*', 'OR', 'a"b', '%', '_', '\\', '发货单 OR 不存在']) {
       const output = data(await kbSearchOp.run({ query: term, type: 'note' }, context()))
       expect(output.note).toBeUndefined()
       expect(output.results.map((r) => r.id)).toEqual(['internal/literal'])
     }
     // OR 不是操作符，只是一个词：三个词都有的排在前面。
-    expect((await search('干支日 OR 未收录')).slice(0, 2).map((r) => r.id)).toEqual([
+    expect((await search('发货单 OR 未收录')).slice(0, 2).map((r) => r.id)).toEqual([
       'internal/literal',
       'internal/east',
     ])
@@ -274,17 +274,17 @@ describe('检索、读取与结构化查询', () => {
   })
 
   test('按相关度排序，支持类型和数量限制，human 输出包含缩进片段', async () => {
-    writeEntry(home, 'internal/body', note({ title: '正文匹配', summary: '无' }), '干支日')
-    writeEntry(home, 'internal/title', note({ title: '干支日', summary: '无' }), '其他内容')
+    writeEntry(home, 'internal/body', note({ title: '正文匹配', summary: '无' }), '发货单')
+    writeEntry(home, 'internal/title', note({ title: '发货单', summary: '无' }), '其他内容')
     const output = data(
-      await kbSearchOp.run({ query: '干支日', type: 'note', limit: 1 }, context()),
+      await kbSearchOp.run({ query: '发货单', type: 'note', limit: 1 }, context()),
     )
     expect(output.results.map((r) => r.id)).toEqual(['internal/title'])
-    expect(kbSearchOp.human?.(output)).toBe('internal/title — 干支日：无\n  干支日')
+    expect(kbSearchOp.human?.(output)).toBe('internal/title — 发货单：无\n  发货单')
   })
 
   test('未初始化时返回 not_initialized', async () => {
-    expect(await searchIndex(join(home, 'missing'), { query: '干支日' })).toMatchObject({
+    expect(await searchIndex(join(home, 'missing'), { query: '发货单' })).toMatchObject({
       ok: false,
       error: { code: 'not_initialized' },
     })

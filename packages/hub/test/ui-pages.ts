@@ -641,13 +641,13 @@ export const PAGES: UiPage[] = [
   ...pages('项目', [
     ['projects', 'GET /ui/projects', page('/ui/projects')],
     ['project-new', 'GET /ui/projects/new', page('/ui/projects/new')],
-    ['project', 'GET /ui/projects/:id', page('/ui/projects/product-res')],
+    ['project', 'GET /ui/projects/:id', page('/ui/projects/product-app')],
     ['project-empty', 'GET /ui/projects/:id', page('/ui/projects/global')],
     ['project-missing', 'GET /ui/projects/:id', page('/ui/projects/nope')],
     [
       'source-new',
       'GET /ui/projects/:id/sources/new',
-      page('/ui/projects/product-res/sources/new'),
+      page('/ui/projects/product-app/sources/new'),
     ],
     ['source', 'GET /ui/sources/:id', page('/ui/sources/site')],
     ['source-missing', 'GET /ui/sources/:id', page('/ui/sources/nope')],
@@ -655,7 +655,7 @@ export const PAGES: UiPage[] = [
     [
       'source-new-rejected',
       'POST /ui/projects/:id/sources',
-      rejected('/ui/projects/product-res/sources'),
+      rejected('/ui/projects/product-app/sources'),
     ],
     ['source-edit-rejected', 'POST /ui/sources/:id', rejected('/ui/sources/site')],
     ['source-probe-rejected', 'POST /ui/sources/:id/probe', rejected('/ui/sources/site/probe')],

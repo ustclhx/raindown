@@ -8,9 +8,9 @@ import { callJson, connect, initTempHome } from './helpers.ts'
 
 const decision = {
   type: 'decision',
-  title: '东方站加日语',
-  summary: '是否为东方站上线日语版',
-  workspace: 'ws/xuanxue-saas',
+  title: '北边站加日语',
+  summary: '是否为北边站上线日语版',
+  workspace: 'ws/website-saas',
   sources: ['task:t-jp'],
   verified_on: null,
   status: 'approved',
@@ -121,7 +121,7 @@ describe('工具清单', () => {
         ),
     )
     expect(hidden.map((op) => op.name)).toContain('task_reply')
-    for (const binding of [undefined, { workspace: 'ws/product-res' }]) {
+    for (const binding of [undefined, { workspace: 'ws/product-app' }]) {
       const client = await connect({ actor: 'claude', ...(binding ? { binding } : {}) })
       for (const op of hidden) {
         const { isError, doc } = await callJson(client, op.name, {})
@@ -141,7 +141,7 @@ describe('工具清单', () => {
       type: 'object',
       properties: {
         text: { type: 'string', description: '日志正文' },
-        workspace: { type: 'string', description: '关联的 workspace，例如 ws/product-res' },
+        workspace: { type: 'string', description: '关联的 workspace，例如 ws/product-app' },
       },
       required: ['text'],
     })
@@ -154,7 +154,7 @@ describe('调用', () => {
     const client = await connect({ actor: 'codex', home })
     const { isError, doc } = await callJson(client, 'kb_journal', {
       text: '部署完成',
-      workspace: 'ws/product-res',
+      workspace: 'ws/product-app',
     })
     expect(isError).toBe(false)
     expect(doc.ok).toBe(true)
@@ -163,19 +163,19 @@ describe('调用', () => {
     const text = readFileSync(join(home, data.file), 'utf8')
     expect(text).toContain('部署完成')
     expect(text).toContain('codex')
-    expect(text).toContain('ws/product-res')
+    expect(text).toContain('ws/product-app')
   })
 
   test('capture 写入 raw/inbox/，source 为 mcp:<actor>，brain 不变', async () => {
     const home = await initTempHome()
     const brainBefore = readdirSync(join(home, 'brain')).sort()
     const client = await connect({ actor: 'claude', home })
-    const { isError, doc } = await callJson(client, 'capture', { text: '考虑给东方站加日语' })
+    const { isError, doc } = await callJson(client, 'capture', { text: '考虑给北边站加日语' })
     expect(isError).toBe(false)
     const { file } = doc.data as { file: string }
     expect(file.startsWith('raw/inbox/')).toBe(true)
     const text = readFileSync(join(home, file), 'utf8')
-    expect(text).toContain('考虑给东方站加日语')
+    expect(text).toContain('考虑给北边站加日语')
     expect(text).toContain('source: mcp:claude')
     expect(readdirSync(join(home, 'brain')).sort()).toEqual(brainBefore)
     expect(existsSync(join(home, 'brain', 'journal'))).toBe(false)

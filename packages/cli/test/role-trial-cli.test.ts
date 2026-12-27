@@ -16,7 +16,7 @@ useIsolatedEnv()
  * 普通的 `raindown task new` 不接受试单标记。
  */
 
-const WS = 'ws/product-res'
+const WS = 'ws/product-app'
 
 let home: string
 let hub: RunningHub | undefined

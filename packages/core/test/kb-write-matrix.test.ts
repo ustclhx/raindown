@@ -41,8 +41,8 @@ const TIERS = {
   internal: { id: 'internal/matrix', path: 'internal/matrix.md', header: internalHeaderOf('note') },
   skill: { id: 'skills/matrix', path: 'skills/matrix/SKILL.md', header: skillHeaderOf('matrix') },
   research: {
-    id: 'research/xuanxue-saas/r-0123456789ab',
-    path: 'research/xuanxue-saas/r-0123456789ab.md',
+    id: 'research/website-saas/r-0123456789ab',
+    path: 'research/website-saas/r-0123456789ab.md',
     header: internalHeaderOf('note'),
   },
   legacy: { id: 'notes/matrix', path: 'notes/matrix.md', header: internalHeaderOf('note') },
@@ -241,10 +241,10 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
     for (const tier of Object.keys(TIERS) as Tier[]) {
       test(`${writer} × ${tier}：四种身份逐格`, async () => {
         const home = await initTempHome('raindown-matrix-')
-        writeWorkspace(home, 'xuanxue-saas', {
-          id: 'xuanxue-saas',
+        writeWorkspace(home, 'website-saas', {
+          id: 'website-saas',
           kind: 'product',
-          name: 'Xuanxue',
+          name: 'Website',
           description: 'd',
           repos: [],
         })
@@ -285,15 +285,15 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
 
   test('固定位置的写入口碰不到四级里的知识文件；换归属非本人被拒', async () => {
     const home = await initTempHome('raindown-matrix-fixed-')
-    writeWorkspace(home, 'xuanxue-saas', {
-      id: 'xuanxue-saas',
+    writeWorkspace(home, 'website-saas', {
+      id: 'website-saas',
       kind: 'product',
-      name: 'Xuanxue',
+      name: 'Website',
       description: 'd',
       repos: [],
     })
-    writeWorkspace(home, 'product-res', {
-      id: 'product-res',
+    writeWorkspace(home, 'product-app', {
+      id: 'product-app',
       kind: 'product',
       name: 'Res',
       description: 'd',
@@ -315,7 +315,7 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
       const row: Record<string, string> = {}
       const code = (r: Result<unknown>) => (r.ok ? 'ok' : r.error.code)
       row.appendJournal = code(
-        await appendJournal(home, { text: '矩阵', workspace: 'ws/xuanxue-saas' }, { actor: who }),
+        await appendJournal(home, { text: '矩阵', workspace: 'ws/website-saas' }, { actor: who }),
       )
       row.appendCapture = code(
         await appendCapture(home, { text: '矩阵', source: 'cli' }, { actor: who }),
@@ -334,7 +334,7 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
     for (const who of ['codex', 'role:aa', 'user'] as const) {
       const r = await transferResource(
         home,
-        { resource: 'internal/domains/a', workspace: 'ws/product-res' },
+        { resource: 'internal/domains/a', workspace: 'ws/product-app' },
         { actor: who },
       )
       transfers[who] = r.ok ? 'ok' : r.error.code
@@ -357,7 +357,7 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
       JSON.stringify([...treeContents(join(home, 'brain'))].filter(([p]) => prefix.test(p)))
     const trustedBefore = tierFiles(/^(norms|internal|skills)\//)
     const input = {
-      workspace: 'ws/xuanxue-saas',
+      workspace: 'ws/website-saas',
       title: '矩阵',
       summary: '矩阵',
       body: '正文',
@@ -367,7 +367,7 @@ describe('写入矩阵（每个写入口 × 每一级 × 每种身份）', () =>
       kind: 'role' as const,
       principal: {
         id: 'aa',
-        workspaces: ['ws/xuanxue-saas'],
+        workspaces: ['ws/website-saas'],
         reads_external: true,
         can: ['kb_research'],
         ...over,

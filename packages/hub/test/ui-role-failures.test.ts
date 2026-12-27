@@ -404,7 +404,7 @@ describe('接不下去的试单', () => {
     const edited = await e.post('/ui/roles/bot', {
       name: '自动评审',
       kind: 'automated',
-      workspaces: ['ws/xuanxue-saas'],
+      workspaces: ['ws/website-saas'],
       can: 'task_create',
       claim_minutes: '60',
     })

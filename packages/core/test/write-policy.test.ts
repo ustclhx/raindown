@@ -277,7 +277,7 @@ describe('AI 写入边界（knowledge-access、knowledge-tiers"谁能写哪一�
           home,
           {
             id: 'internal/domains/example-com',
-            frontmatter: internalHeaderOf('resource', { workspace: 'ws/product-res' }),
+            frontmatter: internalHeaderOf('resource', { workspace: 'ws/product-app' }),
           },
           { actor: 'user' },
         ),
@@ -286,13 +286,13 @@ describe('AI 写入边界（knowledge-access、knowledge-tiers"谁能写哪一�
     )
     const t = await transferResource(
       home,
-      { resource: 'internal/domains/example-com', workspace: 'ws/product-res' },
+      { resource: 'internal/domains/example-com', workspace: 'ws/product-app' },
       { actor: 'user' },
     )
     expect(t.ok).toBe(true)
     if (t.ok) {
-      expect(t.data.previous_workspace).toBe('ws/xuanxue-saas')
-      expect(t.data.workspace).toBe('ws/product-res')
+      expect(t.data.previous_workspace).toBe('ws/website-saas')
+      expect(t.data.workspace).toBe('ws/product-app')
     }
   })
 

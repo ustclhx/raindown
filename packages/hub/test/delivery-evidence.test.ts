@@ -144,7 +144,7 @@ describe('建任务时检查取证（deliverable-spec）', () => {
 
   test('别的项目的数据源同样拒绝', async () => {
     const { e, t } = await setup()
-    writeSource(e, 'other-site', t.url(), { workspace: 'ws/xuanxue-saas' })
+    writeSource(e, 'other-site', t.url(), { workspace: 'ws/website-saas' })
     writeDeliverable(e, 'other-check', 'other-site')
     const r = await e.e.post('/v1/delivery-tasks', {
       goal: '修好官网',

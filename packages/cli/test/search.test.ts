@@ -19,8 +19,8 @@ describe('检索操作的 CLI 等价性', () => {
     writeKbFile(
       home,
       'internal/east.md',
-      internalHeaderOf('project', { title: '干支日', summary: '东方站' }),
-      '干支日 域名',
+      internalHeaderOf('project', { title: '发货单', summary: '北边站' }),
+      '发货单 域名',
     )
   })
   afterEach(() => {
@@ -31,11 +31,11 @@ describe('检索操作的 CLI 等价性', () => {
 
   test('search：末尾多词合并、默认值、选项和短查询的 data 与直接调用完全相同', async () => {
     for (const [args, input] of [
-      [['干支日'], { query: '干支日' }],
+      [['发货单'], { query: '发货单' }],
       [['域名'], { query: '域名' }],
       [
-        ['干支日', '域名', '--limit', '1', '--type', 'project', '--no-include-journal'],
-        { query: '干支日 域名', limit: 1, type: 'project', includeJournal: false },
+        ['发货单', '域名', '--limit', '1', '--type', 'project', '--no-include-journal'],
+        { query: '发货单 域名', limit: 1, type: 'project', includeJournal: false },
       ],
     ] as const) {
       const direct = await kbSearchOp.run(input, context())
@@ -49,12 +49,12 @@ describe('检索操作的 CLI 等价性', () => {
   test('get 与 query：CLI data 与直接调用完全相同', async () => {
     const get = await kbGetOp.run({ id: 'internal/east' }, context())
     const query = await kbQueryOp.run(
-      { filters: ['type=project', 'workspace=ws/xuanxue-saas'] },
+      { filters: ['type=project', 'workspace=ws/website-saas'] },
       context(),
     )
     const cliGet = await runCli(['kb', 'get', 'internal/east', '--json'], commands)
     const cliQuery = await runCli(
-      ['kb', 'query', 'type=project', 'workspace=ws/xuanxue-saas', '--json'],
+      ['kb', 'query', 'type=project', 'workspace=ws/website-saas', '--json'],
       commands,
     )
     expect(cliGet.exitCode).toBe(0)
@@ -76,7 +76,7 @@ describe('检索操作的 CLI 等价性', () => {
   test('不写词就列出目录；帮助里写明词可以不写', async () => {
     const r = await runCli(['kb', 'search'], commands)
     expect(r.exitCode).toBe(0)
-    expect(r.stdout).toContain('internal/east 干支日')
+    expect(r.stdout).toContain('internal/east 发货单')
     const json = await runCli(['kb', 'search', '--json'], commands)
     expect(JSON.parse(json.stdout).data.catalogue.omitted).toBe(0)
     const help = await runCli(['kb', 'search', '--help'], commands)
@@ -94,8 +94,8 @@ describe('检索操作的 CLI 等价性', () => {
     expect(invalid.exitCode).toBe(2)
     expect(JSON.parse(invalid.stdout).error.code).toBe('invalid_filter')
     for (const args of [
-      ['干支日', '--limit', '0'],
-      ['干支日', '--limit', 'bad'],
+      ['发货单', '--limit', '0'],
+      ['发货单', '--limit', 'bad'],
     ]) {
       expect((await runCli(['kb', 'search', ...args, '--json'], commands)).exitCode).toBe(2)
     }

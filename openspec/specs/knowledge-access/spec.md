@@ -16,7 +16,7 @@
 所有 `raindown` CLI 子命令 SHALL 支持 `--json` 参数，输出结构与该操作对应的 MCP 工具返回值一致，并由仓库中的 JSON Schema 描述。退出码 MUST 遵循固定约定：`0` 表示成功，`1` 表示操作失败或校验未通过，`2` 表示用法错误，`3` 表示可重试的错误（比如写锁超时）。
 
 #### Scenario: 脚本调用检索
-- **WHEN** 运行 `raindown kb search 干支日 --json`
+- **WHEN** 运行 `raindown kb search 发货单 --json`
 - **THEN** 标准输出只有一个符合检索结果 schema 的 JSON 文档，退出码为 0
 
 #### Scenario: 写锁超时
@@ -27,8 +27,8 @@
 系统 SHALL 提供对规范、内部知识、技能的检索，按词和按意思各排一次，再按名次等权合并。按意思排 SHALL 用随代码安装的本机小模型，MUST NOT 联网，MUST NOT 调用大模型；只按意思找到的条目 MUST NOT 算作命中：不改变"没有找到"的说明与搜空的记录，也不占走按词对上的日志的位子。小模型不能用时 SHALL 只按词检索并照常返回，`doctor` 写明。按词检索：把查询切成词（拉丁字母与数字的连续段，汉字相邻两字一组）分别匹配，命中任一个词就算候选，按相关度排序；汉字另按单个字匹配，分量减半，只给已经命中的条目加分，MUST NOT 单独算命中；查询里逐个列明的虚词（"怎么""没有"）不计分，MUST NOT 因为两个字各自像虚字就丢掉一个词；标题与常见问法的分量大于摘要，摘要大于正文。候选、相关度、要不要退回子串匹配 MUST 只由这位读者看得到、且符合级与种类过滤的现行内容决定。按词一条都没有时退回整串子串匹配；按词检索 MUST 能正确匹配中文子串。可按级（`tier`）和内部知识的 `type` 过滤，默认最多返回 5 条。每条结果 SHALL 有标识、级、标题、摘要、匹配片段、核实日期与是否过期（有核实日期的种类），决策另有状态。被取代的条目 MUST NOT 出现在结果里。默认检索 MUST NOT 含外部调研；带 `research: true` 时外部调研只出现在单独的 `research` 字段里（见 `research-isolation`），切词与排序用同一套规则。
 
 #### Scenario: 中文检索
-- **WHEN** 检索"干支日"
-- **THEN** 返回头部或正文中包含"干支日"的规范、内部知识或技能
+- **WHEN** 检索"发货单"
+- **THEN** 返回头部或正文中包含"发货单"的规范、内部知识或技能
 
 #### Scenario: 按级过滤
 - **WHEN** 检索"提交"并带 `tier: norm`
@@ -112,14 +112,14 @@
 任何操作者 SHALL 能直接追加 journal，无需确认。journal 写入 `brain/journal/<YYYY-MM-DD>.md`，每条记录带时间、操作者、关联的 workspace 和正文。
 
 #### Scenario: agent 记录工作日志
-- **WHEN** 操作者 `codex` 为 `ws/product-res` 追加一条 journal
+- **WHEN** 操作者 `codex` 为 `ws/product-app` 追加一条 journal
 - **THEN** 当天的 journal 文件末尾出现这条记录，并生成一次提交
 
 ### Requirement: 随手记
 任何操作者 SHALL 能把一段文字写入 `raw/inbox/`，作为一个只追加、不修改的原始资料文件，并附带时间与来源（比如 `cli`、`mcp:claude`）。随手记 MUST NOT 直接写入 brain。
 
 #### Scenario: 用户随手记
-- **WHEN** 用户运行 `raindown capture "考虑给东方站加日语"`
+- **WHEN** 用户运行 `raindown capture "考虑给北边站加日语"`
 - **THEN** `raw/inbox/` 下新增一个包含这段文字和元数据的文件，`brain/` 没有任何变化
 
 ### Requirement: AI 写入边界

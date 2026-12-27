@@ -46,7 +46,7 @@ const run = async (...args: string[]) => {
 
 /** 本人建并领一张任务；`ask` 时再提一个问题。 */
 async function claimed(ask: boolean): Promise<string> {
-  const id = (await run('task', 'new', '回复测试', '--workspace', 'ws/product-res')).doc.data.task
+  const id = (await run('task', 'new', '回复测试', '--workspace', 'ws/product-app')).doc.data.task
     .id as string
   const claim_id = (await run('task', 'claim', id)).doc.data.claim.claim_id as string
   if (ask) {

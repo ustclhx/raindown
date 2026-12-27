@@ -24,27 +24,27 @@ describe('workspace 自动生成的 CLI', () => {
   test('ws resources 与 transfer 的 JSON 契约；改归属只给本人，AI 调用退出码为 1 且不改文件', async () => {
     writeKbFile(
       home,
-      'internal/domains/ganjiday-com.md',
-      internalHeaderOf('resource', { title: 'ganjiday.com', summary: '测试域名' }),
+      'internal/domains/forest-example.md',
+      internalHeaderOf('resource', { title: 'forest.example', summary: '测试域名' }),
     )
     const resources = await runCli(
-      ['ws', 'resources', 'xuanxue-saas', '--type', 'domain', '--json'],
+      ['ws', 'resources', 'website-saas', '--type', 'domain', '--json'],
       commands,
     )
     expect(resources.exitCode).toBe(0)
     expect(JSON.parse(resources.stdout).data.resources[0]).toMatchObject({
-      id: 'internal/domains/ganjiday-com',
+      id: 'internal/domains/forest-example',
       type: 'domain',
-      title: 'ganjiday.com',
+      title: 'forest.example',
     })
-    const file = join(home, 'brain/internal/domains/ganjiday-com.md')
+    const file = join(home, 'brain/internal/domains/forest-example.md')
     const before = readFileSync(file, 'utf8')
     const denied = await runCli(
       [
         'resource',
         'transfer',
-        'internal/domains/ganjiday-com',
-        'product-res',
+        'internal/domains/forest-example',
+        'product-app',
         '--actor',
         'codex',
         '--json',
@@ -55,13 +55,13 @@ describe('workspace 自动生成的 CLI', () => {
     expect(JSON.parse(denied.stdout).error.code).toBe('user_only')
     expect(readFileSync(file, 'utf8')).toBe(before)
     const transferred = await runCli(
-      ['resource', 'transfer', 'internal/domains/ganjiday-com', 'product-res', '--json'],
+      ['resource', 'transfer', 'internal/domains/forest-example', 'product-app', '--json'],
       commands,
     )
     expect(transferred.exitCode).toBe(0)
     expect(JSON.parse(transferred.stdout).data).toMatchObject({
-      previous_workspace: 'ws/xuanxue-saas',
-      workspace: 'ws/product-res',
+      previous_workspace: 'ws/website-saas',
+      workspace: 'ws/product-app',
     })
   })
 
@@ -69,14 +69,14 @@ describe('workspace 自动生成的 CLI', () => {
     const listed = await runCli(['ws', 'list', '--json'], commands)
     expect(JSON.parse(listed.stdout).data.workspaces).toHaveLength(3)
     const brief = await runCli(
-      ['ws', 'brief', 'xuanxue-saas', '--budget', '64', '--json'],
+      ['ws', 'brief', 'website-saas', '--budget', '64', '--json'],
       commands,
     )
     expect(brief.exitCode).toBe(0)
     const result = JSON.parse(brief.stdout).data
-    expect(result.workspace).toBe('ws/xuanxue-saas')
+    expect(result.workspace).toBe('ws/website-saas')
     expect(result.text.length).toBeLessThanOrEqual(64)
-    const human = await runCli(['ws', 'brief', 'xuanxue-saas', '--budget', '64'], commands)
+    const human = await runCli(['ws', 'brief', 'website-saas', '--budget', '64'], commands)
     expect(human.stdout.trim()).toBe(result.text.trim())
   })
 })

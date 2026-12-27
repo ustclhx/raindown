@@ -78,11 +78,11 @@ describe('kb journal 与 capture', () => {
 
   test('raindown capture 不加引号的多个词连成一句，只写 raw/inbox/，brain 不变', async () => {
     const brainBefore = readdirSync(join(home, 'brain')).sort()
-    const out = await runCli(['capture', '考虑给东方站', '加日语', '--json'], commands)
+    const out = await runCli(['capture', '考虑给北边站', '加日语', '--json'], commands)
     expect(out.exitCode).toBe(0)
     const { file } = JSON.parse(out.stdout).data
     const text = readFileSync(join(home, file), 'utf8')
-    expect(text).toContain('考虑给东方站 加日语')
+    expect(text).toContain('考虑给北边站 加日语')
     expect(text).toContain('source: cli')
     expect(readdirSync(join(home, 'brain')).sort()).toEqual(brainBefore)
     expect(existsSync(join(home, 'brain', 'journal'))).toBe(false)

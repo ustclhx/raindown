@@ -733,7 +733,7 @@ describe('退回自动完成的任务', () => {
     writePrincipal(e.home, 'bot2', {
       name: '整理机器人',
       kind: 'automated',
-      workspaces: ['ws/xuanxue-saas'],
+      workspaces: ['ws/website-saas'],
     })
     const a = await giveBack(e, gone.task.id, gone.receipt.submission_id)
     const b = await giveBack(e, moved.task.id, moved.receipt.submission_id)

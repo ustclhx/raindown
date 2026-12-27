@@ -304,14 +304,14 @@ describe('交互与命令（telegram-channel "条目消息与交互"、"命令"�
 
   test('/capture 写入 raw/inbox（来源 telegram）；/inbox、/status', async () => {
     const { fake, h, logs } = await seeded()
-    fake.say('/capture 东方站可以加日语')
+    fake.say('/capture 北边站可以加日语')
     await until(() => fake.to(USER_ID).some((m) => m.text.startsWith('已记下')), '随手记确认')
     const files = readdirSync(join(raindownPaths(h).raw, 'inbox'))
     expect(files).toHaveLength(1)
     const capture = readFileSync(join(raindownPaths(h).raw, 'inbox', files[0] ?? ''), 'utf8')
     expect(capture).toContain('source: telegram')
     expect(capture).toContain('actor: user')
-    expect(capture).toContain('东方站可以加日语')
+    expect(capture).toContain('北边站可以加日语')
 
     fake.say('/inbox')
     await until(() => fake.to(USER_ID).some((m) => m.text.startsWith('未关闭的条目')), '/inbox')

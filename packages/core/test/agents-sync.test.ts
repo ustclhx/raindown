@@ -15,21 +15,21 @@ import {
 } from '../src/index.ts'
 
 const input: ManagedBlockInput = {
-  workspace: { id: 'ws/xuanxue-saas', name: 'Xuanxue', kind: 'product' },
-  projectId: 'internal/xuanxue-saas',
+  workspace: { id: 'ws/website-saas', name: 'Website', kind: 'product' },
+  projectId: 'internal/website-saas',
   resources: [
     { id: 'internal/services/web', type: 'service', title: 'Web Worker', summary: '网站服务' },
     {
-      id: 'internal/domains/ganjiday-com',
+      id: 'internal/domains/forest-example',
       type: 'domain',
-      title: 'ganjiday.com',
-      summary: '东方站',
+      title: 'forest.example',
+      summary: '北边站',
     },
     {
-      id: 'internal/domains/arcanumber-com',
+      id: 'internal/domains/autumn-example',
       type: 'domain',
-      title: 'arcanumber.com',
-      summary: '西方站',
+      title: 'autumn.example',
+      summary: '南边站',
     },
   ],
 }
@@ -42,8 +42,8 @@ describe('renderManagedBlock', () => {
     expect(renderManagedBlock({ ...input, resources: input.resources.toReversed() })).toBe(rendered)
     expect(input).toEqual(snapshot)
     const ids = [
-      'internal/domains/arcanumber-com',
-      'internal/domains/ganjiday-com',
+      'internal/domains/autumn-example',
+      'internal/domains/forest-example',
       'internal/services/web',
     ]
     expect(ids.map((id) => rendered.indexOf(id))).toEqual(
@@ -56,9 +56,9 @@ describe('renderManagedBlock', () => {
     expect(block.startsWith(BEGIN_MARKER)).toBe(true)
     expect(block.endsWith(END_MARKER)).toBe(true)
     expect(block.length).toBeLessThanOrEqual(2000)
-    expect(block).toContain('domain `internal/domains/arcanumber-com`：arcanumber.com，西方站')
-    expect(block).toContain('`ws/xuanxue-saas`（Xuanxue，产品）')
-    expect(block).toContain('`raindown kb get internal/xuanxue-saas`')
+    expect(block).toContain('domain `internal/domains/autumn-example`：autumn.example，南边站')
+    expect(block).toContain('`ws/website-saas`（Website，产品）')
+    expect(block).toContain('`raindown kb get internal/website-saas`')
     for (const tool of ['kb_search', 'kb_get', 'kb_query', 'ws_brief', 'kb_journal', 'capture']) {
       expect(block).toContain(`\`${tool}\``)
     }
@@ -75,7 +75,7 @@ describe('renderManagedBlock', () => {
     const block = renderManagedBlock(large, { maxChars: 1000 })
     expect(block.length).toBeLessThanOrEqual(1000)
     expect(block).toContain(
-      'domain：`internal/domains/arcanumber-com`、`internal/domains/ganjiday-com`',
+      'domain：`internal/domains/autumn-example`、`internal/domains/forest-example`',
     )
     expect(block).toContain('service：`internal/services/web`')
     expect(block).not.toContain('Web Worker')
@@ -99,7 +99,7 @@ describe('renderManagedBlock', () => {
     const block = renderManagedBlock(large, { maxChars: 1000 })
     expect(block.length).toBeLessThanOrEqual(1000)
     expect(block).toContain('domain：30 个\n  - service：30 个')
-    expect(block).toContain('完整列表：raindown ws resources ws/xuanxue-saas')
+    expect(block).toContain('完整列表：raindown ws resources ws/website-saas')
     expect(block).not.toContain('internal/domains/')
     expect(
       renderManagedBlock({ ...large, resources: large.resources.toReversed() }, { maxChars: 1000 }),

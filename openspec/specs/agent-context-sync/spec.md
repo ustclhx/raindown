@@ -38,8 +38,8 @@
 `raindown agents sync --check` SHALL 在不写入任何文件的前提下，报告各项目的受管区块是否与 brain 当前内容一致；只要有任一项目不一致或缺少区块，命令就 MUST 以非零状态退出。
 
 #### Scenario: 资源变化后检查
-- **WHEN** brain 中新增了一个归属 `ws/product-res` 的域名，随后运行 `raindown agents sync --check`
-- **THEN** 输出指出 product-res 的区块已过时，命令以非零状态退出，文件没有被修改
+- **WHEN** brain 中新增了一个归属 `ws/product-app` 的域名，随后运行 `raindown agents sync --check`
+- **THEN** 输出指出 product-app 的区块已过时，命令以非零状态退出，文件没有被修改
 
 ### Requirement: 区块标记损坏
 如果 AGENTS.md 中只有开始标记没有结束标记，或者受管区块出现了不止一个，系统 MUST 拒绝写入该文件，并报告具体问题。

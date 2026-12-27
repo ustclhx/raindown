@@ -143,7 +143,7 @@ describe('建议页', () => {
   test('知识修改：建议页显示差异、没有可编辑正文；批准表单只带指纹，多带别的项被拒、建议仍待批', async () => {
     const e = await setup()
     const after =
-      '---\ntype: resource\nresource_kind: domain\ntitle: 示例域名\nsummary: 示例域名\nworkspace: ws/product-res\nsources:\n  - 用户确认（2026-12-01）\nverified_on: 2026-12-01\n---\n正文\n'
+      '---\ntype: resource\nresource_kind: domain\ntitle: 示例域名\nsummary: 示例域名\nworkspace: ws/product-app\nsources:\n  - 用户确认（2026-12-01）\nverified_on: 2026-12-01\n---\n正文\n'
     const r = await e.roleCall(TRIAGE, 'POST', '/v1/suggestions', {
       kind: 'kb_diff',
       kb_diff: { path: 'internal/domains/example-com', after },
@@ -185,7 +185,7 @@ describe('建议页', () => {
       打开: p.status === 200,
       标题: p.html.includes(' · 建议 · Raindown</title>'),
       导航高亮看板: currentOf(p.html).join() === '看板',
-      面包屑: crumbsOf(p.html) === '看板 › product-res › 建议',
+      面包屑: crumbsOf(p.html) === '看板 › product-app › 建议',
       全文在前: goalAt > 0 && approveAt > goalAt,
       理由: p.html.includes('最近一周连续失败都是超时'),
       涉及: p.text.includes('配置'),

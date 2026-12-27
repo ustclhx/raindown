@@ -60,8 +60,8 @@ import { testToken } from './server-fixtures.ts'
  */
 
 /** 初始化时定义的两个项目。 */
-export const WS = 'ws/product-res'
-export const OTHER_WS = 'ws/xuanxue-saas'
+export const WS = 'ws/product-app'
+export const OTHER_WS = 'ws/website-saas'
 
 /** 已登记的测试密钥值：不匹配任何常见密钥样式，运行时拼出来。 */
 export const REGISTERED = ['qzv', 'mopl', 'wurt', 'xane'].join('-')

@@ -42,22 +42,22 @@ const SAMPLES: Record<string, Record<string, string>> = {
   task_return: { id: 't-guard', reason: '证据不全', submission_id: 's-0123456789abcdef' },
   task_reply: { id: 't-guard', text: '好的', block_seq: '1' },
   task_handoff: { id: 't-guard', mode: 'takeover', seen_claim: 'c-0123456789abcdef' },
-  resource_transfer: { resource: 'domains/a', workspace: 'product-res' },
+  resource_transfer: { resource: 'domains/a', workspace: 'product-app' },
   kb_write: { id: 'norms/guard', file: '/tmp/raindown-guard-missing.md' },
   kb_remove: { id: 'norms/guard' },
   // 出处是数组，命令行写成可重复的 --source（cliFlags）。
   kb_research_add: {
-    workspace: 'ws/product-res',
+    workspace: 'ws/product-app',
     title: '守卫调研',
     summary: '守卫',
     body: '正文',
     source: 'https://example.com/guard',
   },
-  kb_research_remove: { id: 'research/product-res/r-0123456789ab' },
+  kb_research_remove: { id: 'research/product-app/r-0123456789ab' },
   ws_create: { id: 'guard-ws', name: '守卫项目', description: '一句话', kind: 'function' },
   role_list: {},
   role_show: { id: 'bot-guard' },
-  role_add: { id: 'bot-guard', name: '守卫角色', kind: 'agent', workspace: 'product-res' },
+  role_add: { id: 'bot-guard', name: '守卫角色', kind: 'agent', workspace: 'product-app' },
   role_edit: { id: 'bot-guard', name: '改名' },
   role_remove: { id: 'bot-guard' },
   role_credential_issue: { id: 'bot-guard', note: '给 codex 用' },
@@ -82,7 +82,7 @@ const SAMPLES: Record<string, Record<string, string>> = {
   source_add: {
     id: 'site-guard',
     name: '守卫数据源',
-    workspace: 'ws/product-res',
+    workspace: 'ws/product-app',
     origin: 'internal',
   },
   source_edit: { id: 'site-guard', name: '改名' },
@@ -154,7 +154,7 @@ const SOURCE_DETAIL = {
   file: 'config/sources/site-guard.yaml',
   source: {
     name: '守卫数据源',
-    workspace: 'ws/product-res',
+    workspace: 'ws/product-app',
     origin: 'internal',
     retention_days: 7,
     max_samples: 10000,
@@ -437,7 +437,7 @@ describe('本人专用守卫', () => {
     const { home } = await setup()
     const file = join(home, '..', 'research.json')
     const input = {
-      workspace: 'ws/product-res',
+      workspace: 'ws/product-app',
       title: '样例',
       summary: '摘要',
       body: '正文',
@@ -471,7 +471,7 @@ describe('本人专用守卫', () => {
 
   const SESSIONS: Array<[string, WorkspaceBinding | undefined]> = [
     ['未绑定', undefined],
-    ['只绑定项目', { workspace: 'ws/product-res' }],
+    ['只绑定项目', { workspace: 'ws/product-app' }],
   ]
 
   test.each(SESSIONS)(
