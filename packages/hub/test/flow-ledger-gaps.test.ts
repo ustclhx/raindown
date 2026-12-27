@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
+  DOC_FIELD_MAX_BYTES,
   deliverableVersion,
   openDatabase,
   type Provenance,
@@ -8,6 +9,8 @@ import {
   withDeliverableDefaults,
 } from '@raindown/core'
 import { type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
+import { RETIRED_TABLES } from '../src/ledger/schema.ts'
+import { claimStep, ensureRunsOf, stepDraft, submitStep } from './flow-ledger-fixtures.ts'
 import {
   claimIdOf,
   deliveryContractOf,
@@ -21,83 +24,102 @@ import {
 import { credId } from './roles-fixtures.ts'
 import { createdDraft } from './wake-ledger-fixtures.ts'
 
-/** 账本不提前收下工作流的新写法（add-flows 1.2–1.4），重做时把上游的外部标记并进来（D2）。 */
+/** 工作流放开以后仍要核的（add-flows 3.1）：模型只有工作流的任务能带、长文的大小；重做时把上游的外部标记并进来（D2）。 */
 
 const cleanups: (() => unknown)[] = []
 afterEach(async () => {
   for (const c of cleanups.splice(0)) await c()
 })
 
-const docSpec = withDeliverableDefaults(
-  pinnedSpec.parse({
-    title: '方案',
-    fields: [
-      { name: 'output', label: '产出在哪', type: 'text' },
-      { name: 'plan', label: '方案', type: 'doc' },
-    ],
-    checks: [{ checker: 'human_confirm', params: {} }],
-    observation: null,
-  }) as never,
-)
+const specWith = (docs: string[]) => ({
+  title: '方案',
+  fields: [
+    { name: 'output', label: '产出在哪', type: 'text' as const, max_length: 2000 },
+    ...docs.map((name) => ({ name, label: '方案', type: 'doc' as const })),
+  ],
+  checks: [{ checker: 'required_fields', params: { fields: ['output'] } }],
+  observation: null,
+})
+const docSpec = withDeliverableDefaults(pinnedSpec.parse(specWith(['plan'])) as never)
 const pinnedDoc = { name: 'general', version: deliverableVersion(docSpec), spec: docSpec }
 
-const d = deliveryDrafts('t-1')
 const over = (draft: EventInput, o: object) =>
   ({ ...draft, payload: { ...(draft.payload as object), ...o } }) as EventInput
-/** 说明 → 出问题的那条、它前面要先有的、报错里要有的词。 */
-const EARLY: [string, EventInput, EventInput[], string][] = [
-  [
-    '提交里的模型',
-    over(d['task.submitted'], { model: { registered: 'model-a' } }),
-    [d['task.created'], d['task.claimed']],
-    'task.submitted 的 model',
-  ],
-  [
-    '固定副本里的长文字段',
-    over(d['task.created'], { deliverable: pinnedDoc }),
-    [],
-    'task.created 的 deliverable.spec.fields.*.type: doc',
-  ],
-  [
-    '结果单里的长文',
-    over(d['task.submitted'], {
-      fields: [
-        { name: 'output', type: 'text', text: 'x' },
-        { name: 'plan', type: 'doc', doc: '长'.repeat(11_000) },
-      ],
-    }),
-    [d['task.created'], d['task.claimed']],
-    'task.submitted 的 fields.*.type: doc',
-  ],
+const model = { registered: 'model-a' }
+const fieldsOf = (doc: string) => [
+  { name: 'output', type: 'text', text: 'x' },
+  { name: 'plan', type: 'doc', doc },
 ]
+/** 四字节的字正好卡在上限上：8192 个是 32768 字节。 */
+const FULL = '𠮷'.repeat(DOC_FIELD_MAX_BYTES / 4)
+const RUN_A = `r-${'0'.repeat(15)}1`
 
-describe('现在还不收的写法', () => {
-  for (const [name, bad, before, what] of EARLY) {
-    test(`${name}：写入被拒，同批前面的也不留`, async () => {
-      const { store, cleanup } = await tempLedger()
-      cleanups.push(cleanup)
-      const [seq, snapshot] = [store.seq(), store.snapshot()]
-      const r = store.appendMany([...before, bad], { actor: 'user' })
-      expect(r).toMatchObject({ ok: false, error: { code: 'invalid_event' } })
-      if (!r.ok) expect(r.error.message).toContain(what)
-      expect(store.seq()).toBe(seq)
-      expect(store.snapshot()).toEqual(snapshot)
-    })
+/** 说明 → 准备到交之前的一步，返回出问题的那条、写的人、报错里要有的词。 */
+const BAD: [string, (store: LedgerStore) => [EventInput, string, string]][] = [
+  [
+    '不是工作流的任务带模型',
+    (store) => {
+      const d = deliveryDrafts('t-1')
+      must(store.appendMany([d['task.created'], d['task.claimed']], { actor: 'user' }))
+      return [over(d['task.submitted'], { model }), 'user', '只有工作流的任务']
+    },
+  ],
+  [
+    '固定副本里有两个长文字段',
+    () => {
+      const spec = { ...docSpec, fields: specWith(['plan', 'more']).fields }
+      const two = { ...pinnedDoc, spec }
+      return [over(deliveryDrafts('t-1')['task.created'], { deliverable: two }), 'user', '长文']
+    },
+  ],
+  ...(
+    [
+      ['长文多一个字节', `${FULL}a`],
+      ['长文多一个四字节的字，字数没超', `${FULL}𠮷`],
+    ] as const
+  ).map(([name, doc]): (typeof BAD)[number] => [
+    name,
+    (store) => {
+      docStep(store)
+      const { drafts } = submitStep(store, 't-1', { payload: { fields: fieldsOf(doc) } })
+      return [drafts[0] as EventInput, 'role:aa', '不能超过 32768 字节']
+    },
+  ]),
+]
+function docStep(store: LedgerStore) {
+  const step = { workspace: WS, run_id: RUN_A, step: 'draft', payload: { deliverable: pinnedDoc } }
+  append(store, stepDraft('t-1', step))
+  claimStep(store, 't-1')
+}
 
-    test(`${name}：账本里已经有了，重建和打开都拒绝`, async () => {
+describe('放开以后仍要核的', () => {
+  for (const [name, prepare] of BAD) {
+    test(`${name}：写入被拒，同批前面的也不留；账本里已经有了，重建和打开时的重放都拒绝`, async () => {
       const { store, path, cleanup } = await tempLedger()
       cleanups.push(cleanup)
-      for (const e of before) must(store.append(e, { actor: 'user' }))
-      const snapshot = store.snapshot()
+      const [bad, actor, what] = prepare(store)
+      const [seq, snapshot] = [store.seq(), store.snapshot()]
+      const r = store.appendMany([deliveryDrafts('t-other')['task.created'], bad], {
+        actor: 'user',
+        actors: ['user', actor],
+      })
+      expect(r.ok).toBe(false)
+      if (!r.ok) expect(JSON.stringify(r.error)).toContain(what)
+      expect(store.seq()).toBe(seq)
+      expect(store.snapshot()).toEqual(snapshot)
+
       const db = await openDatabase(path)
       db.prepare(
         'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
-      ).run('2026-12-27T00:00:00.000Z', bad.type, WS, 't-1', 'user', JSON.stringify(bad.payload))
-      db.close()
-      const r = store.rebuild()
-      expect(r.ok).toBe(false)
-      if (!r.ok) expect(r.error.message).toContain(what)
+      ).run('2026-10-24T00:30:00.000Z', bad.type, WS, 't-1', actor, JSON.stringify(bad.payload))
+      const again = store.rebuild()
+      expect(again).toMatchObject({ ok: false, error: { code: 'ledger_inconsistent' } })
+      if (!again.ok) expect(JSON.stringify(again.error)).toContain(what)
       expect(store.snapshot()).toEqual(snapshot)
+      // 有不再用的旧表，打开时就要重放。
+      db.exec(`CREATE TABLE ${RETIRED_TABLES[0]} (id TEXT)`)
+      db.close()
+      store.close()
       const opened = await openLedger(path).then(
         (l) => {
           l.close()
@@ -105,10 +127,23 @@ describe('现在还不收的写法', () => {
         },
         (e: Error) => e.message,
       )
+      expect(opened).toContain('账本升级失败')
       expect(opened).toContain(what)
-      expect(opened).toContain('请换回')
     })
   }
+
+  test('工作流的任务能带模型；长文正好 32768 字节收下，一字不少，重建后一样', async () => {
+    const { store, cleanup } = await tempLedger()
+    cleanups.push(cleanup)
+    docStep(store)
+    const { drafts, actors } = submitStep(store, 't-1', {
+      payload: { model, fields: fieldsOf(FULL) },
+    })
+    must(store.appendMany(drafts, { actor: 'hub', actors }))
+    expect(store.taskSubmissions('t-1')[0]?.fields).toEqual(fieldsOf(FULL) as never)
+    expect(store.flowFacts(RUN_A)?.facts.at(-1)).toMatchObject({ kind: 'submitted', model })
+    replays(store)
+  })
 })
 
 // ---------- 外部来源 ----------
@@ -118,8 +153,11 @@ let n = 0
 const cred = (role: string) =>
   ({ kind: 'automated', id: credId(1), role_id: role, delegate: false }) as const
 const external = (via: string): Provenance => ({ external: true, via: [via] })
-const append = (store: LedgerStore, e: object, actor = 'hub') =>
-  must(store.append({ workspace: WS, ...e } as EventInput, { actor }))
+const append = (store: LedgerStore, e: object, actor = 'hub') => {
+  const draft = { workspace: WS, ...e } as EventInput
+  ensureRunsOf(store, draft)
+  return must(store.append(draft, { actor }))
+}
 const markOf = (store: LedgerStore, id: string) => store.taskObservation(id)?.external ?? null
 
 function step(store: LedgerStore, id: string, at: string, seat: number, role: string) {

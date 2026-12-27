@@ -7,6 +7,7 @@ import {
 import { basisTaskCreated } from '../src/delivery/hub-task.ts'
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import { taskKeyPrefix } from '../src/ledger/task-rules.ts'
+import { ensureRunsOf } from './flow-ledger-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 
 /** 按来源定的规矩的测试夹具（add-task-sharing-rules 第 3 块）。 */
@@ -46,7 +47,9 @@ export const flowDraft = (
   })
 /** 以中枢的身份写进账本，返回任务编号。 */
 export function flowTask(store: LedgerStore, id: string, o: Parameters<typeof flowDraft>[1]) {
-  must(store.append(flowDraft(id, o), { actor: 'hub' }))
+  const draft = flowDraft(id, o)
+  ensureRunsOf(store, draft)
+  must(store.append(draft, { actor: 'hub' }))
   return id
 }
 

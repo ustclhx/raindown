@@ -60,23 +60,55 @@ test('入账前遮密钥：长文、开跑时和退回时写的话；长文不�
   for (const text of texts) expect(text).not.toContain(secret)
 })
 
-test('没有生产代码写这五种事件，也没有接上工作流的服务', async () => {
-  const root = join(import.meta.dir, '../../..')
-  // 格式、脱敏、挡住没绑定角色的、先一律拒绝的登记：都不写事件。
-  const known = [
-    'packages/core/src/ledger/flow-events.ts',
-    'packages/hub/src/ledger/scrub.ts',
-    'packages/hub/src/ledger/unopened.ts',
-  ]
-  const found: string[] = []
-  for await (const path of new Glob('packages/*/src/**/*.{ts,tsx}').scan(root))
-    if (
-      /['"]flow\.(started|decided|paused|pause_cleared|ended)['"]/.test(
-        readFileSync(join(root, path), 'utf8'),
-      )
+const FLOW_LITERAL = /['"]flow\.(started|decided|paused|pause_cleared|ended)['"]/
+/** 写成一条事件：`type: 'flow.…'`。 */
+const FLOW_WRITE = /type:\s*['"]flow\.(started|decided|paused|pause_cleared|ended)['"]/
+/** 不写事件、只认得它们的：格式、脱敏、账本自己的核对和投影。 */
+const FLOW_READERS = [
+  'packages/core/src/ledger/flow-events.ts',
+  'packages/hub/src/ledger/flow-checks.ts',
+  'packages/hub/src/ledger/flow.ts',
+  'packages/hub/src/ledger/scrub.ts',
+]
+/** 只有工作流自己的文件能写。 */
+const FLOW_HOME = 'packages/hub/src/flows/'
+const strayFlows = (files: Iterable<readonly [path: string, text: string]>) =>
+  [...files]
+    .filter(
+      ([path, text]) =>
+        !path.startsWith(FLOW_HOME) &&
+        (FLOW_READERS.includes(path) ? FLOW_WRITE : FLOW_LITERAL).test(text),
     )
-      found.push(path)
-  expect(found.sort()).toEqual(known)
+    .map(([path]) => path)
+
+test('五种工作流事件只许工作流自己的文件写，也没有接上工作流的服务', async () => {
+  const root = join(import.meta.dir, '../../..')
+  const files: [string, string][] = []
+  for await (const path of new Glob('packages/*/src/**/*.{ts,tsx}').scan(root))
+    files.push([path, readFileSync(join(root, path), 'utf8')])
+  const stray = strayFlows(files)
+  if (stray.length > 0)
+    throw new Error(
+      `${stray.join('、')} 提到了工作流事件：写这些事件只能放在 ${FLOW_HOME}；只读的登记进 FLOW_READERS`,
+    )
+  // 登记了却不再提到的，也要删掉。
+  const known = files.filter(([p, text]) => FLOW_READERS.includes(p) && FLOW_LITERAL.test(text))
+  expect(known.map(([p]) => p).sort()).toEqual(FLOW_READERS)
+  const run = files.find(([p]) => p === 'packages/hub/src/server/run.ts')?.[1]
+  expect(run).toBeDefined()
+  expect(run).not.toContain('flows/')
+})
+
+test('反向：别处写一条、认得它们的文件里写一条，都报', () => {
+  const write = "ledger.append({ type: 'flow.ended', payload })"
+  expect(
+    strayFlows([
+      ['packages/hub/src/delivery/service.ts', write],
+      ['packages/hub/src/ledger/flow.ts', write],
+      ['packages/hub/src/ledger/flow-checks.ts', "case 'flow.ended':"],
+      ['packages/hub/src/flows/apply-moves.ts', write],
+    ]),
+  ).toEqual(['packages/hub/src/delivery/service.ts', 'packages/hub/src/ledger/flow.ts'])
 })
 
 // ---------- 打开之后的清单 ----------

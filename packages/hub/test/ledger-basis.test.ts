@@ -8,6 +8,7 @@ import { RETIRED_TABLES } from '../src/ledger/schema.ts'
 import { scrubPayload } from '../src/ledger/scrub.ts'
 import { UNOPENED } from '../src/ledger/unopened.ts'
 import { WS as DELIVERY_WS, deliveryEnv, type Env } from './delivery-fixtures.ts'
+import { ensureRunsOf, finishStep, stepDraft } from './flow-ledger-fixtures.ts'
 import {
   deliveryDrafts,
   must,
@@ -56,37 +57,10 @@ const item = (source: string): EventInput =>
       title: '等你',
     },
   }) as EventInput
-const run_id = `r-${'0'.repeat(15)}1`
-/** 工作流的五种事件（add-flows 1.2），每种一条格式对的。 */
-const FLOW_EVENTS = [
-  {
-    type: 'flow.started',
-    payload: {
-      run_id,
-      flow_id: 'demo-flow',
-      version: '0'.repeat(16),
-      definition: {
-        id: 'demo-flow',
-        name: '写一份',
-        use_when: '要写一份的时候',
-        places: { writer: { who: ['aa'] } },
-        limits: { hours: 24, parallel: 4 },
-        steps: [{ id: 'draft', by: 'writer', goal: '写', gives: { text: 'doc' } }],
-      },
-      ask: '写一份',
-      key: 'k-1',
-    },
-  },
-  { type: 'flow.decided', payload: { run_id, seen: 1, op: 'stop' } },
-  { type: 'flow.paused', payload: { run_id, reason: 'deadline' } },
-  { type: 'flow.pause_cleared', payload: { run_id, reason: 'deadline' } },
-  { type: 'flow.ended', payload: { run_id, how: 'done' } },
-].map((d) => ({ workspace: 'ws/demo', ...d }) as EventInput)
 /** 现在还不收的写法，各带一个报错里要有的词。 */
 const UNSUPPORTED: [EventInput, string][] = [
   [item('chat'), 'chat'],
   [item('flow'), 'flow'],
-  ...FLOW_EVENTS.map((d): [EventInput, string] => [d, d.type]),
 ]
 /** 直接放进事件表，当作更新的版本写下的。 */
 const putRaw = async (path: string, drafts: [EventInput, string][]) => {
@@ -338,6 +312,11 @@ test.skipIf(UNOPENED.some(([event, path]) => event === 'task.created' && path.st
   async () => {
     const { store, path, cleanup } = await tempLedger()
     cleanups.push(cleanup)
+    // 工作流那张看的上游要真的有。
+    const up = stepDraft('t-up', { workspace: 'ws/demo', run_id: flow.run_id, step: 'draft' })
+    ensureRunsOf(store, up)
+    must(store.append(up, sys))
+    finishStep(store, 't-up', 'bb', { submission_id: submissionIdOf(9) })
     store.close()
     await putRaw(path, [
       [withBasis('t-b0', BASES[0]), 'role:aa'],

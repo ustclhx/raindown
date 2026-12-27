@@ -76,12 +76,12 @@
 
 ## 3. 账本
 
-改：`hub/src/ledger/{schema,apply,flow-checks}.ts`、属性测试的生成器。新建：`hub/src/ledger/flow.ts`。
+改：`hub/src/ledger/{schema,apply,flow-checks}.ts`、`hub/src/ledger/store.ts`（只加查运行、运行列表、位置数合计、读事实四个读法）、属性测试的生成器。新建：`hub/src/ledger/flow.ts`。
 
-- [ ] 3.1 五种事件的校验：写入者、运行存在且没结束、决定带的序号就是这次运行最新一条事件；记过、还没清掉的停因不能再记，没记过或已经清掉的不能清。
+- [x] 3.1 五种事件的校验：写入者、运行存在且没结束、决定带的序号就是这次运行最新一条事件；记过、还没清掉的停因不能再记，没记过或已经清掉的不能清。
   校验和投影都好了，从 `hub/src/ledger/unopened.ts` 删掉工作流的八行，放开以后仍要核：`model` 只有工作流的任务能带；长文不超过 32768 字节，写入和重放都核。`hub/test/ledger-basis.test.ts` 的"还不收的写法"跟着删；`hub/test/flow-not-open.test.ts` 里"没有生产代码写这五种事件"改成只许工作流自己的文件写。
-- [ ] 3.2 投影 `flow_runs`，`pauses` 是记过、还没清掉的，结束时清空；`RunFacts.seq`、`RunFacts.external`（从 `tasks.external` 取）都含同一批待写的；重建后相同。
-- [ ] 3.3 工作流来源的任务：运行在、步骤和位置在那一版定义里、写的上游都属于这次运行。
+- [x] 3.2 投影 `flow_runs`，`pauses` 是记过、还没清掉的，结束时清空；`RunFacts.seq`、`RunFacts.external`（从 `tasks.external` 取）都含同一批待写的；重建后相同。
+- [x] 3.3 工作流来源的任务：运行在、步骤和位置在那一版定义里、写的上游都属于这次运行。
 
 验：伪造的写入逐种被拒；旧账本升级后投影不变。
 

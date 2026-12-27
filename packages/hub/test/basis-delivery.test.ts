@@ -14,6 +14,7 @@ import {
   taskFrom,
 } from './basis-fixtures.ts'
 import { deliveryEnv, type Env, OTHER_WS, ROLES, WS } from './delivery-fixtures.ts'
+import { ensureRunsOf } from './flow-ledger-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 
@@ -299,6 +300,7 @@ describe('重复建单', () => {
           contract: { ...(draft.payload as { contract: object }).contract, idempotency_key: key },
         },
       }) as EventInput
+    ensureRunsOf(e.store, draft)
     must(e.store.append(withKey(`${taskKeyPrefix('hub', 'flow')}k1`), { actor: 'hub' }))
 
     const first = await again(e)

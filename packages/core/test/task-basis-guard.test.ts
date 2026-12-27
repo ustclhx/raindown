@@ -46,6 +46,11 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     1,
     '对话来源的只读和外部标记，角色和本人也能写',
   ],
+  "hub/src/ledger/flow.ts: if (basis?.kind !== 'flow') break": [1, '工作流的任务才算进运行的事实'],
+  "hub/src/ledger/flow-checks.ts: if (basis?.kind !== 'flow') return null": [
+    1,
+    '工作流的任务才核运行、步骤和上游',
+  ],
   'hub/src/ledger/basis-checks.ts: switch (basis.kind) {': [1, '哪种来源该由谁写入'],
   'hub/src/ledger/store.ts: const LAST_CLAIMANT_IF_BASIS = `CASE WHEN t.basis_kind IS NULL THEN NULL ELSE ${LAST_CLAIMANT} END`':
     [1, '没有来源的不查最近领取人'],

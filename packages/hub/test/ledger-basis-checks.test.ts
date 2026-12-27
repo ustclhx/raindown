@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { openDatabase, roleActor, triageGroup, trialMainContract } from '@raindown/core'
 import { type EventInput, type LedgerStore, openLedger } from '../src/index.ts'
+import { ensureRunsOf } from './flow-ledger-fixtures.ts'
 import {
   claimIdOf,
   deliveryContractOf,
@@ -70,10 +71,13 @@ const backup = (id: string, assignee: string, o: object = {}) =>
 const cancelled = (id: string) =>
   ({ type: 'task.cancelled', task_id: id, workspace: WS, payload: {} }) as EventInput
 
-const put = (store: LedgerStore, d: EventInput | EventInput[], actor = 'hub') =>
-  must(store.appendMany(Array.isArray(d) ? d : [d], { actor }))
+const put = (store: LedgerStore, d: EventInput | EventInput[], actor = 'hub') => {
+  ensureRunsOf(store, d)
+  return must(store.appendMany(Array.isArray(d) ? d : [d], { actor }))
+}
 /** 被拒：整批不写，投影不变。返回错误码。 */
 function refused(store: LedgerStore, d: EventInput | EventInput[], actor = 'hub') {
+  ensureRunsOf(store, d)
   const [seq, before] = [store.seq(), store.snapshot()]
   const r = store.appendMany(Array.isArray(d) ? d : [d], { actor })
   expect(r.ok).toBe(false)
@@ -270,7 +274,10 @@ describe('工作流的重做与换人', () => {
     const store = await ledger()
     put(store, made('t-1', flow()))
     finish(store, 't-1')
-    const inputs = [{ step: 'check', seat: 1, task_id: 't-9', submission_id: submissionIdOf(9) }]
+    put(store, made('t-9', flow(1, { step: 'check' })))
+    finish(store, 't-9')
+    const submission_id = store.taskSubmissions('t-9')[0]?.submission_id
+    const inputs = [{ step: 'check', seat: 1, task_id: 't-9', submission_id }]
     const missing = [{ step: 'other', seat: 2, why: '报失败' }]
     put(store, rework('t-1', 2, { assignee: 'bb', inputs, missing }))
     const look = () => [

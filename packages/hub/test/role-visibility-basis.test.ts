@@ -10,6 +10,7 @@ import {
 import type { EventInput, LedgerStore } from '../src/index.ts'
 import { roleExperienceOf } from '../src/ledger/tasks.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
+import { ensureRunsOf } from './flow-ledger-fixtures.ts'
 import {
   claimIdOf,
   deliveryContractOf,
@@ -65,18 +66,19 @@ let n = 0
 function put(store: LedgerStore, source: Source | null, assignee: Role) {
   const id = `t_${(++n).toString(16).padStart(12, '0')}`
   const draft = createdDraft(id, { ws: WS })
+  const made = {
+    ...draft,
+    payload: {
+      ...(draft.payload as object),
+      contract: deliveryContractOf({ workspace: WS, assignee, goal: `目标 ${id}` }),
+      ...(source ? { basis: SOURCES[source](n) } : {}),
+    },
+  } as EventInput
+  ensureRunsOf(store, made)
   must(
-    store.append(
-      {
-        ...draft,
-        payload: {
-          ...(draft.payload as object),
-          contract: deliveryContractOf({ workspace: WS, assignee, goal: `目标 ${id}` }),
-          ...(source ? { basis: SOURCES[source](n) } : {}),
-        },
-      } as EventInput,
-      { actor: source === '对话' ? 'role:demo-bot' : source === '工作流' ? 'hub' : 'user' },
-    ),
+    store.append(made, {
+      actor: source === '对话' ? 'role:demo-bot' : source === '工作流' ? 'hub' : 'user',
+    }),
   )
   return id
 }

@@ -10,6 +10,7 @@ import type {
   TaskStatus,
 } from '@raindown/core'
 import { EVIDENCE_INTERRUPTED, mergeProvenance, viaOf } from '@raindown/core'
+import { createFlowApplier } from './flow.ts'
 
 /**
  * 投影维护：唯一的 `apply(event)`（design D2）。
@@ -184,7 +185,10 @@ export function createApplier(db: Database): Applier {
       : null
   }
 
+  const applyFlow = createFlowApplier(stmt)
+
   return (e) => {
+    applyFlow(e)
     switch (e.type) {
       case 'task.created': {
         const c = e.payload.contract
