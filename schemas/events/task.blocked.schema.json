@@ -42,9 +42,10 @@
           "enum": [
             "question",
             "other",
-            "claim_expired"
+            "claim_expired",
+            "approval"
           ],
-          "description": "卡住原因：question 提问、other 做不下去、claim_expired 领取到期"
+          "description": "卡住原因：question 提问、other 做不下去、claim_expired 领取到期、approval 等使用者点头"
         },
         "message": {
           "type": "string",
@@ -114,6 +115,48 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 8192
+        },
+        "approval": {
+          "description": "reason 为 approval 时必有：这一次要做的是哪一件",
+          "type": "object",
+          "properties": {
+            "approval_id": {
+              "type": "string",
+              "pattern": "^a-[0-9a-f]{16}$",
+              "description": "点头编号，由中枢在 bot 申请时分配"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "publish",
+                "pay",
+                "message",
+                "delete",
+                "access",
+                "rules"
+              ],
+              "description": "重要动作：publish 发布上线、pay 花钱、message 对外发消息、delete 删数据、access 改权限或密钥、rules 改规范或技能"
+            },
+            "target": {
+              "type": "string",
+              "minLength": 1,
+              "description": "对象",
+              "maxLength": 100
+            },
+            "detail": {
+              "type": "string",
+              "minLength": 1,
+              "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
+              "maxLength": 500
+            }
+          },
+          "required": [
+            "approval_id",
+            "action",
+            "target",
+            "detail"
+          ],
+          "additionalProperties": false
         },
         "report": {
           "type": "object",

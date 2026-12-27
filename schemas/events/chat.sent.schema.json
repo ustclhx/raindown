@@ -1,0 +1,124 @@
+{
+  "$id": "https://raindown.local/schemas/events/chat.sent.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "账本序号，单调递增"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+      "description": "ISO 8601 时间，例如 2026-10-24T08:00:00.000Z"
+    },
+    "type": {
+      "type": "string",
+      "const": "chat.sent"
+    },
+    "workspace": {
+      "type": "string",
+      "pattern": "^ws\\/[a-z0-9][a-z0-9-]*$",
+      "description": "workspace 标识，形如 ws/<id>"
+    },
+    "actor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,63}$",
+      "description": "操作者标识，例如 user、role:demo-bot、hub、scheduler"
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string",
+          "pattern": "^h-[0-9a-f]{16}$",
+          "description": "对话标识，由中枢分配"
+        },
+        "turn_id": {
+          "type": "string",
+          "pattern": "^q-[0-9a-f]{16}$",
+          "description": "进了哪一轮：没被取走之前连着说的都进同一轮"
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "description": "发给哪个 bot"
+        },
+        "msgs": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "话在这个对话里的编号，从 1 递增"
+          },
+          "description": "这一次加进这一轮的是哪几句；总入口的，含上次问回来还挂着的"
+        },
+        "refs": {
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "话在这个对话里的编号，从 1 递增"
+          },
+          "description": "转给它看的是哪几句；没有就是空的"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "重发号：同一次提交重复送达只存一次"
+        },
+        "wake_plan": {
+          "type": "object",
+          "properties": {
+            "role": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,23}$",
+              "description": "叫醒的角色：合同指派（放回待领时是原合同指派）"
+            },
+            "pickup_minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1440,
+              "description": "通知后多久没来领就转给使用者（分钟），取入队时角色文件里的值"
+            }
+          },
+          "required": [
+            "role",
+            "pickup_minutes"
+          ],
+          "additionalProperties": false,
+          "title": "Wake plan",
+          "description": "中枢在入队时计算的叫醒计划；调用方不能提供，旧事件没有这个字段"
+        }
+      },
+      "required": [
+        "chat_id",
+        "turn_id",
+        "to",
+        "msgs",
+        "refs",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "seq",
+    "ts",
+    "type",
+    "workspace",
+    "actor",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "title": "chat.sent"
+}

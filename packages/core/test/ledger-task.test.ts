@@ -43,7 +43,7 @@ describe('状态与状态机', () => {
   test('状态枚举', () => {
     expect(taskStatus.safeParse('queued').success).toBe(true)
     expect(taskStatus.safeParse('paused').success).toBe(false)
-    expect(BLOCKED_REASONS).toEqual(['question', 'other', 'claim_expired'])
+    expect(BLOCKED_REASONS).toEqual(['question', 'other', 'claim_expired', 'approval'])
     expect(TASK_STATUSES.filter(isTerminalStatus)).toEqual(['done', 'failed', 'cancelled'])
   })
 

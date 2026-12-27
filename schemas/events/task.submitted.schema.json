@@ -361,6 +361,69 @@
           "additionalProperties": false,
           "description": "做这张任务用了哪几条知识、发现了什么问题；只记不判"
         },
+        "did": {
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "approval_id": {
+                    "type": "string",
+                    "pattern": "^a-[0-9a-f]{16}$",
+                    "description": "点头编号，由中枢在 bot 申请时分配"
+                  }
+                },
+                "required": [
+                  "approval_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "publish",
+                      "pay",
+                      "message",
+                      "delete",
+                      "access",
+                      "rules"
+                    ],
+                    "description": "重要动作：publish 发布上线、pay 花钱、message 对外发消息、delete 删数据、access 改权限或密钥、rules 改规范或技能"
+                  },
+                  "target": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "对象",
+                    "maxLength": 100
+                  },
+                  "detail": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "action",
+                  "target",
+                  "detail"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "description": "做了哪几件重要的事；空列表是说没有做"
+        },
+        "seen_note": {
+          "description": "交的时候看到了哪一条补话；补过话才有，进内容摘要",
+          "type": "string",
+          "pattern": "^n-[0-9a-f]{16}$"
+        },
         "provenance": {
           "type": "object",
           "properties": {

@@ -39,6 +39,34 @@
       "properties": {
         "reason": {
           "type": "string"
+        },
+        "basis": {
+          "description": "总入口停掉的：依据哪个对话里的哪几句；其他取消没有",
+          "type": "object",
+          "properties": {
+            "chat_id": {
+              "type": "string",
+              "pattern": "^h-[0-9a-f]{16}$",
+              "description": "对话标识，由中枢分配"
+            },
+            "msgs": {
+              "minItems": 1,
+              "maxItems": 20,
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991,
+                "description": "话在这个对话里的编号，从 1 递增"
+              },
+              "description": "依据的是哪几句"
+            }
+          },
+          "required": [
+            "chat_id",
+            "msgs"
+          ],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

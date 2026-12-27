@@ -51,6 +51,36 @@
           "type": "boolean",
           "const": true
         },
+        "approval": {
+          "description": "使用者对等点头的那一件的决定；等点头的任务只能这样解除",
+          "type": "object",
+          "properties": {
+            "approval_id": {
+              "type": "string",
+              "pattern": "^a-[0-9a-f]{16}$",
+              "description": "点头编号，由中枢在 bot 申请时分配"
+            },
+            "decision": {
+              "type": "string",
+              "enum": [
+                "agreed",
+                "declined"
+              ],
+              "description": "agreed 同意、declined 不同意"
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1,
+              "description": "附的话",
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "approval_id",
+            "decision"
+          ],
+          "additionalProperties": false
+        },
         "await_pickup": {
           "type": "object",
           "properties": {

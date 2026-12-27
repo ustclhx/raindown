@@ -8,10 +8,13 @@ import type {
   deliverableSpec,
   pinnedDeliverable,
   sheetProblem,
+  storedDeliverableSpec,
 } from './schema.ts'
 
 /** 补齐缺省值后的约定全文（固定副本里存的就是它）。 */
 export type DeliverableSpec = z.output<typeof deliverableSpec>
+/** 账本里存的约定全文：另有 `acts`。 */
+export type StoredDeliverableSpec = z.output<typeof storedDeliverableSpec>
 /** 约定文件的写法（缺省值可以省略）。 */
 export type DeliverableSpecInput = z.input<typeof deliverableSpec>
 export type DeliverableFieldSpec = z.output<typeof deliverableFieldSpec>

@@ -107,7 +107,10 @@ const roleEventPayloads = {
     evidence_attempt: true,
   }),
   'task.blocked': z.strictObject({
-    reason: blocked.reason,
+    // 等点头的还没开放给角色看（add-conversation 第 5 块放开，角色收发的版本同时加一）。
+    reason: z.enum(['question', 'other', 'claim_expired']).meta({
+      description: '卡住原因：question 提问、other 做不下去、claim_expired 领取到期',
+    }),
     message: blocked.message,
     question: blocked.question,
     missing: blocked.missing,
@@ -386,6 +389,7 @@ function payloadFor(
     }
     case 'task.blocked': {
       const { reason, message, question, missing, tried } = event.payload
+      if (reason === 'approval') return null
       return defined({
         reason,
         message,

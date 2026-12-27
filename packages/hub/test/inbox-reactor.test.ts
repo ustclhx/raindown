@@ -57,7 +57,7 @@ function running(store: LedgerStore, id: string, ws = WS) {
 function block(
   store: LedgerStore,
   id: string,
-  reason: Exclude<BlockedReason, 'claim_expired'>,
+  reason: Exclude<BlockedReason, 'claim_expired' | 'approval'>,
   ws = WS,
 ) {
   return must(store.append(deliveryDrafts(id, { ws })[`task.blocked:${reason}`], { actor: 'user' }))

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { deliverableSpec, humanConfirmParams } from './schema.ts'
-import type { DeliverableSpec, DeliverableSpecInput } from './types.ts'
+import { humanConfirmParams, storedDeliverableSpec } from './schema.ts'
+import type { DeliverableSpec, DeliverableSpecInput, StoredDeliverableSpec } from './types.ts'
 
 /**
  * 规范 JSON：对象键按码点排序，数组保留顺序，值为 `undefined` 的键省略。
@@ -25,9 +25,9 @@ export function canonicalJson(value: unknown): string {
  * 登记与参数校验仍由加载按登记表完成。
  */
 export const withDeliverableDefaults = (
-  spec: DeliverableSpecInput | DeliverableSpec,
-): DeliverableSpec => {
-  const parsed = deliverableSpec.parse(spec)
+  spec: DeliverableSpecInput | DeliverableSpec | StoredDeliverableSpec,
+): StoredDeliverableSpec => {
+  const parsed = storedDeliverableSpec.parse(spec)
   return {
     ...parsed,
     checks: parsed.checks.map((check) =>
@@ -39,7 +39,9 @@ export const withDeliverableDefaults = (
 }
 
 /** 约定版本：补齐缺省值后的规范 JSON 的 SHA-256 前 16 位十六进制。不用手写版本号。 */
-export const deliverableVersion = (spec: DeliverableSpecInput | DeliverableSpec): string =>
+export const deliverableVersion = (
+  spec: DeliverableSpecInput | DeliverableSpec | StoredDeliverableSpec,
+): string =>
   createHash('sha256')
     .update(canonicalJson(withDeliverableDefaults(spec)))
     .digest('hex')

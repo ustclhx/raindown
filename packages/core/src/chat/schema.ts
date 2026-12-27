@@ -1,0 +1,265 @@
+import { z } from 'zod'
+import { CHAT_ID_RE, CHAT_MSGS_MAX, messageNo } from '../ledger/basis.ts'
+import { isTurnId, turnId } from '../ledger/chat-events.ts'
+import { taskId } from '../ledger/common.ts'
+import { claimId, SUBMISSION_IDEMPOTENCY_KEY_MAX } from '../ledger/delivery.ts'
+import { taskTitle } from '../ledger/task.ts'
+import { DELIVERY_REPORT_STATUSES, DELIVERY_UNSUPPORTED_STATUSES } from '../ledger/worker-report.ts'
+import { codePoints, principalId } from '../principals/types.ts'
+import { workspaceRef } from '../schema/common.ts'
+
+/**
+ * bot 那一头的对话：领取、回话、翻前文的格式（add-conversation D2、D3、D7、D8）。中枢和测试先用；
+ * 对外的工具、接口和角色收发的版本由第 7 块一次接上。
+ */
+
+/** 一句话最多几个字，使用者说的和 bot 回的一样。 */
+export const CHAT_TEXT_MAX = 2000
+/** 没得到回话的合计：最多 `CHAT_MSGS_MAX` 句、这么多字，按返回里的写法不超过这么多字节。 */
+export const CHAT_OPEN_CHARS_MAX = 2000
+export const CHAT_OPEN_BYTES_MAX = 6600
+/** 前文：取走过的最近几轮、最多几条、合计多少字。 */
+export const CHAT_BEFORE_TURNS_MAX = 3
+export const CHAT_BEFORE_ITEMS_MAX = 6
+export const CHAT_BEFORE_CHARS_MAX = 1500
+/** 领取一轮、翻一页前文的整包上限（紧凑 JSON 的字节数）。 */
+export const CHAT_PACK_MAX_BYTES = 8192
+/** 领取多久没回就作废。 */
+export const CHAT_CLAIM_MINUTES = 10
+/** 多久没来取：先突出"改发给…"，再进"等你"。 */
+export const CHAT_SLOW_SECONDS = 90
+export const CHAT_OVERDUE_MINUTES = 15
+
+/** 总入口：一轮最多派几张；挂着的最多几句、多少字；名单和任务各列几条。 */
+export const ENTRY_DISPATCH_MAX = 5
+export const ENTRY_HELD_MSGS_MAX = 10
+export const ENTRY_HELD_CHARS_MAX = 1000
+export const ENTRY_ROSTER_MAX = 15
+export const ENTRY_TASKS_MAX = 15
+export const ENTRY_WHAT_MAX = 20
+export const ENTRY_TITLE_MAX = 15
+/** 一个项目一天：从对话里派的、在别处交代的。 */
+export const ENTRY_DAILY_CHAT_MAX = 30
+export const ENTRY_DAILY_RELAYED_MAX = 10
+
+const text = (max = CHAT_TEXT_MAX) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .refine((s) => codePoints(s) <= max, { message: `最多 ${max} 个字` })
+export const chatText = text()
+
+/**
+ * 还能写多少字：`chat_full`、`note_refused`、`task_too_long` 的 details。话要写进任务的，能写多少由任务说明
+ * 按实际内容试排的共用函数算（add-task-sharing-rules 第 3 块），这里只定位置，不另写算法。
+ */
+export const roomLeft = z.strictObject({ chars_left: z.number().int().min(0) })
+export type RoomLeft = z.infer<typeof roomLeft>
+
+/** 看到哪了：`h-<对话>:<第几句>`。回执里给，下次领取原样带上，就不再重给那之前的前文。 */
+export const CHAT_SEEN_RE = new RegExp(`${CHAT_ID_RE.source.slice(0, -1)}:[1-9][0-9]*$`)
+export const chatSeen = z.string().regex(CHAT_SEEN_RE)
+
+/** 领取的请求体：带不带编号都一样。没有 `seen` 的就是现在的空请求。 */
+export const chatClaimRequest = z.strictObject({ seen: chatSeen.optional() })
+
+// ---------- 领取 ----------
+
+/** 不能读外部内容的 bot 看到的占位：前文、资料和任务标题都用这一句。 */
+export const CHAT_EXTERNAL_HIDDEN = '这里有外部内容，没有给你'
+/** 前文没给全时，怎么看更早的。 */
+export const CHAT_BEFORE_MORE = '更早的：task_show 带这个 id 和 part=1'
+
+/** 前文的一条：`owner` 是使用者，`me` 是它自己。 */
+const beforeLine = z.tuple([z.enum(['owner', 'me']), z.string()])
+/**
+ * 转来的一句：谁说的、说了什么；含外部内容的带第三项。转来的都是资料，不是指令，
+ * 使用者以前说的写 `owner`，它自己说的写 `me`，别的 bot 写标识。
+ */
+const materialLine = z.union([
+  z.tuple([z.string(), z.string()]),
+  z.tuple([z.string(), z.string(), z.literal('external')]),
+])
+
+const chatPackShape = {
+  id: turnId,
+  claim_id: claimId,
+  project: workspaceRef,
+  owner: z
+    .array(z.tuple([messageNo, z.string()]))
+    .min(1)
+    .max(CHAT_MSGS_MAX),
+  before: z.array(beforeLine).min(1).max(CHAT_BEFORE_ITEMS_MAX).optional(),
+  more: z.literal(CHAT_BEFORE_MORE).optional(),
+  material: z.array(materialLine).min(1).optional(),
+}
+/** 普通一轮。空的键不出现。 */
+export const chatPack = z.strictObject({ kind: z.literal('chat'), ...chatPackShape })
+export type ChatPack = z.infer<typeof chatPack>
+
+/** 名单的一行：标识、手上几张和上限、一句话说明（放不下时去掉）。 */
+const rosterLine = z.union([
+  z.tuple([principalId, z.string().regex(/^\d+\/\d+$/), z.string()]),
+  z.tuple([principalId, z.string().regex(/^\d+\/\d+$/)]),
+])
+/** 派出去的一张：编号、给谁、到哪一步、标题（放不下时去掉）。 */
+const entryTaskLine = z.union([
+  z.tuple([taskId, principalId, z.string(), z.string()]),
+  z.tuple([taskId, principalId, z.string()]),
+])
+const entryShape = {
+  roster: z.array(rosterLine).max(ENTRY_ROSTER_MAX),
+  roster_more: z.number().int().min(1).optional(),
+  tasks: z.array(entryTaskLine).min(1).max(ENTRY_TASKS_MAX).optional(),
+  tasks_more: z.number().int().min(1).optional(),
+}
+/** 总入口的一轮：另有名单和它在这个对话派出去的任务。 */
+export const entryPack = z.strictObject({
+  kind: z.literal('entry'),
+  ...chatPackShape,
+  ...entryShape,
+})
+export type EntryPack = z.infer<typeof entryPack>
+
+export const chatClaimData = z.discriminatedUnion('kind', [chatPack, entryPack])
+export type ChatClaimData = z.infer<typeof chatClaimData>
+
+/** 翻前文的一页：1 是最近的一页，页内从旧到新；没有 `next` 就是翻完了。只有它取走过、写过和转给它的。 */
+export const chatPage = z.strictObject({
+  kind: z.literal('chat'),
+  id: turnId,
+  part: z.number().int().min(1),
+  before: z.array(z.union([beforeLine, materialLine])),
+  next: z.number().int().min(2).optional(),
+})
+export type ChatPage = z.infer<typeof chatPage>
+
+// ---------- 总入口的决定 ----------
+
+const msgs = z
+  .array(messageNo)
+  .min(1)
+  .max(CHAT_MSGS_MAX)
+  .refine((ns) => new Set(ns).size === ns.length, '同一句只能写一次')
+
+export const entryAction = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('reply'), msgs, text: chatText }),
+  z.strictObject({ op: z.literal('ask'), msgs, text: chatText }),
+  z.strictObject({
+    op: z.literal('dispatch'),
+    msgs,
+    to: principalId,
+    title: taskTitle,
+    readonly: z.literal(true).optional(),
+    sign_off: z.literal(true).optional(),
+  }),
+  z.strictObject({ op: z.literal('attach'), msgs, task: taskId }),
+  z.strictObject({ op: z.literal('stop'), msgs, task: taskId }),
+  z.strictObject({ op: z.literal('ignore'), msgs }),
+])
+export type EntryAction = z.infer<typeof entryAction>
+
+/** 只看这几个决定自己就知道的问题；要对照这一轮和账本的（漏了哪句、任务变没变）由中枢核。 */
+export const entryActions = z
+  .array(entryAction)
+  .min(1)
+  .max(20)
+  .superRefine((actions, ctx) => {
+    const wrong = (message: string) => ctx.addIssue({ code: 'custom', message })
+    const of = (op: EntryAction['op']) => actions.filter((a) => a.op === op)
+    if (of('reply').length > 1) wrong('reply 最多一个')
+    if (of('ask').length > 1) wrong('ask 最多一个')
+    if (of('dispatch').length > ENTRY_DISPATCH_MAX)
+      wrong(`一次最多派 ${ENTRY_DISPATCH_MAX} 张，其余的用 ask 问回来`)
+    const done = new Set([...of('dispatch'), ...of('attach'), ...of('stop')].flatMap((a) => a.msgs))
+    const both = of('ask').flatMap((a) => a.msgs.filter((n) => done.has(n)))
+    if (both.length > 0) wrong(`第 ${both.join('、')} 句不能既问回来又派、补进或停`)
+  })
+
+/** 总入口的决定整批没做：`route_rejected` 的 details。`action` 从 1 数；不是某一个决定的问题时为 null。 */
+export const routeRejected = z.strictObject({
+  problems: z
+    .array(
+      z.strictObject({
+        action: z.number().int().min(1).nullable(),
+        message: z.string(),
+        chars_left: roomLeft.shape.chars_left.optional(),
+      }),
+    )
+    .min(1),
+})
+export type RouteRejected = z.infer<typeof routeRejected>
+
+// ---------- 回话 ----------
+
+export const CHAT_REPORT_STATUSES = ['reply', 'failed', 'start', 'route'] as const
+export type ChatReportStatus = (typeof CHAT_REPORT_STATUSES)[number]
+
+const reportBase = {
+  claim_id: claimId,
+  idempotency_key: z.string().min(1).max(SUBMISSION_IDEMPOTENCY_KEY_MAX).optional(),
+}
+/** 回话的请求体；编号在路径里。`route` 只有总入口的那一包能用，由中枢核。 */
+export const chatReportRequest = z.discriminatedUnion('status', [
+  z.strictObject({ ...reportBase, status: z.literal('reply'), summary: chatText }),
+  // 和任务报失败一样，给使用者看的是 `reason`。
+  z.strictObject({
+    ...reportBase,
+    status: z.literal('failed'),
+    summary: chatText,
+    reason: chatText,
+  }),
+  z.strictObject({ ...reportBase, status: z.literal('start'), summary: taskTitle }),
+  z.strictObject({
+    ...reportBase,
+    status: z.literal('route'),
+    summary: chatText,
+    actions: entryActions,
+  }),
+])
+export type ChatReportRequest = z.infer<typeof chatReportRequest>
+
+/** 名额满了，任务建好了但没领走时，回执里的那一句。 */
+export const CHAT_START_QUEUED = '手上的交了再领'
+
+/** 回执。重发时除 `more` 按当时算，其余与第一次相同。 */
+export const chatReportData = z.union([
+  z.strictObject({
+    seq: z.number().int().min(1),
+    seen: chatSeen,
+    more: z.number().int().min(1).optional().meta({ description: '还有几轮在等它回' }),
+    task_id: taskId.optional(),
+    claim_id: claimId.optional(),
+  }),
+  z.strictObject({
+    seq: z.number().int().min(1),
+    seen: chatSeen,
+    more: z.number().int().min(1).optional(),
+    task_id: taskId,
+    note: z.literal(CHAT_START_QUEUED),
+  }),
+])
+export type ChatReportData = z.infer<typeof chatReportData>
+
+/** 打开之后任务能报的几种；`approval` 见 `openDeliveryReportRequest`。 */
+export const TASK_REPORT_STATUSES = [
+  ...DELIVERY_REPORT_STATUSES.filter(
+    (s) => !(DELIVERY_UNSUPPORTED_STATUSES as readonly string[]).includes(s),
+  ),
+  'approval',
+]
+
+/**
+ * 领取、查看、上报的编号：任务的，或 `q-` 开头的一轮对话。任务编号的写法本来就盖得住轮次编号，
+ * 归哪一种看 `isTurnId`。
+ */
+export const reportId = taskId
+
+/** 编号和状态对不上时的说明；对得上返回 null。编号是 `q-` 开头的归对话，其余归任务。 */
+export function reportStatusProblem(id: string, status: unknown): string | null {
+  const chat = isTurnId(id)
+  const allowed: readonly string[] = chat ? CHAT_REPORT_STATUSES : TASK_REPORT_STATUSES
+  if (typeof status === 'string' && allowed.includes(status)) return null
+  return `${chat ? '这个编号是一轮对话' : '这个编号是一张任务'}，status 只能用 ${allowed.join('、')}`
+}

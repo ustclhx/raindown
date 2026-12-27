@@ -46,7 +46,8 @@
             "enum": [
               "question",
               "other",
-              "claim_expired"
+              "claim_expired",
+              "approval"
             ]
           },
           "level": {

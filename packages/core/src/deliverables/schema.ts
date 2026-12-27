@@ -223,53 +223,68 @@ export const OBSERVATION_MEASURE_HINT = '要到期检查效果，请在决策里
 export const observationWords = (days: number): string =>
   `观察期 ${days} 天：只作记录，完成后不会自动检查。${OBSERVATION_MEASURE_HINT}`
 
-/** 约定全文（strict，未知键报错）。 */
-export const deliverableSpec = z
-  .strictObject({
-    title: nonBlank(DELIVERABLE_TITLE_MAX).meta({ description: '约定标题，1–60 字' }),
-    description: z
-      .string()
-      .max(DELIVERABLE_DESCRIPTION_MAX)
-      .default('')
-      .meta({ description: '约定说明，不超过 500 字；缺省为空' }),
-    fields: z
-      .array(deliverableFieldSpec)
-      .max(DELIVERABLE_FIELDS_MAX)
-      .meta({ description: '结果单字段，0–20 个，名字不重复' }),
-    checks: z
-      .array(deliverableCheckSpec)
-      .min(DELIVERABLE_CHECKS_MIN)
-      .max(DELIVERABLE_CHECKS_MAX)
-      .meta({ description: '检查，1–10 条；带人工确认的每张都等使用者签收' }),
-    observation: deliverableObservation,
-  })
-  .superRefine((spec, ctx) => {
-    const seen = new Set<string>()
-    spec.fields.forEach((field, i) => {
-      if (seen.has(field.name)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['fields', i, 'name'],
-          message: '字段名重复',
-        })
-      }
-      seen.add(field.name)
-    })
-    const textTotal = spec.fields.reduce(
-      (sum, field) => (field.type === 'text' ? sum + field.max_length : sum),
-      0,
-    )
-    if (textTotal > DELIVERABLE_TEXT_TOTAL_MAX) {
+/** 重要动作只有这六种（add-conversation D11）：动手前要使用者点一次头。 */
+export const IMPORTANT_ACTS = ['publish', 'pay', 'message', 'delete', 'access', 'rules'] as const
+export const importantAct = z.enum(IMPORTANT_ACTS).meta({
+  description:
+    '重要动作：publish 发布上线、pay 花钱、message 对外发消息、delete 删数据、access 改权限或密钥、rules 改规范或技能',
+})
+export type ImportantAct = z.infer<typeof importantAct>
+
+const specShape = {
+  title: nonBlank(DELIVERABLE_TITLE_MAX).meta({ description: '约定标题，1–60 字' }),
+  description: z
+    .string()
+    .max(DELIVERABLE_DESCRIPTION_MAX)
+    .default('')
+    .meta({ description: '约定说明，不超过 500 字；缺省为空' }),
+  fields: z
+    .array(deliverableFieldSpec)
+    .max(DELIVERABLE_FIELDS_MAX)
+    .meta({ description: '结果单字段，0–20 个，名字不重复' }),
+  checks: z
+    .array(deliverableCheckSpec)
+    .min(DELIVERABLE_CHECKS_MIN)
+    .max(DELIVERABLE_CHECKS_MAX)
+    .meta({ description: '检查，1–10 条；带人工确认的每张都等使用者签收' }),
+  observation: deliverableObservation,
+}
+
+function checkSpec(
+  spec: z.output<z.ZodObject<typeof specShape>>,
+  ctx: z.core.$RefinementCtx,
+): void {
+  const seen = new Set<string>()
+  spec.fields.forEach((field, i) => {
+    if (seen.has(field.name)) {
       ctx.addIssue({
         code: 'custom',
-        path: ['fields'],
-        message: `所有短文本字段的长度上限之和为 ${textTotal}，不能超过 ${DELIVERABLE_TEXT_TOTAL_MAX}`,
+        path: ['fields', i, 'name'],
+        message: '字段名重复',
       })
     }
+    seen.add(field.name)
   })
+  const textTotal = spec.fields.reduce(
+    (sum, field) => (field.type === 'text' ? sum + field.max_length : sum),
+    0,
+  )
+  if (textTotal > DELIVERABLE_TEXT_TOTAL_MAX) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['fields'],
+      message: `所有短文本字段的长度上限之和为 ${textTotal}，不能超过 ${DELIVERABLE_TEXT_TOTAL_MAX}`,
+    })
+  }
+}
+
+/** 约定全文（strict，未知键报错）。 */
+export const deliverableSpec = z
+  .strictObject(specShape)
+  .superRefine(checkSpec)
   .meta({ description: '交付约定：交结果时要填什么、谁来验收' })
 
-/** 中枢固定进 `task.created` 的约定副本：名字、版本与补齐缺省值后的全文。 */
+/** 中枢固定的约定副本：名字、版本与补齐缺省值后的全文。 */
 export const pinnedDeliverable = z
   .strictObject({
     name: deliverableName,
@@ -277,6 +292,24 @@ export const pinnedDeliverable = z
     spec: deliverableSpec,
   })
   .meta({ description: '建任务时固定的交付约定副本' })
+
+/**
+ * 账本和任务里存的写法，多一项 `acts`：这类活会做哪几种重要动作。约定文件和角色看到的那份还不收它
+ * （`deliverableSpec`），由 add-conversation 第 7 块接上，两份并成一份。没写的，版本与原来相同。
+ */
+export const storedDeliverableSpec = z
+  .strictObject({
+    ...specShape,
+    acts: z
+      .array(importantAct)
+      .min(1)
+      .refine((acts) => new Set(acts).size === acts.length, { message: '同一种只能写一次' })
+      .optional()
+      .meta({ description: '这类活会做哪几种重要动作；写了就要在交结果时写明做了哪几件' }),
+  })
+  .superRefine(checkSpec)
+  .meta({ description: '交付约定：交结果时要填什么、谁来验收' })
+export const storedDeliverable = pinnedDeliverable.extend({ spec: storedDeliverableSpec })
 
 export const CHECKER_PHASES = ['intake', 'review'] as const
 export type CheckerPhase = (typeof CHECKER_PHASES)[number]

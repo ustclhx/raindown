@@ -1,4 +1,6 @@
 import {
+  APPROVAL_DETAIL_MAX,
+  APPROVAL_TARGET_MAX,
   AUTO_APPLY_REASON_MAX,
   DECISION_TEXT_MAX,
   type EventType,
@@ -10,6 +12,7 @@ import {
   INBOX_TITLE_MAX,
   KB_MISSED_QUERY_MAX,
   KNOWLEDGE_NOTE_MAX,
+  NOTES_UNREAD_CHARS_MAX,
   PROTOCOL_MESSAGE_MAX,
   redactKnownSecrets,
   redactSecrets,
@@ -47,8 +50,12 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
     ['question', 'options', '*', 'description'],
     ['question', 'recommended'],
     ['message'],
+    ['approval', 'target'],
+    ['approval', 'detail'],
   ],
-  'task.unblocked': [['note']],
+  'task.unblocked': [['note'], ['approval', 'note']],
+  // 补话（add-conversation D13）：接着做的 bot 会看到。
+  'task.noted': [['text']],
   'task.replied': [['text']],
   // 工作流缺席的原因引自别的角色报的失败，下一步的人会看到。
   'task.created': [['basis', 'missing', '*', 'why']],
@@ -60,7 +67,13 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
   'inbox.pushed': [['reason']],
   // 交付任务（add-delivery-tasks D10）：结论与文本字段、退回原因、签收备注是自由文本。
   // 选项、证据、键等结构化值不在这里：含密钥时交付服务在写入前就拒收，名单替换不会改动它们。
-  'task.submitted': [['summary'], ['fields', '*', 'text'], ['knowledge', 'problems', '*', 'note']],
+  'task.submitted': [
+    ['summary'],
+    ['fields', '*', 'text'],
+    ['knowledge', 'problems', '*', 'note'],
+    ['did', '*', 'target'],
+    ['did', '*', 'detail'],
+  ],
   'task.returned': [['reason']],
   'task.accepted': [['note']],
   // 换手留言（add-role-claims D17）：接手的人会在任务说明里看到。
@@ -83,7 +96,11 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
     'question.options.*.label': 100,
     'question.options.*.description': PROTOCOL_MESSAGE_MAX,
     'question.recommended': 100,
+    'approval.target': APPROVAL_TARGET_MAX,
+    'approval.detail': APPROVAL_DETAIL_MAX,
   },
+  'task.unblocked': { 'approval.note': DECISION_TEXT_MAX },
+  'task.noted': { text: NOTES_UNREAD_CHARS_MAX },
   'task.created': { 'basis.missing.*.why': FLOW_MISSING_WHY_MAX },
   'task.requeued': {
     retry_reason: PROTOCOL_MESSAGE_MAX,
@@ -98,6 +115,8 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
     summary: SUBMISSION_SUMMARY_MAX,
     'fields.*.text': TEXT_FIELD_MAX_LENGTH,
     'knowledge.problems.*.note': KNOWLEDGE_NOTE_MAX,
+    'did.*.target': APPROVAL_TARGET_MAX,
+    'did.*.detail': APPROVAL_DETAIL_MAX,
   },
   'task.returned': { reason: DECISION_TEXT_MAX },
   'task.accepted': { note: DECISION_TEXT_MAX },
@@ -148,6 +167,13 @@ const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
   'task.requeued',
   'kb.missed',
   'suggestion.reverted',
+  'task.noted',
+  // 同一种事件里别的字段按字符限长，只有这几项按码点。
+  'task.blocked:approval.target',
+  'task.blocked:approval.detail',
+  'task.unblocked:approval.note',
+  'task.submitted:did.*.target',
+  'task.submitted:did.*.detail',
 ])
 
 /** 按码点截到 max 个字符以内（不切断字符）；未超限时原样返回。 */
@@ -176,7 +202,7 @@ export function scrubPayload(
       path,
       max === undefined
         ? redactSecrets
-        : CODE_POINT_LIMITED.has(type)
+        : CODE_POINT_LIMITED.has(type) || CODE_POINT_LIMITED.has(`${type}:${path.join('.')}`)
           ? (s) => redactThenClip(s, max, clipCodePoints)
           : (s) => redactThenClip(s, max),
     )

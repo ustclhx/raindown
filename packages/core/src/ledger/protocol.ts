@@ -62,6 +62,7 @@ import { workspaceRef } from '../schema/common.ts'
 import { kbGetOutput, kbGetRequest, kbSearchOutput, kbSearchRequest } from '../schema/search.ts'
 import { sourceId, sourceOrigin } from '../sources/schema.ts'
 import { RETURN_UNASSIGNED_REASONS } from './auto-accept.ts'
+import { isChatEventType } from './chat-events.ts'
 import { actor, RESERVED_ACTORS, taskId, timestamp } from './common.ts'
 import {
   claimEndReason,
@@ -358,6 +359,29 @@ export const PROTOCOL_ERRORS = {
   connect_address_invalid: { status: 404, kind: 'failure' },
   /** 登录申请已经处理过、过期、核对码不对或输错太多次（D6、D8）；被锁住时 details.retry_at 是解锁时间。 */
   connect_request_gone: { status: 410, kind: 'failure' },
+  // 对话、总入口与点头（add-conversation）。
+  /** 不是这个项目此刻没暂停的总入口：不能建任务、不能派活（D10）。 */
+  not_entry: { status: 403, kind: 'failure' },
+  /** 今天派的、或口头交代的已经到数了（D9）：请使用者直接派。 */
+  dispatch_limit: { status: 409, kind: 'failure' },
+  /** 总入口的决定有不成立的，整批没做；details 是 `routeRejected`：第几个、为什么（D8）。 */
+  route_rejected: { status: 409, kind: 'failure' },
+  /** 没得到回话的已经装满一轮；details 是 `roomLeft`（D1）。 */
+  chat_full: { status: 409, kind: 'failure' },
+  /** 使用者的话写进任务要求放不进任务说明（D1）；details 是 `roomLeft`。 */
+  task_too_long: { status: 409, kind: 'failure' },
+  /** 页面打开以后这个对话又有了变化，请看过再点（D5）。 */
+  chat_changed: { status: 409, kind: 'failure' },
+  /** 任务在等使用者点头：只能报失败，或原样重发那一次申请（D11）。 */
+  awaiting_approval: { status: 409, kind: 'failure' },
+  /** 问了还没用完的已经有 5 件（D11）：先交结果，或请使用者拆成几张。 */
+  approval_limit: { status: 409, kind: 'failure' },
+  /** 使用者点的那一件已经不能点了：换了人、停了，或 bot 断开了（D11）。 */
+  approval_closed: { status: 409, kind: 'failure' },
+  /** 使用者补了话它还没看；details 是 `notesUnread`，领取编号仍有效（D13）。 */
+  notes_unread: { status: 409, kind: 'failure' },
+  /** 现在不能给这张任务补话：没看过的已经放满、放不进任务说明（details 是 `roomLeft`），或已经交了、结束了（D13）。 */
+  note_refused: { status: 409, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS
 
@@ -1074,6 +1098,8 @@ export function ownerOnlyEvent(event: { type: string; payload: unknown }): boole
   if (isOutcomeEventType(event.type)) return true
   // 知识演进的事件跨着项目，带查询原文、指纹、提交号和退回理由（add-knowledge-evolution D8）。
   if (isKnowledgeEventType(event.type)) return true
+  // 对话只给使用者在网页里看，bot 走它自己的领取（add-conversation D1）。
+  if (isChatEventType(event.type)) return true
   if (event.type === 'report.daily') {
     const p = event.payload as
       | { outcomes?: unknown; bots?: unknown; progress?: unknown; knowledge?: { auto?: unknown } }

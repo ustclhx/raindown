@@ -4,6 +4,7 @@ import { EVENT_TYPES, eventSchemas, ledgerEvent } from './events.ts'
 import { ENDPOINTS, type EndpointDef, errorBody, mcpEnvelope, okBody } from './protocol.ts'
 import { taskStatus, taskView } from './task.ts'
 
+export * from './approval-notes.ts'
 export * from './auto-accept.ts'
 export * from './basis.ts'
 export * from './chat-events.ts'

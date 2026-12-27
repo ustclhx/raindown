@@ -28,10 +28,13 @@
 | 文件 | 本变更里 | `add-flows` 也改 |
 |---|---|---|
 | `core/src/ledger/chat-events.ts`、`core/src/ledger/{events,task,protocol}.ts`、`schemas/` | 1 独占 | 在 `flow-events.ts`；`protocol.ts` 各加错误码 |
+| `core/src/ledger/protocol.ts` 的 `roleClaimData`、`claimNextRequest`、`ROLE_CLIENT_PROTOCOL` | 7 独占：并进对话的两种包，收 `seen`，版本加一 | 加 `flow` 一段时各自加一 |
+| `hub/src/ledger/unopened.ts` | 1 加行 → 2 删掉已经能处理的 | 各删各的 |
+| `hub/src/ledger/scrub.ts` | 1 独占 | 加长文 |
 | `core/src/ledger/worker-report.ts` | 1 独占（内部格式） | 加 `model` |
 | `core/src/ops/{report,tasks,delivery}.ts` | 7 独占（对外格式和说明） | 加 `model`、`claim_id`、`doc` |
 | `core/src/daemon/client.ts` | 7 独占：领取透传 `seen`，查看认 `q-` | 透传 `claim_id`、`doc` |
-| `core/src/deliverables/schema.ts` | 7 接上 `acts`，类型在 1 | 加 `doc` 类型 |
+| `core/src/deliverables/schema.ts` | 1 加账本里的写法 → 7 并成一份，约定文件收 `acts` | 加 `doc` 类型 |
 | `core/src/ledger/{auto-accept,stage}.ts`、`core/src/principals/{brief,brief-layout}.ts` | 5 独占 | 不碰，说明走 `briefExtra` |
 | `hub/src/ledger/{chat,chat-checks}.ts`、`hub/src/ledger/{schema,apply}.ts` | 2 独占 | 在 `flow.ts`、`flow-checks.ts`；`schema.ts`、`apply.ts` 各加一行 |
 | `hub/src/ledger/{store,observation-checks}.ts` | 2（点头、补话的校验）→ 5（完成时用 `actsVerdict`） | 不碰 |
@@ -53,13 +56,13 @@
 
 ## 1. 公共接口
 
-改：`core/src/ledger/{chat-events,events,task,protocol,worker-report}.ts`、`core/src/schema/workspace.ts`、`hub/src/ledger/chat-checks.ts`（只加拒绝）。新建：`core/src/chat/{index,schema}.ts`、`hub/src/chat/types.ts`、`hub/src/delivery/approval.ts`（签名）、`hub/test/chat-fake.ts`。
+改：`core/src/ledger/{chat-events,events,task,protocol,worker-report}.ts`、`core/src/schema/workspace.ts`、`hub/src/ledger/unopened.ts`（拒绝都写在这一份名单里）、`hub/src/ledger/scrub.ts`、`core/src/deliverables/{schema,types,version}.ts`（账本里的写法多 `acts`）、`core/src/principals/role-events.ts`、`core/src/inbox/config.ts`。新建：`core/src/ledger/{approval-notes,event-parts}.ts`、`core/src/chat/{index,schema,tools}.ts`、`hub/src/chat/types.ts`、`hub/src/delivery/approval.ts`（签名）、`hub/test/chat-fake.ts`。
 
-- [ ] 1.1 四种 `chat.*` 事件、`task.noted`、`task.approval_closed`、`task.cancelled` 的 `basis`、`task.blocked` 和 `task.unblocked` 的 `approval`、`task.submitted` 的 `did` 和 `seen_note`、合同的 `title`、约定的 `acts`。账本先整批拒绝。
-- [ ] 1.2 对话的上报、领取、翻前文的格式；四种状态和 `did`、`actions`、`seen_note`、`seen`。对外的格式先不接。
-- [ ] 1.3 项目文件的 `entry`，旧文件读写前后逐字节相同。
-- [ ] 1.4 按 D8、D16 写好打开之后的工具说明，连同 `add-flows` 预留的 85 个字符一起拼出来量：六个工具不超过 3600，加 `task_create` 不超过 5000。
-- [ ] 1.5 `ChatService`、`EntryService` 的类型和假实现：D15 表里每种状态各一份数据。
+- [x] 1.1 四种 `chat.*` 事件、`task.noted`、`task.approval_closed`、`task.cancelled` 的 `basis`、`task.blocked` 和 `task.unblocked` 的 `approval`、`task.submitted` 的 `did` 和 `seen_note`、合同的 `title`、约定的 `acts`。账本先整批拒绝。
+- [x] 1.2 对话的上报、领取、翻前文的格式；四种状态和 `did`、`actions`、`seen_note`、`seen`。对外的格式先不接。
+- [x] 1.3 项目文件的 `entry`，旧文件读写前后逐字节相同。
+- [x] 1.4 按 D8、D16 写好打开之后的工具说明，连同 `add-flows` 预留的 85 个字符一起拼出来量：六个工具不超过 3600，加 `task_create` 不超过 5000。
+- [x] 1.5 `ChatService`、`EntryService` 的类型和假实现：D15 表里每种状态各一份数据。
 
 验：现在对外的工具清单逐字节不变；没有生产路径写出新事件；老约定的版本号不变；两个清单上限都过。
 
@@ -67,6 +70,7 @@
 
 改：`hub/src/ledger/{schema,apply,store,chat-checks}.ts`、属性测试的生成器。新建：`hub/src/ledger/chat.ts`。
 
+- [ ] 2.0 从 `UNOPENED` 删掉本变更的行，同时删 `hub/test/chat-not-open.test.ts` 里对应的反例；`apply.ts` 存卡住原因时把 `approval` 一起存下。
 - [ ] 2.1 表 `chat_texts`（不列入投影）和投影 `chat_turns`；正文与事件同一个写事务。
 - [ ] 2.2 四种对话事件的校验：写入者、一个 bot 一轮、领取和结束对得上、总入口那一轮补话后领取作废、`wait_seq` 怎么换。
 - [ ] 2.3 点头：编号对得上、只有使用者能答、不能答两次；等点头时 `resumed`、带回复编号的解除都拒绝。补话：哪些状态能写、条数和字数、总入口写的要有依据。
@@ -108,6 +112,8 @@
 - [ ] 5.2 `did` 的格式、摘要、`actsVerdict`，接到四处完成；等你看的原因逐种写明；这类不给平台签收。
 - [ ] 5.3 补话的写入、只带没看过的、`notes_unread` 和 `seen_note`（进内容摘要；老办法认重发时附上没看过的）。
 
+- [ ] 5.4 `core/src/principals/role-events.ts` 现在把等点头的卡住整条略过，换成给它看。
+
 验：D12 表的每一行，在当场完成和等中枢查完再完成两条路上各跑一遍，删投影重放后结论相同；`resumed`、普通答复、平台签收、角色凭据、打字"同意"各 100 次 0 放行；两笔同额付款各点一次、各有编号；同意之后补话、退回、转一圈回来、失败后重试给它、断开重连，都不再算，换会话仍算；第 6 件被拒；连续拒绝 100 次后，领取说明仍在 8192 字节以内；工作流、试一试、自动审查带 `did` 都是 400；没有补话和点头时，普通任务的领取、回执和内容摘要逐字节不变。
 
 ## 6. 页面
@@ -126,7 +132,7 @@
 
 改：`core/src/ops/{report,tasks,delivery}.ts`、`core/src/daemon/client.ts`、`core/src/deliverables/schema.ts`、`hub/src/server/run.ts`、`hub/src/ui/{app,source-routes}.tsx`、`ui/src/raindown/app-shell.tsx`、`hub/test/ui-pages.ts`。
 
-- [ ] 7.1 按 D17 一次接上；页面换成真的服务；改写依赖"角色自由建单"的旧测试，夹具里先把它设成总入口。
+- [ ] 7.1 按 D17 一次接上：`core/src/chat/tools.ts` 的说明和参数换到操作定义上，换完删掉它，`agent-text-size.test.ts` 改量真的清单；页面换成真的服务；改写依赖"角色自由建单"的旧测试，夹具里先把它设成总入口。
 - [ ] 7.2 文档：`docs/roles.md`、`docs/delivery-tasks.md`、`docs/agent-access.md`、`docs/inbox.md`、`docs/prd.md`。全仓搜旧说法："开了建任务能力的角色可以建""角色建的不会通知""3300""四项"。
 - [ ] 7.3 端到端 `scripts/conversation-e2e.test.ts`：设总入口 → 说一句 → 派两张、两边都真的收到通知 → 一张问点头 → 同意 → 完成 → 另一张改派 → 补话 → 停；中途重启一次。回话入库到页面出现 ≤6 秒。
 - [ ] 7.4 总入口判断：20 句真话（答 5、单派 5、拆 4、并 3、停 3），判错 ≤2，误停 0，每句都有去向。10 句让动手、10 句纯提问给普通 bot，起错任务合计 ≤2。
