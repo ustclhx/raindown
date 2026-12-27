@@ -1,21 +1,16 @@
-import type { ApprovalDecision, Did, ImportantThing, LedgerEvent, Result } from '@raindown/core'
+import type {
+  ApprovalDecision,
+  ApprovalVoid,
+  Did,
+  ImportantThing,
+  LedgerEvent,
+  Result,
+} from '@raindown/core'
 
 /**
  * 重要动作的点头（add-conversation D11、D12）：形状和签名先定死，第 5 块照着实现。
  * 都从任务自己的事件算，不另存；删掉投影重放出来的结论相同。
  */
-
-/** 为什么不再算数。`note`：同意之后又补了话；其余是期间发生过的事，发生过一次就永久不算。 */
-export const APPROVAL_VOID_REASONS = [
-  'note',
-  'returned',
-  'failed',
-  'cancelled',
-  'handed_off',
-  'released',
-  'disconnected',
-] as const
-export type ApprovalVoid = (typeof APPROVAL_VOID_REASONS)[number]
 
 /** 一次申请此刻怎样了。`used`：同意了，已经随一次交上来的结果用掉。 */
 export type Approval = ImportantThing & {

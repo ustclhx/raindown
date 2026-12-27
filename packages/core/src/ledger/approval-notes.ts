@@ -75,6 +75,53 @@ export const didList = z
   )
   .meta({ description: '做了哪几件重要的事；空列表是说没有做' })
 
+/** 一次申请此刻怎样了：在等、同意了还没用、不同意、同意了已经随结果用掉、不算数了。 */
+export const APPROVAL_STATES = ['waiting', 'agreed', 'declined', 'used', 'void'] as const
+/** 为什么不算数。`note`：同意之后又补了话；其余是期间发生过的事，发生过一次就永久不算。 */
+export const APPROVAL_VOID_REASONS = [
+  'note',
+  'returned',
+  'failed',
+  'cancelled',
+  'handed_off',
+  'released',
+  'disconnected',
+] as const
+export type ApprovalVoid = (typeof APPROVAL_VOID_REASONS)[number]
+
+const approvalResult = {
+  approval_id: approvalId,
+  state: z.enum(APPROVAL_STATES),
+  why: z.enum(APPROVAL_VOID_REASONS).optional().meta({ description: 'state 为 void 时：为什么' }),
+  note: z.string().optional().meta({ description: '使用者附的话' }),
+}
+const voidHasWhy = (a: { state: string; why?: string | undefined }) =>
+  (a.state === 'void') === (a.why !== undefined)
+const WHY_WRONG = { message: 'void 必须写 why，别的不写' }
+
+/**
+ * 申请点头的回执（D11）：`url` 是任务页那张卡片，链接本身不放行。同一个重发号再问，回原来的编号和此刻的
+ * 结论，`seq` 是原来那次的，不写账本。
+ */
+export const approvalReceipt = z
+  .strictObject({
+    seq: z.number().int().positive(),
+    duplicate: z.literal(true).optional(),
+    ...approvalResult,
+    url: z.url(),
+  })
+  .refine(voidHasWhy, WHY_WRONG)
+export type ApprovalReceipt = z.infer<typeof approvalReceipt>
+
+/** 除了在等的和同意了还能用的，另给最近几条其他结论。 */
+export const BRIEF_APPROVAL_PAST_MAX = 5
+/** 任务说明里的 `approval` 一段：问过的几件，从旧到新；没有问过就没有这一段。 */
+export const briefApproval = z
+  .array(z.strictObject({ ...actShape, ...approvalResult }).refine(voidHasWhy, WHY_WRONG))
+  .min(1)
+  .max(APPROVALS_OPEN_MAX + BRIEF_APPROVAL_PAST_MAX)
+export type BriefApproval = z.infer<typeof briefApproval>
+
 // ---------- 补话 ----------
 
 export const NOTE_ID_RE = /^n-[0-9a-f]{16}$/
@@ -94,3 +141,18 @@ export const notesUnread = z.strictObject({
   seen_note: noteId.meta({ description: '最后一条的编号：看完再交时原样带上' }),
 })
 export type NotesUnread = z.infer<typeof notesUnread>
+
+/** 任务说明里的 `notes` 一段：没看过的给全文，看过的只说有几条；没有补过话就没有这一段。 */
+export const briefNotes = z
+  .strictObject({
+    unread: z.array(noteText).min(1).max(NOTES_UNREAD_MAX).optional(),
+    more: z.number().int().min(1).optional().meta({ description: '没放下的还有几条，去历史里翻' }),
+    read: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .meta({ description: '以前给过几条；换了会话先看一眼' }),
+  })
+  .refine((n) => Object.values(n).some((v) => v !== undefined), '没有补过话就不给这一段')
+export type BriefNotes = z.infer<typeof briefNotes>

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { fail, ok, type Result } from '../result.ts'
 import { issueDetail } from '../validation-issue.ts'
-import { didList, importantThing, noteId } from './approval-notes.ts'
+import { approvalReceipt, didList, importantThing, noteId, notesUnread } from './approval-notes.ts'
 import { taskId } from './common.ts'
 import {
   claimId,
@@ -343,3 +343,15 @@ export const deliveryReportData = z.union([
     .meta({ description: '提问、卡住或失败已入账' }),
 ])
 export type DeliveryReportData = z.infer<typeof deliveryReportData>
+
+const [submitted, resubmitted, noted] = deliveryReportData.options
+/**
+ * 打开之后的回执：多一种申请点头的；靠内容认出重发时，附上它还没看过的补话（D13），带上编号再交才是新的一次。
+ */
+export const openDeliveryReportData = z.union([
+  submitted,
+  resubmitted.extend({ notes_unread: notesUnread.optional() }),
+  approvalReceipt,
+  noted,
+])
+export type OpenDeliveryReportData = z.infer<typeof openDeliveryReportData>

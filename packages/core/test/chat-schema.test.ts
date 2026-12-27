@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  briefApproval,
+  briefNotes,
   chatClaimData,
   chatClaimRequest,
   chatReportData,
@@ -7,11 +9,13 @@ import {
   createDeliveryTaskRequest,
   deliverableSpec,
   deliverableVersion,
+  deliveryReportData,
   deliveryReportRequest,
   ENTRY_DISPATCH_MAX,
   entryActions,
   ledgerEvent,
   OPEN_ROLE_TOOLS,
+  openDeliveryReportData,
   openDeliveryReportRequest,
   raindownReportInput,
   reportStatusProblem,
@@ -220,6 +224,35 @@ describe('任务的上报', () => {
     const failed = { status: 'failed', reason: '做不了' }
     expect(open(failed)).toBe(true)
     expect(open({ ...failed, did: [] })).toBe(false)
+  })
+})
+
+describe('回执和任务说明里的两段', () => {
+  const receipt = {
+    seq: 3,
+    approval_id,
+    state: 'waiting',
+    url: 'http://127.0.0.1:8123/ui/tasks/t_1',
+  }
+
+  test('申请点头的回执：编号、此刻的结论、链接；对外的回执还不认它', () => {
+    const agreed = { ...receipt, duplicate: true, state: 'agreed', note: '发吧' }
+    for (const good of [receipt, agreed, { ...receipt, state: 'void', why: 'note' }, { seq: 3 }])
+      expect(openDeliveryReportData.safeParse(good).success).toBe(true)
+    for (const bad of [
+      { ...receipt, state: 'void' },
+      { ...receipt, why: 'note' },
+    ])
+      expect(openDeliveryReportData.safeParse(bad).success).toBe(false)
+    expect(deliveryReportData.safeParse(receipt).success).toBe(false)
+  })
+
+  test('没问过点头、没补过话，就没有那一段', () => {
+    const asked = { approval_id, ...thing, state: 'waiting' }
+    expect(briefApproval.safeParse([asked]).success).toBe(true)
+    expect(briefApproval.safeParse([]).success).toBe(false)
+    expect(briefNotes.safeParse({ unread: ['改短点'], read: 3 }).success).toBe(true)
+    expect(briefNotes.safeParse({}).success).toBe(false)
   })
 })
 

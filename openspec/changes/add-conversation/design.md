@@ -179,7 +179,7 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 - **只有使用者在网页上对这一张卡的决定能解除**。现在 `blocked` 之后再上报会自动写 `resumed`（`hub/src/delivery/service.ts`），等点头时不走这一段：这时 bot 只能报 `failed`，其他上报返回 409 `awaiting_approval`（原样重发同一次申请的除外，先认重发号）；普通答复、平台上的签收和回复也不能解除。账本同样核对，并为这一种放开 `blocked → failed`：现在报失败之前要先写一条 `resumed`，这里不能写。只对持有人、原因为 `approval` 的放开，普通卡住和到期不变。
 - 任务取消、转手、接管、放回之后，旧卡关闭，点它没有用。
 - 凭据断开：撤凭据的同一次处理里写 `task.approval_closed { approval_ids }`，写入者 `hub`，把这个角色手上在等的和同意了还没用的都关掉。只看凭据此刻有没有效不行，重新接上以后旧卡会活过来。卡片写"它已经断开，这一次不用点了"，给换人或停。
-- bot 拿到确认链接，指向任务页的卡片。链接本身不放行，要使用者登录后点。
+- 回执是 `{ seq, approval_id, state, why?, note?, url }`。bot 拿到确认链接，指向任务页的卡片。链接本身不放行，要使用者登录后点。
 - 只读任务申请点头直接拒绝，返回 `readonly_task`：它本来就不能做这些事。工作流的任务全是只读的，所以那边没有点头。
 
 **一次请求一个编号**：必须带重发号。同一个重发号是同一次请求，返回原来的 `approval_id` 和此刻的结论，不写账本、不打扰使用者；换一个重发号就是新的一张卡，两笔同额的付款因此分得开。
@@ -317,7 +317,8 @@ task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, 
 | `core/src/ledger/chat-events.ts`、`approval-notes.ts` | 事件的载荷；点头、`did`、补话、`notes_unread` 的写法和上限 |
 | `core/src/chat/schema.ts` | 领取的两种包、翻前文、回话和回执、总入口的六种决定、各项上限；`RoomLeft`、`RouteRejected` 两种出错时的 details |
 | `core/src/chat/tools.ts` | 打开之后四个工具的说明和参数，第 7 块换到操作定义上后删掉 |
-| `core/src/ledger/worker-report.ts` 的 `openDeliveryReportRequest` | 打开之后的任务上报 |
+| `core/src/ledger/approval-notes.ts` 的 `briefApproval`、`briefNotes` | 任务说明里 `approval`、`notes` 两段的写法 |
+| `core/src/ledger/worker-report.ts` 的 `openDeliveryReportRequest`、`openDeliveryReportData` | 打开之后的任务上报和回执 |
 | `hub/src/chat/types.ts` | `ChatService`、`EntryService` 和页面要的全部形状，错误码列在文件开头 |
 | `hub/src/delivery/approval.ts` | `ApprovalsOf`、`ActsVerdictOf` 两个函数的签名；页面用的 `ApprovalService`、`NoteService` |
 | `hub/test/chat-fake.ts`、`chat-contract.test.ts` | 有状态的假实现；真假共用的约定测试，真的服务在 `subjects` 里加一行 |
