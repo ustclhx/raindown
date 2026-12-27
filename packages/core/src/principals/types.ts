@@ -201,6 +201,9 @@ export const PICKUP_MINUTES_DEFAULT = 15
 /** 通知可带的请求头最多几个、正文样板最多几字节（add-bot-connect D15）。 */
 export const WAKE_HEADERS_MAX = 8
 export const WAKE_BODY_MAX_BYTES = 4096
+/** 一个请求头的名字和值最多几个字符；角色文件和管理请求用同一份限制。 */
+export const WAKE_HEADER_NAME_MAX = 200
+export const WAKE_HEADER_VALUE_MAX = 4096
 /** 正文样板里能写的占位，只能写在 JSON 的字符串值里：角色标识、固定的一句话、这次通知的编号。 */
 export const WAKE_BODY_PLACEHOLDERS = ['role', 'text', 'id'] as const
 /** 正文样板里的一处占位；填的时候也用它，先按 JSON 解析再逐个字符串值替换。 */
@@ -264,7 +267,61 @@ const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 /** 请求头的值：可打印的 ASCII，首尾不留空白（发送时会被去掉）。 */
 const HEADER_VALUE_RE = /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/
 
-/** 请求头的问题（D15）；说明里只写名字，不回显值。`auth` 表示同时写了 `authorization` 字段。 */
+/** 放密钥的名字里会出现的词；连写时前后还可以是这些不说明问题的词（`XApiKey`、`accesstoken`）。 */
+const SECRET_NAME_WORD_RE =
+  /^(?:x|api|app|access|auth|client|private|shared|user|web|hook)*(?:keys?|tokens?|secrets?|passwords?|passwd|passphrase|pwd|signatures?|sig|auth|authorization|authentication|credentials?|bearer|jwt)$/
+
+/**
+ * 名字看着是放密钥的（D15）：`Authorization`、`Proxy-Authorization`、`X-Api-Key`、`X-Hub-Signature` 等。
+ * 按词认、不分大小写：大小写交界、数字和符号都算断开，`X-Author`、`X-Monkey` 不算。
+ */
+export function isSecretName(name: string): boolean {
+  const split = name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+  return [name, split].some((n) =>
+    n
+      .toLowerCase()
+      .split(/[^a-z]+/)
+      .some((word) => SECRET_NAME_WORD_RE.test(word)),
+  )
+}
+
+/** 这个名字放进普通对象再取出来还在不在（`__proto__` 会丢）；不在的，写进去的设置会悄悄消失。 */
+const keepsKey = (key: string): boolean => {
+  const probe: Record<string, unknown> = {}
+  probe[key] = true
+  return Object.hasOwn(probe, key)
+}
+
+/**
+ * 请求头原样检查：名字丢不丢、值是不是文字、长度。要在解析成 record 之前看，并且只说第几个：
+ * 交给 record 自己报错的话，名字会进报错的路径，填反了位置的密钥就跟着露出去。
+ */
+function rawHeaderProblems(raw: unknown): string[] {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return []
+  return Object.entries(raw).flatMap(([name, value], i) => {
+    const nth = `第 ${i + 1} 个请求头`
+    if (!keepsKey(name)) return [`${nth}的名字不能用，请换一个`]
+    if (name.length > WAKE_HEADER_NAME_MAX) {
+      return [`${nth}的名字不能超过 ${WAKE_HEADER_NAME_MAX} 个字符`]
+    }
+    if (typeof value !== 'string') return [`${nth}的值要写成文字，数字请加引号`]
+    if (value.length > WAKE_HEADER_VALUE_MAX) {
+      return [`${nth}的值不能超过 ${WAKE_HEADER_VALUE_MAX} 个字符`]
+    }
+    return []
+  })
+}
+
+/** 通知的请求头：角色文件的 `wake.headers` 和管理请求的 `wake_headers` 都用它（D15）。 */
+export const wakeHeaders = z.preprocess(
+  (raw, ctx) => {
+    for (const message of rawHeaderProblems(raw)) ctx.addIssue({ code: 'custom', message })
+    return raw
+  },
+  z.record(z.string().max(WAKE_HEADER_NAME_MAX), z.string().max(WAKE_HEADER_VALUE_MAX)),
+)
+
+/** 请求头的问题（D15）；说明里只写第几个，不回显名字和值。`auth` 表示同时写了 `authorization` 字段。 */
 function wakeHeaderProblems(headers: Readonly<Record<string, string>>, auth: boolean): string[] {
   const names = Object.keys(headers)
   const problems: string[] = []
@@ -272,32 +329,32 @@ function wakeHeaderProblems(headers: Readonly<Record<string, string>>, auth: boo
   const seen = new Set<string>()
   for (const [i, name] of names.entries()) {
     const lower = name.toLowerCase()
-    // 名字写错时可能是把密钥填反了位置：不回显。
+    const nth = `第 ${i + 1} 个请求头`
     if (!HEADER_NAME_RE.test(name)) {
-      problems.push(
-        `第 ${i + 1} 个请求头的名字只能用字母、数字和 - 这类符号，不能有空格、冒号或中文`,
-      )
+      problems.push(`${nth}的名字只能用字母、数字和 - 这类符号，不能有空格、冒号或中文`)
       continue
     }
-    if (seen.has(lower)) problems.push(`请求头 ${lower} 写了两次（不分大小写）`)
+    if (seen.has(lower)) problems.push(`${nth}和前面的重名（不分大小写）`)
     seen.add(lower)
     if ((WAKE_FORBIDDEN_HEADERS as readonly string[]).includes(lower)) {
-      problems.push(`不能设请求头 ${lower}，它由 Raindown 发送时决定`)
+      problems.push(`${nth}不能设，它由 Raindown 发送时决定`)
     }
     if (lower === 'authorization' && auth) {
-      problems.push('请求头 authorization 和 authorization 字段只能写一个')
+      problems.push(`${nth}和 authorization 字段是同一个，只能写一处`)
     }
     const value = headers[name] as string
     if (isWakeSecretUrl(value)) {
       if (wakeSecretPath(value) === null) {
         problems.push(
-          `请求头 ${lower} 的值写成 secret:// 时，后面要是密钥库里的位置（例如 secret://bots/demo），不能直接写密钥`,
+          `${nth}的值写成 secret:// 时，后面要是密钥库里的位置（例如 secret://bots/demo），不能直接写密钥`,
         )
       }
-    } else if (!HEADER_VALUE_RE.test(value)) {
+    } else if (isSecretName(name)) {
       problems.push(
-        `请求头 ${lower} 的值不能为空、不能换行，首尾不能有空格，只能用英文字母、数字和符号`,
+        `${nth}看名字是放密钥的，不能直接写值：请先把整个值存进密钥库，再把这里写成 secret://<路径>`,
       )
+    } else if (!HEADER_VALUE_RE.test(value)) {
+      problems.push(`${nth}的值不能为空、不能换行，首尾不能有空格，只能用英文字母、数字和符号`)
     }
   }
   return problems
@@ -325,6 +382,7 @@ function wakeBodyProblems(body: string): string[] {
     } else if (Array.isArray(value)) value.forEach(visit)
     else if (value !== null && typeof value === 'object') {
       for (const [key, item] of Object.entries(value)) {
+        if (!keepsKey(key)) problems.add('正文样板里有一个字段名不能用，请换一个')
         if (key.search(WAKE_BODY_PLACEHOLDER_RE) !== -1) {
           problems.add('正文样板的字段名里不能写占位，只能写在值里')
         }
@@ -355,12 +413,9 @@ export const principalWake = z
       description:
         '可选，只能和 url 一起写：secret://<路径> 引用，发送时放进 Authorization: Bearer <值>；写了它时地址须是 https 或数字回环地址',
     }),
-    headers: z
-      .record(z.string(), z.string())
-      .optional()
-      .meta({
-        description: `可选，只能和 url 一起写：通知另带的请求头，最多 ${WAKE_HEADERS_MAX} 个；值写明文或整个写成 secret://<路径>，用了引用时地址须是 https 或数字回环地址；不能设 ${WAKE_FORBIDDEN_HEADERS.join('、')}`,
-      }),
+    headers: wakeHeaders.optional().meta({
+      description: `可选，只能和 url 一起写：通知另带的请求头，最多 ${WAKE_HEADERS_MAX} 个，名字不超过 ${WAKE_HEADER_NAME_MAX} 个字符、值不超过 ${WAKE_HEADER_VALUE_MAX} 个字符；普通的值写明文，Authorization、Proxy-Authorization 和名字像放密钥的（含 key、token、secret、password、signature、auth 这类词）只收整个写成 secret://<路径> 的引用；用了引用时地址须是 https 或数字回环地址；不能设 ${WAKE_FORBIDDEN_HEADERS.join('、')}`,
+    }),
     body: z
       .string()
       .optional()

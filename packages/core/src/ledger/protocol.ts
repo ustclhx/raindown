@@ -49,7 +49,10 @@ import {
   principalId,
   quotedCapability,
   WAKE_BODY_MAX_BYTES,
+  WAKE_HEADER_NAME_MAX,
+  WAKE_HEADER_VALUE_MAX,
   WAKE_HEADERS_MAX,
+  wakeHeaders,
 } from '../principals/types.ts'
 import { WAKE_METHODS, wakeRecentRecord, wakeResultCode } from '../principals/wake-result.ts'
 import type { ExitReader } from '../provenance/exit.ts'
@@ -767,20 +770,27 @@ export const CLAIM_HELD_MAX = 5
 
 /**
  * 角色领取的结果（add-bot-connect D13）：不带编号领下一件、带编号领指定的或接手，都是这一种。
+ * 说明生成出来时编号在说明里；没生成出来时另给 `task_id`，没有它就不知道去读哪一张。两种形状分开写，少了过不了类型检查。
  * `held`、`remaining` 先按此刻看得见的筛过，再计数、再截取。
  */
+const claimedTask = {
+  kind: z.literal('task').meta({ description: '领到了一张' }),
+  // 任务详情以后可能不写编号（接手得来的号只在这里给一次，D11），这里一直必填。
+  claim: briefClaim.extend({ claim_id: claimId }),
+  remaining: z.number().int().nonnegative().meta({ description: '除了这张，还有几张能给你' }),
+}
 export const roleClaimData = z
-  .discriminatedUnion('kind', [
+  .union([
     z.strictObject({
-      kind: z.literal('task').meta({ description: '领到了一张' }),
-      claim: briefClaim,
-      // 领取只在上面写一次，说明里不再重复（slim-agent-text D3）。
-      brief: taskBriefSchema.omit({ claim: true }).nullable(),
-      brief_error: z
-        .string()
-        .optional()
-        .meta({ description: '任务说明没生成出来的原因；领取仍然有效' }),
-      remaining: z.number().int().nonnegative().meta({ description: '除了这张，还有几张能给你' }),
+      ...claimedTask,
+      // 领取只在上面写一次，说明里不再重复（slim-agent-text D3）；任务编号在说明里。
+      brief: taskBriefSchema.omit({ claim: true }),
+    }),
+    z.strictObject({
+      ...claimedTask,
+      brief: z.null().meta({ description: '任务说明没生成出来；领取仍然有效' }),
+      brief_error: z.string().meta({ description: '没生成出来的原因' }),
+      task_id: taskId.meta({ description: '领到的是哪一张：带它用 task_show 读说明' }),
     }),
     z.strictObject({
       kind: z.literal('none').meta({ description: '这次没有给出任务' }),
@@ -1527,12 +1537,9 @@ const wakeFields = {
     .boolean()
     .optional()
     .meta({ description: '调用地址时不带鉴权（只能和 wake_url 一起给）' }),
-  wake_headers: z
-    .record(z.string().max(200), z.string().max(4096))
-    .optional()
-    .meta({
-      description: `调用地址时另带的请求头，整组替换，最多 ${WAKE_HEADERS_MAX} 个；空对象清除。值写普通文字或 secret://<路径>，不能直接写密钥。只给它时保留原地址`,
-    }),
+  wake_headers: wakeHeaders.optional().meta({
+    description: `调用地址时另带的请求头，整组替换，最多 ${WAKE_HEADERS_MAX} 个；空对象清除。名字不超过 ${WAKE_HEADER_NAME_MAX} 个字符、值不超过 ${WAKE_HEADER_VALUE_MAX} 个字符。普通的值写文字；Authorization、Proxy-Authorization 和名字像放密钥的（含 key、token、secret、password、signature、auth 这类词）只收整个写成 secret://<路径> 的引用。只给它时保留原地址`,
+  }),
   wake_body: z
     .string()
     .max(65536)
@@ -2443,14 +2450,17 @@ export interface EndpointDef {
 
 /** MCP 网络入口遵循的规范版本与地址（add-bot-access D1）。 */
 export const MCP_SPEC_VERSION = '2025-11-25'
-/** 专用地址另外接受的新版规范（add-bot-connect D10）；`/v1/mcp` 与本机连接仍按上面那一版。 */
+/**
+ * 两个网络入口（`/v1/mcp` 与专用地址）另外要接受的新版规范（add-bot-connect D10，第 3 块接上，现在还只有上面那一版）；
+ * 本机的标准输入输出只做上面那一版。
+ */
 export const MCP_MODERN_SPEC_VERSION = '2026-07-28'
 export const MCP_SPEC_URL = `https://modelcontextprotocol.io/specification/${MCP_SPEC_VERSION}`
 
 /** `envelope: 'mcp'` 的接口导出的模式：只有一条指向 MCP 规范的说明，不描述消息内容。 */
 export const mcpEnvelope = z.unknown().meta({
   title: 'MCP 网络入口',
-  description: `请求与响应是 MCP 规范 ${MCP_SPEC_VERSION} 定义的 JSON-RPC 消息（Streamable HTTP 传输），不用 /v1 的 JSON 信封；消息格式以规范为准：${MCP_SPEC_URL}。专用地址 /v1/mcp/<接入码> 另外接受 ${MCP_MODERN_SPEC_VERSION} 版的写法`,
+  description: `请求与响应是 MCP 规范 ${MCP_SPEC_VERSION} 定义的 JSON-RPC 消息（Streamable HTTP 传输），不用 /v1 的 JSON 信封；消息格式以规范为准：${MCP_SPEC_URL}。/v1/mcp 与专用地址 /v1/mcp/<接入码> 相同；${MCP_MODERN_SPEC_VERSION} 版的写法两处都会支持，现在还没有接上`,
 })
 
 export const ENDPOINT_ROLE_ACCESS = ['deny', 'scoped'] as const

@@ -38,9 +38,10 @@
 - 专用地址 `http://127.0.0.1:<端口>/v1/mcp/<码>`，码是 10 位、取自去掉易混字符的 31 个小写字母和数字（约 49 位随机）。
 - 三种状态：`open`（30 分钟有效）→ `bound`（批准后绑定一个角色，长期有效）→ `closed`（过期、重新生成或角色被删）。客户端把这个地址当作资源标识存着，所以批准后不能换。
 - 一个地址同时最多一份有效的登录凭据。同一地址再次登录是"重新登录"：批准页写明是哪个 bot、不能改名改权限，成功后旧的那份作废。令牌失效后客户端会自己走到这一步。
-- **会改地址、申请、授权码、凭据的动作都排在令牌登记表现有的写入队列里，一次一个。** 地址一有变化（批准、重新生成、过期、断开、删角色），这个地址上其他没走完的申请、授权码、核对码当场删掉。它们只在内存里，所以"还在"就等于"地址没变过"，不另设版本号。断开一个角色的全部连接时，绑到它的所有地址都照此清一遍。
+- **会改地址、申请、授权码、凭据的动作都排在令牌登记表现有的写入队列里，一次一个。** 地址一有变化（批准、重新生成、过期、断开、删角色），这个地址上其他没走完的申请、授权码、核对码当场删掉。它们只在内存里，所以"还在"就等于"地址没变过"，不另设版本号。断开一个角色的全部连接（`disconnectAll`）是一次排队：撤销它的全部凭据，登录的和手填的都算；绑到它的所有地址都照此清一遍；角色、任务和地址的绑定留着。一份凭据也没有时照样清，不算出错。
+- **有效期、会话、地址都在排到时才核对**，不在进队之前看，所以输核对码也是异步的。同步的查询只把过期的过滤掉，不顺手清理。
 - 批准时申请必须还在；换令牌时再核对地址仍绑着这个角色、角色还在。
-- "重新生成"要指明替换哪个地址，只能替换还没批准的。换平台是新增一个地址，不动原来的。
+- "重新生成"要指明替换哪个地址，只能替换还没批准的。新地址沿用旧地址要接的角色；另外给了不同的角色就拒绝，旧地址照旧能用。换平台是新增一个地址，不动原来的。
 - 从角色页生成的地址带着角色，批准时同样只能接到它上面。这就是重新接入和换平台的做法。
 - 码不是密钥。猜中只能发起一次申请，还要本人批准。做得长是免得网页或别的程序扫到后刷申请。
 
@@ -291,7 +292,10 @@ wake:
   `{"type":"raindown.wake","version":1,"role":"{{role}}","text":"{{text}}"}`。不给旧格式直接加字段：现有规格说恰好三个字段，对方可能按严格格式收。
 - 占位只有 `{{role}}`、`{{text}}`、`{{id}}`，只能写在 JSON 的字符串值里，按 JSON 转义后填入。写了别的占位、不是 JSON、超过 4 KB 的，保存时拒绝。先按 JSON 解析再填，填的内容改不了结构。
 - `text` 固定是"Raindown 有事要你处理，请调用 task_claim。"。`id` 是这次通知的编号，补发时相同，给对方去重用。
-- 请求头的值写明文或整个写成 `secret://<路径>`。不许设 `Host`、`Content-Type`、`Content-Length`、`Connection`、`Transfer-Encoding`、`Cookie`、`User-Agent`；`Authorization` 和已有的 `authorization` 字段只能用一个。疑似密钥的明文拒绝。用了引用，地址就必须是 https 或数字回环，和现在的鉴权一样。
+- 请求头的值写明文或整个写成 `secret://<路径>`。不许设 `Host`、`Content-Type`、`Content-Length`、`Connection`、`Transfer-Encoding`、`Cookie`、`User-Agent`；`Authorization` 和已有的 `authorization` 字段只能用一个。用了引用，地址就必须是 https 或数字回环，和现在的鉴权一样。名字最长 200 个字符，值最长 4096 个字符，角色文件和管理请求同一份限制。
+- **密钥只能放引用**。`Authorization`、`Proxy-Authorization`，以及名字里有 key、token、secret、password、signature、auth 这类词的请求头，值一律只收 `secret://<路径>`；按词认、不分大小写，`X-Author` 不算。引用存的是请求头的整个值，`Bearer ` 也要存进去。其余的头照收明文，但值像密钥的拒绝。
+- **怎么算像密钥**：地址、鉴权引用、请求头、正文和命令参数用同一套，除了带厂商前缀的，`Bearer …`、`Basic …`、`token=…` 这类写法也算，地址里 `?key=…` 这样的参数也算。先把百分号编码能解的片段解开再查，解不开的原样留着，夹一个单独的 `%` 不会让整段漏过。引用和占位不算。以前手写进文件的照常能发，体检会指出来，下次改这个角色时要先挪走。
+- **报错只说第几个请求头，不写名字**，也不写请求里别的键和值：填错位置的密钥可能正好写成了名字。请求头在解析之前先看原样的键，`__proto__` 这类存不住的名字明确拒绝，不会变成"清空"。管理请求和角色文件用同一个模式。
 - 网页上填的密钥由中枢存进密钥库，**每填一个值就用一个新位置** `bots/<角色>/wake-<8 位随机>`，角色文件只写位置，页面不回显。次序：存新值、主动重新加载、保存角色文件。角色没保存成功，用的还是旧位置旧值，新密钥不会发到旧地址；几个请求头也不会互相盖掉。换下来的旧值留在密钥库里，那里现在没有删除功能。
 - 叫醒密钥的诊断也要看请求头里的引用。
 - 不写任何平台专用的代码；各平台怎么填写在使用说明里。
@@ -341,7 +345,7 @@ interface WakeState {
 
 **这张试单绑定这次签发的凭据**：试单标记上多一个可选的 `credential_id`。同一个角色的其他凭据领不到、接手不了，也不会在不带编号领取时得到，所以换平台时旧连接不会把新连接的试单做掉。试单在令牌发出之前建好（D7 第 2 步），建不成就不发令牌。判定函数要认 `task.reclaimed`：四步按最后那次领取算，否则换一次会话就永远齐不了。使用者在角色页给手动凭据跑的试单不绑定，和现在一样。
 
-从接入页或角色页给登录接入的 bot 重跑，同样绑定它的凭据。第 3 步没写成时，留下的那张试单没有凭据领得到，下次开试单时照现有规则被取代。
+从接入页或角色页给登录接入的 bot 重跑，同样绑定它的凭据：`TrialService.start(角色, 凭据编号)`，编号须是登录签发、属于这个角色、还有效的。每份登录在 `LoginView.trial_run_id` 里写着自己最近一轮的编号，页面据此看结果；角色有两个连接时不能取这个角色最近一轮，那可能是另一个连接的。第 3 步没写成时，留下的那张试单没有凭据领得到，下次开试单时照现有规则被取代。
 
 页面把四步写成"领到任务""看到任务内容""没开放的看不到""交回结果"。没动静时给一句可以再发给 bot 的话，另有"重跑一次"。四项通过才显示"接好了"。
 
@@ -371,10 +375,11 @@ interface WakeState {
 'mcp-connect-stream': GET  /v1/mcp/:code   role: 'scoped', envelope: 'mcp'
 'tasks-claim-next':   POST /v1/tasks/claim-next   role: 'scoped'，只给角色
 claimNextRequest = z.strictObject({})
-roleClaimData = z.discriminatedUnion('kind', [
-  { kind: 'task', claim, brief, brief_error?, remaining: number },
+roleClaimData = z.union([
+  { kind: 'task', claim, brief, remaining: number },                                  // 任务编号在说明里
+  { kind: 'task', claim, brief: null, brief_error, task_id, remaining: number },      // 说明没生成出来：编号必填
   { kind: 'none', reason: 'empty' | 'at_limit' | 'trial', held?: { task_id, claimed_at }[] },
-])                                   // 带编号领取也返回 kind: 'task'
+])                                   // 带编号领取也返回 kind: 'task'；claim.claim_id 一直必填
 // 新错误码：claim_limit 409、awaiting_owner 409、
 //          connect_address_invalid 404、connect_request_gone 410
 
@@ -384,9 +389,10 @@ interface ConnectService {
   address(code: string): ConnectAddressView | null
   pending(): ConnectPendingView[]
   request(id: string, sessionId: string): ConnectRequestView | null      // 核对码方式只认输对的那个会话
-  enterCode(userCode: string, sessionId: string): Result<ConnectRequestView>
+  enterCode(userCode: string, sessionId: string): Promise<Result<ConnectRequestView>>    // 排到时才核对有效期和会话
   approve(id: string, input: ApproveInput, sessionId: string): Promise<Result<ApproveOutcome>>
   deny(id: string, sessionId: string): Promise<Result<{ notify: { host: string; url: string } | null }>>   // 点了才过去
+  disconnectAll(role: string): Promise<Result<DisconnectAllOutcome>>
   logins(role: string): LoginView[]
 }
 interface ConnectAddressView { code; url; state: 'open' | 'bound' | 'closed'; role: string | null; expires_at: string | null }
@@ -404,11 +410,19 @@ type ApproveInput =
   | { kind: 'new'; name; workspaces: string[]; can: Capability[]; principal_kind: 'human' | 'automated'; reads_external: boolean }
   | { kind: 'existing' }
 type ApproveOutcome = { role: string | null; next: { kind: 'redirect'; url: string } | { kind: 'wait' } }
-interface LoginView { credential_id; client_name; code; connected_at; last_used_at; ended: 'reused' | 'expired' | null }
+// 与删角色的返回同一种形状：revoked 是这次撤销的凭据编号；一份都没撤时 affected 为空
+type DisconnectAllOutcome = { role } & Pick<RemoveRoleData, 'revoked' | 'files_not_removed' | 'affected'>
+interface LoginView { credential_id; client_name; code; connected_at; last_used_at; trial_run_id: string | null; ended: 'reused' | 'expired' | null }
 
 // 出错约定：核对码不对、被锁住都是 connect_request_gone，被锁住时 details.retry_at 是解锁时间；
-//   replaces 不能替换是 connect_address_invalid；角色不在是 role_not_found；
+//   replaces 不能替换是 connect_address_invalid，另给的 role 与它的不同是 invalid_arguments；
+//   角色不在是 role_not_found；
 //   ApproveInput.kind 与申请不符是 invalid_arguments；建不成角色沿用 invalid_role、unknown_workspace，申请还在
+
+// packages/hub/src/principals/trial.ts
+interface TrialService { start(roleId: string, credentialId?: string): Promise<Result<StartRoleTrialData>>; … }
+// 编号写法不对是 invalid_arguments；不是登录签发的、不属于这个角色、已撤销或已断开的都是 not_found，什么都不写
+
 // 登录开不了头时的出错页：后端跳到 /ui/connect/problem/<原因>，不带请求内容；页面按原因写固定文字
 CONNECT_PROBLEMS = {
   'address-unavailable'     // 接入地址不能用了 → 重新生成一段话
@@ -425,6 +439,7 @@ CONNECT_PROBLEMS = {
 // packages/core/src/principals/types.ts
 max_active?: number                              // 1–20，缺省 1
 wake.headers?: Record<string, string>; wake.body?: string
+// 请求头的模式只有一份 wakeHeaders，角色文件和管理请求都用它；疑似密钥的判断只有 wakeSecretRules 一处
 
 // packages/core/src/ledger/protocol.ts：本人管理角色的请求和返回
 addRoleRequest、editRoleRequest 加 max_active?、wake_headers?: Record<string, string>、wake_body?: string

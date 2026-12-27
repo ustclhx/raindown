@@ -5,16 +5,23 @@ import { join } from 'node:path'
 import {
   applyWakeEdit,
   editPrincipal,
+  editRoleRequest,
   git,
   initRaindownHome,
+  isSecretName,
   loadPrincipal,
   principalFile,
+  registerKnownSecrets,
   WAKE_BODY_MAX_BYTES,
   WAKE_FORBIDDEN_HEADERS,
+  WAKE_HEADER_NAME_MAX,
+  WAKE_HEADER_VALUE_MAX,
   WAKE_HEADERS_MAX,
   type WakeConfig,
   wakeCleared,
+  wakeHasKnownSecret,
   wakeSecretRefs,
+  wakeSecretRules,
 } from '../src/index.ts'
 
 /**
@@ -56,9 +63,11 @@ describe('通知的请求头', () => {
   test('由发送时决定的、重复的、写法不对的都被拒，说明不回显值', () => {
     for (const name of WAKE_FORBIDDEN_HEADERS) {
       const shown = name.toUpperCase()
-      expect(wake({ headers: { [shown]: 'v' } })[0]?.message).toContain(`不能设请求头 ${name}`)
+      expect(wake({ headers: { [shown]: 'v' } })[0]?.message).toContain('第 1 个请求头不能设')
     }
-    expect(wake({ headers: { 'X-A': '1', 'x-a': '2' } })[0]?.message).toContain('写了两次')
+    expect(wake({ headers: { 'X-A': '1', 'x-a': '2' } })[0]?.message).toContain(
+      '第 2 个请求头和前面的重名',
+    )
     for (const headers of [
       { 'X A': 'v' },
       { 'X-A:': 'v' },
@@ -82,7 +91,7 @@ describe('通知的请求头', () => {
     const auth = { authorization: 'secret://bots/a' }
     expect(wake({ headers: { Authorization: 'secret://bots/b' } })).toEqual([])
     expect(wake({ ...auth, headers: { Authorization: 'secret://bots/b' } })[0]?.message).toContain(
-      '只能写一个',
+      '只能写一处',
     )
     const command = { command: ['/bin/true'] }
     expect(problems({ wake: { ...command, headers: { 'X-A': 'v' } } })[0]?.path).toBe(
@@ -96,10 +105,178 @@ describe('通知的请求头', () => {
       problems({ wake: { url, headers: { 'X-Key': value } } }).map((p) => p.path)
     for (const url of ['http://bot.example/hook', 'http://localhost:8787/hook']) {
       expect(at(url, 'secret://bots/demo')).toEqual(['wake.headers'])
-      expect(at(url, 'plain')).toEqual([])
+      expect(problems({ wake: { url, headers: { 'X-A': 'plain' } } })).toEqual([])
     }
     for (const url of [URL_, 'http://127.0.0.1:8787/hook', 'secret://bots/url']) {
       expect(at(url, 'secret://bots/demo')).toEqual([])
+    }
+  })
+})
+
+describe('放密钥的请求头只收引用（D15）', () => {
+  test('按词认名字，不分大小写和写法；普通名字不算', () => {
+    const secret = [
+      'Authorization',
+      'PROXY-AUTHORIZATION',
+      'X-Api-Key',
+      'x_api_key',
+      'XApiKey',
+      'XAPIKEY',
+      'apikey',
+      'X-Auth',
+      'X-AuthToken',
+      'X-Token2',
+      'X-Hub-Signature-256',
+      'Client-Secret',
+      'X-Password',
+      'X-Credentials',
+    ]
+    for (const name of secret) {
+      expect([name, isSecretName(name)]).toEqual([name, true])
+      expect(wake({ headers: { [name]: 'v' } })[0]?.message).toContain(
+        '第 1 个请求头看名字是放密钥',
+      )
+      expect(wake({ headers: { [name]: 'secret://bots/demo' } })).toEqual([])
+    }
+    for (const name of [
+      'X-Author',
+      'X-Monkey',
+      'X-Tokenizer',
+      'X-Demo',
+      'Accept-Language',
+      'X-Design',
+    ]) {
+      expect([name, isSecretName(name)]).toEqual([name, false])
+      expect(wake({ headers: { [name]: 'v' } })).toEqual([])
+    }
+  })
+
+  test('名字和值的长度：文件和管理请求同一个上限', () => {
+    const at = (name: number, value: number) => ({ ['x'.repeat(name)]: 'v'.repeat(value) })
+    const request = (headers: unknown) =>
+      editRoleRequest.safeParse({ wake_headers: headers }).success
+    const fits = at(WAKE_HEADER_NAME_MAX, WAKE_HEADER_VALUE_MAX)
+    expect([wake({ headers: fits }), request(fits)]).toEqual([[], true])
+    for (const [headers, hint] of [
+      [at(1, WAKE_HEADER_VALUE_MAX + 1), '值不能超过 4096 个字符'],
+      [at(WAKE_HEADER_NAME_MAX + 1, 1), '名字不能超过 200 个字符'],
+    ] as const) {
+      expect(request(headers)).toBe(false)
+      expect(wake({ headers })).toMatchObject([
+        { path: 'wake.headers', message: expect.stringContaining(hint) },
+      ])
+    }
+  })
+
+  test('存不住的名字、不是文字的值：文件和管理请求都拒绝，只说第几个', () => {
+    for (const [json, nth] of [
+      ['{"__proto__":"v"}', 1],
+      ['{"X-A":"v","__proto__":"secret://bots/a"}', 2],
+      ['{"__proto__":{"X-A":"v"}}', 1],
+      ['{"zzz-mark":5}', 1],
+      ['{"X-A":"v","zzz-mark":null}', 2],
+    ] as const) {
+      const headers = JSON.parse(json)
+      const found = wake({ headers })
+      expect([json, found.map((p) => p.path)]).toEqual([json, ['wake.headers']])
+      const r = editRoleRequest.safeParse({ wake_headers: headers })
+      const issues = r.success ? [] : r.error.issues
+      expect([json, issues.map((i) => i.path)]).toEqual([json, [['wake_headers']]])
+      for (const m of [found[0]?.message, issues[0]?.message]) {
+        expect(m).toContain(`第 ${nth} 个请求头`)
+        expect(m?.includes('zzz-mark')).toBe(false)
+      }
+    }
+    expect(wake({ body: '{"a":{"__proto__":"{{text}}"}}' }).map((p) => p.path)).toEqual([
+      'wake.body',
+    ])
+    // 和内置方法同名的照常存得住。
+    const same = { constructor: 'v', toString: 'v' }
+    expect(
+      principalFile.parse({ ...BASE, wake: { url: URL_, headers: same } }).wake?.headers,
+    ).toEqual(same)
+  })
+})
+
+describe('密钥从哪个字段、换什么写法进来都认得（D15）', () => {
+  const at = (extra: Partial<Extract<WakeConfig, { url: string }>>): WakeConfig => ({
+    url: URL_,
+    pickup_minutes: 7,
+    ...extra,
+  })
+  const run = (...command: string[]): WakeConfig => ({ command, pickup_minutes: 7 })
+  const long = () => 'Ab1'.repeat(9)
+
+  test('已登记的值：地址、鉴权引用、请求头、正文、命令参数，原样和混合编码都查', () => {
+    const known = `zz${'marker'}q7w8e9`
+    const off = registerKnownSecrets((t) => t.replaceAll(known, '[secret:test/known]'))
+    try {
+      const hex = (c: string) => `%${c.charCodeAt(0).toString(16)}`
+      const first = `${hex(known[0] as string)}${known.slice(1)}`
+      const forms = [
+        known,
+        first,
+        // 另有一个单独的 %、一个半截的多字节片段，都不能让整段漏过。
+        `${first}%`,
+        `%zz${first}`,
+        `%E4%BD${first}%FF`,
+        [...known].map(hex).join(''),
+        `%25${first.slice(1)}`,
+      ]
+      forms.forEach((v, i) => {
+        const cases = {
+          url: at({ url: `https://bot.example/hook?a=${v}` }),
+          authorization: at({ authorization: `secret://${v}` }),
+          header_value: at({ headers: { 'X-A': `a ${v}` } }),
+          header_name: at({ headers: { [v]: 'v' } }),
+          body: at({ body: JSON.stringify({ a: [`b ${v}`] }) }),
+          body_name: at({ body: JSON.stringify({ [v]: 1 }) }),
+          command: run('/bin/poke', `--x=${v}`),
+        }
+        for (const [where, w] of Object.entries(cases)) {
+          expect([where, i, wakeHasKnownSecret(w)]).toEqual([where, i, true])
+        }
+      })
+      expect(wakeHasKnownSecret(at({ headers: { 'X-A': '100%' }, body: '"50%"' }))).toBe(false)
+    } finally {
+      off()
+    }
+  })
+
+  test('没登记的：Bearer、Basic、赋值和带前缀的，每个字段都查', () => {
+    const basic = `Basic ${btoa(`demo:${long()}`)}`
+    const rules = {
+      url_param: at({ url: `https://bot.example/hook?access_token=${long()}` }),
+      url_key: at({ url: `https://bot.example/hook?key=${long()}` }),
+      url_encoded: at({ url: `https://bot.example/${encodeURIComponent(`token=${long()}`)}` }),
+      authorization: at({ authorization: `secret://${token()}` }),
+      bearer_header: at({ headers: { 'X-A': `Bearer ${long()}` } }),
+      basic_header: at({ headers: { 'X-A': basic } }),
+      assign_header: at({ headers: { 'X-A': `password=${long()}` } }),
+      encoded_header: at({ headers: { 'X-A': token().replace('_', '%5F') } }),
+      name: at({ headers: { [token()]: 'v' } }),
+      body_field: at({ body: JSON.stringify({ api_key: long() }) }),
+      body_bearer: at({ body: JSON.stringify({ a: `Bearer ${long()}` }) }),
+      command_joined: run('/bin/poke', `--token=${long()}`),
+      command_split: run('/bin/poke', '--token', long()),
+      command_bearer: run('/bin/poke', '-H', `Authorization: Bearer ${long()}`),
+    }
+    for (const [where, w] of Object.entries(rules)) {
+      expect([where, wakeSecretRules(w).length > 0]).toEqual([where, true])
+    }
+  })
+
+  test('引用、占位和普通内容不误报', () => {
+    for (const w of [
+      at({ url: 'secret://bots/token/demo', authorization: 'secret://bots/secret-token' }),
+      at({ url: 'https://bot.example/hook?channel=weekly-report&key=a' }),
+      at({
+        headers: { 'X-Api-Key': 'secret://bots/demo-bot/wake-key', 'X-Tokenizer': 'cl100k_base' },
+      }),
+      at({ body: '{"token":"{{role}}","text":"{{text}}","id":"{{id}}"}' }),
+      run('/bin/poke', 'secret://bots/only-aa', '--token-file', '/etc/demo/token'),
+    ]) {
+      expect(wakeSecretRules(w)).toEqual([])
     }
   })
 })
@@ -271,10 +448,15 @@ describe('读写文件', () => {
     const escaped = `\\u${secret.charCodeAt(0).toString(16).padStart(4, '0')}${secret.slice(1)}`
     for (const extra of [
       { headers: { 'X-Key': secret } },
+      { headers: { 'X-A': secret } },
+      { headers: { 'X-A': `Bearer ${secret.slice(4)}` } },
+      { headers: { Authorization: `Bearer ${secret.slice(4)}` } },
+      { headers: { [secret]: 'a\nb' } },
+      { url: `https://bot.example/?token=${secret.slice(4)}` },
       { body: JSON.stringify({ k: secret }) },
       { body: `{"k":"${escaped}"}` },
     ]) {
-      const r = await edit({ wake: { url: URL_, pickup_minutes: 7, ...extra } })
+      const r = await edit({ wake: { url: URL_, pickup_minutes: 7, ...extra } as WakeConfig })
       expect(!r.ok && r.error.code).toBe('invalid_role')
       expect(JSON.stringify(r).includes(secret.slice(4))).toBe(false)
       expect([text(), await commits()]).toEqual(before)

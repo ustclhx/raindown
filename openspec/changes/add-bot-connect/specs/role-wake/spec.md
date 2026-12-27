@@ -172,7 +172,7 @@
 - **THEN** 请求头和正文与升级前逐字节相同
 
 ### Requirement: 通知请求头里的密钥
-`wake.headers` 的值 SHALL 是明文或整个写成 `secret://<路径>`；疑似密钥的明文、`Host`、`Content-Type`、`Content-Length`、`Connection`、`Transfer-Encoding`、`Cookie`、`User-Agent`、含换行的值、与 `authorization` 同时写的 `Authorization` MUST 被拒绝。用了引用时地址 MUST 是 https 或数字回环。取不到值时不发，记 `secret_missing`。密钥的值按现有规则不出现在任何输出里；网页上填的每个新值 MUST 存进密钥库里一个新的位置，角色文件只写位置，保存成功才启用，保存后不回显；没保存成功时用的仍是旧位置和旧值。改地址 MUST 清掉旧的请求头。
+`wake.headers` 的值 SHALL 是明文或整个写成 `secret://<路径>`。名字不超过 200 个字符、值不超过 4096 个字符，角色文件和管理请求 MUST 相同。疑似密钥的明文、`__proto__` 这类存不住的名字、`Host`、`Content-Type`、`Content-Length`、`Connection`、`Transfer-Encoding`、`Cookie`、`User-Agent`、含换行的值、与 `authorization` 同时写的 `Authorization` MUST 被拒绝，原来的设置不变。用了引用时地址 MUST 是 https 或数字回环。取不到值时不发，记 `secret_missing`。密钥的值按现有规则不出现在任何输出里；网页上填的每个新值 MUST 存进密钥库里一个新的位置，角色文件只写位置，保存成功才启用，保存后不回显；没保存成功时用的仍是旧位置和旧值。改地址 MUST 清掉旧的请求头。
 
 #### Scenario: 换地址
 - **WHEN** aa 登记了带密钥请求头的地址，使用者只改地址
@@ -242,3 +242,17 @@
 #### Scenario: 从旧版升级
 - **WHEN** 升级前有三张指给 aa 的任务还在等，升级后第一次启动
 - **THEN** 接收端零请求；之后新建的一张照常通知一次
+
+### Requirement: 放密钥的请求头只收引用
+`Authorization`、`Proxy-Authorization` 和名字里有 key、token、secret、password、signature、auth 这类词的请求头（按词认，不分大小写），值 MUST 整个写成 `secret://<路径>`；其余请求头的普通值照收明文。
+
+#### Scenario: 按名字分
+- **WHEN** 使用者经接口给 aa 分别设 `X-Api-Key`、`x_api_key`、`XApiKey` 的明文，再设同名的引用，再设 `X-Author`、`X-Demo` 的明文
+- **THEN** 前三个明文都是 `invalid_role`，说明让人先存进密钥库；引用和后两个明文都存得进去
+
+### Requirement: 密钥填错位置也不带出来
+地址、鉴权引用、请求头、正文样板和命令参数 SHALL 用同一套判断找疑似密钥的明文，`Bearer`、`Basic`、赋值这几种写法也算；已登记的值和疑似密钥 MUST 在解开合法的百分号编码片段之后再查一遍，不合法的片段不影响其余部分。请求头被拒时说明 MUST 只写第几个，整个响应里 MUST NOT 有请求里的键和值，不论先因为哪一条被拒。
+
+#### Scenario: 密钥填错了位置
+- **WHEN** 使用者经接口改角色，把密钥分别：写成请求头的名字且值里有换行、写成 `Authorization: Bearer …` 或 `X-Api-Key` 的明文、放进普通请求头写成 `Bearer …`、部分百分号编码后另加一个单独的 `%`（请求头和正文各一次）、写在 `__proto__` 名下；对地址、鉴权引用、命令参数也各试一遍
+- **THEN** 都被拒绝，整个响应里没有它，角色文件不变

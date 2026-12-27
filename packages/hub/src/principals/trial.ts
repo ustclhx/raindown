@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto'
 import {
   type DeliveryContract,
   fail,
+  hubTokenId,
   isTerminalStatus,
   type LedgerEvent,
   loadPrincipal,
@@ -72,7 +73,11 @@ export type TrialContinuation =
     }
 
 export interface TrialService {
-  start(roleId: string): Promise<Result<StartRoleTrialData>>
+  /**
+   * 开一轮试单。给了 `credentialId` 就只有那份凭据做得了（add-bot-connect D17），它须是登录签发、属于这个角色、
+   * 此刻还有效的；写法不对是 `invalid_arguments`，其余不合格的都是 `not_found`，什么都不写。
+   */
+  start(roleId: string, credentialId?: string): Promise<Result<StartRoleTrialData>>
   show(roleId: string, runId: string): Promise<Result<ShowRoleTrialData>>
   continuation(roleId: string, runId: string): Promise<Result<TrialContinuation>>
 }
@@ -335,11 +340,18 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
   const newTaskId = deps.newTaskId ?? ((ms: number) => generateTaskId(ms))
 
   const service: TrialService = {
-    start(roleId) {
+    start(roleId, credentialId) {
       return tokens.exclusive(async () => {
         const loaded = await principals(roleId)
         if (!loaded.ok) return loaded
         const role = loaded.data
+        if (credentialId !== undefined) {
+          if (!hubTokenId.safeParse(credentialId).success) {
+            return fail('usage', 'invalid_arguments', '凭据编号格式不合法')
+          }
+          // 第 3 块在这里核对归属和有效；在那之前还没有登录签发的凭据，哪个编号都找不到。
+          return fail('failure', 'not_found', `这个角色没有这份登录凭据：${credentialId}`)
+        }
         // 从这里到写入都是同步代码：取代旧的一轮与建新的一对在同一批里。
         const at = now()
         const workspace = role.workspaces[0] as string

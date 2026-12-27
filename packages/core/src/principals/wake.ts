@@ -1,13 +1,19 @@
 import { z } from 'zod'
-import { findHighConfidenceSecrets, redactKnownSecrets } from '../ledger/redact.ts'
+import {
+  findHighConfidenceSecrets,
+  findSuspectedSecrets,
+  redactKnownSecrets,
+} from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import {
   type Caller,
+  isSecretName,
   isWakeSecretUrl,
   PICKUP_MINUTES_DEFAULT,
   type Principal,
   parseRoleActor,
   principalId,
+  WAKE_BODY_PLACEHOLDER_RE,
   type WakeConfig,
   wakeSecretPath,
 } from './types.ts'
@@ -165,19 +171,44 @@ export function wakeCleared(
 
 // ---------- 写入时查密钥（D7） ----------
 
+/** 引用和占位不是密钥：检查前把 `secret://` 换成断行（后面的位置照查），把占位去掉。 */
+const withoutReferences = (text: string): string =>
+  text.replaceAll('secret://', '\n').replace(WAKE_BODY_PLACEHOLDER_RE, '')
+
+/** 地址里名字像放密钥、又带着值的参数：`?key=…`、`?sig=…`。 */
+const hasSecretParam = (url: string): boolean =>
+  URL.canParse(url) &&
+  [...new URL(url).searchParams].some(([name, value]) => isSecretName(name) && value.length >= 8)
+
 /**
- * 地址与命令每一项里命中的高置信密钥规则（与建任务拒绝疑似密钥同一套），去重；不返回命中的值。
- * 写入时命中就拒绝，`raindown doctor` 用它查手改的文件。
+ * 地址、鉴权引用、请求头、正文与命令里命中的疑似密钥规则，去重；不返回命中的值。比建任务时查得多：
+ * Bearer、Basic、赋值这类按写法猜的也算（D15）。写入时命中就拒绝，`raindown doctor` 用它查手改的文件。
  */
 export function wakeSecretRules(wake: WakeConfig): string[] {
   const texts =
-    'url' in wake ? [wake.url, ...headerLines(wake.headers), ...bodyTexts(wake.body)] : wake.command
-  return [...new Set(texts.flatMap((t) => findHighConfidenceSecrets(t)))]
+    'url' in wake
+      ? [
+          wake.url,
+          wake.authorization ?? '',
+          // `Basic …` 要接在 Authorization 后面才认得出。
+          ...Object.entries(wake.headers ?? {}).flatMap(([name, value]) => [
+            name,
+            value,
+            `Authorization: ${value}`,
+          ]),
+          ...bodyTexts(wake.body),
+        ]
+      : // 参数名和值可以分成两项写，连起来再看一遍。
+        [...wake.command, wake.command.join(' ')]
+  const rules = texts
+    .flatMap(textForms)
+    .flatMap((t) => [
+      ...findHighConfidenceSecrets(t),
+      ...findSuspectedSecrets(withoutReferences(t)),
+    ])
+  if ('url' in wake && hasSecretParam(wake.url)) rules.push('assignment')
+  return [...new Set(rules)]
 }
-
-/** 请求头逐条写成"名字: 值"：有些规则要看名字才认得出值是密钥。 */
-const headerLines = (headers: Readonly<Record<string, string>> | undefined): string[] =>
-  Object.entries(headers ?? {}).flatMap(([name, value]) => [value, `${name}: ${value}`])
 
 /** 正文样板的原文，加上解开 JSON 转义后的样子：换个写法存下来的仍是同一把钥匙。 */
 function bodyTexts(body: string | undefined): string[] {
@@ -208,7 +239,7 @@ export const wakeSecretMessage = (rules: readonly string[]) =>
 
 /**
  * 地址、鉴权引用、请求头、正文样板或命令里是不是含有已登记的密钥值（中枢进程内的名单，密钥库读不了时名单为空、不拦）。
- * 原文、网址的规范写法和解开百分号编码后的样子都查：换个写法存下来的仍是同一把钥匙。
+ * 原文、网址的规范写法和解开百分号编码后的样子（只有一部分编码、夹着写坏的编码也算）都查：换个写法存下来的仍是同一把钥匙。
  */
 export function wakeHasKnownSecret(wake: WakeConfig): boolean {
   const texts =
@@ -220,19 +251,35 @@ export function wakeHasKnownSecret(wake: WakeConfig): boolean {
           ...bodyTexts(wake.body),
         ]
       : wake.command
-  return texts.some((text) => {
-    const forms = URL.canParse(text) ? [text, new URL(text).href] : [text]
-    return [...forms, ...forms.map(percentDecoded)].some((t) => redactKnownSecrets(t) !== t)
-  })
+  return texts.flatMap(textForms).some((t) => redactKnownSecrets(t) !== t)
 }
 
-const percentDecoded = (text: string): string => {
-  try {
-    return decodeURIComponent(text)
-  } catch {
-    return text
+/** 百分号编码最多解几层：编码过的内容再编码一次也认得。 */
+const PERCENT_ROUNDS = 3
+
+/** 一段文字的几种等价写法：原文、网址的规范写法，以及逐层解开百分号编码后的样子。 */
+function textForms(text: string): string[] {
+  const forms = new Set(URL.canParse(text) ? [text, new URL(text).href] : [text])
+  let layer = [...forms]
+  for (let i = 0; i < PERCENT_ROUNDS; i++) {
+    layer = layer.map(percentDecoded).filter((t) => !forms.has(t))
+    for (const t of layer) forms.add(t)
   }
+  return [...forms]
 }
+
+/** 只解开合法的百分号片段，不合法的原样留着：夹一个单独的 `%` 不会让整段都不查。 */
+const percentDecoded = (text: string): string =>
+  text.replace(PERCENT_CHAR_RE, (part) => {
+    try {
+      return decodeURIComponent(part)
+    } catch {
+      return part
+    }
+  })
+/** 一个 UTF-8 字符的百分号编码：按首字节定长度，凑不齐的只当一个字节、解不开就留着。 */
+const PERCENT_CHAR_RE =
+  /%[c-d][0-9a-f](?:%[89ab][0-9a-f])|%e[0-9a-f](?:%[89ab][0-9a-f]){2}|%f[0-4](?:%[89ab][0-9a-f]){3}|%[0-9a-f]{2}/gi
 
 /** 含有已登记的密钥值时的说明（不含值，也不说是哪一条）。 */
 export const WAKE_KNOWN_SECRET_MESSAGE =

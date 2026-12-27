@@ -69,7 +69,7 @@
       "type": "boolean"
     },
     "wake_headers": {
-      "description": "调用地址时另带的请求头，整组替换，最多 8 个；空对象清除。值写普通文字或 secret://<路径>，不能直接写密钥。只给它时保留原地址",
+      "description": "调用地址时另带的请求头，整组替换，最多 8 个；空对象清除。名字不超过 200 个字符、值不超过 4096 个字符。普通的值写文字；Authorization、Proxy-Authorization 和名字像放密钥的（含 key、token、secret、password、signature、auth 这类词）只收整个写成 secret://<路径> 的引用。只给它时保留原地址",
       "type": "object",
       "propertyNames": {
         "type": "string",

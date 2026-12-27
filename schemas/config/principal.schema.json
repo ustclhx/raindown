@@ -80,13 +80,15 @@
           "type": "string"
         },
         "headers": {
-          "description": "可选，只能和 url 一起写：通知另带的请求头，最多 8 个；值写明文或整个写成 secret://<路径>，用了引用时地址须是 https 或数字回环地址；不能设 host、content-type、content-length、connection、transfer-encoding、cookie、user-agent",
+          "description": "可选，只能和 url 一起写：通知另带的请求头，最多 8 个，名字不超过 200 个字符、值不超过 4096 个字符；普通的值写明文，Authorization、Proxy-Authorization 和名字像放密钥的（含 key、token、secret、password、signature、auth 这类词）只收整个写成 secret://<路径> 的引用；用了引用时地址须是 https 或数字回环地址；不能设 host、content-type、content-length、connection、transfer-encoding、cookie、user-agent",
           "type": "object",
           "propertyNames": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 200
           },
           "additionalProperties": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 4096
           }
         },
         "body": {

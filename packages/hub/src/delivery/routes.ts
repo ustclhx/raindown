@@ -111,7 +111,7 @@ export function createDeliveryRoutes(
     }
     const body = await jsonBody(c, true)
     if (!body.ok) return respond(c, body, roleClaimData)
-    if (!claimNextRequest.safeParse(body.data ?? {}).success) {
+    if (!claimNextRequest.safeParse(body.data).success) {
       return respond(
         c,
         fail('usage', 'invalid_arguments', '领下一件不收参数；要领指定的任务请带编号领取'),

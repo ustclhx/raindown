@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
-import type { EventInput } from '../src/index.ts'
+import { type EventInput, openTokenStore } from '../src/index.ts'
+import { createTrialService } from '../src/principals/trial.ts'
 import {
   claimIdOf,
   createDelivery,
@@ -17,7 +18,7 @@ import {
   roleSecret,
   startEntryHub,
 } from './mcp-entry-fixtures.ts'
-import { cleanRoots } from './roles-fixtures.ts'
+import { cleanRoots, roleHome, writePrincipal } from './roles-fixtures.ts'
 
 /**
  * 登录接入还没接上时如实拒绝（add-bot-connect 1.1、1.2）：账本不收新事件和新字段，专用地址谁来都是 404，
@@ -25,12 +26,12 @@ import { cleanRoots } from './roles-fixtures.ts'
  */
 
 const roots: string[] = []
-const cleanups: (() => void)[] = []
+const cleanups: (() => unknown)[] = []
 let hub: EntryHub | undefined
 afterEach(async () => {
   await hub?.hub.stop()
   hub = undefined
-  for (const c of cleanups.splice(0)) c()
+  for (const c of cleanups.splice(0)) await c()
   cleanRoots(roots)
 })
 
@@ -165,15 +166,41 @@ test('领下一件：角色得到 not_claimable，账本不变；多余的参数
     return [res.status, ((await res.json()) as RpcDoc).error?.code]
   }
   expect(await call({})).toEqual([409, 'not_claimable'])
-  expect(await call({ id: 't_1' })).toEqual([400, 'invalid_arguments'])
+  for (const body of [{ id: 't_1' }, null, [], 'x']) {
+    expect([body, await call(body)]).toEqual([body, [400, 'invalid_arguments']])
+  }
   expect((await h.user('/v1/hub/status')).body.data.ledger_seq).toBe(before)
   expect(credId(AA)).toMatch(/^tok_/)
 })
 
-test('改角色：三个新字段写得进、读得出；换地址时返回里写明清掉了什么', async () => {
+test('试单：给了凭据编号时，写法不对和找不到分开说，什么都不写', async () => {
+  const home = await roleHome(roots)
+  writePrincipal(home, 'demo-bot', { kind: 'automated', workspaces: [WS] })
+  const tokens = must(await openTokenStore(home))
+  cleanups.push(() => void tokens.close())
+  const l = await tempLedger()
+  cleanups.push(l.cleanup)
+  const trials = createTrialService({ home, tokens, ledger: l.store })
+  const before = l.store.seq()
+  const codeOf = async (id: string) => {
+    const r = await trials.start('demo-bot', id)
+    return r.ok ? 'ok' : r.error.code
+  }
+  expect(await codeOf('nope')).toBe('invalid_arguments')
+  expect(await codeOf('tok_0123456789ab')).toBe('not_found')
+  expect(l.store.seq()).toBe(before)
+  expect((await trials.start('demo-bot')).ok).toBe(true)
+})
+
+test('改角色：三个新字段写得进、读得出，角色自己读不到；换地址时返回里写明清掉了什么', async () => {
   hub = await startEntryHub(roots)
   const h = hub
-  const wake = { url: 'https://bot.example/a', headers: { 'X-A': 'v' }, body: '{"t":"{{text}}"}' }
+  const marks = ['mark-header-value', 'mark-body-text']
+  const wake = {
+    url: 'https://bot.example/a',
+    headers: { 'X-A': marks[0] as string },
+    body: `{"t":"{{text}}","m":"${marks[1]}"}`,
+  }
   const set = await h.user('/v1/roles/aa', {
     max_active: 3,
     wake_url: wake.url,
@@ -183,18 +210,23 @@ test('改角色：三个新字段写得进、读得出；换地址时返回里�
   })
   expect(set.body.data).toMatchObject({ role: { max_active: 3 }, wake })
   expect('wake_cleared' in set.body.data).toBe(false)
+  // 此刻真的存着，本人读得到；角色自己读到的绑定里没有。
+  const own = JSON.stringify((await h.user('/v1/roles/aa')).body)
+  expect(marks.map((m) => own.includes(m))).toEqual([true, true])
+  const res = await fetch(`${h.hub.url}/v1/binding`, {
+    headers: { Authorization: `Bearer ${roleSecret(AA)}` },
+  })
+  const text = await res.text()
+  expect(res.status).toBe(200)
+  for (const hidden of [...marks, 'max_active', 'wake', 'X-A']) {
+    expect([hidden, text.includes(hidden)]).toEqual([hidden, false])
+  }
   const moved = await h.user('/v1/roles/aa', {
     wake_url: 'https://bot.example/b',
     wake_no_auth: true,
   })
   expect(moved.body.data.wake_cleared).toEqual({ headers: ['X-A'], body: true })
   expect(moved.body.data.wake).toEqual({ url: 'https://bot.example/b', pickup_minutes: 15 })
-  // 角色自己读到的绑定里没有这些。
-  const res = await fetch(`${h.hub.url}/v1/binding`, {
-    headers: { Authorization: `Bearer ${roleSecret(AA)}` },
-  })
-  const text = await res.text()
-  expect([res.status, /max_active|wake|X-A/.test(text)]).toEqual([200, false])
   const bad = await h.user('/v1/roles/aa', { max_active: 21 })
   expect([bad.status, bad.body.error.code]).toEqual([422, 'invalid_role'])
 })

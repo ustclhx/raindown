@@ -138,6 +138,19 @@ export function findHighConfidenceSecrets(text: string): string[] {
   return [...new Set(HIGH_DETECTORS.filter((d) => d.re.test(text)).map((d) => d.id))]
 }
 
+const ALL_DETECTORS = RULES.map((r) => ({
+  id: r.id,
+  re: new RegExp((r.detect ?? r.re).source, (r.detect ?? r.re).flags.replace('g', '')),
+}))
+
+/**
+ * 文本中命中的全部规则 id（去重，含 Bearer、Basic、赋值这类按写法猜的）；不返回命中的值。
+ * 只用在本来就不该有密钥、又有别处可放的设置里（通知的地址、请求头、正文和命令）。
+ */
+export function findSuspectedSecrets(text: string): string[] {
+  return [...new Set(ALL_DETECTORS.filter((d) => d.re.test(text)).map((d) => d.id))]
+}
+
 /**
  * 在任意 JSON 形态的值（例如任务合同）中查找高置信度的疑似密钥，返回字段路径与规则 id。
  * 用于创建任务时拒绝：结构化、会被执行的内容不做改写，只能整体拒绝并提示改用 `secret://`。

@@ -34,7 +34,20 @@ test('领下一件没有参数；四个错误码的状态', () => {
 
 test('领取的返回：领到带还剩几张，没领到带原因和名下的', () => {
   const ok = (v: unknown) => roleClaimData.safeParse(v).success
-  expect(ok({ kind: 'task', claim, brief: null, brief_error: '没生成', remaining: 0 })).toBe(true)
+  const lost = {
+    kind: 'task',
+    claim,
+    brief: null,
+    brief_error: '没生成',
+    task_id: 't_1',
+    remaining: 0,
+  }
+  expect(ok(lost)).toBe(true)
+  // 说明没生成出来：缺编号、缺原因都不行；领取编号一直要有。
+  for (const missing of ['task_id', 'brief_error', 'remaining', 'claim']) {
+    expect([missing, ok({ ...lost, [missing]: undefined })]).toEqual([missing, false])
+  }
+  expect(ok({ ...lost, claim: { ...claim, claim_id: undefined } })).toBe(false)
   expect(ok({ kind: 'task', claim, brief: null })).toBe(false)
   expect(ok({ kind: 'task', claim, brief: null, remaining: -1 })).toBe(false)
   // 旧的 claimed 不再出现。
@@ -95,14 +108,14 @@ describe('重发号只给本人（D14）', () => {
     ['task.failed', { message: '放弃' }],
   ])('%s', (type, payload) => {
     const e = event(type, payload)
-    expect(toEventOut(e, { kind: 'user' }).payload).toHaveProperty('report', report)
+    expect(toEventOut(e, { kind: 'user' })?.payload).toHaveProperty('report', report)
     for (const kind of ['role', 'other'] as const) {
       const reader = (kind === 'role'
         ? { kind, reads_external: true }
         : { kind }) as unknown as Parameters<typeof toEventOut>[1]
-      const out = toEventOut(e, reader).payload
+      const out = toEventOut(e, reader)?.payload
       expect(out).not.toHaveProperty('report')
-      expect(Object.keys(out)).toEqual(Object.keys(payload))
+      expect(Object.keys(out ?? {})).toEqual(Object.keys(payload))
     }
   })
 })
