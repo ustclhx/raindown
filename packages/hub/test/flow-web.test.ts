@@ -276,6 +276,26 @@ test.each(DECISIONS)('运行页上能点：%s', async (op, id, at, fields) => {
   expect(run(id).seq).toBeGreaterThan(seq)
 })
 
+test('就用这一版：复核选的照旧写，旁边注明是他决定的；再退回就没有这句', async () => {
+  const { u, run } = await setup()
+  const id = RUNS.back_exhausted
+  const review = (html: string) => {
+    const at = html.indexOf('data-step="review"')
+    return visibleText(html.slice(at, html.indexOf('data-step="read"', at)))
+  }
+  const said = '你决定就用这一版'
+  expect((await u.get(`/ui/runs/${id}`)).html).not.toContain(said)
+  await u.post(decide(id, 'use_as_is', { step: 'review' }), {})
+  const { html } = await u.get(`/ui/runs/${id}`)
+  expect(review(html)).toContain(said)
+  expect(review(html)).toContain('要改')
+  // 只写在复核那一格；合稿那格上次的意见不沾。
+  expect(html.split(said)).toHaveLength(2)
+  await u.post(decide(id, 'rework', { step: 'merge', seat: 1 }), { _note: '还是改一下' })
+  expect(run(id).status).toBe('running')
+  expect((await u.get(`/ui/runs/${id}`)).html).not.toContain(said)
+})
+
 test('旧页面上点：被拒，出最新的样子，写的字还在，什么都没变', async () => {
   const { u, fake, run } = await setup()
   await u.get(`/ui/runs/${RUNS.your_turn}`)
