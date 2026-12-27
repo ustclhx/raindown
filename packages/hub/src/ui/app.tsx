@@ -30,6 +30,7 @@ import type { SuggestionService } from '../suggestions/service.ts'
 import { ICON_SVG, type UiAssetName, uiAssets } from './assets.ts'
 import { createBoard } from './board-routes.tsx'
 import { createBotPages } from './bot-routes.tsx'
+import { mountConnectPages } from './connect-routes.tsx'
 import { friendlyMessage } from './error-text.ts'
 import { errorPages } from './error-views.tsx'
 import { formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
@@ -97,7 +98,10 @@ export interface UiAppDeps {
    * 角色页、向导、签发与试单（add-role-claims 第 10A 节）：与接口共用同一份角色服务与试单服务。
    * 需要同时提供 `delivery`；未提供时角色页不挂载，任务页的换手区不显示上一位的最近调用时间。
    */
-  roles?: Pick<RolePagesDeps, 'principals' | 'trials' | 'ledger' | 'wakeTest' | 'wakeSecrets'>
+  roles?: Pick<
+    RolePagesDeps,
+    'principals' | 'trials' | 'ledger' | 'wakeTest' | 'wakeSecrets' | 'saveSecret'
+  >
   /**
    * 项目列表、项目页、数据源页（add-observations-and-triage 第 9A 节）：与接口共用同一个数据源服务、采样文件、
    * 探测服务与收数据口的写入。需要同时提供 `delivery`；未提供时这些页面不挂载。
@@ -542,6 +546,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
       },
       login,
       page: show,
+      session,
     }
     const outcomes = deps.outcomes
       ? createOutcomePages({
@@ -627,10 +632,11 @@ export function createUiApp(deps: UiAppDeps): Hono {
           })
         : undefined
       bots?.mount(app)
-      mountRolePages(
+      const { trialOnce } = mountRolePages(
         app,
         {
           ...deps.roles,
+          ...(deps.connect ? { connect: deps.connect } : {}),
           ...(bots ? { botsSection: bots.section } : {}),
           home: deps.inbox.home,
           registeredSecrets: deps.delivery.registeredSecrets,
@@ -640,6 +646,20 @@ export function createUiApp(deps: UiAppDeps): Hono {
         },
         gate,
       )
+      if (deps.connect)
+        mountConnectPages(
+          app,
+          {
+            connect: deps.connect,
+            principals: deps.roles.principals,
+            trials: deps.roles.trials,
+            trialOnce,
+            home: deps.inbox.home,
+            registeredSecrets: deps.delivery.registeredSecrets,
+            now,
+          },
+          gate,
+        )
     }
   }
 

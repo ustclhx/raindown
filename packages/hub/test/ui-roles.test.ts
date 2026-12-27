@@ -72,11 +72,13 @@ const previewTools = (html: string) =>
   ].map((m) => ({ name: unescapeHtml(m[1] as string), description: unescapeHtml(m[2] as string) }))
 
 describe('接入向导', () => {
-  test('走一遍向导：从角色页进 /ui/roles/new/start，建标识为 new 的角色，之后都在它的详情页完成', async () => {
+  test('走一遍手动填写：打开 /ui/roles/new/start，建标识为 new 的角色，之后都在它的详情页完成', async () => {
     const e = await setup()
     const list = await e.get('/ui/roles')
     expect(list.status).toBe(200)
-    expect(list.html).toContain('href="/ui/roles/new/start"')
+    // 主路是接入 bot；手动填写从接入页进（接入页的链接见 ui-connect.test.ts）。
+    expect(list.html).toContain('href="/ui/connect"')
+    expect(list.html).not.toContain('href="/ui/roles/new/start"')
     expect(currentOf(list.html)).toEqual(['bot 和角色'])
     const wizard = await e.get('/ui/roles/new/start')
     expect(wizard.status).toBe(200)
@@ -288,20 +290,20 @@ describe('接入向导', () => {
     principals.list = broken
     const none = (await e.get('/ui/roles')).html
     expect(none).toContain('角色列表没有读出来。')
-    expect(none).not.toContain('还没有角色')
+    expect(none).not.toContain('还没有接入 bot')
   })
 
-  test('角色目录真的坏了：不是文件夹时写没读出来，不存在时才写还没有角色', async () => {
+  test('角色目录真的坏了：不是文件夹时写没读出来，不存在时才写还没有接入', async () => {
     const e = await setup()
     const dir = dirname(principalPath(e.home, 'bot'))
     rmSync(dir, { recursive: true })
     const missing = (await e.get('/ui/roles')).html
-    expect(missing).toContain('还没有角色')
+    expect(missing).toContain('还没有接入 bot')
     expect(missing).not.toContain('data-roles-unreadable')
     writeFileSync(dir, '不是文件夹')
     const broken = (await e.get('/ui/roles')).html
     expect(broken).toContain('角色列表没有读出来。')
-    expect(broken).not.toContain('还没有角色')
+    expect(broken).not.toContain('还没有接入 bot')
     const api = await e.principals?.list()
     expect(api?.ok).toBe(false)
   })

@@ -10,12 +10,16 @@ import {
   DEFAULT_AGENT_SERVICE,
   type EditRoleRequest,
   hideSecrets,
+  isSecretName,
   isTerminalStatus,
   jsonBytes,
   LOCAL_COMMAND_ARGS_MAX,
   listDeliverables,
   loadDeliverable,
   localDate,
+  MAX_ACTIVE_DEFAULT,
+  MAX_ACTIVE_MAX,
+  MAX_ACTIVE_MIN,
   MISCONFIGURED_TEXT,
   NETWORK_AGENT_TOOLS,
   NETWORK_ENTRY_PATH,
@@ -46,7 +50,9 @@ import {
   trialPrompt,
   UNAVAILABLE_KNOWLEDGE,
   UNRECORDED_CHECK,
+  WAKE_HEADERS_MAX,
   type WakeConfig,
+  type WakeRecentRecord,
   type WakeSecretsStatusData,
   wakeSecretPath,
   wakeSecretRefs,
@@ -54,6 +60,7 @@ import {
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import type { WakeTestResult } from '../app.ts'
+import type { ConnectService } from '../connect/types.ts'
 import { statusOf } from '../ledger/routes.ts'
 import { type LedgerStore, openLedger } from '../ledger/store.ts'
 import { readTaskStage } from '../ledger/task-stage.ts'
@@ -62,6 +69,7 @@ import type { PrincipalService } from '../principals/service.ts'
 import type { TrialContinuation, TrialService } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { BotsSectionModel } from './bot-views.tsx'
+import { clientName, connectHref, pendingItems } from './connect-parts.tsx'
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import {
@@ -80,6 +88,7 @@ import {
   type HeldTask,
   IssuedPage,
   IssuingPage,
+  type LoginRow,
   type PreviewModel,
   READS_EXTERNAL_BOTH_REJECTED,
   RemovedPage,
@@ -96,6 +105,7 @@ import {
   type TrialSummary,
   trialEnded,
   trialHref,
+  WAKE_BODY_SAMPLE,
   type WakeFormValues,
   type WakeModel,
   type WakeSecretState,
@@ -146,6 +156,13 @@ export interface RolePagesDeps {
   wakeSecrets?: (refs: readonly { role: string; path: string }[]) => WakeSecretsStatusData
   /** 角色页下方"bot 的存档"一节（add-bot-archive D10）；不提供时不显示。 */
   botsSection?: () => Promise<BotsSectionModel>
+  /** 登录接入（add-bot-connect）：申请的入口、登录的连接、断开全部；不提供时不显示。 */
+  connect?: ConnectService
+  /**
+   * 把网页上填的密钥存进密钥库的这个位置，并重新加载，回来时就能用（add-bot-connect D15）。
+   * 不提供时只收 secret:// 开头的位置。
+   */
+  saveSecret?: (path: string, value: string) => Promise<Result<unknown>>
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
@@ -159,6 +176,8 @@ type WakeInput = Pick<
   | 'wake_command'
   | 'wake_arg'
   | 'wake_self'
+  | 'wake_headers'
+  | 'wake_body'
   | 'pickup_minutes'
 >
 
@@ -179,18 +198,20 @@ const FIELD_KEYS = [
   'can',
   'claim_minutes',
   'reads_external',
+  'max_active',
 ] as const
 /** 修改表单认得的项：没有 reads_external（建好后不能改，D11）。 */
 const ROLE_FORM_FIELDS = new Set<string>(FIELD_KEYS.filter((k) => k !== 'reads_external'))
-/** 新建表单另认"能读外部内容"。 */
-const ROLE_CREATE_FORM_FIELDS = new Set<string>(FIELD_KEYS)
-/** 角色表单每个选中的项目单占一项：项目上限再留出标识、名字、类别、能力和领取时长。 */
-const ROLE_FORM_PARTS_MAX = PRINCIPAL_WORKSPACES_MAX + 5
+/** 新建表单另认"能读外部内容"；同时几张建好以后再改。 */
+const ROLE_CREATE_FORM_FIELDS = new Set<string>(FIELD_KEYS.filter((k) => k !== 'max_active'))
+/** 角色表单每个选中的项目单占一项：项目上限再留出标识、名字、类别、能力、领取时长和同时几张。 */
+const ROLE_FORM_PARTS_MAX = PRINCIPAL_WORKSPACES_MAX + 6
 const CLAIM_MINUTES_HINT = '领取时长要在 5 分钟到 7 天（10080 分钟）之间，填整数分钟'
+const MAX_ACTIVE_HINT = `同时几张要在 ${MAX_ACTIVE_MIN} 到 ${MAX_ACTIVE_MAX} 之间，填整数`
 
 /**
  * 修改表单里改叫醒方式的部件（D7）：方式、地址、鉴权（选不带或带引用）、引用、程序、等待时长 6 个固定部件，
- * 加 15 个参数。旧页面的表单没有这些项时，叫醒方式保持不变。
+ * 加 15 个参数，再加 8 行请求头（名字和值）和正文样板。旧页面的表单没有这些项时，叫醒方式保持不变。
  */
 const WAKE_FORM_FIELDS = [
   'wake_mode',
@@ -199,12 +220,16 @@ const WAKE_FORM_FIELDS = [
   'wake_auth',
   'wake_command',
   'wake_arg',
+  'wake_header_name',
+  'wake_header_value',
+  'wake_body',
   'pickup_minutes',
 ] as const
 const WAKE_MODES = ['keep', 'self', 'url', 'command', 'minutes'] as const
 type WakeMode = (typeof WAKE_MODES)[number]
-/** 修改表单的项数上限：角色表单再加叫醒的 21 个部件（6 个固定部件加 15 个参数）。 */
-const ROLE_EDIT_FORM_PARTS_MAX = ROLE_FORM_PARTS_MAX + 6 + LOCAL_COMMAND_ARGS_MAX
+/** 修改表单的项数上限：角色表单再加叫醒的部件（7 个固定部件、15 个参数、每行请求头两格）。 */
+const ROLE_EDIT_FORM_PARTS_MAX =
+  ROLE_FORM_PARTS_MAX + 7 + LOCAL_COMMAND_ARGS_MAX + 2 * WAKE_HEADERS_MAX
 const PICKUP_MINUTES_HINT = `等待时长要在 ${PICKUP_MINUTES_MIN} 到 ${PICKUP_MINUTES_MAX} 分钟之间，填整数分钟`
 const emptyWakeForm = (): WakeFormValues => ({
   mode: 'keep',
@@ -213,6 +238,8 @@ const emptyWakeForm = (): WakeFormValues => ({
   auth: '',
   command: '',
   args: [],
+  headers: null,
+  body: null,
   pickup_minutes: '',
 })
 
@@ -244,6 +271,22 @@ const ruleItemText = (path: string): string =>
 const SAMPLE_GOAL =
   '（样例）把上周收到的用户反馈整理成一页摘要，列出最常见的三个问题和建议的处理办法'
 
+/** 通知地址填错、换了位置或缺密钥：不会自己好，要本人去改（对方忙、连不上的不算）。 */
+const isAddressProblem = (result: string) =>
+  result === 'redirect_refused' ||
+  result === 'secret_missing' ||
+  (/^http_[34]\d\d$/.test(result) && result !== 'http_429')
+
+/** 最近一次说明地址有问题的结果；在它之后成功过就没有问题了。 */
+function addressProblem(recent: readonly WakeRecentRecord[]): string | null {
+  for (const r of [...recent].reverse()) {
+    if (r.method !== 'url' || r.result === null) continue
+    if (r.result === 'ok') return null
+    if (isAddressProblem(r.result)) return r.result
+  }
+  return null
+}
+
 type Stored =
   | {
       kind: 'removed'
@@ -254,7 +297,14 @@ type Stored =
     }
   | { kind: 'result'; role: string; result: RoleResult }
 
-export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): void {
+export function mountRolePages(
+  app: Hono,
+  deps: RolePagesDeps,
+  gate: UiGate,
+): {
+  /** 给登录接入的连接重跑试一试：表单提交到角色页的试单入口时带的随机值。 */
+  trialOnce(role: string, credential: string): string
+} {
   // 页面上的动态文字：登记值名单与疑似密钥都换成标记，再交给 JSX 转义（与任务页同一套）。
   const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
   const hideAll = <T,>(value: T): T => redactDeep(value, hide)
@@ -270,7 +320,17 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
   const shownWake = (wake: ShowRoleWake): ShownWake | null => {
     if (wake === null) return null
     if (!('url' in wake)) return hideAll(wake)
+    // 正文里有像密钥的内容会被遮住：遮过的不能放进输入框，存回去就坏了。
+    const body = wake.body === undefined ? null : hide(wake.body)
     return {
+      headers: Object.entries(wake.headers ?? {}).map(([name, value]) => ({
+        name: hide(name),
+        ...(wakeSecretPath(value) === null
+          ? { value: hide(value) }
+          : { place: shownSecretRef(value) }),
+      })),
+      body,
+      body_masked: body !== null && body !== wake.body,
       ...(wakeSecretPath(wake.url) === null
         ? { host: URL.canParse(wake.url) ? hide(new URL(wake.url).hostname) : '' }
         : { place: shownSecretRef(wake.url) }),
@@ -325,9 +385,19 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
   type TrialOnce = {
     role: string
     seen: string | null
+    /** 登录接入的连接：这一轮只给它做（D17）；手填的为 null。 */
+    credential: string | null
     started: ReturnType<TrialService['start']> | null
   }
   const trialOnces = new Map<string, TrialOnce>()
+  /** 接入页隔几秒重新打开一次：没用过、情况也没变的沿用原来那个。 */
+  const trialOnce = (role: string, credential: string): string => {
+    const seen = deps.ledger.roleLatestTrialRun(role)
+    for (const [value, o] of trialOnces)
+      if (o.role === role && o.credential === credential && o.seen === seen && o.started === null)
+        return value
+    return issueOnce(trialOnces, { role, seen, credential, started: null })
+  }
 
   // ---------- 公共部分 ----------
 
@@ -428,6 +498,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     can: form.get('can') ?? [],
     claim_minutes: (formValue(form, 'claim_minutes') ?? '').trim(),
     reads_external: formValue(form, 'reads_external') === 'yes',
+    max_active: (formValue(form, 'max_active') ?? '').trim(),
   })
 
   /** 表单里的领取时长：空的不填（新建时缺省 120），整数分钟才交给服务；其余在页面上直接提示。 */
@@ -459,7 +530,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
             ? CLAIM_MINUTES_HINT
             : key === 'kind'
               ? KIND_CHOICE_HINT
-              : message,
+              : key === 'max_active'
+                ? MAX_ACTIVE_HINT
+                : message,
         )
       }
     }
@@ -503,7 +576,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
             const shown = kindDisplay(r)
             const problems = r.problems.map((p) => projects.inText(p.message))
             if (shown.mismatch) problems.push(KIND_MISMATCH_LIST_TEXT)
+            const full = await deps.principals.show(r.id)
             return {
+              address_problem: full.ok ? addressProblem(full.data.recent_wakes) : null,
               id: r.id,
               name: r.role?.name ?? null,
               workspaces: r.role?.workspaces ?? [],
@@ -522,7 +597,21 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const bots = (await deps.botsSection?.()) ?? null
     return gate.page(
       c,
-      <RolesPage roles={hideAll(roles)} projects={projects} bots={bots} now={deps.now()} />,
+      <RolesPage
+        roles={hideAll(roles)}
+        pending={
+          deps.connect
+            ? pendingItems(
+                deps.connect.pending(),
+                new Map(roles?.map((r) => [r.id, hide(r.name ?? r.id)])),
+                hide,
+              )
+            : []
+        }
+        projects={projects}
+        bots={bots}
+        now={deps.now()}
+      />,
     )
   })
 
@@ -536,6 +625,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     can: [],
     claim_minutes: '120',
     reads_external: false,
+    max_active: '',
   })
 
   const wizard = async (
@@ -917,6 +1007,31 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     }
   }
 
+  /** 登录接入的几个连接，各看各的试一试结果（D17）。 */
+  const loginRows = async (id: string): Promise<LoginRow[]> => {
+    if (!deps.connect) return []
+    return Promise.all(
+      deps.connect.logins(id).map(async (l) => {
+        const shown = l.trial_run_id ? await deps.trials.show(id, l.trial_run_id) : null
+        return {
+          credential_id: l.credential_id,
+          client: clientName(l.client_name, hide),
+          href: connectHref(l.code),
+          connected_at: l.connected_at,
+          last_used_at: l.last_used_at,
+          ended: l.ended,
+          trial: !shown?.ok
+            ? null
+            : shown.data.passed
+              ? ('passed' as const)
+              : trialEnded(shown.data)
+                ? ('not_passed' as const)
+                : ('running' as const),
+        }
+      }),
+    )
+  }
+
   const detail = async (
     c: Context,
     id: string,
@@ -953,6 +1068,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       can: role?.can ?? [],
       claim_minutes: role ? String(role.claim_minutes) : '',
       reads_external: role?.reads_external ?? false,
+      max_active: String(role?.max_active ?? MAX_ACTIVE_DEFAULT),
     }
     // 类别锁定时，表单显示的就是实际会保存的那一个（提交端也按它补）。
     const values: RoleFormValues = lockedKind === null ? typed : { ...typed, kind: lockedKind }
@@ -963,7 +1079,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         '文件里的类别与已锁定的类别不一致，凭据暂时不能用。保存会恢复为下方选中的类别。',
       )
     }
-    const active = credentials.filter((cr) => cr.revoked_at === null)
+    // 登录接入的用不着配置，另列在"连接"里。
+    const byLogin = new Set(deps.connect?.logins(id).map((l) => l.credential_id))
+    const active = credentials.filter((cr) => cr.revoked_at === null && !byLogin.has(cr.id))
     // 角色文件有问题时向导走不下去：出整张角色页，那里写着怎么改。
     const step = problems.length > 0 ? null : stepOf(c)
     const guide = trial
@@ -976,6 +1094,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         ? {
             current: shownWake(currentWake),
             recent: hideAll(recent_wakes),
+            address_problem: addressProblem(recent_wakes),
+            saves_secrets: deps.saveSecret !== undefined,
             secrets,
             secretsOk:
               secrets.length === 0 && !!deps.wakeSecrets && wakeSecretRefs(currentWake).length > 0,
@@ -1023,6 +1143,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       }),
       // 配置与试单提示词是要原样复制的文字：不整段遮蔽，生成前已逐项检查过输入。
       config: configModel(c, role, active),
+      connect: deps.connect ? { logins: await loginRows(id) } : null,
       wake,
       trial: { latest: hideAll(trial), unreadable: latest !== null && !latest.ok, ...guide },
       issueNote: hide(extra.note ?? ''),
@@ -1030,7 +1151,12 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       error: extra.error ?? null,
       editProblems: extra.problems ?? new Map(),
       once: issueOnce(onces, { role: id, state: 'fresh' }),
-      trialOnce: issueOnce(trialOnces, { role: id, seen: latestRun, started: null }),
+      trialOnce: issueOnce(trialOnces, {
+        role: id,
+        seen: latestRun,
+        credential: null,
+        started: null,
+      }),
       now: deps.now(),
     }
     return gate.page(c, <RoleDetailPage model={model} />, status)
@@ -1057,6 +1183,13 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
 
   // ---------- 修改 ----------
 
+  /** 请求头每行两格，名字和值按次序对上；旧页面没有这几格时为 null。 */
+  const headerRows = (form: FormValues): WakeFormValues['headers'] => {
+    const names = form.get('wake_header_name')
+    const values = form.get('wake_header_value') ?? []
+    return names?.map((name, i) => ({ name: name.trim(), value: (values[i] ?? '').trim() })) ?? null
+  }
+
   /** 表单里改叫醒方式的部分：选了哪种方式、各输入框原样的内容（只用于失败时回填）。 */
   const wakeFormOf = (form: FormValues): WakeFormValues | null => {
     const mode = formValue(form, 'wake_mode') ?? 'keep'
@@ -1068,6 +1201,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       auth: formValue(form, 'wake_auth') ?? '',
       command: formValue(form, 'wake_command') ?? '',
       args: form.get('wake_arg') ?? [],
+      headers: headerRows(form),
+      body: formValue(form, 'wake_body') ?? null,
       pickup_minutes: (formValue(form, 'pickup_minutes') ?? '').trim(),
     }
   }
@@ -1075,12 +1210,17 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
   /**
    * 按所选方式取出要交给编辑函数的叫醒选项（D7）：只带所选方式明确填写的内容，没选（旧页面没有这些项）
    * 或选"保持不变"时一项都不带，叫醒方式保持原值。组装与规则都在 `applyWakeEdit`，这里只把表单换成选项；
-   * 必填的输入框空着时直接在页面上提示。
+   * 必填的输入框空着时直接在页面上提示。填的是密钥本身的，换成一个新位置，由调用处先存好再保存角色
+   * （add-bot-connect D15）。
    */
   const wakeInputOf = (
+    id: string,
     w: WakeFormValues,
     now: WakeConfig | undefined,
-  ): { ok: true; input: WakeInput } | { ok: false; problem: string } => {
+  ):
+    | { ok: true; input: WakeInput; secrets: { path: string; value: string }[]; dropped: string[] }
+    | { ok: false; problem: string } => {
+    const plain = (input: WakeInput) => ({ ok: true as const, input, secrets: [], dropped: [] })
     const mode = w.mode as WakeMode
     const minutesText = w.pickup_minutes
     const minutes =
@@ -1091,25 +1231,78 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const pickup = minutes === undefined || minutes === null ? {} : { pickup_minutes: minutes }
     switch (mode) {
       case 'keep':
-        return { ok: true, input: {} }
+        return plain({})
       case 'self':
-        return { ok: true, input: { wake_self: true } }
+        return plain({ wake_self: true })
       case 'url': {
         const typed = w.url.trim()
         // 页面不带出原来的地址：留空就是不变，密钥也没选时一起不变。
         const kept = typed === '' && now && 'url' in now ? now : null
         if (typed === '' && kept === null) return { ok: false, problem: '请填要调用的地址。' }
+        const secrets: { path: string; value: string }[] = []
+        /** 填的是密钥本身就存到一个新位置；已经是位置的、没填的原样交给编辑函数。 */
+        const stored = (value: string): string => {
+          if (!deps.saveSecret || value === '' || /^secret:/i.test(value)) return value
+          const path = `bots/${id}/wake-${randomBytes(4).toString('hex')}`
+          secrets.push({ path, value })
+          return `secret://${path}`
+        }
         const auth =
           w.auth_kind === 'none'
             ? { wake_no_auth: true }
             : w.auth_kind === 'secret'
-              ? { wake_auth: w.auth.trim() }
+              ? { wake_auth: stored(w.auth.trim()) }
               : kept === null
                 ? {}
-                : kept.authorization === undefined
-                  ? { wake_no_auth: true }
-                  : { wake_auth: kept.authorization }
-        return { ok: true, input: { wake_url: kept?.url ?? typed, ...auth, ...pickup } }
+                : kept.authorization !== undefined
+                  ? { wake_auth: kept.authorization }
+                  : wakeSecretPath(kept.url) === null
+                    ? { wake_no_auth: true }
+                    : {}
+        const headers: [string, string][] = []
+        const dropped: string[] = []
+        for (const [i, row] of (w.headers ?? []).entries()) {
+          if (row.name === '' && row.value === '') continue
+          const nth = `第 ${i + 1} 个请求头`
+          if (row.name === '') return { ok: false, problem: `${nth}没有写名字。` }
+          if (headers.some(([name]) => name === row.name))
+            return { ok: false, problem: `${nth}和前面的重名。` }
+          if (row.value !== '') {
+            headers.push([row.name, isSecretName(row.name) ? stored(row.value) : row.value])
+            continue
+          }
+          const old = now && 'url' in now ? now.headers?.[row.name] : undefined
+          if (old === undefined) return { ok: false, problem: `${nth}没有填值。` }
+          // 换了地址，旧的值不带过去，免得把密钥发给新地址。
+          if (kept) headers.push([row.name, old])
+          else dropped.push(row.name)
+        }
+        const oldBody = now && 'url' in now ? now.body : undefined
+        const masked = oldBody !== undefined && hide(oldBody) !== oldBody
+        const body =
+          w.body === null || (w.body.trim() === '' && (!kept || masked))
+            ? kept?.body
+            : w.body.trim() === ''
+              ? ''
+              : w.body
+        return {
+          ok: true,
+          secrets,
+          dropped,
+          input: {
+            wake_url: kept?.url ?? typed,
+            ...auth,
+            ...(w.headers === null
+              ? kept?.headers
+                ? { wake_headers: kept.headers }
+                : {}
+              : headers.length > 0 || kept
+                ? { wake_headers: Object.fromEntries(headers) }
+                : {}),
+            ...(body === undefined ? {} : { wake_body: body }),
+            ...pickup,
+          },
+        }
       }
       case 'command': {
         if (w.command.trim() === '') {
@@ -1117,24 +1310,23 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
         }
         // 参数原样交给编辑函数（不去空白）；没填的格子不算参数。
         const args = w.args.filter((a) => a !== '')
-        return {
-          ok: true,
-          input: {
-            wake_command: w.command.trim(),
-            ...(args.length > 0 ? { wake_arg: [...args] } : {}),
-            ...pickup,
-          },
-        }
+        return plain({
+          wake_command: w.command.trim(),
+          ...(args.length > 0 ? { wake_arg: [...args] } : {}),
+          ...pickup,
+        })
       }
       case 'minutes':
         return minutes === undefined
           ? { ok: false, problem: '请填写等待时长（分钟）。' }
-          : { ok: true, input: { pickup_minutes: minutes as number } }
+          : plain({ pickup_minutes: minutes as number })
     }
   }
 
   /** 服务按字段报的叫醒问题，换成表单上的叫法放在叫醒表单旁。 */
-  const wakeProblemsOf = (error: Failure, mode: string): string[] => {
+  const wakeProblemsOf = (error: Failure, { mode, headers }: WakeFormValues): string[] => {
+    // 说明里的第几个只数填了的，换成页面上的第几行。
+    const rows = (headers ?? []).flatMap((r, i) => (r.name === '' ? [] : [i + 1]))
     if (error.code === 'invalid_arguments' && mode === 'url') return [WAKE_USAGE_TEXT]
     if (error.code === 'wake_not_configured') {
       return [
@@ -1150,7 +1342,10 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       if (typeof path !== 'string' || typeof message !== 'string') continue
       const parts = path.split('.')
       if (parts[0] !== 'wake') continue
-      const text = wakeWords(message)
+      const text = wakeWords(message).replace(
+        /第 (\d+) 个请求头/g,
+        (_, n: string) => `第 ${rows[Number(n) - 1] ?? n} 个请求头`,
+      )
       if (parts[1] === 'pickup_minutes') out.push(PICKUP_MINUTES_HINT)
       else if (parts[1] === 'url') out.push(`地址：${text}`)
       else if (parts[1] === 'authorization') out.push(`密钥：${text}`)
@@ -1178,8 +1373,22 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       auth: ref(w.auth),
       command: '',
       args: [],
+      // 名字也可能是填错位置的密钥：重新显示时按已保存的来。
+      headers: null,
+      body: null,
     }
   }
+
+  /** 试完一次的结果；与接口同一句排查提示，网页上把"中枢"写成 Raindown。 */
+  const testedOf = (
+    o: Extract<WakeTestResult, { method: unknown }>,
+  ): Extract<RoleResult, { kind: 'wake_test' }> => ({
+    kind: 'wake_test',
+    method: o.method,
+    result: o.result,
+    duration_ms: o.duration_ms,
+    hint: webWording(wakeTestHint(o.method, o.result, o)),
+  })
 
   write(
     '/roles/:id',
@@ -1217,6 +1426,16 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
           wakeForm: safeWakeForm(wakeForm),
         })
       }
+      // 旧页面没有这一项：不带就不改。和现在一样的也不写进文件。
+      const active = /^\d{1,3}$/.test(values.max_active) ? Number(values.max_active) : null
+      if (form.has('max_active') && active === null) {
+        return detail(c, id, 422, {
+          error: { code: 'invalid_role', message: '有一项没填对，还没有保存。', problems: [] },
+          values,
+          problems: new Map([['max_active', [MAX_ACTIVE_HINT]]]),
+        })
+      }
+      const nowActive = current.state === 'ok' ? current.principal.max_active : undefined
       // 填过的普通地址不写回页面。留空又表示不变，不说清就会以为改成了，其实还是原来的。
       const oldWake = current.state === 'ok' ? current.principal.wake : undefined
       const lostUrl =
@@ -1225,9 +1444,21 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
               `刚才填的地址不会显示在页面上，请重新填一遍。${oldWake && 'url' in oldWake ? '留空的话，还是原来的地址。' : ''}`,
             ]
           : []
-      const wake = wakeInputOf(wakeForm, oldWake)
-      if (!wake.ok) {
-        return detail(c, id, 422, {
+      const storedHeaders = oldWake && 'url' in oldWake ? Object.keys(oldWake.headers ?? {}) : []
+      const storedBody = oldWake && 'url' in oldWake ? (oldWake.body ?? '') : ''
+      if (
+        wakeForm.mode === 'url' &&
+        ((wakeForm.auth.trim() !== '' && safeWakeForm(wakeForm).auth === '') ||
+          wakeForm.headers?.some(
+            (h) => h.value !== '' || (h.name !== '' && !storedHeaders.includes(h.name)),
+          ) ||
+          (wakeForm.body !== null &&
+            wakeForm.body !== storedBody &&
+            wakeForm.body !== WAKE_BODY_SAMPLE))
+      )
+        lostUrl.push('刚才填的密钥、请求头和正文也不会显示在页面上，请重新填一遍。')
+      const wakeRejected = (problem: string) =>
+        detail(c, id, 422, {
           error: {
             code: 'invalid_role',
             message: '叫醒方式有一项没填对，还没有保存。',
@@ -1235,8 +1466,19 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
           },
           ...(wakeOnly ? {} : { values }),
           wakeForm: safeWakeForm(wakeForm),
-          wakeProblems: [wake.problem, ...lostUrl],
+          wakeProblems: [problem, ...lostUrl],
         })
+      const wake = wakeInputOf(id, wakeForm, oldWake)
+      if (!wake.ok) return wakeRejected(wake.problem)
+      // 先存新值、重新加载，再保存角色：没保存成时用的还是旧位置旧值（D15）。
+      for (const { path, value } of wake.secrets) {
+        const saved = await deps.saveSecret?.(path, value)
+        if (saved && !saved.ok)
+          return wakeRejected(
+            saved.error.code === 'secrets_not_initialized'
+              ? '密钥没有存下来：密钥库还没有建立。请在终端运行 raindown secrets init，再回来保存。'
+              : '密钥没有存下来，原来的设置没有变。请在终端运行 raindown doctor 查看原因，再回来保存。',
+          )
       }
       // 与命令行、接口同一个修改入口：叫醒选项由服务里的 applyWakeEdit 组装（D7）。
       const r = await deps.principals.edit(id, {
@@ -1248,12 +1490,15 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
               workspaces: values.workspaces,
               can: values.can,
               claim_minutes: minutes.value,
+              ...(active === null || active === (nowActive ?? MAX_ACTIVE_DEFAULT)
+                ? {}
+                : { max_active: active }),
             }),
         ...wake.input,
       })
       if (!r.ok) {
         if (r.error.code === 'role_not_found') return roleNotFound(c)
-        const wakeProblems = wakeProblemsOf(r.error, wakeForm.mode)
+        const wakeProblems = wakeProblemsOf(r.error, wakeForm)
         return detail(c, id, 422, {
           error:
             wakeProblems.length > 0 && r.error.code !== 'invalid_role'
@@ -1266,10 +1511,26 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       }
       await deps.settle?.()
       const wakeChanged = wakeForm.mode !== 'keep'
+      // 改了通知地址就马上发一次测试通知（add-bot-connect"接好之后"）；向导里有单独的按钮。
+      const outcome =
+        wakeForm.mode === 'url' && step === null && deps.wakeTest ? await deps.wakeTest(id) : null
+      const cleared = {
+        headers: r.data.wake_cleared?.headers ?? wake.dropped,
+        body: r.data.wake_cleared?.body ?? false,
+      }
       const ticket = keep({
         kind: 'result',
         role: id,
-        result: { kind: 'edited', affected: r.data.affected, wakeChanged },
+        result: {
+          kind: 'edited',
+          affected: r.data.affected,
+          wakeChanged,
+          tested: outcome?.status === 'done' ? testedOf(outcome) : null,
+          cleared:
+            wakeForm.mode === 'url' && (cleared.headers.length > 0 || cleared.body)
+              ? cleared
+              : null,
+        },
       })
       // 向导第 1 步改完接着看预览，第 4 步保存完接着跑试单；其余留在原来那一步。
       const next = step === 1 ? 2 : step === 4 && wakeOnly ? 5 : step
@@ -1332,14 +1593,7 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     const ticket = keep({
       kind: 'result',
       role: id,
-      result: {
-        kind: 'wake_test',
-        method: outcome.method,
-        result: outcome.result,
-        duration_ms: outcome.duration_ms,
-        // 与接口同一句排查提示；网页上把"中枢"写成 Raindown。
-        hint: webWording(wakeTestHint(outcome.method, outcome.result, outcome)),
-      },
+      result: testedOf(outcome),
     })
     return c.redirect(backTo(id, ticket, stepOf(c), '#wake'), 303)
   })
@@ -1536,6 +1790,31 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
     return c.redirect(backTo(id, ticket, stepOf(c)), 303)
   })
 
+  // ---------- 断开全部连接 ----------
+
+  const { connect } = deps
+  if (connect)
+    write('/roles/:id/disconnect', async (c) => {
+      const id = c.req.param('id') ?? ''
+      const r = await connect.disconnectAll(id)
+      if (!r.ok) {
+        if (r.error.code === 'role_not_found') return roleNotFound(c)
+        return detail(c, id, statusOf(r.error.code, r.error.kind), { error: pageError(r.error) })
+      }
+      await deps.settle?.()
+      const ticket = keep({
+        kind: 'result',
+        role: id,
+        result: {
+          kind: 'disconnected',
+          count: r.data.revoked.length,
+          files: r.data.files_not_removed,
+          affected: r.data.affected,
+        },
+      })
+      return c.redirect(backTo(id, ticket, null), 303)
+    })
+
   // ---------- 试单 ----------
 
   write('/roles/:id/trials', async (c, form) => {
@@ -1562,7 +1841,8 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       }
     }
     // 上面等过，另一次提交可能已经开始了：这里再看一眼，中间不再等。
-    once.started ??= deps.trials.start(id)
+    once.started ??=
+      once.credential === null ? deps.trials.start(id) : deps.trials.start(id, once.credential)
     const r = await once.started
     if (!r.ok) {
       // 没开成：这张表单还能再交。
@@ -1571,6 +1851,9 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       return detail(c, id, statusOf(r.error.code, r.error.kind), { error: pageError(r.error) })
     }
     await deps.settle?.()
+    // 登录接入的回到它自己的接入页，那里看四步的结果。
+    const login = deps.connect?.logins(id).find((l) => l.credential_id === once.credential)
+    if (login) return c.redirect(connectHref(login.code), 303)
     // 提示词按主任务编号现生成（与服务返回的同一个模板），不用另存。
     return c.redirect(trialHref(id, r.data.run_id, stepOf(c)), 303)
   })
@@ -1608,4 +1891,6 @@ export function mountRolePages(app: Hono, deps: RolePagesDeps, gate: UiGate): vo
       />,
     )
   })
+
+  return { trialOnce }
 }

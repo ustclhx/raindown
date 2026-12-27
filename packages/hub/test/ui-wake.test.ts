@@ -192,7 +192,7 @@ async function hubWithReceiver(
 }
 
 describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "选网络入口和叫醒方式"）', () => {
-  test('选网络入口拿 Codex 配置，再登记调用地址、不带鉴权、等 5 分钟；试一次叫醒接收端恰好收到一次', async () => {
+  test('选网络入口拿 Codex 配置，再登记调用地址、不带鉴权、等 5 分钟；保存时和点“试一次叫醒”各收到一次', async () => {
     const { rx, h, web } = await hubWithReceiver({}, () => undefined)
     const port = new URL(h.hub.url).port
     const networkUrl = `http://127.0.0.1:${port}/v1/mcp`
@@ -269,7 +269,8 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
 
     const tried = await web.post('/ui/roles/aa/wake-test')
     checks({ 试完回到叫醒一节: tried.status === 303 && !!tried.location?.endsWith('#wake') })
-    expect(rx.count('aa')).toBe(1)
+    // 不在向导里保存通知地址时已经自动试过一次（add-bot-connect"接好之后"），这是第二次。
+    expect(rx.count('aa')).toBe(2)
     const result = await web.get(tried.location ?? '')
     const notice = /<div role="status" data-wake-test="ok"[\s\S]*?(?=<div data-wake-current)/.exec(
       result.html,
@@ -282,7 +283,7 @@ describe('向导第 3、4 步：网络入口与叫醒方式（role-onboarding "�
       说明要跑试单才算: !!notice?.includes('要确认它真的会来，请跑一次试单'),
       最近记录里有这次试一次叫醒: section(result.html, 'wake').includes('data-trigger="test"'),
     })
-    expect(rx.count('aa')).toBe(1)
+    expect(rx.count('aa')).toBe(2)
   })
 })
 
@@ -383,7 +384,10 @@ describe('旧网页提交（role-wake "旧网页提交"）', () => {
       'wake_arg',
       'wake_auth',
       'wake_auth_kind',
+      'wake_body',
       'wake_command',
+      'wake_header_name',
+      'wake_header_value',
       'wake_mode',
       'wake_url',
     ])

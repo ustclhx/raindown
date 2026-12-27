@@ -6,6 +6,13 @@ import { sourceNamesOf } from '../src/outcomes/present.ts'
 import { createOutcomePreview } from '../src/outcomes/preview.ts'
 import { workspaceCreator } from '../src/workspaces/index.ts'
 import { BOT, BOT_PAGES, demoBots } from './bot-pages.ts'
+import {
+  CONNECT_BARE_PAGES,
+  CONNECT_DONE_PAGES,
+  CONNECT_PAGES,
+  CONNECT_ROLES,
+  demoConnect,
+} from './connect-pages.ts'
 import { QUESTION_OPTIONS } from './delivery-fixtures.ts'
 import { ev, judged, rights } from './kb-auto-fixtures.ts'
 import {
@@ -277,15 +284,18 @@ export async function pageWorld(port?: number) {
     roles: true,
     clock,
     suggestionDeps: { now: () => new Date(clock.peek()) },
-    extraRoles: { ...KB_ROLES, ...INBOX_ROLES },
+    extraRoles: { ...KB_ROLES, ...INBOX_ROLES, ...CONNECT_ROLES },
   })
   const bots = demoBots()
+  // 申请和地址的有效时间从演示环境最后停在的那一刻算起。
+  const connect = demoConnect(at(22, 10))
   const u: UiEnv = await uiEnv({
     base: o,
     ...(port === undefined ? {} : { port }),
     ui: (e) => ({
       now: () => o.now(),
       bots: bots.service,
+      connect: connect.service,
       progress: {
         view: async ({ task } = {}) => (task === undefined ? PROGRESS : { ...PROGRESS, items: [] }),
       },
@@ -498,11 +508,13 @@ export async function pageWorld(port?: number) {
   await o.create({ goal: '整理一周的反馈', assignee: 'bot' })
   const trial = await startTrial(u, 'bot')
   if (trial.status !== 303 || !trial.location) throw new Error('演示环境没有开出试单')
+  await connect.ready(u)
   await o.reactor?.idle()
 
   return {
     o,
     u,
+    connect,
     noReport,
     homeTrial: evolving.trial,
     homeReady: evolving.ready,
@@ -692,6 +704,9 @@ export const PAGES: UiPage[] = [
     ['roles', 'GET /ui/roles', page('/ui/roles')],
     ['role-new', 'GET /ui/roles/new/start', page('/ui/roles/new/start')],
     ['role', 'GET /ui/roles/:id', page('/ui/roles/bot')],
+    ['role-connected', 'GET /ui/roles/:id', page('/ui/roles/demo-bot')],
+    ['role-notify', 'GET /ui/roles/:id', page('/ui/roles/ee#wake')],
+    ['role-ended', 'GET /ui/roles/:id', page('/ui/roles/cc')],
     ...[1, 2, 3, 4, 5].map((n): [string, string, UiPage['open']] => [
       `role-step-${n}`,
       'GET /ui/roles/:id',
@@ -708,6 +723,16 @@ export const PAGES: UiPage[] = [
       posted('/ui/roles/helper', '/ui/roles/helper?step=4', () => ({
         wake_mode: 'url',
         wake_url: 'http://example.test/hook',
+      })),
+    ],
+    [
+      'role-notify-rejected',
+      'POST /ui/roles/:id',
+      posted('/ui/roles/ee', '/ui/roles/ee?step=4', () => ({
+        wake_mode: 'url',
+        wake_url: '',
+        wake_header_name: 'X-New',
+        wake_header_value: '',
       })),
     ],
     ['role-trial', 'GET /ui/roles/:id/trials/:run', page((i) => i.trial)],
@@ -744,6 +769,7 @@ export const PAGES: UiPage[] = [
       rejected('/ui/bots/nope/accept-empty'),
     ],
   ]),
+  ...pages('bot 和角色', [...CONNECT_PAGES, ...CONNECT_DONE_PAGES]),
   ...pages('知识', [
     ['knowledge', 'GET /ui/knowledge', page('/ui/knowledge')],
     ['knowledge-auto', 'GET /ui/knowledge', page('/ui/knowledge#auto')],
@@ -912,5 +938,5 @@ export const PAGES: UiPage[] = [
     ],
   ]),
   ...pages('看板', INBOX_PAGES),
-  ...pages(null, LOGIN_PAGES),
+  ...pages(null, [...LOGIN_PAGES, ...CONNECT_BARE_PAGES]),
 ]

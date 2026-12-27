@@ -224,7 +224,7 @@ raindown kb validate
   per_day: 1
 ```
 
-网页和命令行建角色二选一。如果在网页上建，**bot 和角色**页点"新建角色"，能力里勾"提知识修改"（想让它写外部调研就勾"写外部调研"：这一项只有能读外部内容的角色才能开，而"能读外部内容"建好后不能改；不能读外部内容时页面把它灰掉并写明原因）。自动化规则网页上只能看、不能改，要用命令行的规则文件。网页已建好同名角色时，用 `raindown role edit librarian --automation-file librarian-rules.yaml` 加规则，不用再建。命令行从头建法：
+网页和命令行建角色二选一。如果在网页上建，**bot 和角色**页点"接入 bot"，再点"查看填写内容"，能力里勾"提知识修改"（想让它写外部调研就勾"写外部调研"：这一项只有能读外部内容的角色才能开，而"能读外部内容"建好后不能改；不能读外部内容时页面把它灰掉并写明原因）。自动化规则网页上只能看、不能改，要用命令行的规则文件。网页已建好同名角色时，用 `raindown role edit librarian --automation-file librarian-rules.yaml` 加规则，不用再建。命令行从头建法：
 
 ```sh
 raindown role add librarian --name 知识整理员 --kind automated --workspace ws/demo --workspace ws/global --can kb_propose --automation-file librarian-rules.yaml

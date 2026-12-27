@@ -48,6 +48,9 @@ export const MULTI_VALUE_FIELDS: ReadonlySet<string> = new Set([
   'workspaces',
   'can',
   'wake_arg',
+  // 通知的请求头：每行一个名字、一个值，按次序对上（add-bot-connect）。
+  'wake_header_name',
+  'wake_header_value',
   'writers',
   // 知识页的规范表单（适用的交付约定）与新建任务页的技能（add-reviewed-knowledge 8B）。
   'deliverables',
