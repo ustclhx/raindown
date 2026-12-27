@@ -335,9 +335,9 @@ const RoleFields: FC<{
   withId: boolean
   /** 已经签发过凭据或用凭据做过任务：类别不能再改。 */
   kindLocked?: boolean
-  /** 别的角色填过的模型。 */
-  models?: readonly string[]
-}> = ({ values, projects, problems, withId, kindLocked = false, models = [] }) => {
+  /** 别的角色填过的模型；工作流没接上时没有，也不出“用的模型”这一项。 */
+  models?: readonly string[] | null
+}> = ({ values, projects, problems, withId, kindLocked = false, models = null }) => {
   const problem = (field: string) => errorOf(problems.get(field))
   const general = problem('')
   return (
@@ -430,7 +430,7 @@ const RoleFields: FC<{
           </Field>
         </div>
       )}
-      {withId ? null : (
+      {models === null ? null : (
         <div data-field="model">
           <Field
             id="r-model"
@@ -906,8 +906,8 @@ export interface RoleDetailModel {
   /** 手里没结束的任务，按状态排好。 */
   held: HeldTask[]
   projects: ProjectNames
-  /** 别的角色填过的模型。 */
-  models: string[]
+  /** 别的角色填过的模型；工作流没接上时为 null。 */
+  models: string[] | null
   error: PageError | null
   editProblems: FieldProblems
   credentials: RoleCredentialView[]

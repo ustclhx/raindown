@@ -371,7 +371,7 @@ test('看板和任务页都能到那次运行，写明是哪个工作流的哪�
   }
 })
 
-test('没接上工作流的中枢：地址不存在，看板、项目页、任务页没有任何入口', async () => {
+test('没接上工作流的中枢：地址不存在，看板、项目页、任务页、角色页没有任何入口', async () => {
   const { u } = await setup({ open: false, projects: true })
   const { deliverable, workspace } = await u.create()
   if (deliverable === null) throw new Error('没有约定')
@@ -380,6 +380,7 @@ test('没接上工作流的中枢：地址不存在，看板、项目页、任�
     expect([url, (await u.get(url)).status]).toEqual([url, 404])
   for (const url of ['/ui/board', APP, `/ui/tasks/${id}`])
     expect([url, /\/flows|\/ui\/runs\//.test((await u.get(url)).html)]).toEqual([url, false])
+  expect((await u.get('/ui/roles/bot')).html).not.toContain('name="model"')
 })
 
 test('没登录、别的网站来的：看不到，也改不了', async () => {

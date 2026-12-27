@@ -661,6 +661,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
           ...deps.roles,
           ...(deps.connect ? { connect: deps.connect } : {}),
           ...(bots ? { botsSection: bots.section } : {}),
+          ...(deps.flows ? { flows: true } : {}),
           home: deps.inbox.home,
           registeredSecrets: deps.delivery.registeredSecrets,
           ...(deps.settle ? { settle: deps.settle } : {}),

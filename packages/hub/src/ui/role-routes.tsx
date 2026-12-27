@@ -160,6 +160,8 @@ export interface RolePagesDeps {
   wakeSecrets?: (refs: readonly { role: string; path: string }[]) => WakeSecretsStatusData
   /** 角色页下方"bot 的存档"一节（add-bot-archive D10）；不提供时不显示。 */
   botsSection?: () => Promise<BotsSectionModel>
+  /** 工作流接上了：角色页多“用的模型”一项（add-flows D12），它只给工作流用。 */
+  flows?: boolean
   /** 登录接入（add-bot-connect）：申请的入口、登录的连接、断开全部；不提供时不显示。 */
   connect?: ConnectService
   /** 密钥库的注入点（测试用）：网页上填的地址和密钥由 `withWakeSecrets` 存进去（add-bot-connect D15）。 */
@@ -1107,14 +1109,19 @@ export function mountRolePages(
           }
         : null
     // 别的角色填过的模型：照着写一样的，工作流才认得出是不是同一个。
-    const others = await deps.principals.list()
-    const models = others.ok
-      ? [
-          ...new Set(
-            others.data.roles.flatMap((r) => (r.id !== id && r.role?.model ? [r.role.model] : [])),
-          ),
-        ].sort()
-      : []
+    const others = deps.flows ? await deps.principals.list() : null
+    const models =
+      others === null
+        ? null
+        : others.ok
+          ? [
+              ...new Set(
+                others.data.roles.flatMap((r) =>
+                  r.id !== id && r.role?.model ? [r.role.model] : [],
+                ),
+              ),
+            ].sort()
+          : []
     const model: RoleDetailModel = {
       ...hideAll({
         id,
