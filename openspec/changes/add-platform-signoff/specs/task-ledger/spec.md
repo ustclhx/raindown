@@ -7,7 +7,7 @@
 
 #### Scenario: 等验收时报失败
 - **WHEN** 交付任务处于 `verifying`，写入 `task.failed`
-- **THEN** 写入被拒绝，任务保持 `verifying`；托管任务在 `verifying` 写入 `task.failed` 照常成功
+- **THEN** 写入被拒绝，任务保持 `verifying`
 
 #### Scenario: 到期的任务不能被回答解除
 - **WHEN** 交付任务因领取到期处于 `blocked`，分别写入 `task.unblocked`、独立的 `task.replied` 和带回答的 `task.unblocked`

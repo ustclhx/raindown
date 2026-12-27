@@ -55,7 +55,6 @@
 - **WHEN** reviewer 请求写入任意层级的隐藏文件、CLAUDE.md 等代理指令文件或指向这些路径的符号链接
 - **THEN** 即使角色将 writable_paths 放宽为 **，也直接拒绝；默认模板另拒绝 docs/conf.py 等可执行配置
 
-指令文件清单仅是尽力而为的防护，不能阻止代理经 @引用 间接读取普通文档。敏感仓库可将白名单收窄到 docs/** 范围，移除全仓库 Markdown 规则，仍保留文档扩展名限制。
 
 #### Scenario: Unicode 折叠与中文文档
 - **WHEN** reviewer 请求写入 AGENTſ.md、copilot-instructionſ.md 或全角指令文件名、隐藏路径名
