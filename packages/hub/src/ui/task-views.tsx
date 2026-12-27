@@ -9,8 +9,6 @@ import {
   type ReportQuestion,
   resumedText,
   type SubmissionView,
-  TASK_STAGE_LABELS,
-  type TaskAttempt,
   type TaskDeliveryDetail,
   type TaskStage,
   type TaskView,
@@ -52,16 +50,9 @@ import {
 } from './task-actions-view.tsx'
 import { TaskOutcomes, TaskProgressSection, TaskSuggestions } from './task-links-view.tsx'
 import { expiredBlock, isTrialTask, mutedNote, nameOf, submissionState } from './task-parts.tsx'
-import {
-  ManagedResultView,
-  ManagedStory,
-  Observations,
-  PrReview,
-  Reviews,
-} from './task-record-view.tsx'
+import { Observations, Reviews } from './task-record-view.tsx'
 import { currentSubmission, TaskReview, taskSignOff } from './task-review-view.tsx'
 import { ErrorBanner, external, type PageError, type RoleNames, taskHref } from './task-shared.tsx'
-import type { ManagedResult, StoryEntry } from './task-story.ts'
 import { waitingAsk } from './waiting-ask.ts'
 
 /** 任务页（`/ui/tasks/:id`）要用的数据，和各块的次序；每一块在 `task-*-view.tsx` 里。 */
@@ -95,11 +86,9 @@ export interface BlockedInfo {
   question: ReportQuestion | null
   missing: string | null
   tried: string | null
-  /** 托管任务卡住前的最后几行终端输出。 */
-  tail: readonly string[]
 }
 
-/** 换手区（D11）：只给本人；试单、托管任务、已结束的任务没有。 */
+/** 换手区（D11）：只给本人；试单、已结束的任务没有。 */
 export interface HandoffModel {
   /** 能做的动作：待领只能转给，进行中、卡住、等验收三种都能做。 */
   modes: HandoffMode[]
@@ -165,8 +154,8 @@ export interface TaskPageModel {
   } | null
   claims: ClaimView[]
   submissions: SubmissionView[]
-  /** 谁处理、谁交的、谁签收（中枢给的三行事实）；托管任务为 null。 */
-  record: TaskDeliveryDetail['record'] | null
+  /** 谁处理、谁交的、谁签收（中枢给的三行事实）。 */
+  record: TaskDeliveryDetail['record']
   /** 换手时作废的结果单编号。 */
   voided_by_handoff: string[]
   /** 刚换手作废的那份结果单（换手成功后的结果页写明）。 */
@@ -183,18 +172,8 @@ export interface TaskPageModel {
   blocked: BlockedInfo | null
   /** 没等到你回答就接着做了的最后一问（或卡住说明）和一共几次；没有为 null。 */
   resumed: { text: string; actor: string; count: number } | null
-  /** 托管任务卡住、在等你时能做什么：批准或驳回，或者重试；回复总能写。其余情况为 null。 */
-  managed: { approval: boolean; retry: boolean } | null
   /** 回答没发出去时写着的文字；没有为空。 */
   reply_draft: string
-  /** 托管任务每次执行的明细（排查用）；交付任务为空。 */
-  attempts: TaskAttempt[]
-  /** 托管任务的结果：没结束，或没有可写的为 null；交付任务看结果单。 */
-  result: ManagedResult | null
-  /** 没有做得到读写限制的电脑而没开始时，中枢写下的原始说明（排查用）；其余为 null。 */
-  run_note: string | null
-  /** 托管任务的经过，最近的在最前；交付任务为空。 */
-  story: StoryEntry[]
   /** 本人领着、正在做或提问后没等到回答时的交结果表单。 */
   submit: SubmitFormModel | null
   /** 当前待验收的结果单（签收、退回针对它）。 */
@@ -240,7 +219,7 @@ export interface TaskPageModel {
     /** 没写对象名（数据源整体）为 null。 */
     subject: string | null
   }[]
-  /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）；托管任务与试单为 null。 */
+  /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）；试单为 null。 */
   knowledge: TaskKnowledgeView | null
   /** 结果单里写到的知识条目的标题；查不到的没有。 */
   entry_titles: ReadonlyMap<string, string>
@@ -345,17 +324,14 @@ const TaskStatusBadge: FC<{ model: TaskPageModel }> = ({ model }) => {
       }).reason.replace(/^等你/, ''),
     )
   if (stage === 'unclaimed') return badge('todo')
-  if (stage === 'queued') return badge('queued')
-  if (stage === 'idle') return badge('doing', TASK_STAGE_LABELS.idle)
   return badge('doing', task.status === 'verifying' ? AWAITING_EVIDENCE_TEXT : undefined)
 }
 
 /** 现在归谁：领着的人，其次指给的角色。 */
-const holder = (model: TaskPageModel): string | null => {
+const holder = (model: TaskPageModel): string => {
   const { task, record, names } = model
-  if (task.contract.kind !== 'delivery') return null
   const assignee = taskAssignee(task)
-  if (record?.handled_by && (record.handled_active || isTerminalStatus(task.status)))
+  if (record.handled_by && (record.handled_active || isTerminalStatus(task.status)))
     return nameOf(record.handled_by, names)
   return assignee === null ? '没指定' : nameOf(`role:${assignee}`, names)
 }
@@ -437,13 +413,6 @@ const Now: FC<{ model: TaskPageModel; shown: SubmissionView | null }> = ({ model
   const { task, submit } = model
   const trial = isTrialTask(task)
   if (task.status === 'blocked') return <Blocked model={model} />
-  if (task.contract.kind !== 'delivery')
-    return (
-      <>
-        <ManagedResultView model={model} />
-        <PrReview model={model} />
-      </>
-    )
   if (task.status === 'running' && submit)
     return (
       <>
@@ -492,7 +461,6 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
   const goal = task.contract.goal
   const title = headline(goal)
   const short = [...title].length > 40 ? `${[...title].slice(0, 40).join('')}…` : title
-  const delivery = task.contract.kind === 'delivery'
   const shown = shownSubmission(model)
   // 待领、领取到期时，换手和取消就在要你做的事里面。
   const arranged = task.status === 'queued' || expiredBlock(model)
@@ -504,7 +472,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
       project={task.workspace}
     >
       <PageBody footer={taskSignOff(model)}>
-        <div className="contents" data-task-id={task.id} data-kind={task.contract.kind}>
+        <div className="contents" data-task-id={task.id}>
           <ErrorBanner error={model.error} />
           {model.voided_now ? (
             <div role="status" data-voided={model.voided_now}>
@@ -543,7 +511,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
           <About model={model} goal={title === goal.trim() ? null : goal} />
           {arranged ? null : <Arrange model={model} />}
           {model.knowledge ? <TaskKnowledge k={model.knowledge} /> : null}
-          {delivery ? <History model={model} shown={shown} /> : <ManagedStory model={model} />}
+          <History model={model} shown={shown} />
           <Details model={model} />
         </div>
       </PageBody>

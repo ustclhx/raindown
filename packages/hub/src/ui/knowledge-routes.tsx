@@ -128,8 +128,6 @@ export interface KnowledgePagesDeps {
   now: () => number
   /** Raindown 开始停止后为真：等待写锁前后都要看，停了就不写。 */
   stopping?: () => boolean
-  /** 策略里有的动作（规范"怎么检查"的选项）。 */
-  policyActions?: () => ReadonlySet<string>
   /** 每天算日报的钟点 `HH:MM`（决策度量的判定日按下一次算日报预填）；没给按缺省 08:30。 */
   reportTime?: () => string
   /** 决策写了成效目标时，保存后说清目标什么时候开始检查；没接上成效时照平常的说法。 */
@@ -255,7 +253,6 @@ const PATROL_FIX: Record<PatrolKind, string> = {
 /** 规范由哪项检查管，换成网页的说法。 */
 const normLabel = {
   checker: (id: string) => webWording(DEFAULT_NORM_LABELS.checker(id)),
-  policy: (action: string) => webWording(DEFAULT_NORM_LABELS.policy(action)),
 }
 
 /** 没给日报钟点时的缺省（收件箱配置的缺省摘要时间）。 */
@@ -644,26 +641,21 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
   // ---------- 新建与编辑 ----------
 
   const checkOptions = (current: string) => {
-    const policies = [...(deps.policyActions?.() ?? [])].sort()
     const list = [
       { value: 'human', label: '需要人核对' },
       ...Object.keys(CHECKERS).map((id) => ({
         value: `checker:${id}`,
         label: `由程序检查：${normLabel.checker(id)}`,
       })),
-      ...policies.map((a) => ({
-        value: `policy:${a}`,
-        label: `由程序检查：${normLabel.policy(a)}`,
-      })),
     ]
     // 现在写着、但已不在登记里的检查方式：照写，保存时由校验说明。
     if (!list.some((o) => o.value === current)) {
       const [kind, ...rest] = current.split(':')
       const target = rest.join(':')
-      if (kind === 'checker' || kind === 'policy') {
+      if (kind === 'checker') {
         list.push({
           value: current,
-          label: `由程序检查：${kind === 'checker' ? normLabel.checker(target) : normLabel.policy(target)}（现在的设置）`,
+          label: `由程序检查：${normLabel.checker(target)}（现在的设置）`,
         })
       }
     }
@@ -1095,17 +1087,7 @@ export function mountKnowledgePages(app: Hono, deps: KnowledgePagesDeps, gate: U
           value: checkText(
             by === undefined
               ? { kind: 'human' }
-              : 'checker' in by
-                ? {
-                    kind: 'checker',
-                    id: by.checker,
-                    label: normLabel.checker(by.checker),
-                  }
-                : {
-                    kind: 'policy',
-                    action: by.policy,
-                    label: normLabel.policy(by.policy),
-                  },
+              : { kind: 'checker', id: by.checker, label: normLabel.checker(by.checker) },
           ),
         },
       ]

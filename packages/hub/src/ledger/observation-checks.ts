@@ -70,7 +70,6 @@ interface Created {
   seq: number
   actor: string
   workspace: string
-  kind: 'delivery' | 'managed'
   status: TaskStatus
   payload: EventPayload<'task.created'>
 }
@@ -99,7 +98,7 @@ export interface ObservationChecks {
   finishBatch(written: readonly LedgerEvent[]): Result<never> | null
   /**
    * 一份结果单按账本事实该怎么结束（add-auto-accept D1）：合同、约定副本、检查结果、最新一次取证。
-   * 试单、自动化开的审查、托管任务与没有检查记录的为 null。
+   * 试单、自动化开的审查与没有检查记录的为 null。
    */
   settlement(taskId: string, submissionId: string, bound: number): Settlement | null
   /** 某张任务在序号上界之前的全部取证尝试（D22：按任务历史回查，不只看投影）。 */
@@ -122,10 +121,9 @@ export function createObservationChecks(q: {
       actor: string
       workspace: string
       payload_json: string
-      kind: 'delivery' | 'managed'
       status: TaskStatus
     }>(
-      `SELECT e.seq, e.actor, e.workspace, e.payload_json, t.kind, t.status FROM events e
+      `SELECT e.seq, e.actor, e.workspace, e.payload_json, t.status FROM events e
          JOIN tasks t ON t.id = e.task_id
        WHERE e.task_id = ? AND e.type = 'task.created' AND e.seq < ? ORDER BY e.seq LIMIT 1`,
       taskId,
@@ -136,7 +134,6 @@ export function createObservationChecks(q: {
           seq: row.seq,
           actor: row.actor,
           workspace: row.workspace,
-          kind: row.kind,
           status: row.status,
           payload: JSON.parse(row.payload_json) as EventPayload<'task.created'>,
         }
@@ -214,7 +211,7 @@ export function createObservationChecks(q: {
     const t = created(taskId, bound)
     if (t === null || t.payload.review_of !== undefined) return null
     const c = t.payload.contract
-    if (c.kind !== 'delivery' || c.trial !== undefined) return null
+    if (c.trial !== undefined) return null
     const row = get<{ checks_json: string | null }>(
       'SELECT checks_json FROM task_submissions WHERE task_id = ? AND submission_id = ?',
       taskId,
@@ -250,15 +247,6 @@ export function createObservationChecks(q: {
       return actorMismatch('task.created 的 suggestion', actor, '使用者本人')
     }
     const c = p.contract
-    const extended =
-      p.readonly !== undefined ||
-      p.automation !== undefined ||
-      p.review_of !== undefined ||
-      p.suggestion !== undefined ||
-      p.probe_snapshot !== undefined
-    if (c.kind !== 'delivery') {
-      return extended ? invalid('只读、自动化、审查、建议与取证快照只能出现在交付任务上') : null
-    }
     // 审查：automation.open = review 与 review_of 同时有或同时没有（普通任务不能冒用 review_of）。
     if ((p.review_of !== undefined) !== (p.automation?.open === 'review')) {
       return invalid('审查任务必须同时带 automation.open = review 与 review_of')
@@ -283,7 +271,7 @@ export function createObservationChecks(q: {
     }
     if (p.review_of !== undefined) {
       const target = created(p.review_of.task, bound)
-      if (target?.kind !== 'delivery') return invalid('审查对象必须是一张交付任务')
+      if (target === null) return invalid('审查对象不存在')
       if (target.workspace !== c.workspace) return invalid('审查任务要与原任务在同一个项目')
       if (
         get(
@@ -294,10 +282,7 @@ export function createObservationChecks(q: {
         )
       )
         return invalid('同一份结果单的同一条规则不能重复建审查任务')
-      if (
-        target.payload.automation ||
-        (target.payload.contract.kind === 'delivery' && target.payload.contract.trial)
-      )
+      if (target.payload.automation || target.payload.contract.trial)
         return invalid('不能审查试单或自动化任务')
       const latest = get<{ submission_id: string }>(
         'SELECT submission_id FROM task_submissions WHERE task_id=? ORDER BY submitted_seq DESC LIMIT 1',
@@ -619,7 +604,7 @@ export function createObservationChecks(q: {
         if (
           (JSON.parse(s.payload_json) as Extract<SuggestionCreated, { kind: 'task' }>).task
             .owner_sign_off === true &&
-          !(t.payload.contract.kind === 'delivery' && t.payload.contract.owner_sign_off === true)
+          t.payload.contract.owner_sign_off !== true
         ) {
           return invalid('建议里要求亲自看，建出的任务不能去掉这一条')
         }

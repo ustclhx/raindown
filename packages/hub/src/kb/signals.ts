@@ -220,8 +220,7 @@ export function knowledgeSignals(
   /** 只触发一跳：试单、自动化开的、规则主人自己建的任务都不算；带外部标记的由本人在任务页看。 */
   const counts = (taskId: string): boolean => {
     const task = ledger.getTask(taskId)
-    if (!task || (task.contract.kind === 'delivery' && task.contract.trial !== undefined))
-      return false
+    if (!task || task.contract.trial !== undefined) return false
     const created = ledger.latestTaskEvent(taskId, 'task.created')
     return (
       created?.type === 'task.created' &&

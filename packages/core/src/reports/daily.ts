@@ -796,8 +796,6 @@ export function reportTailLines(
         : `现在${inside}没有在等你的事。`
   lines.push(r.platform_progress ? `${line}${REPORT_PLATFORM_WAITING}` : line)
   const other = [
-    x.policy > 0 ? `策略自动放行记录 ${x.policy} 条` : '',
-    x.retries > 0 ? `重试过的任务 ${x.retries} 条` : '',
     x.quiet_blocked > 0 ? `只进日报的卡住任务 ${x.quiet_blocked} 个` : '',
     x.quiet_pickups > 0 ? `只进日报的没人来领 ${x.quiet_pickups} 个` : '',
     (x.quiet_others ?? 0) > 0 ? `只进日报的其他提醒 ${x.quiet_others} 条` : '',

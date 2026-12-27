@@ -69,15 +69,7 @@ import {
   suggestionShowOp,
   taskProposeOp,
 } from './suggestions.ts'
-import {
-  taskCancelOp,
-  taskCreateOp,
-  taskListOp,
-  taskReplyOp,
-  taskRetryOp,
-  taskShowOp,
-  taskUnsubscribeOp,
-} from './tasks.ts'
+import { taskCancelOp, taskListOp, taskReplyOp, taskRetryOp, taskShowOp } from './tasks.ts'
 import { resourceTransferOp, wsBriefOp, wsCreateOp, wsListOp, wsResourcesOp } from './workspace.ts'
 
 export * from './auto-apply.ts'
@@ -109,7 +101,6 @@ export const operations = [
   raindownReportOp,
   inboxListOp,
   inboxActOp,
-  taskCreateOp,
   taskCreateDeliveryOp,
   taskClaimOp,
   taskAcceptOp,
@@ -121,7 +112,6 @@ export const operations = [
   taskCancelOp,
   taskRetryOp,
   taskReplyOp,
-  taskUnsubscribeOp,
   kbJournalOp,
   captureOp,
   kbSearchOp,
@@ -191,18 +181,16 @@ export const operations = [
  */
 export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
   task: [
-    '任务有两种：',
-    '- 交付任务：你写清要做成什么，有人领取、做完交一份结果单，检查都通过就自动完成。',
-    '  用 task new 建，task claim 领，report --file 交结果单，task show 看结果单，',
-    '  想亲自看过才算完成的，建任务时加 --sign-off；交付约定里有人工确认的、检查没通过的，也等你签收。',
-    '  task accept 签收、task return 退回（都要写上结果单的提交编号）；自动完成的不对也用 task return 退回。',
-    '  交结果单要填什么、怎么验收，写在数据目录的 config/deliverables/ 下（默认是 general.yaml）。',
-    '  你可以建任务、领取和交结果单。角色可以领取和交结果单，只有开通建任务能力的角色才能建任务。',
-    '  签收、退回和换手只能你本人做。换手请先用 task show 查看最近一次领取编号，再用 task handoff。',
-    '  建任务时用 --assignee 指给某个角色后，其他角色不能领，你本人仍能领。',
-    '  只有你本人能用 task list --trial 单列试单；你本人不加它时不列试单。',
-    '  角色能在普通列表中看到指给自己、仍在进行且项目仍获授权的试单主任务。',
-    '- 托管任务：交给某个执行配置由机器自动执行，用 task create --file 建。',
+    '你写清要做成什么，有人领取、做完交一份结果单，检查都通过就自动完成。',
+    '用 task new 建，task claim 领，report --file 交结果单，task show 看结果单，',
+    '想亲自看过才算完成的，建任务时加 --sign-off；交付约定里有人工确认的、检查没通过的，也等你签收。',
+    'task accept 签收、task return 退回（都要写上结果单的提交编号）；自动完成的不对也用 task return 退回。',
+    '交结果单要填什么、怎么验收，写在数据目录的 config/deliverables/ 下（默认是 general.yaml）。',
+    '你可以建任务、领取和交结果单。角色可以领取和交结果单，只有开通建任务能力的角色才能建任务。',
+    '签收、退回和换手只能你本人做。换手请先用 task show 查看最近一次领取编号，再用 task handoff。',
+    '建任务时用 --assignee 指给某个角色后，其他角色不能领，你本人仍能领。',
+    '只有你本人能用 task list --trial 单列试单；你本人不加它时不列试单。',
+    '角色能在普通列表中看到指给自己、仍在进行且项目仍获授权的试单主任务。',
     '详细说明见 docs/delivery-tasks.md。',
   ].join('\n'),
   role: [
@@ -218,7 +206,6 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '  只写 --wake-url=secret://<路径>；普通地址写 --wake-url=<地址> 加 --wake-auth=secret://<路径> 或 --wake-no-auth；',
     '  或 --wake-command=<程序> 加若干 --wake-arg=<参数>；--wake-self 改回自己来），',
     '  再用 role wake 试一次。能改角色文件的程序就能让中枢替你运行任意命令，只登记你信任的脚本。',
-    '托管任务用的执行配置（config/roles/）是另一回事，不在这里管理。',
   ].join('\n'),
   bot: [
     '把 bot 文件夹里的文字（人设、记忆、技能）按版本存下来，改坏了能看到改了什么、能取回旧的一版。',

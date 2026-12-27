@@ -7,25 +7,19 @@ import {
   EVIDENCE_ACK_TEXT,
   type EvidenceAck,
   evidenceOutcomeText,
-  foldTaskAttempts,
   HANDOFF_MODES,
   HANDOFF_NOTE_MAX,
   type HandoffMode,
   hideSecrets,
-  isIsolationUnavailable,
   isQueueEvent,
   isTerminalStatus,
-  isWaitingHumanStage,
   knowledgeEntryIds,
   listDeliverables,
   listPrincipals,
   localDate,
-  type ManagedTaskView,
   MISCONFIGURED_TEXT,
   quotedCapability,
-  RETRYABLE_BLOCKED_REASONS,
   type RegisteredSecrets,
-  type ReplyTaskRequest,
   type Result,
   raindownPaths,
   readSource,
@@ -53,15 +47,10 @@ import {
   permitTaskFrom,
   type RejectionLog,
 } from '../delivery/service.ts'
-import { blockedMessage } from '../inbox/blocked.ts'
 import { statusOf } from '../ledger/routes.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { autoAcceptedMark, stageEvidence, stageFromEvents } from '../ledger/task-stage.ts'
-import {
-  acceptedReplyKinds,
-  type PlatformSignOffReader,
-  type TaskService,
-} from '../ledger/tasks.ts'
+import type { PlatformSignOffReader, TaskService } from '../ledger/tasks.ts'
 import { USER_CALLER } from '../principals/caller.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -91,7 +80,6 @@ import { EXTERNAL_SUGGESTION, suggestionName } from './suggestion-names.ts'
 import { nameOf as personName } from './task-parts.tsx'
 import { NO_PROGRESS, roleNames, signOffOfTask } from './task-reads.ts'
 import { MessagePage, type PageError, taskHref } from './task-shared.tsx'
-import { managedResult, taskStory } from './task-story.ts'
 import {
   type BlockedInfo,
   type ContextRef,
@@ -215,17 +203,6 @@ function leadOf(message: string, problems: readonly string[]): string {
   return lead.replace(/[：:；;，,\s]+$/u, '')
 }
 
-/** 驳回时填的那一框叫"驳回理由"，接口里和回复同一个字段。 */
-const asDenyReason = (error: Failure): Failure =>
-  Array.isArray(error.details)
-    ? {
-        ...error,
-        details: (error.details as { field?: string }[]).map((d) =>
-          d.field === 'text' ? { ...d, field: 'reason' } : d,
-        ),
-      }
-    : error
-
 /** 签收备注与退回原因在框旁的中文提示（与服务的校验一致：去掉首尾空白后 1–2000 字）。 */
 function decisionHint(kind: 'accept' | 'return', text: string, withdraw: boolean): string | null {
   const what = kind === 'accept' ? '签收备注' : withdraw ? '撤回原因' : '退回原因'
@@ -316,9 +293,7 @@ export function mountTaskPages(
               title: e.title,
               version: e.version,
               // 没勾"我要亲自看"时，用这份约定的任务也要你看（约定里有人工确认）。
-              human_confirm:
-                signOffReason({ kind: 'delivery', owner_sign_off: false }, { spec: e.spec }) !==
-                null,
+              human_confirm: signOffReason({ owner_sign_off: false }, { spec: e.spec }) !== null,
             },
           ]
         : [],
@@ -526,11 +501,10 @@ export function mountTaskPages(
       blocked = {
         seq: latest?.seq ?? 0,
         reason: task.blocked?.reason ?? p?.reason ?? 'other',
-        message: blockedMessage(task.blocked?.message ?? p?.message ?? ''),
+        message: task.blocked?.message ?? p?.message ?? '',
         question: p?.question ?? null,
         missing: p?.missing ?? null,
         tried: p?.tried ?? null,
-        tail: task.contract.kind === 'managed' ? (task.blocked?.tail ?? []).slice(-40) : [],
       }
     }
     const skipped = blocksWithoutAnswer(events)
@@ -542,10 +516,8 @@ export function mountTaskPages(
           count: skipped.length,
         }
       : null
-    const delivery = task.contract.kind === 'delivery'
     const claim = task.claim
     const canSubmit =
-      delivery &&
       (task.status === 'running' ||
         (task.status === 'blocked' && task.blocked?.reason !== 'claim_expired')) &&
       claim !== null &&
@@ -556,27 +528,25 @@ export function mountTaskPages(
       problems: emptyProblems(),
     }
     // 谁处理、谁交的、谁签收与换手依据都取 `task show` 用的同一份交付段（只给本人的那一版）。
-    const detail = delivery
-      ? deliveryDetail(ledger, task, {
-          forUser: true,
-          ...(deps.rejections ? { rejections: deps.rejections } : {}),
-        })
-      : null
-    const latestSubmission = detail?.submissions.at(-1)
-    const isTrial = task.contract.kind === 'delivery' && task.contract.trial !== undefined
+    const detail = deliveryDetail(ledger, task, {
+      forUser: true,
+      ...(deps.rejections ? { rejections: deps.rejections } : {}),
+    })
+    const latestSubmission = detail.submissions.at(-1)
+    const isTrial = task.contract.trial !== undefined
     const modes: HandoffMode[] =
       task.status === 'queued'
         ? ['reassign']
         : ['running', 'blocked', 'verifying'].includes(task.status)
           ? [...HANDOFF_MODES]
           : []
-    const latest = detail?.claims.at(-1) ?? null
+    const latest = detail.claims.at(-1) ?? null
     // 上一位角色最近一次调用中枢的时间：按重新取到的最新领取的领取人现读登记表（含已撤销的凭据），
     // 角色文件已删除也照样有。
     const prevRole = latest?.claimant.startsWith('role:') ? latest.claimant.slice(5) : null
     const lastUsed = prevRole !== null ? (deps.principals?.lastUsedAt(prevRole) ?? null) : null
     const handoff: HandoffModel | null =
-      detail?.handoff && !isTrial && !isTerminalStatus(task.status) && modes.length > 0
+      detail.handoff && !isTrial && !isTerminalStatus(task.status) && modes.length > 0
         ? {
             modes,
             latest_claim_id: detail.handoff.latest_claim_id,
@@ -627,7 +597,6 @@ export function mountTaskPages(
     const roleCreated =
       task.status === 'queued' &&
       !isTrial &&
-      task.contract.kind === 'delivery' &&
       taskAssignee(task) !== null &&
       creator?.startsWith('role:')
         ? creator.slice('role:'.length)
@@ -637,7 +606,7 @@ export function mountTaskPages(
       events.flatMap((e) =>
         e.type === 'task.accepted' &&
         e.payload.platform_answer &&
-        detail?.submissions.some(
+        detail.submissions.some(
           (s) => s.submission_id === e.payload.submission_id && s.state === 'returned',
         )
           ? [
@@ -661,14 +630,14 @@ export function mountTaskPages(
             reason: lastQueue.payload.return_reason ?? '',
             assignee: taskAssignee(task),
             by_self:
-              detail?.submissions.find((s) => s.submission_id === lastQueue.payload.submission_id)
+              detail.submissions.find((s) => s.submission_id === lastQueue.payload.submission_id)
                 ?.submitted_by === WEB_ACTOR,
             platform: withdrawn.get(lastQueue.payload.submission_id ?? '')?.platform ?? null,
           }
         : null
     // 领取规则（add-observations-and-triage D11、D12）：带不带外部内容、现在的持有人还能不能继续。
     // 持有人是此刻的领取人，待领时是指给的角色；按此刻的角色文件判，和领取、上报时同一个判断。
-    const permitTask = delivery ? permitTaskFrom(ledger, task) : null
+    const permitTask = permitTaskFrom(ledger, task)
     const holderId = claim?.claimant.startsWith('role:')
       ? claim.claimant.slice('role:'.length)
       : task.status === 'queued'
@@ -678,7 +647,6 @@ export function mountTaskPages(
     const fixed = holderId ? deps.principals?.evidence(holderId) : null
     const holderIneligible =
       holderId &&
-      permitTask &&
       !terminal &&
       !isTrial &&
       (!holder ||
@@ -692,7 +660,7 @@ export function mountTaskPages(
         : [],
     )
     // 中枢取证（D22）：状态与说法都取 core 的同一份；签收时确认过的按结果单记下。
-    const ev = detail?.evidence ?? null
+    const ev = detail.evidence
     const evidence: EvidenceModel | null = ev
       ? (() => {
           const outcome = ev.state === 'running' ? 'pending' : ev.state
@@ -718,10 +686,8 @@ export function mountTaskPages(
     )
     // 建单事件（D14）：自动开出的规则、由哪条建议批出。
     const created = events.find((e) => e.type === 'task.created')
-    const names = namesOf(ctx.roles)
-    const nameOf = (id: string) => names.get(id) ?? null
     const clean = <T,>(value: T): T =>
-      permitTask?.external ? redactDeep(value, sanitizeExternal) : value
+      permitTask.external ? redactDeep(value, sanitizeExternal) : value
     const model: Omit<
       TaskPageModel,
       | 'submit'
@@ -742,49 +708,24 @@ export function mountTaskPages(
       overdue,
       role_created: roleCreated,
       returned,
-      claims: detail?.claims ?? [],
-      submissions: clean(detail?.submissions ?? []),
-      record: detail?.record ?? null,
+      claims: detail.claims,
+      submissions: clean(detail.submissions),
+      record: detail.record,
       voided_by_handoff: voidedByHandoff,
       voided_now: extra.voided && voidedByHandoff.includes(extra.voided) ? extra.voided : null,
       handoff,
-      rejected: detail?.rejected ?? [],
-      external: permitTask?.external ?? ledger.taskObservation(task.id)?.external != null,
+      rejected: detail.rejected,
+      external: permitTask.external,
       holder_ineligible: holderIneligible,
       blocked: clean(blocked),
       resumed: clean(resumed),
-      // 已回复、已请求取消的不再等你，不给操作；重试与中枢的核对一致：仍被节点占着的不能重试。
-      managed:
-        !delivery && blocked !== null && isWaitingHumanStage(stage)
-          ? {
-              approval: acceptedReplyKinds(
-                task.blocked?.reason,
-                task.blocked?.prior_reason,
-              ).includes('approve'),
-              retry:
-                ledger.activeLease(task.id) === null &&
-                RETRYABLE_BLOCKED_REASONS.some((r) => r === task.blocked?.reason),
-            }
-          : null,
       reply_draft: extra.reply ?? '',
-      attempts: foldTaskAttempts(task, events),
-      result:
-        task.contract.kind === 'managed'
-          ? clean(managedResult(task as ManagedTaskView, events, nameOf))
-          : null,
-      story:
-        task.contract.kind === 'managed'
-          ? clean(taskStory(task as ManagedTaskView, events, (id) => ledger.getReply(id), nameOf))
-          : [],
-      run_note: isIsolationUnavailable(task.blocked?.message)
-        ? (task.blocked?.message ?? null)
-        : null,
       pending:
-        delivery && task.status === 'verifying'
+        task.status === 'verifying'
           ? (ledger.pendingSubmission(task.id)?.submission_id ?? null)
           : null,
       auto_accepted:
-        task.status === 'done' && detail?.record.auto_accepted === true
+        task.status === 'done' && detail.record.auto_accepted === true
           ? (detail.record.submitted?.submission_id ?? null)
           : null,
       withdrawable:
@@ -796,16 +737,15 @@ export function mountTaskPages(
       sign_off: stage === 'waiting-human-review' ? signOffOf(task) : null,
       evidence,
       reviews:
-        delivery &&
         !isTrial &&
-        detail?.submissions.length &&
+        detail.submissions.length > 0 &&
         !(created?.type === 'task.created' && created.payload.automation)
           ? reviewSections(task.id, detail.submissions, () =>
               hasReviewRule(deps.home, task.workspace, task.deliverable?.name ?? ''),
             )
           : null,
       review_task: reviewTaskInfo(task.id),
-      readonly: permitTask?.readonly ?? false,
+      readonly: permitTask.readonly,
       automation:
         created?.type === 'task.created' && created.payload.automation
           ? { role: created.payload.automation.role, rule: created.payload.automation.rule }
@@ -862,14 +802,11 @@ export function mountTaskPages(
     }
   }
 
-  /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）：交付任务才有，试单没有。 */
+  /** 建单时固定的规范与技能（add-reviewed-knowledge D9、D10）：试单没有。 */
   const knowledgeOf = async (task: TaskView): Promise<TaskKnowledgeView | null> => {
-    if (task.contract.kind !== 'delivery' || task.contract.trial !== undefined) return null
+    if (task.contract.trial !== undefined) return null
     const created = ledger.taskEvents(task.id).find((e) => e.type === 'task.created')
-    const fixed =
-      created?.type === 'task.created' && created.payload.contract.kind === 'delivery'
-        ? created.payload.knowledge
-        : undefined
+    const fixed = created?.type === 'task.created' ? created.payload.knowledge : undefined
     return hideDeep(await taskKnowledgeView(deps.home, localDate(new Date(deps.now())), fixed))
   }
 
@@ -1127,7 +1064,6 @@ export function mountTaskPages(
     })
   }
 
-  /** 回复与重试两种任务都能用：能不能做由任务服务按状态核对。 */
   const taskOr404 = (
     c: Context,
   ):
@@ -1135,29 +1071,6 @@ export function mountTaskPages(
     | { task?: undefined; res: Response | Promise<Response> } => {
     const task = ledger.getTask(c.req.param('id') ?? '')
     return task ? { task } : { res: notFound(c) }
-  }
-
-  /** 其他写入口只有交付任务有。 */
-  const deliveryTaskOr404 = (
-    c: Context,
-  ):
-    | { task: TaskView; res?: undefined }
-    | { task?: undefined; res: Response | Promise<Response> } => {
-    const id = c.req.param('id') ?? ''
-    const task = ledger.getTask(id)
-    if (!task) return { res: notFound(c) }
-    if (task.contract.kind !== 'delivery') {
-      return {
-        res: renderTask(c, task, 409, {
-          error: {
-            code: 'wrong_task_kind',
-            message: '这个操作只用于交付任务',
-            problems: [],
-          },
-        }),
-      }
-    }
-    return { task }
   }
 
   write('/tasks', SMALL_FORM_MAX_BYTES, async (c, form) => {
@@ -1260,14 +1173,14 @@ export function mountTaskPages(
   })
 
   write('/tasks/:id/claim', SMALL_FORM_MAX_BYTES, async (c) => {
-    const { task, res } = deliveryTaskOr404(c)
+    const { task, res } = taskOr404(c)
     if (!task) return res
     const r = deps.delivery.claimTask(task.id, {}, { caller: USER_CALLER })
     return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
   })
 
   write('/tasks/:id/submit', SUBMIT_FORM_MAX_BYTES, async (c, form) => {
-    const { task, res } = deliveryTaskOr404(c)
+    const { task, res } = taskOr404(c)
     if (!task) return res
     const spec = task.deliverable?.spec
     if (!spec) return notFound(c)
@@ -1323,16 +1236,6 @@ export function mountTaskPages(
   write('/tasks/:id/reply', SMALL_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
-    if (task.contract.kind === 'managed' && task.status === 'blocked' && task.cancel_requested) {
-      return renderTask(c, task, 409, {
-        error: {
-          code: 'invalid_transition',
-          message: '这次请求已经变了，请查看当前内容后重新决定。',
-          problems: [],
-        },
-        reply: formValue(form, '_text') ?? '',
-      })
-    }
     // 同一任务可以连着问，旧页面上的回答只能用于打开页面时的那一问，由任务服务核对。
     // 没带或带错的当作旧页面：提问之前总有建任务那条，序号不会是 1。
     const block = Number(formValue(form, '_block'))
@@ -1344,28 +1247,14 @@ export function mountTaskPages(
         ? task.blocked?.question?.options[Number(option) - 1]?.label
         : option
     const text = label ?? formValue(form, '_text') ?? ''
-    // 批准、驳回只有托管任务的授权请求才有；种类对不对由任务服务按卡住原因核对。
-    const kind = formValue(form, '_kind')
-    const r = deps.tasks.replyTask(
-      task.id,
-      (kind === undefined
-        ? { kind: 'text', block_seq, ...(text.trim() ? { text } : {}) }
-        : {
-            kind,
-            block_seq,
-            ...(kind === 'deny' && text.trim() ? { text } : {}),
-          }) as ReplyTaskRequest,
-      { actor: WEB_ACTOR, via: 'web' },
-    )
+    const r = deps.tasks.replyTask(task.id, { block_seq, text }, { actor: WEB_ACTOR, via: 'web' })
     return r.ok
       ? done(c, task.id)
-      : failed(c, task.id, kind === 'deny' ? asDenyReason(r.error) : r.error, {
-          reply: formValue(form, '_text') ?? '',
-        })
+      : failed(c, task.id, r.error, { reply: formValue(form, '_text') ?? '' })
   })
 
   write('/tasks/:id/accept', SMALL_FORM_MAX_BYTES, async (c, form) => {
-    const { task, res } = deliveryTaskOr404(c)
+    const { task, res } = taskOr404(c)
     if (!task) return res
     const back = await backTo(form, task)
     const submissionId = formValue(form, '_submission') ?? ''
@@ -1401,7 +1290,7 @@ export function mountTaskPages(
 
   // 再查一次（D22）：与接口同一个取证服务；查完（最多十来秒）回到任务页看结果。
   write('/tasks/:id/evidence', SMALL_FORM_MAX_BYTES, async (c, form) => {
-    const { task, res } = deliveryTaskOr404(c)
+    const { task, res } = taskOr404(c)
     if (!task) return res
     if (!deps.evidence) return notFound(c)
     const back = await backTo(form, task)
@@ -1410,7 +1299,7 @@ export function mountTaskPages(
   })
 
   write('/tasks/:id/return', SMALL_FORM_MAX_BYTES, async (c, form) => {
-    const { task, res } = deliveryTaskOr404(c)
+    const { task, res } = taskOr404(c)
     if (!task) return res
     const back = await backTo(form, task)
     const submissionId = formValue(form, '_submission') ?? ''
@@ -1439,20 +1328,19 @@ export function mountTaskPages(
   })
 
   write('/tasks/:id/cancel', SMALL_FORM_MAX_BYTES, async (c) => {
-    const { task, res } = deliveryTaskOr404(c)
+    const { task, res } = taskOr404(c)
     if (!task) return res
     const r = deps.tasks.cancelTask(task.id, { actor: WEB_ACTOR, caller: USER_CALLER })
     return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
   })
 
   // 重试（角色报了失败之后）：调任务服务的同一个重试，失败回到待领；不要求停手确认（D11）。
-  write('/tasks/:id/retry', SMALL_FORM_MAX_BYTES, async (c, form) => {
+  write('/tasks/:id/retry', SMALL_FORM_MAX_BYTES, async (c) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
     const r = await deps.tasks.retryTask(task.id, {
       actor: WEB_ACTOR,
       caller: USER_CALLER,
-      ...(task.contract.kind === 'managed' ? { blockSeq: Number(formValue(form, '_block')) } : {}),
     })
     return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
   })
@@ -1463,7 +1351,7 @@ export function mountTaskPages(
    * 被拒时按最新状态重渲染：隐藏字段换成新的编号，勾选框不回填，留言与所选角色保留。
    */
   write('/tasks/:id/handoff', SMALL_FORM_MAX_BYTES, async (c, form) => {
-    const { task, res } = deliveryTaskOr404(c)
+    const { task, res } = taskOr404(c)
     if (!task) return res
     const unknown = [...form.keys()].filter((k) => !HANDOFF_FORM_FIELDS.has(k))
     const mode = formValue(form, 'mode') ?? ''

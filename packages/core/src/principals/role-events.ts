@@ -26,7 +26,7 @@ import type { ReportQuestion } from '../ledger/worker-report.ts'
  * 角色看到的事件（add-role-claims D6）：任务说明的历史与 `section=history` 共用。
  * 按白名单逐类型、逐层挑字段重建（凭据、约定副本、字段、证据、检查结果、问题选项、换手后的领取
  * 这些嵌套对象也一样），账本载荷以后在任何一层加了字段都不会顺带漏给角色；
- * 名单之外的事件（收件箱、策略、托管执行、试单观察与结束、监测与自动化记录）一律不出现；
+ * 名单之外的事件（收件箱、试单观察与结束、监测与自动化记录）一律不出现；
  * 监测记到任务上的 `task.observed` 只留种类（越线还是恢复）与时间（add-observations-and-triage D15）。
  */
 
@@ -102,7 +102,7 @@ const roleEventPayloads = {
   'task.replied': z.strictObject({
     reply_id: replyId,
     kind: replyKind,
-    text: z.string().optional(),
+    text: z.string(),
   }),
   'task.unblocked': eventPayloads['task.unblocked'].pick({
     note: true,
@@ -300,7 +300,6 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
   switch (event.type) {
     case 'task.created': {
       const { contract, deliverable, readonly } = event.payload
-      if (contract.kind !== 'delivery') return null
       return defined({
         contract: defined({
           goal: contract.goal,
@@ -361,8 +360,7 @@ function payloadFor(event: TaskEventOut): RoleEventView['payload'] | null {
       return defined({ note, reply_id, resumed })
     }
     case 'task.failed':
-      // 节点结果只有托管任务才有；交付任务写的是说明。两者都没有时载荷为空。
-      return defined({ message: event.payload.message ?? event.payload.result?.summary })
+      return defined({ message: event.payload.message })
     case 'task.cancelled':
       return defined({ reason: event.payload.reason })
     case 'task.requeued': {

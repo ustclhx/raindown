@@ -1,34 +1,21 @@
 import { execFile } from 'node:child_process'
 import { accessSync, constants, existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { isMap, LineCounter, parseDocument } from 'yaml'
-import { z } from 'zod'
 import { rulesConfigProblems } from './automation/config.ts'
 import { loadChannelsConfig } from './channels/config.ts'
-import { loadHubConfig, loadNodeConfig } from './daemon/config.ts'
+import { loadHubConfig } from './daemon/config.ts'
 import { checkDaemonPlists, LEGACY_DAEMON_LABELS, launchAgentsDirectory } from './daemon/plist.ts'
 import { listDeliverables } from './deliverables/load.ts'
 import { NO_REGISTERED_SECRETS, type RegisteredSecrets } from './deliverables/secrets.ts'
-import { type DoctorSdk, inspectClaudeSdk } from './doctor-sdk.ts'
 import { countLegacyProposals, scanBrain } from './entries.ts'
 import type { execCommand } from './git.ts'
 import { isRepoRoot } from './git.ts'
 import { type Env, GIT_REPOS, type RaindownHomeSource, raindownPaths } from './home.ts'
 import { loadInboxConfig } from './inbox/config.ts'
-import { roleSandboxInfo } from './isolation/capability.ts'
-import { describeIsolationStatus, isolationStatusRows } from './isolation/probe.ts'
-import {
-  type DarwinUserCacheDirResolution,
-  mdsDirOf,
-  normalizeExtraWrite,
-  resolveDarwinUserCacheDir,
-} from './isolation/write-allowlist.ts'
 import { findLegacyLedgerFiles, LEDGER_INCOMPATIBLE } from './ledger/compat.ts'
-import type { HubStatusData, NodeView, WakeSecretsStatusData } from './ledger/protocol.ts'
+import type { HubStatusData, WakeSecretsStatusData } from './ledger/protocol.ts'
 import { redactSecrets } from './ledger/redact.ts'
-import { loadPoliciesConfig } from './policy/config.ts'
-import { policyVersion } from './policy/version.ts'
 import { listPrincipals, readPrincipalSync, workspaceRefsSync } from './principals/load.ts'
 import {
   WAKE_SECRETS_OK_TEXT,
@@ -37,39 +24,21 @@ import {
   wakeSecretRules,
 } from './principals/wake.ts'
 import { fail, ok, type Result } from './result.ts'
-import { DEFAULT_ROLE_FILES } from './role-templates.ts'
-import {
-  CLAUDE_READ_REQUIRED_DISALLOWED,
-  CLAUDE_SDK_KNOWN_PERMISSION_KEYS,
-  CODEX_EXEC_KNOWN_PERMISSION_KEYS,
-  CODEX_EXEC_READ_SAFE_CONFIG_KEYS,
-  effectiveRoleKind,
-  inferRoleKind,
-  KNOWN_EXECUTORS,
-  loadRoles,
-  type Role,
-  roleIsolationOf,
-} from './roles.ts'
-import type { GithubConfig } from './schema/github.ts'
 import { type MeaningProblem, meaningProblem } from './search/meaning.ts'
 import { listSources } from './sources/load.ts'
 import { brainAgentsMd } from './templates.ts'
 import { issueText, problemsText } from './validation-issue.ts'
 import { loadWorkspaces } from './workspaces.ts'
 
-/** gitleaks 需 staged/stdin；Codex 需 exec --json/resume；Codex、Orca 下限取已验证的 fixture 版本。 */
+/** gitleaks 需 staged/stdin。 */
 export const MIN_VERSIONS = {
   git: '2.28.0',
   gitleaks: '8.19.0',
-  codex: '0.164.0',
-  orca: '1.4.218',
 } as const
 
 const INIT_HINT = '运行 raindown init 补齐（已有文件不会被覆盖）'
 
 export const INSTALL_HINTS = {
-  codex: '安装或更新 Codex CLI，并确保 codex 在节点的 PATH 中',
-  orca: '安装或更新 Orca，并确保 orca 在节点的 PATH 中；运行 Orca 应用后重试',
   git: '安装 git：xcode-select --install 或 brew install git',
   gitleaks:
     '安装 gitleaks：brew install gitleaks（其他平台见 https://github.com/gitleaks/gitleaks#installing）',
@@ -102,25 +71,8 @@ export interface DoctorOptions {
   /** 所有外部命令（包括 git）；缺省 argv 执行，10 秒超时、最多 1MB 输出。 */
   runCommand?: typeof execCommand
   findExecutable?: typeof findExecutable
-  /** 测试注入模拟 SDK，绝不加载或运行真实 Claude。 */
-  inspectClaudeSdk?: () => Promise<DoctorSdk | null>
   /** 按意思找用的小模型能不能用；缺省真的加载一次，测试注入。 */
   meaningProblem?: () => Promise<MeaningProblem | null>
-  /** 凭证只检查文件是否存在；测试必须注入临时用户目录。 */
-  userHome?: string
-  platform?: NodeJS.Platform
-  /**
-   * 读取中枢的节点列表，用于汇总各节点的隔离自检结果（worker-credential-isolation 3.2）。
-   * 缺省不读取；CLI 的 doctor 经中枢读取，测试注入。中枢不可用时只给 info，不影响退出码。
-   */
-  isolationNodes?: () => Promise<Result<{ nodes: NodeView[] }>>
-  /**
-   * 账本里的托管任务用过哪些执行配置（名字），用来判断执行配置有没有在用（见 `rolesInUse`）。缺省不读；
-   * CLI 的 doctor 经中枢读取，测试注入。中枢不可用时只按执行配置文件判断。
-   */
-  managedTaskRoles?: () => Promise<Result<readonly string[]>>
-  /** `DARWIN_USER_CACHE_DIR` 的解析（外层 seatbelt 放行 mds，4.5）；缺省运行 `getconf`，测试注入。 */
-  resolveDarwinUserCacheDir?: () => Promise<DarwinUserCacheDirResolution>
   /** 旧账本文件名检查，缺省为 core 的 `findLegacyLedgerFiles`（只读 `state/` 的文件名，不打开数据库）；测试可注入。 */
   legacyLedgerFiles?: (stateDir: string) => Promise<string[]>
   /** 已登记密钥值的名单，用于检查交付约定里有没有写密钥；缺省没有登记值，只按高置信规则。 */
@@ -186,22 +138,9 @@ async function checkTool(
   env: Env,
   run: typeof execCommand,
   find: typeof findExecutable,
-  roles?: string[],
 ): Promise<{ check: DoctorCheck; bin: string | null }> {
   const id = `tool.${name}`
-  if (roles?.length === 0) {
-    return {
-      bin: null,
-      check: {
-        id,
-        ok: false,
-        severity: 'info',
-        message: `${name} 只有托管任务才用到，现在没有在用的执行配置需要它，跳过检查`,
-      },
-    }
-  }
   const bin = find(name, env)
-  const suffix = roles ? `（执行配置：${roles.join('、')}）` : ''
   if (!bin) {
     return {
       bin,
@@ -209,7 +148,7 @@ async function checkTool(
         id,
         ok: false,
         severity: 'error',
-        message: `未找到 ${name}${suffix}`,
+        message: `未找到 ${name}`,
         hint: INSTALL_HINTS[name],
       },
     }
@@ -223,207 +162,13 @@ async function checkTool(
       check: {
         id,
         ok: false,
-        severity: r.code === 0 && version && roles ? 'warning' : 'error',
-        message: `${name}${r.code !== 0 ? ' 版本命令失败' : !version ? ' 版本无法解析' : ` 版本 ${version} 低于最低要求 ${min}`}${suffix}`,
+        severity: 'error',
+        message: `${name}${r.code !== 0 ? ' 版本命令失败' : !version ? ' 版本无法解析' : ` 版本 ${version} 低于最低要求 ${min}`}`,
         hint: INSTALL_HINTS[name],
       },
     }
   }
-  return { bin, check: { id, ok: true, message: `${name} ${version}（${bin}）${suffix}` } }
-}
-
-const NODE_DAEMON_LABEL = 'dev.raindown.node'
-
-/**
- * 节点服务 spawn 执行器时用的外部命令，以及依赖它的执行器。
- * gh：codex-orca 结束时确认 PR、claude-sdk 审查前准备。
- */
-const NODE_SERVICE_TOOLS: readonly { name: string; executors: readonly string[] | 'all' }[] = [
-  { name: 'git', executors: 'all' },
-  { name: 'gh', executors: ['codex-orca', 'claude-sdk'] },
-  { name: 'codex', executors: ['codex-orca', 'codex-exec'] },
-  { name: 'orca', executors: ['codex-orca'] },
-]
-
-/**
- * 按节点 plist 中的 PATH 检查执行器依赖的外部命令（而不是运行 doctor 的 shell 的 PATH）：
- * plist 的 PATH 取自安装时的环境，缺少 gh 时 codex-orca 无法确认已开出的 PR，任务被误判为 crashed。
- */
-function nodeServicePathChecks(
-  envPath: string,
-  roles: Role[],
-  find: typeof findExecutable,
-): DoctorCheck[] {
-  const checks: DoctorCheck[] = []
-  for (const tool of NODE_SERVICE_TOOLS) {
-    const usedBy = roles
-      .filter((r) => tool.executors === 'all' || tool.executors.includes(r.executor))
-      .map((r) => r.name)
-    if (usedBy.length === 0) continue
-    const bin = find(tool.name, { PATH: envPath })
-    const id = `daemon.${NODE_DAEMON_LABEL}.path.${tool.name}`
-    const roleList = `执行配置：${usedBy.join('、')}`
-    checks.push(
-      bin
-        ? { id, ok: true, message: `节点服务的 PATH 中有 ${tool.name}（${bin}）` }
-        : {
-            id,
-            ok: false,
-            severity: 'error',
-            message: `节点服务的 PATH 中找不到 ${tool.name}（${roleList}）`,
-            hint: `plist 的 PATH 取自安装时的环境：在能找到 ${tool.name} 的 shell 中重新运行 raindown daemon install`,
-          },
-    )
-  }
-  return checks
-}
-
-const orcaTerminals = z.object({
-  ok: z.literal(true),
-  result: z.object({ terminals: z.array(z.object({})) }),
-})
-
-/**
- * 在用的执行配置：`raindown init` 会写好一套默认的，有这些文件不等于用到了托管任务。满足任一条才算在用：
- * 使用者自己加的或改过的（文件或提示词与默认模板不同），或者账本里有托管任务用过它。
- * 没有在用的执行配置时，缺 Orca、Codex 这类外部工具和隔离自检不通过只作提示，不影响退出码。
- */
-async function rolesInUse(home: string, roles: Role[], opts: DoctorOptions): Promise<Role[]> {
-  const dir = raindownPaths(home).roles
-  const untouched = (file: string) => {
-    const template = DEFAULT_ROLE_FILES[file]
-    try {
-      return template !== undefined && readFileSync(join(dir, file), 'utf8') === template
-    } catch {
-      return false
-    }
-  }
-  const ran = opts.managedTaskRoles ? await safeStatus(opts.managedTaskRoles) : undefined
-  const names = new Set(ran?.ok ? ran.data : [])
-  return roles.filter(
-    (r) => names.has(r.name) || !untouched(`${r.name}.yaml`) || !untouched(`${r.name}.md`),
-  )
-}
-
-async function checkExecutors(
-  roles: Role[],
-  env: Env,
-  opts: DoctorOptions,
-  run: typeof execCommand,
-  find: typeof findExecutable,
-): Promise<DoctorCheck[]> {
-  const users = (...executors: string[]) =>
-    roles.filter((r) => executors.includes(r.executor)).map((r) => r.name)
-  const codex = await checkTool(
-    'codex',
-    ['--version'],
-    env,
-    run,
-    find,
-    users('codex-orca', 'codex-exec'),
-  )
-  const orcaRoles = users('codex-orca')
-  const orca = await checkTool('orca', ['--version'], env, run, find, orcaRoles)
-  const checks = [codex.check, orca.check]
-  const dependency = (
-    id: string,
-    available: boolean,
-    message: string,
-    usedBy: string[],
-    hint?: string,
-  ): DoctorCheck => ({
-    id,
-    ok: available,
-    severity: !available && usedBy.length > 0 ? 'error' : 'info',
-    message: `${message}（${usedBy.length ? `执行配置：${usedBy.join('、')}` : '没有在用的执行配置需要它'}）`,
-    ...(!available && hint ? { hint } : {}),
-  })
-  if (orca.bin) {
-    const r = await run(orca.bin, ['terminal', 'list', '--json'], { env })
-    let available = false
-    try {
-      available = r.code === 0 && orcaTerminals.safeParse(JSON.parse(r.stdout)).success
-    } catch {
-      // 非 JSON / 不合法信封按不可用报告，不把终端内容或命令输出带进报告。
-    }
-    checks.push(
-      dependency(
-        'orca.app',
-        available,
-        available ? 'Orca 应用可连接' : '无法连接 Orca 应用或 terminal list 返回无效 JSON',
-        orcaRoles,
-        '启动 Orca 应用后重试 orca terminal list --json；若仍失败，检查 CLI 与应用版本是否匹配',
-      ),
-    )
-  }
-
-  const claudeRoles = users('claude-sdk')
-  if (claudeRoles.length === 0) {
-    checks.push(dependency('tool.claude-sdk', false, 'Claude Agent SDK 跳过检查', claudeRoles))
-    return checks
-  }
-  let sdk: DoctorSdk | undefined
-  try {
-    sdk = (await (opts.inspectClaudeSdk ?? inspectClaudeSdk)()) ?? undefined
-    checks.push(
-      dependency(
-        'tool.claude-sdk',
-        Boolean(sdk),
-        sdk
-          ? `Claude Agent SDK ${sdk.version} 可 import（node 声明：${sdk.expectedVersion}）`
-          : 'Claude Agent SDK 未安装（无法从 @raindown/node 解析）',
-        claudeRoles,
-        '在 Raindown 仓库运行 bun install --frozen-lockfile，安装 @raindown/node 声明的 SDK',
-      ),
-    )
-  } catch {
-    checks.push(
-      dependency(
-        'tool.claude-sdk',
-        false,
-        'Claude Agent SDK 无法 import 或包版本无法解析',
-        claudeRoles,
-        '在 Raindown 仓库运行 bun install --frozen-lockfile，确保 @anthropic-ai/claude-agent-sdk 安装完整',
-      ),
-    )
-  }
-  const claude = find('claude', env)
-  checks.push(
-    dependency(
-      'tool.claude',
-      Boolean(sdk?.cliPath),
-      sdk?.cliPath
-        ? `SDK 原生 claude CLI 存在：${sdk.cliPath}`
-        : `SDK 原生 claude CLI 缺失${claude ? `（PATH 有 ${claude}，SDK 不自动使用它）` : '；PATH 也未找到 claude'}`,
-      claudeRoles,
-      '重新安装 SDK 的当前平台可选依赖（不要使用 --omit=optional）；doctor 不执行 claude',
-    ),
-  )
-
-  const userHome = opts.userHome ?? env.HOME ?? homedir()
-  const configDir = env.CLAUDE_CONFIG_DIR ?? join(userHome, '.claude')
-  const credentialEnv = [
-    'ANTHROPIC_API_KEY',
-    'ANTHROPIC_AUTH_TOKEN',
-    'CLAUDE_CODE_OAUTH_TOKEN',
-  ].some((key) => Boolean(env[key]))
-  const credentialFile = existsSync(join(configDir, '.credentials.json'))
-  const auth = dependency(
-    'claude.credentials',
-    credentialEnv || credentialFile,
-    credentialEnv || credentialFile
-      ? 'Claude 凭证来源存在（未验证有效性）'
-      : '未发现 Claude 凭证环境变量或 .credentials.json',
-    claudeRoles,
-    '在节点运行环境配置 Claude 登录或凭证；仅检测存在性，不读取内容、不发起 API 调用',
-  )
-  // macOS 登录也可能只保存在 Keychain，无法仅通过文件存在性断定未登录。
-  if (!auth.ok && (opts.platform ?? process.platform) === 'darwin' && find('security', env)) {
-    auth.severity = 'warning'
-    auth.message += '；macOS Keychain 登录状态未检查，请人工确认'
-  }
-  checks.push(auth)
-  return checks
+  return { bin, check: { id, ok: true, message: `${name} ${version}（${bin}）` } }
 }
 
 /**
@@ -514,7 +259,6 @@ function deliverableChecks(
 
 /**
  * 角色（能领任务的身份，add-role-claims D2）：逐个加载 `config/principals/` 下的文件，坏文件报文件名与字段。
- * 角色与执行配置（`config/roles/`）同名不算冲突，不检查。
  */
 async function principalChecks(
   home: string,
@@ -988,72 +732,9 @@ export async function runDoctor(
     }
   }
 
-  const roles = await loadRoles(home)
-  if (!roles.ok) {
-    checks.push({ id: 'roles.config', ok: false, message: roles.error.message })
-  } else {
-    for (const error of roles.data.errors) {
-      checks.push({
-        id: `roles.config.${error.file}.${error.field ?? ''}`,
-        ok: false,
-        message: `${error.file}：${issueText(error)}`,
-        hint: '修正执行配置后重新运行 raindown doctor',
-      })
-    }
-    for (const role of roles.data.roles) {
-      const known = (KNOWN_EXECUTORS as readonly string[]).includes(role.executor)
-      checks.push({
-        id: `role.${role.name}.executor`,
-        ok: known,
-        message: `config/roles/${role.name}.yaml：executor ${role.executor}${known ? '' : ' 不存在'}`,
-        ...(known ? {} : { hint: `将 executor 改为 ${KNOWN_EXECUTORS.join('、')} 之一` }),
-      })
-    }
-    for (const role of roles.data.roles) {
-      // 只对已知执行器提示；无法确定的沙箱设置在凭证隔离上按 none 处理（worker-credential-isolation 1.3）。
-      if (!(KNOWN_EXECUTORS as readonly string[]).includes(role.executor)) continue
-      const sandbox = roleSandboxInfo(role)
-      if (sandbox.setting || !sandbox.reason || role.executor === 'fake') continue
-      checks.push({
-        id: `role.${role.name}.sandbox`,
-        ok: false,
-        severity: 'info',
-        message: `config/roles/${role.name}.yaml：无法确定沙箱设置（${sandbox.reason}），凭证隔离按 none 处理`,
-        hint: '需要凭证隔离时在 permissions.sandbox 中显式写出 danger-full-access、workspace-write 或 read-only；见 docs/executors.md「凭证隔离声明」',
-      })
-    }
-    checks.push(...checkRoleKinds(roles.data.roles))
-  }
-
-  const policies = await loadPoliciesConfig(home)
-  if (!policies.ok) {
-    checks.push({ id: 'policies.config', ok: false, message: policies.error.message })
-  } else {
-    checks.push({
-      id: 'policies.version',
-      ok: true,
-      message: `当前策略版本：${policyVersion(policies.data.rules)}`,
-    })
-    for (const issue of [...policies.data.errors, ...policies.data.warnings]) {
-      const warning = policies.data.warnings.includes(issue)
-      checks.push({
-        id: `policies.config.${issue.rule_index}.${issue.field ?? ''}`,
-        ok: false,
-        severity: warning ? 'warning' : 'error',
-        message: `${issue.file}：${issue.message}`,
-        hint: warning
-          ? '按提示将旧策略动作改为 Raindown 名称；兼容期间旧规则仍生效'
-          : '打开这个文件改正这条规则，保存后重新运行 raindown doctor 确认',
-      })
-    }
-  }
-
   checks.push(...(await checkWorkspaces(home, broken)))
   checks.push(...(await configFileChecks(home, broken)))
   checks.push(...broken.settle())
-
-  const used = roles.ok ? await rolesInUse(home, roles.data.roles, opts) : []
-  checks.push(...(await checkExecutors(used, env, opts, run, find)))
 
   for (const plist of checkDaemonPlists(opts.launchAgentsDir ?? launchAgentsDirectory())) {
     if (!plist.installed) continue
@@ -1067,9 +748,6 @@ export async function runDoctor(
         ? '先运行 raindown daemon uninstall，再运行 raindown daemon install 重新生成'
         : '重新运行 raindown daemon install 更新 plist 中的路径',
     })
-    if (plist.label === NODE_DAEMON_LABEL && !plist.error && plist.envPath !== null) {
-      checks.push(...nodeServicePathChecks(plist.envPath, used, find))
-    }
   }
 
   for (const plist of checkDaemonPlists(
@@ -1081,28 +759,9 @@ export async function runDoctor(
       id: `daemon.legacy.${plist.label}`,
       ok: false,
       severity: 'warning',
-      message: `检测到旧 launchd 服务 ${plist.label}（${plist.plistPath}）`,
-      hint: '确认旧服务已停止后运行 raindown daemon install，避免新旧服务同时运行',
+      message: `检测到已经不用的常驻服务 ${plist.label}（${plist.plistPath}）`,
+      hint: '运行 raindown daemon install，会停掉并移除它',
     })
-  }
-
-  checks.push(
-    ...(await isolationSwitchChecks(
-      home,
-      opts.platform ?? process.platform,
-      opts.userHome,
-      opts.resolveDarwinUserCacheDir,
-    )),
-  )
-  // hub.yaml 或 node.yaml 写错时中枢、节点起不来，上面已经报了；先改好再看自检结果，不建议去启动它们。
-  const nodeConfig = await loadNodeConfig(home)
-  if (opts.isolationNodes && nodeConfig.ok && (await loadHubConfig(home)).ok) {
-    const needed = new Set(
-      used.filter((role) => roleIsolationOf(role) !== 'off').map((role) => role.executor),
-    )
-    // 主动打开了隔离开关的，每一项都照常报。
-    const need = nodeConfig.data.isolation.enforce ? 'all' : needed
-    checks.push(...(await isolationProbeChecks(opts.isolationNodes, Date.now(), need)))
   }
 
   // 有旧账本时，整份报告不再给"在这个目录里补写、搬走、删除"的建议，统一指向另选空文件夹。
@@ -1139,197 +798,8 @@ export async function runDoctor(
 }
 
 /**
- * 本机节点的外层 seatbelt 开关（`config/node.yaml` 的 `isolation.enforce`，审查第一轮 L3）：
- * 打开但不在 macOS 上时明确提示“未施加”。node.yaml 写错时节点起不来，这里报出文件、字段和怎么改。
- * 写白名单的追加目录 `isolation.extra_write`（tasks 4.6）不为空时逐条显示，并按受保护的 raindown-home 与持久化位置预先检查
- * （完整检查在每次启动 harness 前计算隔离清单时进行，不合法时任务以 `isolation_extra_write_invalid` 失败）。
- */
-export async function isolationSwitchChecks(
-  home: string,
-  platform: NodeJS.Platform,
-  userHome: string = homedir(),
-  /** `DARWIN_USER_CACHE_DIR` 的解析（4.5：放行 mds）；缺省运行 `getconf`，测试注入。 */
-  resolveCacheDir: () => Promise<DarwinUserCacheDirResolution> = () => resolveDarwinUserCacheDir(),
-): Promise<DoctorCheck[]> {
-  const config = await loadNodeConfig(home)
-  if (!config.ok) {
-    return [
-      {
-        id: 'config.node.yaml',
-        ok: false,
-        severity: 'error',
-        message: config.error.message,
-        hint: '按上面的说明改好 config/node.yaml；改好之前节点起不来，托管任务不会执行',
-      },
-    ]
-  }
-  const checks: DoctorCheck[] = []
-  const extra = config.data.isolation.extra_write
-  if (extra.length > 0) {
-    const workspaces = await loadWorkspaces(home)
-    const checked = await normalizeExtraWrite(extra, {
-      userHome,
-      protectedPaths: [home],
-      registeredRepos: workspaces.ok ? workspaces.data.workspaces.flatMap((w) => w.repos) : [],
-      pathEnv: process.env.PATH,
-    })
-    checks.push(
-      checked.ok
-        ? {
-            id: 'isolation.extra_write',
-            ok: true,
-            message: `外层 seatbelt 写白名单追加目录（config/node.yaml 的 isolation.extra_write）：${extra.join('、')}`,
-          }
-        : {
-            id: 'isolation.extra_write',
-            ok: false,
-            severity: 'warning',
-            message: `config/node.yaml 的 isolation.extra_write 中的 ${checked.path} 不能放行：${checked.reason}；施加外层 seatbelt 时任务会以 isolation_extra_write_invalid 失败`,
-            hint: '只追加工具的缓存或数据子目录，不要追加用户主目录、shell 启动文件、~/.ssh、~/.gitconfig、raindown-home 等位置或它们的祖先',
-          },
-    )
-  }
-  if (!config.data.isolation.enforce) return checks
-  if (platform !== 'darwin')
-    return [
-      {
-        id: 'isolation.enforce',
-        ok: false,
-        severity: 'warning',
-        message: `config/node.yaml 的 isolation.enforce 已打开，但本机平台（${platform}）不支持外层 seatbelt，未施加任何隔离`,
-        hint: '外层 seatbelt 只支持 macOS；Linux 的施加层尚未实现。不需要时把 isolation.enforce 改回 false',
-      },
-      ...checks,
-    ]
-  const cacheDir = await resolveCacheDir()
-  return [
-    {
-      id: 'isolation.enforce',
-      ok: true,
-      message:
-        'config/node.yaml 的 isolation.enforce 已打开：施加层为 seatbelt 的执行配置以 sandbox-exec 启动，写入为白名单（是否生效以隔离自检为准）',
-    },
-    cacheDir.ok
-      ? {
-          id: 'isolation.mds',
-          ok: true,
-          message: `外层 seatbelt 放行 macOS Security 缓存 ${mdsDirOf(cacheDir.dir)}（harness 结束后节点校验并重置）`,
-        }
-      : {
-          id: 'isolation.mds',
-          ok: false,
-          severity: 'warning',
-          message: `无法解析 DARWIN_USER_CACHE_DIR，外层 seatbelt 不放行 mds：${cacheDir.reason}`,
-          hint: '不放行时 Codex 在沙箱内校验登录会失败（account/read failed during TUI bootstrap）；确认 getconf DARWIN_USER_CACHE_DIR 输出 /var/folders/ 下的路径后重启节点',
-        },
-    ...checks,
-  ]
-}
-
-const ISOLATION_UNUSED = '隔离自检：只有托管任务才用到，现在没有在用的执行配置需要它，不用管'
-
-/**
- * 各节点每个执行器 × 沙箱设置的隔离状态（worker-credential-isolation 3.2）：声明的施加层、是否已施加、最近探针时间、
- * 失败项（只列项名与路径，不含内容）、跳过项与未验证项及原因。
- * - 探针不通过：warning（开关 isolation.enforce 关闭时适配器尚未施加隔离，探针预期不通过；不影响退出码）；
- * - 没有在用的执行配置需要的那些，不管结果如何，合成一条说明；
- * - 未探测、施加层为 none、通过：info；
- * - 中枢不可用或读取失败：info，说明无法汇总；本来就没有执行配置需要隔离的，只留上面那条说明。
- */
-export async function isolationProbeChecks(
-  loadNodes: () => Promise<Result<{ nodes: NodeView[] }>>,
-  now: number = Date.now(),
-  needed: ReadonlySet<string> | 'all' = 'all',
-): Promise<DoctorCheck[]> {
-  let loaded: Result<{ nodes: NodeView[] }>
-  try {
-    loaded = await loadNodes()
-  } catch (err) {
-    loaded = fail('retryable', 'hub_unavailable', (err as Error).message)
-  }
-  const unused = (message: string): DoctorCheck => ({
-    id: 'isolation.unused',
-    ok: false,
-    severity: 'info',
-    message,
-  })
-  const none = needed !== 'all' && needed.size === 0
-  // 中枢不认凭据多半是数据目录不对，和用没用到隔离无关，照常说。
-  if (none && (loaded.ok || loaded.error.code !== 'unauthorized')) return [unused(ISOLATION_UNUSED)]
-  if (!loaded.ok)
-    return [
-      {
-        id: 'isolation.probe',
-        ok: false,
-        severity: 'info',
-        message: `无法从中枢读取节点的隔离自检结果（${loaded.error.code}）`,
-        hint:
-          loaded.error.code === 'unauthorized'
-            ? WRONG_HOME_HINT
-            : '启动中枢与节点后重新运行 raindown doctor；也可用 raindown node list 查看',
-      },
-    ]
-  if (loaded.data.nodes.length === 0)
-    return [{ id: 'isolation.probe', ok: true, message: '隔离自检：没有已注册的节点' }]
-  const checks: DoctorCheck[] = []
-  let skipped = 0
-  for (const node of loaded.data.nodes) {
-    for (const row of isolationStatusRows(node, now)) {
-      if (needed !== 'all' && !needed.has(row.executor)) {
-        skipped++
-        continue
-      }
-      const [head, ...rest] = describeIsolationStatus(row, '       ')
-      const message = [`隔离 ${node.node_id} ${head ?? ''}`, ...rest].join('\n')
-      const id = `isolation.${node.node_id}.${row.executor}${row.setting === '—' ? '' : `.${row.setting}`}${row.network ? '.network' : ''}`
-      if (row.probe === 'failed')
-        checks.push({
-          id,
-          ok: false,
-          severity: 'warning',
-          message,
-          // 失败的探针不会让 enforced 为 true；按探针实际运行的施加层区分“已施加但失效”与“尚未施加”。
-          hint:
-            row.run && row.run.applied_layer !== 'none'
-              ? row.run.error?.code === 'native_codex_unsupported'
-                ? 'Codex 版本过低或无法确认版本，不支持 permissions profile 与 codex sandbox -P（native 施加层需要 codex-cli 0.167.0 及以上）：升级 Codex 后等待下次自检'
-                : row.run.items.some((i) => i.item === 'connect.orca_port' && i.actual === 'error')
-                  ? '已施加隔离，但 Orca 本机端口未解析（无法证明 Orca 控制端口被拒绝），不能算已施加：确认 Orca 正在运行后等待下次自检'
-                  : row.run.applied_layer === 'native' &&
-                      row.run.items.some(
-                        (i) => i.item.startsWith('connect.orca_port') && i.actual === 'allow',
-                      )
-                    ? '执行配置打开了 sandbox_workspace_write.network_access：native（Codex permissions profile）挡不住本机 TCP，Orca 端口可达，按未施加处理；关闭该执行配置的网络或改用 danger-full-access（外层 seatbelt）'
-                    : row.run.applied_layer === 'native'
-                      ? '已施加 native（Codex permissions profile）但探针不通过，隔离可能失效：检查失败项、Codex 版本与 docs/executors.md「native」'
-                      : '已施加隔离但探针不通过，隔离可能失效：检查失败项、macOS 更新与 seatbelt 配置'
-              : '适配器尚未施加隔离（config/node.yaml 的 isolation.enforce 为 false、不在 macOS 上或该施加层尚未实现），探针如实报告受保护项可访问',
-        })
-      else if (row.probe === 'untested')
-        checks.push({
-          id,
-          ok: false,
-          severity: 'info',
-          message,
-          hint: '节点尚未上报探针结果（旧节点或刚启动）；升级并重启节点后会在启动时运行',
-        })
-      else checks.push({ id, ok: true, message })
-    }
-  }
-  if (skipped > 0)
-    checks.push(
-      unused(
-        checks.length === 0
-          ? ISOLATION_UNUSED
-          : `隔离自检：另有 ${skipped} 项，现在没有在用的执行配置需要，不用管`,
-      ),
-    )
-  return checks
-}
-
-/**
  * 其余配置文件（`hub.yaml`、`inbox.yaml`、`channels.yaml`、`sources/`）写错时报出文件、字段和怎么改；写对了不占行。
- * `node.yaml` 在 `isolationSwitchChecks` 里报；策略、执行配置、角色、项目、交付约定各有自己的检查。
+ * 角色、项目、交付约定各有自己的检查。
  */
 async function configFileChecks(home: string, broken: BrokenRefs): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = []
@@ -1428,30 +898,11 @@ function brokenYamlAt(path: string): string | null {
   return isMap(doc.contents) ? null : '（里面不是一组设置）'
 }
 
-/** github 设置的一行摘要（harness-neutral 8.2：doctor 显示）。 */
-export function describeGithubConfig(c: GithubConfig): string {
-  const users =
-    c.allowed_users === undefined
-      ? '缺省为 PR 所属登记仓库 origin 的 owner（仅个人账号；组织或解析不出时为空名单，没有人的评论算请求）'
-      : c.allowed_users.length
-        ? c.allowed_users.join('、')
-        : '空（没有人的评论算请求）'
-  return [
-    c.watch
-      ? '轮询有订阅的 PR（CI、审查与评论直通给订阅的任务）'
-      : '不轮询 PR（github.watch: false）',
-    `允许名单：${users}；名单外用户与机器人的内容只作为不可信上下文送达运行中的任务`,
-    c.worker_identity
-      ? `worker 身份：${c.worker_identity}（它发的内容标为 agent，永不算请求）。当前版本该设置不生效：worker 仍以本机 gh 登录发评论；需等 bot 凭证注入`
-      : 'worker 身份：未配置',
-  ].join('；')
-}
-
-/** 项目文件的问题与每个项目的 GitHub 设置。 */
+/** 项目文件的问题。 */
 async function checkWorkspaces(home: string, broken: BrokenRefs): Promise<DoctorCheck[]> {
   const loaded = await loadWorkspaces(home)
   if (!loaded.ok) return [{ id: 'workspaces.config', ok: false, message: loaded.error.message }]
-  const checks: DoctorCheck[] = loaded.data.issues.map((issue) =>
+  return loaded.data.issues.map((issue) =>
     broken.root(issue.file, {
       id: `workspaces.config.${issue.file}.${issue.field ?? ''}`,
       ok: false,
@@ -1459,86 +910,6 @@ async function checkWorkspaces(home: string, broken: BrokenRefs): Promise<Doctor
       hint: '按上面的说明改好这个项目文件，再运行 raindown doctor；改好之前这个项目不能用',
     }),
   )
-  for (const ws of loaded.data.workspaces) {
-    if (ws.file === null) continue
-    if (ws.github.watch || ws.github.allowed_users !== undefined) {
-      checks.push({
-        id: `workspace.${ws.id}.github`,
-        ok: true,
-        severity: 'info',
-        message: `${ws.ref} github：${describeGithubConfig(ws.github)}`,
-      })
-    }
-    if (ws.github.watch) {
-      checks.push({
-        id: `workspace.${ws.id}.github_shared_identity`,
-        ok: false,
-        severity: 'warning',
-        message: `${ws.ref} 共享 GitHub 身份：worker 以本机 gh 登录发评论，与允许名单中的你无法区分；当前版本所有 PR 评论一律只作上下文，不恢复已结束的任务，也不进收件箱`,
-        hint: '需等后续版本把独立 bot 账号或 App 的凭证注入 worker 后才能解除；github.worker_identity 在当前版本不生效',
-      })
-    }
-    if (ws.github.watch && ws.github.allowed_users === undefined) {
-      checks.push({
-        id: `workspace.${ws.id}.github_default_users`,
-        ok: true,
-        severity: 'info',
-        message: `${ws.ref} 允许名单取 PR 所属仓库的 owner；owner 是组织时默认名单为空，请在 github.allowed_users 中显式列出`,
-      })
-    }
-    if (ws.github.watch && ws.repos.length === 0) {
-      checks.push({
-        id: `workspace.${ws.id}.github_repo`,
-        ok: false,
-        severity: 'warning',
-        message: `${ws.ref} 打开了 github.watch 但没有登记仓库：中枢无法确认 PR 所在仓库，不会轮询`,
-        hint: `在 config/workspaces/${ws.id}.yaml 的 repos 中登记仓库，或设置 github.watch: false`,
-      })
-    }
-  }
-  return checks
-}
-
-/** claude-sdk 角色推断为 read 所需的权限片段（design D9），放在 permissions 下。 */
-export const CLAUDE_READ_ONLY_SNIPPET = [
-  'permissions:',
-  '  setting_sources: []',
-  '  disallowedTools:',
-  ...CLAUDE_READ_REQUIRED_DISALLOWED.map((t) => `    - ${t}`),
-].join('\n')
-
-const codexExecReadHint = `permissions 中写 sandbox: read-only（或不写，缺省即只读）；config 只允许 ${CODEX_EXEC_READ_SAFE_CONFIG_KEYS.join('、')}，其他键（如 notify、mcp_servers.*）一律删除；permissions 不要有 ${CODEX_EXEC_KNOWN_PERMISSION_KEYS.join('、')} 以外的键`
-
-const claudeReadHint = `不设 writable_paths、permissions 只含 ${CLAUDE_SDK_KNOWN_PERMISSION_KEYS.join('、')}、不允许写工具与 Bash 规则，并确保 permissions 包含（已有列表时合并）：\n${CLAUDE_READ_ONLY_SNIPPET}`
-
-/** 执行配置的有效类别（design D9）。 */
-function checkRoleKinds(roles: Role[]): DoctorCheck[] {
-  const checks: DoctorCheck[] = []
-  for (const role of roles) {
-    const inferred = inferRoleKind(role)
-    const effective = effectiveRoleKind(role)
-    const file = `config/roles/${role.name}.yaml`
-    const loosened = role.kind !== undefined && role.kind !== effective
-    checks.push({
-      id: `role.${role.name}.kind`,
-      ok: !loosened,
-      severity: loosened ? 'warning' : 'info',
-      message: loosened
-        ? `${file}：声明 kind: ${role.kind} 比按配置推断的 ${inferred} 宽松，声明只能收紧，有效类别为 ${effective}`
-        : `${file}：有效类别 ${effective}（推断 ${inferred}${role.kind ? `，声明 ${role.kind}` : ''}）`,
-      ...(loosened
-        ? {
-            hint:
-              role.executor === 'claude-sdk' && role.kind === 'read'
-                ? claudeReadHint
-                : role.executor === 'codex-exec' && role.kind === 'read'
-                  ? codexExecReadHint
-                  : `删除 kind 或改为 ${effective}；要降低类别，请收紧执行器权限配置`,
-          }
-        : {}),
-    })
-  }
-  return checks
 }
 
 const REPO_CONTENT: Readonly<Record<(typeof GIT_REPOS)[number], string>> = {

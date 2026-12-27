@@ -2,18 +2,15 @@ import {
   cancelTaskData,
   cancelTaskRequest,
   canSeeTask,
-  createTaskData,
   ENDPOINTS,
   type EndpointName,
   eventGetData,
   eventGetQuery,
   exitTaskView,
   fail,
-  hiddenFromWorker,
   type LedgerEvent,
   listTasksData,
   ok,
-  ownerOnlyEvent,
   PROTOCOL_ERRORS,
   type ReplyTaskRequest,
   type Result,
@@ -31,7 +28,6 @@ import {
   toEventOut,
   toJsonDocument,
   USER_ACTOR,
-  unsubscribeTaskData,
 } from '@raindown/core'
 import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
@@ -45,7 +41,7 @@ import type { LedgerStore } from './store.ts'
 import { fieldIssues, type TaskService } from './tasks.ts'
 
 /**
- * 任务相关路由（protocol.ts 的 tasks-create / tasks-list / tasks-show / tasks-cancel / tasks-reply，
+ * 任务相关路由（protocol.ts 的 tasks-list / tasks-show / tasks-cancel / tasks-reply，
  * 以及 hub-rebuild）。作为独立的 Hono 子应用导出，由中枢主应用挂载（`app.route('/', ...)`）；
  * 认证中间件由主应用负责，这里不处理。
  */
@@ -56,7 +52,6 @@ export interface TaskRoutesDeps {
     | 'rebuild'
     | 'eventsAfter'
     | 'getTask'
-    | 'taskHasPrInput'
     | 'roleTaskLookup'
     | 'append'
     | 'activeClaim'
@@ -95,7 +90,6 @@ const USER_ONLY_WHAT: Partial<Record<EndpointName, string>> = {
   'tasks-accept': '签收结果单',
   'tasks-return': '退回结果单',
   'tasks-reply': '回复卡住的任务',
-  'tasks-unsubscribe': '取消 PR 订阅',
   'tasks-handoff': '换手',
   'task-evidence-recheck': '让中枢再查一次',
   'sources-probe': '再探一次',
@@ -144,15 +138,6 @@ export async function jsonBody(c: Context, allowEmpty: boolean): Promise<Result<
 }
 
 /**
- * 按 worker 处理的调用方（D10 observe 的可见范围）：任务绑定，以及除 user 之外的
- * 任何身份（例如 user token 声明的 AI 身份、节点）。它们读到的事件列表去掉 `hiddenFromWorker` 的类型。
- */
-function workerLike(c: Context): boolean {
-  const auth = c.get('auth')
-  return auth?.kind === 'task' || c.get('actor') !== USER_ACTOR
-}
-
-/**
  * 返回任务视图的写接口（建、领、取消、重试）也过出口（add-observations-and-triage D12）：
  * 命中幂等键或作用在已有任务上时，返回的是带上报文字的现有任务。
  */
@@ -179,20 +164,6 @@ export function isUserCaller(c: Context): boolean {
 export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
   const { ledger, tasks, logger } = deps
   const app = new Hono()
-
-  app.post(ENDPOINTS['tasks-create'].path, async (c) => {
-    const actor = actorOf(c)
-    if (!actor.ok) return respond(c, actor, createTaskData)
-    const body = await jsonBody(c, false)
-    if (!body.ok) return respond(c, body, createTaskData)
-    const r = await tasks.createTask(body.data, { actor: actor.data })
-    return respond(
-      c,
-      exitTaskResult(c, ledger, r),
-      createTaskData,
-      r.ok && r.data.created ? 201 : 200,
-    )
-  })
 
   // 过滤都写在处理器里：HEAD 请求按 GET 的处理器执行，同样只拿到过滤后的结果（add-role-claims D6）。
   app.get(ENDPOINTS['tasks-list'].path, (c) => {
@@ -258,7 +229,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     return respond(
       c,
       tasks.getTask(id, parsed.data, {
-        forWorker: workerLike(c),
         reader: exitReaderFrom(c),
       }),
       taskShowResponse,
@@ -266,35 +236,14 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
   })
 
   app.get(ENDPOINTS['events-get'].path, (c) => {
-    const auth = c.get('auth')
-    // 事件可见范围只取自中枢校验的任务凭证。
-    if (auth?.kind !== 'task' && c.get('actor') !== USER_ACTOR)
-      return respond(
-        c,
-        fail('failure', 'forbidden', '只有用户与任务绑定可以读取事件'),
-        eventGetData,
-      )
+    if (c.get('actor') !== USER_ACTOR)
+      return respond(c, fail('failure', 'forbidden', '只有使用者本人可以读取事件'), eventGetData)
     const parsed = eventGetQuery.safeParse({ seq: c.req.param('id') })
     if (!parsed.success)
       return respond(c, usage('事件序号必须为正整数', parsed.error.issues), eventGetData)
     const { seq } = parsed.data
     const event = ledger.eventsAfter(seq - 1, undefined, 1)[0]
-    // 任务绑定只能读本任务的事件，以及直通给本任务的 PR 事件（送达输入的读取指针，harness-neutral 8.4）。
-    const deliveredPrEvent =
-      auth?.kind === 'task' &&
-      event?.type === 'pr.event' &&
-      event.workspace === auth.task.workspace &&
-      ledger.taskHasPrInput(auth.task.task_id, seq)
-    if (
-      event?.seq !== seq ||
-      (c.get('actor') !== USER_ACTOR && ownerOnlyEvent(event)) ||
-      (auth?.kind === 'task' &&
-        !deliveredPrEvent &&
-        (event.task_id !== auth.task.task_id ||
-          event.workspace !== auth.task.workspace ||
-          // observe 判断、未执行的动作与收件箱条目不给 worker 看（D10）。
-          hiddenFromWorker(event.type)))
-    )
+    if (event?.seq !== seq)
       return respond(c, fail('failure', 'not_found', '账本事件不存在'), eventGetData)
     return respond(
       c,
@@ -367,20 +316,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     )
   })
 
-  // 取消 PR 订阅只有用户能做（harness-neutral 8.1）：在读取请求体之前按身份拒绝。
-  app.post(ENDPOINTS['tasks-unsubscribe'].path, endpointGuard('tasks-unsubscribe'), async (c) => {
-    const actor = actorOf(c)
-    if (!actor.ok) return respond(c, actor, unsubscribeTaskData)
-    const body = await jsonBody(c, false)
-    if (!body.ok) return respond(c, body, unsubscribeTaskData)
-    return respond(
-      c,
-      tasks.unsubscribeTask(c.req.param('id'), body.data, { actor: actor.data }),
-      unsubscribeTaskData,
-    )
-  })
-
-  // 重建投影只有用户能做（审查意见：AI 与节点身份不应触发全量重放）。
+  // 重建投影只有用户能做（审查意见：AI 身份不应触发全量重放）。
   app.post(ENDPOINTS['hub-rebuild'].path, userOnly('重建投影'), (c) => {
     const actor = actorOf(c)
     if (!actor.ok) return respond(c, actor, rebuildData)

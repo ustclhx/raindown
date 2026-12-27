@@ -25,9 +25,7 @@ export function catalogueReaderFromHome(home: string): CatalogueReader {
       principal.workspaces.includes(w),
     )
     return scan.data.entries
-      .filter(
-        (e) => e.tier !== 'norm' && scopesVisible(e.workspaces, { source: 'role', workspaces }),
-      )
+      .filter((e) => e.tier !== 'norm' && scopesVisible(e.workspaces, { workspaces }))
       .map(catalogueEntryOf)
   }
 }

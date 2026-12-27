@@ -8,8 +8,6 @@ import {
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
-import { blockedMessage } from '../inbox/blocked.ts'
-import { toolName } from '../inbox/words.ts'
 import { autoAcceptedMark, readTaskStage } from '../ledger/task-stage.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { type BoardCard, type BoardItem, boardHref, itemId, itemsIn } from './board-cards.tsx'
@@ -57,7 +55,6 @@ export function createBoard(deps: BoardDeps) {
 
   /** 当前这一版是不是本人在平台上签收、退回的：退回后交了新版的不再提。 */
   const platformDecision = (task: TaskView): BoardCard['platform_decision'] => {
-    if (task.contract.kind !== 'delivery') return null
     if (task.status !== 'done' && task.status !== 'running') return null
     const sub = ledger.taskSubmissions(task.id).at(-1)
     const answer = sub?.decision?.platform_answer
@@ -71,19 +68,10 @@ export function createBoard(deps: BoardDeps) {
     const c = task.contract
     // 已经结束的没有有效领取了，写最后一次是谁领的；没人领过的写指给谁。
     const holder =
-      c.kind === 'delivery'
-        ? (task.claim?.claimant ??
-          (task.status === 'queued' ? undefined : ledger.taskClaims(task.id).at(-1)?.claimant) ??
-          (taskAssignee(task) === null ? null : `role:${taskAssignee(task)}`))
-        : null
-    const who =
-      c.kind === 'managed'
-        ? [task.lease?.node_id ?? task.result?.node_id, toolName(c.executor)]
-            .filter((x) => x)
-            .join(' · ')
-        : holder === null
-          ? '没指定'
-          : nameOf(holder, names)
+      task.claim?.claimant ??
+      (task.status === 'queued' ? undefined : ledger.taskClaims(task.id).at(-1)?.claimant) ??
+      (taskAssignee(task) === null ? null : `role:${taskAssignee(task)}`)
+    const who = holder === null ? '没指定' : nameOf(holder, names)
     const external = marks?.external != null
     const blocked = task.status === 'blocked' ? task.blocked : null
     return {
@@ -91,7 +79,6 @@ export function createBoard(deps: BoardDeps) {
       goal: c.goal,
       workspace: task.workspace,
       project: projects.of(task.workspace),
-      kind: c.kind,
       status: task.status,
       stage,
       // 待领且通知后没人来领时，"等你安排"后面补一句说明（add-bot-access D13）。
@@ -99,7 +86,7 @@ export function createBoard(deps: BoardDeps) {
       column: boardColumn(task, stage),
       who,
       blocked_reason: blocked?.reason ?? null,
-      blocked_text: blocked && !external ? firstLine(blockedMessage(blocked.message)) : null,
+      blocked_text: blocked && !external ? firstLine(blocked.message) : null,
       auto_accepted: autoAcceptedMark(ledger, task).auto_accepted === true,
       sign_off: stage === 'waiting-human-review' ? signOffOfTask(deps.signOffStatus, task) : null,
       platform_decision: platformDecision(task),
@@ -180,7 +167,7 @@ export function createBoard(deps: BoardDeps) {
       const task = ledger.getTask(o.asked)
       return task &&
         (o.workspace === null || task.workspace === o.workspace) &&
-        !(task.contract.kind === 'delivery' && task.contract.trial !== undefined)
+        task.contract.trial === undefined
         ? { card: hideDeep(card(task, names, board.projects)) }
         : undefined
     }

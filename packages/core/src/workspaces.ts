@@ -5,7 +5,6 @@ import { parse, YAMLParseError } from 'yaml'
 import { raindownPaths } from './home.ts'
 import { fail, ok, type Result } from './result.ts'
 import { WORKSPACE_ID_RE } from './schema/common.ts'
-import { defaultGithubConfig, type GithubConfig } from './schema/github.ts'
 import { workspaceSchema } from './schema/workspace.ts'
 import { formatZodIssues, type ValidationIssue } from './validation-issue.ts'
 
@@ -22,8 +21,6 @@ export interface Workspace {
   repos: string[]
   /** 定义文件（相对 raindown-home）；`ws/global` 为 null。 */
   file: string | null
-  /** PR 订阅与直通设置（已补默认值；harness-neutral 8.2）。 */
-  github: GithubConfig
 }
 
 export interface WorkspaceSet {
@@ -41,7 +38,6 @@ export const GLOBAL_WORKSPACE: Workspace = {
   description: '隐式存在的全局 workspace，不需要定义文件',
   repos: [],
   file: null,
-  github: defaultGithubConfig(),
 }
 
 /** 写到一个没有的项目时怎么办：先看有哪些，没有就新建（add-workspace-create）。 */
@@ -198,7 +194,6 @@ function workspaceSetOf(
       description: ws.description,
       repos: ws.repos ?? [],
       file,
-      github: ws.github,
     })
   }
   return ok({ workspaces: [GLOBAL_WORKSPACE, ...workspaces], issues })

@@ -26,10 +26,7 @@ export interface HubRoutes {
 }
 
 export interface StartHubOptions
-  extends Pick<
-      HubDeps,
-      'version' | 'mount' | 'clock' | 'leaseHolders' | 'taskTokens' | 'mcpEntry' | 'wakeTest'
-    >,
+  extends Pick<HubDeps, 'version' | 'mount' | 'clock' | 'mcpEntry' | 'wakeTest'>,
     Pick<MaintenanceOptions, 'fetch' | 'logger' | 'onBackupDone'> {
   home: string
   /** 已打开的账本由调用者确保单实例；优先使用 openLedger，在取得锁后才打开数据库。 */
@@ -187,8 +184,6 @@ export async function startHub(options: StartHubOptions): Promise<Result<Running
       // 每次用角色凭据认证都现读角色文件（add-role-claims D2）。
       principals: (id) => loadPrincipal(options.home, id),
       clock,
-      ...(options.leaseHolders ? { leaseHolders: options.leaseHolders } : {}),
-      ...(options.taskTokens ? { taskTokens: options.taskTokens } : {}),
       signal: shutdown.signal,
       ...(ledger ? { ledger } : {}),
       ...(options.version ? { version: options.version } : {}),

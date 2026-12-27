@@ -66,8 +66,7 @@ import {
  * - 日报日期是**计划触发时刻**本地日期的前一天（停机后补算也按计划时刻）；同一日期只记一次，重启、补跑、
  *   重复触发都只有一份（先查投影，账本写入收口再拦一次）。
  * - 只有要看一眼（`attention`）时，才在同一个写批次里写 `report.daily`、生成 `rpt.<日报日期>` 条目，
- *   并关闭已写进日报的 Digest 级自动放行记录与重试（原因 `digested`）和之前的日报条目
- *   （`superseded`）；仍卡住的任务的条目不关。全部正常的一天只记 `report.daily`，不进收件箱、不推送。
+ *   并关闭之前的日报条目（`superseded`）；其他条目都不关。全部正常的一天只记 `report.daily`，不进收件箱、不推送。
  * - 条目正文只有计数、编号、时间段和对象摘要；附带列出的其他条目标题与正文都经出口函数
  *   （`exitInboxItem`），带外部标记的换成固定提示，所以日报条目自己不带外部内容。
  * - `today()` 现算今天到此刻（`raindown report show --today`），不记账本。
@@ -411,12 +410,9 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const digest = open
       .filter((i) => i.level === 'digest' && i.source !== 'digest' && i.source !== 'outcome')
       .sort((a, b) => Number(isNew(b)) - Number(isNew(a)))
-    // 自动放行记录写进日报就关闭；"任务依赖的策略变了"同一来源，但要本人处理，不算在内。
-    const policy = digest.filter((i) => i.source === 'policy' && i.reason !== 'policy_changed')
-    const retries = digest.filter((i) => i.source === 'task_retry')
     const quietTasks = digest.filter((i) => i.source === 'task')
     const quietPicks = digest.filter((i) => i.source === 'pick')
-    const sectioned = new Set([...policy, ...retries, ...quietTasks, ...quietPicks])
+    const sectioned = new Set([...quietTasks, ...quietPicks])
     const quietOthers = digest.filter((i) => !sectioned.has(i))
     const report = buildDailyReport({
       date: w.date,
@@ -438,25 +434,14 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
         // 不用本人看、只在等中枢查完的不算（add-auto-accept D6）。
         verifying: ledger
           .listTasks({ status: 'verifying', trial: 'exclude', limit: -1 })
-          .filter(
-            (task) =>
-              task.contract.kind !== 'delivery' || isWaitingHumanStage(readTaskStage(ledger, task)),
-          ).length,
-        // 节点尚未确认回复或取消时，任务仍可能卡住，但已经不等本人。
-        questions: ledger
-          .listTasks({ status: 'blocked', trial: 'exclude', limit: -1 })
-          .filter(
-            (task) =>
-              task.contract.kind === 'delivery' || isWaitingHumanStage(readTaskStage(ledger, task)),
-          ).length,
+          .filter((task) => isWaitingHumanStage(readTaskStage(ledger, task))).length,
+        questions: ledger.listTasks({ status: 'blocked', trial: 'exclude', limit: -1 }).length,
         suggestions: ledger
           .listSuggestions({ state: 'pending' })
           .filter((s) => !o.held?.(suggestionItemId(s.id))).length,
         unclaimed: open.filter((i) => i.source === 'pick').length,
       },
       other: {
-        policy: policy.length,
-        retries: retries.length,
         quiet_blocked: quietTasks.length,
         quiet_pickups: quietPicks.length,
         ...(quietOthers.length > 0 ? { quiet_others: quietOthers.length } : {}),
@@ -485,8 +470,6 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     return {
       report,
       open,
-      policy,
-      retries,
       quietTasks,
       quietPicks,
       quietOthers,
@@ -495,7 +478,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
 
   /** 条目正文：日报本身，再附上原摘要列出的那几段（标题与正文都经出口函数）。 */
   function itemBody(c: ReturnType<typeof compose>, max: number): string {
-    // 成效只在所有原有段落之后追加一次，避免挤掉任务、策略和巡检内容。bot 的存档只写有几个要看一眼（会推送出去），
+    // 成效只在所有原有段落之后追加一次，避免挤掉任务和巡检内容。bot 的存档只写有几个要看一眼（会推送出去），
     // 放在日报前面：正文太长时从后面截。
     const { outcomes: _outcomes, bots: _bots, progress: _progress, ...r } = c.report
     const notices = [reportBotsNotice(c.report), reportProgressNotice(c.report.progress)].filter(
@@ -504,19 +487,17 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const exit = (i: InboxItemView) =>
       exitInboxItem({ kind: 'other' }, i, ledger.inboxItemProvenance(i.id))
     const sections: { title: string; rows: string[]; total: number; shown: number }[] = []
-    const section = (title: string, items: readonly InboxItemView[], withBody = false) => {
+    const section = (title: string, items: readonly InboxItemView[]) => {
       if (!items.length) return
       const rows = items
         .slice(0, REPORT_REMINDER_LIMIT)
         .map(exit)
-        .map((i) => (withBody ? `- ${i.title}\n${i.body}` : `- ${i.title}`))
+        .map((i) => `- ${i.title}`)
       sections.push({ title, rows, total: items.length, shown: 0 })
     }
     section(`通知后没人来领、只进日报的任务 ${c.quietPicks.length} 个：`, c.quietPicks)
     section(`只进日报的卡住任务 ${c.quietTasks.length} 个：`, c.quietTasks)
     section(`只进日报的其他提醒 ${c.quietOthers.length} 条：`, c.quietOthers)
-    section(`策略自动放行记录 ${c.policy.length} 条：`, c.policy)
-    section(`重试过的任务 ${c.retries.length} 条：`, c.retries, true)
     // 先为每类的条数和省略提示留位置，再轮流放标题，避免前一类挤掉后面的整段。
     const more = (n: number) => (n ? `\n- ……另有 ${n} 项` : '')
     const reserve = sections.reduce((n, s) => n + 2 + s.title.length + more(s.total).length, 0)
@@ -623,21 +604,13 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
           },
         }),
       )
-      // 之前的日报条目（含升级前的旧摘要）被这一份取代；自动放行记录、重试写进日报后关闭。
+      // 之前的日报条目（含升级前的旧摘要）被这一份取代。
       for (const prev of c.open.filter(
         (i) => i.source === 'digest' && (!i.id.startsWith('rpt.') || i.id < reportItemId(w.date)),
       )) {
         drafts.push({
           type: 'inbox.item_closed',
           payload: { item_id: prev.id, reason: 'superseded' },
-        })
-      }
-      for (const p of [...c.policy, ...c.retries]) {
-        drafts.push({
-          type: 'inbox.item_closed',
-          ...(p.task_id ? { task_id: p.task_id } : {}),
-          ...(p.workspace ? { workspace: p.workspace } : {}),
-          payload: { item_id: p.id, reason: 'digested', note: `已写入日报 ${w.date}` },
         })
       }
     }

@@ -291,8 +291,8 @@ export const reportWaiting = z.strictObject({
 
 /** 原日报的其他各段，只留计数。 */
 export const reportOther = z.strictObject({
-  policy: count,
-  retries: count,
+  policy: count.optional().meta({ description: '策略自动放行的记录；只有旧日报才有' }),
+  retries: count.optional().meta({ description: '重新派工的任务；只有旧日报才有' }),
   quiet_blocked: count,
   quiet_pickups: count,
   quiet_others: count.optional().meta({

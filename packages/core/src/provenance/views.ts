@@ -183,7 +183,7 @@ export function exitEvent<
 
 /**
  * 任务视图的出口：任务带外部内容（`tasks.external`）、读者无资格时，换掉由上报派生的文字
- * （卡住说明与提问、结果摘要）。合同目标、上下文是可信内容，不换。
+ * （卡住说明与提问）。合同目标、上下文是可信内容，不换。
  */
 export function exitTaskView<T extends TaskView>(
   reader: ExitReader,
@@ -195,10 +195,6 @@ export function exitTaskView<T extends TaskView>(
   return {
     ...task,
     blocked: task.blocked === null ? null : mapBlocked(task.blocked, f),
-    result:
-      task.result === null
-        ? null
-        : { ...task.result, summary: f(task.result.summary, 'result.summary') },
   }
 }
 

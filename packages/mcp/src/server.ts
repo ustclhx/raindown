@@ -13,20 +13,17 @@ import {
   invokeOperation,
   isDeclarableActor,
   isValidActor,
-  LEASE_TOKEN_FILE_ENV,
   type NetworkChannel,
   normalizeBindingWorkspace,
   type OpBinding,
   type Operation,
   principalId,
   type RaindownError,
-  readRaindownEnv,
   resolveRaindownHome,
   roleActor,
   roleSessionToolDescriptions,
   roleToolInput,
   sessionAllows,
-  taskId,
   toJsonDocument,
   USER_ACTOR,
   VERSION,
@@ -45,10 +42,7 @@ export interface RaindownMcpServerOptions {
   actor: string
   /** raindown-home 路径；省略时每次调用按 `RAINDOWN_HOME` / `~/raindown-home` 解析。 */
   home?: string
-  /**
-   * 会话绑定（add-m1-supervisor D6；tasks 4.1）：`--workspace`、`--task`。
-   * 写类操作只能作用于该 workspace；`task_create_managed` 自动以绑定的任务为 parent。
-   */
+  /** 会话绑定（`--workspace`）：写类操作只能作用于该 workspace。 */
   binding?: McpBindingOptions
   /** 暴露的操作列表，默认是 core 的全部 `operations`（测试可传入 fixture）。 */
   operations?: readonly Operation<never, unknown>[]
@@ -105,39 +99,25 @@ export function checkMcpActor(actor: string | undefined): RaindownError | null {
 
 /** `raindown mcp` 的绑定参数（未规范化）。 */
 export interface McpBindingOptions {
-  kind?: 'task' | undefined
   workspace?: string | undefined
-  task?: string | undefined
 }
 
-/**
- * 校验并规范化绑定参数：workspace 写成 `ws/<id>` 或 `<id>`；`--task` 必须与
- * `--workspace` 同时给出。都没给时返回 undefined（不绑定）。
- */
+/** 校验并规范化绑定参数：workspace 写成 `ws/<id>` 或 `<id>`；没给时返回 undefined（不绑定）。 */
 export function resolveMcpBinding(
   o: McpBindingOptions | undefined,
 ): { ok: true; binding: WorkspaceBinding | undefined } | { ok: false; error: RaindownError } {
-  const usage = (message: string) =>
-    ({ ok: false, error: { kind: 'usage', code: 'invalid_binding', message } }) as const
-  const given = (v: string | undefined) => v !== undefined && v !== ''
-  if (!o || (!given(o.workspace) && !given(o.task))) {
-    return { ok: true, binding: undefined }
-  }
-  if (!given(o.workspace)) return usage('--task 需要同时给出 --workspace <ws>')
-  const workspace = normalizeBindingWorkspace(o.workspace as string)
+  if (!o?.workspace) return { ok: true, binding: undefined }
+  const workspace = normalizeBindingWorkspace(o.workspace)
   if (!workspace)
-    return usage(`不合法的 --workspace：${JSON.stringify(o.workspace)}（应为 ws/<id>）`)
-  if (given(o.task) && !taskId.safeParse(o.task).success) {
-    return usage(`不合法的 --task：${JSON.stringify(o.task)}`)
-  }
-  return {
-    ok: true,
-    binding: {
-      workspace,
-      ...(o.kind ? { kind: o.kind } : {}),
-      ...(given(o.task) ? { task: o.task as string } : {}),
-    },
-  }
+    return {
+      ok: false,
+      error: {
+        kind: 'usage',
+        code: 'invalid_binding',
+        message: `不合法的 --workspace：${JSON.stringify(o.workspace)}（应为 ws/<id>）`,
+      },
+    }
+  return { ok: true, binding: { workspace } }
 }
 
 type JsonSchema = Record<string, unknown>
@@ -291,7 +271,7 @@ export function checkRoleId(role: string): RaindownError | null {
 
 /**
  * 创建角色会话的 MCP 服务（本机会话与网络入口共用这一个构造函数，add-bot-access D2、D6）：只列 `ROLE_SESSION_TOOLS`（角色有能力时多列对应的工具），工具说明取代码常量，
- * 不掺角色数据；不做普通身份校验和派工核定，继承来的身份、派工变量都不起作用。
+ * 不掺角色数据；不做普通身份校验，继承来的身份不起作用。
  */
 export function createRoleMcpServer(opts: RoleMcpServerOptions): Server {
   const bad = checkRoleId(opts.role)
@@ -349,8 +329,7 @@ export interface StdioServerHandle {
  * 以 stdio 传输启动服务。stdout 只承载 MCP 协议消息，任何日志都必须写 stderr。
  */
 export async function startStdioServer(opts: RaindownMcpServerOptions): Promise<StdioServerHandle> {
-  const resolved = await resolveLeaseMcpOptions(opts)
-  return connectStdio(createRaindownMcpServer(resolved))
+  return connectStdio(createRaindownMcpServer(opts))
 }
 
 async function connectStdio(server: Server): Promise<StdioServerHandle> {
@@ -365,39 +344,4 @@ async function connectStdio(server: Server): Promise<StdioServerHandle> {
   process.stdin.once('close', onEnd)
   await server.connect(transport)
   return { server, closed }
-}
-
-/** MCP 启动时从中枢核定派工绑定；命令行 task/workspace 只用于核对。 */
-export async function resolveLeaseMcpOptions(
-  opts: RaindownMcpServerOptions,
-): Promise<RaindownMcpServerOptions> {
-  if (!readRaindownEnv(LEASE_TOKEN_FILE_ENV)) return opts
-  const result = await new HubClient({
-    home: opts.home ?? resolveRaindownHome(process.env),
-    actor: opts.actor,
-  }).request('session-binding')
-  if (!result.ok) throw new RaindownMcpConfigError(result.error)
-  if (result.data.kind !== 'task') {
-    throw new RaindownMcpConfigError({
-      kind: 'failure',
-      code: 'forbidden',
-      message: '派工令牌未绑定 worker 任务',
-    })
-  }
-  const { task } = result.data
-  if (
-    (opts.binding?.task && opts.binding.task !== task.task_id) ||
-    (opts.binding?.workspace &&
-      normalizeBindingWorkspace(opts.binding.workspace) !== task.workspace)
-  ) {
-    throw new RaindownMcpConfigError({
-      kind: 'failure',
-      code: 'forbidden',
-      message: '命令行绑定与派工令牌不一致',
-    })
-  }
-  return {
-    ...opts,
-    binding: { kind: 'task', workspace: task.workspace, task: task.task_id },
-  }
 }

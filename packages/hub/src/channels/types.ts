@@ -29,10 +29,8 @@ export interface OutboundItem {
   workspace: string | null
   task_id: string | null
   title: string
-  /** 正文（任务卡住时是卡住说明，不含终端片段）。 */
+  /** 正文（任务卡住时是卡住说明）。 */
   text: string
-  /** 终端输出的末尾片段；没有或配置为不发送时为 null。 */
-  snippet: string | null
   /** 可用的操作；条目未关闭时，忽略（dismiss）总是可用，不在这里列出。 */
   actions: InboxItemAction[]
   /** 提问的候选答复（D11）：渠道显示为按钮，点选即以该选项答复；没有时省略。 */

@@ -6,13 +6,7 @@ import type {
   Statement,
   TaskStatus,
 } from '@raindown/core'
-import {
-  compareCursor,
-  EVIDENCE_INTERRUPTED,
-  mergeProvenance,
-  readExecutorInfo,
-} from '@raindown/core'
-import { indexTaskPrs } from './pr-index.ts'
+import { EVIDENCE_INTERRUPTED, mergeProvenance } from '@raindown/core'
 
 /**
  * 投影维护：唯一的 `apply(event)`（design D2）。
@@ -20,40 +14,8 @@ import { indexTaskPrs } from './pr-index.ts'
  * 增量写入（`append`）与重建（`rebuild`）都调用同一个函数，保证两者结果一致。
  * 这里假定事件已经通过校验（`parseLedgerEventDraft` + `checkTaskEvent` + store 的一致性检查），
  * 只负责把事件折叠进投影表，不做业务判断。
- *
- * 软状态列（`last_activity_at`、`activity_json`、`last_seen_at`、`leases.expires_at` 的续约值）
- * 不在这里维护，见 store 的 `touchNode` / `renewLease` / `recordActivity`。
  */
 export type Applier = (event: LedgerEvent) => void
-
-/**
- * 结束租约的事件：任务离开 running / verifying 时，当前租约随之释放。
- * 例外：`task.blocked` 带 `lease_held: true` 时（交互式执行器的 worker 还活着，D7a）不释放。
- */
-const RELEASING: ReadonlySet<LedgerEvent['type']> = new Set([
-  'task.done',
-  'task.failed',
-  'task.blocked',
-  'task.requeued',
-  'task.requeued_with_reply',
-  'task.cancelled',
-])
-
-/** 任务离开 blocked 的事件：尚未送达的回复不再有人等待，标记为 dropped。 */
-const DROPPING_REPLIES: ReadonlySet<LedgerEvent['type']> = new Set([
-  'task.handed_off',
-  'task.auto_closed',
-  'task.trial_finished',
-  'task.done',
-  'task.failed',
-  'task.unblocked',
-  'task.requeued',
-  'task.requeued_with_reply',
-  'task.cancelled',
-])
-
-const releases = (e: LedgerEvent) =>
-  RELEASING.has(e.type) && !(e.type === 'task.blocked' && e.payload.lease_held === true)
 
 export function createApplier(db: Database): Applier {
   const stmt = (() => {
@@ -78,7 +40,7 @@ export function createApplier(db: Database): Applier {
   }
   /**
    * 改状态的事件一律清掉没人来领的记号（add-bot-access D13）：离开待领，或再次入队（重试、放回）。
-   * 待领期间不改状态的事件（`task.pickup_overdue` 自己、策略判定等）不经过这里。
+   * 待领期间不改状态的事件（`task.pickup_overdue` 自己等）不经过这里。
    */
   const setStatus = (
     e: LedgerEvent,
@@ -87,20 +49,7 @@ export function createApplier(db: Database): Applier {
     ...params: (string | number | null)[]
   ) => touchTask(e, `, status = ?, pickup_overdue_seq = NULL${extra}`, status, ...params)
 
-  const releaseLease = (e: LedgerEvent) => {
-    stmt(
-      `UPDATE leases SET state = 'released', ended_at = ? WHERE task_id = ? AND state = 'active'`,
-    ).run(e.ts, e.task_id ?? null)
-  }
-
-  /** 先处理事件本身指向的回复，再把其余待送达回复标记为 dropped。 */
-  const dropPendingReplies = (e: LedgerEvent) => {
-    stmt(`UPDATE replies SET state = 'dropped' WHERE task_id = ? AND state = 'pending'`).run(
-      e.task_id ?? null,
-    )
-  }
-
-  /** 交付任务进入终态时结束有效领取（D4）；托管任务没有领取，语句不影响任何行。 */
+  /** 交付任务进入终态时结束有效领取（D4）。 */
   const endClaim = (e: LedgerEvent, reason: ClaimEndReason) => {
     stmt(
       `UPDATE task_claims SET state = 'ended', ended_at = ?, ended_seq = ?, end_reason = ?
@@ -192,27 +141,15 @@ export function createApplier(db: Database): Applier {
   }
 
   return (e) => {
-    if (releases(e)) releaseLease(e)
-    applyEvent(e)
-    indexTaskPrs(db, e)
-    if (DROPPING_REPLIES.has(e.type)) dropPendingReplies(e)
-  }
-
-  function applyEvent(e: LedgerEvent) {
     switch (e.type) {
-      case 'task.out_of_band':
-      case 'policy.changed':
-      case 'policy.decided':
-        // 策略判定只供审计，不修改任务或租约投影。
-        return
       case 'task.created': {
         const c = e.payload.contract
         stmt(
           `INSERT INTO tasks (id, workspace, status, kind, contract_json, deliverable_json,
-             idempotency_key, parent, attempt, created_seq, last_seq, created_at, updated_at,
+             idempotency_key, parent, created_seq, last_seq, created_at, updated_at,
              created_by, mandate_json, assignee, trial_run, trial_part, readonly,
              automation_group, external)
-           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           e.task_id ?? null,
           e.workspace ?? null,
@@ -228,34 +165,14 @@ export function createApplier(db: Database): Applier {
           e.ts,
           e.actor,
           e.payload.mandate ? JSON.stringify(e.payload.mandate) : null,
-          c.kind === 'delivery' ? (c.assignee ?? null) : null,
-          c.kind === 'delivery' ? (c.trial?.run_id ?? null) : null,
-          c.kind === 'delivery' ? (c.trial?.part ?? null) : null,
+          c.assignee ?? null,
+          c.trial?.run_id ?? null,
+          c.trial?.part ?? null,
           // add-observations-and-triage D14：只读、自动化分组、来源标记（外部内容累计的起点）。
           e.payload.readonly === true ? 1 : 0,
           e.payload.automation?.group ?? null,
           e.payload.provenance === undefined ? null : JSON.stringify(e.payload.provenance),
         )
-        return
-      }
-      case 'task.started':
-        setStatus(
-          e,
-          'running',
-          // resume 只给紧接着的这一次执行，开始执行即消费（重建时同样在此清空）。
-          ', attempt = ?, started_at = ?, blocked_json = NULL, resume_json = NULL',
-          e.payload.attempt,
-          e.ts,
-        )
-        return
-      case 'lease.granted': {
-        const p = e.payload
-        stmt(
-          `INSERT INTO leases (lease_id, task_id, node_id, attempt, token_sha256, ttl_s,
-             granted_at, expires_at, state)
-           SELECT ?, id, ?, attempt, ?, ?, ?, ?, 'active' FROM tasks WHERE id = ?`,
-        ).run(p.lease_id, p.node_id, p.token_sha256, p.ttl_s, e.ts, p.expires_at, e.task_id ?? null)
-        touchTask(e, '')
         return
       }
       // ---- 交付任务（D4、D5、D8） ----
@@ -274,7 +191,6 @@ export function createApplier(db: Database): Applier {
           e.ts,
           e.seq,
         )
-        // 领取不增加 attempt：attempt 只数节点派工。
         setStatus(e, 'running', ', started_at = ?', e.ts)
         return
       }
@@ -456,44 +372,22 @@ export function createApplier(db: Database): Applier {
         setStatus(e, passed ? 'done' : 'cancelled', ', finished_at = ?, blocked_json = NULL', e.ts)
         return
       }
-      case 'task.verifying':
-        setStatus(e, 'verifying')
-        return
-      case 'task.done':
-        setStatus(
-          e,
-          'done',
-          ', finished_at = ?, result_json = ?, blocked_json = NULL',
-          e.ts,
-          JSON.stringify(e.payload.result),
-        )
-        return
       case 'task.failed':
         endClaim(e, 'failed')
-        setStatus(
-          e,
-          'failed',
-          ', finished_at = ?, result_json = ?, blocked_json = NULL',
-          e.ts,
-          e.payload.result === undefined ? null : JSON.stringify(e.payload.result),
-        )
+        setStatus(e, 'failed', ', finished_at = ?, blocked_json = NULL', e.ts)
         addExternal(e, e.payload.provenance)
         return
       case 'task.blocked': {
         const p = e.payload
         const blocked = {
           reason: p.reason,
-          basis: p.basis ?? 'inferred',
+          basis: p.basis,
           ...(p.question ? { question: p.question } : {}),
           ...(p.missing ? { missing: p.missing } : {}),
           ...(p.tried ? { tried: p.tried } : {}),
           message: p.message,
-          ...(p.tail ? { tail: p.tail } : {}),
-          ...(p.session ? { session: p.session } : {}),
-          ...(p.prior_reason ? { prior_reason: p.prior_reason } : {}),
-          ...(p.diff_stat ? { diff_stat: p.diff_stat } : {}),
         }
-        // 交付任务的提问、报卡住：领取暂停计时（托管任务没有领取，语句不影响任何行）。
+        // 交付任务的提问、报卡住：领取暂停计时。
         pauseClaim(e)
         setStatus(e, 'blocked', ', blocked_json = ?', JSON.stringify(blocked))
         addExternal(e, p.provenance)
@@ -509,16 +403,6 @@ export function createApplier(db: Database): Applier {
         resumeClaim(e)
         setStatus(e, 'running', ', blocked_json = NULL')
         return
-      case 'task.reply_fetched':
-        stmt('UPDATE replies SET fetched_at = COALESCE(fetched_at, ?) WHERE id = ?').run(
-          e.ts,
-          e.payload.reply_id,
-        )
-        touchTask(e, '')
-        return
-      case 'task.reply_dropped':
-        stmt(`UPDATE replies SET state = 'dropped' WHERE id = ?`).run(e.payload.reply_id)
-        return
       case 'task.replied':
         stmt(
           `INSERT INTO replies (id, task_id, kind, text, by, created_at, created_seq, state)
@@ -527,33 +411,13 @@ export function createApplier(db: Database): Applier {
           e.payload.reply_id,
           e.task_id ?? null,
           e.payload.kind,
-          e.payload.text ?? null,
+          e.payload.text,
           e.actor,
           e.ts,
           e.seq,
         )
         touchTask(e, '')
         return
-      case 'task.requeued_with_reply': {
-        const reply = stmt('SELECT kind, text, by FROM replies WHERE id = ?').get(
-          e.payload.reply_id,
-        ) as { kind: string; text: string | null; by: string } | undefined
-        stmt(`UPDATE replies SET state = 'requeued', delivered_at = ? WHERE id = ?`).run(
-          e.ts,
-          e.payload.reply_id,
-        )
-        const resume = {
-          reply: {
-            reply_id: e.payload.reply_id,
-            kind: reply?.kind ?? 'text',
-            ...(reply?.text != null ? { text: reply.text } : {}),
-            by: reply?.by ?? 'unknown',
-          },
-          ...(e.payload.session ? { session: e.payload.session } : {}),
-        }
-        setStatus(e, 'queued', ', blocked_json = NULL, resume_json = ?', JSON.stringify(resume))
-        return
-      }
       case 'task.requeued':
         if (e.payload.reason === 'owner_return') {
           // 退回自动完成的任务（add-auto-accept D4）：那份结果单记为退回，重新排队并改指派；旧领取不恢复。
@@ -572,14 +436,7 @@ export function createApplier(db: Database): Applier {
           )
           return
         }
-        setStatus(
-          e,
-          'queued',
-          ', blocked_json = NULL, result_json = NULL, finished_at = NULL, resume_json = NULL',
-        )
-        return
-      case 'task.cancel_requested':
-        touchTask(e, ', cancel_requested = 1')
+        setStatus(e, 'queued', ', blocked_json = NULL, finished_at = NULL')
         return
       case 'task.cancelled':
         endClaim(e, 'cancelled')
@@ -587,61 +444,8 @@ export function createApplier(db: Database): Applier {
         stmt(
           `UPDATE task_submissions SET state = 'void' WHERE task_id = ? AND state = 'pending'`,
         ).run(e.task_id ?? null)
-        setStatus(
-          e,
-          'cancelled',
-          ', finished_at = ?, blocked_json = NULL, result_json = ?',
-          e.ts,
-          e.payload.result === undefined ? null : JSON.stringify(e.payload.result),
-        )
+        setStatus(e, 'cancelled', ', finished_at = ?, blocked_json = NULL', e.ts)
         return
-      case 'task.lease_expired':
-        stmt(`UPDATE leases SET state = 'expired', ended_at = ? WHERE lease_id = ?`).run(
-          e.ts,
-          e.payload.lease_id,
-        )
-        touchTask(e, '')
-        return
-      case 'task.branch_reported':
-        touchTask(
-          e,
-          ', branch = ?, worktree = ?, repo_snapshot_json = ?',
-          e.payload.branch,
-          e.payload.worktree ?? null,
-          e.payload.repo_snapshot ? JSON.stringify(e.payload.repo_snapshot) : null,
-        )
-        return
-      case 'task.attempt_ended':
-      case 'task.policy_changed':
-        // 这里只推进任务的 last_seq。
-        touchTask(e, '')
-        return
-      case 'node.registered': {
-        const p = e.payload
-        stmt(
-          `INSERT INTO nodes (node_id, hostname, version, capabilities_json, executors_json,
-             concurrency, registered_at, isolation_probe_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (node_id) DO UPDATE SET hostname = excluded.hostname,
-             version = excluded.version, capabilities_json = excluded.capabilities_json,
-             executors_json = excluded.executors_json, concurrency = excluded.concurrency,
-             registered_at = excluded.registered_at,
-             isolation_probe_json = COALESCE(excluded.isolation_probe_json, nodes.isolation_probe_json)`,
-        ).run(
-          p.node_id,
-          p.hostname,
-          p.version,
-          JSON.stringify(p.capabilities),
-          // 旧注册事件也补齐能力，保证重放后的投影与新注册一致。
-          JSON.stringify(readExecutorInfo.array().parse(p.executors ?? [])),
-          p.concurrency,
-          e.ts,
-          // 不带探针结果的注册（节点重启后探针尚未完成、旧中枢回退、降级到旧节点）沿用之前的结果，
-          // 使“通过 → 不通过”的比较不会被中间的空注册打断；过期结果不会被当作已施加（PROBE_MAX_AGE_MS）。
-          p.isolation_probe ? JSON.stringify(p.isolation_probe) : null,
-        )
-        return
-      }
       case 'inbox.item_created': {
         const p = e.payload
         stmt(
@@ -772,47 +576,6 @@ export function createApplier(db: Database): Applier {
             itemId,
           )
         }
-        return
-      }
-      case 'task.input_added':
-        stmt(
-          `INSERT INTO task_inputs (seq, task_id, source, pr_event_seq, state)
-           VALUES (?, ?, ?, ?, 'pending')`,
-        ).run(e.seq, e.task_id ?? null, e.payload.source, e.payload.pr_event_seq)
-        touchTask(e, '')
-        return
-      case 'task.input_delivered':
-        for (const seq of e.payload.input_seqs) {
-          stmt(
-            `UPDATE task_inputs SET state = ?, delivered_at = ?, lease_id = ?
-             WHERE seq = ? AND task_id = ? AND state = 'pending'`,
-          ).run(e.payload.via ?? 'running', e.ts, e.payload.lease_id, seq, e.task_id ?? null)
-        }
-        touchTask(e, '')
-        return
-      case 'pr.dispatched':
-        return
-      case 'pr.subscribed':
-        stmt(
-          `INSERT INTO pr_subscriptions (subscribed_seq, task_id, workspace, pr, role, subscribed_at, state)
-           VALUES (?, ?, ?, ?, ?, ?, 'active')`,
-        ).run(e.seq, e.task_id ?? null, e.workspace ?? null, e.payload.pr, e.payload.role, e.ts)
-        return
-      case 'pr.unsubscribed':
-        stmt(
-          `UPDATE pr_subscriptions SET state = 'ended', ended_at = ?, ended_seq = ?, reason = ?
-           WHERE task_id = ? AND pr = ? AND state = 'active'`,
-        ).run(e.ts, e.seq, e.payload.reason, e.task_id ?? null, e.payload.pr)
-        return
-      case 'pr.event': {
-        const row = stmt(
-          'SELECT cursor FROM pr_cursors WHERE workspace = ? AND pr = ? AND kind = ?',
-        ).get(e.workspace ?? null, e.payload.pr, e.payload.kind) as { cursor: string } | undefined
-        if (row && compareCursor(row.cursor, e.payload.cursor) >= 0) return
-        stmt(
-          `INSERT INTO pr_cursors (workspace, pr, kind, cursor, seq) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT (workspace, pr, kind) DO UPDATE SET cursor = excluded.cursor, seq = excluded.seq`,
-        ).run(e.workspace ?? null, e.payload.pr, e.payload.kind, e.payload.cursor, e.seq)
         return
       }
       case 'hub.started':
@@ -977,7 +740,7 @@ export function createApplier(db: Database): Applier {
       case 'hub.rebuilt':
       case 'channel.rebound':
       case 'channel.unlinked':
-        // 中枢运维事件不影响这些投影（租约顺延属于软状态，由调用方直接更新 expires_at）。
+        // 中枢运维事件不影响这些投影。
         return
       default:
         // 账本可能来自更新的版本；未知事件不影响当前版本的投影。

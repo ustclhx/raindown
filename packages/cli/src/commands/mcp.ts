@@ -1,8 +1,7 @@
-import { LEASE_TOKEN_FILE_ENV, ok, readRaindownEnv } from '@raindown/core'
+import { ok } from '@raindown/core'
 import {
   checkMcpActor,
   RaindownMcpConfigError,
-  resolveMcpBinding,
   type StdioServerHandle,
   startRoleStdioServer,
   startStdioServer,
@@ -18,39 +17,27 @@ import { defineCommand } from '../command.ts'
 export const mcpCommand = defineCommand({
   name: 'mcp',
   summary:
-    '以 stdio 传输启动 MCP 服务：--role <标识> 以角色身份接入；否则按派工绑定暴露工具（需要 --actor）',
-  usage: 'mcp --role <标识> | mcp --actor <name> [--task <id>] [--workspace <ws>]',
+    '以 stdio 传输启动 MCP 服务：--role <标识> 以角色身份接入；否则用 --actor 写明是哪个工具',
+  usage: 'mcp --role <标识> | mcp --actor <name> [--workspace <ws>]',
   roleSession: true,
   options: {
     role: {
       type: 'string',
       description:
-        '以这个角色的身份接入（凭据从 RAINDOWN_HUB_TOKEN_FILE 指向的文件读取）；不能和 --actor、--workspace、--task 一起用',
+        '以这个角色的身份接入（凭据从 RAINDOWN_HUB_TOKEN_FILE 指向的文件读取）；不能和 --actor、--workspace 一起用',
     },
     workspace: {
       type: 'string',
-      description: '绑定 workspace：写类操作只能作用于它（由节点注入）',
-    },
-    task: {
-      type: 'string',
-      description: '核对派工绑定的任务；只绑定项目时作为 task_create_managed 的默认 parent',
+      description: '绑定 workspace：写类操作只能作用于它',
     },
   },
   run: async ({ actor, actorGiven, options, role }) => {
     if (role !== undefined) return serve(() => startRoleStdioServer({ role }))
     const bad = checkMcpActor(actorGiven ? actor : undefined)
     if (bad) return { ok: false, error: bad }
-    const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
-    const bindingOptions = {
-      workspace: str(options.workspace),
-      task: str(options.task),
-    }
-    // worker 的 --task 可以单独给出，workspace 由中枢按派工凭证核定。
-    if (!readRaindownEnv(LEASE_TOKEN_FILE_ENV)) {
-      const bound = resolveMcpBinding(bindingOptions)
-      if (!bound.ok) return { ok: false, error: bound.error }
-    }
-    return serve(() => startStdioServer({ actor, binding: bindingOptions }))
+    const binding =
+      typeof options.workspace === 'string' ? { workspace: options.workspace } : undefined
+    return serve(() => startStdioServer({ actor, ...(binding ? { binding } : {}) }))
   },
   human: () => '',
 })

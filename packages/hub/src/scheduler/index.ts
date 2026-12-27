@@ -1,9 +1,9 @@
 import { fail, ok, type Result } from '@raindown/core'
 import { Cron } from 'croner'
 import type { LedgerStore } from '../ledger/store.ts'
-import { SLEEP_THRESHOLD_MS } from '../nodes/sleep.ts'
 import type { HubClock } from '../server/clock.ts'
 import { consoleLogger, type HubLogger } from '../server/maintenance.ts'
+import { SLEEP_THRESHOLD_MS } from './sleep.ts'
 
 export interface SchedulerOptions {
   ledger: LedgerStore

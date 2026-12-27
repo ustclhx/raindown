@@ -49,8 +49,6 @@ import { insertTerms, rankStored, snippetOf, termsTableSql } from './stored.ts'
 import { syncTransaction } from './sync.ts'
 import {
   encodeScopes,
-  filterJournalBody,
-  journalReadable,
   type KbVisibility,
   scopesVisible,
   splitJournal,
@@ -289,7 +287,7 @@ async function readSynced<T>(
   prepare?: (db: Database, entries: TrustedEntry[]) => Promise<MeaningRank>,
 ): Promise<Result<T>> {
   const visibility = visibilityOfReader(reader)
-  const withJournal = visibility === null || journalReadable(visibility)
+  const withJournal = visibility === null
   let step = 'index_failed'
   let db: Database | undefined
   try {
@@ -486,7 +484,7 @@ function rankAll(
     input.includeJournal !== false &&
     input.tier === undefined &&
     input.type === undefined &&
-    (visibility === undefined || journalReadable(visibility))
+    visibility === undefined
   const trusted = rank(conditions.join(' AND '), params)
   const byWord = new Map(trusted.hits.map((h) => [h.id, h.doc]))
   const sources = new Map(meaning.map((h) => [h.id, h.source]))
@@ -700,7 +698,7 @@ export async function queryIndex(
     ]
     const params: SqlValue[] = indexed.flatMap((w) => [w.key, w.value])
     if (visibility) {
-      if (!journalReadable(visibility)) conditions.push("e.tier != 'journal'")
+      conditions.push("e.tier != 'journal'")
       const scope = visibleScopeSql(visibility)
       conditions.push(scope.sql)
       params.push(...scope.params)
@@ -734,7 +732,7 @@ export async function queryIndex(
 /**
  * 按标识读一条知识，不依赖索引缓存。旧格式、符号链接、格式不合法的文件与不存在相同（`not_found`），
  * 外部调研先判资格再读文件。可信条目本人拿完整记录，其他读者拿公开视图（D7）。
- * 按项目过滤的读者：不可见的条目与不存在的条目返回同样的 not_found；journal 只保留可见的记录。
+ * 按项目过滤的读者：不可见的条目、日志与不存在的条目返回同样的 not_found。
  */
 export async function getEntry(
   home: string,
@@ -750,13 +748,10 @@ export async function getEntry(
   const notFound = fail('failure', 'not_found', `未找到条目：${id}`)
   if (id.startsWith('journal/')) {
     // 角色读日志与条目不存在相同（D6），不去读那天的日志文件。
-    if (visibility && !journalReadable(visibility)) return notFound
+    if (visibility) return notFound
     const name = `${id.slice('journal/'.length)}.md`
     if (!(await journalFiles(home)).includes(name)) return notFound
-    const raw = await readFile(join(raindownPaths(home).journal, name), 'utf8')
-    const body = visibility ? filterJournalBody(raw, visibility) : raw
-    // 没有可见记录的 journal 与不存在的条目一样返回 not_found，不暴露那天有日志。
-    if (body === '') return notFound
+    const body = await readFile(join(raindownPaths(home).journal, name), 'utf8')
     return ok({ id, tier: 'journal', title: id, summary: '', body, fields: {} })
   }
   const read = await readTrustedEntry(raindownPaths(home).brain, id)

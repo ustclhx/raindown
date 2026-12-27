@@ -238,7 +238,7 @@ export interface JournalReceipt extends WriteReceipt {
 
 /**
  * 转义正文行首（可有缩进）的 `#`：正文不能伪造 journal 记录标题行，也不会在按记录过滤时切出新段，
- * 记录归属（workspace）的判定因此只取决于真正的标题行（add-worker-credential-isolation D3）。
+ * 记录归属（workspace）的判定因此只取决于真正的标题行。
  */
 export const escapeJournalHeadings = (text: string): string => text.replace(/^([ \t]*)#/gm, '$1\\#')
 

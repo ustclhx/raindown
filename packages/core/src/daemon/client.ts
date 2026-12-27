@@ -5,13 +5,11 @@ import { readRaindownEnv } from '../env.ts'
 import { raindownPaths } from '../home.ts'
 import type { InboxActRequest, inboxListQuery } from '../inbox/schema.ts'
 import { fillPath, pathParamNames } from '../ledger/common.ts'
-import type { UnsubscribeTaskRequest } from '../ledger/pr-subscription.ts'
 import {
   type CancelTaskRequest,
   CREDENTIAL_MISSING,
   CREDENTIAL_MISSING_MESSAGE,
   type CreateDeliveryTaskRequest,
-  type CreateTaskRequest,
   compatibleTaskShowResponse,
   ENDPOINTS,
   type EndpointDef,
@@ -20,10 +18,8 @@ import {
   type HealthData,
   HUB_UNAVAILABLE,
   type HubStatusData,
-  type IssueTokenRequest,
   type listTasksQuery,
   okBody,
-  type PolicyCheckRequest,
   type ReplyTaskRequest,
   type RetryTaskRequest,
   type RoleClaimTaskData,
@@ -59,7 +55,7 @@ export interface HubClientOptions {
   /** 写入 `X-Raindown-Actor`。user token 可以借此降级；绑定 token 必须与绑定身份一致。 */
   actor: string
   /**
-   * 显式的中枢 token。缺省时依次取 `RAINDOWN_LEASE_TOKEN_FILE`（worker 派工）、`RAINDOWN_HUB_TOKEN_FILE` 指向的文件、`RAINDOWN_HUB_TOKEN`（例如签发给某个 AI 的绑定 token），
+   * 显式的中枢 token。缺省时依次取 `RAINDOWN_HUB_TOKEN_FILE` 指向的文件、`RAINDOWN_HUB_TOKEN`，
    * 最后取 `state/hub.token`（user token）。角色会话不用这一串，见 `binding`。
    */
   token?: string
@@ -71,7 +67,7 @@ export interface HubClientOptions {
   binding?: OpBinding
   /** 默认 5 秒；覆盖整个 HTTP 请求与响应体读取。 */
   timeoutMs?: number
-  /** 常驻服务只检查本目录配置的中枢，不使用当前终端的派工地址和凭据。 */
+  /** 常驻服务只检查本目录配置的中枢，不使用当前终端里的凭据。 */
   localUser?: boolean
   fetch?: (request: Request) => Promise<Response>
 }
@@ -82,9 +78,7 @@ export type HubStatus = HealthData & {
   secrets?: HubStatusData['secrets']
   wake_secrets?: HubStatusData['wake_secrets']
   role_conflicts?: HubStatusData['role_conflicts']
-  policies?: HubStatusData['policies']
   channels?: HubStatusData['channels']
-  pr_watch?: HubStatusData['pr_watch']
 }
 
 /**
@@ -96,36 +90,13 @@ export type JsonEndpointOf<E extends Readonly<Record<string, EndpointDef>>> = {
 }[keyof E & string]
 export type JsonEndpoint = JsonEndpointOf<typeof ENDPOINTS>
 type ResponseData<N extends JsonEndpoint> = z.infer<(typeof ENDPOINTS)[N]['response']>
-/** 进程以绑定 token 访问中枢时设置的环境变量（design D9）。 */
+/** 进程以指定 token 访问中枢时设置的环境变量（design D9）。 */
 export const HUB_TOKEN_ENV = 'RAINDOWN_HUB_TOKEN'
 /**
  * 进程从文件读取中枢 token 时设置的环境变量（优先于 `RAINDOWN_HUB_TOKEN`）：
  * 只把路径交给 MCP 进程，token 本身不进 argv 与 env。
  */
 export const HUB_TOKEN_FILE_ENV = 'RAINDOWN_HUB_TOKEN_FILE'
-/** worker 派工凭证的文件路径；优先于通用中枢凭证，读取失败时不降级。 */
-export const LEASE_TOKEN_FILE_ENV = 'RAINDOWN_LEASE_TOKEN_FILE'
-/**
- * 节点随派工令牌交给受管 MCP 的中枢地址（不是凭证；add-worker-credential-isolation D2、D3）。
- * 只在任务绑定会话（设置了 `RAINDOWN_LEASE_TOKEN_FILE`）中使用：worker 侧不读 `config/hub.yaml`，
- * 隔离后 `config/` 对 worker 不可读。无绑定与唤醒绑定仍按 `config/hub.yaml` 解析。
- */
-export const HUB_URL_ENV = 'RAINDOWN_HUB_URL'
-
-/** 任务绑定会话的中枢地址：只接受 http(s) 地址；不合法时返回 undefined（回退到配置）。 */
-export function leaseHubUrl(): string | undefined {
-  if (!readRaindownEnv(LEASE_TOKEN_FILE_ENV)) return undefined
-  const raw = readRaindownEnv(HUB_URL_ENV)
-  if (!raw) return undefined
-  try {
-    const url = new URL(raw)
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
-    return raw.replace(/\/+$/, '')
-  } catch {
-    return undefined
-  }
-}
-
 /**
  * 角色会话的凭据（D7）：直接读 `process.env.RAINDOWN_HUB_TOKEN_FILE`（不经 `FLOW_*` 回退），每次现读、
  * 不缓存。变量没设、文件不存在、为空、读不出，或内容不是 `fhr_` 开头的角色凭据，都是本地
@@ -247,25 +218,18 @@ export class HubClient {
     }
     if (binding !== undefined)
       return this.sendAsRole(binding.role, endpoint, input, pathParams, schema)
-    let base = this.options.localUser ? undefined : leaseHubUrl()
-    if (base === undefined) {
-      const config = await loadHubConfig(this.options.home)
-      if (!config.ok) return config
-      base = resolveHubUrl(config.data)
-    }
+    const config = await loadHubConfig(this.options.home)
+    if (!config.ok) return config
     let token: string | undefined
     if (endpoint.auth) {
       token = this.options.token?.trim() || undefined
-      const tokenFile = this.options.localUser
-        ? undefined
-        : (readRaindownEnv(LEASE_TOKEN_FILE_ENV) ?? readRaindownEnv(HUB_TOKEN_FILE_ENV))
+      const tokenFile = this.options.localUser ? undefined : readRaindownEnv(HUB_TOKEN_FILE_ENV)
       if (token === undefined && tokenFile) {
         // 指定了 token 文件就只用它：读不到时失败，不回退到 user token。
         try {
           token = (await readFile(tokenFile, 'utf8')).trim()
         } catch (err) {
-          if (isMissing(err))
-            return fail('failure', 'token_file_missing', '中枢 token 文件不存在（派工可能已结束）')
+          if (isMissing(err)) return fail('failure', 'token_file_missing', '中枢 token 文件不存在')
           return fail('failure', 'read_failed', '无法读取中枢 token 文件')
         }
         if (!token) return fail('failure', 'token_file_missing', '中枢 token 文件为空')
@@ -281,7 +245,7 @@ export class HubClient {
       }
       if (!token) return unavailable()
     }
-    return this.exchange(endpoint, input, pathParams, schema, base, {
+    return this.exchange(endpoint, input, pathParams, schema, resolveHubUrl(config.data), {
       ...(token ? { [HEADERS.authorization]: `Bearer ${token}` } : {}),
       [HEADERS.actor]: this.options.actor,
     })
@@ -373,9 +337,6 @@ export class HubClient {
     return ok(parsed.data.data as T)
   }
 
-  createTask(input: CreateTaskRequest) {
-    return this.request('tasks-create', input)
-  }
   listTasks(input: z.input<typeof listTasksQuery> = {}) {
     return this.request('tasks-list', input)
   }
@@ -435,9 +396,6 @@ export class HubClient {
   retryTask(id: string, input: RetryTaskRequest = {}) {
     return this.request('tasks-retry', input, id)
   }
-  unsubscribeTask(id: string, input: UnsubscribeTaskRequest) {
-    return this.request('tasks-unsubscribe', input, id)
-  }
   replyTask(id: string, input: ReplyTaskRequest) {
     return this.request('tasks-reply', input, id)
   }
@@ -447,17 +405,11 @@ export class HubClient {
   actInbox(id: string, input: InboxActRequest) {
     return this.request('inbox-act', input, id)
   }
-  checkPolicy(input: PolicyCheckRequest) {
-    return this.request('policy-check', input)
-  }
   health() {
     return this.request('health')
   }
   rebuild() {
     return this.request('hub-rebuild')
-  }
-  issueToken(input: IssueTokenRequest) {
-    return this.request('hub-tokens-issue', input)
   }
   listTokens() {
     return this.request('hub-tokens-list')

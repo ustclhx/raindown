@@ -104,7 +104,7 @@ export function createDaemonCommands(
   return [
     defineCommand({
       name: 'daemon install',
-      summary: '安装或更新 launchd 中枢与节点，并等待中枢就绪',
+      summary: '安装或更新常驻的中枢，等它就绪',
       run: async () => {
         const bunPath = process.versions.bun ? process.execPath : findExecutable('bun')
         if (!bunPath) return fail('failure', 'bun_not_found', '未找到 bun，请先安装 bun')
@@ -119,20 +119,20 @@ export function createDaemonCommands(
       },
       human: (health) =>
         [
-          `已安装 dev.raindown.hub 和 dev.raindown.node；中枢 ${health.version} 已就绪（账本序号 ${health.ledger_seq}）${health.removedLegacyLabels.length ? `；已停止并移除旧服务 ${health.removedLegacyLabels.join('、')}` : ''}`,
+          `已安装 dev.raindown.hub；中枢 ${health.version} 已就绪（账本序号 ${health.ledger_seq}）${health.removedLegacyLabels.length ? `；已停止并移除旧服务 ${health.removedLegacyLabels.join('、')}` : ''}`,
           `数据目录：${health.home}`,
           `运行的代码：${health.code.path}${health.code.commit === null ? '' : `（提交 ${health.code.commit}）`}`,
         ].join('\n'),
     }),
     defineCommand({
       name: 'daemon uninstall',
-      summary: '停止并移除 launchd 中枢与节点，保留全部账本数据',
+      summary: '停止并移除常驻的中枢，保留全部账本数据',
       run: () => uninstallDaemons(options()),
       human: ({ labels }) => `已停止并移除 ${labels.join('、')}`,
     }),
     defineCommand({
       name: 'daemon status',
-      summary: '检查 launchd 进程、安装路径、中枢健康与最近备份',
+      summary: '检查常驻进程、安装路径、中枢健康与最近备份',
       run: () => daemonStatus(options()),
       human: formatDaemonStatus,
       humanError: (error) =>

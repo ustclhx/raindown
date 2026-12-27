@@ -13,14 +13,14 @@ export interface OpContext {
   /** 调用入口，用于记录来源，例如随手记的 `source`。 */
   via: 'cli' | 'mcp'
   /**
-   * MCP 会话绑定（add-m1-supervisor D6；tasks 4.1）：`raindown mcp --workspace <ws> --task <id>`。
+   * MCP 会话绑定（add-m1-supervisor D6；tasks 4.1）：`raindown mcp --workspace <ws>`。
    * 只是本地预检，经中枢的写操作最终以中枢的判定为准；见 `applyBinding`。
    */
   binding?: OpBinding
 }
 
 /**
- * 会话绑定：派工会话与 `--workspace` 会话绑定 workspace（`WorkspaceBinding`）；`raindown mcp --role <标识>`
+ * 会话绑定：`--workspace` 会话绑定 workspace（`WorkspaceBinding`）；`raindown mcp --role <标识>`
  * 是角色会话（`RoleBinding`，add-role-claims D7）。没有绑定的是未绑定会话。
  */
 export type OpBinding = WorkspaceBinding | RoleBinding
@@ -48,14 +48,11 @@ export interface NetworkChannel {
   fetch: (request: Request) => Promise<Response>
 }
 
-/** MCP 会话绑定的 workspace 与任务。 */
+/** MCP 会话绑定的 workspace。 */
 export interface WorkspaceBinding {
-  /** task 为 worker 的受限派工绑定；缺省只绑定 workspace。 */
-  kind?: 'task'
+  kind?: undefined
   /** 绑定的 workspace，完整引用 `ws/<id>`。 */
   workspace: string
-  /** 绑定的任务；`task_create_managed` 未写 parent 时以它为 parent。 */
-  task?: string
 }
 
 export interface Operation<I = Record<string, unknown>, O = unknown> {
@@ -79,7 +76,7 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
    */
   cliFlags?: Readonly<Record<string, string>>
   /**
-   * 输入没通过校验时，按原始输入补一句怎么改（例如旧的托管载荷发给 `task_create` 时提示改用新名字）。
+   * 输入没通过校验时，按原始输入补一句怎么改。
    * 两个入口都在解析错误处调用，不放在 `run` 里。
    */
   inputHint?(raw: unknown): string | undefined
@@ -119,7 +116,7 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
   roleParams?: Readonly<Record<string, string>>
   /**
    * 会话绑定 workspace 时对输入的本地检查与改写（输入已通过 schema 校验）：
-   * 例如写别的 workspace 返回 `workspace_mismatch`、`task_create_managed` 自动填 parent。
+   * 例如写别的 workspace 返回 `workspace_mismatch`。
    * 没有它的写类操作在本地不做 workspace 检查，由中枢按 token 裁决。
    */
   bind?(input: I, binding: WorkspaceBinding): Result<I>

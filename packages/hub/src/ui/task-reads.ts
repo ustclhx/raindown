@@ -24,10 +24,7 @@ export const roleNames = (
 export const signOffOfTask = (
   read: PlatformSignOffReader | undefined,
   task: TaskView,
-): PlatformSignOffStatus | null =>
-  task.contract.kind === 'delivery' && task.status === 'verifying'
-    ? (read?.(task.id) ?? null)
-    : null
+): PlatformSignOffStatus | null => (task.status === 'verifying' ? (read?.(task.id) ?? null) : null)
 
 export const NO_PROGRESS: ProgressView = {
   bots: [],

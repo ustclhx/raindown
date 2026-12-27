@@ -33,8 +33,6 @@ export interface RaindownPaths {
   state: string
   /** `config/workspaces/`：workspace 定义。 */
   workspaces: string
-  /** `config/roles/`：托管任务的执行配置（执行器、权限、提示词）。能领任务的角色在 `config/principals/`。 */
-  roles: string
   /** brain 中的固定文件。 */
   brainAgents: string
   brainIndex: string
@@ -43,9 +41,8 @@ export interface RaindownPaths {
   journal: string
   /** `raw/inbox/`：随手记。 */
   inbox: string
-  /** M1 中枢与节点的配置：`config/hub.yaml`、`config/node.yaml`。 */
+  /** `config/hub.yaml`：中枢的设置。 */
   hubConfig: string
-  nodeConfig: string
   /** `config/policies.yaml`：策略规则。 */
   policiesConfig: string
   /** `config/inbox.yaml`：收件箱分级覆盖与推送节奏。 */
@@ -62,17 +59,10 @@ export interface RaindownPaths {
   hubLock: string
   /** 中枢 pid 记录（pid + token），仅供提示与状态查询，不参与互斥。 */
   hubPid: string
-  /** 本机节点 id。 */
-  nodeId: string
   /** `state/backups/`：账本每日备份。 */
   backups: string
-  /** `state/logs/`：中枢与节点日志。 */
+  /** `state/logs/`：中枢日志。 */
   logs: string
-  /**
-   * `run/`：worker 需要访问的节点运行目录（Raindown 管理的 CODEX_HOME、任务私有目录中的派工令牌），
-   * 放在 `state/` 之外，使隔离可以整体拒绝 `state/`（add-worker-credential-isolation D2）。
-   */
-  run: string
 }
 
 /** 需要初始化为独立 git 仓库的子目录；`state/` 不进 git。 */
@@ -91,14 +81,12 @@ export function raindownPaths(home: string): RaindownPaths {
     raw,
     state,
     workspaces: join(config, 'workspaces'),
-    roles: join(config, 'roles'),
     brainAgents: join(brain, 'AGENTS.md'),
     brainIndex: join(brain, 'index.md'),
     brainLog: join(brain, 'log.md'),
     journal: join(brain, 'journal'),
     inbox: join(raw, 'inbox'),
     hubConfig: join(config, 'hub.yaml'),
-    nodeConfig: join(config, 'node.yaml'),
     policiesConfig: join(config, 'policies.yaml'),
     inboxConfig: join(config, 'inbox.yaml'),
     channelsConfig: join(config, 'channels.yaml'),
@@ -107,10 +95,8 @@ export function raindownPaths(home: string): RaindownPaths {
     hubToken: join(state, 'hub.token'),
     hubLock: join(state, 'hub.lock'),
     hubPid: join(state, 'hub.pid'),
-    nodeId: join(state, 'node-id'),
     backups: join(state, 'backups'),
     logs: join(state, 'logs'),
-    run: join(home, 'run'),
   }
 }
 

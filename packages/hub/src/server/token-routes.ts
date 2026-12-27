@@ -2,8 +2,6 @@ import {
   ENDPOINTS,
   fail,
   hubTokenId,
-  issueTokenData,
-  issueTokenRequest,
   listTokensData,
   ok,
   type Result,
@@ -11,13 +9,12 @@ import {
   revokeTokenData,
 } from '@raindown/core'
 import { Hono } from 'hono'
-import { jsonBody, respond } from '../ledger/routes.ts'
-import { fieldIssues } from '../ledger/tasks.ts'
+import { respond } from '../ledger/routes.ts'
 import { userOnly } from './auth.ts'
 import type { HubTokenStore } from './tokens.ts'
 
 /**
- * `raindown hub token issue|list|revoke` 对应的路由；三个都只允许 user（design D9）。
+ * `raindown hub token list|revoke` 对应的路由；都只允许 user（design D9）。签发只有角色凭据与接入密钥各自的入口。
  * `revoke` 缺省直接撤销记录；中枢接上角色服务后传入它的撤销（角色凭据另带受影响的任务，add-role-claims D3）。
  */
 export function createTokenRoutes(
@@ -29,26 +26,6 @@ export function createTokenRoutes(
   const guard = userOnly('管理中枢 token')
   app.use('/v1/hub/tokens', guard)
   app.use('/v1/hub/tokens/*', guard)
-
-  app.post(ENDPOINTS['hub-tokens-issue'].path, async (c) => {
-    const body = await jsonBody(c, false)
-    if (!body.ok) return respond(c, body, issueTokenData)
-    const parsed = issueTokenRequest.safeParse(body.data)
-    if (!parsed.success) {
-      const fields = fieldIssues(parsed.error.issues, body.data)
-      return respond(
-        c,
-        fail(
-          'usage',
-          'invalid_arguments',
-          `请求体不合法：${fields.map((f) => f.message).join('；')}`,
-          fields,
-        ),
-        issueTokenData,
-      )
-    }
-    return respond(c, await store.issue(parsed.data), issueTokenData, 201)
-  })
 
   app.get(ENDPOINTS['hub-tokens-list'].path, (c) =>
     respond(c, ok({ tokens: store.list() }), listTokensData),

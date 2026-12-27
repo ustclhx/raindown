@@ -8,7 +8,6 @@ import {
   findLegacyLedgerFiles,
   HUB_TOKEN_ENV,
   HUB_TOKEN_FILE_ENV,
-  LEASE_TOKEN_FILE_ENV,
   LEDGER_INCOMPATIBLE,
   ok,
   type RaindownHomeSource,
@@ -86,7 +85,7 @@ export async function runCli(
   } catch (err) {
     result = fail('failure', 'internal_error', (err as Error).message)
   }
-  result = explainUnauthorized(result, env, command.name)
+  result = explainUnauthorized(result, env)
   return render(result, {
     json,
     ...(command.human ? { human: command.human } : {}),
@@ -102,16 +101,9 @@ const HOME_SOURCE: Record<RaindownHomeSource, string> = {
 }
 
 /** 中枢只回"未授权"三个字；命令行在这一处补上用的是哪个数据目录和怎么检查，所有命令都经过这里。 */
-function explainUnauthorized(
-  result: Result<unknown>,
-  env: NodeJS.ProcessEnv,
-  command: string,
-): Result<unknown> {
+function explainUnauthorized(result: Result<unknown>, env: NodeJS.ProcessEnv): Result<unknown> {
   if (result.ok || result.error.code !== 'unauthorized') return result
-  const sources = command.startsWith('node ')
-    ? [HUB_TOKEN_ENV]
-    : [LEASE_TOKEN_FILE_ENV, HUB_TOKEN_FILE_ENV, HUB_TOKEN_ENV]
-  const token = sources
+  const token = [HUB_TOKEN_FILE_ENV, HUB_TOKEN_ENV]
     .flatMap((name) => [name, name.replace(/^RAINDOWN_/, 'FLOW_')])
     .find((name) => env[name]?.trim())
   const message = [
@@ -160,10 +152,10 @@ export async function legacyHomeNotice(
 }
 
 /** 与 `--role` 冲突的命令行选项：只看命令行上显式写的，环境里继承来的不算。 */
-const ROLE_CONFLICTS = ['workspace', 'task'] as const
+const ROLE_CONFLICTS = ['workspace'] as const
 
 /**
- * 角色会话（add-role-claims D7）：带 `--role` 时在解析身份之前分出，继承来的身份、派工变量
+ * 角色会话（add-role-claims D7）：带 `--role` 时在解析身份之前分出，继承来的身份
  * 一律不看。没带 `--role` 返回 undefined，照常解析身份。
  */
 function roleSessionOf(
@@ -202,7 +194,7 @@ export function resolveActor(
   return ok({ actor: given ? flag : 'user', actorGiven: given })
 }
 
-/** 取能匹配的最长命令路径，例如 `hub token issue` 优先于 `hub token`。 */
+/** 取能匹配的最长命令路径，例如 `role wake test` 优先于 `role wake`。 */
 export function matchCommand(positionals: string[], commands: Command<unknown>[]) {
   let best: Command<unknown> | undefined
   for (const c of commands) {

@@ -28,7 +28,6 @@ import { Time } from './page.tsx'
 import { goText, isWebLink } from './progress-views.tsx'
 import { currentSubmission, TaskReview, taskSignOff } from './task-review-view.tsx'
 import { ErrorBanner, external, taskHref } from './task-shared.tsx'
-import type { ManagedResult } from './task-story.ts'
 import type { TaskPageModel } from './task-views.tsx'
 
 /** 清单右边那一栏（redesign-web-ui D5）：选中的一条的全文，和这里就能做的操作。 */
@@ -108,57 +107,11 @@ const BlockedText: FC<{ detail: TaskDetail }> = ({ detail }) => {
 
 /** 还没交过结果时写的一句。 */
 const nothingYet = (card: BoardCard): string =>
-  card.kind === 'managed' && card.column === 'done'
-    ? '没有留下说明。'
-    : card.status === 'failed' || card.status === 'cancelled'
-      ? '没有交过结果。'
-      : card.column === 'todo'
-        ? '还没有人开始做。'
-        : '还没有交结果。'
-
-const RESULT_TITLE: Readonly<Record<ManagedResult['status'], string>> = {
-  done: '结果',
-  failed: '为什么没做成',
-  cancelled: '为什么取消',
-}
-
-/** 托管任务的结果：说明和交出的东西；检查的明细在任务页。 */
-const ManagedOutcome: FC<{ result: ManagedResult; external: boolean }> = ({
-  result: r,
-  external: out,
-}) => {
-  const failed = r.checks.filter((c) => c.state !== 'pass').length
-  return (
-    <Section
-      title={r.status === 'cancelled' && r.notes.length === 0 ? '已取消' : RESULT_TITLE[r.status]}
-      level={3}
-      data-managed-result={r.status}
-    >
-      {r.cancelled_by ? <Text>{r.cancelled_by}取消了这张任务。</Text> : null}
-      {r.notes.length + r.delivered.length > 0
-        ? external(
-            out,
-            <div className="flex flex-col gap-3">
-              {r.notes.map((n) => (
-                <Text key={n}>{n}</Text>
-              ))}
-              {r.delivered.length > 0 ? (
-                <Links
-                  links={r.delivered.map((d) => ({
-                    label: `${d.label}：`,
-                    where: d.where,
-                    href: out ? null : d.href,
-                    note: d.note,
-                  }))}
-                />
-              ) : null}
-            </div>,
-          )
-        : null}
-      {failed > 0 ? <Text>有 {failed} 项检查没通过，打开任务看是哪几项。</Text> : null}
-    </Section>
-  )
-}
+  card.status === 'failed' || card.status === 'cancelled'
+    ? '没有交过结果。'
+    : card.column === 'todo'
+      ? '还没有人开始做。'
+      : '还没有交结果。'
 
 const TaskPane: FC<{
   card: BoardCard
@@ -224,8 +177,6 @@ const TaskPane: FC<{
       ) : null}
       {sub ? (
         <TaskReview model={detail} sub={sub} level={3} fields={back} />
-      ) : detail.result ? (
-        <ManagedOutcome result={detail.result} external={detail.external} />
       ) : s.ask ? null : (
         <p className="text-body text-muted-foreground">{nothingYet(card)}</p>
       )}

@@ -130,14 +130,6 @@ export const hubStatusCommand = defineCommand({
         ['PID', String(status.pid ?? '未知')],
         ['运行时长', `${status.uptime.toFixed(1)} 秒`],
         ['账本序号', String(status.ledger_seq)],
-        ['策略版本', status.policies?.version ?? '（未知）'],
-        [
-          '策略规则错误',
-          status.policies?.errors
-            .map((e) => (e.rule_index === undefined ? e.message : `${e.file}：${e.message}`))
-            .join('；') || '（无）',
-        ],
-        ['策略规则警告', status.policies?.warnings?.map((e) => e.message).join('；') || '（无）'],
         [
           '最近一次备份',
           status.last_backup ? `${status.last_backup.at} ${status.last_backup.path}` : '（无）',
@@ -151,26 +143,6 @@ export const hubStatusCommand = defineCommand({
         ...(status.secrets?.error ? [['密钥解析错误', status.secrets.error]] : []),
         ...(status.wake_secrets ? [['叫醒用的密钥', wakeSecretsSummary(status.wake_secrets)]] : []),
         ['推送渠道', channelSummary(status.channels ?? [])],
-        ...(status.pr_watch?.shared.length
-          ? status.pr_watch.shared.map((x) => [`PR 共享身份（${x.workspace}）`, x.reason])
-          : []),
-        ...(status.pr_watch?.warnings.length
-          ? [['PR 订阅提示', status.pr_watch.warnings.join('；')]]
-          : []),
-        ...(status.pr_watch && (status.pr_watch.watched > 0 || status.pr_watch.errors.length)
-          ? [
-              [
-                'PR 订阅采集',
-                `轮询 ${status.pr_watch.watched} 个 PR；中枢 gh 登录：${status.pr_watch.identity ? (status.pr_watch.identity.login ?? `无法确认（${status.pr_watch.identity.message ?? ''}）`) : '尚未查询'}`,
-              ],
-              [
-                'PR 查询失败',
-                status.pr_watch.errors
-                  .map((e) => `${e.pr}（${e.workspace}）连续 ${e.failures} 次：${e.message}`)
-                  .join('；') || '（无）',
-              ],
-            ]
-          : []),
       ],
       [
         { header: '项目', value: (row) => row[0] ?? '' },
@@ -206,36 +178,6 @@ const tokenRows = (tokens: HubTokenView[]) =>
     { header: '最近使用', value: (t) => t.last_used_at ?? '（从未）' },
     { header: '备注', value: (t) => t.note ?? '', max: 40 },
   ])
-
-export const hubTokenIssueCommand = defineCommand({
-  name: 'hub token issue',
-  usage: 'hub token issue <actor> [--note <备注>]',
-  summary:
-    '签发绑定身份的中枢 token（仅 user；现在只能签发 node:<id> 节点令牌；token 只输出这一次）',
-  options: {
-    note: { type: 'string', description: '备注，例如用途' },
-  },
-  run: ({ args, options, actor }) => {
-    if (args.length !== 1)
-      return Promise.resolve(
-        fail(
-          'usage',
-          'invalid_arguments',
-          '用法：raindown hub token issue <actor> [--note <备注>]',
-        ),
-      )
-    return hubClient(actor).issueToken({
-      actor: args[0] as string,
-      ...(typeof options.note === 'string' ? { note: options.note } : {}),
-    })
-  },
-  human: ({ token, secret }) =>
-    [
-      `已签发 ${token.id}（身份 ${token.actor}）。token 只显示这一次，请立即妥善保存：`,
-      secret,
-      '使用方式：设置环境变量 RAINDOWN_HUB_TOKEN，或作为 Authorization: Bearer 头。',
-    ].join('\n'),
-})
 
 export const hubTokenListCommand = defineCommand({
   name: 'hub token list',

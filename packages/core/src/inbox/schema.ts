@@ -27,24 +27,17 @@ export const INBOX_LEVEL_RANK: Readonly<Record<InboxLevel, number>> = {
 /**
  * 条目来源：
  * - `task`：任务进入 blocked；
- * - `task_retry`：本人把结束的任务重新排队；
  * - `proposal`：已停用的旧知识修改提案（add-reviewed-knowledge D19），只为重放旧账本保留，不再产生新条目；
- * - `policy`：`auto-report` 策略的执行记录；
+ * - `isolation`：已停用的执行节点自检提醒，只为重放旧账本保留，不再产生新条目；
  * - `digest`：日报（3.3）；
- * - `isolation`：节点的隔离自检从通过变为不通过（worker-credential-isolation 3.2），或任务结束后节点重置了被改动的 mds（4.5）；默认 Digest。
  * - `pick`：指给收通知角色的任务过了等待时长没人来领（`task.pickup_overdue`，add-bot-access D15）；没有回复动作，
  *   被领走或转手、取消、放回待领时关闭。
  */
 export const INBOX_SOURCES = [
   'task',
-  'task_retry',
-  'out_of_band',
-  'reply_delivery',
   'proposal',
-  'policy',
-  'digest',
-  'pr_comment',
   'isolation',
+  'digest',
   'pick',
   // add-observations-and-triage D17：待批建议、自动化受阻（上限、配置不当、翻转太多）。
   'suggestion',
@@ -56,11 +49,10 @@ export type InboxSource = (typeof INBOX_SOURCES)[number]
 export const inboxSource = z.enum(INBOX_SOURCES).meta({ description: '条目来源' })
 
 /**
- * 条目上的操作（inbox spec "操作"，3.2 映射到已有操作），按条目来源路由：
- * - `task`：approve / deny / reply → `task_reply`；
+ * 条目上的操作（inbox spec "操作"）：来源是 `task` 的条目可以 reply，走 `task_reply`；
  * dismiss（忽略）对任何未关闭的条目都可用，不写进 `actions`。
  */
-export const INBOX_ACTIONS = ['approve', 'deny', 'reply'] as const
+export const INBOX_ACTIONS = ['reply'] as const
 /** 写在条目上的操作。 */
 export type InboxItemAction = (typeof INBOX_ACTIONS)[number]
 /** 3.2 的 inbox_act 接受的操作：条目上的操作加上忽略。 */
@@ -74,17 +66,16 @@ export const inboxVia = z.enum(INBOX_VIA).meta({ description: '操作发起的�
 
 /**
  * 关闭原因（inbox spec "自动关闭"：注明原因）：
- * - `task_running`：任务回到 running（回复已送达或执行器自行恢复）；
- * - `task_queued`：任务带着回复或被人工重新排队；
+ * - `task_running`：任务回到 running（又被领走）；
+ * - `task_queued`：任务带着回复回到待领，或被人工重新排队；
  * - `task_done` / `task_failed` / `task_cancelled`：任务进入终态；
  * - `superseded`：同一任务再次卡住（原因变了），由新条目取代；
  * - `proposal_accepted` / `proposal_rejected` / `proposal_removed`：旧知识修改提案已处理或已不存在（已停用，只为重放保留）；
  * - `dismissed`：用户忽略（3.2）；`acted`：用户在条目上执行了操作（3.2）；
- * - `digested`：策略执行记录、重试派工已写进日报（3.3），不再单独保留。
+ * - `digested`：重新排队的记录已写进日报（3.3），不再单独保留。
  */
 export const INBOX_CLOSE_REASONS = [
   'task_running',
-  'handled_externally',
   'task_queued',
   'task_done',
   'task_failed',
@@ -111,7 +102,6 @@ export const inboxCloseReason = z.enum(INBOX_CLOSE_REASONS).meta({ description: 
  * 条目 id：`<来源前缀>.<来源内标识>`，由来源确定性地生成，同一来源只会有一个条目（幂等）：
  * - 任务卡住：`blk.<task.blocked 的 seq>`；
  * - 提案：`prop.<提案 id>`；
- * - 策略记录：`pol.<policy.decided 的 seq>`；
  * - 没人来领：`pick.<task.pickup_overdue 的 seq>`。
  * 渠道里用的短 id 是 `short_id`（创建事件 seq 的 base36），不在这里。
  */

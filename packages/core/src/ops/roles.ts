@@ -46,7 +46,7 @@ import { defineOperation, type OpContext, requireUser } from './operation.ts'
 /**
  * 角色管理（add-role-claims D16）：列出、查看、新建、修改、删除角色，签发、撤销角色凭据，生成接入配置，
  * 跑试单、看试单结果。
- * "角色"是能领任务的身份（`config/principals/`）；托管任务用的执行配置不在这里。
+ * "角色"是能领任务的身份（`config/principals/`）。
  * 都只给使用者本人：MCP 不列出，命令行在 `run` 开头 `requireUser`，接口在定义上 `userOnly: true`。
  * 标识与各字段的取值由中枢逐字段核对（`invalid_role`），这里只核对类型。
  */

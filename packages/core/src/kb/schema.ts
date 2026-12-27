@@ -62,7 +62,6 @@ export const RESEARCH_HUB_FIELDS = ['written_by', 'written_at', 'expires_on'] as
 export const DECISION_RESERVED_KEYS = ['verdict'] as const
 export const DECISION_RESERVED_MESSAGE = VERDICT_REJECT_MESSAGE
 
-export const POLICY_ACTION_RE = /^[a-z][a-z0-9_.-]{0,63}$/
 /** 写入者：`user` 或 `role:<角色标识>`。 */
 export const WRITER_RE = /^(?:user|role:[a-z][a-z0-9-]{1,23})$/
 export const TIMESTAMP_RE =
@@ -177,20 +176,12 @@ export const normHeader = z
       })
       .optional(),
     enforced_by: z
-      .union(
-        [
-          z.strictObject({
-            checker: z.string().regex(CHECKER_ID_RE).meta({ description: '检查器登记名' }),
-          }),
-          z.strictObject({
-            policy: z.string().regex(POLICY_ACTION_RE).meta({ description: '策略动作' }),
-          }),
-        ],
-        { error: 'enforced_by 只能写 {checker: <检查器>} 或 {policy: <策略动作>} 其中一个' },
+      .strictObject(
+        { checker: z.string().regex(CHECKER_ID_RE).meta({ description: '检查器登记名' }) },
+        { error: 'enforced_by 只能写 {checker: <检查器>}' },
       )
       .meta({
-        description:
-          '由谁拦住：{checker: <检查器登记名>} 或 {policy: <策略动作>} 二选一；不写表示需要人核对',
+        description: '由哪个检查器拦住：{checker: <检查器登记名>}；不写表示需要人核对',
       })
       .optional(),
   })

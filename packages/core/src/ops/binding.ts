@@ -4,11 +4,9 @@ import { WS_REF_RE } from '../schema/common.ts'
 import type { OpBinding, Operation, RoleBinding, WorkspaceBinding } from './operation.ts'
 
 /**
- * MCP 会话绑定（add-m1-supervisor D6；tasks 4.1；knowledge-access "MCP 会话按 workspace 绑定"）。
- *
- * `raindown mcp --workspace <ws> --task <id>` 启动的会话：
- * - 写类操作只能作用于绑定的 workspace，否则 `workspace_mismatch`（各操作的 `bind` 负责）；
- * - `task_create_managed` 未写 `parent` 时自动以绑定的任务为 parent（MCP 填写，中枢不代填）。
+ * MCP 会话绑定（add-m1-supervisor D6；knowledge-access "MCP 会话按项目绑定"）：
+ * `raindown mcp --workspace <ws>` 启动的会话，写类操作只能作用于绑定的 workspace，
+ * 否则 `workspace_mismatch`（操作的 `bind` 负责，现在只有 `kb_journal`）。
  *
  * 这里只是本地预检：经中枢的写由中枢独立校验；本地执行的 `kb_journal`
  * 只有这一层检查（D6 已接受的风险：写错 workspace 的 journal）。
@@ -34,21 +32,14 @@ export function checkBoundWorkspace(target: string, binding: WorkspaceBinding): 
   })
 }
 
-/** worker 只能访问只读知识、本任务详情与结构化上报。 */
-export function taskBindingAllows(op: Pick<Operation<never, unknown>, 'name' | 'access'>): boolean {
-  return ['raindown_report', 'task_show', 'event_get', 'kb_search', 'kb_get', 'kb_query'].includes(
-    op.name,
-  )
-}
-
 /**
  * 只属于角色会话的工具（add-observations-and-triage D1、D13）：开了对应能力的角色才列出，
- * 使用者自己的会话、只绑定项目的会话、worker 会话都不列出。
+ * 使用者自己的会话、只绑定项目的会话都不列出。
  */
 export const ROLE_ONLY_TOOLS = ['task_propose', 'kb_propose', 'kb_research'] as const
 
 /**
- * 只绑定项目的会话（`--workspace`，不是 worker）另外不列出的工具：数据源、采样与建议是使用者和开了能力的
+ * 只绑定项目的会话（`--workspace`）另外不列出的工具：数据源、采样与建议是使用者和开了能力的
  * 角色用的（add-observations-and-triage D1）。
  */
 export const WORKSPACE_HIDDEN_TOOLS = [
@@ -60,17 +51,15 @@ export const WORKSPACE_HIDDEN_TOOLS = [
 ] as const
 
 /**
- * 按会话种类筛工具（`raindown mcp` 的普通会话）：不绑定是使用者自己的会话；绑定了且是 worker
- * （`kind: task`）只给 `taskBindingAllows`；其余绑定只绑定项目。角色会话另走 `roleSessionAllows`。
+ * 按会话种类筛工具（`raindown mcp` 的普通会话）：没有绑定的是使用者自己的会话，有绑定的只绑定项目。
+ * 角色会话另走 `roleSessionAllows`。上报只属于角色会话，原始事件只在命令行里读。
  */
 export function sessionAllows(
   op: Pick<Operation<never, unknown>, 'name' | 'access'>,
   binding: WorkspaceBinding | undefined,
 ): boolean {
   if ((ROLE_ONLY_TOOLS as readonly string[]).includes(op.name)) return false
-  if (binding?.kind === 'task') return taskBindingAllows(op)
-  if (op.name === 'raindown_report') return false
-  if (op.name === 'event_get') return binding?.task !== undefined
+  if (op.name === 'raindown_report' || op.name === 'event_get') return false
   if (binding === undefined) return true
   return !(WORKSPACE_HIDDEN_TOOLS as readonly string[]).includes(op.name)
 }
@@ -182,15 +171,6 @@ export function applyBinding<I>(
   if (!binding) return ok(input)
   if (binding.kind === 'role') {
     return roleSessionAllows(op) ? ok(input) : fail('usage', 'unknown_tool', `未知工具：${op.name}`)
-  }
-  if (binding.kind === 'task') {
-    if (!taskBindingAllows(op)) return fail('failure', 'forbidden', `任务绑定不能调用 ${op.name}`)
-    if (op.name === 'task_show' || op.name === 'raindown_report') {
-      const id = (input as { id?: string }).id
-      if (id !== undefined && id !== binding.task)
-        return fail('failure', 'forbidden', '任务绑定只能访问本任务')
-    }
-    return ok(input)
   }
   if (op.access === 'read') return ok(input)
   return op.bind ? op.bind(input, binding) : ok(input)

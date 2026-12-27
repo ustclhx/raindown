@@ -42,7 +42,6 @@ import {
   patrolBrain,
   patrolKey,
 } from './kb/patrol.ts'
-import { loadPoliciesConfig } from './policy/config.ts'
 import { fail, ok, type Result } from './result.ts'
 import { loadWorkspaces, type Workspace } from './workspaces.ts'
 
@@ -149,21 +148,16 @@ async function rawPaths(home: string): Promise<Set<string>> {
   return out
 }
 
-/** 巡检要用的登记表：交付约定名、检查器、策略里写到的动作。 */
+/** 巡检要用的登记表：交付约定名、检查器。 */
 async function patrolRegistry(home: string, today: string, staleDays: number) {
   const deliverables = new Set<string>()
   for (const e of listDeliverables(home, { registeredSecrets: NO_REGISTERED_SECRETS }).entries) {
     // 文件在、只是写坏了的不算断链：体检会报那个文件，知识条目不用改。
     if (e.name !== null && (e.ok || e.code === 'invalid_deliverable')) deliverables.add(e.name)
   }
-  const policy = await loadPoliciesConfig(home)
-  const policyActions = new Set<string>(
-    policy.ok ? policy.data.rules.map((r) => r.rule.action).filter((a) => !a.includes('*')) : [],
-  )
   return {
     deliverables,
     checkers: new Set(Object.keys(CHECKERS)),
-    policyActions,
     today,
     staleDays,
   } satisfies PatrolRegistry

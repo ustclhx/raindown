@@ -62,7 +62,7 @@ export const currentSubmission = (
 
 /** 交了就自动结束的（试单、自动开的审查）：没有人要签收。 */
 const selfClosing = ({ task, review_task }: TaskReviewModel) =>
-  review_task !== null || (task.contract.kind === 'delivery' && task.contract.trial !== undefined)
+  review_task !== null || task.contract.trial !== undefined
 
 const isWebLink = (ref: string) => /^https?:$/.test(URL.parse(ref)?.protocol ?? '')
 

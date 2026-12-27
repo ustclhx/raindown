@@ -22,14 +22,12 @@ import {
   inboxVia,
 } from '../inbox/schema.ts'
 import { taskKnowledgeSchema } from '../kb/knowledge.ts'
-import { policyDecisionSchema } from '../policy/decide.ts'
 import { policyRuleHashSchema, policyVersionSchema } from '../policy/version.ts'
 import { PICKUP_MINUTES_MAX, PICKUP_MINUTES_MIN, principalId } from '../principals/types.ts'
 import type { WakePlan } from '../principals/wake.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
-import { adapterCapabilities, NO_ADAPTER_CAPABILITIES, readAdapterCapabilities } from './adapter.ts'
-import { actor, capability, executorType, leaseId, nodeId, taskId, timestamp } from './common.ts'
+import { actor, taskId, timestamp } from './common.ts'
 import {
   checkResult,
   claimId,
@@ -46,7 +44,6 @@ import {
   TRIAL_FINISH_REASONS,
   TRIAL_STEPS,
 } from './delivery.ts'
-import { isolationProbeReport } from './isolation-probe.ts'
 import {
   isKnowledgeEventType,
   KNOWLEDGE_EVENT_PAYLOADS,
@@ -65,46 +62,25 @@ import {
   OUTCOME_EVENT_PAYLOADS,
   OUTCOME_EVENT_SCOPES,
 } from './outcome-events.ts'
-import { prEventPayload, prSubscriptionRole, prUnsubscribeReason } from './pr-subscription.ts'
 import { PROTOCOL_MESSAGE_MAX } from './redact.ts'
 import {
-  approvalFingerprint,
   blockedReason,
   blockedReportShape,
   canTransition,
-  outOfBandSignal,
-  prUrl,
   replyId,
   replyKind,
-  repoSnapshot,
   type TaskStatus,
   TRIAL_PARTS,
   TRIAL_RUN_ID_RE,
-  taskAttemptEndReason,
-  taskBranch,
   taskContract,
   taskMandate,
-  taskResult,
-  taskWorktree,
 } from './task.ts'
-import { workerReportRequest } from './worker-report.ts'
 
 /**
  * 账本事件（design D2：事件类型集中定义在这里，导出到 `schemas/events/`）。
  *
  * 公共信封：`seq`（中枢分配，单调递增）、`ts`、`type`、`workspace?`、`task_id?`、`actor`、`payload`。
- * 与任务相关的事件（task.*、lease.granted）必须带 `task_id` 与 `workspace`。
- *
- * **不入账本的高频信号**（只更新投影中的"软状态"列，不产生事件）：
- * - 续约（lease renew）：每个租约每 TTL/3 左右一次。只刷新 `leases.expires_at`。
- *   中枢重启后按表中到期时间恢复（D2）；投影重建时活动租约的到期时间重置为
- *   "重建时刻 + lease_ttl_s"，与睡眠恢复（D5）一样宁可多等一个 TTL，也不误判掉线。
- * - 活动（activity）：输出片段量大且价值短暂。中枢只在内存/投影中保留每个任务最近 N 条
- *   与 `last_activity_at`；需要持久化的末尾输出随 `task.blocked` 的 `tail` 写入账本。
- * - 节点心跳（node seen）：每次注册、领取、续约都刷新 `nodes.last_seen_at`。
- * 因此 `lease.renewed`、`task.activity`、`node.seen` 不是事件类型。
- * 代价：重建后 `last_activity_at`、`last_seen_at` 与活动缓存为空，直到下一次续约；
- * 任务的状态、尝试次数与事件时间戳不受影响（task-ledger "投影可重建"）。
+ * 与任务相关的事件（task.*）必须带 `task_id` 与 `workspace`。
  */
 
 // ---------------------------------------------------------------------------
@@ -115,29 +91,6 @@ import { workerReportRequest } from './worker-report.ts'
 export const chatDigestSchema = z.string().regex(/^[0-9a-f]{16}$/)
 export const chatDigest = (channel: string, chatId: number): string =>
   createHash('sha256').update(`${channel}-chat:${chatId}`).digest('hex').slice(0, 16)
-
-export const executorInfo = z
-  .object({
-    type: executorType,
-    mode: z
-      .enum(['interactive', 'headless'])
-      .optional()
-      .meta({ description: '交互式（如 codex-orca）或无头（如 claude-sdk）；由变更 ② 使用' }),
-    adapter_capabilities: adapterCapabilities.default({ ...NO_ADAPTER_CAPABILITIES }),
-    task_inputs: z.boolean().optional().meta({
-      description:
-        '执行器会把派工的 inputs 放进输入并由节点确认（PR 直通，harness-neutral 8.4）；旧节点没有该字段时中枢不随派工下发输入',
-    }),
-  })
-  .meta({ title: 'Executor info' })
-export type ExecutorInfo = z.infer<typeof executorInfo>
-
-/** 注册输入仍校验已知字段的类型；读取与重放使用可逐字段降级的能力 schema。 */
-export const readExecutorInfo = executorInfo.extend({
-  mode: executorInfo.shape.mode.catch(undefined),
-  adapter_capabilities: readAdapterCapabilities,
-  task_inputs: z.boolean().optional().catch(undefined),
-})
 
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/, '应为 64 位小写十六进制 SHA-256')
 
@@ -173,68 +126,21 @@ export const wakePlanSchema = z
 const wakePlanField = wakePlanSchema.optional()
 
 export const eventPayloads = {
-  'policy.changed': z.strictObject({
-    from: policyVersionSchema.nullable(),
-    to: policyVersionSchema,
-    added: z.array(policyRuleHashSchema),
-    removed: z.array(policyRuleHashSchema),
-  }),
-  'policy.decided': policyDecisionSchema.extend({
-    task_id: taskId,
-    policy_version: policyVersionSchema.optional(),
-    request: z.strictObject({
-      tool: z.string().min(1).max(128),
-      actions: z.array(z.string().min(1)),
-      command: z.string().max(2000).optional(),
-      paths: z.array(z.string().max(2000)).max(200).optional(),
-      push_env_ok: z
-        .boolean()
-        .optional()
-        .meta({ description: '节点上报的推送环境检查结果（D15）；缺失视为不满足' }),
-      gh_env_ok: z
-        .boolean()
-        .optional()
-        .meta({ description: '节点上报的 gh 仓库解析检查结果（D15）；缺失视为不满足' }),
-      command_cwd: taskWorktree
-        .optional()
-        .meta({ description: '节点上报的命令实际执行目录（realpath，D15）' }),
-    }),
-  }),
   'task.created': z.strictObject({
     contract: taskContract,
     mandate: taskMandate.optional(),
     deliverable: pinnedDeliverable.optional().meta({
-      description:
-        '交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供，托管任务没有',
+      description: '交付任务建任务时由中枢固定的约定副本（add-delivery-tasks D2）；调用方不能提供',
     }),
     wake_plan: wakePlanField,
     // 监测与分诊（add-observations-and-triage D14）：都由中枢计算，写入者约束在账本的写入收口核对。
     ...TASK_CREATED_EXTENSION,
     knowledge: taskKnowledgeSchema.optional().meta({
       description:
-        '建交付任务时中枢固定的规范与技能（add-reviewed-knowledge D8、D15）；调用方不能提供，试单、托管任务与升级前的旧任务没有',
+        '建交付任务时中枢固定的规范与技能（add-reviewed-knowledge D8、D15）；调用方不能提供，试单与升级前的旧任务没有',
     }),
   }),
-  'task.policy_changed': z.strictObject({
-    policy_seq: z.number().int().min(1),
-    rules: z.array(policyRuleHashSchema),
-    note: z.string().max(2000).optional(),
-  }),
-  'task.started': z.strictObject({
-    node_id: nodeId,
-    lease_id: leaseId,
-    attempt: z.number().int().min(1).meta({ description: '第几次尝试，从 1 开始' }),
-    unisolated: z.string().min(1).max(4000).optional().meta({
-      description:
-        '执行配置 isolation: preferred 而这次派到的节点未施加隔离时，中枢记下的“未隔离”说明（缺什么）；已隔离或 off 时没有',
-    }),
-  }),
-  'task.attempt_ended': z.strictObject({
-    attempt: z.number().int().min(1),
-    reason: taskAttemptEndReason,
-    last_report: z.string().max(16_384).optional().meta({ description: '派工最后一次上报的摘要' }),
-  }),
-  // ---- 交付任务专用（add-delivery-tasks D4、D5、D8） ----
+  // ---- 领取与结果单（add-delivery-tasks D4、D5、D8） ----
   'task.claimed': z.strictObject({
     claim_id: claimId,
     claimant: actor.meta({ description: '领取人身份；事件的 actor 必须与之相同' }),
@@ -353,113 +259,41 @@ export const eventPayloads = {
       description: 'submitted 角色交了结果单；superseded 重跑或删除角色时被取代',
     }),
   }),
-  'task.verifying': z.strictObject({ node_id: nodeId }),
-  'task.done': z.strictObject({ result: taskResult }),
-  'task.failed': z
-    .strictObject({
-      result: taskResult.optional().meta({ description: '节点提交失败时的结果' }),
-      message: z.string().min(1).optional().meta({ description: '放弃时的说明' }),
-      ...PROVENANCE_EXTENSION,
-    })
-    .refine((p) => p.result !== undefined || p.message !== undefined, {
-      message: 'task.failed 至少需要 result 或 message',
-    }),
-  'task.reported': workerReportRequest.safeExtend({
-    attempt: z.number().int().positive(),
-    lease_id: leaseId,
-  }),
-  'task.report_consumed': z.strictObject({
-    attempt: z.number().int().positive(),
-    lease_id: leaseId,
-    report_seq: z.number().int().positive(),
-  }),
-  'task.report_conflict': z.strictObject({
-    attempt: z.number().int().positive(),
-    lease_id: leaseId,
-    report_seq: z.number().int().positive(),
-    observed: z.enum(['idle', 'busy', 'no_progress']),
+  'task.failed': z.strictObject({
+    message: z.string().min(1).meta({ description: '放弃时的说明' }),
+    ...PROVENANCE_EXTENSION,
   }),
   'task.blocked': z.strictObject({
-    request_id: z.string().min(1).max(512).optional(),
-    approval_fingerprint: approvalFingerprint.optional(),
     reason: blockedReason,
     message: z.string().min(1),
-    tail: z
-      .array(z.string())
-      .max(200)
-      .optional()
-      .meta({ description: '卡住时终端或输出的末尾若干行' }),
-    node_id: nodeId.optional(),
-    lease_held: z.boolean().default(false).meta({
-      description:
-        'true：交互式执行器的 worker 还活着，节点继续持有并续约租约（D7a）；false：这一轮执行已结束，租约随之释放',
-    }),
-    session: z
-      .string()
-      .min(1)
-      .max(512)
-      .optional()
-      .meta({ description: '执行器的会话 id；带回复重新排队时附到下一次执行（D6）' }),
-    prior_reason: blockedReason.optional().meta({
-      description:
-        'node_lost 时节点掉线之前的卡住原因，例如 awaiting_approval（仍可 approve / deny）',
+    lease_held: z.literal(false).optional().meta({
+      description: '只在旧事件里有，一律为 false；现在不再写',
     }),
     ...blockedReportShape,
     ...PROVENANCE_EXTENSION,
   }),
-  'task.reply_dropped': z.strictObject({
-    reply_id: replyId,
-    reason: z.literal('round_closed'),
-    message: z.string().min(1).max(2000),
-  }),
-  'task.out_of_band': outOfBandSignal,
   'task.unblocked': z.strictObject({
     note: z.string().optional().meta({ description: '解除卡住的说明，例如用户的答复摘要' }),
     reply_id: replyId
       .optional()
-      .meta({ description: '因送达这条回复而解除卡住（ack-reply）；没有时为执行器自行恢复' }),
-    dropped_reply_ids: z.array(replyId).optional().meta({
-      description: 'worker 自行恢复时尚未送达、因此被丢弃的回复（供收件箱通知回复者）',
-    }),
+      .meta({ description: '因这条回复而解除卡住；没有时是持有人自己接着做了' }),
     resumed: z.literal(true).optional().meta({
       description: '交付任务的持有人没等到回答就接着做了：与它这次上报同批写入，不算使用者回答过',
     }),
   }),
-  'task.reply_fetched': z.strictObject({ reply_id: replyId, lease_id: leaseId }),
-  'task.replied': z
-    .strictObject({
-      reply_id: replyId,
-      kind: replyKind,
-      via: inboxVia.optional(),
-      text: z.string().min(1).max(16_384).optional().meta({ description: '回复文字或拒绝理由' }),
-    })
-    .refine((p) => p.kind !== 'text' || p.text !== undefined, {
-      message: '文字回复必须带 text',
-      path: ['text'],
-    }),
-  'task.requeued_with_reply': z.strictObject({
+  'task.replied': z.strictObject({
     reply_id: replyId,
-    session: z
-      .string()
-      .min(1)
-      .max(512)
-      .optional()
-      .meta({ description: '上一轮卡住时上报的会话 id，下一次执行据此恢复' }),
+    kind: replyKind,
+    via: inboxVia.optional(),
+    text: z.string().min(1).max(16_384).meta({ description: '回复文字' }),
   }),
   'task.requeued': z.strictObject({
-    reason: z.enum(['lease_expired', 'manual', 'input', 'owner_return']).meta({
+    reason: z.enum(['manual', 'owner_return']).meta({
       description:
-        'lease_expired：允许重试的任务租约过期；manual：本人重新排队；input：已结束任务因名单内用户的 PR 评论恢复（harness-neutral 8.5，只由中枢写入）；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务',
+        'manual：本人重新排队；owner_return：使用者退回了自动完成的、或撤回了在平台上签收的交付任务',
     }),
-    pr_event_seq: z
-      .number()
-      .int()
-      .positive()
-      .optional()
-      .meta({ description: 'reason 为 input 时：恢复所依据的 pr.event' }),
     requested_by: z.literal('user').optional(),
     retry_reason: z.string().trim().min(1).max(PROTOCOL_MESSAGE_MAX).optional(),
-    policy_version: policyVersionSchema.optional(),
     note: z.string().optional(),
     wake_plan: wakePlanField,
     submission_id: submissionId.optional().meta({
@@ -476,62 +310,28 @@ export const eventPayloads = {
         'reason 为 owner_return 时：重新指给的角色（只能是交这一版的角色）；空表示不指给任何人',
     }),
   }),
-  'task.cancel_requested': z.strictObject({ reason: z.string().optional() }),
-  'task.cancelled': z.strictObject({
-    reason: z.string().optional(),
-    result: taskResult.optional().meta({ description: '取消时已执行的验收命令结果' }),
-    node_id: nodeId.optional().meta({ description: '由持有租约的节点确认取消时填写' }),
-  }),
-  'task.lease_expired': z.strictObject({
-    lease_id: leaseId,
-    node_id: nodeId,
-    expired_at: timestamp,
-    attempt: z.number().int().min(1),
-  }),
-  /**
-   * 执行器创建的任务分支（D15，写类适配器启动前上报）：只接受持有该任务活动租约的节点写入，
-   * 每个任务只写一次、不可更改。`when.push_to: task_branch` 以它为准。
-   */
-  'task.branch_reported': z.strictObject({
-    branch: taskBranch,
-    worktree: taskWorktree.optional().meta({
-      description:
-        '任务 worktree（节点 realpath 后的绝对路径）；push_to / gh_scope 要求命令在其中执行，缺失即不满足',
-    }),
-    repo_snapshot: repoSnapshot.optional().meta({
-      description: '租约开始、worker 启动前节点对登记仓库的快照；push_to 的默认分支只取这里的值',
-    }),
-  }),
-  'lease.granted': z.strictObject({
-    lease_id: leaseId,
-    node_id: nodeId,
-    token_sha256: z
-      .string()
-      .regex(/^[0-9a-f]{64}$/)
-      .meta({ description: '租约令牌的 SHA-256；令牌明文不入账本' }),
-    ttl_s: z.number().int().positive(),
-    expires_at: timestamp,
-  }),
-  'node.registered': z.strictObject({
-    node_id: nodeId,
-    hostname: z.string().min(1),
-    version: z.string().min(1),
-    capabilities: z.array(capability),
-    executors: z.array(executorInfo).default([]),
-    concurrency: z.number().int().min(1),
-    isolation_probe: isolationProbeReport.optional(),
-  }),
+  'task.cancelled': z.strictObject({ reason: z.string().optional() }),
   'hub.started': z.strictObject({
     version: z.string().min(1),
-    policy_version: policyVersionSchema.optional(),
-    policy_rules: z.array(policyRuleHashSchema).optional(),
+    policy_version: policyVersionSchema
+      .optional()
+      .meta({ description: '只在旧事件里有，现在不再写' }),
+    policy_rules: z
+      .array(policyRuleHashSchema)
+      .optional()
+      .meta({ description: '只在旧事件里有，现在不再写' }),
     pid: z.number().int().positive(),
     runtime: z.enum(['bun', 'node']),
     port: z.number().int().min(1).max(65535),
   }),
   'hub.resumed': z.strictObject({
     slept_ms: z.number().int().min(0).meta({ description: '墙钟比单调时钟多走的毫秒数' }),
-    extended_leases: z.number().int().min(0),
+    extended_leases: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .meta({ description: '只在旧事件里有，现在不再写' }),
   }),
   'hub.backup_done': z.strictObject({
     path: z.string().min(1).meta({ description: '备份文件路径（相对 raindown-home）' }),
@@ -645,43 +445,6 @@ export const eventPayloads = {
     chat: chatDigestSchema.meta({ description: '解除绑定的 chat id 的摘要' }),
     via: inboxVia,
   }),
-  /**
-   * 任务订阅 PR（D11；pr-subscription "订阅 PR"）：开发任务在任务分支上开出的 PR（author）、
-   * 审查任务审查的 PR（reviewer）。只由中枢写入；同一任务对同一 PR 同时只有一条有效订阅。
-   */
-  'pr.subscribed': z.strictObject({
-    pr: prUrl.meta({ description: '规范化的 PR 链接' }),
-    role: prSubscriptionRole,
-  }),
-  /** 结束订阅：用户取消（actor user）或中枢判定（PR 关闭满保留期、不是任务分支开出、仓库未登记）。 */
-  'pr.unsubscribed': z.strictObject({
-    pr: prUrl,
-    reason: prUnsubscribeReason,
-  }),
-  /**
-   * 给任务的新输入（harness-neutral 8.4）：订阅的 PR 上的事件。运行中的任务经续约下发（与回复同一通道，
-   * 但不解除 blocked）；执行器不能中途注入时排队到下一次派工输入。只由中枢写入。
-   */
-  'task.input_added': z.strictObject({
-    source: z.literal('pr'),
-    pr_event_seq: z.number().int().positive().meta({ description: '对应的 pr.event 的 seq' }),
-  }),
-  /** 节点确认已把输入送进运行中的 worker（续约的 inputs_delivered）。 */
-  'task.input_delivered': z.strictObject({
-    input_seqs: z.array(z.number().int().positive()).min(1).max(200),
-    lease_id: leaseId,
-    via: z.enum(['running', 'dispatch']).optional().meta({
-      description:
-        'running 送进运行中的 worker；dispatch 随派工输入交给执行器（节点确认后才记为送达）',
-    }),
-  }),
-  /** 直通已处理这条 PR 事件（持久化检查点：中枢重启后从它之后继续，不按时间窗口重放）。 */
-  'pr.dispatched': z.strictObject({ pr_event_seq: z.number().int().positive() }),
-  /**
-   * 中枢 pr-watcher 读到的一条 PR 事件（D11）。只由中枢写入；`allowed` 由中枢按 `github.allowed_users`
-   * 计算，不取自任何评论内容。重启后按 `cursor` 续读，已入账的不再送达。
-   */
-  'pr.event': prEventPayload,
   // 监测与分诊的 11 种新事件（add-observations-and-triage D17）：载荷定义在 observation-events.ts。
   ...OBSERVATION_EVENT_PAYLOADS,
   // 决策成效的 3 种事件（add-decision-outcomes D7）：载荷定义在 outcome-events.ts。
@@ -713,12 +476,7 @@ export type EventPayload<T extends EventType> = z.infer<(typeof eventPayloads)[T
 /** 信封中 task_id / workspace 的要求。 */
 type Scope = 'task' | 'workspace' | 'none'
 export const EVENT_SCOPES: Record<EventType, Scope> = {
-  'policy.changed': 'none',
-  'policy.decided': 'task',
   'task.created': 'task',
-  'task.policy_changed': 'task',
-  'task.started': 'task',
-  'task.attempt_ended': 'task',
   'task.claimed': 'task',
   'task.submitted': 'task',
   'task.checked': 'task',
@@ -730,26 +488,12 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'task.pickup_overdue': 'task',
   'task.trial_observed': 'task',
   'task.trial_finished': 'task',
-  'task.verifying': 'task',
-  'task.done': 'task',
   'task.failed': 'task',
-  'task.reported': 'task',
-  'task.report_consumed': 'task',
-  'task.report_conflict': 'task',
   'task.blocked': 'task',
-  'task.reply_dropped': 'task',
-  'task.out_of_band': 'task',
   'task.unblocked': 'task',
   'task.replied': 'task',
-  'task.reply_fetched': 'task',
-  'task.requeued_with_reply': 'task',
   'task.requeued': 'task',
-  'task.cancel_requested': 'task',
   'task.cancelled': 'task',
-  'task.lease_expired': 'task',
-  'task.branch_reported': 'task',
-  'lease.granted': 'task',
-  'node.registered': 'none',
   'hub.started': 'none',
   'hub.resumed': 'none',
   'hub.backup_done': 'none',
@@ -761,12 +505,6 @@ export const EVENT_SCOPES: Record<EventType, Scope> = {
   'inbox.pushed': 'none',
   'channel.rebound': 'none',
   'channel.unlinked': 'none',
-  'pr.subscribed': 'task',
-  'pr.unsubscribed': 'task',
-  'pr.event': 'workspace',
-  'task.input_added': 'task',
-  'task.input_delivered': 'task',
-  'pr.dispatched': 'workspace',
   ...OBSERVATION_EVENT_SCOPES,
   ...OUTCOME_EVENT_SCOPES,
   ...KNOWLEDGE_EVENT_SCOPES,
@@ -865,7 +603,7 @@ export type EventOf<T extends EventType> = Extract<LedgerEvent, { type: T }>
 // 事件触发的状态转换
 // ---------------------------------------------------------------------------
 
-/** `unchanged`：事件合法但不改变状态（例如 lease.granted、task.cancel_requested）。 */
+/** `unchanged`：事件合法但不改变状态（例如 task.checked）。 */
 export interface TransitionRule {
   /** 允许的当前状态；`null` 表示任务尚不存在。 */
   from: readonly (TaskStatus | null)[]
@@ -877,12 +615,9 @@ export const TASK_EVENT_RULES: Readonly<
   Record<
     Exclude<
       EventType,
-      | `node.${string}`
       | `hub.${string}`
       | `inbox.${string}`
       | `channel.${string}`
-      | `pr.${string}`
-      | 'policy.changed'
       | `observation.${string}`
       | `automation.${string}`
       | `suggestion.${string}`
@@ -894,18 +629,7 @@ export const TASK_EVENT_RULES: Readonly<
     TransitionRule
   >
 > = {
-  'policy.decided': {
-    from: ['queued', 'running', 'verifying', 'blocked', 'done', 'failed', 'cancelled'],
-    to: 'unchanged',
-  },
   'task.created': { from: [null], to: 'queued' },
-  'task.policy_changed': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
-  'task.started': { from: ['queued'], to: 'running' },
-  'task.attempt_ended': {
-    from: ['queued', 'running', 'verifying', 'blocked', 'done', 'failed', 'cancelled'],
-    to: 'unchanged',
-  },
-  'lease.granted': { from: ['running'], to: 'unchanged' },
   // 交付任务（D9）：领取、交结果、检查、签收、退回；verifying → running 只能由 task.returned 触发。
   'task.claimed': { from: ['queued'], to: 'running' },
   'task.submitted': { from: ['running'], to: 'verifying' },
@@ -920,40 +644,12 @@ export const TASK_EVENT_RULES: Readonly<
   'task.pickup_overdue': { from: ['queued'], to: 'unchanged' },
   'task.trial_observed': { from: ['running', 'blocked', 'verifying'], to: 'unchanged' },
   'task.trial_finished': { from: ['queued', 'running', 'blocked', 'verifying'], to: 'cancelled' },
-  'task.verifying': { from: ['running'], to: 'verifying' },
-  'task.done': { from: ['running', 'verifying', 'blocked'], to: 'done' },
   'task.failed': { from: ['running', 'verifying', 'blocked'], to: 'failed' },
-  // blocked → blocked：只用于"本轮结束"（lease_held=false），例如卡住期间 worker 崩溃、节点掉线（D7a）。
-  'task.reported': { from: ['running'], to: 'unchanged' },
-  'task.report_consumed': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
-  'task.report_conflict': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
-  // queued → blocked：只由中枢写入，`isolation: required` 的任务没有可用的已隔离节点（worker-credential-isolation 6.1），不带租约。
-  'task.blocked': { from: ['queued', 'running', 'verifying', 'blocked'], to: 'blocked' },
-  'task.out_of_band': {
-    from: ['queued', 'running', 'verifying', 'blocked', 'done', 'failed', 'cancelled'],
-    to: 'unchanged',
-  },
-  'task.reply_dropped': {
-    from: ['queued', 'running', 'verifying', 'blocked', 'done', 'failed', 'cancelled'],
-    to: 'unchanged',
-  },
+  'task.blocked': { from: ['running'], to: 'blocked' },
   'task.unblocked': { from: ['blocked'], to: 'running' },
   'task.replied': { from: ['blocked'], to: 'unchanged' },
-  'task.reply_fetched': { from: ['blocked'], to: 'unchanged' },
-  'task.requeued_with_reply': { from: ['blocked'], to: 'queued' },
-  'task.requeued': { from: ['blocked', 'running', 'verifying', 'failed', 'done'], to: 'queued' },
-  // blocked：交互式执行器卡住期间仍持有租约（D7a），可以请求取消、租约也可能过期。
-  'task.cancel_requested': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
+  'task.requeued': { from: ['failed', 'done'], to: 'queued' },
   'task.cancelled': { from: ['queued', 'running', 'verifying', 'blocked'], to: 'cancelled' },
-  'task.lease_expired': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
-  // PR 直通的输入（harness-neutral 8.4）：已取消的任务不再接收；已结束的任务只在同一事务紧接着恢复时接收。
-  'task.input_added': {
-    from: ['queued', 'running', 'verifying', 'blocked', 'done', 'failed'],
-    to: 'unchanged',
-  },
-  'task.input_delivered': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
-  // codex-orca 开始执行后上报一次（持有活动租约，见 store 的校验）。
-  'task.branch_reported': { from: ['running', 'verifying', 'blocked'], to: 'unchanged' },
   // 监测与分诊（add-observations-and-triage D10、D15、D22）。
   // 观察只加在没结束的自动化任务上。
   'task.observed': { from: ['queued', 'running', 'verifying', 'blocked'], to: 'unchanged' },
@@ -969,47 +665,10 @@ export const TASK_EVENT_RULES: Readonly<
 export const isTaskEventType = (type: EventType): type is keyof typeof TASK_EVENT_RULES =>
   type in TASK_EVENT_RULES
 
-/** 只能作用于交付任务的事件；托管任务遇到它们一律 `wrong_task_kind`（D9；add-role-claims D17）。 */
-export const DELIVERY_ONLY_EVENT_TYPES = [
-  'task.claimed',
-  'task.submitted',
-  'task.checked',
-  'task.accepted',
-  'task.returned',
-  'task.auto_accepted',
-  'task.handed_off',
-  'task.claim_expired',
-  'task.pickup_overdue',
-  'task.trial_observed',
-  'task.trial_finished',
-  'task.observed',
-  'task.auto_closed',
-  'task.evidence_checked',
-] as const satisfies readonly EventType[]
-
-/**
- * 已存在的交付任务可以接受的事件（D9）。只含作用域为 task 的事件：store 先核种类再判状态，
- * 作用域为 task、不在名单里的事件对交付任务一律 `wrong_task_kind`；
- * `inbox.item_created / closed` 等作用域为 none 的事件即使带任务编号也不按此名单核对。
- * 名单内共用事件的载荷与身份限制（例如 `task.blocked` 只从 running）由 store 另行校验。
- */
-export const DELIVERY_TASK_EVENT_TYPES = [
-  ...DELIVERY_ONLY_EVENT_TYPES,
-  'task.blocked',
-  'task.replied',
-  'task.unblocked',
-  'task.failed',
-  'task.cancelled',
-  'task.requeued',
-] as const satisfies readonly EventType[]
-export type DeliveryTaskEventType = (typeof DELIVERY_TASK_EVENT_TYPES)[number]
-export const isDeliveryTaskEventType = (type: EventType): type is DeliveryTaskEventType =>
-  (DELIVERY_TASK_EVENT_TYPES as readonly EventType[]).includes(type)
-
 /**
  * 检查一个事件能否作用于处于 `current` 状态的任务（`null` 表示任务不存在），
  * 返回事件之后的状态。不合法时返回 `invalid_transition`，此时不得写入事件。
- * 非任务事件（node.*、hub.*）原样返回 `current`。
+ * 非任务事件（hub.*、inbox.* 等）原样返回 `current`。
  */
 export function checkTaskEvent(
   current: TaskStatus | null,
@@ -1042,9 +701,9 @@ export function checkTaskEvent(
     }
   }
   if (event.type === 'task.blocked') {
-    // 当前原因和掉线前的原因都不能是领取到期（只由 task.claim_expired 产生）。
+    // 领取到期只由 task.claim_expired 产生。
     const p = event.payload as EventPayload<'task.blocked'>
-    if (p.reason === 'claim_expired' || p.prior_reason === 'claim_expired') {
+    if (p.reason === 'claim_expired') {
       return reject('卡住原因 claim_expired 只能由领取到期产生')
     }
   }
@@ -1057,31 +716,11 @@ export function checkTaskEvent(
   ) {
     return reject('只有退回结果单或换手能让验收中的任务回到运行')
   }
-  if (event.type === 'task.done' && current === 'blocked') {
-    const result = (event.payload as EventPayload<'task.done'>).result
-    if (result.completed_via !== 'existing_pr' || !result.prs?.length) {
-      return reject('卡住的任务只能依据已存在的 PR 判定完成')
-    }
-  }
-  if (event.type === 'task.blocked' && current === 'blocked') {
-    const held = (event.payload as { lease_held?: boolean }).lease_held === true
-    if (held) return reject('已卡住的任务只能以 lease_held=false 再次上报 task.blocked（本轮结束）')
-    return ok('blocked')
-  }
   if (event.type === 'task.requeued' && current !== null) {
     const reason = (event.payload as EventPayload<'task.requeued'>).reason
-    // done 只能因名单内用户的 PR 评论恢复（input，托管），或使用者退回自动完成、撤回平台签收（owner_return，交付）；failed 可手动重试或因评论恢复。
-    const expected =
-      current === 'done'
-        ? ['input', 'owner_return']
-        : current === 'failed'
-          ? ['manual', 'input']
-          : current === 'blocked'
-            ? ['manual']
-            : ['lease_expired']
-    if (!expected.includes(reason)) {
-      return reject(`task.requeued 的 reason 应为 ${expected.join(' 或 ')}`)
-    }
+    // done 只能因使用者退回自动完成、撤回平台签收（owner_return）；failed 只能手动重试。
+    const expected = current === 'done' ? 'owner_return' : 'manual'
+    if (reason !== expected) return reject(`task.requeued 的 reason 应为 ${expected}`)
   }
   const to = next === 'unchanged' ? current : next
   if (to !== null && current !== null && to !== current && !canTransition(current, to)) {
@@ -1151,9 +790,4 @@ export function parseLedgerEventDraft(raw: unknown): Result<LedgerEventDraft> {
     return fail('failure', 'invalid_event', z.prettifyError(parsed.error), parsed.error.issues)
   }
   return ok(parsed.data as LedgerEventDraft)
-}
-
-/** 派工凭证（worker）读本任务事件时看不到的类型：收件箱条目是写给使用者看的。 */
-export function hiddenFromWorker(type: string): boolean {
-  return type.startsWith('inbox.')
 }

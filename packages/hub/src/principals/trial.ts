@@ -241,8 +241,8 @@ export function trialView(
   events: readonly LedgerEvent[],
 ): Omit<ShowRoleTrialData, 'wake'> {
   const { main, decoy } = run
-  const contract = main.contract.kind === 'delivery' ? main.contract : null
-  const result = trialResult(events, contract ?? {})
+  const { contract } = main
+  const result = trialResult(events, contract)
   let finished: ShowRoleTrialData['finished'] = null
   let submittedAt: string | null = null
   for (const e of events) {
@@ -254,7 +254,7 @@ export function trialView(
   const state = (passed: boolean) => (passed ? ('passed' as const) : ('not_passed' as const))
   return {
     role: roleId,
-    run_id: contract?.trial?.run_id ?? '',
+    run_id: contract.trial?.run_id ?? '',
     main_task_id: main.id,
     decoy_task_id: decoy?.id ?? null,
     status: main.status,
@@ -385,7 +385,6 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
             { type: 'task.created' },
             'user',
             {
-              kind: 'delivery',
               assignee: contract.assignee ?? null,
               trial_part: contract.trial?.part ?? null,
             },
@@ -447,14 +446,14 @@ export function createTrialService(deps: TrialServiceDeps): TrialService {
         return fail('usage', 'invalid_arguments', '试单编号应为 tr- 加 12 位十六进制')
       }
       const before = ledger.trialRun(runId).main
-      if (before?.contract.kind !== 'delivery' || before.contract.assignee !== roleId) {
+      if (before?.contract.assignee !== roleId) {
         return trialNotFound(roleId, runId)
       }
       // 叫醒观察要看此刻的角色文件（方式与设置指纹）：先读文件，再同步取账本与最近记录。
       const loaded = await principals(roleId)
       const current = loaded.ok ? (loaded.data.wake ?? null) : null
       const { main, decoy } = ledger.trialRun(runId)
-      if (main?.contract.kind !== 'delivery' || main.contract.assignee !== roleId) {
+      if (main?.contract.assignee !== roleId) {
         return trialNotFound(roleId, runId)
       }
       const events = ledger.taskEvents(main.id)

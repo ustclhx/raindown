@@ -6,20 +6,14 @@ import { BLOCKED_REASONS } from '../ledger/task.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { formatZodIssues, type ValidationIssue } from '../validation-issue.ts'
-import {
-  INBOX_BODY_MAX,
-  INBOX_LEVELS,
-  type InboxLevel,
-  type InboxSource,
-  inboxSource,
-} from './schema.ts'
+import { INBOX_LEVELS, type InboxLevel, type InboxSource, inboxSource } from './schema.ts'
 
 /**
  * `config/inbox.yaml`（inbox spec "默认分级"：用户可以覆盖默认级别）。
  *
  * ```yaml
  * levels:
- *   - reason: no_progress          # 所有 workspace 的无进展卡住只进日报
+ *   - reason: claim_expired        # 所有 workspace 的到期没交只进日报
  *     level: digest
  *   - source: task
  *     workspace: ws/product-res
@@ -37,7 +31,6 @@ import {
  * quiet_hours: { start: "23:00", end: "08:00" }   # 写 false 关闭静默时段
  * decide: { times: ["09:00", "18:00"], threshold: 5 }
  * digest: { time: "08:30" }
- * snippet_max_chars: 1500                          # 外发的终端片段最多保留末尾多少字符，0 表示不发
  * ```
  *
  * 节奏字段写错时该字段取默认值并报告错误，不影响分级规则。
@@ -56,25 +49,17 @@ export const inboxLevelRuleSchema = z
       .optional()
       .meta({ description: '只匹配该 workspace（ws/<id>）；缺省或 * 匹配所有' }),
     reason: z
-      .enum([...BLOCKED_REASONS, 'user'])
+      .enum(BLOCKED_REASONS)
       .optional()
-      .meta({ description: '只匹配该卡住原因或重试发起者（user）；缺省匹配所有原因' }),
+      .meta({ description: '只匹配该卡住原因；缺省匹配所有原因' }),
     level: levelInput,
   })
   .superRefine((rule, ctx) => {
-    if (rule.source === undefined || rule.reason === undefined) return
-    const retryReason = rule.reason === 'user'
-    if (rule.source === 'task' && !retryReason) return
-    if (rule.source === 'task_retry' && retryReason) return
+    if (rule.reason === undefined || rule.source === undefined || rule.source === 'task') return
     ctx.addIssue({
       code: 'custom',
       path: ['reason'],
-      message:
-        rule.source === 'task'
-          ? 'task 的 reason 必须是卡住原因'
-          : rule.source === 'task_retry'
-            ? 'task_retry 的 reason 必须是 user'
-            : `${rule.source} 不支持 reason 条件`,
+      message: `${rule.source} 不支持 reason 条件`,
     })
   })
   .meta({ title: 'Inbox level rule', description: '一条分级覆盖规则' })
@@ -115,13 +100,6 @@ const digestSchema = z
   })
   .meta({ description: '日报' })
 
-const snippetMaxSchema = z
-  .number()
-  .int()
-  .min(0)
-  .max(INBOX_BODY_MAX)
-  .meta({ description: '外发的终端输出片段保留末尾的字符数，默认 1500；0 表示不发送片段' })
-
 export const inboxConfigSchema = z
   .strictObject({
     levels: z
@@ -131,7 +109,6 @@ export const inboxConfigSchema = z
     quiet_hours: quietHoursSchema.optional(),
     decide: decideSchema.optional(),
     digest: digestSchema.optional(),
-    snippet_max_chars: snippetMaxSchema.optional(),
   })
   .meta({ title: 'Raindown inbox config', description: 'config/inbox.yaml：收件箱配置' })
 
@@ -151,7 +128,6 @@ export interface InboxCadence {
   decide_times: string[]
   decide_threshold: number
   digest_time: string
-  snippet_max_chars: number
 }
 
 export const DEFAULT_INBOX_CADENCE: Readonly<InboxCadence> = Object.freeze({
@@ -159,7 +135,6 @@ export const DEFAULT_INBOX_CADENCE: Readonly<InboxCadence> = Object.freeze({
   decide_times: ['09:00', '18:00'],
   decide_threshold: 5,
   digest_time: '08:30',
-  snippet_max_chars: 1500,
 })
 
 export interface InboxConfig {
@@ -272,9 +247,6 @@ function parseCadence(obj: Record<string, unknown>, errors: InboxConfig['errors'
   field('digest', digestSchema, (v) => {
     if (v.time) out.digest_time = v.time
   })
-  field('snippet_max_chars', snippetMaxSchema, (v) => {
-    out.snippet_max_chars = v
-  })
   return out
 }
 
@@ -305,30 +277,22 @@ export interface LevelQuery {
 
 /**
  * 默认级别（inbox spec "默认分级"）：
- * - awaiting_approval、question、crashed、node_lost、claim_expired、没人来领：Interrupt；
- * - no_progress、other、待确认提案、没有任务接手的 PR 评论、建议、自动化受阻、
- *   决策成效、任务依赖的授权策略变了：Decide；
- * - auto-report 策略记录、每日完成情况、隔离自检转为不通过、任务结束后重置 mds：Digest。
- * - 任务重试：Digest。
+ * - question、claim_expired、没人来领：Interrupt；
+ * - other、建议、自动化受阻、决策成效：Decide；
+ * - 每日完成情况：Digest。
  */
 export function defaultInboxLevel(q: LevelQuery): InboxLevel {
   switch (q.source) {
-    case 'reply_delivery':
-    case 'out_of_band':
     case 'pick':
       return 'interrupt'
     case 'task':
-      return q.reason === 'no_progress' || q.reason === 'other' ? 'decide' : 'interrupt'
+      return q.reason === 'other' ? 'decide' : 'interrupt'
     case 'proposal':
-    case 'pr_comment':
     case 'suggestion':
     case 'automation':
     case 'outcome':
       return 'decide'
-    case 'policy':
-      return q.reason === 'policy_changed' ? 'decide' : 'digest'
     case 'digest':
-    case 'task_retry':
     case 'isolation':
       return 'digest'
   }

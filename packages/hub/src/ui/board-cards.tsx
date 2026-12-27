@@ -6,7 +6,6 @@ import {
   type ProgressEntry,
   platformSignOffProblem,
   showsLastRead,
-  TASK_STAGE_LABELS,
   type TaskStage,
   type TaskView,
 } from '@raindown/core'
@@ -47,13 +46,12 @@ export interface BoardCard extends LinkedProgress {
   workspace: string
   /** 项目名称。 */
   project: string
-  kind: 'delivery' | 'managed'
   status: TaskView['status']
   stage: TaskStage | null
   /** 阶段的补充说明（待领且通知后没人来领时有）；没有为 null。 */
   note: string | null
   column: BoardColumn
-  /** 谁在做：人和 bot 写名称。没人时交付任务写"没指定"，托管任务写工具名。 */
+  /** 谁在做：人和 bot 写名称。没人时写"没指定"。 */
   who: string
   /** 卡住的原因；没卡住为 null。 */
   blocked_reason: NonNullable<TaskView['blocked']>['reason'] | null
@@ -190,13 +188,9 @@ export const LinkedProgressLines: FC<{ entries: readonly ProgressEntry[] }> = ({
   </>
 )
 
-/** 和所在分组说的不是一回事的状态：没做成、取消了、在排队；一样的为 null。 */
+/** 和所在分组说的不是一回事的状态：没做成、取消了；一样的为 null。 */
 export const ownStatus = (card: BoardCard): Status | null =>
-  card.status === 'failed' || card.status === 'cancelled'
-    ? card.status
-    : card.stage === 'queued' && card.column === 'todo'
-      ? 'queued'
-      : null
+  card.status === 'failed' || card.status === 'cancelled' ? card.status : null
 
 /** 状态和类别的角标：只写和平常不一样的。 */
 export const CardBadges: FC<{ card: BoardCard }> = ({ card }) => {
@@ -233,8 +227,7 @@ export const PlatformDecision: FC<{
 /** 出了什么问题：卡住的原因、自动检查没通过。右边"在问你""没人来领"已经说了的不重复。 */
 const problemOf = (card: BoardCard): ReactNode => {
   const reason = card.blocked_reason
-  const said =
-    reason === null || ['question', 'awaiting_approval', 'claim_expired'].includes(reason)
+  const said = reason === null || ['question', 'claim_expired'].includes(reason)
   const label = reason === 'other' || reason === null ? '卡住了' : BLOCKED_LABEL[reason]
   const stuck = said ? null : card.blocked_text ? `${label}：${card.blocked_text}` : label
   if (stuck === null && !card.evidence_failed) return undefined
@@ -245,10 +238,6 @@ const problemOf = (card: BoardCard): ReactNode => {
     </>
   )
 }
-
-/** 阶段和分组说的不是一回事时才写。 */
-const stageNote = (card: BoardCard): string | null =>
-  autoProgressText(card) ?? (card.stage === 'idle' ? TASK_STAGE_LABELS.idle : null)
 
 interface Summary {
   /** 点了去哪。 */
@@ -344,7 +333,7 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
   const c = item.card
   const waiting = c.column === 'waiting_you'
   const marked = ownStatus(c) !== null || c.readonly || c.external
-  const note = stageNote(c)
+  const note = autoProgressText(c)
   return {
     href: `${taskHref(c.id)}${waiting && !c.asked_on_platform ? '#actions' : ''}`,
     title: c.goal,

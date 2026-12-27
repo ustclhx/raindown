@@ -5,15 +5,15 @@ import { taskId } from '../ledger/common.ts'
 import { kbOutcomeView } from '../ledger/outcome-protocol.ts'
 
 /**
- * 知识读取的输入上限：CLI、MCP 与中枢 kb 路由（add-worker-credential-isolation D3）共用同一份 schema，
- * 任务绑定会话经中枢读取时与本地读取的校验与错误码一致。
+ * 知识读取的输入上限：CLI、MCP 与中枢 kb 路由共用同一份 schema，
+ * 经中枢读取时与本地读取的校验与错误码一致。
  */
 export const KB_QUERY_MAX = 500
 export const KB_LIMIT_MAX = 100
 export const KB_LIMIT_DEFAULT = 5
 export const KB_ID_MAX = 512
 export const KB_FILTERS_MAX = 20
-/** 检索与读取结果里的级：可信三级，另加工作日志（不是条目，派工令牌与本人能读）。 */
+/** 检索与读取结果里的级：可信三级，另加工作日志（不是条目，只有本人能读）。 */
 export const KB_RESULT_TIERS = ['norm', 'internal', 'skill', 'journal'] as const
 
 /** 相对 brain/ 的条目标识：不能是绝对路径，不能含以 `.` 开头的段（含 `.`、`..`）、反斜杠或控制字符。 */
@@ -72,7 +72,6 @@ export const kbQueryInput = z.object({
 /** 中枢 kb 读取路由的请求体：与 CLI / MCP 的输入相同。 */
 export const kbSearchRequest = kbSearchInput.meta({ title: 'POST /v1/kb/search 请求体' })
 export const kbGetRequest = kbGetInput.meta({ title: 'POST /v1/kb/get 请求体' })
-export const kbQueryRequest = kbQueryInput.meta({ title: 'POST /v1/kb/query 请求体' })
 
 const entrySummary = z.object({
   id: z.string(),

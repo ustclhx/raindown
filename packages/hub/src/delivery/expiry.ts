@@ -56,7 +56,7 @@ export function sweepExpiredClaims(
 ): number {
   const at = now()
   let written = 0
-  for (const task of ledger.listTasks({ status: 'running', kind: 'delivery', limit: -1 })) {
+  for (const task of ledger.listTasks({ status: 'running', limit: -1 })) {
     const claim = task.claim
     if (!claim || !isClaimDue(claim, at)) continue
     const r = writeClaimExpiry(ledger, task, claim, at)
@@ -67,7 +67,7 @@ export function sweepExpiredClaims(
 }
 
 /**
- * 启动到期清扫：立即扫一次，之后每 30 秒一次（与租约清扫共用定时调度）。返回停止函数。
+ * 启动到期清扫：立即扫一次，之后每 30 秒一次。返回停止函数。
  * 同一次清扫里接着检查没人来领（add-bot-access D13），再做配置核对（add-observations-and-triage D8）。各项各自独立：一项抛出的非业务异常照常报告，
  * 不挡另一项，之后的清扫照常调度。
  */

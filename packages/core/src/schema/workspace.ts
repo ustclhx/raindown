@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { WORKSPACE_ID_RE } from './common.ts'
-import { defaultGithubConfig, githubConfigSchema } from './github.ts'
 
 /** `config/workspaces/<id>.yaml` 的格式（resource-registry）。 */
 
@@ -13,9 +12,6 @@ const shared = {
     .meta({ description: 'workspace id，与文件名一致；标识写作 ws/<id>' }),
   name: z.string().min(1).meta({ description: '显示名称' }),
   description: z.string().min(1).meta({ description: '一句话说明' }),
-  github: githubConfigSchema
-    .default(defaultGithubConfig)
-    .meta({ description: 'PR 订阅与直通设置（D11）；缺省不轮询 PR' }),
 }
 
 export const productWorkspace = z

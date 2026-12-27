@@ -8,7 +8,7 @@
   const refreshButton = document.getElementById('refresh')
   const expiredNote = document.getElementById('expired')
 
-  const DONE = { approve: '已批准', deny: '已驳回', reply: '已回复', dismiss: '已收起' }
+  const DONE = { reply: '已回复', dismiss: '已收起' }
   const AUTO_REFRESH_MS = 30_000
 
   let inflight = 0
@@ -150,8 +150,7 @@
       setExpired(res.status === 401)
       const doc = await res.json().catch(() => null)
       if (res.ok && doc?.ok) {
-        const open = doc.data?.item?.state === 'open'
-        setProgress(item, open ? `${DONE[action]}，正在送达` : DONE[action], 'done')
+        setProgress(item, DONE[action], 'done')
       } else {
         setProgress(item, doc?.error?.message || `没有生效（${res.status}），请再试一次`, 'error')
         // 别处已经处理过了：刷新后这一条会消失，不留着。
