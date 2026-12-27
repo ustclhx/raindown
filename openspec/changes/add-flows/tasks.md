@@ -33,6 +33,7 @@
 | `core/src/ops/roles.ts` | 1 加改模型 | 加总入口的显示 |
 | `core/src/ops/{report,tasks}.ts`、`core/src/daemon/client.ts` | 6 独占：`model`、`claim_id`、`doc` | 加对话的那些 |
 | `hub/src/ledger/{flow,flow-checks}.ts`、`hub/src/ledger/{schema,apply}.ts` | 3 独占 | `schema.ts`、`apply.ts` 各加一行 |
+| `hub/src/ledger/unopened.ts` | 1 加四行；3 删掉它们；4 删收件箱 `flow` 那一行 | 删 `chat` 那一行 |
 | `hub/src/ledger/tasks.ts` | 4 加读长文 | 加 `q-` 编号的读法 |
 | `hub/src/ledger/routes.ts` | 4：`tasks-show` 把凭据和领取编号传下去，返回认长文页 | 查任务之前先按 `q-` 分流 |
 | `core/src/principals/visibility.ts` 的 `roleTaskShowData` | 4 加长文页这一种返回 | 加前文页 |
@@ -40,23 +41,23 @@
 | `hub/src/delivery/expiry.ts`、`hub/src/wake/service.ts`、`hub/src/inbox/reactor.ts` | 4：清扫时推一次；空出名额后重新看通知；停下和轮到使用者看 | 各加各的 |
 | `hub/src/ui/{role-routes,task-routes,task-views,task-actions-view}.tsx` | 5：填模型；任务页写明属于哪次运行并给链接 | 改卡片和按钮 |
 | `hub/src/ui/{app,source-routes}.tsx`、`hub/test/ui-pages.ts`、`hub/src/server/run.ts` | 6 各加几行 | 同左 |
-| `hub/test/agent-text-size.test.ts` | 1（清单）、4（步骤） | 各加各的 |
+| `hub/test/agent-text-size.test.ts` | 4（步骤）、6（清单换成打开后的；第 1 块在 `flow-not-open.test.ts` 拼出来量） | 各加各的 |
 
 ## 1. 公共接口
 
-改：`core/src/ledger/{flow-events,events,protocol,worker-report}.ts`、`core/src/ops/roles.ts`、`core/src/deliverables/{schema,size}.ts`、`core/src/deliverables/sheet.ts`、`core/src/principals/{types,load,file,write}.ts`、`hub/src/ledger/flow-checks.ts`（只加拒绝）。新建：`core/src/flows/{index,schema}.ts`、`hub/src/flows/types.ts`、`hub/test/flow-fake.ts`。
+改：`core/src/ledger/{flow-events,events,protocol,worker-report}.ts`、`core/src/ops/roles.ts`、`core/src/deliverables/{schema,size}.ts`、`core/src/deliverables/sheet.ts`、`core/src/principals/{types,load,file,write}.ts`、`hub/src/ledger/unopened.ts`（只加拒绝）。认得长文、不带出全文要跟着改的：`core/src/deliverables/{types,version,checkers}.ts`、`core/src/ledger/delivery.ts`、`core/src/principals/{brief,brief-layout,role-events,visibility}.ts`、`core/src/provenance/views.ts`、`core/src/ops/delivery.ts`、`hub/src/ledger/{scrub,unbound}.ts`、`hub/src/ui/{forms.ts,task-actions-view.tsx,task-review-view.tsx}`。新建：`core/src/flows/{index,schema,decision,types,wire}.ts`、`hub/src/flows/types.ts`、`hub/test/{flow-fake,flow-contract}.ts`。
 
-- [ ] 1.1 `flowDefinition` 按 D1；第 3 期的键单独报"还不支持"。
-- [ ] 1.2 四种 `flow.*` 事件，账本先拒绝；运行投影的形状。
-- [ ] 1.3 字段类型 `doc`：校验、大小、不算进短文本合计；旧约定的版本号不变。约定文件里先仍按不认识的类型拒绝，第 6 块放开。
-- [ ] 1.4 角色文件的 `model`，命令行能改；上报的可选 `model`、`task_show` 的 `claim_id` 和 `doc` 的格式。打开之后的清单连同 `add-conversation` 的 300 个字符一起拼出来量，不超过 3600。
-- [ ] 1.5 `FlowService`（删除也带 `seen_version`） 类型和假实现：D12 表里每种状态各一份数据。
+- [x] 1.1 `flowDefinition` 按 D1；第 3 期的键单独报"还不支持"。
+- [x] 1.2 四种 `flow.*` 事件，账本先拒绝；运行投影的形状。
+- [x] 1.3 字段类型 `doc`：校验、大小、不算进短文本合计；旧约定的版本号不变。约定文件里先仍按不认识的类型拒绝，第 6 块放开。
+- [x] 1.4 角色文件的 `model`，命令行能改；上报的可选 `model`、`task_show` 的 `claim_id` 和 `doc` 的格式。打开之后的清单连同 `add-conversation` 的 300 个字符一起拼出来量，不超过 3600。
+- [x] 1.5 `FlowService`（删除也带 `seen_version`）类型和假实现：D12 表里每种状态各一份数据；一组约定测试，真服务也要过。
 
 验：旧角色文件、旧约定读写前后逐字节相同；现在对外的工具清单逐字节不变；没有生产路径写新事件。
 
 ## 2. 算法
 
-新建：`core/src/flows/{check,next,brief,deliverable}.ts`、`core/src/flows/templates/*.yaml`、对应测试。不碰别的文件。
+新建：`core/src/flows/{check,next,brief,deliverable}.ts`、`core/src/flows/templates/*.yaml`、对应测试；`core/src/flows/index.ts` 加导出。不碰别的文件。签名照 `core/src/flows/types.ts`。
 
 - [ ] 2.1 `checkFlow` 按 D1 的表，每一行至少一例通过、一例不通过，一次列出全部问题。
 - [ ] 2.2 `nextMoves` 按 D3、D4、D5、D11；D3 那张表每一格一例，"一步什么时候开始"的次序每一条一例。生成缺席原因时先按编码后的字节数缩短，再入账：谁缺席和原因要点一定留下，不切断一个字；用例含四字节的字正好卡在边界上。
@@ -77,6 +78,7 @@
 改：`hub/src/ledger/{schema,apply,flow-checks}.ts`、属性测试的生成器。新建：`hub/src/ledger/flow.ts`。
 
 - [ ] 3.1 四种事件的校验：写入者、运行存在且没结束、决定带的序号就是这次运行最新一条事件、同一个原因不能连写两次停下。
+  校验和投影都好了，从 `hub/src/ledger/unopened.ts` 删掉四种 `flow.*` 那几行，`hub/test/ledger-basis.test.ts` 的"还不收的写法"跟着删；`hub/test/flow-not-open.test.ts` 里"没有生产代码写这四种事件"改成只许工作流自己的文件写。
 - [ ] 3.2 投影 `flow_runs`；重建后相同。
 - [ ] 3.3 工作流来源的任务：运行在、步骤和位置在那一版定义里、写的上游都属于这次运行。
 
@@ -96,7 +98,7 @@
 - [ ] 4.8 用真实中枢经网络入口跑 design"验收对照"的第 1、2、3 条。
 - [ ] 4.9 收件箱条目开始产生后，从 `hub/src/ledger/unopened.ts` 删掉 `flow` 来源那一行，在 `hub/test/inbox-levels.test.ts` 把 `flow` 从 `NOT_OPEN` 移走，并在 `ROWS` 里加一行用例。
 
-验：4.8 全过；推进写到一半出错时，交结果也没写，重发后恰好推进一次；换掉的人、旧的领取编号读长文 100 次 0 成功；同时在做满了时等着的不发通知，因交、失败、提问、到期、取消、换人空出来后，本机接收端各真的收到一次；说明的结构用八份、最长的标识量，不超过 600；普通任务的领取和回执逐字节不变。
+验：4.8 全过；真服务过 `hub/test/flow-contract.ts` 同一组约定测试；推进写到一半出错时，交结果也没写，重发后恰好推进一次；换掉的人、旧的领取编号读长文 100 次 0 成功；同时在做满了时等着的不发通知，因交、失败、提问、到期、取消、换人空出来后，本机接收端各真的收到一次；说明的结构用八份、最长的标识量，不超过 600；普通任务的领取和回执逐字节不变。
 
 ## 5. 页面
 
@@ -114,7 +116,7 @@
 
 改：`core/src/ops/{report,tasks}.ts`、`core/src/daemon/client.ts`、`core/src/deliverables/schema.ts`、`hub/src/server/run.ts`、`hub/src/ui/{app,source-routes}.tsx`、`hub/test/ui-pages.ts`。
 
-- [ ] 6.1 先按 D14 一次接上，页面换成真的服务。文档：新建 `docs/flows.md`（给使用者看：两个模板怎么用、拦不住什么）；改 `docs/delivery-tasks.md`、`docs/agent-access.md`、`docs/roles.md`、`docs/prd.md`。全仓搜旧说法："字段类型只有四种""同项目的角色都看得到"。
+- [ ] 6.1 先按 D14 一次接上，页面换成真的服务；`core/src/flows/wire.ts` 并进原处后删掉，`ROLE_CLIENT_PROTOCOL` 加一，`role-events.ts`、`brief.ts`、`visibility.ts` 里两份格式只留有长文的一份。文档：新建 `docs/flows.md`（给使用者看：两个模板怎么用、拦不住什么）；改 `docs/delivery-tasks.md`、`docs/agent-access.md`、`docs/roles.md`、`docs/prd.md`。全仓搜旧说法："字段类型只有四种""同项目的角色都看得到"。
 - [ ] 6.2 端到端 `scripts/flows-e2e.test.ts`：加模板 → 开跑 → 三份 → 缺一份 → 合 → 退回两次 → 换人 → 我来看 → 完成；中途重启一次。源码检查：工作流的代码和模板里没有平台名、没有启动进程。
 - [ ] 6.3 部署后拿 Raindown 自己的一份方案跑"多方独立出方案"，含一次换人、两次退回，记下每步用时。
 - [ ] 6.4 请一个没接触过的人从选模板到开跑，bot 已接好，计时不超过 3 分钟；用手机再做一次。

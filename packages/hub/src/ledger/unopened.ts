@@ -8,6 +8,11 @@ import type { Database, EventType, LedgerEventDraft } from '@raindown/core'
 export const UNOPENED: readonly (readonly [event: EventType, path: string, value?: string])[] = [
   ['inbox.item_created', 'source', 'chat'],
   ['inbox.item_created', 'source', 'flow'],
+  // 工作流的四种事件：校验和投影是 add-flows 第 3 块，做好了一起删。
+  ['flow.started', 'run_id'],
+  ['flow.decided', 'run_id'],
+  ['flow.paused', 'run_id'],
+  ['flow.ended', 'run_id'],
 ]
 
 const describe = ([event, path, value]: (typeof UNOPENED)[number]) =>

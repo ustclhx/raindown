@@ -56,10 +56,36 @@ const item = (source: string): EventInput =>
       title: '等你',
     },
   }) as EventInput
+const run_id = `r-${'0'.repeat(15)}1`
+/** 工作流的四种事件（add-flows 1.2），每种一条格式对的。 */
+const FLOW_EVENTS = [
+  {
+    type: 'flow.started',
+    payload: {
+      run_id,
+      flow_id: 'demo-flow',
+      version: '0'.repeat(16),
+      definition: {
+        id: 'demo-flow',
+        name: '写一份',
+        use_when: '要写一份的时候',
+        places: { writer: { who: ['aa'] } },
+        limits: { hours: 24, parallel: 4 },
+        steps: [{ id: 'draft', by: 'writer', goal: '写', gives: { text: 'doc' } }],
+      },
+      ask: '写一份',
+      key: 'k-1',
+    },
+  },
+  { type: 'flow.decided', payload: { run_id, seen: 1, op: 'stop' } },
+  { type: 'flow.paused', payload: { run_id, reason: 'deadline' } },
+  { type: 'flow.ended', payload: { run_id, how: 'done' } },
+].map((d) => ({ workspace: 'ws/demo', ...d }) as EventInput)
 /** 现在还不收的写法，各带一个报错里要有的词。 */
 const UNSUPPORTED: [EventInput, string][] = [
   [item('chat'), 'chat'],
   [item('flow'), 'flow'],
+  ...FLOW_EVENTS.map((d): [EventInput, string] => [d, d.type]),
 ]
 /** 直接放进事件表，当作更新的版本写下的。 */
 const putRaw = async (path: string, drafts: [EventInput, string][]) => {

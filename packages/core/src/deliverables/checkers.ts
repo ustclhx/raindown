@@ -34,6 +34,8 @@ const isFilled = (field: NormalizedSheet['fields'][number]): boolean => {
   switch (field.type) {
     case 'text':
       return field.text.trim().length > 0
+    case 'doc':
+      return field.doc.trim().length > 0
     case 'choice':
       return field.choice.trim().length > 0
     case 'number':

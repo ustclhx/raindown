@@ -62,6 +62,8 @@ export function mapFields(fields: readonly NormalizedField[], f: TextMapper): No
     switch (field.type) {
       case 'text':
         return { ...field, text: f(field.text, at) }
+      case 'doc':
+        return { ...field, doc: f(field.doc, at) }
       case 'choice':
         return { ...field, choice: f(field.choice, at) }
       case 'evidence':

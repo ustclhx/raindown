@@ -1,4 +1,4 @@
-import { canUnboundSeeTask, type LedgerEvent, type TaskView } from '@raindown/core'
+import { canUnboundSeeTask, isFlowEventType, type LedgerEvent, type TaskView } from '@raindown/core'
 import type { LedgerStore } from './store.ts'
 
 /**
@@ -33,8 +33,10 @@ export function withoutHiddenParent<T extends TaskView>(ledger: Lookup, task: T)
   return parent !== undefined && hiddenFromUnbound(ledger, parent) ? { ...task, contract } : task
 }
 
-/** 一条事件给它看的样子：任务看不到的、不属于哪张任务却提到这种任务的，都是 null。 */
+/** 一条事件给它看的样子：任务看不到的、不属于哪张任务却提到这种任务的、工作流运行的，都是 null。 */
 export function unboundEvent(ledger: Lookup, event: LedgerEvent): LedgerEvent | null {
+  // 工作流的事不带任务编号，但里面有使用者的话和谁做哪一份。
+  if (isFlowEventType(event.type)) return null
   if (event.task_id === undefined) return mentionsHidden(ledger, event.payload) ? null : event
   if (hiddenFromUnbound(ledger, event.task_id)) return null
   if (event.type !== 'task.created') return event

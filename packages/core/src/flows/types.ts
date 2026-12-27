@@ -1,0 +1,328 @@
+import { z } from 'zod'
+import type { PinnedDeliverable } from '../deliverables/types.ts'
+import type { FlowInput, FlowMissing } from '../ledger/basis.ts'
+import type { NormalizedField, SubmissionModel } from '../ledger/delivery.ts'
+import type { Principal } from '../principals/types.ts'
+import type { FlowDecision, FlowPause } from './decision.ts'
+import type { FlowDefinition, FlowProblem, FlowWorkStep } from './schema.ts'
+
+/**
+ * 工作流算法的签名（add-flows D1、D3、D9）：全是纯函数，实现在第 2 块，写成
+ * `export const nextMoves: NextMoves = …`，类型对不上就编译不过。
+ * 都不读文件、账本和时钟；要的事实由调用方从账本取好。
+ */
+
+/** 核对人选时看的几项，取自此刻的角色文件。 */
+export type FlowRole = Pick<
+  Principal,
+  'id' | 'name' | 'workspaces' | 'can' | 'reads_external' | 'model'
+>
+
+/** 保存、开跑时核整份定义（D1 的表），一次列出全部问题；没有问题是空数组。 */
+export type CheckFlow = (
+  def: FlowDefinition,
+  ctx: { workspace: string; roles: readonly FlowRole[] },
+) => FlowProblem[]
+
+// ---------- 一次运行的事实 ----------
+
+/** 每条事实都带账本序号和时刻；这次上报还没写下的，序号接着最大的往后排。 */
+interface FactAt {
+  seq: number
+  /** 毫秒。 */
+  at: number
+}
+type TaskFact<K extends string, F = unknown> = FactAt & { kind: K; task_id: string } & F
+
+/**
+ * 这次运行发生过的事：它的任务的事件和 `flow.*`，按序号从旧到新，由调用方逐条转成这几种。
+ * 事件类型对应的写在后面；别的事件（检查结果、观察）不算，不用转。
+ */
+export type FlowFact =
+  /** `task.created`。 */
+  | TaskFact<
+      'created',
+      {
+        step: string
+        seat: number
+        round: number
+        inputs: FlowInput[]
+        missing: FlowMissing[]
+        to: string
+      }
+    >
+  /** `task.claimed`、`task.reclaimed`：新领、换会话、回答后接着做都是它。 */
+  | TaskFact<'claimed', { role: string; claim_id: string }>
+  /** `task.submitted`；`choices` 只有可选值字段，`model` 是交的时候记下的。 */
+  | TaskFact<
+      'submitted',
+      {
+        role: string
+        submission_id: string
+        choices: Record<string, string>
+        model: SubmissionModel | null
+        external: boolean
+      }
+    >
+  /** `task.failed`。 */
+  | TaskFact<'failed', { role: string; reason: string; external: boolean }>
+  /** `task.blocked` 的提问。 */
+  | TaskFact<'asked'>
+  /** `task.replied`。 */
+  | TaskFact<'answered'>
+  /** `task.unblocked` 且 `resumed`：没等到回答就接着做了。 */
+  | TaskFact<'resumed'>
+  /** `task.claim_expired`。 */
+  | TaskFact<'expired'>
+  /** `task.handed_off`：没报失败的换人。 */
+  | TaskFact<'handed_off', { to: string }>
+  /** `task.requeued` 的 `flow_rework`。 */
+  | TaskFact<'reworked', { to: string; round: number; inputs: FlowInput[]; missing: FlowMissing[] }>
+  /** `task.requeued` 的 `flow_backup`。 */
+  | TaskFact<'backup', { to: string }>
+  /** `task.cancelled`。 */
+  | TaskFact<'cancelled'>
+  | (FactAt & { kind: 'decided'; decision: FlowDecision })
+  | (FactAt & { kind: 'paused'; pause: FlowPause })
+  | (FactAt & { kind: 'ended'; how: 'done' | 'stopped' })
+
+export interface RunFacts {
+  run_id: string
+  workspace: string
+  definition: FlowDefinition
+  /** 开跑的时刻（毫秒）；时限从它算，`more_time` 从点的那一刻重新算。 */
+  started_at: number
+  facts: readonly FlowFact[]
+  /** 此刻的角色，含这次上报之前刚读好的。 */
+  roles: readonly FlowRole[]
+}
+
+// ---------- 走到哪了 ----------
+
+/** 一个位置的状态，和 design D3 那张表的列一一对应。 */
+export const FLOW_SEAT_STATES = [
+  'waiting',
+  'open',
+  'working',
+  'asking',
+  'answered',
+  'expired',
+  'submitted',
+  'failed',
+  'absent',
+] as const
+/** 依次是：未轮到、待领、在做、等回答、待取、到期、已交、没成、缺席。 */
+export type FlowSeatState = (typeof FLOW_SEAT_STATES)[number]
+
+export interface SeatState {
+  seat: number
+  state: FlowSeatState
+  /** 现在是谁；还没建任务的是定义里写的那位，或者使用者选好的那位。 */
+  who: string
+  /** 先后经手过这个位置的人，含候补和被换掉的，从先到后；只有领过的才算经手。 */
+  handled: string[]
+  /** 最近一次换人是谁接替谁；没换过是 null。 */
+  instead_of: string | null
+  /** 算数的那张任务；未轮到时是 null。 */
+  task_id: string | null
+  /** 第几轮；还没建过是 0，作废后仍是上次的轮次。 */
+  round: number
+  /** 现在的领取；没人领过是 null。换人时要确认停手的就是它。 */
+  claim_id: string | null
+  /** 算数的那份结果；没有是 null。 */
+  submission_id: string | null
+  /** 没成、缺席的原因。 */
+  why: string | null
+}
+
+export type FlowStepState =
+  /** 上游还没有结论。 */
+  | 'waiting'
+  /** 有位置在做，或者停在这里。 */
+  | 'running'
+  /** 每个位置都有结论，或者使用者看过了。 */
+  | 'done'
+  | 'skipped'
+  /** 轮到使用者看。 */
+  | 'owner_turn'
+
+export interface StepState {
+  id: string
+  state: FlowStepState
+  /** 这一步看的是上游此刻的哪几份、缺哪几份；还没轮到的是空的。 */
+  inputs: FlowInput[]
+  missing: FlowMissing[]
+  /** 使用者来看的一步是空的。 */
+  seats: SeatState[]
+  /** 由这一步引起的退回有几次。 */
+  backs: number
+}
+
+/** 从事实算出来的现在，推进、运行页、能不能点都看它。 */
+export interface RunState {
+  /** 最新一条事实的序号；使用者的决定要带着它。 */
+  seq: number
+  ended: 'done' | 'stopped' | null
+  steps: StepState[]
+  /** 此刻成立的停因；一个没有就是在跑。 */
+  pauses: FlowPause[]
+  /** 时限（毫秒）。 */
+  deadline: number
+  /** 正在做的份数，和 `limits.parallel` 比。 */
+  working: number
+}
+export type ReadRun = (run: RunFacts, now: number) => RunState
+
+// ---------- 接下来做什么 ----------
+
+export interface NewStep {
+  step: string
+  seat: number
+  round: number
+  /** 指给谁：此刻的人，已经核过能接。 */
+  to: string
+  inputs: FlowInput[]
+  missing: FlowMissing[]
+  /** 上游有外部标记，这张也要带。 */
+  external: boolean
+}
+
+export interface Moves {
+  /** 建新任务。 */
+  create: NewStep[]
+  /** 重做已经完成的那张：还是最后经手的那位。`inputs` 里另加提意见的那一份。 */
+  rework: {
+    task_id: string
+    to: string
+    round: number
+    inputs: FlowInput[]
+    missing: FlowMissing[]
+  }[]
+  /** 报失败的那张换候补。 */
+  backup: { task_id: string; to: string }[]
+  /** 上游重做，没做完的下游停掉；停掉整次运行时是全部没结束的。 */
+  cancel: string[]
+  /** 新出现的停因：上次记下之后没有消失过的不再给，不会连写两条。 */
+  pause: FlowPause[]
+  /** 走完了或被停掉，写 `flow.ended`。 */
+  finish: 'done' | 'stopped' | null
+}
+/** 没有事可做时各项都是空的；同样的事实再算一次，写下之后一定是空的。 */
+export type NextMoves = (run: RunFacts, now: number) => Moves
+
+// ---------- 谁能做、能不能点 ----------
+
+export interface FlowUnfit {
+  code: 'flow_person_unfit' | 'model_mismatch' | 'flow_paused' | 'flow_full'
+  /** 会给到 bot 看：不写别的位置、别的编号、在等谁。 */
+  message: string
+}
+
+/**
+ * 这个人此刻能不能做这个位置：不是同一个、不同模型、没经手过独立的另一份、能进项目、能接只读。
+ * 指派、换人、候补、领取、上报都用它。`act` 是 `start`（第一次取这一张）时另查停下和名额；
+ * `reported` 是上报时自报的模型。能就返回 null。
+ */
+export type SeatUnfit = (
+  run: RunFacts,
+  now: number,
+  ask: {
+    step: string
+    seat: number
+    role: FlowRole
+    act: 'assign' | 'start' | 'continue'
+    reported?: string
+  },
+) => FlowUnfit | null
+
+/** 使用者的这个决定此刻行不行；不行的返回给他看的原因。页面上的按钮和中枢收下之前都问它。 */
+export type DecisionProblem = (run: RunFacts, now: number, decision: FlowDecision) => string | null
+
+// ---------- 约定和说明 ----------
+
+/** 由 `gives` 生成约定（D2）：名字 `flow-<工作流>-<步骤>`，只有必填一条检查。 */
+export type StepDeliverable = (flowId: string, step: FlowWorkStep) => PinnedDeliverable
+
+export interface FlowBriefInput {
+  step: string
+  round: number
+  /** 使用者开跑时写的话，一字不缩。 */
+  ask: string
+  from: {
+    who: string
+    submission_id: string
+    summary: string
+    fields: readonly NormalizedField[]
+  }[]
+  missing: { who: string; why: string }[]
+  /** 上次的意见：复核交的那一份，或者使用者写的一句（一字不缩）。没退回过是 null。 */
+  back:
+    | { by: 'user'; note: string }
+    | {
+        by: 'role'
+        who: string
+        submission_id: string
+        summary: string
+        fields: readonly NormalizedField[]
+      }
+    | null
+  /** 本人自己交的上一版；前一个人的不给。 */
+  mine: string | null
+}
+
+/** 说明里 `flow` 一段的写法（D9）；空的几项整项不写。 */
+export const flowBrief = z.strictObject({
+  step: z.string(),
+  round: z.number().int().min(1),
+  owner: z.string().meta({ description: '使用者开跑时写的话' }),
+  from: z.array(z.string()).optional().meta({
+    description: '看的是哪几份，每份一行：谁、编号、摘要和截短的字段',
+  }),
+  missing: z.array(z.string()).optional().meta({ description: '缺谁和原因' }),
+  back: z.string().optional().meta({ description: '上次的意见' }),
+  mine: z.string().optional().meta({ description: '你自己的上一版的编号' }),
+})
+export type FlowBrief = z.infer<typeof flowBrief>
+
+/**
+ * 只有必填的几样：使用者的话、各份的作者和编号、缺谁和原因、退回时使用者写的话、自己上一版的编号；
+ * 摘要和字段内容一个字不放。
+ *
+ * 建单之前拿它去试排：放得下多少取决于那张任务带着的规范、技能和置顶记录，没有通用的数，所以不定常量，
+ * 用共用规矩第 3 块的 `briefExtraLeft`（`principals/brief-layout.ts`）按实际内容试排：小于 0 就是放不下。放不下时这样报：
+ *
+ * - 开跑：每一步都按最坏的情形先试一遍（上游全到、原因写到最长、规范照此刻的），放不下就不开，
+ *   返回 `invalid_flow`，问题的 `code` 是 `too_long`：缩短开跑时的话就行的 `at` 写 `ask`，否则写那一步；
+ * - 使用者退回时写的话放不下：返回 `flow_not_allowed`，写好的字留着，请他写短一点；
+ * - 推进时（开跑之后规范变长了）：不能退掉 bot 交的结果，也不停下，因为这种停下使用者没有能点的。先缩短缺席的
+ *   原因，谁缺席一定在；还放不下再整条少放规范和技能，记进"还有几条没放"。
+ */
+export type FlowBriefRequired = (input: FlowBriefInput) => FlowBrief
+/** `room` 是整包还剩多少字节：先缩摘要和字段内容，必填的几样一定在。 */
+export type FlowBriefSection = (input: FlowBriefInput, room: number) => FlowBrief
+
+// ---------- 长文 ----------
+
+/** 一份结果单里能按页读的全文：先是长文，再是说明里截短了的 `list`，各以字段名开头。 */
+export type FlowDocText = (fields: readonly NormalizedField[]) => string
+/** 第几页（从 1 数）；不切断一个字。没有这一页返回 null。 */
+export type FlowDocPart = (
+  text: string,
+  part: number,
+) => { text: string; next: number | null } | null
+
+// ---------- 模板 ----------
+
+export interface FlowTemplate {
+  /** 也是加进项目时先给的标识，重名时页面请他改。 */
+  id: string
+  name: string
+  use_when: string
+  /** Raindown 管不到什么，选模板和开跑之前给使用者看。 */
+  note: string
+  /** 每个位置给人看的叫法，和至少几个人。 */
+  places: Record<string, { label: string; need: number }>
+  /** 位置上的 `who` 是空的，填好人才能存。 */
+  definition: FlowDefinition
+}
+export type FlowTemplates = () => FlowTemplate[]

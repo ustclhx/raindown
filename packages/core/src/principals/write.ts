@@ -67,6 +67,8 @@ export interface PrincipalInput {
   claim_minutes?: number | undefined
   /** 同时最多做几张（add-bot-connect D13）；不给就保持文件里的样子，没写的不补写。 */
   max_active?: number | undefined
+  /** 用的是什么模型（add-flows D7）；不给就保持文件里的样子，空文字清除这一项。 */
+  model?: string | undefined
   /**
    * 能不能读外部内容（add-observations-and-triage D11）：只在新建时定下；修改时给出与文件不同的值一律
    * `invalid_role`（要换就新建一个角色）。
@@ -139,6 +141,7 @@ function render(principal: Principal): string {
       can: principal.can,
       claim_minutes: principal.claim_minutes,
       ...(principal.max_active === undefined ? {} : { max_active: principal.max_active }),
+      ...(principal.model === undefined ? {} : { model: principal.model }),
       ...(principal.reads_external ? { reads_external: true } : {}),
       ...(principal.wake === undefined ? {} : { wake: renderWake(principal.wake) }),
       ...(principal.automation === undefined || principal.automation.length === 0
@@ -195,6 +198,7 @@ async function prepare(
   for (const [key, value] of Object.entries(input)) {
     if (key !== 'wake' && key !== 'automation' && value !== undefined) raw[key] = value
   }
+  if (input.model !== undefined && input.model.trim() === '') delete raw.model
   // 自动化规则整组替换；空数组清除这一项（写回时不写出）。
   if (input.automation !== undefined) {
     if (input.automation.length === 0) delete raw.automation
@@ -213,6 +217,9 @@ async function prepare(
     nameRedacted = redacted !== raw.name && before >= 1 && before <= PRINCIPAL_NAME_MAX
     raw.name = redacted
   }
+  // 模型是要逐字比较的，不能像显示名那样遮蔽后写进去：疑似密钥就不收，说明不回显。
+  if (typeof raw.model === 'string' && redactSecrets(raw.model) !== raw.model)
+    return invalid(id, [{ path: 'model', message: '写的模型疑似含有密钥，请只写模型的名字' }])
   const parsed = principalFile.safeParse(raw)
   if (!parsed.success) {
     // 格式问题按字段逐条报告；项目是否存在另按 unknown_workspace 报。

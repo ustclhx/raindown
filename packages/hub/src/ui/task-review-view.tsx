@@ -70,6 +70,8 @@ const FieldValue: FC<{ field: NormalizedField; plain: boolean }> = ({ field, pla
   switch (field.type) {
     case 'text':
       return <p className="whitespace-pre-wrap">{field.text}</p>
+    case 'doc':
+      return <p className="whitespace-pre-wrap">{field.doc}</p>
     case 'choice':
       return field.choice
     case 'number':

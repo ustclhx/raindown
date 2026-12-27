@@ -3,6 +3,7 @@ import {
   humanConfirmParams,
   pinnedDeliverable,
   requiredFieldsParams,
+  rolePinnedDeliverable,
 } from '../deliverables/schema.ts'
 import type {
   DeliverableCheckSpec,
@@ -13,12 +14,14 @@ import type {
 import { isSelfClosing } from '../ledger/auto-accept.ts'
 import { basisRules, type TaskBasis } from '../ledger/basis.ts'
 import { actor, timestamp } from '../ledger/common.ts'
-import type {
-  CheckResult,
-  Credential,
-  NormalizedField,
-  RoleCredentialSnapshot,
-  SubmissionKnowledge,
+import {
+  type CheckResult,
+  type Credential,
+  docWords,
+  type NormalizedField,
+  type RoleCredentialSnapshot,
+  roleNormalizedField,
+  type SubmissionKnowledge,
 } from '../ledger/delivery.ts'
 import { eventPayloads } from '../ledger/events.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
@@ -59,6 +62,8 @@ export type RoleVisibleEventType = (typeof ROLE_VISIBLE_EVENT_TYPES)[number]
 
 const blocked = eventPayloads['task.blocked'].shape
 
+const fieldsDescription = eventPayloads['task.submitted'].shape.fields.description ?? ''
+
 /** 每类事件留给角色的载荷。 */
 const roleEventPayloads = {
   // 只留合同目标、上下文与约定副本：不含负责人、父任务、幂等键、指派、试单标记和授权依据。
@@ -67,7 +72,7 @@ const roleEventPayloads = {
       goal: deliveryContractShape.goal,
       context: deliveryContractShape.context,
     }),
-    deliverable: pinnedDeliverable.optional(),
+    deliverable: rolePinnedDeliverable.optional(),
     readonly: eventPayloads['task.created'].shape.readonly,
   }),
   'task.claimed': eventPayloads['task.claimed'].pick({
@@ -94,6 +99,7 @@ const roleEventPayloads = {
       deliverable_version: true,
       knowledge: true,
     })
+    .extend({ fields: z.array(roleNormalizedField).meta({ description: fieldsDescription }) })
     .partial({ claim_id: true }),
   'task.checked': eventPayloads['task.checked'].pick({ submission_id: true, results: true }),
   'task.accepted': eventPayloads['task.accepted'].pick({
@@ -176,32 +182,38 @@ export type RoleEventView = {
   }
 }[RoleVisibleEventType]
 
-const roleEventVariants = ROLE_VISIBLE_EVENT_TYPES.map((type) =>
-  z.strictObject({
-    seq: z.number().int().min(1),
-    ts: timestamp,
-    type: z.literal(type),
-    actor,
-    payload: roleEventPayloads[type],
-    external: z.literal(true).optional().meta({
-      description: '这条记录带外部内容：不能读外部内容的角色看到固定提示，能读的在 data 里看原文',
+type RolePayloads = Record<RoleVisibleEventType, z.ZodType>
+const variantsOf = (payloads: RolePayloads) =>
+  ROLE_VISIBLE_EVENT_TYPES.map((type) =>
+    z.strictObject({
+      seq: z.number().int().min(1),
+      ts: timestamp,
+      type: z.literal(type),
+      actor,
+      payload: payloads[type],
+      external: z.literal(true).optional().meta({
+        description: '这条记录带外部内容：不能读外部内容的角色看到固定提示，能读的在 data 里看原文',
+      }),
     }),
-  }),
-)
-
-/** 角色看到的事件的模式（历史页、任务说明的响应模式引用它）。 */
-export const roleEventViewSchema = z
-  .discriminatedUnion(
-    'type',
-    roleEventVariants as unknown as [
-      (typeof roleEventVariants)[number],
-      ...(typeof roleEventVariants)[number][],
-    ],
   )
-  .meta({
+
+type Variant = ReturnType<typeof variantsOf>[number]
+
+const viewOf = (payloads: RolePayloads) =>
+  z.discriminatedUnion('type', variantsOf(payloads) as [Variant, ...Variant[]]).meta({
     title: 'Role event view',
     description: '角色看到的事件：只含交付任务的领取、提交、检查、签收等记录，载荷经过净化',
   }) as unknown as z.ZodType<RoleEventView, RoleEventView>
+
+/** 角色看到的事件的模式（历史页、任务说明的响应模式引用它）。 */
+export const roleEventViewSchema = viewOf(roleEventPayloads)
+/** 同上，建任务那条的约定里可以有长文（add-flows）；第 6 块打开时只留这一份。 */
+export const docRoleEventViewSchema = viewOf({
+  ...roleEventPayloads,
+  'task.created': roleEventPayloads['task.created'].extend({
+    deliverable: pinnedDeliverable.optional(),
+  }),
+})
 
 export const isRoleVisibleEventType = (type: string): type is RoleVisibleEventType =>
   (ROLE_VISIBLE_EVENT_TYPES as readonly string[]).includes(type)
@@ -235,6 +247,8 @@ function publicFieldSpec(f: DeliverableFieldSpec): DeliverableFieldSpec {
         max: f.max,
         integer: f.integer,
       })
+    case 'doc':
+      return { ...base, type: 'doc' }
     default:
       return { ...base, type: 'evidence', max_items: f.max_items }
   }
@@ -282,6 +296,9 @@ function publicField(f: NormalizedField): NormalizedField {
       return { name: f.name, type: 'choice', choice: f.choice }
     case 'number':
       return { name: f.name, type: 'number', number: f.number }
+    // 全文按页单独取（add-flows D8），历史和说明里只写多少字。
+    case 'doc':
+      return { name: f.name, type: 'text', text: docWords(f.doc) }
     default:
       return {
         name: f.name,

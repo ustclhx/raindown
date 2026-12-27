@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { deliverableSpec, humanConfirmParams } from './schema.ts'
+import { humanConfirmParams, pinnedSpec } from './schema.ts'
 import type { DeliverableSpec, DeliverableSpecInput } from './types.ts'
 
 /**
@@ -27,7 +27,7 @@ export function canonicalJson(value: unknown): string {
 export const withDeliverableDefaults = (
   spec: DeliverableSpecInput | DeliverableSpec,
 ): DeliverableSpec => {
-  const parsed = deliverableSpec.parse(spec)
+  const parsed = pinnedSpec.parse(spec)
   return {
     ...parsed,
     checks: parsed.checks.map((check) =>

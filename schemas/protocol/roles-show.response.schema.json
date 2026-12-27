@@ -78,6 +78,10 @@
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991
                     },
+                    "model": {
+                      "description": "使用者填的：用的是什么模型；角色文件里没写时不带。只给本人看",
+                      "type": "string"
+                    },
                     "automation": {
                       "description": "自动化规则；没写时不带",
                       "type": "array",

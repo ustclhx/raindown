@@ -39,6 +39,9 @@ export const CHOICE_OPTION_MAX = 100
 export const EVIDENCE_FIELD_MAX_ITEMS = 10
 export const EVIDENCE_FIELD_DEFAULT_MAX_ITEMS = 5
 export const OBSERVATION_DAYS_MAX = 90
+/** 长文最多多少字节（UTF-8），每份约定最多一个；不算进短文本合计（add-flows D8）。 */
+export const DOC_FIELD_MAX_BYTES = 32_768
+export const DOC_FIELDS_MAX = 1
 
 export const HUMAN_CONFIRM_PROMPT_MAX = 200
 export const HUMAN_CONFIRM_DEFAULT_PROMPT = '对照任务目标，看一眼产出是否符合'
@@ -73,10 +76,13 @@ export const deliverableVersionSchema = z
   .regex(DELIVERABLE_VERSION_RE, '约定版本应为 16 位小写十六进制')
   .meta({ description: '约定版本：补齐缺省值后内容的 SHA-256 前 16 位' })
 
+/** 约定文件里能写、角色现在读得到的字段类型。 */
 export const DELIVERABLE_FIELD_TYPES = ['text', 'choice', 'number', 'evidence'] as const
-export type DeliverableFieldType = (typeof DELIVERABLE_FIELD_TYPES)[number]
+/** 中枢固定进任务的副本还能有长文 `doc`（add-flows D8）。约定文件里先按不认识的类型拒绝，add-flows 第 6 块放开。 */
+export const PINNED_FIELD_TYPES = [...DELIVERABLE_FIELD_TYPES, 'doc'] as const
+export type DeliverableFieldType = (typeof PINNED_FIELD_TYPES)[number]
 
-/** 四种字段共有的部分。 */
+/** 各种字段共有的部分。 */
 const fieldBase = {
   name: deliverableFieldName,
   label: nonBlank(DELIVERABLE_LABEL_MAX).meta({ description: '表单上显示的字段名，1–60 字' }),
@@ -137,9 +143,24 @@ export const evidenceFieldSpec = z.strictObject({
     .meta({ description: '最多几条证据线索，1–10，缺省 5' }),
 })
 
+export const docFieldSpec = z.strictObject({ ...fieldBase, type: z.literal('doc') })
+
 export const deliverableFieldSpec = z
   .discriminatedUnion('type', [textFieldSpec, choiceFieldSpec, numberFieldSpec, evidenceFieldSpec])
   .meta({ description: '结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索' })
+
+export const pinnedFieldSpec = z
+  .discriminatedUnion('type', [
+    textFieldSpec,
+    choiceFieldSpec,
+    numberFieldSpec,
+    evidenceFieldSpec,
+    docFieldSpec,
+  ])
+  .meta({
+    description:
+      '结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索、doc 长文（最多 32768 字节）',
+  })
 
 /**
  * 一条检查：只有登记名与参数，参数只能是数据。
@@ -223,9 +244,8 @@ export const OBSERVATION_MEASURE_HINT = '要到期检查效果，请在决策里
 export const observationWords = (days: number): string =>
   `观察期 ${days} 天：只作记录，完成后不会自动检查。${OBSERVATION_MEASURE_HINT}`
 
-/** 约定全文（strict，未知键报错）。 */
-export const deliverableSpec = z
-  .strictObject({
+const specOf = <F extends typeof deliverableFieldSpec | typeof pinnedFieldSpec>(field: F) =>
+  z.strictObject({
     title: nonBlank(DELIVERABLE_TITLE_MAX).meta({ description: '约定标题，1–60 字' }),
     description: z
       .string()
@@ -233,7 +253,7 @@ export const deliverableSpec = z
       .default('')
       .meta({ description: '约定说明，不超过 500 字；缺省为空' }),
     fields: z
-      .array(deliverableFieldSpec)
+      .array(field)
       .max(DELIVERABLE_FIELDS_MAX)
       .meta({ description: '结果单字段，0–20 个，名字不重复' }),
     checks: z
@@ -243,40 +263,60 @@ export const deliverableSpec = z
       .meta({ description: '检查，1–10 条；带人工确认的每张都等使用者签收' }),
     observation: deliverableObservation,
   })
-  .superRefine((spec, ctx) => {
-    const seen = new Set<string>()
-    spec.fields.forEach((field, i) => {
-      if (seen.has(field.name)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['fields', i, 'name'],
-          message: '字段名重复',
-        })
-      }
-      seen.add(field.name)
-    })
-    const textTotal = spec.fields.reduce(
-      (sum, field) => (field.type === 'text' ? sum + field.max_length : sum),
-      0,
-    )
-    if (textTotal > DELIVERABLE_TEXT_TOTAL_MAX) {
+
+function checkSpec(
+  spec: { fields: readonly z.output<typeof pinnedFieldSpec>[] },
+  ctx: z.RefinementCtx,
+): void {
+  const seen = new Set<string>()
+  spec.fields.forEach((field, i) => {
+    if (seen.has(field.name)) {
       ctx.addIssue({
         code: 'custom',
-        path: ['fields'],
-        message: `所有短文本字段的长度上限之和为 ${textTotal}，不能超过 ${DELIVERABLE_TEXT_TOTAL_MAX}`,
+        path: ['fields', i, 'name'],
+        message: '字段名重复',
       })
     }
+    seen.add(field.name)
   })
-  .meta({ description: '交付约定：交结果时要填什么、谁来验收' })
+  const textTotal = spec.fields.reduce(
+    (sum, field) => (field.type === 'text' ? sum + field.max_length : sum),
+    0,
+  )
+  if (textTotal > DELIVERABLE_TEXT_TOTAL_MAX) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['fields'],
+      message: `所有短文本字段的长度上限之和为 ${textTotal}，不能超过 ${DELIVERABLE_TEXT_TOTAL_MAX}`,
+    })
+  }
+  if (spec.fields.filter((field) => field.type === 'doc').length > DOC_FIELDS_MAX) {
+    ctx.addIssue({ code: 'custom', path: ['fields'], message: '长文字段最多只能有一个' })
+  }
+}
 
+const SPEC_META = { description: '交付约定：交结果时要填什么、谁来验收' }
+/** 约定文件的全文（strict，未知键报错），也是角色读到的写法。 */
+export const deliverableSpec = specOf(deliverableFieldSpec).superRefine(checkSpec).meta(SPEC_META)
+/** 固定进任务的全文：比约定文件多认长文。没有长文的，解析结果和版本与 `deliverableSpec` 相同。 */
+export const pinnedSpec = specOf(pinnedFieldSpec).superRefine(checkSpec).meta(SPEC_META)
+
+const PINNED_META = { description: '建任务时固定的交付约定副本' }
 /** 中枢固定进 `task.created` 的约定副本：名字、版本与补齐缺省值后的全文。 */
 export const pinnedDeliverable = z
   .strictObject({
     name: deliverableName,
     version: deliverableVersionSchema,
-    spec: deliverableSpec,
+    spec: pinnedSpec,
   })
-  .meta({ description: '建任务时固定的交付约定副本' })
+  .meta(PINNED_META)
+/**
+ * 角色现在读到的副本：格式里还没有长文，add-flows 第 6 块打开时换成 `pinnedDeliverable`。
+ * 类型上按有长文的算，生成说明的代码不用写两套。
+ */
+export const rolePinnedDeliverable = pinnedDeliverable
+  .extend({ spec: deliverableSpec })
+  .meta(PINNED_META) as unknown as typeof pinnedDeliverable
 
 export const CHECKER_PHASES = ['intake', 'review'] as const
 export type CheckerPhase = (typeof CHECKER_PHASES)[number]

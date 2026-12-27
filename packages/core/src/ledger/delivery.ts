@@ -6,7 +6,7 @@ import {
   sheetProblem,
 } from '../deliverables/schema.ts'
 import { classifyEntryId } from '../kb/paths.ts'
-import { principalId } from '../principals/types.ts'
+import { principalId, principalModel } from '../principals/types.ts'
 import { KB_ID_MAX } from '../schema/search.ts'
 import { actor, taskId, taskStatus, timestamp } from './common.ts'
 
@@ -209,19 +209,29 @@ export const evidenceRef = z
  * 按固定副本的字段顺序排列的结果单字段，没填的字段不出现。
  * 用数组是为了账本脱敏路径能用现有的 `*` 通配。
  */
+const shortFields = [
+  z.strictObject({ name: deliverableFieldName, type: z.literal('text'), text: z.string() }),
+  z.strictObject({ name: deliverableFieldName, type: z.literal('choice'), choice: z.string() }),
+  z.strictObject({ name: deliverableFieldName, type: z.literal('number'), number: z.number() }),
+  z.strictObject({
+    name: deliverableFieldName,
+    type: z.literal('evidence'),
+    refs: z.array(evidenceRef),
+  }),
+] as const
+const FIELD_META = { description: '规范化后的结果单字段' }
 export const normalizedField = z
   .discriminatedUnion('type', [
-    z.strictObject({ name: deliverableFieldName, type: z.literal('text'), text: z.string() }),
-    z.strictObject({ name: deliverableFieldName, type: z.literal('choice'), choice: z.string() }),
-    z.strictObject({ name: deliverableFieldName, type: z.literal('number'), number: z.number() }),
-    z.strictObject({
-      name: deliverableFieldName,
-      type: z.literal('evidence'),
-      refs: z.array(evidenceRef),
-    }),
+    ...shortFields,
+    z.strictObject({ name: deliverableFieldName, type: z.literal('doc'), doc: z.string() }),
   ])
-  .meta({ description: '规范化后的结果单字段' })
+  .meta(FIELD_META)
+/** 角色在历史里读到的字段：没有长文这一种，长文换成一句多少字的短文本。 */
+export const roleNormalizedField = z.discriminatedUnion('type', [...shortFields]).meta(FIELD_META)
 export type NormalizedField = z.infer<typeof normalizedField>
+
+/** 长文在说明、历史、收件箱、通知、日报里的写法：只有多少字，不带全文（add-flows D8）。 */
+export const docWords = (doc: string): string => `长文 ${[...doc].length} 字`
 
 // ---------- 用了哪几条知识、有什么问题（add-knowledge-evolution D1） ----------
 
@@ -283,6 +293,18 @@ export const submissionKnowledge = z
   })
   .meta({ description: '做这张任务用了哪几条知识、发现了什么问题；只记不判' })
 export type SubmissionKnowledge = z.infer<typeof submissionKnowledge>
+
+/** 交的时候登记的和自报的模型（add-flows D7），至少有一样；只有工作流的任务有。 */
+export const submissionModel = z
+  .strictObject({
+    registered: principalModel.optional().meta({ description: '交的那一刻角色文件里登记的' }),
+    reported: principalModel.optional().meta({ description: 'bot 自报的，中枢核实不了' }),
+  })
+  .refine((m) => m.registered !== undefined || m.reported !== undefined, {
+    message: '登记的和自报的至少有一样',
+  })
+  .meta({ description: '交的时候用的是什么模型：登记的、自报的' })
+export type SubmissionModel = z.infer<typeof submissionModel>
 
 /** 结果单里写到的全部条目标识。 */
 export const knowledgeEntryIds = (k: SubmissionKnowledge | undefined): string[] => [
