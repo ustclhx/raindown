@@ -223,6 +223,8 @@ describe('检查 5：每一页', () => {
   test.each(PAGES.map((p) => [p.name, p] as const))('%s', async (name, page) => {
     const { status, html } = await page.open(world)
     expect(status).toBeLessThan(500)
+    // 演示页没交完整的一页，看到的就不是要看的那种样子。
+    expect(html).not.toContain('交上来的不是完整的一页')
     if (!/missing|message|login|rejected/.test(name)) expect(status).toBe(200)
     expect(problems(page, html)).toEqual([])
     expect(wrongLabels(html)).toEqual([])

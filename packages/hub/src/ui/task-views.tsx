@@ -26,6 +26,7 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC } from 'react'
+import type { TaskRun } from './flow-words.ts'
 import type { TaskOutcomeLine, TaskSuggestionLine } from './outcome-views.tsx'
 import { AbsoluteTime, Time } from './page.tsx'
 import type { TaskProgress } from './progress-views.tsx'
@@ -55,6 +56,8 @@ import {
   mutedNote,
   nameOf,
   onRunPage,
+  RunLink,
+  RunOf,
   submissionState,
 } from './task-parts.tsx'
 import { Observations, Reviews } from './task-record-view.tsx'
@@ -234,6 +237,8 @@ export interface TaskPageModel {
   links: { suggestions: TaskSuggestionLine[]; outcomes: TaskOutcomeLine[] } | null
   /** 关联的平台事项（add-platform-progress D6）；没有时没有。 */
   progress?: TaskProgress | null
+  /** 属于哪个工作流的哪一步（add-flows D12）；普通任务、工作流没接上时为 null。 */
+  run: TaskRun | null
   error?: PageError | null
   now: number
 }
@@ -380,7 +385,15 @@ const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
       {model.holder_ineligible ? (
         <div data-holder-ineligible={model.holder_ineligible}>
           <Alert variant="waiting" title="当前角色已不能继续处理这张任务">
-            {onRunPage(task) ? '请到那次运行的页面换一个。' : '请在下方接管或转给别的角色。'}
+            {onRunPage(task) ? (
+              <>
+                请到
+                <RunLink run={model.run} />
+                换一个。
+              </>
+            ) : (
+              '请在下方接管或转给别的角色。'
+            )}
           </Alert>
         </div>
       ) : null}
@@ -522,6 +535,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               />
             }
           />
+          <RunOf run={model.run} />
           <Notices model={model} />
           <Now model={model} shown={shown} />
           <Reviews model={model} />

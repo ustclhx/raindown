@@ -160,6 +160,8 @@ export interface RolePagesDeps {
   wakeSecrets?: (refs: readonly { role: string; path: string }[]) => WakeSecretsStatusData
   /** 角色页下方"bot 的存档"一节（add-bot-archive D10）；不提供时不显示。 */
   botsSection?: () => Promise<BotsSectionModel>
+  /** 工作流接上了：角色页多“用的模型”一项（add-flows D12），它只给工作流用。 */
+  flows?: boolean
   /** 登录接入（add-bot-connect）：申请的入口、登录的连接、断开全部；不提供时不显示。 */
   connect?: ConnectService
   /** 密钥库的注入点（测试用）：网页上填的地址和密钥由 `withWakeSecrets` 存进去（add-bot-connect D15）。 */
@@ -202,13 +204,16 @@ const FIELD_KEYS = [
   'claim_minutes',
   'reads_external',
   'max_active',
+  'model',
 ] as const
 /** 修改表单认得的项：没有 reads_external（建好后不能改，D11）。 */
 const ROLE_FORM_FIELDS = new Set<string>(FIELD_KEYS.filter((k) => k !== 'reads_external'))
-/** 新建表单另认"能读外部内容"；同时几张建好以后再改。 */
-const ROLE_CREATE_FORM_FIELDS = new Set<string>(FIELD_KEYS.filter((k) => k !== 'max_active'))
-/** 角色表单每个选中的项目单占一项：项目上限再留出标识、名字、类别、能力、领取时长和同时几张。 */
-const ROLE_FORM_PARTS_MAX = PRINCIPAL_WORKSPACES_MAX + 6
+/** 新建表单另认"能读外部内容"；同时几张和用的模型建好以后再填。 */
+const ROLE_CREATE_FORM_FIELDS = new Set<string>(
+  FIELD_KEYS.filter((k) => k !== 'max_active' && k !== 'model'),
+)
+/** 角色表单每个选中的项目单占一项：项目上限再留出标识、名字、类别、能力、领取时长、同时几张和模型。 */
+const ROLE_FORM_PARTS_MAX = PRINCIPAL_WORKSPACES_MAX + 7
 const CLAIM_MINUTES_HINT = '领取时长要在 5 分钟到 7 天（10080 分钟）之间，填整数分钟'
 const MAX_ACTIVE_HINT = `同时几张要在 ${MAX_ACTIVE_MIN} 到 ${MAX_ACTIVE_MAX} 之间，填整数`
 
@@ -498,6 +503,7 @@ export function mountRolePages(
     claim_minutes: (formValue(form, 'claim_minutes') ?? '').trim(),
     reads_external: formValue(form, 'reads_external') === 'yes',
     max_active: (formValue(form, 'max_active') ?? '').trim(),
+    model: (formValue(form, 'model') ?? '').trim(),
   })
 
   /** 表单里的领取时长：空的不填（新建时缺省 120），整数分钟才交给服务；其余在页面上直接提示。 */
@@ -1068,6 +1074,7 @@ export function mountRolePages(
       claim_minutes: role ? String(role.claim_minutes) : '',
       reads_external: role?.reads_external ?? false,
       max_active: String(role?.max_active ?? MAX_ACTIVE_DEFAULT),
+      model: role?.model ?? '',
     }
     // 类别锁定时，表单显示的就是实际会保存的那一个（提交端也按它补）。
     const values: RoleFormValues = lockedKind === null ? typed : { ...typed, kind: lockedKind }
@@ -1101,6 +1108,20 @@ export function mountRolePages(
             problems: extra.wakeProblems ?? [],
           }
         : null
+    // 别的角色填过的模型：照着写一样的，工作流才认得出是不是同一个。
+    const others = deps.flows ? await deps.principals.list() : null
+    const models =
+      others === null
+        ? null
+        : others.ok
+          ? [
+              ...new Set(
+                others.data.roles.flatMap((r) =>
+                  r.id !== id && r.role?.model ? [r.role.model] : [],
+                ),
+              ),
+            ].sort()
+          : []
     const model: RoleDetailModel = {
       ...hideAll({
         id,
@@ -1113,6 +1134,7 @@ export function mountRolePages(
         last_used_at: summary.last_used_at,
         held: heldTasks(id),
         projects,
+        models,
         credentials,
         preview: role ? await preview(role) : null,
         result: extra.result ?? (stored?.kind === 'result' ? stored.result : null),
@@ -1427,7 +1449,12 @@ export function mountRolePages(
       // 类别已锁定时页面上的单选框是禁用的（禁用的不会随表单提交）：整个字段没带才沿用原来的类别。
       const locked = deps.principals.kindEvidence(id)
       if (locked !== null && !form.has('kind')) values.kind = locked
-      const allowed = new Set([...ROLE_FORM_FIELDS, ...WAKE_FORM_FIELDS].filter((k) => k !== 'id'))
+      // "用的模型"等工作流接上才有（add-flows D14）：没接上时和不认识的项一样拒绝。
+      const allowed = new Set(
+        [...ROLE_FORM_FIELDS, ...WAKE_FORM_FIELDS].filter(
+          (k) => k !== 'id' && (k !== 'model' || deps.flows),
+        ),
+      )
       const wakeForm = wakeFormOf(form)
       if (unknownFields(form, allowed).length > 0 || wakeForm === null) {
         return detail(c, id, 400, { error: badForm(), values })
@@ -1458,6 +1485,7 @@ export function mountRolePages(
           problems: new Map([['max_active', [MAX_ACTIVE_HINT]]]),
         })
       }
+      const nowModel = current.state === 'ok' ? (current.principal.model ?? '') : ''
       const nowActive = current.state === 'ok' ? current.principal.max_active : undefined
       // 填过的普通地址不写回页面。留空又表示不变，不说清就会以为改成了，其实还是原来的。
       const oldWake = current.state === 'ok' ? current.principal.wake : undefined
@@ -1514,6 +1542,10 @@ export function mountRolePages(
                   ...(active === null || active === (nowActive ?? MAX_ACTIVE_DEFAULT)
                     ? {}
                     : { max_active: active }),
+                  // 旧页面没有这一项：不带就不改。空的就是清除。
+                  ...(form.has('model') && values.model !== nowModel
+                    ? { model: values.model ?? '' }
+                    : {}),
                 }),
             ...wake.input(refs),
           })
