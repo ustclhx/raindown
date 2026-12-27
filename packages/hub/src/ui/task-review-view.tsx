@@ -29,6 +29,7 @@ import {
 import type { FC, ReactNode } from 'react'
 import { kbEntryHref } from './page.tsx'
 import { textareaValue } from './render.ts'
+import { onRunPage } from './task-parts.tsx'
 import { EVIDENCE_KIND_LABEL, external, LastRead, taskHref } from './task-shared.tsx'
 import type { EvidenceModel, TaskPageModel } from './task-views.tsx'
 
@@ -379,7 +380,7 @@ export function taskSignOff(
   model: TaskReviewModel,
   fields: Record<string, string> = {},
 ): ReactNode {
-  if (model.pending === null || selfClosing(model)) return null
+  if (model.pending === null || selfClosing(model) || onRunPage(model.task)) return null
   const draft = model.decision?.submission_id === model.pending ? model.decision : null
   const evidence = model.evidence?.submission_id === model.pending ? model.evidence : null
   // 自动检查不是"通过"时，签收要另外勾选确认，并带上页面所见的第几次和状态。

@@ -27,7 +27,7 @@ chat.deleted { chat_id }                                                       �
 
 **一轮能装多少**：没得到回话的最多 20 句、合计 2000 字，并且按返回里的写法序列化后不超过 6600 字节。到了任何一条，页面先不收并写还能写多少。这样一轮总放得进一个包，任务要求（上限 4000 字，`ledger/task.ts`）也总放得下，不用做"取一半再翻页"。2000 个汉字分 20 句实测约 6400 字节。
 
-**写进任务放不放得进**：话要写进任务要求或补话的，能写多少随这张任务的说明而变，没有通用的字节数。由 `add-task-sharing-rules` 第 3 块按实际内容试排的共用函数算，这里不另写算法，也不自己定数。放不进时不收，写还能写多少：对话装不下 `chat_full`，转成任务和 `start` 是 `task_too_long`，补话是 `note_refused`，三个的 details 都是 `{ chars_left }`；总入口的决定是 `route_rejected`，写在对应那一项的 `chars_left` 里。
+**写进任务放不放得进**：话要写进任务要求或补话的，能写多少随这张任务的说明而变，没有通用的字节数。由 `add-task-sharing-rules` 第 3 块按实际内容试排的 `briefExtraLeft` 算，这里不另写算法，也不自己定数。放不进时不收，写还能写多少：对话装不下 `chat_full`，转成任务和 `start` 是 `task_too_long`，补话是 `note_refused`，三个的 details 都是 `RoomLeft`：试排得到的是 `{ bytes_left }`，碰到字数上限的是 `{ chars_left }`；总入口的决定是 `route_rejected`，写在对应那一项的 `left` 里。
 
 ## D2 领取
 

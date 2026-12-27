@@ -20,6 +20,8 @@ import {
   raindownReportInput,
   reportStatusProblem,
   roleReportInput,
+  roomLeft,
+  routeRejected,
   workspaceSchema,
 } from '../src/index.ts'
 import { type TaskEventOut, toEventOut } from '../src/ledger/protocol.ts'
@@ -245,6 +247,15 @@ describe('回执和任务说明里的两段', () => {
     ])
       expect(openDeliveryReportData.safeParse(bad).success).toBe(false)
     expect(deliveryReportData.safeParse(receipt).success).toBe(false)
+  })
+
+  test('还能写多少：字数或字节，只写一种', () => {
+    for (const good of [{ chars_left: 0 }, { bytes_left: 120 }])
+      expect(roomLeft.safeParse(good).success).toBe(true)
+    for (const bad of [{}, { bytes_left: -1 }, { chars_left: 1, bytes_left: 3 }])
+      expect(roomLeft.safeParse(bad).success).toBe(false)
+    const problems = [{ action: 2, message: '放不下', left: { bytes_left: 120 } }]
+    expect(routeRejected.safeParse({ problems }).success).toBe(true)
   })
 
   test('没问过点头、没补过话，就没有那一段', () => {

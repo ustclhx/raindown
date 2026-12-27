@@ -9,6 +9,7 @@ import {
   visibilityOfTask,
 } from '@raindown/core'
 import type { LedgerStore, RoundEvent } from '../ledger/store.ts'
+import type { DeliveryHooks } from './hooks.ts'
 import { permitRoleOf, permitTaskFrom } from './service.ts'
 
 /**
@@ -85,6 +86,8 @@ export interface DeliveryQueueOptions {
   ledger: Pick<LedgerStore, 'listTasks' | 'taskRound' | 'taskObservation' | 'reviewOf'>
   /** 同步现读角色文件；没有或不合法时为 null。 */
   principal(id: string): Principal | null
+  /** 接入点此刻不让领的当作没有这张（add-task-sharing-rules D8）。 */
+  refuse?: DeliveryHooks['refuse']
 }
 
 function kindOf(role: string, task: TaskView, round: RoundEvent): WaitingItem['kind'] {
@@ -159,6 +162,7 @@ export function createDeliveryQueue(o: DeliveryQueueOptions): DeliveryQueue {
         // 待领的没有截止时间，等它来取的暂停计时：判定时刻不影响结论，用这一轮的时间。
         const decision = canClaimTask(principal, visibilityOfTask(task), claims, round.ts)
         if (!decision.ok || permits(holder, permitTaskFrom(ledger, task)) !== null) return []
+        if (o.refuse !== undefined && o.refuse(task, principal, 'claim') !== null) return []
         return [
           {
             task_id: task.id,

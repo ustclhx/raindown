@@ -365,6 +365,19 @@ export const briefKnowledge = z
   })
 export type BriefKnowledge = z.infer<typeof briefKnowledge>
 
+/**
+ * 对话和工作流往说明里加的几段（add-task-sharing-rules D8）：里面的写法由那一路自己定，这里只认键名。
+ * 没有的一个字符也不多。
+ */
+const briefOpen = z.union([z.record(z.string(), z.unknown()), z.array(z.unknown())])
+const briefExtraShape = {
+  flow: briefOpen.optional().meta({ description: '工作流这一步：看哪几份、缺谁、上次的意见' }),
+  approval: briefOpen.optional().meta({ description: '问过点头的几件和结论' }),
+  notes: briefOpen.optional().meta({ description: '使用者后来补的话' }),
+}
+const briefExtraSchema = z.strictObject(briefExtraShape)
+export type BriefExtra = z.infer<typeof briefExtraSchema>
+
 export const taskBriefSchema = z
   .strictObject({
     id: taskId,
@@ -376,6 +389,7 @@ export const taskBriefSchema = z
     pinned: briefPinned,
     more: z.string().meta({ description: '怎么读全文和更早的记录' }),
     readonly: z.literal(READONLY_TASK_NOTE).optional().meta({ description: '只读任务才有' }),
+    ...briefExtraShape,
     norms: briefNorms.optional().meta({ description: '任务固定的规范；没有时不出现' }),
     skills: briefSkills.optional().meta({ description: '任务固定的技能；没有时不出现' }),
     goal: z.string(),
@@ -530,6 +544,8 @@ export interface TaskBriefOptions {
   observation?: BriefObservationInput
   /** 外部内容标记的随机源（测试注入）。 */
   random?: FenceRandom
+  /** 另加的一段（hub 的 `briefExtra`）；`room` 是目标、上下文和约定放好以后还剩多少字节。 */
+  extra?: (room: number) => BriefExtra | null
 }
 
 /** 一条采样在 `data` 里的位置。 */

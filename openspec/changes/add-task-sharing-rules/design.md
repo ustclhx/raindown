@@ -82,6 +82,9 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 | 经验 `roleExperienceRows`（`hub/src/ledger/store.ts`）和 `roleExperienceOf`（`hub/src/ledger/tasks.ts`） | 先取最近几条，再只判项目 | 在 SQL 截取之前过滤，否则看不到的几条会把看得到的挤掉 |
 | 交了结果触发的审查 `fireDelivered`（`hub/src/automation/index.ts`） | 只排除试单和自动化开的 | 只给经手人看的任务一律不触发。它会把任务编号和结果编号写进一张同项目都看得到的新任务。即时和重启补算都走这个函数 |
 | 自动知识线索（`hub/src/kb/signals.ts`、`missed.ts`） | 从最近的任务里找 | 排除只给经手人看的任务 |
+| 重复建单命中旧任务（`hub/src/delivery/service.ts` 的 `idempotencyHit`） | 返回整张 | 先核此刻看不看得到再比合同；看不到的是同一个 `idempotency_conflict`，不带任务信息。返回前等待过的再核一次 |
+
+建任务的幂等键按写入者和入口隔离，规则只在 `hub/src/ledger/task-rules.ts` 的 `taskKeyPrefix`：普通建单照旧（角色加 `role:<标识>:`），对话、别处交代、工作流再加 `role:@chat:`、`role:@relayed:`、`role:@flow:`。对话和工作流两期建单时都用它拼键，账本写入和重建都按它核对，拼错写不进去。
 
 `past` 为 `own` 时，历史、合同和说明里，别的角色写的提问、结果单、失败原因都不给，只给它自己写的、使用者写的和中枢写的。过滤放在 `core/src/principals/role-events.ts` 的 `rolePast` 一处，现在它默认带结果单的全部字段。要看过全部事件才认得出的（接手得来的领取编号、本人的答复答的是谁的提问）在过滤之前算好，说明、历史和到期引用共用。本人答复里点选的选项是前一个人写的，换成第几项；本人自己写的照常给。
 
@@ -101,7 +104,7 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 | 本人改派、接管、放回；运行页换人 | 结束 | `handed_off` |
 | 本人停掉、停掉整次运行、上游要重做而它没做完 | 结束 | `cancelled` |
 | 提问、报卡住、等本人点头 | 还在，停止计时 | — |
-| 本人回答、点头、退回之后 | 还在，等它来取；工作流的只能重新领 | — |
+| 本人回答、点头、退回之后 | 还在，等它来取；工作流的只能重新领，读不出角色文件也一样（时长用缺省值） | — |
 
 重发的规矩和第 1 期一致，不放宽：先看任务看不看得到、领取是谁的、还有没有效，再认重发号。所以被接手、换手、到期之后，用旧号重发已经收下的提问，得到的仍是 `claim_inactive`。
 
@@ -160,9 +163,10 @@ export interface DeliveryHooks {
    * 不行就给错误码和给人看的原因。排队时被挡住的当作此刻没有这张。
    */
   refuse(task: TaskView, role: Principal, act: 'assign' | 'claim' | 'report'): HookRefusal | null
-  /** 领到任务时，往说明里加的一段。没有就返回 null，一个字符也不多。同步，只读账本和已存的正文。
-   * room 是整包还剩多少字节，返回的对象按紧凑 JSON 算不能超过它，放不下由实现自己缩。 */
-  briefExtra(task: TaskView, claim: ClaimView, room: number): Record<string, unknown> | null
+  /** 领到任务和之后重读说明时，往里加的一段。没有就返回 null，一个字符也不多。同步，只读账本和已存的正文。
+   * room 是目标、上下文和约定都放好以后还剩多少字节，按紧凑 JSON 算，先缩能缩的到不超过它；
+   * 必填的缩完仍放不下时照样全给，说明再缩目标和约定。 */
+  briefExtra(task: TaskView, claim: ClaimView, room: number): BriefExtra | null
   /** 交结果或报失败之前先异步读好角色文件；返回的函数在同步段里算同一批还要写什么。 */
   prepareSettle(task: TaskView): Promise<SettleFn | null>
 }
@@ -176,9 +180,13 @@ export type SettleOutcome =
 - **结算只接两处**：交结果自动完成、报失败，都在 `report()` 里。用得到它的只有工作流，而工作流的任务不能取消、签收，也没有要等中枢查的检查（`add-flows` D2），不会在别处完成。平台签收那条路不用接结算，只要加 D2 的拒绝。
 - 新领还是接着做看 `task.claim`：没有领取是新领；使用者转给它、它还没来取过的，领取上没有凭据，也算新领。
 - `SettleFn` 给的事件都以中枢的身份写。返回失败时这次上报整批不写，原因交给 bot；模型不符走这条。
-- 说明的格式是严格的（`taskBriefSchema`），两路要加的键由第 3 块先在那里开口。角色收发的格式变了，`ROLE_CLIENT_PROTOCOL` 同时加一。
+- 说明的格式是严格的（`taskBriefSchema`），两路要加的键由第 3 块先在那里开口：`flow`、`approval`、`notes`，里面怎么写由各路自己定。先不带这一段排一遍，得出剩多少字节，再带着它重排：先占住它的字节，历史和知识目录用剩下的。角色收发的格式变了，`ROLE_CLIENT_PROTOCOL` 同时加一。
 - **同步段**：`SettleFn` 自己从账本读此刻的事实，加上这次还没写下的结果，算完紧接着 `appendMany`，中间没有等待。中枢是单线程，两份同时交时，后一份一定看得到前一份。
 - 备料之后角色变了：在同步段里用同步读法（`readPrincipalSync`）再核一次。变的是**接手的人**，按"没有合适的人"停下，结果照收；变的是**交结果的人自己**（登记的模型、能不能接），这次先不写，用新读到的重新核一遍再决定收不收。**账本不读当前配置**，重放才有一样的结果。
+- 不管有没有接入点、读没读过，最后一次等待之后都同步读一次交的人：凭据、项目、能力、登记的模型都按这一份重新核，再结算。读不出时不收、账本不动，写明好了以后用同一个重发号原样重交。领取、领下一件、建任务的角色，和转给、指派、退回、重试的目标角色，写之前同样各读一次。
+- 接着写的事件账本不收时，整批不写，回给交的人的只有错误码和固定的一句话，不带账本原话：它可能说到交的人看不到的任务。
+- 要写进说明的必填内容，两路在建单、补话之前用同一个 `briefExtraLeft`（core，`principals/brief-layout.ts`）试排：按这张任务固定的内容，算上以后可能多出来的四条置顶记录和这一段自己的外壳，还剩多少字节。没有通用的额度。
+- `briefExtra` 的内容只给那一次领取看：读说明、领取返回之前领取变了，这份就不给。说明因为它放不下时，领取的回复不叫人去合同里找。
 - 重发命中原来那次时，在结算之前就返回了，不会再算一遍。
 
 ## D9 外部内容的标记

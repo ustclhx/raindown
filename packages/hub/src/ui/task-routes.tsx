@@ -33,6 +33,7 @@ import {
   type TaskView,
   taskAssignee,
   taskStageNote,
+  visibilityOfTask,
   WHOLE_SOURCE_KEY,
   wakePlanOf,
 } from '@raindown/core'
@@ -592,7 +593,8 @@ export function mountTaskPages(
         }
       }
     }
-    // 角色建的任务（D8）：只看最近一次入队。它是角色建单、任务仍在这一轮待领、指给了角色时提示：
+    // 角色建的任务（D8）：只看最近一次入队。它是没有来源的角色建单（有来源的照样通知）、任务仍在这一轮待领、
+    // 指给了角色时提示：
     // 不会通知对方，也不会到时转给你。本人放回、重试之后最近一次入队就不是建单了，提示随之消失。
     const lastQueue = events.findLast((e) => isQueueEvent(e))
     const creator =
@@ -602,6 +604,7 @@ export function mountTaskPages(
     const roleCreated =
       task.status === 'queued' &&
       !isTrial &&
+      task.basis === undefined &&
       taskAssignee(task) !== null &&
       creator?.startsWith('role:')
         ? creator.slice('role:'.length)
@@ -743,6 +746,8 @@ export function mountTaskPages(
       evidence,
       reviews:
         !isTrial &&
+        // 只给经手人看的不会有审查任务，不写"没有审查记录"。
+        visibilityOfTask(task).audience !== 'holder' &&
         detail.submissions.length > 0 &&
         !(created?.type === 'task.created' && created.payload.automation)
           ? reviewSections(task.id, detail.submissions, () =>

@@ -45,6 +45,7 @@ import {
   triageGroup,
   UNAVAILABLE_KNOWLEDGE,
   USER_ACTOR,
+  visibilityOfTask,
   type WindowSample,
   workspaceRefsSync,
 } from '@raindown/core'
@@ -813,6 +814,8 @@ export function createAutomation(d: AutomationDeps): Automation {
   ): Result<{ written: number }> {
     const task = d.ledger.getTask(taskId)
     if (!task || task.contract.trial) return ok({ written: 0 })
+    // 审查任务同项目都看得到，会带出原任务和结果单的编号：只给经手人看的不审（add-task-sharing-rules D4）。
+    if (visibilityOfTask(task).audience === 'holder') return ok({ written: 0 })
     const created = d.ledger.latestTaskEvent(taskId, 'task.created')
     if (created?.type !== 'task.created' || created.payload.automation !== undefined) {
       return ok({ written: 0 })

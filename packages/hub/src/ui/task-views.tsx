@@ -49,7 +49,14 @@ import {
   Unclaimed,
 } from './task-actions-view.tsx'
 import { TaskOutcomes, TaskProgressSection, TaskSuggestions } from './task-links-view.tsx'
-import { expiredBlock, isTrialTask, mutedNote, nameOf, submissionState } from './task-parts.tsx'
+import {
+  expiredBlock,
+  isTrialTask,
+  mutedNote,
+  nameOf,
+  onRunPage,
+  submissionState,
+} from './task-parts.tsx'
 import { Observations, Reviews } from './task-record-view.tsx'
 import { currentSubmission, TaskReview, taskSignOff } from './task-review-view.tsx'
 import { ErrorBanner, external, type PageError, type RoleNames, taskHref } from './task-shared.tsx'
@@ -373,7 +380,7 @@ const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
       {model.holder_ineligible ? (
         <div data-holder-ineligible={model.holder_ineligible}>
           <Alert variant="waiting" title="当前角色已不能继续处理这张任务">
-            请在下方接管或转给别的角色。
+            {onRunPage(task) ? '请到那次运行的页面换一个。' : '请在下方接管或转给别的角色。'}
           </Alert>
         </div>
       ) : null}
@@ -388,7 +395,7 @@ const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
                 ? '它要是已经在做，不用管，交了会自动关闭提醒。'
                 : '这个角色已经删除，不会再来了。'}
             </p>
-            <p>不想等的话，可以在下面转给别的角色，或者自己接管。</p>
+            {onRunPage(task) ? null : <p>不想等的话，可以在下面转给别的角色，或者自己接管。</p>}
           </Alert>
         </div>
       ) : null}

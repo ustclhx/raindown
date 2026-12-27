@@ -19,7 +19,8 @@ import { packSkills, type SkillPin } from '../kb/skills.ts'
 import { isSelfClosing, SELF_CLOSING_TEXT, signOffReason } from '../ledger/auto-accept.ts'
 import type { RoleCredentialSnapshot } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
-import type { DeliveryContract } from '../ledger/task.ts'
+import { taskStageSchema } from '../ledger/stage.ts'
+import { type DeliveryContract, TASK_STATUSES } from '../ledger/task.ts'
 import { DATA_FIELD_HINT, externalPlaceholder } from '../provenance/exit.ts'
 import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { fail, ok, type Result } from '../result.ts'
@@ -40,6 +41,7 @@ import {
   BRIEF_OBSERVATIONS_MAX,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefDeliverable,
+  type BriefExtra,
   type BriefField,
   type BriefGap,
   type BriefHistoryItem,
@@ -144,13 +146,36 @@ function briefNormsOf(pack: NormPack): BriefNorms {
 /** 不用使用者看的任务在"谁签收"一行的说法。 */
 const NO_SIGN_OFF = '不用签收：交齐且检查都通过就自动完成'
 
-const roleName = (id: string, me: Principal) => (id === me.id ? `你（角色 ${id}）` : `角色 ${id}`)
+/** "谁签收"一行的全部写法；试排按其中最长的留位置（`briefExtraLeft`）。 */
+const SIGNED_BY = {
+  voided: '无需签收',
+  self_closing: SELF_CLOSING_TEXT,
+  no_sign_off: NO_SIGN_OFF,
+  no_submission: '使用者（还没有结果单要签收）',
+  checking: '还在等中枢查完，通过就自动完成',
+  waiting: '使用者（还没签收）',
+  returned: '使用者（退回了这份结果单）',
+  auto: '自动完成，没有经过使用者确认',
+  self_delegated: '使用者，本人确认（由 agent 代交）',
+  self: '使用者，本人确认',
+  user: '使用者',
+} as const
+
+const roleName = (id: string, me: Pick<Principal, 'id'>) =>
+  id === me.id ? `你（角色 ${id}）` : `角色 ${id}`
 
 function actorName(who: string, me: Principal): string {
   if (who === 'user') return '使用者本人'
   if (who.startsWith('role:')) return roleName(who.slice('role:'.length), me)
   return who
 }
+
+const submittedByRole = (
+  credential: string,
+  role: string,
+  onBehalf: boolean,
+  me: Pick<Principal, 'id'>,
+) => `凭据 ${credential}，${roleName(role, me)}，${onBehalf ? '代使用者交' : '自己交'}`
 
 function recordOf(
   task: BriefTask,
@@ -199,25 +224,27 @@ function recordOf(
   )
   if (submission === undefined) {
     return views.some((v) => v.type === 'task.submitted')
-      ? { handled_by, submitted_by: '已交的结果单都已作废', signed_by: '无需签收' }
+      ? { handled_by, submitted_by: '已交的结果单都已作废', signed_by: SIGNED_BY.voided }
       : {
           handled_by,
           submitted_by: '还没有交结果',
           signed_by: selfClosing
-            ? SELF_CLOSING_TEXT
+            ? SIGNED_BY.self_closing
             : autoAccepts
-              ? NO_SIGN_OFF
-              : '使用者（还没有结果单要签收）',
+              ? SIGNED_BY.no_sign_off
+              : SIGNED_BY.no_submission,
         }
   }
   const credential = submission.payload.credential
   const submitted_by =
     credential.kind === 'user'
       ? '使用者本人'
-      : `凭据 ${(credential as RoleCredentialSnapshot).id}，${roleName(
+      : submittedByRole(
+          (credential as RoleCredentialSnapshot).id,
           (credential as RoleCredentialSnapshot).role_id,
+          submission.payload.on_behalf_of === 'user',
           me,
-        )}，${submission.payload.on_behalf_of === 'user' ? '代使用者交' : '自己交'}`
+        )
   const id = submission.payload.submission_id
   const decided = views.findLast(
     (
@@ -236,19 +263,19 @@ function recordOf(
   const signed_by =
     decided === undefined
       ? selfClosing
-        ? SELF_CLOSING_TEXT
+        ? SIGNED_BY.self_closing
         : autoAccepts && task.stage === 'working'
-          ? '还在等中枢查完，通过就自动完成'
-          : '使用者（还没签收）'
+          ? SIGNED_BY.checking
+          : SIGNED_BY.waiting
       : decided.type === 'task.returned' || decided.type === 'task.requeued'
-        ? '使用者（退回了这份结果单）'
+        ? SIGNED_BY.returned
         : decided.type === 'task.auto_accepted'
-          ? '自动完成，没有经过使用者确认'
+          ? SIGNED_BY.auto
           : decided.payload.self_confirmed
             ? submission.payload.on_behalf_of === 'user'
-              ? '使用者，本人确认（由 agent 代交）'
-              : '使用者，本人确认'
-            : '使用者'
+              ? SIGNED_BY.self_delegated
+              : SIGNED_BY.self
+            : SIGNED_BY.user
   return { handled_by, submitted_by, signed_by }
 }
 
@@ -575,6 +602,10 @@ const GAP_OF = {
   goal_truncated: 'contract',
   // 目录不是任务内容，没列全不算没放全；怎么看更多写在它自己那一节。
   knowledge: null,
+  // 另加的几段里没放全的，读法写在它们自己里面。
+  flow: null,
+  approval: null,
+  notes: null,
   experience: 'experience',
   observation: 'history',
   context: 'contract',
@@ -651,6 +682,8 @@ export interface BriefShellInput {
   head: Pick<TaskBrief, 'id' | 'workspace' | 'status' | 'stage' | 'claim' | 'record'>
   pinned: TaskBrief['pinned']
   readonly: boolean
+  /** 另加的一段：大小已定，先占位置。 */
+  extra?: BriefExtra | null
   /** 有观察一节时 `more` 按含观察读法的最长写法留位置。 */
   observation: { items: number; samples: number } | null
   context: number
@@ -683,6 +716,7 @@ export function briefShell(input: BriefShellInput): TaskBrief {
       input.observation !== null,
     ),
     ...(input.readonly ? { readonly: READONLY_TASK_NOTE } : {}),
+    ...(input.extra ?? {}),
     ...(input.norms === null ? {} : { norms: input.norms }),
     ...(input.skills === null ? {} : { skills: input.skills }),
     goal: '',
@@ -714,6 +748,102 @@ export function briefShell(input: BriefShellInput): TaskBrief {
 const goalReserveBytes = (goal: string): number =>
   Math.min(jsonBytes(goal), BRIEF_GOAL_RESERVE_BYTES)
 
+/** 必需空间：骨架 + 目标预留（骨架里目标是空串，已算进 2 字节的引号）。 */
+const requiredBytes = (shell: TaskBrief, goal: string): number =>
+  jsonBytes(shell) + goalReserveBytes(goal) - 2
+
+/** 任务固定的规范与技能在说明里的样子；技能另给只留名字与版本的一份，必需空间按它算。 */
+function fixedKnowledge(knowledge: Pick<BriefKnowledgeInput, 'norms' | 'skills'>) {
+  const norms =
+    knowledge.norms === undefined ||
+    (knowledge.norms.pins.length === 0 && knowledge.norms.omitted === 0)
+      ? null
+      : briefNormsOf(knowledge.norms)
+  const pins = knowledge.skills ?? []
+  const skillsPacked: BriefSkills | null = pins.length === 0 ? null : packSkills(pins)
+  const skillsRequired: BriefSkills | null =
+    skillsPacked === null
+      ? null
+      : {
+          ...skillsPacked,
+          items: skillsPacked.items.map((it) => ({ ...it, description: '' })),
+        }
+  return { norms, skillsPacked, skillsRequired }
+}
+
+// ---------- 写进任务之前试排 ----------
+
+/** 试排时还不知道的计数（历史、观察、经验、数据片）按九位数留位置。 */
+const TRIAL_COUNT = 999_999_999
+const TRIAL_TIME = '2026-01-01T00:00:00.000Z'
+/** 任务可能换人接，角色标识按最长的 24 个字符留。 */
+const TRIAL_ROLE = 'r'.repeat(24)
+const longestOf = (texts: readonly string[]): string =>
+  texts.reduce((a, b) => (jsonBytes(b) > jsonBytes(a) ? b : a))
+
+/** 收到 400 字节的一条置顶，恰好占满。 */
+const trialPinned = (): BriefPinnedItem => {
+  const item = { seq: 0, at: TRIAL_TIME, by: 'user', text: '', truncated: true }
+  return { ...item, text: 'x'.repeat(BRIEF_PINNED_ITEM_SQUEEZED_BYTES - jsonBytes(item)) }
+}
+
+/**
+ * 另加的一段（`BriefExtra`）写进任务之前试排：这张任务的说明带上它，最坏时还剩多少字节；负数是超了多少。
+ * 建单、补话之前两路都用它（add-task-sharing-rules D8），放不下就先不写，不等领取时才报错。
+ *
+ * - 与 `layoutTaskBrief` 同一个骨架、同一份规范和技能、同一条目标预留。以后才会有的都当已经有：有人领着，四条置顶
+ *   都在、各占满 400 字节，观察、经验、数据三节都在，记录三行取最长的写法。所以剩余不小于 0 的，之后怎么问答、
+ *   退回、换手都放得下。
+ * - `extra` 给整段（含外壳）。想知道一段文字还能写多少，就把它留空传进来：返回的就是它编码后能占的字节数。
+ */
+export function briefExtraLeft(
+  task: Pick<BriefTask, 'id' | 'workspace'> & {
+    contract: Pick<BriefTask['contract'], 'goal' | 'context'>
+    readonly: boolean
+    /** 建任务时固定的规范和技能。 */
+    knowledge: Pick<BriefKnowledgeInput, 'norms' | 'skills'>
+  },
+  extra: BriefExtra,
+): number {
+  const { norms, skillsRequired } = fixedKnowledge(task.knowledge)
+  const me = { id: TRIAL_ROLE }
+  const shell = briefShell({
+    head: {
+      id: task.id,
+      workspace: task.workspace,
+      status: longestOf(TASK_STATUSES) as BriefTask['status'],
+      stage: longestOf(taskStageSchema.options) as BriefTask['stage'],
+      claim: {
+        claim_id: `c-${'0'.repeat(16)}`,
+        claimant: roleActor(TRIAL_ROLE),
+        mine: true,
+        due_at: TRIAL_TIME,
+      },
+      record: {
+        handled_by: roleName(TRIAL_ROLE, me),
+        submitted_by: submittedByRole(`tok_${'0'.repeat(12)}`, TRIAL_ROLE, true, me),
+        signed_by: longestOf(Object.values(SIGNED_BY)),
+      },
+    },
+    pinned: {
+      open_question: trialPinned(),
+      last_answer: trialPinned(),
+      last_handoff_note: trialPinned(),
+      last_return_reason: trialPinned(),
+    },
+    readonly: task.readonly,
+    extra,
+    observation: { items: TRIAL_COUNT, samples: TRIAL_COUNT },
+    context: task.contract.context?.length ?? 0,
+    history: TRIAL_COUNT,
+    data: TRIAL_COUNT,
+    experience: TRIAL_COUNT,
+    norms,
+    skills: skillsRequired,
+  })
+  return BRIEF_MAX_BYTES - requiredBytes(shell, task.contract.goal)
+}
+
 const tooLarge = (message: string) => fail('failure', 'validation_failed', message)
 
 /**
@@ -725,6 +855,8 @@ const tooLarge = (message: string) => fail('failure', 'validation_failed', messa
  * - 经验逐条试放：可信项与它的 `data` 片一起量，整节加片不超过 1024 字节且整体放得下才放，否则整条计入省略。
  * - 观察逐条放，放不下的计入省略，`more` 写明"全部记录和观察用 section=history"读。
  * - 知识目录最后放，只用剩下的空间：其他各节与没有目录时逐字节相同。
+ * - 另加的一段（`options.extra`）：先不带它排一遍，到约定为止放好后剩多少就问多少；给了内容再带着它重排，
+ *   它的字节先占住，挤的是数据原文、历史和知识目录；它要得更多时才轮到目标和约定。没有内容就是第一遍的结果。
  */
 export function layoutTaskBrief(
   task: BriefTask,
@@ -732,6 +864,25 @@ export function layoutTaskBrief(
   principal: Principal,
   options: BriefLayoutOptions = {},
 ): Result<TaskBrief> {
+  const plain = layoutWith(task, events, principal, options, null)
+  if (!plain.ok || options.extra === undefined) return plain.ok ? ok(plain.data.brief) : plain
+  // 多出的 1 个字节：并进来时去掉一对花括号、加一个逗号。
+  const extra = options.extra(plain.data.room + 1)
+  if (extra === null) return ok(plain.data.brief)
+  const full = layoutWith(task, events, principal, options, extra)
+  // 不带它放得下、带上才放不下：写明是它，领取的回复要换一种说法（合同里没有这一段）。
+  return full.ok
+    ? ok(full.data.brief)
+    : fail(full.error.kind, full.error.code, full.error.message, { extra: true })
+}
+
+function layoutWith(
+  task: BriefTask,
+  events: readonly TaskEventOut[],
+  principal: Principal,
+  options: BriefLayoutOptions,
+  extra: BriefExtra | null,
+): Result<{ brief: TaskBrief; room: number }> {
   const facts = options.facts ?? pastFactsOf(events)
   const selfClosing = facts.self_closing || isSelfClosing(task, events)
   const knowledge = task.contract.trial ? {} : (options.knowledge ?? {})
@@ -763,21 +914,8 @@ export function layoutTaskBrief(
   const contextAll = task.contract.context ?? []
   const fits = (b: TaskBrief) => jsonBytes(b) <= BRIEF_MAX_BYTES
 
-  const norms =
-    knowledge.norms === undefined ||
-    (knowledge.norms.pins.length === 0 && knowledge.norms.omitted === 0)
-      ? null
-      : briefNormsOf(knowledge.norms)
   // 技能：先按 512 字节装好（名字与版本必送，描述按余量），必需空间只算名字与版本。
-  const skillsPacked: BriefSkills | null =
-    (knowledge.skills ?? []).length === 0 ? null : packSkills(knowledge.skills ?? [])
-  const skillsRequired: BriefSkills | null =
-    skillsPacked === null
-      ? null
-      : {
-          ...skillsPacked,
-          items: skillsPacked.items.map((it) => ({ ...it, description: '' })),
-        }
+  const { norms, skillsPacked, skillsRequired } = fixedKnowledge(knowledge)
 
   const sources = pinnedSourcesOf(views, facts.answers_to_hidden)
   const shellOf = (pinned: TaskBrief['pinned']) =>
@@ -803,6 +941,7 @@ export function layoutTaskBrief(
       },
       pinned,
       readonly,
+      extra,
       observation:
         observation === undefined
           ? null
@@ -815,9 +954,8 @@ export function layoutTaskBrief(
       norms,
       skills: skillsRequired,
     })
-  // 必需空间：骨架 + 规范 + 技能的名字与版本 + 目标预留（目标为空串时已算进 2 字节的引号）。
-  const reserve = goalReserveBytes(task.contract.goal)
-  const fitsWithReserve = (b: TaskBrief) => jsonBytes(b) + reserve - 2 <= BRIEF_MAX_BYTES
+  // 必需空间：骨架 + 规范 + 技能的名字与版本 + 目标预留。
+  const fitsWithReserve = (b: TaskBrief) => requiredBytes(b, task.contract.goal) <= BRIEF_MAX_BYTES
 
   const pinnedFull = pinnedAt(sources, BRIEF_PINNED_ITEM_MAX_BYTES)
   if (pinnedFull === null) {
@@ -917,6 +1055,7 @@ export function layoutTaskBrief(
   const deliverable = deliverableOf(task, selfClosing)
   const placedDeliverable = deliverable?.find((d) => fits({ ...brief, deliverable: d }))
   if (placedDeliverable !== undefined) brief = { ...brief, deliverable: placedDeliverable }
+  const room = BRIEF_MAX_BYTES - jsonBytes(brief)
 
   // 数据原文：一般数据每片包住后逐片放在经验的片之后，放不下就停（预算含包裹）。
   let generalPlaced = 0
@@ -1027,7 +1166,7 @@ export function layoutTaskBrief(
     contract.goal,
     BRIEF_MAX_BYTES - jsonBytes(result),
   )
-  if (section === null) return ok(result)
+  if (section === null) return ok({ brief: result, room })
   // 位置在目标后面。
   const placed = Object.entries(result).flatMap(([key, value]) =>
     key === 'goal_truncated'
@@ -1037,5 +1176,5 @@ export function layoutTaskBrief(
         ]
       : [[key, value]],
   )
-  return ok(Object.fromEntries(placed) as TaskBrief)
+  return ok({ brief: Object.fromEntries(placed) as TaskBrief, room })
 }

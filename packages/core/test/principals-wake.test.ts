@@ -720,6 +720,25 @@ describe('planWake：四个条件同时满足才写计划', () => {
       [{ type: 'task.handed_off', payload: { mode: 'takeover' } }, 'user', delivery, role('aa', W)],
       false,
     ],
+    // 有来源的任务（add-task-sharing-rules D7）：不看是谁写的。
+    ['有来源、角色建的', [created, 'role', { ...delivery, sourced: true }, role('aa', W)], true],
+    ['有来源、中枢建的', [created, 'hub', { ...delivery, sourced: true }, role('aa', W)], true],
+    [
+      '有来源、中枢重新排队',
+      [{ type: 'task.requeued' }, 'hub', { ...delivery, sourced: true }, role('aa', W)],
+      true,
+    ],
+    ['没有来源、中枢写的', [created, 'hub', delivery, role('aa', W)], false],
+    [
+      '给自己起、同一次就领走了',
+      [created, 'role', { ...delivery, sourced: true, taken: true }, role('aa', W)],
+      false,
+    ],
+    [
+      '有来源、指给自己来的角色',
+      [created, 'hub', { ...delivery, sourced: true }, role('aa')],
+      false,
+    ],
     ['不是入队事件', [{ type: 'task.claimed' }, 'user', delivery, role('aa', W)], false],
   ]
   for (const [name, args, expected] of cases) {

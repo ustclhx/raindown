@@ -51,10 +51,13 @@ const text = (max = CHAT_TEXT_MAX) =>
 export const chatText = text()
 
 /**
- * 还能写多少字：`chat_full`、`note_refused`、`task_too_long` 的 details。话要写进任务的，能写多少由任务说明
- * 按实际内容试排的共用函数算（add-task-sharing-rules 第 3 块），这里只定位置，不另写算法。
+ * 还能写多少：`chat_full`、`note_refused`、`task_too_long` 的 details。话要写进任务的由 `briefExtraLeft` 按实际
+ * 内容试排，它给的是编码后还能占的字节；碰到的是字数上限时给字数。给人看的那句话怎么说由各处写在 message 里。
  */
-export const roomLeft = z.strictObject({ chars_left: z.number().int().min(0) })
+export const roomLeft = z.union([
+  z.strictObject({ chars_left: z.number().int().min(0) }),
+  z.strictObject({ bytes_left: z.number().int().min(0) }),
+])
 export type RoomLeft = z.infer<typeof roomLeft>
 
 /** 看到哪了：`h-<对话>:<第几句>`。回执里给，下次领取原样带上，就不再重给那之前的前文。 */
@@ -184,7 +187,7 @@ export const routeRejected = z.strictObject({
       z.strictObject({
         action: z.number().int().min(1).nullable(),
         message: z.string(),
-        chars_left: roomLeft.shape.chars_left.optional(),
+        left: roomLeft.optional().meta({ description: '因为放不下的：还能写多少' }),
       }),
     )
     .min(1),

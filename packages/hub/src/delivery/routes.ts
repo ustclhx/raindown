@@ -24,7 +24,8 @@ import type { LedgerStore } from '../ledger/store.ts'
 import { roleBriefOf } from '../ledger/tasks.ts'
 import { callerFrom, confirmRoleRead, currentCaller, sameReadScope } from '../principals/caller.ts'
 import type { EvidenceService } from './evidence.ts'
-import { type DeliveryService, roleCreatedTask } from './service.ts'
+import type { DeliveryHooks } from './hooks.ts'
+import { type DeliveryService, idempotencyHit, roleCreatedTask } from './service.ts'
 
 /**
  * 交付任务的路由（add-delivery-tasks D13；add-role-claims D5、D9、D11）：建任务、领取、签收、退回、换手。
@@ -34,6 +35,10 @@ import { type DeliveryService, roleCreatedTask } from './service.ts'
  * 角色的请求：读请求体之前先判可见（看不到与不存在同一个出口，D6）；这只是挡在门口，写入许可由交付服务
  * 读完请求体之后按可信的 `Caller` 和最新账本再裁决一次。
  */
+
+/** 说明放不下，是因为另加的那一段（`layoutTaskBrief`）。 */
+const extraTooLarge = (details: unknown): boolean =>
+  typeof details === 'object' && details !== null && 'extra' in details
 
 /** 未经主应用认证（单独挂载的测试）时记为非本人。 */
 const callerOf = (c: Context) => {
@@ -51,6 +56,7 @@ export function createDeliveryRoutes(
     | 'taskObservations'
     | 'taskObservation'
     | 'taskObservationCount'
+    | 'getTask'
     | 'roleExperienceRows'
   >,
   /**
@@ -61,6 +67,8 @@ export function createDeliveryRoutes(
     evidence?: Pick<EvidenceService, 'recheck'>
     samples?: SampleAccess
     catalogue?: CatalogueReader
+    /** 说明里另加的一段（add-task-sharing-rules D8），也与任务服务用同一个。 */
+    briefExtra?: DeliveryHooks['briefExtra']
   } = {},
 ): Hono {
   const app = new Hono()
@@ -94,9 +102,13 @@ export function createDeliveryRoutes(
       const status = r.ok && r.data.created ? 201 : 200
       // 角色看到的任务不含授权依据，幂等键是它给的原键（D6、D9）。
       if (caller.kind === 'role') {
-        const projected = r.ok
-          ? ok({ task: roleCreatedTask(r.data.task, caller.principal.id), created: r.data.created })
-          : r
+        if (!r.ok) return respond(c, r, roleCreateTaskData, status)
+        // 等结果这一下可能刚换了手：命中旧任务的再核一次，之后到返回没有等待。
+        const task = r.data.created ? r.data.task : (ledger.getTask(r.data.task.id) ?? r.data.task)
+        const seen = idempotencyHit(task, caller, { workspace: task.workspace })
+        const projected = seen.ok
+          ? ok({ task: roleCreatedTask(task, caller.principal.id), created: r.data.created })
+          : seen
         return respond(c, projected, roleCreateTaskData, status)
       }
       return respond(c, exitTaskResult(c, ledger, r), createTaskData, status)
@@ -112,14 +124,20 @@ export function createDeliveryRoutes(
     caller: Extract<Caller, { kind: 'role' }>,
     { task, claim }: ClaimTaskData,
   ) {
-    let brief = await roleBriefOf(ledger, caller.principal, task, o)
+    let shownTo: string | undefined
+    let brief = await roleBriefOf(ledger, caller.principal, task, {
+      ...o,
+      onExtra: (claimId) => {
+        shownTo = claimId
+      },
+    })
     // 生成说明要现读文件，读完按此刻的身份再核一次（说明没生成出来也核）：凭据没了、任务不再看得到或做得了，
     // 直接返回那个错误，不带任务、领取编号和数量。之后到返回没有等待。
     const fresh = await currentCaller(c)
     if (!fresh.ok) return respond(c, fresh, roleClaimData)
-    const now = fresh.data
-    const kept = delivery.mayKeep(now, task.id)
+    const kept = delivery.mayKeep(fresh.data, task.id, shownTo)
     if (!kept.ok) return respond(c, kept, roleClaimData)
+    const now = kept.data
     // 任务还归它，只是读的范围变了：按旧权限取到的说明不给出。
     if (now.kind !== 'role' || !sameReadScope(now.principal, caller.principal)) {
       brief = fail('failure', 'role_unavailable', '读取期间角色权限变了，请重新读取')
@@ -143,7 +161,11 @@ export function createDeliveryRoutes(
         ...base,
         brief: null,
         task_id: task.id,
-        brief_error: `领取已生效（领取编号 ${claim.claim_id}），但任务说明没生成出来（${brief.error.code}）。不要重新领取；请用 task_show 加 section=contract 读目标与约定`,
+        brief_error: `领取已生效（领取编号 ${claim.claim_id}），但任务说明没生成出来（${brief.error.code}）。不要重新领取；${
+          extraTooLarge(brief.error.details)
+            ? '使用者的话或各份的情况太长，放不下，在合同里也读不到。请停手，告诉使用者这张任务写得太长'
+            : '请用 task_show 加 section=contract 读目标与约定'
+        }`,
       }
     }
     return respond(c, ok(data), roleClaimData)
@@ -162,7 +184,11 @@ export function createDeliveryRoutes(
     const caller = fresh.data
     const r = delivery.claimNext(body.data, { caller })
     if (!r.ok) return respond(c, r, roleClaimData)
-    if (r.data.kind === 'none' || caller.kind !== 'role') return respond(c, r, roleClaimData)
+    if (r.data.kind === 'none') return respond(c, ok(r.data), roleClaimData)
+    if (r.data.kind === 'turn' || caller.kind !== 'role') {
+      // 只有装了对话的接入点才会给出一轮，那一路在此接上自己的组包。
+      return respond(c, fail('failure', 'internal_error', '对话还不能从这里领'), roleClaimData)
+    }
     return claimedReply(c, caller, r.data)
   })
 

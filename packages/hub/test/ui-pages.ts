@@ -1,10 +1,11 @@
 import { join } from 'node:path'
-import type { ProgressEntry, ProgressView } from '@raindown/core'
+import type { PinnedDeliverable, ProgressEntry, ProgressView } from '@raindown/core'
 import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import { createSourceService } from '../src/data/sources.ts'
 import { sourceNamesOf } from '../src/outcomes/present.ts'
 import { createOutcomePreview } from '../src/outcomes/preview.ts'
 import { workspaceCreator } from '../src/workspaces/index.ts'
+import { flowTask } from './basis-fixtures.ts'
 import { BOT, BOT_PAGES, demoBots } from './bot-pages.ts'
 import {
   CONNECT_BARE_PAGES,
@@ -495,6 +496,30 @@ export async function pageWorld(port?: number) {
       ],
     },
   })
+  // 工作流里的三步：等它来领的、没做成的、做完的。处理都在运行页，任务页不给按钮。
+  if (auto.deliverable === null) throw new Error('演示环境没有约定')
+  const step = (n: number, goal: string) =>
+    flowTask(o.store, `t-flow-${n}`, {
+      workspace: WS,
+      deliverable: auto.deliverable as PinnedDeliverable,
+      role: 'bot2',
+      goal,
+      basis: { run_id: `r-${String(n).padStart(16, '0')}` },
+    })
+  const flowTodo = step(1, '起草一版上线公告')
+  const flowFailed = step(2, '核对公告里的数字')
+  const flowDone = step(3, '列出公告要写的几点')
+  for (const [id, body] of [
+    [flowFailed, { status: 'failed', summary: '数字对不上', reason: '缺上个月的报表' }],
+    [flowDone, { status: 'ready', summary: '列了 5 点', fields: { output: '见共享文档第五节' } }],
+  ] as const) {
+    const r = await o.roleCall(3, 'POST', `/v1/tasks/${id}/claim`, {})
+    await o.roleCall(3, 'POST', `/v1/tasks/${id}/report`, {
+      claim_id: r.body.data.claim.claim_id,
+      idempotency_key: 'k-1',
+      ...body,
+    })
+  }
   const proposed = await o.roleCall(7, 'POST', '/v1/suggestions', {
     workspace: WS,
     kind: 'task',
@@ -528,6 +553,9 @@ export async function pageWorld(port?: number) {
       doing: held.id,
       asked: asked.id,
       auto: auto.id,
+      flowTodo,
+      flowFailed,
+      flowDone,
       suggestion: proposed.body.data.suggestion.id as string,
       kbSuggestion,
       kbExternal,
@@ -641,6 +669,9 @@ export const PAGES: UiPage[] = [
     ],
     ['task-asked', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.asked}`)],
     ['task-auto', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.auto}`)],
+    ['task-flow-todo', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.flowTodo}`)],
+    ['task-flow-failed', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.flowFailed}`)],
+    ['task-flow-done', 'GET /ui/tasks/:id', page((i) => `/ui/tasks/${i.flowDone}`)],
     [
       'task-new-filled-rejected',
       'POST /ui/tasks',
