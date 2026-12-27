@@ -372,9 +372,9 @@ export const PROTOCOL_ERRORS = {
   task_too_long: { status: 409, kind: 'failure' },
   /** 页面打开以后这个对话又有了变化，请看过再点（D5）。 */
   chat_changed: { status: 409, kind: 'failure' },
-  /** 任务在等使用者点头：只能报失败，或原样重发那一次申请（D11）。 */
+  /** 在等使用者点头：只能报失败，或原样重发那一次申请；他答了、还没重新领取：只能报失败（D11）。 */
   awaiting_approval: { status: 409, kind: 'failure' },
-  /** 问了还没用完的已经有 5 件（D11）：先交结果，或请使用者拆成几张。 */
+  /** 不能再问一件（D11）：没用完的已经有 5 件，或任务说明里放不下了；`message` 分开写该怎么办。 */
   approval_limit: { status: 409, kind: 'failure' },
   /** 使用者点的那一件已经不能点了：换了人、停了，或 bot 断开了（D11）。 */
   approval_closed: { status: 409, kind: 'failure' },

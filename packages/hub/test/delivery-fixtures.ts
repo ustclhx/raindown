@@ -218,6 +218,7 @@ export async function deliveryEnv(
           ...(evidence ? { evidence } : {}),
           ...(opts.samples ? { samples: opts.samples } : {}),
           catalogue: catalogueReaderFromHome(home),
+          now: clock.peek,
         }),
       },
       ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),

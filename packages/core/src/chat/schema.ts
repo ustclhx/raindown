@@ -70,8 +70,18 @@ export const chatClaimRequest = z.strictObject({ seen: chatSeen.optional() })
 
 /** 不能读外部内容的 bot 看到的占位：前文、资料和任务标题都用这一句。 */
 export const CHAT_EXTERNAL_HIDDEN = '这里有外部内容，没有给你'
-/** 前文没给全时，怎么看更早的。 */
-export const CHAT_BEFORE_MORE = '更早的：task_show 带这个 id 和 part=1'
+/**
+ * 翻看（`task_show` 带轮次编号和 `part`）先是这一轮的资料，再往后才是以前的话。所以这一轮的资料占几页，
+ * "更早的"就从下一页写起，不会把资料再给一遍。
+ */
+export const chatBeforeMore = (part: number) => `更早的：task_show 带这个 id 和 part=${part}`
+const beforeMore = z.string().regex(/^更早的：task_show 带这个 id 和 part=[1-9]\d*$/)
+/** 资料没给全时，怎么读全：从第 1 页翻到第几页。 */
+export const chatMaterialMore = (parts: number) =>
+  `资料没给全：先用 task_show 带这个 id 读 part=1${parts > 1 ? ` 到 ${parts}` : ''}，读全再回`
+const materialMore = z
+  .string()
+  .regex(/^资料没给全：先用 task_show 带这个 id 读 part=1( 到 [1-9]\d*)?，读全再回$/)
 
 /** 一句：谁说的、说了什么；含外部内容的带第三项。 */
 const lineOf = <S extends z.ZodType<string>>(who: S) =>
@@ -106,7 +116,10 @@ const chatPackShape = {
     .min(1)
     .max(CHAT_MSGS_MAX),
   ...linesShape,
-  more: z.literal(CHAT_BEFORE_MORE).optional(),
+  more: beforeMore.optional(),
+  material_more: materialMore
+    .optional()
+    .meta({ description: '资料截短了，或有几句没列出来，才有这一句' }),
 }
 /** 普通一轮。空的键不出现。 */
 export const chatPack = z.strictObject({ kind: z.literal('chat'), ...chatPackShape })
@@ -139,12 +152,19 @@ export type EntryPack = z.infer<typeof entryPack>
 export const chatClaimData = z.discriminatedUnion('kind', [chatPack, entryPack])
 export type ChatClaimData = z.infer<typeof chatClaimData>
 
-/** 翻前文的一页：1 是最近的一页，页内从旧到新；没有 `next` 就是翻完了。只有它取走过、写过和转给它的。 */
+/**
+ * 翻看的一页：先是这一轮的资料，再是以前的话、近的在前；页内从旧到新，没有 `next` 就是翻完了。
+ * 只有它取走过、写过和转给它的。怎么分页见 `layoutChatPage`。
+ */
 export const chatPage = z.strictObject({
   kind: z.literal('chat'),
   id: turnId,
   part: z.number().int().min(1),
   ...linesShape,
+  piece: z
+    .tuple([z.number().int().min(1), z.number().int().min(2)])
+    .optional()
+    .meta({ description: '这一句一页放不下：这是第几段、共几段，按次序拼起来是全文' }),
   next: z.number().int().min(2).optional(),
 })
 export type ChatPage = z.infer<typeof chatPage>

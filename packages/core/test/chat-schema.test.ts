@@ -4,10 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse } from 'yaml'
 import {
+  APPROVALS_OPEN_MAX,
   type AskedApproval,
+  approvalLimit,
   BRIEF_APPROVAL_CUT,
   briefApproval,
   briefNotes,
+  CHAT_OPEN_BYTES_MAX,
+  CHAT_PACK_MAX_BYTES,
+  type ChatMaterialLine,
   chatClaimData,
   chatClaimRequest,
   chatPage,
@@ -21,8 +26,14 @@ import {
   deliveryReportData,
   deliveryReportRequest,
   ENTRY_DISPATCH_MAX,
+  type EntryPack,
   entryActions,
+  entryPack,
+  jsonBytes,
   layoutBriefApproval,
+  layoutChatPack,
+  layoutChatPage,
+  leastBriefApproval,
   ledgerEvent,
   loadWorkspaces,
   mergeMsgs,
@@ -563,4 +574,98 @@ tags: [web]
       }
     }
   })
+})
+
+describe('领取的一包和翻看的一页怎么装', () => {
+  const id = (n: number) => String(n).padStart(16, '0')
+  /** 使用者的话写满：20 句、编码后正好到上限。 */
+  const owner = (() => {
+    const rows = Array.from({ length: 20 }, (_, i) => [1_000_000 + i, ''] as [number, string])
+    const left = CHAT_OPEN_BYTES_MAX - jsonBytes(rows)
+    return rows.map(([n], i) => [n, 'x'.repeat(i === 0 ? left : 0)] as [number, string])
+  })()
+  const full = (material: ChatMaterialLine[]): EntryPack => ({
+    kind: 'entry',
+    id: turn_id,
+    claim_id,
+    project: `ws/${'w'.repeat(60)}`,
+    owner,
+    before: Array.from({ length: 6 }, () => ['owner', '前'.repeat(250)]),
+    material,
+    more: '更早的：task_show 带这个 id 和 part=1',
+    roster: Array.from({ length: 15 }, (_, i) => [
+      `r${String(i).padStart(23, 'o')}`,
+      '99/99',
+      '说'.repeat(20),
+    ]),
+    roster_more: 999,
+    tasks: Array.from({ length: 15 }, (_, i) => [
+      `t_${id(i)}`,
+      `r${String(i).padStart(23, 'o')}`,
+      '在做',
+      '题'.repeat(15),
+    ]),
+  })
+
+  test('样样写到最长：使用者的话一字不缩，整包仍不超过上限，资料写明没给全', () => {
+    const material = Array.from(
+      { length: 20 },
+      (): ChatMaterialLine => [`role:r${'o'.repeat(23)}`, '\u0001'.repeat(2000), 'external'],
+    )
+    const pack = layoutChatPack(full(material))
+    expect(jsonBytes(owner)).toBe(CHAT_OPEN_BYTES_MAX)
+    expect(jsonBytes(pack)).toBeLessThanOrEqual(CHAT_PACK_MAX_BYTES)
+    expect(pack.owner).toEqual(owner)
+    expect(pack.roster).toHaveLength(15)
+    expect(pack.before).toBeUndefined()
+    expect(pack.material_more).toBeDefined()
+    expect(pack.tasks?.length ?? 0).toBe(15 - (pack.tasks_more ?? 0))
+    expect(jsonBytes(entryPack.parse({ ...pack, owner: [[1, 'x']] }))).toBeGreaterThan(0)
+  })
+
+  test('放得下就原样给；一句太长就切成几段，拼起来一个字不少', () => {
+    const small = { ...full([['owner', '甲']]), owner: [[1, '看一下']] as [number, string][] }
+    const { before: _before, more: _more, ...rest } = small
+    expect(layoutChatPack(rest)).toEqual(rest)
+
+    const long = '𠮷"字'.repeat(4000)
+    const material: ChatMaterialLine[] = [
+      ['owner', '甲'],
+      ['me', long],
+      ['owner', '乙'],
+    ]
+    const past = [{ material: [], before: [['owner', '更早的']] as ['owner', string][] }]
+    const pages = []
+    for (let part: number | undefined = 1; part !== undefined; part = pages.at(-1)?.next) {
+      const page = chatPage.parse(layoutChatPage({ id: turn_id, part, material, past }))
+      expect(jsonBytes(page)).toBeLessThanOrEqual(CHAT_PACK_MAX_BYTES)
+      pages.push(page)
+    }
+    const pieces = pages.filter((p) => p.piece !== undefined)
+    expect(pieces.map((p) => p.piece)).toEqual(pieces.map((_, i) => [i + 1, pieces.length]))
+    expect(pieces.map((p) => p.material?.[0]?.[1]).join('') === long).toBe(true)
+    expect(pages.at(-1)?.before).toEqual([['owner', '更早的']])
+    // 从第几页起是更早的，领取时写的就是第几页。
+    const more = layoutChatPack({ ...small, material }).more
+    expect(more).toBe(`更早的：task_show 带这个 id 和 part=${pages.length}`)
+  })
+})
+
+test('问不了点头：件数满了和地方不够是两种说法，都写明没得到同意不能做', () => {
+  const count = approvalLimit(APPROVALS_OPEN_MAX, 1000)
+  const room = approvalLimit(1, -1)
+  expect(approvalLimit(APPROVALS_OPEN_MAX - 1, 0)).toBeNull()
+  expect(count).toContain('5 件')
+  expect(room).toContain('把 target 写短，仍要看得出是哪一个，细节放进 detail')
+  for (const said of [count, room]) expect(said).toContain('没得到同意不能做，没做完不能报完成')
+})
+
+test('点头那一段最少占多少：没有还能用的就留出写到最长的一件，有了就按真的算', () => {
+  const one: AskedApproval = { approval_id, state: 'agreed', ...thing } as AskedApproval
+  const none = jsonBytes(leastBriefApproval([]))
+  expect(none).toBeGreaterThan(600)
+  expect(
+    jsonBytes(leastBriefApproval([{ ...one, state: 'used' } as AskedApproval])),
+  ).toBeGreaterThanOrEqual(none)
+  expect(leastBriefApproval([one])).toEqual(layoutBriefApproval([one], 0) as never)
 })

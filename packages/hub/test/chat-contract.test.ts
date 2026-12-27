@@ -1,19 +1,25 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  APPROVAL_TARGET_MAX,
   CHAT_BEFORE_ITEMS_MAX,
-  CHAT_BEFORE_MORE,
   CHAT_EXTERNAL_HIDDEN,
   CHAT_MSGS_MAX,
   CHAT_OPEN_CHARS_MAX,
   CHAT_PACK_MAX_BYTES,
+  CHAT_TEXT_MAX,
   type ChatClaimData,
+  type ChatMaterialLine,
+  type ChatPage,
   chatClaimData,
   chatPage,
   chatReportData,
+  DELIVERY_GOAL_MAX,
   type Did,
   ENTRY_DAILY_RELAYED_MAX,
   type EntryPack,
   type ImportantThing,
+  jsonBytes,
+  NOTES_UNREAD_CHARS_MAX,
   notesUnread,
   type Result,
   roomLeft,
@@ -89,6 +95,12 @@ const SECRET = ['ghp', 'A1b2'.repeat(9)].join('_')
 /** 同一个 bot 的第二份凭据。 */
 const OTHER = 'tok_000000000002'
 
+/** 每一包都按最终编码量：不超过上限。 */
+const sized = (pack: ChatClaimData): ChatClaimData => {
+  expect(jsonBytes(pack)).toBeLessThanOrEqual(CHAT_PACK_MAX_BYTES)
+  return chatClaimData.parse(pack)
+}
+
 const PUBLISH: ImportantThing = { action: 'publish', target: 'demo-app', detail: '构建号 1' }
 
 for (const [name, make] of Object.entries(subjects)) {
@@ -108,7 +120,7 @@ for (const [name, make] of Object.entries(subjects)) {
         )
       const next = async (role: string, seen?: string): Promise<ChatClaimData> => {
         const got = must(s.chat.claimNext(s.bot.caller(role), s.now()))
-        return chatClaimData.parse(must(await s.chat.pack(s.bot.caller(role), { ...got, seen })))
+        return sized(must(await s.chat.pack(s.bot.caller(role), { ...got, seen })))
       }
       const report = (role: string, pack: { id: string; claim_id: string }, body: object) =>
         s.chat.report(s.bot.caller(role), {
@@ -139,7 +151,17 @@ for (const [name, make] of Object.entries(subjects)) {
       }
       const route = (pack: { id: string; claim_id: string }, actions: object[]) =>
         report('demo-bot', pack, { status: 'route', summary: '安排好了', actions })
-      return { ...s, say, next, report, claim, reply, view, turn, withEntry, route }
+      /** 从 `part` 起一页页翻到底，每一页都不超过上限。 */
+      const pages = (role: string, turn_id: string, part = 1) => {
+        const all: ChatPage[] = []
+        for (let at: number | undefined = part; at !== undefined; at = all.at(-1)?.next) {
+          const page = must(s.chat.page(s.bot.caller(role), turn_id, at))
+          expect(jsonBytes(page)).toBeLessThanOrEqual(CHAT_PACK_MAX_BYTES)
+          all.push(chatPage.parse(page))
+        }
+        return all
+      }
+      return { ...s, say, next, report, claim, reply, view, turn, withEntry, route, pages }
     }
 
     // ---------- 说一句话、取走 ----------
@@ -289,6 +311,59 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(codeOf(r)).toBe('claim_inactive')
     })
 
+    test('到期前到的请求，处理时这一轮已经按到期结束了：结束了就是结束了，不挽回', async () => {
+      const s = await start()
+      const { chat_id } = await s.say('aa', '在吗')
+      const pack = await s.next('aa')
+      const due = s.now() + 10 * MINUTE
+      s.advance(10 * MINUTE + 1)
+      // 清扫、打开页面都会先把它记成到期。
+      expect(s.turn(chat_id, pack.id).how).toBe('expired')
+      const r = await s.chat.report(s.bot.caller('aa'), {
+        turn_id: pack.id,
+        at: due - 1,
+        body: { claim_id: pack.claim_id, status: 'reply', summary: '在' },
+      })
+      expect(codeOf(r)).toBe('claim_inactive')
+      expect(s.view(chat_id).messages).toHaveLength(1)
+    })
+
+    test('不带编号来领也看请求什么时候到的：到期前到的不清旧的、不发新的，到期时到的才发', async () => {
+      const s = await start()
+      const first = await s.say('aa', '第一个对话')
+      const second = await s.say('aa', '第二个对话')
+      await s.next('aa')
+      const due = s.now() + 10 * MINUTE
+      s.advance(10 * MINUTE + 5)
+      expect(s.chat.claimNext(s.bot.caller('aa'), due - 1)).toBeNull()
+      expect(must(s.chat.claimNext(s.bot.caller('aa'), due)).turn_id).toBe(second.turn_id)
+      expect(s.turn(first.chat_id, first.turn_id).how).toBe('expired')
+    })
+
+    test('只认领走它的那份凭据：同一个 bot 的另一份凭据拿着编号来报、来重发，都只知道作废了', async () => {
+      const s = await start()
+      const { chat_id } = await s.say('aa', '把标题改短')
+      const pack = await s.next('aa')
+      const send = (credential: string | undefined, body: object) =>
+        s.chat.report(s.bot.caller('aa', credential), {
+          turn_id: pack.id,
+          at: s.now(),
+          body: { claim_id: pack.claim_id, idempotency_key: 'r1', ...body },
+        })
+      const begin = { status: 'start', summary: '改标题' }
+      const before = s.view(chat_id)
+      for (const body of [begin, { status: 'reply', summary: '好' }])
+        expect(codeOf(await send(OTHER, body))).toBe('claim_inactive')
+      expect(s.view(chat_id)).toEqual(before)
+      const { claim_id, task_id } = must(await send(undefined, begin)) as Record<string, unknown>
+      expect(typeof task_id).toBe('string')
+      const stolen = await send(OTHER, begin)
+      expect(codeOf(stolen)).toBe('claim_inactive')
+      for (const secret of [claim_id, task_id])
+        expect(JSON.stringify(stolen)).not.toContain(secret as string)
+      expect(must(await send(undefined, begin))).toMatchObject({ claim_id, task_id })
+    })
+
     test('带编号再领是接手：旧的领取编号作废；别的 bot 领不到', async () => {
       const s = await start()
       await s.say('aa', '你好')
@@ -380,19 +455,14 @@ for (const [name, make] of Object.entries(subjects)) {
       const fresh = must(await s.claim('aa', same.id))
       expect(fresh.before).toHaveLength(CHAT_BEFORE_ITEMS_MAX)
       expect(fresh.before?.at(-1)).toEqual(['me', '答 5'])
-      expect(fresh.more).toBe(CHAT_BEFORE_MORE)
-      const pages: unknown[][] = []
-      for (let part: number | undefined = 1; part !== undefined; ) {
-        const page = chatPage.parse(must(s.chat.page(s.bot.caller('aa'), same.id, part)))
-        expect(page).not.toHaveProperty('material')
-        pages.unshift(page.before ?? [])
-        part = page.next
-      }
+      expect(fresh.more).toBe('更早的：task_show 带这个 id 和 part=1')
+      const pages = s.pages('aa', same.id).toReversed()
+      for (const page of pages) expect(page).not.toHaveProperty('material')
       const all = [1, 2, 3, 4, 5].flatMap((i) => [
         ['owner', `问 ${i}`],
         ['me', `答 ${i}`],
       ])
-      expect(pages.flat()).toEqual(all)
+      expect(pages.flatMap((p) => p.before ?? []) as unknown).toEqual(all)
       expect(codeOf(s.chat.page(s.bot.caller('bb'), same.id, 1))).toBe('not_found')
     })
 
@@ -437,8 +507,122 @@ for (const [name, make] of Object.entries(subjects)) {
         ['me', '对的', 'external'],
       ]
       expect(next.before as unknown).toEqual(before)
-      const page = chatPage.parse(must(s.chat.page(s.bot.caller('bb'), next.id, 1)))
-      expect(page).toMatchObject({ before, material })
+      // 先是这一轮的资料，再往后才是以前的。
+      const [now, past] = s.pages('bb', next.id)
+      expect(now?.material).toEqual(next.material as ChatMaterialLine[])
+      expect(now).not.toHaveProperty('before')
+      expect(past).toMatchObject({ before, material })
+    })
+
+    // ---------- 整包不超过上限 ----------
+
+    /** 对话里先攒下几句 2000 字的旧话，各由 `cc` 回过。 */
+    const oldLines = async (s: Awaited<ReturnType<typeof start>>, texts: string[]) => {
+      let chat_id: string | undefined
+      for (const text of texts) {
+        chat_id = (await s.say('cc', text, chat_id, ENTRY_WS)).chat_id
+        await s.reply('cc', await s.next('cc'), '好')
+      }
+      return { chat_id: chat_id as string, refs: texts.map((_, i) => i * 2 + 1) }
+    }
+    const said = (pages: ChatPage[]) => pages.flatMap((p) => p.material ?? [])
+
+    test('资料放不下时截短并写明，使用者的话一字不缩；照它说的翻得到全文', async () => {
+      const s = await start()
+      const { chat_id, refs } = await oldLines(s, ['一'.repeat(CHAT_TEXT_MAX)])
+      const text = '二'.repeat(CHAT_TEXT_MAX)
+      must(await s.chat.send({ workspace: ENTRY_WS, chat_id, to: 'aa', text, refs, key: 't' }))
+      const pack = await s.next('aa')
+      expect(pack.owner[0]?.[1]).toBe(text)
+      expect(pack.material_more).toContain('part=1')
+      const [who, cut] = pack.material?.[0] ?? []
+      expect(who).toBe('owner')
+      expect('一'.repeat(CHAT_TEXT_MAX).startsWith(cut as string)).toBe(true)
+      expect(cut?.length).toBeLessThan(CHAT_TEXT_MAX)
+      expect(said(s.pages('aa', pack.id)) as unknown).toEqual([
+        ['owner', '一'.repeat(CHAT_TEXT_MAX)],
+      ])
+    })
+
+    test('资料放得下就不写"没给全"；一句资料一页也放不下的，分几页，拼起来是全文', async () => {
+      const s = await start()
+      const wide = '🌻'.repeat(1600)
+      const { chat_id } = await oldLines(s, ['短的'])
+      await s.say('cc', '写长一点', chat_id, ENTRY_WS)
+      // bot 的话只限字数：控制字符编码后一个占六个字节，一句就超过一整页。
+      const long = `头${'\u0001'.repeat(1998)}尾`
+      await s.reply('cc', await s.next('cc'), long)
+      const pass = async (refs: number[], key: string) =>
+        must(await s.chat.send({ workspace: ENTRY_WS, chat_id, to: 'aa', text: key, refs, key }))
+      await pass([1], '看这句')
+      const small = await s.next('aa')
+      expect(small.material as unknown).toEqual([['owner', '短的']])
+      expect(small).not.toHaveProperty('material_more')
+      await s.reply('aa', small, wide.slice(0, 20))
+      await pass([1, 4], '再看这两句')
+      const big = await s.next('aa')
+      expect(big.material_more).toBeDefined()
+      const now = s.pages('aa', big.id).filter((p) => p.before === undefined)
+      const pieces = now.filter((p) => p.piece !== undefined)
+      expect(pieces.length).toBeGreaterThan(1)
+      expect(pieces.map((p) => p.piece)).toEqual(
+        pieces.map((_, i) => [i + 1, pieces.length] as [number, number]),
+      )
+      expect(
+        said(pieces)
+          .map(([, text]) => text)
+          .join(''),
+      ).toBe(long)
+      expect(said(now)[0] as unknown).toEqual(['owner', '短的'])
+    })
+
+    test('前文、资料、使用者的话都写满：先少给前文，普通的和总入口的都不超过上限', async () => {
+      const s = await start()
+      must(
+        await s.entry.save(ENTRY_WS, {
+          role: 'demo-bot',
+          can_send_to: null,
+          deliverable: null,
+          paused: false,
+        }),
+      )
+      const wide = '"'.repeat(CHAT_TEXT_MAX)
+      const { chat_id, refs } = await oldLines(s, [wide, '一'.repeat(CHAT_TEXT_MAX), wide])
+      const ask = async (to: string, text: string, key: string) =>
+        must(await s.chat.send({ workspace: ENTRY_WS, chat_id, to, text, refs, key }))
+      for (const role of ['aa', 'demo-bot']) {
+        await ask(role, '先看看', `${role}-1`)
+        await s.reply(role, await s.next(role), '看'.repeat(700))
+        // 四个字节的字：这是使用者一次能说的最多的字节。
+        const text = '🌻'.repeat(1600)
+        await ask(role, text, `${role}-2`)
+        const pack = await s.next(role)
+        expect(pack.kind).toBe(role === 'aa' ? 'chat' : 'entry')
+        expect(pack.owner.map(([, t]) => t)).toEqual([text])
+        expect(pack).not.toHaveProperty('before')
+        expect(pack.more).toMatch(/part=\d+$/)
+        if (pack.kind === 'entry') expect(pack.roster.length + (pack.roster_more ?? 0)).toBe(5)
+        // 照 `more` 写的那一页翻，就是以前的话，不会再给一遍这一轮的资料。
+        const from = Number(pack.more?.match(/part=(\d+)$/)?.[1])
+        expect(s.pages(role, pack.id, from)[0]?.before?.at(-1)?.[0]).toBe('me')
+        expect(
+          said(s.pages(role, pack.id).slice(0, from - 1))
+            .map(([, t]) => t)
+            .join(''),
+        ).toBe([wide, '一'.repeat(CHAT_TEXT_MAX), wide].join(''))
+        await s.reply(role, pack, '好')
+      }
+    })
+
+    test('还没取走就改发了的一轮，原来那个 bot 翻不到转来的资料', async () => {
+      const s = await start()
+      const { chat_id, refs } = await oldLines(s, ['悄悄话'])
+      const sent = must(
+        await s.chat.send({ workspace: ENTRY_WS, chat_id, to: 'aa', text: '看', refs, key: 't' }),
+      )
+      const { seen } = s.view(chat_id)
+      must(await s.chat.move({ turn_id: sent.turn_id, to: 'dd', seen, key: 'm' }))
+      expect(said(s.pages('aa', sent.turn_id))).toEqual([])
     })
 
     // ---------- 回话 ----------
@@ -662,6 +846,68 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(pack).not.toHaveProperty('material')
     })
 
+    test('从几轮里选的合起来太长、超过 20 句：不建，写还能写多少，什么都没变', async () => {
+      const s = await start()
+      const { chat_id } = await s.say('aa', '一'.repeat(CHAT_TEXT_MAX))
+      await s.reply('aa', await s.next('aa'), '好')
+      await s.say('cc', '二'.repeat(CHAT_TEXT_MAX), chat_id)
+      const before = s.view(chat_id)
+      const pick = (msgs: number[], key: string) =>
+        s.chat.toTask({ chat_id, msgs, to: 'aa', seen: s.view(chat_id).seen, key })
+      // 两句各 2000 字，中间一个换行：比 4000 多一个字。
+      const long = await pick([3, 1, 3], 'a')
+      expect(codeOf(long)).toBe('task_too_long')
+      expect(roomLeft.parse(detailsOf(long))).toEqual({
+        chars_left: DELIVERY_GOAL_MAX - CHAT_TEXT_MAX - 1,
+      })
+      expect(s.view(chat_id)).toEqual(before)
+      must(await pick([3], 'b'))
+
+      const many = await s.say('aa', '1')
+      for (let i = 2; i <= CHAT_MSGS_MAX; i++) await s.say('aa', `${i}`, many.chat_id)
+      await s.reply('aa', await s.next('aa'), '好')
+      await s.say('aa', '第 22 句', many.chat_id)
+      const all = [...Array(CHAT_MSGS_MAX).keys()].map((i) => i + 1)
+      const at = s.view(many.chat_id)
+      const over = await s.chat.toTask({
+        chat_id: many.chat_id,
+        msgs: [...all, 22],
+        to: 'aa',
+        seen: at.seen,
+        key: 'c',
+      })
+      expect(codeOf(over)).toBe('task_too_long')
+      expect(roomLeft.parse(detailsOf(over))).toEqual({ chars_left: 0 })
+      expect(s.view(many.chat_id)).toEqual(at)
+      // 重复选的只算一次：去重后正好 20 句，收。
+      must(
+        await s.chat.toTask({
+          chat_id: many.chat_id,
+          msgs: [...all, ...all],
+          to: 'aa',
+          seen: at.seen,
+          key: 'd',
+        }),
+      )
+    })
+
+    test('一次最多转 20 句给它看：多了不发，重复选的只算一次', async () => {
+      const s = await start()
+      const { chat_id } = await s.say('aa', '1')
+      for (let i = 2; i <= CHAT_MSGS_MAX; i++) await s.say('aa', `${i}`, chat_id)
+      await s.reply('aa', await s.next('aa'), '好')
+      const all = [...Array(CHAT_MSGS_MAX + 1).keys()].map((i) => i + 1)
+      const before = s.view(chat_id)
+      const pass = (refs: number[], key: string) =>
+        s.chat.send({ workspace: WS, chat_id, to: 'cc', text: '看看', refs, key })
+      const over = await pass(all, 'a')
+      expect(codeOf(over)).toBe('chat_full')
+      expect(roomLeft.parse(detailsOf(over))).toEqual({ chars_left: 0 })
+      expect(s.view(chat_id)).toEqual(before)
+      must(await pass([...all.slice(1), ...all.slice(1)], 'b'))
+      expect((await s.next('cc')).material).toHaveLength(CHAT_MSGS_MAX)
+    })
+
     test('转成任务也核对方接不接得了：能读外部内容的只能接只读的', async () => {
       const s = await start()
       const { chat_id } = await s.say('aa', '改首页')
@@ -873,6 +1119,8 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(codeOf(await relay('aa', 'bb'))).toBe('not_entry')
       expect((await relay('demo-bot', 'cc')).ok).toBe(false)
       expect(codeOf(await relay('demo-bot', 'bb'))).toBe('external_reader_limit')
+      const long = { assignee: 'aa', goal: '长'.repeat(DELIVERY_GOAL_MAX + 1), key: 'long' }
+      expect(codeOf(await s.bot.relay('demo-bot', ENTRY_WS, long))).toBe('task_too_long')
       expect(must(await relay('demo-bot', 'aa'))).toMatchObject({
         assignee: 'aa',
         basis: { kind: 'relayed', entry: 'demo-bot' },
@@ -913,12 +1161,19 @@ for (const [name, make] of Object.entries(subjects)) {
       const task = cards[0]?.task.id as string
       must(await s.bot.startTask(task))
       const card = () => s.view(chat_id).cards[0]
-      const agree = async (thing: ImportantThing, key: string) => {
+      /** 问一件，使用者点同意；它还没来取。 */
+      const askAndAgree = async (thing: ImportantThing, key: string) => {
         const approval_id = must(await s.bot.ask(task, thing, key))
         must(await s.approvals.decide(task, { approval_id, decision: 'agreed' }))
         return approval_id
       }
-      return { ...s, chat_id, task, card, agree }
+      /** 正常走一遍：问、点同意、它重新领走。 */
+      const agree = async (thing: ImportantThing, key: string) => {
+        const approval_id = await askAndAgree(thing, key)
+        must(await s.bot.startTask(task))
+        return approval_id
+      }
+      return { ...s, chat_id, task, card, askAndAgree, agree }
     }
 
     test('等点头：卡片上写哪一件；答一次就关闭，再点没有用', async () => {
@@ -967,12 +1222,93 @@ for (const [name, make] of Object.entries(subjects)) {
       })
     })
 
+    test('点了以后要重新领：领之前旧的领取号只能报失败，别的都不收，写明重新领', async () => {
+      for (const decision of ['agreed', 'declined'] as const) {
+        const s = await withTask()
+        const approval_id = must(await s.bot.ask(s.task, PUBLISH, 'a'))
+        must(await s.approvals.decide(s.task, { approval_id, decision }))
+        const before = s.card()
+        for (const r of [
+          await s.bot.submit(s.task, { summary: '好了', did: [{ approval_id }] }),
+          await s.bot.ask(s.task, { ...PUBLISH, detail: '构建号 2' }, 'b'),
+          await s.bot.ask(s.task, PUBLISH, 'a'),
+        ]) {
+          expect(codeOf(r)).toBe('awaiting_approval')
+          if (!r.ok) expect(r.error.message).toContain('重新领')
+        }
+        expect(s.card()).toEqual(before)
+        must(await s.bot.startTask(s.task))
+        // 重新领走以后：同一个号还是那一件，交结果照常收。
+        expect(must(await s.bot.ask(s.task, PUBLISH, 'a'))).toBe(approval_id)
+        must(await s.bot.submit(s.task, { summary: '好了', did: [{ approval_id }] }))
+        expect(s.card()?.task.status).toBe(decision === 'agreed' ? 'done' : 'verifying')
+      }
+      const s = await withTask()
+      await s.askAndAgree(PUBLISH, 'a')
+      must(await s.bot.failTask(s.task))
+      expect(s.card()).toMatchObject({
+        task: { status: 'failed' },
+        approvals: [{ state: 'void', why: 'failed' }],
+      })
+    })
+
+    test('重发号按任务和角色认：换了人用同一个号是新的一件，同一个 bot 换会话还是原来那件', async () => {
+      const s = await withTask()
+      const mine = await s.agree(PUBLISH, 'k')
+      must(await s.bot.startTask(s.task))
+      expect(must(await s.bot.ask(s.task, PUBLISH, 'k'))).toBe(mine)
+      expect(s.card()?.approvals).toHaveLength(1)
+      must(await s.owner.handOff(s.task, 'cc'))
+      must(await s.bot.startTask(s.task))
+      // 换了人，内容不一样也不算冲突：两边各记各的号。
+      const theirs = must(await s.bot.ask(s.task, { ...PUBLISH, detail: '构建号 2' }, 'k'))
+      expect(theirs).not.toBe(mine)
+      expect(s.card()?.approvals).toMatchObject([
+        { approval_id: mine, state: 'void', why: 'handed_off' },
+        { approval_id: theirs, state: 'waiting' },
+      ])
+    })
+
+    test('同一个点头编号写两次、一次写超过五件：不收，任务还在做', async () => {
+      const s = await withTask()
+      const approval_id = await s.agree(PUBLISH, 'a')
+      const many = [1, 2, 3, 4, 5, 6].map((i) => ({ ...PUBLISH, detail: `构建号 ${i}` }))
+      for (const did of [[{ approval_id }, { approval_id }], many])
+        expect(codeOf(await s.bot.submit(s.task, { summary: '好了', did }))).toBe(
+          'invalid_arguments',
+        )
+      expect(s.card()).toMatchObject({
+        task: { status: 'running' },
+        approvals: [{ state: 'agreed' }],
+      })
+      must(await s.bot.submit(s.task, { summary: '好了', did: [{ approval_id }] }))
+    })
+
+    test('补话写到放不下为止，仍问得了一件写到最长的点头', async () => {
+      const s = await withTask()
+      const add = (text: string) => s.notes.add(s.task, { text, key: text })
+      // 四个字节的字先碰到说明的字节，不是字数。
+      const r = await add('🌻'.repeat(NOTES_UNREAD_CHARS_MAX))
+      expect(codeOf(r)).toBe('note_refused')
+      const left = roomLeft.parse(detailsOf(r))
+      const bytes = 'bytes_left' in left ? left.bytes_left : 0
+      expect(bytes).toBeGreaterThan(0)
+      must(await add('🌻'.repeat(Math.floor(bytes / 4)) + 'x'.repeat(bytes % 4)))
+      expect(codeOf(await add('再来一句长的'.repeat(3)))).toBe('note_refused')
+      const longest = { ...PUBLISH, target: '\u0001'.repeat(APPROVAL_TARGET_MAX) }
+      must(await s.bot.ask(s.task, longest, 'a'))
+    })
+
     test('没用完的最多五件；用掉一件交了结果，都点过头的直接完成', async () => {
       const s = await withTask()
       const ids: string[] = []
       for (let i = 1; i <= 5; i++)
         ids.push(await s.agree({ ...PUBLISH, detail: `第 ${i} 笔` }, `${i}`))
-      expect(codeOf(await s.bot.ask(s.task, PUBLISH, '6'))).toBe('approval_limit')
+      const sixth = await s.bot.ask(s.task, PUBLISH, '6')
+      expect(codeOf(sixth)).toBe('approval_limit')
+      if (!sixth.ok)
+        for (const part of ['5 件', '没得到同意不能做', '没做完不能报完成'])
+          expect(sixth.error.message).toContain(part)
       expect(s.card()?.approvals).toHaveLength(5)
       const did = ids.map((approval_id) => ({ approval_id }))
       must(await s.bot.submit(s.task, { summary: '好了', did }))
@@ -1060,7 +1396,7 @@ for (const [name, make] of Object.entries(subjects)) {
 
     test('同意之后又补了一句：那次同意不算了', async () => {
       const s = await withTask()
-      await s.agree(PUBLISH, 'a')
+      await s.askAndAgree(PUBLISH, 'a')
       must(await s.notes.add(s.task, { text: '标题再改短', key: 'n' }))
       expect(s.card()?.approvals).toMatchObject([{ state: 'void', why: 'note' }])
     })

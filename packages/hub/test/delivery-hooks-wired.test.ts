@@ -128,6 +128,31 @@ describe('不带编号领取时先问有没有对话', () => {
     expect(asked).toEqual(['bot', 'bot', 'bot'])
   })
 
+  test('问的时候带的是请求到达的时刻：之后认角色、读请求体花了多久都不算进去', async () => {
+    const at: number[] = []
+    const reads: number[] = []
+    let clock: Env['clock'] | undefined
+    const t = await setup(
+      {
+        beforeTasks: (_caller, when) => {
+          at.push(when)
+          return null
+        },
+      },
+      {
+        // 每读一次角色文件，时钟走一分钟：第一次在进路由之前，第二次在读完请求体之后。
+        afterPrincipalRead: async () => {
+          clock?.advance(60_000)
+          if (clock) reads.push(clock.peek())
+        },
+      },
+    )
+    clock = t.e.clock
+    expect((await t.next()).body.data).toMatchObject({ kind: 'none' })
+    expect(reads.length).toBeGreaterThan(1)
+    expect(at).toEqual([reads.at(-2) as number])
+  })
+
   test('有试单先给试单，不问对话；名额满了照样问', async () => {
     let asked = 0
     const t = await setup({

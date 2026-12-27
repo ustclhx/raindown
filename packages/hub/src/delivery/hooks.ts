@@ -30,7 +30,7 @@ export interface DeliveryHooks {
   /**
    * 不带编号领取时，在试单之后、普通任务之前问一次。同步：只读账本、写领取。返回 null 就照常给任务。
    * 领到的内容由各自的路由异步备好、再核一次权限后返回；`claim_id` 是这一次领取的编号，一路带到返回，
-   * 中间被另一份会话接手了就认得出来。
+   * 中间被另一份会话接手了就认得出来。`at` 是请求到达的时刻，由路由最早那一处截取，只用来判断到没到期。
    */
   beforeTasks(caller: RoleCaller, at: number): Result<{ turn_id: string; claim_id: string }> | null
   /**

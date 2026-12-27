@@ -63,7 +63,7 @@ export interface ApprovalService {
 /**
  * 使用者在卡片上给在做的任务补一句（D13）；同一个 `key` 重复送达只记一条。
  * 收不下是 `note_refused`，带 `RoomLeft`：到了条数或字数给 `chars_left`（条数满了是 0），放不进任务说明给
- * `bytes_left`，试排时连同点头那一段一起算（`briefExtraLeft`、`layoutBriefApproval`）。
+ * `bytes_left`，试排时连同点头那一段一起算（`briefExtraLeft`、`leastBriefApproval`）。
  */
 export interface NoteService {
   add(task_id: string, input: { text: string; key: string }): Promise<Result<{ note_id: string }>>

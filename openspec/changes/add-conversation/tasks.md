@@ -56,7 +56,7 @@
 
 ## 1. 公共接口
 
-改：`core/src/ledger/{chat-events,events,task,protocol,worker-report}.ts`、`core/src/schema/workspace.ts`、`hub/src/ledger/unopened.ts`（拒绝都写在这一份名单里）、`hub/src/ledger/scrub.ts`、`core/src/deliverables/{schema,types,version}.ts`（账本里的写法多 `acts`）、`core/src/principals/role-events.ts`、`core/src/provenance/views.ts`、`core/src/inbox/config.ts`。新建：`core/src/ledger/{approval-notes,event-parts}.ts`、`core/src/chat/{index,schema,room,tools}.ts`、`core/src/principals/brief-approval.ts`、`hub/src/chat/types.ts`、`hub/src/delivery/approval.ts`（签名）、`hub/test/chat-fake.ts`。
+改：`core/src/ledger/{chat-events,events,task,protocol,worker-report}.ts`、`core/src/schema/workspace.ts`、`hub/src/ledger/unopened.ts`（拒绝都写在这一份名单里）、`hub/src/ledger/scrub.ts`、`core/src/deliverables/{schema,types,version}.ts`（账本里的写法多 `acts`）、`core/src/principals/role-events.ts`、`core/src/provenance/views.ts`、`core/src/inbox/config.ts`。新建：`core/src/ledger/{approval-notes,event-parts}.ts`、`core/src/chat/{index,schema,room,layout,tools}.ts`、`core/src/principals/{brief-approval,brief-trim}.ts`（后一个和 `add-flows` 同一份，内容一样）、`hub/src/chat/types.ts`、`hub/src/delivery/approval.ts`（签名）、`hub/test/chat-fake.ts`。
 
 - [x] 1.1 四种 `chat.*` 事件、`task.noted`、`task.approval_closed`、`task.cancelled` 的 `basis`、`task.blocked` 和 `task.unblocked` 的 `approval`、`task.submitted` 的 `did` 和 `seen_note`、合同的 `title`、约定的 `acts`。账本先整批拒绝。
 - [x] 1.2 对话的上报、领取、翻前文的格式；四种状态和 `did`、`actions`、`seen_note`、`seen`。对外的格式先不接。
@@ -64,6 +64,8 @@
 - [x] 1.4 按 D8、D16 写好打开之后的工具说明，连同 `add-flows` 预留的 85 个字符一起拼出来量：六个工具不超过 3600，加 `task_create` 不超过 5000。
 - [x] 1.4b 标题、`did`、点头的对象和细节过外部内容的出口，`external-exit-guard` 按脱敏名单逐处核。
 - [x] 1.5 `ChatService`、`EntryService` 的类型和假实现：D15 表里每种状态各一份数据；派给谁、只读、额度、装不装得下都用真的核对函数，真假共用的约定测试把几种先后次序都写进去。
+
+- [x] 1.6 请求到达的时刻一路传到 `beforeTasks`：`hub/src/delivery/{routes,service,hooks}.ts`、`hub/src/server/run.ts`。只加传递，任务的领取时限不变。
 
 验：现在对外的工具清单逐字节不变；没有生产路径写出新事件；老约定的版本号不变；两个清单上限都过。
 
@@ -73,8 +75,8 @@
 
 - [ ] 2.0 从 `UNOPENED` 删掉本变更的行，同时删 `hub/test/chat-not-open.test.ts` 里对应的反例；`blocked_json` 里不存是哪一件：任务页和对话页都从 `ApprovalsOf` 取。
 - [ ] 2.1 表 `chat_texts`（不列入投影）和投影 `chat_turns`；正文与事件同一个写事务。
-- [ ] 2.2 四种对话事件的校验：写入者、一个 bot 同时只回一轮（按编号领也一样）、重新排队的来源真有那一轮和那几句、合并后按编号去重从小到大、领取和结束对得上、总入口那一轮补话后领取作废、`wait_seq` 怎么换：回完一轮，最早还在等的那一轮换成这条 `chat.ended` 的序号，不管在哪个对话；已经取走的不换。用例：跨对话排队、重启、删正文后重建，得到的次序和编号都一样。
-- [ ] 2.3 点头：编号对得上、只有使用者能答、不能答两次；等点头时 `resumed`、带回复编号的解除都拒绝；`task.approval_closed` 在交了还在等看时也能写，只能关在等的和同意了还没用的。补话：哪些状态能写、条数和字数、总入口写的要有依据。
+- [ ] 2.2 四种对话事件的校验：写入者、一个 bot 同时只回一轮（按编号领也一样）、重新排队的来源真有那一轮和那几句、合并后按编号去重从小到大、领取和结束对得上、总入口那一轮补话后领取作废、`wait_seq` 怎么换：回完一轮，最早还在等的那一轮换成这条 `chat.ended` 的序号，不管在哪个对话；已经取走的不换。用例：跨对话排队、重启、删正文后重建，得到的次序和编号都一样：删掉正文后**真的重建一次**投影再比，不能只比没重建的；几种事件互相牵制的校验用随机序列验，不只用写好的几条。
+- [ ] 2.3 点头：编号对得上、只有使用者能答、不能答两次；等点头时 `resumed`、带回复编号的解除都拒绝；`task.approval_closed` 在交了还在等看时也能写，只能关在等的和同意了还没用的。重发号按任务、角色、号三样认，换了人同号是新申请。答完到重新领之前，只收 `failed`。补话：哪些状态能写、条数和字数、总入口写的要有依据。
 - [ ] 2.4 `chat.deleted` 与删正文同批；重建投影后正文还在，删掉的不回来。
 
 验：随机事件序列重建后投影相同；删对话后在库文件里按原文找不到（含预写日志，做一次检查点之后查）；伪造的写入逐种被拒。
@@ -83,10 +85,10 @@
 
 新建：`hub/src/chat/{service,claim,report,expiry}.ts`。改：`hub/src/worker-report/routes.ts`、`hub/src/delivery/{routes,expiry}.ts`、`hub/src/ledger/{tasks,routes}.ts`、`core/src/principals/visibility.ts`、`hub/src/wake/{service,state}.ts`、`hub/src/inbox/reactor.ts`。
 
-- [ ] 3.1 发送、连发合并、20 句、2000 字和 6600 字节（`chatRoom`，改发、再问也先算）、查密钥、重发键（只存摘要）。
-- [ ] 3.2 领取（经 `beforeTasks`，排在试一试之后）、接手、按请求时刻判到期（时刻在路由最早那一处取）、一路带着这一次的领取编号且组包前后各核一次、前文和 `seen`、翻页。
-- [ ] 3.3 `reply`、`failed`、`start`，都带重发号；`start` 一次写入里建单并领走，满员时带叫醒计划。
-- [ ] 3.4 转给、改发、停止、转成任务（没选中的排成新的一轮）、删除；旧页面上点的不做。
+- [ ] 3.1 发送、连发合并、20 句、2000 字和 6600 字节（`chatRoom`，改发、再问也先算）、一次最多转 20 句、查密钥、重发键（只存摘要）。
+- [ ] 3.2 领取（经 `beforeTasks`，排在试一试之后）、接手、按请求时刻判到期（时刻由路由传进来，账本里已经结束的不挽回）、一路带着这一次的领取编号且组包前后各核一次、前文和 `seen`；整包用 `layoutChatPack`，翻看用 `layoutChatPage`，不另写。
+- [ ] 3.3 上报按 D3 的次序核：先核这一次领取和凭据，再认重发号。`reply`、`failed`、`start`，都带重发号；`start` 一次写入里建单并领走，满员时带叫醒计划。
+- [ ] 3.4 转给、改发、停止、转成任务（没选中的排成新的一轮；去重后的句子先核条数、拼好的长度和说明放不放得下，不行就整批不动）、删除；旧页面上点的不做。
 - [ ] 3.5 通知编号、15 分钟没来取。回完还有在等的：等 `wait_seq` 换过之后 30 秒还没取走，再通知一次。用例：在等的那一轮在别的对话里、30 秒内取走了就不再通知、中途重启只补一次、删正文后重建仍会通知。共用的假实现不模拟通知次数，这几条只能在这里验。
 - [ ] 3.6 外部内容：标记跟着话走，不给不能读的 bot；`start` 出来的只读。
 - [ ] 3.7 收件箱条目开始产生后，从 `hub/src/ledger/unopened.ts` 删掉 `chat` 来源那一行，在 `hub/test/inbox-levels.test.ts` 把 `chat` 从 `NOT_OPEN` 移走，并在 `ROWS` 里加一行用例。
@@ -97,8 +99,8 @@
 
 新建：`hub/src/chat/{entry,route-actions}.ts`。改：`core/src/{workspaces-write,ops/roles}.ts`、`hub/src/delivery/service.ts`（建单）。
 
-- [ ] 4.1 设置的读、核对、改、暂停；原来的 `entry` 写着别的东西时，保存前说明会换掉它。
-- [ ] 4.2 那一包：名单、任务、8192 字节的装法；补话并进同一轮；挂着的几句和下一句一起给，最多挂 10 句、1000 字；重建后每句的去向不变。
+- [ ] 4.1 设置的读、核对、改、暂停；原来的 `entry` 写着别的东西时，保存前说明会换掉它。写法是在文件原文上局部改写，`leftover` 也从原文读，不能从解析出来的结果重建文件。写回以后逐项回读：注释还在、别的键没变、取消了真的没有、旧值真的换掉。
+- [ ] 4.2 那一包：名单、任务（只列它自己派的，换过总入口的按创建者筛，不给上一任派的）、用 `layoutChatPack` 收到 8192 字节；补话并进同一轮；挂着的几句和下一句一起给，最多挂 10 句、1000 字；重建后每句的去向不变。
 - [ ] 4.3 六种决定，一次写入；每句都有去向，不能既问又派；按次序逐项试，前面停掉的后面不能补；那一包之后任务变过就拒绝；每轮 5 张、每天 30 张。
 - [ ] 4.4 口头建单：来源、通知、按整个请求比、每天 10 张（先核权限，再认重发号，最后看张数）、约定由中枢填。
 - [ ] 4.5 收权：`not_entry`，角色页提示可以关掉这项能力。先只在测试里装上。
@@ -109,12 +111,18 @@
 
 改：`hub/src/delivery/{service,evidence}.ts`、`hub/src/worker-report/routes.ts`、`hub/src/ledger/{store,observation-checks}.ts`、`core/src/deliverables/sheet.ts`、`core/src/ledger/{auto-accept,stage}.ts`、`core/src/principals/{brief,brief-layout,role-events}.ts`、`hub/src/ui/task-routes.tsx` 的提交处理、`hub/src/inbox/reactor.ts`、`hub/src/principals/service.ts`。新建：`hub/src/delivery/{approval,notes}.ts`。
 
-- [ ] 5.1 `approval` 上报、使用者的决定、说明里带上结论；等点头时只收 `failed` 和原样重发；同时一件在等、最多 5 件没用完的，写不进说明的也先不收；说明里那一段用 `layoutBriefApproval`；取消、转手、断开后旧卡永久关闭。
+- [ ] 5.1 `approval` 上报、使用者的决定、说明里带上结论；等点头时只收 `failed` 和原样重发，答完到重新领之前只收 `failed`；重发号按任务、角色、号认；同时一件在等、最多 5 件没用完的，写不进说明的也先不收（试排用 `leastBriefApproval`，说明用 `approvalLimit`）；说明里那一段用 `layoutBriefApproval`；取消、转手、断开后旧卡永久关闭。
+- [ ] 5.1b 说明放不下时规范和技能让位（D11），在 `brief-layout.ts` 里按 `brief-trim.ts` 的次序省，省了就在 `more` 开头写 `briefReadFirst` 那一句；`briefExtraLeft` 改成按全省掉、再减去 `BRIEF_READ_FIRST_BYTES` 算。**工作流推进那一块（`add-flows` 第 4 块）用它**，要先合并，不另写。没有点头、补话和工作流的一段时，说明逐字节不变。用例：
+  - 每一步恰好放得下和多一个字节，前一样没省完不省下一样；
+  - 规范、技能占满加目标 4000 字，最长的一件点头照样放得下，那句话计入 8192 字节；
+  - 照那句话用 `task_show` 的 `section=contract` 读得到全部规范，用 `kb_get` 带任务编号读得到技能；
+  - 建单时就没固定进去的不算在"没列全"里，仍照现有说法写读不到；
+  - 点头、补话和工作流的一段各跑一遍。
 - [ ] 5.2 `did` 的格式、摘要、`actsVerdict`，接到四处完成；等你看的原因逐种写明；这类不给平台签收。
-- [ ] 5.2b 使用者的话（派单、补话）写进任务之前，先用 `briefExtraLeft`（core，与说明的排版同一个骨架）按这张任务的项目、目标、固定的规范和技能试排：它把以后可能多出来的四条置顶记录和 `notes` 自己的外壳都算上，返回还剩多少字节。没有通用的额度，不写死数字，不按字数算。传进去的是整段 `notes`（已经存着的话加上这一句），连同点头那一段最少要占的（`layoutBriefApproval` 给 0 个字节）；申请点头之前也这样试。小于 0 就先不收，写还能写多少（把这一句留空再问一次，得到的就是它编码后能占的字节），不等领取时才报错。用例：四条置顶都在、规范占满、四字节的字、正好和多一个字节。
+- [ ] 5.2b 使用者的话（派单、补话）写进任务之前，先用 `briefExtraLeft`（core，与说明的排版同一个骨架）按这张任务的项目、目标、固定的规范和技能试排：它把以后可能多出来的四条置顶记录和 `notes` 自己的外壳都算上，返回还剩多少字节。没有通用的额度，不写死数字，不按字数算。传进去的是整段 `notes`（已经存着的话加上这一句），连同点头那一段最少要占的（`leastBriefApproval`，没有还能用的也留出最长的一件）；申请点头之前也这样试。小于 0 就先不收，写还能写多少（把这一句留空再问一次，得到的就是它编码后能占的字节），不等领取时才报错。用例：四条置顶都在、规范占满、四字节的字、正好和多一个字节。
 - [ ] 5.3 补话的写入、只带没看过的、`notes_unread` 和 `seen_note`（进内容摘要；老办法认重发时附上没看过的）。
 
-- [ ] 5.4 `core/src/principals/role-events.ts` 现在把等点头的卡住整条略过，换成给它看：说明里标了 `cut` 的，在 `task_show` 的历史里要读得到对象、细节和附的话的全文。
+- [ ] 5.4 `core/src/principals/role-events.ts` 现在把等点头的卡住整条略过，换成给它看：说明里标了 `cut` 的，在 `task_show` 的历史里要读得到动作、对象、细节和附的话的全文，附的话写满也一个字不少。
 
 验：D12 表的每一行，在当场完成和等中枢查完再完成两条路上各跑一遍，删投影重放后结论相同；`resumed`、普通答复、平台签收、角色凭据、打字"同意"各 100 次 0 放行；两笔同额付款各点一次、各有编号；同意之后补话、退回、转一圈回来、失败后重试给它、断开重连，都不再算，换会话仍算；第 6 件被拒；连续拒绝 100 次后，领取说明仍在 8192 字节以内；工作流、试一试、自动审查带 `did` 都是 400；没有补话和点头时，普通任务的领取、回执和内容摘要逐字节不变。
 

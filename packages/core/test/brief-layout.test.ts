@@ -17,6 +17,7 @@ import {
   type HistoryPiece,
   type LedgerEvent,
   layoutBriefApproval,
+  leastBriefApproval,
   ledgerEvent,
   type Principal,
   type TaskBrief,
@@ -47,6 +48,7 @@ import {
   layoutTaskBrief,
   markedGaps,
 } from '../src/principals/brief-layout.ts'
+import { BRIEF_READ_FIRST_BYTES } from '../src/principals/brief-trim.ts'
 
 /**
  * 任务说明新布局（add-reviewed-knowledge 第 4 节，D10、D11）的纯函数测试。
@@ -1458,6 +1460,15 @@ describe('写进任务之前试排（briefExtraLeft）', () => {
     // 多留的只有计数位数、数据一节的外壳和几行写法的差别：再多两百字节一定排不出来，没有多拦。
     expect(happened(goal, ws, full, LONG_ROLE)('x'.repeat(left + 200)).ok).toBe(false)
   })
+
+  test.each(cases)(
+    '%s：规范和技能全让位、加上那句话之后，总放得下写到最长的一件点头',
+    (_, goal, ws, full) => {
+      const task = fixed(goal, ws, full)
+      const left = briefExtraLeft({ ...task, knowledge: {} }, { approval: leastBriefApproval([]) })
+      expect(left - BRIEF_READ_FIRST_BYTES).toBeGreaterThanOrEqual(0)
+    },
+  )
 
   test('点头和补话一起算：没用完的五件、以前的五件、附的长话、没看过的补话，收下了就排得出来', () => {
     const ask = (n: number, more: Partial<AskedApproval>): AskedApproval => ({

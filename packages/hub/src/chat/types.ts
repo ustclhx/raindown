@@ -27,15 +27,16 @@ import type { EventInput } from '../ledger/store.ts'
  * |---|---|
  * | `not_found` | 对话、轮次不在了 |
  * | `chat_changed` | 页面上看到的已经旧了：请看过再点，什么都没做 |
- * | `chat_full` | 没回的话满了；`details` 是 `RoomLeft`，还能写多少（按 `chatRoom` 算）；改发、再问、转成任务后剩下的放不下时也是它 |
- * | `task_too_long` | 这几句放不进任务说明（转成任务、bot 自己起）；`details` 同上 |
+ * | `chat_full` | 没回的话满了；`details` 是 `RoomLeft`，还能写多少（按 `chatRoom` 算）；改发、再问放不下、一次转了超过 20 句给它看，也是它 |
+ * | `task_too_long` | 这几句写不进一张任务：超过 20 句、拼起来太长、任务说明放不下（转成任务、bot 自己起、口头建单）；`details` 同上 |
  * | `secret_detected` | 话里有密钥 |
  * | `invalid_arguments` | 句子编号不对、超长、收件人不能进这个项目 |
  * | `external_task` | 转的话里有外部内容，收件人不能读 |
  * | `external_reader_limit`、`readonly_task` | 转成任务时，选的 bot 接不了这样的任务（`checkAssignee`） |
  *
- * 请求到达的时刻由路由在最早那一处截取，作为 `at` 传进来：到没到期只按它判，服务里不再自己取时间，
- * 所以备料、等写入的时候跨过到期那一刻，结论也不会变。
+ * 请求到达的时刻由路由在最早那一处截取，作为 `at` 传进来，只用来判断到没到期，服务里不再自己取时间：
+ * 备料、等写入的时候跨过到期那一刻，不改判。但账本里这一轮已经结束了就是结束了（清扫、使用者先写下了），
+ * 不因为请求早到而挽回，也不为此加锁。
  *
  * 给 bot 的另有 `claim_inactive`、`claim_limit`（手上还有一轮没回）、`submission_conflict`、`not_entry`、`route_rejected`（`details` 是 `RouteRejected`）、`dispatch_limit`。
  */
@@ -86,6 +87,7 @@ export interface ChatService {
   /**
    * 给刚领到的那一次组包。组包前后各核一次：还是 `claim_id` 这一次、还是这份凭据领的、权限还在。
    * 中间被另一份会话接手了，只回 `claim_inactive`，不给别人那一次的编号。
+   * 整包由 `layoutChatPack` 收到 8192 字节以内，使用者的话一字不缩。
    */
   pack(caller: RoleCaller, i: TurnClaim & ChatSeen): Promise<Result<ChatClaimData>>
   /**
@@ -96,10 +98,15 @@ export interface ChatService {
     caller: RoleCaller,
     i: { turn_id: string; at: number } & ChatSeen,
   ): Promise<Result<ChatClaimData>>
+  /**
+   * 次序：状态和写法 → 是不是这一次领取、是不是领走它的那份凭据，不是就只回 `claim_inactive`，不带任何编号
+   * → 认重发号 → 这一轮是不是已经结束、按 `at` 到没到期 → 查密钥、做事。
+   */
   report(
     caller: RoleCaller,
     i: { turn_id: string; at: number; body: unknown },
   ): Promise<Result<ChatReportData>>
+  /** 先是这一轮的资料（取走过才有），再是以前的话，近的在前；装法见 `layoutChatPage`。 */
   page(caller: RoleCaller, turn_id: string, part: number): Result<ChatPage>
 }
 
@@ -290,7 +297,7 @@ export interface EntryService {
   leftover(workspace: string): Promise<string | null>
   /** 返回保存后的；取消了是 null。 */
   save(workspace: string, i: EntryInput): Promise<Result<EntrySetting | null>>
-  /** 在普通那一包上加名单和任务，并把整包收到 8192 字节以内。 */
+  /** `base` 是没缩过的普通那一包；加上名单和任务，用 `layoutChatPack` 把整包收到 8192 字节以内。 */
   pack(turn: ChatTurn, base: ChatPack): Promise<Result<EntryPack>>
   /**
    * 先异步读好文件，返回的函数在写入那个同步段里再核一遍，算出要一起写的。
