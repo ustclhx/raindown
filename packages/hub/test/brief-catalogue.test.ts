@@ -164,8 +164,8 @@ test('读的过程中撤了项目：任务说明、领取、自己提的知识�
     // 对照：不撤时读得到。
     expect((await e.roleCall(BOTH, 'GET', path)).status).toBe(200)
   }
-  // 领取在读完请求体之后再认一次角色，写成之后才撤的：返回之前再核一次，只给错误，不带任务和领取编号。
-  const claimed = await during(2, 'POST', `/v1/tasks/${task.id}/claim`)
+  // 领取读三次：认证、读完请求体、说明生成之后。写成之后才撤的（第三次）：返回之前再核一次，只给错误，不带任务和领取编号。
+  const claimed = await during(3, 'POST', `/v1/tasks/${task.id}/claim`)
   expect([claimed.status, claimed.body.error?.code]).toEqual([403, 'role_unavailable'])
   const claimId = e.store.activeClaim(task.id)?.claim_id as string
   expect(claimId).toMatch(/^c-/)

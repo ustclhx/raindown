@@ -19,6 +19,7 @@ import { sweepExpiredClaims } from '../src/delivery/expiry.ts'
 import { missedOf } from '../src/kb/missed.ts'
 import { knowledgeSignals, readSignalView, SIGNAL_TEXT_MAX_BYTES } from '../src/kb/signals.ts'
 import { createTrialService } from '../src/principals/trial.ts'
+import { chatBasis, taskFrom } from './basis-fixtures.ts'
 import { deliveryEnv, type Env, OTHER_WS, REGISTERED, WS } from './delivery-fixtures.ts'
 import {
   approveKb,
@@ -802,5 +803,55 @@ describe('派一次', () => {
     expect(await e.fire()).toBeNull()
     renameSync(join(dir, 'git-away'), join(dir, '.git'))
     expect((await e.fire())?.context).toHaveLength(1)
+  })
+})
+
+describe('只给经手人看的任务（add-task-sharing-rules D4）', () => {
+  /** 对话里派给 `one` 的一张，要本人看。 */
+  async function privateTask(e: S) {
+    const { deliverable } = await e.create()
+    if (deliverable === null) throw new Error('没有约定')
+    return taskFrom(e.store, `t-chat-${e.store.seq()}`, chatBasis, {
+      workspace: WS,
+      deliverable,
+      assignee: 'one',
+      by: 'role:several',
+      owner_sign_off: true,
+    })
+  }
+  const problem = { problems: [{ kind: 'missing', note: '没写抬头怎么改' }] }
+
+  test('报上来的问题、被退回都不成线索；同样的事出在普通任务上照成', async () => {
+    const e = await setup()
+    const id = await privateTask(e)
+    const r = await e.roleCall(ONE, 'POST', `/v1/tasks/${id}/report`, {
+      claim_id: await claim(e, id, ONE),
+      status: 'ready',
+      summary: '做完了',
+      fields: { output: '见共享文档' },
+      knowledge: problem,
+    })
+    const submission_id = r.body.data.submission.submission_id
+    expect(
+      (await e.post(`/v1/tasks/${id}/return`, { submission_id, reason: '数字对不上' })).status,
+    ).toBe(200)
+    expect(await e.fire()).toBeNull()
+    await returned(e, { knowledge: problem })
+    const t = await e.fire()
+    expect(t?.context).toHaveLength(2)
+    expect(JSON.stringify(t?.payload).includes(id)).toBe(false)
+  })
+
+  test('手上有这样的任务时搜不到的不记，做完了照记', async () => {
+    const e = await setup()
+    const id = await privateTask(e)
+    // 只指给它、还没领，和领着在做，都分不清是为哪件事搜的。
+    await e.search(ONE, '还没领时搜的')
+    await claim(e, id, ONE)
+    await e.search(ONE, '做的时候搜的')
+    expect(e.of('kb.missed')).toHaveLength(0)
+    await e.post(`/v1/tasks/${id}/cancel`, {})
+    await e.search(ONE, '做完以后搜的')
+    expect(e.of('kb.missed')).toHaveLength(1)
   })
 })

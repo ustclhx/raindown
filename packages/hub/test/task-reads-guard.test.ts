@@ -123,7 +123,7 @@ const HUB = '中枢自己推进用，不交给角色'
 const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = {
   'core/src/ops/tasks.ts': ['本机客户端转给中枢接口，由接口判', { listTasks: 1 }],
   'hub/src/automation/index.ts': [
-    '审查规则会开出同项目看得到的任务：要排除只给经手人看的（第 3 块）',
+    '审查规则会开出同项目看得到的任务：只给经手人看的不触发',
     {
       automationDay: 3,
       getInboxItem: 1,
@@ -175,15 +175,18 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     '名额和待办都用 canSeeTask、canClaimTask 判过才给',
     { listTasks: 2, taskRound: 2 },
   ],
-  'hub/src/delivery/routes.ts': ['读请求体之前先过 canSeeTask', { roleTaskLookup: 1 }],
+  'hub/src/delivery/routes.ts': [
+    '读请求体之前先过 canSeeTask；重复建单返回前再过一次',
+    { getTask: 1, roleTaskLookup: 1 },
+  ],
   'hub/src/delivery/service.ts': [
-    '领取、上报、父任务先过 canSeeTask；重发号命中的是这个角色建过的，建过不等于现在看得到，返回之前还要再判（第 3 块）；其余只给使用者',
+    '领取、上报、父任务先过 canSeeTask；重发号命中的先过 canSeeTask（idempotencyHit）；其余只给使用者',
     {
-      activeClaim: 4,
+      activeClaim: 5,
       claimReport: 1,
       evidenceAttempts: 2,
       findTaskByIdempotencyKey: 1,
-      getTask: 12,
+      getTask: 13,
       handoffStopClaim: 2,
       listInboxItems: 1,
       listTasks: 2,
@@ -194,10 +197,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       roleTaskLookup: 1,
       submissionByKey: 2,
       submissionSettlement: 1,
-      taskClaims: 8,
-      taskEvents: 3,
+      taskClaims: 9,
+      taskEvents: 4,
       taskObservation: 4,
-      taskRound: 1,
+      taskRound: 2,
       taskSubmissions: 5,
       trialRun: 1,
       withTaskSnapshot: 3,
@@ -235,9 +238,12 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     '按任务读技能先过 canSeeTask，读完再过一次',
     { latestTaskEvent: 1, roleTaskLookup: 1 },
   ],
-  'hub/src/kb/missed.ts': ['只看这个角色有没有在练习，不对外', { roleOpenTrialRuns: 1 }],
+  'hub/src/kb/missed.ts': [
+    '只看它在不在练习、手上有没有只给经手人看的，不给出任务',
+    { roleHeldTasks: 1, roleOpenTrialRuns: 1 },
+  ],
   'hub/src/kb/signals.ts': [
-    '知识线索会写进同项目看得到的任务：要排除只给经手人看的（第 3 块）',
+    '知识线索会写进同项目看得到的任务：只给经手人看的不算',
     {
       dispatchedSignals: 1,
       getTask: 1,
@@ -262,7 +268,14 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/ledger/outcome-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 1 }],
   'hub/src/ledger/routes.ts': [
     '角色读详情先过 canSeeTask，读完再过一次，列表走 roleListTasks；没有绑定角色的由任务服务按 canUnboundSeeTask 挡',
-    { eventsAfter: 1, getTask: 1, listTasks: 1, roleTaskLookup: 2, taskObservation: 2 },
+    {
+      activeClaim: 1,
+      eventsAfter: 1,
+      getTask: 1,
+      listTasks: 1,
+      roleTaskLookup: 2,
+      taskObservation: 2,
+    },
   ],
   'hub/src/ledger/task-stage.ts': [
     '只算阶段，任务由调用方判过',

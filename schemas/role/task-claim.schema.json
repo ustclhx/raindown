@@ -282,6 +282,54 @@
               "type": "string",
               "const": "这张任务只读：请诊断并交结果单；要改代码、配置、规范或技能，请用 task_propose 提建议（如果你有这个能力）"
             },
+            "flow": {
+              "description": "工作流这一步：看哪几份、缺谁、上次的意见",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                {
+                  "type": "array",
+                  "items": {}
+                }
+              ]
+            },
+            "approval": {
+              "description": "问过点头的几件和结论",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                {
+                  "type": "array",
+                  "items": {}
+                }
+              ]
+            },
+            "notes": {
+              "description": "使用者后来补的话",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {}
+                },
+                {
+                  "type": "array",
+                  "items": {}
+                }
+              ]
+            },
             "norms": {
               "description": "任务固定的规范；没有时不出现",
               "type": "object",

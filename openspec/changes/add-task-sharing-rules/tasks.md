@@ -67,11 +67,11 @@
 
 改：`hub/src/delivery/{service,routes,queue,hub-task}.ts`、`hub/src/ledger/tasks.ts`、`hub/src/wake/service.ts`、`hub/src/automation/index.ts`、`hub/src/kb/{signals,missed}.ts`、`hub/src/server/run.ts`、`core/src/principals/wake.ts`、`hub/src/ui/{task-views,task-actions-view}.tsx`。
 
-- [ ] 3.1 上报时按 `basisRules` 要求重发号、拒绝待取时的旧领取号。
-- [ ] 3.2 归运行页管的任务，本人直接领、取消、重试、换手、接管、放回、签收、退回、平台签收九个入口都返回 `use_run_page`。
-- [ ] 3.3 接上四个接入点，说明的格式给两路要加的键开口，先按编码后的字节数给必填内容（使用者的话、各份编号、缺谁和原因）留出空间，再缩别的；排队和通知选单都问 `refuse`。
-- [ ] 3.4 `planWake`、`arrangedFor` 按 D7 改；中枢重新排队时也能带计划。
-- [ ] 3.5 只给经手人看的任务不触发审查规则、不进知识线索。
-- [ ] 3.6 `hub-task.ts` 分成两种：按规则开的（必带 `automation`）和按来源开的（带 `basis`）。
+- [x] 3.1 上报时按 `basisRules` 要求重发号、拒绝待取时的旧领取号。
+- [x] 3.2 归运行页管的任务，本人直接领、取消、重试、换手、接管、放回、签收、退回、平台签收九个入口都返回 `use_run_page`。
+- [x] 3.3 接上四个接入点，说明的格式给两路要加的键开口，先按编码后的字节数给必填内容（使用者的话、各份编号、缺谁和原因）留出空间，再缩别的；排队和通知选单都问 `refuse`。
+- [x] 3.4 `planWake`、`arrangedFor` 按 D7 改；中枢重新排队时也能带计划。
+- [x] 3.5 只给经手人看的任务不触发审查规则、不进知识线索。
+- [x] 3.6 `hub-task.ts` 分成两种：按规则开的（必带 `automation`）和按来源开的（带 `basis`）。
 
 验：总入口派的、别处交代的、自己起而名额满的、工作流的各一张，本机接收端**真的收到**通知，空出名额后和重启后各再验一次；没有来源的角色建单仍零请求。装一个测试用的接入点，让它在两份都完成时多写一张：同时交 100 轮恰好多一张；写到一半出错一张都没有，重发后恰好一张。已有的审查规则对私有任务 0 次触发。没装接入点时，领取和上报的返回逐字节不变，`agent-text-size` 的数字不变。

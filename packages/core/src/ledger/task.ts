@@ -135,7 +135,7 @@ export const deliveryContractShape = {
 }
 
 /** 落账幂等键的长度上限：原键 200 加角色外层前缀（add-role-claims D9）。 */
-export const STORED_IDEMPOTENCY_KEY_MAX = 230
+export const STORED_IDEMPOTENCY_KEY_MAX = 244
 
 /** 试单编号：`tr-` 加 12 位十六进制（add-role-claims D13）。 */
 export const TRIAL_RUN_ID_RE = /^tr-[0-9a-f]{12}$/
@@ -168,13 +168,13 @@ export const deliveryContract = z
   .strictObject({
     kind: z.literal('delivery').meta({ description: '任务种类：交付任务' }),
     ...deliveryContractShape,
-    // 落账的键可以带角色外层前缀 `role:<标识>:`，存储最多 230；请求原键仍为 1–200（D9）。
+    // 落账的键可以带角色和建单入口的前缀（`hub/src/ledger/task-rules.ts`），存储最多 244；请求原键仍为 1–200（D9）。
     idempotency_key: z
       .string()
       .min(1)
       .max(STORED_IDEMPOTENCY_KEY_MAX)
       .optional()
-      .meta({ description: '幂等键：角色写入的键带 role:<标识>: 前缀' }),
+      .meta({ description: '幂等键：落账时按建任务的人和入口带 role: 开头的前缀' }),
     assignee: principalId
       .optional()
       .meta({ description: '指给的角色标识；指给它后其他角色不能领，你本人仍能领' }),

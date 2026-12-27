@@ -29,6 +29,7 @@ import {
   loadWorkspaces,
   ok,
   type PlatformSignOffStatus,
+  PROTOCOL_ERRORS,
   type Principal,
   packExperience,
   parseRoleActor,
@@ -45,6 +46,7 @@ import {
   redactSecrets,
   replyTaskRequest,
   retryTaskRequest,
+  roleActor,
   roleContractOf,
   roleListTasksQuery,
   rolePast,
@@ -64,9 +66,12 @@ import {
   type Workspace,
   workspaceRefsSync,
 } from '@raindown/core'
+import type { DeliveryHooks } from '../delivery/hooks.ts'
+import { rulesOf, runPageOnly } from '../delivery/run-page.ts'
 import {
   actorPolicy,
   assigneeFailure,
+  awaitPickupFallback,
   awaitPickupOf,
   deliveryDetail,
   permitRoleOf,
@@ -145,6 +150,8 @@ export interface TaskServiceOptions {
   catalogue?: CatalogueReader
   /** 这几条知识里角色此刻看得到哪些：历史一节按它给结果单的 `knowledge`（add-knowledge-evolution D1），不提供时不带。 */
   readableEntries?: (principal: Principal, ids: readonly string[]) => Promise<Set<string>>
+  /** 对话和工作流的接入点（add-task-sharing-rules D8），与交付服务同一份：重试时问能不能再指给原来那位，重读说明时加一段。 */
+  hooks?: DeliveryHooks
   /** 生成回复 id，默认 `generateReplyId`。 */
   newReplyId?: () => string
   /** 换手或到期后旧领取被拒的计数（与交付服务共用一份），只在本人读的详情里出现。 */
@@ -206,7 +213,13 @@ export interface TaskService {
    * `contract` 是目标、上下文与约定副本。调用方先按编号判可见，看不到与不存在走同一个出口。
    */
   /** 调用方已判定这张任务看得到（D6）；这里先校验查询参数，再读一次完整任务。 */
-  roleShowTask(principal: Principal, id: string, query: unknown): Promise<Result<RoleTaskShowData>>
+  /** `onExtra`：说明里真的加了只给某次领取看的一段时调用，路由返回前据此再核一次。 */
+  roleShowTask(
+    principal: Principal,
+    id: string,
+    query: unknown,
+    onExtra?: (claimId: string) => void,
+  ): Promise<Result<RoleTaskShowData>>
   getTask(id: string): Result<ShowTaskData>
   getTask(id: string, query: ShowTaskQuery, opts?: GetTaskOptions): Result<TaskShowResponse>
   cancelTask(id: string, opts: CancelTaskOptions): Result<CancelTaskData>
@@ -268,7 +281,13 @@ export async function roleBriefOf(
   >,
   principal: Principal,
   task: TaskView,
-  read: { samples?: SampleAccess | undefined; catalogue?: CatalogueReader | undefined } = {},
+  read: {
+    samples?: SampleAccess | undefined
+    catalogue?: CatalogueReader | undefined
+    briefExtra?: DeliveryHooks['briefExtra'] | undefined
+    /** 真的加了一段时告诉调用方是给哪次领取的：之后又等待过的，返回前核它还是不是这一次。 */
+    onExtra?: ((claimId: string) => void) | undefined
+  } = {},
 ): Promise<Result<TaskBrief>> {
   const all = ledger.taskEvents(task.id)
   const { events, facts } = roleEventsOf(principal, all)
@@ -277,9 +296,21 @@ export async function roleBriefOf(
     : stageFromEvents(task, all, stageEvidence(ledger, task))
   const observation = await observationBriefInput(ledger, task.id, principal, read.samples)
   const catalogue = hasBriefKnowledge(task) ? await read.catalogue?.(principal, task.workspace) : []
+  // 另加的一段只给手上领着它的人。
+  const { claim } = task
+  const { briefExtra } = read
   return layoutTaskBrief({ ...task, stage }, events, principal, {
     facts,
     ...(observation === undefined ? {} : { observation }),
+    ...(briefExtra === undefined || claim?.claimant !== roleActor(principal.id)
+      ? {}
+      : {
+          extra: (room: number) => {
+            const extra = briefExtra(task, claim, room)
+            if (extra !== null) read.onExtra?.(claim.claim_id)
+            return extra
+          },
+        }),
     knowledge: { ...briefKnowledgeOf(ledger, principal, task, all), catalogue: catalogue ?? [] },
   })
 }
@@ -482,6 +513,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         `任务状态 ${t.status}${t.blocked ? `(${t.blocked.reason})` : ''} 不允许重试；只有失败的任务可以重试`,
         { from: t.status, type: 'task.requeued' },
       )
+    const elsewhere = runPageOnly(task)
+    if (elsewhere) return elsewhere
     if (task.status !== 'failed') return notFailed(task)
     // 叫醒计划（add-bot-access D8"先读后写"）：读文件前记下这次失败的事件序号，本人重试时异步读原合同
     // 指派的角色文件，读完在同一个写事务里重取任务、核对仍是同一次失败再写入。读文件期间被别人重试、
@@ -491,7 +524,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     const failureSeq = () =>
       ledger.taskEvents(task.id).findLast((e) => e.type === 'task.failed')?.seq
     const seenFailure = failureSeq()
-    const loaded =
+    const early =
       caller.kind === 'user' && assignee !== null && o.principals
         ? await o.principals(assignee)
         : null
@@ -499,6 +532,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const current = snap.task
       if (!current) return notFound(task.id)
       if (current.status !== 'failed') return notFailed(current)
+      // 读完到这里文件还可能变：写之前再同步读一次（add-task-sharing-rules D8）。
+      const role = !early?.ok ? null : o.principalNow ? o.principalNow(early.data.id) : early.data
       if (failureSeq() !== seenFailure) {
         return fail(
           'failure',
@@ -537,10 +572,14 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       }
       // 重试的原指派也按领取规则检查（add-observations-and-triage D11）：原指派的角色领不了这张任务时
       // 当场拒绝，说明怎么改派。角色已不在或不能进项目时照旧重试（不改指派，任务页提示改派）。
-      if (loaded?.ok) {
-        const code = checkAssignee(permitRoleOf(loaded.data), permitTaskFrom(ledger, current))
+      if (role !== null) {
+        const code = checkAssignee(permitRoleOf(role), permitTaskFrom(ledger, current))
         if (code !== null && code !== 'role_not_authorized') {
-          return assigneeFailure(code, loaded.data.id)
+          return assigneeFailure(code, role.id)
+        }
+        const refusal = o.hooks?.refuse(current, role, 'assign') ?? null
+        if (refusal !== null) {
+          return fail(PROTOCOL_ERRORS[refusal.code].kind, refusal.code, refusal.message)
         }
       }
       const wakePlan = planWake(
@@ -550,7 +589,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           assignee,
           trial_part: task.contract.trial?.part ?? null,
         },
-        loaded?.ok ? loaded.data : null,
+        role,
       )
       tx.append(
         [
@@ -661,7 +700,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       })
     },
 
-    async roleShowTask(principal, id, query) {
+    async roleShowTask(principal, id, query, onExtra) {
       const raw = (query ?? {}) as Record<string, unknown>
       const parsed = showTaskQuery.safeParse(raw)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, raw)
@@ -711,7 +750,11 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
           facts: past.facts,
         })
       }
-      return roleBriefOf(ledger, principal, task, o)
+      return roleBriefOf(ledger, principal, task, {
+        ...o,
+        briefExtra: o.hooks?.briefExtra,
+        onExtra,
+      })
     },
 
     getTask,
@@ -727,6 +770,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       // D7：只认本人；任何未结束的状态都直接取消。
       // 待验收的结果单随之作废、有效领取结束（投影），卡住条目由收件箱按 task.cancelled 关闭。
       if (!who.ok) return who
+      const elsewhere = runPageOnly(task)
+      if (elsewhere) return elsewhere
       if (isTerminal(task)) {
         return fail(
           'failure',
@@ -803,6 +848,13 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       const holder =
         task.contract.trial === undefined ? parseRoleActor(task.claim?.claimant ?? '') : null
       const role = holder === null ? null : (o.principalNow?.(holder) ?? null)
+      // 回答后要重新领的（工作流），读不出时长也要写下等它来领，用缺省时长；别的照旧当场恢复计时。
+      const waits =
+        role !== null
+          ? awaitPickupOf(role)
+          : holder !== null && !rulesOf(task).old_claim_continues
+            ? awaitPickupFallback(holder)
+            : null
       // D7：同一批写回复与解除卡住，任务直接回到进行中，领取不变，不重新排队。
       const written = ledger.appendMany(
         [
@@ -816,7 +868,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
             type: 'task.unblocked',
             payload: {
               reply_id: replyId,
-              ...(role === null ? {} : { await_pickup: awaitPickupOf(role) }),
+              ...(waits === null ? {} : { await_pickup: waits }),
             },
           },
         ],
