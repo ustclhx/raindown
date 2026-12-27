@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { reach } from '../src/flows/check.ts'
 import {
   type FlowDecision,
   type FlowDefinition,
@@ -158,7 +159,7 @@ const fill = (def: FlowDefinition, who: Record<string, string[]>): FlowDefinitio
 })
 
 /** 随便拼很少拼得出来的几种，人是随机的。 */
-const SHAPES: ((who: string[]) => Pick<FlowDefinition, 'places' | 'steps'>)[] = [
+const SHAPES: ((who: string[], r: Rng) => Pick<FlowDefinition, 'places' | 'steps'>)[] = [
   // 一支可能跳过，汇合的那一步要求和它不是同一个人、同一个模型。
   ([a, b, c, spare]) => ({
     places: placesOf({ sort: [a], long: [b], end: [c] }, { end: [spare] }),
@@ -193,6 +194,36 @@ const SHAPES: ((who: string[]) => Pick<FlowDefinition, 'places' | 'steps'>)[] = 
       },
     ],
   }),
+  // 几支并行再汇合：有的按结果跳过，有的能退回同一步。
+  ([a, b, c, d, e, f], r) => {
+    const branch = (id: string): FlowStep => {
+      const judge = chance(r, 0.7)
+      return {
+        ...{ id, by: id, goal: `走 ${id}`, after: ['first'] },
+        gives: { ...gives, ...(judge ? { verdict: ['ok', 'fix'] } : {}) },
+        ...(judge ? { back: { when: { verdict: 'fix' }, max: 1 } } : {}),
+        ...(chance(r, 0.5) ? { when: { 'first.kind': pick(r, ['x', 'y']) } } : {}),
+      }
+    }
+    const spare = [
+      { left: [e], right: [f] },
+      { left: [e], right: [e, f] },
+      { left: [e] },
+      { right: [f] },
+    ]
+    return {
+      places: placesOf({ first: [a], left: [b], right: [c], end: [d] }, pick(r, spare)),
+      steps: [
+        { id: 'first', by: 'first', goal: '分路', gives: { ...gives, kind: ['x', 'y'] } },
+        ...some(r, [branch('left'), branch('right')], 2),
+        {
+          ...{ id: 'end', by: 'end', goal: '汇合', gives, after: ['left', 'right'] },
+          ...(chance(r, 0.4) ? { not_by: [pick(r, ['left', 'right'])] } : {}),
+          ...(chance(r, 0.4) ? { other_model: [pick(r, ['left', 'right'])] } : {}),
+        },
+      ],
+    }
+  },
   // 独立的几份共用候补。
   ([a, b, c, spare]) => ({
     places: placesOf({ draft: [a, b], end: [c] }, { draft: [spare] }),
@@ -202,6 +233,7 @@ const SHAPES: ((who: string[]) => Pick<FlowDefinition, 'places' | 'steps'>)[] = 
     ],
   }),
 ]
+const FORK = SHAPES[2] as (typeof SHAPES)[number]
 const gives = { text: 'doc' } as const
 const placesOf = (
   who: Record<string, (string | undefined)[]>,
@@ -215,27 +247,31 @@ const placesOf = (
   )
 const shaped = (r: Rng): FlowDefinition => ({
   ...{ id: 'random', name: '随机', use_when: '测试', limits: { hours: 24, parallel: 2 } },
-  ...pick(r, SHAPES)(some(r, PLAIN, 4).map((x) => x.id)),
+  // 几支并行的写法最多，多跑一些。
+  ...(chance(r, 0.8) ? FORK : pick(r, SHAPES))(
+    some(r, PLAIN, 6).map((x) => x.id),
+    r,
+  ),
 })
 
-/** 两个模板占三成，上面三种占两成，其余随机拼到过得了核对为止。 */
+/** 两个模板占两成半，上面几种占三成半，其余随机拼到过得了核对为止。 */
 export function definitionOf(r: Rng, algo: Algo): FlowDefinition {
   const [drafts, check] = flowTemplates().map((t) => t.definition) as [
     FlowDefinition,
     FlowDefinition,
   ]
-  const kind = r() % 10
-  if (kind < 2) {
+  const kind = r() % 20
+  if (kind < 3) {
     const places = { writer: ['bot-0', 'bot-1', 'bot-2'], lead: ['bot-3'], reviewer: ['bot-1'] }
     const def = fill(drafts, places)
     return { ...def, places: { ...def.places, reviewer: { who: ['bot-1'], backup: ['bot-7'] } } }
   }
-  if (kind < 3)
+  if (kind < 5)
     return {
       ...check,
       places: { maker: { who: ['bot-0'], backup: ['bot-2'] }, checker: { who: ['bot-1'] } },
     }
-  if (kind < 5) return shaped(r)
+  if (kind < 12) return shaped(r)
   for (;;) {
     const def = guess(r)
     if (algo.checkFlow(def, { workspace: WS, roles: POOL }).length === 0) return def
@@ -289,7 +325,26 @@ function refusedClean(w: World, what: string, act: () => string | null): void {
     throw new Broken('和账本说的不一样', `${what}写进去了`)
 }
 
-const ACTS: [weight: number, act: Act][] = [
+const placeWho = (w: World, id: string): readonly string[] => {
+  const s = w.def.steps.find((x) => x.id === id)
+  return s && !isOwnerStep(s) ? (w.def.places[s.by]?.who ?? []) : []
+}
+/** 从某一步起，做的人都改成能读外部内容，其余的（含候补）都不能：几支并行时旁边那一支照旧不能。 */
+function outsideFrom(w: World, from: string): void {
+  const ids = [
+    from,
+    ...reach(from, (id) => w.def.steps.flatMap((s) => (s.after?.includes(id) ? [s.id] : []))),
+  ]
+  const who = new Set(ids.flatMap((id) => placeWho(w, id)))
+  w.roles = w.roles.map((r) =>
+    r.id.startsWith('bot-') ? { ...r, reads_external: who.has(r.id) } : r,
+  )
+  w.log.push(`从 ${from} 起的人都改成能读外部内容：${[...who].join('、')}`)
+  w.settle()
+}
+
+/** 第三个数是几支并行的定义里用的分量：少些闲事，多些一起没成、改能不能读和换人。不写就不做。 */
+const ACTS: [weight: number, act: Act, fork?: number][] = [
   [
     30,
     (w, n) => {
@@ -302,6 +357,7 @@ const ACTS: [weight: number, act: Act][] = [
         throw new Broken('超过同时在做的上限', `已经有 ${working} 份在做，又领走了一份`)
       if (w.noted.length > 0) throw new Broken('停着还放行', '停下时新领到了')
     },
+    30,
   ],
   [
     30,
@@ -317,10 +373,12 @@ const ACTS: [weight: number, act: Act][] = [
             : [],
         ),
       )
-      // 多数时候说要改，退回用完才常走得到。
-      if (step.back && n % 4 !== 0) Object.assign(choices, step.back.when)
+      // 多数时候说要改，退回用完才常走得到；旁边还有别的一支时各一半，不然老在头上打转。
+      const beside = w.def.steps.filter((s) => s.after?.includes(step.after?.[0] ?? '')).length > 1
+      if (step.back && n % (beside ? 2 : 4) !== 0) Object.assign(choices, step.back.when)
       w.submit(t.step, t.seat, { choices, external: outside === true })
     },
+    30,
   ],
   [
     4,
@@ -366,11 +424,32 @@ const ACTS: [weight: number, act: Act][] = [
       if (t) w.expire(t.step, t.seat)
     },
   ],
-  [5, click('swap')],
+  [5, click('swap'), 5],
+  [
+    12,
+    (w, n) => {
+      // 停着时去解开，不然一停下后面的多半走不到；换人就真的找一个能换的。
+      const [pause] = w.state().pauses
+      if (pause?.reason === 'deadline') w.decide({ op: 'more_time', hours: 24 })
+      const lost = seatsNow(w).filter((s) => s.state === 'failed')
+      // 在手的那位中途变得做不了，也要换掉。
+      const stuck = seatsNow(w).filter((s) => {
+        const mine = w.roleOf(s.who)
+        const ask = { step: s.step, seat: s.seat, act: 'continue' } as const
+        if (!LIVE.includes(w.latest(s.step, s.seat)?.status ?? 'done')) return false
+        return !mine || w.algo.seatUnfit(w.run(), w.now, { ...ask, role: mine }) !== null
+      })
+      const from = lost.length > 0 ? lost : stuck
+      const one = pause?.reason === 'person_unfit' ? pause : from[n % from.length]
+      const to = one && w.someone(one.step, one.seat, n >>> 4)
+      if (one && to) w.decide({ op: 'swap', step: one.step, seat: one.seat, to })
+    },
+    12,
+  ],
   [2, click('drop')],
-  [2, click('rework')],
-  [3, click('seen')],
-  [4, click('once_more', 'use_as_is')],
+  [2, click('rework'), 2],
+  [8, click('seen'), 3],
+  [4, click('once_more', 'use_as_is'), 4],
   [2, (w, n) => w.later((n % 40) * 60_000)],
   [1, (w) => w.later(24 * HOUR)],
   [
@@ -439,6 +518,49 @@ const ACTS: [weight: number, act: Act][] = [
     },
   ],
   [
+    4,
+    (w, n) => {
+      // 一起改几个人能不能读外部内容。
+      if (n % 2 === 0) return outsideFrom(w, pick(() => n >>> 1, w.def.steps).id)
+      const mine = [
+        ...new Set(Object.values(w.def.places).flatMap((p) => [...p.who, ...(p.backup ?? [])])),
+      ]
+      const flip = mine.filter((_, i) => ((n >>> i) & 1) === 1)
+      w.roles = w.roles.map((r) =>
+        flip.includes(r.id) ? { ...r, reads_external: !r.reads_external } : r,
+      )
+      w.log.push(`${flip.join('、')} 能不能读外部内容反过来`)
+      w.settle()
+    },
+    8,
+  ],
+  [
+    10,
+    (w, n) => {
+      // 同时在手的几份一个接一个报失败；中间可能有人改了能不能读外部内容、被移出项目。
+      const held = [...w.tasks.values()].filter((t) => ['queued', 'working'].includes(t.status))
+      const beside = w.state().steps.some((s) => s.state === 'skipped')
+      if (new Set(held.map((t) => t.step)).size < 2 && !beside && n % 4 > 0) return
+      for (const t of held) if (t.status === 'queued') w.claim(t.step, t.seat)
+      const busy = held.filter((t) => t.status === 'working')
+      const how = (n >>> 2) % 5
+      const at = held[(n >>> 5) % held.length]
+      if (at && how < 3) {
+        // 从在手的那几步，或者和它们并排、可能已经跳过的那一支起。
+        const near = w.def.steps.filter((s) => s.after?.[0] === w.workStep(at.step).after?.[0])
+        outsideFrom(w, (near[(n >>> 8) % near.length] as FlowStep).id)
+      } else if (at) {
+        const over = how === 3 ? { reads_external: true } : { workspaces: [] }
+        const one = placeWho(w, at.step)[0]
+        w.roles = w.roles.map((r) => (r.id === one ? { ...r, ...over } : r))
+        w.log.push(`角色 ${one} 变成 ${JSON.stringify(over)}`)
+        w.settle()
+      }
+      for (const t of busy) if (t.status === 'working') w.fail(t.step, t.seat)
+    },
+    14,
+  ],
+  [
     2,
     (w, n) => {
       // 删掉的又接回来。
@@ -485,16 +607,58 @@ const ACTS: [weight: number, act: Act][] = [
   ],
 ]
 const WHEEL = ACTS.flatMap(([weight, act]) => Array.from({ length: weight }, () => act))
+const FORK_WHEEL = ACTS.flatMap(([, act, n = 0]) => Array.from({ length: n }, () => act))
 
 // ---------- 跑一组 ----------
 
 const ACTS_PER_RUN = 70
 
+/** 容易漏的几种情形，一组里碰到过就记一次；数是四百组里至少要有几组碰到，少了就是随机没在试它。 */
+const SEEN = {
+  两步并行: 50,
+  按结果跳过一支: 60,
+  两支都退回过同一步: 4,
+  中途改能不能读外部内容: 200,
+  中途移出角色: 50,
+  几份先后没成: 50,
+  有一支跳过时换了没成的人: 15,
+  并行的几步各换了人: 8,
+} as const
+type Seen = keyof typeof SEEN
+
+/** 从账本和运行的样子里认，不看是哪个动作带来的。 */
+function notice(w: World, seen: Set<Seen>, from: number, roles: readonly FlowRole[]): void {
+  const { steps } = w.state()
+  const live = [...w.tasks.values()].filter((t) => LIVE.includes(t.status))
+  if (new Set(live.map((t) => t.step)).size > 1) seen.add('两步并行')
+  const skipped = steps.some(
+    (s) => s.state === 'skipped' && w.def.steps.find((x) => x.id === s.id)?.when,
+  )
+  if (skipped) seen.add('按结果跳过一支')
+  const back = steps.filter((s) => s.backs > 0).map((s) => w.def.steps.find((x) => x.id === s.id))
+  if (new Set(back.map((s) => s?.after?.[0])).size < back.length) seen.add('两支都退回过同一步')
+  const inRun = (id: string) =>
+    Object.values(w.def.places).some((p) => p.who.includes(id) || p.backup?.includes(id))
+  for (const old of roles.filter((r) => inRun(r.id))) {
+    const now = w.roleOf(old.id)
+    if (now && now.reads_external !== old.reads_external) seen.add('中途改能不能读外部内容')
+    if (old.workspaces.length > 0 && now?.workspaces.length === 0) seen.add('中途移出角色')
+  }
+  const facts = w.facts.slice(from)
+  const stepsOf = (kind: 'failed' | 'backup') =>
+    facts.flatMap((f) => (f.kind === kind ? [w.tasks.get(f.task_id)?.step] : []))
+  if (stepsOf('failed').length > 1) seen.add('几份先后没成')
+  if (new Set(stepsOf('backup')).size > 1) seen.add('并行的几步各换了人')
+  const swapped = facts.some((f) => f.kind === 'decided' && f.decision.op === 'swap')
+  if (skipped && swapped && stepsOf('backup').length > 0) seen.add('有一支跳过时换了没成的人')
+}
+
 /** 照这串数走一遍；查不过就抛 `Broken`，带着走到那时的事件。 */
-function play(seed: number, algo: Algo, numbers: readonly number[]): World {
+function play(seed: number, algo: Algo, numbers: readonly number[], seen = new Set<Seen>()): World {
   const r = rngOf(seed)
   const def = definitionOf(r, algo)
   const w = new World(def, [...POOL], algo)
+  const wheel = def.places.left ? FORK_WHEEL : WHEEL
   const old: Old = { claims: [], pages: [] }
   const guard = (act: () => void) => {
     try {
@@ -512,18 +676,15 @@ function play(seed: number, algo: Algo, numbers: readonly number[]): World {
     if (w.ended !== null) break
     const run = JSON.stringify({ run: w.run(), now: w.now })
     const before = { json: run, state: JSON.stringify(w.state()) }
+    const roles = w.roles
+    const from = w.facts.length
     guard(() => {
-      const noted = w.noted.length
-      const from = w.facts.length
-      ;(WHEEL[n % WHEEL.length] as Act)(w, n >>> 8, old)
-      // 停着的这一批里不许有新开始的。
-      if (noted > 0 && w.noted.length > 0)
-        if (w.facts.slice(from).some((f) => f.kind === 'created' || f.kind === 'reworked'))
-          throw new Broken('停着还放行', '还有停因，又开始了新的')
+      ;(wheel[n % wheel.length] as Act)(w, n >>> 8, old)
       checkWorld(w, before)
       // 大约每十步抽一处，从这里起都配合。
       if (i % 11 === n % 11) finishTogether(w, n)
     })
+    notice(w, seen, from, roles)
     for (const task of w.tasks.values())
       if (LIVE.includes(task.status) && task.claim) old.claims.push({ task, claim: task.claim.id })
     const decision = clickable(w, n, 'seen', 'drop', 'rework')
@@ -545,10 +706,15 @@ export interface Failure {
 }
 
 /** 跑一个种子；不过就把动作删到最短，返回种子和事件序列。 */
-export function tryBroken(seed: number, algo: Algo = REAL, shrink = true): Failure | null {
+export function tryBroken(
+  seed: number,
+  algo: Algo = REAL,
+  shrink = true,
+  seen?: Set<Seen>,
+): Failure | null {
   const fails = (numbers: readonly number[]): (Broken & { log?: string[] }) | null => {
     try {
-      play(seed, algo, numbers)
+      play(seed, algo, numbers, seen)
       return null
     } catch (e) {
       if (e instanceof Broken) return e
@@ -586,10 +752,20 @@ export function randomRuns(file: number): void {
     test(
       `${PER_FILE} 组：每一步都站得住，从哪里起都走得完`,
       () => {
+        const count = new Map<string, number>()
         for (let i = 0; i < PER_FILE; i++) {
-          const failure = tryBroken(file * 100_000 + i)
+          const seen = new Set<Seen>()
+          const failure = tryBroken(file * 100_000 + i, REAL, true, seen)
           if (failure) throw new Error(failure.text)
+          for (const x of seen) count.set(x, (count.get(x) ?? 0) + 1)
         }
+        // 本机一小份时按比例算，少见的几种不要求。
+        const few = Object.entries(SEEN).filter(
+          ([what, least]) => (count.get(what) ?? 0) < Math.floor((least * PER_FILE) / 400),
+        )
+        expect(
+          few.map(([what, least]) => `${what} 只有 ${count.get(what) ?? 0} 组，要 ${least}`),
+        ).toEqual([])
       },
       { timeout: 120_000 },
     )

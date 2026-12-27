@@ -74,7 +74,7 @@ const BREAKS: Break[] = [
     to: "if (seat.state === 'failed') return '不能换'\n  const stuck = s.pauses.some(",
   },
   {
-    rule: '停因没有能解除它的动作',
+    rule: '点了没有生效',
     what: '点了再改一次，什么也没发生',
     from: "if (decision.op === 'once_more' && exhausted(step)) sendBack(step)",
     to: '',
@@ -86,7 +86,7 @@ const BREAKS: Break[] = [
     to: '      ;\n    else if',
   },
   {
-    rule: '都配合也走不完',
+    rule: '点了没有生效',
     what: '看过了却不往下走',
     from: "if (decision.op === 'seen') step.seen = true",
     to: '',
@@ -173,7 +173,7 @@ const BREAKS: Break[] = [
   {
     rule: '没登记模型就收了稿',
     what: '没登记模型的照收',
-    from: "if (!role.model) return act === 'ask' ? null : own('还没填用的是什么模型')",
+    from: "if (!role.model) return act === 'ask' ? null : { ...own('还没填用的是什么模型'), register: true }",
     to: 'if (!role.model) return null',
   },
   {
@@ -191,7 +191,7 @@ const BREAKS: Break[] = [
   {
     rule: '都配合也走不完',
     what: '跳过的步骤也拿来核模型',
-    from: 'x.work !== null && !s.skipped.has(x))',
+    from: 'x.work !== null && !s.out.has(x))',
     to: 'x.work !== null)',
   },
   {
@@ -212,9 +212,31 @@ const BREAKS: Break[] = [
     from: "if (decision.op === 'swap' && seat.state === 'waiting') assign(seat, decision.to)",
     to: "if (decision.op === 'swap' && seat.state === 'waiting') {\n    for (const x of step.seats) if (x.state === 'waiting') x.who = x.tried[0] as string\n    assign(seat, decision.to)\n  }",
   },
+  {
+    rule: '点了没有生效',
+    what: '边走边算哪些跳过：页面核对时知道，真正选人时还不知道',
+    from: '!s.out.has(x))',
+    to: '!s.skipped.has(x))',
+  },
+  {
+    rule: '写下后还有事可做',
+    what: '只选一轮：后选上的让前面的又选得上，没有回头看',
+    from: 'for (let size = -1; size !== backup.size; ) {\n    size = backup.size\n',
+    to: '{\n',
+  },
+  {
+    rule: '让他补填也没用',
+    what: '没登记模型的一律说请补填，不管是不是因为这个被拒',
+    from: "if (act === 'continue' && why.register)",
+    to: "if (act === 'continue' && !role.model)",
+  },
 ]
 /** 有几条要改两处才算弄坏。 */
 const ALSO: Record<string, [from: string, to: string]> = {
+  '边走边算哪些跳过：页面核对时知道，真正选人时还不知道': [
+    "if (seat.state !== 'failed') return unfit(s, step, seat, role, 'take')",
+    "if (seat) return unfit(s, step, seat, role, 'take')",
+  ],
   '记在算法自己身上，不从事实里算': ['deadline: w.deadline,', 'deadline: w.deadline + calls++,'],
   '已经带了外部内容，还因为后面的人不能读而拦': [
     'if (after && !before && role.reads_external)',

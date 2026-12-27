@@ -368,6 +368,9 @@ function replay(run: RunFacts): Walk {
 interface Survey {
   walk: Walk
   now: number
+  /** 已经确定不会跑的：只看事实，选人之前就算好。核人只看它，所以页面核对和真正选人看到的一样。 */
+  out: ReadonlySet<Step>
+  /** `out` 里轮到了、判为跳过的：它的上游都有了结论。 */
   skipped: ReadonlySet<Step>
   /** 轮到了：上游都有结论、够数、不跳过。 */
   turn: ReadonlySet<Step>
@@ -387,15 +390,39 @@ const missed = (seat: Seat): boolean => seat.state === 'failed' || seat.state ==
 const needed = (step: Step, ups: readonly Step[]): number =>
   ups.length === 0 ? 0 : (step.work?.at_least ?? ups.reduce((n, up) => n + up.seats.length, 0))
 
-function survey(walk: Walk, now: number): Survey {
-  const skipped = new Set<Step>()
-  const turn = new Set<Step>()
-  const backup = new Map<Seat, string>()
-  const s: Survey = { walk, now, skipped, turn, backup, pauses: [], done: false }
-  /** 这一步没成的由谁顶上。一个一个选，选过的算进后面的判断：同一个人不会顶两份。 */
-  const fillIn = (step: Step) => {
-    for (const seat of step.seats) {
-      if (seat.state !== 'failed' || absent(step, seat)) continue
+/**
+ * 已经确定不会跑的步骤：条件看的那一份已经交了别的值，或者上游全都不会跑。不等它别的上游做完，也不看谁来顶替，
+ * 所以选人的时候它不会变。
+ */
+function surelyOut(w: Walk): ReadonlySet<Step> {
+  const out = new Set<Step>()
+  const missedWhen = (step: Step): boolean => {
+    const on = step.def.when && w.byId.get(stepField(oneOf(step.def.when)[0])[0])
+    if (!on) return false
+    return out.has(on) || (on.seats[0]?.submission != null && !exhausted(on) && !holds(w, step))
+  }
+  for (const step of w.steps)
+    if (step.ups.length > 0 && (step.ups.every((up) => out.has(up)) || missedWhen(step)))
+      out.add(step)
+  return out
+}
+
+/**
+ * 没成的由谁顶上。一个一个选，选过的算进后面的判断：同一个人不会顶两份。后选上的可能让前面选不上的又选得上，
+ * 所以一轮一轮看到没有新选上的为止，写下以后再算才没有剩的。使用者选好的先算，别的候补让着他。
+ */
+function fillIn(s: Survey, backup: Map<Seat, string>): void {
+  const lost = s.walk.steps
+    .flatMap((step) => step.seats.map((seat) => ({ step, seat })))
+    .filter(({ step, seat }) => seat.state === 'failed' && !absent(step, seat))
+  const inOrder = [
+    ...lost.filter(({ seat }) => seat.chosen !== null),
+    ...lost.filter(({ seat }) => seat.chosen === null),
+  ]
+  for (let size = -1; size !== backup.size; ) {
+    size = backup.size
+    for (const { step, seat } of inOrder) {
+      if (backup.has(seat)) continue
       const next = seat.chosen
         ? [seat.chosen]
         : (step.place?.backup ?? []).filter((id) => !seat.tried.includes(id))
@@ -403,6 +430,15 @@ function survey(walk: Walk, now: number): Survey {
       if (to !== undefined) backup.set(seat, to)
     }
   }
+}
+
+function survey(walk: Walk, now: number): Survey {
+  const out = surelyOut(walk)
+  const skipped = new Set<Step>()
+  const turn = new Set<Step>()
+  const backup = new Map<Seat, string>()
+  const s: Survey = { walk, now, out, skipped, turn, backup, pauses: [], done: false }
+  if (walk.ended === null) fillIn(s, backup)
   const lost = (seat: Seat) => missed(seat) && !backup.has(seat)
   const settled = (step: Step) =>
     skipped.has(step) ||
@@ -410,16 +446,14 @@ function survey(walk: Walk, now: number): Survey {
       ? step.seen
       : !exhausted(step) && step.seats.every((x) => x.state === 'submitted' || lost(x)))
   const pauses: FlowPause[] = []
-  // 上游在前：选人时要知道前面哪些跳过了。
   for (const step of walk.steps) {
-    if (walk.ended === null) fillIn(step)
     const ups = step.ups.filter((up) => !skipped.has(up))
     const reachable = ups.flatMap((up) => up.seats).filter((x) => !lost(x)).length
     // 够不够先于跳过：不然看它结论的下一步会被当成条件不满足跳过去，没成的那一份就没人能救了。
     if (!step.begun && !step.seen && reachable < needed(step, ups))
       pauses.push({ reason: 'not_enough', step: step.id })
     else if (step.ups.every(settled)) {
-      if (step.ups.length > 0 && (ups.length === 0 || !holds(walk, step))) skipped.add(step)
+      if (out.has(step)) skipped.add(step)
       else turn.add(step)
     }
     if (exhausted(step)) pauses.push({ reason: 'back_exhausted', step: step.id })
@@ -498,12 +532,14 @@ interface Unfit {
   why: string
   /** 只关他自己的，才能对 bot 说；和别的步骤、别的稿子有关的没有这一项。 */
   own?: string
+  /** 只缺登记模型，补填就行。 */
+  register?: true
 }
 const own = (why: string): Unfit => ({ why, own: why })
 
 /**
  * 做不了的原因；能做是 null。`act` 是 `take` 时是给这个位置选一个新的人：多核一遍和别的位置上现在的人合不合得来，
- * 免得换上以后后面的人又不合适。跳过的步骤没有人做、也没有稿，都不看。
+ * 免得换上以后后面的人又不合适。已经确定不会跑的步骤没有人做、也没有稿，都不看。
  */
 function unfit(s: Survey, step: Step, seat: Seat, role: FlowRole, act: 'take' | Act): Unfit | null {
   const { walk: w } = s
@@ -522,7 +558,7 @@ function unfit(s: Survey, step: Step, seat: Seat, role: FlowRole, act: 'take' | 
   const gone = (x: Seat) => missed(x) && !s.backup.has(x)
   const on = (x: Seat) => whoOf(x) === id || x.chosen === id
   const roleOf = (x: Seat) => roles.find((r) => r.id === whoOf(x))
-  const live = w.steps.filter((x) => x !== step && x.work !== null && !s.skipped.has(x))
+  const live = w.steps.filter((x) => x !== step && x.work !== null && !s.out.has(x))
   if (fresh && !external) {
     // 已经带了外部内容的只要能读；后面的人读不了，轮到时再停下选人。
     const gives = (from: string, to: string) => reach(from, (x) => givesTo(definition, x)).has(to)
@@ -557,7 +593,7 @@ function unfit(s: Survey, step: Step, seat: Seat, role: FlowRole, act: 'take' | 
   const apart = step.place?.different_models === true
   if (!apart && !work.other_model && laterWith('other_model').length === 0) return null
   // 提问和报失败不核：要靠提问请使用者补填。
-  if (!role.model) return act === 'ask' ? null : own('还没填用的是什么模型')
+  if (!role.model) return act === 'ask' ? null : { ...own('还没填用的是什么模型'), register: true }
   // 交了的按当时登记的比，还没交的按现在登记的比。
   const modelOf = (x: Seat) => (x.submission ? x.submission.model?.registered : roleOf(x)?.model)
   const same = (x: Seat) => {
@@ -592,6 +628,17 @@ function canTake(s: Survey, step: Step, seat: Seat, id: string): boolean {
   const role = s.walk.run.roles.find((r) => r.id === id)
   const act = seat.state === 'waiting' && id === seat.who ? 'assign' : 'take'
   return role !== undefined && unfit(s, step, seat, role, act) === null
+}
+
+/**
+ * 使用者想把这一份换给他，不行的原因。没成的那一份点了以后不是直接换，要等推进时选上：所以照点了以后的样子
+ * 真的选一遍，选得上才算能点。`s.walk` 是这次调用自己走出来的，改了不影响别处。
+ */
+function swapUnfit(s: Survey, step: Step, seat: Seat, role: FlowRole): Unfit | null {
+  if (seat.state !== 'failed') return unfit(s, step, seat, role, 'take')
+  seat.chosen = role.id
+  const then = survey(s.walk, s.now)
+  return then.backup.get(seat) === role.id ? null : unfit(then, step, seat, role, 'take')
 }
 
 // ---------- 对外的四个 ----------
@@ -701,7 +748,7 @@ export const nextMoves: NextMoves = (run, now) => {
 /** 对 bot 说的：别的步骤、别的稿子、别人的模型、同时在做的另一份，一样也不提。 */
 function botWords(why: Unfit, role: FlowRole, act: Act): string {
   if (why.own === undefined) return `${role.id} 现在不符合这一份对人选的要求，做不了。请使用者处理`
-  if (act === 'continue' && !role.model)
+  if (act === 'continue' && why.register)
     return `${role.id} 还没有登记用的是什么模型，登记了才能收。请用 question 请使用者补填，填好以后原样再交一次`
   return `${role.id} ${why.own}。请使用者处理`
 }
@@ -714,7 +761,7 @@ export const seatUnfit: SeatUnfit = (run, now, { step: id, seat: n, role, act, r
   if (step === undefined || seat === undefined)
     return { code: 'flow_person_unfit', message: '这次运行里没有这一份' }
   const fresh = act === 'assign' && (role.id !== seat.who || seat.state === 'failed')
-  const why = unfit(s, step, seat, role, fresh ? 'take' : act)
+  const why = fresh ? swapUnfit(s, step, seat, role) : unfit(s, step, seat, role, act)
   if (why !== null)
     return {
       code: 'flow_person_unfit',
@@ -768,7 +815,7 @@ export const decisionProblem: DecisionProblem = (run, now, d) => {
   const role = run.roles.find((r) => r.id === d.to)
   if (role === undefined) return `${name} 不在了，换一个`
   if (role.id === seat.who) return `现在就是 ${name}，换一个别的`
-  const why = unfit(s, step, seat, role, 'take')
+  const why = swapUnfit(s, step, seat, role)
   return why === null ? null : `${name} ${why.why}`
 }
 

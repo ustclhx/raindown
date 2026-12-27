@@ -601,6 +601,70 @@ describe('换人', () => {
     expect(same.seat('draft', 2)).toMatchObject({ who: 'bb', state: 'failed' })
   })
 
+  /** 一步分两支再汇合：`two` 接在 `one` 后面，`three` 能退回 `one`，`end` 等两支。 */
+  const forked = (
+    three: Partial<FlowWorkStep>,
+    end: Partial<FlowWorkStep> = {},
+    spare: Record<string, string[]> = {},
+  ) => {
+    const place = (key: string, who: string) => ({
+      who: [who],
+      ...(spare[key] ? { backup: spare[key] } : {}),
+    })
+    return start(
+      flow(
+        { a: place('a', 'aa'), b: place('b', 'bb'), c: place('c', 'cc'), d: place('d', 'dd') },
+        step('one', 'a', { gives: { kind: ['yes', 'no'] } }),
+        step('two', 'b', { after: ['one'] }),
+        step('three', 'c', {
+          after: ['one'],
+          gives: { verdict: ['ok', 'fix'] },
+          back: { when: { verdict: 'fix' }, max: 1 },
+          ...three,
+        }),
+        step('end', 'd', { after: ['two', 'three'], ...end }),
+      ),
+    )
+  }
+  const readers = (w: World, ...ids: string[]) => {
+    for (const id of ids) update(w, id, { reads_external: true })
+  }
+  test('跳过的那一支不挡换人：说能点的，点了就真的换上', () => {
+    for (const end of [{}, { not_by: ['two'] }]) {
+      const w = forked({ when: { 'one.kind': 'yes' } }, end)
+      readers(w, 'cc', 'dd')
+      write(w, 'one', 1, { kind: 'no' })
+      expect(states(w)).toMatchObject({ three: 'skipped' })
+      if (end.not_by) update(w, 'cc', { workspaces: [] })
+      lose(w, 'two')
+      expect(w.state().pauses).toEqual([{ reason: 'not_enough', step: 'end' }])
+      // 每一个能点的都真的换上；不能读的 ee 也在里面。
+      const can = w.roles.filter((r) => w.clone().decide(swap('two', 1, r.id)) === null)
+      expect(can.map((r) => r.id)).toContain('ee')
+      for (const { id } of can) {
+        const c = w.clone()
+        pass(c.decide(swap('two', 1, id)))
+        expect(c.seat('two')).toMatchObject({ who: id, state: 'open' })
+        expect(reasons(c)).toEqual([])
+      }
+    }
+  })
+  test('两支先后没成：后一支换上的让前一支也能换，同一批就都换好', () => {
+    const w = forked({}, {}, { b: ['ee'], c: ['ff'] })
+    write(w, 'one', 1, { kind: 'no' })
+    pass(w.claim('two'))
+    pass(w.claim('three'))
+    readers(w, 'cc', 'dd')
+    pass(w.fail('two'))
+    // 前面有能读的 cc，ee 接不了。
+    expect(w.seat('two')).toMatchObject({ who: 'bb', state: 'failed' })
+    pass(w.fail('three'))
+    expect(w.seat('three')).toMatchObject({ who: 'ff', state: 'open' })
+    expect(w.seat('two')).toMatchObject({ who: 'ee', state: 'open' })
+    expect(reasons(w)).toEqual([])
+    checkWorld(w)
+  })
+
   test('带外部内容后一路换下去：只要求接手的能读，后面轮到时再停下选，走得完', () => {
     const w = start(
       flow(
@@ -731,6 +795,16 @@ describe('不是同一个', () => {
     update(w, 'dd', { model: 'model-dd' })
     pass(w.submit('merge'))
     expect(w.seat('review').state).toBe('open')
+  })
+
+  test('没登记模型、但不是因为这个被拒：不叫他补填', () => {
+    const w = start(flow({ a: { who: ['aa'] } }, step('only', 'a')))
+    pass(w.claim('only'))
+    update(w, 'aa', { model: undefined, workspaces: [] })
+    const ask = { step: 'only', seat: 1, role: w.roleOf('aa') as FlowRole } as const
+    expect(seatUnfit(w.run(), w.now, { ...ask, act: 'continue' })?.message).toBe(
+      'aa 不能进这个项目。请使用者处理',
+    )
   })
 
   test('跳过的步骤不看：它的人被移走了，汇合处照样开始、也换得了人', () => {

@@ -97,6 +97,8 @@ export const RULES = [
   '没登记模型就收了稿',
   '给 bot 的话带出别处的事',
   '点来点去解不开',
+  '点了没有生效',
+  '让他补填也没用',
 ] as const
 export type Rule = (typeof RULES)[number]
 
@@ -201,6 +203,9 @@ export class World {
       this.noted.push(pause)
       this.write({ kind: 'paused', pause }, `停下 ${JSON.stringify(pause)}`)
     }
+    // 写完这一批还停着的，里面不许有新开始的。
+    if (this.noted.length > 0 && moves.create.length + moves.rework.length > 0)
+      throw new Broken('停着还放行', '还有停因，又开始了新的')
     const round = (step: string, seat: number, n: number) => {
       const last = this.latest(step, seat)?.round ?? 0
       if (n !== last + 1) no(`${step}.${seat} 用过第 ${last} 轮，新的写成第 ${n} 轮`)
@@ -273,6 +278,12 @@ export class World {
     const ask = { step: t.step, seat: t.seat, role: found, act, ...(reported ? { reported } : {}) }
     const unfit = this.algo.seatUnfit(this.run(), this.now, ask)
     if (unfit) checkWords(this, t, found, unfit.message)
+    if (unfit?.message.includes('补填')) {
+      // 照着做得通才能这么说：真的是没登记，而且提问收得下。
+      const asking = this.algo.seatUnfit(this.run(), this.now, { ...ask, act: 'ask' })
+      if (found.model || asking !== null)
+        throw new Broken('让他补填也没用', `${unfit.message}（${asking?.message ?? found.model}）`)
+    }
     return unfit?.code ?? null
   }
 
@@ -391,6 +402,7 @@ export class World {
     if (problem !== null) return problem
     const t = 'seat' in d ? this.latest(d.step, d.seat) : undefined
     const held = d.op === 'swap' && t !== undefined && LIVE.includes(t.status)
+    const was = this.state()
     this.write({ kind: 'decided', decision: d }, `使用者 ${JSON.stringify(d)}`)
     if (held) {
       Object.assign(t, { status: 'queued', claim: null, to: d.to })
@@ -398,6 +410,7 @@ export class World {
       this.write({ kind: 'handed_off', task_id: t.id, to: d.to }, `${t.step}.${t.seat} 换手`)
     }
     this.settle()
+    checkClicked(this, d, was)
     return null
   }
   /** 多一条不转成事实的事件，例如检查结果。 */
@@ -477,6 +490,54 @@ function checkGiven(w: World, t: SimTask): void {
     ...before(s.other_model).flatMap((id) => latest(id).filter((x) => x.status === 'done')),
   ]
   if (rivals.some((x) => modelOf(w, x) === r.model)) throw no(`${r.model} 已经有人用了`)
+}
+
+/** 点了就要真的发生：点的是什么，就核什么，不只看停因少没少。 */
+function checkClicked(w: World, d: FlowDecision, was: RunState): void {
+  const now = w.state()
+  const must = (good: boolean, why: string) => {
+    if (!good) throw new Broken('点了没有生效', `${JSON.stringify(d)}：${why}`)
+  }
+  const stepIn = (s: RunState, id: string) => s.steps.find((x) => x.id === id)
+  const redone = (id: string, seat: number) => {
+    const old = stepIn(was, id)?.seats[seat - 1]
+    const mine = stepIn(now, id)?.seats[seat - 1]
+    must(old?.submission_id != null && mine?.submission_id === null, `${id}.${seat} 没有重做`)
+    must(mine?.state === 'open' || mine?.state === 'waiting', `${id}.${seat} 是 ${mine?.state}`)
+  }
+  const step = 'step' in d ? stepIn(now, d.step) : undefined
+  const seat = 'seat' in d ? step?.seats[d.seat - 1] : undefined
+  switch (d.op) {
+    case 'stop':
+      must(w.ended === 'stopped', '没有停掉')
+      break
+    case 'more_time':
+      must(now.deadline === w.now + d.hours * HOUR, '时限没有变')
+      must(!now.pauses.some((p) => p.reason === 'deadline'), '还停在时限上')
+      break
+    case 'seen':
+      must(step?.state === 'done', '还没算看过')
+      break
+    case 'use_as_is':
+      must(step?.as_is === true && step.state === 'done', '还没往下走')
+      break
+    case 'once_more':
+      redone(w.def.steps.find((s) => s.id === d.step)?.after?.[0] ?? '', 1)
+      break
+    case 'rework':
+      redone(d.step, d.seat)
+      break
+    case 'drop':
+      must(seat?.state === 'absent', `还是 ${seat?.state}`)
+      break
+    case 'swap': {
+      must(seat?.who === d.to, `还是 ${seat?.who}`)
+      const before = stepIn(was, d.step)?.seats[d.seat - 1]?.state
+      const unfit = { reason: 'person_unfit', step: d.step, seat: d.seat } as const
+      if (before === 'waiting') must(!now.pauses.some((p) => samePause(p, unfit)), '他也不合适')
+      else must(seat?.state === 'open' && w.latest(d.step, d.seat)?.to === d.to, '没有交给他')
+    }
+  }
 }
 
 /** 给 bot 的话里不能有别的步骤、别的人、别的模型。 */
