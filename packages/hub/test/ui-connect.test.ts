@@ -126,7 +126,13 @@ describe('接入页（bot-connect "接入页"）', () => {
       '名字：raindown',
       url,
       '不要加到这台电脑上所有程序共用的设置里',
+      '共用设置里的不要动',
       '把批准链接发给我',
+      'script -q /dev/null claude mcp login raindown',
+      `orca bot tools add ${url} --name raindown-bot`,
+      `codex mcp add raindown --url ${url}`,
+      `agy mcp add --type http raindown ${url}`,
+      '重开会话',
       'task_claim',
       '直接告诉我是哪一步',
     ])

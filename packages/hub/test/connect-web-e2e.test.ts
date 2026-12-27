@@ -264,6 +264,29 @@ test('生成一段话、登录、批准、自动试一试、填通知地址、�
   expect(s.roles()).toEqual(before)
 })
 
+test('登录信息被重复使用：角色页写明原因；去掉这一条之后不再列出，角色还在，能重新接入（续期令牌被偷用、断开）', async () => {
+  const s = await setup()
+  const login = await s.client.signIn()
+  expect((await s.client.refresh(login.asked, login.refresh)).status).toBe(200)
+  // 旧的续期令牌又来一次：整份作废。
+  expect((await s.client.refresh(login.asked, login.refresh)).status).toBe(400)
+  const rolePage = `/ui/roles/${login.role}`
+  const before = await s.get(rolePage)
+  expect(before.text).toContain('登录信息被重复使用，已断开，请重新登录')
+  expect(before.text).toContain('去掉这一条')
+  expect(before.text).not.toContain('断开这个连接')
+  const gone = await s.post(`${rolePage}/credentials/${login.credential}/revoke`)
+  const after = await s.get(gone.location)
+  expect(after.text).toContain('已去掉这一条。')
+  expect(after.text).not.toContain('那个 bot 现在不能领任务')
+  expect(after.html).not.toContain(`data-login="${login.credential}"`)
+  expect(after.text).toContain('现在没有连接')
+  expect(s.roles()).toContain(`${login.role}.yaml`)
+  expect((await s.get(`/ui/connect/${login.code}`)).text).toContain('现在没有连上')
+  const again = await s.client.signIn(login.code)
+  expect(again.role).toBe(login.role)
+})
+
 test('核对码：没输对之前哪一页都没有码和申请编号，直接打开、直接批准都不行；输对后批准，bot 自己取到令牌（核对码不能绕过输入、核对后批准）', async () => {
   const s = await setup()
   const code = await s.message()
