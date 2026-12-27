@@ -13,6 +13,7 @@ import {
   type Result,
   type SqlValue,
   samePause,
+  TERMINAL_STATUSES,
 } from '@raindown/core'
 import type { FlowRunRow } from '../flows/types.ts'
 import { definitionOf, findRun, runSeq } from './flow.ts'
@@ -127,11 +128,20 @@ export function createFlowChecks(q: {
         return pauseAt(definitionOf(q, run), pause)
       }
       case 'flow.ended':
-        return null
+        // 取消和结束同一批写，取消在前（D11）：结束以后不能还有人在做。
+        return q.get(
+          `SELECT 1 FROM tasks WHERE flow_run = ? AND status NOT IN (${TERMINAL_STATUSES.map((s) => `'${s}'`).join(', ')})`,
+          run.run_id,
+        ) === undefined
+          ? null
+          : invalid('这次运行还有没结束的任务，要先取消才能结束')
     }
   }
 
-  /** 看的上游都是这次运行里的：那张任务就是那个位置的，那份结果是它交的；缺的位置在定义里。 */
+  /**
+   * 看的上游都是这次运行里的：那张任务就是那个位置的，那份结果是它交的，此刻没被退回、没作废；缺的位置在定义里。
+   * 因别的步骤重做而不算数的，由推进按先后判，这里不管。
+   */
   function upstream(
     run: FlowRunRow,
     def: FlowDefinition,
@@ -143,6 +153,7 @@ export function createFlowChecks(q: {
         `SELECT 1 FROM tasks t JOIN events e ON e.seq = t.created_seq
            JOIN task_submissions s ON s.task_id = t.id
           WHERE t.id = ? AND t.flow_run = ? AND s.submission_id = ?
+            AND s.state NOT IN ('returned', 'void')
             AND json_extract(e.payload_json, '$.basis.step') = ?
             AND json_extract(e.payload_json, '$.basis.seat') = ?`,
         i.task_id,
@@ -151,7 +162,7 @@ export function createFlowChecks(q: {
         i.step,
         i.seat,
       )
-      if (hit === undefined) return invalid('写的上游不是这次运行里的那一份')
+      if (hit === undefined) return invalid('写的上游不是这次运行里的那一份，或者已经退回、作废')
     }
     for (const m of missing) {
       const problem = workProblem(def, m)
@@ -167,19 +178,26 @@ export function createFlowChecks(q: {
         if (basis?.kind !== 'flow') return null
         const found = running(basis.run_id, draft.workspace)
         if (!found.ok) return found
+        // 待领时只有指派的人看得见；全是只读的活（D2）。
+        if (draft.payload.contract.assignee === undefined)
+          return invalid('工作流的任务必须写明指给哪个角色')
+        if (draft.payload.readonly !== true) return invalid('工作流的任务必须是只读的')
         const def = definitionOf(q, found.data)
         return workProblem(def, basis) ?? upstream(found.data, def, basis.inputs, basis.missing)
       }
       case 'task.requeued': {
         const p = draft.payload
-        if (p.reason !== 'flow_rework' && p.reason !== 'flow_backup') return null
         const run_id = flowRunOf(draft.task_id)
-        // 不是工作流的任务，由来源的核对拒绝。
+        // 不是工作流的任务用这两种原因，由来源的核对拒绝。
         if (run_id === null) return null
         const found = running(run_id, draft.workspace)
         if (!found.ok) return found
         return upstream(found.data, definitionOf(q, found.data), p.inputs ?? [], p.missing ?? [])
       }
+      case 'task.handed_off':
+        return draft.payload.mode === 'release' && flowRunOf(draft.task_id) !== null
+          ? invalid('工作流的任务只能转给另一个角色，不能放回待领')
+          : null
       case 'task.submitted': {
         const p = draft.payload
         if (p.model !== undefined && flowRunOf(draft.task_id) === null)

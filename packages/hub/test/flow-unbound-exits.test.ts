@@ -21,6 +21,7 @@ import { createdDraft } from './wake-ledger-fixtures.ts'
  */
 
 const RUN = `r-${'0'.repeat(15)}1`
+const ENDED = `r-${'0'.repeat(15)}2`
 const SECRETS = {
   run: RUN,
   name: '运行的名字甲',
@@ -87,7 +88,12 @@ beforeAll(async () => {
   decide({ op: 'rework', step: 'draft', seat: 1, note: SECRETS.note })
   flow('flow.paused', { reason: 'deadline' })
   flow('flow.pause_cleared', { reason: 'deadline' })
-  flow('flow.ended', { how: 'stopped' })
+  // 提问的那张还要留着，另开一次来结束。
+  putFlow(
+    store,
+    startedDraft(ENDED, WS, { ...flowDef(), name: SECRETS.name }, { ask: SECRETS.ask }),
+  )
+  putFlow(store, flowEvent('flow.ended', ENDED, { how: 'stopped' }, WS))
   const plain = createdDraft('t-plain', { ws: WS, goal: PLAIN } as never)
   const p = plain.payload as { contract: object }
   must(

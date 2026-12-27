@@ -255,6 +255,7 @@ export function createFlowReads(
 ): FlowReads {
   /** 还没写下的那几条：序号接着往后排，返回事实和这几条里最后一条的序号。 */
   const pendingFacts = (
+    run_id: string,
     p: FlowPending,
     external: ReadonlySet<string>,
   ): { facts: FlowFact[]; seq: number } => {
@@ -264,10 +265,12 @@ export function createFlowReads(
     const { task_id, outcome } = p
     const holder = q.get<{ claimant: string; status: string }>(
       `SELECT c.claimant, t.status FROM tasks t JOIN task_claims c ON c.task_id = t.id
-        WHERE t.id = ? AND c.state = 'active'`,
+        WHERE t.id = ? AND t.flow_run = ? AND c.state = 'active'`,
       task_id,
+      run_id,
     )
-    if (holder === undefined) throw new Error('这张任务此刻没有人在做，不会有还没写下的上报')
+    if (holder === undefined)
+      throw new Error('这次运行里没有这张任务，或者此刻没有人在做，不会有还没写下的上报')
     const facts: FlowFact[] = []
     // 没等到回答就交的，同一批先写恢复。
     if (holder.status === 'blocked') facts.push({ kind: 'resumed', seq: seq++, at: p.at, task_id })
@@ -334,7 +337,7 @@ export function createFlowReads(
       )
       const external = new Set<string>()
       const facts = toFacts(events, external)
-      const more = pending === undefined ? null : pendingFacts(pending, external)
+      const more = pending === undefined ? null : pendingFacts(run_id, pending, external)
       const marking =
         pending?.kind === 'report' &&
         (pending.outcome.kind === 'failed'

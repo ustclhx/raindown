@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   BLOCKED_REASONS,
   canSeeTask,
+  type FlowFact,
   type FlowPause,
   ok,
   samePause,
@@ -457,6 +458,28 @@ async function runSeed(seed: number) {
         .map((e) => e.seq),
     )
   }
+  const openOf = (run: FlowRun) =>
+    run.places
+      .flatMap((p) => p.ids)
+      .filter((id) => !['done', 'failed', 'cancelled'].includes(statusOf(id) as string))
+  /** 只看事实推出来的：每张任务此刻是谁、什么状态。 */
+  const nowOf = (facts: readonly FlowFact[]) => {
+    const now = new Map<string, { status: string; who: string }>()
+    const set = (id: string, status: string, who = now.get(id)?.who ?? '') =>
+      now.set(id, { status, who })
+    for (const f of facts) {
+      if (f.kind === 'created' || f.kind === 'reworked' || f.kind === 'backup')
+        set(f.task_id, 'queued', f.to)
+      else if (f.kind === 'claimed') set(f.task_id, 'running', f.role)
+      else if (f.kind === 'handed_off') set(f.task_id, 'running', f.to)
+      else if (f.kind === 'submitted') set(f.task_id, 'done', f.role)
+      else if (f.kind === 'failed') set(f.task_id, 'failed', f.role)
+      else if (f.kind === 'asked' || f.kind === 'expired') set(f.task_id, 'blocked')
+      else if (f.kind === 'answered' || f.kind === 'resumed') set(f.task_id, 'running')
+      else if (f.kind === 'cancelled') set(f.task_id, 'cancelled')
+    }
+    return now
+  }
   /** 运行自己的事件往下走一步，顺带写一条伪造的，和一批里夹一条不合规的。 */
   const runStep = () => {
     const run = currentRun()
@@ -468,6 +491,16 @@ async function runSeed(seed: number) {
     const probe = `t-${seed}-y`
     const place = { run_id: run.id, step: 'a', seat: 1, ids: [], round: 0 }
     const past = runs.find((r) => r.state !== 'running' && r.places[0]?.round === 0)
+    const without = (key: 'assignee' | 'readonly') => {
+      const d = flowTask({ ...place, step: 'zz' }, probe, 1, 'dev')
+      const { [key]: _gone, wake_plan: _plan, ...p } = d.payload as Record<string, unknown>
+      const { assignee: _to, ...unassigned } = p.contract as Record<string, unknown>
+      return {
+        ...d,
+        payload: { ...p, contract: key === 'assignee' ? unassigned : p.contract },
+      } as EventInput
+    }
+    const open = openOf(run)
     const forged: [name: string, event: EventInput | null, actor: string, why: string][] = [
       ['开跑不是使用者写的', startedDraft(runIdOf(900), 'ws/a'), 'hub', '只接受 user'],
       ['停下不是中枢写的', flow('flow.paused', PAUSES[0] as FlowPause), 'user', '只接受 hub'],
@@ -503,6 +536,14 @@ async function runSeed(seed: number) {
         flow('flow.paused', { reason: 'person_unfit', step: 'a', seat: 3 }),
         'hub',
         '这个位置',
+      ],
+      ['任务没有指派', without('assignee'), 'hub', '指给哪个角色'],
+      ['任务不是只读', without('readonly'), 'hub', '必须是只读的'],
+      [
+        '还有没结束的任务',
+        open.length > 0 ? flow('flow.ended', { how: pick(['done', 'stopped']) }) : null,
+        'hub',
+        '还有没结束的任务',
       ],
       ['停因没记过', fresh[0] ? flow('flow.pause_cleared', fresh[0]) : null, 'hub', '没有记过'],
       ['停因记过了', run.pauses[0] ? flow('flow.paused', run.pauses[0]) : null, 'hub', '还没清掉'],
@@ -577,7 +618,14 @@ async function runSeed(seed: number) {
     } else {
       run.state = pick(['done', 'stopped'] as const)
       run.pauses = []
-      write('flow.ended', [flow('flow.ended', { how: run.state })])
+      // 没结束的先取消，同一批写。
+      write(`flow.ended${open.length > 0 ? '(先取消)' : ''}`, [
+        ...open.map(
+          (task_id) =>
+            ({ type: 'task.cancelled', task_id, workspace: 'ws/a', payload: {} }) as EventInput,
+        ),
+        flow('flow.ended', { how: run.state }),
+      ])
     }
     checkRuns()
   }
@@ -589,7 +637,21 @@ async function runSeed(seed: number) {
         .reverse()
         .map((r) => ({ id: r.run_id, state: r.state, pauses: r.pauses, seats: r.seats })),
     ).toEqual(runs.map(({ id, state, pauses }) => ({ id, state, pauses, seats: 4 })))
-    for (const run of runs) expect(store.flowFacts(run.id)?.seq).toBe(latestOf(run))
+    for (const run of runs) {
+      const facts = store.flowFacts(run.id)
+      expect(facts?.seq).toBe(latestOf(run))
+      // 推进只看事实：从事实推出的，要和投影说的是同一回事。
+      const now = nowOf(facts?.facts ?? [])
+      expect(now.size).toBe(run.places.flatMap((p) => p.ids).length)
+      for (const [id, { status, who }] of now) {
+        const task = store.getTask(id)
+        expect([id, status]).toEqual([id, task?.status as string])
+        // 待领看指派，其余看最近领取的那位；取消的没有"此刻是谁"。
+        if (status === 'cancelled') continue
+        const holder = status === 'queued' ? task?.assignee : store.taskClaims(id).at(-1)?.claimant
+        expect([id, who]).toEqual([id, holder?.replace('role:', '') as string])
+      }
+    }
   }
   const flowTask = (at: FlowPlace, id: string, round: number, assignee: string) =>
     sourced(
@@ -604,12 +666,10 @@ async function runSeed(seed: number) {
         inputs: inputsOf(at),
         missing: [],
       },
-      chance(0.6) ? { wake_plan: wakePlan(assignee) } : {},
+      { readonly: true, ...(chance(0.6) ? { wake_plan: wakePlan(assignee) } : {}) },
     )
   /** 一个位置往下走一步（add-task-sharing-rules D6），顺带写几条不合规的。 */
   const flowMove = (at: FlowPlace) => {
-    // 运行结束以后，它的位置不再动。
-    if (runs.find((r) => r.id === at.run_id)?.state !== 'running') return
     const latest = at.ids.at(-1)
     const t = tasks.find((x) => x.id === latest)
     const status = latest === undefined ? null : statusOf(latest)
@@ -623,6 +683,19 @@ async function runSeed(seed: number) {
         inputs: inputsOf(at),
         missing: [],
       })
+    // 运行结束以后，它的位置不再动：做完的不能重做，没成的不能换人、重试。
+    if (runs.find((r) => r.id === at.run_id)?.state !== 'running') {
+      if (latest === undefined || (status !== 'done' && status !== 'failed')) return
+      const [late, by] =
+        status === 'done'
+          ? ([rework(latest, at.round + 1), 'hub'] as const)
+          : pick([
+              [requeue(latest, { reason: 'flow_backup', assignee: 'spare' }), 'hub'],
+              [requeue(latest, { reason: 'manual' }), 'user'],
+            ] as const)
+      expect(refuse('flow.rejected(运行结束了)', late, by)).toContain('已经结束')
+      return
+    }
     // 用过的轮次不管重做还是新建都不能再用；跳一轮也不行；上一张没结束不能新建。
     const probe = `t-${seed}-x${tasks.length}`
     if (at.round > 0) refuse('flow.rejected(轮次用过)', flowTask(at, probe, at.round, 'dev'), 'hub')
@@ -647,6 +720,18 @@ async function runSeed(seed: number) {
       expect(refuse('flow.rejected(上游不是真的)', forged as EventInput, 'hub')).toContain(
         '上游不是',
       )
+      const sent = store.taskSubmissions(latest)
+      const owner = { reason: 'owner_return', submission_id: sent.at(-1)?.submission_id }
+      const back = requeue(latest, { ...owner, return_reason: '重做', assignee: 'dev' })
+      expect(refuse('flow.rejected(本人退回)', back, 'user')).toContain('只能因重做或换人')
+      const gone = sent.find((x) => x.state === 'returned')
+      if (gone !== undefined) {
+        const stale = [{ ...strange, submission_id: gone.submission_id }]
+        const event = { ...bad, payload: { ...(bad.payload as object), inputs: stale } }
+        expect(refuse('flow.rejected(上游退回了)', event as EventInput, 'hub')).toContain(
+          '已经退回',
+        )
+      }
       const assignee = pick(ROLES)
       const event = rework(latest, at.round + 1)
       const plan = chance(0.6) ? { wake_plan: wakePlan(assignee) } : {}
@@ -665,6 +750,9 @@ async function runSeed(seed: number) {
         requeue(latest, { reason: 'flow_backup', assignee: last }),
         'hub',
       )
+      expect(
+        refuse('flow.rejected(普通重试)', requeue(latest, { reason: 'manual' }), 'user'),
+      ).toContain('只能因重做或换人')
       write('task.requeued(flow_backup)', [
         requeue(latest, {
           reason: 'flow_backup',
@@ -1145,7 +1233,8 @@ async function runSeed(seed: number) {
           !!prev?.claimant.startsWith('role:') &&
           (prev.state === 'active' || prev.end_reason === 'expired') &&
           !stopConfirmed.has(prev.claim_id)
-        if (needsStop && prev) stopConfirmed.add(prev.claim_id)
+        const barred = t.place !== undefined && mode === 'release'
+        if (needsStop && prev && !barred) stopConfirmed.add(prev.claim_id)
         const to =
           mode === 'release'
             ? null
@@ -1161,30 +1250,34 @@ async function runSeed(seed: number) {
           mode === 'release' && t.assignee !== undefined && chance(0.6)
             ? wakePlan(t.assignee)
             : undefined
+        const event = {
+          ...base,
+          type: 'task.handed_off',
+          payload: {
+            mode,
+            from_claim_id: claim?.claim_id ?? null,
+            previous_claim_id: prev?.claim_id ?? null,
+            previous_claimant: prev?.claimant ?? null,
+            stop_confirmed_claim_id: needsStop ? (prev?.claim_id ?? null) : null,
+            ...(s === 'verifying' && pending
+              ? { voided_submission_id: pending.submission_id }
+              : {}),
+            to_claim: to,
+            ...waits,
+            ...(chance(0.3) ? { note: `换手 ${step}` } : {}),
+            ...(wake ? { wake_plan: wake } : {}),
+          },
+        } as EventInput
+        // 工作流的任务不能放回待领。
+        if (barred) {
+          expect(refuse('flow.rejected(放回待领)', event, 'user')).toContain('不能放回')
+          return
+        }
         write(
           wake
             ? 'task.handed_off(release+wake_plan)'
             : `task.handed_off(${mode}${'await_pickup' in waits ? '+await' : ''})`,
-          [
-            {
-              ...base,
-              type: 'task.handed_off',
-              payload: {
-                mode,
-                from_claim_id: claim?.claim_id ?? null,
-                previous_claim_id: prev?.claim_id ?? null,
-                previous_claimant: prev?.claimant ?? null,
-                stop_confirmed_claim_id: needsStop ? (prev?.claim_id ?? null) : null,
-                ...(s === 'verifying' && pending
-                  ? { voided_submission_id: pending.submission_id }
-                  : {}),
-                to_claim: to,
-                ...waits,
-                ...(chance(0.3) ? { note: `换手 ${step}` } : {}),
-                ...(wake ? { wake_plan: wake } : {}),
-              },
-            },
-          ],
+          [event],
           'user',
         )
       }
@@ -1785,12 +1878,18 @@ describe('性质：增量投影 == 重建投影', () => {
       'flow.rejected(重做轮次没变)',
       'flow.rejected(换成原来的)',
       'flow.rejected(上游不是真的)',
+      'flow.rejected(上游退回了)',
+      'flow.rejected(运行结束了)',
+      'flow.rejected(本人退回)',
+      'flow.rejected(普通重试)',
+      'flow.rejected(放回待领)',
       'flow.started',
       'flow.paused',
       'flow.pause_cleared',
       'flow.decided',
       'flow.decided(同一批两条)',
       'flow.ended',
+      'flow.ended(先取消)',
       'run.rejected(整批)',
       ...[
         '开跑不是使用者写的',
@@ -1803,6 +1902,9 @@ describe('性质：增量投影 == 重建投影', () => {
         '看的不是最新一条',
         '没有这一步',
         '没有这个位置',
+        '任务没有指派',
+        '任务不是只读',
+        '还有没结束的任务',
         '停因没记过',
         '停因记过了',
         '任务的步骤不在定义里',

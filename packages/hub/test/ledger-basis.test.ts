@@ -42,7 +42,10 @@ const BASES = [
 ]
 const withBasis = (id: string, basis: unknown): EventInput => {
   const draft = createdDraft(id, { assignee: 'aa' })
-  return { ...draft, payload: { ...(draft.payload as object), basis } } as EventInput
+  return {
+    ...draft,
+    payload: { ...(draft.payload as object), basis, ...(basis === flow ? { readonly: true } : {}) },
+  } as EventInput
 }
 
 const item = (source: string): EventInput =>

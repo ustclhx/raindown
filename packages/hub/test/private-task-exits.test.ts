@@ -73,6 +73,7 @@ function put(e: Env, source: Source | null, over: { contract?: object; payload?:
         ...over.contract,
       },
       ...(source ? { basis: SOURCES[source]() } : {}),
+      ...(source === '工作流' ? { readonly: true } : {}),
     },
   } as EventInput
   ensureRunsOf(e.store, made)

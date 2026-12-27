@@ -260,7 +260,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/ledger/apply.ts': ['账本自己的核对和投影，不对外', { SQL: 6 }],
   'hub/src/ledger/auto-apply.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
   'hub/src/ledger/basis-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
-  'hub/src/ledger/flow-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 3 }],
+  'hub/src/ledger/flow-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 4 }],
   'hub/src/ledger/flow.ts': [
     '账本自己的投影；几个读法只给中枢推进和使用者的页面，还没有人用',
     { SQL: 6 },

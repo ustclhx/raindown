@@ -59,6 +59,8 @@ const made = (id: string, basis: object | undefined, o: object = {}, assignee = 
       contract: deliveryContractOf({ assignee, owner_sign_off: false }),
       deliverable: pinnedPlain,
       ...(basis === undefined ? {} : { basis }),
+      // 工作流的任务都是只读的。
+      ...((basis as { kind?: string } | undefined)?.kind === 'flow' ? { readonly: true } : {}),
       ...o,
     },
   }) as EventInput
@@ -200,7 +202,8 @@ describe('来源：由头只有一个、写入者对得上', () => {
       [flow(), 'hub'],
     ]
     for (const [basis, actor] of marked) {
-      expect(refused(store, made('t-4', basis, { provenance }), actor)).toContain('必须是只读的')
+      const unset = made('t-4', basis, { provenance, readonly: undefined })
+      expect(refused(store, unset, actor)).toContain('必须是只读的')
       const loose = store.append(
         made('t-4', basis, { provenance, readonly: false }) as EventInput,
         { actor },

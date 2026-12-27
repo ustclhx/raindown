@@ -315,8 +315,13 @@ describe('推进要读的事实', () => {
     putFlow(store, decided(store, { op: 'more_time', hours: 2 }))
     putFlow(store, flow('flow.pause_cleared', { reason: 'deadline' }))
     put(store, step('t-c', { step: 'check' }))
-    put(store, deliveryDrafts('t-c')['task.cancelled'], 'hub')
-    putFlow(store, flow('flow.ended', { how: 'stopped' }))
+    // 取消和结束同一批写，取消在前；反过来不收。
+    const stop = [deliveryDrafts('t-c')['task.cancelled'], flow('flow.ended', { how: 'stopped' })]
+    expect(refused(store, stop.toReversed())).toContain('没结束的任务')
+    must(store.appendMany(stop, { actor: 'hub' }))
+    // 结束以后领、交都不收。
+    const late = deliveryDrafts('t-c')
+    for (const e of [late['task.claimed'], late['task.submitted']]) refused(store, e, 'role:aa')
     expect(kinds(store)).toEqual([
       ...['created', 'claimed', 'asked', 'answered', 'submitted'],
       ...['created', 'claimed', 'failed', 'backup', 'claimed', 'submitted'],
@@ -390,6 +395,48 @@ describe('推进要读的事实', () => {
       }),
     )
     expect(pending).toEqual(store.flowFacts(RUN))
+  })
+
+  test('还没写下的上报不是这次运行的任务：按没有人在做处理，不混进来', async () => {
+    const { store } = await ledger()
+    ensureRun(store, OTHER, WS)
+    put(store, step('t-far', { run_id: OTHER }))
+    claimStep(store, 't-far')
+    const pending = {
+      kind: 'report',
+      task_id: 't-far',
+      at: 0,
+      outcome: outcomeOf({ fails: true, external: true }, ''),
+    } as const
+    expect(() => store.flowFacts(RUN, pending)).toThrow('这次运行里没有这张任务')
+    expect(store.flowFacts(OTHER, pending)?.facts.at(-1)).toMatchObject({ kind: 'failed' })
+  })
+
+  test('退回时写的那份意见留得住：复核重做、那份记成退回以后还读得到，重建后一样', async () => {
+    const { store } = await ledger()
+    const rework = (id: string, round: number, inputs: object[]) =>
+      put(store, {
+        type: 'task.requeued',
+        task_id: id,
+        workspace: WS,
+        payload: { reason: 'flow_rework', assignee: 'aa', round, inputs, missing: [] },
+      } as EventInput)
+    const from = (at: string, task_id: string, submission_id: string) => ({
+      step: at,
+      seat: 1,
+      task_id,
+      submission_id,
+    })
+    put(store, step('t-m', { step: 'merge' }))
+    const first = finishStep(store, 't-m')
+    put(store, step('t-r', { step: 'review', inputs: [from('merge', 't-m', first)] }))
+    const opinion = from('review', 't-r', finishStep(store, 't-r'))
+    rework('t-m', 2, [opinion])
+    rework('t-r', 2, [from('merge', 't-m', finishStep(store, 't-m'))])
+    expect(store.taskSubmissions('t-r').map((s) => s.state)).toEqual(['returned'])
+    const back = store.flowFacts(RUN)?.facts.find((f) => f.kind === 'reworked')
+    expect(back).toMatchObject({ task_id: 't-m', inputs: [opinion] })
+    replays(store)
   })
 
   test('还没写下的决定算进来，和写下以后读到的一模一样；没有的运行是空的', async () => {
