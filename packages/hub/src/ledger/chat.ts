@@ -5,7 +5,6 @@ import {
   type Database,
   type EventOf,
   fail,
-  findHighConfidenceSecrets,
   type LedgerEvent,
   mergeMsgs,
   type Result,
@@ -13,6 +12,7 @@ import {
   type SqlValue,
 } from '@raindown/core'
 import type { ChatTurn } from '../chat/types.ts'
+import { spokenSecret } from './scrub.ts'
 
 /**
  * 对话的存放（add-conversation D1、D14）：投影 `chat_turns` 由 `chat.*` 事件折叠，正文 `chat_texts` 不是投影，
@@ -355,7 +355,7 @@ export function createChatTexts(db: Database, known: (text: string) => boolean) 
           left.delete(`${chat_id}:${n}`)
           const words = chatText.safeParse(t.text)
           if (!words.success) return wrong('这句话是空的，或者太长')
-          if (known(words.data) || findHighConfidenceSecrets(words.data).length > 0)
+          if (spokenSecret(words.data, known))
             return fail('failure', 'secret_detected', '话里有密钥，没有存')
           insert([chat_id, n, e.actor, to, words.data, t.external ? 1 : 0, e.ts])
         }

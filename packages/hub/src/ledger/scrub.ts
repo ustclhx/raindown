@@ -1,12 +1,11 @@
 import {
-  APPROVAL_DETAIL_MAX,
-  APPROVAL_TARGET_MAX,
   AUTO_APPLY_REASON_MAX,
   DECISION_TEXT_MAX,
   type EventType,
   FLOW_ASK_MAX,
   FLOW_MISSING_WHY_MAX,
   FLOW_NOTE_MAX,
+  findHighConfidenceSecrets,
   HANDOFF_NOTE_MAX,
   INBOX_BODY_MAX,
   INBOX_NOTE_MAX,
@@ -14,7 +13,6 @@ import {
   INBOX_TITLE_MAX,
   KB_MISSED_QUERY_MAX,
   KNOWLEDGE_NOTE_MAX,
-  NOTES_UNREAD_CHARS_MAX,
   PROTOCOL_MESSAGE_MAX,
   redactKnownSecrets,
   redactSecrets,
@@ -52,12 +50,8 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
     ['question', 'options', '*', 'description'],
     ['question', 'recommended'],
     ['message'],
-    ['approval', 'target'],
-    ['approval', 'detail'],
   ],
-  'task.unblocked': [['note'], ['approval', 'note']],
-  // 补话（add-conversation D13）：接着做的 bot 会看到。
-  'task.noted': [['text']],
+  'task.unblocked': [['note']],
   'task.replied': [['text']],
   // 工作流缺席的原因引自别的角色报的失败，下一步的人会看到。
   'task.created': [['basis', 'missing', '*', 'why']],
@@ -75,8 +69,6 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
     ['fields', '*', 'text'],
     ['fields', '*', 'doc'],
     ['knowledge', 'problems', '*', 'note'],
-    ['did', '*', 'target'],
-    ['did', '*', 'detail'],
   ],
   'task.returned': [['reason']],
   'task.accepted': [['note']],
@@ -103,11 +95,7 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
     'question.options.*.label': 100,
     'question.options.*.description': PROTOCOL_MESSAGE_MAX,
     'question.recommended': 100,
-    'approval.target': APPROVAL_TARGET_MAX,
-    'approval.detail': APPROVAL_DETAIL_MAX,
   },
-  'task.unblocked': { 'approval.note': DECISION_TEXT_MAX },
-  'task.noted': { text: NOTES_UNREAD_CHARS_MAX },
   'task.created': { 'basis.missing.*.why': FLOW_MISSING_WHY_MAX },
   'task.requeued': {
     retry_reason: PROTOCOL_MESSAGE_MAX,
@@ -122,8 +110,6 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
     summary: SUBMISSION_SUMMARY_MAX,
     'fields.*.text': TEXT_FIELD_MAX_LENGTH,
     'knowledge.problems.*.note': KNOWLEDGE_NOTE_MAX,
-    'did.*.target': APPROVAL_TARGET_MAX,
-    'did.*.detail': APPROVAL_DETAIL_MAX,
   },
   'task.returned': { reason: DECISION_TEXT_MAX },
   'task.accepted': { note: DECISION_TEXT_MAX },
@@ -163,6 +149,39 @@ export const knownSecretMatcher = (extra?: (text: string) => string) => {
   return (text: string): boolean => known(text) !== text
 }
 
+/** 使用者和 bot 的原话能不能照存：含登记过的密钥，或明显是密钥的不收。对话发话和点头、补话都用它。 */
+export const spokenSecret = (text: string, known: (text: string) => boolean): boolean =>
+  known(text) || findHighConfidenceSecrets(text).length > 0
+
+/**
+ * 点头和补话里要照原样存的几栏（add-conversation D11–D13）：同意的是哪一件、补了什么，差一个字就不是那件事，
+ * 所以不遮也不截，像密钥的整条不收。不在上面的自由文本名单里；名单替换仍作用于它们，查过之后不会命中。
+ */
+const VERBATIM_FIELDS: Partial<Record<EventType, Readonly<Record<string, FieldPath>>>> = {
+  'task.blocked': { 对象: ['approval', 'target'], 细节: ['approval', 'detail'] },
+  'task.unblocked': { 附的话: ['approval', 'note'] },
+  'task.noted': { 补的话: ['text'] },
+  'task.submitted': { 对象: ['did', '*', 'target'], 细节: ['did', '*', 'detail'] },
+}
+
+/** 写入前查照原样存的几栏，返回有密钥的是哪一栏；没有为 null。 */
+export function verbatimSecret(
+  type: string,
+  payload: unknown,
+  extra?: (text: string) => string,
+): string | null {
+  const known = knownSecretMatcher(extra)
+  for (const [name, path] of Object.entries(VERBATIM_FIELDS[type as EventType] ?? {})) {
+    let hit = false
+    mapPath(payload, path, (s) => {
+      hit ||= spokenSecret(s, known)
+      return s
+    })
+    if (hit) return name
+  }
+  return null
+}
+
 /**
  * 交付任务与知识演进的自由文本（D10）与它们的 schema 一样按 Unicode 码点限长：按 UTF-16 单元截断会把
  * 合法的表情、生僻字文本截短，还可能切断一个字符。
@@ -176,13 +195,6 @@ const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
   'task.requeued',
   'kb.missed',
   'suggestion.reverted',
-  'task.noted',
-  // 同一种事件里别的字段按字符限长，只有这几项按码点。
-  'task.blocked:approval.target',
-  'task.blocked:approval.detail',
-  'task.unblocked:approval.note',
-  'task.submitted:did.*.target',
-  'task.submitted:did.*.detail',
   'flow.started',
   'flow.decided',
 ])
@@ -213,7 +225,7 @@ export function scrubPayload(
       path,
       max === undefined
         ? redactSecrets
-        : CODE_POINT_LIMITED.has(type) || CODE_POINT_LIMITED.has(`${type}:${path.join('.')}`)
+        : CODE_POINT_LIMITED.has(type)
           ? (s) => redactThenClip(s, max, clipCodePoints)
           : (s) => redactThenClip(s, max),
     )

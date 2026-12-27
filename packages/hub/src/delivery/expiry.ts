@@ -92,9 +92,12 @@ export function startClaimExpiry(o: {
    * 调度器在清扫启动之后才建好，所以传函数，调用时再取。
    */
   configSync?: () => unknown
+  /** 断开时没能关掉的点头在这里补关（add-conversation D11）。 */
+  approvals?: { sweep(): void }
 }): () => void {
   const pickup = o.pickupOverdue ?? sweepPickupOverdue
   const steps: [string, () => unknown][] = [
+    ...(o.approvals ? [['补关点头', () => o.approvals?.sweep()] as [string, () => unknown]] : []),
     ['领取到期检查', () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger)],
     ...(o.slots ? [['名额核对', o.slots.refreshSlots] as [string, () => unknown]] : []),
     ['没人来领的检查', () => pickup(o.ledger, o.logger, o.slots?.waited)],

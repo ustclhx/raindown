@@ -7,7 +7,8 @@ import {
   NOTES_UNREAD_CHARS_MAX,
   NOTES_UNREAD_MAX,
 } from '@raindown/core'
-import { noteFits, talkRoom, talkTask } from '../src/delivery/notes.ts'
+import { noteFits } from '../src/delivery/notes.ts'
+import { talkRoom, talkTask } from '../src/ledger/brief-room.ts'
 import type { ResponseJson } from './delivery-fixtures.ts'
 import { AA2, BB, PAY, PUBLISH, type TalkEnv, talkEnv } from './talk-fixtures.ts'
 
@@ -272,7 +273,7 @@ describe('放不放得进任务说明', () => {
 
   test('试排就是 briefExtraLeft 减去那句话的预留，不另算；只读的不留点头', async () => {
     const r = await t.running()
-    const task = talkTask(t.task(r.id), t.e.store.taskEvents(r.id))
+    const task = talkTask(t.e.store.taskEvents(r.id))
     const contract = { goal: task.goal, ...(task.context ? { context: task.context } : {}) }
     const base = { id: task.id, workspace: task.workspace, contract }
     const none = { unread: [], read: 0 }

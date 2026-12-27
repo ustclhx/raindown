@@ -3,7 +3,6 @@ import {
   type ApprovalDecision,
   type ApprovalReceipt,
   type ApprovalVoid,
-  type AskedApproval,
   approvalDecision,
   type Did,
   type EventOf,
@@ -193,16 +192,6 @@ export const approvalIdOf = (taskId: string, actor: string, key: string): string
     .digest('hex')
     .slice(0, 16)}`
 
-/** 说明里那一段的样子（`layoutBriefApproval` 的输入）。 */
-export const askedApprovals = (approvals: readonly Approval[]): AskedApproval[] =>
-  approvals.map((a) => ({
-    approval_id: a.approval_id,
-    state: a.state,
-    ...(a.state === 'void' ? { why: a.why } : {}),
-    ...(a.note === null ? {} : { note: a.note }),
-    ...thingOf(a),
-  }))
-
 export const receiptOfApproval = (
   a: Approval,
   url: string,
@@ -234,6 +223,8 @@ export function createApprovalService(o: {
   ledger: Pick<LedgerStore, 'getTask' | 'taskEvents' | 'append'>
   /** 读角色文件：等它来取多久。 */
   principals: (id: string) => Promise<Result<Principal>>
+  /** 点之前先把断开时没关掉的关上。 */
+  upkeep: Pick<ApprovalUpkeep, 'close'>
   now?: () => number
 }): ApprovalService {
   const { ledger } = o
@@ -251,6 +242,8 @@ export function createApprovalService(o: {
       const { approval_id } = parsed.data
       /** 此刻还等不等着点这一件；读完角色文件再核一次。 */
       const open = (): Result<string> => {
+        const closed = o.upkeep.close(taskId)
+        if (!closed.ok) return closed
         const events = ledger.getTask(taskId) === null ? [] : ledger.taskEvents(taskId)
         const a = approvalsOf(events).find((x) => x.approval_id === approval_id)
         if (a === undefined) return fail('failure', 'not_found', '没有这张卡片')
@@ -292,47 +285,92 @@ export function createApprovalService(o: {
 
 // ---------- 凭据断开 ----------
 
-/**
- * 撤凭据和关点头接在一起，中枢启动时调用一次。没写成不挡撤销，只记下来。
- */
-export function closeApprovalsOnRevoke(
-  tokens: Pick<HubTokenStore, 'onRoleRevoked'>,
-  ledger: Parameters<typeof closeRoleApprovals>[0],
-  logger?: Pick<HubLogger, 'warn'>,
-): void {
-  tokens.onRoleRevoked((id) => {
-    const closed = closeRoleApprovals(ledger, id)
-    if (!closed.ok)
-      logger?.warn('凭据已经撤掉，但它手上的点头没能关掉', { role: id, error: closed.error.code })
-  })
+/** 断开时要关的点头。撤销总是立即生效；当时没写进账本的不另记，随时从凭据登记和账本算得出是哪几件。 */
+export interface ApprovalUpkeep {
+  /** 这张任务漏关的：它的经手角色有凭据在申请之后撤掉了，账本里却还没关。 */
+  missed(taskId: string): string[]
+  /** 补关这张任务漏关的；没有就什么都不写。写不进去是 `hub_busy`，这一次操作不能接着做。 */
+  close(taskId: string): Result<null>
+  /** 补关全部漏关的，启动时和每 30 秒一次。 */
+  sweep(): void
 }
 
-/**
- * 角色的凭据撤掉时，把它手上在等的和同意了还没用的都关掉（D11）：重新接上以后也不恢复。随结果用掉的不动。
- */
-export function closeRoleApprovals(
-  ledger: Pick<LedgerStore, 'roleHeldTasks' | 'taskEvents' | 'appendMany'>,
-  roleId: string,
-): Result<null> {
-  const seen = new Set<string>()
-  const drafts = ledger.roleHeldTasks(roleId).flatMap(({ task }): EventInput[] => {
-    if (seen.has(task.id)) return []
-    seen.add(task.id)
-    const open = approvalsOf(ledger.taskEvents(task.id)).filter(
-      (a) => a.state === 'waiting' || a.state === 'agreed',
-    )
-    return open.length === 0
-      ? []
-      : [
-          {
-            type: 'task.approval_closed',
-            task_id: task.id,
-            workspace: task.workspace,
-            payload: { approval_ids: open.map((a) => a.approval_id) },
-          },
-        ]
+const isOpen = (a: Approval) => a.state === 'waiting' || a.state === 'agreed'
+
+/** 撤凭据和关点头接在一起，中枢启动时建一份。 */
+export function createApprovalUpkeep(o: {
+  tokens: Pick<HubTokenStore, 'onRoleRevoked' | 'roleCredentials' | 'list'>
+  ledger: Pick<LedgerStore, 'getTask' | 'roleHeldTasks' | 'taskEvents' | 'appendMany'>
+  logger?: Pick<HubLogger, 'warn'>
+}): ApprovalUpkeep {
+  const { ledger, tokens, logger } = o
+  const draft = (task: { id: string; workspace: string }, approval_ids: string[]): EventInput => ({
+    type: 'task.approval_closed',
+    task_id: task.id,
+    workspace: task.workspace,
+    payload: { approval_ids },
   })
-  if (drafts.length === 0) return ok(null)
-  const written = ledger.appendMany(drafts, { actor: 'hub' })
-  return written.ok ? ok(null) : written
+  const heldBy = (roleId: string) => [
+    ...new Map(ledger.roleHeldTasks(roleId).map(({ task }) => [task.id, task])).values(),
+  ]
+  const failed = (role: string, code: string) =>
+    logger?.warn('凭据已经撤掉，但它手上的点头没能关掉，稍后再关', { role, error: code })
+
+  /** 撤一份就全关：重新接上以后也不恢复。随结果用掉的不动。 */
+  tokens.onRoleRevoked((id) => {
+    const drafts = heldBy(id).flatMap((task) => {
+      const open = approvalsOf(ledger.taskEvents(task.id)).filter(isOpen)
+      return open.length === 0
+        ? []
+        : [
+            draft(
+              task,
+              open.map((a) => a.approval_id),
+            ),
+          ]
+    })
+    if (drafts.length === 0) return
+    const closed = ledger.appendMany(drafts, { actor: 'hub' })
+    if (!closed.ok) failed(id, closed.error.code)
+  })
+
+  function missed(taskId: string): string[] {
+    const events = ledger.taskEvents(taskId)
+    return approvalsOf(events).flatMap((a) => {
+      if (!isOpen(a)) return []
+      const by = parseRoleActor(events.find((e) => e.seq === a.asked_seq)?.actor ?? '')
+      if (by === null) return []
+      // 同一刻撤的也算：宁可让它再问一次。
+      return tokens
+        .roleCredentials(by)
+        .some((c) => c.revoked_at !== null && c.revoked_at >= a.asked_at)
+        ? [a.approval_id]
+        : []
+    })
+  }
+
+  function close(taskId: string): Result<null> {
+    const ids = missed(taskId)
+    const task = ids.length === 0 ? null : ledger.getTask(taskId)
+    if (task === null) return ok(null)
+    const written = ledger.appendMany([draft(task, ids)], { actor: 'hub' })
+    if (written.ok) return ok(null)
+    failed(task.claim?.claimant ?? '', written.error.code)
+    return fail(
+      'retryable',
+      'hub_busy',
+      '这个 bot 的凭据撤过，之前的点头还没能作废，这一次先不收。请过一会儿原样再试',
+    )
+  }
+
+  return {
+    missed,
+    close,
+    sweep() {
+      const roles = tokens
+        .list()
+        .flatMap((c) => (c.role && c.revoked_at !== null ? [c.role.id] : []))
+      for (const id of new Set(roles)) for (const task of heldBy(id)) close(task.id)
+    },
+  }
 }

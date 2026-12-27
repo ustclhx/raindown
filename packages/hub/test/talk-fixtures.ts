@@ -1,9 +1,24 @@
-import { type Did, type ImportantThing, loadPrincipal } from '@raindown/core'
-import { closeApprovalsOnRevoke, createApprovalService } from '../src/delivery/approval.ts'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  type BriefNotes,
+  type Did,
+  fail,
+  type ImportantThing,
+  loadPrincipal,
+  ok,
+} from '@raindown/core'
+import {
+  type ApprovalUpkeep,
+  createApprovalService,
+  createApprovalUpkeep,
+} from '../src/delivery/approval.ts'
 import type { DeliveryHooks } from '../src/delivery/hooks.ts'
 import { createNoteService, talkHooks, talkOf } from '../src/delivery/notes.ts'
+import { createPrincipalService } from '../src/index.ts'
 import { deliveryEnv, type Env, type RoleFixture, WS } from './delivery-fixtures.ts'
 import { stepClock } from './ledger-helpers.ts'
+import { credId } from './roles-fixtures.ts'
 import { uiEnv } from './ui-fixtures.ts'
 
 /**
@@ -29,18 +44,43 @@ export const AA = 11
 export const AA2 = 12
 export const BB = 13
 
+/** 一份要等中枢查完官网才完成的约定，叫 `probed`。 */
+export function probed(home: string, url: string) {
+  const config = join(home, 'config')
+  mkdirSync(join(config, 'sources'), { recursive: true })
+  writeFileSync(
+    join(config, 'sources', 'site.yaml'),
+    `name: 测试站点\nworkspace: ${WS}\norigin: internal\nprobe:\n  url: ${url}\n  every_minutes: 5\n`,
+  )
+  writeFileSync(
+    join(config, 'deliverables', 'probed.yaml'),
+    'title: 修好官网\nfields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: required_fields, params: { fields: [output] } }\n  - { checker: hub_probe, params: { source: site } }\n',
+  )
+}
+
 export type TalkEnv = Awaited<ReturnType<typeof talkEnv>>
 
 export async function talkEnv(
   o: Pick<NonNullable<Parameters<typeof deliveryEnv>[0]>, 'probe' | 'service'> & {
     plain?: true
+    /** `aa` 的凭据编号，默认 11、12。 */
+    creds?: number[]
+    /** 故意弄坏一处，看随机测试发现不发现：漏关的不补；补话没给出去。 */
+    broken?: 'close' | 'notes'
   } = {},
 ) {
   let e: Env
+  let upkeep: ApprovalUpkeep | undefined
   const hooks: DeliveryHooks = {
     beforeTasks: () => null,
     refuse: () => null,
-    briefExtra: (...a) => talkHooks(e.store).briefExtra(...a),
+    briefExtra: (...a) => {
+      const extra = talkHooks(e.store, (id) => upkeep?.missed(id) ?? []).briefExtra(...a)
+      const said = extra?.notes as BriefNotes | undefined
+      if (o.broken !== 'notes' || !said?.unread) return extra
+      const { unread, ...notes } = said
+      return { ...extra, notes: { ...notes, more: (notes.more ?? 0) + unread.length } }
+    },
     prepareSettle: async () => null,
   }
   e = await deliveryEnv({
@@ -53,14 +93,21 @@ export async function talkEnv(
       ...(o.plain
         ? {}
         : { approvalUrl: (t: string, a: string) => `http://127.0.0.1:1/ui/tasks/${t}#${a}` }),
+      approvals: { close: (id) => upkeep?.close(id) ?? ok(null) },
       ...o.service,
     },
     extraRoles: {
-      aa: { file: role('甲'), creds: [AA, AA2] },
+      aa: { file: role('甲'), creds: o.creds ?? [AA, AA2] },
       bb: { file: role('乙'), creds: [BB] },
     },
   })
-  if (e.tokens) closeApprovalsOnRevoke(e.tokens, e.store)
+  const connect = () => {
+    if (e.tokens) upkeep = createApprovalUpkeep({ tokens: e.tokens, ledger: e.store })
+    if (upkeep && o.broken === 'close')
+      upkeep = { missed: () => [], close: () => ok(null), sweep: () => {} }
+    return upkeep as ApprovalUpkeep
+  }
+  connect()
   const now = e.clock
   const notes = createNoteService({ ledger: e.store, now })
   const w = await uiEnv({
@@ -74,6 +121,7 @@ export async function talkEnv(
         approvals: createApprovalService({
           ledger: e.store,
           principals: (id) => loadPrincipal(e.home, id),
+          upkeep: { close: (id) => (upkeep as ApprovalUpkeep).close(id) },
           now,
         }),
         notes,
@@ -163,6 +211,32 @@ export async function talkEnv(
     })
     if (!r.body.ok) throw new Error(JSON.stringify(r.body))
   }
+  /** 从真实的服务撤掉 `aa` 的一份凭据。 */
+  async function revoke(cred: number) {
+    const service = createPrincipalService({
+      home: e.home,
+      tokens: e.tokens as never,
+      ledger: e.store,
+    })
+    const r = await service.revokeCredential(credId(cred))
+    if (!r.ok) throw new Error(r.error.message)
+  }
+  /** 从现在起，关点头那一条写不进账本；返回恢复的办法。 */
+  function closingFails() {
+    const real = e.store.appendMany
+    e.store.appendMany = (drafts, o) =>
+      drafts.some((d) => d.type === 'task.approval_closed')
+        ? fail('failure', 'internal_error', '磁盘满了')
+        : real(drafts, o)
+    return () => {
+      e.store.appendMany = real
+    }
+  }
+  /** 中枢重启：投影重放，启动时那一次清扫跑一遍。 */
+  function restart() {
+    rebuilt()
+    connect().sweep()
+  }
   const task = (id: string) => {
     const t = e.store.getTask(id)
     if (t === null) throw new Error('没有这张任务')
@@ -189,6 +263,11 @@ export async function talkEnv(
     running,
     agree,
     handoff,
+    revoke,
+    closingFails,
+    restart,
+    /** 30 秒一次的清扫。 */
+    sweep: () => upkeep?.sweep(),
     task,
     talk,
     rebuilt,

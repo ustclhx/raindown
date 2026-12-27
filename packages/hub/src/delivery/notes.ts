@@ -1,19 +1,14 @@
 import { createHash } from 'node:crypto'
 import {
-  BRIEF_READ_FIRST_BYTES,
   type BriefExtra,
-  type BriefNotes,
-  briefExtraLeft,
   type ClaimView,
   codePoints,
   type EventOf,
   fail,
-  findHighConfidenceSecrets,
   isTerminalStatus,
   jsonBytes,
   type LedgerEvent,
   layoutBriefApproval,
-  leastBriefApproval,
   NOTES_UNREAD_CHARS_MAX,
   NOTES_UNREAD_MAX,
   type NotesUnread,
@@ -27,15 +22,10 @@ import {
   taskAssignee,
   USER_ACTOR,
 } from '@raindown/core'
-import { approvalsOf, unreadNotes } from '../ledger/approvals.ts'
+import { approvalsOf, givenNotes, unreadNotes } from '../ledger/approvals.ts'
+import { askedApprovals, notesSection, talkRoom, talkTask } from '../ledger/brief-room.ts'
 import type { LedgerStore } from '../ledger/store.ts'
-import {
-  type ActsConcern,
-  type Approval,
-  askedApprovals,
-  type NoteService,
-  submittedVerdict,
-} from './approval.ts'
+import { type ActsConcern, type Approval, type NoteService, submittedVerdict } from './approval.ts'
 import type { DeliveryHooks } from './hooks.ts'
 import { runPageOnly } from './run-page.ts'
 
@@ -53,53 +43,13 @@ type TalkLedger = Pick<LedgerStore, 'getTask' | 'taskEvents' | 'append'>
 const afterNote = (approvals: readonly Approval[]): Approval[] =>
   approvals.map((a) => (a.state === 'agreed' ? { ...a, state: 'void', why: 'note' } : a))
 
-/** 说明里 `notes` 那一段；一条都没有为空。 */
-const notesSection = (n: { unread: readonly string[]; more?: number; read: number }) => {
-  const section: BriefNotes = {
-    ...(n.unread.length > 0 ? { unread: [...n.unread] } : {}),
-    ...(n.more ? { more: n.more } : {}),
-    ...(n.read > 0 ? { read: n.read } : {}),
+/** 已经没人领着的（做完、失败、到期），看最后经手的是谁。 */
+function lastHolder(events: readonly LedgerEvent[]): string | null {
+  for (const e of events.toReversed()) {
+    if (e.type === 'task.claimed' || e.type === 'task.reclaimed') return e.payload.claimant
+    if (e.type === 'task.submitted') return e.actor
   }
-  return Object.keys(section).length === 0 ? {} : { notes: section }
-}
-
-/**
- * 点头那一段最少要占的，连同没看过的补话，放进这张任务的说明还剩多少字节；小于 0 就是放不下。
- * 总给还能再问一件留着地方；只读任务不能申请点头，不留。
- */
-export function talkRoom(
-  task: { id: string; workspace: string; goal: string; context?: string[]; readonly: boolean },
-  approvals: readonly Approval[],
-  notes: { unread: readonly string[]; more?: number; read: number },
-): number {
-  const { goal, context } = task
-  const extra: BriefExtra = {
-    ...(task.readonly ? {} : { approval: leastBriefApproval(askedApprovals(approvals)) }),
-    ...notesSection(notes),
-  }
-  const left = briefExtraLeft(
-    {
-      id: task.id,
-      workspace: task.workspace,
-      contract: { goal, ...(context === undefined ? {} : { context }) },
-      readonly: task.readonly,
-    },
-    extra,
-  )
-  return left - BRIEF_READ_FIRST_BYTES
-}
-
-/** 试排要看的任务：原话、上下文、是不是只读，都在建单那条事件里。 */
-export function talkTask(task: Pick<TaskView, 'id' | 'workspace'>, events: readonly LedgerEvent[]) {
-  const created = events.find((e): e is EventOf<'task.created'> => e.type === 'task.created')
-  const { goal = '', context } = created?.payload.contract ?? {}
-  return {
-    id: task.id,
-    workspace: task.workspace,
-    goal,
-    ...(context === undefined ? {} : { context: [...context] }),
-    readonly: created?.payload.readonly === true,
-  }
+  return null
 }
 
 /** 接着做的那个人还没看过的，和以前给过几条。 */
@@ -110,8 +60,8 @@ export function notesFor(task: TaskView, events: readonly LedgerEvent[]) {
       ? assignee === null
         ? null
         : roleActor(assignee)
-      : (task.claim?.claimant ?? task.last_claimant ?? null)
-  const unread = unreadNotes(events, reader).map((n) => n.payload.text)
+      : (task.claim?.claimant ?? lastHolder(events))
+  const unread = unreadNotes(events, reader)
   return { unread, read: events.filter((e) => e.type === 'task.noted').length - unread.length }
 }
 
@@ -139,10 +89,11 @@ export function noteFits(
 ): Result<null> {
   const refused = (message: string, left: RoomLeft) =>
     fail('failure', 'note_refused', message, left)
-  const { unread, read } = notesFor(task, events)
+  const { read, ...waiting } = notesFor(task, events)
+  const unread = waiting.unread.map((n) => n.payload.text)
   const chars = noteCharsLeft(unread)
   if (chars === 0) return refused('它还没看到前面补的话，等它取走再补', { chars_left: 0 })
-  const target = talkTask(task, events)
+  const target = talkTask(events)
   const approvals = afterNote(approvalsOf(events))
   const left = (last: string) => talkRoom(target, approvals, { unread: [...unread, last], read })
   const over = codePoints(text) > chars
@@ -181,8 +132,6 @@ export function createNoteService(o: { ledger: TalkLedger; now?: () => number })
       const closed = noteClosed(task)
       if (closed !== null) return fail('failure', 'note_refused', closed)
       if (text === '') return fail('usage', 'invalid_arguments', '补的话还没有写')
-      if (findHighConfidenceSecrets(text).length > 0)
-        return fail('failure', 'secret_detected', '这句话里有密钥，没有补进去。请删掉再写')
       const fits = noteFits(task, events, text)
       if (!fits.ok) return fits
       const parsed = noteText.safeParse(text)
@@ -201,29 +150,27 @@ export function createNoteService(o: { ledger: TalkLedger; now?: () => number })
   }
 }
 
-/** 这个人交结果之前还没看过的补话；都看过为 null。一次放不下的先给最近的。 */
-export function unseenNotes(events: readonly LedgerEvent[], who: string): NotesUnread | null {
+/**
+ * 这个人交结果之前还没看过的补话，除去带着 `seen` 说看到了的；都看过为 null。一次放不下的从旧到新分几次给，
+ * 每次的 `seen_note` 是这一次给出去的最后一条：编号只在给出正文的同一次里给，带得出后一批的，前几批都给过。
+ */
+export function unseenNotes(
+  events: readonly LedgerEvent[],
+  who: string,
+  seen?: string,
+): NotesUnread | null {
   const unread = unreadNotes(events, who)
-  const last = unread.at(-1)
-  return last === undefined
-    ? null
-    : {
-        notes: latestNotes(unread.map((n) => n.payload.text)),
-        seen_note: last.payload.note_id,
-      }
-}
-
-/** 最近的几条，不超过条数和字数；一条最长也就这么多字，所以至少有一条。 */
-function latestNotes(texts: readonly string[], fits: (kept: string[]) => boolean = () => true) {
-  let kept: string[] = []
+  const left = unread.slice(unread.findIndex((n) => n.payload.note_id === seen) + 1)
+  const notes: string[] = []
+  let seen_note = ''
   let chars = 0
-  for (const text of texts.toReversed()) {
-    chars += codePoints(text)
-    const next = [text, ...kept]
-    if (next.length > NOTES_UNREAD_MAX || chars > NOTES_UNREAD_CHARS_MAX || !fits(next)) break
-    kept = next
+  for (const { payload } of left) {
+    chars += codePoints(payload.text)
+    if (notes.length === NOTES_UNREAD_MAX || chars > NOTES_UNREAD_CHARS_MAX) break
+    notes.push(payload.text)
+    seen_note = payload.note_id
   }
-  return kept
+  return notes.length === 0 ? null : { notes, seen_note }
 }
 
 /** 一张任务上点过的头、补过的话、要使用者看的原因：任务页和对话里的卡片用同一份。 */
@@ -240,18 +187,17 @@ export interface TaskTalk {
 
 export function talkOf(task: TaskView, events: readonly LedgerEvent[]): TaskTalk {
   const verdict = task.status === 'verifying' ? submittedVerdict(events) : null
-  const { read } = notesFor(task, events)
+  const unread = new Set(notesFor(task, events).unread)
   const notes = events.filter((e): e is Noted => e.type === 'task.noted')
   return {
     approvals: approvalsOf(events),
     concerns: verdict?.kind === 'owner' ? verdict.concerns : [],
-    // 看过的总是更早的那些：看到哪一条，它之前的也都看过。
-    notes: notes.map((n, i) => ({
+    notes: notes.map((n) => ({
       note_id: n.payload.note_id,
       text: n.payload.text,
       at: n.ts,
       from: n.actor === USER_ACTOR ? 'owner' : 'entry',
-      seen: i < read,
+      seen: !unread.has(n),
     })),
     note_refusal: noteClosed(task),
   }
@@ -260,34 +206,38 @@ export function talkOf(task: TaskView, events: readonly LedgerEvent[]): TaskTalk
 // ---------- 任务说明里的两段 ----------
 
 /**
- * 说明里的 `approval` 和 `notes`：没问过也没补过就没有。补话给这次领取之前没看过的，加上领取之后又补的；
- * 换了人攒得太多时先给最近的。使用者的话不截短，点头那一段在剩下的地方里放。
+ * 说明里的 `approval` 和 `notes`：没问过也没补过就没有。补话给这次领取时没看过的，加上领取之后又补的；
+ * 放不下的先给最近的。领取那一刻给出去的就是 `givenNotes`，算没算看过用的也是它。使用者的话不截短，
+ * 点头那一段在剩下的地方里放。
  */
 export function talkBrief(
-  task: TaskView,
   claim: Pick<ClaimView, 'claim_id' | 'claimant'>,
   events: readonly LedgerEvent[],
   room: number,
+  missed: readonly string[] = [],
 ): BriefExtra | null {
-  const approvals = approvalsOf(events)
+  const approvals = approvalsOf(events).map(
+    (a): Approval =>
+      missed.includes(a.approval_id) ? { ...a, state: 'void', why: 'disconnected' } : a,
+  )
   const notes = events.filter((e): e is Noted => e.type === 'task.noted')
   if (approvals.length === 0 && notes.length === 0) return null
-  const found = events.findIndex(
-    (e) =>
-      ((e.type === 'task.claimed' || e.type === 'task.reclaimed') &&
-        e.payload.claim_id === claim.claim_id) ||
-      (e.type === 'task.handed_off' && e.payload.to_claim?.claim_id === claim.claim_id),
+  const taken = Math.max(
+    0,
+    events.findIndex(
+      (e) =>
+        ((e.type === 'task.claimed' || e.type === 'task.reclaimed') &&
+          e.payload.claim_id === claim.claim_id) ||
+        (e.type === 'task.handed_off' && e.payload.to_claim?.claim_id === claim.claim_id),
+    ),
   )
-  const taken = Math.max(0, found)
-  const given = [
-    ...unreadNotes(events.slice(0, taken), claim.claimant),
-    ...events.slice(taken).filter((e): e is Noted => e.type === 'task.noted'),
-  ].map((n) => n.payload.text)
-  const read = notes.length - given.length
-  const target = talkTask(task, events)
-  const part = (unread: readonly string[]) => ({ unread, more: given.length - unread.length, read })
-  const unread = latestNotes(given, (kept) => talkRoom(target, approvals, part(kept)) >= 0)
-  const shown = notesSection(part(unread))
+  const before = unreadNotes(events.slice(0, taken), claim.claimant)
+  const after = events.slice(taken).filter((e): e is Noted => e.type === 'task.noted')
+  // 领取那一刻算作给了的先放：领完到这里之间又补进来的，不能把它们挤掉。
+  const sofar = events.slice(0, taken + 1)
+  const first = givenNotes(sofar, approvalsOf(sofar), before).given
+  const { given, part } = givenNotes(events, approvals, [...before, ...after], first)
+  const shown = notesSection(part(given.map((n) => n.payload.text)))
   // 两段并在一起写：先扣掉补话和 `"approval":` 自己占的。
   const approval = layoutBriefApproval(
     askedApprovals(approvals),
@@ -296,10 +246,17 @@ export function talkBrief(
   return { ...(approval === null ? {} : { approval }), ...shown }
 }
 
-/** 点头和补话的接入点：只往说明里加这两段，别的都不管。 */
-export const talkHooks = (ledger: Pick<LedgerStore, 'taskEvents'>): DeliveryHooks => ({
+/**
+ * 点头和补话的接入点：只往说明里加这两段，别的都不管。`missed` 是断开时没能关掉的几件，见 `ApprovalUpkeep`：
+ * 还没补关也不说它们算。
+ */
+export const talkHooks = (
+  ledger: Pick<LedgerStore, 'taskEvents'>,
+  missed: (taskId: string) => readonly string[],
+): DeliveryHooks => ({
   beforeTasks: () => null,
   refuse: () => null,
-  briefExtra: (task, claim, room) => talkBrief(task, claim, ledger.taskEvents(task.id), room),
+  briefExtra: (task, claim, room) =>
+    talkBrief(claim, ledger.taskEvents(task.id), room, missed(task.id)),
   prepareSettle: async () => null,
 })

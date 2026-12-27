@@ -11,6 +11,7 @@ import {
   USER_ACTOR,
 } from '@raindown/core'
 import type { Approval, ApprovalsOf } from '../delivery/approval.ts'
+import { latestNotes, talkRoom, talkTask } from './brief-room.ts'
 
 /**
  * 点头和补话从任务事件算出来的结果，与账本的核对（add-conversation D11、D13）。都是纯函数：
@@ -81,22 +82,45 @@ export const waitingApproval = (events: readonly LedgerEvent[]): Approval | null
   approvalsOf(events).find((a) => a.state === 'waiting') ?? null
 
 /**
- * `who`（领取人；没人领、也没指给谁为 null）还没看过的补话，从旧到新。它某一次领取之前写的，
- * 那次领取给过它；交的时候写明看到哪一条的，那一条和之前的也算看过。换了人重新算。
+ * 没看过的 `unread` 里，此刻领取能给出去哪几条：最近的、说明里放得下的。`events` 到领取为止。
+ * 说明照它排（`talkBrief`），算没算看过也照它（`unreadNotes`），不另算。`first` 是要先放的几条。
+ */
+export function givenNotes(
+  events: readonly LedgerEvent[],
+  approvals: readonly Approval[],
+  unread: readonly EventOf<'task.noted'>[],
+  first: readonly EventOf<'task.noted'>[] = [],
+) {
+  const task = talkTask(events)
+  const read = events.filter((e) => e.type === 'task.noted').length - unread.length
+  const part = (texts: readonly string[]) => ({
+    unread: texts,
+    more: unread.length - texts.length,
+    read,
+  })
+  return { given: latestNotes(unread, (t) => talkRoom(task, approvals, part(t)) >= 0, first), part }
+}
+
+/**
+ * `who`（领取人；没人领、也没指给谁为 null）还没看过的补话，从旧到新。它某一次领取时说明里真的给出去的算看过，
+ * 放不下没给的仍是没看过；交的时候写明看到哪一条的，那一条和之前的也算看过。换了人重新算。
  */
 export function unreadNotes(
   events: readonly LedgerEvent[],
   who: string | null,
 ): EventOf<'task.noted'>[] {
   let out: EventOf<'task.noted'>[] = []
-  for (const e of events) {
+  for (const [i, e] of events.entries()) {
     if (e.type === 'task.noted') out.push(e)
     else if (
       (e.type === 'task.claimed' || e.type === 'task.reclaimed') &&
       e.payload.claimant === who
-    )
-      out = []
-    else if (e.type === 'task.submitted' && e.actor === who) {
+    ) {
+      if (out.length === 0) continue
+      const sofar = events.slice(0, i + 1)
+      const { given } = givenNotes(sofar, approvalsOf(sofar), out)
+      out = out.filter((n) => !given.includes(n))
+    } else if (e.type === 'task.submitted' && e.actor === who) {
       const seen = out.findIndex((n) => n.payload.note_id === e.payload.seen_note)
       out = out.slice(seen + 1)
     }

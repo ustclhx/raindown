@@ -1312,7 +1312,8 @@ export function mountTaskPages(
         ...(note.trim() ? { note } : {}),
         ...(ack ? { evidence_ack: ack } : {}),
       },
-      { caller: USER_CALLER },
+      // 看板清单上只有摘要，不算看过原因。
+      { caller: USER_CALLER, ...(formValue(form, '_back') === 'list' ? {} : { on_page: true }) },
     )
     if (r.ok) return back.leave(c)
     if (r.error.code === 'evidence_not_passed') {

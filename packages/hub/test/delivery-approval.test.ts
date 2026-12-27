@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import {
   deliverableVersion,
   type LedgerEvent,
@@ -25,7 +25,7 @@ import {
   writePrincipal,
   writeRegistry,
 } from './roles-fixtures.ts'
-import { AA, AA2, BB, PAY, PUBLISH, type TalkEnv, talkEnv } from './talk-fixtures.ts'
+import { AA, AA2, BB, PAY, PUBLISH, probed, type TalkEnv, talkEnv } from './talk-fixtures.ts'
 import { createdDraft, roleClaimDraft } from './wake-ledger-fixtures.ts'
 
 /**
@@ -347,7 +347,6 @@ describe('只有网页上那一下算（各 100 次 0 放行）', () => {
 })
 
 /** 交上来之后怎样：当场就能完成的，和要等中枢查完的，结论必须一样。 */
-const SOURCE = 'site'
 for (const waits of [false, true])
   describe(`交结果时怎么对（D12）：${waits ? '等中枢查完再完成' : '当场完成'}`, () => {
     beforeEach(async () => {
@@ -355,16 +354,7 @@ for (const waits of [false, true])
       const target = await startTarget((_q, res) => res.end('ok'))
       cleanups.push(() => target.close())
       await start({ probe: { timeoutMs: 5000 } })
-      const config = join(t.e.home, 'config')
-      mkdirSync(join(config, 'sources'), { recursive: true })
-      writeFileSync(
-        join(config, 'sources', `${SOURCE}.yaml`),
-        `name: 测试站点\nworkspace: ${WS}\norigin: internal\nprobe:\n  url: ${target.url()}\n  every_minutes: 5\n`,
-      )
-      writeFileSync(
-        join(config, 'deliverables', 'probed.yaml'),
-        `title: 修好官网\nfields:\n  - { name: output, label: 产出, type: text }\nchecks:\n  - { checker: required_fields, params: { fields: [output] } }\n  - { checker: hub_probe, params: { source: ${SOURCE} } }\n`,
-      )
+      probed(t.e.home, target.url())
     })
     const running = (over: Record<string, unknown> = {}) =>
       t.running({ ...(waits ? { deliverable: 'probed' } : {}), ...over })

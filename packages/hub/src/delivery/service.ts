@@ -115,7 +115,13 @@ import {
   workspaceProblemText,
 } from '@raindown/core'
 import type { z } from 'zod'
-import { answeredSinceClaim, approvalsOf, waitingApproval } from '../ledger/approvals.ts'
+import {
+  answeredSinceClaim,
+  approvalsOf,
+  unreadNotes,
+  waitingApproval,
+} from '../ledger/approvals.ts'
+import { talkRoom, talkTask } from '../ledger/brief-room.ts'
 import type { Settlement } from '../ledger/observation-checks.ts'
 import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
@@ -128,11 +134,17 @@ import {
   sameReadScope,
 } from '../principals/caller.ts'
 import type { BoundTokenLookup } from '../server/tokens.ts'
-import { actsOf, approvalIdOf, receiptOfApproval, verdictBy } from './approval.ts'
+import {
+  type ApprovalUpkeep,
+  actsOf,
+  approvalIdOf,
+  receiptOfApproval,
+  verdictBy,
+} from './approval.ts'
 import { awaitPickupOf } from './await-pickup.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
-import { notesFor, talkRoom, talkTask, unseenNotes } from './notes.ts'
+import { notesFor, unseenNotes } from './notes.ts'
 import { createDeliveryQueue, type HeldItem, type WaitingItem } from './queue.ts'
 import { rulesOf, runPageOnly } from './run-page.ts'
 
@@ -260,6 +272,8 @@ export interface DeliveryServiceOptions {
    * 不给就是还没接上，上报的格式和原来一样。
    */
   approvalUrl?: (taskId: string, approvalId: string) => string
+  /** 断开时没能关掉的点头：重新领、上报之前先补关，关不上这一次就不收（add-conversation D11）。 */
+  approvals?: Pick<ApprovalUpkeep, 'close'>
   now?: () => number
   newTaskId?: (nowMs: number) => string
   newClaimId?: () => string
@@ -305,7 +319,12 @@ export interface DeliveryService {
     body: unknown,
     opts: { caller: Caller; confirm?: () => Promise<Result<Principal>> },
   ): Promise<Result<OpenDeliveryReportData>>
-  acceptTask(id: string, body: unknown, opts: { caller: Caller }): Result<DecideTaskData>
+  /** `on_page`：使用者正开着这张任务的页面，由那张表单的处理写明，请求里带不进来（add-conversation D12）。 */
+  acceptTask(
+    id: string,
+    body: unknown,
+    opts: { caller: Caller; on_page?: true },
+  ): Result<DecideTaskData>
   /** 退回待验收的结果单；或退回已自动完成的、撤回在平台上签收的任务（重新排队，指回交这一版的角色）。 */
   returnTask(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<DecideTaskData>>
   handoff(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<HandoffTaskData>>
@@ -1071,15 +1090,16 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     }
     const asked = approvalsOf(events)
     const open = asked.filter((a) => a.state === 'waiting' || a.state === 'agreed').length
+    const notes = notesFor(task, events)
     const limit = approvalLimit(
       open,
       talkRoom(
-        talkTask(task, events),
+        talkTask(events),
         [
           ...asked,
           { ...approval, asked_at: '', asked_seq: 0, note: null, state: 'waiting' as const },
         ],
-        notesFor(task, events),
+        { unread: notes.unread.map((n) => n.payload.text), read: notes.read },
       ),
     )
     if (limit !== null) return fail('failure', 'approval_limit', limit)
@@ -1108,6 +1128,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     )
     return written.ok ? receipt(approval.approval_id, false) : written
   }
+
+  const closeMissed = (id: string): Result<null> => o.approvals?.close(id) ?? ok(null)
 
   const notVerifying = (task: TaskView) =>
     fail('failure', 'not_verifying', `任务状态为 ${task.status}，没有待验收的结果单`, {
@@ -1904,6 +1926,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               })
           }
         }
+        const closed = closeMissed(id)
+        if (!closed.ok) return closed
         const existing = decision.existing
         if (isTrial(task)) {
           // 试单从领到交是同一份凭据；绑定了凭据的只有那一份能领（add-bot-connect D17）。
@@ -1994,6 +2018,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const task = ledger.getTask(next.task_id)
       if (!task) return fail('failure', 'internal_error', '选中的任务读不到')
+      const closed = closeMissed(task.id)
+      if (!closed.ok) return closed
       const taken = takeTask(caller, task, ledger.activeClaim(task.id), now())
       return taken.ok ? ok({ kind: 'task', ...taken.data }) : taken
     },
@@ -2115,6 +2141,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         return invalidArguments('交付上报', parsed.error.issues, body, deliveryReportKeys(status))
       }
       const report = parsed.data
+      if (report.status !== 'failed') {
+        const closed = closeMissed(id)
+        if (!closed.ok) return closed
+      }
       const events = ledger.taskEvents(id)
       // 等点头、答完还没重新领时，只收报失败；原样重发的那次申请在里面先认（add-conversation D11）。
       if (report.status === 'approval') return askApproval(caller, task, claim, report, events, at)
@@ -2305,10 +2335,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!canReport) return notRunning()
       const verdict = verdictBy(events, actor, report.did)
       if (verdict.kind === 'invalid') return wrongField('did', verdict.message)
-      const unseen = unseenNotes(events, actor)
       // 使用者自己交的：补的就是他的话，不用再给他看一遍。
-      const seen_note = report.seen_note ?? (actor === USER_ACTOR ? unseen?.seen_note : undefined)
-      if (unseen !== null && seen_note !== unseen.seen_note) {
+      const seen_note =
+        report.seen_note ??
+        (actor === USER_ACTOR ? unreadNotes(events, actor).at(-1)?.payload.note_id : undefined)
+      const unseen = unseenNotes(events, actor, seen_note)
+      if (unseen !== null) {
         return fail(
           'failure',
           'notes_unread',
@@ -2430,6 +2462,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const { task, pending, input } = checked.data
       const note = input.note
       const signer = callerActor(opts.caller)
+      if (opts.on_page !== true && settlementOf(pending)?.web_only) {
+        const url = `/ui/tasks/${encodeURIComponent(id)}`
+        return fail(
+          'failure',
+          'use_task_page',
+          `这份结果里有要你看过再决定的事，这里签不了。请打开这张任务，看过原因再签收：${url}`,
+          { url },
+        )
+      }
       // 取证没通过时签收要另外确认（D22）：网页、接口、命令行都经这里，与账本校验用同一个判断函数。
       const gate = evidenceGate(task, pending.submission_id, input.evidence_ack)
       if (!gate.ok) return gate

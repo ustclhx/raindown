@@ -259,6 +259,8 @@ export const PROTOCOL_ERRORS = {
   not_handoffable: { status: 409, kind: 'failure' },
   /** 工作流的任务不能在这里处理，要去那次运行（add-task-sharing-rules D2）；details.run_id 是哪次。 */
   use_run_page: { status: 409, kind: 'failure' },
+  /** 要看着原因签收的，只能在这张任务的页面上签（add-conversation D12）；details.url 是那一页。 */
+  use_task_page: { status: 409, kind: 'failure' },
   // 工作流（add-flows）。查不到定义、查不到运行。
   flow_not_found: { status: 404, kind: 'failure' },
   flow_run_not_found: { status: 404, kind: 'failure' },

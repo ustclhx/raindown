@@ -25,7 +25,7 @@ import {
   wakePlanOf,
   withoutReportOutcomes,
 } from '@raindown/core'
-import { waitingApproval } from '../ledger/approvals.ts'
+import { approvalsOf, waitingApproval } from '../ledger/approvals.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import type { HubLogger } from '../server/maintenance.ts'
 import { blockedText } from './blocked.ts'
@@ -92,8 +92,6 @@ const CLOSING: Partial<Record<LedgerEvent['type'], InboxCloseReason>> = {
   'task.auto_accepted': 'task_done',
   'task.failed': 'task_failed',
   'task.cancelled': 'task_cancelled',
-  // 断开时关掉的点头：不用再点了，任务页给换人或停（add-conversation D11）。
-  'task.approval_closed': 'superseded',
 }
 
 const STATUS_CLOSE: Readonly<Record<TaskStatus, InboxCloseReason>> = {
@@ -350,14 +348,16 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   const openTaskItems = (taskId: string) =>
     ledger.listInboxItems({ task_id: taskId, source: 'task', state: 'open', limit: 1000 })
 
-  /** 关闭任务上源事件早于 cause 的未关闭条目的草稿。 */
+  /** 关闭任务上源事件早于 cause 的未关闭条目的草稿；给了 `only` 就只关这几条。 */
   function closeTaskDrafts(
     task: { id: string; workspace: string },
     reason: InboxCloseReason,
     cause: { seq?: number; actor?: string; via?: InboxVia; note?: string },
+    only?: ReadonlySet<string>,
   ): EventInput[] {
     const out: EventInput[] = []
     for (const item of openTaskItems(task.id)) {
+      if (only !== undefined && !only.has(item.id)) continue
       const sourceSeq = holdSourceSeq(item.id)
       if (cause.seq !== undefined && Number.isFinite(sourceSeq) && sourceSeq >= cause.seq) continue
       out.push({
@@ -493,6 +493,20 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         ...(via ? { via } : {}),
       }),
     )
+  }
+
+  /**
+   * 断开时关掉的点头（add-conversation D11）：不用再点了，只关说这几件的提醒；同一张任务上的提问、到期照旧
+   * 等使用者处理。
+   */
+  function onApprovalClosed(e: EventOf<'task.approval_closed'>) {
+    const task = ledger.getTask(e.task_id ?? '')
+    if (!task) return
+    const asked = approvalsOf(ledger.taskEvents(task.id)).filter((a) =>
+      e.payload.approval_ids.includes(a.approval_id),
+    )
+    const only = new Set(asked.map((a) => blockedItemId(a.asked_seq)))
+    write(...closeTaskDrafts(task, 'superseded', { seq: e.seq, actor: e.actor }, only))
   }
 
   /**
@@ -677,6 +691,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       if (e.type === 'task.pickup_overdue') openPick(e)
       else if (e.type === 'task.blocked') onBlocked(e)
       else if (e.type === 'task.claim_expired') onClaimExpired(e)
+      else if (e.type === 'task.approval_closed') onApprovalClosed(e)
       else if (e.type === 'task.handed_off') onHandedOff(e)
       else if (e.type === 'task.trial_finished') onTrialFinished(e)
       else if (e.type === 'task.auto_closed') {
