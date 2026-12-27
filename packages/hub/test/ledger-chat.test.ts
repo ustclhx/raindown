@@ -42,7 +42,10 @@ const turn = (s: LedgerStore, n: number) => {
 }
 /** 重建两次，投影和正文都不变。 */
 const rebuilt = (s: LedgerStore, chats: number[]) => {
-  const all = () => [s.snapshot(), chats.map((c) => [s.chats.texts(H(c)), s.chats.held(H(c))])]
+  const all = () => [
+    s.snapshot(),
+    chats.map((c) => [s.chats.texts(H(c)), ['aa', 'bb', 'cc'].map((r) => s.chats.held(H(c), r))]),
+  ]
   const before = all()
   for (let i = 0; i < 2; i++) must(s.rebuild())
   expect(all()).toEqual(before)
@@ -272,6 +275,52 @@ describe('重新排队', () => {
     rebuilt(store, [1])
   })
 
+  test('转成任务的依据：只能是使用者自己说过的句子；bot 说的、还没有的都不收', async () => {
+    const { store } = await ledger()
+    say(store, 0, 1, 1, 'aa')
+    say(store, 0, 1, 1, 'aa')
+    ok(store, 1, [['role:aa', claimed(1, 1, 1, 'aa', 10)]])
+    ok(store, 2, [['role:aa', ended(1, 1, 'replied', { claim: 1, reply: 3 })]], [text(1, 3)])
+    for (const msgs of [[3], [2, 3], [2, 99]])
+      expect(refused(store, 3, [['user', chatTask('t-1', 1, msgs, 'owner', 'bb')]])).toContain(
+        '使用者自己说过的',
+      )
+    ok(store, 3, [['user', chatTask('t-1', 1, [1, 2], 'owner', 'bb')]])
+    rebuilt(store, [1])
+  })
+
+  test('转成任务：选中的落在几轮里，没结束的都要一起结束，剩下的各排各的', async () => {
+    const { store } = await ledger()
+    say(store, 0, 1, 1, 'aa')
+    say(store, 0, 1, 1, 'aa')
+    say(store, 0, 1, 2, 'bb')
+    const make = ['user', chatTask('t-1', 1, [1, 3], 'owner', 'bb')] as const
+    const end = (n: number, msgs: number[]) =>
+      ['user', ended(1, n, 'tasked', { done: [{ op: 'task', msgs, task: 't-1' }] })] as const
+    const rest = ['user', sent(1, 3, 'aa', [2], { from: { turn_id: Q(1), why: 'rest' } })] as const
+    expect(refused(store, 1, [make])).toContain('都要一起结束')
+    expect(refused(store, 1, [make, end(1, [1]), rest])).toContain('都要一起结束')
+    expect(refused(store, 1, [make, end(2, [3])])).toContain('都要一起结束')
+    expect(
+      refused(store, 1, [make, end(1, [1]), rest, ['user', ended(1, 2, 'stopped')]]),
+    ).toContain('都要一起结束')
+    ok(store, 1, [make, end(1, [1]), end(2, [3]), rest])
+    expect(turn(store, 3)).toMatchObject({ state: 'waiting', msgs: [2] })
+    rebuilt(store, [1])
+  })
+
+  test('转成任务的同一批里就删掉对话，说清不收', async () => {
+    const { store } = await ledger()
+    say(store, 0, 1, 1, 'aa')
+    expect(
+      refused(store, 1, [
+        ['user', chatTask('t-1', 1, [1], 'owner', 'bb')],
+        ['user', ended(1, 1, 'tasked', { done: [{ op: 'task', msgs: [1], task: 't-1' }] })],
+        ['user', deleted(1)],
+      ]),
+    ).toContain('删对话要单独写')
+  })
+
   test('再问一次：只有没回成和到期的，全部几句，只排一次，发给原来的 bot', async () => {
     const { store } = await ledger()
     say(store, 0, 1, 1, 'aa')
@@ -374,15 +423,161 @@ describe('总入口的一次决定', () => {
     ]
     expect(refused(store, 2, ask(all, []), [text(1, 12)])).toContain('最多 10 句')
     ok(store, 2, ask([2, 3], [1, ...all.slice(3)]), [text(1, 12, '哪一个？')])
-    expect(store.chats.held(H(1))).toEqual([2, 3])
+    expect(store.chats.held(H(1), 'cc')).toEqual([2, 3])
     const next = (msgs: number[]) => [['user', sent(1, 2, 'cc', msgs)] as const]
     expect(refused(store, 3, next([3, 13]), [text(1, 13)])).toContain('全带上')
     expect(refused(store, 3, next([1, 2, 3, 13]), [text(1, 13)])).toContain('全带上')
     ok(store, 3, [['user', chatTask('t-1', 1, [3], 'owner', 'aa')]])
-    expect(store.chats.held(H(1))).toEqual([2])
+    expect(store.chats.held(H(1), 'cc')).toEqual([2])
     ok(store, 4, next([2, 13]), [text(1, 13)])
-    expect(store.chats.held(H(1))).toEqual([])
+    expect(store.chats.held(H(1), 'cc')).toEqual([])
     rebuilt(store, [1])
+  })
+
+  test('问回来的只归问的那一位：换了总入口不带给新的，各挂各的，删掉就清空', async () => {
+    const { store } = await ledger()
+    entryTurn(store)
+    ok(
+      store,
+      2,
+      [
+        [
+          'role:cc',
+          route([
+            { op: 'ask', msgs: [1], reply: 3 },
+            { op: 'ignore', msgs: [2] },
+          ]),
+        ],
+      ],
+      [text(1, 3)],
+    )
+    const held = () => ['cc', 'bb'].map((r) => store.chats.held(H(1), r))
+    expect(held()).toEqual([[1], []])
+    const next = (to: string, turn: number, msgs: number[]) =>
+      [store, 3, [['user', sent(1, turn, to, msgs)]], [text(1, msgs.at(-1) as number)]] as const
+    expect(refused(...next('bb', 2, [1, 4]))).toContain('全带上')
+    ok(...next('bb', 2, [4]))
+    expect(held()).toEqual([[1], []])
+    ok(store, 4, [['role:bb', claimed(1, 2, 2, 'bb', 60, true)]])
+    ok(
+      store,
+      5,
+      [
+        [
+          'role:bb',
+          ended(1, 2, 'routed', { claim: 2, done: [{ op: 'ask', msgs: [4], reply: 5 }] }),
+        ],
+      ],
+      [text(1, 5)],
+    )
+    expect(held()).toEqual([[1], [4]])
+    expect(refused(...next('cc', 3, [1, 4, 6]))).toContain('全带上')
+    ok(...next('cc', 3, [1, 6]))
+    expect(held()).toEqual([[], [4]])
+    rebuilt(store, [1])
+    ok(store, 6, [['user', deleted(1)]])
+    expect(held()).toEqual([[], []])
+    rebuilt(store, [1])
+  })
+
+  test('那一轮正在回时，给它的新话只能并进去：说的、改发来的，另起一轮都不收', async () => {
+    const { store } = await ledger()
+    entryTurn(store)
+    expect(refused(store, 2, [['user', sent(1, 2, 'cc', [3])]], [text(1, 3)])).toContain(
+      '并进那一轮',
+    )
+    say(store, 2, 1, 2, 'aa')
+    const move = (to: number) =>
+      [
+        ['user', ended(1, 2, 'moved')],
+        ['user', sent(1, to, 'cc', [3], { from: { turn_id: Q(2), why: 'moved' } })],
+      ] as const
+    expect(refused(store, 3, move(3))).toContain('并进那一轮')
+    ok(store, 3, move(1))
+    expect(turn(store, 1)).toMatchObject({ state: 'waiting', msgs: [1, 2, 3] })
+    rebuilt(store, [1])
+  })
+
+  test('接手普通的一轮不能换成总入口的那一包，反过来可以', async () => {
+    const { store } = await ledger()
+    say(store, 0, 1, 1, 'cc')
+    ok(store, 1, [['role:cc', claimed(1, 1, 1, 'cc', 60)]])
+    say(store, 2, 1, 2, 'cc')
+    expect(refused(store, 3, [['role:cc', claimed(1, 1, 2, 'cc', 60, true)]])).toContain(
+      '不能换成总入口',
+    )
+    ok(store, 3, [['role:cc', claimed(1, 1, 2, 'cc', 60)]])
+    ok(store, 4, [['user', ended(1, 1, 'stopped')]])
+    ok(store, 5, [['role:cc', claimed(1, 2, 3, 'cc', 60, true)]])
+    // 接手时已经不是总入口了，照普通的一轮；这以后的话另起一轮。
+    ok(store, 6, [['role:cc', claimed(1, 2, 4, 'cc', 60)]])
+    say(store, 7, 1, 3, 'cc')
+    rebuilt(store, [1])
+  })
+
+  test('做的和报的逐条对上：多派一张、补的句子对不上、单独建单，都不收', async () => {
+    const { store } = await ledger()
+    entryTurn(store)
+    const make = (id: string, msgs: number[]) =>
+      ['role:cc', chatTask(id, 1, msgs, 'entry', 'aa')] as const
+    const only = [
+      'role:cc',
+      route([
+        { op: 'dispatch', msgs: [1], task: 't-1' },
+        { op: 'ignore', msgs: [2] },
+      ]),
+    ] as const
+    expect(refused(store, 2, [make('t-1', [1]), make('t-2', [2]), only])).toContain('逐条对上')
+    expect(refused(store, 2, [make('t-1', [1])])).toContain('逐条对上')
+    ok(store, 2, [make('t-1', [1]), only])
+    say(store, 3, 1, 2, 'cc')
+    say(store, 3, 1, 2, 'cc')
+    ok(store, 4, [['role:cc', claimed(1, 2, 2, 'cc', 60, true)]])
+    const add = (n: number, msgs: number[]) =>
+      ['role:cc', noted('t-1', n, '补', [1, msgs])] as const
+    const done = (...list: ChatDone[]) =>
+      ['role:cc', ended(1, 2, 'routed', { claim: 2, done: list })] as const
+    const one: ChatDone = { op: 'attach', msgs: [3], task: 't-1' }
+    const two: ChatDone = { op: 'attach', msgs: [4], task: 't-1' }
+    expect(
+      refused(
+        store,
+        5,
+        [add(1, [3]), add(2, [4]), done(one, { op: 'ask', msgs: [4], reply: 5 })],
+        [text(1, 5)],
+      ),
+    ).toContain('逐条对上')
+    // 只补了一次，写成两次。
+    expect(refused(store, 5, [add(1, [3]), done(one, one, { op: 'ignore', msgs: [4] })])).toContain(
+      '逐条对上',
+    )
+    ok(store, 5, [add(1, [3]), add(2, [4]), done(one, two)])
+    rebuilt(store, [1])
+  })
+
+  test('不跨项目：对话在甲，建单、停掉、补话都只能是甲的任务', async () => {
+    const { store } = await ledger()
+    const other = 'ws/demo-app'
+    // 编号对不上任何对话时，账本不知道它属于哪个项目。
+    ok(store, 0, [['role:cc', chatTask('t-1', 1, [1], 'entry', 'aa', other)]])
+    entryTurn(store, 1)
+    for (const [actor, via] of [
+      ['role:cc', 'entry'],
+      ['user', 'owner'],
+    ] as const)
+      expect(refused(store, 2, [[actor, chatTask('t-2', 1, [1], via, 'aa', other)]])).toContain(
+        '另一个项目',
+      )
+    for (const [op, draft] of [
+      ['stop', cancelled('t-1', [1, [1]], other)],
+      ['attach', noted('t-1', 1, '补', [1, [1]], other)],
+    ] as const)
+      expect(
+        refused(store, 2, [
+          ['role:cc', draft],
+          ['role:cc', route([{ op, msgs: [1], task: 't-1' }])],
+        ]),
+      ).toContain('只能动自己在这个对话里派出去的')
   })
 
   /** 第 1 轮派出 `t-1` 给 aa，第 2 轮 `cc` 又领走，手上是第 2 句。 */
@@ -454,7 +649,16 @@ describe('总入口的一次决定', () => {
   test('使用者自己建的、别的总入口派的，都动不了', async () => {
     const store = await dispatched()
     ok(store, 5, [['user', chatTask('t-2', 1, [1], 'owner', 'aa')]])
-    ok(store, 5, [['role:bb', chatTask('t-3', 1, [1], 'entry', 'aa')]])
+    // 换过总入口：`bb` 在它自己的一轮里派的。
+    say(store, 5, 1, 3, 'bb')
+    ok(store, 5, [['role:bb', claimed(1, 3, 3, 'bb', 60, true)]])
+    ok(store, 5, [
+      ['role:bb', chatTask('t-3', 1, [3], 'entry', 'aa')],
+      [
+        'role:bb',
+        ended(1, 3, 'routed', { claim: 3, done: [{ op: 'dispatch', msgs: [3], task: 't-3' }] }),
+      ],
+    ])
     for (const t of ['t-2', 't-3'])
       expect(refused(store, 6, [note([1, [2]], t), act('attach', [2], t)])).toContain(
         '只能动自己在这个对话里派出去的',
@@ -473,6 +677,8 @@ test('bot 自己起的：任务先写，依据这一轮每一句', async () => {
       ['role:aa', ended(1, 1, 'started', { claim: 1, done: [{ op: 'start', msgs, task: 't-1' }] })],
     ] as const
   expect(refused(store, 2, start([1]))).toContain('每一句')
+  // 建单和结束必须同一批：先单独建好，以后再拿来报，不收。
+  expect(refused(store, 2, start([1, 2]).slice(0, 1))).toContain('逐条对上')
   ok(store, 2, start([1, 2]))
   rebuilt(store, [1])
 })
@@ -537,6 +743,67 @@ test('伪造的写入逐种被拒，账本和投影都不变', async () => {
   expect(refused(store, 3, [['role:aa', claimed(1, 1, 1, 'aa', 20)]])).toContain('用过了')
 })
 
+test('重发号按同一批认：同一毫秒里又送来一次也不收，同一批里的几条能共用', async () => {
+  const { store } = await ledger()
+  const key = keyOf(0xabd)
+  ok(store, 0, [['user', sent(1, 1, 'aa', [1], { key })]], [text(1, 1)])
+  expect(refused(store, 0, [['user', sent(1, 1, 'aa', [2], { key })]], [text(1, 2)])).toContain(
+    '已经用过',
+  )
+  ok(
+    store,
+    0,
+    [
+      ['user', sent(1, 1, 'aa', [2], { key: keyOf(0xabe) })],
+      ['user', sent(1, 2, 'bb', [3], { key: keyOf(0xabe) })],
+    ],
+    [text(1, 2), text(1, 3)],
+  )
+  rebuilt(store, [1])
+})
+
+test('重放完再查一遍：账本里有改发、转成任务却没重新排的，重建失败，原来的投影留着', async () => {
+  for (const [how, done] of [
+    ['moved', undefined],
+    ['tasked', [{ op: 'task', msgs: [1], task: 't-1' }]],
+  ] as const) {
+    const { store, path } = await ledger()
+    say(store, 0, 1, 1, 'aa')
+    say(store, 0, 1, 1, 'aa')
+    const db = await openDatabase(path)
+    const insert = (type: string, task_id: string | null, payload: object) =>
+      db
+        .prepare(
+          'INSERT INTO events (ts, type, workspace, task_id, actor, payload_json) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(
+          new Date(T0 + 60_000).toISOString(),
+          type,
+          'ws/demo',
+          task_id,
+          'user',
+          JSON.stringify(payload),
+        )
+    if (how === 'tasked')
+      insert(
+        'task.created',
+        't-1',
+        chatTask('t-1', 1, [1], 'owner', 'bb').payload as unknown as object,
+      )
+    insert(
+      'chat.ended',
+      null,
+      ended(1, 1, how, done === undefined ? {} : { done: done as unknown as ChatDone[] })
+        .payload as unknown as object,
+    )
+    db.close()
+    const before = store.snapshot()
+    const r = store.rebuild()
+    expect([how, r.ok ? '' : r.error.code]).toEqual([how, 'ledger_inconsistent'])
+    expect(store.snapshot()).toEqual(before)
+  }
+})
+
 test('重放时再核：账本里混进一条越权的领取，重建失败，原来的投影留着', async () => {
   const { store, path } = await ledger()
   say(store, 0, 1, 1, 'aa')
@@ -579,6 +846,105 @@ describe('正文', () => {
     ok(store, 0, [['user', sent(1, 1, 'aa', [1])]], [text(1, 1, '只在正文里')])
     expect(JSON.stringify([store.chats.events(H(1)), store.snapshot()])).not.toContain('只在正文里')
   })
+
+  test('存的是校验以后的话：两头的空白不算字数，也不存', async () => {
+    const { store } = await ledger()
+    ok(store, 0, [['user', sent(1, 1, 'aa', [1])]], [text(1, 1, `${' '.repeat(2500)}好\n`)])
+    expect(store.chats.texts(H(1))[0]?.text).toBe('好')
+  })
+
+  test('从这个对话起的任务：按先后给，别的对话的不算，删掉以后是空的', async () => {
+    const { store } = await ledger()
+    say(store, 0, 1, 1, 'aa')
+    say(store, 0, 2, 2, 'bb')
+    for (const c of [1, 2]) ok(store, 1, [['user', ended(c, c, 'stopped')]])
+    ok(store, 2, [['user', chatTask('t-2', 1, [1], 'owner', 'aa')]])
+    ok(store, 2, [['user', chatTask('t-3', 2, [1], 'owner', 'aa')]])
+    ok(store, 2, [['user', chatTask('t-1', 1, [1], 'owner', 'aa')]])
+    const of = (c: number) => store.chats.tasks(H(c)).map((e) => [e.type, e.task_id])
+    expect(of(1)).toEqual([
+      ['task.created', 't-2'],
+      ['task.created', 't-1'],
+    ])
+    ok(store, 3, [['user', deleted(1)]])
+    expect([of(1), of(2)]).toEqual([[], [['task.created', 't-3']]])
+  })
+
+  /** 目录里哪些文件还找得到这段原文。 */
+  const filesWith = (dir: string, words: string) =>
+    readdirSync(dir).filter((f) => readFileSync(join(dir, f)).includes(Buffer.from(words)))
+
+  test('删的时候别的连接正占着：照样删成、马上返回、通知照发；记着没清完，放开以后再试就没了', async () => {
+    const { store, dir, path } = await ledger()
+    const mark = '占着也要删'
+    ok(store, 0, [['user', sent(1, 1, 'aa', [1])]], [text(1, 1, mark)])
+    const other = await openDatabase(path)
+    other.exec('BEGIN')
+    other.prepare('SELECT COUNT(*) FROM events').get()
+    const heard: string[] = []
+    store.subscribe((e) => heard.push(e.type))
+    const from = performance.now()
+    ok(store, 1, [['user', deleted(1)]])
+    expect(store.chats.retryCleanup()).toBe(false)
+    expect(performance.now() - from).toBeLessThan(1500)
+    expect([heard, store.chats.texts(H(1)), store.chats.pendingCleanup()]).toEqual([
+      ['chat.deleted'],
+      [],
+      true,
+    ])
+    expect(filesWith(dir, mark).length).toBeGreaterThan(0)
+    other.exec('ROLLBACK')
+    expect([store.chats.retryCleanup(), store.chats.pendingCleanup()]).toEqual([true, false])
+    expect(filesWith(dir, mark)).toEqual([])
+    expect(store.chats.retryCleanup()).toBe(true)
+    other.close()
+  }, 20_000)
+
+  test('删到一半退出、清理报错：没提交的原样都在；提交了的再打开就清干净；报错不算删除失败', async () => {
+    const mark = '中途退出也要删'
+    for (const point of ['commit', 'clean', 'error']) {
+      const { store, dir, path } = await ledger()
+      ok(store, 0, [['user', sent(1, 1, 'aa', [1])]], [text(1, 1, mark)])
+      const before = [store.seq(), store.snapshot(), store.chats.texts(H(1))]
+      store.close()
+      const child = Bun.spawn([process.execPath, join(import.meta.dir, 'chat-delete-crash.ts')], {
+        env: { ...process.env, LEDGER: path, POINT: point, CHAT: H(1), WORDS: mark },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      await child.exited
+      const said = [
+        await new Response(child.stdout).text(),
+        await new Response(child.stderr).text(),
+      ]
+      if (point === 'error') {
+        expect(said).toEqual([
+          JSON.stringify({
+            ok: true,
+            heard: ['chat.deleted'],
+            first: [true, true],
+            again: [false, true, true],
+            fixed: [true, false, false],
+          }),
+          '',
+        ])
+        continue
+      }
+      expect([point, child.signalCode, ...said]).toEqual([point, 'SIGKILL', '', ''])
+      const left = filesWith(dir, mark)
+      expect(left.length).toBeGreaterThan(0)
+      const again = await openLedger(path, { now: () => T0 })
+      cleanups.push(() => again.close())
+      if (point === 'commit')
+        expect([again.seq(), again.snapshot(), again.chats.texts(H(1))]).toEqual(before)
+      else
+        expect([
+          filesWith(dir, mark),
+          again.chats.texts(H(1)),
+          again.chats.pendingCleanup(),
+        ]).toEqual([[], [], false])
+    }
+  }, 30_000)
 
   test('删对话：正文、轮次都没了，别的对话不动；库文件、预写日志、之后的备份里按原文找不到', async () => {
     const { store, dir, path } = await ledger()
@@ -631,7 +997,8 @@ describe('正文', () => {
       const commit = (type: string, payload: object, words: ChatTextInput[] = []) => {
         const events = [{ type, payload, actor: 'user', ts: '' }] as unknown as LedgerEvent[]
         db.transaction(() => expect(texts.write(events, words)).toBeNull())
-        texts.finish(events)
+        texts.committed(events)
+        expect(texts.retry()).toBe(true)
       }
       const next: number[] = []
       for (let i = 0; i < 900; i++) {
@@ -651,6 +1018,8 @@ describe('正文', () => {
       expect(has()).toBe(true)
       commit('chat.deleted', { chat_id: H(3) })
       expect([seed, has()]).toEqual([seed, false])
+      // 清日志时等得短，平时写账本等别人的时间不变。
+      expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 })
       db.close()
     }
   }, 30_000)

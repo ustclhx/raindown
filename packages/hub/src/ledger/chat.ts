@@ -9,6 +9,7 @@ import {
   type LedgerEvent,
   mergeMsgs,
   type Result,
+  roleActor,
   type SqlValue,
 } from '@raindown/core'
 import type { ChatTurn } from '../chat/types.ts'
@@ -90,10 +91,16 @@ export interface ChatReader {
   events(chat_id: string): LedgerEvent[]
   /** 正文，按编号；`after` 之后的。 */
   texts(chat_id: string, after?: number): ChatText[]
-  /** 总入口问回来、还没再给过谁的那几句，从小到大。 */
-  held(chat_id: string): number[]
+  /** 从这个对话起的建单事件，从旧到新；对话删掉以后是空的。 */
+  tasks(chat_id: string): EventOf<'task.created'>[]
+  /** `role` 当总入口时问回来、还挂着的那几句，从小到大。换了总入口，原来那位挂着的不归新的。 */
+  held(chat_id: string, role: string): number[]
   /** 下一句的编号。 */
   nextNo(chat_id: string): number
+  /** 删掉的对话在预写日志里还没清完：别的连接正占着，或清的时候出了错。 */
+  pendingCleanup(): boolean
+  /** 再清一次：清掉了或没有要清的返回 true，没清掉返回 false。不抛错，不等超过几百毫秒。 */
+  retryCleanup(): boolean
 }
 
 interface Query {
@@ -160,12 +167,24 @@ export function createChatQueries(q: Query) {
     if (r === undefined) return 1
     return Math.max(...newMessages(r.type, JSON.parse(r.payload_json))) + 1
   }
-  const held = (chat_id: string, bound = END): number[] => {
-    const rows = q.all<{ type: string; payload_json: string }>(
-      `SELECT seq, type, payload_json FROM events WHERE ${CHAT_EVENTS}
+  /** 使用者自己说过的是哪几句。 */
+  const ownerMsgs = (chat_id: string, bound = END): Set<number> =>
+    new Set(
+      q
+        .all<{ payload_json: string }>(
+          `SELECT payload_json FROM events WHERE ${CHAT_EVENTS}
+             AND json_extract(payload_json, '$.chat_id') = ? AND seq < ? AND type = 'chat.sent'`,
+          chat_id,
+          bound,
+        )
+        .flatMap((r) => newMessages('chat.sent', JSON.parse(r.payload_json))),
+    )
+  const held = (chat_id: string, role: string, bound = END): number[] => {
+    const rows = q.all<{ type: string; actor: string; payload_json: string }>(
+      `SELECT seq, type, actor, payload_json FROM events WHERE ${CHAT_EVENTS}
          AND json_extract(payload_json, '$.chat_id') = ? AND seq < ?
        UNION ALL
-       SELECT seq, type, payload_json FROM events WHERE type = 'task.created'
+       SELECT seq, type, actor, payload_json FROM events WHERE type = 'task.created'
          AND json_extract(payload_json, '$.basis.chat_id') = ? AND seq < ?
          AND json_extract(payload_json, '$.basis.via') = 'owner'
        ORDER BY seq`,
@@ -177,17 +196,20 @@ export function createChatQueries(q: Query) {
     const out = new Set<number>()
     for (const r of rows) {
       const p = JSON.parse(r.payload_json)
-      if (r.type === 'chat.ended') {
+      if (r.type === 'chat.deleted') out.clear()
+      else if (r.type === 'chat.ended') {
+        // 问回来的只能是领着那一轮的角色自己写的，写入者就是它。
+        if (r.actor !== roleActor(role)) continue
         for (const d of (p as EventOf<'chat.ended'>['payload']).done ?? [])
           if (d.op === 'ask') for (const n of d.msgs) out.add(n)
-      } else {
-        const gone: number[] = r.type === 'chat.sent' ? p.msgs : (p.basis?.msgs ?? [])
+      } else if (r.type !== 'chat.claimed') {
+        const gone: number[] = r.type === 'chat.sent' ? p.msgs : p.basis.msgs
         for (const n of gone) out.delete(n)
       }
     }
     return mergeMsgs([...out])
   }
-  return { turn, turns, last, nextNo, held }
+  return { turn, turns, last, nextNo, ownerMsgs, held }
 }
 export type ChatQueries = ReturnType<typeof createChatQueries>
 
@@ -273,13 +295,17 @@ export function createChatApplier(db: Database): (e: LedgerEvent) => void {
   }
 }
 
+/** 清预写日志时最多等别的连接多久；平时写账本等多久不变。 */
+const CLEANUP_BUSY_MS = 100
+
 /**
- * 正文的写和删。写入收口在事务里调用 `write`，提交之后调用 `finish`。
+ * 正文的写和删。写入收口在事务里调用 `write`，提交之后调用 `committed`，通知发完再 `retry`。
  *
  * "删掉就真的没了"靠三样，少一样都会在库文件里留下原文：
  * 1. 连接打开时开 `secure_delete`（`openLedger`）：删掉的行、腾出来的页用零盖掉；
  * 2. 删完把剩下的正文整张重写：页面拆分、合并时挪过的行会在页缝里留下旧副本，第 1 样盖不到它；
- * 3. 提交以后把预写日志收掉：旧的页还在里面。
+ * 3. 提交以后把预写日志收掉：旧的页还在里面。别的连接占着、清理出错都不算删除失败，记下来再试；提交以后
+ *    突然退出的，下次打开账本时补上（`recover`）。
  */
 export function createChatTexts(db: Database, known: (text: string) => boolean) {
   const columns = 'chat_id, n, "from", "to", text, external, at'
@@ -287,6 +313,24 @@ export function createChatTexts(db: Database, known: (text: string) => boolean) 
     db.prepare(`INSERT INTO chat_texts (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(...r)
   const deletedIn = (events: readonly LedgerEvent[]) =>
     events.flatMap((e) => (e.type === 'chat.deleted' ? [e.payload.chat_id] : []))
+
+  let pending = false
+  const retry = (): boolean => {
+    if (!pending) return true
+    try {
+      const { timeout } = db.prepare('PRAGMA busy_timeout').get() as { timeout: number }
+      db.exec(`PRAGMA busy_timeout = ${CLEANUP_BUSY_MS}`)
+      try {
+        const r = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy: number }
+        pending = r.busy !== 0
+      } finally {
+        db.exec(`PRAGMA busy_timeout = ${timeout}`)
+      }
+    } catch {
+      // 清不掉就还记着没清完，等下一次。
+    }
+    return !pending
+  }
 
   return {
     texts(chat_id: string, after = 0): ChatText[] {
@@ -309,10 +353,11 @@ export function createChatTexts(db: Database, known: (text: string) => boolean) 
           const t = left.get(`${chat_id}:${n}`)
           if (t === undefined) return wrong('新说的每一句都要带正文，和事件一起写')
           left.delete(`${chat_id}:${n}`)
-          if (!chatText.safeParse(t.text).success) return wrong('这句话是空的，或者太长')
-          if (known(t.text) || findHighConfidenceSecrets(t.text).length > 0)
+          const words = chatText.safeParse(t.text)
+          if (!words.success) return wrong('这句话是空的，或者太长')
+          if (known(words.data) || findHighConfidenceSecrets(words.data).length > 0)
             return fail('failure', 'secret_detected', '话里有密钥，没有存')
-          insert([chat_id, n, e.actor, to, t.text, t.external ? 1 : 0, e.ts])
+          insert([chat_id, n, e.actor, to, words.data, t.external ? 1 : 0, e.ts])
         }
       }
       if (left.size > 0) return wrong('有正文对不上这一批新说的话')
@@ -327,8 +372,20 @@ export function createChatTexts(db: Database, known: (text: string) => boolean) 
       return null
     },
 
-    finish(events: readonly LedgerEvent[]): void {
-      if (deletedIn(events).length > 0) db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()
+    /** 提交以后：这一批删过对话就记下要清，先不清。 */
+    committed(events: readonly LedgerEvent[]): void {
+      if (deletedIn(events).length > 0) pending = true
     },
+    /** 打开账本以后：以前删过对话的清一次。 */
+    recover(): void {
+      const deleted = db
+        .prepare(`SELECT 1 FROM events WHERE ${CHAT_EVENTS} AND type = 'chat.deleted' LIMIT 1`)
+        .get()
+      if (!deleted) return
+      pending = true
+      retry()
+    },
+    pending: () => pending,
+    retry,
   }
 }

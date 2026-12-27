@@ -20,6 +20,8 @@ import {
 } from '@raindown/core'
 import { CHAT_EVENTS, type ChatTurnRow, createChatQueries, newMessages } from './chat.ts'
 
+type Failure = Result<never> | null
+
 /**
  * 对话的账本核对（add-conversation 2.2–2.4），`store.ts` 已经接好。`structure` 写入与重放共用：只看此前的事实
  * 和事件自己的时间，不读文件、当前配置和时钟；`bound` 是序号上界，按事件表核对时只看它之前的。
@@ -28,12 +30,13 @@ import { CHAT_EVENTS, type ChatTurnRow, createChatQueries, newMessages } from '.
  * 谁此刻是总入口账本不知道，只认领取时写下的 `entry`。
  */
 export interface ChatChecks {
-  structure(draft: LedgerEventDraft, ts: string, bound: number): Result<never> | null
+  structure(draft: LedgerEventDraft, ts: string, bound: number): Failure
   /** 只在写入收口核：要一起写的都在这一批里。 */
-  finishBatch(written: readonly LedgerEvent[]): Result<never> | null
+  finishBatch(written: readonly LedgerEvent[]): Failure
+  /** 重放完核一次：该重新排队的都排了。 */
+  finishReplay(): Failure
 }
 
-type Failure = Result<never> | null
 type Draft<T extends LedgerEventDraft['type']> = Extract<LedgerEventDraft, { type: T }>
 
 const invalid = (message: string) => fail('failure', 'invalid_event', message)
@@ -50,6 +53,9 @@ const without = (msgs: readonly number[], gone: readonly number[]) =>
   msgs.filter((n) => !gone.includes(n))
 const msgsOf = (done: readonly ChatDone[] | undefined) => (done ?? []).flatMap((d) => d.msgs)
 
+/** 从对话来的才有依据的几句；别的来源为 null。 */
+const chatBasis = (basis: TaskBasis | undefined) => (basis?.kind === 'chat' ? basis : null)
+
 /** 重新排队的每种原因，来源那一轮得是怎么结束的。 */
 const REQUEUE_AFTER: Readonly<Record<ChatRequeue['why'], readonly ChatEnd[]>> = {
   moved: ['moved'],
@@ -64,8 +70,10 @@ export function createChatChecks(q: {
   get: <T>(sql: string, ...params: SqlValue[]) => T | undefined
   all: <T>(sql: string, ...params: SqlValue[]) => T[]
   credentialProblem: (actor: string, cred: Credential) => string | null
+  /** 正在写的这一批第一条的序号；重放时为 null。 */
+  batchFrom: () => number | null
 }): ChatChecks {
-  const { turn, turns, last, nextNo, held } = createChatQueries(q)
+  const { turn, turns, last, nextNo, ownerMsgs, held } = createChatQueries(q)
 
   /** 对话还在、项目对得上。 */
   const chatProblem = (chat_id: string, workspace: string, bound: number): Failure => {
@@ -125,35 +133,36 @@ export function createChatChecks(q: {
     }
     if (p.wake_plan !== undefined && p.wake_plan.role !== p.to)
       return invalid('叫醒计划的角色必须是收件的 bot')
-    // 一次请求写出的几条在同一批里，时间相同；别的时候再见到同一个重发号，就是重复送达。
-    const before = q.get<{ ts: string }>(
-      `SELECT ts FROM events WHERE type = 'chat.sent' AND json_extract(payload_json, '$.key') = ?
+    // 一次请求写出的几条在同一批里；别的时候再见到同一个重发号，就是重复送达。重放时不知道哪几条是一批，
+    // 只能看时间：同一批的一定相同。
+    const before = q.get<{ seq: number; ts: string }>(
+      `SELECT seq, ts FROM events WHERE type = 'chat.sent' AND json_extract(payload_json, '$.key') = ?
          AND seq < ? ORDER BY seq DESC LIMIT 1`,
       p.key,
       bound,
     )
-    if (before !== undefined && before.ts !== ts) return invalid('这个重发号已经用过')
+    const from = q.batchFrom()
+    if (before !== undefined && (from === null ? before.ts !== ts : before.seq < from))
+      return invalid('这个重发号已经用过')
 
     const open = turns({ chat_id: p.chat_id, role: p.to }).filter((t) => t.state !== 'ended')
-    const waiting = open.find((t) => t.state === 'waiting')
-    const at = turn(p.turn_id)
-    if (waiting !== undefined) {
-      if (waiting.turn_id !== p.turn_id) return invalid('它还有一轮没取走，要并进那一轮')
-    } else if (at !== null) {
-      const merges = at.chat_id === p.chat_id && at.role === p.to && at.state === 'claimed'
-      if (!merges || !at.entry) return invalid('这一轮已经取走或结束了，要另起一轮')
-    }
+    // 在等的、总入口取走还没回的，新话都并进去：后一种让那次领取作废，旧的一方交不上（D7）。
+    const into = open.find((t) => t.state === 'waiting' || t.entry)
+    if (into !== undefined) {
+      if (into.turn_id !== p.turn_id)
+        return invalid('它还有一轮没取走，或者正以总入口在回，要并进那一轮')
+    } else if (turn(p.turn_id) !== null) return invalid('这一轮已经取走或结束了，要另起一轮')
 
     if (p.from !== undefined) {
-      const from = first ? invalid('来源那一轮不在这个对话里') : requeueProblem(p, p.from, bound)
-      if (from !== null) return from
+      const src = first ? invalid('来源那一轮不在这个对话里') : requeueProblem(p, p.from, bound)
+      if (src !== null) return src
     } else {
       const n = Math.max(...p.msgs)
       if (n !== nextNo(p.chat_id, bound)) return invalid('新的一句要接着编号')
       if (p.refs.some((r) => r >= n)) return invalid('转的话不在这个对话里')
       const more = without(p.msgs, [n])
-      if (more.length > 0 && !same(more, held(p.chat_id, bound)))
-        return invalid('除了新的一句，只能带上问回来还挂着的，而且要全带上')
+      if (more.length > 0 && !same(more, held(p.chat_id, p.to, bound)))
+        return invalid('除了新的一句，只能带上它自己问回来还挂着的，而且要全带上')
     }
     return mergeMsgs(p.msgs, ...open.map((t) => t.msgs)).length > CHAT_MSGS_MAX
       ? invalid(`没得到回话的最多 ${CHAT_MSGS_MAX} 句`)
@@ -173,6 +182,9 @@ export function createChatChecks(q: {
       return invalid('上一次领取已经到期，要先记到期')
     if (turns({ role: p.role, state: 'claimed' }).some((x) => x.turn_id !== t.turn_id))
       return invalid('一个 bot 同时只回一轮')
+    // 别的几句可能已经另起一轮在等了，这时换成总入口的一包，新话就没有唯一该并进的一轮。
+    if (t.state === 'claimed' && p.entry && !t.entry)
+      return invalid('接手普通的一轮，不能换成总入口的那一包')
     if (Date.parse(p.due_at) <= Date.parse(ts)) return invalid('到期的时刻必须在领取之后')
     const used = q.get(
       `SELECT 1 FROM events WHERE ${CHAT_EVENTS} AND json_extract(payload_json, '$.chat_id') = ?
@@ -236,8 +248,8 @@ export function createChatChecks(q: {
       bound,
     )
     if (r === undefined || r.basis === null) return null
-    const basis = JSON.parse(r.basis) as TaskBasis
-    return basis.kind === 'chat' ? { ...r, basis } : null
+    const basis = chatBasis(JSON.parse(r.basis) as TaskBasis)
+    return basis === null ? null : { ...r, basis }
   }
 
   function ended(d: Draft<'chat.ended'>, ts: string, bound: number): Failure {
@@ -268,7 +280,10 @@ export function createChatChecks(q: {
       const missed = without(t.msgs, about)
       if (missed.length > 0) return invalid(`第 ${missed.join('、')} 句没有去向`)
       const asked = (p.done ?? []).filter((x) => x.op === 'ask').flatMap((x) => x.msgs)
-      if (asked.length > 0 && mergeMsgs(held(p.chat_id, bound), asked).length > ENTRY_HELD_MSGS_MAX)
+      if (
+        asked.length > 0 &&
+        mergeMsgs(held(p.chat_id, t.role, bound), asked).length > ENTRY_HELD_MSGS_MAX
+      )
         return invalid(`问回来还挂着的最多 ${ENTRY_HELD_MSGS_MAX} 句`)
     }
     if (p.how === 'started' && !same(about, t.msgs))
@@ -284,6 +299,21 @@ export function createChatChecks(q: {
       }
     }
     return null
+  }
+
+  // ---------- 从对话起的任务 ----------
+
+  /** 对话已经在账本里的：没删、同一个项目；使用者转成任务的，依据只能是他自己说过的句子。 */
+  function created(d: Draft<'task.created'>, bound: number): Failure {
+    const basis = chatBasis(d.payload.basis)
+    if (basis === null || last(basis.chat_id, bound) === undefined) return null
+    const chat = chatProblem(basis.chat_id, d.workspace as string, bound)
+    if (chat !== null) return chat
+    if (basis.via !== 'owner') return null
+    const own = ownerMsgs(basis.chat_id, bound)
+    return basis.msgs.every((n) => own.has(n))
+      ? null
+      : invalid('转成任务的依据只能是使用者自己说过的句子')
   }
 
   // ---------- 总入口补进、停掉 ----------
@@ -305,6 +335,7 @@ export function createChatChecks(q: {
     if (
       task?.basis.via !== 'entry' ||
       task.basis.chat_id !== basis.chat_id ||
+      task.workspace !== t.workspace ||
       task.actor !== d.actor
     )
       return invalid('只能动自己在这个对话里派出去的任务')
@@ -323,9 +354,84 @@ export function createChatChecks(q: {
       : invalid('这张任务刚才变了，请带着编号重领一次再决定')
   }
 
+  // ---------- 一批写完以后 ----------
+
+  /** 这一轮结束时丢下的话：改发的全部，转成任务没选中的。 */
+  const dropped = (t: ChatTurnRow, done: readonly ChatDone[] | undefined) =>
+    t.how === 'moved' || (t.how === 'tasked' && without(t.msgs, msgsOf(done)).length > 0)
+  const LEFT_BEHIND = '没处理的话要在同一批里重新排队，不能丢下'
+
+  /** 做的一件事：操作、任务、哪几句。 */
+  const deed = (op: string, task: string | undefined, msgs: readonly number[]) =>
+    `${op} ${task} ${mergeMsgs(msgs).join(',')}`
+  const DEED_OPS: readonly ChatDone['op'][] = ['start', 'dispatch', 'attach', 'stop']
+  /** 角色从对话做的那件事；不是的为 null。编号对不上任何对话的建单不管。 */
+  function deedOf(e: LedgerEvent): { chat_id: string; what: string } | null {
+    if (e.type === 'task.noted' || e.type === 'task.cancelled') {
+      const { basis } = e.payload
+      if (basis === undefined) return null
+      const op = e.type === 'task.noted' ? 'attach' : 'stop'
+      return { chat_id: basis.chat_id, what: deed(op, e.task_id, basis.msgs) }
+    }
+    if (e.type !== 'task.created') return null
+    const basis = createdOf(e.task_id as string, e.seq + 1)?.basis
+    if (basis === undefined || basis.via === 'owner' || last(basis.chat_id) === undefined)
+      return null
+    const op = basis.via === 'self' ? 'start' : 'dispatch'
+    return { chat_id: basis.chat_id, what: deed(op, e.task_id, basis.msgs) }
+  }
+
+  /**
+   * 做的和报的逐条对上：一个角色在一个对话里同时只回一轮，所以它写的每件事都归它接下来结束的那一轮。
+   * 多做、少做、句子不同、没有结束，都对不上。
+   */
+  function deedsProblem(written: readonly LedgerEvent[]): Failure {
+    const undone = new Map<string, string[]>()
+    const wrong = invalid(
+      '总入口派的、补的、停的和 bot 自己起的，要和它那一轮的结束一起写，逐条对上',
+    )
+    for (const e of written) {
+      const one = deedOf(e)
+      if (one !== null) {
+        const at = `${e.actor} ${one.chat_id}`
+        undone.set(at, [...(undone.get(at) ?? []), one.what])
+      } else if (e.type === 'chat.ended') {
+        const at = `${e.actor} ${e.payload.chat_id}`
+        const said = (e.payload.done ?? [])
+          .filter((d) => DEED_OPS.includes(d.op))
+          .map((d) => deed(d.op, d.task, d.msgs))
+        const did = undone.get(at) ?? []
+        if (JSON.stringify(did.sort()) !== JSON.stringify(said.sort())) return wrong
+        undone.delete(at)
+      }
+    }
+    return undone.size > 0 ? wrong : null
+  }
+
+  /** 使用者转成任务的：选中的句子落在哪几轮，没结束的都要在这一批里随它结束。 */
+  function taskedProblem(written: readonly LedgerEvent[]): Failure {
+    const ended = new Map(
+      written.flatMap((e) => (e.type === 'chat.ended' ? [[e.payload.turn_id, e.payload]] : [])),
+    )
+    for (const e of written) {
+      if (e.type !== 'task.created') continue
+      const basis = createdOf(e.task_id as string, e.seq + 1)?.basis
+      if (basis?.via !== 'owner') continue
+      for (const t of turns({ chat_id: basis.chat_id })) {
+        if (!t.msgs.some((n) => basis.msgs.includes(n))) continue
+        const end = ended.get(t.turn_id)
+        if (end === undefined ? t.state !== 'ended' : end.done?.[0]?.task !== e.task_id)
+          return invalid('选中的话所在的、还没回的几轮，都要一起结束')
+      }
+    }
+    return null
+  }
+
   return {
     structure(draft, ts, bound) {
       switch (draft.type) {
+        case 'task.created':
+          return created(draft, bound)
         case 'task.noted':
         case 'task.cancelled':
           return acted(draft, ts, bound)
@@ -347,33 +453,47 @@ export function createChatChecks(q: {
       }
     },
     finishBatch(written) {
-      const of = <T extends LedgerEvent['type']>(type: T) =>
-        written.filter((e): e is EventOf<T> => e.type === type)
-      const requeued = new Set(of('chat.sent').map((e) => e.payload.from?.turn_id))
-      const ends = of('chat.ended')
-      for (const { payload: p } of ends) {
-        const left =
-          p.how === 'moved' ||
-          (p.how === 'tasked' &&
-            without((turn(p.turn_id) as ChatTurnRow).msgs, msgsOf(p.done)).length > 0)
-        if (left && !requeued.has(p.turn_id))
-          return invalid('没处理的话要在同一批里重新排队，不能丢下')
+      const chats = written.flatMap((e) => {
+        if (e.type.startsWith('chat.')) return [(e as EventOf<'chat.sent'>).payload.chat_id]
+        const one = e.type === 'task.created' ? createdOf(e.task_id as string, e.seq + 1) : null
+        return one === null ? [] : [one.basis.chat_id]
+      })
+      for (const e of written)
+        if (e.type === 'chat.deleted' && chats.filter((id) => id === e.payload.chat_id).length > 1)
+          return invalid('删对话要单独写，不能和这个对话的别的事一起')
+      const requeued = new Set(
+        written.flatMap((e) => (e.type === 'chat.sent' ? [e.payload.from?.turn_id] : [])),
+      )
+      for (const e of written) {
+        if (e.type !== 'chat.ended') continue
+        const p = e.payload
+        if (dropped(turn(p.turn_id) as ChatTurnRow, p.done) && !requeued.has(p.turn_id))
+          return invalid(LEFT_BEHIND)
         if (
           p.how === 'tasked' &&
-          !written.some((e) => e.type === 'task.created' && e.task_id === p.done?.[0]?.task)
+          !written.some((x) => x.type === 'task.created' && x.task_id === p.done?.[0]?.task)
         )
           return invalid('转成任务的，要和建任务一起写')
       }
-      const done = new Set(
-        ends.flatMap((e) => e.payload.done ?? []).map((d) => `${d.op} ${d.task}`),
+      return deedsProblem(written) ?? taskedProblem(written)
+    },
+    finishReplay() {
+      const requeued = new Set(
+        q
+          .all<{ id: string }>(
+            `SELECT json_extract(payload_json, '$.from.turn_id') AS id FROM events
+              WHERE ${CHAT_EVENTS} AND type = 'chat.sent'
+                AND json_type(payload_json, '$.from') IS NOT NULL`,
+          )
+          .map((r) => r.id),
       )
-      for (const e of [...of('task.noted'), ...of('task.cancelled')])
-        if (
-          e.payload.basis !== undefined &&
-          !done.has(`${e.type === 'task.noted' ? 'attach' : 'stop'} ${e.task_id}`)
-        )
-          return invalid('总入口补进、停掉的，要和它那一轮的结束一起写')
-      return null
+      const left = turns({ state: 'ended' }).some(
+        (t) =>
+          (t.how === 'moved' || t.how === 'tasked') &&
+          !requeued.has(t.turn_id) &&
+          dropped(t, endOf(t, Number.MAX_SAFE_INTEGER).done),
+      )
+      return left ? invalid(LEFT_BEHIND) : null
     },
   }
 }

@@ -1,16 +1,18 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { LedgerStore } from '../src/index.ts'
+import type { EventInput, LedgerStore } from '../src/index.ts'
 import { answeredSinceClaim, approvalsOf, unreadNotes } from '../src/ledger/approvals.ts'
 import {
   A,
   approvalAsked,
   approvalClosed,
+  at,
   cancelled,
   decided,
   handedIn,
   N,
   noted,
   ok,
+  put,
   refused,
 } from './chat-ledger-fixtures.ts'
 import {
@@ -23,6 +25,7 @@ import {
   stateOf,
   stuckDraft,
 } from './connect-ledger-fixtures.ts'
+import { ensureRunsOf, STEPS } from './flow-ledger-fixtures.ts'
 import { claimIdOf, deliveryDrafts, must, tempLedger } from './ledger-helpers.ts'
 import { createdDraft, releaseDraft, roleClaimDraft, T0 } from './wake-ledger-fixtures.ts'
 
@@ -372,20 +375,47 @@ describe('补话', () => {
   })
 })
 
+test('领取到期和普通卡住的不收补话；等回答、等点头的收', async () => {
+  const steps = {
+    等回答: ['role:aa', askDraft(T)],
+    等点头: ['role:aa', approvalAsked(T, 1)],
+    普通卡住: ['role:aa', stuckDraft(T)],
+    领取到期: [
+      'hub',
+      {
+        type: 'task.claim_expired',
+        workspace: 'ws/demo',
+        task_id: T,
+        payload: { claim_id: claimIdOf(1), due_at: at(60) },
+      } as EventInput,
+    ],
+  } as const
+  const taken: string[] = []
+  for (const [name, one] of Object.entries(steps)) {
+    const store = await running()
+    ok(store, name === '领取到期' ? 60 : 1, [one])
+    const seq = store.seq()
+    const r = put(store, 61, [['user', noted(T, 1)]])
+    if (r.ok) taken.push(name)
+    else expect([r.error.code, store.seq()]).toEqual(['invalid_transition', seq])
+  }
+  expect(taken).toEqual(['等回答', '等点头'])
+})
+
 test('工作流的任务和练习任务不收补话', async () => {
   const store = await ledger()
   const draft = createdDraft(T, { assignee: 'aa' })
   const basis = {
     kind: 'flow',
     run_id: `r-${'0'.repeat(16)}`,
-    step: 'a',
+    step: STEPS[0],
     seat: 1,
     round: 1,
     inputs: [],
     missing: [],
   }
-  ok(store, 0, [
-    ['hub', { ...draft, payload: { ...draft.payload, basis, readonly: true } } as typeof draft],
-  ])
+  const made = { ...draft, payload: { ...draft.payload, basis, readonly: true } } as typeof draft
+  ensureRunsOf(store, made)
+  ok(store, 0, [['hub', made]])
   expect(refused(store, 1, [['user', noted(T, 1)]])).toContain('不收补话')
 })

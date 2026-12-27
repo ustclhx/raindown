@@ -32,8 +32,8 @@ export const at = (m: number) => new Date(T0 + minutes(m)).toISOString()
 type Of<T extends EventInput['type']> = EventPayload<T>
 const onChat = (type: string, payload: object, workspace = WS) =>
   ({ type, workspace, payload }) as unknown as EventInput
-const onTask = (type: string, task_id: string, payload: object) =>
-  ({ type, workspace: WS, task_id, payload }) as unknown as EventInput
+const onTask = (type: string, task_id: string, payload: object, workspace = WS) =>
+  ({ type, workspace, task_id, payload }) as unknown as EventInput
 
 let keys = 0
 /** 每次用新的重发号，除非给了。 */
@@ -106,21 +106,38 @@ export const chatTask = (
   msgs: number[],
   via: Extract<TaskBasis, { kind: 'chat' }>['via'],
   assignee: string,
+  ws = WS,
 ) =>
-  onTask('task.created', id, {
-    contract: deliveryContractOf({ assignee }),
-    deliverable: pinnedPlain,
-    knowledge: UNAVAILABLE_KNOWLEDGE,
-    basis: { kind: 'chat', chat_id: H(chat), msgs, via },
-  })
-export const noted = (id: string, n: number, words = `补 ${n}`, basis?: [number, number[]]) =>
-  onTask('task.noted', id, {
-    note_id: N(n),
-    text: words,
-    ...(basis === undefined ? {} : { basis: { chat_id: H(basis[0]), msgs: basis[1] } }),
-  })
-export const cancelled = (id: string, basis?: [number, number[]]) =>
-  onTask('task.cancelled', id, basis ? { basis: { chat_id: H(basis[0]), msgs: basis[1] } } : {})
+  onTask(
+    'task.created',
+    id,
+    {
+      contract: deliveryContractOf({ assignee, workspace: ws }),
+      deliverable: pinnedPlain,
+      knowledge: UNAVAILABLE_KNOWLEDGE,
+      basis: { kind: 'chat', chat_id: H(chat), msgs, via },
+    },
+    ws,
+  )
+export const noted = (
+  id: string,
+  n: number,
+  words = `补 ${n}`,
+  basis?: [number, number[]],
+  ws = WS,
+) =>
+  onTask(
+    'task.noted',
+    id,
+    {
+      note_id: N(n),
+      text: words,
+      ...(basis === undefined ? {} : { basis: { chat_id: H(basis[0]), msgs: basis[1] } }),
+    },
+    ws,
+  )
+export const cancelled = (id: string, basis?: [number, number[]], ws = WS) =>
+  onTask('task.cancelled', id, basis ? { basis: { chat_id: H(basis[0]), msgs: basis[1] } } : {}, ws)
 
 /** 申请点头；重发号默认跟着点头编号走。 */
 export const approvalAsked = (id: string, n: number, key = 1000 + n) =>

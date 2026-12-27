@@ -659,7 +659,7 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
       throw new Error(`账本第 ${unopened.seq} 条是 ${unopened.what}。${UNOPENED_HINT}`)
     // 删掉的内容用零盖掉，不留在库文件里（add-conversation D1，见 `createChatTexts`）。
     db.exec('PRAGMA secure_delete = ON')
-    return db.transaction(() => {
+    const store = db.transaction(() => {
       db.exec(LEDGER_DDL)
       migrateColumns(db)
       const store = createStore(db, opts)
@@ -668,6 +668,9 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
       db.exec(FLOW_RUN_INDEX_DDL)
       return store
     })
+    // 上次删了对话、还没清日志就退出的，在这里补上。
+    store[RECOVER_CLEANUP]()
+    return store
   } catch (err) {
     db.close()
     if (err instanceof Abort)
@@ -678,6 +681,7 @@ export async function openLedger(path: string, opts: OpenLedgerOptions = {}): Pr
 
 /** 只给 `openLedger` 用的内部入口：不在 `LedgerStore` 公开接口里。 */
 const UPGRADE_PROJECTIONS = Symbol('upgradeProjections')
+const RECOVER_CLEANUP = Symbol('recoverCleanup')
 
 /** 给旧账本补上新增的投影列（见 `LEDGER_COLUMN_MIGRATIONS`）。 */
 function migrateColumns(db: Database) {
@@ -1302,7 +1306,7 @@ const invalidEvent = (message: string, details?: unknown) =>
 function createStore(
   db: Database,
   opts: OpenLedgerOptions,
-): LedgerStore & { [UPGRADE_PROJECTIONS]: () => void } {
+): LedgerStore & { [UPGRADE_PROJECTIONS]: () => void; [RECOVER_CLEANUP]: () => void } {
   const nowMs = opts.now ?? Date.now
   const iso = (ms?: number) => new Date(ms ?? nowMs()).toISOString()
   const redact = opts.redact
@@ -2022,7 +2026,9 @@ function createStore(
         if (actorId !== 'hub') return hubOnly(draft.type, actorId)
         return validateTrialFinished(draft.payload, taskId, status, claim, meta)
       case 'task.noted': {
-        // 能补的状态由状态机核；依据哪几句由 `chatChecks` 核。
+        // 待领、在做由状态机核；停住的只有等回答和等点头能补（D13）。依据哪几句由 `chatChecks` 核。
+        if (status === 'blocked' && blockedBy !== 'question' && !approvalBlock)
+          return wrongState(status, draft.type, '领取到期或卡住的任务不收补话，要先换手或重试')
         if (trial || basisChecks.isFlowTask(taskId))
           return wrongState(status, draft.type, '练习任务和工作流的任务不收补话')
         const { assignee } = meta ?? { assignee: null }
@@ -2341,7 +2347,12 @@ function createStore(
   })
   const outcomeChecks = createOutcomeChecks({ get, all })
   const knowledgeChecks = createKnowledgeChecks({ get })
-  const chatChecks = createChatChecks({ get, all, credentialProblem })
+  const chatChecks = createChatChecks({
+    get,
+    all,
+    credentialProblem,
+    batchFrom: () => batchFrom,
+  })
   const chatTexts = createChatTexts(db, (text) => knownOnly(text) !== text)
   const chatQueries = createChatQueries({ get, all })
   const flowChecks = createFlowChecks({ get, all })
@@ -2357,6 +2368,8 @@ function createStore(
   let outcomeBatch: OutcomeBatch | undefined
   /** 这一批是中枢核对过平台答复后写的（写入时取自 `AppendOptions.platformSignOff`）。 */
   let platformBatch = false
+  /** 这一批第一条事件的序号；重放时不知道哪几条是一批，为 null。 */
+  let batchFrom: number | null = null
   /** 正在从账本重放投影：成效只验结构，不过写入收口。 */
   let replaying = false
 
@@ -2720,6 +2733,7 @@ function createStore(
     }
     trialBatch = { mains: new Map(), decoys: new Set() }
     obsBatch = []
+    batchFrom = nextSeq()
     outcomeBatch = o.outcomes
     platformBatch = o.platformSignOff === true
     try {
@@ -2741,6 +2755,7 @@ function createStore(
     } finally {
       trialBatch = null
       obsBatch = null
+      batchFrom = null
       outcomeBatch = undefined
       platformBatch = false
     }
@@ -2776,10 +2791,11 @@ function createStore(
     return result
   }
 
-  /** 提交之后：删过对话的先把预写日志收掉，再通知订阅者。 */
+  /** 提交之后：先通知订阅者；删过对话的再把预写日志收掉，收不掉不影响这次写入。 */
   function committed(events: readonly LedgerEvent[]) {
-    chatTexts.finish(events)
+    chatTexts.committed(events)
     notify(events)
+    chatTexts.retry()
   }
 
   function withTaskSnapshot<T>(
@@ -2948,6 +2964,14 @@ function createStore(
       count += batch.length
       after = batch[batch.length - 1]?.seq ?? after
     }
+    // 一批里的配对重放时核不了，全部折叠完再看一遍有没有丢下的话。
+    const dropped = chatChecks.finishReplay()
+    if (dropped !== null && !dropped.ok)
+      throw new Abort(
+        fail('failure', 'ledger_inconsistent', `重放完发现账本自相矛盾：${dropped.error.message}`, {
+          error: dropped.error,
+        }),
+      )
     return count
   }
 
@@ -3816,7 +3840,7 @@ function createStore(
     chats: {
       turn: chatQueries.turn,
       turns: chatQueries.turns,
-      held: (id) => chatQueries.held(id),
+      held: (id, role) => chatQueries.held(id, role),
       nextNo: (id) => chatQueries.nextNo(id),
       texts: chatTexts.texts,
       events: (id) =>
@@ -3825,6 +3849,16 @@ function createStore(
            ORDER BY seq`,
           id,
         ).map(rowToEvent),
+      tasks: (id) =>
+        chatQueries.last(id)?.type === 'chat.deleted'
+          ? []
+          : all<EventRow>(
+              `SELECT * FROM events WHERE type = 'task.created'
+                 AND json_extract(payload_json, '$.basis.chat_id') = ? ORDER BY seq`,
+              id,
+            ).map((r) => rowToEvent(r) as EventOf<'task.created'>),
+      pendingCleanup: chatTexts.pending,
+      retryCleanup: chatTexts.retry,
     },
 
     snapshot() {
@@ -3845,6 +3879,7 @@ function createStore(
       db.close()
     },
     [UPGRADE_PROJECTIONS]: upgradeProjections,
+    [RECOVER_CLEANUP]: chatTexts.recover,
   }
 }
 

@@ -21,7 +21,7 @@ import { credId } from './roles-fixtures.ts'
 /** 工作流账本测试共用的（add-flows 第 3 块）：开跑、写工作流事件。 */
 
 /** 现有测试里用到的步骤名都在，它们只关心任务，不关心定义。 */
-const STEPS = ['draft', 'merge', 'review', 'check', 'last', 'other', 'third', 'batch']
+export const STEPS = ['draft', 'merge', 'review', 'check', 'last', 'other', 'third', 'batch']
 /**
  * 测试用的定义：步骤 `ids` 每步 `seats` 个位置，互相没有先后；最后一步 `look` 由使用者看第一步。
  * 只管写法对，不管 `checkFlow`：账本也不核那些。
