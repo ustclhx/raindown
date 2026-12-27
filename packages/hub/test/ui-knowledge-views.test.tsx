@@ -51,6 +51,7 @@ const model = (state: KbReviewModel['review'] extends infer R ? R : never): KbRe
   auto: false,
   change: null,
   revert: null,
+  done: null,
   notice: null,
   error: null,
   now: Date.parse('2026-12-02T00:00:00.000Z'),

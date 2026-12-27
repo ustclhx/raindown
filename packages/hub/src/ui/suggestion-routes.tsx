@@ -49,7 +49,7 @@ import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } fro
 import { kbErrorText } from './kb-error-text.ts'
 import { diffRows, type KbReviewModel, KbReviewPage, visibleControls } from './kb-review-views.tsx'
 import { headerMeasureWords, internalSources } from './measure-form.ts'
-import { loadProjectNames } from './project-names.ts'
+import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
 import { knowledgeChange } from './suggestion-names.ts'
 import { SuggestionPage, type SuggestionPageModel, suggestionHref } from './suggestion-views.tsx'
 import { roleOptionLabel } from './task-parts.tsx'
@@ -72,7 +72,11 @@ export interface SuggestionPagesDeps {
   suggestions: SuggestionService
   ledger: Pick<
     LedgerStore,
-    'getSuggestion' | 'outcomesByWorkspace' | 'dailyReport' | 'autoApplyStoppedByRevert'
+    | 'getSuggestion'
+    | 'listSuggestions'
+    | 'outcomesByWorkspace'
+    | 'dailyReport'
+    | 'autoApplyStoppedByRevert'
   >
   home: string
   registeredSecrets: RegisteredSecrets
@@ -302,6 +306,51 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     }
   }
 
+  /** 同一个项目里待批的知识修改，按提交时间从早到晚。 */
+  const pendingKb = (workspace: string) =>
+    deps.ledger
+      .listSuggestions({ workspace, state: 'pending' })
+      .filter((s) => s.payload.kind === 'kb_diff')
+      .reverse()
+
+  /**
+   * 批准或驳回一份知识修改之后去哪一页：同项目里排在它后面的那条，后面没有了从最早的接着；都批完了留在它自己。
+   * 刚处理的编号写在地址里，结果到那一页再从账本里读，刷新不会重复提交。
+   */
+  const afterKb = (record: SuggestionRecord) => {
+    const rest = pendingKb(record.workspace)
+    const next = rest.find((s) => s.created_seq > record.created_seq) ?? rest[0] ?? record
+    return `${suggestionHref(next.id)}?done=${record.id}`
+  }
+
+  /** 地址里写着刚处理的那条时，页面上怎么说；对不上（别的项目的、还没处理的、不是本人处理的）就不说。 */
+  const doneOf = async (
+    id: string | undefined,
+    current: SuggestionRecord,
+  ): Promise<KbReviewModel['done']> => {
+    const s = id === undefined ? null : deps.ledger.getSuggestion(id)
+    if (
+      s?.payload.kind !== 'kb_diff' ||
+      s.workspace !== current.workspace ||
+      (s.state !== 'approved' && s.state !== 'rejected') ||
+      s.decided_by === 'hub' ||
+      s.reverted !== null
+    )
+      return null
+    const change = await knowledgeChange(
+      deps.home,
+      { workspace: s.workspace, payload: s.payload },
+      await projectNames(),
+    )
+    return {
+      id: s.id,
+      state: s.state,
+      title: hide(change.title),
+      left: pendingKb(s.workspace).length,
+      all_projects: s.workspace === GLOBAL_REF,
+    }
+  }
+
   /** 知识修改的审阅页（D5、D16）：按此刻的状态构造；外部内容经出口函数（本人有资格）与遮蔽。 */
   const renderKb = async (
     c: Context,
@@ -313,6 +362,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       notice: PageError | null
       note: string
       verdict: string | undefined
+      done: string | undefined
     },
   ) => {
     if (d.content.kind !== 'kb_diff') return notFound(c)
@@ -390,6 +440,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
               out,
             })
           : null,
+      done: record === null ? null : await doneOf(extra.done, record),
       notice: extra.notice,
       error: extra.error,
       note: extra.note,
@@ -436,6 +487,8 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       /** 没处理成时填回去的驳回理由。 */
       note?: string | undefined
       verdict?: string | undefined
+      /** 知识修改：刚处理完、从它跳过来的那条。 */
+      done?: string | undefined
     } = {},
   ) => {
     if (!suggestionsShowRequest.safeParse(query).success)
@@ -469,6 +522,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
         notice: extra.notice ?? null,
         note: extra.note ?? '',
         verdict: extra.verdict,
+        done: extra.done,
       })
     }
     const content = d.content
@@ -629,7 +683,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
   app.get('/suggestions/:id', async (c) => {
     if (!gate.authed(c)) return gate.login(c)
     const q = c.req.query()
-    // 只认这三个查询参数；其余（例如旧链接里的东西）不带给服务，免得整页报参数不认识。
+    // 只认这几个查询参数；其余（例如旧链接里的东西）不带给服务，免得整页报参数不认识。
     const query: Record<string, string> = {}
     if (q.assignee) query.assignee = q.assignee
     if (q.deliverable) query.deliverable = q.deliverable
@@ -637,7 +691,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     if (q.readonly === 'true') query.readonly = 'true'
     else if (q.assignee !== undefined) query.readonly = 'false'
     if (q.sign_off === 'true') query.owner_sign_off = 'true'
-    return render(c, c.req.param('id'), query, 200)
+    return render(c, c.req.param('id'), query, 200, { done: q.done })
   })
 
   /** 写入口：先查同源，再查会话，通过后才读表单。 */
@@ -678,7 +732,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
       })
       if (r.ok) {
         await deps.settle?.()
-        return c.redirect(suggestionHref(id), 303)
+        return c.redirect(afterKb(record), 303)
       }
       if (r.error.code === 'not_found') return notFound(c)
       return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
@@ -837,7 +891,7 @@ export function mountSuggestionPages(app: Hono, deps: SuggestionPagesDeps, gate:
     })
     if (r.ok) {
       await deps.settle?.()
-      return c.redirect(suggestionHref(id), 303)
+      return c.redirect(kb ? afterKb(record) : suggestionHref(id), 303)
     }
     if (r.error.code === 'not_found') return notFound(c)
     return render(c, id, {}, statusOf(r.error.code, r.error.kind), {
