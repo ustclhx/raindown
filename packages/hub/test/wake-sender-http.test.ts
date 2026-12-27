@@ -7,9 +7,20 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { type AddressInfo, createServer } from 'node:net'
 import { join } from 'node:path'
-import { type WakeConfig, type WakeTrigger, wakeRecentRecord, wakeTestHint } from '@raindown/core'
-import { createWakeSender, type WakeSenderOptions } from '../src/wake/sender.ts'
+import {
+  VERSION,
+  type WakeConfig,
+  type WakeTrigger,
+  wakeRecentRecord,
+  wakeTestHint,
+} from '@raindown/core'
+import {
+  createWakeSender,
+  type WakeSenderOptions,
+  wakeSettingsFingerprint,
+} from '../src/wake/sender.ts'
 import { headerValues, startReceiver, type TestServer } from './wake-test-servers.ts'
 
 const opened: TestServer[] = []
@@ -26,7 +37,7 @@ async function receiver(...args: Parameters<typeof startReceiver>) {
 function sender(wake: () => WakeConfig | null, o: Partial<WakeSenderOptions> = {}) {
   return createWakeSender({
     readWake: async () => wake(),
-    recheck: () => true,
+    due: (_role, offered) => [...offered],
     secret: () => null,
     httpTimeoutMs: 2000,
     ...o,
@@ -408,5 +419,122 @@ describe('响应与失败（D10）', () => {
     expect(JSON.stringify(got).includes(marker)).toBe(false)
     // 正向对照：标记确实在触发里（最近记录列出任务编号）。
     expect(s.recent('aa')[0]?.triggers[0]?.task_id === `task-${marker}`).toBe(true)
+  })
+})
+
+describe('请求头和正文样板（add-bot-connect D15）', () => {
+  /** 收下一个请求的全部原始字节，回 200。 */
+  async function raw(wake: (url: string) => WakeConfig, o: Partial<WakeSenderOptions> = {}) {
+    let bytes = ''
+    const server = createServer((socket) => {
+      socket.on('error', () => {})
+      socket.on('data', (d) => {
+        bytes += d.toString('latin1')
+        if (bytes.endsWith('}')) socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n')
+      })
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const { port } = server.address() as AddressInfo
+    try {
+      expect(await testResult(sender(() => wake(`http://127.0.0.1:${port}/hook`), o))).toBe('ok')
+    } finally {
+      server.close()
+    }
+    return bytes.replaceAll(`:${port}`, ':PORT').replaceAll(`raindown/${VERSION}`, 'raindown/X')
+  }
+
+  test('没设置的角色：发出的全部字节与升级前录下的相同，带不带鉴权都是', async () => {
+    // 升级前的版本（33464f0d）在 Bun 与 Node 下录的，两边一样；只换掉端口和版本号。
+    const recorded = (auth: string) =>
+      `POST /hook HTTP/1.1\r\nContent-Type: application/json\r\nUser-Agent: raindown/X\r\n${auth}Host: 127.0.0.1:PORT\r\nConnection: close\r\nContent-Length: 48\r\n\r\n{"type":"raindown.wake","version":1,"role":"aa"}`
+    const plain = await raw((url) => ({ url, pickup_minutes: 15 }))
+    expect(plain === recorded('')).toBe(true)
+    const authed = await raw(
+      (url) => ({ url, authorization: 'secret://bots/hook', pickup_minutes: 15 }),
+      { secret: () => 'value' },
+    )
+    expect(authed === recorded('Authorization: Bearer value\r\n')).toBe(true)
+  })
+
+  test('写了的：每个请求头带自己的值，Authorization 用存的整个值；正文按样板填好', async () => {
+    const r = await receiver()
+    const s = sender(
+      () => ({
+        url: r.url('/hook'),
+        headers: {
+          'X-Api-Key': 'secret://bots/aa/one',
+          Authorization: 'secret://bots/aa/two',
+          'X-Demo': 'plain',
+        },
+        body: '{"input":"{{text}}","from":"{{role}}","id":"{{id}}"}',
+        pickup_minutes: 15,
+      }),
+      { secret: (path) => `value of ${path}` },
+    )
+    expect(await testResult(s)).toBe('ok')
+    const got = r.received[0]
+    if (!got) throw new Error('没有收到')
+    expect(headerValues(got, 'x-api-key')).toEqual(['value of bots/aa/one'])
+    expect(headerValues(got, 'authorization')).toEqual(['value of bots/aa/two'])
+    expect(headerValues(got, 'x-demo')).toEqual(['plain'])
+    expect(JSON.parse(got.body)).toEqual({
+      input: 'Raindown 有事要你处理，请调用 task_claim。',
+      from: 'aa',
+      id: expect.stringMatching(/^[0-9a-f]{32}$/),
+    })
+  })
+
+  test('引用取不到、值不能用、地址不受保护：不发，记 secret_missing 并指明是请求头', async () => {
+    const r = await receiver()
+    const cases: [url: string, value: string | null, reason: string][] = [
+      [r.url('/hook'), null, 'missing'],
+      [r.url('/hook'), 'a\nb', 'invalid'],
+      [`http://localhost:${r.port}/hook`, 'ok', 'missing'],
+    ]
+    for (const [url, value, reason] of cases) {
+      const s = sender(
+        () => ({ url, headers: { 'X-Api-Key': 'secret://bots/aa/one' }, pickup_minutes: 15 }),
+        { secret: () => value },
+      )
+      expect(await s.test('aa')).toMatchObject({
+        result: 'secret_missing',
+        secret_ref: 'headers',
+        secret_reason: reason,
+      })
+    }
+    expect(r.received.length).toBe(0)
+  })
+
+  test('换了请求头或正文算换了设置；没写这两项的指纹不变', () => {
+    const base = { url: 'https://bot.example/hook', pickup_minutes: 15 }
+    const prints = [
+      base,
+      { ...base, headers: { 'X-Demo': 'a' } },
+      { ...base, headers: { 'X-Demo': 'b' } },
+      { ...base, body: '{}' },
+    ].map(wakeSettingsFingerprint)
+    expect(new Set(prints).size).toBe(4)
+    expect(wakeSettingsFingerprint({ ...base, pickup_minutes: 30 })).toBe(prints[0] as string)
+  })
+
+  test('试发不补', async () => {
+    const timers: number[] = []
+    const r = await startReceiver((_req, res) => {
+      res.statusCode = 503
+      res.end()
+    })
+    opened.push(r)
+    const s = sender(() => ({ url: r.url(), pickup_minutes: 15 }), {
+      setTimeout: (_fn, ms) => {
+        timers.push(ms)
+        return () => {}
+      },
+    })
+    expect(await testResult(s)).toBe('http_503')
+    expect(timers).toEqual([])
+    // 正向对照：自动发的会排 30 秒后的补发。
+    s.enqueue('aa', queued(1))
+    while (s.activeRoles().length > 0) await new Promise((x) => setImmediate(x))
+    expect(timers).toEqual([30_000])
   })
 })

@@ -81,8 +81,8 @@ export function createBoard(deps: BoardDeps) {
       project: projects.of(task.workspace),
       status: task.status,
       stage,
-      // 待领且通知后没人来领时，"等你安排"后面补一句说明（add-bot-access D13）。
-      note: taskStageNote(task, stage),
+      // 没人来领、等它来取、没来取时补一句说明（add-bot-access D13、add-bot-connect D16）。
+      note: taskStageNote(task, stage, task.status === 'running' ? ledger.taskEvents(task.id) : []),
       column: boardColumn(task, stage),
       who,
       blocked_reason: blocked?.reason ?? null,

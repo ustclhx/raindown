@@ -124,7 +124,7 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
   expect(shown.exitCode).toBe(0)
   expect(
     shown.stdout.includes(
-      `叫醒方式：有活时调用地址 http://127.0.0.1:9/${URL_MARK}（鉴权 secret://bots/${REF_MARK}）；从任务进入待领时起 7 分钟没人来领就转给你`,
+      `叫醒方式：有活时调用地址 http://127.0.0.1:9/${URL_MARK}（鉴权 secret://bots/${REF_MARK}）；有活后 7 分钟没来就转给你（手上满着的时间不算）`,
     ),
   ).toBe(true)
 

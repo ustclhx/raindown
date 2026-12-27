@@ -332,7 +332,7 @@ describe('发送器的 stop() 回收顺序（D11）', () => {
     let starts = 0
     const sender = createWakeSender({
       readWake: async () => ({ command: [stuckScript(dir, 'slow.sh')], pickup_minutes: 15 }),
-      recheck: () => true,
+      due: (_role, offered) => [...offered],
       secret: () => null,
       home: dir,
       commandTimeoutMs: 60_000,
@@ -373,7 +373,7 @@ describe('发送器的 stop() 回收顺序（D11）', () => {
     const sender = createWakeSender({
       home,
       readWake: async () => ({ command: ['/bin/sleep', '3'], pickup_minutes: 15 }),
-      recheck: () => true,
+      due: (_role, offered) => [...offered],
       secret: () => null,
       transport: {
         ...defaultWakeTransport,
