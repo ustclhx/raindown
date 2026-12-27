@@ -62,7 +62,7 @@ export const wakeRecentRecord = z
       .meta({ description: '用时（毫秒）；还在进行时为空' }),
     method: z.enum(WAKE_METHODS).meta({ description: 'url 调用地址，command 执行命令' }),
     result: wakeResultCode.nullable().meta({ description: '结果码；还在进行时为空' }),
-    trigger: z.enum(['auto', 'test']).meta({ description: 'auto 有活时自动发，test 试一次叫醒' }),
+    trigger: z.enum(['auto', 'test']).meta({ description: 'auto 有活时自动发，test 试一次通知' }),
     triggers: z
       .array(z.strictObject({ event: z.enum(WAKE_TRIGGER_EVENTS), task_id: taskId }))
       .max(WAKE_RECENT_TRIGGERS_MAX)
@@ -73,7 +73,7 @@ export const wakeRecentRecord = z
       .min(0)
       .meta({ description: `超出 ${WAKE_RECENT_TRIGGERS_MAX} 个的触发数量` }),
   })
-  .meta({ title: '最近的叫醒记录' })
+  .meta({ title: '最近的通知记录' })
 export type WakeRecentRecord = z.infer<typeof wakeRecentRecord>
 
 /** 试一次叫醒里 `secret_missing` 的原因（不含值）：取不到或为空、值不能用（不是合格网址或不能放进请求头）。 */
@@ -131,7 +131,7 @@ export function wakeTestHint(
   if (result === 'timeout') {
     return method === 'url'
       ? '地址 10 秒内没有回应：请确认接收的一方能很快回应（收到就回，再在后台干活）'
-      : '命令 30 秒内没有结束，已被中枢结束：叫醒命令应当很快返回，请把耗时的工作放到后台'
+      : '命令 30 秒内没有结束，已被中枢结束：这条命令应当很快返回，请把耗时的工作放到后台'
   }
   if (result === 'spawn_failed') {
     return '命令起不来：请确认程序的路径存在、可以执行'
@@ -154,7 +154,7 @@ export function wakeTestHint(
   if (signal) {
     return `命令被信号 ${signal[1]} 结束：请在本机终端直接运行这条命令，看它为什么被结束`
   }
-  return '这次叫醒没有成功'
+  return '这次通知没有成功'
 }
 
 /**

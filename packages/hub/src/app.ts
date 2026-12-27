@@ -217,7 +217,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
   if (deps.home !== undefined) {
     const home = deps.home
     const wakeTest = deps.wakeTest
-    app.post(ENDPOINTS['role-wake-test'].path, userOnly('试一次叫醒'), async (c) => {
+    app.post(ENDPOINTS['role-wake-test'].path, userOnly('试一次通知'), async (c) => {
       const id = c.req.param('id')
       const read = await readPrincipal(home, id)
       if (read.state === 'absent') {
@@ -234,18 +234,18 @@ export function createHubApp(deps: HubDeps = {}): Hono {
         errorResponse(
           c,
           'wake_not_configured',
-          `角色 ${id} 是自己来的，没有登记叫醒方式。网址本身就能叫醒它时，先把整条网址存进密钥库，登记时只写 --wake-url=secret://路径。普通地址请先用 raindown role edit ${id} --wake-url=地址 --wake-no-auth 登记。需要鉴权时把 --wake-no-auth 换成 --wake-auth=secret://路径。运行本机程序请用 --wake-command=程序的绝对路径`,
+          `角色 ${id} 是自己来的，没有登记通知方式。网址本身就能通知到它时，先把整条网址存进密钥库，登记时只写 --wake-url=secret://路径。普通地址请先用 raindown role edit ${id} --wake-url=地址 --wake-no-auth 登记。需要鉴权时把 --wake-no-auth 换成 --wake-auth=secret://路径。运行本机程序请用 --wake-command=程序的绝对路径`,
         )
       if (read.principal.wake === undefined) return notConfigured()
       if (!wakeTest) {
-        return errorResponse(c, 'internal_error', '中枢没有接上叫醒发送，这次没有试发')
+        return errorResponse(c, 'internal_error', '中枢发不了通知，这次没有试发')
       }
       const outcome = await wakeTest(id)
       if (outcome.status === 'busy') {
         return errorResponse(
           c,
           'wake_busy',
-          `角色 ${id} 正在发送一次叫醒（有活时的通知或另一次试发），这次没有试发；请等它结束后再试`,
+          `角色 ${id} 正在发送一次通知（有活时的通知或另一次试发），这次没有试发；请等它结束后再试`,
         )
       }
       if (outcome.status === 'not_configured') return notConfigured()

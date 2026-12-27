@@ -93,7 +93,7 @@ export const ROLE_CAPABILITY_TOOLS = {
  */
 export const ROLE_SESSION_SUMMARIES: Readonly<Record<string, string>> = {
   task_list:
-    '列出你看得到的任务，含进行中的试单，缺省 20 条；mine=true 只列你能领的和你持有的。has_more 为真时把 next_offset 填到 offset 续读',
+    '列出你看得到的任务，含进行中的“试一试”，缺省 20 条；mine=true 只列你能领的和你持有的。has_more 为真时把 next_offset 填到 offset 续读',
   task_claim:
     '领任务。不带 id 领下一件；带 id 领指定的，或接手你名下的（换新编号，旧的作废）。返回 claim.claim_id（上报都要带）和说明 brief，没放全的按 brief.more 读；none 是没给，held 是你正在做的',
   kb_search:

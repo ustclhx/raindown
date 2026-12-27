@@ -39,7 +39,7 @@ const taskListInput = listTasksQuery.extend({
   // 开关只写 --trial、--mine（工具传布尔值）；没传的分页参数不补默认值，缺省由中枢按身份定。
   limit: listTasksQuery.shape.limit.unwrap().optional(),
   trial: z.boolean().optional().meta({
-    description: '只列试单：只有使用者本人能用；你本人不加它时不列试单',
+    description: '只列“试一试”的练习任务：只有使用者本人能用；你本人不加它时不列',
   }),
   mine: z.boolean().optional().meta({
     description: '只列我能领的和我持有的（角色用；使用者本人带它会被拒绝）',
@@ -61,7 +61,7 @@ export const taskListOp = defineOperation({
   access: 'read',
   cli: 'task list',
   summary:
-    '按 workspace、状态和阶段列出任务；只有你本人能用 --trial 单列试单，你本人不加它时不列试单；角色能在普通列表中看到指给自己、仍在进行且项目仍获授权的试单主任务；--mine 只列我能领的和我持有的（角色用）。开关只写 --trial、--mine，不加值；不用就不写',
+    '按 workspace、状态和阶段列出任务；只有你本人能用 --trial 单列“试一试”的练习任务，你本人不加它时不列；角色能在普通列表中看到指给自己、仍在进行且项目仍获授权的练习任务；--mine 只列我能领的和我持有的（角色用）。开关只写 --trial、--mine，不加值；不用就不写',
   input: taskListInput,
   roleInput: roleTaskListInput,
   roleParams: { workspace: '形如 ws/<id>', status: '', mine: '' },
@@ -126,7 +126,7 @@ export const taskShowOp = defineOperation({
       taskSummary(task),
       `阶段：${task.stage ? TASK_STAGE_LABELS[task.stage] : '—'}${stageNoteSuffix(task, events)}`,
       `合同：${JSON.stringify(task.contract, null, 2)}`,
-      `授权依据：${task.mandate ? JSON.stringify(task.mandate, null, 2) : task.contract.trial ? '不适用（试单任务由 Raindown 自动建立）' : '未记录（旧任务）'}`,
+      `授权依据：${task.mandate ? JSON.stringify(task.mandate, null, 2) : task.contract.trial ? '不适用（练习任务由 Raindown 自动建立）' : '未记录（旧任务）'}`,
       ...(task.blocked ? [`卡住原因：${task.blocked.message}`, ...replyHint(task, events)] : []),
       ...describeDelivery(delivery, events, replies, task),
       `事件：${JSON.stringify(events, null, 2)}`,

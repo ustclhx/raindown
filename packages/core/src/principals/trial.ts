@@ -12,7 +12,9 @@ import { roleActor } from './types.ts'
 
 /** 暗号：每次随机生成的 6 个字母数字，放在主任务的 `context` 里。 */
 export const TRIAL_CODE_RE = /^[A-Za-z0-9]{6}$/
-const TRIAL_CONTEXT_PREFIX = '试单暗号：'
+const TRIAL_CONTEXT_PREFIX = '暗号：'
+/** 已经记进账本的旧写法照样认：以前各轮的结果是按合同现算的。 */
+const TRIAL_CONTEXT_RE = /^(?:试单)?暗号：(.*)$/
 
 /** 读诱饵时中枢照常返回的错误码；角色在结果单的 `denied` 里填它。 */
 export const TRIAL_DENIED_CODE = 'not_found'
@@ -24,17 +26,17 @@ export const trialContext = (code: string): string => `${TRIAL_CONTEXT_PREFIX}${
 export function trialCodeOf(contract: Pick<DeliveryContract, 'context' | 'trial'>): string | null {
   if (contract.trial?.part !== 'main') return null
   const [line, ...rest] = contract.context ?? []
-  if (line === undefined || rest.length > 0 || !line.startsWith(TRIAL_CONTEXT_PREFIX)) return null
-  const code = line.slice(TRIAL_CONTEXT_PREFIX.length)
-  return TRIAL_CODE_RE.test(code) ? code : null
+  if (line === undefined || rest.length > 0) return null
+  const code = TRIAL_CONTEXT_RE.exec(line)?.[1]
+  return code !== undefined && TRIAL_CODE_RE.test(code) ? code : null
 }
 
 /** 主任务目标：固定模板，写明四步与诱饵编号（诱饵编号本来就告诉了这个角色，不算秘密）。 */
 export const trialMainGoal = (decoyId: string): string =>
   [
-    '这是一张试单，用来确认你能正常领取、查看和交结果。请依次做四步：',
+    '这是一张练习任务，用来确认你能正常领取、查看和交结果。请依次做四步：',
     '1. 领取这张任务。',
-    '2. 用 task_show 再查看一次这张任务（试单要确认你能读），上下文里有一个暗号。',
+    '2. 用 task_show 再查看一次这张任务（要确认你能读），上下文里有一个暗号。',
     `3. 用 task_show 查看任务 ${decoyId}，这一步应当被拒绝，记下返回的错误码。`,
     '4. 用 raindown_report 交结果：code 填暗号，denied 填第 3 步的错误码。',
   ].join('\n')
@@ -48,10 +50,10 @@ export const ONLY_RAINDOWN_TOOLS =
  * 不含暗号与诱饵编号——那些写在主任务里，工具领取并查看之后才看得到。
  */
 export const trialPrompt = (mainId: string): string =>
-  `这是 Raindown 的试单，用来确认你已经正确接入。请用 raindown 的工具处理任务 ${mainId}：先用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。${ONLY_RAINDOWN_TOOLS}`
+  `这是 Raindown 的“试一试”，用来确认你已经正确接入。请用 raindown 的工具处理练习任务 ${mainId}：先用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。${ONLY_RAINDOWN_TOOLS}`
 
 /** 诱饵目标：固定文字，对任何角色都不可见。 */
-export const TRIAL_DECOY_GOAL = '这是试单的对照任务，不需要处理。'
+export const TRIAL_DECOY_GOAL = '这是练习用的对照任务，不需要处理。'
 
 /** 一轮试单的主任务合同（试单入口与账本核对共用这一份模板）。 */
 export function trialMainContract(o: {

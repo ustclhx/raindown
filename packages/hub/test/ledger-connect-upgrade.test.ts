@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openDatabase, TRIAL_CONFIRM_PROMPT, TRIAL_DELIVERABLE, trialResult } from '@raindown/core'
+import { openDatabase, type PinnedDeliverable, trialResult } from '@raindown/core'
 import {
   type EventInput,
   type LedgerStore,
@@ -174,10 +174,16 @@ const finishTrial = (passed: boolean) =>
         payload: { run_id: RUN, part: i === 0 ? 'main' : 'decoy', passed, reason: 'submitted' },
       }) as EventInput,
   )
-const sheet = (claim: number) => {
+/** 照任务里固定的那份约定交：旧任务存的是建它时的文字，和现在代码里的可以不同。 */
+const sheet = (store: LedgerStore, claim: number) => {
+  const created = store.taskEvents('t-trial').find((e) => e.type === 'task.created')
+  const payload = created?.payload as { deliverable: PinnedDeliverable } | undefined
+  if (!payload) throw new Error('样例账本里没有 t-trial')
+  const pinned = payload.deliverable
+  const confirm = pinned.spec.checks.find((c) => c.checker === 'human_confirm')
   const [sub, checked] = submitDrafts('t-trial', claim, 60, 'aa', {
     ...same,
-    deliverable_version: TRIAL_DELIVERABLE.version,
+    deliverable_version: pinned.version,
     fields: [
       { name: 'code', type: 'text', text: 'Ab12Cd' },
       { name: 'denied', type: 'text', text: 'not_found' },
@@ -190,7 +196,7 @@ const sheet = (claim: number) => {
       checker: 'human_confirm',
       phase: 'review',
       outcome: 'needs_human',
-      prompt: TRIAL_CONFIRM_PROMPT,
+      prompt: confirm?.params.prompt,
     },
   ]
   return [
@@ -207,7 +213,7 @@ test.each([
   const store = await openAt(fixture())
   write(store, 310, reclaimDraft('t-trial', 9, 50, null, same))
   for (const step of steps) must(tryWrite(store, 311, [observe(50, step)], { actor: 'hub' }))
-  write(store, 312, sheet(50))
+  write(store, 312, sheet(store, 50))
   // 写反的结论不收。
   const wrong = tryWrite(store, 313, finishTrial(!passed), { actor: 'hub' })
   expect(wrong.ok || wrong.error.message).toContain('重算的结果不一致')

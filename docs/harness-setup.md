@@ -41,7 +41,7 @@ oh-my-pi 的用户级 MCP 配置（`~/.omp/agent/mcp.json`）：
 
 网络方式：
 
-- harness 不在这台电脑上起进程（常驻 bot、托管在别处的 agent）时，加 `--network` 生成经中枢网络入口（`/v1/mcp`）连接的配置，其他 bot 用 `--tool generic` 的通用说明。入口只在这台电脑上监听，别的电脑要连进来按 [private-network.md](private-network.md) 在私有网络里转发；有活时想让中枢通知它，见 [roles.md](roles.md) 的"叫醒方式"。
+- harness 不在这台电脑上起进程（常驻 bot、托管在别处的 agent）时，加 `--network` 生成经中枢网络入口（`/v1/mcp`）连接的配置，其他 bot 用 `--tool generic` 的通用说明。入口只在这台电脑上监听，别的电脑要连进来按 [private-network.md](private-network.md) 在私有网络里转发；有活时想让中枢通知它，见 [roles.md](roles.md) 的"通知方式"。
 
 两种方式都一样：一个 harness 同时接多个角色时，给每个角色用不同的服务名（`--service`）。要把两个 harness 隔开，就给它们各建一个角色（同一个角色的几个连接看到的是同一批任务，一个带编号再领就会把另一个正在做的接过去）。
 

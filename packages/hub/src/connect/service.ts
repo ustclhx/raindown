@@ -166,9 +166,13 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
   const { now, requests, codeGrants, deviceGrants, denied } = logins
   const wrong = new Map<string, number[]>()
   const locked = new Map<string, number>()
+  /** 批准过的申请：谁批的、接的是哪个地址。 */
+  const approvals = new Map<string, { session: string; code: string; expires: number }>()
 
   const issuer = () => `http://127.0.0.1:${deps.port() ?? 0}`
   const urlOf = (code: string) => `${issuer()}/v1/mcp/${code}`
+  /** 授权码已经取走、登录还没写好的地址：这一小会儿也算在等。 */
+  const signing = new Set<string>()
   const addressOf = (code: string) => logins.data.addresses.find((a) => a.code === code)
   /** `resource` 指的是哪个专用地址：只认逐字相同的写法。 */
   const codeOf = (resource: string): string | null => {
@@ -186,6 +190,12 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
       state,
       role: a.role,
       expires_at: state === 'open' ? a.expires_at : null,
+      awaiting_login:
+        state === 'bound' &&
+        (signing.has(a.code) ||
+          [...codeGrants.values(), ...deviceGrants.values()].some(
+            (g) => g.code === a.code && g.expires > now(),
+          )),
     }
   }
   const requestView = (r: PendingRequest): ConnectRequestView => ({
@@ -277,6 +287,11 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
       return r === null ? null : requestView(r)
     },
 
+    approved(id, session) {
+      const a = approvals.get(id)
+      return a?.session === session && a.expires > now() ? a.code : null
+    },
+
     enterCode: (userCode, session) =>
       tokens.exclusive(async () => {
         const until = locked.get(session) ?? 0
@@ -353,6 +368,8 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
           return unsaved()
         }
         logins.drop(r.code)
+        for (const [k, x] of approvals) if (x.expires <= at) approvals.delete(k)
+        approvals.set(id, { session, code: r.code, expires: at + REQUEST_TTL })
         if (input.kind === 'new') deps.onRoleWritten?.()
         const grant: Grant = {
           client: { id: r.client.id, name: r.client.name },
@@ -542,7 +559,7 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
    * 签发（D7）：先写令牌表，后写登记表，登记表那一次写入才算数。第 3 步之前停在哪里，新的都用不了、旧的照常；
    * 之后停下，新的可用、旧的已撤销。
    */
-  const sign = async (
+  const signOnce = async (
     tx: TokenTx,
     grant: Grant,
     usedCode: string | null,
@@ -598,6 +615,14 @@ export function createConnect(deps: ConnectDeps): ConnectBackend {
     }
     if (same.length > 0) await forget(same)
     return answer(access.token, refresh.token)
+  }
+  const sign: typeof signOnce = async (tx, grant, usedCode) => {
+    signing.add(grant.code)
+    try {
+      return await signOnce(tx, grant, usedCode)
+    } finally {
+      signing.delete(grant.code)
+    }
   }
 
   const flow: LoginFlow = {

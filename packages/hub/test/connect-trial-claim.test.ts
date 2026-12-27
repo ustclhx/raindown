@@ -68,7 +68,7 @@ async function signedIn() {
       status: 'ready',
       summary: '试单做完了',
       fields: {
-        code: brief.match(/试单暗号：([A-Za-z0-9]{6})/)?.[1],
+        code: brief.match(/暗号：([A-Za-z0-9]{6})/)?.[1],
         denied: denied.error.code,
       },
     })

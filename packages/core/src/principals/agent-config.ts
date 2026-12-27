@@ -31,8 +31,8 @@ export const DEFAULT_AGENT_SERVICE = 'raindown'
 
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/
 
-/** "先试一单"命令的提示词：试单主任务会出现在角色自己的 `task_list` 里，不用再填任务编号。 */
-const TRY_PROMPT = `用 task_list（mine=true）找到指给你的试单任务，用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。没有试单任务就告诉我。${ONLY_RAINDOWN_TOOLS}`
+/** "先试一试"命令的提示词：试单主任务会出现在角色自己的 `task_list` 里，不用再填任务编号。 */
+const TRY_PROMPT = `用 task_list（mine=true）找到指给你的练习任务，用 task_claim 领取它，再用 task_show 查看它，然后照任务说明里的四步做完。没有练习任务就告诉我。${ONLY_RAINDOWN_TOOLS}`
 /** "平时干活"命令的提示词：一次领一张，做完交结果单。 */
 const WORK_PROMPT =
   '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
@@ -41,7 +41,7 @@ const WORK_PROMPT =
 const CLAUDE_FILE_RULES = ['Read(./**)', 'Edit(./**)'] as const
 
 const tryNote = (role: string) =>
-  `先在网页的角色页点“跑试单”，或运行 \`raindown role trial start ${role}\`，再用“先试一单”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试单通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。`
+  `先在网页的角色页点“试一试”，或运行 \`raindown role trial start ${role}\`，再用“先试一试”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试一试通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。`
 
 /** 配置文件里有本机路径时的提醒；`file` 是相对项目根目录的路径。 */
 const ignoreNote = (file: string) =>
@@ -54,7 +54,7 @@ const networkIgnoreNote = (file: string) =>
 const CLAUDE_WORK_NOTE =
   '“平时干活”多放行 `Read(./**)` 和 `Edit(./**)`，可以读、改和新建当前文件夹里的文件。两条命令都保留你已有的权限设置，默认允许的查看操作也能用。这里没有额外放行运行命令。要跑测试，先确认项目的测试脚本可信，再在 `--allowedTools` 的引号末尾加 `,Bash(npm test)`。脚本可能改动项目外的文件。不要只写 `Bash`，那会放行全部命令。'
 const CODEX_WORK_NOTE =
-  '试单默认只能读文件，也能运行只读命令。“平时干活”多了 `--sandbox workspace-write`，能改当前文件夹和系统临时文件夹里的普通文件，也能运行命令，默认不能联网。Git 的 `.git` 目录通常只读，暂存或提交可能失败。遇到这种情况，请检查改动后自己提交。'
+  '“先试一试”默认只能读文件，也能运行只读命令。“平时干活”多了 `--sandbox workspace-write`，能改当前文件夹和系统临时文件夹里的普通文件，也能运行命令，默认不能联网。Git 的 `.git` 目录通常只读，暂存或提交可能失败。遇到这种情况，请检查改动后自己提交。'
 
 /** Antigravity 目前接起来的情况：只写实测到的。 */
 const AGY_STATUS_NOTES = [
@@ -195,7 +195,7 @@ function renderLocal(
             text: json({ permissions: { allow: allowed } }),
           },
           {
-            title: '先试一单：在放有 `.mcp.json` 的项目里运行，只额外放行 Raindown 的工具',
+            title: '先试一试：在放有 `.mcp.json` 的项目里运行，只额外放行 Raindown 的工具',
             language: 'sh',
             text: tryLines.join('\n'),
           },
@@ -237,7 +237,7 @@ function renderLocal(
         ...base,
         blocks: [
           {
-            title: '先试一单：配置全写在命令里，跳过个人配置文件',
+            title: '先试一试：配置全写在命令里，跳过个人配置文件',
             language: 'sh',
             text: tryLines.join('\n'),
           },
@@ -396,7 +396,7 @@ function renderNetwork(
           },
           {
             title:
-              '先试一单：在放有 `.mcp.json` 的项目里运行，先从凭据文件读出凭据，只额外放行 Raindown 的工具',
+              '先试一试：在放有 `.mcp.json` 的项目里运行，先从凭据文件读出凭据，只额外放行 Raindown 的工具',
             language: 'sh',
             text: withRoleToken(input.credentialFile, tryLines),
           },
@@ -439,7 +439,7 @@ function renderNetwork(
         ...base,
         blocks: [
           {
-            title: '先试一单：先从凭据文件读出凭据，配置全写在命令里，跳过个人配置文件',
+            title: '先试一试：先从凭据文件读出凭据，配置全写在命令里，跳过个人配置文件',
             language: 'sh',
             text: withRoleToken(input.credentialFile, tryLines),
           },

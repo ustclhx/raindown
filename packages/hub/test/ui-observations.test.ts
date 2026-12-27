@@ -130,7 +130,6 @@ async function editRole(e: UiEnv, id: string, workspaces: string[]) {
   const name = /^name: (.+)$/m.exec(file)?.[1] ?? id
   const r = await e.post(`/ui/roles/${id}`, {
     name,
-    kind: 'automated',
     workspaces,
     claim_minutes: '60',
   })
@@ -167,7 +166,11 @@ describe('建议页', () => {
       批准表单: p.html.includes(`/ui/suggestions/${id}/approve"`),
       只带指纹: fields.join(',') === 'fingerprint',
     })
-    const bad = await e.post(`/ui/suggestions/${id}/approve`, { approval: '{}' })
+    const bad = await e.post(
+      `/ui/suggestions/${id}/approve`,
+      { approval: '{}' },
+      { handmade: true },
+    )
     expect(bad.status).toBe(400)
     expect(e.store.getSuggestion(id)?.state).toBe('pending')
   })
@@ -539,14 +542,18 @@ describe('角色', () => {
     expect(saved.status).toBe(303)
     const kept = readFileSync(principalFile(e, 'feed'), 'utf8')
     // 修改表单带上这一项：不认，文件不变。
-    const sneaky = await e.post('/ui/roles/feed', {
-      name: '读外部',
-      kind: 'automated',
-      workspaces: [WS],
-      can: 'data_query',
-      claim_minutes: '60',
-      reads_external: 'yes',
-    })
+    const sneaky = await e.post(
+      '/ui/roles/feed',
+      {
+        name: '读外部',
+        kind: 'automated',
+        workspaces: [WS],
+        can: 'data_query',
+        claim_minutes: '60',
+        reads_external: 'yes',
+      },
+      { handmade: true },
+    )
     checks({
       保存后仍能读外部: /^reads_external: true$/m.test(kept) && kept.includes('data_query'),
       带上被拒: sneaky.status === 400,
@@ -642,7 +649,11 @@ test('没有脚本：改了选择不重新看就批准，只给新的预览，�
     const first = approveFields((await page(e, url)).html, id)
     expect(first).toMatchObject({ assignee: 'aa', deliverable: 'general' })
     const picked = { ...first, assignee: 'bb', sign_off: 'true' }
-    const stale = await e.post(`${url}/approve`, { ...picked, _note: '先只改一处' })
+    const stale = await e.post(`${url}/approve`, {
+      ...picked,
+      // 外部来的建议，批准是单独一张表单，没有驳回理由那一格。
+      ...(by === TRIAGE ? { _note: '先只改一处' } : {}),
+    })
     expect([stale.status, tasksNow(e)]).toEqual([409, before])
     const text = visibleText(unescapeHtml(stale.html))
     expect(text).toContain('没有建任务')

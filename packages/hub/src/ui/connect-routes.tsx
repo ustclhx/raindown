@@ -1,0 +1,463 @@
+import { createHash } from 'node:crypto'
+import {
+  type Capability,
+  DEFAULT_AGENT_SERVICE,
+  hideSecrets,
+  PRINCIPAL_CAPABILITIES,
+  PRINCIPAL_KINDS,
+  PRINCIPAL_WORKSPACES_MAX,
+  type PrincipalKind,
+  type RegisteredSecrets,
+  type Result,
+  trialPrompt,
+} from '@raindown/core'
+import type { Context, Hono } from 'hono'
+import {
+  CONNECT_PROBLEMS,
+  type ConnectRequestView,
+  type ConnectService,
+  isConnectProblem,
+} from '../connect/types.ts'
+import { statusOf } from '../ledger/routes.ts'
+import type { PrincipalService } from '../principals/service.ts'
+import type { TrialService } from '../principals/trial.ts'
+import { clientName, connectHref, pendingItems, requestHref } from './connect-parts.tsx'
+import {
+  AddressPage,
+  type AddressStage,
+  AgainPage,
+  AlreadyApprovedPage,
+  ApprovedPage,
+  type ApproveValues,
+  CodePage,
+  ConnectPage,
+  DeniedPage,
+  NoAddressPage,
+  NoProblemPage,
+  ProblemPage,
+  RequestGonePage,
+  RequestPage,
+} from './connect-views.tsx'
+import { friendlyMessage } from './error-text.ts'
+import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
+import { absoluteTime } from './page.tsx'
+import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
+import { page } from './render.ts'
+import { type FieldProblems, trialEnded } from './role-views.tsx'
+import type { UiGate } from './task-routes.tsx'
+import { MessagePage, type PageError } from './task-shared.tsx'
+
+/**
+ * 接入 bot 的网页入口（add-bot-connect 第 6 块）：只调 `ConnectService`，页面不自己判断申请还在不在、归不归谁。
+ *
+ * - 批准页、核对码页可能从别的网站点进来：第一跳不带登录 cookie（`SameSite=Strict`），先回一页空的在站内再打开
+ *   一次（地址加 `again=1`），还没有才是真的没登录（D8）；
+ * - 每个提交先查同源，再查会话，最后读表单；
+ * - 核对码没输对之前，任何页面都不给核对码和申请编号（D6）。
+ */
+
+export interface ConnectPagesDeps {
+  connect: ConnectService
+  principals: Pick<PrincipalService, 'list' | 'show'>
+  trials: Pick<TrialService, 'show' | 'continuation'>
+  /** 重跑试一试的表单随机值：提交到角色页的试单入口，两处共用一份。 */
+  trialOnce: (role: string, credential: string) => string
+  home: string
+  registeredSecrets: RegisteredSecrets
+  now: () => number
+}
+
+type Failure = Extract<Result<unknown>, { ok: false }>['error']
+
+/** 刚连上这么久之内页面自己更新；再久就是放着没关的旧标签页。 */
+const FRESH_MS = 30 * 60_000
+/** 批准表单：每个项目、每种能力单占一项，再加名字、种类等几项。 */
+const APPROVE_PARTS_MAX = PRINCIPAL_WORKSPACES_MAX + PRINCIPAL_CAPABILITIES.length + 5
+const APPROVE_FIELDS = new Set([
+  'kind',
+  'name',
+  'workspaces',
+  'can',
+  'principal_kind',
+  'reads_external',
+])
+
+/** 发给 bot 的那段话（spec"接入页"）：工具名字、地址、三步，以及不要加到哪、加不了怎么说。 */
+export const connectMessage = (url: string) => `请把 Raindown 接到你自己身上，以后我用它给你派任务。
+
+1. 给你自己加一个工具（MCP，HTTP 方式）：
+   名字：${DEFAULT_AGENT_SERVICE}
+   地址：${url}
+   只加到你自己的设置里，不要加到这台电脑上所有程序共用的设置里。
+2. 连接时要登录，我来批准。浏览器会打开批准页；没有打开，就把批准链接发给我。你拿到的如果是核对码，就把核对码和输入它的网址发给我。
+3. 我批准以后，调用 task_claim（不传参数）领取“试一试”，照返回的说明做完。
+
+加不了，或者卡在哪一步，直接告诉我是哪一步、看到了什么，不要换别的办法。`
+
+/** 会话的明文只用来登录；交给登录后端的是它的摘要。 */
+export const connectSession = (cookie: string) => createHash('sha256').update(cookie).digest('hex')
+
+export function mountConnectPages(
+  app: Hono,
+  deps: ConnectPagesDeps,
+  gate: UiGate & { session(c: Context): string | undefined },
+): void {
+  const { connect } = deps
+  const hide = (text: string) => hideSecrets(text, deps.registeredSecrets)
+  const sessionId = (c: Context) => connectSession(gate.session(c) ?? '')
+  /** 打开一页：见文件开头第一条。 */
+  const open = (path: string, handler: (c: Context) => Response | Promise<Response>) =>
+    app.get(path, (c) => {
+      if (gate.authed(c)) return handler(c)
+      const url = new URL(c.req.url)
+      if (url.searchParams.has('again')) return gate.login(c)
+      url.searchParams.set('again', '1')
+      return c.html(page(<AgainPage href={url.pathname + url.search} />))
+    })
+
+  const messagePage = (c: Context, status: number, title: string, error: PageError) =>
+    gate.page(
+      c,
+      <MessagePage current="roles" title={title} error={error} data="unchanged" />,
+      status,
+    )
+  const pageError = (error: Failure): PageError => ({
+    code: error.code,
+    message: hide(friendlyMessage(error) ?? error.message.split('\n')[0] ?? ''),
+    problems: [],
+  })
+
+  const write = (
+    path: string,
+    handler: (c: Context, form: FormValues) => Promise<Response>,
+    maxParts?: number,
+  ) =>
+    app.post(path, async (c) => {
+      if (!gate.sameOrigin(c))
+        return messagePage(c, 403, '这次操作没有生效', {
+          code: 'origin_denied',
+          message: friendlyMessage({ code: 'origin_denied', message: '' }) ?? '',
+          problems: [],
+        })
+      if (!gate.authed(c)) return gate.login(c)
+      const form = await readLimitedForm(c, SMALL_FORM_MAX_BYTES, maxParts)
+      if (!form.ok) return messagePage(c, 400, '没有处理', pageError(form.error))
+      return handler(c, form.data)
+    })
+
+  const roleNames = async (): Promise<Map<string, string>> => {
+    const listed = await deps.principals.list()
+    return new Map(
+      listed.ok ? listed.data.roles.map((r) => [r.id, hide(r.role?.name ?? r.id)] as const) : [],
+    )
+  }
+  /** 角色确实已经删掉；读不出来的不算。 */
+  const roleGone = async (id: string) => {
+    const shown = await deps.principals.show(id)
+    return !shown.ok && shown.error.code === 'role_not_found'
+  }
+  const liveLogin = (role: string, code: string) =>
+    connect.logins(role).some((l) => l.code === code && l.ended === null)
+  // ---------- 生成一段话 ----------
+
+  const connectPage = async (c: Context, status = 200, error: PageError | null = null) =>
+    gate.page(
+      c,
+      <ConnectPage
+        pending={pendingItems(connect.pending(), await roleNames(), hide)}
+        error={error}
+        now={deps.now()}
+      />,
+      status,
+    )
+
+  open('/connect', (c) => connectPage(c))
+
+  write('/connect', async (c, form) => {
+    const role = formValue(form, 'role')
+    const replaces = formValue(form, 'replaces')
+    const made = await connect.createAddress({
+      ...(role ? { role } : {}),
+      ...(replaces ? { replaces } : {}),
+    })
+    if (made.ok) return c.redirect(connectHref(made.data.code), 303)
+    // 换的那一段已经批准或作废了：回到它那一页，上面写着现在怎样。
+    if (made.error.code === 'connect_address_invalid' && replaces && connect.address(replaces))
+      return c.redirect(connectHref(replaces), 303)
+    return connectPage(c, statusOf(made.error.code, made.error.kind), pageError(made.error))
+  })
+
+  // ---------- 核对码（放在 `/connect/:code` 前面，`code` 不会被当成一段话的码） ----------
+
+  open('/connect/code', (c) => gate.page(c, <CodePage error={null} />))
+
+  write('/connect/code', async (c, form) => {
+    const r = await connect.enterCode(formValue(form, 'user_code') ?? '', sessionId(c))
+    if (r.ok) return c.redirect(requestHref(r.data.id), 303)
+    const retry = (r.error.details as { retry_at?: unknown } | undefined)?.retry_at
+    const error =
+      typeof retry === 'string'
+        ? `输错太多次了，请在 ${absoluteTime(retry).slice(-5)} 以后再输。`
+        : r.error.code === 'connect_request_gone'
+          ? '没有找到这个核对码。请核对有没有输错；核对码 10 分钟后就不能用了，过了就让 bot 重新给一个。'
+          : pageError(r.error).message
+    return gate.page(c, <CodePage error={error} />, statusOf(r.error.code, r.error.kind))
+  })
+
+  // ---------- 那段话、等待、试一试 ----------
+
+  const stageOf = async (code: string): Promise<AddressStage | null> => {
+    const address = connect.address(code)
+    if (address === null) return null
+    if (address.state === 'closed') return { kind: 'closed' }
+    if (address.state === 'open')
+      return {
+        kind: 'waiting',
+        message: connectMessage(address.url),
+        expires_at: address.expires_at ?? new Date(deps.now()).toISOString(),
+      }
+    // 等不等得到由登录后端说：没有还能换的授权码，就不是"刚批准"，而是断开了、过期了或重启过。
+    if (address.awaiting_login) return { kind: 'approved' }
+    const role = address.role ?? ''
+    const login = connect.logins(role).find((l) => l.code === code)
+    if (!login) return { kind: 'disconnected' }
+    if (login.ended !== null) return { kind: 'ended', reason: login.ended }
+    const shown = login.trial_run_id ? await deps.trials.show(role, login.trial_run_id) : null
+    const trial = shown?.ok ? shown.data : null
+    const going =
+      trial !== null && !trialEnded(trial)
+        ? await deps.trials.continuation(role, trial.run_id)
+        : null
+    return {
+      kind: 'trying',
+      trial,
+      prompt:
+        trial !== null && going?.ok && going.data.continuable
+          ? trialPrompt(trial.main_task_id)
+          : null,
+      once: deps.trialOnce(role, login.credential_id),
+      fresh: deps.now() - Date.parse(trial?.created_at ?? login.connected_at) < FRESH_MS,
+    }
+  }
+
+  /** 一段话的页面上只放和它有关的申请；等核对码的看不出是哪一段，还没接好时才放。 */
+  const pendingOf = (c: Context, code: string, stage: AddressStage) =>
+    connect
+      .pending()
+      .filter((p) =>
+        p.mode === 'browser'
+          ? connect.request(p.id, sessionId(c))?.code === code
+          : stage.kind !== 'closed' && !(stage.kind === 'trying' && stage.trial?.passed),
+      )
+
+  open('/connect/:code', async (c) => {
+    const code = c.req.param('code') ?? ''
+    const stage = await stageOf(code)
+    if (stage === null) return gate.page(c, <NoAddressPage />, 404)
+    const names = await roleNames()
+    const bound = connect.address(code)?.role ?? null
+    // 角色已经删掉：这一页上再生成的，就是给新接入的。
+    const role = bound !== null && (await roleGone(bound)) ? null : bound
+    return gate.page(
+      c,
+      <AddressPage
+        model={{
+          code,
+          role: role === null ? null : { id: role, name: names.get(role) ?? role },
+          stage,
+          pending: pendingItems(pendingOf(c, code, stage), names, hide),
+          now: deps.now(),
+        }}
+      />,
+    )
+  })
+
+  // ---------- 批准与拒绝 ----------
+
+  /** 申请不在了。是这次登录自己刚批准的（连点两下、退回去再点），就写明已经批准过。 */
+  const gone = async (c: Context, denying = false) => {
+    const code = connect.approved(c.req.param('id') ?? '', sessionId(c))
+    const status = statusOf('connect_request_gone', 'failure')
+    if (code === null) return gate.page(c, <RequestGonePage />, status)
+    const role = connect.address(code)?.role ?? null
+    const name = role === null ? null : ((await roleNames()).get(role) ?? role)
+    return gate.page(
+      c,
+      <AlreadyApprovedPage
+        code={code}
+        denying={denying}
+        role={role === null || name === null ? null : { id: role, name }}
+      />,
+      denying ? status : 200,
+    )
+  }
+
+  /** 接到已有的角色：批准之后它现在的连接会怎样，只看还能用的。 */
+  const existingOf = async (role: string, code: string) => {
+    const shown = await deps.principals.show(role)
+    const replaces = liveLogin(role, code)
+    const others =
+      shown.ok &&
+      shown.data.credentials.some(
+        (k) =>
+          k.revoked_at === null &&
+          !connect
+            .logins(role)
+            .some((l) => l.credential_id === k.id && (l.code === code || l.ended)),
+      )
+    return {
+      name: hide((shown.ok ? shown.data.role.role?.name : null) ?? role),
+      effect: replaces ? ('relogin' as const) : others ? ('switch' as const) : ('again' as const),
+    }
+  }
+
+  const requestPage = async (
+    c: Context,
+    request: ConnectRequestView,
+    status = 200,
+    failed: { values: ApproveValues; error: PageError; problems: FieldProblems } | null = null,
+  ) => {
+    const projects = await loadProjectNames(deps.home, hide)
+    const own = projects.refs.filter((ref) => ref !== GLOBAL_REF)
+    const existing = request.role === null ? null : await existingOf(request.role, request.code)
+    return gate.page(
+      c,
+      <RequestPage
+        model={{
+          request: {
+            ...request,
+            client: { ...request.client, name: clientName(request.client.name, hide) },
+          },
+          existing,
+          values: failed?.values ?? {
+            name: '',
+            // 只有一个项目时没得选，先勾上；有几个就由使用者自己定。
+            workspaces: own.length === 1 ? own : [],
+            can: [],
+            principal_kind: 'automated',
+            reads_external: false,
+          },
+          projects,
+          error: failed?.error ?? null,
+          problems: failed?.problems ?? new Map(),
+          now: deps.now(),
+        }}
+      />,
+      status,
+    )
+  }
+
+  open('/connect/requests/:id', (c) => {
+    const request = connect.request(c.req.param('id') ?? '', sessionId(c))
+    return request === null ? gone(c) : requestPage(c, request)
+  })
+
+  write(
+    '/connect/requests/:id/approve',
+    async (c, form) => {
+      const id = c.req.param('id') ?? ''
+      const session = sessionId(c)
+      const request = connect.request(id, session)
+      if (request === null) return gone(c)
+      const values: ApproveValues = {
+        name: (formValue(form, 'name') ?? '').trim(),
+        workspaces: form.get('workspaces') ?? [],
+        can: form.get('can') ?? [],
+        principal_kind: formValue(form, 'principal_kind') ?? 'automated',
+        reads_external: formValue(form, 'reads_external') === 'yes',
+      }
+      const kind = formValue(form, 'kind')
+      if (
+        [...form.keys()].some((k) => !APPROVE_FIELDS.has(k)) ||
+        (kind !== 'new' && kind !== 'existing') ||
+        !(PRINCIPAL_KINDS as readonly string[]).includes(values.principal_kind) ||
+        values.can.some((x) => !(PRINCIPAL_CAPABILITIES as readonly string[]).includes(x))
+      )
+        return messagePage(c, 400, '没有处理', {
+          code: 'invalid_arguments',
+          message: '提交的内容格式不对，这次没有批准。请回到批准页刷新后再试。',
+          problems: [],
+        })
+      const r = await connect.approve(
+        id,
+        kind === 'existing'
+          ? { kind }
+          : {
+              kind,
+              name: values.name,
+              workspaces: values.workspaces,
+              can: values.can as Capability[],
+              principal_kind: values.principal_kind as PrincipalKind,
+              reads_external: values.reads_external,
+            },
+        session,
+      )
+      if (r.ok) {
+        const { next } = r.data
+        if (next.kind === 'wait') return c.redirect(connectHref(request.code), 303)
+        c.header('Cache-Control', 'no-store')
+        const to = request.return_to
+        return gate.page(
+          c,
+          <ApprovedPage
+            host={to?.local ? '这台电脑上的程序' : (to?.host ?? null)}
+            url={next.url}
+          />,
+        )
+      }
+      if (r.error.code === 'connect_request_gone') return gone(c)
+      const status = statusOf(r.error.code, r.error.kind)
+      if (r.error.code === 'role_not_found' || r.error.code === 'invalid_arguments')
+        return messagePage(c, status, '没有批准', pageError(r.error))
+      return requestPage(c, request, status, {
+        values,
+        error: { ...pageError(r.error), message: approveError(r.error, pageError(r.error)) },
+        problems: approveProblems(r.error, hide),
+      })
+    },
+    APPROVE_PARTS_MAX,
+  )
+
+  write('/connect/requests/:id/deny', async (c) => {
+    const r = await connect.deny(c.req.param('id') ?? '', sessionId(c))
+    if (r.ok) return gate.page(c, <DeniedPage notify={r.data.notify} />)
+    return r.error.code === 'connect_request_gone'
+      ? gone(c, true)
+      : messagePage(c, statusOf(r.error.code, r.error.kind), '没有处理', pageError(r.error))
+  })
+
+  // ---------- 登录开不了头 ----------
+
+  // 不查会话、不套外壳：没登录的也能看，页面上看不出登没登录。
+  app.get('/connect/problem/:reason', (c) => {
+    const reason = c.req.param('reason')
+    return isConnectProblem(reason)
+      ? c.html(page(<ProblemPage reason={reason} next={CONNECT_PROBLEMS[reason].next} />))
+      : c.html(page(<NoProblemPage />), 404)
+  })
+}
+
+const approveError = (error: Failure, shown: PageError): string =>
+  error.code === 'invalid_role' ? '有一项没填对，还没有批准。请改好后再点“批准”。' : shown.message
+
+const FIELD_OF: Record<string, string> = {
+  name: 'name',
+  workspaces: 'workspaces',
+  can: 'can',
+  kind: 'kind',
+  reads_external: 'reads_external',
+}
+
+/** 建不成角色的逐项问题，按表单项归位；认不出是哪一项的放在最上面。 */
+function approveProblems(error: Failure, hide: (text: string) => string): FieldProblems {
+  const map: FieldProblems = new Map()
+  const problems = (error.details as { problems?: unknown } | undefined)?.problems
+  if (!Array.isArray(problems)) return map
+  for (const p of problems as { path?: unknown; message?: unknown }[]) {
+    if (typeof p?.message !== 'string') continue
+    const head = typeof p.path === 'string' ? (p.path.split(/[.[]/)[0] ?? '') : ''
+    const key = FIELD_OF[head] ?? ''
+    map.set(key, [...(map.get(key) ?? []), hide(p.message)])
+  }
+  return map
+}

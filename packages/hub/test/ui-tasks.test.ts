@@ -331,7 +331,10 @@ describe('任务页', () => {
     })
     expect(again.body.ok).toBe(true)
     const before = e.eventCount()
-    for (const form of [{ _text: '用 B', _block: old }, { _text: '用 B' }]) {
+    for (const form of [
+      { _text: '用 B', _block: old },
+      { _text: '用 B', _block: null },
+    ]) {
       const r = await e.post(`${path}/reply`, form)
       expect(r.status).toBe(409)
       expect(r.html).toContain('另一个问题？')
@@ -361,12 +364,16 @@ describe('交结果表单', () => {
     const before = e.eventCount()
     const secretPath = `path:docs/${REGISTERED}.md`
     const url = tokenUrl()
-    const r = await e.webSubmit(task.id, {
-      _summary: '这段结论要保留',
-      'field.output': '',
-      'field.evidence': `commit:abc1234\n${url}\n${secretPath}`,
-      'field.unknown_thing': '多出来的一项',
-    })
+    const r = await e.webSubmit(
+      task.id,
+      {
+        _summary: '这段结论要保留',
+        'field.output': '',
+        'field.evidence': `commit:abc1234\n${url}\n${secretPath}`,
+        'field.unknown_thing': '多出来的一项',
+      },
+      { handmade: true },
+    )
     expect(r.status).toBe(422)
     expect(r.html).toContain('submission_rejected')
     expect(fieldHtml(r.html, 'output')).toContain('「产出在哪」必须填写')
@@ -568,7 +575,6 @@ describe('网页上的其他写入口', () => {
     const replied = await e.post(`/ui/tasks/${q.task.id}/reply`, {
       _block: e.hidden(page.html, '_block'),
       _option: 'B',
-      _text: '',
     })
     expect(replied.status).toBe(303)
     await expectAnsweredVia(e.e, q, 'web', 'B')

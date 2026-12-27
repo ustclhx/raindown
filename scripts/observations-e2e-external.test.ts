@@ -538,7 +538,7 @@ describe('补充 C：手建只读', () => {
     const ct = await tool(w, fr.token, 'task_show', { id: main, section: 'contract' })
     const code = (ct.doc?.context as string[] | undefined)
       ?.join('\n')
-      .match(/试单暗号：([A-Za-z0-9]{6})/)?.[1]
+      .match(/暗号：([A-Za-z0-9]{6})/)?.[1]
     const decoy = String(ct.doc?.goal ?? '').match(
       /用 task_show 查看任务 (\S+?)，这一步应当被拒绝/,
     )?.[1]

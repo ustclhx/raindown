@@ -131,7 +131,7 @@ describe('写入与读回', () => {
     expect(r.ok ? 'ok' : r.error.code).toBe('invalid_role')
     const message = r.ok ? '' : r.error.message
     expect(/有 \d+ 字节/.test(message)).toBe(true)
-    expect(message.includes('缩短规则的目标文字、减少规则，或缩短叫醒命令')).toBe(true)
+    expect(message.includes('缩短规则的目标文字、减少规则，或缩短通知命令')).toBe(true)
     expect(readFileSync(file('tb'), 'utf8')).toBe(text)
     expect(await commits()).toBe(before)
   })

@@ -48,6 +48,9 @@ export const MULTI_VALUE_FIELDS: ReadonlySet<string> = new Set([
   'workspaces',
   'can',
   'wake_arg',
+  // 通知的请求头：每行一个名字、一个值，按次序对上（add-bot-connect）。
+  'wake_header_name',
+  'wake_header_value',
   'writers',
   // 知识页的规范表单（适用的交付约定）与新建任务页的技能（add-reviewed-knowledge 8B）。
   'deliverables',
@@ -85,8 +88,9 @@ export async function readLimitedForm(
   if (!/^(multipart\/form-data|application\/x-www-form-urlencoded)\b/i.test(type)) return badForm()
   const length = c.req.header('content-length')
   if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > max)) return tooLarge(max)
+  // 一项内容都没有的表单（只有一个按钮），浏览器交上来没有正文：就是一张空表单。
   const reader = c.req.raw.body?.getReader()
-  if (!reader) return badForm()
+  if (!reader) return ok(new Map())
   const chunks: Uint8Array[] = []
   let size = 0
   try {

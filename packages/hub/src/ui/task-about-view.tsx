@@ -357,7 +357,7 @@ const CLAIM_END_LABEL: Record<ClaimEndReason, string> = {
   cancelled: '任务取消',
   expired: '已到期',
   handed_off: '已换手',
-  trial_finished: '试单结束',
+  trial_finished: '试一试结束',
   auto_closed: '审查交了就结束',
   superseded: '被新的结果单取代',
   reclaimed: '同一个 bot 的另一个会话接手',
@@ -379,7 +379,7 @@ const Record3: FC<{ model: TaskPageModel }> = ({ model }) => {
     : subs.length === 0
       ? null
       : subs.some((s) => s.state === 'trial_closed')
-        ? '已交试单，自动结束，无需签收'
+        ? '练习任务已交回，自动结束，无需签收'
         : '交过的结果单均已作废，无需签收'
   const signed =
     r.signed !== null

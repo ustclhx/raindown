@@ -159,9 +159,9 @@ describe('raindown role add|edit 的叫醒选项', () => {
     expect(
       jsonOf(missing).error.message.includes('--wake-auth=secret://<路径> 或 --wake-no-auth'),
     ).toBe(true)
-    expect(jsonOf(missing).error.message.startsWith('网址本身就能叫醒 bot 时，先存进密钥库')).toBe(
-      true,
-    )
+    expect(
+      jsonOf(missing).error.message.startsWith('网址本身就能通知到 bot 时，先存进密钥库'),
+    ).toBe(true)
     expect(existsSync(principalPath(home, 'aa'))).toBe(false)
 
     const saved = await sh(home, `${ADD_LINE} --wake-url=${url} --wake-auth=secret://bots/a --json`)
@@ -243,7 +243,7 @@ describe('raindown role add|edit 的叫醒选项', () => {
       ],
       [
         ['--wake-self', `--wake-command=${script}`],
-        '--wake-self（自己来）不能和其他叫醒选项一起用',
+        '--wake-self（自己来）不能和其他通知选项一起用',
       ],
     ]
     for (const [extra, message] of cases) {
@@ -281,11 +281,11 @@ describe('raindown role add|edit 的叫醒选项', () => {
     const human = async (...argv: string[]) => runCli(argv, commands)
     const added = await human(...ADD, `--wake-command=${script}`)
     expect(added.exitCode).toBe(0)
-    expect(added.stdout.includes('叫醒方式：有活时运行本机命令')).toBe(true)
+    expect(added.stdout.includes('通知方式：有活时运行本机命令')).toBe(true)
     expect(added.stdout.includes('有活后 15 分钟没来就转给你（手上满着的时间不算）')).toBe(true)
     const woke = await human('role', 'wake', 'aa')
     expect(woke.exitCode).toBe(0)
-    expect(woke.stdout.startsWith('试了一次叫醒（运行本机命令）：成功，用时 ')).toBe(true)
+    expect(woke.stdout.startsWith('试了一次通知（运行本机命令）：成功，用时 ')).toBe(true)
     expect(woke.stdout.includes('命令正常结束')).toBe(true)
   })
 

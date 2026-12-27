@@ -106,14 +106,14 @@ describe('知识页的"自动生效"', () => {
     expect(has(trial.html, 'data-form="auto-on"')).toEqual([false])
     expect(trial.text).toContain('只有新笔记、在笔记或普通资料末尾补的一段，才可能')
     expect(trial.text).toContain('决策、规范、账号类始终要你批')
-    const early = await u.post(`${HOME}/auto-apply`, { state: 'on' })
+    const early = await u.post(`${HOME}/auto-apply`, { state: 'on' }, { handmade: true })
     expect([early.status, early.html.includes('还没到能开启的时候，这次没有开启')]).toEqual([
       409,
       true,
     ])
     for (const fields of [{}, { state: 'maybe' }, { state: 'on', more: '1' }]) {
       const seq = e.store.seq()
-      expect((await u.post(`${HOME}/auto-apply`, fields)).status).toBe(400)
+      expect((await u.post(`${HOME}/auto-apply`, fields, { handmade: true })).status).toBe(400)
       expect(e.store.seq()).toBe(seq)
     }
 
@@ -258,13 +258,15 @@ describe('建议页', () => {
     expect(readBrain(e, FILE).includes('乙补')).toBe(false)
     expect(has((await open(page(second.id))).html, 'data-revert="restored"')).toEqual([true])
     // 重复点一次不出错；没退回过的没有要接着恢复的。
-    expect((await u.post(`${page(second.id)}/revert`, { resume: 'true' })).status).toBe(303)
+    expect(
+      (await u.post(`${page(second.id)}/revert`, { resume: 'true' }, { handmade: true })).status,
+    ).toBe(303)
     const third = await propose(e, more(`task:${await accepted(e)}`, '丙补'))
-    const nothing = await u.post(`${page(third.id)}/revert`, { resume: 'true' })
+    const nothing = await u.post(`${page(third.id)}/revert`, { resume: 'true' }, { handmade: true })
     expect([nothing.status, nothing.html.includes('没有要接着恢复的')]).toEqual([409, true])
 
     const norm = await proposedKb(e, CURATOR, NORM, normDoc(1))
-    const early = await u.post(`${page(norm)}/revert`, { verdict: 'wrong' })
+    const early = await u.post(`${page(norm)}/revert`, { verdict: 'wrong' }, { handmade: true })
     expect([early.status, early.html.includes('没有写进知识库，不用退回')]).toEqual([409, true])
   })
 

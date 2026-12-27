@@ -594,6 +594,17 @@ describe('令牌', () => {
     expect(again.service.logins(a.role)).toEqual([])
   })
 
+  test('批准后没来换令牌时中枢重启：地址还绑着，但不再是等它连上来，也不记得批准过', async () => {
+    const first = await rigOf()
+    const code = await first.address()
+    const asked = await first.ask(code)
+    await first.approve(asked)
+    expect(first.service.address(code)).toMatchObject({ state: 'bound', awaiting_login: true })
+    const rig = await restart(first)
+    expect(rig.service.address(code)).toMatchObject({ state: 'bound', awaiting_login: false })
+    expect(rig.service.approved(asked.id, SESSION)).toBeNull()
+  })
+
   test('令牌的角色要和地址绑定的角色一致', async () => {
     const rig = await rigOf()
     const a = await rig.signIn()

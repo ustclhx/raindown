@@ -94,7 +94,7 @@ async function runScript(shell: Shell, script: string, trace: boolean): Promise<
   return { code, stdout, stderr }
 }
 
-/** 生成某种工具的一条命令：缺省是"先试一单"，也可以取"平时干活"。 */
+/** 生成某种工具的一条命令：缺省是"先试一试"，也可以取"平时干活"。 */
 function tryCommand(
   tool: 'claude' | 'codex',
   credentialFile: string,

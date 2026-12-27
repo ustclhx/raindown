@@ -9,7 +9,9 @@ import {
   uiSessionsPath,
 } from '../src/index.ts'
 import { createTrialService } from '../src/principals/trial.ts'
+import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
 import { deliveryEnv, type Env } from './delivery-fixtures.ts'
+import { type MemoryVault, memoryVault } from './memory-vault.ts'
 import { commitPrincipals } from './roles-fixtures.ts'
 import { testToken } from './server-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
@@ -30,12 +32,14 @@ export async function uiEnv(
     /** 用已经建好的交付环境（例如决策成效的环境），不另建。 */
     base?: Env
     /** 网页应用的其他依赖（项目页、成效页等）。 */
-    ui?: (e: Env) => Partial<UiAppDeps>
+    ui?: (e: Env, vault: MemoryVault) => Partial<UiAppDeps>
     /** 真的在某个端口上监听时用（走查脚本）；缺省只在内存里收请求。 */
     port?: number
+    /** 网页上填的地址和密钥存进这里（只在内存里）；`null` 表示还没有建立密钥库。 */
+    vault?: Map<string, string> | null
   } = {},
 ) {
-  const { base, ui: extraUi, port = PORT, ...envOpts } = opts
+  const { base, ui: extraUi, port = PORT, vault = new Map(), ...envOpts } = opts
   const HOST = `127.0.0.1:${port}`
   const ORIGIN = `http://${HOST}`
   const e: Env = base ?? (await deliveryEnv({ reactor: true, ...envOpts }))
@@ -47,7 +51,9 @@ export async function uiEnv(
         trials: ReturnType<typeof createTrialService>
       }
     | undefined
+  const memory = memoryVault(vault ?? new Map())
   if (e.tokens) {
+    if (vault) memory.install(e.home)
     commitPrincipals(e.home)
     roles = {
       principals: createPrincipalService({ home: e.home, tokens: e.tokens, ledger: e.store }),
@@ -81,10 +87,19 @@ export async function uiEnv(
             ...(e.evidence ? { evidence: e.evidence } : {}),
             ...(opts.signOffStatus ? { signOffStatus: opts.signOffStatus } : {}),
           },
-          ...(roles ? { roles: { ...roles, ledger: e.store } } : {}),
+          ...(roles
+            ? {
+                roles: {
+                  ...roles,
+                  ledger: e.store,
+                  secretsOptions: memory.store,
+                  secret: (path: string) => memory.values.get(path),
+                },
+              }
+            : {}),
           suggestions: e.suggestions,
           knowledge: { stopping: () => stopping },
-          ...extraUi?.(e),
+          ...extraUi?.(e, memory),
         }),
       },
     ],
@@ -101,6 +116,7 @@ export async function uiEnv(
   if (!value) throw new Error('没有会话 cookie')
   const session = `raindown_ui_session=${value}`
 
+  const forms = browserForms((page) => get(page))
   /** GET 一个页面；`cookie: null` 表示不带会话；`accept: 'text/html'` 表示浏览器直接打开。 */
   async function get(
     path: string,
@@ -114,29 +130,34 @@ export async function uiEnv(
         ...(o.accept ? { Accept: o.accept } : {}),
       },
     })
-    return { res, status: res.status, html: tidyHtml(await res.text()) }
+    const html = tidyHtml(await res.text())
+    forms.see(path, html)
+    return { res, status: res.status, html }
   }
 
-  /** 以 multipart 表单 POST；`origin: null` 不带 Origin，`cookie: null` 不带会话。 */
+  /** 交表单，和浏览器发的一样（见 `browser-form.ts`）；`origin: null` 不带 Origin，`cookie: null` 不带会话。 */
   async function post(
     path: string,
-    fields: Record<string, string | string[]> = {},
-    o: { origin?: string | null; cookie?: string | null; headers?: Record<string, string> } = {},
+    fields: FormFields = {},
+    o: FillOptions & {
+      origin?: string | null
+      cookie?: string | null
+      headers?: Record<string, string>
+    } = {},
   ) {
-    const form = new FormData()
-    for (const [k, v] of Object.entries(fields)) {
-      for (const one of Array.isArray(v) ? v : [v]) form.append(k, one)
-    }
-    const headers: Record<string, string> = { Host: HOST, ...o.headers }
+    const form = await forms.fill(path, fields, o)
+    const headers: Record<string, string> = { Host: HOST, ...form.headers, ...o.headers }
     const origin = o.origin === undefined ? ORIGIN : o.origin
     if (origin !== null) headers.Origin = origin
     const cookie = o.cookie === undefined ? session : o.cookie
     if (cookie !== null) headers.Cookie = cookie
-    const res = await ui.request(path, { method: 'POST', headers, body: form })
+    const res = await ui.request(path, { method: 'POST', headers, body: form.body })
+    const html = tidyHtml(await res.text())
+    forms.see(path, html)
     return {
       res,
       status: res.status,
-      html: tidyHtml(await res.text()),
+      html,
       location: res.headers.get('location'),
     }
   }
@@ -159,15 +180,23 @@ export async function uiEnv(
   }
 
   /** 经网页交一份结果单（默认约定 general）；返回响应。 */
-  async function webSubmit(id: string, fields: Record<string, string | string[]> = {}) {
+  async function webSubmit(
+    id: string,
+    fields: Record<string, string | string[]> = {},
+    o: FillOptions = {},
+  ) {
     const form = await submitForm(id)
-    return post(`/ui/tasks/${id}/submit`, {
-      _claim: form._claim,
-      _key: form._key,
-      _summary: '整理好了',
-      'field.output': '见共享文档第三节',
-      ...fields,
-    })
+    return post(
+      `/ui/tasks/${id}/submit`,
+      {
+        _claim: form._claim,
+        _key: form._key,
+        _summary: '整理好了',
+        'field.output': '见共享文档第三节',
+        ...fields,
+      },
+      o,
+    )
   }
 
   return {

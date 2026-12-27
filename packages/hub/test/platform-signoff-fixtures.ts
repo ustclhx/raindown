@@ -16,6 +16,7 @@ import type { HubBotProgress } from '../src/bot-progress/service.ts'
 import type { EvidenceService } from '../src/delivery/evidence.ts'
 import { type RunHubOptions, type RunningHub, runHub } from '../src/index.ts'
 import type { HubPlatformSignOff } from '../src/platform-signoff/service.ts'
+import { browserForms, type FormFields } from './browser-form.ts'
 import { must } from './ledger-helpers.ts'
 import {
   collectingLogger,
@@ -31,6 +32,7 @@ import {
   writePrincipal,
   writeRegistry,
 } from './roles-fixtures.ts'
+import { tidyHtml } from './tidy-html.ts'
 
 /**
  * 平台签收端到端（add-platform-signoff 第 6 节）：真实的中枢、账本、登记文件和假的平台程序。
@@ -225,16 +227,21 @@ export async function signOffWorld(
       const value = /raindown_ui_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1]
       if (!value) throw new Error('没有会话 cookie')
       const Cookie = `raindown_ui_session=${value}`
+      const get = async (path: string) => {
+        const html = await (await fetch(`${url}${path}`, { headers: { Cookie } })).text()
+        forms.see(path, tidyHtml(html))
+        return html
+      }
+      const forms = browserForms(get)
       return {
-        get: async (path: string) => (await fetch(`${url}${path}`, { headers: { Cookie } })).text(),
-        async post(path: string, fields: Record<string, string>) {
-          const body = new FormData()
-          for (const [k, v] of Object.entries(fields)) body.append(k, v)
-          const headers = { Cookie, Origin: url }
+        get,
+        async post(path: string, fields: FormFields) {
+          const form = await forms.fill(path, fields)
+          const headers = { ...form.headers, Cookie, Origin: url }
           const res = await fetch(`${url}${path}`, {
             method: 'POST',
             headers,
-            body,
+            body: form.body,
             redirect: 'manual',
           })
           return res.status

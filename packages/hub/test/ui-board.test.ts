@@ -377,6 +377,7 @@ describe('清单里看和签收（task-board-web"在清单里签收"）', () => 
   test('退回没写原因：仍是清单、仍选中这一条，写明要写原因；写了就去下一条', async () => {
     const e = await setup()
     const { task, submissionId } = await e.verifying()
+    await e.get(list(task.id))
     const form = { _submission: submissionId, _back: 'list' }
     const bad = await e.post(`/ui/tasks/${task.id}/return`, { ...form, _note: '' })
     expect(bad.status).toBe(400)
@@ -394,16 +395,24 @@ describe('清单里看和签收（task-board-web"在清单里签收"）', () => 
     const e = await setup()
     for (const _back of ['https://evil.example/', '/ui/roles', 'LIST', '']) {
       const { task, submissionId } = await e.verifying()
-      const r = await e.post(`/ui/tasks/${task.id}/accept`, { _submission: submissionId, _back })
+      const r = await e.post(
+        `/ui/tasks/${task.id}/accept`,
+        { _submission: submissionId, _back },
+        { handmade: true },
+      )
       expect([r.status, r.location]).toEqual([303, `/ui/tasks/${task.id}`])
     }
     // 项目筛选只当参数写进地址。
     const { task, submissionId } = await e.verifying()
-    const r = await e.post(`/ui/tasks/${task.id}/accept`, {
-      _submission: submissionId,
-      _back: 'list',
-      _workspace: '//evil.example/&item=x',
-    })
+    const r = await e.post(
+      `/ui/tasks/${task.id}/accept`,
+      {
+        _submission: submissionId,
+        _back: 'list',
+        _workspace: '//evil.example/&item=x',
+      },
+      { handmade: true },
+    )
     expect(r.location).toBe('/ui/board?layout=list&workspace=%2F%2Fevil.example%2F%26item%3Dx')
   })
 

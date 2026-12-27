@@ -2140,7 +2140,7 @@ export const editRoleRequest = z
   })
   .refine((r) => Object.values(r).some((v) => v !== undefined), {
     message:
-      '至少要改一项：name、kind、workspaces、can、claim_minutes、max_active、automation 或叫醒选项',
+      '至少要改一项：name、kind、workspaces、can、claim_minutes、max_active、automation 或通知选项',
   })
   .meta({ title: 'POST /v1/roles/:id 请求体' })
 export type EditRoleRequest = z.infer<typeof editRoleRequest>
@@ -2256,7 +2256,7 @@ export type RoleWakeTestData = z.infer<typeof roleWakeTestData>
 
 export const trialRunId = z
   .string()
-  .regex(TRIAL_RUN_ID_RE, '试单编号应为 tr- 加 12 位十六进制')
+  .regex(TRIAL_RUN_ID_RE, '试一试编号应为 tr- 加 12 位十六进制')
   .meta({ description: '试单编号' })
 
 /** 跑一次试单的结果：这一轮的主任务、诱饵、给工具的提示词，以及被这一轮取代而结束的旧试单任务。 */

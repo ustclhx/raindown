@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase, raindownPaths } from '../packages/core/src/index.ts'
+import { browserForms, type FormFields } from '../packages/hub/test/browser-form.ts'
 import { type ProbeTarget, startTarget } from '../packages/hub/test/probe-target.ts'
 import { tidyHtml } from '../packages/hub/test/tidy-html.ts'
 import {
@@ -708,21 +709,22 @@ export async function webSession(w: World) {
   const value = /raindown_ui_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1]
   if (!value) throw new Error('没有拿到网页会话')
   const cookie = `raindown_ui_session=${value}`
+  const get = async (path: string) => {
+    const res = await fetch(`${base}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
+    const html = tidyHtml(await res.text())
+    forms.see(path, html)
+    return { status: res.status, html }
+  }
+  const forms = browserForms(get)
   return {
-    async get(path: string) {
-      const res = await fetch(`${base}${path}`, { headers: { Cookie: cookie }, redirect: 'manual' })
-      return { status: res.status, html: tidyHtml(await res.text()) }
-    },
+    get,
     /** 字段可以是对象，也可以是 `pageForm` 取出的有序列表（同名多项照原样提交）。 */
-    async post(path: string, fields: Record<string, string> | [string, string][]) {
-      const form = new FormData()
-      for (const [k, v] of Array.isArray(fields) ? fields : Object.entries(fields)) {
-        form.append(k, v)
-      }
+    async post(path: string, fields: FormFields) {
+      const form = await forms.fill(path, fields)
       const res = await fetch(`${base}${path}`, {
         method: 'POST',
-        headers: { Cookie: cookie, Origin: base },
-        body: form,
+        headers: { ...form.headers, Cookie: cookie, Origin: base },
+        body: form.body,
         redirect: 'manual',
       })
       return {

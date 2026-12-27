@@ -116,7 +116,7 @@ function wakeSecretsSummary(w: NonNullable<HubStatus['wake_secrets']>): string {
   // 从没建过密钥库又没有缺失：没有角色引用密钥。建好了时这里分不出有没有引用，不能说引用都有值。
   return w.library === 'not_initialized'
     ? '（没有引用）'
-    : '没有缺少的。角色用到密钥库时，能否发送请试一次叫醒'
+    : '没有缺少的。角色用到密钥库时，能否发送请试一次通知'
 }
 
 export const hubStatusCommand = defineCommand({
@@ -141,7 +141,7 @@ export const hubStatusCommand = defineCommand({
             '（无）',
         ],
         ...(status.secrets?.error ? [['密钥解析错误', status.secrets.error]] : []),
-        ...(status.wake_secrets ? [['叫醒用的密钥', wakeSecretsSummary(status.wake_secrets)]] : []),
+        ...(status.wake_secrets ? [['通知用的密钥', wakeSecretsSummary(status.wake_secrets)]] : []),
         ['推送渠道', channelSummary(status.channels ?? [])],
       ],
       [

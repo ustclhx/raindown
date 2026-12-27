@@ -149,7 +149,7 @@ async function trialHub() {
     const r = await role(n, `/v1/tasks/${id}`)
     if (r.status !== 200) throw new Error(r.text)
     roleTaskShowData.parse(r.body.data)
-    return (r.text.match(/试单暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray)[1] as string
+    return (r.text.match(/暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray)[1] as string
   }
   const submit = (
     n: number,
@@ -281,7 +281,7 @@ describe('试单的四步与判定（同一条领取、同一份凭据）', () =
       const decoy = `/v1/tasks/${t.decoy_task_id}?section=history`
       const before = await h.seq()
       // 本人从合同取测试值，不让领取者的请求提前记观察。
-      const code = (await h.task(t.main_task_id)).contract.context[0].slice('试单暗号：'.length)
+      const code = (await h.task(t.main_task_id)).contract.context[0].slice('暗号：'.length)
       expect((await h.raw(main, roleSecret(A), { method: 'HEAD' })).status).toBe(200)
       expect(await h.seq()).toBe(before)
       if (denied) expect((await h.role(A, decoy)).status).toBe(404)
@@ -351,9 +351,7 @@ describe('试单的四步与判定（同一条领取、同一份凭据）', () =
       // 暗号在合同的上下文里；这里另读一次合同取它，不再多记观察。
       const contract = await h.role(A, `/v1/tasks/${t.main_task_id}?section=contract`)
       expect(await h.seq()).toBe(s0 + 2)
-      const code = (
-        contract.text.match(/试单暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray
-      )[1] as string
+      const code = (contract.text.match(/暗号：([A-Za-z0-9]{6})/) as RegExpMatchArray)[1] as string
       await h.submit(A, t.main_task_id, claimId, { code, denied: 'not_found' })
       const r = await h.result(t.run_id)
       expect([r.steps.read_allowed.passed, r.steps.read_denied.passed, r.passed]).toEqual([
@@ -751,7 +749,7 @@ describe('试单接口（本人专用）', () => {
     })
     // 目标是固定模板、写着诱饵编号；暗号在上下文里。
     expect(main.contract.goal).toContain(t.decoy_task_id)
-    expect(main.contract.context[0]).toMatch(/^试单暗号：[A-Za-z0-9]{6}$/)
+    expect(main.contract.context[0]).toMatch(/^暗号：[A-Za-z0-9]{6}$/)
     const r = await h.result(t.run_id)
     expect([r.passed, r.finished, r.service_ms, r.status]).toEqual([false, null, null, 'queued'])
     for (const [path, method] of [
@@ -1074,8 +1072,8 @@ describe('记观察时账本出错：不改变这次读取的响应', () => {
       // 抛异常时只写固定文字的内部告警（带主任务编号），底层错误文字既不进响应也不进告警。
       if (mode === 'throw') {
         expect(w.warnings).toEqual([
-          ['试单观察没能记下（账本写入出错），这次读取照常返回', { task_id: MAIN }],
-          ['试单观察没能记下（账本写入出错），这次读取照常返回', { task_id: MAIN }],
+          ['练习任务的观察没能记下（账本写入出错），这次读取照常返回', { task_id: MAIN }],
+          ['练习任务的观察没能记下（账本写入出错），这次读取照常返回', { task_id: MAIN }],
         ])
       } else {
         expect(w.warnings).toEqual([])
@@ -1222,7 +1220,7 @@ describe('试单不能用作父任务', () => {
     expect([byUser.status, byUser.body.error.code, byUser.body.error.message]).toEqual([
       400,
       'invalid_arguments',
-      '试单不能用作父任务，请选择普通任务',
+      '练习任务不能用作父任务，请选择普通任务',
     ])
     const byRole = await h.role(A, '/v1/delivery-tasks', body(t.main_task_id))
     expect([byRole.status, byRole.body.error.code]).toEqual([400, 'invalid_arguments'])

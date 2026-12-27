@@ -176,7 +176,7 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
     if (query.trial !== undefined && !isUserCaller(c)) {
       return respond(
         c,
-        fail('usage', 'invalid_arguments', '只有使用者本人可以用 trial 筛选试单'),
+        fail('usage', 'invalid_arguments', '只有使用者本人可以用 trial 筛选练习任务'),
         listTasksData,
       )
     }
