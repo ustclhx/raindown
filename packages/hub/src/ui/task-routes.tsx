@@ -42,6 +42,7 @@ import type { ReactNode } from 'react'
 import { hasReviewRule } from '../automation/review.ts'
 import type { ApprovalService, NoteService } from '../delivery/approval.ts'
 import type { EvidenceService } from '../delivery/evidence.ts'
+import { talkOf } from '../delivery/notes.ts'
 import {
   type DeliveryService,
   deliveryDetail,
@@ -60,6 +61,7 @@ import { redactDeep } from '../secrets/redactor.ts'
 import { boardHref } from './board-cards.tsx'
 import type { TaskDetail } from './board-pane.tsx'
 import type { Board } from './board-routes.tsx'
+import { foldTask } from './chat-shown.ts'
 import { friendlyMessage, issueReason } from './error-text.ts'
 import { runOfTask } from './flow-words.ts'
 import {
@@ -97,6 +99,7 @@ import {
   type TaskKnowledgeView,
   TaskPage,
   type TaskPageModel,
+  type TaskTalk,
 } from './task-views.tsx'
 import { webWording } from './wording.tsx'
 
@@ -382,6 +385,8 @@ export function mountTaskPages(
   })
 
   type TaskExtra = {
+    /** 没点成时附的话和当时那张卡，没补上的话和原因（add-conversation D11、D13）。 */
+    talk?: Pick<TaskTalk, 'draft' | 'approval_note'>
     error?: PageError | null
     submit?: Omit<SubmitFormModel, 'claim_id' | 'key'> | null
     decision?: DecisionDraft | null
@@ -732,6 +737,7 @@ export function mountTaskPages(
       handoff,
       rejected: detail.rejected,
       external: permitTask.external,
+      folded: foldTask(task, { external: permitTask.external, secrets: deps.registeredSecrets }),
       holder_ineligible: holderIneligible,
       blocked: clean(blocked),
       resumed: clean(resumed),
@@ -809,8 +815,24 @@ export function mountTaskPages(
       draft && draft.submission_id === (model.pending ?? model.auto_accepted ?? model.withdrawable)
         ? hideDeep(draft)
         : null
+    // 点头和补话没接上时没有这一块。重发号同样在遮蔽之外生成。
+    const talk = (): TaskTalk => {
+      const { approvals, concerns, ...said } = talkOf(task, events)
+      const entry = events.findLast((e) => e.type === 'task.noted' && e.actor !== WEB_ACTOR)
+      return {
+        ...hideDeep({
+          ...said,
+          approvals: clean(approvals),
+          concerns: clean(concerns),
+          entry: entry ? personName(entry.actor, namesOf(ctx.roles)) : '总入口',
+          ...extra.talk,
+        }),
+        key: newFormKey(),
+      }
+    }
     return {
       ...model,
+      ...(deps.approvals && deps.notes ? { talk: talk() } : {}),
       names: namesOf(ctx.roles),
       submit,
       decision,
@@ -1284,7 +1306,13 @@ export function mountTaskPages(
         decision: (formValue(form, '_decision') ?? '') as 'agreed' | 'declined',
         ...(note.trim() ? { note } : {}),
       })
-      return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
+      return r.ok
+        ? done(c, task.id)
+        : failed(c, task.id, r.error, {
+            talk: {
+              approval_note: { approval_id: formValue(form, '_approval') ?? '', text: note },
+            },
+          })
     })
   if (notes)
     write('/tasks/:id/notes', SMALL_FORM_MAX_BYTES, async (c, form) => {
@@ -1294,7 +1322,11 @@ export function mountTaskPages(
         text: formValue(form, '_text') ?? '',
         key: formValue(form, '_key') ?? '',
       })
-      return r.ok ? done(c, task.id) : failed(c, task.id, r.error)
+      return r.ok
+        ? done(c, task.id)
+        : failed(c, task.id, r.error, {
+            talk: { draft: { text: formValue(form, '_text') ?? '', error: r.error.message } },
+          })
     })
 
   write('/tasks/:id/accept', SMALL_FORM_MAX_BYTES, async (c, form) => {
@@ -1312,8 +1344,8 @@ export function mountTaskPages(
         ...(note.trim() ? { note } : {}),
         ...(ack ? { evidence_ack: ack } : {}),
       },
-      // 看板清单上只有摘要，不算看过原因。
-      { caller: USER_CALLER, ...(formValue(form, '_back') === 'list' ? {} : { on_page: true }) },
+      // 任务页和看板详情都把要你看的原因写在这张表单旁边。
+      { caller: USER_CALLER, on_page: true },
     )
     if (r.ok) return back.leave(c)
     if (r.error.code === 'evidence_not_passed') {

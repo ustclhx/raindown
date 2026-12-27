@@ -60,6 +60,9 @@ export const MULTI_VALUE_FIELDS: ReadonlySet<string> = new Set([
   'seen',
   // 选人表单里点了去掉、还没存的步骤（add-flows D12）。
   'without',
+  // 对话：选中的几句；总入口能派给谁（add-conversation）。
+  '_msgs',
+  'send_to',
 ])
 const mayRepeat = (name: string) => MULTI_VALUE_FIELDS.has(name) || name.startsWith(FIELD_PREFIX)
 

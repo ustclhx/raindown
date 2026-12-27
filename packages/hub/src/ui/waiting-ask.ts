@@ -35,6 +35,7 @@ export function waitingAsk(card: WaitingFacts): WaitingAsk {
         ? { reason: '你已同意，正在核对', go: '去看' }
         : { reason: '看结果', go: '去看' }
     case 'waiting-human-answer':
+      if (card.blocked_reason === 'approval') return { reason: '等你点头', go: '去看' }
       return card.blocked_reason === 'question'
         ? { reason: '在问你', go: '去回答' }
         : { reason: '卡住了', go: '去处理' }

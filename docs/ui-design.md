@@ -1,7 +1,7 @@
 # 网页设计规范
 
 改网页前先读这一篇。取值以 `packages/ui/src/styles/theme.css` 为准，组件以 `packages/ui/src/index.ts` 导出的为准，这里只写怎么用。
-后面括号里的"检查 1"到"检查 5"随 `bun test` 跑，写错了会失败并说明怎么改：1–4 在 `packages/ui/test/checks.test.ts`，5 在 `packages/hub/test/ui-pages.test.ts`。
+后面括号里的"检查 1"到"检查 5"随 `bun test` 跑，写错了会失败并说明怎么改：1–4 在 `packages/ui/test/checks.test.ts`，5 在 `packages/hub/test/ui-pages.test.ts`（对话几页在 `chat-pages.test.ts`）。
 
 ## 分层
 
@@ -14,6 +14,7 @@
 
 - 上层只用下层；页面只从 `@raindown/ui` 引用（检查 1）。
 - 网页由服务端出，不用脚本也能完成每一件事。只有下拉和确认弹窗在浏览器里换成更好用的那份，复制按钮要有脚本才出现。
+- 要等别人回话的页面用 `LiveMark`、`LiveList`、`LiveItem` 分成几项，脚本每 5 秒只换有变化的，正在填的不动；表单里每次都换的重发号用 `OnceKey`。不开脚本时用 `LiveNow` 自己看。
 
 ## 加组件
 
@@ -75,6 +76,8 @@
 - 有多行输入框的表单写 `encType="multipart/form-data"`（检查 5）。
 - 一个下拉的选项要跟着另一个下拉变：选项分组，组上写 `when`，下拉写 `dependsOn`。没有脚本时各组都列着，服务端要核对选得对不对。
 - 不常填的项收进一个 `Disclosure`，默认收起；填过或出错时服务端给 `open`，选了某一项就必须看到时写 `openWith`（对应选项的 `mark`）。
+- 原来选的不可用了，那一栏空着并写明原因，不替人换成别的。选项随同一张表单的勾选变得不可选时写 `offWith`（对应选项的 `mark`）。
+- 一页有几张能写字的表单时，用 `DraftScope` 圈住，表单写 `data-keep`：交一张时别的没送的字一起带上，服务端填得回去。
 - 选了某一项才要填的字段：选项上写 `mark`，字段上写 `without-push:hidden` 这样的类，见 `packages/ui/src/marks.ts`。
 - 不能撤回的操作（取消、删除、撤销）用 `AlertDialog`，写明会失去什么；已经有确认页的不再加弹窗。`AlertDialog` 自带表单，不能放进别的表单。
 - 要原样复制的命令、配置、凭据用 `CopyBlock`：点按钮复制；没有脚本时点一下文字就全部选中。
@@ -92,3 +95,4 @@
 1. `bun run ui:build`（`bun run ui:dev` 会盯着文件自动构建）。
 2. `bun scripts/ui-walk.ts <页面名字>`：起一套编的内容，在 390、768、1440 宽、深浅两色里各开一遍，查横向滚动、触屏上真正点得到的范围、标题、被挡住的内容和报错，并截图。一页几秒；不写名字走全部，一两分钟。写导航里一项的名字（如 `知识`）只走那一项的页面。
 3. 自己看一遍截图。只想打开看：`bun scripts/ui-walk.ts --serve`。
+4. 改了对话页或自动刷新，再运行 `bun scripts/ui-walk.ts --typing`：真的边打字边等新回话。电脑正忙时加 `--one`，一次只开一个窗口。

@@ -319,7 +319,7 @@ export interface DeliveryService {
     body: unknown,
     opts: { caller: Caller; confirm?: () => Promise<Result<Principal>> },
   ): Promise<Result<OpenDeliveryReportData>>
-  /** `on_page`：使用者正开着这张任务的页面，由那张表单的处理写明，请求里带不进来（add-conversation D12）。 */
+  /** `on_page`：来自旁边写着要看的原因的网页表单，由那张表单的处理写明，请求里带不进来（add-conversation D12）。 */
   acceptTask(
     id: string,
     body: unknown,

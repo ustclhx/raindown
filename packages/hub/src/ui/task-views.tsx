@@ -26,6 +26,8 @@ import {
   TextLink,
 } from '@raindown/ui'
 import type { FC } from 'react'
+import type { ChatCard } from '../chat/types.ts'
+import { EXTERNAL_TASK, type FoldedTask } from './chat-shown.ts'
 import type { TaskRun } from './flow-words.ts'
 import type { TaskOutcomeLine, TaskSuggestionLine } from './outcome-views.tsx'
 import { AbsoluteTime, Time } from './page.tsx'
@@ -43,10 +45,13 @@ import {
 import {
   Arrange,
   AutoAccepted,
+  approvalClosed,
   Blocked,
   PlatformAccepted,
   Retry,
   Submit,
+  TalkSection,
+  talkHolder,
   Unclaimed,
 } from './task-actions-view.tsx'
 import { TaskOutcomes, TaskProgressSection, TaskSuggestions } from './task-links-view.tsx'
@@ -62,7 +67,14 @@ import {
 } from './task-parts.tsx'
 import { Observations, Reviews } from './task-record-view.tsx'
 import { currentSubmission, TaskReview, taskSignOff } from './task-review-view.tsx'
-import { ErrorBanner, external, type PageError, type RoleNames, taskHref } from './task-shared.tsx'
+import {
+  ErrorBanner,
+  external,
+  type PageError,
+  type RoleNames,
+  relayedText,
+  taskHref,
+} from './task-shared.tsx'
 import { waitingAsk } from './waiting-ask.ts'
 
 /** 任务页（`/ui/tasks/:id`）要用的数据，和各块的次序；每一块在 `task-*-view.tsx` 里。 */
@@ -137,6 +149,19 @@ export interface EvidenceModel {
   text: string
 }
 
+/** 点头和补话（add-conversation D11–D13），和对话里的卡片是同一份。 */
+export interface TaskTalk
+  extends Pick<ChatCard, 'approvals' | 'concerns' | 'notes' | 'note_refusal'> {
+  /** 这个项目的总入口叫什么：它替你补的话写它的名字。 */
+  entry: string
+  /** 补话的重发号。 */
+  key: string
+  /** 没补上时写着的和原因。 */
+  draft?: { text: string; error: string } | null
+  /** 没点成时附的话，和当时那张卡：换了一张就不填进去，只留着给复制。 */
+  approval_note?: { approval_id: string; text: string }
+}
+
 export interface TaskPageModel {
   task: TaskView
   /** 项目名称。 */
@@ -177,9 +202,13 @@ export interface TaskPageModel {
   names: RoleNames
   /** 这张任务带外部内容（D12）：角色写来的文字折叠起来、标明来自外部。 */
   external: boolean
+  /** 从对话里起、带外部内容的：标题写固定说法，原来的标题和要求折起来；别的没有。 */
+  folded?: FoldedTask | null
   /** 现在的持有人（领取人，或待领时指给的角色）按领取规则已不能继续时的角色标识（D11）；其余为 null。 */
   holder_ineligible: string | null
   blocked: BlockedInfo | null
+  /** 点头和补话；没接上时没有。 */
+  talk?: TaskTalk
   /** 没等到你回答就接着做了的最后一问（或卡住说明）和一共几次；没有为 null。 */
   resumed: { text: string; actor: string; count: number } | null
   /** 回答没发出去时写着的文字；没有为空。 */
@@ -310,7 +339,7 @@ export interface ReviewTaskInfo {
 
 /** 标题太长时只写开头，全文放在"目标与约定"里。 */
 const TITLE_MAX = 80
-const headline = (goal: string): string => {
+export const headline = (goal: string): string => {
   const line = goal.trim().split('\n')[0] ?? ''
   return [...line].length > TITLE_MAX ? `${[...line].slice(0, TITLE_MAX).join('')}…` : line
 }
@@ -324,6 +353,8 @@ const TaskStatusBadge: FC<{ model: TaskPageModel }> = ({ model }) => {
   if (task.status === 'done')
     return badge('done', model.auto_accepted === null ? undefined : '自动完成')
   if (task.status === 'failed' || task.status === 'cancelled') return badge(task.status)
+  // 等点头时断开了：没有可点的了，和对话里的卡片同一个说法。
+  if (approvalClosed(model.blocked, model.talk?.approvals)) return badge('waiting', '换人或停')
   if (isWaitingHumanStage(stage))
     return badge(
       'waiting',
@@ -345,6 +376,7 @@ const TaskStatusBadge: FC<{ model: TaskPageModel }> = ({ model }) => {
 /** 现在归谁：领着的人，其次指给的角色。 */
 const holder = (model: TaskPageModel): string => {
   const { task, record, names } = model
+  if (model.talk) return nameOf(talkHolder(model) ?? '', names) || '没指定'
   const assignee = taskAssignee(task)
   if (record.handled_by && (record.handled_active || isTerminalStatus(task.status)))
     return nameOf(record.handled_by, names)
@@ -416,6 +448,13 @@ const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
         <div data-role-created={model.role_created}>
           <Alert title={`这张任务是 ${nameOf(`role:${model.role_created}`, names)} 建的`}>
             不是你本人建的，所以 Raindown 不会通知指给的角色，到时间没人领也不会转给你。
+          </Alert>
+        </div>
+      ) : null}
+      {task.basis?.kind === 'relayed' ? (
+        <div data-relayed={task.basis.entry}>
+          <Alert title={relayedText(nameOf(`role:${task.basis.entry}`, names))}>
+            不对的话，可以在下面换人或取消。
           </Alert>
         </div>
       ) : null}
@@ -496,12 +535,16 @@ const Now: FC<{ model: TaskPageModel; shown: SubmissionView | null }> = ({ model
  */
 export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
   const { task, now } = model
+  const folded = model.folded ?? null
   const goal = task.contract.goal
-  const title = headline(goal)
+  const title = folded ? EXTERNAL_TASK : (task.contract.title ?? headline(goal))
   const short = [...title].length > 40 ? `${[...title].slice(0, 40).join('')}…` : title
   const shown = shownSubmission(model)
-  // 待领、领取到期时，换手和取消就在要你做的事里面。
-  const arranged = task.status === 'queued' || expiredBlock(model)
+  // 待领、领取到期、等点头时断开的，换手和取消就在要你做的事里面。
+  const arranged =
+    task.status === 'queued' ||
+    expiredBlock(model) ||
+    approvalClosed(model.blocked, model.talk?.approvals)
   return (
     <SitePage
       current="board"
@@ -535,9 +578,19 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               />
             }
           />
+          {folded
+            ? external(
+                true,
+                <>
+                  {folded.title === null ? null : <p>{folded.title}</p>}
+                  <p className="whitespace-pre-wrap">{folded.goal}</p>
+                </>,
+              )
+            : null}
           <RunOf run={model.run} />
           <Notices model={model} />
           <Now model={model} shown={shown} />
+          <TalkSection model={model} />
           <Reviews model={model} />
           {model.progress ? <TaskProgressSection progress={model.progress} now={now} /> : null}
           <Observations model={model} />
@@ -547,7 +600,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
               <TaskOutcomes list={model.links.outcomes} />
             </>
           ) : null}
-          <About model={model} goal={title === goal.trim() ? null : goal} />
+          <About model={model} goal={folded || title === goal.trim() ? null : goal} />
           {arranged ? null : <Arrange model={model} />}
           {model.knowledge ? <TaskKnowledge k={model.knowledge} /> : null}
           <History model={model} shown={shown} />

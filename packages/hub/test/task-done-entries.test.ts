@@ -6,7 +6,7 @@ import ts from 'typescript'
 
 /**
  * 能让任务变成完成的入口，逐个登记（add-conversation D12）。写明怎样保证"要看着原因签的，没在网页上看过不能完成"。
- * 都要登记：写"完成"那几种事件的地方、碰签收方法的地方、说"正开着任务页"的地方。
+ * 都要登记：写"完成"那几种事件的地方、碰签收方法的地方、说"旁边写着原因"的地方。
  */
 
 const ROOT = join(import.meta.dir, '..', '..')
@@ -19,7 +19,7 @@ const SIGNS = ['acceptTask', 'applyPlatformSignOff']
 const REGISTERED: Readonly<Record<string, readonly [count: number, why: string]>> = {
   'hub/src/delivery/service.ts task.accepted': [
     2,
-    'acceptTask：不是任务页来的，web_only 一律 use_task_page；平台签收：signOffQuestion 先排除 web_only，账本再核一次',
+    'acceptTask：不是写着原因的网页表单来的，web_only 一律 use_task_page；平台签收：signOffQuestion 先排除 web_only，账本再核一次',
   ],
   'hub/src/delivery/service.ts task.auto_accepted': [
     1,
@@ -35,8 +35,10 @@ const REGISTERED: Readonly<Record<string, readonly [count: number, why: string]>
   'hub/src/delivery/service.ts acceptTask': [3, '实现，和外面那层遮蔽'],
   'hub/src/delivery/service.ts applyPlatformSignOff': [3, '实现，和外面那层遮蔽'],
   'hub/src/delivery/routes.ts acceptTask': [1, '接口和命令行：不带 on_page，web_only 不收'],
-  'hub/src/ui/task-routes.tsx acceptTask': [1, '任务页的表单带 on_page；看板清单的不带'],
-  'hub/src/ui/task-routes.tsx on_page': [1, '说使用者正开着这张任务的页面，只有这一处能说'],
+  'hub/src/ui/task-routes.tsx acceptTask': [1, '任务页和看板详情的表单，旁边写着原因'],
+  'hub/src/ui/task-routes.tsx on_page': [1, '任务页和看板详情：TaskReview 写着原因'],
+  'hub/src/ui/chat-routes.tsx acceptTask': [1, '对话里的卡片，旁边写着原因'],
+  'hub/src/ui/chat-routes.tsx on_page': [1, '对话里的卡片：Concerns 写着原因'],
   'hub/src/platform-signoff/service.ts applyPlatformSignOff': [1, '平台签收：web_only 不问也不收'],
 }
 const FIX =

@@ -59,6 +59,32 @@ export function followSelects() {
   }
 }
 
+interface Switched extends EventTarget {
+  value: string
+  selectedOptions: ArrayLike<{ disabled: boolean }>
+  form: (EventTarget & { querySelector(selector: string): object | null }) | null
+  querySelectorAll(selector: string): Iterable<{ disabled: boolean; dataset: { offWith?: string } }>
+}
+
+/** 选项的 `offWith`：同一张表单里勾着带那个记号的，它就选不了；正选着的空出来，不替人换成别的。 */
+export function switchOptions() {
+  const all = document.querySelectorAll('select:has(option[data-off-with])')
+  for (const select of all as unknown as Iterable<Switched>) {
+    const { form } = select
+    if (!form) continue
+    const sync = () => {
+      for (const o of select.querySelectorAll('option[data-off-with]'))
+        o.disabled = form.querySelector(`:checked[data-mark~="${o.dataset.offWith}"]`) !== null
+      if (select.selectedOptions[0]?.disabled) select.value = ''
+    }
+    const later = () => setTimeout(sync)
+    form.addEventListener('change', sync)
+    form.addEventListener('reset', later)
+    window.addEventListener('pageshow', later)
+    sync()
+  }
+}
+
 interface Details {
   open: boolean
   dataset: { openWith?: string }

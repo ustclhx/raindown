@@ -2650,6 +2650,7 @@ function createStore(
               String((raw as { type?: unknown }).type),
               (raw as { payload: unknown }).payload,
               redact,
+              { checked: true },
             ),
           }
         : raw,

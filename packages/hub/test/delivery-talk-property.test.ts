@@ -190,14 +190,10 @@ async function runSeed(t: Env, seed: number, creds: [number, number], count: Cou
     async sign() {
       const submission_id = sheet()
       if (!submission_id) return
-      const how = pick(['接口', '清单', '任务页'])
+      const how = pick(['接口', '任务页'])
       if (how === '接口') await t.e.post(`/v1/tasks/${id}/accept`, { submission_id })
       else
-        await t.w.post(
-          `/ui/tasks/${id}/accept`,
-          { _submission: submission_id, ...(how === '清单' ? { _back: 'list' } : {}) },
-          { handmade: true },
-        )
+        await t.w.post(`/ui/tasks/${id}/accept`, { _submission: submission_id }, { handmade: true })
       if (finished(`${how}签收`, how === '任务页')) return
       if (how !== '任务页') hit(`${how}不收`)
     },
@@ -260,7 +256,6 @@ test('怎么排列都守得住两条，而且各种情形都真的走到过', as
     '自动完成',
     '任务页签收',
     '接口不收',
-    '清单不收',
     '撤时写不进去',
     '撤时关掉',
     '换人',

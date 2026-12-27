@@ -17,7 +17,7 @@ import {
 import { Badge, Disclosure, KeyValue, type KeyValueProps, Section, TextLink } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { OUTCOMES_DOC } from './outcome-views.tsx'
-import { AbsoluteTime, kbEntryHref, Time } from './page.tsx'
+import { AbsoluteTime, chatHref, kbEntryHref, Time } from './page.tsx'
 import { RejectedLine } from './task-actions-view.tsx'
 import {
   mutedNote,
@@ -125,7 +125,16 @@ const Origin: FC<{ model: TaskPageModel }> = ({ model }) => {
         后建的）
       </span>
     )
-  return nameOf(model.task.created_by, model.names)
+  const { basis, created_by } = model.task
+  if (basis?.kind === 'chat')
+    return (
+      <span data-from-chat={basis.chat_id}>
+        {nameOf(created_by, model.names)}（从一段
+        <TextLink href={chatHref(basis.chat_id)}>对话</TextLink>
+        里起的）
+      </span>
+    )
+  return nameOf(created_by, model.names)
 }
 
 export const About: FC<{ model: TaskPageModel; goal: string | null }> = ({ model, goal }) => {

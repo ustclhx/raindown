@@ -34,7 +34,7 @@ const whys = (id: string) =>
 const lastSheet = (id: string) => t.e.store.taskSubmissions(id).at(-1)?.submission_id as string
 
 for (const waits of [false, true])
-  describe(`要看着原因签的，只有那张任务的页面能签：${waits ? '等中枢查完' : '当场'}`, () => {
+  describe(`要看着原因签的，只有写着原因的网页表单能签：${waits ? '等中枢查完' : '当场'}`, () => {
     beforeEach(async () => {
       await start(waits ? { probe: { timeoutMs: 5000 } } : {})
       if (!waits) return
@@ -44,31 +44,29 @@ for (const waits of [false, true])
     })
     const over = () => (waits ? { deliverable: 'probed' } : {})
 
-    test('接口、命令行、看板清单都不收，写明去哪；请求里自称网页没有用；任务页能签', async () => {
-      const r = await t.running(over())
-      await t.submit(r.id, r.claim, { did: [PAY] })
-      await t.e.evidence?.idle()
-      const submission_id = lastSheet(r.id)
-      expect([t.status(r.id), whys(r.id)]).toEqual(['verifying', ['unasked']])
-      const no = await silent(() => t.e.post(`/v1/tasks/${r.id}/accept`, { submission_id }))
-      expect([no.status, code(no)]).toEqual([409, 'use_task_page'])
-      expect(no.body.error.message).toContain(`/ui/tasks/${r.id}`)
-      const claims = await silent(() =>
-        t.e.post(`/v1/tasks/${r.id}/accept`, { submission_id, page: true }),
-      )
-      expect(claims.body.ok).toBe(false)
-      const list = await silent(() =>
-        t.w.post(
-          `/ui/tasks/${r.id}/accept`,
-          { _submission: submission_id, _back: 'list' },
-          { handmade: true },
-        ),
-      )
-      expect(list.status).toBe(409)
-      expect(list.html).toContain(`/ui/tasks/${r.id}`)
-      await t.w.get(`/ui/tasks/${r.id}`)
-      const signed = await t.w.post(`/ui/tasks/${r.id}/accept`, { _submission: submission_id })
-      expect([signed.status, t.status(r.id)]).toEqual([303, 'done'])
+    test('接口、命令行不收，写明去哪；请求里自称网页没有用；任务页、看板详情写着原因，能签', async () => {
+      for (const page of ['task', 'list']) {
+        const r = await t.running(over())
+        await t.submit(r.id, r.claim, { did: [PAY] })
+        await t.e.evidence?.idle()
+        const submission_id = lastSheet(r.id)
+        expect([t.status(r.id), whys(r.id)]).toEqual(['verifying', ['unasked']])
+        const no = await silent(() => t.e.post(`/v1/tasks/${r.id}/accept`, { submission_id }))
+        expect([no.status, code(no)]).toEqual([409, 'use_task_page'])
+        expect(no.body.error.message).toContain(`/ui/tasks/${r.id}`)
+        const claims = await silent(() =>
+          t.e.post(`/v1/tasks/${r.id}/accept`, { submission_id, on_page: true }),
+        )
+        expect(claims.body.ok).toBe(false)
+        // 打开那一页，看得到是哪一件、为什么，再交页面上那张表单。
+        const { html } = await t.w.get(
+          page === 'task' ? `/ui/tasks/${r.id}` : `/ui/board?layout=list&item=${r.id}`,
+        )
+        expect(html).toContain('没有事先点头，它就做了')
+        expect(html).toContain(PAY.target)
+        const signed = await t.w.post(`/ui/tasks/${r.id}/accept`, { _submission: submission_id })
+        expect([page, signed.status, t.status(r.id)]).toEqual([page, 303, 'done'])
+      }
     })
 
     test('没有这层原因的旧任务：接口、看板清单照旧能签', async () => {
@@ -123,6 +121,17 @@ describe('撤了凭据，旧的同意就用不了：关点头那条没写进账�
     const late = await t.decide(r.id, approval_id)
     expect(late.html).toContain('已经断开')
     expect(states(r.id)).toEqual(['void:disconnected'])
+  })
+
+  test('没点成、没补上时，写着的字还在页面上', async () => {
+    const r = await t.running()
+    const { approval_id } = (await t.ask(r.id, r.claim)).body.data
+    await t.revoke(AA)
+    const late = await t.decide(r.id, approval_id, 'agreed', '标题改短一点')
+    expect(late.html).toMatch(/data-undelivered[^]*标题改短一点/)
+    const long = await t.note(r.id, '长'.repeat(2001))
+    expect(long.status).toBe(409)
+    expect(long.html).toContain('长'.repeat(2001))
   })
 
   test('写不进去之后重启：启动时就关掉；之后新问的不受影响', async () => {

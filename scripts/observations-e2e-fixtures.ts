@@ -181,6 +181,12 @@ export interface HubProc {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
+/** 中枢自己退出时写的原因：启动失败的错误码和说明，或抛出的那一句；像凭据的长串遮掉。别的日志不带出来。 */
+export function exitReason(err: readonly string[]): string {
+  const said = err.findLast((l) => /^\w*[Ee]rror: /.test(l))
+  return said?.replace(/[\w-]{20,}/g, '…').slice(0, 200) ?? '没有写原因'
+}
+
 /** 按行等回话：事件驱动，不轮询。 */
 function lineWaiter(proc: Proc) {
   const waiters: { match: (l: string) => boolean; resolve: (l: string) => void }[] = []
@@ -199,9 +205,11 @@ function lineWaiter(proc: Proc) {
   return (what: string, match: (l: string) => boolean, withinMs: number) =>
     new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => reject(new WaitTimeout(what)), withinMs)
-      void proc.exited.then(() => {
+      void proc.exited.then(async (code) => {
         clearTimeout(timer)
-        reject(new WaitTimeout(`${what}（中枢已退出）`))
+        // 进程退出时，最后几行错误输出可能还没读到。
+        await sleep(200)
+        reject(new WaitTimeout(`${what}（中枢已退出，退出码 ${code}，${exitReason(proc.err)}）`))
       })
       waiters.push({
         match,

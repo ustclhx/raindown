@@ -162,7 +162,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/delivery/approval.ts': [
     '点头只给使用者在网页上点；凭据断开时由中枢关掉旧的，都不交给角色',
-    { getTask: 4, roleHeldTasks: 1, taskEvents: 2 },
+    { getTask: 5, roleHeldTasks: 1, taskEvents: 3 },
   ],
   'hub/src/delivery/evidence.ts': [
     HUB,
@@ -230,13 +230,13 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       eventsAfter: 1,
       getInboxItem: 5,
       getReply: 1,
-      getTask: 7,
+      getTask: 8,
       listInboxItems: 3,
       listTasks: 1,
       pickupOverdueRounds: 2,
       subscribe: 1,
       taskClaims: 1,
-      taskEvents: 6,
+      taskEvents: 7,
     },
   ],
   'hub/src/inbox/read.ts': [

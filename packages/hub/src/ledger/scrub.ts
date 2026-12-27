@@ -1,4 +1,6 @@
 import {
+  APPROVAL_DETAIL_MAX,
+  APPROVAL_TARGET_MAX,
   AUTO_APPLY_REASON_MAX,
   DECISION_TEXT_MAX,
   type EventType,
@@ -13,6 +15,7 @@ import {
   INBOX_TITLE_MAX,
   KB_MISSED_QUERY_MAX,
   KNOWLEDGE_NOTE_MAX,
+  NOTES_UNREAD_CHARS_MAX,
   PROTOCOL_MESSAGE_MAX,
   redactKnownSecrets,
   redactSecrets,
@@ -50,8 +53,12 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
     ['question', 'options', '*', 'description'],
     ['question', 'recommended'],
     ['message'],
+    ['approval', 'target'],
+    ['approval', 'detail'],
   ],
-  'task.unblocked': [['note']],
+  'task.unblocked': [['note'], ['approval', 'note']],
+  // 补话（add-conversation D13）：接着做的 bot 会看到。
+  'task.noted': [['text']],
   'task.replied': [['text']],
   // 工作流缺席的原因引自别的角色报的失败，下一步的人会看到。
   'task.created': [['basis', 'missing', '*', 'why']],
@@ -69,6 +76,8 @@ export const FREE_TEXT_FIELDS: Partial<Record<EventType, readonly FieldPath[]>> 
     ['fields', '*', 'text'],
     ['fields', '*', 'doc'],
     ['knowledge', 'problems', '*', 'note'],
+    ['did', '*', 'target'],
+    ['did', '*', 'detail'],
   ],
   'task.returned': [['reason']],
   'task.accepted': [['note']],
@@ -95,7 +104,11 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
     'question.options.*.label': 100,
     'question.options.*.description': PROTOCOL_MESSAGE_MAX,
     'question.recommended': 100,
+    'approval.target': APPROVAL_TARGET_MAX,
+    'approval.detail': APPROVAL_DETAIL_MAX,
   },
+  'task.unblocked': { 'approval.note': DECISION_TEXT_MAX },
+  'task.noted': { text: NOTES_UNREAD_CHARS_MAX },
   'task.created': { 'basis.missing.*.why': FLOW_MISSING_WHY_MAX },
   'task.requeued': {
     retry_reason: PROTOCOL_MESSAGE_MAX,
@@ -110,6 +123,8 @@ export const FREE_TEXT_LIMITS: Partial<Record<EventType, Readonly<Record<string,
     summary: SUBMISSION_SUMMARY_MAX,
     'fields.*.text': TEXT_FIELD_MAX_LENGTH,
     'knowledge.problems.*.note': KNOWLEDGE_NOTE_MAX,
+    'did.*.target': APPROVAL_TARGET_MAX,
+    'did.*.detail': APPROVAL_DETAIL_MAX,
   },
   'task.returned': { reason: DECISION_TEXT_MAX },
   'task.accepted': { note: DECISION_TEXT_MAX },
@@ -155,7 +170,8 @@ export const spokenSecret = (text: string, known: (text: string) => boolean): bo
 
 /**
  * 点头和补话里要照原样存的几栏（add-conversation D11–D13）：同意的是哪一件、补了什么，差一个字就不是那件事，
- * 所以不遮也不截，像密钥的整条不收。不在上面的自由文本名单里；名单替换仍作用于它们，查过之后不会命中。
+ * 所以像密钥的整条不收，收下的写入时不再过正则、不截（`scrubPayload` 的 `checked`）；名单替换仍作用于它们，
+ * 查过之后不会命中。
  */
 const VERBATIM_FIELDS: Partial<Record<EventType, Readonly<Record<string, FieldPath>>>> = {
   'task.blocked': { 对象: ['approval', 'target'], 细节: ['approval', 'detail'] },
@@ -195,6 +211,13 @@ const CODE_POINT_LIMITED: ReadonlySet<string> = new Set([
   'task.requeued',
   'kb.missed',
   'suggestion.reverted',
+  'task.noted',
+  // 同一种事件里别的字段按字符限长，只有这几项按码点。
+  'task.blocked:approval.target',
+  'task.blocked:approval.detail',
+  'task.unblocked:approval.note',
+  'task.submitted:did.*.target',
+  'task.submitted:did.*.detail',
   'flow.started',
   'flow.decided',
 ])
@@ -208,24 +231,29 @@ export function clipCodePoints(text: string, max: number): string {
 
 /**
  * 返回脱敏后的载荷：先对全部字符串做名单替换（本账本的 extra 名单 + core 中注册的名单），
- * 再对该事件类型的自由文本字段做正则兜底。
+ * 再对该事件类型的自由文本字段做正则兜底。`checked`：已经用 `verbatimSecret` 查过，照原样存的几栏不过正则。
  */
 export function scrubPayload(
   type: string,
   payload: unknown,
   extra?: (text: string) => string,
+  o: { checked?: true } = {},
 ): unknown {
   const known = knownSecretRedactor(extra)
+  const asIs = o.checked
+    ? Object.values(VERBATIM_FIELDS[type as EventType] ?? {}).map((path) => path.join('.'))
+    : []
   let out = redactDeep(payload, known)
   const limits = FREE_TEXT_LIMITS[type as EventType] ?? {}
   for (const path of FREE_TEXT_FIELDS[type as EventType] ?? []) {
+    if (asIs.includes(path.join('.'))) continue
     const max = limits[path.join('.')]
     out = mapPath(
       out,
       path,
       max === undefined
         ? redactSecrets
-        : CODE_POINT_LIMITED.has(type)
+        : CODE_POINT_LIMITED.has(type) || CODE_POINT_LIMITED.has(`${type}:${path.join('.')}`)
           ? (s) => redactThenClip(s, max, clipCodePoints)
           : (s) => redactThenClip(s, max),
     )

@@ -1,11 +1,4 @@
-import {
-  boardColumn,
-  hideSecrets,
-  type TaskView,
-  taskAssignee,
-  taskStageNote,
-  USER_ACTOR,
-} from '@raindown/core'
+import { boardColumn, hideSecrets, type TaskView, taskStageNote, USER_ACTOR } from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
 import { autoAcceptedMark, readTaskStage } from '../ledger/task-stage.ts'
@@ -13,11 +6,13 @@ import { redactDeep } from '../secrets/redactor.ts'
 import { type BoardCard, type BoardItem, boardHref, itemId, itemsIn } from './board-cards.tsx'
 import type { PaneItem, TaskDetail } from './board-pane.tsx'
 import { BoardPage, isWorkColumn } from './board-views.tsx'
+import { EXTERNAL_TASK, foldTask } from './chat-shown.ts'
 import { runOfTask } from './flow-words.ts'
 import { BOARD_LAYOUT_COOKIE, type BoardLayout, resolveBoardLayout } from './forms.ts'
 import { mergeProgress } from './progress-board.ts'
 import { loadProjectNames, type ProjectNames } from './project-names.ts'
 import { suggestionName } from './suggestion-names.ts'
+import { holderOf } from './task-parts.tsx'
 import { NO_PROGRESS, readRoles, roleNames, signOffOfTask } from './task-reads.ts'
 import type { TaskPagesDeps, UiGate } from './task-routes.tsx'
 import type { RoleNames } from './task-shared.tsx'
@@ -75,17 +70,15 @@ export function createBoard(deps: BoardDeps) {
     const stage = readTaskStage(ledger, task)
     const marks = ledger.taskObservation(task.id)
     const c = task.contract
-    // 已经结束的没有有效领取了，写最后一次是谁领的；没人领过的写指给谁。
-    const holder =
-      task.claim?.claimant ??
-      (task.status === 'queued' ? undefined : ledger.taskClaims(task.id).at(-1)?.claimant) ??
-      (taskAssignee(task) === null ? null : `role:${taskAssignee(task)}`)
+    const holder = holderOf(task, () => ledger.taskClaims(task.id).at(-1)?.claimant)
     const who = holder === null ? '没指定' : nameOf(holder, names)
     const external = marks?.external != null
+    const folded = foldTask(task, { external, secrets: deps.registeredSecrets })
     const blocked = task.status === 'blocked' ? task.blocked : null
     return {
       id: task.id,
-      goal: c.goal,
+      goal: folded ? EXTERNAL_TASK : (c.title ?? c.goal),
+      ...(folded ? { folded: folded.title ?? folded.goal } : {}),
       workspace: task.workspace,
       project: projects.of(task.workspace),
       status: task.status,
@@ -103,6 +96,9 @@ export function createBoard(deps: BoardDeps) {
       readonly: marks?.readonly === true,
       evidence_failed: marks?.evidence?.outcome === 'fail',
       run: runOfTask(deps.flows, task, runs),
+      ...(task.basis?.kind === 'relayed'
+        ? { relayed_by: nameOf(`role:${task.basis.entry}`, names) }
+        : {}),
       updated_at: task.updated_at,
     }
   }

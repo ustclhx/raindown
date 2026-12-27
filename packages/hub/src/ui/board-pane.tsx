@@ -162,6 +162,7 @@ const TaskPane: FC<{
           </ButtonLink>
         }
       />
+      {card.folded === undefined ? null : external(true, <p>{card.folded}</p>)}
       <ErrorBanner error={detail.error} />
       {card.run ? <CardRun run={card.run} /> : null}
       {s.ask && bar === null ? (
