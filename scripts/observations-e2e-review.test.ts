@@ -290,14 +290,7 @@ describe('补充 A：审查任务的其他结局', () => {
       expect(edit.code).toBe(0)
       const { reviews } = await delivered(w, s.aa)
       const R = String(reviews[0]?.task_id)
-      // 等到中枢记下结果再拨时间：还在等对方回话时，没人来领的检查会先跳过。
-      await waitFor('reviewer 的通知有了结果', async () => {
-        const role = (await w.api('GET', '/v1/roles/reviewer')).body?.data
-        const sent = role?.recent_wakes?.find((r: { triggers: { task_id: string }[] }) =>
-          r.triggers.some((t) => t.task_id === R),
-        )
-        return sent?.result ? true : undefined
-      })
+      await waitFor('reviewer 被叫醒', () => (w.rx.count('reviewer') >= 1 ? true : undefined))
       const seq = await w.seq()
       await w.advance(91_000)
       await waitFor('没人来领，转给你', async () =>
