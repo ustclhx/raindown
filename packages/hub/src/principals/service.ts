@@ -90,6 +90,8 @@ export interface PrincipalService {
   issueCredential(
     id: string,
     req: IssueRoleCredentialRequest,
+    /** 填请求头接入签的（add-bot-connect D17）；接口和手动签发都不给，请求里也填不了。 */
+    opts?: { trialFirst: true },
   ): Promise<Result<IssueRoleCredentialData>>
   /**
    * 此刻能不能给这个角色签发凭据（D2、D3 第 1 步）：现读角色文件，存在、合法，类别与能不能读外部内容和依据一致。
@@ -200,6 +202,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
     last_used_at: t.last_used_at,
     revoked_at: t.revoked_at,
     // 登录签发的没有文件（add-bot-connect D7）。
+    ...(tokens.active(t.id)?.trial_first ? { trial_first: true as const } : {}),
     file: t.revoked_at === null && !tokens.loginIssued(t.id) ? tokens.credentialPath(t.id) : null,
   })
 
@@ -496,7 +499,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
       return ok(read.principal)
     },
 
-    issueCredential(id, req) {
+    issueCredential(id, req, opts) {
       return tokens.exclusive(async (tx) => {
         // 第 1 步。
         const role = await service.issuable(id)
@@ -506,6 +509,7 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
           kind: role.data.kind,
           reads_external: role.data.reads_external,
           ...(req.note === undefined ? {} : { note: req.note }),
+          ...(opts?.trialFirst ? { trial_first: true } : {}),
         })
         if (!issued.ok) return issued
         return ok({

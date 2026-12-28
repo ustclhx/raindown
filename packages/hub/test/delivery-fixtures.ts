@@ -132,6 +132,7 @@ export async function deliveryEnv(
         r.creds.map((n) =>
           roleRecord(n, id, r.file.kind, {
             reads_external: (r.file as { reads_external?: boolean }).reads_external === true,
+            trial_first: r.trial_first?.includes(n) === true,
           }),
         ),
       ),
@@ -487,6 +488,8 @@ export async function deliveryEnv(
 export interface RoleFixture {
   file: { kind: 'human' | 'automated'; [k: string]: unknown }
   creds: readonly number[]
+  /** 其中填请求头接入签的几份：做通试一试之前只给试单。 */
+  trial_first?: readonly number[]
 }
 
 /** 24 个字符的角色标识（标识的最大长度），键的边界用例用。 */

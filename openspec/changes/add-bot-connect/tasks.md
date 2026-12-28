@@ -175,7 +175,7 @@ held(role): HeldItem[]                // 正在做、看得见的，不截取；
 - [x] 6.5 换成真实的 `ConnectService`，新地址进 `route-registry.test.ts`；网页上填的通知地址和密钥走 `withWakeSecrets`，`secret` 只用来取主机名；地址有没有问题用 `wakeAddressProblem`；命令行和体检的文字也统一叫"通知""试一试"。用真后端从头走一遍在 `connect-web-e2e.test.ts`。
 - [x] 6.6 两个主按钮；"叫醒""试单"在网页和提醒里统一叫"通知""试一试"，加检查；网页上填的通知地址存进密钥库，只显示主机名。
 - [x] 6.7 页面审查的修改：接入页写明现在没有连上（`awaiting_login`）；重复批准写已经批准过了（`approved`）；换地址时没改过的正文不带过去；重新接入、删了角色之后的说法。网页测试一律用 `browser-form.ts` 照页面上的表单提交，由 `ui-forms.test.ts` 检查；走查脚本加 `--connect`，用真的登录后端。
-- [x] 6.8 填请求头接入（`connect-header-views.tsx`）：接入页和那段话页加入口，手动填写排在最后；字段与批准页共用 `bot-fields.tsx`；签发走 `PrincipalService`，试单一律绑定新凭据，没开成的从结果页或角色页给同一份补开（D17）。`connect-header.test.ts` 从页面表单走到只带固定请求头的客户端做完试一试、撤销后 401；重复提交、只给本人、出错归位、已有角色、中途失败各有测试；新地址进 `route-registry.test.ts`，七种页面样子进走查。
+- [x] 6.8 填请求头接入（`connect-header-views.tsx`）：接入页和那段话页加入口，手动填写排在最后；字段与批准页共用 `bot-fields.tsx`；签发走 `PrincipalService`，试单一律绑定新凭据，没开成的在角色页这份凭据那一行补开；来源记在登记表的 `trial_first`（D17）。`connect-header.test.ts` 从页面表单走到只带固定请求头的客户端做完试一试、撤销后 401；重复提交、只给本人、出错归位、已有角色、中途失败各有测试；新地址进 `route-registry.test.ts`，七种页面样子进走查。
 
 验：`bun run ui:build` 后用 `bun scripts/ui-walk.ts` 走查每一页，看手机与桌面、深浅色的截图；不开脚本时能完成批准；没输对核对码之前，任何页面的源码里都没有核对码和申请编号；拒绝后没有自动离开本站；取不到工具身份的说明文字是"请重试，仍然失败可以手动填写"，没有承诺会换方式；跨站提交、被别的页面嵌入、重复提交都被拒；从别的网站点进来、没登录时点进来，登录后都回到同一张批准页；页面上没有任何令牌。
 

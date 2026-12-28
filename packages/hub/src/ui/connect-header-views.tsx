@@ -4,7 +4,7 @@ import { BotFields, type BotValues, GeneralProblem } from './bot-fields.tsx'
 import { HEADER_HREF, headerHref } from './connect-parts.tsx'
 import { connectCrumbs } from './connect-views.tsx'
 import type { ProjectNames } from './project-names.ts'
-import { type FieldProblems, roleHref, TrialStart, trialHref } from './role-views.tsx'
+import { type FieldProblems, roleHref, trialHref } from './role-views.tsx'
 import { SitePage } from './shell.tsx'
 import { ErrorBanner, type PageError } from './task-shared.tsx'
 
@@ -78,13 +78,22 @@ export const HeaderPage: FC<{ model: HeaderModel }> = ({ model }) => {
   )
 }
 
+/** 试一试没开成时去哪里补开。 */
+const TRY_THERE =
+  '在这份“填请求头接入”的凭据下面点“试一试”。做通之前，它自己来领任务时只领得到试一试。'
+const OpenRole: FC<{ role: BotName }> = ({ role }) => (
+  <ButtonLink variant="primary" className="w-fit" href={roleHref(role.id)}>
+    打开“{role.name}”
+  </ButtonLink>
+)
+
 /** 要填的三样，只显示这一次。 */
 export const HeaderValuesPage: FC<{
   role: BotName
   url: string
   secret: string
-  /** 没开成时是补开用的表单随机值：只给这份钥匙开。 */
-  trial: { run: string; prompt: string } | { once: string }
+  /** 没开成时为 null：到它的页面补开。 */
+  trial: { run: string; prompt: string } | null
 }> = ({ role, url, secret, trial }) => (
   <SitePage current="roles" title="要填的内容" crumbs={connectCrumbs}>
     <PageBody width="form">
@@ -110,7 +119,7 @@ export const HeaderValuesPage: FC<{
         <CopyBlock title="请求头的值" copy="复制值" data-header-value="">
           {`Bearer ${secret}`}
         </CopyBlock>
-        {'run' in trial ? (
+        {trial ? (
           <>
             <CopyBlock
               title="填好以后重开它的会话，再把这句话发给它："
@@ -130,9 +139,9 @@ export const HeaderValuesPage: FC<{
         ) : (
           <div className="flex flex-col items-start gap-4" data-trial-missing="">
             <Alert variant="danger" title="上面三样都能用，只是“试一试”没有准备好。">
-              先把它们填进 bot 的设置，再点“试一试”，确认接好了。
+              先把它们填进 bot 的设置，再打开“{role.name}”，{TRY_THERE}
             </Alert>
-            <TrialStart role={role.id} once={trial.once} step={null} variant="primary" />
+            <OpenRole role={role} />
           </div>
         )}
       </div>
@@ -143,8 +152,8 @@ export const HeaderValuesPage: FC<{
 /** 同一张表单又交了一次（刷新、后退重发、连点两下）：没有多建、多签，也不再显示钥匙。 */
 export const HeaderRepeatedPage: FC<{
   role: BotName
-  trial: { run: string } | { once: string }
-}> = ({ role, trial }) => (
+  run: string | null
+}> = ({ role, run }) => (
   <SitePage current="roles" title="已经生成过了" crumbs={connectCrumbs}>
     <PageBody width="form">
       <div className="flex flex-col items-start gap-4" data-header-repeated={role.id}>
@@ -153,16 +162,16 @@ export const HeaderRepeatedPage: FC<{
           meta={
             <p className="text-body text-muted-foreground">
               这次没有再生成。已经填进 bot 设置的，
-              {'run' in trial ? '去看试一试的结果就行。' : '点“试一试”，确认接好了。'}
+              {run === null ? `打开“${role.name}”，${TRY_THERE}` : '去看试一试的结果就行。'}
             </p>
           }
         />
-        {'run' in trial ? (
-          <ButtonLink variant="primary" href={trialHref(role.id, trial.run, null)}>
+        {run === null ? (
+          <OpenRole role={role} />
+        ) : (
+          <ButtonLink variant="primary" href={trialHref(role.id, run, null)}>
             看试一试的结果
           </ButtonLink>
-        ) : (
-          <TrialStart role={role.id} once={trial.once} step={null} variant="primary" />
         )}
         <p className="text-body">
           没来得及填：

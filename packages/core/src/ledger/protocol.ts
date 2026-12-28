@@ -1470,6 +1470,10 @@ export const roleCredentialView = z
       .string()
       .nullable()
       .meta({ description: '凭据文件的位置；已撤销的和登录签发的（没有文件）为 null' }),
+    trial_first: z
+      .literal(true)
+      .optional()
+      .meta({ description: '做通试一试之前，不带编号领取只给试单（登录和填请求头接入签的）' }),
   })
   .meta({ title: '角色凭据' })
 export type RoleCredentialView = z.infer<typeof roleCredentialView>

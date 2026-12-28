@@ -59,7 +59,7 @@ export function createClaims(
    */
   function takeable(me: RoleCaller, at: number): ChatTurnRow[] {
     const role = me.principal.id
-    if (trialPending(ledger, me.credential.id)) return []
+    if (trialPending(ledger, d.credentials, me.credential.id)) return []
     if (ledger.chats.turns({ role, state: 'claimed' }).some((t) => !isTurnDue(t, at))) return []
     return ledger.chats
       .turns({ role, state: 'waiting' })
@@ -238,7 +238,7 @@ export function createClaims(
       const me = callerNow(d, caller)
       if (me === null) return inactive()
       if (!me.principal.workspaces.includes(row.workspace)) return gone()
-      if (trialPending(ledger, me.credential.id))
+      if (trialPending(ledger, d.credentials, me.credential.id))
         return refuse('not_claimable', '先把练习做通，再来领对话')
       const swept = expireTurns(ledger, at, { role: row.role })
       if (!swept.ok) return notWritten(swept)

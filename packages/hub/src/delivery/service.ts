@@ -381,14 +381,13 @@ const RESEND_LATER = '这次没有收下，任务没有动；角色配置好之�
 
 /** 领取编号：`c-` + 16 位十六进制。 */
 export const generateClaimId = () => `c-${randomBytes(8).toString('hex')}`
-/** 这份凭据有练习要做、还没做通：在那之前只给它练习，不给对话和普通任务（add-bot-connect D13）。 */
+/** 登录或填请求头接入的凭据还没做通练习：在那之前只给它练习，不给对话和普通任务（add-bot-connect D13）。练习没开成也一样。 */
 export const trialPending = (
-  ledger: Pick<LedgerStore, 'listTasks' | 'credentialPassedTrial'>,
+  ledger: Pick<LedgerStore, 'credentialPassedTrial'>,
+  credentials: Pick<BoundTokenLookup, 'active'> | undefined,
   credential_id: string,
 ): boolean =>
-  ledger
-    .listTasks({ trial: 'only', limit: -1 })
-    .some((t) => t.contract.trial?.credential_id === credential_id) &&
+  credentials?.active(credential_id)?.trial_first === true &&
   !ledger.credentialPassedTrial(credential_id)
 /** 提交编号：`s-` + 16 位十六进制。 */
 export const generateSubmissionId = () => `s-${randomBytes(8).toString('hex')}`
@@ -940,8 +939,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       ...(hooks === undefined ? {} : { refuse: hooks.refuse }),
     })
 
-  /** 登录或填请求头接入的凭据（有绑定它的试单）做通试单之前，只给试单（add-bot-connect D17）；四步手动填写的不受限。 */
-  const trialOnly = (caller: RoleCaller): boolean => trialPending(ledger, caller.credential.id)
+  const trialOnly = (caller: RoleCaller): boolean =>
+    trialPending(ledger, o.credentials, caller.credential.id)
 
   /** 此刻能给这份凭据的，按次序；绑定了别的凭据的试单不算。 */
   const givable = (caller: RoleCaller, onlyTrial = trialOnly(caller)): WaitingItem[] =>

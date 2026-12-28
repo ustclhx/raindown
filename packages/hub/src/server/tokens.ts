@@ -59,6 +59,8 @@ const recordSchema = z.strictObject({
   source: tokenSourceRef.optional(),
   /** 登录签发的角色凭据（add-bot-connect D7）；没有这一项就是手填的。 */
   login: z.literal(true).optional(),
+  /** 填请求头接入签的（add-bot-connect D17）：和登录签发的一样，做通试一试之前不带编号只给试单。签发时由服务写。 */
+  trial_first: z.literal(true).optional(),
 })
 type TokenRecord = z.infer<typeof recordSchema>
 
@@ -70,6 +72,7 @@ type TokenRecord = z.infer<typeof recordSchema>
 function recordProblem(r: TokenRecord): string | null {
   if (r.role && r.source) return `${r.id} 同时是角色凭据和接入密钥，身份前缀与种类不一致`
   if (r.login && !r.role) return `${r.id} 标着登录签发，却不是角色凭据`
+  if (r.trial_first && !r.role) return `${r.id} 标着先做通试一试，却不是角色凭据`
   if (r.role) {
     if (r.actor !== roleActor(r.role.id)) return `${r.id} 的身份与所属角色不一致`
     if (r.role.delegate !== (r.role.kind === 'human')) return `${r.id} 的代交标记与类别不一致`
@@ -92,6 +95,8 @@ export interface BoundIdentity {
   role?: TokenRoleRef
   /** 接入密钥才有：签发时的数据源快照（add-observations-and-triage D4）。 */
   source?: TokenSourceRef
+  /** 做通试一试之前，不带编号领取只给试单：登录签发的和填请求头接入签的（add-bot-connect D17）。 */
+  trial_first?: true
 }
 
 /** 鉴权中间件需要的最小接口。 */
@@ -139,6 +144,7 @@ export interface TokenTx {
     /** 签发时角色文件里的 `reads_external`（add-observations-and-triage D11）；为真时记进登记表。 */
     reads_external?: boolean
     note?: string
+    trial_first?: boolean
   }): Promise<Result<IssuedRole>>
   /**
    * 签发一把接入密钥（add-observations-and-triage D4）：步骤与 `issueRole` 相同（排他写 0600 临时文件 → 改名 →
@@ -580,6 +586,7 @@ export async function openTokenStore(
           delegate: req.kind === 'human',
           ...(req.reads_external === true ? { reads_external: true } : {}),
         },
+        ...(req.trial_first ? { trial_first: true as const } : {}),
       })),
 
     issueKey: (req) =>
@@ -647,6 +654,7 @@ export async function openTokenStore(
     actor: r.actor,
     ...(r.role ? { role: { ...r.role } } : {}),
     ...(r.source ? { source: { ...r.source } } : {}),
+    ...(r.login || r.trial_first ? { trial_first: true as const } : {}),
   })
 
   return ok({

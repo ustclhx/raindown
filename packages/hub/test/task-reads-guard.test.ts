@@ -233,7 +233,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       getTask: 13,
       handoffStopClaim: 2,
       listInboxItems: 1,
-      listTasks: 2,
+      listTasks: 1,
       openAutomationTask: 1,
       openReviewTaskIds: 1,
       pendingSubmission: 5,
@@ -459,7 +459,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     OWNER,
     {
       automationDay: 1,
-      credentialLatestTrialRun: 2,
+      credentialLatestTrialRun: 1,
       getTask: 1,
       roleHeldTasks: 1,
       roleLatestTrialRun: 4,

@@ -35,6 +35,7 @@ import {
   READS_EXTERNAL_ACT_MESSAGE,
   type RegisteredSecrets,
   type Result,
+  type RoleCredentialView,
   type RoleSummaryView,
   type RoleWakeView,
   RULE_FIXED_LIMITS,
@@ -74,7 +75,7 @@ import type { PrincipalService } from '../principals/service.ts'
 import type { TrialContinuation, TrialService } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { BotsSectionModel } from './bot-views.tsx'
-import { clientName, connectHref, HEADER_NOTE, pendingItems } from './connect-parts.tsx'
+import { clientName, connectHref, pendingItems } from './connect-parts.tsx'
 import { deliverableLabels } from './deliverable-label.ts'
 import { friendlyMessage } from './error-text.ts'
 import {
@@ -1029,46 +1030,26 @@ export function mountRolePages(
     )
   }
 
-  /**
-   * 填请求头接入、还没做通试一试的凭据，以及角色页的"试一试"一节该给谁开（D17）：最近一轮是给哪一份的就还给它，
-   * 不然给最新的一份。之后又手动签发过普通凭据的，那一节照旧谁都能做，这几份从自己那一行重跑。
-   */
-  const headerTrials = async (
-    id: string,
-    latestRun: string | null,
-    active: { id: string; note?: string | undefined }[],
-  ) => {
-    const rows = active.flatMap((k, at) => {
-      const run = deps.ledger.credentialLatestTrialRun(k.id)
-      return (run !== null || k.note === HEADER_NOTE) && !deps.ledger.credentialPassedTrial(k.id)
-        ? [{ id: k.id, at, run }]
-        : []
-    })
-    const newestPlain = active.findLastIndex(
-      (k) => k.note !== HEADER_NOTE && deps.ledger.credentialLatestTrialRun(k.id) === null,
-    )
-    const target =
-      rows.find((r) => r.run !== null && r.run === latestRun && r.at > newestPlain) ??
-      rows.findLast((r) => r.at > newestPlain)
-    return {
-      target: target?.id ?? null,
-      rows: await Promise.all(
-        rows.map(async (r): Promise<HeaderTrial> => {
-          const shown = r.run === null ? null : await deps.trials.show(id, r.run)
+  /** 填请求头接入、还没做通试一试的凭据，各看各的结果，各自补开、重跑（D17）。 */
+  const headerTrials = (id: string, active: RoleCredentialView[]): Promise<HeaderTrial[]> =>
+    Promise.all(
+      active
+        .filter((k) => k.trial_first && !deps.ledger.credentialPassedTrial(k.id))
+        .map(async (k) => {
+          const run = deps.ledger.credentialLatestTrialRun(k.id)
+          const shown = run === null ? null : await deps.trials.show(id, run)
           return {
-            credential_id: r.id,
+            credential_id: k.id,
             state:
               shown === null
-                ? 'none'
+                ? ('none' as const)
                 : shown.ok && trialEnded(shown.data)
-                  ? 'not_passed'
-                  : 'running',
-            once: r === target ? null : trialOnce(id, r.id),
+                  ? ('not_passed' as const)
+                  : ('running' as const),
+            once: trialOnce(id, k.id),
           }
         }),
-      ),
-    }
-  }
+    )
 
   const detail = async (
     c: Context,
@@ -1121,7 +1102,6 @@ export function mountRolePages(
     // 登录接入的用不着配置，另列在"连接"里。
     const byLogin = new Set(deps.connect?.logins(id).map((l) => l.credential_id))
     const active = credentials.filter((cr) => cr.revoked_at === null && !byLogin.has(cr.id))
-    const byHeader = await headerTrials(id, latestRun, active)
     // 角色文件有问题时向导走不下去：出整张角色页，那里写着怎么改。
     const step = problems.length > 0 ? null : stepOf(c)
     const guide = trial
@@ -1209,10 +1189,10 @@ export function mountRolePages(
       trialOnce: issueOnce(trialOnces, {
         role: id,
         seen: latestRun,
-        credential: byHeader.target,
+        credential: null,
         started: null,
       }),
-      headerTrials: byHeader.rows,
+      headerTrials: await headerTrials(id, active),
       now: deps.now(),
     }
     return gate.page(c, <RoleDetailPage model={model} />, status)

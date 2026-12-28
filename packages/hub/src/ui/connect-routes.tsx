@@ -29,13 +29,7 @@ import {
   HeaderRepeatedPage,
   HeaderValuesPage,
 } from './connect-header-views.tsx'
-import {
-  clientName,
-  connectHref,
-  HEADER_NOTE,
-  pendingItems,
-  requestHref,
-} from './connect-parts.tsx'
+import { clientName, connectHref, pendingItems, requestHref } from './connect-parts.tsx'
 import {
   AddressPage,
   type AddressStage,
@@ -382,7 +376,7 @@ export function mountConnectPages(
     }
     const at = role
     const { result: issued, threw } = await caught('签发凭据', at, () =>
-      deps.principals.issueCredential(at, { note: HEADER_NOTE }),
+      deps.principals.issueCredential(at, { note: '填请求头接入' }, { trialFirst: true }),
     )
     if (!issued.ok) return { kind: 'no_key', role, error: issued.error, unsure: threw }
     reveal(issued.data.secret)
@@ -491,14 +485,10 @@ export function mountConnectPages(
       }
       if (secret === null) {
         // 第一次没开成的，后来可能已经补开了：看这份凭据现在有没有。
-        const run = deps.ledger.credentialLatestTrialRun(done.credential)
-        return gate.page(
-          c,
-          <HeaderRepeatedPage
-            role={bot}
-            trial={run === null ? { once: deps.trialOnce(done.role, done.credential) } : { run }}
-          />,
+        const { result: run } = await caught('读试一试', done.role, async () =>
+          ok(deps.ledger.credentialLatestTrialRun(done.credential)),
         )
+        return gate.page(c, <HeaderRepeatedPage role={bot} run={run.ok ? run.data : null} />)
       }
       return gate.page(
         c,
@@ -508,7 +498,7 @@ export function mountConnectPages(
           secret={secret}
           trial={
             done.trial === null
-              ? { once: deps.trialOnce(done.role, done.credential) }
+              ? null
               : { run: done.trial.run_id, prompt: trialPrompt(done.trial.main_task_id) }
           }
         />,

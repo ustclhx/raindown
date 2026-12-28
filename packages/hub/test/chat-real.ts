@@ -129,6 +129,8 @@ export function entryStub(): EntryService {
 export async function createChatReal(
   o: {
     entry?: EntryService | true | ((entry: EntryService) => EntryService)
+    /** `aa` 的第几份凭据是填请求头接入签的：做通试一试之前只给试单。 */
+    trial_first?: 0 | 1
   } & Pick<NonNullable<Parameters<typeof deliveryEnv>[0]>, 'reactor' | 'afterPrincipalRead'> = {},
 ) {
   const clock = stepClock(START, 0)
@@ -150,7 +152,17 @@ export async function createChatReal(
       approvals: { close: (id) => upkeep?.close(id) ?? ok(null) },
     },
     roles: true,
-    extraRoles: CHAT_ROLES,
+    extraRoles:
+      o.trial_first === undefined
+        ? CHAT_ROLES
+        : {
+            ...CHAT_ROLES,
+            aa: {
+              file: FILES.aa,
+              creds: credsOf('aa'),
+              trial_first: [credsOf('aa')[o.trial_first]],
+            },
+          },
     chat: real === undefined ? { entry: stub } : {},
     ...(typeof real === 'function' ? { entry: real } : {}),
     ...(o.reactor === undefined ? {} : { reactor: o.reactor }),
