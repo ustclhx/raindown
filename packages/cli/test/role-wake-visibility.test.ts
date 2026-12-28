@@ -55,7 +55,7 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
   writePrincipal(home, 'bb', { name: '乙', kind: 'automated', workspaces: ['ws/demo'] })
   entryInFile(home, 'ws/demo', 'aa')
   commitPrincipals(home)
-  writeRegistry(home, [roleRecord(AA, 'aa', 'automated')])
+  writeRegistry(home, [roleRecord(AA, 'aa', 'automated'), roleRecord(AA + 1, 'bb', 'automated')])
   writeKbFile(home, 'internal/visible.md', {
     type: 'note',
     title: '周报写法',

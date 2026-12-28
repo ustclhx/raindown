@@ -1863,7 +1863,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 连同以后总能问得了一件点头，说明里放不下的先不建，不等领取时才报错（add-conversation D11）。
       const room = (goal: string) =>
         talkRoom(
-          { id, workspace: contract.workspace, goal, context: contract.context ?? [], readonly },
+          {
+            id,
+            workspace: contract.workspace,
+            goal,
+            context: contract.context ?? [],
+            readonly,
+            title_note: null,
+          },
           [],
           [],
         )

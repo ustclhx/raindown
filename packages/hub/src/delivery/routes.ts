@@ -1,5 +1,6 @@
 import {
   type Caller,
+  type ChatClaimData,
   type ClaimTaskData,
   canSeeTask,
   chatClaimData,
@@ -12,6 +13,7 @@ import {
   handoffTaskData,
   isTurnId,
   ok,
+  type Result,
   type RoleClaimData,
   roleClaimData,
   roleCreateTaskData,
@@ -194,9 +196,9 @@ export function createDeliveryRoutes(
     if (r.data.kind === 'none') return respond(c, ok(r.data), roleClaimData)
     if (r.data.kind === 'turn' && caller.kind === 'role' && o.chat !== null) {
       const { kind: _kind, ...turn } = r.data
-      const seen = chatClaimRequest.safeParse(body.data ?? {}).data?.seen
+      const { seen, rule } = chatClaimRequest.safeParse(body.data ?? {}).data ?? {}
       // 组包里等过的，它自己在返回前再核一次；之后到返回没有等待。
-      return respond(c, await o.chat.pack(caller, { ...turn, seen }), chatClaimData)
+      return respond(c, ruled(await o.chat.pack(caller, { ...turn, seen }), rule), chatClaimData)
     }
     if (r.data.kind === 'turn' || caller.kind !== 'role') {
       // 接入点给出了一轮，却没装对话：如实报错，不当成领到了任务。
@@ -204,6 +206,13 @@ export function createDeliveryRoutes(
     }
     return claimedReply(c, caller, r.data)
   })
+
+  /** 总入口那一包里的规矩只给写明收得懂的客户端（`chatClaimRequest`）。 */
+  function ruled(r: Result<ChatClaimData>, rule: true | undefined): Result<ChatClaimData> {
+    if (!r.ok || r.data.kind !== 'entry' || rule === true) return r
+    const { rule: _rule, ...rest } = r.data
+    return ok(rest)
+  }
 
   /** 带轮次编号再领是接手（add-conversation D2）。编号对不对、是不是它的，都由对话那边同一句说。 */
   async function claimTurn(c: Context, chat: Pick<ChatService, 'claim'>, id: string) {
@@ -218,11 +227,14 @@ export function createDeliveryRoutes(
     if (fresh.data.kind !== 'role') return respond(c, taskNotFound(id), chatClaimData)
     return respond(
       c,
-      await chat.claim(fresh.data, {
-        turn_id: id,
-        at: c.get('arrivedAt'),
-        seen: parsed.data.seen,
-      }),
+      ruled(
+        await chat.claim(fresh.data, {
+          turn_id: id,
+          at: c.get('arrivedAt'),
+          seen: parsed.data.seen,
+        }),
+        parsed.data.rule,
+      ),
       chatClaimData,
     )
   }

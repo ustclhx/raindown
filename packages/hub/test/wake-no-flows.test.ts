@@ -87,7 +87,7 @@ for (const how of ['off', 'secret'] as const)
       expect(await recovers(idle, how, restart)).toBe(1)
     })
 
-test('没占满时又多出名额，排着的也补叫一次', async () => {
+test('排位提前到能领的份数以内，补叫一次', async () => {
   const calls = async (service: Service) => {
     const cleanups: (() => unknown)[] = []
     const r = await roundRig(roots, cleanups, { aa: { max_active: 2 } }, { service })

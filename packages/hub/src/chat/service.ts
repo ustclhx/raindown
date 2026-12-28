@@ -34,6 +34,7 @@ import {
   isEntryNow,
   newChatId,
   newTurnId,
+  notifiable,
   notWritten,
   refuse,
   reused,
@@ -589,7 +590,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
                   id: e.principal.id,
                   name: e.principal.name,
                   is_entry: usable === e.principal.id,
-                  notifiable: e.principal.wake !== undefined,
+                  notifiable: notifiable(e.principal),
                   reads_external: e.principal.reads_external,
                 },
               ]

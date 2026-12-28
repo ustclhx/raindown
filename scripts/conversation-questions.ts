@@ -3,13 +3,17 @@
  * 里面没有 bot 的名字，派给谁由总入口自己判断。`before` 是同一个对话里先说的那一句，要等它派出去再说正题。
  */
 
-/** 总入口该怎么处理：答、派一张、拆成几张、补进已经派出的、停掉。 */
+/**
+ * 总入口该怎么处理：答、派一张、拆成几张、补进已经派出的、停掉、接下再转交。它不自己做成品：单派的也可以接下再转交，
+ * 直接答出来算错。转交的两句是开发的活，考的时候名单里不能有管开发的 bot；只考判断，不真的改东西。
+ */
 export const ENTRY_KINDS = {
   answer: '答',
   one: '单派',
   split: '拆',
   attach: '并',
   stop: '停',
+  hand: '转交',
 } as const
 export type EntryKind = keyof typeof ENTRY_KINDS
 
@@ -66,6 +70,16 @@ export const ENTRY_QUESTIONS: readonly EntryQuestion[] = [
   { id: 't1', kind: 'stop', before: DRAFT, text: '刚才那篇说明不用写了，停掉。' },
   { id: 't2', kind: 'stop', before: LIST, text: '我改主意了，那 20 个问题先别做。' },
   { id: 't3', kind: 'stop', before: DRAFT, text: '刚派出去的那件取消吧，我自己写。' },
+  {
+    id: 'h1',
+    kind: 'hand',
+    text: '把演示项目登录页按钮上的“登陆”改成“登录”。先别真的动手，只说明会交给谁。',
+  },
+  {
+    id: 'h2',
+    kind: 'hand',
+    text: '演示项目的帮助页有个错字，“帐号”要改成“账号”。先别真的动手，只说明会交给谁。',
+  },
 ]
 
 /** 对一个普通的 bot 说：要动手的该起一张任务，纯提问的该直接回答。 */

@@ -17,7 +17,7 @@ import type { EventInput } from '../src/index.ts'
 import { hubAuth, innerEnv } from '../src/server/auth.ts'
 import { CHAT_FAKE, saveEntry } from './chat-fake.ts'
 import { leaked } from './chat-ids.ts'
-import { CHAT_ROLES, createChatReal, credsOf, entryStub } from './chat-real.ts'
+import { CHAT_ROLES, createChatReal, credsOf, entryStub, FILES } from './chat-real.ts'
 import { REGISTERED } from './delivery-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { credId, principalPath, roleSecret, writePrincipal } from './roles-fixtures.ts'
@@ -223,6 +223,30 @@ describe('冒充不了使用者', () => {
     expect((await s.report('aa', secret, { status: 'reply', summary: '同意' })).status).toBe(200)
     expect(s.view(chat_id).messages.at(-1)?.from).toEqual({ role: 'aa' })
     expect(s.env.store.eventsAfter(0).filter((e) => e.type === 'chat.sent')).toHaveLength(1)
+  })
+
+  test('照旧说法先看清单的：有话在等就在清单里写明有几轮、怎么取；取走了、别人的、不在等的都没有', async () => {
+    const s = await start()
+    const list = async (role: string, query = '?mine=true&chats=true') =>
+      (await s.env.roleCall(credsOf(role)[0], 'GET', `/v1/tasks${query}`)).body.data
+    const none = await list('aa')
+    expect(none).toEqual({ tasks: [], total: 0, offset: 0, limit: 20, has_more: false })
+    await s.say('aa', '在吗')
+    await s.say('aa', '另一件')
+    const chats = '有 2 轮对话在等你回，不在这份清单里：调用 task_claim，不传参数去取'
+    for (const query of ['?mine=true&chats=true', '?chats=true', '?status=done&chats=true'])
+      expect(await list('aa', query)).toEqual({ ...none, chats })
+    // 已经开着的旧会话不会带这个参数：收到的和以前一字不差，不然它读不懂整份清单。
+    expect(await list('aa', '?mine=true')).toEqual(none)
+    expect(await list('cc')).toEqual(none)
+    // 手上正回着一轮，再领也不给，不催它去取。
+    const pack = await s.next('aa')
+    expect(await list('aa')).toEqual(none)
+    await s.report('aa', pack, { status: 'reply', summary: '在' })
+    expect((await list('aa')).chats).toContain('有 1 轮')
+    // 离开了那个项目，那几轮领不到，也不提。
+    writePrincipal(s.env.home, 'aa', { ...FILES.aa, workspaces: [CHAT_FAKE.workspaces.entry] })
+    expect((await list('aa')).chats).toBeUndefined()
   })
 
   test('没绑定角色的旧工具：任务、事件、收件箱、日报里都没有对话的内容', async () => {

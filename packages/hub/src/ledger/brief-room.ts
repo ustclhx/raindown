@@ -12,6 +12,7 @@ import {
   leastBriefApproval,
   NOTES_UNREAD_CHARS_MAX,
   NOTES_UNREAD_MAX,
+  titleNote,
 } from '@raindown/core'
 import type { Approval } from '../delivery/approval.ts'
 
@@ -57,9 +58,11 @@ export interface RoomTask {
   goal: string
   context?: string[]
   readonly: boolean
+  /** 总入口派的一份写明只做哪一份；没有为 null。 */
+  title_note: string | null
 }
 
-/** 原话、上下文、是不是只读，都在建单那条事件里。 */
+/** 原话、标题、上下文、是不是只读，都在建单那条事件里。 */
 export function talkTask(events: readonly LedgerEvent[]): RoomTask {
   const created = events.find((e): e is EventOf<'task.created'> => e.type === 'task.created')
   const { goal = '', context } = created?.payload.contract ?? {}
@@ -69,6 +72,10 @@ export function talkTask(events: readonly LedgerEvent[]): RoomTask {
     goal,
     ...(context === undefined ? {} : { context: [...context] }),
     readonly: created?.payload.readonly === true,
+    title_note:
+      created === undefined
+        ? null
+        : titleNote(created.payload, { external: created.payload.provenance !== undefined }),
   }
 }
 
@@ -100,6 +107,7 @@ export function talkRoom(
         workspace: task.workspace,
         contract: { goal, ...(context === undefined ? {} : { context }) },
         readonly: task.readonly,
+        title_note: task.title_note,
       },
       extra,
     )

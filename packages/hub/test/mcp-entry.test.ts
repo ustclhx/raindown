@@ -271,7 +271,7 @@ describe('格式检查（入口自己判，开发包只收到合法的单条消�
     expect(Buffer.byteLength(raw)).toBe(MCP_BODY_MAX)
     const { result: r, handled, internal } = await counted(h, () => h.rpc(null, { raw }))
     expect([r.status, handled, internal]).toEqual([200, 1, 1])
-    expect(h.internal.at(-1)?.path).toBe('/v1/tasks')
+    expect(h.internal.at(-1)?.path).toBe('/v1/tasks?chats=true')
     const doc = toolDoc(r.json())
     expect([doc.isError, doc.body.data.tasks.map((t: { id: string }) => t.id)]).toEqual([
       false,

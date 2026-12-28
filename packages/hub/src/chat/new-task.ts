@@ -24,6 +24,7 @@ import {
   raindownPaths,
   type TaskBasis,
   taskKnowledgeOf,
+  titleNote,
 } from '@raindown/core'
 import { goalRoom } from '../delivery/goal-room.ts'
 import { hubProbeSnapshot, hubProbeSourceOf } from '../delivery/hub-probe.ts'
@@ -136,7 +137,17 @@ export function createTaskMaker(d: NewTaskDeps) {
         if (n >= 5) return fail('failure', 'internal_error', '无法生成不重复的任务 id')
         task_id = generateTaskId(d.now())
       }
-      const room = goalRoom({ id: task_id, workspace, contract: { goal: goal.data }, readonly })
+      const title_note = titleNote(
+        { basis: i.basis, contract: { title: i.title } },
+        { external: i.provenance !== undefined },
+      )
+      const room = goalRoom({
+        id: task_id,
+        workspace,
+        contract: { goal: goal.data },
+        readonly,
+        title_note,
+      })
       if (!room.ok) return room
 
       const policy = policiesAtCreate(d.home)

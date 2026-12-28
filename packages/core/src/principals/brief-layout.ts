@@ -65,6 +65,7 @@ import {
   sampleDataRef,
   type TaskBrief,
   type TaskBriefOptions,
+  titleNote,
   type ViewOf,
 } from './brief.ts'
 import {
@@ -125,6 +126,8 @@ export interface BriefLayoutOptions extends TaskBriefOptions {
   knowledge?: BriefKnowledgeInput
   /** `rolePast` 算好的；`events` 已经去掉过一部分的必须给。 */
   facts?: RolePastFacts
+  /** 这张任务带外部内容：总入口写的标题要清洗，不能读外部内容的不给。 */
+  external?: boolean
 }
 
 /** 观察一节（带观察条数的省略数）。 */
@@ -569,7 +572,7 @@ const CONTRACT_COVERED = {
   skills: true,
   owner_sign_off: true,
   trial: true,
-  // 标题只给使用者在卡片上看，要求以原话为准（add-conversation D4、D8）。
+  // 总入口派的写在上下文第一条（`titleNote`）；bot 自己起的只给使用者在卡片上看（add-conversation D4、D8）。
   title: true,
   // 内部登记用，读合同也不给角色（add-role-claims D6）。
   owner: true,
@@ -736,6 +739,8 @@ export interface BriefShellInput {
   /** 有观察一节时 `more` 按含观察读法的最长写法留位置。 */
   observation: { items: number; samples: number } | null
   context: number
+  /** 总入口派的一份写明只做哪一份（`titleNote`）：必留，一字不缩；没有为 null。 */
+  title_note: string | null
   history: number
   /** `data` 一节最多省略几片；为 null 时没有这一节。 */
   data: number | null
@@ -785,7 +790,7 @@ export function briefShell(input: BriefShellInput): TaskBrief {
             samples_omitted: input.observation.samples,
           },
         }),
-    context: [],
+    context: input.title_note === null ? [] : [{ text: input.title_note, truncated: false }],
     context_omitted: input.context,
     deliverable: null,
     deliverable_omitted: false,
@@ -935,6 +940,8 @@ export function briefExtraLeft(
   task: Pick<BriefTask, 'id' | 'workspace'> & {
     contract: Pick<BriefTask['contract'], 'goal' | 'context'>
     readonly: boolean
+    /** 建单时就知道的那一条（`titleNote`）；没有可以不写。 */
+    title_note?: string | null
   },
   extra: BriefExtra,
 ): number {
@@ -967,6 +974,7 @@ export function briefExtraLeft(
     extra,
     observation: { items: TRIAL_COUNT, samples: TRIAL_COUNT },
     context: task.contract.context?.length ?? 0,
+    title_note: task.title_note ?? null,
     history: TRIAL_COUNT,
     data: TRIAL_COUNT,
     experience: TRIAL_COUNT,
@@ -1046,6 +1054,10 @@ function layoutWith(
   const allSlices = [...experiences.flatMap((e) => e.slices), ...slices]
   const tag = allSlices.length > 0 ? responseFenceTag(allSlices, options.random) : ''
   const contextAll = task.contract.context ?? []
+  const title_note = titleNote(task, {
+    external: options.external === true,
+    reads: principal.reads_external,
+  })
   const fits = (b: TaskBrief) => jsonBytes(b) <= BRIEF_MAX_BYTES
 
   // 技能：先按 512 字节装好（名字与版本必送，描述按余量），必需空间只算名字与版本。
@@ -1086,6 +1098,7 @@ function layoutWith(
           ? null
           : { items: observationCount, samples: observation.samples.length },
       context: contextAll.length,
+      title_note,
       history: views.length,
       // 只有外部经验时，连 data 的外壳一起试放，不能为了会被整条省略的经验收短置顶。
       data: slices.length > 0 ? slices.length : null,
@@ -1200,14 +1213,15 @@ function layoutWith(
     brief = { ...brief, observation: section }
   }
 
-  // 上下文：每条不超过 200 字节，整个数组不超过 800 字节，放不下的计入省略数。
+  // 上下文：每条不超过 200 字节，整个数组不超过 800 字节，放不下的计入省略数。骨架里的那一条（`title_note`）另算。
+  const noted = brief.context
+  const contextPlaced: TaskBrief['context'] = []
   for (const raw of contextAll) {
-    const item = fitString(raw, BRIEF_CONTEXT_ITEM_MAX_BYTES)
-    const next = [...brief.context, item]
-    if (jsonBytes(next) > BRIEF_CONTEXT_TOTAL_MAX_BYTES || !fits({ ...brief, context: next })) {
-      break
-    }
-    brief = { ...brief, context: next }
+    const next = [...contextPlaced, fitString(raw, BRIEF_CONTEXT_ITEM_MAX_BYTES)]
+    const context = [...noted, ...next]
+    if (jsonBytes(next) > BRIEF_CONTEXT_TOTAL_MAX_BYTES || !fits({ ...brief, context })) break
+    contextPlaced.splice(0, Infinity, ...next)
+    brief = { ...brief, context }
   }
 
   // 约定：完整 → 省掉说明 → 只留名字、类型、必填 → 整段省略。
@@ -1245,7 +1259,7 @@ function layoutWith(
   const { data, experience, observation: obs, ...rest } = brief
   const result: TaskBrief = {
     ...rest,
-    context_omitted: contextAll.length - brief.context.length,
+    context_omitted: contextAll.length - contextPlaced.length,
     deliverable_omitted: deliverable !== null && brief.deliverable === null,
     history_omitted: views.length - brief.history.length,
   }

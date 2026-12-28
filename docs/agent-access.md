@@ -50,6 +50,15 @@
 
 你在别处（比如 bot 自己的平台上）口头交代它的活，它也能替你建成任务派出去，任务上会写明“说是你在别处交代的”。从对话里派的每个项目每天最多 30 张，在别处交代的最多 10 张，满了就请你直接派。上线、花钱这类事，派给谁做都要先问你，见[重要的事先问你](delivery-tasks.md#重要的事先问你)。
 
+总入口只沟通、派活、汇报，再小的活也不自己做：
+
+- 问它、跟它聊、问进度，它直接回答。
+- 要动手的，名单里有合适的 bot 就派过去。急的、你没说给谁的，它会先派给收得到通知的；你点名给谁就给谁。
+- 名单里没有合适的，但它在自己的平台上能转交（比如负责某个仓库的开发 agent），它会先接成一张任务，再把你的原话转过去，做完在结果里写明是谁做的、东西在哪。
+- 拿不准该给谁，它会问你。
+
+转交出去的活常常要等几个小时，而总入口领任务也有时限，缺省 120 分钟，到期没交就请你重新安排。它知道到期前再领一次就能重新计时，但它的平台不一定会按时叫醒它。常这样转交的，在它的角色页把**领取时长**改长一些，比如 1440 分钟（一天）。
+
 别的 bot 都不能派任务，开了“建任务”也不行。不想用了，在同一个地方**先暂停**或**取消总入口**，已经派出去的照常做。
 
 ## 有任务时通知它
@@ -68,6 +77,8 @@
 | 都没有 | 选“自己来”，或者在它的平台上设一个定时，让它自己来查 |
 
 举个例子，平台要求消息放在 `message` 里，正文就写 `{"message":"{{text}}"}`。`{{text}}` 发出去时会换成“Raindown 有事要你处理，请调用 task_claim。”。通知里没有任务内容，它要自己来领。
+
+有的平台还要你写一段话，说明收到通知后做什么，就写“**调用 task_claim 取下一件**”。写着先看任务清单的要改掉：你在对话里说的话不在任务清单里，它可能看完清单没有任务就走了，你的话一直没人回。
 
 地址要以 `https:` 开头；bot 就在这台电脑上的，可以用 `http://127.0.0.1`。地址和密钥保存后不再显示。保存以后点**试一次通知**，看它收没收到。各平台的页面和叫法会变，以平台自己的说明为准。
 
@@ -106,6 +117,8 @@
 **升级前就开着的会话，升级后要重开一次。** 没重开的本机工具，每次调用都会看到“Raindown 已经升级，这个会话连的还是旧程序。请重开这个会话再做一次；任务没有动过”。这时任务没有变化，重开后接着做就行。按地址连进来的 bot 不会看到这句话；这次返回的格式也变了，请让它也重开一次会话，免得按旧的说明来做。
 
 **升级到有对话的这一版以后，先设总入口。** 从这一版起，bot 里只有总入口能派任务。原来靠某个 bot 替你派活的，升级后马上到它管的每个项目里把它设成[总入口](#让一个-bot-当总入口)；没设之前它建任务会被拒绝，并告诉它请你去项目页设。已经建好的任务、通知和知识都不变。
+
+**再看一眼收到通知后让 bot 做什么。** 你在它的平台上写过这段话的，写成“调用 task_claim 取下一件”；写着先看任务清单的要改，不然它会漏掉对话，见[有任务时通知它](#有任务时通知它)。
 
 想退回旧版，要用升级时复制的那份数据目录，不能拿新版用过的数据直接给旧版用。做法见[退回旧版](install.md#退回旧版)。
 
@@ -788,7 +801,7 @@ claude -p --mcp-config .mcp.json --strict-mcp-config \
 ```sh
 claude -p --mcp-config .mcp.json --strict-mcp-config \
   --allowedTools 'mcp__raindown__task_list,mcp__raindown__task_claim,mcp__raindown__task_show,mcp__raindown__raindown_report,mcp__raindown__kb_search,mcp__raindown__kb_get,Read(./**),Edit(./**)' \
-  -- '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+  -- '调用 task_claim 取下一件，不传参数。取到任务，就照返回的说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。取到对话，就用 raindown_report 回我。什么都没取到，或者看不到 Raindown 的工具，就停下来告诉我。'
 ```
 
 - 先在网页的角色页点“试一试”，或运行 `raindown role trial start <角色标识>`，再用“先试一试”那条命令。没看到工具就先检查中枢是否在运行、凭据文件是否选对，再重试。试一试通过后，平时让它领任务就用“平时干活”那条。只在信任的项目里运行。角色权限只管 Raindown 里的操作，同一电脑上用你账号运行的程序可能读到项目外的凭据文件。
@@ -836,7 +849,7 @@ codex exec --sandbox workspace-write --ephemeral --ignore-user-config \
   -c 'mcp_servers.raindown.tools.raindown_report.approval_mode="approve"' \
   -c 'mcp_servers.raindown.tools.kb_search.approval_mode="approve"' \
   -c 'mcp_servers.raindown.tools.kb_get.approval_mode="approve"' \
-  -- '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+  -- '调用 task_claim 取下一件，不传参数。取到任务，就照返回的说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。取到对话，就用 raindown_report 回我。什么都没取到，或者看不到 Raindown 的工具，就停下来告诉我。'
 ```
 
 项目的 `.codex/config.toml` 片段（`[mcp_servers.raindown]`）：
@@ -972,7 +985,7 @@ tools.kb_get.approval_mode = "approve"
   export RAINDOWN_ROLE_TOKEN
   claude -p --mcp-config .mcp.json --strict-mcp-config \
     --allowedTools 'mcp__raindown__task_list,mcp__raindown__task_claim,mcp__raindown__task_show,mcp__raindown__raindown_report,mcp__raindown__kb_search,mcp__raindown__kb_get,Read(./**),Edit(./**)' \
-    -- '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+    -- '调用 task_claim 取下一件，不传参数。取到任务，就照返回的说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。取到对话，就用 raindown_report 回我。什么都没取到，或者看不到 Raindown 的工具，就停下来告诉我。'
 )
 ```
 
@@ -1038,7 +1051,7 @@ tools.kb_get.approval_mode = "approve"
     -c 'mcp_servers.raindown.tools.raindown_report.approval_mode="approve"' \
     -c 'mcp_servers.raindown.tools.kb_search.approval_mode="approve"' \
     -c 'mcp_servers.raindown.tools.kb_get.approval_mode="approve"' \
-    -- '用 task_list（mine=true）看有没有你能领的任务。有就用 task_claim 领一张，照返回的任务说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。没有任务，或者看不到 Raindown 的工具，就停下来告诉我。'
+    -- '调用 task_claim 取下一件，不传参数。取到任务，就照返回的说明在当前项目里做完，再用 raindown_report 交结果单；做不下去就用 raindown_report 报卡住，写明缺什么。取到对话，就用 raindown_report 回我。什么都没取到，或者看不到 Raindown 的工具，就停下来告诉我。'
 )
 ```
 

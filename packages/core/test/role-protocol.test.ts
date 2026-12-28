@@ -6,7 +6,9 @@ import { ENDPOINTS, jsonSchemas, ROLE_CLIENT_PROTOCOL } from '../src/index.ts'
  * 角色收发的格式和约定版本一起变（`ROLE_CLIENT_PROTOCOL`）：中枢升级后，使用者的工具起的本机连接还是旧进程，
  * 格式变了版本没变，它会把已经写成的领取、交付当成失败。这里记着这一版的格式摘要，格式变了测试就提醒。
  */
-const RECORDED = { version: '7', digest: 'bb73a9cd45019725' }
+// 7 之后加的几项只改摘要、不加版本：`task_list` 的 `chats`，总入口那一包的 `rule`，和请求里写明收得懂它们的同名项。
+// 旧进程不会在请求里写，也就收不到，不会读错；加一会让所有开着的会话都得重开。
+const RECORDED = { version: '7', digest: '2a604161dbd9c2fd' }
 
 /** 这几个接口给角色的响应另有一份，在 `role/` 下。 */
 const OWN_RESPONSE = new Set(['tasks-list', 'tasks-show', 'tasks-claim', 'delivery-tasks-create'])
@@ -45,7 +47,7 @@ test('角色收发的格式变了，约定版本要跟着加一', () => {
     .slice(0, 16)
   if (digest !== RECORDED.digest || ROLE_CLIENT_PROTOCOL !== RECORDED.version) {
     throw new Error(
-      `角色收发的格式或版本变了（摘要 ${digest}，版本 ${ROLE_CLIENT_PROTOCOL}）。把 packages/core/src/ledger/protocol.ts 的 ROLE_CLIENT_PROTOCOL 加一，再把这里的 RECORDED 改成新的版本和摘要`,
+      `角色收发的格式或版本变了（摘要 ${digest}，版本 ${ROLE_CLIENT_PROTOCOL}）。把 packages/core/src/ledger/protocol.ts 的 ROLE_CLIENT_PROTOCOL 加一，再把这里的 RECORDED 改成新的版本和摘要；旧进程收不到的改动（见那里的说明）只改摘要`,
     )
   }
 })

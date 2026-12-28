@@ -39,6 +39,7 @@ import {
   ENTRY_DAILY_RELAYED_MAX,
   ENTRY_HELD_CHARS_MAX,
   ENTRY_HELD_MSGS_MAX,
+  ENTRY_NO_NOTICE,
   ENTRY_ROSTER_MAX,
   ENTRY_TASK_BY,
   ENTRY_TASKS_MAX,
@@ -47,6 +48,7 @@ import {
   type EntryAction,
   type EntryPack,
   type EventPayload,
+  entryRule,
   eventPayloads,
   fail,
   findHighConfidenceSecrets,
@@ -76,6 +78,7 @@ import {
   type TaskView,
   taskStage,
   taskStageNote,
+  titleNote,
   USER_ACTOR,
   viaOf,
   visibilityOfTask,
@@ -493,6 +496,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     workspace: string,
     texts: readonly string[],
     readonly = false,
+    title_note: string | null = null,
   ): Result<null> => {
     if (texts.length > CHAT_MSGS_MAX)
       return no('task_too_long', `一张任务最多选 ${CHAT_MSGS_MAX} 句，请少选几句`, {
@@ -508,7 +512,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     const left = (text: string) =>
       -BRIEF_READ_FIRST_BYTES +
       briefExtraLeft(
-        { id: `t-${hex(0)}`, workspace, contract: { goal: text }, readonly },
+        { id: `t-${hex(0)}`, workspace, contract: { goal: text }, readonly, title_note },
         readonly ? {} : { approval: leastBriefApproval([]) },
       )
     return left(goal) >= 0
@@ -685,6 +689,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         workspace: t.view.workspace,
         contract: { goal, ...(context === undefined ? {} : { context }) },
         readonly: t.created.readonly === true,
+        title_note: titleNote(t.view, { external: t.created.provenance !== undefined }),
       },
       {
         ...(t.created.readonly === true ? {} : { approval }),
@@ -838,7 +843,23 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       if (a.op === 'dispatch')
         return names.includes(a.to)
           ? both(assignable(turn.workspace, a.to, { readonly: a.readonly === true }), () =>
-              goalFits(turn.workspace, textsOf(chat, own(a)), a.readonly === true),
+              goalFits(
+                turn.workspace,
+                textsOf(chat, own(a)),
+                a.readonly === true,
+                titleNote(
+                  {
+                    basis: {
+                      kind: 'chat',
+                      chat_id: turn.chat_id,
+                      msgs: mergeMsgs(own(a)),
+                      via: 'entry',
+                    },
+                    contract: { title: a.title },
+                  },
+                  { external: false },
+                ),
+              ),
             )
           : bad(`不能派给 ${nameOf(a.to)}`)
       if (a.op !== 'attach' && a.op !== 'stop') return ok(null)
@@ -1004,9 +1025,11 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const pack: EntryPack = {
         ...base,
         kind: 'entry',
-        roster: names
-          .slice(0, ENTRY_ROSTER_MAX)
-          .map((r) => [r.id, `${heldBy(r.id)}/1`, short(r.name, ENTRY_WHAT_MAX)]),
+        rule: entryRule(60),
+        roster: names.slice(0, ENTRY_ROSTER_MAX).map((r) => {
+          const name = short(r.name, ENTRY_WHAT_MAX)
+          return [r.id, `${heldBy(r.id)}/1`, r.notifiable ? name : `${name}，${ENTRY_NO_NOTICE}`]
+        }),
         ...(names.length > ENTRY_ROSTER_MAX
           ? { roster_more: names.length - ENTRY_ROSTER_MAX }
           : {}),

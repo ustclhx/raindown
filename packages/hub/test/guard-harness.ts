@@ -188,6 +188,8 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
   )
   writeRegistry(home, [
     roleRecord(2, GUARD_ROLE, 'automated'),
+    // 总入口只派给有凭据的。
+    roleRecord(9, GUARD_WAKE_ROLE, 'automated'),
     {
       id: 'tok_00000000b0b0',
       actor: 'codex',

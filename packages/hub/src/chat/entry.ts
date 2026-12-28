@@ -6,11 +6,13 @@ import {
   checkAssignee,
   DEFAULT_DELIVERABLE_NAME,
   ENTRY_DAILY_RELAYED_MAX,
+  ENTRY_NO_NOTICE,
   ENTRY_ROSTER_MAX,
   ENTRY_TASK_BY,
   ENTRY_TASKS_MAX,
   ENTRY_TITLE_MAX,
   ENTRY_WHAT_MAX,
+  entryRule,
   fail,
   isTerminalStatus,
   type KnowledgeSnapshots,
@@ -40,7 +42,8 @@ import { permitRoleOf } from '../delivery/service.ts'
 import { holderOf } from '../ledger/holder.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage } from '../ledger/task-stage.ts'
-import { bad, refuse } from './context.ts'
+import type { HubTokenStore } from '../server/tokens.ts'
+import { bad, notifiable, refuse } from './context.ts'
 import { createTaskMaker } from './new-task.ts'
 import { createRoute } from './route-actions.ts'
 import type { EntryProblem, EntryService, EntrySetting } from './types.ts'
@@ -52,6 +55,8 @@ import type { EntryProblem, EntryService, EntrySetting } from './types.ts'
 export interface EntryDeps {
   ledger: LedgerStore
   home: string
+  /** 凭据登记：一份有效的都没有的角色领不了，不进名单。 */
+  credentials: Pick<HubTokenStore, 'roleCredentials'>
   registeredSecrets: RegisteredSecrets
   now: () => number
   /** 和交付服务一样，算名额时用；没有要写 null。 */
@@ -62,7 +67,7 @@ export interface EntryDeps {
 /** 派活的那一半要用的。 */
 export interface EntryContext extends EntryDeps {
   usable: EntryService['usable']
-  /** 此刻能派给谁：在名单里、能进这个项目、不是它自己。 */
+  /** 此刻能派给谁：在名单里、能进这个项目、有有效的凭据、不是它自己。 */
   targets(workspace: string, role: string): Principal[]
   /** 它在这个对话里派出去的，从旧到新；换过总入口的，上一任派的不算。`external` 是来历里有外部内容。 */
   sentBy(chat_id: string, role: string): { task: TaskView; external: boolean }[]
@@ -128,7 +133,12 @@ export function createEntryService(d: EntryDeps): EntryService {
     )
   const targets: EntryContext['targets'] = (workspace, role) => {
     const names = settingIn(workspace)?.can_send_to
-    return rolesIn(workspace).filter((r) => r.id !== role && (names?.includes(r.id) ?? true))
+    return rolesIn(workspace).filter(
+      (r) =>
+        r.id !== role &&
+        (names?.includes(r.id) ?? true) &&
+        d.credentials.roleCredentials(r.id).some((c) => c.revoked_at === null),
+    )
   }
 
   const today: EntryContext['today'] = (workspace, at) => {
@@ -231,6 +241,7 @@ export function createEntryService(d: EntryDeps): EntryService {
     async pack(turn, base) {
       return () => {
         const now = d.now()
+        const me = read(turn.role)
         const names = targets(turn.workspace, turn.role)
         const queue = createDeliveryQueue({
           ledger,
@@ -247,9 +258,11 @@ export function createEntryService(d: EntryDeps): EntryService {
           layoutChatPack({
             ...base,
             kind: 'entry',
+            ...(me.state === 'ok' ? { rule: entryRule(me.principal.claim_minutes) } : {}),
             roster: names.slice(0, ENTRY_ROSTER_MAX).map((r) => {
               const { used, max } = queue.slots(r.id)
-              return [r.id, `${used}/${max}`, cut(r.name, ENTRY_WHAT_MAX)]
+              const name = cut(r.name, ENTRY_WHAT_MAX)
+              return [r.id, `${used}/${max}`, notifiable(r) ? name : `${name}，${ENTRY_NO_NOTICE}`]
             }),
             ...(names.length > ENTRY_ROSTER_MAX
               ? { roster_more: names.length - ENTRY_ROSTER_MAX }

@@ -7,6 +7,7 @@ import {
   type Caller,
   type CancelTaskData,
   canUnboundSeeTask,
+  chatsWaitingText,
   checkAssignee,
   chosenOptionText,
   EXPERIENCE_MAX_ITEMS,
@@ -48,7 +49,7 @@ import {
   retryTaskRequest,
   roleActor,
   roleContractOf,
-  roleListTasksQuery,
+  roleListTasksRequest,
   rolePast,
   roleShowTaskQuery,
   type ShowTaskData,
@@ -82,6 +83,7 @@ import { flowBasisOf } from '../flows/basis.ts'
 import type { FlowRuntime } from '../flows/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { CatalogueReader } from './catalogue-brief.ts'
+import { waitingTurns } from './chat.ts'
 import { observationBriefInput, type SampleAccess } from './observation-brief.ts'
 import type { LedgerStore, TaskListFilter } from './store.ts'
 import { isTerminal } from './task-rules.ts'
@@ -305,6 +307,7 @@ export async function roleBriefOf(
   const { briefExtra } = read
   return layoutTaskBrief({ ...task, stage }, events, principal, {
     facts,
+    external: ledger.taskObservation(task.id)?.external != null,
     ...(observation === undefined ? {} : { observation }),
     ...(briefExtra === undefined || claim?.claimant !== roleActor(principal.id)
       ? {}
@@ -676,9 +679,9 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
     },
 
     roleListTasks(principal, filter = {}) {
-      const parsed = roleListTasksQuery.safeParse(filter)
+      const parsed = roleListTasksRequest.safeParse(filter)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, filter)
-      const { offset, limit, mine, workspace, status } = parsed.data
+      const { offset, limit, mine, workspace, status, chats } = parsed.data
       const where: TaskListFilter = {
         role: { id: principal.id, workspaces: principal.workspaces },
         ...(workspace === undefined ? {} : { workspace }),
@@ -694,6 +697,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         items.push(item.data)
       }
       const has_more = offset + items.length < total
+      const waiting = chats === true ? waitingTurns(ledger, principal).length : 0
       return ok({
         tasks: items,
         total,
@@ -701,6 +705,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         limit,
         has_more,
         ...(has_more ? { next_offset: offset + items.length } : {}),
+        ...(waiting === 0 ? {} : { chats: chatsWaitingText(waiting) }),
       })
     },
 
@@ -748,7 +753,8 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         // 合同不读历史：只取建单那一条事件里固定的规范与技能。
         const created = ledger.latestTaskEvent(task.id, 'task.created')
         const knowledge = created?.type === 'task.created' ? created.payload.knowledge : undefined
-        return ok(roleContractOf(task, knowledge))
+        const external = ledger.taskObservation(task.id)?.external != null
+        return ok(roleContractOf(task, knowledge, { external, reads: principal.reads_external }))
       }
       if (section === 'history') {
         const events = ledger.taskEvents(task.id)

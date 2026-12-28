@@ -19,6 +19,7 @@ import {
   briefListItemSchema,
   flowDocPage,
   taskBriefSchema,
+  titleNote,
 } from './brief.ts'
 import { type Principal, roleActor } from './types.ts'
 
@@ -188,9 +189,15 @@ export const roleTaskListData = z
     limit: z.number().int().min(1).max(ROLE_LIST_LIMIT_MAX),
     has_more: z.boolean(),
     next_offset: z.number().int().min(0).optional().meta({ description: '下一页的 offset' }),
+    chats: z.string().optional().meta({
+      description: '有几轮对话在等你、怎么取；没有在等的、请求里没写明收得懂的不出现',
+    }),
   })
   .meta({ title: 'GET /v1/tasks（角色）', description: '角色看到的任务列表' })
 export type RoleTaskListData = z.infer<typeof roleTaskListData>
+/** 对话不在任务清单里：先看清单再领的 bot 靠这一句知道有话在等。 */
+export const chatsWaitingText = (n: number): string =>
+  `有 ${n} 轮对话在等你回，不在这份清单里：调用 task_claim，不传参数去取`
 
 /**
  * 角色读合同（`section=contract`）：目标、上下文和交付约定副本，不受 8 KB 限制。
@@ -214,18 +221,23 @@ export const roleTaskContract = z
   })
 export type RoleTaskContract = z.infer<typeof roleTaskContract>
 
-/** 角色读的合同：`knowledge` 取自建单事件，按非本人读者去掉提交号、树编号与正文摘要。 */
+/**
+ * 角色读的合同：`knowledge` 取自建单事件，按非本人读者去掉提交号、树编号与正文摘要。`seen` 是这张任务带不带
+ * 外部内容、读的角色能不能读：总入口写的标题按它给（`titleNote`）。
+ */
 export function roleContractOf(
   task: TaskView,
   knowledge: TaskKnowledge | undefined,
+  seen: { external: boolean; reads: boolean } = { external: false, reads: true },
 ): RoleTaskContract {
   const c = task.contract
+  const note = titleNote(task, seen)
   return {
     id: task.id,
     workspace: task.workspace,
     section: 'contract',
     goal: c.goal,
-    context: [...(c.context ?? [])],
+    context: [...(note === null ? [] : [note]), ...(c.context ?? [])],
     deliverable: task.deliverable,
     knowledge: knowledge === undefined ? null : publicTaskKnowledge(knowledge),
   }

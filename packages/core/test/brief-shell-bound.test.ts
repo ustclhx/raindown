@@ -138,6 +138,7 @@ function envelopeShell(unit: string): BriefShellInput {
       claim: { claim_id: CLAIM, claimant: `role:${ROLE}`, mine: false, due_at: TIME },
       record: RECORD,
     },
+    title_note: null,
     pinned: {
       open_question: pinnedItem(unit),
       last_answer: pinnedItem(unit),

@@ -19,7 +19,7 @@ import {
 } from '@raindown/core'
 import type { RoleCaller } from '../delivery/hooks.ts'
 import { generateClaimId, trialPending } from '../delivery/service.ts'
-import type { ChatTurnRow } from '../ledger/chat.ts'
+import { type ChatTurnRow, waitingTurns } from '../ledger/chat.ts'
 import { credentialSnapshot, sameReadScope } from '../principals/caller.ts'
 import {
   type ChatContext,
@@ -200,10 +200,7 @@ export function createClaims(
       const swept = expireTurns(ledger, at, { role })
       if (!swept.ok) return notWritten(swept)
       // 正在回的那一轮不给第二份会话（D2）。
-      if (ledger.chats.turns({ role, state: 'claimed' }).length > 0) return null
-      const next = ledger.chats
-        .turns({ role, state: 'waiting' })
-        .find((t) => me.principal.workspaces.includes(t.workspace))
+      const [next] = waitingTurns(ledger, me.principal)
       return next === undefined ? null : take(next, me, at)
     },
 

@@ -6,6 +6,7 @@ import { HUMAN_CHECK_TEXT, NORMS_SECTION_MAX_BYTES } from '../kb/norms.ts'
 import { SKILLS_HINT, SKILLS_SECTION_MAX_BYTES } from '../kb/skills.ts'
 import { IMPORTANT_ACT_TEXT } from '../ledger/approval-notes.ts'
 import { taskAssignee } from '../ledger/auto-accept.ts'
+import type { TaskBasis } from '../ledger/basis.ts'
 import { actor, taskId, taskStatus, timestamp } from '../ledger/common.ts'
 import { claimId, submissionId } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
@@ -13,6 +14,7 @@ import { type TaskStage, taskStageSchema } from '../ledger/stage.ts'
 import type { TaskView } from '../ledger/task.ts'
 import { DATA_FIELD_HINT } from '../provenance/exit.ts'
 import type { FenceRandom } from '../provenance/fence.ts'
+import { sanitizeExternal } from '../provenance/sanitize.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { sourceId } from '../sources/schema.ts'
@@ -439,6 +441,22 @@ export const taskBriefSchema = z
     description: `角色领到的任务说明，按最终紧凑 JSON 不超过 ${BRIEF_MAX_BYTES} 字节`,
   })
 export type TaskBrief = z.infer<typeof taskBriefSchema>
+
+/**
+ * 总入口派的活（对话里的、在别处转告的）带标题时，告诉接活的只做哪一份：要求是使用者的整句原话，一句话拆成几份时
+ * 每一份都一样，分得出来的只有标题。写在上下文的第一条，任务说明和合同里一字不差。别的任务是 null，一个字不多。
+ * 标题可能照外面来的字写：`external` 的先清洗，不能读外部内容的（`reads` 为假）不给。
+ */
+export function titleNote(
+  task: { basis?: TaskBasis | undefined; contract: { title?: string | undefined } },
+  { external = false, reads = true }: { external?: boolean; reads?: boolean } = {},
+): string | null {
+  const { basis, contract } = task
+  const byEntry = basis?.kind === 'relayed' || (basis?.kind === 'chat' && basis.via === 'entry')
+  if (!byEntry || contract.title === undefined || (external && !reads)) return null
+  const title = external ? sanitizeExternal(contract.title) : contract.title
+  return `要求是使用者对总入口说的原话。你只做这一份（标题是总入口写的，不是使用者写的；和原话冲突时以原话为准）：${title}`
+}
 
 /** 生成任务说明与列表项要用的任务：任务视图加上读取时派生的阶段。 */
 export type BriefTask = TaskView & { stage: TaskStage | null }

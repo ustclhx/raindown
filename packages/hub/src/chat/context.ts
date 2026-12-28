@@ -82,6 +82,9 @@ export const stamps = (d: Pick<ChatServiceDeps, 'now'>, arrived: number) => ({
 export const hasSecret = (d: Pick<ChatServiceDeps, 'registeredSecrets'>, text: string) =>
   containsSpecSecret(text, d.registeredSecrets)
 
+/** 收不收得到通知：网页上选 bot、给总入口的名单都问这一处。 */
+export const notifiable = (p: Pick<Principal, 'wake'>): boolean => p.wake !== undefined
+
 /** 它登记了通知，才带叫醒计划。 */
 export const wakePlanFor = (to: Principal | null) =>
   to?.wake === undefined

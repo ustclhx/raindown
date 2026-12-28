@@ -147,6 +147,8 @@ export async function deliveryEnv(
   const made = createEntryService({
     ledger: store,
     home,
+    // 没有角色的夹具也没有凭据登记。
+    credentials: tokenStore ?? { roleCredentials: () => [] },
     registeredSecrets,
     now: clock.peek,
     refuse: opts.hooks?.refuse ?? null,
