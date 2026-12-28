@@ -13,6 +13,7 @@ import {
   entryRule,
   jsonBytes,
   layoutChatPack,
+  redactSecrets,
 } from '@raindown/core'
 import type { EntryService } from '../src/chat/types.ts'
 import { talkBrief } from '../src/delivery/notes.ts'
@@ -461,6 +462,28 @@ describe('别的 bot 写的字先遮蔽再给', () => {
     const own = await s.env.create({ workspace: HERE, assignee: 'dd', goal: `登录 ${raw}` })
     const show = await s.env.roleCall(credsOf('dd')[0], 'GET', `/v1/tasks/${own.id}`)
     expect(show.body.data.goal).toBe(`登录 ${raw}`)
+  })
+
+  test('在别处转告的写到快放不下：按遮蔽后的长度收，建得成的都领得到、读得全', async () => {
+    const s = await start()
+    const got: boolean[] = []
+    for (const n of [40, 100, 140, 180, 200]) {
+      const goal = Array.from({ length: n }, () => raw).join(' ')
+      const r = await s.relay({ goal })
+      got.push(r.body.ok)
+      if (!r.body.ok) {
+        expect(r.body.error.code).toBe('task_too_long')
+        continue
+      }
+      const pack = await s.next('aa')
+      const { id } = r.body.data.task
+      const { goal: shown } = (pack as unknown as { brief: { goal: string } }).brief
+      expect(redactSecrets(goal)).toStartWith(shown)
+      const full = await s.env.roleCall(credsOf('aa')[0], 'GET', `/v1/tasks/${id}?section=contract`)
+      expect(full.body.data.goal).toBe(redactSecrets(goal))
+      expect((await s.env.post(`/v1/tasks/${id}/cancel`, {})).status).toBe(200)
+    }
+    expect([got[0], got.at(-1)]).toEqual([true, false])
   })
 
   test('转给另一个 bot 看的回话：领取和翻看都遮住；使用者说的、它自己说的不动', async () => {

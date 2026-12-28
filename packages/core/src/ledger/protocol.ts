@@ -62,6 +62,7 @@ import { exitEvent } from '../provenance/views.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
 import { kbGetOutput, kbGetRequest, kbSearchOutput, kbSearchRequest } from '../schema/search.ts'
+import { shownSchema } from '../schema/shown.ts'
 import { sourceId, sourceOrigin } from '../sources/schema.ts'
 import { RETURN_UNASSIGNED_REASONS } from './auto-accept.ts'
 import { isChatEventType } from './chat-events.ts'
@@ -1057,7 +1058,11 @@ const readEventUnion = z
     ],
   )
   .meta({ title: 'Raindown ledger event (read)', description: '读出的账本事件；按 type 区分载荷' })
-export const taskEventOut = readEventUnion as unknown as z.ZodType<TaskEventOut, TaskEventOut>
+/** 读的时候先遮蔽再给，会比写入时长：不套写入的长度上限。 */
+export const taskEventOut = shownSchema(readEventUnion) as unknown as z.ZodType<
+  TaskEventOut,
+  TaskEventOut
+>
 
 /**
  * 事件 → 读出形态：只有使用者本人读到结果单的提交键与摘要、提问与报失败的重发号，其余身份去掉

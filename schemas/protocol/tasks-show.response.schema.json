@@ -2413,7 +2413,6 @@
                                   "goal": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 4000,
                                     "description": "任务目标"
                                   },
                                   "workspace": {
@@ -2437,8 +2436,7 @@
                                     "type": "array",
                                     "items": {
                                       "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 512
+                                      "minLength": 1
                                     }
                                   },
                                   "parent": {
@@ -2449,8 +2447,7 @@
                                   "idempotency_key": {
                                     "description": "幂等键：落账时按建任务的人和入口带 role: 开头的前缀",
                                     "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 244
+                                    "minLength": 1
                                   },
                                   "owner_sign_off": {
                                     "description": "要不要使用者亲自看过才算完成：true 要；false 或不写，交齐且检查都通过就自动完成。建任务时定下，之后不能改",
@@ -2502,8 +2499,7 @@
                                   "title": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "description": "标题：一句话拆给几个 bot 时，靠它分得出谁做哪一部分",
-                                    "maxLength": 30
+                                    "description": "标题：一句话拆给几个 bot 时，靠它分得出谁做哪一部分"
                                   }
                                 },
                                 "required": [
@@ -2651,14 +2647,12 @@
                                       "title": {
                                         "type": "string",
                                         "minLength": 1,
-                                        "maxLength": 60,
                                         "description": "约定标题，1–60 字"
                                       },
                                       "description": {
                                         "default": "",
                                         "description": "约定说明，不超过 500 字；缺省为空",
-                                        "type": "string",
-                                        "maxLength": 500
+                                        "type": "string"
                                       },
                                       "fields": {
                                         "maxItems": 20,
@@ -2676,14 +2670,12 @@
                                                 "label": {
                                                   "type": "string",
                                                   "minLength": 1,
-                                                  "maxLength": 60,
                                                   "description": "表单上显示的字段名，1–60 字"
                                                 },
                                                 "help": {
                                                   "default": "",
                                                   "description": "填写提示，不超过 200 字；缺省为空",
-                                                  "type": "string",
-                                                  "maxLength": 200
+                                                  "type": "string"
                                                 },
                                                 "type": {
                                                   "type": "string",
@@ -2717,14 +2709,12 @@
                                                 "label": {
                                                   "type": "string",
                                                   "minLength": 1,
-                                                  "maxLength": 60,
                                                   "description": "表单上显示的字段名，1–60 字"
                                                 },
                                                 "help": {
                                                   "default": "",
                                                   "description": "填写提示，不超过 200 字；缺省为空",
-                                                  "type": "string",
-                                                  "maxLength": 200
+                                                  "type": "string"
                                                 },
                                                 "type": {
                                                   "type": "string",
@@ -2736,8 +2726,7 @@
                                                   "type": "array",
                                                   "items": {
                                                     "type": "string",
-                                                    "minLength": 1,
-                                                    "maxLength": 100
+                                                    "minLength": 1
                                                   },
                                                   "description": "可选的值，2–20 个，不重复，每个 1–100 字"
                                                 }
@@ -2762,14 +2751,12 @@
                                                 "label": {
                                                   "type": "string",
                                                   "minLength": 1,
-                                                  "maxLength": 60,
                                                   "description": "表单上显示的字段名，1–60 字"
                                                 },
                                                 "help": {
                                                   "default": "",
                                                   "description": "填写提示，不超过 200 字；缺省为空",
-                                                  "type": "string",
-                                                  "maxLength": 200
+                                                  "type": "string"
                                                 },
                                                 "type": {
                                                   "type": "string",
@@ -2809,14 +2796,12 @@
                                                 "label": {
                                                   "type": "string",
                                                   "minLength": 1,
-                                                  "maxLength": 60,
                                                   "description": "表单上显示的字段名，1–60 字"
                                                 },
                                                 "help": {
                                                   "default": "",
                                                   "description": "填写提示，不超过 200 字；缺省为空",
-                                                  "type": "string",
-                                                  "maxLength": 200
+                                                  "type": "string"
                                                 },
                                                 "type": {
                                                   "type": "string",
@@ -2850,14 +2835,12 @@
                                                 "label": {
                                                   "type": "string",
                                                   "minLength": 1,
-                                                  "maxLength": 60,
                                                   "description": "表单上显示的字段名，1–60 字"
                                                 },
                                                 "help": {
                                                   "default": "",
                                                   "description": "填写提示，不超过 200 字；缺省为空",
-                                                  "type": "string",
-                                                  "maxLength": 200
+                                                  "type": "string"
                                                 },
                                                 "type": {
                                                   "type": "string",
@@ -3139,8 +3122,7 @@
                                             "why": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "description": "为什么缺这一份",
-                                              "maxLength": 200
+                                              "description": "为什么缺这一份"
                                             }
                                           },
                                           "required": [
@@ -3195,8 +3177,7 @@
                                   },
                                   "group": {
                                     "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 300
+                                    "minLength": 1
                                   },
                                   "cond": {
                                     "type": "string",
@@ -4172,7 +4153,6 @@
                               "summary": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 2000,
                                 "description": "结论"
                               },
                               "fields": {
@@ -4336,7 +4316,6 @@
                                     "type": "array",
                                     "items": {
                                       "type": "string",
-                                      "maxLength": 512,
                                       "description": "知识条目的标识"
                                     }
                                   },
@@ -4356,13 +4335,11 @@
                                             },
                                             "id": {
                                               "type": "string",
-                                              "maxLength": 512,
                                               "description": "知识条目的标识"
                                             },
                                             "note": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 300,
                                               "description": "哪里有问题"
                                             }
                                           },
@@ -4382,13 +4359,11 @@
                                             },
                                             "id": {
                                               "type": "string",
-                                              "maxLength": 512,
                                               "description": "知识条目的标识"
                                             },
                                             "note": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 300,
                                               "description": "哪里有问题"
                                             }
                                           },
@@ -4409,7 +4384,6 @@
                                             "note": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 300,
                                               "description": "哪里有问题"
                                             }
                                           },
@@ -4464,14 +4438,12 @@
                                         "target": {
                                           "type": "string",
                                           "minLength": 1,
-                                          "description": "对象",
-                                          "maxLength": 100
+                                          "description": "对象"
                                         },
                                         "detail": {
                                           "type": "string",
                                           "minLength": 1,
-                                          "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
-                                          "maxLength": 500
+                                          "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里"
                                         }
                                       },
                                       "required": [
@@ -4496,14 +4468,12 @@
                                   "registered": {
                                     "description": "交的那一刻角色文件里登记的",
                                     "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 60
+                                    "minLength": 1
                                   },
                                   "reported": {
                                     "description": "bot 自报的，中枢核实不了",
                                     "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 60
+                                    "minLength": 1
                                   }
                                 },
                                 "additionalProperties": false,
@@ -4932,8 +4902,7 @@
                               "note": {
                                 "description": "签收备注",
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 2000
+                                "minLength": 1
                               },
                               "evidence_ack": {
                                 "type": "object",
@@ -4964,31 +4933,26 @@
                                   "bot": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 200,
                                     "description": "bot 标识"
                                   },
                                   "platform": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 200,
                                     "description": "平台的名字"
                                   },
                                   "item": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 200,
                                     "description": "平台上的事项编号"
                                   },
                                   "ask": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 200,
                                     "description": "提问那条记录的编号"
                                   },
                                   "answer": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 200,
                                     "description": "答复那条记录的编号"
                                   },
                                   "asked_at": {
@@ -5081,7 +5045,6 @@
                               "reason": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 2000,
                                 "description": "退回原因"
                               },
                               "platform_answer": {
@@ -5090,31 +5053,26 @@
                                   "bot": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 200,
                                     "description": "bot 标识"
                                   },
                                   "platform": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 200,
                                     "description": "平台的名字"
                                   },
                                   "item": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 200,
                                     "description": "平台上的事项编号"
                                   },
                                   "ask": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 200,
                                     "description": "提问那条记录的编号"
                                   },
                                   "answer": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 200,
                                     "description": "答复那条记录的编号"
                                   },
                                   "asked_at": {
@@ -5399,7 +5357,6 @@
                               },
                               "note": {
                                 "description": "换手留言",
-                                "maxLength": 2000,
                                 "type": "string",
                                 "minLength": 1
                               },
@@ -5951,8 +5908,7 @@
                                 "properties": {
                                   "text": {
                                     "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 8192
+                                    "minLength": 1
                                   },
                                   "options": {
                                     "minItems": 2,
@@ -5963,13 +5919,11 @@
                                       "properties": {
                                         "label": {
                                           "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 100
+                                          "minLength": 1
                                         },
                                         "description": {
                                           "type": "string",
-                                          "minLength": 1,
-                                          "maxLength": 8192
+                                          "minLength": 1
                                         }
                                       },
                                       "required": [
@@ -5981,8 +5935,7 @@
                                   },
                                   "recommended": {
                                     "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 100
+                                    "minLength": 1
                                   }
                                 },
                                 "required": [
@@ -5994,13 +5947,11 @@
                               },
                               "missing": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 8192
+                                "minLength": 1
                               },
                               "tried": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 8192
+                                "minLength": 1
                               },
                               "arrived_at": {
                                 "description": "请求到达的时刻，判到没到期用；没写就是事件自己的时间",
@@ -6032,14 +5983,12 @@
                                   "target": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "description": "对象",
-                                    "maxLength": 100
+                                    "description": "对象"
                                   },
                                   "detail": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
-                                    "maxLength": 500
+                                    "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里"
                                   }
                                 },
                                 "required": [
@@ -6190,8 +6139,7 @@
                                   "note": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "description": "附的话",
-                                    "maxLength": 2000
+                                    "description": "附的话"
                                   }
                                 },
                                 "required": [
@@ -6284,8 +6232,7 @@
                               "text": {
                                 "type": "string",
                                 "minLength": 1,
-                                "description": "补的话",
-                                "maxLength": 2000
+                                "description": "补的话"
                               },
                               "basis": {
                                 "description": "总入口补进来的：依据哪个对话里的哪几句；使用者在卡片上写的没有",
@@ -6467,7 +6414,6 @@
                               "text": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 16384,
                                 "description": "回复文字"
                               }
                             },
@@ -6544,8 +6490,7 @@
                               },
                               "retry_reason": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 8192
+                                "minLength": 1
                               },
                               "note": {
                                 "type": "string"
@@ -6581,8 +6526,7 @@
                               "return_reason": {
                                 "description": "reason 为 owner_return 时：退回原因",
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 2000
+                                "minLength": 1
                               },
                               "assignee": {
                                 "description": "重新指给的角色。owner_return 时只能是交这一版的角色，空表示不指给任何人；flow_rework、flow_backup 时必填",
@@ -6662,8 +6606,7 @@
                                     "why": {
                                       "type": "string",
                                       "minLength": 1,
-                                      "description": "为什么缺这一份",
-                                      "maxLength": 200
+                                      "description": "为什么缺这一份"
                                     }
                                   },
                                   "required": [
@@ -7155,24 +7098,20 @@
                               "source_ref": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 256,
                                 "description": "关联对象：任务 id、提案 id 或源事件 seq"
                               },
                               "reason": {
                                 "description": "来源内的原因，例如卡住原因 question",
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 64
+                                "minLength": 1
                               },
                               "title": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 200
+                                "minLength": 1
                               },
                               "body": {
                                 "default": "",
-                                "type": "string",
-                                "maxLength": 4000
+                                "type": "string"
                               },
                               "actions": {
                                 "default": [],
@@ -7193,8 +7132,7 @@
                                 "type": "array",
                                 "items": {
                                   "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 100
+                                  "minLength": 1
                                 }
                               },
                               "source_seq": {
@@ -7313,12 +7251,10 @@
                               },
                               "title": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 200
+                                "minLength": 1
                               },
                               "body": {
-                                "type": "string",
-                                "maxLength": 4000
+                                "type": "string"
                               },
                               "actions": {
                                 "type": "array",
@@ -7426,8 +7362,7 @@
                                 "description": "条目关闭原因"
                               },
                               "note": {
-                                "type": "string",
-                                "maxLength": 1000
+                                "type": "string"
                               },
                               "cause_seq": {
                                 "description": "导致关闭的账本事件 seq（例如 task.unblocked），反应器据此续跑",
@@ -7512,7 +7447,6 @@
                               "ref": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 256,
                                 "description": "渠道内的消息引用，由渠道生成"
                               },
                               "op": {
@@ -7545,8 +7479,7 @@
                               "reason": {
                                 "description": "op=failed 时放弃推送的原因",
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 500
+                                "minLength": 1
                               }
                             },
                             "required": [
@@ -8783,7 +8716,6 @@
                                   "why": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 2000,
                                     "description": "理由"
                                   },
                                   "touches": {
@@ -8806,8 +8738,7 @@
                                   "target": {
                                     "description": "涉及哪里（文字）",
                                     "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 200
+                                    "minLength": 1
                                   },
                                   "from_task": {
                                     "description": "出自哪张任务；同项目、不是试单、提议者当时看得见",
@@ -8862,7 +8793,6 @@
                                       "goal": {
                                         "type": "string",
                                         "minLength": 1,
-                                        "maxLength": 4000,
                                         "description": "要做成什么"
                                       },
                                       "deliverable": {
@@ -8921,7 +8851,6 @@
                                   "why": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 2000,
                                     "description": "理由"
                                   },
                                   "touches": {
@@ -8944,8 +8873,7 @@
                                   "target": {
                                     "description": "涉及哪里（文字）",
                                     "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 200
+                                    "minLength": 1
                                   },
                                   "from_task": {
                                     "description": "出自哪张任务；同项目、不是试单、提议者当时看得见",
@@ -9008,7 +8936,6 @@
                                       },
                                       "path": {
                                         "type": "string",
-                                        "maxLength": 200,
                                         "description": "条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>"
                                       },
                                       "base": {
@@ -9195,7 +9122,6 @@
                                       },
                                       "path": {
                                         "type": "string",
-                                        "maxLength": 200,
                                         "description": "条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>"
                                       },
                                       "commit": {
@@ -9285,8 +9211,7 @@
                               },
                               "reason": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 2000
+                                "minLength": 1
                               }
                             },
                             "required": [
@@ -11724,7 +11649,6 @@
                               "query": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "查询的文字（已脱敏）"
                               },
                               "day": {
@@ -11805,7 +11729,6 @@
                                   },
                                   "path": {
                                     "type": "string",
-                                    "maxLength": 200,
                                     "description": "条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>"
                                   },
                                   "commit": {
@@ -11966,8 +11889,7 @@
                               },
                               "note": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 2000
+                                "minLength": 1
                               }
                             },
                             "required": [
@@ -12060,7 +11982,6 @@
                                   "reason": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 1000,
                                     "description": "为什么没恢复、去哪里改"
                                   }
                                 },
@@ -12129,8 +12050,7 @@
                                   "reason": {
                                     "description": "本人附的原因；可以不写",
                                     "type": "string",
-                                    "minLength": 1,
-                                    "maxLength": 500
+                                    "minLength": 1
                                   }
                                 },
                                 "required": [
@@ -12153,7 +12073,6 @@
                                   "reason": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 500,
                                     "description": "停用的原因"
                                   }
                                 },
@@ -12731,14 +12650,12 @@
                                   "name": {
                                     "type": "string",
                                     "description": "名字，1–40 个字",
-                                    "minLength": 1,
-                                    "maxLength": 40
+                                    "minLength": 1
                                   },
                                   "use_when": {
                                     "type": "string",
                                     "description": "什么时候用，1–200 个字",
-                                    "minLength": 1,
-                                    "maxLength": 200
+                                    "minLength": 1
                                   },
                                   "places": {
                                     "type": "object",
@@ -12836,8 +12753,7 @@
                                         "goal": {
                                           "type": "string",
                                           "description": "做什么，1–300 个字",
-                                          "minLength": 1,
-                                          "maxLength": 300
+                                          "minLength": 1
                                         },
                                         "gives": {
                                           "type": "object",
@@ -12861,8 +12777,7 @@
                                                 "type": "array",
                                                 "items": {
                                                   "type": "string",
-                                                  "minLength": 1,
-                                                  "maxLength": 100
+                                                  "minLength": 1
                                                 }
                                               }
                                             ],
@@ -12926,8 +12841,7 @@
                                           },
                                           "additionalProperties": {
                                             "type": "string",
-                                            "minLength": 1,
-                                            "maxLength": 100
+                                            "minLength": 1
                                           },
                                           "description": "前面某一步交了这个值才做，例如 {review.verdict: ok}",
                                           "minProperties": 1,
@@ -12945,8 +12859,7 @@
                                               },
                                               "additionalProperties": {
                                                 "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 100
+                                                "minLength": 1
                                               },
                                               "description": "自己交了这个值就退回",
                                               "minProperties": 1,
@@ -13028,13 +12941,11 @@
                               "ask": {
                                 "type": "string",
                                 "description": "使用者开跑时写的话，1–1000 个字，每一步的说明里都有",
-                                "minLength": 1,
-                                "maxLength": 1000
+                                "minLength": 1
                               },
                               "key": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "重发号：同一个项目里同号的只开一次"
                               }
                             },
@@ -13157,8 +13068,7 @@
                                   "note": {
                                     "type": "string",
                                     "description": "使用者退回时写的话，1–300 个字",
-                                    "minLength": 1,
-                                    "maxLength": 300
+                                    "minLength": 1
                                   }
                                 },
                                 "required": [
@@ -16267,7 +16177,6 @@
                               "goal": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 4000,
                                 "description": "任务目标"
                               },
                               "workspace": {
@@ -16291,8 +16200,7 @@
                                 "type": "array",
                                 "items": {
                                   "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 512
+                                  "minLength": 1
                                 }
                               },
                               "parent": {
@@ -16303,8 +16211,7 @@
                               "idempotency_key": {
                                 "description": "幂等键：落账时按建任务的人和入口带 role: 开头的前缀",
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 244
+                                "minLength": 1
                               },
                               "owner_sign_off": {
                                 "description": "要不要使用者亲自看过才算完成：true 要；false 或不写，交齐且检查都通过就自动完成。建任务时定下，之后不能改",
@@ -16356,8 +16263,7 @@
                               "title": {
                                 "type": "string",
                                 "minLength": 1,
-                                "description": "标题：一句话拆给几个 bot 时，靠它分得出谁做哪一部分",
-                                "maxLength": 30
+                                "description": "标题：一句话拆给几个 bot 时，靠它分得出谁做哪一部分"
                               }
                             },
                             "required": [
@@ -16505,14 +16411,12 @@
                                   "title": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 60,
                                     "description": "约定标题，1–60 字"
                                   },
                                   "description": {
                                     "default": "",
                                     "description": "约定说明，不超过 500 字；缺省为空",
-                                    "type": "string",
-                                    "maxLength": 500
+                                    "type": "string"
                                   },
                                   "fields": {
                                     "maxItems": 20,
@@ -16530,14 +16434,12 @@
                                             "label": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 60,
                                               "description": "表单上显示的字段名，1–60 字"
                                             },
                                             "help": {
                                               "default": "",
                                               "description": "填写提示，不超过 200 字；缺省为空",
-                                              "type": "string",
-                                              "maxLength": 200
+                                              "type": "string"
                                             },
                                             "type": {
                                               "type": "string",
@@ -16571,14 +16473,12 @@
                                             "label": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 60,
                                               "description": "表单上显示的字段名，1–60 字"
                                             },
                                             "help": {
                                               "default": "",
                                               "description": "填写提示，不超过 200 字；缺省为空",
-                                              "type": "string",
-                                              "maxLength": 200
+                                              "type": "string"
                                             },
                                             "type": {
                                               "type": "string",
@@ -16590,8 +16490,7 @@
                                               "type": "array",
                                               "items": {
                                                 "type": "string",
-                                                "minLength": 1,
-                                                "maxLength": 100
+                                                "minLength": 1
                                               },
                                               "description": "可选的值，2–20 个，不重复，每个 1–100 字"
                                             }
@@ -16616,14 +16515,12 @@
                                             "label": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 60,
                                               "description": "表单上显示的字段名，1–60 字"
                                             },
                                             "help": {
                                               "default": "",
                                               "description": "填写提示，不超过 200 字；缺省为空",
-                                              "type": "string",
-                                              "maxLength": 200
+                                              "type": "string"
                                             },
                                             "type": {
                                               "type": "string",
@@ -16663,14 +16560,12 @@
                                             "label": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 60,
                                               "description": "表单上显示的字段名，1–60 字"
                                             },
                                             "help": {
                                               "default": "",
                                               "description": "填写提示，不超过 200 字；缺省为空",
-                                              "type": "string",
-                                              "maxLength": 200
+                                              "type": "string"
                                             },
                                             "type": {
                                               "type": "string",
@@ -16704,14 +16599,12 @@
                                             "label": {
                                               "type": "string",
                                               "minLength": 1,
-                                              "maxLength": 60,
                                               "description": "表单上显示的字段名，1–60 字"
                                             },
                                             "help": {
                                               "default": "",
                                               "description": "填写提示，不超过 200 字；缺省为空",
-                                              "type": "string",
-                                              "maxLength": 200
+                                              "type": "string"
                                             },
                                             "type": {
                                               "type": "string",
@@ -16993,8 +16886,7 @@
                                         "why": {
                                           "type": "string",
                                           "minLength": 1,
-                                          "description": "为什么缺这一份",
-                                          "maxLength": 200
+                                          "description": "为什么缺这一份"
                                         }
                                       },
                                       "required": [
@@ -17049,8 +16941,7 @@
                               },
                               "group": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 300
+                                "minLength": 1
                               },
                               "cond": {
                                 "type": "string",
@@ -18026,7 +17917,6 @@
                           "summary": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 2000,
                             "description": "结论"
                           },
                           "fields": {
@@ -18190,7 +18080,6 @@
                                 "type": "array",
                                 "items": {
                                   "type": "string",
-                                  "maxLength": 512,
                                   "description": "知识条目的标识"
                                 }
                               },
@@ -18210,13 +18099,11 @@
                                         },
                                         "id": {
                                           "type": "string",
-                                          "maxLength": 512,
                                           "description": "知识条目的标识"
                                         },
                                         "note": {
                                           "type": "string",
                                           "minLength": 1,
-                                          "maxLength": 300,
                                           "description": "哪里有问题"
                                         }
                                       },
@@ -18236,13 +18123,11 @@
                                         },
                                         "id": {
                                           "type": "string",
-                                          "maxLength": 512,
                                           "description": "知识条目的标识"
                                         },
                                         "note": {
                                           "type": "string",
                                           "minLength": 1,
-                                          "maxLength": 300,
                                           "description": "哪里有问题"
                                         }
                                       },
@@ -18263,7 +18148,6 @@
                                         "note": {
                                           "type": "string",
                                           "minLength": 1,
-                                          "maxLength": 300,
                                           "description": "哪里有问题"
                                         }
                                       },
@@ -18318,14 +18202,12 @@
                                     "target": {
                                       "type": "string",
                                       "minLength": 1,
-                                      "description": "对象",
-                                      "maxLength": 100
+                                      "description": "对象"
                                     },
                                     "detail": {
                                       "type": "string",
                                       "minLength": 1,
-                                      "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
-                                      "maxLength": 500
+                                      "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里"
                                     }
                                   },
                                   "required": [
@@ -18350,14 +18232,12 @@
                               "registered": {
                                 "description": "交的那一刻角色文件里登记的",
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 60
+                                "minLength": 1
                               },
                               "reported": {
                                 "description": "bot 自报的，中枢核实不了",
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 60
+                                "minLength": 1
                               }
                             },
                             "additionalProperties": false,
@@ -18786,8 +18666,7 @@
                           "note": {
                             "description": "签收备注",
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 2000
+                            "minLength": 1
                           },
                           "evidence_ack": {
                             "type": "object",
@@ -18818,31 +18697,26 @@
                               "bot": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "bot 标识"
                               },
                               "platform": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "平台的名字"
                               },
                               "item": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "平台上的事项编号"
                               },
                               "ask": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "提问那条记录的编号"
                               },
                               "answer": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "答复那条记录的编号"
                               },
                               "asked_at": {
@@ -18935,7 +18809,6 @@
                           "reason": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 2000,
                             "description": "退回原因"
                           },
                           "platform_answer": {
@@ -18944,31 +18817,26 @@
                               "bot": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "bot 标识"
                               },
                               "platform": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "平台的名字"
                               },
                               "item": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "平台上的事项编号"
                               },
                               "ask": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "提问那条记录的编号"
                               },
                               "answer": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 200,
                                 "description": "答复那条记录的编号"
                               },
                               "asked_at": {
@@ -19253,7 +19121,6 @@
                           },
                           "note": {
                             "description": "换手留言",
-                            "maxLength": 2000,
                             "type": "string",
                             "minLength": 1
                           },
@@ -19805,8 +19672,7 @@
                             "properties": {
                               "text": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 8192
+                                "minLength": 1
                               },
                               "options": {
                                 "minItems": 2,
@@ -19817,13 +19683,11 @@
                                   "properties": {
                                     "label": {
                                       "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 100
+                                      "minLength": 1
                                     },
                                     "description": {
                                       "type": "string",
-                                      "minLength": 1,
-                                      "maxLength": 8192
+                                      "minLength": 1
                                     }
                                   },
                                   "required": [
@@ -19835,8 +19699,7 @@
                               },
                               "recommended": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 100
+                                "minLength": 1
                               }
                             },
                             "required": [
@@ -19848,13 +19711,11 @@
                           },
                           "missing": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 8192
+                            "minLength": 1
                           },
                           "tried": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 8192
+                            "minLength": 1
                           },
                           "arrived_at": {
                             "description": "请求到达的时刻，判到没到期用；没写就是事件自己的时间",
@@ -19886,14 +19747,12 @@
                               "target": {
                                 "type": "string",
                                 "minLength": 1,
-                                "description": "对象",
-                                "maxLength": 100
+                                "description": "对象"
                               },
                               "detail": {
                                 "type": "string",
                                 "minLength": 1,
-                                "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里",
-                                "maxLength": 500
+                                "description": "构建号、金额、收件人这类会变的东西；成品的链接也写在这里"
                               }
                             },
                             "required": [
@@ -20044,8 +19903,7 @@
                               "note": {
                                 "type": "string",
                                 "minLength": 1,
-                                "description": "附的话",
-                                "maxLength": 2000
+                                "description": "附的话"
                               }
                             },
                             "required": [
@@ -20138,8 +19996,7 @@
                           "text": {
                             "type": "string",
                             "minLength": 1,
-                            "description": "补的话",
-                            "maxLength": 2000
+                            "description": "补的话"
                           },
                           "basis": {
                             "description": "总入口补进来的：依据哪个对话里的哪几句；使用者在卡片上写的没有",
@@ -20321,7 +20178,6 @@
                           "text": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 16384,
                             "description": "回复文字"
                           }
                         },
@@ -20398,8 +20254,7 @@
                           },
                           "retry_reason": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 8192
+                            "minLength": 1
                           },
                           "note": {
                             "type": "string"
@@ -20435,8 +20290,7 @@
                           "return_reason": {
                             "description": "reason 为 owner_return 时：退回原因",
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 2000
+                            "minLength": 1
                           },
                           "assignee": {
                             "description": "重新指给的角色。owner_return 时只能是交这一版的角色，空表示不指给任何人；flow_rework、flow_backup 时必填",
@@ -20516,8 +20370,7 @@
                                 "why": {
                                   "type": "string",
                                   "minLength": 1,
-                                  "description": "为什么缺这一份",
-                                  "maxLength": 200
+                                  "description": "为什么缺这一份"
                                 }
                               },
                               "required": [
@@ -21009,24 +20862,20 @@
                           "source_ref": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 256,
                             "description": "关联对象：任务 id、提案 id 或源事件 seq"
                           },
                           "reason": {
                             "description": "来源内的原因，例如卡住原因 question",
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 64
+                            "minLength": 1
                           },
                           "title": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200
+                            "minLength": 1
                           },
                           "body": {
                             "default": "",
-                            "type": "string",
-                            "maxLength": 4000
+                            "type": "string"
                           },
                           "actions": {
                             "default": [],
@@ -21047,8 +20896,7 @@
                             "type": "array",
                             "items": {
                               "type": "string",
-                              "minLength": 1,
-                              "maxLength": 100
+                              "minLength": 1
                             }
                           },
                           "source_seq": {
@@ -21167,12 +21015,10 @@
                           },
                           "title": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 200
+                            "minLength": 1
                           },
                           "body": {
-                            "type": "string",
-                            "maxLength": 4000
+                            "type": "string"
                           },
                           "actions": {
                             "type": "array",
@@ -21280,8 +21126,7 @@
                             "description": "条目关闭原因"
                           },
                           "note": {
-                            "type": "string",
-                            "maxLength": 1000
+                            "type": "string"
                           },
                           "cause_seq": {
                             "description": "导致关闭的账本事件 seq（例如 task.unblocked），反应器据此续跑",
@@ -21366,7 +21211,6 @@
                           "ref": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 256,
                             "description": "渠道内的消息引用，由渠道生成"
                           },
                           "op": {
@@ -21399,8 +21243,7 @@
                           "reason": {
                             "description": "op=failed 时放弃推送的原因",
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 500
+                            "minLength": 1
                           }
                         },
                         "required": [
@@ -22637,7 +22480,6 @@
                               "why": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 2000,
                                 "description": "理由"
                               },
                               "touches": {
@@ -22660,8 +22502,7 @@
                               "target": {
                                 "description": "涉及哪里（文字）",
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 200
+                                "minLength": 1
                               },
                               "from_task": {
                                 "description": "出自哪张任务；同项目、不是试单、提议者当时看得见",
@@ -22716,7 +22557,6 @@
                                   "goal": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 4000,
                                     "description": "要做成什么"
                                   },
                                   "deliverable": {
@@ -22775,7 +22615,6 @@
                               "why": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 2000,
                                 "description": "理由"
                               },
                               "touches": {
@@ -22798,8 +22637,7 @@
                               "target": {
                                 "description": "涉及哪里（文字）",
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 200
+                                "minLength": 1
                               },
                               "from_task": {
                                 "description": "出自哪张任务；同项目、不是试单、提议者当时看得见",
@@ -22862,7 +22700,6 @@
                                   },
                                   "path": {
                                     "type": "string",
-                                    "maxLength": 200,
                                     "description": "条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>"
                                   },
                                   "base": {
@@ -23049,7 +22886,6 @@
                                   },
                                   "path": {
                                     "type": "string",
-                                    "maxLength": 200,
                                     "description": "条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>"
                                   },
                                   "commit": {
@@ -23139,8 +22975,7 @@
                           },
                           "reason": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 2000
+                            "minLength": 1
                           }
                         },
                         "required": [
@@ -25578,7 +25413,6 @@
                           "query": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 200,
                             "description": "查询的文字（已脱敏）"
                           },
                           "day": {
@@ -25659,7 +25493,6 @@
                               },
                               "path": {
                                 "type": "string",
-                                "maxLength": 200,
                                 "description": "条目标识：norms/<名>、internal/<名>、skills/<名>（SKILL.md）或 skills/<名>/<文件>"
                               },
                               "commit": {
@@ -25820,8 +25653,7 @@
                           },
                           "note": {
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 2000
+                            "minLength": 1
                           }
                         },
                         "required": [
@@ -25914,7 +25746,6 @@
                               "reason": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 1000,
                                 "description": "为什么没恢复、去哪里改"
                               }
                             },
@@ -25983,8 +25814,7 @@
                               "reason": {
                                 "description": "本人附的原因；可以不写",
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": 500
+                                "minLength": 1
                               }
                             },
                             "required": [
@@ -26007,7 +25837,6 @@
                               "reason": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 500,
                                 "description": "停用的原因"
                               }
                             },
@@ -26585,14 +26414,12 @@
                               "name": {
                                 "type": "string",
                                 "description": "名字，1–40 个字",
-                                "minLength": 1,
-                                "maxLength": 40
+                                "minLength": 1
                               },
                               "use_when": {
                                 "type": "string",
                                 "description": "什么时候用，1–200 个字",
-                                "minLength": 1,
-                                "maxLength": 200
+                                "minLength": 1
                               },
                               "places": {
                                 "type": "object",
@@ -26690,8 +26517,7 @@
                                     "goal": {
                                       "type": "string",
                                       "description": "做什么，1–300 个字",
-                                      "minLength": 1,
-                                      "maxLength": 300
+                                      "minLength": 1
                                     },
                                     "gives": {
                                       "type": "object",
@@ -26715,8 +26541,7 @@
                                             "type": "array",
                                             "items": {
                                               "type": "string",
-                                              "minLength": 1,
-                                              "maxLength": 100
+                                              "minLength": 1
                                             }
                                           }
                                         ],
@@ -26780,8 +26605,7 @@
                                       },
                                       "additionalProperties": {
                                         "type": "string",
-                                        "minLength": 1,
-                                        "maxLength": 100
+                                        "minLength": 1
                                       },
                                       "description": "前面某一步交了这个值才做，例如 {review.verdict: ok}",
                                       "minProperties": 1,
@@ -26799,8 +26623,7 @@
                                           },
                                           "additionalProperties": {
                                             "type": "string",
-                                            "minLength": 1,
-                                            "maxLength": 100
+                                            "minLength": 1
                                           },
                                           "description": "自己交了这个值就退回",
                                           "minProperties": 1,
@@ -26882,13 +26705,11 @@
                           "ask": {
                             "type": "string",
                             "description": "使用者开跑时写的话，1–1000 个字，每一步的说明里都有",
-                            "minLength": 1,
-                            "maxLength": 1000
+                            "minLength": 1
                           },
                           "key": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 200,
                             "description": "重发号：同一个项目里同号的只开一次"
                           }
                         },
@@ -27011,8 +26832,7 @@
                               "note": {
                                 "type": "string",
                                 "description": "使用者退回时写的话，1–300 个字",
-                                "minLength": 1,
-                                "maxLength": 300
+                                "minLength": 1
                               }
                             },
                             "required": [
