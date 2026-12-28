@@ -95,7 +95,7 @@ export function withReview(def: FlowDefinition): FlowDefinition {
   const step: FlowWorkStep = {
     id,
     by,
-    goal: '逐条写必须改和可以不改的',
+    goal: '复核这一稿，有必须改的就退回，逐条写清要改什么',
     after: [last.id],
     not_by: [last.id],
     other_model: [last.id],

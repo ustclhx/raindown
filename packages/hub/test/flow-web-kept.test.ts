@@ -8,7 +8,7 @@ import type { FlowView } from '../src/flows/types.ts'
 import { DO } from '../src/ui/flow-form.ts'
 import { createFlowFake, FLOW_FAKE } from './flow-fake.ts'
 import { type Filled, shown } from './flow-form-dom.ts'
-import { flowDeps, flowProjects, plainFlow, TWO_TURNS } from './flow-pages.ts'
+import { flowDeps, flowProjects, plainFlow } from './flow-pages.ts'
 import { type UiEnv, uiEnv } from './ui-fixtures.ts'
 import { visibleText } from './web-wording.ts'
 
@@ -509,7 +509,7 @@ test('刚加、还没存的复核直接能去掉；去掉以后还能再加回�
 
 test('同时有两稿等他看：都列出来，写还有几份，各自能点', async () => {
   const e = await setup()
-  const id = TWO_TURNS
+  const id = FLOW_FAKE.states.two_turns
   const { html } = await e.u.get(`/ui/runs/${id}`)
   expect(visibleText(html)).toContain('还有一份等你看')
   expect(visibleText(html)).toContain('第二份稿子')

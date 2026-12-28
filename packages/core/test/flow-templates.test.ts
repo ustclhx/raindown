@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { checkFlow, type FlowDefinition, flowTemplates, parseFlow } from '../src/index.ts'
+import {
+  checkFlow,
+  type FlowDefinition,
+  flowTemplates,
+  giveName,
+  isOwnerStep,
+  parseFlow,
+} from '../src/index.ts'
 import { finishTogether, role, World, WS } from './flow-sim.ts'
 
 /** 随代码带的两个模板（add-flows D13，任务 2.5）：填好人就能过核对，也走得完。 */
@@ -48,6 +55,24 @@ describe('每个模板', () => {
         expect(label).toMatch(/[一-鿿]/)
         expect(PEOPLE[id]?.[key]).toHaveLength(need)
       }
+    })
+
+    test(`${id}：给人看的字里没有字段名、可选值、步骤和位置的标识`, () => {
+      const { name, use_when, note, places, definition } = get()
+      const work = definition.steps.flatMap((s) => (isOwnerStep(s) ? [] : [s]))
+      const inner = new Set([
+        ...Object.keys(definition.places),
+        ...definition.steps.map((s) => s.id),
+        ...work.flatMap((s) => Object.keys(s.gives).map(giveName)),
+        ...work.flatMap((s) => Object.values(s.gives).flat()),
+      ])
+      const leaked = (text: string) =>
+        (text.match(/[a-z][a-z0-9_-]*/gi) ?? []).filter((w) => inner.has(w.toLowerCase()))
+      expect(leaked('有必须改的选 fix 并逐条写进must')).toEqual(['fix', 'must'])
+      const shown = [name, use_when, note, ...Object.values(places).map((p) => p.label)]
+      // 写成使用者看得懂的话。怎么填、怎么选由约定自动写给 bot（`stepDeliverable`），这里不用写。
+      for (const text of [...shown, ...work.map((s) => s.goal)])
+        expect([text, leaked(text)]).toEqual([text, []])
     })
 
     test(`${id}：说明写清 Raindown 拦不住什么`, () => {

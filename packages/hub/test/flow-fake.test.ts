@@ -44,7 +44,8 @@ flowServiceContract('假实现', async () => {
 
 test('页面那一块要的状态一样不缺，运行编号各不相同', () => {
   expect(Object.keys(FLOW_FAKE.runs)).toEqual([...CONTRACT_RUNS])
-  expect(new Set(Object.values(FLOW_FAKE.runs)).size).toBe(CONTRACT_RUNS.length)
+  const ids = [...Object.values(FLOW_FAKE.runs), ...Object.values(FLOW_FAKE.states)]
+  expect(new Set(ids).size).toBe(ids.length)
 })
 
 test('当场填模型：没填时写在那个人旁边，填了一样的写谁和谁相同，填好就没有问题', async () => {
