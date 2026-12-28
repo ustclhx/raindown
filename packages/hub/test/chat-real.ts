@@ -76,7 +76,6 @@ export function entryStub(): EntryService {
   const later = () => fail('failure', 'internal_error', '第 4 块接上真的总入口以后才有')
   return {
     usable,
-    saving: () => false,
     setting: async (workspace) => settings.get(workspace) ?? null,
     leftover: async () => null,
     version: async (workspace) => JSON.stringify(settings.get(workspace) ?? null),
@@ -85,7 +84,7 @@ export function entryStub(): EntryService {
         return fail('failure', 'chat_changed', '总入口的设置刚才变了')
       if (i.role === null) {
         settings.delete(workspace)
-        return ok(null)
+        return ok({ setting: null, note: null })
       }
       const s: EntrySetting = {
         role: i.role,
@@ -97,7 +96,7 @@ export function entryStub(): EntryService {
         today: { chat: 0, relayed: 0 },
       }
       settings.set(workspace, s)
-      return ok(s)
+      return ok({ setting: s, note: null })
     },
     pack: async (turn, base) => (): Result<EntryPack> => {
       const names = settings.get(turn.workspace)?.can_send_to

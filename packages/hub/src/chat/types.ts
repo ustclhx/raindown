@@ -283,6 +283,12 @@ export interface EntrySetting {
   today: { chat: number; relayed: number }
 }
 
+export interface EntrySaved {
+  /** 保存后的；取消了是 null。 */
+  setting: EntrySetting | null
+  note: string | null
+}
+
 export interface EntryInput {
   /** null 是取消总入口，其余几项不看。 */
   role: string | null
@@ -303,11 +309,6 @@ export interface EntryService {
    * 总入口的一轮、默认发给谁，都要和写入在同一段里判。
    */
   usable(workspace: string): { role: string; deliverable: string } | null
-  /**
-   * 这个项目的设置正在保存、还没落定：名单、派活、口头建单、起任务用的约定都先不认，请对方重试（`hub_busy`）。
-   * 给了 `role`，只问这次保存牵不牵涉它。
-   */
-  saving(workspace: string, role?: string): boolean
   /** 没设返回 null；不合格的照样返回，`problem` 写原因。 */
   setting(workspace: string): Promise<EntrySetting | null>
   /**
@@ -320,10 +321,10 @@ export interface EntryService {
    */
   version(workspace: string): Promise<string>
   /**
-   * 保存、暂停、取消都是它；返回保存后的，取消了是 null。`seen` 是页面看到的版本，在写入锁里核对，
+   * 保存、暂停、取消都是它，返回时已经算数。`note` 是要写给使用者看的（没能记进历史）。`seen` 是页面看到的版本，在写入锁里核对，
    * 对不上是 `chat_changed`，什么都没写。
    */
-  save(workspace: string, i: EntryInput, seen: string): Promise<Result<EntrySetting | null>>
+  save(workspace: string, i: EntryInput, seen: string): Promise<Result<EntrySaved>>
   /**
    * `base` 是没缩过的普通那一包；加上名单和任务，用 `layoutChatPack` 把整包收到 8192 字节以内。
    * 返回的函数在最后一次等待之后才调用，名单和任务都按那一刻的算：给出去的不会是旧名单。

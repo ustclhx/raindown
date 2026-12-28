@@ -29,6 +29,7 @@ import {
   saveWorkspaceEntry,
   TASK_STAGE_LABELS,
   type TaskView,
+  UNRECORDED_CHECK,
   type WorkspaceEntry,
   workspaceEntry,
   workspaceRefsSync,
@@ -61,7 +62,6 @@ export interface EntryDeps {
 /** 派活的那一半要用的。 */
 export interface EntryContext extends EntryDeps {
   usable: EntryService['usable']
-  saving: EntryService['saving']
   /** 此刻能派给谁：在名单里、能进这个项目、不是它自己。 */
   targets(workspace: string, role: string): Principal[]
   /** 它在这个对话里派出去的，从旧到新；换过总入口的，上一任派的不算。`external` 是来历里有外部内容。 */
@@ -79,9 +79,8 @@ export const entryProblem = (code: EntryProblem, name: string): string =>
     deliverable_missing: '选的那份交付约定用不了了，请换一份',
   })[code]
 
-/** 设置正在保存：还没记进历史的不能拿来派活，存不成会退回原来的（D6）。 */
-export const entrySaving = () =>
-  fail('retryable', 'hub_busy', '总入口的设置正在保存，请过几秒原样再来一次')
+/** 存成了，只是没记进历史：设置照样算数（D6）。 */
+export const ENTRY_UNRECORDED = `总入口的设置已经生效，但没能记进配置的历史，下次保存时会一起补记。${UNRECORDED_CHECK}`
 export const NOT_ENTRY =
   '只有这个项目的总入口能建任务。请使用者在项目页把你设为总入口，或用 task_propose 提建议'
 export const ENTRY_PAUSED = '使用者把总入口暂停了，现在不能派活，也不能建任务'
@@ -98,13 +97,6 @@ const cut = (text: string, max: number) => {
 export function createEntryService(d: EntryDeps): EntryService {
   const { ledger, home } = d
   const load = { registry: d.registry ?? CHECKERS, registeredSecrets: d.registeredSecrets }
-
-  /** 正在保存的项目，和这次保存前后的总入口。 */
-  const saves = new Map<string, readonly (string | undefined)[]>()
-  const saving: EntryService['saving'] = (workspace, role) => {
-    const who = saves.get(workspace)
-    return who !== undefined && (role === undefined || who.includes(role))
-  }
 
   const settingIn = (workspace: string) => readWorkspaceEntrySync(home, workspace)?.entry ?? null
   const read = (id: string): PrincipalRead => readPrincipalSync(home, id, workspaceRefsSync(home))
@@ -184,7 +176,7 @@ export function createEntryService(d: EntryDeps): EntryService {
     const s = usableNow(workspace)
     return s && { role: s.role, deliverable: s.deliverable ?? DEFAULT_DELIVERABLE_NAME }
   }
-  const context: EntryContext = { ...d, usable, saving, targets, sentBy, today }
+  const context: EntryContext = { ...d, usable, targets, sentBy, today }
 
   /** 现在是谁在做，和页面同一个判法。 */
   function doing(task: TaskView): string {
@@ -202,7 +194,6 @@ export function createEntryService(d: EntryDeps): EntryService {
 
   return {
     usable,
-    saving,
     setting: async (workspace) => settingOf(workspace),
     leftover: async (workspace) => readWorkspaceEntrySync(home, workspace)?.leftover ?? null,
     version: async (workspace) => readWorkspaceEntrySync(home, workspace)?.version ?? '',
@@ -220,22 +211,21 @@ export function createEntryService(d: EntryDeps): EntryService {
         next = parsed.data
       }
       const s = next
-      // 从换文件之前到记进历史（或退回）为止，都算没落定。
-      const begin = () => {
-        saves.set(workspace, [settingIn(workspace)?.role, s?.role])
-        return ok(null)
-      }
       const saved = await saveWorkspaceEntry(home, workspace, s, seen, () => {
-        if (s === null) return begin()
+        if (s === null) return ok(null)
         const problem = problemOf(workspace, s)
         if (problem !== null) return bad(problem.message)
         if (s.can_send_to?.includes(s.role)) return bad('不能派给它自己')
         const inside = rolesIn(workspace).map((r) => r.id)
         return s.can_send_to?.some((id) => !inside.includes(id))
           ? bad('名单里有不能进这个项目的 bot')
-          : begin()
-      }).finally(() => saves.delete(workspace))
-      return saved.ok ? ok(settingOf(workspace)) : saved
+          : ok(null)
+      })
+      if (!saved.ok) return saved
+      return ok({
+        setting: settingOf(workspace),
+        note: saved.data.recorded ? null : ENTRY_UNRECORDED,
+      })
     },
 
     async pack(turn, base) {
@@ -285,10 +275,9 @@ export function createEntryService(d: EntryDeps): EntryService {
       }
     },
 
-    route: createRoute(context, createTaskMaker({ ...d, entry: { usable, saving } })),
+    route: createRoute(context, createTaskMaker({ ...d, entry: { usable } })),
 
     mayCreate(caller, workspace, assignee) {
-      if (saving(workspace, caller.principal.id)) return entrySaving()
       const s = settingIn(workspace)
       const me = caller.principal.id
       if (s?.role !== me) return refuse('not_entry', NOT_ENTRY)

@@ -291,17 +291,15 @@ export async function createWorkspace(
 const BOM = '\uFEFF'
 const HAND_EDIT = '请先在这个文件里把 entry 改成一行一项的普通写法，再来保存'
 
-const putBack = (abs: string, text: string, still: () => boolean): boolean => {
-  try {
-    return replaceFile(abs, text, still)
-  } catch {
-    return false
-  }
-}
+/** 存成以后的样子；`recorded` 为 false 是设置已经生效，只是没能记进 `config/` 的历史。 */
+export type SavedWorkspaceEntry = WorkspaceEntryRead & { recorded: boolean }
 
 /**
- * 改项目的总入口（add-conversation D6），`next` 为 null 是取消。只动文件里 `entry` 那一段，提交到 `config/`。
+ * 改项目的总入口（add-conversation D6），`next` 为 null 是取消。只动文件里 `entry` 那一段。
  * `seen` 是页面看到的版本，在写入锁里现读核对，对不上返回 `chat_changed`；`check` 紧挨着写入再核一次。
+ *
+ * 和别的配置不一样，文件换上去就算数，记不进历史也不退回：它决定的是此刻谁能派活，使用者点了暂停就要立刻作数。
+ * 没记上的由下一次保存一起记进去。
  */
 export async function saveWorkspaceEntry(
   home: string,
@@ -309,35 +307,54 @@ export async function saveWorkspaceEntry(
   next: WorkspaceEntry | null,
   seen: string,
   check: () => Result<unknown>,
-): Promise<Result<WorkspaceEntryRead>> {
+): Promise<Result<SavedWorkspaceEntry>> {
   const id = ref.replace(/^ws\//, '')
+  const read = () => readWorkspaceEntrySync(home, ref)
   const unusable = () => fail('failure', 'unknown_workspace', unusableWorkspaceText(home, [ref]))
+  const changed = (message: string) => fail('failure', 'chat_changed', message)
   return withWriteLock(home, async () => {
-    const first = readWorkspaceEntrySync(home, ref)
+    const first = read()
     if (first === null) return unusable()
     const path = `${SUBDIR}/${first.name}`
     const abs = join(config(home), path)
+    const repo = (...args: string[]) => git(config(home), [...args, '--', path])
     const root = await git(config(home), ['rev-parse', '--show-prefix'])
-    if (root.code !== 0 || root.stdout.trim() !== '') return checkFailed(id)
-    const staged = await git(config(home), ['diff', '--cached', '--quiet', '--', path])
-    if (staged.code === 1) {
+    const usable = root.code === 0 && root.stdout.trim() === ''
+    // 暂存的和现在的文件一样，是上次记到一半留下的，接着记；不一样的是别人的。
+    if (
+      usable &&
+      (await repo('diff', '--cached', '--quiet')).code === 1 &&
+      (await repo('diff', '--quiet')).code !== 0
+    ) {
       return fail(
         'failure',
         'workspace_file_staged',
         `这个项目文件有已暂存的改动，请先提交或取消暂存后再试（config/${path}）`,
       )
     }
-    if (staged.code !== 0) return checkFailed(id)
-
-    const now = readWorkspaceEntrySync(home, ref)
-    if (now === null) return unusable()
-    if (now.version !== seen) {
-      return fail(
-        'failure',
-        'chat_changed',
-        '总入口的设置刚才变了，这次没有改。下面是最新的，请看过再改',
-      )
+    /** 把现在的文件记进历史；本来就和历史里一样的也算记上了。 */
+    const record = async (): Promise<boolean> => {
+      if (!usable) return false
+      const clean = async () => {
+        const r = await repo('status', '--porcelain')
+        return r.code === 0 && r.stdout.trim() === ''
+      }
+      if (await clean()) return true
+      const committed = await gitCommit(config(home), {
+        paths: [path],
+        author: raindownAuthor('user'),
+        message: `workspace: ${next === null ? '取消' : '修改'}项目 ${id} 的总入口`,
+      })
+      if (committed.ok) return true
+      await unstage(config(home), [path])
+      // 改回了历史里的样子：没有可提交的。
+      return clean()
     }
+
+    const now = read()
+    if (now === null) return unusable()
+    if (now.version !== seen)
+      return changed('总入口的设置刚才变了，这次没有改。下面是最新的，请看过再改')
     const checked = check()
     if (!checked.ok) return checked
     const edited = editWorkspaceEntry(now.text, next)
@@ -348,49 +365,41 @@ export async function saveWorkspaceEntry(
         `没能只改总入口这一项，没有保存。${HAND_EDIT}（config/${path}）`,
       )
     }
-    if (edited === now.text) return ok(now)
-    const failed = () =>
-      fail(
-        'failure',
-        'workspace_write_failed',
-        `没能写入项目文件，没有保存，请再试一次（config/${path}）`,
-      )
-    // 读的时候去掉了文件开头的标记，写回要带上。
-    const raw = readFileSync(abs, 'utf8')
-    const mark = raw.startsWith(BOM) ? BOM : ''
-    if (raw !== mark + now.text) return failed()
-    const unreadable = workspaceTextProblem(now.name, mark + edited)
-    if (unreadable !== null)
-      return fail('failure', 'workspace_write_failed', `${unreadable}，没有保存（config/${path}）`)
-    const unchanged = (text: string) => () => readFileSync(abs, 'utf8') === text
-    try {
-      if (!replaceFile(abs, mark + edited, unchanged(raw))) return failed()
-    } catch {
-      return failed()
-    }
-    // 改回了历史里的样子：没有可提交的。
-    const dirty = await git(config(home), ['status', '--porcelain', '--', path])
-    const committed =
-      dirty.code === 0 && dirty.stdout.trim() === ''
-        ? ok(null)
-        : await gitCommit(config(home), {
-            paths: [path],
-            author: raindownAuthor('user'),
-            message: `workspace: ${next === null ? '取消' : '修改'}项目 ${id} 的总入口`,
-          })
-    if (committed.ok) {
-      const after = readWorkspaceEntrySync(home, ref)
-      return after?.text === edited
-        ? ok(after)
-        : fail('failure', 'chat_changed', '保存之后项目文件又被改了，请看过最新的再改')
-    }
-    const clean = await unstage(config(home), [path])
-    const back = putBack(abs, raw, unchanged(mark + edited))
-    return back && clean
-      ? unrecorded('undone', '总入口的设置没能记进 config 的历史，已撤回，和原来一样')
-      : unrecorded(
-          'partial',
-          `总入口的设置没能记进 config 的历史，也没能完整撤回；请先看一眼 config/${path} 对不对`,
+    if (edited !== now.text) {
+      try {
+        // 读的时候去掉了文件开头的标记，写回要带上。
+        const raw = readFileSync(abs, 'utf8')
+        const mark = raw.startsWith(BOM) ? BOM : ''
+        const unreadable = workspaceTextProblem(now.name, mark + edited)
+        if (unreadable !== null)
+          return fail(
+            'failure',
+            'workspace_write_failed',
+            `${unreadable}，没有保存（config/${path}）`,
+          )
+        // 紧挨着换之前再读一次：换成了链接、换了文件名、改了内容的，都不写。
+        const still = () => {
+          const last = read()
+          return (
+            last?.name === now.name &&
+            last.text === now.text &&
+            readFileSync(abs, 'utf8') === mark + now.text
+          )
+        }
+        if (!replaceFile(abs, mark + edited, still))
+          return changed('项目文件刚才又被改了，这次没有保存，请看过最新的再改')
+      } catch {
+        return fail(
+          'failure',
+          'workspace_write_failed',
+          `没能写入项目文件，没有保存，请再试一次（config/${path}）`,
         )
+      }
+    }
+    const recorded = await record()
+    const after = read()
+    return after?.text === edited
+      ? ok({ ...after, recorded })
+      : changed('已经保存过，可是项目文件刚才又被改了，请看过最新的')
   })
 }

@@ -4,6 +4,7 @@ import {
   type ChatReportData,
   type ChatReportRequest,
   canSeeTask,
+  chatReportProblem,
   chatReportRequest,
   chatReportTexts,
   type EventOf,
@@ -31,10 +32,8 @@ import {
   isEntryNow,
   notWritten,
   refuse,
-  savingNow,
   stamps,
 } from './context.ts'
-import { entrySaving } from './entry.ts'
 import { expireTurns, isTurnDue } from './expiry.ts'
 import {
   type ChatFacts,
@@ -202,8 +201,7 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
       const problem = reportStatusProblem(turn_id, (body as { status?: unknown } | null)?.status)
       if (problem !== null) return bad(problem)
       const parsed = chatReportRequest.safeParse(body)
-      if (!parsed.success)
-        return bad([...new Set(parsed.error.issues.map((x) => x.message))].join('；'))
+      if (!parsed.success) return bad(chatReportProblem(parsed.error.issues, body))
       const said = parsed.data
       const { idempotency_key } = said
       const key =
@@ -229,8 +227,6 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
       if (!late.ok) return late
       if ('done' in late.data) return late.data.done
       const { me, row } = late.data
-      if (row.entry && (said.status === 'start' || said.status === 'route') && savingNow(d, row))
-        return entrySaving()
       // 按总入口领走的那一次，起任务和做决定都要此刻还是总入口（D6）；回话不受影响。
       if (
         row.entry &&

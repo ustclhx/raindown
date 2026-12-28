@@ -65,7 +65,7 @@ export interface NewTaskDeps {
   knowledge?: KnowledgeSnapshots | undefined
   registry?: CheckerRegistry | undefined
   /** 约定从总入口的设置来；没有总入口时用默认的。 */
-  entry?: Pick<EntryService, 'usable' | 'saving'> | undefined
+  entry?: Pick<EntryService, 'usable'> | undefined
 }
 
 const tooLong = (message: string, left: RoomLeft) => fail('failure', 'task_too_long', message, left)
@@ -101,8 +101,7 @@ export function createTaskMaker(d: NewTaskDeps) {
     if (!probe.ok) return probe
     return ok((i) => {
       // 备料以后换了约定（总入口暂停、换人、改了设置），或同名的改了内容：重新来一次，使用者先看到变化再建。
-      if (d.entry?.saving(workspace) === true || deliverableNow(workspace) !== deliverable)
-        return changed()
+      if (deliverableNow(workspace) !== deliverable) return changed()
       const who = i.assignee
       const readonly = i.readonly === true
       const code = checkAssignee(permitRoleOf(who), {

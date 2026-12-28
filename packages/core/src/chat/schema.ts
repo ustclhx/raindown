@@ -8,6 +8,7 @@ import { taskTitle } from '../ledger/task.ts'
 import { DELIVERY_REPORT_STATUSES, DELIVERY_UNSUPPORTED_STATUSES } from '../ledger/worker-report.ts'
 import { codePoints, parseRoleActor, principalId } from '../principals/types.ts'
 import { workspaceRef } from '../schema/common.ts'
+import { issueDetail, problemText } from '../validation-issue.ts'
 
 /**
  * bot 那一头的对话：领取、回话、翻前文的格式（add-conversation D2、D3、D7、D8）。中枢和测试先用；
@@ -261,6 +262,35 @@ export const chatReportRequest = z.discriminatedUnion('status', [
   }),
 ])
 export type ChatReportRequest = z.infer<typeof chatReportRequest>
+
+const ACTION_FIELDS: Readonly<Record<string, string>> = {
+  op: '要做什么（op）',
+  msgs: '依据哪几句（msgs）',
+  text: '要说的话（text）',
+  title: '标题（title）',
+  to: '派给谁（to）',
+  task: '是哪张任务（task）',
+}
+/** 请求体哪里不对，写给 bot 看：某一个决定里的都写明是第几个。 */
+export function chatReportProblem(issues: readonly z.core.$ZodIssue[], body: unknown): string {
+  const text = (issue: z.core.$ZodIssue): string => {
+    const [top, n, key] = issue.path
+    const detail = issueDetail(issue, () => '请删掉', false)
+    if (top !== 'actions' || typeof n !== 'number')
+      return detail === issue.message
+        ? detail
+        : problemText({ path: issue.path.map(String).join('.'), message: detail })
+    const which = `第 ${n + 1} 个决定`
+    if (key === undefined) return `${which}：${detail}`
+    const what = ACTION_FIELDS[String(key)] ?? String(key)
+    const action = (body as { actions: Record<string, unknown>[] }).actions[n]
+    const value = action?.[String(key)]
+    return value === undefined || (typeof value === 'string' && value.trim() === '')
+      ? `${which}请写${what}`
+      : `${which}的${what}：${detail}`
+  }
+  return [...new Set(issues.map(text))].join('；')
+}
 
 /** 这次上报里 bot 写的每一处文字，收之前逐处查密钥：动作里的话和标题也算。 */
 export const chatReportTexts = (body: ChatReportRequest): string[] => [

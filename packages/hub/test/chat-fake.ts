@@ -26,6 +26,7 @@ import {
   type ClaimView,
   canSeeTask,
   chatBeforeMore,
+  chatReportProblem,
   chatReportRequest,
   chatReportTexts,
   chatRoom,
@@ -82,7 +83,7 @@ import {
   wakeResultPhrase,
 } from '@raindown/core'
 import { PINNED_GENERAL } from '../../core/test/helpers.ts'
-import { entryProblem } from '../src/chat/entry.ts'
+import { ENTRY_UNRECORDED, entryProblem } from '../src/chat/entry.ts'
 import type {
   ChatCard,
   ChatMessage,
@@ -957,8 +958,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
 
   const versionOf = (workspace: string) =>
     JSON.stringify([settings.get(workspace), leftovers.get(workspace)])
+  const noteNow = () => (fake.history_broken ? ENTRY_UNRECORDED : null)
   const entry: EntryService = {
-    saving: () => false,
     usable: (workspace) => {
       const s = usableEntry(workspace)
       return s && { role: s.role, deliverable: s.deliverable }
@@ -971,7 +972,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         return no('chat_changed', '总入口的设置刚才变了，这次没有改。下面是最新的，请看过再改')
       if (i.role === null) {
         settings.delete(workspace)
-        return ok(null)
+        return ok({ setting: null, note: noteNow() })
       }
       const s: FakeSetting = {
         role: i.role,
@@ -986,7 +987,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         return bad('名单里有不能进这个项目的 bot')
       settings.set(workspace, s)
       leftovers.delete(workspace)
-      return ok(settingOf(workspace))
+      return ok({ setting: settingOf(workspace), note: noteNow() })
     },
     pack: async (turn, base) => () => {
       const s = usableEntry(turn.workspace)
@@ -1548,7 +1549,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       const problem = reportStatusProblem(turn_id, (body as { status?: unknown } | null)?.status)
       if (problem !== null) return bad(problem)
       const parsed = chatReportRequest.safeParse(body)
-      if (!parsed.success) return bad(parsed.error.issues.map((x) => x.message).join('；'))
+      if (!parsed.success) return bad(chatReportProblem(parsed.error.issues, body))
       const { claim_id, idempotency_key: key = null } = parsed.data
       // 先认这一次领取：编号对、还是领走它的那份凭据。不是就只说作废了，连有没有回过都不说。
       if (
@@ -2008,6 +2009,8 @@ export function createChatFake(o: ChatFakeOptions = {}) {
     owner,
     /** 磁盘上的旧副本一时清不完：这时删对话是 `cleaned: false`。 */
     disk_busy: false,
+    /** 配置的历史记不进去：总入口照样存成，另带一句。 */
+    history_broken: false,
     /** 口头交代来的那张样例（`relayed`），任务页和项目页用。 */
     relayed: null as TaskView | null,
     now: () => now,

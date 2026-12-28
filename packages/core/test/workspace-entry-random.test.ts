@@ -45,6 +45,10 @@ const ENTRIES = [
   'entry: # 总\n  role: "aa" # 谁\n  can_send_to: # 派给\n    - bb # 二\n    # 说明\n    - \'cc\' # 三\n  paused: true # 先停着\n  # 以后再加\n',
   "entry:\n    role: aa\n    can_send_to: [bb, cc]   # 两个\n    deliverable: 'other' # 约定\n",
   'entry: &e\n  role: aa\n  can_send_to:\n  - bb\n  - cc\n',
+  'entry:\n  role: >- # 多行\n    aa\n  paused: true # 停着\n',
+  'entry: # 总\n  # 头\n  role: |- # 谁\n    aa\n  # 中\n  can_send_to:\n    - bb # 二\n    - >-\n      cc\n  # 尾\n',
+  'entry:\n  role: aa # 谁\n  deliverable: >-\n    other\n  can_send_to: # 派给\n    # 前\n    - bb\n    # 后\n    - cc\n',
+  'entry:\n  role: !!str aa # 标签\n  can_send_to: [&x bb, cc] # 锚点\n',
 ]
 /** 只有带那个锚点的开头才用得上。 */
 const ALIASED = [
@@ -138,9 +142,8 @@ function walk(edit: Edit) {
         ;[before, after] = [text.slice(0, at), text.slice(at)]
       }
       if (!out.startsWith(before) || !out.endsWith(after)) throw say('动了别处')
-      // 还在的那几项，注释都留着；换人、暂停、恢复不丢注释。
-      const same = (a: WorkspaceEntry | null) => a?.can_send_to?.toSorted().join()
-      if (now !== null && next !== null && same(now) === same(next)) {
+      // 总入口还在，注释就一个不少。
+      if (now !== null && next !== null) {
         const notes = (t: string) => t.match(/#.*/g) ?? []
         if (notes(out).join('\n') !== notes(text).join('\n')) throw say('丢了注释')
       }

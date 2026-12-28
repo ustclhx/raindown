@@ -725,7 +725,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
   /** 项目页"总入口"一节要的；第 7 块放进 `ProjectModel.entry`。 */
   const entryModel = async (
     ref: string,
-    more: { draft?: EntryDraft; problem?: string } = {},
+    more: { draft?: EntryDraft; problem?: string; note?: string } = {},
   ): Promise<EntryModel> => {
     // 先读版本：读下面几样的时候变了，带回来的就是旧的，保存会被拒。
     const version = await entry.version(ref)
@@ -753,6 +753,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       deliverables: deps.deliverables(),
       draft: more.draft ?? null,
       problem: more.problem ?? null,
+      note: more.note ?? null,
     })
   }
   const projectOf = async (c: Context) => {
@@ -784,9 +785,17 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
   const outdated = async (c: Context, form: FormValues, ref: string, error: RaindownError) => {
     const now = await entryModel(ref)
     if (error.code !== 'chat_changed' && formValue(form, 'version') === now.version) return null
-    const problem = '总入口的设置刚才变了，这次没有改。下面是最新的，请看过再改'
+    // 换上以后才被改的，说法和没写成的不一样，照服务说的写。
+    const problem =
+      error.code === 'chat_changed'
+        ? error.message
+        : '总入口的设置刚才变了，这次没有改。下面是最新的，请看过再改'
     return gate.page(c, <EntryPage model={{ ...now, problem }} />, 409)
   }
+  const saved = async (c: Context, ref: string, note: string | null) =>
+    note === null
+      ? c.redirect(`${projectHref(ref)}#entry`, 303)
+      : gate.page(c, <EntryPage model={await entryModel(ref, { note })} />)
 
   onEntry('/projects/:id/entry', async (c, form, ref) => {
     const role = formValue(form, 'role') ?? ''
@@ -820,7 +829,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
                   },
                   formValue(form, 'version') ?? '',
                 )
-    if (r.ok) return c.redirect(`${projectHref(ref)}#entry`, 303)
+    if (r.ok) return saved(c, ref, r.data.note)
     const old = await outdated(c, form, ref, r.error)
     if (old !== null) return old
     const draft = { role, scope, send_to, deliverable, paused, message: explain(r.error) }
@@ -832,7 +841,7 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       { role: null, can_send_to: null, deliverable: null, paused: false },
       formValue(form, 'version') ?? '',
     )
-    if (r.ok) return c.redirect(`${projectHref(ref)}#entry`, 303)
+    if (r.ok) return saved(c, ref, r.data.note)
     return (
       (await outdated(c, form, ref, r.error)) ??
       message(c, failStatus(r.error), 'projects', '没有取消', r.error.code, explain(r.error))

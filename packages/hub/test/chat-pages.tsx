@@ -727,6 +727,14 @@ export const CHAT_PAGES: ChatPageStop[] = [
     }),
   },
   {
+    name: 'entry-unrecorded',
+    section: '项目',
+    open: (w) => {
+      w.fake.history_broken = true
+      return sent('/ui/projects/demo-app/entry', { role: 'demo-bot', scope: 'all' })(w)
+    },
+  },
+  {
     name: 'entry-rejected',
     section: '项目',
     open: sent('/ui/projects/demo-blog/entry', { role: '' }),

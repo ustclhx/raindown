@@ -7,6 +7,7 @@ import {
   isMap,
   isScalar,
   isSeq,
+  Lexer,
   type Pair,
   parseDocument,
   stringify,
@@ -274,6 +275,13 @@ function valuesOf(text: string): Record<string, unknown> | null {
   }
 }
 
+/** 全文里的注释、锚点、标签和多行文字的开头（`|`、`>-`），按次序。 */
+function marksOf(text: string): string[] {
+  const words = [...new Lexer().lex(text)]
+  // 文字的内容前面都有一个记号，内容本身以 `#` 开头的不算注释。
+  return words.filter((w, i) => /^[#&!|>]/.test(w) && words[i - 1] !== '\u001f')
+}
+
 /**
  * 把 `entry` 改成 `next`（null 是拿掉），返回改好的全文。改完逐项核对过：别的键和次序没变，`entry` 恰好是
  * 要写的、或真的没有了；核不过、或文件的写法认不出来，返回 null。
@@ -284,6 +292,14 @@ export function editWorkspaceEntry(text: string, next: WorkspaceEntry | null): s
   const current = workspaceEntry.safeParse(before.entry)
   if (next !== null && current.success && sameEntry(current.data, next)) return text
   const out = edited(text, before.entry, next)
+  // 总入口还在的，注释和特殊写法一个都不能少；取消、换掉别的东西是整段拿走。
+  if (
+    out !== null &&
+    next !== null &&
+    current.success &&
+    !isDeepStrictEqual(marksOf(out), marksOf(text))
+  )
+    return null
   const after = out === null ? null : valuesOf(out)
   if (out === null || after === null) return null
   const wrote = workspaceEntry.safeParse(after.entry)
@@ -308,7 +324,8 @@ function readText(name: string, text: string): WorkspaceEntryRead | null {
   const digest = createHash('sha256')
     .update(text.slice(from, to))
     .update('\0')
-    .update(JSON.stringify(values?.entry) ?? '')
+    // 不合格的旧值可能引用自己，写不成文字；它的版本只看原文。
+    .update(entry === null ? '' : JSON.stringify(entry))
   return {
     name,
     text,

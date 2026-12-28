@@ -10,7 +10,6 @@ import {
   type ChatPack,
   chatBeforeMore,
   codePoints,
-  fail,
   layoutChatPack,
   layoutChatPage,
   ok,
@@ -29,10 +28,8 @@ import {
   isEntryNow,
   notWritten,
   refuse,
-  savingNow,
   stamps,
 } from './context.ts'
-import { entrySaving } from './entry.ts'
 import { expireTurns } from './expiry.ts'
 import {
   type ChatFacts,
@@ -57,7 +54,6 @@ export function createClaims(
   /** 写下这次领取。调用前已经核过：没有别的在回，这一轮没结束。 */
   function take(t: ChatTurnRow, caller: RoleCaller, at: number): Result<TurnClaim> {
     const { id } = caller.principal
-    if (savingNow(d, t)) return entrySaving()
     const claim_id = generateClaimId()
     const when = stamps(d, at)
     const r = ledger.append(
@@ -177,15 +173,10 @@ export function createClaims(
     }
   }
 
-  /** 已经领到手、名单还给不了：写上编号，它带着再领一次就是。 */
-  const comeBack = (row: ChatTurnRow) =>
-    fail('retryable', 'hub_busy', `总入口的设置正在保存，请过几秒带着编号再领一次：${row.turn_id}`)
-
   const pack: ChatService['pack'] = async (caller, i): Promise<Result<ChatClaimData>> => {
     const before = held(caller, i)
     if (!before.ok) return before
     const { me, row } = before.data
-    if (row.entry && savingNow(d, row)) return comeBack(row)
     const c = chatFacts(ledger, row.chat_id) as ChatFacts
     const t = c.turn.get(row.turn_id) as TurnFacts
     const base = packOf(c, t, me, i.claim_id, i.seen)
@@ -197,7 +188,6 @@ export function createClaims(
     const after = held(caller, i)
     if (!after.ok) return after
     if (!sameReadScope(after.data.me.principal, me.principal)) return inactive()
-    if (row.entry && savingNow(d, row)) return comeBack(row)
     // 名单在这里才算：等的时候收窄了派活范围、移走了人，给出去的都是新的。
     return isEntry() ? made() : ok(layoutChatPack(base))
   }

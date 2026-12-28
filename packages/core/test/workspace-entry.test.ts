@@ -2,11 +2,14 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
+  lstatSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -75,7 +78,9 @@ describe('改原文', () => {
       expect(none.replace(/(\r?\n)+/g, '\n')).toBe((head + tail).replace(/(\r?\n)+/g, '\n'))
       expect('entry' in parse(none)).toBe(false)
 
-      const set = editWorkspaceEntry(text, NEW) as string
+      // 名单里带注释的那一项去不掉（注释要留住），那一种就只加不减。
+      const next = written.includes('# 二') ? { ...NEW, can_send_to: ['bb', 'cc', 'aa'] } : NEW
+      const set = editWorkspaceEntry(text, next) as string
       if (written !== '') {
         expect(set.startsWith(head)).toBe(true)
         expect(set.endsWith(tail.trimStart())).toBe(true)
@@ -86,17 +91,21 @@ describe('改原文', () => {
         deliverable: 'general',
         ...after.entry,
         can_send_to: after.entry.can_send_to.toSorted(),
-      }).toEqual({ ...NEW, ...(after.entry.paused === undefined ? {} : { paused: false }) })
+      }).toEqual({
+        ...next,
+        can_send_to: next.can_send_to?.toSorted(),
+        ...(after.entry.paused === undefined ? {} : { paused: false }),
+      })
       expect({ ...after, entry: 0 }).toEqual({ ...parse(text), entry: 0 })
       expect(set.replaceAll('\r\n', '').includes('\r')).toBe(false)
       if (eol === '\r\n') expect(set.replaceAll('\r\n', '')).not.toContain('\n')
       // 再设一遍一样的，一个字节不动；取消以后和直接取消一样。
-      expect(editWorkspaceEntry(set, NEW)).toBe(set)
+      expect(editWorkspaceEntry(set, next)).toBe(set)
       if (written !== '') expect(editWorkspaceEntry(set, null)).toBe(none)
     }
   })
 
-  test('总入口里写的注释：留下的那几项都还在，只少了去掉的那一行', () => {
+  test('总入口里写的注释：一个不少；要去掉的那一项带着注释就不改', () => {
     const text = withEntry(WRITTEN.总入口 as string)
     const kept = editWorkspaceEntry(text, {
       role: 'dd',
@@ -105,10 +114,13 @@ describe('改原文', () => {
     }) as string
     expect(commentsOf(kept)).toEqual(commentsOf(text))
     expect(kept).toBe(text.replace('role: aa', 'role: dd').replace('paused: true', 'paused: false'))
-    const one = editWorkspaceEntry(text, { role: 'aa', can_send_to: ['cc', 'ee'] }) as string
+    expect(editWorkspaceEntry(text, { role: 'aa', can_send_to: ['cc', 'ee'] })).toBeNull()
+    expect(editWorkspaceEntry(text, { role: 'aa' })).toBeNull()
+    const bare = text.replace('- bb # 二', '- bb')
+    const one = editWorkspaceEntry(bare, { role: 'aa', can_send_to: ['cc', 'ee'] })
     expect(one).toBe(
-      text
-        .replace('    - bb # 二\n', '')
+      bare
+        .replace('    - bb\n', '')
         .replace('- cc # 三\n', '- cc # 三\n    - ee\n')
         .replace('paused: true', 'paused: false'),
     )
@@ -214,6 +226,22 @@ describe('只改变的那个值', () => {
     expect(editWorkspaceEntry(alias, { role: 'aa' })).toBe(alias)
     expect(editWorkspaceEntry(alias, { role: 'bb' })).toBeNull()
   })
+
+  test('多行写法、标签、锚点：换掉就会丢的不改；要变的不是它，照样改', () => {
+    for (const role of ['>- # 谁\n    aa', '|-\n    aa', '>-\n    aa']) {
+      const from = `entry:\n  role: ${role}\n  paused: true # 停着`
+      expect(put(from, { role: 'dd', paused: true })).toBeNull()
+      expect(put(from, { role: 'aa' })).toBe(from.replace('true', 'false'))
+    }
+    // 不带注释的一项，写着锚点、标签也不拿掉。
+    for (const item of ['&x bb', '!!str bb', '>-\n      bb'])
+      expect(
+        put(`entry:\n  role: aa\n  can_send_to:\n    - ${item}\n    - cc`, {
+          role: 'aa',
+          can_send_to: ['cc'],
+        }),
+      ).toBeNull()
+  })
 })
 
 describe('保存', () => {
@@ -242,6 +270,19 @@ describe('保存', () => {
     await s.save(NEW)
     expect(s.read()).toMatchObject({ entry: NEW, leftover: null })
     expect(s.text()).not.toContain('index.ts')
+  })
+
+  test('原来写的别的东西引用自己：当没设，版本只看原文，照样能设、能取消', async () => {
+    const at = (x: string) => `${VALID}entry: &self {other: *self, main: ${x}}\n`
+    const s = await setup(at('a.ts'))
+    expect(s.read()).toMatchObject({ entry: null, leftover: '&self {other: *self, main: a.ts}' })
+    const old = s.read()?.version as string
+    writeFileSync(s.file, at('b.ts'))
+    expect(await s.save(NEW, old)).toMatchObject({ error: { code: 'chat_changed' } })
+    expect(await s.save(NEW)).toMatchObject({ ok: true, data: { entry: NEW } })
+    writeFileSync(s.file, at('a.ts'))
+    expect(await s.save(null)).toMatchObject({ ok: true })
+    expect(s.text()).toBe(VALID)
   })
 
   test('看到的不是最新的：保存、暂停、取消都不写；别处改了不算变', async () => {
@@ -296,7 +337,7 @@ describe('保存', () => {
     }
   })
 
-  test('存成、撤回以后，文件的权限都和原来一样', async () => {
+  test('存成以后，文件的权限和原来一样，记不进历史也一样', async () => {
     const s = await setup()
     const mode = () => statSync(s.file).mode & 0o777
     for (const want of [0o600, 0o640, 0o664]) {
@@ -305,10 +346,9 @@ describe('保存', () => {
       expect(mode()).toBe(want)
     }
     chmodSync(s.file, 0o600)
-    const before = s.text()
     writeFileSync(join(s.config, '.git/hooks/pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
-    expect((await s.save(NEW)).ok).toBe(false)
-    expect([s.text(), mode()]).toEqual([before, 0o600])
+    expect(await s.save(NEW)).toMatchObject({ ok: true, data: { recorded: false } })
+    expect(mode()).toBe(0o600)
   })
 
   test('两份同时保存，看到的一样：只成一个', async () => {
@@ -318,23 +358,90 @@ describe('保存', () => {
     expect(r.filter((x) => x.ok)).toHaveLength(1)
   })
 
-  test('写之前核不过、提交不进去、有暂存的：文件和原来一样', async () => {
+  test('写之前核不过的，文件不动', async () => {
     const s = await setup()
     const no = () => fail('usage', 'invalid_arguments', '不行')
     expect(await s.save(NEW, undefined, no as never)).toMatchObject({
       error: { code: 'invalid_arguments' },
     })
     expect(s.text()).toBe(VALID)
-    const hook = join(s.config, '.git/hooks/pre-commit')
-    writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
-    expect(await s.save(NEW)).toMatchObject({
-      error: { code: 'config_commit_failed', details: { outcome: 'undone' } },
-    })
-    expect(s.text()).toBe(VALID)
-    expect(s.git('status', '--porcelain')).toBe('')
-    writeFileSync(s.file, `${VALID}more: 1\n`)
+  })
+
+  test('记不进历史：设置照样换上、不留暂存；下一次保存一起记进去，一样的再存一次也补记', async () => {
+    for (const next of [{ ...NEW, paused: true }, NEW]) {
+      const s = await setup()
+      const hook = join(s.config, '.git/hooks/pre-commit')
+      writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+      const head = s.git('rev-parse', 'HEAD')
+      expect(await s.save(NEW)).toMatchObject({ ok: true, data: { entry: NEW, recorded: false } })
+      expect(s.read()?.entry).toEqual(NEW)
+      expect([s.git('rev-parse', 'HEAD'), s.git('diff', '--cached', '--name-only')]).toEqual([
+        head,
+        '',
+      ])
+      rmSync(hook)
+      expect(await s.save(next)).toMatchObject({ ok: true, data: { recorded: true } })
+      expect(s.git('show', 'HEAD:workspaces/demo-app.yaml')).toBe(s.text().trim())
+    }
+  })
+
+  test('配置文件夹没有历史可记：设置照样算数', async () => {
+    const s = await setup()
+    rmSync(join(s.config, '.git'), { recursive: true })
+    expect(await s.save(NEW)).toMatchObject({ ok: true, data: { entry: NEW, recorded: false } })
+  })
+
+  test('暂存的和现在的文件一样：是上次记到一半的，接着记；不一样的是别人的，不动', async () => {
+    const s = await setup()
+    const head = s.text()
+    await s.save({ ...NEW, paused: true })
+    const paused = s.text()
+    writeFileSync(s.file, paused.replace('paused: true', 'paused: false'))
     s.git('add', '-A')
+    // 改回历史里的样子，没有可提交的，也算记上了。
+    expect(await s.save({ ...NEW, paused: true })).toMatchObject({ data: { recorded: true } })
+    expect([s.text(), s.git('status', '--porcelain')]).toEqual([paused, ''])
+    writeFileSync(s.file, `${head}more: 1\n`)
+    s.git('add', '-A')
+    writeFileSync(s.file, `${head}more: 2\n`)
     expect(await s.save(NEW)).toMatchObject({ error: { code: 'workspace_file_staged' } })
+    expect(s.text()).toBe(`${head}more: 2\n`)
+  })
+
+  test('换之前被换成链接、又改了内容：不写，那边的原样留着', async () => {
+    for (const how of ['链接', '内容'] as const) {
+      const s = await setup()
+      const target = join(s.config, 'workspaces', 'demo-app.target')
+      const meddle = () => {
+        if (how === '内容') writeFileSync(s.file, `${VALID}more: 1\n`)
+        else {
+          renameSync(s.file, target)
+          symlinkSync(target, s.file)
+        }
+        return ok(null)
+      }
+      const r = await s.save(NEW, undefined, meddle)
+      expect(r).toMatchObject({ error: { code: 'chat_changed' } })
+      expect(r.ok ? '' : r.error.message).toContain('这次没有保存')
+      expect(lstatSync(s.file).isSymbolicLink()).toBe(how === '链接')
+      expect(s.text()).toBe(how === '链接' ? VALID : `${VALID}more: 1\n`)
+    }
+  })
+
+  test('换上以后被别人改了：不覆盖，写明已经保存过、刚才又被改了', async () => {
+    const s = await setup()
+    writeFileSync(
+      join(s.config, '.git/hooks/pre-commit'),
+      `#!/bin/sh\necho '# 手改' >> '${s.file}'\n`,
+      {
+        mode: 0o755,
+      },
+    )
+    const r = await s.save(NEW)
+    expect(r).toMatchObject({ error: { code: 'chat_changed' } })
+    expect(r.ok ? '' : r.error.message).toContain('已经保存过')
+    expect(s.text()).toContain('# 手改')
+    expect(s.read()?.entry).toEqual(NEW)
   })
 
   test('文件写坏了、没有这个项目：读不出来，也不写；.yml 一样能改', async () => {

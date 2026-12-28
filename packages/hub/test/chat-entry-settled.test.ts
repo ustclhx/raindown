@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ENTRY_TITLE_MAX, ENTRY_WHAT_MAX, raindownPaths } from '@raindown/core'
+import { ENTRY_UNRECORDED } from '../src/chat/entry.ts'
 import { codeIn, entryRig, HERE, send } from './entry-rig.ts'
 import { must } from './ledger-helpers.ts'
 
 /**
- * 总入口的几条边界（add-conversation D6–D8）：保存没落定的设置不能拿来授权；包里写现在做的人；
+ * 总入口的几条边界（add-conversation D6–D8）：项目文件换上去就算数，记不进历史也不退回；包里写现在做的人；
  * 每句的去向说得清。每一类拒绝都核过账本里一条都没多。
  */
 
@@ -27,91 +29,107 @@ const ok = <T extends { status: number; text: string }>(r: T): T => {
 }
 const user = { caller: { kind: 'user' as const } }
 
-describe('设置正在保存', () => {
-  /** 提交前停住，放行以后按 `then` 成或不成。 */
-  function gate(s: Rig, then: 0 | 1) {
+describe('记不进历史也算数', () => {
+  const file = (s: Rig) => join(raindownPaths(s.env.home).config, 'workspaces/demo-app.yaml')
+  const history = (s: Rig) =>
+    execFileSync('git', ['show', 'HEAD:workspaces/demo-app.yaml'], {
+      cwd: raindownPaths(s.env.home).config,
+      encoding: 'utf8',
+    })
+  const pausedIn = (text: string) => /^ {2}paused: true$/m.test(text)
+  /** 文件、历史里是不是暂停。 */
+  const both = (s: Rig) => [pausedIn(readFileSync(file(s), 'utf8')), pausedIn(history(s))]
+  /** 提交前停住，放行以后不成。 */
+  function gate(s: Rig) {
     const hook = join(raindownPaths(s.env.home).config, '.git/hooks/pre-commit')
     const [reached, open] = [join(s.env.dir, 'reached'), join(s.env.dir, 'open')]
     writeFileSync(
       hook,
-      `#!/bin/sh\ntouch '${reached}'\nwhile [ ! -e '${open}' ]; do sleep 0.02; done\nexit ${then}\n`,
+      `#!/bin/sh\ntouch '${reached}'\nwhile [ ! -e '${open}' ]; do sleep 0.02; done\nexit 1\n`,
       { mode: 0o755 },
     )
+    closes.unshift(() => writeFileSync(open, ''))
     return {
       async held() {
         while (!existsSync(reached)) await Bun.sleep(5)
       },
-      open() {
-        writeFileSync(open, '')
-      },
-      clear() {
-        for (const f of [hook, reached, open]) rmSync(f, { force: true })
-      },
+      open: () => writeFileSync(open, ''),
+      clear: () => rmSync(hook, { force: true }),
     }
   }
+  const relays = async (s: Rig, yes: boolean) => {
+    if (yes) ok(await s.relay())
+    else expect(codeIn(await s.nothing(() => s.relay()))).toBe('not_entry')
+  }
 
-  test('恢复没存成：等着的时候口头建单、领取、派活、起任务都请它重试，一条没写；撤回以后仍是暂停', async () => {
+  test('钩子失败：恢复立刻能派活、暂停立刻不能，都写明没记进历史；好了以后一次补齐', async () => {
+    const s = await start()
+    must(await s.save({ paused: true }))
+    const hook = join(raindownPaths(s.env.home).config, '.git/hooks/pre-commit')
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const back = must(await s.save())
+    expect([back.setting?.paused, back.note]).toEqual([false, ENTRY_UNRECORDED])
+    expect(both(s)).toEqual([false, true])
+    await relays(s, true)
+    expect(must(await s.save({ paused: true, can_send_to: ['aa'] })).note).toBe(ENTRY_UNRECORDED)
+    await relays(s, false)
+    rmSync(hook)
+    expect(must(await s.save({ paused: true, can_send_to: ['aa', 'cc'] })).note).toBeNull()
+    expect(history(s)).toBe(readFileSync(file(s), 'utf8'))
+  })
+
+  test('钩子卡住：点了就算数；这时别的保存等不到锁，请它重试、文件不动；放行以后立刻能改', async () => {
     const s = await start()
     const { pack } = await s.taken('派一下')
-    must(await s.save({ paused: true }))
-    const g = gate(s, 1)
-    const saving = s.save()
+    const g = gate(s)
+    const pausing = s.save({ paused: true })
     await g.held()
-    for (const run of [
-      () => s.relay(),
-      () => s.route(pack, [send([1])]),
-      () => s.report(pack, { status: 'start', summary: '做' }),
-      () => s.call('demo-bot', `/v1/tasks/${pack.id}/claim`),
-    ]) {
-      const r = await s.nothing(run)
-      expect([codeIn(r), r.body.error?.retryable, r.text]).toEqual(['hub_busy', true, r.text])
-    }
-    g.open()
-    const r = await saving
-    expect(r).toMatchObject({
-      error: { code: 'config_commit_failed', details: { outcome: 'undone' } },
-    })
-    expect((await s.entry.setting(HERE))?.paused).toBe(true)
-    expect(codeIn(await s.nothing(() => s.relay()))).toBe('not_entry')
+    expect(both(s)).toEqual([true, false])
+    await relays(s, false)
     expect(codeIn(await s.nothing(() => s.route(pack, [send([1])])))).toBe('not_entry')
-    expect(s.count()).toBe(0)
+    const compose = async () => must(await s.chat.compose({ workspace: HERE }))
+    expect((await compose()).default_to).toBeNull()
+    const before = readFileSync(file(s), 'utf8')
+    expect(await s.save()).toMatchObject({ error: { code: 'lock_timeout', kind: 'retryable' } })
+    expect(readFileSync(file(s), 'utf8')).toBe(before)
+    g.open()
+    expect(must(await pausing).note).toBe(ENTRY_UNRECORDED)
     g.clear()
+    expect(must(await s.save()).note).toBeNull()
+    expect(both(s)).toEqual([false, false])
+    ok(await s.route(pack, [send([1])]))
   })
 
-  test('存成了就按新的来；等着的时候没领过的一轮也先不给；和它无关的 bot 照常', async () => {
-    const s = await start()
-    await s.say('派一下')
-    await s.say('你好', undefined, 'aa')
-    const g = gate(s, 0)
-    const saving = s.save({ can_send_to: ['cc'] })
-    await g.held()
-    expect(codeIn(await s.nothing(() => s.call('demo-bot', '/v1/tasks/claim-next')))).toBe(
-      'hub_busy',
-    )
-    ok(await s.report(await s.next('aa'), { status: 'reply', summary: '好' }, 'aa'))
-    expect(codeIn(await s.relay({}, 'aa'))).toBe('forbidden')
-    g.open()
-    must(await saving)
-    expect((await s.next()).roster.map(([id]) => id)).toEqual(['cc'])
-    ok(await s.relay({ assignee: 'cc' }))
-    g.clear()
-  })
-
-  test('保存时使用者自己从对话里建任务：约定没落定，请他再点一次', async () => {
-    const s = await start()
-    const { chat_id, turn_id: _ } = await s.say('做一件', undefined, 'aa')
-    const g = gate(s, 1)
-    const saving = s.save({ paused: true })
-    await g.held()
-    const seen = s.view(chat_id).seen
-    const task = () =>
-      s.chat.toTask({ chat_id, msgs: [1], to: 'aa', title: '做', seen, key: s.key() } as never)
-    const r = await s.nothing(task)
-    expect(r.ok ? 'ok' : r.error.code).toBe('hub_busy')
-    g.open()
-    await saving
-    must(await task())
-    g.clear()
+  test('保存途中进程被杀：恢复已经算数，留下的暂存不挡住暂停；还卡着时暂停也立刻算数', async () => {
+    for (const wait of [true, false]) {
+      const s = await start()
+      must(await s.save({ paused: true }))
+      const g = gate(s)
+      const code = `
+        const { ok, readWorkspaceEntrySync, saveWorkspaceEntry } = await import('@raindown/core')
+        const { home, ref } = JSON.parse(process.env.SAVE)
+        const now = readWorkspaceEntrySync(home, ref)
+        await saveWorkspaceEntry(home, ref, { ...now.entry, paused: false }, now.version, () => ok(null))`
+      const child = Bun.spawn([process.execPath, '-e', code], {
+        cwd: import.meta.dir,
+        env: { ...process.env, SAVE: JSON.stringify({ home: s.env.home, ref: HERE }) },
+      })
+      await g.held()
+      child.kill('SIGKILL')
+      await child.exited
+      const config = raindownPaths(s.env.home).config
+      if (wait) {
+        g.open()
+        while (existsSync(join(config, '.git/index.lock'))) await Bun.sleep(5)
+        g.clear()
+      }
+      expect(both(s)).toEqual([false, true])
+      await relays(s, true)
+      const r = must(await s.save({ paused: true }))
+      expect([r.setting?.paused, r.note]).toEqual([true, wait ? null : ENTRY_UNRECORDED])
+      expect(both(s)).toEqual([true, true])
+      await relays(s, false)
+    }
   })
 })
 
@@ -209,5 +227,29 @@ describe('每句的去向', () => {
     ]
     ok(await s.route(pack, fine))
     expect(s.view(chat_id).cards).toHaveLength(5)
+  })
+
+  test('字段没写、写空、太长：都说得出是第几个决定的哪一项', async () => {
+    const s = await start()
+    const { pack } = await s.taken('办')
+    const { title: _, ...untitled } = send([1])
+    for (const [actions, words] of [
+      [[send([1]), send([1], 'cc', { title: '' })], '第 2 个决定请写标题'],
+      [[send([1], 'aa', { title: '  ' })], '第 1 个决定请写标题'],
+      [[untitled], '第 1 个决定请写标题'],
+      [[send([1], 'aa', { title: '长'.repeat(500) })], '第 1 个决定的标题（title）：标题最多'],
+      [[send([1]), { op: 'reply', msgs: [1], text: '' }], '第 2 个决定请写要说的话'],
+      [[{ op: 'stop', msgs: [1] }], '第 1 个决定请写是哪张任务'],
+      [[{ ...send([1]), sign_off: false }], '第 1 个决定的sign_off'],
+      [[{ ...send([1]), more: 1 }], '第 1 个决定：'],
+      [[{ op: 'nothing', msgs: [1] }], '第 1 个决定的要做什么'],
+    ] as [object[], string][]) {
+      const r = await s.nothing(() => s.route(pack, actions))
+      expect([codeIn(r), r.body.error?.message]).toEqual([
+        'invalid_arguments',
+        expect.stringContaining(words),
+      ])
+      expect(r.text).not.toMatch(/Invalid|Too small|expected/)
+    }
   })
 })

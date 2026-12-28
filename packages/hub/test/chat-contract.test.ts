@@ -1018,7 +1018,7 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(names.find((r) => r.id === 'cc')?.notifiable).toBe(false)
       must(await save('demo-bot', true))
       expect((await compose()).default_to).toBeNull()
-      expect(must(await save(null))).toBeNull()
+      expect(must(await save(null))).toEqual({ setting: null, note: null })
       expect(await s.entry.setting(ENTRY_WS)).toBeNull()
     })
 
