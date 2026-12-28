@@ -474,9 +474,9 @@ function survey(walk: Walk, now: number): Survey {
   )
   if (s.done) return s
   if (now >= walk.deadline) pauses.unshift({ reason: 'deadline' })
-  for (const step of turn)
+  for (const step of walk.steps)
     for (const seat of step.seats)
-      if (seat.state === 'waiting' && !canTake(s, step, seat, seat.who))
+      if ((seat.state !== 'waiting' || turn.has(step)) && !canCome(s, step, seat))
         pauses.push({ reason: 'person_unfit', step: step.id, seat: seat.seat })
   s.pauses = pauses
   return s
@@ -627,6 +627,24 @@ function unfit(s: Survey, step: Step, seat: Seat, role: FlowRole, act: 'take' | 
 function canTake(s: Survey, step: Step, seat: Seat, id: string): boolean {
   const role = s.walk.run.roles.find((r) => r.id === id)
   const act = seat.state === 'waiting' && id === seat.who ? 'assign' : 'take'
+  return role !== undefined && unfit(s, step, seat, role, act) === null
+}
+
+/** 下一步要他来领、来取的，他来了按哪一种核；别的状态不等人来。 */
+const COMING: Partial<Record<FlowSeatState, Act>> = {
+  waiting: 'assign',
+  open: 'start',
+  expired: 'start',
+  answered: 'continue',
+}
+/**
+ * 在等的人此刻来了做不做得了。任务建好以后登记也会变：名额满、停下会自己解除，人不合适不会，不停下请使用者
+ * 换人就没有谁能动。手上正在做的不看：交的时候再核，由他提问。
+ */
+function canCome(s: Survey, step: Step, seat: Seat): boolean {
+  const act = COMING[seat.state]
+  if (act === undefined) return true
+  const role = s.walk.run.roles.find((r) => r.id === seat.who)
   return role !== undefined && unfit(s, step, seat, role, act) === null
 }
 
