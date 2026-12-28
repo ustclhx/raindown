@@ -568,7 +568,11 @@ export function mountFlowPages(app: Hono, deps: FlowPagesDeps, gate: UiGate): vo
     const words = ask.trim() === '' ? '还没写要它们做什么' : null
     const tooLong = problemsIn(r.error).find((p) => p.at === 'ask')?.message
     const wrong =
-      words ?? tooLong ?? (r.error.code === 'invalid_arguments' ? r.error.message : undefined)
+      words ??
+      tooLong ??
+      (['invalid_arguments', 'secret_detected'].includes(r.error.code)
+        ? r.error.message
+        : undefined)
     return flowPage(c, project, fresh.data, {
       status: statusOf(r.error.code, r.error.kind),
       start: {

@@ -129,7 +129,7 @@ import {
   RETIRED_INDEXES,
   RETIRED_TABLES,
 } from './schema.ts'
-import { knownSecretRedactor, scrubPayload } from './scrub.ts'
+import { knownSecretRedactor, scrubPayload, verbatimSecret } from './scrub.ts'
 import { isReservedIdempotencyKey, type TaskEntry, taskKeyPrefix } from './task-rules.ts'
 import { UNOPENED_HINT, unopenedIn, unopenedInLedger } from './unopened.ts'
 
@@ -2630,6 +2630,15 @@ function createStore(
 
   /** 事务内：校验 → 插入 → apply。不合法时抛出 Abort 让事务回滚。 */
   function writeOne(raw: unknown, ts: string): LedgerEvent {
+    const { type, payload } = (raw ?? {}) as { type?: unknown; payload?: unknown }
+    const field = verbatimSecret(String(type), payload, redact)
+    if (field !== null) {
+      throw new Abort(
+        fail('failure', 'secret_detected', `「${field}」里有密钥，没有收。请删掉密钥再写`, {
+          field,
+        }),
+      )
+    }
     // 先脱敏再校验：脱敏后的载荷仍须符合 schema。
     const parsed = parseLedgerEventDraft(
       raw !== null && typeof raw === 'object' && 'payload' in raw
@@ -2639,6 +2648,7 @@ function createStore(
               String((raw as { type?: unknown }).type),
               (raw as { payload: unknown }).payload,
               redact,
+              { checked: true },
             ),
           }
         : raw,

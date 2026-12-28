@@ -37,6 +37,7 @@ import {
   seatUnfit,
 } from '@raindown/core'
 import { z } from 'zod'
+import { lastStep } from '../src/flows/order.ts'
 import type {
   FlowService,
   FlowView,
@@ -732,7 +733,7 @@ export function createFlowFake(): FlowFake {
       ]
       return [{ step: step.id, doc, offers }]
     })
-    const last = run.def.steps.at(-1) as FlowStep
+    const last = lastStep(run.def.steps)
     const shown = isOwnerStep(last)
       ? last.shows
       : `${last.id}.${giveName(Object.keys(last.gives).find((k) => last.gives[k] === 'doc') ?? '')}`

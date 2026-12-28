@@ -33,8 +33,19 @@ import { stringify } from 'yaml'
  */
 
 const SUBDIR = 'flows'
+/** 读和写同一个限额，按写出来的字节数算。 */
 const FILE_MAX_BYTES = 64 * 1024
 const HEADER = '# 工作流：几个 bot 怎么一起做一件事。改这个文件只影响之后开跑的。\n'
+
+const textOf = (def: FlowDefinition): string => HEADER + stringify(def)
+
+/** 存下来会超过多大；放得下是 null。先核再存，不然存进去的自己读不回来。 */
+export function tooLarge(def: FlowDefinition): FlowProblem | null {
+  const bytes = Buffer.byteLength(textOf(def))
+  if (bytes <= FILE_MAX_BYTES) return null
+  const message = `整份写下来有 ${Math.ceil(bytes / 1024)} KiB，最多 ${FILE_MAX_BYTES / 1024} KiB，把要做什么、可选值写短一些`
+  return { at: '', code: 'too_long', message }
+}
 
 export interface FlowFile {
   id: string
@@ -49,7 +60,7 @@ export interface FlowFiles {
   list(workspace: string): Result<FlowFile[]>
   /** 没有这个文件是 null。 */
   read(workspace: string, id: string): Result<FlowFile | null>
-  /** `seen` 是看到的版本，新建是 null。`def` 已经核过没有问题。 */
+  /** `seen` 是看到的版本，新建是 null。`def` 已经核过没有问题、放得下。 */
   save(workspace: string, def: FlowDefinition, seen: string | null): Promise<Result<FlowFile>>
   remove(workspace: string, id: string, seen: string): Promise<Result<null>>
 }
@@ -229,7 +240,7 @@ export function createFlowFiles(home: string): FlowFiles {
       )
     },
     async save(workspace, def, seen) {
-      const written = await replace(workspace, def.id, seen, HEADER + stringify(def))
+      const written = await replace(workspace, def.id, seen, textOf(def))
       if (!written.ok) return written
       const file = read(workspace, def.id)
       if (!file.ok) return file

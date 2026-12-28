@@ -36,6 +36,7 @@ import {
   Textarea,
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
+import { inOrder } from '../flows/order.ts'
 import type { FlowPeople, FlowPerson, FlowSummary, FlowView, RunSummary } from '../flows/types.ts'
 import { CONNECT_HREF } from './connect-parts.tsx'
 import {
@@ -650,7 +651,7 @@ const StepRow: FC<{ def: FlowDefinition; step: FlowWorkStep; people: FlowPeople 
 
 const FlowSteps: FC<{ def: FlowDefinition; people: FlowPeople }> = ({ def, people }) => (
   <ol className="flex list-decimal flex-col gap-3 pl-6 text-body wrap-anywhere">
-    {def.steps.map((s) => (
+    {inOrder(def.steps).map((s) => (
       <li key={s.id} data-step={s.id}>
         {isOwnerStep(s) ? (
           <>

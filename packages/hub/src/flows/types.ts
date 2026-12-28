@@ -26,6 +26,7 @@ import type { RoleCaller } from '../delivery/hooks.ts'
  * | `flow_not_found`、`flow_run_not_found` | `get` 时没有这个工作流；没有这次运行 |
  * | `invalid_flow` | 存或开跑时核对不过，什么都没写；`details.problems` 是全部问题（`FlowProblem[]`） |
  * | `flow_changed` | 存、删、开跑带的版本不是现在的：别处改过，或者新建时已经有同名的；带了版本而文件不在的，一律当看过之后被删了。只凭文件分不出"删了"和"从来没有过"，不为它另存记录 |
+ * | `secret_detected` | 开跑时、退回时写的话里有密钥；什么都没写，`details.field` 是哪一栏 |
  * | `flow_limit` | 同时跑的次数或今天的位置数到了上限 |
  * | `idempotency_conflict` | 开跑用的重发号已经开过一次，这次的内容不一样；什么都没写，`details.run_id` 是原来那次 |
  * | `flow_run_changed` | 决定带的序号不是这次运行最新的一条；什么都没写，页面重新取一次给他看，写好的字留着 |

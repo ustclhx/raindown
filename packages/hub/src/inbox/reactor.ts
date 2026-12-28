@@ -711,11 +711,24 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     return flowBasisOf(ledger.getTask(e.task_id))?.run_id ?? null
   }
 
-  function handle(e: LedgerEvent) {
+  /** 这一批里有动静的几次运行：一次写入有好几条事件，等都处理完，每次运行只核对一遍。 */
+  const runsDue = new Set<string>()
+  function syncRuns() {
+    for (const run_id of runsDue) {
+      runsDue.delete(run_id)
+      try {
+        syncFlow(run_id)
+      } catch (err) {
+        o.logger?.warn('收件箱核对工作流的条目失败', { run_id, error: String(err) })
+      }
+    }
+  }
+
+  function handleOne(e: LedgerEvent) {
     if (e.seq <= done) return
     try {
       const run = runOf(e)
-      if (run !== null) syncFlow(run)
+      if (run !== null) runsDue.add(run)
       if (pickRoundEndReason(e) !== null && e.task_id !== undefined) {
         closePickRounds(e.task_id, openPicks(e.task_id), e.seq)
       }
@@ -753,7 +766,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   function drain() {
     while (queue.length > 0 && !stopped) {
       const e = queue.shift() as LedgerEvent
-      handle(e)
+      handleOne(e)
+      if (queue.length === 0) syncRuns()
     }
     if (needsReconcile && !stopped) reconcile()
     saveCursor()
@@ -836,9 +850,10 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       for (let after = from; ; ) {
         const batch = ledger.eventsAfter(after, {}, 1000)
         if (batch.length === 0) break
-        for (const e of batch) handle(e)
+        for (const e of batch) handleOne(e)
         after = batch[batch.length - 1]?.seq ?? after
       }
+      syncRuns()
       reconcile()
       saveCursor()
     },
@@ -853,7 +868,10 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       while (scheduled) await scheduled
     },
     processed: () => done,
-    handle,
+    handle(e) {
+      handleOne(e)
+      syncRuns()
+    },
     reconcile,
   }
 }

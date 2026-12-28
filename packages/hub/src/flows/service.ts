@@ -17,7 +17,6 @@ import {
   flowSeats,
   flowTemplates,
   hasActCapability,
-  isOwnerStep,
   type KnowledgeSnapshots,
   knowledgeSnapshots,
   type Moves,
@@ -33,7 +32,6 @@ import {
   raindownPaths,
   readPrincipalsForAutomation,
   readRun,
-  redactSecrets,
   roleActor,
   type SeatState,
   samePause,
@@ -47,13 +45,23 @@ import { isClaimDue } from '../delivery/expiry.ts'
 import type { DeliveryHooks, HookRefusal, SettleFn } from '../delivery/hooks.ts'
 import { startOfLocalDay } from '../inbox/cadence.ts'
 import type { FlowPending } from '../ledger/flow.ts'
+import { spokenSecret } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { type FlowMaterials, flowDrafts, swapDraft } from './apply-moves.ts'
 import { flowBasisOf } from './basis.ts'
 import { askProblems, flowExtra, noteProblem, readFlowDoc, shownFact } from './doc.ts'
-import { createFlowFiles, FLOW_CHANGED, FLOW_GONE, type FlowFile, flowFilePath } from './files.ts'
+import {
+  createFlowFiles,
+  FLOW_CHANGED,
+  FLOW_GONE,
+  type FlowFile,
+  flowFilePath,
+  tooLarge,
+} from './files.ts'
+import { inOrder } from './order.ts'
+import { secretProblems } from './secrets.ts'
 import type { FlowRunRow, FlowService, FlowView, RunView } from './types.ts'
-import { rowsOf, runReader } from './view.ts'
+import { runReader } from './view.ts'
 
 /**
  * 工作流的真服务（add-flows 第 4 块）。走到哪了、下一步是什么、谁能做、能不能点，全部问 core 的算法；这里只管取事实、
@@ -67,8 +75,6 @@ export interface FlowServiceOptions {
   home: string
   /** 知识库快照：每一步建单时固定规范；缺省按数据目录下的 `brain/` 现取。 */
   knowledge?: KnowledgeSnapshots
-  /** 已登记密钥值的替换函数，和账本写入用的相同。 */
-  registeredSecrets?: (text: string) => string
   now?: () => number
   logger?: { warn(message: string, detail?: unknown): void }
 }
@@ -132,7 +138,6 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   const now = o.now ?? Date.now
   const files = createFlowFiles(home)
   const knowledge = o.knowledge ?? knowledgeSnapshots(raindownPaths(home).brain)
-  const clean = (text: string) => redactSecrets(o.registeredSecrets?.(text) ?? text)
 
   // ---------- 此刻的事实 ----------
 
@@ -176,33 +181,41 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
 
   // ---------- 定义 ----------
 
-  /** 目标会原样写进任务，和建任务时一样不收密钥。 */
-  const secretProblems = (def: FlowDefinition): FlowProblem[] =>
-    def.steps.flatMap((step) =>
-      !isOwnerStep(step) && clean(step.goal) !== step.goal
-        ? [
-            {
-              at: `steps.${step.id}`,
-              code: 'format' as const,
-              message: `「${clean(step.goal)}」里像是有密钥，去掉再存`,
-            },
-          ]
-        : [],
-    )
+  /** 和补话、点头同一个判断；使用者写的照原样存，所以像密钥的整条不收。 */
+  const secret = (text: string) => spokenSecret(text, (t) => ledger.containsKnownSecret(t))
   /** `models` 是假定还没登记模型的人填了什么。 */
   const problemsOf = (
     workspace: string,
     def: FlowDefinition,
     models: Readonly<Record<string, string>> = {},
-  ): FlowProblem[] => [
-    ...checkFlow(def, {
-      workspace,
-      roles: rolesNow().map((r) =>
-        r.model === undefined && Object.hasOwn(models, r.id) ? { ...r, model: models[r.id] } : r,
-      ),
-    }),
-    ...secretProblems(def),
-  ]
+  ): FlowProblem[] => {
+    const found = secretProblems(def, secret)
+    return found.length > 0
+      ? found
+      : checkFlow(def, {
+          workspace,
+          roles: rolesNow().map((r) =>
+            r.model === undefined && Object.hasOwn(models, r.id)
+              ? { ...r, model: models[r.id] }
+              : r,
+          ),
+        })
+  }
+  /** 要存的这一份：写法、密钥、对不对得上、放不放得下，按次序核，前一样有问题就先说它。 */
+  function toSave(
+    workspace: string,
+    raw: unknown,
+    models?: Readonly<Record<string, string>>,
+  ): { problems: FlowProblem[]; definition: FlowDefinition | null } {
+    const found = secretProblems(raw, secret)
+    if (found.length > 0) return { problems: found, definition: null }
+    const parsed = parseFlow(raw)
+    if (!parsed.ok) return { problems: parsed.problems, definition: null }
+    const { definition } = parsed
+    const problems = problemsOf(workspace, definition, models)
+    const large = problems.length > 0 ? null : tooLarge(definition)
+    return { problems: large === null ? problems : [large], definition }
+  }
   function viewOf(workspace: string, file: FlowFile): FlowView {
     const { id, version, definition } = file
     const base = { id, workspace, version, file: flowFilePath(workspace, id), definition }
@@ -255,10 +268,16 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     return nothing(moves) ? ok([]) : flowDrafts(facts, moves, made, roles, at)
   }
 
+  /** 说法和账本写入那一处一样。 */
+  const hasSecret = (field: string) =>
+    fail('failure', 'secret_detected', `「${field}」里有密钥，没有收。请删掉密钥再写`, { field })
+
   const start: FlowService['start'] = async (input) => {
     const { workspace, flow, version } = input
-    const words = startWords.safeParse({ ask: clean(input.ask.trim()), key: input.key })
+    // 照原样存、照原样比：不先遮，不然两段不同的话遮完一样，会当成同一次。
+    const words = startWords.safeParse({ ask: input.ask.trim(), key: input.key })
     if (!words.success) return badInput(words.error)
+    if (secret(words.data.ask)) return hasSecret('开跑时写的话')
     if (!workspaceRefsSync(home).includes(workspace))
       return fail('failure', 'unknown_workspace', `没有项目 ${workspace}`)
     /** 同一个重发号：整个请求都一样才是同一次，不然报错并说出原来是哪一次。 */
@@ -336,6 +355,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const parsed = flowDecision.safeParse(raw)
     if (!parsed.success) return badInput(parsed.error)
     const d: FlowDecision = parsed.data
+    if (d.op === 'rework' && secret(d.note)) return hasSecret('退回时写的话')
     const made = await materials()
     const written = ledger.withTaskSnapshot<null>(run_id, (snap, tx) => {
       const at = snap.now
@@ -540,24 +560,22 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     if (facts === null || state === null || state.ended !== null) return { free: 0, seats: [] }
     const { definition, roles } = facts
     const working = state.steps.flatMap((s) => s.seats).filter((x) => x.state === 'working').length
-    const seats = rowsOf(definition.steps)
-      .flat()
-      .flatMap(({ id }) =>
-        (state.steps.find((s) => s.id === id)?.seats ?? []).flatMap(
-          ({ seat, who, task_id }): FlowWaiting['seats'] => {
-            if (task_id === null || ledger.taskRound(task_id) === null) return []
-            const role = roles.find((r) => r.id === who)
-            const act = actOf(ledger.activeClaim(task_id), who)
-            const no =
-              role === undefined ||
-              // 满了的不在这里说，由空几个位置定。
-              ![undefined, 'flow_full'].includes(
-                seatUnfit(facts, at, { step: id, seat, role, act })?.code,
-              )
-            return [{ task_id, who, may: no ? 'no' : act === 'start' ? 'slot' : 'go_on' }]
-          },
-        ),
-      )
+    const seats = inOrder(definition.steps).flatMap(({ id }) =>
+      (state.steps.find((s) => s.id === id)?.seats ?? []).flatMap(
+        ({ seat, who, task_id }): FlowWaiting['seats'] => {
+          if (task_id === null || ledger.taskRound(task_id) === null) return []
+          const role = roles.find((r) => r.id === who)
+          const act = actOf(ledger.activeClaim(task_id), who)
+          const no =
+            role === undefined ||
+            // 满了的不在这里说，由空几个位置定。
+            ![undefined, 'flow_full'].includes(
+              seatUnfit(facts, at, { step: id, seat, role, act })?.code,
+            )
+          return [{ task_id, who, may: no ? 'no' : act === 'start' ? 'slot' : 'go_on' }]
+        },
+      ),
+    )
     return { free: definition.limits.parallel - working, seats }
   }
 
@@ -586,22 +604,16 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     check: async (workspace, raw, models) => {
       const known = files.list(workspace)
       if (!known.ok) return known
-      const parsed = parseFlow(raw)
-      if (!parsed.ok) return ok({ problems: parsed.problems, seats: 0 })
-      const { definition } = parsed
-      return ok({
-        problems: problemsOf(workspace, definition, models),
-        seats: flowSeats(definition),
-      })
+      const { problems, definition } = toSave(workspace, raw, models)
+      return ok({ problems, seats: definition === null ? 0 : flowSeats(definition) })
     },
     save: async (workspace, raw, seen) => {
       const known = files.list(workspace)
       if (!known.ok) return known
-      const parsed = parseFlow(raw)
-      const problems = parsed.ok ? problemsOf(workspace, parsed.definition) : parsed.problems
-      if (!parsed.ok || problems.length > 0)
+      const { problems, definition } = toSave(workspace, raw)
+      if (definition === null || problems.length > 0)
         return fail('failure', 'invalid_flow', '这个工作流还有要改的地方，没有保存', { problems })
-      const saved = await files.save(workspace, parsed.definition, seen)
+      const saved = await files.save(workspace, definition, seen)
       return saved.ok ? ok(viewOf(workspace, saved.data)) : saved
     },
     remove: (workspace, id, seen) => files.remove(workspace, id, seen),

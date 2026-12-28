@@ -20,6 +20,7 @@ import {
 import { blockedText } from '../inbox/blocked.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { contentOf, noteBetween, opinionIn, roundOf, type Sheet, sheetsOf, shown } from './doc.ts'
+import { inOrder, lastStep, rowsOf } from './order.ts'
 import type {
   RunDocView,
   RunOffer,
@@ -294,7 +295,7 @@ export function runReader(v: ViewInput) {
 
   /** 轮到使用者看的几步，和要看的那份稿子。 */
   const turns = (): { step: string; doc: RunDocView }[] =>
-    def.steps.flatMap((step) => {
+    inOrder(def.steps).flatMap((step) => {
       if (!isOwnerStep(step) || stateAt(step.id).state !== 'owner_turn') return []
       const doc = docView(step.shows)
       return doc === null ? [] : [{ step: step.id, doc }]
@@ -314,9 +315,9 @@ export function runReader(v: ViewInput) {
 
   function summary(): RunSummary {
     const { ended, pauses } = state
-    const current = rowsOf(def.steps)
-      .flat()
-      .find((s) => !['done', 'skipped'].includes(stateAt(s.id).state))
+    const current = inOrder(def.steps).find(
+      (s) => !['done', 'skipped'].includes(stateAt(s.id).state),
+    )
     return {
       run_id: run.run_id,
       flow_id: def.id,
@@ -331,7 +332,7 @@ export function runReader(v: ViewInput) {
   }
 
   function final(): RunDocView | null {
-    const last = def.steps.at(-1) as FlowStep
+    const last = lastStep(def.steps)
     if (state.ended !== 'done') return null
     if (isOwnerStep(last)) return docView(last.shows)
     const key = Object.keys(last.gives).find((k) => (last as FlowWorkStep).gives[k] === 'doc')
@@ -359,20 +360,4 @@ export function runReader(v: ViewInput) {
       offers: state.ended === null ? [{ op: 'stop', blocked: null }] : [],
     }),
   }
-}
-
-/** 从上到下一行一行：前面没有的在第一行，其余在它最靠下的上游的下一行。 */
-export function rowsOf(steps: readonly FlowStep[]): FlowStep[][] {
-  const depth = (step: FlowStep): number =>
-    1 +
-    Math.max(
-      -1,
-      ...(step.after ?? []).map((id) => depth(steps.find((s) => s.id === id) as FlowStep)),
-    )
-  const rows: FlowStep[][] = []
-  for (const step of steps) {
-    const at = depth(step)
-    rows[at] = [...(rows[at] ?? []), step]
-  }
-  return rows
 }
