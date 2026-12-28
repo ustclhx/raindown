@@ -1876,6 +1876,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         const ended = ledger.taskClaims(id).find((c) => c.claim_id === claimId)
         return claimInactive(claimId, ended?.end_reason ?? null)
       }
+      // 到期了、清扫还没写下，也一样。
+      const held = claimId === undefined ? null : ledger.activeClaim(id)
+      if (held !== null && isClaimDue(held, now())) return claimInactive(held.claim_id, 'expired')
       const permitted = permitCheck(caller, permitTaskOf(found.data))
       if (!permitted.ok) return permitted
       const allowed = callerHookCheck(found.data, caller, 'claim')

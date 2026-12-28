@@ -33,6 +33,7 @@ import {
 import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { z } from 'zod'
+import { isClaimDue } from '../delivery/expiry.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import { callerFrom, confirmRoleRead, exitReaderFrom } from '../principals/caller.ts'
 import { observeDecoyRead, observeMainRead } from '../principals/trial.ts'
@@ -63,6 +64,8 @@ export interface TaskRoutesDeps {
   tasks: TaskService
   /** 内部告警（试单观察没记成时写一条）；不进响应。 */
   logger?: Pick<HubLogger, 'warn'>
+  /** 中枢的时钟，判领取到没到期；默认系统时钟。 */
+  now?: () => number
 }
 
 /** 协议错误码对应的 HTTP 状态；不在 PROTOCOL_ERRORS 中的码按类别回退。 */
@@ -164,7 +167,7 @@ export function isUserCaller(c: Context): boolean {
 }
 
 export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
-  const { ledger, tasks, logger } = deps
+  const { ledger, tasks, logger, now = Date.now } = deps
   const app = new Hono()
 
   // 过滤都写在处理器里：HEAD 请求按 GET 的处理器执行，同样只拿到过滤后的结果（add-role-claims D6）。
@@ -234,7 +237,12 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
         }
       }
       // 另加的一段只给那一次领取：读的时候领取变了，这份就不给，请它重读（add-task-sharing-rules D8）。
-      if (shown.ok && shownTo !== undefined && ledger.activeClaim(id)?.claim_id !== shownTo) {
+      const held = shownTo === undefined ? null : ledger.activeClaim(id)
+      if (
+        shown.ok &&
+        shownTo !== undefined &&
+        (held?.claim_id !== shownTo || isClaimDue(held, now()))
+      ) {
         return respond(
           c,
           fail('retryable', 'role_unavailable', '读取期间这张任务的领取变了，请重新读取'),

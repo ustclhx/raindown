@@ -685,7 +685,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           path: '/',
           app: createSuggestionRoutes(suggestions),
         },
-        { path: '/', app: createTaskRoutes({ ledger, tasks, logger }) },
+        { path: '/', app: createTaskRoutes({ ledger, tasks, logger, now: () => clock.now() }) },
         {
           path: '/',
           app: createDeliveryRoutes(delivery, ledger, {

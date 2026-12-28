@@ -274,7 +274,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     tokens: credentials,
     principals: (id: string) => loadPrincipal(home, id),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: store, tasks }) },
+      { path: '/', app: createTaskRoutes({ ledger: store, tasks, now }) },
       {
         path: '/',
         app: createDeliveryRoutes(delivery, services, {

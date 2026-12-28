@@ -41,6 +41,7 @@ import {
   taskNotFound,
   visibilityOfTask,
 } from '@raindown/core'
+import { isClaimDue } from '../delivery/expiry.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import { flowBasisOf } from './basis.ts'
@@ -235,7 +236,7 @@ function briefInput(
   }
 }
 
-/** 领到之后加进说明的一段；转给它、它还没来取的不给。 */
+/** 领到之后加进说明的一段；转给它、它还没来取的不给，已经到期、清扫还没写下的也不给。 */
 export function flowExtra(
   ledger: Ledger,
   run: RunFacts,
@@ -243,17 +244,19 @@ export function flowExtra(
   task: TaskView,
   claim: ClaimView,
   room: number,
+  now: number,
 ): BriefExtra | null {
   const r = roundOf(run.facts, task.id)
   const me = run.roles.find((x) => roleActor(x.id) === claim.claimant)
-  if (claim.credential === null || r === null || me === undefined) return null
+  if (claim.credential === null || isClaimDue(claim, now) || r === null || me === undefined)
+    return null
   return { flow: flowBriefSection(briefInput(ledger, run, ask, r, me), room) }
 }
 
 // ---------- 按页读 ----------
 
 /**
- * 一份结果单的一页：任务要它看得到、此刻由它领着、编号就是现在这条领取，读的是这一轮该看的几份或它自己的上一版。
+ * 一份结果单的一页：任务要它看得到、此刻由它领着、没到期、编号就是现在这条领取，读的是这一轮该看的几份或它自己的上一版。
  * 其余的和任务不存在时说的一样。
  */
 export function readFlowDoc(
@@ -261,6 +264,7 @@ export function readFlowDoc(
   factsOf: (run_id: string) => RunFacts | null,
   principal: Principal,
   ask: { task_id: string; claim_id: string; submission_id: string; part: number },
+  now: number,
 ): Result<FlowDocPage> {
   const { task_id, claim_id, submission_id, part } = ask
   const none = taskNotFound(task_id)
@@ -272,7 +276,8 @@ export function readFlowDoc(
     claim === null ||
     claim.claim_id !== claim_id ||
     parseRoleActor(claim.claimant) !== principal.id ||
-    claim.credential === null
+    claim.credential === null ||
+    isClaimDue(claim, now)
   )
     return none
   const run = factsOf(at.run_id)

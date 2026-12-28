@@ -70,7 +70,7 @@ export interface WakeServiceOptions
   dataHome: string
   /** 此刻被挡住、领不到的不通知，也不算已经通知过（add-task-sharing-rules D8）；和交付服务用同一份。 */
   refuse?: DeliveryHooks['refuse']
-  /** 工作流里在等人来的几份（add-flows D3）；没接上就没有工作流的任务。 */
+  /** 工作流里在等人来的几份（add-flows D3）；没接上就没有轮次可看，照普通任务叫。 */
   flows?: FlowTurnSource
   /** 从密钥服务内存里取值（路径不带 `secret://`）；取不到返回 null。 */
   secret(path: string): string | null
@@ -144,9 +144,11 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     ...(o.refuse === undefined ? {} : { refuse: o.refuse }),
   })
 
+  /** 按轮次叫的：工作流的任务。 */
+  const byTurns = (task: TaskView | null) => o.flows !== undefined && flowBasisOf(task) !== null
   /** 这一轮从什么时候起算在等：有活了那一刻；工作流的从轮到它那一刻，还没轮到是 null。 */
   const turnOf = (task: TaskView | null, round: { seq: number; ts: string }): number | null =>
-    flowBasisOf(task) === null ? Date.parse(round.ts) : (state.turnAt(round.seq) ?? null)
+    !byTurns(task) ? Date.parse(round.ts) : (state.turnAt(round.seq) ?? null)
 
   const loadRole = async (id: string): Promise<Principal | null> => {
     try {
@@ -192,7 +194,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       if (task === null || round === null || state.called(round.seq)) return []
       // 已经提醒过使用者的，由他决定，不再叫。工作流的看轮次：放开以后重新轮到的还要叫。
       const told = ledger.pickupOverdueRounds(task.id).length > 0
-      if (told && flowBasisOf(task) === null) return []
+      if (told && !byTurns(task)) return []
       if (!arrangedFor(role, task, round)) return []
       if (turnOf(task, round) === null) return []
       // 试单不占名额。
@@ -317,7 +319,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     if (!TRIGGER_TYPES.has(event.type)) return
     const task = ledger.getTask(event.task_id)
     // 工作流的已经按轮次叫过了。
-    if (!task || flowBasisOf(task) !== null) return
+    if (!task || byTurns(task)) return
     const claim = ledger.activeClaim(task.id)
     const input = {
       task: visibilityOfTask(task),

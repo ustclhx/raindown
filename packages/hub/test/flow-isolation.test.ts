@@ -310,3 +310,78 @@ test('没登记模型、报的和登记的不一样：交不收，任务还在�
     model: { registered: 'model-new', reported: 'model-new' },
   })
 })
+
+test('到期了、清扫还没跑到：读长文、说明、详情、交、再领，都当作已经到期', async () => {
+  const h = await fresh()
+  h.edit('demo-bot', { claim_minutes: 30 })
+  const run = await h.start(APP, threeDrafts())
+  for (const n of [1, 2, 3]) await h.submit(run, 'draft', n)
+  const [first] = h.sheetsOf(run, 'draft') as [string]
+  const it = await h.claim(run, 'merge')
+  const doc = () =>
+    h.as('demo-bot', 'GET', `/v1/tasks/${it.task}?doc=${first}&claim_id=${it.claim}&part=1`)
+  const show = () => h.as('demo-bot', 'GET', `/v1/tasks/${it.task}`)
+  h.clock.time += 30 * 60_000 - 1
+  expect([(await doc()).status, (await show()).body.data.flow?.from.length]).toEqual([200, 3])
+  h.clock.time += 1
+  // 账本里这条领取还是有效的。
+  expect(h.store.activeClaim(it.task)?.state).toBe('active')
+  const late = await doc()
+  expect([late.status, late.body.error.code]).toEqual([404, 'not_found'])
+  const seen = await show()
+  expect(seen.body.data).not.toHaveProperty('flow')
+  expect(seen.text).not.toContain(first)
+  expect((await h.claimTask('demo-bot', it.task)).body.error.code).toBe('claim_inactive')
+  expect(h.store.activeClaim(it.task)).toBeNull()
+})
+
+test('到期没清扫时来交：说已经失效，不因为他现在不合适而说别的', async () => {
+  const h = await fresh()
+  h.edit('aa', { claim_minutes: 30 })
+  const run = await h.start(APP, threeDrafts())
+  const it = await h.claim(run, 'draft', 1)
+  await h.submit(run, 'draft', 2)
+  h.clock.time += 30 * 60_000
+  h.edit('aa', { model: 'model-b' })
+  const r = await h.report('aa', it.task, h.readyBody(run, 'draft', 'aa'), it.claim)
+  expect(r.body.error.code).toBe('claim_inactive')
+  expect(h.seatOf(run, 'draft', 1).state).toBe('expired')
+})
+
+test('说明排好以后才到期：返回之前再核一次，读和领都不给出', async () => {
+  let after = () => {}
+  const h = await fresh({
+    hooks: (real) => ({
+      ...real,
+      briefExtra(...args) {
+        const extra = real.briefExtra(...args)
+        after()
+        return extra
+      },
+    }),
+  })
+  h.edit('demo-bot', { claim_minutes: 30 })
+  const run = await h.start(APP, threeDrafts())
+  for (const n of [1, 2, 3]) await h.submit(run, 'draft', n)
+  const { task } = await h.claim(run, 'merge')
+  after = () => {
+    h.clock.time += 30 * 60_000
+  }
+  const [first] = h.sheetsOf(run, 'draft') as [string]
+  const read = await h.as('demo-bot', 'GET', `/v1/tasks/${task}`)
+  expect([read.body.ok, read.text.includes(first)]).toEqual([false, false])
+
+  const again = await h.start(APP, threeDrafts())
+  for (const n of [1, 2, 3]) {
+    const [id, who] = [h.taskOf(again, 'draft', n), h.seatOf(again, 'draft', n).who.id]
+    after = () => {}
+    await h.good(h.claimTask(who, id))
+    await h.good(h.report(who, id, h.readyBody(again, 'draft', who)))
+  }
+  after = () => {
+    h.clock.time += 30 * 60_000
+  }
+  const taken = await h.claimTask('demo-bot', h.taskOf(again, 'merge'))
+  expect(taken.body.error?.code).toBe('claim_inactive')
+  expect(taken.text).not.toContain(h.sheetsOf(again, 'draft')[0] as string)
+})

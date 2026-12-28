@@ -43,6 +43,7 @@ import {
   workspaceRefsSync,
 } from '@raindown/core'
 import { z } from 'zod'
+import { isClaimDue } from '../delivery/expiry.ts'
 import type { DeliveryHooks, HookRefusal, SettleFn } from '../delivery/hooks.ts'
 import { startOfLocalDay } from '../inbox/cadence.ts'
 import type { FlowPending } from '../ledger/flow.ts'
@@ -395,6 +396,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       const mine = claim !== null && parseRoleActor(claim.claimant) === role.id
       // 手上没有领取的来报，照没有工作流时处理：重发给回执，被换掉的说领取已经失效。
       if (act === 'report' && !mine) return null
+      // 自己的已经到期、清扫还没写下：由领取和上报那边当场写到期，说领取已经失效。
+      if (mine && isClaimDue(claim, now())) return null
       const facts = factsOf(at.run_id, rolesWith(role))
       if (facts === null) return null
       const { step, seat } = at
@@ -419,7 +422,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       const row = at === null ? null : ledger.flowRun(at.run_id)
       const facts = row === null ? null : factsOf(row.run_id)
       if (row === null || facts === null) return null
-      return flowExtra(ledger, facts, startedOf(row).payload.ask, task, claim, room)
+      return flowExtra(ledger, facts, startedOf(row).payload.ask, task, claim, room, now())
     },
 
     async prepareSettle(task): Promise<SettleFn | null> {
@@ -450,12 +453,13 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   }
 
   const readDoc: FlowRuntime['readDoc'] = (principal, task_id, claim_id, submission_id, part) =>
-    readFlowDoc(ledger, (id) => factsOf(id, rolesWith(principal)), principal, {
-      task_id,
-      claim_id,
-      submission_id,
-      part,
-    })
+    readFlowDoc(
+      ledger,
+      (id) => factsOf(id, rolesWith(principal)),
+      principal,
+      { task_id, claim_id, submission_id, part },
+      now(),
+    )
 
   // ---------- 清扫 ----------
 
