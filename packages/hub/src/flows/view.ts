@@ -1,6 +1,7 @@
 import {
   decisionProblem,
   docWords,
+  FLOW_UNREADABLE,
   type FlowDecision,
   type FlowPause,
   type FlowStep,
@@ -122,7 +123,9 @@ export function runReader(v: ViewInput) {
         : { confirm_stopped: { claim_id: seat.claim_id, who: person(seat.who) } }),
       blocked: people.some((p) => p.blocked === null)
         ? null
-        : '这个项目里没有别的 bot 能接，先去接一个',
+        : run.unreadable
+          ? `${FLOW_UNREADABLE}，过一会儿再点`
+          : '这个项目里没有别的 bot 能接，先去接一个',
     }
   }
 
@@ -257,6 +260,7 @@ export function runReader(v: ViewInput) {
           : `到了${limit}，还有 ${left.length} 份没做完；在做的交了照收`
       }
       case 'person_unfit': {
+        if (run.unreadable) return `${FLOW_UNREADABLE}，过一会儿再看`
         const { step, seat: n } = pause
         const who = seatOf(step, n)?.who ?? ''
         const role = roles.find((r) => r.id === who)

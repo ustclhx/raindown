@@ -739,13 +739,13 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       ...want.flatMap((w): EventInput[] => {
         const now = open.find((i) => i.id === w.item_id)
         const body = bodyOf(w)
-        if (now === undefined || now.body === body) return []
+        if (now === undefined || now.body === body || w.keep) return []
         if (w.provenance !== undefined && !openedWithMark(w)) return []
         return [{ type: 'inbox.item_updated', workspace, payload: { item_id: w.item_id, body } }]
       }),
       ...want
         .filter((w) => ledger.getInboxItem(w.item_id) === null)
-        .map((w) =>
+        .map(({ keep: _keep, ...w }) =>
           inboxItemCreated(ledger, {
             workspace,
             payload: {

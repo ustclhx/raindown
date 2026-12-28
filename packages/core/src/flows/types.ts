@@ -122,6 +122,11 @@ export interface RunFacts {
   facts: readonly FlowFact[]
   /** 此刻的角色，含这次上报之前刚读好的。 */
   roles: readonly FlowRole[]
+  /**
+   * 这次运行用得到的人里，有的此刻读不出来：不等于不在了，所以这一次不判谁合不合适。停因照记着的，接下来要做的只剩
+   * 停掉和结束；读得出了再算。
+   */
+  unreadable?: boolean
 }
 
 // ---------- 走到哪了 ----------

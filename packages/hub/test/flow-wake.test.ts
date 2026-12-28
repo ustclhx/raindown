@@ -334,3 +334,91 @@ test('停掉以后不再有通知；重发的上报不多一次', async () => {
   await h.decide(run, { op: 'stop' })
   await settled('demo-bot', 2)
 }, 20_000)
+
+/** 催的是哪几张，按提醒真的写下的那一条。 */
+const reminded = async (h: Pick<Hub, 'store' | 'wake'>) => {
+  await overdue(h)
+  return h.store
+    .eventsAfter(0, {}, -1)
+    .flatMap((e) => (e.type === 'task.pickup_overdue' ? [[e.payload.role, e.task_id]] : []))
+}
+
+test('没登记通知的人轮到了也催，从轮到那一刻算；没轮到的不催', async () => {
+  const { h, nth } = await hub()
+  h.people.aa = { ...PEOPLE.aa, name: '示例甲', workspaces: [APP], claim_minutes: 120 }
+  h.edit('aa', {})
+  const run = await h.start(APP, limited(1))
+  h.wake?.refreshSlots()
+  h.clock.time += 5 * 60_000
+  h.wake?.refreshSlots()
+  await nth('bb', 1)
+  h.clock.time += 55 * 60_000
+  h.wake?.refreshSlots()
+  // 自己来的等一次领取那么久，收通知的照他登记的。
+  expect(await reminded(h)).toEqual([])
+  h.clock.time += 5 * 60_000
+  h.wake?.refreshSlots()
+  expect(await reminded(h)).toEqual([['bb', h.taskOf(run, 'draft', 2)]])
+  h.clock.time += 55 * 60_000
+  h.wake?.refreshSlots()
+  expect(await reminded(h)).toContainEqual(['aa', h.taskOf(run, 'draft', 1)])
+}, 20_000)
+
+/** 三步同时开始，前两步是同一个人；都交了再合。 */
+const twice = (parallel: number): FlowDefinition => {
+  const def = limited(parallel)
+  const [draft, merge] = def.steps
+  const one = (id: string, by: string) => ({ ...draft, id, by, separate: undefined })
+  return {
+    ...def,
+    places: { one: { who: ['aa'] }, two: { who: ['bb'] }, lead: { who: ['demo-bot'] } },
+    steps: [
+      one('first', 'one'),
+      one('second', 'one'),
+      one('third', 'two'),
+      { ...merge, after: ['first', 'second', 'third'], at_least: undefined },
+    ].map((s) => JSON.parse(JSON.stringify(s))),
+  } as FlowDefinition
+}
+
+test('一个人占两个位置、只能领一份：先分给他一份，另一个空位给下一个人；催的就是叫过的那几份', async () => {
+  const { h, nth, count, settled } = await hub()
+  h.edit('aa', { max_active: 1 })
+  const run = await h.start(APP, twice(2))
+  await Promise.all([nth('aa', 1), nth('bb', 1)])
+  await settled('bb', 1)
+  expect(count('aa')).toBe(1)
+  for (let i = 0; i < 12; i++) {
+    h.clock.time += 5 * 60_000
+    h.wake?.refreshSlots()
+  }
+  const [first, second] = [h.taskOf(run, 'first'), h.taskOf(run, 'second')]
+  // 轮到过的到时都催；第二份一直没轮到他，不催。
+  expect((await reminded(h)).filter(([, t]) => t !== undefined)).toEqual(
+    expect.arrayContaining([
+      ['aa', first],
+      ['bb', h.taskOf(run, 'third')],
+    ]),
+  )
+  expect((await reminded(h)).map(([, t]) => t)).not.toContain(second)
+  // 交了一份，才轮到他的第二份。
+  await h.submit(run, 'first')
+  await nth('aa', 2)
+  expect((await h.claimTask('aa', second)).status).toBe(200)
+}, 20_000)
+
+test('名额按这个人的全部运行一起扣', async () => {
+  const { h, nth, count, settled } = await hub()
+  h.edit('aa', { max_active: 1 })
+  const one = await h.start(APP, twice(2))
+  await nth('aa', 1)
+  const two = await h.start(APP, twice(1))
+  // 另一次运行里他也排第一，但名额已经分出去了：那个空位给 bb。
+  await nth('bb', 2)
+  await settled('bb', 2)
+  expect(count('aa')).toBe(1)
+  await h.submit(one, 'first')
+  await nth('aa', 2)
+  expect((await h.claimTask('aa', h.taskOf(one, 'second'))).status).toBe(200)
+  expect(h.view(two).status).toBe('running')
+}, 20_000)

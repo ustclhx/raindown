@@ -5,8 +5,8 @@ import {
   localDate,
   type Moves,
   ok,
+  PICKUP_MINUTES_MAX,
   type Principal,
-  planWake,
   type Result,
   type RunFacts,
   roleActor,
@@ -42,18 +42,13 @@ export function flowDrafts(
     ({ type, workspace, payload: { run_id, ...payload } }) as EventInput
   const task = (type: string, task_id: string, payload: object) =>
     ({ type, task_id, workspace, payload }) as EventInput
-  const plan = (type: string, to: string): WakePlan | null =>
-    planWake(
-      { type },
-      'hub',
-      { assignee: to, trial_part: null, sourced: true },
-      roles.find((r) => r.id === to) ?? null,
-    )
-  const requeued = (task_id: string, to: string, payload: object) => {
-    const wake_plan = plan('task.requeued', to)
-    const wake = wake_plan === null ? {} : { wake_plan }
-    return task('task.requeued', task_id, { assignee: to, ...payload, ...wake })
+  /** 等多久没来就提醒使用者：没登记通知的也要催，照他一次领取的时长（D3）。 */
+  const plan = (to: string): WakePlan => {
+    const { role, minutes } = awaitPickupOf(roles.find((r) => r.id === to) as Principal)
+    return { role, pickup_minutes: Math.min(minutes, PICKUP_MINUTES_MAX) }
   }
+  const requeued = (task_id: string, to: string, payload: object) =>
+    task('task.requeued', task_id, { assignee: to, ...payload, wake_plan: plan(to) })
   const created: EventInput[] = []
   for (const { step: id, seat, round, to, inputs, missing } of moves.create) {
     const step = definition.steps.find(
@@ -67,7 +62,6 @@ export function flowDrafts(
       creator: { kind: 'hub' },
     })
     if (!knowledge.ok) return knowledge
-    const wakePlan = plan('task.created', to)
     created.push(
       basisTaskCreated(generateTaskId(at), {
         workspace,
@@ -77,7 +71,7 @@ export function flowDrafts(
         policyVersion: materials.policyVersion,
         knowledge: knowledge.data,
         basis: { kind: 'flow', run_id, step: id, seat, round, inputs, missing },
-        ...(wakePlan === null ? {} : { wakePlan }),
+        wakePlan: plan(to),
       }),
     )
   }

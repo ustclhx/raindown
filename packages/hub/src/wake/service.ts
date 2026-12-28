@@ -211,7 +211,12 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       const told = ledger.pickupOverdueRounds(task.id).length > 0
       if (told && !byTurns(task)) return []
       if (!arrangedFor(role, task, round)) return []
-      if (turnOf(task, round) === null) return []
+      if (byTurns(task)) {
+        // 轮到谁已经按名额分好了：没占满就叫，前面排着多少普通任务都一样。
+        if (turnOf(task, round) === null) return []
+        free--
+        return max !== null && used < max ? [triggerOf(task, round)] : []
+      }
       // 试单不占名额。
       if (item.kind !== 'trial' && free-- <= 0) return []
       return [triggerOf(task, round)]
@@ -412,7 +417,10 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
           flows: o.flows,
           state,
           now,
-          full: (role) => isFull(role) === true,
+          free: (role) => {
+            const { used, max } = queue.slots(role)
+            return max === null ? 0 : max - used
+          },
           call: (role) => sender.review(role),
         })
 
@@ -479,8 +487,12 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     },
     notified,
     waited(role, round, at) {
-      const since = turnOf(ledger.getTask(round.task_id), round)
+      const task = ledger.getTask(round.task_id)
+      const since = turnOf(task, round)
       if (since === null) return null
+      // 设置这一刻读不出来的，下次清扫再看。
+      const run = byTurns(task) ? flowBasisOf(task)?.run_id : undefined
+      if (run !== undefined && o.flows?.waiting(run).unreadable) return null
       if (sender.settling(role, round.seq) || awaitsReview(role, round)) return null
       const total = at - since
       const full = isFull(role)

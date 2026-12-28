@@ -1,8 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { linkSync, lstatSync, readdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs'
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+} from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+  brokenWorkspaceFile,
+  FLOW_UNREADABLE,
   type FlowDefinition,
   type FlowProblem,
   fail,
@@ -10,6 +20,7 @@ import {
   git,
   gitCommit,
   inspectConfigSubdir,
+  loadWorkspacesSync,
   ok,
   parseFlow,
   parseYaml,
@@ -21,7 +32,6 @@ import {
   unrecorded,
   unstage,
   withWriteLock,
-  workspaceRefsSync,
 } from '@raindown/core'
 import { stringify } from 'yaml'
 
@@ -104,13 +114,24 @@ function readFlow(abs: string, id: string): FlowFile | null {
   return { id, version, definition: parsed.definition, problems: [] }
 }
 
+export const LATER = `${FLOW_UNREADABLE}，过一会儿再试`
+
+/** 没有这个项目；项目的设置这一刻读不出来的，不说没有。 */
+export function noProject(home: string, workspace: string): Result<never> | null {
+  const loaded = existsSync(raindownPaths(home).workspaces) ? loadWorkspacesSync(home) : null
+  if (loaded?.ok && loaded.data.workspaces.some((w) => w.ref === workspace)) return null
+  return !loaded?.ok || brokenWorkspaceFile(home, workspace) !== null
+    ? fail('failure', 'flow_not_allowed', LATER)
+    : fail('failure', 'unknown_workspace', `没有项目 ${workspace}`)
+}
+
 export function createFlowFiles(home: string): FlowFiles {
   const config = raindownPaths(home).config
 
   /** 这个项目放工作流的文件夹；还没有就是 null。链接、不是文件夹的不读也不写。 */
   function dirOf(workspace: string): Result<string | null> {
-    if (!workspaceRefsSync(home).includes(workspace))
-      return fail('failure', 'unknown_workspace', `没有项目 ${workspace}`)
+    const none = noProject(home, workspace)
+    if (none !== null) return none
     for (const sub of [SUBDIR, join(SUBDIR, workspace.slice('ws/'.length))]) {
       const dir = inspectConfigSubdir(home, sub)
       if (dir.state === 'unsafe')

@@ -438,17 +438,24 @@ function survey(walk: Walk, now: number): Survey {
   const turn = new Set<Step>()
   const backup = new Map<Seat, string>()
   const s: Survey = { walk, now, out, skipped, turn, backup, pauses: [], done: false }
-  if (walk.ended === null) fillIn(s, backup)
-  const lost = (seat: Seat) => missed(seat) && !backup.has(seat)
+  if (walk.ended === null && walk.run.unreadable !== true) fillIn(s, backup)
+  const unsure = walk.run.unreadable === true
+  /** 还说不准有没有人顶上的，不算没成。 */
+  const undecided = (step: Step, seat: Seat) =>
+    unsure &&
+    !absent(step, seat) &&
+    (seat.chosen !== null || (step.place?.backup ?? []).some((id) => !seat.tried.includes(id)))
+  const lostAt = (step: Step) => (seat: Seat) =>
+    missed(seat) && !backup.has(seat) && !undecided(step, seat)
   const settled = (step: Step) =>
     skipped.has(step) ||
     (step.work === null
       ? step.seen
-      : !exhausted(step) && step.seats.every((x) => x.state === 'submitted' || lost(x)))
+      : !exhausted(step) && step.seats.every((x) => x.state === 'submitted' || lostAt(step)(x)))
   const pauses: FlowPause[] = []
   for (const step of walk.steps) {
     const ups = step.ups.filter((up) => !skipped.has(up))
-    const reachable = ups.flatMap((up) => up.seats).filter((x) => !lost(x)).length
+    const reachable = ups.flatMap((up) => up.seats.filter((x) => !lostAt(up)(x))).length
     // 够不够先于跳过：不然看它结论的下一步会被当成条件不满足跳过去，没成的那一份就没人能救了。
     if (!step.begun && !step.seen && reachable < needed(step, ups))
       pauses.push({ reason: 'not_enough', step: step.id })
@@ -458,7 +465,7 @@ function survey(walk: Walk, now: number): Survey {
     }
     if (exhausted(step)) pauses.push({ reason: 'back_exhausted', step: step.id })
     // 最后一步没有谁接着，自己查一次到齐。
-    if (step.downs.length === 0 && step.seats.some(lost))
+    if (step.downs.length === 0 && step.seats.some(lostAt(step)))
       pauses.push({ reason: 'not_enough', step: step.id })
   }
   if (walk.ended !== null) {
@@ -473,6 +480,10 @@ function survey(walk: Walk, now: number): Survey {
       (settled(step) && step.seats.every((x) => x.state === 'submitted')),
   )
   if (s.done) return s
+  if (unsure) {
+    s.pauses = [...walk.noted]
+    return s
+  }
   if (now >= walk.deadline) pauses.unshift({ reason: 'deadline' })
   for (const step of walk.steps)
     for (const seat of step.seats)
@@ -659,6 +670,9 @@ function swapUnfit(s: Survey, step: Step, seat: Seat, role: FlowRole): Unfit | n
   return then.backup.get(seat) === role.id ? null : unfit(then, step, seat, role, 'take')
 }
 
+/** 有的人的设置此刻读不出来时，要选人的地方都这样写。 */
+export const FLOW_UNREADABLE = '设置暂时读不出来'
+
 // ---------- 对外的四个 ----------
 
 const look = (run: RunFacts, now: number): Survey => survey(replay(run), now)
@@ -729,7 +743,7 @@ export const nextMoves: NextMoves = (run, now) => {
     const current = seat.task === id && HELD.has(seat.state)
     if (live && (moves.finish !== null || !current)) moves.cancel.push(id)
   }
-  if (moves.finish !== null) return moves
+  if (moves.finish !== null || run.unreadable === true) return moves
   for (const [seat, to] of s.backup) moves.backup.push({ task_id: seat.task as string, to })
   moves.clear = w.noted.filter((p) => !s.pauses.some((x) => samePause(p, x)))
   moves.pause = s.pauses.filter((p) => !w.noted.some((x) => samePause(p, x)))
@@ -780,6 +794,9 @@ export const seatUnfit: SeatUnfit = (run, now, { step: id, seat: n, role, act, r
     return { code: 'flow_person_unfit', message: '这次运行里没有这一份' }
   const fresh = act === 'assign' && (role.id !== seat.who || seat.state === 'failed')
   const why = fresh ? swapUnfit(s, step, seat, role) : unfit(s, step, seat, role, act)
+  // 有的人读不出来，说不行的不算数：过一会儿再看。
+  if (why !== null && run.unreadable === true)
+    return { code: 'flow_paused', message: `${FLOW_UNREADABLE}，过一会儿再试` }
   if (why !== null)
     return {
       code: 'flow_person_unfit',
@@ -829,6 +846,7 @@ export const decisionProblem: DecisionProblem = (run, now, d) => {
     (p) => p.reason === 'person_unfit' && p.step === step.id && p.seat === seat.seat,
   )
   if (seat.state === 'waiting' && !stuck) return '还没轮到这一份，轮到时没有合适的人才要你选'
+  if (run.unreadable === true) return `${FLOW_UNREADABLE}，过一会儿再点`
   const name = flowPersonName(run.roles, d.to)
   const role = run.roles.find((r) => r.id === d.to)
   if (role === undefined) return `${name} 不在了，换一个`

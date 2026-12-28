@@ -30,7 +30,7 @@ import {
   type Result,
   type RunFacts,
   raindownPaths,
-  readPrincipalsForAutomation,
+  readPrincipalsNow,
   readRun,
   roleActor,
   type SeatState,
@@ -38,7 +38,6 @@ import {
   seatUnfit,
   type TaskView,
   USER_ACTOR,
-  workspaceRefsSync,
 } from '@raindown/core'
 import { z } from 'zod'
 import { isClaimDue } from '../delivery/expiry.ts'
@@ -56,6 +55,8 @@ import {
   FLOW_GONE,
   type FlowFile,
   flowFilePath,
+  LATER,
+  noProject,
   tooLarge,
 } from './files.ts'
 import { inOrder } from './order.ts'
@@ -86,6 +87,8 @@ export interface FlowInboxItem {
   source_seq: number
   title: string
   body: string
+  /** 有的人的设置这一刻读不出来，说不准：已经有这一条的不改它。 */
+  keep?: true
   provenance?: Provenance
 }
 
@@ -112,6 +115,8 @@ export interface FlowRuntime {
 }
 
 export interface FlowWaiting {
+  /** 有的人的设置这一刻读不出来：不叫也不催，下次再看。 */
+  unreadable: boolean
   /** 同时在做的还空几个位置。 */
   free: number
   /** 按步骤的先后，同一步里按位置。 */
@@ -129,6 +134,22 @@ const startWords = z.object({ ask, key })
 const badInput = (error: z.ZodError): Result<never> =>
   fail('usage', 'invalid_arguments', error.issues[0]?.message ?? '')
 
+/** 此刻的人；`unreadable` 是设置读不出来的几个，全都说不准时是 null。 */
+interface People {
+  roles: readonly Principal[]
+  unreadable: ReadonlySet<string> | null
+}
+/** 定义里写了的人，含候补。 */
+const placed = (def: FlowDefinition): string[] =>
+  Object.values(def.places).flatMap((p) => [...p.who, ...(p.backup ?? [])])
+/** 这次运行用得到的人：定义里写的，和后来换上的。 */
+const peopleOf = (run: Pick<RunFacts, 'definition' | 'facts'>): string[] => [
+  ...placed(run.definition),
+  ...run.facts.flatMap((f) =>
+    'to' in f ? [f.to] : f.kind === 'decided' && f.decision.op === 'swap' ? [f.decision.to] : [],
+  ),
+]
+
 const nothing = (m: Moves): boolean =>
   m.finish === null &&
   [m.create, m.rework, m.backup, m.cancel, m.clear, m.pause].every((x) => x.length === 0)
@@ -141,11 +162,13 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
 
   // ---------- 此刻的事实 ----------
 
-  /** 此刻全部读得出的角色；同步读，之后到写入没有等待。 */
-  const rolesNow = (): Principal[] =>
-    readPrincipalsForAutomation(home, workspaceRefsSync(home)).flatMap((r) =>
-      r.ok ? [r.principal] : [],
-    )
+  /** 此刻读得出的角色，和读不出的是哪几个；同步读，之后到写入没有等待。 */
+  const peopleNow = (): People => {
+    const { principals, unreadable } = readPrincipalsNow(home)
+    return { roles: principals, unreadable }
+  }
+  const anyUnreadable = ({ unreadable }: People, ids: readonly string[]) =>
+    unreadable === null || ids.some((id) => unreadable.has(id))
   const readFacts = (run_id: string, pending?: FlowPending) => {
     const facts = ledger.flowFacts(run_id, pending)
     return facts === null ? null : { ...facts, facts: facts.facts.map(shownFact) }
@@ -164,11 +187,13 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   }
   const factsOf = (
     run_id: string,
-    roles: readonly Principal[] = rolesNow(),
+    people: People = peopleNow(),
     pending?: FlowPending,
   ): RunFacts | null => {
     const facts = pending === undefined ? sharedFacts(run_id) : readFacts(run_id, pending)
-    return facts === null ? null : { ...facts, roles }
+    if (facts === null) return null
+    const unreadable = anyUnreadable(people, peopleOf(facts))
+    return { ...facts, roles: people.roles, ...(unreadable ? { unreadable } : {}) }
   }
   const startedOf = (row: FlowRunRow) =>
     ledger.eventsAfter(row.started_seq - 1, {}, 1)[0] as EventOf<'flow.started'>
@@ -190,16 +215,16 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     models: Readonly<Record<string, string>> = {},
   ): FlowProblem[] => {
     const found = secretProblems(def, secret)
-    return found.length > 0
-      ? found
-      : checkFlow(def, {
-          workspace,
-          roles: rolesNow().map((r) =>
-            r.model === undefined && Object.hasOwn(models, r.id)
-              ? { ...r, model: models[r.id] }
-              : r,
-          ),
-        })
+    if (found.length > 0) return found
+    const people = peopleNow()
+    if (anyUnreadable(people, placed(def)))
+      return [{ at: '', code: 'person_missing', message: LATER }]
+    return checkFlow(def, {
+      workspace,
+      roles: people.roles.map((r) =>
+        r.model === undefined && Object.hasOwn(models, r.id) ? { ...r, model: models[r.id] } : r,
+      ),
+    })
   }
   /** 要存的这一份：写法、密钥、对不对得上、放不放得下，按次序核，前一样有问题就先说它。 */
   function toSave(
@@ -239,9 +264,9 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   }
 
   /** 这次运行此刻的样子；`rows` 之外的几处也用它算出来的状态。 */
-  function reader(run_id: string, roles?: readonly Principal[]) {
+  function reader(run_id: string, people?: People) {
     const row = ledger.flowRun(run_id)
-    const facts = row === null ? null : factsOf(run_id, roles)
+    const facts = row === null ? null : factsOf(run_id, people)
     if (row === null || facts === null) return null
     const ended = row.ended_seq === null ? null : ledger.eventsAfter(row.ended_seq - 1, {}, 1)[0]
     return runReader({
@@ -278,8 +303,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const words = startWords.safeParse({ ask: input.ask.trim(), key: input.key })
     if (!words.success) return badInput(words.error)
     if (secret(words.data.ask)) return hasSecret('开跑时写的话')
-    if (!workspaceRefsSync(home).includes(workspace))
-      return fail('failure', 'unknown_workspace', `没有项目 ${workspace}`)
+    const none = noProject(home, workspace)
+    if (none !== null) return none
     /** 同一个重发号：整个请求都一样才是同一次，不然报错并说出原来是哪一次。 */
     const again = (): Result<{ run_id: string }> | null => {
       const prior = ledger
@@ -340,8 +365,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
         ],
         { actor: USER_ACTOR, at },
       )
-      const roles = rolesNow()
-      const next = draftsNow(factsOf(run_id, roles) as RunFacts, roles, made, at)
+      const people = peopleNow()
+      const next = draftsNow(factsOf(run_id, people) as RunFacts, people.roles, made, at)
       if (!next.ok) return next
       tx.append(next.data, { actor: 'hub', at })
       return ok({ run_id })
@@ -360,8 +385,9 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const written = ledger.withTaskSnapshot<null>(run_id, (snap, tx) => {
       const at = snap.now
       const row = ledger.flowRun(run_id) as FlowRunRow
-      const roles = rolesNow()
-      const facts = factsOf(run_id, roles) as RunFacts
+      const people = peopleNow()
+      const { roles } = people
+      const facts = factsOf(run_id, people) as RunFacts
       if (seen !== facts.seq)
         return fail('failure', 'flow_run_changed', '刚刚又有了新的进展，请看过现在的样子再点')
       const problem = decisionProblem(facts, at, d)
@@ -390,7 +416,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
           user.push(swapDraft(ledger, facts.workspace, seat.task_id, to, at))
       }
       tx.append(user, { actor: USER_ACTOR, at })
-      const next = draftsNow(factsOf(run_id, roles) as RunFacts, roles, made, at)
+      const next = draftsNow(factsOf(run_id, people) as RunFacts, roles, made, at)
       if (!next.ok) return next
       if (next.data.length > 0) tx.append(next.data, { actor: 'hub', at })
       return ok(null)
@@ -404,7 +430,13 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     u === null ? null : { code: u.code, message: u.message }
 
   /** 以这次请求刚认出来的那一份为准，其余的现读。 */
-  const rolesWith = (role: Principal) => [...rolesNow().filter((r) => r.id !== role.id), role]
+  const peopleWith = (role: Principal): People => {
+    const { roles, unreadable } = peopleNow()
+    return {
+      roles: [...roles.filter((r) => r.id !== role.id), role],
+      unreadable: unreadable && new Set([...unreadable].filter((id) => id !== role.id)),
+    }
+  }
 
   const hooks: DeliveryHooks = {
     beforeTasks: () => null,
@@ -418,7 +450,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       if (act === 'report' && !mine) return null
       // 自己的已经到期、清扫还没写下：由领取和上报那边当场写到期，说领取已经失效。
       if (mine && isClaimDue(claim, now())) return null
-      const facts = factsOf(at.run_id, rolesWith(role))
+      const facts = factsOf(at.run_id, peopleWith(role))
       if (facts === null) return null
       const { step, seat } = at
       return refusalOf(
@@ -451,13 +483,13 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       const made = await materials()
       const { run_id, step, seat } = at
       return (outcome, when) => {
-        const roles = rolesNow()
-        const role = roles.find(
-          (r) => roleActor(r.id) === ledger.activeClaim(task.id)?.claimant,
-        ) as Principal
+        const people = peopleNow()
+        const { roles } = people
+        const role = roles.find((r) => roleActor(r.id) === ledger.activeClaim(task.id)?.claimant)
         if (outcome.kind === 'done') {
+          if (role === undefined) return fail('failure', 'flow_paused', LATER)
           const reported = outcome.submission.model?.reported
-          const unfit = seatUnfit(factsOf(run_id, roles) as RunFacts, when, {
+          const unfit = seatUnfit(factsOf(run_id, people) as RunFacts, when, {
             step,
             seat,
             role,
@@ -467,7 +499,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
           if (unfit !== null) return fail('failure', unfit.code, unfit.message)
         }
         const pending: FlowPending = { kind: 'report', task_id: task.id, outcome, at: when }
-        return draftsNow(factsOf(run_id, roles, pending) as RunFacts, roles, made, when)
+        return draftsNow(factsOf(run_id, people, pending) as RunFacts, roles, made, when)
       }
     },
   }
@@ -475,7 +507,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   const readDoc: FlowRuntime['readDoc'] = (principal, task_id, claim_id, submission_id, part) =>
     readFlowDoc(
       ledger,
-      (id) => factsOf(id, rolesWith(principal)),
+      (id) => factsOf(id, peopleWith(principal)),
       principal,
       { task_id, claim_id, submission_id, part },
       now(),
@@ -490,8 +522,9 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
         if (!stuck(run_id)) continue
         const made = await materials()
         const r = ledger.withTaskSnapshot<null>(run_id, (snap, tx) => {
-          const roles = rolesNow()
-          const next = draftsNow(factsOf(run_id, roles) as RunFacts, roles, made, snap.now)
+          const people = peopleNow()
+          const facts = factsOf(run_id, people) as RunFacts
+          const next = draftsNow(facts, people.roles, made, snap.now)
           if (!next.ok) return next
           if (next.data.length > 0) tx.append(next.data, { actor: 'hub', at: snap.now })
           return ok(null)
@@ -526,7 +559,10 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       // 记下的停因，不是此刻算出来的：点了决定还没清掉的，条目还在。
       ...row.pauses.map((pause) => {
         const seq = notedAt(pause)
-        return item(String(seq), seq, '工作流停下了', r.pauseMessage(pause))
+        return {
+          ...item(String(seq), seq, '工作流停下了', r.pauseMessage(pause)),
+          ...(facts.unreadable ? { keep: true as const } : {}),
+        }
       }),
       ...r.turns().map(({ step }) => {
         // 前面任何一份重交过，或者前面那一步又看过一次，就是新的一次看稿。
@@ -557,7 +593,9 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const facts = factsOf(run_id)
     const at = now()
     const state = facts === null ? null : readRun(facts, at)
-    if (facts === null || state === null || state.ended !== null) return { free: 0, seats: [] }
+    const unreadable = facts?.unreadable === true
+    if (facts === null || state === null || state.ended !== null)
+      return { unreadable, free: 0, seats: [] }
     const { definition, roles } = facts
     const working = state.steps.flatMap((s) => s.seats).filter((x) => x.state === 'working').length
     const seats = inOrder(definition.steps).flatMap(({ id }) =>
@@ -576,7 +614,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
         },
       ),
     )
-    return { free: definition.limits.parallel - working, seats }
+    return { unreadable, free: definition.limits.parallel - working, seats }
   }
 
   // ---------- 对外 ----------
@@ -619,29 +657,33 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     remove: (workspace, id, seen) => files.remove(workspace, id, seen),
     templates: flowTemplates,
     people: async (workspace) => {
-      if (!workspaceRefsSync(home).includes(workspace))
-        return fail('failure', 'unknown_workspace', `没有项目 ${workspace}`)
-      const roles = rolesNow()
+      const none = noProject(home, workspace)
+      if (none !== null) return none
+      const { roles, unreadable } = peopleNow()
+      if (unreadable === null) return fail('failure', 'flow_not_allowed', LATER)
       const blocked = (r: Principal) => {
         const name = flowPersonName(roles, r.id)
         if (hasActCapability(r.can)) return `${name} 能派活，不能接只读的活`
         return r.workspaces.includes(workspace) ? null : `${name} 不能进这个项目`
       }
       return ok({
-        people: roles.map((r) => ({
-          id: r.id,
-          name: r.name,
-          model: r.model ?? null,
-          blocked: blocked(r),
-        })),
+        people: [
+          ...roles.map((r) => ({
+            id: r.id,
+            name: r.name,
+            model: r.model ?? null,
+            blocked: blocked(r),
+          })),
+          ...[...unreadable].map((id) => ({ id, name: id, model: null, blocked: LATER })),
+        ],
         models: [...new Set(roles.flatMap((r) => r.model ?? []))].sort(),
       })
     },
     start,
     runs: (workspace, limit) => {
-      const roles = rolesNow()
+      const people = peopleNow()
       return ledger.flowRuns({ workspace, limit }).flatMap((r) => {
-        const read = reader(r.run_id, roles)
+        const read = reader(r.run_id, people)
         return read === null ? [] : [read.summary()]
       })
     },
