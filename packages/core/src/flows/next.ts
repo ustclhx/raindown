@@ -28,7 +28,7 @@ import type {
 } from './types.ts'
 
 /**
- * 推进（add-flows D3–D5、D11）：全是纯函数。分两步，四个对外的函数都从这两步得出，不各算一套：
+ * 推进（add-flows D3–D5、D11）：全是纯函数。分两步，对外的函数都从这两步得出，不各算一套：
  *
  * 1. `replay` 按序号把事实走一遍，得到每个位置此刻的样子。出现界线时当场把它后面的都作废，等于"界线之前的
  *    一律不算"，不用另比先后。
@@ -438,17 +438,24 @@ function survey(walk: Walk, now: number): Survey {
   const turn = new Set<Step>()
   const backup = new Map<Seat, string>()
   const s: Survey = { walk, now, out, skipped, turn, backup, pauses: [], done: false }
-  if (walk.ended === null) fillIn(s, backup)
-  const lost = (seat: Seat) => missed(seat) && !backup.has(seat)
+  const unsure = walk.run.unreadable !== undefined
+  if (walk.ended === null && !unsure) fillIn(s, backup)
+  /** 还说不准有没有人顶上的，不算没成。 */
+  const undecided = (step: Step, seat: Seat) =>
+    unsure &&
+    !absent(step, seat) &&
+    (seat.chosen !== null || (step.place?.backup ?? []).some((id) => !seat.tried.includes(id)))
+  const lostAt = (step: Step) => (seat: Seat) =>
+    missed(seat) && !backup.has(seat) && !undecided(step, seat)
   const settled = (step: Step) =>
     skipped.has(step) ||
     (step.work === null
       ? step.seen
-      : !exhausted(step) && step.seats.every((x) => x.state === 'submitted' || lost(x)))
+      : !exhausted(step) && step.seats.every((x) => x.state === 'submitted' || lostAt(step)(x)))
   const pauses: FlowPause[] = []
   for (const step of walk.steps) {
     const ups = step.ups.filter((up) => !skipped.has(up))
-    const reachable = ups.flatMap((up) => up.seats).filter((x) => !lost(x)).length
+    const reachable = ups.flatMap((up) => up.seats.filter((x) => !lostAt(up)(x))).length
     // 够不够先于跳过：不然看它结论的下一步会被当成条件不满足跳过去，没成的那一份就没人能救了。
     if (!step.begun && !step.seen && reachable < needed(step, ups))
       pauses.push({ reason: 'not_enough', step: step.id })
@@ -458,7 +465,7 @@ function survey(walk: Walk, now: number): Survey {
     }
     if (exhausted(step)) pauses.push({ reason: 'back_exhausted', step: step.id })
     // 最后一步没有谁接着，自己查一次到齐。
-    if (step.downs.length === 0 && step.seats.some(lost))
+    if (step.downs.length === 0 && step.seats.some(lostAt(step)))
       pauses.push({ reason: 'not_enough', step: step.id })
   }
   if (walk.ended !== null) {
@@ -473,10 +480,16 @@ function survey(walk: Walk, now: number): Survey {
       (settled(step) && step.seats.every((x) => x.state === 'submitted')),
   )
   if (s.done) return s
-  if (now >= walk.deadline) pauses.unshift({ reason: 'deadline' })
-  for (const step of turn)
+  const late: FlowPause[] = now >= walk.deadline ? [{ reason: 'deadline' }] : []
+  if (unsure) {
+    // 到没到时限不靠读人；别的停因照记着的，读得出了再算。
+    s.pauses = [...late, ...walk.noted.filter((p) => p.reason !== 'deadline')]
+    return s
+  }
+  pauses.unshift(...late)
+  for (const step of walk.steps)
     for (const seat of step.seats)
-      if (seat.state === 'waiting' && !canTake(s, step, seat, seat.who))
+      if ((seat.state !== 'waiting' || turn.has(step)) && !canCome(s, step, seat))
         pauses.push({ reason: 'person_unfit', step: step.id, seat: seat.seat })
   s.pauses = pauses
   return s
@@ -630,6 +643,24 @@ function canTake(s: Survey, step: Step, seat: Seat, id: string): boolean {
   return role !== undefined && unfit(s, step, seat, role, act) === null
 }
 
+/** 下一步要他来领、来取的，他来了按哪一种核；别的状态不等人来。 */
+const COMING: Partial<Record<FlowSeatState, Act>> = {
+  waiting: 'assign',
+  open: 'start',
+  expired: 'start',
+  answered: 'continue',
+}
+/**
+ * 在等的人此刻来了做不做得了。任务建好以后登记也会变：名额满、停下会自己解除，人不合适不会，不停下请使用者
+ * 换人就没有谁能动。手上正在做的不看：交的时候再核，由他提问。
+ */
+function canCome(s: Survey, step: Step, seat: Seat): boolean {
+  const act = COMING[seat.state]
+  if (act === undefined) return true
+  const role = s.walk.run.roles.find((r) => r.id === seat.who)
+  return role !== undefined && unfit(s, step, seat, role, act) === null
+}
+
 /**
  * 使用者想把这一份换给他，不行的原因。没成的那一份点了以后不是直接换，要等推进时选上：所以照点了以后的样子
  * 真的选一遍，选得上才算能点。`s.walk` 是这次调用自己走出来的，改了不影响别处。
@@ -641,7 +672,10 @@ function swapUnfit(s: Survey, step: Step, seat: Seat, role: FlowRole): Unfit | n
   return then.backup.get(seat) === role.id ? null : unfit(then, step, seat, role, 'take')
 }
 
-// ---------- 对外的四个 ----------
+/** 有的人的设置此刻读不出来时，要选人的地方都这样写。 */
+export const FLOW_UNREADABLE = '设置暂时读不出来'
+
+// ---------- 对外的五个 ----------
 
 const look = (run: RunFacts, now: number): Survey => survey(replay(run), now)
 
@@ -654,6 +688,28 @@ function stepState(s: Survey, step: Step): FlowStepState {
   if (step.seats.every((x) => x.state === 'waiting')) return 'waiting'
   const over = step.seats.every((x) => x.state === 'submitted' || absent(step, x))
   return over && !exhausted(step) ? 'done' : 'running'
+}
+
+/**
+ * 接下来还用得到谁：没做完的位置上现在的人，和没成时还能换上的（使用者选了谁就是谁，不然是没试过的候补）。换走的、
+ * 交了的、不会跑的步骤里的都不算；退回重做时那一份又没做完，那位就又算了。
+ */
+export function peopleNeeded(run: Omit<RunFacts, 'roles' | 'unreadable'>): string[] {
+  const w = replay({ ...run, roles: [] })
+  if (w.ended !== null) return []
+  const out = surelyOut(w)
+  const next = (step: Step, seat: Seat) =>
+    seat.chosen !== null
+      ? [seat.chosen]
+      : (step.place?.backup ?? []).filter((id) => !seat.tried.includes(id))
+  const ids = w.steps
+    .filter((step) => !out.has(step))
+    .flatMap((step) =>
+      step.seats
+        .filter((seat) => seat.state !== 'submitted' && !absent(step, seat))
+        .flatMap((seat) => [...(seat.state === 'failed' ? [] : [seat.who]), ...next(step, seat)]),
+    )
+  return [...new Set(ids)]
 }
 
 export const readRun: ReadRun = (run, now) => {
@@ -715,7 +771,7 @@ export const nextMoves: NextMoves = (run, now) => {
   for (const [seat, to] of s.backup) moves.backup.push({ task_id: seat.task as string, to })
   moves.clear = w.noted.filter((p) => !s.pauses.some((x) => samePause(p, x)))
   moves.pause = s.pauses.filter((p) => !w.noted.some((x) => samePause(p, x)))
-  if (s.pauses.length > 0) return moves
+  if (s.pauses.length > 0 || run.unreadable !== undefined) return moves
   for (const step of s.turn) {
     const { inputs, missing } = upstream(step)
     for (const seat of step.seats) {
@@ -762,6 +818,9 @@ export const seatUnfit: SeatUnfit = (run, now, { step: id, seat: n, role, act, r
     return { code: 'flow_person_unfit', message: '这次运行里没有这一份' }
   const fresh = act === 'assign' && (role.id !== seat.who || seat.state === 'failed')
   const why = fresh ? swapUnfit(s, step, seat, role) : unfit(s, step, seat, role, act)
+  // 有的人读不出来，说不行的不算数：过一会儿再看。
+  if (why !== null && run.unreadable !== undefined)
+    return { code: 'flow_paused', message: `${FLOW_UNREADABLE}，过一会儿再试` }
   if (why !== null)
     return {
       code: 'flow_person_unfit',
@@ -811,6 +870,7 @@ export const decisionProblem: DecisionProblem = (run, now, d) => {
     (p) => p.reason === 'person_unfit' && p.step === step.id && p.seat === seat.seat,
   )
   if (seat.state === 'waiting' && !stuck) return '还没轮到这一份，轮到时没有合适的人才要你选'
+  if (run.unreadable !== undefined) return `${FLOW_UNREADABLE}，过一会儿再点`
   const name = flowPersonName(run.roles, d.to)
   const role = run.roles.find((r) => r.id === d.to)
   if (role === undefined) return `${name} 不在了，换一个`

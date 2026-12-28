@@ -91,7 +91,7 @@ const TASK_READS = [
 /** 不算读任务的，按理由分组。 */
 const OTHER: Readonly<Record<string, readonly string[]>> = {
   '写入、维护': ['append', 'appendMany', 'rebuild', 'backupTo', 'close'],
-  只给序号: ['seq'],
+  '只给序号、只答是不是正在写': ['seq', 'writing'],
   '整份投影，只在测试里对照重建前后': ['snapshot'],
   '只给角色自己凭据、试单的状态，不给任务': [
     'roleCredentialEvidence',
@@ -225,7 +225,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/delivery/service.ts': [
     '领取、上报、父任务先过 canSeeTask；总入口重发号命中的只回建成时的样子；其余只给使用者',
     {
-      activeClaim: 5,
+      activeClaim: 6,
       claimReport: 1,
       evidenceAttempts: 2,
       findTaskByIdempotencyKey: 1,
@@ -254,15 +254,38 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     { getInboxItem: 2 },
   ],
   'hub/src/inbox/pusher.ts': [OWNER, { listInboxItems: 2, subscribe: 1 }],
+  'hub/src/flows/apply-moves.ts': [HUB, { handoffStopClaim: 1, taskClaims: 1 }],
+  'hub/src/flows/doc.ts': [
+    '按页读先过 canSeeTask，再核领取是不是它此刻的，读的是不是给它的那几份；说明里只写这一轮给它的',
+    { activeClaim: 1, getTask: 1, taskObservation: 1, taskSubmissions: 1 },
+  ],
+  'hub/src/flows/service.ts': [
+    '使用者的页面、收件箱和中枢自己推进；给角色的只有拒绝的话（算法写好，只说它自己）和 doc.ts 的两样',
+    {
+      activeClaim: 2,
+      eventsAfter: 2,
+      eventsByPayload: 1,
+      flowFacts: 1,
+      flowRun: 6,
+      flowRuns: 4,
+      flowSeatsBetween: 1,
+      taskObservation: 1,
+      withTaskSnapshot: 3,
+      taskRound: 1,
+    },
+  ],
+  'hub/src/flows/view.ts': [OWNER, { latestTaskEvent: 1 }],
   'hub/src/inbox/reactor.ts': [
     OWNER,
     {
-      eventsAfter: 1,
-      getInboxItem: 5,
+      flowRun: 1,
+      flowRuns: 2,
+      eventsAfter: 2,
+      getInboxItem: 6,
       getReply: 1,
-      getTask: 8,
+      getTask: 9,
       chats: 1,
-      listInboxItems: 4,
+      listInboxItems: 6,
       listTasks: 1,
       pickupOverdueRounds: 2,
       subscribe: 1,
@@ -270,10 +293,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskEvents: 7,
     },
   ],
-  'hub/src/inbox/read.ts': [
-    '条目给没有绑定角色的会话之前过 unboundInboxItem',
-    { getTask: 1, listInboxItems: 1 },
-  ],
+  'hub/src/inbox/read.ts': ['条目给没有绑定角色的会话之前过 unboundInboxItem', { getTask: 1 }],
   'hub/src/inbox/routes.ts': [
     '只给使用者和没有绑定角色的会话；后者过 unboundInboxItem',
     { listInboxItems: 1 },
@@ -303,10 +323,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/ledger/chat.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
   'hub/src/ledger/chat-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 9 }],
   'hub/src/ledger/flow-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 4 }],
-  'hub/src/ledger/flow.ts': [
-    '账本自己的投影；几个读法只给中枢推进和使用者的页面，还没有人用',
-    { SQL: 6 },
-  ],
+  'hub/src/ledger/flow.ts': ['账本自己的投影；几个读法只给中枢推进和使用者的页面', { SQL: 6 }],
   'hub/src/ledger/knowledge-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 1 }],
   'hub/src/ledger/observation-brief.ts': [
     '任务说明的观察一节，任务由路由先判过',
@@ -322,7 +339,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     {
       activeClaim: 1,
       eventsAfter: 1,
-      getTask: 1,
+      getTask: 2,
       listTasks: 1,
       roleTaskLookup: 2,
       taskObservation: 2,
@@ -337,7 +354,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     {
       countTasks: 1,
       getReply: 1,
-      getTask: 8,
+      getTask: 9,
       latestTaskEvent: 2,
       listTasks: 3,
       openAutomationTask: 1,
@@ -351,8 +368,8 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     },
   ],
   'hub/src/ledger/unbound.ts': [
-    '没有绑定角色的会话读之前，用 canUnboundSeeTask 判',
-    { roleTaskLookup: 1 },
+    '没有绑定角色的会话读之前，用 canUnboundSeeTask 判；日报只看它记的来源，写日报时取提醒说的是哪种来源',
+    { dailyReport: 1, getTask: 1, roleTaskLookup: 1 },
   ],
   'hub/src/ledger/unopened.ts': ['账本自己的核对和投影，不对外', { SQL: 1 }],
   'hub/src/outcomes/preview.ts': [OWNER, { dailyReport: 1 }],
@@ -456,6 +473,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskSubmissions: 2,
     },
   ],
+  'hub/src/wake/flow-turns.ts': [
+    '只算轮到谁，不交给角色',
+    { getTask: 1, listTasks: 1, pickupOverdueRounds: 2, taskRound: 3 },
+  ],
   'hub/src/wake/service.ts': [
     '发通知前用 canSeeTask 判收通知的角色',
     {
@@ -463,7 +484,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       chats: 4,
       eventsAfter: 2,
       eventsBetween: 1,
-      getTask: 4,
+      getTask: 5,
       listTasks: 3,
       pickupOverdueRounds: 2,
       subscribe: 1,

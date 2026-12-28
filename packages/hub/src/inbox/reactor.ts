@@ -14,6 +14,7 @@ import {
   type InboxVia,
   inspectPrincipalsDir,
   isChatEventType,
+  isFlowEventType,
   type LedgerEvent,
   PRINCIPAL_FILE_MAX_BYTES,
   parseRoleActor,
@@ -27,6 +28,8 @@ import {
   withoutReportOutcomes,
 } from '@raindown/core'
 import { chatItemId } from '../chat/expiry.ts'
+import { flowBasisOf } from '../flows/basis.ts'
+import type { FlowRuntime } from '../flows/service.ts'
 import { approvalsOf, waitingApproval } from '../ledger/approvals.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import type { HubLogger } from '../server/maintenance.ts'
@@ -42,7 +45,8 @@ import { BLOCKED_LABEL, localMinute } from './words.ts'
  * - `task.claim_expired` → 开一条"领取到期"条目（没有回复动作；试单不开，add-role-claims D10）；
  * - `task.unblocked`、`task.requeued`、换手、试单结束、终态 → 关闭该任务未关闭的条目（换手连提问一起关）；
  * - `task.pickup_overdue` → 开一条"没人来领"条目，带 `claim_id` 的是"没来取"（add-bot-connect D16）（`pick` 来源，没有回复动作，add-bot-access D15），
- *   这一轮结束（领走或转手、取消、再次入队）时按序号关闭；其他来源的条目不受它影响。
+ *   这一轮结束（领走或转手、取消、再次入队）时按序号关闭；其他来源的条目不受它影响；
+ * - 工作流停下、轮到使用者看（add-flows 4.9）→ 各开一条，没有任务编号；该有哪几条由工作流给，这里只补开和关闭。
  *
  * **幂等**：条目 id 由源事件确定（`blk.<seq>`、`exp.<seq>`、`pick.<seq>`），账本拒绝重复创建（`duplicate_item`）
  * 与重复关闭（`item_closed`）。关闭只作用于"源事件 seq 小于关闭事件 seq"的条目，所以重放旧事件
@@ -68,6 +72,8 @@ export interface InboxReactorOptions {
   cursorPath?: string
   /** 写入收件箱事件的操作者，默认 `hub`。 */
   actor?: string
+  /** 工作流此刻该有的条目；不给就不产生这一种。 */
+  flows?: Pick<FlowRuntime, 'inbox'>
   /** 数据目录：到期条目从 `config/principals/<标识>.yaml` 读角色名；缺省或读不到时写角色标识。 */
   home?: string
 }
@@ -84,6 +90,8 @@ export interface InboxReactor {
   handle(event: LedgerEvent): void
   /** 立即做一次兜底核对（启动时与写入失败后的 drain 会自动做）。 */
   reconcile(): void
+  /** 定时清扫里、工作流推进之后：设置坏了又修好时账本里没有新事件，停着的提醒照此刻改过来（add-flows D11）。 */
+  syncFlows(): void
 }
 
 const CLOSING: Partial<Record<LedgerEvent['type'], InboxCloseReason>> = {
@@ -685,6 +693,78 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   }
 
   /**
+   * 工作流的条目：该有的没开过就开，不该有的关掉。编号跟着引起它的那条事件走，已经关过的不再开；清掉以后再停、
+   * 重交以后再轮到看，编号是新的。
+   */
+  function syncFlow(run_id: string) {
+    if (o.flows === undefined) return
+    const run = ledger.flowRun(run_id)
+    if (run === null) return
+    const want = o.flows.inbox(run_id)
+    const { workspace } = run
+    const closed: Pick<
+      Extract<EventInput, { type: 'inbox.item_closed' }>['payload'],
+      'reason' | 'note'
+    > =
+      run.state === 'running'
+        ? { reason: 'task_running', note: '这件事不用再处理了，这条提醒自动关闭' }
+        : {
+            reason: run.state === 'done' ? 'task_done' : 'task_cancelled',
+            note: '这次运行已经结束，这条提醒自动关闭',
+          }
+    const open = ledger
+      .listInboxItems({ source: 'flow', state: 'open', workspace, limit: -1 })
+      .filter((i) => i.source_ref === run_id)
+    const bodyOf = (w: { body: string }) => clipText(w.body, INBOX_BODY_MAX)
+    /** 建的时候带没带外部标记；条目总在引起它的那条事件之后建。 */
+    const openedWithMark = (w: { item_id: string; source_seq: number }) =>
+      ledger
+        .eventsAfter(w.source_seq, { workspace }, -1)
+        .some(
+          (e) =>
+            e.type === 'inbox.item_created' &&
+            e.payload.item_id === w.item_id &&
+            e.payload.provenance !== undefined,
+        )
+    write(
+      ...open
+        .filter((i) => !want.some((w) => w.item_id === i.id))
+        .map(
+          (i): EventInput => ({
+            type: 'inbox.item_closed',
+            workspace,
+            payload: { item_id: i.id, ...closed },
+          }),
+        ),
+      // 停因还在、说的话变了（例如换了一个人，还差的份数少了）：改这一条，不重新提醒。改不了外部标记，所以要新带上
+      // 标记的不改，以运行页为准。
+      ...want.flatMap((w): EventInput[] => {
+        const now = open.find((i) => i.id === w.item_id)
+        const body = bodyOf(w)
+        if (now === undefined || now.body === body || w.keep) return []
+        if (w.provenance !== undefined && !openedWithMark(w)) return []
+        return [{ type: 'inbox.item_updated', workspace, payload: { item_id: w.item_id, body } }]
+      }),
+      ...want
+        .filter((w) => ledger.getInboxItem(w.item_id) === null)
+        .map(({ keep: _keep, ...w }) =>
+          inboxItemCreated(ledger, {
+            workspace,
+            payload: {
+              ...w,
+              source: 'flow',
+              source_ref: run_id,
+              title: clipText(w.title, INBOX_TITLE_MAX),
+              body: bodyOf(w),
+              // 都在运行页上处理：条目上没有回复动作。
+              actions: [],
+            },
+          }),
+        ),
+    )
+  }
+
+  /**
    * 没人来取的对话（add-conversation D14）：提醒由 30 秒清扫开，这里只管关。说的那一次等待过去了（取走、结束、
    * 对话删掉）就关，只看此刻，所以补处理和重启后的核对用的是同一段。
    */
@@ -710,10 +790,32 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     )
   }
 
-  function handle(e: LedgerEvent) {
+  /** 这条事件是哪次运行的；不是工作流的为 null。 */
+  const runOf = (e: LedgerEvent): string | null => {
+    if (isFlowEventType(e.type)) return (e.payload as { run_id: string }).run_id
+    if (e.task_id === undefined || !e.type.startsWith('task.')) return null
+    return flowBasisOf(ledger.getTask(e.task_id))?.run_id ?? null
+  }
+
+  /** 这一批里有动静的几次运行：一次写入有好几条事件，等都处理完，每次运行只核对一遍。 */
+  const runsDue = new Set<string>()
+  function syncRuns() {
+    for (const run_id of runsDue) {
+      runsDue.delete(run_id)
+      try {
+        syncFlow(run_id)
+      } catch (err) {
+        o.logger?.warn('收件箱核对工作流的条目失败', { run_id, error: String(err) })
+      }
+    }
+  }
+
+  function handleOne(e: LedgerEvent) {
     if (e.seq <= done) return
     try {
       if (isChatEventType(e.type)) closeChats()
+      const run = runOf(e)
+      if (run !== null) runsDue.add(run)
       if (pickRoundEndReason(e) !== null && e.task_id !== undefined) {
         closePickRounds(e.task_id, openPicks(e.task_id), e.seq)
       }
@@ -752,7 +854,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
   function drain() {
     while (queue.length > 0 && !stopped) {
       const e = queue.shift() as LedgerEvent
-      handle(e)
+      handleOne(e)
+      if (queue.length === 0) syncRuns()
     }
     if (needsReconcile && !stopped) reconcile()
     saveCursor()
@@ -787,6 +890,13 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     needsReconcile = false
     reconcilePicks()
     closeChats()
+    const runs = new Set([
+      ...ledger.flowRuns({ state: 'running' }).map((r) => r.run_id),
+      ...ledger
+        .listInboxItems({ source: 'flow', state: 'open', limit: -1 })
+        .flatMap((i) => i.source_ref ?? []),
+    ])
+    for (const id of runs) syncFlow(id)
     for (const task of ledger.listTasks({ status: 'blocked', limit: 100_000 })) {
       const e = latestHold(task.id)
       if (e === null || ledger.getInboxItem(holdItemId(e))) continue
@@ -829,9 +939,10 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       for (let after = from; ; ) {
         const batch = ledger.eventsAfter(after, {}, 1000)
         if (batch.length === 0) break
-        for (const e of batch) handle(e)
+        for (const e of batch) handleOne(e)
         after = batch[batch.length - 1]?.seq ?? after
       }
+      syncRuns()
       reconcile()
       saveCursor()
     },
@@ -846,17 +957,25 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       while (scheduled) await scheduled
     },
     processed: () => done,
-    handle,
+    handle(e) {
+      handleOne(e)
+      syncRuns()
+    },
     reconcile,
+    syncFlows() {
+      if (stopped) return
+      for (const { run_id } of ledger.flowRuns({ state: 'running' })) runsDue.add(run_id)
+      syncRuns()
+    },
   }
 }
 
 /**
- * 只给本人看的条目（add-decision-outcomes D8）：成效来源（`oc.`、`ocx.`）的条目，本人以外的身份
+ * 只给本人看的条目（add-decision-outcomes D8）：成效来源（`oc.`、`ocx.`）和工作流的条目，本人以外的身份
  * 列表里没有、操作时按不存在处理。对话的提醒也是：使用者和 bot 说话只在他自己的网页里（add-conversation D1）。
  */
 export const ownerOnlyInboxItem = (item: Pick<InboxItemView, 'source'>): boolean =>
-  item.source === 'outcome' || item.source === 'chat'
+  item.source === 'outcome' || item.source === 'chat' || item.source === 'flow'
 
 /**
  * 去掉条目正文里只给本人看的部分，本人以外的调用方（降级身份、任务绑定）读收件箱时用：

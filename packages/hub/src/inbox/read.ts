@@ -1,7 +1,6 @@
 import type { InboxItemData, InboxItemView } from '@raindown/core'
-import type { LedgerStore } from '../ledger/store.ts'
 import { readTaskStage, type TaskStageReader } from '../ledger/task-stage.ts'
-import { hiddenFromUnbound, mentionsHidden } from '../ledger/unbound.ts'
+import { itemHidden } from '../ledger/unbound.ts'
 
 /** 旧知识提案只供查阅与忽略，账本仍保留当年的操作。 */
 export function availableInboxActions(item: InboxItemView): InboxItemView {
@@ -16,31 +15,11 @@ export function readInboxItem(ledger: TaskStageReader, stored: InboxItemView): I
   return { ...item, task_stage: task ? readTaskStage(ledger, task) : null }
 }
 
-type UnboundLedger = Pick<LedgerStore, 'roleTaskLookup' | 'listInboxItems'>
-
 /**
- * 没有绑定角色的会话看到的条目（add-task-sharing-rules D4）：说的是它看不到的任务，为 null。
- * 日报条目汇总很多任务，只去掉提到这种任务的那几行：编号对得上的，或列的是这种任务提醒的标题的。
+ * 没有绑定角色的会话看到的条目（add-task-sharing-rules D4）：说的是它看不到的任务，为 null。日报条目汇总很多任务，
+ * 里面有一处是它看不到的，整份都不给（add-flows D11）。
  */
-export function unboundInboxItem<T extends InboxItemView>(
-  ledger: UnboundLedger,
+export const unboundInboxItem = <T extends InboxItemView>(
+  ledger: Parameters<typeof itemHidden>[0],
   item: T,
-): T | null {
-  if (item.task_id !== null && hiddenFromUnbound(ledger, item.task_id)) return null
-  if (item.source !== 'digest') {
-    return mentionsHidden(ledger, [item.title, item.body, item.source_ref]) ? null : item
-  }
-  const titles = ledger
-    .listInboxItems({ limit: -1 })
-    .flatMap((i) => (i.task_id !== null && hiddenFromUnbound(ledger, i.task_id) ? [i.title] : []))
-  const hidden = (line: string) => {
-    if (mentionsHidden(ledger, line)) return true
-    if (!line.startsWith('- ')) return false
-    const row = line.slice(2)
-    // 正文太长时标题会截短，截短的按开头比。
-    return titles.some((t) => t === row || (row.endsWith('…') && t.startsWith(row.slice(0, -1))))
-  }
-  const lines = item.body.split('\n')
-  const kept = lines.filter((line) => !hidden(line))
-  return kept.length === lines.length ? item : { ...item, body: kept.join('\n') }
-}
+): T | null => (itemHidden(ledger, item) ? null : item)

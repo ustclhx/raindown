@@ -14,7 +14,9 @@ import {
   type ExperiencePack,
   exitSubmission,
   exitTaskView,
+  type FlowTaskShowData,
   fail,
+  flowShowQuery,
   formatZodIssues,
   historyCursorFromQuery,
   type InboxVia,
@@ -77,6 +79,8 @@ import {
   permitTaskFrom,
   type RejectionLog,
 } from '../delivery/service.ts'
+import { flowBasisOf } from '../flows/basis.ts'
+import type { FlowRuntime } from '../flows/service.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { CatalogueReader } from './catalogue-brief.ts'
 import { observationBriefInput, type SampleAccess } from './observation-brief.ts'
@@ -151,6 +155,8 @@ export interface TaskServiceOptions {
   readableEntries?: (principal: Principal, ids: readonly string[]) => Promise<Set<string>>
   /** 对话和工作流的接入点（add-task-sharing-rules D8），与交付服务同一份：重试时问能不能再指给原来那位，重读说明时加一段。 */
   hooks?: DeliveryHooks
+  /** 工作流的任务按页读长文（add-flows D8）；不给时没有这种读法。 */
+  readDoc?: FlowRuntime['readDoc']
   /** 生成回复 id，默认 `generateReplyId`。 */
   newReplyId?: () => string
   /** 换手或到期后旧领取被拒的计数（与交付服务共用一份），只在本人读的详情里出现。 */
@@ -218,7 +224,7 @@ export interface TaskService {
     id: string,
     query: unknown,
     onExtra?: (claimId: string) => void,
-  ): Promise<Result<RoleTaskShowData>>
+  ): Promise<Result<RoleTaskShowData | FlowTaskShowData>>
   getTask(id: string): Result<ShowTaskData>
   getTask(id: string, query: ShowTaskQuery, opts?: GetTaskOptions): Result<TaskShowResponse>
   cancelTask(id: string, opts: CancelTaskOptions): Result<CancelTaskData>
@@ -576,7 +582,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         if (code !== null && code !== 'role_not_authorized') {
           return assigneeFailure(code, role.id)
         }
-        const refusal = o.hooks?.refuse(current, role, 'assign') ?? null
+        const refusal = o.hooks?.refuse(current, role, 'assign', undefined) ?? null
         if (refusal !== null) {
           return fail(PROTOCOL_ERRORS[refusal.code].kind, refusal.code, refusal.message)
         }
@@ -701,6 +707,17 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
 
     async roleShowTask(principal, id, query, onExtra) {
       const raw = (query ?? {}) as Record<string, unknown>
+      // 只有工作流的任务有长文可读；别的任务带了那两项，和现在一样不认识。
+      if (o.readDoc !== undefined && flowBasisOf(ledger.getTask(id)) !== null) {
+        const asked = flowShowQuery.safeParse(raw)
+        if (!asked.success) return invalidArguments('查询参数', asked.error.issues, raw)
+        const { doc, claim_id, part } = asked.data
+        if (doc !== undefined && claim_id !== undefined) {
+          const page = o.readDoc(principal, id, claim_id, doc, part ?? 1)
+          if (page.ok) onExtra?.(claim_id)
+          return page
+        }
+      }
       const parsed = showTaskQuery.safeParse(raw)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, raw)
       const { section } = parsed.data
@@ -858,9 +875,9 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       // 回答后要重新领的（工作流），读不出时长也要写下等它来领，用缺省时长；别的照旧当场恢复计时。
       const waits =
         role !== null
-          ? awaitPickupOf(role)
+          ? awaitPickupOf(role, task)
           : holder !== null && !rulesOf(task).old_claim_continues
-            ? awaitPickupFallback(holder)
+            ? awaitPickupFallback(holder, task)
             : null
       // D7：同一批写回复与解除卡住，任务直接回到进行中，领取不变，不重新排队。
       const written = ledger.appendMany(

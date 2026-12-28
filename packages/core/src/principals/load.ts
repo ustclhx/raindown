@@ -1,5 +1,5 @@
-import { readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { type AutomationRule, automationRules } from '../automation/schema.ts'
 import {
   type DeliverablesDirState,
@@ -9,6 +9,7 @@ import {
   readRegularFile,
 } from '../deliverables/load.ts'
 import type { SpecProblem } from '../deliverables/types.ts'
+import { raindownPaths } from '../home.ts'
 import { redactSecrets } from '../ledger/redact.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { problemsText } from '../validation-issue.ts'
@@ -60,7 +61,10 @@ export function checkPrincipalFile(
   raw: unknown,
   workspaces: readonly string[],
   home: string,
-): { ok: true; file: PrincipalFile } | ({ ok: false } & InvalidFile) {
+):
+  | { ok: true; file: PrincipalFile }
+  /** `projects_gone`：别的都对，只是写着的项目真的没有了。 */
+  | ({ ok: false; projects_gone?: true } & InvalidFile) {
   const parsed = principalFile.safeParse(raw)
   if (!parsed.success)
     return {
@@ -79,7 +83,12 @@ export function checkPrincipalFile(
   const missing = parsed.data.workspaces.flatMap((ref, i) =>
     known.has(ref) ? [] : [unusableWorkspace(home, `workspaces.${i}`, ref)],
   )
-  if (missing.length > 0) return { ok: false, ...mergeInvalid(missing) }
+  if (missing.length > 0)
+    return {
+      ok: false,
+      ...mergeInvalid(missing),
+      ...(missing.some((m) => m.blocked_by) ? {} : { projects_gone: true as const }),
+    }
   return { ok: true, file: parsed.data }
 }
 
@@ -257,6 +266,49 @@ export function readPrincipalsForAutomation(
     })
   }
   return out
+}
+
+/**
+ * 全部角色此刻的样子，分得清"不在了"和"这一刻读不出来"（add-flows D3）。`unreadable` 是文件还在、却读不出或不合法的
+ * 那几个，含引用的项目读不出的，各写着要修哪几处；项目确实删了的不在里面：那是真的用不了。
+ * 目录、项目登记本身读不出时谁也说不准，`whole` 写着是哪个目录。
+ */
+export function readPrincipalsNow(home: string): {
+  principals: Principal[]
+  unreadable: ReadonlyMap<string, readonly string[]>
+  whole: string | null
+} {
+  const { workspaces } = raindownPaths(home)
+  const unknown = (whole: string) => ({ principals: [], unreadable: new Map(), whole })
+  const noRoles = '整个角色目录（config/principals）'
+  try {
+    const loaded = existsSync(workspaces) ? loadWorkspacesSync(home) : null
+    if (!loaded?.ok) return unknown(`整个项目目录（${relative(home, workspaces)}）`)
+    const dir = inspectPrincipalsDir(home)
+    if (dir.state !== 'ok') return unknown(noRoles)
+    const refs = loaded.data.workspaces.map((w) => w.ref)
+    const principals: Principal[] = []
+    const unreadable = new Map<string, readonly string[]>()
+    for (const file of readdirSync(dir.path).sort()) {
+      if (!file.endsWith('.yaml') || file.startsWith('.')) continue
+      const id = file.slice(0, -'.yaml'.length)
+      if (principalIdProblems(id).length > 0) continue
+      const raw = readPrincipalRaw(home, id)
+      if (raw.state === 'absent') continue
+      const checked = raw.state === 'yaml' ? checkPrincipalFile(raw.value, refs, home) : null
+      if (checked?.ok) principals.push(principalOf(id, checked.file))
+      else if (!checked?.projects_gone)
+        unreadable.set(
+          id,
+          checked?.blocked_by?.map((file) => `项目文件 ${file}`) ?? [
+            `角色文件 ${principalFilePath(id)}`,
+          ],
+        )
+    }
+    return { principals, unreadable, whole: null }
+  } catch {
+    return unknown(noRoles)
+  }
 }
 
 /**

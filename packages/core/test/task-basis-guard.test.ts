@@ -33,6 +33,8 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
   'hub/src/ledger/store.ts: draft.payload.basis?.kind ?? null,': [1, '幂等键按入口隔离，核前缀'],
   "hub/src/delivery/approval.ts: if (basis?.kind === 'flow' || contract.trial !== undefined || review_of !== undefined) {":
     [1, '工作流的任务交结果不写做了哪几件重要的事'],
+  "hub/src/delivery/await-pickup.ts: task.basis?.kind === 'flow' ? Math.min(minutes, PICKUP_MINUTES_MAX) : minutes":
+    [1, '工作流的任务最多等一天'],
   'hub/src/delivery/run-page.ts: basisRules(task.basis?.kind ?? null)': [1, '交给 basisRules'],
   "core/src/principals/role-events.ts: if (basisRules(created?.basis?.kind ?? null).past === 'all') return { events, facts }":
     [1, '交给 basisRules'],
@@ -61,6 +63,12 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     [1, '没有来源的不查最近领取人'],
   "hub/src/ledger/store.ts: const NOT_HOLDER_ONLY = `t.basis_kind IS NULL OR t.basis_kind NOT IN (${HOLDER_KINDS.map((k) => `'${k}'`).join(', ')})`":
     [1, 'canSeeTask、canUnboundSeeTask 的 SQL 写法，种类由 basisRules 算出'],
+  'hub/src/ledger/store.ts: SELECT e.type,e.task_id,MAX(e.seq) AS seq,t.basis_kind AS kind FROM events e JOIN tasks t ON t.id=e.task_id':
+    [1, '日报记下算进了哪几种来源'],
+  'hub/src/ledger/unbound.ts: const kind = task?.basis?.kind': [
+    1,
+    '日报记下算进了哪几种来源，能不能看由 basisRules 定',
+  ],
   "hub/src/chat/service.ts: basis?.kind === 'chat' &&": [1, '转成任务同号再来，和上次比内容'],
   "hub/src/ledger/store.ts: e.payload.basis?.kind === 'chat' &&": [
     1,
@@ -85,6 +93,8 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     '从对话里起、带外部内容的，标题写固定说法',
   ],
   "hub/src/ui/task-about-view.tsx: if (basis?.kind === 'chat')": [1, '任务页给出原对话的链接'],
+  "hub/src/flows/basis.ts: ): Extract<TaskBasis, { kind: 'flow' }> | null => (task?.basis?.kind === 'flow' ? task.basis : null)":
+    [1, '收发格式、推进、收件箱、通知要认工作流的任务，都从这里取'],
 }
 
 /** 名字就写明是来源的：`basis`、`flowBasis`、`basis_json`。 */

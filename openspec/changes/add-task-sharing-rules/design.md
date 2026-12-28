@@ -76,7 +76,7 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 | 地方 | 现在 | 要改 |
 |---|---|---|
 | `canSeeTask`（`core/src/principals/visibility.ts:67`） | 只看项目和试单 | 加上面的判断。详情、历史、领取、上报、`held`、叫醒、父任务、知识和建议里引用的任务都调它，跟着变 |
-| 没有绑定角色、也不是本人的会话（降级身份、普通绑定） | 所有任务都读得到 | 它不是经手人，只给经手人看的一律看不到，判断是 `canSeeTask` 旁边的 `canUnboundSeeTask`。列表在分页之前排除；详情各分段、取消按不存在；事件流的补发和实时、收件箱、日报条目里提到它的那几行都去掉（`hub/src/ledger/unbound.ts`）。普通任务照旧 |
+| 没有绑定角色、也不是本人的会话（降级身份、普通绑定） | 所有任务都读得到 | 它不是经手人，只给经手人看的一律看不到，判断是 `canSeeTask` 旁边的 `canUnboundSeeTask`。列表在分页之前排除；详情各分段、取消按不存在；事件流的补发和实时、收件箱里提到它的都去掉；日报里算上了它的，整份不给，也不提示少了一份；算进了哪些来源，生成时就记在日报里（`hub/src/ledger/unbound.ts`）。普通任务照旧 |
 | 读到一半换手 | 只复核角色和凭据 | 说明、历史、合同、按任务读固定的技能，最后一次等待结束后再判一次任务，看不到按不存在返回 |
 | 列表查询 `taskListWhere`（`hub/src/ledger/store.ts`） | 同一规则另写了一份 SQL | 同改，守卫测试逐条对照 |
 | 经验 `roleExperienceRows`（`hub/src/ledger/store.ts`）和 `roleExperienceOf`（`hub/src/ledger/tasks.ts`） | 先取最近几条，再只判项目 | 在 SQL 截取之前过滤，否则看不到的几条会把看得到的挤掉 |
@@ -162,7 +162,7 @@ export interface DeliveryHooks {
    * 这个角色此刻能不能对这张任务做这件事。指派、领取、上报，以及排队和通知选单时都问，和 `permits` 在同一处；
    * 不行就给错误码和给人看的原因。排队时被挡住的当作此刻没有这张。
    */
-  refuse(task: TaskView, role: Principal, act: 'assign' | 'claim' | 'report'): HookRefusal | null
+  refuse(task: TaskView, role: Principal, act: 'assign' | 'claim' | 'report', at: number | undefined): HookRefusal | null
   /** 领到任务和之后重读说明时，往里加的一段。没有就返回 null，一个字符也不多。同步，只读账本和已存的正文。
    * room 是目标、上下文和约定都放好以后还剩多少字节，按紧凑 JSON 算，先缩能缩的到不超过它；
    * 必填的缩完仍放不下时照样全给，说明再缩目标和约定。 */
@@ -203,7 +203,7 @@ export type SettleOutcome =
 
 ## D10 什么时候打开
 
-第 1 块先把类型和字段加上，还处理不了的写法列在 `hub/src/ledger/unopened.ts` 一处；第 2、3 块和两路各自做好后，从里面删掉自己的行就是打开，没有别的开关。写入、重放、打开账本都照这一份核：
+第 1 块先把类型和字段加上，还处理不了的写法列在 `hub/src/ledger/unopened.ts` 一处；第 2、3 块和两路各自做好后，从里面删掉自己的行就是打开，没有别的开关。对话和工作流都打开以后，这份单子是空的。写入、重放、打开账本都照这一份核：
 
 - 写入：整批拒绝。
 - 重放：和写入走同一个校验，遇到就停，原来的投影和账本不动。

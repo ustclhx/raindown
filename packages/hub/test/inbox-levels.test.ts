@@ -17,6 +17,7 @@ import {
 } from '../src/index.ts'
 import { autoEnv, ROLE, triageRule } from './automation-fixtures.ts'
 import { WS as DELIVERY_WS, deliveryEnv } from './delivery-fixtures.ts'
+import { flowHome, openFlowHub, threeDrafts } from './flow-hub-fixtures.ts'
 import { createDelivery, must, startTask, sys, tempLedger } from './ledger-helpers.ts'
 import { dec, outcomeEnv } from './outcomes-fixtures.ts'
 import { cleanRoots, roleHome } from './roles-fixtures.ts'
@@ -143,6 +144,20 @@ const ROWS: Row[] = [
     },
   },
   {
+    name: '工作流停下了',
+    source: 'flow',
+    level: 'interrupt',
+    make: async (levels) => {
+      const h = await openFlowHub(await flowHome(['ws/demo-app']), { inbox: true })
+      cleanups.push(h.drop)
+      bind(h.store, levels)
+      const run = await h.start('ws/demo-app', threeDrafts())
+      for (const n of [1, 2]) await h.lose(run, 'draft', n, '额度用完')
+      await h.reactor?.idle()
+      return h.store
+    },
+  },
+  {
     name: '对话没人来取',
     source: 'chat',
     level: 'interrupt',
@@ -178,12 +193,6 @@ const ROWS: Row[] = [
 
 /** 不再产生新条目的来源，只为重放旧账本保留。 */
 const RETIRED: InboxSource[] = ['proposal', 'isolation']
-
-/**
- * 已经定下、还没有地方会产生条目的来源（add-task-sharing-rules 1.2）。
- * 工作流（add-flows 4.9）开始产生条目时，从这里移走，并在 ROWS 里加一行。
- */
-const NOT_OPEN: InboxSource[] = ['flow']
 
 const levelsOf = (store: LedgerStore, row: Pick<Row, 'source' | 'reason'>) =>
   store
@@ -231,56 +240,7 @@ describe('级别设置对每个来源都生效', () => {
   })
 
   test('每个来源都在表里：新增来源时在 ROWS 里加一行', () => {
-    const covered = new Set<string>([
-      ...ROWS.map((r) => r.source),
-      ...RETIRED,
-      ...NOT_OPEN,
-      'digest',
-    ])
+    const covered = new Set<string>([...ROWS.map((r) => r.source), ...RETIRED, 'digest'])
     expect(INBOX_SOURCES.filter((s) => !covered.has(s))).toEqual([])
-  })
-
-  test('还没打开的来源在 ROWS 里没有用例，账本也还不收', async () => {
-    const l = await tempLedger()
-    cleanups.push(l.cleanup)
-    const opened = NOT_OPEN.filter(
-      (source) =>
-        ROWS.some((r) => r.source === source) ||
-        l.store.append(
-          {
-            type: 'inbox.item_created',
-            workspace: 'ws/demo',
-            payload: {
-              item_id: `${source}.x1`,
-              level: 'interrupt',
-              source,
-              source_ref: 'x1',
-              title: '等你',
-            },
-          },
-          sys,
-        ).ok,
-    )
-    if (opened.length > 0)
-      throw new Error(
-        `${opened.join('、')} 已经能产生条目了：把它从 NOT_OPEN 移走，并在 ROWS 里补一行分级用例。`,
-      )
-    // 正向对照：同样写法，已经打开的来源收得下，上面被拒不是因为别的。
-    must(
-      l.store.append(
-        {
-          type: 'inbox.item_created',
-          workspace: 'ws/demo',
-          payload: {
-            item_id: 'task.x1',
-            level: 'interrupt',
-            source: 'task',
-            source_ref: 'x1',
-            title: '等你',
-          },
-        },
-        sys,
-      ),
-    )
   })
 })

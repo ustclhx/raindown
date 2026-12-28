@@ -21,6 +21,7 @@ import {
   writeSampleKnowledge,
 } from './agent-text-fixtures.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
+import { filledIn, flowHome, openFlowHub } from './flow-hub-fixtures.ts'
 import { hubBrowser, sayTo } from './hub-browser.ts'
 import { callMsg, type EntryHub } from './mcp-entry-fixtures.ts'
 import { cleanRoots, roleSecret } from './roles-fixtures.ts'
@@ -327,3 +328,62 @@ test('外层变长、同名工具重复、新工具没登记都拦得住', () =>
     'new_tool（9）。请在 packages/hub/test/agent-text-size.test.ts 的 TOOL_SIZES',
   )
 })
+
+/**
+ * 工作流的一步（add-flows D9）：领取比同样的普通任务多出的字符，除去使用者的话、摘要、字段内容和缺席原因。
+ * 用八份、最长的角色和步骤标识、带退回意见和自己的上一版来量，角色带自己的凭据来领；工具那一层由第 6 块打开，
+ * 所以连同它的转义一起算。
+ */
+const FLOW_STEP_MAX = 600
+
+test('工作流的一步：说明里的结构不超过上限，普通任务一个字不多', async () => {
+  const long = (n: number) => `demo-${n}-${'w'.repeat(24)}`.slice(0, 24)
+  const writers = Array.from({ length: 8 }, (_, i) => long(i + 1))
+  const [lead, reviewer] = [long(9), long(10)]
+  const people = Object.fromEntries(
+    [...writers, lead, reviewer].map((id, i) => [id, { name: `示例${i}`, model: `model-${i}` }]),
+  )
+  const ws = 'ws/demo-app'
+  const f = await openFlowHub(await flowHome([ws], people))
+  try {
+    const [draft, merge, review] = ['draft', 'merge', 'review'].map((s) => s.padEnd(20, 'x'))
+    const def = filledIn(
+      'three-drafts',
+      { writer: writers, lead: [lead], reviewer: [reviewer] },
+      { limits: { hours: 24, parallel: 8 } },
+    )
+    const rename = (text: string) =>
+      text
+        .replaceAll('"draft"', `"${draft}"`)
+        .replaceAll('"merge"', `"${merge}"`)
+        .replaceAll('"review"', `"${review}"`)
+        .replaceAll('"merge.plan"', `"${merge}.plan"`)
+    const run = await f.start(ws, JSON.parse(rename(JSON.stringify(def))))
+    const [m, r] = [merge as string, review as string]
+    for (const n of writers.keys()) await f.submit(run, draft as string, n + 1)
+    await f.submit(run, m)
+    await f.submit(run, r, 1, { verdict: 'fix' })
+    const got = await f.claimTask(lead, f.taskOf(run, m))
+    const { brief } = got.body.data
+    const { flow } = brief
+    expect(flow.from).toHaveLength(8)
+    // 每行前两段是谁和编号，后面的都是内容。
+    const bare = (line: string) => line.split(' ').slice(0, 2).join(' ')
+    const structure = { ...flow, owner: '', from: flow.from.map(bare), back: bare(flow.back) }
+    const size = JSON.stringify(JSON.stringify({ flow: structure })).length - 2
+    if (size > FLOW_STEP_MAX)
+      throw new Error(`工作流一步的说明结构有 ${size} 个字符，超过上限 ${FLOW_STEP_MAX}`)
+    expect(size).toBeGreaterThan(500)
+    // 说明不超过整包上限，同一个中枢里的普通任务没有这一段。
+    expect(Buffer.byteLength(JSON.stringify(brief))).toBeLessThanOrEqual(8192)
+    const plain = await f.user('POST', '/v1/delivery-tasks', {
+      workspace: ws,
+      goal: '整理反馈',
+      assignee: lead,
+    })
+    const ordinary = await f.claimTask(lead, plain.body.data.task.id)
+    expect(ordinary.body.data.brief).not.toHaveProperty('flow')
+  } finally {
+    await f.drop()
+  }
+}, 30_000)

@@ -6,7 +6,9 @@ export { stepDeliverable } from './deliverable.ts'
 export {
   decisionProblem,
   FLOW_MISSING_WHY_BYTES,
+  FLOW_UNREADABLE,
   nextMoves,
+  peopleNeeded,
   readRun,
   seatUnfit,
 } from './next.ts'

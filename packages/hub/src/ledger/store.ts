@@ -65,6 +65,7 @@ import {
   type SuggestionEffect,
   type SuggestionVerdict,
   signOffInOrder,
+  type TaskBasisKind,
   type TaskStatus,
   type TaskView,
   TERMINAL_STATUSES,
@@ -494,7 +495,8 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
   /** 某一天入账的日报（add-observations-and-triage D16，第 8 节补的读入口，取自投影 `daily_reports`）；没有为 null。 */
   dailyReport(date: string): DailyReport | null
   /** 按当天发生过的事实计任务数，重试不抹掉之前的失败。 */
-  dailyTaskCounts(from: string, to: string): DailyReport['tasks']
+  /** 另给算进去的任务各是什么来源的；没有来源的不列。 */
+  dailyTaskCounts(from: string, to: string): DailyReport['tasks'] & { basis_kinds: TaskBasisKind[] }
   /** 最近一天的日报（按日期）。还没有为 null。 */
   latestDailyReport(): DailyReport | null
   /** 早于指定日期、含知识一节的最近一份日报。 */
@@ -632,6 +634,9 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 最前面的那一次决定或上报，算进事实，`seq` 也含它们。
    */
   flowFacts(run_id: string, pending?: FlowPending): LedgerRunFacts | null
+
+  /** 此刻在不在一次写入里面：里面读到的可能撤销，不能留着下次用。 */
+  writing(): boolean
 
   /** 投影表快照（性质测试与诊断用）。 */
   snapshot(): ProjectionSnapshot
@@ -3063,6 +3068,7 @@ function createStore(
 
   return {
     seq: () => get<{ s: number }>('SELECT COALESCE(MAX(seq), 0) AS s FROM events')?.s ?? 0,
+    writing: () => writing,
     eventsAfter,
     latestEvent(beforeSeq, type) {
       const row = get<EventRow>(
@@ -3494,9 +3500,14 @@ function createStore(
     },
     dailyTaskCounts(from, to) {
       // 只取事件类型和任务号，避免遍历全部历史合同。每种结果按任务去重。
-      const rows = all<{ type: string; task_id: string; seq: number }>(
+      const rows = all<{
+        type: string
+        task_id: string
+        seq: number
+        kind: TaskBasisKind | null
+      }>(
         `
-        SELECT e.type,e.task_id,MAX(e.seq) AS seq FROM events e JOIN tasks t ON t.id=e.task_id
+        SELECT e.type,e.task_id,MAX(e.seq) AS seq,t.basis_kind AS kind FROM events e JOIN tasks t ON t.id=e.task_id
         WHERE e.ts>=? AND e.ts<? AND t.trial_run IS NULL
           AND e.type IN ('task.created','task.failed','task.done','task.accepted','task.auto_accepted','task.auto_closed')
           AND (e.type!='task.auto_closed' OR json_extract(e.payload_json,'$.reason')='review_submitted')
@@ -3529,6 +3540,7 @@ function createStore(
           ...(unanswered.length === 0 ? {} : { unanswered }),
         },
         failed: failed.sort(),
+        basis_kinds: rows.flatMap((r) => r.kind ?? []),
       }
     },
     dailyReport(date) {

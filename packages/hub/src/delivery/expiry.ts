@@ -119,6 +119,8 @@ export function startClaimExpiry(o: {
    * 调度器在清扫启动之后才建好，所以传函数，调用时再取。
    */
   configSync?: () => unknown
+  /** 工作流补一次推进（add-flows 4.7）：到了时限的、角色改过之后能接着走的；排在到期之后。 */
+  flows?: () => unknown
   /** 断开时没能关掉的点头在这里补关（add-conversation D11）。 */
   approvals?: { sweep(): void }
   /**
@@ -134,6 +136,7 @@ export function startClaimExpiry(o: {
   const steps: [string, () => unknown][] = [
     ...(o.approvals ? [['补关点头', () => o.approvals?.sweep()] as [string, () => unknown]] : []),
     ['领取到期检查', () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger)],
+    ...(o.flows ? [['工作流的推进', o.flows] as [string, () => unknown]] : []),
     ...(o.slots ? [['名额核对', o.slots.refreshSlots] as [string, () => unknown]] : []),
     ['没人来领的检查', () => pickup(o.ledger, o.logger, o.slots?.waited)],
     ['没来取的检查', () => sweepAwaitPickup(o.ledger, o.logger, o.slots?.waited)],

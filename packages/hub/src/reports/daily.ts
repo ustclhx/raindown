@@ -39,6 +39,7 @@ import {
   reportProgressNotice,
   shownLine,
   snapshotOf,
+  TASK_BASIS_KINDS,
 } from '@raindown/core'
 import { Cron } from 'croner'
 import { probeFacts } from '../data/facts.ts'
@@ -48,6 +49,7 @@ import { inboxItemCreated } from '../inbox/item.ts'
 import { ownerOnlyInboxItem } from '../inbox/reactor.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { readTaskStage } from '../ledger/task-stage.ts'
+import { basisKindsOf, itemBasisKinds } from '../ledger/unbound.ts'
 import { probeCron } from '../probe/service.ts'
 import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
@@ -408,14 +410,33 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const auto = knowledgeAuto(w, lastReport)
     const isNew = (i: InboxItemView) => Number.parseInt(i.short_id, 36) > lastReport
     // 只进日报的条目。日报自己的不算；成效的只给本人，另写在成效一段里（reportItemOutcomes）；
-    // 对话的也只给本人，留在收件箱里。
+    // 对话的也只给本人，留在收件箱里；工作流的照写。
     const digest = open
-      .filter((i) => i.level === 'digest' && i.source !== 'digest' && !ownerOnlyInboxItem(i))
+      .filter(
+        (i) =>
+          i.level === 'digest' &&
+          i.source !== 'digest' &&
+          (i.source === 'flow' || !ownerOnlyInboxItem(i)),
+      )
       .sort((a, b) => Number(isNew(b)) - Number(isNew(a)))
     const quietTasks = digest.filter((i) => i.source === 'task')
     const quietPicks = digest.filter((i) => i.source === 'pick')
     const sectioned = new Set([...quietTasks, ...quietPicks])
     const quietOthers = digest.filter((i) => !sectioned.has(i))
+    const { basis_kinds, ...tasks } = ledger.dailyTaskCounts(iso(w.day_start), iso(end))
+    // 不用本人看、只在等中枢查完的不算（add-auto-accept D6）。
+    const verifying = ledger
+      .listTasks({ status: 'verifying', trial: 'exclude', limit: -1 })
+      .filter((task) => isWaitingHumanStage(readTaskStage(ledger, task)))
+    const questions = ledger.listTasks({ status: 'blocked', trial: 'exclude', limit: -1 })
+    const unclaimed = open.filter((i) => i.source === 'pick')
+    const decideItems = open.filter((i) => i.level === 'decide')
+    // 下面写进日报的每一条、每一个数，是从哪几种来源的任务和提醒来的（add-flows D11）。
+    const counted = new Set([
+      ...basis_kinds,
+      ...[...verifying, ...questions].flatMap(basisKindsOf),
+      ...[...digest, ...unclaimed, ...decideItems].flatMap((i) => itemBasisKinds(ledger, i)),
+    ])
     const report = buildDailyReport({
       date: w.date,
       planned_at: w.planned_at,
@@ -431,23 +452,21 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
       source_directory_unavailable: listed.unavailable,
       earlier_reports: ledger.latestDailyReport() !== null,
       automation: automationEvents(w),
-      tasks: ledger.dailyTaskCounts(iso(w.day_start), iso(end)),
+      tasks,
+      basis_kinds: TASK_BASIS_KINDS.filter((kind) => counted.has(kind)),
       waiting: {
-        // 不用本人看、只在等中枢查完的不算（add-auto-accept D6）。
-        verifying: ledger
-          .listTasks({ status: 'verifying', trial: 'exclude', limit: -1 })
-          .filter((task) => isWaitingHumanStage(readTaskStage(ledger, task))).length,
-        questions: ledger.listTasks({ status: 'blocked', trial: 'exclude', limit: -1 }).length,
+        verifying: verifying.length,
+        questions: questions.length,
         suggestions: ledger
           .listSuggestions({ state: 'pending' })
           .filter((s) => !o.held?.(suggestionItemId(s.id))).length,
-        unclaimed: open.filter((i) => i.source === 'pick').length,
+        unclaimed: unclaimed.length,
       },
       other: {
         quiet_blocked: quietTasks.length,
         quiet_pickups: quietPicks.length,
         ...(quietOthers.length > 0 ? { quiet_others: quietOthers.length } : {}),
-        decide_items: open.filter((i) => i.level === 'decide').length,
+        decide_items: decideItems.length,
       },
       digest_items: digest.filter(isNew).length,
       // 新出现的知识问题与这一天之前最近一份有知识统计的日报比（中间缺几天也一样）。

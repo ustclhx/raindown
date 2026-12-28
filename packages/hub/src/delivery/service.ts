@@ -39,7 +39,9 @@ import {
   evidenceStatusOf,
   evidenceStatusText,
   exitReceipt,
+  type FlowReportRequest,
   fail,
+  flowReportRequest,
   type HandoffBasis,
   type HandoffTaskData,
   handoffTaskRequest,
@@ -59,6 +61,7 @@ import {
   loadPrincipalSync,
   localDate,
   matchPolicyRules,
+  type NormalizedSheet,
   normalizeSheet,
   ok,
   type PermitCode,
@@ -114,6 +117,7 @@ import {
 import type { z } from 'zod'
 import { NOT_ENTRY } from '../chat/entry.ts'
 import type { EntryService } from '../chat/types.ts'
+import { flowBasisOf } from '../flows/basis.ts'
 import {
   answeredSinceClaim,
   approvalsOf,
@@ -619,7 +623,16 @@ const answeredSince = (events: readonly LedgerEvent[], claimId: string): boolean
 /** 提问、报卡住、报失败的内容摘要（add-bot-connect D14）：含状态，不含领取编号和重发号本身。 */
 export const reportDigest = (report: Record<string, unknown>): string => {
   const { claim_id: _claim, idempotency_key: _key, ...content } = report
-  return createHash('sha256').update(canonicalJson(content), 'utf8').digest('hex')
+  return sha256Of(canonicalJson(content))
+}
+const sha256Of = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
+/** 一份结果单的内容摘要；工作流的带着自报的模型，换了模型再交就不是同一次。没带的和原来一样。 */
+const sheetDigestWith = (
+  sheet: NormalizedSheet,
+  report: Parameters<typeof sheetDigest>[1] & { model?: string | undefined },
+) => {
+  const digest = sheetDigest(sheet, report)
+  return report.model === undefined ? digest : sha256Of(`${digest}\n${report.model}`)
 }
 
 type DeliveryTaskView = TaskView & { contract: DeliveryContract; deliverable: PinnedDeliverable }
@@ -914,14 +927,24 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   }
 
   /** 接入点此刻让不让这个角色做这件事（add-task-sharing-rules D8）；都在领取规则通过之后问，被拒时不写账本。 */
-  const hookCheck = (task: TaskView, role: Principal, act: HookAct): Result<null> => {
-    const refusal = hooks?.refuse(task, role, act) ?? null
+  const hookCheck = (
+    task: TaskView,
+    role: Principal,
+    act: HookAct,
+    arrived?: number,
+  ): Result<null> => {
+    const refusal = hooks?.refuse(task, role, act, arrived) ?? null
     return refusal === null
       ? ok(null)
       : fail(PROTOCOL_ERRORS[refusal.code].kind, refusal.code, refusal.message)
   }
-  const callerHookCheck = (task: TaskView, caller: Caller, act: HookAct): Result<null> =>
-    caller.kind === 'role' ? hookCheck(task, caller.principal, act) : ok(null)
+  const callerHookCheck = (
+    task: TaskView,
+    caller: Caller,
+    act: HookAct,
+    arrived?: number,
+  ): Result<null> =>
+    caller.kind === 'role' ? hookCheck(task, caller.principal, act, arrived) : ok(null)
 
   /** 名额和待办次序只问它（add-bot-connect D13）：角色按这次请求里刚认出来的那一份。 */
   const queueOf = (caller: RoleCaller) =>
@@ -1945,7 +1968,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 领取规则（D11）：看得到之后、任何领取判断之前；重复领取同样要过。
       const permitted = permitCheck(caller, permitTaskOf(task))
       if (!permitted.ok) return permitted
-      const allowed = callerHookCheck(task, caller, 'claim')
+      const allowed = callerHookCheck(task, caller, 'claim', arrived)
       if (!allowed.ok) return allowed
       const active = ledger.activeClaim(id)
       if (caller.kind === 'role') {
@@ -2097,6 +2120,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         const ended = ledger.taskClaims(id).find((c) => c.claim_id === claimId)
         return claimInactive(claimId, ended?.end_reason ?? null)
       }
+      // 到期了、清扫还没写下，也一样。
+      const held = claimId === undefined ? null : ledger.activeClaim(id)
+      if (held !== null && isClaimDue(held, now())) return claimInactive(held.claim_id, 'expired')
       const permitted = permitCheck(caller, permitTaskOf(found.data))
       if (!permitted.ok) return permitted
       const allowed = callerHookCheck(found.data, caller, 'claim')
@@ -2120,7 +2146,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const target = permitTaskOf(task)
       const permitted = permitCheck(caller, target)
       if (!permitted.ok) return permitted
-      const allowed = callerHookCheck(task, caller, 'report')
+      const allowed = callerHookCheck(task, caller, 'report', arrived)
       if (!allowed.ok) return allowed
       // 第 3 步：先只取领取编号（缺失或格式不对仍是 400），核对领取归属与是否失效之后才解析整份上报，
       // 让"该换领取"在任何字段问题之前被识别，也不对别人的或失效的领取透露字段要求。
@@ -2160,10 +2186,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           `领取 ${claim.claim_id} 不是用这份凭据领的；练习任务要用领取时的那份凭据交`,
         )
       }
+      // 只有工作流的任务收 `model`；别的照旧，带了就是不认识的键。
+      const ofFlow = flowBasisOf(task) !== null
+      const request: z.ZodType<DeliveryReportRequest & Pick<FlowReportRequest, 'model'>> = ofFlow
+        ? flowReportRequest
+        : deliveryReportRequest
       // 结束了的领取（签收完成与审查交了就结束除外）在查找提交之前拒绝；换手、到期、被接手后还来写的记次数（D11）。
       // 因报失败结束的，只放行报失败时那个重发号、同样的内容，返回原结果（add-bot-connect D14）。
       if (claim.state === 'ended' && claim.end_reason === 'failed') {
-        const again = deliveryReportRequest.safeParse(body)
+        const again = request.safeParse(body)
         if (again.success && again.data.status === 'failed') {
           const prior = priorReport(claim.claim_id, again.data)
           if (prior?.same) return ok({ seq: prior.seq, duplicate: true })
@@ -2191,7 +2222,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         rejections.record(claim.claim_id, 'expired', at)
         return claimInactive(claim.claim_id, 'expired')
       }
-      const parsed = deliveryReportRequest.safeParse(body)
+      const parsed = request.safeParse(body)
       if (!parsed.success) {
         const status = (body as Record<string, unknown>).status
         return invalidArguments('交付上报', parsed.error.issues, body, deliveryReportKeys(status))
@@ -2366,7 +2397,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       let digest: string | undefined
       let key: string | undefined
       if (normalized.valid) {
-        digest = sheetDigest(normalized.sheet, report)
+        digest = sheetDigestWith(normalized.sheet, report)
         key = submitKey({ idempotencyKey: report.idempotency_key, digest })
         const hit = ledger.submissionByKey(id, claim.claim_id, key)
         if (hit) {
@@ -2435,6 +2466,13 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ? USER_ACTOR
           : null
       const provenance = reportProvenance(caller, { id, external: target.external }, 'submitted')
+      // 工作流的任务记下登记的和自报的模型（add-flows D5）；对不对得上由结算那里核。
+      const registered = caller.kind === 'role' ? caller.principal.model : undefined
+      const model: { registered?: string; reported?: string } = {
+        ...(registered === undefined ? {} : { registered }),
+        ...(report.model === undefined ? {} : { reported: report.model }),
+      }
+      const used = ofFlow && Object.keys(model).length > 0 ? { model } : {}
       const submitted: EventInput = {
         ...base,
         type: 'task.submitted',
@@ -2453,6 +2491,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ...(report.did === undefined ? {} : { did: report.did }),
           ...(seen_note === undefined ? {} : { seen_note }),
           deliverable_version: task.deliverable.version,
+          ...used,
           ...late,
           ...(provenance === undefined ? {} : { provenance }),
         },
@@ -2474,6 +2513,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
                 submission_id: submissionId,
                 summary: normalized.sheet.summary,
                 fields: normalized.sheet.fields,
+                ...used,
                 external: provenance !== undefined,
               },
             },
@@ -2572,7 +2612,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!checked.ok) return checked
       const { task, pending, input } = checked.data
       const holder = reread(early)
-      const awaiting = holder?.ok && holderOf() === roleId ? awaitPickupOf(holder.data) : null
+      const awaiting = holder?.ok && holderOf() === roleId ? awaitPickupOf(holder.data, task) : null
       const written = ledger.append(
         {
           type: 'task.returned',
@@ -2802,7 +2842,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
                 stop_confirmed_claim_id: stopClaim,
                 ...(pending ? { voided_submission_id: pending.submission_id } : {}),
                 to_claim: toClaim,
-                ...(target === null ? {} : { await_pickup: awaitPickupOf(target) }),
+                ...(target === null ? {} : { await_pickup: awaitPickupOf(target, task) }),
                 ...(input.note === undefined ? {} : { note: input.note }),
               },
             },

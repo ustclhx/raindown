@@ -8,7 +8,11 @@ import { basename, dirname, join } from 'node:path'
  *
  * `config/` 里改已有文件的都用它，不自己写临时文件（`replace-file.test.ts` 检查）。
  */
-export function replaceFile(abs: string, text: string, still: () => boolean = () => true): boolean {
+export function replaceFile(
+  abs: string,
+  text: string | Uint8Array,
+  still: () => boolean = () => true,
+): boolean {
   const tmp = join(dirname(abs), `.${basename(abs)}.raindown-${randomUUID()}.tmp`)
   const old = statSync(abs, { throwIfNoEntry: false })
   try {

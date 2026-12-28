@@ -158,6 +158,7 @@ export {
 export * from './policy/index.ts'
 export * from './principals/index.ts'
 export * from './provenance/index.ts'
+export { replaceFile } from './replace-file.ts'
 export * from './reports/index.ts'
 export * from './result.ts'
 export * from './schema/index.ts'

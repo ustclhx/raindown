@@ -303,6 +303,48 @@ describe('停因', () => {
     expect(w.seat('review')).toMatchObject({ who: 'ee', state: 'open' })
   })
 
+  test('建好以后在等的人不合适了：待领、到期、回答了等他来取，三种都停下请换人；登记改回来就自己没了', () => {
+    const waits: Record<string, (w: World) => void> = {
+      待领: () => {},
+      到期: (w) => {
+        pass(w.claim('draft', 2))
+        pass(w.expire('draft', 2))
+      },
+      待取: (w) => {
+        pass(w.claim('draft', 2))
+        pass(w.ask('draft', 2))
+        pass(w.answer('draft', 2))
+      },
+    }
+    for (const wait of Object.values(waits)) {
+      const w = start()
+      wait(w)
+      pass(w.claim('draft', 1))
+      const all = w.roles
+      w.roles = all.map((r) => (r.id === 'bb' ? { ...r, workspaces: [] } : r))
+      w.settle()
+      expect(w.state().pauses).toEqual([{ reason: 'person_unfit', step: 'draft', seat: 2 }])
+      // 正在做的不受影响，照交照收。
+      pass(w.submit('draft', 1))
+      checkWorld(w)
+      const fixed = w.clone()
+      fixed.roles = all
+      fixed.settle()
+      expect(reasons(fixed)).toEqual([])
+      pass(w.decide(swap('draft', 2, 'ff')))
+      expect(reasons(w)).toEqual([])
+      expect(w.seat('draft', 2)).toMatchObject({ who: 'ff', state: 'open' })
+    }
+  })
+
+  test('手上正在做、等使用者回答的人不合适了：不停下，照旧由他提问', () => {
+    const w = start()
+    pass(w.claim('draft', 2))
+    w.roles = w.roles.map((r) => (r.id === 'bb' ? { ...r, workspaces: [] } : r))
+    w.settle()
+    expect(reasons(w)).toEqual([])
+  })
+
   test('到时限：在做的照收，下一步不建；延长后继续，时限从点的那一刻算', () => {
     const w = start()
     write(w, 'draft', 1)
@@ -315,6 +357,24 @@ describe('停因', () => {
     expect(w.state().deadline).toBe(w.now + 3 * HOUR)
     expect(w.seat('merge').state).toBe('open')
     expect(w.decide({ op: 'more_time', hours: 3 })).toContain('还没到时限')
+  })
+
+  test('设置读不出来：没到时限照旧等着，到了照样停、能延长；别的停因照记着的', () => {
+    const w = start()
+    const now = (at: number, noted: FlowPause[] = []) => {
+      const facts = noted.map((pause, i) => ({ kind: 'paused' as const, seq: 1000 + i, at, pause }))
+      const run = { ...w.run(), roles: [], unreadable: ['角色文件 a.yaml'] }
+      return nextMoves({ ...run, facts: [...run.facts, ...facts] }, at)
+    }
+    const until = w.state().deadline
+    expect(now(until - 1)).toMatchObject({ pause: [], clear: [], create: [] })
+    expect(now(until)).toMatchObject({ pause: [{ reason: 'deadline' }], clear: [], cancel: [] })
+    const unfit = { reason: 'person_unfit' as const, step: 'draft', seat: 1 }
+    expect(now(until, [{ reason: 'deadline' }, unfit])).toMatchObject({ pause: [], clear: [] })
+    expect(now(until - 1, [{ reason: 'deadline' }, unfit])).toMatchObject({
+      pause: [],
+      clear: [{ reason: 'deadline' }],
+    })
   })
 
   test('到了时限，最后一步交了照样结束', () => {

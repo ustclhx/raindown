@@ -86,6 +86,12 @@ const BREAKS: Break[] = [
     to: '      ;\n    else if',
   },
   {
+    rule: '没有事可做也没有停下',
+    what: '任务建好以后，在等的人变得不合适也不停下',
+    from: "if ((seat.state !== 'waiting' || turn.has(step)) &&",
+    to: "if (seat.state === 'waiting' && turn.has(step) &&",
+  },
+  {
     rule: '点了没有生效',
     what: '看过了却不往下走',
     from: "if (decision.op === 'seen') step.seen = true",
@@ -143,7 +149,7 @@ const BREAKS: Break[] = [
   {
     rule: '停着还放行',
     what: '停下时照样建新的',
-    from: 'if (s.pauses.length > 0) return moves',
+    from: 'if (s.pauses.length > 0 || run.unreadable !== undefined) return moves',
     to: '',
   },
   {
@@ -189,10 +195,16 @@ const BREAKS: Break[] = [
     to: 'if (before && !role.reads_external)',
   },
   {
-    rule: '都配合也走不完',
+    rule: '停因没有能解除它的动作',
     what: '跳过的步骤也拿来核模型',
     from: 'x.work !== null && !s.out.has(x))',
     to: 'x.work !== null)',
+  },
+  {
+    rule: '都配合也走不完',
+    what: '重做过的稿子，看过了点不了',
+    from: "if (d.op === 'seen') return stepState(s, step) === 'owner_turn' ? null",
+    to: "if (d.op === 'seen') return stepState(s, step) === 'owner_turn' && step.ups.every((up) => up.seats.every((x) => x.round === 1)) ? null",
   },
   {
     rule: '给 bot 的话带出别处的事',

@@ -399,7 +399,9 @@ const ACTS: [weight: number, act: Act, fork?: number][] = [
     4,
     (w, n) => {
       const t = ofStatus(w, n, 'asking')
-      if (t) w.answer(t.step, t.seat)
+      if (!t) return
+      w.answer(t.step, t.seat)
+      w.settle()
     },
   ],
   [
@@ -421,7 +423,9 @@ const ACTS: [weight: number, act: Act, fork?: number][] = [
     2,
     (w, n) => {
       const t = ofStatus(w, n, 'working')
-      if (t) w.expire(t.step, t.seat)
+      if (!t) return
+      w.expire(t.step, t.seat)
+      w.settle()
     },
   ],
   [5, click('swap'), 5],

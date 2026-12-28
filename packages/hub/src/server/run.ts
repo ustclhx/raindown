@@ -78,7 +78,7 @@ import {
 } from '../delivery/approval.ts'
 import { createEvidenceService, type EvidenceService } from '../delivery/evidence.ts'
 import { startClaimExpiry } from '../delivery/expiry.ts'
-import { type DeliveryHooks, joinDeliveryHooks } from '../delivery/hooks.ts'
+import { type DeliveryHooks, joinDeliveryHooks, lateRefuse } from '../delivery/hooks.ts'
 import { createNoteService, talkHooks } from '../delivery/notes.ts'
 import { createDeliveryRoutes } from '../delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../delivery/service.ts'
@@ -357,9 +357,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let connect: ConnectBackend | undefined
   // 对话和工作流的接入点（add-task-sharing-rules D8）：领取、上报、重试、说明和通知用同一份。各路做好后在这里装上。
   let hooks: DeliveryHooks | undefined
-  /** 接入点要等对话建好才装得上，先用的几处现取。 */
-  const refuse: DeliveryHooks['refuse'] = (task, role, act) =>
-    hooks?.refuse(task, role, act) ?? null
+  const refuse = lateRefuse(() => hooks)
   // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
   // 接口与网页角色页用同一个入口。
   const wakeTest: NonNullable<RunHubOptions['wakeTest']> =
@@ -737,7 +735,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           path: '/',
           app: createSuggestionRoutes(suggestions),
         },
-        { path: '/', app: createTaskRoutes({ ledger, tasks, chat, logger }) },
+        {
+          path: '/',
+          app: createTaskRoutes({ ledger, tasks, chat, logger, now: () => clock.now() }),
+        },
         {
           path: '/',
           app: createDeliveryRoutes(delivery, ledger, {

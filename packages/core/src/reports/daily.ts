@@ -137,6 +137,8 @@ export interface DailyReportInput {
   earlier_reports: boolean
   automation: readonly ReportAutomationEvent[]
   tasks: z.infer<typeof reportTasks>
+  /** 算进来的任务和提醒有哪几种来源；没有就不记这一项。 */
+  basis_kinds?: DailyReport['basis_kinds']
   waiting: z.infer<typeof reportWaiting>
   other: z.infer<typeof reportOther>
   /** 上一份日报之后新出现、还开着的只进日报的条目数（日报自己的和成效的不算）。 */
@@ -517,6 +519,7 @@ export function buildDailyReport(input: DailyReportInput): DailyReport {
     ...(input.outcomes !== undefined && input.outcomes.length > 0
       ? { outcomes: input.outcomes.map((row) => ({ ...row })) }
       : {}),
+    ...(input.basis_kinds?.length ? { basis_kinds: input.basis_kinds } : {}),
   }
 }
 

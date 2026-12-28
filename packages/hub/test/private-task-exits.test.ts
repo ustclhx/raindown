@@ -271,7 +271,7 @@ describe('没有绑定角色的会话', () => {
     }
   })
 
-  test('收件箱：私有任务的提醒、出自它的建议都没有，收起按不存在；日报条目里去掉它那几行，普通任务的照旧', async () => {
+  test('收件箱：私有任务的提醒、出自它的建议都没有，收起按不存在；日报里有它的整份不给，普通任务的照旧', async () => {
     const [secret, plain] = [put(e, '工作流'), put(e, null)]
     for (const id of [secret, plain]) {
       claim(e, id, 'aa')
@@ -308,10 +308,9 @@ describe('没有绑定角色的会话', () => {
     const seen = JSON.stringify(r.body)
     expect(r.status).toBe(200)
     expect([secret, '甲事', ...hidden].filter((s) => seen.includes(s))).toEqual([])
-    const report = (r.body.data.items as { id: string; body: string }[]).find((i) =>
-      i.id.startsWith('rpt.'),
-    )
-    expect(report?.body).toContain('乙事')
+    expect(own).toContain('"rpt.')
+    expect(seen).not.toContain('"rpt.')
+    expect(seen).toContain('乙事')
     expect(seen).toContain(`要不要 ${plain}`)
     const dismiss = (id: string) =>
       e.call('POST', `/v1/inbox/${id}/act`, { action: 'dismiss' }, as('claude'))

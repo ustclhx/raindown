@@ -635,6 +635,16 @@ export function checkWorld(w: World, before?: { json: string; state: string }): 
     state.pauses.length === 0
   )
     bad('没有事可做也没有停下', '既没结束，又没有谁能动')
+  // 在等的人来了做不了，不会自己好：一定要停下请使用者换人。名额满、停着这两种会自己解除，不算。
+  for (const t of w.tasks.values()) {
+    const act = t.status === 'answered' ? 'continue' : 'start'
+    if (!['queued', 'answered', 'expired'].includes(t.status) || state.pauses.length > 0) continue
+    const who = w.roleOf(t.to)
+    const no =
+      who && w.algo.seatUnfit(w.run(), w.now, { step: t.step, seat: t.seat, role: who, act })
+    if (!who || no?.code === 'flow_person_unfit')
+      bad('没有事可做也没有停下', `${t.step}.${t.seat} 在等 ${t.to}，他却做不了`)
+  }
   for (const pause of state.pauses) checkPause(w, pause)
   if (state.pauses.length > 0) clickThrough(w)
 
