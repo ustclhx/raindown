@@ -1105,16 +1105,19 @@ for (const [name, make] of Object.entries(subjects)) {
       const both = [own(1, '改错字'), own(2, '写说明')]
       expect(codeOf(await s.route(pack, both))).toBe('invalid_arguments')
       expect(s.view(chat_id)).toEqual(before)
+      const body = {
+        status: 'route',
+        summary: '两件我来转',
+        actions: both,
+        idempotency_key: 'both',
+      }
       const got = chatReportData.parse(
-        must(
-          await s.report('demo-bot', pack, {
-            status: 'route',
-            summary: '两件我来转',
-            actions: both,
-            tasks: true,
-          }),
-        ),
+        must(await s.report('demo-bot', pack, { ...body, tasks: true })),
       )
+      // 收不懂的重发拿到普通回执，收得懂的照旧取回编号；谁也没有多建。
+      const { tasks: _tasks, ...plain } = got as typeof got & { tasks: unknown }
+      expect(must(await s.report('demo-bot', pack, body))).toEqual(plain)
+      expect(must(await s.report('demo-bot', pack, { ...body, tasks: true }))).toEqual(got)
       const ids = s.view(chat_id).cards.map((c) => c.task.id) as [string, string]
       expect('tasks' in got ? got.tasks : null).toEqual([
         { title: '改错字', task_id: ids[0], claim_id: expect.any(String) },

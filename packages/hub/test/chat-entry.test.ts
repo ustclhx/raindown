@@ -774,6 +774,45 @@ describe('派给自己', () => {
     must2(await s.route(pack, [own(1), send([2], 'aa')]))
   })
 
+  test('已经接成了几张，旧会话重发：拿到它读得懂的普通回执，不多建；收得懂的再发照旧取回编号', async () => {
+    const s = await start()
+    const { chat_id, pack } = await s.taken('一', '二')
+    const actions = [own(1), own(2)]
+    const first = await s.route(pack, actions, { ...MANY, idempotency_key: 'r' })
+    must2(first)
+    const { tasks, ...plain } = first.body.data
+    expect(tasks).toHaveLength(2)
+    const old = await s.nothing(() => s.route(pack, actions, { idempotency_key: 'r' }))
+    must2(old)
+    expect(old.body.data).toEqual(plain)
+    const again = await s.nothing(() => s.route(pack, actions, { ...MANY, idempotency_key: 'r' }))
+    expect(again.text).toBe(first.text)
+    expect(s.view(chat_id).cards).toHaveLength(2)
+  })
+
+  test('按普通 bot 领走以后又成了总入口：start 不收，请它先回话；下一轮就能派给自己', async () => {
+    const s = await start()
+    must(await s.save({ paused: true }))
+    const { chat_id, pack } = await s.taken('写介绍')
+    expect(pack.kind as string).toBe('chat')
+    must(await s.save())
+    const r = await s.nothing(() => s.report(pack, { status: 'start', summary: '写介绍' }))
+    expect(codeIn(r)).toBe('invalid_arguments')
+    expect(r.body.error?.message).toContain('先用 reply 回话，请使用者再说一句')
+    must2(await s.report(pack, { status: 'reply', summary: '请再说一句' }))
+    const { n } = await s.say('写介绍', chat_id)
+    must2(await s.route(await s.next(), [own(n)]))
+    expect(states(s, chat_id)).toEqual([['demo-bot', 'running']])
+  })
+
+  test('总入口暂停以后，旧会话一次给自己接两张：说的是暂停了，不是重开会话', async () => {
+    const s = await start()
+    const { pack } = await s.taken('一', '二')
+    must(await s.save({ paused: true }))
+    for (const more of [{}, MANY])
+      expect(codeIn(await s.nothing(() => s.route(pack, [own(1), own(2)], more)))).toBe('not_entry')
+  })
+
   test('下一轮看得到、补得进、停得掉；补进后没看就交被退回，看过再交', async () => {
     const s = await start()
     const { chat_id, pack } = await s.taken('写介绍')

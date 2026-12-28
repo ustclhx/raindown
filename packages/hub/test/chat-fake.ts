@@ -1223,9 +1223,15 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         close(chat, turn, 'failed')
         return receipt()
       case 'start': {
-        if (turn.entry && usableEntry(chat.workspace)?.role !== me)
+        const entryNow = usableEntry(chat.workspace)?.role === me
+        if (turn.entry && !entryNow)
           return no('not_entry', '你现在不是这个项目的总入口了，这次只能回话')
-        if (turn.entry) return bad('你是总入口，不用 start。用 route，dispatch 的 to 写你自己')
+        if (entryNow)
+          return bad(
+            turn.entry
+              ? '你是总入口，不用 start。用 route，dispatch 的 to 写你自己'
+              : '你现在是总入口，不用 start。先用 reply 回话，请使用者再说一句',
+          )
         const fits = assignable(chat.workspace, me, { readonly: tainted, external: tainted })
         if (!fits.ok)
           return no(
@@ -1269,6 +1275,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
       }
       case 'route': {
         if (!turn.entry) return bad('route 只有这个项目的总入口能用')
+        if (usableEntry(chat.workspace)?.role !== me) return notEntry()
         const mine = body.actions.filter((a) => a.op === 'dispatch' && a.to === me).length
         if (mine > 1 && body.tasks !== true)
           return bad('这个会话是升级前开的，一次只能给自己接一张')
@@ -1607,7 +1614,14 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         const n = waitingFor(turn.role).length
         return n > 0 ? { more: n } : {}
       }
-      const same = JSON.stringify(parsed.data)
+      // 收不收得懂几张的回执不算内容；收不懂的只给普通回执。
+      const { tasks: readsTasks, ...said } = parsed.data
+      const same = JSON.stringify(said)
+      const shown = (data: ChatReportData) => {
+        if (!('tasks' in data)) return data
+        const { tasks: own, ...plain } = data
+        return readsTasks ? { ...plain, tasks: own } : plain
+      }
       if (turn.answered !== null && key !== null && turn.answered.key === key) {
         if (turn.answered.body !== same)
           return no('submission_conflict', '这个重发号已经用过，内容不一样；换一个新的再交')
@@ -1615,7 +1629,7 @@ export function createChatFake(o: ChatFakeOptions = {}) {
         const task = 'task_id' in data ? tasks.get(data.task_id)?.view : undefined
         if (task !== undefined && !canSeeTask(caller.principal, visibilityOfTask(task)))
           return no('claim_inactive', '这一轮已经起过任务，那张任务现在不归你了，不用再做')
-        return ok({ ...data, ...more() } as ChatReportData)
+        return ok({ ...shown(data), ...more() } as ChatReportData)
       }
       if (turn.state !== 'claimed') return inactive()
       if (chatReportTexts(parsed.data).some((t) => findHighConfidenceSecrets(t).length > 0))

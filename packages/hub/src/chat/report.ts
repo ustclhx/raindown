@@ -93,8 +93,14 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
   /**
    * 回执只从写下的事件算，所以重发拿到的和第一次一样。只有给自己接的任务它此刻看不到了（转给了别人、排着队就
    * 取消了）不一样：不给编号，一张都不剩时只说不用再做。
+   * `readsTasks` 是这次的客户端收不收得懂 `tasks`：收不懂的只给普通回执，写成了的不能让它读成失败；换收得懂的再发
+   * 一次，编号照旧取得回来。
    */
-  function receipt(end: EventOf<'chat.ended'>, caller: RoleCaller): Result<ChatReportData> {
+  function receipt(
+    end: EventOf<'chat.ended'>,
+    caller: RoleCaller,
+    readsTasks: boolean,
+  ): Result<ChatReportData> {
     const { chat_id } = end.payload
     const no = lastNos(ledger.chats.events(chat_id)).get(end.seq)
     const base = { seq: end.seq, seen: `${chat_id}:${no}` }
@@ -108,7 +114,8 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
     if (one === undefined)
       return refuse('claim_inactive', '这一轮已经起过任务，那张任务现在不归你了，不用再做')
     const { title: _title, ...alone } = one
-    return ok({ ...base, ...(own.length === 1 ? alone : { tasks: seen }), ...more(caller) })
+    const many = readsTasks ? { tasks: seen } : {}
+    return ok({ ...base, ...(own.length === 1 ? alone : many), ...more(caller) })
   }
 
   type Ready = { done: Result<ChatReportData> } | { me: RoleCaller; row: ChatTurnRow }
@@ -119,6 +126,7 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
     at: number,
     body: ChatReportRequest,
     key: string | null,
+    readsTasks: boolean,
   ): Result<Ready> {
     const row = ledger.chats.turn(turn_id)
     if (row?.role !== caller.principal.id) return gone()
@@ -139,7 +147,7 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
       const report = end?.payload.report
       if (end === undefined || key === null || report?.key !== key) return inactive()
       return report.digest === reportDigest(body)
-        ? ok({ done: receipt(end, me) })
+        ? ok({ done: receipt(end, me, readsTasks) })
         : refuse('submission_conflict', '这个重发号已经用过，内容不一样；换一个新的再交')
     }
     if (isTurnDue(row, at)) {
@@ -192,14 +200,15 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
       const parsed = chatReportRequest.safeParse(body)
       if (!parsed.success) return bad(chatReportProblem(parsed.error.issues, body))
       // 收不收得懂回执不算这次说的内容：换一个客户端重发还是同一次。
-      const { tasks: readsTasks, ...said } = parsed.data
+      const { tasks, ...said } = parsed.data
+      const readsTasks = tasks === true
       const { idempotency_key } = said
       const key =
         idempotency_key === undefined
           ? null
           : submitKey({ idempotencyKey: idempotency_key, digest: '' })
 
-      const early = gate(caller, turn_id, at, said, key)
+      const early = gate(caller, turn_id, at, said, key, readsTasks)
       if (!early.ok) return early
       if ('done' in early.data) return early.data.done
       if (chatReportTexts(said).some((t) => hasSecret(d, t)))
@@ -207,34 +216,36 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
       const { row: first, me: before } = early.data
       if (said.status === 'route' && (!first.entry || d.entry === null))
         return bad('route 只有这个项目的总入口能用')
-      if (
-        said.status === 'route' &&
-        readsTasks !== true &&
-        said.actions.filter((a) => a.op === 'dispatch' && a.to === first.role).length > 1
-      )
-        return bad(
-          '这个会话是升级前开的，一次只能给自己接一张。重开会话再交，或者先接一张，其余的用 ask 问回来',
-        )
-
       const make = said.status === 'start' ? await d.taskMaker(first.workspace) : null
       const decide =
         said.status === 'route' ? await d.entry?.route(before, first, said.actions) : null
 
       // 等过了：角色、凭据、这一轮、重发号都按此刻的再核一遍；从这里到写下没有等待。
-      const late = gate(caller, turn_id, at, said, key)
+      const late = gate(caller, turn_id, at, said, key, readsTasks)
       if (!late.ok) return late
       if ('done' in late.data) return late.data.done
       const { me, row } = late.data
-      // 按总入口领走的那一次，起任务和做决定都要此刻还是总入口（D6）；回话不受影响。
-      if (
-        row.entry &&
-        (said.status === 'start' || said.status === 'route') &&
-        !isEntryNow(d, row.workspace, row.role)
-      )
-        return refuse('not_entry', '总入口暂停了，或者换了人，这次只能回话')
-      // 总入口给自己接的也走 `route`：一轮能接几张，和答、问、补、停一起回（D8）。
-      if (row.entry && said.status === 'start')
-        return bad('你是总入口，不用 start。用 route，dispatch 的 to 写你自己')
+      // 起任务和做决定都看此刻是不是总入口（D6、D8）；回话不受影响。
+      if (said.status === 'start' || said.status === 'route') {
+        const entryNow = isEntryNow(d, row.workspace, row.role)
+        if (row.entry && !entryNow)
+          return refuse('not_entry', '总入口暂停了，或者换了人，这次只能回话')
+        // 总入口给自己接的也走 `route`：一轮能接几张，和答、问、补、停一起回，也算进一天的张数。
+        if (entryNow && said.status === 'start')
+          return bad(
+            row.entry
+              ? '你是总入口，不用 start。用 route，dispatch 的 to 写你自己'
+              : '你现在是总入口，不用 start；这一轮是当上之前领的，也派不了活。先用 reply 回话，请使用者再说一句',
+          )
+        if (
+          said.status === 'route' &&
+          !readsTasks &&
+          said.actions.filter((a) => a.op === 'dispatch' && a.to === row.role).length > 1
+        )
+          return bad(
+            '这个会话是升级前开的，一次只能给自己接一张。重开会话再交，或者先接一张，其余的用 ask 问回来',
+          )
+      }
       const c = chatFacts(ledger, row.chat_id) as ChatFacts
       const { chat_id, workspace } = c
       const external = me.principal.reads_external || outsideOf(c, row).length > 0
@@ -295,7 +306,7 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
         { actor: roleActor(me.principal.id), at: when.at, texts },
       )
       if (!written.ok) return notWritten(written)
-      return receipt(written.data.at(-1) as EventOf<'chat.ended'>, me)
+      return receipt(written.data.at(-1) as EventOf<'chat.ended'>, me, readsTasks)
     },
   }
 }
