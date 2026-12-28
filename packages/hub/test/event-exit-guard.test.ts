@@ -188,25 +188,31 @@ describe('收件箱事件只给本人（真实中枢）', () => {
   }
 
   test('先连上事件流再交：实时推来的长文，本人是全文，别的身份只有多少字', async () => {
-    const after = await h.seq()
     const live = await Promise.all(
-      CALLERS.map(async (caller) => ({
-        caller,
-        res: await open(`/v1/events?after=${after}`, caller),
-      })),
+      CALLERS.map(async (caller) => {
+        const res = await open(`/v1/events?after=${doc.seq - 1}`, caller)
+        if (res.status !== 200) return { caller, next: null }
+        const reader = sseReader(res)
+        const next = async (task: string) => {
+          for (;;) {
+            const text = await reader.next()
+            if (text.includes(task) && text.includes('event: task.submitted')) return text
+          }
+        }
+        // 收到了先前那一份，才算连上。
+        await next(doc.task)
+        return { caller, next, stop: () => reader.cancel() }
+      }),
     )
-    const { id } = await h.submittedDoc()
+    const { id: task } = await h.submittedDoc()
     const got: Record<string, string> = {}
-    for (const { caller, res } of live) {
-      if (res.status !== 200) {
-        got[caller] = hasGuardDoc(await res.text()) ? '全文' : '连不上'
+    for (const { caller, next, stop } of live) {
+      if (next === null) {
+        got[caller] = '连不上'
         continue
       }
-      const reader = sseReader(res)
-      let text = ''
-      while (!(text.includes(id) && text.includes('event: task.submitted')))
-        text += `${await reader.next()}\n\n`
-      await reader.cancel()
+      const text = await next(task)
+      await stop?.()
       got[caller] = hasGuardDoc(text) ? '全文' : text.includes(GUARD_DOC_WORDS) ? '多少字' : '没有'
     }
     expect(got).toEqual({
