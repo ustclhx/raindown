@@ -416,8 +416,8 @@ export class HubClient {
       : this.send('tasks-claim', body, id, roleClaimData)
   }
   /** 角色回一轮对话（add-conversation D3）：编号是 `q-…`，和上报任务同一个接口，回执不同。 */
-  reportChat(id: string, input: unknown): Promise<Result<ChatReportData>> {
-    return this.send('tasks-report', input, id, chatReportData)
+  reportChat(id: string, input: object): Promise<Result<ChatReportData>> {
+    return this.send('tasks-report', { ...input, tasks: true }, id, chatReportData)
   }
   getEvent(seq: number) {
     return this.request('events-get', undefined, String(seq))

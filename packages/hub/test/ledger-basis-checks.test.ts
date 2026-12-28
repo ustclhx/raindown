@@ -161,7 +161,7 @@ describe('来源：由头只有一个、写入者对得上', () => {
   const WRITERS = ['user', 'hub', 'role:aa', 'role:bb', 'role:demo-bot', 'codex']
   const TABLE: [string, object, string[]][] = [
     ['对话，本人转成', chat('owner'), ['user']],
-    ['对话，总入口派', chat('entry'), ['role:bb', 'role:demo-bot']],
+    ['对话，总入口派', chat('entry'), ['role:aa', 'role:bb', 'role:demo-bot']],
     ['对话，自己起', chat('self'), ['role:aa']],
     ['别处交代', relayed, ['role:demo-bot']],
     ['工作流', flow(), ['hub']],
@@ -232,7 +232,12 @@ describe('叫醒计划', () => {
       '同一批就领走',
     )
     put(store, [made('t-1', chat('self')), take('t-1')], 'role:aa')
-    // 只管自己起的：本人转成的、别处交代的，同批领走也能带。
+    // 总入口派给自己的也一样。
+    expect(refused(store, [made('t-1b', chat('entry'), wake), take('t-1b')], 'role:aa')).toContain(
+      '同一批就领走',
+    )
+    put(store, [made('t-1b', chat('entry')), take('t-1b')], 'role:aa')
+    // 只管给自己接的：本人转成的、别处交代的，同批领走也能带。
     const mine = {
       type: 'task.claimed',
       task_id: 't-3',

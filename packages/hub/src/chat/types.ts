@@ -335,6 +335,7 @@ export interface EntryService {
   pack(turn: ChatTurn, base: ChatPack, rule: boolean): Promise<() => Result<EntryPack>>
   /**
    * 先异步读好文件，返回的函数在写入那个同步段里再核一遍，算出要一起写的。
+   * 派给它自己的，有空位的当场领走，领取也在要写的里面。
    * 按次序一项项试：前面的派出、补进、停掉以后，后面的还成不成立。任何一项不成立就整批不成立，
    * 原因和第几项交给总入口（`route_rejected`），什么都没变。`at` 是写下的时刻；到没到期对话服务已经按到达的
    * 时刻核过，补进、停掉的依据里由它补上到达的时刻。

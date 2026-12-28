@@ -53,9 +53,8 @@ function writerProblem(basis: TaskBasis, assignee: string | undefined, actor: st
         return role !== null && role === assignee
           ? null
           : wrongWriter('bot 给自己起的任务', '指派的那个角色', actor)
-      return role !== null && role !== assignee
-        ? null
-        : wrongWriter('总入口派的任务', '指派之外的某个角色', actor)
+      // 可以指给它自己：接下以后到自己平台上转交（add-conversation D8）。
+      return role !== null ? null : wrongWriter('总入口派的任务', '某个角色', actor)
   }
 }
 

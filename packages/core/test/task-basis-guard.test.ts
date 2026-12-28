@@ -28,8 +28,10 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     1,
     '取出来交给上一行',
   ],
-  "hub/src/chat/entry.ts: if (basis?.kind !== 'chat' || basis.via !== 'entry' || e.actor !== roleActor(role)) return []":
-    [1, '总入口的包里只列它自己从这个对话派出去的'],
+  "hub/src/ui/task-shared.tsx: task.basis?.kind === 'chat' &&": [
+    1,
+    '总入口派给它自己的，页面写明是它接下转交',
+  ],
   "core/src/principals/brief.ts: const byEntry = basis?.kind === 'relayed' || (basis?.kind === 'chat' && basis.via === 'entry')":
     [1, '总入口派的，说明里写明只做标题那一份'],
   "core/src/principals/brief.ts: if (basis?.kind !== 'relayed') return contract": [

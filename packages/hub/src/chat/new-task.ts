@@ -22,16 +22,21 @@ import {
   type Result,
   type RoomLeft,
   raindownPaths,
+  roleActor,
   type TaskBasis,
   taskKnowledgeOf,
   titleNote,
 } from '@raindown/core'
 import { goalRoom } from '../delivery/goal-room.ts'
+import type { DeliveryHooks, RoleCaller } from '../delivery/hooks.ts'
 import { hubProbeSnapshot, hubProbeSourceOf } from '../delivery/hub-probe.ts'
-import { permitRoleOf } from '../delivery/service.ts'
+import { createDeliveryQueue } from '../delivery/queue.ts'
+import { generateClaimId, permitRoleOf } from '../delivery/service.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { taskKeyPrefix } from '../ledger/task-rules.ts'
 import { generateTaskId } from '../ledger/tasks.ts'
+import { credentialSnapshot } from '../principals/caller.ts'
+import { refuse } from './context.ts'
 import type { EntryService } from './types.ts'
 
 /**
@@ -199,3 +204,45 @@ export function createTaskMaker(d: NewTaskDeps) {
   }
 }
 export type TaskMaker = ReturnType<typeof createTaskMaker>
+
+// ---------- 给自己接的：bot 自己起的，和总入口派给自己的 ----------
+
+/** 手上还有几个空位，和领任务同一个算法；`holds` 是占着名额的那几张。 */
+export function ownRoom(
+  d: { ledger: LedgerStore; refuse: DeliveryHooks['refuse'] | null },
+  me: Principal,
+): { free: number; holds: Set<string> } {
+  const queue = createDeliveryQueue({
+    ledger: d.ledger,
+    principal: (id) => (id === me.id ? me : null),
+    ...(d.refuse === null ? {} : { refuse: d.refuse }),
+  })
+  const { used, max } = queue.slots(me.id)
+  return {
+    free: max === null ? Number.POSITIVE_INFINITY : max - used,
+    holds: new Set(queue.held(me.id).flatMap((h) => (h.trial ? [] : [h.task_id]))),
+  }
+}
+
+/** 和建任务同一批写下的领取。任务自己的时限从写入那一刻算。 */
+export const takeOwn = (
+  d: { now: () => number },
+  me: RoleCaller,
+  task: { task_id: string; workspace: string },
+): EventInput => ({
+  type: 'task.claimed',
+  ...task,
+  payload: {
+    claim_id: generateClaimId(),
+    claimant: roleActor(me.principal.id),
+    credential: credentialSnapshot(me),
+    due_at: new Date(d.now() + me.principal.claim_minutes * 60_000).toISOString(),
+  },
+})
+
+type Failed = Extract<Result<never>, { ok: false }>
+/** 接不了是因为来历里有外部内容的，都这样说。 */
+export const ownRefused = (made: Failed): Failed =>
+  ['readonly_task', 'external_task', 'external_reader_limit'].includes(made.error.code)
+    ? (refuse('readonly_task', '这几句里有外部内容，你接不了。请使用者自己派') as Failed)
+    : made

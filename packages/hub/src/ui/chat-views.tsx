@@ -77,8 +77,10 @@ import {
 } from './task-actions-view.tsx'
 import { nameOf, roleOptionLabel } from './task-parts.tsx'
 import {
+  ENTRY_OWN_TEXT,
   ErrorBanner,
   external,
+  isEntryOwn,
   type PageError,
   type RoleNames,
   relayedText,
@@ -939,6 +941,11 @@ const TaskChatCard: FC<CardProps> = ({ model, card }) => {
           <MetaLine who={who} time={<Time iso={task.updated_at} now={now} />} />
           {task.basis?.kind === 'relayed' ? (
             <p data-relayed>{relayedText(bot(task.basis.entry, names))}</p>
+          ) : null}
+          {isEntryOwn(task) && holder === task.created_by ? (
+            <p data-entry-own>
+              {who} {ENTRY_OWN_TEXT}
+            </p>
           ) : null}
           {card.external ? external(true, <p>要做的事：{cardTitle(task)}</p>) : null}
           {cardBody({ model, card })}

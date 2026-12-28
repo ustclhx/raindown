@@ -680,15 +680,16 @@ describe('总入口暂停、换人以后，原来领的那一次', () => {
       },
     })
     must(await s.save('demo-bot'))
-    const { chat_id } = await s.say('demo-bot', '核对退款')
-    const pack = await s.next('demo-bot')
+    // 总入口的约定也管别的 bot 自己起的任务。
+    const { chat_id } = await s.say('aa', '核对退款')
+    const pack = await s.next('aa')
     writeFileSync(
       join(deliverablesDir(s.env.home), 'old.yaml'),
       readFileSync(join(deliverablesDir(s.env.home), 'general.yaml'), 'utf8'),
     )
     const seq = s.env.store.seq()
     reads = 0
-    const started = await s.report('demo-bot', pack, { status: 'start', summary: '核对' })
+    const started = await s.report('aa', pack, { status: 'start', summary: '核对' })
     expect(code(started)).toBe('hub_busy')
     reads = 0
     const input = { chat_id, msgs: [1], to: 'cc', seen: s.view(chat_id).seen }

@@ -991,7 +991,7 @@
                                 "entry",
                                 "owner"
                               ],
-                              "description": "self：bot 自己起的；entry：总入口派的；owner：本人点\"转成任务\""
+                              "description": "self：bot 自己起的；entry：总入口派的，也可以派给它自己；owner：本人点\"转成任务\""
                             }
                           },
                           "required": [
@@ -2158,7 +2158,7 @@
                                 "entry",
                                 "owner"
                               ],
-                              "description": "self：bot 自己起的；entry：总入口派的；owner：本人点\"转成任务\""
+                              "description": "self：bot 自己起的；entry：总入口派的，也可以派给它自己；owner：本人点\"转成任务\""
                             }
                           },
                           "required": [
@@ -3005,7 +3005,7 @@
                                           "entry",
                                           "owner"
                                         ],
-                                        "description": "self：bot 自己起的；entry：总入口派的；owner：本人点\"转成任务\""
+                                        "description": "self：bot 自己起的；entry：总入口派的，也可以派给它自己；owner：本人点\"转成任务\""
                                       }
                                     },
                                     "required": [
@@ -14676,7 +14676,7 @@
                                 "entry",
                                 "owner"
                               ],
-                              "description": "self：bot 自己起的；entry：总入口派的；owner：本人点\"转成任务\""
+                              "description": "self：bot 自己起的；entry：总入口派的，也可以派给它自己；owner：本人点\"转成任务\""
                             }
                           },
                           "required": [
@@ -15930,7 +15930,7 @@
                             "entry",
                             "owner"
                           ],
-                          "description": "self：bot 自己起的；entry：总入口派的；owner：本人点\"转成任务\""
+                          "description": "self：bot 自己起的；entry：总入口派的，也可以派给它自己；owner：本人点\"转成任务\""
                         }
                       },
                       "required": [
@@ -16769,7 +16769,7 @@
                                       "entry",
                                       "owner"
                                     ],
-                                    "description": "self：bot 自己起的；entry：总入口派的；owner：本人点\"转成任务\""
+                                    "description": "self：bot 自己起的；entry：总入口派的，也可以派给它自己；owner：本人点\"转成任务\""
                                   }
                                 },
                                 "required": [

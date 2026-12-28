@@ -10,7 +10,9 @@ import { ENDPOINTS, jsonSchemas, ROLE_CLIENT_PROTOCOL } from '../src/index.ts'
 // 旧进程不会在请求里写，也就收不到，不会读错；加一会让所有开着的会话都得重开。
 // 历史里的文字放宽长度（`shownSchema`）也只改摘要：遮蔽后超过写入上限的那几条，中枢原来就报错、谁也读不到，
 // 放宽后旧进程仍读不了它们，别的一条不变。
-const RECORDED = { version: '7', digest: '3ef23d5c8813a984' }
+// 总入口一次给自己接几张的回执（`tasks`）也只改摘要：上报时写明收得懂（同名一项）才给；没写的在写之前就退回，
+// 不会写成了却读不懂。一次只接一张的回执原样不变。
+const RECORDED = { version: '7', digest: 'fa5b6061ba4fc2e2' }
 
 /** 这几个接口给角色的响应另有一份，在 `role/` 下。 */
 const OWN_RESPONSE = new Set(['tasks-list', 'tasks-show', 'tasks-claim', 'delivery-tasks-create'])

@@ -29,6 +29,7 @@ import {
   deliveryReportRequest,
   ENTRY_DISPATCH_MAX,
   ENTRY_NO_NOTICE,
+  ENTRY_SELF,
   type EntryPack,
   entryActions,
   entryPack,
@@ -624,7 +625,7 @@ describe('领取的一包和翻看的一页怎么装', () => {
     roster: Array.from({ length: 15 }, (_, i) => [
       `r${String(i).padStart(23, 'o')}`,
       '99/99',
-      `${'说'.repeat(20)}，${ENTRY_NO_NOTICE}`,
+      i === 0 ? ENTRY_SELF : `${'说'.repeat(20)}，${ENTRY_NO_NOTICE}`,
     ]),
     rule: entryRule(10_080),
     roster_more: 999,
@@ -646,8 +647,11 @@ describe('领取的一包和翻看的一页怎么装', () => {
     expect(jsonBytes(pack)).toBeLessThanOrEqual(CHAT_PACK_MAX_BYTES)
     expect(pack.owner).toEqual(owner)
     expect(pack.roster).toHaveLength(15)
-    // 说明去掉了，收不到通知的仍看得出来。
-    expect(pack.roster.every(([, , what]) => what === ENTRY_NO_NOTICE)).toBe(true)
+    // 说明去掉了，哪个是它自己、谁收不到通知仍看得出来。
+    expect(pack.roster.map(([, , what]) => what)).toEqual([
+      ENTRY_SELF,
+      ...Array(14).fill(ENTRY_NO_NOTICE),
+    ])
     expect(pack.rule).toBe(entryRule(10_080))
     expect(pack.before).toBeUndefined()
     expect(pack.material_more).toBeDefined()

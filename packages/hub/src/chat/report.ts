@@ -18,11 +18,9 @@ import {
   visibilityOfTask,
 } from '@raindown/core'
 import type { RoleCaller } from '../delivery/hooks.ts'
-import { createDeliveryQueue } from '../delivery/queue.ts'
-import { generateClaimId, reportDigest } from '../delivery/service.ts'
+import { reportDigest } from '../delivery/service.ts'
 import type { ChatTextInput, ChatTurnRow } from '../ledger/chat.ts'
 import type { EventInput } from '../ledger/store.ts'
-import { credentialSnapshot } from '../principals/caller.ts'
 import {
   bad,
   type ChatContext,
@@ -46,7 +44,7 @@ import {
   textOf,
   textsOf,
 } from './facts.ts'
-import type { MakeTask } from './new-task.ts'
+import { type MakeTask, ownRefused, ownRoom, takeOwn } from './new-task.ts'
 import type { ChatService } from './types.ts'
 
 /** 总入口补进、停掉的，到没到期和这一轮的结束按同一个到达时刻判。 */
@@ -71,30 +69,46 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
     return n > 0 ? { more: n } : {}
   }
 
+  /** 这一轮里它给自己接的几张，按决定的次序；总入口派给别人的不算。 */
+  const ownTasks = (end: EventOf<'chat.ended'>, me: string) =>
+    (end.payload.done ?? []).flatMap(({ op, task }) => {
+      if (task === undefined || (op !== 'start' && op !== 'dispatch')) return []
+      const events = ledger.taskEvents(task)
+      const contract = events[0]?.type === 'task.created' ? events[0].payload.contract : undefined
+      if (contract?.assignee !== me) return []
+      const claimed = events.find(
+        (e): e is EventOf<'task.claimed'> => e.type === 'task.claimed' && e.seq < end.seq,
+      )
+      return [
+        {
+          title: contract.title ?? '',
+          task_id: task,
+          ...(claimed === undefined
+            ? { note: CHAT_START_QUEUED }
+            : { claim_id: claimed.payload.claim_id }),
+        },
+      ]
+    })
+
   /**
-   * 回执只从写下的事件算，所以重发拿到的和第一次一样。只有起的那张任务它此刻看不到了（转给了别人、排着队就
-   * 取消了）不一样：不给编号，只说不用再做。
+   * 回执只从写下的事件算，所以重发拿到的和第一次一样。只有给自己接的任务它此刻看不到了（转给了别人、排着队就
+   * 取消了）不一样：不给编号，一张都不剩时只说不用再做。
    */
   function receipt(end: EventOf<'chat.ended'>, caller: RoleCaller): Result<ChatReportData> {
     const { chat_id } = end.payload
     const no = lastNos(ledger.chats.events(chat_id)).get(end.seq)
     const base = { seq: end.seq, seen: `${chat_id}:${no}` }
-    const started = end.payload.done?.find((x) => x.op === 'start')?.task
-    if (started === undefined) return ok({ ...base, ...more(caller) })
-    const task = ledger.getTask(started)
-    if (task === null || !canSeeTask(caller.principal, visibilityOfTask(task)))
-      return refuse('claim_inactive', '这一轮已经起过任务，那张任务现在不归你了，不用再做')
-    const claimed = ledger
-      .taskEvents(started)
-      .find((e): e is EventOf<'task.claimed'> => e.type === 'task.claimed' && e.seq < end.seq)
-    return ok({
-      ...base,
-      task_id: started,
-      ...(claimed === undefined
-        ? { note: CHAT_START_QUEUED }
-        : { claim_id: claimed.payload.claim_id }),
-      ...more(caller),
+    const own = ownTasks(end, caller.principal.id)
+    if (own.length === 0) return ok({ ...base, ...more(caller) })
+    const seen = own.filter(({ task_id }) => {
+      const task = ledger.getTask(task_id)
+      return task !== null && canSeeTask(caller.principal, visibilityOfTask(task))
     })
+    const [one] = seen
+    if (one === undefined)
+      return refuse('claim_inactive', '这一轮已经起过任务，那张任务现在不归你了，不用再做')
+    const { title: _title, ...alone } = one
+    return ok({ ...base, ...(own.length === 1 ? alone : { tasks: seen }), ...more(caller) })
   }
 
   type Ready = { done: Result<ChatReportData> } | { me: RoleCaller; row: ChatTurnRow }
@@ -135,16 +149,6 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
     return ok({ me, row })
   }
 
-  /** 手上还有没有空位，和领任务同一个算法。 */
-  const isFull = (me: RoleCaller) => {
-    const { used, max } = createDeliveryQueue({
-      ledger,
-      principal: (id) => (id === me.principal.id ? me.principal : null),
-      ...(d.refuse === null ? {} : { refuse: d.refuse }),
-    }).slots(me.principal.id)
-    return max !== null && used >= max
-  }
-
   /** 转给它的资料里带外部内容的几句。 */
   const outsideOf = (c: ChatFacts, row: ChatTurnRow) =>
     refsOf(c, row.msgs).filter((n) => textOf(c, n).external)
@@ -160,7 +164,7 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
     const { id, reads_external } = me.principal
     const actor = roleActor(id)
     const provenance = provenanceOf(c, row.msgs, reads_external ? id : undefined)
-    const full = isFull(me)
+    const full = ownRoom(d, me.principal).free <= 0
     const msgs = mergeMsgs(row.msgs)
     const made = make({
       texts: textsOf(c, msgs),
@@ -172,25 +176,10 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
       provenance,
       taken: !full,
     })
-    if (!made.ok)
-      return ['readonly_task', 'external_task', 'external_reader_limit'].includes(made.error.code)
-        ? refuse('readonly_task', '这几句里有外部内容，你接不了。请使用者自己派')
-        : made
+    if (!made.ok) return ownRefused(made)
     const { task_id, event } = made.data
-    const claimed: EventInput = {
-      type: 'task.claimed',
-      task_id,
-      workspace: row.workspace,
-      payload: {
-        claim_id: generateClaimId(),
-        claimant: actor,
-        credential: credentialSnapshot(me),
-        // 任务自己的时限从写入那一刻算。
-        due_at: new Date(d.now() + me.principal.claim_minutes * 60_000).toISOString(),
-      },
-    }
     return ok({
-      events: full ? [event] : [event, claimed],
+      events: full ? [event] : [event, takeOwn(d, me, { task_id, workspace: row.workspace })],
       done: [{ op: 'start', msgs, task: task_id }],
     })
   }
@@ -202,7 +191,8 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
       if (problem !== null) return bad(problem)
       const parsed = chatReportRequest.safeParse(body)
       if (!parsed.success) return bad(chatReportProblem(parsed.error.issues, body))
-      const said = parsed.data
+      // 收不收得懂回执不算这次说的内容：换一个客户端重发还是同一次。
+      const { tasks: readsTasks, ...said } = parsed.data
       const { idempotency_key } = said
       const key =
         idempotency_key === undefined
@@ -217,6 +207,14 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
       const { row: first, me: before } = early.data
       if (said.status === 'route' && (!first.entry || d.entry === null))
         return bad('route 只有这个项目的总入口能用')
+      if (
+        said.status === 'route' &&
+        readsTasks !== true &&
+        said.actions.filter((a) => a.op === 'dispatch' && a.to === first.role).length > 1
+      )
+        return bad(
+          '这个会话是升级前开的，一次只能给自己接一张。重开会话再交，或者先接一张，其余的用 ask 问回来',
+        )
 
       const make = said.status === 'start' ? await d.taskMaker(first.workspace) : null
       const decide =
@@ -234,6 +232,9 @@ export function createReports(d: ChatContext): Pick<ChatService, 'report'> {
         !isEntryNow(d, row.workspace, row.role)
       )
         return refuse('not_entry', '总入口暂停了，或者换了人，这次只能回话')
+      // 总入口给自己接的也走 `route`：一轮能接几张，和答、问、补、停一起回（D8）。
+      if (row.entry && said.status === 'start')
+        return bad('你是总入口，不用 start。用 route，dispatch 的 to 写你自己')
       const c = chatFacts(ledger, row.chat_id) as ChatFacts
       const { chat_id, workspace } = c
       const external = me.principal.reads_external || outsideOf(c, row).length > 0

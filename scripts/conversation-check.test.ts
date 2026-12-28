@@ -72,19 +72,18 @@ test('判对错：补错、停错、多派、没去向都认得出来', () => {
   expect(wrongRoute('attach', o(on('attach', 't-2')), 't-1')).not.toBeNull()
   expect(wrongRoute('stop', o(on('stop', 't-1')), 't-1')).toBeNull()
   expect(wrongRoute('one', { how: 'none', done: [] })).toContain('没有去向')
-  // 总入口直接用 reply 收尾：有去向，只是没用 route。
-  for (const how of ['replied', 'started']) {
-    expect(wrongRoute('answer', { how, done: [] })).toContain('没用 route')
-    expect(wrongRoute('answer', { how, done: [] })).not.toContain('没有去向')
-  }
-  // 总入口不自己动手：接下再转交算对，直接答出成品算错。
-  const started = { how: 'started', done: [on('start', 't-1')] } as never
-  expect(wrongRoute('one', started)).toBeNull()
-  expect(wrongRoute('one', { how: 'replied', done: [] })).not.toBeNull()
+  // 只是答一句的，普通的 reply 和 route 里只有 reply 都对：使用者看到的一样。
+  const replied = { how: 'replied', done: [] }
+  for (const kind of ['answer', 'hand'] as const) expect(wrongRoute(kind, replied)).toBeNull()
+  // 要动手的直接答出成品算错；给谁都行，给它自己也对。
+  for (const kind of ['one', 'split', 'attach', 'stop'] as const)
+    expect(wrongRoute(kind, replied, 't-1')).not.toBeNull()
   expect(wrongRoute('one', o(reply))).not.toBeNull()
   // 题里让它先别动手、只说明给谁：该回话，起了任务算错。
   expect(wrongRoute('hand', o(reply))).toBeNull()
-  for (const kind of ['split', 'attach', 'stop', 'hand'] as const)
+  // 总入口不用 start 起任务：哪一类都算错。
+  const started = { how: 'started', done: [on('start', 't-1')] } as never
+  for (const kind of ['answer', 'one', 'split', 'attach', 'stop', 'hand'] as const)
     expect(wrongRoute(kind, started, 't-1')).toContain('没用 route')
   expect(wrongRoute('hand', o(on('dispatch', 't-1')))).toContain('应该说明转交给谁')
   expect(wrongStop('stop', o(on('stop', 't-1')), 't-1')).toBe(false)
@@ -297,11 +296,16 @@ describe('在终端里跑', () => {
     expect(await said()).toBe(before)
   })
 
-  test('总入口自己起了任务、普通 bot 第一句就起了任务：判错，任务照样取消；次数不够写还差几次', async () => {
+  test('总入口该答的却接成任务、普通 bot 第一句就起了任务：判错，任务照样取消；次数不够写还差几次', async () => {
     const home = running()
     const before = (await c.created()).length
     const start = () => ({ status: 'start', summary: '写一段' })
-    const stops = [robot('demo-bot', start), robot('aa', start)]
+    const own = (d: Json) => ({
+      status: 'route',
+      summary: '接下了',
+      actions: [{ op: 'dispatch', msgs: [last(d)[0]], to: 'demo-bot', title: '写一段' }],
+    })
+    const stops = [robot('demo-bot', own), robot('aa', start)]
     try {
       const at = ['--project', WS]
       const [entry, relay] = await Promise.all([
@@ -309,7 +313,7 @@ describe('在终端里跑', () => {
         script(home, ['relay', ...at, '--to', 'aa', '--next', 'bb']).done,
       ])
       expect([entry.code, relay.code]).toEqual([1, 1])
-      expect(entry.out).toContain('没用 route')
+      expect(entry.out).toContain('dispatch')
       expect(entry.out).toContain('没有去向 0')
       expect(entry.out).toContain('还差 20 次')
       expect(relay.out).toContain('还要人看')

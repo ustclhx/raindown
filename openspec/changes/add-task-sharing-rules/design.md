@@ -9,7 +9,7 @@
 ```ts
 // packages/core/src/ledger/basis.ts
 export const taskBasis = z.discriminatedUnion('kind', [
-  // 本人在对话里说的。via：bot 自己起的、总入口派的、本人点"转成任务"
+  // 本人在对话里说的。via：bot 自己起的、总入口派的（也可以派给它自己）、本人点"转成任务"
   z.strictObject({ kind: z.literal('chat'), chat_id: chatId, msgs: z.array(messageNo).min(1).max(20),
                    via: z.enum(['self', 'entry', 'owner']) }),
   // 总入口说本人在别处交代的，中枢核实不了
@@ -138,12 +138,12 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 | 来源 | 计划的写入者必须是 |
 |---|---|
 | 对话，`via` 为 `owner` | `user` |
-| 对话，`via` 为 `entry` | 某个角色，且不是指派的那个 |
+| 对话，`via` 为 `entry` | 某个角色；可以就是指派的那个：总入口自己接下再转交 |
 | 对话，`via` 为 `self` | 指派的那个角色 |
 | 别处交代 | `role:<entry>`，与来源里写的相同 |
 | 工作流 | `hub` |
 
-- bot 给自己起的，同一次写入里就领走了，不带计划。它名额满、没能领走的才带计划：空出名额后照常通知，不指望原来的会话还在。
+- 给自己接的（bot 自己起的、总入口派给自己的），同一次写入里就领走了，不带计划。它名额满、没能领走的才带计划：空出名额后照常通知，不指望原来的会话还在。
 - 没有来源、由角色建的旧任务照旧不通知，任务页那句"Raindown 不会通知指给的角色"只对它们显示。
 - 账本只核对历史事实，"此刻是不是总入口"由写入前的服务核对。
 - 去重、补发、重启都照第 1 期：只补确定没收到的，发出去没有回音的不补，靠到时提醒使用者。不承诺一定不漏或一定不重。

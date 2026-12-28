@@ -608,7 +608,7 @@ describe('总入口的一次决定', () => {
           ['role:cc', draft],
           ['role:cc', route([{ op, msgs: [1], task: 't-1' }])],
         ]),
-      ).toContain('只能动自己在这个对话里派出去的')
+      ).toContain('只能动自己在这个对话里建的')
   })
 
   /** 第 1 轮派出 `t-1` 给 aa，第 2 轮 `cc` 又领走，手上是第 2 句。 */
@@ -759,7 +759,7 @@ describe('总入口的一次决定', () => {
     ])
     for (const t of ['t-2', 't-3'])
       expect(refused(store, 6, [note([1, [2]], t), act('attach', [2], t)])).toContain(
-        '只能动自己在这个对话里派出去的',
+        '只能动自己在这个对话里建的',
       )
   })
 })

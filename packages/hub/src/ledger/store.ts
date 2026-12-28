@@ -1713,18 +1713,19 @@ function createStore(
         }
         const byOwner = basisChecks.claimant(taskId, actorId)
         if (byOwner !== null) return byOwner
-        // bot 自己起的、当场就领走的不带叫醒计划（add-task-sharing-rules D7）；别的来源照 D7 的表，不受这一条管。
+        // 从对话给自己接的（bot 自己起的、总入口派给自己的）、当场就领走的不带叫醒计划（add-task-sharing-rules D7）；
+        // 别的来源照 D7 的表，不受这一条管。
         if (
           obsBatch?.some(
             (e) =>
               e.type === 'task.created' &&
               e.task_id === taskId &&
               e.payload.basis?.kind === 'chat' &&
-              e.payload.basis.via === 'self' &&
+              e.payload.contract.assignee === parseRoleActor(e.actor) &&
               e.payload.wake_plan !== undefined,
           )
         ) {
-          return invalidEvent('bot 给自己起、同一批就领走的任务不能带叫醒计划')
+          return invalidEvent('bot 给自己接、同一批就领走的任务不能带叫醒计划')
         }
         const cred = credentialProblem(actorId, p.credential)
         if (cred !== null) return invalidEvent(cred)

@@ -7,6 +7,7 @@ import {
   ok,
   type ProtocolErrorCode,
   type Result,
+  roleActor,
   type TaskView,
 } from '@raindown/core'
 import { Hono } from 'hono'
@@ -34,7 +35,7 @@ import { CHAT_FAKE, createChatFake, saveEntry } from './chat-fake.ts'
  */
 
 const PORT = 47_322
-const { workspaces: W, chats: C } = CHAT_FAKE
+const { workspaces: W, chats: C, roles: R } = CHAT_FAKE
 
 /** 假实现里走不出来的几种样子，直接改卡片。 */
 type Patch = (card: ChatCard) => ChatCard
@@ -548,6 +549,16 @@ export const STOPPED: Patch = (card) => ({
   block_seq: null,
   task: { ...card.task, status: 'cancelled', blocked: null, claim: null },
 })
+/** 总入口派给它自己、正在平台上转交的那张。 */
+export const OWN: Patch = (card) => ({
+  ...card,
+  task: {
+    ...card.task,
+    assignee: R.entry,
+    contract: { ...card.task.contract, assignee: R.entry },
+    claim: card.task.claim && { ...card.task.claim, claimant: roleActor(R.entry) },
+  },
+})
 const patched =
   (chat_id: string, nth: number, patch: Patch): ChatPageStop['open'] =>
   async (w) => {
@@ -585,6 +596,7 @@ export const CHAT_PAGES: ChatPageStop[] = [
     }),
   ),
   { name: 'chat-question', section: '对话', open: patched(C.dispatched, 0, QUESTION) },
+  { name: 'chat-card-own', section: '对话', open: patched(C.dispatched, 0, OWN) },
   { name: 'chat-card-stopped', section: '对话', open: patched(C.dispatched, 0, STOPPED) },
   { name: 'chat-missing', section: '对话', open: at('/ui/chats/h-ffffffffffffffff') },
   {
@@ -678,6 +690,17 @@ export const CHAT_PAGES: ChatPageStop[] = [
   { name: 'chat-task-disconnected', section: '看板', open: at(taskOf(C.disconnected)) },
   { name: 'chat-task-concerns', section: '看板', open: at(taskOf(C.concerns)) },
   { name: 'chat-task-doing', section: '看板', open: at(taskOf(C.dispatched)) },
+  {
+    name: 'chat-task-own',
+    section: '看板',
+    open: async (w) => {
+      const id = first(w, C.dispatched)
+      w.patches.set(id, OWN)
+      const { status, html } = await w.get(`/ui/tasks/${id}`)
+      w.patches.delete(id)
+      return { status, html, url: null }
+    },
+  },
   {
     name: 'chat-task-external',
     section: '看板',

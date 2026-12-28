@@ -219,14 +219,14 @@ const rework = async (): Promise<[RoleId, Args]> => {
 }
 
 let unanswered: Args | null = null
-/** 使用者对 aa（总入口）说一句，aa 取走；返回上报要写的两个编号和这一包。 */
-const heard = async (text: string, chat_id?: string) => {
+/** 使用者说一句（不写给谁就是总入口 aa），对方取走；返回上报要写的两个编号和这一包。 */
+const heard = async (text: string, chat_id?: string, to: 'aa' | 'cc' = 'aa') => {
   // 手里还有一轮没回时领不到下一轮：先把翻前文用的那一轮回掉。
   if (unanswered)
     await call('aa', 'raindown_report', { ...unanswered, status: 'reply', summary: '好了' })
   unanswered = null
-  await sayTo(web, { workspace: WS, to: 'aa', text, ...(chat_id === undefined ? {} : { chat_id }) })
-  const pack = await call('aa', 'task_claim', {})
+  await sayTo(web, { workspace: WS, to, text, ...(chat_id === undefined ? {} : { chat_id }) })
+  const pack = await call(to, 'task_claim', {})
   const said = { id: pack.id as string, claim_id: pack.claim_id as string }
   return { said, msgs: pack.owner.map(([n]: [number]) => n) as number[] }
 }
@@ -235,7 +235,7 @@ const DID = { action: 'publish', target: 'demo-app', detail: '构建号 1' }
  * 每个工具一组能成功的调用；合起来要用到清单里的每个参数和每个可选值。写成函数的，轮到它时才准备（对话一轮回完才领得到下一轮）。
  * 换一个角色来调的，把角色写在前面。
  */
-type Call = Args | [RoleId, Args] | (() => Promise<Args>)
+type Call = Args | [RoleId, Args] | (() => Promise<Args | [RoleId, Args]>)
 const CALLS: Record<string, { role: RoleId; calls: () => Promise<Call[]> }> = {
   task_list: {
     role: 'aa',
@@ -319,12 +319,16 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Call[]> }> = {
         summary: '你好',
         idempotency_key: 'k4',
       }),
-      async () => ({
-        ...(await heard('去整理一下周报')).said,
-        status: 'start',
-        summary: '整理周报',
-        idempotency_key: 'k5',
-      }),
+      // 总入口给自己接也用 `route`，`start` 是别的 bot 用的。
+      async () => [
+        'cc',
+        {
+          ...(await heard('去整理一下周报', undefined, 'cc')).said,
+          status: 'start',
+          summary: '整理周报',
+          idempotency_key: 'k5',
+        },
+      ],
       routed,
       async () => ({
         ...(await heard('做个别的')).said,

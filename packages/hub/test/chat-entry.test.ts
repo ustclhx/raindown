@@ -37,6 +37,7 @@ const start = async (o: Parameters<typeof entryRig>[0] = {}) => {
   closes.push(s.close)
   return s
 }
+const READY = { status: 'ready', summary: '接手的那位改好了', fields: { output: '见合并记录' } }
 const ask = (msgs: number[]) => ({ op: 'ask', msgs, text: '哪一个？' })
 const ignore = (msgs: number[]) => ({ op: 'ignore', msgs })
 
@@ -121,7 +122,7 @@ describe('设置', () => {
     expect(await s.entry.setting(HERE)).toEqual(now)
     await s.say('派一下')
     const pack = await s.next()
-    expect(pack.roster).toEqual([])
+    expect(pack.roster.map(([id]) => id)).toEqual(['demo-bot'])
     expect(codeIn(await s.nothing(() => s.route(pack, [send([1], 'cc')])))).toBe('route_rejected')
     must(await s.save())
     must2(await s.route(pack, [send([1], 'cc')]))
@@ -202,7 +203,7 @@ describe('那一包', () => {
       const pack = await s.next()
       const ids = pack.roster.map(([id]) => id)
       expect(ids).not.toContain('aa')
-      if (change === 'narrow') expect(ids).toEqual(['cc'])
+      if (change === 'narrow') expect(ids).toEqual(['demo-bot', 'cc'])
     }
   })
 
@@ -215,7 +216,8 @@ describe('那一包', () => {
     expect(pack.roster).toContainEqual(['aa', '1/1', '查订单'])
     expect(pack.tasks).toEqual([[task, 'aa', '待领', '做事']])
     expect(JSON.stringify(pack)).not.toContain(own.id)
-    expect(JSON.stringify(pack)).not.toContain('demo-bot')
+    // 名单第一行是它自己，看得出来。
+    expect(pack.roster[0]).toEqual(['demo-bot', '0/1', '你自己'])
     // 换成 dd，再换回来。
     must2(await s.report(pack, { status: 'reply', summary: '好' }))
     s.role('dd', { can: ['task_create'] })
@@ -320,7 +322,8 @@ describe('那一包', () => {
     expect(jsonBytes(pack)).toBeLessThanOrEqual(CHAT_PACK_MAX_BYTES)
     expect(pack.owner.map(([, t]) => t)).toEqual(texts)
     expect(pack.roster).toHaveLength(ENTRY_ROSTER_MAX)
-    expect(pack.roster_more).toBe(20 + 5 - ENTRY_ROSTER_MAX)
+    expect(pack.roster_more).toBe(20 + 6 - ENTRY_ROSTER_MAX)
+    expect(pack.roster[0]?.[2]).toBe('你自己')
     expect((pack.tasks?.length ?? 0) + (pack.tasks_more ?? 0)).toBe(20)
     expect(pack.tasks?.length).toBeLessThanOrEqual(ENTRY_TASKS_MAX)
     // 就是 `layoutChatPack` 收的，再收一遍不变。
@@ -545,7 +548,7 @@ describe('名单', () => {
     await revoke('aa', 0)
     for (const nth of [0, 1] as const) await revoke('dd', nth)
     const { pack } = await s.taken('做一件')
-    expect(pack.roster.map(([id]) => id)).toEqual(['aa', 'cc'])
+    expect(pack.roster.map(([id]) => id)).toEqual(['demo-bot', 'aa', 'cc'])
     expect('roster_more' in pack).toBe(false)
     for (const to of ['no-cred', 'dd']) {
       const r = await s.nothing(() => s.route(pack, [send([1], to)]))
@@ -599,7 +602,16 @@ describe('不自己动手', () => {
     await s.say('把首页的错字改了')
     const first = await claim('demo-bot')
     expect(first.rule).toBe(entryRule(60))
-    for (const word of ['reply', 'dispatch', 'start', 'blocked', 'ready', 'ask', '60 分钟'])
+    for (const word of [
+      'reply',
+      'dispatch',
+      'to 写你自己',
+      'blocked',
+      'ready',
+      'ask',
+      '60 分钟',
+      '接手的人',
+    ])
       expect(first.rule).toContain(word)
     // 接手同一轮也在；已经开着的旧会话不会带 `rule`，多一项它就读不懂整包。
     const path = `/v1/tasks/${first.id}/claim`
@@ -615,15 +627,14 @@ describe('不自己动手', () => {
     expect('rule' in (await claim('aa'))).toBe(false)
   })
 
-  test('用 start 接下再转交：换会话带编号再领就重新计时，几个小时后照样交得上；过了时间的交不上，等使用者安排', async () => {
+  test('接下再转交：换会话带编号再领就重新计时，几个小时后照样交得上；过了时间的交不上，等使用者安排', async () => {
     const s = await start()
     const begin = async () => {
       const { pack } = await s.taken('把首页的错字改了')
-      const r = await s.report(pack, { status: 'start', summary: '改首页错字' })
+      const r = await s.route(pack, [send([1], 'demo-bot', { title: '改首页错字' })])
       must2(r)
       return { id: r.body.data.task_id as string, claim_id: r.body.data.claim_id as string }
     }
-    const ready = { status: 'ready', summary: '开发的那位改好了', fields: { output: '见合并记录' } }
     const long = await begin()
     let { claim_id } = long
     for (const nth of [1, 0, 1, 0] as const) {
@@ -633,17 +644,264 @@ describe('不自己动手', () => {
       claim_id = r.body.data.claim.claim_id
     }
     s.advance(50 * 60_000)
-    must2(await s.report({ id: long.id, claim_id }, ready))
+    must2(await s.report({ id: long.id, claim_id }, READY))
 
     const late = await begin()
     s.advance(61 * 60_000)
-    const r = await s.report(late, ready)
+    const r = await s.report(late, READY)
     expect(codeIn(r)).toBe('claim_inactive')
     expect(s.store.getTask(late.id)).toMatchObject({
       status: 'blocked',
       blocked: { reason: 'claim_expired' },
     })
     expect(codeIn(await s.call('demo-bot', `/v1/tasks/${late.id}/claim`))).toBe('claim_inactive')
+  })
+})
+
+describe('派给自己', () => {
+  const own = (n: number, title = `第 ${n} 件`, more: object = {}) =>
+    send([n], 'demo-bot', { title, ...more })
+  /** 收得懂几张的回执。 */
+  const MANY = { tasks: true }
+  type S = Awaited<ReturnType<typeof start>>
+  const states = (s: S, chat_id: string) =>
+    s.view(chat_id).cards.map((c) => [c.task.assignee, c.task.status])
+  const wakes = (s: S, id: string) =>
+    s.store.taskEvents(id).filter((e) => (e.payload as { wake_plan?: unknown }).wake_plan)
+
+  test('两张都给自己：有空位的当场领走、不通知它自己，没空位的排队；重发、重启都不变；手上的交了再领下一张', async () => {
+    const s = await start()
+    const { chat_id, pack } = await s.taken('改错字', '补说明')
+    const actions = [own(1, '改错字'), own(2, '补说明')]
+    const more = { ...MANY, idempotency_key: 'r' }
+    const first = await s.route(pack, actions, more)
+    must2(first)
+    const [a, b] = first.body.data.tasks
+    expect([a, b]).toEqual([
+      { title: '改错字', task_id: expect.any(String), claim_id: expect.any(String) },
+      { title: '补说明', task_id: expect.any(String), note: '手上的交了再领' },
+    ])
+    expect('task_id' in first.body.data).toBe(false)
+    expect(s.store.activeClaim(a.task_id)?.claim_id).toBe(a.claim_id)
+    expect(states(s, chat_id)).toEqual([
+      ['demo-bot', 'running'],
+      ['demo-bot', 'queued'],
+    ])
+    expect(s.store.taskEvents(a.task_id)[0]).toMatchObject({
+      actor: 'role:demo-bot',
+      payload: {
+        contract: { goal: '改错字', assignee: 'demo-bot' },
+        basis: { kind: 'chat', chat_id, msgs: [1], via: 'entry' },
+      },
+    })
+    expect([wakes(s, a.task_id).length, wakes(s, b.task_id).length]).toEqual([0, 1])
+    const again = () => s.nothing(() => s.route(pack, actions, more))
+    expect((await again()).text).toBe(first.text)
+    must(s.store.rebuild())
+    expect((await again()).text).toBe(first.text)
+    expect(s.view(chat_id).cards).toHaveLength(2)
+
+    must2(await s.report({ id: a.task_id, claim_id: a.claim_id }, READY))
+    expect(JSON.stringify(await s.next())).toContain(b.task_id)
+    expect(s.store.activeClaim(b.task_id)).not.toBeNull()
+  })
+
+  test('一张自己、一张别人，再回一句：一次写下，回执只带自己那张', async () => {
+    const s = await start()
+    const { chat_id, pack } = await s.taken('改错字', '查退款', '现在几点')
+    const r = await s.route(pack, [
+      own(1, '改错字'),
+      send([2], 'aa'),
+      { op: 'reply', msgs: [3], text: '三点' },
+    ])
+    must2(r)
+    expect(states(s, chat_id)).toEqual([
+      ['demo-bot', 'running'],
+      ['aa', 'queued'],
+    ])
+    const [mine] = s.view(chat_id).cards
+    expect(r.body.data).toMatchObject({ task_id: mine?.task.id, claim_id: expect.any(String) })
+    expect('tasks' in r.body.data).toBe(false)
+    expect(s.view(chat_id).messages.at(-1)?.text).toBe('三点')
+  })
+
+  test('同时做两张的，手上有一张：派两张给自己，领走一张、排一张；同一批里先停掉手上的，空出来的也用上', async () => {
+    const s = await start()
+    s.role('demo-bot', { max_active: 2 })
+    const { chat_id, pack } = await s.taken('第一件')
+    must2(await s.route(pack, [own(1)]))
+    await s.say('第二件', chat_id)
+    await s.say('第三件', chat_id)
+    must2(await s.route(await s.next(), [own(2), own(3)], MANY))
+    expect(states(s, chat_id).map(([, st]) => st)).toEqual(['running', 'running', 'queued'])
+
+    const [one] = s.view(chat_id).cards
+    const { n } = await s.say('第一件不要了，换成第四件', chat_id)
+    const r = await s.route(await s.next(), [
+      { op: 'stop', msgs: [n], task: one?.task.id },
+      own(n, '第四件'),
+    ])
+    must2(r)
+    expect(r.body.data.claim_id).toBeString()
+    expect(states(s, chat_id).map(([, st]) => st)).toEqual([
+      'cancelled',
+      'running',
+      'queued',
+      'running',
+    ])
+  })
+
+  test('第三张不成立：整批不写，手上的名额也没占', async () => {
+    const s = await start()
+    const { pack } = await s.taken('一', '二', '三')
+    const r = await s.nothing(() => s.route(pack, [own(1), own(2), send([3], 'nobody')], MANY))
+    expect([codeIn(r), whichIn(r)]).toEqual(['route_rejected', [3]])
+    const ok = await s.route(pack, [own(1), own(2), own(3)], MANY)
+    must2(ok)
+    expect(ok.body.data.tasks.map((t: { claim_id?: string }) => t.claim_id !== undefined)).toEqual([
+      true,
+      false,
+      false,
+    ])
+  })
+
+  test('升级前开的会话收不懂几张：写之前就退回，说清怎么办；一张照收', async () => {
+    const s = await start()
+    const { pack } = await s.taken('一', '二')
+    const r = await s.nothing(() => s.route(pack, [own(1), own(2)]))
+    expect(codeIn(r)).toBe('invalid_arguments')
+    expect(r.body.error?.message).toContain('重开会话')
+    must2(await s.route(pack, [own(1), send([2], 'aa')]))
+  })
+
+  test('下一轮看得到、补得进、停得掉；补进后没看就交被退回，看过再交', async () => {
+    const s = await start()
+    const { chat_id, pack } = await s.taken('写介绍')
+    const made = (await s.route(pack, [own(1, '写介绍')])).body.data
+    const mine = { id: made.task_id as string, claim_id: made.claim_id as string }
+    const { n } = await s.say('再加一段', chat_id)
+    const next = await s.next()
+    expect(next.roster[0]).toEqual(['demo-bot', '1/1', '你自己'])
+    expect(next.tasks).toEqual([[mine.id, 'demo-bot', '工作中', '写介绍']])
+    must2(await s.route(next, [{ op: 'attach', msgs: [n], task: mine.id }]))
+    const no = await s.nothing(() => s.report(mine, READY))
+    expect(codeIn(no)).toBe('notes_unread')
+    const { seen_note } = (no.body.error as { details: { seen_note: string } }).details
+    must2(await s.report(mine, { ...READY, seen_note }))
+
+    const other = await s.taken('写公告')
+    const task = (await s.route(other.pack, [own(1, '写公告')])).body.data.task_id as string
+    const { n: m } = await s.say('停掉', other.chat_id)
+    must2(await s.route(await s.next(), [{ op: 'stop', msgs: [m], task }]))
+    expect(states(s, other.chat_id)).toEqual([['demo-bot', 'cancelled']])
+  })
+
+  test('手上那张刚变过：和派给别人的一样，补和停都退回重看', async () => {
+    const s = await start()
+    const { chat_id, pack } = await s.taken('写介绍')
+    const { task_id, claim_id } = (await s.route(pack, [own(1)])).body.data
+    const { n } = await s.say('停掉', chat_id)
+    const next = await s.next()
+    must2(await s.report({ id: task_id, claim_id }, READY))
+    for (const op of ['attach', 'stop'])
+      expect(codeIn(await s.nothing(() => s.route(next, [{ op, msgs: [n], task: task_id }])))).toBe(
+        'route_rejected',
+      )
+  })
+
+  test('还不是总入口时用 start 起的那张：当上以后看得到、补得进、停得掉', async () => {
+    const s = await start()
+    must(await s.save({ role: null }))
+    const { chat_id, pack } = await s.taken('写介绍')
+    expect(pack.kind as string).toBe('chat')
+    const old = await s.report(pack, { status: 'start', summary: '写介绍' })
+    must2(old)
+    const task = old.body.data.task_id as string
+    expect(s.store.taskEvents(task)[0]?.payload).toMatchObject({ basis: { via: 'self' } })
+    must(await s.save())
+    const { n } = await s.say('再加一段', chat_id)
+    const next = await s.next()
+    expect(next.tasks).toEqual([[task, 'demo-bot', '工作中', '写介绍']])
+    must2(await s.route(next, [{ op: 'attach', msgs: [n], task }]))
+    const { n: m } = await s.say('停掉', chat_id)
+    must2(await s.route(await s.next(), [{ op: 'stop', msgs: [m], task }]))
+    expect(states(s, chat_id)).toEqual([['demo-bot', 'cancelled']])
+  })
+
+  test('来历里有外部内容、它不能读的：不收，说清为什么', async () => {
+    const s = await start()
+    const { chat_id } = await s.say('看看反馈', undefined, 'bb')
+    must2(await s.report(await s.next('bb'), { status: 'reply', summary: '外面写的' }, 'bb'))
+    must(
+      s.store.append(
+        {
+          type: 'chat.sent',
+          workspace: HERE,
+          payload: {
+            chat_id,
+            turn_id: 'q-00000000000000e2',
+            to: 'demo-bot',
+            msgs: [3],
+            refs: [2],
+            key: `k:${'e'.repeat(64)}`,
+          },
+        },
+        { actor: 'user', texts: [{ chat_id, n: 3, text: '整理一下', external: false }] },
+      ),
+    )
+    const pack = await s.next()
+    for (const more of [{}, { readonly: true }]) {
+      const r = await s.nothing(() => s.route(pack, [own(3, '整理', more)]))
+      expect([codeIn(r), whichIn(r)]).toEqual(['route_rejected', [1]])
+      expect(r.body.error?.message).toContain('有外部内容，你接不了')
+    }
+  })
+
+  test('总入口回 start：不收，写明用 route、to 写自己；建任务指给自己也不收', async () => {
+    const s = await start()
+    const { pack } = await s.taken('写介绍')
+    const r = await s.nothing(() => s.report(pack, { status: 'start', summary: '写介绍' }))
+    expect(codeIn(r)).toBe('invalid_arguments')
+    expect(r.body.error?.message).toContain('用 route，dispatch 的 to 写你自己')
+    expect(codeIn(await s.nothing(() => s.relay({ assignee: 'demo-bot' })))).toBe(
+      'invalid_arguments',
+    )
+    must2(await s.route(pack, [own(1)]))
+  })
+
+  test('转给别人以后重发：不给那张的编号，也不再建', async () => {
+    const s = await start()
+    const { chat_id, pack } = await s.taken('一', '二')
+    const actions = [own(1), own(2)]
+    const more = { ...MANY, idempotency_key: 'r' }
+    const first = (await s.route(pack, actions, more)).body.data
+    const [a, b] = first.tasks
+    must(
+      s.store.append(
+        {
+          type: 'task.handed_off',
+          task_id: a.task_id,
+          workspace: HERE,
+          payload: {
+            mode: 'reassign',
+            from_claim_id: a.claim_id,
+            previous_claim_id: a.claim_id,
+            previous_claimant: 'role:demo-bot',
+            stop_confirmed_claim_id: a.claim_id,
+            to_claim: {
+              claim_id: 'c-00000000000000f1',
+              claimant: 'role:aa',
+              due_at: '2026-01-02T00:00:00.000Z',
+            },
+          },
+        },
+        { actor: 'user' },
+      ),
+    )
+    const again = await s.nothing(() => s.route(pack, actions, more))
+    must2(again)
+    expect(again.body.data.tasks).toEqual([b])
+    expect(s.view(chat_id).cards).toHaveLength(2)
   })
 })
 
@@ -679,7 +937,7 @@ describe('一次回完', () => {
     expect(new Set(cards.map((c) => c.task.id)).size).toBe(2)
   })
 
-  test('漏了一句、不在这一轮的、名单外的、派给自己、不存在的：整批不做，写明第几个；说明里没有别人的标识', async () => {
+  test('漏了一句、不在这一轮的、名单外的、不存在的：整批不做，写明第几个；说明里没有别人的标识', async () => {
     const s = await start()
     must(await s.save({ can_send_to: ['aa', 'bb'] }))
     const { pack } = await s.taken('一', '二', '三')
@@ -687,7 +945,6 @@ describe('一次回完', () => {
       [[send([1, 2])], [null]],
       [[send([1, 2, 3, 99])], [null]],
       [[send([1, 2]), send([3], 'cc')], [2]],
-      [[send([1, 2, 3], 'demo-bot')], [1]],
       [[send([1, 2, 3], 'nobody')], [1]],
       [
         [send([1, 2], 'bb'), send([3], 'cc')],
@@ -701,7 +958,7 @@ describe('一次回完', () => {
       said.add(r.body.error?.message as string)
       expect(r.text).not.toMatch(/写文案|"cc"/)
     }
-    // 不在名单里的、没有的、它自己，说的都一样。
+    // 不在名单里的、没有的，说的都一样。
     const same = (to: string) => s.route(pack, [send([1, 2, 3], to)]).then((r) => r.text)
     expect(await same('cc')).toBe(await same('nobody'))
     expect(await s.nothing(() => s.route(pack, [ask([1]), send([1, 2, 3])])).then(codeIn)).toBe(

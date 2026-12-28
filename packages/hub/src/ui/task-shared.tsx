@@ -2,6 +2,7 @@ import {
   autoProgressText,
   type EvidenceKind,
   type PlatformSignOffStatus,
+  roleActor,
   TASK_STAGE_LABELS,
   TASK_STATUS_LABEL,
   type TaskStage,
@@ -39,6 +40,14 @@ export const taskHref = (id: string) => `/ui/tasks/${encodeURIComponent(id)}`
 
 /** 总入口口头转来的（add-conversation D9）：看板、任务页、对话都这样写。 */
 export const relayedText = (entry: string) => `${entry} 说是你在别处交代的`
+
+/** 总入口派给它自己的：不是派给了别的 bot，是它接下、到自己平台上转交（add-conversation D8）。 */
+export const isEntryOwn = (task: Pick<TaskView, 'basis' | 'contract' | 'created_by'>): boolean =>
+  task.basis?.kind === 'chat' &&
+  task.basis.via === 'entry' &&
+  task.contract.assignee !== undefined &&
+  task.created_by === roleActor(task.contract.assignee)
+export const ENTRY_OWN_TEXT = '自己接下，在它的平台上转交'
 
 /** 页面出错时的提示：错误码、说明与逐条问题。 */
 export interface PageError {
