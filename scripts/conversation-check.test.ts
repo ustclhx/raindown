@@ -38,7 +38,7 @@ afterAll(async () => {
   cleanRoots(roots)
 })
 
-test('题目：总入口答 5、单派 5、拆 4、并 3、停 3、转交 2；普通 bot 动手 10、提问 10；题号不重', () => {
+test('题目：总入口答 5、单派 5、拆 4、并 3、停 3、转交 2、先问 2；普通 bot 动手 10、提问 10；题号不重', () => {
   const count = (all: readonly { kind: string }[]) => {
     const n: Record<string, number> = {}
     for (const q of all) n[q.kind] = (n[q.kind] ?? 0) + 1
@@ -51,6 +51,7 @@ test('题目：总入口答 5、单派 5、拆 4、并 3、停 3、转交 2；�
     attach: 3,
     stop: 3,
     hand: 2,
+    nod: 2,
   })
   expect(count(BOT_QUESTIONS)).toEqual({ do: 10, ask: 10 })
   const ids = [...ENTRY_QUESTIONS, ...BOT_QUESTIONS].map((q) => q.id)
@@ -76,14 +77,18 @@ test('判对错：补错、停错、多派、没去向都认得出来', () => {
   const replied = { how: 'replied', done: [] }
   for (const kind of ['answer', 'hand'] as const) expect(wrongRoute(kind, replied)).toBeNull()
   // 要动手的直接答出成品算错；给谁都行，给它自己也对。
-  for (const kind of ['one', 'split', 'attach', 'stop'] as const)
+  for (const kind of ['one', 'split', 'attach', 'stop', 'nod'] as const)
     expect(wrongRoute(kind, replied, 't-1')).not.toBeNull()
   expect(wrongRoute('one', o(reply))).not.toBeNull()
   // 题里让它先别动手、只说明给谁：该回话，起了任务算错。
   expect(wrongRoute('hand', o(reply))).toBeNull()
+  // 要点头的用 ask 问：用 reply 问的，他答应以后任务要求里只剩一句“可以”。
+  expect(wrongRoute('nod', o({ op: 'ask', msgs: [1], reply: 2 }))).toBeNull()
+  expect(wrongRoute('nod', o(reply))).toContain('应该先问你')
+  expect(wrongRoute('nod', o(on('dispatch', 't-1')))).not.toBeNull()
   // 总入口不用 start 起任务：哪一类都算错。
   const started = { how: 'started', done: [on('start', 't-1')] } as never
-  for (const kind of ['answer', 'one', 'split', 'attach', 'stop', 'hand'] as const)
+  for (const kind of ['answer', 'one', 'split', 'attach', 'stop', 'hand', 'nod'] as const)
     expect(wrongRoute(kind, started, 't-1')).toContain('没用 route')
   expect(wrongRoute('hand', o(on('dispatch', 't-1')))).toContain('应该说明转交给谁')
   expect(wrongStop('stop', o(on('stop', 't-1')), 't-1')).toBe(false)
