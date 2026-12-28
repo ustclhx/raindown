@@ -1,8 +1,8 @@
 import type { TaskView } from '@raindown/core'
-import type { DeliveryQueue, WaitingItem } from '../delivery/queue.ts'
+import type { DeliveryQueue } from '../delivery/queue.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import type { FlowRuntime, FlowWaiting } from '../flows/service.ts'
-import type { LedgerStore, RoundEvent } from '../ledger/store.ts'
+import type { LedgerStore } from '../ledger/store.ts'
 import type { FlowTurn, WakeState } from './state.ts'
 
 /**
@@ -46,8 +46,6 @@ export function createFlowTurns(o: {
   state: Pick<WakeState, 'turn' | 'giveTurn' | 'takeTurn'>
   now: () => number
   queue: Pick<DeliveryQueue, 'slots' | 'waiting'>
-  /** 这张普通的会不会有人叫他来领，或者到时提醒使用者；都不会的不占份数，不然排在后面的一直轮不到。 */
-  expected(role: string, item: WaitingItem, task: TaskView, round: RoundEvent): boolean
   /** 名额刚空出来，还没到 60 秒。 */
   resting(role: string): boolean
   /** 登记了通知，此刻发得了。 */
@@ -81,7 +79,7 @@ export function createFlowTurns(o: {
       if (left <= 0) break
       const task = ledger.getTask(item.task_id)
       const round = ledger.taskRound(item.task_id)
-      // 试单不占名额。
+      // 试单不占名额。没带计划的普通任务也不占：不保证有人叫他来领，到时也不提醒，占着后面的就一直轮不到。
       if (task === null || round === null || item.kind === 'trial') continue
       const run_id = flowBasisOf(task)?.run_id
       if (run_id !== undefined) {
@@ -93,7 +91,7 @@ export function createFlowTurns(o: {
         if (seat === undefined || (seat.may === 'slot' && free <= 0)) continue
         if (seat.may === 'slot') room.set(run_id, free - 1)
         up.add(round.seq)
-      } else if (!o.expected(role, item, task, round)) continue
+      } else if (!item.planned) continue
       left--
     }
     return up

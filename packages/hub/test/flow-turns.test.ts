@@ -261,6 +261,17 @@ test('没登记通知时派的普通任务，叫过就没人再叫：不挡后�
   expect(await next('aa')).toBe(h.taskOf(run, 'draft', 1))
 })
 
+test('没登记通知时派的普通任务，登记以后也没人补叫：后面的工作流照样叫', async () => {
+  const { h, listen, step, idsOf, task } = await hub()
+  h.edit('aa', { max_active: 1, wake: undefined })
+  await task('aa')
+  await h.start(APP, limited(3))
+  listen('aa')
+  await step()
+  await step()
+  expect(new Set(idsOf('aa')).size).toBeGreaterThan(0)
+})
+
 test('对话先给，不占轮到他的那一份：名额只有一个也照样叫，回完接着领到的就是它', async () => {
   const { h, quiet, step, idsOf, task, next } = await hub()
   h.edit('aa', { max_active: 1 })

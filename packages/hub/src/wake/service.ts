@@ -461,10 +461,6 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
           state,
           now,
           queue,
-          // 没人会叫他来领、也不会提醒使用者的不占：不是安排给他的；没带计划，又已经叫过或者此刻叫不了的。
-          expected: (role, item, task, round) =>
-            arrangedFor(role, task, round) &&
-            (item.planned || (!state.called(round.seq) && canCall(role))),
           resting: (role) => reviews.has(role),
           canCall,
           call: (role) => sender.review(role),
