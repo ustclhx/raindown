@@ -75,7 +75,7 @@ export interface Person {
   workspaces?: string[]
   max_active?: number
   claim_minutes?: number
-  wake?: Record<string, unknown>
+  wake?: Record<string, unknown> | undefined
 }
 /** 和假服务里的是同一批人。 */
 export const PEOPLE: Record<string, Person> = {

@@ -43,6 +43,8 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
   'hub/src/ledger/store.ts: draft.payload.basis?.kind ?? null,': [1, '幂等键按入口隔离，核前缀'],
   "hub/src/delivery/approval.ts: if (basis?.kind === 'flow' || contract.trial !== undefined || review_of !== undefined) {":
     [1, '工作流的任务交结果不写做了哪几件重要的事'],
+  "hub/src/delivery/await-pickup.ts: task.basis?.kind === 'flow' ? Math.min(minutes, PICKUP_MINUTES_MAX) : minutes":
+    [1, '工作流的任务最多等一天'],
   'hub/src/delivery/run-page.ts: basisRules(task.basis?.kind ?? null)': [1, '交给 basisRules'],
   "core/src/principals/role-events.ts: if (basisRules(created?.basis?.kind ?? null).past === 'all') return { events, facts }":
     [1, '交给 basisRules'],

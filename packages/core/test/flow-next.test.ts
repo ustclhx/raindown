@@ -359,6 +359,24 @@ describe('停因', () => {
     expect(w.decide({ op: 'more_time', hours: 3 })).toContain('还没到时限')
   })
 
+  test('设置读不出来：没到时限照旧等着，到了照样停、能延长；别的停因照记着的', () => {
+    const w = start()
+    const now = (at: number, noted: FlowPause[] = []) => {
+      const facts = noted.map((pause, i) => ({ kind: 'paused' as const, seq: 1000 + i, at, pause }))
+      const run = { ...w.run(), roles: [], unreadable: ['角色文件 a.yaml'] }
+      return nextMoves({ ...run, facts: [...run.facts, ...facts] }, at)
+    }
+    const until = w.state().deadline
+    expect(now(until - 1)).toMatchObject({ pause: [], clear: [], create: [] })
+    expect(now(until)).toMatchObject({ pause: [{ reason: 'deadline' }], clear: [], cancel: [] })
+    const unfit = { reason: 'person_unfit' as const, step: 'draft', seat: 1 }
+    expect(now(until, [{ reason: 'deadline' }, unfit])).toMatchObject({ pause: [], clear: [] })
+    expect(now(until - 1, [{ reason: 'deadline' }, unfit])).toMatchObject({
+      pause: [],
+      clear: [{ reason: 'deadline' }],
+    })
+  })
+
   test('到了时限，最后一步交了照样结束', () => {
     const w = start(flow({ a: { who: ['aa'] } }, step('only', 'a')))
     pass(w.claim('only'))

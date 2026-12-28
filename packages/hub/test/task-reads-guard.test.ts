@@ -282,7 +282,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     OWNER,
     {
       flowRun: 1,
-      flowRuns: 1,
+      flowRuns: 2,
       eventsAfter: 2,
       getInboxItem: 6,
       getReply: 1,
@@ -464,7 +464,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskSubmissions: 2,
     },
   ],
-  'hub/src/wake/flow-turns.ts': ['只算轮到谁，不交给角色', { getTask: 1, taskRound: 1 }],
+  'hub/src/wake/flow-turns.ts': [
+    '只算轮到谁，不交给角色',
+    { getTask: 1, pickupOverdueRounds: 1, taskRound: 2 },
+  ],
   'hub/src/wake/service.ts': [
     '发通知前用 canSeeTask 判收通知的角色',
     {
@@ -472,7 +475,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       chats: 4,
       eventsAfter: 2,
       eventsBetween: 1,
-      getTask: 6,
+      getTask: 5,
       listTasks: 3,
       pickupOverdueRounds: 2,
       subscribe: 1,

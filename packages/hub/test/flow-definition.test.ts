@@ -1,7 +1,15 @@
 import { expect, spyOn, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { type FlowDefinition, type FlowWorkStep, isOwnerStep } from '@raindown/core'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
+import { type FlowDefinition, type FlowWorkStep, isOwnerStep, raindownPaths } from '@raindown/core'
 import { inOrder } from '../src/flows/order.ts'
 import { ASK, flowBench, HOUR, threeDrafts } from './flow-hub-fixtures.ts'
 import { must } from './ledger-helpers.ts'
@@ -192,6 +200,34 @@ test('写之前按写出来的字节数核 64 KiB：超了不存，旧文件和�
   }
   expect(Buffer.byteLength(readFileSync(path))).toBeLessThanOrEqual(64 * 1024)
   expect(must(await h.service.check(APP, huge(last + 1))).problems).toHaveLength(1)
+})
+
+test('改了、删了又撤回，文件的权限都和原来一样；新建时不盖别人刚建的', async () => {
+  const h = await fresh()
+  const saved = await h.service.save(APP, threeDrafts(), null)
+  if (!saved.ok) throw new Error(saved.error.message)
+  const { config } = raindownPaths(h.home)
+  const file = join(config, 'flows', 'demo-app', 'three-drafts.yaml')
+  chmodSync(file, 0o600)
+  const mode = () => statSync(file).mode & 0o777
+  const next = await h.service.save(APP, { ...threeDrafts(), name: '改过' }, saved.data.version)
+  if (!next.ok) throw new Error(next.error.message)
+  expect(mode()).toBe(0o600)
+  // 记不进历史就撤回：改的、删的都一样。
+  const text = readFileSync(file, 'utf8')
+  const hook = join(config, '.git', 'hooks', 'pre-commit')
+  mkdirSync(dirname(hook), { recursive: true })
+  writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  for (const undo of [
+    () => h.service.save(APP, { ...threeDrafts(), name: '再改' }, next.data.version),
+    () => h.service.remove(APP, 'three-drafts', next.data.version),
+  ]) {
+    expect((await undo()).ok).toBe(false)
+    expect([mode(), readFileSync(file, 'utf8')]).toEqual([0o600, text])
+  }
+  const same = await h.service.save(APP, threeDrafts(), null)
+  expect(same.ok ? '' : same.error.code).toBe('flow_changed')
+  expect(readdirSync(dirname(file))).toEqual(['three-drafts.yaml'])
 })
 
 test('步骤在文件里怎么排都一样：先后、最后的结果、叫人的次序只看依赖', async () => {

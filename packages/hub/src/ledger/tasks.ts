@@ -875,9 +875,9 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
       // 回答后要重新领的（工作流），读不出时长也要写下等它来领，用缺省时长；别的照旧当场恢复计时。
       const waits =
         role !== null
-          ? awaitPickupOf(role)
+          ? awaitPickupOf(role, task)
           : holder !== null && !rulesOf(task).old_claim_continues
-            ? awaitPickupFallback(holder)
+            ? awaitPickupFallback(holder, task)
             : null
       // D7：同一批写回复与解除卡住，任务直接回到进行中，领取不变，不重新排队。
       const written = ledger.appendMany(

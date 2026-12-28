@@ -2620,8 +2620,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       if (!checked.ok) return checked
       const { task, pending, input } = checked.data
       const holder = reread(early)
-      const awaiting =
-        holder?.ok && holderOf() === roleId ? awaitPickupOf(holder.data, task.basis?.kind) : null
+      const awaiting = holder?.ok && holderOf() === roleId ? awaitPickupOf(holder.data, task) : null
       const written = ledger.append(
         {
           type: 'task.returned',
@@ -2851,9 +2850,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
                 stop_confirmed_claim_id: stopClaim,
                 ...(pending ? { voided_submission_id: pending.submission_id } : {}),
                 to_claim: toClaim,
-                ...(target === null
-                  ? {}
-                  : { await_pickup: awaitPickupOf(target, task.basis?.kind) }),
+                ...(target === null ? {} : { await_pickup: awaitPickupOf(target, task) }),
                 ...(input.note === undefined ? {} : { note: input.note }),
               },
             },

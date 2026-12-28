@@ -1,0 +1,288 @@
+import { expect, test } from 'bun:test'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { type FlowDefinition, raindownPaths } from '@raindown/core'
+import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
+import type { FlowTurn } from '../src/wake/state.ts'
+import { wakeStatePath } from '../src/wake/state.ts'
+import { type FlowHub, flowBench, HOUR, threeDrafts } from './flow-hub-fixtures.ts'
+
+/**
+ * 轮到一次是一份记录（add-flows D3）：编号、次数、催没催过都跟着它；收回就整份作罢，重新轮到是新的一次。叫之前只问
+ * 一处，轮到的就是他领下一件会拿到的。
+ */
+
+const APP = 'ws/demo-app'
+const fresh = flowBench([APP])
+
+/** 收发的一端在测试手里：谁收到了哪个编号，通不通由 `down` 说了算。 */
+async function hub() {
+  const got: [string, string][] = []
+  const down = new Set<string>()
+  const first = await fresh({
+    wake: {
+      async url({ body, onSent }) {
+        const { role, id } = JSON.parse(body) as { role: string; id: string }
+        got.push([role, id])
+        if (down.has(role)) return 'unreachable'
+        onSent?.()
+        return 'ok'
+      },
+      command: () => {
+        throw new Error('这里只用地址')
+      },
+    },
+  })
+  let h: FlowHub = first
+  const listen = (role: string) =>
+    h.edit(role, {
+      wake: {
+        url: `http://127.0.0.1:9/${role}`,
+        body: '{"role":"{{role}}","id":"{{id}}"}',
+        pickup_minutes: 60,
+      },
+    })
+  for (const role of Object.keys(h.people)) listen(role)
+  const quiet = async () => {
+    await Bun.sleep(0)
+    while ((h.wake?.sender.activeRoles().length ?? 0) > 0) await Bun.sleep(2)
+  }
+  /** 往后走，到点的定时都跑完。 */
+  const pass = async (ms: number) => {
+    await h.clock.advance(ms)
+    await quiet()
+  }
+  /** 清扫一次：推进、看轮到谁、催领。 */
+  const step = async () => {
+    await h.runtime.sweep()
+    h.wake?.refreshSlots()
+    sweepPickupOverdue(h.store, undefined, h.wake?.waited)
+    sweepAwaitPickup(h.store, undefined, h.wake?.waited)
+    await quiet()
+  }
+  const idsOf = (role: string) => got.flatMap(([r, id]) => (r === role ? [id] : []))
+  const reminded = () =>
+    h.store
+      .eventsAfter(0, {}, -1)
+      .flatMap((e) => (e.type === 'task.pickup_overdue' ? [e.task_id] : []))
+  const task = async (assignee: string) => {
+    const r = await h.user('POST', '/v1/delivery-tasks', {
+      workspace: APP,
+      goal: '普通的',
+      assignee,
+    })
+    expect(r.status).toBe(201)
+    return r.body.data.task.id as string
+  }
+  /** 领下一件，拿到的是哪一张。 */
+  const next = async (role: string): Promise<string | null> => {
+    const data = await h.good(h.as(role, 'POST', '/v1/tasks/claim-next', {}))
+    const mine = h.store.listTasks({ status: 'running', limit: -1 })
+    return mine.find((t) => t.claim?.claim_id === data.claim?.claim_id)?.id ?? null
+  }
+  /** 弄坏一个人的角色文件；返回怎么弄好。 */
+  const spoil = (role: string) => {
+    const path = join(raindownPaths(h.home).config, 'principals', `${role}.yaml`)
+    const good = readFileSync(path, 'utf8')
+    writeFileSync(path, 'name: [')
+    return () => writeFileSync(path, good)
+  }
+  return {
+    get h() {
+      return h
+    },
+    async restart() {
+      h = await first.restart()
+    },
+    down,
+    listen,
+    quiet,
+    pass,
+    step,
+    idsOf,
+    reminded,
+    task,
+    next,
+    spoil,
+  }
+}
+const limited = (parallel: number, over: Partial<FlowDefinition> = {}): FlowDefinition =>
+  threeDrafts({ limits: { hours: 168, parallel }, ...over })
+/** 甲一个人的一次运行，另起名字，好几次同时跑。 */
+const named = (id: string) => limited(3, { id, name: id })
+
+test('别人的设置坏了，这次运行谁也不叫；轮次留着，好了照原来的编号接着发', async () => {
+  const { h, down, quiet, pass, step, idsOf, spoil } = await hub()
+  down.add('aa')
+  await h.start(APP, limited(1))
+  await quiet()
+  expect(idsOf('aa')).toHaveLength(1)
+  const fix = spoil('bb')
+  await pass(30_000)
+  await step()
+  expect(idsOf('aa')).toHaveLength(1)
+  fix()
+  down.delete('aa')
+  await step()
+  const [first, second, ...more] = idsOf('aa')
+  expect([second, more]).toEqual([first, []])
+})
+
+test('坏着的时候重启也不叫；好了沿用编号，次数接着算', async () => {
+  const x = await hub()
+  x.down.add('aa')
+  await x.h.start(APP, limited(1))
+  await x.quiet()
+  const fix = x.spoil('bb')
+  await x.restart()
+  x.h.wake?.review()
+  await x.quiet()
+  await x.step()
+  expect(x.idsOf('aa')).toHaveLength(1)
+  fix()
+  await x.step()
+  await x.pass(300_000)
+  await x.step()
+  const ids = x.idsOf('aa')
+  expect([ids.length, new Set(ids).size]).toEqual([3, 1])
+})
+
+test('收回又重新轮到：马上叫，是新的编号，旧的补发到时作罢', async () => {
+  const { h, down, quiet, pass, step, idsOf } = await hub()
+  down.add('aa')
+  await h.start(APP, limited(1))
+  await quiet()
+  h.edit('aa', { model: undefined })
+  await step()
+  h.clock.time += 10_000
+  down.delete('aa')
+  h.edit('aa', { model: 'model-a' })
+  await step()
+  const ids = idsOf('aa')
+  expect(ids).toHaveLength(2)
+  expect(ids[1]).not.toBe(ids[0] as string)
+  await pass(120_000)
+  await step()
+  expect(idsOf('aa')).toHaveLength(2)
+})
+
+test('催过使用者的这一次不再发；收回再轮到，照常叫', async () => {
+  const { h, down, listen, quiet, pass, step, idsOf, reminded } = await hub()
+  down.add('aa')
+  const run = await h.start(APP, limited(3))
+  await quiet()
+  h.edit('aa', { wake: undefined, claim_minutes: 60 })
+  await pass(30_000)
+  h.clock.time += HOUR
+  await step()
+  expect(reminded()).toContain(h.taskOf(run, 'draft', 1))
+  down.delete('aa')
+  listen('aa')
+  await step()
+  await step()
+  expect(idsOf('aa')).toHaveLength(1)
+  h.edit('aa', { model: undefined })
+  await step()
+  h.edit('aa', { model: 'model-a' })
+  await step()
+  const ids = idsOf('aa')
+  expect(ids).toHaveLength(2)
+  expect(ids[1]).not.toBe(ids[0] as string)
+})
+
+test('早已换走、没动过稿的人读不出来，不耽误这次运行', async () => {
+  const { h, step, spoil } = await hub()
+  h.edit('dd', { model: 'model-e' })
+  const run = await h.start(APP, limited(3))
+  await h.decide(run, { op: 'swap', step: 'draft', seat: 1, to: 'dd' })
+  await h.decide(run, { op: 'swap', step: 'draft', seat: 1, to: 'aa' })
+  spoil('dd')
+  for (const n of [1, 2, 3]) await h.submit(run, 'draft', n)
+  // 都交了，不会再动：谁的坏了都不耽误合稿。
+  spoil('cc')
+  await step()
+  expect(h.seatOf(run, 'merge').task_id).not.toBeNull()
+  expect(h.view(run).pauses).toEqual([])
+})
+
+test('轮到的就是领下一件会拿到的：几次运行同时有他，按先后来', async () => {
+  const { h, quiet, pass, idsOf, next } = await hub()
+  h.edit('aa', { max_active: 1 })
+  const a = await h.start(APP, named('fa'))
+  await h.claim(a, 'draft', 1)
+  const later = [await h.start(APP, named('fb')), await h.start(APP, named('fc'))]
+  await quiet()
+  let called = idsOf('aa').length
+  await h.submit(a, 'draft', 1)
+  for (const run of later) {
+    // 刚空出来先不叫，60 秒后叫一次，领到的就是轮到的那一份。
+    expect(idsOf('aa')).toHaveLength(called)
+    await pass(61_000)
+    expect(idsOf('aa')).toHaveLength(++called)
+    const task = h.taskOf(run, 'draft', 1)
+    expect(await next('aa')).toBe(task)
+    await h.submit(run, 'draft', 1)
+  }
+})
+
+test('普通的排在前面：先轮不到工作流的那份，做完普通的再叫', async () => {
+  const { h, quiet, pass, idsOf, task, next } = await hub()
+  h.edit('aa', { max_active: 1 })
+  const plain = await task('aa')
+  const run = await h.start(APP, limited(3))
+  await quiet()
+  expect(idsOf('aa')).toHaveLength(1)
+  expect(await next('aa')).toBe(plain)
+  await h.good(h.report('aa', plain, { status: 'failed', summary: '不成', reason: '额度用完' }))
+  await pass(61_000)
+  expect(idsOf('aa')).toHaveLength(2)
+  expect(await next('aa')).toBe(h.taskOf(run, 'draft', 1))
+})
+
+test('自己来领的人，换给他、回答他以后都最多等一天；普通任务照旧', async () => {
+  const { h, task } = await hub()
+  h.edit('dd', { model: 'model-e', wake: undefined, claim_minutes: 10_080 })
+  h.edit('aa', { wake: undefined, claim_minutes: 10_080 })
+  const run = await h.start(APP, limited(1))
+  const minutes = (id: string) => {
+    const p = h.store.taskRound(id)?.payload
+    return p !== undefined && 'await_pickup' in p ? p.await_pickup?.minutes : undefined
+  }
+  const answer = async (id: string) => {
+    await h.good(h.report('aa', id, h.question))
+    const block_seq = h.store.taskEvents(id).findLast((e) => e.type === 'task.blocked')?.seq
+    await h.good(h.user('POST', `/v1/tasks/${id}/reply`, { text: '包括', block_seq }))
+  }
+  const { task: draft } = await h.claim(run, 'draft', 1)
+  await answer(draft)
+  expect(minutes(draft)).toBe(1440)
+  await h.decide(run, {
+    op: 'swap',
+    step: 'draft',
+    seat: 1,
+    to: 'dd',
+    stopped_claim: h.claimOf(draft),
+  })
+  expect(minutes(draft)).toBe(1440)
+  const plain = await task('aa')
+  await h.good(h.claimTask('aa', plain))
+  await answer(plain)
+  expect(minutes(plain)).toBe(10_080)
+})
+
+test('状态文件里一次轮到是一份记录；没有工作流时一个字不多', async () => {
+  const { h, quiet, task } = await hub()
+  await task('aa')
+  await quiet()
+  const file = () => JSON.parse(readFileSync(wakeStatePath(h.home), 'utf8'))
+  expect(Object.keys(file())).toEqual(['version', 'sent', 'waited', 'open'])
+  const plain = file()
+  const run = await h.start(APP, limited(1))
+  await quiet()
+  const { turns, ...rest } = file()
+  expect(rest).toEqual(plain)
+  const [[seq, turn]] = Object.entries(turns) as [[string, FlowTurn]]
+  expect(Number(seq)).toBe(h.store.taskRound(h.taskOf(run, 'draft', 1))?.seq as number)
+  expect(Object.keys(turn)).toEqual(['at', 'from', 'id', 'sent', 'called'])
+  expect([turn.sent, turn.called]).toEqual([1, true])
+})
