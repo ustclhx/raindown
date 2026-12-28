@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { type FlowLive, flowLive, LIVE_PEOPLE } from './flow-live.ts'
 import { type EntryHub, startEntryHub } from './mcp-entry-fixtures.ts'
 import { cleanRoots, commitPrincipals, roleRecord, writePrincipal } from './roles-fixtures.ts'
@@ -227,4 +229,25 @@ test('领了到时间没交：提醒上的按钮去那次运行，在那里换�
   await everywhere([], [])
   await f.decide(run, 'stop')
   writePrincipal(h.home, 'aa', fileOf(aa))
+}, 60_000)
+
+test('设置坏到了时限：提醒写明去修哪里，修好以后随清扫去掉这一句', async () => {
+  // 时限改成 1 小时：模拟的钟每 30 秒清扫一次，走满 24 小时太慢。
+  const at = join(h.home, 'config', 'flows', 'demo', `${flow.split('/').at(-1)}.yaml`)
+  writeFileSync(at, readFileSync(at, 'utf8').replace(/hours: \d+/, 'hours: 1'))
+  const run = await f.start(flow, '写一份方案辛')
+  const file = join(h.home, 'config', 'principals', 'aa.yaml')
+  const good = readFileSync(file)
+  const said = async () =>
+    (await f.user('GET', '/v1/inbox')).body.data.items.find((i: { id: string }) =>
+      i.id.startsWith('flow.'),
+    )?.body
+  writeFileSync(file, 'name: [')
+  await clock.advance(3_600_000)
+  expect(await said()).toContain('设置暂时读不出来：角色文件 config/principals/aa.yaml')
+  writeFileSync(file, good)
+  await clock.advance(30_000)
+  expect(await said()).toContain('1 小时的时限')
+  expect(await said()).not.toContain('读不出来')
+  await f.decide(run, 'stop')
 }, 60_000)

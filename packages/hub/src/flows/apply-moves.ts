@@ -5,7 +5,6 @@ import {
   localDate,
   type Moves,
   ok,
-  PICKUP_MINUTES_MAX,
   type Principal,
   type Result,
   type RunFacts,
@@ -19,6 +18,9 @@ import { basisTaskCreated } from '../delivery/hub-task.ts'
 import { generateClaimId } from '../delivery/service.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { generateTaskId } from '../ledger/tasks.ts'
+
+/** 等多久只看是不是工作流的任务。 */
+const FLOW_TASK = { basis: { kind: 'flow' } } as const
 
 /** 建单要用、得先异步读好的：知识库快照和此刻的策略版本。 */
 export interface FlowMaterials {
@@ -42,10 +44,10 @@ export function flowDrafts(
     ({ type, workspace, payload: { run_id, ...payload } }) as EventInput
   const task = (type: string, task_id: string, payload: object) =>
     ({ type, task_id, workspace, payload }) as EventInput
-  /** 等多久没来就提醒使用者：没登记通知的也要催，照他一次领取的时长（D3）。 */
+  /** 等多久没来就提醒使用者：没登记通知的也要催（D3）。 */
   const plan = (to: string): WakePlan => {
-    const { role, minutes } = awaitPickupOf(roles.find((r) => r.id === to) as Principal)
-    return { role, pickup_minutes: Math.min(minutes, PICKUP_MINUTES_MAX) }
+    const { role, minutes } = awaitPickupOf(roles.find((r) => r.id === to) as Principal, FLOW_TASK)
+    return { role, pickup_minutes: minutes }
   }
   const requeued = (task_id: string, to: string, payload: object) =>
     task('task.requeued', task_id, { assignee: to, ...payload, wake_plan: plan(to) })
@@ -116,7 +118,7 @@ export function swapDraft(
         claimant: roleActor(to.id),
         due_at: new Date(at + to.claim_minutes * 60_000).toISOString(),
       },
-      await_pickup: awaitPickupOf(to),
+      await_pickup: awaitPickupOf(to, FLOW_TASK),
     },
   }
 }

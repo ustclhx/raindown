@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { linkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { linkSync, unlinkSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -9,6 +9,7 @@ import { parseYaml, readRegularFile } from '../deliverables/load.ts'
 import { git, gitCommit, raindownAuthor } from '../git.ts'
 import { raindownPaths } from '../home.ts'
 import { redactSecrets } from '../ledger/redact.ts'
+import { replaceFile } from '../replace-file.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { UNRECORDED_CHECK, unrecorded, unstage } from '../unrecorded.ts'
 import { problemsText } from '../validation-issue.ts'
@@ -359,15 +360,7 @@ async function restore(
     const current = readRegularFile(abs, PRINCIPAL_FILE_MAX_BYTES)
     if (current.kind !== 'text' || current.text !== written) return failed()
     if (before === null) unlinkSync(abs)
-    else {
-      const tmp = `${abs}.${randomUUID()}.tmp`
-      try {
-        writeFileSync(tmp, before, { flag: 'wx' })
-        renameSync(tmp, abs)
-      } finally {
-        await unlink(tmp).catch(() => {})
-      }
-    }
+    else replaceFile(abs, before)
   } catch {
     return failed()
   }
@@ -496,18 +489,14 @@ export async function editPrincipal(
     const head = await headContent(home, id)
     if (!head.ok) return head
     if (text === current.text && head.data === text) return ok(result)
-    const tmp = join(dir.data, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
     try {
-      await writeFile(tmp, text, { flag: 'wx' })
       // 发布前再核一次原文件：读取之后被手改了就不覆盖。
-      const latest = dirReady(home).ok ? readRegularFile(abs, PRINCIPAL_FILE_MAX_BYTES) : null
-      if (latest?.kind !== 'text' || latest.text !== current.text) {
-        await unlink(tmp)
-        return changed(id)
+      const same = () => {
+        const latest = dirReady(home).ok ? readRegularFile(abs, PRINCIPAL_FILE_MAX_BYTES) : null
+        return latest?.kind === 'text' && latest.text === current.text
       }
-      renameSync(tmp, abs)
+      if (!replaceFile(abs, text, same)) return changed(id)
     } catch {
-      await unlink(tmp).catch(() => {})
       return fail('failure', 'role_write_failed', `没能写入角色文件 ${principalFilePath(id)}`)
     }
     if (head.data === text) return ok(result)

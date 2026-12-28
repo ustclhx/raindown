@@ -16,6 +16,7 @@ import type { RoleCaller } from '../src/delivery/hooks.ts'
 import { createInboxReactor, type EventInput } from '../src/index.ts'
 import type { ChatTextInput } from '../src/ledger/chat.ts'
 import { CHAT_REVIEW_DELAY_MS } from '../src/wake/service.ts'
+import { saveEntry } from './chat-fake.ts'
 import { entryStub } from './chat-real.ts'
 import { must, tempLedger, WS } from './ledger-helpers.ts'
 import { cleanRoots, principalPath } from './roles-fixtures.ts'
@@ -138,7 +139,12 @@ describe('本机接收端真的收到', () => {
   test('总入口取走后又说一句：并进同一轮，再通知一次', async () => {
     const s = await start()
     must(
-      await s.entry.save(WS, { role: 'aa', can_send_to: null, deliverable: null, paused: false }),
+      await saveEntry(s.entry, WS, {
+        role: 'aa',
+        can_send_to: null,
+        deliverable: null,
+        paused: false,
+      }),
     )
     const { chat_id, turn_id } = await s.say('aa', '发公告')
     const pack = (await s.take('aa')) as EntryPack
@@ -745,7 +751,12 @@ describe('15 分钟没人来取', () => {
   test('总入口取走后又并进新话：从新的一次等待算起，满 15 分钟再开一条', async () => {
     const s = await withInbox()
     must(
-      await s.entry.save(WS, { role: 'aa', can_send_to: null, deliverable: null, paused: false }),
+      await saveEntry(s.entry, WS, {
+        role: 'aa',
+        can_send_to: null,
+        deliverable: null,
+        paused: false,
+      }),
     )
     const { chat_id, turn_id } = await s.say('aa', '发公告')
     await s.rig.advance(15 * MINUTE)

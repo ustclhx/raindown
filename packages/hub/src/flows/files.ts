@@ -1,14 +1,15 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
-  linkSync,
   lstatSync,
   readdirSync,
   readFileSync,
-  renameSync,
+  statSync,
   unlinkSync,
+  writeFileSync,
 } from 'node:fs'
-import { mkdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   brokenWorkspaceFile,
@@ -28,9 +29,11 @@ import {
   raindownAuthor,
   raindownPaths,
   readRegularFile,
+  replaceFile,
   UNRECORDED_CHECK,
   unrecorded,
   unstage,
+  WORKSPACE_FILE_MAX_BYTES,
   withWriteLock,
 } from '@raindown/core'
 import { stringify } from 'yaml'
@@ -43,8 +46,8 @@ import { stringify } from 'yaml'
  */
 
 const SUBDIR = 'flows'
-/** 读和写同一个限额，按写出来的字节数算。 */
-const FILE_MAX_BYTES = 64 * 1024
+/** 读和写同一个限额，按写出来的字节数算；和项目文件一样大。 */
+const FILE_MAX_BYTES = WORKSPACE_FILE_MAX_BYTES
 const HEADER = '# 工作流：几个 bot 怎么一起做一件事。改这个文件只影响之后开跑的。\n'
 
 const textOf = (def: FlowDefinition): string => HEADER + stringify(def)
@@ -191,31 +194,20 @@ export function createFlowFiles(home: string): FlowFiles {
       if (!free.ok) return free
       const tracked = await git(config, ['ls-files', '--error-unmatch', '--', repoPath])
       const before = current === null ? null : readFileSync(abs)
-      const tmp = join(path, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
-      /** 先写完临时文件再换上去：不留半份。`still` 在换之前最后问一次，问完到换没有等待。 */
-      const put = async (content: string | Uint8Array, fresh: boolean, still = () => true) => {
-        await writeFile(tmp, content, { flag: 'wx' })
-        try {
-          if (!still()) return false
-          if (fresh) linkSync(tmp, abs)
-          else renameSync(tmp, abs)
-          return true
-        } finally {
-          await unlink(tmp).catch(() => {})
-        }
-      }
+      const mode = before === null ? 0 : statSync(abs).mode & 0o777
       // 等仓库检查的时候文件可能又被手改了。
-      const still = () => (now()?.version ?? null) === seen
+      const still = () =>
+        (now()?.version ?? null) === seen &&
+        (seen !== null || lstatSync(abs, { throwIfNoEntry: false }) === undefined)
       try {
         await mkdir(path, { recursive: true })
         if (text !== null) {
-          if (!(await put(text, seen === null, still))) return changed(now() === null)
+          if (!replaceFile(abs, text, still)) return changed(seen !== null && now() === null)
         } else {
           if (!still()) return changed(now() === null)
           unlinkSync(abs)
         }
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'EEXIST') return changed()
+      } catch {
         return unrecorded('undone', `没能写 ${flowFilePath(workspace, id)}，什么都没变`)
       }
       // 手写进来、从没记过的文件，删掉以后没有要记的。
@@ -232,7 +224,12 @@ export function createFlowFiles(home: string): FlowFiles {
       let undone = false
       try {
         if (before === null) unlinkSync(abs)
-        else await put(before, text === null)
+        else if (text !== null) replaceFile(abs, before)
+        else {
+          // 删掉的放回去，权限也照原来的；这期间别人又建了同名的就不盖。
+          writeFileSync(abs, before, { flag: 'wx', mode })
+          chmodSync(abs, mode)
+        }
         undone = true
       } catch {}
       return undone && clean

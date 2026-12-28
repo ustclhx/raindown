@@ -23,16 +23,20 @@ const START: Record<string, (h: Hub, run: string) => Promise<void>> = {
     expect(sweepExpiredClaims(h.store, h.clock.now)).toBe(1)
   },
   没人来领: async (h) => {
-    h.clock.time += 25 * HOUR
-    expect(sweepPickupOverdue(h.store)).toBe(3)
+    h.wake?.refreshSlots()
+    h.clock.time += 2 * HOUR
+    h.wake?.refreshSlots()
+    expect(sweepPickupOverdue(h.store, undefined, h.wake?.waited)).toBe(3)
   },
   没来取: async (h, run) => {
     const { task } = await h.claim(run, 'draft', 1)
     await h.good(h.report('aa', task, h.question))
     const block_seq = h.store.latestTaskEvent(task, 'task.blocked')?.seq as number
     await h.good(h.user('POST', `/v1/tasks/${task}/reply`, { block_seq, text: '包括' }))
-    h.clock.time += 8 * 24 * HOUR
-    expect(sweepAwaitPickup(h.store)).toBe(1)
+    h.wake?.refreshSlots()
+    h.clock.time += 2 * HOUR
+    h.wake?.refreshSlots()
+    expect(sweepAwaitPickup(h.store, undefined, h.wake?.waited)).toBe(1)
   },
 }
 const itemOf = async (h: Hub, task: string) => {
@@ -45,8 +49,9 @@ const itemOf = async (h: Hub, task: string) => {
 for (const [what, begin] of Object.entries(START))
   for (const way of ['换人', '不要这一份'] as const)
     test(`${what}：写去那次运行里处理；照着点${way}，有用，提醒也关了`, async () => {
-      const h = await fresh({ inbox: true })
+      const h = await fresh({ inbox: true, wake: true })
       h.edit('dd', { model: 'model-e' })
+      for (const id of ['aa', 'bb', 'cc']) h.edit(id, { claim_minutes: 60 })
       const run = await h.start(WS, threeDrafts())
       await begin(h, run)
       const task = h.taskOf(run, 'draft', 1)

@@ -871,7 +871,11 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
         slots: wake,
         configSync: () => configSync?.sync(),
-        flows: activeFlows().flows.sweep,
+        // 推进之后，停着的提醒照此刻改过来：设置坏了又修好，账本里没有新事件（add-flows D11）。
+        flows: async () => {
+          await activeFlows().flows.sweep()
+          inbox?.reactor.syncFlows()
+        },
         ...(closeMissedApprovals ? { approvals: closeMissedApprovals } : {}),
       })
       // 到期和没来取扫过之后，再给每个角色看一遍：停机期间没叫成的在这里补上（add-bot-connect D16）。

@@ -28,7 +28,7 @@ import type {
 } from './types.ts'
 
 /**
- * 推进（add-flows D3–D5、D11）：全是纯函数。分两步，四个对外的函数都从这两步得出，不各算一套：
+ * 推进（add-flows D3–D5、D11）：全是纯函数。分两步，对外的函数都从这两步得出，不各算一套：
  *
  * 1. `replay` 按序号把事实走一遍，得到每个位置此刻的样子。出现界线时当场把它后面的都作废，等于"界线之前的
  *    一律不算"，不用另比先后。
@@ -438,8 +438,8 @@ function survey(walk: Walk, now: number): Survey {
   const turn = new Set<Step>()
   const backup = new Map<Seat, string>()
   const s: Survey = { walk, now, out, skipped, turn, backup, pauses: [], done: false }
-  if (walk.ended === null && walk.run.unreadable !== true) fillIn(s, backup)
-  const unsure = walk.run.unreadable === true
+  const unsure = walk.run.unreadable !== undefined
+  if (walk.ended === null && !unsure) fillIn(s, backup)
   /** 还说不准有没有人顶上的，不算没成。 */
   const undecided = (step: Step, seat: Seat) =>
     unsure &&
@@ -480,11 +480,13 @@ function survey(walk: Walk, now: number): Survey {
       (settled(step) && step.seats.every((x) => x.state === 'submitted')),
   )
   if (s.done) return s
+  const late: FlowPause[] = now >= walk.deadline ? [{ reason: 'deadline' }] : []
   if (unsure) {
-    s.pauses = [...walk.noted]
+    // 到没到时限不靠读人；别的停因照记着的，读得出了再算。
+    s.pauses = [...late, ...walk.noted.filter((p) => p.reason !== 'deadline')]
     return s
   }
-  if (now >= walk.deadline) pauses.unshift({ reason: 'deadline' })
+  pauses.unshift(...late)
   for (const step of walk.steps)
     for (const seat of step.seats)
       if ((seat.state !== 'waiting' || turn.has(step)) && !canCome(s, step, seat))
@@ -673,7 +675,7 @@ function swapUnfit(s: Survey, step: Step, seat: Seat, role: FlowRole): Unfit | n
 /** 有的人的设置此刻读不出来时，要选人的地方都这样写。 */
 export const FLOW_UNREADABLE = '设置暂时读不出来'
 
-// ---------- 对外的四个 ----------
+// ---------- 对外的五个 ----------
 
 const look = (run: RunFacts, now: number): Survey => survey(replay(run), now)
 
@@ -686,6 +688,28 @@ function stepState(s: Survey, step: Step): FlowStepState {
   if (step.seats.every((x) => x.state === 'waiting')) return 'waiting'
   const over = step.seats.every((x) => x.state === 'submitted' || absent(step, x))
   return over && !exhausted(step) ? 'done' : 'running'
+}
+
+/**
+ * 接下来还用得到谁：没做完的位置上现在的人，和没成时还能换上的（使用者选了谁就是谁，不然是没试过的候补）。换走的、
+ * 交了的、不会跑的步骤里的都不算；退回重做时那一份又没做完，那位就又算了。
+ */
+export function peopleNeeded(run: Omit<RunFacts, 'roles' | 'unreadable'>): string[] {
+  const w = replay({ ...run, roles: [] })
+  if (w.ended !== null) return []
+  const out = surelyOut(w)
+  const next = (step: Step, seat: Seat) =>
+    seat.chosen !== null
+      ? [seat.chosen]
+      : (step.place?.backup ?? []).filter((id) => !seat.tried.includes(id))
+  const ids = w.steps
+    .filter((step) => !out.has(step))
+    .flatMap((step) =>
+      step.seats
+        .filter((seat) => seat.state !== 'submitted' && !absent(step, seat))
+        .flatMap((seat) => [...(seat.state === 'failed' ? [] : [seat.who]), ...next(step, seat)]),
+    )
+  return [...new Set(ids)]
 }
 
 export const readRun: ReadRun = (run, now) => {
@@ -743,11 +767,11 @@ export const nextMoves: NextMoves = (run, now) => {
     const current = seat.task === id && HELD.has(seat.state)
     if (live && (moves.finish !== null || !current)) moves.cancel.push(id)
   }
-  if (moves.finish !== null || run.unreadable === true) return moves
+  if (moves.finish !== null) return moves
   for (const [seat, to] of s.backup) moves.backup.push({ task_id: seat.task as string, to })
   moves.clear = w.noted.filter((p) => !s.pauses.some((x) => samePause(p, x)))
   moves.pause = s.pauses.filter((p) => !w.noted.some((x) => samePause(p, x)))
-  if (s.pauses.length > 0) return moves
+  if (s.pauses.length > 0 || run.unreadable !== undefined) return moves
   for (const step of s.turn) {
     const { inputs, missing } = upstream(step)
     for (const seat of step.seats) {
@@ -795,7 +819,7 @@ export const seatUnfit: SeatUnfit = (run, now, { step: id, seat: n, role, act, r
   const fresh = act === 'assign' && (role.id !== seat.who || seat.state === 'failed')
   const why = fresh ? swapUnfit(s, step, seat, role) : unfit(s, step, seat, role, act)
   // 有的人读不出来，说不行的不算数：过一会儿再看。
-  if (why !== null && run.unreadable === true)
+  if (why !== null && run.unreadable !== undefined)
     return { code: 'flow_paused', message: `${FLOW_UNREADABLE}，过一会儿再试` }
   if (why !== null)
     return {
@@ -846,7 +870,7 @@ export const decisionProblem: DecisionProblem = (run, now, d) => {
     (p) => p.reason === 'person_unfit' && p.step === step.id && p.seat === seat.seat,
   )
   if (seat.state === 'waiting' && !stuck) return '还没轮到这一份，轮到时没有合适的人才要你选'
-  if (run.unreadable === true) return `${FLOW_UNREADABLE}，过一会儿再点`
+  if (run.unreadable !== undefined) return `${FLOW_UNREADABLE}，过一会儿再点`
   const name = flowPersonName(run.roles, d.to)
   const role = run.roles.find((r) => r.id === d.to)
   if (role === undefined) return `${name} 不在了，换一个`

@@ -8,6 +8,7 @@ import {
   FLOW_EVENT_PAYLOADS,
   FLOW_RUNS_PER_WORKSPACE,
   FLOW_SEATS_PER_DAY,
+  FLOW_UNREADABLE,
   type FlowDecision,
   type FlowDefinition,
   type FlowPause,
@@ -28,6 +29,7 @@ import {
   type Provenance,
   parseFlow,
   parseRoleActor,
+  peopleNeeded,
   policiesAtCreate,
   type Result,
   type RunFacts,
@@ -137,21 +139,13 @@ const startWords = z.object({ ask, key })
 const badInput = (error: z.ZodError): Result<never> =>
   fail('usage', 'invalid_arguments', error.issues[0]?.message ?? '')
 
-/** 此刻的人；`unreadable` 是设置读不出来的几个，全都说不准时是 null。 */
-interface People {
+/** 此刻的人；设置读不出来的在 `unreadable`，全都说不准时 `whole` 写着是哪个目录。 */
+interface People extends Omit<ReturnType<typeof readPrincipalsNow>, 'principals'> {
   roles: readonly Principal[]
-  unreadable: ReadonlySet<string> | null
 }
 /** 定义里写了的人，含候补。 */
 const placed = (def: FlowDefinition): string[] =>
   Object.values(def.places).flatMap((p) => [...p.who, ...(p.backup ?? [])])
-/** 这次运行用得到的人：定义里写的，和后来换上的。 */
-const peopleOf = (run: Pick<RunFacts, 'definition' | 'facts'>): string[] => [
-  ...placed(run.definition),
-  ...run.facts.flatMap((f) =>
-    'to' in f ? [f.to] : f.kind === 'decided' && f.decision.op === 'swap' ? [f.decision.to] : [],
-  ),
-]
 
 const nothing = (m: Moves): boolean =>
   m.finish === null &&
@@ -167,11 +161,12 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
 
   /** 此刻读得出的角色，和读不出的是哪几个；同步读，之后到写入没有等待。 */
   const peopleNow = (): People => {
-    const { principals, unreadable } = readPrincipalsNow(home)
-    return { roles: principals, unreadable }
+    const { principals, ...rest } = readPrincipalsNow(home)
+    return { roles: principals, ...rest }
   }
-  const anyUnreadable = ({ unreadable }: People, ids: readonly string[]) =>
-    unreadable === null || ids.some((id) => unreadable.has(id))
+  /** 这几个人里读不出来的，要修哪几处；都读得出是空的。 */
+  const unreadableOf = ({ unreadable, whole }: People, ids: readonly string[]): string[] =>
+    whole !== null ? [whole] : [...new Set(ids.flatMap((id) => unreadable.get(id) ?? []))]
   const readFacts = (run_id: string, pending?: FlowPending) => {
     const facts = ledger.flowFacts(run_id, pending)
     return facts === null ? null : { ...facts, facts: facts.facts.map(shownFact) }
@@ -195,8 +190,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   ): RunFacts | null => {
     const facts = pending === undefined ? sharedFacts(run_id) : readFacts(run_id, pending)
     if (facts === null) return null
-    const unreadable = anyUnreadable(people, peopleOf(facts))
-    return { ...facts, roles: people.roles, ...(unreadable ? { unreadable } : {}) }
+    const unreadable = unreadableOf(people, peopleNeeded(facts))
+    return { ...facts, roles: people.roles, ...(unreadable.length > 0 ? { unreadable } : {}) }
   }
   const startedOf = (row: FlowRunRow) =>
     ledger.eventsAfter(row.started_seq - 1, {}, 1)[0] as EventOf<'flow.started'>
@@ -220,7 +215,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const found = secretProblems(def, secret)
     if (found.length > 0) return found
     const people = peopleNow()
-    if (anyUnreadable(people, placed(def)))
+    if (unreadableOf(people, placed(def)).length > 0)
       return [{ at: '', code: 'person_missing', message: LATER }]
     return checkFlow(def, {
       workspace,
@@ -393,6 +388,9 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       const facts = factsOf(run_id, people) as RunFacts
       if (seen !== facts.seq)
         return fail('failure', 'flow_run_changed', '刚刚又有了新的进展，请看过现在的样子再点')
+      // 换上的这一位可能不在这次运行用得到的人里：读不出来不等于不在了。
+      if (d.op === 'swap' && unreadableOf(people, [d.to]).length > 0)
+        return fail('failure', 'flow_not_allowed', `${FLOW_UNREADABLE}，过一会儿再点`)
       const problem = decisionProblem(facts, at, d)
       if (problem !== null) return fail('failure', 'flow_not_allowed', problem)
       if (d.op === 'rework') {
@@ -434,10 +432,11 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
 
   /** 以这次请求刚认出来的那一份为准，其余的现读。 */
   const peopleWith = (role: Principal): People => {
-    const { roles, unreadable } = peopleNow()
+    const { roles, unreadable, whole } = peopleNow()
     return {
       roles: [...roles.filter((r) => r.id !== role.id), role],
-      unreadable: unreadable && new Set([...unreadable].filter((id) => id !== role.id)),
+      unreadable: new Map([...unreadable].filter(([id]) => id !== role.id)),
+      whole,
     }
   }
 
@@ -597,7 +596,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     return [
       ...m.paused.map((p) => ({
         ...item(String(p.seq), p.seq, '工作流停下了', m.r.pauseMessage(p.pause)),
-        ...(m.unreadable ? { keep: true as const } : {}),
+        // 到时限那条不靠读人，照常改，写明读不出的是哪几处。
+        ...(m.unreadable && p.pause.reason !== 'deadline' ? { keep: true as const } : {}),
       })),
       ...m.turns.map((t) =>
         item(`${t.seq}.${t.step}`, t.seq, '轮到你看', '稿子好了，看过说可以，或者退回让它再改。'),
@@ -663,7 +663,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const facts = factsOf(run_id)
     const at = now()
     const state = facts === null ? null : readRun(facts, at)
-    const unreadable = facts?.unreadable === true
+    const unreadable = facts?.unreadable !== undefined
     if (facts === null || state === null || state.ended !== null)
       return { unreadable, free: 0, seats: [] }
     const { definition, roles } = facts
@@ -729,8 +729,8 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     people: async (workspace) => {
       const none = noProject(home, workspace)
       if (none !== null) return none
-      const { roles, unreadable } = peopleNow()
-      if (unreadable === null) return fail('failure', 'flow_not_allowed', LATER)
+      const { roles, unreadable, whole } = peopleNow()
+      if (whole !== null) return fail('failure', 'flow_not_allowed', LATER)
       const blocked = (r: Principal) => {
         const name = flowPersonName(roles, r.id)
         if (hasActCapability(r.can)) return `${name} 能派活，不能接只读的活`
@@ -744,7 +744,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
             model: r.model ?? null,
             blocked: blocked(r),
           })),
-          ...[...unreadable].map((id) => ({ id, name: id, model: null, blocked: LATER })),
+          ...[...unreadable.keys()].map((id) => ({ id, name: id, model: null, blocked: LATER })),
         ],
         models: [...new Set(roles.flatMap((r) => r.model ?? []))].sort(),
       })

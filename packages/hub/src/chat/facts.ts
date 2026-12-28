@@ -4,6 +4,9 @@ import {
   loadPrincipalSync,
   mergeMsgs,
   type Principal,
+  type Provenance,
+  parseRoleActor,
+  viaOf,
 } from '@raindown/core'
 import type { RoleCaller } from '../delivery/hooks.ts'
 import { type ChatText, type ChatTurnRow, newMessages } from '../ledger/chat.ts'
@@ -100,6 +103,28 @@ export const textsOf = (c: ChatFacts, msgs: readonly number[]) => msgs.map((n) =
 /** 转来的资料跟着带它的那句话走：这几句各转了哪几句。 */
 export const refsOf = (c: ChatFacts, msgs: readonly number[]): number[] =>
   mergeMsgs(...msgs.map((n) => c.refs.get(n) ?? []))
+
+/** 来源标记最多写几处。 */
+const VIA_MAX = 8
+/**
+ * 依据这几句起的任务，来历里要不要写外部内容：转给它的资料里有，或者起任务的 `reader` 自己能读外部内容。
+ * 都没有为 undefined。
+ */
+export function provenanceOf(
+  c: ChatFacts,
+  msgs: readonly number[],
+  reader?: string,
+): Provenance | undefined {
+  const outside = refsOf(c, msgs).filter((n) => textOf(c, n).external)
+  if (reader === undefined && outside.length === 0) return undefined
+  const from = outside.flatMap((n) => parseRoleActor(textOf(c, n).from) ?? [])
+  return {
+    external: true,
+    via: [...new Set([...(reader === undefined ? [] : [reader]), ...from])]
+      .slice(0, VIA_MAX)
+      .map((r) => viaOf('role', r)),
+  }
+}
 
 /** 使用者的一句在 `before` 之前最后进的是哪一轮。 */
 export const turnOfMsg = (c: ChatFacts, n: number, before = Number.POSITIVE_INFINITY) =>

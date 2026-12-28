@@ -255,9 +255,13 @@ export function runReader(v: ViewInput) {
           state.deadline === run.started_at + hours * 3_600_000
             ? `${hours} 小时的时限`
             : '延长后的时限'
-        return left.length === 0
-          ? `到了${limit}，后面的先不开始`
-          : `到了${limit}，还有 ${left.length} 份没做完；在做的交了照收`
+        const said =
+          left.length === 0
+            ? `到了${limit}，后面的先不开始`
+            : `到了${limit}，还有 ${left.length} 份没做完；在做的交了照收`
+        return run.unreadable
+          ? `${said}。${FLOW_UNREADABLE}：${run.unreadable.join('、')}，修好了才能接着走`
+          : said
       }
       case 'person_unfit': {
         if (run.unreadable) return `${FLOW_UNREADABLE}，过一会儿再看`

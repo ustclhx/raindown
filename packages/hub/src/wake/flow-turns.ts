@@ -1,118 +1,166 @@
-import { isFlowEventType, type LedgerEvent } from '@raindown/core'
+import type { TaskView } from '@raindown/core'
+import type { DeliveryQueue } from '../delivery/queue.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import type { FlowRuntime, FlowWaiting } from '../flows/service.ts'
-import type { LedgerStore } from '../ledger/store.ts'
-import type { WakeState } from './state.ts'
+import type { LedgerStore, RoundEvent } from '../ledger/store.ts'
+import type { FlowTurn, WakeState } from './state.ts'
 
 /**
- * 工作流的任务轮到谁（add-flows D3）：同时在做的空几个位置，就轮到几个，按步骤的先后、同一步里按位置。叫了 5 分钟
- * 还没来领，再轮到下一个；先来的先领，不替谁留着。满了、停下了，轮到过的都不算，等放开再从头轮。
+ * 工作流的任务轮到谁（add-flows D3）。轮到一次是一份记录（`FlowTurn`）：哪一刻轮到、通知的编号、发了几次、叫过没有，
+ * 都在里面；收回时整份作罢，再轮到是新的一份。叫谁、催谁、补发都只认这一份。
  *
- * 一个人还能领几份，就最多有几份同时轮到他：空着的名额，扣掉已经轮到他、还没领走的，他的全部运行一起算；分完了轮到
- * 下一个人。他此刻全占满的先留着，计时停着；空得比轮到他的少了，多出来的收回，以后再轮。
+ * - 轮到他的，就是他此刻一件一件"领下一件"会拿到的那几件里工作流的：次序和别的任务一起排，够他还能领的份数为止。
+ *   他占满了，没领走的就收回；空出来 60 秒后再轮。
+ * - 运行里同时在做的空几个位置，就轮到几份，按步骤的先后、同一步里按位置。叫了 5 分钟还没来领，再轮到下一个；
+ *   先来的先领，不替谁留着。手上接着做的不占位置。
+ * - 有人的设置读不出来的那次运行停着：轮到的留着，不叫也不催，读得出再接着。
  *
- * 轮到的时刻和去重记录存在一起。叫谁、催谁都只看这一份：没轮到的不叫也不催，轮到了的从那一刻起算，没登记通知的也
- * 一样。设置读不出来的那次运行这一刻不动它。不另起定时器：到了 5 分钟由每 30 秒那一次清扫看出来。
+ * 不另起定时器：到了 5 分钟由每 30 秒那一次清扫看出来。
  */
 export const FLOW_HAND_ON_MS = 5 * 60_000
 
 export type FlowTurnSource = Pick<FlowRuntime, 'running' | 'waiting'>
 
 export interface FlowTurns {
-  onEvent(event: LedgerEvent): void
-  /** 正在跑的每一次都看一遍。 */
+  /** 账本又写了：在跑的都看一遍。 */
+  onEvent(): void
+  /** 正在跑的每一次都看一遍：不算轮到的收回，空出来的给下一个，轮到了还没叫的去叫。 */
   review(): void
+  /** 此刻轮到他、没停着的几份，键是等人来的那条事件的序号。 */
+  standing(role: string): ReadonlyMap<number, FlowTurn>
+  /** 现在能不能叫他，只问这里：轮到他、没停着、还没叫过、也没为这一次提醒过使用者。 */
+  ready(role: string): ReadonlyMap<number, FlowTurn>
 }
 
-interface Round {
+interface Seat {
+  task_id: string
   seq: number
   who: string
   may: FlowWaiting['seats'][number]['may']
-  /** 什么时候轮到的。 */
-  turn: number | undefined
 }
+type Run = Omit<FlowWaiting, 'seats'> & { run_id: string; seats: Seat[] }
 
 export function createFlowTurns(o: {
-  ledger: Pick<LedgerStore, 'getTask' | 'taskRound' | 'seq'>
+  ledger: Pick<LedgerStore, 'getTask' | 'taskRound' | 'seq' | 'pickupOverdueRounds'>
   flows: FlowTurnSource
-  state: Pick<WakeState, 'turnAt' | 'giveTurn' | 'takeTurn'>
+  state: Pick<WakeState, 'turn' | 'giveTurn' | 'takeTurn'>
   now: () => number
-  /** 他自己还空几个名额；读不出时是 0。 */
-  free(role: string): number
-  /** 轮到了，去叫。 */
+  queue: Pick<DeliveryQueue, 'slots' | 'waiting'>
+  /** 是安排给他的，和普通任务同一个判断；不是的没有人会叫他来领，不占份数。 */
+  arranged(role: string, task: TaskView, round: RoundEvent): boolean
+  /** 名额刚空出来，还没到 60 秒。 */
+  resting(role: string): boolean
+  /** 登记了通知，此刻发得了。 */
+  canCall(role: string): boolean
+  /** 去叫。 */
   call(role: string): void
 }): FlowTurns {
   const { ledger, flows, state } = o
 
-  function review(): void {
-    const at = o.now()
-    const runs = flows.running().map((run_id) => {
+  const look = (): Run[] =>
+    flows.running().map((run_id) => {
       const { seats, ...run } = flows.waiting(run_id)
-      const rounds = seats.flatMap(({ task_id, who, may }): Round[] => {
-        const seq = ledger.taskRound(task_id)?.seq
-        return seq === undefined ? [] : [{ seq, who, may, turn: state.turnAt(seq) }]
-      })
-      return { ...run, rounds }
+      return {
+        ...run,
+        run_id,
+        seats: seats.flatMap((seat): Seat[] => {
+          const seq = ledger.taskRound(seat.task_id)?.seq
+          return seq === undefined ? [] : [{ ...seat, seq }]
+        }),
+      }
     })
-    /** 还能分给他几份。 */
-    const left = new Map<string, number>()
-    const leftOf = (who: string) => left.get(who) ?? o.free(who)
-    const use = (who: string) => left.set(who, leftOf(who) - 1)
 
-    const cannot = (free: number, r: Round) => r.may === 'no' || (r.may === 'slot' && free <= 0)
-    const take: Round[] = []
-    /** 轮到过、还算数的，先轮到的先占。 */
-    const held = runs
-      .flatMap((run) => run.rounds.map((r) => ({ run, r })))
-      .filter(({ r }) => r.turn !== undefined)
-      .sort((a, b) => (a.r.turn as number) - (b.r.turn as number) || a.r.seq - b.r.seq)
-    const coming = new Set<Round>()
-    for (const { run, r } of held) {
-      if (run.unreadable) use(r.who)
-      else if (cannot(run.free, r)) take.push(r)
-      else if (o.free(r.who) <= 0) continue
-      else if (leftOf(r.who) <= 0) take.push(r)
-      else {
-        use(r.who)
-        // 叫了、还没到 5 分钟、随时会来的，各算占着一个空位。
-        if (r.may === 'slot' && at - (r.turn as number) < FLOW_HAND_ON_MS) coming.add(r)
+  /** 他此刻一件一件领，会拿到的那几件里工作流的。 */
+  const nextUp = (runs: readonly Run[], role: string): ReadonlySet<number> => {
+    const up = new Set<number>()
+    const { used, max } = o.queue.slots(role)
+    let left = max === null ? 0 : max - used
+    /** 每次运行还空几个位置：他自己先领的也占。 */
+    const room = new Map(runs.map((run) => [run.run_id, run.free]))
+    for (const item of left > 0 ? o.queue.waiting(role) : []) {
+      if (left <= 0) break
+      const task = ledger.getTask(item.task_id)
+      const round = ledger.taskRound(item.task_id)
+      // 试单不占名额。
+      if (task === null || round === null || item.kind === 'trial') continue
+      if (!o.arranged(role, task, round)) continue
+      const run_id = flowBasisOf(task)?.run_id
+      if (run_id !== undefined) {
+        const run = runs.find((x) => x.run_id === run_id)
+        const seat = run?.seats.find((x) => x.task_id === task.id)
+        // 停着的那次运行此刻不会叫他，不耽误他别的；已经叫过的随时会来领。
+        if (run?.unreadable && !state.turn(round.seq)?.called) continue
+        const free = room.get(run_id) ?? 0
+        if (seat === undefined || (seat.may === 'slot' && free <= 0)) continue
+        if (seat.may === 'slot') room.set(run_id, free - 1)
+        up.add(round.seq)
       }
+      left--
     }
-    const give: Round[] = []
-    const next = (run: (typeof runs)[number], may: Round['may'], most: number) => {
-      let open = run.unreadable ? 0 : most
-      for (const r of run.rounds) {
-        if (r.may !== may || r.turn !== undefined || open <= 0 || leftOf(r.who) <= 0) continue
-        open--
-        use(r.who)
-        give.push(r)
-      }
+    return up
+  }
+
+  const standing = (runs: readonly Run[], role: string): Map<number, FlowTurn> => {
+    const up = nextUp(runs, role)
+    return new Map(
+      runs
+        .filter((run) => !run.unreadable)
+        .flatMap((run) => run.seats)
+        .flatMap(({ who, seq }) => {
+          const turn = who === role && up.has(seq) ? state.turn(seq) : undefined
+          return turn === undefined ? [] : [[seq, turn] as const]
+        }),
+    )
+  }
+  const ready = (runs: readonly Run[], role: string): Map<number, FlowTurn> => {
+    const told = (seq: number, turn: FlowTurn) => {
+      const seat = runs.flatMap((run) => run.seats).find((x) => x.seq === seq) as Seat
+      return ledger.pickupOverdueRounds(seat.task_id).some((r) => r.seq > turn.from)
     }
-    // 手上接着做的不占位置，先分。
-    for (const run of runs) next(run, 'go_on', Number.POSITIVE_INFINITY)
-    for (const run of runs)
-      next(run, 'slot', run.free - run.rounds.filter((r) => coming.has(r)).length)
-    if (take.length > 0) state.takeTurn(take.map((r) => r.seq))
-    if (give.length > 0)
-      state.giveTurn(
-        give.map((r) => r.seq),
-        at,
-      )
-    for (const who of new Set(give.map((r) => r.who))) o.call(who)
+    return new Map(
+      [...standing(runs, role)].filter(([seq, turn]) => !turn.called && !told(seq, turn)),
+    )
   }
 
   /** 账本写到第几条时看过：一批事件逐条通知，只看一遍。 */
   let seen = -1
 
+  function review(): void {
+    seen = ledger.seq()
+    const at = o.now()
+    const runs = look()
+    const people = [...new Set(runs.flatMap((run) => run.seats.map((x) => x.who)))]
+    const ups = new Map(people.map((who) => [who, nextUp(runs, who)]))
+    const take: number[] = []
+    const give: number[] = []
+    for (const run of runs) {
+      if (run.unreadable) continue
+      let open = run.free
+      const rest: Seat[] = []
+      for (const seat of run.seats) {
+        const turn = state.turn(seat.seq)
+        if (!ups.get(seat.who)?.has(seat.seq)) {
+          if (turn !== undefined) take.push(seat.seq)
+        } else if (turn === undefined) {
+          if (!o.resting(seat.who)) rest.push(seat)
+        } else if (seat.may === 'slot' && at - Date.parse(turn.at) < FLOW_HAND_ON_MS) {
+          // 叫了、还没到 5 分钟、随时会来的，占着一个空位。
+          open--
+        }
+      }
+      for (const seat of rest) if (seat.may === 'go_on' || open-- > 0) give.push(seat.seq)
+    }
+    if (take.length > 0) state.takeTurn(take)
+    if (give.length > 0) state.giveTurn(give, at)
+    for (const who of people) if (ready(runs, who).size > 0 && o.canCall(who)) o.call(who)
+  }
+
   return {
-    onEvent(event) {
-      const mine =
-        isFlowEventType(event.type) ||
-        (event.task_id !== undefined && flowBasisOf(ledger.getTask(event.task_id)) !== null)
-      if (!mine || seen === ledger.seq()) return
-      seen = ledger.seq()
-      review()
+    onEvent() {
+      if (seen !== ledger.seq()) review()
     },
     review,
+    standing: (role) => standing(look(), role),
+    ready: (role) => ready(look(), role),
   }
 }

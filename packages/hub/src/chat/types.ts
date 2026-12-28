@@ -26,7 +26,7 @@ import type { EventInput } from '../ledger/store.ts'
  * | 码 | 什么时候 |
  * |---|---|
  * | `not_found` | 对话、轮次不在了 |
- * | `chat_changed` | 页面上看到的已经旧了：请看过再点，什么都没做 |
+ * | `chat_changed` | 页面上看到的已经旧了：请看过再点，什么都没做；总入口的设置也用它 |
  * | `chat_full` | 没回的话满了；`details` 是 `RoomLeft`，还能写多少（按 `chatRoom` 算）；改发、再问放不下、一次转了超过 20 句给它看，也是它 |
  * | `task_too_long` | 这几句写不进一张任务：超过 20 句、拼起来太长、任务说明放不下（转成任务、bot 自己起、口头建单）；`details` 同上 |
  * | `secret_detected` | 话里有密钥 |
@@ -283,6 +283,12 @@ export interface EntrySetting {
   today: { chat: number; relayed: number }
 }
 
+export interface EntrySaved {
+  /** 保存后的；取消了是 null。 */
+  setting: EntrySetting | null
+  note: string | null
+}
+
 export interface EntryInput {
   /** null 是取消总入口，其余几项不看。 */
   role: string | null
@@ -310,10 +316,20 @@ export interface EntryService {
    * 没有就是 null。
    */
   leftover(workspace: string): Promise<string | null>
-  /** 返回保存后的；取消了是 null。 */
-  save(workspace: string, i: EntryInput): Promise<Result<EntrySetting | null>>
-  /** `base` 是没缩过的普通那一包；加上名单和任务，用 `layoutChatPack` 把整包收到 8192 字节以内。 */
-  pack(turn: ChatTurn, base: ChatPack): Promise<Result<EntryPack>>
+  /**
+   * 这份设置（连同 `leftover`）此刻的版本。页面先读它、再读设置，保存时带回来：中间变了的，带回来的就是旧的。
+   */
+  version(workspace: string): Promise<string>
+  /**
+   * 保存、暂停、取消都是它，返回时已经算数。`note` 是要写给使用者看的（没能记进历史）。`seen` 是页面看到的版本，在写入锁里核对，
+   * 对不上是 `chat_changed`，什么都没写。
+   */
+  save(workspace: string, i: EntryInput, seen: string): Promise<Result<EntrySaved>>
+  /**
+   * `base` 是没缩过的普通那一包；加上名单和任务，用 `layoutChatPack` 把整包收到 8192 字节以内。
+   * 返回的函数在最后一次等待之后才调用，名单和任务都按那一刻的算：给出去的不会是旧名单。
+   */
+  pack(turn: ChatTurn, base: ChatPack): Promise<() => Result<EntryPack>>
   /**
    * 先异步读好文件，返回的函数在写入那个同步段里再核一遍，算出要一起写的。
    * 按次序一项项试：前面的派出、补进、停掉以后，后面的还成不成立。任何一项不成立就整批不成立，

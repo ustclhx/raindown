@@ -408,6 +408,7 @@ test('一个人占两个位置、只能领一份：先分给他一份，另一�
   expect((await reminded(h)).map(([, t]) => t)).not.toContain(second)
   // 交了一份，才轮到他的第二份。
   await h.submit(run, 'first')
+  await h.clock.advance(60_000)
   await nth('aa', 2)
   expect((await h.claimTask('aa', second)).status).toBe(200)
 }, 20_000)
@@ -423,6 +424,7 @@ test('名额按这个人的全部运行一起扣', async () => {
   await settled('bb', 2)
   expect(count('aa')).toBe(1)
   await h.submit(one, 'first')
+  await h.clock.advance(60_000)
   await nth('aa', 2)
   expect((await h.claimTask('aa', h.taskOf(one, 'second'))).status).toBe(200)
   expect(h.view(two).status).toBe('running')

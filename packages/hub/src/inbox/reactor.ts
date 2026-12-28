@@ -91,6 +91,8 @@ export interface InboxReactor {
   handle(event: LedgerEvent): void
   /** 立即做一次兜底核对（启动时与写入失败后的 drain 会自动做）。 */
   reconcile(): void
+  /** 定时清扫里、工作流推进之后：设置坏了又修好时账本里没有新事件，停着的提醒照此刻改过来（add-flows D11）。 */
+  syncFlows(): void
 }
 
 const CLOSING: Partial<Record<LedgerEvent['type'], InboxCloseReason>> = {
@@ -999,6 +1001,11 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
       syncRuns()
     },
     reconcile,
+    syncFlows() {
+      if (stopped) return
+      for (const { run_id } of ledger.flowRuns({ state: 'running' })) runsDue.add(run_id)
+      syncRuns()
+    },
   }
 }
 

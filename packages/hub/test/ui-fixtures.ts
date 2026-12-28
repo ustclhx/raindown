@@ -37,9 +37,11 @@ export async function uiEnv(
     port?: number
     /** 网页上填的地址和密钥存进这里（只在内存里）；`null` 表示还没有建立密钥库。 */
     vault?: Map<string, string> | null
+    /** 角色是哪几个项目的总入口；缺省是总入口还没打开。 */
+    entryOf?: (role: string) => string[]
   } = {},
 ) {
-  const { base, ui: extraUi, port = PORT, vault = new Map(), ...envOpts } = opts
+  const { base, ui: extraUi, port = PORT, vault = new Map(), entryOf, ...envOpts } = opts
   const HOST = `127.0.0.1:${port}`
   const ORIGIN = `http://${HOST}`
   const e: Env = base ?? (await deliveryEnv({ reactor: true, ...envOpts }))
@@ -56,7 +58,12 @@ export async function uiEnv(
     if (vault) memory.install(e.home)
     commitPrincipals(e.home)
     roles = {
-      principals: createPrincipalService({ home: e.home, tokens: e.tokens, ledger: e.store }),
+      principals: createPrincipalService({
+        home: e.home,
+        tokens: e.tokens,
+        ledger: e.store,
+        ...(entryOf ? { entryOf } : {}),
+      }),
       trials: createTrialService({ home: e.home, tokens: e.tokens, ledger: e.store, now: e.clock }),
     }
   }

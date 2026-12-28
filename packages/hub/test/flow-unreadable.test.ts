@@ -50,6 +50,7 @@ async function hub() {
     h.wake?.refreshSlots()
     sweepPickupOverdue(h.store, undefined, h.wake?.waited)
     await h.reactor?.idle()
+    h.reactor?.syncFlows()
     while ((h.wake?.sender.activeRoles().length ?? 0) > 0) await Bun.sleep(5)
   }
   return { h, step, count: (id: string) => rx.count(`${tag}-${id}`), nth: rx.nth, tag }
@@ -88,6 +89,47 @@ for (const [how, breaks] of Object.entries(BREAKS))
     // 甲没有因为这一阵再被叫一次；该催的照样催。
     expect(count('aa')).toBe(1)
     expect(h.store.pickupOverdueRounds().map((x) => x.task_id)).toEqual([h.taskOf(run, 'draft', 1)])
+  }, 20_000)
+
+/** 每种坏法，提醒里写着去修哪里。 */
+const WHERE: Record<string, string> = {
+  项目文件只写了一半: '项目文件 config/workspaces/demo-app.yaml',
+  角色文件只写了一半: '角色文件 config/principals/aa.yaml',
+  角色文件少了几项: '角色文件 config/principals/aa.yaml',
+  项目目录一时没有: '整个项目目录（config/workspaces）',
+  角色目录一时没有: '整个角色目录（config/principals）',
+  整个设置目录一时没有: '整个项目目录（config/workspaces）',
+}
+for (const [how, breaks] of Object.entries(BREAKS))
+  test(`${how}：到了时限照样停下提醒，写明去修哪里；能延长，延长后到时又停`, async () => {
+    const { h, step } = await hub()
+    const run = await h.start(APP, threeDrafts({ limits: { hours: 24, parallel: 1 } }))
+    await step()
+    const fix = breaks(h)()
+    h.clock.time += 24 * HOUR - 1
+    await step()
+    expect([items(h), h.view(run).pauses]).toEqual([[], []])
+    h.clock.time += 1
+    await step()
+    const open = () => items(h).filter((i) => i.state === 'open')
+    expect(open().map((i) => i.body)).toEqual([expect.stringContaining('24 小时的时限')])
+    expect(open()[0]?.body).toContain(`${LATER}：${WHERE[how]}`)
+    await step()
+    expect(items(h)).toHaveLength(1)
+    // 延长不用读人：点了就清掉，到了新的时限再停一次。
+    await h.decide(run, { op: 'more_time', hours: 2 })
+    await step()
+    expect([open(), h.view(run).pauses]).toEqual([[], []])
+    h.clock.time += 2 * HOUR
+    await step()
+    expect(open()).toHaveLength(1)
+    // 修好了，还停在时限上，提醒里不再说读不出来。
+    fix()
+    await step()
+    expect(open().map((i) => i.body)).toEqual([expect.not.stringContaining(LATER)])
+    await h.decide(run, { op: 'more_time', hours: 2 })
+    await step()
+    expect(h.view(run).status).toBe('running')
   }, 20_000)
 
 test('已经停着的，读不出来时那条提醒不关、话不改；停掉整次运行照样行', async () => {

@@ -10,6 +10,7 @@ import {
   type Principal,
   parseRoleActor,
   type Result,
+  type TaskView,
 } from '@raindown/core'
 import { writeWorkspace } from '../../core/test/helpers.ts'
 import type { EntryService, EntrySetting } from '../src/chat/types.ts'
@@ -77,10 +78,13 @@ export function entryStub(): EntryService {
     usable,
     setting: async (workspace) => settings.get(workspace) ?? null,
     leftover: async () => null,
-    async save(workspace, i) {
+    version: async (workspace) => JSON.stringify(settings.get(workspace) ?? null),
+    async save(workspace, i, seen) {
+      if (seen !== JSON.stringify(settings.get(workspace) ?? null))
+        return fail('failure', 'chat_changed', '总入口的设置刚才变了')
       if (i.role === null) {
         settings.delete(workspace)
-        return ok(null)
+        return ok({ setting: null, note: null })
       }
       const s: EntrySetting = {
         role: i.role,
@@ -92,9 +96,9 @@ export function entryStub(): EntryService {
         today: { chat: 0, relayed: 0 },
       }
       settings.set(workspace, s)
-      return ok(s)
+      return ok({ setting: s, note: null })
     },
-    async pack(turn, base): Promise<Result<EntryPack>> {
+    pack: async (turn, base) => (): Result<EntryPack> => {
       const names = settings.get(turn.workspace)?.can_send_to
       const list = IDS.filter((id) => id !== turn.role && (names?.includes(id) ?? true))
       const roster = list.map((id): [string, string, string] => [
@@ -121,13 +125,15 @@ export function entryStub(): EntryService {
   }
 }
 
+/** `entry` 不写是替身；写 true 装上真的，角色建单也归它管，给函数的在真的外面包一层。 */
 export async function createChatReal(
   o: {
-    entry?: EntryService
+    entry?: EntryService | true | ((entry: EntryService) => EntryService)
   } & Pick<NonNullable<Parameters<typeof deliveryEnv>[0]>, 'reactor' | 'afterPrincipalRead'> = {},
 ) {
   const clock = stepClock(START, 0)
-  const entry = o.entry ?? entryStub()
+  const real = o.entry === true || typeof o.entry === 'function' ? o.entry : undefined
+  const stub = typeof o.entry === 'object' ? o.entry : entryStub()
   // 点头和补话的真服务（第 5 块）。对外的格式由第 7 块打开，这里自己装好。
   let upkeep: ApprovalUpkeep | undefined
   let store: LedgerStore
@@ -145,14 +151,24 @@ export async function createChatReal(
     },
     roles: true,
     extraRoles: CHAT_ROLES,
-    chat: { entry },
+    chat: real === undefined ? { entry: stub } : {},
+    ...(real === undefined ? {} : { entry: real }),
     ...(o.reactor === undefined ? {} : { reactor: o.reactor }),
     ...(o.afterPrincipalRead === undefined ? {} : { afterPrincipalRead: o.afterPrincipalRead }),
   })
+  const entry = e.entry ?? stub
   if (e.chat === undefined || e.tokens === undefined) throw new Error('对话没有装上')
   for (const ws of ALL) {
     const id = ws.slice(3)
-    writeWorkspace(e.home, id, { id, kind: 'product', name: id, description: id, repos: [] })
+    const old = real !== undefined && ws === W.leftover ? { entry: 'index.ts' } : {}
+    writeWorkspace(e.home, id, {
+      id,
+      kind: 'product',
+      name: id,
+      description: id,
+      repos: [],
+      ...old,
+    })
   }
   const { delivery, tokens } = e
   store = e.store
@@ -180,9 +196,6 @@ export async function createChatReal(
     return id
   }
   const user = { caller: { kind: 'user' as const, actor: 'user' as const } }
-  const later = async (): Promise<never> => {
-    throw new Error('第 4 块接上真的总入口以后才有')
-  }
   /** 拿着现在这次领取上报；`key` 不写时每次都是新的。 */
   let keys = 0
   const report = (task_id: string, body: Record<string, unknown>) =>
@@ -229,7 +242,16 @@ export async function createChatReal(
         report(task_id, { status: 'ready', fields: { output: '见共享文档第三节' }, ...i }),
       failTask: (task_id: string) =>
         report(task_id, { status: 'failed', summary: '没做成', reason: '没做成' }),
-      relay: later,
+      async relay(
+        role: string,
+        workspace: string,
+        i: { assignee: string; goal: string; key: string },
+      ): Promise<Result<TaskView>> {
+        const { key: idempotency_key, ...rest } = i
+        const body = { workspace, idempotency_key, ...rest }
+        const r = await delivery.createTask(body, { caller: caller(role) })
+        return r.ok ? ok(r.data.task) : r
+      },
       async disconnect(role: string) {
         const r = await tokens.revoke(credId(credsOf(role)[0]))
         dropped.add(role)

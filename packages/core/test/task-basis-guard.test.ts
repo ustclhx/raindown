@@ -30,9 +30,21 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
   ],
   'hub/src/delivery/service.ts: const prefix = taskKeyPrefix(roleActor(roleId), task.basis?.kind ?? null)':
     [1, '幂等键按入口隔离，去前缀'],
+  "hub/src/delivery/routes.ts: task.basis?.kind === 'relayed'": [
+    1,
+    '口头建单的回执：是不是同一个请求服务已经比过，不再按看不看得到核',
+  ],
+  "hub/src/delivery/service.ts: const relayed = task.basis?.kind === 'relayed'": [
+    1,
+    '口头建单的回执只写建成那一刻的样子',
+  ],
+  "hub/src/chat/entry.ts: if (basis?.kind !== 'chat' || basis.via !== 'entry' || e.actor !== roleActor(role)) return []":
+    [1, '总入口的包里只列它自己从这个对话派出去的'],
   'hub/src/ledger/store.ts: draft.payload.basis?.kind ?? null,': [1, '幂等键按入口隔离，核前缀'],
   "hub/src/delivery/approval.ts: if (basis?.kind === 'flow' || contract.trial !== undefined || review_of !== undefined) {":
     [1, '工作流的任务交结果不写做了哪几件重要的事'],
+  "hub/src/delivery/await-pickup.ts: task.basis?.kind === 'flow' ? Math.min(minutes, PICKUP_MINUTES_MAX) : minutes":
+    [1, '工作流的任务最多等一天'],
   'hub/src/delivery/run-page.ts: basisRules(task.basis?.kind ?? null)': [1, '交给 basisRules'],
   "core/src/principals/role-events.ts: if (basisRules(created?.basis?.kind ?? null).past === 'all') return { events, facts }":
     [1, '交给 basisRules'],

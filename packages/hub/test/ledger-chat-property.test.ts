@@ -253,9 +253,18 @@ async function runSeed(seed: number) {
     const twice = done.find((d) => d.op === 'attach' || d.op === 'stop')
     if (twice !== undefined)
       reject('做一次报两次', '逐条对上', [...made, end([...done, twice])], words)
+    const acted = done.find((d) => d.op !== 'ignore')
+    if (acted !== undefined)
+      reject(
+        '有去向的又说不用回',
+        '不能既不用回又有别的去向',
+        [...made, end([...done, { op: 'ignore', msgs: acted.msgs }])],
+        words,
+      )
     // 换领取、换轮次之前补过一次，之后又补一次，都报在后一次里。
     const x = tasks.find((k) => k.chat === t.chat && k.by === t.role && k.to !== '')
-    const free = t.msgs.find((k) => !asked.includes(k))
+    const skipped = done.flatMap((d) => (d.op === 'ignore' ? d.msgs : []))
+    const free = t.msgs.find((k) => !asked.includes(k) && !skipped.includes(k))
     if (x !== undefined && free !== undefined && done.length <= 18) {
       const add = (k: number) =>
         [me, noted(x.id, 1_000_000 + store.seq() * 2 + k, '补', [t.chat, [free]])] as const

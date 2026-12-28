@@ -273,7 +273,9 @@ export function createApprovalService(o: {
           workspace: task.workspace,
           payload: {
             approval: parsed.data,
-            await_pickup: role.ok ? awaitPickupOf(role.data) : awaitPickupFallback(still.data),
+            await_pickup: role.ok
+              ? awaitPickupOf(role.data, task)
+              : awaitPickupFallback(still.data, task),
           },
         },
         { actor: USER_ACTOR, ...(o.now === undefined ? {} : { at: o.now() }) },

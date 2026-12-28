@@ -22,7 +22,7 @@ import type { RunOffer, RunView } from '../src/flows/types.ts'
 import { startOfLocalDay } from '../src/inbox/cadence.ts'
 import { unboundEvent } from '../src/ledger/unbound.ts'
 import type { WakeTransport } from '../src/wake/sender.ts'
-import { wakeStatePath } from '../src/wake/state.ts'
+import { type FlowTurn, wakeStatePath } from '../src/wake/state.ts'
 import {
   copyHome,
   type FlowHome,
@@ -68,6 +68,7 @@ export const WALK_RULES = [
   '到时没催',
   '读不出来当成人不在了',
   '日报带出了工作流',
+  '到了时限没停',
 ] as const
 export type WalkRule = (typeof WALK_RULES)[number]
 export class WalkBroken extends Error {
@@ -337,7 +338,7 @@ async function open(base: WalkBase, seed: number) {
       await new Promise((ok) => setImmediate(ok))
   }
   /** 轮到了、也真的叫过的几轮，各是什么时候第一次看到的；没登记通知的只看轮没轮到。 */
-  const calledAt = new Map<number, number>()
+  const calledAt = new Map<number, { id: string; at: number }>()
   /** 这几轮各等了多久：前后两次看，他都还领得了的时间才算。 */
   const waitedFor = new Map<number, number>()
   let looked = 0
@@ -357,11 +358,12 @@ async function open(base: WalkBase, seed: number) {
 
   /** 定时清扫里和通知有关的几步，之后核：叫得到人、叫来的领得到、不催早。 */
   async function checkCalls(): Promise<void> {
+    // 刚空出来的，60 秒后才重新轮。
+    if (h.clock.pending > 0) await h.clock.advance(MINUTE)
     h.wake?.refreshSlots()
     await quiet()
-    const { sent = [], turns = {} } = JSON.parse(readFileSync(wakeStatePath(h.home), 'utf8')) as {
-      sent?: number[]
-      turns?: Record<string, string>
+    const { turns = {} } = JSON.parse(readFileSync(wakeStatePath(h.home), 'utf8')) as {
+      turns?: Record<string, FlowTurn>
     }
     const v = view()
     const now = h.clock.now()
@@ -373,15 +375,18 @@ async function open(base: WalkBase, seed: number) {
         : [{ seq, id: s.who.id }]
     })
     const self = (id: string) => h.people[id]?.wake === undefined
-    for (const seq of calledAt.keys())
-      if (!(seq in turns)) {
+    for (const [seq, { id }] of calledAt)
+      if (turns[seq]?.id !== id) {
         calledAt.delete(seq)
         waitedFor.delete(seq)
       }
     for (const { seq, id } of rounds) {
       if (calledAt.has(seq))
         waitedFor.set(seq, (waitedFor.get(seq) ?? 0) + (couldCome.has(id) ? now - looked : 0))
-      else if (seq in turns && (self(id) || sent.includes(seq))) calledAt.set(seq, now)
+      else {
+        const turn = turns[seq]
+        if (turn && (self(id) || turn.called)) calledAt.set(seq, { id: turn.id, at: now })
+      }
     }
     looked = now
     couldCome = new Set([...present].filter((id) => freeOf(id) > 0))
@@ -393,7 +398,7 @@ async function open(base: WalkBase, seed: number) {
     for (const e of h.store.eventsAfter(before, {}, 99)) {
       if (e.type !== 'task.pickup_overdue') continue
       const { role, queued_seq } = e.payload
-      const at = calledAt.get(queued_seq)
+      const at = calledAt.get(queued_seq)?.at
       if (at === undefined) return bad('没轮到也催', `${role} 还没叫过`)
       if (now - at < pickupOf(role) * MINUTE) bad('催早了', `${role} 刚叫过`)
     }
@@ -530,6 +535,18 @@ async function open(base: WalkBase, seed: number) {
     for (const s of said) if (s && CODES.test(s.replaceAll(APP, ''))) bad('给使用者的话里有编号', s)
   }
 
+  /** 清扫过以后：到了时限的一定记着停、有一条提醒；设置坏着时也一样，提醒里写明读不出的是哪里。 */
+  function checkDeadline(where?: string): void {
+    const v = view()
+    if (v.ended_at !== null || h.clock.now() < Date.parse(v.deadline_at)) return
+    const { pauses } = h.store.flowRun(run) as NonNullable<ReturnType<typeof h.store.flowRun>>
+    const said = h.runtime.inbox(run).filter((i) => i.body.includes('时限'))
+    if (!pauses.some((p) => p.reason === 'deadline') || said.length !== 1)
+      bad('到了时限没停', `记着 ${JSON.stringify(pauses)}`)
+    if (where !== undefined && !said[0]?.body.includes(where))
+      bad('到了时限没停', `提醒里没写去修哪里：${said[0]?.body}`)
+  }
+
   async function check(): Promise<void> {
     if (warned.length > 0) bad('服务出错', warned.join('\n'))
     // 该走的在同一次写入里已经走完：再补一次，什么都不写。
@@ -544,6 +561,7 @@ async function open(base: WalkBase, seed: number) {
           .map((e) => e.type)
           .join('、'),
       )
+    checkDeadline()
     let v = view()
     const live = tasks().filter((t) => !dead(t))
     if (v.ended_at !== null) {
@@ -755,8 +773,9 @@ async function open(base: WalkBase, seed: number) {
         const swap = choices().filter((c) => c.d.op === 'swap')
         if (r() % 3 === 0 && can.length > 0) await click(pick(r, can))
         else if (r() % 3 === 0 && swap.length > 0) await click(pick(r, swap))
-        else h.clock.time += pick(r, [1, 7, 90]) * MINUTE
+        else h.clock.time += pick(r, [1, 7, 90, 25 * 60]) * MINUTE
         await h.runtime.sweep()
+        checkDeadline('设置暂时读不出来：')
         h.wake?.refreshSlots()
         sweepPickupOverdue(h.store, undefined, h.wake?.waited)
         sweepAwaitPickup(h.store, undefined, h.wake?.waited)

@@ -90,9 +90,22 @@ export function routeProblems(
   if (of('ask').length > 1) problems.push('ask 最多一个')
   if (of('dispatch').length > ENTRY_DISPATCH_MAX)
     problems.push(`一次最多派 ${ENTRY_DISPATCH_MAX} 张，其余的用 ask 问回来`)
-  const acted = new Set(of('dispatch', 'attach', 'stop').flatMap((a) => a.msgs))
-  const both = mergeMsgs(of('ask').flatMap((a) => a.msgs.filter((n) => acted.has(n))))
-  if (both.length > 0) problems.push(`第 ${both.join('、')} 句不能既问回来又派、补进或停`)
+  // 问回来的和不用回的，不能再有别的去向；答一半、问一半可以。
+  const clash = (op: ChatDoneOp, others: ChatDoneOp[], words: string) =>
+    actions.forEach((a, i) => {
+      if (a.op !== op) return
+      actions.forEach((b, j) => {
+        const both = (others as string[]).includes(b.op)
+          ? a.msgs.filter((n) => b.msgs.includes(n))
+          : []
+        if (both.length > 0)
+          problems.push(
+            `第 ${mergeMsgs(both).join('、')} 句不能${words}：第 ${Math.min(i, j) + 1} 个和第 ${Math.max(i, j) + 1} 个决定对不上`,
+          )
+      })
+    })
+  clash('ask', ['dispatch', 'attach', 'stop'], '既问回来又派、补进或停')
+  clash('ignore', ['reply', 'ask', 'dispatch', 'attach', 'stop'], '既不用回又有别的去向')
   return problems
 }
 
