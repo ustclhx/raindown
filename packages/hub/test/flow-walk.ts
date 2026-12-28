@@ -9,6 +9,7 @@ import {
   type KnowledgeSnapshots,
   loadPrincipal,
   parseFlow,
+  peopleNeeded,
   raindownPaths,
   type TaskView,
 } from '@raindown/core'
@@ -34,6 +35,8 @@ import {
   openFlowHub,
   type Person,
   type Reply,
+  type WakeReads,
+  wakeQuiet,
 } from './flow-hub-fixtures.ts'
 import { roleRecord, writeRegistry } from './roles-fixtures.ts'
 
@@ -235,11 +238,13 @@ async function open(base: WalkBase, seed: number) {
     },
     command: () => bad('服务出错', '不该在本机起命令'),
   }
+  const reads: WakeReads = { gate: null, now: 0 }
   const options = {
     knowledge: base.knowledge,
     hooks,
     inbox: true,
     wake,
+    reads,
     logger: { warn: (m: string, d?: unknown) => void warned.push(`${m} ${JSON.stringify(d)}`) },
   }
   let h: FlowHub = await openFlowHub({ ...at, people: {} }, options)
@@ -334,8 +339,7 @@ async function open(base: WalkBase, seed: number) {
   /** 该发的都发完。 */
   async function quiet() {
     await h.reactor?.idle()
-    while ((h.wake?.sender.activeRoles().length ?? 0) > 0)
-      await new Promise((ok) => setImmediate(ok))
+    await wakeQuiet(h, reads)
   }
   /** 轮到了、也真的叫过的几轮，各是什么时候第一次看到的；没登记通知的只看轮没轮到。 */
   const calledAt = new Map<number, { id: string; at: number }>()
@@ -461,6 +465,7 @@ async function open(base: WalkBase, seed: number) {
   async function call(reply: Promise<Reply>): Promise<Reply> {
     const got = await reply
     if (got.status >= 500) bad('服务出错', got.text)
+    if (reads.gate === null) await quiet()
     return got
   }
 
@@ -739,6 +744,7 @@ async function open(base: WalkBase, seed: number) {
       } else if (got.ok || (await seq()) !== before) {
         bad('写着不能点，点了却行', `${JSON.stringify(c.d)} ${c.blocked}`)
       }
+      await quiet()
     })
   }
 
@@ -764,9 +770,14 @@ async function open(base: WalkBase, seed: number) {
     await checkCalls()
     const fix = damage()
     try {
-      const ids = [...named, ...seats().map((s) => s.who.id)]
-      const all = await Promise.all(ids.map((id) => loadPrincipal(at.home, id)))
-      if (all.every((p) => p.ok)) return
+      // 只看还用得到的人；早换走的、交了的坏了，不耽误这次运行。
+      const halted = async () => {
+        const facts = h.store.flowFacts(run)
+        const ids = facts === null ? [] : peopleNeeded(facts)
+        const all = await Promise.all(ids.map((id) => loadPrincipal(at.home, id)))
+        return all.some((p) => !p.ok)
+      }
+      if (!(await halted())) return
       const [from, rung] = [await seq(), rings]
       for (let i = 1 + (r() % 3); i > 0 && view().ended_at === null; i--) {
         const can = choices().filter((c) => c.blocked === null)
@@ -774,6 +785,8 @@ async function open(base: WalkBase, seed: number) {
         if (r() % 3 === 0 && can.length > 0) await click(pick(r, can))
         else if (r() % 3 === 0 && swap.length > 0) await click(pick(r, swap))
         else h.clock.time += pick(r, [1, 7, 90, 25 * 60]) * MINUTE
+        // 换了人，坏着的那位可能就用不到了，照常往下走。
+        if (!(await halted())) break
         await h.runtime.sweep()
         checkDeadline('设置暂时读不出来：')
         h.wake?.refreshSlots()
@@ -1003,10 +1016,19 @@ async function open(base: WalkBase, seed: number) {
       async () => {
         // 一半是在刚交上、通知还没发出去的时候。
         const busy = statesOf('working')
-        if (busy.length > 0 && r() % 2 === 0) await submit(pick(r, busy), false)
+        let open = () => {}
+        if (busy.length > 0 && r() % 2 === 0) {
+          reads.gate = new Promise((ok) => {
+            open = ok
+          })
+          await submit(pick(r, busy), false)
+        }
         log.push('重启')
         checkRebuild()
-        await h.close()
+        const closing = h.close()
+        open()
+        await closing
+        reads.gate = null
         h = await openFlowHub({ ...at, people: h.people }, { ...options, clock: h.clock })
         await h.runtime.sweep()
         h.wake?.review()

@@ -218,7 +218,7 @@ const BREAKS: Break<WalkRule>[] = [
     edits: [
       [
         'wake/flow-turns.ts',
-        'if (ready(runs, who).size > 0 && o.canCall(who)) o.call(who)',
+        'if (ready(runs, who, ups.get(who)).size > 0 && o.canCall(who)) o.call(who)',
         'if (who.length > 99) o.call(who)',
       ],
     ],

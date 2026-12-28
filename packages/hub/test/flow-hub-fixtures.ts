@@ -180,11 +180,24 @@ export function fieldsOf(step: FlowWorkStep, who: string, verdict = 'ok'): Recor
   )
 }
 
+export interface WakeReads {
+  /** 关着时读角色文件的都停在这里。 */
+  gate: Promise<void> | null
+  now: number
+}
+/** 要发的都发完，也没有在读角色文件的。 */
+export async function wakeQuiet(h: Pick<FlowHub, 'wake'>, reads: WakeReads): Promise<void> {
+  do await new Promise((ok) => setImmediate(ok))
+  while (reads.now > 0 || (h.wake?.sender.activeRoles().length ?? 0) > 0)
+}
+
 export interface FlowHubOptions {
   /** 挂上收件箱。 */
   inbox?: boolean
   /** 挂上叫醒，通知发到角色文件里写的地址；给了收发的一端就不真的发出去。 */
   wake?: boolean | WakeTransport
+  /** 叫醒读角色文件的闸门和还在读的个数：结果不随机器快慢变。 */
+  reads?: WakeReads
   clock?: FakeClock
   /** 把接入点换一层（测试让推进写到一半出错、在中间插一手）。 */
   hooks?: (real: DeliveryHooks) => DeliveryHooks
@@ -248,11 +261,25 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
   reactor?.start()
   let wake: WakeService | undefined
   if (o.wake) {
+    const { reads } = o
     wake = createWakeService({
       ledger: store,
       dataHome: home,
       refuse: hooks.refuse,
       flows: runtime,
+      ...(reads === undefined
+        ? {}
+        : {
+            principals: async (id: string) => {
+              reads.now++
+              try {
+                await reads.gate
+                return await loadPrincipal(home, id)
+              } finally {
+                reads.now--
+              }
+            },
+          }),
       secret: () => null,
       now,
       setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
