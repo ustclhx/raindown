@@ -40,7 +40,9 @@ import {
 import type { Context, Hono } from 'hono'
 import type { ReactNode } from 'react'
 import { hasReviewRule } from '../automation/review.ts'
+import type { ApprovalService, NoteService } from '../delivery/approval.ts'
 import type { EvidenceService } from '../delivery/evidence.ts'
+import { talkOf } from '../delivery/notes.ts'
 import {
   type DeliveryService,
   deliveryDetail,
@@ -97,6 +99,7 @@ import {
   type TaskKnowledgeView,
   TaskPage,
   type TaskPageModel,
+  type TaskTalk,
 } from './task-views.tsx'
 import { webWording } from './wording.tsx'
 
@@ -128,6 +131,9 @@ export interface TaskPagesDeps {
   registeredSecrets: RegisteredSecrets
   /** 写入成功后等收件箱反应器处理完，使随后打开的页面看到最新状态。 */
   settle?: () => Promise<void>
+  /** 点头和补话（add-conversation D11、D13）；没接上时没有这两个提交地址。 */
+  approvals?: ApprovalService
+  notes?: NoteService
   now: () => number
   /** 角色管理服务：换手区的上一位最近调用时间（add-role-claims D11）。没有时不显示这一行。 */
   principals?: Pick<PrincipalService, 'lastUsedAt' | 'evidence'>
@@ -379,6 +385,8 @@ export function mountTaskPages(
   })
 
   type TaskExtra = {
+    /** 没点成时附的话和当时那张卡，没补上的话和原因（add-conversation D11、D13）。 */
+    talk?: Pick<TaskTalk, 'draft' | 'approval_note'>
     error?: PageError | null
     submit?: Omit<SubmitFormModel, 'claim_id' | 'key'> | null
     decision?: DecisionDraft | null
@@ -807,8 +815,24 @@ export function mountTaskPages(
       draft && draft.submission_id === (model.pending ?? model.auto_accepted ?? model.withdrawable)
         ? hideDeep(draft)
         : null
+    // 点头和补话没接上时没有这一块。重发号同样在遮蔽之外生成。
+    const talk = (): TaskTalk => {
+      const { approvals, concerns, ...said } = talkOf(task, events)
+      const entry = events.findLast((e) => e.type === 'task.noted' && e.actor !== WEB_ACTOR)
+      return {
+        ...hideDeep({
+          ...said,
+          approvals: clean(approvals),
+          concerns: clean(concerns),
+          entry: entry ? personName(entry.actor, namesOf(ctx.roles)) : '总入口',
+          ...extra.talk,
+        }),
+        key: newFormKey(),
+      }
+    }
     return {
       ...model,
+      ...(deps.approvals && deps.notes ? { talk: talk() } : {}),
       names: namesOf(ctx.roles),
       submit,
       decision,
@@ -1270,6 +1294,41 @@ export function mountTaskPages(
       : failed(c, task.id, r.error, { reply: formValue(form, '_text') ?? '' })
   })
 
+  const { approvals, notes } = deps
+  if (approvals)
+    write('/tasks/:id/approval', SMALL_FORM_MAX_BYTES, async (c, form) => {
+      const { task, res } = taskOr404(c)
+      if (!task) return res
+      const note = formValue(form, '_note') ?? ''
+      const r = await approvals.decide(task.id, {
+        approval_id: formValue(form, '_approval') ?? '',
+        // 没点哪个按钮、带了别的值，都由服务拒绝，不当作同意。
+        decision: (formValue(form, '_decision') ?? '') as 'agreed' | 'declined',
+        ...(note.trim() ? { note } : {}),
+      })
+      return r.ok
+        ? done(c, task.id)
+        : failed(c, task.id, r.error, {
+            talk: {
+              approval_note: { approval_id: formValue(form, '_approval') ?? '', text: note },
+            },
+          })
+    })
+  if (notes)
+    write('/tasks/:id/notes', SMALL_FORM_MAX_BYTES, async (c, form) => {
+      const { task, res } = taskOr404(c)
+      if (!task) return res
+      const r = await notes.add(task.id, {
+        text: formValue(form, '_text') ?? '',
+        key: formValue(form, '_key') ?? '',
+      })
+      return r.ok
+        ? done(c, task.id)
+        : failed(c, task.id, r.error, {
+            talk: { draft: { text: formValue(form, '_text') ?? '', error: r.error.message } },
+          })
+    })
+
   write('/tasks/:id/accept', SMALL_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
     if (!task) return res
@@ -1285,7 +1344,8 @@ export function mountTaskPages(
         ...(note.trim() ? { note } : {}),
         ...(ack ? { evidence_ack: ack } : {}),
       },
-      { caller: USER_CALLER },
+      // 任务页和看板详情都把要你看的原因写在这张表单旁边。
+      { caller: USER_CALLER, on_page: true },
     )
     if (r.ok) return back.leave(c)
     if (r.error.code === 'evidence_not_passed') {

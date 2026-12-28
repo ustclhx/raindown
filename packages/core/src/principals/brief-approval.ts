@@ -94,7 +94,7 @@ export const leastBriefApproval = (asked: readonly AskedApproval[]): BriefApprov
 const NOT_ALLOWED = '没得到同意不能做，没做完不能报完成'
 /**
  * 能不能再问这一件，不能就给出写给 bot 的说明（409 `approval_limit`）。`open` 是没用完的几件，不含这一件；
- * `left` 是连这一件一起试排（`leastBriefApproval`、没看过的补话）还剩的字节，
+ * `left` 是连这一件一起试排（`leastBriefApproval`、没确认过的补话）还剩的字节，
  * 已经减掉 `BRIEF_READ_FIRST_BYTES`。
  */
 export function approvalLimit(open: number, left: number): string | null {

@@ -183,7 +183,7 @@ export const HEADERS = {
  * 收发的格式变了，旧进程会把已经写成的领取、交付当成失败。所以版本对不上时中枢在处理之前就拒绝
  * （`client_outdated`），什么都不写。角色收发的格式一变就加一，由 `core/test/role-protocol.test.ts` 检查。
  */
-export const ROLE_CLIENT_PROTOCOL = '4'
+export const ROLE_CLIENT_PROTOCOL = '5'
 
 /** 协议错误码及其 HTTP 状态与错误类别。各组实现必须使用这里的码，不要另起。 */
 export const PROTOCOL_ERRORS = {
@@ -259,6 +259,8 @@ export const PROTOCOL_ERRORS = {
   not_handoffable: { status: 409, kind: 'failure' },
   /** 工作流的任务不能在这里处理，要去那次运行（add-task-sharing-rules D2）；details.run_id 是哪次。 */
   use_run_page: { status: 409, kind: 'failure' },
+  /** 要看着原因签收的，只能在这张任务的页面上签（add-conversation D12）；details.url 是那一页。 */
+  use_task_page: { status: 409, kind: 'failure' },
   // 工作流（add-flows）。查不到定义、查不到运行。
   flow_not_found: { status: 404, kind: 'failure' },
   flow_run_not_found: { status: 404, kind: 'failure' },
@@ -398,7 +400,7 @@ export const PROTOCOL_ERRORS = {
   approval_closed: { status: 409, kind: 'failure' },
   /** 使用者补了话它还没看；details 是 `notesUnread`，领取编号仍有效（D13）。 */
   notes_unread: { status: 409, kind: 'failure' },
-  /** 现在不能给这张任务补话：没看过的已经放满、放不进任务说明（details 是 `roomLeft`），或已经交了、结束了（D13）。 */
+  /** 现在不能给这张任务补话：没确认过的已经放满、放不进任务说明（details 是 `roomLeft`），或已经交了、结束了（D13）。 */
   note_refused: { status: 409, kind: 'failure' },
 } as const satisfies Record<string, { status: number; kind: 'usage' | 'failure' | 'retryable' }>
 export type ProtocolErrorCode = keyof typeof PROTOCOL_ERRORS

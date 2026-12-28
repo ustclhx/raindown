@@ -3,6 +3,7 @@ import { DELIVERABLE_FIELD_TYPES, type DeliverableFieldType } from '../deliverab
 import { EXPERIENCE_SECTION_MAX_BYTES } from '../kb/experience.ts'
 import { HUMAN_CHECK_TEXT, NORMS_SECTION_MAX_BYTES } from '../kb/norms.ts'
 import { SKILLS_HINT, SKILLS_SECTION_MAX_BYTES } from '../kb/skills.ts'
+import { IMPORTANT_ACT_TEXT } from '../ledger/approval-notes.ts'
 import { taskAssignee } from '../ledger/auto-accept.ts'
 import { actor, taskId, taskStatus, timestamp } from '../ledger/common.ts'
 import { claimId } from '../ledger/delivery.ts'
@@ -222,6 +223,9 @@ export const briefDeliverable = z
       .array(z.string())
       .optional()
       .meta({ description: '必填和人工确认之外的检查；没有时不出现' }),
+    acts: z.string().optional().meta({
+      description: '这类活会做哪几种重要的事、动手前后各要报什么；约定没写、任务只读时不出现',
+    }),
     observation_days: z
       .number()
       .int()
@@ -472,14 +476,22 @@ export function roleEventText(v: RoleEventView, selfClosing = false): string {
       return `退回结果单 ${v.payload.submission_id}。原因：${v.payload.reason}`
     case 'task.auto_accepted':
       return `结果单 ${v.payload.submission_id} 检查都通过，自动完成（没有经过使用者确认）`
-    case 'task.blocked':
+    case 'task.blocked': {
+      const a = v.payload.approval
+      if (a !== undefined)
+        return `申请点头 ${a.approval_id}（${IMPORTANT_ACT_TEXT[a.action]}）：${a.target}。${a.detail}`
       return v.payload.reason === 'question'
         ? `提问：${questionText(v)}`
         : `卡住（${v.payload.reason}）：${v.payload.message}`
+    }
     case 'task.replied':
       return `回答：${answerText(v)}`
     case 'task.unblocked':
       if (v.payload.resumed) return '没等到回答，接着做了'
+      if (v.payload.approval !== undefined) {
+        const { approval_id, decision, note } = v.payload.approval
+        return `使用者${decision === 'agreed' ? '同意了' : '不同意'} ${approval_id}${note === undefined ? '' : `。附的话：${note}`}`
+      }
       return `继续${v.payload.note === undefined ? '' : `：${v.payload.note}`}`
     case 'task.failed':
       return `失败${v.payload.message === undefined ? '' : `：${v.payload.message}`}`
@@ -501,6 +513,10 @@ export function roleEventText(v: RoleEventView, selfClosing = false): string {
       return `领取${v.payload.claim_id === undefined ? '' : ` ${v.payload.claim_id} `}到了截止时间 ${v.payload.due_at}，交还使用者安排`
     case 'task.observed':
       return v.payload.kind === 'crossed' ? '监测又一次越线，记到这张任务' : '监测已恢复正常'
+    case 'task.noted':
+      return `补话：${v.payload.text}`
+    case 'task.approval_closed':
+      return `连接断开过，这几件点头作废：${v.payload.approval_ids.join('、')}`
   }
 }
 

@@ -91,13 +91,14 @@ const TASK_READS = [
 /** 不算读任务的，按理由分组。 */
 const OTHER: Readonly<Record<string, readonly string[]>> = {
   '写入、维护': ['append', 'appendMany', 'rebuild', 'backupTo', 'close'],
-  只给序号: ['seq'],
+  '只给序号、只答是不是正在写': ['seq', 'writing'],
   '整份投影，只在测试里对照重建前后': ['snapshot'],
   '只给角色自己凭据、试单的状态，不给任务': [
     'roleCredentialEvidence',
     'roleHasAutomationTask',
     'credentialPassedTrial',
   ],
+  '只答日报算上了哪几张、哪几条，用来判给不给，不给内容': ['reportTraces'],
   '收件箱和渠道，只给使用者': ['inboxItemProvenance', 'channelFailedCount', 'inboxCursor'],
   '自动生效、日报、成效的开关、日期和结论': [
     'autoApplyStatus',
@@ -160,6 +161,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     OWNER,
     { channelMessageItems: 2, getInboxItem: 1, getInboxItemByShortId: 1 },
   ],
+  'hub/src/delivery/approval.ts': [
+    '点头只给使用者在网页上点；凭据断开时由中枢关掉旧的，都不交给角色',
+    { getTask: 5, roleHeldTasks: 1, taskEvents: 3 },
+  ],
   'hub/src/delivery/evidence.ts': [
     HUB,
     {
@@ -172,6 +177,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     },
   ],
   'hub/src/delivery/expiry.ts': [HUB, { listTasks: 1 }],
+  'hub/src/delivery/notes.ts': [
+    '补话只给使用者写；说明里那两段只给领着这张任务的人，领取时已经判过',
+    { getTask: 1, taskEvents: 2 },
+  ],
   'hub/src/delivery/pickup-overdue.ts': [
     HUB,
     { awaitPickupCandidates: 1, pickupOverdueCandidates: 1, taskRound: 1, withTaskSnapshot: 2 },
@@ -187,7 +196,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/delivery/service.ts': [
     '领取、上报、父任务先过 canSeeTask；重发号命中的先过 canSeeTask（idempotencyHit）；其余只给使用者',
     {
-      activeClaim: 5,
+      activeClaim: 6,
       claimReport: 1,
       evidenceAttempts: 2,
       findTaskByIdempotencyKey: 1,
@@ -200,11 +209,11 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       pendingSubmission: 5,
       reviewOf: 1,
       roleTaskLookup: 1,
-      submissionByKey: 2,
+      submissionByKey: 3,
       submissionSettlement: 1,
       taskClaims: 9,
-      taskEvents: 4,
-      taskObservation: 4,
+      taskEvents: 7,
+      taskObservation: 6,
       taskRound: 2,
       taskSubmissions: 5,
       trialRun: 1,
@@ -224,15 +233,16 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/flows/service.ts': [
     '使用者的页面、收件箱和中枢自己推进；给角色的只有拒绝的话（算法写好，只说它自己）和 doc.ts 的两样',
     {
-      activeClaim: 1,
+      activeClaim: 2,
       eventsAfter: 2,
       eventsByPayload: 1,
       flowFacts: 1,
       flowRun: 6,
-      flowRuns: 3,
+      flowRuns: 4,
       flowSeatsBetween: 1,
       taskObservation: 1,
       withTaskSnapshot: 3,
+      taskRound: 1,
     },
   ],
   'hub/src/flows/view.ts': [OWNER, { latestTaskEvent: 1 }],
@@ -244,19 +254,16 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       eventsAfter: 2,
       getInboxItem: 6,
       getReply: 1,
-      getTask: 8,
+      getTask: 9,
       listInboxItems: 5,
       listTasks: 1,
       pickupOverdueRounds: 2,
       subscribe: 1,
       taskClaims: 1,
-      taskEvents: 5,
+      taskEvents: 7,
     },
   ],
-  'hub/src/inbox/read.ts': [
-    '条目给没有绑定角色的会话之前过 unboundInboxItem',
-    { getTask: 1, listInboxItems: 1 },
-  ],
+  'hub/src/inbox/read.ts': ['条目给没有绑定角色的会话之前过 unboundInboxItem', { getTask: 1 }],
   'hub/src/inbox/routes.ts': [
     '只给使用者和没有绑定角色的会话；后者过 unboundInboxItem',
     { listInboxItems: 1 },
@@ -294,7 +301,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/ledger/observation-checks.ts': [
     '账本自己的核对和投影，不对外',
-    { SQL: 15, latestBotsReport: 1, latestKnowledgeReport: 1 },
+    { SQL: 15, latestBotsReport: 1, latestKnowledgeReport: 1, taskEvents: 1 },
   ],
   'hub/src/ledger/outcome-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 1 }],
   'hub/src/ledger/routes.ts': [
@@ -424,17 +431,18 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskSubmissions: 2,
     },
   ],
+  'hub/src/wake/flow-turns.ts': ['只算轮到谁，不交给角色', { getTask: 1, taskRound: 1 }],
   'hub/src/wake/service.ts': [
     '发通知前用 canSeeTask 判收通知的角色',
     {
       activeClaim: 2,
       eventsAfter: 1,
-      getTask: 6,
-      listTasks: 4,
+      getTask: 5,
+      listTasks: 3,
       pickupOverdueRounds: 1,
       subscribe: 1,
       taskClaims: 1,
-      taskRound: 7,
+      taskRound: 5,
     },
   ],
   'hub/src/wake/state.ts': [HUB, { eventsAfter: 1, listTasks: 1, taskRound: 2 }],

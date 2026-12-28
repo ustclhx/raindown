@@ -14,13 +14,20 @@ import { isTerminalStatus, type TaskView } from './task.ts'
 const HUMAN_CONFIRM_CHECKER = 'human_confirm'
 
 /** 要使用者亲自看的原因。 */
-export type SignOffReason = 'owner_sign_off' | 'human_confirm' | 'legacy'
+export type SignOffReason = 'owner_sign_off' | 'human_confirm' | 'legacy' | 'acts'
+
+/**
+ * 交结果时写的重要的事对下来怎样（add-conversation D12，中枢的 `actsVerdict` 算）：`clear` 全是点过头、还算数的；
+ * `owner` 有要使用者看着原因点的。没有这回事的不写。
+ */
+export type SubmissionActs = 'clear' | 'owner'
 
 /** 每种原因给使用者看的说法（建任务页、任务页、`task show` 同一句）。 */
 export const SIGN_OFF_REASON_TEXT: Readonly<Record<SignOffReason, string>> = {
   owner_sign_off: '建任务时要求你亲自看',
   human_confirm: '交付约定里有人工确认',
   legacy: '旧版建的任务，不会自动完成',
+  acts: '它写的重要的事要你看过',
 }
 
 /** 不用亲自看时的说法。 */
@@ -68,14 +75,17 @@ export function isSelfClosing(
 /**
  * 这张交付任务交了之后要不要使用者亲自看：要看时返回原因，不用看返回 null。
  * 合同里没有 `owner_sign_off` 的是旧任务，一律要看（D3）；缺约定副本的按要看处理。
+ * `acts` 是手上这一份结果的：都点过头的当作亲自看过，约定里另有人工确认的仍要确认。
  */
 export function signOffReason(
   contract: { owner_sign_off?: boolean | undefined },
   deliverable: { spec: { checks: readonly { checker: string }[] } } | null | undefined,
+  acts?: SubmissionActs | undefined,
 ): SignOffReason | null {
   if (deliverable == null) return 'legacy'
   if (contract.owner_sign_off === undefined) return 'legacy'
-  if (contract.owner_sign_off) return 'owner_sign_off'
+  if (acts === 'owner') return 'acts'
+  if (contract.owner_sign_off && acts !== 'clear') return 'owner_sign_off'
   return deliverable.spec.checks.some((c) => c.checker === HUMAN_CONFIRM_CHECKER)
     ? 'human_confirm'
     : null
@@ -109,12 +119,14 @@ export function submissionOutcome(input: {
 
 /**
  * "谁签收"一行还没有签收人时，是不是在等（或以后要等）使用者：要求亲自看的一直是；
- * 没要求的，只有检查没全过、停在等你签收时才是。结束了的照旧写没有签收。
+ * 没要求的，只有检查没全过、停在等你签收时才是。已经交了的只看此刻等不等你。结束了的照旧写没有签收。
  */
 export function expectsOwner(
   task: Pick<TaskView, 'contract' | 'deliverable' | 'status'>,
   stage: TaskStage | null | undefined,
 ): boolean {
+  // 都点过头的那一份，要求亲自看也不再等你（add-conversation D12）。
+  if (task.status === 'verifying' && stage === 'working') return false
   return (
     isTerminalStatus(task.status) ||
     stage === 'waiting-human-review' ||

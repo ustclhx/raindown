@@ -503,11 +503,11 @@ describe('换过手的，写的都是实际在做的那个', () => {
     const { html } = await w.get(`/ui/chats/${C.dispatched}`)
     const text = textOf(html.slice(html.indexOf(`data-card="${id}"`)))
     expect(text).toContain(`我已确认 ${HANDED} 停下了`)
-    expect(text).toContain(`（${HANDED} 还没看到）`)
+    expect(text).toContain(`（${HANDED} 还没来领）`)
     expect(offers(html)).toContain('aa')
     expect(offers(html)).not.toContain('cc')
     // 任务页同一处算。
-    expect(await page(`/ui/tasks/${id}`)).toContain(`（${HANDED} 还没看到）`)
+    expect(await page(`/ui/tasks/${id}`)).toContain(`（${HANDED} 还没来领）`)
     // 带回去的领取编号就是要停的那一个的。
     expect((await act(C.dispatched, card(C.dispatched, 'handoff'), { _to: 'aa' })).status).toBe(409)
     const ok = await act(C.dispatched, card(C.dispatched, 'handoff'), {
@@ -526,7 +526,7 @@ describe('换过手的，写的都是实际在做的那个', () => {
     expect(offers(html)).toContain('aa')
     expect(offers(html)).not.toContain('cc')
     // 任务页从全部领取里找最后一次，说的是同一个。
-    expect(await page(`/ui/tasks/${id}`)).toContain(`（${HANDED} 还没看到）`)
+    expect(await page(`/ui/tasks/${id}`)).toContain(`（${HANDED} 还没来领）`)
   })
   test('你自己接管了：写你本人，不用确认谁停下，不写谁没看到', async () => {
     const id = task(C.dispatched)
@@ -535,7 +535,7 @@ describe('换过手的，写的都是实际在做的那个', () => {
     const text = textOf(html.slice(html.indexOf(`data-card="${id}"`)))
     expect(text).toContain('你本人')
     expect(text).toContain('你接手了')
-    expect(text).not.toContain('还没看到')
+    expect(text).not.toContain('还没来领')
     expect(form(html)).not.toContain('_stopped')
     expect(offers(html)).toContain('aa')
   })

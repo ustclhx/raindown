@@ -680,7 +680,8 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     const r = deps.delivery.acceptTask(
       id,
       { submission_id: formValue(form, '_submission') ?? '', ...(note === '' ? {} : { note }) },
-      WEB,
+      // 卡片上写着要你看的原因。
+      { ...WEB, on_page: true },
     )
     return !r.ok && r.error.code === 'evidence_not_passed'
       ? fail(

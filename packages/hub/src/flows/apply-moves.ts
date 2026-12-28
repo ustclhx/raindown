@@ -14,8 +14,9 @@ import {
   taskKnowledgeOf,
   type WakePlan,
 } from '@raindown/core'
+import { awaitPickupOf } from '../delivery/await-pickup.ts'
 import { basisTaskCreated } from '../delivery/hub-task.ts'
-import { awaitPickupOf, generateClaimId } from '../delivery/service.ts'
+import { generateClaimId } from '../delivery/service.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
 import { generateTaskId } from '../ledger/tasks.ts'
 

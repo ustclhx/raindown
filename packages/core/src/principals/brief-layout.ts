@@ -17,6 +17,7 @@ import {
   normBriefItem,
 } from '../kb/norms.ts'
 import { packSkills, type SkillPin } from '../kb/skills.ts'
+import { IMPORTANT_ACT_TEXT } from '../ledger/approval-notes.ts'
 import { isSelfClosing, SELF_CLOSING_TEXT, signOffReason } from '../ledger/auto-accept.ts'
 import type { RoleCredentialSnapshot } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
@@ -266,7 +267,7 @@ function recordOf(
     decided === undefined
       ? selfClosing
         ? SIGNED_BY.self_closing
-        : autoAccepts && task.stage === 'working'
+        : task.stage === 'working'
           ? SIGNED_BY.checking
           : SIGNED_BY.waiting
       : decided.type === 'task.returned' || decided.type === 'task.requeued'
@@ -362,8 +363,16 @@ function pinnedAt(sources: PinnedSources, limit: number): TaskBrief['pinned'] | 
   return pinned
 }
 
+/** 约定写了会做的重要的事：做之前、交的时候各要报什么。 */
+const actsNote = (acts: NonNullable<DeliverableSpec['acts']>): string =>
+  `会做重要的事（${acts.map((a) => `${a} ${IMPORTANT_ACT_TEXT[a]}`).join('、')}）：每件动手前先用 approval 申请，同意了才能做；交结果时在 did 写明做了哪几件，没做就交空列表`
+
 /** 约定从最全到最简的几种写法：全部 → 省掉说明 → 字段只留名字、类型、必填。 */
-function deliverableOf(task: BriefTask, selfClosing: boolean): BriefDeliverable[] | null {
+function deliverableOf(
+  task: BriefTask,
+  selfClosing: boolean,
+  readonly: boolean,
+): BriefDeliverable[] | null {
   if (task.deliverable === null) return null
   const { name, version, spec } = task.deliverable
   const required = new Set<string>()
@@ -389,6 +398,10 @@ function deliverableOf(task: BriefTask, selfClosing: boolean): BriefDeliverable[
     title: spec.title,
     human_check: humanCheck,
     ...(otherChecks.length === 0 ? {} : { other_checks: otherChecks }),
+    // 只读的、交了就自动结束的做不了这些事，也不用报。
+    ...(readonly || selfClosing || spec.acts === undefined || spec.acts.length === 0
+      ? {}
+      : { acts: actsNote(spec.acts) }),
     ...(spec.observation === null ? {} : { observation_days: spec.observation.days }),
   }
   const described = spec.description !== ''
@@ -569,8 +582,8 @@ const SPEC_COVERED = {
   fields: true,
   checks: true,
   observation: true,
-  // `acts` 说明里还没有交代，写了的按没放全算；add-conversation 第 5 块排进说明以后登记。
-} as const satisfies Record<Exclude<keyof DeliverableSpec, 'acts'>, true>
+  acts: true,
+} as const satisfies Record<keyof DeliverableSpec, true>
 const FIELD_COVERED = {
   name: true,
   label: true,
@@ -645,7 +658,7 @@ const listable = (v: RoleEventView): boolean =>
 function summaryDropsContent(v: RoleEventView): boolean {
   switch (v.type) {
     case 'task.submitted':
-      return v.payload.fields.length > 0
+      return v.payload.fields.length > 0 || (v.payload.did?.length ?? 0) > 0
     case 'task.checked':
       return v.payload.results.some((r) => r.outcome === 'fail')
     case 'task.blocked':
@@ -669,6 +682,8 @@ function summaryDropsContent(v: RoleEventView): boolean {
     case 'task.handed_off':
     case 'task.claim_expired':
     case 'task.observed':
+    case 'task.noted':
+    case 'task.approval_closed':
       return false
   }
 }
@@ -1174,7 +1189,7 @@ function layoutWith(
   }
 
   // 约定：完整 → 省掉说明 → 只留名字、类型、必填 → 整段省略。
-  const deliverable = deliverableOf(task, selfClosing)
+  const deliverable = deliverableOf(task, selfClosing, readonly)
   const placedDeliverable = deliverable?.find((d) => fits({ ...brief, deliverable: d }))
   if (placedDeliverable !== undefined) brief = { ...brief, deliverable: placedDeliverable }
   const room = BRIEF_MAX_BYTES - jsonBytes(brief)

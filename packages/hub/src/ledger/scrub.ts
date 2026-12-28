@@ -169,12 +169,17 @@ export const spokenSecret = (text: string, known: (text: string) => boolean): bo
   known(text) || findHighConfidenceSecrets(text).length > 0
 
 /**
- * 使用者写的、要照原样存的几栏（add-flows D3）：差一个字就不是那句话，所以像密钥的整条不收，收下的写入时不再过正则、
- * 不截（`scrubPayload` 的 `checked`）；名单替换仍作用于它们，查过之后不会命中。
+ * 使用者写的、要照原样存的几栏：点头和补话里同意的是哪一件、补了什么（add-conversation D11–D13），开跑和退回时写的
+ * 话（add-flows D3）。差一个字就不是那件事，所以像密钥的整条不收，收下的写入时不再过正则、不截（`scrubPayload` 的
+ * `checked`）；名单替换仍作用于它们，查过之后不会命中。
  */
 const VERBATIM_FIELDS: Partial<Record<EventType, Readonly<Record<string, FieldPath>>>> = {
   'flow.started': { 开跑时写的话: ['ask'] },
   'flow.decided': { 退回时写的话: ['note'] },
+  'task.blocked': { 对象: ['approval', 'target'], 细节: ['approval', 'detail'] },
+  'task.unblocked': { 附的话: ['approval', 'note'] },
+  'task.noted': { 补的话: ['text'] },
+  'task.submitted': { 对象: ['did', '*', 'target'], 细节: ['did', '*', 'detail'] },
 }
 
 /** 写入前查照原样存的几栏，返回有密钥的是哪一栏；没有为 null。 */

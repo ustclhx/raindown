@@ -67,6 +67,7 @@ import {
 import { type ObservationsStore, observationsPath, openObservations } from '../data/observations.ts'
 import { createDataRoutes, writeSamples } from '../data/routes.ts'
 import { createSourceService, hubSampleAccess } from '../data/sources.ts'
+import { type ApprovalUpkeep, createApprovalUpkeep } from '../delivery/approval.ts'
 import { createEvidenceService, type EvidenceService } from '../delivery/evidence.ts'
 import { startClaimExpiry } from '../delivery/expiry.ts'
 import { joinDeliveryHooks } from '../delivery/hooks.ts'
@@ -260,6 +261,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let stopWatch: (() => void) | undefined
   /** 角色领取的到期清扫（add-role-claims D10）：hub.started 之后立即扫一次，之后每 30 秒。 */
   let stopClaimExpiry: (() => void) | undefined
+  let closeMissedApprovals: ApprovalUpkeep | undefined
   /**
    * 叫醒（add-bot-access D8–D12）：账本打开后建好、开始订阅提交；停止时最先停（D11），
    * 回收完在途叫醒之后其余部分才停、最后关账本。
@@ -462,6 +464,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
       const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
+      const approvals = createApprovalUpkeep({ tokens, ledger, logger })
+      closeMissedApprovals = approvals
       const roleService = createPrincipalService({
         home: options.home,
         tokens,
@@ -543,6 +547,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         principals: readPrincipalFrom(options),
         knowledge,
         platformSignOff: (q) => enabledFor(options.home, q),
+        approvals,
         now: () => clock.now(),
       })
       const checkAnswers = createAnswersCheck({
@@ -840,6 +845,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
         slots: wake,
         configSync: () => configSync?.sync(),
+        ...(closeMissedApprovals ? { approvals: closeMissedApprovals } : {}),
       })
       // 到期和没来取扫过之后，再给每个角色看一遍：停机期间没叫成的在这里补上（add-bot-connect D16）。
       wake?.review()

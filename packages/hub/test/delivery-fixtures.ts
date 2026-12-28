@@ -128,7 +128,8 @@ export async function deliveryEnv(
       ),
       ...(opts.boundToken ? [boundRecord(opts.boundToken, 'codex')] : []),
     ])
-    tokenStore = must(await openTokenStore(home))
+    // 和账本同一个钟：撤凭据和申请点头的先后要比得出来。
+    tokenStore = must(await openTokenStore(home, { now: clock.peek }))
   }
   /** 换手、到期后旧领取被拒的计数：交付服务记，任务详情读。 */
   const rejections = createRejectionLog()
@@ -210,7 +211,7 @@ export async function deliveryEnv(
         }
       : {}),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: store, tasks }) },
+      { path: '/', app: createTaskRoutes({ ledger: store, tasks, now: clock.peek }) },
       {
         path: '/',
         app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? services, {

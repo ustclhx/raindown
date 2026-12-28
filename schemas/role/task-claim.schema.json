@@ -716,6 +716,10 @@
                         "type": "string"
                       }
                     },
+                    "acts": {
+                      "description": "这类活会做哪几种重要的事、动手前后各要报什么；约定没写、任务只读时不出现",
+                      "type": "string"
+                    },
                     "observation_days": {
                       "description": "观察期天数，只作记录；没有时不出现",
                       "type": "integer",
@@ -897,7 +901,9 @@
                       "task.requeued",
                       "task.handed_off",
                       "task.claim_expired",
-                      "task.observed"
+                      "task.observed",
+                      "task.noted",
+                      "task.approval_closed"
                     ]
                   },
                   "by": {

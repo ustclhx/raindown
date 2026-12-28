@@ -203,6 +203,10 @@ export interface HubTokenStore extends BoundTokenLookup {
   use(id: string): BoundIdentity | null
   /** 在同一条写入队列里执行（D2、D3）：角色文件的增删改与凭据的撤销都在这里串行。 */
   exclusive<T>(fn: (tx: TokenTx) => Promise<T>): Promise<T>
+  /**
+   * 登记角色凭据撤掉时要一起做的（add-conversation D11）：在标为撤销的同一步里调用，哪条路撤的都一样。
+   */
+  onRoleRevoked(fn: (roleId: string) => void): void
   /** 把最近使用时间写盘并停止定时器。 */
   close(): Promise<void>
 }
@@ -432,10 +436,17 @@ export async function openTokenStore(
     timer.unref?.()
   }
 
+  /** 角色凭据撤掉时要一起做的；撤销的每条路（撤一份、删角色、断开、重新登录、过期收拾）都会叫到。 */
+  let roleRevoked: (roleId: string) => void = () => {}
+  const tellRevoked = (found: readonly TokenRecord[]) => {
+    for (const id of new Set(found.flatMap((r) => (r.role ? [r.role.id] : [])))) roleRevoked(id)
+  }
   /** 撤销的第 1 步：在内存里标为撤销，之后带旧值请求一律 401。 */
   const markRevoked = (found: readonly TokenRecord[]) => {
     const at = iso()
-    for (const r of found) if (r.revoked_at === null) r.revoked_at = at
+    const now1 = found.filter((r) => r.revoked_at === null)
+    for (const r of now1) r.revoked_at = at
+    tellRevoked(now1)
   }
   /** 撤销的第 2、3 步（在队列里执行）：落盘登记表，再删角色凭据文件（不存在不算错）。 */
   const finishRevoke = async (
@@ -626,6 +637,7 @@ export async function openTokenStore(
         const live = records.find((x) => x.id === r.id)
         return live && live.revoked_at !== null ? live : r
       })
+      tellRevoked(records.filter((r) => old.has(r.id) && r.revoked_at === at))
       return true
     },
   }
@@ -644,6 +656,10 @@ export async function openTokenStore(
     },
 
     loginIssued,
+
+    onRoleRevoked(fn) {
+      roleRevoked = fn
+    },
 
     stoppedLogins: () =>
       records

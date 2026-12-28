@@ -196,9 +196,9 @@ export const eventPayloads = {
     deliverable_version: deliverableVersionSchema,
     knowledge: submissionKnowledge.optional(),
     did: didList.optional(),
-    seen_note: noteId
-      .optional()
-      .meta({ description: '交的时候看到了哪一条补话；补过话才有，进内容摘要' }),
+    seen_note: noteId.optional().meta({
+      description: '交的时候带回的补话编号：到这一条为止都算看过，只认它；补过话才有，进内容摘要',
+    }),
     model: submissionModel.optional(),
     ...PROVENANCE_EXTENSION,
   }),

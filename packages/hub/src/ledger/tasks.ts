@@ -68,13 +68,12 @@ import {
   type Workspace,
   workspaceRefsSync,
 } from '@raindown/core'
+import { awaitPickupFallback, awaitPickupOf } from '../delivery/await-pickup.ts'
 import type { DeliveryHooks } from '../delivery/hooks.ts'
 import { rulesOf, runPageOnly } from '../delivery/run-page.ts'
 import {
   actorPolicy,
   assigneeFailure,
-  awaitPickupFallback,
-  awaitPickupOf,
   deliveryDetail,
   permitRoleOf,
   permitTaskFrom,
@@ -839,6 +838,14 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         )
       }
       const reason = task.blocked?.reason
+      // 写"同意"不算（add-conversation D11）：只认卡片上点的那一下。
+      if (reason === 'approval') {
+        return fail(
+          'failure',
+          'awaiting_approval',
+          '它在等你点头：请到任务页的卡片上点同意或不同意，写在这里不算',
+        )
+      }
       // 先核对答的是不是现在这一问：题面、选项都可能一样，只认序号。领取到期不是提问，由账本照原样拒绝。
       const asked = ledger.latestTaskEvent(id, 'task.blocked')
       if (reason !== 'claim_expired' && asked?.type === 'task.blocked' && asked.seq !== block_seq) {

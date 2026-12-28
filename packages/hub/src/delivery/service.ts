@@ -1,14 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto'
 import {
   ASSIGNEE_FIX,
-  type AwaitPickup,
   acceptTaskRequest,
+  approvalLimit,
   type Caller,
   CHECKERS,
   type CheckerRegistry,
   type CheckResult,
   CLAIM_HELD_MAX,
-  CLAIM_MINUTES_DEFAULT,
   type ClaimEndReason,
   type ClaimTaskData,
   type ClaimView,
@@ -31,6 +30,7 @@ import {
   deliveryReportKeys,
   deliveryReportRequest,
   deriveProvenance,
+  type EventOf,
   type EventPayload,
   type EvidenceAck,
   evidenceAckProblem,
@@ -62,7 +62,10 @@ import {
   matchPolicyRules,
   type NormalizedSheet,
   normalizeSheet,
+  type OpenDeliveryReportData,
+  type OpenDeliveryReportRequest,
   ok,
+  openDeliveryReportRequest,
   type PermitCode,
   type PermitRole,
   type PermitTask,
@@ -116,6 +119,13 @@ import {
 } from '@raindown/core'
 import type { z } from 'zod'
 import { flowBasisOf } from '../flows/basis.ts'
+import {
+  answeredSinceClaim,
+  approvalsOf,
+  unreadNotes,
+  waitingApproval,
+} from '../ledger/approvals.ts'
+import { talkRoom, talkTask } from '../ledger/brief-room.ts'
 import type { Settlement } from '../ledger/observation-checks.ts'
 import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
 import type { EventInput, LedgerStore, SubmissionRecord } from '../ledger/store.ts'
@@ -128,8 +138,17 @@ import {
   sameReadScope,
 } from '../principals/caller.ts'
 import type { BoundTokenLookup } from '../server/tokens.ts'
+import {
+  type ApprovalUpkeep,
+  actsOf,
+  approvalIdOf,
+  receiptOfApproval,
+  verdictBy,
+} from './approval.ts'
+import { awaitPickupOf } from './await-pickup.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
+import { claimBatch, unseenNotes } from './notes.ts'
 import { createDeliveryQueue, type HeldItem, type WaitingItem } from './queue.ts'
 import { rulesOf, runPageOnly } from './run-page.ts'
 
@@ -252,6 +271,13 @@ export interface DeliveryServiceOptions {
   platformSignOff?: (q: Pick<SignOffQuestion, 'role' | 'submitted_at'>) => boolean
   /** 对话和工作流的接入点（add-task-sharing-rules D8）；不给就是都没有。 */
   hooks?: DeliveryHooks
+  /**
+   * 任务页上那张点头卡片的地址（add-conversation D11）。给了才收申请点头、`did` 和 `seen_note`；
+   * 不给就是还没接上，上报的格式和原来一样。
+   */
+  approvalUrl?: (taskId: string, approvalId: string) => string
+  /** 断开时没能关掉的点头：重新领、上报之前先补关，关不上这一次就不收（add-conversation D11）。 */
+  approvals?: Pick<ApprovalUpkeep, 'close'>
   now?: () => number
   newTaskId?: (nowMs: number) => string
   newClaimId?: () => string
@@ -296,8 +322,13 @@ export interface DeliveryService {
     id: string,
     body: unknown,
     opts: { caller: Caller; confirm?: () => Promise<Result<Principal>> },
-  ): Promise<Result<DeliveryReportData>>
-  acceptTask(id: string, body: unknown, opts: { caller: Caller }): Result<DecideTaskData>
+  ): Promise<Result<OpenDeliveryReportData>>
+  /** `on_page`：来自旁边写着要看的原因的网页表单，由那张表单的处理写明，请求里带不进来（add-conversation D12）。 */
+  acceptTask(
+    id: string,
+    body: unknown,
+    opts: { caller: Caller; on_page?: true },
+  ): Result<DecideTaskData>
   /** 退回待验收的结果单；或退回已自动完成的、撤回在平台上签收的任务（重新排队，指回交这一版的角色）。 */
   returnTask(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<DecideTaskData>>
   handoff(id: string, body: unknown, opts: { caller: Caller }): Promise<Result<HandoffTaskData>>
@@ -543,21 +574,6 @@ function evidenceDetail(
   }
 }
 
-/**
- * 本人做完了、等这个角色来取（add-bot-connect D12）：收通知的取 `pickup_minutes`，自己来的取领取时长。
- * 回答、退回、转给角色三处都用它；试单和平台上的答复不带。
- */
-export const awaitPickupOf = (role: Principal): AwaitPickup => ({
-  role: role.id,
-  minutes: role.wake?.pickup_minutes ?? role.claim_minutes,
-})
-
-/** 读不出角色文件、又必须写下"等它来取"时：时长用角色文件的缺省值。 */
-export const awaitPickupFallback = (roleId: string): AwaitPickup => ({
-  role: roleId,
-  minutes: CLAIM_MINUTES_DEFAULT,
-})
-
 /** 使用者有没有在这次领取之后回答过。 */
 const answeredSince = (events: readonly LedgerEvent[], claimId: string): boolean => {
   const got = events.findLastIndex(
@@ -576,8 +592,13 @@ const reportDigest = (report: Record<string, unknown>): string => {
 }
 const sha256Of = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
 /** 一份结果单的内容摘要；工作流的带着自报的模型，换了模型再交就不是同一次。没带的和原来一样。 */
-const sheetDigestWith = (sheet: NormalizedSheet, model: string | undefined) =>
-  model === undefined ? sheetDigest(sheet) : sha256Of(`${sheetDigest(sheet)}\n${model}`)
+const sheetDigestWith = (
+  sheet: NormalizedSheet,
+  report: Parameters<typeof sheetDigest>[1] & { model?: string | undefined },
+) => {
+  const digest = sheetDigest(sheet, report)
+  return report.model === undefined ? digest : sha256Of(`${digest}\n${report.model}`)
+}
 
 type DeliveryTaskView = TaskView & { contract: DeliveryContract; deliverable: PinnedDeliverable }
 
@@ -946,7 +967,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       active === null
         ? [{ ...base, type: 'task.claimed', payload: claim }]
         : [
-            ...(task.status === 'blocked'
+            // 等点头的仍在等，不写接着做。
+            ...(task.status === 'blocked' && task.blocked?.reason !== 'approval'
               ? [{ ...base, type: 'task.unblocked' as const, payload: { resumed: true as const } }]
               : []),
             {
@@ -990,6 +1012,137 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           : { kind: 'user' },
     })
 
+  const wrongField = (field: string, message: string): Result<never> =>
+    fail('usage', 'invalid_arguments', message, [{ field, code: 'custom', message }])
+
+  /** 使用者还没答、答了它还没重新领：这时除了报失败都不收；不在这两种情形为 null。 */
+  const approvalPause = (task: TaskView, events: readonly LedgerEvent[]): Result<never> | null =>
+    task.status === 'blocked' && task.blocked?.reason === 'approval'
+      ? fail('failure', 'awaiting_approval', '还在等使用者点头：现在只能报失败')
+      : answeredSinceClaim(events)
+        ? fail(
+            'failure',
+            'awaiting_approval',
+            '使用者已经答了：先用 task_claim 带这张任务的编号重新领取，看过结论再接着做',
+          )
+        : null
+
+  /**
+   * 动手前申请点头（add-conversation D11）。同一个角色用同一个重发号是同一次请求，换了会话也一样：回原来的编号
+   * 和此刻的结论，不写账本。从读账本到写入没有等待。
+   */
+  function askApproval(
+    caller: Caller,
+    task: DeliveryTaskView,
+    claim: ClaimView,
+    report: OpenDeliveryReportRequest,
+    events: readonly LedgerEvent[],
+    at: number,
+  ): Result<OpenDeliveryReportData> {
+    const { did = [], idempotency_key = '' } = report
+    const [thing] = did
+    // 格式已经核过：恰好写全的一件，重发号必带。
+    if (thing === undefined || !('action' in thing) || o.approvalUrl === undefined) {
+      return fail('failure', 'internal_error', '申请点头的内容不全')
+    }
+    if (caller.kind !== 'role') {
+      return fail('failure', 'forbidden', '你自己做的不用申请点头，直接做就行')
+    }
+    if (isTrial(task)) {
+      return fail('failure', 'readonly_task', '这是练习任务，不能真的做这些事，也不用申请点头')
+    }
+    if (ledger.taskObservation(task.id)?.readonly) {
+      return fail(
+        'failure',
+        'readonly_task',
+        '这张任务只读，不能做这些事，也不能申请点头。请照原来的要求交结果',
+      )
+    }
+    const actor = callerActor(caller)
+    const key = reportKey(idempotency_key)
+    const digest = reportDigest(report)
+    const answered = approvalPause(task, events)
+    if (answered !== null && task.status !== 'blocked') return answered
+    const receipt = (id: string, duplicate: boolean): Result<OpenDeliveryReportData> => {
+      const a = approvalsOf(ledger.taskEvents(task.id)).find((x) => x.approval_id === id)
+      return a === undefined || o.approvalUrl === undefined
+        ? fail('failure', 'internal_error', '申请写入后不可见')
+        : ok(receiptOfApproval(a, o.approvalUrl(task.id, id), duplicate))
+    }
+    const before = events.find(
+      (e): e is EventOf<'task.blocked'> =>
+        e.type === 'task.blocked' &&
+        e.payload.approval !== undefined &&
+        e.actor === actor &&
+        e.payload.report?.key === key,
+    )
+    if (before?.payload.approval !== undefined) {
+      return before.payload.report?.digest === digest
+        ? receipt(before.payload.approval.approval_id, true)
+        : keyConflict()
+    }
+    if (answered !== null) return answered
+    if (
+      priorReport(claim.claim_id, report) !== null ||
+      ledger.submissionByKey(task.id, claim.claim_id, key) !== null
+    ) {
+      return keyConflict()
+    }
+    if (claim.state !== 'active') return claimInactive(claim.claim_id, claim.end_reason)
+    const resuming = task.status === 'blocked'
+    if (task.status !== 'running' && !resuming) {
+      return fail('failure', 'not_running', `任务状态为 ${task.status}，只有进行中的任务可以申请`, {
+        status: task.status,
+      })
+    }
+    const approval = {
+      approval_id: approvalIdOf(task.id, actor, idempotency_key),
+      action: thing.action,
+      target: thing.target,
+      detail: thing.detail,
+    }
+    const asked = approvalsOf(events)
+    const open = asked.filter((a) => a.state === 'waiting' || a.state === 'agreed').length
+    const limit = approvalLimit(
+      open,
+      talkRoom(
+        talkTask(events),
+        [
+          ...asked,
+          { ...approval, asked_at: '', asked_seq: 0, note: null, state: 'waiting' as const },
+        ],
+        claimBatch(events, actor).map((n) => n.payload.text),
+      ),
+    )
+    if (limit !== null) return fail('failure', 'approval_limit', limit)
+    const base = { task_id: task.id, workspace: task.workspace }
+    const external = ledger.taskObservation(task.id)?.external != null
+    const provenance = reportProvenance(caller, { id: task.id, external }, 'blocked')
+    const written = ledger.appendMany(
+      [
+        ...(resuming
+          ? [{ ...base, type: 'task.unblocked' as const, payload: { resumed: true as const } }]
+          : []),
+        {
+          ...base,
+          type: 'task.blocked',
+          payload: {
+            reason: 'approval',
+            message: report.summary,
+            basis: 'reported',
+            approval,
+            report: { key, digest },
+            ...(provenance === undefined ? {} : { provenance }),
+          },
+        },
+      ],
+      { actor, at },
+    )
+    return written.ok ? receipt(approval.approval_id, false) : written
+  }
+
+  const closeMissed = (id: string): Result<null> => o.approvals?.close(id) ?? ok(null)
+
   const notVerifying = (task: TaskView) =>
     fail('failure', 'not_verifying', `任务状态为 ${task.status}，没有待验收的结果单`, {
       status: task.status,
@@ -1006,7 +1159,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       return 'not_waiting'
     }
     const pending = task.status === 'verifying' ? ledger.pendingSubmission(task.id) : null
-    if (pending === null || settlementOf(pending)?.outcome !== 'owner') return 'not_waiting'
+    if (pending === null) return 'not_waiting'
+    const settle = settlementOf(pending)
+    // 写的重要的事有对不上的，要在网页上看着原因签收（add-conversation D12）。
+    if (settle?.outcome !== 'owner' || settle.web_only) return 'not_waiting'
     if (ledger.taskObservation(task.id)?.external !== null) return 'external'
     const role = parseRoleActor(pending.submitted_by)
     if (role === null) return 'not_by_role'
@@ -1662,6 +1818,18 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (i >= 5) return fail('failure', 'internal_error', '无法生成不重复的任务 id')
         id = newTaskId(now())
       }
+      // 连同以后总能问得了一件点头，说明里放不下的先不建，不等领取时才报错（add-conversation D11）。
+      const room = (goal: string) =>
+        talkRoom(
+          { id, workspace: contract.workspace, goal, context: contract.context ?? [], readonly },
+          [],
+          [],
+        )
+      if (room(contract.goal) < 0) {
+        return fail('failure', 'task_too_long', '这张任务写得太长，bot 领取时放不下，请写短一点', {
+          bytes_left: Math.max(0, room('')),
+        })
+      }
       // 叫醒计划（D8）：只有本人建、指派给登记了叫醒方式的角色时才写；调用方类别取自 callerFrom。
       const wakePlan = planWake(
         { type: 'task.created' },
@@ -1770,6 +1938,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               })
           }
         }
+        const closed = closeMissed(id)
+        if (!closed.ok) return closed
         const existing = decision.existing
         if (isTrial(task)) {
           // 试单从领到交是同一份凭据；绑定了凭据的只有那一份能领（add-bot-connect D17）。
@@ -1793,6 +1963,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           // 等本人回答或签收时不能接手；自己报了卡住的可以接着做，试单不行。
           const ownBlock =
             task.status === 'blocked' && task.blocked?.reason === 'other' && !isTrial(task)
+          // 等点头时换会话可以接手：任务仍在等，不占名额（add-conversation D11）。
+          if (waitingApproval(ledger.taskEvents(id)) !== null) {
+            return takeTask(caller, task, existing, at)
+          }
           if (task.status !== 'running' && !ownBlock) {
             return fail('failure', 'awaiting_owner', '还在等使用者，有结果后再来领', {
               status: task.status,
@@ -1856,6 +2030,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       const task = ledger.getTask(next.task_id)
       if (!task) return fail('failure', 'internal_error', '选中的任务读不到')
+      const closed = closeMissed(task.id)
+      if (!closed.ok) return closed
       const taken = takeTask(caller, task, ledger.activeClaim(task.id), now())
       return taken.ok ? ok({ kind: 'task', ...taken.data }) : taken
     },
@@ -1975,12 +2151,23 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         rejections.record(claim.claim_id, 'expired', at)
         return claimInactive(claim.claim_id, 'expired')
       }
-      const parsed = request.safeParse(body)
+      const schema: z.ZodType<OpenDeliveryReportRequest & Pick<FlowReportRequest, 'model'>> =
+        ofFlow || o.approvalUrl === undefined ? request : openDeliveryReportRequest
+      const parsed = schema.safeParse(body)
       if (!parsed.success) {
         const status = (body as Record<string, unknown>).status
         return invalidArguments('交付上报', parsed.error.issues, body, deliveryReportKeys(status))
       }
-      const report: FlowReportRequest = parsed.data
+      const report = parsed.data
+      if (report.status !== 'failed') {
+        const closed = closeMissed(id)
+        if (!closed.ok) return closed
+      }
+      const events = ledger.taskEvents(id)
+      // 等点头、答完还没重新领时，只收报失败；原样重发的那次申请在里面先认（add-conversation D11）。
+      if (report.status === 'approval') return askApproval(caller, task, claim, report, events, at)
+      const paused = approvalPause(task, events)
+      if (paused !== null && report.status !== 'failed') return paused
 
       if (isUnsupportedDeliveryStatus(report.status)) {
         return fail(
@@ -2014,8 +2201,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const left = () => (caller.kind === 'role' ? { remaining: remaining(caller) } : {})
       // 提问或报卡住之后持有人又来上报，就是它没等回答接着做了（add-platform-signoff D1）：同批先写恢复，
       // 再照进行中处理；试单不适用，领取到期的在上面已经拒绝。
-      const resuming = task.status === 'blocked' && !isTrial(task)
-      const canReport = task.status === 'running' || resuming
+      const asking = task.status === 'blocked' && task.blocked?.reason === 'approval'
+      const resuming = task.status === 'blocked' && !asking && !isTrial(task)
+      // 等点头时报失败直接结束，不写接着做。
+      const canReport = task.status === 'running' || asking || resuming
       const resume: EventInput[] = resuming
         ? [{ ...base, type: 'task.unblocked', payload: { resumed: true } }]
         : []
@@ -2134,13 +2323,18 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       let digest: string | undefined
       let key: string | undefined
       if (normalized.valid) {
-        digest = sheetDigestWith(normalized.sheet, report.model)
+        digest = sheetDigestWith(normalized.sheet, report)
         key = submitKey({ idempotencyKey: report.idempotency_key, digest })
         const hit = ledger.submissionByKey(id, claim.claim_id, key)
         if (hit) {
           if (hit.digest !== digest) {
             return keyConflict({ submission_id: hit.submission_id })
           }
+          // 退回以后又补了话，原样再交会认成上一次：把没确认的附上，带着编号再交才是新的一次（D13）。
+          const unseen =
+            report.idempotency_key === undefined && actor !== USER_ACTOR
+              ? unseenNotes(events, actor)
+              : null
           return ok({
             seq: null,
             // 原回执过出口（D12）：只给白名单字段，不加回原结果单。
@@ -2148,6 +2342,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               ...receiptOf(hit, task.status, true, settlementOf(hit), askOwner(task, hit)),
               duplicate: true,
             }),
+            ...(unseen === null ? {} : { notes_unread: unseen }),
             ...left(),
           })
         }
@@ -2156,6 +2351,27 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // D17 第 5 步：新提交。
       if (!active() || stale()) return inactive()
       if (!canReport) return notRunning()
+      const verdict = verdictBy(events, actor, report.did)
+      if (verdict.kind === 'invalid') return wrongField('did', verdict.message)
+      // 使用者自己交的：补的就是他的话，不用再给他看一遍。
+      const seen_note =
+        report.seen_note ??
+        (actor === USER_ACTOR ? unreadNotes(events, actor).at(-1)?.payload.note_id : undefined)
+      const unseen = unseenNotes(events, actor, seen_note)
+      if (unseen !== null) {
+        return fail(
+          'failure',
+          'notes_unread',
+          '使用者补的话还没确认看过，没有收下。看完这几句，再交时带上 seen_note',
+          unseen,
+        )
+      }
+      if (
+        report.seen_note !== undefined &&
+        !events.some((e) => e.type === 'task.noted' && e.payload.note_id === report.seen_note)
+      ) {
+        return wrongField('seen_note', '没有这一条补话')
+      }
       const intake = runChecks('intake', spec, normalized.sheet, registry)
       const problems = [
         ...collectProblems(normalized, intake, spec, { registeredSecrets }),
@@ -2198,13 +2414,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ...(normalized.sheet.knowledge === undefined
             ? {}
             : { knowledge: normalized.sheet.knowledge }),
+          ...(report.did === undefined ? {} : { did: report.did }),
+          ...(seen_note === undefined ? {} : { seen_note }),
           deliverable_version: task.deliverable.version,
           ...used,
           ...(provenance === undefined ? {} : { provenance }),
         },
       }
       const outcome = submissionOutcome({
-        sign_off: signOffReason(task.contract, task.deliverable),
+        sign_off: signOffReason(task.contract, task.deliverable, actsOf(verdict)),
         checks: results,
         // 刚交上来时中枢取证总是"正在查"。
         evidence: { outcome: 'pending' },
@@ -2271,6 +2489,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const { task, pending, input } = checked.data
       const note = input.note
       const signer = callerActor(opts.caller)
+      if (opts.on_page !== true && settlementOf(pending)?.web_only) {
+        const url = `/ui/tasks/${encodeURIComponent(id)}`
+        return fail(
+          'failure',
+          'use_task_page',
+          `这份结果里有要你看过再决定的事，这里签不了。请打开这张任务，看过原因再签收：${url}`,
+          { url },
+        )
+      }
       // 取证没通过时签收要另外确认（D22）：网页、接口、命令行都经这里，与账本校验用同一个判断函数。
       const gate = evidenceGate(task, pending.submission_id, input.evidence_ack)
       if (!gate.ok) return gate

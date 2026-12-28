@@ -242,7 +242,7 @@ export interface ChatCard {
   approvals: Approval[]
   /** 等使用者看是因为重要动作：每条一个原因。 */
   concerns: ActsConcern[]
-  /** 补过的话，从旧到新；`seen` 是它看过没有。 */
+  /** 补过的话，从旧到新；`seen` 是这句之后它来领过没有：没有写"还没来领"，来过写"来领过"。只用来显示。 */
   notes: { note_id: string; text: string; at: string; from: 'owner' | 'entry'; seen: boolean }[]
   /** 不能补话的原因，直接显示；能补是 null。 */
   note_refusal: string | null
