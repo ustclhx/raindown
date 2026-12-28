@@ -5,7 +5,7 @@
  *   RAINDOWN_HOME=<数据目录> bun scripts/conversation-check.ts bot   --project ws/demo-app --to aa
  *   RAINDOWN_HOME=<数据目录> bun scripts/conversation-check.ts relay --project ws/demo-app --to aa --next bb
  *
- * `entry`：22 句给总入口，判答、单派、拆、并、停、说明转交给谁（名单里不能有管开发的 bot），另量话派到第二个 bot 手上的用时。
+ * `entry`：24 句给总入口，判答、单派、拆、并、停、说明转交给谁（名单里不能有管开发的 bot）、先问你，另量话派到第二个 bot 手上的用时。
  * `bot`：10 句动手、10 句提问给一个普通的 bot，另量 20 次回话的用时。换平台就换一个 `--to` 再跑一遍。
  * `relay`：两个不同的 bot 在同一个对话里各回一次，互相转一次，各做一张任务，做的时候补一句，看交得成交不成。
  * `--only a1,s2` 只跑几句；`--wait 15` 一句最多等几分钟。
@@ -63,6 +63,7 @@ export function wrongRoute(kind: EntryKind, o: Outcome, own?: string): string | 
   const right = {
     answer: of('reply').length > 0 && sent + touched === 0,
     hand: of('reply').length > 0 && sent + touched === 0,
+    nod: of('ask').length > 0 && sent + touched === 0,
     one: sent === 1 && touched === 0,
     split: sent >= 2 && touched === 0,
     attach:
@@ -285,7 +286,7 @@ export interface EntryRun {
 
 const OVER = new Set(['task.submitted', 'task.failed', 'task.cancelled'])
 
-/** 22 句给总入口。两跳：从说完，到派给别的 bot 的那张被领走；它派给自己、去平台上转交的没有第二跳，不算。 */
+/** 24 句给总入口。两跳：从说完，到派给别的 bot 的那张被领走；它派给自己、去平台上转交的没有第二跳，不算。 */
 export async function runEntry(
   t: Talk,
   entry: string,
