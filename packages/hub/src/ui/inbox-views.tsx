@@ -25,6 +25,7 @@ import {
   TextLink,
 } from '@raindown/ui'
 import { type FC, Fragment, type ReactNode } from 'react'
+import { AWAIT_ADVICE } from '../delivery/claim-again.ts'
 import { chatHref, KB_PATROL, REASON_LABEL, Time } from './page.tsx'
 import { SitePage } from './shell.tsx'
 
@@ -44,12 +45,15 @@ export interface UiItem {
   body: string
   /** 上报的推荐选项标签；回复仍使用原标签。 */
   recommended?: string
+  /** 工作流的：只能到那次运行里处理的，运行页的地址；按账本里的事实给，不取正文里的文字。 */
+  run?: string
   /** 没人来领、没来取的条目：任务编号、指给的角色、是不是没来取，以及角色此刻还在不在（不在时角色页打不开）。 */
   pick?: {
     task_id: string
     role: string
     awaiting: boolean
     role_exists: boolean
+    /** 链接上写的名字；工作流的带标识。 */
     role_name: string
   }
   /** 对话来的：是哪个对话；对话已经删掉的没有。 */
@@ -125,8 +129,21 @@ interface Go {
 
 const taskHref = (id: string, hash = '') => `/ui/tasks/${encodeURIComponent(id)}${hash}`
 
+const runGo = (run: string): Go => ({
+  href: run,
+  label: '去处理',
+  mark: { 'data-run-link': true },
+})
+
 /** 正文里写着的地址换成按钮，正文去掉那一行；推送和接口照旧。 */
-function linkInBody(item: InboxItemView, body: string): { body: string; go: Go } | null {
+function linkInBody({ item, run }: UiItem, body: string): { body: string; go: Go } | null {
+  if (run !== undefined) {
+    const line = `\n去处理：${run}`
+    return {
+      body: body.endsWith(line) ? body.slice(0, -line.length) : body,
+      go: runGo(run),
+    }
+  }
   if (item.source === 'outcome') {
     const m = OUTCOME_LINK_RE.exec(body)
     return m
@@ -163,7 +180,8 @@ function linkInBody(item: InboxItemView, body: string): { body: string; go: Go }
 }
 
 /** 要到别的页面处理或看后续的。 */
-function goOf({ item, external, pick, chat_id }: UiItem): Go | null {
+function goOf({ item, external, pick, chat_id, run }: UiItem): Go | null {
+  if (run !== undefined) return runGo(run)
   if (item.source === 'suggestion' && item.source_ref)
     return {
       href: `/ui/suggestions/${encodeURIComponent(item.source_ref)}`,
@@ -238,7 +256,7 @@ const pickLine =
       return (
         <span data-pick-role-gone>任务仍在待领。角色 {pick.role} 已经删除，不会再来领了。</span>
       )
-    if (text.startsWith('它要是已经在做') && !pick.role_exists)
+    if (Object.values<string>(AWAIT_ADVICE).includes(text) && !pick.role_exists)
       return <span data-pick-role-gone>角色 {pick.role} 已经删除，不会再来了。</span>
     return text
   }
@@ -343,7 +361,7 @@ const Reply: FC<{ entry: UiItem; draft: string | undefined }> = ({ entry, draft 
 const Item: FC<{ entry: UiItem; model: BoardModel }> = ({ entry, model }) => {
   const { item } = entry
   const full = webBody(entry.body, tagOf(entry))
-  const found = entry.external ? null : linkInBody(item, full)
+  const found = entry.external ? null : linkInBody(entry, full)
   const next = found?.go ?? goOf(entry)
   const failed = model.failed?.id === item.id ? model.failed : undefined
   return (

@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test'
-import { BRIEF_MAX_BYTES, type FlowDefinition, jsonBytes, utf8Bytes } from '@raindown/core'
+import {
+  BRIEF_MAX_BYTES,
+  BRIEF_MORE_SHEETS,
+  type FlowDefinition,
+  jsonBytes,
+  utf8Bytes,
+} from '@raindown/core'
 import { normHeaderOf, skillHeaderOf, writeKbFile } from '../../core/test/helpers.ts'
 import { filledIn, flowBench, type Person } from './flow-hub-fixtures.ts'
 import { commitBrain } from './kb-diff-fixtures.ts'
@@ -88,6 +94,7 @@ test('八份汇合：摘要各 300 字、开跑时写满 1000 字，整包放得
   for (const [n, who] of WRITERS.entries())
     expect(brief.flow.from[n]).toStartWith(`${who} ${sheets[n]} `)
   expect(brief).not.toHaveProperty('flow.missing')
+  expect(brief.more).toContain(BRIEF_MORE_SHEETS)
 })
 
 test('能放下的最长一句：正好放得下的能开，多一个字节就不开，写明至少再短几个字；最坏时说明仍不超', async () => {
@@ -143,6 +150,8 @@ test('能放下的最长一句：正好放得下的能开，多一个字节就�
   expect(jsonBytes(brief)).toBeLessThanOrEqual(BRIEF_MAX_BYTES)
   expect(brief.flow.owner).toBe(words(low))
   expect(utf8Bytes(brief.flow.owner)).toBe(low)
+  // 放得最满的时候，全文怎么读那一句也在。
+  expect(brief.more).toContain(BRIEF_MORE_SHEETS)
   expect(brief.flow.missing.map((m: string) => m.split(' ')[0])).toEqual(WRITERS.slice(1))
   expect(brief.flow.from[0]).toStartWith(`${WRITERS[0]} ${h.sheetsOf(run, 'draft')[0]}`)
 }, 60_000)
@@ -210,7 +219,7 @@ test('一步要做的写得太长，一句话不写也放不下：问题写在�
 
 test('退回时写的话太长：不收，写明再短几个字；照着缩短就收', async () => {
   const h = await fresh()
-  const ask = '𠮷'.repeat(740)
+  const ask = '𠮷'.repeat(690)
   const run = await h.start(APP, eight(1), ask)
   for (const n of WRITERS.keys()) await h.submit(run, 'draft', n + 1)
   await h.submit(run, 'merge')

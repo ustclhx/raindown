@@ -28,6 +28,7 @@ async function withInbox(store: LedgerStore, clock: FakeClock) {
   cleanups.push(() => rmSync(home, { recursive: true, force: true }))
   const channel = new MemoryChannel()
   const inbox = await startInbox({
+    flows: null,
     ledger: store,
     home,
     clock,

@@ -28,6 +28,7 @@ import {
 } from '@raindown/ui'
 import type { FC } from 'react'
 import type { ChatCard } from '../chat/types.ts'
+import type { AwaitAdvice } from '../delivery/claim-again.ts'
 import { EXTERNAL_TASK, type FoldedTask } from './chat-shown.ts'
 import type { TaskRun } from './flow-words.ts'
 import type { TaskOutcomeLine, TaskSuggestionLine } from './outcome-views.tsx'
@@ -178,6 +179,8 @@ export interface TaskPageModel {
     pickup_minutes: number
     /** 角色此刻还在（角色页打得开）。 */
     role_exists: boolean
+    /** 没来取的：要不要管；没人来领的为 null。 */
+    advice: AwaitAdvice | null
   } | null
   /** 这一轮由角色建单、仍在首轮待领时，建单的角色标识（D8）；其余为 null。 */
   role_created: string | null
@@ -442,9 +445,7 @@ const Notices: FC<{ model: TaskPageModel }> = ({ model }) => {
               {nameOf(`role:${model.overdue.role}`, names)} 从{' '}
               <AbsoluteTime iso={model.overdue.queued_at} /> 起已经等了至少{' '}
               {model.overdue.pickup_minutes} 分钟没来取这张任务。
-              {model.overdue.role_exists
-                ? '它要是已经在做，不用管，交了会自动关闭提醒。'
-                : '这个角色已经删除，不会再来了。'}
+              {model.overdue.role_exists ? model.overdue.advice : '这个角色已经删除，不会再来了。'}
             </p>
             {onRunPage(task) ? null : <p>不想等的话，可以在下面转给别的角色，或者自己接管。</p>}
           </Alert>

@@ -337,7 +337,7 @@ describe('旧数据目录升级', () => {
     const fingerprint = await fingerprintKb(e, id)
     e.store.close()
     // 把这张投影表换回上一版的定义。
-    const old = await ddlOf(join(FIXTURE, 'ledger.db'))
+    const old = await ddlOf(fixture())
     const db = await openDatabase(e.ledgerPath)
     const columns =
       'id, workspace, by_role, kind, state, payload_json, digest, created_seq, created_at'

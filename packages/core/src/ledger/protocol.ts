@@ -184,7 +184,7 @@ export const HEADERS = {
  * 收发的格式变了，旧进程会把已经写成的领取、交付当成失败。所以版本对不上时中枢在处理之前就拒绝
  * （`client_outdated`），什么都不写。角色收发的格式一变就加一，由 `core/test/role-protocol.test.ts` 检查。
  */
-export const ROLE_CLIENT_PROTOCOL = '6'
+export const ROLE_CLIENT_PROTOCOL = '7'
 
 /** 协议错误码及其 HTTP 状态与错误类别。各组实现必须使用这里的码，不要另起。 */
 export const PROTOCOL_ERRORS = {
@@ -1234,6 +1234,24 @@ export const showTaskQuery = z.strictObject({
   }),
 })
 export type ShowTaskQuery = z.input<typeof showTaskQuery>
+
+/**
+ * 角色读详情的查询：比上面多一种读法（add-flows D8）。`doc` 是结果单编号，要一起带自己这张任务此刻的领取编号；
+ * `part` 从 1 数，不写是第 1 页。
+ */
+export const roleShowTaskQuery = showTaskQuery
+  .extend({ claim_id: claimId.optional(), doc: submissionId.optional() })
+  .superRefine((q, ctx) => {
+    const add = (key: string, message: string) =>
+      ctx.addIssue({ code: 'custom', path: [key], message })
+    if (q.doc === undefined) {
+      if (q.claim_id !== undefined) add('claim_id', 'claim_id 只和 doc 一起用')
+      return
+    }
+    if (q.claim_id === undefined) add('claim_id', '读长文要带你这张任务的领取编号')
+    if (q.section !== undefined) add('section', '读长文时不写 section')
+    if (q.until_seq !== undefined || q.seq !== undefined) add('until_seq', '读长文只用 part 翻页')
+  })
 
 /** 只给角色的两段（D8）。 */
 export const ROLE_TASK_SECTIONS = ['history', 'contract'] as const

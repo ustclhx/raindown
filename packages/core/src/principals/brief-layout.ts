@@ -40,6 +40,7 @@ import {
   BRIEF_MAX_BYTES,
   BRIEF_MORE_COMPLETE,
   BRIEF_MORE_RECORDS,
+  BRIEF_MORE_SHEETS,
   BRIEF_OBSERVATIONS_MAX,
   BRIEF_PINNED_ITEM_MAX_BYTES,
   type BriefDeliverable,
@@ -688,20 +689,40 @@ function summaryDropsContent(v: RoleEventView): boolean {
   }
 }
 
+/** 工作流的一段里提到了结果单：上游各份、复核的意见（"谁 编号 内容"）或自己的上一版。 */
+function mentionsSheets(extra: BriefExtra | null | undefined): boolean {
+  const flow = extra?.flow
+  if (flow === undefined || Array.isArray(flow)) return false
+  const { from, back, mine } = flow
+  return (
+    (Array.isArray(from) && from.length > 0) ||
+    typeof mine === 'string' ||
+    (typeof back === 'string' && /^\S+ s-[0-9a-f]{16}( |$)/.test(back))
+  )
+}
+
 /**
  * `more` 的写法：一处不缺才说不用再读，否则逐项写去哪里读。`readFirst` 是规范和技能让位时开头的那一句，
- * 有它就是没放全。
+ * 有它就是没放全。`sheets` 是工作流的一步有结果单可看，写明全文怎么读。
  */
 function briefMore(
   readFirst: string | null,
+  sheets: boolean,
   gaps: ReadonlySet<BriefGap>,
   observationsOmitted: boolean,
 ): string {
   const parts = (Object.keys(BRIEF_GAP_TEXT) as BriefGap[])
     .filter((gap) => gaps.has(gap))
     .map((gap) => BRIEF_GAP_TEXT[gap])
-  const said = [...(readFirst === null ? [] : [readFirst]), ...parts]
-  const text = `${said.length === 0 ? BRIEF_MORE_COMPLETE : said.join('')}${BRIEF_MORE_RECORDS}`
+  const complete = readFirst === null && parts.length === 0
+  const text = [
+    readFirst ?? '',
+    complete ? BRIEF_MORE_COMPLETE : '',
+    sheets ? BRIEF_MORE_SHEETS : '',
+    // 最后一样可能是"记录没放全："，要和固定的那句连着。
+    ...parts,
+    BRIEF_MORE_RECORDS,
+  ].join('')
   return observationsOmitted ? text.replace(MORE_RECORDS, MORE_RECORDS_AND_OBSERVATIONS) : text
 }
 
@@ -736,6 +757,7 @@ export function briefShell(input: BriefShellInput): TaskBrief {
     pinned: input.pinned,
     more: briefMore(
       input.readFirst ?? null,
+      mentionsSheets(input.extra),
       new Set<BriefGap>([
         'contract',
         'history',
@@ -1297,7 +1319,12 @@ function layoutWith(
     (!principal.reads_external && rawViews.some((v) => v.external === true))
   )
     gaps.add('lost')
-  result.more = briefMore(step.readFirst ?? null, gaps, observationsOmitted > 0)
+  result.more = briefMore(
+    step.readFirst ?? null,
+    mentionsSheets(kept),
+    gaps,
+    observationsOmitted > 0,
+  )
 
   const section = briefKnowledgeOf(
     knowledge.catalogue ?? [],

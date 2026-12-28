@@ -397,6 +397,7 @@ describe('日报（取代每日摘要）', () => {
     const scheduler = createScheduler({ ledger: r.ledger, clock: r.clock })
     const channel = new MemoryChannel()
     const inbox = await startInbox({
+      flows: null,
       ledger: r.ledger,
       home: r.home,
       clock: r.clock,
@@ -430,6 +431,7 @@ describe('日报（取代每日摘要）', () => {
       const scheduler = createScheduler({ ledger: r.ledger, clock: r.clock })
       const channel = new MemoryChannel()
       const inbox = await startInbox({
+        flows: null,
         ledger: r.ledger,
         home: r.home,
         clock: r.clock,
@@ -527,6 +529,7 @@ describe('补发日报按计划时刻', () => {
     const scheduler = createScheduler({ ledger: r.ledger, clock: r.clock })
     const channel = new MemoryChannel()
     const inbox = await startInbox({
+      flows: null,
       ledger: r.ledger,
       home: r.home,
       clock: r.clock,

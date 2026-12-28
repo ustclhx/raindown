@@ -14,9 +14,7 @@ import {
   type ExperiencePack,
   exitSubmission,
   exitTaskView,
-  type FlowTaskShowData,
   fail,
-  flowShowQuery,
   formatZodIssues,
   historyCursorFromQuery,
   type InboxVia,
@@ -52,6 +50,7 @@ import {
   roleContractOf,
   roleListTasksQuery,
   rolePast,
+  roleShowTaskQuery,
   type ShowTaskData,
   type ShowTaskQuery,
   selectExperience,
@@ -155,7 +154,7 @@ export interface TaskServiceOptions {
   readableEntries?: (principal: Principal, ids: readonly string[]) => Promise<Set<string>>
   /** 对话和工作流的接入点（add-task-sharing-rules D8），与交付服务同一份：重试时问能不能再指给原来那位，重读说明时加一段。 */
   hooks?: DeliveryHooks
-  /** 工作流的任务按页读长文（add-flows D8）；不给时没有这种读法。 */
+  /** 工作流的任务按页读长文（add-flows D8）；没接上时读到这里直接报错。 */
   readDoc?: FlowRuntime['readDoc']
   /** 生成回复 id，默认 `generateReplyId`。 */
   newReplyId?: () => string
@@ -224,7 +223,7 @@ export interface TaskService {
     id: string,
     query: unknown,
     onExtra?: (claimId: string) => void,
-  ): Promise<Result<RoleTaskShowData | FlowTaskShowData>>
+  ): Promise<Result<RoleTaskShowData>>
   getTask(id: string): Result<ShowTaskData>
   getTask(id: string, query: ShowTaskQuery, opts?: GetTaskOptions): Result<TaskShowResponse>
   cancelTask(id: string, opts: CancelTaskOptions): Result<CancelTaskData>
@@ -707,20 +706,17 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
 
     async roleShowTask(principal, id, query, onExtra) {
       const raw = (query ?? {}) as Record<string, unknown>
-      // 只有工作流的任务有长文可读；别的任务带了那两项，和现在一样不认识。
-      if (o.readDoc !== undefined && flowBasisOf(ledger.getTask(id)) !== null) {
-        const asked = flowShowQuery.safeParse(raw)
-        if (!asked.success) return invalidArguments('查询参数', asked.error.issues, raw)
-        const { doc, claim_id, part } = asked.data
-        if (doc !== undefined && claim_id !== undefined) {
-          const page = o.readDoc(principal, id, claim_id, doc, part ?? 1)
-          if (page.ok) onExtra?.(claim_id)
-          return page
-        }
-      }
-      const parsed = showTaskQuery.safeParse(raw)
+      const parsed = roleShowTaskQuery.safeParse(raw)
       if (!parsed.success) return invalidArguments('查询参数', parsed.error.issues, raw)
-      const { section } = parsed.data
+      const { section, doc, claim_id, part } = parsed.data
+      if (doc !== undefined && claim_id !== undefined) {
+        if (flowBasisOf(ledger.getTask(id)) === null)
+          return fail('usage', 'invalid_arguments', 'doc 只用于工作流的任务，请不带它重新读')
+        if (o.readDoc === undefined) throw new Error('任务服务没有接上工作流的 readDoc')
+        const page = o.readDoc(principal, id, claim_id, doc, part ?? 1)
+        if (page.ok) onExtra?.(claim_id)
+        return page
+      }
       if (section !== undefined && !(ROLE_TASK_SECTIONS as readonly string[]).includes(section)) {
         return fail(
           'usage',

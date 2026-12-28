@@ -72,6 +72,14 @@ export interface FlowService {
   /** 新开的在前。 */
   runs(workspace: string, limit: number): RunSummary[]
   run(run_id: string): Result<RunView>
+  /** 开跑时那一版里，这次运行叫什么、这一步做什么；没有这次运行或这一步时是 null。不读结果单。 */
+  stepOf(run_id: string, step: string): { name: string; goal: string } | null
+  /** 等使用者的是哪几次运行，一次运行一条；只要数目的（导航、日报、项目列表）用它，不读结果单。 */
+  waitingRuns(workspace: string | null): RunWaits[]
+  /**
+   * 同样这几次，加上要写在页面上的话，新的在前；`workspace` 为 null 时全部项目。停下和轮到他看的和收件箱用同一份判断。
+   */
+  waitingForYou(workspace: string | null): RunWaiting[]
   /** `seen` 是页面上 `RunView.seq`。返回写完之后的样子。 */
   decide(run_id: string, decision: FlowDecision, seen: number): Promise<Result<RunView>>
   /**
@@ -236,6 +244,24 @@ export interface RunStepView {
   /** 做的时候少了谁的。 */
   missing: { who: RunPerson; why: string }[]
   seats: RunSeatView[]
+}
+
+/** 一次在等使用者的运行：只够数数。 */
+export interface RunWaits {
+  run_id: string
+  workspace: string
+  /** 这次运行里等他回答、安排的任务：已经算在这一条里，不另外算。 */
+  tasks: string[]
+}
+
+/** 一次在等使用者的运行，连同要写给他看的。 */
+export interface RunWaiting extends RunSummary, RunWaits {
+  /** 停下了的在前，然后是轮到他看的；只有 bot 在等他的是空的。 */
+  matters: ({ kind: 'paused'; message: string } | { kind: 'your_turn' })[]
+  /** 最近一件是什么时候的。 */
+  since: string
+  /** 停因的话里可能引了外部内容。 */
+  external: boolean
 }
 
 export interface RunView extends RunSummary {

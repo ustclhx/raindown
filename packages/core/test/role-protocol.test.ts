@@ -6,7 +6,7 @@ import { ENDPOINTS, jsonSchemas, ROLE_CLIENT_PROTOCOL } from '../src/index.ts'
  * 角色收发的格式和约定版本一起变（`ROLE_CLIENT_PROTOCOL`）：中枢升级后，使用者的工具起的本机连接还是旧进程，
  * 格式变了版本没变，它会把已经写成的领取、交付当成失败。这里记着这一版的格式摘要，格式变了测试就提醒。
  */
-const RECORDED = { version: '6', digest: '4503a4fbe60c7da8' }
+const RECORDED = { version: '7', digest: 'bb73a9cd45019725' }
 
 /** 这几个接口给角色的响应另有一份，在 `role/` 下。 */
 const OWN_RESPONSE = new Set(['tasks-list', 'tasks-show', 'tasks-claim', 'delivery-tasks-create'])

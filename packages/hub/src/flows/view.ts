@@ -199,7 +199,7 @@ export function runReader(v: ViewInput) {
 
   function docView(shows: string): RunDocView | null {
     const [step = '', field = ''] = shows.split('.')
-    const sheet = sheetOf(seatOf(step, 1)?.submission_id ?? null)
+    const sheet = sheetShown(shows)
     if (sheet === undefined) return null
     const f = content(sheet).fields.find((x) => x.name === field)
     return {
@@ -301,24 +301,34 @@ export function runReader(v: ViewInput) {
     }
   }
 
-  /** 轮到使用者看的几步，和要看的那份稿子。 */
-  const turns = (): { step: string; doc: RunDocView }[] =>
-    inOrder(def.steps).flatMap((step) => {
-      if (!isOwnerStep(step) || stateAt(step.id).state !== 'owner_turn') return []
-      const doc = docView(step.shows)
-      return doc === null ? [] : [{ step: step.id, doc }]
-    })
+  /** 使用者来看的一步，看的是哪一份。 */
+  const sheetShown = (shows: string) =>
+    sheetOf(seatOf(shows.split('.')[0] ?? '', 1)?.submission_id ?? null)
 
-  function turnView({ step, doc }: { step: string; doc: RunDocView }): RunTurnView {
+  /** 轮到使用者看的几步；只看状态，不读稿子。 */
+  const turns = () =>
+    inOrder(def.steps).filter(
+      (step) =>
+        isOwnerStep(step) &&
+        stateAt(step.id).state === 'owner_turn' &&
+        sheetShown(step.shows) !== undefined,
+    )
+
+  function turnView(at: FlowStep): RunTurnView[] {
+    const doc = isOwnerStep(at) ? docView(at.shows) : null
+    if (doc === null) return []
+    const step = at.id
     const rework = { op: 'rework', step: doc.step, seat: doc.seat, note: '改' } as const
-    return {
-      step,
-      doc,
-      offers: [
-        { op: 'seen', blocked: problemOf({ op: 'seen', step }) },
-        { op: 'rework', blocked: problemOf(rework) },
-      ],
-    }
+    return [
+      {
+        step,
+        doc,
+        offers: [
+          { op: 'seen', blocked: problemOf({ op: 'seen', step }) },
+          { op: 'rework', blocked: problemOf(rework) },
+        ],
+      },
+    ]
   }
 
   function summary(): RunSummary {
@@ -362,7 +372,7 @@ export function runReader(v: ViewInput) {
         message: pauseMessage(pause),
         offers: pauseOffers(pause),
       })),
-      turns: turns().map(turnView),
+      turns: turns().flatMap(turnView),
       rows: rowsOf(def.steps).map((row) => row.map(stepView)),
       final: final(),
       offers: state.ended === null ? [{ op: 'stop', blocked: null }] : [],

@@ -14,3 +14,7 @@ export function flowPersonName(
     ? `${role.name}（${id}）`
     : role.name
 }
+
+/** 收件箱里工作流的提醒：写下就不再变，所以名字后面一律带标识，以后谁改名、重名都分得清；角色已经删了，只写标识。 */
+export const flowPersonTag = (name: string | null, id: string): string =>
+  name === null ? id : `${name}（${id}）`

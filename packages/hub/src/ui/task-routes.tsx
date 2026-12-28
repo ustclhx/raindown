@@ -42,6 +42,7 @@ import type { Context, Hono } from 'hono'
 import type { ReactNode } from 'react'
 import { hasReviewRule } from '../automation/review.ts'
 import type { ApprovalService, NoteService } from '../delivery/approval.ts'
+import { awaitAdvice } from '../delivery/claim-again.ts'
 import type { EvidenceService } from '../delivery/evidence.ts'
 import { talkOf } from '../delivery/notes.ts'
 import {
@@ -150,7 +151,7 @@ export interface TaskPagesDeps {
   /** bot 平台上的进度（add-platform-progress D6）；没接上或没有登记时看板与任务页不变。 */
   progress?: ProgressReader
   /** 工作流里的一步链接到那次运行（add-flows D12）；没接上时不给链接。 */
-  flows?: Pick<FlowService, 'run'>
+  flows?: Pick<FlowService, 'stepOf' | 'waitingRuns' | 'waitingForYou'>
   /** 等本人签收的任务，平台那边到哪一步了（add-platform-signoff D5）；没接上或没启用时不显示。 */
   signOffStatus?: PlatformSignOffReader
   /** 看板：从清单里签收、退回后回到清单（redesign-web-ui D5）。 */
@@ -612,12 +613,13 @@ export function mountTaskPages(
         queued && 'await_pickup' in queued.payload ? queued.payload.await_pickup : undefined
       const minutes = plan?.pickup_minutes ?? wait?.minutes
       if (marked?.type === 'task.pickup_overdue' && queued && minutes !== undefined) {
-        const { role } = marked.payload
+        const { role, claim_id } = marked.payload
         overdue = {
           role,
           queued_at: queued.ts,
           pickup_minutes: minutes,
           role_exists: ctx.exists(role),
+          advice: claim_id === undefined ? null : awaitAdvice(task, events, claim_id),
         }
       }
     }

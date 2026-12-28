@@ -1,17 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import {
-  CHAT_BEFORE_CHARS_MAX,
-  flowReportToolInput,
-  flowShowToolFields,
-  operations,
-  ROLE_CAPABILITY_TOOLS,
-  ROLE_SESSION_TOOLS,
-  roleSessionToolDescriptions,
-  roleToolInput,
-} from '@raindown/core'
+import { CHAT_BEFORE_CHARS_MAX, ROLE_CAPABILITY_TOOLS, ROLE_SESSION_TOOLS } from '@raindown/core'
 import { ROLE_INSTRUCTIONS } from '@raindown/mcp'
-import type { z } from 'zod'
-import { toolInputSchema } from '../../mcp/src/server.ts'
 import {
   measureTask,
   measureTools,
@@ -34,17 +23,17 @@ const MARGIN = 1.05
 
 /** 每个工具在清单里占的字符数。 */
 const TOOL_SIZES: Record<string, number> = {
-  task_list: 426,
+  task_list: 429,
   task_claim: 289,
-  task_show: 431,
-  raindown_report: 1650,
+  task_show: 399,
+  raindown_report: 1676,
   kb_search: 505,
   kb_get: 244,
   task_create: 1078,
   task_propose: 953,
   data_put: 807,
   data_query: 484,
-  kb_propose: 1130,
+  kb_propose: 1158,
   kb_research: 537,
 }
 /** 清单响应在工具之外占的字符数（外壳；工具之间的逗号另按个数加）。外层多了字段或同名工具重复都算在这里。 */
@@ -129,41 +118,6 @@ for (const role of Object.keys(SIZE_ROLES) as SizeRole[]) {
     if (role === 'bot-entry') expect(total).toBeLessThanOrEqual(HARD_MAX.entry)
   })
 }
-
-/**
- * 工作流的几项参数由 add-flows 第 6 块加进清单，这里先把它们拼上量（add-conversation D16、add-flows D9）：
- * 现在的清单再写长一点，那边就放不下了。加的只有名字，没有说明。
- */
-const FLOW_PARAMS: Record<string, z.ZodRawShape> = {
-  raindown_report: { model: flowReportToolInput.shape.model },
-  task_show: flowShowToolFields,
-}
-
-test('给工作流的参数留着位置：拼上以后仍不超过上限；不拼时和真的清单一样长', async () => {
-  const measure = (can: string[], more: Record<string, z.ZodRawShape>) =>
-    LIST_SHELL -
-    2 +
-    JSON.stringify(
-      roleSessionToolDescriptions(
-        operations.filter((op) => !op.userOnly),
-        can,
-      ).map(({ op, name, description }) => {
-        const names = Object.fromEntries(Object.keys(more[name] ?? {}).map((key) => [key, '']))
-        const input = roleToolInput(op).extend(more[name] ?? {})
-        return {
-          name,
-          description,
-          inputSchema: toolInputSchema({ input }, { ...op.roleParams, ...names }),
-        }
-      }),
-    ).length
-  expect(measure([], {})).toBe((await measureTools(h, 'bot-min')).total)
-  const [list, entry] = [measure([], FLOW_PARAMS), measure(['task_create'], FLOW_PARAMS)]
-  if (list > HARD_MAX.list || entry > HARD_MAX.entry)
-    throw new Error(
-      `加上工作流的参数，清单有 ${list} 个字符（上限 ${HARD_MAX.list}），总入口有 ${entry} 个（上限 ${HARD_MAX.entry}）。${HOW}`,
-    )
-})
 
 /** 服务说明的上限（add-bot-connect D18）：每次连上都读一遍，只放一句怎么用。 */
 const INSTRUCTIONS_MAX = 200
@@ -331,8 +285,8 @@ test('外层变长、同名工具重复、新工具没登记都拦得住', () =>
 
 /**
  * 工作流的一步（add-flows D9）：领取比同样的普通任务多出的字符，除去使用者的话、摘要、字段内容和缺席原因。
- * 用八份、最长的角色和步骤标识、带退回意见和自己的上一版来量，角色带自己的凭据来领；工具那一层由第 6 块打开，
- * 所以连同它的转义一起算。
+ * 用八份、最长的角色和步骤标识、带退回意见和自己的上一版来量，角色带自己的凭据来领；它从工具里
+ * 读到，所以连同那一层的转义一起算。
  */
 const FLOW_STEP_MAX = 600
 

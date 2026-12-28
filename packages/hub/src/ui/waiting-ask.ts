@@ -50,6 +50,12 @@ export function waitingAsk(card: WaitingFacts): WaitingAsk {
   }
 }
 
+/** 工作流停下来、轮到你看（add-flows D11）；bot 在问的照任务的说法。 */
+export const RUN_ASK = {
+  paused: { reason: '等你定', go: '去处理' },
+  your_turn: { reason: '轮到你看', go: '去看' },
+} as const satisfies Record<string, WaitingAsk>
+
 /** 对话里说的话 15 分钟没人来取（add-conversation D14）。 */
 export const CHAT_ASK: WaitingAsk = { reason: '没人来取', go: '去看' }
 

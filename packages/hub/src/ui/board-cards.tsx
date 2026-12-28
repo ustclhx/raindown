@@ -22,7 +22,7 @@ import {
 } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
 import { BLOCKED_LABEL } from '../inbox/words.ts'
-import type { TaskRun } from './flow-words.ts'
+import { headline, runHref, type TaskRun } from './flow-words.ts'
 import type { BoardLayout } from './forms.ts'
 import { chatHref, Time } from './page.tsx'
 import {
@@ -38,7 +38,7 @@ import { external, LastRead, relayedText, taskHref } from './task-shared.tsx'
 import { CHAT_ASK, SUGGESTION_ASK, type WaitingAsk, waitingAsk } from './waiting-ask.ts'
 
 /**
- * 看板上的一条：任务、待批的建议、没人来取的对话、平台上的事，都先换成同一组内容（`summaryOf`），
+ * 看板上的一条：任务、待批的建议、在等你的工作流、没人来取的对话、平台上的事，都先换成同一组内容（`summaryOf`），
  * 再摆成一行（`WaitingRow`、`ListRow`）或一张卡片（`BoardCardView`）。项目页也用。
  */
 
@@ -59,7 +59,7 @@ export interface BoardCard extends LinkedProgress {
   who: string
   /** 卡住的原因；没卡住为 null。 */
   blocked_reason: NonNullable<TaskView['blocked']>['reason'] | null
-  /** 卡住时说的第一行；没有的、含外部内容的为 null。 */
+  /** 卡住时问的、说的第一行；没有的、含外部内容的为 null。 */
   blocked_text: string | null
   /** 带外部内容（add-observations-and-triage D12）。 */
   external: boolean
@@ -94,6 +94,25 @@ export interface SuggestionCard {
   created_at: string
 }
 
+/** 在等你的一次工作流运行，里面等你的几件都在这一条里（add-flows D12）。 */
+export interface RunCard {
+  id: string
+  /** 开跑时写的话。 */
+  goal: string
+  /** 工作流的名字。 */
+  name: string
+  workspace: string
+  /** 项目名称。 */
+  project: string
+  ask: WaitingAsk
+  /** 为什么停、谁在问什么，一件一行，一样的话也各写各的；带外部内容的停因不写。 */
+  lines: { key: string; text: string }[]
+  external: boolean
+  /** 里面的任务在平台上的事。 */
+  progress?: ProgressEntry[]
+  updated_at: string
+}
+
 /** 对话里没人来取的一轮（add-conversation D14）。不写说了什么。 */
 export interface ChatWaitingCard {
   /** 轮次编号：同一个 bot、同一句话的两轮也是两条。 */
@@ -109,6 +128,7 @@ export interface ChatWaitingCard {
 }
 
 export type BoardItem =
+  | { run: RunCard }
   | { chat: ChatWaitingCard }
   | { card: BoardCard }
   | { suggestion: SuggestionCard }
@@ -117,18 +137,21 @@ export type BoardItem =
 export const itemId = (item: BoardItem): string =>
   'card' in item
     ? item.card.id
-    : 'chat' in item
-      ? item.chat.id
-      : 'entry' in item
-        ? item.entry.id
-        : item.suggestion.id
+    : 'run' in item
+      ? item.run.id
+      : 'chat' in item
+        ? item.chat.id
+        : 'entry' in item
+          ? item.entry.id
+          : item.suggestion.id
 
-/** 这一组里的全部，按显示的次序：建议在前，再是对话，任务与平台上的事按时间排在一起。 */
+/** 这一组里的全部，按显示的次序：建议在前，再是工作流和对话，任务与平台上的事按时间排在一起。 */
 export const itemsIn = (
   column: BoardColumn,
   from: {
     cards: readonly BoardCard[]
     suggestions?: readonly SuggestionCard[]
+    runs?: readonly RunCard[]
     chats?: readonly ChatWaitingCard[]
     progress?: Pick<BoardProgress, 'entries'> | null
   },
@@ -136,6 +159,7 @@ export const itemsIn = (
   ...(column === 'waiting_you'
     ? [
         ...(from.suggestions ?? []).map((suggestion) => ({ suggestion })),
+        ...(from.runs ?? []).map((run) => ({ run })),
         ...(from.chats ?? []).map((chat) => ({ chat })),
       ]
     : []),
@@ -324,6 +348,29 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
         'data-column': 'waiting_you',
         'data-workspace': s.workspace,
       },
+    }
+  }
+  if ('run' in item) {
+    const r = item.run
+    return {
+      href: runHref(r.id),
+      title: headline(r.goal),
+      status: 'waiting',
+      who: r.name,
+      project: r.project,
+      time: <Time iso={r.updated_at} now={now} />,
+      more: [],
+      extra: [
+        r.external ? <ExternalBadge key="external" /> : null,
+        ...r.lines.map(({ key, text }) => (
+          <p key={key} className={line}>
+            {text}
+          </p>
+        )),
+        r.progress ? <LinkedProgressLines key="progress" entries={r.progress} /> : null,
+      ].filter((x) => x !== null),
+      ask: r.ask,
+      data: { 'data-run-id': r.id, 'data-column': 'waiting_you', 'data-workspace': r.workspace },
     }
   }
   if ('chat' in item) {

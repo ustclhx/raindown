@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { principalModel } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { issueDetail } from '../validation-issue.ts'
 import { approvalReceipt, didList, importantThing, noteId, notesUnread } from './approval-notes.ts'
@@ -148,6 +149,7 @@ const deliveryReportShape = {
   missing: text.optional(),
   tried: text.optional(),
   reason: text.optional(),
+  model: principalModel.optional().meta({ description: '你用的模型；只有工作流的任务能写' }),
   did: didList.optional().meta({
     description:
       'ready 时写明做了哪几件重要的事，点过头的写 approval_id；approval 时只写要做的那一件',
@@ -171,6 +173,7 @@ type DeliveryReportKey =
   | 'missing'
   | 'tried'
   | 'reason'
+  | 'model'
   | 'did'
   | 'seen_note'
 
@@ -185,7 +188,7 @@ const DELIVERY_REPORT_FIELDS: Record<
     required: ['question', 'options', 'recommended'],
   },
   ready: {
-    allowed: ['fields', 'knowledge', 'idempotency_key', 'did', 'seen_note'],
+    allowed: ['fields', 'knowledge', 'idempotency_key', 'model', 'did', 'seen_note'],
     required: ['fields'],
   },
   blocked: { allowed: ['missing', 'tried', 'idempotency_key'], required: ['missing', 'tried'] },
@@ -222,6 +225,7 @@ function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {
     'missing',
     'tried',
     'reason',
+    'model',
     'did',
     'seen_note',
   ] as const) {
@@ -295,11 +299,11 @@ export function toReportQuestion(input: {
 
 /**
  * `raindown_report` 操作的通用输入：交付上报的请求体加任务编号；`id` 由操作放进路径，不进请求体。申请点头、
- * `did` 和 `seen_note` 只有角色会话有（`roleReportInput`）。
+ * `did`、`seen_note` 和工作流用的 `model` 只有角色会话有（`roleReportInput`）。
  */
 export const raindownReportInput = z
   .strictObject({ id: taskId, ...deliveryReportShape })
-  .omit({ deliverables: true, did: true, seen_note: true })
+  .omit({ deliverables: true, model: true, did: true, seen_note: true })
   .extend({ status: z.enum(DELIVERY_REPORT_STATUSES).exclude(['approval']) })
 export type RaindownReportInput = z.infer<typeof raindownReportInput>
 

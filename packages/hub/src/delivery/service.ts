@@ -39,9 +39,7 @@ import {
   evidenceStatusOf,
   evidenceStatusText,
   exitReceipt,
-  type FlowReportRequest,
   fail,
-  flowReportRequest,
   type HandoffBasis,
   type HandoffTaskData,
   handoffTaskRequest,
@@ -118,12 +116,7 @@ import type { z } from 'zod'
 import { NOT_ENTRY } from '../chat/entry.ts'
 import type { EntryService } from '../chat/types.ts'
 import { flowBasisOf } from '../flows/basis.ts'
-import {
-  answeredSinceClaim,
-  approvalsOf,
-  unreadNotes,
-  waitingApproval,
-} from '../ledger/approvals.ts'
+import { approvalsOf, unreadNotes, waitingApproval } from '../ledger/approvals.ts'
 import { talkRoom, talkTask } from '../ledger/brief-room.ts'
 import type { Settlement } from '../ledger/observation-checks.ts'
 import { knownSecretRedactor, scrubPayload } from '../ledger/scrub.ts'
@@ -145,6 +138,7 @@ import {
   verdictBy,
 } from './approval.ts'
 import { awaitPickupOf } from './await-pickup.ts'
+import { mustClaimAgain } from './claim-again.ts'
 import { isClaimDue, writeClaimExpiry } from './expiry.ts'
 import { goalRoom } from './goal-room.ts'
 import type { DeliveryHooks, HookAct, RoleCaller, SettleFn, SettleOutcome } from './hooks.ts'
@@ -609,17 +603,6 @@ function evidenceDetail(
   }
 }
 
-/** 使用者有没有在这次领取之后回答过。 */
-const answeredSince = (events: readonly LedgerEvent[], claimId: string): boolean => {
-  const got = events.findLastIndex(
-    (e) =>
-      ((e.type === 'task.claimed' || e.type === 'task.reclaimed') &&
-        e.payload.claim_id === claimId) ||
-      (e.type === 'task.handed_off' && e.payload.to_claim?.claim_id === claimId),
-  )
-  return events.slice(got + 1).some((e) => e.type === 'task.replied')
-}
-
 /** 提问、报卡住、报失败的内容摘要（add-bot-connect D14）：含状态，不含领取编号和重发号本身。 */
 export const reportDigest = (report: Record<string, unknown>): string => {
   const { claim_id: _claim, idempotency_key: _key, ...content } = report
@@ -658,6 +641,8 @@ export function claimInactive(claimId: string, reason: ClaimEndReason | null): R
 
 /** 来源要求每次上报都带重发号、又没带。 */
 const NEED_RESEND_KEY = '这张任务的每次上报都要带 idempotency_key，重发时用同一个'
+/** 别的任务不看用的是哪个模型，写了就不收，免得它以为核过。 */
+const NO_MODEL = '这张任务不用写 model，请删掉它重新交'
 /** 使用者回答之后还用原来的领取编号，而这种来源要重新领。 */
 const CLAIM_AGAIN =
   '使用者已经回答，原来的领取编号不能再用。不带编号再领一次，拿到新的领取编号再接着做'
@@ -1073,10 +1058,14 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     fail('usage', 'invalid_arguments', message, [{ field, code: 'custom', message }])
 
   /** 使用者还没答、答了它还没重新领：这时除了报失败都不收；不在这两种情形为 null。 */
-  const approvalPause = (task: TaskView, events: readonly LedgerEvent[]): Result<never> | null =>
+  const approvalPause = (
+    task: TaskView,
+    events: readonly LedgerEvent[],
+    claimId: string,
+  ): Result<never> | null =>
     task.status === 'blocked' && task.blocked?.reason === 'approval'
       ? fail('failure', 'awaiting_approval', '还在等使用者点头：现在只能报失败')
-      : answeredSinceClaim(events)
+      : mustClaimAgain(task, events, claimId, false) === 'approval'
         ? fail(
             'failure',
             'awaiting_approval',
@@ -1119,7 +1108,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     const actor = callerActor(caller)
     const key = reportKey(idempotency_key)
     const digest = reportDigest(report)
-    const answered = approvalPause(task, events)
+    const answered = approvalPause(task, events, claim.claim_id)
     if (answered !== null && task.status !== 'blocked') return answered
     const receipt = (id: string, duplicate: boolean): Result<DeliveryReportData> => {
       const a = approvalsOf(ledger.taskEvents(task.id)).find((x) => x.approval_id === id)
@@ -2186,15 +2175,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           `领取 ${claim.claim_id} 不是用这份凭据领的；练习任务要用领取时的那份凭据交`,
         )
       }
-      // 只有工作流的任务收 `model`；别的照旧，带了就是不认识的键。
       const ofFlow = flowBasisOf(task) !== null
-      const request: z.ZodType<DeliveryReportRequest & Pick<FlowReportRequest, 'model'>> = ofFlow
-        ? flowReportRequest
-        : deliveryReportRequest
       // 结束了的领取（签收完成与审查交了就结束除外）在查找提交之前拒绝；换手、到期、被接手后还来写的记次数（D11）。
       // 因报失败结束的，只放行报失败时那个重发号、同样的内容，返回原结果（add-bot-connect D14）。
       if (claim.state === 'ended' && claim.end_reason === 'failed') {
-        const again = request.safeParse(body)
+        const again = deliveryReportRequest.safeParse(body)
         if (again.success && again.data.status === 'failed') {
           const prior = priorReport(claim.claim_id, again.data)
           if (prior?.same) return ok({ seq: prior.seq, duplicate: true })
@@ -2222,12 +2207,17 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         rejections.record(claim.claim_id, 'expired', at)
         return claimInactive(claim.claim_id, 'expired')
       }
-      const parsed = request.safeParse(body)
+      const parsed = deliveryReportRequest.safeParse(body)
       if (!parsed.success) {
         const status = (body as Record<string, unknown>).status
-        return invalidArguments('交付上报', parsed.error.issues, body, deliveryReportKeys(status))
+        const allowed = deliveryReportKeys(status).filter((key) => ofFlow || key !== 'model')
+        return invalidArguments('交付上报', parsed.error.issues, body, allowed)
       }
       const report = parsed.data
+      if (!ofFlow && report.model !== undefined)
+        return fail('usage', 'invalid_arguments', NO_MODEL, [
+          { field: 'model', code: 'invalid_field', message: NO_MODEL },
+        ])
       if (report.status !== 'failed') {
         const closed = closeMissed(id)
         if (!closed.ok) return closed
@@ -2237,7 +2227,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // 等点头、答完还没重新领时，只收报失败；原样重发的那次申请在里面先认（add-conversation D11）。
       if (report.status === 'approval')
         return askApproval(caller, task, claim, report, events, at, late)
-      const paused = approvalPause(task, events)
+      const paused = approvalPause(task, events, claimId)
       if (paused !== null && report.status !== 'failed') return paused
 
       if (isUnsupportedDeliveryStatus(report.status)) {
@@ -2255,10 +2245,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       // 新的上报（不是重发）要用还有效的领取；等它来取时旧号能不能接着用，按任务的来源定。
       const active = () => claim.state === 'active'
-      // 不只看"等它来取"的记录：使用者在这次领取之后回答过，旧号就不能用（worker-report）。
       const stale = () =>
-        !rules.old_claim_continues &&
-        (ledger.taskRound(id) !== null || answeredSince(ledger.taskEvents(id), claimId))
+        mustClaimAgain(task, ledger.taskEvents(id), claimId, ledger.taskRound(id) !== null) ===
+        'old'
       const inactive = () =>
         active()
           ? fail('failure', 'claim_inactive', CLAIM_AGAIN)

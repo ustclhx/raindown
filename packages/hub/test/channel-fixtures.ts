@@ -202,6 +202,7 @@ export async function inboxRig(
   const { warns, logger } = quietLogger()
   const scheduler = createScheduler({ ledger, clock, logger })
   const inbox = await startInbox({
+    flows: null,
     ledger,
     home,
     clock,

@@ -3,21 +3,18 @@ import {
   deliverableVersion,
   deliveryReportRequest,
   FLOW_DOC_PAGE_MAX_BYTES,
-  flowClaimData,
   flowDocPage,
-  flowReportRequest,
-  flowShowQuery,
-  flowTaskShowData,
   pinnedSpec,
-  roleClaimData,
   roleEventViews,
   roleReportInput,
+  roleShowTaskQuery,
+  roleTaskShowData,
   showTaskQuery,
   taskBriefSchema,
   withDeliverableDefaults,
 } from '../src/index.ts'
 
-/** 打开之后的收发格式（add-flows 1.4、D14）：现在的格式都不认识新加的几项，打开后的认识。 */
+/** 工作流用到的收发格式（add-flows 1.4、D14）：上报的 `model`、按页读结果单、说明和约定里的长文。 */
 
 const claim_id = `c-${'0'.repeat(16)}`
 const doc = `s-${'0'.repeat(16)}`
@@ -44,44 +41,43 @@ const errors = (schema: { safeParse(x: unknown): unknown }, value: unknown) => {
 }
 
 describe('上报', () => {
-  test('只有交结果能带模型；现在的格式不收', () => {
+  test('只有交结果能带模型', () => {
     expect(errors(deliveryReportRequest, ready)).toEqual([])
-    expect(errors(deliveryReportRequest, { ...ready, model: 'model-a' })).not.toEqual([])
-    expect(flowReportRequest.parse({ ...ready, model: 'model-a' })).toMatchObject({
+    expect(deliveryReportRequest.parse({ ...ready, model: 'model-a' })).toMatchObject({
       status: 'ready',
       model: 'model-a',
     })
-    expect(errors(flowReportRequest, failed)).toEqual([])
-    expect(errors(flowReportRequest, { ...failed, model: 'model-a' })).toEqual(['model'])
+    expect(errors(deliveryReportRequest, failed)).toEqual([])
+    expect(errors(deliveryReportRequest, { ...failed, model: 'model-a' })).toEqual(['model'])
     for (const model of ['', ' ', '字'.repeat(61), 1])
-      expect(errors(flowReportRequest, { ...ready, model })).toEqual(['model'])
+      expect(errors(deliveryReportRequest, { ...ready, model })).toEqual(['model'])
   })
 
-  test('不带模型的，两种格式读出来一样', () => {
+  test('不带模型的，读出来没有多出这一项；工具里能写', () => {
     for (const body of [ready, failed])
-      expect(flowReportRequest.parse(body)).toEqual(deliveryReportRequest.parse(body) as never)
-    expect(Object.keys(roleReportInput.shape)).not.toContain('model')
+      expect(deliveryReportRequest.parse(body)).not.toHaveProperty('model')
+    expect(Object.keys(roleReportInput.shape)).toContain('model')
   })
 })
 
 describe('读长文', () => {
   test('要一起带领取编号，不能和别的读法混着用', () => {
-    expect(errors(flowShowQuery, { claim_id, doc })).toEqual([])
-    expect(errors(flowShowQuery, { claim_id, doc, part: '2' })).toEqual([])
-    expect(errors(flowShowQuery, { doc })).toEqual(['claim_id'])
-    expect(errors(flowShowQuery, { claim_id })).toEqual(['claim_id'])
-    expect(errors(flowShowQuery, { claim_id, doc, section: 'history' })).toContain('section')
-    expect(errors(flowShowQuery, { claim_id, doc, until_seq: '9' })).toContain('until_seq')
-    expect(errors(flowShowQuery, { claim_id, doc: 'x' })).toContain('doc')
-    expect(errors(flowShowQuery, {})).toEqual([])
-    // 现在的一份不认识这两项。
+    expect(errors(roleShowTaskQuery, { claim_id, doc })).toEqual([])
+    expect(errors(roleShowTaskQuery, { claim_id, doc, part: '2' })).toEqual([])
+    expect(errors(roleShowTaskQuery, { doc })).toEqual(['claim_id'])
+    expect(errors(roleShowTaskQuery, { claim_id })).toEqual(['claim_id'])
+    expect(errors(roleShowTaskQuery, { claim_id, doc, section: 'history' })).toContain('section')
+    expect(errors(roleShowTaskQuery, { claim_id, doc, until_seq: '9' })).toContain('until_seq')
+    expect(errors(roleShowTaskQuery, { claim_id, doc: 'x' })).toContain('doc')
+    expect(errors(roleShowTaskQuery, {})).toEqual([])
+    // 使用者读详情的一份不认识这两项：全文在任务页和运行页看。
     expect(errors(showTaskQuery, { claim_id, doc })).not.toEqual([])
   })
 
   test('一页的样子；最后一页没有下一页', () => {
     expect(errors(flowDocPage, { doc, part: 1, text: '正文', next: 2 })).toEqual([])
     expect(errors(flowDocPage, { doc, part: 2, text: '正文', next: null })).toEqual([])
-    expect(errors(flowTaskShowData, { doc, part: 2, text: '正文', next: null })).toEqual([])
+    expect(errors(roleTaskShowData, { doc, part: 2, text: '正文', next: null })).toEqual([])
     expect(errors(flowDocPage, { doc, part: 2, text: '正文' })).toEqual(['next'])
   })
 
@@ -93,18 +89,17 @@ describe('读长文', () => {
   })
 })
 
-test('领取和说明里有长文字段的：打开后的格式收，现在的不收', () => {
-  const brief = {
-    id: 't-1',
-    deliverable: { fields: [{ name: 'plan', label: '方案', type: 'doc', required: true }] },
-  }
-  const at = (schema: { safeParse(x: unknown): unknown }) =>
-    errors(schema, brief).filter((p) => p.startsWith('deliverable.fields.'))
-  expect(at(taskBriefSchema)).toEqual(['deliverable.fields.0.type'])
+test('领取和说明里的约定可以有长文字段，不认识的类型不收', () => {
+  const at = (schema: { safeParse(x: unknown): unknown }, type: string) =>
+    errors(schema, {
+      id: 't-1',
+      deliverable: { fields: [{ name: 'plan', label: '方案', type, required: true }] },
+    }).filter((p) => p.startsWith('deliverable.fields.'))
   // 只看字段类型这一处；整份说明的样例由账本那一块带着真数据测。
-  const opened = flowTaskShowData.options[0]
-  expect(at(opened)).toEqual([])
-  expect(flowClaimData.options).toHaveLength(roleClaimData.options.length)
+  for (const schema of [taskBriefSchema, roleTaskShowData.options[0]]) {
+    expect(at(schema, 'doc')).toEqual([])
+    expect(at(schema, 'script')).toEqual(['deliverable.fields.0.type'])
+  }
 })
 
 test('角色读历史：长文只有多少字，全文不进去；建单那条的约定里有长文也转得出', () => {

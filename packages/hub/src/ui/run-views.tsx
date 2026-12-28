@@ -658,7 +658,7 @@ const Asks: FC<{ run: RunView }> = ({ run }) =>
                 </ButtonLink>
               }
             >
-              可以再等等，也可以换人。
+              它再交也不收了，要换人来做；少这一份也够往下做的，可以不要它。
             </Alert>
           </div>
         )
