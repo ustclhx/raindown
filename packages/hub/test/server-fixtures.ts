@@ -39,6 +39,9 @@ export class MemoryLedger implements LedgerReader {
   roleTaskLookup() {
     return null
   }
+  reportTraces() {
+    return null
+  }
   subscribe(listener: (event: LedgerEvent) => void) {
     this.listeners.add(listener)
     return () => {

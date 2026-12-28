@@ -1,4 +1,4 @@
-import type { LedgerEvent, RoleTaskLookup } from '@raindown/core'
+import type { InboxItemView, LedgerEvent, RoleTaskLookup } from '@raindown/core'
 
 /**
  * 账本对中枢其余部分（HTTP 层、SSE、备份、反应器）暴露的接口。
@@ -19,6 +19,16 @@ export interface LedgerReader {
   subscribe(listener: (event: LedgerEvent) => void): () => void
   /** 一张任务的判定字段：事件流据此去掉没有绑定角色的会话看不到的。 */
   roleTaskLookup(id: string): RoleTaskLookup | null
+  /**
+   * 写某一天的日报时，账本里和只给经手人看的任务有关的（没有绑定角色的会话看不看得到这一份，靠它判断）：`tasks` 是
+   * 那天（`from` 起、`to` 止）这样的任务有没有动静，或者写的时候有没有停在等人上的；`items` 是写的时候还开着的提醒。
+   * 没有这份日报为 null。
+   */
+  reportTraces(
+    date: string,
+    from: string,
+    to: string,
+  ): { tasks: boolean; items: InboxItemView[] } | null
 }
 
 export interface LedgerMaintenance {

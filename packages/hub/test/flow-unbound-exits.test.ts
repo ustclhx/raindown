@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { type FlowDecision, roleActor } from '@raindown/core'
 import type { EventInput } from '../src/index.ts'
+import { unboundEvent } from '../src/ledger/unbound.ts'
 import { deliveryEnv, type Env, WS } from './delivery-fixtures.ts'
 import {
   claimStep,
@@ -163,6 +164,13 @@ test('收件箱和日报', async () => {
   expect(e.store.listInboxItems({ task_id: ASKING as string }).length).toBeGreaterThan(0)
   expect(leaks(JSON.stringify(mine.body))).toContain(ASKING as string)
   expect([theirs.status, leaks(JSON.stringify(theirs.body))]).toEqual([200, []])
-  const report = (theirs.body.data.items as { id: string }[]).filter((i) => i.id.startsWith('rpt.'))
-  expect(report.length).toBe(1)
+  // 日报里有它们的，整份不给，也不提示少了一份；事件里同样没有。
+  const reports = (r: typeof mine) =>
+    (r.body.data.items as { id: string }[]).filter((i) => i.id.startsWith('rpt.')).length
+  expect([reports(mine), reports(theirs)]).toEqual([1, 0])
+  const events = e.store
+    .eventsAfter(0, {}, -1)
+    .filter((x) => x.type === 'report.daily' || JSON.stringify(x.payload).includes('"rpt.'))
+  expect(events.length).toBeGreaterThan(1)
+  expect(events.map((x) => unboundEvent(e.store, x))).toEqual(events.map(() => null))
 })

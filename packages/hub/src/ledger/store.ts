@@ -1002,6 +1002,22 @@ const HOLDER_KINDS = taskBasis.options
   .filter((k) => basisRules(k).audience === 'holder')
 /** 不是只给经手人看的；`canUnboundSeeTask` 的 SQL。 */
 const NOT_HOLDER_ONLY = `t.basis_kind IS NULL OR t.basis_kind NOT IN (${HOLDER_KINDS.map((k) => `'${k}'`).join(', ')})`
+/** 停下来等人的几种事件，和之后又接着走、或者结束了的。 */
+const STOPPING: readonly EventType[] = ['task.blocked', 'task.claim_expired', 'task.submitted']
+const MOVING: readonly EventType[] = [
+  'task.unblocked',
+  'task.requeued',
+  'task.returned',
+  'task.claimed',
+  'task.reclaimed',
+  'task.handed_off',
+  'task.submitted',
+  'task.accepted',
+  'task.auto_accepted',
+  'task.auto_closed',
+  'task.failed',
+  'task.cancelled',
+]
 /**
  * `canSeeTask` 里"只给现在经手的角色看"那一条的 SQL（add-task-sharing-rules D4）：列表与经验都用它，
  * 参数由 `holderParams` 给。没有来源的任务在第一个条件就结束。
@@ -3467,6 +3483,35 @@ function createStore(
           by,
         )?.n ?? 0
       )
+    },
+    reportTraces(date, from, to) {
+      const seq = get<{ seq: number }>('SELECT seq FROM daily_reports WHERE date = ?', date)?.seq
+      if (seq === undefined) return null
+      const types = (list: readonly EventType[]) => list.map((t) => `'${t}'`).join(', ')
+      const tasks = get(
+        `SELECT 1 FROM tasks t WHERE NOT (${NOT_HOLDER_ONLY}) AND t.created_seq < ? AND (
+           EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.seq < ? AND e.ts >= ? AND e.ts < ?)
+           OR EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.seq < ?
+             AND e.type IN (${types(STOPPING)}) AND NOT EXISTS (
+               SELECT 1 FROM events x WHERE x.task_id = t.id AND x.seq > e.seq AND x.seq < ?
+                 AND x.type IN (${types(MOVING)})))
+         ) LIMIT 1`,
+        seq,
+        seq,
+        from,
+        to,
+        seq,
+        seq,
+      )
+      return {
+        tasks: !!tasks,
+        items: all<InboxRow>(
+          `SELECT * FROM inbox_items WHERE created_seq < ? AND (closed_seq IS NULL OR closed_seq >= ?)
+             AND source != 'digest'`,
+          seq,
+          seq,
+        ).map(rowToInbox),
+      }
     },
     dailyTaskCounts(from, to) {
       // 只取事件类型和任务号，避免遍历全部历史合同。每种结果按任务去重。
