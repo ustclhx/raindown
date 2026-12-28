@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, test } from 'bun:test'
 import { type CallBase, callBase, calls, dropCalls } from './flow-calls.ts'
 import { dropBase, type WalkBase, walk, walkBase } from './flow-walk.ts'
 
-/** 云端六个文件，合计二百四十次；本机每个文件跑一小份。 */
-const PER_FILE = process.env.CI ? 40 : 6
+/** 云端八个文件，合计二百四十次；本机每个文件跑一小份。 */
+const PER_FILE = process.env.CI ? 30 : 4
 
 export function randomWalks(file: number): void {
   describe(`随机的完整运行第 ${file} 份`, () => {
@@ -18,8 +18,8 @@ export function randomWalks(file: number): void {
   })
 }
 
-/** 每次好几个运行一起跑，慢一些：云端四个文件，合计一百二十次。 */
-const CALLS_PER_FILE = process.env.CI ? 30 : 8
+/** 每次好几个运行一起跑，慢一些：云端六个文件，合计一百二十次。 */
+const CALLS_PER_FILE = process.env.CI ? 20 : 5
 export function randomCalls(file: number): void {
   describe(`随机的叫人第 ${file} 份`, () => {
     let base: CallBase
