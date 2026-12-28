@@ -7,6 +7,7 @@ import { DO, readFlowForm } from '../src/ui/flow-form.ts'
 import { flowTask } from './basis-fixtures.ts'
 import { WS } from './delivery-fixtures.ts'
 import { createFlowFake, FLOW_FAKE } from './flow-fake.ts'
+import { dom } from './flow-form-dom.ts'
 import { flowDeps, flowProjects, plainFlow } from './flow-pages.ts'
 import { outcomeEnv } from './outcomes-fixtures.ts'
 import { type UiEnv, uiEnv } from './ui-fixtures.ts'
@@ -461,6 +462,21 @@ test('没接上工作流的中枢：地址不存在，看板、项目页、任�
   for (const url of ['/ui/board', APP, `/ui/tasks/${id}`])
     expect([url, /\/flows|\/ui\/runs\//.test((await u.get(url)).html)]).toEqual([url, false])
   expect((await u.get('/ui/roles/bot')).html).not.toContain('name="model"')
+})
+
+test('还没有工作流的项目：项目页只多出“工作流”那一节，别处和没接上时一字不差', async () => {
+  const pageOf = async (open: boolean) => {
+    const { u } = await setup({ open, projects: true })
+    const { document } = dom((await u.get('/ui/projects/demo-empty')).html)
+    const section = document.querySelector('[data-section="flows"]')
+    section?.remove()
+    return { had: section !== null, html: document.documentElement.outerHTML }
+  }
+  const [off, on] = [await pageOf(false), await pageOf(true)]
+  expect([off.had, on.had]).toEqual([false, true])
+  // 表单的一次性编号每次打开都不同。
+  const same = (html: string) => html.replace(/(name="_key" value=")[^"]*/g, '$1')
+  expect(same(on.html)).toBe(same(off.html))
 })
 
 test('没登录、别的网站来的：看不到，也改不了', async () => {
