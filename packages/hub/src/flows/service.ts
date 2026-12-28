@@ -441,7 +441,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   const hooks: DeliveryHooks = {
     beforeTasks: () => null,
 
-    refuse(task, role, act) {
+    refuse(task, role, act, arrived = now()) {
       const at = flowBasisOf(task)
       if (at === null) return null
       const { claim } = task
@@ -449,7 +449,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       // 手上没有领取的来报，照没有工作流时处理：重发给回执，被换掉的说领取已经失效。
       if (act === 'report' && !mine) return null
       // 自己的已经到期、清扫还没写下：由领取和上报那边当场写到期，说领取已经失效。
-      if (mine && isClaimDue(claim, now())) return null
+      if (mine && isClaimDue(claim, arrived)) return null
       const facts = factsOf(at.run_id, peopleWith(role))
       if (facts === null) return null
       const { step, seat } = at

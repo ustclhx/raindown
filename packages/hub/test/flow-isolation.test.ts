@@ -348,6 +348,42 @@ test('到期没清扫时来交：说已经失效，不因为他现在不合适�
   expect(h.seatOf(run, 'draft', 1).state).toBe('expired')
 })
 
+test('到期前就到了、写下时才过点：照收，合不合适也照样核', async () => {
+  let after = () => {}
+  const h = await fresh({
+    hooks: (real) => ({
+      ...real,
+      async prepareSettle(task) {
+        after()
+        return real.prepareSettle(task)
+      },
+    }),
+  })
+  const run = await h.start(APP, threeDrafts())
+  for (const [n, who] of [
+    [1, 'aa'],
+    [2, 'bb'],
+  ] as const) {
+    h.edit(who, { claim_minutes: 30 })
+    after = () => {}
+    const it = await h.claim(run, 'draft', n)
+    h.clock.time += 30 * 60_000 - 1
+    after = () => {
+      h.clock.time += 2
+    }
+    // 第二个手上还拿着，登记的模型改成了和第一个一样。
+    if (n === 2) h.edit(who, { model: 'model-a' })
+    const failed = { status: 'failed', summary: '不成', reason: '额度用完' }
+    const r = await h.report(
+      who,
+      it.task,
+      n === 1 ? h.readyBody(run, 'draft', who) : failed,
+      it.claim,
+    )
+    expect(r.body.ok ? 'ok' : r.body.error.code).toBe(n === 1 ? 'ok' : 'flow_person_unfit')
+  }
+})
+
 test('说明排好以后才到期：返回之前再核一次，读和领都不给出', async () => {
   let after = () => {}
   const h = await fresh({

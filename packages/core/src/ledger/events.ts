@@ -38,7 +38,7 @@ import {
 } from './approval-notes.ts'
 import { actedBasis, flowInputs, flowMissing, flowRound, taskBasis } from './basis.ts'
 import { CHAT_EVENT_PAYLOADS, CHAT_EVENT_SCOPES, isChatEventType } from './chat-events.ts'
-import { actor, taskId, timestamp } from './common.ts'
+import { actor, arrivedAt, taskId, timestamp } from './common.ts'
 import {
   checkResult,
   claimId,
@@ -181,6 +181,7 @@ export const eventPayloads = {
     due_at: timestamp
       .nullable()
       .meta({ description: '截止时间：从接手时按角色当时的时长重算；试单为空' }),
+    arrived_at: arrivedAt,
   }),
   'task.submitted': z.strictObject({
     submission_id: submissionId,
@@ -200,6 +201,7 @@ export const eventPayloads = {
       description: '交的时候带回的补话编号：到这一条为止都算看过，只认它；补过话才有，进内容摘要',
     }),
     model: submissionModel.optional(),
+    arrived_at: arrivedAt,
     ...PROVENANCE_EXTENSION,
   }),
   'task.checked': z.strictObject({
@@ -305,6 +307,7 @@ export const eventPayloads = {
   }),
   'task.failed': z.strictObject({
     message: z.string().min(1).meta({ description: '放弃时的说明' }),
+    arrived_at: arrivedAt,
     report: reportKeyField,
     ...PROVENANCE_EXTENSION,
   }),
@@ -315,6 +318,7 @@ export const eventPayloads = {
       description: '只在旧事件里有，一律为 false；现在不再写',
     }),
     ...blockedReportShape,
+    arrived_at: arrivedAt,
     approval: approvalRequest.optional().meta({
       description: 'reason 为 approval 时必有：这一次要做的是哪一件',
     }),

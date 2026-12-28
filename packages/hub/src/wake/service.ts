@@ -98,8 +98,8 @@ export interface WakeService {
   /** 中枢启动、扫过到期和没来取之后：给每个有事在等的角色看一遍。 */
   review(): void
   /**
-   * 角色文件改了、密钥补上了，或定时清扫之前：重新看每个角色的名额有没有从满变成有空（调高上限也算），和有话在等的
-   * 是不是能通知了（add-conversation D14）；再看工作流叫了 5 分钟还没来领的，叫下一个。
+   * 角色文件改了、密钥补上了，或定时清扫之前：重新看每个角色的名额有没有从满变成有空（调高上限也算），工作流叫了
+   * 5 分钟还没来领的叫下一个，停着的补发能不能接着发，和有话在等的是不是能通知了（add-conversation D14）。
    */
   refreshSlots(): void
   /**
@@ -184,29 +184,38 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     return principal?.wake ?? null
   }
 
-  /**
-   * 不算"一轮"的回答、转手（试单里的提问被回答等，事件上没有 `await_pickup`）：只跟着那条事件叫一次，
-   * 领取仍有效、持有人仍是该角色、看得见才发。
-   */
-  const stillHeld = (role: string, principal: Principal, t: WakeTrigger): boolean => {
+  /** 不算"一轮"的回答、转手（试单里的提问被回答等，事件上没有 `await_pickup`）：领取仍有效、持有人仍是该角色。 */
+  const heldSince = (role: string, t: WakeTrigger): boolean => {
     if (t.kind !== 'held' || ledger.taskRound(t.task_id) !== null) return false
     const event = ledger.eventsAfter(t.seq - 1, {}, 1)[0]
     if (event === undefined || 'await_pickup' in event.payload) return false
     const claim = ledger.activeClaim(t.task_id)
-    if (!claim || claim.claim_id !== t.claim_id || claim.claimant !== roleActor(role)) return false
+    return claim?.claim_id === t.claim_id && claim.claimant === roleActor(role)
+  }
+  /** 上面这种只跟着那条事件叫一次，还要看得见才发。 */
+  const stillHeld = (role: string, principal: Principal, t: WakeTrigger): boolean => {
+    if (!heldSince(role, t)) return false
     const task = ledger.getTask(t.task_id)
     return task !== null && canSeeTask(principal, visibilityOfTask(task))
   }
 
-  const due = (role: string, offered: readonly WakeTrigger[]): WakeTrigger[] => {
-    const principal = lastRead.get(role)
+  const due = (
+    role: string,
+    offered: readonly WakeTrigger[],
+    retrying: readonly WakeTrigger[],
+    principal = lastRead.get(role),
+  ): WakeTrigger[] => {
     if (!principal) return []
+    // 名额空出不满 60 秒，任务的补发都先等着：做完的会话通常会接着领。它们不占着位，新任务照常叫。
+    if (retrying.length > 0) refreshRole(role)
+    const early = new Set(reviews.has(role) ? retrying.map((t) => t.seq) : [])
     const { used, max } = queue.slots(role)
     let free = max === null ? 0 : max - used
     const rounds = queue.waiting(role).flatMap((item): WakeTrigger[] => {
       const task = ledger.getTask(item.task_id)
       const round = ledger.taskRound(item.task_id)
       if (task === null || round === null || state.called(round.seq)) return []
+      if (early.has(round.seq)) return []
       // 已经提醒过使用者的，由他决定，不再叫。工作流的看轮次：放开以后重新轮到的还要叫。
       const told = ledger.pickupOverdueRounds(task.id).length > 0
       if (told && !byTurns(task)) return []
@@ -224,7 +233,8 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     const chats = chatRounds(role, principal).flatMap(({ ready_at, trigger }) =>
       ready_at <= now() ? [trigger] : [],
     )
-    return [...chats, ...rounds, ...offered.filter((t) => stillHeld(role, principal, t))]
+    const held = offered.filter((t) => !early.has(t.seq) && stillHeld(role, principal, t))
+    return [...chats, ...rounds, ...held]
   }
 
   // ---------- 对话 ----------
@@ -277,6 +287,19 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
   /** 还在等的那一次等待（`wait_seq`）；已经取走、结束或换了一次的为 undefined。 */
   const waitingTurn = (role: string, seq: number) =>
     ledger.chats.turns({ role, state: 'waiting' }).find((t) => t.wait_seq === seq)
+
+  /** 引起这次通知的那一轮还在不在等它。不看此刻能不能发：补发到时发不了，还在等的就停着（D14）。 */
+  const stillWaiting = (role: string, t: WakeTrigger): boolean => {
+    if (t.kind === 'chat') return waitingTurn(role, t.seq) !== undefined
+    const round = ledger.taskRound(t.task_id)
+    if (round === null) return heldSince(role, t)
+    if (round.seq !== t.seq) return false
+    // 工作流的看轮次：不算轮到他了，这次通知就作罢，以后轮到再从头叫。
+    const task = ledger.getTask(t.task_id)
+    if (byTurns(task)) return turnOf(task, round) !== null
+    // 已经提醒过使用者的，由他决定，不再叫。
+    return ledger.pickupOverdueRounds(t.task_id).length === 0
+  }
 
   const notified: WakeService['notified'] = (role, seq) => {
     if (state.called(seq)) return sender.resultOf(role, seq) ?? 'tried'
@@ -394,10 +417,10 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
 
   const sender = createWakeSender({
     readWake,
-    due,
+    due: (role, offered, retrying) => due(role, offered, retrying),
     mark: (triggers) => state.mark(triggers.map((t) => t.seq)),
     unmark: (triggers) => state.unmark(triggers.map((t) => t.seq)),
-    waiting: (role, t) => waitingTurn(role, t.seq) !== undefined,
+    waiting: stillWaiting,
     setTimeout: setTimer,
     secret: (path) => o.secret(path),
     ...(o.home === undefined ? {} : { home: o.home }),
@@ -482,7 +505,14 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     },
     refreshSlots() {
       refreshSlots()
+      // 先看轮到谁：不算轮到了的，停着的补发也一起作罢。
       if (!stopped) turns?.review()
+      sender.resume((role, triggers) => {
+        const principal = roleNow(role)
+        if (!principal?.wake || !sender.canSend(principal.wake)) return false
+        const seqs = new Set(due(role, triggers, triggers, principal).map((t) => t.seq))
+        return triggers.some((t) => seqs.has(t.seq))
+      })
       reviewChats()
     },
     notified,

@@ -427,3 +427,41 @@ test('名额按这个人的全部运行一起扣', async () => {
   expect((await h.claimTask('aa', h.taskOf(one, 'second'))).status).toBe(200)
   expect(h.view(two).status).toBe('running')
 }, 20_000)
+
+test('没送到、停着等补发的，不算轮到他了就一起作罢；重新轮到是新的一次通知', async () => {
+  const ids: string[] = []
+  const { h } = await hub({
+    wake: {
+      async url({ body, onSent }) {
+        ids.push((JSON.parse(body) as { id: string }).id)
+        // 第一次没连上，之后都收到。
+        if (ids.length === 1) return 'unreachable'
+        onSent?.()
+        return 'ok'
+      },
+      command: () => {
+        throw new Error('这里只用地址')
+      },
+    },
+  })
+  h.edit('aa', { wake: { url: 'http://127.0.0.1:9/aa', body: '{"id":"{{id}}"}' } })
+  const run = await h.start(APP, limited(1))
+  await quiet(h)
+  expect(ids.length).toBe(1)
+  // 到了补发的时候他不合适：先停着，轮次收回以后作罢。
+  h.edit('aa', { model: undefined })
+  await h.clock.advance(30_000)
+  await quiet(h)
+  await h.runtime.sweep()
+  h.wake?.refreshSlots()
+  await quiet(h)
+  expect([h.view(run).pauses.length, ids.length]).toEqual([1, 1])
+  h.edit('aa', { model: 'model-a' })
+  await h.runtime.sweep()
+  h.wake?.refreshSlots()
+  await quiet(h)
+  await h.clock.advance(5 * 60_000 - 1000)
+  await quiet(h)
+  expect(ids.length).toBe(2)
+  expect(ids[1]).not.toBe(ids[0] as string)
+}, 20_000)

@@ -2,6 +2,7 @@ import type {
   AwaitPickup,
   ClaimEndReason,
   Database,
+  EventOf,
   FlowInput,
   FlowMissing,
   LedgerEvent,
@@ -68,12 +69,15 @@ export function createApplier(db: Database): Applier {
        WHERE task_id = ? AND state = 'active'`,
     ).run(e.ts, e.seq, reason, e.task_id ?? null)
   }
-  /** 等人期间暂停有效领取的计时（进入卡住或等验收，add-role-claims D10）；已暂停的不再改。 */
-  const pauseClaim = (e: LedgerEvent) => {
+  /**
+   * 等人期间暂停有效领取的计时（进入卡住或等验收，add-role-claims D10）；已暂停的不再改。从请求到达那一刻停，
+   * 不然过了截止才写下的，一恢复就到期。
+   */
+  const pauseClaim = (e: EventOf<'task.submitted' | 'task.blocked'>) => {
     stmt(
       `UPDATE task_claims SET paused_at = ?
        WHERE task_id = ? AND state = 'active' AND paused_at IS NULL`,
-    ).run(e.ts, e.task_id ?? null)
+    ).run(e.payload.arrived_at ?? e.ts, e.task_id ?? null)
   }
   /** 回到进行中：截止时间顺延这一次等人的时长（只用两条事件的时间戳），清掉暂停时刻。 */
   const resumeClaim = (e: LedgerEvent) => {
