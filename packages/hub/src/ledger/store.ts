@@ -632,6 +632,9 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    */
   flowFacts(run_id: string, pending?: FlowPending): LedgerRunFacts | null
 
+  /** 此刻在不在一次写入里面：里面读到的可能撤销，不能留着下次用。 */
+  writing(): boolean
+
   /** 投影表快照（性质测试与诊断用）。 */
   snapshot(): ProjectionSnapshot
 }
@@ -3025,6 +3028,7 @@ function createStore(
 
   return {
     seq: () => get<{ s: number }>('SELECT COALESCE(MAX(seq), 0) AS s FROM events')?.s ?? 0,
+    writing: () => writing,
     eventsAfter,
     latestEvent(beforeSeq, type) {
       const row = get<EventRow>(

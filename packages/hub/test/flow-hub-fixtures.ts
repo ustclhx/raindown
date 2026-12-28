@@ -251,6 +251,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
       ledger: store,
       dataHome: home,
       refuse: hooks.refuse,
+      flows: runtime,
       secret: () => null,
       now,
       setTimeout: (callback, ms) => clock.setTimeout(callback, ms),

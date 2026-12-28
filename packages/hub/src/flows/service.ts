@@ -52,7 +52,7 @@ import { flowBasisOf } from './basis.ts'
 import { askProblems, flowExtra, noteProblem, readFlowDoc, shownFact } from './doc.ts'
 import { createFlowFiles, FLOW_CHANGED, FLOW_GONE, type FlowFile, flowFilePath } from './files.ts'
 import type { FlowRunRow, FlowService, FlowView, RunView } from './types.ts'
-import { runReader } from './view.ts'
+import { rowsOf, runReader } from './view.ts'
 
 /**
  * 工作流的真服务（add-flows 第 4 块）。走到哪了、下一步是什么、谁能做、能不能点，全部问 core 的算法；这里只管取事实、
@@ -98,6 +98,22 @@ export interface FlowRuntime {
   sweep(): Promise<void>
   /** 这次运行此刻该有的收件箱条目；结束了是空的。 */
   inbox(run_id: string): FlowInboxItem[]
+  /** 正在跑的几次。 */
+  running(): string[]
+  /** 这次运行里在等人来的几份，叫谁由通知那边定；结束了是空的。 */
+  waiting(run_id: string): FlowWaiting
+}
+
+export interface FlowWaiting {
+  /** 同时在做的还空几个位置。 */
+  free: number
+  /** 按步骤的先后，同一步里按位置。 */
+  seats: {
+    task_id: string
+    who: string
+    /** 他此刻来：`slot` 要占一个空位；`go_on` 手上的接着做，不占；`no` 停着或者人不合适，来了也领不到。 */
+    may: 'slot' | 'go_on' | 'no'
+  }[]
 }
 
 /** 和 `flow.started` 核的一样。 */
@@ -124,13 +140,29 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     readPrincipalsForAutomation(home, workspaceRefsSync(home)).flatMap((r) =>
       r.ok ? [r.principal] : [],
     )
+  const readFacts = (run_id: string, pending?: FlowPending) => {
+    const facts = ledger.flowFacts(run_id, pending)
+    return facts === null ? null : { ...facts, facts: facts.facts.map(shownFact) }
+  }
+  /** 账本写到第几条时读的；同一刻的页面、收件箱、通知、排队共用一份。 */
+  let same = { seq: -1, runs: new Map<string, ReturnType<typeof readFacts>>() }
+  const sharedFacts = (run_id: string) => {
+    if (ledger.writing()) return readFacts(run_id)
+    const seq = ledger.seq()
+    if (same.seq !== seq) same = { seq, runs: new Map() }
+    const known = same.runs.get(run_id)
+    if (known !== undefined) return known
+    const facts = readFacts(run_id)
+    same.runs.set(run_id, facts)
+    return facts
+  }
   const factsOf = (
     run_id: string,
     roles: readonly Principal[] = rolesNow(),
     pending?: FlowPending,
   ): RunFacts | null => {
-    const facts = ledger.flowFacts(run_id, pending)
-    return facts === null ? null : { ...facts, facts: facts.facts.map(shownFact), roles }
+    const facts = pending === undefined ? sharedFacts(run_id) : readFacts(run_id, pending)
+    return facts === null ? null : { ...facts, roles }
   }
   const startedOf = (row: FlowRunRow) =>
     ledger.eventsAfter(row.started_seq - 1, {}, 1)[0] as EventOf<'flow.started'>
@@ -377,9 +409,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
               : act === 'report'
                 ? // 模型在结算那里连同自报的一起核：提问、报失败不要求登记过。
                   'ask'
-                : mine && claim.credential !== null
-                  ? 'continue'
-                  : 'start',
+                : actOf(claim, role.id),
         }),
       )
     },
@@ -430,10 +460,10 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   // ---------- 清扫 ----------
 
   async function sweep(): Promise<void> {
-    const waiting = (run_id: string) => !nothing(nextMoves(factsOf(run_id) as RunFacts, now()))
+    const stuck = (run_id: string) => !nothing(nextMoves(factsOf(run_id) as RunFacts, now()))
     for (const { run_id } of ledger.flowRuns({ state: 'running' })) {
       try {
-        if (!waiting(run_id)) continue
+        if (!stuck(run_id)) continue
         const made = await materials()
         const r = ledger.withTaskSnapshot<null>(run_id, (snap, tx) => {
           const roles = rolesNow()
@@ -489,6 +519,42 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
         return item(`${seq}.${step}`, seq, '轮到你看', '稿子好了，看过说可以，或者退回让它再改。')
       }),
     ]
+  }
+
+  // ---------- 该叫谁 ----------
+
+  /** 领取上有凭据的是手上接着做，没有的是新领或者别处转来的。 */
+  const actOf = (claim: ClaimView | null, who: string) =>
+    claim !== null && claim.credential !== null && parseRoleActor(claim.claimant) === who
+      ? ('continue' as const)
+      : ('start' as const)
+
+  function waiting(run_id: string): FlowWaiting {
+    const facts = factsOf(run_id)
+    const at = now()
+    const state = facts === null ? null : readRun(facts, at)
+    if (facts === null || state === null || state.ended !== null) return { free: 0, seats: [] }
+    const { definition, roles } = facts
+    const working = state.steps.flatMap((s) => s.seats).filter((x) => x.state === 'working').length
+    const seats = rowsOf(definition.steps)
+      .flat()
+      .flatMap(({ id }) =>
+        (state.steps.find((s) => s.id === id)?.seats ?? []).flatMap(
+          ({ seat, who, task_id }): FlowWaiting['seats'] => {
+            if (task_id === null || ledger.taskRound(task_id) === null) return []
+            const role = roles.find((r) => r.id === who)
+            const act = actOf(ledger.activeClaim(task_id), who)
+            const no =
+              role === undefined ||
+              // 满了的不在这里说，由空几个位置定。
+              ![undefined, 'flow_full'].includes(
+                seatUnfit(facts, at, { step: id, seat, role, act })?.code,
+              )
+            return [{ task_id, who, may: no ? 'no' : act === 'start' ? 'slot' : 'go_on' }]
+          },
+        ),
+      )
+    return { free: definition.limits.parallel - working, seats }
   }
 
   // ---------- 对外 ----------
@@ -568,5 +634,13 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     readDoc: (caller, ...rest) => readDoc(caller.principal, ...rest),
   }
 
-  return { service, hooks, readDoc, sweep, inbox }
+  return {
+    service,
+    hooks,
+    readDoc,
+    sweep,
+    inbox,
+    running: () => ledger.flowRuns({ state: 'running' }).map((r) => r.run_id),
+    waiting,
+  }
 }

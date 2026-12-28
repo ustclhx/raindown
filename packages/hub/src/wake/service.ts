@@ -7,6 +7,7 @@
  * - 每次发之前同步算该为哪几轮叫（add-bot-connect D16）：在等它的、使用者或自动化安排给它的、还没叫过、也没
  *   提醒过使用者的，按该给它的次序取到空名额那么多；叫过的记进 `state/wake-state.json`，重启后不再叫。
  * - 没有新事也会再看一遍：名额从满变成有空 60 秒后仍有空，以及中枢启动后。
+ * - 工作流的任务按轮次叫（add-flows D3，见 `flow-turns.ts`）：没轮到的不叫，也不算在等。
  * - 停止（D11）：先停订阅、不再放新的触发，再交给发送器丢弃待发、取消在途地址请求、整组结束在途命令；
  *   之后才由中枢关账本。
  *
@@ -14,7 +15,6 @@
  */
 import {
   canSeeTask,
-  isFlowEventType,
   type LedgerEvent,
   loadPrincipal,
   type Principal,
@@ -38,6 +38,7 @@ import { createDeliveryQueue, type DeliveryQueue } from '../delivery/queue.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import type { LedgerStore, RoundEvent } from '../ledger/store.ts'
 import { type HubClock, systemClock } from '../server/clock.ts'
+import { createFlowTurns, type FlowTurnSource } from './flow-turns.ts'
 import { createWakeSender, type WakeSender, type WakeSenderOptions } from './sender.ts'
 import { createWakeState, wakeStatePath } from './state.ts'
 
@@ -56,6 +57,7 @@ export type WakeLedger = Pick<
   | 'reviewOf'
   | 'pickupOverdueRounds'
   | 'eventsAfter'
+  | 'seq'
 >
 
 export interface WakeServiceOptions
@@ -68,6 +70,8 @@ export interface WakeServiceOptions
   dataHome: string
   /** 此刻被挡住、领不到的不通知，也不算已经通知过（add-task-sharing-rules D8）；和交付服务用同一份。 */
   refuse?: DeliveryHooks['refuse']
+  /** 工作流里在等人来的几份（add-flows D3）；没接上就没有工作流的任务。 */
+  flows?: FlowTurnSource
   /** 从密钥服务内存里取值（路径不带 `secret://`）；取不到返回 null。 */
   secret(path: string): string | null
   /** 读角色文件；缺省现读 `config/principals/<标识>.yaml`。测试注入以计数或制造失败。 */
@@ -83,10 +87,13 @@ export interface WakeService {
   start(): void
   /** 中枢启动、扫过到期和没来取之后：给每个有事在等的角色看一遍。 */
   review(): void
-  /** 角色文件改了，或定时清扫之前：重新看每个角色的名额有没有从满变成有空（调高上限也算）。 */
+  /**
+   * 角色文件改了，或定时清扫之前：重新看每个角色的名额有没有从满变成有空（调高上限也算），再看工作流叫了 5 分钟
+   * 还没来领的，叫下一个。
+   */
   refreshSlots(): void
   /**
-   * 这一轮等了多久（没来领、没来取用）：名额占满时停表，空出后接着走；没占满、只是在做别的不停。角色已删或
+   * 这一轮等了多久（没来领、没来取用）；工作流的从轮到它起算，还没轮到时返回 null：名额占满时停表，空出后接着走；没占满、只是在做别的不停。角色已删或
    * 读不出时不看名额。还有该先做完的通知时返回 null：正在发的、排定的补发，和还没叫过这一轮的首次空位复查。
    */
   waited: WaitedMs
@@ -137,6 +144,10 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     ...(o.refuse === undefined ? {} : { refuse: o.refuse }),
   })
 
+  /** 这一轮从什么时候起算在等：有活了那一刻；工作流的从轮到它那一刻，还没轮到是 null。 */
+  const turnOf = (task: TaskView | null, round: { seq: number; ts: string }): number | null =>
+    flowBasisOf(task) === null ? Date.parse(round.ts) : (state.turnAt(round.seq) ?? null)
+
   const loadRole = async (id: string): Promise<Principal | null> => {
     try {
       const r = await principals(id)
@@ -179,9 +190,11 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       const task = ledger.getTask(item.task_id)
       const round = ledger.taskRound(item.task_id)
       if (task === null || round === null || state.called(round.seq)) return []
-      // 已经提醒过使用者的，由他决定，不再叫。
-      if (ledger.pickupOverdueRounds(task.id).length > 0) return []
+      // 已经提醒过使用者的，由他决定，不再叫。工作流的看轮次：放开以后重新轮到的还要叫。
+      const told = ledger.pickupOverdueRounds(task.id).length > 0
+      if (told && flowBasisOf(task) === null) return []
       if (!arrangedFor(role, task, round)) return []
+      if (turnOf(task, round) === null) return []
       // 试单不占名额。
       if (item.kind !== 'trial' && free-- <= 0) return []
       return [triggerOf(task, round)]
@@ -203,33 +216,8 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     return max === null ? null : used >= max
   }
 
-  /** 被接入点挡着的每一轮，和最近一次看到它被挡着的时刻：挡着的时候不算它在等，放开以后从头数。 */
-  const heldBack = new Map<number, { role: string; task_id: string; at: number }>()
-  /**
-   * 此刻被接入点挡住（工作流停下、同时在做的满了）：不催它；通知过的也不算数，放开以后再叫一次，它来领被拒时就是这么
-   * 告诉它的。
-   */
-  const isHeldBack = (role: string, round: { task_id: string; seq: number }, at: number) => {
-    const { task_id, seq } = round
-    const principal = o.refuse === undefined ? null : roleNow(role)
-    const task = principal === null ? null : ledger.getTask(task_id)
-    if (principal === null || task === null) return false
-    if (o.refuse?.(task, principal, 'claim') == null) return false
-    heldBack.set(seq, { role, task_id, at })
-    if (state.called(seq)) state.unmark([seq])
-    return true
-  }
-  /** 没有事件也能放开的（例如角色的登记改对了）：定时看一遍，放开了就叫。 */
-  const reviewHeldBack = () => {
-    for (const [seq, { role, task_id }] of heldBack) {
-      if (ledger.taskRound(task_id)?.seq !== seq) heldBack.delete(seq)
-      else if (!isHeldBack(role, { task_id, seq }, now()) && !state.called(seq)) sender.review(role)
-    }
-  }
-
-  /** 这一轮在名额有空时等了多久，算到 `at`；`openedAt` 是这次空出的时间，没满过就从"有活了"算。 */
-  const waitedOpen = (role: string, round: { seq: number; ts: string }, at: number): number => {
-    const since = Date.parse(round.ts)
+  /** 这一轮在名额有空时等了多久，算到 `at`；`openedAt` 是这次空出的时间，没满过就从 `since` 算。 */
+  const waitedOpen = (role: string, since: number, at: number): number => {
     const from = Math.max(since, state.openedAt(role) ?? since)
     return Math.max(0, at - from)
   }
@@ -241,7 +229,8 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     for (const status of ['queued', 'running'] as const) {
       for (const task of ledger.listTasks({ status, mine: role, limit: -1 })) {
         const round = ledger.taskRound(task.id)
-        if (round !== null) more.set(round.seq, waitedOpen(role, round, at))
+        const since = round === null ? null : turnOf(task, round)
+        if (round !== null && since !== null) more.set(round.seq, waitedOpen(role, since, at))
       }
     }
     state.setFull(role, more)
@@ -279,7 +268,6 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       if (role !== null) roles.add(role)
     }
     for (const role of roles) refreshRole(role)
-    reviewHeldBack()
   }
 
   /** 名额刚空出、60 秒后的复查还没到，而这一轮还没叫过、到时可能会叫：先叫，再谈没来。 */
@@ -306,29 +294,21 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     ...(o.transport === undefined ? {} : { transport: o.transport }),
   })
 
-  /**
-   * 一次运行有了动静（add-flows D10）：交、失败、提问、到期、取消、换人会空出名额，停因清掉会放开等着的，所以给这次
-   * 运行里每个在等的再看一遍；此刻仍领不到的不叫。
-   */
-  const reviewRun = (event: LedgerEvent) => {
-    const run_id = isFlowEventType(event.type)
-      ? (event.payload as { run_id: string }).run_id
-      : flowBasisOf(event.task_id === undefined ? null : ledger.getTask(event.task_id))?.run_id
-    if (run_id === undefined) return
-    const roles = new Set<string>()
-    for (const status of ['queued', 'running'] as const)
-      for (const task of ledger.listTasks({ status, limit: -1 })) {
-        const round = flowBasisOf(task)?.run_id === run_id ? ledger.taskRound(task.id) : null
-        const role = task.claim === null ? taskAssignee(task) : parseRoleActor(task.claim.claimant)
-        if (round === null || role === null) continue
-        if (!isHeldBack(role, { task_id: task.id, seq: round.seq }, now())) roles.add(role)
-      }
-    for (const role of roles) sender.review(role)
-  }
+  const turns =
+    o.flows === undefined
+      ? null
+      : createFlowTurns({
+          ledger,
+          flows: o.flows,
+          state,
+          now,
+          full: (role) => isFull(role) === true,
+          call: (role) => sender.review(role),
+        })
 
   const onEvent = (event: LedgerEvent) => {
     if (stopped) return
-    reviewRun(event)
+    turns?.onEvent(event)
     if (event.task_id === undefined) return
     for (const claimant of new Set(ledger.taskClaims(event.task_id).map((c) => c.claimant))) {
       const role = parseRoleActor(claimant)
@@ -336,7 +316,8 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
     }
     if (!TRIGGER_TYPES.has(event.type)) return
     const task = ledger.getTask(event.task_id)
-    if (!task) return
+    // 工作流的已经按轮次叫过了。
+    if (!task || flowBasisOf(task) !== null) return
     const claim = ledger.activeClaim(task.id)
     const input = {
       task: visibilityOfTask(task),
@@ -369,6 +350,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       unsubscribe = ledger.subscribe(onEvent)
     },
     review() {
+      turns?.review()
       const roles = new Set<string>()
       for (const task of ledger.listTasks({ open_only: true, limit: -1 })) {
         const round = ledger.taskRound(task.id)
@@ -378,15 +360,19 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       }
       for (const role of roles) sender.review(role)
     },
-    refreshSlots,
+    refreshSlots() {
+      refreshSlots()
+      if (!stopped) turns?.review()
+    },
     waited(role, round, at) {
-      if (isHeldBack(role, round, at)) return null
+      const since = turnOf(ledger.getTask(round.task_id), round)
+      if (since === null) return null
       if (sender.settling(role, round.seq) || awaitsReview(role, round)) return null
-      const total = at - Math.max(Date.parse(round.ts), heldBack.get(round.seq)?.at ?? 0)
+      const total = at - since
       const full = isFull(role)
       if (full === null) return total
       const before = state.waited(round.seq)
-      return Math.min(total, full ? before : before + waitedOpen(role, round, at))
+      return Math.min(total, full ? before : before + waitedOpen(role, since, at))
     },
     stop() {
       stopping ??= (async () => {

@@ -1,7 +1,17 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { readFileSync, writeFileSync } from 'node:fs'
 import type { FlowDefinition } from '@raindown/core'
 import { sweepExpiredClaims } from '../src/delivery/expiry.ts'
-import { type FlowHubOptions, flowBench, HOUR, PEOPLE, threeDrafts } from './flow-hub-fixtures.ts'
+import { sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
+import { wakeStatePath } from '../src/wake/state.ts'
+import {
+  type FlowHubOptions,
+  flowBench,
+  HOUR,
+  PEOPLE,
+  type Person,
+  threeDrafts,
+} from './flow-hub-fixtures.ts'
 import { startReceiver, type WakeReceiver } from './wake-hub-fixtures.ts'
 
 /**
@@ -13,7 +23,13 @@ const APP = 'ws/demo-app'
 const TIMES = 20
 const rx: WakeReceiver = startReceiver()
 afterAll(() => rx.stop())
-const fresh = flowBench([APP])
+/** 八个位置用的人，模型各不相同。 */
+const EIGHT = Array.from({ length: 8 }, (_, i) => `w${i + 1}`)
+const ALL: Record<string, Person> = {
+  ...PEOPLE,
+  ...Object.fromEntries(EIGHT.map((id) => [id, { name: `示例 ${id}`, model: `model-${id}` }])),
+}
+const fresh = flowBench([APP], ALL)
 type Hub = Awaited<ReturnType<typeof fresh>>
 
 let made = 0
@@ -21,8 +37,8 @@ let made = 0
 async function hub(o: FlowHubOptions = {}) {
   const h = await fresh({ wake: true, ...o })
   const tag = `h${made++}`
-  for (const id of Object.keys(PEOPLE))
-    h.edit(id, { wake: { url: rx.url(`${tag}-${id}`), pickup_minutes: 60 } })
+  const wake = (id: string) => ({ url: rx.url(`${tag}-${id}`), pickup_minutes: 60 })
+  for (const id of Object.keys(ALL)) h.edit(id, { wake: wake(id) })
   return {
     h,
     count: (id: string) => rx.count(`${tag}-${id}`),
@@ -69,7 +85,7 @@ test(`放行到发通知 ${TIMES} 次，都不超过 2 秒，各收到恰好一�
   expect(Math.max(...took)).toBeLessThan(2000)
 }, 60_000)
 
-/** 名额是 1：aa 占着，bb、cc 等着。空出来的办法各一种，之后 bb 和 cc 各收到恰好一次。 */
+/** 名额是 1：aa 占着，bb、cc 等着。空出来的办法各一种，之后只叫下一个，恰好一次。 */
 const FREED: Record<string, (h: Hub, run: string, task: string) => Promise<unknown>> = {
   交了: (h, run) => h.submit(run, 'draft', 1),
   报失败: (h, _run, task) =>
@@ -81,43 +97,156 @@ const FREED: Record<string, (h: Hub, run: string, task: string) => Promise<unkno
     expect(sweepExpiredClaims(h.store, h.clock.now)).toBe(1)
   },
   点了不要: (h, run) => h.decide(run, { op: 'drop', step: 'draft', seat: 1 }),
-  换人: (h, run, task) => {
-    h.edit('dd', { model: 'model-e' })
-    return h.decide(run, {
-      op: 'swap',
-      step: 'draft',
-      seat: 1,
-      to: 'dd',
-      stopped_claim: h.claimOf(task),
-    })
-  },
 }
 for (const [how, free] of Object.entries(FREED))
-  test(`满员时等着的不发通知；${how}空出以后，等着的真的收到一次`, async () => {
-    const { h, nth, count, settled } = await hub()
+  test(`空几个位置就叫几个；${how}空出一个，只叫下一个，恰好一次`, async () => {
+    const { h, nth, settled } = await hub()
     h.edit('aa', { claim_minutes: 30 })
     const run = await h.start(APP, limited(1))
-    // 开跑时还没有人在做，三个都收得到；aa 先领走，名额就满了，来领的被拒，说空出来会再通知。
-    await Promise.all(['aa', 'bb', 'cc'].map((id) => nth(id, 1)))
+    await nth('aa', 1)
     const { task } = await h.claim(run, 'draft', 1)
     const refused = await h.claimTask('bb', h.taskOf(run, 'draft', 2))
     expect(refused.body.error.code).toBe('flow_full')
-    // 满着时有别的动静，也不发。
-    await settled('bb', 1)
-    await settled('cc', 1)
+    // 没轮到的一次也没叫过。
+    await settled('bb', 0)
+    await settled('cc', 0)
     await free(h, run, task)
-    await Promise.all(['bb', 'cc'].map((id) => nth(id, 3)))
-    await settled('bb', 3)
-    await settled('cc', 3)
-    expect(count('bb')).toBe(4)
+    await nth('bb', 2)
+    await settled('bb', 2)
+    await settled('cc', 1)
     expect((await h.claimTask('bb', h.taskOf(run, 'draft', 2))).status).toBe(200)
   }, 20_000)
 
-test('满着时才建好的那份：一直没收到，空出来才收到恰好一次；重启也不丢、不重复', async () => {
+test('换人空出来的位置，先叫排在前面的；换上来的等下一个', async () => {
+  const { h, nth, settled } = await hub()
+  h.edit('dd', { model: 'model-e' })
+  const run = await h.start(APP, limited(1))
+  const { task } = await h.claim(run, 'draft', 1)
+  const stopped_claim = h.claimOf(task)
+  await h.decide(run, { op: 'swap', step: 'draft', seat: 1, to: 'dd', stopped_claim })
+  await nth('dd', 1)
+  await settled('dd', 1)
+  await settled('bb', 0)
+  await settled('cc', 0)
+}, 20_000)
+
+/** 八个位置、同时做一个的一步，之后合稿。 */
+const eight = (): FlowDefinition => {
+  const def = limited(1)
+  return {
+    ...def,
+    places: { ...def.places, writer: { who: EIGHT, different_models: true } },
+  } as FlowDefinition
+}
+
+test('八个位置同时做一个：每人恰好叫一次，来了都领得到', async () => {
+  const { h, nth, count } = await hub()
+  const run = await h.start(APP, eight())
+  for (const [i, id] of EIGHT.entries()) {
+    await nth(id, 1)
+    for (const [j, other] of EIGHT.entries()) expect(count(other)).toBe(j <= i ? 1 : 0)
+    await h.submit(run, 'draft', i + 1)
+  }
+  await nth('demo-bot', 1)
+  for (const id of EIGHT) expect(count(id)).toBe(1)
+}, 30_000)
+
+test('叫了 5 分钟还没来领，再叫下一个；先来的先领，被抢先的等空出来再叫', async () => {
+  const { h, nth, count, settled } = await hub()
+  const run = await h.start(APP, limited(1))
+  await nth('aa', 1)
+  h.clock.time += 5 * 60_000 - 1
+  h.wake?.refreshSlots()
+  await settled('bb', 0)
+  h.clock.time += 1
+  h.wake?.refreshSlots()
+  await nth('bb', 2)
+  expect(count('cc')).toBe(0)
+  await h.claim(run, 'draft', 2)
+  expect((await h.claimTask('aa', h.taskOf(run, 'draft', 1))).body.error.code).toBe('flow_full')
+  await h.submit(run, 'draft', 2)
+  await nth('aa', 2)
+  expect((await h.claimTask('aa', h.taskOf(run, 'draft', 1))).status).toBe(200)
+  await settled('cc', 0)
+}, 20_000)
+
+/** 有没有哪张提醒过没人来领；正在发的先等它发完。 */
+const overdue = async (h: Pick<Hub, 'store' | 'wake'>) => {
+  while ((h.wake?.sender.activeRoles().length ?? 0) > 0) await Bun.sleep(5)
+  sweepPickupOverdue(h.store, undefined, h.wake?.waited)
+  return h.store.pickupOverdueRounds().map((r) => r.task_id)
+}
+
+test('催领从轮到那一刻起算；重启沿用，按那一轮回收', async () => {
+  const { h, nth } = await hub()
+  const run = await h.start(APP, limited(1))
+  await h.claim(run, 'draft', 1)
+  h.clock.time += 2 * HOUR
+  expect(await overdue(h)).toEqual([])
+  await h.submit(run, 'draft', 1)
+  await nth('bb', 1)
+  const file = () => JSON.parse(readFileSync(wakeStatePath(h.home), 'utf8'))
+  const seq = h.store.taskRound(h.taskOf(run, 'draft', 2))?.seq as number
+  expect(Object.keys(file().turns)).toEqual([String(seq)])
+  h.clock.time += 60_000
+  const back = await h.restart()
+  back.wake?.review()
+  expect(await overdue(back)).toEqual([])
+  back.clock.time += 58 * 60_000
+  back.wake?.refreshSlots()
+  expect(await overdue(back)).toEqual([])
+  back.clock.time += 60_000
+  expect(await overdue(back)).toEqual([back.taskOf(run, 'draft', 2)])
+  await back.submit(run, 'draft', 2)
+  await back.submit(run, 'draft', 3)
+  expect(file().turns?.[String(seq)]).toBeUndefined()
+}, 20_000)
+
+test('没登记通知的也按轮次：没轮到的不催，叫不到的 5 分钟后让给下一个', async () => {
+  const { h, nth } = await hub()
+  h.people.aa = { ...PEOPLE.aa, name: '示例甲', workspaces: [APP] }
+  h.edit('aa', {})
+  const run = await h.start(APP, limited(1))
+  h.wake?.refreshSlots()
+  h.clock.time += 5 * 60_000
+  h.wake?.refreshSlots()
+  await nth('bb', 1)
+  const seqOf = (n: number) => h.store.taskRound(h.taskOf(run, 'draft', n))
+  const waited = (id: string, n: number) => {
+    const round = seqOf(n) as { seq: number; ts: string }
+    return h.wake?.waited(id, { ...round, task_id: h.taskOf(run, 'draft', n) }, h.clock.now())
+  }
+  h.clock.time += 1000
+  expect(waited('aa', 1)).toBe(5 * 60_000 + 1000)
+  expect(waited('cc', 3)).toBeNull()
+}, 20_000)
+
+test('以前的去重记录里没有轮次也认；没有工作流时一个字不多', async () => {
+  const { h, nth, settled } = await hub()
+  await settled('aa', 0)
+  const path = wakeStatePath(h.home)
+  const before = readFileSync(path, 'utf8')
+  expect(Object.keys(JSON.parse(before))).toEqual(['version', 'sent', 'waited', 'open'])
+  const run = await h.start(APP, limited(1))
+  await nth('aa', 2)
+  await h.submit(run, 'draft', 1)
+  await nth('bb', 1)
+  const { turns, ...old } = JSON.parse(readFileSync(path, 'utf8'))
+  expect(Object.keys(turns)).toHaveLength(1)
+  writeFileSync(path, JSON.stringify(old))
+  const back = await h.restart()
+  back.wake?.review()
+  // 不知道轮到过谁，就从头轮：排在最前面的 bb 再叫一次。
+  await nth('bb', 2)
+  expect((await back.claimTask('bb', back.taskOf(run, 'draft', 2))).status).toBe(200)
+}, 20_000)
+
+test('满着时才重来的那份：一直没叫，空出来才叫恰好一次；重启也不丢、不重复', async () => {
   const { h, nth, count } = await hub()
   const run = await h.start(APP, limited(2))
-  await Promise.all(['aa', 'bb', 'cc'].map((id) => nth(id, 1)))
+  await Promise.all(['aa', 'bb'].map((id) => nth(id, 1)))
   await h.submit(run, 'draft', 1)
+  await nth('cc', 1)
   await h.claim(run, 'draft', 2)
   await h.claim(run, 'draft', 3)
   // 两个在做，满了；这时退回第一份，重来的那张已经建好。
@@ -173,18 +302,23 @@ test('选好人时还停着：不通知；延长时限以后，换上的那位�
   expect((await h.claimTask('dd', h.taskOf(run, 'draft', 1))).status).toBe(200)
 }, 20_000)
 
-test('登记改错又改对：没有别的动静，定时看一遍也会再叫', async () => {
+test('登记改错又改对：停下请使用者换人，改回来就自己接着走，再叫一次', async () => {
   const { h, nth, settled } = await hub()
   const run = await h.start(APP, threeDrafts())
   await nth('bb', 1)
   h.edit('bb', { model: undefined })
-  await h.submit(run, 'draft', 1)
+  await h.runtime.sweep()
+  expect(h.view(run).pauses.map((p) => p.message)).toEqual([
+    expect.stringContaining('示例乙 还没填用的是什么模型'),
+  ])
   expect((await h.claimTask('bb', h.taskOf(run, 'draft', 2))).status).toBe(409)
   await settled('bb', 1)
   h.edit('bb', { model: 'model-b' })
-  h.wake?.refreshSlots()
+  await h.runtime.sweep()
   await nth('bb', 3)
   await settled('bb', 3)
+  expect(h.view(run).status).toBe('running')
+  expect((await h.claimTask('bb', h.taskOf(run, 'draft', 2))).status).toBe(200)
 }, 20_000)
 
 test('停掉以后不再有通知；重发的上报不多一次', async () => {

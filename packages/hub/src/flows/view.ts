@@ -362,7 +362,7 @@ export function runReader(v: ViewInput) {
 }
 
 /** 从上到下一行一行：前面没有的在第一行，其余在它最靠下的上游的下一行。 */
-function rowsOf(steps: readonly FlowStep[]): FlowStep[][] {
+export function rowsOf(steps: readonly FlowStep[]): FlowStep[][] {
   const depth = (step: FlowStep): number =>
     1 +
     Math.max(
