@@ -1,9 +1,18 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { type FlowDefinition, type KnowledgeSnapshots, raindownPaths } from '@raindown/core'
+import {
+  type FlowDefinition,
+  type KnowledgeSnapshots,
+  type Principal,
+  raindownPaths,
+  readPrincipalSync,
+  workspaceRefsSync,
+} from '@raindown/core'
 import { type Rng, rngOf } from '../../core/test/flow-random.ts'
 import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-overdue.ts'
+import { createDeliveryQueue } from '../src/delivery/queue.ts'
 import { flowBasisOf } from '../src/flows/basis.ts'
+import type { RunStepView } from '../src/flows/types.ts'
 import type { WakeTransport } from '../src/wake/sender.ts'
 import { type FlowTurn, wakeStatePath } from '../src/wake/state.ts'
 import {
@@ -33,6 +42,8 @@ export const CALL_RULES = [
   '重新轮到编号没换',
   '催过还叫',
   '不该叫也叫了',
+  '普通任务没人叫',
+  '收回的编号又算数',
   '停在没人被叫',
   '服务出错',
 ] as const
@@ -54,6 +65,8 @@ const SECOND = 1000
 const MINUTE = 60 * SECOND
 /** 没送到的，首发 2 分钟后补完；再等一次清扫。 */
 const SETTLED = 121 * SECOND
+/** 有的运行时限短，几个小时就停下等使用者延长。 */
+const SHORT = 2
 const IDS = ['aa', 'bb', 'cc', 'dd', 'demo-bot']
 
 export interface CallBase {
@@ -76,7 +89,11 @@ const pick = <T>(r: Rng, list: readonly T[]): T => list[r() % list.length] as T
 function definition(r: Rng, n: number): FlowDefinition {
   const id = `demo-${n}`
   const first = Array.from({ length: 2 + (r() % 3) }, (_, i) => `s${i + 1}`)
-  const def = threeDrafts({ id, name: id, limits: { hours: 168, parallel: 1 + (r() % 3) } })
+  const def = threeDrafts({
+    id,
+    name: id,
+    limits: { hours: pick(r, [SHORT, 168, 168]), parallel: 1 + (r() % 3) },
+  })
   const [draft, merge] = def.steps
   const steps = [
     ...first.map((s) => ({ ...draft, id: s, by: s, separate: undefined })),
@@ -105,6 +122,7 @@ export async function calls(base: CallBase, seed: number, acts = 40): Promise<vo
   }
 }
 
+type Seat = RunStepView['seats'][number] & { step: string; run: string }
 interface Ring {
   role: string
   id: string
@@ -130,8 +148,9 @@ async function open(base: CallBase, seed: number) {
   }
 
   let h: FlowHub
+  const wakeFile = () => JSON.parse(readFileSync(wakeStatePath(at.home), 'utf8'))
   const turnsNow = (): [number, FlowTurn][] => {
-    const file = JSON.parse(readFileSync(wakeStatePath(at.home), 'utf8'))
+    const file = wakeFile()
     return Object.entries((file.turns ?? {}) as Record<string, FlowTurn>).map(([seq, t]) => [
       Number(seq),
       t,
@@ -139,12 +158,23 @@ async function open(base: CallBase, seed: number) {
   }
   const runs = () => h.runtime.service.runs(APP, 20)
   const live = () => runs().flatMap((x) => (x.ended_at === null ? [x.run_id] : []))
-  const seatsOf = (run: string) =>
+  const seatsOf = (run: string): Seat[] =>
+    still?.filter((s) => s.run === run) ??
     h
       .view(run)
       .rows.flat()
       .flatMap((s) => s.seats.map((x) => ({ ...x, step: s.id, run })))
-  const seats = () => live().flatMap(seatsOf)
+  /** 核的时候什么都不动，各处问的是同一份，只算一次。 */
+  let still: Seat[] | null = null
+  const seats = () => still ?? live().flatMap(seatsOf)
+  const holdStill = <T>(look: () => T): T => {
+    still = seats()
+    try {
+      return look()
+    } finally {
+      still = null
+    }
+  }
   /** 有还没做完的位置在等的人里，有人的角色文件坏着。 */
   const stuck = (run: string) =>
     run !== '' && seatsOf(run).some((s) => s.state !== 'submitted' && spoiled.has(s.who.id))
@@ -161,6 +191,88 @@ async function open(base: CallBase, seed: number) {
 
   /** 每个编号是哪一份、哪一刻轮到的。 */
   const known = new Map<string, string>()
+  /** 轮到过的编号各是谁的哪一份；他占满过、那次运行停下过以后，就再也不算数。 */
+  const issued = new Map<string, { role: string; seq: number }>()
+  const dead = new Set<string>()
+  /** 各上一次看到占满是什么时候。 */
+  const fullAt = new Map<string, number>()
+  const isFull = (role: string, queue = queueNow()) => {
+    const { used, max } = queue.slots(role)
+    return max !== null && used >= max
+  }
+  /** 和服务用同一份排队的次序，自己另算一遍谁排在能领的份数以内。 */
+  const queueNow = () => {
+    const refs = workspaceRefsSync(at.home)
+    const read = new Map<string, Principal | null>()
+    return createDeliveryQueue({
+      ledger: h.store,
+      principal: (id) => {
+        if (!read.has(id)) {
+          const found = readPrincipalSync(at.home, id, refs)
+          read.set(id, found.state === 'ok' ? found.principal : null)
+        }
+        return read.get(id) ?? null
+      },
+      refuse: h.runtime.hooks.refuse,
+    })
+  }
+  /** 占满了的、停下了的，手上的编号从此作废；作废的还留着就是没收回。 */
+  function retire() {
+    const queue = queueNow()
+    const full = new Set(IDS.filter((id) => isFull(id, queue)))
+    for (const role of full) fullAt.set(role, h.clock.now())
+    const turns = turnsNow()
+    const here = new Map(
+      seats().map((s) => [s.task_id && h.store.taskRound(s.task_id)?.seq, s] as const),
+    )
+    const open = new Set(seats().map((s) => s.run))
+    const paused = new Set([...open].filter((run) => h.view(run).pauses.length > 0))
+    for (const [seq, t] of turns) {
+      const s = here.get(seq)
+      if (s !== undefined) issued.set(t.id, { role: s.who.id, seq })
+    }
+    for (const [id, { role, seq }] of issued) {
+      const s = here.get(seq)
+      if (full.has(role) || (s !== undefined && s.state !== 'answered' && paused.has(s.run)))
+        dead.add(id)
+    }
+    for (const [seq, t] of turns) if (dead.has(t.id)) blame('收回的编号又算数', `${seq} 没收回`)
+  }
+  /** 有工作流在跑时等着叫的普通任务，各连着几次清扫都该叫。 */
+  const owed = new Map<number, number>()
+  function plainCalled() {
+    const now = h.clock.now()
+    const called = new Set<number>(wakeFile().sent)
+    const running = seats().length > 0
+    const due = new Set<number>()
+    const queue = queueNow()
+    for (const role of IDS) {
+      if (spoiled.has(role)) continue
+      const { used, max } = queue.slots(role)
+      const list = queue.waiting(role)
+      const since = Math.max(upSince.get(role) ?? now, fullAt.get(role) ?? 0, freshAt)
+      for (const [i, x] of list.entries()) {
+        const seq = x.round_seq
+        if (
+          flowBasisOf(h.store.getTask(x.task_id)) !== null ||
+          !x.planned ||
+          called.has(seq) ||
+          h.wake?.sender.resultOf(role, seq) != null
+        )
+          continue
+        if (h.store.pickupOverdueRounds(x.task_id).length > 0) continue
+        if (running && !owed.has(seq)) owed.set(seq, 0)
+        if (!owed.has(seq) || max === null || i >= max - used) continue
+        // 他一直收得到，名额也早就空着。
+        if (!listening(role) || down.has(role) || now - since <= MINUTE) continue
+        due.add(seq)
+        const times = (owed.get(seq) ?? 0) + 1
+        owed.set(seq, times)
+        if (times >= 2) blame('普通任务没人叫', `${role} ${x.task_id}，连着 ${times} 次清扫`)
+      }
+    }
+    for (const seq of owed.keys()) if (!due.has(seq)) owed.set(seq, 0)
+  }
   const wake: WakeTransport = {
     async url({ body, onSent }) {
       const { role, id } = JSON.parse(body) as { role: string; id: string }
@@ -170,11 +282,13 @@ async function open(base: CallBase, seed: number) {
       const turn = turnsNow().find(([, t]) => t.id === id)
       const nth = rings.filter((x) => x.id === id).length
       log.push(`    叫 ${role} ${id.slice(0, 4)} 第 ${nth} 次${ok ? '' : '，没送到'}`)
+      if (dead.has(id)) blame('收回的编号又算数', `${role} ${id} 又发了`)
       if (nth > 3) blame('一次叫多了', `${role} ${id} 第 ${nth} 次`)
       if (turn === undefined) {
         if (ordinary(role).length === 0) blame('不该叫也叫了', `${role} 没有轮到什么`)
       } else {
         const [seq, { from }] = turn
+        issued.set(id, { role, seq })
         const s = seatAt(seq)
         if (s === undefined || s.who.id !== role) blame('不该叫也叫了', `${role} 没轮到 ${seq}`)
         else if (s.state !== 'answered' && h.view(s.run).pauses.length > 0)
@@ -221,6 +335,10 @@ async function open(base: CallBase, seed: number) {
     sweepPickupOverdue(h.store, undefined, h.wake?.waited)
     sweepAwaitPickup(h.store, undefined, h.wake?.waited)
     await quiet()
+    holdStill(check)
+    if (broken !== null) bad(broken, why)
+  }
+  function check() {
     const now = h.clock.now()
     for (const [seq, t] of turnsNow()) {
       const mine = `${seq} ${t.at}`
@@ -234,10 +352,13 @@ async function open(base: CallBase, seed: number) {
       // 轮到了、收得到，这一次清扫就叫过；一直通着的，补发的时间过了就送到了。
       if (now > since && listening(role) && !down.has(role) && got.length === 0)
         blame('轮到了却没叫', `${role} ${seq}`)
+      // 没登记通知的收不到，不算。
+      if (!listening(role)) continue
       if (now - since > SETTLED && got.length < 3 && !got.some((x) => x.ok))
         blame('轮到了却没叫', `${role} ${seq} 叫过 ${got.length} 次都没送到，不再补了`)
     }
-    if (broken !== null) bad(broken, why)
+    retire()
+    plainCalled()
   }
   /** 上一次读得全、没重启的时刻：读不出来的那一阵不算没叫。 */
   let freshAt = 0
@@ -262,6 +383,7 @@ async function open(base: CallBase, seed: number) {
     const task = working(role).find((t) => h.claimOf(t.id) === claim)?.id
     if (task === undefined) return bad('服务出错', got.text)
     log.push(`  ${role} 领下一件：${nameOf(task)}`)
+    retire()
     return task
   }
   const nameOf = (task: string) => {
@@ -375,6 +497,29 @@ async function open(base: CallBase, seed: number) {
     )
     h.edit(role, over)
   }
+  type Decision = Parameters<FlowHub['runtime']['service']['decide']>[1]
+  /** 使用者点一下；此刻点不了的就算了。 */
+  const decide = async (run: string, d: Decision) => {
+    const got = await h.runtime.service.decide(run, d, h.view(run).seq)
+    log.push(
+      `${run.slice(-4)} ${JSON.stringify(d)}${got.ok ? '' : `，没点成：${got.error.message}`}`,
+    )
+    await quiet()
+  }
+  const late = () =>
+    live().filter((run) => h.view(run).pauses.some((p) => p.pause.reason === 'deadline'))
+  /** 这次运行里还没做完的别人，坏一个；已经有坏着的就不再坏。 */
+  const spoilOther = (run: string, role: string): string | undefined => {
+    if (spoiled.size > 0) return
+    const other = seatsOf(run).find((x) => x.state !== 'submitted' && x.who.id !== role)?.who.id
+    if (other !== undefined) spoil(other)
+    return other
+  }
+  /** 轮到了的一份，最好是后面还排着普通任务的。 */
+  const upNow = () => {
+    const list = turnsNow().flatMap(([seq]) => seatAt(seq) ?? [])
+    return list.find((s) => ordinary(s.who.id).length > 0) ?? list[0]
+  }
   const pass = async (ms: number) => {
     log.push(`过了 ${ms / SECOND} 秒`)
     await h.clock.advance(ms)
@@ -396,6 +541,8 @@ async function open(base: CallBase, seed: number) {
         log.push(`${role} 按编号领 ${nameOf(task)}`)
         const got = await h.claimTask(role, task)
         if (got.status !== 200) refused(got.body.error?.code, got.text)
+        await quiet()
+        retire()
       },
     ],
     [
@@ -533,6 +680,71 @@ async function open(base: CallBase, seed: number) {
       },
     ],
     [
+      5,
+      async (role) => {
+        // 换人：多半换掉轮到了、后面还排着普通任务的那一个。
+        const s = r() % 4 === 0 ? pick(r, [...seats(), undefined]) : upNow()
+        if (s === undefined || s.state === 'submitted') return
+        const claim = s.task_id === null ? '' : h.claimOf(s.task_id)
+        const stopped = claim === '' ? {} : { stopped_claim: claim }
+        await decide(s.run, { op: 'swap', step: s.step, seat: s.seat, to: role, ...stopped })
+      },
+    ],
+    [
+      2,
+      async () => {
+        // 停掉一次，再开一次。
+        const run = pick(r, [...live(), undefined])
+        if (run === undefined) return
+        await decide(run, { op: 'stop' })
+        await sweep()
+        await begin()
+      },
+    ],
+    [
+      5,
+      async (role) => {
+        // 到时限停下，再延长；一半时候是在有人的设置坏着的时候。
+        const run = live().find((x) => h.view(x).pauses.length === 0)
+        if (run === undefined) return
+        const sick = r() % 2 === 0 ? spoilOther(run, role) : undefined
+        await pass(SHORT * 60 * MINUTE)
+        await sweep()
+        for (const x of late()) await decide(x, { op: 'more_time', hours: SHORT })
+        await sweep()
+        if (sick !== undefined) mend(sick)
+      },
+    ],
+    [
+      5,
+      async () => {
+        // 轮到了，设置坏着的时候按编号领满别的，再交掉。
+        const s = upNow()
+        const role = s?.who.id
+        if (s === undefined || role === undefined || spoiled.has(role)) return
+        const sick = spoilOther(s.run, role)
+        if (sick === undefined) return
+        const got: string[] = []
+        const mine = seats().filter(
+          (x) => x.who.id === role && x.run !== s.run && x.state === 'open',
+        )
+        const other = [...mine.map((x) => x.task_id as string), ...ordinary(role).map((t) => t.id)]
+        for (const task of other) {
+          if (isFull(role)) break
+          if ((await h.claimTask(role, task)).status !== 200) continue
+          log.push(`${role} 按编号领 ${nameOf(task)}`)
+          got.push(task)
+          await quiet()
+          retire()
+        }
+        await sweep()
+        for (const task of got) await finishOne(role, task)
+        await pass(pick(r, [10, 31, 61]) * SECOND)
+        await sweep()
+        mend(sick)
+      },
+    ],
+    [
       3,
       async () => {
         log.push('重启')
@@ -564,6 +776,7 @@ async function open(base: CallBase, seed: number) {
     for (let turn = 0; live().length > 0; turn++) {
       if (turn > 200) bad('停在没人被叫', '走了 200 步还没走完')
       const before = h.store.seq()
+      for (const run of late()) await decide(run, { op: 'more_time', hours: 168 })
       for (const task of asked()) await reply(task)
       for (const role of IDS) for (const t of working(role)) await finishOne(role, t.id)
       const told = seats().flatMap((s) => {

@@ -462,6 +462,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
           now,
           queue,
           resting: (role) => reviews.has(role),
+          settling: (role, seq) => sender.settling(role, seq),
           canCall,
           call: (role) => sender.review(role),
         })

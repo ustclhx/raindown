@@ -120,14 +120,18 @@ export interface FlowRuntime {
 }
 
 export interface FlowWaiting {
-  /** 有的人的设置这一刻读不出来：不叫也不催，下次再看。 */
+  /** 有的人的设置这一刻读不出来，谁行不行说不准：不叫也不催，下次再看。 */
   unreadable: boolean
+  /** 停下了（到了时限、别的停因）：只看账本和时刻，设置读不出来时也说得准。 */
+  stopped: boolean
   /** 同时在做的还空几个位置。 */
   free: number
   /** 按步骤的先后，同一步里按位置。 */
   seats: {
     task_id: string
     who: string
+    /** 手上接着做的，停下时也照常做；不是的都是新领。 */
+    held: boolean
     /** 他此刻来：`slot` 要占一个空位；`go_on` 手上的接着做，不占；`no` 停着或者人不合适，来了也领不到。 */
     may: 'slot' | 'go_on' | 'no'
   }[]
@@ -665,7 +669,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     const state = facts === null ? null : readRun(facts, at)
     const unreadable = facts?.unreadable !== undefined
     if (facts === null || state === null || state.ended !== null)
-      return { unreadable, free: 0, seats: [] }
+      return { unreadable, stopped: true, free: 0, seats: [] }
     const { definition, roles } = facts
     const working = state.steps.flatMap((s) => s.seats).filter((x) => x.state === 'working').length
     const seats = inOrder(definition.steps).flatMap(({ id }) =>
@@ -680,11 +684,13 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
             ![undefined, 'flow_full'].includes(
               seatUnfit(facts, at, { step: id, seat, role, act })?.code,
             )
-          return [{ task_id, who, may: no ? 'no' : act === 'start' ? 'slot' : 'go_on' }]
+          const held = act === 'continue'
+          return [{ task_id, who, held, may: no ? 'no' : held ? 'go_on' : 'slot' }]
         },
       ),
     )
-    return { unreadable, free: definition.limits.parallel - working, seats }
+    const stopped = state.pauses.length > 0
+    return { unreadable, stopped, free: definition.limits.parallel - working, seats }
   }
 
   // ---------- 对外 ----------

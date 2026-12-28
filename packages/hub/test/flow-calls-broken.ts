@@ -13,7 +13,7 @@ const BREAKS: Break<CallRule>[] = [
   {
     rule: '轮到的不是领下一件会拿到的',
     what: '排在前面的普通任务不算占份数',
-    near: 2,
+    near: 15,
     edits: [['wake/flow-turns.ts', '      left--\n', '      if (run_id !== undefined) left--\n']],
   },
   {
@@ -30,7 +30,7 @@ const BREAKS: Break<CallRule>[] = [
   {
     rule: '一次叫多了',
     what: '补发不计次数',
-    near: 9,
+    near: 6,
     edits: [['wake/state.ts', 'sent: t.sent + 1, called: true', 'sent: 1, called: true']],
   },
   {
@@ -41,7 +41,7 @@ const BREAKS: Break<CallRule>[] = [
   {
     rule: '催过还叫',
     what: '提醒过使用者的照样补发',
-    near: 7,
+    near: 6,
     edits: [['wake/flow-turns.ts', 'turn.called || told(task_id, turn)', 'turn.called']],
   },
   {
@@ -55,6 +55,22 @@ const BREAKS: Break<CallRule>[] = [
       ],
       ['wake/flow-turns.ts', 'if (run?.unreadable && ', 'if (run === undefined && '],
       ['wake/flow-turns.ts', ' || flows.waiting(run).unreadable', ''],
+    ],
+  },
+  {
+    rule: '普通任务没人叫',
+    what: '工作流让开以后，只等普通任务自己的事件',
+    near: 2000006,
+    edits: [
+      ['wake/flow-turns.ts', '&& !o.settling(who, x.seq))) o.call(who)', '&& at < 0)) o.call(who)'],
+    ],
+  },
+  {
+    rule: '收回的编号又算数',
+    what: '有人的设置读不出来时，占满、停下的也不收回',
+    near: 5,
+    edits: [
+      ['wake/flow-turns.ts', '(isFull(who) || (run.stopped && !held))', 'isFull(who) === null'],
     ],
   },
   {
