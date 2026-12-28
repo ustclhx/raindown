@@ -1453,6 +1453,15 @@ describe('总入口派的一份：标题写进上下文的第一条', () => {
     }
   })
 
+  test('标题来自外部内容：清洗之后才拼出来的密钥照样遮住；不能读外部内容的不给', () => {
+    const fake = ['AKIA', 'IOSFODNN7', 'EXAMPLQ'].join('')
+    const task = titled({}, chat('entry'), `看${fake.slice(0, 6)}\u200b${fake.slice(6)}`)
+    const note = titleNote(task, { external: true })
+    expect(note).toContain('你只做这一份')
+    expect(note).not.toContain(fake)
+    expect(titleNote(task, { external: true, reads: false })).toBeNull()
+  })
+
   test('标题写到最长也算进试排：按它收下的补话，领取时一定排得出来，标题不丢', () => {
     const task = titled({ goal: LONG_GOAL }, chat('entry'), '\u0001'.repeat(30))
     const title_note = titleNote(task)

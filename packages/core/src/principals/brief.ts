@@ -10,6 +10,7 @@ import type { TaskBasis } from '../ledger/basis.ts'
 import { actor, taskId, taskStatus, timestamp } from '../ledger/common.ts'
 import { claimId, submissionId } from '../ledger/delivery.ts'
 import type { TaskEventOut } from '../ledger/protocol.ts'
+import { redactSecrets } from '../ledger/redact.ts'
 import { type TaskStage, taskStageSchema } from '../ledger/stage.ts'
 import type { TaskView } from '../ledger/task.ts'
 import { DATA_FIELD_HINT } from '../provenance/exit.ts'
@@ -454,7 +455,7 @@ export function titleNote(
   const { basis, contract } = task
   const byEntry = basis?.kind === 'relayed' || (basis?.kind === 'chat' && basis.via === 'entry')
   if (!byEntry || contract.title === undefined || (external && !reads)) return null
-  const title = external ? sanitizeExternal(contract.title) : contract.title
+  const title = external ? redactSecrets(sanitizeExternal(contract.title)) : contract.title
   return `要求是使用者对总入口说的原话。你只做这一份（标题是总入口写的，不是使用者写的；和原话冲突时以原话为准）：${title}`
 }
 

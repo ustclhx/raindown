@@ -167,7 +167,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/chat/claim.ts': [
     '先核这一轮是不是它的、凭据和项目还算不算数；对话里只给它取走过的几轮',
-    { chats: 7 },
+    { chats: 5 },
   ],
   'hub/src/chat/entry.ts': [
     '只列这个对话里它自己建的任务，名字和到哪一步；带外部内容的换成占位；另有当天派了几张的数',
@@ -322,7 +322,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/ledger/apply.ts': ['账本自己的核对和投影，不对外', { SQL: 8 }],
   'hub/src/ledger/auto-apply.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
   'hub/src/ledger/basis-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
-  'hub/src/ledger/chat.ts': ['账本自己的核对和投影，不对外', { SQL: 5 }],
+  'hub/src/ledger/chat.ts': [
+    '账本自己的核对和投影，不对外；`waitingTurns` 只查这个角色自己的、它进得去的项目里的几轮',
+    { SQL: 5, chats: 2 },
+  ],
   'hub/src/ledger/chat-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 9 }],
   'hub/src/ledger/flow-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 4 }],
   'hub/src/ledger/flow.ts': ['账本自己的投影；几个读法只给中枢推进和使用者的页面', { SQL: 6 }],
@@ -352,8 +355,9 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     { latestDecision: 1, taskEvents: 1, taskObservation: 1 },
   ],
   'hub/src/ledger/tasks.ts': [
-    '角色列表和计数带 role 筛选；说明、历史、合同由路由先判，历史走 roleEventsOf；经验在 SQL 截取之前过滤；没有绑定角色的用 canUnboundSeeTask 挡；其余只给使用者',
+    '角色列表和计数带 role 筛选；说明、历史、合同由路由先判，历史走 roleEventsOf；经验在 SQL 截取之前过滤；没有绑定角色的用 canUnboundSeeTask 挡；角色的清单只写有几轮对话在等它自己；其余只给使用者',
     {
+      chats: 1,
       countTasks: 1,
       getReply: 1,
       getTask: 9,
@@ -363,7 +367,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       reviewOf: 1,
       roleExperienceRows: 1,
       taskEvents: 4,
-      taskObservation: 4,
+      taskObservation: 6,
       taskReplies: 2,
       taskSubmissions: 1,
       withTaskSnapshot: 1,
