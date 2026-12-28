@@ -6,6 +6,7 @@ import { sweepAwaitPickup, sweepPickupOverdue } from '../src/delivery/pickup-ove
 import type { FlowTurn } from '../src/wake/state.ts'
 import { wakeStatePath } from '../src/wake/state.ts'
 import { type FlowHub, flowBench, HOUR, threeDrafts } from './flow-hub-fixtures.ts'
+import { must } from './ledger-helpers.ts'
 
 /**
  * 轮到一次是一份记录（add-flows D3）：编号、次数、催没催过都跟着它；收回就整份作罢，重新轮到是新的一次。叫之前只问
@@ -256,6 +257,32 @@ test('没登记通知时派的普通任务，叫过就没人再叫：不挡后�
   await step()
   expect(idsOf('aa')).toHaveLength(before + 1)
   expect(await next('aa')).toBe(h.taskOf(run, 'draft', 1))
+})
+
+test('对话先给，不占轮到他的那一份：名额只有一个也照样叫，回完接着领到的就是它', async () => {
+  const { h, quiet, step, idsOf, task, next } = await hub()
+  h.edit('aa', { max_active: 1 })
+  const run = await h.start(APP, limited(3))
+  await quiet()
+  const draft = h.taskOf(run, 'draft', 1)
+  const seq = h.store.taskRound(draft)?.seq as number
+  const turn = () => JSON.parse(readFileSync(wakeStatePath(h.home), 'utf8')).turns[seq]
+  const called = turn()
+  expect(idsOf('aa')).toEqual([called.id])
+  const plain = await task('aa')
+  must(await h.chat.send({ workspace: APP, to: 'aa', text: '在吗', key: 'say-1' }))
+  await step()
+  expect(turn()).toEqual(called)
+  const pack = await h.good(h.as('aa', 'POST', '/v1/tasks/claim-next', {}))
+  expect(pack.kind).toBe('chat')
+  await step()
+  // 正在回的对话也不占名额：还是轮到他，也没有多叫。
+  expect(turn()).toEqual(called)
+  expect(idsOf('aa').filter((id) => id === called.id)).toHaveLength(1)
+  const said = { claim_id: pack.claim_id, status: 'reply', summary: '在', idempotency_key: 'r-1' }
+  await h.good(h.as('aa', 'POST', `/v1/tasks/${pack.id}/report`, said))
+  expect(await next('aa')).toBe(draft)
+  expect(h.store.getTask(plain)?.status).toBe('queued')
 })
 
 test('自己来领的人，换给他、回答他以后都最多等一天；普通任务照旧', async () => {

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { historyCursorQuery, raindownPaths } from '@raindown/core'
 import { writeKbFile } from '../../core/test/helpers.ts'
 import { type RunningHub, runHub } from '../../hub/src/index.ts'
+import { entryInFile } from '../../hub/test/entry-file.ts'
 import {
   cleanRoots,
   commitPrincipals,
@@ -51,6 +52,8 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
       pickup_minutes: 7,
     },
   })
+  writePrincipal(home, 'bb', { name: '乙', kind: 'automated', workspaces: ['ws/demo'] })
+  entryInFile(home, 'ws/demo', 'aa')
   commitPrincipals(home)
   writeRegistry(home, [roleRecord(AA, 'aa', 'automated')])
   writeKbFile(home, 'internal/visible.md', {
@@ -152,7 +155,10 @@ test('角色经任何入口都读不到自己的叫醒设置；本人读得到',
   const toolRun = (task: string): [string, Record<string, unknown>][] => [
     ['task_list', {}],
     ['task_show', { id: task }],
-    ['task_create', { goal: '角色建的任务', workspace: 'ws/demo' }],
+    [
+      'task_create',
+      { goal: '角色建的任务', workspace: 'ws/demo', assignee: 'bb', idempotency_key: task },
+    ],
     ['task_claim', { id: task }],
     ['raindown_report', {}],
     ['kb_search', { query: '周报' }],

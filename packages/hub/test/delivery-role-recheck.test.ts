@@ -206,7 +206,12 @@ describe('撤销最后一份凭据与在途的写（受影响任务清单不漏�
   /** 角色管理服务（与中枢共用登记表和账本），撤销 bot 唯一的凭据。 */
   const revokeBot = async (e: Env) => {
     if (!e.tokens) throw new Error('没有登记表')
-    const svc = createPrincipalService({ home: e.home, tokens: e.tokens, ledger: e.store })
+    const svc = createPrincipalService({
+      home: e.home,
+      tokens: e.tokens,
+      ledger: e.store,
+      entryOf: () => [],
+    })
     const r = await svc.revokeToken('tok_000000000002')
     if (!r.ok) throw new Error(r.error.message)
     return r.data.affected ?? []
@@ -254,12 +259,14 @@ describe('撤销最后一份凭据与在途的写（受影响任务清单不漏�
         },
       },
     })
+    e.must(await e.setEntry('bot'))
     const seq = e.store.seq()
     revoking = true
     const r = await e.roleCall(2, 'POST', '/v1/delivery-tasks', {
       goal: 'g',
       workspace: WS,
-      assignee: 'bot',
+      assignee: 'bot2',
+      idempotency_key: 'k1',
     })
     expect(affected).toEqual([])
     expect([r.status, r.body.error.code]).toEqual([401, 'unauthorized'])

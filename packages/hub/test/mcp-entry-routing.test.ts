@@ -10,6 +10,7 @@ import {
   raindownPaths,
   roleSessionToolNames,
 } from '@raindown/core'
+import { entryInFile } from './entry-file.ts'
 import {
   AA,
   BB,
@@ -20,7 +21,7 @@ import {
   startEntryHub,
   toolDoc,
 } from './mcp-entry-fixtures.ts'
-import { cleanRoots, roleRecord } from './roles-fixtures.ts'
+import { cleanRoots, roleRecord, writePrincipal } from './roles-fixtures.ts'
 
 /**
  * 工具调用重走现有接口（add-bot-access 2.6、D2；role-network-entry "工具调用重走现有接口"）：
@@ -111,6 +112,8 @@ describe('按工具核对内部请求', () => {
         },
       },
     })
+    writePrincipal(h.home, 'cc', { name: '丙', kind: 'automated', workspaces: ['ws/demo'] })
+    entryInFile(h.home, 'ws/demo', 'aa')
     // aa 在这个内部数据源的写入名单里：data_put、data_query 都能成功。
     mkdirSync(join(raindownPaths(h.home).config, 'sources'), { recursive: true })
     writeFileSync(
@@ -126,7 +129,12 @@ describe('按工具核对内部请求', () => {
       raindown_report: {},
       kb_search: { query: '周报' },
       kb_get: { id: 'internal/none' },
-      task_create: { goal: '另一张', workspace: 'ws/demo' },
+      task_create: {
+        goal: '另一张',
+        workspace: 'ws/demo',
+        assignee: 'cc',
+        idempotency_key: 'k1',
+      },
       data_put: { source: 'site', status: 'ok', value: 1 },
       data_query: { source: 'site' },
       task_propose: {
@@ -174,6 +182,8 @@ describe('按工具核对内部请求', () => {
       expect([name, doc.isError]).toEqual([name, name === 'kb_get'])
     }
     expect(got).toEqual(want)
+    // 总入口建的那张派给了 cc，再给 aa 一张它能领的。
+    await h.user('/v1/delivery-tasks', { goal: '再整理一份', workspace: 'ws/demo' })
     const before = h.internal.length
     const next = toolDoc((await h.rpc(callMsg('task_claim', {}))).json())
     expect([next.isError, next.body.data.kind]).toEqual([false, 'task'])

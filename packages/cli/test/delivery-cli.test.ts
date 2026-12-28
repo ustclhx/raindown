@@ -824,7 +824,7 @@ describe('9A.4 帮助文字与工具说明', () => {
     // 只看命令组的说明段（签收、退回两条命令自己的说明里网页确实也能做）。
     const group = (await helpOf('task')).split('\n命令：')[0] ?? ''
     expect(group).toContain('其他角色不能领，你本人仍能领')
-    expect(group).toContain('只有开通建任务能力的角色才能建任务')
+    expect(group).toContain('只有你在项目页设为总入口的那一个才能建任务')
     expect(group).toContain('签收、退回和换手只能你本人做')
     expect(group).toContain('task show 查看最近一次领取编号，再用 task handoff')
     expect(group).toContain('只有你本人能用 task list --trial 单列“试一试”的练习任务')

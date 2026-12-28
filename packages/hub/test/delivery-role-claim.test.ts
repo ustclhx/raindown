@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import type { Caller, Principal } from '@raindown/core'
 import { createDeliveryService, type DeliveryLedger } from '../src/delivery/service.ts'
 import { workspaceCheckFromHome } from '../src/index.ts'
+import { taskKeyPrefix } from '../src/ledger/task-rules.ts'
 import { deliveryEnv, type Env, LONG_ROLE, OTHER_WS, ROLES, WS } from './delivery-fixtures.ts'
+import { testApprovalUrl } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
 
 /**
@@ -31,8 +33,15 @@ const sheet = (claimId: string, extra: Record<string, unknown> = {}) => ({
   fields: { output: '见共享文档第三节' },
   ...extra,
 })
+/** 角色建任务：派给谁和重发号都必填（add-conversation D9），没写的这里补上。 */
+let made = 0
+const relayed = (body: Record<string, unknown>) => ({
+  assignee: 'bot2',
+  idempotency_key: `made-${++made}`,
+  ...body,
+})
 const createAs = (e: Env, n: number, body: Record<string, unknown>) =>
-  e.roleCall(n, 'POST', '/v1/delivery-tasks', body)
+  e.roleCall(n, 'POST', '/v1/delivery-tasks', relayed(body))
 
 /** 一个直接构造的角色调用者（服务层测试用）。 */
 const roleCaller = (
@@ -68,6 +77,8 @@ const counted = (e: Env) => {
     },
   }) as DeliveryLedger
   const service = createDeliveryService({
+    approvalUrl: testApprovalUrl,
+    entry: e.entry,
     ledger,
     home: e.home,
     workspaceExists: workspaceCheckFromHome(e.home),
@@ -173,13 +184,20 @@ describe('领取', () => {
 
   test('建任务与领取的角色返回值从客户端解析：新建、命中、首领、接手、领下一件', async () => {
     const e = await setup()
-    const client = e.roleClient(2)
-    const body = { goal: '整理反馈', workspace: WS, idempotency_key: 'weekly' }
-    const created = await client.createRoleDeliveryTask(body)
+    e.must(await e.setEntry('bot'))
+    const maker = e.roleClient(2)
+    const client = e.roleClient(3)
+    const body = {
+      goal: '整理反馈',
+      workspace: WS,
+      assignee: 'bot2',
+      idempotency_key: 'weekly',
+    }
+    const created = await maker.createRoleDeliveryTask(body)
     if (!created.ok) throw new Error(created.error.message)
     expect(created.data.created).toBe(true)
     expect(created.data.task.idempotency_key).toBe('weekly')
-    const hit = await client.createRoleDeliveryTask(body)
+    const hit = await maker.createRoleDeliveryTask(body)
     if (!hit.ok) throw new Error(hit.error.message)
     expect([hit.data.created, hit.data.task.id]).toEqual([false, created.data.task.id])
     const first = await client.claimRoleTask(created.data.task.id)
@@ -238,7 +256,7 @@ describe('领取', () => {
 })
 
 describe('建任务', () => {
-  test('没有建任务能力的角色在读请求体之前 403 forbidden；有能力的建成，记 created_by 为角色', async () => {
+  test('没有建任务能力的角色在读请求体之前 403 forbidden；开了的要是总入口才建得成，记 created_by 为角色', async () => {
     const e = await setup()
     const seq = e.store.seq()
     const slow = e.slowRoleCall(1, '/v1/delivery-tasks', { goal: 'g', workspace: WS })
@@ -246,6 +264,10 @@ describe('建任务', () => {
     expect([denied.status, denied.body.error.code]).toEqual([403, 'forbidden'])
     expect(slow.reads()).toBe(0)
     expect(e.store.seq()).toBe(seq)
+    const notYet = await createAs(e, 2, { goal: '整理反馈', workspace: WS })
+    expect([notYet.status, notYet.body.error.code]).toEqual([403, 'not_entry'])
+    expect(e.store.seq()).toBe(seq)
+    e.must(await e.setEntry('bot'))
     const made = await createAs(e, 2, { goal: '整理反馈', workspace: WS })
     expect([made.status, made.body.data.created]).toEqual([201, true])
     const stored = e.store.getTask(made.body.data.task.id)
@@ -258,7 +280,10 @@ describe('建任务', () => {
     const hiddenParent = await a.create({ workspace: OTHER_WS })
     const visibleParent = await a.create()
     // bot 只留 WS：OTHER_WS 不在范围。
-    for (const e of [a, b]) writePrincipal(e.home, 'bot', { ...ROLES.bot.file, workspaces: [WS] })
+    for (const e of [a, b]) {
+      writePrincipal(e.home, 'bot', { ...ROLES.bot.file, workspaces: [WS] })
+      e.must(await e.setEntry('bot'))
+    }
     expect((await createAs(a, 2, { goal: 'g', workspace: OTHER_WS })).body.error.code).toBe(
       'unknown_workspace',
     )
@@ -268,7 +293,7 @@ describe('建任务', () => {
     const bot = roleCaller({ id: 'bot', workspaces: [WS] })
     const ca = counted(a)
     const cb = counted(b)
-    const body = { goal: 'g', workspace: WS, parent: hiddenParent.id }
+    const body = relayed({ goal: 'g', workspace: WS, parent: hiddenParent.id })
     const seqs = [a.store.seq(), b.store.seq()]
     const ra = await ca.service.createTask(body, { caller: bot })
     const rb = await cb.service.createTask(body, { caller: bot })
@@ -279,7 +304,7 @@ describe('建任务', () => {
     // 看得到的同项目父任务：建成；两次查键之前各核一次父任务。
     const cv = counted(a)
     const made = await cv.service.createTask(
-      { goal: 'g', workspace: WS, parent: visibleParent.id, idempotency_key: 'order' },
+      relayed({ goal: 'g', workspace: WS, parent: visibleParent.id, idempotency_key: 'order' }),
       { caller: bot },
     )
     expect(made.ok && made.data.created).toBe(true)
@@ -297,10 +322,11 @@ describe('建任务', () => {
 
   test('看得到的跨项目父任务：已命中的键与新键都是 workspace_mismatch，不查键、不写', async () => {
     const e = await setup()
+    e.must(await e.setEntry('bot'))
     const parent = await e.create({ workspace: OTHER_WS })
     const bot = roleCaller({ id: 'bot', workspaces: [WS, OTHER_WS] })
     const first = await e.delivery.createTask(
-      { goal: 'g', workspace: WS, idempotency_key: 'k' },
+      relayed({ goal: 'g', workspace: WS, idempotency_key: 'k' }),
       { caller: bot },
     )
     expect(first.ok).toBe(true)
@@ -308,7 +334,7 @@ describe('建任务', () => {
     for (const key of ['k', 'fresh']) {
       const c = counted(e)
       const r = await c.service.createTask(
-        { goal: 'g', workspace: WS, parent: parent.id, idempotency_key: key },
+        relayed({ goal: 'g', workspace: WS, parent: parent.id, idempotency_key: key }),
         { caller: bot },
       )
       expect(!r.ok && r.error.code).toBe('workspace_mismatch')
@@ -327,13 +353,21 @@ describe('建任务', () => {
 
   test('键：使用者与角色同一个键各建一张，重建投影后各自取回自己的；角色响应里是原键', async () => {
     const e = await setup()
-    const body = { goal: '整理反馈', workspace: WS, idempotency_key: 'same' }
+    e.must(await e.setEntry('bot'))
+    const body = {
+      goal: '整理反馈',
+      workspace: WS,
+      assignee: 'bot2',
+      idempotency_key: 'same',
+    }
     const user = await e.post('/v1/delivery-tasks', body)
     const role = await createAs(e, 2, body)
     expect(user.body.data.task.id).not.toBe(role.body.data.task.id)
     expect(role.body.data.task.idempotency_key).toBe('same')
-    expect(role.text).not.toContain('role:bot:same')
-    expect(e.store.getTask(role.body.data.task.id)?.contract.idempotency_key).toBe('role:bot:same')
+    expect(role.text).not.toContain('role:bot:')
+    expect(e.store.getTask(role.body.data.task.id)?.contract.idempotency_key).toBe(
+      `${taskKeyPrefix('role:bot', 'relayed')}same`,
+    )
     expect(e.store.rebuild().ok).toBe(true)
     const user2 = await e.post('/v1/delivery-tasks', body)
     const role2 = await createAs(e, 2, body)
@@ -358,6 +392,7 @@ describe('建任务', () => {
 
   test('键：24 字符角色经真实路由用 200 字符原键新建、重试、重建投影后再取，三次都返回原键；201 字符 400', async () => {
     const e = await setup()
+    e.must(await e.setEntry(LONG_ROLE))
     const key = 'k'.repeat(200)
     const body = { goal: 'g', workspace: WS, idempotency_key: key }
     const first = await createAs(e, 5, body)
@@ -369,7 +404,7 @@ describe('建任务', () => {
     expect(replies.map((r) => r.body.data.task.idempotency_key)).toEqual([key, key, key])
     expect(new Set(replies.map((r) => r.body.data.task.id)).size).toBe(1)
     expect(e.store.getTask(first.body.data.task.id)?.contract.idempotency_key).toBe(
-      `role:${LONG_ROLE}:${key}`,
+      `${taskKeyPrefix(`role:${LONG_ROLE}`, 'relayed')}${key}`,
     )
     const tooLong = await createAs(e, 5, { ...body, idempotency_key: 'k'.repeat(201) })
     expect([tooLong.status, tooLong.body.error.code]).toEqual([400, 'invalid_arguments'])

@@ -1,12 +1,15 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { type ChatReportData, chatPage, chatReportData } from '../chat/schema.ts'
 import { readRaindownEnv } from '../env.ts'
 import { raindownPaths } from '../home.ts'
 import type { InboxActRequest, inboxListQuery } from '../inbox/schema.ts'
+import { isTurnId } from '../ledger/chat-events.ts'
 import { fillPath, pathParamNames } from '../ledger/common.ts'
 import {
   type CancelTaskRequest,
+  type ClaimNextRequest,
   CREDENTIAL_MISSING,
   CREDENTIAL_MISSING_MESSAGE,
   type CreateDeliveryTaskRequest,
@@ -354,7 +357,8 @@ export class HubClient {
   }
   /**
    * 角色读任务详情（D8）：不带 section 是任务说明；`history` 是历史分页（续页把上一页交给
-   * `historyCursorQuery` 得到三个标量）；`contract` 是目标、上下文与约定。按请求的读法选响应模式。
+   * `historyCursorQuery` 得到三个标量）；`contract` 是目标、上下文与约定；编号是一轮对话的
+   * 是翻看的一页。按请求的读法选响应模式。
    */
   showRoleTask(id: string): Promise<Result<TaskBrief>>
   showRoleTask(
@@ -371,8 +375,9 @@ export class HubClient {
       part?: number
     } = {},
   ): Promise<Result<RoleTaskShowData>> {
-    const schema =
-      query.section === 'history'
+    const schema = isTurnId(id)
+      ? chatPage
+      : query.section === 'history'
         ? briefHistoryPageSchema
         : query.section === 'contract'
           ? roleTaskContract
@@ -387,13 +392,18 @@ export class HubClient {
     return this.send('delivery-tasks-create', input, undefined, roleCreateTaskData)
   }
   /**
-   * 角色领取（add-bot-connect D13）：带编号领指定的或接手自己名下的，不带是领下一件，返回同一种结果。
+   * 角色领取（add-bot-connect D13）：带编号领指定的或接手自己名下的，不带是领下一件，返回同一种结果；
+   * 领到的可能是一轮对话，`seen` 是上次回执里给的。
    * 本人用 `request('tasks-claim', …)`。
    */
-  claimRoleTask(id?: string): Promise<Result<RoleClaimData>> {
+  claimRoleTask(id?: string, input: ClaimNextRequest = {}): Promise<Result<RoleClaimData>> {
     return id === undefined
-      ? this.request('tasks-claim-next', {})
-      : this.send('tasks-claim', {}, id, roleClaimData)
+      ? this.request('tasks-claim-next', input)
+      : this.send('tasks-claim', input, id, roleClaimData)
+  }
+  /** 角色回一轮对话（add-conversation D3）：编号是 `q-…`，和上报任务同一个接口，回执不同。 */
+  reportChat(id: string, input: unknown): Promise<Result<ChatReportData>> {
+    return this.send('tasks-report', input, id, chatReportData)
   }
   getEvent(seq: number) {
     return this.request('events-get', undefined, String(seq))

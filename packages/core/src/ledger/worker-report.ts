@@ -33,9 +33,19 @@ export const reportQuestion = z
   })
 export type ReportQuestion = z.infer<typeof reportQuestion>
 
-const reportStatus = z.enum(['progress', 'question', 'ready', 'blocked', 'failed', 'dropped'])
-/** 交付任务上报的状态；`DELIVERY_UNSUPPORTED_STATUSES` 能解析，但中枢返回 `report_status_unsupported`。 */
-export const DELIVERY_REPORT_STATUSES = reportStatus.options
+/**
+ * 交付任务上报的状态，`approval` 是动手前申请点头（add-conversation D11）；`DELIVERY_UNSUPPORTED_STATUSES`
+ * 能解析，但中枢返回 `report_status_unsupported`。
+ */
+export const DELIVERY_REPORT_STATUSES = [
+  'progress',
+  'question',
+  'ready',
+  'blocked',
+  'failed',
+  'dropped',
+  'approval',
+] as const
 export const DELIVERY_UNSUPPORTED_STATUSES = ['progress', 'dropped'] as const
 export const isUnsupportedDeliveryStatus = (
   status: string,
@@ -124,7 +134,7 @@ export type KnowledgeReport = z.infer<typeof knowledgeReport>
 
 const deliveryReportShape = {
   claim_id: claimId,
-  status: reportStatus,
+  status: z.enum(DELIVERY_REPORT_STATUSES),
   summary: deliverySummary.meta({ description: 'ready 时是结论；其他状态是一句话说明' }),
   question: text.optional(),
   options: z.array(reportOption).min(2).max(8).optional(),
@@ -138,22 +148,18 @@ const deliveryReportShape = {
   missing: text.optional(),
   tried: text.optional(),
   reason: text.optional(),
+  did: didList.optional().meta({
+    description:
+      'ready 时写明做了哪几件重要的事，点过头的写 approval_id；approval 时只写要做的那一件',
+  }),
+  seen_note: noteId.optional().meta({
+    description: '交结果时确认看过的最后一条补话；回执里有 notes_unread 时才用得上',
+  }),
   deliverables: z
     .never({ error: '交付任务不接受 deliverables，请把产出写进结果单字段 fields' })
     .optional()
     .meta({ description: '交付任务不接受，改用结果单字段 fields' }),
 }
-/** 打开之后任务上报多出来的（add-conversation D11–D13）；对外的格式由第 7 块换成 `openDeliveryReportRequest`。 */
-const openReportShape = {
-  ...deliveryReportShape,
-  status: z.enum([...reportStatus.options, 'approval']),
-  did: didList.optional().meta({
-    description:
-      'ready 时写明做了哪几件重要的事，点过头的写 approval_id；approval 时只写要做的那一件',
-  }),
-  seen_note: noteId.optional(),
-}
-type OpenReportShape = z.infer<z.ZodObject<typeof openReportShape>>
 type DeliveryReportShape = z.infer<z.ZodObject<typeof deliveryReportShape>>
 type DeliveryReportKey =
   | 'question'
@@ -165,6 +171,8 @@ type DeliveryReportKey =
   | 'missing'
   | 'tried'
   | 'reason'
+  | 'did'
+  | 'seen_note'
 
 /** 交付上报各状态可带的字段与必填字段（D6）。 */
 const DELIVERY_REPORT_FIELDS: Record<
@@ -176,11 +184,15 @@ const DELIVERY_REPORT_FIELDS: Record<
     allowed: ['question', 'options', 'recommended', 'idempotency_key'],
     required: ['question', 'options', 'recommended'],
   },
-  ready: { allowed: ['fields', 'knowledge', 'idempotency_key'], required: ['fields'] },
+  ready: {
+    allowed: ['fields', 'knowledge', 'idempotency_key', 'did', 'seen_note'],
+    required: ['fields'],
+  },
   blocked: { allowed: ['missing', 'tried', 'idempotency_key'], required: ['missing', 'tried'] },
   failed: { allowed: ['reason', 'idempotency_key'], required: ['reason'] },
   // 不要求原因：解析通过后由中枢返回 report_status_unsupported，让上报者看到真正的原因。
   dropped: { allowed: ['reason'], required: [] },
+  approval: { allowed: ['did', 'idempotency_key'], required: [] },
 }
 
 /**
@@ -198,29 +210,6 @@ export function deliveryReportKeys(status: unknown): string[] {
   return [...common, ...fields]
 }
 
-/** 只有打开之后才有、只给 `ready` 的字段；申请点头时能带的。 */
-const OPEN_ONLY_KEYS = ['did', 'seen_note'] as const
-const APPROVAL_KEYS = ['claim_id', 'status', 'summary', 'did', 'idempotency_key']
-
-function validateOpenReport(r: OpenReportShape, ctx: z.RefinementCtx) {
-  const wrong = (path: string, message: string) =>
-    ctx.addIssue({ code: 'custom', path: [path], message })
-  const { status } = r
-  if (status !== 'approval') {
-    for (const key of OPEN_ONLY_KEYS)
-      if (r[key] !== undefined && status !== 'ready') wrong(key, `${status} 不接受 ${key}`)
-    const { did: _did, seen_note: _seen, ...rest } = r
-    validateDeliveryReport({ ...rest, status }, ctx)
-    return
-  }
-  for (const [key, value] of Object.entries(r))
-    if (value !== undefined && !APPROVAL_KEYS.includes(key)) wrong(key, `approval 不接受 ${key}`)
-  if (r.idempotency_key === undefined)
-    wrong('idempotency_key', 'approval 必须带 idempotency_key：同一件重发用同一个，另一件换新的')
-  if (r.did?.length !== 1 || !importantThing.safeParse(r.did[0]).success)
-    wrong('did', 'approval 要在 did 里写一件：[{action, target, detail}]，几件分几次问')
-}
-
 function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {
   const { allowed, required } = DELIVERY_REPORT_FIELDS[r.status]
   for (const key of [
@@ -233,6 +222,8 @@ function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {
     'missing',
     'tried',
     'reason',
+    'did',
+    'seen_note',
   ] as const) {
     if (r[key] !== undefined && !allowed.includes(key))
       ctx.addIssue({ code: 'custom', path: [key], message: `${r.status} 不接受 ${key}` })
@@ -247,6 +238,19 @@ function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {
       for (const issue of question.error.details as z.core.$ZodIssue[])
         ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message })
   }
+  if (r.status !== 'approval') return
+  if (r.idempotency_key === undefined)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['idempotency_key'],
+      message: 'approval 必须带 idempotency_key：同一件重发用同一个，另一件换新的',
+    })
+  if (r.did?.length !== 1 || !importantThing.safeParse(r.did[0]).success)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['did'],
+      message: 'approval 要在 did 里写一件：[{action, target, detail}]，几件分几次问',
+    })
 }
 
 /**
@@ -256,14 +260,11 @@ function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {
 export const deliveryReportRequest = z
   .strictObject(deliveryReportShape)
   .superRefine(validateDeliveryReport)
-  .meta({ title: 'Delivery task report', description: '交付任务的结果单、提问、卡住与失败' })
+  .meta({
+    title: 'Delivery task report',
+    description: '交付任务的结果单、提问、卡住、失败与申请点头',
+  })
 export type DeliveryReportRequest = z.infer<typeof deliveryReportRequest>
-
-/** 打开之后的任务上报：多一种 `approval`，交结果时多 `did`、`seen_note`。第 5 块照它做，第 7 块换到对外的接口上。 */
-export const openDeliveryReportRequest = z
-  .strictObject(openReportShape)
-  .superRefine(validateOpenReport)
-export type OpenDeliveryReportRequest = z.infer<typeof openDeliveryReportRequest>
 
 /**
  * 把交付上报的扁平提问（`question`、`options`、`recommended`）转成账本里的完整提问
@@ -292,18 +293,15 @@ export function toReportQuestion(input: {
   )
 }
 
-/** `raindown_report` 操作的输入：交付上报的请求体加任务编号；`id` 由操作放进路径，不进请求体。 */
+/**
+ * `raindown_report` 操作的通用输入：交付上报的请求体加任务编号；`id` 由操作放进路径，不进请求体。申请点头、
+ * `did` 和 `seen_note` 只有角色会话有（`roleReportInput`）。
+ */
 export const raindownReportInput = z
   .strictObject({ id: taskId, ...deliveryReportShape })
-  .omit({ deliverables: true })
+  .omit({ deliverables: true, did: true, seen_note: true })
+  .extend({ status: z.enum(DELIVERY_REPORT_STATUSES).exclude(['approval']) })
 export type RaindownReportInput = z.infer<typeof raindownReportInput>
-
-/** 角色会话里 `raindown_report` 列出的参数：去掉一律拒收的状态。 */
-export const roleReportInput = raindownReportInput.extend({
-  status: reportStatus.exclude(DELIVERY_UNSUPPORTED_STATUSES),
-  // 清单里只列成对象，形状写在 `roleParams` 那一句里（每个会话都要读，逐层列出来太长）；中枢照样严格核对。
-  knowledge: z.looseObject({}).optional(),
-})
 
 /** 交结果时顺带告诉角色还有没有活（add-bot-connect D13），它就能接着领；本人交的没有。 */
 const remaining = z
@@ -315,8 +313,8 @@ const remaining = z
 
 /**
  * 交付上报的成功响应（D6）：新提交带正整数序号与 `duplicate: false` 的回执；重复提交序号为空、
- * 回执 `duplicate: true`；提问、卡住、失败只有序号，用原来的重发号重发的是原序号加 `duplicate: true`。
- * 三条分支都 strict，序号与重复标记不能互相矛盾。
+ * 回执 `duplicate: true`；申请点头带编号、此刻的结论和链接；
+ * 提问、卡住、失败只有序号，用原来的重发号重发的是原序号加 `duplicate: true`。各条分支都 strict，序号与重复标记不能互相矛盾。
  */
 export const deliveryReportData = z.union([
   z
@@ -331,8 +329,11 @@ export const deliveryReportData = z.union([
       seq: z.null(),
       submission: submissionReceipt.extend({ duplicate: z.literal(true) }),
       remaining,
+      // 靠内容认出重发时，附上它还没确认看过的补话（add-conversation D13），带上编号再交才是新的一次。
+      notes_unread: notesUnread.optional(),
     })
     .meta({ description: '重复提交：没有写事件，返回原来那份结果单的回执' }),
+  approvalReceipt,
   z
     .strictObject({
       seq: z.number().int().positive(),
@@ -343,15 +344,3 @@ export const deliveryReportData = z.union([
     .meta({ description: '提问、卡住或失败已入账' }),
 ])
 export type DeliveryReportData = z.infer<typeof deliveryReportData>
-
-const [submitted, resubmitted, noted] = deliveryReportData.options
-/**
- * 打开之后的回执：多一种申请点头的；靠内容认出重发时，附上它还没确认看过的补话（D13），带上编号再交才是新的一次。
- */
-export const openDeliveryReportData = z.union([
-  submitted,
-  resubmitted.extend({ notes_unread: notesUnread.optional() }),
-  approvalReceipt,
-  noted,
-])
-export type OpenDeliveryReportData = z.infer<typeof openDeliveryReportData>

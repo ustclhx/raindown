@@ -11,6 +11,7 @@ import {
 } from '@raindown/core'
 import { stringify } from 'yaml'
 import { internalHeaderOf, normHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
+import { type HubBrowser, hubBrowser, sayTo, setEntryOn } from './hub-browser.ts'
 import {
   AA,
   BB,
@@ -30,8 +31,11 @@ import { cleanRoots, commitPrincipals, roleRecord } from './roles-fixtures.ts'
  */
 
 const WS = 'ws/demo'
+/** 接总入口派出去的活的那个 bot 的凭据。 */
+const CC = 4
 const roots: string[] = []
 let h: EntryHub
+let web: HubBrowser
 
 /** 能力要分在两个角色上：能读外部内容的角色才能写外部调研，但它不能开建任务。 */
 const EXTERNAL_CAN = ['kb_research']
@@ -50,6 +54,7 @@ beforeAll(async () => {
         can: PLAIN_CAN,
         max_active: 20,
       },
+      cc: { name: '接活的', kind: 'automated', workspaces: [WS] },
       bb: {
         name: '外部',
         kind: 'automated',
@@ -59,7 +64,7 @@ beforeAll(async () => {
         max_active: 20,
       },
     },
-    registry: [roleRecord(AA, 'aa', 'automated'), fr],
+    registry: [roleRecord(AA, 'aa', 'automated'), roleRecord(CC, 'cc', 'automated'), fr],
     beforeStart: (home) => {
       const { config, brain } = raindownPaths(home)
       mkdirSync(join(config, 'sources'), { recursive: true })
@@ -94,6 +99,9 @@ beforeAll(async () => {
     },
   })
   commitPrincipals(h.home)
+  web = await hubBrowser(h.hub.url, h.userToken)
+  // 只有总入口能建任务。
+  await setEntryOn(web, WS, 'aa')
 }, 60_000)
 afterAll(async () => {
   await h?.hub.stop()
@@ -131,9 +139,48 @@ const held = async (over: Record<string, unknown> = {}) => {
   return { id, claim_id: claimed.claim.claim_id as string }
 }
 
+/** 使用者补了一句话、角色重新领到了：交的时候带上那句的编号。 */
+const noted = async () => {
+  const { id } = await held({ assignee: 'aa' })
+  await web.get(`/ui/tasks/${id}`)
+  const r = await web.post(`/ui/tasks/${id}/notes`, { _text: '短一点' })
+  if (r.status !== 303) throw new Error(r.html)
+  const again = await call('aa', 'task_claim', { id })
+  return {
+    id,
+    claim_id: again.claim.claim_id,
+    status: 'ready',
+    summary: '整理好了',
+    fields: { output: '周报正文' },
+    seen_note: again.brief.notes.seen_note,
+    did: [],
+    idempotency_key: 'k6',
+  }
+}
+/** 总入口的几种决定，一次各来一样。 */
+const routed = async () => {
+  const { said, msgs } = await heard('把周报整理一下')
+  const actions = [{ op: 'dispatch', msgs, to: 'cc', title: '整理周报' }]
+  return { ...said, status: 'route', summary: '派出去了', actions, idempotency_key: 'k7' }
+}
+
 type Args = Record<string, unknown>
-/** 每个工具一组能成功的调用；合起来要用到清单里的每个参数和每个可选值。 */
-const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
+let unanswered: Args | null = null
+/** 使用者对 aa（总入口）说一句，aa 取走；返回上报要写的两个编号和这一包。 */
+const heard = async (text: string, chat_id?: string) => {
+  // 手里还有一轮没回时领不到下一轮：先把翻前文用的那一轮回掉。
+  if (unanswered)
+    await call('aa', 'raindown_report', { ...unanswered, status: 'reply', summary: '好了' })
+  unanswered = null
+  await sayTo(web, { workspace: WS, to: 'aa', text, ...(chat_id === undefined ? {} : { chat_id }) })
+  const pack = await call('aa', 'task_claim', {})
+  const said = { id: pack.id as string, claim_id: pack.claim_id as string }
+  return { said, msgs: pack.owner.map(([n]: [number]) => n) as number[] }
+}
+const DID = { action: 'publish', target: 'demo-app', detail: '构建号 1' }
+/** 每个工具一组能成功的调用；合起来要用到清单里的每个参数和每个可选值。写成函数的，轮到它时才准备（对话一轮回完才领得到下一轮）。 */
+type Call = Args | (() => Promise<Args>)
+const CALLS: Record<string, { role: RoleId; calls: () => Promise<Call[]> }> = {
   task_list: {
     role: 'aa',
     calls: async () => [
@@ -143,16 +190,28 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
       ),
     ],
   },
-  task_claim: { role: 'aa', calls: async () => [{ id: await newTask() }] },
+  task_claim: {
+    role: 'aa',
+    calls: async () => {
+      const { said } = await heard('上周卖得怎么样')
+      const done = { ...said, status: 'reply', summary: '还行', idempotency_key: 'c1' }
+      const { seen } = await call('aa', 'raindown_report', done)
+      return [{ id: await newTask() }, { seen }]
+    },
+  },
   task_show: {
     role: 'aa',
     calls: async () => {
       const { id } = await held()
       const page = await call('aa', 'task_show', { id, section: 'history' })
+      const { said } = await heard('翻一下前文')
+      unanswered = said
       return [
         { id },
         { id, section: 'contract' },
         { id, section: 'history', until_seq: page.until_seq, seq: page.until_seq, part: 0 },
+        // 对话翻前文：同一个工具，编号是 q- 开头的，part 从 1 数。
+        { id: said.id, part: 1 },
       ]
     },
   },
@@ -186,6 +245,33 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
         tried: '找过了',
       },
       { ...(await held()), status: 'failed', summary: '做不成', reason: '没有数据' },
+      {
+        ...(await held()),
+        status: 'approval',
+        summary: '要发布',
+        did: [DID],
+        idempotency_key: 'k3',
+      },
+      noted,
+      async () => ({
+        ...(await heard('你好')).said,
+        status: 'reply',
+        summary: '你好',
+        idempotency_key: 'k4',
+      }),
+      async () => ({
+        ...(await heard('去整理一下周报')).said,
+        status: 'start',
+        summary: '整理周报',
+        idempotency_key: 'k5',
+      }),
+      routed,
+      async () => ({
+        ...(await heard('做个别的')).said,
+        status: 'failed',
+        summary: '做不成',
+        reason: '不会',
+      }),
     ],
   },
   kb_search: {
@@ -206,12 +292,11 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
       {
         goal: '再整理一份',
         workspace: WS,
-        deliverable: 'general',
         context: ['说明'],
         parent: (await held()).id,
         idempotency_key: 'k2',
         skills: ['hello'],
-        assignee: 'aa',
+        assignee: 'cc',
         owner_sign_off: true,
       },
     ],
@@ -332,7 +417,8 @@ for (const [name, { role, calls }] of Object.entries(CALLS)) {
     if (name === 'task_list') expect(props.limit).toMatchObject({ maximum: ROLE_LIST_LIMIT_MAX })
     if (name === 'data_put') expect(props.status).toMatchObject({ enum: ['ok', 'fail'] })
     const used = new Set<string>()
-    for (const args of await calls()) {
+    for (const next of await calls()) {
+      const args = typeof next === 'function' ? await next() : next
       await call(role, name, args)
       for (const [key, value] of Object.entries(args)) {
         const choices = props[key]?.enum

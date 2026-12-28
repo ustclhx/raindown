@@ -264,12 +264,13 @@ describe('页头导航与排列入口（第 7A 节）', () => {
       const nav = navOf(page.html).filter((n) => !n.href.startsWith('/ui/projects/'))
       expect(nav.map((n) => `${n.label} ${n.href}`)).toEqual([
         '看板 /ui/board',
+        '对话 /ui/chats',
         '项目 /ui/projects',
         '知识 /ui/knowledge',
         '日报 /ui/reports',
         'bot 和角色 /ui/roles',
       ])
-      expect(tabsOf(page.html).map((n) => n.label)).toEqual(['看板', '项目', '知识', 'bot'])
+      expect(tabsOf(page.html).map((n) => n.label)).toEqual(['看板', '对话', '项目', '知识', 'bot'])
       expect(currentOf(page.html)).toEqual([name])
       expect(page.html.includes('需要我的')).toBe(false)
     }

@@ -1,0 +1,164 @@
+{
+  "$id": "https://raindown.local/schemas/role/chat-page.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "const": "chat"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^q-[0-9a-f]{16}$",
+      "description": "一轮的编号，由中枢分配"
+    },
+    "part": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "before": {
+      "minItems": 1,
+      "maxItems": 6,
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "me"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          },
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string",
+                "enum": [
+                  "owner",
+                  "me"
+                ]
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "const": "external"
+              }
+            ],
+            "items": false,
+            "minItems": 3,
+            "maxItems": 3
+          }
+        ]
+      }
+    },
+    "material": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "owner",
+                      "me"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^role:[\\s\\S]{0,}$"
+                  }
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          },
+          {
+            "type": "array",
+            "prefixItems": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "owner",
+                      "me"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^role:[\\s\\S]{0,}$"
+                  }
+                ]
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "const": "external"
+              }
+            ],
+            "items": false,
+            "minItems": 3,
+            "maxItems": 3
+          }
+        ]
+      }
+    },
+    "piece": {
+      "description": "这一句一页放不下：这是第几段、共几段，按次序拼起来是全文",
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9007199254740991
+        }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "next": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "kind",
+    "id",
+    "part"
+  ],
+  "additionalProperties": false
+}

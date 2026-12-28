@@ -230,8 +230,8 @@ const BREAKS: Break<WalkRule>[] = [
     edits: [
       [
         'delivery/queue.ts',
-        "o.refuse(task, principal, 'claim') !== null",
-        "o.refuse(task, principal, 'claim')?.code === 'flow_full'",
+        "o.refuse(task, principal, 'claim', undefined) !== null",
+        "o.refuse(task, principal, 'claim', undefined)?.code === 'flow_full'",
       ],
     ],
   },

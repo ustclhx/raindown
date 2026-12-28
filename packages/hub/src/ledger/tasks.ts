@@ -582,7 +582,7 @@ export function createTaskService(o: TaskServiceOptions): TaskService {
         if (code !== null && code !== 'role_not_authorized') {
           return assigneeFailure(code, role.id)
         }
-        const refusal = o.hooks?.refuse(current, role, 'assign') ?? null
+        const refusal = o.hooks?.refuse(current, role, 'assign', undefined) ?? null
         if (refusal !== null) {
           return fail(PROTOCOL_ERRORS[refusal.code].kind, refusal.code, refusal.message)
         }

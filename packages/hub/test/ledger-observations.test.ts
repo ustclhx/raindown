@@ -27,6 +27,7 @@ import {
   stepClock,
   submissionIdOf,
   tempLedger,
+  testApprovalUrl,
   WS,
 } from './ledger-helpers.ts'
 
@@ -1394,6 +1395,8 @@ test('取代不改旧领取的到期、换手原因，已完结不能再取代',
     )
     if (mode === 'active') {
       const service = createDeliveryService({
+        approvalUrl: testApprovalUrl,
+        entry: null,
         ledger: store,
         home: dir,
         workspaceExists: () => true,

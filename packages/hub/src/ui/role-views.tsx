@@ -905,7 +905,7 @@ export interface RoleDetailModel {
   /** 地址里带了 `step`：只出向导的那一步；没带是整张角色页。 */
   step: WizardStep | null
   last_used_at: string | null
-  /** 是哪几个项目的总入口、开没开建任务；总入口还没打开时为 null。 */
+  /** 是哪几个项目的总入口、开没开建任务；角色文件读不出来时为 null。 */
   entryOf: { projects: string[]; can: boolean } | null
   /** 手里没结束的任务，按状态排好。 */
   held: HeldTask[]
@@ -2029,7 +2029,7 @@ const WakeSection: FC<{ model: RoleDetailModel; wake: WakeModel }> = ({ model, w
           <Disclosure summary="修改通知方式" open={model.step !== null || wake.problems.length > 0}>
             <div className="flex flex-col gap-4">
               <p className="text-body text-muted-foreground">
-                它不在这台电脑上，或者不会自己来查任务，就选“收通知”；会自己来查的，选“自己来”。只有你本人操作时才通知它：把任务指给它（新建、重试或放回），把任务转给它，回答它的提问，退回它的结果单。指给它的任务从这时开始计时，到时间没人领就转给你。角色建的任务，在你本人重试或放回之前不通知，也不会到时转给你。
+                它不在这台电脑上，或者不会自己来查任务，就选“收通知”；会自己来查的，选“自己来”。这些时候会通知它：你在对话里跟它说话，把任务指给它（新建、重试或放回），把任务转给它，回答它的提问，对重要的事点了同意或不同意，退回它的结果单；总入口替你派给它的也一样。指给它的任务从这时开始计时，到时间没人领就转给你。
               </p>
               <WakeForm
                 action={actionHref(model.id, '', model.step)}

@@ -424,7 +424,7 @@ async function open(base: WalkBase, seed: number) {
       const role = await loadPrincipal(at.home, s.who.id)
       const task = h.store.getTask(s.task_id) as TaskView
       if (freeOf(s.who.id) <= 0) continue
-      const no = role.ok ? h.runtime.hooks.refuse(task, role.data, 'claim') : role.error
+      const no = role.ok ? h.runtime.hooks.refuse(task, role.data, 'claim', undefined) : role.error
       const seq = roundOf(s.task_id)
       const called =
         seq !== undefined && calledAt.has(seq) && (self(s.who.id) || rang.has(s.who.id))

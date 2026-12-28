@@ -28,6 +28,7 @@ import {
   type DeliveryContract,
   type DeliveryRecord,
   type DeliveryReportData,
+  type DeliveryReportRequest,
   deliveryReportKeys,
   deliveryReportRequest,
   deriveProvenance,
@@ -62,11 +63,7 @@ import {
   matchPolicyRules,
   type NormalizedSheet,
   normalizeSheet,
-  OPEN_ROLE_TOOLS,
-  type OpenDeliveryReportData,
-  type OpenDeliveryReportRequest,
   ok,
-  openDeliveryReportRequest,
   type PermitCode,
   type PermitRole,
   type PermitTask,
@@ -90,6 +87,7 @@ import {
   readableEntryIds,
   returnTaskRequest,
   roleActor,
+  roleToolInput,
   runChecks,
   type SheetProblem,
   SIGN_OFF_OPTIONS,
@@ -106,6 +104,7 @@ import {
   type TaskDeliveryDetail,
   type TaskView,
   taskAssignee,
+  taskCreateDeliveryOp,
   taskKnowledgeOf,
   taskNotFound,
   toReportQuestion,
@@ -116,6 +115,7 @@ import {
   workspaceProblemText,
 } from '@raindown/core'
 import type { z } from 'zod'
+import { NOT_ENTRY } from '../chat/entry.ts'
 import type { EntryService } from '../chat/types.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import {
@@ -272,16 +272,13 @@ export interface DeliveryServiceOptions {
   platformSignOff?: (q: Pick<SignOffQuestion, 'role' | 'submitted_at'>) => boolean
   /** 对话和工作流的接入点（add-task-sharing-rules D8）；不给就是都没有。 */
   hooks?: DeliveryHooks
+  /** 任务页上那张点头卡片的地址（add-conversation D11），写在申请点头的回执里。 */
+  approvalUrl: (taskId: string, approvalId: string) => string
   /**
-   * 任务页上那张点头卡片的地址（add-conversation D11）。给了才收申请点头、`did` 和 `seen_note`；
-   * 不给就是还没接上，上报的格式和原来一样。
+   * 总入口（add-conversation D9、D10）：角色建单只有这个项目此刻的总入口能建，算使用者在别处交代的。
+   * 必须写明：null 是没有总入口，角色一律不能建。
    */
-  approvalUrl?: (taskId: string, approvalId: string) => string
-  /**
-   * 总入口（add-conversation D9、D10）。给了以后，角色建单只有这个项目此刻的总入口能建，算使用者在别处交代的；
-   * 不给就是还没打开，和原来一样。
-   */
-  entry?: Pick<EntryService, 'mayCreate' | 'quotaLeft'>
+  entry: Pick<EntryService, 'mayCreate' | 'quotaLeft'> | null
   /** 断开时没能关掉的点头：重新领、上报之前先补关，关不上这一次就不收（add-conversation D11）。 */
   approvals?: Pick<ApprovalUpkeep, 'close'>
   now?: () => number
@@ -333,7 +330,7 @@ export interface DeliveryService {
     id: string,
     body: unknown,
     opts: { caller: Caller; confirm?: () => Promise<Result<Principal>> } & Arrival,
-  ): Promise<Result<OpenDeliveryReportData>>
+  ): Promise<Result<DeliveryReportData>>
   /** `on_page`：来自旁边写着要看的原因的网页表单，由那张表单的处理写明，请求里带不进来（add-conversation D12）。 */
   acceptTask(
     id: string,
@@ -453,24 +450,14 @@ export function claimPolicy(
 }
 
 /**
- * 建任务的幂等命中，各个建单入口都用它：先核调用方此刻看不看得到那张任务，看不到的一律是同一个冲突，不带任何
- * 任务信息（add-task-sharing-rules D4）；看得到的再比，同项目返回原任务，跨项目返回 `idempotency_conflict`，
- * 且不返回原任务的任何内容。交付任务"要不要亲自看"不同时同样冲突。查哪个键由 `taskKeyPrefix` 定。
+ * 使用者建任务的幂等命中：同项目返回原任务，跨项目返回 `idempotency_conflict`，且不返回原任务的任何内容。
+ *交付任务"要不要亲自看"不同时同样冲突。查哪个键由 `taskKeyPrefix` 定。
  */
-export function idempotencyHit(
+function idempotencyHit(
   hit: TaskView | null,
-  caller: Caller,
   want: { workspace: string; owner_sign_off?: boolean },
 ): Result<TaskView | null> {
   if (!hit) return ok(null)
-  if (caller.kind === 'role' && !canSeeTask(caller.principal, visibilityOfTask(hit))) {
-    return fail(
-      'failure',
-      'idempotency_conflict',
-      '这个幂等键已经用过，不会再建。确实要另建一张，请换一个键',
-      { field: 'idempotency_key' },
-    )
-  }
   if (hit.workspace === want.workspace) {
     // 同一个键、"要不要亲自看"却不同：不能悄悄返回另一种要求的任务（add-auto-accept D3）。旧任务没有这一项，不比。
     const had = hit.contract.owner_sign_off
@@ -515,24 +502,23 @@ function sameRelay(hit: TaskView | null, want: DeliveryContract): Result<TaskVie
 }
 
 /**
- * 角色建的任务给它看的样子（D6、D9）：不含授权依据，幂等键去掉落账时加的前缀。替使用者交代给别的角色的，
+ * 角色（只有总入口）替使用者建的任务给它看的样子（D6、D9）：不含授权依据，幂等键去掉落账时加的前缀。
  * 它看不到后来怎样了：到哪一步、在谁手上都写建成那一刻的，原样重发拿到的也一样。
  */
 export function roleCreatedTask(task: TaskView, roleId: string): RoleCreatedTask {
   const c = task.contract
-  const relayed = task.basis?.kind === 'relayed'
-  const prefix = taskKeyPrefix(roleActor(roleId), task.basis?.kind ?? null)
+  const prefix = taskKeyPrefix(roleActor(roleId), 'relayed')
   const key = c.idempotency_key
   return {
     id: task.id,
     workspace: task.workspace,
-    status: relayed ? 'queued' : task.status,
+    status: 'queued',
     goal: c.goal,
     context: [...(c.context ?? [])],
     deliverable: task.deliverable
       ? { name: task.deliverable.name, version: task.deliverable.version }
       : null,
-    assignee: relayed ? (c.assignee ?? null) : taskAssignee(task),
+    assignee: c.assignee ?? null,
     owner_sign_off: signOffReason(c, task.deliverable) !== null,
     parent: c.parent ?? null,
     idempotency_key:
@@ -854,9 +840,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       allowed,
     })
 
-  /** 别处交代的，请求怎么写和打开后的工具一样：必须写指给谁和重发号，不能自己选约定、负责人（D9）。 */
+  /** 别处交代的，请求怎么写和角色清单里的工具一样：必须写指给谁和重发号，不能自己选约定、负责人（D9）。 */
   function relayForm(body: unknown): Result<unknown> {
-    const { input } = OPEN_ROLE_TOOLS.task_create
+    const input = roleToolInput(taskCreateDeliveryOp)
     const parsed = input.safeParse(body)
     return parsed.success
       ? ok(null)
@@ -1106,15 +1092,15 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     caller: Caller,
     task: DeliveryTaskView,
     claim: ClaimView,
-    report: OpenDeliveryReportRequest,
+    report: DeliveryReportRequest,
     events: readonly LedgerEvent[],
     at: number,
     late: { arrived_at?: string },
-  ): Result<OpenDeliveryReportData> {
+  ): Result<DeliveryReportData> {
     const { did = [], idempotency_key = '' } = report
     const [thing] = did
     // 格式已经核过：恰好写全的一件，重发号必带。
-    if (thing === undefined || !('action' in thing) || o.approvalUrl === undefined) {
+    if (thing === undefined || !('action' in thing)) {
       return fail('failure', 'internal_error', '申请点头的内容不全')
     }
     if (caller.kind !== 'role') {
@@ -1135,9 +1121,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     const digest = reportDigest(report)
     const answered = approvalPause(task, events)
     if (answered !== null && task.status !== 'blocked') return answered
-    const receipt = (id: string, duplicate: boolean): Result<OpenDeliveryReportData> => {
+    const receipt = (id: string, duplicate: boolean): Result<DeliveryReportData> => {
       const a = approvalsOf(ledger.taskEvents(task.id)).find((x) => x.approval_id === id)
-      return a === undefined || o.approvalUrl === undefined
+      return a === undefined
         ? fail('failure', 'internal_error', '申请写入后不可见')
         : ok(receiptOfApproval(a, o.approvalUrl(task.id, id), duplicate))
     }
@@ -1479,7 +1465,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   function roleCreateScope(
     caller: Extract<Caller, { kind: 'role' }>,
     contract: DeliveryContract,
-    /** 装了总入口时，请求的写法对不对；不是总入口的先说不是。 */
+    /** 请求的写法对不对；不是总入口的先说不是。 */
     form: Result<unknown> = ok(null),
   ): Result<{ deliverable: string }> {
     const who = actorPolicy(caller, '建交付任务', { role: 'task_create' })
@@ -1487,10 +1473,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     if (!caller.principal.workspaces.includes(contract.workspace)) {
       return unknownWorkspace(contract.workspace)
     }
-    const may = o.entry?.mayCreate(caller, contract.workspace, contract.assignee ?? '')
-    if (may?.ok === false) return may.error.code === 'not_entry' || form.ok ? may : form
+    const may =
+      o.entry?.mayCreate(caller, contract.workspace, contract.assignee ?? '') ??
+      fail('failure', 'not_entry', NOT_ENTRY)
+    if (!may.ok) return may.error.code === 'not_entry' || form.ok ? may : form
     if (!form.ok) return form
-    const allowed = ok({ deliverable: may?.data.deliverable ?? contract.deliverable })
+    const allowed = ok({ deliverable: may.data.deliverable })
     if (contract.parent === undefined) return allowed
     const parent = ledger.roleTaskLookup(contract.parent)
     if (!parent || !canSeeTask(caller.principal, parent.task)) {
@@ -1676,7 +1664,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     async createTask(body, opts) {
       let { caller } = opts
       // 总入口替使用者交代的：要求超长写还能写多少，等核过它是总入口再说，先换成短的往下核。
-      const relayed = o.entry !== undefined && caller.kind === 'role'
+      const relayed = caller.kind === 'role'
       const long = relayed ? overlong(body) : null
       const short = long === null ? body : { ...(body as object), goal: '太长' }
       const parsed = createDeliveryTaskRequest.safeParse(short)
@@ -1767,7 +1755,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         const hit = key === undefined ? null : ledger.findTaskByIdempotencyKey(key)
         return relayed
           ? sameRelay(hit, stored)
-          : idempotencyHit(hit, caller, {
+          : idempotencyHit(hit, {
               workspace: contract.workspace,
               owner_sign_off: contract.owner_sign_off === true,
             })
@@ -1934,7 +1922,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           deliverable: pinned.data,
           knowledge: fixed.data,
           ...(probeSnapshot.data ? { probe_snapshot: probeSnapshot.data } : {}),
-          ...(relayed && caller.kind === 'role'
+          ...(caller.kind === 'role'
             ? { basis: { kind: 'relayed' as const, entry: caller.principal.id } }
             : {}),
           ...(readonly ? { readonly: true } : {}),
@@ -2083,7 +2071,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       const { caller } = opts
       if (caller.kind !== 'role') return fail('failure', 'forbidden', '领下一件只给角色凭据')
       if (!claimNextRequest.safeParse(body).success) {
-        return fail('usage', 'invalid_arguments', '领下一件不收参数；要领指定的任务请带编号领取')
+        return fail(
+          'usage',
+          'invalid_arguments',
+          '领下一件只收 seen（上次回执里给的）；要领指定的任务请带编号领取',
+        )
       }
       // 从这里到写入都是同步代码：同时来领，每张只给一个，名额也不会超。
       const onlyTrial = trialOnly(caller)
@@ -2196,7 +2188,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       }
       // 只有工作流的任务收 `model`；别的照旧，带了就是不认识的键。
       const ofFlow = flowBasisOf(task) !== null
-      const request = ofFlow ? flowReportRequest : deliveryReportRequest
+      const request: z.ZodType<DeliveryReportRequest & Pick<FlowReportRequest, 'model'>> = ofFlow
+        ? flowReportRequest
+        : deliveryReportRequest
       // 结束了的领取（签收完成与审查交了就结束除外）在查找提交之前拒绝；换手、到期、被接手后还来写的记次数（D11）。
       // 因报失败结束的，只放行报失败时那个重发号、同样的内容，返回原结果（add-bot-connect D14）。
       if (claim.state === 'ended' && claim.end_reason === 'failed') {
@@ -2228,9 +2222,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         rejections.record(claim.claim_id, 'expired', at)
         return claimInactive(claim.claim_id, 'expired')
       }
-      const schema: z.ZodType<OpenDeliveryReportRequest & Pick<FlowReportRequest, 'model'>> =
-        ofFlow || o.approvalUrl === undefined ? request : openDeliveryReportRequest
-      const parsed = schema.safeParse(body)
+      const parsed = request.safeParse(body)
       if (!parsed.success) {
         const status = (body as Record<string, unknown>).status
         return invalidArguments('交付上报', parsed.error.issues, body, deliveryReportKeys(status))

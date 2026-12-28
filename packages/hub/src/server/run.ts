@@ -5,6 +5,7 @@ import {
   chatDigest,
   createBotArchive,
   EMPTY_INBOX_CONFIG,
+  entryProjectsOf,
   fail,
   type HubStatusData,
   inboxActRequest,
@@ -18,6 +19,7 @@ import {
   loadChannelsConfig,
   loadInboxConfig,
   loadPrincipal,
+  loadPrincipalSync,
   ok,
   onMeaningProblem,
   type PrincipalKind,
@@ -58,6 +60,8 @@ import {
 } from '../channels/telegram/plugin.ts'
 import { createTelegramRoutes } from '../channels/telegram/routes.ts'
 import type { ChannelSpec } from '../channels/types.ts'
+import { createEntryService } from '../chat/entry.ts'
+import { chatHooks, createChatService } from '../chat/service.ts'
 import {
   type CimdOptions,
   type ConnectBackend,
@@ -67,10 +71,15 @@ import {
 import { type ObservationsStore, observationsPath, openObservations } from '../data/observations.ts'
 import { createDataRoutes, writeSamples } from '../data/routes.ts'
 import { createSourceService, hubSampleAccess } from '../data/sources.ts'
-import { type ApprovalUpkeep, createApprovalUpkeep } from '../delivery/approval.ts'
+import {
+  type ApprovalUpkeep,
+  createApprovalService,
+  createApprovalUpkeep,
+} from '../delivery/approval.ts'
 import { createEvidenceService, type EvidenceService } from '../delivery/evidence.ts'
 import { startClaimExpiry } from '../delivery/expiry.ts'
-import { joinDeliveryHooks } from '../delivery/hooks.ts'
+import { type DeliveryHooks, joinDeliveryHooks, lateRefuse } from '../delivery/hooks.ts'
+import { createNoteService, talkHooks } from '../delivery/notes.ts'
 import { createDeliveryRoutes } from '../delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../delivery/service.ts'
 import {
@@ -347,7 +356,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let uiPort: number | undefined
   let connect: ConnectBackend | undefined
   // 对话和工作流的接入点（add-task-sharing-rules D8）：领取、上报、重试、说明和通知用同一份。各路做好后在这里装上。
-  const hooks = joinDeliveryHooks()
+  let hooks: DeliveryHooks | undefined
+  const refuse = lateRefuse(() => hooks)
   // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
   // 接口与网页角色页用同一个入口。
   const wakeTest: NonNullable<RunHubOptions['wakeTest']> =
@@ -402,7 +412,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const readPrincipal = options.wake?.principals
       wake = createWakeService({
         ledger,
-        refuse: hooks.refuse,
+        refuse,
         dataHome: options.home,
         now: () => clock.now(),
         setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
@@ -452,7 +462,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       review.start()
       options.review?.onReady?.({ trigger: review })
     },
-    routes: (_ledger, { tokens, logins }) => {
+    routes: (_ledger, { tokens, logins, config }) => {
       if (!ledger) return { mount: [] }
       const store = ledger
       progress = createBotProgressService({
@@ -473,10 +483,35 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
       const approvals = createApprovalUpkeep({ tokens, ledger, logger })
       closeMissedApprovals = approvals
+      // 对话和总入口（add-conversation）：总入口的设置写在项目文件里，对话、交付、角色三处问的是同一个。
+      const registeredSecrets = knownSecretRedactor(redactor.redact)
+      const chatNow = () => clock.now()
+      const entry = createEntryService({
+        ledger,
+        home: options.home,
+        registeredSecrets,
+        now: chatNow,
+        refuse,
+        knowledge,
+      })
+      const chat = createChatService({
+        ledger,
+        home: options.home,
+        credentials: tokens,
+        registeredSecrets,
+        now: chatNow,
+        entry,
+        refuse,
+        wake: { notified: (role, seq) => wake?.notified(role, seq) ?? null },
+        knowledge,
+      })
+      const joined = joinDeliveryHooks(chatHooks(chat), talkHooks(ledger, approvals.missed))
+      hooks = joined
       const roleService = createPrincipalService({
         home: options.home,
         tokens,
         ledger,
+        entryOf: (id) => entryProjectsOf(options.home, id),
         // 最近的叫醒记录（只给本人，D12）：取自同一个发送器。
         recentWakes: (id) => wake?.sender.recent(id) ?? [],
         // 角色文件变了，定时规则立即核对（调度器还没建好时由启动时的那次核对补上）。
@@ -532,7 +567,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const catalogue = catalogueReaderFromHome(options.home)
       const tasks = createTaskService({
         ledger,
-        hooks,
+        hooks: joined,
         rejections,
         principals: readPrincipalFrom(options),
         principalNow: principalNowFrom(options.home),
@@ -546,7 +581,10 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         stopping: () => stopping,
         ledger,
         home: options.home,
-        hooks,
+        hooks: joined,
+        entry,
+        approvalUrl: (task, approval) =>
+          `http://127.0.0.1:${uiPort}/ui/tasks/${encodeURIComponent(task)}#${approval}`,
         rejections,
         credentials: tokens,
         workspaceExists: workspaceCheckFromHome(options.home),
@@ -697,13 +735,17 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
           path: '/',
           app: createSuggestionRoutes(suggestions),
         },
-        { path: '/', app: createTaskRoutes({ ledger, tasks, logger, now: () => clock.now() }) },
+        {
+          path: '/',
+          app: createTaskRoutes({ ledger, tasks, chat, logger, now: () => clock.now() }),
+        },
         {
           path: '/',
           app: createDeliveryRoutes(delivery, ledger, {
             samples,
             catalogue,
-            briefExtra: hooks.briefExtra,
+            briefExtra: joined.briefExtra,
+            chat,
             ...(evidence ? { evidence } : {}),
           }),
         },
@@ -716,7 +758,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         },
         {
           path: '/',
-          app: createWorkerReportRoutes({ ledger, delivery }),
+          app: createWorkerReportRoutes({ ledger, delivery, chat }),
         },
         { path: '/', app: createInboxRoutes(inboxDeps) },
         // 角色的知识读取（add-role-claims D6）：只接受角色凭据。
@@ -761,6 +803,19 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
               // 再查一次（add-observations-and-triage D22）：与接口同一个取证服务。
               ...(evidence ? { evidence } : {}),
               signOffStatus,
+            },
+            // 对话、总入口（add-conversation D15）；点头和补话（D11、D13）只有网页上点的算。
+            chats: {
+              chat,
+              entry,
+              approvals: createApprovalService({
+                ledger,
+                principals: readPrincipalFrom(options),
+                upkeep: approvals,
+                now: chatNow,
+              }),
+              notes: createNoteService({ ledger, now: chatNow }),
+              backupDays: () => config.backup_keep,
             },
             // 项目与数据源页（add-observations-and-triage 9A）：与接口同一个数据源服务、采样文件、探测服务，
             // 上传走收数据口同一段写入与判定。
@@ -852,6 +907,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         slots: wake,
         configSync: () => configSync?.sync(),
         ...(closeMissedApprovals ? { approvals: closeMissedApprovals } : {}),
+        chat: {
+          ledger,
+          nameOf: (id) => {
+            const role = loadPrincipalSync(options.home, id)
+            return role.ok ? role.data.name : id
+          },
+        },
       })
       // 到期和没来取扫过之后，再给每个角色看一遍：停机期间没叫成的在这里补上（add-bot-connect D16）。
       wake?.review()

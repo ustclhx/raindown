@@ -49,7 +49,8 @@ import { SecretRedactor } from '../src/secrets/redactor.ts'
 import { createSuggestionRoutes } from '../src/suggestions/routes.ts'
 import { createSuggestionService, type SuggestionServiceDeps } from '../src/suggestions/service.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
-import { must, stepClock } from './ledger-helpers.ts'
+import { saveEntry } from './chat-fake.ts'
+import { must, stepClock, testApprovalUrl } from './ledger-helpers.ts'
 import {
   boundRecord,
   roleRecord,
@@ -105,10 +106,10 @@ export async function deliveryEnv(
     signOffStatus?: TaskServiceOptions['signOffStatus']
     /** 对话和工作流的接入点：交付服务、任务服务和交付路由用同一份。 */
     hooks?: DeliveryHooks
-    /** 装上对话（add-conversation 第 3 节）：领取、上报、翻看三处路由都接；要有角色凭据。 */
+    /** 对话有角色凭据就一直装着（add-conversation 第 3 节）；这里换掉其中几样。 */
     chat?: Partial<ChatServiceDeps>
-    /** 装上真的总入口：对话用它，角色建单也归它管（add-conversation D10）；给函数的在外面包一层。 */
-    entry?: true | ((entry: EntryService) => EntryService)
+    /** 真的总入口外面包一层。总入口一直装着：角色建单归它管（add-conversation D10），用 `setEntry` 指定谁当。 */
+    entry?: (entry: EntryService) => EntryService
     /** 交付服务、任务服务和交付路由读的账本换一层（测试补上任务来源）。 */
     servicesLedger?: (store: LedgerStore) => LedgerStore
     /** 建议服务的额外依赖（知识差异的中断替身、时钟等）。 */
@@ -143,27 +144,30 @@ export async function deliveryEnv(
   const rejections = createRejectionLog()
   const registeredSecrets = knownSecretRedactor(redactor.redact)
   const services = opts.servicesLedger?.(store) ?? store
-  const made = opts.entry
-    ? createEntryService({ ledger: store, home, registeredSecrets, now: clock })
-    : undefined
-  const entry = made && typeof opts.entry === 'function' ? opts.entry(made) : made
-  const withEntry = entry ? { entry } : {}
-  const chat =
-    opts.chat && tokenStore
-      ? createChatService({
-          ledger: store,
-          home,
-          credentials: tokenStore,
-          registeredSecrets,
-          now: clock,
-          ...withEntry,
-          ...opts.chat,
-        })
-      : undefined
+  const made = createEntryService({
+    ledger: store,
+    home,
+    registeredSecrets,
+    now: clock.peek,
+    refuse: opts.hooks?.refuse ?? null,
+  })
+  const entry = opts.entry?.(made) ?? made
+  const chat = tokenStore
+    ? createChatService({
+        ledger: store,
+        home,
+        credentials: tokenStore,
+        registeredSecrets,
+        now: clock,
+        entry,
+        refuse: opts.hooks?.refuse ?? null,
+        wake: null,
+        ...opts.chat,
+      })
+    : null
   const parts = [...(chat ? [chatHooks(chat)] : []), ...(opts.hooks ? [opts.hooks] : [])]
   const joined = parts.length === 0 ? undefined : joinDeliveryHooks(...parts)
   const hooks = joined === undefined ? {} : { hooks: joined }
-  const withChat = chat ? { chat } : {}
   const tasks = createTaskService({
     ledger: services,
     ...hooks,
@@ -184,7 +188,8 @@ export async function deliveryEnv(
     now: clock,
     rejections,
     ...(tokenStore ? { credentials: tokenStore } : {}),
-    ...withEntry,
+    entry,
+    approvalUrl: testApprovalUrl,
     ...opts.service,
   })
   const observations = opts.probe ? await openObservations(observationsPath(home)) : undefined
@@ -241,12 +246,12 @@ export async function deliveryEnv(
         }
       : {}),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: store, tasks, now: clock.peek, ...withChat }) },
+      { path: '/', app: createTaskRoutes({ ledger: store, tasks, chat, now: clock.peek }) },
       {
         path: '/',
         app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? services, {
           ...(joined === undefined ? {} : { briefExtra: joined.briefExtra }),
-          ...withChat,
+          chat,
           ...(evidence ? { evidence } : {}),
           ...(opts.samples ? { samples: opts.samples } : {}),
           catalogue: catalogueReaderFromHome(home),
@@ -255,7 +260,7 @@ export async function deliveryEnv(
       ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
       {
         path: '/',
-        app: createWorkerReportRoutes({ ledger: store, delivery, ...withChat }),
+        app: createWorkerReportRoutes({ ledger: store, delivery, chat }),
       },
       { path: '/', app: createInboxRoutes(inboxDeps) },
       { path: '/', app: createReportRoutes(reports, () => '08:30') },
@@ -409,6 +414,10 @@ export async function deliveryEnv(
   const events = (id: string) => store.taskEvents(id)
   const types = (id: string) => store.taskEvents(id).map((e) => e.type)
 
+  /** 使用者把这个角色设成项目的总入口：角色里只有它能建任务（add-conversation D10）。 */
+  const setEntry = (role: string, workspace = WS) =>
+    saveEntry(entry, workspace, { role, can_send_to: null, deliverable: null, paused: false })
+
   const cleanup = () => {
     evidence?.stop()
     probes?.stop()
@@ -439,6 +448,7 @@ export async function deliveryEnv(
     delivery,
     chat,
     entry,
+    setEntry,
     reactor,
     inboxDeps,
     reports,

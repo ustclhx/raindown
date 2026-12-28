@@ -7,6 +7,7 @@ import { createReviewTrigger } from '../src/automation/review.ts'
 import { createDeliveryService } from '../src/delivery/service.ts'
 import { observationBriefInput } from '../src/ledger/observation-brief.ts'
 import { openLedger } from '../src/ledger/store.ts'
+import { testApprovalUrl } from './ledger-helpers.ts'
 
 test('取快照时权限变化或停机，不再写任务', async () => {
   const home = mkdtempSync(join(tmpdir(), 'waiting-'))
@@ -15,6 +16,8 @@ test('取快照时权限变化或停机，不再写任务', async () => {
     let allowed = true
     let stopping = false
     const service = createDeliveryService({
+      approvalUrl: testApprovalUrl,
+      entry: null,
       ledger,
       home,
       workspaceExists: async () => true,
@@ -128,6 +131,8 @@ checks:
 `,
     )
     const service = createDeliveryService({
+      approvalUrl: testApprovalUrl,
+      entry: null,
       ledger,
       home,
       workspaceExists: async () => true,

@@ -53,6 +53,7 @@ async function setup() {
       {
         path: '/',
         app: createUiApp({
+          chats: null,
           sessions,
           inbox,
           port: () => PORT,

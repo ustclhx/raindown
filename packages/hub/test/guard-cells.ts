@@ -25,6 +25,9 @@ export interface CellRequest {
 export const MCP_LIST_ID = 'guard-list-1'
 export const MCP_ACCEPT = { Accept: 'application/json, text/event-stream' }
 
+/** 建任务的重发号，每格一个。 */
+let created = 0
+
 type Prepare = (h: GuardHub, caller: CallerName, shared: Shared) => Promise<CellRequest>
 
 export interface Shared {
@@ -108,7 +111,12 @@ export const CELL_REQUESTS: Record<EndpointName, Prepare> = {
   'telegram-link-code': async () => post('/v1/telegram/link-code'),
   'telegram-unlink': async () => post('/v1/telegram/unlink'),
   'delivery-tasks-create': async () =>
-    post('/v1/delivery-tasks', { goal: '整理周报', workspace: 'ws/demo' }),
+    post('/v1/delivery-tasks', {
+      goal: '整理周报',
+      workspace: 'ws/demo',
+      assignee: GUARD_WAKE_ROLE,
+      idempotency_key: `guard-${++created}`,
+    }),
   'tasks-list': async () => ({ path: '/v1/tasks' }),
   'tasks-show': async (_h, _c, s) => ({ path: `/v1/tasks/${s.visible}` }),
   'events-get': async (_h, _c, s) => ({ path: `/v1/events/${s.visibleSeq}` }),

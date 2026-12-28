@@ -74,6 +74,13 @@ const deliveryBodies = {
   blocked: { claim_id, status: 'blocked', summary: '卡住了', missing: '账号', tried: '找过管理员' },
   failed: { claim_id, status: 'failed', summary: '做不了', reason: '资料已下线' },
   dropped: { claim_id, status: 'dropped', summary: '不用做' },
+  approval: {
+    claim_id,
+    status: 'approval',
+    summary: '要发布',
+    did: [{ action: 'publish', target: 'demo-app', detail: '构建号 1' }],
+    idempotency_key: 'k0',
+  },
 } as const
 
 const ok = (schema: { safeParse(v: unknown): { success: boolean } }, value: unknown) =>
@@ -98,7 +105,7 @@ describe('交付上报格式（D6）', () => {
     expect(ok(deliveryReportRequest, { ...body, claim_id: 'c-1' })).toBe(false)
   })
 
-  test('fields 只在 ready 可用；重发号四种上报都能带，progress 与 dropped 不能', () => {
+  test('fields 只在 ready 可用；重发号五种上报都能带，progress 与 dropped 不能', () => {
     expect(ok(deliveryReportRequest, { ...deliveryBodies.ready, idempotency_key: 'k1' })).toBe(true)
     expect(
       ok(deliveryReportRequest, { ...deliveryBodies.ready, idempotency_key: 'x'.repeat(201) }),

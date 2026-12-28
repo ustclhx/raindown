@@ -13,7 +13,7 @@ import {
   relayedBasis,
   taskFrom,
 } from './basis-fixtures.ts'
-import { deliveryEnv, type Env, OTHER_WS, ROLES, WS } from './delivery-fixtures.ts'
+import { deliveryEnv, type Env, ROLES, WS } from './delivery-fixtures.ts'
 import { ensureRunsOf } from './flow-ledger-fixtures.ts'
 import { must } from './ledger-helpers.ts'
 import { writePrincipal } from './roles-fixtures.ts'
@@ -286,11 +286,13 @@ describe('重复建单', () => {
             : Reflect.get(target, name),
       })
 
-  test('普通建单、对话、别处交代、工作流用同一个原键：互不命中，各取回自己那张', async () => {
+  test('使用者、对话、别处交代、工作流用同一个原键：互不命中，各取回自己那张', async () => {
     const { e, deliverable } = await setup()
+    must(await e.setEntry('bot'))
     const o = { workspace: WS, deliverable, assignee: 'bot2', key: 'k1' }
     taskFrom(e.store, 't-chat', chatBasis, o)
-    taskFrom(e.store, 't-relayed', relayedBasis, o)
+    // 有总入口之前角色自己建的旧任务。
+    taskFrom(e.store, 't-old', undefined, o)
     const draft = flowDraft('t-flow', { workspace: WS, deliverable, role: 'bot2' })
     const withKey = (key: string) =>
       ({
@@ -306,7 +308,7 @@ describe('重复建单', () => {
     const first = await again(e)
     expect(first.status).toBe(201)
     const id = first.body.data.task.id
-    expect(['t-chat', 't-relayed', 't-flow']).not.toContain(id)
+    expect(['t-chat', 't-old', 't-flow']).not.toContain(id)
     expect(first.body.data.task.idempotency_key).toBe('k1')
     must(e.store.rebuild())
     const second = await again(e)
@@ -320,7 +322,7 @@ describe('重复建单', () => {
       of('hub', 'flow'),
       of('user', null),
       of('user', 'chat'),
-    ]).toEqual([id, 't-chat', 't-relayed', 't-flow', undefined, undefined])
+    ]).toEqual(['t-old', 't-chat', id, 't-flow', undefined, undefined])
     // 账本按同一处规则核对：带着来源却用普通建单的键、别的入口的键，都写不进去。
     for (const key of ['k2', `${taskKeyPrefix('hub', 'chat')}k2`, taskKeyPrefix('hub', 'flow')]) {
       const r = e.store.append({ ...withKey(key), task_id: 't-bad' } as EventInput, {
@@ -330,18 +332,19 @@ describe('重复建单', () => {
     }
   })
 
-  test('命中的那张建的人已经看不到：先核看不看得到，都是同一个冲突，不带任务信息；头一次没命中、写入前才命中的也一样', async () => {
+  test('命中的是别的来路的一张：都是同一个冲突，不带任务信息；头一次没命中、写入前才命中的也一样', async () => {
     for (const misses of [0, 1]) {
       let asked = 0
       const { e, deliverable } = await setup(
         undefined,
         lookup((s) => (asked++ < misses ? null : (s.getTask('t-chat') ?? undefined))),
       )
+      must(await e.setEntry('bot'))
       const o = { workspace: WS, deliverable, assignee: 'bot2' }
       taskFrom(e.store, 't-chat', chatBasis, o)
       const seq = e.store.seq()
       const texts: string[] = []
-      for (const over of [{}, { owner_sign_off: true }, { workspace: OTHER_WS, assignee: 'bot' }]) {
+      for (const over of [{}, { owner_sign_off: true }, { assignee: 'helper' }]) {
         asked = 0
         const r = await again(e, over)
         expect([r.status, r.body.error.code]).toEqual([409, 'idempotency_conflict'])
@@ -353,56 +356,5 @@ describe('重复建单', () => {
       expect(texts[0]).not.toContain('整理一下')
       expect(e.store.seq()).toBe(seq)
     }
-  })
-
-  test('查到时还看得到、返回前换了手：再核一次，同样是冲突；没换手的照旧返回', async () => {
-    let handoff = false
-    let env!: Env
-    const { e, deliverable } = await setup(
-      undefined,
-      lookup((s) => {
-        const hit = s.getTask('t-self')
-        if (hit !== null && handoff) {
-          // 查重之后没有等待，这一步排在结果交回路由之前。
-          queueMicrotask(() => {
-            const r = env.store.append(
-              {
-                type: 'task.handed_off',
-                task_id: 't-self',
-                workspace: WS,
-                payload: {
-                  mode: 'reassign',
-                  from_claim_id: null,
-                  previous_claim_id: null,
-                  previous_claimant: null,
-                  stop_confirmed_claim_id: null,
-                  to_claim: {
-                    claim_id: `c-${'0'.repeat(16)}`,
-                    claimant: 'role:bot2',
-                    due_at: new Date(Date.now() + 3_600_000).toISOString(),
-                  },
-                },
-              } as EventInput,
-              { actor: 'user' },
-            )
-            must(r)
-          })
-        }
-        return hit ?? undefined
-      }),
-    )
-    env = e
-    taskFrom(e.store, 't-self', { ...chatBasis, via: 'self' } as TaskBasis, {
-      workspace: WS,
-      deliverable,
-      assignee: 'bot',
-    })
-    const seen = await again(e)
-    expect(seen.body.data).toMatchObject({ created: false, task: { id: 't-self' } })
-    handoff = true
-    const hidden = await again(e)
-    expect(e.store.activeClaim('t-self')?.claimant).toBe('role:bot2')
-    expect([hidden.status, hidden.body.error.code]).toEqual([409, 'idempotency_conflict'])
-    expect(hidden.text).not.toContain('t-self')
   })
 })

@@ -15,6 +15,7 @@ import {
 } from '@raindown/core'
 import { writeKbFile } from '../../core/test/helpers.ts'
 import { type RunningHub, runHub } from '../../hub/src/index.ts'
+import { entryInFile } from '../../hub/test/entry-file.ts'
 import {
   boundRecord,
   boundSecret,
@@ -432,12 +433,12 @@ describe('工具（role-session "角色会话的工具"；knowledge-access、del
     const makerTools = await maker.tools()
     expect(makerTools.map((t) => t.name)).toEqual([...SIX, 'task_create'])
     expect(JSON.stringify(makerTools.filter((t) => t.name !== 'task_create'))).toBe(a)
-    // 说明是代码常量：task_claim 写明按 brief.more 补读，task_show 写明 section，raindown_report 写明提问三件套与停手。
+    // 说明是代码常量：task_claim 写明没放全的按 more 补读，task_show 写明 section，raindown_report 写明提问三件套与停手。
     const byName = Object.fromEntries(JSON.parse(a).map((t: { name: string }) => [t.name, t]))
-    expect(byName.task_claim.description).toContain('brief.more')
-    expect(byName.task_claim.description).toContain('claim_id')
+    expect(byName.task_claim.description).toContain('没放全的按 more 读')
+    expect(byName.task_claim.description).toContain('返回 claim_id（上报要带）')
     expect(byName.task_show.description).toContain('section=contract')
-    expect(byName.raindown_report.description).toContain('claim_id')
+    expect(byName.raindown_report.description).toContain('返回说请停手就停手')
     expect(byName.raindown_report.description).toContain('recommended')
   }, 30_000)
 
@@ -465,11 +466,11 @@ describe('工具（role-session "角色会话的工具"；knowledge-access、del
     // 知识：角色读不到日志，说明只能说读不到，不能说能检索日志。
     expect(tools.kb_search).not.toContain('检索 brain 条目和工作日志')
     expect(tools.kb_search).toContain('不含工作日志')
-    // 建任务：查过就完成，要亲自看的只有使用者能签收，托管建任务不在角色工具里。
+    // 建任务：只有总入口能用，要亲自看的只有使用者能签收，托管建任务不在角色工具里。
     for (const word of ['task_create_managed', '由你签收', '执行配置', 'task create']) {
       expect(tools.task_create).not.toContain(word)
     }
-    expect(tools.task_create).toContain('检查都通过就自动完成')
+    expect(tools.task_create).toContain('只有总入口能用')
   }, 30_000)
 
   test('试单提示词里写的工具名都是角色会话列出的工具', () => {
@@ -481,14 +482,24 @@ describe('工具（role-session "角色会话的工具"；knowledge-access、del
 })
 
 describe('角色会话的读写（8.4a）', () => {
-  test('建任务：开了能力的角色建成、同键重试返回原任务；能力在会话中被收回后 403 forbidden、账本不变', async () => {
+  test('建任务：总入口建成、同键重试返回原任务；能力在会话中被收回后 403 forbidden、账本不变', async () => {
     const env = await setup()
     const home = await env.sessionHome()
     const s = await session(home, {
       role: 'maker',
       env: { RAINDOWN_HUB_TOKEN_FILE: env.credFile(3) },
     })
-    const body = { goal: '复核周报', workspace: 'ws/demo', idempotency_key: 'weekly-1' }
+    const body = {
+      goal: '复核周报',
+      workspace: 'ws/demo',
+      assignee: 'bot',
+      idempotency_key: 'weekly-1',
+    }
+    const before = await env.ledgerSeq()
+    const notYet = await s.call('task_create', body)
+    expect([notYet.isError, errorCode(notYet)]).toEqual([true, 'not_entry'])
+    expect(await env.ledgerSeq()).toBe(before)
+    entryInFile(env.hubHome, 'ws/demo', 'maker')
     const first = await s.call('task_create', body)
     expect(first.isError).toBe(false)
     expect(first.doc.data).toMatchObject({

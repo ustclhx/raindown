@@ -18,7 +18,9 @@ import {
   readableEntryIds,
 } from '@raindown/core'
 import { initTempHome, writeWorkspace } from '../../core/test/helpers.ts'
-import type { DeliveryHooks, RoleCaller } from '../src/delivery/hooks.ts'
+import { createEntryService } from '../src/chat/entry.ts'
+import { chatHooks, createChatService } from '../src/chat/service.ts'
+import { type DeliveryHooks, joinDeliveryHooks, type RoleCaller } from '../src/delivery/hooks.ts'
 import { createDeliveryRoutes } from '../src/delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../src/delivery/service.ts'
 import { flowBasisOf } from '../src/flows/basis.ts'
@@ -44,7 +46,7 @@ import { createReportRoutes } from '../src/reports/routes.ts'
 import type { WakeTransport } from '../src/wake/sender.ts'
 import { createWakeService, type WakeService } from '../src/wake/service.ts'
 import { createWorkerReportRoutes } from '../src/worker-report/routes.ts'
-import { must } from './ledger-helpers.ts'
+import { must, testApprovalUrl } from './ledger-helpers.ts'
 import { roleRecord, roleSecret, writePrincipal, writeRegistry } from './roles-fixtures.ts'
 import { FakeClock, testToken } from './server-fixtures.ts'
 
@@ -224,11 +226,25 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     ...(o.knowledge ? { knowledge: o.knowledge } : {}),
     ...(o.logger ? { logger: o.logger } : {}),
   })
-  const hooks = o.hooks?.(runtime.hooks) ?? runtime.hooks
   const services = o.services?.(store) ?? store
   const credentials = must(await openTokenStore(home))
   const rejections = createRejectionLog()
   const registeredSecrets = knownSecretRedactor((t) => t)
+  const flowHooks = o.hooks?.(runtime.hooks) ?? runtime.hooks
+  let wake: WakeService | undefined
+  const { refuse } = flowHooks
+  const entry = createEntryService({ ledger: store, home, registeredSecrets, now, refuse })
+  const chat = createChatService({
+    ledger: store,
+    home,
+    credentials,
+    registeredSecrets,
+    now,
+    entry,
+    refuse,
+    wake: { notified: (role, seq) => wake?.notified(role, seq) ?? null },
+  })
+  const hooks = joinDeliveryHooks(chatHooks(chat), flowHooks)
   const catalogue = catalogueReaderFromHome(home)
   const tasks = createTaskService({
     ledger: services,
@@ -249,6 +265,8 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     now,
     rejections,
     credentials,
+    entry,
+    approvalUrl: testApprovalUrl,
   })
   const reactor = o.inbox
     ? createInboxReactor({
@@ -259,7 +277,6 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
       })
     : undefined
   reactor?.start()
-  let wake: WakeService | undefined
   if (o.wake) {
     const { reads } = o
     wake = createWakeService({
@@ -303,15 +320,16 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     tokens: credentials,
     principals: (id: string) => loadPrincipal(home, id),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: store, tasks, now }) },
+      { path: '/', app: createTaskRoutes({ ledger: store, tasks, chat, now }) },
       {
         path: '/',
         app: createDeliveryRoutes(delivery, services, {
           briefExtra: hooks.briefExtra,
+          chat,
           catalogue,
         }),
       },
-      { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
+      { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery, chat }) },
       { path: '/', app: createInboxRoutes({ ledger: store, home, tasks }) },
       { path: '/', app: createReportRoutes(reports, () => '08:30') },
       { path: '/', app: createKbRoutes({ home, ledger: store, now }) },
@@ -492,6 +510,7 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
     wake,
     tasks,
     delivery,
+    chat,
     reports,
     send,
     secretOf,

@@ -1,7 +1,7 @@
 import { checkWritableHome } from './ledger/compat.ts'
 import { invalidArgumentsFailure, userFieldSegment } from './ledger/issues.ts'
 import { applyBinding } from './ops/binding.ts'
-import type { OpContext, Operation } from './ops/operation.ts'
+import { type OpContext, type Operation, roleCallInput } from './ops/operation.ts'
 import { fail, type Result } from './result.ts'
 import { issueDetail, unknownSettingHelp } from './validation-issue.ts'
 
@@ -77,7 +77,10 @@ export async function invokeOperation<I, O>(
   raw: unknown,
   ctx: OpContext,
 ): Promise<Result<O>> {
-  const parsed = parseOperationInput<I>(op, raw)
+  const parsed = parseOperationInput<I>(
+    ctx.binding?.kind === 'role' ? { ...op, input: roleCallInput(op) } : op,
+    raw,
+  )
   if (!parsed.ok) return parsed
   // 旧版本建的数据目录只能看不能写。角色会话的写操作全部经中枢，不查；只绑定项目的会话能在本地写，要查。
   if (op.access !== 'read' && ctx.binding?.kind !== 'role') {

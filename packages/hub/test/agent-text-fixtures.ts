@@ -16,9 +16,11 @@ import { roleRecord } from './roles-fixtures.ts'
 
 const WS = 'ws/demo'
 
-/** 量的角色：凭据编号与另开的能力。前三种是常见的，后两种补齐其余工具，每个角色工具都量得到。 */
+/** 量的角色：凭据编号与另开的能力。前四种是常见的，后两种补齐其余工具，每个角色工具都量得到。 */
 export const SIZE_ROLES = {
   'bot-min': { cred: 2, can: [], external: false },
+  /** 总入口只要开"建任务"。 */
+  'bot-entry': { cred: 7, can: ['task_create'], external: false },
   'bot-maker': { cred: 3, can: ['task_create', 'kb_propose'], external: false },
   'bot-advisor': { cred: 4, can: ['task_propose', 'kb_propose'], external: false },
   'bot-data': { cred: 5, can: ['data_put', 'data_query'], external: false },

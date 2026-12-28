@@ -123,11 +123,14 @@ export function startClaimExpiry(o: {
   flows?: () => unknown
   /** 断开时没能关掉的点头在这里补关（add-conversation D11）。 */
   approvals?: { sweep(): void }
-  /** 对话（add-conversation D2、D14）：取走没回的作废、没人来取的提醒、删掉的接着清。`nameOf` 是角色的显示名。 */
-  chat?: {
+  /**
+   * 对话（add-conversation D2、D14）：取走没回的作废、没人来取的提醒、删掉的接着清。`nameOf` 是角色的显示名。
+   * 必须写明：null 是没有对话。
+   */
+  chat: {
     ledger: Pick<LedgerStore, 'append' | 'chats' | 'getInboxItem'>
     nameOf(role: string): string
-  }
+  } | null
 }): () => void {
   const pickup = o.pickupOverdue ?? sweepPickupOverdue
   const steps: [string, () => unknown][] = [
