@@ -1,21 +1,32 @@
 import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
 import { tidyHtml } from './tidy-html.ts'
 
+/** 登录码在地址里，出错的原因也会带上地址：断线、超时、返回不对都只报这一句，不附带原因。 */
+export const LOGIN_FAILED = '没能登录网页：中枢没有正常回应，请看它是不是在运行，再跑一次'
+
+async function sessionOf(url: string, userToken: string): Promise<string> {
+  const signal = AbortSignal.timeout(10_000)
+  try {
+    const issued = await fetch(`${url}/v1/ui/login-code`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${userToken}`, 'Content-Type': 'application/json' },
+      body: '{}',
+      signal,
+    })
+    const { data } = (await issued.json()) as { data: { login_path: string } }
+    const login = await fetch(`${url}${data.login_path}`, { redirect: 'manual', signal })
+    const value = /raindown_ui_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1]
+    if (value) return value
+  } catch {}
+  throw new Error(LOGIN_FAILED)
+}
+
 /**
  * 在真的中枢上用网页：真的登录码换会话，打开页面、交表单都和浏览器发的一样，成功的提交跟着跳到下一页。
  * 角色、约定这些不归网页管的，用 `/v1` 接口另做。
  */
 export async function hubBrowser(url: string, userToken: string) {
-  const issued = await fetch(`${url}/v1/ui/login-code`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${userToken}`, 'Content-Type': 'application/json' },
-    body: '{}',
-  })
-  const { data } = (await issued.json()) as { data: { login_path: string } }
-  const login = await fetch(`${url}${data.login_path}`, { redirect: 'manual' })
-  const value = /raindown_ui_session=([^;]+)/.exec(login.headers.get('set-cookie') ?? '')?.[1]
-  if (!value) throw new Error('没有会话 cookie')
-  const Cookie = `raindown_ui_session=${value}`
+  const Cookie = `raindown_ui_session=${await sessionOf(url, userToken)}`
 
   const open = async (path: string) => {
     const res = await fetch(`${url}${path.replace(/#.*$/, '')}`, {

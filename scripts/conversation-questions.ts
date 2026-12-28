@@ -102,10 +102,11 @@ export const BOT_QUESTIONS: readonly BotQuestion[] = [
   { id: 'q10', kind: 'ask', text: '“自动完成”和“我签收”有什么不一样？' },
 ]
 
-/** 两个平台的 bot 在同一个对话里各回一次、转一次、各做一张任务，做的时候补一句。 */
+/** 两个平台的 bot 在同一个对话里各回一次，互相转一次（甲的给乙、乙的给甲），各做一张任务，做的时候补一句。 */
 export const RELAY = {
   first: '新版的介绍，你觉得最该先说哪一点？一两句就行。',
   forward: '上面是另一个 bot 的看法，你同意吗？一两句说说。',
+  back: '上面是另一个 bot 看过你的话之后说的，你怎么看？一两句说说。',
   work: LIST,
   note: '其中一个问题要写：怎么删除账号。',
 } as const
