@@ -352,6 +352,8 @@ async function open(base: CallBase, seed: number) {
       // 轮到了、收得到，这一次清扫就叫过；一直通着的，补发的时间过了就送到了。
       if (now > since && listening(role) && !down.has(role) && got.length === 0)
         blame('轮到了却没叫', `${role} ${seq}`)
+      // 没登记通知的收不到，不算。
+      if (!listening(role)) continue
       if (now - since > SETTLED && got.length < 3 && !got.some((x) => x.ok))
         blame('轮到了却没叫', `${role} ${seq} 叫过 ${got.length} 次都没送到，不再补了`)
     }
