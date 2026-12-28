@@ -28,6 +28,7 @@ import {
 } from './board-cards.tsx'
 import { Time } from './page.tsx'
 import { goText, isWebLink } from './progress-views.tsx'
+import { UndeliveredList } from './task-actions-view.tsx'
 import { currentSubmission, TaskReview, taskSignOff } from './task-review-view.tsx'
 import { ErrorBanner, external, taskHref } from './task-shared.tsx'
 import type { TaskPageModel } from './task-views.tsx'
@@ -166,6 +167,7 @@ const TaskPane: FC<{
       />
       {card.folded === undefined ? null : external(true, <p>{card.folded}</p>)}
       <ErrorBanner error={detail.error} />
+      <UndeliveredList model={detail} />
       {card.run ? <CardRun run={card.run} /> : null}
       {s.ask && bar === null ? (
         <Ask {...s.ask} href={s.href}>

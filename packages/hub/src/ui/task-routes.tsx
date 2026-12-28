@@ -87,7 +87,7 @@ import type { ProgressReader } from './progress-board.ts'
 import type { TaskProgress } from './progress-views.tsx'
 import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
 import { EXTERNAL_SUGGESTION, suggestionName } from './suggestion-names.ts'
-import { nameOf as personName } from './task-parts.tsx'
+import { nameOf as personName, seenAt } from './task-parts.tsx'
 import { NO_PROGRESS, roleNames, signOffOfTask } from './task-reads.ts'
 import { MessagePage, type PageError, taskHref } from './task-shared.tsx'
 import {
@@ -391,17 +391,18 @@ export function mountTaskPages(
 
   type TaskExtra = {
     /** 没点成时附的话和当时那张卡，没补上的话和原因（add-conversation D11、D13）。 */
-    talk?: Pick<TaskTalk, 'draft' | 'approval_note' | 'lost'>
+    talk?: Pick<TaskTalk, 'draft' | 'approval_note'>
+    /** 没有表单可填回的字。 */
+    lost?: string[]
     error?: PageError | null
     submit?: Omit<SubmitFormModel, 'claim_id' | 'key'> | null
     decision?: DecisionDraft | null
     /**
-     * 回答没发出去时写着的文字：刚交的这份照旧填在现在这一问里，旁边写着原因，由他改了再发。随别的表单带来的另写
-     * 当时那一问的序号，换了一问就不套上去。
+     * 回答没发出去时写着的文字，和当时那一问的序号。直接交的和随别的表单带来的一样：换了一问就不套上去。
      */
-    reply?: { block?: string; text: string }
-    /** 换手失败后回填的留言与所选角色（勾选框不回填）。 */
-    handoff?: { note: string; to: string } | null
+    reply?: { block: string; text: string }
+    /** 换手失败后回填的留言与所选角色（勾选框不回填），和当时看到的领取与结果（`seenAt`）：换过就不套上去。 */
+    handoff?: { seen: string; note: string; to: string } | null
     /** 换手成功后跳回来时，地址里带的刚作废的结果单编号（核对确实已因换手作废才显示）。 */
     voided?: string | null
   }
@@ -515,7 +516,7 @@ export function mountTaskPages(
   ): Omit<TaskPageModel, 'project' | 'context' | 'parent' | 'source_names'> => {
     const events = ledger.taskEvents(task.id)
     // 写了没交、那张表单又已经不在或换了一次的字。
-    const lost = [...(extra.talk?.lost ?? [])]
+    const lost = [...(extra.lost ?? [])]
     const terminal = ['done', 'failed', 'cancelled'].includes(task.status)
     const stage = terminal ? null : stageFromEvents(task, events, stageEvidence(ledger, task))
     let blocked: BlockedInfo | null = null
@@ -569,6 +570,10 @@ export function mountTaskPages(
     // 角色文件已删除也照样有。
     const prevRole = latest?.claimant.startsWith('role:') ? latest.claimant.slice(5) : null
     const lastUsed = prevRole !== null ? (deps.principals?.lastUsedAt(prevRole) ?? null) : null
+    const sameHandoff =
+      detail.handoff != null &&
+      extra.handoff?.seen ===
+        seenAt(detail.handoff.latest_claim_id, detail.handoff.pending_submission_id)
     const handoff: HandoffModel | null =
       detail.handoff && !isTrial && !isTerminalStatus(task.status) && modes.length > 0
         ? {
@@ -590,8 +595,8 @@ export function mountTaskPages(
                 }
               : null,
             rejected: detail.rejected,
-            note: extra.handoff?.note ?? '',
-            to: extra.handoff?.to ?? '',
+            note: sameHandoff ? (extra.handoff?.note ?? '') : '',
+            to: sameHandoff ? (extra.handoff?.to ?? '') : '',
           }
         : null
     // 通知后没人来领（D13、D15）、回答等之后没来取（add-bot-connect D16）：这一轮的提醒事件与它所指的那条事件上
@@ -725,12 +730,14 @@ export function mountTaskPages(
       blocked !== null &&
       blocked.reason !== 'approval' &&
       blocked.reason !== 'claim_expired' &&
-      (extra.reply?.block ?? String(blocked.seq)) === String(blocked.seq)
+      extra.reply?.block === String(blocked.seq)
     if (!replyOpen) lost.push(reply)
-    if (handoff === null) lost.push(extra.handoff?.note ?? '')
+    if (handoff === null || !sameHandoff) lost.push(extra.handoff?.note ?? '')
     const model: Omit<
       TaskPageModel,
       | 'submit'
+      | 'undelivered'
+      | 'refilled'
       | 'decision'
       | 'names'
       | 'evidence_acks'
@@ -835,25 +842,41 @@ export function mountTaskPages(
         ? hideDeep(draft)
         : null
     if (draft && !decision) lost.push(draft.text)
+    const said = deps.approvals && deps.notes ? talkOf(task, events) : null
+    // 补的话是说给这张任务的，还收得下就填回去；点头附的话只跟着当时那一件。
+    const noteOpen = said !== null && !terminal && said.note_refusal === null
+    const noteDraft = extra.talk?.draft ?? null
+    if (!noteOpen) lost.push(noteDraft?.text ?? '')
+    const approvalNote = extra.talk?.approval_note
+    const asked = said?.approvals.find((a) => a.state === 'waiting')
+    const approvalOpen = asked !== undefined && approvalNote?.approval_id === asked.approval_id
+    if (!approvalOpen) lost.push(approvalNote?.text ?? '')
     // 点头和补话没接上时没有这一块。重发号同样在遮蔽之外生成。
-    const talk = (): TaskTalk => {
-      const { approvals, concerns, ...said } = talkOf(task, events)
+    const talk = ({ approvals, concerns, ...rest }: NonNullable<typeof said>): TaskTalk => {
       const entry = events.findLast((e) => e.type === 'task.noted' && e.actor !== WEB_ACTOR)
       return {
         ...hideDeep({
-          ...clean(said),
+          ...clean(rest),
           approvals: clean(approvals),
           concerns: clean(concerns),
           entry: entry ? personName(entry.actor, namesOf(ctx.roles)) : '总入口',
-          ...extra.talk,
-          lost: [...new Set(lost.filter((text) => text !== ''))],
+          draft: noteOpen ? noteDraft : null,
+          ...(approvalOpen && approvalNote ? { approval_note: approvalNote } : {}),
         }),
         key: newFormKey(),
       }
     }
     return {
       ...model,
-      ...(deps.approvals && deps.notes ? { talk: talk() } : {}),
+      ...(said ? { talk: talk(said) } : {}),
+      undelivered: hideDeep([...new Set(lost.filter((text) => text !== ''))]),
+      refilled:
+        model.reply_draft !== '' ||
+        (handoff?.note ?? '') !== '' ||
+        (decision?.text ?? '') !== '' ||
+        (noteOpen && (noteDraft?.text ?? '') !== '') ||
+        (approvalOpen && (approvalNote?.text ?? '') !== '') ||
+        (submit !== null && [submit.summary, ...submit.values.values()].some((v) => v !== '')),
       names: namesOf(ctx.roles),
       submit,
       decision,
@@ -982,8 +1005,8 @@ export function mountTaskPages(
       else if (kind === 'decision' && !out.decision)
         out.decision = { kind: 'return', submission_id: on, text, problem: null }
       else if (kind === 'handoff' && !out.handoff)
-        out.handoff = { note: text, to: draft.fields.to ?? '' }
-      else out.talk = { ...out.talk, lost: [...(out.talk?.lost ?? []), text] }
+        out.handoff = { seen: on, note: text, to: draft.fields.to ?? '' }
+      else out.lost = [...(out.lost ?? []), text]
     }
     return out
   }
@@ -1347,7 +1370,10 @@ export function mountTaskPages(
     return r.ok
       ? done(c, task.id)
       : failed(c, task.id, r.error, {
-          reply: { text: keepable(formValue(form, '_text') ?? '') },
+          reply: {
+            block: formValue(form, '_block') ?? '',
+            text: keepable(formValue(form, '_text') ?? ''),
+          },
         })
   })
 
@@ -1482,7 +1508,7 @@ export function mountTaskPages(
   /**
    * 换手（D11）：接管、转给某个角色、放回待领。页面看到的最近领取编号、等验收时看到的结果单编号作隐藏字段
    * 原样回传，是否需要停手确认、编号是否陈旧都由交付服务按最新状态裁决，页面不另做判断。
-   * 被拒时按最新状态重渲染：隐藏字段换成新的编号，勾选框不回填，留言与所选角色保留。
+   * 被拒时按最新状态重渲染：隐藏字段换成新的编号，勾选框不回填；还是当时那一次领取时，留言与所选角色保留，换过就把留言放到页首给复制。
    */
   write('/tasks/:id/handoff', SUBMIT_FORM_MAX_BYTES, async (c, form) => {
     const { task, res } = taskOr404(c)
@@ -1493,6 +1519,9 @@ export function mountTaskPages(
     const note = formValue(form, 'note') ?? ''
     const seenClaim = formValue(form, 'seen_claim_id')
     const seenSubmission = formValue(form, 'seen_submission_id')
+    // 没带领取编号的不知道当时看到的是哪一次，不套到现在这一次上。
+    const seen = seenClaim === undefined ? '' : seenAt(seenClaim, seenSubmission ?? null)
+    const draft = { seen, note, to }
     if (unknown.length > 0 || seenClaim === undefined) {
       return renderTask(c, task, 400, {
         error: {
@@ -1500,7 +1529,7 @@ export function mountTaskPages(
           message: '提交的内容格式不对，没有换手。请刷新页面后再试。',
           problems: [],
         },
-        handoff: { note, to },
+        handoff: draft,
       })
     }
     if (mode === 'reassign' && to === '') {
@@ -1511,7 +1540,7 @@ export function mountTaskPages(
             '这次没有换手。转给别人前，请先选好要接手的角色。请查看下方的任务状态和可用操作。',
           problems: [],
         },
-        handoff: { note, to },
+        handoff: draft,
       })
     }
     const body = {
@@ -1533,7 +1562,7 @@ export function mountTaskPages(
             problems: [],
           }
         : pageError(r.error),
-      handoff: { note, to },
+      handoff: draft,
     })
   })
 

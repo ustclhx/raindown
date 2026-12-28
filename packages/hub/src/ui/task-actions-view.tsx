@@ -403,6 +403,24 @@ export const Undelivered: FC<{ text: string }> = ({ text }) => (
   </CopyBlock>
 )
 
+/** 一张任务的页面上没送达的几份；没有脚本时，再提交别的带不走页面上写着的字，先写明。 */
+export const UndeliveredList: FC<{
+  model: Pick<TaskPageModel, 'undelivered' | 'refilled'>
+}> = ({ model }) => (
+  <>
+    {model.undelivered.map((text) => (
+      <Undelivered key={text} text={text} />
+    ))}
+    {model.undelivered.length > 0 || model.refilled ? (
+      <noscript>
+        <p className="text-note text-waiting-text" data-copy-first>
+          你写的、没送出去的字请先复制：再提交别的，它就不在了。
+        </p>
+      </noscript>
+    ) : null}
+  </>
+)
+
 /** 补过的话。`who` 是现在谁在做；你自己在做的是 null，不写来没来领。 */
 export const NoteList: FC<{ notes: ChatCard['notes']; who: string | null; entry: string }> = ({
   notes,
@@ -472,20 +490,10 @@ export const TalkSection: FC<{ model: TaskPageModel }> = ({ model }) => {
   if (!talk) return null
   const over = isTerminalStatus(task.status)
   const past = talk.approvals.some((a) => a.state !== 'waiting')
-  const asked = talk.approvals.find((a) => a.state === 'waiting')
-  const closed = over || talk.note_refusal !== null
-  const lost = [
-    ...(talk.lost ?? []),
-    closed ? (talk.draft?.text ?? '') : '',
-    talk.approval_note?.approval_id === asked?.approval_id ? '' : (talk.approval_note?.text ?? ''),
-  ].filter((text) => text !== '')
-  if (over && !past && talk.notes.length === 0 && lost.length === 0) return null
+  if (over && !past && talk.notes.length === 0) return null
   const who = talkHolder(model)
   return (
     <Section title="补充和点头" data-section="talk">
-      {lost.map((text) => (
-        <Undelivered key={text} text={text} />
-      ))}
       <NoteList
         notes={talk.notes}
         who={who === USER_ACTOR ? null : nameOf(who ?? '', names)}
@@ -672,7 +680,7 @@ const HandoffForm: FC<{ model: TaskPageModel; h: HandoffModel }> = ({ model, h }
         encType="multipart/form-data"
         className={formLook}
         data-form="handoff"
-        data-keep={taskDraft.handoff}
+        data-keep={taskDraft.handoff(h)}
       >
         <input type="hidden" name="seen_claim_id" value={h.latest_claim_id ?? ''} />
         {h.pending_submission_id ? (

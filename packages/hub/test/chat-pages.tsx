@@ -46,6 +46,8 @@ export async function chatWorld(o: { port?: number } = {}) {
   const patches = new Map<string, Patch>()
   /** 带外面来的内容的任务。 */
   const outside = new Set<string>()
+  /** 任务页上没送达的一份：真的由任务路由算，这里只摆样子。 */
+  const unsent = new Map<string, string>()
   /** 只看不改的任务。 */
   const readonly = new Set<string>()
   /** 任务服务下一次按这个码拒绝。 */
@@ -208,6 +210,7 @@ export async function chatWorld(o: { port?: number } = {}) {
       claims: fake.owner.claims(id),
       external,
       folded: foldTask(task, { external, secrets }),
+      undelivered: [unsent.get(id) ?? []].flat(),
     }
   }
   app.get('/tasks/:id', (c) => show(c, <TaskPage model={taskModel(c.req.param('id'))} />))
@@ -323,6 +326,7 @@ export async function chatWorld(o: { port?: number } = {}) {
     calls,
     patches,
     outside,
+    unsent,
     readonly,
     left,
     deliverables,
@@ -448,6 +452,8 @@ function taskPageOf(
     run: null,
     resumed: null,
     reply_draft: '',
+    undelivered: [],
+    refilled: false,
     submit: null,
     pending: task.status === 'verifying' ? (card?.submission?.submission_id ?? null) : null,
     auto_accepted: null,
@@ -680,6 +686,17 @@ export const CHAT_PAGES: ChatPageStop[] = [
       w.outside.add(id)
       const { status, html } = await w.get(`/ui/tasks/${id}`)
       w.outside.delete(id)
+      return { status, html, url: null }
+    },
+  },
+  {
+    name: 'chat-task-undelivered',
+    section: '看板',
+    open: async (w) => {
+      const id = first(w, C.approval)
+      w.unsent.set(id, '晚上八点以后再发，先别动首页')
+      const { status, html } = await w.get(`/ui/tasks/${id}`)
+      w.unsent.delete(id)
       return { status, html, url: null }
     },
   },

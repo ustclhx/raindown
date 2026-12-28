@@ -299,7 +299,9 @@ describe('回答只算给看到的那一问', () => {
       expect(r.status).toBe(409)
       const text = visibleText(unescapeHtml(r.html))
       for (const s of [STALE, '配图用哪张？']) expect(text).toContain(s)
-      expect(/<textarea[^>]*id="f-reply"[^>]*>([^<]*)</.exec(r.html)?.[1]).toBe('就用短的那个')
+      // 写的字给他复制，不填进现在这一问。
+      expect(/<textarea[^>]*id="f-reply"[^>]*>([^<]*)</.exec(r.html)?.[1]).toBe('')
+      expect(/data-undelivered[^>]*>[\s\S]*?<\/pre>/.exec(r.html)?.[0]).toContain('就用短的那个')
       expect(webWordingProblems(r.html).map((p) => p.word)).toEqual([])
     }
     const now = await e.get(`/ui/tasks/${t.id}`)
