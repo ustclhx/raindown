@@ -587,10 +587,11 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 只回答是否命中，不暴露名单里的值；供交付约定加载与结果单检查注入（D2、D10）。
    */
   containsKnownSecret(text: string): boolean
-  /** 某任务的全部事件（按 seq）。 */
-  taskEvents(taskId: string): LedgerEvent[]
-  /** 算阶段要看的那几种事件（`STAGE_EVENTS`，按 seq）；交结果那条不带正文，`summary`、`fields` 是空的。 */
-  taskStageEvents(taskId: string): LedgerEvent[]
+  /**
+   * 某任务的全部事件（按 seq）。`only` 写 `stage` 时只给算阶段要看的那几种（`STAGE_EVENTS`），
+   * 交结果那条不带正文，`summary`、`fields` 是空的。
+   */
+  taskEvents(taskId: string, only?: 'stage'): LedgerEvent[]
   /** 最近一份结果单此刻的状态和怎么决定的，不读正文；没交过为 null。 */
   latestDecision(taskId: string): Pick<SubmissionView, 'state' | 'decision'> | null
   /** 任务是第几版（add-task-sharing-rules D3），与 core 的 `taskRev` 相同，只数不读载荷。 */
@@ -3824,10 +3825,8 @@ function createStore(
     containsKnownSecret(text) {
       return knownOnly(text) !== text
     },
-    taskEvents(taskId) {
-      return taskEventsOf(taskId)
-    },
-    taskStageEvents(taskId) {
+    taskEvents(taskId, only) {
+      if (only === undefined) return taskEventsOf(taskId)
       return all<EventRow>(
         `SELECT seq, ts, type, workspace, task_id, actor,
                 CASE type WHEN 'task.submitted'

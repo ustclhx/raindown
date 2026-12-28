@@ -177,7 +177,7 @@ export function createBoard(deps: BoardDeps) {
       note: taskStageNote(
         task,
         stage,
-        task.status === 'running' ? ledger.taskStageEvents(task.id) : [],
+        task.status === 'running' ? ledger.taskEvents(task.id, 'stage') : [],
       ),
       column: boardColumn(task, stage),
       who,
