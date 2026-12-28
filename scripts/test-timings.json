@@ -275,6 +275,7 @@
     "packages/mcp/test/server.test.ts": 2468,
     "scripts/bot-access-e2e.test.ts": 33958,
     "scripts/check-test-shards.test.ts": 8,
+    "scripts/conversation-check.test.ts": 7000,
     "scripts/conversation-e2e.test.ts": 7000,
     "scripts/demo-bot.test.ts": 33820,
     "scripts/demo-knowledge.test.ts": 81251,

@@ -186,7 +186,7 @@ export const COMMAND_GROUP_HELP: Readonly<Record<string, string>> = {
     '想亲自看过才算完成的，建任务时加 --sign-off；交付约定里有人工确认的、检查没通过的，也等你签收。',
     'task accept 签收、task return 退回（都要写上结果单的提交编号）；自动完成的不对也用 task return 退回。',
     '交结果单要填什么、怎么验收，写在数据目录的 config/deliverables/ 下（默认是 general.yaml）。',
-    '你可以建任务、领取和交结果单。角色可以领取和交结果单，只有开通建任务能力的角色才能建任务。',
+    '你可以建任务、领取和交结果单。角色可以领取和交结果单，只有你在项目页设为总入口的那一个才能建任务。',
     '签收、退回和换手只能你本人做。换手请先用 task show 查看最近一次领取编号，再用 task handoff。',
     '建任务时用 --assignee 指给某个角色后，其他角色不能领，你本人仍能领。',
     '只有你本人能用 task list --trial 单列“试一试”的练习任务；你本人不加它时不列。',

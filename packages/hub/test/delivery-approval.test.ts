@@ -494,7 +494,7 @@ for (const waits of [false, true])
 
 describe('约定写了会做重要的事', () => {
   beforeEach(() => start())
-  /** 约定文件由第 7 块放开 `acts`，这里直接写进账本。 */
+  /** 约定里写了 `acts` 的任务，直接写进账本。 */
   async function withActs(id: string, over: { readonly?: true; owner?: boolean } = {}) {
     const spec = { ...pinnedPlain.spec, acts: ['publish' as const] }
     t.e.must(
