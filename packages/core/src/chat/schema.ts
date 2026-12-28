@@ -145,9 +145,12 @@ export type ChatPack = z.infer<typeof chatPack>
 export const ENTRY_NO_NOTICE = '收不到通知'
 /** 名单第一个是总入口自己，说明只写这几个字，放不下时也留着。 */
 export const ENTRY_SELF = '你自己'
-/** 总入口每一包都带的规矩（add-conversation D8）：它只沟通、派活、汇报。`minutes` 是它自己的领取时长。 */
+/**
+ * 总入口每一包都带的规矩（add-conversation D8）：它只沟通、派活、汇报。`minutes` 是它自己的领取时长。
+ * 要点头的用 ask：用 reply 问，使用者答应以后任务要求里只剩一句“可以”。一包的上限快满了，加字要先删字。
+ */
 export const entryRule = (minutes: number): string =>
-  `只沟通、派活、汇报，成品再小也不自己做。问的、聊的用 reply。要动手的，名单有合适的 dispatch；没有、你平台能转交的，to 写你自己，一件一张，转原话，卡住报 blocked，做完交 ready，写明谁做、产出在哪；${minutes} 分钟到期前带编号再领，重新计时。补、停自己那张，也到平台告诉接手的人。拿不准 ask`
+  `只沟通、派活、汇报，成品再小也不自己做。问的、聊的用 reply。要动手的，名单有合适的 dispatch；没有、你平台能转交的，to 写你自己，一件一张，转原话，卡住报 blocked，做完交 ready，写谁做、产出在哪；${minutes} 分钟内带编号再领可续时。补、停自己那张，也告诉平台接手的人。拿不准、要他点头的 ask`
 /** 名单的一行：标识、手上几张和上限、一句话说明（放不下时去掉）。 */
 const rosterLine = z.union([
   z.tuple([principalId, z.string().regex(/^\d+\/\d+$/), z.string()]),
