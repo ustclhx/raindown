@@ -15,7 +15,7 @@ import { raindownPaths } from '../home.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { problemsText, typeProblemText, unknownSettingHelp } from '../validation-issue.ts'
 import { CHECKERS, type CheckerRegistry, findChecker } from './checkers.ts'
-import { DELIVERABLE_NAME_RE, deliverableSpec } from './schema.ts'
+import { DELIVERABLE_FIELD_TYPES, DELIVERABLE_NAME_RE, deliverableSpec } from './schema.ts'
 import {
   containsSpecSecret,
   hideSecrets,
@@ -147,7 +147,7 @@ function issueMessage(issue: z.core.$ZodIssue, value: unknown): string {
       return 'note' in issue &&
         issue.note === 'No matching discriminator' &&
         issue.path.at(-1) === 'type'
-        ? '字段类型只能是 text、choice、number、evidence'
+        ? `字段类型只能是 ${DELIVERABLE_FIELD_TYPES.join('、')}`
         : // 模式自己写了中文说明的（例如规则条件"只能从列出的几种里选"）照原样给出。
           /[\u4e00-\u9fff]/.test(issue.message)
           ? issue.message

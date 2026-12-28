@@ -11,6 +11,7 @@ import {
 } from '@raindown/core'
 import { stringify } from 'yaml'
 import { internalHeaderOf, normHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
+import { type FlowLive, flowLive, SHEET } from './flow-live.ts'
 import {
   AA,
   BB,
@@ -36,7 +37,8 @@ let h: EntryHub
 /** 能力要分在两个角色上：能读外部内容的角色才能写外部调研，但它不能开建任务。 */
 const EXTERNAL_CAN = ['kb_research']
 const PLAIN_CAN = Object.keys(ROLE_CAPABILITY_TOOLS).filter((c) => !EXTERNAL_CAN.includes(c))
-const ROLES = { aa: AA, bb: BB } as const
+/** `cc`、`dd` 只走工作流：能派活的、能读外部内容的都不能核别人的稿子。 */
+const ROLES = { aa: AA, bb: BB, cc: 4, dd: 5 } as const
 type RoleId = keyof typeof ROLES
 
 beforeAll(async () => {
@@ -58,8 +60,15 @@ beforeAll(async () => {
         reads_external: true,
         max_active: 20,
       },
+      cc: { name: '来做的', kind: 'automated', workspaces: [WS], max_active: 20 },
+      dd: { name: '来核的', kind: 'automated', workspaces: [WS], max_active: 20 },
     },
-    registry: [roleRecord(AA, 'aa', 'automated'), fr],
+    registry: [
+      roleRecord(AA, 'aa', 'automated'),
+      fr,
+      roleRecord(ROLES.cc, 'cc', 'automated'),
+      roleRecord(ROLES.dd, 'dd', 'automated'),
+    ],
     beforeStart: (home) => {
       const { config, brain } = raindownPaths(home)
       mkdirSync(join(config, 'sources'), { recursive: true })
@@ -132,8 +141,55 @@ const held = async (over: Record<string, unknown> = {}) => {
 }
 
 type Args = Record<string, unknown>
-/** 每个工具一组能成功的调用；合起来要用到清单里的每个参数和每个可选值。 */
-const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
+
+const RESULT = {
+  status: 'ready',
+  summary: '做好了',
+  fields: { result: '# 结果\n\n做好的正文' },
+  model: 'model-a',
+  idempotency_key: 'f1',
+}
+let web: Promise<{ f: FlowLive; flow: string }> | undefined
+/** 加一个“做一份、核一份”的工作流：cc 做，dd 核。 */
+const live = () => {
+  web ??= (async () => {
+    const f = await flowLive({ url: h.hub.url, userToken: h.userToken, people: {} })
+    const who = { 'who.maker.1': 'cc', 'who.checker.1': 'dd' }
+    const models = { cc: 'model-a', dd: 'model-b' }
+    return { f, flow: await f.addFlow(WS, 'make-and-check', who, models) }
+  })()
+  return web
+}
+/** 开跑一次，cc 领到做的那一步。 */
+const made = async () => {
+  const { f, flow } = await live()
+  await f.start(flow, '写一份说明')
+  const all = await h.user('/v1/tasks?status=queued&limit=50')
+  const { id } = (all.body.data.tasks as RpcDoc[]).find((t) => t.basis?.kind === 'flow') as RpcDoc
+  const claimed = await call('cc', 'task_claim', { id })
+  return { id: id as string, claim_id: claimed.claim.claim_id as string }
+}
+/** 做完被核的退回，cc 再领，拿自己上一版的编号去读。 */
+const rework = async (): Promise<[RoleId, Args]> => {
+  const { id, claim_id } = await made()
+  await call('cc', 'raindown_report', { id, claim_id, ...RESULT })
+  const check = await call('dd', 'task_claim', {})
+  await call('dd', 'raindown_report', {
+    id: check.brief.id,
+    claim_id: check.claim.claim_id,
+    status: 'ready',
+    summary: '有一处要改',
+    fields: { verdict: 'fix', must: '少一句结论' },
+    model: 'model-b',
+    idempotency_key: 'f2',
+  })
+  const again = await call('cc', 'task_claim', {})
+  const [doc] = JSON.stringify(again.brief.flow).match(SHEET) ?? []
+  return ['cc', { id: again.brief.id, claim_id: again.claim.claim_id, doc, part: 1 }]
+}
+
+/** 每个工具一组能成功的调用；合起来要用到清单里的每个参数和每个可选值。换一个角色来调的，把角色写在前面。 */
+const CALLS: Record<string, { role: RoleId; calls: () => Promise<(Args | [RoleId, Args])[]> }> = {
   task_list: {
     role: 'aa',
     calls: async () => [
@@ -153,6 +209,8 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
         { id },
         { id, section: 'contract' },
         { id, section: 'history', until_seq: page.until_seq, seq: page.until_seq, part: 0 },
+        // 读长文只有工作流的任务能用：核的那位退回以后，重做的读得到自己的上一版。
+        await rework(),
       ]
     },
   },
@@ -167,6 +225,8 @@ const CALLS: Record<string, { role: RoleId; calls: () => Promise<Args[]> }> = {
         knowledge: { problems: [{ kind: 'missing', note: '没有写周报发给谁' }] },
         idempotency_key: 'k1',
       },
+      // 自报的模型只有工作流的任务收。
+      ['cc', { ...(await made()), ...RESULT }],
       {
         ...(await held()),
         status: 'question',
@@ -332,8 +392,9 @@ for (const [name, { role, calls }] of Object.entries(CALLS)) {
     if (name === 'task_list') expect(props.limit).toMatchObject({ maximum: ROLE_LIST_LIMIT_MAX })
     if (name === 'data_put') expect(props.status).toMatchObject({ enum: ['ok', 'fail'] })
     const used = new Set<string>()
-    for (const args of await calls()) {
-      await call(role, name, args)
+    for (const it of await calls()) {
+      const [who, args] = Array.isArray(it) ? it : ([role, it] as const)
+      await call(who, name, args)
       for (const [key, value] of Object.entries(args)) {
         const choices = props[key]?.enum
         if (choices && !choices.includes(value))

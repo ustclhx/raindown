@@ -70,9 +70,10 @@ import { createSourceService, hubSampleAccess } from '../data/sources.ts'
 import { type ApprovalUpkeep, createApprovalUpkeep } from '../delivery/approval.ts'
 import { createEvidenceService, type EvidenceService } from '../delivery/evidence.ts'
 import { startClaimExpiry } from '../delivery/expiry.ts'
-import { joinDeliveryHooks } from '../delivery/hooks.ts'
+import { type DeliveryHooks, joinDeliveryHooks } from '../delivery/hooks.ts'
 import { createDeliveryRoutes } from '../delivery/routes.ts'
 import { createDeliveryService, createRejectionLog } from '../delivery/service.ts'
+import { createFlowRuntime, type FlowRuntime } from '../flows/service.ts'
 import {
   actOnInbox,
   bindInboxLevels,
@@ -346,8 +347,15 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   const telegramLinks = createTelegramLinks({ now: () => clock.now() })
   let uiPort: number | undefined
   let connect: ConnectBackend | undefined
-  // 对话和工作流的接入点（add-task-sharing-rules D8）：领取、上报、重试、说明和通知用同一份。各路做好后在这里装上。
-  const hooks = joinDeliveryHooks()
+  // 知识库快照（add-reviewed-knowledge D15）：交付服务、工作流与自动化共用一份，按提交缓存。
+  const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
+  const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
+  /** 工作流（add-flows）和各路的接入点（add-task-sharing-rules D8），账本打开后建好：领取、上报、重试、说明和通知用同一份。 */
+  let wired: { flows: FlowRuntime; hooks: DeliveryHooks } | undefined
+  const activeFlows = () => {
+    if (!wired) throw new Error('工作流尚未接上')
+    return wired
+  }
   // 试一次叫醒（D12）：与自动发送共用同一个发送器与占位；中枢停止后不再试发。测试可以注入替身。
   // 接口与网页角色页用同一个入口。
   const wakeTest: NonNullable<RunHubOptions['wakeTest']> =
@@ -398,11 +406,21 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         held: (itemId) => suggestions?.held(itemId) === true,
         logger,
       })
+      const flows = createFlowRuntime({
+        ledger,
+        home: options.home,
+        knowledge,
+        now: () => clock.now(),
+        logger,
+      })
+      const hooks = joinDeliveryHooks(flows.hooks)
+      wired = { flows, hooks }
       // 叫醒：账本打开后立即订阅提交，接口开始接请求之前就位，不漏掉任何一张本人建的任务。
       const readPrincipal = options.wake?.principals
       wake = createWakeService({
         ledger,
         refuse: hooks.refuse,
+        flows,
         dataHome: options.home,
         now: () => clock.now(),
         setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
@@ -455,6 +473,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
     routes: (_ledger, { tokens, logins }) => {
       if (!ledger) return { mount: [] }
       const store = ledger
+      const { flows, hooks } = activeFlows()
       progress = createBotProgressService({
         sources: options.botProgress?.sources ?? (() => progressSources(options.home)),
         read: options.botProgress?.read ?? readProgress,
@@ -467,9 +486,6 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         now: () => clock.now(),
         logger,
       })
-      // 知识库快照（add-reviewed-knowledge D15）：交付服务与自动化共用一份，按提交缓存。
-      const brainSnapshots = knowledgeSnapshots(raindownPaths(options.home).brain)
-      const knowledge = options.knowledge?.(brainSnapshots) ?? brainSnapshots
       // 角色管理（add-role-claims D2、D3、D16）：与登记表共用一条写入队列。
       const approvals = createApprovalUpkeep({ tokens, ledger, logger })
       closeMissedApprovals = approvals
@@ -533,6 +549,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       const tasks = createTaskService({
         ledger,
         hooks,
+        readDoc: flows.readDoc,
         rejections,
         principals: readPrincipalFrom(options),
         principalNow: principalNowFrom(options.home),
@@ -797,6 +814,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
             bots,
             // 看板与任务页（add-platform-progress D6）：与 /v1 的平台进度接口同一个服务。
             progress,
+            // 工作流的几页（add-flows D12）：填模型走角色服务，和角色页、命令行同一个写入口。
+            flows: { flows: flows.service, fillModels: principals.fillModels },
             // 建议页（add-observations-and-triage 第 9B 节）：与 /v1/suggestions 同一个建议服务。
             suggestions,
             // 知识页（add-reviewed-knowledge 8B）：停机时不写。
@@ -851,6 +870,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(options.wake?.pickupOverdue ? { pickupOverdue: options.wake.pickupOverdue } : {}),
         slots: wake,
         configSync: () => configSync?.sync(),
+        flows: activeFlows().flows.sweep,
         ...(closeMissedApprovals ? { approvals: closeMissedApprovals } : {}),
       })
       // 到期和没来取扫过之后，再给每个角色看一遍：停机期间没叫成的在这里补上（add-bot-connect D16）。
@@ -928,6 +948,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       // 收件箱（add-m1-inbox 3.1）：hub.started 之后补处理停机期间的事件，再开始监听。
       inbox = await startInbox({
         ledger,
+        flows: activeFlows().flows,
         home: options.home,
         clock,
         logger,

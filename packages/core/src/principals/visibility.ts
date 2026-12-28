@@ -14,7 +14,12 @@ import { ROLE_LIST_LIMIT_MAX } from '../ledger/protocol.ts'
 import { isTerminalStatus, type TaskStatus, type TaskView } from '../ledger/task.ts'
 import { fail, type Result } from '../result.ts'
 import { workspaceRef } from '../schema/common.ts'
-import { briefHistoryPageSchema, briefListItemSchema, taskBriefSchema } from './brief.ts'
+import {
+  briefHistoryPageSchema,
+  briefListItemSchema,
+  flowDocPage,
+  taskBriefSchema,
+} from './brief.ts'
 import { type Principal, roleActor } from './types.ts'
 
 /**
@@ -227,13 +232,14 @@ export function roleContractOf(
 }
 
 /**
- * 角色读任务详情的响应：任务说明、历史分页、合同（D8）；编号是一轮对话（`q-…`）时，是翻看的一页
- * （add-conversation D2）。
+ * 角色读任务详情的响应：任务说明、历史分页、合同（D8），工作流的任务另有长文的一页（add-flows D8）；
+ * 编号是一轮对话（`q-…`）时，是翻看的一页（add-conversation D2）。
  */
 export const roleTaskShowData = z.union([
   taskBriefSchema,
   briefHistoryPageSchema,
   roleTaskContract,
   chatPage,
+  flowDocPage,
 ])
 export type RoleTaskShowData = z.infer<typeof roleTaskShowData>

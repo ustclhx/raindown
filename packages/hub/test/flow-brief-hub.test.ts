@@ -210,7 +210,7 @@ test('一步要做的写得太长，一句话不写也放不下：问题写在�
 
 test('退回时写的话太长：不收，写明再短几个字；照着缩短就收', async () => {
   const h = await fresh()
-  const ask = '𠮷'.repeat(740)
+  const ask = '𠮷'.repeat(690)
   const run = await h.start(APP, eight(1), ask)
   for (const n of WRITERS.keys()) await h.submit(run, 'draft', n + 1)
   await h.submit(run, 'merge')

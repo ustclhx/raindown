@@ -1,6 +1,7 @@
 import { HubClient } from '../daemon/client.ts'
 import {
   type RaindownReportInput,
+  type RoleReportInput,
   raindownReportInput,
   roleReportInput,
 } from '../ledger/worker-report.ts'
@@ -30,7 +31,7 @@ export const raindownReportOp = defineOperation({
   },
   positional: ['status', 'summary'],
   fileInput: true,
-  run: async (input: RaindownReportInput, ctx) => {
+  run: async (input: RaindownReportInput & Pick<RoleReportInput, 'model'>, ctx) => {
     const { id: task, ...report } = input
     const sent = await new HubClient(ctx).request('tasks-report', report, task)
     // 领取已失效时，问题出在领取编号上，不在结果单内容。只有任务失败或被取消（可能已重试、回到待领）

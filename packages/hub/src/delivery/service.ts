@@ -37,9 +37,7 @@ import {
   evidenceStatusOf,
   evidenceStatusText,
   exitReceipt,
-  type FlowReportRequest,
   fail,
-  flowReportRequest,
   type HandoffBasis,
   type HandoffTaskData,
   handoffTaskRequest,
@@ -634,6 +632,8 @@ export function claimInactive(claimId: string, reason: ClaimEndReason | null): R
 
 /** 来源要求每次上报都带重发号、又没带。 */
 const NEED_RESEND_KEY = '这张任务的每次上报都要带 idempotency_key，重发时用同一个'
+/** 别的任务不看用的是哪个模型，写了就不收，免得它以为核过。 */
+const NO_MODEL = '这张任务不用写 model，请删掉它重新交'
 /** 使用者回答之后还用原来的领取编号，而这种来源要重新领。 */
 const CLAIM_AGAIN =
   '使用者已经回答，原来的领取编号不能再用。不带编号再领一次，拿到新的领取编号再接着做'
@@ -2112,13 +2112,11 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           `领取 ${claim.claim_id} 不是用这份凭据领的；练习任务要用领取时的那份凭据交`,
         )
       }
-      // 只有工作流的任务收 `model`；别的照旧，带了就是不认识的键。
       const ofFlow = flowBasisOf(task) !== null
-      const request = ofFlow ? flowReportRequest : deliveryReportRequest
       // 结束了的领取（签收完成与审查交了就结束除外）在查找提交之前拒绝；换手、到期、被接手后还来写的记次数（D11）。
       // 因报失败结束的，只放行报失败时那个重发号、同样的内容，返回原结果（add-bot-connect D14）。
       if (claim.state === 'ended' && claim.end_reason === 'failed') {
-        const again = request.safeParse(body)
+        const again = deliveryReportRequest.safeParse(body)
         if (again.success && again.data.status === 'failed') {
           const prior = priorReport(claim.claim_id, again.data)
           if (prior?.same) return ok({ seq: prior.seq, duplicate: true })
@@ -2146,14 +2144,19 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         rejections.record(claim.claim_id, 'expired', at)
         return claimInactive(claim.claim_id, 'expired')
       }
-      const schema: z.ZodType<OpenDeliveryReportRequest & Pick<FlowReportRequest, 'model'>> =
-        ofFlow || o.approvalUrl === undefined ? request : openDeliveryReportRequest
+      const schema: z.ZodType<OpenDeliveryReportRequest> =
+        ofFlow || o.approvalUrl === undefined ? deliveryReportRequest : openDeliveryReportRequest
       const parsed = schema.safeParse(body)
       if (!parsed.success) {
         const status = (body as Record<string, unknown>).status
-        return invalidArguments('交付上报', parsed.error.issues, body, deliveryReportKeys(status))
+        const allowed = deliveryReportKeys(status).filter((key) => ofFlow || key !== 'model')
+        return invalidArguments('交付上报', parsed.error.issues, body, allowed)
       }
       const report = parsed.data
+      if (!ofFlow && report.model !== undefined)
+        return fail('usage', 'invalid_arguments', NO_MODEL, [
+          { field: 'model', code: 'invalid_field', message: NO_MODEL },
+        ])
       if (report.status !== 'failed') {
         const closed = closeMissed(id)
         if (!closed.ok) return closed

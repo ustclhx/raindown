@@ -273,7 +273,7 @@
     "packages/hub/test/flow-isolation.test.ts": 7935,
     "packages/hub/test/flow-ledger-gaps.test.ts": 702,
     "packages/hub/test/flow-ledger.test.ts": 678,
-    "packages/hub/test/flow-not-open.test.ts": 241,
+    "packages/hub/test/flow-open.test.ts": 241,
     "packages/hub/test/flow-service.test.ts": 17536,
     "packages/hub/test/flow-twenty.test.ts": 78300,
     "packages/hub/test/flow-unbound-exits.test.ts": 335,

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { principalModel } from '../principals/types.ts'
 import { fail, ok, type Result } from '../result.ts'
 import { issueDetail } from '../validation-issue.ts'
 import { approvalReceipt, didList, importantThing, noteId, notesUnread } from './approval-notes.ts'
@@ -138,6 +139,7 @@ const deliveryReportShape = {
   missing: text.optional(),
   tried: text.optional(),
   reason: text.optional(),
+  model: principalModel.optional().meta({ description: '你用的模型；只有工作流的任务能写' }),
   deliverables: z
     .never({ error: '交付任务不接受 deliverables，请把产出写进结果单字段 fields' })
     .optional()
@@ -165,6 +167,7 @@ type DeliveryReportKey =
   | 'missing'
   | 'tried'
   | 'reason'
+  | 'model'
 
 /** 交付上报各状态可带的字段与必填字段（D6）。 */
 const DELIVERY_REPORT_FIELDS: Record<
@@ -176,7 +179,10 @@ const DELIVERY_REPORT_FIELDS: Record<
     allowed: ['question', 'options', 'recommended', 'idempotency_key'],
     required: ['question', 'options', 'recommended'],
   },
-  ready: { allowed: ['fields', 'knowledge', 'idempotency_key'], required: ['fields'] },
+  ready: {
+    allowed: ['fields', 'knowledge', 'idempotency_key', 'model'],
+    required: ['fields'],
+  },
   blocked: { allowed: ['missing', 'tried', 'idempotency_key'], required: ['missing', 'tried'] },
   failed: { allowed: ['reason', 'idempotency_key'], required: ['reason'] },
   // 不要求原因：解析通过后由中枢返回 report_status_unsupported，让上报者看到真正的原因。
@@ -233,6 +239,7 @@ function validateDeliveryReport(r: DeliveryReportShape, ctx: z.RefinementCtx) {
     'missing',
     'tried',
     'reason',
+    'model',
   ] as const) {
     if (r[key] !== undefined && !allowed.includes(key))
       ctx.addIssue({ code: 'custom', path: [key], message: `${r.status} 不接受 ${key}` })
@@ -292,10 +299,13 @@ export function toReportQuestion(input: {
   )
 }
 
-/** `raindown_report` 操作的输入：交付上报的请求体加任务编号；`id` 由操作放进路径，不进请求体。 */
+/**
+ * `raindown_report` 操作的输入：交付上报的请求体加任务编号；`id` 由操作放进路径，不进请求体。
+ * `model` 只有角色做工作流的任务时用得上，写在角色那一份里。
+ */
 export const raindownReportInput = z
   .strictObject({ id: taskId, ...deliveryReportShape })
-  .omit({ deliverables: true })
+  .omit({ deliverables: true, model: true })
 export type RaindownReportInput = z.infer<typeof raindownReportInput>
 
 /** 角色会话里 `raindown_report` 列出的参数：去掉一律拒收的状态。 */
@@ -303,7 +313,11 @@ export const roleReportInput = raindownReportInput.extend({
   status: reportStatus.exclude(DELIVERY_UNSUPPORTED_STATUSES),
   // 清单里只列成对象，形状写在 `roleParams` 那一句里（每个会话都要读，逐层列出来太长）；中枢照样严格核对。
   knowledge: z.looseObject({}).optional(),
+  // 清单里只有名字，长短由中枢核。
+  model: z.string().optional(),
 })
+
+export type RoleReportInput = z.infer<typeof roleReportInput>
 
 /** 交结果时顺带告诉角色还有没有活（add-bot-connect D13），它就能接着领；本人交的没有。 */
 const remaining = z

@@ -1,8 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import {
   CHAT_BEFORE_CHARS_MAX,
-  flowReportToolInput,
-  flowShowToolFields,
   OPEN_ROLE_TOOLS,
   type OpenRoleTool,
   operations,
@@ -12,7 +10,6 @@ import {
   roleToolInput,
 } from '@raindown/core'
 import { ROLE_INSTRUCTIONS } from '@raindown/mcp'
-import type { z } from 'zod'
 import { toolInputSchema } from '../../mcp/src/server.ts'
 import {
   measureTask,
@@ -39,17 +36,17 @@ const CHAT_WS = CHAT_FAKE.workspaces.plain
 
 /** 每个工具在清单里占的字符数。 */
 const TOOL_SIZES: Record<string, number> = {
-  task_list: 426,
-  task_claim: 225,
-  task_show: 431,
-  raindown_report: 1324,
+  task_list: 429,
+  task_claim: 246,
+  task_show: 484,
+  raindown_report: 1350,
   kb_search: 505,
   kb_get: 244,
   task_create: 835,
   task_propose: 953,
   data_put: 807,
   data_query: 484,
-  kb_propose: 1130,
+  kb_propose: 1158,
   kb_research: 537,
 }
 /** 清单响应在工具之外占的字符数（外壳；工具之间的逗号另按个数加）。外层多了字段或同名工具重复都算在这里。 */
@@ -65,10 +62,10 @@ const STEP_SIZES: Record<string, number> = {
 const CLAIM_WITH_KNOWLEDGE = 2327
 
 /**
- * 不能超过的总数（role-session "bot 要读的东西有上限"）：六个基本工具的清单、走完一张普通任务、
+ * 不能超过的总数（role-session "bot 要读的东西有上限"）：六个基本工具的清单、总入口的清单、走完一张普通任务、
  * 知识库里有三十条笔记时走完一张。先删话，不提这几个数。
  */
-const HARD_MAX = { list: 3300, task: 2150, taskWithKnowledge: 3100 }
+const HARD_MAX = { list: 3600, entry: 5000, task: 2150, taskWithKnowledge: 3100 }
 
 /** 问答各 20 字的一轮对话（add-conversation D16），每一步请求加返回的字符数；`前文` 是放满时领取多出来的。 */
 const CHAT_SIZES: Record<string, number> = { 领: 287, 回: 317, 前文: 1606 }
@@ -131,17 +128,22 @@ for (const role of Object.keys(SIZE_ROLES) as SizeRole[]) {
     const problem = listProblem(role, total, tools)
     if (problem !== null) throw new Error(problem)
     if (role === 'bot-min') expect(total).toBeLessThanOrEqual(HARD_MAX.list)
+    // 总入口：六个基本工具加派任务。
+    if (role === 'bot-maker') {
+      const extra = tools.find((t) => t.name === 'kb_propose')?.total ?? 0
+      expect(extra).toBeGreaterThan(0)
+      expect(total - extra - 1).toBeLessThanOrEqual(HARD_MAX.entry)
+    }
   })
 }
 
 /**
- * 对话和工作流都打开之后的清单（add-conversation D16）：说明先写好、还没接上，按真的清单的拼法量。
- * 两边的参数都真的拼进去：工作流多的三个只有名字，没有说明（add-flows D9）。
+ * 对话也打开之后的清单（add-conversation D16）：说明先写好、还没接上，按真的清单的拼法量。
+ * 工作流的三个参数已经在真的清单里，对话那一份没写到的补上：只有名字，没有说明（add-flows D9）。
  */
-const OPEN_MAX = { list: 3600, withCreate: 5000 }
-const FLOW_PARAMS: Record<string, z.ZodRawShape> = {
-  raindown_report: { model: flowReportToolInput.shape.model },
-  task_show: flowShowToolFields,
+const FLOW_PARAMS: Record<string, readonly string[]> = {
+  raindown_report: ['model'],
+  task_show: ['claim_id', 'doc'],
 }
 
 test('对话和工作流都打开之后的清单不超过上限', () => {
@@ -153,7 +155,8 @@ test('对话和工作流都打开之后的清单不超过上限', () => {
     ).map(({ op, name, description }) => {
       const next = open[name]
       const input = next?.input ?? roleToolInput(op)
-      const more = FLOW_PARAMS[name] ?? {}
+      const { shape } = roleToolInput(op)
+      const more = Object.fromEntries((FLOW_PARAMS[name] ?? []).map((key) => [key, shape[key]]))
       const names = Object.fromEntries(Object.keys(more).map((key) => [key, '']))
       return {
         name,
@@ -167,9 +170,9 @@ test('对话和工作流都打开之后的清单不超过上限', () => {
     return LIST_SHELL + JSON.stringify(tools).length - 2
   }
   const [list, withCreate] = [measure([]), measure(['task_create'])]
-  if (list > OPEN_MAX.list || withCreate > OPEN_MAX.withCreate)
+  if (list > HARD_MAX.list || withCreate > HARD_MAX.entry)
     throw new Error(
-      `打开之后的清单有 ${list} 个字符（上限 ${OPEN_MAX.list}），加上 task_create 有 ${withCreate} 个（上限 ${OPEN_MAX.withCreate}）。请缩 packages/core/src/chat/tools.ts 里的说明和字段名，不调高上限。`,
+      `打开之后的清单有 ${list} 个字符（上限 ${HARD_MAX.list}），加上 task_create 有 ${withCreate} 个（上限 ${HARD_MAX.entry}）。请缩 packages/core/src/chat/tools.ts 里的说明和字段名，不调高上限。`,
     )
 })
 

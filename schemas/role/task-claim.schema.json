@@ -740,7 +740,8 @@
                               "text",
                               "choice",
                               "number",
-                              "evidence"
+                              "evidence",
+                              "doc"
                             ]
                           },
                           "required": {

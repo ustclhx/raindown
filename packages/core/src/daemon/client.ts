@@ -37,6 +37,8 @@ import type { NetworkChannel, OpBinding } from '../ops/operation.ts'
 import {
   type BriefHistoryPage,
   briefHistoryPageSchema,
+  type FlowDocPage,
+  flowDocPage,
   type TaskBrief,
   taskBriefSchema,
 } from '../principals/brief.ts'
@@ -354,7 +356,7 @@ export class HubClient {
   }
   /**
    * 角色读任务详情（D8）：不带 section 是任务说明；`history` 是历史分页（续页把上一页交给
-   * `historyCursorQuery` 得到三个标量）；`contract` 是目标、上下文与约定。按请求的读法选响应模式。
+   * `historyCursorQuery` 得到三个标量）；`contract` 是目标、上下文与约定；带 `doc` 是工作流一份结果单的一页。按请求的读法选响应模式。
    */
   showRoleTask(id: string): Promise<Result<TaskBrief>>
   showRoleTask(
@@ -364,19 +366,27 @@ export class HubClient {
   showRoleTask(id: string, query: { section: 'contract' }): Promise<Result<RoleTaskContract>>
   showRoleTask(
     id: string,
+    query: { doc: string; claim_id: string; part?: number },
+  ): Promise<Result<FlowDocPage>>
+  showRoleTask(
+    id: string,
     query: {
       section?: 'history' | 'contract'
       until_seq?: number
       seq?: number
       part?: number
+      claim_id?: string
+      doc?: string
     } = {},
   ): Promise<Result<RoleTaskShowData>> {
     const schema =
-      query.section === 'history'
-        ? briefHistoryPageSchema
-        : query.section === 'contract'
-          ? roleTaskContract
-          : taskBriefSchema
+      query.doc !== undefined
+        ? flowDocPage
+        : query.section === 'history'
+          ? briefHistoryPageSchema
+          : query.section === 'contract'
+            ? roleTaskContract
+            : taskBriefSchema
     return this.send('tasks-show', query, id, schema as z.ZodType<RoleTaskShowData>)
   }
   /**

@@ -119,8 +119,8 @@ export function startClaimExpiry(o: {
    * 调度器在清扫启动之后才建好，所以传函数，调用时再取。
    */
   configSync?: () => unknown
-  /** 工作流补一次推进（add-flows 4.7）：到了时限的、角色改过之后能接着走的；排在到期之后。 */
-  flows?: () => unknown
+  /** 工作流补一次推进（add-flows 4.7）：到了时限的、角色改过之后能接着走的；排在到期之后。必须写明：null 是没有工作流。 */
+  flows: (() => unknown) | null
   /** 断开时没能关掉的点头在这里补关（add-conversation D11）。 */
   approvals?: { sweep(): void }
   /** 对话（add-conversation D2、D14）：取走没回的作废、没人来取的提醒、删掉的接着清。`nameOf` 是角色的显示名。 */

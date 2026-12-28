@@ -106,6 +106,7 @@ export interface Operation<I = Record<string, unknown>, O = unknown> {
   /**
    * 角色会话工具清单里的输入模式：只列中枢对角色接受的参数和取值，省略时与 `input` 相同。
    * 一律从 `input` 或中枢用的请求模式派生，不另写一份；直接带清单外的参数仍由中枢拒绝并说明。
+   * 只给角色用的参数只写在这里：调用时照收（`roleCallInput`），命令行和别的会话里没有。
    * `hub/test/role-tool-params.test.ts` 用真实中枢核对清单里的每个参数都被接受。
    */
   roleInput?: z.ZodObject
@@ -131,6 +132,14 @@ export const defineOperation = <I, O>(op: Operation<I, O>): Operation<I, O> => o
 export const roleToolInput = (
   op: Pick<Operation<never, unknown>, 'input' | 'roleInput'>,
 ): z.ZodObject => op.roleInput ?? op.input
+
+/** 角色调用时按它核：通用的输入，加上只有角色清单里有的参数（通用的已经有的，仍按通用的写法核）。 */
+export function roleCallInput(
+  op: Pick<Operation<never, unknown>, 'input' | 'roleInput'>,
+): z.ZodObject {
+  const more = Object.entries(op.roleInput?.shape ?? {}).filter(([key]) => !(key in op.input.shape))
+  return more.length === 0 ? op.input : op.input.extend(Object.fromEntries(more))
+}
 
 /**
  * 只给使用者本人的操作在 `run` 开头调用：只有本人经命令行（`via === 'cli'` 且 `actor === 'user'`）

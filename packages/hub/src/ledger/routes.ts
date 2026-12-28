@@ -8,7 +8,6 @@ import {
   eventGetQuery,
   exitTaskView,
   fail,
-  flowTaskShowData,
   isTurnId,
   type LedgerEvent,
   listTasksData,
@@ -36,7 +35,6 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { z } from 'zod'
 import type { ChatService } from '../chat/types.ts'
 import { isClaimDue } from '../delivery/expiry.ts'
-import { flowBasisOf } from '../flows/basis.ts'
 import { callerFrom, confirmRoleRead, exitReaderFrom } from '../principals/caller.ts'
 import { observeDecoyRead, observeMainRead } from '../principals/trial.ts'
 import { redactDeep } from '../secrets/redactor.ts'
@@ -236,9 +234,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
         return respond(c, taskNotFound(id), roleTaskShowData)
       }
       const query = c.req.query()
-      // 工作流的约定里有长文，另有一种按页读的返回。
-      const flow = found.task.audience === 'holder' && flowBasisOf(ledger.getTask(id)) !== null
-      const shape = flow ? flowTaskShowData : roleTaskShowData
       let shownTo: string | undefined
       const shown = await tasks.roleShowTask(auth.principal, id, query, (claimId) => {
         shownTo = claimId
@@ -246,14 +241,14 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
       // 说明里的知识目录、附录和历史要现读，读完再核一次权限：按旧权限取到的不给出。
       if (shown.ok) {
         const current = await confirmRoleRead(c, auth.principal)
-        if (!current.ok) return respond(c, current, shape)
+        if (!current.ok) return respond(c, current, roleTaskShowData)
       }
       // 只给经手人看的，最后一次等待结束后再核一次此刻看不看得到：读到一半被转给别人的，按不存在返回
       // （add-task-sharing-rules D4）。别的任务换手不影响谁看得到，不用再查。
       if (found.task.audience === 'holder') {
         const still = ledger.roleTaskLookup(id)
         if (!still || !canSeeTask(auth.principal, still.task)) {
-          return respond(c, taskNotFound(id), shape)
+          return respond(c, taskNotFound(id), roleTaskShowData)
         }
       }
       // 另加的一段只给那一次领取：读的时候领取变了，这份就不给，请它重读（add-task-sharing-rules D8）。
@@ -266,14 +261,14 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
         return respond(
           c,
           fail('retryable', 'role_unavailable', '读取期间这张任务的领取变了，请重新读取'),
-          shape,
+          roleTaskShowData,
         )
       }
       // 读主任务成功（任务说明、合同或历史）：记"读一条允许的"。
       if (shown.ok && reading) {
         observeMainRead(ledger, found.task, auth.credential.id, logger)
       }
-      return respond(c, shown, shape)
+      return respond(c, shown, roleTaskShowData)
     }
     const parsed = showTaskQuery.safeParse(c.req.query())
     if (!parsed.success)

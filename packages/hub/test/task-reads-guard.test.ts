@@ -334,7 +334,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     {
       activeClaim: 1,
       eventsAfter: 1,
-      getTask: 2,
+      getTask: 1,
       listTasks: 1,
       roleTaskLookup: 2,
       taskObservation: 2,

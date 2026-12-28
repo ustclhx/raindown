@@ -65,6 +65,7 @@ async function setup(): Promise<{ e: Env; t: ReturnType<typeof controlled>; w: W
   })
   const t = controlled()
   const w = createWakeService({
+    flows: null,
     ledger: e.store,
     dataHome: e.home,
     secret: () => null,

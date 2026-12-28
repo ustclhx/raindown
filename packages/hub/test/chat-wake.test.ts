@@ -452,7 +452,9 @@ describe('一时不能通知，后来又能了', () => {
 
   test('手改文件、中枢不知道：下一次 30 秒清扫补上', async () => {
     const s = await waiting()
-    cleanups.push(startClaimExpiry({ ledger: s.rig.store, clock: s.rig.clock, slots: s.rig.svc }))
+    cleanups.push(
+      startClaimExpiry({ flows: null, ledger: s.rig.store, clock: s.rig.clock, slots: s.rig.svc }),
+    )
     s.rig.setRole('aa', { wake: false })
     await s.rig.advance(MINUTE)
     s.rig.setRole('aa', {})
@@ -795,7 +797,12 @@ describe('15 分钟没人来取', () => {
     other.prepare('SELECT COUNT(*) FROM events').get()
     event('chat.deleted', {})
     cleanups.push(
-      startClaimExpiry({ ledger: l.store, clock, chat: { ledger: l.store, nameOf: shownName } }),
+      startClaimExpiry({
+        flows: null,
+        ledger: l.store,
+        clock,
+        chat: { ledger: l.store, nameOf: shownName },
+      }),
     )
     expect(l.store.chats.pendingCleanup()).toBe(true)
     other.exec('ROLLBACK')

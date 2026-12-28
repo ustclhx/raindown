@@ -194,6 +194,7 @@ describe('默认分级', () => {
     const warnings: unknown[] = []
     const clock = { now: Date.now, setTimeout: () => () => {} }
     const inbox = await startInbox({
+      flows: null,
       ledger: l.store,
       home,
       clock,

@@ -1,24 +1,13 @@
 import { afterEach, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  flowReportToolInput,
-  flowShowToolFields,
-  type LedgerEvent,
-  type Operation,
-  operations,
-  ROLE_SESSION_SUMMARIES,
-  roleSessionToolDescriptions,
-  roleToolInput,
-} from '@raindown/core'
-import { toolInputSchema } from '@raindown/mcp'
+import type { LedgerEvent } from '@raindown/core'
 import { Glob } from 'bun'
-import type { z } from 'zod'
 import { scrubPayload } from '../src/ledger/scrub.ts'
 import { unboundEvent } from '../src/ledger/unbound.ts'
 import { tempLedger } from './ledger-helpers.ts'
 
-/** 工作流的格式先进来、入口还没打开（add-flows 第 1 块）：现在的人感觉不到，打开之后也放得下。 */
+/** 工作流的事件谁能写、写进去时遮什么、没绑定角色的会话看不看得到（add-flows 第 1 块）。 */
 
 const cleanups: (() => unknown)[] = []
 afterEach(async () => {
@@ -81,7 +70,7 @@ const strayFlows = (files: Iterable<readonly [path: string, text: string]>) =>
     )
     .map(([path]) => path)
 
-test('五种工作流事件只许工作流自己的文件写，也没有接上工作流的服务', async () => {
+test('五种工作流事件只许工作流自己的文件写', async () => {
   const root = join(import.meta.dir, '../../..')
   const files: [string, string][] = []
   for await (const path of new Glob('packages/*/src/**/*.{ts,tsx}').scan(root))
@@ -94,9 +83,6 @@ test('五种工作流事件只许工作流自己的文件写，也没有接上�
   // 登记了却不再提到的，也要删掉。
   const known = files.filter(([p, text]) => FLOW_READERS.includes(p) && FLOW_LITERAL.test(text))
   expect(known.map(([p]) => p).sort()).toEqual(FLOW_READERS)
-  const run = files.find(([p]) => p === 'packages/hub/src/server/run.ts')?.[1]
-  expect(run).toBeDefined()
-  expect(run).not.toContain('flows/')
 })
 
 test('反向：别处写一条、认得它们的文件里写一条，都报', () => {
@@ -109,61 +95,4 @@ test('反向：别处写一条、认得它们的文件里写一条，都报', ()
       ['packages/hub/src/flows/apply-moves.ts', write],
     ]),
   ).toEqual(['packages/hub/src/delivery/service.ts', 'packages/hub/src/ledger/flow.ts'])
-})
-
-// ---------- 打开之后的清单 ----------
-
-/** 六个基本工具合计的上限；两路各能多多少（add-conversation D16、add-flows D14）。 */
-const LIST_MAX = 3600
-const FLOW_MAX = 85
-const CHAT_MAX = 300
-/** 两路一起缩过的说明，打开时照着换（add-conversation D16）。 */
-const SHORT = {
-  task_show:
-    '重读任务说明，没放全的按说明里的 more 读：section=contract 是完整的要求和约定；history 是历史，续页填上一页的 until_seq、next.seq、next.part',
-  raindown_report: (ROLE_SESSION_SUMMARIES.raindown_report as string).replace(
-    'claim_id 填领取时拿到的，',
-    '',
-  ),
-}
-
-/** 和 `tools/list` 的响应一样长：外壳加每个工具。 */
-function listed(open: { flow: boolean; short: boolean }): number {
-  const tools = roleSessionToolDescriptions(operations as readonly Operation<never, unknown>[], [])
-  const list = tools.map(({ op, name, description }) => {
-    const flow =
-      name === 'raindown_report'
-        ? flowReportToolInput
-        : name === 'task_show'
-          ? (roleToolInput(op) as unknown as z.ZodObject).extend(flowShowToolFields)
-          : roleToolInput(op)
-    const params =
-      open.short && name === 'raindown_report'
-        ? { ...op.roleParams, claim_id: '领取编号' }
-        : op.roleParams
-    return {
-      name,
-      description: open.short ? (SHORT[name as keyof typeof SHORT] ?? description) : description,
-      inputSchema: toolInputSchema(
-        { input: (open.flow ? flow : roleToolInput(op)) as never },
-        params,
-      ),
-    }
-  })
-  return JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools: list } }).length
-}
-
-test('打开之后：工作流只多三个参数名，连同对话预留的一起不超过上限', () => {
-  const now = listed({ flow: false, short: false })
-  const flow = listed({ flow: true, short: false })
-  expect(flow - now).toBeGreaterThan(0)
-  expect(flow - now).toBeLessThanOrEqual(FLOW_MAX)
-  expect(listed({ flow: true, short: true }) + CHAT_MAX).toBeLessThanOrEqual(LIST_MAX)
-  // 现在列出的参数里还没有它们。
-  for (const op of operations as readonly Operation<never, unknown>[])
-    if (op.name === 'raindown_report' || op.name === 'task_show') {
-      const names = Object.keys((roleToolInput(op) as unknown as z.ZodObject).shape)
-      expect(names).not.toContain('model')
-      expect(names).not.toContain('doc')
-    }
 })
