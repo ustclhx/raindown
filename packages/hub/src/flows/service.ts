@@ -63,8 +63,8 @@ import {
 } from './files.ts'
 import { inOrder } from './order.ts'
 import { secretProblems } from './secrets.ts'
-import type { FlowRunRow, FlowService, FlowView, RunView, RunWaiting } from './types.ts'
-import { runReader } from './view.ts'
+import type { FlowRunRow, FlowService, FlowView, RunView, RunWaiting, RunWaits } from './types.ts'
+import { goalOf, runReader } from './view.ts'
 
 /**
  * 工作流的真服务（add-flows 第 4 块）。走到哪了、下一步是什么、谁能做、能不能点，全部问 core 的算法；这里只管取事实、
@@ -540,7 +540,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
 
   // ---------- 收件箱 ----------
 
-  /** 停下了的、轮到使用者看的，各自由哪条事件引起；结束了是 null。收件箱和“等你”都从这里来。 */
+  /** 停下了的、轮到使用者看的，各自由哪条事件引起；结束了是 null。收件箱和“等你”都从这里来。不读结果单。 */
   function mattersOf(run_id: string) {
     const row = ledger.flowRun(run_id)
     const facts = row === null ? null : factsOf(run_id)
@@ -553,11 +553,10 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       facts.facts.findLast((f) => f.kind === 'paused' && samePause(f.pause, pause))?.seq as number
     const paused = row.pauses.map((pause) => ({
       // 记下的停因，不是此刻算出来的：点了决定还没清掉的，条目还在。
-      kind: 'paused' as const,
+      pause,
       seq: notedAt(pause),
-      message: r.pauseMessage(pause),
     }))
-    const turns = r.turns().map(({ step }) => {
+    const turns = r.turns().map(({ id: step }) => {
       // 前面任何一份重交过，或者前面那一步又看过一次，就是新的一次看稿。
       const inputs = r.state.steps.find((s) => s.id === step)?.inputs ?? []
       const after = facts.definition.steps.find((s) => s.id === step)?.after ?? []
@@ -569,7 +568,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
             : [],
         ),
       )
-      return { kind: 'your_turn' as const, seq, step }
+      return { seq, step }
     })
     return {
       row,
@@ -594,7 +593,7 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
     })
     return [
       ...m.paused.map((p) => ({
-        ...item(String(p.seq), p.seq, '工作流停下了', p.message),
+        ...item(String(p.seq), p.seq, '工作流停下了', m.r.pauseMessage(p.pause)),
         ...(m.unreadable ? { keep: true as const } : {}),
       })),
       ...m.turns.map((t) =>
@@ -606,32 +605,45 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
   const running = (workspace?: string) =>
     ledger.flowRuns({ state: 'running', ...(workspace === undefined ? {} : { workspace }) })
 
+  /** 在等使用者的几次：停下的、轮到他看的，和里面等他回答、安排的任务。 */
+  const waits = (workspace: string | null) =>
+    running(workspace ?? undefined).flatMap(({ run_id }) => {
+      const m = mattersOf(run_id)
+      if (m === null) return []
+      const tasks = m.r.state.steps
+        .flatMap((s) => s.seats)
+        .flatMap(({ task_id }) => (task_id === null ? [] : (ledger.getTask(task_id) ?? [])))
+        .filter((t) => boardColumn(t, readTaskStage(ledger, t)) === 'waiting_you')
+      return m.paused.length + m.turns.length + tasks.length === 0 ? [] : [{ m, tasks }]
+    })
+
+  const waitingRuns = (workspace: string | null): RunWaits[] =>
+    waits(workspace).map(({ m: { row }, tasks }) => ({
+      run_id: row.run_id,
+      workspace: row.workspace,
+      tasks: tasks.map((t) => t.id),
+    }))
+
   function waitingForYou(workspace: string | null): RunWaiting[] {
-    return running(workspace ?? undefined)
-      .flatMap(({ run_id }) => {
-        const m = mattersOf(run_id)
-        if (m === null) return []
-        const tasks = m.r.state.steps
-          .flatMap((s) => s.seats)
-          .flatMap(({ task_id }) => (task_id === null ? [] : (ledger.getTask(task_id) ?? [])))
-          .filter((t) => boardColumn(t, readTaskStage(ledger, t)) === 'waiting_you')
+    return waits(workspace)
+      .map(({ m, tasks }) => {
         const seqs = [...m.paused, ...m.turns].map((x) => x.seq)
-        if (seqs.length + tasks.length === 0) return []
         const [last] = seqs.length === 0 ? [] : ledger.eventsAfter(Math.max(...seqs) - 1, {}, 1)
         const times = [...tasks.map((t) => t.updated_at), ...(last ? [last.ts] : [])]
-        return [
-          {
-            ...m.r.summary(),
-            workspace: m.row.workspace,
-            matters: [
-              ...m.paused.map(({ kind, message }) => ({ kind, message })),
-              ...m.turns.map(({ kind }) => ({ kind })),
-            ],
-            tasks: tasks.map((t) => t.id),
-            since: times.sort((a, b) => Date.parse(b) - Date.parse(a))[0] as string,
-            external: m.mark !== undefined && m.mark !== null,
-          },
-        ]
+        return {
+          ...m.r.summary(),
+          workspace: m.row.workspace,
+          matters: [
+            ...m.paused.map(({ pause }) => ({
+              kind: 'paused' as const,
+              message: m.r.pauseMessage(pause),
+            })),
+            ...m.turns.map(() => ({ kind: 'your_turn' as const })),
+          ],
+          tasks: tasks.map((t) => t.id),
+          since: times.sort((a, b) => Date.parse(b) - Date.parse(a))[0] as string,
+          external: m.mark !== undefined && m.mark !== null,
+        }
       })
       .sort((a, b) => Date.parse(b.since) - Date.parse(a.since))
   }
@@ -743,6 +755,14 @@ export function createFlowRuntime(o: FlowServiceOptions): FlowRuntime {
       })
     },
     run: viewRun,
+    stepOf: (run_id, step) => {
+      const row = ledger.flowRun(run_id)
+      if (row === null) return null
+      const { definition } = startedOf(row).payload
+      const at = definition.steps.find((s) => s.id === step)
+      return at === undefined ? null : { name: definition.name, goal: goalOf(at) }
+    },
+    waitingRuns,
     waitingForYou,
     decide,
     readDoc: (caller, ...rest) => readDoc(caller.principal, ...rest),

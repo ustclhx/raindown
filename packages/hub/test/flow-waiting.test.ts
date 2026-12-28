@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { type FlowLive, flowLive, LIVE_PEOPLE } from './flow-live.ts'
 import { type EntryHub, startEntryHub } from './mcp-entry-fixtures.ts'
-import { cleanRoots, commitPrincipals, roleRecord } from './roles-fixtures.ts'
+import { cleanRoots, commitPrincipals, roleRecord, writePrincipal } from './roles-fixtures.ts'
 import { FakeClock } from './server-fixtures.ts'
+import { visibleText } from './web-wording.ts'
 
 /**
  * “等你”算上工作流（add-flows D12）：停下来的、轮到使用者看的、里面的 bot 在提问的，一次运行一件，点进去到运行页，处理完就
@@ -16,14 +17,16 @@ let h: EntryHub
 let f: FlowLive
 let flow = ''
 
+const fileOf = (p: object) => ({
+  kind: 'automated',
+  workspaces: [WS],
+  max_active: 20,
+  claim_minutes: 10_080,
+  ...p,
+})
 beforeAll(async () => {
   h = await startEntryHub(roots, {
-    principals: Object.fromEntries(
-      Object.entries(LIVE_PEOPLE).map(([id, p]) => [
-        id,
-        { kind: 'automated', workspaces: [WS], max_active: 20, claim_minutes: 10_080, ...p },
-      ]),
-    ),
+    principals: Object.fromEntries(Object.entries(LIVE_PEOPLE).map(([id, p]) => [id, fileOf(p)])),
     registry: Object.keys(LIVE_PEOPLE).map((id, i) => roleRecord(i + 1, id, 'automated')),
     hub: { clock },
   })
@@ -151,6 +154,48 @@ test('一次运行从有人提问、停下来到轮到你看：始终算一件�
   await f.decide(other, 'stop')
   await everywhere([], [])
 }, 90_000)
+
+test('同名的两个人问一样的话：各处都是两问，名字带上标识；领了过期的提醒也是', async () => {
+  const names = ['aa', 'bb'] as const
+  for (const id of names) writePrincipal(h.home, id, fileOf({ ...LIVE_PEOPLE[id], name: '同名' }))
+  const run = await f.start(flow, '写一份方案戊')
+  const [aa, bb] = [await f.claim('aa'), await f.claim('bb')]
+  for (const it of [aa, bb]) await f.report(it, ask('想问同一件事'))
+  const project = (await f.page('/ui/projects/demo')).html
+  const places = {
+    ...Object.fromEntries(
+      await Promise.all(
+        LAYOUTS.map(async (l) => [
+          l,
+          (await f.page(`/ui/board?layout=${l}${l === 'list' ? `&item=${run}` : ''}`)).text,
+        ]),
+      ),
+    ),
+    项目页: visibleText(project),
+  }
+  for (const [where, text] of Object.entries(places))
+    for (const id of names)
+      expect([where, id, text]).toEqual([
+        where,
+        id,
+        expect.stringContaining(`同名（${id}）：想问同一件事`),
+      ])
+  const page = (await f.runPage(run)).text
+  expect(page.match(/想问同一件事/g)).toHaveLength(2)
+  const items = (await f.user('GET', '/v1/inbox')).body.data.items as {
+    task_id: string
+    body: string
+  }[]
+  const said = (id: string) => items.find((i) => i.task_id === id)?.body
+  expect([page, said(aa.id), said(bb.id)]).toEqual([
+    expect.stringMatching(/同名（aa）[\s\S]*同名（bb）/),
+    expect.stringContaining('来自：同名（aa）'),
+    expect.stringContaining('来自：同名（bb）'),
+  ])
+  await everywhere([run], ['想问同一件事'])
+  await f.decide(run, 'stop')
+  for (const id of names) writePrincipal(h.home, id, fileOf(LIVE_PEOPLE[id] as object))
+}, 60_000)
 
 test('按别的项目筛选时没有它，标题也不算', async () => {
   const run = await f.start(flow, '写一份方案丁')

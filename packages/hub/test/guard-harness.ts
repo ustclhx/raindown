@@ -61,6 +61,12 @@ export const GUARD_WS = 'ws/demo'
 export const GUARD_PROBE_SOURCE = 'guard-site'
 export const GUARD_PROBE_DELIVERABLE = 'guard-probe'
 export const OTHER_WS = 'ws/demo-other'
+/** 有一个长文字段的约定，和交上来的那段长文：除了本人，哪个接口的响应里都不能有它（add-flows D8）。 */
+export const GUARD_DOC_DELIVERABLE = 'guard-doc'
+export const GUARD_DOC = '守卫用的长文，只有本人看得到全文'.repeat(20)
+export const GUARD_DOC_WORDS = `长文 ${[...GUARD_DOC].length} 字`
+/** 响应里有没有那段长文；截了一段的也算。 */
+export const hasGuardDoc = (text: string) => text.includes(GUARD_DOC.slice(0, 16))
 
 export interface GuardHub {
   hub: RunningHub
@@ -90,7 +96,10 @@ export interface GuardHub {
   submitted(
     ws?: string,
     deliverable?: string,
+    fields?: Record<string, string>,
   ): Promise<{ id: string; claim: string; submission: string }>
+  /** 同上，交的是带长文的一份。 */
+  submittedDoc(): Promise<{ id: string; claim: string; submission: string }>
   /** 等中枢取证的延后第 1 次与在途尝试都写完（取证任务交完结果单后，后台还会写一条完成）。 */
   evidenceIdle(): Promise<void>
   /** 角色 bot 提一条新建议（第 6 节），返回编号。 */
@@ -138,6 +147,17 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
       'checks:',
       '  - { checker: required_fields, params: { fields: [output] } }',
       `  - { checker: hub_probe, params: { source: ${GUARD_PROBE_SOURCE} } }`,
+      '',
+    ].join('\n'),
+  )
+  writeFileSync(
+    join(home, 'config', 'deliverables', `${GUARD_DOC_DELIVERABLE}.yaml`),
+    [
+      'title: 守卫长文',
+      'fields:',
+      '  - { name: plan, label: 方案, type: doc }',
+      'checks:',
+      '  - { checker: required_fields, params: { fields: [plan] } }',
       '',
     ].join('\n'),
   )
@@ -301,7 +321,11 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     (await must(user(`/v1/tasks/${id}/claim`, {}))).claim.claim_id as string
   const roleClaim = async (id: string) =>
     (await must(raw(`/v1/tasks/${id}/claim`, tokens.role, { body: {} }))).claim.claim_id as string
-  const submitted = async (ws = GUARD_WS, deliverable?: string) => {
+  const submitted: GuardHub['submitted'] = async (
+    ws = GUARD_WS,
+    deliverable,
+    fields = { output: '周报正文' },
+  ) => {
     const id = await newDelivery(ws, deliverable)
     const c = await claim(id)
     const r = await must(
@@ -309,7 +333,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
         claim_id: c,
         status: 'ready',
         summary: '整理好了',
-        fields: { output: '周报正文' },
+        fields,
       }),
     )
     return { id, claim: c, submission: r.submission.submission_id as string }
@@ -329,6 +353,7 @@ export async function startGuardHub(roots: string[]): Promise<GuardHub> {
     claim,
     roleClaim,
     submitted,
+    submittedDoc: () => submitted(GUARD_WS, GUARD_DOC_DELIVERABLE, { plan: GUARD_DOC }),
     evidenceIdle: async () => {
       await evidence?.idle()
     },

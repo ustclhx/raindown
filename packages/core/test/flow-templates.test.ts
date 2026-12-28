@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import {
   checkFlow,
   type FlowDefinition,
@@ -82,6 +83,33 @@ describe('每个模板', () => {
       expect(note).not.toContain('\n')
     })
   }
+})
+
+/** `docs/flows.md` 写着各要几个 bot，数字从核对的规则来（add-flows 6.1）。 */
+test('最少几个 bot：和使用说明写的一样，再少一个就存不了', () => {
+  const LEAST = {
+    'three-drafts': [
+      { writer: ['aa', 'bb', 'cc'], lead: ['aa'], reviewer: ['bb'] },
+      { writer: ['aa', 'bb', 'aa'], lead: ['aa'], reviewer: ['bb'] },
+    ],
+    'make-and-check': [
+      { maker: ['aa'], checker: ['bb'] },
+      { maker: ['aa'], checker: ['aa'] },
+    ],
+  }
+  const counts = Object.entries(LEAST).map(([id, [enough, fewer]]) => {
+    const passes = (who: Record<string, string[]> | undefined) => {
+      const def = flowTemplates().find((t) => t.id === id)?.definition as FlowDefinition
+      for (const [key, ids] of Object.entries(who ?? {}))
+        (def.places[key] as { who: string[] }).who = ids
+      const parsed = parseFlow(def)
+      return parsed.ok && checkFlow(parsed.definition, { workspace: WS, roles }).length === 0
+    }
+    expect([id, passes(enough), passes(fewer)]).toEqual([id, true, false])
+    return `${new Set(Object.values(enough ?? {}).flat()).size} 个`
+  })
+  const guide = readFileSync(new URL('../../../docs/flows.md', import.meta.url), 'utf8')
+  expect(guide).toContain(`| 最少几个 bot | ${counts.join(' | ')} |`)
 })
 
 test('改返回的那一份，不影响下一次给的', () => {

@@ -94,7 +94,8 @@ function chatSteps(
 }
 
 /**
- * 启动到期清扫：立即扫一次，之后每 30 秒一次。返回停止函数。
+ * 启动到期清扫：立即扫一次，之后每 30 秒一次。返回停止函数：不再开新的一轮，等在途的做完才算停好，之后才能关账本。
+ * 工作流的推进要等（现取规范），别的几项都是同步的；启动那次和之后每次共用一份，上一轮没做完就跳过这一轮。
  * 先看名额有没有空出；同一次清扫里接着检查没人来领（add-bot-access D13）、没来取（add-bot-connect D16），再做配置核对（add-observations-and-triage D8）。各项各自独立：一项抛出的非业务异常照常报告，
  * 不挡另一项，之后的清扫照常调度。
  */
@@ -120,7 +121,7 @@ export function startClaimExpiry(o: {
    */
   configSync?: () => unknown
   /** 工作流补一次推进（add-flows 4.7）：到了时限的、角色改过之后能接着走的；排在到期之后。必须写明：null 是没有工作流。 */
-  flows: (() => unknown) | null
+  flows: (() => Promise<void>) | null
   /** 断开时没能关掉的点头在这里补关（add-conversation D11）。 */
   approvals?: { sweep(): void }
   /** 对话（add-conversation D2、D14）：取走没回的作废、没人来取的提醒、删掉的接着清。`nameOf` 是角色的显示名。 */
@@ -128,12 +129,21 @@ export function startClaimExpiry(o: {
     ledger: Pick<LedgerStore, 'append' | 'chats' | 'getInboxItem'>
     nameOf(role: string): string
   }
-}): () => void {
+}): () => Promise<void> {
   const pickup = o.pickupOverdue ?? sweepPickupOverdue
+  const { flows } = o
+  let advancing: Promise<void> | null = null
+  const advance = (run: () => Promise<void>) => {
+    advancing ??= run()
+      .catch((err: unknown) => o.logger?.warn('工作流的推进失败', String(err)))
+      .finally(() => {
+        advancing = null
+      })
+  }
   const steps: [string, () => unknown][] = [
     ...(o.approvals ? [['补关点头', () => o.approvals?.sweep()] as [string, () => unknown]] : []),
     ['领取到期检查', () => sweepExpiredClaims(o.ledger, () => o.clock.now(), o.logger)],
-    ...(o.flows ? [['工作流的推进', o.flows] as [string, () => unknown]] : []),
+    ...(flows ? [['工作流的推进', () => advance(flows)] as [string, () => unknown]] : []),
     ...(o.slots ? [['名额核对', o.slots.refreshSlots] as [string, () => unknown]] : []),
     ['没人来领的检查', () => pickup(o.ledger, o.logger, o.slots?.waited)],
     ['没来取的检查', () => sweepAwaitPickup(o.ledger, o.logger, o.slots?.waited)],
@@ -152,5 +162,8 @@ export function startClaimExpiry(o: {
   sweep()
   const timers = createEvery(o.clock, o.logger)
   timers.every(CLAIM_EXPIRY_SWEEP_MS, '到期清扫', sweep)
-  return () => timers.stop()
+  return async () => {
+    timers.stop()
+    await advancing
+  }
 }

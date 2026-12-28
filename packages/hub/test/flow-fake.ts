@@ -974,6 +974,16 @@ export function createFlowFake(): FlowFake {
             const { run_id, flow_id, name, ask, status, at, started_at, ended_at } = runView(r)
             return { run_id, flow_id, name, ask, status, at, started_at, ended_at }
           }),
+      stepOf: (id, step) => {
+        const run = runs.get(id)
+        const at = run && runView(run)
+        const goal = at?.rows.flat().find((x) => x.id === step)?.goal
+        return at === undefined || goal === undefined ? null : { name: at.name, goal }
+      },
+      waitingRuns: (workspace) =>
+        fake.service
+          .waitingForYou(workspace)
+          .map(({ run_id, workspace, tasks }) => ({ run_id, workspace, tasks })),
       waitingForYou: (workspace) =>
         [...runs.values()]
           .filter((r) => r.ended_at === null && (workspace === null || r.workspace === workspace))

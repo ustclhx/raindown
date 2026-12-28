@@ -533,3 +533,20 @@ test('角色页填用的模型：记进文件，留空就清掉，旧页面没�
   // 新建时没有这一项。
   expect((await u.get('/ui/roles/new/start')).html).not.toContain('name="model"')
 })
+
+test('到时间没交：写明它再交也不收，能换人；少一份也够的能不要', async () => {
+  const { u, run } = await setup()
+  const id = FLOW_FAKE.states.overdue
+  const late = run(id)
+    .rows.flat()
+    .flatMap((s) => s.seats)
+    .find((s) => s.state === 'expired')
+  expect(late?.offers).toMatchObject([
+    { op: 'swap', blocked: null },
+    { op: 'drop', blocked: null },
+  ])
+  const page = visibleText((await u.get(`/ui/runs/${id}`)).html)
+  expect(page).toContain('到时间还没交')
+  expect(page).toContain('它再交也不收了，要换人来做；少这一份也够往下做的，可以不要它。')
+  expect(page).not.toContain('再等等')
+})

@@ -258,10 +258,11 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     '使用者的页面、收件箱和中枢自己推进；给角色的只有拒绝的话（算法写好，只说它自己）和 doc.ts 的两样',
     {
       activeClaim: 2,
-      eventsAfter: 2,
+      eventsAfter: 3,
       eventsByPayload: 1,
       flowFacts: 1,
-      flowRun: 6,
+      getTask: 1,
+      flowRun: 7,
       flowRuns: 4,
       flowSeatsBetween: 1,
       taskObservation: 1,
@@ -424,7 +425,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     {
       getTask: 2,
       listInboxItems: 1,
-      listSuggestions: 1,
+      listSuggestions: 2,
       listTasks: 1,
       recentFinishedTasks: 1,
       taskClaims: 1,

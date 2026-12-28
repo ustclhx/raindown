@@ -146,7 +146,7 @@ export interface TaskPagesDeps {
   /** bot 平台上的进度（add-platform-progress D6）；没接上或没有登记时看板与任务页不变。 */
   progress?: ProgressReader
   /** 工作流里的一步链接到那次运行（add-flows D12）；没接上时不给链接。 */
-  flows?: Pick<FlowService, 'run' | 'waitingForYou'>
+  flows?: Pick<FlowService, 'stepOf' | 'waitingRuns' | 'waitingForYou'>
   /** 等本人签收的任务，平台那边到哪一步了（add-platform-signoff D5）；没接上或没启用时不显示。 */
   signOffStatus?: PlatformSignOffReader
   /** 看板：从清单里签收、退回后回到清单（redesign-web-ui D5）。 */

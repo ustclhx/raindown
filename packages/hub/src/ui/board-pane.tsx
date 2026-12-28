@@ -226,7 +226,7 @@ const RunPane: FC<{ run: RunCard; now: number }> = ({ run, now }) => {
         meta={<MetaLine who={s.who} project={s.project} time={s.time} />}
       />
       <Ask {...run.ask} href={s.href}>
-        {run.lines.length > 0 ? run.lines.map((text) => <p key={text}>{text}</p>) : null}
+        {run.lines.length > 0 ? run.lines.map(({ key, text }) => <p key={key}>{text}</p>) : null}
       </Ask>
       {run.progress ? (
         <div className="flex flex-col gap-3 text-body">

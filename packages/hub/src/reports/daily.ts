@@ -95,7 +95,7 @@ export interface DailyReportsOptions {
     view(): Promise<Pick<ProgressView, 'bots' | 'registrations_unreadable'>>
   }
   /** 工作流：在等本人的，一次运行算一件；不给时没有这一项。 */
-  flows?: Pick<FlowService, 'waitingForYou'>
+  flows?: Pick<FlowService, 'waitingRuns'>
   /** 已登记密钥值的替换函数：标题和提问从账本现取，按现在的名单再遮一遍。缺省只用进程里注册的名单。 */
   registeredSecrets?: RegisteredSecrets
   /** 自动写入还没试完的知识修改：条目与待批条数都先不算（add-knowledge-evolution D6）。 */
@@ -427,7 +427,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const sectioned = new Set([...quietTasks, ...quietPicks])
     const quietOthers = digest.filter((i) => !sectioned.has(i))
     const { basis_kinds, ...tasks } = ledger.dailyTaskCounts(iso(w.day_start), iso(end))
-    const runs = o.flows?.waitingForYou(null) ?? []
+    const runs = o.flows?.waitingRuns(null) ?? []
     // 已经算在那次运行里的，不再单独算。
     const inRun = new Set(runs.flatMap((r) => r.tasks))
     // 不用本人看、只在等中枢查完的不算（add-auto-accept D6）。

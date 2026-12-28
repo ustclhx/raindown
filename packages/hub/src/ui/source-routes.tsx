@@ -37,7 +37,6 @@ import type { ProbeSourceResult } from '../probe/service.ts'
 import type { DailyReports } from '../reports/daily.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { CreateWorkspace } from '../workspaces/index.ts'
-import { itemsIn } from './board-cards.tsx'
 import type { BoardRead } from './board-routes.tsx'
 import { friendlyMessage } from './error-text.ts'
 import {
@@ -574,7 +573,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const all = await allSources()
     const sources = all ?? []
     const pending = deps.ledger.listSuggestions({ state: 'pending' })
-    const board = await deps.board?.(null)
+    const board = await deps.board?.count()
     const cards = board?.cards
     const projects: ProjectRow[] = names.refs.map((ref) => {
       const mine = sources.filter((s) => s.workspace === ref)
@@ -608,14 +607,14 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         }}
       />,
       200,
-      board && itemsIn('waiting_you', board).length,
+      board?.waiting,
     )
   })
 
   /** 这个项目里等你的和进行中的任务，和看板上筛了这个项目时一样。 */
   const projectTasks = async (ref: string): Promise<ProjectModel['tasks']> => {
     if (!deps.board) return null
-    const { cards, runs } = await deps.board(ref)
+    const { cards, runs } = await deps.board.read(ref)
     const base = (t: (typeof cards)[number]) => ({
       id: t.id,
       goal: t.goal,

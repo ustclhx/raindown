@@ -267,7 +267,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
   let signOff: HubPlatformSignOff | undefined
   let stopWatch: (() => void) | undefined
   /** 角色领取的到期清扫（add-role-claims D10）：hub.started 之后立即扫一次，之后每 30 秒。 */
-  let stopClaimExpiry: (() => void) | undefined
+  let stopClaimExpiry: (() => Promise<void>) | undefined
   let closeMissedApprovals: ApprovalUpkeep | undefined
   /**
    * 叫醒（add-bot-access D8–D12）：账本打开后建好、开始订阅提交；停止时最先停（D11），
@@ -983,6 +983,8 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       stopping = true
       // 叫醒最先停（D11）：停订阅、丢弃待发、取消在途地址请求、整组结束在途命令，之后才停其余部分、关账本。
       const stoppingWake = wake?.stop()
+      // 到期清扫：不再开新的一轮，在途的工作流推进等它写完。
+      const stoppingExpiry = stopClaimExpiry?.()
       // bot 存档：不再开始新的核对、登记改动和取出；已经开始的等它做完，不留下写了一半的文件。
       const stoppingBots = bots.stop()
       // 平台进度、平台签收：中止在途的命令，等它们结束。
@@ -994,13 +996,13 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
       // 审查：停订阅，排上了还没执行的判定不再执行（不补扫）。
       review?.stop()
       await stoppingWake
+      await stoppingExpiry
       await stoppingBots
       await stoppingProgress
       await stoppingSignOff
       await inbox?.stop()
       await reports?.drain()
       scheduler?.stop()
-      stopClaimExpiry?.()
       stopSleepWatch?.()
       stopWatch?.()
       observations?.close()

@@ -596,7 +596,7 @@ export function createUiApp(deps: UiAppDeps): Hono {
         {
           ...deps.sources,
           ...(outcomes ? { outcomes } : {}),
-          ...(board ? { board: board.read } : {}),
+          ...(board ? { board } : {}),
           ...(deps.flows ? { flows: deps.flows.flows } : {}),
           ...(deps.knowledge?.reportTime ? { reportTime: deps.knowledge.reportTime } : {}),
           home: deps.inbox.home,

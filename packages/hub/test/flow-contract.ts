@@ -512,6 +512,19 @@ export function flowServiceContract(name: string, make: () => Promise<FlowWorld>
         ])
       }
       expect(w.service.waitingForYou(w.empty)).toEqual([])
+      // 只数数的那一份，和要写话的是同样几次。
+      const brief = w.service
+        .waitingForYou(null)
+        .map(({ run_id, workspace, tasks }) => ({ run_id, workspace, tasks }))
+      expect(sorted(w.service.waitingRuns(null))).toEqual(sorted(brief))
+      const [any] = must(w.service.run(w.runs[CONTRACT_RUNS[0]])).rows.flat()
+      const run = must(w.service.run(w.runs[CONTRACT_RUNS[0]]))
+      expect(w.service.stepOf(run.run_id, any?.id ?? '')).toEqual({
+        name: run.name,
+        goal: any?.goal ?? '',
+      })
+      expect(w.service.stepOf(run.run_id, 'no-such')).toBeNull()
+      expect(w.service.stepOf('r-none', any?.id ?? '')).toBeNull()
     })
 
     test('给使用者看的句子写显示名，不写标识', async () => {

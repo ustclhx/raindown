@@ -6,6 +6,7 @@ import {
   type BlockedReason,
   clipText,
   type EventOf,
+  flowPersonName,
   IMPORTANT_ACT_TEXT,
   INBOX_BODY_MAX,
   INBOX_TITLE_MAX,
@@ -21,6 +22,7 @@ import {
   parseYaml,
   principalFile,
   principalId,
+  readPrincipalsNow,
   readRegularFile,
   type TaskStatus,
   type TaskView,
@@ -415,6 +417,13 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
     write(...closes, expiredDraft(task, e))
   }
 
+  /** 角色怎么称呼；工作流的任务按运行页的叫法，重名的带上标识（add-flows D12）。 */
+  const nameOf = (task: TaskView, id: string): string | null => {
+    const name = principalDisplayName(o.home, id)
+    if (name === null || o.home === undefined || flowBasisOf(task) === null) return name
+    return flowPersonName(readPrincipalsNow(o.home).principals, id)
+  }
+
   function expiredDraft(task: TaskView, e: EventOf<'task.claim_expired'>): EventInput {
     const claim = ledger.taskClaims(task.id).find((c) => c.claim_id === e.payload.claim_id)
     const claimant = claim?.claimant ?? ''
@@ -430,7 +439,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         title: blockedTitle(task, 'claim_expired'),
         body: expiredBody({
           claimant,
-          name: roleId === null ? null : principalDisplayName(o.home, roleId),
+          name: roleId === null ? null : nameOf(task, roleId),
           claimed_at: claim?.claimed_at ?? null,
           due_at: e.payload.due_at,
         }),
@@ -449,6 +458,8 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
 
   function blockedDraft(task: TaskView, e: EventOf<'task.blocked'>): EventInput {
     const p = e.payload
+    // 工作流里几个人可能同时问一样的话：写明是谁。
+    const asker = flowBasisOf(task) === null ? null : nameOf(task, parseRoleActor(e.actor) ?? '')
     return inboxItemCreated(ledger, {
       task_id: task.id,
       workspace: task.workspace,
@@ -460,7 +471,7 @@ export function createInboxReactor(o: InboxReactorOptions): InboxReactor {
         title: blockedTitle(task, p.reason),
         body: clipText(
           p.approval === undefined
-            ? blockedText(p)
+            ? `${asker === null ? '' : `来自：${asker}\n`}${blockedText(p)}`
             : approvalBody({
                 actor: e.actor,
                 name: principalDisplayName(o.home, parseRoleActor(e.actor) ?? ''),

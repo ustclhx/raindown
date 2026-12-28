@@ -1,7 +1,15 @@
-import { boardColumn, hideSecrets, type TaskView, taskStageNote, USER_ACTOR } from '@raindown/core'
+import {
+  boardColumn,
+  flowPersonName,
+  hideSecrets,
+  type ProgressView,
+  type TaskView,
+  taskStageNote,
+  USER_ACTOR,
+} from '@raindown/core'
 import type { Context, Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
-import type { RunWaiting } from '../flows/types.ts'
+import type { RunWaiting, RunWaits } from '../flows/types.ts'
 import { autoAcceptedMark, readTaskStage } from '../ledger/task-stage.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import {
@@ -17,7 +25,7 @@ import { BoardPage, isWorkColumn } from './board-views.tsx'
 import { EXTERNAL_TASK, foldTask } from './chat-shown.ts'
 import { runOfTask } from './flow-words.ts'
 import { BOARD_LAYOUT_COOKIE, type BoardLayout, resolveBoardLayout } from './forms.ts'
-import { mergeProgress } from './progress-board.ts'
+import { type LinkedProgress, mergeProgress, PROGRESS_COLUMN } from './progress-board.ts'
 import { loadProjectNames, type ProjectNames } from './project-names.ts'
 import { suggestionName } from './suggestion-names.ts'
 import { holderOf } from './task-parts.tsx'
@@ -40,6 +48,15 @@ const nameOf = (actor: string, names: RoleNames): string => {
   return names.get(id) || id
 }
 
+/** 工作流的任务按运行页的叫法（add-flows D12）：重名的带上标识。 */
+const nameIn = (task: TaskView, actor: string, names: RoleNames): string =>
+  task.basis?.kind === 'flow' && actor.startsWith('role:')
+    ? flowPersonName(
+        [...names].map(([id, name]) => ({ id, name })),
+        actor.slice('role:'.length),
+      )
+    : nameOf(actor, names)
+
 /** 一段话的第一行，太长截短。 */
 const firstLine = (text: string): string | null => {
   const chars = [...(text.split('\n').find((l) => l.trim() !== '') ?? '').trim()]
@@ -54,19 +71,39 @@ export type BoardDeps = Pick<
 
 /** 在等你的一次运行：`cards` 是里面等你的任务，都写进这一条。 */
 function runCard(r: RunWaiting, cards: readonly BoardCard[], projects: ProjectNames): RunCard {
+  const turns = r.matters.filter((m) => m.kind === 'your_turn').length
   const matters = [
-    ...r.matters.map((m) => ({
-      ask: RUN_ASK[m.kind],
-      line: m.kind === 'paused' && !r.external ? m.message : null,
-    })),
+    ...r.matters.flatMap((m, i) =>
+      m.kind === 'paused'
+        ? [
+            {
+              key: `paused-${i}`,
+              ask: RUN_ASK.paused,
+              text: r.external ? RUN_ASK.paused.reason : m.message,
+            },
+          ]
+        : [],
+    ),
+    ...(turns === 0
+      ? []
+      : [
+          {
+            key: 'your_turn',
+            ask: RUN_ASK.your_turn,
+            text: turns === 1 ? RUN_ASK.your_turn.reason : `有 ${turns} 份稿子轮到你看`,
+          },
+        ]),
     ...cards.map((c) => {
       const ask = waitingAsk(c)
-      return { ask, line: `${c.who}${c.blocked_text ? `：${c.blocked_text}` : ` ${ask.reason}`}` }
+      const text = `${c.who}${c.blocked_text ? `：${c.blocked_text}` : ` ${ask.reason}`}`
+      return { key: c.id, ask, text }
     }),
   ]
-  const said = [...new Set(matters.map((m) => m.line ?? m.ask.reason))]
   // 只有一句、右边已经写着的，不再重复。
-  const lines = said.length === 1 && said[0] === matters[0]?.ask.reason ? [] : said
+  const lines =
+    matters.length === 1 && matters[0]?.text === matters[0]?.ask.reason
+      ? []
+      : matters.map(({ key, text }) => ({ key, text }))
   const progress = cards.flatMap((c) => c.progress ?? [])
   return {
     id: r.run_id,
@@ -82,8 +119,26 @@ function runCard(r: RunWaiting, cards: readonly BoardCard[], projects: ProjectNa
   }
 }
 
-/** 一次取数里读过的运行，同一次运行的几张任务只读一遍。 */
-type RunsRead = NonNullable<Parameters<typeof runOfTask>[2]>
+/**
+ * 平台上的事收进卡片，工作流里等你的任务收进那次运行：看板和导航上的数字都按它数。
+ * 合并在筛选和截断之后：只有真的显示出来的卡片才收起平台上的那一行。只是平台上在问的去平台答，仍然单独列。
+ */
+function gather<C extends Pick<BoardCard, 'id' | 'column'>>(
+  all: readonly C[],
+  view: ProgressView,
+  runs: readonly RunWaits[],
+) {
+  const { cards, progress } = mergeProgress(all, view, BOARD_DONE_LIMIT)
+  const runOf = new Map(runs.flatMap((r) => r.tasks.map((id) => [id, r.run_id] as const)))
+  const inRun = (c: C & LinkedProgress) =>
+    c.column === 'waiting_you' && !c.asked_on_platform ? runOf.get(c.id) : undefined
+  return {
+    progress,
+    cards: cards.filter((c) => inRun(c) === undefined),
+    /** 这次运行里等你的几张。 */
+    held: (run_id: string) => cards.filter((c) => inRun(c) === run_id),
+  }
+}
 
 /** 看板（`/ui/board`）的取数和路由；侧栏上"等你"的数量也从这里数，和看板总是同一个数。 */
 export function createBoard(deps: BoardDeps) {
@@ -100,17 +155,12 @@ export function createBoard(deps: BoardDeps) {
     return { kind: sub.state, platform: answer.platform, at: answer.answered_at }
   }
 
-  const card = (
-    task: TaskView,
-    names: RoleNames,
-    projects: ProjectNames,
-    runs?: RunsRead,
-  ): BoardCard => {
+  const card = (task: TaskView, names: RoleNames, projects: ProjectNames): BoardCard => {
     const stage = readTaskStage(ledger, task)
     const marks = ledger.taskObservation(task.id)
     const c = task.contract
     const holder = holderOf(task, () => ledger.taskClaims(task.id).at(-1)?.claimant)
-    const who = holder === null ? '没指定' : nameOf(holder, names)
+    const who = holder === null ? '没指定' : nameIn(task, holder, names)
     const external = marks?.external != null
     const folded = foldTask(task, { external, secrets: deps.registeredSecrets })
     const blocked = task.status === 'blocked' ? task.blocked : null
@@ -135,7 +185,7 @@ export function createBoard(deps: BoardDeps) {
       external,
       readonly: marks?.readonly === true,
       evidence_failed: marks?.evidence?.outcome === 'fail',
-      run: runOfTask(deps.flows, task, runs),
+      run: runOfTask(deps.flows, task),
       ...(task.basis?.kind === 'relayed'
         ? { relayed_by: nameOf(`role:${task.basis.entry}`, names) }
         : {}),
@@ -143,38 +193,53 @@ export function createBoard(deps: BoardDeps) {
     }
   }
 
-  /** 看板上的全部东西；`workspace` 为 null 时不筛项目。 */
-  const read = async (workspace: string | null) => {
+  /** 看板上的任务，完成的在后。 */
+  const tasksOn = (workspace: string | null): TaskView[] => {
     // 看板不列试单（add-role-claims D6）：与项目筛选一样在截断之前。
     const filter = { ...(workspace === null ? {} : { workspace }), trial: 'exclude' as const }
-    const open = ledger
-      .listTasks({ ...filter, open_only: true, limit: -1 })
-      .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0))
-    // 完成列：项目筛选在截断之前（第 2 节的完成列查询）。
-    const done = ledger.recentFinishedTasks({ ...filter, limit: BOARD_DONE_LIMIT })
+    return [
+      ...ledger
+        .listTasks({ ...filter, open_only: true, limit: -1 })
+        .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0)),
+      // 完成列：项目筛选在截断之前（第 2 节的完成列查询）。
+      ...ledger.recentFinishedTasks({ ...filter, limit: BOARD_DONE_LIMIT }),
+    ]
+  }
+
+  /** 只要数目的（导航、项目列表）用它：每张任务在哪一列、哪几次运行在等你，不读结果单，也不拼卡片。 */
+  const count = async () => {
+    const tasks = tasksOn(null)
+    const runs = deps.flows?.waitingRuns(null) ?? []
+    const { cards, progress } = gather(
+      tasks.map((t) => ({
+        id: t.id,
+        workspace: t.workspace,
+        column: boardColumn(t, readTaskStage(ledger, t)),
+      })),
+      (await deps.progress?.view()) ?? NO_PROGRESS,
+      runs,
+    )
+    const waiting =
+      ledger.listSuggestions({ state: 'pending' }).length +
+      runs.length +
+      cards.filter((c) => c.column === 'waiting_you').length +
+      (progress?.entries ?? []).filter((e) => PROGRESS_COLUMN[e.state] === 'waiting_you').length
+    return { cards, runs, waiting }
+  }
+
+  /** 看板上的全部东西；`workspace` 为 null 时不筛项目。 */
+  const read = async (workspace: string | null) => {
+    const tasks = tasksOn(workspace)
     const waitingRuns = hideDeep(deps.flows?.waitingForYou(workspace) ?? [])
     const names = roleNames(await readRoles(deps.home), hide)
     const projects = await loadProjectNames(deps.home, hide)
     const view = (await deps.progress?.view()) ?? NO_PROGRESS
-    const runs: RunsRead = new Map()
-    // 合并在筛选和截断之后：只有真的显示出来的卡片才收起平台上的那一行。
-    const merged = mergeProgress(
-      hideDeep([...open, ...done].map((t) => card(t, names, projects, runs))),
+    const { cards, progress, held } = gather(
+      hideDeep(tasks.map((t) => card(t, names, projects))),
       hideDeep(view),
-      BOARD_DONE_LIMIT,
+      waitingRuns,
     )
-    // 工作流里等你的任务算在那次运行里，一次运行一条；只是平台上在问的去平台答，仍然单独列。
-    const runOf = new Map(waitingRuns.flatMap((r) => r.tasks.map((id) => [id, r.run_id] as const)))
-    const inRun = (c: BoardCard) =>
-      c.column === 'waiting_you' && !c.asked_on_platform ? runOf.get(c.id) : undefined
-    const cards = merged.cards.filter((c) => inRun(c) === undefined)
-    const runCards = waitingRuns.map((r) =>
-      runCard(
-        r,
-        merged.cards.filter((c) => inRun(c) === r.run_id),
-        projects,
-      ),
-    )
+    const runs = waitingRuns.map((r) => runCard(r, held(r.run_id), projects))
     // 待批的建议（D18）：同一个项目筛选；带外部内容的只写固定说明，全文在建议页看。
     const suggestions = hideDeep(
       await Promise.all(
@@ -190,7 +255,7 @@ export function createBoard(deps: BoardDeps) {
           })),
       ),
     )
-    return { projects, names, cards, suggestions, runs: runCards, progress: merged.progress }
+    return { projects, names, cards, suggestions, runs, progress }
   }
 
   /** 等你的全部，按清单里的次序。 */
@@ -198,7 +263,7 @@ export function createBoard(deps: BoardDeps) {
     itemsIn('waiting_you', await read(workspace))
 
   /** 全部项目里等你的有几件。 */
-  const waiting = async (): Promise<number> => (await waitingItems(null)).length
+  const waiting = async (): Promise<number> => (await count()).waiting
 
   /** 出一页看板。`asked` 是清单里点名要看的那一条，`detail` 取任务的全文。 */
   const show = async (
@@ -302,8 +367,8 @@ export function createBoard(deps: BoardDeps) {
       })
     })
   }
-  return { waiting, read, mount, show, afterDecision }
+  return { waiting, count, read, mount, show, afterDecision }
 }
 
 export type Board = ReturnType<typeof createBoard>
-export type BoardRead = Board['read']
+export type BoardRead = Pick<Board, 'read' | 'count'>

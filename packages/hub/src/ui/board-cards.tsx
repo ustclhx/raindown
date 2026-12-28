@@ -105,8 +105,8 @@ export interface RunCard {
   /** 项目名称。 */
   project: string
   ask: WaitingAsk
-  /** 为什么停、谁在问什么；带外部内容的停因不写。 */
-  lines: string[]
+  /** 为什么停、谁在问什么，一件一行，一样的话也各写各的；带外部内容的停因不写。 */
+  lines: { key: string; text: string }[]
   external: boolean
   /** 里面的任务在平台上的事。 */
   progress?: ProgressEntry[]
@@ -343,8 +343,8 @@ export function summaryOf(item: BoardItem, now: number, workspace: string | null
       more: [],
       extra: [
         r.external ? <ExternalBadge key="external" /> : null,
-        ...r.lines.map((text) => (
-          <p key={text} className={line}>
+        ...r.lines.map(({ key, text }) => (
+          <p key={key} className={line}>
             {text}
           </p>
         )),

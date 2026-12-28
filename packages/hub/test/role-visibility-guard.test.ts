@@ -21,6 +21,7 @@ import {
   cellOf,
   GUARD_ROLE,
   type GuardHub,
+  hasGuardDoc,
   INBOX_EVENT,
   OTHER_WS,
   type Reply,
@@ -229,7 +230,8 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
   let shared: Shared
   beforeAll(async () => {
     h = await startGuardHub(roots)
-    const s = await h.submitted()
+    // 共用的那张任务交的是长文：每个接口、每种身份的响应都顺带核有没有全文。
+    const s = await h.submittedDoc()
     const detail = await h.user(`/v1/tasks/${s.id}`)
     shared = { visible: s.id, visibleSeq: detail.body.data.events[0].seq }
   }, 60_000)
@@ -268,6 +270,9 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
     const researchCommits: string[] = []
     // 收件箱事件只给本人：别的身份的响应里出现就记下（返回前没过 toEventOut / toEventsOut）。
     const inboxRead: string[] = []
+    // 长文只有本人读得到全文：别的身份的响应里出现就记下（返回前没过 toEventOut、exitSubmission）。
+    const docRead: string[] = []
+    let ownDocs = 0
     for (const name of Object.keys(ENDPOINTS) as EndpointName[]) {
       const cells: Cell[] = []
       for (const caller of CALLERS) {
@@ -314,6 +319,7 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
           researchCommits.push(`${caller} ${brainCommits(h.home) - commitsBefore}`)
         if (name === 'mcp' && caller === 'role') roleList = r
         if (caller !== 'user' && INBOX_EVENT.test(r.text)) inboxRead.push(`${name} ${caller}`)
+        if (hasGuardDoc(r.text)) caller === 'user' ? ownDocs++ : docRead.push(`${name} ${caller}`)
         cells.push(cellOf(ENDPOINTS[name], r))
       }
       got[name] = row(...cells)
@@ -322,6 +328,7 @@ describe('接口 × 身份（真实中枢，六种调用方）', () => {
     expect(requests).toBe(Object.keys(ENDPOINTS).length * CALLERS.length)
     expect(keyWrote).toEqual([])
     expect(inboxRead).toEqual([])
+    expect([docRead, ownDocs > 0]).toEqual([[], true])
     expect(handledBy).toEqual(['mcp role 1'])
     expect(wakeTestedBy).toEqual(['role-wake-test user 1'])
     expect(researchCommits).toEqual(['user 1'])
