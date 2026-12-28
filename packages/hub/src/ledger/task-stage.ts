@@ -5,6 +5,7 @@ import {
   type TaskView,
   taskStage,
 } from '@raindown/core'
+import { actsOf, submittedVerdict } from '../delivery/approval.ts'
 import type { LedgerStore } from './store.ts'
 
 /** 从当前账本事实派生阶段；只供读取与渲染使用，不写投影。 */
@@ -47,5 +48,7 @@ export function stageFromEvents(
   events: readonly LedgerEvent[],
   evidence: Pick<EvidenceStatus, 'outcome'> | null,
 ) {
-  return taskStage(task, { events, evidence })
+  // 交的时候写的重要的事对下来怎样：都点过头的不再等使用者看，有对不上的要看。
+  const acts = task.status === 'verifying' ? actsOf(submittedVerdict(events)) : undefined
+  return taskStage(task, { events, evidence, acts })
 }

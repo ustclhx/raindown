@@ -160,6 +160,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     OWNER,
     { channelMessageItems: 2, getInboxItem: 1, getInboxItemByShortId: 1 },
   ],
+  'hub/src/delivery/approval.ts': [
+    '点头只给使用者在网页上点；凭据断开时由中枢关掉旧的，都不交给角色',
+    { getTask: 5, roleHeldTasks: 1, taskEvents: 3 },
+  ],
   'hub/src/delivery/evidence.ts': [
     HUB,
     {
@@ -172,6 +176,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     },
   ],
   'hub/src/delivery/expiry.ts': [HUB, { listTasks: 1 }],
+  'hub/src/delivery/notes.ts': [
+    '补话只给使用者写；说明里那两段只给领着这张任务的人，领取时已经判过',
+    { getTask: 1, taskEvents: 2 },
+  ],
   'hub/src/delivery/pickup-overdue.ts': [
     HUB,
     { awaitPickupCandidates: 1, pickupOverdueCandidates: 1, taskRound: 1, withTaskSnapshot: 2 },
@@ -200,11 +208,11 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       pendingSubmission: 5,
       reviewOf: 1,
       roleTaskLookup: 1,
-      submissionByKey: 2,
+      submissionByKey: 3,
       submissionSettlement: 1,
       taskClaims: 9,
-      taskEvents: 4,
-      taskObservation: 4,
+      taskEvents: 7,
+      taskObservation: 6,
       taskRound: 2,
       taskSubmissions: 5,
       trialRun: 1,
@@ -222,13 +230,13 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       eventsAfter: 1,
       getInboxItem: 5,
       getReply: 1,
-      getTask: 7,
+      getTask: 8,
       listInboxItems: 3,
       listTasks: 1,
       pickupOverdueRounds: 2,
       subscribe: 1,
       taskClaims: 1,
-      taskEvents: 5,
+      taskEvents: 7,
     },
   ],
   'hub/src/inbox/read.ts': [
@@ -275,7 +283,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/ledger/observation-checks.ts': [
     '账本自己的核对和投影，不对外',
-    { SQL: 15, latestBotsReport: 1, latestKnowledgeReport: 1 },
+    { SQL: 15, latestBotsReport: 1, latestKnowledgeReport: 1, taskEvents: 1 },
   ],
   'hub/src/ledger/outcome-checks.ts': ['账本自己的核对和投影，不对外', { SQL: 1 }],
   'hub/src/ledger/routes.ts': [

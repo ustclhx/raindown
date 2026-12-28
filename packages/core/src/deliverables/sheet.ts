@@ -17,7 +17,7 @@ import {
   hideSecrets,
   type RegisteredSecrets,
 } from './secrets.ts'
-import { sheetJson, sheetSizeProblem } from './size.ts'
+import { type SheetExtra, sheetJson, sheetSizeProblem } from './size.ts'
 import type {
   DeliverableFieldSpec,
   DeliverableSpec,
@@ -425,7 +425,8 @@ export function collectProblems(
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
 /** 结果单内容摘要：规范 JSON（`sheetJson`）的 SHA-256（脱敏前计算）。 */
-export const sheetDigest = (sheet: NormalizedSheet): string => sha256(sheetJson(sheet))
+export const sheetDigest = (sheet: NormalizedSheet, extra?: SheetExtra): string =>
+  sha256(sheetJson(sheet, extra))
 
 /**
  * 提交键：带幂等键时 `k:` + sha256(幂等键)，不带时 `d:` + 内容摘要。两类分开编码，

@@ -11,6 +11,7 @@ import type {
   PinnedDeliverable,
   SheetProblem,
 } from '../deliverables/types.ts'
+import type { ApprovalDecision, ApprovalRequest, Did } from '../ledger/approval-notes.ts'
 import { isSelfClosing } from '../ledger/auto-accept.ts'
 import { basisRules, type TaskBasis } from '../ledger/basis.ts'
 import { actor, timestamp } from '../ledger/common.ts'
@@ -57,6 +58,8 @@ export const ROLE_VISIBLE_EVENT_TYPES = [
   'task.handed_off',
   'task.claim_expired',
   'task.observed',
+  'task.noted',
+  'task.approval_closed',
 ] as const
 export type RoleVisibleEventType = (typeof ROLE_VISIBLE_EVENT_TYPES)[number]
 
@@ -98,6 +101,7 @@ const roleEventPayloads = {
       fields: true,
       deliverable_version: true,
       knowledge: true,
+      did: true,
     })
     .extend({ fields: z.array(roleNormalizedField).meta({ description: fieldsDescription }) })
     .partial({ claim_id: true }),
@@ -113,14 +117,15 @@ const roleEventPayloads = {
     evidence_attempt: true,
   }),
   'task.blocked': z.strictObject({
-    // 等点头的还没开放给角色看（add-conversation 第 5 块放开，角色收发的版本同时加一）。
-    reason: z.enum(['question', 'other', 'claim_expired']).meta({
-      description: '卡住原因：question 提问、other 做不下去、claim_expired 领取到期',
+    reason: z.enum(['question', 'other', 'claim_expired', 'approval']).meta({
+      description:
+        '卡住原因：question 提问、other 做不下去、claim_expired 领取到期、approval 等使用者点头',
     }),
     message: blocked.message,
     question: blocked.question,
     missing: blocked.missing,
     tried: blocked.tried,
+    approval: blocked.approval,
   }),
   'task.replied': z.strictObject({
     reply_id: replyId,
@@ -131,6 +136,7 @@ const roleEventPayloads = {
     note: true,
     reply_id: true,
     resumed: true,
+    approval: true,
   }),
   'task.failed': z.strictObject({ message: z.string().optional() }),
   'task.cancelled': z.strictObject({ reason: z.string().optional() }),
@@ -168,6 +174,10 @@ const roleEventPayloads = {
     .partial({ claim_id: true }),
   // 只留种类：状态键、规则、条件和观察事件的序号都不给角色。
   'task.observed': eventPayloads['task.observed'].pick({ kind: true }),
+  // 不含依据哪个对话里的哪几句：角色不一定看得到那个对话。也不含编号：带回编号才算看过，它只和要确认的
+  // 那一批正文一起给（领取的说明、交结果被退时），别处拿到就能跳过没给的。
+  'task.noted': eventPayloads['task.noted'].pick({ text: true }),
+  'task.approval_closed': eventPayloads['task.approval_closed'].pick({ approval_ids: true }),
 } satisfies Record<RoleVisibleEventType, z.ZodType>
 
 type RolePayload<T extends RoleVisibleEventType> = z.infer<(typeof roleEventPayloads)[T]>
@@ -346,6 +356,19 @@ const publicQuestion = (q: ReportQuestion): ReportQuestion => ({
   recommended: q.recommended,
 })
 
+const publicApproval = (a: ApprovalRequest): ApprovalRequest => ({
+  approval_id: a.approval_id,
+  action: a.action,
+  target: a.target,
+  detail: a.detail,
+})
+const publicDecision = (a: ApprovalDecision): ApprovalDecision =>
+  defined({ approval_id: a.approval_id, decision: a.decision, note: a.note }) as ApprovalDecision
+const publicDid = (d: Did): Did =>
+  'approval_id' in d
+    ? { approval_id: d.approval_id }
+    : { action: d.action, target: d.target, detail: d.detail }
+
 function payloadFor(
   event: TaskEventOut,
   { reclaimed, self_closing }: RolePastFacts,
@@ -384,6 +407,7 @@ function payloadFor(
         fields: p.fields.map(publicField),
         deliverable_version: p.deliverable_version,
         ...(p.knowledge === undefined ? {} : { knowledge: publicKnowledge(p.knowledge) }),
+        ...(p.did === undefined ? {} : { did: p.did.map(publicDid) }),
       })
     }
     case 'task.checked':
@@ -405,14 +429,14 @@ function payloadFor(
       return defined({ submission_id, evidence_attempt })
     }
     case 'task.blocked': {
-      const { reason, message, question, missing, tried } = event.payload
-      if (reason === 'approval') return null
+      const { reason, message, question, missing, tried, approval } = event.payload
       return defined({
         reason,
         message,
         question: question === undefined ? undefined : publicQuestion(question),
         missing,
         tried,
+        approval: approval === undefined ? undefined : publicApproval(approval),
       })
     }
     case 'task.replied': {
@@ -420,8 +444,13 @@ function payloadFor(
       return defined({ reply_id, kind, text })
     }
     case 'task.unblocked': {
-      const { note, reply_id, resumed } = event.payload
-      return defined({ note, reply_id, resumed })
+      const { note, reply_id, resumed, approval } = event.payload
+      return defined({
+        note,
+        reply_id,
+        resumed,
+        approval: approval === undefined ? undefined : publicDecision(approval),
+      })
     }
     case 'task.failed':
       return defined({ message: event.payload.message })
@@ -457,6 +486,10 @@ function payloadFor(
       return defined({ claim_id: shown(event.payload.claim_id), due_at: event.payload.due_at })
     case 'task.observed':
       return { kind: event.payload.kind }
+    case 'task.noted':
+      return { text: event.payload.text }
+    case 'task.approval_closed':
+      return { approval_ids: [...event.payload.approval_ids] }
     default:
       return null
   }

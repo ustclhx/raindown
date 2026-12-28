@@ -28,6 +28,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'delivery/evidence.ts: ensure': '中枢查完了自动完成',
   'delivery/expiry.ts: writeClaimExpiry': '中枢写的到期',
   'delivery/service.ts: report': '做这张的人上报',
+  'delivery/service.ts: askApproval': '做这张的人申请点头；工作流的任务只读，不收',
   'delivery/service.ts: takeTask': '角色来领；本人直接领在 claimTask 里问',
   'delivery/service.ts: reopenDone': '只由退回调用，退回已经问过',
   'delivery/service.ts: reviewCloseDrafts': '审查任务交了自动结束，它没有来源',

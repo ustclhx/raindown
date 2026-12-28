@@ -485,6 +485,19 @@ describe('角色看到的事件经过净化（D6）', () => {
     })
     l.push('task.cancelled', 'user', { reason: '不做了' })
     l.push('task.observed', 'hub', { task: TASK, kind: 'crossed', ref_seq: 3 })
+    const act = { action: 'pay', target: '广告账户', detail: '充 100 元' } as const
+    const aid = `a-${'1'.repeat(16)}`
+    l.push('task.blocked', 'role:alpha', {
+      reason: 'approval',
+      message: '要充值',
+      basis: 'reported',
+      approval: { approval_id: aid, ...act },
+    })
+    l.push('task.unblocked', 'user', {
+      approval: { approval_id: aid, decision: 'agreed', note: '只充这一次' },
+    })
+    l.push('task.noted', 'user', { note_id: `n-${'1'.repeat(16)}`, text: '标题短一点' })
+    l.push('task.approval_closed', 'hub', { approval_ids: [aid] })
 
     const roleCred = { id: tokId(1), role_id: 'alpha', kind: 'automated', delegate: false }
     const expected: [string, string, unknown][] = [
@@ -611,6 +624,20 @@ describe('角色看到的事件经过净化（D6）', () => {
       ['task.cancelled', 'user', { reason: '不做了' }],
       // 监测记到任务上：只留种类，不给序号与任务编号。
       ['task.observed', 'hub', { kind: 'crossed' }],
+      // 点头：动作、对象、细节和附的话都是全文（add-conversation 5.4）。
+      [
+        'task.blocked',
+        'role:alpha',
+        { reason: 'approval', message: '要充值', approval: { approval_id: aid, ...act } },
+      ],
+      [
+        'task.unblocked',
+        'user',
+        { approval: { approval_id: aid, decision: 'agreed', note: '只充这一次' } },
+      ],
+      // 编号不给：它只和要确认的正文一起给。
+      ['task.noted', 'user', { text: '标题短一点' }],
+      ['task.approval_closed', 'hub', { approval_ids: [aid] }],
     ]
     const views = l.events.map((e) => roleEventView(e))
     expect(views).toEqual(

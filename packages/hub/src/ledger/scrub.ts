@@ -7,6 +7,7 @@ import {
   FLOW_ASK_MAX,
   FLOW_MISSING_WHY_MAX,
   FLOW_NOTE_MAX,
+  findHighConfidenceSecrets,
   HANDOFF_NOTE_MAX,
   INBOX_BODY_MAX,
   INBOX_NOTE_MAX,
@@ -163,6 +164,40 @@ export const knownSecretMatcher = (extra?: (text: string) => string) => {
   return (text: string): boolean => known(text) !== text
 }
 
+/** 使用者和 bot 的原话能不能照存：含登记过的密钥，或明显是密钥的不收。对话发话和点头、补话都用它。 */
+export const spokenSecret = (text: string, known: (text: string) => boolean): boolean =>
+  known(text) || findHighConfidenceSecrets(text).length > 0
+
+/**
+ * 点头和补话里要照原样存的几栏（add-conversation D11–D13）：同意的是哪一件、补了什么，差一个字就不是那件事，
+ * 所以像密钥的整条不收，收下的写入时不再过正则、不截（`scrubPayload` 的 `checked`）；名单替换仍作用于它们，
+ * 查过之后不会命中。
+ */
+const VERBATIM_FIELDS: Partial<Record<EventType, Readonly<Record<string, FieldPath>>>> = {
+  'task.blocked': { 对象: ['approval', 'target'], 细节: ['approval', 'detail'] },
+  'task.unblocked': { 附的话: ['approval', 'note'] },
+  'task.noted': { 补的话: ['text'] },
+  'task.submitted': { 对象: ['did', '*', 'target'], 细节: ['did', '*', 'detail'] },
+}
+
+/** 写入前查照原样存的几栏，返回有密钥的是哪一栏；没有为 null。 */
+export function verbatimSecret(
+  type: string,
+  payload: unknown,
+  extra?: (text: string) => string,
+): string | null {
+  const known = knownSecretMatcher(extra)
+  for (const [name, path] of Object.entries(VERBATIM_FIELDS[type as EventType] ?? {})) {
+    let hit = false
+    mapPath(payload, path, (s) => {
+      hit ||= spokenSecret(s, known)
+      return s
+    })
+    if (hit) return name
+  }
+  return null
+}
+
 /**
  * 交付任务与知识演进的自由文本（D10）与它们的 schema 一样按 Unicode 码点限长：按 UTF-16 单元截断会把
  * 合法的表情、生僻字文本截短，还可能切断一个字符。
@@ -196,17 +231,22 @@ export function clipCodePoints(text: string, max: number): string {
 
 /**
  * 返回脱敏后的载荷：先对全部字符串做名单替换（本账本的 extra 名单 + core 中注册的名单），
- * 再对该事件类型的自由文本字段做正则兜底。
+ * 再对该事件类型的自由文本字段做正则兜底。`checked`：已经用 `verbatimSecret` 查过，照原样存的几栏不过正则。
  */
 export function scrubPayload(
   type: string,
   payload: unknown,
   extra?: (text: string) => string,
+  o: { checked?: true } = {},
 ): unknown {
   const known = knownSecretRedactor(extra)
+  const asIs = o.checked
+    ? Object.values(VERBATIM_FIELDS[type as EventType] ?? {}).map((path) => path.join('.'))
+    : []
   let out = redactDeep(payload, known)
   const limits = FREE_TEXT_LIMITS[type as EventType] ?? {}
   for (const path of FREE_TEXT_FIELDS[type as EventType] ?? []) {
+    if (asIs.includes(path.join('.'))) continue
     const max = limits[path.join('.')]
     out = mapPath(
       out,

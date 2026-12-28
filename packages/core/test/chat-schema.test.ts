@@ -8,6 +8,7 @@ import {
   type AskedApproval,
   approvalLimit,
   BRIEF_APPROVAL_CUT,
+  BRIEF_NOTES_HOW,
   briefApproval,
   briefNotes,
   CHAT_OPEN_BYTES_MAX,
@@ -415,7 +416,11 @@ describe('回执和任务说明里的两段', () => {
     const asked = { approval_id, ...thing, state: 'waiting' }
     expect(briefApproval.safeParse({ items: [asked] }).success).toBe(true)
     expect(briefApproval.safeParse({ items: [] }).success).toBe(false)
-    expect(briefNotes.safeParse({ unread: ['改短点'], read: 3 }).success).toBe(true)
+    const given = { unread: ['改短点'], seen_note: note_id, how: BRIEF_NOTES_HOW }
+    expect(briefNotes.safeParse({ ...given, more: 1, read: 3 }).success).toBe(true)
+    // 给了正文就一定写编号和怎么带回来，没给正文也不能只给编号。
+    for (const bad of [{ unread: ['改短点'] }, { seen_note: note_id, read: 1 }])
+      expect(briefNotes.safeParse(bad).success).toBe(false)
     expect(briefNotes.safeParse({}).success).toBe(false)
   })
 

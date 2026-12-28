@@ -346,7 +346,7 @@ export type DeliveryReportData = z.infer<typeof deliveryReportData>
 
 const [submitted, resubmitted, noted] = deliveryReportData.options
 /**
- * 打开之后的回执：多一种申请点头的；靠内容认出重发时，附上它还没看过的补话（D13），带上编号再交才是新的一次。
+ * 打开之后的回执：多一种申请点头的；靠内容认出重发时，附上它还没确认看过的补话（D13），带上编号再交才是新的一次。
  */
 export const openDeliveryReportData = z.union([
   submitted,
