@@ -29,6 +29,7 @@ import {
   itemId,
   itemsIn,
   ListRow,
+  type RunCard,
   type SuggestionCard,
   WaitingRow,
 } from './board-cards.tsx'
@@ -51,6 +52,8 @@ export interface BoardModel {
   cards: BoardCard[]
   /** 待批的建议（D18）：放在"等你"一组，三种排列都有，项目筛选同样生效。 */
   suggestions: SuggestionCard[]
+  /** 在等你的工作流，一次运行一条（add-flows D12）：同样三种排列都有。 */
+  runs: RunCard[]
   /** 对话里没人来取的，一轮一条（add-conversation D14）：同样三种排列都有。 */
   chats: ChatWaitingCard[]
   /** bot 平台上的事（add-platform-progress D6）；没有配置时没有。 */
@@ -387,8 +390,10 @@ const ProjectsLayout: FC<{ model: BoardModel; entries: ProgressEntry[]; incomple
   entries,
   incomplete,
 }) => {
-  const { cards, suggestions, chats, now } = model
-  const refs = [...new Set([...cards, ...suggestions, ...chats].map((x) => x.workspace))].sort()
+  const { cards, suggestions, runs, chats, now } = model
+  const refs = [
+    ...new Set([...cards, ...suggestions, ...runs, ...chats].map((x) => x.workspace)),
+  ].sort()
   const row = (
     key: string,
     name: string,
@@ -444,6 +449,7 @@ const ProjectsLayout: FC<{ model: BoardModel; entries: ProgressEntry[]; incomple
           groupsOf({
             cards: cards.filter((c) => c.workspace === ws),
             suggestions: suggestions.filter((s) => s.workspace === ws),
+            runs: runs.filter((r) => r.workspace === ws),
             chats: chats.filter((x) => x.workspace === ws),
           }),
           { 'data-project': ws },

@@ -102,9 +102,12 @@ export const taskShowOp = defineOperation({
   summary:
     '查看任务的目标与约定、领取与结果单、回答和事件。角色不加 section 时读任务说明；用 section=contract 读目标与约定，用 section=history 读历史。首次不带游标，续页把上页的 until_seq、next.seq、next.part 分别填到 until_seq、seq、part',
   input: taskShowInput,
-  roleInput: taskShowInput
-    .omit({ offset: true, limit: true })
-    .extend({ section: z.enum(ROLE_TASK_SECTIONS).optional() }),
+  roleInput: taskShowInput.omit({ offset: true, limit: true }).extend({
+    section: z.enum(ROLE_TASK_SECTIONS).optional(),
+    // 读长文（add-flows D8）：清单里只有名字，怎么用写在任务说明的 more 里，写法由中枢核。
+    claim_id: z.string().optional(),
+    doc: z.string().optional(),
+  }),
   roleParams: { id: '', until_seq: '', seq: '', part: '' },
   positional: ['id'],
   run: (

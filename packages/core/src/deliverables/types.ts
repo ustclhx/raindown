@@ -4,9 +4,9 @@ import type {
   CheckerPhase,
   checkOutcome,
   deliverableCheckSpec,
+  deliverableFieldSpec,
   deliverableSpec,
   pinnedDeliverable,
-  pinnedFieldSpec,
   pinnedSpec,
   sheetProblem,
 } from './schema.ts'
@@ -15,7 +15,7 @@ import type {
 export type DeliverableSpec = z.output<typeof pinnedSpec>
 /** 约定文件的写法（缺省值可以省略）。 */
 export type DeliverableSpecInput = z.input<typeof deliverableSpec>
-export type DeliverableFieldSpec = z.output<typeof pinnedFieldSpec>
+export type DeliverableFieldSpec = z.output<typeof deliverableFieldSpec>
 export type DeliverableCheckSpec = z.output<typeof deliverableCheckSpec>
 
 /** 中枢固定进任务的约定副本 `{ name, version, spec }`。 */

@@ -85,8 +85,8 @@ export interface WakeServiceOptions
   dataHome: string
   /** 此刻被挡住、领不到的不通知，也不算已经通知过（add-task-sharing-rules D8）；和交付服务用同一份。 */
   refuse?: DeliveryHooks['refuse']
-  /** 工作流里在等人来的几份（add-flows D3）；没接上就没有轮次可看，照普通任务叫。 */
-  flows?: FlowTurnSource
+  /** 工作流里在等人来的几份（add-flows D3），按轮次叫。必须写明：null 是没有工作流，漏了接不上过不了类型检查。 */
+  flows: FlowTurnSource | null
   /** 从密钥服务内存里取值（路径不带 `secret://`）；取不到返回 null。 */
   secret(path: string): string | null
   /** 读角色文件；缺省现读 `config/principals/<标识>.yaml`。测试注入以计数或制造失败。 */
@@ -165,7 +165,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
   })
 
   /** 按轮次叫的：工作流的任务。 */
-  const byTurns = (task: TaskView | null) => o.flows !== undefined && flowBasisOf(task) !== null
+  const byTurns = (task: TaskView | null) => o.flows !== null && flowBasisOf(task) !== null
   const loadRole = async (id: string): Promise<Principal | null> => {
     try {
       const r = await principals(id)
@@ -453,7 +453,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
   }
 
   const turns =
-    o.flows === undefined
+    o.flows === null
       ? null
       : createFlowTurns({
           ledger,

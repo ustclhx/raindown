@@ -7570,6 +7570,12 @@
                   "minimum": 0,
                   "maximum": 9007199254740991,
                   "description": "没人来领"
+                },
+                "runs": {
+                  "description": "在等使用者的工作流，一次运行算一件，里面的任务不再算进前面几项；没有时不写",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 }
               },
               "required": [

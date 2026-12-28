@@ -7,6 +7,7 @@ import { DO, readFlowForm } from '../src/ui/flow-form.ts'
 import { flowTask } from './basis-fixtures.ts'
 import { WS } from './delivery-fixtures.ts'
 import { createFlowFake, FLOW_FAKE } from './flow-fake.ts'
+import { dom } from './flow-form-dom.ts'
 import { flowDeps, flowProjects, plainFlow } from './flow-pages.ts'
 import { outcomeEnv } from './outcomes-fixtures.ts'
 import { type UiEnv, uiEnv } from './ui-fixtures.ts'
@@ -463,6 +464,26 @@ test('没接上工作流的中枢：地址不存在，看板、项目页、任�
   expect((await u.get('/ui/roles/bot')).html).not.toContain('name="model"')
 })
 
+test('还没有工作流的项目：项目页只多出“工作流”那一节，别处和没接上时一字不差', async () => {
+  const pageOf = async (open: boolean) => {
+    const { u } = await setup({ open, projects: true })
+    const { document } = dom((await u.get('/ui/projects/demo-empty')).html)
+    const section = document.querySelector('[data-section="flows"]')
+    section?.remove()
+    // 示例里别的项目有在等他的运行，导航上的数字算着它们；这个项目自己的“等你”照样要一样。
+    for (const badge of document.querySelectorAll(
+      'nav [data-slot="badge"], aside [data-slot="badge"]',
+    ))
+      badge.remove()
+    return { had: section !== null, html: document.documentElement.outerHTML }
+  }
+  const [off, on] = [await pageOf(false), await pageOf(true)]
+  expect([off.had, on.had]).toEqual([false, true])
+  // 表单的一次性编号每次打开都不同。
+  const same = (html: string) => html.replace(/(name="_key" value=")[^"]*/g, '$1')
+  expect(same(on.html)).toBe(same(off.html))
+})
+
 test('没登录、别的网站来的：看不到，也改不了', async () => {
   const { u, run } = await setup()
   const id = RUNS.running
@@ -511,4 +532,21 @@ test('角色页填用的模型：记进文件，留空就清掉，旧页面没�
   expect(await model()).toBeUndefined()
   // 新建时没有这一项。
   expect((await u.get('/ui/roles/new/start')).html).not.toContain('name="model"')
+})
+
+test('到时间没交：写明它再交也不收，能换人；少一份也够的能不要', async () => {
+  const { u, run } = await setup()
+  const id = FLOW_FAKE.states.overdue
+  const late = run(id)
+    .rows.flat()
+    .flatMap((s) => s.seats)
+    .find((s) => s.state === 'expired')
+  expect(late?.offers).toMatchObject([
+    { op: 'swap', blocked: null },
+    { op: 'drop', blocked: null },
+  ])
+  const page = visibleText((await u.get(`/ui/runs/${id}`)).html)
+  expect(page).toContain('到时间还没交')
+  expect(page).toContain('它再交也不收了，要换人来做；少这一份也够往下做的，可以不要它。')
+  expect(page).not.toContain('再等等')
 })

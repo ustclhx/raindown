@@ -1,4 +1,9 @@
-import type { NormalizedField, SubmissionKnowledge, SubmissionView } from '../ledger/delivery.ts'
+import {
+  docWords,
+  type NormalizedField,
+  type SubmissionKnowledge,
+  type SubmissionView,
+} from '../ledger/delivery.ts'
 import type { TaskView } from '../ledger/task.ts'
 import type { ReportQuestion } from '../ledger/worker-report.ts'
 import {
@@ -83,6 +88,13 @@ export function mapFields(fields: readonly NormalizedField[], f: TextMapper): No
     }
   })
 }
+
+/**
+ * 长文的出口（add-flows D8）：除了本人，谁从历史、事件、结果单里读到的都只有多少字。全文只有两处给：使用者的
+ * 页面，和工作流里此刻经手的人按页读（`readFlowDoc`）。和带不带外部标记无关，所以先换它，再换外部文字。
+ */
+const withoutDocs = (fields: readonly NormalizedField[]): NormalizedField[] =>
+  fields.map((f) => (f.type === 'doc' ? { name: f.name, type: 'text', text: docWords(f.doc) } : f))
 
 /** 知识问题的说明是上报的文字；条目标识核对过，不换。 */
 function mapKnowledge(k: SubmissionKnowledge, f: TextMapper): SubmissionKnowledge {
@@ -203,12 +215,22 @@ const objectOf = (event: { task_id?: string | undefined; payload: unknown }): st
   event.task_id ?? String((event.payload as Obj).item_id ?? (event.payload as Obj).id ?? '')
 
 /**
- * 事件的出口：带标记、读者无资格时换掉载荷里的外部自由文字（D12）。详情、历史、事件流（实时、补发、
+ * 事件的出口：不是本人的，长文只给字数；带标记、读者无资格时换掉载荷里的外部自由文字（D12）。详情、历史、事件流（实时、补发、
  * 单条）都经 `toEventOut` 调到这里。
  */
 export function exitEvent<
   E extends { type: string; task_id?: string | undefined; payload: unknown },
->(reader: ExitReader, event: E): E {
+>(reader: ExitReader, raw: E): E {
+  const event =
+    reader.kind === 'user' || raw.type !== 'task.submitted'
+      ? raw
+      : {
+          ...raw,
+          payload: {
+            ...(raw.payload as Obj),
+            fields: withoutDocs((raw.payload as { fields: NormalizedField[] }).fields),
+          },
+        }
   const provenance = (event.payload as Obj | undefined)?.provenance as Provenance | undefined
   if (provenance === undefined || exitQualified(reader) || !isExternalTextEventType(event.type))
     return event
@@ -238,7 +260,7 @@ export function exitTaskView<T extends TaskView>(
 }
 
 /**
- * 结果单的出口：任务带外部内容、读者无资格时换掉结论与字段；平台签收的依据（add-platform-signoff D6）与
+ * 结果单的出口：不是本人的，长文只给字数；任务带外部内容、读者无资格时换掉结论与字段；平台签收的依据（add-platform-signoff D6）与
  * `knowledge`（要按读者看得到哪些条目给，这里不知道，见 `toEventOut`）只给本人。
  */
 export function exitSubmission(
@@ -247,7 +269,8 @@ export function exitSubmission(
   external: Provenance | null | undefined,
 ): SubmissionView {
   if (reader.kind === 'user') return shown
-  const { knowledge: _knowledge, ...rest } = shown
+  const { knowledge: _knowledge, ...kept } = shown
+  const rest = { ...kept, fields: withoutDocs(shown.fields) }
   const { platform_answer: _answer, ...decision } = shown.decision ?? {}
   const submission: SubmissionView =
     shown.decision === null

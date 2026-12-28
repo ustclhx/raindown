@@ -288,6 +288,9 @@ export const reportWaiting = z.strictObject({
   questions: count.meta({ description: '等回答' }),
   suggestions: count.meta({ description: '待批建议' }),
   unclaimed: count.meta({ description: '没人来领' }),
+  runs: count.optional().meta({
+    description: '在等使用者的工作流，一次运行算一件，里面的任务不再算进前面几项；没有时不写',
+  }),
 })
 
 /** 原日报的其他各段，只留计数。 */

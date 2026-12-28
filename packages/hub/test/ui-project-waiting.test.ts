@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from 'bun:test'
 import type { ProgressView } from '@raindown/core'
 import { createSourceService } from '../src/data/sources.ts'
+import { BOARD_DONE_LIMIT } from '../src/ui/board-routes.tsx'
+import { OTHER_WS } from './delivery-fixtures.ts'
 import { KB_ROLES } from './kb-diff-fixtures.ts'
 import { outcomeEnv } from './outcomes-fixtures.ts'
 import { type UiEnv, uiEnv } from './ui-fixtures.ts'
@@ -108,3 +110,26 @@ test('建议写角色的名字，不写标识', async () => {
   expect(text).toContain('两样都能 提的')
   expect(text).not.toContain('both')
 })
+
+test('别的项目完成再多，项目列表的数也和项目页、筛选后的看板一样', async () => {
+  const e = await setup()
+  const cancel = async (id: string) =>
+    expect((await e.call('POST', `/v1/tasks/${id}/cancel`, {})).status).toBe(200)
+  const old = await e.create()
+  await cancel(old.id)
+  for (let i = 0; i < BOARD_DONE_LIMIT; i++)
+    await cancel((await e.create({ workspace: OTHER_WS })).id)
+  e.ask(old.id)
+  const count = async (path: string, ref?: string) => {
+    const { html } = await e.get(path)
+    const at = ref === undefined ? html : row(html, 'project', ref)
+    return Number(/data-count="waiting"[^>]*>(\d+)/.exec(at)?.[1] ?? 0)
+  }
+  expect(await count('/ui/projects', 'ws/product-app')).toBe(1)
+  expect(await count('/ui/projects', OTHER_WS)).toBe(0)
+  expect(row((await e.get(PROJECT)).html, 'task', old.id)).not.toBe('')
+  const board = (await e.get('/ui/board?workspace=ws%2Fproduct-app')).html
+  expect(board).toContain('data-group="waiting_you" data-count="1"')
+  // 总看板照旧把平台上的那件单独列一行，数字也是 1。
+  expect((await e.get('/ui/board')).html).toContain('<title>(1) ')
+}, 60_000)

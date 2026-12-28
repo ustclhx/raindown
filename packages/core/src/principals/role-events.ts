@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import {
   humanConfirmParams,
-  pinnedDeliverable,
   requiredFieldsParams,
   rolePinnedDeliverable,
 } from '../deliverables/schema.ts'
@@ -195,38 +194,28 @@ export type RoleEventView = {
   }
 }[RoleVisibleEventType]
 
-type RolePayloads = Record<RoleVisibleEventType, z.ZodType>
-const variantsOf = (payloads: RolePayloads) =>
-  ROLE_VISIBLE_EVENT_TYPES.map((type) =>
-    z.strictObject({
-      seq: z.number().int().min(1),
-      ts: timestamp,
-      type: z.literal(type),
-      actor,
-      payload: payloads[type],
-      external: z.literal(true).optional().meta({
-        description: '这条记录带外部内容：不能读外部内容的角色看到固定提示，能读的在 data 里看原文',
-      }),
+const variants = ROLE_VISIBLE_EVENT_TYPES.map((type) =>
+  z.strictObject({
+    seq: z.number().int().min(1),
+    ts: timestamp,
+    type: z.literal(type),
+    actor,
+    payload: roleEventPayloads[type] as z.ZodType,
+    external: z.literal(true).optional().meta({
+      description: '这条记录带外部内容：不能读外部内容的角色看到固定提示，能读的在 data 里看原文',
     }),
-  )
+  }),
+)
 
-type Variant = ReturnType<typeof variantsOf>[number]
+type Variant = (typeof variants)[number]
 
-const viewOf = (payloads: RolePayloads) =>
-  z.discriminatedUnion('type', variantsOf(payloads) as [Variant, ...Variant[]]).meta({
+/** 角色看到的事件的模式（历史页、任务说明的响应模式引用它）。 */
+export const roleEventViewSchema = z
+  .discriminatedUnion('type', variants as [Variant, ...Variant[]])
+  .meta({
     title: 'Role event view',
     description: '角色看到的事件：只含交付任务的领取、提交、检查、签收等记录，载荷经过净化',
   }) as unknown as z.ZodType<RoleEventView, RoleEventView>
-
-/** 角色看到的事件的模式（历史页、任务说明的响应模式引用它）。 */
-export const roleEventViewSchema = viewOf(roleEventPayloads)
-/** 同上，建任务那条的约定里可以有长文（add-flows）；第 6 块打开时只留这一份。 */
-export const docRoleEventViewSchema = viewOf({
-  ...roleEventPayloads,
-  'task.created': roleEventPayloads['task.created'].extend({
-    deliverable: pinnedDeliverable.optional(),
-  }),
-})
 
 export const isRoleVisibleEventType = (type: string): type is RoleVisibleEventType =>
   (ROLE_VISIBLE_EVENT_TYPES as readonly string[]).includes(type)

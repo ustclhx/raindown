@@ -76,16 +76,19 @@ describe('长文字段', () => {
     expect(two.error?.issues[0]?.message).toBe('长文字段最多只能有一个')
   })
 
-  test('约定文件里、角色现在读到的格式里都还不认识它；固定进任务的认', () => {
+  test('约定文件、固定进任务的、角色读到的都认它；别的类型仍不收', () => {
     const raw = { title: '方案', fields: [doc], checks: [human], observation: null }
-    expect(deliverableSpec.safeParse(raw).success).toBe(false)
+    expect(deliverableSpec.safeParse(raw).success).toBe(true)
     const pinned = { name: 'demo', version: deliverableVersion(spec), spec }
     expect(pinnedDeliverable.safeParse(pinned).success).toBe(true)
-    expect(rolePinnedDeliverable.safeParse(pinned).success).toBe(false)
+    expect(rolePinnedDeliverable.safeParse(pinned).success).toBe(true)
     const field = { name: 'plan', type: 'doc', doc: '全文' }
     expect(normalizedField.safeParse(field).success).toBe(true)
+    // 交上来的全文不直接给角色：历史里只写多少字，工作流的上家用 task_show 按页读。
     expect(roleNormalizedField.safeParse(field).success).toBe(false)
-    expect(briefField.safeParse({ ...doc, required: true }).success).toBe(false)
+    expect(briefField.safeParse({ ...doc, required: true }).success).toBe(true)
+    for (const schema of [deliverableSpec, pinnedDeliverable.shape.spec])
+      expect(schema.safeParse({ ...raw, fields: [{ ...doc, type: 'script' }] }).success).toBe(false)
   })
 
   test('只有四种字段的旧约定：两种格式读出来一样，版本号和内容摘要都没变', () => {
@@ -111,7 +114,7 @@ describe('长文字段', () => {
     expect(deliverableVersion(oldSpec)).toBe('327cab138c8a161e')
   })
 
-  test('同一份内部格式认长文，也认会做哪几种重要动作；约定文件和角色读到的收后一样，长文还不收', () => {
+  test('长文和会做哪几种重要动作，内部格式、约定文件和角色读到的都收', () => {
     const plain = { title: '方案', fields: [], checks: [human], observation: null }
     const doc = { name: 'draft', label: '正文', type: 'doc' }
     const both = { ...plain, fields: [doc], acts: ['publish'] }
@@ -123,15 +126,10 @@ describe('长文字段', () => {
     const stored = pinnedDeliverable.parse(pinned(both))
     expect(stored.spec.acts).toEqual(['publish'])
     expect(stored.spec.fields[0]?.type).toBe('doc')
-    const acts = { ...plain, acts: ['publish'] }
-    for (const [spec, open] of [
-      [{ ...plain, fields: [doc] }, false],
-      [acts, true],
-      [both, false],
-    ] as const) {
+    for (const spec of [{ ...plain, fields: [doc] }, { ...plain, acts: ['publish'] }, both]) {
       expect(pinnedDeliverable.safeParse(pinned(spec)).success).toBe(true)
-      expect(deliverableSpec.safeParse(spec).success).toBe(open)
-      expect(rolePinnedDeliverable.safeParse(pinned(spec)).success).toBe(open)
+      expect(deliverableSpec.safeParse(spec).success).toBe(true)
+      expect(rolePinnedDeliverable.safeParse(pinned(spec)).success).toBe(true)
     }
     expect(rolePinnedDeliverable.safeParse(pinned(plain)).success).toBe(true)
   })

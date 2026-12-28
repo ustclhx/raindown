@@ -76,11 +76,9 @@ export const deliverableVersionSchema = z
   .regex(DELIVERABLE_VERSION_RE, '约定版本应为 16 位小写十六进制')
   .meta({ description: '约定版本：补齐缺省值后内容的 SHA-256 前 16 位' })
 
-/** 约定文件里能写、角色现在读得到的字段类型。 */
-export const DELIVERABLE_FIELD_TYPES = ['text', 'choice', 'number', 'evidence'] as const
-/** 中枢固定进任务的副本还能有长文 `doc`（add-flows D8）。约定文件里先按不认识的类型拒绝，add-flows 第 6 块放开。 */
-export const PINNED_FIELD_TYPES = [...DELIVERABLE_FIELD_TYPES, 'doc'] as const
-export type DeliverableFieldType = (typeof PINNED_FIELD_TYPES)[number]
+/** 字段类型：约定文件、固定进任务的副本和角色读到的都是这几种。 */
+export const DELIVERABLE_FIELD_TYPES = ['text', 'choice', 'number', 'evidence', 'doc'] as const
+export type DeliverableFieldType = (typeof DELIVERABLE_FIELD_TYPES)[number]
 
 /** 各种字段共有的部分。 */
 const fieldBase = {
@@ -146,10 +144,6 @@ export const evidenceFieldSpec = z.strictObject({
 export const docFieldSpec = z.strictObject({ ...fieldBase, type: z.literal('doc') })
 
 export const deliverableFieldSpec = z
-  .discriminatedUnion('type', [textFieldSpec, choiceFieldSpec, numberFieldSpec, evidenceFieldSpec])
-  .meta({ description: '结果单字段：text 短文本、choice 选项、number 数值、evidence 证据线索' })
-
-export const pinnedFieldSpec = z
   .discriminatedUnion('type', [
     textFieldSpec,
     choiceFieldSpec,
@@ -252,34 +246,33 @@ export const importantAct = z.enum(IMPORTANT_ACTS).meta({
 })
 export type ImportantAct = z.infer<typeof importantAct>
 
-const specOf = <F extends typeof deliverableFieldSpec | typeof pinnedFieldSpec>(field: F) =>
-  z.strictObject({
-    title: nonBlank(DELIVERABLE_TITLE_MAX).meta({ description: '约定标题，1–60 字' }),
-    description: z
-      .string()
-      .max(DELIVERABLE_DESCRIPTION_MAX)
-      .default('')
-      .meta({ description: '约定说明，不超过 500 字；缺省为空' }),
-    fields: z
-      .array(field)
-      .max(DELIVERABLE_FIELDS_MAX)
-      .meta({ description: '结果单字段，0–20 个，名字不重复' }),
-    checks: z
-      .array(deliverableCheckSpec)
-      .min(DELIVERABLE_CHECKS_MIN)
-      .max(DELIVERABLE_CHECKS_MAX)
-      .meta({ description: '检查，1–10 条；带人工确认的每张都等使用者签收' }),
-    observation: deliverableObservation,
-    acts: z
-      .array(importantAct)
-      .min(1)
-      .refine((acts) => new Set(acts).size === acts.length, { message: '同一种只能写一次' })
-      .optional()
-      .meta({ description: '这类活会做哪几种重要动作；写了就要在交结果时写明做了哪几件' }),
-  })
+const specShape = z.strictObject({
+  title: nonBlank(DELIVERABLE_TITLE_MAX).meta({ description: '约定标题，1–60 字' }),
+  description: z
+    .string()
+    .max(DELIVERABLE_DESCRIPTION_MAX)
+    .default('')
+    .meta({ description: '约定说明，不超过 500 字；缺省为空' }),
+  fields: z
+    .array(deliverableFieldSpec)
+    .max(DELIVERABLE_FIELDS_MAX)
+    .meta({ description: '结果单字段，0–20 个，名字不重复' }),
+  checks: z
+    .array(deliverableCheckSpec)
+    .min(DELIVERABLE_CHECKS_MIN)
+    .max(DELIVERABLE_CHECKS_MAX)
+    .meta({ description: '检查，1–10 条；带人工确认的每张都等使用者签收' }),
+  observation: deliverableObservation,
+  acts: z
+    .array(importantAct)
+    .min(1)
+    .refine((acts) => new Set(acts).size === acts.length, { message: '同一种只能写一次' })
+    .optional()
+    .meta({ description: '这类活会做哪几种重要动作；写了就要在交结果时写明做了哪几件' }),
+})
 
 function checkSpec(
-  spec: { fields: readonly z.output<typeof pinnedFieldSpec>[] },
+  spec: { fields: readonly z.output<typeof deliverableFieldSpec>[] },
   ctx: z.RefinementCtx,
 ): void {
   const seen = new Set<string>()
@@ -311,12 +304,9 @@ function checkSpec(
 
 const SPEC_META = { description: '交付约定：交结果时要填什么、谁来验收' }
 /** 约定文件的全文（strict，未知键报错），也是角色读到的写法。 */
-export const deliverableSpec = specOf(deliverableFieldSpec).superRefine(checkSpec).meta(SPEC_META)
-/**
- * 固定进任务的全文，账本、版本和中枢内部都用这一份：比约定文件多认长文（add-flows）。
- * 没有它的，解析结果和版本与 `deliverableSpec` 相同。
- */
-export const pinnedSpec = specOf(pinnedFieldSpec).superRefine(checkSpec).meta(SPEC_META)
+export const deliverableSpec = specShape.superRefine(checkSpec).meta(SPEC_META)
+/** 固定进任务的全文，账本、版本和中枢内部都用这一份；长文和 `acts` 都打开以后，和约定文件是同一种写法。 */
+export const pinnedSpec = deliverableSpec
 
 const PINNED_META = { description: '建任务时固定的交付约定副本' }
 /** 中枢固定进 `task.created` 的约定副本：名字、版本与补齐缺省值后的全文。 */
@@ -327,13 +317,8 @@ export const pinnedDeliverable = z
     spec: pinnedSpec,
   })
   .meta(PINNED_META)
-/**
- * 角色现在读到的副本：格式里还没有长文，add-flows 第 6 块打开。
- * 类型上按有长文的算，生成说明的代码不用写两套。
- */
+/** 角色读到的副本：和固定下来的是同一份。 */
 export const rolePinnedDeliverable = pinnedDeliverable
-  .extend({ spec: deliverableSpec })
-  .meta(PINNED_META) as unknown as typeof pinnedDeliverable
 
 export const CHECKER_PHASES = ['intake', 'review'] as const
 export type CheckerPhase = (typeof CHECKER_PHASES)[number]

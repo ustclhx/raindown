@@ -587,8 +587,13 @@ export interface LedgerStore extends LedgerReader, LedgerMaintenance {
    * 只回答是否命中，不暴露名单里的值；供交付约定加载与结果单检查注入（D2、D10）。
    */
   containsKnownSecret(text: string): boolean
-  /** 某任务的全部事件（按 seq）。 */
-  taskEvents(taskId: string): LedgerEvent[]
+  /**
+   * 某任务的全部事件（按 seq）。`only` 写 `stage` 时只给算阶段要看的那几种（`STAGE_EVENTS`），
+   * 交结果那条不带正文，`summary`、`fields` 是空的。
+   */
+  taskEvents(taskId: string, only?: 'stage'): LedgerEvent[]
+  /** 最近一份结果单此刻的状态和怎么决定的，不读正文；没交过为 null。 */
+  latestDecision(taskId: string): Pick<SubmissionView, 'state' | 'decision'> | null
   /** 任务是第几版（add-task-sharing-rules D3），与 core 的 `taskRev` 相同，只数不读载荷。 */
   taskRev(taskId: string): number
   /** 本任务某类事件在 beforeSeq（不含）之前的最近一条。 */
@@ -756,7 +761,38 @@ interface ClaimRow {
   end_reason: ClaimView['end_reason']
 }
 
-interface SubmissionRow {
+/**
+ * 阶段由哪几种事件算出来：没人来领、没来取看入队和等它来取的那几种，等验收看点头和 `did`。
+ * 算法多认一种事件时这里也要加，由 `test/task-stage-events.test.ts` 检查。
+ */
+export const STAGE_EVENTS = [
+  'task.created',
+  'task.requeued',
+  'task.handed_off',
+  'task.unblocked',
+  'task.returned',
+  'task.pickup_overdue',
+  'task.submitted',
+  'task.blocked',
+  'task.noted',
+  'task.approval_closed',
+  'task.failed',
+  'task.cancelled',
+  'task.auto_closed',
+  'task.trial_finished',
+] as const satisfies readonly EventType[]
+
+interface DecisionRow {
+  state: SubmissionView['state']
+  decided_by: string | null
+  decided_at: string | null
+  self_confirmed: number | null
+  decision_text: string | null
+  /** 作出决定的那条事件里的 `platform_answer`；从事件现取，不占投影的列。 */
+  platform_answer: string | null
+}
+
+interface SubmissionRow extends DecisionRow {
   submission_id: string
   task_id: string
   claim_id: string
@@ -771,14 +807,7 @@ interface SubmissionRow {
   submitted_at: string
   submitted_seq: number
   checks_json: string | null
-  state: SubmissionView['state']
-  decided_by: string | null
-  decided_at: string | null
   decided_seq: number | null
-  self_confirmed: number | null
-  decision_text: string | null
-  /** 作出决定的那条事件里的 `platform_answer`；从事件现取，不占投影的列。 */
-  platform_answer: string | null
   knowledge: string | null
 }
 
@@ -796,6 +825,17 @@ const rowToClaim = (r: ClaimRow): ClaimView => ({
   end_reason: r.end_reason,
 })
 
+const decisionOf = (r: DecisionRow): SubmissionView['decision'] =>
+  r.decided_by === null || r.decided_at === null
+    ? null
+    : {
+        by: r.decided_by,
+        at: r.decided_at,
+        ...(r.self_confirmed === null ? {} : { self_confirmed: r.self_confirmed === 1 }),
+        ...(r.decision_text === null ? {} : { text: r.decision_text }),
+        ...(r.platform_answer === null ? {} : { platform_answer: JSON.parse(r.platform_answer) }),
+      }
+
 const rowToSubmission = (r: SubmissionRow): SubmissionRecord => ({
   submission_id: r.submission_id,
   task_id: r.task_id,
@@ -810,23 +850,15 @@ const rowToSubmission = (r: SubmissionRow): SubmissionRecord => ({
   submitted_at: r.submitted_at,
   checks: r.checks_json === null ? null : JSON.parse(r.checks_json),
   state: r.state,
-  decision:
-    r.decided_by === null || r.decided_at === null
-      ? null
-      : {
-          by: r.decided_by,
-          at: r.decided_at,
-          ...(r.self_confirmed === null ? {} : { self_confirmed: r.self_confirmed === 1 }),
-          ...(r.decision_text === null ? {} : { text: r.decision_text }),
-          ...(r.platform_answer === null ? {} : { platform_answer: JSON.parse(r.platform_answer) }),
-        },
+  decision: decisionOf(r),
   submit_key: r.submit_key,
   digest: r.digest,
 })
 
 /** 读结果单：连同作出决定的那条事件里的平台签收依据，和交单事件里的 `knowledge`。 */
-const SUBMISSION_SELECT = `SELECT s.*, (SELECT json_extract(e.payload_json, '$.platform_answer')
-    FROM events e WHERE e.seq = s.decided_seq) AS platform_answer,
+const PLATFORM_ANSWER = `(SELECT json_extract(e.payload_json, '$.platform_answer')
+    FROM events e WHERE e.seq = s.decided_seq) AS platform_answer`
+const SUBMISSION_SELECT = `SELECT s.*, ${PLATFORM_ANSWER},
   (SELECT json_extract(e.payload_json, '$.knowledge')
     FROM events e WHERE e.seq = s.submitted_seq) AS knowledge
   FROM task_submissions s`
@@ -3793,8 +3825,27 @@ function createStore(
     containsKnownSecret(text) {
       return knownOnly(text) !== text
     },
-    taskEvents(taskId) {
-      return taskEventsOf(taskId)
+    taskEvents(taskId, only) {
+      if (only === undefined) return taskEventsOf(taskId)
+      return all<EventRow>(
+        `SELECT seq, ts, type, workspace, task_id, actor,
+                CASE type WHEN 'task.submitted'
+                  THEN json_set(payload_json, '$.summary', '', '$.fields', json('[]'))
+                  ELSE payload_json END AS payload_json
+           FROM events
+          WHERE task_id = ? AND type IN (${STAGE_EVENTS.map(() => '?').join(', ')}) ORDER BY seq`,
+        taskId,
+        ...STAGE_EVENTS,
+      ).map(rowToEvent)
+    },
+    latestDecision(taskId) {
+      const r = get<DecisionRow>(
+        `SELECT s.state, s.decided_by, s.decided_at, s.self_confirmed, s.decision_text,
+                ${PLATFORM_ANSWER}
+           FROM task_submissions s WHERE s.task_id = ? ORDER BY s.submitted_seq DESC LIMIT 1`,
+        taskId,
+      )
+      return r ? { state: r.state, decision: decisionOf(r) } : null
     },
     latestTaskEvent,
     replyBlock(taskId, replyId) {

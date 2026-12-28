@@ -16,7 +16,7 @@ import type { HubClock } from '../server/clock.ts'
 import type { HubLogger } from '../server/maintenance.ts'
 import { bindInboxLevels } from './item.ts'
 import { createInboxPusher, type InboxPusher } from './pusher.ts'
-import { createInboxReactor, type InboxReactor } from './reactor.ts'
+import { createInboxReactor, type InboxReactor, type InboxReactorOptions } from './reactor.ts'
 
 export * from './actions.ts'
 export * from './cadence.ts'
@@ -32,6 +32,8 @@ export * from './routes.ts'
 
 export interface InboxServiceOptions {
   ledger: LedgerStore
+  /** 工作流此刻该有的条目（add-flows D11）。必须写明：null 是没有工作流。 */
+  flows: InboxReactorOptions['flows'] | null
   home: string
   clock: HubClock
   logger?: Pick<HubLogger, 'warn'>
@@ -87,6 +89,7 @@ export async function startInbox(o: InboxServiceOptions): Promise<InboxService> 
   const reactor = createInboxReactor({
     ledger: o.ledger,
     home: o.home,
+    ...(o.flows ? { flows: o.flows } : {}),
     cursorPath: join(raindownPaths(o.home).state, 'inbox-reactor.json'),
     ...(o.logger ? { logger: o.logger } : {}),
   })

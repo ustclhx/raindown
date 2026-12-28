@@ -23,6 +23,7 @@ import {
   LinkedProgressLines,
   ownStatus,
   PlatformDecision,
+  type RunCard,
   type SuggestionCard,
   summaryOf,
 } from './board-cards.tsx'
@@ -218,6 +219,28 @@ const SuggestionPane: FC<{ suggestion: SuggestionCard; now: number }> = ({ sugge
   )
 }
 
+const RunPane: FC<{ run: RunCard; now: number }> = ({ run, now }) => {
+  const s = summaryOf({ run }, now, null)
+  return (
+    <PageBody>
+      <PageHeader
+        level={2}
+        title={s.title}
+        status={run.external ? <ExternalBadge /> : null}
+        meta={<MetaLine who={s.who} project={s.project} time={s.time} />}
+      />
+      <Ask {...run.ask} href={s.href}>
+        {run.lines.length > 0 ? run.lines.map(({ key, text }) => <p key={key}>{text}</p>) : null}
+      </Ask>
+      {run.progress ? (
+        <div className="flex flex-col gap-3 text-body">
+          <LinkedProgressLines entries={run.progress} />
+        </div>
+      ) : null}
+    </PageBody>
+  )
+}
+
 const ChatPane: FC<{ chat: ChatWaitingCard; now: number }> = ({ chat, now }) => {
   const s = summaryOf({ chat }, now, null)
   return (
@@ -297,6 +320,7 @@ export const BoardPane: FC<{
       </EmptyState>
     )
   if ('card' in item) return <TaskPane {...item} workspace={workspace} now={now} />
+  if ('run' in item) return <RunPane run={item.run} now={now} />
   if ('chat' in item) return <ChatPane chat={item.chat} now={now} />
   return 'entry' in item ? (
     <ProgressPane entry={item.entry} now={now} />

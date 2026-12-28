@@ -136,7 +136,7 @@ describe('loadDeliverable', () => {
     const problems = problemsOf('bad')
     expect(problems).toContainEqual({
       path: 'fields.0.type',
-      message: '字段类型只能是 text、choice、number、evidence',
+      message: '字段类型只能是 text、choice、number、evidence、doc',
     })
   })
 

@@ -37,7 +37,6 @@ import type { ProbeSourceResult } from '../probe/service.ts'
 import type { DailyReports } from '../reports/daily.ts'
 import { redactDeep } from '../secrets/redactor.ts'
 import type { CreateWorkspace } from '../workspaces/index.ts'
-import { itemsIn } from './board-cards.tsx'
 import type { BoardRead } from './board-routes.tsx'
 import type { EntryModel } from './entry-views.tsx'
 import { friendlyMessage } from './error-text.ts'
@@ -577,14 +576,11 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
     const all = await allSources()
     const sources = all ?? []
     const pending = deps.ledger.listSuggestions({ state: 'pending' })
-    const board = await deps.board?.(null)
-    const cards = board?.cards
+    const board = await deps.board?.count()
     const projects: ProjectRow[] = names.refs.map((ref) => {
       const mine = sources.filter((s) => s.workspace === ref)
       const suggestions = pending.filter((s) => s.workspace === ref).length
-      const inColumn = (column: 'waiting_you' | 'doing') =>
-        cards?.filter((t) => t.workspace === ref && t.column === column).length ?? null
-      const waiting = inColumn('waiting_you')
+      const tasks = board?.project(ref)
       return {
         ref,
         name: names.of(ref),
@@ -592,11 +588,8 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         failing: mine.filter((s) => s.status?.state === 'failing').length,
         interrupted: mine.filter((s) => s.status?.state === 'interrupted').length,
         suggestions,
-        waiting:
-          waiting === null
-            ? null
-            : waiting + suggestions + (board?.chats.filter((x) => x.workspace === ref).length ?? 0),
-        doing: inColumn('doing'),
+        waiting: tasks === undefined ? null : tasks.waiting + suggestions,
+        doing: tasks?.doing ?? null,
       }
     })
     return gate.page(
@@ -611,14 +604,14 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
         }}
       />,
       200,
-      board && itemsIn('waiting_you', board).length,
+      board?.waiting,
     )
   })
 
   /** 这个项目里等你的和进行中的任务，和看板上筛了这个项目时一样。 */
   const projectTasks = async (ref: string): Promise<ProjectModel['tasks']> => {
     if (!deps.board) return null
-    const { cards, chats } = await deps.board(ref)
+    const { cards, runs, chats } = await deps.board.read(ref)
     const base = (t: (typeof cards)[number]) => ({
       id: t.id,
       goal: t.goal,
@@ -627,6 +620,7 @@ export function mountSourcePages(app: Hono, deps: SourcePagesDeps, gate: UiGate)
       evidence_failed: t.evidence_failed,
     })
     return {
+      runs,
       chats,
       waiting: cards
         .filter((t) => t.column === 'waiting_you')

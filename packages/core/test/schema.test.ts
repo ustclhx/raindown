@@ -27,7 +27,7 @@ describe('JSON Schema 导出', () => {
   test('包含总 schema、workspace 与每种类型', () => {
     const files = Object.keys(jsonSchemas()).sort()
     // M1 的 tasks/、events/、protocol/、config/ 由 ledger-protocol.test.ts 覆盖，inbox/ 由 inbox 测试覆盖；
-    // role/ 是角色读到的四种响应（add-role-claims 4.4）与角色建任务、领取的返回（第 5 节），
+    // role/ 是角色读到的五种响应（add-role-claims 4.4、add-flows D9）、角色建任务与领取的返回（第 5 节）、读任务的请求，
     // 和对话的一页、回话的请求与回执（add-conversation 7.1），在这里逐个列出
     const m0 = files.filter((f) => !/^(tasks|events|protocol|config|inbox|role)\//.test(f))
     expect(m0).toHaveLength(12)
@@ -35,12 +35,14 @@ describe('JSON Schema 导出', () => {
       'role/chat-page.schema.json',
       'role/chat-report.request.schema.json',
       'role/chat-report.response.schema.json',
+      'role/doc-page.schema.json',
       'role/history-page.schema.json',
       'role/task-brief.schema.json',
       'role/task-claim.schema.json',
       'role/task-contract.schema.json',
       'role/task-create.schema.json',
       'role/task-list.schema.json',
+      'role/task-show.request.schema.json',
     ])
     expect(files).toContain('workspace.schema.json')
     // 旧条目类型与旧提案的模式已删除（add-reviewed-knowledge 1B.1、1B.6）。

@@ -44,6 +44,7 @@ import {
 import { Cron } from 'croner'
 import { probeFacts } from '../data/facts.ts'
 import type { ObservationsStore } from '../data/observations.ts'
+import type { FlowService } from '../flows/types.ts'
 import { localDate, startOfLocalDay } from '../inbox/cadence.ts'
 import { inboxItemCreated } from '../inbox/item.ts'
 import { ownerOnlyInboxItem } from '../inbox/reactor.ts'
@@ -93,6 +94,8 @@ export interface DailyReportsOptions {
     /** 只用来看有没有登记：平台上的事不进日报。 */
     view(): Promise<Pick<ProgressView, 'bots' | 'registrations_unreadable'>>
   }
+  /** 工作流：在等本人的，一次运行算一件；不给时没有这一项。 */
+  flows?: Pick<FlowService, 'waitingRuns'>
   /** 已登记密钥值的替换函数：标题和提问从账本现取，按现在的名单再遮一遍。缺省只用进程里注册的名单。 */
   registeredSecrets?: RegisteredSecrets
   /** 自动写入还没试完的知识修改：条目与待批条数都先不算（add-knowledge-evolution D6）。 */
@@ -424,16 +427,22 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
     const sectioned = new Set([...quietTasks, ...quietPicks])
     const quietOthers = digest.filter((i) => !sectioned.has(i))
     const { basis_kinds, ...tasks } = ledger.dailyTaskCounts(iso(w.day_start), iso(end))
+    const runs = o.flows?.waitingRuns(null) ?? []
+    // 已经算在那次运行里的，不再单独算。
+    const inRun = new Set(runs.flatMap((r) => r.tasks))
     // 不用本人看、只在等中枢查完的不算（add-auto-accept D6）。
     const verifying = ledger
       .listTasks({ status: 'verifying', trial: 'exclude', limit: -1 })
       .filter((task) => isWaitingHumanStage(readTaskStage(ledger, task)))
-    const questions = ledger.listTasks({ status: 'blocked', trial: 'exclude', limit: -1 })
-    const unclaimed = open.filter((i) => i.source === 'pick')
+    const questions = ledger
+      .listTasks({ status: 'blocked', trial: 'exclude', limit: -1 })
+      .filter((task) => !inRun.has(task.id))
+    const unclaimed = open.filter((i) => i.source === 'pick' && !inRun.has(i.task_id ?? ''))
     const decideItems = open.filter((i) => i.level === 'decide')
     // 下面写进日报的每一条、每一个数，是从哪几种来源的任务和提醒来的（add-flows D11）。
     const counted = new Set([
       ...basis_kinds,
+      ...(runs.length > 0 ? (['flow'] as const) : []),
       ...[...verifying, ...questions].flatMap(basisKindsOf),
       ...[...digest, ...unclaimed, ...decideItems].flatMap((i) => itemBasisKinds(ledger, i)),
     ])
@@ -461,6 +470,7 @@ export function createDailyReports(o: DailyReportsOptions): DailyReports {
           .listSuggestions({ state: 'pending' })
           .filter((s) => !o.held?.(suggestionItemId(s.id))).length,
         unclaimed: unclaimed.length,
+        ...(runs.length > 0 ? { runs: runs.length } : {}),
       },
       other: {
         quiet_blocked: quietTasks.length,

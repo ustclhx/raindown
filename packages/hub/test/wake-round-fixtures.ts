@@ -160,6 +160,7 @@ export async function roundRig(
     },
     async boot() {
       svc = (o.service ?? createWakeService)({
+        flows: null,
         ledger: l.store,
         dataHome: home,
         ...(o.refuse === undefined ? {} : { refuse: o.refuse }),

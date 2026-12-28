@@ -127,8 +127,12 @@
 
 改：`core/src/ops/{report,tasks}.ts`、`core/src/daemon/client.ts`、`core/src/deliverables/schema.ts`、`hub/src/server/run.ts`、`hub/src/ui/{app,source-routes}.tsx`、`hub/test/ui-pages.ts`。
 
-- [ ] 6.1 先按 D14 一次接上，页面换成真的服务；`core/src/flows/wire.ts` 并进原处后删掉，`ROLE_CLIENT_PROTOCOL` 加一，`role-events.ts`、`brief.ts`、`visibility.ts` 里两份格式只留有长文的一份。打开 `doc` 参数时把长文的读法加进说明的 `more`，并计入试排要留的位置。文档：新建 `docs/flows.md`（给使用者看：两个模板怎么用、拦不住什么）；改 `docs/delivery-tasks.md`、`docs/agent-access.md`、`docs/roles.md`、`docs/prd.md`。全仓搜旧说法："字段类型只有四种""同项目的角色都看得到"。
-- [ ] 6.2 端到端 `scripts/flows-e2e.test.ts`：加模板 → 开跑 → 三份 → 缺一份 → 合 → 退回两次 → 换人 → 我来看 → 完成；中途重启一次。源码检查：工作流的代码和模板里没有平台名、没有启动进程。
+- [x] 6.1 先按 D14 一次接上，页面换成真的服务；`core/src/flows/wire.ts` 并进原处后删掉，`ROLE_CLIENT_PROTOCOL` 加一，`role-events.ts`、`brief.ts`、`visibility.ts` 里两份格式只留有长文的一份。打开 `doc` 参数时把长文的读法加进说明的 `more`，并计入试排要留的位置。文档：新建 `docs/flows.md`（给使用者看：两个模板怎么用、拦不住什么）；改 `docs/delivery-tasks.md`、`docs/agent-access.md`、`docs/roles.md`、`docs/prd.md`。全仓搜旧说法："字段类型只有四种""同项目的角色都看得到"。
+- [x] 6.2 端到端 `scripts/flows-e2e.test.ts`：加模板 → 开跑 → 三份 → 缺一份 → 合 → 退回两次 → 换人 → 我来看 → 完成；中途重启一次。源码检查：工作流的代码和模板里没有平台名、没有启动进程。
+- [x] 6.2b 审查意见：长文在出口统一换成字数；补推进不重叠、停机等它做完；等使用者的事按任务算；使用说明里的 bot 数和按钮照实写；测试不碰原来的旧账本；导航只读状态；上线一节写明备份和退回。
+- [x] 6.2c 复核意见：数数只取算阶段要用的几种事件，不带正文（`STAGE_EVENTS`，由 `task-stage-events` 测试守着）；项目列表每个项目按自己的完成上限算；工作流的提醒只写做得到的办法、名字一律带标识；事件出口的守卫补上实时推送和各分段；使用说明的按钮照实写。接上第 4 块之后：清扫里推进完调用 `syncFlows`。
+- [x] 6.2d 和对话接到一起（add-conversation 第 7 块）：对话、工作流、点头和补话装在同一份接入点上；一轮清扫里各跑各的；看板、导航、项目列表、项目页的“等你”两样都算；角色的收发格式版本是 7；六个基本工具的清单 3593 字符，总入口 4672，走完一张普通任务 2085、知识库里有 30 条笔记时 3019。
+- [x] 6.2e “没来取”的提醒照实写：原来的领取编号还能交的写不用管，工作流的和点过头的写要重新领取，和收不收上报同一处判断；工作流提醒里角色页的链接带标识。
 - [ ] 6.3 部署后拿 Raindown 自己的一份方案跑"多方独立出方案"，含一次换人、两次退回，记下每步用时。
 - [ ] 6.4 请一个没接触过的人从选模板到开跑，bot 已接好，计时不超过 3 分钟；用手机再做一次。
 - [ ] 6.5 归档。

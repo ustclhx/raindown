@@ -49,19 +49,16 @@ export interface TaskRun {
   about: { name: string; step: string } | null
 }
 
-/** 普通任务、工作流没接上时返回 null。`seen` 给一次要看很多张的（看板），同一次运行只读一遍。 */
+/** 普通任务、工作流没接上时返回 null。 */
 export function runOfTask(
-  flows: Pick<FlowService, 'run'> | undefined,
+  flows: Pick<FlowService, 'stepOf'> | undefined,
   task: Pick<TaskView, 'basis'>,
-  seen = new Map<string, ReturnType<FlowService['run']>>(),
 ): TaskRun | null {
   const from = task.basis
   if (flows === undefined || from === undefined || !('run_id' in from)) return null
-  const run = seen.get(from.run_id) ?? flows.run(from.run_id)
-  seen.set(from.run_id, run)
-  const step = run.ok ? run.data.rows.flat().find((s) => s.id === from.step) : undefined
+  const at = flows.stepOf(from.run_id, from.step)
   return {
     href: runHref(from.run_id),
-    about: run.ok && step ? { name: run.data.name, step: step.goal } : null,
+    about: at === null ? null : { name: at.name, step: at.goal },
   }
 }

@@ -29,7 +29,7 @@ test('换了人、份数够得着了：那条关；换上的人也没成又停�
   expect(first).toMatchObject({ state: 'open', source_ref: run, task_id: null, actions: [] })
   expect(first?.title).toBe('[ws/demo-app] 工作流停下了：多方独立出方案')
   expect(first?.body).toContain('现在最多只能到 1 份')
-  expect(first?.body).toContain('示例甲 报失败：额度用完')
+  expect(first?.body).toContain('示例甲（aa） 报失败：额度用完')
   expect(first?.body).toContain(`/ui/runs/${run}`)
   await h.decide(run, { op: 'swap', step: 'draft', seat: 1, to: 'dd' })
   expect(await openIds(h)).toEqual([])
@@ -39,7 +39,7 @@ test('换了人、份数够得着了：那条关；换上的人也没成又停�
   const [, second] = await items(h)
   expect(second).toMatchObject({ state: 'open' })
   expect(second?.id).not.toBe(first?.id as string)
-  expect(second?.body).toContain('示例丁 报失败：也不行')
+  expect(second?.body).toContain('示例丁（dd） 报失败：也不行')
 })
 
 test('三个都报失败才停，只换一个还不够：同一条，字跟着变，不重新提醒', async () => {

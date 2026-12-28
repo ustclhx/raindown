@@ -349,6 +349,8 @@ export const roleReportInput = raindownReportInput.extend({
   did: looseList,
   actions: looseList,
   seen_note: z.string().optional(),
+  // 做工作流的任务时写自己用的模型（add-flows D9）；清单里只有名字，长短由中枢核。
+  model: z.string().optional(),
 })
 export type RoleReportInput = z.infer<typeof roleReportInput>
 

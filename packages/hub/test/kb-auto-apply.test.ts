@@ -931,6 +931,7 @@ describe('推送与日报先跳过正在试写的', () => {
       setTimeout: () => () => {},
     }
     const inbox = await startInbox({
+      flows: null,
       ledger: e.store,
       home: e.home,
       clock: clock as never,

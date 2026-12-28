@@ -8,8 +8,8 @@ import { inboxConfigSchema } from '../inbox/config.ts'
 import { inboxItemView } from '../inbox/schema.ts'
 import { kbJsonSchemas } from '../kb/schema.ts'
 import { ledgerSchemaEntries } from '../ledger/index.ts'
-import { roleClaimData, roleCreateTaskData } from '../ledger/protocol.ts'
-import { briefHistoryPageSchema, taskBriefSchema } from '../principals/brief.ts'
+import { roleClaimData, roleCreateTaskData, roleShowTaskQuery } from '../ledger/protocol.ts'
+import { briefHistoryPageSchema, flowDocPage, taskBriefSchema } from '../principals/brief.ts'
 import { principalFile } from '../principals/file.ts'
 import { roleTaskContract, roleTaskListData } from '../principals/visibility.ts'
 import { kbValidateOutput } from '../validate.ts'
@@ -56,14 +56,20 @@ export function jsonSchemas(): Record<string, JsonSchema> {
     // 工作流 config/flows/<项目标识>/<工作流标识>.yaml（add-flows D1）：input 形态，上限可省略。
     'config/flow.schema.json': toJson(flowDefinition, 'config/flow.schema.json', 'input'),
     'inbox/item.schema.json': toJson(inboxItemView, 'inbox/item.schema.json'),
-    // 角色读任务的四种响应（add-role-claims D6、D8）：列表、任务说明、历史分页、合同。
+    // 角色读任务的几种响应（add-role-claims D6、D8；add-flows D8）：列表、任务说明、历史分页、合同、长文的一页。
     'role/task-list.schema.json': toJson(roleTaskListData, 'role/task-list.schema.json'),
+    'role/task-show.request.schema.json': toJson(
+      roleShowTaskQuery,
+      'role/task-show.request.schema.json',
+      'input',
+    ),
     'role/task-brief.schema.json': toJson(taskBriefSchema, 'role/task-brief.schema.json'),
     'role/history-page.schema.json': toJson(
       briefHistoryPageSchema,
       'role/history-page.schema.json',
     ),
     'role/task-contract.schema.json': toJson(roleTaskContract, 'role/task-contract.schema.json'),
+    'role/doc-page.schema.json': toJson(flowDocPage, 'role/doc-page.schema.json'),
     // 角色建任务与领取的响应（add-role-claims D9、D16）。
     'role/task-create.schema.json': toJson(roleCreateTaskData, 'role/task-create.schema.json'),
     'role/task-claim.schema.json': toJson(roleClaimData, 'role/task-claim.schema.json'),
