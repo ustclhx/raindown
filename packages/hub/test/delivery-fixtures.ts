@@ -10,9 +10,11 @@ import {
   type TaskView,
 } from '@raindown/core'
 import { initTempHome } from '../../core/test/helpers.ts'
+import type { ChatServiceDeps } from '../src/chat/context.ts'
+import { chatHooks, createChatService } from '../src/chat/service.ts'
 import { observationsPath, openObservations } from '../src/data/observations.ts'
 import { createEvidenceService, type EvidenceServiceOptions } from '../src/delivery/evidence.ts'
-import type { DeliveryHooks } from '../src/delivery/hooks.ts'
+import { type DeliveryHooks, joinDeliveryHooks } from '../src/delivery/hooks.ts'
 import { createDeliveryRoutes } from '../src/delivery/routes.ts'
 import {
   createDeliveryService,
@@ -101,6 +103,8 @@ export async function deliveryEnv(
     signOffStatus?: TaskServiceOptions['signOffStatus']
     /** 对话和工作流的接入点：交付服务、任务服务和交付路由用同一份。 */
     hooks?: DeliveryHooks
+    /** 装上对话（add-conversation 第 3 节）：领取、上报、翻看三处路由都接；要有角色凭据。 */
+    chat?: Partial<ChatServiceDeps>
     /** 交付服务、任务服务和交付路由读的账本换一层（测试补上任务来源）。 */
     servicesLedger?: (store: LedgerStore) => LedgerStore
     /** 建议服务的额外依赖（知识差异的中断替身、时钟等）。 */
@@ -135,7 +139,21 @@ export async function deliveryEnv(
   const rejections = createRejectionLog()
   const registeredSecrets = knownSecretRedactor(redactor.redact)
   const services = opts.servicesLedger?.(store) ?? store
-  const hooks = opts.hooks === undefined ? {} : { hooks: opts.hooks }
+  const chat =
+    opts.chat && tokenStore
+      ? createChatService({
+          ledger: store,
+          home,
+          credentials: tokenStore,
+          registeredSecrets,
+          now: clock,
+          ...opts.chat,
+        })
+      : undefined
+  const parts = [...(chat ? [chatHooks(chat)] : []), ...(opts.hooks ? [opts.hooks] : [])]
+  const joined = parts.length === 0 ? undefined : joinDeliveryHooks(...parts)
+  const hooks = joined === undefined ? {} : { hooks: joined }
+  const withChat = chat ? { chat } : {}
   const tasks = createTaskService({
     ledger: services,
     ...hooks,
@@ -200,6 +218,7 @@ export async function deliveryEnv(
   const app = createHubApp({
     token: testToken,
     ledger: store,
+    now: clock.peek,
     ...(tokenStore
       ? {
           tokens: tokenStore,
@@ -211,19 +230,22 @@ export async function deliveryEnv(
         }
       : {}),
     mount: [
-      { path: '/', app: createTaskRoutes({ ledger: store, tasks, now: clock.peek }) },
+      { path: '/', app: createTaskRoutes({ ledger: store, tasks, now: clock.peek, ...withChat }) },
       {
         path: '/',
         app: createDeliveryRoutes(delivery, opts.routesLedger?.(store) ?? services, {
-          ...(opts.hooks === undefined ? {} : { briefExtra: opts.hooks.briefExtra }),
+          ...(joined === undefined ? {} : { briefExtra: joined.briefExtra }),
+          ...withChat,
           ...(evidence ? { evidence } : {}),
           ...(opts.samples ? { samples: opts.samples } : {}),
           catalogue: catalogueReaderFromHome(home),
-          now: clock.peek,
         }),
       },
       ...(probes ? [{ path: '/', app: createProbeRoutes(probes) }] : []),
-      { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },
+      {
+        path: '/',
+        app: createWorkerReportRoutes({ ledger: store, delivery, ...withChat }),
+      },
       { path: '/', app: createInboxRoutes(inboxDeps) },
       { path: '/', app: createReportRoutes(reports, () => '08:30') },
       { path: '/', app: createKbRoutes({ home, ledger: store, now: clock.peek }) },
@@ -404,6 +426,7 @@ export async function deliveryEnv(
     registeredSecrets,
     tasks,
     delivery,
+    chat,
     reactor,
     inboxDeps,
     reports,

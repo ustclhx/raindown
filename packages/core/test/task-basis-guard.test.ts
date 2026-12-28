@@ -61,6 +61,7 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     [1, '没有来源的不查最近领取人'],
   "hub/src/ledger/store.ts: const NOT_HOLDER_ONLY = `t.basis_kind IS NULL OR t.basis_kind NOT IN (${HOLDER_KINDS.map((k) => `'${k}'`).join(', ')})`":
     [1, 'canSeeTask、canUnboundSeeTask 的 SQL 写法，种类由 basisRules 算出'],
+  "hub/src/chat/service.ts: basis?.kind === 'chat' &&": [1, '转成任务同号再来，和上次比内容'],
   "hub/src/ledger/store.ts: e.payload.basis?.kind === 'chat' &&": [
     1,
     'bot 自己起、同一批就领走的不带叫醒计划',

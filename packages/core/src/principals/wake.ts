@@ -437,6 +437,7 @@ export const WAKE_TRANSPORT_HEADERS = [
 // ---------- 结果码与最近记录（D10–D12、D17） ----------
 
 export {
+  isChatTrigger,
   WAKE_METHODS,
   WAKE_RECENT_TRIGGERS_MAX,
   WAKE_RESULT_CODES,
@@ -547,6 +548,13 @@ export type WakeTrigger =
       seq: number
       task_id: string
       claim_id: string
+    }
+  | {
+      kind: 'chat'
+      event: 'chat.sent' | 'chat.ended'
+      seq: number
+      /** 那一轮的编号（`q-…`）。 */
+      task_id: string
     }
 
 export interface WakeTarget {

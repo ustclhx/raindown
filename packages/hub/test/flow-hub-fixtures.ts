@@ -282,7 +282,6 @@ export async function openFlowHub(at: FlowHome, o: FlowHubOptions = {}) {
         app: createDeliveryRoutes(delivery, services, {
           briefExtra: hooks.briefExtra,
           catalogue,
-          now,
         }),
       },
       { path: '/', app: createWorkerReportRoutes({ ledger: store, delivery }) },

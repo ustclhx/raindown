@@ -23,7 +23,7 @@ import { type ConnectBackend, createOauthRoutes, resourceMetadataUrl } from './c
 import type { LedgerReader } from './ledger/port.ts'
 import { createMcpEntryRoutes, type McpEntryOptions, mcpOriginGuard } from './mcp-entry/index.ts'
 import { MCP_CONNECT_PATH, MCP_ENTRY_PATH } from './mcp-entry/origin.ts'
-import { type AuthInfo, asMiddleware, connectEnv, hubAuth, userOnly } from './server/auth.ts'
+import { type AuthInfo, asMiddleware, hubAuth, innerEnv, userOnly } from './server/auth.ts'
 import type { HubClock } from './server/clock.ts'
 import { createEventsApp } from './server/events.ts'
 import { createTokenRoutes } from './server/token-routes.ts'
@@ -169,6 +169,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
     '/v1/*',
     asMiddleware(
       hubAuth({
+        now,
         ...(deps.token === undefined ? {} : { token: deps.token }),
         ...(deps.tokens ? { tokens: deps.tokens } : {}),
         ...(deps.principals ? { principals: deps.principals } : {}),
@@ -207,8 +208,7 @@ export function createHubApp(deps: HubDeps = {}): Hono {
       createMcpEntryRoutes({
         ...deps.mcpEntry,
         home: deps.home,
-        appFetch: (request, code) =>
-          code === undefined ? app.fetch(request) : app.fetch(request, connectEnv(code)),
+        appFetch: (request, outer) => app.fetch(request, innerEnv(outer)),
         errorResponse,
       }),
     )

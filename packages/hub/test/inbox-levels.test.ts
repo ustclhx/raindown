@@ -7,6 +7,7 @@ import {
   parseInboxConfig,
   raindownPaths,
 } from '@raindown/core'
+import { remindUnclaimed } from '../src/chat/expiry.ts'
 import {
   bindInboxLevels,
   createInboxReactor,
@@ -156,16 +157,42 @@ const ROWS: Row[] = [
       return h.store
     },
   },
+  {
+    name: '对话没人来取',
+    source: 'chat',
+    level: 'interrupt',
+    make: async (levels) => {
+      const l = await tempLedger()
+      cleanups.push(l.cleanup)
+      bind(l.store, levels)
+      const said = must(
+        l.store.append(
+          {
+            type: 'chat.sent',
+            workspace: 'ws/demo',
+            payload: {
+              chat_id: 'h-0123456789abcdef',
+              turn_id: 'q-0123456789abcdef',
+              to: 'aa',
+              msgs: [1],
+              refs: [],
+              key: `k:${'a'.repeat(64)}`,
+            },
+          },
+          {
+            actor: 'user',
+            texts: [{ chat_id: 'h-0123456789abcdef', n: 1, text: '在吗', external: false }],
+          },
+        ),
+      )
+      must(remindUnclaimed(l.store, Date.parse(said.ts) + 15 * 60_000, (id) => id))
+      return l.store
+    },
+  },
 ]
 
 /** 不再产生新条目的来源，只为重放旧账本保留。 */
 const RETIRED: InboxSource[] = ['proposal', 'isolation']
-
-/**
- * 已经定下、还没有地方会产生条目的来源（add-task-sharing-rules 1.2）。
- * 对话（add-conversation 3.7）开始产生条目时，从这里移走，并在 ROWS 里加一行。
- */
-const NOT_OPEN: InboxSource[] = ['chat']
 
 const levelsOf = (store: LedgerStore, row: Pick<Row, 'source' | 'reason'>) =>
   store
@@ -213,56 +240,7 @@ describe('级别设置对每个来源都生效', () => {
   })
 
   test('每个来源都在表里：新增来源时在 ROWS 里加一行', () => {
-    const covered = new Set<string>([
-      ...ROWS.map((r) => r.source),
-      ...RETIRED,
-      ...NOT_OPEN,
-      'digest',
-    ])
+    const covered = new Set<string>([...ROWS.map((r) => r.source), ...RETIRED, 'digest'])
     expect(INBOX_SOURCES.filter((s) => !covered.has(s))).toEqual([])
-  })
-
-  test('还没打开的来源在 ROWS 里没有用例，账本也还不收', async () => {
-    const l = await tempLedger()
-    cleanups.push(l.cleanup)
-    const opened = NOT_OPEN.filter(
-      (source) =>
-        ROWS.some((r) => r.source === source) ||
-        l.store.append(
-          {
-            type: 'inbox.item_created',
-            workspace: 'ws/demo',
-            payload: {
-              item_id: `${source}.x1`,
-              level: 'interrupt',
-              source,
-              source_ref: 'x1',
-              title: '等你',
-            },
-          },
-          sys,
-        ).ok,
-    )
-    if (opened.length > 0)
-      throw new Error(
-        `${opened.join('、')} 已经能产生条目了：把它从 NOT_OPEN 移走，并在 ROWS 里补一行分级用例。`,
-      )
-    // 正向对照：同样写法，已经打开的来源收得下，上面被拒不是因为别的。
-    must(
-      l.store.append(
-        {
-          type: 'inbox.item_created',
-          workspace: 'ws/demo',
-          payload: {
-            item_id: 'task.x1',
-            level: 'interrupt',
-            source: 'task',
-            source_ref: 'x1',
-            title: '等你',
-          },
-        },
-        sys,
-      ),
-    )
   })
 })

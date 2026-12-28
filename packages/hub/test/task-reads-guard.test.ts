@@ -165,6 +165,31 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     '点头只给使用者在网页上点；凭据断开时由中枢关掉旧的，都不交给角色',
     { getTask: 5, roleHeldTasks: 1, taskEvents: 3 },
   ],
+  'hub/src/chat/claim.ts': [
+    '先核这一轮是不是它的、凭据和项目还算不算数；对话里只给它取走过的几轮',
+    { chats: 7 },
+  ],
+  'hub/src/chat/expiry.ts': [HUB, { chats: 3, getInboxItem: 1 }],
+  'hub/src/chat/facts.ts': [
+    '只给对话服务用；给谁看由 claim.ts、report.ts、service.ts 判',
+    { chats: 5 },
+  ],
+  'hub/src/chat/new-task.ts': ['只看编号有没有被占用', { getTask: 1 }],
+  'hub/src/chat/report.ts': [
+    '先核这一轮是不是它的、是不是这次领取；任务只读它自己起的那张的领取编号，用 canSeeTask 判过才给',
+    { chats: 6, getTask: 1, taskEvents: 1 },
+  ],
+  'hub/src/chat/service.ts': [
+    OWNER,
+    {
+      chats: 11,
+      eventsByPayload: 1,
+      findTaskByIdempotencyKey: 1,
+      getTask: 2,
+      pendingSubmission: 1,
+      taskEvents: 1,
+    },
+  ],
   'hub/src/delivery/evidence.ts': [
     HUB,
     {
@@ -176,7 +201,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       subscribe: 1,
     },
   ],
-  'hub/src/delivery/expiry.ts': [HUB, { listTasks: 1 }],
+  'hub/src/delivery/expiry.ts': [HUB, { chats: 1, listTasks: 1 }],
   'hub/src/delivery/notes.ts': [
     '补话只给使用者写；说明里那两段只给领着这张任务的人，领取时已经判过',
     { getTask: 1, taskEvents: 2 },
@@ -255,7 +280,8 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       getInboxItem: 6,
       getReply: 1,
       getTask: 9,
-      listInboxItems: 5,
+      chats: 1,
+      listInboxItems: 6,
       listTasks: 1,
       pickupOverdueRounds: 2,
       subscribe: 1,
@@ -436,7 +462,9 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     '发通知前用 canSeeTask 判收通知的角色',
     {
       activeClaim: 2,
-      eventsAfter: 1,
+      chats: 4,
+      eventsAfter: 2,
+      eventsBetween: 1,
       getTask: 5,
       listTasks: 3,
       pickupOverdueRounds: 1,
@@ -445,7 +473,7 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskRound: 5,
     },
   ],
-  'hub/src/wake/state.ts': [HUB, { eventsAfter: 1, listTasks: 1, taskRound: 2 }],
+  'hub/src/wake/state.ts': [HUB, { chats: 2, eventsAfter: 1, listTasks: 1, taskRound: 2 }],
   'hub/src/worker-report/routes.ts': ['读请求体之前先过 canSeeTask', { roleTaskLookup: 1 }],
 }
 

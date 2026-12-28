@@ -9,6 +9,7 @@ import {
   exitTaskView,
   fail,
   flowTaskShowData,
+  isTurnId,
   type LedgerEvent,
   listTasksData,
   ok,
@@ -32,7 +33,8 @@ import {
 } from '@raindown/core'
 import { type Context, Hono, type MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import type { z } from 'zod'
+import { z } from 'zod'
+import type { ChatService } from '../chat/types.ts'
 import { isClaimDue } from '../delivery/expiry.ts'
 import { flowBasisOf } from '../flows/basis.ts'
 import { callerFrom, confirmRoleRead, exitReaderFrom } from '../principals/caller.ts'
@@ -62,11 +64,16 @@ export interface TaskRoutesDeps {
     | 'taskObservation'
   >
   tasks: TaskService
+  /** 对话（add-conversation D2）：带轮次编号读的是翻看以前的话。没装时当没有这个编号。 */
+  chat?: Pick<ChatService, 'page'>
   /** 内部告警（试单观察没记成时写一条）；不进响应。 */
   logger?: Pick<HubLogger, 'warn'>
   /** 中枢的时钟，判领取到没到期；默认系统时钟。 */
   now?: () => number
 }
+
+/** 翻看一轮对话：第几页，不写是第 1 页。 */
+const turnPartQuery = z.strictObject({ part: z.coerce.number().int().min(1).default(1) })
 
 /** 协议错误码对应的 HTTP 状态；不在 PROTOCOL_ERRORS 中的码按类别回退。 */
 export function statusOf(code: string, kind: string): number {
@@ -167,7 +174,7 @@ export function isUserCaller(c: Context): boolean {
 }
 
 export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
-  const { ledger, tasks, logger, now = Date.now } = deps
+  const { chat, ledger, tasks, logger, now = Date.now } = deps
   const app = new Hono()
 
   // 过滤都写在处理器里：HEAD 请求按 GET 的处理器执行，同样只拿到过滤后的结果（add-role-claims D6）。
@@ -205,6 +212,19 @@ export function createTaskRoutes(deps: TaskRoutesDeps): Hono {
   app.get(ENDPOINTS['tasks-show'].path, async (c) => {
     const id = c.req.param('id')
     const auth = c.get('auth')
+    if (auth?.kind === 'role' && chat !== undefined && isTurnId(id)) {
+      // 轮次编号在查任务之前分走。它自己现认角色和凭据，从认到返回没有等待。
+      const part = turnPartQuery.safeParse(c.req.query())
+      const caller = callerFrom(auth, c.get('actor') ?? 'unknown')
+      if (caller.kind !== 'role') return respond(c, taskNotFound(id), roleTaskShowData)
+      return respond(
+        c,
+        part.success
+          ? chat.page(caller, id, part.data.part)
+          : fail('usage', 'invalid_arguments', '翻看一轮对话只收 part，从 1 开始'),
+        roleTaskShowData,
+      )
+    }
     if (auth?.kind === 'role') {
       // 先一次取出判定信息、判可见，再解析查询参数；看不到与不存在走同一个出口（D6）。
       // 试单观察（D13）记的是读取（GET，带不带 section 都算；HEAD 不算），写没写都不改变响应。

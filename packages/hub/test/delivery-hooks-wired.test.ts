@@ -148,9 +148,10 @@ describe('不带编号领取时先问有没有对话', () => {
       },
     )
     clock = t.e.clock
+    const sent = clock.peek()
     expect((await t.next()).body.data).toMatchObject({ kind: 'none' })
     expect(reads.length).toBeGreaterThan(1)
-    expect(at).toEqual([reads.at(-2) as number])
+    expect(at).toEqual([sent])
   })
 
   test('有试单先给试单，不问对话；名额满了照样问', async () => {

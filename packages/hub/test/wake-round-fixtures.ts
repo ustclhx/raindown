@@ -22,6 +22,8 @@ export interface RoundRole {
   max_active?: number
   /** false：自己来，没有通知。 */
   wake?: Record<string, unknown> | false
+  /** 能进的项目；不给就是 `WS` 一个。 */
+  workspaces?: string[]
 }
 
 export interface Rig {
@@ -58,6 +60,8 @@ export async function roundRig(
   o: {
     before?: (r: Rig) => void
     httpTimeoutMs?: number
+    /** 密钥库里此刻的值；测试直接改。不给就什么都没有。 */
+    secrets?: Map<string, string>
     /** 接入点此刻让不让这个角色领（和中枢里给叫醒接线的同一个）。 */
     refuse?: DeliveryHooks['refuse']
   } = {},
@@ -82,7 +86,7 @@ export async function roundRig(
   const setRole = (id: string, role: RoundRole) =>
     writePrincipal(home, id, {
       kind: 'automated',
-      workspaces: [WS],
+      workspaces: role.workspaces ?? [WS],
       ...(role.max_active === undefined ? {} : { max_active: role.max_active }),
       ...(role.wake === false
         ? {}
@@ -154,7 +158,7 @@ export async function roundRig(
         ledger: l.store,
         dataHome: home,
         ...(o.refuse === undefined ? {} : { refuse: o.refuse }),
-        secret: () => null,
+        secret: (path) => o.secrets?.get(path) ?? null,
         principals: async (id) => {
           reading++
           try {
