@@ -36,6 +36,7 @@ import {
   type WakeRecentRecord,
   wakeCleared,
 } from '@raindown/core'
+import { pick } from '../connect/store.ts'
 import type { LedgerStore } from '../ledger/store.ts'
 import type { HubTokenStore } from '../server/tokens.ts'
 import { closeRoleTrials, type TrialLedger } from './trial.ts'
@@ -101,6 +102,8 @@ export interface PrincipalService {
    * `role credential revoke` 都调用它，入口只做出参映射。普通令牌的结果与以前相同。
    */
   revokeToken(id: string): Promise<Result<RevokeTokenData>>
+  /** 给网页上只起了名字的 bot 定一个没用过的标识：现在没有这个角色，以前也没签发过。 */
+  freshId(): Promise<string>
   /**
    * 这个标识已有依据固定下来的类别（D2）：登记表里的签发记录（含已撤销的），或账本里用角色凭据写入的事实。
    * 都没有时为 null，任何类别都允许。
@@ -276,6 +279,12 @@ export function createPrincipalService(deps: PrincipalServiceDeps): PrincipalSer
   const service: PrincipalService = {
     kindEvidence,
     evidence,
+    async freshId() {
+      for (;;) {
+        const id = `bot-${pick('23456789abcdefghjkmnpqrstuvwxyz', 6)}`
+        if (evidence(id) === null && (await readPrincipal(home, id)).state === 'absent') return id
+      }
+    },
     lastUsedAt,
     affectedWithoutCredentials: (id) =>
       tokens.roleCredentials(id).some((c) => c.revoked_at === null) ? [] : affected(id),

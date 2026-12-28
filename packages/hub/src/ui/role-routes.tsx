@@ -80,6 +80,7 @@ import { friendlyMessage } from './error-text.ts'
 import {
   type FormValues,
   formValue,
+  issueOnce,
   readLimitedForm,
   SMALL_FORM_MAX_BYTES,
   TOO_LARGE,
@@ -186,10 +187,9 @@ type WakeInput = Pick<
   | 'pickup_minutes'
 >
 
-/** 一次性结果与签发随机值各自最多留多少条、留多久。 */
+/** 一次性结果最多留多少条、留多久。 */
 const RESULTS_MAX = 64
 const RESULT_TTL_MS = 30 * 60_000
-const ONCE_MAX = 256
 
 /** 表单项 → 页面上的叫法（问题路径不原样显示英文字段名）。 */
 const KIND_MISMATCH_LIST_TEXT = '文件里的类别与已锁定的类别不一致，请打开角色页查看。'
@@ -370,17 +370,6 @@ export function mountRolePages(
     | { role: string; state: 'fresh' | 'pending' | 'failed' }
     | { role: string; state: 'done'; credential: string; file: string | null }
   const onces = new Map<string, Once>()
-  /** 发一个新的随机值；最多留 `ONCE_MAX` 个，先发的先忘。 */
-  const issueOnce = <T,>(map: Map<string, T>, fresh: T): string => {
-    while (map.size >= ONCE_MAX) {
-      const oldest = map.keys().next().value
-      if (oldest === undefined) break
-      map.delete(oldest)
-    }
-    const value = randomBytes(16).toString('hex')
-    map.set(value, fresh)
-    return value
-  }
 
   /**
    * 试单表单的一次性随机值：同一张表单不管交几次（双击、刷新、后退重发）都只开一轮，后来的等第一次的结果。

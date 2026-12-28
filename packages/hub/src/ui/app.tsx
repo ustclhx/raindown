@@ -746,6 +746,8 @@ export function createUiApp(deps: UiAppDeps): Hono {
             principals: deps.roles.principals,
             trials: deps.roles.trials,
             trialOnce,
+            port: deps.port,
+            ...(deps.settle ? { settle: deps.settle } : {}),
             home: deps.inbox.home,
             registeredSecrets: deps.delivery.registeredSecrets,
             now,

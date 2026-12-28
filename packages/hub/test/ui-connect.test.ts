@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import {
+  fail,
   loadPrincipal,
   raindownPaths,
   trialPrompt,
@@ -10,6 +11,7 @@ import {
 } from '@raindown/core'
 import { CONNECT_PROBLEMS } from '../src/connect/types.ts'
 import { createPrincipalService } from '../src/index.ts'
+import type { PrincipalService } from '../src/principals/service.ts'
 import { createTrialService, type TrialService } from '../src/principals/trial.ts'
 import { connectMessage } from '../src/ui/connect-routes.tsx'
 import { CONNECT_FAKE } from './connect-fake.ts'
@@ -39,6 +41,7 @@ async function setup(
     sent?: Record<string, string>[]
     vault?: Map<string, string> | null
     trials?: (real: TrialService) => TrialService
+    principals?: (real: PrincipalService) => PrincipalService
   } = {},
 ) {
   const connect = demoConnect(NOW)
@@ -50,17 +53,18 @@ async function setup(
     ui: (env, { store, values }) => {
       const tokens = env.tokens as NonNullable<typeof env.tokens>
       const real = createTrialService({ home: env.home, tokens, ledger: env.store, now: () => NOW })
+      const principals = createPrincipalService({
+        entryOf: () => [],
+        home: env.home,
+        tokens,
+        ledger: env.store,
+        recentWakes: (id) => (id === 'ee' ? (o.recent ?? []) : []),
+      })
       const { sent } = o
       return {
         connect: connect.service,
         roles: {
-          principals: createPrincipalService({
-            entryOf: () => [],
-            home: env.home,
-            tokens,
-            ledger: env.store,
-            recentWakes: (id) => (id === 'ee' ? (o.recent ?? []) : []),
-          }),
+          principals: o.principals?.(principals) ?? principals,
           trials: o.trials?.(real) ?? real,
           ledger: env.store,
           secretsOptions: store,
@@ -116,8 +120,9 @@ describe('接入页（bot-connect "接入页"）', () => {
     expect(start.text).toContain('一段话只能接一个 bot，30 分钟内有效')
     expect(start.text).toContain('你批准之前，它什么都看不到')
     expect(start.text).toContain('只能接这台电脑上的 bot')
-    // 两条出路：核对码、手动填写。
+    // 几条出路：核对码、填请求头、手动填写。
     expect(start.html).toContain('href="/ui/connect/code"')
+    expect(start.html).toMatch(/href="\/ui\/connect\/header"[^>]*>填请求头接入/)
     expect(start.html).toMatch(/href="\/ui\/roles\/new\/start"[^>]*>查看填写内容/)
 
     const made = await post('/ui/connect')
@@ -1031,4 +1036,126 @@ test('页面上没有会话的内容', async () => {
   for (const p of ['/ui/connect', `/ui/connect/${codes.connected}`, request(requests.browser)])
     expect((await get(p)).html).not.toContain(session)
   expect(HOST).toContain('127.0.0.1')
+})
+
+describe('填请求头接入（bot-connect "填请求头接入""填请求头的凭据"）', () => {
+  const HEADER = '/ui/connect/header'
+  const values = { name: '小助手', workspaces: WS }
+  const roleIn = (html: string, mark: string) =>
+    new RegExp(`data-header-${mark}="([^"]+)"`).exec(html)?.[1] ?? ''
+
+  test('表单和批准页是同一套；没填对写在那一项旁边，填过的留着，什么都没建；改好用同一张再交就成（没填对）', async () => {
+    const { e, get, post } = await setup()
+    const names = (html: string) =>
+      [...new Set([...html.matchAll(/name="(\w+)"/g)].map((m) => m[1]))].filter(
+        (n) => !['_once', 'kind'].includes(n ?? ''),
+      )
+    const form = formTo((await get(HEADER)).html, HEADER) ?? ''
+    const approve = request(requests.browser, '/approve')
+    expect(names(form)).toEqual(
+      names(formTo((await get(request(requests.browser))).html, approve) ?? ''),
+    )
+    const before = await roleCount(e)
+    const bad = await post(HEADER, { name: '', workspaces: WS, can: 'task_propose' })
+    expect(bad.status).toBe(422)
+    expect(bad.text).toContain('有一项没填对，还没有接入')
+    expect(bad.html).toMatch(/value="task_propose"[^>]*checked/)
+    expect((await post(HEADER, { name: '小助手' })).status).toBe(422)
+    expect(await roleCount(e)).toBe(before)
+    const done = await post(HEADER, values)
+    expect(done.status).toBe(200)
+    expect(done.html).toContain('data-header-value=')
+    expect(await roleCount(e)).toBe(before + 1)
+  })
+
+  test('接到已有的角色：从那段话的页面带着它进来，不问名字和项目，不多建；它原来的连接照常（重新接入）', async () => {
+    const { e, get, post } = await setup()
+    const at = `${HEADER}?role=${roles.switching}`
+    const waiting = await get(`/ui/connect/${codes.switching}`)
+    expect(waiting.html).toContain(`href="${at}"`)
+    const page = await get(at)
+    expect(page.text).toContain('“翻译”会多一个连接，原来的照常能用')
+    expect(page.html).not.toMatch(/name="(?:name|workspaces|can)"/)
+    const before = await roleCount(e)
+    const done = await post(HEADER, { role: roles.switching })
+    expect(roleIn(done.html, 'values')).toBe(roles.switching)
+    expect(await roleCount(e)).toBe(before)
+    const shown = await e.principals?.show(roles.switching)
+    const live = shown?.ok ? shown.data.credentials.filter((k) => k.revoked_at === null) : []
+    expect(live).toHaveLength(2)
+    // 旧的连接还在：这一轮只有新的这份做得了，旧的做完了也不会被当成新的接好了。
+    const main = /练习任务 (t-[\w-]+)/.exec(done.html)?.[1] ?? ''
+    const old = await e.roleCall(45, 'POST', `/v1/tasks/${main}/claim`, {})
+    expect([old.status, old.body.error.code]).toEqual([409, 'not_claimable'])
+    expect((await get(`${HEADER}?role=nope`)).status).toBe(404)
+  })
+
+  test('钥匙没签成：写明角色已经建好，从这里继续只补签、不再建一个；角色页也有同一个入口（中途失败）', async () => {
+    let broken = true
+    const { e, get, post } = await setup({
+      principals: (real) => ({
+        ...real,
+        issueCredential: async (id, req) =>
+          broken
+            ? fail('failure', 'credential_not_issued', '凭据未签发：没能写进登记表')
+            : real.issueCredential(id, req),
+      }),
+    })
+    await get(HEADER)
+    const before = await roleCount(e)
+    const failed = await post(HEADER, values)
+    expect(failed.status).toBeGreaterThanOrEqual(400)
+    expect(failed.text).toContain('“小助手”还没有接好')
+    expect(failed.text).toContain('它已经建好，名字和项目都存下了')
+    // 这一页的按钮叫“继续生成”，不能让人去找角色页上的那个。
+    expect(failed.text).not.toContain('签发一份凭据')
+    const role = roleIn(failed.html, 'failed')
+    const next = `${HEADER}?role=${role}`
+    expect(failed.html).toContain(`href="${next}"`)
+    expect((await get(`/ui/roles/${role}`)).html).toContain(`href="${next}"`)
+    broken = false
+    await get(next)
+    const done = await post(HEADER, { role })
+    expect(roleIn(done.html, 'values')).toBe(role)
+    expect(await roleCount(e)).toBe(before + 1)
+  })
+
+  test('试一试没开成：三样照样给出，写明到它的页面点“试一试”（中途失败）', async () => {
+    const { get, post } = await setup({
+      trials: (real) => ({
+        ...real,
+        start: async () => fail('failure', 'internal_error', '没开成'),
+      }),
+    })
+    await get(HEADER)
+    const done = await post(HEADER, values)
+    expect(done.status).toBe(200)
+    expect(done.html).toContain('data-header-value=')
+    expect(done.text).toContain('只是“试一试”没有准备好')
+    const role = roleIn(done.html, 'values')
+    expect(done.html).toContain(`href="/ui/roles/${role}"`)
+    expect(formTo((await get(`/ui/roles/${role}`)).html, `/ui/roles/${role}/trials`)).toContain(
+      '试一试',
+    )
+  })
+
+  test('不认识的项、过期的随机值、拿别的角色的表单来交：都没有建、没有签', async () => {
+    const { e, get, post } = await setup()
+    const once = e.hidden((await get(HEADER)).html, '_once')
+    const events = e.eventCount()
+    const before = await roleCount(e)
+    const made = { handmade: true }
+    const tries = [
+      [{ ...values, _once: once, extra: 'x' }, 400],
+      [{ ...values, _once: once, can: 'everything' }, 400],
+      [{ ...values, _once: 'nope' }, 409],
+      [{ _once: once, role: roles.switching }, 409],
+    ] as const
+    for (const [fields, status] of tries) {
+      const r = await post(HEADER, fields, made)
+      expect(r.status).toBe(status)
+      expect(r.html).not.toContain('data-header-value=')
+    }
+    expect([await roleCount(e), e.eventCount()]).toEqual([before, events])
+  })
 })

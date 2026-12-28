@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import {
   DATA_PUT_BODY_MAX_BYTES,
   type DeliverableSpec,
@@ -38,6 +38,19 @@ const FORM_PARTS_MAX = 64
 
 /** 每次渲染表单时生成的新提交键：同一张表单重复提交得到同一份回执，重新打开的表单是另一次提交。 */
 export const newFormKey = (): string => `web-${randomUUID()}`
+
+const ONCE_MAX = 256
+/** 给一张表单发一个一次性随机值，记在 `map` 里；最多留 `ONCE_MAX` 个，先发的先忘。 */
+export const issueOnce = <T>(map: Map<string, T>, fresh: T): string => {
+  while (map.size >= ONCE_MAX) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+  const value = randomBytes(16).toString('hex')
+  map.set(value, fresh)
+  return value
+}
 
 /** 表单里的一项：只接受文字，同名多项按出现顺序保留。 */
 export type FormValues = Map<string, string[]>

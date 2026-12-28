@@ -42,14 +42,14 @@
 
 ### New Capabilities
 
-- `bot-connect`：接入地址、标准登录、核对码、批准、登录签发的凭据、试一试。
+- `bot-connect`：接入地址、标准登录、核对码、填请求头接入、批准、登录签发的凭据、试一试。
 
 ### Modified Capabilities
 
 - `role-network-entry`：专用地址、登录提示、新版协议。
 - `role-session`：服务说明、领下一件、字数上限。
 - `role-identity`：同时几张、登录签发的凭据没有明文文件。
-- `role-onboarding`：手动填写变成接入页里的备用做法。
+- `role-onboarding`：手动填写变成接入页里最后的备用做法。
 - `role-wake`、`hub-daemon`：请求头、正文样板、补发、同一轮只叫一次、名额空出和重启后再查、停机时清掉定时；登录令牌的身份。
 - `role-visibility`：新接口谁能用；重发号和接手后的新号不给别的会话看到。
 - `delivery-tasks`、`task-handoff`、`task-ledger`、`worker-report`：新领取号、领下一件、重发号。

@@ -94,6 +94,8 @@ const PUBLIC_AND_WEB_ROUTES: readonly string[] = [
   'POST /ui/connect',
   'GET /ui/connect/code',
   'POST /ui/connect/code',
+  'GET /ui/connect/header',
+  'POST /ui/connect/header',
   'GET /ui/connect/:code',
   'GET /ui/connect/requests/:id',
   'POST /ui/connect/requests/:id/approve',

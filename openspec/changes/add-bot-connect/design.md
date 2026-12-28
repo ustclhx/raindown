@@ -354,6 +354,10 @@ interface WakeState {
 
 **这张试单绑定这次签发的凭据**：试单标记上多一个可选的 `credential_id`。同一个角色的其他凭据领不到、接手不了，也不会在不带编号领取时得到，所以换平台时旧连接不会把新连接的试单做掉。试单在令牌发出之前建好（D7 第 2 步），建不成就不发令牌。判定函数要认 `task.reclaimed`：四步按最后那次领取算，否则换一次会话就永远齐不了。使用者在角色页给手动凭据跑的试单不绑定，和现在一样。
 
+**填请求头接入**签的是手动凭据，新角色、没有别的连接的角色照样不绑定。角色另有能用的连接时绑定新签的这份：不绑的话，旧连接会先领走试单，页面就把没接上的写成接好了。所以 `TrialService.start` 也接受手动签发的凭据；绑定的后果和登录换平台时相同，做通之前只给它试单。
+
+登录开不了头的出错页仍引到手动填写，不引到填请求头：走到那里的工具本来会登录，手动填写里有它们现成的配置。
+
 从接入页或角色页给登录接入的 bot 重跑，同样绑定它的凭据：`TrialService.start(角色, 凭据编号)`，编号须是登录签发、属于这个角色、还有效的。每份登录在 `LoginView.trial_run_id` 里写着自己最近一轮的编号，页面据此看结果；角色有两个连接时不能取这个角色最近一轮，那可能是另一个连接的。第 3 步没写成时，留下的那张试单没有凭据领得到，下次开试单时照现有规则被取代。
 
 页面把四步写成"领到任务""看到任务内容""没开放的看不到""交回结果"。没动静时给一句可以再发给 bot 的话，另有"重跑一次"。四项通过才显示"接好了"。
@@ -434,7 +438,7 @@ interface LoginView { credential_id; client_name; code; connected_at; last_used_
 
 // packages/hub/src/principals/trial.ts
 interface TrialService { start(roleId: string, credentialId?: string): Promise<Result<StartRoleTrialData>>; … }
-// 编号写法不对是 invalid_arguments；不是登录签发的、不属于这个角色、已撤销或已断开的都是 not_found，什么都不写
+// 编号写法不对是 invalid_arguments；不属于这个角色、已撤销或已断开的都是 not_found，什么都不写
 
 // 登录开不了头时的出错页：后端跳到 /ui/connect/problem/<原因>，不带请求内容；页面按原因写固定文字
 CONNECT_PROBLEMS = {

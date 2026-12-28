@@ -71,6 +71,7 @@ import {
   CONNECT_HREF,
   CreateForm,
   ENDED_TEXT,
+  headerHref,
   type PendingItem,
   PendingRequests,
 } from './connect-parts.tsx'
@@ -2376,7 +2377,7 @@ const LoginsSection: FC<{ model: RoleDetailModel; logins: LoginRow[] }> = ({ mod
               <AlertDialog
                 trigger="断开全部"
                 title={`断开“${model.name ?? model.id}”的全部连接？`}
-                description="断开后它马上就领不了任务、交不了结果，手动填写接上的也一起断开。它的设置和任务记录都在，手里没做完的会列出来请你安排。要再用它，得重新接入。"
+                description="断开后它马上就领不了任务、交不了结果，填请求头和手动填写接上的也一起断开。它的设置和任务记录都在，手里没做完的会列出来请你安排。要再用它，得重新接入。"
                 action={actionHref(model.id, '/disconnect', null)}
                 confirm="确认断开全部"
               />
@@ -2785,7 +2786,8 @@ const Resume: FC<{ model: RoleDetailModel }> = ({ model }) => {
             title="还没连上，它现在领不了任务。"
             action={<CreateForm label="重新接入" role={model.id} />}
           >
-            bot 说它加不了、登录不了，可以
+            bot 说它不能登录，可以
+            <TextLink href={headerHref(model.id)}>填请求头接入</TextLink>；还是不行，再
             <TextLink href={roleHref(model.id, 3)}>手动填写</TextLink>。
           </Alert>
         </div>

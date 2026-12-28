@@ -1,14 +1,11 @@
 import { createHash } from 'node:crypto'
 import {
-  type Capability,
   DEFAULT_AGENT_SERVICE,
   hideSecrets,
-  PRINCIPAL_CAPABILITIES,
-  PRINCIPAL_KINDS,
-  PRINCIPAL_WORKSPACES_MAX,
-  type PrincipalKind,
+  NETWORK_ENTRY_PATH,
   type RegisteredSecrets,
   type Result,
+  type StartRoleTrialData,
   trialPrompt,
 } from '@raindown/core'
 import type { Context, Hono } from 'hono'
@@ -21,6 +18,13 @@ import {
 import { statusOf } from '../ledger/routes.ts'
 import type { PrincipalService } from '../principals/service.ts'
 import type { TrialService } from '../principals/trial.ts'
+import { BOT_PARTS_MAX, type BotValues, botProblems, emptyBot, readBot } from './bot-fields.tsx'
+import {
+  HeaderFailedPage,
+  HeaderPage,
+  HeaderRepeatedPage,
+  HeaderValuesPage,
+} from './connect-header-views.tsx'
 import { clientName, connectHref, pendingItems, requestHref } from './connect-parts.tsx'
 import {
   AddressPage,
@@ -28,7 +32,6 @@ import {
   AgainPage,
   AlreadyApprovedPage,
   ApprovedPage,
-  type ApproveValues,
   CodePage,
   ConnectPage,
   DeniedPage,
@@ -39,9 +42,15 @@ import {
   RequestPage,
 } from './connect-views.tsx'
 import { friendlyMessage } from './error-text.ts'
-import { type FormValues, formValue, readLimitedForm, SMALL_FORM_MAX_BYTES } from './forms.ts'
+import {
+  type FormValues,
+  formValue,
+  issueOnce,
+  readLimitedForm,
+  SMALL_FORM_MAX_BYTES,
+} from './forms.ts'
 import { absoluteTime } from './page.tsx'
-import { GLOBAL_REF, loadProjectNames } from './project-names.ts'
+import { loadProjectNames } from './project-names.ts'
 import { page } from './render.ts'
 import { type FieldProblems, trialEnded } from './role-views.tsx'
 import type { UiGate } from './task-routes.tsx'
@@ -58,29 +67,22 @@ import { MessagePage, type PageError } from './task-shared.tsx'
 
 export interface ConnectPagesDeps {
   connect: ConnectService
-  principals: Pick<PrincipalService, 'list' | 'show'>
-  trials: Pick<TrialService, 'show' | 'continuation'>
+  principals: Pick<PrincipalService, 'list' | 'show' | 'freshId' | 'add' | 'issueCredential'>
+  trials: Pick<TrialService, 'show' | 'continuation' | 'start'>
   /** 重跑试一试的表单随机值：提交到角色页的试单入口，两处共用一份。 */
   trialOnce: (role: string, credential: string) => string
   home: string
   registeredSecrets: RegisteredSecrets
   now: () => number
+  /** 中枢实际监听的端口：要填的地址按它给出。 */
+  port: () => number | undefined
+  settle?: () => Promise<void>
 }
 
 type Failure = Extract<Result<unknown>, { ok: false }>['error']
 
 /** 刚连上这么久之内页面自己更新；再久就是放着没关的旧标签页。 */
 const FRESH_MS = 30 * 60_000
-/** 批准表单：每个项目、每种能力单占一项，再加名字、种类等几项。 */
-const APPROVE_PARTS_MAX = PRINCIPAL_WORKSPACES_MAX + PRINCIPAL_CAPABILITIES.length + 5
-const APPROVE_FIELDS = new Set([
-  'kind',
-  'name',
-  'workspaces',
-  'can',
-  'principal_kind',
-  'reads_external',
-])
 
 /**
  * 发给 bot 的那段话（spec"接入页"）：工具名字、地址、三步，以及不要加到哪、加不了怎么说。
@@ -144,6 +146,12 @@ export function mountConnectPages(
     problems: [],
   })
 
+  /** 建角色没建成：有一项没填对的说在哪一步，别的照原因写。 */
+  const fieldError = (error: Failure, invalid: string): PageError => {
+    const shown = pageError(error)
+    return error.code === 'invalid_role' ? { ...shown, message: invalid } : shown
+  }
+
   const write = (
     path: string,
     handler: (c: Context, form: FormValues) => Promise<Response>,
@@ -175,6 +183,20 @@ export function mountConnectPages(
   }
   const liveLogin = (role: string, code: string) =>
     connect.logins(role).some((l) => l.code === code && l.ended === null)
+  /** 除了这个专用地址上的，它还有没有别的能用的连接。 */
+  const otherLive = (
+    role: string,
+    credentials: readonly { id: string; revoked_at: string | null }[],
+    code: string | null,
+  ) => {
+    const logins = connect.logins(role)
+    return credentials.some(
+      (k) =>
+        k.revoked_at === null &&
+        !logins.some((l) => l.credential_id === k.id && (l.code === code || l.ended)),
+    )
+  }
+
   // ---------- 生成一段话 ----------
 
   const connectPage = async (c: Context, status = 200, error: PageError | null = null) =>
@@ -220,6 +242,194 @@ export function mountConnectPages(
           : pageError(r.error).message
     return gate.page(c, <CodePage error={error} />, statusOf(r.error.code, r.error.kind))
   })
+
+  // ---------- 只能填请求头的（同样放在 `/connect/:code` 前面） ----------
+
+  /** 一张表单做到了哪一步；钥匙的明文不在里面，只在第一次的响应里。 */
+  type HeaderDone =
+    /** 角色没建成，什么都没留下：改好还能用同一张表单再交。 */
+    | { kind: 'rejected'; error: Failure }
+    /** 角色在，钥匙没拿到。 */
+    | { kind: 'no_key'; role: string; error: Failure }
+    | { kind: 'ready'; role: string; trial: StartRoleTrialData | null }
+  /** 一次性随机值：同一张表单不管交几次，只建一个角色、只签一份，后来的等第一次的结果。 */
+  const headerOnces = new Map<
+    string,
+    { role: string | null; started: Promise<HeaderDone> | null }
+  >()
+
+  const missingRole = (c: Context) =>
+    messagePage(c, 404, '找不到这个 bot', {
+      code: 'role_not_found',
+      message: '它可能已经删掉了。请到“bot 和角色”看看现在有哪些。',
+      problems: [],
+    })
+
+  const headerPage = async (
+    c: Context,
+    role: string | null,
+    o: {
+      status?: number
+      once?: string
+      values?: BotValues
+      error?: PageError
+      problems?: FieldProblems
+    } = {},
+  ) => {
+    const shown = role === null ? null : await deps.principals.show(role)
+    if (shown !== null && !shown.ok) return missingRole(c)
+    const projects = await loadProjectNames(deps.home, hide)
+    return gate.page(
+      c,
+      <HeaderPage
+        model={{
+          once: o.once ?? issueOnce(headerOnces, { role, started: null }),
+          existing:
+            role === null || shown === null
+              ? null
+              : {
+                  id: role,
+                  name: hide(shown.data.role.role?.name ?? role),
+                  others: otherLive(role, shown.data.credentials, null),
+                },
+          values: o.values ?? emptyBot(projects),
+          projects,
+          error: o.error ?? null,
+          problems: o.problems ?? new Map(),
+        }}
+      />,
+      o.status ?? 200,
+    )
+  }
+
+  /** 建角色（已有的不建）、签一份凭据、开一轮试一试。明文只交给 `reveal`。 */
+  const connectByHeader = async (
+    existing: string | null,
+    bot: BotValues,
+    reveal: (secret: string) => void,
+  ): Promise<HeaderDone> => {
+    let role = existing
+    if (role === null) {
+      const { principal_kind, ...rest } = bot
+      const made = await deps.principals.add({
+        ...rest,
+        id: await deps.principals.freshId(),
+        kind: principal_kind,
+      })
+      if (!made.ok) return { kind: 'rejected', error: made.error }
+      role = made.data.role.id
+    }
+    const before = await deps.principals.show(role)
+    const others = before.ok && otherLive(role, before.data.credentials, null)
+    const issued = await deps.principals.issueCredential(role, { note: '填请求头接入' })
+    if (!issued.ok) return { kind: 'no_key', role, error: issued.error }
+    reveal(issued.data.secret)
+    // 它还有别的连接时，这一轮只给新的这份做：不然旧的先做完了，页面会说接好了，其实新的还没连上。
+    const trial = others
+      ? await deps.trials.start(role, issued.data.credential.id)
+      : await deps.trials.start(role)
+    await deps.settle?.()
+    return { kind: 'ready', role, trial: trial.ok ? trial.data : null }
+  }
+
+  open('/connect/header', (c) => headerPage(c, c.req.query('role') || null))
+
+  write(
+    '/connect/header',
+    async (c, form) => {
+      c.header('Cache-Control', 'no-store')
+      const values = readBot(form, ['_once', 'role'])
+      if (values === null)
+        return messagePage(c, 400, '没有处理', {
+          code: 'invalid_arguments',
+          message: '提交的内容格式不对，这次没有接入。请回到上一页刷新后再试。',
+          problems: [],
+        })
+      const role = formValue(form, 'role') || null
+      const value = formValue(form, '_once') ?? ''
+      const once = headerOnces.get(value)
+      if (!once || once.role !== role)
+        return headerPage(c, role, {
+          status: 409,
+          values,
+          error: {
+            code: 'form_expired',
+            message:
+              '这一页放得太久，已经过期了，这次什么都没有做。请先到“bot 和角色”看看它是不是已经在里面，没有再点一次。',
+            problems: [],
+          },
+        })
+      const port = deps.port()
+      if (port === undefined)
+        return headerPage(c, role, {
+          status: 503,
+          once: value,
+          values,
+          error: {
+            code: 'hub_busy',
+            message: 'Raindown 还没启动好，这次什么都没有做。请稍后再点一次。',
+            problems: [],
+          },
+        })
+      let secret: string | null = null
+      // 到这里没有等过：同时来的第二次一定看得到第一次。
+      once.started ??= connectByHeader(role, values, (s) => {
+        secret = s
+      })
+      const done = await once.started
+      if (done.kind === 'rejected') {
+        once.started = null
+        return headerPage(c, role, {
+          status: statusOf(done.error.code, done.error.kind),
+          once: value,
+          values,
+          error: fieldError(done.error, '有一项没填对，还没有接入。请改好后再点一次。'),
+          problems: botProblems(done.error, hide),
+        })
+      }
+      const shown = await deps.principals.show(done.role)
+      if (!shown.ok) return missingRole(c)
+      const bot = { id: done.role, name: hide(shown.data.role.role?.name ?? done.role) }
+      if (done.kind === 'no_key') {
+        const left = (done.error.details as { files_not_removed?: unknown } | undefined)
+          ?.files_not_removed
+        return gate.page(
+          c,
+          <HeaderFailedPage
+            role={bot}
+            created={role === null}
+            error={{
+              ...pageError(done.error),
+              // 通用的说法让人去点角色页上的按钮；这一页有自己的。
+              ...(done.error.code === 'credential_not_issued'
+                ? { message: '钥匙没有生成，也没有留下记录。' }
+                : {}),
+              problems: Array.isArray(left)
+                ? left.map((f) => `这个文件没能删掉，请手动删除：${hide(String(f))}`)
+                : [],
+            }}
+          />,
+          statusOf(done.error.code, done.error.kind),
+        )
+      }
+      const run = done.trial?.run_id ?? null
+      if (secret === null) return gate.page(c, <HeaderRepeatedPage role={bot} run={run} />)
+      return gate.page(
+        c,
+        <HeaderValuesPage
+          role={bot}
+          url={`http://127.0.0.1:${port}${NETWORK_ENTRY_PATH}`}
+          secret={secret}
+          trial={
+            done.trial === null
+              ? null
+              : { run: done.trial.run_id, prompt: trialPrompt(done.trial.main_task_id) }
+          }
+        />,
+      )
+    },
+    BOT_PARTS_MAX,
+  )
 
   // ---------- 那段话、等待、试一试 ----------
 
@@ -313,15 +523,7 @@ export function mountConnectPages(
   const existingOf = async (role: string, code: string) => {
     const shown = await deps.principals.show(role)
     const replaces = liveLogin(role, code)
-    const others =
-      shown.ok &&
-      shown.data.credentials.some(
-        (k) =>
-          k.revoked_at === null &&
-          !connect
-            .logins(role)
-            .some((l) => l.credential_id === k.id && (l.code === code || l.ended)),
-      )
+    const others = shown.ok && otherLive(role, shown.data.credentials, code)
     return {
       name: hide((shown.ok ? shown.data.role.role?.name : null) ?? role),
       effect: replaces ? ('relogin' as const) : others ? ('switch' as const) : ('again' as const),
@@ -332,10 +534,9 @@ export function mountConnectPages(
     c: Context,
     request: ConnectRequestView,
     status = 200,
-    failed: { values: ApproveValues; error: PageError; problems: FieldProblems } | null = null,
+    failed: { values: BotValues; error: PageError; problems: FieldProblems } | null = null,
   ) => {
     const projects = await loadProjectNames(deps.home, hide)
-    const own = projects.refs.filter((ref) => ref !== GLOBAL_REF)
     const existing = request.role === null ? null : await existingOf(request.role, request.code)
     return gate.page(
       c,
@@ -346,14 +547,7 @@ export function mountConnectPages(
             client: { ...request.client, name: clientName(request.client.name, hide) },
           },
           existing,
-          values: failed?.values ?? {
-            name: '',
-            // 只有一个项目时没得选，先勾上；有几个就由使用者自己定。
-            workspaces: own.length === 1 ? own : [],
-            can: [],
-            principal_kind: 'automated',
-            reads_external: false,
-          },
+          values: failed?.values ?? emptyBot(projects),
           projects,
           error: failed?.error ?? null,
           problems: failed?.problems ?? new Map(),
@@ -376,20 +570,9 @@ export function mountConnectPages(
       const session = sessionId(c)
       const request = connect.request(id, session)
       if (request === null) return gone(c)
-      const values: ApproveValues = {
-        name: (formValue(form, 'name') ?? '').trim(),
-        workspaces: form.get('workspaces') ?? [],
-        can: form.get('can') ?? [],
-        principal_kind: formValue(form, 'principal_kind') ?? 'automated',
-        reads_external: formValue(form, 'reads_external') === 'yes',
-      }
+      const read = readBot(form, ['kind'])
       const kind = formValue(form, 'kind')
-      if (
-        [...form.keys()].some((k) => !APPROVE_FIELDS.has(k)) ||
-        (kind !== 'new' && kind !== 'existing') ||
-        !(PRINCIPAL_KINDS as readonly string[]).includes(values.principal_kind) ||
-        values.can.some((x) => !(PRINCIPAL_CAPABILITIES as readonly string[]).includes(x))
-      )
+      if (read === null || (kind !== 'new' && kind !== 'existing'))
         return messagePage(c, 400, '没有处理', {
           code: 'invalid_arguments',
           message: '提交的内容格式不对，这次没有批准。请回到批准页刷新后再试。',
@@ -397,16 +580,7 @@ export function mountConnectPages(
         })
       const r = await connect.approve(
         id,
-        kind === 'existing'
-          ? { kind }
-          : {
-              kind,
-              name: values.name,
-              workspaces: values.workspaces,
-              can: values.can as Capability[],
-              principal_kind: values.principal_kind as PrincipalKind,
-              reads_external: values.reads_external,
-            },
+        kind === 'existing' ? { kind } : { kind, ...read },
         session,
       )
       if (r.ok) {
@@ -427,12 +601,12 @@ export function mountConnectPages(
       if (r.error.code === 'role_not_found' || r.error.code === 'invalid_arguments')
         return messagePage(c, status, '没有批准', pageError(r.error))
       return requestPage(c, request, status, {
-        values,
-        error: { ...pageError(r.error), message: approveError(r.error, pageError(r.error)) },
-        problems: approveProblems(r.error, hide),
+        values: read,
+        error: fieldError(r.error, '有一项没填对，还没有批准。请改好后再点“批准”。'),
+        problems: botProblems(r.error, hide),
       })
     },
-    APPROVE_PARTS_MAX,
+    BOT_PARTS_MAX,
   )
 
   write('/connect/requests/:id/deny', async (c) => {
@@ -452,29 +626,4 @@ export function mountConnectPages(
       ? c.html(page(<ProblemPage reason={reason} next={CONNECT_PROBLEMS[reason].next} />))
       : c.html(page(<NoProblemPage />), 404)
   })
-}
-
-const approveError = (error: Failure, shown: PageError): string =>
-  error.code === 'invalid_role' ? '有一项没填对，还没有批准。请改好后再点“批准”。' : shown.message
-
-const FIELD_OF: Record<string, string> = {
-  name: 'name',
-  workspaces: 'workspaces',
-  can: 'can',
-  kind: 'kind',
-  reads_external: 'reads_external',
-}
-
-/** 建不成角色的逐项问题，按表单项归位；认不出是哪一项的放在最上面。 */
-function approveProblems(error: Failure, hide: (text: string) => string): FieldProblems {
-  const map: FieldProblems = new Map()
-  const problems = (error.details as { problems?: unknown } | undefined)?.problems
-  if (!Array.isArray(problems)) return map
-  for (const p of problems as { path?: unknown; message?: unknown }[]) {
-    if (typeof p?.message !== 'string') continue
-    const head = typeof p.path === 'string' ? (p.path.split(/[.[]/)[0] ?? '') : ''
-    const key = FIELD_OF[head] ?? ''
-    map.set(key, [...(map.get(key) ?? []), hide(p.message)])
-  }
-  return map
 }
