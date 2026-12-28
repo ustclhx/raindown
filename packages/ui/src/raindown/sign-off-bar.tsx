@@ -21,6 +21,8 @@ interface SignOffBarBase {
     /** 上次提交时哪里没填对。 */
     error?: ReactNode
   }
+  /** 这张表单叫什么：写了没交的字按它带回来（见 `DraftScope`）。 */
+  keep?: string
   /** 签收前要另外勾选的（`Checkbox`），排在备注框上面。 */
   children?: ReactNode
 }
@@ -46,6 +48,7 @@ export function SignOffBar({
   returnLabel = '退回',
   fields,
   note,
+  keep,
   children,
 }: SignOffBarProps) {
   const hint = `${note.placeholder ?? '备注（退回时写原因）'}，最多 ${note.limit} 字`
@@ -56,6 +59,7 @@ export function SignOffBar({
       action={action ?? returnAction}
       encType="multipart/form-data"
       data-form="sign-off"
+      data-keep={keep}
       className="above-tabbar sticky z-10 border-t border-border bg-background"
     >
       {Object.entries(fields ?? {}).map(([name, value]) => (

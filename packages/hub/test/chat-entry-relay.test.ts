@@ -193,16 +193,15 @@ describe('只有总入口能派', () => {
   })
 })
 
-test('没装上总入口的（线上现在的样子）：开了能力的角色照旧能建，选约定、写负责人都照旧', async () => {
+test('升级后还没设总入口的项目：开了能力的角色也不能建，说明写清让使用者去哪设', async () => {
   const s = await createChatReal()
   closes.push(s.close)
+  const seq = s.env.store.seq()
   const r = await s.env.roleCall(credsOf('demo-bot')[0], 'POST', '/v1/delivery-tasks', {
     workspace: HERE,
     goal: '照旧建',
-    deliverable: 'general',
-    owner: 'user',
   })
-  if (r.status >= 300) throw new Error(r.text)
-  const [event] = s.env.store.taskEvents(r.body.data.task.id)
-  expect(event?.payload).not.toHaveProperty('basis')
+  expect([r.status, codeIn(r)]).toEqual([403, 'not_entry'])
+  expect(r.body.error?.message).toContain('请使用者在项目页把你设为总入口')
+  expect(s.env.store.seq()).toBe(seq)
 })

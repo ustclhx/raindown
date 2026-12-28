@@ -53,6 +53,18 @@ export const isTrialTask = ({ contract }: TaskPageModel['task']) => contract.tri
 export const selfClosing = (model: TaskPageModel) =>
   isTrialTask(model.task) || model.review_task !== null
 
+/**
+ * 任务页上每张能写字的表单叫什么（见 `DraftScope`）：提交别的表单时按它把写了没交的带回来。
+ * 后面跟的是当时对着哪一次：提问序号、点头编号、结果编号。
+ */
+export const taskDraft = {
+  reply: (seq: number | undefined) => `reply ${seq ?? ''}`,
+  approval: (id: string) => `approval ${id}`,
+  decision: (submission_id: string) => `decision ${submission_id}`,
+  note: 'note',
+  handoff: 'handoff',
+}
+
 /** 因领取到期而卡住（D10）：不接受回答，只能换手或取消。 */
 export const expiredBlock = (model: TaskPageModel) => model.blocked?.reason === 'claim_expired'
 

@@ -40,6 +40,7 @@ import {
 import { stepClock } from './ledger-helpers.ts'
 import { at, dec, failRate, MIN, outcomeEnv, WS } from './outcomes-fixtures.ts'
 import { startTrial, type UiEnv, uiEnv } from './ui-fixtures.ts'
+import { demoChats, REAL_CHAT_PAGES, REAL_ENTRY_PAGES } from './ui-pages-chat.ts'
 import { INBOX_PAGES, INBOX_ROLES, LOGIN_PAGES } from './ui-pages-inbox.ts'
 
 /**
@@ -49,8 +50,8 @@ import { INBOX_PAGES, INBOX_ROLES, LOGIN_PAGES } from './ui-pages-inbox.ts'
  * 不出整页的写进 `NOT_PAGES`；漏了由 `ui-pages.test.ts` 报出来。
  */
 
-/** 导航里的五项，名称和页面上一样。 */
-export type Section = '看板' | '项目' | '知识' | '日报' | 'bot 和角色'
+/** 导航里的六项，名称和页面上一样。 */
+export type Section = '看板' | '对话' | '项目' | '知识' | '日报' | 'bot 和角色'
 
 export interface UiPage {
   /** 走查时用它指定只走哪几页，也是截图的文件名。 */
@@ -73,6 +74,8 @@ export const NOT_PAGES = [
   'GET /ui/',
   // 全部提醒局部刷新用的片段。
   'GET /ui/items',
+  // 等回话时只取会变的那几块。
+  'GET /ui/chats/:id/live',
   // 退出：只跳转。
   'POST /ui/logout',
 ]
@@ -560,6 +563,7 @@ export async function pageWorld(port?: number) {
   const trial = await startTrial(u, 'bot')
   if (trial.status !== 303 || !trial.location) throw new Error('演示环境没有开出试单')
   await connect.ready(u)
+  const chats = await demoChats(u, o.roleCall)
   await o.reactor?.idle()
 
   return {
@@ -587,6 +591,7 @@ export async function pageWorld(port?: number) {
       researchId,
       outcome: outcome ?? '',
       trial: trial.location,
+      chats,
     },
     cleanup: () => o.cleanup(),
   }
@@ -673,6 +678,16 @@ export const PAGES: UiPage[] = [
       rejected((i) => `/ui/tasks/${i.todo}/evidence`),
     ],
     [
+      'task-approval-rejected',
+      'POST /ui/tasks/:id/approval',
+      rejected((i) => `/ui/tasks/${i.todo}/approval`),
+    ],
+    [
+      'task-notes-rejected',
+      'POST /ui/tasks/:id/notes',
+      rejected((i) => `/ui/tasks/${i.todo}/notes`),
+    ],
+    [
       'task-return-rejected',
       'POST /ui/tasks/:id/return',
       rejected((i) => `/ui/tasks/${i.review}/return`),
@@ -746,6 +761,8 @@ export const PAGES: UiPage[] = [
     ],
   ]),
   ...pages('项目', FLOW_PAGES),
+  ...pages('项目', REAL_ENTRY_PAGES),
+  ...pages('对话', REAL_CHAT_PAGES),
   ...pages('日报', [
     ['report', 'GET /ui/reports/:date', page(`/ui/reports/${dec(21)}`)],
     ['report-empty', 'GET /ui/reports/:date', page(`/ui/reports/${dec(10)}`)],

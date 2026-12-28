@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { raindownPaths } from '../packages/core/src/index.ts'
+import { entryInFile } from '../packages/hub/test/entry-file.ts'
 import {
   addRole,
   claim,
@@ -83,6 +84,8 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
       ],
       { maxActive: 20 },
     )
+    // 总入口派给它；它不领，不影响下面数的领取。
+    await addRole(w, 'reader2', ['--kind', 'automated', '--workspace', KEEP, ...DAY_MINUTES])
     const reader = await addRole(w, 'reader', [
       '--kind',
       'automated',
@@ -90,8 +93,20 @@ describe('9.4 恢复备份后已撤权限不复活', () => {
       KEEP,
       ...DAY_MINUTES,
     ])
+    // 角色里只有总入口能建任务（add-conversation D10）。
+    entryInFile(w.home, KEEP, 'worker')
+    let made = 0
     const create = (token: string, workspace = KEEP) =>
-      newTask(w, { goal: '角色建的任务', workspace }, token)
+      newTask(
+        w,
+        {
+          goal: '角色建的任务',
+          workspace,
+          assignee: 'reader2',
+          idempotency_key: `k${++made}`,
+        },
+        token,
+      )
     const readyBody = (claimId: string) => ({
       claim_id: claimId,
       status: 'ready',

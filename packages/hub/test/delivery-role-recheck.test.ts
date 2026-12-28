@@ -259,12 +259,14 @@ describe('撤销最后一份凭据与在途的写（受影响任务清单不漏�
         },
       },
     })
+    e.must(await e.setEntry('bot'))
     const seq = e.store.seq()
     revoking = true
     const r = await e.roleCall(2, 'POST', '/v1/delivery-tasks', {
       goal: 'g',
       workspace: WS,
-      assignee: 'bot',
+      assignee: 'bot2',
+      idempotency_key: 'k1',
     })
     expect(affected).toEqual([])
     expect([r.status, r.body.error.code]).toEqual([401, 'unauthorized'])

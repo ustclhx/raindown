@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createDeliveryTaskRequest, raindownPaths } from '../packages/core/src/index.ts'
+import { entryInFile } from '../packages/hub/test/entry-file.ts'
 import {
   addRole,
   claim,
@@ -506,7 +507,9 @@ describe('补充 C：手建只读', () => {
       newTask(w, { goal: '角色建只读', readonly: true }, maker.token),
     )
     expect(roleRo).toEqual([403, 'user_only', true, true])
-    expect((await newTask(w, { goal: '角色建普通任务' }, maker.token)).status).toBe(201)
+    entryInFile(w.home, WS, 'maker')
+    const plainByRole = { goal: '角色建普通任务', assignee: 'tb', idempotency_key: 'k-plain' }
+    expect((await newTask(w, plainByRole, maker.token)).status).toBe(201)
 
     // 7. 角色会话里没有能带只读的工具：maker 的工具里有建任务，但任何工具的输入都没有 readonly；
     //    正向对照：本人建任务的请求格式里有 readonly。

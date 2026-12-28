@@ -98,7 +98,7 @@ export const GUARD_TABLE: Readonly<Record<EndpointName, GuardRow>> = {
   'ui-login-code': row('201', UO, UO, F, F, U),
   'telegram-link-code': row('500 channel_unavailable', UO, UO, F, F, U),
   'telegram-unlink': row('200', UO, UO, F, F, U),
-  // 角色 bot 开了建任务的能力（第 5 节）；没开能力时 403 forbidden 见 delivery-role-claim.test.ts。
+  // 角色 bot 开了建任务的能力（第 5 节），又是 ws/demo 的总入口（add-conversation D10）；没开能力时 403 forbidden 见 delivery-role-claim.test.ts。
   'delivery-tasks-create': row('201', UO, UO, '201', F, U),
   'tasks-list': row('200', '200', '200', '200', F, U),
   'tasks-show': row('200', '200', '200', '200', F, U),

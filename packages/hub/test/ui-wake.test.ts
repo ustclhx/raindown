@@ -14,6 +14,7 @@ import { assetHref } from '../src/ui/assets.ts'
 import { PRIVATE_NETWORK_DOC } from '../src/ui/role-views.tsx'
 import { webWording } from '../src/ui/wording.tsx'
 import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
+import { entryInFile } from './entry-file.ts'
 import { type MemoryVault, memoryVault } from './memory-vault.ts'
 import { cleanRoots, credId, principalPath, roleSecret } from './roles-fixtures.ts'
 import { tidyHtml } from './tidy-html.ts'
@@ -840,13 +841,15 @@ describe('试单页的叫醒情况', () => {
 })
 
 describe('任务页、看板与需要我的：没人来领', () => {
-  test('角色建的任务先提示不会通知；本人放回后提示消失；到时后写"等你安排（通知后没人来领）"，收件箱条目链接能点', async () => {
+  test('总入口建的任务照常通知，不写"不会通知"；本人放回、重试后也是；到时后写"等你安排（通知后没人来领）"，收件箱条目链接能点', async () => {
     const { h, web } = await hubWithReceiver()
+    entryInFile(h.home, WS, 'bb')
     const roleCreate = async (n: number, goal: string) => {
       const r = await h.call('POST', '/v1/delivery-tasks', roleSecret(n), {
         workspace: WS,
         goal,
         assignee: 'aa',
+        idempotency_key: goal,
       })
       if (r.status !== 201) throw new Error(`建任务 ${r.status}`)
       return r.body.data.task.id as string
@@ -855,10 +858,10 @@ describe('任务页、看板与需要我的：没人来领', () => {
     const retried = await roleCreate(3, 'bb 建给 aa（重试）')
     for (const id of [released, retried]) {
       const p = await web.get(`/ui/tasks/${id}`)
-      checks({ [`${id} 有角色建的提示`]: p.html.includes('data-role-created="bb"') })
+      checks({ [`${id} 不写不会通知`]: !p.html.includes('data-role-created') })
     }
 
-    // 本人放回一张、本人重试另一张：提示消失。
+    // 本人放回一张、本人重试另一张。
     const c1 = await claimAs(h, 2, released)
     const back = await h.call('POST', `/v1/tasks/${released}/handoff`, h.userToken, {
       mode: 'release',
@@ -882,7 +885,7 @@ describe('任务页、看板与需要我的：没人来领', () => {
     for (const id of [released, retried]) {
       const p = await web.get(`/ui/tasks/${id}`)
       checks({
-        [`${id} 提示消失`]: !p.html.includes('data-role-created'),
+        [`${id} 仍不写不会通知`]: !p.html.includes('data-role-created'),
         [`${id} 还没到时`]: !p.html.includes('data-section="pickup-overdue"'),
       })
     }

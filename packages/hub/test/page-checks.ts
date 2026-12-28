@@ -4,8 +4,7 @@ import type { Section } from './ui-pages.ts'
 
 /** 检查 5 里逐页看的那几样：`ui-pages.test.ts` 和 `chat-pages.test.ts` 共用。 */
 
-type NavSection = Section | '对话'
-const TAB: Record<NavSection, string> = {
+const TAB: Record<Section, string> = {
   看板: '看板',
   对话: '对话',
   日报: '看板',
@@ -86,10 +85,7 @@ function read(html: string): Found {
 }
 
 /** 一页有哪些问题，写明该怎么改。 */
-export function problems(
-  page: { name: string; section: NavSection | null },
-  html: string,
-): string[] {
+export function problems(page: { name: string; section: Section | null }, html: string): string[] {
   const f = read(html)
   const out: string[] = []
   if (f.h1 !== 1)

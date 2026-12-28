@@ -29,7 +29,7 @@ import { roleBriefOf } from '../ledger/tasks.ts'
 import { callerFrom, confirmRoleRead, currentCaller, sameReadScope } from '../principals/caller.ts'
 import type { EvidenceService } from './evidence.ts'
 import type { DeliveryHooks } from './hooks.ts'
-import { type DeliveryService, idempotencyHit, roleCreatedTask } from './service.ts'
+import { type DeliveryService, roleCreatedTask } from './service.ts'
 
 /**
  * 交付任务的路由（add-delivery-tasks D13；add-role-claims D5、D9、D11）：建任务、领取、签收、退回、换手。
@@ -109,17 +109,14 @@ export function createDeliveryRoutes(
       // 角色看到的任务不含授权依据，幂等键是它给的原键（D6、D9）。
       if (caller.kind === 'role') {
         if (!r.ok) return respond(c, r, roleCreateTaskData, status)
-        // 等结果这一下可能刚换了手：命中旧任务的再核一次，之后到返回没有等待。
-        const task = r.data.created ? r.data.task : (ledger.getTask(r.data.task.id) ?? r.data.task)
-        // 替使用者交代给别的角色的，本来就不归它看；是不是同一个请求，服务已经比过。
-        const seen =
-          task.basis?.kind === 'relayed'
-            ? ok(task)
-            : idempotencyHit(task, caller, { workspace: task.workspace })
-        const projected = seen.ok
-          ? ok({ task: roleCreatedTask(task, caller.principal.id), created: r.data.created })
-          : seen
-        return respond(c, projected, roleCreateTaskData, status)
+        // 替使用者交代给别的角色的，后来怎样了不归它看；是不是同一个请求，服务已经比过。
+        const { task, created } = r.data
+        return respond(
+          c,
+          ok({ task: roleCreatedTask(task, caller.principal.id), created }),
+          roleCreateTaskData,
+          status,
+        )
       }
       return respond(c, exitTaskResult(c, ledger, r), createTaskData, status)
     },

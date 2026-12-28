@@ -5,6 +5,7 @@ import { Hono } from 'hono'
 import { ENTRY_AUTH_TEXT, MCP_BODY_MAX, MCP_ENTRY_PATH } from '../src/mcp-entry/index.ts'
 import { mountedRoutes, staticRouteKeys } from '../src/server/auth.ts'
 import * as bodyReader from '../src/server/body.ts'
+import { entryInFile } from './entry-file.ts'
 import {
   AA,
   ACCEPT,
@@ -680,8 +681,18 @@ describe('同一套工具、能力与撤销互不影响', () => {
     expect(await names()).toEqual(SIX)
     expect((await h.user('/v1/roles/aa', { can: ['task_create'] })).status).toBe(200)
     expect(await names()).toEqual([...SIX, 'task_create'])
+    entryInFile(h.home, 'ws/demo', 'aa')
     const r = toolDoc(
-      (await h.rpc(callMsg('task_create', { goal: '整理周报', workspace: 'ws/demo' }))).json(),
+      (
+        await h.rpc(
+          callMsg('task_create', {
+            goal: '整理周报',
+            workspace: 'ws/demo',
+            assignee: 'bb',
+            idempotency_key: 'k1',
+          }),
+        )
+      ).json(),
     )
     expect([r.isError, typeof r.body.data.task.id]).toEqual([false, 'string'])
   })

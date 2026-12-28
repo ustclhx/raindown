@@ -623,6 +623,7 @@ export async function newTask(
     readonly?: boolean
     workspace?: string
     owner_sign_off?: true
+    idempotency_key?: string
   },
   token?: string,
 ): Promise<{ id: string; status: number; code: string | undefined }> {

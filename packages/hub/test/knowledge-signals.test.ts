@@ -498,9 +498,12 @@ describe('从任务来的线索', () => {
   test('整理员写规则之前自己建的任务，被退回也不是它的线索，对别的规则是', async () => {
     const e = await setup()
     writePrincipal(e.home, 'keeper', role('整理员', [WS, GLOBAL], { can: ['task_create'] }))
+    e.must(await e.setEntry('keeper'))
     const made = await e.roleCall(KEEPER, 'POST', '/v1/delivery-tasks', {
       goal: '整理周报',
       workspace: WS,
+      assignee: 'one',
+      idempotency_key: 'k1',
     })
     expect(made.status).toBe(201)
     writePrincipal(e.home, 'keeper', ROLES.keeper.file)

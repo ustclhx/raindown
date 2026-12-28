@@ -16,6 +16,7 @@ import {
 } from '@raindown/core'
 import {
   Alert,
+  DraftScope,
   MetaLine,
   PageBody,
   PageHeader,
@@ -160,6 +161,8 @@ export interface TaskTalk
   draft?: { text: string; error: string } | null
   /** 没点成时附的话，和当时那张卡：换了一张就不填进去，只留着给复制。 */
   approval_note?: { approval_id: string; text: string }
+  /** 别的表单里写了没交、那张表单又已经没了的：留着给复制。 */
+  lost?: string[]
 }
 
 export interface TaskPageModel {
@@ -555,6 +558,7 @@ export const TaskPage: FC<{ model: TaskPageModel }> = ({ model }) => {
       <PageBody footer={taskSignOff(model)}>
         <div className="contents" data-task-id={task.id}>
           <ErrorBanner error={model.error} />
+          <DraftScope within={taskHref(task.id)} />
           {model.voided_now ? (
             <div role="status" data-voided={model.voided_now}>
               <Alert variant="done" title="已换手">

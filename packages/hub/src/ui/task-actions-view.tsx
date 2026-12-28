@@ -54,6 +54,7 @@ import {
   requiredFieldNames,
   roleHref,
   roleOptionLabel,
+  taskDraft,
 } from './task-parts.tsx'
 import { external, Problems, taskHref } from './task-shared.tsx'
 import type { HandoffModel, SubmitFormModel, TaskPageModel } from './task-views.tsx'
@@ -235,6 +236,7 @@ const ReplyForm: FC<{ model: TaskPageModel }> = ({ model }) => {
       encType="multipart/form-data"
       className={formLook}
       data-form="reply"
+      data-keep={taskDraft.reply(model.blocked?.seq)}
     >
       <input type="hidden" name="_block" value={model.blocked?.seq} />
       <Field id="f-reply" label={choices ? '或者写别的回复' : '你的回复'}>
@@ -473,6 +475,7 @@ export const TalkSection: FC<{ model: TaskPageModel }> = ({ model }) => {
   const asked = talk.approvals.find((a) => a.state === 'waiting')
   const closed = over || talk.note_refusal !== null
   const lost = [
+    ...(talk.lost ?? []),
     closed ? (talk.draft?.text ?? '') : '',
     talk.approval_note?.approval_id === asked?.approval_id ? '' : (talk.approval_note?.text ?? ''),
   ].filter((text) => text !== '')
@@ -495,6 +498,7 @@ export const TalkSection: FC<{ model: TaskPageModel }> = ({ model }) => {
           once={talk.key}
           refusal={talk.note_refusal}
           draft={talk.draft ?? null}
+          keep={taskDraft.note}
         />
       )}
       <Decided approvals={talk.approvals} external={model.external} />
@@ -539,6 +543,7 @@ export const Blocked: FC<{ model: TaskPageModel }> = ({ model }) => {
             action={`${taskHref(model.task.id)}/approval`}
             approval={asked}
             external={model.external}
+            keep={taskDraft.approval(asked.approval_id)}
             note={
               model.talk?.approval_note?.approval_id === asked.approval_id
                 ? model.talk.approval_note.text
@@ -667,6 +672,7 @@ const HandoffForm: FC<{ model: TaskPageModel; h: HandoffModel }> = ({ model, h }
         encType="multipart/form-data"
         className={formLook}
         data-form="handoff"
+        data-keep={taskDraft.handoff}
       >
         <input type="hidden" name="seen_claim_id" value={h.latest_claim_id ?? ''} />
         {h.pending_submission_id ? (
@@ -868,6 +874,7 @@ const ReturnForm: FC<{ model: TaskPageModel; submissionId: string; withdraw?: bo
         encType="multipart/form-data"
         className={formLook}
         data-form="return"
+        data-keep={taskDraft.decision(submissionId)}
       >
         <input type="hidden" name="_submission" value={submissionId} />
         <Field

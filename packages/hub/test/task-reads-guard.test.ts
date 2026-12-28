@@ -221,12 +221,9 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     '名额和待办都用 canSeeTask、canClaimTask 判过才给',
     { listTasks: 2, taskRound: 2 },
   ],
-  'hub/src/delivery/routes.ts': [
-    '读请求体之前先过 canSeeTask；重复建单返回前再过一次',
-    { getTask: 1, roleTaskLookup: 1 },
-  ],
+  'hub/src/delivery/routes.ts': ['读请求体之前先过 canSeeTask', { roleTaskLookup: 1 }],
   'hub/src/delivery/service.ts': [
-    '领取、上报、父任务先过 canSeeTask；重发号命中的先过 canSeeTask（idempotencyHit）；其余只给使用者',
+    '领取、上报、父任务先过 canSeeTask；总入口重发号命中的只回建成时的样子；其余只给使用者',
     {
       activeClaim: 5,
       claimReport: 1,
@@ -408,11 +405,21 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   ],
   'hub/src/ui/app.tsx': [
     OWNER,
-    { getInboxItem: 1, getSuggestion: 3, listInboxItems: 1, taskEvents: 2 },
+    {
+      chats: 6,
+      getInboxItem: 1,
+      getSuggestion: 3,
+      getTask: 1,
+      listInboxItems: 1,
+      taskEvents: 2,
+      taskObservation: 1,
+    },
   ],
+  'hub/src/ui/board-cards.tsx': [OWNER, { chats: 1 }],
   'hub/src/ui/board-routes.tsx': [
     OWNER,
     {
+      chats: 1,
       getTask: 2,
       listInboxItems: 1,
       listSuggestions: 1,
@@ -424,19 +431,21 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
       taskSubmissions: 1,
     },
   ],
+  'hub/src/ui/board-views.tsx': [OWNER, { chats: 1 }],
   'hub/src/ui/knowledge-routes.tsx': [OWNER, { autoAppliedSuggestions: 1, listSuggestions: 1 }],
   'hub/src/ui/outcome-routes.tsx': [OWNER, { getTask: 1, listSuggestions: 1 }],
   'hub/src/ui/role-routes.tsx': [
     OWNER,
     { automationDay: 1, getTask: 1, roleHeldTasks: 1, roleLatestTrialRun: 4, taskSubmissions: 1 },
   ],
-  'hub/src/ui/source-routes.tsx': [OWNER, { listSuggestions: 2 }],
+  'hub/src/ui/source-routes.tsx': [OWNER, { chats: 2, listSuggestions: 2 }],
+  'hub/src/ui/source-views.tsx': [OWNER, { chats: 1 }],
   'hub/src/ui/suggestion-routes.tsx': [OWNER, { getSuggestion: 7, listSuggestions: 1 }],
   'hub/src/ui/task-routes.tsx': [
     OWNER,
     {
       getSuggestion: 1,
-      getTask: 11,
+      getTask: 12,
       latestTaskEvent: 2,
       pendingSubmission: 1,
       reviewOf: 1,

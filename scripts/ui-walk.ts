@@ -27,7 +27,7 @@ const SCHEMES = ['light', 'dark'] as const
 /** 在 Ego Lite 里跑的那一段。 */
 const BROWSER_PART = join(import.meta.dir, 'ui-walk-browser.js')
 const TYPING_PART = join(import.meta.dir, 'ui-walk-typing.js')
-/** 对话几页还没接进网页应用，用它们自己的那套环境。 */
+/** 对话各种少见的样子用假服务摆，另起一套环境；真服务的在 `PAGES` 里，名字以 `real-` 开头。 */
 const ALL = [...PAGES, ...CHAT_PAGES]
 const isChat = (p: UiPage | ChatPageStop): p is ChatPageStop =>
   (CHAT_PAGES as readonly unknown[]).includes(p)

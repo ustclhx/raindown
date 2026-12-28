@@ -446,24 +446,14 @@ export function claimPolicy(
 }
 
 /**
- * 建任务的幂等命中，各个建单入口都用它：先核调用方此刻看不看得到那张任务，看不到的一律是同一个冲突，不带任何
- * 任务信息（add-task-sharing-rules D4）；看得到的再比，同项目返回原任务，跨项目返回 `idempotency_conflict`，
- * 且不返回原任务的任何内容。交付任务"要不要亲自看"不同时同样冲突。查哪个键由 `taskKeyPrefix` 定。
+ * 使用者建任务的幂等命中：同项目返回原任务，跨项目返回 `idempotency_conflict`，且不返回原任务的任何内容。
+ *交付任务"要不要亲自看"不同时同样冲突。查哪个键由 `taskKeyPrefix` 定。
  */
-export function idempotencyHit(
+function idempotencyHit(
   hit: TaskView | null,
-  caller: Caller,
   want: { workspace: string; owner_sign_off?: boolean },
 ): Result<TaskView | null> {
   if (!hit) return ok(null)
-  if (caller.kind === 'role' && !canSeeTask(caller.principal, visibilityOfTask(hit))) {
-    return fail(
-      'failure',
-      'idempotency_conflict',
-      '这个幂等键已经用过，不会再建。确实要另建一张，请换一个键',
-      { field: 'idempotency_key' },
-    )
-  }
   if (hit.workspace === want.workspace) {
     // 同一个键、"要不要亲自看"却不同：不能悄悄返回另一种要求的任务（add-auto-accept D3）。旧任务没有这一项，不比。
     const had = hit.contract.owner_sign_off
@@ -508,24 +498,23 @@ function sameRelay(hit: TaskView | null, want: DeliveryContract): Result<TaskVie
 }
 
 /**
- * 角色建的任务给它看的样子（D6、D9）：不含授权依据，幂等键去掉落账时加的前缀。替使用者交代给别的角色的，
+ * 角色（只有总入口）替使用者建的任务给它看的样子（D6、D9）：不含授权依据，幂等键去掉落账时加的前缀。
  * 它看不到后来怎样了：到哪一步、在谁手上都写建成那一刻的，原样重发拿到的也一样。
  */
 export function roleCreatedTask(task: TaskView, roleId: string): RoleCreatedTask {
   const c = task.contract
-  const relayed = task.basis?.kind === 'relayed'
-  const prefix = taskKeyPrefix(roleActor(roleId), task.basis?.kind ?? null)
+  const prefix = taskKeyPrefix(roleActor(roleId), 'relayed')
   const key = c.idempotency_key
   return {
     id: task.id,
     workspace: task.workspace,
-    status: relayed ? 'queued' : task.status,
+    status: 'queued',
     goal: c.goal,
     context: [...(c.context ?? [])],
     deliverable: task.deliverable
       ? { name: task.deliverable.name, version: task.deliverable.version }
       : null,
-    assignee: relayed ? (c.assignee ?? null) : taskAssignee(task),
+    assignee: c.assignee ?? null,
     owner_sign_off: signOffReason(c, task.deliverable) !== null,
     parent: c.parent ?? null,
     idempotency_key:
@@ -1743,7 +1732,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         const hit = key === undefined ? null : ledger.findTaskByIdempotencyKey(key)
         return relayed
           ? sameRelay(hit, stored)
-          : idempotencyHit(hit, caller, {
+          : idempotencyHit(hit, {
               workspace: contract.workspace,
               owner_sign_off: contract.owner_sign_off === true,
             })

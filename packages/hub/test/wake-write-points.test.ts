@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { loadPrincipal, type Principal, type Result } from '@raindown/core'
 import { askedSeq } from './asked-seq.ts'
+import { entryInFile } from './entry-file.ts'
 import { startGuardHub } from './guard-harness.ts'
 import { cleanRoots, roleSecret, writePrincipal } from './roles-fixtures.ts'
 import {
@@ -215,7 +216,7 @@ describe('建单', () => {
     expect(rx.count('cc')).toBe(2)
   })
 
-  test('aa、bb 都能建任务，轮流给对方建三张：没有计划、零请求、推进时钟没有没人来领；本人把其中一张转给 bb，bb 恰好被叫醒一次', async () => {
+  test('bb 是总入口，替使用者给 aa 建三张：每张都有计划，aa 收到通知，bb 零次；aa 不是总入口，建不了', async () => {
     const rx = startReceiver()
     cleanups.push(() => rx.stop())
     const h = await startWakeHub(roots, [
@@ -223,38 +224,35 @@ describe('建单', () => {
       { id: 'bb', n: 3, can: ['task_create'], wake: wakeOf(rx, 'bb', 1) },
     ])
     cleanups.push(() => h.stop())
+    entryInFile(h.home, WS, 'bb')
     const made: string[] = []
     for (let i = 0; i < 3; i++) {
-      for (const [n, to] of [
-        [2, 'bb'],
-        [3, 'aa'],
-      ] as const) {
-        const r = await h.call('POST', '/v1/delivery-tasks', roleSecret(n), {
-          workspace: WS,
-          goal: `第 ${i} 轮`,
-          assignee: to,
-        })
-        expect(r.status).toBe(201)
-        made.push(r.body.data.task.id)
-      }
+      const r = await h.call('POST', '/v1/delivery-tasks', roleSecret(3), {
+        workspace: WS,
+        goal: `第 ${i} 轮`,
+        assignee: 'aa',
+        idempotency_key: `k${i}`,
+      })
+      expect(r.status).toBe(201)
+      made.push(r.body.data.task.id)
     }
-    await h.clock.advance(30 * 60_000)
-    const events = await h.events()
-    expect(events.filter((e) => e.type === 'task.created')).toHaveLength(6)
-    expect(await plans(h)).toEqual([])
-    expect(events.filter((e) => e.type === 'task.pickup_overdue')).toEqual([])
-
-    // 本人把 aa 建给 bb 的第一张转给 bb（立即产生 bb 的领取）：bb 的第一次请求就是它。
-    const moved = await h.call('POST', `/v1/tasks/${made[0]}/handoff`, h.userToken, {
-      mode: 'reassign',
-      to: 'bb',
-      seen_claim_id: null,
+    const other = await h.call('POST', '/v1/delivery-tasks', roleSecret(2), {
+      workspace: WS,
+      goal: '不是总入口',
+      assignee: 'bb',
+      idempotency_key: 'k9',
     })
-    expect(moved.status).toBe(200)
-    // 正向对照：本人各建一张指给 aa、bb 的；aa 只有对照，bb 是转手一次加对照。
-    await control(h, 'aa')
-    await control(h, 'bb')
-    expect([rx.count('aa'), rx.count('bb')]).toEqual([1, 2])
+    expect([other.status, other.body.error.code]).toEqual([403, 'not_entry'])
+    for (const id of made) expect(await finished(h, id)).toBe('ok')
+    expect(await plans(h)).toEqual(
+      made.map((task) => ({
+        type: 'task.created',
+        task,
+        plan: { role: 'aa', pickup_minutes: 1 },
+      })),
+    )
+    expect(rx.count('aa')).toBeGreaterThan(0)
+    expect(rx.count('bb')).toBe(0)
   })
 
   test('降级身份、旧绑定令牌建单指给收通知的 aa：都被拒、账本序号不变、零请求；本人建单是 aa 的第一次', async () => {
@@ -613,8 +611,8 @@ describe('放回与重试：先读后写', () => {
   })
 })
 
-describe('角色建的任务，本人放回、重试', () => {
-  test('aa 给自己建一张、bb 给 aa 建一张：建单都没有计划；本人放回、本人重试各写一个新计划，aa 各收到一次、各到期一次，bb 零次', async () => {
+describe('总入口建的任务，本人放回、重试', () => {
+  test('bb 给 aa 建两张：建单各有计划；本人放回、本人重试各写一个新计划，各到期一次，bb 零次', async () => {
     const rx = startReceiver()
     cleanups.push(() => rx.stop())
     const h = await startWakeHub(roots, [
@@ -622,18 +620,27 @@ describe('角色建的任务，本人放回、重试', () => {
       { id: 'bb', n: 3, can: ['task_create'], wake: wakeOf(rx, 'bb', 1) },
     ])
     cleanups.push(() => h.stop())
+    entryInFile(h.home, WS, 'bb')
     const roleCreate = async (n: number, goal: string) => {
       const r = await h.call('POST', '/v1/delivery-tasks', roleSecret(n), {
         workspace: WS,
         goal,
         assignee: 'aa',
+        idempotency_key: goal,
       })
       expect(r.status).toBe(201)
       return r.body.data.task.id as string
     }
-    const mine = await roleCreate(2, 'aa 给自己建的')
-    const theirs = await roleCreate(3, 'bb 给 aa 建的')
-    expect(await plans(h)).toEqual([])
+    const mine = await roleCreate(3, 'bb 给 aa 建的第一张')
+    const theirs = await roleCreate(3, 'bb 给 aa 建的第二张')
+    const first = [mine, theirs].map((task) => ({
+      type: 'task.created',
+      task,
+      plan: { role: 'aa', pickup_minutes: 1 },
+    }))
+    expect(await plans(h)).toEqual(first)
+    expect(await finished(h, mine)).toBe('ok')
+    expect(await finished(h, theirs)).toBe('ok')
 
     // 一张由 aa 领走后本人放回；另一张 aa 领走报失败后本人重试。
     const c = await claimAs(h, 2, mine)
@@ -649,6 +656,7 @@ describe('角色建的任务，本人放回、重试', () => {
     })
     expect(retried.status).toBe(200)
     expect(await plans(h)).toEqual([
+      ...first,
       { type: 'task.handed_off', task: mine, plan: { role: 'aa', pickup_minutes: 1 } },
       { type: 'task.requeued', task: theirs, plan: { role: 'aa', pickup_minutes: 1 } },
     ])
@@ -660,8 +668,8 @@ describe('角色建的任务，本人放回、重试', () => {
     expect(overdue.map((e) => e.task_id).sort()).toEqual([mine, theirs].sort())
     await control(h, 'aa')
     await control(h, 'bb')
-    // aa：放回一次、重试一次、对照一次；bb 只有对照。
-    expect([rx.count('aa'), rx.count('bb')]).toEqual([3, 1])
+    // aa：建单两次、放回一次、重试一次、对照一次；bb 只有对照。
+    expect([rx.count('aa'), rx.count('bb')]).toEqual([5, 1])
   })
 })
 

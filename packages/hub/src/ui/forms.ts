@@ -3,11 +3,14 @@ import {
   DATA_PUT_BODY_MAX_BYTES,
   type DeliverableSpec,
   fail,
+  findHighConfidenceSecrets,
   ok,
   type Result,
   SUBMISSION_MAX_BYTES,
 } from '@raindown/core'
+import { DRAFTS_FIELD } from '@raindown/ui'
 import type { Context } from 'hono'
+import { z } from 'zod'
 
 /**
  * 网页表单的读取与转换（add-delivery-tasks D14）。
@@ -219,4 +222,31 @@ export function resolveBoardLayout(
 ): { layout: BoardLayout; remember: boolean } {
   if (isBoardLayout(param)) return { layout: param, remember: true }
   return { layout: isBoardLayout(cookie) ? cookie : 'columns', remember: false }
+}
+
+/** 没送达、要写回页面的字：像密钥的不留。 */
+export const keepable = (text: string): string =>
+  findHighConfidenceSecrets(text).length > 0 ? '' : text
+
+const carriedSchema = z
+  .array(z.object({ form: z.string(), fields: z.record(z.string(), z.string()) }))
+  .max(200)
+export type CarriedDraft = z.infer<typeof carriedSchema>[number]
+/**
+ * 别的表单里写了没交的，由页面脚本随这次提交一起带上（`packages/ui/src/drafts.ts`），像密钥的已经去掉。
+ * 读不懂的当没带，不挡这次提交。
+ */
+export function carriedDrafts(form: FormValues): CarriedDraft[] {
+  let raw: unknown
+  try {
+    raw = JSON.parse(formValue(form, DRAFTS_FIELD) ?? '[]')
+  } catch {
+    return []
+  }
+  const list = carriedSchema.safeParse(raw)
+  if (!list.success) return []
+  return list.data.map(({ form: name, fields }) => ({
+    form: name,
+    fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, keepable(v)])),
+  }))
 }
