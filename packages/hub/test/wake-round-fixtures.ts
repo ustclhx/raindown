@@ -15,7 +15,7 @@ import { type Received, startReceiver } from './wake-test-servers.ts'
  * 启动次序和中枢一样：先扫没来领、没来取，再给每个角色看一遍。
  */
 
-type Reply = number | 'hang' | 'drop'
+export type Reply = number | 'hang' | 'drop'
 
 export interface RoundRole {
   /** 不给就是 1（默认上限）。 */
@@ -28,6 +28,8 @@ export interface RoundRole {
 
 export interface Rig {
   home: string
+  /** 接收端的地址。 */
+  url: string
   store: Awaited<ReturnType<typeof tempLedger>>['store']
   clock: FakeClock
   statePath: string
@@ -64,6 +66,8 @@ export async function roundRig(
     secrets?: Map<string, string>
     /** 接入点此刻让不让这个角色领（和中枢里给叫醒接线的同一个）。 */
     refuse?: DeliveryHooks['refuse']
+    /** 换一份通知服务（故意弄坏的版本）；不给就是真的那份。 */
+    service?: typeof createWakeService
   } = {},
 ): Promise<Rig> {
   const home = await roleHome(roots, 'raindown-round-')
@@ -109,6 +113,7 @@ export async function roundRig(
   }
   const rig: Rig = {
     home,
+    url: `http://127.0.0.1:${port}`,
     store: l.store,
     clock,
     statePath: wakeStatePath(home),
@@ -154,7 +159,7 @@ export async function roundRig(
       take()
     },
     async boot() {
-      svc = createWakeService({
+      svc = (o.service ?? createWakeService)({
         ledger: l.store,
         dataHome: home,
         ...(o.refuse === undefined ? {} : { refuse: o.refuse }),

@@ -37,6 +37,7 @@ export const timestamp = z.iso
 
 /**
  * 请求到达的时刻（add-conversation D2）：处理要花时间，事件自己的时间是写下的那一刻，到没到期看这一个。
+ * 任务的只在这两个时刻之间正好过了截止时间才写。
  * 写入和重放都从事件里读它；没写就按事件自己的时间。
  */
 export const arrivedAt = timestamp

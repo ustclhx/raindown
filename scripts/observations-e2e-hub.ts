@@ -8,7 +8,7 @@
  * - `RAINDOWN_E2E_HOLD_EVIDENCE=1` 时，结果单入账后延后执行的第 1 次取证先排着，留到停机
  *   （摆出"结果单入账后立即停机"）；缺省与生产相同。
  * - 标准输入每行一条指令，串行执行，每条做完在标准输出回一行：
- *   - `advance <毫秒> <标签>`：推进时钟（期间到点的定时器依次执行完），再等清空 → `advanced <标签>`
+ *   - `advance <毫秒> <标签>`：推进时钟（期间到点的定时器依次执行完，通知也做完），再等清空 → `advanced <标签>`
  *   - `steps <步长毫秒> <步数> <每步采样数> <标签>`：逐步推进；每步等采样库多出这么多行（探测写完）、
  *     在途探测为 0、延后的取证与审查都执行完，才走下一步 → `stepped <标签>`
  *   - `settle <标签>`：只等清空 → `settled <标签>`
@@ -25,14 +25,14 @@ import type { EvidenceService } from '../packages/hub/src/delivery/evidence.ts'
 import { runHub } from '../packages/hub/src/index.ts'
 import type { ProbeService } from '../packages/hub/src/probe/service.ts'
 import { MemoryChannel, specOf } from '../packages/hub/test/channel-fixtures.ts'
-import { FakeClock } from '../packages/hub/test/server-fixtures.ts'
+import { WakeClock } from './e2e-wake-clock.ts'
 
 const start = Number(process.env.RAINDOWN_E2E_CLOCK_START ?? '')
 if (!Number.isSafeInteger(start) || start <= 0) throw new Error('缺少 RAINDOWN_E2E_CLOCK_START')
 const holdEvidence = process.env.RAINDOWN_E2E_HOLD_EVIDENCE === '1'
 if (!process.env.RAINDOWN_HOME) throw new Error('必须指定临时数据目录')
 const home = resolveRaindownHome(process.env)
-const clock = new FakeClock(start)
+const clock = new WakeClock(start)
 let probes: ProbeService | undefined
 let evidence: EvidenceService | undefined
 let reviewIdle: (() => Promise<void>) | undefined
@@ -45,6 +45,7 @@ const started = await runHub({
   home,
   logger: { info: console.error, warn: console.error },
   clock,
+  wake: clock.hook,
   // 只给正常日接一个本地推送渠道，随后用没人领取的提醒验证推送路径。
   ...(process.env.RAINDOWN_E2E_NOTIFY === '1' ? { inbox: { channels: [specOf(channel)] } } : {}),
   probe: {

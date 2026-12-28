@@ -63,7 +63,7 @@
 - **THEN** 改上限之后有空的时间累计满 15 分钟时提醒，重启没有重新计时；撤销 aa 的凭据、删除 aa 时也照常提醒
 
 ### Requirement: 接手的事件
-账本 SHALL 有事件 `task.reclaimed{ from_claim_id, claim_id, claimant, credential, due_at }`。写入时 MUST 核对：任务为 `running`；`from_claim_id` 是当前有效领取；写入者、`claimant`、原领取人是同一个角色；凭据快照属于这个角色，原领取有凭据时类别相同；`due_at` 只有试单为空；新编号没用过；原领取没有暂停时，事件时间早于它的截止时间；紧挨着的前一条是持有人自己接着做时，之前卡住的原因不是提问。这些核对写入和重放 MUST 相同。应用后旧领取以 `reclaimed` 结束，新领取有效，任务状态不变。带 `credential_id` 的试单主任务，领取和接手的凭据编号 MUST 等于它。任一项不符整批拒绝。
+账本 SHALL 有事件 `task.reclaimed{ from_claim_id, claim_id, claimant, credential, due_at }`。写入时 MUST 核对：任务为 `running`；`from_claim_id` 是当前有效领取；写入者、`claimant`、原领取人是同一个角色；凭据快照属于这个角色，原领取有凭据时类别相同；`due_at` 只有试单为空；新编号没用过；原领取没有暂停时，请求到达的时刻（没另记的就是事件时间）早于它的截止时间；紧挨着的前一条是持有人自己接着做时，之前卡住的原因不是提问。这些核对写入和重放 MUST 相同。应用后旧领取以 `reclaimed` 结束，新领取有效，任务状态不变。带 `credential_id` 的试单主任务，领取和接手的凭据编号 MUST 等于它。任一项不符整批拒绝。
 
 #### Scenario: 不合规的接手
 - **WHEN** 分别写入：旧编号不是当前有效的、写入者是别的角色或使用者、凭据类别不同、任务在等回答、提问后没等回答就接着做再接手、任务待领、恰好到截止时间

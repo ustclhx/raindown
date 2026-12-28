@@ -294,10 +294,15 @@ export interface SuggestionApproval {
   after(taskId: string): { events: EventInput[]; actors: string[] }
 }
 
+/** 请求到达的时刻，由路由截取，到没到期按它判（add-conversation D2）；不写就是此刻。 */
+interface Arrival {
+  at?: number
+}
+
 export interface DeliveryService {
   createTask(body: unknown, opts: CreateDeliveryOptions): Promise<Result<CreateTaskData>>
   /** 带编号领取。角色领自己名下的就是接手：旧领取作废、换新编号（add-bot-connect D11）；本人照旧返回现有领取。 */
-  claimTask(id: string, body: unknown, opts: { caller: Caller }): Result<ClaimTaskData>
+  claimTask(id: string, body: unknown, opts: { caller: Caller } & Arrival): Result<ClaimTaskData>
   /**
    * 角色领下一件（add-bot-connect D13）：选单、查名额、换编号在一段同步代码里做完。`at` 是请求到达的时刻，
    * 由路由截取，原样交给 `beforeTasks` 判对话到没到期；任务的领取时限仍从写下的那一刻算。
@@ -314,7 +319,7 @@ export interface DeliveryService {
   report(
     id: string,
     body: unknown,
-    opts: { caller: Caller; confirm?: () => Promise<Result<Principal>> },
+    opts: { caller: Caller; confirm?: () => Promise<Result<Principal>> } & Arrival,
   ): Promise<Result<OpenDeliveryReportData>>
   /** `on_page`：来自旁边写着要看的原因的网页表单，由那张表单的处理写明，请求里带不进来（add-conversation D12）。 */
   acceptTask(
@@ -851,6 +856,12 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
   const writeExpiry = (task: TaskView, claim: ClaimView, at: number) =>
     writeClaimExpiry(ledger, task, claim, at)
 
+  /** 到的时候还没到期、写下时已经过了的，事件里另记到达的时刻（add-conversation D2）；没跨过的不记。 */
+  const lateBy = (claim: ClaimView, arrived: number, at: number): { arrived_at?: string } =>
+    !isClaimDue(claim, arrived) && isClaimDue(claim, at)
+      ? { arrived_at: new Date(arrived).toISOString() }
+      : {}
+
   /** 判定用到的任务字段（D11）：只读、外部内容累计、试单部位、审查任务被审结果单的交单人。 */
   const permitTaskOf = (task: DeliveryTaskView): PermitTask => permitTaskFrom(ledger, task)
 
@@ -940,6 +951,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     task: TaskView,
     active: ClaimView | null,
     at: number,
+    arrived = at,
   ): Result<ClaimTaskData> {
     const claimId = newClaimId()
     const actor = callerActor(caller)
@@ -963,7 +975,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             {
               ...base,
               type: 'task.reclaimed',
-              payload: { from_claim_id: active.claim_id, ...claim },
+              payload: { from_claim_id: active.claim_id, ...claim, ...lateBy(active, arrived, at) },
             },
           ]
     const written = ledger.appendMany(drafts, { actor, at })
@@ -1027,6 +1039,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     report: OpenDeliveryReportRequest,
     events: readonly LedgerEvent[],
     at: number,
+    late: { arrived_at?: string },
   ): Result<OpenDeliveryReportData> {
     const { did = [], idempotency_key = '' } = report
     const [thing] = did
@@ -1121,6 +1134,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             basis: 'reported',
             approval,
             report: { key, digest },
+            ...late,
             ...(provenance === undefined ? {} : { provenance }),
           },
         },
@@ -1580,7 +1594,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     report(
       id: string,
       body: unknown,
-      opts: { caller: Caller; entries: ReadonlySet<string>; settle: SettleFn | null },
+      opts: { caller: Caller; entries: ReadonlySet<string>; settle: SettleFn | null } & Arrival,
     ): Result<DeliveryReportData>
   } = {
     async createTask(body, opts) {
@@ -1852,8 +1866,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           Object.keys(claimTaskRequest.shape),
         )
       }
-      // 最终裁决：一次取时钟，按最新任务与领取判定，判定与写入之间不 await。
+      // 最终裁决：一次取时钟，按最新任务与领取判定，判定与写入之间不 await。到没到期看到达的时刻。
       const at = now()
+      const arrived = opts.at ?? at
       const found = deliveryTask(id, caller)
       if (!found.ok) return found
       const task = found.data
@@ -1868,7 +1883,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           caller.principal,
           visibilityOfTask(task),
           { active, latest: latestOf(ledger.taskClaims(id)) },
-          new Date(at).toISOString(),
+          new Date(arrived).toISOString(),
         )
         if (!decision.ok) {
           switch (decision.code) {
@@ -1921,7 +1936,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             task.status === 'blocked' && task.blocked?.reason === 'other' && !isTrial(task)
           // 等点头时换会话可以接手：任务仍在等，不占名额（add-conversation D11）。
           if (waitingApproval(ledger.taskEvents(id)) !== null) {
-            return takeTask(caller, task, existing, at)
+            return takeTask(caller, task, existing, at, arrived)
           }
           if (task.status !== 'running' && !ownBlock) {
             return fail('failure', 'awaiting_owner', '还在等使用者，有结果后再来领', {
@@ -1933,7 +1948,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         const occupies =
           existing === null || task.status === 'blocked' || ledger.taskRound(id) !== null
         if (occupies && !isTrial(task) && isFull(caller)) return claimLimit(caller)
-        return takeTask(caller, task, existing, at)
+        return takeTask(caller, task, existing, at, arrived)
       }
       const elsewhere = runPageOnly(task)
       if (elsewhere) return elsewhere
@@ -2019,8 +2034,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       // D17 第 1 步：身份先于一切；无权身份对任何请求得到同一个回复。
       const who = actorPolicy(caller, '为交付任务上报', { role: 'any' })
       if (!who.ok) return who
-      // 第 2 步：看得到吗（角色看不到与不存在同一个出口）；同时一次取时钟，后面的判定都用它。
+      // 第 2 步：看得到吗（角色看不到与不存在同一个出口）；同时一次取时钟，后面的判定都用它，到没到期看到达的时刻。
       const at = now()
+      const arrived = opts.at ?? at
       const found = deliveryTask(id, caller)
       if (!found.ok) return found
       const task = found.data
@@ -2095,7 +2111,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         return claimInactive(claim.claim_id, claim.end_reason)
       }
       // 有效但已到期：当场写到期，再返回 claim_inactive（D10）。
-      if (task.status === 'running' && isClaimDue(claim, at)) {
+      if (task.status === 'running' && isClaimDue(claim, arrived)) {
         const expired = writeExpiry(task, claim, at)
         if (!expired.ok) return expired
         rejections.record(claim.claim_id, 'expired', at)
@@ -2114,8 +2130,10 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
         if (!closed.ok) return closed
       }
       const events = ledger.taskEvents(id)
+      const late = lateBy(claim, arrived, at)
       // 等点头、答完还没重新领时，只收报失败；原样重发的那次申请在里面先认（add-conversation D11）。
-      if (report.status === 'approval') return askApproval(caller, task, claim, report, events, at)
+      if (report.status === 'approval')
+        return askApproval(caller, task, claim, report, events, at, late)
       const paused = approvalPause(task, events)
       if (paused !== null && report.status !== 'failed') return paused
 
@@ -2200,6 +2218,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               question: question.data,
               basis: 'reported',
               ...resend,
+              ...late,
               ...mark('question'),
             },
           }
@@ -2214,6 +2233,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
               ...(report.tried === undefined ? {} : { tried: report.tried }),
               basis: 'reported',
               ...resend,
+              ...late,
               ...mark('blocked'),
             },
           }
@@ -2224,6 +2244,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
             payload: {
               message: report.reason ?? report.summary,
               ...resend,
+              ...late,
               ...mark('failed'),
             },
           }
@@ -2360,6 +2381,7 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
           ...(report.did === undefined ? {} : { did: report.did }),
           ...(seen_note === undefined ? {} : { seen_note }),
           deliverable_version: task.deliverable.version,
+          ...late,
           ...(provenance === undefined ? {} : { provenance }),
         },
       }
@@ -2745,7 +2767,9 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
     createTask: async (body, opts) => hide(await service.createTask(body, opts)),
     claimTask(id, body, opts) {
       const caller = callerNow(opts.caller, '没有领到任务')
-      return caller.ok ? hide(service.claimTask(id, body, { caller: caller.data })) : caller
+      return caller.ok
+        ? hide(service.claimTask(id, body, { ...opts, caller: caller.data }))
+        : caller
     },
     claimNext(body, opts) {
       const caller = callerNow(opts.caller, '没有领到任务')
@@ -2788,7 +2812,8 @@ export function createDeliveryService(o: DeliveryServiceOptions): DeliveryServic
       ) {
         return fail('failure', 'role_unavailable', REPORT_SCOPE_CHANGED)
       }
-      return hide(service.report(id, body, { caller, entries, settle: settle ?? null }))
+      const at = opts.at === undefined ? {} : { at: opts.at }
+      return hide(service.report(id, body, { caller, entries, settle: settle ?? null, ...at }))
     },
     acceptTask: (id, body, opts) => hide(service.acceptTask(id, body, opts)),
     returnTask: async (id, body, opts) => hide(await service.returnTask(id, body, opts)),

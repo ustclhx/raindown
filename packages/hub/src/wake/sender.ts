@@ -9,7 +9,7 @@
  * 补发（add-bot-connect D16）：只有确定对方没收到的才补——请求没整个交出去就出错，或回了 429、503。首发后
  * 30 秒和 2 分钟各补一次，三次都没送到就不再叫；分不清收没收到的一律不补。补发是同一次通知：编号不变，
  * 只去掉已经不用叫的几轮，不并进新任务。等补发时不占位，新任务另算一次通知、立刻发。试发不补。
- * 对话的补发到时发不了（关了通知、缺密钥、在回别的）就停着，编号和次数都留着，能发了再接着（add-conversation D14）。
+ * 补发到时发不了（关了通知、缺密钥、名额满了、对话正在回别的）就停着，编号和次数都留着，能发了再接着（add-conversation D14）。
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -62,13 +62,18 @@ export interface WakeSenderOptions {
    * 那么多。`offered` 是引起这一次的触发，返回的可以比它多，也可以是空的（记 `skipped`）。
    * 必须同步：在 `readWake` 之后同步算完、同步发出，之间不再等待。
    * 可见性用的角色文件就是这一次 `readWake` 刚读的那份（同一角色的各次严格串行）。
+   * `retrying` 是没送到、等着补发的那几轮（这一次就是补发的，也在里面）：名额刚空出时它们要再等等。
    */
-  due(role: string, offered: readonly WakeTrigger[]): WakeTrigger[]
+  due(
+    role: string,
+    offered: readonly WakeTrigger[],
+    retrying: readonly WakeTrigger[],
+  ): WakeTrigger[]
   /** 发出之前同步记下这几轮叫过了；缺省不记。 */
   mark?(triggers: readonly WakeTrigger[]): void
   /** 确定没收到、还要补的几轮，从叫过的里取出来。 */
   unmark?(triggers: readonly WakeTrigger[]): void
-  /** 对话的这一次等待还在不在；补发停着的时候没了，就不再接着。缺省都在。 */
+  /** 这一轮还在不在等它；补发到时没轮到的，还在等就停着，不在了就不再接着。缺省都在。 */
   waiting?(role: string, trigger: WakeTrigger): boolean
   /** 补发的定时；缺省用系统定时器。 */
   setTimeout?: HubClock['setTimeout'] | undefined
@@ -121,13 +126,17 @@ export interface WakeSender {
    */
   review(role: string): void
   /**
+   * 停着的补发，`when` 说此刻轮得到的就接着发，不看有没有新的。先问再动：一动就占位，占着位时没来取的提醒会让开。
+   */
+  resume(when: (role: string, triggers: readonly WakeTrigger[]) => boolean): void
+  /**
    * 试一次叫醒：与自动发送共用占位；有在途时 `busy`，没登记 `wake` 时 `not_configured`；
    * 开始前已停止、或在途时被中枢停止取消时 `stopped`（拿不到对方的结果）。
    */
   test(role: string): Promise<WakeTestOutcome>
   /** 这个角色最近的记录（按时间先后，最多 20 条）。不含设置指纹。 */
   recent(role: string): WakeRecentRecord[]
-  /** 这一轮的通知还没有定论：这个角色正在发，或这一轮在等补发。 */
+  /** 这一轮的通知还没有定论：这个角色正在发，或这一轮排着补发；停着的不算，不然提醒永远等不到。 */
   settling(role: string, seq: number): boolean
   /** 这份设置里引用的密钥此刻都取得到、能用；对话的通知先问它，再决定轮没轮到。 */
   canSend(wake: WakeConfig): boolean
@@ -211,12 +220,19 @@ const triggerKey = (t: WakeTrigger) =>
 /** 一次通知的编号（`{{id}}`），给对方去重用：补发沿用，其余每次都是新的。 */
 const newNotificationId = () => randomUUID().replaceAll('-', '')
 
-/** 一次没送到、等着补发的通知。 */
+/** 一次通知：编号和真的发过几次。补发拆成几份时共用这一个，次数只有一份。 */
+interface Notice {
+  readonly id: string
+  sent: number
+}
+
+/** 首发加补发，一个编号最多真的发几次。 */
+const SENDS_MAX = WAKE_RETRY_DELAYS_MS.length + 1
+
+/** 一次没送到、等着补发的通知；几轮不能一起补时拆成几份。 */
 interface Retry {
-  id: string
+  notice: Notice
   triggers: readonly WakeTrigger[]
-  /** 已经确定没送到几次。 */
-  failed: number
   cancel: () => void
   /** 到时间了，等占位空出就发。 */
   ready: boolean
@@ -419,9 +435,13 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     }
   }
 
-  const dueSafe = (role: string, offered: readonly WakeTrigger[]): WakeTrigger[] => {
+  const dueSafe = (
+    role: string,
+    offered: readonly WakeTrigger[],
+    retrying: readonly WakeTrigger[],
+  ): WakeTrigger[] => {
     try {
-      return o.due(role, offered)
+      return o.due(role, offered, retrying)
     } catch {
       return []
     }
@@ -435,11 +455,10 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
   }
 
   /** 排一次补发：到时沿用同一个编号，重核后再发。 */
-  const scheduleRetry = (role: string, id: string, triggers: WakeTrigger[], failed: number) => {
+  const scheduleRetry = (role: string, notice: Notice, triggers: WakeTrigger[]) => {
     const retry: Retry = {
-      id,
+      notice,
       triggers,
-      failed,
       ready: false,
       paused: false,
       cancel: () => {},
@@ -452,21 +471,57 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
         const slot = slotOf(role)
         if (!slot.busy) startRound(role, slot)
       },
-      WAKE_RETRY_DELAYS_MS[failed - 1] as number,
+      WAKE_RETRY_DELAYS_MS[notice.sent - 1] as number,
     )
   }
 
-  /** 补发里的对话，还在等、这一次却没轮到的：原样停着，不记也不算次数。任务的照旧，之后算新的一次通知。 */
-  const pauseRetry = (role: string, retry: Retry, due: readonly WakeTrigger[] = []) => {
+  /** 补发里还在等、这一次却没轮到的，原样停着，不记也不算次数；返回停着的几轮。 */
+  const pauseRetry = (role: string, retry: Retry, due: readonly WakeTrigger[]) => {
     const triggers = retry.triggers.filter(
-      (t) =>
-        t.kind === 'chat' &&
-        !due.some((d) => triggerKey(d) === triggerKey(t)) &&
-        (o.waiting?.(role, t) ?? true),
+      (t) => !due.some((d) => triggerKey(d) === triggerKey(t)) && (o.waiting?.(role, t) ?? true),
     )
-    if (triggers.length === 0) return
-    const rest = { ...retry, triggers, ready: false, paused: true }
-    retries.set(role, [...(retries.get(role) ?? []), rest])
+    if (triggers.length > 0) {
+      // 同一次通知已经有一份停着的，并回去：能发时一起发，不各占一次。
+      const same = (retries.get(role) ?? []).find((r) => r.paused && r.notice === retry.notice)
+      if (same) same.triggers = [...same.triggers, ...triggers]
+      else {
+        const rest = { ...retry, triggers, ready: false, paused: true }
+        retries.set(role, [...(retries.get(role) ?? []), rest])
+      }
+    }
+    return triggers
+  }
+
+  /** 停着的补发里已经不再等的几轮去掉；返回还停着的。 */
+  const stillPaused = (role: string): Retry[] => {
+    for (const r of (retries.get(role) ?? []).filter((x) => x.paused)) {
+      r.triggers = r.triggers.filter((t) => o.waiting?.(role, t) ?? true)
+      if (r.triggers.length === 0) dropRetry(role, r)
+    }
+    return (retries.get(role) ?? []).filter((r) => r.paused)
+  }
+
+  /** 这是最后一次发：同一个编号拆出来、还在等的几份都不再发；返回那几轮。 */
+  const closeNotice = (role: string, notice: Notice): readonly WakeTrigger[] => {
+    const rest = (retries.get(role) ?? []).filter((r) => r.notice === notice)
+    for (const r of rest) {
+      r.cancel()
+      dropRetry(role, r)
+    }
+    return rest.flatMap((r) => r.triggers)
+  }
+
+  /** 停着的补发可以再试一次了；有才为真。 */
+  const wakeUp = (role: string): boolean => {
+    const paused = stillPaused(role)
+    for (const r of paused) r.ready = true
+    return paused.length > 0
+  }
+
+  const canSend = (wake: WakeConfig): boolean => {
+    if ('command' in wake) return true
+    const target = resolveUrl(wake)
+    return !('result' in target) || target.result !== 'secret_missing'
   }
 
   /**
@@ -483,21 +538,20 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     const wake = await readWakeSafe(role)
     // 角色已没有 `wake` 或已删除：跳过发送，已经记下的计时照旧（由账本决定）。
     if (stopped) return
-    if (wake === null) {
-      if (retry) pauseRetry(role, retry)
+    if (wake === null || (retry && !canSend(wake))) {
+      if (retry) pauseRetry(role, retry, [])
       return
     }
     const own = new Set(offered.map(triggerKey))
-    const elsewhere = new Set(
-      (retries.get(role) ?? []).flatMap((r) => r.triggers.map((t) => triggerKey(t))),
-    )
-    const due = dueSafe(role, offered).filter((t) =>
+    const others = (retries.get(role) ?? []).flatMap((r) => r.triggers)
+    const elsewhere = new Set(others.map(triggerKey))
+    const due = dueSafe(role, offered, retry ? [...offered, ...others] : others).filter((t) =>
       retry ? own.has(triggerKey(t)) : !elsewhere.has(triggerKey(t)),
     )
-    if (retry) pauseRetry(role, retry, due)
+    const kept = retry ? pauseRetry(role, retry, due) : []
     if (due.length === 0) {
-      // 对话没发出去就没有记录。
-      const tasks = offered.filter((t) => t.kind !== 'chat')
+      // 停着的和对话，没发出去就没有记录。
+      const tasks = offered.filter((t) => t.kind !== 'chat' && !kept.includes(t))
       if (tasks.length === 0) return
       const rec = startRecord(role, wake, 'auto', tasks)
       rec.record.duration_ms = 0
@@ -506,15 +560,16 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     }
     // 读设置期间又放进来的，这次已经带上的就不用再来一次。
     for (const t of due) slot.pending.delete(triggerKey(t))
-    o.mark?.(due)
+    const notice = retry?.notice ?? { id: newNotificationId(), sent: 0 }
+    notice.sent++
+    // 发满了，拆开停着的那几份也算叫过，不再另起一个编号叫。
+    o.mark?.(notice.sent < SENDS_MAX ? due : [...due, ...closeNotice(role, notice)])
     const rec = startRecord(role, wake, 'auto', due)
-    const id = retry?.id ?? newNotificationId()
-    const outcome = await sendAndRecord(role, wake, slot, rec, id)
-    // 确定没收到的取出来、排补发；三次都没送到或已有定论的不再叫。
-    const failed = (retry?.failed ?? 0) + 1
-    if (!outcome.unreceived || failed > WAKE_RETRY_DELAYS_MS.length) return
+    const outcome = await sendAndRecord(role, wake, slot, rec, notice.id)
+    // 确定没收到的取出来、排补发；发满了或已有定论的不再叫。
+    if (!outcome.unreceived || notice.sent >= SENDS_MAX) return
     o.unmark?.(due)
-    if (!stopped) scheduleRetry(role, id, due, failed)
+    if (!stopped) scheduleRetry(role, notice, due)
   }
 
   /** 一次结束时同步接续：还有待发或要再看一遍就立即开始下一次，否则释放占位。 */
@@ -549,17 +604,27 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
     enqueue(role, trigger) {
       if (stopped) return
       const slot = slotOf(role)
+      wakeUp(role)
       slot.pending.set(triggerKey(trigger), trigger)
       if (!slot.busy) startRound(role, slot)
     },
 
     review(role) {
       if (stopped) return
-      for (const r of retries.get(role) ?? []) if (r.paused) r.ready = true
+      wakeUp(role)
       const slot = slotOf(role)
       // 先接着停着的补发，再看有没有新的。
       slot.review = true
       if (!slot.busy) startRound(role, slot)
+    },
+
+    resume(when) {
+      if (stopped) return
+      for (const role of [...retries.keys()]) {
+        if (!stillPaused(role).some((r) => when(role, r.triggers)) || !wakeUp(role)) continue
+        const slot = slotOf(role)
+        if (!slot.busy) startRound(role, slot)
+      }
     },
 
     async test(role) {
@@ -598,16 +663,12 @@ export function createWakeSender(o: WakeSenderOptions): WakeSender {
       return [...slots.keys()]
     },
 
-    canSend(wake) {
-      if ('command' in wake) return true
-      const target = resolveUrl(wake)
-      return !('result' in target) || target.result !== 'secret_missing'
-    },
+    canSend,
 
     settling(role, seq) {
       return (
         slots.get(role)?.busy === true ||
-        (retries.get(role) ?? []).some((r) => r.triggers.some((t) => t.seq === seq))
+        (retries.get(role) ?? []).some((r) => !r.paused && r.triggers.some((t) => t.seq === seq))
       )
     },
 

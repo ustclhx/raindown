@@ -515,3 +515,146 @@ describe('停机期间到期', () => {
     }
   })
 })
+
+describe('到没到期按请求到达的时刻（add-conversation D2，任务和对话一样）', () => {
+  const REPORTS: Record<string, [body: Record<string, unknown>, event: string, status: string]> = {
+    交结果: [
+      { status: 'ready', summary: '好了', fields: { output: '见文档' } },
+      'task.submitted',
+      'verifying',
+    ],
+    提问: [
+      {
+        status: 'question',
+        summary: '用哪个',
+        question: '用哪个？',
+        options: [
+          { label: 'A', description: '短' },
+          { label: 'B', description: '长' },
+        ],
+        recommended: 'A',
+      },
+      'task.blocked',
+      'blocked',
+    ],
+    报卡住: [
+      { status: 'blocked', summary: '缺资料', missing: '反馈表', tried: '找过' },
+      'task.blocked',
+      'blocked',
+    ],
+    报失败: [{ status: 'failed', summary: '做不下去', reason: '缺权限' }, 'task.failed', 'failed'],
+    换会话接手: [{}, 'task.reclaimed', 'running'],
+  }
+  /** 差 `off` 毫秒到期时到，请求体慢慢才到，又过了 `took` 毫秒才写下。 */
+  async function slow(what: string, off: number, took: number, during?: (t: T) => void) {
+    const t = await setup()
+    const { id, claimId } = await t.claimedAt()
+    const [body, event] = REPORTS[what] as (typeof REPORTS)[string]
+    const arrived = at('11:00') + off
+    t.setMs(arrived)
+    const claiming = event === 'task.reclaimed'
+    const call = t.e.slowRoleCall(
+      2,
+      `/v1/tasks/${id}/${claiming ? 'claim' : 'report'}`,
+      claiming ? {} : { claim_id: claimId, ...body },
+    )
+    await call.opened
+    t.setMs(arrived + took)
+    during?.(t)
+    call.release()
+    const r = await call.response
+    const last = t.e.store.taskEvents(id).filter((e) => e.type === event)
+    return { ...t, id, claimId, r, arrived, event: last.at(-1) }
+  }
+  type T = Awaited<ReturnType<typeof setup>>
+  const arrivedAt = (e: { payload: unknown } | undefined) =>
+    (e?.payload as { arrived_at?: string } | undefined)?.arrived_at
+
+  test.each(Object.keys(REPORTS))(
+    '%s：到期前 1 毫秒到、过了到期才写下的照收；事件时间是写下的，到达的另记，角色读不到；重放后一样',
+    async (what) => {
+      const t = await slow(what, -1, 5)
+      expect([t.r.status, t.r.body.ok]).toEqual([200, true])
+      expect(t.expiries(t.id)).toBe(0)
+      expect(t.e.store.getTask(t.id)?.status).toBe(REPORTS[what]?.[2] as never)
+      expect(t.event?.ts).toBe(new Date(t.arrived + 5).toISOString())
+      expect(arrivedAt(t.event)).toBe(new Date(t.arrived).toISOString())
+      expect(t.r.text).not.toContain('arrived_at')
+      const history = await t.e.roleCall(2, 'GET', `/v1/tasks/${t.id}?section=history`)
+      expect(history.text).not.toContain('arrived_at')
+      const before = JSON.stringify(t.e.store.snapshot())
+      t.e.must(t.e.store.rebuild())
+      expect(JSON.stringify(t.e.store.snapshot())).toBe(before)
+    },
+  )
+
+  test.each(Object.keys(REPORTS))('%s：没跨过到期那一刻的，不另记到达的时刻', async (what) => {
+    const t = await slow(what, -10, 9)
+    expect(t.r.status).toBe(200)
+    expect(t.event).toBeDefined()
+    expect(arrivedAt(t.event)).toBeUndefined()
+  })
+
+  test.each(Object.keys(REPORTS))('%s：恰好到期那一刻才到的，写到期、不收', async (what) => {
+    const t = await slow(what, 0, 5)
+    expect([t.r.status, t.r.body.error.code]).toEqual([409, 'claim_inactive'])
+    expect([t.expiries(t.id), t.event]).toEqual([1, undefined])
+  })
+
+  test.each(Object.keys(REPORTS))('%s：到期前到的，清扫先写了到期：不挽回', async (what) => {
+    const t = await slow(what, -1, 5, (s) => {
+      expect(sweepExpiredClaims(s.e.store, () => s.clock.peek())).toBe(1)
+    })
+    expect([t.r.status, t.r.body.error.code]).toEqual([409, 'claim_inactive'])
+    expect([t.expiries(t.id), t.event]).toEqual([1, undefined])
+  })
+
+  test('踩着到期提的问，答完用旧编号接着交：计时从到达那一刻停，不会一恢复就到期', async () => {
+    const t = await slow('提问', -1, 5)
+    expect(t.e.store.activeClaim(t.id)?.paused_at).toBe(new Date(t.arrived).toISOString())
+    t.set('13:00')
+    const body = { claim_id: t.claimId, ...REPORTS.交结果?.[0] }
+    expect((await t.roleReport(2, t.id, body)).status).toBe(200)
+  })
+
+  test('账本自己也核：到达的时刻不能晚于写下，写着到了截止时间才到的不收', async () => {
+    const t = await setup()
+    const { id, claimId } = await t.claimedAt()
+    const task = t.e.store.getTask(id)
+    const write = (arrived_at: string | undefined, ms: number) => {
+      const r = t.e.store.append(
+        {
+          type: 'task.failed',
+          task_id: id,
+          workspace: task?.workspace as string,
+          payload: { message: '没做成', ...(arrived_at === undefined ? {} : { arrived_at }) },
+        },
+        { actor: 'role:bot', at: ms },
+      )
+      return r.ok ? 'ok' : r.error.code
+    }
+    expect(claimId).not.toBe('')
+    const due = at('11:00')
+    const text = (ms: number) => new Date(ms).toISOString()
+    expect(write(text(due), due + 5)).toBe('invalid_transition')
+    expect(write(text(due - 1), due - 2)).toBe('invalid_event')
+    expect(write(text(due - 1), due + 5)).toBe('ok')
+  })
+
+  test('以前的账本里没另记到达时刻的上报，过了截止时间写下的，重放照样收', async () => {
+    const t = await setup()
+    const { id } = await t.claimedAt()
+    const old = t.e.store.append(
+      {
+        type: 'task.failed',
+        task_id: id,
+        workspace: t.e.store.getTask(id)?.workspace as string,
+        payload: { message: '没做成' },
+      },
+      { actor: 'role:bot', at: at('11:00') + 5 },
+    )
+    expect(old.ok).toBe(true)
+    t.e.must(t.e.store.rebuild())
+    expect(t.e.store.getTask(id)?.status).toBe('failed')
+  })
+})

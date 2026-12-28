@@ -88,6 +88,7 @@ export function createWorkerReportRoutes(deps: WorkerReportRoutesDeps): Hono {
       c,
       await delivery.report(id, body.data, {
         caller,
+        at: c.get('arrivedAt'),
         ...(caller.kind === 'role'
           ? {
               confirm: () => confirmRoleRead(c, caller.principal, REPORT_SCOPE_CHANGED),

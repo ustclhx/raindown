@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { loadPrincipalSync } from '@raindown/core'
 import type { EventInput } from '../src/index.ts'
 import { createWakeState } from '../src/wake/state.ts'
 import {
@@ -175,6 +176,234 @@ describe('确定没收到的补发', () => {
     expect(r.clock.pending).toBe(2)
     await r.stop()
     expect(r.clock.pending).toBe(0)
+  })
+})
+
+describe('没送到、等着补发的时候又不能通知了（add-conversation D14，任务和对话一样）', () => {
+  /** `aa` 的地址存在密钥库里。 */
+  const kept = async () => {
+    const secrets = new Map<string, string>()
+    const r = await rig({ aa: { max_active: 1 } }, { secrets })
+    const { url } = must(loadPrincipalSync(r.home, 'aa')).wake as { url: string }
+    const wake = { url: 'secret://bots/demo', body: '{"id":"{{id}}"}', pickup_minutes: 15 }
+    const key = (on: boolean) => {
+      if (on) secrets.set('bots/demo', url)
+      else secrets.delete('bots/demo')
+      r.svc.refreshSlots()
+    }
+    const set = (role: RoundRole | null) => {
+      if (role === null) rmSync(principalPath(r.home, 'aa'))
+      else r.setRole('aa', { max_active: 1, ...role })
+      r.svc.refreshSlots()
+    }
+    key(true)
+    set({ wake })
+    return { r, key, set, wake }
+  }
+  type K = Awaited<ReturnType<typeof kept>>
+  const switches: Record<string, (s: K, on: boolean) => unknown> = {
+    移走密钥: (s, on) => s.key(on),
+    关了通知: (s, on) => s.set({ wake: on ? s.wake : false }),
+    离开项目: (s, on) => s.set({ wake: s.wake, ...(on ? {} : { workspaces: ['ws/demo-other'] }) }),
+    角色没了: (s, on) => s.set(on ? { wake: s.wake } : null),
+  }
+
+  test.each(Object.entries(switches))(
+    '对方一直 503，反复%s又恢复：总共收到三次，同一个编号，停着时没有记录',
+    async (_, flip) => {
+      const s = await kept()
+      s.r.reply(503)
+      await put(
+        s.r,
+        createdDraft('t-1', { assignee: 'aa', plan: { role: 'aa', pickup_minutes: 60 } }),
+      )
+      for (let i = 0; i < 6; i++) {
+        flip(s, false)
+        for (let n = 0; n < 4; n++) {
+          await s.r.advance(30 * SECOND)
+          s.r.svc.refreshSlots()
+          await s.r.idle()
+        }
+        flip(s, true)
+        await s.r.idle()
+        expect(s.r.received).toHaveLength(Math.min(3, i + 2))
+      }
+      await s.r.advance(minutes(5))
+      expect(s.r.received).toHaveLength(3)
+      expect(new Set(s.r.ids()).size).toBe(1)
+      expect(results(s.r)).toEqual(Array(3).fill('http_503'))
+    },
+  )
+
+  test('到时名额满了：空出 60 秒后接着补，编号不变；中途来的新任务不顶替它', async () => {
+    const r = await rig()
+    r.reply(503)
+    await put(r, planned('t-1'))
+    // 使用者安排的另一张，它自己领走了，名额占满。
+    await put(r, createdDraft('t-9', { assignee: 'aa' }))
+    await claim(r, 't-9', 9)
+    await r.advance(5 * 30 * SECOND)
+    expect(r.received).toHaveLength(1)
+    r.reply(200)
+    await put(r, submitDrafts('t-9', 9, 9))
+    r.svc.refreshSlots()
+    await r.advance(59 * SECOND)
+    expect(r.received).toHaveLength(1)
+    await r.advance(1 * SECOND)
+    expect(tasksOf(r).at(-1)).toEqual(['t-1'])
+    expect(new Set(r.ids()).size).toBe(1)
+    await r.advance(minutes(5))
+    expect(r.received).toHaveLength(2)
+  })
+
+  /** `aa` 上限 2，甲、乙合在一次通知里，对方回 503。 */
+  const pair = async () => {
+    const r = await rig({ aa: { max_active: 2, wake: false } })
+    await put(r, planned('t-1'))
+    await put(r, planned('t-2'))
+    r.setRole('aa', { max_active: 2 })
+    r.reply(503)
+    r.svc.review()
+    await r.idle()
+    const max = async (n: number) => {
+      r.setRole('aa', { max_active: n })
+      r.svc.refreshSlots()
+      await r.idle()
+    }
+    return { r, max }
+  }
+
+  test('两张合在一次通知里，名额变少拆成两份补：这个编号总共只发三次，之后也不换编号再叫', async () => {
+    const { r, max } = await pair()
+    await max(1)
+    await r.advance(30 * SECOND)
+    expect(tasksOf(r)).toEqual([['t-1', 't-2'], ['t-1']])
+    await max(2)
+    for (let i = 0; i < 10; i++) {
+      await r.advance(30 * SECOND)
+      r.svc.refreshSlots()
+      r.svc.review()
+      await r.idle()
+    }
+    expect(r.received).toHaveLength(3)
+    expect(new Set(r.ids()).size).toBe(1)
+    // 都没人来领，到时限照常提醒。
+    await r.to(16)
+    expect(r.sweep()).toBe(2)
+  })
+
+  test('拆开的两份后来都停着：能发时并回一次发', async () => {
+    const { r, max } = await pair()
+    await max(1)
+    await r.advance(30 * SECOND)
+    // 名额占满，两份都停下。
+    await put(r, createdDraft('t-9', { assignee: 'aa' }))
+    await claim(r, 't-9', 9)
+    await r.advance(90 * SECOND)
+    expect(r.received).toHaveLength(2)
+    r.reply(200)
+    await max(3)
+    await r.advance(60 * SECOND)
+    expect(tasksOf(r).at(-1)?.toSorted()).toEqual(['t-1', 't-2'])
+    expect([r.received.length, new Set(r.ids()).size]).toEqual([3, 1])
+  })
+
+  /** 甲没送到，它领着别的占满名额；`freed` 秒时交掉。返回后对方恢复正常。 */
+  const freedAt = async (freed: number) => {
+    const r = await rig()
+    r.reply(503)
+    await put(r, planned('t-1'))
+    await put(r, createdDraft('t-9', { assignee: 'aa' }))
+    await claim(r, 't-9', 9)
+    await r.advance(freed * SECOND)
+    r.reply(200)
+    await put(r, submitDrafts('t-9', 9, 9))
+    r.svc.refreshSlots()
+    await r.idle()
+    return r
+  }
+
+  test('名额空出才一秒来了新任务：新任务马上叫，停着的补发仍等满 60 秒', async () => {
+    const r = await freedAt(40)
+    await r.advance(1 * SECOND)
+    await put(r, planned('t-2'))
+    expect(tasksOf(r).at(-1)).toEqual(['t-2'])
+    expect(new Set(r.ids()).size).toBe(2)
+    await r.advance(58 * SECOND)
+    expect(r.received).toHaveLength(2)
+    await r.advance(1 * SECOND)
+    expect(tasksOf(r).at(-1)).toEqual(['t-1'])
+    expect(r.ids()[2]).toBe(r.ids()[0] as string)
+  })
+
+  test('补发到时，名额才空出一秒：也等满 60 秒', async () => {
+    const r = await freedAt(29)
+    await r.advance(59 * SECOND)
+    expect(r.received).toHaveLength(1)
+    await r.advance(1 * SECOND)
+    expect([r.received.length, new Set(r.ids()).size]).toEqual([2, 1])
+  })
+
+  test('上限在文件里调高了、还没看到就到了补发的时间：从看到算起等满 60 秒', async () => {
+    const r = await rig()
+    r.reply(503)
+    await put(r, planned('t-1'))
+    await put(r, createdDraft('t-9', { assignee: 'aa' }))
+    await claim(r, 't-9', 9)
+    r.reply(200)
+    r.setRole('aa', { max_active: 2 })
+    await r.advance(30 * SECOND)
+    await r.advance(59 * SECOND)
+    expect(r.received).toHaveLength(1)
+    await r.advance(1 * SECOND)
+    expect(r.received).toHaveLength(2)
+  })
+
+  test('停着时提醒过使用者的：下一次清扫就去掉，之后不再为它查', async () => {
+    const s = await kept()
+    s.r.reply(503)
+    await put(s.r, planned('t-1'))
+    s.set({ wake: false })
+    await s.r.to(15)
+    expect(s.r.sweep()).toBe(1)
+    s.set({ wake: s.wake })
+    const asked: string[] = []
+    s.r.svc.sender.resume((role) => {
+      asked.push(role)
+      return false
+    })
+    expect(asked).toEqual([])
+  })
+
+  test('停着的时候照常计时：到时限提醒使用者；提醒过以后恢复也不再叫', async () => {
+    const s = await kept()
+    s.r.reply(503)
+    await put(s.r, planned('t-1'))
+    s.set({ wake: false })
+    await s.r.to(14)
+    expect(s.r.sweep()).toBe(0)
+    await s.r.to(15)
+    expect(s.r.sweep()).toBe(1)
+    s.r.reply(200)
+    s.set({ wake: s.wake })
+    await s.r.advance(minutes(5))
+    expect(s.r.received).toHaveLength(1)
+  })
+
+  test('停着的时候被领走了：恢复以后不再叫，别的任务照常', async () => {
+    const s = await kept()
+    s.r.reply(503)
+    await put(s.r, planned('t-1'))
+    s.set({ wake: false })
+    await s.r.advance(30 * SECOND)
+    await claim(s.r, 't-1', 1)
+    await put(s.r, submitDrafts('t-1', 1, 1))
+    s.r.reply(200)
+    s.set({ wake: s.wake })
+    await s.r.advance(minutes(2))
+    expect(s.r.received).toHaveLength(1)
+    await put(s.r, planned('t-2'))
+    expect(new Set(s.r.ids()).size).toBe(2)
   })
 })
 

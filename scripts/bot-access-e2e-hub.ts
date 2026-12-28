@@ -12,15 +12,16 @@
 import { createInterface } from 'node:readline'
 import { resolveRaindownHome } from '../packages/core/src/index.ts'
 import { runHub } from '../packages/hub/src/index.ts'
-import { FakeClock } from '../packages/hub/test/server-fixtures.ts'
+import { WakeClock } from './e2e-wake-clock.ts'
 
 const start = Number(process.env.RAINDOWN_E2E_CLOCK_START ?? '')
 if (!Number.isSafeInteger(start) || start <= 0) throw new Error('缺少 RAINDOWN_E2E_CLOCK_START')
-const clock = new FakeClock(start)
+const clock = new WakeClock(start)
 const started = await runHub({
   home: resolveRaindownHome(process.env),
   logger: { info: console.error, warn: console.error },
   clock,
+  wake: clock.hook,
 })
 if (!started.ok) {
   console.error(`error: ${started.error.code} ${started.error.message}`)
