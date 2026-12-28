@@ -76,7 +76,7 @@ export function basisRules(kind: TaskBasis['kind'] | null): BasisRules
 | 地方 | 现在 | 要改 |
 |---|---|---|
 | `canSeeTask`（`core/src/principals/visibility.ts:67`） | 只看项目和试单 | 加上面的判断。详情、历史、领取、上报、`held`、叫醒、父任务、知识和建议里引用的任务都调它，跟着变 |
-| 没有绑定角色、也不是本人的会话（降级身份、普通绑定） | 所有任务都读得到 | 它不是经手人，只给经手人看的一律看不到，判断是 `canSeeTask` 旁边的 `canUnboundSeeTask`。列表在分页之前排除；详情各分段、取消按不存在；事件流的补发和实时、收件箱、日报条目里提到它的那几行都去掉（`hub/src/ledger/unbound.ts`）。普通任务照旧 |
+| 没有绑定角色、也不是本人的会话（降级身份、普通绑定） | 所有任务都读得到 | 它不是经手人，只给经手人看的一律看不到，判断是 `canSeeTask` 旁边的 `canUnboundSeeTask`。列表在分页之前排除；详情各分段、取消按不存在；事件流的补发和实时、收件箱里提到它的都去掉；那天的日报里算上了它的，整份不给，也不提示少了一份（`hub/src/ledger/unbound.ts`）。普通任务照旧 |
 | 读到一半换手 | 只复核角色和凭据 | 说明、历史、合同、按任务读固定的技能，最后一次等待结束后再判一次任务，看不到按不存在返回 |
 | 列表查询 `taskListWhere`（`hub/src/ledger/store.ts`） | 同一规则另写了一份 SQL | 同改，守卫测试逐条对照 |
 | 经验 `roleExperienceRows`（`hub/src/ledger/store.ts`）和 `roleExperienceOf`（`hub/src/ledger/tasks.ts`） | 先取最近几条，再只判项目 | 在 SQL 截取之前过滤，否则看不到的几条会把看得到的挤掉 |
