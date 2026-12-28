@@ -3,7 +3,7 @@ import type { SubmissionView } from '@raindown/core'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { TaskReview } from '../src/ui/task-review-view.tsx'
-import { CHAT_FAKE } from './chat-fake.ts'
+import { CHAT_FAKE, saveEntry } from './chat-fake.ts'
 import { CHAT_PAGES, type ChatWorld, chatWorld, pickAt, QUESTION } from './chat-pages.tsx'
 import { problems } from './page-checks.ts'
 import { tabsOf } from './shell-html.ts'
@@ -1029,7 +1029,7 @@ test('同意了还没用的和用掉的分得开', async () => {
 
 describe('总入口', () => {
   const set = (can_send_to: string[] | null) =>
-    w.fake.entry.save(W.plain, {
+    saveEntry(w.fake.entry, W.plain, {
       role: R.entry,
       can_send_to,
       deliverable: 'general',

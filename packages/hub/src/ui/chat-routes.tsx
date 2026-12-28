@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto'
 import {
   fail,
   findHighConfidenceSecrets,
   type HandoffBasis,
   hideSecrets,
   isTerminalStatus,
+  type RaindownError,
   type RegisteredSecrets,
   type Result,
 } from '@raindown/core'
@@ -727,6 +727,8 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     ref: string,
     more: { draft?: EntryDraft; problem?: string } = {},
   ): Promise<EntryModel> => {
+    // 先读版本：读下面几样的时候变了，带回来的就是旧的，保存会被拒。
+    const version = await entry.version(ref)
     const [projects, setting, leftover, roles, names] = await Promise.all([
       deps.projects(),
       entry.setting(ref),
@@ -736,11 +738,6 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
     ])
     const left = (ids: readonly string[]) => ids.filter((id) => !roles.some((r) => r.id === id))
     const gone = left(setting?.can_send_to ?? [])
-    const { role, can_send_to, deliverable, paused } = setting ?? {}
-    const version = createHash('sha256')
-      .update(JSON.stringify([role, can_send_to, deliverable, paused, leftover, gone]))
-      .digest('hex')
-      .slice(0, 16)
     return hideDeep({
       ref,
       project: projects.of(ref),
@@ -772,19 +769,24 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
       '没有这个项目，可能已经移除了。',
     )
 
-  /** 保存和取消：页面上看到的不是最新的设置了就不照做，给最新的请他看过再改。 */
   const onEntry = (
     path: string,
     run: (c: Context, form: FormValues, ref: string) => Promise<Response>,
   ) =>
     post(path, 'projects', async (c, form) => {
       const ref = await projectOf(c)
-      if (ref === null) return noProject(c)
-      const now = await entryModel(ref)
-      if (formValue(form, 'version') === now.version) return run(c, form, ref)
-      const problem = '总入口的设置刚才变了，这次没有改。下面是最新的，请看过再改'
-      return gate.page(c, <EntryPage model={{ ...now, problem }} />, 409)
+      return ref === null ? noProject(c) : run(c, form, ref)
     })
+  /**
+   * 没保存成，而页面上看到的也不是最新的设置了：给最新的请他看过再改。仍是最新的为 null，照原来的错处理。
+   * 能不能写由服务在写入那一刻核。
+   */
+  const outdated = async (c: Context, form: FormValues, ref: string, error: RaindownError) => {
+    const now = await entryModel(ref)
+    if (error.code !== 'chat_changed' && formValue(form, 'version') === now.version) return null
+    const problem = '总入口的设置刚才变了，这次没有改。下面是最新的，请看过再改'
+    return gate.page(c, <EntryPage model={{ ...now, problem }} />, 409)
+  }
 
   onEntry('/projects/:id/entry', async (c, form, ref) => {
     const role = formValue(form, 'role') ?? ''
@@ -808,26 +810,33 @@ export function mountChatPages(app: Hono, deps: ChatPagesDeps, gate: UiGate) {
               )
             : formValue(form, 'deliverable') === ''
               ? fail('usage', 'invalid_arguments', '请先选用哪份交付约定，这次没有保存')
-              : await entry.save(ref, {
-                  role,
-                  can_send_to: scope === 'all' ? null : others,
-                  deliverable: deliverable === '' ? null : deliverable,
-                  paused,
-                })
+              : await entry.save(
+                  ref,
+                  {
+                    role,
+                    can_send_to: scope === 'all' ? null : others,
+                    deliverable: deliverable === '' ? null : deliverable,
+                    paused,
+                  },
+                  formValue(form, 'version') ?? '',
+                )
     if (r.ok) return c.redirect(`${projectHref(ref)}#entry`, 303)
+    const old = await outdated(c, form, ref, r.error)
+    if (old !== null) return old
     const draft = { role, scope, send_to, deliverable, paused, message: explain(r.error) }
     return gate.page(c, <EntryPage model={await entryModel(ref, { draft })} />, failStatus(r.error))
   })
-  onEntry('/projects/:id/entry/remove', async (c, _form, ref) => {
-    const r = await entry.save(ref, {
-      role: null,
-      can_send_to: null,
-      deliverable: null,
-      paused: false,
-    })
-    return r.ok
-      ? c.redirect(`${projectHref(ref)}#entry`, 303)
-      : message(c, failStatus(r.error), 'projects', '没有取消', r.error.code, explain(r.error))
+  onEntry('/projects/:id/entry/remove', async (c, form, ref) => {
+    const r = await entry.save(
+      ref,
+      { role: null, can_send_to: null, deliverable: null, paused: false },
+      formValue(form, 'version') ?? '',
+    )
+    if (r.ok) return c.redirect(`${projectHref(ref)}#entry`, 303)
+    return (
+      (await outdated(c, form, ref, r.error)) ??
+      message(c, failStatus(r.error), 'projects', '没有取消', r.error.code, explain(r.error))
+    )
   })
 
   return { entryModel }

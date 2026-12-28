@@ -13,6 +13,7 @@ import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import type { ReactNode } from 'react'
 import type { ChatCard, ChatService, ChatView } from '../src/chat/types.ts'
+import { holderOf } from '../src/ledger/holder.ts'
 import { SESSION_COOKIE, UI_SECURITY_HEADERS } from '../src/ui/app.tsx'
 import { ICON_SVG, uiAssets } from '../src/ui/assets.ts'
 import { type ChatPagesDeps, mountChatPages } from '../src/ui/chat-routes.tsx'
@@ -23,10 +24,9 @@ import { ProjectNames } from '../src/ui/project-names.ts'
 import { page } from '../src/ui/render.ts'
 import { withShell } from '../src/ui/shell.tsx'
 import { ProjectPage } from '../src/ui/source-views.tsx'
-import { holderOf } from '../src/ui/task-parts.tsx'
 import { TaskPage, type TaskPageModel } from '../src/ui/task-views.tsx'
 import { browserForms, type FillOptions, type FormFields } from './browser-form.ts'
-import { CHAT_FAKE, createChatFake } from './chat-fake.ts'
+import { CHAT_FAKE, createChatFake, saveEntry } from './chat-fake.ts'
 
 /**
  * 对话几页的测试环境（add-conversation 第 6 块）：页面是真的，服务是 `createChatFake()`。还没接进网页应用，
@@ -697,7 +697,7 @@ export const CHAT_PAGES: ChatPageStop[] = [
     name: 'entry-gone',
     section: '项目',
     open: async (w) => {
-      await w.fake.entry.save(W.plain, {
+      await saveEntry(w.fake.entry, W.plain, {
         role: 'demo-bot',
         can_send_to: ['aa', 'cc'],
         deliverable: 'general',

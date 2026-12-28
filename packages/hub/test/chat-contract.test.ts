@@ -1,4 +1,4 @@
-import { afterEach, test as bunTest, describe, expect } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import {
   APPROVAL_TARGET_MAX,
   CHAT_BEFORE_ITEMS_MAX,
@@ -30,7 +30,7 @@ import {
 import type { ChatService, ChatTurnView, EntryService } from '../src/chat/types.ts'
 import type { ApprovalService, NoteService } from '../src/delivery/approval.ts'
 import type { RoleCaller } from '../src/delivery/hooks.ts'
-import { CHAT_FAKE, createChatFake } from './chat-fake.ts'
+import { CHAT_FAKE, createChatFake, saveEntry } from './chat-fake.ts'
 import { createChatReal } from './chat-real.ts'
 
 /**
@@ -78,20 +78,7 @@ interface Subject {
 }
 const subjects: Record<string, () => Promise<Subject & { close?: () => unknown }>> = {
   假的: () => createChatFake({ seed: false }).ready,
-  真的: () => createChatReal(),
-}
-/** 真的这一边还没接上的：哪一块接上，哪一块删掉自己的几行。名字对不上会失败。 */
-const PENDING = {
-  '第 4 块：总入口派活': [
-    '没设总入口：不替他选；设了默认发给它；不够格的不收',
-    '项目文件里的 entry 早就写着别的：按没设处理，保存之前说得出会换掉什么',
-    '一次回完：漏了一句、派给名单外的，整批不做；都对了一起生效',
-    '问回来的先挂着，和下一句一起给它',
-    '补进和停掉：只能是它在这个对话派的，给出那一包之后变过就不做',
-    '同一批里按先后试：先停再补不行，几次补话加起来超了也不行，都没成就什么都没变',
-    '在别处交代的：只有总入口能建，名单外、接不了的不行；暂停后都不行',
-    '口头交代的每天有上限；到数了，原样重发仍拿得回原来那张',
-  ],
+  真的: () => createChatReal({ entry: true }),
 }
 
 const { entry: ENTRY_WS, plain: WS } = CHAT_FAKE.workspaces
@@ -124,10 +111,6 @@ for (const [name, make] of Object.entries(subjects)) {
     afterEach(async () => {
       for (const close of closes.splice(0)) await close()
     })
-    const pending = new Set(name === '真的' ? Object.values(PENDING).flat() : [])
-    const test = (title: string, run: () => Promise<void>) =>
-      pending.delete(title) ? bunTest.todo(title, run) : bunTest(title, run)
-
     const start = async () => {
       const s = await make()
       if (s.close) closes.push(s.close)
@@ -162,7 +145,7 @@ for (const [name, make] of Object.entries(subjects)) {
       /** 设好总入口，说几句，它领走。 */
       const withEntry = async (...texts: string[]) => {
         must(
-          await s.entry.save(ENTRY_WS, {
+          await saveEntry(s.entry, ENTRY_WS, {
             role: 'demo-bot',
             can_send_to: ['aa', 'bb'],
             deliverable: null,
@@ -638,7 +621,7 @@ for (const [name, make] of Object.entries(subjects)) {
     test('前文、资料、使用者的话都写满：先少给前文，普通的和总入口的都不超过上限', async () => {
       const s = await start()
       must(
-        await s.entry.save(ENTRY_WS, {
+        await saveEntry(s.entry, ENTRY_WS, {
           role: 'demo-bot',
           can_send_to: null,
           deliverable: null,
@@ -1022,7 +1005,7 @@ for (const [name, make] of Object.entries(subjects)) {
       const compose = async () => must(await s.chat.compose({ workspace: ENTRY_WS }))
       expect(await compose()).toMatchObject({ default_to: null, entry: null })
       const save = (role: string | null, paused = false) =>
-        s.entry.save(ENTRY_WS, { role, can_send_to: null, deliverable: null, paused })
+        saveEntry(s.entry, ENTRY_WS, { role, can_send_to: null, deliverable: null, paused })
       expect(codeOf(await save('aa'))).toBe('invalid_arguments')
       expect(await compose()).toMatchObject({ entry: null })
       must(await save('demo-bot'))
@@ -1043,7 +1026,7 @@ for (const [name, make] of Object.entries(subjects)) {
       const s = await start()
       const { chat_id, pack } = await s.withEntry('核对退款')
       const pause = { role: 'demo-bot', can_send_to: null, deliverable: null, paused: true }
-      must(await s.entry.save(ENTRY_WS, pause))
+      must(await saveEntry(s.entry, ENTRY_WS, pause))
       const compose = async () => must(await s.chat.compose({ workspace: ENTRY_WS, chat_id }))
       expect((await compose()).default_to).toBeNull()
       const send = [{ op: 'dispatch', msgs: [1], to: 'aa', title: '核对' }]
@@ -1066,9 +1049,22 @@ for (const [name, make] of Object.entries(subjects)) {
       expect(await s.entry.setting(leftover)).toBeNull()
       expect(await s.entry.leftover(leftover)).toBe('index.ts')
       const setting = { role: 'demo-bot', can_send_to: null, deliverable: null, paused: false }
-      must(await s.entry.save(leftover, setting))
+      must(await saveEntry(s.entry, leftover, setting))
       expect(await s.entry.leftover(leftover)).toBeNull()
       expect(await s.entry.leftover(ENTRY_WS)).toBeNull()
+    })
+
+    test('总入口的包：派出去的转给了别人，写现在这个人；停的也是看着这个人停', async () => {
+      const s = await start()
+      const { chat_id, pack } = await s.withEntry('核对退款')
+      must(await s.route(pack, [{ op: 'dispatch', msgs: [1], to: 'aa', title: '核对' }]))
+      const task = s.view(chat_id).cards[0]?.task.id as string
+      must(await s.bot.startTask(task))
+      must(await s.owner.handOff(task, 'cc'))
+      await s.say('demo-bot', '停掉吧', chat_id, ENTRY_WS)
+      const next = await s.next('demo-bot')
+      expect((next as EntryPack).tasks?.[0]?.slice(0, 2)).toEqual([task, 'cc'])
+      must(await s.route(next, [{ op: 'stop', msgs: [2], task }]))
     })
 
     test('总入口的包：另有名单；它还没回又补了一句，并进同一轮，重领一次拿到全部', async () => {
@@ -1198,7 +1194,8 @@ for (const [name, make] of Object.entries(subjects)) {
       let key = 0
       const relay = (role: string, assignee: string) =>
         s.bot.relay(role, ENTRY_WS, { assignee, goal: '补日报', key: `r-${++key}` })
-      expect(codeOf(await relay('aa', 'bb'))).toBe('not_entry')
+      // 没开建任务的，和现在一样；开了而不是总入口的见 `chat-entry.test.ts`。
+      expect(codeOf(await relay('aa', 'bb'))).toBe('forbidden')
       expect((await relay('demo-bot', 'cc')).ok).toBe(false)
       expect(codeOf(await relay('demo-bot', 'bb'))).toBe('external_reader_limit')
       const long = { assignee: 'aa', goal: '长'.repeat(DELIVERY_GOAL_MAX + 1), key: 'long' }
@@ -1208,7 +1205,7 @@ for (const [name, make] of Object.entries(subjects)) {
         basis: { kind: 'relayed', entry: 'demo-bot' },
       })
       const paused = { role: 'demo-bot', can_send_to: null, deliverable: null, paused: true }
-      must(await s.entry.save(ENTRY_WS, paused))
+      must(await saveEntry(s.entry, ENTRY_WS, paused))
       expect(codeOf(await relay('demo-bot', 'aa'))).toBe('not_entry')
     })
 
@@ -1218,7 +1215,7 @@ for (const [name, make] of Object.entries(subjects)) {
       const relay = (key: string, assignee = 'aa') =>
         s.bot.relay('demo-bot', ENTRY_WS, { assignee, goal: '补日报', key })
       const setting = { role: 'demo-bot', can_send_to: null, deliverable: null, paused: false }
-      must(await s.entry.save(ENTRY_WS, setting))
+      must(await saveEntry(s.entry, ENTRY_WS, setting))
       const made: TaskView[] = []
       for (let i = 1; i <= ENTRY_DAILY_RELAYED_MAX; i++) made.push(must(await relay(`r-${i}`)))
       const last = `r-${ENTRY_DAILY_RELAYED_MAX}`
@@ -1548,10 +1545,6 @@ for (const [name, make] of Object.entries(subjects)) {
       must(await s.bot.startTask(s.task))
       const seen_note = s.card()?.notes.at(-1)?.note_id as string
       must(await s.bot.submit(s.task, { summary: '好了', seen_note }))
-    })
-
-    bunTest('没接上的名单和用例对得上', () => {
-      expect([...pending]).toEqual([])
     })
   })
 }

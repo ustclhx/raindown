@@ -1,7 +1,5 @@
 import {
   ASSIGNEE_FIX,
-  BRIEF_READ_FIRST_BYTES,
-  briefExtraLeft,
   CHAT_MSGS_MAX,
   CHECKERS,
   type CheckerRegistry,
@@ -11,7 +9,6 @@ import {
   fail,
   type KnowledgeSnapshots,
   knowledgeSnapshots,
-  leastBriefApproval,
   loadDeliverable,
   localDate,
   matchPolicyRules,
@@ -28,6 +25,7 @@ import {
   type TaskBasis,
   taskKnowledgeOf,
 } from '@raindown/core'
+import { goalRoom } from '../delivery/goal-room.ts'
 import { hubProbeSnapshot, hubProbeSourceOf } from '../delivery/hub-probe.ts'
 import { permitRoleOf } from '../delivery/service.ts'
 import type { EventInput, LedgerStore } from '../ledger/store.ts'
@@ -67,7 +65,7 @@ export interface NewTaskDeps {
   knowledge?: KnowledgeSnapshots | undefined
   registry?: CheckerRegistry | undefined
   /** 约定从总入口的设置来；没有总入口时用默认的。 */
-  entry?: Pick<EntryService, 'usable'> | undefined
+  entry?: Pick<EntryService, 'usable' | 'saving'> | undefined
 }
 
 const tooLong = (message: string, left: RoomLeft) => fail('failure', 'task_too_long', message, left)
@@ -103,7 +101,8 @@ export function createTaskMaker(d: NewTaskDeps) {
     if (!probe.ok) return probe
     return ok((i) => {
       // 备料以后换了约定（总入口暂停、换人、改了设置），或同名的改了内容：重新来一次，使用者先看到变化再建。
-      if (deliverableNow(workspace) !== deliverable) return changed()
+      if (d.entry?.saving(workspace) === true || deliverableNow(workspace) !== deliverable)
+        return changed()
       const who = i.assignee
       const readonly = i.readonly === true
       const code = checkAssignee(permitRoleOf(who), {
@@ -138,19 +137,8 @@ export function createTaskMaker(d: NewTaskDeps) {
         if (n >= 5) return fail('failure', 'internal_error', '无法生成不重复的任务 id')
         task_id = generateTaskId(d.now())
       }
-      // 放不放得进它的任务说明：留着一件写到最长的点头。
-      const left = (text: string) =>
-        briefExtraLeft(
-          {
-            id: task_id,
-            workspace,
-            contract: { goal: text },
-            readonly,
-          },
-          readonly ? {} : { approval: leastBriefApproval([]) },
-        ) - BRIEF_READ_FIRST_BYTES
-      if (left(goal.data) < 0)
-        return tooLong('太长了，任务说明里放不下', { bytes_left: Math.max(0, left('')) })
+      const room = goalRoom({ id: task_id, workspace, contract: { goal: goal.data }, readonly })
+      if (!room.ok) return room
 
       const policy = policiesAtCreate(d.home)
       const wake_plan = planWake(

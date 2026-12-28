@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { linkSync, lstatSync, statSync, unlinkSync } from 'node:fs'
+import { linkSync, lstatSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { stringify } from 'yaml'
@@ -7,10 +7,18 @@ import { inspectConfigSubdir, readRegularFile } from './deliverables/load.ts'
 import { git, gitCommit, raindownAuthor } from './git.ts'
 import { raindownPaths } from './home.ts'
 import { redactSecrets } from './ledger/redact.ts'
+import { replaceFile } from './replace-file.ts'
 import { fail, ok, type Result } from './result.ts'
 import { WORKSPACE_ID_RE } from './schema/common.ts'
-import { WORKSPACE_KIND_PROBLEM } from './schema/workspace.ts'
+import { WORKSPACE_KIND_PROBLEM, type WorkspaceEntry } from './schema/workspace.ts'
 import { UNRECORDED_CHECK, unrecorded, unstage } from './unrecorded.ts'
+import {
+  editWorkspaceEntry,
+  readWorkspaceEntrySync,
+  WORKSPACE_FILE_MAX_BYTES,
+  type WorkspaceEntryRead,
+  workspaceTextProblem,
+} from './workspace-entry.ts'
 import { brokenWorkspaceFile, loadWorkspaces, unusableWorkspaceText } from './workspaces.ts'
 import { withWriteLock } from './write/lock.ts'
 
@@ -21,7 +29,6 @@ import { withWriteLock } from './write/lock.ts'
  */
 
 const SUBDIR = 'workspaces'
-const FILE_MAX_BYTES = 64 * 1024
 export const WORKSPACE_ID_MAX = 40
 export const WORKSPACE_NAME_MAX = 40
 export const WORKSPACE_DESCRIPTION_MAX = 200
@@ -218,7 +225,7 @@ async function undo(home: string, id: string, abs: string, text: string): Promis
   const clean = await unstage(config(home), [repoPath(id)])
   let removed = false
   try {
-    const current = readRegularFile(abs, FILE_MAX_BYTES)
+    const current = readRegularFile(abs, WORKSPACE_FILE_MAX_BYTES)
     if (current.kind === 'text' && current.text === text) {
       unlinkSync(abs)
       removed = true
@@ -255,6 +262,9 @@ export async function createWorkspace(
     const available = await checkNewFile(home, id)
     if (!available.ok) return available
     const text = render(ws)
+    const unreadable = workspaceTextProblem(`${id}.yaml`, text)
+    if (unreadable !== null)
+      return fail('failure', 'workspace_write_failed', `${unreadable}，没有建（${filePath(id)}）`)
     const abs = join(dir.path, `${id}.yaml`)
     const tmp = join(dir.path, `.${id}.yaml.raindown-${randomUUID()}.tmp`)
     try {
@@ -275,5 +285,112 @@ export async function createWorkspace(
       message: `workspace: 新建项目 ${id}`,
     })
     return committed.ok ? ok(created) : undo(home, id, abs, text)
+  })
+}
+
+const BOM = '\uFEFF'
+const HAND_EDIT = '请先在这个文件里把 entry 改成一行一项的普通写法，再来保存'
+
+const putBack = (abs: string, text: string, still: () => boolean): boolean => {
+  try {
+    return replaceFile(abs, text, still)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 改项目的总入口（add-conversation D6），`next` 为 null 是取消。只动文件里 `entry` 那一段，提交到 `config/`。
+ * `seen` 是页面看到的版本，在写入锁里现读核对，对不上返回 `chat_changed`；`check` 紧挨着写入再核一次。
+ */
+export async function saveWorkspaceEntry(
+  home: string,
+  ref: string,
+  next: WorkspaceEntry | null,
+  seen: string,
+  check: () => Result<unknown>,
+): Promise<Result<WorkspaceEntryRead>> {
+  const id = ref.replace(/^ws\//, '')
+  const unusable = () => fail('failure', 'unknown_workspace', unusableWorkspaceText(home, [ref]))
+  return withWriteLock(home, async () => {
+    const first = readWorkspaceEntrySync(home, ref)
+    if (first === null) return unusable()
+    const path = `${SUBDIR}/${first.name}`
+    const abs = join(config(home), path)
+    const root = await git(config(home), ['rev-parse', '--show-prefix'])
+    if (root.code !== 0 || root.stdout.trim() !== '') return checkFailed(id)
+    const staged = await git(config(home), ['diff', '--cached', '--quiet', '--', path])
+    if (staged.code === 1) {
+      return fail(
+        'failure',
+        'workspace_file_staged',
+        `这个项目文件有已暂存的改动，请先提交或取消暂存后再试（config/${path}）`,
+      )
+    }
+    if (staged.code !== 0) return checkFailed(id)
+
+    const now = readWorkspaceEntrySync(home, ref)
+    if (now === null) return unusable()
+    if (now.version !== seen) {
+      return fail(
+        'failure',
+        'chat_changed',
+        '总入口的设置刚才变了，这次没有改。下面是最新的，请看过再改',
+      )
+    }
+    const checked = check()
+    if (!checked.ok) return checked
+    const edited = editWorkspaceEntry(now.text, next)
+    if (edited === null) {
+      return fail(
+        'failure',
+        'workspace_write_failed',
+        `没能只改总入口这一项，没有保存。${HAND_EDIT}（config/${path}）`,
+      )
+    }
+    if (edited === now.text) return ok(now)
+    const failed = () =>
+      fail(
+        'failure',
+        'workspace_write_failed',
+        `没能写入项目文件，没有保存，请再试一次（config/${path}）`,
+      )
+    // 读的时候去掉了文件开头的标记，写回要带上。
+    const raw = readFileSync(abs, 'utf8')
+    const mark = raw.startsWith(BOM) ? BOM : ''
+    if (raw !== mark + now.text) return failed()
+    const unreadable = workspaceTextProblem(now.name, mark + edited)
+    if (unreadable !== null)
+      return fail('failure', 'workspace_write_failed', `${unreadable}，没有保存（config/${path}）`)
+    const unchanged = (text: string) => () => readFileSync(abs, 'utf8') === text
+    try {
+      if (!replaceFile(abs, mark + edited, unchanged(raw))) return failed()
+    } catch {
+      return failed()
+    }
+    // 改回了历史里的样子：没有可提交的。
+    const dirty = await git(config(home), ['status', '--porcelain', '--', path])
+    const committed =
+      dirty.code === 0 && dirty.stdout.trim() === ''
+        ? ok(null)
+        : await gitCommit(config(home), {
+            paths: [path],
+            author: raindownAuthor('user'),
+            message: `workspace: ${next === null ? '取消' : '修改'}项目 ${id} 的总入口`,
+          })
+    if (committed.ok) {
+      const after = readWorkspaceEntrySync(home, ref)
+      return after?.text === edited
+        ? ok(after)
+        : fail('failure', 'chat_changed', '保存之后项目文件又被改了，请看过最新的再改')
+    }
+    const clean = await unstage(config(home), [path])
+    const back = putBack(abs, raw, unchanged(mark + edited))
+    return back && clean
+      ? unrecorded('undone', '总入口的设置没能记进 config 的历史，已撤回，和原来一样')
+      : unrecorded(
+          'partial',
+          `总入口的设置没能记进 config 的历史，也没能完整撤回；请先看一眼 config/${path} 对不对`,
+        )
   })
 }

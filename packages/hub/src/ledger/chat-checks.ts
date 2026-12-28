@@ -16,6 +16,8 @@ import {
   roleActor,
   type SqlValue,
   type TaskBasis,
+  type TaskView,
+  taskAssignee,
   USER_ACTOR,
 } from '@raindown/core'
 import { arrivalOf, arrivalProblem } from './arrival.ts'
@@ -70,8 +72,18 @@ const REQUEUE_AFTER: Readonly<Record<ChatRequeue['why'], readonly ChatEnd[]>> = 
   again: ['failed', 'expired'],
 }
 /** 总入口取走以后，出过这些事的任务就算变过了：换人、交了、退回、结束了又重来。 */
-const TASK_CHANGED = `('task.created', 'task.handed_off', 'task.submitted', 'task.returned',
-  'task.requeued', 'task.failed')`
+export const TASK_CHANGED: readonly string[] = [
+  'task.created',
+  'task.handed_off',
+  'task.submitted',
+  'task.returned',
+  'task.requeued',
+  'task.failed',
+]
+/** 或者被派给的那个以外的人领走了：使用者自己接手、没指给谁的有人来领。 */
+export const claimedByOther = (task: TaskView, e: LedgerEvent): boolean =>
+  e.type === 'task.claimed' && e.actor !== `role:${taskAssignee(task)}`
+const TASK_CHANGED_SQL = `(${TASK_CHANGED.map((t) => `'${t}'`).join(', ')})`
 
 export function createChatChecks(q: {
   get: <T>(sql: string, ...params: SqlValue[]) => T | undefined
@@ -354,7 +366,9 @@ export function createChatChecks(q: {
     )
       return invalid('只能动自己在这个对话里派出去的任务')
     const changed = q.get(
-      `SELECT 1 FROM events WHERE task_id = ? AND seq > ? AND seq < ? AND type IN ${TASK_CHANGED} LIMIT 1`,
+      `SELECT 1 FROM events e JOIN tasks t ON t.id = e.task_id
+        WHERE e.task_id = ? AND e.seq > ? AND e.seq < ? AND (e.type IN ${TASK_CHANGED_SQL}
+          OR (e.type = 'task.claimed' AND e.actor IS NOT 'role:' || t.assignee)) LIMIT 1`,
       d.task_id as string,
       t.claimed_seq as number,
       bound,

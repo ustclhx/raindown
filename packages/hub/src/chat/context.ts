@@ -88,5 +88,8 @@ export const wakePlanFor = (to: Principal | null) =>
     ? {}
     : { wake_plan: { role: to.id, pickup_minutes: to.wake.pickup_minutes } }
 
+/** 总入口的设置正在保存，牵涉这个角色：先不当它是、也不当它不是。 */
+export const savingNow = (d: ChatServiceDeps, t: { workspace: string; role: string }): boolean =>
+  d.entry?.saving(t.workspace, t.role) === true
 export const isEntryNow = (d: ChatServiceDeps, workspace: string, role: string): boolean =>
   d.entry?.usable(workspace)?.role === role
