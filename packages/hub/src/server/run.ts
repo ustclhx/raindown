@@ -152,7 +152,11 @@ export interface RunHubOptions
       Parameters<typeof createWakeService>[0],
       'home' | 'env' | 'httpTimeoutMs' | 'commandTimeoutMs' | 'killGraceMs' | 'principals'
     >
-  > & { pickupOverdue?: Parameters<typeof startClaimExpiry>[0]['pickupOverdue'] }
+  > & {
+    pickupOverdue?: Parameters<typeof startClaimExpiry>[0]['pickupOverdue']
+    /** 拿到中枢里的通知服务（测试等它手上的事做完）。 */
+    onReady?: (s: WakeService) => void
+  }
   /**
    * 探测与中枢取证的注入点（测试用，add-observations-and-triage 第 3 节）：替换发请求的那一步、缩短超时、
    * 控制延后的第 1 次取证。生产不传。
@@ -418,6 +422,7 @@ export async function runHub(input: RunHubOptions): Promise<Result<RunningHub>> 
         ...(readPrincipal ? { principals: readPrincipal } : {}),
       })
       wake.start()
+      options.wake?.onReady?.(wake)
       probes = createProbeService({
         home: options.home,
         observations: () => observations ?? null,

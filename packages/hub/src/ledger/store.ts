@@ -96,6 +96,7 @@ import {
   submitProblem,
   waitingApproval,
 } from './approvals.ts'
+import { arrivalOf, arrivalProblem } from './arrival.ts'
 import { createAutoApplyReader } from './auto-apply.ts'
 import { createBasisChecks } from './basis-checks.ts'
 import {
@@ -1620,6 +1621,26 @@ function createStore(
     )
 
   /**
+   * 领取到了截止就该先记到期（add-role-claims D11），不能再接手或上报；按请求到达的时刻判（add-conversation D2）。
+   * 暂停着的是在等它来取，不计时。上报没另记到达时刻的不判：以前的账本不核这一条，重放要照样收。
+   */
+  function overdueProblem(
+    draft: EventDraftOf<'task.reclaimed' | 'task.submitted' | 'task.blocked' | 'task.failed'>,
+    claim: ClaimRow,
+    status: TaskStatus | null,
+    ts: string,
+  ): Result<never> | null {
+    const wrong = arrivalProblem(draft.payload, ts)
+    if (wrong !== null) return invalidEvent(wrong)
+    if (draft.type !== 'task.reclaimed' && draft.payload.arrived_at === undefined) return null
+    return claim.paused_at === null &&
+      claim.due_at !== null &&
+      arrivalOf(draft.payload, ts) >= Date.parse(claim.due_at)
+      ? wrongState(status, draft.type, '领取已到截止时间，要先记到期')
+      : null
+  }
+
+  /**
    * 任务事件的校验（D4、D9；add-role-claims D9–D13、D17）。状态机已经核过；这里核对身份、
    * 凭据、领取与结果单的关联，以及各事件的额外限制。只用事件里的事实与投影，
    * 不读角色文件、不读时钟（到期按事件自己的时间戳核对），写入与重放走同一套。
@@ -1707,14 +1728,8 @@ function createStore(
         if (resumedFromQuestion(taskId, bound)) {
           return invalidEvent('还在等使用者回答的任务不能接手')
         }
-        // 到了截止就该先记到期（D11）；暂停着的是在等它来取，不计时。
-        if (
-          claim.paused_at === null &&
-          claim.due_at !== null &&
-          Date.parse(ts) >= Date.parse(claim.due_at)
-        ) {
-          return wrongState(status, draft.type, '领取已到截止时间，要先记到期，不能接手')
-        }
+        const late = overdueProblem(draft, claim, status, ts)
+        if (late !== null) return late
         const cred = credentialProblem(actorId, p.credential)
         if (cred !== null) return invalidEvent(cred)
         const claimCred = claimCredentialOf(claim)
@@ -1741,6 +1756,8 @@ function createStore(
           return invalidEvent('结果单必须属于本任务当前的有效领取')
         }
         if (actorId !== claim.claimant) return notHolder(draft.type, actorId)
+        const late = overdueProblem(draft, claim, status, ts)
+        if (late !== null) return late
         const cred = credentialProblem(actorId, p.credential)
         if (cred !== null) return invalidEvent(cred)
         // 代交对象与凭据类别、代交标记同真同假（D12）。
@@ -1854,6 +1871,8 @@ function createStore(
           return wrongState(status, draft.type, '交付任务只能在进行中提问或报卡住')
         }
         if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
+        const late = overdueProblem(draft, claim, status, ts)
+        if (late !== null) return late
         const p = draft.payload
         const events = taskEventsOf(taskId, bound)
         const stale = refused(blockProblem(events))
@@ -1936,7 +1955,11 @@ function createStore(
           return wrongState(status, draft.type, '交付任务只能在进行中或等点头时报失败')
         }
         if (!claim || actorId !== claim.claimant) return notHolder(draft.type, actorId)
-        return reportKeyProblem(taskId, claim.claim_id, draft.payload.report?.key) ?? ok(null)
+        return (
+          overdueProblem(draft, claim, status, ts) ??
+          reportKeyProblem(taskId, claim.claim_id, draft.payload.report?.key) ??
+          ok(null)
+        )
       }
       case 'task.cancelled': {
         // 上游要重做而这一张没做完时由中枢停掉（add-task-sharing-rules D6）；别的任务只有本人能取消。

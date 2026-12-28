@@ -12,15 +12,15 @@ import { createInterface } from 'node:readline'
 import { resolveRaindownHome } from '../packages/core/src/index.ts'
 import type { ConnectBackend } from '../packages/hub/src/connect/index.ts'
 import { runHub } from '../packages/hub/src/index.ts'
-import { FakeClock } from '../packages/hub/test/server-fixtures.ts'
+import { WakeClock } from './e2e-wake-clock.ts'
 
 const start = process.env.RAINDOWN_E2E_CLOCK_START
-const clock = start === undefined ? undefined : new FakeClock(Number(start))
+const clock = start === undefined ? undefined : new WakeClock(Number(start))
 let backend: ConnectBackend | undefined
 const started = await runHub({
   home: resolveRaindownHome(process.env),
   logger: { info: console.error, warn: console.error },
-  ...(clock ? { clock } : {}),
+  ...(clock ? { clock, wake: clock.hook } : {}),
   connect: {
     resolve: async () => [{ address: '198.18.0.7', family: 4 }],
     onReady: (b) => {

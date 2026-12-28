@@ -18,6 +18,7 @@ import {
   type TaskBasis,
   USER_ACTOR,
 } from '@raindown/core'
+import { arrivalOf, arrivalProblem } from './arrival.ts'
 import { CHAT_EVENTS, type ChatTurnRow, createChatQueries, newMessages } from './chat.ts'
 
 type Failure = Result<never> | null
@@ -53,14 +54,11 @@ const without = (msgs: readonly number[], gone: readonly number[]) =>
   msgs.filter((n) => !gone.includes(n))
 const msgsOf = (done: readonly ChatDone[] | undefined) => (done ?? []).flatMap((d) => d.msgs)
 
-/**
- * 到没到期按请求到达的时刻判（D2）；没写的是写下那一刻。事件自己的时间照别处一样是写下的时刻，
- * 回完后的 30 秒从它算（D14）。
- */
-const arrivalOf = (p: { arrived_at?: string | undefined }, ts: string) =>
-  Date.parse(p.arrived_at ?? ts)
-const arrivalProblem = (p: { arrived_at?: string | undefined }, ts: string): Failure =>
-  arrivalOf(p, ts) > Date.parse(ts) ? invalid('到达的时刻不能在写下之后') : null
+/** 到没到期看到达的时刻；回完后的 30 秒从事件自己的时间算（D14）。 */
+const arrivalFailure = (p: Parameters<typeof arrivalProblem>[0], ts: string): Failure => {
+  const problem = arrivalProblem(p, ts)
+  return problem === null ? null : invalid(problem)
+}
 
 /** 从对话来的才有依据的几句；别的来源为 null。 */
 const chatBasis = (basis: TaskBasis | undefined) => (basis?.kind === 'chat' ? basis : null)
@@ -183,7 +181,7 @@ export function createChatChecks(q: {
   function claimed(d: Draft<'chat.claimed'>, ts: string, bound: number): Failure {
     const p = d.payload
     if (d.actor !== roleActor(p.role)) return wrongWriter(d.type, '领取的那个角色', d.actor)
-    const early = arrivalProblem(p, ts)
+    const early = arrivalFailure(p, ts)
     if (early !== null) return early
     const arrived = arrivalOf(p, ts)
     const cred = q.credentialProblem(d.actor, p.credential)
@@ -268,7 +266,7 @@ export function createChatChecks(q: {
     const p = d.payload
     const t = openTurn(p)
     if (t === null) return invalid('这一轮不在了，或已经结束')
-    const early = arrivalProblem(p, ts)
+    const early = arrivalFailure(p, ts)
     if (early !== null) return early
     const due = t.due_at !== null && arrivalOf(p, ts) >= Date.parse(t.due_at)
     if (p.how === 'expired') {
@@ -341,7 +339,7 @@ export function createChatChecks(q: {
         ? null
         : invalid('总入口补的话，要写明依据哪几句')
     if (role === null) return invalid('依据哪几句只有总入口写')
-    const early = arrivalProblem(basis, ts)
+    const early = arrivalFailure(basis, ts)
     if (early !== null) return early
     const t = turns({ chat_id: basis.chat_id, role, state: 'claimed' })[0]
     if (!t?.entry || arrivalOf(basis, ts) >= Date.parse(t.due_at as string))

@@ -254,7 +254,7 @@ export function createDeliveryRoutes(
     if (!fresh.ok) return respond(c, fresh, roleClaimData)
     const caller = fresh.data
     if (caller.kind !== 'role') return respond(c, taskNotFound(id), roleClaimData)
-    const r = delivery.claimTask(id, body.data, { caller })
+    const r = delivery.claimTask(id, body.data, { caller, at: c.get('arrivedAt') })
     if (!r.ok) return respond(c, r, roleClaimData)
     return claimedReply(c, caller, r.data)
   })
