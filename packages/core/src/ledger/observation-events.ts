@@ -23,6 +23,7 @@ import {
   suggestionRejectedPayload,
   suggestionSupersededPayload,
 } from '../suggestions/schema.ts'
+import { TASK_BASIS_KINDS } from './basis.ts'
 import { taskId, timestamp } from './common.ts'
 import { submissionId } from './delivery.ts'
 import { autoApplyReady, dispatchedSignals, reportKnowledgeAuto } from './knowledge-events.ts'
@@ -439,6 +440,10 @@ export const reportDailyPayload = z
     }),
     /** 成效一段（add-decision-outcomes D8）：写入收口核对它与同批 `outcome.judged` 一一对应。 */
     outcomes: reportOutcomes.optional(),
+    basis_kinds: z.array(z.enum(TASK_BASIS_KINDS)).min(1).optional().meta({
+      description:
+        '统计时算进了哪几种来源的任务和提醒，决定这一份给谁看；都没有来源的、有工作流和对话之前写的没有',
+    }),
   })
   .refine((r) => r.attention === r.attention_reasons.length > 0, {
     message: 'attention 为真当且仅当列出了提醒理由',

@@ -8272,6 +8272,19 @@
                 "additionalProperties": false
               },
               "description": "这一批判出的成效，每份一行（达标也列）；没有判定时没有这一段"
+            },
+            "basis_kinds": {
+              "description": "统计时算进了哪几种来源的任务和提醒，决定这一份给谁看；都没有来源的、有工作流和对话之前写的没有",
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "chat",
+                  "relayed",
+                  "flow"
+                ]
+              }
             }
           },
           "required": [

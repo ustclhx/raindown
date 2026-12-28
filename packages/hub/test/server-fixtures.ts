@@ -39,7 +39,7 @@ export class MemoryLedger implements LedgerReader {
   roleTaskLookup() {
     return null
   }
-  reportTraces() {
+  dailyReport() {
     return null
   }
   subscribe(listener: (event: LedgerEvent) => void) {

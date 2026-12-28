@@ -98,7 +98,6 @@ const OTHER: Readonly<Record<string, readonly string[]>> = {
     'roleHasAutomationTask',
     'credentialPassedTrial',
   ],
-  '只答日报算上了哪几张、哪几条，用来判给不给，不给内容': ['reportTraces'],
   '收件箱和渠道，只给使用者': ['inboxItemProvenance', 'channelFailedCount', 'inboxCursor'],
   '自动生效、日报、成效的开关、日期和结论': [
     'autoApplyStatus',
@@ -364,8 +363,8 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     },
   ],
   'hub/src/ledger/unbound.ts': [
-    '没有绑定角色的会话读之前，用 canUnboundSeeTask 判',
-    { roleTaskLookup: 1 },
+    '没有绑定角色的会话读之前，用 canUnboundSeeTask 判；日报只看它记的来源，写日报时取提醒说的是哪种来源',
+    { dailyReport: 1, getTask: 1, roleTaskLookup: 1 },
   ],
   'hub/src/ledger/unopened.ts': ['账本自己的核对和投影，不对外', { SQL: 1 }],
   'hub/src/outcomes/preview.ts': [OWNER, { dailyReport: 1 }],

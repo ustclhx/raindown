@@ -134,6 +134,7 @@ export const taskBasis = z
   .meta({ description: '这张任务依据什么建的；只由中枢写，请求里不能带' })
 export type TaskBasis = z.infer<typeof taskBasis>
 export type TaskBasisKind = TaskBasis['kind']
+export const TASK_BASIS_KINDS = ['chat', 'relayed', 'flow'] as const satisfies TaskBasisKind[]
 
 /**
  * 此刻的来源：建单时写的，工作流重做过的换成最近一次 `flow_rework` 的轮次和上游。

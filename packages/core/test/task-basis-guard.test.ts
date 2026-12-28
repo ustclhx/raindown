@@ -61,6 +61,12 @@ const USES: Readonly<Record<string, readonly [times: number, why: string]>> = {
     [1, '没有来源的不查最近领取人'],
   "hub/src/ledger/store.ts: const NOT_HOLDER_ONLY = `t.basis_kind IS NULL OR t.basis_kind NOT IN (${HOLDER_KINDS.map((k) => `'${k}'`).join(', ')})`":
     [1, 'canSeeTask、canUnboundSeeTask 的 SQL 写法，种类由 basisRules 算出'],
+  'hub/src/ledger/store.ts: SELECT e.type,e.task_id,MAX(e.seq) AS seq,t.basis_kind AS kind FROM events e JOIN tasks t ON t.id=e.task_id':
+    [1, '日报记下算进了哪几种来源'],
+  'hub/src/ledger/unbound.ts: const kind = task?.basis?.kind': [
+    1,
+    '日报记下算进了哪几种来源，能不能看由 basisRules 定',
+  ],
   "hub/src/chat/service.ts: basis?.kind === 'chat' &&": [1, '转成任务同号再来，和上次比内容'],
   "hub/src/ledger/store.ts: e.payload.basis?.kind === 'chat' &&": [
     1,

@@ -1,7 +1,9 @@
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
+import type { DailyReport, LedgerEvent } from '@raindown/core'
 import { startOfLocalDay } from '../src/inbox/cadence.ts'
 import { unboundEvent } from '../src/ledger/unbound.ts'
 import { type FlowHubOptions, flowBench, HOUR, threeDrafts } from './flow-hub-fixtures.ts'
+import { must, sys } from './ledger-helpers.ts'
 
 /**
  * 日报给不给没有绑定角色的旧工具（add-flows D11）：那天的日报里有工作流的内容，条目、数字、失败提示都算，整份不给，
@@ -11,6 +13,11 @@ import { type FlowHubOptions, flowBench, HOUR, threeDrafts } from './flow-hub-fi
 const APP = 'ws/demo-app'
 const fresh = flowBench([APP])
 const DAY = 24 * HOUR
+const TZ = process.env.TZ
+afterEach(() => {
+  if (TZ === undefined) delete process.env.TZ
+  else process.env.TZ = TZ
+})
 type Item = { id: string; body: string }
 
 async function hub(o: FlowHubOptions = {}) {
@@ -42,7 +49,12 @@ async function hub(o: FlowHubOptions = {}) {
     await h.good(h.claimTask('aa', id))
     await h.good(h.report('aa', id, { status: 'failed', summary: '不成', reason: '额度用完' }))
   }
-  return { h, morning, plain }
+  /** 换个时区再看同一份。 */
+  const again = async (written: LedgerEvent) => {
+    const items: Item[] = (await h.unbound('/v1/inbox')).body.data?.items ?? []
+    return [items.filter((i) => i.id.startsWith('rpt.')), unboundEvent(h.store, written)]
+  }
+  return { h, morning, plain, again }
 }
 
 test('没有工作流的日子：和以前一个字节不差；第二天有了，那一份才不给', async () => {
@@ -96,4 +108,63 @@ test('那天没有动静，但还停着等使用者：日报里有它，不给�
   expect(after.mine).toBeDefined()
   expect(JSON.stringify(after.theirs)).toBe(JSON.stringify(after.mine as Item))
   expect(after.event).toEqual(after.written)
+})
+
+test('算进了什么写日报时就记下：写完换个时区再看，还是不给', async () => {
+  const { h, morning, plain, again } = await hub()
+  process.env.TZ = 'Asia/Taipei'
+  // 当地凌晨 1 点，在世界时还是前一天。
+  h.clock.time = startOfLocalDay(h.clock.time, 1) + HOUR
+  await h.decide(await h.start(APP, threeDrafts()), { op: 'stop' })
+  h.clock.time += 12 * HOUR
+  await plain('普通的一件')
+  const { mine, theirs, event, written } = await morning()
+  expect(mine).toBeDefined()
+  expect([theirs, event]).toEqual([undefined, null])
+  process.env.TZ = 'UTC'
+  expect(await again(written)).toEqual([[], null])
+})
+
+test('那天工作流只有领取，日报里一个数也没算上它：照常给', async () => {
+  const { h, morning, plain } = await hub()
+  const run = await h.start(APP, threeDrafts({ limits: { parallel: 2, hours: 168 } }))
+  await morning()
+  h.clock.time = startOfLocalDay(h.clock.time, 1) + HOUR
+  await h.claim(run, 'draft', 1)
+  await plain('普通的一件')
+  const { mine, theirs, event, written } = await morning()
+  expect(mine).toBeDefined()
+  expect(JSON.stringify(theirs)).toBe(JSON.stringify(mine as Item))
+  expect(event).toEqual(written)
+})
+
+test('对话的提醒算进了日报，也整份不给；转述来的任务照常给', async () => {
+  const { h, morning, plain } = await hub()
+  await plain('普通的一件')
+  must(
+    h.store.append(
+      {
+        type: 'inbox.item_created',
+        workspace: APP,
+        payload: {
+          item_id: 'chat.q-0123456789abcdef.1',
+          level: 'decide',
+          source: 'chat',
+          source_ref: 'q-0123456789abcdef',
+          title: '等你',
+        },
+      },
+      sys,
+    ),
+  )
+  const { mine, theirs, event, written } = await morning()
+  expect(mine).toBeDefined()
+  expect([theirs, event]).toEqual([undefined, null])
+  const payload = written.payload as DailyReport
+  expect(payload.basis_kinds).toEqual(['chat'])
+  const as = (basis_kinds?: DailyReport['basis_kinds']) =>
+    unboundEvent(h.store, { ...written, payload: { ...payload, basis_kinds } } as LedgerEvent)
+  // 以前写的没有这一项。
+  for (const kinds of [undefined, ['relayed']] as const)
+    expect(as(kinds && [...kinds])).not.toBeNull()
 })
