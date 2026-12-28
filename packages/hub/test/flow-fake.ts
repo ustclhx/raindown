@@ -21,7 +21,6 @@ import {
   flowTemplates,
   giveName,
   giveOptional,
-  hasActCapability,
   isOwnerStep,
   type NormalizedField,
   nextMoves,
@@ -98,8 +97,22 @@ export const FLOW_FAKE = {
     done: `r-${hex(11)}`,
     stopped: `r-${hex(12)}`,
   },
+  /** 约定测试不用、页面要看样子的。 */
+  states: {
+    /** 退回用完，使用者说就用这一版。 */
+    as_is: `r-${hex(13)}`,
+    /** 一份答了等它接着做，一份到时间没交。 */
+    overdue: `r-${hex(14)}`,
+    /** 轮到使用者看的时候过了时限。 */
+    turn_late: `r-${hex(15)}`,
+    /** 同时有两稿等使用者看。 */
+    two_turns: `r-${hex(16)}`,
+    /** 有一步用不着做。 */
+    not_needed: `r-${hex(17)}`,
+  },
 } as const
-export type FakeRun = keyof typeof FLOW_FAKE.runs
+const RUN_IDS = { ...FLOW_FAKE.runs, ...FLOW_FAKE.states }
+export type FakeRun = keyof typeof RUN_IDS
 
 // ---------- 人和定义 ----------
 
@@ -108,7 +121,7 @@ const WORKSPACES: string[] = [
   FLOW_FAKE.empty,
   FLOW_FAKE.workspace,
   FLOW_FAKE.full,
-  ...Object.keys(FLOW_FAKE.runs).map((name) => homeOf(name as FakeRun)),
+  ...Object.keys(RUN_IDS).map((name) => homeOf(name as FakeRun)),
 ]
 /** 每种状态的运行各在自己的项目里，免得一个项目同时跑太多。 */
 function homeOf(name: FakeRun): string {
@@ -145,6 +158,61 @@ function filledIn(
 }
 const FULL = { writer: ['aa', 'bb', 'cc'], lead: ['demo-bot'], reviewer: ['bb'] }
 const threeDrafts = () => filledIn('three-drafts', FULL)
+
+/** 两个方向各写一份，各自给使用者看，看完再合。 */
+const twoIdeas: FlowDefinition = {
+  id: 'two-ideas',
+  name: '两个方向各写一份',
+  use_when: '拿不准往哪个方向走',
+  places: { first: { who: ['aa'] }, second: { who: ['bb'] }, lead: { who: ['demo-bot'] } },
+  limits: { hours: 24, parallel: 4 },
+  steps: [
+    { id: 'merge', by: 'first', goal: '写第一个方向', gives: { plan: 'doc' } },
+    { id: 'merge-2', by: 'second', goal: '写第二个方向', gives: { plan: 'doc' } },
+    { id: 'read', by: 'owner', after: ['merge'], shows: 'merge.plan' },
+    { id: 'read-2', by: 'owner', after: ['merge-2'], shows: 'merge-2.plan' },
+    {
+      id: 'sum',
+      by: 'lead',
+      after: ['merge', 'merge-2', 'read', 'read-2'],
+      goal: '合成一稿',
+      gives: { result: 'doc' },
+    },
+  ],
+}
+/** 核出问题才补一遍。 */
+const fixIfNeeded: FlowDefinition = {
+  id: 'fix-if-needed',
+  name: '有问题才补',
+  use_when: '多半一次就好的小事',
+  places: { maker: { who: ['aa'] }, checker: { who: ['bb'] }, lead: { who: ['demo-bot'] } },
+  limits: { hours: 24, parallel: 4 },
+  steps: [
+    { id: 'make', by: 'maker', goal: '写一稿', gives: { result: 'doc' } },
+    {
+      id: 'check',
+      by: 'checker',
+      after: ['make'],
+      goal: '核一遍',
+      gives: { verdict: ['ok', 'fix'] },
+    },
+    {
+      id: 'patch',
+      by: 'maker',
+      after: ['check'],
+      when: { 'check.verdict': 'fix' },
+      goal: '把核出来的补上',
+      gives: { result: 'doc' },
+    },
+    {
+      id: 'sum',
+      by: 'lead',
+      after: ['make', 'check', 'patch'],
+      goal: '整理成最后一稿',
+      gives: { result: 'doc' },
+    },
+  ],
+}
 
 // ---------- 一次运行 ----------
 
@@ -203,11 +271,11 @@ const PLAN = (who: string, round: number) =>
   ].join('\n\n')
 
 /** 按 `gives` 填一份像样的结果。 */
-const filled = (step: FlowWorkStep, who: string, round: number, verdict: string) =>
+const filled = (step: FlowWorkStep, doc: string, verdict: string) =>
   Object.entries(step.gives).flatMap(([key, give]): NormalizedField[] => {
     const name = giveName(key)
     if (Array.isArray(give)) return [{ name, type: 'choice', choice: verdict }]
-    if (give === 'doc') return [{ name, type: 'doc', doc: PLAN(who, round) }]
+    if (give === 'doc') return [{ name, type: 'doc', doc }]
     if (giveOptional(key) && verdict === 'ok') return []
     return [
       {
@@ -620,7 +688,8 @@ export function createFlowFake(): FlowFake {
           .filter((s) => ['open', 'working', 'asking', 'answered', 'expired'].includes(s.state))
         return {
           pause,
-          message: `到了 ${run.def.limits.hours} 小时的时限，还有 ${left.length} 份没做完；在做的交了照收`,
+          // 都交了、只等使用者看的时候也会到时限。
+          message: `到了 ${run.def.limits.hours} 小时的时限，${left.length > 0 ? `还有 ${left.length} 份没做完；在做的交了照收` : '后面的先不开始'}`,
           offers: [{ op: 'more_time', blocked: problemOf(run, { op: 'more_time', hours: 1 }) }],
         }
       }
@@ -685,7 +754,7 @@ export function createFlowFake(): FlowFake {
       turns,
       rows,
       final: ended === 'done' ? docView(run, state, shown) : null,
-      offers: ended === null ? [{ op: 'stop', blocked: null }] : [],
+      offers: ended === null ? [{ op: 'stop', blocked: problemOf(run, { op: 'stop' }) }] : [],
     }
   }
 
@@ -701,7 +770,7 @@ export function createFlowFake(): FlowFake {
     write(run, { kind: 'claimed', task_id, role: who, claim_id: nextId('c') })
     return { task_id, role: who }
   }
-  function submit(run: Run, id: string, n: number, verdict = 'ok') {
+  function submit(run: Run, id: string, n: number, verdict = 'ok', doc?: string) {
     const by = claim(run, id, n)
     const { round, who } = held(run, id, n)
     const step = workOf(run, id)
@@ -718,7 +787,7 @@ export function createFlowFake(): FlowFake {
         : verdict === 'ok'
           ? '可以用，没有必须改的'
           : '有两处必须改',
-      fields: filled(step, who, round, verdict),
+      fields: filled(step, doc ?? PLAN(who, round), verdict),
     }
     run.sheets.push(sheet)
     const { submission_id, model, fields } = sheet
@@ -743,16 +812,31 @@ export function createFlowFake(): FlowFake {
   // ---------- 现成的运行 ----------
 
   const ASK = '给新功能写一份方案，预算不超过两周'
-  const seed = (name: FakeRun, started = START) =>
-    newRun(FLOW_FAKE.runs[name], homeOf(name), threeDrafts(), ASK, started)
+  const seed = (name: FakeRun, started = START, def = threeDrafts()) => {
+    // 存不了的定义真的开不了跑，不拿来备数据。
+    const problems = check(homeOf(name), def)
+    if (problems.length > 0)
+      throw new Error(`${name}：${problems.map((p) => p.message).join('；')}`)
+    return newRun(RUN_IDS[name], homeOf(name), def, ASK, started)
+  }
   const drafts = (run: Run, seats: number[] = [1, 2, 3]) => {
     for (const n of seats) submit(run, 'draft', n)
     return run
   }
   /** 三份、合稿都交了，轮到复核。 */
-  const toReview = (name: FakeRun) => {
-    const run = drafts(seed(name))
+  const toReview = (name: FakeRun, started = START) => {
+    const run = drafts(seed(name, started))
     submit(run, 'merge', 1)
+    return run
+  }
+  /** 退回用完，复核还是说要改。 */
+  const toExhausted = (name: FakeRun) => {
+    const run = toReview(name)
+    for (let i = 0; i < 2; i++) {
+      submit(run, 'review', 1, 'fix')
+      submit(run, 'merge', 1)
+    }
+    submit(run, 'review', 1, 'fix')
     return run
   }
 
@@ -827,12 +911,18 @@ export function createFlowFake(): FlowFake {
       people: async (workspace) => {
         const of = known(workspace)
         if (isFail(of)) return of
-        const blocked = (r: Role) =>
-          hasActCapability(r.can)
-            ? `${called(r.id)} 能派活，不能接只读的活`
-            : r.workspaces.includes(workspace)
-              ? null
-              : `${called(r.id)} 不能进这个项目`
+        const said = {
+          person_workspace: '不能进这个项目',
+          person_dispatches: '能派活，不能接只读的活',
+        }
+        // 只有他一个人的定义拿去核：和他自己有关的只会是这两条。
+        const blocked = (r: Role) => {
+          const alone = filledIn('make-and-check', { maker: [r.id], checker: [r.id] })
+          for (const { code } of check(workspace, alone))
+            if (code === 'person_workspace' || code === 'person_dispatches')
+              return `${called(r.id)} ${said[code]}`
+          return null
+        }
         return ok({
           people: roles.map((r) => ({
             id: r.id,
@@ -956,12 +1046,7 @@ export function createFlowFake(): FlowFake {
   }
   lost(drafts(seed('not_enough'), [1]))
 
-  const exhausted = toReview('back_exhausted')
-  for (let i = 0; i < 2; i++) {
-    submit(exhausted, 'review', 1, 'fix')
-    submit(exhausted, 'merge', 1)
-  }
-  submit(exhausted, 'review', 1, 'fix')
+  toExhausted('back_exhausted')
 
   // 这两次开得早，下面把钟拨到现在就过了时限。
   const late = drafts(seed('deadline', START - 20 * HOUR), [1, 2])
@@ -982,6 +1067,19 @@ export function createFlowFake(): FlowFake {
   claim(stopped, 'draft', 2)
   for (let i = 0; i < FLOW_RUNS_PER_WORKSPACE; i++)
     newRun(nextId('r'), FLOW_FAKE.full, threeDrafts(), ASK, START)
+
+  decide(toExhausted('as_is'), { op: 'use_as_is', step: 'review' })
+  const overdue = seed('overdue')
+  claim(overdue, 'draft', 1)
+  write(overdue, { kind: 'answered', task_id: askOwner(overdue, 'draft', 1, '写给谁看？') })
+  write(overdue, { kind: 'expired', task_id: claim(overdue, 'draft', 2).task_id })
+  submit(toReview('turn_late', START - 20 * HOUR), 'review', 1)
+  const two = seed('two_turns', START, twoIdeas)
+  submit(two, 'merge', 1)
+  submit(two, 'merge-2', 1, 'ok', '# 第二份稿子\n\n换一条思路：先问清楚再动手。')
+  const notNeeded = seed('not_needed', START, fixIfNeeded)
+  submit(notNeeded, 'make', 1)
+  submit(notNeeded, 'check', 1)
 
   fake.now = START + 5 * HOUR
   decide(done, { op: 'seen', step: 'read' })

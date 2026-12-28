@@ -1,5 +1,12 @@
 import { join } from 'node:path'
-import type { PinnedDeliverable, ProgressEntry, ProgressView } from '@raindown/core'
+import {
+  type FlowWorkStep,
+  flowTemplates,
+  type PinnedDeliverable,
+  type ProgressEntry,
+  type ProgressView,
+  stepDeliverable,
+} from '@raindown/core'
 import { internalHeaderOf, skillHeaderOf } from '../../core/test/helpers.ts'
 import { createSourceService } from '../src/data/sources.ts'
 import { sourceNamesOf } from '../src/outcomes/present.ts'
@@ -504,20 +511,31 @@ export async function pageWorld(port?: number) {
   })
   // 工作流里的三步：等它来领的、没做成的、做完的。处理都在运行页，任务页不给按钮。
   if (auto.deliverable === null) throw new Error('演示环境没有约定')
-  const step = (n: number, goal: string) =>
+  // 做完的那张用模板里真的复核那一步。
+  const reviewStep = flowTemplates()
+    .find((t) => t.id === 'three-drafts')
+    ?.definition.steps.find((s) => s.id === 'review') as FlowWorkStep
+  const step = (n: number, goal: string, deliverable = auto.deliverable as PinnedDeliverable) =>
     flowTask(o.store, `t-flow-${n}`, {
       workspace: WS,
-      deliverable: auto.deliverable as PinnedDeliverable,
+      deliverable,
       role: 'bot2',
       goal,
-      basis: { run_id: `r-${String(n).padStart(16, '0')}` },
+      basis: { run_id: `r-${String(n).padStart(16, '0')}`, step: n === 3 ? 'review' : 'draft' },
     })
   const flowTodo = step(1, '起草一版上线公告')
   const flowFailed = step(2, '核对公告里的数字')
-  const flowDone = step(3, '列出公告要写的几点')
+  const flowDone = step(3, reviewStep.goal, stepDeliverable('three-drafts', reviewStep))
   for (const [id, body] of [
     [flowFailed, { status: 'failed', summary: '数字对不上', reason: '缺上个月的报表' }],
-    [flowDone, { status: 'ready', summary: '列了 5 点', fields: { output: '见共享文档第五节' } }],
+    [
+      flowDone,
+      {
+        status: 'ready',
+        summary: '有一处必须改',
+        fields: { verdict: 'fix', must: '第二段的费用没有写依据' },
+      },
+    ],
   ] as const) {
     const r = await o.roleCall(3, 'POST', `/v1/tasks/${id}/claim`, {})
     await o.roleCall(3, 'POST', `/v1/tasks/${id}/report`, {

@@ -16,6 +16,7 @@ import {
 } from '@raindown/core'
 import { Badge, Disclosure, KeyValue, type KeyValueProps, Section, TextLink } from '@raindown/ui'
 import type { FC, ReactNode } from 'react'
+import { fieldText } from './flow-words.ts'
 import { OUTCOMES_DOC } from './outcome-views.tsx'
 import { AbsoluteTime, chatHref, kbEntryHref, Time } from './page.tsx'
 import { RejectedLine } from './task-actions-view.tsx'
@@ -23,6 +24,7 @@ import {
   mutedNote,
   nameOf,
   OnPlatform,
+  onRunPage,
   requiredFieldNames,
   selfClosing,
   submissionState,
@@ -50,7 +52,12 @@ const List: FC<{ children: ReactNode }> = ({ children }) => (
   <ul className="flex list-disc flex-col gap-1 pl-4">{children}</ul>
 )
 
-const Spec: FC<{ spec: DeliverableSpec; selfClosing: boolean }> = ({ spec, selfClosing: auto }) => {
+/** `inRun`：工作流里的一步。每项怎么填是写给 bot 的，这里不写；名字和运行页叫得一样。 */
+const Spec: FC<{ spec: DeliverableSpec; selfClosing: boolean; inRun: boolean }> = ({
+  spec,
+  selfClosing: auto,
+  inRun,
+}) => {
   const required = requiredFieldNames(spec)
   // 必填的已经写在每一项后面。
   const checks = spec.checks.filter(
@@ -63,9 +70,9 @@ const Spec: FC<{ spec: DeliverableSpec; selfClosing: boolean }> = ({ spec, selfC
       <List>
         {spec.fields.map((f) => (
           <li key={f.name} data-spec-field={f.name}>
-            {f.label}
+            {inRun ? fieldText(f.label) : f.label}
             {required.has(f.name) ? '（必填）' : ''}
-            {f.help ? <span className="text-muted-foreground">：{f.help}</span> : null}
+            {f.help && !inRun ? <span className="text-muted-foreground">：{f.help}</span> : null}
           </li>
         ))}
       </List>
@@ -148,7 +155,9 @@ export const About: FC<{ model: TaskPageModel; goal: string | null }> = ({ model
     { label: '目标', value: goal === null ? null : <p className="whitespace-pre-wrap">{goal}</p> },
     {
       label: '要交什么',
-      value: spec ? <Spec spec={spec} selfClosing={selfClosing(model)} /> : null,
+      value: spec ? (
+        <Spec spec={spec} selfClosing={selfClosing(model)} inRun={onRunPage(model.task)} />
+      ) : null,
     },
     {
       label: '交了之后',

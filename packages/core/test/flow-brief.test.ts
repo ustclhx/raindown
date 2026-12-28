@@ -52,6 +52,38 @@ describe('约定', () => {
     expect(pinnedDeliverable.parse(made)).toEqual(made)
   })
 
+  test('决定退不退回的那一项写明怎么选，值取自定义；别的可选值不写', () => {
+    const helps = (over: Partial<FlowWorkStep>) => {
+      const made = stepDeliverable('mine', { ...step, ...over })
+      expect(pinnedDeliverable.parse(made)).toEqual(made)
+      return Object.fromEntries(made.spec.fields.map((f) => [f.name, f.help]))
+    }
+    const back = (field: string, value: string) => ({ when: { [field]: value }, max: 2 })
+    expect(helps({ back: back('verdict', 'fix') })).toEqual({
+      plan: '',
+      unsure: '',
+      must: '一行一条',
+      verdict: '选 fix 会退回上一步重做，没有必须改的选 ok',
+    })
+    expect(helps({}).verdict).toBe('')
+    // 自己写的：名字、次序、值都不一样，另有一项也是可选值。
+    expect(
+      helps({
+        gives: { result: ['重做', '收下'], size: ['big', 'small'] },
+        back: back('result', '重做'),
+      }),
+    ).toEqual({ result: '选 重做 会退回上一步重做，没有必须改的选 收下', size: '' })
+    // 多于两个：哪个算通过说不清，只写前半句。
+    expect(
+      helps({ gives: { verdict: ['ok', 'fix', 'drop'] }, back: back('verdict', 'fix') }).verdict,
+    ).toBe('选 fix 会退回上一步重做')
+    // 最长的值：两半放不下就只写前半句，约定仍合格。
+    const [pass, fix] = ['p'.repeat(100), 'f'.repeat(100)]
+    expect(helps({ gives: { verdict: [pass, fix] }, back: back('verdict', fix) }).verdict).toBe(
+      `选 ${fix} 会退回上一步重做`,
+    )
+  })
+
   test('内容变了版本才变；最长的名字和目标也收', () => {
     const made = stepDeliverable('a', step)
     expect(stepDeliverable('a', structuredClone(step)).version).toBe(made.version)

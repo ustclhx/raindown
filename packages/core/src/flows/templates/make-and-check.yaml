@@ -21,7 +21,7 @@ definition:
     - id: check
       by: checker
       after: [make]
-      goal: 核一遍，有必须改的选 fix 并逐条写进 must，没有就选 ok
+      goal: 核一遍，有必须改的就退回，逐条写清要改什么
       not_by: [make]
       other_model: [make]
       gives: { verdict: [ok, fix], must?: list }

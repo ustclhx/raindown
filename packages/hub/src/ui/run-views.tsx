@@ -496,7 +496,9 @@ const SeatCard: FC<{ at: At; step: RunStepView; seat: RunSeatView; hidden: Set<s
           </div>
           {model === null ? null : <p className={mutedNote}>{model}</p>}
           {seat.why === null ? null : <p className="wrap-anywhere">{seat.why}</p>}
-          {seat.result === null ? null : <Result seat={seat} result={seat.result} />}
+          {seat.result === null ? null : (
+            <Result seat={seat} result={seat.result} asIs={step.as_is} />
+          )}
           {seat.back === null ? null : (
             <div className="min-w-0 wrap-anywhere" data-back="">
               <p className="font-medium">
@@ -514,12 +516,19 @@ const SeatCard: FC<{ at: At; step: RunStepView; seat: RunSeatView; hidden: Set<s
   )
 }
 
-const Result: FC<{ seat: RunSeatView; result: NonNullable<RunSeatView['result']> }> = ({
-  seat,
-  result,
-}) => (
+/** 它交的照实写；使用者没照它说的改，就在旁边注明是使用者定的。 */
+const Result: FC<{
+  seat: RunSeatView
+  result: NonNullable<RunSeatView['result']>
+  asIs: boolean
+}> = ({ seat, result, asIs }) => (
   <>
     <p className="wrap-anywhere whitespace-pre-wrap">{result.summary}</p>
+    {asIs ? (
+      <p className="font-medium" data-as-is="">
+        你决定就用这一版
+      </p>
+    ) : null}
     <Disclosure summary="它交了什么">
       <div className="flex flex-col gap-3">
         <KeyValue

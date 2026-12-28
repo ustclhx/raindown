@@ -1,6 +1,6 @@
 import { fail, ok, type Result, sameModel } from '@raindown/core'
 import { writeWorkspace } from '../../core/test/helpers.ts'
-import type { FlowService, RunView } from '../src/flows/types.ts'
+import type { FlowService } from '../src/flows/types.ts'
 import type { ModelsRefused } from '../src/principals/service.ts'
 import { DO } from '../src/ui/flow-form.ts'
 import type { FormFields } from './browser-form.ts'
@@ -65,21 +65,6 @@ function shifted<T>(value: T, by: number): T {
   return value
 }
 
-/** 两条并行的分支各有一步他来看：假服务里没有这样的运行，照“轮到你看”的那次改出来。 */
-export const TWO_TURNS = 'r-two-turns'
-const twoTurns = (run: RunView): RunView => ({
-  ...run,
-  run_id: TWO_TURNS,
-  turns: run.turns.flatMap((t) => [
-    t,
-    {
-      ...t,
-      step: 'read-2',
-      doc: { ...t.doc, step: 'merge-2', text: '# 第二份稿子\n\n换一条思路：先问清楚再动手。' },
-    },
-  ]),
-})
-
 /** 网页要的那两样。填模型在真的里写进角色文件：已经有了的不覆盖，太长、像密钥的都会被它拦下。 */
 export function flowDeps(fake: FlowFake, now = fake.now) {
   const by = now - fake.now
@@ -91,10 +76,7 @@ export function flowDeps(fake: FlowFake, now = fake.now) {
       return !r.ok && r.error.code === 'unknown_workspace' ? ok([]) : r
     },
     runs: (ws, limit) => shifted(fake.service.runs(ws, limit), by),
-    run: (id) => {
-      const r = fake.service.run(id === TWO_TURNS ? FLOW_FAKE.runs.your_turn : id)
-      return shifted(r.ok && id === TWO_TURNS ? ok(twoTurns(r.data)) : r, by)
-    },
+    run: (id) => shifted(fake.service.run(id), by),
   }
   const fillModels = async (models: Readonly<Record<string, string>>): Promise<Result<unknown>> => {
     const people = await fake.service.people(FLOW_FAKE.workspace)
@@ -209,12 +191,13 @@ export const FLOW_PAGES: [name: string, route: string, open: UiPage['open']][] =
     ),
   ],
   ['flow-remove-rejected', `${POST_FLOW}/remove`, send(`${ready}/remove`, { version: 'old' })],
-  ...Object.entries(FLOW_FAKE.runs).map(([name, run]): [string, string, UiPage['open']] => [
-    `run-${name.replaceAll('_', '-')}`,
-    GET_RUN,
-    get(runUrl(run)),
-  ]),
-  ['run-two-turns', GET_RUN, get(runUrl(TWO_TURNS))],
+  ...Object.entries({ ...FLOW_FAKE.runs, ...FLOW_FAKE.states }).map(
+    ([name, run]): [string, string, UiPage['open']] => [
+      `run-${name.replaceAll('_', '-')}`,
+      GET_RUN,
+      get(runUrl(run)),
+    ],
+  ),
   ['run-unknown-missing', GET_RUN, get(runUrl('r-0000000000000000'))],
   [
     'run-decide-rejected',
