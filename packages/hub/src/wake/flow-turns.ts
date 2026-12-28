@@ -27,8 +27,11 @@ export type FlowTurnSource = Pick<FlowRuntime, 'running' | 'waiting'>
 export interface FlowTurns {
   /** 账本又写了：在跑的都看一遍。 */
   onEvent(): void
-  /** 正在跑的每一次都看一遍：不算轮到的收回，空出来的给下一个，轮到了还没叫的去叫，普通的也是。 */
-  review(): void
+  /**
+   * 正在跑的每一次都看一遍：不算轮到的收回，空出来的给下一个，轮到了还没叫的去叫，普通的也是。
+   * 启动前就在等的普通任务，等 `started`（到期和没来取都查过了）那一次起才看：早就到时限的先提醒使用者。
+   */
+  review(started?: boolean): void
   /** 等人来的这一份此刻轮没轮到，没轮到、停着是 undefined；刚看过一遍才准。 */
   current(task: TaskView | null, seq: number): FlowTurn | undefined
   /** 现在能不能叫他，只问这里：轮到他、没停着、还没叫过、也没为这一次提醒过使用者。 */
@@ -142,6 +145,7 @@ export function createFlowTurns(o: {
         return round === null ||
           who === null ||
           round.seq > after ||
+          round.seq <= old ||
           state.called(round.seq) ||
           !isPlanned(who, round) ||
           flowBasisOf(task) !== null ||
@@ -151,10 +155,13 @@ export function createFlowTurns(o: {
       }),
     )
 
+  /** 启动前写的最后一条；启动那几步查完就不用了。 */
+  let old = ledger.seq()
   /** 账本写到第几条时看过：一批事件逐条通知，只看一遍。 */
   let seen = -1
 
-  function review(): void {
+  function review(started = false): void {
+    if (started) old = 0
     const before = seen
     seen = ledger.seq()
     const at = o.now()

@@ -525,7 +525,7 @@ export function createWakeService(o: WakeServiceOptions): WakeService {
       }
       // 此刻发不了的先不叫，不然就记成叫过了；能发了由清扫补上。
       for (const role of roles) if (canCall(role)) sender.review(role)
-      turns?.review()
+      turns?.review(true)
       reviewChats()
     },
     refreshSlots() {
