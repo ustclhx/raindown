@@ -26,6 +26,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'ledger/store.ts: rowToEvent（认不出写的是哪种事件）': '从库里读出一条事件，不写',
   'principals/trial.ts: finishDraft': '试单没有来源',
   'chat/report.ts: createReports': 'bot 自己起的那张，同一批里刚建、当场领走',
+  'chat/route-actions.ts: createRoute': '总入口停它自己从对话里派的，工作流的它选不到',
   'delivery/evidence.ts: ensure': '中枢查完了自动完成',
   'delivery/expiry.ts: writeClaimExpiry': '中枢写的到期',
   'delivery/service.ts: report': '做这张的人上报',

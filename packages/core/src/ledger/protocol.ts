@@ -1503,6 +1503,10 @@ export const showRoleData = z
       description:
         '最近的叫醒记录（最多 20 条，按时间先后；只在内存里，中枢重启后清空）。只给本人看',
     }),
+    entry_of: z
+      .array(workspaceRef)
+      .optional()
+      .meta({ description: '设成了哪几个项目的总入口；总入口还没打开时没有这一项' }),
   })
   .meta({ title: 'GET /v1/roles/:id' })
 export type ShowRoleData = z.infer<typeof showRoleData>

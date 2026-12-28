@@ -59,6 +59,7 @@ import type {
   ChatSummary,
   ChatTurnView,
 } from '../chat/types.ts'
+import { holderOf } from '../ledger/holder.ts'
 import { EXTERNAL_TASK, type ShownCard, type ShownChat, type ShownTurn } from './chat-shown.ts'
 import type { EntryCandidate } from './entry-views.tsx'
 import { chatHref, Time } from './page.tsx'
@@ -74,7 +75,7 @@ import {
   NoteList,
   Undelivered,
 } from './task-actions-view.tsx'
-import { holderOf, nameOf, roleOptionLabel } from './task-parts.tsx'
+import { nameOf, roleOptionLabel } from './task-parts.tsx'
 import {
   ErrorBanner,
   external,

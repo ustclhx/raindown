@@ -168,6 +168,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
     '先核这一轮是不是它的、凭据和项目还算不算数；对话里只给它取走过的几轮',
     { chats: 7 },
   ],
+  'hub/src/chat/entry.ts': [
+    '只列这个对话里它自己建的任务，名字和到哪一步；带外部内容的换成占位；另有当天派了几张的数',
+    { chats: 1, eventsBetween: 1, getTask: 1 },
+  ],
   'hub/src/chat/expiry.ts': [HUB, { chats: 3, getInboxItem: 1 }],
   'hub/src/chat/facts.ts': [
     '只给对话服务用；给谁看由 claim.ts、report.ts、service.ts 判',
@@ -177,6 +181,10 @@ const SITES: Readonly<Record<string, readonly [guard: string, reads: Reads]>> = 
   'hub/src/chat/report.ts': [
     '先核这一轮是不是它的、是不是这次领取；任务只读它自己起的那张的领取编号，用 canSeeTask 判过才给',
     { chats: 6, getTask: 1, taskEvents: 1 },
+  ],
+  'hub/src/chat/route-actions.ts': [
+    '只读 entry.ts 筛过的那几张和它问回来的几句，用来判能不能补、能不能停；不属于它的和没有的说法一样',
+    { chats: 1, taskEvents: 1 },
   ],
   'hub/src/chat/service.ts': [
     OWNER,

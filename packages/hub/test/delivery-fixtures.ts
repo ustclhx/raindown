@@ -11,7 +11,9 @@ import {
 } from '@raindown/core'
 import { initTempHome } from '../../core/test/helpers.ts'
 import type { ChatServiceDeps } from '../src/chat/context.ts'
+import { createEntryService } from '../src/chat/entry.ts'
 import { chatHooks, createChatService } from '../src/chat/service.ts'
+import type { EntryService } from '../src/chat/types.ts'
 import { observationsPath, openObservations } from '../src/data/observations.ts'
 import { createEvidenceService, type EvidenceServiceOptions } from '../src/delivery/evidence.ts'
 import { type DeliveryHooks, joinDeliveryHooks } from '../src/delivery/hooks.ts'
@@ -105,6 +107,8 @@ export async function deliveryEnv(
     hooks?: DeliveryHooks
     /** 装上对话（add-conversation 第 3 节）：领取、上报、翻看三处路由都接；要有角色凭据。 */
     chat?: Partial<ChatServiceDeps>
+    /** 装上真的总入口：对话用它，角色建单也归它管（add-conversation D10）；给函数的在外面包一层。 */
+    entry?: true | ((entry: EntryService) => EntryService)
     /** 交付服务、任务服务和交付路由读的账本换一层（测试补上任务来源）。 */
     servicesLedger?: (store: LedgerStore) => LedgerStore
     /** 建议服务的额外依赖（知识差异的中断替身、时钟等）。 */
@@ -139,6 +143,11 @@ export async function deliveryEnv(
   const rejections = createRejectionLog()
   const registeredSecrets = knownSecretRedactor(redactor.redact)
   const services = opts.servicesLedger?.(store) ?? store
+  const made = opts.entry
+    ? createEntryService({ ledger: store, home, registeredSecrets, now: clock })
+    : undefined
+  const entry = made && typeof opts.entry === 'function' ? opts.entry(made) : made
+  const withEntry = entry ? { entry } : {}
   const chat =
     opts.chat && tokenStore
       ? createChatService({
@@ -147,6 +156,7 @@ export async function deliveryEnv(
           credentials: tokenStore,
           registeredSecrets,
           now: clock,
+          ...withEntry,
           ...opts.chat,
         })
       : undefined
@@ -174,6 +184,7 @@ export async function deliveryEnv(
     now: clock,
     rejections,
     ...(tokenStore ? { credentials: tokenStore } : {}),
+    ...withEntry,
     ...opts.service,
   })
   const observations = opts.probe ? await openObservations(observationsPath(home)) : undefined
@@ -427,6 +438,7 @@ export async function deliveryEnv(
     tasks,
     delivery,
     chat,
+    entry,
     reactor,
     inboxDeps,
     reports,

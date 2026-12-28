@@ -188,7 +188,8 @@ export function createClaims(
     const after = held(caller, i)
     if (!after.ok) return after
     if (!sameReadScope(after.data.me.principal, me.principal)) return inactive()
-    return isEntry() ? made : ok(layoutChatPack(base))
+    // 名单在这里才算：等的时候收窄了派活范围、移走了人，给出去的都是新的。
+    return isEntry() ? made() : ok(layoutChatPack(base))
   }
 
   return {

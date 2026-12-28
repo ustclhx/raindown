@@ -46,6 +46,8 @@ export interface EntryModel {
   version: string
   /** 这次没有照做的原因；填的已经换成最新的设置。 */
   problem: string | null
+  /** 已经保存，另有要写明的：没能记进历史。 */
+  note: string | null
   deliverables: { name: string; title: string }[]
   /** 没保存成时填着的和原因。 */
   draft: EntryDraft | null
@@ -197,6 +199,13 @@ export const EntrySection: FC<{ model: EntryModel }> = ({ model }) => {
       {problem === null ? null : (
         <div data-entry-changed>
           <Alert variant="danger" title={problem} />
+        </div>
+      )}
+      {model.note === null ? null : (
+        <div data-entry-note>
+          <Alert variant="waiting" title="已经生效">
+            {model.note}
+          </Alert>
         </div>
       )}
       {setting === null ? (

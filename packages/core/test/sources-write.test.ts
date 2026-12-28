@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -237,6 +238,8 @@ describe('修改', () => {
   test('写失败时原文件与 config 提交都不变（新建、修改、删除）', async () => {
     expect((await createSource(home, 'feed', FEED, checks)).ok).toBe(true)
     const text = disk('feed')
+    const file = join(cfg(), 'sources', 'feed.yaml')
+    chmodSync(file, 0o600)
     const before = await commits()
     const hook = join(cfg(), '.git', 'hooks', 'pre-commit')
     const saved = existsSync(hook) ? readFileSync(hook) : null
@@ -259,6 +262,8 @@ describe('修改', () => {
       else rmSync(hook)
     }
     expect(disk('feed')).toBe(text)
+    // 改了没存成、删了又放回，权限都和原来一样。
+    expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(disk('site-log')).toBeNull()
     expect(await commits()).toBe(before)
     expect((await git(cfg(), ['status', '--porcelain', '--', 'sources'])).stdout.trim()).toBe('')

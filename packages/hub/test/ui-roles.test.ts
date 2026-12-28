@@ -1221,3 +1221,21 @@ describe('第 10B 节：试单进行中不报"没通过"、向导高亮、类别
     expect(li.indexOf('data-status="valid"')).toBeLessThan(li.indexOf('data-form="revoke"'))
   })
 })
+
+describe('总入口', () => {
+  test('写它是哪个项目的总入口；开了建任务又不是的，提示可以关掉；还没打开时两样都没有', async () => {
+    let of: string[] = []
+    const e = await setup({ entryOf: () => of })
+    const page = async (id: string) => (await e.get(`/ui/roles/${id}`)).html
+    expect(await page('bot')).toContain('data-task-create-unused')
+    expect(await page('bot')).toContain('用不上，可以关掉')
+    expect(await page('helper')).not.toContain('data-task-create-unused')
+    of = [WS]
+    expect(await page('bot')).not.toContain('data-task-create-unused')
+    expect(await page('bot')).toContain('总入口')
+    const closed = await setup()
+    const html = (await closed.get('/ui/roles/bot')).html
+    expect(html).not.toContain('data-task-create-unused')
+    expect(html).not.toContain('总入口')
+  })
+})
