@@ -28,7 +28,8 @@ const EVALS = join(import.meta.dir, '..', '..', '..', 'evals', 'knowledge')
 const BRAIN = join(EVALS, 'brain')
 const WORKSPACES = join(EVALS, 'workspaces')
 
-const TIMEOUT = 60_000
+/** 只防卡死，不衡量快慢：云端和别的重活挤在一起时会慢几倍。 */
+const TIMEOUT = 180_000
 const SPEED_ENTRIES = 500
 const SPEED_SEARCHES = 200
 
