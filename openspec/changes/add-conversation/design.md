@@ -226,7 +226,7 @@ task.blocked   { reason:'approval', message, approval:{ approval_id, action, tar
 task.unblocked { approval:{ approval_id, decision:'agreed'|'declined', note? }, await_pickup }
 ```
 
-- 停计时、让出名额、进"等你"、答完等它来取、再领拿到新编号，沿用提问那条路。
+- 停计时、让出名额、进"等你"、答完通知它来取、再领拿到新编号，沿用提问那条路。同意和不同意都通知。
 - `action` 只有六种：`publish`、`pay`、`message`、`delete`、`access`、`rules`。`target` ≤100 字，`detail` ≤500 字，写构建号、金额、收件人这类会变的东西，成品的链接也写在这里。
 - **只有使用者在网页上对这一张卡的决定能解除**。现在 `blocked` 之后再上报会自动写 `resumed`（`hub/src/delivery/service.ts`），等点头时不走这一段：这时 bot 只能报 `failed`，其他上报返回 409 `awaiting_approval`（原样重发同一次申请的除外，先认重发号）；普通答复、平台上的签收和回复也不能解除。账本同样核对，并为这一种放开 `blocked → failed`：现在报失败之前要先写一条 `resumed`，这里不能写。只对持有人、原因为 `approval` 的放开，普通卡住和到期不变。
 - 等点头时同一个角色换了会话，可以接手：`task.reclaimed` 在 `blocked` 时也收，只对此刻真有一件在等的任务。换过之后仍在等，新领取从这一刻起停着计时，申请和编号不变，旧领取失效。提问和普通卡住的照旧不能。

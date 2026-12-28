@@ -395,8 +395,11 @@ export function mountTaskPages(
     error?: PageError | null
     submit?: Omit<SubmitFormModel, 'claim_id' | 'key'> | null
     decision?: DecisionDraft | null
-    /** 回答没发出去时写着的文字，和当时那一问的序号。 */
-    reply?: { block: string; text: string }
+    /**
+     * 回答没发出去时写着的文字：刚交的这份照旧填在现在这一问里，旁边写着原因，由他改了再发。随别的表单带来的另写
+     * 当时那一问的序号，换了一问就不套上去。
+     */
+    reply?: { block?: string; text: string }
     /** 换手失败后回填的留言与所选角色（勾选框不回填）。 */
     handoff?: { note: string; to: string } | null
     /** 换手成功后跳回来时，地址里带的刚作废的结果单编号（核对确实已因换手作废才显示）。 */
@@ -722,7 +725,7 @@ export function mountTaskPages(
       blocked !== null &&
       blocked.reason !== 'approval' &&
       blocked.reason !== 'claim_expired' &&
-      extra.reply?.block === String(blocked.seq)
+      (extra.reply?.block ?? String(blocked.seq)) === String(blocked.seq)
     if (!replyOpen) lost.push(reply)
     if (handoff === null) lost.push(extra.handoff?.note ?? '')
     const model: Omit<
@@ -1344,10 +1347,7 @@ export function mountTaskPages(
     return r.ok
       ? done(c, task.id)
       : failed(c, task.id, r.error, {
-          reply: {
-            block: formValue(form, '_block') ?? '',
-            text: keepable(formValue(form, '_text') ?? ''),
-          },
+          reply: { text: keepable(formValue(form, '_text') ?? '') },
         })
   })
 

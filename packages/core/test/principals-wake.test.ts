@@ -809,6 +809,7 @@ describe('wakeTargets：D8 的表逐行', () => {
         }),
     ],
     ['回答', () => ev('task.unblocked', { reply_id: 'r-1' })],
+    ['点头', () => ev('task.unblocked', { approval: { approval_id: 'a-1', decision: 'agreed' } })],
     ['退回', () => ev('task.returned', { submission_id: 's-1', reason: '再改' })],
   ]
   for (const [name, event] of holderTargets) {
@@ -857,6 +858,11 @@ describe('wakeTargets：D8 的表逐行', () => {
     expect(wakeTargets(ev('task.unblocked', { reply_id: 'r-1' }), task, lookup)).toEqual(
       expectBb('task.unblocked'),
     )
+    // 点头的决定和回答提问一样：同意、不同意都叫。
+    for (const decision of ['agreed', 'declined']) {
+      const decided = ev('task.unblocked', { approval: { approval_id: 'a-1', decision } })
+      expect(wakeTargets(decided, task, lookup)).toEqual(expectBb('task.unblocked'))
+    }
     expect(
       wakeTargets(ev('task.returned', { submission_id: 's-1', reason: '再改' }), task, lookup),
     ).toEqual(expectBb('task.returned'))
